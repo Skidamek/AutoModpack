@@ -1,51 +1,17 @@
 # Building the modpack
 
-The server builds a candidate generation from two sources. Both map onto the client's game directory, laid out like a `.minecraft` folder.
+AutoModpack builds each group from two sources, mapped onto the client's game folder:
 
-- The group directory `automodpack/host-modpack/<group>/` is included in full unless `exclude`d. Files go here when the server itself has no use for them, for example client-side mods or when clear separation is needed.
-- The group's `from-server` rules pull files out of the server root. This is how the pack picks up the mods, configs, and scripts that already live on the server.
+1. `automodpack/host-modpack/<id>/`: included in full unless matched by `exclude`. Put client-only mods, shaders, resource packs, and custom configs here.
+2. `from-server`: glob rules in `server.toml` that pull files from the server root (`mods/`, `kubejs/`, etc.).
 
-The default group id is `main`. After changing files or rules, publish a new generation with `/automodpack generate`; clients pick it up on their next connection. Publishing is described in [generations](how-it-works/generations).
+When both sources contain the same path, the `host-modpack/<id>/` copy wins. After changing files or rules, run `/automodpack generate`.
 
-The optional waiting track is `automodpack/host-modpack/waiting-music.ogg`. Drop or replace that file, then generate (or restart with `generate-modpack-on-start`). Clients stream it during downloads. On an installed pack's details screen, the music-note button plays the current advertised track without reinstalling the pack.
+To stream music during downloads, place an `.ogg` file at `automodpack/host-modpack/waiting-music.ogg` and run `/automodpack generate`.
 
 ## Example
 
-A server with this layout:
-
-```
-├── automodpack
-│   ├── server.toml
-│   └── host-modpack
-│       └── main
-│           ├── config
-│           │   ├── my-super.conf
-│           │   └── shadow.txt
-│           ├── mods
-│           │   ├── fabric-api.jar
-│           │   └── herobrine-mod.jar
-│           ├── options.txt
-│           └── shaderpacks
-│               └── the-ultimate-shader.zip
-├── config
-│   ├── ferritecore.mixin.properties
-│   └── invisible-radio.json
-├── kubejs
-│   ├── client_scripts
-│   │   └── welcome.js
-│   ├── common_scripts
-│   │   └── recipes.js
-│   └── server_scripts
-│       └── datapack_loader.js
-└── mods
-    ├── automodpack.jar
-    ├── fabric-api.jar
-    ├── ferritecore.jar
-    ├── modmenu.jar
-    └── sodium-fabric.jar
-```
-
-and this group declared in `server.toml`:
+Default `server.toml` setup:
 
 ```toml
 [modpack]
@@ -55,90 +21,40 @@ exclude = ["**/.*", "**/.*/**", "**/*.{tmp,disabled,bak}"]
 editable = ["options.txt", "config/**"]
 
 [groups.main]
-name = "Core"
-description = "Core modpack files"
 selection = "REQUIRED"
 from-server = ["mods/*.jar", "kubejs/**", "emotes/*"]
 exclude = ["kubejs/server_scripts/**"]
 ```
 
-produces this pack for clients:
-
-```
-├── config
-│   ├── my-super.conf      (editable)
-│   └── shadow.txt         (editable)
-├── kubejs
-│   ├── client_scripts
-│   │   └── welcome.js
-│   └── common_scripts
-│       └── recipes.js
-├── mods
-│   ├── fabric-api.jar     (the host-modpack copy)
-│   ├── ferritecore.jar
-│   ├── herobrine-mod.jar  (from host-modpack)
-│   ├── modmenu.jar
-│   └── sodium-fabric.jar
-├── options.txt            (editable)
-└── shaderpacks
-    └── the-ultimate-shader.zip
-```
-
-What the example shows:
-
-- `mods/*.jar` matches every jar in the server's `mods` folder. The AutoModpack jar itself stays out: clients update it through Modrinth to match the version the server runs, never through the pack. See [AutoModpack's own updates](how-it-works/client-updates#automodpacks-own-updates).
-- Both sources contained `mods/fabric-api.jar` with different versions, and the host-modpack copy won. When the same path exists in both sources, the group directory decides.
-- `kubejs/server_scripts/**` is excluded, so the server's scripts stay on the server.
-- `options.txt` and everything under `config` in the pack is editable because `editable` says so.
-- `config/ferritecore.mixin.properties` and `config/invisible-radio.json` exist on the server but not in the pack. `editable` marks files that are already in the pack; it does not pull files in.
-
-Editable files keep their copy in the game directory, mods included: a mod matched by `editable`, say `mods/customizable.jar`, materializes in the player's `mods` folder where they can edit or remove it. `/automodpack generate` warns when an `editable` rule matches active mods: a mod loaded from the standard `mods` folder needs a restart to update and sits outside AutoModpack's in-place mod management. Keep `editable` for configs and options; use it for a mod only when it breaks when loaded in place.
-
-## Which files reach clients?
-
-A file reaches clients when one of the two sources provides it: the group directory includes everything it holds, and `from-server` pulls matching files from the server root. AutoModpack does not care what a file is; the same rules move mods, configs, and everything else.
-
-- Keep a server file off clients: add its path to `exclude` under `[modpack]` or under the group. AutoModpack also uses `auto-exclude-server-side-mods` to drop dedicated-server jars on a best-effort basis. See [Dedicated-server jars](#dedicated-server-jars). `DISABLED` ships every jar.
-- Give clients a file the server does not need: put it in the group directory, for example `automodpack/host-modpack/main/mods/`.
-- Split fully: remove the mod rules from `from-server` and put every client mod into the group directory. The pack's mods then come only from `host-modpack`, and the server's `mods` folder stays server-only.
-
-A `!` rule inside `from-server` also skips a path, but only for the server root; the group directory can still provide the file.
+- `mods/*.jar` pulls server mods into `main` (except AutoModpack itself).
+- `kubejs/server_scripts/**` stays on the server.
+- `options.txt` and `config/**` are marked editable only if they are already in the pack. `editable` does not pull files in.
+- To split server and client mods completely, clear `from-server` and put every client file inside `automodpack/host-modpack/`.
 
 ## Dedicated-server jars
 
-The pack setting `auto-exclude-server-side-mods` in `[modpack]` tries to drop jars that clients must not run. Individual groups can override it. This filter is best effort and does not drop every mod that looks server-side.
+`auto-exclude-server-side-mods` (in `[modpack]`, overridable per group) drops dedicated-server jars on a best-effort basis:
 
-`DISABLED` ships every jar in the pack or in that group.
+- `DISABLED`: ships every jar.
+- `METADATA`: drops Fabric jars with `environment: server` and Forge jars with `displayTest` `IGNORE_SERVER_VERSION`.
+- `PLATFORMS`: applies `METADATA`, then checks Modrinth for remaining universal jars tagged `dedicated_server_only`.
 
-`METADATA` drops Fabric jars with `environment: server` and Forge jars with `displayTest` `IGNORE_SERVER_VERSION`.
+If a server-only jar still ships, add it to `exclude`.
 
-`PLATFORMS` does the same, then asks Modrinth about leftover universal jars and drops those tagged `dedicated_server_only`.
+## Editable files and deletions
 
-A `side` of `SERVER` on a `minecraft`, `forge`, or `neoforge` dependency is not a reason to drop the jar. That field says which side the dependency is checked on. The jar still loads on the client. If the pack leaves it out, Forge kicks joiners for a mismatched mod list.
+Player edits to editable files survive updates until the server changes the file. Keep `editable` for configs and options, because using it on a mod jar forces a restart on updates.
 
-If auto-exclude leaves a jar in the pack and you still do not want it on clients, add the path to `exclude`.
-
-## File rules
-
-Pack-wide `exclude` and `editable` defaults live in `[modpack]`. Per-group `from-server`, `exclude`, and `editable` rules live in `[groups.<id>]` and are documented with the [group settings](configuration/server-config#groups). Groups inherit pack-wide `exclude` and `editable` patterns and can extend or negate (`!`) them. All rule lists use the same glob syntax, described in [globbing](configuration/server-config#globbing-wildcards).
-
-One rule worth knowing early: the group directory is included in full, so `exclude` is the only way to keep a file there from reaching clients. Inside `from-server`, a `!` rule skips a path only for that list; the group directory may still provide it.
-
-## Deleting content
-
-Remove the file from the server, or keep it on the server and add it to `exclude`. On the next update, clients delete their copy. Updates replace files by the same rule: a file that changed on the server is replaced by the pack's new bytes, and the old copy is not kept in the game folder. The full rules are in [client updates](how-it-works/client-updates#deletions-are-measured).
+To delete a file from clients, remove it from the server or add it to `exclude`. Clients remove their copy on the next update. See [client updates](how-it-works/client-updates#deletions-are-measured).
 
 ## What never ships
 
-- AutoModpack's own jar. `/automodpack generate` never packs it and never publishes its updates: clients follow the AutoModpack version the server runs and pick the matching release up from Modrinth. To update players, update the jar on the server, restart, and clients sync to it on their next connection. The details, including `sync-automodpack-version` and `self-updater`, are in [AutoModpack's own updates](how-it-works/client-updates#automodpacks-own-updates).
-- Dedicated-server jars, when `auto-exclude-server-side-mods` resolves to `METADATA` or `PLATFORMS` (pack default `METADATA`). This is best effort. See [Dedicated-server jars](#dedicated-server-jars). A preview reports platform verdicts but keeps the jars, so you see what a publish will drop.
-- Empty, hidden, `.tmp`, `.disabled`, and `.bak` files. The default `[modpack].exclude` list carries these patterns and can be edited; the `automodpack/` namespace and Windows-reserved device names are always left out and cannot be turned back on.
-- The paths `saves/`, `screenshots/`, `logs/`, and `automodpack/` can never be claimed by the pack.
+- AutoModpack's own jar (clients update it directly from Modrinth to match the server).
+- Reserved paths: `saves/`, `screenshots/`, `logs/`, `automodpack/`, and Windows-reserved names.
+- Hidden and temp files matched by default `modpack.exclude` (`**/.*`, `**/*.{tmp,disabled,bak}`).
 
-## Groups
+## Groups and conflicts
 
-Groups split a modpack into parts. Each group maps 1:1 to `automodpack/host-modpack/<id>/` and is declared under `[groups.<id>]`. On a fresh config, `main` is `REQUIRED` core content, and extra groups become `OPTIONAL` or `RECOMMENDED` choices in the "Group Selection" screen, or `AUTOMATIC` helper dependencies that activate when another selected group requires them. Optional `[categories.<id>]` tables organize groups into sections and can enforce exclusive picks (`AT_MOST_ONE` or `EXACTLY_ONE`).
+Split optional content into separate `[groups.<id>]` blocks, each backed by `automodpack/host-modpack/<id>/`. Use `[categories.<id>]` to group them into UI sections or enforce radio picks (`AT_MOST_ONE`, `EXACTLY_ONE`). See [group settings](configuration/server-config#modpack-categories-and-groups).
 
-The [group settings](configuration/server-config#groups) document every field: display metadata, `category`, `selection`, `auto-exclude-server-side-mods`, `requires`, `conflicts`, `compatible-platforms`, and file rules.
-
-Different content under the same path is allowed only between groups that cannot be selected together. That means groups inside an exclusive category (`AT_MOST_ONE` or `EXACTLY_ONE`), groups declared in `conflicts`, or groups on disjoint `compatible-platforms`, for example a Windows-only mod alongside a generic one. When co-selectable groups disagree on a path, `/automodpack generate` fails with the path and both group IDs, and publishes nothing until you separate the paths or place the variants in an exclusive category.
+Two groups can ship different files at the same path only if they cannot be selected together: inside an exclusive category, declared in `conflicts`, or on disjoint `compatible-platforms`. Otherwise `/automodpack generate` fails and prints the conflicting path and group IDs.
