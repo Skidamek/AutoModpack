@@ -353,6 +353,10 @@ public final class ClientGenerationStore {
 		return document(normalizedModpackId, entry, replayedLedger(normalizedModpackId, entry));
 	}
 
+	GroupManifest manifestForGeneration(String modpackId, String contentToken) throws IOException {
+		return policyDocument(mirrorEntry(modpackId, contentToken).policySha1());
+	}
+
 	/**
 	 * Whether one mirror generation can be restored without the server: its policy document sits in the client CAS and every
 	 * object of its folded tree is in the CAS or still materialized at its live path. The server hosts only head objects, so

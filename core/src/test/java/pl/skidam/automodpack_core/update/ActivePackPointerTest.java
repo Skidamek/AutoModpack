@@ -17,6 +17,7 @@ import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.config.Rc7DocumentMigration;
 import pl.skidam.automodpack_core.modpack.group.CategoryPickMode;
+import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 
 class ActivePackPointerTest {
@@ -28,7 +29,17 @@ class ActivePackPointerTest {
 		Path stateFile = temporaryDirectory.resolve("active-state.json");
 		Files.writeString(stateFile, RC7_ACTIVE_STATE, StandardCharsets.UTF_8);
 
-		Rc7DocumentMigration.migrateActiveState(stateFile);
+		Rc7DocumentMigration.migrateActiveState(stateFile, new Rc7DocumentMigration.PolicyLookup() {
+			@Override
+			public GroupManifest generation(String modpackId, String contentToken) {
+				throw new AssertionError("The pointer embeds its catalogue");
+			}
+
+			@Override
+			public GroupManifest latest(String modpackId) {
+				throw new AssertionError("Active state migration does not read the desire store");
+			}
+		});
 
 		ClientStorageJsons.ClientGenerationStateFields state = new ActivePackPointer(stateFile).read();
 
@@ -57,7 +68,7 @@ class ActivePackPointerTest {
 		assertEquals(Set.of("windows"), shaders.compatiblePlatforms);
 		assertEquals(Set.of("lowspec"), shaders.conflicts, "rc.7 breaksWith became conflicts");
 
-		assertEquals(List.of("shaders"), state.selection.enabled, "the saved enable survives the flat rc.7 fields");
+		assertEquals(List.of("lowspec", "shaders"), state.selection.enabled, "the saved enable and the subscribed category's members both survive as picks");
 		assertEquals(List.of(), state.selection.disabled);
 		assertEquals("linux", state.selection.platform);
 
