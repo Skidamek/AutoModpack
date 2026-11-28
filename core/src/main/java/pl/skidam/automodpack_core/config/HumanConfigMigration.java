@@ -5,7 +5,6 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -21,7 +20,6 @@ import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.ServerSideModExclusion;
 import pl.skidam.automodpack_core.protocol.ModpackConnectionMode;
-import pl.skidam.automodpack_core.utils.OsPaths;
 
 /** One-shot JSON / legacy `.conf` -> current human model. Used only when the canonical {@code .toml} is missing. */
 public final class HumanConfigMigration {
@@ -189,7 +187,7 @@ public final class HumanConfigMigration {
 					|| groups.values().stream().noneMatch(g -> g.selection != GroupSelectionMode.REQUIRED);
 			String categoryId = "";
 			if (!flatten) {
-				categoryId = slugifyCategoryId(rawCategory, usedCategoryIds);
+				categoryId = CategoryIds.slugify(rawCategory, usedCategoryIds);
 				ServerConfigJsons.CategoryDeclaration cat = new ServerConfigJsons.CategoryDeclaration();
 				cat.name = rawCategory;
 				fields.categories.put(categoryId, cat);
@@ -207,22 +205,6 @@ public final class HumanConfigMigration {
 			fields.groups.put("main", new ServerConfigJsons.GroupDeclaration());
 		}
 		return fields;
-	}
-
-	private static String slugifyCategoryId(String rawName, Set<String> usedIds) {
-		String lower = rawName.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_-]+", "-").replaceAll("^[-_]+|[-_]+$", "");
-		String base = lower.isEmpty() ? "category" : lower;
-		if (!Character.isLetterOrDigit(base.charAt(0))) base = "c-" + base;
-		if (OsPaths.isReservedWindowsDeviceName(base)) base = "c-" + base;
-		if (base.length() > 64) base = base.substring(0, 64);
-		String candidate = base;
-		for (int suffix = 2; usedIds.contains(candidate) || OsPaths.isReservedWindowsDeviceName(candidate); suffix++) {
-			String tag = "-" + suffix;
-			int maxBase = Math.max(1, 64 - tag.length());
-			candidate = (base.length() > maxBase ? base.substring(0, maxBase) : base) + tag;
-		}
-		usedIds.add(candidate);
-		return candidate;
 	}
 
 	private static boolean looksLikeGroup(JsonObject object) {

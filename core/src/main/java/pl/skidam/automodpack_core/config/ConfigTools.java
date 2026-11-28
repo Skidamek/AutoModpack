@@ -200,6 +200,7 @@ public final class ConfigTools {
 	}
 
 	private static <T> T deserialize(JsonElement tree, Class<T> type, Gson gson) {
+		Rc7DocumentMigration.rewrite(tree, type);
 		try {
 			T value = gson.fromJson(tree, type);
 			if (value == null) throw new ConfigParseException("Configuration JSON produced null for " + type.getSimpleName());

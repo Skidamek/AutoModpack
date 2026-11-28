@@ -258,6 +258,39 @@ class GroupSelectionResolverTest {
 		assertTrue(bulk.turnedOffByConflict());
 	}
 
+	@Test
+	void togglingASavedEnableThatThePlatformCannotInstallClearsItInsteadOfRefusing() {
+		GroupManifest.Group linux = new GroupManifest.Group("Linux Runtime", "", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(ClientPlatform.LINUX), Map.of());
+		GroupManifest.Group windows = new GroupManifest.Group("Windows Runtime", "", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(ClientPlatform.WINDOWS), Map.of());
+		GroupManifest manifest = manifest(Map.of(), Map.of("linux", linux, "windows", windows));
+
+		// Saved on Windows, the enable cannot install here; the row stays clickable exactly so the player can clear it.
+		GroupSelectionResolver.SelectionUpdate cleared = GroupSelectionResolver.toggleGroup(manifest, SelectionIntent.ofEnabled(Set.of("windows")), "windows", ClientPlatform.LINUX);
+
+		assertEquals("", cleared.error());
+		assertEquals(Set.of(), cleared.intent().enabled());
+		assertEquals(Set.of(), cleared.resolution().selectedGroups());
+		assertEquals(Set.of(), cleared.turnedOff(), "a group that never installed has no turn-off notice");
+
+		// Clearing one saved enable leaves the rest alone, and enabling an unavailable group from here still refuses.
+		assertTrue(GroupSelectionResolver.resolve(manifest, cleared.intent(), ClientPlatform.LINUX).selectedGroups().isEmpty());
+		GroupSelectionResolver.SelectionUpdate refused = GroupSelectionResolver.toggleGroup(manifest, SelectionIntent.DEFAULTS, "windows", ClientPlatform.LINUX);
+		assertFalse(refused.error().isEmpty());
+		assertEquals(SelectionIntent.DEFAULTS, refused.intent());
+	}
+
+	@Test
+	void anExclusiveCategorysUnavailableSavedEnableIsClearedTheSameWay() {
+		GroupManifest.Group shader = new GroupManifest.Group("Windows Shaders", "", "visuals", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(ClientPlatform.WINDOWS), Map.of());
+		GroupManifest manifest = manifest(Map.of("visuals", new GroupManifest.Category("Visuals", "", CategoryPickMode.AT_MOST_ONE)), Map.of("shader", shader));
+
+		GroupSelectionResolver.SelectionUpdate cleared = GroupSelectionResolver.toggleGroup(manifest, new SelectionIntent(Set.of("shader"), Set.of(), ClientPlatform.LINUX), "shader", ClientPlatform.LINUX);
+
+		assertEquals("", cleared.error());
+		assertEquals(Set.of(), cleared.intent().enabled());
+		assertEquals(Set.of(), cleared.resolution().selectedGroups());
+	}
+
 	private static GroupManifest manifest(Map<String, GroupManifest.Category> categories, Map<String, GroupManifest.Group> groups) {
 		return new GroupManifest("abc1234", "", "", "", "", "", new LinkedHashMap<>(categories), new LinkedHashMap<>(groups));
 	}

@@ -304,6 +304,20 @@ public final class GroupSelectionResolver {
 		if (previous == null) return failure(current, null, "Current selection is invalid");
 
 		boolean currentlySelected = previous.selectedGroups().contains(groupId);
+		if (currentlySelected && previous.requiredGroups().contains(groupId))
+			return failure(current, previous, "Required by core modpack");
+
+		// A saved enable the current platform cannot install is still the player's own choice, so toggling it clears the
+		// choice instead of refusing: a pack that dropped the platform, or a platform override, must stay recoverable one
+		// group at a time, and the row is clickable exactly for that.
+		if (!currentlySelected && !group.supports(platform) && current.enabled().contains(groupId)) {
+			Set<String> enabled = new TreeSet<>(current.enabled());
+			enabled.remove(groupId);
+			Set<String> disabled = new TreeSet<>(current.disabled());
+			if (group.selection() == GroupSelectionMode.RECOMMENDED) disabled.add(groupId);
+			return settleTransition(manifest, current, previous, new SelectionIntent(enabled, disabled, current.platform()), Set.of(groupId), platform, false);
+		}
+
 		if (category != null && category.pick().isExclusive()) {
 			if (currentlySelected) {
 				if (category.pick() == CategoryPickMode.EXACTLY_ONE) return failure(current, previous, "This category requires keeping one option selected");
@@ -311,9 +325,6 @@ public final class GroupSelectionResolver {
 			}
 			return pickInCategory(manifest, current, group.category(), groupId, platform);
 		}
-
-		if (currentlySelected && previous.requiredGroups().contains(groupId))
-			return failure(current, previous, "Required by core modpack");
 
 		Set<String> enabled = new TreeSet<>(current.enabled());
 		Set<String> disabled = new TreeSet<>(current.disabled());
