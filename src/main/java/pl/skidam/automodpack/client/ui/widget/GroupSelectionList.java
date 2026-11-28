@@ -44,6 +44,11 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 	private static final int RADIO_SIZE = 13;
 	private static final int ACTION_BUTTON_HEIGHT = 16;
 	private static final int ICON_SIZE = 16;
+	/** The one text column every card uses, measured from the card's left edge past the checkbox, radio and padlock. */
+	private static final int CARD_TEXT_INSET = 26;
+	private static final int PADLOCK_WIDTH = 8;
+	private static final int PADLOCK_HEIGHT = 10;
+	private static final int FILES_BUTTON_WIDTH = 26;
 	private static final int HEADER_DIVIDER = 0x30FFFFFF;
 	private static final int RADIO_BORDER = 0xFF909090;
 	private static final int RADIO_BORDER_ACTIVE = 0xFFFFFFFF;
@@ -70,7 +75,7 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 	*//*?}*/
 
 	public static int filesButtonWidth() {
-		return ActionAreaLayout.BUTTON_HEIGHT;
+		return FILES_BUTTON_WIDTH;
 	}
 
 	public static int cardTextWidth(int rowWidth) {
@@ -327,7 +332,7 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 			this.primaryControl = card;
 			this.actionButton = null;
 			if (item.showFilesButton()) {
-				Button files = new GroupFilesButton(0, 0, filesWidth, filesLabel(), button -> onInspect.accept(item));
+				Button files = new GroupFilesButton(0, 0, filesWidth, CARD_HEIGHT, filesLabel(), button -> onInspect.accept(item));
 				VersionedScreen.setTooltip(files, filesLabel());
 				this.filesButton = files;
 				this.children = List.of(card, files);
@@ -423,7 +428,7 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 			int rowWidth = GroupSelectionList.this.getRowWidth();
 			if (actionButton != null) positionWidget(actionButton, x + rowWidth - actionButton.getWidth(), y + (ROW_HEIGHT - actionButton.getHeight()) / 2);
 			if (primaryControl != null) positionWidget(primaryControl, x + CHILD_INDENT, y);
-			if (filesButton != null) positionWidget(filesButton, x + rowWidth - filesButton.getWidth(), y + (CARD_HEIGHT - filesButton.getHeight()) / 2);
+			if (filesButton != null) positionWidget(filesButton, x + rowWidth - filesButton.getWidth(), y);
 		}
 
 		private static void positionWidget(AbstractWidget widget, int x, int y) {
@@ -437,8 +442,8 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 		}
 	}
 
-	/** {@code Select all} / {@code Clear}: a compact control that only shows a wash while hovered or focused. */
-	private static final class GroupActionButton extends GhostButton {
+	/** {@code Select all} / {@code Clear}: a compact control sharing the cards' neutral glass. */
+	private static final class GroupActionButton extends ListControlButton {
 		private final Font font;
 
 		private GroupActionButton(Font font, int x, int y, int width, int height, Component message, OnPress onPress) {
@@ -454,10 +459,10 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 		}
 	}
 
-	/** The row's folder control: our own icon texture, held by nothing but a hover wash. */
-	private static final class GroupFilesButton extends GhostButton {
-		private GroupFilesButton(int x, int y, int size, Component message, OnPress onPress) {
-			super(x, y, size, size, message, onPress);
+	/** The row's folder control: our own icon texture on the same full-height plate as the card beside it. */
+	private static final class GroupFilesButton extends ListControlButton {
+		private GroupFilesButton(int x, int y, int width, int height, Component message, OnPress onPress) {
+			super(x, y, width, height, message, onPress);
 		}
 
 		@Override
@@ -547,7 +552,7 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 						item.selected() ? CheckboxWidget.State.CHECKED : CheckboxWidget.State.UNCHECKED);
 			}
 
-			int textLeft = left + 26;
+			int textLeft = left + CARD_TEXT_INSET;
 			int textRight = left + width - 6;
 			String badgeText = item.badge().getString();
 			int badgeWidth = badgeText.isBlank() ? 0 : font.width(badgeText);
@@ -568,21 +573,24 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 			}
 		}
 
-		/** A group the player cannot touch: recessed wash, no indicator, muted text, and not even an outline to grab. */
+		/** A group the player cannot touch: framed hairline row, padlock in the indicator column, muted text on the card text column. */
 		private void renderReadOnlyCard(VersionedMatrices matrices, int left, int top, int width, int height) {
 			ListChrome.drawReadOnlyRow(matrices, left, top, width, height);
-			int textLeft = left + 10;
+			ListChrome.drawPadlock(matrices, left + 10, top + (height - PADLOCK_HEIGHT) / 2, ListChrome.TEXT_MUTED, RADIO_INNER_BG);
+			int textLeft = left + CARD_TEXT_INSET;
 			int textRight = left + width - 6;
 			String badgeText = item.badge().getString();
 			int badgeWidth = badgeText.isBlank() ? 0 : font.width(badgeText);
 			int titleMaxWidth = Math.max(1, textRight - textLeft - (badgeWidth > 0 ? badgeWidth + 6 : 0));
-			VersionedScreen.drawTextWithShadow(matrices, font, VersionedText.literal(VersionedScreen.truncateToWidth(font, item.title().getString(), titleMaxWidth)), textLeft, top + 6,
-					ListChrome.TEXT_READONLY_TITLE);
-			if (badgeWidth > 0) VersionedScreen.drawTextWithShadow(matrices, font, VersionedText.literal(badgeText), textRight - badgeWidth, top + 6, ListChrome.TEXT_MUTED);
 			String subtitleText = item.subtitle().getString();
-			if (!subtitleText.isBlank()) {
+			boolean hasSubtitle = !subtitleText.isBlank();
+			int titleY = hasSubtitle ? top + 5 : top + (height - font.lineHeight) / 2;
+			VersionedScreen.drawTextWithShadow(matrices, font, VersionedText.literal(VersionedScreen.truncateToWidth(font, item.title().getString(), titleMaxWidth)), textLeft, titleY,
+					ListChrome.TEXT_READONLY_TITLE);
+			if (badgeWidth > 0) VersionedScreen.drawTextWithShadow(matrices, font, VersionedText.literal(badgeText), textRight - badgeWidth, titleY, ListChrome.TEXT_MUTED);
+			if (hasSubtitle) {
 				VersionedScreen.drawTextWithShadow(matrices, font, VersionedText.literal(VersionedScreen.truncateToWidth(font, subtitleText, Math.max(1, textRight - textLeft))), textLeft,
-						top + 18, ListChrome.TEXT_READONLY_SUBTITLE);
+						top + 17, ListChrome.TEXT_READONLY_SUBTITLE);
 			}
 		}
 

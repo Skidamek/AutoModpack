@@ -13,9 +13,9 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 /*import com.mojang.blaze3d.vertex.PoseStack;
 *//*?}*/
 
-/** A control with no chrome until it is hovered or focused, so it reads as part of the row it sits beside. */
-abstract class GhostButton extends Button {
-	protected GhostButton(int x, int y, int width, int height, Component message, OnPress onPress) {
+/** A list control drawn with the same neutral glass as the rows it sits beside, so it belongs to that column. */
+abstract class ListControlButton extends Button {
+	protected ListControlButton(int x, int y, int width, int height, Component message, OnPress onPress) {
 		/*? if <1.19.3 {*/
 		/*super(x, y, width, height, message, onPress);
 		*//*?} else {*/
@@ -26,36 +26,36 @@ abstract class GhostButton extends Button {
 	/*? if >=26.1 {*/
 	@Override
 	protected void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-		renderGhost(new VersionedMatrices(graphics), mouseX, mouseY);
+		renderControl(new VersionedMatrices(graphics), mouseX, mouseY);
 	}
 	/*?} elif >=1.21.11 {*/
 	/*@Override
 	public void renderContents(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
-		renderGhost(new VersionedMatrices(graphics), mouseX, mouseY);
+		renderControl(new VersionedMatrices(graphics), mouseX, mouseY);
 	}
 	*//*?} elif >=1.20 {*/
 	/*@Override
 	protected void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
-		renderGhost(new VersionedMatrices(graphics), mouseX, mouseY);
+		renderControl(new VersionedMatrices(graphics), mouseX, mouseY);
 	}
 	*//*?} else {*/
 	/*@Override
 	public void renderButton(PoseStack matrices, int mouseX, int mouseY, float delta) {
-		renderGhost(new VersionedMatrices(), mouseX, mouseY);
+		renderControl(new VersionedMatrices(), mouseX, mouseY);
 	}
 	*//*?}*/
 
-	/** Draws this control's own content; the ghost wash under it is already painted when {@code highlighted}. */
+	/** Draws this control's own content; the neutral glass under it is already painted when {@code highlighted}. */
 	protected abstract void drawContent(VersionedMatrices matrices, int left, int top, int width, int height, boolean highlighted);
 
-	private void renderGhost(VersionedMatrices matrices, int mouseX, int mouseY) {
+	private void renderControl(VersionedMatrices matrices, int mouseX, int mouseY) {
 		int left = left();
 		int top = top();
 		int width = getWidth();
 		int height = getHeight();
 		boolean hovered = mouseX >= left && mouseX < left + width && mouseY >= top && mouseY < top + height;
 		boolean highlighted = this.active && (hovered || isFocused());
-		ListChrome.drawGhostControl(matrices, left, top, width, height, highlighted);
+		ListChrome.drawControl(matrices, left, top, width, height, highlighted, this.active);
 		drawContent(matrices, left, top, width, height, highlighted);
 	}
 

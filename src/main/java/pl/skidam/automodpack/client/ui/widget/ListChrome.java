@@ -31,9 +31,6 @@ public final class ListChrome {
 	public static final int ROW_BORDER = 0x33FFFFFF;
 	public static final int ROW_BORDER_HOVER = 0x99FFFFFF;
 	public static final int ROW_BORDER_DISABLED = 0x1EFFFFFF;
-	/** A control with no chrome at rest: only the hover/focus wash is ever visible. */
-	public static final int GHOST_HOVER_FILL = 0x2EFFFFFF;
-	public static final int GHOST_HOVER_BORDER = 0x66FFFFFF;
 	public static final int TEXT_MUTED = 0xFF9E9E9E;
 	public static final int TEXT_READONLY_TITLE = 0xFFC8C8C8;
 	public static final int TEXT_READONLY_SUBTITLE = 0xFF8E8E8E;
@@ -92,24 +89,36 @@ public final class ListChrome {
 		int fill = !active ? ROW_FILL_DISABLED : highlighted ? ROW_FILL_HOVER : selected ? ROW_FILL_SELECTED : ROW_FILL;
 		int border = !active ? ROW_BORDER_DISABLED : highlighted ? ROW_BORDER_HOVER : ROW_BORDER;
 		matrices.fill(x, y, x + width, y + height, fill);
+		drawOutline(matrices, x, y, width, height, border);
+	}
+
+	/** A row nobody can touch: a recessed wash inside a hairline frame, so it reads as a framed entry and not as a control. */
+	public static void drawReadOnlyRow(VersionedMatrices matrices, int x, int y, int width, int height) {
+		matrices.fill(x, y, x + width, y + height, ROW_FILL_READONLY);
+		drawOutline(matrices, x, y, width, height, ROW_BORDER_DISABLED);
+	}
+
+	/** A control beside a row, wearing the same neutral glass so it sits in the same plane as the cards it pairs with. */
+	public static void drawControl(VersionedMatrices matrices, int x, int y, int width, int height, boolean highlighted, boolean active) {
+		int fill = !active ? ROW_FILL_DISABLED : highlighted ? ROW_FILL_HOVER : ROW_FILL;
+		int border = !active ? ROW_BORDER_DISABLED : highlighted ? ROW_BORDER_HOVER : ROW_BORDER;
+		matrices.fill(x, y, x + width, y + height, fill);
+		drawOutline(matrices, x, y, width, height, border);
+	}
+
+	/** An 8x10 pixel padlock: shackle over a solid body with a keyhole punched through. */
+	public static void drawPadlock(VersionedMatrices matrices, int x, int y, int color, int keyholeColor) {
+		matrices.fill(x + 2, y, x + 6, y + 1, color);
+		matrices.fill(x + 1, y + 1, x + 2, y + 4, color);
+		matrices.fill(x + 6, y + 1, x + 7, y + 4, color);
+		matrices.fill(x, y + 4, x + 8, y + 10, color);
+		matrices.fill(x + 3, y + 6, x + 5, y + 8, keyholeColor);
+	}
+
+	private static void drawOutline(VersionedMatrices matrices, int x, int y, int width, int height, int border) {
 		matrices.fill(x, y, x + width, y + 1, border);
 		matrices.fill(x, y + height - 1, x + width, y + height, border);
 		matrices.fill(x, y + 1, x + 1, y + height - 1, border);
 		matrices.fill(x + width - 1, y + 1, x + width, y + height - 1, border);
-	}
-
-	/** A row nobody can touch: a recessed wash and no outline, so it never reads as a control. */
-	public static void drawReadOnlyRow(VersionedMatrices matrices, int x, int y, int width, int height) {
-		matrices.fill(x, y, x + width, y + height, ROW_FILL_READONLY);
-	}
-
-	/** A control that only exists on hover or focus; at rest it is invisible, so it never competes with vanilla's own buttons. */
-	public static void drawGhostControl(VersionedMatrices matrices, int x, int y, int width, int height, boolean highlighted) {
-		if (!highlighted) return;
-		matrices.fill(x, y, x + width, y + height, GHOST_HOVER_FILL);
-		matrices.fill(x, y, x + width, y + 1, GHOST_HOVER_BORDER);
-		matrices.fill(x, y + height - 1, x + width, y + height, GHOST_HOVER_BORDER);
-		matrices.fill(x, y + 1, x + 1, y + height - 1, GHOST_HOVER_BORDER);
-		matrices.fill(x + width - 1, y + 1, x + width, y + height - 1, GHOST_HOVER_BORDER);
 	}
 }
