@@ -26,267 +26,315 @@ public final class GroupSelectionResolver {
 	}
 
 	public static ResolvedSelection resolve(GroupManifest manifest, SelectionIntent intent, ClientPlatform platform) {
-		Objects.requireNonNull(manifest, "manifest");
-		Objects.requireNonNull(intent, "selection intent");
+		Resolution resolution = new Resolution(manifest, intent, platform);
+		resolution.markAvailability();
+		resolution.selectRequired();
+		resolution.selectChoosable();
+		resolution.resolveExclusiveCategories();
+		resolution.expandDependencies();
+		resolution.lockCoreDependencies();
+		resolution.rejectConflicts();
+		ResolvedSelection resolved = resolution.build();
+		if (!resolution.errors.isEmpty()) throw new SelectionResolutionException(resolution.errors.stream().distinct().toList(), resolved);
+		return resolved;
+	}
 
-		Map<String, GroupManifest.Group> groups = manifest.groups();
-		Map<String, GroupManifest.Category> categories = manifest.categories();
+	private record Conflicts(Map<String, List<String>> categories, Set<String> pairwise) {}
 
-		NavigableSet<String> staleGroups = new TreeSet<>();
-		for (String id : intent.enabled()) {
-			if (!groups.containsKey(id)) staleGroups.add(id);
+	private static final class Resolution {
+		private final GroupManifest manifest;
+		private final SelectionIntent intent;
+		private final ClientPlatform platform;
+		private final NavigableSet<String> staleGroups = new TreeSet<>();
+		private final Map<String, Set<GroupResolution.Reason>> reasons = new LinkedHashMap<>();
+		private final Map<String, Set<String>> related = new LinkedHashMap<>();
+		private final NavigableSet<String> selected = new TreeSet<>();
+		private final NavigableSet<String> coreRoots = new TreeSet<>();
+		private final NavigableSet<String> unavailable = new TreeSet<>();
+		private final NavigableSet<String> requestedUnavailable = new TreeSet<>();
+		private final Map<String, Set<String>> blockedBy = new LinkedHashMap<>();
+		private final List<String> errors = new ArrayList<>();
+		private final NavigableSet<String> requiredGroups = new TreeSet<>();
+		private final NavigableSet<String> dependencyGroups = new TreeSet<>();
+		private Map<String, List<String>> exclusiveMembers;
+		private Conflicts conflicts;
+
+		Resolution(GroupManifest manifest, SelectionIntent intent, ClientPlatform platform) {
+			Objects.requireNonNull(manifest, "manifest");
+			Objects.requireNonNull(intent, "selection intent");
+			this.manifest = manifest;
+			this.intent = intent;
+			this.platform = platform;
+
+			Map<String, GroupManifest.Group> groups = manifest.groups();
+			for (String id : intent.enabled()) {
+				if (!groups.containsKey(id)) staleGroups.add(id);
+			}
+
+			for (String id : groups.keySet()) {
+				reasons.put(id, new LinkedHashSet<>());
+				related.put(id, new LinkedHashSet<>());
+			}
 		}
 
-		Map<String, Set<GroupResolution.Reason>> reasons = new LinkedHashMap<>();
-		Map<String, Set<String>> related = new LinkedHashMap<>();
-		for (String id : groups.keySet()) {
-			reasons.put(id, new LinkedHashSet<>());
-			related.put(id, new LinkedHashSet<>());
-		}
-
-		NavigableSet<String> selected = new TreeSet<>();
-		NavigableSet<String> coreRoots = new TreeSet<>();
-		NavigableSet<String> unavailable = new TreeSet<>();
-		NavigableSet<String> requestedUnavailable = new TreeSet<>();
-		Map<String, Set<String>> blockedBy = new LinkedHashMap<>();
-		List<String> errors = new ArrayList<>();
-
-		for (var entry : groups.entrySet()) {
-			String id = entry.getKey();
-			if (!entry.getValue().supports(platform)) {
-				unavailable.add(id);
-				reasons.get(id).add(GroupResolution.Reason.PLATFORM_INCOMPATIBLE);
-			} else {
-				Set<String> badDeps = incompatibleTransitiveDeps(manifest, id, platform);
-				if (!badDeps.isEmpty()) blockedBy.put(id, badDeps);
+		void markAvailability() {
+			Map<String, GroupManifest.Group> groups = manifest.groups();
+			for (var entry : groups.entrySet()) {
+				String id = entry.getKey();
+				if (!entry.getValue().supports(platform)) {
+					unavailable.add(id);
+					reasons.get(id).add(GroupResolution.Reason.PLATFORM_INCOMPATIBLE);
+				} else {
+					Set<String> badDeps = incompatibleTransitiveDeps(manifest, id, platform);
+					if (!badDeps.isEmpty()) blockedBy.put(id, badDeps);
+				}
 			}
 		}
 
 		// REQUIRED groups: a platform-scoped one stays unavailable, not an error.
-		for (var entry : groups.entrySet()) {
-			String id = entry.getKey();
-			GroupManifest.Group group = entry.getValue();
-			if (group.selection() != GroupSelectionMode.REQUIRED) continue;
-			if (!group.supports(platform)) continue;
-			coreRoots.add(id);
-			if (blockedBy.containsKey(id)) {
-				errors.add("Required group '" + id + "' requires incompatible groups on " + platformLabel(platform) + ": " + String.join(", ", blockedBy.get(id)));
-			} else {
-				selected.add(id);
-				reasons.get(id).add(GroupResolution.Reason.REQUIRED);
+		void selectRequired() {
+			Map<String, GroupManifest.Group> groups = manifest.groups();
+			for (var entry : groups.entrySet()) {
+				String id = entry.getKey();
+				GroupManifest.Group group = entry.getValue();
+				if (group.selection() != GroupSelectionMode.REQUIRED) continue;
+				if (!group.supports(platform)) continue;
+				coreRoots.add(id);
+				if (blockedBy.containsKey(id)) {
+					errors.add("Required group '" + id + "' requires incompatible groups on " + platformLabel(platform) + ": " + String.join(", ", blockedBy.get(id)));
+				} else {
+					selected.add(id);
+					reasons.get(id).add(GroupResolution.Reason.REQUIRED);
+				}
 			}
 		}
 
 		// Uncategorized and ANY-category groups.
-		for (var entry : groups.entrySet()) {
-			String id = entry.getKey();
-			GroupManifest.Group group = entry.getValue();
-			if (!group.selection().choosable()) continue;
-			GroupManifest.Category cat = manifest.categoryOf(id);
-			if (cat != null && cat.pick().isExclusive()) continue;
+		void selectChoosable() {
+			Map<String, GroupManifest.Group> groups = manifest.groups();
+			for (var entry : groups.entrySet()) {
+				String id = entry.getKey();
+				GroupManifest.Group group = entry.getValue();
+				if (!group.selection().choosable()) continue;
+				GroupManifest.Category cat = manifest.categoryOf(id);
+				if (cat != null && cat.pick().isExclusive()) continue;
 
-			if (intent.enabled().contains(id)) {
-				if (!group.supports(platform)) {
-					requestedUnavailable.add(id);
-					reasons.get(id).add(GroupResolution.Reason.EXPLICIT_ENABLE_UNAVAILABLE);
-					errors.add("Requested group '" + id + "' is not available on " + platformLabel(platform));
-				} else if (blockedBy.containsKey(id)) {
-					requestedUnavailable.add(id);
-					reasons.get(id).add(GroupResolution.Reason.EXPLICIT_ENABLE_UNAVAILABLE);
-					errors.add("Requested group '" + id + "' requires incompatible groups on " + platformLabel(platform) + ": " + String.join(", ", blockedBy.get(id)));
-				} else {
-					selected.add(id);
-					reasons.get(id).add(GroupResolution.Reason.EXPLICIT_ENABLE);
-				}
-			} else if (group.selection() == GroupSelectionMode.RECOMMENDED) {
-				if (intent.disabled().contains(id)) {
-					reasons.get(id).add(GroupResolution.Reason.EXPLICIT_DISABLE);
-				} else if (group.supports(platform) && !blockedBy.containsKey(id)) {
-					selected.add(id);
-					reasons.get(id).add(GroupResolution.Reason.RECOMMENDED);
+				if (intent.enabled().contains(id)) {
+					if (!group.supports(platform)) {
+						requestedUnavailable.add(id);
+						reasons.get(id).add(GroupResolution.Reason.EXPLICIT_ENABLE_UNAVAILABLE);
+						errors.add("Requested group '" + id + "' is not available on " + platformLabel(platform));
+					} else if (blockedBy.containsKey(id)) {
+						requestedUnavailable.add(id);
+						reasons.get(id).add(GroupResolution.Reason.EXPLICIT_ENABLE_UNAVAILABLE);
+						errors.add("Requested group '" + id + "' requires incompatible groups on " + platformLabel(platform) + ": " + String.join(", ", blockedBy.get(id)));
+					} else {
+						selected.add(id);
+						reasons.get(id).add(GroupResolution.Reason.EXPLICIT_ENABLE);
+					}
+				} else if (group.selection() == GroupSelectionMode.RECOMMENDED) {
+					if (intent.disabled().contains(id)) {
+						reasons.get(id).add(GroupResolution.Reason.EXPLICIT_DISABLE);
+					} else if (group.supports(platform) && !blockedBy.containsKey(id)) {
+						selected.add(id);
+						reasons.get(id).add(GroupResolution.Reason.RECOMMENDED);
+					}
 				}
 			}
 		}
 
 		// Exclusive categories.
-		Map<String, List<String>> exclusiveMembers = exclusiveCategoryMembers(manifest);
-		for (var catEntry : exclusiveMembers.entrySet()) {
-			String catId = catEntry.getKey();
-			GroupManifest.Category cat = categories.get(catId);
-			List<String> compatible = new ArrayList<>();
-			for (String id : catEntry.getValue()) {
-				GroupManifest.Group group = groups.get(id);
-				if (!group.supports(platform)) {
-					if (intent.enabled().contains(id)) {
-						requestedUnavailable.add(id);
-						reasons.get(id).add(GroupResolution.Reason.EXPLICIT_ENABLE_UNAVAILABLE);
-						errors.add("Requested group '" + id + "' in category '" + catId + "' is not available on " + platformLabel(platform));
+		void resolveExclusiveCategories() {
+			Map<String, GroupManifest.Group> groups = manifest.groups();
+			Map<String, GroupManifest.Category> categories = manifest.categories();
+			exclusiveMembers = exclusiveCategoryMembers(manifest);
+			for (var catEntry : exclusiveMembers.entrySet()) {
+				String catId = catEntry.getKey();
+				GroupManifest.Category cat = categories.get(catId);
+				List<String> compatible = new ArrayList<>();
+				for (String id : catEntry.getValue()) {
+					GroupManifest.Group group = groups.get(id);
+					if (!group.supports(platform)) {
+						if (intent.enabled().contains(id)) {
+							requestedUnavailable.add(id);
+							reasons.get(id).add(GroupResolution.Reason.EXPLICIT_ENABLE_UNAVAILABLE);
+							errors.add("Requested group '" + id + "' in category '" + catId + "' is not available on " + platformLabel(platform));
+						}
+					} else if (blockedBy.containsKey(id)) {
+						if (intent.enabled().contains(id)) {
+							requestedUnavailable.add(id);
+							reasons.get(id).add(GroupResolution.Reason.EXPLICIT_ENABLE_UNAVAILABLE);
+							errors.add("Requested group '" + id + "' in category '" + catId + "' requires incompatible groups on " + platformLabel(platform) + ": "
+									+ String.join(", ", blockedBy.get(id)));
+						}
+					} else {
+						compatible.add(id);
 					}
-				} else if (blockedBy.containsKey(id)) {
-					if (intent.enabled().contains(id)) {
-						requestedUnavailable.add(id);
-						reasons.get(id).add(GroupResolution.Reason.EXPLICIT_ENABLE_UNAVAILABLE);
-						errors.add("Requested group '" + id + "' in category '" + catId + "' requires incompatible groups on " + platformLabel(platform) + ": "
-								+ String.join(", ", blockedBy.get(id)));
+				}
+
+				List<String> explicit = compatible.stream().filter(intent.enabled()::contains).toList();
+				if (explicit.size() > 1) {
+					for (String id : explicit) {
+						reasons.get(id).add(GroupResolution.Reason.EXCLUSIVE_CONFLICT);
+						for (String other : explicit) if (!other.equals(id)) related.get(id).add(other);
+					}
+					errors.add("Multiple groups selected in exclusive category '" + catId + "': " + String.join(", ", explicit));
+				} else if (explicit.size() == 1) {
+					String winner = explicit.get(0);
+					selected.add(winner);
+					reasons.get(winner).add(GroupResolution.Reason.EXPLICIT_ENABLE);
+					for (String id : compatible) {
+						if (!id.equals(winner) && groups.get(id).selection() == GroupSelectionMode.RECOMMENDED && intent.disabled().contains(id))
+							reasons.get(id).add(GroupResolution.Reason.EXPLICIT_DISABLE);
 					}
 				} else {
-					compatible.add(id);
-				}
-			}
-
-			List<String> explicit = compatible.stream().filter(intent.enabled()::contains).toList();
-			if (explicit.size() > 1) {
-				for (String id : explicit) {
-					reasons.get(id).add(GroupResolution.Reason.EXCLUSIVE_CONFLICT);
-					for (String other : explicit) if (!other.equals(id)) related.get(id).add(other);
-				}
-				errors.add("Multiple groups selected in exclusive category '" + catId + "': " + String.join(", ", explicit));
-			} else if (explicit.size() == 1) {
-				String winner = explicit.get(0);
-				selected.add(winner);
-				reasons.get(winner).add(GroupResolution.Reason.EXPLICIT_ENABLE);
-				for (String id : compatible) {
-					if (!id.equals(winner) && groups.get(id).selection() == GroupSelectionMode.RECOMMENDED && intent.disabled().contains(id))
-						reasons.get(id).add(GroupResolution.Reason.EXPLICIT_DISABLE);
-				}
-			} else {
-				List<String> recommended = new ArrayList<>();
-				for (String id : compatible) {
-					GroupManifest.Group group = groups.get(id);
-					if (group.selection() != GroupSelectionMode.RECOMMENDED) continue;
-					if (intent.disabled().contains(id)) reasons.get(id).add(GroupResolution.Reason.EXPLICIT_DISABLE);
-					else recommended.add(id);
-				}
-				if (recommended.size() > 1) {
-					for (String id : recommended) {
-						reasons.get(id).add(GroupResolution.Reason.EXCLUSIVE_CONFLICT);
-						for (String other : recommended) if (!other.equals(id)) related.get(id).add(other);
-					}
-					errors.add("Exclusive category '" + catId + "' has multiple RECOMMENDED defaults: " + String.join(", ", recommended));
-				} else if (recommended.size() == 1) {
-					String winner = recommended.get(0);
-					selected.add(winner);
-					reasons.get(winner).add(GroupResolution.Reason.RECOMMENDED);
-				} else if (cat.pick() == CategoryPickMode.EXACTLY_ONE && !compatible.isEmpty()) {
-					String fallback = null;
+					List<String> recommended = new ArrayList<>();
 					for (String id : compatible) {
-						if (!intent.disabled().contains(id)) {
-							fallback = id;
-							break;
-						}
+						GroupManifest.Group group = groups.get(id);
+						if (group.selection() != GroupSelectionMode.RECOMMENDED) continue;
+						if (intent.disabled().contains(id)) reasons.get(id).add(GroupResolution.Reason.EXPLICIT_DISABLE);
+						else recommended.add(id);
 					}
-					if (fallback != null) {
-						selected.add(fallback);
-						reasons.get(fallback).add(GroupResolution.Reason.CATEGORY_DEFAULT);
-					} else {
-						errors.add("Category '" + catId + "' requires selecting one option");
+					if (recommended.size() > 1) {
+						for (String id : recommended) {
+							reasons.get(id).add(GroupResolution.Reason.EXCLUSIVE_CONFLICT);
+							for (String other : recommended) if (!other.equals(id)) related.get(id).add(other);
+						}
+						errors.add("Exclusive category '" + catId + "' has multiple RECOMMENDED defaults: " + String.join(", ", recommended));
+					} else if (recommended.size() == 1) {
+						String winner = recommended.get(0);
+						selected.add(winner);
+						reasons.get(winner).add(GroupResolution.Reason.RECOMMENDED);
+					} else if (cat.pick() == CategoryPickMode.EXACTLY_ONE && !compatible.isEmpty()) {
+						String fallback = null;
+						for (String id : compatible) {
+							if (!intent.disabled().contains(id)) {
+								fallback = id;
+								break;
+							}
+						}
+						if (fallback != null) {
+							selected.add(fallback);
+							reasons.get(fallback).add(GroupResolution.Reason.CATEGORY_DEFAULT);
+						} else {
+							errors.add("Category '" + catId + "' requires selecting one option");
+						}
 					}
 				}
 			}
 		}
 
 		// Dependency closure; tracks core-locked and dependency groups.
-		NavigableSet<String> requiredGroups = new TreeSet<>(coreRoots);
-		NavigableSet<String> dependencyGroups = new TreeSet<>();
+		void expandDependencies() {
+			Map<String, GroupManifest.Group> groups = manifest.groups();
+			requiredGroups.addAll(coreRoots);
 
-		ArrayDeque<String> queue = new ArrayDeque<>(selected);
-		Set<String> expanded = new HashSet<>();
-		while (!queue.isEmpty()) {
-			String parent = queue.removeFirst();
-			if (!expanded.add(parent)) continue;
-			boolean parentFromCore = requiredGroups.contains(parent);
-			for (String dep : groups.get(parent).requires()) {
-				GroupManifest.Group depGroup = groups.get(dep);
-				if (depGroup == null) {
-					errors.add("Group '" + parent + "' requires missing group '" + dep + "'");
-					continue;
+			ArrayDeque<String> queue = new ArrayDeque<>(selected);
+			Set<String> expanded = new HashSet<>();
+			while (!queue.isEmpty()) {
+				String parent = queue.removeFirst();
+				if (!expanded.add(parent)) continue;
+				boolean parentFromCore = requiredGroups.contains(parent);
+				for (String dep : groups.get(parent).requires()) {
+					GroupManifest.Group depGroup = groups.get(dep);
+					if (depGroup == null) {
+						errors.add("Group '" + parent + "' requires missing group '" + dep + "'");
+						continue;
+					}
+					if (!depGroup.supports(platform)) {
+						blockedBy.computeIfAbsent(parent, ignored -> new LinkedHashSet<>()).add(dep);
+						errors.add("Group '" + parent + "' requires '" + dep + "', which is not available on " + platformLabel(platform));
+						continue;
+					}
+					selected.add(dep);
+					dependencyGroups.add(dep);
+					if (parentFromCore) requiredGroups.add(dep);
+					reasons.get(dep).add(GroupResolution.Reason.DEPENDENCY);
+					related.get(dep).add(parent);
+					queue.addLast(dep);
 				}
-				if (!depGroup.supports(platform)) {
-					blockedBy.computeIfAbsent(parent, ignored -> new LinkedHashSet<>()).add(dep);
-					errors.add("Group '" + parent + "' requires '" + dep + "', which is not available on " + platformLabel(platform));
-					continue;
-				}
-				selected.add(dep);
-				dependencyGroups.add(dep);
-				if (parentFromCore) requiredGroups.add(dep);
-				reasons.get(dep).add(GroupResolution.Reason.DEPENDENCY);
-				related.get(dep).add(parent);
-				queue.addLast(dep);
 			}
 		}
+
 		// Re-propagate core-locked when a non-core group reached a dependency first.
-		ArrayDeque<String> coreQueue = new ArrayDeque<>(coreRoots);
-		Set<String> coreVisited = new HashSet<>();
-		while (!coreQueue.isEmpty()) {
-			String coreId = coreQueue.removeFirst();
-			if (!coreVisited.add(coreId)) continue;
-			GroupManifest.Group coreGroup = groups.get(coreId);
-			if (coreGroup == null) continue;
-			for (String dep : coreGroup.requires()) {
-				if (selected.contains(dep) && requiredGroups.add(dep)) coreQueue.addLast(dep);
+		void lockCoreDependencies() {
+			Map<String, GroupManifest.Group> groups = manifest.groups();
+			ArrayDeque<String> coreQueue = new ArrayDeque<>(coreRoots);
+			Set<String> coreVisited = new HashSet<>();
+			while (!coreQueue.isEmpty()) {
+				String coreId = coreQueue.removeFirst();
+				if (!coreVisited.add(coreId)) continue;
+				GroupManifest.Group coreGroup = groups.get(coreId);
+				if (coreGroup == null) continue;
+				for (String dep : coreGroup.requires()) {
+					if (selected.contains(dep) && requiredGroups.add(dep)) coreQueue.addLast(dep);
+				}
 			}
 		}
 
 		// Reject exclusive categories and conflicting pairs that dependency expansion produced.
-		Map<String, List<String>> categoryConflicts = new LinkedHashMap<>();
-		for (var catEntry : exclusiveMembers.entrySet()) {
-			String catId = catEntry.getKey();
-			List<String> chosenInCat = new ArrayList<>();
-			for (String id : catEntry.getValue()) if (selected.contains(id)) chosenInCat.add(id);
-			if (chosenInCat.size() > 1) {
-				categoryConflicts.put(catId, chosenInCat);
-				errors.add("Exclusive category '" + catId + "' cannot install multiple groups together: " + String.join(", ", chosenInCat));
+		void rejectConflicts() {
+			Map<String, List<String>> categoryConflicts = new LinkedHashMap<>();
+			for (var catEntry : exclusiveMembers.entrySet()) {
+				String catId = catEntry.getKey();
+				List<String> chosenInCat = new ArrayList<>();
+				for (String id : catEntry.getValue()) if (selected.contains(id)) chosenInCat.add(id);
+				if (chosenInCat.size() > 1) {
+					categoryConflicts.put(catId, chosenInCat);
+					errors.add("Exclusive category '" + catId + "' cannot install multiple groups together: " + String.join(", ", chosenInCat));
+				}
 			}
-		}
 
-		Set<String> pairwiseConflicts = new TreeSet<>();
-		for (String first : selected) for (String second : manifest.conflictsOf(first)) {
-			if (first.compareTo(second) >= 0 || !selected.contains(second)) continue;
-			pairwiseConflicts.add(first);
-			pairwiseConflicts.add(second);
-			reasons.get(first).add(GroupResolution.Reason.PAIRWISE_CONFLICT);
-			reasons.get(second).add(GroupResolution.Reason.PAIRWISE_CONFLICT);
-			related.get(first).add(second);
-			related.get(second).add(first);
-			errors.add("Groups '" + first + "' and '" + second + "' conflict with each other");
-		}
-
-		NavigableMap<String, GroupResolution> groupResolutions = new TreeMap<>();
-		for (var entry : groups.entrySet()) {
-			String id = entry.getKey();
-			GroupManifest.Group group = entry.getValue();
-			String catId = group.category();
-			List<String> catConflicts = catId.isEmpty() ? List.of() : categoryConflicts.getOrDefault(catId, List.of());
-
-			GroupResolution.Status status;
-			if (pairwiseConflicts.contains(id)) {
-				status = GroupResolution.Status.CONFLICT;
-			} else if (catConflicts.size() > 1 && catConflicts.contains(id)) {
-				status = GroupResolution.Status.CONFLICT;
-				reasons.get(id).add(GroupResolution.Reason.EXCLUSIVE_CONFLICT);
-				for (String other : catConflicts) if (!other.equals(id)) related.get(id).add(other);
-			} else if (unavailable.contains(id)) {
-				status = GroupResolution.Status.UNAVAILABLE;
-			} else if (blockedBy.containsKey(id)) {
-				status = GroupResolution.Status.BLOCKED;
-				reasons.get(id).add(GroupResolution.Reason.BLOCKED_BY_DEPENDENCY);
-				related.get(id).addAll(blockedBy.get(id));
-			} else if (selected.contains(id)) {
-				status = GroupResolution.Status.SELECTED;
-			} else if (reasons.get(id).contains(GroupResolution.Reason.EXPLICIT_DISABLE)) {
-				status = GroupResolution.Status.EXCLUDED;
-			} else if (reasons.get(id).contains(GroupResolution.Reason.EXCLUSIVE_CONFLICT)) {
-				status = GroupResolution.Status.CONFLICT;
-			} else {
-				status = GroupResolution.Status.AVAILABLE;
-				if (group.selection() == GroupSelectionMode.AUTOMATIC) reasons.get(id).add(GroupResolution.Reason.AUTOMATIC_UNUSED);
+			Set<String> pairwiseConflicts = new TreeSet<>();
+			for (String first : selected) for (String second : manifest.conflictsOf(first)) {
+				if (first.compareTo(second) >= 0 || !selected.contains(second)) continue;
+				pairwiseConflicts.add(first);
+				pairwiseConflicts.add(second);
+				reasons.get(first).add(GroupResolution.Reason.PAIRWISE_CONFLICT);
+				reasons.get(second).add(GroupResolution.Reason.PAIRWISE_CONFLICT);
+				related.get(first).add(second);
+				related.get(second).add(first);
+				errors.add("Groups '" + first + "' and '" + second + "' conflict with each other");
 			}
-			groupResolutions.put(id, new GroupResolution(id, status, reasons.get(id), related.get(id)));
+			conflicts = new Conflicts(categoryConflicts, pairwiseConflicts);
 		}
 
-		ResolvedSelection resolution = new ResolvedSelection(intent, selected, staleGroups, requiredGroups, dependencyGroups, unavailable, requestedUnavailable, groupResolutions);
-		if (!errors.isEmpty()) throw new SelectionResolutionException(errors.stream().distinct().toList(), resolution);
-		return resolution;
+		ResolvedSelection build() {
+			Map<String, GroupManifest.Group> groups = manifest.groups();
+			NavigableMap<String, GroupResolution> groupResolutions = new TreeMap<>();
+			for (var entry : groups.entrySet()) {
+				String id = entry.getKey();
+				GroupManifest.Group group = entry.getValue();
+				String catId = group.category();
+				List<String> catConflicts = catId.isEmpty() ? List.of() : conflicts.categories().getOrDefault(catId, List.of());
+
+				GroupResolution.Status status;
+				if (conflicts.pairwise().contains(id)) {
+					status = GroupResolution.Status.CONFLICT;
+				} else if (catConflicts.size() > 1 && catConflicts.contains(id)) {
+					status = GroupResolution.Status.CONFLICT;
+					reasons.get(id).add(GroupResolution.Reason.EXCLUSIVE_CONFLICT);
+					for (String other : catConflicts) if (!other.equals(id)) related.get(id).add(other);
+				} else if (unavailable.contains(id)) {
+					status = GroupResolution.Status.UNAVAILABLE;
+				} else if (blockedBy.containsKey(id)) {
+					status = GroupResolution.Status.BLOCKED;
+					reasons.get(id).add(GroupResolution.Reason.BLOCKED_BY_DEPENDENCY);
+					related.get(id).addAll(blockedBy.get(id));
+				} else if (selected.contains(id)) {
+					status = GroupResolution.Status.SELECTED;
+				} else if (reasons.get(id).contains(GroupResolution.Reason.EXPLICIT_DISABLE)) {
+					status = GroupResolution.Status.EXCLUDED;
+				} else if (reasons.get(id).contains(GroupResolution.Reason.EXCLUSIVE_CONFLICT)) {
+					status = GroupResolution.Status.CONFLICT;
+				} else {
+					status = GroupResolution.Status.AVAILABLE;
+					if (group.selection() == GroupSelectionMode.AUTOMATIC) reasons.get(id).add(GroupResolution.Reason.AUTOMATIC_UNUSED);
+				}
+				groupResolutions.put(id, new GroupResolution(id, status, reasons.get(id), related.get(id)));
+			}
+			return new ResolvedSelection(intent, selected, staleGroups, requiredGroups, dependencyGroups, unavailable, requestedUnavailable, groupResolutions);
+		}
 	}
 
 	public static SelectionUpdate toggleGroup(GroupManifest manifest, SelectionIntent current, String groupId, ClientPlatform platform) {
