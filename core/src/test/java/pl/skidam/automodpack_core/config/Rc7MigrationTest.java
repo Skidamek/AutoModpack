@@ -17,10 +17,10 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 
-class Rc7DocumentMigrationTest {
+class Rc7MigrationTest {
 	@Test
 	void migratesThePolicyOfALegacyHeadDocument() {
-		GenerationJsons.HeadDocumentFields head = ConfigTools.parse(RC7_HEAD_DOCUMENT, GenerationJsons.HeadDocumentFields.class, Rc7DocumentMigration::headDocument);
+		GenerationJsons.HeadDocumentFields head = ConfigTools.parse(RC7_HEAD_DOCUMENT, GenerationJsons.HeadDocumentFields.class, Rc7PolicyMigration::headDocument);
 
 		GroupManifest policy = GroupManifestValidator.validate(head.policy);
 
@@ -31,7 +31,7 @@ class Rc7DocumentMigrationTest {
 
 	@Test
 	void aCurrentHeadDocumentPassesThroughUnchanged() {
-		GenerationJsons.HeadDocumentFields head = ConfigTools.parse(CURRENT_HEAD_DOCUMENT, GenerationJsons.HeadDocumentFields.class, Rc7DocumentMigration::headDocument);
+		GenerationJsons.HeadDocumentFields head = ConfigTools.parse(CURRENT_HEAD_DOCUMENT, GenerationJsons.HeadDocumentFields.class, Rc7PolicyMigration::headDocument);
 
 		assertEquals("core", head.policy.groups.get("main").category);
 		assertEquals(GroupSelectionMode.REQUIRED, head.policy.groups.get("main").selection);
@@ -39,7 +39,7 @@ class Rc7DocumentMigrationTest {
 
 	@Test
 	void migratesALegacyPolicyDocument() {
-		ModpackJsons.CompleteModpackContentFields policy = ConfigTools.parse(RC7_POLICY_DOCUMENT, ModpackJsons.CompleteModpackContentFields.class, Rc7DocumentMigration::policyDocument);
+		ModpackJsons.CompleteModpackContentFields policy = ConfigTools.parse(RC7_POLICY_DOCUMENT, ModpackJsons.CompleteModpackContentFields.class, Rc7PolicyMigration::policyDocument);
 
 		GroupManifest manifest = GroupManifestValidator.validate(policy);
 
@@ -52,7 +52,7 @@ class Rc7DocumentMigrationTest {
 		Path projection = temporaryDirectory.resolve("generation-projection.json");
 		Files.writeString(projection, RC7_HEAD_DOCUMENT, StandardCharsets.UTF_8);
 
-		Rc7DocumentMigration.migrateProjection(projection);
+		Rc7PolicyMigration.migrateProjection(projection);
 
 		GenerationJsons.HeadDocumentFields head = ConfigTools.read(projection, GenerationJsons.HeadDocumentFields.class).orElseThrow();
 		assertEquals("core", head.policy.groups.get("main").category);
@@ -64,7 +64,7 @@ class Rc7DocumentMigrationTest {
 		Path projection = temporaryDirectory.resolve("generation-projection.json");
 		Files.writeString(projection, CURRENT_HEAD_DOCUMENT, StandardCharsets.UTF_8);
 
-		Rc7DocumentMigration.migrateProjection(projection);
+		Rc7PolicyMigration.migrateProjection(projection);
 
 		assertEquals(CURRENT_HEAD_DOCUMENT.strip(), Files.readString(projection, StandardCharsets.UTF_8).strip());
 	}
@@ -74,11 +74,9 @@ class Rc7DocumentMigrationTest {
 		Path state = temporaryDirectory.resolve("active-state.json");
 		Files.writeString(state, RC7_ACTIVE_STATE_WITH_CATEGORY, StandardCharsets.UTF_8);
 
-		Rc7DocumentMigration.migrateActiveState(state, lookup(null));
+		Rc7ClientSelectionMigration.migrateActiveState(state, lookup(null));
 
 		ClientStorageJsons.ClientGenerationStateFields migrated = ConfigTools.read(state, ClientStorageJsons.ClientGenerationStateFields.class).orElseThrow();
-		// The subscription stood for every group in "Visuals": the plain optional one joins the explicit pick, the
-		// windows-only one stays out on this linux pointer, and the always-installed one needs no pick.
 		assertEquals(List.of("optional", "picked"), migrated.selection.enabled);
 		assertEquals(List.of(), migrated.selection.disabled);
 		assertEquals("linux", migrated.selection.platform);
@@ -100,7 +98,7 @@ class Rc7DocumentMigrationTest {
 				""";
 		Files.writeString(state, oldState, StandardCharsets.UTF_8);
 
-		Rc7DocumentMigration.migrateActiveState(state, lookup(policyManifest()));
+		Rc7ClientSelectionMigration.migrateActiveState(state, lookup(policyManifest()));
 
 		ClientStorageJsons.ClientGenerationStateFields migrated = ConfigTools.read(state, ClientStorageJsons.ClientGenerationStateFields.class).orElseThrow();
 		assertEquals(List.of("extras"), migrated.selection.enabled);
@@ -115,7 +113,7 @@ class Rc7DocumentMigrationTest {
 				""";
 		Files.writeString(state, oldState, StandardCharsets.UTF_8);
 
-		assertThrows(IOException.class, () -> Rc7DocumentMigration.migrateActiveState(state, new Rc7DocumentMigration.PolicyLookup() {
+		assertThrows(IOException.class, () -> Rc7ClientSelectionMigration.migrateActiveState(state, new Rc7ClientSelectionMigration.PolicyLookup() {
 			@Override
 			public GroupManifest generation(String modpackId, String contentToken) throws IOException {
 				throw new IOException("No generation catalogue is available");
@@ -130,8 +128,8 @@ class Rc7DocumentMigrationTest {
 		assertEquals(oldState, Files.readString(state, StandardCharsets.UTF_8));
 	}
 
-	private static Rc7DocumentMigration.PolicyLookup lookup(GroupManifest manifest) {
-		return new Rc7DocumentMigration.PolicyLookup() {
+	private static Rc7ClientSelectionMigration.PolicyLookup lookup(GroupManifest manifest) {
+		return new Rc7ClientSelectionMigration.PolicyLookup() {
 			@Override
 			public GroupManifest generation(String modpackId, String contentToken) {
 				return manifest;
@@ -145,7 +143,7 @@ class Rc7DocumentMigrationTest {
 	}
 
 	private static GroupManifest policyManifest() {
-		return GroupManifestValidator.validate(ConfigTools.parse(RC7_POLICY_DOCUMENT, ModpackJsons.CompleteModpackContentFields.class, Rc7DocumentMigration::policyDocument));
+		return GroupManifestValidator.validate(ConfigTools.parse(RC7_POLICY_DOCUMENT, ModpackJsons.CompleteModpackContentFields.class, Rc7PolicyMigration::policyDocument));
 	}
 
 	/** The same policy in both shapes; the group carries no files, so both name the same (empty) content token. */

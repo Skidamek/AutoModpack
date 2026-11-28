@@ -7,12 +7,9 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.TreeMap;
-import java.util.function.Predicate;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -23,47 +20,26 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import pl.skidam.automodpack_core.modpack.ModpackId;
-import pl.skidam.automodpack_core.modpack.group.CategoryPickMode;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 
-/**
- * Upgrades the documents a v5.0.0-rc.7 build persisted in an older shape. Files this build owns outright - the client
- * active state and the server generation projection - convert in place once at their owner's initialization, with a
- * log receipt. Bytes that are address-checked elsewhere never converge: a head mirror must keep the served bytes
- * verbatim behind its etag, and a policy object's sha1 is its address, so those rewrite on the parsed tree at their
- * document's own read entry instead. Documents already in the current shape pass through untouched.
- */
-public final class Rc7DocumentMigration {
+public final class Rc7ClientSelectionMigration {
 	public interface PolicyLookup {
 		GroupManifest generation(String modpackId, String contentToken) throws IOException;
 
 		GroupManifest latest(String modpackId) throws IOException;
 	}
 
-	private static final Logger LOGGER = LogManager.getLogger(Rc7DocumentMigration.class);
+	private static final Logger LOGGER = LogManager.getLogger(Rc7ClientSelectionMigration.class);
 	private static final List<String> LEGACY_SELECTED_GROUPS = List.of("selectedGroups", "requestedGroups");
 	private static final List<String> LEGACY_EXCLUDED_GROUPS = List.of("excludedGroups");
 	private static final List<String> LEGACY_SELECTED_CATEGORIES = List.of("selectedCategories", "requestedCategories");
 	private static final String LEGACY_SELECTED_PLATFORM = "selectedPlatform";
-	private Rc7DocumentMigration() {}
 
-	/** Rewrites the rc.7 policy one head document carries, on the parsed tree before binding; true when it changed. */
-	public static boolean headDocument(JsonObject document) {
-		JsonElement policy = document.get("policy");
-		return policy != null && policy.isJsonObject() && manifest(policy.getAsJsonObject());
-	}
+	private Rc7ClientSelectionMigration() {}
 
-	/**
-	 * Rewrites one rc.7 policy document on the parsed tree before binding; true when it changed. Policy objects are
-	 * content-addressed, so they convert at read and never converge on disk.
-	 */
-	public static boolean policyDocument(JsonObject document) {
-		return manifest(document);
-	}
-
-	/** Migrates the active pointer before readers start; unresolved category picks leave the original file intact. */
+	/** Keeps the source file intact when a category pick cannot be resolved. */
 	public static void migrateActiveState(Path file, PolicyLookup policies) throws IOException {
 		JsonObject document = readObject(file);
 		if (document == null || !activeState(document, policies)) return;
@@ -71,7 +47,7 @@ public final class Rc7DocumentMigration {
 		LOGGER.info("Migrated legacy rc.7 client active state to the current shape: {}", file);
 	}
 
-	/** Migrates the old desire store under the client storage lock, keeping its requested groups and expanding its own category choices. */
+	/** Caller must hold ClientStorageMutation while migrating the desired-selection store. */
 	public static void migrateClientSelections(Path file, PolicyLookup policies) throws IOException {
 		JsonObject document = readObject(file);
 		if (document == null) return;
@@ -106,18 +82,9 @@ public final class Rc7DocumentMigration {
 		LOGGER.info("Migrated legacy rc.7 client group selections: {}", file);
 	}
 
-	/** Upgrades the server generation projection rc.7 left behind, in place, once, before the store's first load; the projection is the served head document. */
-	public static void migrateProjection(Path file) throws IOException {
-		JsonObject migrated = migrateFile(file, Rc7DocumentMigration::headDocument);
-		if (migrated != null) {
-			ConfigTools.writeAtomicCompact(file, migrated);
-			LOGGER.info("Migrated legacy rc.7 server generation projection to the current shape: {}", file);
-		}
-	}
-
 	private static boolean activeState(JsonObject document, PolicyLookup policies) throws IOException {
 		JsonElement manifestElement = document.get("manifest");
-		boolean converted = manifestElement != null && manifestElement.isJsonObject() && manifest(manifestElement.getAsJsonObject());
+		boolean converted = manifestElement != null && manifestElement.isJsonObject() && Rc7PolicyMigration.policyDocument(manifestElement.getAsJsonObject());
 		List<String> selectedCategories = strings(document, LEGACY_SELECTED_CATEGORIES);
 		if (selectedCategories != null && !selectedCategories.isEmpty()) {
 			GroupManifest catalogue;
@@ -145,81 +112,6 @@ public final class Rc7DocumentMigration {
 		return GroupManifestValidator.validate(ConfigTools.parse(manifest.toString(), ModpackJsons.CompleteModpackContentFields.class));
 	}
 
-	/** Parses the file and applies the upgrade; null when the file is absent, unreadable, or already current - unreadable content stays put for the strict read to report. */
-	private static JsonObject migrateFile(Path file, Predicate<JsonObject> shapes) throws IOException {
-		if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return null;
-		JsonElement tree;
-		try {
-			tree = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8));
-		} catch (IOException | RuntimeException unreadable) {
-			return null;
-		}
-		if (!tree.isJsonObject()) return null;
-		JsonObject document = tree.getAsJsonObject();
-		try {
-			return shapes.test(document) ? document : null;
-		} catch (RuntimeException invalid) {
-			return null;
-		}
-	}
-
-	/** rc.7 categories were keyed by display name and held the group declarations. */
-	private static boolean manifest(JsonObject document) {
-		JsonElement categories = document.get("categories");
-		if (document.has("groups") || categories == null || !categories.isJsonObject()) return false;
-		JsonObject groups = new JsonObject();
-		JsonObject migratedCategories = new JsonObject();
-		Set<String> usedCategoryIds = new LinkedHashSet<>();
-		for (var categoryEntry : categories.getAsJsonObject().entrySet()) {
-			if (!categoryEntry.getValue().isJsonObject())
-				throw new ConfigTools.ConfigParseException("A rc.7 manifest category must map group IDs to declarations: " + categoryEntry.getKey());
-			JsonObject categoryGroups = categoryEntry.getValue().getAsJsonObject();
-			if (categoryGroups.isEmpty()) continue;
-			String rawName = categoryEntry.getKey();
-			String categoryId = rawName.isBlank() ? "" : CategoryIds.slugify(rawName, usedCategoryIds);
-			if (!categoryId.isEmpty()) migratedCategories.add(categoryId, category(rawName));
-			for (var groupEntry : categoryGroups.entrySet()) {
-				if (groups.has(groupEntry.getKey())) throw new ConfigTools.ConfigParseException("A rc.7 manifest declares group '" + groupEntry.getKey() + "' more than once");
-				groups.add(groupEntry.getKey(), group(groupEntry.getKey(), groupEntry.getValue(), categoryId));
-			}
-		}
-		document.add("categories", migratedCategories);
-		document.add("groups", groups);
-		return true;
-	}
-
-	private static JsonObject category(String rawName) {
-		JsonObject category = new JsonObject();
-		category.addProperty("name", rawName);
-		category.addProperty("description", "");
-		category.addProperty("pick", CategoryPickMode.ANY.name());
-		return category;
-	}
-
-	/** The rc.7 flag pair becomes a selection mode; {@code breaksWith} becomes {@code conflicts}. */
-	private static JsonObject group(String id, JsonElement declaration, String categoryId) {
-		if (!declaration.isJsonObject()) throw new ConfigTools.ConfigParseException("A rc.7 manifest group must be an object: " + id);
-		JsonObject legacy = declaration.getAsJsonObject();
-		if (!legacy.has("required") || !legacy.has("defaultSelected"))
-			throw new ConfigTools.ConfigParseException("A rc.7 manifest group without its selection flags cannot be read: " + id);
-		JsonObject group = new JsonObject();
-		copy(legacy, "displayName", group, "name");
-		copy(legacy, "description", group, "description");
-		if (!categoryId.isEmpty()) group.addProperty("category", categoryId);
-		group.addProperty("selection", GroupSelectionMigration.fromLegacyPair(legacy, "Group '" + id + "'").name());
-		copy(legacy, "requires", group, "requires");
-		copy(legacy, "breaksWith", group, "conflicts");
-		copy(legacy, "compatiblePlatforms", group, "compatiblePlatforms");
-		copy(legacy, "files", group, "files");
-		return group;
-	}
-
-	private static void copy(JsonObject source, String sourceKey, JsonObject target, String targetKey) {
-		JsonElement value = source.get(sourceKey);
-		if (value != null && !value.isJsonNull()) target.add(targetKey, value);
-	}
-
-	/** rc.7 stored three flat lists and a platform; the pointer now nests one selection object. */
 	private static boolean activePointer(JsonObject document, GroupManifest catalogue, ClientPlatform platform) throws IOException {
 		if (document.has("selection")) return false;
 		List<String> selectedGroups = strings(document, LEGACY_SELECTED_GROUPS);
@@ -278,11 +170,14 @@ public final class Rc7DocumentMigration {
 	}
 
 	private static ClientPlatform platform(JsonObject document, String key) {
-		JsonElement platform = document.get(key);
-		if (platform == null || platform.isJsonNull()) return null;
-		if (!platform.isJsonPrimitive() || !platform.getAsJsonPrimitive().isString())
+		JsonElement value = document.get(key);
+		return value == null || value.isJsonNull() ? null : platform(value, key);
+	}
+
+	private static ClientPlatform platform(JsonElement value, String key) {
+		if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString())
 			throw new ConfigTools.ConfigParseException("A rc.7 selection has a non-string '" + key + "'");
-		String raw = platform.getAsString().strip();
+		String raw = value.getAsString().strip();
 		return raw.isEmpty() ? null : ClientPlatform.parse(raw);
 	}
 
@@ -310,16 +205,15 @@ public final class Rc7DocumentMigration {
 		return array;
 	}
 
-	/** Null when the key is absent, empty when the list is. */
 	private static List<String> strings(JsonObject document, List<String> keys) {
 		for (String key : keys) {
 			JsonElement element = document.get(key);
 			if (element == null || element.isJsonNull()) continue;
-			if (!element.isJsonArray()) throw new ConfigTools.ConfigParseException("A rc.7 active pointer has a non-array '" + key + "'");
+			if (!element.isJsonArray()) throw new ConfigTools.ConfigParseException("A rc.7 selection has a non-array '" + key + "'");
 			List<String> values = new ArrayList<>();
 			for (JsonElement item : element.getAsJsonArray()) {
 				if (!item.isJsonPrimitive() || !item.getAsJsonPrimitive().isString())
-					throw new ConfigTools.ConfigParseException("A rc.7 active pointer has a non-string entry in '" + key + "'");
+					throw new ConfigTools.ConfigParseException("A rc.7 selection has a non-string entry in '" + key + "'");
 				values.add(item.getAsString());
 			}
 			return values;

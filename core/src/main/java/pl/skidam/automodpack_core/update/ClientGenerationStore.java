@@ -23,7 +23,7 @@ import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.GenerationJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
-import pl.skidam.automodpack_core.config.Rc7DocumentMigration;
+import pl.skidam.automodpack_core.config.Rc7PolicyMigration;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.candidate.PackOwnedFiles;
 import pl.skidam.automodpack_core.modpack.generation.ContentTree;
@@ -394,7 +394,7 @@ public final class ClientGenerationStore {
 		requirePolicyObject(hash);
 		Path object = storage.objectFile(hash);
 		try {
-			ModpackJsons.CompleteModpackContentFields fields = ConfigTools.read(object, ModpackJsons.CompleteModpackContentFields.class, Rc7DocumentMigration::policyDocument)
+			ModpackJsons.CompleteModpackContentFields fields = ConfigTools.read(object, ModpackJsons.CompleteModpackContentFields.class, Rc7PolicyMigration::policyDocument)
 					.orElseThrow(() -> new IOException("Client policy document is empty: " + object));
 			return GroupManifestValidator.validate(fields);
 		} catch (RuntimeException e) {

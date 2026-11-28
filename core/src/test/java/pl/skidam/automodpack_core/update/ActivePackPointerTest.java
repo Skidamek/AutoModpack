@@ -15,7 +15,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
-import pl.skidam.automodpack_core.config.Rc7DocumentMigration;
+import pl.skidam.automodpack_core.config.Rc7ClientSelectionMigration;
 import pl.skidam.automodpack_core.modpack.group.CategoryPickMode;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
@@ -29,7 +29,7 @@ class ActivePackPointerTest {
 		Path stateFile = temporaryDirectory.resolve("active-state.json");
 		Files.writeString(stateFile, RC7_ACTIVE_STATE, StandardCharsets.UTF_8);
 
-		Rc7DocumentMigration.migrateActiveState(stateFile, new Rc7DocumentMigration.PolicyLookup() {
+		Rc7ClientSelectionMigration.migrateActiveState(stateFile, new Rc7ClientSelectionMigration.PolicyLookup() {
 			@Override
 			public GroupManifest generation(String modpackId, String contentToken) {
 				throw new AssertionError("The pointer embeds its catalogue");
@@ -72,7 +72,6 @@ class ActivePackPointerTest {
 		assertEquals(List.of(), state.selection.disabled);
 		assertEquals("linux", state.selection.platform);
 
-		// The migration converged the pointer in place: the current shape is on disk, and the legacy read is not a second path.
 		String converged = Files.readString(stateFile, StandardCharsets.UTF_8);
 		assertFalse(converged.contains("selectedGroups"), converged);
 		assertEquals(state.manifest.groups.keySet(), new ActivePackPointer(stateFile).read().manifest.groups.keySet());

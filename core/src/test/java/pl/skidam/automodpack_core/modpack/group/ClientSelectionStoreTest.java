@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.config.ConfigTools;
-import pl.skidam.automodpack_core.config.Rc7DocumentMigration;
+import pl.skidam.automodpack_core.config.Rc7ClientSelectionMigration;
 import pl.skidam.automodpack_core.config.SelectionJsons;
 
 class ClientSelectionStoreTest {
@@ -77,7 +77,7 @@ class ClientSelectionStoreTest {
 				  }
 				}
 				""", StandardCharsets.UTF_8);
-		Rc7DocumentMigration.migrateClientSelections(path, policyLookup());
+		Rc7ClientSelectionMigration.migrateClientSelections(path, policyLookup());
 
 		ClientSelectionStore store = new ClientSelectionStore(path);
 
@@ -95,7 +95,6 @@ class ClientSelectionStoreTest {
 		assertEquals("linux", selection.platform);
 		assertFalse(rewritten.contains("requestedCategories"), rewritten);
 
-		// The migrated document is a plain v2 read from now on.
 		assertEquals(intent, store.get("abc1234").orElseThrow());
 	}
 
@@ -121,7 +120,7 @@ class ClientSelectionStoreTest {
 				  "selection": {"enabled": ["old-applied"], "disabled": ["applied-off"], "platform": "linux"}
 				}
 				""", StandardCharsets.UTF_8);
-		Rc7DocumentMigration.migrateClientSelections(path, policyLookup());
+		Rc7ClientSelectionMigration.migrateClientSelections(path, policyLookup());
 
 		SelectionIntent intent = new ClientSelectionStore(path).get("abc1234").orElseThrow();
 
@@ -130,11 +129,11 @@ class ClientSelectionStoreTest {
 		assertEquals(ClientPlatform.LINUX, intent.platform());
 	}
 
-	private static Rc7DocumentMigration.PolicyLookup policyLookup() {
+	private static Rc7ClientSelectionMigration.PolicyLookup policyLookup() {
 		GroupManifest manifest = new GroupManifest("abc1234", "Test Pack", "", "fabric", "", "1.21.1",
 				Map.of("visuals", new GroupManifest.Category("Visuals", "", CategoryPickMode.ANY)),
 				Map.of("category-member", new GroupManifest.Group("Member", "", "visuals", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of())));
-		return new Rc7DocumentMigration.PolicyLookup() {
+		return new Rc7ClientSelectionMigration.PolicyLookup() {
 			@Override
 			public GroupManifest generation(String modpackId, String contentToken) {
 				return manifest;

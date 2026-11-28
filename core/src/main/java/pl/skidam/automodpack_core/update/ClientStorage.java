@@ -22,7 +22,7 @@ import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.ClientConfigStore;
 import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.config.ConfigTools;
-import pl.skidam.automodpack_core.config.Rc7DocumentMigration;
+import pl.skidam.automodpack_core.config.Rc7ClientSelectionMigration;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
@@ -522,7 +522,7 @@ public final class ClientStorage {
 		FileTrees.createManagedDirectory(stateHistoryTreesDirectory(), "instance trees");
 		ClientGenerationStore generations = new ClientGenerationStore(this);
 		ClientStorageMutation.run(this, () -> {
-			Rc7DocumentMigration.PolicyLookup policies = new Rc7DocumentMigration.PolicyLookup() {
+			Rc7ClientSelectionMigration.PolicyLookup policies = new Rc7ClientSelectionMigration.PolicyLookup() {
 				@Override
 				public GroupManifest generation(String modpackId, String contentToken) throws IOException {
 					return generations.manifestForGeneration(modpackId, contentToken);
@@ -537,8 +537,8 @@ public final class ClientStorage {
 					return generations.newestDocument(modpackId, null).manifest();
 				}
 			};
-			Rc7DocumentMigration.migrateActiveState(stateFile, policies);
-			Rc7DocumentMigration.migrateClientSelections(selectionFile, policies);
+			Rc7ClientSelectionMigration.migrateActiveState(stateFile, policies);
+			Rc7ClientSelectionMigration.migrateClientSelections(selectionFile, policies);
 			return null;
 		});
 		// The only place a durable migration runs, under the mutation lock: a reader that rewrote state made every
