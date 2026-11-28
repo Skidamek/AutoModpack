@@ -23,6 +23,7 @@ import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.GenerationJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
+import pl.skidam.automodpack_core.config.Rc7DocumentMigration;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.candidate.PackOwnedFiles;
 import pl.skidam.automodpack_core.modpack.generation.ContentTree;
@@ -43,6 +44,7 @@ import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.ImmutableFiles;
+import pl.skidam.automodpack_core.utils.ModpackContentTools;
 import pl.skidam.automodpack_core.utils.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
 
@@ -232,8 +234,8 @@ public final class ClientGenerationStore {
 		Path journal = storage.historyJournalFile(state.modpackId);
 		if (!Files.isRegularFile(head, LinkOption.NOFOLLOW_LINKS) || !Files.isRegularFile(journal, LinkOption.NOFOLLOW_LINKS))
 			throw new IOException("The active modpack's mirror is incomplete: " + state.modpackId);
-		GenerationJsons.HeadDocumentFields headFields = ConfigTools.read(head, GenerationJsons.HeadDocumentFields.class)
-				.orElseThrow(() -> new IOException("The active modpack's head document is empty: " + head));
+		GenerationJsons.HeadDocumentFields headFields = ModpackContentTools.readHeadDocument(head);
+		if (headFields == null) throw new IOException("The active modpack's head document is empty: " + head);
 		if (!sameGeneration(state, headFields))
 			throw new IOException("The active modpack's mirror head names a different generation than the active state: " + state.modpackId);
 		GroupManifest manifest = policyDocument(headFields.policySha1);
@@ -388,7 +390,7 @@ public final class ClientGenerationStore {
 		requirePolicyObject(hash);
 		Path object = storage.objectFile(hash);
 		try {
-			ModpackJsons.CompleteModpackContentFields fields = ConfigTools.read(object, ModpackJsons.CompleteModpackContentFields.class)
+			ModpackJsons.CompleteModpackContentFields fields = ConfigTools.read(object, ModpackJsons.CompleteModpackContentFields.class, Rc7DocumentMigration::policyDocument)
 					.orElseThrow(() -> new IOException("Client policy document is empty: " + object));
 			return GroupManifestValidator.validate(fields);
 		} catch (RuntimeException e) {

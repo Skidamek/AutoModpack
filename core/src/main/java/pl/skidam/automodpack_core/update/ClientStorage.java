@@ -21,6 +21,7 @@ import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.ClientConfigStore;
 import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.config.ConfigTools;
+import pl.skidam.automodpack_core.config.Rc7DocumentMigration;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
@@ -516,6 +517,12 @@ public final class ClientStorage {
 		FileTrees.createManagedDirectory(historyDirectory, "client journal mirrors");
 		FileTrees.createManagedDirectory(stateHistoryDirectory, "client state history");
 		FileTrees.createManagedDirectory(stateHistoryTreesDirectory(), "instance trees");
+		// The rc.7 active state converts before anything reads it: a legacy shape cannot bind, and the index import
+		// below resolves the applied selection through it.
+		ClientStorageMutation.run(this, () -> {
+			Rc7DocumentMigration.migrateActiveState(stateFile);
+			return null;
+		});
 		// The only place a durable migration runs, under the mutation lock: a reader that rewrote state made every
 		// unlocked caller a writer, and two processes racing the index dropped each other's entries.
 		GeneratedCopyState.migrateLegacyTree(this);

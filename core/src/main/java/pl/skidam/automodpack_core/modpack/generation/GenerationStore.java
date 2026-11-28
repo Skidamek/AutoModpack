@@ -26,6 +26,7 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.GenerationJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
+import pl.skidam.automodpack_core.config.Rc7DocumentMigration;
 import pl.skidam.automodpack_core.modpack.candidate.ModpackCandidate;
 import pl.skidam.automodpack_core.modpack.candidate.ServerObjectStore;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
@@ -60,6 +61,7 @@ public final class GenerationStore {
 
 	private Journal journal;
 	private Current current;
+	private boolean projectionMigrated;
 
 	public GenerationStore(Path root, Path objectsDirectory) {
 		this(root, objectsDirectory, new DataRootResolver.Location(objectsDirectory.getParent(), legacyOwnerId(objectsDirectory),
@@ -188,6 +190,11 @@ public final class GenerationStore {
 	 * loud log before the rebuild below recreates the projection.
 	 */
 	private Current loadFromProjection(boolean repairing) throws IOException {
+		if (!projectionMigrated) {
+			projectionMigrated = true;
+			// The projection is the served head document, so this convergence also updates what clients fetch.
+			Rc7DocumentMigration.migrateProjection(projectionFile);
+		}
 		Function<GenerationJsons.HeadDocumentFields, GenerationJsons.HeadDocumentFields> complete = document -> {
 			if (document.policy == null || document.ownershipLedger == null) throw new IllegalArgumentException("Projection document is missing its policy or ownership ledger");
 			return document;
@@ -478,7 +485,7 @@ public final class GenerationStore {
 			// nowhere else, so bytes that no longer hash to their name would otherwise replay into hosting truth.
 			byte[] bytes = Files.readAllBytes(object);
 			if (!HashUtils.sha1(bytes).equalsIgnoreCase(policySha1)) throw new Journal.UnusableContentException("Policy document content does not match its address: " + policySha1);
-			return GroupManifestValidator.validate(ConfigTools.parse(new String(bytes, StandardCharsets.UTF_8), ModpackJsons.CompleteModpackContentFields.class));
+			return GroupManifestValidator.validate(ConfigTools.parse(new String(bytes, StandardCharsets.UTF_8), ModpackJsons.CompleteModpackContentFields.class, Rc7DocumentMigration::policyDocument));
 		} catch (RuntimeException e) {
 			throw new Journal.UnusableContentException("Policy document is unusable: " + policySha1, e);
 		}

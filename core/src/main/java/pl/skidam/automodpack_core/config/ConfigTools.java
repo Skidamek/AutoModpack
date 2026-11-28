@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -70,7 +71,7 @@ public final class ConfigTools {
 		GsonBuilder builder = new GsonBuilder().disableHtmlEscaping().setPrettyPrinting();
 		CUSTOM_JSON_ADAPTERS.forEach(builder::registerTypeAdapter);
 		STRICT_INTEGRAL_DESERIALIZERS.forEach(builder::registerTypeAdapter);
-		return strictEnums(builder).registerTypeAdapterFactory(Rc7DocumentMigration.factory()).create();
+		return strictEnums(builder).create();
 	}
 
 	private static Gson buildHumanGson() {
@@ -87,13 +88,32 @@ public final class ConfigTools {
 
 	public static <T> Optional<T> read(Path path, Class<T> type) {
 		if (!Files.isRegularFile(path)) return Optional.empty();
+		return Optional.of(deserialize(readTree(path, type), type, GSON));
+	}
+
+	/**
+	 * Reads like {@link #read}, letting the document's reader rewrite an older persisted shape on the parsed tree
+	 * before binding - the seam for shapes whose bytes can never converge on disk, because a mirror keeps the served
+	 * bytes verbatim behind its etag and a content-addressed object's hash is its address.
+	 */
+	public static <T> Optional<T> read(Path path, Class<T> type, Consumer<JsonObject> legacyShapes) {
+		if (!Files.isRegularFile(path)) return Optional.empty();
+		return Optional.of(deserialize(legacyShapes(readTree(path, type), legacyShapes), type, GSON));
+	}
+
+	private static JsonElement readTree(Path path, Class<?> type) {
 		String json;
 		try {
 			json = Files.readString(path, StandardCharsets.UTF_8);
 		} catch (IOException e) {
 			throw new ConfigException("Failed to read configuration " + path.toAbsolutePath().normalize(), e);
 		}
-		return Optional.of(deserialize(parseTree(json, type), type, GSON));
+		return parseTree(json, type);
+	}
+
+	private static JsonElement legacyShapes(JsonElement tree, Consumer<JsonObject> legacyShapes) {
+		if (tree.isJsonObject()) legacyShapes.accept(tree.getAsJsonObject());
+		return tree;
 	}
 
 	public static <T> T readOrCreate(Path path, Class<T> type, Supplier<T> defaults) {
@@ -183,6 +203,11 @@ public final class ConfigTools {
 
 	public static <T> T parse(String json, Class<T> type) {
 		return deserialize(parseTree(json, type), type, GSON);
+	}
+
+	/** Parses like {@link #parse}, with the same reader-supplied rewrite of older persisted shapes as {@link #read(Path, Class, Consumer)}. */
+	public static <T> T parse(String json, Class<T> type, Consumer<JsonObject> legacyShapes) {
+		return deserialize(legacyShapes(parseTree(json, type), legacyShapes), type, GSON);
 	}
 
 	/** Human {@code .conf} JSON: enum names match without regard to case, unknown names still fail. */

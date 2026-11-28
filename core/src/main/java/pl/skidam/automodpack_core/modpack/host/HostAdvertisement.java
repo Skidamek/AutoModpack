@@ -10,7 +10,6 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.Environment;
-import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.GenerationJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
@@ -23,6 +22,7 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionResolver;
 import pl.skidam.automodpack_core.modpack.group.ResolvedSelection;
 import pl.skidam.automodpack_core.modpack.group.SelectedTreeComposer;
+import pl.skidam.automodpack_core.utils.ModpackContentTools;
 
 /** Builds the pre-serialized host advertisement served by GET /advertise. */
 public final class HostAdvertisement {
@@ -46,7 +46,7 @@ public final class HostAdvertisement {
 		Path headPath = hosting == null ? null : hosting.get(GenerationHosting.HEAD_DOCUMENT_KEY);
 		if (headPath != null && Files.isRegularFile(headPath)) {
 			try {
-				GenerationJsons.HeadDocumentFields head = ConfigTools.parse(Files.readString(headPath, StandardCharsets.UTF_8), GenerationJsons.HeadDocumentFields.class);
+				GenerationJsons.HeadDocumentFields head = ModpackContentTools.readHeadDocument(headPath);
 				if (head != null && head.policy != null) {
 					ad.route = config != null && config.modpackHost ? WireJsons.RouteFields.fromServerConfig(config) : null;
 					populateFromHead(ad, head);

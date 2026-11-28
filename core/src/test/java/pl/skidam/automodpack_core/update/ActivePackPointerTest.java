@@ -15,6 +15,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
+import pl.skidam.automodpack_core.config.Rc7DocumentMigration;
 import pl.skidam.automodpack_core.modpack.group.CategoryPickMode;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 
@@ -26,6 +27,8 @@ class ActivePackPointerTest {
 	void readsTheActiveStateV5Rc7LeftBehind() throws Exception {
 		Path stateFile = temporaryDirectory.resolve("active-state.json");
 		Files.writeString(stateFile, RC7_ACTIVE_STATE, StandardCharsets.UTF_8);
+
+		Rc7DocumentMigration.migrateActiveState(stateFile);
 
 		ClientStorageJsons.ClientGenerationStateFields state = new ActivePackPointer(stateFile).read();
 
@@ -58,10 +61,9 @@ class ActivePackPointerTest {
 		assertEquals(List.of(), state.selection.disabled);
 		assertEquals("linux", state.selection.platform);
 
-		// The next write of the pointer publishes the current shape, so the legacy read is not a second path.
-		new ActivePackPointer(stateFile).setDetached("abc1234", true);
-		String rewritten = Files.readString(stateFile, StandardCharsets.UTF_8);
-		assertFalse(rewritten.contains("selectedGroups"), rewritten);
+		// The migration converged the pointer in place: the current shape is on disk, and the legacy read is not a second path.
+		String converged = Files.readString(stateFile, StandardCharsets.UTF_8);
+		assertFalse(converged.contains("selectedGroups"), converged);
 		assertEquals(state.manifest.groups.keySet(), new ActivePackPointer(stateFile).read().manifest.groups.keySet());
 	}
 
