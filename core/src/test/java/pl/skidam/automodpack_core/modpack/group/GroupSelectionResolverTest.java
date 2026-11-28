@@ -191,8 +191,6 @@ class GroupSelectionResolverTest {
 		GroupManifest.Group zoom = new GroupManifest.Group("", "", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of(), Set.of());
 		GroupManifest manifest = manifest(Map.of(), Map.of("audio", audio, "zoom", zoom));
 
-		assertTrue(manifest.conflicts("audio", "zoom"));
-		assertTrue(manifest.conflicts("zoom", "audio"));
 		assertEquals(Set.of("zoom"), manifest.conflictsOf("audio"));
 		assertEquals(Set.of("audio"), manifest.conflictsOf("zoom"));
 

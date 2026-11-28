@@ -58,14 +58,7 @@ public record GroupManifest(
 		return category == null || category.name().isBlank() ? categoryId : category.name();
 	}
 
-	/** Conflicts are declared on one side only; this makes the relation symmetric. */
-	public boolean conflicts(String first, String second) {
-		Group group = groups.get(first);
-		Group other = groups.get(second);
-		if (group == null || other == null || first.equals(second)) return false;
-		return group.conflicts().contains(second) || other.conflicts().contains(first);
-	}
-
+	/** Conflicts are declared on one side only; this returns the other side too. */
 	public Set<String> conflictsOf(String groupId) {
 		Set<String> conflicts = new TreeSet<>();
 		if (!groups.containsKey(groupId)) return conflicts;

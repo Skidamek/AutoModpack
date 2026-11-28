@@ -11,7 +11,6 @@ import java.util.TreeSet;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
-import pl.skidam.automodpack_core.modpack.group.GroupResolution;
 import pl.skidam.automodpack_core.modpack.group.ResolvedSelection;
 import pl.skidam.automodpack_core.update.UpdatePlan.Conflict;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
@@ -48,7 +47,7 @@ public final class UpdatePreview {
 		Objects.requireNonNull(decision, "reconciliation decision");
 		GroupConsequences consequences = selection == null
 				? new GroupConsequences(Set.of(), Set.of(), Set.of())
-				: new GroupConsequences(selection.intent().enabled(), selection.selectedGroups(), selection.staleGroups(), selection.groupResolutions());
+				: new GroupConsequences(selection.selectedGroups(), selection.staleGroups(), Set.of());
 		return new UpdatePreview(decision, consequences, patchNotes, journal, mode, decision.consequences(), Map.of(), List.of(), null);
 	}
 
@@ -106,8 +105,7 @@ public final class UpdatePreview {
 	}
 
 	public UpdatePreview withNewGroups(Set<String> newGroups) {
-		GroupConsequences updated = new GroupConsequences(groupConsequences.explicitGroups(), groupConsequences.resolvedGroups(),
-				groupConsequences.staleGroups(), newGroups, groupConsequences.resolutions());
+		GroupConsequences updated = new GroupConsequences(groupConsequences.resolvedGroups(), groupConsequences.staleGroups(), newGroups);
 		return new UpdatePreview(decision, updated, patchNotes, journal, mode, changeSet, featureNames, unownedLocalMods, remainingWireBytes);
 	}
 
@@ -208,21 +206,11 @@ public final class UpdatePreview {
 
 	public record Summary(int changedFiles, int removedFiles, int preservedFiles, int unsafeFiles, int otherEffects) {}
 
-	public record GroupConsequences(Set<String> explicitGroups, Set<String> resolvedGroups, Set<String> staleGroups, Set<String> newGroups, Map<String, GroupResolution> resolutions) {
-		public GroupConsequences(Set<String> explicitGroups, Set<String> resolvedGroups, Set<String> staleGroups) {
-			this(explicitGroups, resolvedGroups, staleGroups, Set.of(), Map.of());
-		}
-
-		public GroupConsequences(Set<String> explicitGroups, Set<String> resolvedGroups, Set<String> staleGroups, Map<String, GroupResolution> resolutions) {
-			this(explicitGroups, resolvedGroups, staleGroups, Set.of(), resolutions);
-		}
-
+	public record GroupConsequences(Set<String> resolvedGroups, Set<String> staleGroups, Set<String> newGroups) {
 		public GroupConsequences {
-			explicitGroups = immutable(explicitGroups);
 			resolvedGroups = immutable(resolvedGroups);
 			staleGroups = immutable(staleGroups);
 			newGroups = immutable(newGroups);
-			resolutions = Map.copyOf(new TreeMap<>(resolutions == null ? Map.of() : resolutions));
 		}
 
 		private static Set<String> immutable(Set<String> values) {

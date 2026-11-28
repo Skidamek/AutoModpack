@@ -8,8 +8,4 @@ public enum CategoryPickMode {
 	public boolean isExclusive() {
 		return this != ANY;
 	}
-
-	public boolean isMandatory() {
-		return this == EXACTLY_ONE;
-	}
 }
