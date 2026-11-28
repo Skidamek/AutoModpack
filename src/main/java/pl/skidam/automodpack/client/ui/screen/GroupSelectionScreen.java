@@ -28,7 +28,6 @@ import pl.skidam.automodpack_core.modpack.group.CategoryPickMode;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupResolution;
-import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionResolver;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionSummary;
 import pl.skidam.automodpack_core.modpack.group.ResolvedSelection;
@@ -342,18 +341,16 @@ public class GroupSelectionScreen extends VersionedScreen {
 	private GroupSelectionList.Item includedGroupItem(String groupId) {
 		GroupManifest.Group group = groups.get(groupId);
 		GroupResolution explanation = resolution.resolution(groupId);
-		MutableComponent title = VersionedText.literal(manifest.displayName(groupId)).withStyle(ChatFormatting.AQUA);
-		MutableComponent badge = VersionedText.literal(UiFormat.plural(group.files().size(), "automodpack.selection.metrics", UiFormat.formatSize(groupBytes(group))).getString())
-				.withStyle(ChatFormatting.GRAY);
-		Component subtitle = includedSubtitle(group, explanation);
+		Component title = VersionedText.literal(manifest.displayName(groupId));
+		Component badge = VersionedText.literal(UiFormat.plural(group.files().size(), "automodpack.selection.metrics", UiFormat.formatSize(groupBytes(group))).getString());
+		Component subtitle = includedSubtitle(explanation);
 		Component tooltip = cardTooltip(groupId, group, explanation, subtitle);
-		return new GroupSelectionList.Item(GroupSelectionList.Kind.CHECKBOX_GROUP, groupId, group.category(), title, subtitle, badge, tooltip, true, false, true, "", ACCENT_DEFAULT);
+		return new GroupSelectionList.Item(GroupSelectionList.Kind.INCLUDED_GROUP, groupId, group.category(), title, subtitle, badge, tooltip, true, false, true, "", 0);
 	}
 
-	private Component includedSubtitle(GroupManifest.Group group, GroupResolution explanation) {
-		if (group.selection() == GroupSelectionMode.REQUIRED) return VersionedText.text("automodpack.selection.required").withStyle(ChatFormatting.AQUA);
-		if (explanation != null && !explanation.relatedGroups().isEmpty()) return VersionedText.text("automodpack.selection.dependencyNamed", names(explanation.relatedGroups())).withStyle(ChatFormatting.AQUA);
-		return VersionedText.text("automodpack.selection.required").withStyle(ChatFormatting.AQUA);
+	private Component includedSubtitle(GroupResolution explanation) {
+		if (explanation != null && !explanation.relatedGroups().isEmpty()) return VersionedText.text("automodpack.selection.dependencyNamed", names(explanation.relatedGroups()));
+		return VersionedText.text("automodpack.selection.required");
 	}
 
 	private GroupSelectionList.Item categoryHeaderItem(String catId, GroupManifest.Category cat, List<String> members) {

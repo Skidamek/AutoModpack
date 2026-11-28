@@ -42,7 +42,7 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 	private static final int CARD_HEIGHT = 32;
 	private static final int CHILD_INDENT = 8;
 	private static final int RADIO_SIZE = 13;
-	private static final int ACTION_BUTTON_HEIGHT = 18;
+	private static final int ACTION_BUTTON_HEIGHT = 16;
 	private static final int ICON_SIZE = 16;
 	private static final int HEADER_DIVIDER = 0x30FFFFFF;
 	private static final int RADIO_BORDER = 0xFF909090;
@@ -238,6 +238,7 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 		String subtitle = item.subtitle().getString();
 		if (!subtitle.isBlank()) text.append(" | ").append(subtitle);
 		if (item.kind() == Kind.HEADER) return new RowView(text.toString(), !item.actionLabel().isBlank(), null, false);
+		if (item.kind() == Kind.INCLUDED_GROUP) return new RowView(text.toString(), false, null, false);
 		return new RowView(text.toString(), item.canToggle(), item.selected(), false);
 	}
 
@@ -288,7 +289,8 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 	public enum Kind {
 		HEADER,
 		CHECKBOX_GROUP,
-		RADIO_GROUP
+		RADIO_GROUP,
+		INCLUDED_GROUP
 	}
 
 	public final class Entry extends ContainerObjectSelectionList.Entry<Entry> {
@@ -435,8 +437,8 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 		}
 	}
 
-	/** {@code Select all} / {@code Clear}: a compact flat pill sized to its label. */
-	private static final class GroupActionButton extends FlatButton {
+	/** {@code Select all} / {@code Clear}: a compact control that only shows a wash while hovered or focused. */
+	private static final class GroupActionButton extends GhostButton {
 		private final Font font;
 
 		private GroupActionButton(Font font, int x, int y, int width, int height, Component message, OnPress onPress) {
@@ -447,13 +449,13 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 		@Override
 		protected void drawContent(VersionedMatrices matrices, int left, int top, int width, int height, boolean highlighted) {
 			String label = VersionedScreen.truncateToWidth(font, getMessage().getString(), Math.max(1, width - 6));
-			VersionedScreen.drawTextWithShadow(matrices, font, VersionedText.literal(label), left + (width - font.width(label)) / 2, top + (height - font.lineHeight) / 2,
-					active ? TextColors.WHITE : ListChrome.CARD_TEXT_DISABLED);
+			int color = highlighted ? TextColors.WHITE : active ? TextColors.LIGHT_GRAY : ListChrome.TEXT_MUTED;
+			VersionedScreen.drawTextWithShadow(matrices, font, VersionedText.literal(label), left + (width - font.width(label)) / 2, top + (height - font.lineHeight) / 2, color);
 		}
 	}
 
-	/** The row's folder control: a flat square holding our own icon texture, never a resource-pack sprite. */
-	private static final class GroupFilesButton extends FlatButton {
+	/** The row's folder control: our own icon texture, held by nothing but a hover wash. */
+	private static final class GroupFilesButton extends GhostButton {
 		private GroupFilesButton(int x, int y, int size, Component message, OnPress onPress) {
 			super(x, y, size, size, message, onPress);
 		}
@@ -530,7 +532,12 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 			int height = getHeight();
 			boolean hovered = mouseX >= left && mouseX < left + width && mouseY >= top && mouseY < top + height;
 
-			ListChrome.drawCard(matrices, left, top, width, height, item.selected(), this.active && (hovered || isFocused()), this.active);
+			if (item.kind() == Kind.INCLUDED_GROUP) {
+				renderReadOnlyCard(matrices, left, top, width, height);
+				return;
+			}
+
+			ListChrome.drawRow(matrices, left, top, width, height, item.selected(), this.active && (hovered || isFocused()), this.active);
 			if (item.accentColor() != 0) matrices.fill(left, top, left + 2, top + height, item.accentColor());
 
 			if (item.kind() == Kind.RADIO_GROUP) {
@@ -558,6 +565,24 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 			if (hasSubtitle) {
 				MutableComponent styledSub = styledCopy(item.subtitle(), VersionedScreen.truncateToWidth(font, subtitleText, Math.max(1, textRight - textLeft)));
 				VersionedScreen.drawTextWithShadow(matrices, font, styledSub, textLeft, top + 17, TextColors.LIGHT_GRAY);
+			}
+		}
+
+		/** A group the player cannot touch: recessed wash, no indicator, muted text, and not even an outline to grab. */
+		private void renderReadOnlyCard(VersionedMatrices matrices, int left, int top, int width, int height) {
+			ListChrome.drawReadOnlyRow(matrices, left, top, width, height);
+			int textLeft = left + 10;
+			int textRight = left + width - 6;
+			String badgeText = item.badge().getString();
+			int badgeWidth = badgeText.isBlank() ? 0 : font.width(badgeText);
+			int titleMaxWidth = Math.max(1, textRight - textLeft - (badgeWidth > 0 ? badgeWidth + 6 : 0));
+			VersionedScreen.drawTextWithShadow(matrices, font, VersionedText.literal(VersionedScreen.truncateToWidth(font, item.title().getString(), titleMaxWidth)), textLeft, top + 6,
+					ListChrome.TEXT_READONLY_TITLE);
+			if (badgeWidth > 0) VersionedScreen.drawTextWithShadow(matrices, font, VersionedText.literal(badgeText), textRight - badgeWidth, top + 6, ListChrome.TEXT_MUTED);
+			String subtitleText = item.subtitle().getString();
+			if (!subtitleText.isBlank()) {
+				VersionedScreen.drawTextWithShadow(matrices, font, VersionedText.literal(VersionedScreen.truncateToWidth(font, subtitleText, Math.max(1, textRight - textLeft))), textLeft,
+						top + 18, ListChrome.TEXT_READONLY_SUBTITLE);
 			}
 		}
 
