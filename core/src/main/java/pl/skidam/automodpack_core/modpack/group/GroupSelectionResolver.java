@@ -437,7 +437,7 @@ public final class GroupSelectionResolver {
 
 		Set<String> enabled = new TreeSet<>(current.enabled());
 		Set<String> disabled = new TreeSet<>(current.disabled());
-		List<String> members = categoryMembers(manifest, categoryId);
+		List<String> members = manifest.groupsOf(categoryId);
 
 		// Turn off selected dependents outside the category that relied on a displaced sibling.
 		for (String sibling : members) {
@@ -483,6 +483,18 @@ public final class GroupSelectionResolver {
 		return settleTransition(manifest, current, previous, nextIntent, suppressed, platform, clearedConflicts);
 	}
 
+	/** The category members a select-all / clear-all acts on: choosable, installable here, and not locked by the core pack. */
+	public static List<String> bulkToggleTargets(GroupManifest manifest, ResolvedSelection resolution, String categoryId, ClientPlatform platform) {
+		List<String> targets = new ArrayList<>();
+		for (String id : manifest.groupsOf(categoryId)) {
+			GroupManifest.Group group = manifest.groups().get(id);
+			if (group == null || !group.selection().choosable() || !group.supports(platform)) continue;
+			if (resolution != null && resolution.requiredGroups().contains(id)) continue;
+			targets.add(id);
+		}
+		return targets;
+	}
+
 	public static SelectionUpdate setCategoryAll(GroupManifest manifest, SelectionIntent current, String categoryId, boolean selectAll, ClientPlatform platform) {
 		Objects.requireNonNull(manifest, "manifest");
 		Objects.requireNonNull(current, "current");
@@ -494,14 +506,12 @@ public final class GroupSelectionResolver {
 
 		Set<String> enabled = new TreeSet<>(current.enabled());
 		Set<String> disabled = new TreeSet<>(current.disabled());
-		List<String> members = categoryMembers(manifest, categoryId);
+		List<String> members = bulkToggleTargets(manifest, previous, categoryId, platform);
 
 		boolean clearedConflicts = false;
 		if (selectAll) {
 			Set<String> activating = new LinkedHashSet<>();
 			for (String id : members) {
-				GroupManifest.Group g = manifest.groups().get(id);
-				if (g == null || !g.selection().choosable() || !g.supports(platform)) continue;
 				enableGroupTree(manifest, id, enabled, disabled, platform);
 				activating.addAll(activationClosure(manifest, id));
 			}
@@ -513,7 +523,6 @@ public final class GroupSelectionResolver {
 			Set<String> toClear = new LinkedHashSet<>();
 			for (String id : members) {
 				GroupManifest.Group g = manifest.groups().get(id);
-				if (g == null || !g.selection().choosable() || previous.requiredGroups().contains(id)) continue;
 				if (previous.selectedGroups().contains(id)) toClear.addAll(selectedDependentsClosure(manifest, previous.selectedGroups(), id));
 				else {
 					enabled.remove(id);
@@ -532,7 +541,7 @@ public final class GroupSelectionResolver {
 		}
 
 		SelectionIntent nextIntent = new SelectionIntent(enabled, disabled, current.platform());
-		Set<String> suppressed = new HashSet<>(members);
+		Set<String> suppressed = new HashSet<>(manifest.groupsOf(categoryId));
 		return settleTransition(manifest, current, previous, nextIntent, suppressed, platform, clearedConflicts);
 	}
 
@@ -591,7 +600,7 @@ public final class GroupSelectionResolver {
 			disabled.remove(depId);
 			GroupManifest.Category depCat = manifest.categoryOf(depId);
 			if (depCat != null && depCat.pick().isExclusive()) {
-				for (String sibling : categoryMembers(manifest, dep.category())) {
+				for (String sibling : manifest.groupsOf(dep.category())) {
 					if (!sibling.equals(depId)) enabled.remove(sibling);
 				}
 				if (dep.selection().choosable()) enabled.add(depId);
@@ -696,14 +705,6 @@ public final class GroupSelectionResolver {
 			queue.addAll(dep.requires());
 		}
 		return bad;
-	}
-
-	private static List<String> categoryMembers(GroupManifest manifest, String categoryId) {
-		List<String> members = new ArrayList<>();
-		for (var entry : manifest.groups().entrySet()) {
-			if (categoryId.equals(entry.getValue().category())) members.add(entry.getKey());
-		}
-		return members;
 	}
 
 	private static Map<String, List<String>> exclusiveCategoryMembers(GroupManifest manifest) {

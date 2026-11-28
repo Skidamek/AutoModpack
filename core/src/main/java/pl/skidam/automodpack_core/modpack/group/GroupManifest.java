@@ -40,6 +40,14 @@ public record GroupManifest(
 		return categories.get(group.category());
 	}
 
+	/** The groups declared in one category, in declared order; "" names the uncategorized groups. */
+	public List<String> groupsOf(String categoryId) {
+		String wanted = categoryId == null ? "" : categoryId;
+		List<String> members = new ArrayList<>();
+		for (var entry : groups.entrySet()) if (wanted.equals(entry.getValue().category())) members.add(entry.getKey());
+		return List.copyOf(members);
+	}
+
 	public String displayName(String groupId) {
 		Group group = groups.get(groupId);
 		return group == null || group.name().isBlank() ? groupId : group.name();

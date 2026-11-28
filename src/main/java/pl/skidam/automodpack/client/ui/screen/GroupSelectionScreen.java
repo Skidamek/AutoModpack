@@ -298,21 +298,17 @@ public class GroupSelectionScreen extends VersionedScreen {
 			String catId = catEntry.getKey();
 			GroupManifest.Category cat = catEntry.getValue();
 			List<String> members = new ArrayList<>();
-			for (var groupEntry : groups.entrySet()) {
-				if (groupEntry.getValue().selection().choosable() && catId.equals(groupEntry.getValue().category())) members.add(groupEntry.getKey());
-			}
+			for (String groupId : manifest.groupsOf(catId)) if (groups.get(groupId).selection().choosable()) members.add(groupId);
 			if (members.isEmpty()) continue;
 
-			items.add(categoryHeaderItem(catId, cat, members));
+			items.add(categoryHeaderItem(catId, cat));
 			boolean exclusive = cat.pick().isExclusive();
 			if (cat.pick() == CategoryPickMode.AT_MOST_ONE) items.add(noneRadioItem(catId, members));
 			for (String groupId : members) items.add(groupItem(groupId, exclusive));
 		}
 
 		List<String> uncategorized = new ArrayList<>();
-		for (var entry : groups.entrySet()) {
-			if (entry.getValue().selection().choosable() && entry.getValue().category().isEmpty()) uncategorized.add(entry.getKey());
-		}
+		for (String groupId : manifest.groupsOf("")) if (groups.get(groupId).selection().choosable()) uncategorized.add(groupId);
 		if (!uncategorized.isEmpty()) {
 			if (!manifest.categories().isEmpty()) {
 				items.add(new GroupSelectionList.Item(GroupSelectionList.Kind.HEADER, "", "", VersionedText.text("automodpack.selection.otherCategory").withStyle(ChatFormatting.BOLD),
@@ -349,10 +345,10 @@ public class GroupSelectionScreen extends VersionedScreen {
 		return VersionedText.text("automodpack.selection.required");
 	}
 
-	private GroupSelectionList.Item categoryHeaderItem(String catId, GroupManifest.Category cat, List<String> members) {
+	private GroupSelectionList.Item categoryHeaderItem(String catId, GroupManifest.Category cat) {
 		String actionLabel = "";
 		if (!cat.pick().isExclusive()) {
-			List<String> toggleable = compatibleNonCoreChoosable(members);
+			List<String> toggleable = GroupSelectionResolver.bulkToggleTargets(manifest, resolution, catId, effectivePlatform());
 			if (toggleable.size() >= 2) {
 				boolean allSelected = toggleable.stream().allMatch(resolution.selectedGroups()::contains);
 				actionLabel = VersionedText.str(allSelected ? "automodpack.selection.clearCategory" : "automodpack.selection.selectAll");
@@ -473,11 +469,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 
 	private void onListToggle(GroupSelectionList.Item item) {
 		if (item.kind() == GroupSelectionList.Kind.HEADER) {
-			List<String> members = new ArrayList<>();
-			for (var entry : groups.entrySet()) {
-				if (entry.getValue().selection().choosable() && item.categoryId().equals(entry.getValue().category())) members.add(entry.getKey());
-			}
-			List<String> toggleable = compatibleNonCoreChoosable(members);
+			List<String> toggleable = GroupSelectionResolver.bulkToggleTargets(manifest, resolution, item.categoryId(), effectivePlatform());
 			boolean allSelected = toggleable.stream().allMatch(resolution.selectedGroups()::contains);
 			applyUpdate(GroupSelectionResolver.setCategoryAll(manifest, draft, item.categoryId(), !allSelected, effectivePlatform()));
 			return;
@@ -543,16 +535,6 @@ public class GroupSelectionScreen extends VersionedScreen {
 		GroupResolution explanation = resolution.resolution(groupId);
 		if (explanation != null && explanation.status() == GroupResolution.Status.BLOCKED && !resolution.selectedGroups().contains(groupId)) return false;
 		return group.supports(effectivePlatform()) || draft.enabled().contains(groupId);
-	}
-
-	private List<String> compatibleNonCoreChoosable(List<String> members) {
-		List<String> list = new ArrayList<>();
-		ClientPlatform platform = effectivePlatform();
-		for (String id : members) {
-			GroupManifest.Group group = groups.get(id);
-			if (group != null && group.selection().choosable() && group.supports(platform) && !resolution.requiredGroups().contains(id)) list.add(id);
-		}
-		return list;
 	}
 
 	private void useResolved(ResolvedSelection resolved) {
