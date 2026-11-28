@@ -40,7 +40,7 @@ class RelayConsentTest {
 	void anUnreadableConsentFileSharesNothing() throws Exception {
 		ClientStorage storage = TestDataRoot.open(Files.createDirectory(temporaryDirectory.resolve("game")), Files.createDirectory(temporaryDirectory.resolve("data")));
 		Files.createDirectories(storage.relayConsentFile().getParent());
-		Files.writeString(storage.relayConsentFile(), "{\"DO_NOT_CHANGE_IT\": 7, \"modpackIds\": [\"pack111\"]}");
+		Files.writeString(storage.relayConsentFile(), "{\"version\": 7, \"modpackIds\": [\"pack111\"]}");
 		assertFalse(RelayConsent.isRelayed(storage, "pack111"));
 	}
 }

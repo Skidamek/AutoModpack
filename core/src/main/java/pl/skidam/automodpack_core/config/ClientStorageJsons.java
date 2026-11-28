@@ -4,6 +4,8 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 
+import com.google.gson.annotations.SerializedName;
+
 public class ClientStorageJsons {
 	public static class ClientGeneratedCopiesIndexFields {
 		public int schemaVersion = 1;
@@ -94,7 +96,8 @@ public class ClientStorageJsons {
 	}
 
 	public static class RelayConsentFields {
-		public int DO_NOT_CHANGE_IT = 1; // file version
+		@SerializedName(value = "version", alternate = {"DO_NOT_CHANGE_IT"})
+		public int version = 1;
 		public Set<String> modpackIds = new TreeSet<>();
 	}
 

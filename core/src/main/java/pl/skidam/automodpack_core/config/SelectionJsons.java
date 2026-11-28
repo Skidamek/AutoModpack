@@ -13,7 +13,7 @@ import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 public class SelectionJsons {
 
 	public static class ClientSelectionStoreFields {
-		public int DO_NOT_CHANGE_IT = 2; // file version
+		public int version = 2;
 		public Map<String, SelectionFields> selections = new HashMap<>();
 	}
 

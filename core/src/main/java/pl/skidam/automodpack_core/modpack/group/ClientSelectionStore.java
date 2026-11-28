@@ -142,7 +142,7 @@ public final class ClientSelectionStore {
 
 	/** The document's completeness contract: unusable content is set aside as evidence and reads as no selection. */
 	private static SelectionJsons.ClientSelectionStoreFields validated(SelectionJsons.ClientSelectionStoreFields fields) {
-		if (fields.DO_NOT_CHANGE_IT != 2) throw new IllegalArgumentException("Client group selection file version " + fields.DO_NOT_CHANGE_IT + " is not supported");
+		if (fields.version != 2) throw new IllegalArgumentException("Client group selection file version " + fields.version + " is not supported");
 		if (fields.selections == null) fields.selections = new LinkedHashMap<>();
 		for (var entry : fields.selections.entrySet()) {
 			ModpackId.requireValid(entry.getKey());
