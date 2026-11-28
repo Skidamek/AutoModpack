@@ -183,6 +183,7 @@ public final class HumanConfigMigration {
 		for (var catEntry : legacyCategories.entrySet()) {
 			String rawCategory = catEntry.getKey();
 			Map<String, ServerConfigJsons.GroupDeclaration> groups = catEntry.getValue();
+			// A category of nothing but REQUIRED groups is flattened away: every one of them is always installed, so the legacy section had no pick to offer and the groups belong under Included automatically.
 			boolean flatten = (rawCategory.equals(DEFAULT_LEGACY_CATEGORY) && !hasCustomCategory)
 					|| groups.values().stream().noneMatch(g -> g.selection != GroupSelectionMode.REQUIRED);
 			String categoryId = "";

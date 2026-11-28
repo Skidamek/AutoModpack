@@ -24,6 +24,7 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.ModpackContentType;
 import pl.skidam.automodpack_core.utils.ByteFormat;
+import pl.skidam.automodpack_core.utils.FileTrees;
 
 /** Operator views and folder import for groups. */
 public final class GroupInspector {
@@ -133,7 +134,7 @@ public final class GroupInspector {
 					warnings.add("Skipped invalid folder name '" + name + "'");
 					continue;
 				}
-				if (isDirectoryEmpty(dir)) {
+				if (FileTrees.containsNoFiles(dir)) {
 					skipped.add(name + " (empty folder)");
 					continue;
 				}
@@ -144,12 +145,6 @@ public final class GroupInspector {
 
 		if (!toInsert.isEmpty()) TomlConfigs.insertImportedGroups(serverConfigFile, toInsert);
 		return new ImportResult(List.copyOf(imported), List.copyOf(skipped), List.copyOf(warnings));
-	}
-
-	private static boolean isDirectoryEmpty(Path directory) throws IOException {
-		try (Stream<Path> walk = Files.walk(directory)) {
-			return walk.noneMatch(Files::isRegularFile);
-		}
 	}
 
 	private static String summaryLine(String groupId, ServerConfigJsons.GroupDeclaration declaration, GroupManifest.Group published) {

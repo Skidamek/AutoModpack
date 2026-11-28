@@ -299,6 +299,7 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 			return new Item(Kind.CHECKBOX_GROUP, id, categoryId, title, subtitle, badge, tooltip, selected, canToggle, true, "", accentColor);
 		}
 
+		/** The None option names no group, so it is the one radio row without a files control. */
 		public static Item radio(String id, String categoryId, Component title, Component subtitle, Component badge, Component tooltip, boolean selected, boolean canToggle, int accentColor) {
 			String rowId = id == null ? "" : id;
 			return new Item(Kind.RADIO_GROUP, rowId, categoryId, title, subtitle, badge, tooltip, selected, canToggle, !rowId.isEmpty(), "", accentColor);

@@ -58,6 +58,7 @@ import pl.skidam.automodpack_core.protocol.netty.NettyServer;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.utils.CustomThreadFactoryBuilder;
+import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.Throwables;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
@@ -461,7 +462,8 @@ public class ModpackExecutor {
 		for (ClientPlatform platform : platforms) {
 			try {
 				active.addAll(GroupSelectionResolver.resolveDefault(manifest, platform).selectedGroups());
-			} catch (SelectionResolutionException ignored) {
+			} catch (SelectionResolutionException invalidDefaults) {
+				LOGGER.warn("Default group selection is invalid on {}; it contributes nothing to the absence check: {}", platform.id(), invalidDefaults.errors());
 			}
 		}
 		return active;
@@ -595,19 +597,13 @@ public class ModpackExecutor {
 				if (!Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) continue;
 				String folder = child.getFileName().toString();
 				if (serverConfig.modpack.groups.containsKey(folder)) continue;
-				if (!isDirectoryEmpty(child)) {
+				if (!FileTrees.containsNoFiles(child)) {
 					LOGGER.warn("Folder '{}' under host-modpack/ has files but is not declared in server.toml; run '/automodpack groups import {}' or add [groups.{}] to include it",
 							folder, folder, folder);
 				}
 			}
 		} catch (IOException e) {
 			LOGGER.warn("Failed to check for undeclared group folders under {}", groupRoot, e);
-		}
-	}
-
-	private static boolean isDirectoryEmpty(Path directory) throws IOException {
-		try (Stream<Path> walk = Files.walk(directory)) {
-			return walk.noneMatch(Files::isRegularFile);
 		}
 	}
 
