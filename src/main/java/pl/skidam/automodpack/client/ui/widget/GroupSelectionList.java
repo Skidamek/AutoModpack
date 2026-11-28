@@ -289,6 +289,24 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 			badge = badge == null ? VersionedText.literal("") : badge;
 			actionLabel = actionLabel == null ? "" : actionLabel;
 		}
+
+		public static Item header(String categoryId, Component title, Component subtitle, String actionLabel) {
+			String label = actionLabel == null ? "" : actionLabel;
+			return new Item(Kind.HEADER, categoryId, categoryId, title, subtitle, VersionedText.literal(""), null, false, !label.isBlank(), false, label, 0);
+		}
+
+		public static Item checkable(String id, String categoryId, Component title, Component subtitle, Component badge, Component tooltip, boolean selected, boolean canToggle, int accentColor) {
+			return new Item(Kind.CHECKBOX_GROUP, id, categoryId, title, subtitle, badge, tooltip, selected, canToggle, true, "", accentColor);
+		}
+
+		public static Item radio(String id, String categoryId, Component title, Component subtitle, Component badge, Component tooltip, boolean selected, boolean canToggle, int accentColor) {
+			String rowId = id == null ? "" : id;
+			return new Item(Kind.RADIO_GROUP, rowId, categoryId, title, subtitle, badge, tooltip, selected, canToggle, !rowId.isEmpty(), "", accentColor);
+		}
+
+		public static Item included(String id, String categoryId, Component title, Component subtitle, Component badge, Component tooltip) {
+			return new Item(Kind.INCLUDED_GROUP, id, categoryId, title, subtitle, badge, tooltip, true, false, true, "", 0);
+		}
 	}
 
 	public enum Kind {
@@ -552,31 +570,18 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 						item.selected() ? CheckboxWidget.State.CHECKED : CheckboxWidget.State.UNCHECKED);
 			}
 
-			int textLeft = left + CARD_TEXT_INSET;
-			int textRight = left + width - 6;
-			String badgeText = item.badge().getString();
-			int badgeWidth = badgeText.isBlank() ? 0 : font.width(badgeText);
-			int titleMaxWidth = Math.max(1, textRight - textLeft - (badgeWidth > 0 ? badgeWidth + 6 : 0));
-			String subtitleText = item.subtitle().getString();
-			boolean hasSubtitle = !subtitleText.isBlank();
-
-			int titleY = hasSubtitle ? top + 6 : top + (height - font.lineHeight + 1) / 2;
-			MutableComponent styledTitle = styledCopy(item.title(), VersionedScreen.truncateToWidth(font, item.title().getString(), titleMaxWidth));
-			VersionedScreen.drawTextWithShadow(matrices, font, styledTitle, textLeft, titleY, TextColors.WHITE);
-			if (badgeWidth > 0) {
-				MutableComponent styledBadge = styledCopy(item.badge(), badgeText);
-				VersionedScreen.drawTextWithShadow(matrices, font, styledBadge, textRight - badgeWidth, titleY, TextColors.LIGHT_GRAY);
-			}
-			if (hasSubtitle) {
-				MutableComponent styledSub = styledCopy(item.subtitle(), VersionedScreen.truncateToWidth(font, subtitleText, Math.max(1, textRight - textLeft)));
-				VersionedScreen.drawTextWithShadow(matrices, font, styledSub, textLeft, top + 18, TextColors.LIGHT_GRAY);
-			}
+			drawRowText(matrices, left, top, width, height, TextColors.WHITE, TextColors.LIGHT_GRAY, TextColors.LIGHT_GRAY);
 		}
 
 		/** A locked group: framed row with a padlock and muted text. */
 		private void renderReadOnlyCard(VersionedMatrices matrices, int left, int top, int width, int height) {
 			ListChrome.drawReadOnlyRow(matrices, left, top, width, height);
 			ListChrome.drawPadlock(matrices, left + 8, top + (height - PADLOCK_HEIGHT) / 2, ListChrome.TEXT_MUTED, RADIO_INNER_BG);
+			drawRowText(matrices, left, top, width, height, ListChrome.TEXT_READONLY_TITLE, ListChrome.TEXT_MUTED, ListChrome.TEXT_READONLY_SUBTITLE);
+		}
+
+		/** Title, badge and subtitle of one card, truncated into the column shared by every row kind. */
+		private void drawRowText(VersionedMatrices matrices, int left, int top, int width, int height, int titleColor, int badgeColor, int subtitleColor) {
 			int textLeft = left + CARD_TEXT_INSET;
 			int textRight = left + width - 6;
 			String badgeText = item.badge().getString();
@@ -585,12 +590,11 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 			String subtitleText = item.subtitle().getString();
 			boolean hasSubtitle = !subtitleText.isBlank();
 			int titleY = hasSubtitle ? top + 6 : top + (height - font.lineHeight + 1) / 2;
-			VersionedScreen.drawTextWithShadow(matrices, font, VersionedText.literal(VersionedScreen.truncateToWidth(font, item.title().getString(), titleMaxWidth)), textLeft, titleY,
-					ListChrome.TEXT_READONLY_TITLE);
-			if (badgeWidth > 0) VersionedScreen.drawTextWithShadow(matrices, font, VersionedText.literal(badgeText), textRight - badgeWidth, titleY, ListChrome.TEXT_MUTED);
+			VersionedScreen.drawTextWithShadow(matrices, font, styledCopy(item.title(), VersionedScreen.truncateToWidth(font, item.title().getString(), titleMaxWidth)), textLeft, titleY, titleColor);
+			if (badgeWidth > 0) VersionedScreen.drawTextWithShadow(matrices, font, styledCopy(item.badge(), badgeText), textRight - badgeWidth, titleY, badgeColor);
 			if (hasSubtitle) {
-				VersionedScreen.drawTextWithShadow(matrices, font, VersionedText.literal(VersionedScreen.truncateToWidth(font, subtitleText, Math.max(1, textRight - textLeft))), textLeft,
-						top + 18, ListChrome.TEXT_READONLY_SUBTITLE);
+				VersionedScreen.drawTextWithShadow(matrices, font, styledCopy(item.subtitle(), VersionedScreen.truncateToWidth(font, subtitleText, Math.max(1, textRight - textLeft))), textLeft, top + 18,
+						subtitleColor);
 			}
 		}
 

@@ -311,8 +311,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 		for (String groupId : manifest.groupsOf("")) if (groups.get(groupId).selection().choosable()) uncategorized.add(groupId);
 		if (!uncategorized.isEmpty()) {
 			if (!manifest.categories().isEmpty()) {
-				items.add(new GroupSelectionList.Item(GroupSelectionList.Kind.HEADER, "", "", VersionedText.text("automodpack.selection.otherCategory").withStyle(ChatFormatting.BOLD),
-						VersionedText.literal(""), VersionedText.literal(""), null, false, false, false, "", 0));
+				items.add(GroupSelectionList.Item.header("", VersionedText.text("automodpack.selection.otherCategory").withStyle(ChatFormatting.BOLD), VersionedText.literal(""), ""));
 			}
 			for (String groupId : uncategorized) items.add(groupItem(groupId, false));
 		}
@@ -323,8 +322,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 			included.add(entry.getKey());
 		}
 		if (!included.isEmpty()) {
-			items.add(new GroupSelectionList.Item(GroupSelectionList.Kind.HEADER, "", "", VersionedText.text("automodpack.selection.includedAutomatically").withStyle(ChatFormatting.BOLD, ChatFormatting.WHITE),
-					VersionedText.literal(""), VersionedText.literal(""), null, false, false, false, "", 0));
+			items.add(GroupSelectionList.Item.header("", VersionedText.text("automodpack.selection.includedAutomatically").withStyle(ChatFormatting.BOLD, ChatFormatting.WHITE), VersionedText.literal(""), ""));
 			for (String groupId : included) items.add(includedGroupItem(groupId));
 		}
 		return List.copyOf(items);
@@ -337,7 +335,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 		Component badge = VersionedText.literal(UiFormat.plural(group.files().size(), "automodpack.selection.metrics", UiFormat.formatSize(groupBytes(group))).getString());
 		Component subtitle = includedSubtitle(explanation);
 		Component tooltip = cardTooltip(groupId, group, explanation, subtitle);
-		return new GroupSelectionList.Item(GroupSelectionList.Kind.INCLUDED_GROUP, groupId, group.category(), title, subtitle, badge, tooltip, true, false, true, "", 0);
+		return GroupSelectionList.Item.included(groupId, group.category(), title, subtitle, badge, tooltip);
 	}
 
 	private Component includedSubtitle(GroupResolution explanation) {
@@ -356,8 +354,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 		}
 		MutableComponent title = VersionedText.literal(manifest.categoryDisplayName(catId)).withStyle(ChatFormatting.BOLD, ChatFormatting.WHITE);
 		String subtitleText = headerSubtitle(cat);
-		return new GroupSelectionList.Item(GroupSelectionList.Kind.HEADER, catId, catId, title,
-				subtitleText.isBlank() ? VersionedText.literal("") : VersionedText.literal(subtitleText), VersionedText.literal(""), null, false, !actionLabel.isEmpty(), false, actionLabel, 0);
+		return GroupSelectionList.Item.header(catId, title, subtitleText.isBlank() ? VersionedText.literal("") : VersionedText.literal(subtitleText), actionLabel);
 	}
 
 	private static String headerSubtitle(GroupManifest.Category cat) {
@@ -372,10 +369,9 @@ public class GroupSelectionScreen extends VersionedScreen {
 	private GroupSelectionList.Item noneRadioItem(String catId, List<String> members) {
 		boolean noneSelected = members.stream().noneMatch(resolution.selectedGroups()::contains);
 		boolean locked = members.stream().anyMatch(id -> resolution.selectedGroups().contains(id) && resolution.requiredGroups().contains(id));
-		return new GroupSelectionList.Item(GroupSelectionList.Kind.RADIO_GROUP, "", catId,
-				VersionedText.text("automodpack.selection.noneOption").withStyle(noneSelected ? ChatFormatting.WHITE : ChatFormatting.GRAY),
-				VersionedText.text("automodpack.selection.noneSubtitle"), VersionedText.literal(""), null, noneSelected, !locked, false, "",
-				noneSelected ? ACCENT_SELECTED : 0);
+		return GroupSelectionList.Item.radio("", catId,
+				VersionedText.text("automodpack.selection.noneOption").withStyle(noneSelected ? ChatFormatting.WHITE : ChatFormatting.GRAY), VersionedText.text("automodpack.selection.noneSubtitle"),
+				VersionedText.literal(""), null, noneSelected, !locked, noneSelected ? ACCENT_SELECTED : 0);
 	}
 
 	private GroupSelectionList.Item groupItem(String groupId, boolean radio) {
@@ -390,8 +386,9 @@ public class GroupSelectionScreen extends VersionedScreen {
 		Component subtitle = cardSubtitle(groupId, group, explanation);
 		Component tooltip = cardTooltip(groupId, group, explanation, subtitle);
 		int accent = accentColor(groupId, selected, explanation);
-		return new GroupSelectionList.Item(radio ? GroupSelectionList.Kind.RADIO_GROUP : GroupSelectionList.Kind.CHECKBOX_GROUP,
-				groupId, group.category(), title, subtitle, badge, tooltip, selected, canToggle, true, "", accent);
+		return radio
+				? GroupSelectionList.Item.radio(groupId, group.category(), title, subtitle, badge, tooltip, selected, canToggle, accent)
+				: GroupSelectionList.Item.checkable(groupId, group.category(), title, subtitle, badge, tooltip, selected, canToggle, accent);
 	}
 
 	private Component cardSubtitle(String groupId, GroupManifest.Group group, GroupResolution explanation) {
@@ -446,25 +443,24 @@ public class GroupSelectionScreen extends VersionedScreen {
 	}
 
 	private int accentColor(String groupId, boolean selected, GroupResolution explanation) {
-		if (explanation != null && (explanation.status() == GroupResolution.Status.UNAVAILABLE || explanation.status() == GroupResolution.Status.BLOCKED
-				|| explanation.status() == GroupResolution.Status.CONFLICT || explanation.reasons().contains(GroupResolution.Reason.EXPLICIT_ENABLE_UNAVAILABLE))) {
-			return ACCENT_ERROR;
-		}
+		if (isUnavailableOrConflicting(explanation)) return ACCENT_ERROR;
 		if (!selected) return 0;
 		if (draft.enabled().contains(groupId)) return ACCENT_SELECTED;
 		return ACCENT_DEFAULT;
 	}
 
 	private ChatFormatting rowColor(String groupId, GroupManifest.Group group, GroupResolution explanation) {
-		if (explanation != null && (explanation.status() == GroupResolution.Status.UNAVAILABLE || explanation.status() == GroupResolution.Status.BLOCKED
-				|| explanation.status() == GroupResolution.Status.CONFLICT || explanation.reasons().contains(GroupResolution.Reason.EXPLICIT_ENABLE_UNAVAILABLE))) {
-			return ChatFormatting.RED;
-		}
+		if (isUnavailableOrConflicting(explanation)) return ChatFormatting.RED;
 		if (resolution.selectedGroups().contains(groupId)) {
 			if (draft.enabled().contains(groupId)) return ChatFormatting.GREEN;
 			return ChatFormatting.AQUA;
 		}
 		return ChatFormatting.WHITE;
+	}
+
+	private static boolean isUnavailableOrConflicting(GroupResolution explanation) {
+		return explanation != null && (explanation.status() == GroupResolution.Status.UNAVAILABLE || explanation.status() == GroupResolution.Status.BLOCKED
+				|| explanation.status() == GroupResolution.Status.CONFLICT || explanation.reasons().contains(GroupResolution.Reason.EXPLICIT_ENABLE_UNAVAILABLE));
 	}
 
 	private void onListToggle(GroupSelectionList.Item item) {
