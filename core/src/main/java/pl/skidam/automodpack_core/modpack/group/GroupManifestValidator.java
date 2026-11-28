@@ -299,60 +299,14 @@ public final class GroupManifestValidator {
 			for (var entry : manifest.groups().entrySet()) {
 				GroupManifest.Group group = entry.getValue();
 				if (!group.supports(platform) || !group.selection().choosable()) continue;
-				try {
-					ResolvedSelection selection = GroupSelectionResolver.resolve(manifest, intentActivating(manifest, Set.of(entry.getKey())), platform);
-					if (!selection.selectedGroups().contains(entry.getKey()) && !isOptionalUnavailable(manifest, entry.getKey(), selection))
-						errors.add(platform.id() + ": Group '" + entry.getKey() + "' cannot be selected on this platform");
-				} catch (SelectionResolutionException e) {
-					if (!isOptionalUnavailable(manifest, entry.getKey(), e.resolution())) for (String error : e.errors()) errors.add(platform.id() + ": " + error);
-				}
+				GroupSelectionResolver.SelectionUpdate update = GroupSelectionResolver.activateGroup(manifest, SelectionIntent.DEFAULTS, entry.getKey(), platform);
+				ResolvedSelection resolution = update.resolution();
+				boolean selectable = update.ok() && resolution != null && resolution.selectedGroups().contains(entry.getKey());
+				if (!selectable && (resolution == null || !isOptionalUnavailable(manifest, entry.getKey(), resolution)))
+					errors.add(platform.id() + ": Group '" + entry.getKey() + "' cannot be selected on this platform");
 			}
 		}
 		if (!errors.isEmpty()) throw new GroupValidationException(errors.stream().distinct().sorted().toList());
-	}
-
-	private static SelectionIntent intentActivating(GroupManifest manifest, Set<String> targets) {
-		Set<String> enabled = new LinkedHashSet<>(targets);
-		ArrayDeque<String> queue = new ArrayDeque<>(targets);
-		Set<String> seen = new HashSet<>(targets);
-		while (!queue.isEmpty()) {
-			String id = queue.removeFirst();
-			GroupManifest.Group group = manifest.groups().get(id);
-			if (group == null) continue;
-			for (String depId : group.requires()) {
-				if (!seen.add(depId)) continue;
-				GroupManifest.Category depCat = manifest.categoryOf(depId);
-				if (depCat != null && depCat.pick().isExclusive()) {
-					GroupManifest.Group depGroup = manifest.groups().get(depId);
-					if (depGroup != null && depGroup.selection().choosable()) enabled.add(depId);
-				}
-				queue.addLast(depId);
-			}
-		}
-		Set<String> disabled = new LinkedHashSet<>();
-		ArrayDeque<String> toDisable = new ArrayDeque<>();
-		for (String activated : seen) {
-			for (String conflicting : manifest.conflictsOf(activated)) {
-				if (seen.contains(conflicting)) continue;
-				if (disabled.add(conflicting)) toDisable.addLast(conflicting);
-			}
-		}
-		while (!toDisable.isEmpty()) {
-			String blocked = toDisable.removeFirst();
-			for (var entry : manifest.groups().entrySet()) {
-				String candidate = entry.getKey();
-				if (seen.contains(candidate) || !entry.getValue().requires().contains(blocked)) continue;
-				if (disabled.add(candidate)) toDisable.addLast(candidate);
-			}
-		}
-		Set<String> intentDisabled = new LinkedHashSet<>();
-		for (String id : disabled) {
-			GroupManifest.Group other = manifest.groups().get(id);
-			if (other == null) continue;
-			GroupManifest.Category otherCat = manifest.categoryOf(id);
-			if (other.selection() == GroupSelectionMode.RECOMMENDED || (otherCat != null && otherCat.pick() == CategoryPickMode.EXACTLY_ONE)) intentDisabled.add(id);
-		}
-		return new SelectionIntent(enabled, intentDisabled);
 	}
 
 	private static boolean isOptionalUnavailable(GroupManifest manifest, String groupId, ResolvedSelection selection) {
@@ -423,9 +377,10 @@ public final class GroupManifestValidator {
 					if (!manifest.groups().get(t1).supports(platform)) continue;
 					for (String t2 : secondTriggers) {
 						if (!manifest.groups().get(t2).supports(platform)) continue;
+						SelectionIntent activation = activationIntent(t1, t2, platform);
+						if (activation == null) continue;
 						try {
-							Set<String> requested = t1.equals(t2) ? Set.of(t1) : Set.of(t1, t2);
-							ResolvedSelection selection = GroupSelectionResolver.resolve(manifest, intentActivating(manifest, requested), platform);
+							ResolvedSelection selection = GroupSelectionResolver.resolve(manifest, activation, platform);
 							if (selection.selectedGroups().contains(first) && selection.selectedGroups().contains(second)) return true;
 						} catch (SelectionResolutionException ignored) {
 						}
@@ -433,6 +388,18 @@ public final class GroupManifestValidator {
 				}
 			}
 			return false;
+		}
+
+		/** Switches both triggers on through the resolver; a REQUIRED trigger is already on, so only RECOMMENDED and OPTIONAL need a click. */
+		private SelectionIntent activationIntent(String firstTrigger, String secondTrigger, ClientPlatform platform) {
+			SelectionIntent intent = SelectionIntent.DEFAULTS;
+			for (String trigger : new LinkedHashSet<>(List.of(firstTrigger, secondTrigger))) {
+				if (!manifest.groups().get(trigger).selection().choosable()) continue;
+				GroupSelectionResolver.SelectionUpdate update = GroupSelectionResolver.activateGroup(manifest, intent, trigger, platform);
+				if (!update.ok()) return null;
+				intent = update.intent();
+			}
+			return intent;
 		}
 
 		private static Map<String, Set<String>> computeActivators(GroupManifest manifest) {

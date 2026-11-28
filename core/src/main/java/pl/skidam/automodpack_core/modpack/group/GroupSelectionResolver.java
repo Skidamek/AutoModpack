@@ -337,6 +337,35 @@ public final class GroupSelectionResolver {
 		}
 	}
 
+	/** Activates a group and resolves any displaced category pick or conflict. */
+	public static SelectionUpdate activateGroup(GroupManifest manifest, SelectionIntent current, String groupId, ClientPlatform platform) {
+		Objects.requireNonNull(manifest, "manifest");
+		Objects.requireNonNull(current, "current");
+		GroupManifest.Group group = manifest.groups().get(groupId);
+		if (group == null) return failure(current, null, "Unknown group: " + groupId);
+		if (!group.selection().choosable()) return failure(current, null, "Group cannot be toggled directly");
+		ResolvedSelection previous = safeResolve(manifest, current, platform);
+		if (previous == null) return failure(current, null, "Current selection is invalid");
+		return activateGroup(manifest, current, groupId, platform, previous);
+	}
+
+	private static SelectionUpdate activateGroup(GroupManifest manifest, SelectionIntent current, String groupId, ClientPlatform platform, ResolvedSelection previous) {
+		GroupManifest.Group group = manifest.groups().get(groupId);
+		GroupManifest.Category category = manifest.categoryOf(groupId);
+		if (category != null && category.pick().isExclusive()) return pickInCategory(manifest, current, group.category(), groupId, platform);
+		if (!group.supports(platform)) return failure(current, previous, "Not available on this platform");
+
+		Set<String> enabled = new TreeSet<>(current.enabled());
+		Set<String> disabled = new TreeSet<>(current.disabled());
+		enableGroupTree(manifest, groupId, enabled, disabled, platform);
+		Set<String> cleared = new LinkedHashSet<>();
+		String conflictError = clearConflictingSelection(manifest, previous, activationClosure(manifest, groupId), enabled, disabled, cleared);
+		if (!conflictError.isEmpty()) return failure(current, previous, conflictError);
+
+		SelectionIntent nextIntent = new SelectionIntent(enabled, disabled, current.platform());
+		return settleTransition(manifest, current, previous, nextIntent, Set.of(groupId), platform, !cleared.isEmpty());
+	}
+
 	public static SelectionUpdate toggleGroup(GroupManifest manifest, SelectionIntent current, String groupId, ClientPlatform platform) {
 		Objects.requireNonNull(manifest, "manifest");
 		Objects.requireNonNull(current, "current");
@@ -349,56 +378,44 @@ public final class GroupSelectionResolver {
 		if (previous == null) return failure(current, null, "Current selection is invalid");
 
 		boolean currentlySelected = previous.selectedGroups().contains(groupId);
-		if (currentlySelected && previous.requiredGroups().contains(groupId))
-			return failure(current, previous, "Required by core modpack");
-
-		// A saved enable this platform cannot install can still be cleared, so an unsupported pick stays recoverable one group at a time.
-		if (!currentlySelected && !group.supports(platform) && current.enabled().contains(groupId)) {
-			Set<String> enabled = new TreeSet<>(current.enabled());
-			enabled.remove(groupId);
-			Set<String> disabled = new TreeSet<>(current.disabled());
-			if (group.selection() == GroupSelectionMode.RECOMMENDED) disabled.add(groupId);
-			return settleTransition(manifest, current, previous, new SelectionIntent(enabled, disabled, current.platform()), Set.of(groupId), platform, false);
+		if (!currentlySelected) {
+			// A saved enable this platform cannot install can still be cleared, so an unsupported pick stays recoverable one group at a time.
+			if (!group.supports(platform) && current.enabled().contains(groupId)) {
+				Set<String> enabled = new TreeSet<>(current.enabled());
+				enabled.remove(groupId);
+				Set<String> disabled = new TreeSet<>(current.disabled());
+				if (group.selection() == GroupSelectionMode.RECOMMENDED) disabled.add(groupId);
+				return settleTransition(manifest, current, previous, new SelectionIntent(enabled, disabled, current.platform()), Set.of(groupId), platform, false);
+			}
+			return activateGroup(manifest, current, groupId, platform, previous);
 		}
 
+		if (previous.requiredGroups().contains(groupId)) return failure(current, previous, "Required by core modpack");
 		if (category != null && category.pick().isExclusive()) {
-			if (currentlySelected) {
-				if (category.pick() == CategoryPickMode.EXACTLY_ONE) return failure(current, previous, "This category requires keeping one option selected");
-				return pickInCategory(manifest, current, group.category(), null, platform);
-			}
-			return pickInCategory(manifest, current, group.category(), groupId, platform);
+			if (category.pick() == CategoryPickMode.EXACTLY_ONE) return failure(current, previous, "This category requires keeping one option selected");
+			return pickInCategory(manifest, current, group.category(), null, platform);
 		}
 
 		Set<String> enabled = new TreeSet<>(current.enabled());
 		Set<String> disabled = new TreeSet<>(current.disabled());
-		boolean clearedConflicts = false;
-		if (currentlySelected) {
-			Set<String> cascade = selectedDependentsClosure(manifest, previous.selectedGroups(), groupId);
-			for (String off : cascade) {
-				GroupManifest.Group offGroup = manifest.groups().get(off);
-				if (offGroup == null || !offGroup.selection().choosable()) continue;
-				if (previous.requiredGroups().contains(off))
-					return failure(current, previous, "Cannot turn off because '" + manifest.displayName(off) + "' is required");
-				GroupManifest.Category offCat = manifest.categoryOf(off);
-				if (offCat != null && offCat.pick() == CategoryPickMode.EXACTLY_ONE) {
-					return failure(current, previous, "Cannot turn off mandatory option '" + manifest.displayName(off) + "'");
-				}
-				enabled.remove(off);
-				if (offGroup.selection() == GroupSelectionMode.RECOMMENDED) disabled.add(off);
+		Set<String> cascade = selectedDependentsClosure(manifest, previous.selectedGroups(), groupId);
+		for (String off : cascade) {
+			GroupManifest.Group offGroup = manifest.groups().get(off);
+			if (offGroup == null || !offGroup.selection().choosable()) continue;
+			if (previous.requiredGroups().contains(off))
+				return failure(current, previous, "Cannot turn off because '" + manifest.displayName(off) + "' is required");
+			GroupManifest.Category offCat = manifest.categoryOf(off);
+			if (offCat != null && offCat.pick() == CategoryPickMode.EXACTLY_ONE) {
+				return failure(current, previous, "Cannot turn off mandatory option '" + manifest.displayName(off) + "'");
 			}
-			// RECOMMENDED groups are on by default, so their enables are redundant.
-			pruneEnabledNonExclusive(manifest, enabled, disabled);
-		} else {
-			if (!group.supports(platform)) return failure(current, previous, "Not available on this platform");
-			enableGroupTree(manifest, groupId, enabled, disabled, platform);
-			Set<String> cleared = new LinkedHashSet<>();
-			String conflictError = clearConflictingSelection(manifest, previous, activationClosure(manifest, groupId), enabled, disabled, cleared);
-			if (!conflictError.isEmpty()) return failure(current, previous, conflictError);
-			clearedConflicts = !cleared.isEmpty();
+			enabled.remove(off);
+			if (offGroup.selection() == GroupSelectionMode.RECOMMENDED) disabled.add(off);
 		}
+		// RECOMMENDED groups are on by default, so their enables are redundant.
+		pruneEnabledNonExclusive(manifest, enabled, disabled);
 
 		SelectionIntent nextIntent = new SelectionIntent(enabled, disabled, current.platform());
-		return settleTransition(manifest, current, previous, nextIntent, Set.of(groupId), platform, clearedConflicts);
+		return settleTransition(manifest, current, previous, nextIntent, Set.of(groupId), platform, false);
 	}
 
 	public static SelectionUpdate pickInCategory(GroupManifest manifest, SelectionIntent current, String categoryId, String chosenGroupId, ClientPlatform platform) {
