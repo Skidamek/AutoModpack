@@ -48,7 +48,7 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 	private static final int CARD_TEXT_INSET = 26;
 	private static final int PADLOCK_WIDTH = 8;
 	private static final int PADLOCK_HEIGHT = 10;
-	private static final int FILES_BUTTON_WIDTH = 26;
+	private static final int FILES_BUTTON_WIDTH = CARD_HEIGHT;
 	private static final int HEADER_DIVIDER = 0x30FFFFFF;
 	private static final int RADIO_BORDER = 0xFF909090;
 	private static final int RADIO_BORDER_ACTIVE = 0xFFFFFFFF;
@@ -455,7 +455,7 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 		protected void drawContent(VersionedMatrices matrices, int left, int top, int width, int height, boolean highlighted) {
 			String label = VersionedScreen.truncateToWidth(font, getMessage().getString(), Math.max(1, width - 6));
 			int color = highlighted ? TextColors.WHITE : active ? TextColors.LIGHT_GRAY : ListChrome.TEXT_MUTED;
-			VersionedScreen.drawTextWithShadow(matrices, font, VersionedText.literal(label), left + (width - font.width(label)) / 2, top + (height - font.lineHeight) / 2, color);
+			VersionedScreen.drawTextWithShadow(matrices, font, VersionedText.literal(label), left + (width - font.width(label)) / 2, top + (height - font.lineHeight + 1) / 2, color);
 		}
 	}
 
@@ -560,7 +560,7 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 			String subtitleText = item.subtitle().getString();
 			boolean hasSubtitle = !subtitleText.isBlank();
 
-			int titleY = hasSubtitle ? top + 5 : top + (height - font.lineHeight) / 2;
+			int titleY = hasSubtitle ? top + 6 : top + (height - font.lineHeight + 1) / 2;
 			MutableComponent styledTitle = styledCopy(item.title(), VersionedScreen.truncateToWidth(font, item.title().getString(), titleMaxWidth));
 			VersionedScreen.drawTextWithShadow(matrices, font, styledTitle, textLeft, titleY, TextColors.WHITE);
 			if (badgeWidth > 0) {
@@ -569,14 +569,14 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 			}
 			if (hasSubtitle) {
 				MutableComponent styledSub = styledCopy(item.subtitle(), VersionedScreen.truncateToWidth(font, subtitleText, Math.max(1, textRight - textLeft)));
-				VersionedScreen.drawTextWithShadow(matrices, font, styledSub, textLeft, top + 17, TextColors.LIGHT_GRAY);
+				VersionedScreen.drawTextWithShadow(matrices, font, styledSub, textLeft, top + 18, TextColors.LIGHT_GRAY);
 			}
 		}
 
 		/** A group the player cannot touch: framed hairline row, padlock in the indicator column, muted text on the card text column. */
 		private void renderReadOnlyCard(VersionedMatrices matrices, int left, int top, int width, int height) {
 			ListChrome.drawReadOnlyRow(matrices, left, top, width, height);
-			ListChrome.drawPadlock(matrices, left + 10, top + (height - PADLOCK_HEIGHT) / 2, ListChrome.TEXT_MUTED, RADIO_INNER_BG);
+			ListChrome.drawPadlock(matrices, left + 8, top + (height - PADLOCK_HEIGHT) / 2, ListChrome.TEXT_MUTED, RADIO_INNER_BG);
 			int textLeft = left + CARD_TEXT_INSET;
 			int textRight = left + width - 6;
 			String badgeText = item.badge().getString();
@@ -584,13 +584,13 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 			int titleMaxWidth = Math.max(1, textRight - textLeft - (badgeWidth > 0 ? badgeWidth + 6 : 0));
 			String subtitleText = item.subtitle().getString();
 			boolean hasSubtitle = !subtitleText.isBlank();
-			int titleY = hasSubtitle ? top + 5 : top + (height - font.lineHeight) / 2;
+			int titleY = hasSubtitle ? top + 6 : top + (height - font.lineHeight + 1) / 2;
 			VersionedScreen.drawTextWithShadow(matrices, font, VersionedText.literal(VersionedScreen.truncateToWidth(font, item.title().getString(), titleMaxWidth)), textLeft, titleY,
 					ListChrome.TEXT_READONLY_TITLE);
 			if (badgeWidth > 0) VersionedScreen.drawTextWithShadow(matrices, font, VersionedText.literal(badgeText), textRight - badgeWidth, titleY, ListChrome.TEXT_MUTED);
 			if (hasSubtitle) {
 				VersionedScreen.drawTextWithShadow(matrices, font, VersionedText.literal(VersionedScreen.truncateToWidth(font, subtitleText, Math.max(1, textRight - textLeft))), textLeft,
-						top + 17, ListChrome.TEXT_READONLY_SUBTITLE);
+						top + 18, ListChrome.TEXT_READONLY_SUBTITLE);
 			}
 		}
 
