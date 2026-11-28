@@ -18,13 +18,10 @@ import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.SelectionJsons;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 
-/**
- * The persisted per-modpack group selection: the player's sparse override ({@code enabled}/{@code disabled}/{@code platform}),
- * written at every consent moment.
- */
+/** The player's sparse per-modpack group selection, written at every consent. */
 public final class ClientSelectionStore {
 	private static final Logger LOGGER = LogManager.getLogger(ClientSelectionStore.class);
-	/** v5.0.0-rc.7 wrote {@code requestedGroups}/{@code excludedGroups}/{@code requestedCategories}; the picker now stores the same intent sparsely. */
+	/** rc.7 stored {@code requestedGroups}, {@code excludedGroups} and {@code requestedCategories}. */
 	private static final int LEGACY_FILE_VERSION = 1;
 	private final Path path;
 
@@ -71,7 +68,7 @@ public final class ClientSelectionStore {
 		}
 	}
 
-	/** Rewrites a rc.7 document in place; anything unreadable falls through to {@link ConfigTools#readState} so the corrupt-aside path owns it. */
+	/** Upgrades an rc.7 file in place; anything unreadable falls through to {@link ConfigTools#readState}, which sets it aside. */
 	private Optional<SelectionJsons.ClientSelectionStoreFields> migrateLegacyV1() throws IOException {
 		if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return Optional.empty();
 		JsonElement document;
@@ -142,7 +139,7 @@ public final class ClientSelectionStore {
 
 	/** The document's completeness contract: unusable content is set aside as evidence and reads as no selection. */
 	private static SelectionJsons.ClientSelectionStoreFields validated(SelectionJsons.ClientSelectionStoreFields fields) {
-		if (fields.version != 2) throw new IllegalArgumentException("Client group selection file version " + fields.version + " is not supported");
+		if (fields.schemaVersion != 2) throw new IllegalArgumentException("Client group selection file version " + fields.schemaVersion + " is not supported");
 		if (fields.selections == null) fields.selections = new LinkedHashMap<>();
 		for (var entry : fields.selections.entrySet()) {
 			ModpackId.requireValid(entry.getKey());

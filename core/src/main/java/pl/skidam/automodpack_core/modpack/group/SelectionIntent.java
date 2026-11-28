@@ -2,11 +2,7 @@ package pl.skidam.automodpack_core.modpack.group;
 
 import java.util.*;
 
-/**
- * Sparse user intent over a pack's choosable groups. Empty {@code enabled} and {@code disabled} ({@link #DEFAULTS})
- * means "follow server defaults", so newly published {@code RECOMMENDED} groups arrive selected automatically for
- * existing players without touching saved preferences.
- */
+/** Sparse player choice over choosable groups. Empty sets ({@link #DEFAULTS}) follow server defaults, so new RECOMMENDED groups arrive selected. */
 public record SelectionIntent(NavigableSet<String> enabled, NavigableSet<String> disabled, ClientPlatform platform) {
 	public static final SelectionIntent DEFAULTS = new SelectionIntent(Set.of(), Set.of(), null);
 
@@ -41,8 +37,7 @@ public record SelectionIntent(NavigableSet<String> enabled, NavigableSet<String>
 		return new SelectionIntent(enabled, disabled, platform);
 	}
 
-	// The platform rides along with the choice without affecting choice equality: recovery flows rebuild intents without
-	// it and ModpackUpdater compares the platform override separately.
+	// Equality ignores the platform: recovery flows rebuild intents without it, and ModpackUpdater compares the override separately.
 	@Override
 	public boolean equals(Object other) {
 		if (this == other) return true;

@@ -4,10 +4,7 @@ import java.util.*;
 
 import pl.skidam.automodpack_core.config.ModpackJsons;
 
-/**
- * The flat group model of one generation: optional categories plus flat groups referencing them by id.
- * Insertion order carries the declared category and group order.
- */
+/** The groups of one generation, with optional categories they reference by id. Insertion order is the declared order. */
 public record GroupManifest(
 		String modpackId,
 		String modpackName,
@@ -53,7 +50,7 @@ public record GroupManifest(
 		return category == null || category.name().isBlank() ? categoryId : category.name();
 	}
 
-	/** Conflicts are declared on one side only; this is the one place that makes the relation symmetric. */
+	/** Conflicts are declared on one side only; this makes the relation symmetric. */
 	public boolean conflicts(String first, String second) {
 		Group group = groups.get(first);
 		Group other = groups.get(second);

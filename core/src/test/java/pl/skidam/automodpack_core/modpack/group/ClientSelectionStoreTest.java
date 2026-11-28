@@ -85,7 +85,7 @@ class ClientSelectionStoreTest {
 
 		String rewritten = Files.readString(path, StandardCharsets.UTF_8);
 		SelectionJsons.ClientSelectionStoreFields fields = ConfigTools.parse(rewritten, SelectionJsons.ClientSelectionStoreFields.class);
-		assertEquals(2, fields.version);
+		assertEquals(2, fields.schemaVersion);
 		SelectionJsons.SelectionFields selection = fields.selections.get("abc1234");
 		assertEquals(List.of("alpha", "zeta"), selection.enabled);
 		assertEquals(List.of("beta"), selection.disabled);

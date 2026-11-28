@@ -146,7 +146,7 @@ final class PackConfirmCopy {
 
 	static boolean canCustomize(GroupManifest manifest) {
 		if (manifest.hasChoosableGroups()) return true;
-		// Without a detected platform an OS-scoped pack is still tunable: the player picks the OS in the group screen.
+		// Without a detected platform the player picks the OS in the group screen.
 		return ClientPlatform.current() == null && manifest.hasDeclaredPlatforms();
 	}
 

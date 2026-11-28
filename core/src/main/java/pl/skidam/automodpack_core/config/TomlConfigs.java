@@ -127,7 +127,7 @@ public final class TomlConfigs {
 		return Optional.empty();
 	}
 
-	/** Reads or generates one human config; a fresh file is generated canonically with declared comments. */
+	/** Reads a human config, generating it when missing. */
 	public static <T> T readOrCreate(Path path, Class<T> type, Supplier<T> defaults) {
 		Optional<T> existing = read(path, type);
 		if (existing.isPresent()) return existing.get();
@@ -147,7 +147,7 @@ public final class TomlConfigs {
 		DurableFiles.writeAtomic(path, bytes);
 	}
 
-	/** Inserts newly imported {@code [groups.<id>]} tables losslessly without altering existing entries or comments. */
+	/** Appends new {@code [groups.<id>]} tables, leaving existing entries and comments untouched. */
 	public static void insertImportedGroups(Path path, Map<String, GroupDeclaration> imported) throws IOException {
 		if (imported == null || imported.isEmpty()) return;
 		byte[] bytes;

@@ -21,7 +21,7 @@ import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.ServerSideModExclusion;
 import pl.skidam.automodpack_core.protocol.ModpackConnectionMode;
 
-/** One-shot JSON / legacy `.conf` -> current human model. Used only when the canonical {@code .toml} is missing. */
+/** Imports v4 JSON and rc {@code .conf} configs when the {@code .toml} is missing. */
 public final class HumanConfigMigration {
 	private static final Logger LOGGER = LogManager.getLogger(HumanConfigMigration.class);
 	private static final String DEFAULT_LEGACY_CATEGORY = "General";
@@ -114,7 +114,7 @@ public final class HumanConfigMigration {
 		if (modpack != null && modpack.isJsonObject()) {
 			config.modpack = mapModpack(modpack.getAsJsonObject(), config.modpack.name);
 		} else {
-			// v5-rc groups declared their own exclude/editable lists rather than inheriting pack-wide defaults.
+			// rc groups did not inherit the pack-wide exclude/editable lists.
 			config.modpack.exclude = Set.of();
 			config.modpack.editable = Set.of();
 		}

@@ -84,7 +84,7 @@ public final class VersionedIconButton extends Button {
 	}
 	*//*?}*/
 
-	/** Our icons are plain files under the mod's own assets, never a sprite a server pack could stand in for. */
+	/** Icons come from the mod's own assets, never a sprite a server pack could replace. */
 	public static Identifier spriteTexture(String sprite) {
 		return Common.id("textures/gui/sprites/" + sprite + ".png");
 	}

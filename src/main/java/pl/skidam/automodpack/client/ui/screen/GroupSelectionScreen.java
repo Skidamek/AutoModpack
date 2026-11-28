@@ -41,11 +41,7 @@ import pl.skidam.automodpack_core.screen.ReviewConsent;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.utils.ActionAreaLayout;
 
-/**
- * Group selection screen: shows optional/recommended groups as 2-line cards under optional category headers
- * (with radio buttons for exclusive categories and bulk toggle only on multi-group ANY categories), delegating
- * selection math to {@link GroupSelectionResolver} and submission lifecycle to {@link Session}.
- */
+/** Group picker: cards under category headers, with radio buttons for exclusive categories. Selection math is in {@link GroupSelectionResolver}, submission in {@link Session}. */
 public class GroupSelectionScreen extends VersionedScreen {
 	private static final int PANEL_WIDTH = 500;
 	private static final int LIST_FOOTER_GAP = 12;

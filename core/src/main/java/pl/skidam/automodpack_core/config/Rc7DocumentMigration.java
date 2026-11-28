@@ -16,21 +16,10 @@ import com.google.gson.JsonObject;
 import pl.skidam.automodpack_core.modpack.group.CategoryPickMode;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
 
-/**
- * Rewrites the two durable document shapes v5.0.0-rc.7 wrote into the current model, at parse time, so no reader has to
- * know which version wrote its file: a manifest kept its groups nested inside {@code categories} (and no top-level
- * {@code groups}), and the active pointer kept the applied selection as the flat {@code selectedGroups} /
- * {@code excludedGroups} / {@code selectedPlatform} fields instead of {@code selection}.
- *
- * <p>
- * The rewrite happens on the parsed tree before the document binds to its type, so it covers the active pointer, the
- * head mirror, and every policy document in the object store alike. It is shape-detected, never version-stamped: a
- * document already in the current shape passes through untouched. The next write of the file publishes the current
- * shape, so nothing here rewrites storage on the read path.
- */
+/** Rewrites rc.7 manifests and active pointers into the current shape on the parsed tree, before binding. Documents already in the current shape pass through. */
 final class Rc7DocumentMigration {
 	private static final Logger LOGGER = LogManager.getLogger(Rc7DocumentMigration.class);
-	/** The field carrying a manifest inside another durable document: a nested manifest binds on its own and needs its own rewrite. */
+	/** Where another document carries a manifest. */
 	private static final Map<Class<?>, String> MANIFEST_SLOTS = Map.of(ClientStorageJsons.ClientGenerationStateFields.class, "manifest", GenerationJsons.HeadDocumentFields.class,
 			"policy");
 	private static final List<String> LEGACY_SELECTED_GROUPS = List.of("selectedGroups", "requestedGroups");
@@ -52,7 +41,7 @@ final class Rc7DocumentMigration {
 		else if (type == ClientStorageJsons.ClientGenerationStateFields.class) activePointer(tree.getAsJsonObject());
 	}
 
-	/** rc.7 categories were display-name keys mapping group id -> declaration; categories now carry an ID and their own fields. */
+	/** rc.7 categories were keyed by display name and held the group declarations. */
 	private static void manifest(JsonObject document) {
 		JsonElement categories = document.get("categories");
 		if (document.has("groups") || categories == null || !categories.isJsonObject()) return;
@@ -84,7 +73,7 @@ final class Rc7DocumentMigration {
 		return category;
 	}
 
-	/** One rc.7 group declaration: a flag pair where the current model has a selection mode, and {@code breaksWith} where it has {@code conflicts}. */
+	/** The rc.7 flag pair becomes a selection mode; {@code breaksWith} becomes {@code conflicts}. */
 	private static JsonObject group(String id, JsonElement declaration, String categoryId) {
 		if (!declaration.isJsonObject()) throw new ConfigTools.ConfigParseException("A rc.7 manifest group must be an object: " + id);
 		JsonObject legacy = declaration.getAsJsonObject();
@@ -107,7 +96,7 @@ final class Rc7DocumentMigration {
 		if (value != null && !value.isJsonNull()) target.add(targetKey, value);
 	}
 
-	/** rc.7 recorded the applied selection as three flat id lists plus the platform; the current pointer nests one selection object. */
+	/** rc.7 stored three flat lists and a platform; the pointer now nests one selection object. */
 	private static void activePointer(JsonObject document) {
 		if (document.has("selection")) return;
 		List<String> selectedGroups = strings(document, LEGACY_SELECTED_GROUPS);
@@ -115,7 +104,7 @@ final class Rc7DocumentMigration {
 		List<String> selectedCategories = strings(document, LEGACY_SELECTED_CATEGORIES);
 		if (selectedGroups == null && excludedGroups == null && selectedCategories == null && !document.has(LEGACY_SELECTED_PLATFORM)) return;
 
-		// rc.7 also kept category subscriptions; a category is now chosen through its groups, which the group lists already carry.
+		// Category subscriptions are dropped; categories are chosen through their groups now.
 		if (selectedCategories != null && !selectedCategories.isEmpty())
 			LOGGER.info("Dropping rc.7 category subscriptions {}; categories are chosen through their groups now", selectedCategories);
 		List<String> enabled = sortedDistinct(selectedGroups);
@@ -146,7 +135,7 @@ final class Rc7DocumentMigration {
 		return array;
 	}
 
-	/** Null when the document carries no such key; an empty list when it carries an empty one. */
+	/** Null when the key is absent, empty when the list is. */
 	private static List<String> strings(JsonObject document, List<String> keys) {
 		for (String key : keys) {
 			JsonElement element = document.get(key);

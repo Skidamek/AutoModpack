@@ -60,7 +60,7 @@ class ProjectionStateTest {
 	void aSettledDocumentCarryingAFallbackIsInvalid() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		Files.createDirectories(storage.projectionStateFile().getParent());
-		Files.writeString(storage.projectionStateFile(), "{\"version\":1,\"phase\":\"SETTLED\",\"revision\":1,\"fallback\":[{\"path\":\"a\",\"sha1\":\"" + "0".repeat(40) + "\",\"size\":1}]}");
+		Files.writeString(storage.projectionStateFile(), "{\"schemaVersion\":1,\"phase\":\"SETTLED\",\"revision\":1,\"fallback\":[{\"path\":\"a\",\"sha1\":\"" + "0".repeat(40) + "\",\"size\":1}]}");
 		assertThrows(IOException.class, () -> ProjectionState.read(storage));
 	}
 
@@ -69,7 +69,7 @@ class ProjectionStateTest {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		Files.createDirectories(storage.projectionStateFile().getParent());
 		// Reading an effect we never wrote as RECORDED would restore a tree the document did not name.
-		Files.writeString(storage.projectionStateFile(), "{\"version\":1,\"phase\":\"CONVERGING\",\"revision\":1,\"fallbackSource\":\"SOMETHING_ELSE\",\"fallback\":[]}");
+		Files.writeString(storage.projectionStateFile(), "{\"schemaVersion\":1,\"phase\":\"CONVERGING\",\"revision\":1,\"fallbackSource\":\"SOMETHING_ELSE\",\"fallback\":[]}");
 		assertThrows(ProjectionState.UnreadableException.class, () -> ProjectionState.read(storage));
 	}
 

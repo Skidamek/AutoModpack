@@ -36,7 +36,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 /*import com.mojang.blaze3d.vertex.PoseStack;
 *//*?}*/
 
-/** Scrolling group selection cards and section headers. */
+/** Scrolling list of group cards and section headers. */
 public final class GroupSelectionList extends ContainerObjectSelectionList<GroupSelectionList.Entry> implements RowViewport {
 	private static final int ROW_HEIGHT = 34;
 	private static final int CARD_HEIGHT = 32;
@@ -44,7 +44,7 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 	private static final int RADIO_SIZE = 13;
 	private static final int ACTION_BUTTON_HEIGHT = 16;
 	private static final int ICON_SIZE = 16;
-	/** The one text column every card uses, measured from the card's left edge past the checkbox, radio and padlock. */
+	/** Text column shared by every card, past the checkbox, radio and padlock. */
 	private static final int CARD_TEXT_INSET = 26;
 	private static final int PADLOCK_WIDTH = 8;
 	private static final int PADLOCK_HEIGHT = 10;
@@ -55,7 +55,7 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 	private static final int RADIO_BORDER_DISABLED = 0xFF606060;
 	private static final int RADIO_INNER_BG = 0xFF141414;
 
-	/** Marks the primary card control inside a row so AutoTestBridge avoids emitting duplicate elements alongside RowView. */
+	/** Marks a row's primary control so AutoTestBridge does not emit it twice. */
 	public interface RowPrimaryControl {}
 
 	private static Component filesLabel() {
@@ -442,7 +442,7 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 		}
 	}
 
-	/** {@code Select all} / {@code Clear}: a compact control sharing the cards' neutral glass. */
+	/** Compact {@code Select all} / {@code Clear} control. */
 	private static final class GroupActionButton extends ListControlButton {
 		private final Font font;
 
@@ -459,7 +459,7 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 		}
 	}
 
-	/** The row's folder control: our own icon texture on the same full-height plate as the card beside it. */
+	/** The row's folder control, on a full-height plate matching the card. */
 	private static final class GroupFilesButton extends ListControlButton {
 		private GroupFilesButton(int x, int y, int width, int height, Component message, OnPress onPress) {
 			super(x, y, width, height, message, onPress);
@@ -573,7 +573,7 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 			}
 		}
 
-		/** A group the player cannot touch: framed hairline row, padlock in the indicator column, muted text on the card text column. */
+		/** A locked group: framed row with a padlock and muted text. */
 		private void renderReadOnlyCard(VersionedMatrices matrices, int left, int top, int width, int height) {
 			ListChrome.drawReadOnlyRow(matrices, left, top, width, height);
 			ListChrome.drawPadlock(matrices, left + 8, top + (height - PADLOCK_HEIGHT) / 2, ListChrome.TEXT_MUTED, RADIO_INNER_BG);

@@ -13,7 +13,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 /*import com.mojang.blaze3d.vertex.PoseStack;
 *//*?}*/
 
-/** A list control drawn with the same neutral glass as the rows it sits beside, so it belongs to that column. */
+/** A list control in the same neutral glass as its rows. */
 abstract class ListControlButton extends Button {
 	protected ListControlButton(int x, int y, int width, int height, Component message, OnPress onPress) {
 		/*? if <1.19.3 {*/
@@ -45,7 +45,7 @@ abstract class ListControlButton extends Button {
 	}
 	*//*?}*/
 
-	/** Draws this control's own content; the neutral glass under it is already painted when {@code highlighted}. */
+	/** Draws the control's content over the glass. */
 	protected abstract void drawContent(VersionedMatrices matrices, int left, int top, int width, int height, boolean highlighted);
 
 	private void renderControl(VersionedMatrices matrices, int mouseX, int mouseY) {

@@ -2,14 +2,7 @@ package pl.skidam.automodpack.client.ui.widget;
 
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 
-/**
- * The one list look, drawn identically on every version; every color is vanilla's own, measured from its sprites, or a
- * neutral black/white wash that layers onto them. The window geometry the shared lists pin also lives here, so the numbers
- * that make a list's rows land where the caller asked have one home: {@link #listHeight} and {@link #windowTop} shift the
- * vanilla window onto the rows, {@link #scrollbarPosition} anchors the scrollbar in absolute screen coordinates, and
- * {@link #scrollRange} is the exact overflow once that shift is applied. The lists differ only in which vanilla base class
- * they extend.
- */
+/** Shared list look: vanilla colors plus a neutral wash, and the window geometry ({@link #listHeight}, {@link #windowTop}, {@link #scrollbarPosition}, {@link #scrollRange}) the lists share. */
 public final class ListChrome {
 	/** vanilla menu_list_background.png: flat black at 112/255 alpha. */
 	public static final int BACKDROP = 0x70000000;
@@ -22,7 +15,7 @@ public final class ListChrome {
 	public static final int SELECTION_INNER = 0xFF000000;
 	/** The hovered-row wash reads as "you can click this" without ever lightening the backdrop. */
 	public static final int HOVER = 0x33000000;
-	/** Neutral translucent row chrome: black fills and white borders, so a row sits on vanilla's backdrop instead of fighting it. */
+	/** Neutral translucent row chrome. */
 	public static final int ROW_FILL = 0x24000000;
 	public static final int ROW_FILL_SELECTED = 0x42000000;
 	public static final int ROW_FILL_HOVER = 0x52000000;
@@ -84,7 +77,7 @@ public final class ListChrome {
 		matrices.fill(x, y, x + width, y + height, HOVER);
 	}
 
-	/** One neutral row: a selected or hovered frame brightens, an inactive one dims. */
+	/** One row; brighter when selected or hovered, dimmer when inactive. */
 	public static void drawRow(VersionedMatrices matrices, int x, int y, int width, int height, boolean selected, boolean highlighted, boolean active) {
 		int fill = !active ? ROW_FILL_DISABLED : highlighted ? ROW_FILL_HOVER : selected ? ROW_FILL_SELECTED : ROW_FILL;
 		int border = !active ? ROW_BORDER_DISABLED : highlighted ? ROW_BORDER_HOVER : ROW_BORDER;
@@ -92,13 +85,13 @@ public final class ListChrome {
 		drawOutline(matrices, x, y, width, height, border);
 	}
 
-	/** A row nobody can touch: a recessed wash inside a hairline frame, so it reads as a framed entry and not as a control. */
+	/** A read-only row: recessed wash in a hairline frame. */
 	public static void drawReadOnlyRow(VersionedMatrices matrices, int x, int y, int width, int height) {
 		matrices.fill(x, y, x + width, y + height, ROW_FILL_READONLY);
 		drawOutline(matrices, x, y, width, height, ROW_BORDER_DISABLED);
 	}
 
-	/** A control beside a row, wearing the same neutral glass so it sits in the same plane as the cards it pairs with. */
+	/** A control beside a row, in the same neutral glass. */
 	public static void drawControl(VersionedMatrices matrices, int x, int y, int width, int height, boolean highlighted, boolean active) {
 		int fill = !active ? ROW_FILL_DISABLED : highlighted ? ROW_FILL_HOVER : ROW_FILL;
 		int border = !active ? ROW_BORDER_DISABLED : highlighted ? ROW_BORDER_HOVER : ROW_BORDER;
@@ -106,7 +99,7 @@ public final class ListChrome {
 		drawOutline(matrices, x, y, width, height, border);
 	}
 
-	/** An 8x10 pixel padlock: shackle over a solid body with a keyhole punched through. */
+	/** An 8x10 padlock. */
 	public static void drawPadlock(VersionedMatrices matrices, int x, int y, int color, int keyholeColor) {
 		matrices.fill(x + 2, y, x + 6, y + 1, color);
 		matrices.fill(x + 1, y + 1, x + 2, y + 4, color);

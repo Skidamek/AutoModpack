@@ -25,13 +25,13 @@ import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.ModpackContentType;
 import pl.skidam.automodpack_core.utils.ByteFormat;
 
-/** Operator-facing views and folder import helpers for the group model. */
+/** Operator views and folder import for groups. */
 public final class GroupInspector {
 	private GroupInspector() {}
 
 	public record ImportResult(List<String> imported, List<String> skipped, List<String> warnings) {}
 
-	/** One summary line per group grouped cleanly by category (if any); {@code published} may be null. */
+	/** One line per group, grouped by category; {@code published} may be null. */
 	public static List<String> overview(ServerConfigJsons.ModpackFields modpack, GroupManifest published) {
 		Map<String, GroupManifest.Group> publishedGroups = publishedGroups(published);
 		Map<String, ServerConfigJsons.GroupDeclaration> groups = modpack == null || modpack.groups == null ? Map.of() : modpack.groups;
@@ -97,7 +97,7 @@ public final class GroupInspector {
 		return Optional.of(lines);
 	}
 
-	/** Imports one named folder or all undeclared non-empty folders under {@code groupRoot} into {@code serverConfigFile}. */
+	/** Declares one folder, or every undeclared non-empty folder, under {@code groupRoot} in {@code serverConfigFile}. */
 	public static ImportResult importFolders(Path serverConfigFile, Path groupRoot, ServerConfigJsons.ModpackFields modpack, String singleFolder) throws IOException {
 		List<String> imported = new ArrayList<>();
 		List<String> skipped = new ArrayList<>();

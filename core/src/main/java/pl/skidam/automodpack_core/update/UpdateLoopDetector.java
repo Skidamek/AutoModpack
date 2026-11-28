@@ -102,7 +102,7 @@ public final class UpdateLoopDetector {
 	}
 
 	private static boolean isValid(State state) {
-		return state != null && state.version == STATE_VERSION && state.fingerprint != null && !state.fingerprint.isBlank() && state.allowedRestarts > 0 && state.lastAllowedRestartMillis >= 0;
+		return state != null && state.schemaVersion == STATE_VERSION && state.fingerprint != null && !state.fingerprint.isBlank() && state.allowedRestarts > 0 && state.lastAllowedRestartMillis >= 0;
 	}
 
 	public enum Decision {
@@ -112,7 +112,7 @@ public final class UpdateLoopDetector {
 	public record Outcome(Decision decision, int restarts, int maxRestarts, int suppressed) {}
 
 	private static final class State {
-		private final int version = STATE_VERSION;
+		private final int schemaVersion = STATE_VERSION;
 		private final String fingerprint;
 		private final int allowedRestarts;
 		private final long lastAllowedRestartMillis;

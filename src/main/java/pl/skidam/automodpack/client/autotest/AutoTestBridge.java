@@ -691,7 +691,7 @@ public final class AutoTestBridge {
 			return;
 		}
 		if (!(listener instanceof AbstractWidget widget)) return;
-		// The row's primary control (checkbox/card) is represented by the row element itself; exposing it again as a bare widget would duplicate every row.
+		// The row element stands for its primary control; a bare widget would duplicate the row.
 		if (listener instanceof CheckboxWidget || listener instanceof GroupSelectionList.RowPrimaryControl) return;
 		int y = widgetY(widget);
 		if (y < viewportTop || y + widget.getHeight() > viewportBottom) return;

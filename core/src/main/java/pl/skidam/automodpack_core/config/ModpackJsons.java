@@ -10,7 +10,7 @@ import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 
 public class ModpackJsons {
 
-	/** The immutable policy document of one generation: pack metadata, categories, and every group's files and rules. */
+	/** The immutable policy document of one generation. */
 	public static class CompleteModpackContentFields {
 		public String modpackId = "";
 		public String modpackName = "";

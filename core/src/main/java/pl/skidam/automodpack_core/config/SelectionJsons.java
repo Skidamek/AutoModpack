@@ -13,11 +13,11 @@ import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 public class SelectionJsons {
 
 	public static class ClientSelectionStoreFields {
-		public int version = 2;
+		public int schemaVersion = 2;
 		public Map<String, SelectionFields> selections = new HashMap<>();
 	}
 
-	/** Shared persisted selection intent DTO across client store, active pointer, instance trees, and update transactions. */
+	/** Persisted selection shared by the client store, active pointer, instance tree and update transactions. */
 	public static class SelectionFields {
 		public List<String> enabled = new ArrayList<>();
 		public List<String> disabled = new ArrayList<>();

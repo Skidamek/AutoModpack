@@ -62,7 +62,7 @@ public final class GroupSelectionResolver {
 			}
 		}
 
-		// Pass 1: REQUIRED groups always install; one scoped to other platforms stays unavailable, not an error.
+		// REQUIRED groups: a platform-scoped one stays unavailable, not an error.
 		for (var entry : groups.entrySet()) {
 			String id = entry.getKey();
 			GroupManifest.Group group = entry.getValue();
@@ -77,7 +77,7 @@ public final class GroupSelectionResolver {
 			}
 		}
 
-		// Pass 2: Uncategorized and ANY-category choosable groups.
+		// Uncategorized and ANY-category groups.
 		for (var entry : groups.entrySet()) {
 			String id = entry.getKey();
 			GroupManifest.Group group = entry.getValue();
@@ -108,7 +108,7 @@ public final class GroupSelectionResolver {
 			}
 		}
 
-		// Pass 3: Exclusive categories (AT_MOST_ONE, EXACTLY_ONE).
+		// Exclusive categories.
 		Map<String, List<String>> exclusiveMembers = exclusiveCategoryMembers(manifest);
 		for (var catEntry : exclusiveMembers.entrySet()) {
 			String catId = catEntry.getKey();
@@ -185,7 +185,7 @@ public final class GroupSelectionResolver {
 			}
 		}
 
-		// Pass 4: Transitive dependency closure (`requires`) + tracking core-locked and dependency groups.
+		// Dependency closure; tracks core-locked and dependency groups.
 		NavigableSet<String> requiredGroups = new TreeSet<>(coreRoots);
 		NavigableSet<String> dependencyGroups = new TreeSet<>();
 
@@ -214,7 +214,7 @@ public final class GroupSelectionResolver {
 				queue.addLast(dep);
 			}
 		}
-		// Keep propagation exact when a non-core group entered `dep` before a core group did.
+		// Re-propagate core-locked when a non-core group reached a dependency first.
 		ArrayDeque<String> coreQueue = new ArrayDeque<>(coreRoots);
 		Set<String> coreVisited = new HashSet<>();
 		while (!coreQueue.isEmpty()) {
@@ -227,7 +227,7 @@ public final class GroupSelectionResolver {
 			}
 		}
 
-		// Pass 5: Verify no exclusive category and no declared pair ended up with > 1 group after dependency expansion.
+		// Reject exclusive categories and conflicting pairs that dependency expansion produced.
 		Map<String, List<String>> categoryConflicts = new LinkedHashMap<>();
 		for (var catEntry : exclusiveMembers.entrySet()) {
 			String catId = catEntry.getKey();
@@ -251,7 +251,6 @@ public final class GroupSelectionResolver {
 			errors.add("Groups '" + first + "' and '" + second + "' conflict with each other");
 		}
 
-		// Assemble per-group statuses.
 		NavigableMap<String, GroupResolution> groupResolutions = new TreeMap<>();
 		for (var entry : groups.entrySet()) {
 			String id = entry.getKey();
@@ -290,8 +289,6 @@ public final class GroupSelectionResolver {
 		return resolution;
 	}
 
-	// ------------------------------------------------------------------ UI transition operations
-
 	public static SelectionUpdate toggleGroup(GroupManifest manifest, SelectionIntent current, String groupId, ClientPlatform platform) {
 		Objects.requireNonNull(manifest, "manifest");
 		Objects.requireNonNull(current, "current");
@@ -307,9 +304,7 @@ public final class GroupSelectionResolver {
 		if (currentlySelected && previous.requiredGroups().contains(groupId))
 			return failure(current, previous, "Required by core modpack");
 
-		// A saved enable the current platform cannot install is still the player's own choice, so toggling it clears the
-		// choice instead of refusing: a pack that dropped the platform, or a platform override, must stay recoverable one
-		// group at a time, and the row is clickable exactly for that.
+		// A saved enable this platform cannot install can still be cleared, so an unsupported pick stays recoverable one group at a time.
 		if (!currentlySelected && !group.supports(platform) && current.enabled().contains(groupId)) {
 			Set<String> enabled = new TreeSet<>(current.enabled());
 			enabled.remove(groupId);
@@ -343,7 +338,7 @@ public final class GroupSelectionResolver {
 				enabled.remove(off);
 				if (offGroup.selection() == GroupSelectionMode.RECOMMENDED) disabled.add(off);
 			}
-			// Clean any stale disabled non-RECOMMENDED ids that no longer apply.
+			// RECOMMENDED groups are on by default, so their enables are redundant.
 			pruneEnabledNonExclusive(manifest, enabled, disabled);
 		} else {
 			if (!group.supports(platform)) return failure(current, previous, "Not available on this platform");
@@ -379,7 +374,7 @@ public final class GroupSelectionResolver {
 		Set<String> disabled = new TreeSet<>(current.disabled());
 		List<String> members = categoryMembers(manifest, categoryId);
 
-		// Cascade off currently selected choosable dependents outside this category whose dependency was a displaced sibling.
+		// Turn off selected dependents outside the category that relied on a displaced sibling.
 		for (String sibling : members) {
 			if (sibling.equals(chosenId) || !previous.selectedGroups().contains(sibling)) continue;
 			for (String dep : selectedDependentsClosure(manifest, previous.selectedGroups(), sibling)) {
@@ -408,7 +403,7 @@ public final class GroupSelectionResolver {
 			String conflictError = clearConflictingSelection(manifest, previous, activationClosure(manifest, chosenId), enabled, disabled, cleared);
 			if (!conflictError.isEmpty()) return failure(current, previous, conflictError);
 			clearedConflicts = !cleared.isEmpty();
-			// Drop redundant enabled flag when the category's clean state already selects chosenId naturally.
+			// Drop the enable when the defaults already select it.
 			Set<String> probeEnabled = new TreeSet<>(enabled);
 			probeEnabled.remove(chosenId);
 			try {
@@ -519,7 +514,7 @@ public final class GroupSelectionResolver {
 		if (target.selection() == GroupSelectionMode.OPTIONAL) enabled.add(groupId);
 		disabled.remove(groupId);
 
-		// Transitive dependencies: clear disabled, and if a dependency sits in an exclusive category, make room for it.
+		// Clear disabled on dependencies and make room in exclusive categories.
 		ArrayDeque<String> queue = new ArrayDeque<>(target.requires());
 		Set<String> visited = new HashSet<>();
 		visited.add(groupId);
@@ -573,7 +568,7 @@ public final class GroupSelectionResolver {
 		return closure;
 	}
 
-	/** Everything the given group pulls in, itself included: the set a toggle actually activates. */
+	/** The group and everything it requires. */
 	private static Set<String> activationClosure(GroupManifest manifest, String groupId) {
 		Set<String> closure = new LinkedHashSet<>();
 		ArrayDeque<String> queue = new ArrayDeque<>();
@@ -587,10 +582,7 @@ public final class GroupSelectionResolver {
 		return closure;
 	}
 
-	/**
-	 * Turns off whichever selected groups conflict with the ones being activated, so the new selection resolves.
-	 * A conflicting group locked by a REQUIRED root is a refusal instead of a half-applied selection.
-	 */
+	/** Turns off selected groups that conflict with the ones being activated; refuses when a REQUIRED root locks one of them. */
 	private static String clearConflictingSelection(GroupManifest manifest, ResolvedSelection previous, Set<String> activating, Set<String> enabled, Set<String> disabled,
 			Set<String> cleared) {
 		for (String activated : activating) for (String conflicting : manifest.conflictsOf(activated)) {

@@ -4,8 +4,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 
-import com.google.gson.annotations.SerializedName;
-
 public class ClientStorageJsons {
 	public static class ClientGeneratedCopiesIndexFields {
 		public int schemaVersion = 1;
@@ -46,11 +44,7 @@ public class ClientStorageJsons {
 		 * corruption of unique state and fails the boot in place instead of passing for absent.
 		 */
 		public String createdAt = "";
-		/**
-		 * The group selection this pointer was committed under: the applied answer to "what is installed". Null
-		 * means a pointer written before the selection was recorded; readers fall back to the selection store, which
-		 * was the applied record before the store became the player's desired state.
-		 */
+		/** The selection this pointer was committed under; null on pointers written before it was recorded, where readers use the selection store. */
 		public SelectionJsons.SelectionFields selection = null;
 		/**
 		 * Local sovereignty of the active pack. Exactly two transition kinds exist, both explicit: declared true by
@@ -96,8 +90,7 @@ public class ClientStorageJsons {
 	}
 
 	public static class RelayConsentFields {
-		@SerializedName(value = "version", alternate = {"DO_NOT_CHANGE_IT"})
-		public int version = 1;
+		public int schemaVersion = 1;
 		public Set<String> modpackIds = new TreeSet<>();
 	}
 

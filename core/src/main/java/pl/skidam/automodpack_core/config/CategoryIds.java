@@ -5,12 +5,9 @@ import java.util.Set;
 
 import pl.skidam.automodpack_core.utils.OsPaths;
 
-/**
- * Category IDs for documents that were written while categories were named, not identified: a slug of the player-facing
- * name, unique within the document and legal as a group ID.
- */
+/** Slugs rc.7 category display names into category IDs that are unique within a document. */
 final class CategoryIds {
-	/** Matches the category display-name cap and the group ID cap in {@code GroupManifestValidator}. */
+	/** Same cap as the group ID and category name limits in {@code GroupManifestValidator}. */
 	private static final int MAX_LENGTH = 64;
 
 	private CategoryIds() {}
