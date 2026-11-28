@@ -70,7 +70,7 @@ public final class ConfigTools {
 		GsonBuilder builder = new GsonBuilder().disableHtmlEscaping().setPrettyPrinting();
 		CUSTOM_JSON_ADAPTERS.forEach(builder::registerTypeAdapter);
 		STRICT_INTEGRAL_DESERIALIZERS.forEach(builder::registerTypeAdapter);
-		return strictEnums(builder).create();
+		return strictEnums(builder).registerTypeAdapterFactory(Rc7DocumentMigration.factory()).create();
 	}
 
 	private static Gson buildHumanGson() {
@@ -200,7 +200,6 @@ public final class ConfigTools {
 	}
 
 	private static <T> T deserialize(JsonElement tree, Class<T> type, Gson gson) {
-		Rc7DocumentMigration.rewrite(tree, type);
 		try {
 			T value = gson.fromJson(tree, type);
 			if (value == null) throw new ConfigParseException("Configuration JSON produced null for " + type.getSimpleName());

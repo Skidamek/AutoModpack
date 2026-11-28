@@ -1,27 +1,38 @@
 package pl.skidam.automodpack_core.config;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.google.gson.TypeAdapter;
+import com.google.gson.TypeAdapterFactory;
+import com.google.gson.reflect.TypeToken;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonWriter;
 
 import pl.skidam.automodpack_core.modpack.group.CategoryPickMode;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
 
-/** Rewrites rc.7 manifests and active pointers into the current shape on the parsed tree, before binding. Documents already in the current shape pass through. */
+/**
+ * Rewrites rc.7 manifests and active pointers into the current shape on the parsed tree, before binding. Documents
+ * already in the current shape pass through. Registered on {@link ConfigTools#GSON} as a type factory: every
+ * migratable document rewrites itself while Gson binds it, so a manifest nested inside a head document or an active
+ * pointer migrates through its own binding and no reader knows the migration exists.
+ */
 final class Rc7DocumentMigration {
 	private static final Logger LOGGER = LogManager.getLogger(Rc7DocumentMigration.class);
-	/** Where another document carries a manifest. */
-	private static final Map<Class<?>, String> MANIFEST_SLOTS = Map.of(ClientStorageJsons.ClientGenerationStateFields.class, "manifest", GenerationJsons.HeadDocumentFields.class,
-			"policy");
+	/** The persisted document types an rc.7 build wrote in an older shape. */
+	private static final Set<Class<?>> MIGRATABLE_DOCUMENTS = Set.of(ModpackJsons.CompleteModpackContentFields.class, ClientStorageJsons.ClientGenerationStateFields.class);
 	private static final List<String> LEGACY_SELECTED_GROUPS = List.of("selectedGroups", "requestedGroups");
 	private static final List<String> LEGACY_EXCLUDED_GROUPS = List.of("excludedGroups");
 	private static final List<String> LEGACY_SELECTED_CATEGORIES = List.of("selectedCategories", "requestedCategories");
@@ -29,16 +40,35 @@ final class Rc7DocumentMigration {
 
 	private Rc7DocumentMigration() {}
 
+	/** Binds each migratable document after rewriting its tree; the delegate skips this factory, so the binding is the durable Gson's own. */
+	static TypeAdapterFactory factory() {
+		return new TypeAdapterFactory() {
+			@Override
+			public <T> TypeAdapter<T> create(Gson gson, TypeToken<T> type) {
+				if (!MIGRATABLE_DOCUMENTS.contains(type.getRawType())) return null;
+				TypeAdapter<T> binding = gson.getDelegateAdapter(this, type);
+				return new TypeAdapter<>() {
+					@Override
+					public void write(JsonWriter out, T value) throws IOException {
+						binding.write(out, value);
+					}
+
+					@Override
+					public T read(JsonReader in) throws IOException {
+						JsonElement tree = JsonParser.parseReader(in);
+						rewrite(tree, type.getRawType());
+						return binding.fromJsonTree(tree);
+					}
+				};
+			}
+		};
+	}
+
 	static void rewrite(JsonElement tree, Class<?> type) {
 		if (!tree.isJsonObject()) return;
-		String slot = MANIFEST_SLOTS.get(type);
-		if (slot != null) {
-			JsonObject document = tree.getAsJsonObject();
-			JsonElement manifest = document.get(slot);
-			if (manifest != null && manifest.isJsonObject()) manifest(manifest.getAsJsonObject());
-		}
-		if (type == ModpackJsons.CompleteModpackContentFields.class) manifest(tree.getAsJsonObject());
-		else if (type == ClientStorageJsons.ClientGenerationStateFields.class) activePointer(tree.getAsJsonObject());
+		JsonObject document = tree.getAsJsonObject();
+		if (type == ModpackJsons.CompleteModpackContentFields.class) manifest(document);
+		else if (type == ClientStorageJsons.ClientGenerationStateFields.class) activePointer(document);
 	}
 
 	/** rc.7 categories were keyed by display name and held the group declarations. */
