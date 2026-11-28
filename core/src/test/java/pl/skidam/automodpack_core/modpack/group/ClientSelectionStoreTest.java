@@ -60,6 +60,43 @@ class ClientSelectionStoreTest {
 	}
 
 	@Test
+	void migratesLegacyV1SelectionFileToV2() throws Exception {
+		Path path = temporaryDirectory.resolve("selection.json");
+		Files.writeString(path, """
+				{
+				  "DO_NOT_CHANGE_IT": 1,
+				  "selections": {
+				    "abc1234": {
+				      "requestedGroups": ["zeta", "alpha", "alpha", "  "],
+				      "requestedCategories": ["visuals"],
+				      "excludedGroups": ["alpha", "beta", "beta"],
+				      "platform": " LINUX "
+				    }
+				  }
+				}
+				""", StandardCharsets.UTF_8);
+
+		ClientSelectionStore store = new ClientSelectionStore(path);
+
+		SelectionIntent intent = store.get("abc1234").orElseThrow();
+		assertEquals(Set.of("alpha", "zeta"), intent.enabled());
+		assertEquals(Set.of("beta"), intent.disabled(), "an excluded group that is also requested stays enabled");
+		assertEquals(ClientPlatform.LINUX, intent.platform());
+
+		String rewritten = Files.readString(path, StandardCharsets.UTF_8);
+		SelectionJsons.ClientSelectionStoreFields fields = ConfigTools.parse(rewritten, SelectionJsons.ClientSelectionStoreFields.class);
+		assertEquals(2, fields.DO_NOT_CHANGE_IT);
+		SelectionJsons.SelectionFields selection = fields.selections.get("abc1234");
+		assertEquals(List.of("alpha", "zeta"), selection.enabled);
+		assertEquals(List.of("beta"), selection.disabled);
+		assertEquals("linux", selection.platform);
+		assertFalse(rewritten.contains("requestedCategories"), rewritten);
+
+		// The migrated document is a plain v2 read from now on.
+		assertEquals(intent, store.get("abc1234").orElseThrow());
+	}
+
+	@Test
 	void corruptStoreContentIsSetAsideAndReadsAsNoSelection() throws Exception {
 		Path path = temporaryDirectory.resolve("selection.json");
 		Files.writeString(path, "{ not json", StandardCharsets.UTF_8);

@@ -82,8 +82,6 @@ public final class HumanConfigMigration {
 		if (json.has("portToSend") && json.get("portToSend").isJsonPrimitive()) config.advertisedEndpointPort = json.get("portToSend").getAsInt();
 		config.connectionMode = mapV4ConnectionMode(json, config.bindPort);
 		ServerConfigJsons.GroupDeclaration main = config.modpack.groups.computeIfAbsent("main", ignored -> new ServerConfigJsons.GroupDeclaration());
-		main.name = "Core";
-		main.description = "Core modpack files";
 		main.selection = GroupSelectionMode.REQUIRED;
 		List<String> synced = stringList(json.get("syncedFiles"));
 		if (synced != null) main.fromServer = stripLeadingSlashes(synced);
@@ -199,6 +197,7 @@ public final class HumanConfigMigration {
 			for (var grpEntry : groups.entrySet()) {
 				ServerConfigJsons.GroupDeclaration g = grpEntry.getValue();
 				if (!categoryId.isEmpty() && g.selection != GroupSelectionMode.REQUIRED) g.category = categoryId;
+				if (fields.groups.containsKey(grpEntry.getKey())) LOGGER.warn("Duplicate group ID '{}' in legacy category '{}'; the later definition wins", grpEntry.getKey(), rawCategory);
 				fields.groups.put(grpEntry.getKey(), g);
 			}
 		}
@@ -244,9 +243,8 @@ public final class HumanConfigMigration {
 		else if (json.has("required") || json.has("defaultSelected") || json.has("default-selected")) group.selection = GroupSelectionMigration.fromLegacyPair(json, "Group '" + groupId + "'");
 		JsonElement exclusion = first(json, "auto-exclude-server-side-mods", "autoExcludeServerSideMods");
 		if (exclusion != null) group.autoExcludeServerSideMods = exclusionEnum(exclusion);
-		List<String> breaksWith = stringList(first(json, "breaksWith", "breaks-with"));
-		if (breaksWith != null && !breaksWith.isEmpty())
-			LOGGER.info("Dropping obsolete 'breaks-with' on group '{}' ({}); use an exclusive category ([categories.<id>] pick = \"AT_MOST_ONE\" or \"EXACTLY_ONE\") for mutual exclusion", groupId, breaksWith);
+		List<String> conflicts = stringList(first(json, "breaksWith", "breaks-with"));
+		if (conflicts != null) group.conflicts = new LinkedHashSet<>(conflicts);
 		List<String> requires = stringList(json.get("requires"));
 		if (requires != null) group.requires = new LinkedHashSet<>(requires);
 		List<String> platforms = stringList(first(json, "compatiblePlatforms", "compatible-platforms"));

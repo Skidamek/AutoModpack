@@ -48,7 +48,8 @@ class HumanConfigMigrationTest {
 
 		ServerConfigJsons.ServerConfigFieldsV3 config = TomlConfigs.read(toml, ServerConfigJsons.ServerConfigFieldsV3.class).orElseThrow();
 		assertEquals("My Pack", config.modpack.name);
-		assertEquals("Core", config.modpack.groups.get("main").name);
+		assertEquals("", config.modpack.groups.get("main").name, "the migrated core group carries the same defaults as a fresh server.toml");
+		assertEquals("", config.modpack.groups.get("main").description);
 		assertEquals(Set.of("mods/*.jar", "kubejs/**", "!kubejs/server_scripts/**"), config.modpack.groups.get("main").fromServer);
 		assertTrue(config.modpack.groups.get("main").fromServer.contains("!kubejs/server_scripts/**"));
 		assertEquals(Set.of("options.txt", "config/**"), config.modpack.editable);
@@ -147,6 +148,55 @@ class HumanConfigMigrationTest {
 		assertFalse(migrated.modpack.categories.containsKey("core-mods"));
 		assertEquals("visual-extras", migrated.modpack.groups.get("shaders").category);
 		assertEquals("Visual Extras!", migrated.modpack.categories.get("visual-extras").name);
+		assertEquals(Set.of("old"), migrated.modpack.groups.get("shaders").conflicts, "legacy breaks-with survives as group conflicts");
+	}
+
+	@Test
+	void migratesV5Rc7CategoriesAndConflictsIntoTheToml() throws Exception {
+		Path toml = dir.resolve("server.toml");
+		Path conf = dir.resolve("server.conf");
+		Files.writeString(conf, """
+				# v5-rc.7 server config
+				modpack {
+				  name: "RC7 Pack"
+				  "Core Mods" {
+				    main {
+				      required: true
+				      default-selected: true
+				      from-server: [mods/*.jar]
+				    }
+				  }
+				  "Visuals" {
+				    shaders {
+				      required: false
+				      default-selected: true
+				      breaks-with: [vanilla-shaders]
+				      from-server: [shaderpacks/**]
+				    }
+				    vanilla-shaders {
+				      required: false
+				      default-selected: false
+				    }
+				  }
+				}
+				""", StandardCharsets.UTF_8);
+
+		ServerConfigJsons.ServerConfigFieldsV3 config = TomlConfigs.read(toml, ServerConfigJsons.ServerConfigFieldsV3.class).orElseThrow();
+		assertEquals("RC7 Pack", config.modpack.name);
+		assertEquals(GroupSelectionMode.REQUIRED, config.modpack.groups.get("main").selection);
+		assertEquals("", config.modpack.groups.get("main").category, "the all-REQUIRED Core Mods category flattens");
+		assertEquals(GroupSelectionMode.RECOMMENDED, config.modpack.groups.get("shaders").selection);
+		assertEquals("visuals", config.modpack.groups.get("shaders").category);
+		assertEquals(Set.of("vanilla-shaders"), config.modpack.groups.get("shaders").conflicts);
+		assertEquals(GroupSelectionMode.OPTIONAL, config.modpack.groups.get("vanilla-shaders").selection);
+		assertTrue(config.modpack.categories.containsKey("visuals"));
+		assertTrue(Files.isRegularFile(dir.resolve("server.conf.backup")));
+		assertFalse(Files.exists(conf));
+
+		ServerConfigJsons.ServerConfigFieldsV3 reread = TomlConfigs.read(toml, ServerConfigJsons.ServerConfigFieldsV3.class).orElseThrow();
+		assertEquals(Set.of("vanilla-shaders"), reread.modpack.groups.get("shaders").conflicts);
+		assertEquals("visuals", reread.modpack.groups.get("shaders").category);
+		assertTrue(Files.readString(toml, StandardCharsets.UTF_8).contains("conflicts = "), "the generated toml must carry the migrated conflicts");
 	}
 
 	@Test
