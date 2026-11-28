@@ -382,6 +382,8 @@
   "automodpack.update.rollbackApply": "Restore",
   "automodpack.update.rollbackDetaches": "Restoring this version also stops syncing this modpack until you resume syncing.",
   "automodpack.update.staleSelection": "Some previously selected content is no longer available.",
+  "automodpack.update.newGroups.one": "New optional group available: %s",
+  "automodpack.update.newGroups.other": "New optional groups available: %s",
   "automodpack.update.groupsSelected.one": "%s group selected",
   "automodpack.update.groupsSelected.other": "%s groups selected",
   "automodpack.update.unverifiedTrusted.one": "Includes %s mod not on CurseForge or Modrinth (allowed by this pack's trust setting).",

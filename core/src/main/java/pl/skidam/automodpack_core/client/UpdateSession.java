@@ -8,6 +8,8 @@ import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -216,8 +218,19 @@ final class UpdateSession implements UpdateAttempt {
 		// so nothing of the target is still uncached wire bytes here.
 		long remaining = 0;
 		return UpdatePreview.forUpdate(prepared.plan(), target.selection(), journal, tokenRule.installedToken(storage, target.manifest().modpackId()))
-				.withFeatureManifest(target.manifest()).withUnownedLocalMods(prepared.unownedLocalMods().keySet().stream().sorted().toList())
+				.withFeatureManifest(target.manifest()).withNewGroups(newlyAddedChoosableGroups()).withUnownedLocalMods(prepared.unownedLocalMods().keySet().stream().sorted().toList())
 				.withRemainingWireBytes(remaining);
+	}
+
+	private Set<String> newlyAddedChoosableGroups() throws IOException {
+		PackDocument installed = newest(new ClientGenerationStore(storage), target.manifest().modpackId());
+		if (installed == null) return Set.of();
+		Set<String> known = installed.manifest().groups().keySet();
+		Set<String> added = new TreeSet<>();
+		target.manifest().groups().forEach((id, group) -> {
+			if (group.selection().choosable() && !known.contains(id)) added.add(id);
+		});
+		return added;
 	}
 
 	/**

@@ -105,6 +105,12 @@ public final class UpdatePreview {
 				paths == null ? List.of() : new ArrayList<>(new TreeSet<>(paths)), remainingWireBytes);
 	}
 
+	public UpdatePreview withNewGroups(Set<String> newGroups) {
+		GroupConsequences updated = new GroupConsequences(groupConsequences.explicitGroups(), groupConsequences.resolvedGroups(),
+				groupConsequences.staleGroups(), newGroups, groupConsequences.resolutions());
+		return new UpdatePreview(decision, updated, patchNotes, journal, mode, changeSet, featureNames, unownedLocalMods, remainingWireBytes);
+	}
+
 	/** Adds presentation names (unnamed groups present their id) without reclassifying any planned disposition. */
 	public UpdatePreview withFeatureManifest(GroupManifest manifest) {
 		Objects.requireNonNull(manifest, "feature manifest");
@@ -202,15 +208,20 @@ public final class UpdatePreview {
 
 	public record Summary(int changedFiles, int removedFiles, int preservedFiles, int unsafeFiles, int otherEffects) {}
 
-	public record GroupConsequences(Set<String> explicitGroups, Set<String> resolvedGroups, Set<String> staleGroups, Map<String, GroupResolution> resolutions) {
+	public record GroupConsequences(Set<String> explicitGroups, Set<String> resolvedGroups, Set<String> staleGroups, Set<String> newGroups, Map<String, GroupResolution> resolutions) {
 		public GroupConsequences(Set<String> explicitGroups, Set<String> resolvedGroups, Set<String> staleGroups) {
-			this(explicitGroups, resolvedGroups, staleGroups, Map.of());
+			this(explicitGroups, resolvedGroups, staleGroups, Set.of(), Map.of());
+		}
+
+		public GroupConsequences(Set<String> explicitGroups, Set<String> resolvedGroups, Set<String> staleGroups, Map<String, GroupResolution> resolutions) {
+			this(explicitGroups, resolvedGroups, staleGroups, Set.of(), resolutions);
 		}
 
 		public GroupConsequences {
 			explicitGroups = immutable(explicitGroups);
 			resolvedGroups = immutable(resolvedGroups);
 			staleGroups = immutable(staleGroups);
+			newGroups = immutable(newGroups);
 			resolutions = Map.copyOf(new TreeMap<>(resolutions == null ? Map.of() : resolutions));
 		}
 

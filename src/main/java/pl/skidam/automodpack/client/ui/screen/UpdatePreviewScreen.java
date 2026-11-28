@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -156,6 +157,10 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 		UpdatePreview.GroupConsequences groups = preview.groupConsequences();
 		if (!groups.staleGroups().isEmpty()) lines.add(VersionedText.text("automodpack.update.staleSelection").withStyle(ChatFormatting.RED));
 		else if (target == null || target.manifest().hasChoosableGroups()) lines.add(UiFormat.plural(groups.resolvedGroups().size(), "automodpack.update.groupsSelected").withStyle(ChatFormatting.GREEN));
+		if (!groups.newGroups().isEmpty()) {
+			String names = groups.newGroups().stream().map(id -> preview.featureNames().getOrDefault(id, id)).collect(Collectors.joining(", "));
+			lines.addAll(wrapParagraph(this.font, UiFormat.plural(groups.newGroups().size(), "automodpack.update.newGroups", names).getString(), wrapWidth, ChatFormatting.AQUA));
+		}
 		if (!preview.conflicts().isEmpty())
 			lines.add(UiFormat.plural(preview.conflicts().size(), "automodpack.browser.conflicts").withStyle(ChatFormatting.RED));
 		if (unverifiedPlanJarCount > 0) lines.addAll(wrapParagraph(this.font, UiFormat.plural(unverifiedPlanJarCount, "automodpack.update.unverifiedTrusted").getString(), wrapWidth, ChatFormatting.YELLOW));
