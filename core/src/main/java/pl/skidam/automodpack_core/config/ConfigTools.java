@@ -205,6 +205,11 @@ public final class ConfigTools {
 		return deserialize(parseTree(json, type), type, GSON);
 	}
 
+	/** Binds an already parsed tree, for a reader that inspected the document itself before deciding which shape to bind. */
+	public static <T> T parse(JsonElement tree, Class<T> type) {
+		return deserialize(tree, type, GSON);
+	}
+
 	/** Parses like {@link #parse}, with the same reader-supplied rewrite of older persisted shapes as {@link #read(Path, Class, Consumer)}. */
 	public static <T> T parse(String json, Class<T> type, Consumer<JsonObject> legacyShapes) {
 		return deserialize(legacyShapes(parseTree(json, type), legacyShapes), type, GSON);

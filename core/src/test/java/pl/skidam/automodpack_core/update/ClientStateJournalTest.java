@@ -18,8 +18,11 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.google.gson.JsonParser;
+
 import pl.skidam.automodpack_core.Environment;
 import pl.skidam.automodpack_core.TestEnvironment;
+import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.loader.LoaderManagerService.EnvironmentType;
 import pl.skidam.automodpack_core.loader.LoaderManagerService.ModPlatform;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
@@ -437,6 +440,32 @@ class ClientStateJournalTest {
 		tree.write(storage);
 		ClientStateJournal.open(storage).append(tree.sha1(), Kind.INSTALL, "abc1234", "txn-1");
 		assertTrue(ClientObjectStore.referencedHashes(storage).contains(installed));
+	}
+
+	/**
+	 * rc.7 named a tree by the compact form of the selection it wrote as three legacy fields. The name is proven against
+	 * those bytes and the selection migrates in memory, so the stored file keeps answering its snapshots.
+	 */
+	@Test
+	void readsARc7TreeAgainstTheHashOfTheSelectionItStored() throws Exception {
+		ClientStorage storage = storage();
+		String file = hash("player-jar");
+		String stored = "{\"activeModpackId\":\"abc1234\",\"contentToken\":\"" + hash("generation") + "\",\"detached\":false,\"requestedGroups\":[\"extras\"],"
+				+ "\"requestedCategories\":[],\"excludedGroups\":[\"old\"],\"tombstones\":[],\"files\":[{\"root\":\"GAME_DIR\",\"overlayPackId\":\"\",\"path\":\"mods/player.jar\",\"sha1\":\""
+				+ file + "\",\"size\":1}]}";
+		String storedName = HashUtils.sha1(stored);
+		Path treeFile = storage.stateHistoryTreeFile(storedName);
+		Files.createDirectories(treeFile.getParent());
+		String onDisk = ConfigTools.GSON.toJson(JsonParser.parseString(stored));
+		Files.writeString(treeFile, onDisk, StandardCharsets.UTF_8);
+
+		InstanceTree tree = InstanceTree.read(storage, storedName);
+
+		SelectionIntent selection = tree.identity().selection();
+		assertEquals(Set.of("extras"), selection.enabled());
+		assertEquals(Set.of("old"), selection.disabled());
+		assertEquals(List.of(new TrackedFile(Root.GAME_DIR, "", "mods/player.jar", file, 1)), tree.files());
+		assertEquals(onDisk, Files.readString(treeFile, StandardCharsets.UTF_8), "The content-addressed file keeps the bytes its name hashes");
 	}
 
 	private ClientStorage storage() throws Exception {

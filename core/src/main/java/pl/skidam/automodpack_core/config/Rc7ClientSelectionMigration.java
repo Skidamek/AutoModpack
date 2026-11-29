@@ -82,6 +82,33 @@ public final class Rc7ClientSelectionMigration {
 		LOGGER.info("Migrated legacy rc.7 client group selections: {}", file);
 	}
 
+	/**
+	 * Converts one legacy instance tree document in memory. The tree's owner proves its stored hash first, because the
+	 * migrated shape can never replace the file: the file is named by the hash of the bytes rc.7 wrote.
+	 *
+	 * <p>
+	 * A tree no generation catalogue can answer records no selection instead of failing the read: snapshots outlive the
+	 * generations they ran, and one unresolvable rc.7 category pick must not fail every boot. No selection is the shape
+	 * written before the selection became part of the identity, whose applied answer falls back to the stored desire.
+	 */
+	public static void instanceTree(JsonObject document, PolicyLookup policies) {
+		if (document.has("selection") || !hasLegacySelection(document)) return;
+		// rc.7 recorded a selection only for the tree that ran a pack; one without a pack records none at all.
+		if (!hasActivePack(document)) {
+			removeLegacySelection(document);
+			return;
+		}
+		String modpackId = document.get("activeModpackId").getAsString();
+		try {
+			List<String> categories = values(strings(document, LEGACY_SELECTED_CATEGORIES));
+			GroupManifest catalogue = categories.isEmpty() ? null : policies.generation(modpackId, string(document, "contentToken"));
+			activePointer(document, catalogue, null);
+		} catch (IOException unresolved) {
+			LOGGER.warn("The instance tree of {} records no applied selection, its rc.7 selection cannot be resolved: {}", modpackId, unresolved.getMessage());
+			removeLegacySelection(document);
+		}
+	}
+
 	private static boolean activeState(JsonObject document, PolicyLookup policies) throws IOException {
 		JsonElement manifestElement = document.get("manifest");
 		boolean converted = manifestElement != null && manifestElement.isJsonObject() && Rc7PolicyMigration.policyDocument(manifestElement.getAsJsonObject());
@@ -130,11 +157,27 @@ public final class Rc7ClientSelectionMigration {
 		if (platform != null) selection.addProperty("platform", platform.id());
 
 		document.remove(LEGACY_SELECTED_PLATFORM);
+		removeLegacySelection(document);
+		document.add("selection", selection);
+		return true;
+	}
+
+	private static boolean hasActivePack(JsonObject document) {
+		JsonElement active = document.get("activeModpackId");
+		return active != null && active.isJsonPrimitive() && active.getAsJsonPrimitive().isString() && !active.getAsString().isBlank();
+	}
+
+	private static boolean hasLegacySelection(JsonObject document) {
+		for (String key : LEGACY_SELECTED_GROUPS) if (document.has(key)) return true;
+		for (String key : LEGACY_EXCLUDED_GROUPS) if (document.has(key)) return true;
+		for (String key : LEGACY_SELECTED_CATEGORIES) if (document.has(key)) return true;
+		return false;
+	}
+
+	private static void removeLegacySelection(JsonObject document) {
 		for (String key : LEGACY_SELECTED_GROUPS) document.remove(key);
 		for (String key : LEGACY_EXCLUDED_GROUPS) document.remove(key);
 		for (String key : LEGACY_SELECTED_CATEGORIES) document.remove(key);
-		document.add("selection", selection);
-		return true;
 	}
 
 	private static List<String> categoryMembers(GroupManifest manifest, List<String> selectedCategories, ClientPlatform platform) throws IOException {

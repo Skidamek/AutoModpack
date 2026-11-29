@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -20,9 +21,15 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
+
 import pl.skidam.automodpack_core.Environment;
 import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.config.ConfigTools;
+import pl.skidam.automodpack_core.config.Rc7ClientSelectionMigration;
 import pl.skidam.automodpack_core.config.SelectionJsons;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
@@ -155,12 +162,39 @@ public final class InstanceTree {
 		if (!attributes.isRegularFile()) throw new IOException("Instance tree is missing: " + normalized);
 		VerifiedTree memo = VERIFIED_TREES.get(normalized);
 		if (memo != null && memo.modified().equals(attributes.lastModifiedTime()) && memo.size() == attributes.size()) return memo.tree();
-		ClientStorageJsons.InstanceTreeFields fields = ConfigTools.readUnique(file, ClientStorageJsons.InstanceTreeFields.class, "Instance tree", parsed -> parsed)
-				.orElseThrow(() -> new IOException("Instance tree is missing: " + normalized));
-		InstanceTree tree = fromFields(fields);
-		if (!tree.sha1.equals(normalized)) throw new IOException("Instance tree hash does not match its file: " + normalized);
+		InstanceTree tree = readVerified(storage, file, normalized);
 		VERIFIED_TREES.put(normalized, new VerifiedTree(attributes.lastModifiedTime(), attributes.size(), tree));
 		return tree;
+	}
+
+	/**
+	 * A tree is named by the compact serialization of the document its write persisted, and rc.7 persisted the selection
+	 * as three legacy fields. So the name is proven against the document exactly as stored, and only then does the rc.7
+	 * migration rewrite it in memory: the file keeps its bytes, because every snapshot already points at this name.
+	 */
+	private static InstanceTree readVerified(ClientStorage storage, Path file, String storedName) throws IOException {
+		JsonObject document = document(file, storedName);
+		if (!HashUtils.sha1(ConfigTools.COMPACT.toJson(document).getBytes(StandardCharsets.UTF_8)).equals(storedName))
+			throw new IOException("Instance tree hash does not match its file: " + storedName);
+		try {
+			Rc7ClientSelectionMigration.instanceTree(document, storage.rc7Policies());
+			return fromFields(ConfigTools.parse(document, ClientStorageJsons.InstanceTreeFields.class));
+		} catch (RuntimeException unusable) {
+			throw new IOException("Instance tree is unusable: " + storedName, unusable);
+		}
+	}
+
+	private static JsonObject document(Path file, String storedName) throws IOException {
+		JsonElement tree;
+		try {
+			tree = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8));
+		} catch (NoSuchFileException missing) {
+			throw new IOException("Instance tree is missing: " + storedName, missing);
+		} catch (JsonParseException invalid) {
+			throw new IOException("Instance tree is not valid JSON: " + storedName, invalid);
+		}
+		if (!tree.isJsonObject()) throw new IOException("Instance tree is not a JSON object: " + storedName);
+		return tree.getAsJsonObject();
 	}
 
 	public void write(ClientStorage storage) throws IOException {

@@ -2,6 +2,7 @@ package pl.skidam.automodpack_core.config;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.IOException;
@@ -12,6 +13,9 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
@@ -126,6 +130,30 @@ class Rc7MigrationTest {
 		}));
 
 		assertEquals(oldState, Files.readString(state, StandardCharsets.UTF_8));
+	}
+
+	@Test
+	void expandsTheCategoryPickOfALegacyTreeAndKeepsItsGroupPicks() {
+		JsonObject document = JsonParser.parseString("{\"activeModpackId\":\"abc1234\",\"contentToken\":\"b2f90cbc7787346c7ab724cc916237c306bf5cb5\",\"detached\":false,"
+				+ "\"requestedGroups\":[\"picked\"],\"requestedCategories\":[\"Visuals\"],\"excludedGroups\":[\"off\"],\"tombstones\":[],\"files\":[]}").getAsJsonObject();
+
+		Rc7ClientSelectionMigration.instanceTree(document, lookup(policyManifest()));
+
+		SelectionJsons.SelectionFields selection = ConfigTools.parse(document, ClientStorageJsons.InstanceTreeFields.class).selection;
+		assertEquals(List.of("extras", "picked"), selection.enabled);
+		assertEquals(List.of("off"), selection.disabled);
+		assertFalse(document.has("requestedCategories"), document.toString());
+	}
+
+	@Test
+	void aLegacyTreeWithoutAPackRecordsNoSelectionAtAll() {
+		JsonObject document = JsonParser.parseString("{\"activeModpackId\":\"\",\"contentToken\":\"\",\"detached\":false,\"requestedGroups\":[],\"requestedCategories\":[],"
+				+ "\"excludedGroups\":[],\"tombstones\":[],\"files\":[]}").getAsJsonObject();
+
+		Rc7ClientSelectionMigration.instanceTree(document, lookup(null));
+
+		assertNull(ConfigTools.parse(document, ClientStorageJsons.InstanceTreeFields.class).selection);
+		assertFalse(document.has("requestedGroups"), document.toString());
 	}
 
 	private static Rc7ClientSelectionMigration.PolicyLookup lookup(GroupManifest manifest) {

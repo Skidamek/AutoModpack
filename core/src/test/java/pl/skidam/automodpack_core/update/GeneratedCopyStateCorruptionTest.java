@@ -140,6 +140,29 @@ class GeneratedCopyStateCorruptionTest {
 		assertEquals(rebuilt.entries(), read.entries(), "The rebuilt record answers to the selection the pointer committed under");
 	}
 
+	/**
+	 * rc.7 hashed the selection differently, so its record answers no reader of this build: the generation is rebuilt from
+	 * the installed bundle instead of being skipped as already recorded.
+	 */
+	@Test
+	void aRecordUnderASupersededSelectionDigestIsRebuiltAtBoot() throws Exception {
+		ClientStorage storage = TestDataRoot.open(tempDir.resolve("game"), tempDir.resolve("data"));
+		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/managed.jar", "mod", false, HashUtils.sha1("managed"), 1);
+		Path bundle = storage.gamePath(ModpackPathPolicy.generatedBundlePath());
+		Files.createDirectories(bundle.getParent());
+		byte[] bundleBytes = "generated-bundle".getBytes(StandardCharsets.UTF_8);
+		Files.write(bundle, bundleBytes);
+		storage.writeActiveState(target.document(), target.selection().intent());
+		GeneratedCopyState.fromCopies(target.manifest().modpackId(), target.packTarget().contentToken(), HashUtils.sha1("rc7-selection"), List.of()).write(storage);
+
+		GeneratedCopyState.rebuildActive(storage);
+
+		GeneratedCopyState rebuilt = GeneratedCopyState.read(storage, target.manifest().modpackId(), target.packTarget().contentToken(),
+				UpdateTransaction.digest(target.selection().intent()));
+		assertEquals(List.of(new GeneratedCopyState.Entry(ModpackPathPolicy.generatedBundlePath(), HashUtils.sha1(bundleBytes), bundleBytes.length)), rebuilt.entries());
+		assertEquals(1, GeneratedCopyState.loadAll(storage).size(), "The superseded record is replaced, never kept beside the rebuilt one");
+	}
+
 	private void seedLegacyTree() throws IOException {
 		Path legacy = tempDir.resolve("game").resolve(StoragePaths.CLIENT_GENERATED_COPIES_DIR).resolve(MODPACK_ID).resolve(CONTENT_TOKEN).resolve(SELECTION_DIGEST + ".json");
 		Files.createDirectories(legacy.getParent());

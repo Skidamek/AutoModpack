@@ -215,29 +215,35 @@ public record GeneratedCopyState(String modpackId, String contentToken, String s
 	}
 
 	/**
-	 * Re-derives the active generation's record from what is installed, so a set-aside index costs one boot of
-	 * generated-copy knowledge instead of the whole instance's. The identity is the active pointer plus the selection it
-	 * committed under; the entries are the reserved bundle file, the one game-directory path no manifest can ship. A
-	 * generation that already has a record is left alone - the apply that wrote it is the authority, and re-deriving from
-	 * the live file would replace a planned identity with a drifted one.
+	 * Re-derives the active generation's record from what is installed, so a set-aside index or a record under a
+	 * superseded selection digest costs one boot of generated-copy knowledge instead of the whole instance's. The
+	 * identity is the active pointer plus the selection it committed under; the entries are the reserved bundle file,
+	 * the one game-directory path no manifest can ship. A record that answers that selection is left alone - the apply
+	 * that wrote it is the authority, and re-deriving from the live file would replace a planned identity with a drifted
+	 * one.
 	 */
 	public static void rebuildActive(ClientStorage storage) throws IOException {
 		ClientStorageMutation.run(storage, () -> {
 			ClientStorageJsons.ClientGenerationStateFields state = storage.readActiveState();
 			if (state == null) return null;
 			String contentToken = HashUtils.requireDigest(state.contentToken, "generation ID");
-			if (find(readIndex(storage), state.modpackId, contentToken) != null) return null;
 			SelectionIntent applied = new ClientGenerationStore(storage).appliedSelection(state.modpackId).orElse(null);
 			if (applied == null) return null;
+			String selectionDigest = UpdateTransaction.digest(applied);
+			// A record under another digest answers a selection no reader asks for any more - rc.7 hashed the selection
+			// differently - so its generation is as unrecorded as a lost index and the installed bundle is all the
+			// evidence left of what it holds.
+			GeneratedCopyState existing = find(readIndex(storage), state.modpackId, contentToken);
+			if (existing != null && existing.selectionDigest().equals(selectionDigest)) return null;
 			String logicalPath = ModpackPathPolicy.generatedBundlePath();
 			Path bundle = storage.gamePath(logicalPath);
 			if (!Files.isRegularFile(bundle, LinkOption.NOFOLLOW_LINKS)) return null;
 			try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
 				String hash = FileIntegrity.identityHash(bundle, cache);
 				if (hash == null) throw new IOException("Cannot hash the generated dependency bundle: " + bundle);
-				GeneratedCopyState rebuilt = new GeneratedCopyState(state.modpackId, contentToken, UpdateTransaction.digest(applied), List.of(new Entry(logicalPath, hash, Files.size(bundle))));
+				GeneratedCopyState rebuilt = new GeneratedCopyState(state.modpackId, contentToken, selectionDigest, List.of(new Entry(logicalPath, hash, Files.size(bundle))));
 				rebuilt.write(storage);
-				LOGGER.warn("Rebuilt the generated-copy state of {} from the installed bundle; the index had been lost", state.modpackId);
+				LOGGER.warn("Rebuilt the generated-copy state of {} from the installed bundle; no record answered its applied selection", state.modpackId);
 			}
 			return null;
 		});
