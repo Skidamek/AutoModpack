@@ -44,6 +44,8 @@ class TomlConfigsTest {
 		assertTrue(text.contains("[export-http]"), text);
 		assertTrue(text.contains("[modpack]"), text);
 		assertTrue(text.contains("[groups.main]"), text);
+		assertFalse(text.contains("[groups]\n"), "the section comment must not force an empty header:\n" + text);
+		assertTrue(text.contains("# Each group maps 1:1 to host-modpack/<id>/. selection: REQUIRED, RECOMMENDED, OPTIONAL, AUTOMATIC.\n[groups.main]"), text);
 		assertFalse(text.contains("[modpack.groups"), text);
 		assertFalse(text.contains("[categories"), text);
 		assertTrue(text.contains("from-server = [\"mods/*.jar\", \"kubejs/**\", \"emotes/*\"]"), text);
@@ -116,6 +118,30 @@ class TomlConfigsTest {
 		assertFalse(after.contains("host-modpack/<id>/ is included in full"), after);
 		assertTrue(after.contains("validate = true"), after);
 		assertTrue(after.contains("from-server ="), after);
+	}
+
+	@Test
+	void modpackWithoutGroupsDeclaresNoGroupsInsteadOfInventingMain() throws IOException {
+		Files.writeString(serverConfig(), "[modpack]\nname = \"x\"\n", StandardCharsets.UTF_8);
+		ServerConfigFieldsV3 config = TomlConfigs.read(serverConfig(), ServerConfigFieldsV3.class).orElseThrow();
+
+		assertEquals("x", config.modpack.name);
+		assertTrue(config.modpack.groups.isEmpty(), "the document is authoritative: no [groups] means no groups");
+		assertEquals(Set.copyOf(ServerConfigJsons.FACTORY_EXCLUDE), Set.copyOf(config.modpack.exclude), "an omitted exclude keeps its documented default");
+		assertEquals(Set.copyOf(ServerConfigJsons.FACTORY_EDITABLE), Set.copyOf(config.modpack.editable));
+
+		TomlConfigs.save(serverConfig(), config, ServerConfigFieldsV3.class, ServerConfigFieldsV3::new);
+		assertFalse(Files.readString(serverConfig(), StandardCharsets.UTF_8).contains("[groups.main]"), "a save must not add a group nobody declared");
+	}
+
+	@Test
+	void creatingAConfigIsTheOnlyPathThatDeclaresMainAndSavingKeepsIt() throws IOException {
+		ServerConfigFieldsV3 config = TomlConfigs.readOrCreate(serverConfig(), ServerConfigFieldsV3.class, ServerConfigFieldsV3::new);
+		assertEquals(Set.of("main"), config.modpack.groups.keySet());
+		assertTrue(Files.readString(serverConfig(), StandardCharsets.UTF_8).contains("[groups.main]"));
+
+		TomlConfigs.save(serverConfig(), config, ServerConfigFieldsV3.class, ServerConfigFieldsV3::new);
+		assertEquals(Set.of("main"), TomlConfigs.read(serverConfig(), ServerConfigFieldsV3.class).orElseThrow().modpack.groups.keySet());
 	}
 
 	@Test

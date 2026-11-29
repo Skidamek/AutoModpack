@@ -87,19 +87,22 @@ public class ServerConfigJsons {
 		return declaration;
 	}
 
+	/**
+	 * The field initializers are the single table of defaults: every read starts here and overlays only what the document declares, so an omitted key takes its documented default. Only the bootstrap writes that a
+	 * fresh config needs add the {@code main} group via {@link #withMainGroup()}; a document without groups stays without groups and generation refuses it.
+	 */
 	public static class ModpackFields {
 		public String name = "";
 		@SerializedName("auto-exclude-server-side-mods")
 		public ServerSideModExclusion autoExcludeServerSideMods = ServerSideModExclusion.METADATA;
-		public Set<String> exclude = Set.of();
-		public Set<String> editable = Set.of();
+		public Set<String> exclude = new LinkedHashSet<>(FACTORY_EXCLUDE);
+		public Set<String> editable = new LinkedHashSet<>(FACTORY_EDITABLE);
 		public Map<String, CategoryDeclaration> categories = new LinkedHashMap<>();
 		public Map<String, GroupDeclaration> groups = new LinkedHashMap<>();
 
+		/** The fresh host bootstrap: defaults plus the {@code main} group. Never a parse default. */
 		public static ModpackFields withMainGroup() {
 			ModpackFields fields = new ModpackFields();
-			fields.exclude = new LinkedHashSet<>(FACTORY_EXCLUDE);
-			fields.editable = new LinkedHashSet<>(FACTORY_EDITABLE);
 			fields.groups = new LinkedHashMap<>(Map.of("main", mainGroupDeclaration()));
 			return fields;
 		}

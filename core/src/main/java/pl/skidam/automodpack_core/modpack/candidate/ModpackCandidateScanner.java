@@ -37,30 +37,42 @@ public final class ModpackCandidateScanner {
 		this.sideVerdicts = sideVerdicts;
 	}
 
-	public ModpackCandidate scan(Request request) throws CandidateBuildException {
-		Objects.requireNonNull(request);
-		ServerConfigJsons.ModpackFields modpack = request.modpack();
-		if (modpack == null || modpack.groups == null || modpack.groups.isEmpty()) throw new CandidateBuildException("No groups are configured");
-		Map<String, ServerConfigJsons.CategoryDeclaration> categories = modpack.categories == null ? Map.of() : modpack.categories;
-		for (var catEntry : categories.entrySet()) {
-			try {
-				GroupManifestValidator.requireIdentifier(catEntry.getKey());
-			} catch (IllegalArgumentException e) {
-				throw new CandidateBuildException("Invalid category ID: " + catEntry.getKey(), e);
+	/**
+	 * The one declaration check: a set that declares no groups ships nothing, and an unnamed or undeclared entry cannot become a manifest. The executor calls it before touching disk; {@link #scan} calls it for
+	 * every other caller.
+	 */
+	public static void validateDeclarations(ServerConfigJsons.ModpackFields modpack) throws CandidateBuildException {
+		if (modpack == null || modpack.groups == null || modpack.groups.isEmpty())
+			throw new CandidateBuildException("server.toml declares no [groups.*] tables, so the pack would ship nothing; declare at least [groups.main] or run '/automodpack groups import <folder>'");
+		if (modpack.categories != null) {
+			for (var categoryEntry : modpack.categories.entrySet()) {
+				try {
+					GroupManifestValidator.requireIdentifier(categoryEntry.getKey());
+				} catch (IllegalArgumentException e) {
+					throw new CandidateBuildException("Invalid category ID: " + categoryEntry.getKey(), e);
+				}
+				if (categoryEntry.getValue() == null) throw new CandidateBuildException("Category '" + categoryEntry.getKey() + "' has no declaration");
 			}
-			if (catEntry.getValue() == null) throw new CandidateBuildException("Category '" + catEntry.getKey() + "' has no declaration");
 		}
-		Map<String, ServerConfigJsons.GroupDeclaration> declarations = new LinkedHashMap<>();
-		Map<String, GroupRules> rulesByGroup = new LinkedHashMap<>();
-		ServerSideModExclusion packExclusion = ServerSideModExclusion.orDefault(modpack.autoExcludeServerSideMods);
 		for (var entry : modpack.groups.entrySet()) {
 			try {
 				GroupManifestValidator.requireIdentifier(entry.getKey());
 			} catch (IllegalArgumentException e) {
 				throw new CandidateBuildException("Invalid group ID: " + entry.getKey(), e);
 			}
-			if (declarations.containsKey(entry.getKey())) throw new CandidateBuildException("Group '" + entry.getKey() + "' is declared more than once");
 			if (entry.getValue() == null) throw new CandidateBuildException("Group '" + entry.getKey() + "' has no declaration");
+		}
+	}
+
+	public ModpackCandidate scan(Request request) throws CandidateBuildException {
+		Objects.requireNonNull(request);
+		ServerConfigJsons.ModpackFields modpack = request.modpack();
+		validateDeclarations(modpack);
+		Map<String, ServerConfigJsons.CategoryDeclaration> categories = modpack.categories == null ? Map.of() : modpack.categories;
+		Map<String, ServerConfigJsons.GroupDeclaration> declarations = new LinkedHashMap<>();
+		Map<String, GroupRules> rulesByGroup = new LinkedHashMap<>();
+		ServerSideModExclusion packExclusion = ServerSideModExclusion.orDefault(modpack.autoExcludeServerSideMods);
+		for (var entry : modpack.groups.entrySet()) {
 			declarations.put(entry.getKey(), entry.getValue());
 			rulesByGroup.put(entry.getKey(), compileRules(entry.getKey(), modpack, entry.getValue()));
 		}

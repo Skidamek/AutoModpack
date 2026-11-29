@@ -48,7 +48,6 @@ import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
-import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionResolver;
 import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
 import pl.skidam.automodpack_core.modpack.group.SelectionResolutionException;
@@ -548,26 +547,8 @@ public class ModpackExecutor {
 	}
 
 	private void validateConfiguration(ServerConfigJsons.ServerConfigFieldsV3 serverConfig) throws CandidateBuildException {
-		if (serverConfig == null || serverConfig.modpack == null || serverConfig.modpack.groups == null || serverConfig.modpack.groups.isEmpty())
-			throw new CandidateBuildException("Server group configuration is missing");
-		if (serverConfig.modpack.categories != null) {
-			for (var categoryEntry : serverConfig.modpack.categories.entrySet()) {
-				try {
-					GroupManifestValidator.requireIdentifier(categoryEntry.getKey());
-				} catch (IllegalArgumentException e) {
-					throw new CandidateBuildException("Invalid category ID: " + categoryEntry.getKey(), e);
-				}
-				if (categoryEntry.getValue() == null) throw new CandidateBuildException("Category '" + categoryEntry.getKey() + "' has no declaration");
-			}
-		}
-		for (var entry : serverConfig.modpack.groups.entrySet()) {
-			try {
-				GroupManifestValidator.requireIdentifier(entry.getKey());
-			} catch (IllegalArgumentException e) {
-				throw new CandidateBuildException("Invalid group ID: " + entry.getKey(), e);
-			}
-			if (entry.getValue() == null) throw new CandidateBuildException("Group '" + entry.getKey() + "' has no declaration");
-		}
+		if (serverConfig == null) throw new CandidateBuildException("Server configuration is missing");
+		ModpackCandidateScanner.validateDeclarations(serverConfig.modpack);
 	}
 
 	private void prepareDirectories(ServerConfigJsons.ServerConfigFieldsV3 serverConfig) throws IOException, CandidateBuildException {

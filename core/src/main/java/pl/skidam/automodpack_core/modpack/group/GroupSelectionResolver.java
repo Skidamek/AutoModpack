@@ -123,11 +123,9 @@ public final class GroupSelectionResolver {
 					if (!group.supports(platform)) {
 						requestedUnavailable.add(id);
 						reasons.get(id).add(GroupResolution.Reason.EXPLICIT_ENABLE_UNAVAILABLE);
-						errors.add("Requested group '" + id + "' is not available on " + platformLabel(platform));
 					} else if (blockedBy.containsKey(id)) {
 						requestedUnavailable.add(id);
 						reasons.get(id).add(GroupResolution.Reason.EXPLICIT_ENABLE_UNAVAILABLE);
-						errors.add("Requested group '" + id + "' requires incompatible groups on " + platformLabel(platform) + ": " + String.join(", ", blockedBy.get(id)));
 					} else {
 						selected.add(id);
 						reasons.get(id).add(GroupResolution.Reason.EXPLICIT_ENABLE);
@@ -154,18 +152,10 @@ public final class GroupSelectionResolver {
 				List<String> compatible = new ArrayList<>();
 				for (String id : catEntry.getValue()) {
 					GroupManifest.Group group = groups.get(id);
-					if (!group.supports(platform)) {
+					if (!group.supports(platform) || blockedBy.containsKey(id)) {
 						if (intent.enabled().contains(id)) {
 							requestedUnavailable.add(id);
 							reasons.get(id).add(GroupResolution.Reason.EXPLICIT_ENABLE_UNAVAILABLE);
-							errors.add("Requested group '" + id + "' in category '" + catId + "' is not available on " + platformLabel(platform));
-						}
-					} else if (blockedBy.containsKey(id)) {
-						if (intent.enabled().contains(id)) {
-							requestedUnavailable.add(id);
-							reasons.get(id).add(GroupResolution.Reason.EXPLICIT_ENABLE_UNAVAILABLE);
-							errors.add("Requested group '" + id + "' in category '" + catId + "' requires incompatible groups on " + platformLabel(platform) + ": "
-									+ String.join(", ", blockedBy.get(id)));
 						}
 					} else {
 						compatible.add(id);
@@ -354,6 +344,8 @@ public final class GroupSelectionResolver {
 		GroupManifest.Category category = manifest.categoryOf(groupId);
 		if (category != null && category.pick().isExclusive()) return pickInCategory(manifest, current, group.category(), groupId, platform);
 		if (!group.supports(platform)) return failure(current, previous, "Not available on this platform");
+		Set<String> blockers = incompatibleTransitiveDeps(manifest, groupId, platform);
+		if (!blockers.isEmpty()) return failure(current, previous, blockedOn(groupId, blockers, platform));
 
 		Set<String> enabled = new TreeSet<>(current.enabled());
 		Set<String> disabled = new TreeSet<>(current.disabled());
@@ -379,8 +371,8 @@ public final class GroupSelectionResolver {
 
 		boolean currentlySelected = previous.selectedGroups().contains(groupId);
 		if (!currentlySelected) {
-			// A saved enable this platform cannot install can still be cleared, so an unsupported pick stays recoverable one group at a time.
-			if (!group.supports(platform) && current.enabled().contains(groupId)) {
+			// An unselected group can only sit in the intent as an ask that took no effect here, so toggling forgets the ask; anything else asks for it.
+			if (current.enabled().contains(groupId)) {
 				Set<String> enabled = new TreeSet<>(current.enabled());
 				enabled.remove(groupId);
 				Set<String> disabled = new TreeSet<>(current.disabled());
@@ -430,6 +422,8 @@ public final class GroupSelectionResolver {
 			GroupManifest.Group chosen = manifest.groups().get(chosenId);
 			if (chosen == null || !categoryId.equals(chosen.category())) return failure(current, null, "Group does not belong to category: " + categoryId);
 			if (!chosen.supports(platform)) return failure(current, safeResolve(manifest, current, platform), "Not available on this platform");
+			Set<String> blockers = incompatibleTransitiveDeps(manifest, chosenId, platform);
+			if (!blockers.isEmpty()) return failure(current, safeResolve(manifest, current, platform), blockedOn(chosenId, blockers, platform));
 		}
 
 		ResolvedSelection previous = safeResolve(manifest, current, platform);
@@ -483,7 +477,7 @@ public final class GroupSelectionResolver {
 		return settleTransition(manifest, current, previous, nextIntent, suppressed, platform, clearedConflicts);
 	}
 
-	/** The category members a select-all / clear-all acts on: choosable, installable here, and not locked by the core pack. */
+	/** The category members a select-all / clear-all acts on: choosable, not locked by the core pack, and not platform-excluded. Enabling filters installability on its own. */
 	public static List<String> bulkToggleTargets(GroupManifest manifest, ResolvedSelection resolution, String categoryId, ClientPlatform platform) {
 		List<String> targets = new ArrayList<>();
 		for (String id : manifest.groupsOf(categoryId)) {
@@ -512,6 +506,8 @@ public final class GroupSelectionResolver {
 		if (selectAll) {
 			Set<String> activating = new LinkedHashSet<>();
 			for (String id : members) {
+				// Enabling asks for content to install here, so a member whose dependency is unavailable stays out.
+				if (!installable(manifest, id, platform)) continue;
 				enableGroupTree(manifest, id, enabled, disabled, platform);
 				activating.addAll(activationClosure(manifest, id));
 			}
@@ -549,17 +545,9 @@ public final class GroupSelectionResolver {
 		Objects.requireNonNull(manifest, "manifest");
 		Objects.requireNonNull(current, "current");
 		ResolvedSelection previous = safeResolve(manifest, current, effectivePlatform);
-		Set<String> enabled = new TreeSet<>();
-		for (String id : current.enabled()) {
-			GroupManifest.Group g = manifest.groups().get(id);
-			if (g != null && g.supports(effectivePlatform) && incompatibleTransitiveDeps(manifest, id, effectivePlatform).isEmpty()) enabled.add(id);
-		}
-		SelectionIntent nextIntent = new SelectionIntent(enabled, current.disabled(), override);
+		SelectionIntent nextIntent = current.withPlatform(override);
 		try {
-			ResolvedSelection next = resolve(manifest, nextIntent, effectivePlatform);
-			NavigableSet<String> turnedOff = new TreeSet<>();
-			for (String id : current.enabled()) if (!enabled.contains(id)) turnedOff.add(id);
-			return new SelectionUpdate(nextIntent, next, turnedOff, "");
+			return new SelectionUpdate(nextIntent, resolve(manifest, nextIntent, effectivePlatform), Collections.emptyNavigableSet(), "");
 		} catch (SelectionResolutionException e) {
 			return new SelectionUpdate(current, previous, Collections.emptyNavigableSet(), String.join("; ", e.errors()));
 		}
@@ -705,6 +693,16 @@ public final class GroupSelectionResolver {
 			queue.addAll(dep.requires());
 		}
 		return bad;
+	}
+
+	/** Whether this platform can install the group at all: it supports the platform and every transitive dependency does too. */
+	private static boolean installable(GroupManifest manifest, String groupId, ClientPlatform platform) {
+		GroupManifest.Group group = manifest.groups().get(groupId);
+		return group != null && group.supports(platform) && incompatibleTransitiveDeps(manifest, groupId, platform).isEmpty();
+	}
+
+	private static String blockedOn(String groupId, Set<String> blockers, ClientPlatform platform) {
+		return "Group '" + groupId + "' is blocked on " + platformLabel(platform) + " by: " + String.join(", ", blockers);
 	}
 
 	private static Map<String, List<String>> exclusiveCategoryMembers(GroupManifest manifest) {

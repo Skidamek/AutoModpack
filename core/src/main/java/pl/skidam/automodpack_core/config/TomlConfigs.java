@@ -262,19 +262,18 @@ public final class TomlConfigs {
 		Optional<TableReader> modpackOpt = root.table("modpack");
 		Optional<Map<String, TableReader>> categoriesOpt = root.tableMap("categories");
 		Optional<Map<String, TableReader>> groupsOpt = root.tableMap("groups");
-		if (modpackOpt.isPresent() || categoriesOpt.isPresent() || groupsOpt.isPresent()) {
-			ModpackFields fields = new ModpackFields();
-			if (modpackOpt.isPresent()) {
-				TableReader modpack = modpackOpt.get();
-				fields.name = modpack.string("name", fields.name);
-				fields.autoExcludeServerSideMods = modpack.enumVal("auto-exclude-server-side-mods", ServerSideModExclusion.class, fields.autoExcludeServerSideMods);
-				fields.exclude = modpack.stringSet("exclude", fields.exclude);
-				fields.editable = modpack.stringSet("editable", fields.editable);
-			}
-			categoriesOpt.ifPresent(map -> map.forEach((categoryId, catReader) -> fields.categories.put(categoryId, readCategory(catReader))));
-			groupsOpt.ifPresent(map -> map.forEach((groupId, groupReader) -> fields.groups.put(groupId, readGroup(groupReader))));
-			config.modpack = fields;
+		// The document is authoritative: a table it does not declare stays at the field defaults, and groups it does not declare do not exist.
+		ModpackFields fields = new ModpackFields();
+		if (modpackOpt.isPresent()) {
+			TableReader modpack = modpackOpt.get();
+			fields.name = modpack.string("name", fields.name);
+			fields.autoExcludeServerSideMods = modpack.enumVal("auto-exclude-server-side-mods", ServerSideModExclusion.class, fields.autoExcludeServerSideMods);
+			fields.exclude = modpack.stringSet("exclude", fields.exclude);
+			fields.editable = modpack.stringSet("editable", fields.editable);
 		}
+		categoriesOpt.ifPresent(map -> map.forEach((categoryId, catReader) -> fields.categories.put(categoryId, readCategory(catReader))));
+		groupsOpt.ifPresent(map -> map.forEach((groupId, groupReader) -> fields.groups.put(groupId, readGroup(groupReader))));
+		config.modpack = fields;
 
 		warnUnknownKeys(root, path);
 		return config;
@@ -336,7 +335,7 @@ public final class TomlConfigs {
 		root.put("accepted-loaders", stringArray(c.acceptedLoaders));
 		root.put("advertise-versions-to-sync", TomlValue.bool(c.advertiseVersionsToSync));
 
-		ModpackFields mp = c.modpack != null ? c.modpack : ModpackFields.withMainGroup();
+		ModpackFields mp = c.modpack != null ? c.modpack : new ModpackFields();
 		ServerSideModExclusion packExclusion = mp.autoExcludeServerSideMods != null ? mp.autoExcludeServerSideMods : ServerSideModExclusion.METADATA;
 		root.put("modpack", TomlValue.table()
 				.put("name", TomlValue.str(nonNull(mp.name)))

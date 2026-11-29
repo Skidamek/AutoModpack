@@ -471,11 +471,21 @@ public class GroupSelectionScreen extends VersionedScreen {
 			return;
 		}
 		if (item.kind() == GroupSelectionList.Kind.RADIO_GROUP) {
+			if (carriesUninstalledAsk(item.id())) {
+				// A radio pick this platform cannot install has no choice to re-pick; clicking it forgets the ask.
+				applyUpdate(GroupSelectionResolver.toggleGroup(manifest, draft, item.id(), effectivePlatform()));
+				return;
+			}
 			String chosen = item.id().isEmpty() ? null : item.id();
 			applyUpdate(GroupSelectionResolver.pickInCategory(manifest, draft, item.categoryId(), chosen, effectivePlatform()));
 			return;
 		}
 		applyUpdate(GroupSelectionResolver.toggleGroup(manifest, draft, item.id(), effectivePlatform()));
+	}
+
+	/** An ask for a group that is not selected here: its platform or a blocked dependency keeps it from installing, so the click can only forget it. */
+	private boolean carriesUninstalledAsk(String groupId) {
+		return !groupId.isEmpty() && draft.enabled().contains(groupId) && !resolution.selectedGroups().contains(groupId);
 	}
 
 	private void applyUpdate(GroupSelectionResolver.SelectionUpdate update) {
@@ -529,7 +539,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 		GroupManifest.Category cat = manifest.categoryOf(groupId);
 		if (cat != null && cat.pick() == CategoryPickMode.EXACTLY_ONE && resolution.selectedGroups().contains(groupId)) return false;
 		GroupResolution explanation = resolution.resolution(groupId);
-		if (explanation != null && explanation.status() == GroupResolution.Status.BLOCKED && !resolution.selectedGroups().contains(groupId)) return false;
+		if (explanation != null && explanation.status() == GroupResolution.Status.BLOCKED && !resolution.selectedGroups().contains(groupId) && !draft.enabled().contains(groupId)) return false;
 		return group.supports(effectivePlatform()) || draft.enabled().contains(groupId);
 	}
 

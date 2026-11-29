@@ -47,8 +47,15 @@ public final class UpdatePreview {
 		Objects.requireNonNull(decision, "reconciliation decision");
 		GroupConsequences consequences = selection == null
 				? new GroupConsequences(Set.of(), Set.of(), Set.of())
-				: new GroupConsequences(selection.selectedGroups(), selection.staleGroups(), Set.of());
+				: new GroupConsequences(selection.selectedGroups(), uninstalledRequests(selection), Set.of());
 		return new UpdatePreview(decision, consequences, patchNotes, journal, mode, decision.consequences(), Map.of(), List.of(), null);
+	}
+
+	/** Picks this pack will not install: groups that vanished and groups this platform cannot install. The preview calls both "no longer available". */
+	private static Set<String> uninstalledRequests(ResolvedSelection selection) {
+		Set<String> lost = new TreeSet<>(selection.staleGroups());
+		lost.addAll(selection.requestedUnavailableGroups());
+		return lost;
 	}
 
 	public static UpdatePreview create(UpdatePlan decision, ResolvedSelection selection, Mode mode) {

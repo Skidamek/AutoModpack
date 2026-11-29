@@ -31,30 +31,40 @@ class GroupSelectionResolverTest {
 	}
 
 	@Test
-	void explicitlyRequestedUnavailableOptionalGroupInvalidatesResolution() {
+	void aSavedEnableThisPlatformCannotInstallIsReportedNotFatal() {
 		GroupManifest manifest = manifest(Map.of(),
 				Map.of("windows", new GroupManifest.Group("Windows", "", "", GroupSelectionMode.OPTIONAL, new TreeSet<>(), Set.of(ClientPlatform.WINDOWS), new TreeMap<>())));
 
-		SelectionResolutionException failure = assertThrows(SelectionResolutionException.class,
-				() -> GroupSelectionResolver.resolve(manifest, SelectionIntent.ofEnabled(Set.of("windows")), ClientPlatform.LINUX));
+		ResolvedSelection resolved = GroupSelectionResolver.resolve(manifest, SelectionIntent.ofEnabled(Set.of("windows")), ClientPlatform.LINUX);
 
-		assertEquals(Set.of("windows"), failure.resolution().requestedUnavailableGroups());
-		assertEquals(Set.of("windows"), failure.resolution().unavailableGroups());
-		assertTrue(failure.errors().get(0).contains("windows"));
+		assertEquals(Set.of(), resolved.selectedGroups(), "the pick cannot install here, so the projection leaves it out");
+		assertEquals(Set.of("windows"), resolved.requestedUnavailableGroups());
+		assertEquals(Set.of("windows"), resolved.unavailableGroups());
+
+		GroupSelectionResolver.SelectionUpdate refused = GroupSelectionResolver.toggleGroup(manifest, SelectionIntent.DEFAULTS, "windows", ClientPlatform.LINUX);
+		assertFalse(refused.error().isEmpty(), "asking for it here is still refused at the point of the click");
+		assertEquals(SelectionIntent.DEFAULTS, refused.intent());
 	}
 
 	@Test
-	void explicitlyRequestedOptionalGroupBlockedByUnavailableDependencyIsHonest() {
+	void aSavedEnableBlockedByAnUnavailableDependencyIsReportedAndClearable() {
 		GroupManifest.Group dependency = new GroupManifest.Group("Dependency", "", "", GroupSelectionMode.OPTIONAL, new TreeSet<>(), Set.of(ClientPlatform.WINDOWS), new TreeMap<>());
 		GroupManifest.Group feature = new GroupManifest.Group("Feature", "", "", GroupSelectionMode.OPTIONAL, new TreeSet<>(Set.of("dependency")), Set.of(), new TreeMap<>());
 		GroupManifest manifest = manifest(Map.of(), Map.of("dependency", dependency, "feature", feature));
 
-		SelectionResolutionException failure = assertThrows(SelectionResolutionException.class,
-				() -> GroupSelectionResolver.resolve(manifest, SelectionIntent.ofEnabled(Set.of("feature")), ClientPlatform.LINUX));
+		ResolvedSelection resolved = GroupSelectionResolver.resolve(manifest, SelectionIntent.ofEnabled(Set.of("feature")), ClientPlatform.LINUX);
+		assertEquals(Set.of(), resolved.selectedGroups());
+		assertEquals(Set.of("feature"), resolved.requestedUnavailableGroups());
+		assertEquals(GroupResolution.Status.BLOCKED, resolved.resolution("feature").status());
+		assertEquals(Set.of("dependency"), resolved.resolution("feature").relatedGroups());
 
-		assertEquals(Set.of("feature"), failure.resolution().requestedUnavailableGroups());
-		assertEquals(GroupResolution.Status.BLOCKED, failure.resolution().resolution("feature").status());
-		assertEquals(Set.of("dependency"), failure.resolution().resolution("feature").relatedGroups());
+		GroupSelectionResolver.SelectionUpdate refused = GroupSelectionResolver.toggleGroup(manifest, SelectionIntent.DEFAULTS, "feature", ClientPlatform.LINUX);
+		assertTrue(refused.error().contains("feature") && refused.error().contains("dependency"), refused.error());
+		// The row carrying the ignored ask stays clickable, and the click forgets it instead of re-asking.
+		GroupSelectionResolver.SelectionUpdate cleared = GroupSelectionResolver.toggleGroup(manifest, SelectionIntent.ofEnabled(Set.of("feature")), "feature", ClientPlatform.LINUX);
+		assertEquals("", cleared.error());
+		assertEquals(Set.of(), cleared.intent().enabled());
+		assertEquals(Set.of(), cleared.resolution().selectedGroups());
 	}
 
 	@Test
@@ -287,6 +297,38 @@ class GroupSelectionResolverTest {
 		assertEquals("", cleared.error());
 		assertEquals(Set.of(), cleared.intent().enabled());
 		assertEquals(Set.of(), cleared.resolution().selectedGroups());
+	}
+
+	@Test
+	void bulkSelectSkipsAGroupWhoseDependencyIsUnavailableHere() {
+		GroupManifest.Group dependency = new GroupManifest.Group("Dependency", "", "", GroupSelectionMode.OPTIONAL, new TreeSet<>(), Set.of(ClientPlatform.WINDOWS), new TreeMap<>());
+		GroupManifest.Group feature = new GroupManifest.Group("Feature", "", "visuals", GroupSelectionMode.OPTIONAL, new TreeSet<>(Set.of("dependency")), Set.of(), new TreeMap<>());
+		GroupManifest.Group plain = new GroupManifest.Group("Plain", "", "visuals", GroupSelectionMode.OPTIONAL, new TreeSet<>(), Set.of(), new TreeMap<>());
+		GroupManifest manifest = manifest(Map.of("visuals", new GroupManifest.Category("Visuals", "", CategoryPickMode.ANY)), Map.of("dependency", dependency, "feature", feature, "plain", plain));
+
+		GroupSelectionResolver.SelectionUpdate selectedAll = GroupSelectionResolver.setCategoryAll(manifest, SelectionIntent.DEFAULTS, "visuals", true, ClientPlatform.LINUX);
+
+		assertEquals("", selectedAll.error());
+		assertEquals(Set.of("plain"), selectedAll.resolution().selectedGroups(), "select-all leaves out a member this platform cannot install");
+
+		GroupSelectionResolver.SelectionUpdate clearedAll = GroupSelectionResolver.setCategoryAll(manifest, SelectionIntent.ofEnabled(Set.of("feature")), "visuals", false, ClientPlatform.LINUX);
+		assertEquals("", clearedAll.error());
+		assertEquals(Set.of(), clearedAll.intent().enabled(), "clear-all forgets a saved ask it could not install");
+	}
+
+	@Test
+	void switchingPlatformKeepsAPickThatOnlyAppliesToTheOtherOne() {
+		GroupManifest.Group windows = new GroupManifest.Group("Windows", "", "", GroupSelectionMode.OPTIONAL, new TreeSet<>(), Set.of(ClientPlatform.WINDOWS), new TreeMap<>());
+		GroupManifest manifest = manifest(Map.of(), Map.of("windows", windows));
+
+		GroupSelectionResolver.SelectionUpdate linux = GroupSelectionResolver.withPlatform(manifest, SelectionIntent.ofEnabled(Set.of("windows")), ClientPlatform.LINUX, ClientPlatform.LINUX);
+		assertEquals("", linux.error());
+		assertEquals(Set.of("windows"), linux.intent().enabled(), "the pick stays saved");
+		assertEquals(Set.of(), linux.resolution().selectedGroups(), "but it cannot install here");
+
+		GroupSelectionResolver.SelectionUpdate back = GroupSelectionResolver.withPlatform(manifest, linux.intent(), ClientPlatform.WINDOWS, ClientPlatform.WINDOWS);
+		assertEquals("", back.error());
+		assertEquals(Set.of("windows"), back.resolution().selectedGroups());
 	}
 
 	private static GroupManifest manifest(Map<String, GroupManifest.Category> categories, Map<String, GroupManifest.Group> groups) {

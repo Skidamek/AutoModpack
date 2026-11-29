@@ -19,6 +19,8 @@ Apply edits with `/automodpack config reload` or a restart. If you change `[netw
 
 `[modpack]` holds pack-wide defaults. `[categories.<id>]` defines optional UI sections and exclusive radio picks. `[groups.<id>]` maps 1:1 to `automodpack/host-modpack/<id>/`.
 
+The file is the complete description: a key you leave out takes its documented default, and a `[groups.<id>]` table you leave out declares no group. A config with no groups ships nothing, so generation refuses and names the repair. A fresh config always declares `[groups.main]`; if you deleted it, add it back or run `/automodpack groups import <folder>`.
+
 IDs use lowercase letters, digits, `_`, and `-` (up to 64 characters). Keep IDs stable because saved player choices, `requires`, `conflicts`, and folder names reference them. Changing `name` only changes the label in the UI.
 
 To add groups from folders you created under `automodpack/host-modpack/`, run `/automodpack groups import`. See [building the modpack](../pack-content).
