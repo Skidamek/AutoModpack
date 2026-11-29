@@ -19,6 +19,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import pl.skidam.automodpack_core.utils.cache.FileCache;
 
@@ -110,6 +111,13 @@ public final class FileTrees {
 	public static void requireDirectory(Path directory, String description) throws IOException {
 		requireNoSymbolicLink(directory, description);
 		if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) throw new IOException(description + " is not a directory: " + directory);
+	}
+
+	/** True when nothing below {@code directory} is a regular file, so an empty tree and a tree of empty folders both count. */
+	public static boolean containsNoFiles(Path directory) throws IOException {
+		try (Stream<Path> walk = Files.walk(directory)) {
+			return walk.noneMatch(Files::isRegularFile);
+		}
 	}
 
 	/** Requires a path that is not a symbolic link. */

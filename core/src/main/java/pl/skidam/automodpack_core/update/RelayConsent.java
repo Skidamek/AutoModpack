@@ -32,7 +32,7 @@ public final class RelayConsent {
 
 	private static ClientStorageJsons.RelayConsentFields read(ClientStorage storage) throws IOException {
 		ClientStorageJsons.RelayConsentFields fields = ConfigTools.readState(storage.relayConsentFile(), ClientStorageJsons.RelayConsentFields.class, "Relay consent", document -> {
-			if (document.DO_NOT_CHANGE_IT != 1) throw new IllegalArgumentException("Relay consent file version " + document.DO_NOT_CHANGE_IT + " is not supported");
+			if (document.schemaVersion != 1) throw new IllegalArgumentException("Relay consent file version " + document.schemaVersion + " is not supported");
 			return document;
 		}).orElseGet(ClientStorageJsons.RelayConsentFields::new);
 		fields.modpackIds = fields.modpackIds == null ? new TreeSet<>() : new TreeSet<>(fields.modpackIds);

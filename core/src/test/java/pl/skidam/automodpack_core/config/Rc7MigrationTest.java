@@ -1,0 +1,265 @@
+package pl.skidam.automodpack_core.config;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
+import pl.skidam.automodpack_core.modpack.group.GroupManifest;
+import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
+import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
+
+class Rc7MigrationTest {
+	@Test
+	void migratesThePolicyOfALegacyHeadDocument() {
+		GenerationJsons.HeadDocumentFields head = ConfigTools.parse(RC7_HEAD_DOCUMENT, GenerationJsons.HeadDocumentFields.class, Rc7PolicyMigration::headDocument);
+
+		GroupManifest policy = GroupManifestValidator.validate(head.policy);
+
+		assertEquals("7fb5edcecc0e281ea399d9e17fa6e8078af05e57", head.contentToken);
+		assertEquals(GroupSelectionMode.REQUIRED, policy.groups().get("main").selection());
+		assertEquals("Core", policy.categories().get("core").name());
+	}
+
+	@Test
+	void aCurrentHeadDocumentPassesThroughUnchanged() {
+		GenerationJsons.HeadDocumentFields head = ConfigTools.parse(CURRENT_HEAD_DOCUMENT, GenerationJsons.HeadDocumentFields.class, Rc7PolicyMigration::headDocument);
+
+		assertEquals("core", head.policy.groups.get("main").category);
+		assertEquals(GroupSelectionMode.REQUIRED, head.policy.groups.get("main").selection);
+	}
+
+	@Test
+	void migratesALegacyPolicyDocument() {
+		ModpackJsons.CompleteModpackContentFields policy = ConfigTools.parse(RC7_POLICY_DOCUMENT, ModpackJsons.CompleteModpackContentFields.class, Rc7PolicyMigration::policyDocument);
+
+		GroupManifest manifest = GroupManifestValidator.validate(policy);
+
+		assertEquals(GroupSelectionMode.OPTIONAL, manifest.groups().get("extras").selection());
+		assertEquals("Visuals", manifest.categories().get("visuals").name());
+	}
+
+	@Test
+	void convergesTheProjectionInPlace(@TempDir Path temporaryDirectory) throws Exception {
+		Path projection = temporaryDirectory.resolve("generation-projection.json");
+		Files.writeString(projection, RC7_HEAD_DOCUMENT, StandardCharsets.UTF_8);
+
+		Rc7PolicyMigration.migrateProjection(projection);
+
+		GenerationJsons.HeadDocumentFields head = ConfigTools.read(projection, GenerationJsons.HeadDocumentFields.class).orElseThrow();
+		assertEquals("core", head.policy.groups.get("main").category);
+		assertFalse(Files.readString(projection, StandardCharsets.UTF_8).contains("displayName"), Files.readString(projection, StandardCharsets.UTF_8));
+	}
+
+	@Test
+	void leavesACurrentProjectionUnchanged(@TempDir Path temporaryDirectory) throws Exception {
+		Path projection = temporaryDirectory.resolve("generation-projection.json");
+		Files.writeString(projection, CURRENT_HEAD_DOCUMENT, StandardCharsets.UTF_8);
+
+		Rc7PolicyMigration.migrateProjection(projection);
+
+		assertEquals(CURRENT_HEAD_DOCUMENT.strip(), Files.readString(projection, StandardCharsets.UTF_8).strip());
+	}
+
+	@Test
+	void expandsCategorySubscriptionsIntoTheGroupPicksTheyStoodFor(@TempDir Path temporaryDirectory) throws Exception {
+		Path state = temporaryDirectory.resolve("active-state.json");
+		Files.writeString(state, RC7_ACTIVE_STATE_WITH_CATEGORY, StandardCharsets.UTF_8);
+
+		Rc7ClientSelectionMigration.migrateActiveState(state, lookup(null));
+
+		ClientStorageJsons.ClientGenerationStateFields migrated = ConfigTools.read(state, ClientStorageJsons.ClientGenerationStateFields.class).orElseThrow();
+		assertEquals(List.of("optional", "picked"), migrated.selection.enabled);
+		assertEquals(List.of(), migrated.selection.disabled);
+		assertEquals("linux", migrated.selection.platform);
+		assertFalse(Files.readString(state, StandardCharsets.UTF_8).contains("selectedCategories"));
+	}
+
+	@Test
+	void resolvesAnOldPointerWithoutAnEmbeddedManifestFromItsGeneration(@TempDir Path temporaryDirectory) throws Exception {
+		Path state = temporaryDirectory.resolve("active-state.json");
+		String oldState = """
+				{
+				  "modpackId": "abc1234",
+				  "contentToken": "b2f90cbc7787346c7ab724cc916237c306bf5cb5",
+				  "status": "ACTIVE",
+				  "ownershipLedger": {"modpackId": "abc1234", "entries": [], "digest": "fda88dc787178ee1fa60f880e82e0cf65faeaf24"},
+				  "selectedCategories": ["Visuals"],
+				  "selectedPlatform": "linux"
+				}
+				""";
+		Files.writeString(state, oldState, StandardCharsets.UTF_8);
+
+		Rc7ClientSelectionMigration.migrateActiveState(state, lookup(policyManifest()));
+
+		ClientStorageJsons.ClientGenerationStateFields migrated = ConfigTools.read(state, ClientStorageJsons.ClientGenerationStateFields.class).orElseThrow();
+		assertEquals(List.of("extras"), migrated.selection.enabled);
+		assertEquals("linux", migrated.selection.platform);
+	}
+
+	@Test
+	void keepsAnUnmappableCategorySelectionUntouched(@TempDir Path temporaryDirectory) throws Exception {
+		Path state = temporaryDirectory.resolve("active-state.json");
+		String oldState = """
+				{"modpackId":"abc1234","contentToken":"b2f90cbc7787346c7ab724cc916237c306bf5cb5","selectedCategories":["Visuals"]}
+				""";
+		Files.writeString(state, oldState, StandardCharsets.UTF_8);
+
+		assertThrows(IOException.class, () -> Rc7ClientSelectionMigration.migrateActiveState(state, new Rc7ClientSelectionMigration.PolicyLookup() {
+			@Override
+			public GroupManifest generation(String modpackId, String contentToken) throws IOException {
+				throw new IOException("No generation catalogue is available");
+			}
+
+			@Override
+			public GroupManifest latest(String modpackId) {
+				throw new AssertionError();
+			}
+		}));
+
+		assertEquals(oldState, Files.readString(state, StandardCharsets.UTF_8));
+	}
+
+	@Test
+	void expandsTheCategoryPickOfALegacyTreeAndKeepsItsGroupPicks() {
+		JsonObject document = JsonParser.parseString("{\"activeModpackId\":\"abc1234\",\"contentToken\":\"b2f90cbc7787346c7ab724cc916237c306bf5cb5\",\"detached\":false,"
+				+ "\"requestedGroups\":[\"picked\"],\"requestedCategories\":[\"Visuals\"],\"excludedGroups\":[\"off\"],\"tombstones\":[],\"files\":[]}").getAsJsonObject();
+
+		Rc7ClientSelectionMigration.instanceTree(document, lookup(policyManifest()));
+
+		SelectionJsons.SelectionFields selection = ConfigTools.parse(document, ClientStorageJsons.InstanceTreeFields.class).selection;
+		assertEquals(List.of("extras", "picked"), selection.enabled);
+		assertEquals(List.of("off"), selection.disabled);
+		assertFalse(document.has("requestedCategories"), document.toString());
+	}
+
+	@Test
+	void aLegacyTreeWithoutAPackRecordsNoSelectionAtAll() {
+		JsonObject document = JsonParser.parseString("{\"activeModpackId\":\"\",\"contentToken\":\"\",\"detached\":false,\"requestedGroups\":[],\"requestedCategories\":[],"
+				+ "\"excludedGroups\":[],\"tombstones\":[],\"files\":[]}").getAsJsonObject();
+
+		Rc7ClientSelectionMigration.instanceTree(document, lookup(null));
+
+		assertNull(ConfigTools.parse(document, ClientStorageJsons.InstanceTreeFields.class).selection);
+		assertFalse(document.has("requestedGroups"), document.toString());
+	}
+
+	private static Rc7ClientSelectionMigration.PolicyLookup lookup(GroupManifest manifest) {
+		return new Rc7ClientSelectionMigration.PolicyLookup() {
+			@Override
+			public GroupManifest generation(String modpackId, String contentToken) {
+				return manifest;
+			}
+
+			@Override
+			public GroupManifest latest(String modpackId) {
+				return manifest;
+			}
+		};
+	}
+
+	private static GroupManifest policyManifest() {
+		return GroupManifestValidator.validate(ConfigTools.parse(RC7_POLICY_DOCUMENT, ModpackJsons.CompleteModpackContentFields.class, Rc7PolicyMigration::policyDocument));
+	}
+
+	/** The same policy in both shapes; the group carries no files, so both name the same (empty) content token. */
+	private static final String RC7_HEAD_DOCUMENT = """
+			{
+			  "contentToken": "7fb5edcecc0e281ea399d9e17fa6e8078af05e57",
+			  "policySha1": "8f2a4c0d1e6b3a5c7d9e0f1a2b3c4d5e6f7a8b9c",
+			  "createdAt": "2026-01-02T03:04:05Z",
+			  "journalHead": 7,
+			  "ownershipLedger": {"modpackId": "abc1234", "entries": [], "digest": "fda88dc787178ee1fa60f880e82e0cf65faeaf24"},
+			  "policy": {
+			    "modpackId": "abc1234",
+			    "modpackName": "Test Pack",
+			    "automodpackVersion": "5.0.0-rc.7",
+			    "loader": "fabric",
+			    "loaderVersion": "0.16.9",
+			    "mcVersion": "1.21.1",
+			    "categories": {
+			      "Core": {
+			        "main": {"displayName": "Core", "description": "", "required": true, "defaultSelected": true, "breaksWith": [], "requires": [], "compatiblePlatforms": [], "files": {}}
+			      }
+			    }
+			  }
+			}
+			""";
+
+	private static final String CURRENT_HEAD_DOCUMENT = """
+			{
+			  "contentToken": "7fb5edcecc0e281ea399d9e17fa6e8078af05e57",
+			  "policySha1": "8f2a4c0d1e6b3a5c7d9e0f1a2b3c4d5e6f7a8b9c",
+			  "createdAt": "2026-01-02T03:04:05Z",
+			  "journalHead": 7,
+			  "ownershipLedger": {"modpackId": "abc1234", "entries": [], "digest": "fda88dc787178ee1fa60f880e82e0cf65faeaf24"},
+			  "policy": {
+			    "modpackId": "abc1234",
+			    "modpackName": "Test Pack",
+			    "automodpackVersion": "5.0.0-rc.7",
+			    "loader": "fabric",
+			    "loaderVersion": "0.16.9",
+			    "mcVersion": "1.21.1",
+			    "categories": {"core": {"name": "Core", "description": "", "pick": "ANY"}},
+			    "groups": {"main": {"name": "Core", "description": "", "category": "core", "selection": "REQUIRED", "requires": [], "conflicts": [], "compatiblePlatforms": [], "files": {}}}
+			  }
+			}
+			""";
+
+	private static final String RC7_POLICY_DOCUMENT = """
+			{
+			  "modpackId": "abc1234",
+			  "modpackName": "Test Pack",
+			  "automodpackVersion": "5.0.0-rc.7",
+			  "loader": "fabric",
+			  "loaderVersion": "0.16.9",
+			  "mcVersion": "1.21.1",
+			  "categories": {
+			    "Visuals": {
+			      "extras": {"displayName": "Extras", "description": "", "required": false, "defaultSelected": false, "breaksWith": [], "requires": [], "compatiblePlatforms": [], "files": {}}
+			    }
+			  }
+			}
+			""";
+
+	/** One rc.7 active state whose only record of a category-wide pick is {@code selectedCategories}. */
+	private static final String RC7_ACTIVE_STATE_WITH_CATEGORY = """
+			{
+			  "modpackId": "abc1234",
+			  "contentToken": "b2f90cbc7787346c7ab724cc916237c306bf5cb5",
+			  "status": "ACTIVE",
+			  "manifest": {
+			    "modpackId": "abc1234",
+			    "modpackName": "Test Pack",
+			    "automodpackVersion": "5.0.0-rc.7",
+			    "loader": "fabric",
+			    "loaderVersion": "0.16.9",
+			    "mcVersion": "1.21.1",
+			    "categories": {
+			      "Visuals": {
+			        "core": {"required": true, "defaultSelected": true, "breaksWith": [], "requires": [], "compatiblePlatforms": [], "files": {}},
+			        "optional": {"required": false, "defaultSelected": false, "breaksWith": [], "requires": [], "compatiblePlatforms": [], "files": {}},
+			        "win_only": {"required": false, "defaultSelected": false, "breaksWith": [], "requires": [], "compatiblePlatforms": ["windows"], "files": {}}
+			      }
+			    }
+			  },
+			  "selectedGroups": ["picked"],
+			  "selectedCategories": ["Visuals"],
+			  "excludedGroups": [],
+			  "selectedPlatform": "linux",
+			  "detached": false
+			}
+			""";
+}

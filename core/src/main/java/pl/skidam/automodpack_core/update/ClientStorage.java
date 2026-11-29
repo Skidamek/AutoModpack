@@ -5,6 +5,7 @@ import static pl.skidam.automodpack_core.storage.StoragePaths.*;
 import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.List;
@@ -21,8 +22,11 @@ import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.ClientConfigStore;
 import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.config.ConfigTools;
+import pl.skidam.automodpack_core.config.Rc7ClientSelectionMigration;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
+import pl.skidam.automodpack_core.modpack.group.GroupManifest;
+import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
 import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
@@ -516,9 +520,37 @@ public final class ClientStorage {
 		FileTrees.createManagedDirectory(historyDirectory, "client journal mirrors");
 		FileTrees.createManagedDirectory(stateHistoryDirectory, "client state history");
 		FileTrees.createManagedDirectory(stateHistoryTreesDirectory(), "instance trees");
+		ClientStorageMutation.run(this, () -> {
+			Rc7ClientSelectionMigration.PolicyLookup policies = rc7Policies();
+			Rc7ClientSelectionMigration.migrateActiveState(stateFile, policies);
+			Rc7ClientSelectionMigration.migrateClientSelections(selectionFile, policies);
+			return null;
+		});
 		// The only place a durable migration runs, under the mutation lock: a reader that rewrote state made every
 		// unlocked caller a writer, and two processes racing the index dropped each other's entries.
 		GeneratedCopyState.migrateLegacyTree(this);
+	}
+
+	/**
+	 * The generation catalogues the rc.7 read migrations answer from: the generation a document names, else the pack's
+	 * newest. One definition, because the active pointer and every legacy instance tree ask the same question.
+	 */
+	Rc7ClientSelectionMigration.PolicyLookup rc7Policies() {
+		ClientGenerationStore generations = new ClientGenerationStore(this);
+		return new Rc7ClientSelectionMigration.PolicyLookup() {
+			@Override
+			public GroupManifest generation(String modpackId, String contentToken) throws IOException {
+				return generations.manifestForGeneration(modpackId, contentToken);
+			}
+
+			@Override
+			public GroupManifest latest(String modpackId) throws IOException {
+				ClientStorageJsons.ClientGenerationStateFields active = readActiveState();
+				if (!Files.exists(historyJournalFile(modpackId), LinkOption.NOFOLLOW_LINKS) && active != null && modpackId.equals(active.modpackId) && active.manifest != null)
+					return GroupManifestValidator.validate(active.manifest);
+				return generations.newestDocument(modpackId, null).manifest();
+			}
+		};
 	}
 
 	/** Why selected and active-state disagree, or null when the projection may load (matching pointer, or no pointer). */

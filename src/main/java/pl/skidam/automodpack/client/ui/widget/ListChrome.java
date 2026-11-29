@@ -2,13 +2,7 @@ package pl.skidam.automodpack.client.ui.widget;
 
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 
-/**
- * The one list look, drawn identically on every version; every color is vanilla's own, measured from its sprites. The
- * window geometry the shared lists pin also lives here, so the numbers that make a list's rows land where the caller
- * asked have one home: {@link #listHeight} and {@link #windowTop} shift the vanilla window onto the rows,
- * {@link #scrollbarPosition} anchors the scrollbar in absolute screen coordinates, and {@link #scrollRange} is the exact
- * overflow once that shift is applied. The lists differ only in which vanilla base class they extend.
- */
+/** Shared list look: vanilla colors plus a neutral wash, and the window geometry ({@link #listHeight}, {@link #windowTop}, {@link #scrollbarPosition}, {@link #scrollRange}) the lists share. */
 public final class ListChrome {
 	/** vanilla menu_list_background.png: flat black at 112/255 alpha. */
 	public static final int BACKDROP = 0x70000000;
@@ -21,6 +15,18 @@ public final class ListChrome {
 	public static final int SELECTION_INNER = 0xFF000000;
 	/** The hovered-row wash reads as "you can click this" without ever lightening the backdrop. */
 	public static final int HOVER = 0x33000000;
+	/** Neutral translucent row chrome. */
+	public static final int ROW_FILL = 0x24000000;
+	public static final int ROW_FILL_SELECTED = 0x42000000;
+	public static final int ROW_FILL_HOVER = 0x52000000;
+	public static final int ROW_FILL_DISABLED = 0x16000000;
+	public static final int ROW_FILL_READONLY = 0x18000000;
+	public static final int ROW_BORDER = 0x33FFFFFF;
+	public static final int ROW_BORDER_HOVER = 0x99FFFFFF;
+	public static final int ROW_BORDER_DISABLED = 0x1EFFFFFF;
+	public static final int TEXT_MUTED = 0xFF9E9E9E;
+	public static final int TEXT_READONLY_TITLE = 0xFFC8C8C8;
+	public static final int TEXT_READONLY_SUBTITLE = 0xFF8E8E8E;
 
 	/** Vanilla renders the first row this far below the list's top edge; the window is shifted up so rows land where the caller asked. */
 	/*? if >=1.21.10 {*/
@@ -69,5 +75,43 @@ public final class ListChrome {
 
 	public static void drawHover(VersionedMatrices matrices, int x, int y, int width, int height) {
 		matrices.fill(x, y, x + width, y + height, HOVER);
+	}
+
+	/** One row; brighter when selected or hovered, dimmer when inactive. */
+	public static void drawRow(VersionedMatrices matrices, int x, int y, int width, int height, boolean selected, boolean highlighted, boolean active) {
+		int fill = !active ? ROW_FILL_DISABLED : highlighted ? ROW_FILL_HOVER : selected ? ROW_FILL_SELECTED : ROW_FILL;
+		int border = !active ? ROW_BORDER_DISABLED : highlighted ? ROW_BORDER_HOVER : ROW_BORDER;
+		matrices.fill(x, y, x + width, y + height, fill);
+		drawOutline(matrices, x, y, width, height, border);
+	}
+
+	/** A read-only row: recessed wash in a hairline frame. */
+	public static void drawReadOnlyRow(VersionedMatrices matrices, int x, int y, int width, int height) {
+		matrices.fill(x, y, x + width, y + height, ROW_FILL_READONLY);
+		drawOutline(matrices, x, y, width, height, ROW_BORDER_DISABLED);
+	}
+
+	/** A control beside a row, in the same neutral glass. */
+	public static void drawControl(VersionedMatrices matrices, int x, int y, int width, int height, boolean highlighted, boolean active) {
+		int fill = !active ? ROW_FILL_DISABLED : highlighted ? ROW_FILL_HOVER : ROW_FILL;
+		int border = !active ? ROW_BORDER_DISABLED : highlighted ? ROW_BORDER_HOVER : ROW_BORDER;
+		matrices.fill(x, y, x + width, y + height, fill);
+		drawOutline(matrices, x, y, width, height, border);
+	}
+
+	/** An 8x10 padlock. */
+	public static void drawPadlock(VersionedMatrices matrices, int x, int y, int color, int keyholeColor) {
+		matrices.fill(x + 2, y, x + 6, y + 1, color);
+		matrices.fill(x + 1, y + 1, x + 2, y + 4, color);
+		matrices.fill(x + 6, y + 1, x + 7, y + 4, color);
+		matrices.fill(x, y + 4, x + 8, y + 10, color);
+		matrices.fill(x + 3, y + 6, x + 5, y + 8, keyholeColor);
+	}
+
+	private static void drawOutline(VersionedMatrices matrices, int x, int y, int width, int height, int border) {
+		matrices.fill(x, y, x + width, y + 1, border);
+		matrices.fill(x, y + height - 1, x + width, y + height, border);
+		matrices.fill(x, y + 1, x + 1, y + height - 1, border);
+		matrices.fill(x + width - 1, y + 1, x + width, y + height - 1, border);
 	}
 }

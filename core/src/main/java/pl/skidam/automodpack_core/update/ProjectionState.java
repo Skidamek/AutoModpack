@@ -110,7 +110,7 @@ public final class ProjectionState {
 
 	/** The persisted shape; only this class reads or writes it. */
 	static final class Fields {
-		int version = 1;
+		int schemaVersion = 1;
 		Phase phase;
 		long revision;
 		String transactionId;
@@ -254,7 +254,7 @@ public final class ProjectionState {
 		} catch (JsonParseException | IllegalStateException e) {
 			throw new UnreadableException("Projection state is unreadable: " + file, e);
 		}
-		if (fields == null || fields.phase == null || fields.version != 1 || fields.revision < 0) throw new UnreadableException("Projection state is invalid: " + file, null);
+		if (fields == null || fields.phase == null || fields.schemaVersion != 1 || fields.revision < 0) throw new UnreadableException("Projection state is invalid: " + file, null);
 		if (fields.phase == Phase.CONVERGING && fields.fallbackSource == null) throw new UnreadableException("Converging projection state does not name its fallback source: " + file, null);
 		List<Row> rows = new ArrayList<>();
 		try {

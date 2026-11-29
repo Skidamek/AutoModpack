@@ -23,6 +23,7 @@ import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.GenerationJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
+import pl.skidam.automodpack_core.config.Rc7PolicyMigration;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.candidate.PackOwnedFiles;
 import pl.skidam.automodpack_core.modpack.generation.ContentTree;
@@ -43,6 +44,7 @@ import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.ImmutableFiles;
+import pl.skidam.automodpack_core.utils.ModpackContentTools;
 import pl.skidam.automodpack_core.utils.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
 
@@ -232,8 +234,8 @@ public final class ClientGenerationStore {
 		Path journal = storage.historyJournalFile(state.modpackId);
 		if (!Files.isRegularFile(head, LinkOption.NOFOLLOW_LINKS) || !Files.isRegularFile(journal, LinkOption.NOFOLLOW_LINKS))
 			throw new IOException("The active modpack's mirror is incomplete: " + state.modpackId);
-		GenerationJsons.HeadDocumentFields headFields = ConfigTools.read(head, GenerationJsons.HeadDocumentFields.class)
-				.orElseThrow(() -> new IOException("The active modpack's head document is empty: " + head));
+		GenerationJsons.HeadDocumentFields headFields = ModpackContentTools.readHeadDocument(head);
+		if (headFields == null) throw new IOException("The active modpack's head document is empty: " + head);
 		if (!sameGeneration(state, headFields))
 			throw new IOException("The active modpack's mirror head names a different generation than the active state: " + state.modpackId);
 		GroupManifest manifest = policyDocument(headFields.policySha1);
@@ -296,9 +298,8 @@ public final class ClientGenerationStore {
 	private Optional<SelectionIntent> appliedSelection(ClientStorageJsons.ClientGenerationStateFields state, String modpackId) throws IOException {
 		String normalizedModpackId = ModpackId.requireValid(modpackId);
 		if (state == null || !normalizedModpackId.equals(state.modpackId)) return Optional.empty();
-		if (state.selectedGroups == null) return new ClientSelectionStore(storage.selectionFile()).get(normalizedModpackId);
-		return Optional.of(new SelectionIntent(state.selectedGroups, state.selectedCategories, state.excludedGroups,
-				state.selectedPlatform == null ? null : ClientPlatform.parse(state.selectedPlatform)));
+		if (state.selection == null) return new ClientSelectionStore(storage.selectionFile()).get(normalizedModpackId);
+		return Optional.of(state.selection.toIntent());
 	}
 
 	private SelectedModpackTarget resolveActive(ClientStorageJsons.ClientGenerationStateFields state, ClientPlatform platform) throws IOException {
@@ -352,6 +353,10 @@ public final class ClientGenerationStore {
 		return document(normalizedModpackId, entry, replayedLedger(normalizedModpackId, entry));
 	}
 
+	GroupManifest manifestForGeneration(String modpackId, String contentToken) throws IOException {
+		return policyDocument(mirrorEntry(modpackId, contentToken).policySha1());
+	}
+
 	/**
 	 * Whether one mirror generation can be restored without the server: its policy document sits in the client CAS and every
 	 * object of its folded tree is in the CAS or still materialized at its live path. The server hosts only head objects, so
@@ -389,7 +394,7 @@ public final class ClientGenerationStore {
 		requirePolicyObject(hash);
 		Path object = storage.objectFile(hash);
 		try {
-			ModpackJsons.CompleteModpackContentFields fields = ConfigTools.read(object, ModpackJsons.CompleteModpackContentFields.class)
+			ModpackJsons.CompleteModpackContentFields fields = ConfigTools.read(object, ModpackJsons.CompleteModpackContentFields.class, Rc7PolicyMigration::policyDocument)
 					.orElseThrow(() -> new IOException("Client policy document is empty: " + object));
 			return GroupManifestValidator.validate(fields);
 		} catch (RuntimeException e) {
@@ -578,9 +583,7 @@ public final class ClientGenerationStore {
 		}
 		SelectionIntent applied = appliedSelection(identity, modpackId);
 		if (current != null && modpackId.equals(current.modpackId) && document.contentToken().equals(current.contentToken) && current.detached
-				&& Objects.equals(current.selectedGroups, List.copyOf(applied.requestedGroups()))
-				&& Objects.equals(current.selectedCategories, List.copyOf(applied.requestedCategories()))
-				&& Objects.equals(current.excludedGroups, List.copyOf(applied.excludedGroups())))
+				&& current.selection != null && current.selection.toIntent().equals(applied))
 			return false;
 		storage.writeActiveState(document, applied, true);
 		makeProjectionEditable();
@@ -612,7 +615,7 @@ public final class ClientGenerationStore {
 	private SelectionIntent appliedSelection(InstanceTree.LiveIdentity identity, String modpackId) {
 		SelectionIntent stored = new ClientSelectionStore(storage.selectionFile()).get(modpackId).orElse(null);
 		SelectionIntent applied = identity.selection() == null ? stored : identity.selection();
-		if (applied == null) return new SelectionIntent(Set.of());
+		if (applied == null) return SelectionIntent.DEFAULTS;
 		return stored == null ? applied : applied.withPlatform(stored.platform());
 	}
 

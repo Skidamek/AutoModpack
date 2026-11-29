@@ -11,7 +11,6 @@ import java.util.TreeSet;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
-import pl.skidam.automodpack_core.modpack.group.GroupResolution;
 import pl.skidam.automodpack_core.modpack.group.ResolvedSelection;
 import pl.skidam.automodpack_core.update.UpdatePlan.Conflict;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
@@ -48,8 +47,15 @@ public final class UpdatePreview {
 		Objects.requireNonNull(decision, "reconciliation decision");
 		GroupConsequences consequences = selection == null
 				? new GroupConsequences(Set.of(), Set.of(), Set.of())
-				: new GroupConsequences(selection.intent().requestedGroups(), selection.selectedGroups(), selection.staleRequestedGroups(), selection.groupResolutions());
+				: new GroupConsequences(selection.selectedGroups(), uninstalledRequests(selection), Set.of());
 		return new UpdatePreview(decision, consequences, patchNotes, journal, mode, decision.consequences(), Map.of(), List.of(), null);
+	}
+
+	/** Picks this pack will not install: groups that vanished and groups this platform cannot install. The preview calls both "no longer available". */
+	private static Set<String> uninstalledRequests(ResolvedSelection selection) {
+		Set<String> lost = new TreeSet<>(selection.staleGroups());
+		lost.addAll(selection.requestedUnavailableGroups());
+		return lost;
 	}
 
 	public static UpdatePreview create(UpdatePlan decision, ResolvedSelection selection, Mode mode) {
@@ -105,13 +111,18 @@ public final class UpdatePreview {
 				paths == null ? List.of() : new ArrayList<>(new TreeSet<>(paths)), remainingWireBytes);
 	}
 
+	public UpdatePreview withNewGroups(Set<String> newGroups) {
+		GroupConsequences updated = new GroupConsequences(groupConsequences.resolvedGroups(), groupConsequences.staleGroups(), newGroups);
+		return new UpdatePreview(decision, updated, patchNotes, journal, mode, changeSet, featureNames, unownedLocalMods, remainingWireBytes);
+	}
+
 	/** Adds presentation names (unnamed groups present their id) without reclassifying any planned disposition. */
 	public UpdatePreview withFeatureManifest(GroupManifest manifest) {
 		Objects.requireNonNull(manifest, "feature manifest");
 		Map<String, String> names = new TreeMap<>();
 		Map<String, List<String>> ownersByPath = new TreeMap<>();
 		manifest.groups().forEach((groupId, group) -> {
-			names.put(groupId, group.displayName().isBlank() ? groupId : group.displayName());
+			names.put(groupId, manifest.displayName(groupId));
 			group.files().keySet().forEach(path -> ownersByPath.computeIfAbsent(path, ignored -> new ArrayList<>()).add(groupId));
 		});
 		List<ChangeSet.Change> changes = new ArrayList<>(changeSet.changes().size());
@@ -202,16 +213,11 @@ public final class UpdatePreview {
 
 	public record Summary(int changedFiles, int removedFiles, int preservedFiles, int unsafeFiles, int otherEffects) {}
 
-	public record GroupConsequences(Set<String> explicitGroups, Set<String> resolvedGroups, Set<String> staleGroups, Map<String, GroupResolution> resolutions) {
-		public GroupConsequences(Set<String> explicitGroups, Set<String> resolvedGroups, Set<String> staleGroups) {
-			this(explicitGroups, resolvedGroups, staleGroups, Map.of());
-		}
-
+	public record GroupConsequences(Set<String> resolvedGroups, Set<String> staleGroups, Set<String> newGroups) {
 		public GroupConsequences {
-			explicitGroups = immutable(explicitGroups);
 			resolvedGroups = immutable(resolvedGroups);
 			staleGroups = immutable(staleGroups);
-			resolutions = Map.copyOf(new TreeMap<>(resolutions == null ? Map.of() : resolutions));
+			newGroups = immutable(newGroups);
 		}
 
 		private static Set<String> immutable(Set<String> values) {

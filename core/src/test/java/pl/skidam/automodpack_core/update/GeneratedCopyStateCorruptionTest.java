@@ -14,6 +14,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.config.ConfigTools;
+import pl.skidam.automodpack_core.config.SelectionJsons;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
@@ -67,7 +68,7 @@ class GeneratedCopyStateCorruptionTest {
 
 	@Test
 	void aLegacyTreeWithTwoSelectionsKeepsTheOneTheActivePointerCommittedUnder() throws Exception {
-		SelectionIntent applied = new SelectionIntent(Set.of("main"));
+		SelectionIntent applied = SelectionIntent.ofEnabled(Set.of("main"));
 		String appliedDigest = UpdateTransaction.digest(applied);
 		seedLegacyTree();
 		Path appliedFile = tempDir.resolve("game").resolve(StoragePaths.CLIENT_GENERATED_COPIES_DIR).resolve(MODPACK_ID).resolve(CONTENT_TOKEN).resolve(appliedDigest + ".json");
@@ -78,9 +79,7 @@ class GeneratedCopyStateCorruptionTest {
 		state.modpackId = MODPACK_ID;
 		state.contentToken = CONTENT_TOKEN;
 		state.ownershipLedger = OwnershipLedger.empty(MODPACK_ID).toFields();
-		state.selectedGroups = List.copyOf(applied.requestedGroups());
-		state.selectedCategories = List.of();
-		state.excludedGroups = List.of();
+		state.selection = SelectionJsons.SelectionFields.from(applied);
 		ConfigTools.writeAtomic(activeState, state);
 
 		ClientStorage storage = TestDataRoot.open(tempDir.resolve("game"), tempDir.resolve("data"));
@@ -136,9 +135,32 @@ class GeneratedCopyStateCorruptionTest {
 		GeneratedCopyState rebuilt = GeneratedCopyState.read(storage, target.manifest().modpackId(), target.packTarget().contentToken(), UpdateTransaction.digest(target.selection().intent()));
 		assertEquals(List.of(new GeneratedCopyState.Entry(ModpackPathPolicy.generatedBundlePath(), HashUtils.sha1(bundleBytes), bundleBytes.length)), rebuilt.entries());
 		assertEquals(1, GeneratedCopyState.loadAll(storage).size(), "Only the active generation is rebuilt");
-		SelectionIntent applied = new SelectionIntent(Set.of("main"), List.of(), List.of(), ClientPlatform.LINUX);
+		SelectionIntent applied = new SelectionIntent(Set.of("main"), Set.of(), ClientPlatform.LINUX);
 		GeneratedCopyState read = GeneratedCopyState.read(storage, target.manifest().modpackId(), target.packTarget().contentToken(), UpdateTransaction.digest(applied));
 		assertEquals(rebuilt.entries(), read.entries(), "The rebuilt record answers to the selection the pointer committed under");
+	}
+
+	/**
+	 * rc.7 hashed the selection differently, so its record answers no reader of this build: the generation is rebuilt from
+	 * the installed bundle instead of being skipped as already recorded.
+	 */
+	@Test
+	void aRecordUnderASupersededSelectionDigestIsRebuiltAtBoot() throws Exception {
+		ClientStorage storage = TestDataRoot.open(tempDir.resolve("game"), tempDir.resolve("data"));
+		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/managed.jar", "mod", false, HashUtils.sha1("managed"), 1);
+		Path bundle = storage.gamePath(ModpackPathPolicy.generatedBundlePath());
+		Files.createDirectories(bundle.getParent());
+		byte[] bundleBytes = "generated-bundle".getBytes(StandardCharsets.UTF_8);
+		Files.write(bundle, bundleBytes);
+		storage.writeActiveState(target.document(), target.selection().intent());
+		GeneratedCopyState.fromCopies(target.manifest().modpackId(), target.packTarget().contentToken(), HashUtils.sha1("rc7-selection"), List.of()).write(storage);
+
+		GeneratedCopyState.rebuildActive(storage);
+
+		GeneratedCopyState rebuilt = GeneratedCopyState.read(storage, target.manifest().modpackId(), target.packTarget().contentToken(),
+				UpdateTransaction.digest(target.selection().intent()));
+		assertEquals(List.of(new GeneratedCopyState.Entry(ModpackPathPolicy.generatedBundlePath(), HashUtils.sha1(bundleBytes), bundleBytes.length)), rebuilt.entries());
+		assertEquals(1, GeneratedCopyState.loadAll(storage).size(), "The superseded record is replaced, never kept beside the rebuilt one");
 	}
 
 	private void seedLegacyTree() throws IOException {
