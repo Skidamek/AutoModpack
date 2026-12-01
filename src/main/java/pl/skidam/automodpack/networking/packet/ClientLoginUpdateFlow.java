@@ -283,8 +283,6 @@ final class ClientLoginUpdateFlow {
 		if (!originApproved && stored != null && stored.origin != null && !stored.isApprovedOrigin(connectionInfo.origin)) {
 			return CompletableFuture.completedFuture(offerOriginChange(handler, connectionInfo, secret, storage, transport, selectedTarget, alreadyDisconnected, stored));
 		}
-		if (stored != null) stored.approvedOrigins().forEach(connectionInfo::approveOrigin);
-		connectionInfo.approveOrigin(AddressHelpers.formatAddress(connectionInfo.origin));
 		try {
 			ConnectionStore.saveConnection(storage, serverModpackContent.modpackId, connectionInfo);
 			ConnectionStore.saveClientSecret(storage, serverModpackContent.modpackId, connectionInfo.origin, secret);

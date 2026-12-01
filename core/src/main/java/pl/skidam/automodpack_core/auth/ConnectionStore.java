@@ -52,7 +52,11 @@ public final class ConnectionStore {
 	public static void saveConnection(ClientStorage storage, String modpackId, ConnectionJsons.ConnectionInfo connection) throws IOException {
 		ModpackId.requireValid(modpackId);
 		if (connection == null || !connection.isComplete()) throw new IllegalArgumentException("Connection origin or endpoint is missing");
-		update(storage, modpackId, fields -> fields.connection = connection);
+		update(storage, modpackId, fields -> {
+			if (fields.connection != null) fields.connection.approvedOrigins().forEach(connection::approveOrigin);
+			connection.approveOrigin(AddressHelpers.formatAddress(connection.origin));
+			fields.connection = connection;
+		});
 	}
 
 	public static Secrets.Secret getClientSecret(ClientStorage storage, String modpackId, InetSocketAddress origin) throws IOException {

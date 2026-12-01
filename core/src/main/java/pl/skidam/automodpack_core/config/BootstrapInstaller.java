@@ -58,7 +58,6 @@ public final class BootstrapInstaller {
 			if (bootstrap.installsModpack()) {
 				previousConnection = ConnectionStore.getConnection(storage, bootstrap.modpackId());
 				ConnectionJsons.ConnectionInfo seeded = new ConnectionJsons.ConnectionInfo(bootstrap.origin(), bootstrap.endpoint(), bootstrap.connectionMode(), null);
-				seeded.approveOrigin(originKey);
 				ConnectionStore.saveConnection(storage, bootstrap.modpackId(), seeded);
 				storage.writeSelectedModpackId(bootstrap.modpackId());
 			}

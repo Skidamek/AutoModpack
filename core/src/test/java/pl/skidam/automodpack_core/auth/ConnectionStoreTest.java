@@ -35,14 +35,10 @@ class ConnectionStoreTest {
 		ClientStorage storage = TestDataRoot.open(Files.createDirectory(temporaryDirectory.resolve("game")), Files.createDirectory(temporaryDirectory.resolve("data")));
 		ConnectionJsons.ConnectionInfo creative = new ConnectionJsons.ConnectionInfo(AddressHelpers.parseOrigin("creative.example.com"),
 				AddressHelpers.parseEndpoint("downloads.example.com:25564"), ModpackConnectionMode.HTTP, null);
-		creative.approveOrigin(AddressHelpers.formatAddress(creative.origin));
 		ConnectionStore.saveConnection(storage, "pack111", creative);
 
 		ConnectionJsons.ConnectionInfo survival = new ConnectionJsons.ConnectionInfo(AddressHelpers.parseOrigin("survival.example.com"),
 				AddressHelpers.parseEndpoint("downloads2.example.com:25564"), ModpackConnectionMode.HTTP, null);
-		ConnectionJsons.ConnectionInfo stored = ConnectionStore.getConnection(storage, "pack111");
-		stored.approvedOrigins().forEach(survival::approveOrigin);
-		survival.approveOrigin(AddressHelpers.formatAddress(survival.origin));
 		ConnectionStore.saveConnection(storage, "pack111", survival);
 
 		ConnectionJsons.ConnectionInfo reloaded = ConnectionStore.getConnection(storage, "pack111");
