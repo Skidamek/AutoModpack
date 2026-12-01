@@ -9,13 +9,21 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.OptionalInt;
+import java.util.concurrent.TimeUnit;
+
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
+import pl.skidam.mcholepunch.HolepunchClient;
+import pl.skidam.mcholepunch.HolepunchRoute;
+
 /** Minimal vanilla Minecraft status ping (nextState=1) used to read a host's advertised protocol version. */
 public final class StatusPinger {
+	private static final Logger LOGGER = LogManager.getLogger(StatusPinger.class);
 	private static final int TIMEOUT_MILLIS = 3000;
 	private static final int MAX_PACKET_BYTES = 64 * 1024;
 	private static final int STATUS_STATE = 1;
@@ -25,35 +33,43 @@ public final class StatusPinger {
 	/** Returns the server's positive protocol number from a standard status ping, or empty when unreachable or negative. */
 	public static OptionalInt fetchProtocolVersion(InetSocketAddress origin, int clientProtocol) {
 		if (origin == null || origin.getPort() < 1 || origin.getPort() > 65535) return OptionalInt.empty();
-		try (Socket socket = new Socket()) {
-			socket.connect(origin, TIMEOUT_MILLIS);
-			socket.setSoTimeout(TIMEOUT_MILLIS);
-			socket.setTcpNoDelay(true);
+		try {
+			HolepunchRoute route = HolepunchClient.resolve(origin.getHostString(), origin.getPort()).toCompletableFuture().get(TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+			try (Socket socket = new Socket()) {
+				socket.connect(route.transportAddress(), TIMEOUT_MILLIS);
+				socket.setSoTimeout(TIMEOUT_MILLIS);
+				socket.setTcpNoDelay(true);
 
-			DataOutputStream out = new DataOutputStream(socket.getOutputStream());
-			writePacket(out, buildHandshakePayload(clientProtocol, origin.getHostString(), origin.getPort()));
-			// Status Request: packet id 0, no payload.
-			out.writeByte(1);
-			out.writeByte(0);
-			out.flush();
+				DataOutputStream out = new DataOutputStream(socket.getOutputStream());
+				writePacket(out, buildHandshakePayload(clientProtocol, route.handshakeHost(), route.handshakePort()));
+				// Status Request: packet id 0, no payload.
+				out.writeByte(1);
+				out.writeByte(0);
+				out.flush();
 
-			DataInputStream in = new DataInputStream(socket.getInputStream());
-			int packetLen = readVarInt(in);
-			if (packetLen <= 0 || packetLen > MAX_PACKET_BYTES) return OptionalInt.empty();
-			int packetId = readVarInt(in);
-			if (packetId != 0) return OptionalInt.empty();
-			int jsonLen = readVarInt(in);
-			if (jsonLen <= 0 || jsonLen > MAX_PACKET_BYTES) return OptionalInt.empty();
-			byte[] jsonBytes = in.readNBytes(jsonLen);
-			if (jsonBytes.length != jsonLen) return OptionalInt.empty();
+				DataInputStream in = new DataInputStream(socket.getInputStream());
+				int packetLen = readVarInt(in);
+				if (packetLen <= 0 || packetLen > MAX_PACKET_BYTES) return OptionalInt.empty();
+				int packetId = readVarInt(in);
+				if (packetId != 0) return OptionalInt.empty();
+				int jsonLen = readVarInt(in);
+				if (jsonLen <= 0 || jsonLen > MAX_PACKET_BYTES) return OptionalInt.empty();
+				byte[] jsonBytes = in.readNBytes(jsonLen);
+				if (jsonBytes.length != jsonLen) return OptionalInt.empty();
 
-			JsonElement root = JsonParser.parseString(new String(jsonBytes, StandardCharsets.UTF_8));
-			if (!root.isJsonObject()) return OptionalInt.empty();
-			JsonObject version = root.getAsJsonObject().getAsJsonObject("version");
-			if (version == null || !version.has("protocol")) return OptionalInt.empty();
-			int protocol = version.get("protocol").getAsInt();
-			return protocol > 0 ? OptionalInt.of(protocol) : OptionalInt.empty();
+				JsonElement root = JsonParser.parseString(new String(jsonBytes, StandardCharsets.UTF_8));
+				if (!root.isJsonObject()) return OptionalInt.empty();
+				JsonObject version = root.getAsJsonObject().getAsJsonObject("version");
+				if (version == null || !version.has("protocol")) return OptionalInt.empty();
+				int protocol = version.get("protocol").getAsInt();
+				return protocol > 0 ? OptionalInt.of(protocol) : OptionalInt.empty();
+			}
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			LOGGER.debug("Status ping to {} interrupted", origin);
+			return OptionalInt.empty();
 		} catch (Exception e) {
+			LOGGER.debug("Status ping to {} failed: {}", origin, e.toString());
 			return OptionalInt.empty();
 		}
 	}

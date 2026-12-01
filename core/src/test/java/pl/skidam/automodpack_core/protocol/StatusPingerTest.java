@@ -14,18 +14,25 @@ import java.util.OptionalInt;
 
 import org.junit.jupiter.api.Test;
 
+import pl.skidam.automodpack_core.utils.AddressHelpers;
+
 class StatusPingerTest {
 	@Test
 	void readsPositiveProtocolVersionFromStatusResponse() throws Exception {
-		assertEquals(OptionalInt.of(763), pingWithResponse("{\"version\":{\"name\":\"1.20.1\",\"protocol\":763}}"));
+		assertEquals(OptionalInt.of(763), pingWithResponse("{\"version\":{\"name\":\"1.20.1\",\"protocol\":763}}", true));
+	}
+
+	@Test
+	void readsPositiveProtocolVersionFromResolvedAddress() throws Exception {
+		assertEquals(OptionalInt.of(763), pingWithResponse("{\"version\":{\"name\":\"1.20.1\",\"protocol\":763}}", false));
 	}
 
 	@Test
 	void ignoresNegativeProtocolVersion() throws Exception {
-		assertTrue(pingWithResponse("{\"version\":{\"name\":\"e4mc\",\"protocol\":-1}}").isEmpty());
+		assertTrue(pingWithResponse("{\"version\":{\"name\":\"e4mc\",\"protocol\":-1}}", true).isEmpty());
 	}
 
-	private static OptionalInt pingWithResponse(String json) throws Exception {
+	private static OptionalInt pingWithResponse(String json, boolean unresolved) throws Exception {
 		try (ServerSocket server = new ServerSocket(0)) {
 			Thread responder = new Thread(() -> {
 				try (Socket client = server.accept()) {
@@ -52,7 +59,8 @@ class StatusPingerTest {
 				}
 			});
 			responder.start();
-			OptionalInt result = StatusPinger.fetchProtocolVersion(new InetSocketAddress("127.0.0.1", server.getLocalPort()), 767);
+			InetSocketAddress target = unresolved ? AddressHelpers.format("127.0.0.1", server.getLocalPort()) : new InetSocketAddress("127.0.0.1", server.getLocalPort());
+			OptionalInt result = StatusPinger.fetchProtocolVersion(target, 767);
 			responder.join(3000);
 			return result;
 		}
