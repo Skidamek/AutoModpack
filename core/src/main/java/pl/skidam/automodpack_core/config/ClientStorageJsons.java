@@ -66,12 +66,12 @@ public class ClientStorageJsons {
 		public String createdAt = "";
 	}
 
-	/** One instance tree document: live identity plus every tracked file at that moment. */
 	public static class InstanceTreeFields {
 		public String activeModpackId = "";
 		public String contentToken = "";
 		public boolean detached;
 		public SelectionJsons.SelectionFields selection = null;
+		public String launcherVersions;
 		public List<TombstoneFields> tombstones = List.of();
 		public List<FileFields> files = List.of();
 

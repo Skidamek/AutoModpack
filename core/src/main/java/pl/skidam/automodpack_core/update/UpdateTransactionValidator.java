@@ -3,7 +3,6 @@ package pl.skidam.automodpack_core.update;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Comparator;
-import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -54,12 +53,7 @@ final class UpdateTransactionValidator {
 	private UpdateTransaction memoTransaction;
 	private PackDocument memoDocument;
 	private SelectedModpackTarget memoResolved;
-	/**
-	 * Directory prefixes proved free of symbolic links by the current validation pass, one entry per root.
-	 * Cleared at the start of every pass so a swap between passes is always seen again; within one pass the
-	 * leaf of every entry is still checked.
-	 */
-	private final Map<Root, FileTrees.Confinement> pathPass = new EnumMap<>(Root.class);
+	private final Map<Path, FileTrees.Confinement> pathPass = new HashMap<>();
 	private final Path passGameDirectory;
 	private final Path passAutomodpackDirectory;
 
@@ -90,6 +84,10 @@ final class UpdateTransactionValidator {
 				throw new IOException("Invalid transaction UUID", e);
 			}
 			if (transaction.purpose == null) throw new IOException("Transaction purpose is missing");
+			if (transaction.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE) {
+				validateTimelineRestore(transaction, selectedTarget, fileCache, sources);
+				return;
+			}
 			if (transaction.purpose != UpdateTransaction.Purpose.MODPACK_UPDATE && !transaction.plan().generatedCopies().isEmpty())
 				throw new IOException("Generated-copy state is only valid for modpack update transactions");
 
@@ -107,45 +105,23 @@ final class UpdateTransactionValidator {
 			if (transaction.purpose == UpdateTransaction.Purpose.MODPACK_UPDATE) validateGeneratedCopies(transaction);
 			validateStoredClientState(transaction);
 			if (transaction.plan().plannedClientConfig() == null) throw new IOException("Planned client config is missing");
-			if (transaction.purpose == UpdateTransaction.Purpose.MODPACK_UPDATE) validatePlannedClientConfig(transaction);
-			else validateRemovalClientConfig(transaction);
 			if (mutableInputDrift(transaction, cursor, fileCache).overlay())
 				throw new IOException("Client editable overlay changed after planning");
 
-			Map<FileKey, ProjectedFile> finalState = validateFinalState(transaction.plan().projectedFinalState(), transaction.plan().modpackId());
-			for (Operation operation : transaction.plan().operations())
-				if (operation == null || operation.root() == null || operation.operation() == null || operation.relativePath() == null)
-					throw new IOException("Incomplete transaction operation");
-			List<Operation> sortedOperations = transaction.plan().operations().stream().sorted(Operation.ORDER).toList();
-			if (!transaction.plan().operations().equals(sortedOperations)) throw new IOException("Transaction operations are not deterministically ordered");
-			Set<FileKey> operationKeys = new HashSet<>();
-			Set<Path> operationTargets = new HashSet<>();
-			for (Operation operation : transaction.plan().operations()) {
-				String relative = normalizeOperationPath(operation.relativePath());
-				FileKey key = new FileKey(operation.root(), relative);
-				if (!operationKeys.add(key)) throw new IOException("Duplicate transaction operation target");
-				Path physicalTarget = validateRootAndPath(operation.root(), relative, transaction.plan().modpackId());
-				if (!operationTargets.add(physicalTarget)) throw new IOException("Transaction operations alias the same physical target");
-				ProjectedFile projected = finalState.get(key);
-				if (projected == null && operation.root() != Root.PROJECTION) throw new IOException("Operation target is missing from projected final state");
-				switch (operation.operation()) {
-					case INSTALL_OBJECT -> validateInstall(operation, projected, fileCache, sources);
-					case DELETE -> validateDelete(operation, projected);
-				}
-			}
+			Map<InstanceTree.Key, ProjectedFile> finalState = validateFinalState(transaction.plan().projectedFinalState(), transaction.plan().modpackId());
+			validateOperations(transaction, finalState, fileCache, sources);
 			validateBaselineCaptures(transaction);
-			// A plan built against no installed pack can carry no REMOVE_OWNED conflicts and no ACTIVE_LEDGER preservations,
-			// so proofs beside a null recorded ledger mean a pending document from before the ledger was recorded; failing
-			// validation reverts it at boot and the next sync re-proposes the update. Accepted for the rc.1 -> rc.2 upgrade.
 			OwnershipLedger installedLedger;
 			try {
 				installedLedger = transaction.expectedInstalled();
 			} catch (RuntimeException e) {
 				throw new IOException("Recorded installed ownership ledger is invalid", e);
 			}
-			validateConflicts(transaction, finalState, target, installedLedger);
-			validatePreservations(transaction, finalState, target, installedLedger);
-			if (target != null && transaction.purpose == UpdateTransaction.Purpose.MODPACK_UPDATE) validateManifestProjection(target, finalState);
+			Map<FileKey, ProjectedFile> singlePackFinalState = new LinkedHashMap<>();
+			for (var entry : finalState.entrySet()) singlePackFinalState.put(new FileKey(entry.getKey().root(), entry.getKey().path()), entry.getValue());
+			validateConflicts(transaction, singlePackFinalState, target, installedLedger);
+			validatePreservations(transaction, singlePackFinalState, target, installedLedger);
+			if (target != null && transaction.purpose == UpdateTransaction.Purpose.MODPACK_UPDATE) validateManifestProjection(target, singlePackFinalState);
 			requireDeleteBaselines(transaction);
 		} catch (IOException e) {
 			throw e;
@@ -161,11 +137,8 @@ final class UpdateTransactionValidator {
 		}
 	}
 
-	/**
-	 * The canonical mutable-input precondition: which planned-against inputs (client configuration, group selection,
-	 * editable overlays) drifted since the transaction was planned. Evaluated once per stage boundary; the caller owns the throw.
-	 */
 	MutableInputDrift mutableInputDrift(UpdateTransaction transaction, UpdateJournal.Cursor cursor, FileCache fileCache) throws IOException {
+		if (transaction.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE) return new MutableInputDrift(false, false, false);
 		return new MutableInputDrift(configurationChanged(transaction), selectionChanged(transaction), overlayChanged(transaction, cursor, fileCache));
 	}
 
@@ -304,22 +277,42 @@ final class UpdateTransactionValidator {
 		}
 	}
 
-	private void validatePlannedClientConfig(UpdateTransaction transaction) throws IOException {
-		ClientConfigJsons.ClientConfigFieldsV3 config = transaction.plan().plannedClientConfig();
-		if (config == null || !transaction.plan().modpackId().equals(plannedFollow(transaction)))
-			throw new IOException("Planned client config does not select the transaction modpack");
+	private void validateTimelineRestore(UpdateTransaction transaction, SelectedModpackTarget selectedTarget, FileCache fileCache, ValidatedSources sources) throws IOException {
+		if (selectedTarget != null) throw new IOException("A supplied update target is only valid for a modpack update transaction");
+		if (!HashUtils.isSha1(transaction.restoreTreeSha1) || transaction.restoreSeq == null || transaction.restoreSeq < 1) throw new IOException("Timeline restore transaction is incomplete");
+		InstanceTree.read(storage, transaction.restoreTreeSha1);
+		Map<InstanceTree.Key, ProjectedFile> finalState = validateFinalState(transaction.plan().projectedFinalState(), transaction.plan().modpackId());
+		validateOperations(transaction, finalState, fileCache, sources);
+		requireDeleteBaselines(transaction);
 	}
 
-	private void validateRemovalClientConfig(UpdateTransaction transaction) throws IOException {
-		ClientConfigJsons.ClientConfigFieldsV3 config = transaction.plan().plannedClientConfig();
-		if (config == null || transaction.plan().modpackId().equals(plannedFollow(transaction)))
-			throw new IOException("Removal client config still selects the removed modpack");
+	private void validateOperations(UpdateTransaction transaction, Map<InstanceTree.Key, ProjectedFile> finalState, FileCache fileCache, ValidatedSources sources) throws IOException {
+		for (Operation operation : transaction.plan().operations())
+			if (operation == null || operation.root() == null || operation.operation() == null || operation.relativePath() == null)
+				throw new IOException("Incomplete transaction operation");
+		List<Operation> sortedOperations = transaction.plan().operations().stream().sorted(Operation.ORDER).toList();
+		if (!transaction.plan().operations().equals(sortedOperations)) throw new IOException("Transaction operations are not deterministically ordered");
+		Set<InstanceTree.Key> operationKeys = new HashSet<>();
+		Set<Path> operationTargets = new HashSet<>();
+		for (Operation operation : transaction.plan().operations()) {
+			String relative = normalizeOperationPath(operation.relativePath());
+			String overlayPackId = overlayPackId(operation.root(), operation.overlayPackId(), transaction.plan().modpackId());
+			InstanceTree.Key key = new InstanceTree.Key(operation.root(), overlayPackId, relative);
+			if (!operationKeys.add(key)) throw new IOException("Duplicate transaction operation target");
+			Path physicalTarget = validateRootAndPath(operation.root(), relative, overlayPackId);
+			if (!operationTargets.add(physicalTarget)) throw new IOException("Transaction operations alias the same physical target");
+			ProjectedFile projected = finalState.get(key);
+			if (projected == null && operation.root() != Root.PROJECTION) throw new IOException("Operation target is missing from projected final state");
+			switch (operation.operation()) {
+				case INSTALL_OBJECT -> validateInstall(operation, projected, fileCache, sources);
+				case DELETE -> validateDelete(operation, projected);
+			}
+		}
 	}
 
-	static String plannedFollow(UpdateTransaction transaction) {
-		String follow = transaction.plan().plannedSelectedModpackId();
-		if ((follow == null || follow.isBlank()) && transaction.purpose == UpdateTransaction.Purpose.MODPACK_UPDATE) return transaction.plan().modpackId();
-		return follow == null ? "" : follow;
+	private static String overlayPackId(Root root, String explicitPackId, String planModpackId) {
+		if (root != Root.OVERLAY) return "";
+		return explicitPackId != null && !explicitPackId.isEmpty() ? explicitPackId : planModpackId;
 	}
 
 	private void validateManifest(ModpackJsons.ModpackContentFields manifest, String modpackId) throws IOException {
@@ -341,17 +334,18 @@ final class UpdateTransactionValidator {
 		}
 	}
 
-	Map<FileKey, ProjectedFile> validateFinalState(List<ProjectedFile> entries, String modpackId) throws IOException {
-		Map<FileKey, ProjectedFile> finalState = new LinkedHashMap<>();
+	Map<InstanceTree.Key, ProjectedFile> validateFinalState(List<ProjectedFile> entries, String modpackId) throws IOException {
+		Map<InstanceTree.Key, ProjectedFile> finalState = new LinkedHashMap<>();
 		Set<Path> physicalTargets = new HashSet<>();
-		FileKey previous = null;
+		InstanceTree.Key previous = null;
 		for (ProjectedFile entry : entries) {
 			if (entry == null || entry.root() == null) throw new IOException("Incomplete projected final-state entry");
 			String relative = normalizeOperationPath(entry.relativePath());
-			Path physicalTarget = validateRootAndPath(entry.root(), relative, modpackId);
+			String overlayPack = overlayPackId(entry.root(), entry.overlayPackId(), modpackId);
+			Path physicalTarget = validateRootAndPath(entry.root(), relative, overlayPack);
 			if (!physicalTargets.add(physicalTarget)) throw new IOException("Projected entries alias the same physical target");
-			FileKey key = new FileKey(entry.root(), relative);
-			if (previous != null && FileKey.ORDER.compare(previous, key) >= 0) throw new IOException("Projected final state is not uniquely ordered");
+			InstanceTree.Key key = new InstanceTree.Key(entry.root(), overlayPack, relative);
+			if (previous != null && InstanceTree.Key.ORDER.compare(previous, key) >= 0) throw new IOException("Projected final state is not uniquely ordered");
 			previous = key;
 			if (entry.present()) {
 				validateHash(entry.expectedHash(), "projected SHA-1");
@@ -552,10 +546,11 @@ final class UpdateTransactionValidator {
 	}
 
 	Path validateRootAndPath(Root root, String relativePath, String currentModpackId) throws IOException {
-		FileTrees.Confinement confinement = pathPass.get(root);
+		Path rootDirectory = storage.root(root, currentModpackId).toAbsolutePath().normalize();
+		FileTrees.Confinement confinement = pathPass.get(rootDirectory);
 		if (confinement == null) {
-			confinement = FileTrees.Confinement.under(storage.root(root, currentModpackId), rootTrust(root), root == Root.GAME_DIR ? storage.playerRedirects() : Set.of());
-			pathPass.put(root, confinement);
+			confinement = FileTrees.Confinement.under(rootDirectory, rootTrust(root), root == Root.GAME_DIR ? storage.playerRedirects() : Set.of());
+			pathPass.put(rootDirectory, confinement);
 		}
 		Path resolved = confinement.resolve(relativePath, "Transaction target");
 		if (root == Root.GAME_DIR && resolved.startsWith(passAutomodpackDirectory)) throw new IOException("GAME_DIR operation uses a narrower root");

@@ -16,7 +16,6 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 
-import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.ServerSideModExclusion;
 import pl.skidam.automodpack_core.protocol.ModpackConnectionMode;
@@ -46,7 +45,7 @@ public final class HumanConfigMigration {
 		else config.modpack.autoExcludeServerSideMods = ConfigTools.enumConstant(ServerSideModExclusion.class, primitive.getAsString());
 	}
 
-	public static MappedClient mapClient(JsonObject json) {
+	public static ClientConfigJsons.ClientConfigFieldsV3 mapClient(JsonObject json) {
 		ClientConfigJsons.ClientConfigFieldsV3 config = new ClientConfigJsons.ClientConfigFieldsV3();
 		copyBoolean(json, config, "updateSelectedModpackOnLaunch", "update-selected-modpack-on-launch");
 		copyBoolean(json, config, "selfUpdater", "self-updater");
@@ -57,12 +56,8 @@ public final class HumanConfigMigration {
 		List<String> pins = stringList(first(json, "pinnedModIds", "pinned-mod-ids"));
 		if (pins != null) config.pinnedModIds = pins;
 		for (String key : DROPPED_CLIENT) if (json.has(key)) LOGGER.info("Dropping obsolete client config key {}", key);
-		String follow = string(first(json, "selectedModpackId", "selected-modpack-id"));
-		if (follow != null && !follow.isBlank() && ModpackId.isValid(follow)) return new MappedClient(config, follow);
-		return new MappedClient(config, "");
+		return config;
 	}
-
-	public record MappedClient(ClientConfigJsons.ClientConfigFieldsV3 config, String followId) {}
 
 	private static boolean isV4Server(JsonObject json) {
 		if (json.has("modpack") && json.get("modpack").isJsonObject()) return false;

@@ -11,6 +11,7 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ClientStorage;
 
@@ -41,15 +42,17 @@ class LaunchApplyStateTest {
 	}
 
 	@Test
-	void theNoticeNamesTheSelectedPackAndIsConsumedOnce() throws Exception {
+	void theNoticeNamesTheActivePackAndIsConsumedOnce() throws Exception {
 		ClientStorage storage = storage("notice");
-		storage.writeSelectedModpackId("abc1234");
+		var doc = TestPacks.document(TestPacks.manifest("pack", "config/a.txt", "a"));
+		String id = doc.manifest().modpackId();
+		storage.writeActiveState(doc);
 		assertNull(LaunchApplyState.unseenNoticeModpackId(storage));
 
-		LaunchApplyState.recordUnseenApply(storage, "abc1234");
+		LaunchApplyState.recordUnseenApply(storage, id);
 		String notice = LaunchApplyState.unseenNoticeModpackId(storage);
-		assertEquals("abc1234", notice);
-		assertTrue(LaunchApplyState.hasUnseenApply(storage, "abc1234"), "reading the notice does not consume it");
+		assertEquals(id, notice);
+		assertTrue(LaunchApplyState.hasUnseenApply(storage, id), "reading the notice does not consume it");
 		assertTrue(LaunchApplyState.takeUnseenApply(storage, notice));
 		assertNull(LaunchApplyState.unseenNoticeModpackId(storage));
 		assertFalse(LaunchApplyState.takeUnseenApply(storage, notice));

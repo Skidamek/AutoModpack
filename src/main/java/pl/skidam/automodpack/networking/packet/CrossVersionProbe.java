@@ -176,8 +176,8 @@ public final class CrossVersionProbe {
 			paragraphs.add(VersionedText.str("automodpack.crossVersion.unreachableRoute"));
 		}
 
-		String selectedId = ClientStorage.current().selectedModpackId();
-		if (selectedId != null && !selectedId.isBlank() && (ad.pack == null || !selectedId.equals(ad.pack.id))) {
+		String activeId = ClientStorage.current().activeModpackId();
+		if (!activeId.isBlank() && (ad.pack == null || !activeId.equals(ad.pack.id))) {
 			paragraphs.add(VersionedText.str("automodpack.crossVersion.instanceWarning"));
 		}
 
@@ -231,7 +231,7 @@ public final class CrossVersionProbe {
 					ConnectionJsons.ConnectionInfo resolved = AdvertiseFetcher.resolveAdvertisedConnection(attempt.origin(), attempt.origin(), attempt.expectedFingerprint(), ad.route);
 					if (resolved != null && resolved.isComplete()) {
 						ConnectionStore.saveConnection(storage, ad.pack.id, resolved);
-						storage.writeSelectedModpackId(ad.pack.id);
+						storage.writePendingInstall(ad.pack.id);
 					}
 				}
 				ScreenManager.restart(UpdateType.SELECT, null);

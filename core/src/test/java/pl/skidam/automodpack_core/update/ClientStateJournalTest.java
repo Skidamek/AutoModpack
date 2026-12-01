@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -23,6 +24,7 @@ import com.google.gson.JsonParser;
 import pl.skidam.automodpack_core.Environment;
 import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.config.ConfigTools;
+import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
 import pl.skidam.automodpack_core.loader.LoaderManagerService.EnvironmentType;
 import pl.skidam.automodpack_core.loader.LoaderManagerService.ModPlatform;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
@@ -103,7 +105,6 @@ class ClientStateJournalTest {
 		PackDocument document = TestPacks.document(TestPacks.manifest("pack", "config/pack.txt", "pack-file"));
 		TestPacks.stageGeneration(storage, document);
 		storage.writeActiveState(document, SelectionIntent.ofEnabled(Set.of("main")));
-		storage.writeSelectedModpackId(document.manifest().modpackId());
 		Path restored = StateHistory.restoreFile(storage, 1, Root.GAME_DIR, "oldmods/player.jar");
 		assertEquals("player-mod", Files.readString(restored, StandardCharsets.UTF_8));
 		assertEquals(Kind.FILE_RESTORE, StateHistory.entries(storage).get(StateHistory.entries(storage).size() - 1).kind());
@@ -229,7 +230,7 @@ class ClientStateJournalTest {
 
 		StateHistory.CheckoutResult result = StateHistory.checkout(storage, 1);
 
-		assertEquals("", storage.selectedModpackId());
+		assertEquals("", storage.activeModpackId());
 		assertNull(storage.readActiveState());
 		assertEquals("mod", Files.readString(storage.activePath("mods/test.jar"), StandardCharsets.UTF_8));
 		assertEquals(RestartDemand.REQUIRED, result.restartDemand());
@@ -250,7 +251,6 @@ class ClientStateJournalTest {
 		TestPacks.stageGeneration(storage, document);
 		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
 		storage.writeActiveState(document, selection);
-		storage.writeSelectedModpackId("abc1234");
 		new ClientSelectionStore(storage.selectionFile()).put("abc1234", selection);
 		Path projected = storage.activePath("mods/test.jar");
 		Files.createDirectories(projected.getParent());
@@ -266,8 +266,7 @@ class ClientStateJournalTest {
 
 		StateHistory.CheckoutResult result = StateHistory.checkout(storage, 1);
 
-		// A pre-install tree ran no pack, so the pointer must not claim one; the claim itself is consent and survives.
-		assertEquals("abc1234", storage.selectedModpackId());
+		assertEquals("", storage.activeModpackId());
 		assertNull(storage.readActiveState());
 		assertEquals(selection, new ClientSelectionStore(storage.selectionFile()).get("abc1234").orElseThrow());
 		assertFalse(Files.exists(projected));
@@ -290,7 +289,6 @@ class ClientStateJournalTest {
 		TestPacks.stageGeneration(storage, document);
 		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
 		storage.writeActiveState(document, selection);
-		storage.writeSelectedModpackId("abc1234");
 		Path projected = storage.activePath("mods/test.jar");
 		Files.createDirectories(projected.getParent());
 		VerifiedFileTransfer.linkAtomic(object, projected, bytes.length, hash, null);
@@ -331,7 +329,6 @@ class ClientStateJournalTest {
 		new ClientSelectionStore(storage.selectionFile()).put("abc1234", aSelection);
 		new ClientSelectionStore(storage.selectionFile()).put("def5678", bSelection);
 		storage.writeActiveState(bDocument, bSelection);
-		storage.writeSelectedModpackId("def5678");
 		InstanceTree aTree = InstanceTree.of(new LiveIdentity("abc1234", aDocument.contentToken(), false, aSelection, List.of()),
 				List.of(new TrackedFile(Root.PROJECTION, "", "mods/a.jar", aHash, aBytes.length)));
 		InstanceTree bTree = InstanceTree.of(new LiveIdentity("def5678", bDocument.contentToken(), false, bSelection, List.of()),
@@ -347,7 +344,7 @@ class ClientStateJournalTest {
 		assertEquals("abc1234", storage.readActiveState().modpackId);
 		assertEquals(aDocument.contentToken(), storage.readActiveState().contentToken);
 		assertTrue(storage.readActiveState().detached);
-		assertEquals("def5678", storage.selectedModpackId());
+		assertEquals("abc1234", storage.activeModpackId());
 		assertEquals(aSelection, new ClientSelectionStore(storage.selectionFile()).get("abc1234").orElseThrow());
 		assertEquals(bSelection, new ClientSelectionStore(storage.selectionFile()).get("def5678").orElseThrow());
 		assertEquals("a", Files.readString(storage.activePath("mods/a.jar"), StandardCharsets.UTF_8));
@@ -374,7 +371,6 @@ class ClientStateJournalTest {
 		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
 		new ClientSelectionStore(storage.selectionFile()).put("abc1234", selection);
 		storage.writeActiveState(v2, selection);
-		storage.writeSelectedModpackId("abc1234");
 		Path projected = storage.activePath("mods/test.jar");
 		Files.createDirectories(projected.getParent());
 		Files.write(projected, two);
@@ -397,20 +393,69 @@ class ClientStateJournalTest {
 	}
 
 	@Test
-	void checkoutLeavesFollowAloneWhenFilesAlreadyMatchAndNothingIsLoaded() throws Exception {
+	void checkoutClearsPendingInstallWhenRestoringNoPackSnapshot() throws Exception {
 		ClientStorage storage = storage();
 		InstanceTree target = InstanceTree.of(LiveIdentity.empty(), List.of());
 		target.write(storage);
 		ClientStateJournal.open(storage).append(target.sha1(), Kind.DEACTIVATION, "abc1234", "deactivate");
-		storage.writeSelectedModpackId("abc1234");
+		storage.writePendingInstall("abc1234");
 
 		StateHistory.CheckoutResult result = StateHistory.checkout(storage, 1);
 
-		assertEquals("abc1234", storage.selectedModpackId());
+		assertEquals("", storage.activeModpackId());
+		assertEquals("", storage.pendingInstallId());
 		assertNull(storage.readActiveState());
 		assertEquals(RestartDemand.NONE, result.restartDemand());
 		assertTrue(result.changes().changes().isEmpty());
 		assertEquals(Kind.DEACTIVATION, ClientStateJournal.open(storage).head().kind());
+	}
+
+	@Test
+	void checkoutDefersLockedFilesAndRestoresTombstonesAndLauncherVersionsOnReplay() throws Exception {
+		ClientStorage storage = storage();
+		Path mmcPack = storage.gameDirectory().getParent().resolve("mmc-pack.json");
+		Files.writeString(mmcPack, """
+				{"formatVersion":1,"components":[{"uid":"net.minecraft","version":"1.21.1"},{"uid":"net.neoforged","version":"21.1.10"}]}
+				""", StandardCharsets.UTF_8);
+		byte[] bytes = "mod".getBytes(StandardCharsets.UTF_8);
+		String hash = HashUtils.sha1(bytes);
+		ClientObjectStore.storeObject(storage, hash, bytes);
+		GroupManifest manifest = TestPacks.manifest("pack", "mods/test.jar", "mod");
+		PackDocument doc = TestPacks.document(manifest);
+		TestPacks.stageGeneration(storage, doc);
+		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
+		new ClientSelectionStore(storage.selectionFile()).put(manifest.modpackId(), selection);
+		storage.writeOverlayState(manifest.modpackId(), Set.of("config/deleted.txt"));
+		StateHistory.snapshotIfDirty(storage, Set.of(), Kind.LIVE, "", "pre-install");
+
+		storage.writeActiveState(doc, selection);
+		storage.writeOverlayState(manifest.modpackId(), Set.of("config/other.txt"));
+		Files.writeString(mmcPack, """
+				{"formatVersion":1,"components":[{"uid":"net.minecraft","version":"1.21.4"},{"uid":"net.neoforged","version":"21.4.2"}]}
+				""", StandardCharsets.UTF_8);
+		Path projected = storage.activePath("mods/test.jar");
+		Files.createDirectories(projected.getParent());
+		Files.write(projected, bytes);
+		StateHistory.snapshotIfDirty(storage, Set.of(new Key(Root.PROJECTION, "", "mods/test.jar")), Kind.INSTALL, manifest.modpackId(), "install");
+
+		UpdateCommit lockingCommit = new UpdateCommit(storage, new UpdateCommit.Probe() {
+			@Override
+			public void beforeWrite(Path target) throws IOException {
+				if (target.equals(projected)) throw new FileSystemException(target.toString(), null, "The process cannot access the file because it is being used by another process");
+			}
+		});
+		UpdateCommit.Outcome deferred = lockingCommit.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(StateHistory.buildRestoreTransaction(storage, 1)), null));
+		assertTrue(deferred instanceof UpdateCommit.Deferred);
+		assertTrue(Files.exists(storage.transactionFile()));
+
+		UpdateCommit.Outcome recovered = new UpdateCommit(storage).run(new UpdateCommit.Recover(null));
+		assertTrue(recovered instanceof UpdateCommit.Applied);
+		assertFalse(Files.exists(storage.transactionFile()));
+		assertNull(storage.readActiveState());
+		assertEquals("", storage.activeModpackId());
+		assertFalse(Files.exists(projected));
+		assertEquals(List.of("config/deleted.txt"), storage.readOverlayState(manifest.modpackId()).deletedPaths);
+		assertEquals(new LauncherVersionSwapper.Versions("neoforge", "21.1.10", "1.21.1"), LauncherVersionSwapper.currentVersions(storage.gameDirectory()));
 	}
 
 	@Test

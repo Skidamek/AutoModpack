@@ -71,9 +71,8 @@ final class ProjectionLoader {
 
 	void loadSelectedActiveProjection() throws Exception {
 		if (!Files.isDirectory(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS)) return;
-		String mismatch = ClientStorage.activeSelectionMismatch(storage.selectedModpackId(), storage.readActiveState());
-		if (mismatch != null) {
-			LOGGER.warn("Skipping active modpack load after preload because {}", mismatch);
+		if (storage.readActiveState() == null) {
+			LOGGER.warn("Skipping active modpack load after preload because the active state is missing");
 			return;
 		}
 		// The scan-time gate could not decide, or refused by its state and this boot did not relaunch, so the loaders

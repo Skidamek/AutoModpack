@@ -35,12 +35,11 @@ public final class UpdateTransaction {
 	public SelectionJsons.SelectionFields targetSelection;
 	public String overlayDigest;
 	public ClientConfigJsons.ClientConfigFieldsV3 expectedClientConfig;
-	public String expectedSelectedModpackId;
 	public GenerationJsons.OwnershipLedgerFields ownershipLedger;
-	/** The installed projection this plan was planned against, null when nothing was installed. */
 	public GenerationJsons.OwnershipLedgerFields expectedInstalledLedger;
-	/** The state-history kind of this mutation when the flow itself knows it better than the purpose mapping: rollbacks declare it, everything else derives. */
 	public String stateKind = "";
+	public String restoreTreeSha1;
+	public Long restoreSeq;
 	public Status resultStatus;
 	public String resultOperation;
 	public String resultPath;
@@ -48,14 +47,16 @@ public final class UpdateTransaction {
 
 	public UpdateTransaction() {}
 
-	/**
-	 * The document's completeness contract: a transaction without a whole, constructor-validated plan is unusable
-	 * content and is set aside. Gson fills the class tree without running constructors, so validation lives here.
-	 */
 	static UpdateTransaction validated(UpdateTransaction transaction) {
-		if (transaction.schemaVersion != CURRENT_SCHEMA_VERSION || transaction.plan == null)
+		if (transaction.schemaVersion != CURRENT_SCHEMA_VERSION || transaction.plan == null || transaction.purpose == null)
 			throw new IllegalArgumentException("Persisted update transaction fields are incomplete");
 		transaction.plan = transaction.plan.validated();
+		if (transaction.purpose == Purpose.TIMELINE_RESTORE) {
+			if (!HashUtils.isSha1(transaction.restoreTreeSha1) || transaction.restoreSeq == null || transaction.restoreSeq < 1)
+				throw new IllegalArgumentException("Timeline restore transaction is incomplete");
+		} else if (!transaction.plan.hasPackTarget()) {
+			throw new IllegalArgumentException("Pack transaction is missing its pack target");
+		}
 		return transaction;
 	}
 
@@ -74,7 +75,6 @@ public final class UpdateTransaction {
 		transaction.targetSelection = SelectionJsons.SelectionFields.from(targetIntent);
 		transaction.overlayDigest = overlayDigest == null ? "" : overlayDigest;
 		transaction.expectedClientConfig = plannedAgainst.clientConfig();
-		transaction.expectedSelectedModpackId = plannedAgainst.selectedModpackId();
 		transaction.expectedInstalledLedger = plannedAgainst.installedLedger();
 		transaction.plan = plan;
 		return transaction;
@@ -88,10 +88,20 @@ public final class UpdateTransaction {
 		return createRemovalLike(Purpose.MODPACK_DEACTIVATION, plan, platform, expectedPriorIntent, overlayDigest, plannedAgainst);
 	}
 
+	public static UpdateTransaction createTimelineRestore(UpdatePlan plan, long seq, String treeSha1) {
+		Objects.requireNonNull(plan, "plan");
+		if (seq < 1) throw new IllegalArgumentException("Snapshot sequence must be positive");
+		UpdateTransaction transaction = base(Purpose.TIMELINE_RESTORE);
+		transaction.plan = plan;
+		transaction.restoreSeq = seq;
+		transaction.restoreTreeSha1 = HashUtils.normalizeSha1(treeSha1);
+		transaction.stateKind = ClientStateJournal.Kind.RESTORE.name();
+		return transaction;
+	}
+
 	private static UpdateTransaction createRemovalLike(Purpose purpose, UpdatePlan plan, ClientPlatform platform, SelectionIntent expectedPriorIntent,
 			String overlayDigest, PlannedAgainst plannedAgainst) {
 		Objects.requireNonNull(plan, "plan");
-		// A removal plans the installed generation away, so it always has an installed ledger to prove against.
 		OwnershipLedger ledger = OwnershipLedger.fromFields(Objects.requireNonNull(plannedAgainst.installedLedger(), "plannedAgainst.installedLedger"));
 		UpdateTransaction transaction = base(purpose);
 		fillGeneration(transaction, plan.packTarget(), ledger);
@@ -99,7 +109,6 @@ public final class UpdateTransaction {
 		transaction.targetSelection = SelectionJsons.SelectionFields.from(new SelectionIntent(Set.of(), Set.of(), platform));
 		transaction.overlayDigest = overlayDigest == null ? "" : overlayDigest;
 		transaction.expectedClientConfig = plannedAgainst.clientConfig();
-		transaction.expectedSelectedModpackId = plannedAgainst.selectedModpackId();
 		transaction.expectedInstalledLedger = plannedAgainst.installedLedger();
 		transaction.plan = plan;
 		return transaction;
@@ -175,7 +184,8 @@ public final class UpdateTransaction {
 	public enum Purpose {
 		MODPACK_UPDATE,
 		MODPACK_DEACTIVATION,
-		MODPACK_REMOVAL
+		MODPACK_REMOVAL,
+		TIMELINE_RESTORE
 	}
 
 	public enum Status {

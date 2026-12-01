@@ -30,7 +30,7 @@ class ConfigToolsTest {
 		String json = "{\n  \"modpackId\": \"pack\"\n}\n";
 		Files.writeString(existing, json, StandardCharsets.UTF_8);
 
-		assertEquals("pack", ConfigTools.read(existing, ClientConfigJsons.SelectedModpackFields.class).orElseThrow().modpackId);
+		assertEquals("pack", ConfigTools.read(existing, ClientConfigJsons.PendingInstallFields.class).orElseThrow().modpackId);
 		assertEquals(json, Files.readString(existing, StandardCharsets.UTF_8));
 	}
 
@@ -39,7 +39,7 @@ class ConfigToolsTest {
 		Path config = temporaryDirectory.resolve("invalid.json");
 		Files.writeString(config, "{ invalid", StandardCharsets.UTF_8);
 
-		assertThrows(ConfigTools.ConfigException.class, () -> ConfigTools.read(config, ClientConfigJsons.SelectedModpackFields.class));
+		assertThrows(ConfigTools.ConfigException.class, () -> ConfigTools.read(config, ClientConfigJsons.PendingInstallFields.class));
 		assertEquals("{ invalid", Files.readString(config, StandardCharsets.UTF_8));
 	}
 
@@ -47,13 +47,13 @@ class ConfigToolsTest {
 	void readOrCreateOnlyWritesDefaultsWhenAbsent() throws Exception {
 		Path config = temporaryDirectory.resolve("client.json");
 
-		ClientConfigJsons.SelectedModpackFields created = ConfigTools.readOrCreate(config, ClientConfigJsons.SelectedModpackFields.class, ClientConfigJsons.SelectedModpackFields::new);
+		ClientConfigJsons.PendingInstallFields created = ConfigTools.readOrCreate(config, ClientConfigJsons.PendingInstallFields.class, ClientConfigJsons.PendingInstallFields::new);
 		assertEquals("", created.modpackId);
 		assertTrue(Files.isRegularFile(config));
 
 		String existing = "{\"modpackId\":\"preserve\"}";
 		Files.writeString(config, existing, StandardCharsets.UTF_8);
-		assertEquals("preserve", ConfigTools.readOrCreate(config, ClientConfigJsons.SelectedModpackFields.class, ClientConfigJsons.SelectedModpackFields::new).modpackId);
+		assertEquals("preserve", ConfigTools.readOrCreate(config, ClientConfigJsons.PendingInstallFields.class, ClientConfigJsons.PendingInstallFields::new).modpackId);
 		assertEquals(existing, Files.readString(config, StandardCharsets.UTF_8));
 	}
 
@@ -62,11 +62,11 @@ class ConfigToolsTest {
 		Path config = temporaryDirectory.resolve("client.json");
 		Files.writeString(config, "not-json", StandardCharsets.UTF_8);
 
-		ClientConfigJsons.SelectedModpackFields value = new ClientConfigJsons.SelectedModpackFields();
+		ClientConfigJsons.PendingInstallFields value = new ClientConfigJsons.PendingInstallFields();
 		value.modpackId = "replacement";
 		ConfigTools.writeAtomic(config, value);
 
-		assertEquals("replacement", ConfigTools.read(config, ClientConfigJsons.SelectedModpackFields.class).orElseThrow().modpackId);
+		assertEquals("replacement", ConfigTools.read(config, ClientConfigJsons.PendingInstallFields.class).orElseThrow().modpackId);
 		try (var files = Files.list(temporaryDirectory)) {
 			assertFalse(files.anyMatch(path -> path.getFileName().toString().endsWith(".tmp")));
 		}

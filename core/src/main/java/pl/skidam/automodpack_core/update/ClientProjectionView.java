@@ -14,7 +14,6 @@ import java.util.Set;
 import java.util.TreeSet;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
-import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.config.TomlConfigs;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
@@ -102,17 +101,6 @@ public final class ClientProjectionView {
 		return persisted.rebase(expected, planned);
 	}
 
-	public String logicalSelectedModpackId() throws IOException {
-		String current = storage.selectedModpackId();
-		UpdateTransaction pending = pending();
-		if (pending == null || pending.plan().plannedSelectedModpackId() == null) return current;
-		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
-		boolean mayUpdateSelectedModpack = active == null || Objects.equals(current, active.modpackId);
-		if (mayUpdateSelectedModpack && Objects.equals(current, pending.expectedSelectedModpackId == null ? "" : pending.expectedSelectedModpackId))
-			return pending.plan().plannedSelectedModpackId();
-		return current;
-	}
-
 	private ClientConfigJsons.ClientConfigFieldsV3 persistedClientConfig() {
 		return TomlConfigs.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
 				.orElseGet(ClientConfigJsons.ClientConfigFieldsV3::new);
@@ -161,7 +149,8 @@ public final class ClientProjectionView {
 
 	private Snapshot stagedSnapshot(UpdateJournal.Cursor observation) throws IOException {
 		UpdateTransaction pending = observation.transaction();
-		if (pending.plan().packTarget().contentToken() == null) throw new IOException("Pending projection target generation is missing");
+		if (pending.purpose != UpdateTransaction.Purpose.TIMELINE_RESTORE && pending.plan().packTarget().contentToken() == null)
+			throw new IOException("Pending projection target generation is missing");
 		Map<String, UpdatePlan.FileState> files = new LinkedHashMap<>();
 		for (UpdatePlan.ProjectedFile projected : pending.plan().projectedFinalState()) {
 			if (projected == null || projected.root() != UpdatePlan.Root.PROJECTION || !projected.present()) continue;
@@ -250,7 +239,7 @@ public final class ClientProjectionView {
 	}
 
 	private ModpackJsons.ModpackContentFields resolveStagedTarget(UpdateTransaction pending) throws IOException {
-		if (!isProjectionTransaction(pending)) return null;
+		if (!isProjectionTransaction(pending) || pending.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE) return null;
 		if (pending.plan().packTarget().contentToken() == null) throw new IOException("Pending projection target generation is missing");
 		try {
 			PackDocument document = new ClientGenerationStore(storage).document(pending);
@@ -336,6 +325,7 @@ public final class ClientProjectionView {
 		public GeneratedCopyState generatedCopies() throws IOException {
 			UpdateTransaction pending = pending();
 			if (pending != null) {
+				if (pending.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE) return null;
 				try {
 					return GeneratedCopyState.fromCopies(pending.plan().modpackId(), pending.plan().packTarget().contentToken(), pending.selectionDigest(), pending.plan().generatedCopies());
 				} catch (RuntimeException e) {

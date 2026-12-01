@@ -13,7 +13,6 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 
@@ -22,46 +21,32 @@ class ClientStorageProjectionGateTest {
 	Path temporaryDirectory;
 
 	@Test
-	void aMissingPointerIsNotAMismatch() {
-		assertNull(ClientStorage.activeSelectionMismatch((String) null, null));
-		assertNull(ClientStorage.activeSelectionMismatch("", null));
-	}
-
-	@Test
-	void aHalfPointerIsAMismatch() {
-		ClientStorageJsons.ClientGenerationStateFields state = new ClientStorageJsons.ClientGenerationStateFields();
-		state.modpackId = "abc1234";
-		assertNotNull(ClientStorage.activeSelectionMismatch("", state));
-		assertNotNull(ClientStorage.activeSelectionMismatch("abc1234", null));
-		ClientStorageJsons.ClientGenerationStateFields other = new ClientStorageJsons.ClientGenerationStateFields();
-		other.modpackId = "def5678";
-		assertNotNull(ClientStorage.activeSelectionMismatch("abc1234", other));
-	}
-
-	@Test
-	void scanTimeHandsTheModsDirectoryWhenNoPointerExists() throws Exception {
+	void scanTimeHidesTheModsDirectoryWhenNoActiveStateExists() throws Exception {
 		ClientStorage storage = storage();
 		Path mods = storage.activePath("mods");
 		Files.createDirectories(mods);
 		Files.writeString(mods.resolve("restored.jar"), "jar", StandardCharsets.UTF_8);
 
-		assertEquals(mods.toAbsolutePath().normalize(), ProjectionAvailability.loadableModsDirectory(storage.gameDirectory()).toAbsolutePath().normalize());
+		assertNull(ProjectionAvailability.loadableModsDirectory(storage.gameDirectory()));
+		assertNotNull(ProjectionAvailability.loadRefusal(storage).reason());
 	}
 
 	@Test
-	void scanTimeHidesTheModsDirectoryWhenOnlyActiveStateExists() throws Exception {
+	void scanTimeHandsTheModsDirectoryWhenActiveStateExists() throws Exception {
 		ClientStorage storage = storage();
 		Path mods = storage.activePath("mods");
 		Files.createDirectories(mods);
 		Files.writeString(mods.resolve("restored.jar"), "jar", StandardCharsets.UTF_8);
 		storage.writeActiveState(TestPacks.document(TestPacks.manifest("pack", "config/pack.txt", "pack-file")));
 
-		assertNull(ProjectionAvailability.loadableModsDirectory(storage.gameDirectory()));
+		assertEquals(mods.toAbsolutePath().normalize(), ProjectionAvailability.loadableModsDirectory(storage.gameDirectory()).toAbsolutePath().normalize());
+		assertNull(ProjectionAvailability.loadRefusal(storage).reason());
 	}
 
 	@Test
 	void scanTimeRefusesAConvergingProjectionAndRecordsTheRevisionItDecidedOn() throws Exception {
 		ClientStorage storage = storage();
+		storage.writeActiveState(TestPacks.document(TestPacks.manifest("pack", "config/pack.txt", "pack-file")));
 		Path mods = storage.activePath("mods");
 		Files.createDirectories(mods);
 		Files.writeString(mods.resolve("half.jar"), "jar", StandardCharsets.UTF_8);
@@ -80,6 +65,7 @@ class ClientStorageProjectionGateTest {
 	@Test
 	void anUnreadableProjectionStateRefusesEveryGate() throws Exception {
 		ClientStorage storage = storage();
+		storage.writeActiveState(TestPacks.document(TestPacks.manifest("pack", "config/pack.txt", "pack-file")));
 		Files.createDirectories(storage.activePath("mods"));
 		Files.writeString(storage.projectionStateFile(), "{not json", StandardCharsets.UTF_8);
 
@@ -91,6 +77,7 @@ class ClientStorageProjectionGateTest {
 	@Test
 	void theScanDecisionLivesForTheProcessUntilForget() throws Exception {
 		ClientStorage storage = storage();
+		storage.writeActiveState(TestPacks.document(TestPacks.manifest("pack", "config/pack.txt", "pack-file")));
 		Files.createDirectories(storage.activePath("mods"));
 		assertNotNull(ProjectionAvailability.loadableModsDirectory(storage.gameDirectory()));
 		ProjectionAvailability.Scan scan = ProjectionAvailability.scan(storage.gameDirectory());

@@ -53,7 +53,9 @@ public final class ClientLaunch {
 			return;
 		}
 
-		StoredModpackConnection.Seeded seeded = seedSelected();
+		boolean pendingInstall = !storage.pendingInstallId().isBlank();
+		String followId = followId();
+		StoredModpackConnection.Seeded seeded = seedFollow(followId, pendingInstall);
 		if (seeded == null || !seeded.connection().isComplete()) {
 			bootLocalOrSelfUpdate(null, null);
 			return;
@@ -62,45 +64,47 @@ public final class ClientLaunch {
 		ConnectionJsons.ConnectionInfo connectionInfo = seeded.connection();
 		Secrets.Secret secret = seeded.secret();
 
-		// updateSelectedModpackOnLaunch=false loads the current projection and does not contact the
-		// server, so extra jars in mods/ stay put (binary search, pinning experiments). A trusted
-		// bootstrap file is an explicit install request and still applies.
-		if (!trustedBootstrapApply && !storage.clientConfig().current().updateSelectedModpackOnLaunch) {
+		if (!trustedBootstrapApply && !pendingInstall && !storage.clientConfig().current().updateSelectedModpackOnLaunch) {
 			bootLocalOrSelfUpdate(connectionInfo, secret);
 			return;
 		}
 
-		if (!trustedBootstrapApply && isDetachedFromServer()) {
+		if (!trustedBootstrapApply && !pendingInstall && isDetachedFromServer(followId)) {
 			LOGGER.info("Selected modpack is detached; booting the local pack without server sync");
 			bootLocalOrSelfUpdate(connectionInfo, secret);
 			return;
 		}
 
-		syncFromServer(connectionInfo, secret);
+		syncFromServer(followId, connectionInfo, secret);
 	}
 
-	private StoredModpackConnection.Seeded seedSelected() {
-		String followId = storage.selectedModpackId();
+	private String followId() {
+		String pending = storage.pendingInstallId();
+		return !pending.isBlank() ? pending : storage.activeModpackId();
+	}
+
+	private StoredModpackConnection.Seeded seedFollow(String followId, boolean pendingInstall) {
 		if (followId.isBlank()) return null;
 		if (!ModpackId.isValid(followId)) {
-			LOGGER.error("Ignoring invalid selected modpack ID: {}", followId);
-			try {
-				storage.writeSelectedModpackId("");
-			} catch (IOException e) {
-				LOGGER.error("Failed to clear invalid selected modpack ID", e);
+			LOGGER.error("Ignoring invalid modpack ID: {}", followId);
+			if (pendingInstall) {
+				try {
+					storage.clearPendingInstall();
+				} catch (IOException e) {
+					LOGGER.error("Failed to clear invalid pending install ID", e);
+				}
 			}
 			return null;
 		}
 		try {
 			return StoredModpackConnection.seed(storage, followId);
 		} catch (IOException e) {
-			LOGGER.error("Failed to load selected modpack connection state", e);
+			LOGGER.error("Failed to load modpack connection state", e);
 			return null;
 		}
 	}
 
-	private void syncFromServer(ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret) throws Exception {
-		String followId = storage.selectedModpackId();
+	private void syncFromServer(String followId, ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret) throws Exception {
 		var manifestResult = ManifestFetcher.requestServerModpackContent(storage, connectionInfo, secret, false, followId);
 		if (!manifestResult.successful()) {
 			// An unreachable server is a normal boot condition, not a failure: the installed pack keeps working and the
@@ -145,7 +149,7 @@ public final class ClientLaunch {
 	private void bootLocalOrSelfUpdate(ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret) throws Exception {
 		boolean projectionActive = hasActiveProjection();
 		if (projectionActive) loadLocalModpack(connectionInfo, secret, projectionActive);
-		if (storage.selectedModpackId().isBlank() || !projectionActive) SelfUpdater.update();
+		if (storage.activeModpackId().isBlank() || !projectionActive) SelfUpdater.update();
 	}
 
 	private void loadLocalModpack(ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret, boolean projectionActive) throws Exception {
@@ -202,7 +206,7 @@ public final class ClientLaunch {
 		return true;
 	}
 
-	private boolean isDetachedFromServer() throws IOException {
-		return new ClientGenerationStore(storage).isDetached(storage.selectedModpackId());
+	private boolean isDetachedFromServer(String followId) throws IOException {
+		return new ClientGenerationStore(storage).isDetached(followId);
 	}
 }

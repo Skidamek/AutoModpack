@@ -29,9 +29,11 @@ import pl.skidam.automodpack_core.client.InstalledPacks;
 import pl.skidam.automodpack_core.client.LaunchApplyState;
 import pl.skidam.automodpack_core.client.ModpackUpdater;
 import pl.skidam.automodpack_core.client.ModpackUtils;
+import pl.skidam.automodpack_core.client.ReLauncher;
 import pl.skidam.automodpack_core.client.SessionUpdateState;
 import pl.skidam.automodpack_core.client.StoredModpackConnection;
 import pl.skidam.automodpack_core.client.SwitchFlow;
+import pl.skidam.automodpack_core.client.UpdateRecovery;
 import pl.skidam.automodpack_core.client.UpdateType;
 import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.config.ConnectionJsons;
@@ -59,6 +61,7 @@ import pl.skidam.automodpack_core.update.RecoveredFiles;
 import pl.skidam.automodpack_core.update.RelayConsent;
 import pl.skidam.automodpack_core.update.RestartDemand;
 import pl.skidam.automodpack_core.update.StateHistory;
+import pl.skidam.automodpack_core.update.UpdateDeferredException;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.update.UpdatePreview;
 import pl.skidam.automodpack_core.utils.AddressHelpers;
@@ -272,8 +275,15 @@ final class InstalledModpackController {
 					released.run();
 					if (result.restartDemand() != RestartDemand.NONE) ScreenManager.restart(UpdateType.UPDATE, changelogs);
 				});
+			} catch (UpdateDeferredException e) {
+				LOGGER.warn("Timeline restore {} is waiting for the detached helper to release {}", e.getTransactionId(), e.getBlockedPath());
+				UpdateRecovery.handoffToHelper();
+				releaseOnClient(() -> {
+					released.run();
+					new ReLauncher(UpdateType.UPDATE, new Changelogs()).restart(false);
+				});
 			} catch (Exception e) {
-				released.run();
+				releaseOnClient(released);
 				failure(e, "automodpack.error.storage", FailureCategory.STORAGE);
 			}
 		});

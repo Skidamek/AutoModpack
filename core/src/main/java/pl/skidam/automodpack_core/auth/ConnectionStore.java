@@ -108,9 +108,9 @@ public final class ConnectionStore {
 	public static OriginConnection connectionForOrigin(ClientStorage storage, InetSocketAddress origin) throws IOException {
 		if (origin == null) return null;
 		String joiningOrigin = AddressHelpers.formatAddress(origin);
-		String selected = storage.selectedModpackId();
-		if (!selected.isBlank()) {
-			OriginConnection originConnection = originConnection(storage, selected, joiningOrigin);
+		String active = storage.activeModpackId();
+		if (!active.isBlank()) {
+			OriginConnection originConnection = originConnection(storage, active, joiningOrigin);
 			if (originConnection != null) return originConnection;
 		}
 		for (String modpackId : new ClientGenerationStore(storage).installedPackIds()) {

@@ -7,7 +7,6 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Objects;
 
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.SelectionJsons;
@@ -38,27 +37,6 @@ final class ActivePackPointer {
 		this.stateFile = Objects.requireNonNull(stateFile, "state file");
 	}
 
-	/** Why selected and the pointer disagree, or null when the selection may follow the pointer (matching, or no pointer). */
-	static String selectionMismatch(ClientConfigJsons.SelectedModpackFields selected, ClientStorageJsons.ClientGenerationStateFields state) {
-		return selectionMismatch(selected == null ? null : selected.modpackId, state);
-	}
-
-	static String selectionMismatch(String followId, ClientStorageJsons.ClientGenerationStateFields state) {
-		if (followId == null) followId = "";
-		if (followId.isBlank()) return state == null ? null : "no modpack is selected";
-		if (!ModpackId.isValid(followId)) return "the configured selected modpack ID is invalid: " + followId;
-		if (state == null) return "the active state is missing";
-		if (!followId.equals(state.modpackId)) return "the active state belongs to " + state.modpackId + ", but the selected modpack is " + followId;
-		return null;
-	}
-
-	/**
-	 * The pointer, or null when none was persisted yet. A commit reads it a dozen times, and every read used to
-	 * parse and validate the whole carried manifest and ledger; one stat now answers whether the last parse still
-	 * describes the file. Every publication replaces the file by atomic rename, so a changed inode always fails the
-	 * fingerprint even on a filesystem with a coarse clock. Parsing and validation stay in the cache; the document
-	 * leaves as a copy, so a caller that edits what it read cannot edit what the next reader gets.
-	 */
 	ClientStorageJsons.ClientGenerationStateFields read() throws IOException {
 		return copy(state());
 	}

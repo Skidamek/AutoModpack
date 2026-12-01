@@ -63,7 +63,7 @@ final class UpdateTestFixtures {
 	}
 
 	static UpdatePlan plan(SelectedModpackTarget target, ClientConfigJsons.ClientConfigFieldsV3 config, List<Operation> operations, List<ProjectedFile> finalState) {
-		return new UpdatePlan(target.manifest().modpackId(), target.packTarget(), operations, finalState, config, target.manifest().modpackId(), Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), List.of(), List.of(),
+		return new UpdatePlan(target.manifest().modpackId(), target.packTarget(), operations, finalState, config, Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), List.of(), List.of(),
 				List.of(), List.of(), ChangeSet.empty());
 	}
 
@@ -103,6 +103,6 @@ final class UpdateTestFixtures {
 				.orElseGet(ClientConfigJsons.ClientConfigFieldsV3::new);
 		// Every real commit is a consent moment: the fixture records the desire the same way before the transaction.
 		new ClientSelectionStore(storage.selectionFile()).put(target.manifest().modpackId(), target.selection().intent());
-		return UpdateTransaction.create(plan, target, storage.overlayDigest(target.manifest().modpackId()), new PlannedAgainst(expected, "", installedLedger));
+		return UpdateTransaction.create(plan, target, storage.overlayDigest(target.manifest().modpackId()), new PlannedAgainst(expected, installedLedger));
 	}
 }

@@ -2,7 +2,6 @@ package pl.skidam.automodpack_core.update;
 
 import static pl.skidam.automodpack_core.storage.StoragePaths.CLIENT_ACTIVE_DIR;
 import static pl.skidam.automodpack_core.storage.StoragePaths.CLIENT_ACTIVE_STATE_FILE;
-import static pl.skidam.automodpack_core.storage.StoragePaths.CLIENT_SELECTED_FILE;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -21,7 +20,6 @@ import org.apache.logging.log4j.Logger;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
@@ -123,11 +121,10 @@ public final class ProjectionAvailability {
 		return new Refusal(inspection.refusal(), inspection.failure());
 	}
 
-	/** Why the authoritative load may not take {@code active/}: the state's answer plus selection agreement. */
 	public static Refusal loadRefusal(ClientStorage storage) throws IOException {
 		Refusal standing = stateStanding(storage.gameDirectory());
 		if (!standing.none()) return standing;
-		return new Refusal(ClientStorage.activeSelectionMismatch(storage.selectedModpackId(), storage.readActiveState()), null);
+		return new Refusal(storage.readActiveState() == null ? "the active state is missing" : null, null);
 	}
 
 	/** What the scan-time gate withheld from a load through the loader API, or none. */
@@ -234,8 +231,7 @@ public final class ProjectionAvailability {
 			scan = new Scan(projection, false, false, e);
 			return null;
 		}
-		ClientConfigJsons.SelectedModpackFields selected = ConfigTools.read(gameDirectory.resolve(CLIENT_SELECTED_FILE).normalize(), ClientConfigJsons.SelectedModpackFields.class).orElse(null);
-		if (ClientStorage.activeSelectionMismatch(selected, state) != null) return null;
+		if (state == null) return null;
 		scan = new Scan(projection, false, true, null);
 		return activeModsDirectory;
 	}

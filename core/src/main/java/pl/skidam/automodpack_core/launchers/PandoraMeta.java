@@ -34,6 +34,18 @@ final class PandoraMeta implements LauncherAdapter {
 	}
 
 	@Override
+	public LauncherVersionSwapper.Versions currentVersions() throws IOException {
+		JsonObject json = LauncherVersionSwapper.readJsonStrict(infoJsonPath);
+		if (json == null) return null;
+		String mcVersion = stringOrNull(json, "minecraft_version");
+		String loader = currentLoader(json);
+		String loaderVersion = stringOrNull(json, "preferred_loader_version");
+		if ("forge".equals(loader) && mcVersion != null && loaderVersion != null && loaderVersion.startsWith(mcVersion + "-"))
+			loaderVersion = loaderVersion.substring(mcVersion.length() + 1);
+		return LauncherVersionSwapper.Versions.of(loader, loaderVersion, mcVersion);
+	}
+
+	@Override
 	public EnumSet<Axis> requiredAxes(String targetLoader, String targetLoaderVersion, String targetMcVersion) throws IOException {
 		JsonObject json = LauncherVersionSwapper.readJsonStrict(infoJsonPath);
 		if (json == null) throw new IOException("Unreadable Pandora launcher metadata at: " + infoJsonPath);

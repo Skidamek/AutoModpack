@@ -333,9 +333,7 @@ final class UpdateSession implements UpdateAttempt {
 		this.stateKind = Objects.requireNonNull(kind, "kind");
 	}
 
-	/** Rebuilds the reviewed plan from the mutable inputs after a replan-required commit, and rechecks it against the player's review. */
 	private ClientUpdatePlanBuilder.PreparedPlan replanFromMutableInputs(ClientUpdatePlanBuilder.PreparedPlan prepared, UpdateCommit.Cause cause) throws IOException {
-		ensureSelectedModpackUnchanged(prepared);
 		try (var cache = FileCache.open(storage.fileCacheDirectory()); var modCache = ModFileCache.open(storage.modCacheDirectory())) {
 			ClientProjectionView projectionView = ClientProjectionView.observe(storage);
 			planBuilder.reconcileEditableState(cache, projectionView, target.flatTarget());
@@ -349,11 +347,6 @@ final class UpdateSession implements UpdateAttempt {
 			recordChangelogs(replanned);
 			return replanned;
 		}
-	}
-
-	private void ensureSelectedModpackUnchanged(ClientUpdatePlanBuilder.PreparedPlan prepared) throws IOException {
-		if (!Objects.equals(storage.selectedModpackId(), prepared.plannedAgainst().selectedModpackId()))
-			throw new UpdateReplanRequiredException(null, "Selected modpack changed while the update was being applied");
 	}
 
 	private ClientUpdatePlanBuilder.Input planInput() {
@@ -400,20 +393,7 @@ final class UpdateSession implements UpdateAttempt {
 	private static SelectedModpackTarget targetFor(ClientStorage storage, UpdateTransaction pending) throws IOException {
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
 		PackDocument pendingDocument = generations.document(pending);
-		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
-		String followId = storage.selectedModpackId();
-		boolean configStillDescribesThePendingInput = active == null ? followId.isBlank() : Objects.equals(followId, active.modpackId);
-		PackDocument record;
-		if (configStillDescribesThePendingInput || pending.plan().modpackId().equals(followId))
-			record = newer(pendingDocument, newest(generations, pending.plan().modpackId()));
-		else {
-			if (!ModpackId.isValid(followId))
-				throw new IOException("Selected modpack changed to an invalid or empty ID while replanning the pending update");
-			record = newest(generations, followId);
-			if (record == null) throw new IOException("Selected modpack generation is not installed: " + followId);
-		}
-		// The desire is what a resume can trust: intact consent means the pending target still stands, a moved one
-		// replans from what the player now wants, and the prior is always the selection the pointer says was applied.
+		PackDocument record = newer(pendingDocument, newest(generations, pending.plan().modpackId()));
 		ClientSelectionStore selections = new ClientSelectionStore(storage.selectionFile());
 		SelectionIntent desired = selections.get(record.manifest().modpackId()).orElse(null);
 		SelectionIntent applied = new ClientGenerationStore(storage).appliedSelection(record.manifest().modpackId()).orElse(null);

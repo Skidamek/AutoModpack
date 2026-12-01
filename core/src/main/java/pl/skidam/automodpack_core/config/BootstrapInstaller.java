@@ -49,7 +49,7 @@ public final class BootstrapInstaller {
 		}
 
 		String originKey = AddressHelpers.formatAddress(bootstrap.origin());
-		String previousSelectedModpackId = storage.selectedModpackId();
+		String previousModpackId = storage.activeModpackId();
 		ConnectionJsons.ConnectionInfo previousConnection = null;
 		ConnectionJsons.CertificateTrustEntry previousTrust;
 		try {
@@ -59,7 +59,7 @@ public final class BootstrapInstaller {
 				previousConnection = ConnectionStore.getConnection(storage, bootstrap.modpackId());
 				ConnectionJsons.ConnectionInfo seeded = new ConnectionJsons.ConnectionInfo(bootstrap.origin(), bootstrap.endpoint(), bootstrap.connectionMode(), null);
 				ConnectionStore.saveConnection(storage, bootstrap.modpackId(), seeded);
-				storage.writeSelectedModpackId(bootstrap.modpackId());
+				storage.writePendingInstall(bootstrap.modpackId());
 			}
 			if (bootstrap.hasSecret()) {
 				if (!bootstrap.installsModpack()) throw new ConfigTools.ConfigException("Bootstrap secret requires an installable modpack");
@@ -79,7 +79,7 @@ public final class BootstrapInstaller {
 		if (bootstrap.installsModpack()) {
 			String oldOrigin = previousConnection == null || previousConnection.origin == null ? "none" : AddressHelpers.formatAddress(previousConnection.origin);
 			String oldEndpoint = previousConnection == null || previousConnection.endpoint == null ? "none" : AddressHelpers.formatAddress(previousConnection.endpoint);
-			LOGGER.info("Seed selection {} -> {}; connection origin {} -> {}; endpoint {} -> {}", previousSelectedModpackId, bootstrap.modpackId(), oldOrigin, originKey,
+			LOGGER.info("Seed selection {} -> {}; connection origin {} -> {}; endpoint {} -> {}", previousModpackId, bootstrap.modpackId(), oldOrigin, originKey,
 					oldEndpoint, AddressHelpers.formatAddress(bootstrap.endpoint()));
 		}
 

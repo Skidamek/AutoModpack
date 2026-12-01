@@ -80,7 +80,7 @@ class UpdateCommitTest {
 		assertEquals(target.packTarget().contentToken(), activeState.contentToken);
 		assertEquals(target.document().ownershipLedger(), OwnershipLedger.fromFields(activeState.ownershipLedger));
 		assertEquals(target.selection().intent(), new ClientSelectionStore(storage.selectionFile()).get(target.manifest().modpackId()).orElseThrow());
-		assertEquals(target.manifest().modpackId(), storage.selectedModpackId());
+		assertEquals(target.manifest().modpackId(), storage.activeModpackId());
 		assertFalse(Files.exists(storage.automodpackDirectory().resolve("modpacks")));
 		assertFalse(Files.exists(storage.transactionFile()));
 	}
@@ -151,8 +151,7 @@ class UpdateCommitTest {
 				new Operation(Root.GAME_DIR, "mods/nested.jar", OperationType.INSTALL_OBJECT, nestedHash, nestedBytes.length, null)),
 				List.of(new ProjectedFile(Root.PROJECTION, "mods/root.jar", true, rootHash, rootBytes.length),
 						new ProjectedFile(Root.GAME_DIR, "mods/nested.jar", true, nestedHash, nestedBytes.length)),
-				clientConfig(target.manifest().modpackId()), Set.of(UpdatePlan.RestartReason.FIXED_NESTED_MODS), List.of(), List.of(), List.of(), List.of(generated), ChangeSet.empty())
-				.withPlannedSelectedModpackId(target.manifest().modpackId());
+				clientConfig(target.manifest().modpackId()), Set.of(UpdatePlan.RestartReason.FIXED_NESTED_MODS), List.of(), List.of(), List.of(), List.of(generated), ChangeSet.empty());
 
 		assertTrue(UpdateTestFixtures.commit(storage, plan, target) instanceof UpdateCommit.Applied);
 
@@ -176,8 +175,7 @@ class UpdateCommitTest {
 				new Operation(Root.GAME_DIR, "mods/nested.jar", OperationType.INSTALL_OBJECT, nestedHash, nestedBytes.length, null)),
 				List.of(new ProjectedFile(Root.PROJECTION, "mods/root.jar", true, rootHash, rootBytes.length),
 						new ProjectedFile(Root.GAME_DIR, "mods/nested.jar", true, nestedHash, nestedBytes.length)),
-				clientConfig(target.manifest().modpackId()), Set.of(UpdatePlan.RestartReason.FIXED_NESTED_MODS), List.of(), List.of(), List.of(), List.of(generated), ChangeSet.empty())
-				.withPlannedSelectedModpackId(target.manifest().modpackId());
+				clientConfig(target.manifest().modpackId()), Set.of(UpdatePlan.RestartReason.FIXED_NESTED_MODS), List.of(), List.of(), List.of(), List.of(generated), ChangeSet.empty());
 		Files.createDirectories(storage.modsDirectory().resolve("nested.jar"));
 
 		UpdateCommit.Outcome execution = UpdateTestFixtures.commit(storage, plan, target);
@@ -213,7 +211,7 @@ class UpdateCommitTest {
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/existing.jar", "mod", false, hash, bytes.length);
 		UpdatePlan plan = new UpdatePlan(target.manifest().modpackId(), target.packTarget(), List.of(),
 				List.of(new ProjectedFile(Root.PROJECTION, "mods/existing.jar", true, hash, bytes.length)), clientConfig(target.manifest().modpackId()), Set.of(), List.of(), List.of(), List.of(), List.of(),
-				ChangeSet.empty()).withPlannedSelectedModpackId(target.manifest().modpackId());
+				ChangeSet.empty());
 
 		UpdateCommit.Outcome execution = UpdateTestFixtures.commit(storage, plan, target);
 
@@ -236,7 +234,7 @@ class UpdateCommitTest {
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/existing.jar", "mod", false, hash, bytes.length);
 		UpdatePlan plan = new UpdatePlan(target.manifest().modpackId(), target.packTarget(), List.of(),
 				List.of(new ProjectedFile(Root.PROJECTION, "mods/existing.jar", true, hash, bytes.length)), clientConfig(target.manifest().modpackId()), Set.of(), List.of(), List.of(), List.of(), List.of(),
-				ChangeSet.empty()).withPlannedSelectedModpackId(target.manifest().modpackId());
+				ChangeSet.empty());
 
 		UpdateCommit.Outcome execution = UpdateTestFixtures.commit(storage, plan, target);
 
@@ -450,7 +448,7 @@ class UpdateCommitTest {
 						new ProjectedFile(Root.GAME_DIR, "config/durw/cache.db", true, expectedHash, expectedBytes.length)),
 				clientConfig(target.manifest().modpackId()), Set.of(), List.of(),
 				List.of(new UpdatePlan.BaselineCapture(Root.GAME_DIR, "config/durw/cache.db", plannedHash, plannedBytes.length, false)),
-				List.of(), List.of(), ChangeSet.empty()).withPlannedSelectedModpackId(target.manifest().modpackId());
+				List.of(), List.of(), ChangeSet.empty());
 		new UpdateJournal(storage).write(UpdateTestFixtures.createTransaction(storage, plan, target));
 		// A running mod rewrites its cache file between planning and the next boot's recovery, so the pinned baseline no longer names the live bytes.
 		byte[] rewrittenBytes = "rewritten-by-the-running-mod".getBytes(StandardCharsets.UTF_8);
@@ -491,7 +489,7 @@ class UpdateCommitTest {
 				clientConfig(target.manifest().modpackId()), Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), List.of(),
 				List.of(new UpdatePlan.BaselineCapture(Root.GAME_DIR, "config/first.properties", "", -1, true),
 						new UpdatePlan.BaselineCapture(Root.GAME_DIR, "config/later.properties", oldPackHash, oldPack.length, false)),
-				List.of(), List.of(), ChangeSet.empty()).withPlannedSelectedModpackId(target.manifest().modpackId());
+				List.of(), List.of(), ChangeSet.empty());
 		new UpdateJournal(storage).write(UpdateTestFixtures.createTransaction(storage, plan, target));
 
 		UpdateCommit.Outcome execution = UpdateTestFixtures.commits(storage).run(new UpdateCommit.Recover(null));
@@ -531,7 +529,7 @@ class UpdateCommitTest {
 				clientConfig(target.manifest().modpackId()), Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), List.of(),
 				List.of(new UpdatePlan.BaselineCapture(Root.GAME_DIR, "config/first.properties", "", -1, true),
 						new UpdatePlan.BaselineCapture(Root.GAME_DIR, "config/later.properties", oldPackHash, oldPack.length, false)),
-				List.of(), List.of(), ChangeSet.empty()).withPlannedSelectedModpackId(target.manifest().modpackId());
+				List.of(), List.of(), ChangeSet.empty());
 
 		try (FileChannel ignored = FileChannel.open(livePack, StandardOpenOption.READ, StandardOpenOption.WRITE, noShareDelete)) {
 			UpdateCommit.Outcome deferred = UpdateTestFixtures.commits(storage).run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(UpdateTestFixtures.createTransaction(storage, plan, target)), null));
@@ -566,7 +564,7 @@ class UpdateCommitTest {
 						new ProjectedFile(Root.GAME_DIR, "config/locked.bin", true, expectedHash, expectedBytes.length)),
 				clientConfig(target.manifest().modpackId()), Set.of(), List.of(),
 				List.of(new UpdatePlan.BaselineCapture(Root.GAME_DIR, "config/locked.bin", plannedHash, plannedBytes.length, false)),
-				List.of(), List.of(), ChangeSet.empty()).withPlannedSelectedModpackId(target.manifest().modpackId());
+				List.of(), List.of(), ChangeSet.empty());
 		new UpdateJournal(storage).write(UpdateTestFixtures.createTransaction(storage, plan, target));
 		Set<PosixFilePermission> previous = Files.getPosixFilePermissions(live);
 		Files.setPosixFilePermissions(live, Set.of());
@@ -810,7 +808,7 @@ class UpdateCommitTest {
 				List.of(new ProjectedFile(Root.PROJECTION, "mods/config-drift.jar", true, hash, bytes.length)));
 		ClientConfigJsons.ClientConfigFieldsV3 expected = new ClientConfigJsons.ClientConfigFieldsV3();
 		TomlConfigs.save(storage.clientConfigFile(), expected, ClientConfigJsons.ClientConfigFieldsV3.class, ClientConfigJsons.ClientConfigFieldsV3::new);
-		UpdateTransaction transaction = UpdateTransaction.create(plan, target, storage.overlayDigest(target.manifest().modpackId()), new PlannedAgainst(expected, "", null));
+		UpdateTransaction transaction = UpdateTransaction.create(plan, target, storage.overlayDigest(target.manifest().modpackId()), new PlannedAgainst(expected, null));
 		ClientConfigJsons.ClientConfigFieldsV3 newer = new ClientConfigJsons.ClientConfigFieldsV3(expected);
 		newer.playMusic = false;
 		TomlConfigs.save(storage.clientConfigFile(), newer, ClientConfigJsons.ClientConfigFieldsV3.class, ClientConfigJsons.ClientConfigFieldsV3::new);
@@ -894,7 +892,6 @@ class UpdateCommitTest {
 		TomlConfigs.save(storage.clientConfigFile(), current, ClientConfigJsons.ClientConfigFieldsV3.class, ClientConfigJsons.ClientConfigFieldsV3::new);
 		new UpdateJournal(storage).write(transaction);
 
-		assertEquals(target.manifest().modpackId(), ClientProjectionView.observe(storage).logicalSelectedModpackId());
 		assertFalse(ClientProjectionView.observe(storage).logicalConfig(current).syncVersions);
 		assertFalse(ClientProjectionView.observe(storage).logicalConfig(current).playMusic);
 	}
@@ -1182,7 +1179,7 @@ class UpdateCommitTest {
 		assertTrue(removal.operations().stream().anyMatch(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals("mods/generated-remove.jar")
 				&& operation.operation() == OperationType.DELETE && generatedHash.equals(operation.expectedExistingHash())));
 		UpdateTransaction transaction = UpdateTransaction.createRemoval(removal, ClientPlatform.LINUX, expected,
-				storage.overlayDigest(target.manifest().modpackId()), new PlannedAgainst(clientConfig(target.manifest().modpackId()), "", target.flatTarget().ownershipLedger));
+				storage.overlayDigest(target.manifest().modpackId()), new PlannedAgainst(clientConfig(target.manifest().modpackId()), target.flatTarget().ownershipLedger));
 		// The removal confirm is a consent moment: wanting the pack gone is recorded before anything moves.
 		new ClientSelectionStore(storage.selectionFile()).remove(target.manifest().modpackId());
 		Files.delete(storage.objectFile(hash));
@@ -1192,10 +1189,7 @@ class UpdateCommitTest {
 		assertFalse(Files.exists(generatedLive));
 		assertTrue(GeneratedCopyState.loadAll(storage).stream().noneMatch(state -> state.modpackId().equals(target.manifest().modpackId()) && state.contentToken().equals(target.packTarget().contentToken())));
 		assertTrue(FileIntegrity.matches(storage.objectFile(hash), bytes.length, hash));
-		assertTrue(Files.isDirectory(storage.activeDirectory()));
-		try (var paths = Files.list(storage.activeDirectory())) {
-			assertEquals(List.of(), paths.toList());
-		}
+		assertFalse(Files.exists(storage.activeDirectory()));
 		assertNull(storage.readActiveState());
 		assertTrue(Files.exists(storage.historyJournalFile(target.manifest().modpackId())), "Removal keeps the pack's mirror history; only the explicit forget flow deletes it");
 		assertTrue(new ClientSelectionStore(storage.selectionFile()).get(target.manifest().modpackId()).isEmpty());
@@ -1231,7 +1225,7 @@ class UpdateCommitTest {
 				new ClientConfigJsons.ClientConfigFieldsV3()));
 
 		assertTrue(commits.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(UpdateTransaction.createDeactivation(deactivation, ClientPlatform.LINUX, expected,
-				storage.overlayDigest(target.manifest().modpackId()), new PlannedAgainst(clientConfig(target.manifest().modpackId()), "", target.flatTarget().ownershipLedger))), null)) instanceof UpdateCommit.Applied);
+				storage.overlayDigest(target.manifest().modpackId()), new PlannedAgainst(clientConfig(target.manifest().modpackId()), target.flatTarget().ownershipLedger))), null)) instanceof UpdateCommit.Applied);
 
 		assertFalse(Files.exists(live));
 		assertFalse(Files.exists(live.getParent()));

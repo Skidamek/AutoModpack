@@ -7,6 +7,7 @@ import pl.skidam.automodpack_core.client.RestartDecision.ApplyResult;
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
 
@@ -40,6 +41,7 @@ public interface UpdateAttempt {
 			return switch (pending.purpose) {
 				case MODPACK_UPDATE -> UpdateSession.rebuildPending(storage, pending, modpackLoader, loaderType);
 				case MODPACK_REMOVAL, MODPACK_DEACTIVATION -> RemovalAttempt.rebuildPending(storage, pending, modpackLoader, loaderType);
+				case TIMELINE_RESTORE -> UpdateCommit.Built.of(StateHistory.buildRestoreTransaction(storage, pending.restoreSeq));
 			};
 		} catch (IOException e) {
 			throw e;

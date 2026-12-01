@@ -38,6 +38,18 @@ final class MultiMCMeta implements LauncherAdapter {
 	}
 
 	@Override
+	public LauncherVersionSwapper.Versions currentVersions() throws IOException {
+		JsonObject json = LauncherVersionSwapper.readJsonStrict(mmcPackPath);
+		if (!isSupported(json)) return null;
+		String mcVersion = componentVersion(json, MC_UID);
+		String uid = loaderUid(json);
+		String loader = null;
+		if (uid != null) for (var entry : LOADER_UID_MAP.entrySet()) if (entry.getValue().equals(uid)) loader = entry.getKey();
+		String loaderVersion = uid == null ? null : componentVersion(json, uid);
+		return LauncherVersionSwapper.Versions.of(loader, loaderVersion, mcVersion);
+	}
+
+	@Override
 	public EnumSet<Axis> requiredAxes(String targetLoader, String targetLoaderVersion, String targetMcVersion) throws IOException {
 		JsonObject json = LauncherVersionSwapper.readJsonStrict(mmcPackPath);
 		if (!isSupported(json)) throw new IOException("Unsupported MultiMC/Prism launcher metadata at: " + mmcPackPath);
@@ -200,7 +212,9 @@ final class MultiMCMeta implements LauncherAdapter {
 	 * launch without restarting the launcher.
 	 */
 	private static void waitForLauncherWriteWindow(Path mmcPackPath) throws IOException {
-		long deadline = Environment.current().preloadTime() + DELAY + 500;
+		Environment environment = Environment.installed();
+		if (environment == null) return;
+		long deadline = environment.preloadTime() + DELAY + 500;
 		long snapshot = lastModifiedOrZero(mmcPackPath);
 		while (System.currentTimeMillis() < deadline) {
 			if (lastModifiedOrZero(mmcPackPath) != snapshot) {

@@ -30,7 +30,7 @@ class DurableGsonTypesTest {
 	void gsonFacingTypesAreNotRecords() throws IOException {
 		Set<Class<?>> visited = new HashSet<>();
 		for (Class<?> type : List.of(UpdateTransaction.class, DetachedUpdateHelper.HelperStatusFields.class, ClientConfigJsons.ClientConfigFieldsV3.class,
-				ClientConfigJsons.SelectedModpackFields.class, ServerConfigJsons.ServerConfigFieldsV3.class,
+				ClientConfigJsons.PendingInstallFields.class, ServerConfigJsons.ServerConfigFieldsV3.class,
 				AuthJsons.SecretsFields.class,
 				IssuedSecret.class, Secrets.Secret.class, ConnectionJsons.ConnectionRecordFields.class, ConnectionJsons.KnownHostsFields.class, ConnectionJsons.KnownHostsBootstrapFields.class,
 				SelectionJsons.ClientSelectionStoreFields.class, GenerationJsons.HeadDocumentFields.class, GenerationJsons.JournalEntryFields.class, ModpackJsons.CompleteModpackContentFields.class,

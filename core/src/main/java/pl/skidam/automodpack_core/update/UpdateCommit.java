@@ -7,13 +7,14 @@ import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.logging.log4j.LogManager;
@@ -443,6 +444,7 @@ public final class UpdateCommit {
 			}
 			case MODPACK_DEACTIVATION -> ClientStateJournal.Kind.DEACTIVATION;
 			case MODPACK_REMOVAL -> ClientStateJournal.Kind.REMOVAL;
+			case TIMELINE_RESTORE -> ClientStateJournal.Kind.RESTORE;
 		};
 	}
 
@@ -562,9 +564,8 @@ public final class UpdateCommit {
 				probe.beforeWrite(target);
 				if (operation.operation() == OperationType.DELETE) {
 					Files.delete(target);
-					FileTrees.pruneEmptyAncestors(target, storage.root(operation.root(), transaction.plan().modpackId()));
-					// An empty parent may be gone, and a later writer may recreate it as a link: prove it again.
-					proofs.removed(operation.root(), target);
+					FileTrees.pruneEmptyAncestors(target, storage.root(operation.root(), overlayPackId(operation, transaction)));
+					proofs.removed(operation.root(), overlayPackId(operation, transaction), target);
 					probe.afterRemoval(target);
 				} else {
 					VerifiedFileTransfer.copyAtomic(storage.objectFile(operation.expectedObjectHash()), target, operation.expectedSize(), operation.expectedObjectHash(), fileCache);
@@ -608,6 +609,17 @@ public final class UpdateCommit {
 		}, validatedSources).converge(transaction.transactionId, target, projectionHints(transaction, target));
 		if (result.changed()) noteProjectionChange();
 		if (!result.converged()) return result.held().stream().map(held -> new Lock(null, held.path(), held.cause())).toList();
+		if (target.isEmpty()) {
+			Path active = storage.activeDirectory();
+			if (Files.isDirectory(active, LinkOption.NOFOLLOW_LINKS)) {
+				try (var entries = Files.list(active)) {
+					if (entries.findAny().isEmpty()) {
+						Files.delete(active);
+						FileTrees.forceDirectory(active.getParent());
+					}
+				}
+			}
+		}
 		probe.reached(Step.PROJECTION_CONVERGED);
 		return List.of();
 	}
@@ -634,11 +646,17 @@ public final class UpdateCommit {
 		if (ProjectionAvailability.scanned(storage.gameDirectory()) && !scannedChanges.contains(PROJECTION_SCANNED_CHANGE)) scannedChanges.add(PROJECTION_SCANNED_CHANGE);
 	}
 
-	/**
-	 * The durable finalization: planned config, selection, launcher switch, and pack state with its active-state pointer. The
-	 * planned config is rebased on the stored one, so a setting the player changed since planning keeps their value.
-	 */
 	private void finalizeModpackState(UpdateTransaction transaction, boolean preserveNewerSelection, SelectedModpackTarget knownTarget) throws IOException {
+		storage.clearPendingInstall();
+		if (transaction.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE) {
+			applyLauncherSwitch(transaction, null);
+			InstanceTree target = InstanceTree.read(storage, transaction.restoreTreeSha1);
+			ClientGenerationStore generations = new ClientGenerationStore(storage);
+			boolean reconciled = generations.reconcileActiveClaim(target.identity());
+			if (reconciled) generations.reconcileProjectionOwnership();
+			GeneratedCopyState.rebuildActive(storage);
+			return;
+		}
 		SelectedModpackTarget resolved = knownTarget != null ? knownTarget : validator.resolvedTarget(transaction, validator.targetDocument(transaction));
 		if (transaction.plan().plannedClientConfig() != null && !preserveNewerSelection)
 			try {
@@ -649,7 +667,6 @@ public final class UpdateCommit {
 			} catch (IOException e) {
 				throw new ConfigTools.ConfigException("Failed to save client configuration", e);
 			}
-		if (!preserveNewerSelection) storage.writeSelectedModpackId(UpdateTransactionValidator.plannedFollow(transaction));
 		applyLauncherSwitch(transaction, resolved);
 		if (transaction.purpose == UpdateTransaction.Purpose.MODPACK_UPDATE) {
 			storage.writeActiveState(resolved.document(), resolved.selection().intent());
@@ -661,20 +678,16 @@ public final class UpdateCommit {
 		}
 	}
 
-	/**
-	 * The launcher switch lands only here, with the files it belongs to, so the launcher never starts versions the
-	 * installed mods were not made for, and a boot replay that changed a record relaunches. The pre-write gate already
-	 * proved the metadata writable, so a failure here is the metadata changing under a started apply, which stays owed.
-	 */
 	private void applyLauncherSwitch(UpdateTransaction transaction, SelectedModpackTarget resolved) throws IOException {
-		LauncherVersionSwapper.Switch launcherSwitch = transaction.plan().launcherSwitch(resolved.flatTarget());
+		LauncherVersionSwapper.Switch launcherSwitch = transaction.plan().launcherSwitch(resolved == null ? null : resolved.flatTarget());
 		if (launcherSwitch != null && LauncherVersionSwapper.apply(launcherSwitch, storage.gameDirectory())) scannedChanges.add("wrote launcher metadata");
 	}
 
-	/** The gate before the first write: a switch whose launcher metadata is gone or unreadable replans instead of landing files the launcher cannot follow. */
 	private void requireLauncherWritable(UpdateTransaction transaction, SelectedModpackTarget knownTarget) throws IOException {
-		SelectedModpackTarget resolved = knownTarget != null ? knownTarget : validator.resolvedTarget(transaction, validator.targetDocument(transaction));
-		LauncherVersionSwapper.Switch launcherSwitch = transaction.plan().launcherSwitch(resolved.flatTarget());
+		SelectedModpackTarget resolved = transaction.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE
+				? null
+				: knownTarget != null ? knownTarget : validator.resolvedTarget(transaction, validator.targetDocument(transaction));
+		LauncherVersionSwapper.Switch launcherSwitch = transaction.plan().launcherSwitch(resolved == null ? null : resolved.flatTarget());
 		if (launcherSwitch == null) return;
 		try {
 			LauncherVersionSwapper.requireWritable(launcherSwitch, storage.gameDirectory());
@@ -748,11 +761,16 @@ public final class UpdateCommit {
 			throw new IOException("Group selection changed after planning for modpack " + pending.transaction().plan().modpackId());
 	}
 
-	/**
-	 * The tombstone step: a modpack update leaves behind only the tombstones its target still ships as editable,
-	 * written the same way by the live apply and every replay, rc journals included.
-	 */
 	private void applyOverlayTombstones(UpdateTransaction transaction, SelectedModpackTarget knownTarget) throws IOException {
+		if (transaction.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE) {
+			InstanceTree target = InstanceTree.read(storage, transaction.restoreTreeSha1);
+			Map<String, Set<String>> wanted = new TreeMap<>();
+			for (InstanceTree.Tombstone tombstone : target.identity().tombstones()) wanted.put(tombstone.modpackId(), new TreeSet<>(tombstone.deletedPaths()));
+			Set<String> packs = new TreeSet<>(new ClientGenerationStore(storage).installedPackIds());
+			packs.addAll(wanted.keySet());
+			for (String packId : packs) storage.writeOverlayState(packId, wanted.getOrDefault(packId, Set.of()));
+			return;
+		}
 		if (transaction.purpose != UpdateTransaction.Purpose.MODPACK_UPDATE) return;
 		String modpackId = transaction.plan().modpackId();
 		SelectedModpackTarget resolved = knownTarget != null ? knownTarget : validator.resolvedTarget(transaction, validator.targetDocument(transaction));
@@ -760,9 +778,14 @@ public final class UpdateCommit {
 		storage.writeOverlayState(modpackId, UpdatePlanner.retainedTombstones(storage.readOverlayState(modpackId).deletedPaths, target));
 	}
 
+	private static String overlayPackId(Operation operation, UpdateTransaction transaction) {
+		if (operation.root() != Root.OVERLAY) return transaction.plan().modpackId();
+		return !operation.overlayPackId().isEmpty() ? operation.overlayPackId() : transaction.plan().modpackId();
+	}
+
 	private Path resolve(Operation operation, UpdateTransaction transaction) throws IOException {
-		return FileTrees.resolveConfined(storage.root(operation.root(), transaction.plan().modpackId()), UpdateTransactionValidator.normalizeOperationPath(operation.relativePath()), "Operation target",
-				rootTrust(operation.root()), playerRedirects(operation.root()));
+		return FileTrees.resolveConfined(storage.root(operation.root(), overlayPackId(operation, transaction)), UpdateTransactionValidator.normalizeOperationPath(operation.relativePath()),
+				"Operation target", rootTrust(operation.root()), playerRedirects(operation.root()));
 	}
 
 	private Set<Path> playerRedirects(Root root) {
@@ -770,27 +793,16 @@ public final class UpdateCommit {
 	}
 
 	private Path resolve(Operation operation, UpdateTransaction transaction, ExecutionProofs proofs) throws IOException {
-		return resolve(operation.root(), operation.relativePath(), transaction, proofs);
+		Path rootPath = storage.root(operation.root(), overlayPackId(operation, transaction));
+		return proofs.under(operation.root(), rootPath).resolve(UpdateTransactionValidator.normalizeOperationPath(operation.relativePath()), "Operation target");
 	}
 
-	private Path resolve(Root root, String relativePath, UpdateTransaction transaction, ExecutionProofs proofs) throws IOException {
-		Path rootPath = storage.root(root, transaction.plan().modpackId());
-		return proofs.under(root, rootPath).resolve(UpdateTransactionValidator.normalizeOperationPath(relativePath), "Operation target");
-	}
-
-	/** The game directory is the player's own and may be relocated; the app-owned roots must never redirect. */
 	private static FileTrees.RootTrust rootTrust(Root root) {
 		return root == Root.GAME_DIR ? FileTrees.RootTrust.PLAYER_CONFIGURED : FileTrees.RootTrust.MANAGED;
 	}
 
-	/**
-	 * One commit execution's directory-prefix proofs, one per managed root of the transaction's modpack. The root path a
-	 * transaction resolves is fixed, so a proof is valid across every live-operation pass; a removal that may delete or
-	 * replace a proven directory drops that root's proof, and the next resolution walks the chain again. This stays a
-	 * per-execution object: a later commit, or a replay after a crash, must observe the tree as it is then.
-	 */
-	private static final class ExecutionProofs {
-		private final Map<Root, FileTrees.Confinement> byRoot = new EnumMap<>(Root.class);
+	private final class ExecutionProofs {
+		private final Map<Path, FileTrees.Confinement> byRoot = new HashMap<>();
 		private final Set<Path> playerRedirects;
 
 		private ExecutionProofs(Set<Path> playerRedirects) {
@@ -799,16 +811,16 @@ public final class UpdateCommit {
 
 		private FileTrees.Confinement under(Root root, Path rootPath) {
 			Path normalized = rootPath.toAbsolutePath().normalize();
-			FileTrees.Confinement confinement = byRoot.get(root);
-			if (confinement == null || !confinement.root().equals(normalized)) {
+			FileTrees.Confinement confinement = byRoot.get(normalized);
+			if (confinement == null) {
 				confinement = FileTrees.Confinement.under(normalized, rootTrust(root), root == Root.GAME_DIR ? playerRedirects : Set.of());
-				byRoot.put(root, confinement);
+				byRoot.put(normalized, confinement);
 			}
 			return confinement;
 		}
 
-		private void removed(Root root, Path target) {
-			FileTrees.Confinement confinement = byRoot.get(root);
+		private void removed(Root root, String packId, Path target) {
+			FileTrees.Confinement confinement = byRoot.get(storage.root(root, packId).toAbsolutePath().normalize());
 			if (confinement != null) confinement.invalidate(target);
 		}
 	}

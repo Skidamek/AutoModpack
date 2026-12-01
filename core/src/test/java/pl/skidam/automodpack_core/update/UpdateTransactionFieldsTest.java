@@ -42,7 +42,7 @@ class UpdateTransactionFieldsTest {
 				List.of(new UpdatePlan.BaselineCapture(Root.PROJECTION, "mods/old.jar", OBJECT_HASH, 34, false)),
 				List.of(new UpdatePlan.Conflict("packaa1", "c".repeat(40), Set.of("sodium"), "mods/a.jar", OBJECT_HASH, 1, "mods/b.jar", OBJECT_HASH, 2, UpdatePlan.ConflictAction.PRESERVE_LOCAL)),
 				List.of(new UpdatePlan.NestedCopy("mods/nested.jar", OBJECT_HASH, 2)), consequences);
-		UpdateTransaction transaction = UpdateTransaction.createRemoval(plan, ClientPlatform.LINUX, null, "", new PlannedAgainst(new ClientConfigJsons.ClientConfigFieldsV3(), "", ledger.toFields()));
+		UpdateTransaction transaction = UpdateTransaction.createRemoval(plan, ClientPlatform.LINUX, null, "", new PlannedAgainst(new ClientConfigJsons.ClientConfigFieldsV3(), ledger.toFields()));
 
 		Path file = temporaryDirectory.resolve("update-transaction.json");
 		new UpdateJournal(file).write(transaction);

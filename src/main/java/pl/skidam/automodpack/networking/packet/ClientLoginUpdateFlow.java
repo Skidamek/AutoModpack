@@ -106,8 +106,8 @@ final class ClientLoginUpdateFlow {
 
 	private static CompletableFuture<LoginUpdateResponse> fetchAndReconcile(ClientHandshakePacketListenerImpl handler, ConnectionJsons.ConnectionInfo connectionInfo,
 			Secrets.Secret secret, ClientStorage storage, boolean selfCheck) {
-		String selectedModpackId = storage.selectedModpackId();
-		return ManifestFetcher.requestServerModpackContentAsync(storage, connectionInfo, secret, true, selectedModpackId).thenComposeAsync(manifestResult -> {
+		String activeModpackId = storage.activeModpackId();
+		return ManifestFetcher.requestServerModpackContentAsync(storage, connectionInfo, secret, true, activeModpackId).thenComposeAsync(manifestResult -> {
 			if (!manifestResult.successful()) {
 				Throwable failure = manifestResult.failure() == null ? new IOException("Modpack manifest fetch returned no failure cause") : manifestResult.failure();
 				if (selfCheck) return CompletableFuture.completedFuture(selfCheckStop("the manifest fetch failed", failure));

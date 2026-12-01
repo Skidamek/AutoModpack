@@ -170,15 +170,13 @@ final class ClientUpdatePlanBuilder {
 		ClientConfigJsons.ClientConfigFieldsV3 plannedConfig = input.connectionInfo() == null || !input.connectionInfo().isComplete()
 				? ModpackUtils.planCachedModpackSelection(input.target().modpackId, logicalConfig)
 				: ModpackUtils.planModpackSelection(input.target().modpackId, input.connectionInfo(), logicalConfig);
-		String expectedSelectedModpackId = storage.selectedModpackId();
 
 		UpdatePlan plan = UpdatePlanner.plan(new UpdatePlanner.Input(installed, input.target(), files, forceCopyServices, targetMods, standardMods,
-				previousCopies, nestedCandidates, selection, plannedConfig, input.existingMods(), projection.owed(), sameFiles(files, input.target().modpackId)))
-				.withPlannedSelectedModpackId(input.target().modpackId);
+				previousCopies, nestedCandidates, selection, plannedConfig, input.existingMods(), projection.owed(), sameFiles(files, input.target().modpackId)));
 		requireFileSlots(plan);
 		UpdatePlan planned = withSwitchConsequences(plan, LauncherVersionSwapper.Versions.advertisedBy(input.target()), projection, logicalConfig.syncVersions);
 		return new PreparedPlan(planned, files, UnownedLocalMods.of(storage, installed, files, planned, standardMods, input.currentConfig()), targetOverlay.digest(),
-				new PlannedAgainst(expectedClientConfig, expectedSelectedModpackId, installed == null ? null : installed.ownershipLedger));
+				new PlannedAgainst(expectedClientConfig, installed == null ? null : installed.ownershipLedger));
 	}
 
 	/**
@@ -211,8 +209,6 @@ final class ClientUpdatePlanBuilder {
 				.orElseGet(ClientConfigJsons.ClientConfigFieldsV3::new);
 		ClientConfigJsons.ClientConfigFieldsV3 currentConfig = projectionView.logicalConfig(expectedClientConfig, expectedClientConfig);
 		ClientConfigJsons.ClientConfigFieldsV3 plannedConfig = currentConfig;
-		String expectedSelectedModpackId = storage.selectedModpackId();
-		String plannedSelectedModpackId = installed.modpackId.equals(expectedSelectedModpackId) ? "" : expectedSelectedModpackId;
 		SelectionIntent expectedPriorIntent = new ClientGenerationStore(storage).appliedSelection(installed.modpackId).orElse(null);
 
 		try (var cache = FileCache.open(storage.fileCacheDirectory())) {
@@ -224,13 +220,11 @@ final class ClientUpdatePlanBuilder {
 					generatedCopies == null ? List.of() : generatedCopies.nestedCopies(), cache,
 					Map.of(installed.modpackId, storage.overlaySnapshot(installed.modpackId, cache)));
 			UpdatePlan plan = UpdatePlanner.planRemoval(new UpdatePlanner.RemovalInput(installed, availablePreInstall.priorGameDir(), files, availablePreInstall.objectHashes(), generatedCopies, plannedConfig,
-					projection.owed(), sameFiles(files, installed.modpackId)))
-					.withPlannedSelectedModpackId(plannedSelectedModpackId);
+					projection.owed(), sameFiles(files, installed.modpackId)));
 			requireFileSlots(plan);
 			plan = withSwitchConsequences(plan, null, projection, currentConfig.syncVersions);
-			// A removal plans the installed generation away, so the projection it planned against is the one it carries.
 			return new RemovalPreparation(plan, installed, availablePreInstall.priorGameDir(), expectedPriorIntent, currentConfig, plannedConfig, files,
-					new PlannedAgainst(expectedClientConfig, expectedSelectedModpackId, installed.ownershipLedger));
+					new PlannedAgainst(expectedClientConfig, installed.ownershipLedger));
 		}
 	}
 

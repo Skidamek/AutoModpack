@@ -31,6 +31,7 @@ import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.Rc7ClientSelectionMigration;
 import pl.skidam.automodpack_core.config.SelectionJsons;
+import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
@@ -85,7 +86,7 @@ public final class InstanceTree {
 		}
 	}
 
-	public record LiveIdentity(String activeModpackId, String contentToken, boolean detached, SelectionIntent selection, List<Tombstone> tombstones) {
+	public record LiveIdentity(String activeModpackId, String contentToken, boolean detached, SelectionIntent selection, List<Tombstone> tombstones, LauncherVersionSwapper.Versions launcherVersions) {
 		public LiveIdentity {
 			activeModpackId = activeModpackId == null || activeModpackId.isBlank() ? "" : ModpackId.requireValid(activeModpackId);
 			contentToken = contentToken == null || contentToken.isBlank() ? "" : HashUtils.normalizeSha1(contentToken);
@@ -93,8 +94,12 @@ public final class InstanceTree {
 			tombstones = tombstones == null ? List.of() : tombstones.stream().sorted(TOMBSTONE_ORDER).toList();
 		}
 
+		public LiveIdentity(String activeModpackId, String contentToken, boolean detached, SelectionIntent selection, List<Tombstone> tombstones) {
+			this(activeModpackId, contentToken, detached, selection, tombstones, null);
+		}
+
 		static LiveIdentity empty() {
-			return new LiveIdentity("", "", false, null, List.of());
+			return new LiveIdentity("", "", false, null, List.of(), null);
 		}
 	}
 
@@ -275,22 +280,32 @@ public final class InstanceTree {
 
 	static LiveIdentity observeIdentity(ClientStorage storage) throws IOException {
 		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
-		if (active == null) return LiveIdentity.empty();
-		// The identity of what runs is the applied selection; a saved desire is not instance state until it applies.
-		SelectionIntent selection = new ClientGenerationStore(storage).appliedSelection(active.modpackId).orElse(null);
 		List<Tombstone> tombstones = new ArrayList<>();
 		for (String modpackId : new ClientGenerationStore(storage).installedPackIds()) {
 			List<String> deleted = storage.readOverlayState(modpackId).deletedPaths;
 			if (!deleted.isEmpty()) tombstones.add(new Tombstone(modpackId, deleted));
 		}
-		return new LiveIdentity(active.modpackId, active.contentToken, active.detached, selection, tombstones);
+		LauncherVersionSwapper.Versions launcherVersions = LauncherVersionSwapper.currentVersions(storage.gameDirectory());
+		if (active == null) return new LiveIdentity("", "", false, null, tombstones, launcherVersions);
+		SelectionIntent selection = new ClientGenerationStore(storage).appliedSelection(active.modpackId).orElse(null);
+		return new LiveIdentity(active.modpackId, active.contentToken, active.detached, selection, tombstones, launcherVersions);
 	}
 
 	boolean sameAs(InstanceTree other) {
 		return sha1.equals(other.sha1);
 	}
 
-	/** File rows only: checkout restorability ignores identity (detach, selection, tombstones). */
+	boolean sameRestorableState(InstanceTree other) {
+		if (!sameFiles(other)) return false;
+		LiveIdentity left = identity;
+		LiveIdentity right = other.identity;
+		return left.activeModpackId().equals(right.activeModpackId())
+				&& left.contentToken().equals(right.contentToken())
+				&& Objects.equals(left.selection(), right.selection())
+				&& left.tombstones().equals(right.tombstones())
+				&& (right.launcherVersions() == null || Objects.equals(left.launcherVersions(), right.launcherVersions()));
+	}
+
 	boolean sameFiles(InstanceTree other) {
 		if (files.size() != other.files.size()) return false;
 		Map<Key, TrackedFile> right = new HashMap<>();
@@ -308,6 +323,7 @@ public final class InstanceTree {
 		fields.contentToken = identity.contentToken();
 		fields.detached = identity.detached();
 		fields.selection = SelectionJsons.SelectionFields.from(identity.selection());
+		fields.launcherVersions = identity.launcherVersions() == null ? null : identity.launcherVersions().encode();
 		List<ClientStorageJsons.InstanceTreeFields.TombstoneFields> tombstones = new ArrayList<>();
 		for (Tombstone tombstone : identity.tombstones()) {
 			ClientStorageJsons.InstanceTreeFields.TombstoneFields row = new ClientStorageJsons.InstanceTreeFields.TombstoneFields();
@@ -339,6 +355,6 @@ public final class InstanceTree {
 		for (ClientStorageJsons.InstanceTreeFields.TombstoneFields row : fields.tombstones)
 			tombstones.add(new Tombstone(row.modpackId, row.deletedPaths == null ? List.of() : row.deletedPaths));
 		SelectionIntent selection = fields.selection == null ? null : fields.selection.toIntent();
-		return of(new LiveIdentity(fields.activeModpackId, fields.contentToken, fields.detached, selection, tombstones), files);
+		return of(new LiveIdentity(fields.activeModpackId, fields.contentToken, fields.detached, selection, tombstones, LauncherVersionSwapper.Versions.decode(fields.launcherVersions)), files);
 	}
 }

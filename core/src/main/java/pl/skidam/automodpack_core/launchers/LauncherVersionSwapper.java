@@ -114,7 +114,7 @@ public class LauncherVersionSwapper {
 			return of(parts.get("loader"), parts.get("loaderVersion"), parts.get("mcVersion"));
 		}
 
-		private static Versions of(String loader, String loaderVersion, String mcVersion) {
+		public static Versions of(String loader, String loaderVersion, String mcVersion) {
 			if (blank(loader) && blank(loaderVersion) && blank(mcVersion)) return null;
 			return new Versions(loader, loaderVersion, mcVersion);
 		}
@@ -218,7 +218,17 @@ public class LauncherVersionSwapper {
 		return adapter;
 	}
 
-	/** The launcher whose instance layout holds {@code gameDirectory}, or null when no supported one does. */
+	public static Versions currentVersions(Path gameDirectory) {
+		LauncherAdapter adapter = detect(gameDirectory);
+		if (adapter == null) return null;
+		try {
+			return adapter.currentVersions();
+		} catch (IOException e) {
+			LOGGER.warn("Failed to read launcher versions for {}", gameDirectory, e);
+			return null;
+		}
+	}
+
 	public static LauncherAdapter detect(Path gameDirectory) {
 		Path instance = gameDirectory.toAbsolutePath().normalize().getParent();
 		if (instance == null) return null;

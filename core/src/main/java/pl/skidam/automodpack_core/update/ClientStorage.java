@@ -78,7 +78,7 @@ public final class ClientStorage {
 	private final Path stuckTransactionStateFile;
 	private final Path clientConfigFile;
 	private final ClientConfigStore clientConfig;
-	private final Path selectedModpackFile;
+	private final Path pendingInstallFile;
 	private final Path modpackContentTempFile;
 	private final Path historyDirectory;
 	private final Path stateHistoryDirectory;
@@ -119,7 +119,7 @@ public final class ClientStorage {
 		this.stuckTransactionStateFile = gameDirectory.resolve(CLIENT_STUCK_TRANSACTION_STATE_FILE).normalize();
 		this.clientConfigFile = gameDirectory.resolve(CLIENT_CONFIG_FILE).normalize();
 		this.clientConfig = new ClientConfigStore(clientConfigFile);
-		this.selectedModpackFile = gameDirectory.resolve(CLIENT_SELECTED_FILE).normalize();
+		this.pendingInstallFile = gameDirectory.resolve(CLIENT_PENDING_INSTALL_FILE).normalize();
 		this.modpackContentTempFile = gameDirectory.resolve(CLIENT_CONTENT_TEMP_FILE).normalize();
 		this.historyDirectory = gameDirectory.resolve(CLIENT_HISTORY_DIR).normalize();
 		this.stateHistoryDirectory = gameDirectory.resolve(CLIENT_STATE_HISTORY_DIR).normalize();
@@ -325,21 +325,37 @@ public final class ClientStorage {
 		return open(GameDirectory.current());
 	}
 
-	public Path selectedModpackFile() {
-		return selectedModpackFile;
+	public String activeModpackId() {
+		try {
+			ClientStorageJsons.ClientGenerationStateFields state = readActiveState();
+			return state == null || state.modpackId == null ? "" : state.modpackId;
+		} catch (IOException e) {
+			throw new IllegalStateException("Cannot read client active state", e);
+		}
 	}
 
-	public String selectedModpackId() {
-		ClientConfigJsons.SelectedModpackFields fields = ConfigTools.read(selectedModpackFile, ClientConfigJsons.SelectedModpackFields.class).orElse(null);
-		if (fields == null || fields.modpackId == null) return "";
-		return fields.modpackId;
+	public Path pendingInstallFile() {
+		return pendingInstallFile;
 	}
 
-	public void writeSelectedModpackId(String modpackId) throws IOException {
-		ClientConfigJsons.SelectedModpackFields fields = new ClientConfigJsons.SelectedModpackFields();
-		fields.modpackId = modpackId == null ? "" : modpackId;
-		Files.createDirectories(selectedModpackFile.getParent());
-		ConfigTools.writeAtomic(selectedModpackFile, fields);
+	public String pendingInstallId() {
+		ClientConfigJsons.PendingInstallFields fields = ConfigTools.read(pendingInstallFile, ClientConfigJsons.PendingInstallFields.class).orElse(null);
+		return fields == null || fields.modpackId == null ? "" : fields.modpackId;
+	}
+
+	public void writePendingInstall(String modpackId) throws IOException {
+		if (modpackId == null || modpackId.isBlank()) {
+			clearPendingInstall();
+			return;
+		}
+		ClientConfigJsons.PendingInstallFields fields = new ClientConfigJsons.PendingInstallFields();
+		fields.modpackId = modpackId;
+		Files.createDirectories(pendingInstallFile.getParent());
+		ConfigTools.writeAtomic(pendingInstallFile, fields);
+	}
+
+	public void clearPendingInstall() throws IOException {
+		Files.deleteIfExists(pendingInstallFile);
 	}
 
 	public Path fileCacheDirectory() {
@@ -553,15 +569,6 @@ public final class ClientStorage {
 		};
 	}
 
-	/** Why selected and active-state disagree, or null when the projection may load (matching pointer, or no pointer). */
-	public static String activeSelectionMismatch(ClientConfigJsons.SelectedModpackFields selected, ClientStorageJsons.ClientGenerationStateFields state) {
-		return ActivePackPointer.selectionMismatch(selected, state);
-	}
-
-	public static String activeSelectionMismatch(String followId, ClientStorageJsons.ClientGenerationStateFields state) {
-		return ActivePackPointer.selectionMismatch(followId, state);
-	}
-
 	static ClientStorageJsons.ClientGenerationStateFields validatedActiveState(ClientStorageJsons.ClientGenerationStateFields state) {
 		return ActivePackPointer.validated(state);
 	}
@@ -605,7 +612,7 @@ public final class ClientStorage {
 		validateWithin(automodpackDirectory, clientDirectory, clientConfigFile, bootstrapFile, gameDirectory.resolve(RECOVERED_DIR));
 		validateWithin(clientDirectory, overlaysDirectory, generatedCopiesDirectory, generatedCopiesFile, activeDirectory, legacyIncomingDirectory, legacyBackupDirectory, historyDirectory,
 				stateHistoryDirectory, stateHistoryTreesDirectory(), stateFile, transactionFile, projectionStateFile, projectionRelaunchFile, projectionRepairBackupsDirectory, repairJournalFile,
-				mutationLockFile, selectionFile, relayConsentFile, selectedModpackFile, restartLoopStateFile, stuckTransactionStateFile, modpackContentTempFile, journalTempFile);
+				mutationLockFile, selectionFile, relayConsentFile, pendingInstallFile, restartLoopStateFile, stuckTransactionStateFile, modpackContentTempFile, journalTempFile);
 		validateWithin(dataDirectory, objectsDirectory, fileCacheDirectory, modCacheDirectory, platformCacheDirectory, packsDirectory, stagingDirectory(), knownHostsFile, knownHostsLockFile);
 	}
 

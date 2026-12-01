@@ -53,7 +53,7 @@ public final class LaunchApplyState {
 	/** The selected pack whose launch apply the player has not been shown, or null; reading does not consume it. */
 	public static String unseenNoticeModpackId(ClientStorage storage) {
 		try {
-			String modpackId = storage.selectedModpackId();
+			String modpackId = storage.activeModpackId();
 			if (modpackId == null || modpackId.isBlank()) return null;
 			return hasUnseenApply(storage, modpackId) ? modpackId : null;
 		} catch (IOException e) {

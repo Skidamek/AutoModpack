@@ -34,6 +34,7 @@ import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.client.BootRecovery;
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.StorageJsons;
+import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.ImmutableFiles;
@@ -272,6 +273,7 @@ class ProjectionRepairTest {
 	@Test
 	void aRefusedScanRelaunchesOnceWhenRecoverySettlesIt() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
+		storage.writeActiveState(TestPacks.document(TestPacks.manifest("pack", "config/alpha.toml", "old-alpha")));
 		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
 			settle(storage, cache, OLD);
 			Path held = storage.activePath("config/alpha.toml");
@@ -300,6 +302,7 @@ class ProjectionRepairTest {
 	@Test
 	void anExposedScanRelaunchesOnlyWhenTheContentMoved() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
+		storage.writeActiveState(TestPacks.document(TestPacks.manifest("pack", "config/alpha.toml", "old-alpha")));
 		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
 			settle(storage, cache, OLD);
 			assertNotNull(ProjectionAvailability.loadableModsDirectory(storage.gameDirectory()));
@@ -556,6 +559,7 @@ class ProjectionRepairTest {
 		Assumptions.assumeTrue(Files.getFileAttributeView(temporaryDirectory, PosixFileAttributeView.class) != null);
 		Assumptions.assumeFalse("root".equals(System.getProperty("user.name")));
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
+		storage.writeActiveState(TestPacks.document(TestPacks.manifest("pack", "config/alpha.toml", "old-alpha")));
 		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
 			settle(storage, cache, OLD);
 		}

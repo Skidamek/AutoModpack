@@ -1,7 +1,5 @@
 package pl.skidam.automodpack_core.config;
 
-import static pl.skidam.automodpack_core.storage.StoragePaths.CLIENT_DIR;
-import static pl.skidam.automodpack_core.storage.StoragePaths.CLIENT_SELECTED_FILE;
 import static pl.skidam.automodpack_core.storage.StoragePaths.V4_CLIENT_CONFIG_ALT_FILE;
 import static pl.skidam.automodpack_core.storage.StoragePaths.V4_CLIENT_CONFIG_FILE;
 import static pl.skidam.automodpack_core.storage.StoragePaths.V4_SERVER_CONFIG_ALT_FILE;
@@ -524,18 +522,14 @@ public final class TomlConfigs {
 	@SuppressWarnings("unchecked")
 	private static <T> T mapLegacyObject(Path canonical, Path legacySource, JsonObject object, Class<T> type) {
 		T model;
-		String followId = "";
 		if (type == ServerConfigFieldsV3.class) {
 			model = (T) HumanConfigMigration.mapServer(object);
 		} else if (type == ClientConfigFieldsV3.class) {
-			HumanConfigMigration.MappedClient mapped = HumanConfigMigration.mapClient(object);
-			model = (T) mapped.config();
-			followId = mapped.followId();
+			model = (T) HumanConfigMigration.mapClient(object);
 		} else {
 			throw new ConfigTools.ConfigException("Cannot migrate " + legacySource.getFileName() + " to " + type.getSimpleName());
 		}
 		writeFresh(canonical, model, type);
-		if (type == ClientConfigFieldsV3.class && followId != null && !followId.isBlank()) writeFollowId(canonical, followId);
 		backupLegacy(legacySource);
 		return model;
 	}
@@ -553,18 +547,6 @@ public final class TomlConfigs {
 			return tree.getAsJsonObject();
 		} catch (JsonSyntaxException e) {
 			throw new ConfigTools.ConfigParseException("Invalid JSON for " + path.getFileName(), e);
-		}
-	}
-
-	private static void writeFollowId(Path clientToml, String followId) {
-		Path selected = clientToml.resolveSibling(CLIENT_DIR.getFileName()).resolve(CLIENT_SELECTED_FILE.getFileName());
-		ClientConfigJsons.SelectedModpackFields fields = new ClientConfigJsons.SelectedModpackFields();
-		fields.modpackId = followId;
-		try {
-			Files.createDirectories(selected.getParent());
-			ConfigTools.writeAtomic(selected, fields);
-		} catch (IOException e) {
-			throw new ConfigTools.ConfigException("Failed to write selected modpack " + selected.toAbsolutePath().normalize(), e);
 		}
 	}
 

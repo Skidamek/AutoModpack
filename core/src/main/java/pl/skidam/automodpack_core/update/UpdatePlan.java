@@ -36,7 +36,6 @@ public final class UpdatePlan {
 	private List<Operation> operations;
 	private List<ProjectedFile> projectedFinalState;
 	private ClientConfigJsons.ClientConfigFieldsV3 plannedClientConfig;
-	private String plannedSelectedModpackId;
 	private Set<RestartReason> restartReasons;
 	private List<Preservation> preservations;
 	private List<BaselineCapture> baselineCaptures;
@@ -50,24 +49,36 @@ public final class UpdatePlan {
 	public UpdatePlan(String modpackId, PackTarget packTarget, List<Operation> operations, List<ProjectedFile> projectedFinalState,
 			ClientConfigJsons.ClientConfigFieldsV3 plannedClientConfig, Set<RestartReason> restartReasons, List<Preservation> preservations,
 			List<BaselineCapture> baselineCaptures, List<Conflict> conflicts, List<NestedCopy> generatedCopies, ChangeSet consequences) {
-		this(modpackId, packTarget, operations, projectedFinalState, plannedClientConfig, null, restartReasons, preservations, baselineCaptures, conflicts, generatedCopies, consequences);
-	}
-
-	public UpdatePlan(String modpackId, PackTarget packTarget, List<Operation> operations, List<ProjectedFile> projectedFinalState,
-			ClientConfigJsons.ClientConfigFieldsV3 plannedClientConfig, String plannedSelectedModpackId, Set<RestartReason> restartReasons, List<Preservation> preservations,
-			List<BaselineCapture> baselineCaptures, List<Conflict> conflicts, List<NestedCopy> generatedCopies, ChangeSet consequences) {
 		this.packTarget = Objects.requireNonNull(packTarget, "packTarget");
 		if (modpackId != null && !modpackId.equals(packTarget.modpackId())) throw new IllegalArgumentException("Plan and pack target modpack IDs disagree");
 		this.modpackId = packTarget.modpackId();
 		this.contentToken = packTarget.contentToken();
 		this.policySha1 = packTarget.policySha1();
 		this.ledgerDigest = packTarget.ledgerDigest();
+		initCommon(operations, projectedFinalState, plannedClientConfig, restartReasons, preservations, baselineCaptures, conflicts, generatedCopies, consequences);
+	}
+
+	private UpdatePlan(String modpackId, List<Operation> operations, List<ProjectedFile> projectedFinalState, Set<RestartReason> restartReasons, ChangeSet consequences) {
+		this.modpackId = modpackId == null || modpackId.isBlank() ? "" : ModpackId.requireValid(modpackId);
+		this.contentToken = "";
+		this.policySha1 = "";
+		this.ledgerDigest = "";
+		initCommon(operations, projectedFinalState, null, restartReasons, List.of(), List.of(), List.of(), List.of(), consequences);
+	}
+
+	public static UpdatePlan forTimelineRestore(String activeModpackId, List<Operation> operations, List<ProjectedFile> projectedFinalState, Set<RestartReason> restartReasons,
+			ChangeSet consequences) {
+		return new UpdatePlan(activeModpackId, operations, projectedFinalState, restartReasons, consequences);
+	}
+
+	private void initCommon(List<Operation> operations, List<ProjectedFile> projectedFinalState, ClientConfigJsons.ClientConfigFieldsV3 plannedClientConfig,
+			Set<RestartReason> restartReasons, List<Preservation> preservations, List<BaselineCapture> baselineCaptures, List<Conflict> conflicts,
+			List<NestedCopy> generatedCopies, ChangeSet consequences) {
 		if (operations == null || projectedFinalState == null || preservations == null || baselineCaptures == null || conflicts == null || generatedCopies == null)
 			throw new IllegalArgumentException("Update plan fields are incomplete");
 		this.operations = List.copyOf(operations);
 		this.projectedFinalState = List.copyOf(projectedFinalState);
 		this.plannedClientConfig = plannedClientConfig;
-		this.plannedSelectedModpackId = plannedSelectedModpackId == null ? "" : plannedSelectedModpackId;
 		this.restartReasons = stableSet(restartReasons);
 		this.preservations = List.copyOf(preservations);
 		this.baselineCaptures = List.copyOf(baselineCaptures);
@@ -78,17 +89,23 @@ public final class UpdatePlan {
 		this.consequences = Objects.requireNonNull(consequences, "reconciliation consequences").validated();
 	}
 
-	/** Re-runs constructor validation so a Gson-built plan is either whole or rejected as unusable content. */
 	public UpdatePlan validated() {
-		return new UpdatePlan(modpackId, new PackTarget(modpackId, contentToken, policySha1, ledgerDigest), operations, projectedFinalState, plannedClientConfig, plannedSelectedModpackId, restartReasons,
-				preservations, baselineCaptures, conflicts, generatedCopies, consequences);
+		if (hasPackTarget())
+			return new UpdatePlan(modpackId, new PackTarget(modpackId, contentToken, policySha1, ledgerDigest), operations, projectedFinalState, plannedClientConfig, restartReasons,
+					preservations, baselineCaptures, conflicts, generatedCopies, consequences);
+		return new UpdatePlan(modpackId, operations, projectedFinalState, restartReasons, consequences);
+	}
+
+	boolean hasPackTarget() {
+		return contentToken != null && !contentToken.isEmpty();
 	}
 
 	public String modpackId() {
-		return modpackId;
+		return modpackId == null ? "" : modpackId;
 	}
 
 	public PackTarget packTarget() {
+		if (!hasPackTarget()) return null;
 		if (packTarget == null) packTarget = new PackTarget(modpackId, contentToken, policySha1, ledgerDigest);
 		return packTarget;
 	}
@@ -105,27 +122,15 @@ public final class UpdatePlan {
 		return plannedClientConfig;
 	}
 
-	public String plannedSelectedModpackId() {
-		return plannedSelectedModpackId == null ? "" : plannedSelectedModpackId;
-	}
-
-	public UpdatePlan withPlannedSelectedModpackId(String selectedModpackId) {
-		return new UpdatePlan(modpackId, packTarget(), operations, projectedFinalState, plannedClientConfig, selectedModpackId, restartReasons, preservations, baselineCaptures, conflicts, generatedCopies,
-				consequences);
-	}
-
-	/**
-	 * The same plan with only the given operations left - the work a partly applied transaction still owes. A conflict
-	 * or consent preservation is the proof of one game-directory operation, so it leaves with the operation it proves.
-	 */
 	UpdatePlan withOperations(List<Operation> remaining) {
+		if (!hasPackTarget()) return new UpdatePlan(modpackId, remaining, projectedFinalState, restartReasons, consequences);
 		Set<String> owedGamePaths = remaining.stream().filter(operation -> operation.root() == Root.GAME_DIR)
 				.map(operation -> LogicalPath.normalize(operation.relativePath())).collect(Collectors.toSet());
 		List<Conflict> owedConflicts = conflicts().stream().filter(conflict -> owedGamePaths.contains(conflict.sourcePath())).toList();
 		List<Preservation> owedPreservations = preservations().stream()
 				.filter(preservation -> preservation.proof() != PreservationProof.PLAYER_CONSENT || owedGamePaths.contains(LogicalPath.normalize(preservation.relativePath())))
 				.toList();
-		return new UpdatePlan(modpackId, packTarget(), remaining, projectedFinalState, plannedClientConfig, plannedSelectedModpackId, restartReasons(), owedPreservations, baselineCaptures(),
+		return new UpdatePlan(modpackId, packTarget(), remaining, projectedFinalState, plannedClientConfig, restartReasons(), owedPreservations, baselineCaptures(),
 				owedConflicts, generatedCopies(), consequences());
 	}
 
@@ -156,8 +161,9 @@ public final class UpdatePlan {
 	public UpdatePlan withRestartReason(RestartReason reason) {
 		LinkedHashSet<RestartReason> reasons = new LinkedHashSet<>(restartReasons);
 		if (!reasons.add(Objects.requireNonNull(reason, "restart reason"))) return this;
-		return new UpdatePlan(modpackId, packTarget(), operations, projectedFinalState, plannedClientConfig, plannedSelectedModpackId, reasons, preservations, baselineCaptures, conflicts, generatedCopies,
-				consequences.withEffects(List.of(ChangeSet.Effect.restart(reason.name()))));
+		ChangeSet updated = consequences.withEffects(List.of(ChangeSet.Effect.restart(reason.name())));
+		if (!hasPackTarget()) return new UpdatePlan(modpackId, operations, projectedFinalState, reasons, updated);
+		return new UpdatePlan(modpackId, packTarget(), operations, projectedFinalState, plannedClientConfig, reasons, preservations, baselineCaptures, conflicts, generatedCopies, updated);
 	}
 
 	public UpdatePlan withRestartReasons(Collection<RestartReason> reasons) {
@@ -166,17 +172,13 @@ public final class UpdatePlan {
 		return plan;
 	}
 
-	/**
-	 * Adds the launcher switch this plan lands at finalization: its axes ride the restart reasons, and the versions it
-	 * writes ride one consequence effect, so whatever action carries the switch on, it lands the same versions.
-	 */
 	public UpdatePlan withLauncherSwitch(LauncherVersionSwapper.Switch launcherSwitch) {
 		UpdatePlan plan = withRestartReasons(launcherSwitch.axes().stream().map(RestartReason::of).toList());
-		return new UpdatePlan(modpackId, packTarget(), operations, projectedFinalState, plannedClientConfig, plannedSelectedModpackId, plan.restartReasons, preservations, baselineCaptures, conflicts,
-				generatedCopies, plan.consequences.withEffects(List.of(new ChangeSet.Effect(LAUNCHER_SWITCH, launcherSwitch.versions().encode()))));
+		ChangeSet updated = plan.consequences.withEffects(List.of(new ChangeSet.Effect(LAUNCHER_SWITCH, launcherSwitch.versions().encode())));
+		if (!hasPackTarget()) return new UpdatePlan(modpackId, operations, projectedFinalState, plan.restartReasons, updated);
+		return new UpdatePlan(modpackId, packTarget(), operations, projectedFinalState, plannedClientConfig, plan.restartReasons, preservations, baselineCaptures, conflicts, generatedCopies, updated);
 	}
 
-	/** The launcher switch this plan lands, or null when it switches nothing; journals older than v5 record no versions, and theirs are their own {@code target}'s. */
 	public LauncherVersionSwapper.Switch launcherSwitch(ModpackJsons.ModpackContentFields target) {
 		EnumSet<LauncherVersionSwapper.Axis> axes = EnumSet.noneOf(LauncherVersionSwapper.Axis.class);
 		for (RestartReason reason : restartReasons) if (reason.axis != null) axes.add(reason.axis);
@@ -184,7 +186,7 @@ public final class UpdatePlan {
 		LauncherVersionSwapper.Versions recorded = null;
 		for (ChangeSet.Effect effect : consequences == null ? List.<ChangeSet.Effect>of() : consequences.effects())
 			if (LAUNCHER_SWITCH.equals(effect.category())) recorded = LauncherVersionSwapper.Versions.decode(effect.value());
-		LauncherVersionSwapper.Versions versions = recorded != null ? recorded : LauncherVersionSwapper.Versions.advertisedBy(target);
+		LauncherVersionSwapper.Versions versions = recorded != null ? recorded : target == null ? null : LauncherVersionSwapper.Versions.advertisedBy(target);
 		return versions == null ? null : new LauncherVersionSwapper.Switch(axes, versions);
 	}
 
@@ -493,10 +495,10 @@ public final class UpdatePlan {
 	}
 
 	public static final class Operation {
-		/** The canonical deterministic execution order shared by the planner, the transaction, and the executor. */
 		public static final Comparator<Operation> ORDER = Comparator.comparing((Operation operation) -> operation.operation().ordinal())
-				.thenComparing(operation -> operation.root().ordinal()).thenComparing(Operation::relativePath);
+				.thenComparing(operation -> operation.root().ordinal()).thenComparing(Operation::overlayPackId).thenComparing(Operation::relativePath);
 		private Root root;
+		private String overlayPackId;
 		private String relativePath;
 		private OperationType operation;
 		private String expectedObjectHash;
@@ -506,7 +508,12 @@ public final class UpdatePlan {
 		public Operation() {}
 
 		public Operation(Root root, String relativePath, OperationType operation, String expectedObjectHash, long expectedSize, String expectedExistingHash) {
+			this(root, "", relativePath, operation, expectedObjectHash, expectedSize, expectedExistingHash);
+		}
+
+		public Operation(Root root, String overlayPackId, String relativePath, OperationType operation, String expectedObjectHash, long expectedSize, String expectedExistingHash) {
 			this.root = root;
+			this.overlayPackId = overlayPackId == null || overlayPackId.isEmpty() ? null : overlayPackId;
 			this.relativePath = relativePath;
 			this.operation = operation;
 			this.expectedObjectHash = expectedObjectHash;
@@ -516,6 +523,10 @@ public final class UpdatePlan {
 
 		public Root root() {
 			return root;
+		}
+
+		public String overlayPackId() {
+			return overlayPackId == null ? "" : overlayPackId;
 		}
 
 		public String relativePath() {
@@ -542,24 +553,26 @@ public final class UpdatePlan {
 		public boolean equals(Object object) {
 			if (this == object) return true;
 			if (!(object instanceof Operation other)) return false;
-			return expectedSize == other.expectedSize && root == other.root && Objects.equals(relativePath, other.relativePath) && operation == other.operation
+			return expectedSize == other.expectedSize && root == other.root && Objects.equals(overlayPackId(), other.overlayPackId())
+					&& Objects.equals(relativePath, other.relativePath) && operation == other.operation
 					&& Objects.equals(expectedObjectHash, other.expectedObjectHash) && Objects.equals(expectedExistingHash, other.expectedExistingHash);
 		}
 
 		@Override
 		public int hashCode() {
-			return Objects.hash(root, relativePath, operation, expectedObjectHash, expectedSize, expectedExistingHash);
+			return Objects.hash(root, overlayPackId(), relativePath, operation, expectedObjectHash, expectedSize, expectedExistingHash);
 		}
 
 		@Override
 		public String toString() {
-			return "Operation[root=" + root + ", relativePath=" + relativePath + ", operation=" + operation + ", expectedObjectHash=" + expectedObjectHash + ", expectedSize="
-					+ expectedSize + ", expectedExistingHash=" + expectedExistingHash + "]";
+			return "Operation[root=" + root + ", overlayPackId=" + overlayPackId() + ", relativePath=" + relativePath + ", operation=" + operation + ", expectedObjectHash=" + expectedObjectHash
+					+ ", expectedSize=" + expectedSize + ", expectedExistingHash=" + expectedExistingHash + "]";
 		}
 	}
 
 	public static final class ProjectedFile {
 		private Root root;
+		private String overlayPackId;
 		private String relativePath;
 		private boolean present;
 		private String expectedHash;
@@ -568,7 +581,12 @@ public final class UpdatePlan {
 		public ProjectedFile() {}
 
 		public ProjectedFile(Root root, String relativePath, boolean present, String expectedHash, long expectedSize) {
+			this(root, "", relativePath, present, expectedHash, expectedSize);
+		}
+
+		public ProjectedFile(Root root, String overlayPackId, String relativePath, boolean present, String expectedHash, long expectedSize) {
 			this.root = root;
+			this.overlayPackId = overlayPackId == null || overlayPackId.isEmpty() ? null : overlayPackId;
 			this.relativePath = relativePath;
 			this.present = present;
 			this.expectedHash = expectedHash;
@@ -577,6 +595,10 @@ public final class UpdatePlan {
 
 		public Root root() {
 			return root;
+		}
+
+		public String overlayPackId() {
+			return overlayPackId == null ? "" : overlayPackId;
 		}
 
 		public String relativePath() {
@@ -599,18 +621,19 @@ public final class UpdatePlan {
 		public boolean equals(Object object) {
 			if (this == object) return true;
 			if (!(object instanceof ProjectedFile other)) return false;
-			return present == other.present && expectedSize == other.expectedSize && root == other.root && Objects.equals(relativePath, other.relativePath)
-					&& Objects.equals(expectedHash, other.expectedHash);
+			return present == other.present && expectedSize == other.expectedSize && root == other.root && Objects.equals(overlayPackId(), other.overlayPackId())
+					&& Objects.equals(relativePath, other.relativePath) && Objects.equals(expectedHash, other.expectedHash);
 		}
 
 		@Override
 		public int hashCode() {
-			return Objects.hash(root, relativePath, present, expectedHash, expectedSize);
+			return Objects.hash(root, overlayPackId(), relativePath, present, expectedHash, expectedSize);
 		}
 
 		@Override
 		public String toString() {
-			return "ProjectedFile[root=" + root + ", relativePath=" + relativePath + ", present=" + present + ", expectedHash=" + expectedHash + ", expectedSize=" + expectedSize + "]";
+			return "ProjectedFile[root=" + root + ", overlayPackId=" + overlayPackId() + ", relativePath=" + relativePath + ", present=" + present + ", expectedHash=" + expectedHash
+					+ ", expectedSize=" + expectedSize + "]";
 		}
 	}
 

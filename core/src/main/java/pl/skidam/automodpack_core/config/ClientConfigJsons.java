@@ -90,8 +90,7 @@ public class ClientConfigJsons {
 		}
 	}
 
-	/** Machine-owned follow pointer: which pack this instance follows. */
-	public static class SelectedModpackFields {
+	public static class PendingInstallFields {
 		public String modpackId = "";
 	}
 }

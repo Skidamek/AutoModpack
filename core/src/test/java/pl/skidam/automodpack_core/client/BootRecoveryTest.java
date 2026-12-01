@@ -33,7 +33,8 @@ class BootRecoveryTest {
 		BootRecovery.BootDecision decision = new BootRecovery(storage, TestEnvironment.noopLoader()).recover();
 
 		assertNotNull(storage.clientConfig().current());
-		assertTrue(storage.selectedModpackId().isBlank());
+		assertTrue(storage.activeModpackId().isBlank());
+		assertTrue(storage.pendingInstallId().isBlank());
 		assertFalse(decision.trustedBootstrapApply());
 		assertFalse(decision.bootAsIs());
 		assertFalse(Files.exists(guardFile));
@@ -50,7 +51,7 @@ class BootRecoveryTest {
 		BootRecovery.BootDecision decision = new BootRecovery(storage, TestEnvironment.noopLoader()).recover();
 
 		assertTrue(decision.trustedBootstrapApply());
-		assertEquals("abc1234", storage.selectedModpackId());
+		assertEquals("abc1234", storage.pendingInstallId());
 		assertFalse(Files.exists(storage.bootstrapFile()));
 	}
 
@@ -65,6 +66,6 @@ class BootRecoveryTest {
 		BootRecovery.BootDecision decision = new BootRecovery(storage, TestEnvironment.noopLoader()).recover();
 
 		assertFalse(decision.trustedBootstrapApply());
-		assertTrue(storage.selectedModpackId().isBlank());
+		assertTrue(storage.pendingInstallId().isBlank());
 	}
 }
