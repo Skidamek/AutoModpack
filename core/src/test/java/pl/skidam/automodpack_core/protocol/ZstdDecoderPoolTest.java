@@ -139,13 +139,18 @@ class ZstdDecoderPoolTest {
 
 	@Test
 	void theLargestWindowThisProtocolEmitsStillDecodesOnAPooledDecoder() throws Exception {
-		// Measured on the pack's own compressor: single-segment frames up to 1 MiB, windowLog 20 (1 MiB) streaming
-		// frames above it. A pooled decoder built for that window decodes every stream this protocol produces.
-		assertEquals(1 << 20, ZstdDecoderPool.MAX_WINDOW_BYTES);
+		// 8 MiB matches aircompressor's default and the HTTP Content-Encoding: zstd cap (e.g. Cloudflare emits 2 MiB windows).
+		assertEquals(1 << 23, ZstdDecoderPool.MAX_WINDOW_BYTES);
 		for (int size : new int[]{1 << 20, 32 << 20}) {
 			byte[] data = payload(size, size);
 			assertArrayEquals(data, unzstd(zstd(data)), "stream of " + size + " bytes");
 		}
+		byte[] twoMiBWindow = {0x28, (byte) 0xB5, 0x2F, (byte) 0xFD, 0, 0x58, 0x29, 0, 0, 'h', 'e', 'l', 'l', 'o'};
+		byte[] eightMiBWindow = {0x28, (byte) 0xB5, 0x2F, (byte) 0xFD, 0, 0x68, 0x29, 0, 0, 'h', 'e', 'l', 'l', 'o'};
+		byte[] sixteenMiBWindow = {0x28, (byte) 0xB5, 0x2F, (byte) 0xFD, 0, 0x70, 0x29, 0, 0, 'h', 'e', 'l', 'l', 'o'};
+		assertArrayEquals("hello".getBytes(StandardCharsets.UTF_8), unzstd(twoMiBWindow));
+		assertArrayEquals("hello".getBytes(StandardCharsets.UTF_8), unzstd(eightMiBWindow));
+		assertThrows(RuntimeException.class, () -> unzstd(sixteenMiBWindow));
 	}
 
 	@Test

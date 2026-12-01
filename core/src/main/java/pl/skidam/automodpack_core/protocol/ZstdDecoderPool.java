@@ -17,16 +17,18 @@ import io.airlift.compress.zstd.ZstdInputStream;
  * A stream that is never closed just keeps its decoder, which the GC then collects with it.
  *
  * <p>
- * A pooled decoder is built with {@link #MAX_WINDOW_BYTES} as its window, the window this protocol's own compressor
- * emits (single-segment frames up to 1 MiB, windowLog 20 above it, measured over 1 KiB..32 MiB inputs). The buffer is
- * sized from that declared window, not from the output, and never shrinks: measured with the fork, a decoder that saw a
- * stream below 1 MiB holds 256 KiB and one that saw a MiB-window stream holds 1792 KiB. So the pool charges each
- * decoder its {@link ZstdIncrementalFrameDecompressor#retainedWindowBytes() retained bytes} and keeps at most
- * {@link #MAX_IDLE} decoders within {@link #MAX_RETAINED_BYTES}, which is the whole memory bound of the idle pool.
+ * A pooled decoder is built with {@link #MAX_WINDOW_BYTES} as its window (8 MiB, matching aircompressor's default and
+ * the standard HTTP {@code Content-Encoding: zstd} cap; external CDNs such as Cloudflare emit 2 MiB windows, while this
+ * protocol's own compressor emits single-segment frames up to 1 MiB and windowLog 20 above it). The window buffer grows
+ * lazily with decoded output and never shrinks: measured with the fork, a decoder that saw a stream below 1 MiB holds
+ * 256 KiB and one that saw a MiB-window stream holds 1792 KiB. So the pool charges each decoder its
+ * {@link ZstdIncrementalFrameDecompressor#retainedWindowBytes() retained bytes} and keeps at most {@link #MAX_IDLE}
+ * decoders within {@link #MAX_RETAINED_BYTES}, which is the whole memory bound of the idle pool (a decoder whose window
+ * grew past the budget is dropped for GC).
  */
 final class ZstdDecoderPool {
 	static final int MAX_IDLE = 8;
-	static final int MAX_WINDOW_BYTES = 1 << 20;
+	static final int MAX_WINDOW_BYTES = 1 << 23;
 	static final long MAX_RETAINED_BYTES = 8L << 20;
 
 	private static final ConcurrentLinkedQueue<ZstdIncrementalFrameDecompressor> IDLE = new ConcurrentLinkedQueue<>();
