@@ -65,6 +65,7 @@ final class MultiMCMeta implements LauncherAdapter {
 		if (axes.contains(Axis.GAME_VERSION)) changed |= setComponentVersion(json, MC_UID, targetMcVersion);
 		if (axes.contains(Axis.LOADER_TYPE)) changed |= replaceLoaderComponent(json, targetUid, targetLoaderVersion);
 		if (axes.contains(Axis.LOADER_VERSION)) changed |= setComponentVersion(json, targetUid, targetLoaderVersion);
+		if (axes.contains(Axis.GAME_VERSION) || axes.contains(Axis.LOADER_TYPE)) changed |= removeDependencyOnlyComponents(json);
 		if (changed) {
 			waitForLauncherWriteWindow(mmcPackPath);
 			LauncherVersionSwapper.writeJsonAtomic(mmcPackPath, json);
@@ -153,6 +154,21 @@ final class MultiMCMeta implements LauncherAdapter {
 			components.add(loader);
 		}
 		return true;
+	}
+
+	/** Drops auto-installed dependencies (such as LWJGL and Fabric Intermediary) so the launcher re-resolves versions matching the new target. */
+	private static boolean removeDependencyOnlyComponents(JsonObject json) {
+		JsonArray components = json.getAsJsonArray("components");
+		boolean changed = false;
+		for (int i = components.size() - 1; i >= 0; i--) {
+			JsonObject component = components.get(i).getAsJsonObject();
+			JsonElement dependencyOnly = component.get("dependencyOnly");
+			if (dependencyOnly != null && dependencyOnly.isJsonPrimitive() && dependencyOnly.getAsJsonPrimitive().isBoolean() && dependencyOnly.getAsBoolean()) {
+				components.remove(i);
+				changed = true;
+			}
+		}
+		return changed;
 	}
 
 	private static boolean needsVersionUpdate(JsonObject json, String targetUid, String newVersion) {

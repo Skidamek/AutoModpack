@@ -9,18 +9,36 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Set;
 
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
+import pl.skidam.automodpack_core.Environment;
+import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper.Axis;
 
 class LauncherVersionSwapperTest {
+
+	private static Environment previousEnvironment;
+
+	@BeforeAll
+	static void installEnvironment() {
+		previousEnvironment = TestEnvironment.swap("fabric", "1.21.1", "5.0.0", "0.16.14");
+	}
+
+	@AfterAll
+	static void restoreEnvironment() {
+		TestEnvironment.restore(previousEnvironment);
+	}
 
 	@TempDir
 	Path dir;
@@ -144,6 +162,29 @@ class LauncherVersionSwapperTest {
 		MultiMCMeta meta = new MultiMCMeta(mmcPack);
 		meta.apply(EnumSet.allOf(Axis.class), "fabric", "0.16.14", "1.21.1");
 		assertEquals(EnumSet.noneOf(Axis.class), meta.requiredAxes("fabric", "0.16.14", "1.21.1"));
+	}
+
+	@Test
+	void multiMcStripsDependencyOnlyComponentsOnVersionOrLoaderSwitch() throws IOException {
+		Path mmcPack = dir.resolve("mmc-pack.json");
+		write(mmcPack,
+				"{\"formatVersion\":1,\"components\":["
+						+ "{\"uid\":\"org.lwjgl3\",\"version\":\"3.3.3\",\"cachedVersion\":\"3.3.3\",\"dependencyOnly\":true,\"cachedVolatile\":true},"
+						+ "{\"uid\":\"net.fabricmc.intermediary\",\"version\":\"1.21.1\",\"dependencyOnly\":true},"
+						+ "{\"uid\":\"com.example.manual\",\"version\":\"1.0.0\"},"
+						+ "{\"uid\":\"net.minecraft\",\"version\":\"1.21.1\",\"cachedVersion\":\"1.21.1\",\"important\":true},"
+						+ "{\"uid\":\"net.neoforged\",\"version\":\"21.1.268\",\"cachedVersion\":\"21.1.268\"}"
+						+ "]}");
+		MultiMCMeta meta = new MultiMCMeta(mmcPack);
+		meta.apply(EnumSet.of(Axis.GAME_VERSION, Axis.LOADER_VERSION), "neoforge", "26.1.2.130", "26.1.2");
+		JsonObject persisted = JsonParser.parseString(Files.readString(mmcPack)).getAsJsonObject();
+		List<String> uids = new ArrayList<>();
+		for (var element : persisted.getAsJsonArray("components")) uids.add(element.getAsJsonObject().get("uid").getAsString());
+		assertFalse(uids.contains("org.lwjgl3"));
+		assertFalse(uids.contains("net.fabricmc.intermediary"));
+		assertTrue(uids.contains("com.example.manual"));
+		assertTrue(uids.contains("net.minecraft"));
+		assertTrue(uids.contains("net.neoforged"));
 	}
 
 	@Test
