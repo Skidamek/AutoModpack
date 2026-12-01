@@ -83,6 +83,24 @@ class ConditionalFetchTest {
 	}
 
 	@Test
+	void documentTapReceivesServedBody(@TempDir Path directory) throws Exception {
+		try (ContractServer server = new ContractServer()) {
+			byte[] payload = "{\"v\":1}".getBytes(StandardCharsets.UTF_8);
+			server.store.put("head", payload);
+			ByteArrayOutputStream unconditionalTap = new ByteArrayOutputStream();
+			ByteArrayOutputStream conditionalTap = new ByteArrayOutputStream();
+			try (DownloadClient client = client(server, null)) {
+				client.downloadDocument("head".getBytes(StandardCharsets.UTF_8), null, null, unconditionalTap).get(AWAIT_SECONDS, TimeUnit.SECONDS);
+				client.downloadDocument("head".getBytes(StandardCharsets.UTF_8), directory.resolve("head"), new PackTransport.DocumentConditional("0".repeat(40), null), conditionalTap)
+						.get(AWAIT_SECONDS, TimeUnit.SECONDS);
+			}
+			assertArrayEquals(payload, unconditionalTap.toByteArray());
+			assertArrayEquals(payload, conditionalTap.toByteArray());
+			assertArrayEquals(payload, Files.readAllBytes(directory.resolve("head")));
+		}
+	}
+
+	@Test
 	void heldSecretAuthenticatesEveryRequest(@TempDir Path directory) throws Exception {
 		try (ContractServer server = new ContractServer()) {
 			server.requireAuth.set(true);

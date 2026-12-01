@@ -537,13 +537,13 @@ class Connection implements AutoCloseable {
 			}
 			if (head.status() == 200) {
 				if (sha1Hex == null) {
-					consumeBody(head, destination, 0, chunks, null, null, true, -1L, -1L);
+					consumeBody(head, destination, 0, chunks, null, tap, true, -1L, -1L);
 					future.complete(new DocumentFetch(destination, false, head.etag()));
 					return;
 				}
 				// A conditional document's body hash is the ground truth, so a host that ignores the condition still reads as unchanged when the bytes match the expectation.
 				MessageDigest hash = HashUtils.newSha1Digest();
-				consumeBody(head, destination, 0, chunks, hash, null, true, -1L, -1L);
+				consumeBody(head, destination, 0, chunks, hash, tap, true, -1L, -1L);
 				boolean unchanged = HexFormat.of().formatHex(hash.digest()).equals(sha1Hex);
 				future.complete(new DocumentFetch(destination, unchanged, head.etag()));
 				return;

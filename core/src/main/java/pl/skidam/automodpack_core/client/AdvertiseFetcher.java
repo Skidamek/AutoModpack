@@ -4,8 +4,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 
@@ -46,23 +44,10 @@ public final class AdvertiseFetcher {
 		ConnectionJsons.ConnectionInfo probeInfo = new ConnectionJsons.ConnectionInfo(origin, origin, ModpackConnectionMode.HOLEPUNCH, expectedFingerprint);
 		return DownloadClient.createAsync(probeInfo, null, ManifestFetcher.manualValidationCallbackAsync(probeInfo, true))
 				.thenCompose(transport -> {
-					Path tempFile;
-					try {
-						tempFile = Files.createTempFile("automodpack-advertise-", ".json");
-					} catch (IOException e) {
-						transport.close();
-						return CompletableFuture.failedFuture(e);
-					}
 					BoundedByteArrayOutputStream buffer = new BoundedByteArrayOutputStream(MAX_ADVERTISE_BYTES);
-					return transport.downloadDocument(ContractRoutes.ADVERTISE_KEY.getBytes(StandardCharsets.UTF_8), tempFile, null, buffer)
+					return transport.downloadDocument(ContractRoutes.ADVERTISE_KEY.getBytes(StandardCharsets.UTF_8), null, null, buffer)
 							.thenApply(fetch -> WireJsons.AdvertiseFields.fromJson(buffer.toString(StandardCharsets.UTF_8)))
-							.whenComplete((ad, error) -> {
-								transport.close();
-								try {
-									Files.deleteIfExists(tempFile);
-								} catch (IOException ignored) {
-								}
-							});
+							.whenComplete((ad, error) -> transport.close());
 				});
 	}
 

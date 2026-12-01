@@ -108,7 +108,7 @@ public final class CrossVersionProbe {
 			if (error != null || ad == null) {
 				Throwable cause = Throwables.unwrap(error);
 				if (CertificateTrustCancelledException.is(cause)) {
-					ScreenImpl.multiplayer();
+					ScreenManager.clientThread(ScreenImpl::multiplayer);
 					return;
 				}
 				if (cause instanceof CertificatePinMismatchException) {
@@ -117,7 +117,7 @@ public final class CrossVersionProbe {
 				}
 				LOGGER.debug("Advertisement probe for {} returned no AutoModpack host: {}", originKey, cause == null ? "null" : cause.getMessage());
 				cacheNegative(originKey);
-				ScreenImpl.setScreen(originalDisconnectScreen);
+				ScreenManager.clientThread(() -> ScreenImpl.setScreen(originalDisconnectScreen));
 				return;
 			}
 			presentOffer(attempt, ad, originalDisconnectScreen);
