@@ -33,30 +33,44 @@ public class ModpackUtils {
 	public static UpdateCheckResult isUpdate(ModpackJsons.ModpackContentFields serverModpackContent, ClientStorage storage) throws IOException {
 		if (serverModpackContent == null || serverModpackContent.list == null) throw new IllegalArgumentException("Server modpack content list is null");
 		if (verificationCannotDecide(serverModpackContent, storage)) return new UpdateCheckResult(true, serverModpackContent.list);
+		try (var cache = FileCache.open(storage.fileCacheFile())) {
+			return verifyLiveProjection(serverModpackContent, ClientProjectionView.liveFiles(storage, cache));
+		} catch (Exception e) {
+			LOGGER.error("Error during update check", e);
+			return new UpdateCheckResult(true, serverModpackContent.list);
+		}
+	}
 
+	/** Same check reusing an already-opened {@link ClientProjectionView} and {@link FileCache} so callers walk {@code active/} once. */
+	static UpdateCheckResult isUpdate(ModpackJsons.ModpackContentFields serverModpackContent, ClientStorage storage, ClientProjectionView projectionView, FileCache cache) throws IOException {
+		if (serverModpackContent == null || serverModpackContent.list == null) throw new IllegalArgumentException("Server modpack content list is null");
+		if (verificationCannotDecide(serverModpackContent, storage)) return new UpdateCheckResult(true, serverModpackContent.list);
+		try {
+			return verifyLiveProjection(serverModpackContent, projectionView.snapshot(cache).files());
+		} catch (Exception e) {
+			LOGGER.error("Error during update check", e);
+			return new UpdateCheckResult(true, serverModpackContent.list);
+		}
+	}
+
+	private static UpdateCheckResult verifyLiveProjection(ModpackJsons.ModpackContentFields serverModpackContent, Map<String, UpdatePlan.FileState> live) {
 		LOGGER.info("Verifying content against server list...");
 		var start = System.currentTimeMillis();
 
 		Set<ModpackJsons.ModpackContentFields.ModpackContentItem> filesToUpdate = new HashSet<>();
-		try (var cache = FileCache.open(storage.fileCacheFile())) {
-			Map<String, UpdatePlan.FileState> live = ClientProjectionView.liveFiles(storage, cache);
-			for (var serverItem : serverModpackContent.list) {
-				if (verifyActiveItem(serverItem, LogicalPath.normalize(serverItem.file), live) == FileVerification.MISMATCH) filesToUpdate.add(serverItem);
-			}
+		for (var serverItem : serverModpackContent.list) {
+			if (verifyActiveItem(serverItem, LogicalPath.normalize(serverItem.file), live) == FileVerification.MISMATCH) filesToUpdate.add(serverItem);
+		}
 
-			if (filesToUpdate.isEmpty()) {
-				LOGGER.info("Checking for deleted files...");
-				Set<String> serverFileSet = serverModpackContent.list.stream().map(item -> LogicalPath.normalize(item.file)).collect(Collectors.toSet());
-				for (String relative : live.keySet()) {
-					if (!serverFileSet.contains(relative)) {
-						LOGGER.info("Found projected file marked for deletion: {}", relative);
-						return new UpdateCheckResult(true, Set.of());
-					}
+		if (filesToUpdate.isEmpty()) {
+			LOGGER.info("Checking for deleted files...");
+			Set<String> serverFileSet = serverModpackContent.list.stream().map(item -> LogicalPath.normalize(item.file)).collect(Collectors.toSet());
+			for (String relative : live.keySet()) {
+				if (!serverFileSet.contains(relative)) {
+					LOGGER.info("Found projected file marked for deletion: {}", relative);
+					return new UpdateCheckResult(true, Set.of());
 				}
 			}
-		} catch (Exception e) {
-			LOGGER.error("Error during update check", e);
-			return new UpdateCheckResult(true, serverModpackContent.list);
 		}
 
 		if (!filesToUpdate.isEmpty()) {

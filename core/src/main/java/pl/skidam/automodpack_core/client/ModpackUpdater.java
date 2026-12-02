@@ -424,7 +424,7 @@ public class ModpackUpdater implements AutoCloseable {
 			LOGGER.info("Launch apply is waiting for first-install review");
 			return;
 		}
-		if (!review.firstConnection() && canReuseCleanAttachedProjection()) {
+		if (!review.firstConnection() && !hasPendingProjectionWork() && !isDetachedActive() && standardModsUnchanged() && !requiresUpdateBeforeLogin()) {
 			LOGGER.info("Launch apply reused the active projection");
 			if (applyFirstInstall) rememberLaunchConsent();
 			return;
@@ -462,18 +462,23 @@ public class ModpackUpdater implements AutoCloseable {
 		return Environment.isPrelaunching() && environment != null && environment.runsBeforeModsDiscovery() && !applyResult.touchedStandardEarlyServiceMod();
 	}
 
-	private boolean canReuseCleanAttachedProjection() {
+	private boolean isDetachedActive() {
 		try {
-			if (selectedTarget == null) return false;
-			if (Files.exists(storage.transactionFile(), LinkOption.NOFOLLOW_LINKS) || Files.exists(storage.repairJournalFile(), LinkOption.NOFOLLOW_LINKS)) return false;
-			if (!Files.isDirectory(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS)) return false;
-			if (!ProjectionAvailability.stateStanding(storage.gameDirectory()).none()) return false;
 			var active = storage.readActiveState();
-			if (active == null || active.detached || active.selection == null) return false;
-			if (!selectedTarget.manifest().modpackId().equals(active.modpackId)) return false;
-			if (!selectedTarget.packTarget().contentToken().equals(active.contentToken)) return false;
-			if (!selectedTarget.packTarget().policySha1().equals(active.manifestSha1)) return false;
-			if (!selectedTarget.selection().intent().equals(active.selection.toIntent())) return false;
+			return active == null || active.detached;
+		} catch (IOException e) {
+			return true;
+		}
+	}
+
+	private boolean hasPendingProjectionWork() {
+		return Files.exists(storage.transactionFile(), LinkOption.NOFOLLOW_LINKS)
+				|| Files.exists(storage.repairJournalFile(), LinkOption.NOFOLLOW_LINKS)
+				|| !ProjectionAvailability.stateStanding(storage.gameDirectory()).none();
+	}
+
+	private boolean standardModsUnchanged() {
+		try {
 			String recorded = ClientRuntimeStore.readStandardModsFingerprint(storage);
 			return !recorded.isEmpty() && recorded.equals(standardModsFingerprint());
 		} catch (IOException | RuntimeException e) {
@@ -561,11 +566,10 @@ public class ModpackUpdater implements AutoCloseable {
 		projectionLoader.loadModpack();
 	}
 
-	public boolean requiresUpdateBeforeLogin(ModpackUtils.UpdateCheckResult result) throws Exception {
-		if (result == null || result.requiresUpdate()) return true;
+	public boolean requiresUpdateBeforeLogin() throws Exception {
 		if (storage.readActiveState() == null || !Files.isDirectory(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS)) return true;
 		if (selectedTarget == null || serverModpackContent == null) throw new IllegalStateException("Selected modpack target is unavailable");
-		return newSession().requiresUpdateBeforeLogin(result);
+		return newSession().requiresUpdateBeforeLogin();
 	}
 
 	/** Removal and deactivation of the installed modpack: the lifecycle flow owns the dance, the facade is its construction point. */

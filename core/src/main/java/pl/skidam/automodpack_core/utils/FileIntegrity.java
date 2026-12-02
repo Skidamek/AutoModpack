@@ -138,17 +138,30 @@ public final class FileIntegrity {
 	public static boolean matchesObject(Path file, Path canonicalObject, long expectedSize, String expectedSha1, FileCache cache) {
 		if (!HashUtils.isSha1(expectedSha1)) return false;
 		try {
-			FileCache.StatSnapshot fileSnapshot = FileCache.statSnapshot(file);
-			try {
-				FileCache.StatSnapshot canonical = FileCache.statSnapshot(canonicalObject);
-				if (matchesNamed(canonicalObject, expectedSize, expectedSha1, cache, canonical) && sameInode(file, canonicalObject, fileSnapshot, canonical)) return true;
-			} catch (IOException e) {
-				// A stat failure answers false on the disturbed side; the file snapshot already paid for decides below.
-			}
-			return matchesNamed(file, expectedSize, expectedSha1, cache, fileSnapshot);
+			return matchesObject(file, FileCache.statSnapshot(file), canonicalObject, expectedSize, expectedSha1, cache);
 		} catch (IOException e) {
 			return false;
 		}
+	}
+
+	/**
+	 * Snapshot-carrying variant of {@link #matchesObject(Path, Path, long, String, FileCache)} so bulk directory
+	 * walkers answer from the in-memory immutable cache first without opening either {@code file} or {@code canonicalObject}.
+	 */
+	public static boolean matchesObject(Path file, FileCache.StatSnapshot fileSnapshot, Path canonicalObject, long expectedSize, String expectedSha1, FileCache cache) {
+		if (!HashUtils.isSha1(expectedSha1)) return false;
+		if (fileSnapshot == null || !fileSnapshot.isTrackedRegularFile() || fileSnapshot.size() != expectedSize) return false;
+		if (cache != null && cache.matchesImmutableCachedOnly(file, expectedSize, expectedSha1, fileSnapshot)) return true;
+		try {
+			FileCache.StatSnapshot canonical = FileCache.statSnapshot(canonicalObject);
+			if (matchesNamed(canonicalObject, expectedSize, expectedSha1, cache, canonical) && sameInode(file, canonicalObject, fileSnapshot, canonical)) {
+				if (cache != null) cache.seedImmutable(file, fileSnapshot, expectedSha1);
+				return true;
+			}
+		} catch (IOException e) {
+			// A stat failure answers false on the disturbed side; the file snapshot already paid for decides below.
+		}
+		return matchesNamed(file, expectedSize, expectedSha1, cache, fileSnapshot);
 	}
 
 	/** Whether two regular non-symlink paths share an inode (Unix file key / NTFS file index). */

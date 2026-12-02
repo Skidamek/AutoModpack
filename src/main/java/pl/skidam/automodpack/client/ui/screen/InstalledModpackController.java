@@ -27,7 +27,6 @@ import pl.skidam.automodpack_core.client.ClientOfflineRepair;
 import pl.skidam.automodpack_core.client.InstalledPacks;
 import pl.skidam.automodpack_core.client.LaunchApplyState;
 import pl.skidam.automodpack_core.client.ModpackUpdater;
-import pl.skidam.automodpack_core.client.ModpackUtils;
 import pl.skidam.automodpack_core.client.ReLauncher;
 import pl.skidam.automodpack_core.client.SessionUpdateState;
 import pl.skidam.automodpack_core.client.StoredModpackConnection;
@@ -304,8 +303,7 @@ final class InstalledModpackController {
 				}
 				// An explicitly requested sync ends attached whatever it had to do; for an attached pack both clears are no-ops.
 				updater.requestAttach();
-				ModpackUtils.UpdateCheckResult updateResult = ModpackUtils.isUpdate(target.flatTarget(), storage);
-				if (!updater.requiresUpdateBeforeLogin(updateResult)) {
+				if (!updater.requiresUpdateBeforeLogin()) {
 					updater.finishAttachWithoutChanges();
 					updater.close();
 					releaseOnClient(() -> completed.accept(true));

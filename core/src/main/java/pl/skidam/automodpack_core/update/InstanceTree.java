@@ -217,10 +217,16 @@ public final class InstanceTree {
 		if (published != null)
 			for (UpdatePlan.ProjectedFile projected : published.projectedFinalState())
 				if (projected != null && projected.root() == Root.PROJECTION) publishedProjection.put(LogicalPath.normalize(projected.relativePath()), projected);
-		// Attached + clean projection: trust manifest-owned rows instead of walking/statting all 2,000+ files in active/.
-		Map<String, TrackedFile> attachedManifestRows = null;
-		if (published == null && !identity.activeModpackId().isEmpty() && !identity.detached() && ProjectionState.inspect(storage).loadable()) {
-			attachedManifestRows = manifestProjection(storage, identity);
+		// Bulk-walk active/ once when observing live projection rows so Windows avoids per-file CreateFileW opens.
+		Map<String, FileCache.StatSnapshot> activeSnapshots = null;
+		boolean needsLiveProjection = published == null && paths.stream().anyMatch(key -> key.root() == Root.PROJECTION);
+		if (needsLiveProjection) {
+			activeSnapshots = new HashMap<>();
+			Path activeDir = storage.activeDirectory();
+			if (Files.isDirectory(activeDir, LinkOption.NOFOLLOW_LINKS)) {
+				Map<String, FileCache.StatSnapshot> targetSnapshots = activeSnapshots;
+				FileCache.walkRegularFiles(activeDir, (path, snapshot) -> targetSnapshots.put(LogicalPath.normalize(activeDir.relativize(path).toString()), snapshot));
+			}
 		}
 		List<TrackedFile> files = new ArrayList<>();
 		for (Key key : paths) {
@@ -230,12 +236,15 @@ public final class InstanceTree {
 					if (projected.present()) files.add(new TrackedFile(Root.PROJECTION, "", key.path(), projected.expectedHash(), projected.expectedSize()));
 					continue;
 				}
-				if (attachedManifestRows != null) {
-					TrackedFile expected = attachedManifestRows.get(key.path());
-					if (expected != null) {
-						files.add(expected);
-						continue;
-					}
+				if (activeSnapshots != null) {
+					FileCache.StatSnapshot snapshot = activeSnapshots.get(key.path());
+					if (snapshot == null) continue;
+					Path disk = storage.activePath(key.path());
+					if (isRunningModJar(disk)) continue;
+					String hash = cache.getWorktreeHashCachedOnly(disk, snapshot, true);
+					if (hash == null) hash = projectionHash(storage, cache, disk);
+					files.add(new TrackedFile(Root.PROJECTION, "", key.path(), HashUtils.normalizeSha1(hash), snapshot.size()));
+					continue;
 				}
 			}
 			Path disk = storage.rootedPath(key.root(), key.overlayPackId(), key.path());

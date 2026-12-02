@@ -344,18 +344,16 @@ final class ClientUpdatePlanBuilder {
 		ClientProjectionView.Snapshot projection = projectionView.snapshot(cache);
 		ModpackJsons.ModpackContentFields activeTarget = projection.target();
 		if (activeTarget == null || activeTarget.list == null) return;
-		Set<InstanceTree.Key> extra = new TreeSet<>(InstanceTree.Key.ORDER);
-		for (var item : activeTarget.list) extra.add(new InstanceTree.Key(UpdatePlan.Root.GAME_DIR, "", LogicalPath.normalize(item.file)));
-		StateHistory.snapshotIfDirty(storage, extra, ClientStateJournal.Kind.LIVE, activeTarget.modpackId, "before-reconcile");
 		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> targetItems = new HashMap<>();
 		if (target != null && target.list != null) target.list.forEach(item -> targetItems.put(LogicalPath.normalize(item.file), item));
 		boolean sameModpackTarget = target != null && target.modpackId.equals(activeTarget.modpackId);
 		Set<String> initialDeletedPaths = Set.copyOf(storage.readOverlayState(activeTarget.modpackId).deletedPaths);
 		Set<String> deletedPaths = new TreeSet<>(UpdatePlanner.retainedTombstones(initialDeletedPaths, activeTarget));
+		boolean[] snapshotted = {false};
 		boolean mutated = false;
 		for (var item : activeTarget.list) {
 			if (!item.editable) {
-				mutated |= resetDriftedServerFile(cache, projection, activeTarget, targetItems, item);
+				mutated |= resetDriftedServerFile(cache, projection, activeTarget, targetItems, item, snapshotted);
 				continue;
 			}
 			Path live = livePath(item);
@@ -365,11 +363,17 @@ final class ClientUpdatePlanBuilder {
 				if (projection.matchesPendingGameState(item.file, new UpdatePlan.FileState(null, -1, false))) continue;
 				if (targetItem != null && !targetItem.sha1.equalsIgnoreCase(item.sha1)) {
 					// The pack replaced the content while the file was removed: the removal intent is spent and the new version comes back.
-					Files.deleteIfExists(overlay);
+					if (Files.exists(overlay, LinkOption.NOFOLLOW_LINKS)) {
+						snapshotBeforeReconcile(activeTarget, snapshotted);
+						Files.deleteIfExists(overlay);
+					}
 					deletedPaths.remove(LogicalPath.normalize(item.file));
 					continue;
 				}
-				Files.deleteIfExists(overlay);
+				if (Files.exists(overlay, LinkOption.NOFOLLOW_LINKS)) {
+					snapshotBeforeReconcile(activeTarget, snapshotted);
+					Files.deleteIfExists(overlay);
+				}
 				deletedPaths.add(LogicalPath.normalize(item.file));
 				continue;
 			}
@@ -378,26 +382,47 @@ final class ClientUpdatePlanBuilder {
 			UpdatePlan.FileState state = new UpdatePlan.FileState(hash, size, true);
 			if (projection.matchesPendingGameState(item.file, state)) continue;
 			if (item.sha1.equalsIgnoreCase(state.sha1()) && item.size == state.size()) {
-				Files.deleteIfExists(overlay);
+				if (Files.exists(overlay, LinkOption.NOFOLLOW_LINKS)) {
+					snapshotBeforeReconcile(activeTarget, snapshotted);
+					Files.deleteIfExists(overlay);
+				}
 				deletedPaths.remove(LogicalPath.normalize(item.file));
 				continue;
 			}
 			if (targetItem != null && !targetItem.sha1.equalsIgnoreCase(item.sha1)) {
 				// The pack owner replaced the file: leave the player's bytes in place and let the plan install the new
 				// server version once; the update entry's captures pin the replaced bytes for the state history.
-				Files.deleteIfExists(overlay);
+				if (Files.exists(overlay, LinkOption.NOFOLLOW_LINKS)) {
+					snapshotBeforeReconcile(activeTarget, snapshotted);
+					Files.deleteIfExists(overlay);
+				}
 				deletedPaths.remove(LogicalPath.normalize(item.file));
 				continue;
 			}
+			snapshotBeforeReconcile(activeTarget, snapshotted);
 			Path object = storage.objectFile(hash);
 			if (!FileIntegrity.matchesNamed(object, size, hash, cache)) VerifiedFileTransfer.copyAtomicImmutable(live, object, size, hash, cache);
 			VerifiedFileTransfer.copyAtomic(object, overlay, size, hash, cache);
 			mutated = true;
 			deletedPaths.remove(LogicalPath.normalize(item.file));
 		}
-		if (!deletedPaths.equals(initialDeletedPaths)) mutated = true;
-		storage.writeOverlayState(activeTarget.modpackId, deletedPaths);
+		if (!deletedPaths.equals(initialDeletedPaths)) {
+			snapshotBeforeReconcile(activeTarget, snapshotted);
+			storage.writeOverlayState(activeTarget.modpackId, deletedPaths);
+			mutated = true;
+		}
 		if (mutated) projectionView.invalidateLiveSnapshot();
+	}
+
+	private void snapshotBeforeReconcile(ModpackJsons.ModpackContentFields activeTarget, boolean[] snapshotted) throws IOException {
+		if (snapshotted[0]) return;
+		snapshotted[0] = true;
+		Set<InstanceTree.Key> extra = new TreeSet<>(InstanceTree.Key.ORDER);
+		for (var item : activeTarget.list) {
+			String rel = LogicalPath.normalize(item.file);
+			if (item.editable || !ModpackPathPolicy.isActiveCanonicalMod(rel)) extra.add(new InstanceTree.Key(UpdatePlan.Root.GAME_DIR, "", rel));
+		}
+		StateHistory.snapshotIfDirty(storage, extra, ClientStateJournal.Kind.LIVE, activeTarget.modpackId, "before-reconcile");
 	}
 
 	/** A drifted file the pack owns: the drifted bytes are acquired for the state history and the live file gets the pack version back, without a review. */
@@ -416,7 +441,7 @@ final class ClientUpdatePlanBuilder {
 
 	/** Silently resets client-side drift of an unchanged server-provided non-mod file so it never becomes an update prompt; the server changing the file stays a reviewable update. Returns whether a reset happened. */
 	private boolean resetDriftedServerFile(FileCache cache, ClientProjectionView.Snapshot projection, ModpackJsons.ModpackContentFields activeTarget,
-			Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> targetItems, ModpackJsons.ModpackContentFields.ModpackContentItem item)
+			Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> targetItems, ModpackJsons.ModpackContentFields.ModpackContentItem item, boolean[] snapshotted)
 			throws IOException {
 		if (targetItems.isEmpty()) return false;
 		String relative = LogicalPath.normalize(item.file);
@@ -430,6 +455,7 @@ final class ClientUpdatePlanBuilder {
 		UpdatePlan.FileState state = new UpdatePlan.FileState(cache.getOrComputeHash(live), size, true);
 		if (projection.matchesPendingGameState(item.file, state)) return false;
 		if (state.sha1().equalsIgnoreCase(item.sha1) && packSize == state.size()) return false;
+		snapshotBeforeReconcile(activeTarget, snapshotted);
 		return resetDriftedFile(cache, item, live, state) != null;
 	}
 

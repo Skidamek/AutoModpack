@@ -2,6 +2,8 @@ package pl.skidam.automodpack_core.utils.cache;
 
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import pl.skidam.automodpack_core.utils.WindowsNatives;
@@ -19,6 +21,8 @@ final class WindowsFileStat {
 	private static final long IO_REPARSE_TAG_CLOUD_MASK = 0x0000F000L;
 
 	record Snapshot(long changeTimeNanos, String fileKey) {}
+
+	record DirectoryEntry(Path path, boolean directory, FileCache.StatSnapshot snapshot) {}
 
 	private WindowsFileStat() {}
 
@@ -73,7 +77,60 @@ final class WindowsFileStat {
 		}
 	}
 
+	/**
+	 * Bulk NTFS directory listing via {@code FileIdBothDirectoryInfo}: one directory handle open, zero per-file
+	 * {@code CreateFileW} opens, returning full {@link FileCache.StatSnapshot} (including {@code fileKey} and
+	 * {@code changeTime}) for every non-reparse entry. Returns {@code null} when the native is unavailable or the
+	 * volume does not support bulk file-ID queries so callers fall back to {@code Files.walkFileTree}.
+	 */
+	static List<DirectoryEntry> listDirectory(Path directory) {
+		if (!WindowsNatives.ensureLoaded() || directory == null) return null;
+		Object[] pair;
+		try {
+			pair = listDirectory0(directory.toAbsolutePath().normalize().toString());
+		} catch (Throwable t) {
+			return null;
+		}
+		if (pair == null || pair.length != 2 || !(pair[0] instanceof String[] names) || !(pair[1] instanceof long[] stats)) return null;
+		if (stats.length < names.length * 7) return null;
+		List<DirectoryEntry> entries = new ArrayList<>(names.length);
+		for (int i = 0; i < names.length; i++) {
+			String name = names[i];
+			if (name == null || name.isEmpty()) continue;
+			Path child = directory.resolve(name);
+			int base = i * 7;
+			long attrs = stats[base + 6];
+			boolean reparse = (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+			if (reparse) {
+				// Reparse points are rare; query the exact tag via single-file stat and never descend into them.
+				FileCache.StatSnapshot snapshot = statSnapshot(child);
+				if (snapshot != null) entries.add(new DirectoryEntry(child, false, snapshot));
+				continue;
+			}
+			boolean directoryEntry = (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0;
+			if (directoryEntry) {
+				entries.add(new DirectoryEntry(child, true, null));
+				continue;
+			}
+			long changeTimeNanos = fileTimeToNanos(stats[base]);
+			FileTime lastModified = fileTime(stats[base + 1]);
+			FileTime creation = fileTime(stats[base + 2]);
+			if (changeTimeNanos == Long.MIN_VALUE || lastModified == null || creation == null) {
+				FileCache.StatSnapshot snapshot = statSnapshot(child);
+				if (snapshot != null) entries.add(new DirectoryEntry(child, false, snapshot));
+				continue;
+			}
+			boolean regularFile = (attrs & FILE_ATTRIBUTE_DEVICE) == 0;
+			String fileKey = stats[base + 4] + ":" + stats[base + 5];
+			entries.add(new DirectoryEntry(child, false,
+					new FileCache.StatSnapshot(lastModified, creation, changeTimeNanos, stats[base + 3], fileKey, regularFile, false, false)));
+		}
+		return entries;
+	}
+
 	private static native boolean read0(String path, long[] out);
+
+	private static native Object[] listDirectory0(String path);
 
 	private static final ThreadLocal<long[]> RAW = ThreadLocal.withInitial(() -> new long[8]);
 

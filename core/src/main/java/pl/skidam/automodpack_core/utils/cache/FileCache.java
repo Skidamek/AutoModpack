@@ -4,15 +4,19 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermission;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -157,7 +161,12 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 
 	/** Git worktree identity. Named CAS objects use {@link #matchesImmutable}. */
 	public String getOrComputeHash(Path file) throws IOException {
-		return getOrComputeHashWithFingerprint(file.toAbsolutePath().normalize(), statSnapshot(file).fingerprint(), false);
+		return getOrComputeHash(file, statSnapshot(file));
+	}
+
+	/** Snapshot-carrying variant of {@link #getOrComputeHash(Path)} so directory walkers never re-stat a file. */
+	public String getOrComputeHash(Path file, StatSnapshot snapshot) throws IOException {
+		return getOrComputeHashWithFingerprint(file.toAbsolutePath().normalize(), snapshot.fingerprint(), false);
 	}
 
 	/**
@@ -168,7 +177,12 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 	 * whose bytes cannot change, and charging every such row a rehash would undo the named tripwire.
 	 */
 	public String getOrComputeHashEditable(Path file) throws IOException {
-		return getOrComputeHashWithFingerprint(file.toAbsolutePath().normalize(), statSnapshot(file).fingerprint(), true);
+		return getOrComputeHashEditable(file, statSnapshot(file));
+	}
+
+	/** Snapshot-carrying variant of {@link #getOrComputeHashEditable(Path)} so directory walkers never re-stat a file. */
+	public String getOrComputeHashEditable(Path file, StatSnapshot snapshot) throws IOException {
+		return getOrComputeHashWithFingerprint(file.toAbsolutePath().normalize(), snapshot.fingerprint(), true);
 	}
 
 	/** Full-read identity for explicit fsck. Hot paths use {@link #getOrComputeHash(Path)}. */
@@ -293,6 +307,128 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 	public boolean matchesImmutable(Path file, long expectedSize, String expectedSha1) throws IOException {
 		if (!HashUtils.isSha1(expectedSha1)) return false;
 		return matchesImmutable(file, expectedSize, expectedSha1, statSnapshot(file));
+	}
+
+	/** Pure in-memory lookup against the full worktree tripwire (including ctime/changeTime) without touching disk on miss. */
+	public String getWorktreeHashCachedOnly(Path file, StatSnapshot snapshot, boolean editable) {
+		if (snapshot == null || !snapshot.isTrackedRegularFile()) return null;
+		Path absPath = file.toAbsolutePath().normalize();
+		String pathKey = absPath.toString();
+		synchronized (lock(pathKey)) {
+			CachedFile cached = readRecord(pathKey);
+			if (isCacheValid(cached, snapshot.fingerprint(), editable)) return cached.contentHash();
+			return null;
+		}
+	}
+
+	/** Pure in-memory lookup against the named-object tripwire without touching disk on miss. */
+	public String getImmutableHashCachedOnly(Path file, StatSnapshot snapshot) {
+		if (snapshot == null || !snapshot.isTrackedRegularFile()) return null;
+		Path absPath = file.toAbsolutePath().normalize();
+		String pathKey = absPath.toString();
+		synchronized (lock(pathKey)) {
+			CachedFile cached = readRecord(pathKey);
+			FileFingerprint fingerprint = snapshot.fingerprint();
+			if (immutableStatsMatch(cached, fingerprint) && !isRacyTimestamp(cached, fingerprint)) return cached.contentHash();
+			return null;
+		}
+	}
+
+	/** Pure in-memory check against the named-object tripwire without reading the file on miss. */
+	public boolean matchesImmutableCachedOnly(Path file, long expectedSize, String expectedSha1, StatSnapshot snapshot) {
+		if (!HashUtils.isSha1(expectedSha1)) return false;
+		if (snapshot == null || !snapshot.isTrackedRegularFile() || snapshot.size() != expectedSize) return false;
+		String cached = getImmutableHashCachedOnly(file, snapshot);
+		return cached != null && expectedSha1.equalsIgnoreCase(cached);
+	}
+
+	/** Seeds an immutable record from an already-verified snapshot (such as an inode match against CAS). */
+	public void seedImmutable(Path file, StatSnapshot snapshot, String sha1) {
+		if (!HashUtils.isSha1(sha1) || snapshot == null || !snapshot.isTrackedRegularFile()) return;
+		Path absPath = file.toAbsolutePath().normalize();
+		String pathKey = absPath.toString();
+		FileFingerprint fp = snapshot.fingerprint();
+		synchronized (lock(pathKey)) {
+			writeRecord(pathKey, new CachedFile(pathKey, HashUtils.normalizeSha1(sha1), fp.lastModifiedNanos(), fp.creationTimeNanos(), fp.changeTimeNanos(), fp.size(), fp.fileKey(),
+					validatedAt(fp.lastModifiedNanos()), null));
+		}
+	}
+
+	@FunctionalInterface
+	public interface FileVisitor {
+		void visit(Path file, StatSnapshot snapshot) throws IOException;
+	}
+
+	/** Full tree visitor for callers (like {@code ProjectionConvergence}) that also need subdirectories and non-regular entries. */
+	public interface TreeVisitor {
+		default void directory(Path directory) throws IOException {}
+
+		void regularFile(Path file, StatSnapshot snapshot) throws IOException;
+
+		default void other(Path path, StatSnapshot snapshot) throws IOException {}
+	}
+
+	/**
+	 * Walks every tracked regular file under {@code root} without following symlinks or junctions, delivering a full
+	 * {@link StatSnapshot} per file. On Windows NTFS this uses bulk {@code FileIdBothDirectoryInfo} (one directory
+	 * handle per directory, zero per-file {@code CreateFileW} opens); elsewhere it falls back to {@code Files.walkFileTree}.
+	 */
+	public static void walkRegularFiles(Path root, FileVisitor visitor) throws IOException {
+		walkTree(root, visitor::visit);
+	}
+
+	/** Walks {@code root} delivering subdirectories, tracked regular files (with full {@link StatSnapshot}), and non-regular entries. */
+	public static void walkTree(Path root, TreeVisitor visitor) throws IOException {
+		if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) return;
+		ArrayDeque<Path> directories = new ArrayDeque<>();
+		directories.push(root);
+		while (!directories.isEmpty()) {
+			Path dir = directories.pop();
+			List<WindowsFileStat.DirectoryEntry> nativeEntries = WindowsFileStat.listDirectory(dir);
+			if (nativeEntries == null) {
+				walkTreeFallback(dir, visitor);
+				continue;
+			}
+			for (WindowsFileStat.DirectoryEntry entry : nativeEntries) {
+				if (entry.directory()) {
+					visitor.directory(entry.path());
+					directories.push(entry.path());
+				} else if (entry.snapshot() != null && entry.snapshot().isTrackedRegularFile()) {
+					visitor.regularFile(entry.path(), entry.snapshot());
+				} else {
+					visitor.other(entry.path(), entry.snapshot());
+				}
+			}
+		}
+	}
+
+	private static void walkTreeFallback(Path root, TreeVisitor visitor) throws IOException {
+		Files.walkFileTree(root, new SimpleFileVisitor<>() {
+			@Override
+			public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) throws IOException {
+				if (!directory.equals(root)) {
+					StatSnapshot snapshot = statSnapshot(directory);
+					if (snapshot.isRedirectingLink()) {
+						visitor.other(directory, snapshot);
+						return FileVisitResult.SKIP_SUBTREE;
+					}
+					visitor.directory(directory);
+				}
+				return FileVisitResult.CONTINUE;
+			}
+
+			@Override
+			public FileVisitResult visitFile(Path path, BasicFileAttributes attributes) throws IOException {
+				if (!attributes.isRegularFile() || attributes.isSymbolicLink()) {
+					visitor.other(path, null);
+					return FileVisitResult.CONTINUE;
+				}
+				StatSnapshot snapshot = statSnapshot(path);
+				if (snapshot.isTrackedRegularFile()) visitor.regularFile(path, snapshot);
+				else visitor.other(path, snapshot);
+				return FileVisitResult.CONTINUE;
+			}
+		});
 	}
 
 	/** Snapshot-carrying variant so a caller holding one fused stat answers the whole question from it. */

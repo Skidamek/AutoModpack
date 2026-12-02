@@ -5,10 +5,9 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
+import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -111,47 +110,36 @@ final class ProjectionLoader {
 		}
 
 		Set<String> editableActiveModPaths = new HashSet<>();
-		Map<String, String> manifestModHashes = new HashMap<>();
 		ModpackJsons.ModpackContentFields target = storedTarget.get();
 		if (target != null && target.list != null) for (var item : target.list) {
+			if (!item.editable) continue;
 			final String relative;
 			try {
 				relative = LogicalPath.normalize(item.file);
 			} catch (IllegalArgumentException invalid) {
 				continue;
 			}
-			if (ModpackPathPolicy.isActiveCanonicalMod(relative)) {
-				if (item.editable) editableActiveModPaths.add(relative);
-				if (item.sha1 != null && !item.sha1.isBlank()) manifestModHashes.put(relative, item.sha1);
-			}
+			if (ModpackPathPolicy.isActiveCanonicalMod(relative)) editableActiveModPaths.add(relative);
 		}
-		var activeState = storage.readActiveState();
-		boolean trustAttachedManifest = activeState != null && !activeState.detached && ProjectionAvailability.stateStanding(storage.gameDirectory()).none();
 		ClientConfigJsons.ClientConfigFieldsV3 currentConfig = storage.clientConfig().current();
 		List<String> pinnedModIds = currentConfig == null || currentConfig.pinnedModIds == null ? List.of() : currentConfig.pinnedModIds;
 		Path activeModsDirectory = storage.activePath(ModpackPathPolicy.MODS_ROOT).toAbsolutePath().normalize();
 		Set<String> liveModPaths = new HashSet<>();
 		List<ModpackLoadSelection.Jar> projectionJars = new ArrayList<>();
 		if (Files.isDirectory(activeModsDirectory, LinkOption.NOFOLLOW_LINKS)) {
-			try (Stream<Path> activeMods = Files.walk(activeModsDirectory)) {
-				for (Path path : activeMods.filter(JarUtils::isRegularJar).toList()) {
+			try {
+				FileCache.walkRegularFiles(activeModsDirectory, (path, snapshot) -> {
+					if (!path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar")) return;
 					String relative = activeModLogicalPath(activeModsDirectory, path);
-					if (relative == null) continue;
+					if (relative == null) return;
 					if (Files.isRegularFile(storage.gamePath(relative), LinkOption.NOFOLLOW_LINKS)) liveModPaths.add(relative);
 					Path jar = storage.activePath(relative);
-					String knownSha1 = trustAttachedManifest ? manifestModHashes.get(relative) : null;
-					String hash;
-					FileInspection.Mod inspected;
-					if (knownSha1 != null) {
-						hash = knownSha1;
-						inspected = modCache.getCachedModOrNull(knownSha1, jar);
-						if (inspected == null) inspected = modCache.getModOrNull(jar, knownSha1, cache);
-					} else {
-						hash = cache.getOrComputeHashEditable(jar);
-						inspected = modCache.getModOrNull(jar, hash, cache);
-					}
+					String hash = cache.getImmutableHashCachedOnly(jar, snapshot);
+					if (hash == null) hash = cache.getOrComputeHashEditable(jar, snapshot);
+					FileInspection.Mod inspected = modCache.getCachedModOrNull(hash, jar);
+					if (inspected == null) inspected = modCache.getModOrNull(jar, hash, cache);
 					projectionJars.add(new ModpackLoadSelection.Jar(jar, relative, hash, editableActiveModPaths.contains(relative), inspected == null ? Set.of() : inspected.IDs()));
-				}
+				});
 			} catch (IOException e) {
 				LOGGER.error("Failed to list modpack mods directory", e);
 			}

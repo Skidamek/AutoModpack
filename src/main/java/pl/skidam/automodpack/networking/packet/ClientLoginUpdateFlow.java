@@ -21,7 +21,6 @@ import pl.skidam.automodpack_core.auth.ConnectionStore;
 import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.client.ManifestFetcher;
 import pl.skidam.automodpack_core.client.ModpackUpdater;
-import pl.skidam.automodpack_core.client.ModpackUtils;
 import pl.skidam.automodpack_core.config.ConnectionJsons;
 import pl.skidam.automodpack_core.config.GenerationJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
@@ -318,9 +317,7 @@ final class ClientLoginUpdateFlow {
 	 */
 	private static LoginUpdateResponse syncDuringLogin(ClientHandshakePacketListenerImpl handler, ClientStorage storage, ModpackUpdater updater,
 			SelectedModpackTarget selectedTarget, boolean alreadyDisconnected) throws Exception {
-		ModpackJsons.ModpackContentFields serverModpackContent = selectedTarget.flatTarget();
-		ModpackUtils.UpdateCheckResult updateCheckResult = ModpackUtils.isUpdate(serverModpackContent, storage);
-		if (!updater.requiresUpdateBeforeLogin(updateCheckResult)) {
+		if (!updater.requiresUpdateBeforeLogin()) {
 			updater.close();
 			if (alreadyDisconnected) ScreenImpl.multiplayer();
 			return alreadyDisconnected ? LoginUpdateResponse.UPDATE_REQUIRED : LoginUpdateResponse.CONTINUE;

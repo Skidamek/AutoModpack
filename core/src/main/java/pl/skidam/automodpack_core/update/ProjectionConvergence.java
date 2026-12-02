@@ -4,12 +4,9 @@ import java.io.IOException;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.FileStore;
-import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.SimpleFileVisitor;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -319,7 +316,7 @@ final class ProjectionConvergence {
 	/** One lstat walk of {@code active/}: exact names, nothing followed. */
 	private record Observation(Map<String, Observed> files, Map<String, Path> others, Map<String, Path> directories) {}
 
-	private record Observed(Path path, BasicFileAttributes attributes) {}
+	private record Observed(Path path, long size, Object fileKey, FileCache.StatSnapshot snapshot) {}
 
 	private Observation observe() throws IOException {
 		Path active = storage.activeDirectory();
@@ -329,24 +326,23 @@ final class ProjectionConvergence {
 		if (!Files.exists(active, LinkOption.NOFOLLOW_LINKS)) return new Observation(files, others, directories);
 		if (!Files.isDirectory(active, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Active client projection is not a directory: " + active);
 		if (FileTrees.isRedirectingLink(active)) throw new IOException("Active client projection is a symbolic link: " + active);
-		Files.walkFileTree(active, new SimpleFileVisitor<>() {
+		FileCache.walkTree(active, new FileCache.TreeVisitor() {
 			@Override
-			public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) throws IOException {
-				if (!directory.equals(active)) {
-					// A junction is a directory to Java and the walk would descend into its target; refuse before that,
-					// so no external file can enter the observation and be planned as a removal.
-					if (FileTrees.isRedirectingLink(directory)) throw new IOException("Active client projection contains a symbolic link: " + directory);
-					directories.put(relative(active, directory), directory);
-				}
-				return FileVisitResult.CONTINUE;
+			public void directory(Path directory) {
+				directories.put(relative(active, directory), directory);
 			}
 
 			@Override
-			public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
-				String relative = relative(active, file);
-				if (attributes.isRegularFile()) files.put(relative, new Observed(file, attributes));
-				else others.put(relative, file);
-				return FileVisitResult.CONTINUE;
+			public void regularFile(Path file, FileCache.StatSnapshot snapshot) {
+				files.put(relative(active, file), new Observed(file, snapshot.size(), snapshot.fileKey(), snapshot));
+			}
+
+			@Override
+			public void other(Path path, FileCache.StatSnapshot snapshot) throws IOException {
+				// A junction is a directory to Java and a walk would descend into its target; refuse before that,
+				// so no external file can enter the observation and be planned as a removal.
+				if (snapshot != null && snapshot.junction()) throw new IOException("Active client projection contains a symbolic link: " + path);
+				others.put(relative(active, path), path);
 			}
 		});
 		return new Observation(files, others, directories);
@@ -436,17 +432,22 @@ final class ProjectionConvergence {
 
 	/** V3: the observed file is the target object's inode; without file keys, the cache's identity answers. */
 	private boolean isObject(Observed current, ProjectionState.Row row) {
-		if (current.attributes().size() != row.size()) return false;
+		if (current.size() != row.size()) return false;
+		if (current.snapshot() != null && cache.matchesImmutableCachedOnly(current.path(), row.size(), row.sha1(), current.snapshot())) return true;
 		Object key = fileKeyOf(current);
 		Object objectKey = objectKey(row.sha1());
-		if (key != null && key.equals(objectKey)) return true;
+		if (key != null && key.equals(objectKey)) {
+			if (current.snapshot() != null) cache.seedImmutable(current.path(), current.snapshot(), row.sha1());
+			return true;
+		}
 		// A verified copy (no hard links on FAT, or a store on another volume) answers to the record seeded when it landed.
-		return FileIntegrity.matchesObject(current.path(), storage.objectFile(row.sha1()), row.size(), row.sha1(), cache);
+		return current.snapshot() != null
+				? FileIntegrity.matchesObject(current.path(), current.snapshot(), storage.objectFile(row.sha1()), row.size(), row.sha1(), cache)
+				: FileIntegrity.matchesObject(current.path(), storage.objectFile(row.sha1()), row.size(), row.sha1(), cache);
 	}
 
 	private Object fileKeyOf(Observed current) {
-		Object key = current.attributes().fileKey();
-		if (key != null) return key;
+		if (current.fileKey() != null) return current.fileKey();
 		// On Windows, BasicFileAttributes.fileKey() is always null; FileCache.statSnapshot() uses WindowsFileStat to return the real NTFS volume:index key.
 		try {
 			return FileCache.statSnapshot(current.path()).fileKey();
@@ -458,11 +459,8 @@ final class ProjectionConvergence {
 	private Object objectKey(String sha1) {
 		return objectKeys.computeIfAbsent(sha1, hash -> {
 			try {
-				Path object = storage.objectFile(hash);
-				BasicFileAttributes attributes = Files.readAttributes(object, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-				if (!attributes.isRegularFile()) return null;
-				if (attributes.fileKey() != null) return attributes.fileKey();
-				return FileCache.statSnapshot(object).fileKey();
+				FileCache.StatSnapshot snapshot = FileCache.statSnapshot(storage.objectFile(hash));
+				return snapshot.isTrackedRegularFile() ? snapshot.fileKey() : null;
 			} catch (IOException e) {
 				return null;
 			}
@@ -484,7 +482,7 @@ final class ProjectionConvergence {
 				LOGGER.warn("Not keeping {} in the projection fallback: its name is no pack path", current.path());
 				continue;
 			}
-			long size = current.attributes().size();
+			long size = current.size();
 			String hint = hints.get(entry.getKey());
 			ProjectionState.Row row;
 			if (HashUtils.isSha1(hint) && isObject(current, new ProjectionState.Row(entry.getKey(), hint, size))) {

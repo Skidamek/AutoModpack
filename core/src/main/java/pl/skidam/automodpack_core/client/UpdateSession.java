@@ -162,11 +162,11 @@ final class UpdateSession implements UpdateAttempt {
 		return UpdateReviewPolicy.requiresPlayerReview(false, installedTarget, prepared.plan().packTarget(), hasPlanImpact(prepared));
 	}
 
-	boolean requiresUpdateBeforeLogin(ModpackUtils.UpdateCheckResult result) throws Exception {
-		if (result == null || result.requiresUpdate()) return true;
+	boolean requiresUpdateBeforeLogin() throws Exception {
 		if (storage.readActiveState() == null || !Files.isDirectory(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS)) return true;
 		try (var cache = FileCache.open(storage.fileCacheFile())) {
 			ClientProjectionView projectionView = ClientProjectionView.observe(storage);
+			if (ModpackUtils.isUpdate(target.flatTarget(), storage, projectionView, cache).requiresUpdate()) return true;
 			planBuilder.reconcileEditableState(cache, projectionView, target.flatTarget());
 			// The estimate plan this check used to build answered three questions, and the byte-level verdict above
 			// already proved the live tree equals the target, so no plan is needed to answer them: is there an
