@@ -40,6 +40,7 @@ import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
 import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.ImmutableFiles;
 import pl.skidam.automodpack_core.utils.PlatformUtils;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
 
@@ -770,7 +771,7 @@ class SyncTransitionsTest {
 		Client client = client();
 		client.write(F, "player");
 		client.apply(pack(client, "packaa1", Map.of(F, file("a"))));
-		Files.delete(client.storage.objectFile(HashUtils.sha1("player".getBytes(StandardCharsets.UTF_8))));
+		ImmutableFiles.deleteIfExists(client.storage.objectFile(HashUtils.sha1("player".getBytes(StandardCharsets.UTF_8))));
 
 		client.remove();
 

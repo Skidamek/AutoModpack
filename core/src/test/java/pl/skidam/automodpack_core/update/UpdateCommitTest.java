@@ -1001,7 +1001,7 @@ class UpdateCommitTest {
 				"The plan must remove the file the next generation dropped");
 
 		// The delete prefix applies for real; the rebuilt plan then observes a world where it is already done.
-		Files.delete(storage.activePath("mods/gone.jar"));
+		ImmutableFiles.deleteIfExists(storage.activePath("mods/gone.jar"));
 		UpdatePlan rebuilt = UpdatePlanner.plan(new UpdatePlanner.Input(installed.flatTarget(), next.flatTarget(),
 				Map.of(new UpdatePlan.FileKey(Root.PROJECTION, "mods/keep.jar"), keepState),
 				Set.of(), List.of(), List.of(), List.of(), List.of(), null, clientConfig(next.manifest().modpackId()), null));
@@ -1121,7 +1121,7 @@ class UpdateCommitTest {
 				List.of(new ProjectedFile(Root.PROJECTION, restoredPath, true, serverHash, serverBytes.length),
 						new ProjectedFile(Root.GAME_DIR, restoredPath, true, serverHash, serverBytes.length)));
 		assertTrue(UpdateTestFixtures.commit(storage, installedPlan, installed) instanceof UpdateCommit.Applied);
-		Files.delete(storage.objectFile(serverHash));
+		ImmutableFiles.deleteIfExists(storage.objectFile(serverHash));
 
 		Map<String, InstanceTree.TrackedFile> baseline = Map.of(restoredPath, new InstanceTree.TrackedFile(Root.GAME_DIR, "", restoredPath, baselineHash, baselineBytes.length));
 		ModpackJsons.CompleteModpackContentFields targetFields = UpdateTestFixtures.fields("config/pack-b.json", "config", false, targetHash, targetBytes.length);
@@ -1181,7 +1181,7 @@ class UpdateCommitTest {
 				storage.overlayDigest(target.manifest().modpackId()), new PlannedAgainst(clientConfig(target.manifest().modpackId()), target.flatTarget().ownershipLedger));
 		// The removal confirm is a consent moment: wanting the pack gone is recorded before anything moves.
 		storage.selections().remove(target.manifest().modpackId());
-		Files.delete(storage.objectFile(hash));
+		ImmutableFiles.deleteIfExists(storage.objectFile(hash));
 
 		assertTrue(commits.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null)) instanceof UpdateCommit.Applied);
 		assertFalse(Files.exists(live));

@@ -1,11 +1,11 @@
 package pl.skidam.automodpack_core.modpack.candidate;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Objects;
 
 import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.ImmutableFiles;
 
 /** A verified temporary snapshot that is owned by a {@link ModpackCandidate} until promotion. */
 public record StagedObject(String sha1, long size, Path stagedPath) {
@@ -17,6 +17,6 @@ public record StagedObject(String sha1, long size, Path stagedPath) {
 	}
 
 	public void delete() throws IOException {
-		Files.deleteIfExists(stagedPath);
+		ImmutableFiles.deleteIfExists(stagedPath);
 	}
 }

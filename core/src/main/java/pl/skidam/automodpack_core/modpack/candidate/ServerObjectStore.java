@@ -72,8 +72,8 @@ public final class ServerObjectStore {
 		FileTrees.forceFile(object.stagedPath());
 		ImmutableFilePublisher.publishFile(object.stagedPath(), destination, path -> requireSize(path, object), false);
 		touchedDirectories.add(destination.getParent());
-		ImmutableFiles.protect(destination);
 		object.delete();
+		ImmutableFiles.protect(destination);
 		if (cache != null) cache.overwriteCache(destination, object.sha1());
 	}
 

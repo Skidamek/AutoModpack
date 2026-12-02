@@ -31,6 +31,7 @@ import org.junit.jupiter.api.io.TempDir;
 import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.client.BootRecovery;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
+import pl.skidam.automodpack_core.utils.ImmutableFiles;
 import pl.skidam.automodpack_core.utils.PlatformUtils;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
 
@@ -336,7 +337,7 @@ class ProjectionConvergenceTest {
 			Path jar = storage.activePath("mods/beta.jar");
 			Path copy = temporaryDirectory.resolve("copy.jar");
 			Files.copy(jar, copy);
-			Files.delete(jar);
+			ImmutableFiles.deleteIfExists(jar);
 			Files.move(copy, jar);
 			assertFalse(FileIntegrity.sameInode(jar, storage.objectFile(rows(storage, Map.of("mods/beta.jar", "beta")).get(0).sha1())));
 			cache.overwriteCache(jar, rows(storage, Map.of("mods/beta.jar", "beta")).get(0).sha1());

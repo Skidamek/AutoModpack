@@ -50,6 +50,7 @@ import pl.skidam.automodpack_core.update.HeldFiles;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
 import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.ImmutableFiles;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /**
@@ -195,7 +196,7 @@ class StackedInGameActionsTest {
 		Instance instance = install(temporaryDirectory);
 		SelectedModpackTarget first = generation(instance.storage, instance.installed, 1, INSTALLED_LOADER);
 		assertHeld(instance, instance.update(first));
-		Files.delete(instance.storage.objectFile(HashUtils.sha1(bytes(MANAGED, 1))));
+		ImmutableFiles.deleteIfExists(instance.storage.objectFile(HashUtils.sha1(bytes(MANAGED, 1))));
 
 		for (int boot = 0; boot < 2; boot++) {
 			assertFalse(new BootRecovery(instance.storage, TestEnvironment.noopLoader()).recover().bootAsIs(), "the boot goes on to sync");

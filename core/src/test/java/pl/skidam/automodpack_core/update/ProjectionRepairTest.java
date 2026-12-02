@@ -211,7 +211,7 @@ class ProjectionRepairTest {
 		commit(storage);
 		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
-			Files.delete(storage.activePath("mods/beta.jar"));
+			ImmutableFiles.deleteIfExists(storage.activePath("mods/beta.jar"));
 			Files.writeString(storage.activePath("mods/beta.jar"), "player patched", StandardCharsets.UTF_8);
 			Files.writeString(storage.transactionFile(), "{}", StandardCharsets.UTF_8);
 			Files.writeString(storage.projectionStateFile(), "{torn", StandardCharsets.UTF_8);

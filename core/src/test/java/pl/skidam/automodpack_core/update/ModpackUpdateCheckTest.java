@@ -20,6 +20,7 @@ import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
 import pl.skidam.automodpack_core.update.UpdatePlan.ProjectedFile;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.ImmutableFiles;
 
 /** The join verdict reads the committed projection, not the game-dir copies a running mod may rewrite at will. */
 class ModpackUpdateCheckTest {
@@ -48,7 +49,7 @@ class ModpackUpdateCheckTest {
 
 		// Tampering with the committed projection itself is still a repair-worthy update.
 		Path activeCopy = storage.activePath("config/durw/cache.db");
-		Files.delete(activeCopy);
+		ImmutableFiles.deleteIfExists(activeCopy);
 		Files.write(activeCopy, "tampered".getBytes(StandardCharsets.UTF_8));
 		assertTrue(ModpackUtils.isUpdate(serverContent, storage).requiresUpdate());
 	}

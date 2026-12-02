@@ -71,6 +71,7 @@ class ValidatedSourcesTest {
 			Path replacement = temporaryDirectory.resolve("replacement");
 			Files.write(replacement, bytes("other bytes"));
 			Files.setLastModifiedTime(replacement, mtime);
+			ImmutableFiles.unprotect(source);
 			Files.move(replacement, source, StandardCopyOption.REPLACE_EXISTING);
 			assertFalse(sources.matches(source, content.length, hash), "a replaced inode invalidates the record");
 			assertThrows(IOException.class, () -> sources.require(source, content.length, hash));
@@ -88,6 +89,7 @@ class ValidatedSourcesTest {
 			assertTrue(sources.matches(source, content.length, hash));
 			Path replacement = temporaryDirectory.resolve("replacement");
 			Files.write(replacement, content);
+			ImmutableFiles.unprotect(source);
 			Files.move(replacement, source, StandardCopyOption.REPLACE_EXISTING);
 			assertTrue(sources.matches(source, content.length, hash), "a new inode with the right bytes is proved again");
 		}

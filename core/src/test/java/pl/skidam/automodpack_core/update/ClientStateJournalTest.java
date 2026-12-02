@@ -180,7 +180,7 @@ class ClientStateJournalTest {
 
 		storage.clearActiveState();
 		storage.selections().remove(document.manifest().modpackId());
-		Files.delete(projected);
+		ImmutableFiles.deleteIfExists(projected);
 		InstanceTree removed = InstanceTree.of(LiveIdentity.empty(), List.of());
 		removed.write(storage);
 		journal.append(removed.sha1(), Kind.REMOVAL, document.manifest().modpackId(), "remove");
@@ -199,7 +199,7 @@ class ClientStateJournalTest {
 
 		storage.clearActiveState();
 		storage.selections().remove(document.manifest().modpackId());
-		Files.delete(projected);
+		ImmutableFiles.deleteIfExists(projected);
 		journal = ClientStateJournal.open(storage);
 		journal.append(removed.sha1(), Kind.REMOVAL, document.manifest().modpackId(), "remove-again");
 		generations.forgetModpack(document.manifest().modpackId());
