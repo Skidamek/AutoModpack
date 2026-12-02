@@ -62,7 +62,7 @@ public final class ClientGenerationStore {
 	}
 
 	/** Every modpack id with a local journal mirror, consent or not: the mirror is cache a head fetch writes, never a record of an install. */
-	List<String> mirroredPackIds() throws IOException {
+	public List<String> mirroredPackIds() throws IOException {
 		Path root = storage.historyDirectory();
 		if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return List.of();
 		FileTrees.requireDirectory(root, "client journal mirrors");
@@ -79,7 +79,7 @@ public final class ClientGenerationStore {
 
 	/** Every installed pack: fetched from a server AND locally consented. A fetch alone is cache; only {@link #hasLocalState} is an install. */
 	public List<String> installedPackIds() throws IOException {
-		return installedPackIds(storage.readActiveState(), new ClientSelectionStore(storage.selectionFile()));
+		return installedPackIds(storage.readActiveState(), storage.selections());
 	}
 
 	/** One shared-state read per discovery pass: the active pointer and the selection file are parsed for every pack otherwise. */
@@ -95,7 +95,7 @@ public final class ClientGenerationStore {
 	 * review starts. Deactivation keeps the selection, so a deactivated pack is still not a first install; removal forgets both.
 	 */
 	public boolean hasLocalState(String modpackId) throws IOException {
-		return hasLocalState(modpackId, storage.readActiveState(), new ClientSelectionStore(storage.selectionFile()));
+		return hasLocalState(modpackId, storage.readActiveState(), storage.selections());
 	}
 
 	public boolean hasLocalState(String modpackId, ClientStorageJsons.ClientGenerationStateFields activeState, ClientSelectionStore selections) throws IOException {
@@ -117,7 +117,7 @@ public final class ClientGenerationStore {
 			throw new IOException("This instance runs installed modpack " + activeState.modpackId + ", so it cannot generate a pack of its own");
 		PackOwnedFiles.Builder owned = PackOwnedFiles.builder();
 		StateHistory.addPackHeldRows(storage, owned);
-		for (String modpackId : installedPackIds(activeState, new ClientSelectionStore(storage.selectionFile()))) {
+		for (String modpackId : installedPackIds(activeState, storage.selections())) {
 			PackDocument newest = readableNewest(modpackId, activeState);
 			if (newest == null) continue;
 			for (OwnershipLedger.Entry entry : newest.ownershipLedger().entries().values())
@@ -298,7 +298,7 @@ public final class ClientGenerationStore {
 	private Optional<SelectionIntent> appliedSelection(ClientStorageJsons.ClientGenerationStateFields state, String modpackId) throws IOException {
 		String normalizedModpackId = ModpackId.requireValid(modpackId);
 		if (state == null || !normalizedModpackId.equals(state.modpackId)) return Optional.empty();
-		if (state.selection == null) return new ClientSelectionStore(storage.selectionFile()).get(normalizedModpackId);
+		if (state.selection == null) return storage.selections().get(normalizedModpackId);
 		return Optional.of(state.selection.toIntent());
 	}
 
@@ -370,7 +370,7 @@ public final class ClientGenerationStore {
 		} catch (IOException unavailable) {
 			return false;
 		}
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			for (var pathEntry : ContentTree.fromManifest(manifest).files().entrySet()) {
 				for (ContentTree.ContentFile file : pathEntry.getValue()) {
 					if (FileIntegrity.matchesNamed(storage.objectFile(file.sha1()), file.size(), file.sha1(), cache)) continue;
@@ -415,8 +415,11 @@ public final class ClientGenerationStore {
 		if (Files.exists(storage.transactionFile(), LinkOption.NOFOLLOW_LINKS)) throw new IOException("Cannot forget a modpack while an update transaction is active");
 		ClientStorageJsons.ClientGenerationStateFields activeState = storage.readActiveState();
 		if (activeState != null && normalizedModpackId.equals(activeState.modpackId)) throw new IOException("Cannot forget the active modpack");
-		new ClientSelectionStore(storage.selectionFile()).remove(normalizedModpackId);
+		storage.selections().remove(normalizedModpackId);
 		RelayConsent.setRelayed(storage, normalizedModpackId, false);
+		if (storage.stateStore().read().compactionReceipts.containsKey(normalizedModpackId)) {
+			storage.stateStore().update(state -> state.compactionReceipts.remove(normalizedModpackId));
+		}
 		GeneratedCopyState.removePack(storage, normalizedModpackId);
 		storage.clearOverlay(normalizedModpackId);
 		if (!StateHistory.referencedModpackIdsLocked(storage).contains(normalizedModpackId)) FileTrees.delete(storage.historyPackDirectory(normalizedModpackId));
@@ -521,25 +524,22 @@ public final class ClientGenerationStore {
 		fields.compactedAt = receipt.compactedAt().toString();
 		fields.reclaimedObjectCount = receipt.reclaimedObjectCount();
 		fields.reclaimedObjectBytes = receipt.reclaimedObjectBytes();
-		ConfigTools.writeAtomic(storage.historyCompactionReceiptFile(modpackId), fields);
+		storage.stateStore().update(state -> state.compactionReceipts.put(modpackId, fields));
 		return receipt;
 	}
 
 	/** The stored boundary marker of one pack's last manual compaction, or empty when the pack was never compacted. */
 	public Optional<CompactionReceipt> compactionReceipt(String modpackId) throws IOException {
 		String normalizedModpackId = ModpackId.requireValid(modpackId);
-		Path file = storage.historyCompactionReceiptFile(normalizedModpackId);
-		if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return Optional.empty();
-		if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Client compaction receipt is not a regular file: " + file);
-		ClientStorageJsons.ClientCompactionReceiptFields fields = ConfigTools.read(file, ClientStorageJsons.ClientCompactionReceiptFields.class)
-				.orElseThrow(() -> new IOException("Client compaction receipt is empty: " + file));
+		ClientStorageJsons.ClientCompactionReceiptFields fields = storage.stateStore().read().compactionReceipts.get(normalizedModpackId);
+		if (fields == null) return Optional.empty();
 		if (!normalizedModpackId.equals(fields.modpackId) || fields.boundarySeq < 1 || fields.reclaimedObjectCount < 0 || fields.reclaimedObjectBytes < 0 || fields.compactedAt == null)
-			throw new IOException("Client compaction receipt identity is invalid: " + file);
+			throw new IOException("Client compaction receipt identity is invalid for " + normalizedModpackId);
 		Instant compactedAt;
 		try {
 			compactedAt = Instant.parse(fields.compactedAt);
 		} catch (RuntimeException e) {
-			throw new IOException("Client compaction receipt instant is invalid: " + file, e);
+			throw new IOException("Client compaction receipt instant is invalid for " + normalizedModpackId, e);
 		}
 		return Optional.of(new CompactionReceipt(normalizedModpackId, fields.boundarySeq, compactedAt, fields.reclaimedObjectCount, fields.reclaimedObjectBytes));
 	}
@@ -613,7 +613,7 @@ public final class ClientGenerationStore {
 
 	/** The restored tree's own group choice, with the platform the player's stored desire carries; claims are never rewritten here. */
 	private SelectionIntent appliedSelection(InstanceTree.LiveIdentity identity, String modpackId) {
-		SelectionIntent stored = new ClientSelectionStore(storage.selectionFile()).get(modpackId).orElse(null);
+		SelectionIntent stored = storage.selections().get(modpackId).orElse(null);
 		SelectionIntent applied = identity.selection() == null ? stored : identity.selection();
 		if (applied == null) return SelectionIntent.DEFAULTS;
 		return stored == null ? applied : applied.withPlatform(stored.platform());
@@ -672,7 +672,7 @@ public final class ClientGenerationStore {
 			LOGGER.warn("Leaving the active projection protected: the managed root is a symbolic link: {}", active);
 			return;
 		}
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			Files.walkFileTree(active, new SimpleFileVisitor<>() {
 				@Override
 				public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) {
@@ -708,7 +708,7 @@ public final class ClientGenerationStore {
 		int relinked = 0;
 		int keptCopies = 0;
 		IOException firstLinkFailure = null;
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			for (Path file : projectionFiles(active)) {
 				try {
 					// A sealed file cannot be rewritten in place, so the immutable tripwire answers it from one stat; an

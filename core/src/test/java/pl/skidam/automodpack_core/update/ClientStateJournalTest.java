@@ -29,7 +29,6 @@ import pl.skidam.automodpack_core.loader.LoaderManagerService.EnvironmentType;
 import pl.skidam.automodpack_core.loader.LoaderManagerService.ModPlatform;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
-import pl.skidam.automodpack_core.modpack.group.ClientSelectionStore;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
@@ -169,7 +168,7 @@ class ClientStateJournalTest {
 		TestPacks.stageGeneration(storage, document);
 		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
 		storage.writeActiveState(document, selection);
-		new ClientSelectionStore(storage.selectionFile()).put(document.manifest().modpackId(), selection);
+		storage.selections().put(document.manifest().modpackId(), selection);
 		InstanceTree installed = InstanceTree.of(new LiveIdentity(document.manifest().modpackId(), document.contentToken(), false, selection, List.of()),
 				List.of(new TrackedFile(Root.PROJECTION, "", "config/pack.txt", hash, bytes.length)));
 		installed.write(storage);
@@ -180,7 +179,7 @@ class ClientStateJournalTest {
 		Files.write(projected, bytes);
 
 		storage.clearActiveState();
-		new ClientSelectionStore(storage.selectionFile()).remove(document.manifest().modpackId());
+		storage.selections().remove(document.manifest().modpackId());
 		Files.delete(projected);
 		InstanceTree removed = InstanceTree.of(LiveIdentity.empty(), List.of());
 		removed.write(storage);
@@ -199,7 +198,7 @@ class ClientStateJournalTest {
 		assertNull(storage.readActiveState());
 
 		storage.clearActiveState();
-		new ClientSelectionStore(storage.selectionFile()).remove(document.manifest().modpackId());
+		storage.selections().remove(document.manifest().modpackId());
 		Files.delete(projected);
 		journal = ClientStateJournal.open(storage);
 		journal.append(removed.sha1(), Kind.REMOVAL, document.manifest().modpackId(), "remove-again");
@@ -251,7 +250,7 @@ class ClientStateJournalTest {
 		TestPacks.stageGeneration(storage, document);
 		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
 		storage.writeActiveState(document, selection);
-		new ClientSelectionStore(storage.selectionFile()).put("abc1234", selection);
+		storage.selections().put("abc1234", selection);
 		Path projected = storage.activePath("mods/test.jar");
 		Files.createDirectories(projected.getParent());
 		Files.write(projected, currentBytes);
@@ -268,7 +267,7 @@ class ClientStateJournalTest {
 
 		assertEquals("", storage.activeModpackId());
 		assertNull(storage.readActiveState());
-		assertEquals(selection, new ClientSelectionStore(storage.selectionFile()).get("abc1234").orElseThrow());
+		assertEquals(selection, storage.selections().get("abc1234").orElseThrow());
 		assertFalse(Files.exists(projected));
 		assertEquals(RestartDemand.REQUIRED, result.restartDemand());
 		assertEquals(Kind.RESTORE, ClientStateJournal.open(storage).head().kind());
@@ -326,8 +325,8 @@ class ClientStateJournalTest {
 		TestPacks.stageGeneration(storage, bDocument);
 		SelectionIntent aSelection = SelectionIntent.ofEnabled(Set.of("main"));
 		SelectionIntent bSelection = SelectionIntent.ofEnabled(Set.of("main"));
-		new ClientSelectionStore(storage.selectionFile()).put("abc1234", aSelection);
-		new ClientSelectionStore(storage.selectionFile()).put("def5678", bSelection);
+		storage.selections().put("abc1234", aSelection);
+		storage.selections().put("def5678", bSelection);
 		storage.writeActiveState(bDocument, bSelection);
 		InstanceTree aTree = InstanceTree.of(new LiveIdentity("abc1234", aDocument.contentToken(), false, aSelection, List.of()),
 				List.of(new TrackedFile(Root.PROJECTION, "", "mods/a.jar", aHash, aBytes.length)));
@@ -345,8 +344,8 @@ class ClientStateJournalTest {
 		assertEquals(aDocument.contentToken(), storage.readActiveState().contentToken);
 		assertTrue(storage.readActiveState().detached);
 		assertEquals("abc1234", storage.activeModpackId());
-		assertEquals(aSelection, new ClientSelectionStore(storage.selectionFile()).get("abc1234").orElseThrow());
-		assertEquals(bSelection, new ClientSelectionStore(storage.selectionFile()).get("def5678").orElseThrow());
+		assertEquals(aSelection, storage.selections().get("abc1234").orElseThrow());
+		assertEquals(bSelection, storage.selections().get("def5678").orElseThrow());
 		assertEquals("a", Files.readString(storage.activePath("mods/a.jar"), StandardCharsets.UTF_8));
 		assertEquals("abc1234", ClientStateJournal.open(storage).head().modpackId());
 	}
@@ -369,7 +368,7 @@ class ClientStateJournalTest {
 		TestPacks.stageGeneration(storage, v1);
 		TestPacks.stageGeneration(storage, v2);
 		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
-		new ClientSelectionStore(storage.selectionFile()).put("abc1234", selection);
+		storage.selections().put("abc1234", selection);
 		storage.writeActiveState(v2, selection);
 		Path projected = storage.activePath("mods/test.jar");
 		Files.createDirectories(projected.getParent());
@@ -424,7 +423,7 @@ class ClientStateJournalTest {
 		PackDocument doc = TestPacks.document(manifest);
 		TestPacks.stageGeneration(storage, doc);
 		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
-		new ClientSelectionStore(storage.selectionFile()).put(manifest.modpackId(), selection);
+		storage.selections().put(manifest.modpackId(), selection);
 		storage.writeOverlayState(manifest.modpackId(), Set.of("config/deleted.txt"));
 		StateHistory.snapshotIfDirty(storage, Set.of(), Kind.LIVE, "", "pre-install");
 

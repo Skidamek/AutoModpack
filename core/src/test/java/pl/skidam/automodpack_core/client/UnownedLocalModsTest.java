@@ -20,7 +20,6 @@ import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
-import pl.skidam.automodpack_core.modpack.group.ClientSelectionStore;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
@@ -48,7 +47,7 @@ class UnownedLocalModsTest {
 		storeContent(storage, "installed");
 		TestPacks.stageGeneration(storage, installed);
 		storage.writeActiveState(installed);
-		new ClientSelectionStore(storage.selectionFile()).put(installed.manifest().modpackId(), SelectionIntent.ofEnabled(Set.of("main")));
+		storage.selections().put(installed.manifest().modpackId(), SelectionIntent.ofEnabled(Set.of("main")));
 
 		GroupManifest replacementManifest = pack("def5678", "config/replacement.txt", "replacement");
 		PackDocument replacement = PackDocument.create(replacementManifest, TestPacks.policySha1(replacementManifest), TestPacks.CREATED, null);
@@ -56,7 +55,7 @@ class UnownedLocalModsTest {
 		TestPacks.stageGeneration(storage, replacement);
 
 		ClientUpdatePlanBuilder builder = builder(storage);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory()); ModFileCache modCache = ModFileCache.open(storage.modCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile()); ModFileCache modCache = ModFileCache.open(storage.modCacheFile())) {
 			SelectedModpackTarget target = SelectedModpackTarget.prepare(replacement, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
 			ClientUpdatePlanBuilder.PreparedPlan switchPlan = builder.buildPlan(new ClientUpdatePlanBuilder.Input(target, null, new ClientConfigJsons.ClientConfigFieldsV3()),
 					ClientProjectionView.observe(storage), cache, modCache);

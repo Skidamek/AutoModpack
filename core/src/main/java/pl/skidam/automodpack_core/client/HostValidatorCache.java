@@ -32,7 +32,6 @@ public final class HostValidatorCache {
 
 	// Two documents per endpoint; 32 entries ≈ a dozen hosts' worth of validators, a few hundred bytes of JSON.
 	private static final int MAX_ENTRIES = 32;
-	private static final String FILE_NAME = "host-validators.json";
 
 	private final Path file;
 	private final Map<String, String> entries;
@@ -49,7 +48,7 @@ public final class HostValidatorCache {
 
 	/** The process-lifetime cache for this storage; a missing or corrupt file costs only the optimization. */
 	public static HostValidatorCache load(ClientStorage storage) {
-		Path file = storage.clientDirectory().resolve(FILE_NAME);
+		Path file = storage.dataLocation().layout().hostValidatorsFile();
 		return instances.computeIfAbsent(file, HostValidatorCache::loadFromDisk);
 	}
 

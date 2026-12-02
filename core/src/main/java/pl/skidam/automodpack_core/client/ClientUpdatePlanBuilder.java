@@ -211,7 +211,7 @@ final class ClientUpdatePlanBuilder {
 		ClientConfigJsons.ClientConfigFieldsV3 plannedConfig = currentConfig;
 		SelectionIntent expectedPriorIntent = new ClientGenerationStore(storage).appliedSelection(installed.modpackId).orElse(null);
 
-		try (var cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (var cache = FileCache.open(storage.fileCacheFile())) {
 			AvailablePreInstall availablePreInstall = readAvailablePreInstall(path -> true, cache);
 			reconcileEditableState(cache, projectionView, null);
 			ClientProjectionView.Snapshot projection = projectionView.snapshot(cache);

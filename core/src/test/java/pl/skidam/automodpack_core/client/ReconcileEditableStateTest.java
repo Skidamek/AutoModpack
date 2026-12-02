@@ -22,7 +22,6 @@ import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
-import pl.skidam.automodpack_core.modpack.group.ClientSelectionStore;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
@@ -50,7 +49,7 @@ class ReconcileEditableStateTest {
 		ModpackJsons.ModpackContentFields packTarget = install(storage);
 		ClientUpdatePlanBuilder builder = builder(storage);
 		ClientProjectionView projectionView = ClientProjectionView.observe(storage);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			builder.reconcileEditableState(cache, projectionView, packTarget);
 			assertEquals(List.of(EDITABLE_PATH), storage.readOverlayState(PACK_ID).deletedPaths);
 
@@ -70,7 +69,7 @@ class ReconcileEditableStateTest {
 		byte[] edited = "player-edit".getBytes(StandardCharsets.UTF_8);
 		write(storage.gamePath(EDITABLE_PATH), edited);
 		ClientUpdatePlanBuilder builder = builder(storage);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			builder.reconcileEditableState(cache, ClientProjectionView.observe(storage), packTarget);
 
 			assertTrue(storage.readOverlayState(PACK_ID).deletedPaths.isEmpty());
@@ -86,7 +85,7 @@ class ReconcileEditableStateTest {
 		ClientStorage storage = storage();
 		ModpackJsons.ModpackContentFields packTarget = install(storage);
 		storage.writeOverlayState(PACK_ID, Set.of(EDITABLE_PATH, "config/removed-long-ago.toml"));
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			builder(storage).reconcileEditableState(cache, ClientProjectionView.observe(storage), packTarget);
 		}
 		assertEquals(List.of(EDITABLE_PATH), storage.readOverlayState(PACK_ID).deletedPaths);
@@ -99,7 +98,7 @@ class ReconcileEditableStateTest {
 		ModpackJsons.ModpackContentFields packTarget = install(storage, false);
 		byte[] rewrite = "rewritten-by-mod".getBytes(StandardCharsets.UTF_8);
 		write(storage.gamePath(EDITABLE_PATH), rewrite);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			builder(storage).reconcileEditableState(cache, ClientProjectionView.observe(storage), packTarget);
 		}
 		assertTrue(Arrays.equals("server-default".getBytes(StandardCharsets.UTF_8), Files.readAllBytes(storage.gamePath(EDITABLE_PATH))));
@@ -108,7 +107,7 @@ class ReconcileEditableStateTest {
 		ClientStorage editable = TestDataRoot.open(temporaryDirectory.resolve("editable-game"), temporaryDirectory.resolve("editable-data"));
 		ModpackJsons.ModpackContentFields editableTarget = install(editable, true);
 		write(editable.gamePath(EDITABLE_PATH), rewrite);
-		try (FileCache cache = FileCache.open(editable.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(editable.fileCacheFile())) {
 			builder(editable).reconcileEditableState(cache, ClientProjectionView.observe(editable), editableTarget);
 		}
 		assertTrue(Arrays.equals(rewrite, Files.readAllBytes(editable.gamePath(EDITABLE_PATH))));
@@ -147,7 +146,7 @@ class ReconcileEditableStateTest {
 		PackDocument document = TestPacks.document(GroupManifestValidator.validate(fields));
 		TestPacks.stageGeneration(storage, document);
 		SelectedModpackTarget target = SelectedModpackTarget.prepare(document, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
-		new ClientSelectionStore(storage.selectionFile()).put(document.manifest().modpackId(), target.selection().intent());
+		storage.selections().put(document.manifest().modpackId(), target.selection().intent());
 		storage.writeActiveState(document);
 		return flatTarget(HashUtils.sha1(packBytes), editable);
 	}

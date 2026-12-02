@@ -102,7 +102,7 @@ public class ModpackExecutor {
 		DataRootResolver.Location location = DataRootResolver.resolve(serverRoot);
 		DataRootResolver.Layout layout = location.layout();
 		return new Deps(new GenerationStore(generationRoot, layout.objectsDirectory(), location, serverRoot.resolve(HOST_MODPACK_DIR).resolve(WAITING_MUSIC_FILE)),
-				new ModpackCandidateScanner(new PlatformSideVerdicts(layout.platformCacheDirectory()))::scan,
+				new ModpackCandidateScanner(new PlatformSideVerdicts(layout.platformCacheFile()))::scan,
 				(ThreadPoolExecutor) Executors.newFixedThreadPool(Math.max(1, Runtime.getRuntime().availableProcessors() * 2),
 						new CustomThreadFactoryBuilder().setNameFormat("AutoModpackCreation-%d").build()),
 				hosting -> {
@@ -311,7 +311,7 @@ public class ModpackExecutor {
 		try {
 			GenerationStore.Current current = generationStore.loadCurrent().orElse(null);
 			if (expectedContentToken != null && current == null) return new PublishResult.Rejected(new Refusal("A state guard is unavailable before the root generation is published", null));
-			try (FileCache fileCache = FileCache.open(dataLayout.fileCacheDirectory());
+			try (FileCache fileCache = FileCache.open(dataLayout.fileCacheFile());
 					ModpackCandidate candidate = buildCandidate(serverConfig, current, true, fileCache)) {
 				warnUnusableSelectedGroups(candidate.manifest());
 				PackAbsence absence = refuse(candidate);
@@ -391,7 +391,7 @@ public class ModpackExecutor {
 
 	private ModpackCandidate buildCandidate(ServerConfigJsons.ServerConfigFieldsV3 serverConfig, GenerationStore.Current previous, boolean materializeMissingObjects) throws IOException,
 			CandidateBuildException {
-		try (FileCache fileCache = FileCache.open(dataLayout.fileCacheDirectory())) {
+		try (FileCache fileCache = FileCache.open(dataLayout.fileCacheFile())) {
 			return buildCandidate(serverConfig, previous, materializeMissingObjects, fileCache);
 		}
 	}
@@ -402,7 +402,7 @@ public class ModpackExecutor {
 		prepareDirectories(serverConfig);
 		warnUndeclaredGroupFolders(serverConfig);
 		String modpackId = previous == null ? ModpackId.generate() : ModpackId.requireValid(previous.manifest().modpackId());
-		try (ModFileCache modFileCache = ModFileCache.open(dataLayout.modCacheDirectory())) {
+		try (ModFileCache modFileCache = ModFileCache.open(dataLayout.modCacheFile())) {
 			// Unadvertised versions leave the manifest fields empty, so clients see a files-only pack instead of a
 			// pack whose versions they must switch to.
 			boolean advertiseVersions = serverConfig.advertiseVersionsToSync;

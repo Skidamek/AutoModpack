@@ -63,7 +63,7 @@ public final class ClientOfflineRepair {
 				.orElseThrow(() -> new IOException("Repair is available only for the active installed modpack"));
 		Set<String> pins = PinnedMods.index(TomlConfigs.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
 				.orElseGet(ClientConfigJsons.ClientConfigFieldsV3::new).pinnedModIds);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory()); ModFileCache mods = ModFileCache.open(storage.modCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile()); ModFileCache mods = ModFileCache.open(storage.modCacheFile())) {
 			Set<String> forceCopyPaths = ForceCopyPaths.ofActiveMods(target.flatTarget().list, loader.forceCopyServices(), item -> verifiedSource(item.file, item.size, item.sha1, cache),
 					mods, cache);
 			Set<String> pinnedModPaths = new TreeSet<>();

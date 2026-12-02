@@ -1,13 +1,10 @@
 package pl.skidam.automodpack_core.update;
 
 import static pl.skidam.automodpack_core.storage.StoragePaths.CLIENT_ACTIVE_DIR;
-import static pl.skidam.automodpack_core.storage.StoragePaths.CLIENT_ACTIVE_STATE_FILE;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -18,7 +15,6 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.config.ClientStorageJsons;
-import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
 
 /**
@@ -144,10 +140,10 @@ public final class ProjectionAvailability {
 	}
 
 	static boolean mustRelaunch(ClientStorage storage, Scan scan) {
-		Path guard = storage.projectionRelaunchFile();
+		Path runtimeFile = storage.runtimeFile();
 		try {
 			if (scan == null) {
-				Files.deleteIfExists(guard);
+				clearRelaunched(runtimeFile);
 				return false;
 			}
 			ProjectionState.Inspection inspection = ProjectionState.inspect(storage);
@@ -163,17 +159,16 @@ public final class ProjectionAvailability {
 			String scanned = scan.state() == null || scan.state().contentDigest() == null ? null : "digest:" + scan.state().contentDigest();
 			boolean moved = !now.converging() && scan.exposed() && digest != null && scanned != null && !digest.equals(scanned);
 			if (!refusedNowLoadable && !moved) {
-				Files.deleteIfExists(guard);
+				clearRelaunched(runtimeFile);
 				return false;
 			}
 			String tree = digest == null ? UNNAMED_TREE : digest;
-			GuardFields last = readGuard(guard);
-			List<String> relaunched = last == null || last.relaunched == null ? List.of() : last.relaunched;
+			List<String> relaunched = ClientRuntimeStore.readLenient(runtimeFile).relaunchedTrees;
 			if (relaunched.contains(tree)) {
 				LOGGER.info("Recovery settled a projection this boot has already relaunched into; keeping what the loader took instead of looping");
 				return false;
 			}
-			remember(guard, tree);
+			remember(runtimeFile, tree);
 		} catch (IOException e) {
 			LOGGER.error("The projection relaunch guard cannot be updated; not relaunching, so no relaunch can repeat", e);
 			return false;
@@ -182,19 +177,24 @@ public final class ProjectionAvailability {
 		return true;
 	}
 
+	private static void clearRelaunched(Path runtimeFile) throws IOException {
+		if (!ClientRuntimeStore.readLenient(runtimeFile).relaunchedTrees.isEmpty()) {
+			ClientRuntimeStore.update(runtimeFile, runtime -> runtime.relaunchedTrees = List.of());
+		}
+	}
+
 	/** Makes {@code tree} the newest remembered tree, keeping the last few so no short cycle can relaunch forever. */
-	private static void remember(Path guard, String tree) throws IOException {
-		GuardFields last = readGuard(guard);
-		List<String> relaunched = new ArrayList<>();
-		relaunched.add(tree);
-		if (last != null && last.relaunched != null)
-			for (String previous : last.relaunched) {
-				if (relaunched.size() >= RELAUNCHED_TREES_REMEMBERED) break;
-				if (!relaunched.contains(previous)) relaunched.add(previous);
-			}
-		GuardFields fields = new GuardFields();
-		fields.relaunched = List.copyOf(relaunched);
-		ConfigTools.writeAtomicCompact(guard, fields);
+	private static void remember(Path runtimeFile, String tree) throws IOException {
+		ClientRuntimeStore.update(runtimeFile, runtime -> {
+			List<String> relaunched = new ArrayList<>();
+			relaunched.add(tree);
+			if (runtime.relaunchedTrees != null)
+				for (String previous : runtime.relaunchedTrees) {
+					if (relaunched.size() >= RELAUNCHED_TREES_REMEMBERED) break;
+					if (!relaunched.contains(previous)) relaunched.add(previous);
+				}
+			runtime.relaunchedTrees = List.copyOf(relaunched);
+		});
 	}
 
 	private Path expose() {
@@ -217,8 +217,7 @@ public final class ProjectionAvailability {
 
 		ClientStorageJsons.ClientGenerationStateFields state;
 		try {
-			state = ConfigTools.readUnique(gameDirectory.resolve(CLIENT_ACTIVE_STATE_FILE).normalize(), ClientStorageJsons.ClientGenerationStateFields.class, "Client active state",
-					ActivePackPointer::validated).orElse(null);
+			state = ClientStateStore.readActiveForBootGate(gameDirectory);
 		} catch (IOException e) {
 			// The state is durable, so this is a locked or unreadable file, not corrupt content. The gate cannot decide,
 			// and returning null quietly would let preload load a projection the directory-scanning loaders never
@@ -230,17 +229,5 @@ public final class ProjectionAvailability {
 		if (state == null) return null;
 		scan = new Scan(projection, false, true, null);
 		return activeModsDirectory;
-	}
-
-	private static GuardFields readGuard(Path guard) {
-		try {
-			GuardFields fields = ConfigTools.COMPACT.fromJson(Files.readString(guard, StandardCharsets.UTF_8), GuardFields.class);
-			if (fields != null && fields.relaunched != null) return fields;
-		} catch (NoSuchFileException missing) {
-			return null;
-		} catch (IOException | RuntimeException unusable) {
-			LOGGER.error("The projection relaunch guard cannot be read; treating it as absent", unusable);
-		}
-		return null;
 	}
 }

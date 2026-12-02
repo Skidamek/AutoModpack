@@ -74,7 +74,7 @@ import pl.skidam.automodpack_core.utils.cache.FileCache;
  * the committed generation - for a detached pack, never: what the store can no longer give back keeps it refused
  * ({@link #restoreDetached}). Each file a restore or post-repair roll-forward actually removes or replaces whose bytes
  * the store holds no copy of is kept right before that write, content-addressed and bounded
- * ({@link ProjectionRepairBackups}).</li>
+ * ({@link RecoveredFiles}).</li>
  * </ul>
  */
 final class ProjectionConvergence {
@@ -162,9 +162,6 @@ final class ProjectionConvergence {
 	 * (the committed generation, the plan's baselines), so the fallback answers by identity before any hash.
 	 */
 	Result converge(String transactionId, List<ProjectionState.Row> target, Map<String, String> hints) throws IOException {
-		// Ownership follows the durable flag, and every attach or detach exit runs the same pass; running it here too
-		// means a crash in either direction is repaired by the next convergence instead of leaving a half-owned tree.
-		new ClientGenerationStore(storage).reconcileProjectionOwnership();
 		ProjectionState state = repairing();
 		Observation observed = observe();
 		Work work = plan(observed, target);
@@ -295,7 +292,7 @@ final class ProjectionConvergence {
 		long size = Files.size(path);
 		String hash = HashUtils.normalizeSha1(cache.getOrComputeHash(path));
 		if (FileIntegrity.matchesNamed(storage.objectFile(hash), size, hash, cache)) return;
-		Path backup = ProjectionRepairBackups.keep(storage, path, relative(storage.activeDirectory(), path), hash, size);
+		Path backup = RecoveredFiles.keepProjectionFile(storage, path, relative(storage.activeDirectory(), path), hash, size);
 		if (backup != null) kept.add(backup);
 	}
 
@@ -440,18 +437,32 @@ final class ProjectionConvergence {
 	/** V3: the observed file is the target object's inode; without file keys, the cache's identity answers. */
 	private boolean isObject(Observed current, ProjectionState.Row row) {
 		if (current.attributes().size() != row.size()) return false;
-		Object key = current.attributes().fileKey();
+		Object key = fileKeyOf(current);
 		Object objectKey = objectKey(row.sha1());
 		if (key != null && key.equals(objectKey)) return true;
 		// A verified copy (no hard links on FAT, or a store on another volume) answers to the record seeded when it landed.
 		return FileIntegrity.matchesObject(current.path(), storage.objectFile(row.sha1()), row.size(), row.sha1(), cache);
 	}
 
+	private Object fileKeyOf(Observed current) {
+		Object key = current.attributes().fileKey();
+		if (key != null) return key;
+		// On Windows, BasicFileAttributes.fileKey() is always null; FileCache.statSnapshot() uses WindowsFileStat to return the real NTFS volume:index key.
+		try {
+			return FileCache.statSnapshot(current.path()).fileKey();
+		} catch (IOException e) {
+			return null;
+		}
+	}
+
 	private Object objectKey(String sha1) {
 		return objectKeys.computeIfAbsent(sha1, hash -> {
 			try {
-				BasicFileAttributes attributes = Files.readAttributes(storage.objectFile(hash), BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-				return attributes.isRegularFile() && attributes.fileKey() != null ? attributes.fileKey() : null;
+				Path object = storage.objectFile(hash);
+				BasicFileAttributes attributes = Files.readAttributes(object, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+				if (!attributes.isRegularFile()) return null;
+				if (attributes.fileKey() != null) return attributes.fileKey();
+				return FileCache.statSnapshot(object).fileKey();
 			} catch (IOException e) {
 				return null;
 			}
@@ -502,7 +513,7 @@ final class ProjectionConvergence {
 	}
 
 	private boolean isObjectInode(Observed current, ProjectionState.Row row) {
-		Object key = current.attributes().fileKey();
+		Object key = fileKeyOf(current);
 		return key != null && key.equals(objectKey(row.sha1()));
 	}
 
@@ -573,11 +584,7 @@ final class ProjectionConvergence {
 			writes.forced(directory);
 		}
 		if (!kept.isEmpty()) {
-			Set<String> fresh = new HashSet<>();
-			for (Path backup : kept) fresh.add(ProjectionRepairBackups.directory(storage).relativize(backup).getName(0).toString());
-			ProjectionRepairBackups.bound(storage, fresh);
-			LOGGER.warn("{} files the store held no copy of were kept in {} before the projection replaced them; {} lists them", kept.size(), ProjectionRepairBackups.directory(storage),
-					ProjectionRepairBackups.INDEX);
+			LOGGER.warn("{} files the store held no copy of were kept in {} before the projection replaced them", kept.size(), storage.recoveredDirectory());
 		}
 		return new Result(!touched.isEmpty(), List.copyOf(held), List.copyOf(kept));
 	}

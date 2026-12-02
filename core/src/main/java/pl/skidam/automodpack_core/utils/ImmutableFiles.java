@@ -10,7 +10,6 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.AclEntry;
-import java.nio.file.attribute.AclEntryPermission;
 import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.DosFileAttributeView;
@@ -35,7 +34,6 @@ public final class ImmutableFiles {
 	private static final Logger LOGGER = LogManager.getLogger(ImmutableFiles.class);
 
 	private static final Set<PosixFilePermission> WRITE_PERMISSIONS = EnumSet.of(PosixFilePermission.OWNER_WRITE, PosixFilePermission.GROUP_WRITE, PosixFilePermission.OTHERS_WRITE);
-	private static final Set<AclEntryPermission> ACL_WRITE_PERMISSIONS = EnumSet.of(AclEntryPermission.WRITE_DATA, AclEntryPermission.APPEND_DATA);
 	private static final ConcurrentHashMap<FileStore, Boolean> READ_ONLY_ENFORCEMENT = new ConcurrentHashMap<>();
 
 	private ImmutableFiles() {}
@@ -216,23 +214,7 @@ public final class ImmutableFiles {
 			}
 			return true;
 		}
-		AclFileAttributeView acl = Files.getFileAttributeView(normalized, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
 		DosFileAttributeView dos = Files.getFileAttributeView(normalized, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
-		if (acl != null) {
-			if (dos != null && dos.readAttributes().isReadOnly()) dos.setReadOnly(false);
-			if (isAclProtected(normalized, acl)) return false;
-			try (ForceChannel channel = new ForceChannel(normalized)) {
-				AclEntry protection = protectionEntry(normalized);
-				List<AclEntry> entries = new ArrayList<>(acl.getAcl());
-				if (!entries.contains(protection)) {
-					entries.add(0, protection);
-					acl.setAcl(entries);
-				}
-				if (!isAclProtected(normalized, acl)) throw new UnenforceableReadOnlyException("Filesystem did not protect immutable file ACL: " + normalized);
-				channel.force();
-			}
-			return true;
-		}
 		if (dos != null) {
 			if (dos.readAttributes().isReadOnly()) return false;
 			try (ForceChannel channel = new ForceChannel(normalized)) {
@@ -264,24 +246,22 @@ public final class ImmutableFiles {
 			posix.setPermissions(permissions);
 			return;
 		}
-		AclFileAttributeView acl = Files.getFileAttributeView(normalized, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
-		if (acl != null) {
-			DosFileAttributeView dos = Files.getFileAttributeView(normalized, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
-			if (dos != null && dos.readAttributes().isReadOnly()) dos.setReadOnly(false);
-			List<AclEntry> entries = new ArrayList<>(acl.getAcl());
-			if (entries.removeIf(entry -> entry.type() == AclEntryType.DENY)) acl.setAcl(entries);
-			return;
-		}
 		DosFileAttributeView dos = Files.getFileAttributeView(normalized, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
 		if (dos != null && dos.readAttributes().isReadOnly()) dos.setReadOnly(false);
+		// Clear legacy DENY ACL entries left behind by rc.1-rc.7 only if writes are still blocked.
+		if (blocksWrites(normalized)) {
+			AclFileAttributeView acl = Files.getFileAttributeView(normalized, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+			if (acl != null) {
+				List<AclEntry> entries = new ArrayList<>(acl.getAcl());
+				if (entries.removeIf(entry -> entry.type() == AclEntryType.DENY)) acl.setAcl(entries);
+			}
+		}
 	}
 
 	public static boolean isProtected(Path file) throws IOException {
 		Path normalized = file.toAbsolutePath().normalize();
 		PosixFileAttributeView posix = Files.getFileAttributeView(normalized, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
 		if (posix != null) return disjoint(posix.readAttributes().permissions(), WRITE_PERMISSIONS);
-		AclFileAttributeView acl = Files.getFileAttributeView(normalized, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
-		if (acl != null) return isAclProtected(normalized, acl);
 		DosFileAttributeView dos = Files.getFileAttributeView(normalized, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
 		if (dos != null) return dos.readAttributes().isReadOnly();
 		return blocksWrites(normalized);
@@ -309,18 +289,9 @@ public final class ImmutableFiles {
 			posix.setPermissions(permissions);
 			return;
 		}
-		AclFileAttributeView acl = Files.getFileAttributeView(normalized, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
-		if (acl != null) {
-			AclEntry protection = protectionEntry(normalized);
-			List<AclEntry> entries = new ArrayList<>(acl.getAcl());
-			if (entries.removeIf(protection::equals)) acl.setAcl(entries);
-			DosFileAttributeView dos = Files.getFileAttributeView(normalized, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
-			if (dos != null && dos.readAttributes().isReadOnly()) dos.setReadOnly(false);
-			return;
-		}
 		DosFileAttributeView dos = Files.getFileAttributeView(normalized, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
 		if (dos != null) {
-			dos.setReadOnly(false);
+			if (dos.readAttributes().isReadOnly()) dos.setReadOnly(false);
 			return;
 		}
 		if (!normalized.toFile().setWritable(true, true)) throw new IOException("Cannot make publication temporary writable: " + normalized);
@@ -329,14 +300,6 @@ public final class ImmutableFiles {
 	private static boolean disjoint(Set<PosixFilePermission> left, Set<PosixFilePermission> right) {
 		for (PosixFilePermission permission : right) if (left.contains(permission)) return false;
 		return true;
-	}
-
-	private static AclEntry protectionEntry(Path file) throws IOException {
-		return AclEntry.newBuilder().setType(AclEntryType.DENY).setPrincipal(Files.getOwner(file, LinkOption.NOFOLLOW_LINKS)).setPermissions(ACL_WRITE_PERMISSIONS).build();
-	}
-
-	private static boolean isAclProtected(Path file, AclFileAttributeView acl) throws IOException {
-		return acl.getAcl().contains(protectionEntry(file));
 	}
 
 	private static boolean blocksWrites(Path file) throws IOException {

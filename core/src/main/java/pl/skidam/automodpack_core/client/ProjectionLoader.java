@@ -5,8 +5,10 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -64,7 +66,7 @@ final class ProjectionLoader {
 			LOGGER.error("Not loading the modpack projection because {}", refusal.reason());
 			return;
 		}
-		try (var cache = FileCache.open(storage.fileCacheDirectory()); var modCache = ModFileCache.open(storage.modCacheDirectory())) {
+		try (var cache = FileCache.open(storage.fileCacheFile()); var modCache = ModFileCache.open(storage.modCacheFile())) {
 			loadModpackMods(cache, modCache);
 		}
 	}
@@ -109,6 +111,7 @@ final class ProjectionLoader {
 		}
 
 		Set<String> editableActiveModPaths = new HashSet<>();
+		Map<String, String> manifestModHashes = new HashMap<>();
 		ModpackJsons.ModpackContentFields target = storedTarget.get();
 		if (target != null && target.list != null) for (var item : target.list) {
 			final String relative;
@@ -117,8 +120,13 @@ final class ProjectionLoader {
 			} catch (IllegalArgumentException invalid) {
 				continue;
 			}
-			if (item.editable && ModpackPathPolicy.isActiveCanonicalMod(relative)) editableActiveModPaths.add(relative);
+			if (ModpackPathPolicy.isActiveCanonicalMod(relative)) {
+				if (item.editable) editableActiveModPaths.add(relative);
+				if (item.sha1 != null && !item.sha1.isBlank()) manifestModHashes.put(relative, item.sha1);
+			}
 		}
+		var activeState = storage.readActiveState();
+		boolean trustAttachedManifest = activeState != null && !activeState.detached && ProjectionAvailability.stateStanding(storage.gameDirectory()).none();
 		ClientConfigJsons.ClientConfigFieldsV3 currentConfig = storage.clientConfig().current();
 		List<String> pinnedModIds = currentConfig == null || currentConfig.pinnedModIds == null ? List.of() : currentConfig.pinnedModIds;
 		Path activeModsDirectory = storage.activePath(ModpackPathPolicy.MODS_ROOT).toAbsolutePath().normalize();
@@ -131,8 +139,17 @@ final class ProjectionLoader {
 					if (relative == null) continue;
 					if (Files.isRegularFile(storage.gamePath(relative), LinkOption.NOFOLLOW_LINKS)) liveModPaths.add(relative);
 					Path jar = storage.activePath(relative);
-					String hash = cache.getHashOrNull(jar);
-					FileInspection.Mod inspected = modCache.getModOrNull(jar, cache);
+					String knownSha1 = trustAttachedManifest ? manifestModHashes.get(relative) : null;
+					String hash;
+					FileInspection.Mod inspected;
+					if (knownSha1 != null) {
+						hash = knownSha1;
+						inspected = modCache.getCachedModOrNull(knownSha1, jar);
+						if (inspected == null) inspected = modCache.getModOrNull(jar, knownSha1, cache);
+					} else {
+						hash = cache.getOrComputeHashEditable(jar);
+						inspected = modCache.getModOrNull(jar, hash, cache);
+					}
 					projectionJars.add(new ModpackLoadSelection.Jar(jar, relative, hash, editableActiveModPaths.contains(relative), inspected == null ? Set.of() : inspected.IDs()));
 				}
 			} catch (IOException e) {

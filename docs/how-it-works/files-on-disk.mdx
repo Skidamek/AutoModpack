@@ -26,7 +26,7 @@ The one-shot client drop-in is `~/automodpack/automodpack-bootstrap.json`. Put a
 | `credentials/provisioning-secret` | Bootstrap provisioning secret; keep this folder out of support dumps |
 | `credentials/secrets.json` | Per-player download secrets; several server processes may share the folder |
 
-`recovered/` holds copies you save from the instance timeline. Pack source files belong in `host-modpack/`, not here.
+`recovered/` holds copies you save from the instance timeline and any displaced local files AutoModpack kept during a repair. Pack source files belong in `host-modpack/`, not here.
 
 ## AutoModpack manages these
 
@@ -46,18 +46,16 @@ Do not edit those manually!
 | Path | Role |
 | --- | --- |
 | `active/` | The one live projection the game loads from |
-| `history/<modpack-id>/` | The journal mirror for one pack, so pack history works offline |
-| `state-history/` | Instance timeline journal and per-instance tree documents |
+| `history/<modpack-id>/` | The journal and head mirror for one pack, so pack history works offline |
+| `state-history/journal.jsonl` | Self-contained instance timeline journal |
 | `overlays/<modpack-id>/` | Player edits that survive generation switches |
-| `generated-copies.json` | Which nested dependency copies the installed generation runs |
-| `incoming/`, `backup/` | Update and repair working state |
-| `selected.json`, `active-state.json`, `selections.json`, `restart-state.json`, `update-transaction.json`, `repair.json` | Follow pointer (`modpackId`), installed generation, and in-flight work |
+| `state.json` | Durable instance state: active pack, group selections, relay consents, overlay tombstones, and pending install |
+| `runtime.json` | Rebuildable runtime state: projection phase, relaunch and loop guards, and generated dependency copies |
+| `update-transaction.json`, `repair.json` | In-flight update or repair journals (present only while an operation is active) |
 
 `automodpack/helper/`, outside `client/`, is where detached update and repair helpers log their runs.
 
-`generated-copies.json` holds one record per installed generation, so switching between group selections never makes it grow. It is machine state: leave it alone. A file that cannot be parsed is renamed to `generated-copies.json.corrupt-<random>` next to itself, so the broken content stays for a bug report, and the record of the installed generation is rebuilt from the installed pack on the next launch. Nothing else on disk is touched.
-
-The rc.1 and rc.2 builds kept one small file per pack, generation and selection under `client/generated-copies/`. The first launch with a current build imports that whole tree into `generated-copies.json` and deletes it, directories included. A file in it that cannot be parsed stays where it was under its `corrupt-` name, as evidence. The import runs once, before any update work, and needs nothing from you.
+Upgrades from earlier `v5.0.0-rc` builds automatically migrate legacy client files (`active-state.json`, `selections.json`, `relayed-packs.json`, `pending-install.json`, `generated-copies.json`, `projection-state.json`, `state-history/trees/`, and loose cache directories) into the consolidated layout on first launch.
 
 ## Content store
 
@@ -69,7 +67,7 @@ Downloaded and hosted bytes live in a content-addressed store, shared across the
 
 A dedicated server keeps its store inside the instance at `~/automodpack/server/data/`. A client whose shared root is not writable falls back to its own `~/automodpack/client/data/`. Tests and isolated runs can set `AUTOMODPACK_DATA_ROOT`, or the `automodpack.data.root` system property; a configured root that cannot be used is an error rather than a silent fallback.
 
-The store contains Git-style objects under `objects/`, metadata caches, per-pack connection records under `packs/<modpack-id>/`, `known-hosts.json` (saved certificate pins), and `fetch-cache/` (revocation data refetched when older than six hours and kept when a refetch fails: the last Mozilla OneCRL feed, which overlays the snapshot inside the jar, and the CRLs of CAs that signed pack certificates).
+The store contains Git-style objects under `objects/`, single-file binary metadata caches (`file-cache.bin`, `mod-cache.bin`, `platform-cache.bin`), `host-validators.json`, per-pack connection records under `packs/<modpack-id>/`, `known-hosts.json` (saved certificate pins), and `fetch-cache/` (revocation data refetched when older than six hours and kept when a refetch fails: the last Mozilla OneCRL feed, which overlays the snapshot inside the jar, and the CRLs of CAs that signed pack certificates).
 
 ## The projection
 

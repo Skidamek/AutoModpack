@@ -1,8 +1,11 @@
 package pl.skidam.automodpack_core.loader;
 
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -13,22 +16,23 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.cache.BinaryRecordCache;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
-import pl.skidam.automodpack_core.utils.cache.LooseRecordCache;
 import pl.skidam.automodpack_core.utils.cache.SharedCacheRegistry;
 
-/** A shared content-keyed mod inspection cache backed by immutable loose records. */
-public class ModFileCache extends LooseRecordCache<ModFileCache.ModRecord> {
+/** A shared content-keyed mod inspection cache backed by a single binary index file ({@code mod-cache.bin}). */
+public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 	private static final Logger LOGGER = LogManager.getLogger(ModFileCache.class);
+	private static final int FORMAT_VERSION = 1;
 
 	private static final SharedCacheRegistry<ModFileCache> REGISTRY = new SharedCacheRegistry<>();
 
 	public static ModFileCache open(Path path) throws IOException {
-		return REGISTRY.acquire(path, ModFileCache::new, ModFileCache::loadBatches);
+		return REGISTRY.acquire(path, ModFileCache::new, ModFileCache::syncFromDisk);
 	}
 
-	private ModFileCache(Path recordsDirectory) {
-		super(recordsDirectory, "mod metadata", ModRecord.class);
+	private ModFileCache(Path cacheFile) {
+		super(cacheFile, "mod metadata");
 	}
 
 	public FileInspection.Mod getOrComputeMod(Path file, FileCache cache) throws IOException {
@@ -41,6 +45,16 @@ public class ModFileCache extends LooseRecordCache<ModFileCache.ModRecord> {
 
 	public FileInspection.Mod getModOrNull(Path path, FileCache cache) {
 		return getModOrNull(path, null, cache);
+	}
+
+	/** Looks up already-cached mod metadata by known SHA-1 without touching the filesystem. */
+	public FileInspection.Mod getCachedModOrNull(String knownSha1, Path path) {
+		if (knownSha1 == null || !HashUtils.isSha1(knownSha1)) return null;
+		String hash = HashUtils.normalizeSha1(knownSha1);
+		synchronized (lock(hash)) {
+			ModRecord cached = readRecord(hash);
+			return cached == null ? null : cached.at(path.toAbsolutePath().normalize()).metadata();
+		}
 	}
 
 	/** The metadata when there is any, with an unreadable file reading as none. */
@@ -64,12 +78,12 @@ public class ModFileCache extends LooseRecordCache<ModFileCache.ModRecord> {
 		if (hash == null) return new FileInspection.Inspection(false, null, Set.of());
 
 		synchronized (lock(hash)) {
-			ModRecord cached = readRecord(hash, ModRecord.class);
+			ModRecord cached = readRecord(hash);
 			if (cached != null) return cached.at(absPath);
 
 			hash = contentHash(absPath, knownSha1, cache);
 			if (hash == null) return new FileInspection.Inspection(false, null, Set.of());
-			cached = readRecord(hash, ModRecord.class);
+			cached = readRecord(hash);
 			if (cached != null) return cached.at(absPath);
 
 			// A service-only jar is a verdict too, so it is recorded like any other: without it every scan reopened it.
@@ -113,8 +127,65 @@ public class ModFileCache extends LooseRecordCache<ModFileCache.ModRecord> {
 	}
 
 	@Override
+	protected int formatVersion() {
+		return FORMAT_VERSION;
+	}
+
+	@Override
+	protected void writeValue(DataOutputStream out, ModRecord record) throws IOException {
+		writeModRecord(out, record);
+	}
+
+	@Override
+	protected ModRecord readValue(DataInputStream in) throws IOException {
+		return readModRecord(in);
+	}
+
+	private static void writeModRecord(DataOutputStream out, ModRecord record) throws IOException {
+		out.writeBoolean(record.isMod);
+		writeStringSet(out, record.IDs);
+		writeString(out, record.hash);
+		writeString(out, record.version);
+		writeStringSet(out, record.deps);
+		if (record.nestedMods == null) {
+			out.writeInt(-1);
+		} else {
+			out.writeInt(record.nestedMods.size());
+			for (ModRecord nested : record.nestedMods) writeModRecord(out, nested);
+		}
+		writeString(out, record.entryPath);
+		writeString(out, record.id);
+		writeStringSet(out, record.services);
+		writeString(out, record.environment);
+		writeString(out, record.clientPresence);
+		out.writeBoolean(record.environmentFromJarKnown);
+	}
+
+	private static ModRecord readModRecord(DataInputStream in) throws IOException {
+		ModRecord record = new ModRecord();
+		record.isMod = in.readBoolean();
+		record.IDs = readStringSet(in);
+		record.hash = readString(in);
+		record.version = readString(in);
+		record.deps = readStringSet(in);
+		int nestedCount = readCount(in);
+		if (nestedCount >= 0) {
+			Set<ModRecord> nested = new LinkedHashSet<>(Math.max(4, nestedCount * 2));
+			for (int i = 0; i < nestedCount; i++) nested.add(readModRecord(in));
+			record.nestedMods = nested;
+		}
+		record.entryPath = readString(in);
+		record.id = readString(in);
+		record.services = readStringSet(in);
+		record.environment = readString(in);
+		record.clientPresence = readString(in);
+		record.environmentFromJarKnown = in.readBoolean();
+		return record;
+	}
+
+	@Override
 	protected boolean releaseFromRegistry() {
-		return REGISTRY.release(recordsDirectory, this);
+		return REGISTRY.release(cacheFile, this);
 	}
 
 	static final class ModRecord {

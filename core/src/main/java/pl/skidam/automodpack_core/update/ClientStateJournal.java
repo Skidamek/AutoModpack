@@ -5,6 +5,7 @@ import static pl.skidam.automodpack_core.utils.HashUtils.isCanonicalSha1;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
@@ -19,11 +20,12 @@ import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.utils.DurableFiles;
+import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.JsonLines;
 
 /**
- * The instance timeline journal: one small line per snapshot ({@code seq, parent, treeHash, event}). Tree documents
- * live beside it; file bytes stay in shared CAS.
+ * The single-file instance timeline journal ({@code state-history/journal.jsonl}): one self-contained JSON line
+ * per snapshot. File bytes stay in shared CAS.
  */
 public final class ClientStateJournal {
 	private static final Logger LOGGER = LogManager.getLogger(ClientStateJournal.class);
@@ -44,7 +46,12 @@ public final class ClientStateJournal {
 		}
 	}
 
-	public record Snapshot(long seq, long parentSeq, String treeSha1, Kind kind, String modpackId, String transactionId, Instant createdAt) {
+	public record Snapshot(long seq, long parentSeq, String treeSha1, Kind kind, String modpackId, String transactionId, Instant createdAt,
+			ClientStorageJsons.InstanceTreeFields inlineTree) {
+		public Snapshot(long seq, long parentSeq, String treeSha1, Kind kind, String modpackId, String transactionId, Instant createdAt) {
+			this(seq, parentSeq, treeSha1, kind, modpackId, transactionId, createdAt, null);
+		}
+
 		public Snapshot {
 			if (seq < 1) throw new IllegalArgumentException("Snapshot sequence must be positive");
 			if (parentSeq < NO_PARENT) throw new IllegalArgumentException("Invalid parent snapshot");
@@ -57,6 +64,7 @@ public final class ClientStateJournal {
 
 		ClientStorageJsons.SnapshotFields toFields() {
 			ClientStorageJsons.SnapshotFields fields = new ClientStorageJsons.SnapshotFields();
+			fields.schemaVersion = inlineTree != null ? 2 : 1;
 			fields.seq = seq;
 			fields.parentSeq = parentSeq;
 			fields.treeSha1 = treeSha1;
@@ -64,6 +72,7 @@ public final class ClientStateJournal {
 			fields.modpackId = modpackId;
 			fields.transactionId = transactionId;
 			fields.createdAt = createdAt.toString();
+			fields.tree = inlineTree;
 			return fields;
 		}
 
@@ -81,7 +90,7 @@ public final class ClientStateJournal {
 			} catch (IllegalArgumentException | NullPointerException e) {
 				throw new IllegalArgumentException("Unknown snapshot kind '" + fields.kind + "'", e);
 			}
-			return new Snapshot(fields.seq, fields.parentSeq, fields.treeSha1, kind, fields.modpackId, fields.transactionId, createdAt);
+			return new Snapshot(fields.seq, fields.parentSeq, fields.treeSha1, kind, fields.modpackId, fields.transactionId, createdAt, fields.tree);
 		}
 	}
 
@@ -105,6 +114,38 @@ public final class ClientStateJournal {
 			DurableFiles.setAside(file, "Instance timeline", e);
 			return new ClientStateJournal(file, List.of());
 		}
+	}
+
+	/** One-shot migration from rc.1-rc.7 external {@code state-history/trees/<sha1>} files into inline {@code journal.jsonl} lines. */
+	static void migrateLegacyTrees(ClientStorage storage) throws IOException {
+		Path treesDir = storage.stateHistoryTreesDirectory();
+		ClientStateJournal journal = open(storage);
+		boolean hasLegacyLines = journal.entries().stream().anyMatch(entry -> entry.inlineTree() == null);
+		if (!hasLegacyLines && !Files.exists(treesDir, LinkOption.NOFOLLOW_LINKS)) return;
+
+		if (hasLegacyLines) {
+			List<Snapshot> migrated = new ArrayList<>(journal.entries().size());
+			for (Snapshot entry : journal.entries()) {
+				if (entry.inlineTree() != null) {
+					migrated.add(entry);
+					continue;
+				}
+				try {
+					InstanceTree tree = InstanceTree.readLegacyTreeFile(storage, entry.treeSha1());
+					ClientStorageJsons.InstanceTreeFields compact = tree.toCompactFields(storage);
+					migrated.add(new Snapshot(entry.seq(), entry.parentSeq(), tree.sha1(), entry.kind(), entry.modpackId(), entry.transactionId(), entry.createdAt(), compact));
+				} catch (IOException e) {
+					LOGGER.warn("Skipping unreadable legacy timeline snapshot {} ({}): {}", entry.seq(), entry.treeSha1(), e.getMessage());
+				}
+			}
+			if (migrated.isEmpty()) {
+				Files.deleteIfExists(storage.stateHistoryJournalFile());
+			} else {
+				journal.replaceAll(migrated);
+			}
+			LOGGER.info("Migrated {} timeline snapshot(s) into {}", migrated.size(), storage.stateHistoryJournalFile());
+		}
+		if (Files.isDirectory(treesDir, LinkOption.NOFOLLOW_LINKS)) FileTrees.delete(treesDir);
 	}
 
 	public List<Snapshot> entries() {
@@ -133,20 +174,27 @@ public final class ClientStateJournal {
 		return entry;
 	}
 
+	public synchronized Snapshot append(ClientStorage storage, InstanceTree tree, Kind kind, String modpackId, String transactionId) throws IOException {
+		long seq = entries.isEmpty() ? 1 : entries.get(entries.size() - 1).seq() + 1;
+		long parent = entries.isEmpty() ? NO_PARENT : entries.get(entries.size() - 1).seq();
+		ClientStorageJsons.InstanceTreeFields inline = tree.toCompactFields(storage);
+		return append(new Snapshot(seq, parent, tree.sha1(), kind, modpackId, transactionId, Instant.now(), inline));
+	}
+
 	public synchronized Snapshot append(String treeSha1, Kind kind, String modpackId, String transactionId) throws IOException {
 		long seq = entries.isEmpty() ? 1 : entries.get(entries.size() - 1).seq() + 1;
 		long parent = entries.isEmpty() ? NO_PARENT : entries.get(entries.size() - 1).seq();
-		return append(new Snapshot(seq, parent, treeSha1, kind, modpackId, transactionId, Instant.now()));
+		return append(new Snapshot(seq, parent, treeSha1, kind, modpackId, transactionId, Instant.now(), null));
 	}
 
-	/** Rewrites the journal to {@code remaining}, used by forget-prefix. The first remaining snapshot's parent becomes none. */
+	/** Rewrites the journal to {@code remaining}, used by forget-prefix and migration. The first remaining snapshot's parent becomes none. */
 	public synchronized void replaceAll(List<Snapshot> remaining) throws IOException {
 		if (remaining.isEmpty()) throw new IOException("The instance timeline cannot be empty after forget");
 		List<Snapshot> rewritten = new ArrayList<>();
 		for (int index = 0; index < remaining.size(); index++) {
 			Snapshot entry = remaining.get(index);
 			long parent = index == 0 ? NO_PARENT : remaining.get(index - 1).seq();
-			rewritten.add(new Snapshot(entry.seq(), parent, entry.treeSha1(), entry.kind(), entry.modpackId(), entry.transactionId(), entry.createdAt()));
+			rewritten.add(new Snapshot(entry.seq(), parent, entry.treeSha1(), entry.kind(), entry.modpackId(), entry.transactionId(), entry.createdAt(), entry.inlineTree()));
 		}
 		StringBuilder text = new StringBuilder();
 		for (Snapshot entry : rewritten) text.append(ConfigTools.COMPACT.toJson(entry.toFields())).append('\n');

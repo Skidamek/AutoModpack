@@ -1,7 +1,8 @@
 package pl.skidam.automodpack_core.platforms;
 
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collection;
 import java.util.HashMap;
@@ -9,24 +10,21 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
-
-import pl.skidam.automodpack_core.utils.cache.LooseRecordCache;
+import pl.skidam.automodpack_core.utils.cache.BinaryRecordCache;
 import pl.skidam.automodpack_core.utils.cache.SharedCacheRegistry;
 
-/** A shared sha1-keyed cache of resolved Modrinth and CurseForge lookups backed by immutable loose records. */
-public class PlatformCache extends LooseRecordCache<PlatformCache.Record> {
-	private static final Logger LOGGER = LogManager.getLogger(PlatformCache.class);
+/** A shared sha1-keyed cache of resolved Modrinth and CurseForge lookups backed by a single binary index file ({@code platform-cache.bin}). */
+public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
+	private static final int FORMAT_VERSION = 1;
 
 	private static final SharedCacheRegistry<PlatformCache> REGISTRY = new SharedCacheRegistry<>();
 
 	public static PlatformCache open(Path path) throws IOException {
-		return REGISTRY.acquire(path, PlatformCache::new, PlatformCache::loadBatches);
+		return REGISTRY.acquire(path, PlatformCache::new, PlatformCache::syncFromDisk);
 	}
 
-	private PlatformCache(Path recordsDirectory) {
-		super(recordsDirectory, "platform cache", Record.class);
+	private PlatformCache(Path cacheFile) {
+		super(cacheFile, "platform");
 	}
 
 	/** The cached records for the given sha1 digests, keyed by the normalized digest they were requested under, omitting the missing ones. */
@@ -36,7 +34,7 @@ public class PlatformCache extends LooseRecordCache<PlatformCache.Record> {
 			if (sha1 == null || sha1.isBlank()) continue;
 			String normalizedHash = sha1.toLowerCase(Locale.ROOT);
 			synchronized (lock(normalizedHash)) {
-				Record record = sanitize(readRecord(normalizedHash, Record.class));
+				Record record = sanitize(readRecord(normalizedHash));
 				if (record != null && (record.modrinth() != null || record.curseforge() != null)) records.put(normalizedHash, record);
 			}
 		}
@@ -68,17 +66,12 @@ public class PlatformCache extends LooseRecordCache<PlatformCache.Record> {
 		if (sha1 == null || sha1.isBlank()) return;
 		String normalizedHash = sha1.toLowerCase(Locale.ROOT);
 		synchronized (lock(normalizedHash)) {
-			hotRecords.remove(normalizedHash);
-			try {
-				Files.deleteIfExists(recordPath(normalizedHash));
-			} catch (IOException e) {
-				LOGGER.debug("Could not evict platform cache record: {}", normalizedHash, e);
-			}
+			removeRecord(normalizedHash);
 		}
 	}
 
 	private Record readOrCreateRecord(String normalizedHash) {
-		Record record = sanitize(readRecord(normalizedHash, Record.class));
+		Record record = sanitize(readRecord(normalizedHash));
 		return record != null ? record : new Record(normalizedHash);
 	}
 
@@ -89,13 +82,73 @@ public class PlatformCache extends LooseRecordCache<PlatformCache.Record> {
 	}
 
 	@Override
+	protected int formatVersion() {
+		return FORMAT_VERSION;
+	}
+
+	@Override
+	protected void writeValue(DataOutputStream out, Record record) throws IOException {
+		writeString(out, record.sha1);
+		out.writeBoolean(record.modrinth != null);
+		if (record.modrinth != null) {
+			writeString(out, record.modrinth.modrinthId);
+			writeString(out, record.modrinth.downloadUrl);
+			writeString(out, record.modrinth.fileVersion);
+			writeString(out, record.modrinth.fileName);
+			out.writeLong(record.modrinth.fileSize);
+			writeString(out, record.modrinth.releaseType);
+			writeString(out, record.modrinth.mainPageUrl);
+			writeString(out, record.modrinth.environment);
+		}
+		out.writeBoolean(record.curseforge != null);
+		if (record.curseforge != null) {
+			out.writeInt(record.curseforge.modId);
+			writeString(out, record.curseforge.downloadUrl);
+			writeString(out, record.curseforge.fileVersion);
+			writeString(out, record.curseforge.fileName);
+			writeString(out, record.curseforge.fileSize);
+			writeString(out, record.curseforge.releaseType);
+			writeString(out, record.curseforge.projectPageUrl);
+		}
+	}
+
+	@Override
+	protected Record readValue(DataInputStream in) throws IOException {
+		Record record = new Record(readString(in));
+		if (in.readBoolean()) {
+			ModrinthEntry m = new ModrinthEntry();
+			m.modrinthId = readString(in);
+			m.downloadUrl = readString(in);
+			m.fileVersion = readString(in);
+			m.fileName = readString(in);
+			m.fileSize = in.readLong();
+			m.releaseType = readString(in);
+			m.mainPageUrl = readString(in);
+			m.environment = readString(in);
+			record.modrinth = m;
+		}
+		if (in.readBoolean()) {
+			CurseForgeEntry c = new CurseForgeEntry();
+			c.modId = in.readInt();
+			c.downloadUrl = readString(in);
+			c.fileVersion = readString(in);
+			c.fileName = readString(in);
+			c.fileSize = readString(in);
+			c.releaseType = readString(in);
+			c.projectPageUrl = readString(in);
+			record.curseforge = c;
+		}
+		return record;
+	}
+
+	@Override
 	protected boolean belongsTo(Record record, String key) {
 		return key.equals(record.sha1);
 	}
 
 	@Override
 	protected boolean releaseFromRegistry() {
-		return REGISTRY.release(recordsDirectory, this);
+		return REGISTRY.release(cacheFile, this);
 	}
 
 	public static final class Record {

@@ -35,8 +35,8 @@ public final class PlatformReferences {
 	}
 
 	/** Attaches cached project pages as references, opening a short-lived cache instance; pages attach for the state each row writes (see {@link #withCachedReferences(ChangeSet, PlatformCache)}). */
-	public static ChangeSet withCachedReferences(ChangeSet changes, Path platformCacheDirectory) {
-		try (PlatformCache cache = PlatformCache.open(platformCacheDirectory)) {
+	public static ChangeSet withCachedReferences(ChangeSet changes, Path platformCacheFile) {
+		try (PlatformCache cache = PlatformCache.open(platformCacheFile)) {
 			return withCachedReferences(changes, cache);
 		} catch (IOException | RuntimeException e) {
 			return changes;

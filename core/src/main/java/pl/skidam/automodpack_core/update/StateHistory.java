@@ -84,7 +84,7 @@ public final class StateHistory {
 	static Set<String> referencedModpackIdsLocked(ClientStorage storage) throws IOException {
 		Set<String> referenced = new HashSet<>();
 		for (Snapshot snapshot : ClientStateJournal.open(storage).entries()) {
-			String modpackId = InstanceTree.read(storage, snapshot.treeSha1()).identity().activeModpackId();
+			String modpackId = InstanceTree.read(storage, snapshot).identity().activeModpackId();
 			if (!modpackId.isEmpty()) referenced.add(modpackId);
 		}
 		return referenced;
@@ -93,21 +93,21 @@ public final class StateHistory {
 	/** One pass over the timeline: trees, parent diffs, and restorability, with a single live observation. */
 	public static List<SnapshotView> views(ClientStorage storage) throws IOException {
 		return ClientStorageMutation.run(storage, () -> {
-			try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 				ClientStateJournal journal = ClientStateJournal.open(storage);
-				Map<String, InstanceTree> trees = new HashMap<>();
+				Map<Long, InstanceTree> trees = new HashMap<>();
 				Set<Key> extra = new TreeSet<>(Key.ORDER);
 				for (Snapshot snapshot : journal.entries()) {
-					InstanceTree tree = InstanceTree.read(storage, snapshot.treeSha1());
-					trees.put(snapshot.treeSha1(), tree);
+					InstanceTree tree = InstanceTree.read(storage, snapshot);
+					trees.put(snapshot.seq(), tree);
 					extra.addAll(tree.keys());
 				}
 				InstanceTree live = InstanceTree.observe(storage, extra, cache);
 				Map<String, Set<String>> packVersions = packVersions(storage);
 				List<SnapshotView> views = new ArrayList<>();
 				for (Snapshot snapshot : journal.entries()) {
-					InstanceTree tree = trees.get(snapshot.treeSha1());
-					InstanceTree parent = snapshot.parentSeq() == ClientStateJournal.NO_PARENT ? null : trees.get(journal.require(snapshot.parentSeq()).treeSha1());
+					InstanceTree tree = trees.get(snapshot.seq());
+					InstanceTree parent = snapshot.parentSeq() == ClientStateJournal.NO_PARENT ? null : trees.get(snapshot.parentSeq());
 					views.add(new SnapshotView(snapshot, tree, diff(parent, tree, packVersions, snapshot.kind() != Kind.INSTALL),
 							restorabilityOf(storage, tree, live, cache)));
 				}
@@ -124,7 +124,7 @@ public final class StateHistory {
 	static void addPackHeldRows(ClientStorage storage, PackOwnedFiles.Builder owned) throws IOException {
 		ClientStorageMutation.run(storage, () -> {
 			for (Snapshot snapshot : ClientStateJournal.open(storage).entries())
-				for (TrackedFile file : InstanceTree.read(storage, snapshot.treeSha1()).files())
+				for (TrackedFile file : InstanceTree.read(storage, snapshot).files())
 					if (file.root() == Root.PROJECTION) owned.historic(file.path(), file.sha1());
 			return null;
 		});
@@ -194,16 +194,15 @@ public final class StateHistory {
 	 */
 	public static void snapshotIfDirty(ClientStorage storage, Set<Key> extraPaths, Kind kind, String modpackId, String transactionId, UpdatePlan toward) throws IOException {
 		ClientStorageMutation.run(storage, () -> {
-			try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 				InstanceTree live = InstanceTree.observe(storage, extraPaths, cache);
 				ClientStateJournal journal = ClientStateJournal.open(storage);
 				if (!journal.entries().isEmpty()) {
-					InstanceTree head = InstanceTree.read(storage, journal.head().treeSha1());
+					InstanceTree head = InstanceTree.read(storage, journal.head());
 					if (live.sameAs(head) || toward != null && alreadyMovedTowardPlan(live, head, toward)) return null;
 				}
 				acquireTreeBlobs(storage, live, cache);
-				live.write(storage);
-				journal.append(live.sha1(), kind, modpackId, transactionId);
+				journal.append(storage, live, kind, modpackId, transactionId);
 				return null;
 			}
 		});
@@ -216,13 +215,12 @@ public final class StateHistory {
 	 */
 	public static void snapshotApplied(ClientStorage storage, UpdatePlan plan, Kind kind, String modpackId, String transactionId) throws IOException {
 		ClientStorageMutation.run(storage, () -> {
-			try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 				InstanceTree live = InstanceTree.observe(storage, planPaths(plan), cache, plan);
 				ClientStateJournal journal = ClientStateJournal.open(storage);
-				if (!journal.entries().isEmpty() && live.sameAs(InstanceTree.read(storage, journal.head().treeSha1()))) return null;
+				if (!journal.entries().isEmpty() && live.sameAs(InstanceTree.read(storage, journal.head()))) return null;
 				acquireTreeBlobs(storage, live, cache);
-				live.write(storage);
-				journal.append(live.sha1(), kind, modpackId, transactionId);
+				journal.append(storage, live, kind, modpackId, transactionId);
 				return null;
 			}
 		});
@@ -242,9 +240,9 @@ public final class StateHistory {
 		return ClientStorageMutation.run(storage, () -> {
 			if (Files.exists(storage.repairJournalFile(), LinkOption.NOFOLLOW_LINKS))
 				throw new IOException("An offline repair is pending; finish or discard it before restoring a timeline snapshot");
-			try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 				Snapshot snapshot = ClientStateJournal.open(storage).require(seq);
-				InstanceTree target = InstanceTree.read(storage, snapshot.treeSha1());
+				InstanceTree target = InstanceTree.read(storage, snapshot);
 				if (!blobsPresent(storage, target, cache)) throw new IOException("Instance snapshot " + seq + " is missing file data on this computer");
 				InstanceTree live = InstanceTree.observe(storage, target.keys(), cache);
 				Map<Key, TrackedFile> liveMap = new HashMap<>();
@@ -336,13 +334,10 @@ public final class StateHistory {
 		Set<String> forgottenPacks = new HashSet<>();
 		for (Snapshot entry : entries)
 			if (entry.seq() < seq) {
-				String modpackId = InstanceTree.read(storage, entry.treeSha1()).identity().activeModpackId();
+				String modpackId = InstanceTree.read(storage, entry).identity().activeModpackId();
 				if (!modpackId.isEmpty()) forgottenPacks.add(modpackId);
 			}
 		journal.replaceAll(remaining);
-		Set<String> kept = new HashSet<>();
-		for (Snapshot entry : remaining) kept.add(entry.treeSha1());
-		InstanceTree.deleteUnused(storage, kept);
 		new ClientGenerationStore(storage).pruneUnreferencedMirrorsLocked(forgottenPacks);
 		return pruned;
 	}
@@ -350,9 +345,9 @@ public final class StateHistory {
 	public static Path restoreFile(ClientStorage storage, long seq, Root root, String path) throws IOException {
 		return ClientStorageMutation.run(storage, () -> {
 			requireNoPendingUpdate(storage);
-			try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 				Snapshot snapshot = ClientStateJournal.open(storage).require(seq);
-				InstanceTree tree = InstanceTree.read(storage, snapshot.treeSha1());
+				InstanceTree tree = InstanceTree.read(storage, snapshot);
 				FileGate gate = fileRestoreGate(storage, root, path);
 				if (gate == FileGate.NOT_GAME_DIR) throw new IOException("Only game-directory files can be restored to their original path");
 				if (gate == FileGate.OWNED) throw new IOException("The active modpack still owns " + path);
@@ -372,7 +367,7 @@ public final class StateHistory {
 
 	public static Path saveFileCopy(ClientStorage storage, long seq, Root root, String overlayPackId, String path) throws IOException {
 		return ClientStorageMutation.run(storage, () -> {
-			try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 				InstanceTree tree = InstanceTree.read(storage, ClientStateJournal.open(storage).require(seq).treeSha1());
 				TrackedFile file = requireFile(tree, root, overlayPackId, path);
 				Path destination = RecoveredFiles.destination(storage, path, file.sha1());

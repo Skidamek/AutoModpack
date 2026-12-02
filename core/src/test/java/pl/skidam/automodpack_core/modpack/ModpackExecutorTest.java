@@ -224,8 +224,8 @@ class ModpackExecutorTest {
 		try {
 			assertInstanceOf(ModpackExecutor.PreviewReady.class, executor.preview());
 			assertInstanceOf(ModpackExecutor.PreviewReady.class, executor.preview());
-			assertTrue(Files.isDirectory(dataRoot.resolve("file-cache")));
-			assertTrue(Files.isDirectory(dataRoot.resolve("mod-cache")));
+			assertTrue(Files.isRegularFile(dataRoot.resolve("file-cache.bin")));
+			assertFalse(Files.exists(dataRoot.resolve("file-cache")));
 		} finally {
 			executor.stop();
 			snapshot.restore();

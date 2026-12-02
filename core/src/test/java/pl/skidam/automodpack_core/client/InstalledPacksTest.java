@@ -18,7 +18,6 @@ import pl.skidam.automodpack_core.auth.ConnectionStore;
 import pl.skidam.automodpack_core.config.ConnectionJsons;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
-import pl.skidam.automodpack_core.modpack.group.ClientSelectionStore;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.protocol.ModpackConnectionMode;
@@ -84,7 +83,7 @@ class InstalledPacksTest {
 		PackDocument document = TestPacks.document(manifest);
 		TestPacks.stageGeneration(storage, document);
 		storage.writeActiveState(document);
-		new ClientSelectionStore(storage.selectionFile()).put(manifest.modpackId(), SelectionIntent.ofEnabled(Set.of("main")));
+		storage.selections().put(manifest.modpackId(), SelectionIntent.ofEnabled(Set.of("main")));
 		return manifest;
 	}
 

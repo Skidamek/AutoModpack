@@ -89,7 +89,7 @@ class ConnectionStoreTest {
 		TestPacks.stageGeneration(storage, TestPacks.document(manifestFor("abc1234", "active", "config/a.txt", "a")));
 		TestPacks.stageGeneration(storage, TestPacks.document(manifestFor("xyz9876", "stale", "config/b.txt", "b")));
 		TestPacks.stageGeneration(storage, TestPacks.document(manifestFor("pqr5432", "other origin", "config/c.txt", "c")));
-		ClientSelectionStore selections = new ClientSelectionStore(storage.selectionFile());
+		ClientSelectionStore selections = storage.selections();
 		selections.put("xyz9876", SelectionIntent.DEFAULTS);
 		selections.put("pqr5432", SelectionIntent.DEFAULTS);
 

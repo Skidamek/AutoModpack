@@ -307,7 +307,7 @@ public class ChangeBrowserScreen extends VersionedScreen {
 			return;
 		}
 		ScreenManager.background(() -> {
-			ChangeSet referenced = PlatformReferences.withCachedReferences(changes, ClientStorage.open(GameDirectory.current()).platformCacheDirectory());
+			ChangeSet referenced = PlatformReferences.withCachedReferences(changes, ClientStorage.open(GameDirectory.current()).platformCacheFile());
 			this.minecraft.execute(() -> {
 				referencesResolved = true;
 				if (closed || referenced == changes) return;

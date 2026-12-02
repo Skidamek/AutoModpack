@@ -1,14 +1,10 @@
 package pl.skidam.automodpack_core.update;
 
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.NoSuchFileException;
-import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Objects;
 
 import pl.skidam.automodpack_core.config.ClientStorageJsons;
-import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.SelectionJsons;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.generation.ContentTree;
@@ -17,7 +13,6 @@ import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.utils.HashUtils;
-import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /**
  * The active pack pointer: the one durable answer to what this client runs, and the detach flag that rides on it.
@@ -29,39 +24,14 @@ import pl.skidam.automodpack_core.utils.cache.FileCache;
  * pointer naming one thing while running another.
  */
 final class ActivePackPointer {
-	private final Path stateFile;
-	private volatile Cached cached;
-	private record Cached(FileCache.FileFingerprint fingerprint, ClientStorageJsons.ClientGenerationStateFields state) {}
+	private final ClientStateStore store;
 
-	ActivePackPointer(Path stateFile) {
-		this.stateFile = Objects.requireNonNull(stateFile, "state file");
+	ActivePackPointer(ClientStateStore store) {
+		this.store = Objects.requireNonNull(store, "state store");
 	}
 
 	ClientStorageJsons.ClientGenerationStateFields read() throws IOException {
-		return copy(state());
-	}
-
-	/** The parsed, validated instance, read-only to every caller; the document leaves {@link #read()} as a copy. */
-	private ClientStorageJsons.ClientGenerationStateFields state() throws IOException {
-		FileCache.FileFingerprint fingerprint;
-		try {
-			FileCache.StatSnapshot stats = FileCache.statSnapshot(stateFile);
-			if (!stats.isTrackedRegularFile()) return readFromDisk();
-			fingerprint = stats.fingerprint();
-		} catch (NoSuchFileException e) {
-			cached = null;
-			return null;
-		}
-		if (fingerprint.fileKey() == null || fingerprint.fileKey().isEmpty()) return readFromDisk();
-		Cached hit = cached;
-		if (hit != null && hit.fingerprint().equals(fingerprint)) return hit.state();
-		ClientStorageJsons.ClientGenerationStateFields state = readFromDisk();
-		cached = state == null ? null : new Cached(fingerprint, state);
-		return state;
-	}
-
-	private ClientStorageJsons.ClientGenerationStateFields readFromDisk() throws IOException {
-		return ConfigTools.readUnique(stateFile, ClientStorageJsons.ClientGenerationStateFields.class, "Client active state", ActivePackPointer::validated).orElse(null);
+		return copy(store.read().active);
 	}
 
 	static ClientStorageJsons.ClientGenerationStateFields validated(ClientStorageJsons.ClientGenerationStateFields state) {
@@ -96,8 +66,7 @@ final class ActivePackPointer {
 
 	/** Clears the pointer: the client runs no active pack. */
 	void clear() throws IOException {
-		cached = null;
-		Files.deleteIfExists(stateFile);
+		store.update(fields -> fields.active = null);
 	}
 
 	/** Whether the active pack runs detached: local sovereignty over server enforcement. Packs without the pointer never are. */
@@ -112,9 +81,7 @@ final class ActivePackPointer {
 		ClientStorageJsons.ClientGenerationStateFields state = read();
 		if (state == null || !state.modpackId.equals(normalizedModpackId) || state.detached == detached) return;
 		state.detached = detached;
-		Files.createDirectories(stateFile.getParent());
-		ConfigTools.writeAtomic(stateFile, state);
-		cached = null;
+		publish(state);
 	}
 
 	private void write(SelectionIntent applied, ClientStorageJsons.ClientGenerationStateFields state) throws IOException {
@@ -136,14 +103,11 @@ final class ActivePackPointer {
 	}
 
 	private void publish(ClientStorageJsons.ClientGenerationStateFields state) throws IOException {
-		cached = null;
-		Files.createDirectories(stateFile.getParent());
-		ConfigTools.writeAtomic(stateFile, state);
-		cached = null;
+		store.update(fields -> fields.active = state);
 	}
 
 	/** What one read hands out: a top-level copy of the cached document, so no reader can edit another's answer. */
-	private static ClientStorageJsons.ClientGenerationStateFields copy(ClientStorageJsons.ClientGenerationStateFields state) {
+	static ClientStorageJsons.ClientGenerationStateFields copy(ClientStorageJsons.ClientGenerationStateFields state) {
 		if (state == null) return null;
 		ClientStorageJsons.ClientGenerationStateFields copy = new ClientStorageJsons.ClientGenerationStateFields();
 		copy.modpackId = state.modpackId;

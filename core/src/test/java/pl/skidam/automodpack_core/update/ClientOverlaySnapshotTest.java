@@ -27,9 +27,7 @@ class ClientOverlaySnapshotTest {
 	void identicalOverlayTombstonesDoNotReplaceStateFile() throws Exception {
 		ClientStorage storage = storage();
 		storage.writeOverlayState("abcdefg", Set.of("config/deleted.txt"));
-		Path stateFile = storage.overlayStateFile("abcdefg");
-		String equivalentState = "{\n  \"modpackId\": \"abcdefg\",\n  \"deletedPaths\": [\"config/deleted.txt\"],\n  \"sentinel\": \"must-survive\"\n}\n";
-		Files.writeString(stateFile, equivalentState, StandardCharsets.UTF_8);
+		Path stateFile = storage.stateFile();
 		BasicFileAttributes before = Files.readAttributes(stateFile, BasicFileAttributes.class);
 		byte[] contents = Files.readAllBytes(stateFile);
 
@@ -49,16 +47,17 @@ class ClientOverlaySnapshotTest {
 		storage.writeOverlayState("abcdefg", Set.of("config/deleted.txt"));
 		Files.setLastModifiedTime(overlay, FileTime.from(Instant.now().minusSeconds(86400)));
 
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			ClientOverlaySnapshot first = storage.overlaySnapshot("abcdefg", cache);
-			Map<Path, BasicFileAttributes> metadataBefore = metadataRecords(storage.fileCacheDirectory());
+			cache.flush();
+			BasicFileAttributes metadataBefore = readAttributes(storage.fileCacheFile());
 			ClientOverlaySnapshot second = storage.overlaySnapshot("abcdefg", cache);
-			Map<Path, BasicFileAttributes> metadataAfter = metadataRecords(storage.fileCacheDirectory());
+			cache.flush();
+			BasicFileAttributes metadataAfter = readAttributes(storage.fileCacheFile());
 
 			assertEquals(first, second);
 			assertEquals(first.digest(), storage.overlayDigest("abcdefg"));
-			assertEquals(metadataBefore.keySet(), metadataAfter.keySet());
-			for (Path path : metadataBefore.keySet()) assertEquals(metadataBefore.get(path).fileKey(), metadataAfter.get(path).fileKey());
+			assertEquals(metadataBefore.lastModifiedTime(), metadataAfter.lastModifiedTime());
 		}
 	}
 

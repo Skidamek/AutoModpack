@@ -14,7 +14,8 @@ public final class SharedCacheRegistry<T> {
 
 	public synchronized T acquire(Path path, Function<Path, T> factory, Consumer<T> initializer) throws IOException {
 		Path normalized = path.toAbsolutePath().normalize();
-		Files.createDirectories(normalized);
+		Path parent = normalized.getParent();
+		if (parent != null) Files.createDirectories(parent);
 		Entry<T> existing = entries.get(normalized);
 		if (existing != null) {
 			existing.references++;

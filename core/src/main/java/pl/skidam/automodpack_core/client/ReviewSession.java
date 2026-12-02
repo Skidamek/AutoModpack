@@ -242,7 +242,7 @@ final class ReviewSession {
 		TreeSet<String> observed = new TreeSet<>();
 		ClientConfigJsons.ClientConfigFieldsV3 currentConfig = storage.clientConfig().current();
 		Set<String> listedPins = PinnedMods.index(currentConfig == null ? List.of() : currentConfig.pinnedModIds);
-		try (var cache = FileCache.open(storage.fileCacheDirectory()); var modCache = ModFileCache.open(storage.modCacheDirectory()); Stream<Path> stream = Files.list(modsDirectory)) {
+		try (var cache = FileCache.open(storage.fileCacheFile()); var modCache = ModFileCache.open(storage.modCacheFile()); Stream<Path> stream = Files.list(modsDirectory)) {
 			for (Path path : stream.toList()) {
 				if (FileTrees.isRedirectingLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue;
 				Path normalized = path.toAbsolutePath().normalize();

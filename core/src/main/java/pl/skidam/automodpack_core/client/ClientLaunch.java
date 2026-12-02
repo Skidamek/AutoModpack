@@ -14,7 +14,6 @@ import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
-import pl.skidam.automodpack_core.modpack.group.ClientSelectionStore;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.protocol.PackTransport;
@@ -119,7 +118,7 @@ public final class ClientLaunch {
 		SelectedModpackTarget selectedTarget;
 		try {
 			String modpackId = ModpackId.requireValid(manifestResult.content().policy.modpackId);
-			SelectionIntent desired = new ClientSelectionStore(storage.selectionFile()).get(modpackId).orElse(null);
+			SelectionIntent desired = storage.selections().get(modpackId).orElse(null);
 			ClientPlatform platform = ClientPlatform.effective(desired);
 			selectedTarget = desired == null
 					? SelectedModpackTarget.prepareDefault(manifestResult.content(), platform)

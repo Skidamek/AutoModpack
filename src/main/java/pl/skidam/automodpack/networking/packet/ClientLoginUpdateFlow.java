@@ -116,7 +116,7 @@ final class ClientLoginUpdateFlow {
 			}
 
 			PackTransport transport = manifestResult.transport();
-			ClientSelectionStore selections = new ClientSelectionStore(storage.selectionFile());
+			ClientSelectionStore selections = storage.selections();
 			SelectionIntent savedSelection = null;
 			SelectedModpackTarget selectedTarget;
 			try {
@@ -198,7 +198,7 @@ final class ClientLoginUpdateFlow {
 				try {
 					String modpackId = ModpackId.requireValid(fields.policy.modpackId);
 					try {
-						new ClientSelectionStore(storage.selectionFile()).put(modpackId, intent);
+						storage.selections().put(modpackId, intent);
 					} catch (IOException desireWrite) {
 						throw new UncheckedIOException(desireWrite);
 					}
@@ -320,7 +320,6 @@ final class ClientLoginUpdateFlow {
 			SelectedModpackTarget selectedTarget, boolean alreadyDisconnected) throws Exception {
 		ModpackJsons.ModpackContentFields serverModpackContent = selectedTarget.flatTarget();
 		ModpackUtils.UpdateCheckResult updateCheckResult = ModpackUtils.isUpdate(serverModpackContent, storage);
-		ModpackUtils.reprotectActiveFiles(serverModpackContent, storage);
 		if (!updater.requiresUpdateBeforeLogin(updateCheckResult)) {
 			updater.close();
 			if (alreadyDisconnected) ScreenImpl.multiplayer();

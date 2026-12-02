@@ -40,7 +40,6 @@ import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
-import pl.skidam.automodpack_core.modpack.group.ClientSelectionStore;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
@@ -79,7 +78,7 @@ class UpdateCommitTest {
 		ClientStorageJsons.ClientGenerationStateFields activeState = storage.readActiveState();
 		assertEquals(target.packTarget().contentToken(), activeState.contentToken);
 		assertEquals(target.document().ownershipLedger(), OwnershipLedger.fromFields(activeState.ownershipLedger));
-		assertEquals(target.selection().intent(), new ClientSelectionStore(storage.selectionFile()).get(target.manifest().modpackId()).orElseThrow());
+		assertEquals(target.selection().intent(), storage.selections().get(target.manifest().modpackId()).orElseThrow());
 		assertEquals(target.manifest().modpackId(), storage.activeModpackId());
 		assertFalse(Files.exists(storage.automodpackDirectory().resolve("modpacks")));
 		assertFalse(Files.exists(storage.transactionFile()));
@@ -842,7 +841,7 @@ class UpdateCommitTest {
 		Files.createDirectories(storage.activePath("shaderpacks"));
 		Files.writeString(storage.activePath("shaderpacks/ComplementaryReimagined_r5.8.1.zip.txt"), "#Mon leftover\n", StandardCharsets.UTF_8);
 
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			ClientProjectionView.Snapshot view = ClientProjectionView.observe(storage).snapshot(cache);
 			assertFalse(ClientProjectionView.publicationStarted(new UpdateJournal(storage).read()));
 			assertEquals(installed.flatTarget().contentToken, view.target().contentToken);
@@ -913,7 +912,7 @@ class UpdateCommitTest {
 				new Operation(Root.PROJECTION, "mods/staged.jar", OperationType.INSTALL_OBJECT, stagedHash, stagedBytes.length, null)),
 				List.of(new ProjectedFile(Root.PROJECTION, "mods/staged.jar", true, stagedHash, stagedBytes.length))), stagedTarget);
 
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			ClientProjectionView observed = ClientProjectionView.observe(storage);
 			assertEquals(liveTarget.packTarget().contentToken(), observed.target().contentToken);
 
@@ -1181,7 +1180,7 @@ class UpdateCommitTest {
 		UpdateTransaction transaction = UpdateTransaction.createRemoval(removal, ClientPlatform.LINUX, expected,
 				storage.overlayDigest(target.manifest().modpackId()), new PlannedAgainst(clientConfig(target.manifest().modpackId()), target.flatTarget().ownershipLedger));
 		// The removal confirm is a consent moment: wanting the pack gone is recorded before anything moves.
-		new ClientSelectionStore(storage.selectionFile()).remove(target.manifest().modpackId());
+		storage.selections().remove(target.manifest().modpackId());
 		Files.delete(storage.objectFile(hash));
 
 		assertTrue(commits.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null)) instanceof UpdateCommit.Applied);
@@ -1192,7 +1191,7 @@ class UpdateCommitTest {
 		assertFalse(Files.exists(storage.activeDirectory()));
 		assertNull(storage.readActiveState());
 		assertTrue(Files.exists(storage.historyJournalFile(target.manifest().modpackId())), "Removal keeps the pack's mirror history; only the explicit forget flow deletes it");
-		assertTrue(new ClientSelectionStore(storage.selectionFile()).get(target.manifest().modpackId()).isEmpty());
+		assertTrue(storage.selections().get(target.manifest().modpackId()).isEmpty());
 	}
 
 	@Test
@@ -1233,7 +1232,7 @@ class UpdateCommitTest {
 		assertEquals("user-owned", Files.readString(userFile, StandardCharsets.UTF_8));
 		assertNull(storage.readActiveState());
 		assertTrue(Files.exists(storage.historyJournalFile(target.manifest().modpackId())), "Deactivation keeps the pack's mirror history");
-		assertEquals(expected, new ClientSelectionStore(storage.selectionFile()).get(target.manifest().modpackId()).orElseThrow());
+		assertEquals(expected, storage.selections().get(target.manifest().modpackId()).orElseThrow());
 		assertTrue(GeneratedCopyState.loadAll(storage).stream()
 				.anyMatch(state -> state.modpackId().equals(target.manifest().modpackId()) && state.contentToken().equals(target.packTarget().contentToken())
 						&& state.selectionDigest().equals(UpdateTransaction.digest(expected))));
@@ -1271,7 +1270,7 @@ class UpdateCommitTest {
 		ClientObjectStore.measure(storage);
 
 		assertTrue(Files.exists(legacy), "A documented read must not migrate the legacy tree out from under its caller");
-		assertFalse(Files.exists(storage.generatedCopiesFile()), "The legacy tree is imported once, at storage initialization");
+		assertTrue(GeneratedCopyState.loadAll(storage).isEmpty(), "The legacy tree is imported once, at storage initialization");
 		assertTrue(GeneratedCopyState.loadAll(storage).isEmpty());
 	}
 

@@ -30,7 +30,6 @@ import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
-import pl.skidam.automodpack_core.modpack.group.ClientSelectionStore;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
@@ -253,15 +252,15 @@ class OfflineRepairTest {
 		Path protectedJar = write(storage.modsDirectory().resolve("automodpack.jar"), "self".getBytes(StandardCharsets.UTF_8));
 		write(storage.modsDirectory().resolve("extra.jar"), "extra".getBytes(StandardCharsets.UTF_8));
 		OfflineRepair repair = new OfflineRepair(storage);
-		long fileCacheBefore = regularFileCount(storage.fileCacheDirectory());
-		long modCacheBefore = regularFileCount(storage.modCacheDirectory());
+		boolean fileCacheExistedBefore = Files.exists(storage.fileCacheFile());
+		boolean modCacheExistedBefore = Files.exists(storage.modCacheFile());
 
 		OfflineRepair.Prepared prepared = repair.inspect(new OfflineRepair.Request(target, Set.of(), protectedJar, Set.of()));
 
 		assertEquals(List.of("mods/extra.jar"), prepared.unownedModPaths());
 		assertTrue(prepared.healthy());
-		assertEquals(fileCacheBefore, regularFileCount(storage.fileCacheDirectory()));
-		assertEquals(modCacheBefore, regularFileCount(storage.modCacheDirectory()));
+		assertEquals(fileCacheExistedBefore, Files.exists(storage.fileCacheFile()));
+		assertEquals(modCacheExistedBefore, Files.exists(storage.modCacheFile()));
 	}
 
 	@Test
@@ -486,7 +485,7 @@ class OfflineRepairTest {
 	private static SelectedModpackTarget installDocument(ClientStorage storage, PackDocument document) throws Exception {
 		TestPacks.stageGeneration(storage, document);
 		SelectedModpackTarget target = SelectedModpackTarget.prepare(document, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
-		new ClientSelectionStore(storage.selectionFile()).put(document.manifest().modpackId(), target.selection().intent());
+		storage.selections().put(document.manifest().modpackId(), target.selection().intent());
 		storage.writeActiveState(document);
 		return target;
 	}

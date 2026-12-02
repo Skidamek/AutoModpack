@@ -28,7 +28,6 @@ import pl.skidam.automodpack_core.loader.ModpackLoadRequest;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
-import pl.skidam.automodpack_core.modpack.group.ClientSelectionStore;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
@@ -51,7 +50,7 @@ class BootRecoveryTest {
 	void emptyStorageRecoversToDefaultsAndClearsAStaleGuard(@TempDir Path temp) throws Exception {
 		ClientStorage storage = TestDataRoot.open(temp.resolve("game"), temp.resolve("data"));
 		UpdateRecovery.deferredGuard(storage).evaluateAndRecord("stale");
-		Path guardFile = storage.stuckTransactionStateFile();
+		Path guardFile = storage.runtimeFile();
 		assertTrue(Files.exists(guardFile));
 
 		BootRecovery.BootDecision decision = new BootRecovery(storage, TestEnvironment.noopLoader()).recover();
@@ -109,7 +108,7 @@ class BootRecoveryTest {
 			String modpackId = manifest.modpackId();
 			TestPacks.stageGeneration(storage, TestPacks.document(manifest));
 			SelectionIntent selected = SelectionIntent.ofEnabled(Set.of("main"));
-			new ClientSelectionStore(storage.selectionFile()).put(modpackId, selected);
+			storage.selections().put(modpackId, selected);
 			SelectedModpackTarget target = SelectedModpackTarget.prepare(TestPacks.document(manifest), selected, selected, ClientPlatform.LINUX);
 			String hash = HashUtils.sha1("hello".getBytes(StandardCharsets.UTF_8));
 			UpdatePlan plan = new UpdatePlan(modpackId, target.packTarget(), List.of(
@@ -120,7 +119,7 @@ class BootRecoveryTest {
 					.orElseGet(ClientConfigJsons.ClientConfigFieldsV3::new);
 			new UpdateJournal(storage).write(UpdateTransaction.create(plan, target, storage.overlayDigest(modpackId), new PlannedAgainst(expectedConfig, null)));
 
-			new ClientSelectionStore(storage.selectionFile()).remove(modpackId);
+			storage.selections().remove(modpackId);
 			BootRecovery.BootDecision decision = new BootRecovery(storage, TestEnvironment.noopLoader()).recover();
 
 			assertTrue(decision.bootAsIs());

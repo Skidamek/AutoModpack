@@ -163,7 +163,7 @@ public final class ContentHistoryScreen extends VersionedScreen {
 	/** Resolves the cached Modrinth/CurseForge page references off the render thread, then opens the shared browser. */
 	private void openBrowserScreen(Component heading, Component description, List<MutableComponent> notes, ChangeSet changes, ChangeBrowserScreen.BrowserAction restoreAction) {
 		ScreenManager.background(() -> {
-			ChangeSet referenced = PlatformReferences.withCachedReferences(changes, platformCacheDirectory());
+			ChangeSet referenced = PlatformReferences.withCachedReferences(changes, platformCacheFile());
 			this.minecraft.execute(() -> {
 				if (closed) return;
 				ScreenImpl.setScreen(new ChangeBrowserScreen(this, heading, description, referenced, Map.of(), restoreAction, notes, 0, ""));
@@ -171,8 +171,8 @@ public final class ContentHistoryScreen extends VersionedScreen {
 		});
 	}
 
-	private static Path platformCacheDirectory() {
-		return ClientStorage.open(GameDirectory.current()).platformCacheDirectory();
+	private static Path platformCacheFile() {
+		return ClientStorage.open(GameDirectory.current()).platformCacheFile();
 	}
 
 	private void back() {

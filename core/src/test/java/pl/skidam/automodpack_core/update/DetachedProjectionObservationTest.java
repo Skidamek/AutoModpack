@@ -48,7 +48,7 @@ class DetachedProjectionObservationTest {
 		String originalHash = HashUtils.getHash(file);
 
 		InstanceTree.Key key = new InstanceTree.Key(Root.PROJECTION, "", LogicalPath.normalize("config/pack.toml"));
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			InstanceTree before = InstanceTree.observe(storage, Set.of(key), cache);
 			assertEquals(originalHash, before.file(Root.PROJECTION, "", "config/pack.toml").sha1());
 
@@ -105,7 +105,7 @@ class DetachedProjectionObservationTest {
 		String originalHash = HashUtils.getHash(file);
 
 		InstanceTree.Key key = new InstanceTree.Key(Root.PROJECTION, "", LogicalPath.normalize("config/pack.toml"));
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			assertEquals(originalHash, InstanceTree.observe(storage, Set.of(key), cache).file(Root.PROJECTION, "", "config/pack.toml").sha1());
 
 			Files.writeString(file, "two", UTF_8);
@@ -126,7 +126,7 @@ class DetachedProjectionObservationTest {
 		String originalHash = HashUtils.getHash(file);
 
 		InstanceTree.Key key = new InstanceTree.Key(Root.GAME_DIR, "", LogicalPath.normalize("config/server.toml"));
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			InstanceTree before = InstanceTree.observe(storage, Set.of(key), cache);
 			assertEquals(originalHash, before.file(Root.GAME_DIR, "", "config/server.toml").sha1());
 

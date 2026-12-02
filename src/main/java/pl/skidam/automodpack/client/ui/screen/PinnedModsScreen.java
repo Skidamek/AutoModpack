@@ -160,7 +160,7 @@ public final class PinnedModsScreen extends VersionedScreen {
 	private static List<PlatformReferences.Page> cachedPlatformPages(Path file) {
 		try {
 			ClientStorage storage = ClientStorage.open(GameDirectory.current());
-			try (FileCache hashes = FileCache.open(storage.fileCacheDirectory()); PlatformCache cache = PlatformCache.open(storage.platformCacheDirectory())) {
+			try (FileCache hashes = FileCache.open(storage.fileCacheFile()); PlatformCache cache = PlatformCache.open(storage.platformCacheFile())) {
 				String sha1 = hashes.getHashOrNull(file);
 				return sha1 == null ? List.of() : PlatformReferences.cachedPages(cache, sha1);
 			}
@@ -225,7 +225,7 @@ public final class PinnedModsScreen extends VersionedScreen {
 			ClientStorage storage = ClientStorage.open(GameDirectory.current());
 			Path modsDirectory = storage.modsDirectory();
 			if (!Files.isDirectory(modsDirectory, LinkOption.NOFOLLOW_LINKS)) return List.of();
-			try (var cache = FileCache.open(storage.fileCacheDirectory()); var modCache = ModFileCache.open(storage.modCacheDirectory()); Stream<Path> stream = Files.list(modsDirectory)) {
+			try (var cache = FileCache.open(storage.fileCacheFile()); var modCache = ModFileCache.open(storage.modCacheFile()); Stream<Path> stream = Files.list(modsDirectory)) {
 				for (Path path : stream.sorted().toList()) {
 					if (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue;
 					FileInspection.Mod mod = modCache.getModOrNull(path, cache);

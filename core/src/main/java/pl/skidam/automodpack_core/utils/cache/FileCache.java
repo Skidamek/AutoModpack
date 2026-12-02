@@ -1,5 +1,7 @@
 package pl.skidam.automodpack_core.utils.cache;
 
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.file.Files;
@@ -24,11 +26,11 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.PlatformUtils;
 
 /**
- * A shared, path-keyed file hash cache backed by immutable loose records.
+ * A shared, path-keyed file hash cache backed by a single binary index file ({@code file-cache.bin}).
  *
  * <p>
  * Mutable worktree reuse follows Git: {@code ce_match_stat} (size, mtime, ctime, inode) plus
- * {@code is_racy_timestamp} (mtime not older than the record → rehash). Rows the player may edit in
+ * {@code is_racy_timestamp} (mtime not older than the record -> rehash). Rows the player may edit in
  * place (a detached pack's projection) add ctime to that racy rule, because on a coarse Windows clock
  * a same-size rewrite can restore the mtime and keep the change time at the same value. Named
  * immutable objects (CAS store) use a narrower tripwire of only size, mtime, and inode, because
@@ -37,15 +39,10 @@ import pl.skidam.automodpack_core.utils.PlatformUtils;
  * {@code validatedAtNanos}, a stamp from the filesystem's own clock, so a same-size rewrite within
  * one timestamp tick is rehashed.
  * </p>
- *
- * <p>
- * Each record is published with an atomic rename. This keeps the cache safe
- * when a client and a logical server use the same data root, without keeping a
- * process-wide database open or requiring a database dependency.
- * </p>
  */
-public class FileCache extends LooseRecordCache<FileCache.CachedFile> {
+public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 	private static final Logger LOGGER = LogManager.getLogger(FileCache.class);
+	private static final int FORMAT_VERSION = 1;
 
 	private static final SharedCacheRegistry<FileCache> REGISTRY = new SharedCacheRegistry<>();
 	private static final long UNAVAILABLE_CHANGE_TIME_NANOS = Long.MIN_VALUE;
@@ -151,11 +148,11 @@ public class FileCache extends LooseRecordCache<FileCache.CachedFile> {
 	private record ComputedHash(String hash, FileFingerprint fingerprint) {}
 
 	public static FileCache open(Path path) throws IOException {
-		return REGISTRY.acquire(path, FileCache::new, FileCache::loadBatches);
+		return REGISTRY.acquire(path, FileCache::new, FileCache::syncFromDisk);
 	}
 
-	private FileCache(Path recordsDirectory) {
-		super(recordsDirectory, "file cache", CachedFile.class);
+	private FileCache(Path cacheFile) {
+		super(cacheFile, "file");
 	}
 
 	/** Git worktree identity. Named CAS objects use {@link #matchesImmutable}. */
@@ -200,7 +197,7 @@ public class FileCache extends LooseRecordCache<FileCache.CachedFile> {
 		String pathKey = absPath.toString();
 		synchronized (lock(pathKey)) {
 			FileFingerprint fingerprint = snapshot.fingerprint();
-			CachedFile cached = readRecord(pathKey, CachedFile.class);
+			CachedFile cached = readRecord(pathKey);
 			if (immutableStatsMatch(cached, fingerprint) && !isRacyTimestamp(cached, fingerprint)) return cached.contentHash();
 			ComputedHash computed = computeStableHash(absPath, fingerprint);
 			if (computed == null) throw new IOException("Cannot obtain a stable hash for file: " + absPath);
@@ -212,7 +209,7 @@ public class FileCache extends LooseRecordCache<FileCache.CachedFile> {
 		Path absPath = file.toAbsolutePath().normalize();
 		String pathKey = absPath.toString();
 		synchronized (lock(pathKey)) {
-			CachedFile cached = readRecord(pathKey, CachedFile.class);
+			CachedFile cached = readRecord(pathKey);
 			if (isCacheValid(cached, fingerprint, editable)) return cached.contentHash();
 
 			ComputedHash computed = computeStableHash(absPath, fingerprint);
@@ -232,14 +229,14 @@ public class FileCache extends LooseRecordCache<FileCache.CachedFile> {
 	 */
 	private String publishComputed(String pathKey, ComputedHash computed, BiPredicate<CachedFile, FileFingerprint> tripwire, boolean editable) {
 		FileFingerprint stableFingerprint = computed.fingerprint();
-		CachedFile previous = hotRecords.get(pathKey);
+		CachedFile previous = hotRecord(pathKey);
 		boolean sameHash = previous != null && Objects.equals(previous.contentHash(), computed.hash());
 		long racyReference = editable ? newestTimestampNanos(stableFingerprint) : stableFingerprint.lastModifiedNanos();
 		CachedFile record = new CachedFile(pathKey, computed.hash(), stableFingerprint.lastModifiedNanos(), stableFingerprint.creationTimeNanos(), stableFingerprint.changeTimeNanos(), stableFingerprint.size(),
 				stableFingerprint.fileKey(), validatedAt(racyReference), sameHash ? previous.murmur() : null);
 		if (sameHash && tripwire.test(previous, stableFingerprint)
 				&& (!isRacy(previous, stableFingerprint, editable) || isRacy(record, stableFingerprint, editable)))
-			hotRecords.put(pathKey, record);
+			putHotOnly(pathKey, record);
 		else
 			writeRecord(pathKey, record);
 		return computed.hash();
@@ -254,7 +251,7 @@ public class FileCache extends LooseRecordCache<FileCache.CachedFile> {
 		Path absPath = file.toAbsolutePath().normalize();
 		String pathKey = absPath.toString();
 		synchronized (lock(pathKey)) {
-			CachedFile cached = readRecord(pathKey, CachedFile.class);
+			CachedFile cached = readRecord(pathKey);
 			if (cached == null || !statsMatch(cached, statSnapshot(absPath).fingerprint())) throw new IOException("Cannot attach a computed murmur without a stable hash record: " + absPath);
 			if (cached.murmur() != null) return;
 			writeRecord(pathKey, new CachedFile(cached.path(), cached.contentHash(), cached.lastModifiedNanos(), cached.creationTimeNanos(), cached.changeTimeNanos(), cached.size(), cached.fileKey(),
@@ -267,10 +264,10 @@ public class FileCache extends LooseRecordCache<FileCache.CachedFile> {
 		String pathKey = absPath.toString();
 		synchronized (lock(pathKey)) {
 			FileFingerprint fingerprint = statSnapshot(absPath).fingerprint();
-			CachedFile cached = readRecord(pathKey, CachedFile.class);
+			CachedFile cached = readRecord(pathKey);
 			if (!statsMatch(cached, fingerprint)) {
 				getOrComputeHashWithFingerprint(absPath, fingerprint, false);
-				cached = readRecord(pathKey, CachedFile.class);
+				cached = readRecord(pathKey);
 				if (!statsMatch(cached, statSnapshot(absPath).fingerprint()))
 					throw new IOException("Cannot obtain a stable hash record for murmur: " + absPath);
 			}
@@ -306,12 +303,44 @@ public class FileCache extends LooseRecordCache<FileCache.CachedFile> {
 		Path absPath = file.toAbsolutePath().normalize();
 		String pathKey = absPath.toString();
 		synchronized (lock(pathKey)) {
-			CachedFile cached = readRecord(pathKey, CachedFile.class);
+			CachedFile cached = readRecord(pathKey);
 			FileFingerprint fingerprint = snapshot.fingerprint();
 			if (immutableStatsMatch(cached, fingerprint) && !isRacyTimestamp(cached, fingerprint)) return sha1.equalsIgnoreCase(cached.contentHash());
 			ComputedHash computed = computeStableHash(absPath, fingerprint);
 			return computed != null && sha1.equalsIgnoreCase(publishComputed(pathKey, computed, FileCache::immutableStatsMatch, false));
 		}
+	}
+
+	@Override
+	protected int formatVersion() {
+		return FORMAT_VERSION;
+	}
+
+	@Override
+	protected void writeValue(DataOutputStream out, CachedFile record) throws IOException {
+		writeString(out, record.path());
+		writeString(out, record.contentHash());
+		writeString(out, record.murmur());
+		out.writeLong(record.lastModifiedNanos());
+		out.writeLong(record.creationTimeNanos());
+		out.writeLong(record.changeTimeNanos());
+		out.writeLong(record.size());
+		writeString(out, record.fileKey());
+		out.writeLong(record.validatedAtNanos());
+	}
+
+	@Override
+	protected CachedFile readValue(DataInputStream in) throws IOException {
+		String path = readString(in);
+		String contentHash = readString(in);
+		String murmur = readString(in);
+		long lastModifiedNanos = in.readLong();
+		long creationTimeNanos = in.readLong();
+		long changeTimeNanos = in.readLong();
+		long size = in.readLong();
+		String fileKey = readString(in);
+		long validatedAtNanos = in.readLong();
+		return new CachedFile(path, contentHash, lastModifiedNanos, creationTimeNanos, changeTimeNanos, size, fileKey, validatedAtNanos, murmur);
 	}
 
 	@Override
@@ -321,7 +350,7 @@ public class FileCache extends LooseRecordCache<FileCache.CachedFile> {
 
 	@Override
 	protected boolean releaseFromRegistry() {
-		return REGISTRY.release(recordsDirectory, this);
+		return REGISTRY.release(cacheFile, this);
 	}
 
 	public static FileFingerprint fingerprint(Path path) throws IOException {
@@ -429,11 +458,11 @@ public class FileCache extends LooseRecordCache<FileCache.CachedFile> {
 		long stamp = clockStamp;
 		if (lastModifiedNanos < stamp) return stamp;
 		try {
-			Files.createDirectories(recordsDirectory);
-			// Records live in two-character shard directories, so this top-level dot file is never read as one. It is
-			// overwritten in place, never truncated: ext4, XFS and btrfs flush a file closed after a truncate, which costs one
+			Path parent = cacheFile.getParent();
+			if (parent != null) Files.createDirectories(parent);
+			// Overwritten in place, never truncated: ext4, XFS and btrfs flush a file closed after a truncate, which costs one
 			// physical write per reading.
-			Path clock = recordsDirectory.resolve(CLOCK_FILE);
+			Path clock = cacheFile.resolveSibling(CLOCK_FILE);
 			try (OutputStream out = Files.newOutputStream(clock, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
 				out.write('0');
 			}
@@ -545,7 +574,7 @@ public class FileCache extends LooseRecordCache<FileCache.CachedFile> {
 		FileFingerprint fingerprint = statSnapshot(absPath).fingerprint();
 		String pathKey = absPath.toString();
 		synchronized (lock(pathKey)) {
-			CachedFile previous = readRecord(pathKey, CachedFile.class);
+			CachedFile previous = readRecord(pathKey);
 			String storedMurmur = murmur != null ? murmur : previous != null && Objects.equals(previous.contentHash(), hash) ? previous.murmur() : null;
 			CachedFile record = new CachedFile(pathKey, hash, fingerprint.lastModifiedNanos(), fingerprint.creationTimeNanos(), fingerprint.changeTimeNanos(), fingerprint.size(), fingerprint.fileKey(),
 					validatedAt(fingerprint.lastModifiedNanos()), storedMurmur);
@@ -574,22 +603,13 @@ public class FileCache extends LooseRecordCache<FileCache.CachedFile> {
 			FileFingerprint fingerprint = known != null ? known : statSnapshot(absPath).fingerprint();
 			String pathKey = absPath.toString();
 			synchronized (lock(pathKey)) {
-				CachedFile previous = noPreviousRecord.contains(absPath) ? null : readRecord(pathKey, CachedFile.class);
+				CachedFile previous = noPreviousRecord.contains(absPath) ? null : readRecord(pathKey);
 				String storedMurmur = previous != null && Objects.equals(previous.contentHash(), entry.getValue()) ? previous.murmur() : null;
 				records.put(pathKey, new CachedFile(pathKey, entry.getValue(), fingerprint.lastModifiedNanos(), fingerprint.creationTimeNanos(), fingerprint.changeTimeNanos(), fingerprint.size(),
 						fingerprint.fileKey(), validatedAt(fingerprint.lastModifiedNanos()), storedMurmur));
 			}
 		}
 		writeRecords(records);
-	}
-
-	@Override
-	protected Path recordPath(String pathKey) {
-		return super.recordPath(sha1(pathKey));
-	}
-
-	private static String sha1(String value) {
-		return HashUtils.sha1(value);
 	}
 
 }

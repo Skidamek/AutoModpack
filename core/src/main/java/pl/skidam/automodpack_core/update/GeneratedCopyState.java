@@ -117,21 +117,24 @@ public record GeneratedCopyState(String modpackId, String contentToken, String s
 		return null;
 	}
 
-	private static List<GeneratedCopyState> readIndex(ClientStorage storage) throws IOException {
-		return ConfigTools.readState(storage.generatedCopiesFile(), ClientStorageJsons.ClientGeneratedCopiesIndexFields.class, "Generated-copy state", GeneratedCopyState::fromIndex).orElse(List.of());
+	private static List<GeneratedCopyState> readIndex(ClientStorage storage) {
+		List<ClientStorageJsons.ClientGeneratedCopiesFields> raw = ClientRuntimeStore.readLenient(storage.runtimeFile()).generatedCopies;
+		if (raw == null || raw.isEmpty()) return List.of();
+		ClientStorageJsons.ClientGeneratedCopiesIndexFields fields = new ClientStorageJsons.ClientGeneratedCopiesIndexFields();
+		fields.states = raw;
+		try {
+			return fromIndex(fields);
+		} catch (RuntimeException e) {
+			LOGGER.debug("Ignoring invalid generated-copy state in {}: {}", storage.runtimeFile(), e.toString());
+			return List.of();
+		}
 	}
 
 	private static void saveIndex(ClientStorage storage, List<GeneratedCopyState> states) throws IOException {
 		List<GeneratedCopyState> sorted = new ArrayList<>(states);
 		sorted.sort(STATE_ORDER);
-		Path path = storage.generatedCopiesFile();
-		if (sorted.isEmpty()) {
-			Files.deleteIfExists(path);
-			return;
-		}
-		ClientStorageJsons.ClientGeneratedCopiesIndexFields fields = new ClientStorageJsons.ClientGeneratedCopiesIndexFields();
-		fields.states = sorted.stream().map(GeneratedCopyState::toFields).toList();
-		ConfigTools.writeAtomicCompact(path, fields);
+		List<ClientStorageJsons.ClientGeneratedCopiesFields> serialized = sorted.stream().map(GeneratedCopyState::toFields).toList();
+		ClientRuntimeStore.update(storage.runtimeFile(), runtime -> runtime.generatedCopies = serialized);
 	}
 
 	/**
@@ -238,7 +241,7 @@ public record GeneratedCopyState(String modpackId, String contentToken, String s
 			String logicalPath = ModpackPathPolicy.generatedBundlePath();
 			Path bundle = storage.gamePath(logicalPath);
 			if (!Files.isRegularFile(bundle, LinkOption.NOFOLLOW_LINKS)) return null;
-			try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 				String hash = FileIntegrity.identityHash(bundle, cache);
 				if (hash == null) throw new IOException("Cannot hash the generated dependency bundle: " + bundle);
 				GeneratedCopyState rebuilt = new GeneratedCopyState(state.modpackId, contentToken, selectionDigest, List.of(new Entry(logicalPath, hash, Files.size(bundle))));

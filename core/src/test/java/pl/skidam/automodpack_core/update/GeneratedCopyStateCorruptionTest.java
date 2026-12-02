@@ -33,21 +33,14 @@ class GeneratedCopyStateCorruptionTest {
 	Path tempDir;
 
 	@Test
-	void stateWrittenInAForgottenFormatIsSetAsideAndReadsEmpty() throws Exception {
+	void stateWrittenInAForgottenFormatReadsEmpty() throws Exception {
 		ClientStorage storage = TestDataRoot.open(tempDir.resolve("game"), tempDir.resolve("data"));
-		Path path = storage.generatedCopiesFile();
-		Files.writeString(path, "{\"schemaVersion\":2,\"states\":[]}", StandardCharsets.UTF_8);
+		Path path = storage.runtimeFile();
+		Files.writeString(path, "{\"schemaVersion\":2,\"generatedCopies\":[]}", StandardCharsets.UTF_8);
 
 		GeneratedCopyState state = GeneratedCopyState.read(storage, MODPACK_ID, CONTENT_TOKEN, SELECTION_DIGEST);
 
 		assertTrue(state.entries().isEmpty());
-		assertTrue(Files.notExists(path));
-		List<Path> aside;
-		try (var leftovers = Files.list(path.getParent())) {
-			aside = leftovers.filter(entry -> entry.getFileName().toString().startsWith(path.getFileName().toString() + ".corrupt-")).toList();
-		}
-		assertEquals(1, aside.size());
-		assertTrue(Files.readString(aside.get(0)).contains("\"schemaVersion\": 2") || Files.readString(aside.get(0)).contains("\"schemaVersion\":2"));
 	}
 
 	/**
@@ -63,7 +56,7 @@ class GeneratedCopyStateCorruptionTest {
 
 		assertEquals(List.of(new GeneratedCopyState.Entry("mods/nested.jar", HashUtils.sha1("nested"), 1)), state.entries());
 		assertFalse(Files.exists(storage.generatedCopiesDirectory()), "The imported legacy tree is gone, evidence aside");
-		assertTrue(Files.exists(storage.generatedCopiesFile()));
+		assertTrue(Files.exists(storage.runtimeFile()));
 	}
 
 	@Test
@@ -71,9 +64,9 @@ class GeneratedCopyStateCorruptionTest {
 		SelectionIntent applied = SelectionIntent.ofEnabled(Set.of("main"));
 		String appliedDigest = UpdateTransaction.digest(applied);
 		seedLegacyTree();
-		Path appliedFile = tempDir.resolve("game").resolve(StoragePaths.CLIENT_GENERATED_COPIES_DIR).resolve(MODPACK_ID).resolve(CONTENT_TOKEN).resolve(appliedDigest + ".json");
+		Path appliedFile = tempDir.resolve("game").resolve(StoragePaths.LEGACY_CLIENT_GENERATED_COPIES_DIR).resolve(MODPACK_ID).resolve(CONTENT_TOKEN).resolve(appliedDigest + ".json");
 		Files.writeString(appliedFile, legacyDocument(MODPACK_ID, appliedDigest, HashUtils.sha1("applied"), "mods/applied.jar", 3), StandardCharsets.UTF_8);
-		Path activeState = tempDir.resolve("game").resolve(StoragePaths.CLIENT_ACTIVE_STATE_FILE);
+		Path activeState = tempDir.resolve("game").resolve(StoragePaths.LEGACY_CLIENT_ACTIVE_STATE_FILE);
 		Files.createDirectories(activeState.getParent());
 		ClientStorageJsons.ClientGenerationStateFields state = new ClientStorageJsons.ClientGenerationStateFields();
 		state.modpackId = MODPACK_ID;
@@ -94,7 +87,7 @@ class GeneratedCopyStateCorruptionTest {
 	void theLegacyTreeImportDoesNotDropAnotherPacksEntry() throws Exception {
 		seedLegacyTree();
 		String otherSelection = HashUtils.sha1("other-selection");
-		Path other = tempDir.resolve("game").resolve(StoragePaths.CLIENT_GENERATED_COPIES_DIR).resolve("def5678").resolve(CONTENT_TOKEN).resolve(otherSelection + ".json");
+		Path other = tempDir.resolve("game").resolve(StoragePaths.LEGACY_CLIENT_GENERATED_COPIES_DIR).resolve("def5678").resolve(CONTENT_TOKEN).resolve(otherSelection + ".json");
 		Files.createDirectories(other.getParent());
 		Files.writeString(other, legacyDocument("def5678", otherSelection, HashUtils.sha1("other-nested"), "mods/other.jar", 2), StandardCharsets.UTF_8);
 
@@ -108,7 +101,7 @@ class GeneratedCopyStateCorruptionTest {
 	@Test
 	void asideLeftoversNeverBlockTheOwnershipSweep() throws Exception {
 		seedLegacyTree();
-		Path generationDirectory = tempDir.resolve("game").resolve(StoragePaths.CLIENT_GENERATED_COPIES_DIR).resolve(MODPACK_ID).resolve(CONTENT_TOKEN);
+		Path generationDirectory = tempDir.resolve("game").resolve(StoragePaths.LEGACY_CLIENT_GENERATED_COPIES_DIR).resolve(MODPACK_ID).resolve(CONTENT_TOKEN);
 		Files.createDirectories(generationDirectory);
 		Files.writeString(generationDirectory.resolve(HashUtils.sha1("gone") + ".json.corrupt-1757000000000"), "{}", StandardCharsets.UTF_8);
 		Files.writeString(generationDirectory.resolve(".state.json.leftover.tmp"), "{}", StandardCharsets.UTF_8);
@@ -128,7 +121,7 @@ class GeneratedCopyStateCorruptionTest {
 		byte[] bundleBytes = "generated-bundle".getBytes(StandardCharsets.UTF_8);
 		Files.write(bundle, bundleBytes);
 		storage.writeActiveState(target.document(), target.selection().intent());
-		Files.writeString(storage.generatedCopiesFile(), "{\"schemaVersion\":2,\"states\":[]}", StandardCharsets.UTF_8);
+		Files.writeString(storage.runtimeFile(), "{\"schemaVersion\":2,\"generatedCopies\":[]}", StandardCharsets.UTF_8);
 
 		GeneratedCopyState.rebuildActive(storage);
 
@@ -164,7 +157,7 @@ class GeneratedCopyStateCorruptionTest {
 	}
 
 	private void seedLegacyTree() throws IOException {
-		Path legacy = tempDir.resolve("game").resolve(StoragePaths.CLIENT_GENERATED_COPIES_DIR).resolve(MODPACK_ID).resolve(CONTENT_TOKEN).resolve(SELECTION_DIGEST + ".json");
+		Path legacy = tempDir.resolve("game").resolve(StoragePaths.LEGACY_CLIENT_GENERATED_COPIES_DIR).resolve(MODPACK_ID).resolve(CONTENT_TOKEN).resolve(SELECTION_DIGEST + ".json");
 		Files.createDirectories(legacy.getParent());
 		Files.writeString(legacy, legacyDocument(MODPACK_ID, SELECTION_DIGEST, HashUtils.sha1("nested"), "mods/nested.jar", 1), StandardCharsets.UTF_8);
 	}

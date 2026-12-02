@@ -1,10 +1,18 @@
 package pl.skidam.automodpack_core.update;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Objects;
+import java.util.UUID;
+
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
+import pl.skidam.automodpack_core.utils.DurableFiles;
 import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.OsPaths;
@@ -14,6 +22,7 @@ import pl.skidam.automodpack_core.utils.OsPaths;
  * folders stay, and the claim is part of the file name so two preserved files that shared a live path never collide.
  */
 public final class RecoveredFiles {
+	private static final Logger LOGGER = LogManager.getLogger(RecoveredFiles.class);
 	private static final int CLAIM_NAME = 8;
 
 	private RecoveredFiles() {}
@@ -44,5 +53,26 @@ public final class RecoveredFiles {
 		FileTrees.requireNoSymbolicLinkDescendants(storage.gameDirectory(), destination, "recovered copy", FileTrees.RootTrust.PLAYER_CONFIGURED, storage.playerRedirects());
 		OsPaths.requirePublishableFile(destination);
 		return destination;
+	}
+
+	/**
+	 * Durably keeps a displaced projection file whose bytes CAS does not hold under {@code automodpack/recovered/}.
+	 * Returns the kept path, or null when an identical copy is already present.
+	 */
+	static Path keepProjectionFile(ClientStorage storage, Path source, String logicalPath, String sha1, long size) throws IOException {
+		Path kept = destination(storage, logicalPath, sha1);
+		if (Files.isRegularFile(kept, LinkOption.NOFOLLOW_LINKS) && Files.size(kept) == size) return null;
+		Files.createDirectories(kept.getParent());
+		Path temporary = kept.resolveSibling("." + kept.getFileName() + "." + UUID.randomUUID() + DurableFiles.TEMPORARY_SUFFIX);
+		try {
+			Files.copy(source, temporary, StandardCopyOption.REPLACE_EXISTING);
+			FileTrees.forceFile(temporary);
+			DurableFiles.replace(temporary, kept);
+		} finally {
+			Files.deleteIfExists(temporary);
+		}
+		for (Path directory = kept.getParent(); directory != null && directory.startsWith(storage.recoveredDirectory()); directory = directory.getParent()) FileTrees.forceDirectory(directory);
+		LOGGER.warn("Kept {} as {} before the projection replaced it: the store holds no copy of it", source, kept);
+		return kept;
 	}
 }

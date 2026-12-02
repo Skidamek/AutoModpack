@@ -47,7 +47,7 @@ class ClientObjectStoreTest {
 		String orphan = store(storage, "orphan");
 		Files.createDirectories(storage.overlayFile(MODPACK_ID, "config/options.txt").getParent());
 		Files.writeString(storage.overlayFile(MODPACK_ID, "config/options.txt"), "referenced", StandardCharsets.UTF_8);
-		Files.writeString(storage.fileCacheDirectory().resolve("cache.json"), "metadata", StandardCharsets.UTF_8);
+		Files.writeString(storage.fileCacheFile(), "metadata", StandardCharsets.UTF_8);
 
 		ClientObjectStore.StorageReport report = ClientObjectStore.measure(storage);
 
@@ -171,7 +171,7 @@ class ClientObjectStoreTest {
 		Files.writeString(object, "corrupt-object", StandardCharsets.UTF_8);
 
 		ClientObjectStore.Acquisition acquisition;
-		try (var cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (var cache = FileCache.open(storage.fileCacheFile())) {
 			acquisition = ClientObjectStore.acquireVerified(object, hash, expected.length, List.of(), cache, ClientObjectStore.CorruptObjectPolicy.KEEP);
 		}
 

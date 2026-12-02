@@ -98,7 +98,7 @@ final class UpdateSession implements UpdateAttempt {
 	 */
 	void prepare(boolean playerFacing, boolean prepareObjects) throws Exception {
 		this.preparedObjects = prepareObjects;
-		try (var cache = FileCache.open(storage.fileCacheDirectory()); var modCache = ModFileCache.open(storage.modCacheDirectory())) {
+		try (var cache = FileCache.open(storage.fileCacheFile()); var modCache = ModFileCache.open(storage.modCacheFile())) {
 			objectAcquisition.acquireTargetObjects(target.flatTarget(), cache, playerFacing);
 			// A review presented to the player must not have its unverified verdict flipped by a late platform lookup; the preload path never waits on platform APIs.
 			if (playerFacing) sourceCatalogue.awaitSourceLookup();
@@ -165,7 +165,7 @@ final class UpdateSession implements UpdateAttempt {
 	boolean requiresUpdateBeforeLogin(ModpackUtils.UpdateCheckResult result) throws Exception {
 		if (result == null || result.requiresUpdate()) return true;
 		if (storage.readActiveState() == null || !Files.isDirectory(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS)) return true;
-		try (var cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (var cache = FileCache.open(storage.fileCacheFile())) {
 			ClientProjectionView projectionView = ClientProjectionView.observe(storage);
 			planBuilder.reconcileEditableState(cache, projectionView, target.flatTarget());
 			// The estimate plan this check used to build answered three questions, and the byte-level verdict above
@@ -243,7 +243,7 @@ final class UpdateSession implements UpdateAttempt {
 	@Override
 	public RestartDecision.ApplyResult commit() throws Exception {
 		recordChangelogs(prepared());
-		new ClientSelectionStore(storage.selectionFile()).put(target.manifest().modpackId(), target.selection().intent());
+		storage.selections().put(target.manifest().modpackId(), target.selection().intent());
 		review().beginExecution();
 		UpdatePlan plan = new UpdateCommit(storage).commit(() -> commitPlanObjects(prepared()), cause -> commitPlanObjects(replanFromMutableInputs(prepared(), cause)));
 		review().complete();
@@ -304,7 +304,7 @@ final class UpdateSession implements UpdateAttempt {
 	private UpdateCommit.Built commitPlanObjects(ClientUpdatePlanBuilder.PreparedPlan prepared) throws IOException {
 		// A retried commit re-reads the journal on purpose: the plan's ownership proofs ride on the ledger it recorded,
 		// so where the plan's bytes are read from is the only thing this observation decides.
-		try (var cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (var cache = FileCache.open(storage.fileCacheFile())) {
 			planBuilder.preparePlanObjects(prepared.plan(), target.flatTarget(), ClientProjectionView.observe(storage), cache);
 			lastCommitTouchedStandardEarlyServiceMod = touchesStandardEarlyServiceMod(prepared.plan());
 			UpdateTransaction transaction = UpdateTransaction.create(prepared.plan(), target, prepared.overlayDigest(), prepared.plannedAgainst());
@@ -342,7 +342,7 @@ final class UpdateSession implements UpdateAttempt {
 	}
 
 	private ClientUpdatePlanBuilder.PreparedPlan replanFromMutableInputs(ClientUpdatePlanBuilder.PreparedPlan prepared, UpdateCommit.Cause cause) throws IOException {
-		try (var cache = FileCache.open(storage.fileCacheDirectory()); var modCache = ModFileCache.open(storage.modCacheDirectory())) {
+		try (var cache = FileCache.open(storage.fileCacheFile()); var modCache = ModFileCache.open(storage.modCacheFile())) {
 			ClientProjectionView projectionView = ClientProjectionView.observe(storage);
 			planBuilder.reconcileEditableState(cache, projectionView, target.flatTarget());
 			ClientUpdatePlanBuilder.PreparedPlan replanned = planBuilder.buildPlan(planInput(), projectionView, cache, modCache);
@@ -384,7 +384,7 @@ final class UpdateSession implements UpdateAttempt {
 		ClientConfigJsons.ClientConfigFieldsV3 currentConfig = TomlConfigs.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
 				.orElseGet(ClientConfigJsons.ClientConfigFieldsV3::new);
 		SelectedModpackTarget target = targetFor(storage, pending);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory()); ModFileCache modCache = ModFileCache.open(storage.modCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile()); ModFileCache modCache = ModFileCache.open(storage.modCacheFile())) {
 			ClientProjectionView projectionView = ClientProjectionView.observe(storage);
 			builder.reconcileEditableState(cache, projectionView, target.flatTarget());
 			ClientUpdatePlanBuilder.PreparedPlan prepared = builder.buildPlan(new ClientUpdatePlanBuilder.Input(target, null, currentConfig), projectionView, cache, modCache);
@@ -402,7 +402,7 @@ final class UpdateSession implements UpdateAttempt {
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
 		PackDocument pendingDocument = generations.document(pending);
 		PackDocument record = newer(pendingDocument, newest(generations, pending.plan().modpackId()));
-		ClientSelectionStore selections = new ClientSelectionStore(storage.selectionFile());
+		ClientSelectionStore selections = storage.selections();
 		SelectionIntent desired = selections.get(record.manifest().modpackId()).orElse(null);
 		SelectionIntent applied = new ClientGenerationStore(storage).appliedSelection(record.manifest().modpackId()).orElse(null);
 		ClientPlatform effective = desired != null && desired.platform() != null ? desired.platform() : pending.platform();

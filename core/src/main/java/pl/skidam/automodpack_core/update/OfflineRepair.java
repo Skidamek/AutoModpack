@@ -145,7 +145,7 @@ public final class OfflineRepair {
 
 	/** Performs a read-only, cache-bypassing inspection. */
 	public Prepared inspect(Request request) throws IOException {
-		try (FileCache fileCache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache fileCache = FileCache.open(storage.fileCacheFile())) {
 			return analyze(request, fileCache).prepared();
 		}
 	}
@@ -157,7 +157,7 @@ public final class OfflineRepair {
 
 	private Optional<Receipt> recoverLocked(Request request) throws IOException {
 		if (!Files.exists(storage.repairJournalFile(), LinkOption.NOFOLLOW_LINKS)) return Optional.empty();
-		try (FileCache fileCache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache fileCache = FileCache.open(storage.fileCacheFile())) {
 			Analysis current = analyze(request, fileCache);
 			ClientStorageJsons.OfflineRepairJournalFields journal = readJournal(current.prepared());
 			if (journal == null) return Optional.empty();
@@ -180,7 +180,7 @@ public final class OfflineRepair {
 		Set<String> requestedEditableResets = normalizedSelection(editableResetPaths);
 		Set<String> requestedUnownedMods = normalizedSelection(unownedModPaths);
 		Request request = prepared.request();
-		try (FileCache fileCache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache fileCache = FileCache.open(storage.fileCacheFile())) {
 			Analysis current = analyze(request, fileCache);
 			requireSamePinnedIdentity(prepared, current.prepared());
 			requireSelections(current.prepared(), requestedEditableResets, requestedUnownedMods);

@@ -21,7 +21,6 @@ import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.PackTarget;
-import pl.skidam.automodpack_core.modpack.group.ClientSelectionStore;
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
 import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
@@ -165,7 +164,7 @@ final class UpdateTransactionValidator {
 	}
 
 	private boolean selectionChanged(UpdateTransaction transaction) throws IOException {
-		SelectionIntent current = new ClientSelectionStore(storage.selectionFile()).get(transaction.plan().modpackId()).orElse(null);
+		SelectionIntent current = storage.selections().get(transaction.plan().modpackId()).orElse(null);
 		SelectionIntent expected = transaction.expectedPriorIntent();
 		boolean alreadyCommitted = transaction.purpose == UpdateTransaction.Purpose.MODPACK_UPDATE
 				? Objects.equals(current, transaction.targetIntent())

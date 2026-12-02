@@ -21,6 +21,7 @@ import org.apache.logging.log4j.Logger;
 
 import com.google.gson.JsonParseException;
 
+import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
 import pl.skidam.automodpack_core.storage.StoragePaths;
@@ -104,25 +105,6 @@ public final class ProjectionState {
 			sha1 = HashUtils.normalizeSha1(sha1);
 			if (size < 0) throw new IllegalArgumentException("Negative projection row size for " + path);
 		}
-	}
-
-	/** The persisted shape; only this class reads or writes it. */
-	static final class Fields {
-		int schemaVersion = 1;
-		Phase phase;
-		long revision;
-		String transactionId;
-		String committedToken;
-		Fallback fallbackSource;
-		String contentDigest;
-		String targetDigest;
-		List<RowFields> fallback;
-	}
-
-	static final class RowFields {
-		String path;
-		String sha1;
-		long size;
 	}
 
 	/** This process: a boot. A read failure recorded by another one has persisted across a restart (P8). */
@@ -219,11 +201,11 @@ public final class ProjectionState {
 	}
 
 	public static Path file(Path gameDirectory) {
-		return gameDirectory.resolve(StoragePaths.CLIENT_PROJECTION_STATE_FILE).normalize();
+		return gameDirectory.resolve(StoragePaths.CLIENT_RUNTIME_FILE).normalize();
 	}
 
 	public static ProjectionState read(ClientStorage storage) throws IOException {
-		return read(storage.projectionStateFile());
+		return read(storage.runtimeFile());
 	}
 
 	/**
@@ -238,28 +220,62 @@ public final class ProjectionState {
 	/** {@link #read(Path)} with the caller's own retry budget, so a longer-budget caller never nests two loops. */
 	static ProjectionState read(Path file, int attempts, long retryMillis) throws IOException {
 		byte[] bytes;
+		boolean readingLegacyFile = false;
 		try {
 			bytes = readBytes(file, attempts, retryMillis);
 		} catch (NoSuchFileException missing) {
 			if (interruptedReplace(file)) throw new UnreadableException("Projection state is missing beside the temporary of an interrupted replace: " + file, missing);
-			return LEGACY;
+			// Before first migration from rc.1-rc.7, directory-scanning loaders read runtime.json before ClientStorage.initialize() runs.
+			if (file.getFileName().toString().equals(StoragePaths.CLIENT_RUNTIME_FILE.getFileName().toString())) {
+				Path legacy = file.resolveSibling(StoragePaths.LEGACY_CLIENT_PROJECTION_STATE_FILE.getFileName());
+				if (Files.exists(legacy, LinkOption.NOFOLLOW_LINKS)) {
+					bytes = readBytes(legacy, attempts, retryMillis);
+					readingLegacyFile = true;
+				} else {
+					return LEGACY;
+				}
+			} else {
+				return LEGACY;
+			}
 		}
-		Fields fields;
+		ClientStorageJsons.ProjectionStateFields fields;
 		try {
-			fields = ConfigTools.COMPACT.fromJson(new String(bytes, StandardCharsets.UTF_8), Fields.class);
+			String text = new String(bytes, StandardCharsets.UTF_8);
+			if (readingLegacyFile) {
+				fields = ConfigTools.COMPACT.fromJson(text, ClientStorageJsons.ProjectionStateFields.class);
+			} else {
+				ClientStorageJsons.ClientRuntimeFields runtime = ConfigTools.COMPACT.fromJson(text, ClientStorageJsons.ClientRuntimeFields.class);
+				if (runtime == null || runtime.schemaVersion != 1) throw new UnreadableException("Client runtime state is invalid: " + file, null);
+				if (runtime.projection == null) return LEGACY;
+				fields = runtime.projection;
+			}
 		} catch (JsonParseException | IllegalStateException e) {
 			throw new UnreadableException("Projection state is unreadable: " + file, e);
 		}
 		if (fields == null || fields.phase == null || fields.schemaVersion != 1 || fields.revision < 0) throw new UnreadableException("Projection state is invalid: " + file, null);
-		if (fields.phase == Phase.CONVERGING && fields.fallbackSource == null) throw new UnreadableException("Converging projection state does not name its fallback source: " + file, null);
+		Phase phase;
+		try {
+			phase = Phase.valueOf(fields.phase);
+		} catch (IllegalArgumentException e) {
+			throw new UnreadableException("Projection state phase is invalid: " + file, e);
+		}
+		Fallback fallbackSource = null;
+		if (fields.fallbackSource != null) {
+			try {
+				fallbackSource = Fallback.valueOf(fields.fallbackSource);
+			} catch (IllegalArgumentException e) {
+				throw new UnreadableException("Projection state fallback source is invalid: " + file, e);
+			}
+		}
+		if (phase == Phase.CONVERGING && fallbackSource == null) throw new UnreadableException("Converging projection state does not name its fallback source: " + file, null);
 		List<Row> rows = new ArrayList<>();
 		try {
-			if (fields.fallback != null) for (RowFields row : fields.fallback) rows.add(new Row(row.path, row.sha1, row.size));
+			if (fields.fallback != null) for (ClientStorageJsons.ProjectionStateFields.ProjectionRowFields row : fields.fallback) rows.add(new Row(row.path, row.sha1, row.size));
 		} catch (RuntimeException e) {
 			throw new UnreadableException("Projection state fallback is invalid: " + file, e);
 		}
-		if (fields.phase == Phase.SETTLED && !rows.isEmpty()) throw new UnreadableException("Settled projection state carries a fallback: " + file, null);
-		return new ProjectionState(fields.phase, fields.revision, fields.transactionId, fields.committedToken, fields.fallbackSource, fields.contentDigest, fields.targetDigest, rows);
+		if (phase == Phase.SETTLED && !rows.isEmpty()) throw new UnreadableException("Settled projection state carries a fallback: " + file, null);
+		return new ProjectionState(phase, fields.revision, fields.transactionId, fields.committedToken, fallbackSource, fields.contentDigest, fields.targetDigest, rows);
 	}
 
 	/** A transient hold (a scanner, a sharing violation) is retried on the caller's budget; what persists propagates as itself. */
@@ -506,26 +522,25 @@ public final class ProjectionState {
 	}
 
 	private static ProjectionState write(ClientStorage storage, ProjectionState state) throws IOException {
-		Fields fields = new Fields();
-		fields.phase = state.phase;
+		ClientStorageJsons.ProjectionStateFields fields = new ClientStorageJsons.ProjectionStateFields();
+		fields.phase = state.phase.name();
 		fields.revision = state.revision;
 		fields.transactionId = state.transactionId;
 		fields.contentDigest = state.contentDigest;
 		if (state.converging()) {
 			fields.committedToken = state.committedToken;
-			fields.fallbackSource = state.fallbackSource;
+			fields.fallbackSource = state.fallbackSource == null ? null : state.fallbackSource.name();
 			fields.targetDigest = state.targetDigest;
 			fields.fallback = new ArrayList<>();
 			for (Row row : state.fallback) {
-				RowFields persisted = new RowFields();
+				ClientStorageJsons.ProjectionStateFields.ProjectionRowFields persisted = new ClientStorageJsons.ProjectionStateFields.ProjectionRowFields();
 				persisted.path = row.path();
 				persisted.sha1 = row.sha1();
 				persisted.size = row.size();
 				fields.fallback.add(persisted);
 			}
 		}
-		Files.createDirectories(storage.projectionStateFile().getParent());
-		ConfigTools.writeAtomicCompact(storage.projectionStateFile(), fields);
+		ClientRuntimeStore.update(storage.runtimeFile(), runtime -> runtime.projection = fields);
 		return state;
 	}
 }

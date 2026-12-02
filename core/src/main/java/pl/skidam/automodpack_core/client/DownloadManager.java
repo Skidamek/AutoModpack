@@ -551,7 +551,7 @@ public class DownloadManager implements DownloadView {
 
 	private FileCache fileCache() throws IOException {
 		synchronized (fileCacheLock) {
-			if (fileCache == null) fileCache = FileCache.open(dataLayout.fileCacheDirectory());
+			if (fileCache == null) fileCache = FileCache.open(dataLayout.fileCacheFile());
 			return fileCache;
 		}
 	}

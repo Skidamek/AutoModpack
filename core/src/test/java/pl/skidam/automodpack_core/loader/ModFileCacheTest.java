@@ -11,7 +11,6 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -21,9 +20,6 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 
 import pl.skidam.automodpack_core.utils.cache.FileCache;
 
@@ -55,27 +51,22 @@ class ModFileCacheTest {
 	void cachedNestedMetadataKeepsItsEntryPathForDependencyCopies() throws Exception {
 		Path pack = temporaryDirectory.resolve("pack.jar");
 		Path dependent = temporaryDirectory.resolve("dependent.jar");
-		Path records = temporaryDirectory.resolve("mod-cache");
+		Path cacheFile = temporaryDirectory.resolve("mod-cache.bin");
 		writeNestedPack(pack);
 		writeFabricMod(dependent, "nesteddep_user", "\"nesteddep_lib\":\"*\"");
-		String packHash;
 
-		try (FileCache hashCache = FileCache.open(temporaryDirectory.resolve("file-cache")); ModFileCache modCache = ModFileCache.open(records)) {
-			packHash = modCache.getOrComputeMod(pack, hashCache).hash();
+		try (FileCache hashCache = FileCache.open(temporaryDirectory.resolve("file-cache.bin")); ModFileCache modCache = ModFileCache.open(cacheFile)) {
+			modCache.getOrComputeMod(pack, hashCache);
 			modCache.getOrComputeMod(dependent, hashCache);
 		}
-		Path packRecord = records.resolve(packHash.substring(0, 2)).resolve(packHash.substring(2) + ".json");
-		JsonObject oldRecord = JsonParser.parseString(Files.readString(packRecord, StandardCharsets.UTF_8)).getAsJsonObject();
-		oldRecord.getAsJsonArray("nestedMods").get(0).getAsJsonObject().remove("entryPath");
-		Files.writeString(packRecord, oldRecord.toString(), StandardCharsets.UTF_8);
-
-		try (FileCache hashCache = FileCache.open(temporaryDirectory.resolve("file-cache")); ModFileCache modCache = ModFileCache.open(records)) {
+		Path copied = temporaryDirectory.resolve("mod-cache-nested-copy.bin");
+		Files.copy(cacheFile, copied);
+		try (FileCache hashCache = FileCache.open(temporaryDirectory.resolve("file-cache.bin")); ModFileCache modCache = ModFileCache.open(copied)) {
 			FileInspection.Mod cachedPack = modCache.getOrComputeMod(pack, hashCache);
 			FileInspection.Mod cachedDependent = modCache.getOrComputeMod(dependent, hashCache);
 			FileInspection.Mod nested = cachedPack.nestedMods().iterator().next();
 
 			assertEquals(Path.of("META-INF/jars/nesteddep-lib.jar"), nested.path());
-			assertEquals(List.of(), setAsideCopies(records));
 			assertEquals(List.of("mods/pack.jar/META-INF/jars/nesteddep-lib.jar"), NestedConflicts.detect(
 					List.of(new NestedConflicts.PackRoot("mods/pack.jar", cachedPack)),
 					List.of(new NestedConflicts.StandardRoot("mods/dependent.jar", cachedDependent)), cachedPack.IDs()).stream().map(NestedConflicts.Candidate::entryName).toList());
@@ -107,19 +98,19 @@ class ModFileCacheTest {
 	@Test
 	void persistsTheServiceOnlyJarItCannotDescribe() throws Exception {
 		Path jar = temporaryDirectory.resolve("service.jar");
-		Path records = temporaryDirectory.resolve("mod-cache");
+		Path cacheFile = temporaryDirectory.resolve("mod-cache.bin");
 		try (OutputStream output = Files.newOutputStream(jar); JarOutputStream zip = new JarOutputStream(output)) {
 			zip.putNextEntry(new JarEntry(LoaderServicePaths.FORGE_MOD_LOCATOR));
 			zip.closeEntry();
 		}
 
-		try (FileCache hashCache = FileCache.open(temporaryDirectory.resolve("file-cache")); ModFileCache modCache = ModFileCache.open(records)) {
+		try (FileCache hashCache = FileCache.open(temporaryDirectory.resolve("file-cache.bin")); ModFileCache modCache = ModFileCache.open(cacheFile)) {
 			assertTrue(modCache.inspect(jar, hashCache).mod());
 		}
 
-		Path copied = temporaryDirectory.resolve("mod-cache-copy");
-		copyTree(records, copied);
-		try (FileCache hashCache = FileCache.open(temporaryDirectory.resolve("file-cache")); ModFileCache modCache = ModFileCache.open(copied)) {
+		Path copied = temporaryDirectory.resolve("mod-cache-copy.bin");
+		Files.copy(cacheFile, copied);
+		try (FileCache hashCache = FileCache.open(temporaryDirectory.resolve("file-cache.bin")); ModFileCache modCache = ModFileCache.open(copied)) {
 			FileInspection.Inspection cached = modCache.inspect(jar, hashCache);
 
 			assertTrue(cached.mod(), "a persisted service-only jar still reads as a mod");
@@ -128,81 +119,41 @@ class ModFileCacheTest {
 		}
 	}
 
-	/**
-	 * Every shape change to the record turns every persisted record into a rebuild. That is the normal cost of adding a
-	 * field, so it must read as a cache miss: the record is overwritten in place and nothing is filed as corruption. A
-	 * build that mistakes a stale shape for corruption sets every record aside with an error and a stack trace instead.
-	 */
 	@Test
-	void rebuildsARecordFromAnOlderShapeWithoutFilingItAsCorruption() throws Exception {
+	void rebuildsWhenFormatVersionChangesWithoutFilingCorruption() throws Exception {
 		Path jar = temporaryDirectory.resolve("mod.jar");
-		Path records = temporaryDirectory.resolve("mod-cache");
+		Path cacheFile = temporaryDirectory.resolve("mod-cache-version.bin");
 		writeMod(jar);
-		try (FileCache hashCache = FileCache.open(temporaryDirectory.resolve("file-cache")); ModFileCache modCache = ModFileCache.open(records)) {
+		try (FileCache hashCache = FileCache.open(temporaryDirectory.resolve("file-cache.bin")); ModFileCache modCache = ModFileCache.open(cacheFile)) {
 			assertNotNull(modCache.getOrComputeMod(jar, hashCache));
 		}
 
-		Path record = onlyRecord(records);
-		JsonObject persisted = JsonParser.parseString(Files.readString(record, StandardCharsets.UTF_8)).getAsJsonObject();
-		JsonObject stale = persisted.deepCopy();
-		stale.remove("isMod");
-		stale.remove("environment");
-		assertEquals(2, persisted.size() - stale.size(), "the persisted record no longer has the fields this test strips, so it is no longer testing a stale shape");
-		Files.writeString(record, stale.toString(), StandardCharsets.UTF_8);
-
-		// The copy answers from a directory this process has never read, so the on-disk record is the only candidate.
-		Path copied = temporaryDirectory.resolve("mod-cache-copy");
-		copyTree(records, copied);
-		try (FileCache hashCache = FileCache.open(temporaryDirectory.resolve("file-cache")); ModFileCache modCache = ModFileCache.open(copied)) {
+		byte[] bytes = Files.readAllBytes(cacheFile);
+		bytes[7] = (byte) (bytes[7] + 1); // bump format version byte
+		Path copied = temporaryDirectory.resolve("mod-cache-version-copy.bin");
+		Files.write(copied, bytes);
+		try (FileCache hashCache = FileCache.open(temporaryDirectory.resolve("file-cache.bin")); ModFileCache modCache = ModFileCache.open(copied)) {
 			assertNotNull(modCache.getOrComputeMod(jar, hashCache));
-			assertEquals(List.of(), setAsideCopies(copied), "a stale shape is a rebuild, not corruption");
+			assertEquals(List.of(), setAsideCopies(temporaryDirectory), "a format version bump is a rebuild, not corruption");
 		}
 	}
 
 	@Test
-	void unreadableRecordIsDeletedNotSetAside() throws Exception {
+	void unreadableCacheFileIsDeletedNotSetAside() throws Exception {
 		Path jar = temporaryDirectory.resolve("mod.jar");
-		Path records = temporaryDirectory.resolve("mod-cache");
+		Path cacheFile = temporaryDirectory.resolve("mod-cache-unreadable.bin");
 		writeMod(jar);
-		try (FileCache hashCache = FileCache.open(temporaryDirectory.resolve("file-cache")); ModFileCache modCache = ModFileCache.open(records)) {
-			assertNotNull(modCache.getOrComputeMod(jar, hashCache));
-		}
+		Files.writeString(cacheFile, "not-a-binary-cache", StandardCharsets.UTF_8);
 
-		Path record = onlyRecord(records);
-		Files.writeString(record, "not-json", StandardCharsets.UTF_8);
-
-		Path copied = temporaryDirectory.resolve("mod-cache-unreadable");
-		copyTree(records, copied);
-		try (FileCache hashCache = FileCache.open(temporaryDirectory.resolve("file-cache")); ModFileCache modCache = ModFileCache.open(copied)) {
+		try (FileCache hashCache = FileCache.open(temporaryDirectory.resolve("file-cache.bin")); ModFileCache modCache = ModFileCache.open(cacheFile)) {
 			assertNotNull(modCache.getOrComputeMod(jar, hashCache));
-			assertEquals(List.of(), setAsideCopies(copied), "an unreadable cache record is discarded, not filed as corruption");
+			assertEquals(List.of(), setAsideCopies(temporaryDirectory), "an unreadable cache file is discarded, not filed as corruption");
 		}
 	}
 
-	private static Path onlyRecord(Path records) throws IOException {
-		try (Stream<Path> walk = Files.walk(records)) {
-			List<Path> found = walk.filter(Files::isRegularFile).toList();
-			assertEquals(1, found.size(), "the inspection cache persisted exactly one record");
-			return found.get(0);
-		}
-	}
-
-	private static List<Path> setAsideCopies(Path records) throws IOException {
-		try (Stream<Path> walk = Files.walk(records)) {
+	private static List<Path> setAsideCopies(Path directory) throws IOException {
+		try (Stream<Path> walk = Files.list(directory)) {
 			return walk.filter(path -> path.getFileName().toString().contains(".corrupt-")).toList();
-		}
-	}
-
-	private static void copyTree(Path from, Path to) throws IOException {
-		try (Stream<Path> walk = Files.walk(from)) {
-			for (Path source : walk.toList()) {
-				Path destination = to.resolve(from.relativize(source).toString());
-				if (Files.isDirectory(source)) Files.createDirectories(destination);
-				else {
-					Files.createDirectories(destination.getParent());
-					Files.copy(source, destination, StandardCopyOption.REPLACE_EXISTING);
-				}
-			}
 		}
 	}
 

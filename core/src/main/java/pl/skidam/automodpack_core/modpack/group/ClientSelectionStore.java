@@ -10,14 +10,36 @@ import pl.skidam.automodpack_core.modpack.ModpackId;
 
 /** The player's sparse per-modpack group selection, written at every consent. */
 public final class ClientSelectionStore {
+	public interface Backing {
+		Optional<SelectionIntent> get(String modpackId) throws IOException;
+
+		void put(String modpackId, SelectionIntent target) throws IOException;
+
+		void remove(String modpackId) throws IOException;
+	}
+
 	private final Path path;
+	private final Backing backing;
 
 	public ClientSelectionStore(Path path) {
 		this.path = Objects.requireNonNull(path);
+		this.backing = null;
+	}
+
+	public ClientSelectionStore(Backing backing) {
+		this.path = null;
+		this.backing = Objects.requireNonNull(backing);
 	}
 
 	public Optional<SelectionIntent> get(String modpackId) {
 		ModpackId.requireValid(modpackId);
+		if (backing != null) {
+			try {
+				return backing.get(modpackId);
+			} catch (IOException e) {
+				throw new ConfigTools.ConfigException("Failed to read client selection for " + modpackId, e);
+			}
+		}
 		SelectionJsons.ClientSelectionStoreFields fields = read();
 		SelectionJsons.SelectionFields selection = fields.selections.get(modpackId);
 		return selection == null ? Optional.empty() : Optional.of(selection.toIntent());
@@ -27,6 +49,10 @@ public final class ClientSelectionStore {
 	public void put(String modpackId, SelectionIntent target) throws IOException {
 		ModpackId.requireValid(modpackId);
 		Objects.requireNonNull(target);
+		if (backing != null) {
+			backing.put(modpackId, target);
+			return;
+		}
 		SelectionJsons.ClientSelectionStoreFields fields = read();
 		fields.selections.put(modpackId, SelectionJsons.SelectionFields.from(target));
 		fields.selections = new LinkedHashMap<>(new TreeMap<>(fields.selections));
@@ -36,6 +62,10 @@ public final class ClientSelectionStore {
 	/** Clears the desire: the player asked for the pack to go. */
 	public void remove(String modpackId) throws IOException {
 		ModpackId.requireValid(modpackId);
+		if (backing != null) {
+			backing.remove(modpackId);
+			return;
+		}
 		SelectionJsons.ClientSelectionStoreFields fields = read();
 		if (fields.selections.remove(modpackId) == null) return;
 		fields.selections = new LinkedHashMap<>(new TreeMap<>(fields.selections));

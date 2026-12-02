@@ -2,10 +2,8 @@ package pl.skidam.automodpack_core.platforms;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -34,23 +32,21 @@ class PlatformCacheTest {
 		assertNull(reason(modrinth("server_only_client_optional")));
 	}
 
-	/** Records come back under the normalized digest, so a caller may ask in any case. */
 	@Test
-	void extraCurseForgeSideTagsStayOnDiskAndStillAnswer() throws Exception {
-		Path records = temporaryDirectory.resolve("platform-cache");
-		Path record = records.resolve(SHA1.substring(0, 2)).resolve(SHA1.substring(2) + ".json");
-		Files.createDirectories(record.getParent());
-		String json = "{\"sha1\":\"" + SHA1
-				+ "\",\"curseforge\":{\"modId\":1,\"downloadUrl\":\"https://example/a.jar\",\"fileVersion\":\"1.0\",\"fileName\":\"a.jar\",\"fileSize\":\"1\",\"releaseType\":\"release\",\"projectPageUrl\":\"https://example\",\"clientTag\":true,\"serverTag\":true,\"sideTagsKnown\":true}}";
-		Files.writeString(record, json, StandardCharsets.UTF_8);
-
-		try (PlatformCache cache = PlatformCache.open(records)) {
-			assertEquals("https://example/a.jar", cache.getAll(List.of(SHA1)).get(SHA1).curseforge().downloadUrl());
+	void persistsModrinthAndCurseForgeEntriesAcrossRestarts() throws Exception {
+		Path cacheFile = temporaryDirectory.resolve("platform-cache.bin");
+		try (PlatformCache cache = PlatformCache.open(cacheFile)) {
+			cache.putModrinth(SHA1, modrinth("client_and_server"), "https://modrinth.com/mod/example");
+			cache.putCurseForge(SHA1, new CurseForgeAPI("https://api.curseforge.com/v1/fingerprints", "https://example/a.jar", "1.0", "a.jar", "1", "release", "123", SHA1, 1, "https://example"));
 		}
 
-		assertEquals(json, Files.readString(record, StandardCharsets.UTF_8));
-		try (var leftovers = Files.walk(records)) {
-			assertTrue(leftovers.noneMatch(path -> path.getFileName().toString().contains(".corrupt-")));
+		Path copied = temporaryDirectory.resolve("platform-cache-copy.bin");
+		Files.copy(cacheFile, copied);
+		try (PlatformCache cache = PlatformCache.open(copied)) {
+			PlatformCache.Record record = cache.getAll(List.of(SHA1)).get(SHA1);
+			assertEquals("https://example/a.jar", record.curseforge().downloadUrl());
+			assertEquals("https://cdn.example/a.jar", record.modrinth().downloadUrl());
+			assertEquals("https://modrinth.com/mod/example", record.modrinth().mainPageUrl());
 		}
 	}
 

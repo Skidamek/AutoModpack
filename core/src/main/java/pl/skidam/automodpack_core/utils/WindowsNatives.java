@@ -1,6 +1,7 @@
 package pl.skidam.automodpack_core.utils;
 
 import java.io.InputStream;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -78,6 +79,7 @@ public final class WindowsNatives {
 			System.load(file.toAbsolutePath().toString());
 			loaded = true;
 			loadError = "loaded " + file;
+			sweepOldDlls(directory, file.getFileName().toString());
 		} catch (Throwable t) {
 			loadError = t.toString();
 			LOGGER.warn("Windows native library is unavailable: {}", loadError);
@@ -89,6 +91,20 @@ public final class WindowsNatives {
 			return Files.isRegularFile(file) && sha1.equals(HashUtils.sha1(Files.readAllBytes(file)));
 		} catch (Throwable ignored) {
 			return false;
+		}
+	}
+
+	private static void sweepOldDlls(Path directory, String currentName) {
+		try (DirectoryStream<Path> stream = Files.newDirectoryStream(directory, "win-natives-*.dll*")) {
+			for (Path candidate : stream) {
+				if (currentName.equals(candidate.getFileName().toString())) continue;
+				try {
+					Files.deleteIfExists(candidate);
+				} catch (Throwable ignored) {
+					// Another running AutoModpack JVM may hold an older version open.
+				}
+			}
+		} catch (Throwable ignored) {
 		}
 	}
 }

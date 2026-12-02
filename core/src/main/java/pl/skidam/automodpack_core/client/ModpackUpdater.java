@@ -41,6 +41,7 @@ import pl.skidam.automodpack_core.update.ClientProjectionView;
 import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
+import pl.skidam.automodpack_core.update.ProjectionAvailability;
 import pl.skidam.automodpack_core.update.RestartDemand;
 import pl.skidam.automodpack_core.update.RestartPolicy;
 import pl.skidam.automodpack_core.update.UpdateDeferredException;
@@ -108,7 +109,7 @@ public class ModpackUpdater implements AutoCloseable {
 	/** The selected target's objects the local store still misses, after counting the sources already available locally. */
 	private Set<ModpackJsons.ModpackContentFields.ModpackContentItem> missingSelectedTargetObjects() throws IOException {
 		if (selectedTarget == null || serverModpackContent == null) throw new IOException("Selected modpack target is unavailable");
-		try (var cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (var cache = FileCache.open(storage.fileCacheFile())) {
 			return objectAcquisition.missingTargetObjects(selectedTarget.flatTarget(), cache, ClientProjectionView.observe(storage));
 		}
 	}
@@ -248,7 +249,7 @@ public class ModpackUpdater implements AutoCloseable {
 		this.modpackLoader = Objects.requireNonNull(modpackLoader, "modpackLoader");
 		this.platformCache = openPlatformCache(storage);
 		this.planBuilder = new ClientUpdatePlanBuilder(this.storage, this.modpackLoader, Environment.current().loader());
-		this.updateLoopDetector = new UpdateLoopDetector(storage.restartLoopStateFile());
+		this.updateLoopDetector = UpdateLoopDetector.forRestart(storage);
 		this.sourceCatalogue = new SourceCatalogue(() -> selectedTarget, this.platformCache);
 		this.projectionLoader = new ProjectionLoader(this.storage, this::storedTarget, this.modpackLoader);
 		this.transport = transport;
@@ -284,7 +285,7 @@ public class ModpackUpdater implements AutoCloseable {
 
 	private static PlatformCache openPlatformCache(ClientStorage storage) {
 		try {
-			return PlatformCache.open(storage.platformCacheDirectory());
+			return PlatformCache.open(storage.platformCacheFile());
 		} catch (IOException e) {
 			throw new IllegalStateException("Cannot open platform cache for " + storage.gameDirectory(), e);
 		}
@@ -371,8 +372,6 @@ public class ModpackUpdater implements AutoCloseable {
 				// Handle an installed modpack without an active projection: reactivate it through the reviewed switch plan
 				return startInstalledSwitch(showWaitingScreen);
 			} else {
-				ModpackUtils.reprotectActiveFiles(serverModpackContent, storage);
-
 				return review.startUpdate(showWaitingScreen);
 			}
 		} catch (UpdateDeferredException e) {
@@ -416,10 +415,15 @@ public class ModpackUpdater implements AutoCloseable {
 		review.resetLocalModConsent();
 		review.resetLaunchConsent();
 		if (review.firstConnection() && !applyFirstInstall) {
-			try (var cache = FileCache.open(storage.fileCacheDirectory())) {
+			try (var cache = FileCache.open(storage.fileCacheFile())) {
 				objectAcquisition.acquireTargetObjects(selectedTarget.flatTarget(), cache, false);
 			}
 			LOGGER.info("Launch apply is waiting for first-install review");
+			return;
+		}
+		if (!review.firstConnection() && canReuseCleanAttachedProjection()) {
+			LOGGER.info("Launch apply reused the active projection");
+			if (applyFirstInstall) rememberLaunchConsent();
 			return;
 		}
 		long start = System.currentTimeMillis();
@@ -452,6 +456,23 @@ public class ModpackUpdater implements AutoCloseable {
 	private static boolean canAbsorbStandardModsMutations(ApplyResult applyResult) {
 		Environment environment = Environment.installed();
 		return Environment.isPrelaunching() && environment != null && environment.runsBeforeModsDiscovery() && !applyResult.touchedStandardEarlyServiceMod();
+	}
+
+	private boolean canReuseCleanAttachedProjection() {
+		try {
+			if (selectedTarget == null) return false;
+			if (Files.exists(storage.transactionFile(), LinkOption.NOFOLLOW_LINKS) || Files.exists(storage.repairJournalFile(), LinkOption.NOFOLLOW_LINKS)) return false;
+			if (!Files.isDirectory(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS)) return false;
+			if (!ProjectionAvailability.stateStanding(storage.gameDirectory()).none()) return false;
+			var active = storage.readActiveState();
+			if (active == null || active.detached || active.selection == null) return false;
+			if (!selectedTarget.manifest().modpackId().equals(active.modpackId)) return false;
+			if (!selectedTarget.packTarget().contentToken().equals(active.contentToken)) return false;
+			if (!selectedTarget.packTarget().policySha1().equals(active.manifestSha1)) return false;
+			return selectedTarget.selection().intent().equals(active.selection.toIntent());
+		} catch (IOException | RuntimeException e) {
+			return false;
+		}
 	}
 
 	private boolean launchMayWriteUnverified(boolean applyFirstInstall) {

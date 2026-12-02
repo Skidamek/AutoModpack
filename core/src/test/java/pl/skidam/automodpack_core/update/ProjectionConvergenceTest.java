@@ -60,7 +60,7 @@ class ProjectionConvergenceTest {
 	@Test
 	void convergesOntoTheWholeTargetAndASecondRunWritesNothing() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 			assertEquals(OLD, tree(storage));
 			long revision = ProjectionState.read(storage).revision();
@@ -88,7 +88,7 @@ class ProjectionConvergenceTest {
 	Stream<DynamicTest> aCrashBeforeAnyWriteIsRefusedThenEitherRestoredOrFinished() throws Exception {
 		int writes;
 		ClientStorage probe = UpdateTestFixtures.storage(temporaryDirectory.resolve("count"));
-		try (FileCache cache = FileCache.open(probe.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(probe.fileCacheFile())) {
 			settle(probe, cache, OLD);
 			writes = countWrites(probe, cache);
 		}
@@ -97,7 +97,7 @@ class ProjectionConvergenceTest {
 
 	private void crashBeforeWriteAndFinish(int crashAt, int writes) throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory.resolve("crash-" + crashAt));
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 			assertEquals(writes, countWrites(storage, cache), "the write plan drifted between two identical instances");
 			int[] seen = {0};
@@ -135,7 +135,7 @@ class ProjectionConvergenceTest {
 	@Test
 	void everyRemovalPrecedesEveryInstall() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 			List<String> order = new ArrayList<>();
 			converge(storage, cache, NEW, new ProjectionConvergence.Writes() {
@@ -154,7 +154,7 @@ class ProjectionConvergenceTest {
 	@Test
 	void aCaseOnlyRenameEndsWithTheExactNewName() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, Map.of("mods/Sodium.jar", "s", "Config/x.toml", "x"));
 			converge(storage, cache, Map.of("mods/sodium.jar", "s", "config/x.toml", "x"), ProjectionConvergence.Writes.NONE);
 			assertEquals(List.of("sodium.jar"), names(storage.activePath("mods")));
@@ -167,7 +167,7 @@ class ProjectionConvergenceTest {
 	@Test
 	void aHeldPathStaysOwedWhileTheRestLands() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 			Path held = storage.activePath("mods/alpha-1.0.jar");
 			ProjectionConvergence.Result result = converge(storage, cache, NEW, holding(path -> path.equals(held)));
@@ -187,7 +187,7 @@ class ProjectionConvergenceTest {
 	@Test
 	void aHeldPathInsideADirectoryTheTargetReplacesKeepsTheReplacementOwed() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 			Path held = storage.activePath("resourcepacks/pack/assets/x.json");
 			ProjectionConvergence.Result result = converge(storage, cache, NEW, holding(path -> path.equals(held)));
@@ -202,7 +202,7 @@ class ProjectionConvergenceTest {
 	@Test
 	void theFallbackKeepsBytesNoObjectHeld() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 			Files.writeString(storage.activePath("mods/dropped.jar"), "players own", StandardCharsets.UTF_8);
 			converge(storage, cache, NEW, ProjectionConvergence.Writes.NONE);
@@ -217,7 +217,7 @@ class ProjectionConvergenceTest {
 	@Test
 	void aFirstInstallFallsBackToNoProjection() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			assertThrows(Crash.class, () -> converge(storage, cache, NEW, new ProjectionConvergence.Writes() {
 				int seen;
 
@@ -239,7 +239,7 @@ class ProjectionConvergenceTest {
 	@Test
 	void collectionRetainsTheFallback() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 			converge(storage, cache, NEW, ProjectionConvergence.Writes.NONE);
 		}
@@ -251,7 +251,7 @@ class ProjectionConvergenceTest {
 	@Test
 	void aSymbolicLinkIsRemovedAndNeverRestored() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 			Path outside = Files.writeString(temporaryDirectory.resolve("outside.jar"), "outside");
 			try {
@@ -271,7 +271,7 @@ class ProjectionConvergenceTest {
 	@Test
 	void bootRecoveryRestoresAConvergingProjectionNoJournalOwns() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 			assertThrows(Crash.class, () -> converge(storage, cache, NEW, new ProjectionConvergence.Writes() {
 				int seen;
@@ -294,7 +294,7 @@ class ProjectionConvergenceTest {
 	@Test
 	void operatingSystemLitterIsNoWorkAndNeverHeld() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 			long revision = ProjectionState.read(storage).revision();
 			for (String junk : List.of("mods/.DS_Store", "mods/Thumbs.db", "config/desktop.ini", "mods/._alpha-1.0.jar", "mods/.nfs000000001234", "litter/.DS_Store"))
@@ -319,7 +319,7 @@ class ProjectionConvergenceTest {
 	@Test
 	void litterTheViewDoesNotReport() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 			Files.writeString(storage.activePath("mods/.DS_Store"), "litter", StandardCharsets.UTF_8);
 			assertNull(ClientProjectionView.observe(storage).snapshot(cache).files().get("mods/.DS_Store"));
@@ -331,7 +331,7 @@ class ProjectionConvergenceTest {
 	@Test
 	void aVerifiedCopyWithItsRecordIsConverged() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 			Path jar = storage.activePath("mods/beta.jar");
 			Path copy = temporaryDirectory.resolve("copy.jar");
@@ -352,7 +352,7 @@ class ProjectionConvergenceTest {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		Path outside = Files.createDirectories(temporaryDirectory.resolve("outside"));
 		Path kept = Files.writeString(outside.resolve("keep.txt"), "keep", StandardCharsets.UTF_8);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 			assertEquals(0, mklinkJunction(storage.activeDirectory().resolve("escape"), outside), "mklink /J should succeed without elevation");
 
@@ -368,7 +368,7 @@ class ProjectionConvergenceTest {
 	@Test
 	void aGenerationCommittedSinceTheMarkIsWhatARestoreKeeps() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 			assertThrows(Crash.class, () -> converge(storage, cache, NEW, new ProjectionConvergence.Writes() {
 				int seen;
@@ -411,7 +411,7 @@ class ProjectionConvergenceTest {
 	void twoIdenticalInstancesPerformTheSameWrites() throws Exception {
 		ClientStorage first = UpdateTestFixtures.storage(temporaryDirectory.resolve("first"));
 		ClientStorage second = UpdateTestFixtures.storage(temporaryDirectory.resolve("second"));
-		try (FileCache firstCache = FileCache.open(first.fileCacheDirectory()); FileCache secondCache = FileCache.open(second.fileCacheDirectory())) {
+		try (FileCache firstCache = FileCache.open(first.fileCacheFile()); FileCache secondCache = FileCache.open(second.fileCacheFile())) {
 			settle(first, firstCache, OLD);
 			settle(second, secondCache, OLD);
 			assertEquals(countWrites(first, firstCache), countWrites(second, secondCache), "the write plan drifted between two identical instances");

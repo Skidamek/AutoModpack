@@ -5,6 +5,7 @@ import java.nio.file.AccessDeniedException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 
@@ -145,7 +146,7 @@ public final class VerifiedFileTransfer {
 		if (tryLink(targetFile, sourceFile)) return new Publication(true, proven);
 		Files.createDirectories(parent);
 		Path temporary = parent.resolve("." + targetFile.getFileName() + DurableFiles.TEMPORARY_SUFFIX);
-		Files.deleteIfExists(temporary);
+		deleteProtectedTemp(temporary, sourceFile);
 		boolean published = false;
 		try {
 			boolean linked = tryLink(temporary, sourceFile);
@@ -161,7 +162,22 @@ public final class VerifiedFileTransfer {
 			return new Publication(true, linked ? proven : null);
 		} finally {
 			// The rename already moved the temporary on success; probing for it would be one wasted unlink syscall.
-			if (!published) Files.deleteIfExists(temporary);
+			if (!published) deleteProtectedTemp(temporary, sourceFile);
+		}
+	}
+
+	/** Removes a temporary that may share a DOS read-only hardlink with {@code sourceFile}, restoring protection on the source. */
+	private static void deleteProtectedTemp(Path temporary, Path sourceFile) throws IOException {
+		try {
+			Files.deleteIfExists(temporary);
+		} catch (AccessDeniedException denied) {
+			if (!Files.exists(temporary, LinkOption.NOFOLLOW_LINKS)) return;
+			ImmutableFiles.unprotect(temporary);
+			try {
+				Files.deleteIfExists(temporary);
+			} finally {
+				if (sourceFile != null && Files.exists(sourceFile, LinkOption.NOFOLLOW_LINKS)) ImmutableFiles.protect(sourceFile);
+			}
 		}
 	}
 

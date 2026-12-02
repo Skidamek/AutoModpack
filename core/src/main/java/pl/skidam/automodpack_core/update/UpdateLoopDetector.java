@@ -9,6 +9,7 @@ import java.util.function.LongSupplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 
@@ -16,24 +17,39 @@ import pl.skidam.automodpack_core.storage.GameDirectory;
 public final class UpdateLoopDetector {
 	private static final Logger LOGGER = LogManager.getLogger(UpdateLoopDetector.class);
 
+	public enum Slot {
+		STANDALONE,
+		RESTART,
+		STUCK_TRANSACTION
+	}
+
 	private static final int STATE_VERSION = 1;
 	private static final int MAX_ALLOWED_RESTARTS = 2;
 	private static final Duration RESTART_WINDOW = Duration.ofMinutes(3);
 	private final Path stateFile;
+	private final Slot slot;
 	private final LongSupplier currentTimeMillis;
 	private final int maxAllowedRestarts;
 	private final Duration window;
 
 	public UpdateLoopDetector() {
-		this(ClientStorage.open(GameDirectory.current()).restartLoopStateFile(), System::currentTimeMillis);
+		this(ClientStorage.open(GameDirectory.current()).runtimeFile(), Slot.RESTART, System::currentTimeMillis, MAX_ALLOWED_RESTARTS, RESTART_WINDOW);
+	}
+
+	public static UpdateLoopDetector forRestart(ClientStorage storage) {
+		return new UpdateLoopDetector(storage.runtimeFile(), Slot.RESTART, System::currentTimeMillis, MAX_ALLOWED_RESTARTS, RESTART_WINDOW);
+	}
+
+	public static UpdateLoopDetector forStuckTransaction(ClientStorage storage, int maxAllowedRestarts) {
+		return new UpdateLoopDetector(storage.runtimeFile(), Slot.STUCK_TRANSACTION, System::currentTimeMillis, maxAllowedRestarts, null);
 	}
 
 	public UpdateLoopDetector(Path stateFile) {
-		this(stateFile, System::currentTimeMillis);
+		this(stateFile, Slot.STANDALONE, System::currentTimeMillis, MAX_ALLOWED_RESTARTS, RESTART_WINDOW);
 	}
 
 	UpdateLoopDetector(Path stateFile, LongSupplier currentTimeMillis) {
-		this(stateFile, currentTimeMillis, MAX_ALLOWED_RESTARTS, RESTART_WINDOW);
+		this(stateFile, Slot.STANDALONE, currentTimeMillis, MAX_ALLOWED_RESTARTS, RESTART_WINDOW);
 	}
 
 	/**
@@ -41,8 +57,13 @@ public final class UpdateLoopDetector {
 	 * {@code window} of null means the fingerprint is the whole episode and the count does not expire.
 	 */
 	public UpdateLoopDetector(Path stateFile, LongSupplier currentTimeMillis, int maxAllowedRestarts, Duration window) {
+		this(stateFile, Slot.STANDALONE, currentTimeMillis, maxAllowedRestarts, window);
+	}
+
+	private UpdateLoopDetector(Path stateFile, Slot slot, LongSupplier currentTimeMillis, int maxAllowedRestarts, Duration window) {
 		if (maxAllowedRestarts < 1) throw new IllegalArgumentException("maxAllowedRestarts must allow at least one restart");
 		this.stateFile = stateFile;
+		this.slot = slot;
 		this.currentTimeMillis = currentTimeMillis;
 		this.maxAllowedRestarts = maxAllowedRestarts;
 		this.window = window;
@@ -73,7 +94,16 @@ public final class UpdateLoopDetector {
 
 	public void clear() {
 		try {
-			Files.deleteIfExists(stateFile);
+			if (slot == Slot.STANDALONE) {
+				Files.deleteIfExists(stateFile);
+				return;
+			}
+			ClientStorageJsons.ClientRuntimeFields current = ClientRuntimeStore.readLenient(stateFile);
+			if (slot == Slot.RESTART ? current.restartLoop == null : current.stuckTransactionLoop == null) return;
+			ClientRuntimeStore.update(stateFile, runtime -> {
+				if (slot == Slot.RESTART) runtime.restartLoop = null;
+				else if (slot == Slot.STUCK_TRANSACTION) runtime.stuckTransactionLoop = null;
+			});
 		} catch (Exception e) {
 			LOGGER.warn("Failed to clear restart-loop state", e);
 		}
@@ -87,6 +117,14 @@ public final class UpdateLoopDetector {
 
 	/** The persisted suppression state, or null when none is persisted; unusable content is set aside as evidence and reads as absent. */
 	private State load() throws IOException {
+		if (slot != Slot.STANDALONE) {
+			ClientStorageJsons.ClientRuntimeFields runtime = ClientRuntimeStore.readLenient(stateFile);
+			ClientStorageJsons.LoopGuardFields fields = slot == Slot.RESTART ? runtime.restartLoop : runtime.stuckTransactionLoop;
+			if (fields == null || fields.schemaVersion != STATE_VERSION || fields.fingerprint == null || fields.fingerprint.isBlank() || fields.allowedRestarts <= 0
+					|| fields.lastAllowedRestartMillis < 0)
+				return null;
+			return new State(fields.fingerprint, fields.allowedRestarts, fields.lastAllowedRestartMillis);
+		}
 		return ConfigTools.readState(stateFile, State.class, "Restart-loop state", state -> {
 			if (!isValid(state)) throw new IllegalArgumentException("Restart-loop state is invalid");
 			return state;
@@ -95,6 +133,18 @@ public final class UpdateLoopDetector {
 
 	private void write(State state) {
 		try {
+			if (slot != Slot.STANDALONE) {
+				ClientStorageJsons.LoopGuardFields fields = new ClientStorageJsons.LoopGuardFields();
+				fields.schemaVersion = STATE_VERSION;
+				fields.fingerprint = state.fingerprint;
+				fields.allowedRestarts = state.allowedRestarts;
+				fields.lastAllowedRestartMillis = state.lastAllowedRestartMillis;
+				ClientRuntimeStore.update(stateFile, runtime -> {
+					if (slot == Slot.RESTART) runtime.restartLoop = fields;
+					else if (slot == Slot.STUCK_TRANSACTION) runtime.stuckTransactionLoop = fields;
+				});
+				return;
+			}
 			ConfigTools.writeAtomic(stateFile, state);
 		} catch (Exception e) {
 			LOGGER.warn("Failed to save restart-loop state; allowing restart", e);

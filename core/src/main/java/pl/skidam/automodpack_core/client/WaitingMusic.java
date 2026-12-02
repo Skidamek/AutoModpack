@@ -230,7 +230,7 @@ public final class WaitingMusic {
 		private void publish(Path object, Path temp) throws IOException {
 			Path parent = object.getParent();
 			if (parent != null) Files.createDirectories(parent);
-			try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 				VerifiedFileTransfer.promoteAtomic(temp, object, Files.size(temp), advertisedSha1, cache);
 			}
 			loopFile = object;

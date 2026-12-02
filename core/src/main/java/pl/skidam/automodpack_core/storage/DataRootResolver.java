@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -41,15 +42,31 @@ public final class DataRootResolver {
 			return root.resolve("staging").normalize();
 		}
 
-		public Path fileCacheDirectory() {
+		public Path fileCacheFile() {
+			return root.resolve("file-cache.bin").normalize();
+		}
+
+		public Path modCacheFile() {
+			return root.resolve("mod-cache.bin").normalize();
+		}
+
+		public Path platformCacheFile() {
+			return root.resolve("platform-cache.bin").normalize();
+		}
+
+		public Path hostValidatorsFile() {
+			return root.resolve("host-validators.json").normalize();
+		}
+
+		public Path legacyFileCacheDirectory() {
 			return root.resolve("file-cache").normalize();
 		}
 
-		public Path modCacheDirectory() {
+		public Path legacyModCacheDirectory() {
 			return root.resolve("mod-cache").normalize();
 		}
 
-		public Path platformCacheDirectory() {
+		public Path legacyPlatformCacheDirectory() {
 			return root.resolve("platform-cache").normalize();
 		}
 
@@ -120,6 +137,7 @@ public final class DataRootResolver {
 			Path root = selectRoot(gameRoot, automodpackDirectory, server);
 			String localFailure = probe(root);
 			if (localFailure != null) throw new IOException("AutoModpack data storage is not writable: " + localFailure);
+			sweepLegacyCacheDirectories(new Layout(root));
 			return new Location(root, computeOwnerIdentity(gameRoot), gameRoot);
 		} catch (IOException e) {
 			throw new IllegalStateException("Cannot resolve AutoModpack data storage for " + requestedRoot, e);
@@ -236,5 +254,16 @@ public final class DataRootResolver {
 
 	private static Path platformDataRoot() {
 		return PlatformUtils.userDataDirectory().resolve("automodpack").resolve("data").toAbsolutePath().normalize();
+	}
+
+	private static void sweepLegacyCacheDirectories(Layout layout) {
+		for (Path legacy : List.of(layout.legacyFileCacheDirectory(), layout.legacyModCacheDirectory(), layout.legacyPlatformCacheDirectory())) {
+			if (!Files.isDirectory(legacy, LinkOption.NOFOLLOW_LINKS)) continue;
+			try {
+				FileTrees.delete(legacy);
+			} catch (IOException e) {
+				LOGGER.debug("Could not remove legacy loose cache directory {}", legacy, e);
+			}
+		}
 	}
 }

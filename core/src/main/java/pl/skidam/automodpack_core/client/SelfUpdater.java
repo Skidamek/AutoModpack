@@ -197,7 +197,7 @@ public class SelfUpdater {
 			if (!currentJar.getParent().equals(modsDirectory)) throw new IllegalStateException("Loaded AutoModpack JAR is not a direct child of the mods directory");
 			Path targetJar = modsDirectory.resolve(Path.of(automodpack.fileName()).getFileName()).normalize();
 
-			try (PlatformCache platformCache = PlatformCache.open(dataLocation.layout().platformCacheDirectory())) {
+			try (PlatformCache platformCache = PlatformCache.open(dataLocation.layout().platformCacheFile())) {
 				DownloadManager downloadManager = new DownloadManager(0, dataLocation.layout(), dataLocation.stagingDirectory(), platformCache);
 				try {
 					// No transport owns a self-update download: end any session a previous in-process pack download

@@ -1,10 +1,58 @@
 package pl.skidam.automodpack_core.config;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 
 public class ClientStorageJsons {
+	/** Unified durable client instance state ({@code automodpack/client/state.json}). */
+	public static class ClientStateFields {
+		public int schemaVersion = 1;
+		public ClientGenerationStateFields active = null;
+		public Map<String, SelectionJsons.SelectionFields> selections = new LinkedHashMap<>();
+		public Set<String> relayedPacks = new TreeSet<>();
+		public String pendingInstall = "";
+		public Map<String, List<String>> overlayTombstones = new LinkedHashMap<>();
+		public Map<String, ClientCompactionReceiptFields> compactionReceipts = new LinkedHashMap<>();
+	}
+
+	/** Unified transient/rebuildable client runtime state ({@code automodpack/client/runtime.json}). */
+	public static class ClientRuntimeFields {
+		public int schemaVersion = 1;
+		public ProjectionStateFields projection = null;
+		public List<String> relaunchedTrees = List.of();
+		public LoopGuardFields restartLoop = null;
+		public LoopGuardFields stuckTransactionLoop = null;
+		public List<ClientGeneratedCopiesFields> generatedCopies = List.of();
+	}
+
+	public static class LoopGuardFields {
+		public int schemaVersion = 1;
+		public String fingerprint = "";
+		public int allowedRestarts = 0;
+		public long lastAllowedRestartMillis = 0;
+	}
+
+	public static class ProjectionStateFields {
+		public int schemaVersion = 1;
+		public String phase = null;
+		public long revision = 0;
+		public String transactionId = null;
+		public String committedToken = null;
+		public String fallbackSource = null;
+		public String contentDigest = null;
+		public String targetDigest = null;
+		public List<ProjectionRowFields> fallback = null;
+
+		public static class ProjectionRowFields {
+			public String path = "";
+			public String sha1 = "";
+			public long size = -1;
+		}
+	}
+
 	public static class ClientGeneratedCopiesIndexFields {
 		public int schemaVersion = 1;
 		public List<ClientGeneratedCopiesFields> states = List.of();
@@ -55,8 +103,9 @@ public class ClientStorageJsons {
 		public boolean detached = false;
 	}
 
-	/** One line of the instance timeline journal: parent, tree hash, and event. The tree document is a sibling file. */
+	/** One line of the instance timeline journal: self-contained versioned snapshot (schemaVersion 2 embeds {@code tree}). */
 	public static class SnapshotFields {
+		public int schemaVersion = 2;
 		public long seq = -1;
 		public long parentSeq = 0;
 		public String treeSha1 = "";
@@ -64,6 +113,7 @@ public class ClientStorageJsons {
 		public String modpackId = "";
 		public String transactionId = "";
 		public String createdAt = "";
+		public InstanceTreeFields tree = null;
 	}
 
 	public static class InstanceTreeFields {
@@ -73,6 +123,8 @@ public class ClientStorageJsons {
 		public SelectionJsons.SelectionFields selection = null;
 		public String launcherVersions;
 		public List<TombstoneFields> tombstones = List.of();
+		public boolean compactProjection = false;
+		public List<String> removedProjectionPaths = List.of();
 		public List<FileFields> files = List.of();
 
 		public static class TombstoneFields {

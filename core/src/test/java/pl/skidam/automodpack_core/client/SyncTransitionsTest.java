@@ -29,7 +29,6 @@ import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
-import pl.skidam.automodpack_core.modpack.group.ClientSelectionStore;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
@@ -869,9 +868,9 @@ class SyncTransitionsTest {
 	private record Client(ClientStorage storage, ClientUpdatePlanBuilder builder) {
 		void apply(SelectedModpackTarget target) throws Exception {
 			String id = target.manifest().modpackId();
-			new ClientSelectionStore(storage.selectionFile()).put(id, target.selection().intent());
+			storage.selections().put(id, target.selection().intent());
 			UpdateTransaction transaction;
-			try (FileCache cache = FileCache.open(storage.fileCacheDirectory()); ModFileCache mods = ModFileCache.open(storage.modCacheDirectory())) {
+			try (FileCache cache = FileCache.open(storage.fileCacheFile()); ModFileCache mods = ModFileCache.open(storage.modCacheFile())) {
 				ClientProjectionView view = ClientProjectionView.observe(storage);
 				builder.reconcileEditableState(cache, view, target.flatTarget());
 				ClientUpdatePlanBuilder.PreparedPlan prepared = builder.buildPlan(new ClientUpdatePlanBuilder.Input(target, null, new ClientConfigJsons.ClientConfigFieldsV3()), view, cache, mods);
@@ -885,7 +884,7 @@ class SyncTransitionsTest {
 		void remove() throws Exception {
 			ClientUpdatePlanBuilder.RemovalPreparation prepared = builder.prepareRemoval();
 			String id = prepared.installed().modpackId;
-			new ClientSelectionStore(storage.selectionFile()).remove(id);
+			storage.selections().remove(id);
 			UpdateTransaction transaction = UpdateTransaction.createRemoval(prepared.plan(), ClientPlatform.current(), prepared.expectedPriorIntent(), storage.overlayDigest(id),
 					prepared.plannedAgainst());
 			UpdateCommit.Outcome outcome = new UpdateCommit(storage).run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null));

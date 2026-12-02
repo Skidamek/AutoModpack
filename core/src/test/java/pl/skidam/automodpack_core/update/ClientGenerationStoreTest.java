@@ -39,7 +39,6 @@ import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
-import pl.skidam.automodpack_core.modpack.group.ClientSelectionStore;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
@@ -92,7 +91,7 @@ class ClientGenerationStoreTest {
 		assertTrue(new ClientGenerationStore(storage).activeDocument().isEmpty());
 
 		storage.writeActiveState(document);
-		new ClientSelectionStore(storage.selectionFile()).put(FIRST_PACK, SelectionIntent.ofEnabled(Set.of("main")));
+		storage.selections().put(FIRST_PACK, SelectionIntent.ofEnabled(Set.of("main")));
 		SelectedModpackTarget target = new ClientGenerationStore(storage).readActiveTarget(ClientPlatform.LINUX).orElseThrow();
 
 		assertEquals(document, target.document());
@@ -107,7 +106,7 @@ class ClientGenerationStoreTest {
 		String hash = store(storage, "pack-jar");
 		PackDocument document = republished(FIRST_PACK, "mods/test.jar", hash, Files.size(storage.objectFile(hash)), TestPacks.CREATED);
 		TestPacks.stageGeneration(storage, document);
-		new ClientSelectionStore(storage.selectionFile()).put(FIRST_PACK, SelectionIntent.ofEnabled(Set.of("main")));
+		storage.selections().put(FIRST_PACK, SelectionIntent.ofEnabled(Set.of("main")));
 		String fetched = store(storage, "fetched-only");
 		TestPacks.stageGeneration(storage, republished(SECOND_PACK, "mods/fetched.jar", fetched, 12, TestPacks.CREATED));
 
@@ -158,7 +157,7 @@ class ClientGenerationStoreTest {
 		storage.writeActiveState(document, applied);
 
 		// The pointer carries the applied answer even when the store's desire has already moved ahead of it.
-		new ClientSelectionStore(storage.selectionFile()).put(FIRST_PACK, SelectionIntent.ofEnabled(Set.of("main", "extra")));
+		storage.selections().put(FIRST_PACK, SelectionIntent.ofEnabled(Set.of("main", "extra")));
 		assertEquals(applied, new ClientGenerationStore(storage).appliedSelection(FIRST_PACK).orElseThrow());
 		assertEquals(applied, new ClientGenerationStore(storage).readActiveTarget(ClientPlatform.LINUX).orElseThrow().selection().intent());
 
@@ -278,7 +277,7 @@ class ClientGenerationStoreTest {
 		appendEntry(storage, second);
 
 		storage.writeActiveState(second);
-		new ClientSelectionStore(storage.selectionFile()).put(FIRST_PACK, SelectionIntent.ofEnabled(Set.of("main")));
+		storage.selections().put(FIRST_PACK, SelectionIntent.ofEnabled(Set.of("main")));
 		SelectedModpackTarget target = new ClientGenerationStore(storage).readActiveTarget(ClientPlatform.LINUX).orElseThrow();
 
 		assertEquals(second.policySha1(), target.document().policySha1());
@@ -508,7 +507,7 @@ class ClientGenerationStoreTest {
 		appendEntry(storage, second);
 
 		storage.writeActiveState(second);
-		new ClientSelectionStore(storage.selectionFile()).put(FIRST_PACK, SelectionIntent.ofEnabled(Set.of("main")));
+		storage.selections().put(FIRST_PACK, SelectionIntent.ofEnabled(Set.of("main")));
 
 		// The mirror now holds two generations under one token. The pointer names one of them, and the answer has to
 		// be that one: pairing its manifest with the other entry's policy hash would be a document that never existed.
@@ -535,9 +534,11 @@ class ClientGenerationStoreTest {
 		Path pointer = storage.stateFile();
 		JsonObject written = JsonParser.parseString(Files.readString(pointer, StandardCharsets.UTF_8)).getAsJsonObject();
 		JsonObject shipped = written.deepCopy();
-		shipped.remove("manifest");
-		shipped.remove("manifestSha1");
-		assertEquals(2, written.size() - shipped.size(), "precondition: this pointer carries the two fields a shipped one lacks");
+		JsonObject activeWritten = written.getAsJsonObject("active");
+		JsonObject activeShipped = shipped.getAsJsonObject("active");
+		activeShipped.remove("manifest");
+		activeShipped.remove("manifestSha1");
+		assertEquals(2, activeWritten.size() - activeShipped.size(), "precondition: this pointer carries the two fields a shipped one lacks");
 		Files.writeString(pointer, shipped.toString(), StandardCharsets.UTF_8);
 
 		SelectedModpackTarget target = new ClientGenerationStore(storage).readActiveTarget(ClientPlatform.LINUX).orElseThrow();
@@ -564,7 +565,8 @@ class ClientGenerationStoreTest {
 		GroupManifest.GroupFile other = new GroupManifest.GroupFile(size, false, hash, null);
 		GroupManifest.Group group = new GroupManifest.Group("", "", "", GroupSelectionMode.REQUIRED, new TreeSet<>(), Set.of(),
 				new TreeMap<>(Map.of("mods/other.jar", other)));
-		written.add("manifest", ConfigTools.GSON.toJsonTree(new GroupManifest(FIRST_PACK, "Test", "", "", "", "", Map.of(), new TreeMap<>(Map.of("main", group)))));
+		written.getAsJsonObject("active").add("manifest",
+				ConfigTools.GSON.toJsonTree(new GroupManifest(FIRST_PACK, "Test", "", "", "", "", Map.of(), new TreeMap<>(Map.of("main", group)))));
 		Files.writeString(pointer, written.toString(), StandardCharsets.UTF_8);
 
 		assertThrows(IOException.class, storage::readActiveState);
@@ -580,7 +582,7 @@ class ClientGenerationStoreTest {
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
 		TestPacks.stageGeneration(storage, first);
 		TestPacks.stageGeneration(storage, second);
-		new ClientSelectionStore(storage.selectionFile()).put(FIRST_PACK, SelectionIntent.ofEnabled(Set.of("main")));
+		storage.selections().put(FIRST_PACK, SelectionIntent.ofEnabled(Set.of("main")));
 		storage.writeActiveState(second);
 		Path overlay = storage.overlayFile(FIRST_PACK, "config/options.txt");
 		Files.createDirectories(overlay.getParent());
@@ -593,7 +595,7 @@ class ClientGenerationStoreTest {
 		assertEquals(List.of(SECOND_PACK), generations.installedPackIds());
 		assertFalse(Files.exists(storage.overlayDirectory(FIRST_PACK)));
 		assertFalse(Files.exists(storage.connectionDirectory(FIRST_PACK)));
-		assertTrue(new ClientSelectionStore(storage.selectionFile()).get(FIRST_PACK).isEmpty());
+		assertTrue(storage.selections().get(FIRST_PACK).isEmpty());
 		assertFalse(Files.exists(storage.objectFile(firstHash)));
 		assertTrue(Files.exists(storage.objectFile(secondHash)));
 		assertNotNull(generations.newestDocument(SECOND_PACK));
@@ -617,7 +619,7 @@ class ClientGenerationStoreTest {
 		Files.delete(storage.objectFile(first.policySha1()));
 		assertThrows(IOException.class, () -> generations.newestDocument(FIRST_PACK));
 
-		new ClientSelectionStore(storage.selectionFile()).put(SECOND_PACK, SelectionIntent.ofEnabled(Set.of("main")));
+		storage.selections().put(SECOND_PACK, SelectionIntent.ofEnabled(Set.of("main")));
 		assertEquals(List.of(SECOND_PACK), new ClientGenerationStore(storage).installedPackIds());
 		assertEquals(second, new ClientGenerationStore(storage).newestDocument(SECOND_PACK));
 	}

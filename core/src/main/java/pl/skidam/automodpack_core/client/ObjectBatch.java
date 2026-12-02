@@ -236,7 +236,7 @@ final class ObjectBatch {
 				probe.reached(Step.BEFORE_RECORD, target);
 				records.put(target, object.sha1());
 			}
-			try (FileCache cache = FileCache.open(dataLayout.fileCacheDirectory())) {
+			try (FileCache cache = FileCache.open(dataLayout.fileCacheFile())) {
 				try {
 					cache.overwriteCacheBatch(records);
 					for (Held object : durable) probe.reached(Step.RECORDED, dataLayout.objectFile(object.sha1()));

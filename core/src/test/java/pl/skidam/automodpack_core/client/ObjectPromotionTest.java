@@ -68,7 +68,7 @@ class ObjectPromotionTest {
 		assertFalse(Files.exists(layout.objectFile(sha1)), "sealing is not publication");
 		ObjectBatch restartedBatch = new ObjectBatch(layout);
 		ObjectPromotion restarted = new ObjectPromotion(layout, layout.stagingDirectory(), restartedBatch);
-		try (FileCache cache = FileCache.open(layout.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(layout.fileCacheFile())) {
 			assertTrue(restarted.adoptHeld(sha1, task(sha1, data.length)), "durable held bytes need no redownload");
 			assertEquals(List.of(), restartedBatch.flush(), "the adopted object reached the store");
 			assertPublished(layout, sha1, data, cache);
@@ -86,7 +86,7 @@ class ObjectPromotionTest {
 		Path partial = stage(promotion, task, data);
 		Object tileKey = Files.readAttributes(PartialResume.sliceFile(partial, 0), "basic:fileKey").get("fileKey");
 
-		try (FileCache cache = FileCache.open(layout.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(layout.fileCacheFile())) {
 			assertTrue(promotion.promote(sha1, task, partial));
 			assertEquals(List.of(), batch.flush(), "the held object reached the store");
 			assertPublished(layout, sha1, data, cache);
@@ -104,7 +104,7 @@ class ObjectPromotionTest {
 		String sha1 = HashUtils.sha1(data);
 		QueuedDownload task = task(sha1, data.length);
 		Path partial = stage(promotion, task, data);
-		try (FileCache cache = FileCache.open(layout.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(layout.fileCacheFile())) {
 			assertTrue(promotion.promote(sha1, task, partial));
 			assertEquals(List.of(), batch.flush(), "the held object reached the store");
 			assertPublished(layout, sha1, data, cache);
@@ -120,7 +120,7 @@ class ObjectPromotionTest {
 		String sha1 = HashUtils.sha1(data);
 		QueuedDownload task = task(sha1, data.length);
 		Path partial = stage(promotion, task, data);
-		try (FileCache cache = FileCache.open(layout.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(layout.fileCacheFile())) {
 			assertTrue(promotion.promote(sha1, task, partial));
 			assertEquals(List.of(), batch.flush(), "the held object reached the store");
 			assertPublished(layout, sha1, data, cache);
@@ -148,7 +148,7 @@ class ObjectPromotionTest {
 			try (OutputStream out = PartialResume.writer(partial, size, from)) {
 				out.write(data, (int) from, size - (int) from);
 			}
-			try (FileCache cache = FileCache.open(layout.fileCacheDirectory())) {
+			try (FileCache cache = FileCache.open(layout.fileCacheFile())) {
 				assertTrue(promotion.promote(sha1, task, partial), "size " + size);
 				assertEquals(List.of(), batch.flush(), "the held object reached the store");
 				assertPublished(layout, sha1, data, cache);
@@ -209,7 +209,7 @@ class ObjectPromotionTest {
 			ImmutableFiles.protect(object);
 			QueuedDownload task = task(sha1, size);
 			Path partial = stage(promotion, task, data);
-			try (FileCache cache = FileCache.open(layout.fileCacheDirectory())) {
+			try (FileCache cache = FileCache.open(layout.fileCacheFile())) {
 				assertTrue(promotion.promote(sha1, task, partial), "another download won the race for size " + size);
 				assertEquals(List.of(), batch.flush(), "the held object reached the store");
 				assertPublished(layout, sha1, data, cache);
@@ -229,7 +229,7 @@ class ObjectPromotionTest {
 		Files.write(object, new byte[data.length]);
 		QueuedDownload task = task(sha1, data.length);
 		Path partial = stage(promotion, task, data);
-		try (FileCache cache = FileCache.open(layout.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(layout.fileCacheFile())) {
 			assertTrue(promotion.promote(sha1, task, partial));
 			assertEquals(List.of(), batch.flush(), "the held object reached the store");
 			assertPublished(layout, sha1, data, cache);
@@ -244,7 +244,7 @@ class ObjectPromotionTest {
 		String sha1 = HashUtils.sha1(new byte[0]);
 		QueuedDownload task = task(sha1, 0);
 		Path partial = promotion.preparePartial(sha1, task);
-		try (FileCache cache = FileCache.open(layout.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(layout.fileCacheFile())) {
 			assertTrue(promotion.promote(sha1, task, partial));
 			assertEquals(List.of(), batch.flush(), "the held object reached the store");
 			assertPublished(layout, sha1, new byte[0], cache);

@@ -18,7 +18,7 @@ class RelayConsentTest {
 	void packsAreNotSharedUntilThePlayerSaysSo() throws Exception {
 		ClientStorage storage = TestDataRoot.open(Files.createDirectory(temporaryDirectory.resolve("game")), Files.createDirectory(temporaryDirectory.resolve("data")));
 		assertFalse(RelayConsent.isRelayed(storage, "pack111"));
-		assertFalse(Files.exists(storage.relayConsentFile()));
+		assertFalse(Files.exists(storage.stateFile()));
 
 		RelayConsent.setRelayed(storage, "pack111", true);
 		assertTrue(RelayConsent.isRelayed(storage, "pack111"));
@@ -37,10 +37,10 @@ class RelayConsentTest {
 	}
 
 	@Test
-	void anUnreadableConsentFileSharesNothing() throws Exception {
+	void anUnreadableStateFileFailsLoudly() throws Exception {
 		ClientStorage storage = TestDataRoot.open(Files.createDirectory(temporaryDirectory.resolve("game")), Files.createDirectory(temporaryDirectory.resolve("data")));
-		Files.createDirectories(storage.relayConsentFile().getParent());
-		Files.writeString(storage.relayConsentFile(), "{\"schemaVersion\": 7, \"modpackIds\": [\"pack111\"]}");
-		assertFalse(RelayConsent.isRelayed(storage, "pack111"));
+		Files.createDirectories(storage.stateFile().getParent());
+		Files.writeString(storage.stateFile(), "{\"schemaVersion\": 7, \"relayedPacks\": [\"pack111\"]}");
+		assertThrows(Exception.class, () -> RelayConsent.isRelayed(storage, "pack111"));
 	}
 }

@@ -5,9 +5,12 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -20,12 +23,10 @@ import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.utils.DurableFiles;
-import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.FileLocks;
 import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.JarUtils;
-import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /**
  * Selects this launch's game impl out of the one jar's solid blob ({@code impl/all.zst} + {@code
@@ -41,8 +42,6 @@ public final class ImplStore {
 	private static final String MANIFEST_ENTRY = "impl/manifest.json";
 	private static final String SOLID_ENTRY = "impl/all.zst";
 	private static final String STAMP_FILE = "stamp.json";
-	/** Stat records of the active impl jar; inside the cache directory so a full wipe takes them along. */
-	private static final String RECORDS_DIR = "records";
 	/** Sibling staging directory the next staged set is built in; published by one rename. */
 	private static final String STAGING_SUFFIX = ".staging";
 	/** Cross-process lock file guarding the wipe-and-restage, derived from the cache directory name. */
@@ -70,21 +69,19 @@ public final class ImplStore {
 		Path implJar = cacheDir.resolve(entry.id() + ".jar");
 		Path lockFile = cacheDir.resolveSibling(cacheDir.getFileName() + LOCK_SUFFIX);
 
-		try (FileCache cache = FileCache.open(cacheDir.resolve(RECORDS_DIR))) {
-			if (stampHits(cacheDir, manifest, entry, cache)) {
-				LOGGER.debug("AutoModpack impl cache hit for {} ({})", entry.id(), manifest.digest());
-				return implJar;
-			}
-			// One lock file per cache directory serializes concurrent restages (a helper process could
-			// race a game boot). Readers never take it: a reader sees either the old published tree or
-			// the new one, and a boot that already mounted a jar keeps its open file until it exits.
-			FileLocks.withLock(lockFile, () -> {
-				if (stampHits(cacheDir, manifest, entry, cache)) return implJar;
-				LOGGER.debug("AutoModpack impl cache miss - restaging {} for digest {}", entry.id(), manifest.digest());
-				restage(outerJar, manifest, entry, cacheDir, cache);
-				return implJar;
-			});
+		if (stampHits(cacheDir, manifest, entry)) {
+			LOGGER.debug("AutoModpack impl cache hit for {} ({})", entry.id(), manifest.digest());
+			return implJar;
 		}
+		// One lock file per cache directory serializes concurrent restages (a helper process could
+		// race a game boot). Readers never take it: a reader sees either the old published tree or
+		// the new one, and a boot that already mounted a jar keeps its open file until it exits.
+		FileLocks.withLock(lockFile, () -> {
+			if (stampHits(cacheDir, manifest, entry)) return implJar;
+			LOGGER.debug("AutoModpack impl cache miss - restaging {} for digest {}", entry.id(), manifest.digest());
+			restage(outerJar, manifest, entry, cacheDir);
+			return implJar;
+		});
 		return implJar;
 	}
 
@@ -107,17 +104,23 @@ public final class ImplStore {
 		}
 	}
 
-	/** Whether the cached worktree holds exactly this manifest digest and active impl: the stamp must agree and the impl must pass its stat tripwire. */
-	private static boolean stampHits(Path cacheDir, ImplManifest manifest, ImplManifest.Entry entry, FileCache cache) throws IOException {
+	/** Whether the cached worktree holds exactly this manifest digest and active impl: the stamp and jar stat must agree. */
+	private static boolean stampHits(Path cacheDir, ImplManifest manifest, ImplManifest.Entry entry) throws IOException {
 		StampFields stamp = ConfigTools.readState(cacheDir.resolve(STAMP_FILE), StampFields.class, "Impl cache stamp", fields -> {
 			if (fields.digest == null || fields.digest.isBlank()) throw new IllegalArgumentException("Impl cache stamp carries no digest");
 			return fields;
 		}).orElse(null);
-		if (stamp == null || !manifest.digest().equalsIgnoreCase(stamp.digest) || !entry.id().equals(stamp.entryId)) return false;
-		return FileIntegrity.matchesNamed(cacheDir.resolve(entry.id() + ".jar"), entry.length(), entry.sha1(), cache);
+		if (stamp == null || !manifest.digest().equalsIgnoreCase(stamp.digest) || !entry.id().equals(stamp.entryId)
+				|| !entry.sha1().equalsIgnoreCase(stamp.sha1) || stamp.length != entry.length() || stamp.lastModifiedNanos == Long.MIN_VALUE)
+			return false;
+		Path jar = cacheDir.resolve(entry.id() + ".jar");
+		if (!Files.exists(jar, LinkOption.NOFOLLOW_LINKS)) return false;
+		BasicFileAttributes attrs = Files.readAttributes(jar, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+		return attrs.isRegularFile() && !attrs.isSymbolicLink() && attrs.size() == entry.length()
+				&& attrs.lastModifiedTime().to(TimeUnit.NANOSECONDS) == stamp.lastModifiedNanos;
 	}
 
-	private static void restage(Path outerJar, ImplManifest manifest, ImplManifest.Entry entry, Path cacheDir, FileCache cache) throws IOException {
+	private static void restage(Path outerJar, ImplManifest manifest, ImplManifest.Entry entry, Path cacheDir) throws IOException {
 		Path staging = cacheDir.resolveSibling(cacheDir.getFileName() + STAGING_SUFFIX);
 		FileTrees.delete(staging);
 		Files.createDirectories(staging);
@@ -135,20 +138,19 @@ public final class ImplStore {
 			}
 		}
 
+		BasicFileAttributes stagedAttrs = Files.readAttributes(stagedJar, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
 		StampFields stamp = new StampFields();
 		stamp.digest = manifest.digest();
 		stamp.entryId = entry.id();
+		stamp.sha1 = entry.sha1();
+		stamp.length = entry.length();
+		stamp.lastModifiedNanos = stagedAttrs.lastModifiedTime().to(TimeUnit.NANOSECONDS);
 		DurableFiles.writeVolatile(staging.resolve(STAMP_FILE), ConfigTools.GSON.toJson(stamp).getBytes(StandardCharsets.UTF_8));
 
 		// Publish is the rename: nothing at the live path until the whole tree is on disk, and any
-		// previous version's impl jar is wiped along with the old cache directory.
-		// On Windows a concurrent reader holding an impl open makes this delete fail - that is a loud
-		// crash, never a half-published tree.
+		// previous version's impl jar (and legacy records/) is wiped along with the old cache directory.
 		FileTrees.delete(cacheDir);
 		FileTrees.moveRecoverableDirectory(staging, cacheDir);
-		// Record after publish so it keys the final absolute path; a crash here costs one rehash
-		// next boot (matchesImmutable recomputes and republishes), never a wrong hit.
-		cache.overwriteCache(cacheDir.resolve(entry.id() + ".jar"), entry.sha1());
 	}
 
 	private static void skipExact(InputStream in, long bytes, byte[] buffer, String entryId) throws IOException {
@@ -181,5 +183,8 @@ public final class ImplStore {
 	public static class StampFields {
 		public String digest = "";
 		public String entryId = "";
+		public String sha1 = "";
+		public long length = -1L;
+		public long lastModifiedNanos = Long.MIN_VALUE;
 	}
 }

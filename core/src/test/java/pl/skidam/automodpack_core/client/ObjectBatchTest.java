@@ -69,7 +69,7 @@ class ObjectBatchTest {
 			assertNull(task.partialFile, "the batch owns the slice directory once the object is held");
 		}
 		assertEquals(objects.size(), batch.size());
-		try (FileCache cache = FileCache.open(layout.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(layout.fileCacheFile())) {
 			for (byte[] data : objects) {
 				String sha1 = HashUtils.sha1(data);
 				assertFalse(Files.exists(layout.objectFile(sha1)), "nothing that reads the store can see an object before its sync");
@@ -80,7 +80,7 @@ class ObjectBatchTest {
 		assertEquals(List.of(), batch.flush());
 
 		assertEquals(0, batch.size());
-		try (FileCache cache = FileCache.open(layout.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(layout.fileCacheFile())) {
 			for (byte[] data : objects) {
 				String sha1 = HashUtils.sha1(data);
 				assertArrayEquals(data, Files.readAllBytes(layout.objectFile(sha1)));
@@ -114,7 +114,7 @@ class ObjectBatchTest {
 		assertFalse(Files.exists(layout.objectFile(intactSha1)), "adoption holds for this run's batch instead of publishing on its own");
 		assertEquals(1, next.size());
 		assertEquals(List.of(), next.flush());
-		try (FileCache cache = FileCache.open(layout.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(layout.fileCacheFile())) {
 			assertArrayEquals(intact, Files.readAllBytes(layout.objectFile(intactSha1)));
 			assertTrue(cache.matchesImmutable(layout.objectFile(intactSha1), intact.length, intactSha1));
 		}
@@ -198,8 +198,8 @@ class ObjectBatchTest {
 			stage(new ObjectPromotion(layout, layout.stagingDirectory(), batch), CONTENTS.get(0));
 			assertEquals(1, batch.flush().size());
 			assertFalse(Files.exists(layout.objectFile(HashUtils.sha1(CONTENTS.get(0)))));
-			if (Files.exists(layout.fileCacheDirectory())) {
-				try (var files = Files.walk(layout.fileCacheDirectory())) {
+			if (Files.exists(layout.fileCacheFile())) {
+				try (var files = Files.walk(layout.fileCacheFile())) {
 					assertTrue(files.noneMatch(file -> file.toString().endsWith(".json")), "failed objects have no trusted cache record");
 				}
 			}
@@ -247,7 +247,7 @@ class ObjectBatchTest {
 			}
 			ObjectBatch restarted = new ObjectBatch(layout);
 			ObjectPromotion retry = new ObjectPromotion(layout, layout.stagingDirectory(), restarted);
-			try (FileCache cache = FileCache.open(layout.fileCacheDirectory())) {
+			try (FileCache cache = FileCache.open(layout.fileCacheFile())) {
 				for (byte[] bytes : CONTENTS) {
 					QueuedDownload task = task(bytes);
 					assertFalse(retry.adoptHeld(task.sha1, task), "torn held bytes cannot become a trusted object");

@@ -16,13 +16,11 @@ import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
 import pl.skidam.automodpack_core.protocol.PartialResume;
-import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientProjectionView;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
-import pl.skidam.automodpack_core.utils.ImmutableFiles;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 public class ModpackUtils {
@@ -40,7 +38,7 @@ public class ModpackUtils {
 		var start = System.currentTimeMillis();
 
 		Set<ModpackJsons.ModpackContentFields.ModpackContentItem> filesToUpdate = new HashSet<>();
-		try (var cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (var cache = FileCache.open(storage.fileCacheFile())) {
 			Map<String, UpdatePlan.FileState> live = ClientProjectionView.liveFiles(storage, cache);
 			for (var serverItem : serverModpackContent.list) {
 				if (verifyActiveItem(serverItem, LogicalPath.normalize(serverItem.file), live) == FileVerification.MISMATCH) filesToUpdate.add(serverItem);
@@ -68,23 +66,6 @@ public class ModpackUtils {
 
 		LOGGER.info("Active projection is up to date! Took {} ms", System.currentTimeMillis() - start);
 		return new UpdateCheckResult(false, Set.of());
-	}
-
-	// Re-applies the filesystem's immutability to active files that already match the server content; the update verdict above stays read-only
-	public static void reprotectActiveFiles(ModpackJsons.ModpackContentFields serverModpackContent, ClientStorage storage) throws IOException {
-		if (serverModpackContent == null || serverModpackContent.list == null) throw new IllegalArgumentException("Server modpack content list is null");
-		if (verificationCannotDecide(serverModpackContent, storage)) return;
-		try (var cache = FileCache.open(storage.fileCacheDirectory())) {
-			if (new ClientGenerationStore(storage).isDetached(serverModpackContent.modpackId)) {
-				LOGGER.info("Modpack is detached; its active files stay editable");
-				return;
-			}
-			Map<String, UpdatePlan.FileState> live = ClientProjectionView.liveFiles(storage, cache);
-			for (var serverItem : serverModpackContent.list) {
-				String relative = LogicalPath.normalize(serverItem.file);
-				if (verifyActiveItem(serverItem, relative, live) == FileVerification.MATCH) ImmutableFiles.protect(storage.activePath(relative));
-			}
-		}
 	}
 
 	// True when the per-file scan cannot decide anything and every file must be treated as an update: without an active projection nothing can match, and differing content digests can never pass the per-file scan.

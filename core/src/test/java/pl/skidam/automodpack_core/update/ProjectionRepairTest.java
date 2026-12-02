@@ -14,15 +14,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.UUID;
 import java.util.stream.Stream;
 
@@ -56,7 +53,7 @@ class ProjectionRepairTest {
 	@Test
 	void aHintedFallbackRowWhoseObjectIsGoneIsAcquiredFirst() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 			String hash = replaceWithARecordedCopyAndDropTheObject(storage, cache, "mods/alpha-1.0.jar", "alpha one");
 
@@ -73,7 +70,7 @@ class ProjectionRepairTest {
 	@Test
 	void anUnhintedFallbackAcquiresTheBytes() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 			replaceWithARecordedCopyAndDropTheObject(storage, cache, "mods/alpha-1.0.jar", "alpha one");
 			converge(storage, cache, NEW, Map.of(), ProjectionConvergence.Writes.NONE);
@@ -87,7 +84,7 @@ class ProjectionRepairTest {
 	void aFallbackTheStoreCannotCompleteRestoresTheCommittedGeneration() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		commit(storage);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 			Path held = storage.activePath("config/alpha.toml");
 			assertFalse(converge(storage, cache, NEW, Map.of(), holding(held::equals)).converged());
@@ -97,7 +94,10 @@ class ProjectionRepairTest {
 			assertTrue(new ProjectionConvergence(storage, cache, ProjectionConvergence.Writes.NONE).restoreFallback());
 			assertEquals(Map.of("mods/committed.jar", "committed"), tree(storage));
 			assertFalse(ProjectionState.read(storage).converging());
-			assertEquals(Map.of("mods/players.jar", "player added"), repairBackups(storage), "the file no object holds is kept before the restore");
+			assertEquals(
+					Map.of(storage.recoveredDirectory().relativize(RecoveredFiles.path(storage, "mods/players.jar", HashUtils.sha1("player added".getBytes(StandardCharsets.UTF_8)))).toString().replace('\\', '/'),
+							"player added"),
+					repairBackups(storage), "the file no object holds is kept before the restore");
 		}
 	}
 
@@ -111,7 +111,7 @@ class ProjectionRepairTest {
 		Assumptions.assumeFalse("root".equals(System.getProperty("user.name")));
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		commit(storage);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, Map.of("mods/alpha-1.0.jar", "alpha one"));
 			Files.writeString(storage.activePath("mods/dropped.jar"), "players own", StandardCharsets.UTF_8);
 			Path held = storage.activePath("mods/alpha-1.0.jar");
@@ -145,7 +145,7 @@ class ProjectionRepairTest {
 	@Test
 	void aStateMissingBesideItsTemporaryReadsUnreadable() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 			Path state = storage.projectionStateFile();
 			Path temporary = state.resolveSibling("." + state.getFileName() + "." + UUID.randomUUID() + ".tmp");
@@ -167,7 +167,7 @@ class ProjectionRepairTest {
 	void anUnreadableStateWithoutAJournalSettlesAndLeavesTheProjectionAlone() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		commit(storage);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, Map.of("mods/committed.jar", "committed"));
 		}
 		long before = ProjectionState.read(storage).revision();
@@ -189,7 +189,7 @@ class ProjectionRepairTest {
 	void anUnreadableStateWithAJournalRollsForward() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		commit(storage);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 			Files.writeString(storage.transactionFile(), "{}", StandardCharsets.UTF_8);
 			Files.writeString(storage.projectionStateFile(), "{torn", StandardCharsets.UTF_8);
@@ -209,7 +209,7 @@ class ProjectionRepairTest {
 	void anAbandonedRepairRestoresTheCommittedGenerationKeepingUnknownFiles() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		commit(storage);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 			Files.delete(storage.activePath("mods/beta.jar"));
 			Files.writeString(storage.activePath("mods/beta.jar"), "player patched", StandardCharsets.UTF_8);
@@ -218,14 +218,16 @@ class ProjectionRepairTest {
 			// The journal's roll-forward runs first and stays owed on a held path.
 			Path held = storage.activePath("config/alpha.toml");
 			assertFalse(converge(storage, cache, NEW, Map.of(), holding(held::equals)).converged());
-			assertEquals(Map.of("mods/beta.jar", "player patched"), repairBackups(storage), "the roll-forward kept the edit no object holds");
+			String patchedRecovered = storage.recoveredDirectory().relativize(RecoveredFiles.path(storage, "mods/beta.jar", HashUtils.sha1("player patched".getBytes(StandardCharsets.UTF_8)))).toString().replace('\\',
+					'/');
+			assertEquals(Map.of(patchedRecovered, "player patched"), repairBackups(storage), "the roll-forward kept the edit no object holds");
 			Files.delete(storage.transactionFile());
 
 			PublicationSweep.sweepUnpinnedDirectories(storage);
 
 			assertEquals(Map.of("mods/committed.jar", "committed"), tree(storage));
 			assertFalse(ProjectionState.owed(storage));
-			assertEquals(Map.of("mods/beta.jar", "player patched"), repairBackups(storage), "only the file no object holds is kept");
+			assertEquals(Map.of(patchedRecovered, "player patched"), repairBackups(storage), "only the file no object holds is kept");
 		}
 	}
 
@@ -234,7 +236,7 @@ class ProjectionRepairTest {
 	void anUnreadableStateNeverRebuildsADetachedPack() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		commit(storage);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, Map.of("mods/committed.jar", "committed"));
 		}
 		String modpackId = storage.readActiveState().modpackId;
@@ -274,7 +276,7 @@ class ProjectionRepairTest {
 	void aRefusedScanRelaunchesOnceWhenRecoverySettlesIt() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		storage.writeActiveState(TestPacks.document(TestPacks.manifest("pack", "config/alpha.toml", "old-alpha")));
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 			Path held = storage.activePath("config/alpha.toml");
 			assertFalse(converge(storage, cache, NEW, Map.of(), holding(held::equals)).converged());
@@ -287,14 +289,14 @@ class ProjectionRepairTest {
 
 			assertTrue(PublicationSweep.restoreFallback(storage));
 			assertTrue(ProjectionAvailability.mustRelaunch(storage, refused));
-			assertTrue(Files.exists(storage.projectionRelaunchFile()));
+			assertFalse(ClientRuntimeStore.readLenient(storage.runtimeFile()).relaunchedTrees.isEmpty());
 			assertFalse(ProjectionAvailability.mustRelaunch(storage, refused), "the same settled tree does not relaunch again");
 
 			assertNotNull(ProjectionAvailability.loadableModsDirectory(storage.gameDirectory()));
 			ProjectionAvailability.Scan exposed = ProjectionAvailability.scan(storage.gameDirectory());
 			assertTrue(exposed.exposed());
 			assertFalse(ProjectionAvailability.mustRelaunch(storage, exposed));
-			assertFalse(Files.exists(storage.projectionRelaunchFile()), "a stable boot clears the guard");
+			assertTrue(ClientRuntimeStore.readLenient(storage.runtimeFile()).relaunchedTrees.isEmpty(), "a stable boot clears the guard");
 		}
 	}
 
@@ -303,7 +305,7 @@ class ProjectionRepairTest {
 	void anExposedScanRelaunchesOnlyWhenTheContentMoved() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		storage.writeActiveState(TestPacks.document(TestPacks.manifest("pack", "config/alpha.toml", "old-alpha")));
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 			assertNotNull(ProjectionAvailability.loadableModsDirectory(storage.gameDirectory()));
 			ProjectionAvailability.Scan scan = ProjectionAvailability.scan(storage.gameDirectory());
@@ -325,7 +327,7 @@ class ProjectionRepairTest {
 	void attachingRestoresTheSharedInodeDetachBroke() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		commit(storage);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, Map.of("mods/committed.jar", "committed"));
 		}
 		Path file = storage.activePath("mods/committed.jar");
@@ -347,7 +349,7 @@ class ProjectionRepairTest {
 	void everyCreatedDirectoryIsForcedInItsParent() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		Set<Path> forced = new HashSet<>();
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			boolean activeExisted = Files.exists(storage.activeDirectory());
 			converge(storage, cache, Map.of("a/b/c/deep.jar", "deep"), Map.of(), new ProjectionConvergence.Writes() {
 				@Override
@@ -364,7 +366,7 @@ class ProjectionRepairTest {
 	@Test
 	void fallbackAcquisitionsArePinnedBeforeTheyExist() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 			Files.writeString(storage.activePath("mods/players.jar"), "player added", StandardCharsets.UTF_8);
 			String hash = HashUtils.sha1("player added".getBytes(StandardCharsets.UTF_8));
@@ -388,7 +390,7 @@ class ProjectionRepairTest {
 	@Test
 	void anOutsideRelinkMovesTheRevision() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 		}
 		ProjectionState before = ProjectionState.read(storage);
@@ -410,7 +412,7 @@ class ProjectionRepairTest {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		Map<String, String> before = Map.of("mods/Sodium.jar", "sodium", "Config/x.toml", "x", "mods/lithium-1.0.jar", "l1", "shaderpacks/pack.zip", "zip");
 		Map<String, String> after = Map.of("mods/sodium.jar", "sodium", "config/x.toml", "x", "mods/lithium-1.1.jar", "l2", "shaderpacks/pack.zip/inner.txt", "dir");
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, before);
 			assertEquals(before, tree(storage));
 			assertTrue(converge(storage, cache, after, Map.of(), ProjectionConvergence.Writes.NONE).converged());
@@ -455,7 +457,7 @@ class ProjectionRepairTest {
 		Assumptions.assumeTrue(Files.getFileAttributeView(temporaryDirectory, PosixFileAttributeView.class) != null);
 		Assumptions.assumeFalse("root".equals(System.getProperty("user.name")));
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 		}
 		Path state = storage.projectionStateFile();
@@ -465,7 +467,7 @@ class ProjectionRepairTest {
 		new BootRecovery(storage, TestEnvironment.noopLoader()).recover();
 		assertNotNull(ProjectionAvailability.stateStanding(storage.gameDirectory()).reason(), "the first boot that meets it refuses");
 		assertTrue(Files.exists(state.resolveSibling(ProjectionState.READ_FAILURE_FILE)), "and records it");
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			IOException update = assertThrows(IOException.class, () -> converge(storage, cache, NEW, Map.of(), ProjectionConvergence.Writes.NONE));
 			assertInstanceOf(ProjectionState.UnavailableException.class, update);
 			assertTrue(update.getMessage().contains(state.toString()), update.getMessage());
@@ -511,31 +513,31 @@ class ProjectionRepairTest {
 	@Test
 	void theRelaunchGuardIsKeyedToItsRelaunchAndClearedByAnyBootThatNeedsNone() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 		}
 		ProjectionState state = ProjectionState.read(storage);
 		ProjectionAvailability.Scan refused = new ProjectionAvailability.Scan(state, true, false, null);
 		assertTrue(ProjectionAvailability.mustRelaunch(storage, refused));
 		assertFalse(ProjectionAvailability.mustRelaunch(storage, refused), "the same settled tree does not relaunch again");
-		assertTrue(Files.exists(storage.projectionRelaunchFile()));
+		assertFalse(ClientRuntimeStore.readLenient(storage.runtimeFile()).relaunchedTrees.isEmpty());
 
 		assertFalse(ProjectionAvailability.mustRelaunch(storage, null), "a boot without a directory scan needs none");
-		assertFalse(Files.exists(storage.projectionRelaunchFile()), "and clears the guard");
+		assertTrue(ClientRuntimeStore.readLenient(storage.runtimeFile()).relaunchedTrees.isEmpty(), "and clears the guard");
 		assertTrue(ProjectionAvailability.mustRelaunch(storage, refused), "so a later need relaunches");
 
-		Files.writeString(storage.projectionRelaunchFile(), "{\"content\":\"digest:other\"}");
+		ClientRuntimeStore.update(storage.runtimeFile(), runtime -> runtime.relaunchedTrees = List.of("digest:other"));
 		assertTrue(ProjectionAvailability.mustRelaunch(storage, refused), "a different tree always relaunches");
 		assertFalse(ProjectionAvailability.mustRelaunch(storage, refused), "that tree is now the one already relaunched into");
 		assertFalse(ProjectionAvailability.mustRelaunch(storage, new ProjectionAvailability.Scan(state, false, true, null)));
-		assertFalse(Files.exists(storage.projectionRelaunchFile()), "a clean scan clears it");
+		assertTrue(ClientRuntimeStore.readLenient(storage.runtimeFile()).relaunchedTrees.isEmpty(), "a clean scan clears it");
 	}
 
 	/** R2-3: the guard remembers the trees it already relaunched into, so a repair that alternates between two cannot loop. */
 	@Test
 	void theRelaunchGuardRefusesAnAlternatingPair() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 			ProjectionAvailability.Scan scannedOld = new ProjectionAvailability.Scan(ProjectionState.read(storage), false, true, null);
 			settle(storage, cache, NEW);
@@ -560,7 +562,7 @@ class ProjectionRepairTest {
 		Assumptions.assumeFalse("root".equals(System.getProperty("user.name")));
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		storage.writeActiveState(TestPacks.document(TestPacks.manifest("pack", "config/alpha.toml", "old-alpha")));
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 		}
 		Path state = storage.projectionStateFile();
@@ -590,13 +592,13 @@ class ProjectionRepairTest {
 	void aDetachedPackWithAnIncompleteFallbackStaysRefused() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		commit(storage);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, Map.of("mods/committed.jar", "committed"));
 		}
 		new ClientGenerationStore(storage).declareDetached(storage.readActiveState().modpackId);
 		Map<String, String> before = Map.of("mods/committed.jar", "committed", "mods/old-1.0.jar", "old one");
 		Map<String, String> after = Map.of("mods/committed.jar", "committed", "mods/old-1.1.jar", "old two");
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			String oldOne = rows(storage, Map.of("mods/old-1.0.jar", "old one")).get(0).sha1();
 			Files.copy(storage.objectFile(oldOne), storage.activePath("mods/old-1.0.jar"));
 			assertEquals(before, tree(storage));
@@ -623,7 +625,7 @@ class ProjectionRepairTest {
 	void repairBackupsAreKeptOnceListedAndBounded() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		commit(storage);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, Map.of("mods/committed.jar", "committed"));
 		}
 		Path unknown = storage.activePath("mods/unknown.jar");
@@ -631,40 +633,22 @@ class ProjectionRepairTest {
 		Files.writeString(storage.transactionFile(), "{}", StandardCharsets.UTF_8);
 		Files.writeString(storage.projectionStateFile(), "{torn", StandardCharsets.UTF_8);
 		for (int attempt = 0; attempt < 3; attempt++) {
-			try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 				assertFalse(new ProjectionConvergence(storage, cache, holding(unknown::equals)).restoreFallback());
 			}
 		}
 		assertEquals(Map.of(), repairBackups(storage), "a held file is not removed, so nothing is copied for it");
 		for (int attempt = 0; attempt < 2; attempt++) {
-			try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 				new ProjectionConvergence(storage, cache, ProjectionConvergence.Writes.NONE).restoreFallback();
 			}
 			if (!Files.exists(unknown)) Files.writeString(unknown, "nobody has me", StandardCharsets.UTF_8);
 			ProjectionState.converging(storage, "again", rows(storage, Map.of("mods/committed.jar", "committed")));
 		}
-		assertEquals(Map.of("mods/unknown.jar", "nobody has me"), repairBackups(storage));
-		List<String[]> entries = indexEntries(storage);
-		assertEquals(1, entries.size(), "the same bytes at the same path are kept once: " + entries);
-		assertEquals("mods/unknown.jar", entries.get(0)[3]);
-
-		Path other = temporaryDirectory.resolve("other.jar");
-		Files.writeString(other, "another unknown file", StandardCharsets.UTF_8);
-		String otherHash = HashUtils.sha1("another unknown file".getBytes(StandardCharsets.UTF_8));
-		Files.setLastModifiedTime(ProjectionRepairBackups.directory(storage).resolve(entries.get(0)[1]), FileTime.fromMillis(0));
-		assertNotNull(ProjectionRepairBackups.keep(storage, other, "mods/other.jar", otherHash, Files.size(other)));
-		ProjectionRepairBackups.bound(storage, Set.of(otherHash), 20);
-		assertEquals(Map.of("mods/other.jar", "another unknown file"), repairBackups(storage), "the oldest entry went, the newest stayed");
-	}
-
-	/** {@code INDEX.txt} as the player reads it: time, sha1, size, original path. */
-	private static List<String[]> indexEntries(ClientStorage storage) throws IOException {
-		List<String[]> entries = new ArrayList<>();
-		for (String line : Files.readAllLines(ProjectionRepairBackups.directory(storage).resolve(ProjectionRepairBackups.INDEX), StandardCharsets.UTF_8)) {
-			String[] fields = line.split("\t", 4);
-			if (fields.length == 4) entries.add(fields);
-		}
-		return entries;
+		String unknownHash = HashUtils.sha1("nobody has me".getBytes(StandardCharsets.UTF_8));
+		Path expectedRecovered = RecoveredFiles.path(storage, "mods/unknown.jar", unknownHash);
+		assertEquals("nobody has me", Files.readString(expectedRecovered, StandardCharsets.UTF_8));
+		assertEquals(1, files(storage.recoveredDirectory()).size(), "the same bytes at the same path are kept once");
 	}
 
 	private static void commit(ClientStorage storage) throws Exception {
@@ -702,20 +686,14 @@ class ProjectionRepairTest {
 		return hashes;
 	}
 
-	/** The kept files by projection path, from the content-addressed backup directory ({@code <sha1>/<path>}). */
+	/** The kept files by recovered path under {@code automodpack/recovered/}. */
 	static Map<String, String> repairBackups(ClientStorage storage) throws IOException {
-		Map<String, String> kept = new TreeMap<>();
-		Path root = ProjectionRepairBackups.directory(storage);
-		if (!Files.isDirectory(root)) return kept;
-		try (Stream<Path> buckets = Files.list(root)) {
-			for (Path bucket : buckets.filter(Files::isDirectory).toList()) kept.putAll(files(bucket));
-		}
-		return kept;
+		return files(storage.recoveredDirectory());
 	}
 
 	private static List<String> asides(ClientStorage storage) throws IOException {
 		try (Stream<Path> entries = Files.list(storage.clientDirectory())) {
-			return entries.map(path -> path.getFileName().toString()).filter(name -> name.startsWith("projection-state.json.corrupt-")).toList();
+			return entries.map(path -> path.getFileName().toString()).filter(name -> name.startsWith("runtime.json.corrupt-")).toList();
 		}
 	}
 

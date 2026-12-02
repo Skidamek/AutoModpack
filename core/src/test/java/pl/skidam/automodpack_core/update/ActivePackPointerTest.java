@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.config.ClientStorageJsons;
+import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.config.Rc7ClientSelectionMigration;
 import pl.skidam.automodpack_core.modpack.group.CategoryPickMode;
@@ -41,7 +42,8 @@ class ActivePackPointerTest {
 			}
 		});
 
-		ClientStorageJsons.ClientGenerationStateFields state = new ActivePackPointer(stateFile).read();
+		ClientStorageJsons.ClientGenerationStateFields state = ConfigTools.readUnique(stateFile, ClientStorageJsons.ClientGenerationStateFields.class, "Client active state",
+				ActivePackPointer::validated).orElse(null);
 
 		assertNotNull(state);
 		assertEquals("abc1234", state.modpackId);
@@ -74,7 +76,8 @@ class ActivePackPointerTest {
 
 		String converged = Files.readString(stateFile, StandardCharsets.UTF_8);
 		assertFalse(converged.contains("selectedGroups"), converged);
-		assertEquals(state.manifest.groups.keySet(), new ActivePackPointer(stateFile).read().manifest.groups.keySet());
+		assertEquals(state.manifest.groups.keySet(),
+				ConfigTools.readUnique(stateFile, ClientStorageJsons.ClientGenerationStateFields.class, "Client active state", ActivePackPointer::validated).orElseThrow().manifest.groups.keySet());
 	}
 
 	/**

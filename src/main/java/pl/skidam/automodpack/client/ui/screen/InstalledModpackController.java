@@ -41,7 +41,6 @@ import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.PackTarget;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
-import pl.skidam.automodpack_core.modpack.group.ClientSelectionStore;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
@@ -87,7 +86,7 @@ final class InstalledModpackController {
 
 	SelectionIntent savedSelection(String modpackId) {
 		try {
-			return new ClientSelectionStore(storage.selectionFile()).get(modpackId).orElse(null);
+			return storage.selections().get(modpackId).orElse(null);
 		} catch (RuntimeException e) {
 			discoveryFailure = e;
 			return null;
@@ -115,7 +114,7 @@ final class InstalledModpackController {
 		try {
 			// The prior is read before the desire lands: legacy pointers fall back to this store for their applied selection.
 			SelectionIntent applied = appliedSelection(record.manifest().modpackId());
-			new ClientSelectionStore(storage.selectionFile()).put(record.manifest().modpackId(), target);
+			storage.selections().put(record.manifest().modpackId(), target);
 			SwitchFlow.start(storage, record, applied, target, modpackName, released, LoaderServices.modpackLoader());
 		} catch (IOException e) {
 			released.run();
@@ -276,7 +275,7 @@ final class InstalledModpackController {
 	/** Whether the saved desire composes a different pack than the applied one: pending work the update button must still offer. */
 	boolean pendingGroupChanges(InstalledPacks.Pack pack) {
 		try {
-			SelectionIntent desired = new ClientSelectionStore(storage.selectionFile()).get(pack.modpackId()).orElse(null);
+			SelectionIntent desired = storage.selections().get(pack.modpackId()).orElse(null);
 			if (desired == null) return false;
 			SelectionIntent applied = appliedSelection(pack.modpackId());
 			return !desired.equals(applied) || !Objects.equals(ClientPlatform.effective(desired), ClientPlatform.effective(applied));
@@ -296,7 +295,7 @@ final class InstalledModpackController {
 				SelectedModpackTarget target;
 				try (StoredModpackConnection connection = StoredModpackConnection.open(storage, pack.modpackId(), true)) {
 					GenerationJsons.HeadDocumentFields advertised = connection.advertisedFields();
-					SelectionIntent desired = new ClientSelectionStore(storage.selectionFile()).get(pack.modpackId()).orElse(null);
+					SelectionIntent desired = storage.selections().get(pack.modpackId()).orElse(null);
 					SelectionIntent applied = appliedSelection(pack.modpackId());
 					target = desired == null
 							? SelectedModpackTarget.prepareDefault(advertised, ClientPlatform.effective(desired))
@@ -306,7 +305,6 @@ final class InstalledModpackController {
 				// An explicitly requested sync ends attached whatever it had to do; for an attached pack both clears are no-ops.
 				updater.requestAttach();
 				ModpackUtils.UpdateCheckResult updateResult = ModpackUtils.isUpdate(target.flatTarget(), storage);
-				ModpackUtils.reprotectActiveFiles(target.flatTarget(), storage);
 				if (!updater.requiresUpdateBeforeLogin(updateResult)) {
 					updater.finishAttachWithoutChanges();
 					updater.close();
@@ -357,7 +355,7 @@ final class InstalledModpackController {
 
 	void activate(InstalledPacks.Pack pack, Runnable released) {
 		try {
-			SelectionIntent desired = new ClientSelectionStore(storage.selectionFile()).get(pack.modpackId()).orElse(null);
+			SelectionIntent desired = storage.selections().get(pack.modpackId()).orElse(null);
 			SelectionIntent targetSelection = desired == null ? SelectionIntent.DEFAULTS : desired;
 			SwitchFlow.start(storage, pack.record(), appliedSelection(pack.modpackId()), targetSelection, pack.name(), released, LoaderServices.modpackLoader());
 		} catch (IOException | RuntimeException e) {

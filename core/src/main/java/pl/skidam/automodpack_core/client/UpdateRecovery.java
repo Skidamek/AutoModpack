@@ -48,7 +48,7 @@ public final class UpdateRecovery {
 	}
 
 	static UpdateLoopDetector deferredGuard(ClientStorage storage) {
-		return new UpdateLoopDetector(storage.stuckTransactionStateFile(), System::currentTimeMillis, MAX_DEFERRED_RESTARTS, null);
+		return UpdateLoopDetector.forStuckTransaction(storage, MAX_DEFERRED_RESTARTS);
 	}
 
 	public static void clearDeferredGuard(ClientStorage storage) {

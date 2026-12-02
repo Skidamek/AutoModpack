@@ -37,7 +37,6 @@ import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
-import pl.skidam.automodpack_core.modpack.group.ClientSelectionStore;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
@@ -267,8 +266,8 @@ class StackedInGameActionsTest {
 		}
 
 		UpdateTransaction plan(SelectedModpackTarget target) throws Exception {
-			new ClientSelectionStore(storage.selectionFile()).put(PACK, target.selection().intent());
-			try (FileCache cache = FileCache.open(storage.fileCacheDirectory()); ModFileCache mods = ModFileCache.open(storage.modCacheDirectory())) {
+			storage.selections().put(PACK, target.selection().intent());
+			try (FileCache cache = FileCache.open(storage.fileCacheFile()); ModFileCache mods = ModFileCache.open(storage.modCacheFile())) {
 				ClientProjectionView view = ClientProjectionView.observe(storage);
 				builder.reconcileEditableState(cache, view, target.flatTarget());
 				ClientUpdatePlanBuilder.PreparedPlan prepared = builder.buildPlan(new ClientUpdatePlanBuilder.Input(target, null, new ClientConfigJsons.ClientConfigFieldsV3()), view, cache, mods);
@@ -284,7 +283,7 @@ class StackedInGameActionsTest {
 
 		UpdateCommit.Outcome remove() throws Exception {
 			ClientUpdatePlanBuilder.RemovalPreparation prepared = builder.prepareRemoval();
-			new ClientSelectionStore(storage.selectionFile()).remove(PACK);
+			storage.selections().remove(PACK);
 			UpdateTransaction transaction = UpdateTransaction.createRemoval(prepared.plan(), ClientPlatform.current(), prepared.expectedPriorIntent(), storage.overlayDigest(PACK),
 					prepared.plannedAgainst());
 			return inGame.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null));

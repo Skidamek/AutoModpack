@@ -198,7 +198,7 @@ public final class ClientObjectStore {
 		Objects.requireNonNull(storage, "storage");
 		ExpectedSizes references = collectReferences(storage);
 		TreeSet<String> existing = new TreeSet<>();
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			for (var entry : references.sizes().entrySet()) {
 				Path object = storage.objectFile(entry.getKey());
 				if (!Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS)) continue;
@@ -431,7 +431,7 @@ public final class ClientObjectStore {
 		// Successive snapshots repeat most files, so pin each hash once; only a new size can still change the receipt.
 		Map<String, Long> pinned = new HashMap<>();
 		for (ClientStateJournal.Snapshot snapshot : ClientStateJournal.open(storage).entries()) {
-			InstanceTree tree = InstanceTree.read(storage, snapshot.treeSha1());
+			InstanceTree tree = InstanceTree.read(storage, snapshot);
 			for (InstanceTree.TrackedFile file : tree.files()) {
 				Long known = pinned.get(file.sha1());
 				if (known != null && (file.size() == -1 || known.longValue() == file.size())) continue;
@@ -442,7 +442,7 @@ public final class ClientObjectStore {
 	}
 
 	private static void collectOverlays(ClientStorage storage, ExpectedSizes retained) throws IOException {
-		try (FileCache metadata = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache metadata = FileCache.open(storage.fileCacheFile())) {
 			for (Path modpack : childDirectories(storage.overlaysDirectory(), "client overlays")) {
 				String modpackId = modpack.getFileName().toString();
 				requireModpackId(modpackId, "client overlay directory");
@@ -525,7 +525,7 @@ public final class ClientObjectStore {
 		long validBytes = 0;
 		long missingCount = 0;
 		long invalidCount = 0;
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			Set<String> required = requireRequiredReferences ? references.required() : Set.of();
 			for (var entry : references.sizes().entrySet()) {
 				String hash = entry.getKey();
@@ -552,10 +552,9 @@ public final class ClientObjectStore {
 	}
 
 	private static ObjectStoreMaintenance.FileTotals metadataTotals(ClientStorage storage) throws IOException {
-		ObjectStoreMaintenance.FileTotals total = ObjectStoreMaintenance.fileTotals(regularFiles(storage.fileCacheDirectory(), "client file cache"));
-		total = total.plus(ObjectStoreMaintenance.fileTotals(regularFiles(storage.modCacheDirectory(), "client mod metadata")));
-		total = total.plus(ObjectStoreMaintenance.fileTotals(regularFiles(storage.packsDirectory(), "client pack metadata")));
-		for (Path file : List.of(storage.stateFile(), storage.selectionFile(), storage.pendingInstallFile(), storage.clientConfigFile(), storage.restartLoopStateFile(), storage.modpackContentTempFile()))
+		ObjectStoreMaintenance.FileTotals total = ObjectStoreMaintenance.fileTotals(regularFiles(storage.packsDirectory(), "client pack metadata"));
+		for (Path file : List.of(storage.fileCacheFile(), storage.modCacheFile(), storage.platformCacheFile(), storage.stateFile(), storage.runtimeFile(), storage.clientConfigFile(),
+				storage.modpackContentTempFile()))
 			if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) total = total.plus(ObjectStoreMaintenance.fileTotals(List.of(FileTrees.requireRegularFile(file, "client metadata"))));
 		return total;
 	}

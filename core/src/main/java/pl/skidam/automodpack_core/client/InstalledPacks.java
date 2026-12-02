@@ -73,10 +73,11 @@ public final class InstalledPacks {
 			activeState = null;
 		}
 		try {
-			ClientSelectionStore selections = new ClientSelectionStore(storage.selectionFile());
+			ClientSelectionStore selections = storage.selections();
 			ClientGenerationStore generations = new ClientGenerationStore(storage);
+			List<String> packIds = failure[0] != null ? generations.mirroredPackIds() : generations.installedPackIds(activeState, selections);
 			List<Pack> pending = new ArrayList<>();
-			for (String modpackId : generations.installedPackIds(activeState, selections)) {
+			for (String modpackId : packIds) {
 				PackDocument record;
 				try {
 					record = generations.newestDocument(modpackId, activeState);

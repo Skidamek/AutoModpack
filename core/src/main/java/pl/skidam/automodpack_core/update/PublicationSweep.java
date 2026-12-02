@@ -72,7 +72,7 @@ public final class PublicationSweep {
 	/** P4: puts a converging projection's fallback back from CAS. Returns false while a held path keeps it converging. */
 	public static boolean restoreFallback(ClientStorage storage) throws IOException {
 		return ClientStorageMutation.run(storage, () -> {
-			try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 				return new ProjectionConvergence(storage, cache, ProjectionConvergence.Writes.NONE).restoreFallback();
 			}
 		});

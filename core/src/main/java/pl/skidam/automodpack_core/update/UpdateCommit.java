@@ -294,13 +294,18 @@ public final class UpdateCommit {
 		}));
 	}
 
-	/** The replay path: the caller already read the durable journal, so validation and execution re-check it and apply it directly. */
+	/**
+	 * The replay path: re-reads the journal inside the mutation lock so if another process (such as the detached
+	 * update helper) already finished and retired the transaction while we waited on the lock, we do not re-run it.
+	 */
 	private Outcome executeRecovered(UpdateJournal.Cursor pending) throws IOException {
 		return ClientStorageMutation.run(storage, () -> {
-			if (!pending.started() && replanRequired(pending)) return new ReplanRequired(pending.transaction(), null, null, "Pending update input changed after planning");
-			validator.validate(pending.transaction(), null, pending, fileCache, validatedSources);
-			if (!pending.started()) verifySelectionUnchanged(pending);
-			return executeTransaction(new PhaseTrack(journal, pending), null);
+			UpdateJournal.Cursor current = journal.read();
+			if (current == null) return new Idle();
+			if (!current.started() && replanRequired(current)) return new ReplanRequired(current.transaction(), null, null, "Pending update input changed after planning");
+			validator.validate(current.transaction(), null, current, fileCache, validatedSources);
+			if (!current.started()) verifySelectionUnchanged(current);
+			return executeTransaction(new PhaseTrack(journal, current), null);
 		});
 	}
 
@@ -831,7 +836,7 @@ public final class UpdateCommit {
 
 	private <T> T withFileCache(FileCacheWork<T> work) throws IOException {
 		if (fileCache != null) return work.run(fileCache);
-		try (FileCache cache = FileCache.open(storage.fileCacheDirectory())) {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			fileCache = cache;
 			validatedSources = new ValidatedSources(cache);
 			try {
