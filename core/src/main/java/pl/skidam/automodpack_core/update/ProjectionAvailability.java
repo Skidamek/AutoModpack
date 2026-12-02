@@ -17,9 +17,6 @@ import java.util.Map;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
-
 import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
@@ -39,7 +36,6 @@ public final class ProjectionAvailability {
 	private static final Map<Path, ProjectionAvailability> BY_GAME_DIRECTORY = new HashMap<>();
 	private static final int SCAN_READ_ATTEMPTS = 5;
 	private static final long SCAN_READ_RETRY_MILLIS = 100;
-	private static final Gson GSON = ConfigTools.strictEnums(new GsonBuilder()).create();
 
 	/**
 	 * What the scan-time gate decided, from one read: the state it read (null when unreadable), whether that state
@@ -238,7 +234,7 @@ public final class ProjectionAvailability {
 
 	private static GuardFields readGuard(Path guard) {
 		try {
-			GuardFields fields = GSON.fromJson(Files.readString(guard, StandardCharsets.UTF_8), GuardFields.class);
+			GuardFields fields = ConfigTools.COMPACT.fromJson(Files.readString(guard, StandardCharsets.UTF_8), GuardFields.class);
 			if (fields != null && fields.relaunched != null) return fields;
 		} catch (NoSuchFileException missing) {
 			return null;

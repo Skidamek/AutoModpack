@@ -15,9 +15,10 @@ import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
-import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+
+import pl.skidam.automodpack_core.config.ConfigTools;
 
 /**
  * Writes the single generated dependency bundle jar: one loader-visible root carrying the selected jars as nested
@@ -70,7 +71,7 @@ public final class GeneratedBundle {
 			jars.add(jar);
 		}
 		json.add("jars", jars);
-		return new Gson().toJson(json).getBytes(StandardCharsets.UTF_8);
+		return ConfigTools.COMPACT.toJson(json).getBytes(StandardCharsets.UTF_8);
 	}
 
 	/**

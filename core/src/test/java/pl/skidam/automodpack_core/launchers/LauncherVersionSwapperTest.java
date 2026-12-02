@@ -2,6 +2,7 @@ package pl.skidam.automodpack_core.launchers;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -201,8 +202,9 @@ class LauncherVersionSwapperTest {
 				"{\"formatVersion\":1,\"components\":[{\"uid\":\"net.minecraft\",\"version\":\"1.20.1\"},{\"uid\":\"net.fabricmc.fabric-loader\",\"version\":\"0.16.14\"},{\"uid\":\"net.minecraftforge\",\"version\":\"47.4.0\"}]}");
 		new MultiMCMeta(mmcPack).apply(EnumSet.of(Axis.LOADER_TYPE), "fabric", "0.17.0", "1.20.1");
 		JsonObject persisted = JsonParser.parseString(Files.readString(mmcPack)).getAsJsonObject();
-		long fabricCount = persisted.getAsJsonArray("components").asList().stream().map(element -> element.getAsJsonObject())
-				.filter(component -> "net.fabricmc.fabric-loader".equals(component.get("uid").getAsString())).count();
+		long fabricCount = 0;
+		for (var element : persisted.getAsJsonArray("components"))
+			if ("net.fabricmc.fabric-loader".equals(element.getAsJsonObject().get("uid").getAsString())) fabricCount++;
 		assertEquals(1, fabricCount);
 		assertEquals(EnumSet.noneOf(Axis.class), new MultiMCMeta(mmcPack).requiredAxes("fabric", "0.17.0", "1.20.1"));
 	}
@@ -213,8 +215,15 @@ class LauncherVersionSwapperTest {
 		write(mmcPack, mmcPack("1.20.1", "net.fabricmc.fabric-loader", "0.16.14"));
 		new MultiMCMeta(mmcPack).apply(EnumSet.of(Axis.LOADER_VERSION), "fabric", "0.17.0", "1.20.1");
 		JsonObject persisted = JsonParser.parseString(Files.readString(mmcPack)).getAsJsonObject();
-		JsonObject loader = persisted.getAsJsonArray("components").asList().stream().map(element -> element.getAsJsonObject())
-				.filter(component -> "net.fabricmc.fabric-loader".equals(component.get("uid").getAsString())).findFirst().orElseThrow();
+		JsonObject loader = null;
+		for (var element : persisted.getAsJsonArray("components")) {
+			JsonObject component = element.getAsJsonObject();
+			if ("net.fabricmc.fabric-loader".equals(component.get("uid").getAsString())) {
+				loader = component;
+				break;
+			}
+		}
+		assertNotNull(loader);
 		assertEquals("0.17.0", loader.get("cachedVersion").getAsString());
 	}
 

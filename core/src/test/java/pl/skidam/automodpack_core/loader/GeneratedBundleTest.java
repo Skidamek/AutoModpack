@@ -15,9 +15,10 @@ import java.util.zip.ZipInputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+
+import pl.skidam.automodpack_core.config.ConfigTools;
 
 class GeneratedBundleTest {
 
@@ -58,7 +59,7 @@ class GeneratedBundleTest {
 			assertArrayEquals(new byte[]{1, 2, 3}, zip.readAllBytes());
 			ZipEntry manifest = zip.getNextEntry();
 			assertEquals("fabric.mod.json", manifest.getName());
-			JsonObject json = new Gson().fromJson(new String(zip.readAllBytes(), StandardCharsets.UTF_8), JsonObject.class);
+			JsonObject json = ConfigTools.COMPACT.fromJson(new String(zip.readAllBytes(), StandardCharsets.UTF_8), JsonObject.class);
 			assertEquals(1, json.get("schemaVersion").getAsInt());
 			assertEquals("automodpack_generated", json.get("id").getAsString());
 			assertEquals("1.0.0", json.get("version").getAsString());
@@ -81,7 +82,7 @@ class GeneratedBundleTest {
 		try (ZipInputStream zip = new ZipInputStream(Files.newInputStream(bundle))) {
 			assertNotNull(zip.getNextEntry());
 			assertEquals("fabric.mod.json", zip.getNextEntry().getName());
-			JsonObject json = new Gson().fromJson(new String(zip.readAllBytes(), StandardCharsets.UTF_8), JsonObject.class);
+			JsonObject json = ConfigTools.COMPACT.fromJson(new String(zip.readAllBytes(), StandardCharsets.UTF_8), JsonObject.class);
 			assertEquals("META-INF/jars/we\"ird\\jar.jar", json.getAsJsonArray("jars").get(0).getAsJsonObject().get("file").getAsString());
 		}
 	}

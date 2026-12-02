@@ -13,8 +13,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.google.gson.Gson;
-
+import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.GenerationJsons;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -131,7 +130,7 @@ class JournalTest {
 	void journalLinesFromServersWithoutSourceSizesStillParse() {
 		String sha1 = HashUtils.sha1("gone".getBytes(StandardCharsets.UTF_8));
 		String line = "{\"path\":\"mods/custom.jar\",\"fromSha1\":\"" + sha1 + "\",\"toSha1\":\"\",\"toSize\":0}";
-		JournalEntry.Change parsed = JournalEntry.Change.fromFields(new Gson().fromJson(line, GenerationJsons.JournalChangeFields.class));
+		JournalEntry.Change parsed = JournalEntry.Change.fromFields(ConfigTools.COMPACT.fromJson(line, GenerationJsons.JournalChangeFields.class));
 		assertEquals(JournalEntry.Change.Kind.REMOVED, parsed.kind());
 		assertEquals(sha1, parsed.fromSha1());
 		assertEquals(0, parsed.fromSize());

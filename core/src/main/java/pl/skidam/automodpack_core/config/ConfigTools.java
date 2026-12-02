@@ -82,7 +82,7 @@ public final class ConfigTools {
 	}
 
 	/** Registers the strict enum adapter every durable-state Gson must carry, so unknown enum names fail loudly instead of deserializing to null. */
-	public static GsonBuilder strictEnums(GsonBuilder builder) {
+	private static GsonBuilder strictEnums(GsonBuilder builder) {
 		return builder.registerTypeHierarchyAdapter(Enum.class, new StrictEnumTypeAdapter());
 	}
 

@@ -168,7 +168,7 @@ class HttpClientPoolTest {
 		SERVED.clear();
 		String path = "/scripted/hashes";
 		JsonObject object = Json.fromModrinthUrl(url(path), List.of("a".repeat(40)));
-		assertEquals(Map.of(), object.getAsJsonObject("a").asMap());
+		assertEquals(0, object.getAsJsonObject("a").size());
 		assertServed(path, "POST", 2);
 	}
 

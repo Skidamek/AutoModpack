@@ -19,8 +19,6 @@ import java.util.stream.Stream;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParseException;
 
 import pl.skidam.automodpack_core.config.ConfigTools;
@@ -126,8 +124,6 @@ public final class ProjectionState {
 		String sha1;
 		long size;
 	}
-
-	private static final Gson GSON = ConfigTools.strictEnums(new GsonBuilder()).create();
 
 	/** This process: a boot. A read failure recorded by another one has persisted across a restart (P8). */
 	private static volatile String process = UUID.randomUUID().toString();
@@ -250,7 +246,7 @@ public final class ProjectionState {
 		}
 		Fields fields;
 		try {
-			fields = GSON.fromJson(new String(bytes, StandardCharsets.UTF_8), Fields.class);
+			fields = ConfigTools.COMPACT.fromJson(new String(bytes, StandardCharsets.UTF_8), Fields.class);
 		} catch (JsonParseException | IllegalStateException e) {
 			throw new UnreadableException("Projection state is unreadable: " + file, e);
 		}
@@ -394,7 +390,7 @@ public final class ProjectionState {
 
 	private static String recordedProcess(Path record) {
 		try {
-			ReadFailureFields fields = GSON.fromJson(Files.readString(record, StandardCharsets.UTF_8), ReadFailureFields.class);
+			ReadFailureFields fields = ConfigTools.COMPACT.fromJson(Files.readString(record, StandardCharsets.UTF_8), ReadFailureFields.class);
 			return fields == null || fields.process == null ? "unknown" : fields.process;
 		} catch (NoSuchFileException missing) {
 			return null;

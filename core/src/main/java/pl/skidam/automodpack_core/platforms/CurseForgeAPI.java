@@ -17,7 +17,6 @@ import java.util.Map;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -29,8 +28,6 @@ import pl.skidam.automodpack_core.utils.HttpClientPool;
 public record CurseForgeAPI(String requestUrl, String downloadUrl, String fileVersion, String fileName, String fileSize, String releaseType, String murmurHash,
 		String sha1Hash, int modId, String projectPageUrl) {
 	private static final Logger LOGGER = LogManager.getLogger(CurseForgeAPI.class);
-
-	private static final Gson GSON = new Gson();
 
 	private static final String KEY = "JDJhJDEwJHNrbDRkNFkyTVI2Yy5uWmhWM3VWSy5HQmVLZDNNTDRSS3lNbnM4RFpxajkxSGpmL0hZcmNT";
 	public static final String API_HOST = "api.curseforge.com";
@@ -179,7 +176,9 @@ public record CurseForgeAPI(String requestUrl, String downloadUrl, String fileVe
 		JsonObject response;
 		try {
 			JsonObject request = new JsonObject();
-			request.add("modIds", GSON.toJsonTree(modIds));
+			JsonArray modIdArray = new JsonArray();
+			modIds.forEach(modIdArray::add);
+			request.add("modIds", modIdArray);
 			response = fromCurseForgeUrl(baseUrl + "/mods", endpoint, request);
 		} catch (IOException e) {
 			LOGGER.warn("CurseForge would not list the projects of {} confirmed fingerprints; their page urls stay unset", infos.size(), e);
@@ -207,7 +206,9 @@ public record CurseForgeAPI(String requestUrl, String downloadUrl, String fileVe
 
 	private static JsonObject murmurRequest(List<String> murmurHashes) {
 		JsonObject request = new JsonObject();
-		request.add("fingerprints", GSON.toJsonTree(murmurHashes));
+		JsonArray fingerprints = new JsonArray();
+		murmurHashes.forEach(fingerprints::add);
+		request.add("fingerprints", fingerprints);
 		return request;
 	}
 

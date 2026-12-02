@@ -352,6 +352,34 @@ tasks.register("formatCheck") {
 	description = "Checks formatting without changing files."
 	dependsOn("spotlessCheck")
 	dependsOn("checkNoFullyQualifiedNames")
+	dependsOn("checkNoBareGson")
+}
+
+tasks.register("checkNoBareGson") {
+	group = "verification"
+	description = "Fails on bare new Gson()/new GsonBuilder() outside ConfigTools; use ConfigTools.GSON or ConfigTools.COMPACT so strict enums apply everywhere."
+	doLast {
+		val bareGson = Regex("""\bnew\s+Gson(?:Builder)?\s*\(""")
+		val violations = mutableListOf<String>()
+		for (root in listOf("src/main/java", "core/src", "loader")) {
+			fileTree(root) { include("**/*.java") }.visit {
+				if (isDirectory) return@visit
+				if (path.contains("/versions/") || path.endsWith("/ConfigTools.java")) return@visit
+				file.readLines().forEachIndexed { idx, line ->
+					val code = line.substringBefore("//")
+					if (!code.trimStart().startsWith("*") && bareGson.containsMatchIn(code)) {
+						violations.add("$path:${idx + 1}: ${line.trim()}")
+					}
+				}
+			}
+		}
+		if (violations.isNotEmpty()) {
+			throw GradleException(
+				"Bare Gson/GsonBuilder construction is forbidden outside ConfigTools (use ConfigTools.GSON or ConfigTools.COMPACT):\n" +
+					violations.sorted().joinToString("\n"),
+			)
+		}
+	}
 }
 
 tasks.register("checkNoFullyQualifiedNames") {

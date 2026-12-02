@@ -24,8 +24,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import com.google.gson.Gson;
-
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.GenerationJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
@@ -458,7 +456,7 @@ class GenerationStoreTest {
 				List.of(new JournalEntry.Change("config/example.txt", first, "content-one".length(), second, "content-two".length())));
 		Files.createDirectories(state);
 		Files.writeString(state.resolve("journal.jsonl"),
-				new Gson().toJson(firstEntry.toFields()) + "\n" + new Gson().toJson(secondEntry.toFields()) + "\n", StandardCharsets.UTF_8);
+				ConfigTools.COMPACT.toJson(firstEntry.toFields()) + "\n" + ConfigTools.COMPACT.toJson(secondEntry.toFields()) + "\n", StandardCharsets.UTF_8);
 		Path journal = state.resolve("journal.jsonl");
 		Files.writeString(journal, Files.readString(journal, StandardCharsets.UTF_8).replace(second, sha1("tampered")), StandardCharsets.UTF_8);
 

@@ -14,11 +14,11 @@ import java.util.zip.ZipInputStream;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import pl.skidam.automodpack_core.Environment;
+import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.JarUtils;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
@@ -29,7 +29,6 @@ import pl.skidam.tomledit.TomlValue;
 public class FileInspection {
 	private static final Logger LOGGER = LogManager.getLogger(FileInspection.class);
 
-	private static final Gson GSON = new Gson();
 	private static final Set<String> LOADER_ARTIFACT_TYPES = Set.of("GAMELIBRARY", "LIBRARY", "LANGPROVIDER");
 
 	private static String getLoader() {
@@ -477,7 +476,7 @@ public class FileInspection {
 
 	private static ModMetadata parseJsonMetadata(BufferedReader reader) {
 		try {
-			JsonObject json = GSON.fromJson(reader, JsonObject.class);
+			JsonObject json = ConfigTools.COMPACT.fromJson(reader, JsonObject.class);
 			String modId = getJsonString(json, "id");
 			String version = getJsonString(json, "version");
 			Set<String> provides = new HashSet<>();

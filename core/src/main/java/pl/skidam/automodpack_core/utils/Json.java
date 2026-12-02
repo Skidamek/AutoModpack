@@ -11,7 +11,6 @@ import java.util.Map;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -20,8 +19,6 @@ import com.google.gson.JsonParser;
 @SuppressWarnings("deprecation")
 public class Json {
 	private static final Logger LOGGER = LogManager.getLogger(Json.class);
-
-	private static final Gson GSON = new Gson();
 
 	public static JsonArray fromUrlAsArray(String url) {
 		JsonElement element = element(url, Map.of(), null);
@@ -33,7 +30,9 @@ public class Json {
 		if (listOfSha1 == null || listOfSha1.isEmpty()) return null;
 
 		JsonObject jsonObject = new JsonObject();
-		jsonObject.add("hashes", GSON.toJsonTree(listOfSha1));
+		JsonArray hashes = new JsonArray();
+		listOfSha1.forEach(hashes::add);
+		jsonObject.add("hashes", hashes);
 		jsonObject.addProperty("algorithm", "sha1");
 
 		JsonElement element = element(requestUrl, Map.of("Content-Type", "application/json", "Accept", "application/json"),

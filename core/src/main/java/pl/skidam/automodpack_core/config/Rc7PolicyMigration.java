@@ -39,7 +39,7 @@ public final class Rc7PolicyMigration {
 			if (!categoryEntry.getValue().isJsonObject())
 				throw new ConfigTools.ConfigParseException("A rc.7 manifest category must map group IDs to declarations: " + categoryEntry.getKey());
 			JsonObject categoryGroups = categoryEntry.getValue().getAsJsonObject();
-			if (categoryGroups.isEmpty()) continue;
+			if (categoryGroups.size() == 0) continue;
 			String rawName = categoryEntry.getKey();
 			String categoryId = rawName.isBlank() ? "" : CategoryIds.slugify(rawName, usedCategoryIds);
 			if (!categoryId.isEmpty()) migratedCategories.add(categoryId, category(rawName));
