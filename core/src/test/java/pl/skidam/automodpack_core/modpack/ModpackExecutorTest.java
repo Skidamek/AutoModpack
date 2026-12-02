@@ -8,6 +8,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -706,6 +707,39 @@ class ModpackExecutorTest {
 		ServerConfigJsons.ServerConfigFieldsV3 reread = TomlConfigs.read(serverToml, ServerConfigJsons.ServerConfigFieldsV3.class).orElseThrow();
 		assertTrue(reread.modpack.groups.containsKey("shaders"));
 		assertEquals(GroupSelectionMode.OPTIONAL, reread.modpack.groups.get("shaders").selection);
+	}
+
+	@Test
+	void inspectorFlagsMissingFolderAndEmptyPublishedGroupWithServerTomlHint() throws Exception {
+		ServerConfigJsons.ServerConfigFieldsV3 cfg = new ServerConfigJsons.ServerConfigFieldsV3();
+		ServerConfigJsons.GroupDeclaration main = new ServerConfigJsons.GroupDeclaration();
+		main.selection = GroupSelectionMode.REQUIRED;
+		ServerConfigJsons.GroupDeclaration shaders = new ServerConfigJsons.GroupDeclaration();
+		shaders.selection = GroupSelectionMode.OPTIONAL;
+		ServerConfigJsons.GroupDeclaration empty = new ServerConfigJsons.GroupDeclaration();
+		empty.selection = GroupSelectionMode.OPTIONAL;
+		cfg.modpack.groups = new LinkedHashMap<>();
+		cfg.modpack.groups.put("main", main);
+		cfg.modpack.groups.put("shaders", shaders);
+		cfg.modpack.groups.put("empty", empty);
+
+		Path groupRoot = tempDir.resolve("host-modpack-inspect");
+		Files.createDirectories(groupRoot.resolve("main"));
+		Files.createDirectories(groupRoot.resolve("empty"));
+		// shaders directory intentionally missing (deleted on disk while still declared in server.toml)
+
+		GroupManifest published = manifestOf(Map.of("main", GroupSelectionMode.REQUIRED, "shaders", GroupSelectionMode.OPTIONAL, "empty", GroupSelectionMode.OPTIONAL),
+				Map.of("main", Map.of("config/a.txt", "a")));
+
+		List<String> overview = GroupInspector.overview(cfg.modpack, published, groupRoot);
+		assertTrue(overview.stream().anyMatch(l -> l.contains("shaders") && l.contains("[missing folder]")), overview.toString());
+		assertTrue(overview.stream().anyMatch(l -> l.contains("empty") && l.contains("[empty]")), overview.toString());
+		assertTrue(overview.stream().anyMatch(l -> l.contains("server.toml")), overview.toString());
+
+		List<String> shadersDetail = GroupInspector.detail(cfg.modpack, "shaders", published, groupRoot).orElseThrow();
+		assertTrue(shadersDetail.stream().anyMatch(l -> l.contains("host-modpack/shaders/ does not exist") && l.contains("[groups.shaders]")), shadersDetail.toString());
+		List<String> emptyDetail = GroupInspector.detail(cfg.modpack, "empty", published, groupRoot).orElseThrow();
+		assertTrue(emptyDetail.stream().anyMatch(l -> l.contains("no published files") && l.contains("[groups.empty]")), emptyDetail.toString());
 	}
 
 	private static ServerConfigJsons.ServerConfigFieldsV3 config() {

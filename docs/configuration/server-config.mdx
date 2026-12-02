@@ -23,7 +23,7 @@ The file is the complete description: a key you leave out takes its documented d
 
 IDs use lowercase letters, digits, `_`, and `-` (up to 64 characters). Keep IDs stable because saved player choices, `requires`, `conflicts`, and folder names reference them. Changing `name` only changes the label in the UI.
 
-To add groups from folders you created under `automodpack/host-modpack/`, run `/automodpack groups import`. See [building the modpack](../pack-content).
+To add groups from folders you created under `automodpack/host-modpack/`, run `/automodpack groups import`. Deleting a folder does not remove its group; delete the `[groups.<id>]` table in `server.toml` and run `/automodpack generate`. See [building the modpack](../pack-content).
 
 ### Pack-wide `[modpack]`
 

@@ -32,13 +32,14 @@ public final class GroupInspector {
 
 	public record ImportResult(List<String> imported, List<String> skipped, List<String> warnings) {}
 
-	/** One line per group, grouped by category; {@code published} may be null. */
-	public static List<String> overview(ServerConfigJsons.ModpackFields modpack, GroupManifest published) {
+	/** One line per group, grouped by category; {@code published} and {@code groupRoot} may be null. */
+	public static List<String> overview(ServerConfigJsons.ModpackFields modpack, GroupManifest published, Path groupRoot) {
 		Map<String, GroupManifest.Group> publishedGroups = publishedGroups(published);
 		Map<String, ServerConfigJsons.GroupDeclaration> groups = modpack == null || modpack.groups == null ? Map.of() : modpack.groups;
 		Map<String, ServerConfigJsons.CategoryDeclaration> categories = modpack == null || modpack.categories == null ? Map.of() : modpack.categories;
 		List<String> lines = new ArrayList<>();
 		lines.add("Modpack groups: " + groups.size() + " groups" + (categories.isEmpty() ? "" : ", " + categories.size() + " categories"));
+		boolean anyMissingOrEmpty = false;
 
 		Map<String, List<Map.Entry<String, ServerConfigJsons.GroupDeclaration>>> byCategory = new LinkedHashMap<>();
 		for (var entry : groups.entrySet()) {
@@ -50,7 +51,12 @@ public final class GroupInspector {
 		if (!uncategorized.isEmpty()) {
 			String indent = categories.isEmpty() ? "  " : "    ";
 			if (!categories.isEmpty()) lines.add("  (uncategorized):");
-			for (var group : uncategorized) lines.add(indent + summaryLine(group.getKey(), group.getValue(), publishedGroups.get(group.getKey())));
+			for (var group : uncategorized) {
+				GroupManifest.Group pub = publishedGroups.get(group.getKey());
+				boolean missingFolder = isFolderMissing(groupRoot, group.getKey());
+				if (missingFolder || (pub != null && pub.files().isEmpty())) anyMissingOrEmpty = true;
+				lines.add(indent + summaryLine(group.getKey(), group.getValue(), pub, missingFolder));
+			}
 		}
 		for (var catEntry : categories.entrySet()) {
 			String catId = catEntry.getKey();
@@ -58,13 +64,19 @@ public final class GroupInspector {
 			String label = cat != null && cat.name != null && !cat.name.isBlank() ? cat.name + " (" + catId + ")" : catId;
 			String pickSuffix = cat != null && cat.pick != null && cat.pick.isExclusive() ? " [" + cat.pick.name().toLowerCase(Locale.ROOT) + "]" : "";
 			lines.add("  " + label + pickSuffix + ":");
-			for (var group : byCategory.getOrDefault(catId, List.of())) lines.add("    " + summaryLine(group.getKey(), group.getValue(), publishedGroups.get(group.getKey())));
+			for (var group : byCategory.getOrDefault(catId, List.of())) {
+				GroupManifest.Group pub = publishedGroups.get(group.getKey());
+				boolean missingFolder = isFolderMissing(groupRoot, group.getKey());
+				if (missingFolder || (pub != null && pub.files().isEmpty())) anyMissingOrEmpty = true;
+				lines.add("    " + summaryLine(group.getKey(), group.getValue(), pub, missingFolder));
+			}
 		}
+		if (anyMissingOrEmpty) lines.add("Hint: remove [groups.<id>] from server.toml and run /automodpack generate to delete a group.");
 		return lines;
 	}
 
 	/** The detail view of one group, or empty when neither the config nor the published manifest knows the id. */
-	public static Optional<List<String>> detail(ServerConfigJsons.ModpackFields modpack, String groupId, GroupManifest published) {
+	public static Optional<List<String>> detail(ServerConfigJsons.ModpackFields modpack, String groupId, GroupManifest published, Path groupRoot) {
 		ServerConfigJsons.GroupDeclaration declaration = modpack != null && modpack.groups != null ? modpack.groups.get(groupId) : null;
 		GroupManifest.Group publishedGroup = publishedGroups(published).get(groupId);
 		if (declaration == null && publishedGroup == null) return Optional.empty();
@@ -92,9 +104,15 @@ public final class GroupInspector {
 			addRules(lines, "From server", declaration.fromServer);
 			addRules(lines, "Exclude", declaration.exclude);
 			addRules(lines, "Editable", declaration.editable);
+			if (isFolderMissing(groupRoot, groupId))
+				lines.add("Warning: host-modpack/" + groupId + "/ does not exist (remove [groups." + groupId + "] from server.toml to delete this group)");
 		}
 		if (publishedGroup == null) lines.add("Published: (not published yet)");
-		else filesSection(lines, publishedGroup);
+		else {
+			filesSection(lines, publishedGroup);
+			if (publishedGroup.files().isEmpty() && declaration != null)
+				lines.add("Warning: group has no published files (add files or remove [groups." + groupId + "] from server.toml to delete it)");
+		}
 		return Optional.of(lines);
 	}
 
@@ -147,13 +165,21 @@ public final class GroupInspector {
 		return new ImportResult(List.copyOf(imported), List.copyOf(skipped), List.copyOf(warnings));
 	}
 
-	private static String summaryLine(String groupId, ServerConfigJsons.GroupDeclaration declaration, GroupManifest.Group published) {
+	private static boolean isFolderMissing(Path groupRoot, String groupId) {
+		if (groupRoot == null || groupId == null || groupId.isBlank()) return false;
+		Path dir = groupRoot.resolve(groupId).normalize();
+		return !dir.startsWith(groupRoot) || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS);
+	}
+
+	private static String summaryLine(String groupId, ServerConfigJsons.GroupDeclaration declaration, GroupManifest.Group published, boolean missingFolder) {
 		StringBuilder line = new StringBuilder(groupId);
 		if (declaration.name != null && !declaration.name.isBlank()) line.append(" - ").append(declaration.name);
 		line.append(" [").append(selectionLabel(declaration.selection)).append("]");
 		if (declaration.compatiblePlatforms != null && !declaration.compatiblePlatforms.isEmpty()) line.append(" [").append(joined(declaration.compatiblePlatforms)).append("]");
 		if (published == null) line.append(" (not published yet)");
 		else line.append(" ").append(published.files().size()).append(" files, ").append(ByteFormat.formatSize(totalSize(published)));
+		if (missingFolder) line.append(" [missing folder]");
+		else if (published != null && published.files().isEmpty()) line.append(" [empty]");
 		return line.toString();
 	}
 

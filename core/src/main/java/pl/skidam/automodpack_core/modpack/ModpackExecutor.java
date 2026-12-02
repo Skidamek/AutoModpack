@@ -413,6 +413,13 @@ public class ModpackExecutor {
 					serverConfig.modpack, materializeMissingObjects, generationRoot.resolve(SERVER_STAGING_DIR.getFileName()),
 					creationExecutor, generationStore.objectRoot(), fileCache, modFileCache, materializeMissingObjects, ownedElsewhere.read());
 			ModpackCandidate candidate = candidateScan.scan(request);
+			for (var entry : candidate.manifest().groups().entrySet()) {
+				if (entry.getValue().files().isEmpty()) {
+					String groupId = entry.getKey();
+					LOGGER.warn("Group '{}' has no files (host-modpack/{}/ is empty and no from-server rules matched). Add files to host-modpack/{}/ or remove [groups.{}] from server.toml to delete it.",
+							groupId, groupId, groupId, groupId);
+				}
+			}
 			for (ExcludedCandidate exclusion : candidate.exclusions())
 				LOGGER.info("Excluded from the modpack: {}/{} - {} ({})", exclusion.source().groupId(), exclusion.source().logicalPath(),
 						exclusion.reason().name().toLowerCase(Locale.ROOT), exclusion.message());

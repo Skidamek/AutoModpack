@@ -43,4 +43,4 @@ Both bootstrap exports contain trust data or a provisioning secret. Treat them l
 
 - `groups` - Lists configured categories and groups with their selection modes, dependencies, and published file counts and sizes.
 - `groups <group-id>` - Shows one group's settings, category, dependencies, file rules, and published files.
-- `groups import [folder]` - Creates `[groups.<id>]` entries in `server.toml` for undeclared non-empty directories under `automodpack/host-modpack/`. Pass `folder` to import one directory.
+- `groups import [folder]` - Creates `[groups.<id>]` entries in `server.toml` for undeclared non-empty directories under `automodpack/host-modpack/`. Pass `folder` to import one directory. Deleting a folder later does not remove the group; remove its `[groups.<id>]` block from `server.toml` and run `generate`.

@@ -804,7 +804,8 @@ public class Commands {
 		runAsync(context, "Group overview", () -> {
 			try {
 				Optional<PackDocument> published = Hosting.role().currentDocument();
-				for (String line : GroupInspector.overview(ServerConfigStore.current().modpack, published.map(PackDocument::manifest).orElse(null)))
+				for (String line : GroupInspector.overview(ServerConfigStore.current().modpack, published.map(PackDocument::manifest).orElse(null),
+						GameDirectory.current().resolve(StoragePaths.HOST_MODPACK_DIR)))
 					send(context, line, ChatFormatting.WHITE, false);
 			} catch (IOException e) {
 				send(context, "Failed to read the published modpack: " + e.getMessage(), ChatFormatting.RED, true);
@@ -818,7 +819,8 @@ public class Commands {
 		runAsync(context, "Group detail", () -> {
 			try {
 				Optional<PackDocument> published = Hosting.role().currentDocument();
-				Optional<List<String>> lines = GroupInspector.detail(ServerConfigStore.current().modpack, groupId, published.map(PackDocument::manifest).orElse(null));
+				Optional<List<String>> lines = GroupInspector.detail(ServerConfigStore.current().modpack, groupId, published.map(PackDocument::manifest).orElse(null),
+						GameDirectory.current().resolve(StoragePaths.HOST_MODPACK_DIR));
 				if (lines.isEmpty()) {
 					send(context, "Unknown group id: " + groupId + ". Run /automodpack groups for the list.", ChatFormatting.RED, false);
 					return;
