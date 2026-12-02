@@ -45,4 +45,18 @@ class StorageLeftoversTest {
 	void missingDirectoryHasNoLeftovers(@TempDir Path empty) throws IOException {
 		assertEquals(List.of(), StorageLeftovers.leftovers(empty.resolve("automodpack")));
 	}
+
+	@Test
+	void colocatedDataRootEntriesStaySilentWhileOtherDataRootsStillFlagThem() throws IOException {
+		Path automodpack = Files.createDirectories(temporaryDirectory.resolve("colocated"));
+		Files.createDirectories(automodpack.resolve("objects"));
+		Files.createDirectories(automodpack.resolve("packs"));
+		Files.createFile(automodpack.resolve("file-cache.bin"));
+		Files.createFile(automodpack.resolve("known-hosts.json"));
+		Files.createFile(automodpack.resolve("automodpack-client.json"));
+
+		assertEquals(List.of("automodpack-client.json"), StorageLeftovers.leftovers(automodpack, automodpack));
+		assertEquals(List.of("automodpack-client.json", "file-cache.bin", "known-hosts.json", "objects", "packs"),
+				StorageLeftovers.leftovers(automodpack, temporaryDirectory.resolve("other-data-root")));
+	}
 }

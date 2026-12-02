@@ -164,7 +164,7 @@ public final class ClientStorage {
 			LOGGER.error("Could not publish the client object ownership receipt for {}; content collection stays refused until one publishes: {}", storage.gameDirectory, e.getMessage(), e);
 		}
 		OPEN_STORAGE.put(canonicalGameDirectory, new WeakReference<>(storage));
-		StorageLeftovers.warnAbout(storage.automodpackDirectory);
+		StorageLeftovers.warnAbout(storage.automodpackDirectory, storage.dataDirectory);
 		return storage;
 	}
 

@@ -37,19 +37,44 @@ public final class StorageLeftovers {
 			name(StoragePaths.BOOTSTRAP_FILE),
 			name(StoragePaths.BOOTSTRAP_EXPORT_FILE));
 
+	// Shared data-root entries are owned when the configured data root is co-located with the automodpack directory.
+	private static final Set<String> DATA_ROOT_ENTRIES = Set.of(
+			"objects",
+			"staging",
+			"file-cache.bin",
+			"file-cache.bin.lock",
+			"mod-cache.bin",
+			"mod-cache.bin.lock",
+			"platform-cache.bin",
+			"platform-cache.bin.lock",
+			"host-validators.json",
+			"packs",
+			"known-hosts.json",
+			"known-hosts.json.lock",
+			"fetch-cache",
+			"object-owners",
+			"object-owners.lock",
+			".clock",
+			"impl-cache");
+
 	private StorageLeftovers() {}
 
 	/** Read-only nag. A weird filesystem must never cost the boot that is asking, so this cannot throw. */
 	public static void warnAbout(Path automodpackDirectory) {
+		warnAbout(automodpackDirectory, null);
+	}
+
+	/** Read-only nag, treating shared data-root entries as owned when {@code dataDirectory} is co-located with {@code automodpackDirectory}. */
+	public static void warnAbout(Path automodpackDirectory, Path dataDirectory) {
 		try {
-			warn(automodpackDirectory);
+			warn(automodpackDirectory, dataDirectory);
 		} catch (IOException e) {
 			LOGGER.error("Could not scan {} for leftovers from older versions", automodpackDirectory, e);
 		}
 	}
 
-	private static void warn(Path automodpackDirectory) throws IOException {
-		List<String> leftovers = leftovers(automodpackDirectory);
+	private static void warn(Path automodpackDirectory, Path dataDirectory) throws IOException {
+		List<String> leftovers = leftovers(automodpackDirectory, dataDirectory);
 		if (leftovers.isEmpty()) return;
 
 		long totalBytes = 0;
@@ -65,19 +90,32 @@ public final class StorageLeftovers {
 
 	/** Top-level entry names the current layout does not own, sorted. */
 	static List<String> leftovers(Path automodpackDirectory) throws IOException {
+		return leftovers(automodpackDirectory, null);
+	}
+
+	/** Top-level entry names the current layout does not own, sorted, accounting for a co-located data root. */
+	static List<String> leftovers(Path automodpackDirectory, Path dataDirectory) throws IOException {
 		if (!Files.isDirectory(automodpackDirectory, LinkOption.NOFOLLOW_LINKS)) return List.of();
+		boolean colocatedDataRoot = dataDirectory != null
+				&& dataDirectory.toAbsolutePath().normalize().equals(automodpackDirectory.toAbsolutePath().normalize());
 		Set<String> names = new TreeSet<>();
 		try (DirectoryStream<Path> entries = Files.newDirectoryStream(automodpackDirectory)) {
 			for (Path entry : entries) {
 				String name = name(entry);
-				if (isLeftover(name)) names.add(name);
+				if (isLeftover(name, colocatedDataRoot)) names.add(name);
 			}
 		}
 		return List.copyOf(names);
 	}
 
 	static boolean isLeftover(String name) {
-		return !OWNED_ENTRIES.contains(name) && !name.contains(DurableFiles.CORRUPT_ASIDE_MARKER);
+		return isLeftover(name, false);
+	}
+
+	static boolean isLeftover(String name, boolean colocatedDataRoot) {
+		if (OWNED_ENTRIES.contains(name)) return false;
+		if (colocatedDataRoot && DATA_ROOT_ENTRIES.contains(name)) return false;
+		return !name.contains(DurableFiles.CORRUPT_ASIDE_MARKER);
 	}
 
 	private static long sizeOf(Path entry) {

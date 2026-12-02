@@ -5,6 +5,7 @@ import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.DigestOutputStream;
 import java.util.*;
 import java.util.HexFormat;
@@ -465,18 +466,12 @@ final class ClientUpdatePlanBuilder {
 			installed.ownershipLedger.entries.forEach(entry -> {
 				if (entry != null) gamePaths.add(entry.logicalPath);
 			});
-		for (String gamePath : gamePaths) {
-			Path path = storage.gamePath(gamePath);
-			if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) putFileState(files, UpdatePlan.Root.GAME_DIR, storage.gameDirectory(), path, cache, advertisedLive);
-		}
-		for (String gamePath : projection.gamePaths()) {
-			Path path = storage.gamePath(gamePath);
-			if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) putFileState(files, UpdatePlan.Root.GAME_DIR, storage.gameDirectory(), path, cache, advertisedLive);
-		}
+		gamePaths.addAll(projection.gamePaths());
+		Path normalizedGameDir = storage.gameDirectory().toAbsolutePath().normalize();
+		for (String gamePath : gamePaths) putFileState(files, UpdatePlan.Root.GAME_DIR, normalizedGameDir, storage.gamePath(gamePath), cache, advertisedLive);
 		if (Files.isDirectory(storage.modsDirectory(), LinkOption.NOFOLLOW_LINKS)) {
 			try (Stream<Path> stream = Files.list(storage.modsDirectory())) {
-				for (Path path : stream.filter(candidate -> Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)).toList())
-					putFileState(files, UpdatePlan.Root.GAME_DIR, storage.gameDirectory(), path, cache, advertisedLive);
+				for (Path path : stream.toList()) putFileState(files, UpdatePlan.Root.GAME_DIR, normalizedGameDir, path, cache, advertisedLive);
 			}
 		}
 		OwnershipLedger ledger = OwnershipLedger.fromFields(target.ownershipLedger);
@@ -484,9 +479,9 @@ final class ClientUpdatePlanBuilder {
 			Optional<UpdatePlan.FileKey> cleanupKey = UpdatePlanner.managedCleanupKey(logicalPath);
 			if (cleanupKey.isEmpty()) continue;
 			UpdatePlan.FileKey key = cleanupKey.get();
-			if (key.root() != UpdatePlan.Root.GAME_DIR) continue;
-			Path path = storage.gameDirectory().resolve(key.relativePath()).normalize();
-			if (path.startsWith(storage.gameDirectory()) && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) putFileState(files, key.root(), storage.gameDirectory(), path, cache, advertisedLive);
+			if (key.root() != UpdatePlan.Root.GAME_DIR || files.containsKey(key)) continue;
+			Path path = normalizedGameDir.resolve(key.relativePath()).normalize();
+			if (path.startsWith(normalizedGameDir)) putFileState(files, key.root(), normalizedGameDir, path, cache, advertisedLive);
 		}
 		return files;
 	}
@@ -509,14 +504,22 @@ final class ClientUpdatePlanBuilder {
 		return GeneratedCopyState.read(storage, manifest.modpackId, manifest.contentToken, digest);
 	}
 
-	private void putFileState(Map<UpdatePlan.FileKey, UpdatePlan.FileState> files, UpdatePlan.Root root, Path rootPath, Path path,
+	private void putFileState(Map<UpdatePlan.FileKey, UpdatePlan.FileState> files, UpdatePlan.Root root, Path normalizedRoot, Path path,
 			FileCache cache, Map<String, UpdatePlan.FileState> advertisedLive) throws IOException {
-		if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) return;
-		String relative = LogicalPath.normalize(rootPath.toAbsolutePath().normalize().relativize(path.toAbsolutePath().normalize()).toString());
-		long size = Files.size(path);
+		String relative = LogicalPath.normalize(normalizedRoot.relativize(path.toAbsolutePath().normalize()).toString());
+		UpdatePlan.FileKey key = new UpdatePlan.FileKey(root, relative);
+		if (files.containsKey(key)) return;
+		BasicFileAttributes attrs;
+		try {
+			attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+		} catch (IOException missing) {
+			return;
+		}
+		if (!attrs.isRegularFile()) return;
+		long size = attrs.size();
 		UpdatePlan.FileState advertised = advertisedLive.get(relative);
 		String hash = advertised != null && advertised.regularFile() ? FileIntegrity.observedHash(path, advertised.size(), advertised.sha1(), cache) : cache.getOrComputeHash(path);
-		files.put(new UpdatePlan.FileKey(root, relative), new UpdatePlan.FileState(hash, size, true));
+		files.put(key, new UpdatePlan.FileState(hash, size, true));
 	}
 
 	/**
