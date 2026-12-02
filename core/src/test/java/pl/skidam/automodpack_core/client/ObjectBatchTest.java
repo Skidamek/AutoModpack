@@ -3,10 +3,14 @@ package pl.skidam.automodpack_core.client;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
@@ -16,9 +20,13 @@ import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.ImmutableFiles;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 class ObjectBatchTest {
+	private static final class Crash extends Error {}
+
+	private static final List<byte[]> CONTENTS = List.of("one verified object".getBytes(StandardCharsets.UTF_8), "another verified object".getBytes(StandardCharsets.UTF_8));
 
 	private static byte[] bytes(int size, long seed) {
 		byte[] data = new byte[size];
@@ -30,14 +38,17 @@ class ObjectBatchTest {
 		return new QueuedDownload(sha1, sha1 + ".jar", List.of(), null, "mods", size, 0, () -> {}, category -> {});
 	}
 
-	private static QueuedDownload downloaded(ObjectPromotion promotion, DataRootResolver.Layout layout, byte[] data) throws Exception {
-		String sha1 = HashUtils.sha1(data);
-		QueuedDownload task = task(sha1, data.length);
-		Path partial = promotion.preparePartial(sha1, task);
+	private static QueuedDownload task(byte[] data) {
+		return task(HashUtils.sha1(data), data.length);
+	}
+
+	private static QueuedDownload stage(ObjectPromotion promotion, byte[] data) throws Exception {
+		QueuedDownload task = task(data);
+		Path partial = promotion.preparePartial(task.sha1, task);
 		try (OutputStream out = PartialResume.writer(partial, data.length, 0)) {
 			out.write(data);
 		}
-		assertTrue(promotion.promote(sha1, task, partial));
+		assertTrue(promotion.promote(task.sha1, task, partial));
 		return task;
 	}
 
@@ -54,7 +65,7 @@ class ObjectBatchTest {
 		ObjectPromotion promotion = new ObjectPromotion(layout, layout.stagingDirectory(), batch);
 		List<byte[]> objects = List.of(bytes(10_000, 1), bytes(NetUtils.WIRE_CHUNK_BYTES, 2), bytes(NetUtils.WIRE_CHUNK_BYTES * 2 + 9, 3), new byte[0]);
 		for (byte[] data : objects) {
-			QueuedDownload task = downloaded(promotion, layout, data);
+			QueuedDownload task = stage(promotion, data);
 			assertNull(task.partialFile, "the batch owns the slice directory once the object is held");
 		}
 		assertEquals(objects.size(), batch.size());
@@ -85,8 +96,8 @@ class ObjectBatchTest {
 		byte[] intact = bytes(200_000, 4);
 		byte[] torn = bytes(NetUtils.WIRE_CHUNK_BYTES + 1234, 5);
 		ObjectPromotion crashed = new ObjectPromotion(layout, layout.stagingDirectory(), new ObjectBatch(layout));
-		downloaded(crashed, layout, intact);
-		downloaded(crashed, layout, torn);
+		stage(crashed, intact);
+		stage(crashed, torn);
 		// The process dies before joinAll flushes. A power cut can keep a held file's name and size but not its bytes.
 		Path tornHeld = PartialResume.heldFiles(PartialResume.directory(layout.stagingDirectory(), HashUtils.sha1(torn))).get(0);
 		Files.write(tornHeld, new byte[torn.length]);
@@ -118,7 +129,7 @@ class ObjectBatchTest {
 		ObjectPromotion promotion = new ObjectPromotion(layout, layout.stagingDirectory(), batch);
 		byte[] data = bytes(5_000, 6);
 		String sha1 = HashUtils.sha1(data);
-		downloaded(promotion, layout, data);
+		stage(promotion, data);
 		assertFalse(promotion.adoptHeld(sha1, task(sha1, data.length)));
 		assertEquals(List.of(), batch.flush());
 		assertArrayEquals(data, Files.readAllBytes(layout.objectFile(sha1)));
@@ -131,8 +142,8 @@ class ObjectBatchTest {
 		ObjectPromotion promotion = new ObjectPromotion(layout, layout.stagingDirectory(), batch);
 		byte[] won = bytes(7_000, 7);
 		byte[] lost = bytes(8_000, 8);
-		downloaded(promotion, layout, won);
-		QueuedDownload lostTask = downloaded(promotion, layout, lost);
+		stage(promotion, won);
+		QueuedDownload lostTask = stage(promotion, lost);
 		for (byte[] data : List.of(won, lost))
 			for (Path held : PartialResume.heldFiles(PartialResume.directory(layout.stagingDirectory(), HashUtils.sha1(data)))) Files.delete(held);
 		// Another instance published the first object meanwhile; nobody published the second.
@@ -169,5 +180,82 @@ class ObjectBatchTest {
 		}
 		assertEquals(0, batch.size());
 		assertEquals(List.of(), staged(layout));
+	}
+
+	@Test
+	void failedForceOrPublicationNeverSeedsAHashRecord(@TempDir Path root) throws Exception {
+		for (ObjectBatch.Step failAt : List.of(ObjectBatch.Step.BEFORE_FORCE, ObjectBatch.Step.BEFORE_PUBLISH)) {
+			DataRootResolver.Layout layout = new DataRootResolver.Layout(root.resolve(failAt.name()));
+			ObjectBatch batch = new ObjectBatch(layout, (step, path) -> {
+				if (step == failAt) {
+					try {
+						ImmutableFiles.deleteIfExists(path);
+					} catch (Exception e) {
+						throw new AssertionError(e);
+					}
+				}
+			});
+			stage(new ObjectPromotion(layout, layout.stagingDirectory(), batch), CONTENTS.get(0));
+			assertEquals(1, batch.flush().size());
+			assertFalse(Files.exists(layout.objectFile(HashUtils.sha1(CONTENTS.get(0)))));
+			if (Files.exists(layout.fileCacheDirectory())) {
+				try (var files = Files.walk(layout.fileCacheDirectory())) {
+					assertTrue(files.noneMatch(file -> file.toString().endsWith(".json")), "failed objects have no trusted cache record");
+				}
+			}
+		}
+	}
+
+	@Test
+	void crashAtEveryBarrierCanOnlyExposeWholeObjects(@TempDir Path root) throws Exception {
+		List<ObjectBatch.Step> trace = new ArrayList<>();
+		DataRootResolver.Layout countLayout = new DataRootResolver.Layout(root.resolve("count"));
+		ObjectBatch counted = new ObjectBatch(countLayout, (step, path) -> trace.add(step));
+		ObjectPromotion countedPromotion = new ObjectPromotion(countLayout, countLayout.stagingDirectory(), counted);
+		for (byte[] bytes : CONTENTS) stage(countedPromotion, bytes);
+		assertTrue(counted.flush().isEmpty());
+		assertFalse(trace.isEmpty());
+		for (int crashAt = 0; crashAt < trace.size(); crashAt++) {
+			DataRootResolver.Layout layout = new DataRootResolver.Layout(root.resolve("crash-" + crashAt));
+			int stop = crashAt;
+			int[] position = {0};
+			Set<Path> forced = new HashSet<>();
+			Set<Path> directories = new HashSet<>();
+			ObjectBatch batch = new ObjectBatch(layout, (step, path) -> {
+				if (step == ObjectBatch.Step.FORCED) {
+					forced.add(path);
+				}
+				if (step == ObjectBatch.Step.BEFORE_PUBLISH) assertTrue(forced.contains(path), "no namespace publication before its content barrier");
+				if (step == ObjectBatch.Step.DIRECTORY_FORCED) directories.add(path);
+				if (step == ObjectBatch.Step.BEFORE_RECORD) assertTrue(directories.contains(path.getParent()), "no trusted record before the namespace barrier");
+				if (position[0]++ == stop) throw new Crash();
+			});
+			ObjectPromotion promotion = new ObjectPromotion(layout, layout.stagingDirectory(), batch);
+			for (byte[] bytes : CONTENTS) stage(promotion, bytes);
+			assertThrows(Crash.class, batch::flush, "crash point " + crashAt);
+			for (byte[] bytes : CONTENTS) {
+				Path object = layout.objectFile(HashUtils.sha1(bytes));
+				if (Files.exists(object)) assertArrayEquals(bytes, Files.readAllBytes(object));
+			}
+			// A new process may lose unforced held bytes; held names never answer a CAS lookup. Simulate a torn
+			// held copy, then retry acquisition. It must be rehashed or discarded, never treated as verified.
+			try (var paths = Files.walk(layout.stagingDirectory())) {
+				for (Path file : paths.filter(Files::isRegularFile).toList()) {
+					ImmutableFiles.unprotect(file);
+					Files.write(file, new byte[(int) Files.size(file)]);
+				}
+			}
+			ObjectBatch restarted = new ObjectBatch(layout);
+			ObjectPromotion retry = new ObjectPromotion(layout, layout.stagingDirectory(), restarted);
+			try (FileCache cache = FileCache.open(layout.fileCacheDirectory())) {
+				for (byte[] bytes : CONTENTS) {
+					QueuedDownload task = task(bytes);
+					assertFalse(retry.adoptHeld(task.sha1, task), "torn held bytes cannot become a trusted object");
+					stage(retry, bytes);
+				}
+				assertTrue(restarted.flush().isEmpty());
+				for (byte[] bytes : CONTENTS) assertArrayEquals(bytes, Files.readAllBytes(layout.objectFile(HashUtils.sha1(bytes))));
+			}
+		}
 	}
 }

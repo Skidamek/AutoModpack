@@ -1,6 +1,9 @@
 package pl.skidam.automodpack_core.winprobe;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -15,6 +18,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.utils.PlatformUtils;
 import pl.skidam.automodpack_core.utils.WindowsLockProbe;
+import pl.skidam.automodpack_core.utils.WindowsNatives;
 
 class WinKernelTest {
 
@@ -60,6 +64,28 @@ class WinKernelTest {
 			assertFalse(WindowsLockProbe.held(file), "the hold must clear when ReplayClient closes");
 			return;
 		} catch (WinProbeFailed failed) {
+			assertTrue(failed.getMessage().startsWith("not Windows") || failed.getMessage().startsWith("unsupported architecture"), failed.getMessage());
+		}
+	}
+
+	@Test
+	void lockProbeNamesHoldersAndClears() throws Exception {
+		Path file = tempDirectory.resolve("held.bin");
+		Files.writeString(file, "lock-probe");
+		try (WinKernel kernel = WinKernel.boot()) {
+			assertNull(WindowsLockProbe.describeHeld(file), WindowsNatives.loadError());
+			try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+				String receipt = WindowsLockProbe.describeHeld(file);
+				assertNotNull(receipt, WindowsNatives.loadError());
+				assertTrue(receipt.contains("PID " + ProcessHandle.current().pid()), receipt);
+				assertTrue(receipt.contains("this game"), receipt);
+			}
+			assertNull(WindowsLockProbe.describeHeld(file), "the holder receipt should clear once the channel closes");
+			assertEquals("could not tell which", WindowsLockProbe.describeHeld(tempDirectory), WindowsNatives.loadError());
+			assertTrue(Files.isDirectory(kernel.root()));
+			return;
+		} catch (WinProbeFailed failed) {
+			assertNull(WindowsLockProbe.describeHeld(file));
 			assertTrue(failed.getMessage().startsWith("not Windows") || failed.getMessage().startsWith("unsupported architecture"), failed.getMessage());
 		}
 	}

@@ -1,6 +1,7 @@
 package pl.skidam.automodpack_core.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
@@ -13,6 +14,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -25,6 +27,16 @@ class DetachedProcessesTest {
 		DetachedProcesses.addNativeAccess(args);
 		if (Runtime.version().feature() >= 22) assertEquals(List.of("--enable-native-access=ALL-UNNAMED"), args);
 		else assertTrue(args.isEmpty());
+	}
+
+	@Test
+	void parentGoneWhenThePidWasReused() {
+		ProcessHandle self = ProcessHandle.current();
+		Assumptions.assumeTrue(self.info().startInstant().isPresent());
+		long start = self.info().startInstant().orElseThrow().toEpochMilli();
+		assertFalse(UpdateHelperMain.parentGone(self, start));
+		assertTrue(UpdateHelperMain.parentGone(self, start - 1));
+		assertFalse(UpdateHelperMain.parentGone(self, null));
 	}
 
 	@Test

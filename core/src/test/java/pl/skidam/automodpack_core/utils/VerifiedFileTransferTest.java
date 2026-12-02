@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileStore;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
@@ -340,6 +341,20 @@ class VerifiedFileTransferTest {
 			assertTrue(Files.isWritable(temporary), "the link fallback's copy is reopened for the force sync, so it must come out writable");
 			assertTrue(FileIntegrity.matches(temporary, size, hash));
 		}
+	}
+
+	/** Simulates a filesystem without atomic rename; the plain-move fallback must still publish the temporary whole. */
+	@Test
+	void nonAtomicFallbackPublishesTheTemporary() throws IOException {
+		Path target = tempDir.resolve("target.json");
+		Files.writeString(target, "old", StandardCharsets.UTF_8);
+		Path temporary = tempDir.resolve(".target.json.tmp");
+		Files.writeString(temporary, "new", StandardCharsets.UTF_8);
+
+		DurableFiles.replaceWithoutAtomicRename(temporary, target, new AtomicMoveNotSupportedException("source", "target", "simulated reason"));
+
+		assertEquals("new", Files.readString(target, StandardCharsets.UTF_8));
+		assertFalse(Files.exists(temporary));
 	}
 
 	private static Path differentFileStoreDirectory(Path targetRoot) throws IOException {

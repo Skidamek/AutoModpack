@@ -2,6 +2,7 @@ package pl.skidam.automodpack_core.utils;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -73,6 +74,22 @@ class OsPathsTest {
 	void currentOsAcceptsAShortManagedPath() {
 		assertDoesNotThrow(() -> OsPaths.requirePublishableFile(tempDir.resolve("mods/example.jar")));
 		assertDoesNotThrow(() -> OsPaths.requirePublishableDirectory(tempDir.resolve("automodpack/client")));
+	}
+
+	@Test
+	void reservedWindowsNamesMatchBeforeAnyExtension() {
+		assertTrue(OsPaths.isReservedWindowsDeviceName("CON"));
+		assertTrue(OsPaths.isReservedWindowsDeviceName("con"));
+		assertTrue(OsPaths.isReservedWindowsDeviceName("con.txt"));
+		assertTrue(OsPaths.isReservedWindowsDeviceName("AUX.tar.gz"));
+		assertTrue(OsPaths.isReservedWindowsDeviceName("Nul"));
+		assertTrue(OsPaths.isReservedWindowsDeviceName("lpt0"));
+		assertTrue(OsPaths.isReservedWindowsDeviceName("lpt9"));
+		assertTrue(OsPaths.isReservedWindowsDeviceName("com0.tar.gz"));
+		assertFalse(OsPaths.isReservedWindowsDeviceName("com10"));
+		assertFalse(OsPaths.isReservedWindowsDeviceName("connection"));
+		assertFalse(OsPaths.isReservedWindowsDeviceName("auxiliary.tar.gz"));
+		assertFalse(OsPaths.isReservedWindowsDeviceName("normal.txt"));
 	}
 
 	@Test

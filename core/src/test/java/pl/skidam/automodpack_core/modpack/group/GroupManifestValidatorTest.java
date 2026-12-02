@@ -591,6 +591,21 @@ class GroupManifestValidatorTest {
 		assertDoesNotThrow(() -> GroupManifestValidator.validate(fields));
 	}
 
+	/** crash-reports is the game's folder for the player: refused when publishing, still loadable from packs published before. */
+	@Test
+	void publishingIntoCrashReportsIsRefusedButAnOldPackStillLoads() {
+		ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
+		fields.modpackId = "abc1234";
+		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
+		group.selection = GroupSelectionMode.REQUIRED;
+		group.files = Map.of("crash-reports/old.txt", new ModpackJsons.CompleteModpackContentFields.GroupFileFields("4", false, "1".repeat(40), "0"));
+		fields.groups = Map.of("main", group);
+
+		GroupValidationException refused = assertThrows(GroupValidationException.class, () -> GroupManifestValidator.validateForPublish(fields));
+		assertTrue(refused.getMessage().contains("crash-reports/old.txt"));
+		assertEquals(Map.of("crash-reports/old.txt", 4L), Map.of("crash-reports/old.txt", GroupManifestValidator.validate(fields).groups().get("main").files().get("crash-reports/old.txt").size()));
+	}
+
 	private static ModpackJsons.CompleteModpackContentFields catalogue() {
 		var fields = new ModpackJsons.CompleteModpackContentFields();
 		fields.modpackId = "abc1234";
