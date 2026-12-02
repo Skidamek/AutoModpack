@@ -3,6 +3,8 @@ package pl.skidam.automodpack_core.client;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -38,6 +40,7 @@ import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.screen.SourceCounts;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientProjectionView;
+import pl.skidam.automodpack_core.update.ClientRuntimeStore;
 import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
@@ -443,6 +446,7 @@ public class ModpackUpdater implements AutoCloseable {
 		if (!review.firstConnection() && !launch.requiresReconciliation(storedTarget())) {
 			LOGGER.info("Launch apply reused the active projection");
 			if (applyFirstInstall) rememberLaunchConsent();
+			recordStandardModsFingerprint();
 			return;
 		}
 		launch.approve();
@@ -469,10 +473,34 @@ public class ModpackUpdater implements AutoCloseable {
 			if (!selectedTarget.manifest().modpackId().equals(active.modpackId)) return false;
 			if (!selectedTarget.packTarget().contentToken().equals(active.contentToken)) return false;
 			if (!selectedTarget.packTarget().policySha1().equals(active.manifestSha1)) return false;
-			return selectedTarget.selection().intent().equals(active.selection.toIntent());
+			if (!selectedTarget.selection().intent().equals(active.selection.toIntent())) return false;
+			String recorded = ClientRuntimeStore.readStandardModsFingerprint(storage);
+			return !recorded.isEmpty() && recorded.equals(standardModsFingerprint());
 		} catch (IOException | RuntimeException e) {
 			return false;
 		}
+	}
+
+	private void recordStandardModsFingerprint() {
+		try {
+			ClientRuntimeStore.writeStandardModsFingerprint(storage, standardModsFingerprint());
+		} catch (IOException e) {
+			LOGGER.debug("Could not persist standard mods fingerprint", e);
+		}
+	}
+
+	private String standardModsFingerprint() throws IOException {
+		Path modsDir = storage.modsDirectory();
+		if (!Files.isDirectory(modsDir, LinkOption.NOFOLLOW_LINKS)) return HashUtils.sha1("empty");
+		StringBuilder sb = new StringBuilder();
+		try (var stream = Files.list(modsDir)) {
+			for (Path path : stream.sorted().toList()) {
+				if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue;
+				var attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+				sb.append(path.getFileName()).append('\0').append(attrs.size()).append('\0').append(attrs.lastModifiedTime().toMillis()).append('\n');
+			}
+		}
+		return HashUtils.sha1(sb.toString());
 	}
 
 	private boolean launchMayWriteUnverified(boolean applyFirstInstall) {
@@ -558,6 +586,7 @@ public class ModpackUpdater implements AutoCloseable {
 		});
 		// The confirm screens hand their answers here, so a cancelled dialog never grants anything and a confirmed one does.
 		review.applyLaunchConsent();
+		recordStandardModsFingerprint();
 		return result;
 	}
 

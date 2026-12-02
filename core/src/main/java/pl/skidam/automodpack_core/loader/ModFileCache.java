@@ -47,14 +47,20 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 		return getModOrNull(path, null, cache);
 	}
 
-	/** Looks up already-cached mod metadata by known SHA-1 without touching the filesystem. */
-	public FileInspection.Mod getCachedModOrNull(String knownSha1, Path path) {
+	/** Looks up already-cached mod inspection by known SHA-1 without touching the filesystem. */
+	public FileInspection.Inspection getCachedInspectionOrNull(String knownSha1, Path path) {
 		if (knownSha1 == null || !HashUtils.isSha1(knownSha1)) return null;
 		String hash = HashUtils.normalizeSha1(knownSha1);
 		synchronized (lock(hash)) {
 			ModRecord cached = readRecord(hash);
-			return cached == null ? null : cached.at(path.toAbsolutePath().normalize()).metadata();
+			return cached == null ? null : cached.at(path.toAbsolutePath().normalize());
 		}
+	}
+
+	/** Looks up already-cached mod metadata by known SHA-1 without touching the filesystem. */
+	public FileInspection.Mod getCachedModOrNull(String knownSha1, Path path) {
+		FileInspection.Inspection inspection = getCachedInspectionOrNull(knownSha1, path);
+		return inspection == null ? null : inspection.metadata();
 	}
 
 	/** The metadata when there is any, with an unreadable file reading as none. */

@@ -1,9 +1,12 @@
 package pl.skidam.automodpack_core.update;
 
 import java.io.IOException;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -171,20 +174,23 @@ public final class ClientProjectionView {
 		Path active = storage.activeDirectory();
 		if (!Files.isDirectory(active, LinkOption.NOFOLLOW_LINKS)) return files;
 		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> published = publishedItems(committed);
-		try (var paths = Files.walk(active)) {
-			for (Path path : paths.filter(candidate -> Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)).toList()) {
+		Files.walkFileTree(active, new SimpleFileVisitor<>() {
+			@Override
+			public FileVisitResult visitFile(Path path, BasicFileAttributes attributes) throws IOException {
+				if (!attributes.isRegularFile() || attributes.isSymbolicLink()) return FileVisitResult.CONTINUE;
 				String relative = LogicalPath.normalize(active.relativize(path).toString());
 				var item = published.get(relative);
 				// Finder, Explorer and NFS litter is no drift: the convergence clears it best effort, and it never makes an update.
-				if (item == null && ProjectionJunk.isJunk(relative)) continue;
-				long size = Files.size(path);
+				if (item == null && ProjectionJunk.isJunk(relative)) return FileVisitResult.CONTINUE;
+				long size = attributes.size();
 				if (item != null && item.size == size && FileIntegrity.matchesObject(path, storage.objectFile(item.sha1), item.size, item.sha1, cache)) {
 					files.put(relative, new UpdatePlan.FileState(HashUtils.normalizeSha1(item.sha1), size, true));
-					continue;
+					return FileVisitResult.CONTINUE;
 				}
 				files.put(relative, new UpdatePlan.FileState(cache.getOrComputeHash(path), size, true));
+				return FileVisitResult.CONTINUE;
 			}
-		}
+		});
 		return files;
 	}
 

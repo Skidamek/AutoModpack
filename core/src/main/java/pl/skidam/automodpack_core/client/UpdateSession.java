@@ -99,10 +99,10 @@ final class UpdateSession implements UpdateAttempt {
 	void prepare(boolean playerFacing, boolean prepareObjects) throws Exception {
 		this.preparedObjects = prepareObjects;
 		try (var cache = FileCache.open(storage.fileCacheFile()); var modCache = ModFileCache.open(storage.modCacheFile())) {
-			objectAcquisition.acquireTargetObjects(target.flatTarget(), cache, playerFacing);
+			ClientProjectionView projectionView = ClientProjectionView.observe(storage);
+			objectAcquisition.acquireTargetObjects(target.flatTarget(), cache, playerFacing, projectionView);
 			// A review presented to the player must not have its unverified verdict flipped by a late platform lookup; the preload path never waits on platform APIs.
 			if (playerFacing) sourceCatalogue.awaitSourceLookup();
-			ClientProjectionView projectionView = ClientProjectionView.observe(storage);
 			planBuilder.reconcileEditableState(cache, projectionView, target.flatTarget());
 			WorkStatus.phase(WorkStatus.Phase.PREPARING);
 			prepared = planBuilder.buildPlan(planInput(), projectionView, cache, modCache);

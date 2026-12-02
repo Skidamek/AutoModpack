@@ -159,19 +159,19 @@ final class ClientUpdatePlanBuilder {
 		GeneratedCopyState previousGeneratedState = installed == null ? null : projection.generatedCopies();
 		Map<UpdatePlan.FileKey, UpdatePlan.FileState> files = inspectFiles(input.target(), installed, selection, projection,
 				previousGeneratedState == null ? List.of() : previousGeneratedState.nestedCopies(), cache, overlaySnapshots);
-		Set<String> forceCopyServices = getForceCopyMods(input.target(), cache, modCache, projection);
-		List<UpdatePlan.ModInfo> targetMods = inspectTargetMods(input.target(), cache, modCache, projection);
+		ActiveModInspection activeMods = inspectActiveMods(input.target(), projection, cache, modCache);
 		List<NestedConflicts.StandardRoot> standardRoots = standardRoots(storage, cache, modCache);
 		List<UpdatePlan.ModInfo> standardMods = new ArrayList<>();
 		for (NestedConflicts.StandardRoot root : standardRoots)
 			standardMods.add(new UpdatePlan.ModInfo(root.logicalPath(), root.mod().hash(), Files.size(root.mod().path()), root.mod().version(), root.mod().IDs(), root.mod().deps()));
 		List<UpdatePlan.NestedCopy> previousCopies = previousGeneratedState == null ? List.of() : previousGeneratedState.nestedCopies();
-		List<UpdatePlanner.NestedCandidate> nestedCandidates = inspectNestedCopies(input.target(), cache, projection, targetMods, standardRoots, previousCopies, forceCopyServices, modCache);
+		List<UpdatePlanner.NestedCandidate> nestedCandidates = inspectNestedCopies(cache, activeMods.targetMods(), activeMods.packRoots(), standardRoots, previousCopies,
+				activeMods.forceCopyServices());
 		ClientConfigJsons.ClientConfigFieldsV3 plannedConfig = input.connectionInfo() == null || !input.connectionInfo().isComplete()
 				? ModpackUtils.planCachedModpackSelection(input.target().modpackId, logicalConfig)
 				: ModpackUtils.planModpackSelection(input.target().modpackId, input.connectionInfo(), logicalConfig);
 
-		UpdatePlan plan = UpdatePlanner.plan(new UpdatePlanner.Input(installed, input.target(), files, forceCopyServices, targetMods, standardMods,
+		UpdatePlan plan = UpdatePlanner.plan(new UpdatePlanner.Input(installed, input.target(), files, activeMods.forceCopyServices(), activeMods.targetMods(), standardMods,
 				previousCopies, nestedCandidates, selection, plannedConfig, input.existingMods(), projection.owed(), sameFiles(files, input.target().modpackId)));
 		requireFileSlots(plan);
 		UpdatePlan planned = withSwitchConsequences(plan, LauncherVersionSwapper.Versions.advertisedBy(input.target()), projection, logicalConfig.syncVersions);
@@ -242,17 +242,17 @@ final class ClientUpdatePlanBuilder {
 		}
 	}
 
-	void populateStoreFromLogicalProjection(ModpackJsons.ModpackContentFields target, ClientProjectionView projectionView, FileCache cache) throws IOException {
-		populateStoreFromProjection(target, projectionView.snapshot(cache), cache);
+	void populateStoreFromLogicalProjection(Collection<ModpackJsons.ModpackContentFields.ModpackContentItem> items, ClientProjectionView projectionView, FileCache cache) throws IOException {
+		populateStoreFromProjection(items, projectionView.snapshot(cache), cache);
 	}
 
-	private void populateStoreFromProjection(ModpackJsons.ModpackContentFields target, ClientProjectionView.Snapshot projection, FileCache cache) throws IOException {
-		populateStoreFromSources(target, cache, item -> projection.sourceCandidates(item.file));
+	private void populateStoreFromProjection(Collection<ModpackJsons.ModpackContentFields.ModpackContentItem> items, ClientProjectionView.Snapshot projection, FileCache cache) throws IOException {
+		populateStoreFromSources(items, cache, item -> projection.sourceCandidates(item.file));
 	}
 
-	void populateStoreFromCachedLocations(ModpackJsons.ModpackContentFields target, ClientProjectionView projectionView, FileCache cache) throws IOException {
+	void populateStoreFromCachedLocations(Collection<ModpackJsons.ModpackContentFields.ModpackContentItem> items, ClientProjectionView projectionView, FileCache cache) throws IOException {
 		ClientProjectionView.Snapshot projection = projectionView.snapshot(cache);
-		populateStoreFromSources(target, cache, item -> cachedSourceCandidates(projection, item));
+		populateStoreFromSources(items, cache, item -> cachedSourceCandidates(projection, item));
 	}
 
 	/** Where a target file may already live on this machine: the projection's sources and the live game file. */
@@ -436,10 +436,10 @@ final class ClientUpdatePlanBuilder {
 		return storage.gameDirectory().resolve(LogicalPath.normalize(item.file));
 	}
 
-	private void populateStoreFromSources(ModpackJsons.ModpackContentFields target, FileCache cache,
+	private void populateStoreFromSources(Collection<ModpackJsons.ModpackContentFields.ModpackContentItem> items, FileCache cache,
 			Function<ModpackJsons.ModpackContentFields.ModpackContentItem, List<Path>> sourceResolver) throws IOException {
-		if (target.list == null) return;
-		for (var item : target.list)
+		if (items == null || items.isEmpty()) return;
+		for (var item : items)
 			ClientObjectStore.acquireVerified(storage.objectFile(item.sha1), item.sha1, item.size, sourceResolver.apply(item), cache, ClientObjectStore.CorruptObjectPolicy.KEEP);
 	}
 
@@ -552,16 +552,38 @@ final class ClientUpdatePlanBuilder {
 		return null;
 	}
 
-	private List<UpdatePlan.ModInfo> inspectTargetMods(ModpackJsons.ModpackContentFields target, FileCache cache, ModFileCache modCache, ClientProjectionView.Snapshot projection) {
+	private record ActiveModInspection(Set<String> forceCopyServices, List<UpdatePlan.ModInfo> targetMods, List<NestedConflicts.PackRoot> packRoots) {}
+
+	/** Single pass over active canonical mod jars: resolves each CAS object once and extracts force-copy services, mod metadata, and nested-conflict roots together. */
+	private ActiveModInspection inspectActiveMods(ModpackJsons.ModpackContentFields target, ClientProjectionView.Snapshot projection, FileCache cache, ModFileCache modCache) {
+		Set<String> requiredServices = modpackLoader.forceCopyServices();
+		boolean checkServices = requiredServices != null && !requiredServices.isEmpty();
+		boolean collectPackRoots = modpackLoader.discoversNestedConflicts();
+		Set<String> forceCopyPaths = new TreeSet<>();
 		List<UpdatePlan.ModInfo> mods = new ArrayList<>();
+		List<NestedConflicts.PackRoot> packRoots = new ArrayList<>();
 		for (var item : target.list.stream().filter(value -> ModpackPathPolicy.isActiveCanonicalMod(LogicalPath.normalize(value.file)))
 				.sorted(Comparator.comparing(value -> value.file)).toList()) {
 			Path source = resolvedObject(item, projection, cache);
 			if (source == null) continue;
-			FileInspection.Mod mod = modCache.getModOrNull(source, item.sha1, cache);
-			if (mod != null) mods.add(new UpdatePlan.ModInfo(LogicalPath.normalize(item.file), item.sha1, item.size, mod.version(), mod.IDs(), mod.deps()));
+			String relative = LogicalPath.normalize(item.file);
+			FileInspection.Inspection inspection = modCache.getCachedInspectionOrNull(item.sha1, source);
+			if (inspection == null) {
+				try {
+					inspection = modCache.inspect(source, item.sha1, cache);
+				} catch (IOException e) {
+					LOGGER.error("Failed to inspect mod metadata for path: {}", source, e);
+					continue;
+				}
+			}
+			if (checkServices && inspection.providesAny(requiredServices)) forceCopyPaths.add(relative);
+			FileInspection.Mod mod = inspection.metadata();
+			if (mod != null) {
+				mods.add(new UpdatePlan.ModInfo(relative, item.sha1, item.size, mod.version(), mod.IDs(), mod.deps()));
+				if (collectPackRoots && !ModpackPathPolicy.isSelfMod(mod.IDs())) packRoots.add(new NestedConflicts.PackRoot(relative, mod));
+			}
 		}
-		return mods;
+		return new ActiveModInspection(Set.copyOf(forceCopyPaths), mods, packRoots);
 	}
 
 	/** The player's own jars directly in the mods folder, with the ids pinning and conflicts are judged by. */
@@ -592,17 +614,9 @@ final class ClientUpdatePlanBuilder {
 	 * resolution there. The bundle never provisions its own contents' dependencies: when the previous state lists
 	 * the reserved path it is passed to the detector as a previously generated copy.
 	 */
-	private List<UpdatePlanner.NestedCandidate> inspectNestedCopies(ModpackJsons.ModpackContentFields target, FileCache cache,
-			ClientProjectionView.Snapshot projection, List<UpdatePlan.ModInfo> targetMods, List<NestedConflicts.StandardRoot> standardRoots,
-			List<UpdatePlan.NestedCopy> previousCopies, Set<String> forceCopyPaths, ModFileCache modCache) throws IOException {
+	private List<UpdatePlanner.NestedCandidate> inspectNestedCopies(FileCache cache, List<UpdatePlan.ModInfo> targetMods, List<NestedConflicts.PackRoot> packRoots,
+			List<NestedConflicts.StandardRoot> standardRoots, List<UpdatePlan.NestedCopy> previousCopies, Set<String> forceCopyPaths) throws IOException {
 		if (!modpackLoader.discoversNestedConflicts()) return List.of();
-		List<NestedConflicts.PackRoot> packRoots = new ArrayList<>();
-		for (var item : target.list.stream().filter(value -> ModpackPathPolicy.isActiveCanonicalMod(LogicalPath.normalize(value.file))).toList()) {
-			Path source = resolvedObject(item, projection, cache);
-			if (source == null) continue;
-			FileInspection.Mod root = modCache.getModOrNull(source, item.sha1, cache);
-			if (root != null && !ModpackPathPolicy.isSelfMod(root.IDs())) packRoots.add(new NestedConflicts.PackRoot(LogicalPath.normalize(item.file), root));
-		}
 
 		Set<String> packRootIds = new HashSet<>();
 		targetMods.forEach(mod -> {
@@ -676,7 +690,4 @@ final class ClientUpdatePlanBuilder {
 		}
 	}
 
-	private Set<String> getForceCopyMods(ModpackJsons.ModpackContentFields modpackContentFields, FileCache cache, ModFileCache modCache, ClientProjectionView.Snapshot projection) {
-		return ForceCopyPaths.ofActiveMods(modpackContentFields.list, modpackLoader.forceCopyServices(), item -> resolvedObject(item, projection, cache), modCache, cache);
-	}
 }

@@ -34,7 +34,9 @@ final class ForceCopyPaths {
 			Path source = resolve.apply(item);
 			if (source == null) continue;
 			try {
-				if (mods.inspect(source, item.sha1, cache).providesAny(services)) paths.add(relative);
+				var inspection = mods.getCachedInspectionOrNull(item.sha1, source);
+				if (inspection == null) inspection = mods.inspect(source, item.sha1, cache);
+				if (inspection.providesAny(services)) paths.add(relative);
 			} catch (IOException e) {
 				LOGGER.error("Failed to inspect {} for force-copy services", source, e);
 			}

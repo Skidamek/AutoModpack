@@ -26,6 +26,7 @@ public class ClientStorageJsons {
 		public LoopGuardFields restartLoop = null;
 		public LoopGuardFields stuckTransactionLoop = null;
 		public List<ClientGeneratedCopiesFields> generatedCopies = List.of();
+		public String standardModsFingerprint = "";
 	}
 
 	public static class LoopGuardFields {

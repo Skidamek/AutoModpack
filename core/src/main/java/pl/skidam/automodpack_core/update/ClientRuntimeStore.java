@@ -25,7 +25,7 @@ import pl.skidam.automodpack_core.utils.DurableFiles;
  * Owns {@code automodpack/client/runtime.json}: all transient/rebuildable client runtime state in one file
  * (projection phase, projection relaunch guard, restart/stuck loop guards, and generated-copies index).
  */
-final class ClientRuntimeStore {
+public final class ClientRuntimeStore {
 	private static final Logger LOGGER = LogManager.getLogger(ClientRuntimeStore.class);
 
 	private ClientRuntimeStore() {}
@@ -66,9 +66,20 @@ final class ClientRuntimeStore {
 		DurableFiles.writeAtomic(runtimeFile, ConfigTools.COMPACT.toJson(fields).getBytes(StandardCharsets.UTF_8));
 	}
 
+	public static String readStandardModsFingerprint(ClientStorage storage) {
+		String value = readLenient(storage.runtimeFile()).standardModsFingerprint;
+		return value == null ? "" : value;
+	}
+
+	public static void writeStandardModsFingerprint(ClientStorage storage, String fingerprint) throws IOException {
+		String value = fingerprint == null ? "" : fingerprint;
+		if (value.equals(readStandardModsFingerprint(storage))) return;
+		update(storage.runtimeFile(), runtime -> runtime.standardModsFingerprint = value);
+	}
+
 	private static boolean isEmpty(ClientStorageJsons.ClientRuntimeFields fields) {
 		return fields.projection == null && (fields.relaunchedTrees == null || fields.relaunchedTrees.isEmpty()) && fields.restartLoop == null && fields.stuckTransactionLoop == null
-				&& (fields.generatedCopies == null || fields.generatedCopies.isEmpty());
+				&& (fields.generatedCopies == null || fields.generatedCopies.isEmpty()) && (fields.standardModsFingerprint == null || fields.standardModsFingerprint.isEmpty());
 	}
 
 	/** One-shot migration of rc.1-rc.7 runtime/guard/temp files into {@code client/runtime.json} and cleanup. */
