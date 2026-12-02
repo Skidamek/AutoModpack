@@ -23,6 +23,10 @@ public class ClientConfigJsons {
 		public boolean playMusic = true;
 		@SerializedName("show-modpack-settings-button")
 		public boolean showModpackSettingsButton = true;
+		@SerializedName("auto-prune-storage")
+		public boolean autoPruneStorage = true;
+		@SerializedName("auto-prune-days")
+		public int autoPruneDays = 30;
 		@SerializedName("pinned-mod-ids")
 		public List<String> pinnedModIds = new ArrayList<>();
 
@@ -35,7 +39,15 @@ public class ClientConfigJsons {
 			this.syncVersions = source.syncVersions;
 			this.playMusic = source.playMusic;
 			this.showModpackSettingsButton = source.showModpackSettingsButton;
+			this.autoPruneStorage = source.autoPruneStorage;
+			this.autoPruneDays = source.autoPruneDays;
 			this.pinnedModIds = new ArrayList<>(PinnedMods.normalize(source.pinnedModIds));
+		}
+
+		public ClientConfigFieldsV3 withAutoPruneStorage(boolean autoPruneStorage) {
+			ClientConfigFieldsV3 copy = new ClientConfigFieldsV3(this);
+			copy.autoPruneStorage = autoPruneStorage;
+			return copy;
 		}
 
 		public ClientConfigFieldsV3 withPlayMusic(boolean playMusic) {
@@ -62,6 +74,8 @@ public class ClientConfigJsons {
 			if (syncVersions == expected.syncVersions) rebased.syncVersions = planned.syncVersions;
 			if (playMusic == expected.playMusic) rebased.playMusic = planned.playMusic;
 			if (showModpackSettingsButton == expected.showModpackSettingsButton) rebased.showModpackSettingsButton = planned.showModpackSettingsButton;
+			if (autoPruneStorage == expected.autoPruneStorage) rebased.autoPruneStorage = planned.autoPruneStorage;
+			if (autoPruneDays == expected.autoPruneDays) rebased.autoPruneDays = planned.autoPruneDays;
 			if (Objects.equals(PinnedMods.normalize(pinnedModIds), PinnedMods.normalize(expected.pinnedModIds)))
 				rebased.pinnedModIds = new ArrayList<>(PinnedMods.normalize(planned.pinnedModIds));
 			return rebased;
@@ -73,20 +87,23 @@ public class ClientConfigJsons {
 			if (!(object instanceof ClientConfigFieldsV3 other)) return false;
 			return updateSelectedModpackOnLaunch == other.updateSelectedModpackOnLaunch && selfUpdater == other.selfUpdater
 					&& syncAutoModpackVersion == other.syncAutoModpackVersion && syncVersions == other.syncVersions && playMusic == other.playMusic
-					&& showModpackSettingsButton == other.showModpackSettingsButton
+					&& showModpackSettingsButton == other.showModpackSettingsButton && autoPruneStorage == other.autoPruneStorage
+					&& autoPruneDays == other.autoPruneDays
 					&& Objects.equals(PinnedMods.normalize(pinnedModIds), PinnedMods.normalize(other.pinnedModIds));
 		}
 
 		@Override
 		public int hashCode() {
-			return Objects.hash(updateSelectedModpackOnLaunch, selfUpdater, syncAutoModpackVersion, syncVersions, playMusic, showModpackSettingsButton, PinnedMods.normalize(pinnedModIds));
+			return Objects.hash(updateSelectedModpackOnLaunch, selfUpdater, syncAutoModpackVersion, syncVersions, playMusic, showModpackSettingsButton, autoPruneStorage, autoPruneDays,
+					PinnedMods.normalize(pinnedModIds));
 		}
 
 		@Override
 		public String toString() {
 			return "ClientConfigFieldsV3[updateSelectedModpackOnLaunch=" + updateSelectedModpackOnLaunch + ", selfUpdater=" + selfUpdater
 					+ ", syncAutoModpackVersion=" + syncAutoModpackVersion + ", syncVersions=" + syncVersions + ", playMusic=" + playMusic
-					+ ", showModpackSettingsButton=" + showModpackSettingsButton + ", pinnedModIds=" + PinnedMods.normalize(pinnedModIds) + "]";
+					+ ", showModpackSettingsButton=" + showModpackSettingsButton + ", autoPruneStorage=" + autoPruneStorage
+					+ ", autoPruneDays=" + autoPruneDays + ", pinnedModIds=" + PinnedMods.normalize(pinnedModIds) + "]";
 		}
 	}
 

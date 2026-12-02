@@ -363,6 +363,8 @@ class BestEffortApplyTest {
 			}
 		// rc.5's UpdateTransaction declares both result fields; its fixtures leave them null, and v3 replaced requested*/excluded* with SelectionFields.
 		released.addAll(Set.of("resultOperation", "resultPath",
+				"expectedClientConfig.auto-prune-storage", "plan.plannedClientConfig.auto-prune-storage",
+				"expectedClientConfig.auto-prune-days", "plan.plannedClientConfig.auto-prune-days",
 				"targetSelection", "targetSelection.enabled", "targetSelection.disabled", "targetSelection.platform",
 				"expectedPriorSelection", "expectedPriorSelection.enabled", "expectedPriorSelection.disabled", "expectedPriorSelection.platform"));
 

@@ -106,6 +106,8 @@ public final class TomlConfigs {
 			.field(ConfigPath.of("sync-versions"), TomlValue.bool(true))
 			.field(ConfigPath.of("play-music"), TomlValue.bool(true))
 			.field(ConfigPath.of("show-modpack-settings-button"), TomlValue.bool(true))
+			.field(ConfigPath.of("auto-prune-storage"), TomlValue.bool(true), "automatically prune old timeline snapshots and unreachable cached files")
+			.field(ConfigPath.of("auto-prune-days"), TomlValue.integer(30), "days to keep timeline snapshots before auto-pruning (always keeps at least 10)")
 			.field(ConfigPath.of("pinned-mod-ids"), TomlValue.array(), "mod ids that keep loading from this instance's own mods folder")
 			.build();
 
@@ -310,6 +312,8 @@ public final class TomlConfigs {
 		config.syncVersions = root.bool("sync-versions", config.syncVersions);
 		config.playMusic = root.bool("play-music", config.playMusic);
 		config.showModpackSettingsButton = root.bool("show-modpack-settings-button", config.showModpackSettingsButton);
+		config.autoPruneStorage = root.bool("auto-prune-storage", config.autoPruneStorage);
+		config.autoPruneDays = Math.max(0, root.intVal("auto-prune-days", config.autoPruneDays));
 		config.pinnedModIds = root.stringList("pinned-mod-ids", config.pinnedModIds);
 
 		warnUnknownKeys(root, path);
@@ -435,6 +439,8 @@ public final class TomlConfigs {
 				.put("sync-versions", TomlValue.bool(c.syncVersions))
 				.put("play-music", TomlValue.bool(c.playMusic))
 				.put("show-modpack-settings-button", TomlValue.bool(c.showModpackSettingsButton))
+				.put("auto-prune-storage", TomlValue.bool(c.autoPruneStorage))
+				.put("auto-prune-days", TomlValue.integer(Math.max(0, c.autoPruneDays)))
 				.put("pinned-mod-ids", stringArray(c.pinnedModIds));
 	}
 

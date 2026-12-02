@@ -513,6 +513,39 @@ class ClientStateJournalTest {
 		assertEquals(onDisk, Files.readString(treeFile, StandardCharsets.UTF_8), "The content-addressed file keeps the bytes its name hashes");
 	}
 
+	@Test
+	void autoPruneKeepsRecentSnapshotsByCountAndAgeAndReclaimsUnreachableObjects() throws Exception {
+		ClientStorage storage = storage();
+		ClientStateJournal journal = ClientStateJournal.open(storage);
+		String orphanHash = store(storage, "orphan-object");
+		String keptHash = store(storage, "kept-object");
+		InstanceTree keptTree = InstanceTree.of(LiveIdentity.empty(), List.of(new TrackedFile(Root.GAME_DIR, "", "config/kept.txt", keptHash, "kept-object".length())));
+		keptTree.write(storage);
+
+		int total = StateHistory.AUTO_PRUNE_KEEP_SNAPSHOTS + 3;
+		for (int i = 0; i < total; i++) {
+			String oldHash = store(storage, "snap-" + i);
+			InstanceTree tree = i == total - 1
+					? keptTree
+					: InstanceTree.of(LiveIdentity.empty(), List.of(new TrackedFile(Root.GAME_DIR, "", "config/s" + i + ".txt", oldHash, ("snap-" + i).length())));
+			tree.write(storage);
+			journal.append(tree.sha1(), Kind.UPDATE, "abc1234", "tx-" + i);
+		}
+
+		// Within 30 days: all snapshots are kept, but unreachable orphan object is still reclaimed.
+		StateHistory.AutoPruneResult recent = StateHistory.autoPrune(storage, Instant.now());
+		assertEquals(0, recent.prunedSnapshots());
+		assertEquals(total, ClientStateJournal.open(storage).entries().size());
+		assertFalse(Files.exists(storage.objectFile(orphanHash)));
+		assertTrue(Files.exists(storage.objectFile(keptHash)));
+
+		// After 31 days: the 3 snapshots beyond AUTO_PRUNE_KEEP_SNAPSHOTS are pruned and their objects reclaimed.
+		StateHistory.AutoPruneResult aged = StateHistory.autoPrune(storage, Instant.now().plus(StateHistory.AUTO_PRUNE_MAX_AGE).plusSeconds(3600));
+		assertEquals(3, aged.prunedSnapshots());
+		assertEquals(StateHistory.AUTO_PRUNE_KEEP_SNAPSHOTS, ClientStateJournal.open(storage).entries().size());
+		assertTrue(Files.exists(storage.objectFile(keptHash)));
+	}
+
 	private ClientStorage storage() throws Exception {
 		return TestDataRoot.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
 	}

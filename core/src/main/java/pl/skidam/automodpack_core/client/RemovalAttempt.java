@@ -16,6 +16,7 @@ import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ReviewedUpdatePlan;
+import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateDeferredException;
 import pl.skidam.automodpack_core.update.UpdatePreview;
@@ -86,6 +87,12 @@ final class RemovalAttempt implements UpdateAttempt {
 		if (outcome instanceof UpdateCommit.Deferred deferred) throw new UpdateDeferredException(deferred.transaction().transactionId, deferred.blockedPath(), deferred.message());
 		if (!(outcome instanceof UpdateCommit.Applied)) throw new IOException(remove ? "Modpack removal did not complete" : "Modpack deactivation did not complete");
 		review.complete();
+		if (storage.clientConfig().current().autoPruneStorage) {
+			try {
+				StateHistory.autoPrune(storage);
+			} catch (IOException ignored) {
+			}
+		}
 		changelogs.replaceWith(applied);
 		ApplyResult applyResult = RestartDecision.applyResult(prepared.plan());
 		changelogs.setRestartReasons(applyResult.reasonIds());

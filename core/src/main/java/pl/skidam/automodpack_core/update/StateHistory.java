@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -42,7 +44,13 @@ import pl.skidam.automodpack_core.utils.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 public final class StateHistory {
+	/** Generous retention tripwires for opt-out auto-pruning: keep at least the newest 10 snapshots or everything within 30 days, whichever keeps more. */
+	public static final int AUTO_PRUNE_KEEP_SNAPSHOTS = 10;
+	public static final Duration AUTO_PRUNE_MAX_AGE = Duration.ofDays(30);
+
 	private StateHistory() {}
+
+	public record AutoPruneResult(int prunedSnapshots, ClientObjectStore.CollectionResult collection) {}
 
 	public enum Restorability {
 		CURRENT, READY, NOT_KEPT, UPDATE_PENDING
@@ -278,23 +286,65 @@ public final class StateHistory {
 	public static void forgetOlderThan(ClientStorage storage, long seq) throws IOException {
 		ClientStorageMutation.run(storage, () -> {
 			requireNoPendingUpdate(storage);
-			ClientStateJournal journal = ClientStateJournal.open(storage);
-			List<Snapshot> remaining = journal.entries().stream().filter(entry -> entry.seq() >= seq).toList();
-			if (remaining.isEmpty()) throw new IOException("Forgetting that prefix would leave no snapshots");
-			Set<String> forgottenPacks = new HashSet<>();
-			for (Snapshot entry : journal.entries())
-				if (entry.seq() < seq) {
-					String modpackId = InstanceTree.read(storage, entry.treeSha1()).identity().activeModpackId();
-					if (!modpackId.isEmpty()) forgottenPacks.add(modpackId);
-				}
-			journal.replaceAll(remaining);
-			Set<String> kept = new HashSet<>();
-			for (Snapshot entry : remaining) kept.add(entry.treeSha1());
-			InstanceTree.deleteUnused(storage, kept);
-			new ClientGenerationStore(storage).pruneUnreferencedMirrorsLocked(forgottenPacks);
+			forgetOlderThanLocked(storage, seq);
 			ClientObjectStore.collectUnreachableObjects(storage, Set.of());
 			return null;
 		});
+	}
+
+	/** Opt-out automatic maintenance: expires snapshots beyond both count and age retention, then reclaims unreachable cached objects and stale staging. */
+	public static AutoPruneResult autoPrune(ClientStorage storage) throws IOException {
+		var config = storage.clientConfig().current();
+		int days = config == null ? (int) AUTO_PRUNE_MAX_AGE.toDays() : Math.max(0, config.autoPruneDays);
+		return autoPrune(storage, Duration.ofDays(days), Instant.now());
+	}
+
+	public static AutoPruneResult autoPrune(ClientStorage storage, Instant now) throws IOException {
+		return autoPrune(storage, AUTO_PRUNE_MAX_AGE, now);
+	}
+
+	public static AutoPruneResult autoPrune(ClientStorage storage, Duration maxAge, Instant now) throws IOException {
+		Objects.requireNonNull(maxAge, "maxAge");
+		Objects.requireNonNull(now, "now");
+		return ClientStorageMutation.run(storage, () -> {
+			if (Files.exists(storage.transactionFile(), LinkOption.NOFOLLOW_LINKS))
+				return new AutoPruneResult(0, null);
+			ClientStateJournal journal = ClientStateJournal.open(storage);
+			List<Snapshot> entries = journal.entries();
+			int pruned = 0;
+			if (entries.size() > AUTO_PRUNE_KEEP_SNAPSHOTS) {
+				Instant ageFloor = now.minus(maxAge);
+				int cutoff = entries.size() - AUTO_PRUNE_KEEP_SNAPSHOTS;
+				while (cutoff > 0 && entries.get(cutoff - 1).createdAt().isAfter(ageFloor)) cutoff--;
+				if (cutoff > 0) {
+					long keepFromSeq = entries.get(cutoff).seq();
+					pruned = forgetOlderThanLocked(storage, keepFromSeq);
+				}
+			}
+			ClientObjectStore.CollectionResult collection = ClientObjectStore.collectUnreachableObjects(storage, Set.of());
+			return new AutoPruneResult(pruned, collection);
+		});
+	}
+
+	private static int forgetOlderThanLocked(ClientStorage storage, long seq) throws IOException {
+		ClientStateJournal journal = ClientStateJournal.open(storage);
+		List<Snapshot> entries = journal.entries();
+		List<Snapshot> remaining = entries.stream().filter(entry -> entry.seq() >= seq).toList();
+		if (remaining.isEmpty()) throw new IOException("Forgetting that prefix would leave no snapshots");
+		int pruned = entries.size() - remaining.size();
+		if (pruned == 0) return 0;
+		Set<String> forgottenPacks = new HashSet<>();
+		for (Snapshot entry : entries)
+			if (entry.seq() < seq) {
+				String modpackId = InstanceTree.read(storage, entry.treeSha1()).identity().activeModpackId();
+				if (!modpackId.isEmpty()) forgottenPacks.add(modpackId);
+			}
+		journal.replaceAll(remaining);
+		Set<String> kept = new HashSet<>();
+		for (Snapshot entry : remaining) kept.add(entry.treeSha1());
+		InstanceTree.deleteUnused(storage, kept);
+		new ClientGenerationStore(storage).pruneUnreferencedMirrorsLocked(forgottenPacks);
+		return pruned;
 	}
 
 	public static Path restoreFile(ClientStorage storage, long seq, Root root, String path) throws IOException {

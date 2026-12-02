@@ -40,6 +40,7 @@ import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.update.JournalMirror;
 import pl.skidam.automodpack_core.update.ReviewedUpdatePlan;
+import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.update.UpdatePreview;
@@ -266,6 +267,13 @@ final class UpdateSession implements UpdateAttempt {
 				LOGGER.info("Modpack {} is attached again: the applied sync ends detachment", modpackId);
 			} catch (IOException e) {
 				LOGGER.warn("Modpack generation committed, but the pack could not be attached again; it still reads as detached until the next sync", e);
+			}
+		}
+		if (storage.clientConfig().current().autoPruneStorage) {
+			try {
+				StateHistory.autoPrune(storage);
+			} catch (IOException e) {
+				LOGGER.warn("Modpack generation committed, but automatic storage pruning failed", e);
 			}
 		}
 		return RestartDecision.applyResult(plan, lastCommitTouchedStandardEarlyServiceMod);
