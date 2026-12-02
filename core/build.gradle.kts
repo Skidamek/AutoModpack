@@ -83,6 +83,7 @@ tasks.named<ProcessResources>("processResources") {
 }
 
 tasks.named<Test>("test") {
+	maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
 	useJUnitPlatform {
 		// Neither of these decides anything about the code. One needs minutes and real sockets to measure, the other needs
 		// outbound internet and the cloudflared binary. Run them with -Pinclude.bench or -Pinclude.live when you want them.
