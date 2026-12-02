@@ -105,6 +105,7 @@
   "automodpack.browser.reviewFiles": "Ôbejrzij pliki",
   "automodpack.browser.previewTitle": "Zmiōny plikōw",
   "automodpack.browser.downloadSummary": "%s do sćiōngniyncio  |  %s ze zmiynionōm zawartościōm",
+  "automodpack.browser.changedSummary": "%s ze zmiynionōm zawartościōm",
   "automodpack.browser.kind.added": "Dołōne",
   "automodpack.browser.kind.deleted": "Skasowany",
   "automodpack.browser.conflicts.other": "%s lokalnych plikōw je w kōnflikcie z tym modpakiym. Kōntynuacyjo zachowo je na ôs casu instancji.",

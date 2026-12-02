@@ -98,6 +98,7 @@
   "automodpack.browser.reviewFiles": "Look over th' files",
   "automodpack.browser.previewTitle": "File changes",
   "automodpack.browser.downloadSummary": "%s to haul in  |  %s changed loot",
+  "automodpack.browser.changedSummary": "%s changed loot",
   "automodpack.browser.kind.added": "New aboard",
   "automodpack.browser.kind.deleted": "Sunk",
   "automodpack.browser.conflicts.other": "%s local files conflict with this modpack. Continuin' keeps them on th' instance timeline.",

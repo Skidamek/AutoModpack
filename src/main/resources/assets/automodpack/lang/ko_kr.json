@@ -99,6 +99,7 @@
   "automodpack.browser.reviewFiles": "파일 확인",
   "automodpack.browser.previewTitle": "파일 변경",
   "automodpack.browser.downloadSummary": "다운로드 %s  |  변경된 콘텐츠 %s",
+  "automodpack.browser.changedSummary": "변경된 콘텐츠 %s",
   "automodpack.browser.kind.added": "추가됨",
   "automodpack.browser.kind.deleted": "삭제됨",
   "automodpack.browser.conflicts.other": "로컬 파일 %s개가 이 모드팩과 충돌합니다. 계속하면 인스턴스 타임라인에 보관됩니다.",

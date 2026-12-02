@@ -98,6 +98,7 @@
   "automodpack.browser.reviewFiles": "look at filez",
   "automodpack.browser.previewTitle": "file changz",
   "automodpack.browser.downloadSummary": "%s 2 downlode  |  %s changd stuff",
+  "automodpack.browser.changedSummary": "%s changd stuff",
   "automodpack.browser.kind.added": "new",
   "automodpack.browser.kind.deleted": "deletd",
   "automodpack.browser.conflicts.other": "%s lokal filez haz a fite wif dis modpak. keep goin an dey stai on da instance timelin.",

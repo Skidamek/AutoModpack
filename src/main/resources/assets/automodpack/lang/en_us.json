@@ -105,6 +105,7 @@
   "automodpack.browser.reviewFiles": "Review files",
   "automodpack.browser.previewTitle": "File changes",
   "automodpack.browser.downloadSummary": "%s to download  |  %s changed content",
+  "automodpack.browser.changedSummary": "%s changed content",
   "automodpack.browser.kind.added": "Added",
   "automodpack.browser.kind.deleted": "Deleted",
   "automodpack.browser.conflicts.other": "%s local files conflict with this modpack. Continuing keeps them on the instance timeline.",

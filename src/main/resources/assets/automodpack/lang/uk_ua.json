@@ -105,6 +105,7 @@
   "automodpack.browser.reviewFiles": "Перегляд файлів",
   "automodpack.browser.previewTitle": "Зміни файлів",
   "automodpack.browser.downloadSummary": "Завантажити: %s  |  Змінено: %s",
+  "automodpack.browser.changedSummary": "Змінено: %s",
   "automodpack.browser.kind.added": "Додано",
   "automodpack.browser.kind.deleted": "Видалено",
   "automodpack.browser.conflicts.other": "%s локальних файлів конфліктують з цим модпаком. Якщо продовжити, їх буде збережено в хронології екземпляра.",

@@ -105,6 +105,7 @@
   "automodpack.browser.reviewFiles": "Przejrzyj pliki",
   "automodpack.browser.previewTitle": "Zmiany plików",
   "automodpack.browser.downloadSummary": "%s do pobrania  |  %s zmienionej zawartości",
+  "automodpack.browser.changedSummary": "%s zmienionej zawartości",
   "automodpack.browser.kind.added": "Dodano",
   "automodpack.browser.kind.deleted": "Usunięty",
   "automodpack.browser.conflicts.other": "%s lokalnych plików koliduje z tym modpackiem. Kontynuacja zachowa je na osi czasu instancji.",

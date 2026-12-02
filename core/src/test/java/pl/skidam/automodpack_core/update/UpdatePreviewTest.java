@@ -53,6 +53,10 @@ class UpdatePreviewTest {
 		assertEquals(OTHER_HASH, changed.beforeHash());
 		assertEquals(TARGET_HASH, changed.afterHash());
 		assertEquals(List.of("main"), changed.featureIds());
+		assertEquals(4, preview.addedBytes());
+		assertEquals(8, preview.changedBytes());
+		assertEquals(12, preview.uncachedAcquisitionBytes());
+		assertEquals(0, preview.withRemainingWireBytes(0).uncachedAcquisitionBytes());
 	}
 
 	@Test

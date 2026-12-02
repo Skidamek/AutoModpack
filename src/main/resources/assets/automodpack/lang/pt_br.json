@@ -101,6 +101,7 @@
   "automodpack.browser.reviewFiles": "Revisar arquivos",
   "automodpack.browser.previewTitle": "Alterações de arquivos",
   "automodpack.browser.downloadSummary": "%s para baixar  |  %s de conteúdo alterado",
+  "automodpack.browser.changedSummary": "%s de conteúdo alterado",
   "automodpack.browser.kind.added": "Adicionado",
   "automodpack.browser.kind.deleted": "Excluído",
   "automodpack.browser.conflicts.other": "%s arquivos locais estão em conflito com este modpack. Se continuar, eles ficam guardados na linha do tempo da instância.",

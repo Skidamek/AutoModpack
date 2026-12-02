@@ -168,7 +168,7 @@ public final class UpdatePreview {
 	public long uncachedAcquisitionBytes() {
 		if (remainingWireBytes != null) return remainingWireBytes;
 		return decision.operations().stream()
-				.filter(operation -> operation.operation() == OperationType.INSTALL_OBJECT && operation.root() == Root.PROJECTION && operation.expectedExistingHash() == null)
+				.filter(operation -> operation.operation() == OperationType.INSTALL_OBJECT && operation.root() == Root.PROJECTION)
 				.mapToLong(UpdatePlan.Operation::expectedSize).sum();
 	}
 

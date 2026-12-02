@@ -101,6 +101,7 @@
   "automodpack.browser.reviewFiles": "Fájlok áttekintése",
   "automodpack.browser.previewTitle": "Fájlváltozások",
   "automodpack.browser.downloadSummary": "%s letöltendő  |  %s módosult tartalom",
+  "automodpack.browser.changedSummary": "%s módosult tartalom",
   "automodpack.browser.kind.added": "Hozzáadva",
   "automodpack.browser.kind.deleted": "Törölve",
   "automodpack.browser.conflicts.other": "%s helyi fájl ütközik ezzel a modpackkel. Ha folytatod, a példány idővonalán maradnak.",

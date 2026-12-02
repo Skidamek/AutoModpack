@@ -99,6 +99,7 @@
   "automodpack.browser.reviewFiles": "查看文件",
   "automodpack.browser.previewTitle": "文件更改",
   "automodpack.browser.downloadSummary": "待下载 %s  |  变更内容 %s",
+  "automodpack.browser.changedSummary": "变更内容 %s",
   "automodpack.browser.kind.added": "已添加",
   "automodpack.browser.kind.deleted": "已删除",
   "automodpack.browser.conflicts.other": "%s 个本地文件与此整合包冲突。继续后会保留在实例时间线上。",

@@ -166,9 +166,14 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 		if (unverifiedPlanJarCount > 0) lines.addAll(wrapParagraph(this.font, UiFormat.plural(unverifiedPlanJarCount, "automodpack.update.unverifiedTrusted").getString(), wrapWidth, ChatFormatting.YELLOW));
 		ChangeSet.Summary summary = changes.summary();
 		lines.addAll(ChangeSummary.diffLines(summary.addedFiles(), summary.modifiedFiles(), summary.removedFiles(), summary.preservedFiles(), summary.unsafeFiles()));
-		if (mode == UpdatePreview.Mode.UPDATE && (summary.addedFiles() > 0 || summary.modifiedFiles() > 0 || preview.uncachedAcquisitionBytes() > 0))
-			lines.add(VersionedText.text("automodpack.browser.downloadSummary", UiFormat.formatSize(preview.uncachedAcquisitionBytes()), UiFormat.formatSize(preview.addedBytes() + preview.changedBytes()))
+		long changedContentBytes = preview.addedBytes() + preview.changedBytes();
+		long downloadBytes = preview.uncachedAcquisitionBytes();
+		if (mode == UpdatePreview.Mode.UPDATE && (summary.addedFiles() > 0 || summary.modifiedFiles() > 0 || downloadBytes > 0)) {
+			lines.add((downloadBytes > 0
+					? VersionedText.text("automodpack.browser.downloadSummary", UiFormat.formatSize(downloadBytes), UiFormat.formatSize(changedContentBytes))
+					: VersionedText.text("automodpack.browser.changedSummary", UiFormat.formatSize(changedContentBytes)))
 					.withStyle(ChatFormatting.GRAY));
+		}
 		long otherEffects = changes.effects().stream().filter(effect -> !"restart".equals(effect.category())).count();
 		if (otherEffects > 0) lines.add(VersionedText.text("automodpack.summary.otherEffects", otherEffects).withStyle(ChatFormatting.YELLOW));
 		lines.add(blankLine());
