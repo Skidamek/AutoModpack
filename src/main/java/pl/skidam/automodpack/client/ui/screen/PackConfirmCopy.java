@@ -8,12 +8,10 @@ import java.util.Set;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
-import pl.skidam.automodpack.client.ui.UiFormat;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
-import pl.skidam.automodpack_core.screen.SourceCounts;
 import pl.skidam.automodpack_core.utils.DownloadSource;
 import pl.skidam.automodpack_core.utils.JarUtils;
 
@@ -48,10 +46,6 @@ final class PackConfirmCopy {
 		return "";
 	}
 
-	static String intro(String origin) {
-		return VersionedText.str("automodpack.confirm.intro", origin);
-	}
-
 	static String displayOrigin(String originFull) {
 		if (originFull == null || originFull.isBlank()) return "";
 		return originFull.endsWith(":25565") ? originFull.substring(0, originFull.length() - 6) : originFull;
@@ -65,10 +59,6 @@ final class PackConfirmCopy {
 		return bytes;
 	}
 
-	static String selectedSummary(SelectedModpackTarget target) {
-		return VersionedText.str("automodpack.firstConnect.selectedSummary", target.selection().selectedGroups().size(), target.flatTarget().list.size(), UiFormat.formatSize(selectedBytes(target)));
-	}
-
 	/** The selected target's size for one file path, or 0 when the path is not part of the target. */
 	static long selectedJarSize(SelectedModpackTarget target, String path) {
 		if (target.flatTarget().list == null) return 0;
@@ -76,14 +66,13 @@ final class PackConfirmCopy {
 		return 0;
 	}
 
-	static String requestedGroups(SelectedModpackTarget target) {
-		if (target.selection().intent().enabled().isEmpty()) return "";
-		return VersionedText.str("automodpack.firstConnect.requestedGroups", groupNames(target.manifest(), target.selection().intent().enabled()));
-	}
-
 	static String includedGroups(SelectedModpackTarget target) {
-		if (target.selection().selectedGroups().isEmpty()) return "";
-		return VersionedText.str("automodpack.firstConnect.includedGroups", groupNames(target.manifest(), target.selection().selectedGroups()));
+		GroupManifest manifest = target.manifest();
+		long choosable = manifest.groups().values().stream().filter(g -> g.selection().choosable()).count();
+		if (choosable == 0) return "";
+		long selectedOptional = target.selection().selectedGroups().stream()
+				.filter(id -> manifest.groups().containsKey(id) && manifest.groups().get(id).selection().choosable()).count();
+		return VersionedText.str("automodpack.firstConnect.groupsSummary", selectedOptional, choosable);
 	}
 
 	static String requestedUnavailableGroups(SelectedModpackTarget target) {
@@ -101,10 +90,14 @@ final class PackConfirmCopy {
 		return VersionedText.str(keep ? "automodpack.firstConnect.existingModsKeep" : "automodpack.firstConnect.existingModsArchive", count);
 	}
 
+	private static final int MAX_INLINE_GROUPS = 3;
+
 	private static String groupNames(GroupManifest manifest, Iterable<String> ids) {
 		List<String> names = new ArrayList<>();
 		for (String id : ids) names.add(manifest.displayName(id));
-		return String.join(", ", names);
+		if (names.size() <= MAX_INLINE_GROUPS) return String.join(", ", names);
+		int extra = names.size() - MAX_INLINE_GROUPS;
+		return String.join(", ", names.subList(0, MAX_INLINE_GROUPS)) + " (+" + extra + ")";
 	}
 
 	static MutableComponent customizeLabel() {
@@ -113,22 +106,6 @@ final class PackConfirmCopy {
 
 	static String unverifiedCount(int unverified, int jars) {
 		return VersionedText.str("automodpack.confirm.unverifiedCount", unverified, jars);
-	}
-
-	/**
-	 * Platform match split for the confirm stats. Empty when neither platform matched, so the line hides instead of
-	 * reading zeros. A zero on one platform is omitted; unverified jars have their own red count below this.
-	 */
-	static String sourceCounts(SourceCounts counts) {
-		if (counts == null) return "";
-		boolean modrinth = counts.modrinth() > 0;
-		boolean curseforge = counts.curseforge() > 0;
-		if (!modrinth && !curseforge) return "";
-		if (modrinth && curseforge)
-			return VersionedText.str("automodpack.confirm.matchedModrinth", counts.modrinth()) + "  |  "
-					+ VersionedText.str("automodpack.confirm.matchedCurseforgeJoined", counts.curseforge());
-		if (modrinth) return VersionedText.str("automodpack.confirm.matchedModrinth", counts.modrinth());
-		return VersionedText.str("automodpack.confirm.matchedCurseforge", counts.curseforge());
 	}
 
 	static int selectedJarCount(SelectedModpackTarget target) {
@@ -154,11 +131,11 @@ final class PackConfirmCopy {
 		return VersionedText.text("automodpack.confirm.keepExistingMods", count);
 	}
 
-	static MutableComponent ackLabel() {
-		return VersionedText.text("automodpack.confirm.ack");
-	}
-
 	static MutableComponent launchWritesLabel() {
 		return VersionedText.text("automodpack.confirm.launchWrites");
+	}
+
+	static MutableComponent launchWritesTooltip() {
+		return VersionedText.text("automodpack.confirm.launchWritesTooltip");
 	}
 }

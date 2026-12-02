@@ -3,7 +3,6 @@ package pl.skidam.automodpack.client.ui.screen;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -58,7 +57,6 @@ import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.OfflineRepair;
 import pl.skidam.automodpack_core.update.RecoveredFiles;
-import pl.skidam.automodpack_core.update.RelayConsent;
 import pl.skidam.automodpack_core.update.RestartDemand;
 import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.UpdateDeferredException;
@@ -99,23 +97,6 @@ final class InstalledModpackController {
 	/** The selection the active pointer committed under; the prior every switch, activation, and update plans against. */
 	private SelectionIntent appliedSelection(String modpackId) throws IOException {
 		return new ClientGenerationStore(storage).appliedSelection(modpackId).orElse(null);
-	}
-
-	boolean relayed(InstalledPacks.Pack pack) {
-		try {
-			return RelayConsent.isRelayed(storage, pack.modpackId());
-		} catch (IOException | RuntimeException e) {
-			discoveryFailure = e;
-			return false;
-		}
-	}
-
-	void setRelayed(InstalledPacks.Pack pack, boolean relayed) {
-		try {
-			RelayConsent.setRelayed(storage, pack.modpackId(), relayed);
-		} catch (IOException | RuntimeException e) {
-			ScreenManager.failure(FailureRequest.of(e, "automodpack.error.storage", FailureCategory.STORAGE, FailureDestination.CURRENT_SCREEN, null));
-		}
 	}
 
 	PackDocument activeRecord(String modpackId) {
@@ -164,19 +145,6 @@ final class InstalledModpackController {
 
 	ClientGenerationStore.CompactionResult compactStorage() throws IOException {
 		return new ClientGenerationStore(storage).compact();
-	}
-
-	/** The stored compaction boundary markers of every installed pack; display state only, so failures degrade to none. */
-	List<ClientGenerationStore.CompactionReceipt> compactionReceipts() {
-		try {
-			ClientGenerationStore generations = new ClientGenerationStore(storage);
-			List<ClientGenerationStore.CompactionReceipt> receipts = new ArrayList<>();
-			for (String modpackId : generations.installedPackIds()) generations.compactionReceipt(modpackId).ifPresent(receipts::add);
-			return receipts;
-		} catch (IOException | RuntimeException e) {
-			discoveryFailure = e;
-			return List.of();
-		}
 	}
 
 	/** Installed packs whose saved origin now serves the active pack instead: the leftovers of a republished server. */

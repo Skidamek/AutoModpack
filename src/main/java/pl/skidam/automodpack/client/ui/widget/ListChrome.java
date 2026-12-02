@@ -99,6 +99,14 @@ public final class ListChrome {
 		drawOutline(matrices, x, y, width, height, border);
 	}
 
+	/** A bounded neutral glass panel for dialog bodies, summary cards, and read-only lists; optional 2px left accent bar when {@code accentColor != 0}. */
+	public static void drawPanel(VersionedMatrices matrices, int x0, int y0, int x1, int y1, int accentColor) {
+		if (x1 <= x0 || y1 <= y0) return;
+		matrices.fill(x0, y0, x1, y1, 0x5A000000);
+		drawOutline(matrices, x0, y0, x1 - x0, y1 - y0, ROW_BORDER);
+		if (accentColor != 0) matrices.fill(x0 + 1, y0 + 1, x0 + 3, y1 - 1, accentColor);
+	}
+
 	/** An 8x10 padlock. */
 	public static void drawPadlock(VersionedMatrices matrices, int x, int y, int color, int keyholeColor) {
 		matrices.fill(x + 2, y, x + 6, y + 1, color);

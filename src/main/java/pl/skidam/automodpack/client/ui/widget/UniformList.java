@@ -108,6 +108,42 @@ public abstract class UniformList<T extends ObjectSelectionList.Entry<T>> extend
 		return this.contentWidth;
 	}
 
+	/** Read-only lists (prose, jar lists) override this to false so hovering never lights up static lines. */
+	protected boolean interactiveRows() {
+		return true;
+	}
+
+	/** Prose lists override this to true so text breathes directly on the blurred screen background without a box or bevel bars. */
+	protected boolean transparentBackdrop() {
+		return false;
+	}
+
+	/** Bounded card lists override this to true to draw a clean framed panel around their rows instead of a full-width dark band and bevel bars. */
+	protected boolean framedCard() {
+		return false;
+	}
+
+	/** Optional 2px left accent color for {@link #framedCard()} panels (0 for none). */
+	protected int panelAccentColor() {
+		return 0;
+	}
+
+	private void drawListSurface(VersionedMatrices matrices, int x0, int y0, int x1, int y1) {
+		if (transparentBackdrop()) return;
+		if (framedCard()) {
+			int pad = 8;
+			int px0 = Math.max(x0, this.getRowLeft() - pad);
+			int px1 = Math.min(x1, this.getRowLeft() + this.getRowWidth() + pad);
+			ListChrome.drawPanel(matrices, px0, y0 - 4, px1, y1 + 4, panelAccentColor());
+		} else {
+			ListChrome.drawBackdrop(matrices, x0, y0, x1, y1);
+		}
+	}
+
+	private void drawListBorders(VersionedMatrices matrices, int x0, int y0, int x1, int y1) {
+		if (!transparentBackdrop() && !framedCard()) ListChrome.drawSeparators(matrices, x0, y0, x1, y1);
+	}
+
 	/*? if <1.21.4 {*/
 	/*@Override
 	protected int getScrollbarPosition() {
@@ -119,9 +155,9 @@ public abstract class UniformList<T extends ObjectSelectionList.Entry<T>> extend
 	/*@Override
 	public void render(PoseStack matrices, int mouseX, int mouseY, float delta) {
 		VersionedMatrices chrome = new VersionedMatrices();
-		ListChrome.drawBackdrop(chrome, x0, y0, x1, y1);
+		drawListSurface(chrome, x0, y0, x1, y1);
 		// Separators precede super.render so the scrollbar paints over them, like vanilla's bands before its scrollbar.
-		ListChrome.drawSeparators(chrome, x0, y0, x1, y1);
+		drawListBorders(chrome, x0, y0, x1, y1);
 		VersionedScissor.enable(minecraft, x0, y0, x1, y1);
 		super.render(matrices, mouseX, mouseY, delta);
 		VersionedScissor.disable();
@@ -130,9 +166,9 @@ public abstract class UniformList<T extends ObjectSelectionList.Entry<T>> extend
 	/*@Override
 	public void render(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
 		VersionedMatrices chrome = new VersionedMatrices(graphics);
-		ListChrome.drawBackdrop(chrome, x0, y0, x1, y1);
+		drawListSurface(chrome, x0, y0, x1, y1);
 		// Separators precede super.render so the scrollbar paints over them, like vanilla's bands before its scrollbar.
-		ListChrome.drawSeparators(chrome, x0, y0, x1, y1);
+		drawListBorders(chrome, x0, y0, x1, y1);
 		VersionedScissor.enable(minecraft, x0, y0, x1, y1);
 		super.render(graphics, mouseX, mouseY, delta);
 		VersionedScissor.disable();
@@ -142,12 +178,12 @@ public abstract class UniformList<T extends ObjectSelectionList.Entry<T>> extend
 	/*? if >=26.1 {*/
 	@Override
 	protected void extractListBackground(GuiGraphicsExtractor guiGraphics) {
-		ListChrome.drawBackdrop(new VersionedMatrices(guiGraphics), this.getX(), this.getY(), this.getRight(), this.getBottom());
+		drawListSurface(new VersionedMatrices(guiGraphics), this.getX(), this.getY(), this.getRight(), this.getBottom());
 	}
 
 	@Override
 	protected void extractListSeparators(GuiGraphicsExtractor guiGraphics) {
-		ListChrome.drawSeparators(new VersionedMatrices(guiGraphics), this.getX(), this.getY(), this.getRight(), this.getBottom());
+		drawListBorders(new VersionedMatrices(guiGraphics), this.getX(), this.getY(), this.getRight(), this.getBottom());
 	}
 
 	@Override
@@ -157,12 +193,12 @@ public abstract class UniformList<T extends ObjectSelectionList.Entry<T>> extend
 	/*?} elif >=1.21.10 {*/
 	/*@Override
 	protected void renderListBackground(GuiGraphics guiGraphics) {
-		ListChrome.drawBackdrop(new VersionedMatrices(guiGraphics), this.getX(), this.getY(), this.getRight(), this.getBottom());
+		drawListSurface(new VersionedMatrices(guiGraphics), this.getX(), this.getY(), this.getRight(), this.getBottom());
 	}
 
 	@Override
 	protected void renderListSeparators(GuiGraphics guiGraphics) {
-		ListChrome.drawSeparators(new VersionedMatrices(guiGraphics), this.getX(), this.getY(), this.getRight(), this.getBottom());
+		drawListBorders(new VersionedMatrices(guiGraphics), this.getX(), this.getY(), this.getRight(), this.getBottom());
 	}
 
 	@Override
@@ -172,12 +208,12 @@ public abstract class UniformList<T extends ObjectSelectionList.Entry<T>> extend
 	*//*?} elif >=1.21.1 {*/
 	/*@Override
 	protected void renderListBackground(GuiGraphics guiGraphics) {
-		ListChrome.drawBackdrop(new VersionedMatrices(guiGraphics), this.getX(), this.getY(), this.getRight(), this.getBottom());
+		drawListSurface(new VersionedMatrices(guiGraphics), this.getX(), this.getY(), this.getRight(), this.getBottom());
 	}
 
 	@Override
 	protected void renderListSeparators(GuiGraphics guiGraphics) {
-		ListChrome.drawSeparators(new VersionedMatrices(guiGraphics), this.getX(), this.getY(), this.getRight(), this.getBottom());
+		drawListBorders(new VersionedMatrices(guiGraphics), this.getX(), this.getY(), this.getRight(), this.getBottom());
 	}
 
 	@Override
@@ -231,10 +267,13 @@ public abstract class UniformList<T extends ObjectSelectionList.Entry<T>> extend
 			return owner.getSelected() == this;
 		}
 
-		/** Draws the shared row chrome under the row's own content: selection first, then the hover wash an unselected row wears while the pointer is on it. */
+		/** Draws the shared row chrome under the row's own content; read-only lists stay completely quiet on hover. */
 		private void drawEntryChrome(VersionedMatrices matrices, int x, int y, int width, boolean hovered) {
-			if (isSelected()) ListChrome.drawSelection(matrices, x, y, width, owner.rowHeight(), owner.isFocused());
-			else if (hovered) ListChrome.drawHover(matrices, x, y, width, owner.rowHeight());
+			if (!owner.interactiveRows()) return;
+			int height = owner.rowHeight();
+			if (height >= 20) ListChrome.drawRow(matrices, x, y + 1, width, height - 2, isSelected(), hovered, true);
+			else if (isSelected()) ListChrome.drawSelection(matrices, x, y, width, height, owner.isFocused());
+			else if (hovered) ListChrome.drawHover(matrices, x, y, width, height);
 		}
 
 		/** Draws the row's content inside its raw rectangle [x, y, x + width, y + rowHeight]; absolute gui pixels. */

@@ -138,23 +138,41 @@ def unverified_countdown(case: TestCase) -> None:
         case.configure_server(connection_mode="HOLEPUNCH")
         case.stage_server_mod("amp-countdown-mod.jar", {"modId": "amp_countdown_mod", "version": "1.0.0", "marker": "lock"})
 
+    render = case.provider.capabilities.rendered_ui
     client = case.client("default")
     with case.step("boot server and client with real timers (fastTimers=false)"):
         case.server.start()
-        client.start(fast_timers=False)
+        client.start(fast_timers=False, render=render)
         case.server.wait_ready(timeout=float(case.settings["timeouts"]["serverStartSeconds"]))
         fp = wait_for_tls_fingerprint(case)
         bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
 
-    with case.step("verify ack checkbox starts disabled and unlocks after countdown"):
+    with case.step("verify download button starts locked and unlocks after countdown"):
         bridge.connect(f"{case.server.host}:{case.server.game_port}#amp1={fp}")
         bridge.wait_screen("PackConfirmScreen", timeout=60.0)
+        bridge.assert_layout_clean()
+        if case.provider.capabilities.rendered_ui:
+            time.sleep(0.25)
+            bridge.screenshot("pack_confirm_unverified")
         t0 = time.monotonic()
         g = bridge.gui()
-        ack_widgets = [w for w in (list(g.get("other") or ()) + list(g.get("buttons") or ())) if "automodpack.confirm.ack" in ({w.get("key")} | set(w.get("keys") or ()))]
-        assert ack_widgets, "Expected automodpack.confirm.ack checkbox on PackConfirmScreen"
-        assert ack_widgets[0].get("enabled") is False, "Ack checkbox must start locked while countdown runs"
-        bridge.click(Selector(key="automodpack.confirm.ack", enabled=True), timeout=20.0)
+        download_btns = [
+            b for b in (g.get("buttons") or ())
+            if "automodpack.firstConnect.download" in ({b.get("key")} | set(b.get("keys") or ()))
+            or str(b.get("text", "")).lower().startswith("download")
+        ]
+        assert download_btns, f"Expected Download button on PackConfirmScreen; buttons={g.get('buttons')}"
+        assert download_btns[0].get("enabled") is False, "Download button must start locked while countdown runs"
+        bridge.wait_until(
+            lambda s: any(
+                ("automodpack.firstConnect.download" in ({b.get("key")} | set(b.get("keys") or ()))
+                 or str(b.get("text", "")).lower().startswith("download"))
+                and b.get("enabled")
+                for b in (s.get("buttons") or ())
+            ),
+            timeout=20.0,
+            desc="download button unlock after countdown",
+        )
         elapsed = time.monotonic() - t0
         assert elapsed >= 7.0, f"Countdown unlocked too quickly ({elapsed:.1f}s)"
         client.stop(force=False)

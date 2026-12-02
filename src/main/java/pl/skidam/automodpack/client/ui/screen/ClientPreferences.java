@@ -15,4 +15,18 @@ final class ClientPreferences {
 	static void setPinnedModIds(List<String> pinnedModIds) {
 		ClientStorage.current().clientConfig().commit(current -> current.withPinnedModIds(pinnedModIds));
 	}
+
+	static boolean autoPruneStorage() {
+		var current = ClientStorage.current().clientConfig().current();
+		return current == null || current.autoPruneStorage;
+	}
+
+	static int autoPruneDays() {
+		var current = ClientStorage.current().clientConfig().current();
+		return current == null ? 30 : Math.max(0, current.autoPruneDays);
+	}
+
+	static void setAutoPruneStorage(boolean enabled) {
+		ClientStorage.current().clientConfig().commit(current -> current.withAutoPruneStorage(enabled));
+	}
 }

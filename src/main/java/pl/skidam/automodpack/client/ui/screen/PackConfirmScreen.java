@@ -20,6 +20,7 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.CheckboxWidget;
 import pl.skidam.automodpack.client.ui.widget.Countdown;
+import pl.skidam.automodpack.client.ui.widget.ListControlButton;
 import pl.skidam.automodpack.client.ui.widget.UnverifiedJarList;
 import pl.skidam.automodpack_core.client.Changelogs;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
@@ -36,9 +37,10 @@ import pl.skidam.automodpack_core.update.UpdatePreview;
 import pl.skidam.automodpack_core.utils.ActionAreaLayout;
 import pl.skidam.automodpack_core.utils.DownloadSource;
 
-/** Confirm before an update starts; the unverified-jar list and typed-ack gate appear only when unverified jars were selected. */
+/** Confirm before an update starts; unverified jars show a red-accented list and gate the primary button behind a read countdown. */
 public final class PackConfirmScreen extends VersionedScreen {
 	private static final int BODY = 420;
+	private static final int HEADER_BOTTOM = 44;
 	private static final int TIMER_SECONDS = 10;
 	private final ReviewPayload welcome;
 	private final PreviewPayload later;
@@ -53,17 +55,16 @@ public final class PackConfirmScreen extends VersionedScreen {
 	private final List<String> unverifiedPaths = new ArrayList<>();
 	private final List<UnverifiedJarList.UnverifiedFile> unverifiedFiles = new ArrayList<>();
 	private boolean keepExistingMods;
-	private boolean acknowledged;
 	private boolean launchWrites;
 	private boolean finished;
+	private Component primaryBaseLabel;
 	private AbstractWidget cancelButton;
 	private AbstractWidget primaryButton;
 	private CheckboxWidget leftoverCheckbox;
 	private CheckboxWidget launchWritesCheckbox;
-	private CheckboxWidget ackCheckbox;
-	private int ackReasonY = -1;
 	private String originFull = "";
-	private String originDisplay = "";
+	private String headerTitle = "";
+	private String headerSubtitle = "";
 
 	/** First-install confirm; every selected jar matched Modrinth or CurseForge unless unverified jars were picked. */
 	public PackConfirmScreen(ReviewPayload payload) {
@@ -113,84 +114,99 @@ public final class PackConfirmScreen extends VersionedScreen {
 	protected void init() {
 		super.init();
 		originFull = firstInstall ? welcome.origin() : "";
-		originDisplay = truncateToWidth(this.font, PackConfirmCopy.displayOrigin(originFull), panelWidth(BODY) - 8);
 		refreshUnverifiedFiles();
-		if (unverified) {
-			// The risk read rearms while the player has not consented yet, so returning from a sub-screen
-			// restarts the countdown; a given acknowledgement survives coming back from review or history.
-			if (unverifiedPaths.isEmpty() || acknowledged) countdown.finish();
-			else countdown.restart();
-		} else {
-			countdown.finish();
-		}
+		if (unverified && !unverifiedPaths.isEmpty()) countdown.restart();
+		else countdown.finish();
 
-		boolean leftover = firstInstall && welcome.firstInstallLocalModPaths().size() > 0;
+		headerTitle = this.title.getString();
+		headerSubtitle = buildHeaderSubtitle();
+
+		boolean leftover = firstInstall && !welcome.firstInstallLocalModPaths().isEmpty();
 		boolean customize = PackConfirmCopy.canCustomize(target().manifest());
 		boolean notes = firstInstall
 				? Changelogs.hasNotes(welcome.patchNotes())
 				: laterPreview != null && Changelogs.hasNotes(laterPreview.journal());
+		boolean canRetry = unverified && !unreachableProviders().isEmpty() && actions != null && actions.retrySourceLookup() != null;
 
-		ActionDefinition historyAction = notes ? optionalAction(VersionedText.text("automodpack.management.history"), button -> openHistory()) : null;
-		ActionDefinition customizeAction = customize ? optionalAction(PackConfirmCopy.customizeLabel(), button -> customize()) : null;
-		ActionDefinition retryAction = unverified && !unreachableProviders().isEmpty() && actions != null && actions.retrySourceLookup() != null
-				? optionalAction(VersionedText.text("automodpack.confirm.retryVerification"), button -> retryVerification())
-				: null;
+		int rightX = panelLeft(BODY) + panelWidth(BODY);
+		if (notes) {
+			Component historyText = VersionedText.text("automodpack.management.history");
+			int w = Math.max(54, this.font.width(historyText) + 14);
+			rightX -= w;
+			this.addRenderableWidget(ListControlButton.label(this.font, rightX, 12, w, 16, historyText, button -> openHistory()));
+			rightX -= 4;
+		}
+		if (canRetry) {
+			Component retryText = VersionedText.text("automodpack.confirm.retryVerification");
+			int w = Math.max(64, this.font.width(retryText) + 14);
+			rightX -= w;
+			this.addRenderableWidget(ListControlButton.label(this.font, rightX, 12, w, 16, retryText, button -> retryVerification()));
+		}
+
 		Component cancelLabel = VersionedText.text(firstInstall ? "automodpack.firstConnect.cancel" : "automodpack.back");
-		Component primaryLabel = VersionedText.text(firstInstall ? "automodpack.firstConnect.download" : UpdatePreviewScreen.actionKey(laterPreview.mode()));
+		primaryBaseLabel = VersionedText.text(firstInstall ? "automodpack.firstConnect.download" : UpdatePreviewScreen.actionKey(laterPreview.mode()));
 		ActionDefinition cancelAction = secondaryAction(cancelLabel, button -> cancel());
+		ActionDefinition customizeAction = customize ? optionalAction(PackConfirmCopy.customizeLabel(), button -> customize()) : null;
 		ActionDefinition reviewAction = optionalAction(VersionedText.text("automodpack.browser.reviewFiles"), button -> openFiles());
-		ActionDefinition primaryDef = primaryAction(primaryLabel, button -> confirm());
-		List<ActionRow> rows = new ArrayList<>();
-		// History, Customize, and Retry check are all compact optional actions: one shared row instead of three full-width ones.
-		List<ActionDefinition> auxiliary = new ArrayList<>();
-		if (historyAction != null) auxiliary.add(historyAction);
-		if (customizeAction != null) auxiliary.add(customizeAction);
-		if (retryAction != null) auxiliary.add(retryAction);
-		if (!auxiliary.isEmpty()) rows.add(actionRow(ActionAreaLayout.RowKind.AUXILIARY, auxiliary.toArray(ActionDefinition[]::new)));
-		rows.add(actionRow(ActionAreaLayout.RowKind.FOOTER, cancelAction, reviewAction, primaryDef));
-		ActionRow[] rowArray = rows.toArray(ActionRow[]::new);
-		this.addActionArea(ActionAreaLayout.FOOTER_RAIL, this.height - 28, rowArray);
-		// The consent choices live in the body next to the text they belong to; layoutBody places them.
+		ActionDefinition primaryDef = primaryAction(primaryBaseLabel, button -> confirm());
+
+		List<ActionDefinition> footerActions = new ArrayList<>();
+		footerActions.add(cancelAction);
+		if (customizeAction != null) footerActions.add(customizeAction);
+		footerActions.add(reviewAction);
+		footerActions.add(primaryDef);
+		ActionRow footer = actionRow(ActionAreaLayout.RowKind.FOOTER, footerActions.toArray(ActionDefinition[]::new));
+		this.addActionArea(BODY, this.height - 28, footer);
+
+		int bodyLeft = panelLeft(BODY);
+		int bodyWidth = panelWidth(BODY);
+
 		leftoverCheckbox = null;
 		if (leftover) {
-			leftoverCheckbox = new CheckboxWidget(this.font, 0, 0, panelWidth(BODY), PackConfirmCopy.leftoverLabel(welcome.firstInstallLocalModPaths().size()), keepExistingMods, value -> {
+			leftoverCheckbox = new CheckboxWidget(this.font, bodyLeft, 0, bodyWidth, PackConfirmCopy.leftoverLabel(welcome.firstInstallLocalModPaths().size()), keepExistingMods, value -> {
 				keepExistingMods = value;
 				actions.setFirstInstallLocalModCleanup().accept(!keepExistingMods);
-				// The checkbox label is constant now; the rebuild only refreshes the existing-mods summary line.
 				rebuild();
 			});
 			String joined = String.join("\n", wrapToWidth(this.font, String.join(", ", welcome.firstInstallLocalModPaths()), 240, 8));
 			VersionedScreen.setTooltip(leftoverCheckbox, VersionedText.text("automodpack.confirm.leftoverTooltip", joined));
 			this.addRenderableWidget(leftoverCheckbox);
 		}
-		ackCheckbox = null;
-		if (unverified) {
-			ackCheckbox = new CheckboxWidget(this.font, 0, 0, panelWidth(BODY), PackConfirmCopy.ackLabel(), acknowledged, this::onAckToggled);
-			// The risk acknowledgement stays locked until the read countdown ran out.
-			ackCheckbox.active = !countdown.running();
-			this.addRenderableWidget(ackCheckbox);
-		}
 		launchWritesCheckbox = null;
 		if (actions != null && unverified) {
-			launchWritesCheckbox = new CheckboxWidget(this.font, 0, 0, panelWidth(BODY), PackConfirmCopy.launchWritesLabel(), launchWrites, value -> {
+			launchWritesCheckbox = new CheckboxWidget(this.font, bodyLeft, 0, bodyWidth, PackConfirmCopy.launchWritesLabel(), launchWrites, value -> {
 				launchWrites = value;
 				actions.setLaunchWritesUnverified().accept(value);
 			});
+			VersionedScreen.setTooltip(launchWritesCheckbox, PackConfirmCopy.launchWritesTooltip());
 			this.addRenderableWidget(launchWritesCheckbox);
 		}
+
 		cancelButton = cancelAction.widget();
 		primaryButton = primaryDef.widget();
-		primaryButton.active = !unverified || (!countdown.running() && acknowledged);
-		if (unverified) {
-			// A real focus (not the deferred initial-focus request) keeps the highlighted state on every version.
-			this.setFocused(cancelButton);
-		}
+		updatePrimaryButton();
+		if (unverified) this.setFocused(cancelButton);
 
-		int bottomY = actionAreaTop(ActionAreaLayout.FOOTER_RAIL, this.height - 28, rowArray);
-		layoutBody(bottomY);
+		int footerTop = actionAreaTop(BODY, this.height - 28, footer);
+		layoutBody(footerTop);
 	}
 
-	/** Snapshots the unverified set; the lookup settles before this screen opens, so the set never moves while it is open. */
+	private String buildHeaderSubtitle() {
+		List<String> parts = new ArrayList<>();
+		String origin = PackConfirmCopy.displayOrigin(originFull);
+		if (!origin.isBlank()) parts.add(origin);
+		String packName = target().manifest().modpackName();
+		if (!packName.isBlank()) parts.add("\"" + truncateToWidth(this.font, packName, 140) + "\"");
+		int fileCount = target().flatTarget().list == null ? 0 : target().flatTarget().list.size();
+		parts.add(UiFormat.plural(fileCount, "automodpack.confirm.fileCount").getString());
+		if (firstInstall && welcome.uncachedTargetBytes().isPresent()) {
+			parts.add(VersionedText.str("automodpack.browser.downloadCost", UiFormat.formatSize(welcome.uncachedTargetBytes().getAsLong())));
+		} else {
+			parts.add(UiFormat.formatSize(PackConfirmCopy.selectedBytes(target())));
+		}
+		return String.join(" · ", parts);
+	}
+
 	private void refreshUnverifiedFiles() {
 		List<String> currentPaths = unverifiedJarPaths();
 		unverifiedPaths.clear();
@@ -199,188 +215,106 @@ public final class PackConfirmScreen extends VersionedScreen {
 		for (String path : currentPaths) unverifiedFiles.add(new UnverifiedJarList.UnverifiedFile(path, PackConfirmCopy.selectedJarSize(target(), path)));
 	}
 
-	/** The acknowledge checkbox is inactive until the read timer ran out, so a flip is always a real consent. */
-	private void onAckToggled(boolean value) {
-		acknowledged = value;
-		if (primaryButton != null) primaryButton.active = acknowledged;
+	private void updatePrimaryButton() {
+		if (primaryButton == null) return;
+		boolean locked = unverified && !unverifiedPaths.isEmpty() && countdown.running();
+		primaryButton.active = !locked;
+		if (locked) {
+			primaryButton.setMessage(primaryBaseLabel.copy().append(" (" + countdown.secondsRemaining() + "s)"));
+		} else {
+			primaryButton.setMessage(primaryBaseLabel);
+		}
 	}
 
 	private void layoutBody(int footerTop) {
+		int bodyLeft = panelLeft(BODY);
+		int bodyWidth = panelWidth(BODY);
+		int wrapWidth = Math.max(1, bodyWidth - 16);
+
+		// Pin checkboxes left-aligned above the footer rail so every box shares one clean left edge.
+		int contentBottom = footerTop - 6;
+		if (launchWritesCheckbox != null) {
+			contentBottom -= launchWritesCheckbox.boxHeight();
+			launchWritesCheckbox.moveTo(bodyLeft, contentBottom);
+			contentBottom -= 6;
+		}
+		if (leftoverCheckbox != null) {
+			contentBottom -= leftoverCheckbox.boxHeight();
+			leftoverCheckbox.moveTo(bodyLeft, contentBottom);
+			contentBottom -= 6;
+		}
+
 		if (!unverified) {
-			layoutMatchedBody(footerTop);
-			return;
-		}
-		int bottomY = footerTop - 4;
-		int wrapWidth = Math.max(1, panelWidth(BODY) - 8);
-		List<MutableComponent> topLines = new ArrayList<>();
-		if (firstInstall) {
-			topLines.addAll(wrapWithHighlight(this.font, PackConfirmCopy.intro(originDisplay), originDisplay, wrapWidth, ChatFormatting.YELLOW, ChatFormatting.BOLD));
-			topLines.add(blankLine());
-		}
-		appendStatLines(topLines, wrapWidth);
-		topLines.add(blankLine());
-		appendSourceLines(topLines, wrapWidth);
-		topLines.add(blankLine());
-		List<MutableComponent> bottomLines = new ArrayList<>();
-		if (!unreachableProviders().isEmpty()) {
-			bottomLines.addAll(wrapParagraph(this.font, PackConfirmCopy.unreachableNotice(unreachableProviders()), wrapWidth, ChatFormatting.YELLOW));
-			bottomLines.add(blankLine());
-		}
-		bottomLines.addAll(wrapParagraph(this.font, PackConfirmCopy.unverifiedExplain(), wrapWidth, ChatFormatting.RED));
-		bottomLines.add(blankLine());
-		bottomLines.addAll(wrapParagraph(this.font, PackConfirmCopy.computerRisk(), wrapWidth, ChatFormatting.RED));
-		bottomLines.add(blankLine());
-		bottomLines.addAll(wrapParagraph(this.font, PackConfirmCopy.sharedCommands(), wrapWidth, ChatFormatting.YELLOW));
-		if (laterPreview != null && laterPreview.mode() == UpdatePreview.Mode.ROLLBACK) {
-			bottomLines.add(blankLine());
-			bottomLines.addAll(wrapParagraph(this.font, VersionedText.str("automodpack.update.rollbackDetaches"), wrapWidth, ChatFormatting.YELLOW));
-		}
-
-		int topHeight = topLines.size() * LINE_HEIGHT;
-		int bottomHeight = bottomLines.size() * LINE_HEIGHT;
-		int consentHeight = (leftoverCheckbox == null ? 0 : ActionAreaLayout.SEAM + leftoverCheckbox.boxHeight())
-				+ (launchWritesCheckbox == null ? 0 : ActionAreaLayout.SEAM + launchWritesCheckbox.boxHeight())
-				+ (ackCheckbox == null ? 0 : ActionAreaLayout.SEAM + ackCheckbox.boxHeight());
-		int available = Math.max(LINE_HEIGHT, bottomY - 42);
-		int listRows = preferredListRows(available - topHeight - bottomHeight - consentHeight - 2 * ActionAreaLayout.SEAM);
-		int listHeight = listRows * UnverifiedJarList.ROW_HEIGHT;
-		int needed = topHeight + consentHeight + ActionAreaLayout.SEAM + listHeight + ActionAreaLayout.SEAM + bottomHeight;
-
-		if (needed > available) {
-			listRows = Math.max(3, listRows - 1);
-			listHeight = listRows * UnverifiedJarList.ROW_HEIGHT;
-			needed = topHeight + consentHeight + ActionAreaLayout.SEAM + listHeight + ActionAreaLayout.SEAM + bottomHeight;
-		}
-		if (needed <= available) {
-			// The whole assembly centers, so a short window never opens a hole between the blocks; the risk
-			// acknowledgement sits directly under the risk paragraphs it consents to.
-			int assemblyTop = 42 + (available - needed) / 2;
-			placeUnverifiedBody(assemblyTop, topLines, bottomLines, topHeight, listHeight, bottomHeight);
+			List<MutableComponent> lines = new ArrayList<>();
+			appendGroupLines(lines, wrapWidth);
+			appendExistingModsLine(lines, wrapWidth);
+			if (!lines.isEmpty()) lines.add(blankLine());
+			lines.addAll(wrapParagraph(this.font, PackConfirmCopy.matchedHonesty(), wrapWidth, ChatFormatting.WHITE));
+			lines.add(blankLine());
+			lines.addAll(wrapParagraph(this.font, PackConfirmCopy.computerRisk(), wrapWidth, ChatFormatting.GRAY));
+			lines.add(blankLine());
+			lines.addAll(wrapParagraph(this.font, PackConfirmCopy.sharedCommands(), wrapWidth, ChatFormatting.YELLOW));
+			int bodyHeight = Math.min(contentBottom - HEADER_BOTTOM, lines.size() * LINE_HEIGHT + 8);
+			int top = HEADER_BOTTOM + Math.max(0, (contentBottom - HEADER_BOTTOM - bodyHeight) / 2);
+			this.addScrollBody(BODY, top, top + bodyHeight, lines, false);
 			return;
 		}
 
-		int scrollBottom = pinConsentCheckboxes(bottomY);
-		List<MutableComponent> all = new ArrayList<>(topLines);
-		all.add(blankLine());
-		for (UnverifiedJarList.UnverifiedFile file : unverifiedFiles)
-			all.addAll(wrapParagraph(this.font, file.size() > 0 ? file.path() + " · " + UiFormat.formatSize(file.size()) : file.path(), wrapWidth, ChatFormatting.GRAY));
-		all.add(blankLine());
-		all.addAll(bottomLines);
-		this.addCenteredScrollBody(BODY, 42, scrollBottom, all);
-	}
-
-	/** Pins the consent checkboxes above the action rail when the body overflows; returns the scroll body's new bottom. */
-	private int pinConsentCheckboxes(int bottomY) {
-		int nextBottom = bottomY;
-		if (ackCheckbox != null) {
-			ackCheckbox.centerIn(panelLeft(BODY), panelWidth(BODY), nextBottom - ackCheckbox.boxHeight());
-			// The reason sits between the ack and whatever is stacked above it.
-			ackReasonY = ackCheckbox.yPosition() - 11;
-			nextBottom = ackCheckbox.yPosition() - 20;
-		}
-		if (launchWritesCheckbox != null) {
-			launchWritesCheckbox.centerIn(panelLeft(BODY), panelWidth(BODY), nextBottom - launchWritesCheckbox.boxHeight());
-			nextBottom = launchWritesCheckbox.yPosition() - ActionAreaLayout.SEAM;
-		}
-		if (leftoverCheckbox != null) {
-			leftoverCheckbox.centerIn(panelLeft(BODY), panelWidth(BODY), nextBottom - leftoverCheckbox.boxHeight());
-			nextBottom = leftoverCheckbox.yPosition() - ActionAreaLayout.SEAM;
-		}
-		return nextBottom;
-	}
-
-	/** The platform lookup has settled before this screen opens, so the unverified count is final and red. */
-	private void appendSourceLines(List<MutableComponent> lines, int wrapWidth) {
+		List<MutableComponent> warningLines = new ArrayList<>();
 		int jars = PackConfirmCopy.selectedJarCount(target());
-		lines.addAll(wrapParagraph(this.font, PackConfirmCopy.unverifiedCount(unverifiedPaths.size(), jars), wrapWidth, ChatFormatting.RED));
+		warningLines.addAll(wrapParagraph(this.font, PackConfirmCopy.unverifiedCount(unverifiedPaths.size(), jars), wrapWidth, ChatFormatting.RED));
+		if (!unreachableProviders().isEmpty()) {
+			warningLines.add(blankLine());
+			warningLines.addAll(wrapParagraph(this.font, PackConfirmCopy.unreachableNotice(unreachableProviders()), wrapWidth, ChatFormatting.YELLOW));
+		}
+		warningLines.add(blankLine());
+		warningLines.addAll(wrapParagraph(this.font, PackConfirmCopy.unverifiedExplain(), wrapWidth, ChatFormatting.GRAY));
+		warningLines.add(blankLine());
+		warningLines.addAll(wrapParagraph(this.font, PackConfirmCopy.computerRisk(), wrapWidth, ChatFormatting.RED));
+		if (laterPreview != null && laterPreview.mode() == UpdatePreview.Mode.ROLLBACK) {
+			warningLines.add(blankLine());
+			warningLines.addAll(wrapParagraph(this.font, VersionedText.str("automodpack.update.rollbackDetaches"), wrapWidth, ChatFormatting.YELLOW));
+		}
+		List<MutableComponent> metaLines = new ArrayList<>();
+		appendGroupLines(metaLines, wrapWidth);
+		appendExistingModsLine(metaLines, wrapWidth);
+		if (!metaLines.isEmpty()) {
+			warningLines.add(blankLine());
+			warningLines.addAll(metaLines);
+		}
+
+		int available = Math.max(LINE_HEIGHT * 4, contentBottom - HEADER_BOTTOM);
+		int jarRows = Math.min(Math.max(1, unverifiedFiles.size()), 5);
+		int jarListHeight = jarRows * UnverifiedJarList.ROW_HEIGHT + 2;
+		int gap = 14;
+		int warningHeight = Math.min(Math.max(LINE_HEIGHT * 3, available - jarListHeight - gap), warningLines.size() * LINE_HEIGHT + 4);
+		int totalHeight = jarListHeight + gap + warningHeight;
+		int top = HEADER_BOTTOM + Math.max(0, (available - totalHeight) / 2);
+
+		this.addRenderableWidget(new UnverifiedJarList(this.minecraft, this.width, this.height, bodyWidth, top, top + jarListHeight, unverifiedFiles));
+		this.addScrollBody(BODY, top + jarListHeight + gap, top + totalHeight, warningLines, false);
 	}
 
-	/** The matched layout: one centered scroll body between the pinned title and the action area. */
-	private void layoutMatchedBody(int footerTop) {
-		int wrapWidth = Math.max(1, panelWidth(BODY) - 8);
-		List<MutableComponent> lines = new ArrayList<>();
-		lines.addAll(wrapWithHighlight(this.font, PackConfirmCopy.intro(originDisplay), originDisplay, wrapWidth, ChatFormatting.YELLOW, ChatFormatting.BOLD));
-		lines.add(blankLine());
-		appendStatLines(lines, wrapWidth);
-		lines.add(blankLine());
-		lines.addAll(wrapParagraph(this.font, PackConfirmCopy.matchedHonesty(), wrapWidth));
-		lines.add(blankLine());
-		lines.addAll(wrapParagraph(this.font, PackConfirmCopy.computerRisk(), wrapWidth));
-		lines.add(blankLine());
-		lines.addAll(wrapParagraph(this.font, PackConfirmCopy.sharedCommands(), wrapWidth, ChatFormatting.YELLOW));
-		int bodyFooter = footerTop;
-		if (launchWritesCheckbox != null) {
-			launchWritesCheckbox.centerIn(panelLeft(BODY), panelWidth(BODY), bodyFooter - ActionAreaLayout.SEAM - launchWritesCheckbox.boxHeight());
-			bodyFooter = launchWritesCheckbox.yPosition();
+	private void appendGroupLines(List<MutableComponent> lines, int wrapWidth) {
+		if (target().manifest().hasChoosableGroups()) {
+			String included = PackConfirmCopy.includedGroups(target());
+			if (!included.isEmpty()) lines.addAll(wrapParagraph(this.font, included, wrapWidth, ChatFormatting.GREEN));
 		}
-		if (leftoverCheckbox != null) {
-			leftoverCheckbox.centerIn(panelLeft(BODY), panelWidth(BODY), bodyFooter - ActionAreaLayout.SEAM - leftoverCheckbox.boxHeight());
-			bodyFooter = leftoverCheckbox.yPosition();
-		}
-		DialogColumn column = layoutDialogColumn(42, bodyFooter, lines.size() * LINE_HEIGHT, 0);
-		this.addCenteredScrollBody(BODY, column.bodyTop(), column.bodyBottom(), lines);
+		String stale = PackConfirmCopy.staleRequestedGroups(target());
+		if (!stale.isEmpty()) lines.addAll(wrapParagraph(this.font, stale, wrapWidth, ChatFormatting.RED));
+		String unavailable = PackConfirmCopy.requestedUnavailableGroups(target());
+		if (!unavailable.isEmpty()) lines.addAll(wrapParagraph(this.font, unavailable, wrapWidth, ChatFormatting.RED));
 	}
 
-	private void appendStatLines(List<MutableComponent> lines, int wrapWidth) {
-		appendStat(lines, wrapWidth, PackConfirmCopy.selectedSummary(target()), ChatFormatting.GREEN);
-		// Where the jars come from: platform matches overlap, server-only equals the unverified set.
-		appendStat(lines, wrapWidth, PackConfirmCopy.sourceCounts(firstInstall ? welcome.sourceCounts() : later.sourceCounts()), ChatFormatting.GRAY);
-		// Same stat the update preview shows: what the local store still misses of the announced content.
-		if (firstInstall) {
-			if (welcome.uncachedTargetBytes().isPresent()) {
-				appendStat(lines, wrapWidth,
-						VersionedText.text("automodpack.firstConnect.downloadSummary", UiFormat.formatSize(welcome.uncachedTargetBytes().getAsLong()), UiFormat.formatSize(PackConfirmCopy.selectedBytes(target())))
-								.getString(),
-						ChatFormatting.GRAY);
-			}
-		}
-		appendStat(lines, wrapWidth, PackConfirmCopy.existingMods(keepExistingMods, firstInstall ? welcome.firstInstallLocalModPaths().size() : 0), keepExistingMods ? ChatFormatting.YELLOW : ChatFormatting.GRAY);
-		appendStat(lines, wrapWidth, PackConfirmCopy.requestedGroups(target()), ChatFormatting.WHITE);
-		appendStat(lines, wrapWidth, PackConfirmCopy.includedGroups(target()), ChatFormatting.WHITE);
-		appendStat(lines, wrapWidth, PackConfirmCopy.staleRequestedGroups(target()), ChatFormatting.RED);
-		appendStat(lines, wrapWidth, PackConfirmCopy.requestedUnavailableGroups(target()), ChatFormatting.RED);
-	}
-
-	private void appendStat(List<MutableComponent> lines, int wrapWidth, String text, ChatFormatting style) {
-		if (text.isEmpty()) return;
-		lines.addAll(wrapParagraph(this.font, text, wrapWidth, style));
-	}
-
-	private void placeUnverifiedBody(int topY, List<MutableComponent> topLines, List<MutableComponent> bottomLines, int topHeight, int listHeight, int bottomHeight) {
-		int y = topY;
-		this.addCenteredScrollBody(BODY, y, y + topHeight, topLines);
-		y += topHeight;
-		if (leftoverCheckbox != null) {
-			y += ActionAreaLayout.SEAM;
-			leftoverCheckbox.centerIn(panelLeft(BODY), panelWidth(BODY), y);
-			y += leftoverCheckbox.boxHeight();
-		}
-		y += ActionAreaLayout.SEAM;
-		this.addRenderableWidget(new UnverifiedJarList(this.minecraft, this.width, this.height, panelWidth(BODY), y, y + listHeight, unverifiedFiles));
-		y += listHeight + ActionAreaLayout.SEAM;
-		this.addCenteredScrollBody(BODY, y, y + bottomHeight, bottomLines);
-		y += bottomHeight;
-		if (launchWritesCheckbox != null) {
-			y += ActionAreaLayout.SEAM;
-			launchWritesCheckbox.centerIn(panelLeft(BODY), panelWidth(BODY), y);
-			y += launchWritesCheckbox.boxHeight();
-		}
-		if (ackCheckbox != null) {
-			y += ActionAreaLayout.SEAM;
-			ackCheckbox.centerIn(panelLeft(BODY), panelWidth(BODY), y);
-			ackReasonY = y + ackCheckbox.boxHeight() + 2;
-		}
-	}
-
-	private int preferredListRows(int freeHeight) {
-		int prefer = freeHeight >= UnverifiedJarList.ROW_HEIGHT * 4 ? 4 : 3;
-		int maxBySpace = Math.max(3, freeHeight / UnverifiedJarList.ROW_HEIGHT);
-		return Math.max(3, Math.min(6, Math.min(prefer, maxBySpace)));
+	private void appendExistingModsLine(List<MutableComponent> lines, int wrapWidth) {
+		if (!firstInstall) return;
+		String existing = PackConfirmCopy.existingMods(keepExistingMods, welcome.firstInstallLocalModPaths().size());
+		if (!existing.isEmpty()) lines.addAll(wrapParagraph(this.font, existing, wrapWidth, keepExistingMods ? ChatFormatting.YELLOW : ChatFormatting.GRAY));
 	}
 
 	private void confirm() {
 		if (finished && (actions == null || !actions.reviewActive().getAsBoolean() || actions.cancelledByPlayer().getAsBoolean())) return;
-		if (unverified && (!acknowledged || countdown.running())) return;
+		if (unverified && !unverifiedPaths.isEmpty() && countdown.running()) return;
 		if (firstInstall) {
 			if (!actions.reviewActive().getAsBoolean()) return;
 			finished = true;
@@ -427,7 +361,6 @@ public final class PackConfirmScreen extends VersionedScreen {
 	private void openHistory() {
 		var history = firstInstall ? welcome.patchNotes() : laterPreview.journal();
 		String name = target().manifest().modpackName();
-		// The journal is the server's timeline, so no entry of a pending preview is installed yet.
 		ScreenImpl.setScreen(new ContentHistoryScreen(this, new HistoryViewRequest(history, -1, name, () -> {})));
 	}
 
@@ -447,8 +380,7 @@ public final class PackConfirmScreen extends VersionedScreen {
 	public void tick() {
 		super.tick();
 		countdown.tick();
-		if (!countdown.running() && ackCheckbox != null) ackCheckbox.active = true;
-		if (primaryButton != null) primaryButton.active = !unverified || (!countdown.running() && acknowledged);
+		updatePrimaryButton();
 		if (firstInstall) {
 			if (actions.reviewCancelled().getAsBoolean()) {
 				finished = true;
@@ -463,15 +395,10 @@ public final class PackConfirmScreen extends VersionedScreen {
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		String name = target().manifest().modpackName().isBlank() ? "AutoModpack" : target().manifest().modpackName();
-		drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, name, panelWidth(BODY))).withStyle(ChatFormatting.WHITE), this.width / 2, 14, TextColors.WHITE);
-		// The disabled primary needs its reason on screen: the countdown while the risk read runs, the checkbox after it.
-		if (!finished && !unverifiedPaths.isEmpty() && !acknowledged) {
-			// The reason travels with the risk box: under it in the centered assembly, above it when pinned.
-			int reasonY = ackReasonY >= 0 ? ackReasonY : this.height - 40;
-			if (countdown.running()) drawCountdown(matrices, VersionedText.text("automodpack.confirm.ackCountdown", countdown.secondsRemaining()), reasonY);
-			else drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.confirm.ackUnlock").withStyle(ChatFormatting.GRAY), this.width / 2, reasonY, TextColors.WHITE);
-		}
+		drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, headerTitle, panelWidth(BODY) - 140)).withStyle(ChatFormatting.BOLD),
+				this.width / 2, 12, TextColors.WHITE);
+		drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, headerSubtitle, panelWidth(BODY))).withStyle(ChatFormatting.GRAY),
+				this.width / 2, 26, TextColors.WHITE);
 	}
 
 	@Override

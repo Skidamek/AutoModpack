@@ -711,6 +711,47 @@ public class VersionedScreen extends Screen {
 	}
 	/*?}*/
 
+	// Shared deferred-busy state so every async screen button uses one consistent, non-flashing, non-layout-shifting indicator.
+	private static final long BUSY_DEFER_MILLIS = 500L;
+	private boolean busyPending;
+	private boolean busyShown;
+	private long busyStartedAt;
+
+	protected final void beginBusy() {
+		busyPending = true;
+		busyShown = false;
+		busyStartedAt = System.currentTimeMillis();
+	}
+
+	protected final void endBusy() {
+		busyPending = false;
+		busyShown = false;
+	}
+
+	protected final boolean isBusy() {
+		return busyPending;
+	}
+
+	protected final boolean isBusyVisible() {
+		return busyShown;
+	}
+
+	/** Advances the deferred busy timer; calls {@code onVisible} once when the indicator crosses 500ms. */
+	protected final void tickBusy(Runnable onVisible) {
+		if (!busyPending || busyShown || System.currentTimeMillis() - busyStartedAt < BUSY_DEFER_MILLIS) return;
+		busyShown = true;
+		if (onVisible != null) onVisible.run();
+	}
+
+	/** Draws a calm, fixed-position animated busy indicator without shifting any widgets or scroll content. */
+	protected final void drawBusyStatus(VersionedMatrices matrices, int y) {
+		if (!busyShown) return;
+		int dots = (int) (((System.currentTimeMillis() - busyStartedAt) / 350L) % 3L) + 1;
+		String base = VersionedText.str("automodpack.packDetails.working").replaceAll("\\.+$", "");
+		String text = base + ".".repeat(dots);
+		drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(text).withStyle(ChatFormatting.YELLOW), this.width / 2, y, TextColors.WHITE);
+	}
+
 	/*? if >= 1.21.9 {*/
 	@Override
 	public boolean keyPressed(KeyEvent event) {

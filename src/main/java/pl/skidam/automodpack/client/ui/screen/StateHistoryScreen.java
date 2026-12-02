@@ -13,18 +13,24 @@ import java.util.concurrent.Future;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.client.ui.TextColors;
+import pl.skidam.automodpack.client.ui.UiFormat;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
+import pl.skidam.automodpack.client.ui.widget.ListChrome;
+import pl.skidam.automodpack.client.ui.widget.ListControlButton;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
 import pl.skidam.automodpack_core.screen.ScreenManager;
+import pl.skidam.automodpack_core.update.ClientGenerationStore;
+import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Snapshot;
 import pl.skidam.automodpack_core.update.InstanceTree.TrackedFile;
 import pl.skidam.automodpack_core.update.StateHistory;
@@ -36,6 +42,10 @@ import pl.skidam.automodpack_core.utils.ActionAreaLayout;
  * first. Forget drops older snapshots.
  */
 public final class StateHistoryScreen extends VersionedScreen {
+	private static final int PANEL_WIDTH = 500;
+	private static final int STORAGE_BAR_TOP = 38;
+	private static final int STORAGE_BAR_HEIGHT = 28;
+	private static final int TIMELINE_TOP = 72;
 	private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault());
 
 	private enum Mode {
@@ -63,6 +73,11 @@ public final class StateHistoryScreen extends VersionedScreen {
 	private boolean closed;
 	private boolean restoreArmed;
 	private boolean forgetArmed;
+	private boolean compactArmed;
+	private boolean autoPrune = ClientPreferences.autoPruneStorage();
+	private ClientObjectStore.StorageReport storageReport;
+	private String storageFeedback;
+	private boolean storageFeedbackWarn;
 	private WorkResult result = WorkResult.NONE;
 	private Map<String, String> packNames = Map.of();
 	private Future<?> load;
@@ -83,6 +98,38 @@ public final class StateHistoryScreen extends VersionedScreen {
 	}
 
 	private void initTimeline() {
+		int panelLeft = panelLeft(PANEL_WIDTH);
+		int panelWidth = panelWidth(PANEL_WIDTH);
+
+		// Compact storage controls on the right side of the storage header card.
+		int controlY = STORAGE_BAR_TOP + (STORAGE_BAR_HEIGHT - 16) / 2;
+		int rightX = panelLeft + panelWidth - 6;
+
+		Component compactLabel = VersionedText.text(compactArmed ? "automodpack.storage.confirmArmedShort" : "automodpack.storage.cleanupShort");
+		int compactW = Math.max(58, this.font.width(compactLabel) + 12);
+		rightX -= compactW;
+		ListControlButton compactBtn = ListControlButton.label(this.font, rightX, controlY, compactW, 16, compactLabel, press -> compactPressed());
+		compactBtn.active = !busy && !loading;
+		setTooltip(compactBtn, VersionedText.text("automodpack.storage.removes"));
+		this.addRenderableWidget(compactBtn);
+		rightX -= 4;
+
+		Component verifyLabel = VersionedText.text("automodpack.storage.verifyShort");
+		int verifyW = Math.max(46, this.font.width(verifyLabel) + 12);
+		rightX -= verifyW;
+		ListControlButton verifyBtn = ListControlButton.label(this.font, rightX, controlY, verifyW, 16, verifyLabel, press -> verifyStorage());
+		verifyBtn.active = !busy && !loading;
+		this.addRenderableWidget(verifyBtn);
+		rightX -= 4;
+
+		Component autoPruneLabel = VersionedText.text(autoPrune ? "automodpack.storage.autoPruneOn" : "automodpack.storage.autoPruneOff");
+		int autoPruneW = Math.max(82, this.font.width(autoPruneLabel) + 12);
+		rightX -= autoPruneW;
+		ListControlButton autoPruneBtn = ListControlButton.label(this.font, rightX, controlY, autoPruneW, 16, autoPruneLabel, press -> toggleAutoPrune());
+		autoPruneBtn.active = !busy;
+		setTooltip(autoPruneBtn, VersionedText.text("automodpack.storage.autoPruneTooltip", ClientPreferences.autoPruneDays(), StateHistory.AUTO_PRUNE_KEEP_SNAPSHOTS));
+		this.addRenderableWidget(autoPruneBtn);
+
 		ActionDefinition restore = primaryAction(VersionedText.text(restoreArmed ? "automodpack.stateHistory.restoreArmed" : "automodpack.stateHistory.restore"), press -> restoreState());
 		ActionDefinition filesAction = optionalAction(VersionedText.text("automodpack.stateHistory.files"), press -> openFiles());
 		ActionDefinition forget = optionalAction(VersionedText.text(forgetArmed ? "automodpack.stateHistory.forgetArmed" : "automodpack.stateHistory.forgetOlder"), press -> forgetOlder());
@@ -93,10 +140,80 @@ public final class StateHistoryScreen extends VersionedScreen {
 		List<Snapshot> newestFirst = reversed();
 		Snapshot selected = selectedEntry();
 		for (Snapshot entry : newestFirst) listRows.add(entryRow(entry));
-		this.timeline = this.addRenderableWidget(new RowListWidget(this.minecraft, this.width, this.height, this.width - 20, 0, 64, listBottom, 36, listRows, this::select, index -> openFiles()));
+		this.timeline = this.addRenderableWidget(new RowListWidget(this.minecraft, this.width, this.height, panelWidth, 0, TIMELINE_TOP, listBottom, 38, listRows, this::select, index -> openFiles()));
 		selectRow(this.timeline, newestFirst, selected);
 		this.timelineButtons = this.addActionArea(ActionAreaLayout.FOOTER_RAIL, this.height - 28, rows);
 		updateTimelineButtons();
+	}
+
+	private void toggleAutoPrune() {
+		autoPrune = !autoPrune;
+		ClientPreferences.setAutoPruneStorage(autoPrune);
+		compactArmed = false;
+		super.rebuild();
+	}
+
+	private void verifyStorage() {
+		if (busy || closed) return;
+		busy = true;
+		beginBusy();
+		compactArmed = false;
+		storageFeedback = null;
+		super.rebuild();
+		ScreenManager.background(() -> {
+			try {
+				ClientObjectStore.StorageReport report = controller.inspectStorage();
+				this.minecraft.execute(() -> {
+					if (closed) return;
+					busy = false;
+					endBusy();
+					storageReport = report;
+					boolean issues = report.missingReferencedObjectCount() > 0 || report.invalidReferencedObjectCount() > 0;
+					storageFeedbackWarn = issues;
+					storageFeedback = VersionedText.str("automodpack.storage.verifySummary", report.validReferencedObjectCount(), report.referencedObjectCount(),
+							report.missingReferencedObjectCount() + report.invalidReferencedObjectCount());
+					super.rebuild();
+				});
+			} catch (Exception e) {
+				this.minecraft.execute(() -> fail(e));
+			}
+		});
+	}
+
+	private void compactPressed() {
+		if (busy || closed) return;
+		if (!compactArmed) {
+			compactArmed = true;
+			restoreArmed = false;
+			forgetArmed = false;
+			super.rebuild();
+			return;
+		}
+		busy = true;
+		beginBusy();
+		compactArmed = false;
+		storageFeedback = null;
+		super.rebuild();
+		ScreenManager.background(() -> {
+			try {
+				ClientGenerationStore.CompactionResult compacted = controller.compactStorage();
+				ClientObjectStore.StorageReport after = compacted.collection().after();
+				long freed = Math.max(0L, compacted.collection().before().objectBytes() - after.objectBytes()) + compacted.collection().deletedStagingBytes();
+				this.minecraft.execute(() -> {
+					if (closed) return;
+					busy = false;
+					endBusy();
+					storageReport = after;
+					storageFeedbackWarn = false;
+					storageFeedback = VersionedText.str("automodpack.storage.cleanedSummary", UiFormat.formatSize(freed));
+					loading = true;
+					load = ScreenManager.background(this::loadEntries);
+					super.rebuild();
+				});
+			} catch (Exception e) {
+				this.minecraft.execute(() -> fail(e));
+			}
+		});
 	}
 
 	/** Selection changes update the actions in place: a rebuild would drop the list's scroll and break double-click detection. */
@@ -157,7 +274,16 @@ public final class StateHistoryScreen extends VersionedScreen {
 		int files = view == null ? 0 : view.tree().files().size();
 		String pack = entry.modpackId().isEmpty() ? "" : packNames.getOrDefault(entry.modpackId(), entry.modpackId());
 		String summary = VersionedText.str("automodpack.stateHistory.entrySummary", DATE_FORMAT.format(entry.createdAt()), pack, files, added, changed, removed);
-		return new RowListWidget.Row(List.of(title, VersionedText.literal(summary).withStyle(ChatFormatting.GRAY)));
+		StateHistory.Restorability state = view == null ? null : view.restorability();
+		Component badge = null;
+		int accent = 0;
+		if (state == StateHistory.Restorability.CURRENT) {
+			badge = VersionedText.text("automodpack.stateHistory.badgeCurrent").withStyle(ChatFormatting.GREEN);
+			accent = 0xFF4CAF50;
+		} else if (state == StateHistory.Restorability.NOT_KEPT) {
+			badge = VersionedText.text("automodpack.stateHistory.badgeNotKept").withStyle(ChatFormatting.GRAY);
+		}
+		return new RowListWidget.Row(List.of(title, VersionedText.literal(summary).withStyle(ChatFormatting.GRAY)), null, null, badge, accent);
 	}
 
 	private RowListWidget.Row fileRow(TrackedFile file, StateHistory.FileDiff diff) {
@@ -213,21 +339,23 @@ public final class StateHistoryScreen extends VersionedScreen {
 	private void loadEntries() {
 		try {
 			List<StateHistory.SnapshotView> loaded = controller.stateViews();
+			ClientObjectStore.StorageReport report = storageReport == null ? controller.inspectStorage() : storageReport;
 			Map<String, String> names = new HashMap<>();
 			for (StateHistory.SnapshotView view : loaded) {
 				String modpackId = view.snapshot().modpackId();
 				if (!modpackId.isEmpty()) names.putIfAbsent(modpackId, controller.packName(modpackId));
 			}
-			this.minecraft.execute(() -> loaded(loaded, names));
+			this.minecraft.execute(() -> loaded(loaded, names, report));
 		} catch (Exception e) {
 			this.minecraft.execute(() -> fail(e));
 		}
 	}
 
-	private void loaded(List<StateHistory.SnapshotView> loaded, Map<String, String> names) {
+	private void loaded(List<StateHistory.SnapshotView> loaded, Map<String, String> names, ClientObjectStore.StorageReport report) {
 		if (closed) return;
 		views = loaded;
 		packNames = names;
+		storageReport = report;
 		loading = false;
 		load = null;
 		if (selectedSeq == null && !loaded.isEmpty()) selectedSeq = loaded.get(loaded.size() - 1).snapshot().seq();
@@ -445,21 +573,48 @@ public final class StateHistoryScreen extends VersionedScreen {
 	}
 
 	@Override
+	public void tick() {
+		super.tick();
+		tickBusy(null);
+	}
+
+	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.stateHistory.title").withStyle(ChatFormatting.BOLD), this.width / 2, 12, TextColors.WHITE);
-		String description;
-		if (loading) description = VersionedText.str("automodpack.stateHistory.loading");
-		else if (mode == Mode.TIMELINE) description = VersionedText.str("automodpack.stateHistory.description", views == null ? 0 : views.size());
-		else description = VersionedText.str("automodpack.stateHistory.filesDescription", selectedFiles().size());
-		List<String> descriptionLines = wrapToWidth(this.font, description, this.width - 28, 2);
-		for (int index = 0; index < descriptionLines.size(); index++)
-			drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(descriptionLines.get(index)).withStyle(ChatFormatting.GRAY), this.width / 2, 28 + index * 12, TextColors.WHITE);
-		if (busy) drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.stateHistory.working").withStyle(ChatFormatting.YELLOW), this.width / 2, 52, TextColors.WHITE);
-		if (!loading && views != null && views.isEmpty())
-			drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.stateHistory.empty").withStyle(ChatFormatting.GRAY), this.width / 2, 88, TextColors.WHITE);
+		int left = panelLeft(PANEL_WIDTH);
+		int width = panelWidth(PANEL_WIDTH);
+		drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.management.timelineAndStorage").withStyle(ChatFormatting.BOLD), this.width / 2, 10, TextColors.WHITE);
+		String subtitle = loading
+				? VersionedText.str("automodpack.stateHistory.loading")
+				: mode == Mode.TIMELINE
+						? VersionedText.str("automodpack.stateHistory.shortDescription")
+						: VersionedText.str("automodpack.stateHistory.filesDescription", selectedFiles().size());
+		drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, subtitle, width)).withStyle(ChatFormatting.GRAY), this.width / 2, 23, TextColors.WHITE);
+
+		if (mode == Mode.TIMELINE) {
+			ListChrome.drawPanel(matrices, left, STORAGE_BAR_TOP, left + width, STORAGE_BAR_TOP + STORAGE_BAR_HEIGHT, 0);
+			String barText;
+			ChatFormatting barColor = ChatFormatting.WHITE;
+			if (isBusyVisible()) {
+				barText = VersionedText.str("automodpack.stateHistory.working");
+				barColor = ChatFormatting.YELLOW;
+			} else if (storageFeedback != null) {
+				barText = storageFeedback;
+				barColor = storageFeedbackWarn ? ChatFormatting.YELLOW : ChatFormatting.GREEN;
+			} else if (storageReport != null) {
+				barText = VersionedText.str("automodpack.storage.barSummary", UiFormat.formatSize(storageReport.objectBytes()), views == null ? 0 : views.size());
+			} else {
+				barText = VersionedText.str("automodpack.stateHistory.loading");
+				barColor = ChatFormatting.GRAY;
+			}
+			int maxBarText = Math.max(40, width - 220);
+			drawTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, barText, maxBarText)).withStyle(barColor), left + 8,
+					STORAGE_BAR_TOP + (STORAGE_BAR_HEIGHT - this.font.lineHeight) / 2, TextColors.WHITE);
+			if (!loading && views != null && views.isEmpty())
+				drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.stateHistory.empty").withStyle(ChatFormatting.GRAY), this.width / 2, TIMELINE_TOP + 24, TextColors.WHITE);
+		}
 		if (result != WorkResult.NONE)
-			drawCenteredTextWithShadow(matrices, this.font, VersionedText.text(result == WorkResult.RESTORED ? "automodpack.stateHistory.restoredTo" : "automodpack.stateHistory.savedTo").withStyle(ChatFormatting.GREEN),
-					this.width / 2, 52, TextColors.WHITE);
+			drawTextWithShadow(matrices, this.font, VersionedText.text(result == WorkResult.RESTORED ? "automodpack.stateHistory.restoredTo" : "automodpack.stateHistory.savedTo").withStyle(ChatFormatting.GREEN),
+					left + width - this.font.width(VersionedText.text(result == WorkResult.RESTORED ? "automodpack.stateHistory.restoredTo" : "automodpack.stateHistory.savedTo")), 12, TextColors.WHITE);
 	}
 
 	@Override

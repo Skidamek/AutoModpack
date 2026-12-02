@@ -22,6 +22,8 @@ import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.storage.GameDirectory;
+import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.update.RelayConsent;
 import pl.skidam.automodpack_core.utils.ActionAreaLayout;
 
 /** What this instance hosts to players joining its worlds; never an installed pack, so it lives on its own card. */
@@ -48,16 +50,51 @@ public final class HostingScreen extends VersionedScreen {
 		boolean generates = overview != null && overview.nextSource() instanceof HostSource.Generated && !busy;
 		MutableComponent generate = VersionedText.text("automodpack.hosting.generate");
 		MutableComponent preview = VersionedText.text("automodpack.hosting.preview");
-		ActionRow actions = actionRow(ActionAreaLayout.RowKind.AUXILIARY,
-				generates ? primaryAction(generate, press -> run(false)) : disabledAction(generate),
-				generates ? optionalAction(preview, press -> run(true)) : disabledAction(preview),
-				overview != null && overview.pinSuffix() != null
-						? optionalAction(VersionedText.text("automodpack.hosting.copyPin"), press -> Minecraft.getInstance().keyboardHandler.setClipboard(overview.pinSuffix()))
-						: disabledAction(VersionedText.text("automodpack.hosting.copyPin")));
+		String activeModpackId = activeModpackId();
+		List<ActionDefinition> rowDefs = new ArrayList<>();
+		if (!activeModpackId.isEmpty()) {
+			boolean relayed = isRelayed(activeModpackId);
+			rowDefs.add(optionalAction(VersionedText.text(relayed ? "automodpack.management.shareOn" : "automodpack.management.shareOff"),
+					press -> toggleRelay(activeModpackId, !relayed)));
+		}
+		rowDefs.add(generates ? primaryAction(generate, press -> run(false)) : disabledAction(generate));
+		rowDefs.add(generates ? optionalAction(preview, press -> run(true)) : disabledAction(preview));
+		rowDefs.add(overview != null && overview.pinSuffix() != null
+				? optionalAction(VersionedText.text("automodpack.hosting.copyPin"), press -> Minecraft.getInstance().keyboardHandler.setClipboard(overview.pinSuffix()))
+				: disabledAction(VersionedText.text("automodpack.hosting.copyPin")));
+		ActionRow actions = actionRow(ActionAreaLayout.RowKind.AUXILIARY, rowDefs.toArray(ActionDefinition[]::new));
 		ActionRow footer = actionRow(ActionAreaLayout.RowKind.FOOTER, secondaryAction(VersionedText.text("automodpack.back"), press -> ScreenImpl.setScreen(parent)));
 		int actionsTop = actionAreaTop(ActionAreaLayout.FOOTER_RAIL, this.height - 28, actions, footer);
-		addCenteredScrollBody(panelWidth(PANEL_WIDTH), 32, actionsTop - 8, lines());
+		addScrollBody(panelWidth(PANEL_WIDTH), 32, actionsTop - 8, lines(), false);
 		addActionArea(ActionAreaLayout.FOOTER_RAIL, this.height - 28, actions, footer);
+	}
+
+	private static String activeModpackId() {
+		try {
+			var state = ClientStorage.current().readActiveState();
+			return state == null || state.modpackId == null ? "" : state.modpackId;
+		} catch (Exception ignored) {
+			return "";
+		}
+	}
+
+	private static boolean isRelayed(String modpackId) {
+		try {
+			return RelayConsent.isRelayed(ClientStorage.current(), modpackId);
+		} catch (Exception ignored) {
+			return false;
+		}
+	}
+
+	private void toggleRelay(String modpackId, boolean allow) {
+		try {
+			RelayConsent.setRelayed(ClientStorage.current(), modpackId, allow);
+			overview = null;
+			busy = true;
+			rebuild();
+		} catch (Exception e) {
+			fail(e);
+		}
 	}
 
 	private List<MutableComponent> lines() {
@@ -92,10 +129,6 @@ public final class HostingScreen extends VersionedScreen {
 				lines.add(line);
 		}
 		for (MutableComponent line : wrapParagraph(this.font, VersionedText.str("automodpack.hosting.live"), panelWidth(PANEL_WIDTH), ChatFormatting.GRAY)) lines.add(line);
-		if (outcomeLine != null) {
-			lines.add(blankLine());
-			for (MutableComponent line : wrapParagraph(this.font, outcomeLine, panelWidth(PANEL_WIDTH), ChatFormatting.GREEN)) lines.add(line);
-		}
 		return lines;
 	}
 
@@ -118,11 +151,15 @@ public final class HostingScreen extends VersionedScreen {
 		if (closed) return;
 		overview = loaded;
 		busy = false;
+		endBusy();
 		rebuild();
 	}
 
 	private void run(boolean preview) {
+		if (busy) return;
 		busy = true;
+		beginBusy();
+		outcomeLine = null;
 		rebuild();
 		ScreenManager.background(() -> {
 			try {
@@ -136,6 +173,12 @@ public final class HostingScreen extends VersionedScreen {
 				this.minecraft.execute(() -> fail(e));
 			}
 		});
+	}
+
+	@Override
+	public void tick() {
+		super.tick();
+		tickBusy(null);
 	}
 
 	private static String describe(HostingDesk.Outcome outcome) {
@@ -156,12 +199,18 @@ public final class HostingScreen extends VersionedScreen {
 	private void fail(Exception exception) {
 		if (closed) return;
 		busy = false;
+		endBusy();
 		ScreenManager.failure(FailureRequest.of(exception, "automodpack.error.storage", FailureCategory.STORAGE, FailureDestination.CURRENT_SCREEN, null));
 	}
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
 		drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.hosting.title").withStyle(ChatFormatting.BOLD), this.width / 2, 16, TextColors.WHITE);
+		if (isBusyVisible()) drawBusyStatus(matrices, this.height - 64);
+		else
+			if (outcomeLine != null)
+				drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, outcomeLine, panelWidth(PANEL_WIDTH))).withStyle(ChatFormatting.GREEN),
+						this.width / 2, this.height - 64, TextColors.WHITE);
 	}
 
 	@Override

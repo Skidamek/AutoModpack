@@ -6,6 +6,7 @@ import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 
+import pl.skidam.automodpack.client.ui.widget.ListChrome;
 import pl.skidam.automodpack.init.Common;
 
 /*? if >=26.1 {*/
@@ -61,26 +62,34 @@ public final class VersionedIconButton extends Button {
 	/*? if >=26.1 {*/
 	@Override
 	protected void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-		this.extractDefaultSprite(graphics);
-		VersionedScreen.drawTexture(texture(), new VersionedMatrices(graphics), iconLeft(), iconTop(), 0, 0, spriteWidth, spriteWidth, spriteWidth, spriteWidth);
+		VersionedMatrices matrices = new VersionedMatrices(graphics);
+		if (this.active) this.extractDefaultSprite(graphics);
+		else ListChrome.drawControl(matrices, getX(), getY(), this.width, this.height, false, false);
+		VersionedScreen.drawTexture(texture(), matrices, iconLeft(), iconTop(), 0, 0, spriteWidth, spriteWidth, spriteWidth, spriteWidth);
 	}
 	/*?} elif >=1.21.11 {*/
 	/*@Override
 	public void renderContents(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
-		this.renderDefaultSprite(graphics);
-		VersionedScreen.drawTexture(texture(), new VersionedMatrices(graphics), iconLeft(), iconTop(), 0, 0, spriteWidth, spriteWidth, spriteWidth, spriteWidth);
+		VersionedMatrices matrices = new VersionedMatrices(graphics);
+		if (this.active) this.renderDefaultSprite(graphics);
+		else ListChrome.drawControl(matrices, getX(), getY(), this.width, this.height, false, false);
+		VersionedScreen.drawTexture(texture(), matrices, iconLeft(), iconTop(), 0, 0, spriteWidth, spriteWidth, spriteWidth, spriteWidth);
 	}
 	*//*?} elif >=1.20 {*/
 	/*@Override
 	protected void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
-		super.renderWidget(graphics, mouseX, mouseY, delta);
-		VersionedScreen.drawTexture(texture(), new VersionedMatrices(graphics), iconLeft(), iconTop(), 0, 0, spriteWidth, spriteWidth, spriteWidth, spriteWidth);
+		VersionedMatrices matrices = new VersionedMatrices(graphics);
+		if (this.active) super.renderWidget(graphics, mouseX, mouseY, delta);
+		else ListChrome.drawControl(matrices, getX(), getY(), this.width, this.height, false, false);
+		VersionedScreen.drawTexture(texture(), matrices, iconLeft(), iconTop(), 0, 0, spriteWidth, spriteWidth, spriteWidth, spriteWidth);
 	}
 	*//*?} else {*/
 	/*@Override
 	public void renderButton(PoseStack matrices, int mouseX, int mouseY, float delta) {
-		super.renderButton(matrices, mouseX, mouseY, delta);
-		VersionedScreen.drawTexture(texture(), new VersionedMatrices(), iconLeft(), iconTop(), 0, 0, spriteWidth, spriteWidth, spriteWidth, spriteWidth);
+		VersionedMatrices vm = new VersionedMatrices();
+		if (this.active) super.renderButton(matrices, mouseX, mouseY, delta);
+		else ListChrome.drawControl(vm, this.x, this.y, this.width, this.height, false, false);
+		VersionedScreen.drawTexture(texture(), vm, iconLeft(), iconTop(), 0, 0, spriteWidth, spriteWidth, spriteWidth, spriteWidth);
 	}
 	*//*?}*/
 

@@ -27,6 +27,7 @@
     "core.ServerDataMixin",
     "core.MusicTrackerMixin",
     "core.JoinMultiplayerScreenMixin",
+    "core.ShareToLanScreenMixin",
     "core.TitleScreenMixin",
     "dev.MinecraftMixin",
     "dev.ResourceLoadStateTrackerMixin",

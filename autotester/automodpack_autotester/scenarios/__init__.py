@@ -137,22 +137,15 @@ def accept_certificate_and_confirm(case: TestCase, bridge: BridgeClient, *, chec
         if name == "PackConfirmScreen":
             if check_layout:
                 bridge.assert_layout_clean()
-            g = bridge.gui()
-            all_widgets = list(g.get("other") or ()) + list(g.get("buttons") or ())
-            for w in all_widgets:
-                keys = {w.get("key")} | set(w.get("keys") or ())
-                if "automodpack.confirm.ack" in keys and not w.get("checked"):
-                    bridge.click(Selector(key="automodpack.confirm.ack", enabled=True), timeout=20.0)
-                    break
             for key in ("automodpack.firstConnect.download", "automodpack.update.apply", "automodpack.confirm"):
                 g = bridge.gui()
-                if any(key in ({b.get("key")} | set(b.get("keys") or ())) and b.get("enabled") for b in (g.get("buttons") or ())):
-                    bridge.click(Selector(role="button", key=key, enabled=True), timeout=10.0)
+                if any(key in ({b.get("key")} | set(b.get("keys") or ())) for b in (g.get("buttons") or ())):
+                    bridge.click(Selector(role="button", key=key, enabled=True), timeout=20.0)
                     return
             for label in ("download", "update", "apply", "continue"):
                 g = bridge.gui()
-                if any(label in str(b.get("text", "")).lower() and b.get("enabled") for b in (g.get("buttons") or ())):
-                    bridge.click(Selector(role="button", text=label, enabled=True), timeout=10.0)
+                if any(label in str(b.get("text", "")).lower() for b in (g.get("buttons") or ())):
+                    bridge.click(Selector(role="button", text=label, enabled=True), timeout=20.0)
                     return
         time.sleep(0.05)
     raise TimeoutError(f"Did not complete cert/confirm screens within {timeout}s; last screen={bridge.state().get('screenName')!r}")

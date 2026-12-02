@@ -1,0 +1,50 @@
+package pl.skidam.automodpack.mixin.core;
+
+import org.spongepowered.asm.mixin.Mixin;
+
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
+/*? if >=26.3 {*/
+import net.minecraft.client.gui.screens.WorldOptionsScreen;
+/*?} elif >=26.2 {*/
+/*import net.minecraft.client.gui.screens.MultiplayerOptionsScreen;
+*//*?} else {*/
+/*import net.minecraft.client.gui.screens.ShareToLanScreen;
+*//*?}*/
+import net.minecraft.network.chat.Component;
+
+import pl.skidam.automodpack.client.ScreenImpl;
+import pl.skidam.automodpack.client.ui.screen.HostingScreen;
+import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
+import pl.skidam.automodpack.client.ui.versioned.VersionedText;
+
+/** Adds a quiet Modpack hosting entry point to Minecraft's Open to LAN screen, the one place players host or relay a pack. */
+/*? if >=26.3 {*/
+@Mixin(WorldOptionsScreen.class)
+/*?} elif >=26.2 {*/
+/*@Mixin(MultiplayerOptionsScreen.class)
+*//*?} else {*/
+/*@Mixin(ShareToLanScreen.class)
+*//*?}*/
+public abstract class ShareToLanScreenMixin extends Screen {
+
+	protected ShareToLanScreenMixin(Component title) {
+		super(title);
+	}
+
+	@WrapMethod(method = "init")
+	private void automodpack$addHostingButton(Operation<Void> original) {
+		original.call();
+		int titleRight = (width + this.font.width(this.title)) / 2;
+		int rightWidth = Math.max(0, width - titleRight - 8);
+		int buttonWidth = Math.min(114, rightWidth);
+		if (buttonWidth < 68) return;
+		Button hostingButton = VersionedScreen.buttonWidget(width - buttonWidth - 4, 8, buttonWidth, 20,
+				VersionedText.text("automodpack.hosting.button"),
+				press -> ScreenImpl.setScreen(new HostingScreen(this)));
+		addRenderableWidget(hostingButton);
+	}
+}

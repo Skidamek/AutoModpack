@@ -9,6 +9,7 @@ import java.util.stream.Collectors;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ScreenImpl;
@@ -19,6 +20,7 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.CheckboxWidget;
+import pl.skidam.automodpack.client.ui.widget.ListControlButton;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.client.Changelogs;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
@@ -35,7 +37,7 @@ import pl.skidam.automodpack_core.utils.ActionAreaLayout;
 
 /** A concise confirmation screen. Detailed file changes open in the shared browser. */
 public final class UpdatePreviewScreen extends VersionedScreen {
-	private static final int PANEL_WIDTH = 600;
+	private static final int PANEL_WIDTH = 440;
 	private final Screen parent;
 	private final UpdatePreview preview;
 	private final String modpackName;
@@ -72,12 +74,19 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 	@Override
 	protected void init() {
 		super.init();
+		if (Changelogs.hasNotes(preview.journal())) {
+			Component historyText = VersionedText.text("automodpack.management.history");
+			int w = Math.max(54, this.font.width(historyText) + 14);
+			this.addRenderableWidget(ListControlButton.label(this.font, panelLeft(PANEL_WIDTH) + panelWidth(PANEL_WIDTH) - w, 12, w, 16, historyText, button -> openHistory()));
+		}
 		List<ActionRow> rows = buildRows();
 		ActionRow[] rowArray = rows.toArray(ActionRow[]::new);
 		List<MutableComponent> body = buildBodyLines();
+		int bodyLeft = panelLeft(PANEL_WIDTH);
+		int bodyWidth = panelWidth(PANEL_WIDTH);
 		localModsCheckbox = null;
 		if (showsLocalModsCheckbox()) {
-			localModsCheckbox = new CheckboxWidget(this.font, 0, 0, panelWidth(PANEL_WIDTH), PackConfirmCopy.leftoverLabel(preview.unownedLocalMods().size()),
+			localModsCheckbox = new CheckboxWidget(this.font, bodyLeft, 0, bodyWidth, PackConfirmCopy.leftoverLabel(preview.unownedLocalMods().size()),
 					!actions.localModArchive().getAsBoolean(), value -> actions.setLocalModCleanup().accept(!value));
 			String joined = String.join("\n", wrapToWidth(this.font, String.join(", ", preview.unownedLocalMods()), 240, 8));
 			VersionedScreen.setTooltip(localModsCheckbox, VersionedText.text("automodpack.confirm.leftoverTooltip", joined));
@@ -85,13 +94,12 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 		}
 		launchWritesCheckbox = null;
 		if (showsLaunchWritesCheckbox()) {
-			launchWritesCheckbox = new CheckboxWidget(this.font, 0, 0, panelWidth(PANEL_WIDTH), PackConfirmCopy.launchWritesLabel(), launchWrites, value -> actions.setLaunchWritesUnverified().accept(value));
+			launchWritesCheckbox = new CheckboxWidget(this.font, bodyLeft, 0, bodyWidth, PackConfirmCopy.launchWritesLabel(), launchWrites, value -> actions.setLaunchWritesUnverified().accept(value));
 			this.addRenderableWidget(launchWritesCheckbox);
 		}
 		int stack = 0;
 		if (launchWritesCheckbox != null) stack += ActionAreaLayout.SEAM + launchWritesCheckbox.boxHeight();
 		if (localModsCheckbox != null) stack += ActionAreaLayout.SEAM + localModsCheckbox.boxHeight();
-		// The origin takes the third header line when it is known, so the pack name always names its server.
 		int headerLines = origin.isBlank() ? 2 : 3;
 		DialogLayout layout = layoutDialogWithActions(28, headerLines * LINE_HEIGHT, body.size() * LINE_HEIGHT, stack, rowArray);
 		this.titleTop = layout.titleTop();
@@ -100,25 +108,22 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 		int nextTop = layout.actionsTop();
 		if (launchWritesCheckbox != null) {
 			nextTop -= ActionAreaLayout.SEAM + launchWritesCheckbox.boxHeight();
-			launchWritesCheckbox.centerIn(panelLeft(PANEL_WIDTH), panelWidth(PANEL_WIDTH), nextTop);
+			launchWritesCheckbox.centerIn(bodyLeft, bodyWidth, nextTop);
 		}
 		if (localModsCheckbox != null) {
 			nextTop -= ActionAreaLayout.SEAM + localModsCheckbox.boxHeight();
-			localModsCheckbox.centerIn(panelLeft(PANEL_WIDTH), panelWidth(PANEL_WIDTH), nextTop);
+			localModsCheckbox.centerIn(bodyLeft, bodyWidth, nextTop);
 		}
 		this.addCenteredScrollBody(PANEL_WIDTH, layout.column().bodyTop(), layout.column().bodyBottom(), body);
 	}
 
 	private List<ActionRow> buildRows() {
-		List<ActionRow> rows = new ArrayList<>();
-		if (Changelogs.hasNotes(preview.journal()))
-			rows.add(actionRow(ActionAreaLayout.RowKind.AUXILIARY, optionalAction(VersionedText.text("automodpack.management.history"), button -> openHistory())));
-		if (canCustomize()) rows.add(actionRow(ActionAreaLayout.RowKind.AUXILIARY, optionalAction(PackConfirmCopy.customizeLabel(), button -> customize())));
-		rows.add(actionRow(ActionAreaLayout.RowKind.FOOTER,
-				secondaryAction(VersionedText.text("automodpack.back"), button -> cancel()),
-				optionalAction(VersionedText.text("automodpack.browser.reviewFiles"), button -> openFiles()),
-				primaryAction(VersionedText.text(actionKey(mode)), button -> continueUpdate())));
-		return rows;
+		List<ActionDefinition> footer = new ArrayList<>();
+		footer.add(secondaryAction(VersionedText.text("automodpack.back"), button -> cancel()));
+		if (canCustomize()) footer.add(optionalAction(PackConfirmCopy.customizeLabel(), button -> customize()));
+		footer.add(optionalAction(VersionedText.text("automodpack.browser.reviewFiles"), button -> openFiles()));
+		footer.add(primaryAction(VersionedText.text(actionKey(mode)), button -> continueUpdate()));
+		return List.of(actionRow(ActionAreaLayout.RowKind.FOOTER, footer.toArray(ActionDefinition[]::new)));
 	}
 
 	private boolean showsLaunchWritesCheckbox() {

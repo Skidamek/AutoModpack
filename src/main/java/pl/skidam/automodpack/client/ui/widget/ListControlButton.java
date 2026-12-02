@@ -1,9 +1,12 @@
 package pl.skidam.automodpack.client.ui.widget;
 
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.network.chat.Component;
 
+import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
+import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 
 /*? if >=26.1 {*/
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -13,14 +16,26 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 /*import com.mojang.blaze3d.vertex.PoseStack;
 *//*?}*/
 
-/** A list control in the same neutral glass as its rows. */
-abstract class ListControlButton extends Button {
+/** A compact control in the same neutral glass as {@link ListChrome} rows. */
+public abstract class ListControlButton extends Button {
 	protected ListControlButton(int x, int y, int width, int height, Component message, OnPress onPress) {
 		/*? if <1.19.3 {*/
 		/*super(x, y, width, height, message, onPress);
 		*//*?} else {*/
 		super(x, y, width, height, message, onPress, DEFAULT_NARRATION);
 		/*?}*/
+	}
+
+	/** Creates a compact neutral-glass pill button with centered label text. */
+	public static ListControlButton label(Font font, int x, int y, int width, int height, Component message, OnPress onPress) {
+		return new ListControlButton(x, y, width, height, message, onPress) {
+			@Override
+			protected void drawContent(VersionedMatrices matrices, int left, int top, int width, int height, boolean highlighted) {
+				int color = !this.active ? ListChrome.TEXT_MUTED : highlighted ? TextColors.WHITE : ListChrome.TEXT_READONLY_TITLE;
+				int textY = top + (height - font.lineHeight) / 2;
+				VersionedScreen.drawCenteredTextWithShadow(matrices, font, getMessage().copy(), left + width / 2, textY, color);
+			}
+		};
 	}
 
 	/*? if >=26.1 {*/

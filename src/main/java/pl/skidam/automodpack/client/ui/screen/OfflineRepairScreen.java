@@ -168,6 +168,7 @@ public final class OfflineRepairScreen extends VersionedScreen {
 	private void apply(boolean updateAfterRepair) {
 		if (busy || closed || !hasRepairWork()) return;
 		busy = true;
+		beginBusy();
 		rebuild();
 		Set<String> editable = Set.copyOf(selectedEditablePaths);
 		Set<String> unowned = keepUnownedMods ? Set.of() : Set.copyOf(prepared.unownedModPaths());
@@ -196,6 +197,7 @@ public final class OfflineRepairScreen extends VersionedScreen {
 		selectedEditablePaths.retainAll(remaining);
 		keepUnownedMods = false;
 		busy = false;
+		endBusy();
 		rebuild();
 	}
 
@@ -220,6 +222,7 @@ public final class OfflineRepairScreen extends VersionedScreen {
 	private void fail(Exception exception) {
 		if (closed) return;
 		busy = false;
+		endBusy();
 		rebuild();
 		presentingFailure = true;
 		ScreenManager.failure(FailureRequest.of(exception, "automodpack.error.repair", FailureCategory.STORAGE, FailureDestination.CURRENT_SCREEN, null));
@@ -246,6 +249,12 @@ public final class OfflineRepairScreen extends VersionedScreen {
 	}
 
 	@Override
+	public void tick() {
+		super.tick();
+		tickBusy(null);
+	}
+
+	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
 		String title = VersionedText.str("automodpack.repair.titleNamed", modpackName);
 		drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, title, this.width - 20)).withStyle(ChatFormatting.BOLD), this.width / 2, 12, TextColors.WHITE);
@@ -269,7 +278,7 @@ public final class OfflineRepairScreen extends VersionedScreen {
 			String choices = VersionedText.str("automodpack.repair.choices", selectedEditablePaths.size(), prepared.editableResetCandidates().size());
 			drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, choices, this.width - 20)).withStyle(ChatFormatting.AQUA), this.width / 2, 54, TextColors.WHITE);
 		}
-		if (busy) drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.repair.working").withStyle(ChatFormatting.YELLOW), this.width / 2, statusBandTop(), TextColors.WHITE);
+		if (isBusyVisible()) drawBusyStatus(matrices, statusBandTop());
 		else if (receipt != null) {
 			String result = VersionedText.text("automodpack.repair.receipt", receipt.repairedCasObjects(), receipt.repairedMaterializedFiles(), receipt.resetEditableFiles(), receipt.archivedUnownedMods())
 					.getString();

@@ -111,6 +111,9 @@ def groups_ui(case: TestCase) -> None:
         bridge.connect(f"{case.server.host}:{case.server.game_port}#amp1={fp}")
         bridge.wait_screen("PackConfirmScreen", timeout=60.0)
         bridge.assert_layout_clean()
+        if render:
+            time.sleep(0.25)
+            bridge.screenshot("pack_confirm_matched")
         bridge.click(Selector(role="button", key="automodpack.confirm.customize", enabled=True), timeout=15.0)
         bridge.wait_screen("GroupSelectionScreen", timeout=30.0)
         bridge.assert_layout_clean()
@@ -219,3 +222,136 @@ def groups_ui(case: TestCase) -> None:
             time.sleep(0.25)
             bridge.screenshot("group_selection_platforms_row")
         client.stop(force=False)
+
+
+@scenario(
+    "ui-gallery",
+    description="Capture rendered screenshots of PackConfirm, InstalledModpacks, ModpackSettings, Timeline & Storage, and UpdatePreview",
+    groups=("ui",),
+)
+def ui_gallery(case: TestCase) -> None:
+    with case.step("stage server with groups"):
+        case.configure_server(
+            connection_mode="HOLEPUNCH",
+            overrides={
+                "modpack": {"name": "Skyward SMP", "auto-exclude-server-side-mods": "METADATA"},
+                "categories": {
+                    "shaders": {"name": "Shaders", "pick": "AT_MOST_ONE"},
+                    "extras": {"name": "Extras", "pick": "ANY"},
+                },
+                "groups": {
+                    "main": {"name": "Core", "selection": "REQUIRED", "from-server": []},
+                    "complementary": {"name": "Complementary Reimagined", "category": "shaders", "selection": "RECOMMENDED"},
+                    "bsl": {"name": "BSL Shaders", "category": "shaders", "selection": "OPTIONAL"},
+                    "minimap": {"name": "Xaero's Minimap", "category": "extras", "selection": "RECOMMENDED"},
+                    "zoom": {"name": "Zoomify", "category": "extras", "selection": "RECOMMENDED"},
+                    "audio": {"name": "Ambient Sounds", "category": "extras", "selection": "RECOMMENDED"},
+                },
+            },
+        )
+        for gid in ("main", "complementary", "bsl", "minimap", "zoom", "audio"):
+            _stage_group_file(case.server.server_dir, gid, f"{gid}-content\n")
+
+    render = case.provider.capabilities.rendered_ui
+    client = case.client("default")
+    with case.step("connect, screenshot PackConfirmScreen (matched), and install"):
+        case.server.start()
+        client.start(fast_timers=case.fast_timers, render=render)
+        case.server.wait_ready(timeout=float(case.settings["timeouts"]["serverStartSeconds"]))
+        fp = wait_for_tls_fingerprint(case, timeout=60.0)
+        bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+        bridge.connect(f"{case.server.host}:{case.server.game_port}#amp1={fp}")
+        bridge.wait_screen("PackConfirmScreen", timeout=60.0)
+        bridge.assert_layout_clean()
+        if render:
+            time.sleep(0.25)
+            bridge.screenshot("pack_confirm_matched")
+        bridge.click(Selector(role="button", key="automodpack.firstConnect.download", enabled=True), timeout=15.0)
+        bridge.wait_until(
+            lambda s: s.get("screenName") in ("JoinMultiplayerScreen", "TitleScreen", "DisconnectedScreen", "RestartScreen") or s.get("inWorld"),
+            timeout=90.0,
+            use_gui=False,
+            desc="install completes",
+        )
+
+    with case.step("open InstalledModpacksScreen, Timeline & Storage, and ModpackSettingsScreen"):
+        if bridge.state().get("inWorld"):
+            bridge.disconnect()
+            bridge.wait_until(lambda s: not s.get("inWorld"), timeout=20.0, use_gui=False, desc="disconnected from world")
+        if bridge.state().get("screenName") != "JoinMultiplayerScreen":
+            if bridge.state().get("screenName") != "TitleScreen":
+                bridge.key(256)
+                bridge.wait_until(lambda s: s.get("screenName") in ("TitleScreen", "JoinMultiplayerScreen"), timeout=20.0, use_gui=False, desc="back to title or multiplayer")
+            if bridge.state().get("screenName") == "TitleScreen":
+                bridge.click(Selector(role="button", key="menu.multiplayer", enabled=True), timeout=15.0)
+                bridge.wait_screen("JoinMultiplayerScreen", timeout=30.0)
+        bridge.click(Selector(role="button", key="automodpack.packManager.button", enabled=True), timeout=15.0)
+        bridge.wait_screen("InstalledModpacksScreen", timeout=30.0)
+        bridge.wait_until(lambda g: any("Skyward SMP" in t for t in _row_texts(g)), timeout=20.0, desc="installed pack loaded")
+        bridge.assert_layout_clean()
+        if render:
+            time.sleep(0.25)
+            bridge.screenshot("installed_modpacks")
+
+        bridge.click(Selector(role="button", key="automodpack.management.timelineAndStorage", enabled=True), timeout=15.0)
+        bridge.wait_screen("StateHistoryScreen", timeout=30.0)
+        bridge.wait_until(lambda g: len(_row_texts(g)) > 0, timeout=20.0, desc="timeline loaded")
+        bridge.assert_layout_clean()
+        if render:
+            time.sleep(0.25)
+            bridge.screenshot("timeline_and_storage")
+
+        bridge.click(Selector(role="button", key="automodpack.back", enabled=True), timeout=15.0)
+        bridge.wait_screen("InstalledModpacksScreen", timeout=30.0)
+        bridge.click(Selector(role="other", text="Skyward SMP"), timeout=15.0)
+        bridge.wait_screen("ModpackSettingsScreen", timeout=30.0)
+        bridge.assert_layout_clean()
+        if render:
+            time.sleep(0.25)
+            bridge.screenshot("modpack_settings")
+
+    with case.step("publish v2 and screenshot UpdatePreviewScreen"):
+        _stage_group_file(case.server.server_dir, "main", "main-content-v2\n")
+        assert case.server.rcon("automodpack generate").returncode == 0
+        case.server.wait_for_log(r"\[Rcon: (PUBLISHED|NO_CHANGES|FAILED)", timeout=120.0)
+        bridge.click(Selector(role="button", key="automodpack.management.update", enabled=True), timeout=15.0)
+        bridge.wait_until(
+            lambda s: s.get("screenName") in ("UpdatePreviewScreen", "FingerprintVerificationScreen"),
+            timeout=60.0,
+            use_gui=False,
+            desc="update preview or fingerprint check",
+        )
+        if bridge.state().get("screenName") == "FingerprintVerificationScreen":
+            bridge.type_text(Selector(role="textfield"), fp, timeout=10.0)
+            bridge.click(Selector(role="button", key="automodpack.validation.verify", enabled=True), timeout=15.0)
+            bridge.wait_screen("UpdatePreviewScreen", timeout=60.0)
+        bridge.assert_layout_clean()
+        if render:
+            time.sleep(0.25)
+            bridge.screenshot("update_preview")
+        client.stop(force=False)
+
+    with case.step("stage 8 unverified mods + 2 local client mods and screenshot PackConfirmScreen (unverified rich)"):
+        import zipfile
+        for idx in range(1, 9):
+            jar_path = case.server.server_dir / "automodpack" / "host-modpack" / "main" / "mods" / f"custom-pack-mod-{idx:02d}.jar"
+            jar_path.parent.mkdir(parents=True, exist_ok=True)
+            with zipfile.ZipFile(jar_path, "w") as zf:
+                zf.writestr("META-INF/MANIFEST.MF", f"Manifest-Version: 1.0\nX-Test-Mod: {idx}\n")
+        assert case.server.rcon("automodpack generate").returncode == 0
+        case.server.wait_for_log(r"\[Rcon: (PUBLISHED|NO_CHANGES|FAILED)", timeout=120.0)
+        client2 = case.client("fresh-unverified")
+        for idx in range(1, 3):
+            local_jar = client2.game_dir / "mods" / f"player-local-mod-{idx}.jar"
+            local_jar.parent.mkdir(parents=True, exist_ok=True)
+            with zipfile.ZipFile(local_jar, "w") as zf:
+                zf.writestr("META-INF/MANIFEST.MF", f"Manifest-Version: 1.0\nX-Local-Mod: {idx}\n")
+        client2.start(fast_timers=False, render=render)
+        bridge2 = client2.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+        bridge2.connect(f"{case.server.host}:{case.server.game_port}#amp1={fp}")
+        bridge2.wait_screen("PackConfirmScreen", timeout=60.0)
+        bridge2.assert_layout_clean()
+        if render:
+            time.sleep(0.25)
+            bridge2.screenshot("pack_confirm_unverified_rich")
+        client2.stop(force=False)

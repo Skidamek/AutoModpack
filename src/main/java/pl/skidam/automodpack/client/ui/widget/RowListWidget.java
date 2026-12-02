@@ -32,18 +32,22 @@ public final class RowListWidget extends UniformList<RowListWidget.RowEntry> imp
 	private RowEntry lastPicked;
 	private long lastPickMillis;
 
-	/** One row: pre-wrapped, pre-styled lines plus an optional hover tooltip; a checkbox state draws our checkbox and reports it to tooling. */
-	public record Row(List<MutableComponent> lines, Component tooltip, CheckboxWidget.State state) {
+	/** One row: pre-wrapped, pre-styled lines plus an optional hover tooltip, checkbox state, right-aligned badge, and 2px left accent color. */
+	public record Row(List<MutableComponent> lines, Component tooltip, CheckboxWidget.State state, Component badge, int accentColor) {
 		public Row {
 			lines = List.copyOf(Objects.requireNonNull(lines, "row lines"));
 		}
 
+		public Row(List<MutableComponent> lines, Component tooltip, CheckboxWidget.State state) {
+			this(lines, tooltip, state, null, 0);
+		}
+
 		public Row(List<MutableComponent> lines, Component tooltip) {
-			this(lines, tooltip, null);
+			this(lines, tooltip, null, null, 0);
 		}
 
 		public Row(List<MutableComponent> lines) {
-			this(lines, null);
+			this(lines, null, null, null, 0);
 		}
 
 		public String text() {
@@ -92,18 +96,23 @@ public final class RowListWidget extends UniformList<RowListWidget.RowEntry> imp
 		@Override
 		protected void versionedRender(VersionedMatrices matrices, int x, int y, int width, int mouseX, int mouseY, boolean hovered, float tickDelta) {
 			boolean checkboxRow = row.state() != null;
-			int lineWidth = Math.max(1, width - TEXT_MARGIN * 2 - (checkboxRow ? CHECKBOX_RESERVE : 0));
+			if (row.accentColor() != 0) matrices.fill(x + 1, y + 2, x + 3, y + rowHeight() - 2, row.accentColor());
+			int badgeWidth = row.badge() == null ? 0 : minecraft.font.width(row.badge()) + 10;
+			int leftPad = checkboxRow ? CheckboxWidget.BOX_SIZE + CheckboxWidget.TEXT_SPACING + 4 : TEXT_MARGIN + (row.accentColor() != 0 ? 4 : 2);
+			int lineWidth = Math.max(1, width - leftPad - TEXT_MARGIN - badgeWidth);
 			int lines = row.lines().size();
-			// A checkbox row mirrors CheckboxWidget's own geometry from the row's left edge, so every checkbox
-			// on the screen starts on the same x; plain rows keep their centered text.
 			int textY = y + Math.max(0, (rowHeight() - lines * LINE_STEP) / 2) + 1;
-			if (checkboxRow) CheckboxWidget.drawBox(matrices, x, y + Math.max(0, (rowHeight() - CheckboxWidget.BOX_SIZE) / 2), row.state());
+			if (checkboxRow) CheckboxWidget.drawBox(matrices, x + 4, y + Math.max(0, (rowHeight() - CheckboxWidget.BOX_SIZE) / 2), row.state());
 			for (MutableComponent line : row.lines()) {
 				MutableComponent drawn = line;
 				if (minecraft.font.width(line) > lineWidth) drawn = VersionedText.literal(VersionedScreen.truncateToWidth(minecraft.font, line.getString(), lineWidth)).withStyle(line.getStyle());
-				int lineX = checkboxRow ? x + CheckboxWidget.BOX_SIZE + CheckboxWidget.TEXT_SPACING : x + Math.max(0, (width - TEXT_MARGIN * 2 - minecraft.font.width(drawn)) / 2);
-				VersionedScreen.drawTextWithShadow(matrices, minecraft.font, drawn, lineX, textY, TextColors.WHITE);
+				VersionedScreen.drawTextWithShadow(matrices, minecraft.font, drawn, x + leftPad, textY, TextColors.WHITE);
 				textY += LINE_STEP;
+			}
+			if (row.badge() != null) {
+				int badgeX = x + width - TEXT_MARGIN - minecraft.font.width(row.badge());
+				int badgeY = y + Math.max(0, (rowHeight() - minecraft.font.lineHeight) / 2);
+				VersionedScreen.drawTextWithShadow(matrices, minecraft.font, row.badge().copy(), badgeX, badgeY, TextColors.GRAY);
 			}
 			if (hovered && row.tooltip() != null) VersionedScreen.showComponentTooltip(row.tooltip(), mouseX, mouseY);
 		}

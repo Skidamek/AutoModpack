@@ -27,6 +27,16 @@ public final class TextScrollWidget extends UniformList<TextScrollWidget.Entry> 
 		for (Component line : Objects.requireNonNull(lines, "lines")) this.addEntry(new Entry(mutableLine(line)));
 	}
 
+	@Override
+	protected boolean interactiveRows() {
+		return false;
+	}
+
+	@Override
+	protected boolean transparentBackdrop() {
+		return true;
+	}
+
 	private static MutableComponent mutableLine(Component line) {
 		if (line == null) return VersionedText.literal("");
 		if (line instanceof MutableComponent mutable) return mutable;
