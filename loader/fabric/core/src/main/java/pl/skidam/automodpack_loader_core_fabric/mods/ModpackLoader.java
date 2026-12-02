@@ -96,6 +96,13 @@ public class ModpackLoader implements ModpackLoaderService {
 	private Collection<ModCandidateImpl> resolveMods(Collection<ModCandidateImpl> modCandidates, Set<String> loadedIds) throws ModResolutionException {
 		var candidates = ModResolver.resolve(modCandidates, FabricLoaderImpl.INSTANCE.getEnvironmentType(), envDisabledMods);
 		candidates.removeIf(it -> loadedIds.contains(it.getId()));
+		// FabricLoaderImpl.dumpModList sizes its nest-depth array to candidates.size(), so every reachable nested child must remain in candidates.
+		Set<ModCandidateImpl> kept = Collections.newSetFromMap(new IdentityHashMap<>());
+		kept.addAll(candidates);
+		for (ModCandidateImpl candidate : candidates) {
+			Collection<ModCandidateImpl> nested = candidate.getNestedMods();
+			if (!nested.isEmpty()) nested.removeIf(it -> !kept.contains(it));
+		}
 		candidates.forEach(it -> applyPaths(it, true));
 
 		return candidates;
