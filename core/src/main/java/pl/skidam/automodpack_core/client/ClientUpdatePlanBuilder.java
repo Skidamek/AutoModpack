@@ -254,9 +254,10 @@ final class ClientUpdatePlanBuilder {
 		populateStoreFromSources(items, cache, item -> projection.sourceCandidates(item.file));
 	}
 
-	void populateStoreFromCachedLocations(Collection<ModpackJsons.ModpackContentFields.ModpackContentItem> items, ClientProjectionView projectionView, FileCache cache) throws IOException {
+	Set<ModpackJsons.ModpackContentFields.ModpackContentItem> populateStoreFromCachedLocations(Collection<ModpackJsons.ModpackContentFields.ModpackContentItem> items,
+			ClientProjectionView projectionView, FileCache cache) throws IOException {
 		ClientProjectionView.Snapshot projection = projectionView.snapshot(cache);
-		populateStoreFromSources(items, cache, item -> cachedSourceCandidates(projection, item));
+		return populateStoreFromSources(items, cache, item -> cachedSourceCandidates(projection, item));
 	}
 
 	/** Where a target file may already live on this machine: the projection's sources and the live game file. */
@@ -466,11 +467,15 @@ final class ClientUpdatePlanBuilder {
 		return storage.gameDirectory().resolve(LogicalPath.normalize(item.file));
 	}
 
-	private void populateStoreFromSources(Collection<ModpackJsons.ModpackContentFields.ModpackContentItem> items, FileCache cache,
+	private Set<ModpackJsons.ModpackContentFields.ModpackContentItem> populateStoreFromSources(Collection<ModpackJsons.ModpackContentFields.ModpackContentItem> items, FileCache cache,
 			Function<ModpackJsons.ModpackContentFields.ModpackContentItem, List<Path>> sourceResolver) throws IOException {
-		if (items == null || items.isEmpty()) return;
-		for (var item : items)
-			ClientObjectStore.acquireVerified(storage.objectFile(item.sha1), item.sha1, item.size, sourceResolver.apply(item), cache, ClientObjectStore.CorruptObjectPolicy.KEEP);
+		Set<ModpackJsons.ModpackContentFields.ModpackContentItem> stillMissing = new HashSet<>();
+		if (items == null || items.isEmpty()) return stillMissing;
+		for (var item : items) {
+			if (ClientObjectStore.acquireVerified(storage.objectFile(item.sha1), item.sha1, item.size, sourceResolver.apply(item), cache, ClientObjectStore.CorruptObjectPolicy.KEEP).missing())
+				stillMissing.add(item);
+		}
+		return stillMissing;
 	}
 
 	private Map<UpdatePlan.FileKey, UpdatePlan.FileState> inspectFiles(ModpackJsons.ModpackContentFields target, ModpackJsons.ModpackContentFields installed,

@@ -110,8 +110,10 @@ public class ModpackUtils {
 		return FileVerification.MATCH;
 	}
 
-	// Scans for files missing from the store. If found in the CWD (and the hash matches), copies them to the store.
-	public static void populateStoreFromCWD(Set<ModpackJsons.ModpackContentFields.ModpackContentItem> filesToUpdate, FileCache cache, ClientStorage storage) {
+	// Scans for files missing from the store. If found in the CWD (and the hash matches), copies them to the store and returns those still missing.
+	public static Set<ModpackJsons.ModpackContentFields.ModpackContentItem> populateStoreFromCWD(Set<ModpackJsons.ModpackContentFields.ModpackContentItem> filesToUpdate, FileCache cache,
+			ClientStorage storage) {
+		Set<ModpackJsons.ModpackContentFields.ModpackContentItem> remaining = new HashSet<>();
 		for (var entry : filesToUpdate) {
 			try {
 				ClientObjectStore.Acquisition acquisition = ClientObjectStore.acquireVerified(storage.objectFile(entry.sha1), entry.sha1, entry.size, List.of(storage.gamePath(entry.file)), cache,
@@ -119,14 +121,18 @@ public class ModpackUtils {
 				switch (acquisition.outcome()) {
 					case PRESENT -> LOGGER.debug("Verified file already exists in store: {}", entry.file);
 					case COPIED -> LOGGER.debug("Copying existing file from CWD to store: {}", entry.file);
-					case EVICTION_FAILED -> LOGGER.error("Failed to evict corrupt store object {}", entry.sha1, acquisition.evictionFailure());
-					case MISSING_SOURCE -> {
+					case EVICTION_FAILED -> {
+						LOGGER.error("Failed to evict corrupt store object {}", entry.sha1, acquisition.evictionFailure());
+						remaining.add(entry);
 					}
+					case MISSING_SOURCE -> remaining.add(entry);
 				}
 			} catch (IOException e) {
 				LOGGER.error("Failed to copy file from CWD to store: {}", entry.file, e);
+				remaining.add(entry);
 			}
 		}
+		return remaining;
 	}
 
 	// Returns the set of files that are missing or corrupt in the store.

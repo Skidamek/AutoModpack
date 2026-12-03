@@ -114,14 +114,8 @@ final class ModpackObjectAcquisition {
 		reserveObjects(targetObjects.stream().map(item -> item.sha1).collect(Collectors.toSet()));
 		// Check CAS first in one pass; only missing objects probe CWD or walk active/.
 		Set<ModpackJsons.ModpackContentFields.ModpackContentItem> missing = ModpackUtils.identifyUncachedFiles(targetObjects, cache, storage);
-		if (!missing.isEmpty()) {
-			ModpackUtils.populateStoreFromCWD(missing, cache, storage);
-			missing = ModpackUtils.identifyUncachedFiles(missing, cache, storage);
-		}
-		if (!missing.isEmpty()) {
-			planBuilder.populateStoreFromCachedLocations(missing, projectionView, cache);
-			missing = ModpackUtils.identifyUncachedFiles(missing, cache, storage);
-		}
+		if (!missing.isEmpty()) missing = ModpackUtils.populateStoreFromCWD(missing, cache, storage);
+		if (!missing.isEmpty()) missing = planBuilder.populateStoreFromCachedLocations(missing, projectionView, cache);
 		if (missing.isEmpty()) {
 			LOGGER.info("All {} selected modpack objects are already acquired locally", targetObjects.size());
 			WorkStatus.phase(WorkStatus.Phase.PREPARING);
@@ -145,8 +139,11 @@ final class ModpackObjectAcquisition {
 		}
 		WorkStatus.phase(WorkStatus.Phase.PREPARING);
 
-		planBuilder.populateStoreFromLogicalProjection(missing, projectionView, cache);
 		Set<ModpackJsons.ModpackContentFields.ModpackContentItem> stillMissing = ModpackUtils.identifyUncachedFiles(missing, cache, storage);
+		if (!stillMissing.isEmpty()) {
+			planBuilder.populateStoreFromLogicalProjection(stillMissing, projectionView, cache);
+			stillMissing = ModpackUtils.identifyUncachedFiles(stillMissing, cache, storage);
+		}
 		if (!stillMissing.isEmpty()) throw new IOException("Verified selected-target objects are still missing after acquisition: " + stillMissing.size());
 		if (!playerFacing) LOGGER.info("Launch apply acquired {} complete modpack objects in {}ms", targetObjects.size(), System.currentTimeMillis() - start);
 		return missing.size();

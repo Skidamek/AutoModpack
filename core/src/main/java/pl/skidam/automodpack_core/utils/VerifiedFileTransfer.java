@@ -41,26 +41,40 @@ public final class VerifiedFileTransfer {
 	}
 
 	public static boolean copyAtomic(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1, FileCache cache) throws IOException {
-		return copyAtomic(sourceFile, targetFile, expectedSize, expectedSha1, false, cache);
+		return copyAtomic(sourceFile, targetFile, expectedSize, expectedSha1, false, true, true, cache, null);
+	}
+
+	/**
+	 * Copies a verified file atomically without forcing its parent directory or writing the cache record per file.
+	 * The caller must flush {@code cache} and call {@link FileTrees#forceDirectory} once per touched parent directory.
+	 */
+	public static boolean copyAtomicBatched(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1, FileCache cache, ValidatedSources sources) throws IOException {
+		return copyAtomic(sourceFile, targetFile, expectedSize, expectedSha1, false, false, false, cache, sources);
 	}
 
 	private static boolean copyAtomic(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1, boolean immutable, FileCache cache) throws IOException {
+		return copyAtomic(sourceFile, targetFile, expectedSize, expectedSha1, immutable, true, true, cache, null);
+	}
+
+	private static boolean copyAtomic(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1, boolean immutable, boolean forceDirectory, boolean recordCache, FileCache cache,
+			ValidatedSources sources) throws IOException {
 		if (targetMatches(targetFile, expectedSize, expectedSha1, immutable, cache)) {
 			if (immutable) ImmutableFiles.protect(targetFile);
-			record(cache, targetFile, expectedSha1);
+			if (recordCache) record(cache, targetFile, expectedSha1);
 			return false;
 		}
-		requireValidSource(sourceFile, expectedSize, expectedSha1, cache);
+		boolean sourceProven = sources != null && sources.matches(sourceFile, expectedSize, expectedSha1);
+		if (!sourceProven) requireValidSource(sourceFile, expectedSize, expectedSha1, cache);
 
-		Path temporary = copyToTemporary(sourceFile, targetFile, expectedSize, expectedSha1, cache);
+		Path temporary = copyToTemporary(sourceFile, targetFile, expectedSize, expectedSha1, cache, sourceProven);
 		try {
 			if (immutable) ImmutableFiles.protect(temporary);
 			DurableFiles.replace(temporary, targetFile);
-			FileTrees.forceDirectory(temporary.getParent());
+			if (forceDirectory) FileTrees.forceDirectory(temporary.getParent());
 			// A normal rename keeps the sealed inode, but the non-atomic replace fallback may copy; re-protect so that
 			// path cannot publish a writable target. The fast path makes this a single attribute read for a sealed file.
 			if (immutable) ImmutableFiles.protect(targetFile);
-			record(cache, targetFile, expectedSha1);
+			if (recordCache) record(cache, targetFile, expectedSha1);
 			return true;
 		} finally {
 			Files.deleteIfExists(temporary);
@@ -315,11 +329,15 @@ public final class VerifiedFileTransfer {
 	}
 
 	private static Path copyToTemporary(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1, FileCache cache) throws IOException {
+		return copyToTemporary(sourceFile, targetFile, expectedSize, expectedSha1, cache, false);
+	}
+
+	private static Path copyToTemporary(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1, FileCache cache, boolean sourceProven) throws IOException {
 		Path parent = OsPaths.requirePublishableParent(targetFile, "Target path");
 		Path temporary = Files.createTempFile(parent, "." + targetFile.getFileName() + ".", DurableFiles.TEMPORARY_SUFFIX);
 		boolean valid = false;
 		try {
-			copyNamedOrHashed(sourceFile, temporary, expectedSize, expectedSha1, cache);
+			copyNamedOrHashed(sourceFile, temporary, expectedSize, expectedSha1, cache, sourceProven);
 			FileTrees.forceFile(temporary);
 			valid = true;
 			return temporary;
@@ -333,7 +351,11 @@ public final class VerifiedFileTransfer {
 	 * receives.
 	 */
 	static void copyNamedOrHashed(Path sourceFile, Path temporary, long expectedSize, String expectedSha1, FileCache cache) throws IOException {
-		if (namedSource(sourceFile, expectedSize, expectedSha1, cache)) {
+		copyNamedOrHashed(sourceFile, temporary, expectedSize, expectedSha1, cache, false);
+	}
+
+	private static void copyNamedOrHashed(Path sourceFile, Path temporary, long expectedSize, String expectedSha1, FileCache cache, boolean sourceProven) throws IOException {
+		if (sourceProven || namedSource(sourceFile, expectedSize, expectedSha1, cache)) {
 			Files.copy(sourceFile, temporary, StandardCopyOption.REPLACE_EXISTING);
 			if (Files.size(temporary) != expectedSize) throw new IOException("Copied file failed size verification: " + temporary);
 		} else {

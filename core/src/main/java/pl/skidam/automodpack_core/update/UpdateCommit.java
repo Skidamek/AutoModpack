@@ -8,6 +8,9 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -462,17 +465,18 @@ public final class UpdateCommit {
 	 */
 	private List<Lock> applyModpackTransaction(UpdateTransaction transaction, AtomicReference<Operation> current, PhaseTrack track, boolean preserveNewerSelection,
 			SelectedModpackTarget knownTarget, ExecutionProofs proofs) throws IOException {
+		Map<Operation, InFlight> preChecked = null;
 		if (!track.started()) {
 			if (validator.mutableInputDrift(transaction, track.cursor(), fileCache).configuration()) throw new UpdateReplanRequiredException(null, "Client configuration changed after planning the update");
 			requireLauncherWritable(transaction, knownTarget);
-			capturePinnedBytes(transaction, proofs);
+			preChecked = capturePinnedBytes(transaction, proofs);
 		}
 		boolean published = track.published();
 		snapshotBefore(transaction);
 		if (!track.started()) track.advance(UpdateTransaction.Phase.PREPARING);
 		if (!published) {
 			WorkStatus.phase(WorkStatus.Phase.APPLYING);
-			List<Lock> owed = applyOperations(transaction, current, proofs);
+			List<Lock> owed = applyOperations(transaction, current, proofs, preChecked);
 			current.set(null);
 			applyOverlayTombstones(transaction, knownTarget);
 			probe.reached(Step.LIVE_APPLIED);
@@ -500,15 +504,22 @@ public final class UpdateCommit {
 	}
 
 	/** Pin remaining before-bytes of every live operation so a later mutation of this attempt still has them in CAS; a drift here still replans. */
-	private void capturePinnedBytes(UpdateTransaction transaction, ExecutionProofs proofs) throws IOException {
+	private Map<Operation, InFlight> capturePinnedBytes(UpdateTransaction transaction, ExecutionProofs proofs) throws IOException {
+		Map<Operation, InFlight> states = new IdentityHashMap<>();
 		for (Operation operation : transaction.plan().operations()) {
 			if (operation.root() == Root.PROJECTION) continue;
 			Path live = resolve(operation, transaction, proofs);
 			InFlight state = inFlight(live, operation);
 			if (state == InFlight.DRIFT) throw new UpdateReplanRequiredException(live, driftStory(operation, live));
+			states.put(operation, state);
 			if (state == InFlight.DESTINATION || operation.expectedExistingHash() == null) continue;
-			acquireImmutable(new Pinned(live, operation.expectedExistingHash(), Files.size(live), driftStory(operation, live)));
+			// atBaseline() just proved live matches expectedExistingHash under the mutation lock, so pin directly into CAS.
+			Path object = storage.objectFile(operation.expectedExistingHash().toLowerCase(Locale.ROOT));
+			long size = Files.size(live);
+			if (!FileIntegrity.matchesNamed(object, size, operation.expectedExistingHash(), fileCache))
+				VerifiedFileTransfer.copyAtomicImmutable(live, object, size, operation.expectedExistingHash(), fileCache);
 		}
+		return states;
 	}
 
 	private InFlight inFlight(Path live, Operation operation) throws IOException {
@@ -551,37 +562,62 @@ public final class UpdateCommit {
 	 * drifted path is written over - this run's history snapshot holds its bytes - and a held one stays owed while the
 	 * rest go on. The plan keeps exactly the owed operations, so the journal a deferral persists is the remaining work.
 	 */
-	private List<Lock> applyOperations(UpdateTransaction transaction, AtomicReference<Operation> current, ExecutionProofs proofs) throws IOException {
+	private List<Lock> applyOperations(UpdateTransaction transaction, AtomicReference<Operation> current, ExecutionProofs proofs, Map<Operation, InFlight> preChecked) throws IOException {
 		List<Operation> owed = new ArrayList<>();
 		List<Lock> locks = new ArrayList<>();
+		Set<Path> touchedDirectories = new LinkedHashSet<>();
+		Map<Path, String> installedCache = new LinkedHashMap<>();
 		List<Operation> operations = transaction.plan().operations();
-		for (int index = 0; index < operations.size(); index++) {
-			Operation operation = operations.get(index);
-			WorkStatus.progress(index + 1, operations.size());
-			if (operation.root() == Root.PROJECTION) {
-				owed.add(operation);
-				continue;
-			}
-			current.set(operation);
-			Path target = resolve(operation, transaction, proofs);
-			try {
-				if (inFlight(target, operation) == InFlight.DESTINATION) continue;
-				probe.beforeWrite(target);
-				if (operation.operation() == OperationType.DELETE) {
-					Files.delete(target);
-					FileTrees.pruneEmptyAncestors(target, storage.root(operation.root(), overlayPackId(operation, transaction)));
-					proofs.removed(operation.root(), overlayPackId(operation, transaction), target);
-					probe.afterRemoval(target);
-				} else {
-					VerifiedFileTransfer.copyAtomic(storage.objectFile(operation.expectedObjectHash()), target, operation.expectedSize(), operation.expectedObjectHash(), fileCache);
+		try {
+			for (int index = 0; index < operations.size(); index++) {
+				Operation operation = operations.get(index);
+				WorkStatus.progress(index + 1, operations.size());
+				if (operation.root() == Root.PROJECTION) {
+					owed.add(operation);
+					continue;
 				}
-				String path = UpdateTransactionValidator.normalizeOperationPath(operation.relativePath());
-				if (operation.root() == Root.GAME_DIR && ModpackPathPolicy.isModPath(path)) scannedChanges.add((operation.operation() == OperationType.DELETE ? "deleted " : "wrote ") + path);
-			} catch (IOException e) {
-				long required = operation.operation() == OperationType.DELETE ? 0 : Math.max(0, operation.expectedSize());
-				if (!StorageConditions.isLockFailure(e, required)) throw StorageConditions.classified(e, required);
-				locks.add(new Lock(operation, target, e));
-				owed.add(operation);
+				current.set(operation);
+				Path target = resolve(operation, transaction, proofs);
+				try {
+					InFlight prior = preChecked == null ? null : preChecked.get(operation);
+					if (prior == InFlight.DESTINATION || (prior == null && inFlight(target, operation) == InFlight.DESTINATION)) continue;
+					probe.beforeWrite(target);
+					if (operation.operation() == OperationType.DELETE) {
+						Files.delete(target);
+						if (target.getParent() != null) touchedDirectories.add(target.getParent());
+						FileTrees.pruneEmptyAncestors(target, storage.root(operation.root(), overlayPackId(operation, transaction)));
+						proofs.removed(operation.root(), overlayPackId(operation, transaction), target);
+						probe.afterRemoval(target);
+					} else {
+						if (VerifiedFileTransfer.copyAtomicBatched(storage.objectFile(operation.expectedObjectHash()), target, operation.expectedSize(), operation.expectedObjectHash(), fileCache,
+								validatedSources) && target.getParent() != null)
+							touchedDirectories.add(target.getParent());
+						installedCache.put(target, operation.expectedObjectHash());
+					}
+					String path = UpdateTransactionValidator.normalizeOperationPath(operation.relativePath());
+					if (operation.root() == Root.GAME_DIR && ModpackPathPolicy.isModPath(path)) scannedChanges.add((operation.operation() == OperationType.DELETE ? "deleted " : "wrote ") + path);
+				} catch (IOException e) {
+					long required = operation.operation() == OperationType.DELETE ? 0 : Math.max(0, operation.expectedSize());
+					if (!StorageConditions.isLockFailure(e, required)) throw StorageConditions.classified(e, required);
+					locks.add(new Lock(operation, target, e));
+					owed.add(operation);
+				}
+			}
+		} finally {
+			if (!installedCache.isEmpty() && fileCache != null) {
+				try {
+					fileCache.overwriteCacheBatch(installedCache);
+				} catch (IOException batchFailure) {
+					for (Map.Entry<Path, String> entry : installedCache.entrySet()) {
+						try {
+							fileCache.overwriteCache(entry.getKey(), entry.getValue());
+						} catch (IOException ignored) {
+						}
+					}
+				}
+			}
+			for (Path directory : touchedDirectories) {
+				if (Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) FileTrees.forceDirectory(directory);
 			}
 		}
 		transaction.plan = transaction.plan().withOperations(owed);
