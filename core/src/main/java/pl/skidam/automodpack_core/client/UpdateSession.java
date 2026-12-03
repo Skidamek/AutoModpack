@@ -1,7 +1,6 @@
 package pl.skidam.automodpack_core.client;
 
 import java.io.IOException;
-import java.nio.file.FileSystem;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -21,7 +20,6 @@ import pl.skidam.automodpack_core.config.ConnectionJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.config.TomlConfigs;
 import pl.skidam.automodpack_core.loader.FileInspection;
-import pl.skidam.automodpack_core.loader.LoaderServicePaths;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.ModpackId;
@@ -47,7 +45,6 @@ import pl.skidam.automodpack_core.update.UpdatePreview;
 import pl.skidam.automodpack_core.update.UpdateReplanRequiredException;
 import pl.skidam.automodpack_core.update.UpdateReviewPolicy;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
-import pl.skidam.automodpack_core.utils.JarUtils;
 import pl.skidam.automodpack_core.utils.WorkStatus;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
 
@@ -304,9 +301,9 @@ final class UpdateSession implements UpdateAttempt {
 	private UpdateCommit.Built commitPlanObjects(ClientUpdatePlanBuilder.PreparedPlan prepared) throws IOException {
 		// A retried commit re-reads the journal on purpose: the plan's ownership proofs ride on the ledger it recorded,
 		// so where the plan's bytes are read from is the only thing this observation decides.
-		try (var cache = FileCache.open(storage.fileCacheFile())) {
-			planBuilder.preparePlanObjects(prepared.plan(), target.flatTarget(), ClientProjectionView.observe(storage), cache);
-			lastCommitTouchedStandardEarlyServiceMod = touchesStandardEarlyServiceMod(prepared.plan());
+		try (var cache = FileCache.open(storage.fileCacheFile()); var modCache = ModFileCache.open(storage.modCacheFile())) {
+			if (!preparedObjects) planBuilder.preparePlanObjects(prepared.plan(), target.flatTarget(), ClientProjectionView.observe(storage), cache);
+			lastCommitTouchedStandardEarlyServiceMod = touchesStandardEarlyServiceMod(prepared.plan(), cache, modCache);
 			UpdateTransaction transaction = UpdateTransaction.create(prepared.plan(), target, prepared.overlayDigest(), prepared.plannedAgainst());
 			transaction.stateKind = stateKind == null ? "" : stateKind.name();
 			return new UpdateCommit.Built(transaction, target);
@@ -314,19 +311,26 @@ final class UpdateSession implements UpdateAttempt {
 	}
 
 	/** Early-service jars in {@code mods/} are already loaded on the service layer before {@code Preload} runs, so mutating one still requires a restart. */
-	private boolean touchesStandardEarlyServiceMod(UpdatePlan plan) {
+	private boolean touchesStandardEarlyServiceMod(UpdatePlan plan, FileCache cache, ModFileCache modCache) {
 		for (UpdatePlan.Operation op : plan.operations()) {
 			if (op.root() != UpdatePlan.Root.GAME_DIR || !ModpackPathPolicy.isModPath(op.relativePath())) continue;
-			if (op.operation() == UpdatePlan.OperationType.INSTALL_OBJECT && hasEarlyServiceOrUnreadable(storage.objectFile(op.expectedObjectHash()))) return true;
-			if (op.expectedExistingHash() != null && hasEarlyServiceOrUnreadable(storage.gamePath(op.relativePath()))) return true;
+			if (op.operation() == UpdatePlan.OperationType.INSTALL_OBJECT
+					&& hasEarlyServiceOrUnreadable(storage.objectFile(op.expectedObjectHash()), op.expectedObjectHash(), cache, modCache))
+				return true;
+			if (op.expectedExistingHash() != null
+					&& hasEarlyServiceOrUnreadable(storage.gamePath(op.relativePath()), op.expectedExistingHash(), cache, modCache))
+				return true;
 		}
 		return false;
 	}
 
-	private static boolean hasEarlyServiceOrUnreadable(Path file) {
+	private static boolean hasEarlyServiceOrUnreadable(Path file, String knownSha1, FileCache cache, ModFileCache modCache) {
 		if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return true;
-		try (FileSystem fs = JarUtils.openJar(file)) {
-			return !FileInspection.getServices(fs, LoaderServicePaths.ALL_SERVICES).isEmpty();
+		FileInspection.Inspection cached = modCache.getCachedInspectionOrNull(knownSha1, file);
+		if (cached != null) return !cached.services().isEmpty();
+		try {
+			FileInspection.Inspection inspected = modCache.inspect(file, knownSha1, cache);
+			return !inspected.services().isEmpty();
 		} catch (IOException | RuntimeException e) {
 			return true;
 		}

@@ -5,6 +5,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -50,19 +51,23 @@ public final class PlatformSideVerdicts {
 
 	private static void askModrinth(PlatformCache cache, Set<String> modJars) {
 		List<String> missing = new ArrayList<>();
-		Map<String, PlatformCache.Record> records = cache.getAll(modJars);
-		for (String sha1 : modJars) if (!askedModrinth(records.get(sha1))) missing.add(sha1);
+		for (String sha1 : modJars) if (!cache.isModrinthChecked(sha1)) missing.add(sha1);
 		if (missing.isEmpty()) return;
 		List<ModrinthAPI> hits = ModrinthAPI.getModsInfosFromListOfSHA1(missing);
 		if (hits == null) {
 			LOGGER.warn("Modrinth could not be asked about {} mod hashes; those jars stay in the pack until a later scan answers", missing.size());
 			return;
 		}
-		for (ModrinthAPI hit : hits) if (hit != null && HashUtils.isSha1(hit.SHA1Hash())) cache.putModrinth(hit.SHA1Hash(), hit, null);
-	}
-
-	/** A Modrinth answer is on the record once it carries an environment field; a blank one still answers, an absent field means the entry predates it. */
-	private static boolean askedModrinth(PlatformCache.Record record) {
-		return record != null && record.modrinth() != null && record.modrinth().environment() != null;
+		Set<String> matched = new HashSet<>();
+		for (ModrinthAPI hit : hits) {
+			if (hit != null && HashUtils.isSha1(hit.SHA1Hash())) {
+				String normalized = HashUtils.normalizeSha1(hit.SHA1Hash());
+				cache.putModrinth(normalized, hit, null);
+				matched.add(normalized);
+			}
+		}
+		for (String sha1 : missing) {
+			if (!matched.contains(HashUtils.normalizeSha1(sha1))) cache.putModrinthMiss(sha1);
+		}
 	}
 }

@@ -2,7 +2,9 @@ package pl.skidam.automodpack_core.loader;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -13,7 +15,11 @@ import java.util.Objects;
  * nested paths and makes each loader adapter invent its own path semantics.
  * </p>
  */
-public record ModpackLoadRequest(Path activeModsDirectory, List<Path> modpackMods) {
+public record ModpackLoadRequest(Path activeModsDirectory, List<Path> modpackMods, Map<Path, FileInspection.Inspection> inspections) {
+	public ModpackLoadRequest(Path activeModsDirectory, List<Path> modpackMods) {
+		this(activeModsDirectory, modpackMods, Map.of());
+	}
+
 	public ModpackLoadRequest {
 		Path normalizedRoot = loadedSpelling(activeModsDirectory, "active mods directory");
 		activeModsDirectory = normalizedRoot;
@@ -23,6 +29,25 @@ public record ModpackLoadRequest(Path activeModsDirectory, List<Path> modpackMod
 				throw new IllegalArgumentException("Modpack mod is outside the active mods directory: " + path);
 			return normalized;
 		}).distinct().sorted().toList();
+		Map<Path, FileInspection.Inspection> normalizedInspections = new HashMap<>();
+		if (inspections != null) {
+			for (Map.Entry<Path, FileInspection.Inspection> entry : inspections.entrySet()) {
+				if (entry.getKey() != null && entry.getValue() != null) normalizedInspections.put(loadedSpelling(entry.getKey(), "inspected mod"), entry.getValue());
+			}
+		}
+		inspections = Map.copyOf(normalizedInspections);
+	}
+
+	/** Whether {@code jar} is a mod jar, answering from the pre-cached inspection when available without mounting the zip. */
+	public boolean isMod(Path jar) {
+		FileInspection.Inspection inspection = inspections.get(loadedSpelling(jar, "jar"));
+		return inspection != null ? inspection.mod() : FileInspection.isMod(jar);
+	}
+
+	/** Whether {@code jar} is compatible with {@code loader}, answering from the pre-cached inspection when available. */
+	public boolean isModCompatible(Path jar, String loader) {
+		FileInspection.Inspection inspection = inspections.get(loadedSpelling(jar, "jar"));
+		return inspection != null ? inspection.isCompatibleWith(loader) : FileInspection.isModCompatible(jar);
 	}
 
 	/** True for jars outside the active projection, and for projection jars that this request asked to load. */

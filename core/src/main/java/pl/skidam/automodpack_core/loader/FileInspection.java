@@ -20,6 +20,7 @@ import com.google.gson.JsonObject;
 import pl.skidam.automodpack_core.Environment;
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
+import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.JarUtils;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
 import pl.skidam.tomledit.ParseResult;
@@ -42,13 +43,23 @@ public class FileInspection {
 	 * JarJar GAMELIBRARY wrapper is a mod whose metadata may live in the nested jar. Incomplete metadata with no
 	 * services, no loader artifact type, and no JarJar nested mod is not a mod.
 	 */
-	public record Inspection(boolean mod, Mod metadata, Set<String> services) {
+	public record Inspection(boolean mod, Mod metadata, Set<String> services, Set<String> compatibleLoaders) {
 		public Inspection {
 			services = services == null || services.isEmpty() ? Set.of() : Set.copyOf(services);
+			compatibleLoaders = compatibleLoaders == null || compatibleLoaders.isEmpty() ? Set.of() : Set.copyOf(compatibleLoaders);
+		}
+
+		public Inspection(boolean mod, Mod metadata, Set<String> services) {
+			this(mod, metadata, services, Set.of());
 		}
 
 		public Inspection(boolean mod, Mod metadata) {
-			this(mod, metadata, Set.of());
+			this(mod, metadata, Set.of(), Set.of());
+		}
+
+		/** Whether this jar is loadable by the named loader (matches {@link FileInspection#isModCompatible}). */
+		public boolean isCompatibleWith(String loader) {
+			return loader != null && compatibleLoaders.contains(loader);
 		}
 
 		/** The side this file's own metadata declares; a jar that ships no readable metadata declares none. */
@@ -123,25 +134,45 @@ public class FileInspection {
 
 	/** One open answers both facts about the file, so a jar is never mounted once per question. */
 	public static Inspection inspect(Path file, FileCache cache) {
-		if (isJarInvalid(file)) return new Inspection(false, null, Set.of());
+		return inspect(file, null, cache);
+	}
 
-		String hash = FileIntegrity.identityHash(file, cache);
+	/** Same as {@link #inspect(Path, FileCache)}, reusing a caller-verified SHA-1 so CAS objects are never re-hashed. */
+	static Inspection inspect(Path file, String knownHash, FileCache cache) {
+		if (isJarInvalid(file)) return new Inspection(false, null, Set.of(), Set.of());
+
+		String hash = knownHash != null && HashUtils.isSha1(knownHash) ? HashUtils.normalizeSha1(knownHash) : FileIntegrity.identityHash(file, cache);
 		if (hash == null) {
 			LOGGER.error("Failed to get hash for file: {}", file);
-			return new Inspection(false, null, Set.of());
+			return new Inspection(false, null, Set.of(), Set.of());
 		}
 
 		try (FileSystem fs = JarUtils.openJar(file)) {
 			ModMetadata meta = getModMetadata(fs);
 			Set<String> services = getServices(fs, LoaderServicePaths.ALL_SERVICES);
+			Set<String> loaders = new HashSet<>();
+			for (LoaderMetadata location : METADATA_LOCATIONS) {
+				if (Files.exists(fs.getPath(location.path()))) loaders.add(location.loader());
+			}
 			Mod metadata = meta == null ? null : completeMod(fs, meta, hash, file);
-			if (metadata != null) return new Inspection(true, metadata, services);
+			if (metadata != null) {
+				if (!services.isEmpty() || (!loaders.contains("forge") && !loaders.contains("neoforge") && isLoaderArtifact(fs))) {
+					loaders.add("forge");
+					loaders.add("neoforge");
+				}
+				return new Inspection(true, metadata, services, loaders);
+			}
 			List<Mod> jarJarMods = scanJarJarMods(fs);
+			boolean loaderArtifact = isLoaderArtifact(fs);
+			if (!services.isEmpty() || loaderArtifact || !jarJarMods.isEmpty()) {
+				loaders.add("forge");
+				loaders.add("neoforge");
+			}
 			metadata = singleCompleteJarJarMod(jarJarMods, hash, file);
-			return new Inspection(metadata != null || !services.isEmpty() || isLoaderArtifact(fs) || !jarJarMods.isEmpty(), metadata, services);
+			return new Inspection(metadata != null || !services.isEmpty() || loaderArtifact || !jarJarMods.isEmpty(), metadata, services, loaders);
 		} catch (IOException e) {
 			LOGGER.debug("Failed to inspect mod file: {}", file);
-			return new Inspection(false, null, Set.of());
+			return new Inspection(false, null, Set.of(), Set.of());
 		}
 	}
 
@@ -300,23 +331,20 @@ public class FileInspection {
 		return null;
 	}
 
-	/** Scans the declared nested JAR entries; {@code ModFileCache} caches the resulting inspection by content hash. */
+	/** Scans the declared nested JAR entries directly by path instead of walking every entry in the archive. */
 	private static Set<Mod> scanForNestedMods(FileSystem parentFs, Set<String> declaredJars) {
+		if (declaredJars == null || declaredJars.isEmpty()) return Set.of();
 		Set<Mod> nestedMods = new HashSet<>();
-		try (Stream<Path> walk = Files.walk(parentFs.getPath("/"))) {
-			for (Path path : walk.toList()) {
-				// Walk entries are absolute while declared paths are entry names, so both sides compare by the exact zip entry name the loader looks up.
-				String entryName = path.toString();
-				if (!JarUtils.isRegularJar(path) || !declaredJars.contains(entryName.startsWith("/") ? entryName.substring(1) : entryName)) continue;
-				try (InputStream is = Files.newInputStream(path)) {
-					Mod nested = readModFromStream(path, is);
-					if (nested != null) nestedMods.add(nested);
-				} catch (IOException e) {
-					LOGGER.debug("Skipping unreadable nested jar: {}", path);
-				}
+		for (String declared : declaredJars) {
+			if (declared == null || declared.isBlank()) continue;
+			Path path = parentFs.getPath(declared.startsWith("/") ? declared : "/" + declared);
+			if (!JarUtils.isRegularJar(path)) continue;
+			try (InputStream is = Files.newInputStream(path)) {
+				Mod nested = readModFromStream(path, is);
+				if (nested != null) nestedMods.add(nested);
+			} catch (IOException e) {
+				LOGGER.debug("Skipping unreadable nested jar: {}", path);
 			}
-		} catch (IOException e) {
-			LOGGER.error("Error scanning nested mods: {}", e.getMessage());
 		}
 		return nestedMods;
 	}

@@ -5,9 +5,11 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -22,6 +24,7 @@ import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.ModpackLoadRequest;
 import pl.skidam.automodpack_core.loader.ModpackLoadSelection;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
+import pl.skidam.automodpack_core.loader.ServiceJarIndex;
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
 import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.ClientStorage;
@@ -98,8 +101,12 @@ final class ProjectionLoader {
 
 		Set<String> liveHashes = new HashSet<>();
 		List<Set<String>> liveJarIds = new ArrayList<>();
+		Set<String> liveModPaths = new HashSet<>();
+		Path normalizedGameDir = storage.gameDirectory().toAbsolutePath().normalize();
 		try (Stream<Path> standardModsStream = Files.list(storage.modsDirectory())) {
 			for (Path path : standardModsStream.filter(JarUtils::isRegularJar).toList()) {
+				String relative = LogicalPath.normalize(normalizedGameDir.relativize(path.toAbsolutePath().normalize()).toString());
+				liveModPaths.add(relative);
 				String hash = cache.getHashOrNull(path);
 				if (hash != null) liveHashes.add(hash);
 				FileInspection.Mod inspected = modCache.getModOrNull(path, cache);
@@ -124,20 +131,33 @@ final class ProjectionLoader {
 		ClientConfigJsons.ClientConfigFieldsV3 currentConfig = storage.clientConfig().current();
 		List<String> pinnedModIds = currentConfig == null || currentConfig.pinnedModIds == null ? List.of() : currentConfig.pinnedModIds;
 		Path activeModsDirectory = storage.activePath(ModpackPathPolicy.MODS_ROOT).toAbsolutePath().normalize();
-		Set<String> liveModPaths = new HashSet<>();
 		List<ModpackLoadSelection.Jar> projectionJars = new ArrayList<>();
+		Map<Path, FileInspection.Inspection> inspections = new HashMap<>();
 		if (Files.isDirectory(activeModsDirectory, LinkOption.NOFOLLOW_LINKS)) {
 			try {
 				FileCache.walkRegularFiles(activeModsDirectory, (path, snapshot) -> {
 					if (!path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar")) return;
 					String relative = activeModLogicalPath(activeModsDirectory, path);
 					if (relative == null) return;
-					if (Files.isRegularFile(storage.gamePath(relative), LinkOption.NOFOLLOW_LINKS)) liveModPaths.add(relative);
+					// Only probe disk for nested relative paths not covered by the top-level mods/ listing above.
+					if (relative.indexOf('/', ModpackPathPolicy.MODS_ROOT.length() + 1) >= 0 && Files.isRegularFile(storage.gamePath(relative), LinkOption.NOFOLLOW_LINKS))
+						liveModPaths.add(relative);
 					Path jar = storage.activePath(relative);
 					String hash = cache.getImmutableHashCachedOnly(jar, snapshot);
 					if (hash == null) hash = cache.getOrComputeHashEditable(jar, snapshot);
-					FileInspection.Mod inspected = modCache.getCachedModOrNull(hash, jar);
-					if (inspected == null) inspected = modCache.getModOrNull(jar, hash, cache);
+					FileInspection.Inspection inspection = modCache.getCachedInspectionOrNull(hash, jar);
+					if (inspection == null) {
+						try {
+							inspection = modCache.inspect(jar, hash, cache);
+						} catch (IOException e) {
+							LOGGER.error("Failed to compute mod metadata for path: {}", jar, e);
+						}
+					}
+					if (inspection != null) {
+						inspections.put(jar, inspection);
+						ServiceJarIndex.seedKnownServices(jar, inspection.services());
+					}
+					FileInspection.Mod inspected = inspection == null ? null : inspection.metadata();
 					projectionJars.add(new ModpackLoadSelection.Jar(jar, relative, hash, editableActiveModPaths.contains(relative), inspected == null ? Set.of() : inspected.IDs()));
 				});
 			} catch (IOException e) {
@@ -154,7 +174,7 @@ final class ProjectionLoader {
 					excluded.jar().ids());
 		}
 
-		modpackLoader.loadModpack(new ModpackLoadRequest(activeModsDirectory, selection.paths()));
+		modpackLoader.loadModpack(new ModpackLoadRequest(activeModsDirectory, selection.paths(), inspections));
 	}
 
 	private static String activeModLogicalPath(Path activeModsDirectory, Path path) {

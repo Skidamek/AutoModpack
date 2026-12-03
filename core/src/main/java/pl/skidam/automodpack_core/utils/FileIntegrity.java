@@ -69,12 +69,16 @@ public final class FileIntegrity {
 	 */
 	public static String observedHash(Path file, long expectedSize, String expectedSha1, FileCache cache) {
 		try {
-			FileCache.StatSnapshot snapshot = FileCache.statSnapshot(file);
-			if (matchesNamed(file, expectedSize, expectedSha1, cache, snapshot)) return HashUtils.normalizeSha1(expectedSha1);
-			return identityHash(file, cache, snapshot);
+			return observedHash(file, expectedSize, expectedSha1, cache, FileCache.statSnapshot(file));
 		} catch (IOException e) {
 			return identityHash(file, cache);
 		}
+	}
+
+	/** Snapshot-carrying variant of {@link #observedHash(Path, long, String, FileCache)} so callers avoid re-statting. */
+	public static String observedHash(Path file, long expectedSize, String expectedSha1, FileCache cache, FileCache.StatSnapshot snapshot) {
+		if (matchesNamed(file, expectedSize, expectedSha1, cache, snapshot)) return HashUtils.normalizeSha1(expectedSha1);
+		return identityHash(file, cache, snapshot);
 	}
 
 	/**

@@ -23,7 +23,7 @@ import pl.skidam.automodpack_core.utils.cache.SharedCacheRegistry;
 /** A shared content-keyed mod inspection cache backed by a single binary index file ({@code mod-cache.bin}). */
 public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 	private static final Logger LOGGER = LogManager.getLogger(ModFileCache.class);
-	private static final int FORMAT_VERSION = 1;
+	private static final int FORMAT_VERSION = 2;
 
 	private static final SharedCacheRegistry<ModFileCache> REGISTRY = new SharedCacheRegistry<>();
 
@@ -87,13 +87,8 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 			ModRecord cached = readRecord(hash);
 			if (cached != null) return cached.at(absPath);
 
-			hash = contentHash(absPath, knownSha1, cache);
-			if (hash == null) return new FileInspection.Inspection(false, null, Set.of());
-			cached = readRecord(hash);
-			if (cached != null) return cached.at(absPath);
-
 			// A service-only jar is a verdict too, so it is recorded like any other: without it every scan reopened it.
-			ModRecord record = new ModRecord(hash, FileInspection.inspect(absPath, cache));
+			ModRecord record = new ModRecord(hash, FileInspection.inspect(absPath, hash, cache));
 			writeRecord(hash, record);
 			return record.at(absPath);
 		}
@@ -162,6 +157,7 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 		writeString(out, record.entryPath);
 		writeString(out, record.id);
 		writeStringSet(out, record.services);
+		writeStringSet(out, record.compatibleLoaders);
 		writeString(out, record.environment);
 		writeString(out, record.clientPresence);
 		out.writeBoolean(record.environmentFromJarKnown);
@@ -183,6 +179,7 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 		record.entryPath = readString(in);
 		record.id = readString(in);
 		record.services = readStringSet(in);
+		record.compatibleLoaders = readStringSet(in);
 		record.environment = readString(in);
 		record.clientPresence = readString(in);
 		record.environmentFromJarKnown = in.readBoolean();
@@ -204,6 +201,7 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 		private String entryPath;
 		private String id;
 		private Set<String> services;
+		private Set<String> compatibleLoaders;
 		private String environment;
 		private String clientPresence;
 		/** Written by every record, so one that inferred environment from a loader dependency side is rebuilt. */
@@ -220,6 +218,7 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 			this.entryPath = entryPath;
 			isMod = inspection.mod();
 			services = inspection.services();
+			compatibleLoaders = inspection.compatibleLoaders();
 			environmentFromJarKnown = true;
 			clientPresence = inspection.clientPresence().name();
 			FileInspection.Mod mod = inspection.metadata();
@@ -235,13 +234,14 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 
 		private FileInspection.Inspection at(Path path) {
 			Set<String> shipped = services == null ? Set.of() : services;
-			if (id == null) return new FileInspection.Inspection(isMod, null, shipped);
+			Set<String> loaders = compatibleLoaders == null ? Set.of() : compatibleLoaders;
+			if (id == null) return new FileInspection.Inspection(isMod, null, shipped, loaders);
 			Set<String> modIds = IDs == null ? Set.of() : IDs;
 			Set<String> modDeps = deps == null ? Set.of() : deps;
 			Set<FileInspection.Mod> nested = nestedMods == null
 					? Set.of()
 					: nestedMods.stream().map(record -> record.at(record.entryPath == null ? null : Path.of(record.entryPath)).metadata()).collect(Collectors.toSet());
-			return new FileInspection.Inspection(true, new FileInspection.Mod(modIds, hash, version, path, modDeps, nested, id, environmentOf(environment), clientPresenceOf(clientPresence)), shipped);
+			return new FileInspection.Inspection(true, new FileInspection.Mod(modIds, hash, version, path, modDeps, nested, id, environmentOf(environment), clientPresenceOf(clientPresence)), shipped, loaders);
 		}
 	}
 

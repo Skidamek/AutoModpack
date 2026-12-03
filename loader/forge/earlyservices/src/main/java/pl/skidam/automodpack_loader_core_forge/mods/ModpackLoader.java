@@ -9,7 +9,6 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.loader.ConnectorFallback;
-import pl.skidam.automodpack_core.loader.FileInspection;
 import pl.skidam.automodpack_core.loader.LoaderServicePaths;
 import pl.skidam.automodpack_core.loader.ModpackLoadRequest;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
@@ -29,7 +28,7 @@ public class ModpackLoader implements ModpackLoaderService {
 	public void loadModpack(ModpackLoadRequest request) {
 		try {
 			for (Path modpackMod : request.modpackMods()) {
-				if (FileInspection.isModCompatible(modpackMod)) modsToLoad.add(modpackMod);
+				if (request.isModCompatible(modpackMod, "forge")) modsToLoad.add(modpackMod);
 			}
 
 			// modsToLoad keeps only loader-compatible jars, so a plain Fabric jar would never reach

@@ -5,10 +5,13 @@ import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.security.DigestOutputStream;
 import java.util.*;
 import java.util.HexFormat;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -535,16 +538,16 @@ final class ClientUpdatePlanBuilder {
 		String relative = LogicalPath.normalize(normalizedRoot.relativize(path.toAbsolutePath().normalize()).toString());
 		UpdatePlan.FileKey key = new UpdatePlan.FileKey(root, relative);
 		if (files.containsKey(key)) return;
-		BasicFileAttributes attrs;
+		FileCache.StatSnapshot snapshot;
 		try {
-			attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+			snapshot = FileCache.statSnapshot(path);
 		} catch (IOException missing) {
 			return;
 		}
-		if (!attrs.isRegularFile()) return;
-		long size = attrs.size();
+		if (!snapshot.isTrackedRegularFile()) return;
+		long size = snapshot.size();
 		UpdatePlan.FileState advertised = advertisedLive.get(relative);
-		String hash = advertised != null && advertised.regularFile() ? FileIntegrity.observedHash(path, advertised.size(), advertised.sha1(), cache) : cache.getOrComputeHash(path);
+		String hash = advertised != null && advertised.regularFile() ? FileIntegrity.observedHash(path, advertised.size(), advertised.sha1(), cache, snapshot) : cache.getOrComputeHash(path, snapshot);
 		files.put(key, new UpdatePlan.FileState(hash, size, true));
 	}
 
@@ -583,36 +586,81 @@ final class ClientUpdatePlanBuilder {
 
 	private record ActiveModInspection(Set<String> forceCopyServices, List<UpdatePlan.ModInfo> targetMods, List<NestedConflicts.PackRoot> packRoots) {}
 
+	private record ActiveModEntry(ModpackJsons.ModpackContentFields.ModpackContentItem item, String relative, Path source, FileInspection.Inspection cached) {}
+
 	/** Single pass over active canonical mod jars: resolves each CAS object once and extracts force-copy services, mod metadata, and nested-conflict roots together. */
 	private ActiveModInspection inspectActiveMods(ModpackJsons.ModpackContentFields target, ClientProjectionView.Snapshot projection, FileCache cache, ModFileCache modCache) {
 		Set<String> requiredServices = modpackLoader.forceCopyServices();
 		boolean checkServices = requiredServices != null && !requiredServices.isEmpty();
 		boolean collectPackRoots = modpackLoader.discoversNestedConflicts();
-		Set<String> forceCopyPaths = new TreeSet<>();
-		List<UpdatePlan.ModInfo> mods = new ArrayList<>();
-		List<NestedConflicts.PackRoot> packRoots = new ArrayList<>();
+		List<ActiveModEntry> entries = new ArrayList<>();
+		int misses = 0;
 		for (var item : target.list.stream().filter(value -> ModpackPathPolicy.isActiveCanonicalMod(LogicalPath.normalize(value.file)))
 				.sorted(Comparator.comparing(value -> value.file)).toList()) {
 			Path source = resolvedObject(item, projection, cache);
 			if (source == null) continue;
 			String relative = LogicalPath.normalize(item.file);
-			FileInspection.Inspection inspection = modCache.getCachedInspectionOrNull(item.sha1, source);
-			if (inspection == null) {
-				try {
-					inspection = modCache.inspect(source, item.sha1, cache);
-				} catch (IOException e) {
-					LOGGER.error("Failed to inspect mod metadata for path: {}", source, e);
-					continue;
-				}
-			}
-			if (checkServices && inspection.providesAny(requiredServices)) forceCopyPaths.add(relative);
+			FileInspection.Inspection cached = modCache.getCachedInspectionOrNull(item.sha1, source);
+			if (cached == null) misses++;
+			entries.add(new ActiveModEntry(item, relative, source, cached));
+		}
+		Map<String, FileInspection.Inspection> inspectedMisses = inspectMisses(entries, misses, cache, modCache);
+		Set<String> forceCopyPaths = new TreeSet<>();
+		List<UpdatePlan.ModInfo> mods = new ArrayList<>();
+		List<NestedConflicts.PackRoot> packRoots = new ArrayList<>();
+		for (ActiveModEntry entry : entries) {
+			FileInspection.Inspection inspection = entry.cached() != null ? entry.cached() : inspectedMisses.get(entry.relative());
+			if (inspection == null) continue;
+			if (checkServices && inspection.providesAny(requiredServices)) forceCopyPaths.add(entry.relative());
 			FileInspection.Mod mod = inspection.metadata();
 			if (mod != null) {
-				mods.add(new UpdatePlan.ModInfo(relative, item.sha1, item.size, mod.version(), mod.IDs(), mod.deps()));
-				if (collectPackRoots && !ModpackPathPolicy.isSelfMod(mod.IDs())) packRoots.add(new NestedConflicts.PackRoot(relative, mod));
+				mods.add(new UpdatePlan.ModInfo(entry.relative(), entry.item().sha1, entry.item().size, mod.version(), mod.IDs(), mod.deps()));
+				if (collectPackRoots && !ModpackPathPolicy.isSelfMod(mod.IDs())) packRoots.add(new NestedConflicts.PackRoot(entry.relative(), mod));
 			}
 		}
 		return new ActiveModInspection(Set.copyOf(forceCopyPaths), mods, packRoots);
+	}
+
+	private static Map<String, FileInspection.Inspection> inspectMisses(List<ActiveModEntry> entries, int misses, FileCache cache, ModFileCache modCache) {
+		if (misses == 0) return Map.of();
+		Map<String, FileInspection.Inspection> results = new HashMap<>(misses * 2);
+		int workers = Math.min(misses, Math.min(Runtime.getRuntime().availableProcessors(), 8));
+		if (misses < 4 || workers < 2) {
+			for (ActiveModEntry entry : entries) {
+				if (entry.cached() != null) continue;
+				try {
+					results.put(entry.relative(), modCache.inspect(entry.source(), entry.item().sha1, cache));
+				} catch (IOException e) {
+					LOGGER.error("Failed to inspect mod metadata for path: {}", entry.source(), e);
+				}
+			}
+			return results;
+		}
+		ExecutorService pool = Executors.newFixedThreadPool(workers, task -> {
+			Thread thread = new Thread(task, "AutoModpackModInspect");
+			thread.setDaemon(true);
+			return thread;
+		});
+		List<Map.Entry<ActiveModEntry, Future<FileInspection.Inspection>>> futures = new ArrayList<>(misses);
+		try {
+			for (ActiveModEntry entry : entries) {
+				if (entry.cached() != null) continue;
+				futures.add(Map.entry(entry, pool.submit(() -> modCache.inspect(entry.source(), entry.item().sha1, cache))));
+			}
+			for (var pair : futures) {
+				try {
+					results.put(pair.getKey().relative(), pair.getValue().get());
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+					break;
+				} catch (ExecutionException e) {
+					LOGGER.error("Failed to inspect mod metadata for path: {}", pair.getKey().source(), e.getCause());
+				}
+			}
+		} finally {
+			pool.shutdownNow();
+		}
+		return results;
 	}
 
 	/** The player's own jars directly in the mods folder, with the ids pinning and conflicts are judged by. */

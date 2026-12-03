@@ -49,6 +49,15 @@ public final class ServiceJarIndex {
 	}
 
 	private static final Map<Path, Facts<?>> FACTS = new ConcurrentHashMap<>();
+	private static final Facts<Void> EMPTY_FACTS = new Facts<>(Set.of(), Map.of(), null);
+
+	/**
+	 * Seeds a jar known from {@link ModFileCache} to ship zero loader services so {@link #facts} never mounts its zip
+	 * on boot. Jars that do declare services are still mounted on demand to read their implementation class names.
+	 */
+	public static void seedKnownServices(Path jar, Set<String> services) {
+		if (jar != null && services != null && services.isEmpty()) FACTS.putIfAbsent(canonical(jar), EMPTY_FACTS);
+	}
 
 	public static Facts<Void> facts(Path jar, Set<String> knownServices, List<String> replayedServices) {
 		return facts(jar, knownServices, replayedServices, fs -> null);
@@ -70,12 +79,14 @@ public final class ServiceJarIndex {
 		T extra = null;
 		try (FileSystem fs = JarUtils.openJar(jar)) {
 			services = FileInspection.getServices(fs, knownServices);
-			for (String service : replayedServices) {
-				if (Files.exists(fs.getPath(service))) {
-					impls.put(service, LoaderServiceFiles.readImplementations(fs, service));
+			if (!services.isEmpty()) {
+				for (String service : replayedServices) {
+					if (Files.exists(fs.getPath(service))) {
+						impls.put(service, LoaderServiceFiles.readImplementations(fs, service));
+					}
 				}
+				extra = extraFacts.read(fs);
 			}
-			extra = extraFacts.read(fs);
 		} catch (Exception e) {
 			LOGGER.warn("[AutoModpack] Could not inspect {}; not handling it in place", jar.getFileName(), e);
 		}

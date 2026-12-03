@@ -11,10 +11,12 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.Environment;
+import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.JarUtils;
 import pl.skidam.automodpack_core.utils.VerifiedFileTransfer;
+import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /**
  * The copy of the loaded AutoModpack jar that detached processes run from. The game may delete the jar in
@@ -68,13 +70,26 @@ public final class RuntimeJar {
 		Path sourceJar = source.toAbsolutePath().normalize();
 		if (!Files.isRegularFile(sourceJar)) throw new IOException("Runnable AutoModpack JAR is missing: " + sourceJar);
 		long size = Files.size(sourceJar);
-		String hash = FileIntegrity.identityHash(sourceJar, null);
-		if (hash == null) throw new IOException("Cannot hash the runnable AutoModpack JAR");
-		Path absoluteDirectory = directory.toAbsolutePath().normalize();
-		Files.createDirectories(absoluteDirectory);
-		Path runtimeJar = absoluteDirectory.resolve(PREFIX + hash + ".jar");
-		if (!FileIntegrity.matches(runtimeJar, size, hash)) VerifiedFileTransfer.copyAtomic(sourceJar, runtimeJar, size, hash);
-		return runtimeJar;
+		FileCache cache = openBootFileCache();
+		try {
+			String hash = FileIntegrity.identityHash(sourceJar, cache);
+			if (hash == null) throw new IOException("Cannot hash the runnable AutoModpack JAR");
+			Path absoluteDirectory = directory.toAbsolutePath().normalize();
+			Files.createDirectories(absoluteDirectory);
+			Path runtimeJar = absoluteDirectory.resolve(PREFIX + hash + ".jar");
+			if (!FileIntegrity.matches(runtimeJar, size, hash, cache)) VerifiedFileTransfer.copyAtomic(sourceJar, runtimeJar, size, hash, cache);
+			return runtimeJar;
+		} finally {
+			if (cache != null) cache.close();
+		}
+	}
+
+	private static FileCache openBootFileCache() {
+		try {
+			return FileCache.open(DataRootResolver.resolve(GameDirectory.current()).layout().fileCacheFile());
+		} catch (IOException | RuntimeException e) {
+			return null;
+		}
 	}
 
 	static void cleanup(Path directory, Path currentJar) {

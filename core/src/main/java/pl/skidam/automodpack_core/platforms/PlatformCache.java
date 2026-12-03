@@ -15,7 +15,7 @@ import pl.skidam.automodpack_core.utils.cache.SharedCacheRegistry;
 
 /** A shared sha1-keyed cache of resolved Modrinth and CurseForge lookups backed by a single binary index file ({@code platform-cache.bin}). */
 public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
-	private static final int FORMAT_VERSION = 1;
+	private static final int FORMAT_VERSION = 2;
 
 	private static final SharedCacheRegistry<PlatformCache> REGISTRY = new SharedCacheRegistry<>();
 
@@ -48,7 +48,32 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 			Record record = readOrCreateRecord(normalizedHash);
 			String page = mainPageUrl != null ? mainPageUrl : record.modrinth == null ? null : record.modrinth.mainPageUrl;
 			record.modrinth = new ModrinthEntry(info, page);
+			record.modrinthChecked = true;
 			writeRecord(normalizedHash, record);
+		}
+	}
+
+	/** Records that Modrinth answered with no listing for {@code sha1}, so later server scans do not re-query it. */
+	public void putModrinthMiss(String sha1) {
+		if (sha1 == null || sha1.isBlank()) return;
+		String normalizedHash = sha1.toLowerCase(Locale.ROOT);
+		synchronized (lock(normalizedHash)) {
+			Record record = readOrCreateRecord(normalizedHash);
+			if (record.modrinthChecked) return;
+			record.modrinthChecked = true;
+			writeRecord(normalizedHash, record);
+		}
+	}
+
+	/** Whether Modrinth already answered for {@code sha1} (either a hit carrying an environment or a recorded miss). */
+	public boolean isModrinthChecked(String sha1) {
+		if (sha1 == null || sha1.isBlank()) return false;
+		String normalizedHash = sha1.toLowerCase(Locale.ROOT);
+		synchronized (lock(normalizedHash)) {
+			Record record = readRecord(normalizedHash);
+			if (record == null) return false;
+			if (record.modrinth != null) return record.modrinth.environment != null;
+			return record.modrinthChecked;
 		}
 	}
 
@@ -89,6 +114,7 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 	@Override
 	protected void writeValue(DataOutputStream out, Record record) throws IOException {
 		writeString(out, record.sha1);
+		out.writeBoolean(record.modrinthChecked);
 		out.writeBoolean(record.modrinth != null);
 		if (record.modrinth != null) {
 			writeString(out, record.modrinth.modrinthId);
@@ -115,6 +141,7 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 	@Override
 	protected Record readValue(DataInputStream in) throws IOException {
 		Record record = new Record(readString(in));
+		record.modrinthChecked = in.readBoolean();
 		if (in.readBoolean()) {
 			ModrinthEntry m = new ModrinthEntry();
 			m.modrinthId = readString(in);
@@ -159,6 +186,7 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 		private static final Set<String> CLIENT_UNSUPPORTED_MODRINTH = Set.of("dedicated_server_only");
 
 		private String sha1;
+		private boolean modrinthChecked;
 		private ModrinthEntry modrinth;
 		private CurseForgeEntry curseforge;
 

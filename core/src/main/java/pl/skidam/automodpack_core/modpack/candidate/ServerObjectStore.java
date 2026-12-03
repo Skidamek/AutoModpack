@@ -34,6 +34,7 @@ public final class ServerObjectStore {
 		StagedObject object = new StagedObject(sha1, Files.size(source), staged);
 		try {
 			Files.copy(source, staged, StandardCopyOption.REPLACE_EXISTING);
+			FileTrees.forceFile(staged);
 			TreeMap<String, StagedObject> single = new TreeMap<>();
 			single.put(object.sha1(), object);
 			return promoteAll(single, null).get(object.sha1());
@@ -69,7 +70,6 @@ public final class ServerObjectStore {
 			ImmutableFiles.deleteIfExists(destination);
 		}
 		requireStagedSize(object);
-		FileTrees.forceFile(object.stagedPath());
 		ImmutableFilePublisher.publishFile(object.stagedPath(), destination, path -> requireSize(path, object), false);
 		touchedDirectories.add(destination.getParent());
 		object.delete();
