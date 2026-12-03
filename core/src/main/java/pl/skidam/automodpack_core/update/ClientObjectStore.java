@@ -163,7 +163,7 @@ public final class ClientObjectStore {
 	/** Measures all client state, touching no valid state; only unusable durable state is set aside by the read policy. */
 	public static StorageReport measure(ClientStorage storage) throws IOException {
 		Objects.requireNonNull(storage, "storage");
-		return measure(storage, collectReferences(storage));
+		return measure(storage, collectReferences(storage), false);
 	}
 
 	/**
@@ -256,10 +256,6 @@ public final class ClientObjectStore {
 						after.missingReferencedObjectCount(), after.invalidReferencedObjectCount());
 			return new CollectionResult(before, after, deletion.deletedCount(), deletion.deletedBytes(), staging.deletedCount(), staging.deletedBytes());
 		});
-	}
-
-	private static StorageReport measure(ClientStorage storage, ExpectedSizes references) throws IOException {
-		return measure(storage, references, false);
 	}
 
 	private static StorageReport measure(ClientStorage storage, ExpectedSizes references, boolean requireRequiredReferences) throws IOException {

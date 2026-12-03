@@ -83,17 +83,26 @@ final class ModpackObjectAcquisition {
 		}
 	}
 
-	Set<ModpackJsons.ModpackContentFields.ModpackContentItem> missingTargetObjects(ModpackJsons.ModpackContentFields target, FileCache cache) throws IOException {
-		Collection<ModpackJsons.ModpackContentFields.ModpackContentItem> items = target.list == null ? List.of() : target.list;
-		return ModpackUtils.identifyUncachedFiles(uniqueObjects(items), cache, storage);
-	}
-
 	/** The same answer without writing the store: a store miss a cached projection or live source satisfies is not missing. */
 	Set<ModpackJsons.ModpackContentFields.ModpackContentItem> missingTargetObjects(ModpackJsons.ModpackContentFields target, FileCache cache, ClientProjectionView projectionView)
 			throws IOException {
 		Collection<ModpackJsons.ModpackContentFields.ModpackContentItem> items = target.list == null ? List.of() : target.list;
-		ClientProjectionView.Snapshot projection = projectionView.snapshot(cache);
-		return ModpackUtils.identifyUnavailableFiles(uniqueObjects(items), cache, storage, item -> planBuilder.cachedSourceCandidates(projection, item));
+		// Defer walking active/ until at least one item actually misses CAS, so already-installed switches skip the walk.
+		ClientProjectionView.Snapshot[] projection = {null};
+		IOException[] snapshotFailure = {null};
+		Set<ModpackJsons.ModpackContentFields.ModpackContentItem> unavailable = ModpackUtils.identifyUnavailableFiles(uniqueObjects(items), cache, storage, item -> {
+			if (projection[0] == null && snapshotFailure[0] == null) {
+				try {
+					projection[0] = projectionView.snapshot(cache);
+				} catch (IOException e) {
+					snapshotFailure[0] = e;
+					return List.of();
+				}
+			}
+			return projection[0] == null ? List.of() : planBuilder.cachedSourceCandidates(projection[0], item);
+		});
+		if (snapshotFailure[0] != null) throw snapshotFailure[0];
+		return unavailable;
 	}
 
 	/** The download queue needs a complete connection and its client; entry points that can run without a live handshake trip this. */

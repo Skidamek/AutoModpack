@@ -115,10 +115,6 @@ public final class DownloadQueue {
 		return inFlight.size();
 	}
 
-	public List<DownloadData> inFlightTasks() {
-		return List.copyOf(inFlight.values());
-	}
-
 	public List<String> downloadingNames() {
 		return inFlight.values().stream().map(data -> data.name).toList();
 	}

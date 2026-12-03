@@ -52,7 +52,6 @@ import pl.skidam.automodpack_core.update.PlannedAgainst;
 import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.update.UpdatePlanner;
-import pl.skidam.automodpack_core.update.UpdateTransaction;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -268,9 +267,8 @@ final class ClientUpdatePlanBuilder {
 	}
 
 	void preparePlanObjects(UpdatePlan plan, ModpackJsons.ModpackContentFields targetManifest, ClientProjectionView projectionView, FileCache cache) throws IOException {
-		ClientProjectionView.Snapshot projection = projectionView.snapshot(cache);
-		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> itemsByHash = targetManifest.list.stream()
-				.collect(Collectors.toMap(item -> item.sha1.toLowerCase(Locale.ROOT), item -> item, (first, second) -> first));
+		ClientProjectionView.Snapshot projection = null;
+		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> itemsByHash = null;
 		for (UpdatePlan.Operation operation : plan.operations()) {
 			if (operation.operation() != UpdatePlan.OperationType.INSTALL_OBJECT) continue;
 			Path storeFile = storage.objectFile(operation.expectedObjectHash());
@@ -282,6 +280,10 @@ final class ClientUpdatePlanBuilder {
 					continue;
 				}
 				throw new IOException("Required editable overlay object is unavailable: " + operation.expectedObjectHash());
+			}
+			if (itemsByHash == null) {
+				itemsByHash = targetManifest.list.stream().collect(Collectors.toMap(item -> item.sha1.toLowerCase(Locale.ROOT), item -> item, (first, second) -> first));
+				projection = projectionView.snapshot(cache);
 			}
 			var item = itemsByHash.get(operation.expectedObjectHash().toLowerCase(Locale.ROOT));
 			if (item == null) throw new IOException("Planned CAS object is unavailable: " + operation.expectedObjectHash());
@@ -530,12 +532,6 @@ final class ClientUpdatePlanBuilder {
 	private static void putAdvertisedLive(Map<String, UpdatePlan.FileState> advertised, ModpackJsons.ModpackContentFields.ModpackContentItem item) {
 		if (item == null || item.file == null || item.sha1 == null) return;
 		advertised.put(LogicalPath.normalize(item.file), new UpdatePlan.FileState(item.sha1, item.size, true));
-	}
-
-	private GeneratedCopyState readGeneratedCopyState(ModpackJsons.ModpackContentFields manifest, SelectionIntent intent) throws IOException {
-		String digest = UpdateTransaction.digest(intent);
-		if (digest.isEmpty()) throw new IOException("Cannot read generated-copy state without a selected group intent");
-		return GeneratedCopyState.read(storage, manifest.modpackId, manifest.contentToken, digest);
 	}
 
 	private void putFileState(Map<UpdatePlan.FileKey, UpdatePlan.FileState> files, UpdatePlan.Root root, Path normalizedRoot, Path path,

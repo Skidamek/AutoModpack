@@ -57,12 +57,6 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 		}
 	}
 
-	/** Looks up already-cached mod metadata by known SHA-1 without touching the filesystem. */
-	public FileInspection.Mod getCachedModOrNull(String knownSha1, Path path) {
-		FileInspection.Inspection inspection = getCachedInspectionOrNull(knownSha1, path);
-		return inspection == null ? null : inspection.metadata();
-	}
-
 	/** The metadata when there is any, with an unreadable file reading as none. */
 	public FileInspection.Mod getModOrNull(Path path, String knownSha1, FileCache cache) {
 		try {

@@ -213,8 +213,12 @@ final class ObjectBatch {
 	private List<QueuedDownload> publish(List<OverlappedForcer.Work> pending) {
 		List<QueuedDownload> failed = new ArrayList<>();
 		List<Held> forced = new ArrayList<>(pending.size());
+		List<OverlappedForcer.Work> unforced = new ArrayList<>();
 		for (OverlappedForcer.Work next : pending) {
-			if (!next.forced && !terminal(next.failure)) forceAtJoin(next);
+			if (!next.forced && !terminal(next.failure)) unforced.add(next);
+		}
+		forceUnforcedAtJoin(unforced);
+		for (OverlappedForcer.Work next : pending) {
 			if (next.forced) forced.add(next.object);
 			else fail(next.object, failed, next.failure);
 		}
@@ -260,6 +264,47 @@ final class ObjectBatch {
 		}
 		for (OverlappedForcer.Work next : pending) discard(next.object);
 		return failed;
+	}
+
+	/** Forces remaining unforced objects at join; fans out across a small pool on non-rotational stores when multiple large objects remain. */
+	private void forceUnforcedAtJoin(List<OverlappedForcer.Work> unforced) {
+		if (unforced.isEmpty()) return;
+		int workers = Math.min(Math.min(MAX_PARALLEL_DIRECTORY_FORCES, unforced.size()), Runtime.getRuntime().availableProcessors());
+		if (!asynchronous || !Boolean.TRUE.equals(overlapForces) || unforced.size() < 2 || workers < 2) {
+			for (OverlappedForcer.Work next : unforced) forceAtJoin(next);
+			return;
+		}
+		// Seed enforcementWorks on this thread before workers read it so each worker sees the same verdict without racing.
+		if (enforcementWorks == null) forceAtJoin(unforced.get(0));
+		if (unforced.size() == 1) return;
+		ExecutorService pool = Executors.newFixedThreadPool(workers, task -> {
+			Thread thread = new Thread(task, "AutoModpackJoinForce");
+			thread.setDaemon(true);
+			return thread;
+		});
+		List<Future<?>> futures = new ArrayList<>(unforced.size());
+		try {
+			for (int i = 0; i < unforced.size(); i++) {
+				OverlappedForcer.Work work = unforced.get(i);
+				if (work.forced || terminal(work.failure)) continue;
+				futures.add(pool.submit(() -> forceAtJoin(work)));
+			}
+			for (Future<?> future : futures) {
+				try {
+					future.get();
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+				} catch (ExecutionException e) {
+					LOGGER.warn("Join-time force failed unexpectedly", e.getCause());
+				}
+			}
+		} finally {
+			pool.shutdownNow();
+		}
+		// Finish any items left unforced if interrupted before pool tasks completed.
+		for (OverlappedForcer.Work work : unforced) {
+			if (!work.forced && work.failure == null) forceAtJoin(work);
+		}
 	}
 
 	/**

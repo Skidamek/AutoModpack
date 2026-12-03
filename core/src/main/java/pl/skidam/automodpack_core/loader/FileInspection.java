@@ -278,10 +278,6 @@ public class FileInspection {
 		return extractBasicInfo(file, ModMetadata::version);
 	}
 
-	public static String getModID(Path file) {
-		return extractBasicInfo(file, ModMetadata::modId);
-	}
-
 	public static boolean hasNestedModWithSameId(FileSystem fs) {
 		ModMetadata metadata = getModMetadata(fs);
 		if (metadata == null || metadata.modId() == null) return false;

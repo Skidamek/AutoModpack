@@ -131,15 +131,30 @@ public final class HashUtils {
 		while ((bytesRead = is.read(buffer)) != -1) digest.update(buffer, 0, bytesRead);
 	}
 
+	// Files up to 1 MiB are read once into a bounded buffer for MurmurHash2 (bounded RAM even with parallel scanners);
+	// larger files stay on the two-pass 32 KiB streaming path so big resource packs never risk OOM.
+	private static final long MURMUR_SINGLE_PASS_MAX_BYTES = 1L << 20;
+
 	/**
 	 * Calculates the CurseForge specific MurmurHash2.
 	 * Normalized by ignoring whitespace (0x9, 0xA, 0xD, 0x20).
 	 */
 	public static String getCurseforgeMurmurHash(Path file) throws IOException {
 		if (!Files.exists(file)) return null;
-		byte[] array = new byte[STREAM_BUFFER];
-		ByteBuffer buffer = ByteBuffer.wrap(array);
 		try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
+			long fileSize = channel.size();
+			if (fileSize <= MURMUR_SINGLE_PASS_MAX_BYTES) {
+				byte[] data = new byte[(int) fileSize];
+				ByteBuffer full = ByteBuffer.wrap(data);
+				while (full.hasRemaining()) {
+					if (channel.read(full) == -1) break;
+				}
+				int length = full.position();
+				long validLength = countNonWhitespace(data, length);
+				return hashMurmurBuffer(data, length, validLength);
+			}
+			byte[] array = new byte[STREAM_BUFFER];
+			ByteBuffer buffer = ByteBuffer.wrap(array);
 			long validLength = 0;
 			int bytesRead;
 			while ((bytesRead = channel.read(buffer)) != -1) {
@@ -151,38 +166,55 @@ public final class HashUtils {
 			long k = 0;
 			int shift = 0;
 			while ((bytesRead = channel.read(buffer)) != -1) {
-				int i = 0;
-				while (i < bytesRead) {
-					if (shift == 0 && i + 8 <= bytesRead) {
-						long word = (long) LITTLE_ENDIAN_LONGS.get(array, i);
-						if (!containsCurseForgeWhitespace(word)) {
-							h = murmurMix(h, word & 0xFFFFFFFFL);
-							h = murmurMix(h, word >>> 32);
-							i += 8;
-							continue;
-						}
-					}
-					byte b = array[i++];
-					if (isWhitespace(b)) continue;
-					k |= (long) (b & 0xFF) << shift;
-					shift += 8;
-					if (shift == 32) {
-						h = murmurMix(h, k);
-						k = 0;
-						shift = 0;
-					}
-				}
+				long[] state = mixChunk(array, bytesRead, h, k, shift);
+				h = state[0];
+				k = state[1];
+				shift = (int) state[2];
 				buffer.clear();
 			}
-			if (shift > 0) {
-				h ^= k;
-				h = (h * MURMUR_M) & 0xFFFFFFFFL;
-			}
-			h ^= h >>> 13;
-			h = (h * MURMUR_M) & 0xFFFFFFFFL;
-			h ^= h >>> 15;
-			return String.valueOf(h);
+			return finalizeMurmur(h, k, shift);
 		}
+	}
+
+	private static String hashMurmurBuffer(byte[] array, int length, long validLength) {
+		long[] state = mixChunk(array, length, MURMUR_SEED ^ validLength, 0, 0);
+		return finalizeMurmur(state[0], state[1], (int) state[2]);
+	}
+
+	private static long[] mixChunk(byte[] array, int bytesRead, long h, long k, int shift) {
+		int i = 0;
+		while (i < bytesRead) {
+			if (shift == 0 && i + 8 <= bytesRead) {
+				long word = (long) LITTLE_ENDIAN_LONGS.get(array, i);
+				if (!containsCurseForgeWhitespace(word)) {
+					h = murmurMix(h, word & 0xFFFFFFFFL);
+					h = murmurMix(h, word >>> 32);
+					i += 8;
+					continue;
+				}
+			}
+			byte b = array[i++];
+			if (isWhitespace(b)) continue;
+			k |= (long) (b & 0xFF) << shift;
+			shift += 8;
+			if (shift == 32) {
+				h = murmurMix(h, k);
+				k = 0;
+				shift = 0;
+			}
+		}
+		return new long[]{h, k, shift};
+	}
+
+	private static String finalizeMurmur(long h, long k, int shift) {
+		if (shift > 0) {
+			h ^= k;
+			h = (h * MURMUR_M) & 0xFFFFFFFFL;
+		}
+		h ^= h >>> 13;
+		h = (h * MURMUR_M) & 0xFFFFFFFFL;
+		h ^= h >>> 15;
+		return String.valueOf(h);
 	}
 
 	private static long countNonWhitespace(byte[] array, int length) {
