@@ -1,9 +1,11 @@
 package pl.skidam.automodpack_core.storage;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -29,6 +31,17 @@ public final class SharedObjectOwnership {
 	@FunctionalInterface
 	public interface ReferencedOperation<T> {
 		T run(Set<String> globallyReferencedHashes) throws IOException;
+	}
+
+	/** Whether this owner already has a readable receipt file on disk (used to avoid redundant boot-time history sweeps). */
+	public static boolean hasReceipt(DataRootResolver.Location location, String component) {
+		try {
+			String canonicalComponent = requireComponent(component);
+			Path receipt = location.layout().objectOwnersDirectory().resolve(location.ownerId() + "." + canonicalComponent + ".json");
+			return Files.isRegularFile(receipt, LinkOption.NOFOLLOW_LINKS) && Files.size(receipt) > 0;
+		} catch (IOException e) {
+			return false;
+		}
 	}
 
 	/** Publishes the owner's complete current receipt before state starts depending on it. */
@@ -66,7 +79,10 @@ public final class SharedObjectOwnership {
 		fields.component = canonicalComponent;
 		fields.ownerPath = location.ownerPath().toString();
 		fields.objectHashes = List.copyOf(hashes);
-		ConfigTools.writeAtomicCompact(owners.resolve(location.ownerId() + "." + canonicalComponent + ".json"), fields);
+		Path target = owners.resolve(location.ownerId() + "." + canonicalComponent + ".json");
+		byte[] serialized = ConfigTools.COMPACT.toJson(fields).getBytes(StandardCharsets.UTF_8);
+		if (Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) && Files.size(target) == serialized.length && Arrays.equals(Files.readAllBytes(target), serialized)) return;
+		DurableFiles.writeAtomic(target, serialized);
 	}
 
 	/** Collects every trusted pin. An unreadable receipt is set aside and blocks deletion until its owner republishes a valid receipt. */

@@ -229,6 +229,19 @@ public final class ClientObjectStore {
 		return collectUnreachableObjects(storage, references);
 	}
 
+	public record PruneResult(long deletedObjectCount, long deletedObjectBytes, long deletedStagingCount, long deletedStagingBytes) {}
+
+	/** Deletes unreachable CAS objects and stale staging without running the two full-storage {@link #measure} sweeps. */
+	static PruneResult pruneUnreachableObjects(ClientStorage storage) throws IOException {
+		Objects.requireNonNull(storage, "storage");
+		ExpectedSizes references = collectReferences(storage);
+		return SharedObjectOwnership.withGlobalReferences(storage.dataLocation(), "client", references.hashes(), globallyReferenced -> {
+			ObjectStoreMaintenance.DeletionReceipt deletion = ObjectStoreMaintenance.deleteUnreachable(storage.objectsDirectory(), globallyReferenced);
+			ObjectStoreMaintenance.DeletionReceipt staging = PartialResume.wipeSliceDirectories(storage.stagingDirectory());
+			return new PruneResult(deletion.deletedCount(), deletion.deletedBytes(), staging.deletedCount(), staging.deletedBytes());
+		});
+	}
+
 	/** Runs one deletion pass against an explicit reference set; the manual compaction supplies its reduced keep set here. */
 	static CollectionResult collectUnreachableObjects(ClientStorage storage, ExpectedSizes references) throws IOException {
 		return SharedObjectOwnership.withGlobalReferences(storage.dataLocation(), "client", references.hashes(), globallyReferenced -> {
@@ -430,8 +443,9 @@ public final class ClientObjectStore {
 	private static void collectStateJournal(ClientStorage storage, ExpectedSizes retained) throws IOException {
 		// Successive snapshots repeat most files, so pin each hash once; only a new size can still change the receipt.
 		Map<String, Long> pinned = new HashMap<>();
+		InstanceTree.ProjectionCache projectionCache = new InstanceTree.ProjectionCache();
 		for (ClientStateJournal.Snapshot snapshot : ClientStateJournal.open(storage).entries()) {
-			InstanceTree tree = InstanceTree.read(storage, snapshot);
+			InstanceTree tree = InstanceTree.read(storage, snapshot, projectionCache);
 			for (InstanceTree.TrackedFile file : tree.files()) {
 				Long known = pinned.get(file.sha1());
 				if (known != null && (file.size() == -1 || known.longValue() == file.size())) continue;

@@ -106,7 +106,7 @@ public final class InstanceTree {
 		}
 	}
 
-	private final String sha1;
+	private volatile String sha1;
 	private final LiveIdentity identity;
 	private final List<TrackedFile> files;
 
@@ -117,7 +117,12 @@ public final class InstanceTree {
 	}
 
 	public String sha1() {
-		return sha1;
+		String computed = sha1;
+		if (computed == null) {
+			computed = HashUtils.sha1(ConfigTools.COMPACT.toJson(toFields(identity, files)).getBytes(StandardCharsets.UTF_8));
+			sha1 = computed;
+		}
+		return computed;
 	}
 
 	public LiveIdentity identity() {
@@ -145,14 +150,70 @@ public final class InstanceTree {
 		for (int index = 1; index < sorted.size(); index++)
 			if (FILE_ORDER.compare(sorted.get(index - 1), sorted.get(index)) == 0) throw new IllegalArgumentException("The instance tree repeats a path");
 		LiveIdentity canonical = Objects.requireNonNull(identity, "identity");
-		String sha1 = HashUtils.sha1(ConfigTools.COMPACT.toJson(toFields(canonical, List.copyOf(sorted))).getBytes(StandardCharsets.UTF_8));
-		return new InstanceTree(sha1, canonical, List.copyOf(sorted));
+		return new InstanceTree(null, canonical, List.copyOf(sorted));
+	}
+
+	/** Per-sweep memoization of expanded manifest projections so history walks never re-parse or re-resolve the same generation repeatedly. */
+	static final class ProjectionCache {
+		private record ProjectionKey(String modpackId, String contentToken, SelectionIntent selection) {}
+
+		private ClientStorageJsons.ClientGenerationStateFields activeState;
+		private boolean activeStateLoaded;
+		private final Map<String, GroupManifest> manifests = new HashMap<>();
+		private final Map<ProjectionKey, Map<String, TrackedFile>> projections = new HashMap<>();
+
+		Map<String, TrackedFile> projection(ClientStorage storage, LiveIdentity identity) {
+			if (storage == null || identity == null || identity.activeModpackId().isEmpty() || identity.contentToken().isEmpty() || identity.selection() == null) return null;
+			ProjectionKey key = new ProjectionKey(identity.activeModpackId(), identity.contentToken(), identity.selection());
+			if (projections.containsKey(key)) return projections.get(key);
+			Map<String, TrackedFile> computed = computeProjection(storage, identity);
+			projections.put(key, computed);
+			return computed;
+		}
+
+		private Map<String, TrackedFile> computeProjection(ClientStorage storage, LiveIdentity identity) {
+			try {
+				String manifestKey = identity.activeModpackId() + "/" + identity.contentToken();
+				GroupManifest manifest = manifests.get(manifestKey);
+				if (manifest == null) {
+					if (!activeStateLoaded) {
+						activeState = storage.readActiveState();
+						activeStateLoaded = true;
+					}
+					if (activeState != null && identity.activeModpackId().equals(activeState.modpackId) && identity.contentToken().equals(activeState.contentToken)
+							&& activeState.manifest != null) {
+						manifest = GroupManifestValidator.validate(activeState.manifest);
+					} else {
+						manifest = new ClientGenerationStore(storage).manifestForGeneration(identity.activeModpackId(), identity.contentToken());
+					}
+					manifests.put(manifestKey, manifest);
+				}
+				ClientPlatform platform = identity.selection().platform() != null ? identity.selection().platform() : ClientPlatform.current();
+				ResolvedSelection resolved = GroupSelectionResolver.resolve(manifest, identity.selection(), platform);
+				ModpackJsons.ModpackContentFields flat = SelectedTreeComposer.compose(manifest, resolved);
+				Map<String, TrackedFile> rows = new TreeMap<>();
+				if (flat.list != null) {
+					for (ModpackJsons.ModpackContentFields.ModpackContentItem item : flat.list) {
+						if (item == null || item.file == null || !HashUtils.isSha1(item.sha1) || item.size < 0) continue;
+						String path = LogicalPath.requireCanonical(item.file);
+						rows.put(path, new TrackedFile(Root.PROJECTION, "", path, HashUtils.normalizeSha1(item.sha1), item.size));
+					}
+				}
+				return rows;
+			} catch (IOException | RuntimeException e) {
+				return null;
+			}
+		}
 	}
 
 	/** Reads the tree for a snapshot, preferring its inline payload and falling back to legacy tree files. */
 	public static InstanceTree read(ClientStorage storage, ClientStateJournal.Snapshot snapshot) throws IOException {
-		if (snapshot.inlineTree() != null) return fromFields(storage, snapshot.inlineTree());
-		return readLegacyTreeFile(storage, snapshot.treeSha1());
+		return read(storage, snapshot, null);
+	}
+
+	static InstanceTree read(ClientStorage storage, ClientStateJournal.Snapshot snapshot, ProjectionCache cache) throws IOException {
+		if (snapshot.inlineTree() != null) return fromFields(storage, snapshot.inlineTree(), cache);
+		return readLegacyTreeFile(storage, snapshot.treeSha1(), cache);
 	}
 
 	/** Reads a tree by hash from the journal's inline snapshots, or from legacy {@code state-history/trees/<sha1>}. */
@@ -161,9 +222,9 @@ public final class InstanceTree {
 		ClientStateJournal journal = ClientStateJournal.open(storage);
 		for (int i = journal.entries().size() - 1; i >= 0; i--) {
 			ClientStateJournal.Snapshot entry = journal.entries().get(i);
-			if (normalized.equals(entry.treeSha1()) && entry.inlineTree() != null) return fromFields(storage, entry.inlineTree());
+			if (normalized.equals(entry.treeSha1()) && entry.inlineTree() != null) return fromFields(storage, entry.inlineTree(), null);
 		}
-		return readLegacyTreeFile(storage, normalized);
+		return readLegacyTreeFile(storage, normalized, null);
 	}
 
 	/**
@@ -171,12 +232,16 @@ public final class InstanceTree {
 	 * without failing on raw-JSON-byte re-hash mismatches across schema versions.
 	 */
 	static InstanceTree readLegacyTreeFile(ClientStorage storage, String storedName) throws IOException {
+		return readLegacyTreeFile(storage, storedName, null);
+	}
+
+	static InstanceTree readLegacyTreeFile(ClientStorage storage, String storedName, ProjectionCache cache) throws IOException {
 		String normalized = HashUtils.normalizeSha1(storedName);
 		Path file = storage.stateHistoryTreeFile(normalized);
 		JsonObject document = document(file, normalized);
 		try {
 			Rc7ClientSelectionMigration.instanceTree(document, storage.rc7Policies());
-			return fromFields(storage, ConfigTools.parse(document, ClientStorageJsons.InstanceTreeFields.class));
+			return fromFields(storage, ConfigTools.parse(document, ClientStorageJsons.InstanceTreeFields.class), cache);
 		} catch (RuntimeException unusable) {
 			throw new IOException("Instance tree is unusable: " + normalized, unusable);
 		}
@@ -197,7 +262,7 @@ public final class InstanceTree {
 
 	/** No-op for new inline snapshots; kept only for legacy callers/tests that explicitly stage external tree files. */
 	public void write(ClientStorage storage) throws IOException {
-		Path file = storage.stateHistoryTreeFile(sha1);
+		Path file = storage.stateHistoryTreeFile(sha1());
 		if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return;
 		Files.createDirectories(file.getParent());
 		ConfigTools.writeAtomic(file, toFields(identity, files));
@@ -214,9 +279,16 @@ public final class InstanceTree {
 		ClientStateJournal journal = ClientStateJournal.open(storage);
 		if (!journal.entries().isEmpty()) paths.addAll(read(storage, journal.head()).keys());
 		Map<String, UpdatePlan.ProjectedFile> publishedProjection = new HashMap<>();
-		if (published != null)
+		Map<Key, UpdatePlan.Operation> publishedLiveInstalls = new HashMap<>();
+		if (published != null) {
 			for (UpdatePlan.ProjectedFile projected : published.projectedFinalState())
 				if (projected != null && projected.root() == Root.PROJECTION) publishedProjection.put(LogicalPath.normalize(projected.relativePath()), projected);
+			for (UpdatePlan.Operation operation : published.operations()) {
+				if (operation.root() == Root.PROJECTION || operation.operation() != UpdatePlan.OperationType.INSTALL_OBJECT) continue;
+				String overlayPackId = operation.root() == Root.OVERLAY ? published.modpackId() : "";
+				publishedLiveInstalls.put(new Key(operation.root(), overlayPackId, LogicalPath.normalize(operation.relativePath())), operation);
+			}
+		}
 		// Bulk-walk active/ once when observing live projection rows so Windows avoids per-file CreateFileW opens.
 		Map<String, FileCache.StatSnapshot> activeSnapshots = null;
 		boolean needsLiveProjection = published == null && paths.stream().anyMatch(key -> key.root() == Root.PROJECTION);
@@ -228,6 +300,7 @@ public final class InstanceTree {
 				FileCache.walkRegularFiles(activeDir, (path, snapshot) -> targetSnapshots.put(LogicalPath.normalize(activeDir.relativize(path).toString()), snapshot));
 			}
 		}
+		Map<String, Object> objectKeys = new HashMap<>();
 		List<TrackedFile> files = new ArrayList<>();
 		for (Key key : paths) {
 			if (key.root() == Root.PROJECTION) {
@@ -241,7 +314,7 @@ public final class InstanceTree {
 					if (snapshot == null) continue;
 					Path disk = storage.activePath(key.path());
 					if (isRunningModJar(disk)) continue;
-					String hash = cache.getWorktreeHashCachedOnly(disk, snapshot, true);
+					String hash = cachedProjectionHash(storage, cache, disk, snapshot, objectKeys);
 					if (hash == null) hash = projectionHash(storage, cache, disk);
 					files.add(new TrackedFile(Root.PROJECTION, "", key.path(), HashUtils.normalizeSha1(hash), snapshot.size()));
 					continue;
@@ -250,10 +323,39 @@ public final class InstanceTree {
 			Path disk = storage.rootedPath(key.root(), key.overlayPackId(), key.path());
 			if (!Files.isRegularFile(disk, LinkOption.NOFOLLOW_LINKS) || isRunningModJar(disk)) continue;
 			long size = Files.size(disk);
+			UpdatePlan.Operation installed = publishedLiveInstalls.get(key);
+			if (installed != null && size == installed.expectedSize()) {
+				files.add(new TrackedFile(key.root(), key.overlayPackId(), key.path(), HashUtils.normalizeSha1(installed.expectedObjectHash()), size));
+				continue;
+			}
 			String hash = key.root() == Root.PROJECTION ? projectionHash(storage, cache, disk) : cache.getOrComputeHashEditable(disk);
 			files.add(new TrackedFile(key.root(), key.overlayPackId(), key.path(), HashUtils.normalizeSha1(hash), size));
 		}
 		return of(identity, files);
+	}
+
+	/**
+	 * Fast path for bulk-walked {@code active/} files: hard-linked CAS objects carry the object's pre-link ctime in
+	 * {@link FileCache}, so checking the immutable record + inode match first avoids ctime misses on every hardlink.
+	 */
+	private static String cachedProjectionHash(ClientStorage storage, FileCache cache, Path disk, FileCache.StatSnapshot snapshot, Map<String, Object> objectKeys) {
+		String immutable = cache.getImmutableHashCachedOnly(disk, snapshot);
+		if (HashUtils.isSha1(immutable)) {
+			String normalized = HashUtils.normalizeSha1(immutable);
+			Object diskKey = snapshot.fileKey();
+			if (diskKey != null) {
+				Object canonicalKey = objectKeys.computeIfAbsent(normalized, hash -> {
+					try {
+						FileCache.StatSnapshot canonical = FileCache.statSnapshot(storage.objectFile(hash));
+						return canonical.isTrackedRegularFile() ? canonical.fileKey() : null;
+					} catch (IOException e) {
+						return null;
+					}
+				});
+				if (diskKey.equals(canonicalKey)) return normalized;
+			}
+		}
+		return cache.getWorktreeHashCachedOnly(disk, snapshot, true);
 	}
 
 	private static String projectionHash(ClientStorage storage, FileCache cache, Path disk) throws IOException {
@@ -283,7 +385,7 @@ public final class InstanceTree {
 	}
 
 	boolean sameAs(InstanceTree other) {
-		return sha1.equals(other.sha1);
+		return sha1().equals(other.sha1());
 	}
 
 	boolean sameRestorableState(InstanceTree other) {
@@ -363,33 +465,10 @@ public final class InstanceTree {
 	}
 
 	private static Map<String, TrackedFile> manifestProjection(ClientStorage storage, LiveIdentity identity) {
-		if (storage == null || identity == null || identity.activeModpackId().isEmpty() || identity.contentToken().isEmpty() || identity.selection() == null) return null;
-		try {
-			GroupManifest manifest = null;
-			ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
-			if (active != null && identity.activeModpackId().equals(active.modpackId) && identity.contentToken().equals(active.contentToken) && active.manifest != null) {
-				manifest = GroupManifestValidator.validate(active.manifest);
-			} else {
-				manifest = new ClientGenerationStore(storage).manifestForGeneration(identity.activeModpackId(), identity.contentToken());
-			}
-			ClientPlatform platform = identity.selection().platform() != null ? identity.selection().platform() : ClientPlatform.current();
-			ResolvedSelection resolved = GroupSelectionResolver.resolve(manifest, identity.selection(), platform);
-			ModpackJsons.ModpackContentFields flat = SelectedTreeComposer.compose(manifest, resolved);
-			Map<String, TrackedFile> rows = new TreeMap<>();
-			if (flat.list != null) {
-				for (ModpackJsons.ModpackContentFields.ModpackContentItem item : flat.list) {
-					if (item == null || item.file == null || !HashUtils.isSha1(item.sha1) || item.size < 0) continue;
-					String path = LogicalPath.requireCanonical(item.file);
-					rows.put(path, new TrackedFile(Root.PROJECTION, "", path, HashUtils.normalizeSha1(item.sha1), item.size));
-				}
-			}
-			return rows;
-		} catch (IOException | RuntimeException e) {
-			return null;
-		}
+		return new ProjectionCache().projection(storage, identity);
 	}
 
-	private static InstanceTree fromFields(ClientStorage storage, ClientStorageJsons.InstanceTreeFields fields) {
+	private static InstanceTree fromFields(ClientStorage storage, ClientStorageJsons.InstanceTreeFields fields, ProjectionCache cache) {
 		if (fields.files == null || fields.tombstones == null) throw new IllegalArgumentException("Instance tree is incomplete");
 		List<Tombstone> tombstones = new ArrayList<>();
 		for (ClientStorageJsons.InstanceTreeFields.TombstoneFields row : fields.tombstones)
@@ -403,7 +482,7 @@ public final class InstanceTree {
 			return of(identity, files);
 		}
 		Map<Key, TrackedFile> merged = new HashMap<>();
-		Map<String, TrackedFile> baseline = manifestProjection(storage, identity);
+		Map<String, TrackedFile> baseline = cache != null ? cache.projection(storage, identity) : manifestProjection(storage, identity);
 		if (baseline != null) {
 			Set<String> removed = fields.removedProjectionPaths == null ? Set.of() : new HashSet<>(fields.removedProjectionPaths);
 			for (Map.Entry<String, TrackedFile> entry : baseline.entrySet()) {

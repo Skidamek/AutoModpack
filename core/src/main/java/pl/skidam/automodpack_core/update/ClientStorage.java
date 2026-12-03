@@ -32,6 +32,7 @@ import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.GameDirectory;
+import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.storage.StorageLeftovers;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.FileTrees;
@@ -156,12 +157,14 @@ public final class ClientStorage {
 		}
 		// A dropped instance takes its in-memory copies with it; the reopened one starts from what the files say.
 		storage.clientConfig().adoptFromDisk();
-		try {
-			ClientObjectStore.publishOwnership(storage);
-		} catch (IOException e) {
-			// The receipt is collection bookkeeping: every collection republishes it under the lock first, so a failed
-			// publish only makes the next collection refuse to run - it must never cost the game its boot.
-			LOGGER.error("Could not publish the client object ownership receipt for {}; content collection stays refused until one publishes: {}", storage.gameDirectory, e.getMessage(), e);
+		if (!SharedObjectOwnership.hasReceipt(storage.dataLocation(), "client")) {
+			try {
+				ClientObjectStore.publishOwnership(storage);
+			} catch (IOException e) {
+				// The receipt is collection bookkeeping: every collection republishes it under the lock first, so a failed
+				// publish only makes the next collection refuse to run - it must never cost the game its boot.
+				LOGGER.error("Could not publish the client object ownership receipt for {}; content collection stays refused until one publishes: {}", storage.gameDirectory, e.getMessage(), e);
+			}
 		}
 		OPEN_STORAGE.put(canonicalGameDirectory, new WeakReference<>(storage));
 		StorageLeftovers.warnAbout(storage.automodpackDirectory, storage.dataDirectory);

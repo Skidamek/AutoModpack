@@ -50,7 +50,7 @@ public final class StateHistory {
 
 	private StateHistory() {}
 
-	public record AutoPruneResult(int prunedSnapshots, ClientObjectStore.CollectionResult collection) {}
+	public record AutoPruneResult(int prunedSnapshots, ClientObjectStore.PruneResult collection) {}
 
 	public enum Restorability {
 		CURRENT, READY, NOT_KEPT, UPDATE_PENDING
@@ -319,7 +319,7 @@ public final class StateHistory {
 					pruned = forgetOlderThanLocked(storage, keepFromSeq);
 				}
 			}
-			ClientObjectStore.CollectionResult collection = ClientObjectStore.collectUnreachableObjects(storage, Set.of());
+			ClientObjectStore.PruneResult collection = ClientObjectStore.pruneUnreachableObjects(storage);
 			return new AutoPruneResult(pruned, collection);
 		});
 	}
@@ -332,9 +332,10 @@ public final class StateHistory {
 		int pruned = entries.size() - remaining.size();
 		if (pruned == 0) return 0;
 		Set<String> forgottenPacks = new HashSet<>();
+		InstanceTree.ProjectionCache projectionCache = new InstanceTree.ProjectionCache();
 		for (Snapshot entry : entries)
 			if (entry.seq() < seq) {
-				String modpackId = InstanceTree.read(storage, entry).identity().activeModpackId();
+				String modpackId = InstanceTree.read(storage, entry, projectionCache).identity().activeModpackId();
 				if (!modpackId.isEmpty()) forgottenPacks.add(modpackId);
 			}
 		journal.replaceAll(remaining);
@@ -387,9 +388,10 @@ public final class StateHistory {
 	public static Map<String, TrackedFile> priorGameDir(ClientStorage storage, Predicate<String> leaving) throws IOException {
 		return ClientStorageMutation.run(storage, () -> {
 			List<Snapshot> entries = ClientStateJournal.open(storage).entries();
+			InstanceTree.ProjectionCache projectionCache = new InstanceTree.ProjectionCache();
 			Set<String> held = new TreeSet<>();
 			if (!entries.isEmpty())
-				for (TrackedFile file : InstanceTree.read(storage, entries.get(entries.size() - 1).treeSha1()).files())
+				for (TrackedFile file : InstanceTree.read(storage, entries.get(entries.size() - 1), projectionCache).files())
 					if (file.root() == Root.PROJECTION && leaving.test(file.path())) held.add(file.path());
 			Map<String, String> folded = new HashMap<>();
 			Set<String> keys = new HashSet<>();
@@ -398,7 +400,7 @@ public final class StateHistory {
 			for (int index = entries.size() - 2; index >= 0 && !held.isEmpty(); index--) {
 				Map<String, List<TrackedFile>> holding = new HashMap<>();
 				Map<String, List<TrackedFile>> game = new HashMap<>();
-				for (TrackedFile file : InstanceTree.read(storage, entries.get(index).treeSha1()).files()) {
+				for (TrackedFile file : InstanceTree.read(storage, entries.get(index), projectionCache).files()) {
 					if (file.root() != Root.PROJECTION && file.root() != Root.GAME_DIR) continue;
 					String key = folded.computeIfAbsent(file.path(), PathFold::key);
 					if (keys.contains(key)) (file.root() == Root.PROJECTION ? holding : game).computeIfAbsent(key, ignored -> new ArrayList<>()).add(file);
