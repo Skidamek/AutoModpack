@@ -19,6 +19,7 @@ import net.minecraft.server.permissions.Permission;
 import net.minecraft.server.permissions.PermissionLevel;
 /*?}*/
 import pl.skidam.automodpack.client.ui.versioned.VersionedCommandSource;
+import pl.skidam.automodpack.init.Common;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack_core.auth.DnsPinResolver;
 import pl.skidam.automodpack_core.auth.ProvisioningSecretStore;
@@ -499,6 +500,7 @@ public class Commands {
 	}
 
 	private static int startModpackHost(CommandContext<CommandSourceStack> context) {
+		Common.syncClientHostRole();
 		if (refusedHostStart(context)) return 0;
 		runAsync(context, "Host start", () -> {
 			if (Hosting.server().isRunning()) {
@@ -531,6 +533,7 @@ public class Commands {
 	}
 
 	private static int restartModpackHost(CommandContext<CommandSourceStack> context) {
+		Common.syncClientHostRole();
 		if (refusedHostStart(context)) return 0;
 		runAsync(context, "Host restart", () -> {
 			send(context, "Restarting modpack hosting...", ChatFormatting.YELLOW, true);

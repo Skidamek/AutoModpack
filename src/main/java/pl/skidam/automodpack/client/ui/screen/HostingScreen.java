@@ -13,6 +13,7 @@ import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
+import pl.skidam.automodpack.init.Common;
 import pl.skidam.automodpack_core.Hosting;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.host.HostSource;
@@ -35,6 +36,7 @@ public final class HostingScreen extends VersionedScreen {
 	private HostingDesk.Overview overview;
 	private String outcomeLine;
 	private boolean busy = true;
+	private boolean loading;
 	private boolean closed;
 
 	public HostingScreen(Screen parent) {
@@ -46,7 +48,10 @@ public final class HostingScreen extends VersionedScreen {
 	protected void init() {
 		super.init();
 		closed = false;
-		if (overview == null && busy) ScreenManager.background(this::load);
+		if (overview == null && busy && !loading) {
+			loading = true;
+			ScreenManager.background(this::load);
+		}
 		boolean generates = overview != null && overview.nextSource() instanceof HostSource.Generated && !busy;
 		MutableComponent generate = VersionedText.text("automodpack.hosting.generate");
 		MutableComponent preview = VersionedText.text("automodpack.hosting.preview");
@@ -91,6 +96,11 @@ public final class HostingScreen extends VersionedScreen {
 			RelayConsent.setRelayed(ClientStorage.current(), modpackId, allow);
 			overview = null;
 			busy = true;
+			loading = true;
+			ScreenManager.background(() -> {
+				Common.refreshClientHost();
+				load();
+			});
 			rebuild();
 		} catch (Exception e) {
 			fail(e);
@@ -148,6 +158,7 @@ public final class HostingScreen extends VersionedScreen {
 	}
 
 	private void loaded(HostingDesk.Overview loaded) {
+		loading = false;
 		if (closed) return;
 		overview = loaded;
 		busy = false;
@@ -197,6 +208,7 @@ public final class HostingScreen extends VersionedScreen {
 	}
 
 	private void fail(Exception exception) {
+		loading = false;
 		if (closed) return;
 		busy = false;
 		endBusy();

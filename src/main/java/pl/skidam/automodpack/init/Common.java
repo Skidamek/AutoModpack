@@ -92,12 +92,39 @@ public class Common {
 	 * target, and the next world start retries.
 	 */
 	private static synchronized void prepareClientHostBestEffort() {
+		rebindClientHost(true);
+	}
+
+	/**
+	 * Re-evaluates the live integrated server's {@link HostRole} after a setting change (such as toggling LAN sharing)
+	 * so the current world session reflects it immediately without requiring a world reload.
+	 */
+	public static synchronized void refreshClientHost() {
+		if (!serverRuntimePrepared) return;
+		HostRole current = Hosting.roleOrNull();
+		if (current == null || !current.integrated()) return;
+		rebindClientHost(true);
+	}
+
+	/** Re-reads the live integrated server's {@link HostRole} without starting the host, for explicit start/restart commands. */
+	public static synchronized void syncClientHostRole() {
+		if (!serverRuntimePrepared) return;
+		HostRole current = Hosting.roleOrNull();
+		if (current == null || !current.integrated()) return;
+		rebindClientHost(false);
+	}
+
+	private static synchronized void rebindClientHost(boolean startIfBound) {
 		try {
 			prepareRuntime();
 			HostRole role = HostRole.open(LoaderManagerService.EnvironmentType.CLIENT, GameDirectory.current(), Hosting.executor());
 			role.bind(Hosting.server());
 			Hosting.installRole(role);
-			startHostWhenOneIsBound();
+			if (role.absence() != null) {
+				Hosting.server().stop();
+			} else if (startIfBound && !Hosting.server().isRunning()) {
+				startHostWhenOneIsBound();
+			}
 		} catch (Exception e) {
 			try {
 				NettyServer server = Hosting.serverOrNull();
