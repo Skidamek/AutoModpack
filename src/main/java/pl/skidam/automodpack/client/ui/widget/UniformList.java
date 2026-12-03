@@ -113,6 +113,11 @@ public abstract class UniformList<T extends ObjectSelectionList.Entry<T>> extend
 		return true;
 	}
 
+	/** Card-styled lists draw a bordered box around every row; dense tree/file lists override this to false. */
+	protected boolean cardRows() {
+		return rowHeight >= 20;
+	}
+
 	/** Prose lists override this to true so text breathes directly on the blurred screen background without a box or bevel bars. */
 	protected boolean transparentBackdrop() {
 		return false;
@@ -271,7 +276,7 @@ public abstract class UniformList<T extends ObjectSelectionList.Entry<T>> extend
 		private void drawEntryChrome(VersionedMatrices matrices, int x, int y, int width, boolean hovered) {
 			if (!owner.interactiveRows()) return;
 			int height = owner.rowHeight();
-			if (height >= 20) ListChrome.drawRow(matrices, x, y + 1, width, height - 2, isSelected(), hovered, true);
+			if (owner.cardRows()) ListChrome.drawRow(matrices, x, y + 1, width, height - 2, isSelected(), hovered, true);
 			else if (isSelected()) ListChrome.drawSelection(matrices, x, y, width, height, owner.isFocused());
 			else if (hovered) ListChrome.drawHover(matrices, x, y, width, height);
 		}

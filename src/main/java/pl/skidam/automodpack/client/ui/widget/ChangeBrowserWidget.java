@@ -52,6 +52,11 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 		for (ChangeBrowserProjection.Row row : projection.rows()) this.addEntry(new Entry(row, collapsed.contains(row.path()), names));
 	}
 
+	@Override
+	protected boolean cardRows() {
+		return false;
+	}
+
 	public ChangeBrowserProjection.FileRow selectedFile() {
 		Entry selected = this.getSelected();
 		return selected == null || !(selected.row instanceof ChangeBrowserProjection.FileRow file) ? null : file;

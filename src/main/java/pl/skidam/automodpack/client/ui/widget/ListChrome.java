@@ -23,6 +23,7 @@ public final class ListChrome {
 	public static final int ROW_FILL_READONLY = 0x18000000;
 	public static final int ROW_BORDER = 0x33FFFFFF;
 	public static final int ROW_BORDER_HOVER = 0x99FFFFFF;
+	public static final int ROW_BORDER_SELECTED = 0xCCFFFFFF;
 	public static final int ROW_BORDER_DISABLED = 0x1EFFFFFF;
 	public static final int TEXT_MUTED = 0xFF9E9E9E;
 	public static final int TEXT_READONLY_TITLE = 0xFFC8C8C8;
@@ -80,7 +81,7 @@ public final class ListChrome {
 	/** One row; brighter when selected or hovered, dimmer when inactive. */
 	public static void drawRow(VersionedMatrices matrices, int x, int y, int width, int height, boolean selected, boolean highlighted, boolean active) {
 		int fill = !active ? ROW_FILL_DISABLED : highlighted ? ROW_FILL_HOVER : selected ? ROW_FILL_SELECTED : ROW_FILL;
-		int border = !active ? ROW_BORDER_DISABLED : highlighted ? ROW_BORDER_HOVER : ROW_BORDER;
+		int border = !active ? ROW_BORDER_DISABLED : selected ? ROW_BORDER_SELECTED : highlighted ? ROW_BORDER_HOVER : ROW_BORDER;
 		matrices.fill(x, y, x + width, y + height, fill);
 		drawOutline(matrices, x, y, width, height, border);
 	}
