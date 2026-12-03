@@ -42,14 +42,26 @@ public final class StoredModpackConnection implements AutoCloseable {
 		return new Seeded(connection, ConnectionStore.getClientSecret(storage, modpackId, stored.origin));
 	}
 
+	/** Thrown when the server endpoint could not be reached (offline, refused, DNS failure, timeout). */
+	public static final class ServerUnreachableException extends IOException {
+		public ServerUnreachableException(String message, Throwable cause) {
+			super(message, cause);
+		}
+	}
+
 	public static StoredModpackConnection open(ClientStorage storage, String modpackId, boolean allowAskingUser) throws Exception {
 		Seeded seeded = seed(storage, modpackId);
 		if (seeded == null) throw new IOException("Saved modpack connection is unavailable");
 		ConnectionJsons.ConnectionInfo connection = seeded.connection();
 		Secrets.Secret secret = seeded.secret();
 		ManifestFetcher.ManifestFetchResult result = ManifestFetcher.requestServerModpackContent(storage, connection, secret, allowAskingUser, modpackId);
-		if (!result.successful())
-			throw new IOException(result.failure() == null ? "Could not fetch the latest modpack generation" : result.failure().getMessage(), result.failure());
+		if (!result.successful()) {
+			String message = result.failure() == null ? "Could not fetch the latest modpack generation" : result.failure().getMessage();
+			if (result.state() == ManifestFetcher.ManifestFetchState.CONNECTION_FAILED) {
+				throw new ServerUnreachableException(message, result.failure());
+			}
+			throw new IOException(message, result.failure());
+		}
 		PackTransport fetchedTransport = result.transport();
 		try {
 			PackDocument advertised = PackDocument.fromFields(result.content());

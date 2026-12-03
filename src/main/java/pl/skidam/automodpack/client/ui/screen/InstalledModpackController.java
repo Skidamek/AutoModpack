@@ -15,11 +15,14 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.toasts.SystemToast;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.Component;
 
 import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.client.ui.versioned.VersionedServers;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
+import pl.skidam.automodpack.client.ui.versioned.VersionedToasts;
 import pl.skidam.automodpack_core.auth.ConnectionStore;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.client.Changelogs;
@@ -312,6 +315,28 @@ final class InstalledModpackController {
 				// The outcome is honest: APPLIED only when the update ran inline; a review owns the screen, a restart was deferred, or the flow failed otherwise.
 				ModpackUpdater.UpdateOutcome outcome = updater.processModpackUpdate(false);
 				releaseOnClient(() -> completed.accept(outcome == ModpackUpdater.UpdateOutcome.APPLIED));
+			} catch (StoredModpackConnection.ServerUnreachableException e) {
+				if (updater != null) updater.close();
+				LOGGER.info("Modpack server is unreachable; skipping sync for {}", pack.modpackId());
+				LOGGER.debug("Server unreachable during sync", e);
+				boolean attachedLocally = false;
+				if (pack.detached()) {
+					try {
+						storage.setDetached(pack.modpackId(), false);
+						new ClientGenerationStore(storage).reconcileProjectionOwnership();
+						attachedLocally = true;
+						LOGGER.info("Modpack {} is attached again and will sync once the server is reachable", pack.modpackId());
+					} catch (IOException attachError) {
+						LOGGER.warn("Could not re-attach modpack {} while the server is unreachable", pack.modpackId(), attachError);
+					}
+				}
+				boolean result = attachedLocally;
+				releaseOnClient(() -> {
+					Component title = VersionedText.text("automodpack.error.connection");
+					Component description = VersionedText.literal(pack.name());
+					VersionedToasts.add(new SystemToast(SystemToast.SystemToastId.PACK_LOAD_FAILURE, title, description), title, description);
+					completed.accept(result);
+				});
 			} catch (Exception e) {
 				if (updater != null) updater.close();
 				releaseOnClient(() -> completed.accept(false));

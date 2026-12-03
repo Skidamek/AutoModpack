@@ -1,7 +1,12 @@
 package pl.skidam.automodpack_core.client;
 
 import java.io.IOException;
+import java.net.ConnectException;
 import java.net.InetSocketAddress;
+import java.net.NoRouteToHostException;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -105,7 +110,8 @@ public final class ManifestFetcher {
 						if (error != null || fetched == null) {
 							transport.close();
 							Throwable cause = error == null ? new IOException("Server returned no usable modpack content") : Throwables.unwrap(error);
-							return new ManifestFetchResult(ManifestFetchState.OPERATION_FAILED, null, null, cause);
+							ManifestFetchState state = isConnectionFailure(cause) ? ManifestFetchState.CONNECTION_FAILED : ManifestFetchState.OPERATION_FAILED;
+							return new ManifestFetchResult(state, null, null, cause);
 						}
 						return new ManifestFetchResult(ManifestFetchState.SUCCESS, fetched, transport, null);
 					});
@@ -213,9 +219,23 @@ public final class ManifestFetcher {
 		return transport.downloadDocument(GenerationHosting.HEAD_DOCUMENT_KEY.getBytes(StandardCharsets.UTF_8), storage.modpackContentTempFile(), headConditional, (IntConsumer) null);
 	}
 
+	/** Whether the failure indicates the server could not be reached rather than a protocol or content error. */
+	public static boolean isConnectionFailure(Throwable error) {
+		Throwable current = Throwables.unwrap(error);
+		while (current != null) {
+			if (current instanceof ConnectException || current instanceof UnknownHostException || current instanceof NoRouteToHostException
+					|| current instanceof SocketTimeoutException || current instanceof TimeoutException || current instanceof SocketException) {
+				return true;
+			}
+			current = current.getCause();
+		}
+		return false;
+	}
+
 	private static boolean retryableLaneLoss(Throwable error) {
 		Throwable cause = Throwables.unwrap(error);
 		if (!(cause instanceof IOException)) return false;
+		if (cause instanceof ConnectException || cause instanceof UnknownHostException || cause instanceof NoRouteToHostException) return false;
 		return !(cause instanceof UnauthorizedException) && !(cause instanceof MissingObjectException);
 	}
 
