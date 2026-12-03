@@ -59,7 +59,6 @@ final class ObjectTransfer {
 	private final TransportSession session;
 	private final CompletableFuture<Path> future = new CompletableFuture<>();
 	private final Object lock = new Object();
-	private final AtomicLong laneCounter = new AtomicLong();
 	private final ArrayDeque<long[]> remaining;
 	private int pendingItems;
 	private Throwable error;
@@ -122,7 +121,7 @@ final class ObjectTransfer {
 	}
 
 	private int laneIndex() {
-		return Math.floorMod(laneCounter.getAndIncrement(), LANES);
+		return Math.floorMod(session.nextLane.getAndIncrement(), LANES);
 	}
 
 	private void submitTake(Take take, AtomicLong takeBytes) {
@@ -225,6 +224,7 @@ final class ObjectTransfer {
 			// answer waits out its window on the retry clock instead of an immediate re-issue - the wait never
 			// parks a lane's reader, and an abort while waiting settles the take as cancelled, not restarted.
 			long delayMillis = retryDelayMillis(takeError);
+			boolean keepLane = takeError instanceof HostThrottleException;
 			Runnable retry = () -> {
 				if (submittedEpoch != epoch.getAsInt()) {
 					onTakeSettled(take, takeBytes, new IOException("Download aborted"));
@@ -235,7 +235,7 @@ final class ObjectTransfer {
 						submitOpenEnded(take.attempt() + 1);
 						return;
 					}
-					Take next = retryTake(take, takeBytes.get());
+					Take next = retryTake(take, takeBytes.get(), keepLane);
 					if (next.start() > next.end()) onTakeSettled(take, takeBytes, null);
 					else submitTake(next, takeBytes);
 				} catch (IOException e) {
@@ -267,12 +267,12 @@ final class ObjectTransfer {
 		else pump();
 	}
 
-	private Take retryTake(Take take, long progressBase) throws IOException {
+	private Take retryTake(Take take, long progressBase, boolean keepLane) throws IOException {
 		long sliceStart = PartialResume.sliceStart(take.start());
 		long expected = PartialResume.sliceLength(sliceStart, fileSize);
 		long present = PartialResume.presentLength(PartialResume.sliceFile(directory, sliceStart), expected);
 		if (present >= expected) return new Take(take.end() + 1, take.end(), take.lane(), take.attempt() + 1, progressBase);
-		return new Take(sliceStart + present, sliceStart + expected - 1, laneIndex(), take.attempt() + 1, progressBase);
+		return new Take(sliceStart + present, sliceStart + expected - 1, keepLane ? take.lane() : laneIndex(), take.attempt() + 1, progressBase);
 	}
 
 	private void submitOpenEnded(int attempt) {

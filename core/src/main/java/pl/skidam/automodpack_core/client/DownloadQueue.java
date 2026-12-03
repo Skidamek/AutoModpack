@@ -24,6 +24,9 @@ public final class DownloadQueue {
 	// One object is one queue entry, because a CAS object is addressed by its hash alone.
 	private final Set<String> queued = new HashSet<>();
 	private final Map<String, DownloadData> inFlight = new ConcurrentHashMap<>();
+	// Tracks only platform-routed in-flight tasks so platformTasks(), rescueReroutes(), and probeHost() stay O(PLATFORM_WORKERS)
+	// even when hundreds of host-routed files are in flight simultaneously.
+	private final Map<String, DownloadData> platformInFlight = new ConcurrentHashMap<>();
 	private static final Comparator<QueuedDownload> LARGEST_FIRST = Comparator.comparingLong((QueuedDownload task) -> task.fileSize).reversed().thenComparingInt(task -> task.seq);
 	// Largest file first, enqueue order breaks ties. A scan re-queues only the tasks ahead of the one it picked, so the
 	// usual dispatch is one insert or one poll. Largest-first governs enqueue order only: past it the pool's waiter queue
@@ -76,19 +79,28 @@ public final class DownloadQueue {
 
 	public void start(String sha1, DownloadData data) {
 		inFlight.put(sha1, data);
+		if (data.route == Route.PLATFORM) platformInFlight.put(sha1, data);
+		else platformInFlight.remove(sha1);
+	}
+
+	/** Records that a running task moved from a platform worker onto the host wire. */
+	public void moveToHost(String sha1) {
+		platformInFlight.remove(sha1);
 	}
 
 	public DownloadData finish(String sha1) {
+		platformInFlight.remove(sha1);
 		return inFlight.remove(sha1);
 	}
 
 	/** How many in-flight tasks occupy a platform worker right now. */
 	public int platformTasks() {
-		int count = 0;
-		for (DownloadData data : inFlight.values()) {
-			if (data.route == Route.PLATFORM) count++;
-		}
-		return count;
+		return platformInFlight.size();
+	}
+
+	/** Snapshot of only the platform-routed in-flight tasks (bounded by PLATFORM_WORKERS). */
+	public List<DownloadData> platformInFlightTasks() {
+		return platformInFlight.isEmpty() ? List.of() : List.copyOf(platformInFlight.values());
 	}
 
 	public boolean isIdle() {

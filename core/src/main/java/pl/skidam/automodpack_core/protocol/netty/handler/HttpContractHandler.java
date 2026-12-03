@@ -72,6 +72,8 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	// Stream-compression gauge: one read's worth of file input per task; the compressor's output drains as one chunked
 	// frame per task, so a response's resident encoding state is one input chunk plus one output frame.
 	private static final int COMPRESS_INPUT_CHUNK = 256 * 1024;
+	// Reused per disk-read worker thread so every compressed response does not allocate a fresh 256 KiB scratch buffer.
+	private static final ThreadLocal<byte[]> COMPRESS_INPUT_BUFFERS = ThreadLocal.withInitial(() -> new byte[COMPRESS_INPUT_CHUNK]);
 	// The drain fuse ticks this often; a peer that completes nothing for stallSeconds is declared gone.
 	private static final long FUSE_TICK_SECONDS = 15;
 	private static final byte[] CRLF = {'\r', '\n'};
@@ -473,8 +475,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 
 		private FileChannel file; // opened by the caller for identity, by the first read for negotiated
 		private OutputStream compressor; // the codec's continuous stream; read tasks only
-		private ByteArrayOutputStream frames; // its sink, drained on every emitted frame; read tasks only
-		private byte[] inputChunk; // the compressor's read target, reused across every chunk of this response; read tasks only
+		private ExposedByteArrayOutputStream frames; // its sink, drained on every emitted frame; read tasks only
 		private long flushed; // compressed wire bytes emitted so far; read tasks only
 		private long readPosition; // loop mirror of the file cursor
 		private long fileRemaining; // loop mirror of the file bytes left
@@ -599,13 +600,14 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 					return;
 				}
 				if (compressor == null) {
-					// One continuous zstd stream per response: the ratio receipt assumes the whole file shares a dictionary.
-					frames = new ByteArrayOutputStream(STREAM_WRITE_BYTES);
+					// One continuous zstd stream per response: size small files tightly so 2 KiB configs do not allocate 512 KiB.
+					int initialCapacity = (int) Math.max(4096, Math.min(remaining + 1024, STREAM_WRITE_BYTES));
+					frames = new ExposedByteArrayOutputStream(initialCapacity);
 					compressor = codec.wrap(frames);
 				}
 				long consumed = 0;
 				boolean last = false;
-				if (inputChunk == null) inputChunk = new byte[COMPRESS_INPUT_CHUNK];
+				byte[] inputChunk = COMPRESS_INPUT_BUFFERS.get();
 				do {
 					int chunk = (int) Math.min((long) COMPRESS_INPUT_CHUNK, remaining - consumed);
 					ByteBuffer input = ByteBuffer.wrap(inputChunk, 0, chunk);
@@ -619,24 +621,20 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 					}
 					tracker.progress(span, flushed);
 				} while (!last && frames.size() < STREAM_WRITE_BYTES);
-				byte[] frame = frames.toByteArray();
+				int frameLength = frames.size();
+				flushed += frameLength;
+				byte[] sizeLine = (Integer.toHexString(frameLength) + "\r\n").getBytes(StandardCharsets.US_ASCII);
+				int wireBytes = sizeLine.length + frameLength + CRLF.length + (last ? FINAL_CHUNK.length : 0);
+				// Copy directly from the internal buffer into one pooled Netty ByteBuf, avoiding frames.toByteArray().
+				out = ctx.alloc().buffer(wireBytes);
+				out.writeBytes(sizeLine);
+				out.writeBytes(frames.buffer(), 0, frameLength);
+				out.writeBytes(CRLF);
+				if (last) out.writeBytes(FINAL_CHUNK);
 				frames.reset();
-				flushed += frame.length;
-				byte[] sizeLine = (Integer.toHexString(frame.length) + "\r\n").getBytes(StandardCharsets.US_ASCII);
-				if (last) {
-					CompositeByteBuf composite = ctx.alloc().compositeBuffer();
-					composite.addComponent(true, Unpooled.wrappedBuffer(sizeLine));
-					composite.addComponent(true, Unpooled.wrappedBuffer(frame));
-					composite.addComponent(true, Unpooled.wrappedBuffer(CRLF));
-					composite.addComponent(true, Unpooled.wrappedBuffer(FINAL_CHUNK));
-					out = composite;
-				} else {
-					out = Unpooled.wrappedBuffer(sizeLine, frame, CRLF);
-				}
 				ByteBuf finalOut = out;
 				long consumedTotal = consumed;
 				boolean finalSegment = last;
-				long wireBytes = sizeLine.length + frame.length + CRLF.length + (last ? FINAL_CHUNK.length : 0);
 				ctx.executor().execute(() -> deliver(finalOut, consumedTotal, finalSegment, wireBytes));
 			} catch (Throwable readFailure) {
 				if (out != null) out.release();
@@ -824,6 +822,17 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	private record ByteRange(long start, long endInclusive, boolean satisfiable) {}
 
 	/** The file a streamed head promised changed size between the stat and the open: a publish swapped it, and serving would mix generations. */
+	/** Exposes the backing byte array so compressed frames copy straight into a pooled Netty ByteBuf without {@code toByteArray()}. */
+	private static final class ExposedByteArrayOutputStream extends ByteArrayOutputStream {
+		ExposedByteArrayOutputStream(int size) {
+			super(size);
+		}
+
+		byte[] buffer() {
+			return buf;
+		}
+	}
+
 	private static final class GenerationSwapped extends IOException {
 		GenerationSwapped(String message) {
 			super(message);

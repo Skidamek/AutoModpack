@@ -180,8 +180,9 @@ final class ModpackObjectAcquisition {
 					failedDownloads.put(serverItem, sources.stream().map(DownloadSource::url).toList());
 					failedDownloadCategories.put(serverItem, category);
 				};
-				downloadManager.download(serverItem.file, serverItem.sha1, serverItem.murmur, ModpackContentType.platformProjectKind(serverItem.file), sources, serverItem.size, () -> {}, failureCallback);
+				downloadManager.enqueueOnly(serverItem.file, serverItem.sha1, serverItem.murmur, ModpackContentType.platformProjectKind(serverItem.file), sources, serverItem.size, () -> {}, failureCallback);
 			}
+			downloadManager.startQueued();
 
 			downloadManager.joinAll();
 			LOGGER.info("Finished downloading files in {}ms", System.currentTimeMillis() - startFetching);

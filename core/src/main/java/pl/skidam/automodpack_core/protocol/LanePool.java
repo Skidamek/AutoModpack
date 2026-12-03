@@ -205,14 +205,29 @@ final class LanePool {
 		}
 	}
 
-	/** Lane i serves waiter i when it has room for the waiter's debit; otherwise the first lane with room does. Null means every lane is full or gone. */
+	/**
+	 * Lane i serves waiter i when it has room for the waiter's debit; when waiter i names a lane that has not been opened
+	 * yet, opens it once existing lanes carry at least one full tile ({@link NetUtils#WIRE_CHUNK_BYTES}) so tiny
+	 * updates do not pay extra TLS handshakes while multi-file packs ramp up to all lanes at 4 MiB instead of 16 MiB.
+	 * Otherwise the first lane with room serves it.
+	 */
 	private Connection pick(int lane, long debit) {
 		if (lanes.isEmpty()) return null;
 		if (lane < lanes.size() && lanes.get(lane).hasRoom(debit)) return lanes.get(lane);
+		if (lane >= lanes.size() && lanes.size() + openingConnections < LANES && trustRejection == null && laneOpenCooldownUntilNanos <= System.nanoTime()
+				&& allLanesBusyAtLeast(NetUtils.WIRE_CHUNK_BYTES))
+			return null;
 		for (Connection connection : lanes) {
 			if (connection.hasRoom(debit)) return connection;
 		}
 		return null;
+	}
+
+	private boolean allLanesBusyAtLeast(long minBytes) {
+		for (Connection connection : lanes) {
+			if (connection.unsettledBytes() < minBytes) return false;
+		}
+		return true;
 	}
 
 	private void reapLanes() {

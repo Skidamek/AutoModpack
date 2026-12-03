@@ -24,6 +24,9 @@ final class TransportSession {
 	// The receipt's lane count reports the run's real parallelism - the high-water mark of simultaneously open lanes - not
 	// the pool's constant, so a run that only ever opened one lane does not receipt five.
 	final AtomicInteger lanesHighWater = new AtomicInteger();
+	// Shared round-robin lane counter across every transfer on this session so concurrent small files spread across all
+	// lanes instead of piling onto lane 0.
+	final AtomicLong nextLane = new AtomicLong();
 	// Set once a take's response head proves the peer ignores Range (a 200 past the requested slice): every whole-object
 	// task on this client then takes the object open-ended instead of tiling. One client is one endpoint - all lanes
 	// terminate on the same peer and redirects drop authority - so the capability verdict is per client, not per file.

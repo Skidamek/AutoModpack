@@ -69,8 +69,12 @@ public class DownloadManager implements DownloadView {
 	// Platform attempts are blocking whole-file HTTP pulls, unrelated to the host wire's lane count this used to be
 	// welded to: five concurrent CDN downloads saturate any home link while bounding the parallelism any one CDN sees.
 	static final int PLATFORM_WORKERS = 5;
+	// Bounded pool for host-routed task setup and promotion: host transfers are async on LanePool, so a small fixed pool
+	// saturates local disk/hash work without spawning hundreds of OS threads on large config/asset waves.
+	private static final int HOST_WORKERS = Math.max(4, Math.min(Runtime.getRuntime().availableProcessors() * 2, 16));
 
 	private final ExecutorService downloadExecutor;
+	private final ExecutorService hostExecutor;
 	private final HttpFileDownloader httpDownloader = new HttpFileDownloader();
 	private final DownloadScheduler scheduler = new DownloadScheduler();
 	private final RescuePolicy rescue = new RescuePolicy(scheduler);
@@ -125,10 +129,10 @@ public class DownloadManager implements DownloadView {
 		this.stagingDirectory = Objects.requireNonNull(stagingDirectory, "stagingDirectory");
 		Objects.requireNonNull(platformCache, "platformCache");
 		Objects.requireNonNull(batches, "batches");
-		// The dispatch discipline caps platform-routed tasks at PLATFORM_WORKERS, so the pool itself stays unbounded: a
-		// host-routed task holds its thread only until the take is submitted, and a platform download parked on a slow
-		// body can never starve a host dispatch of its thread.
+		// The dispatch discipline caps platform-routed tasks at PLATFORM_WORKERS; host-routed setup/promotion runs on its
+		// own bounded pool so neither side can starve the other and large host waves never spawn hundreds of OS threads.
 		this.downloadExecutor = Executors.newCachedThreadPool(new CustomThreadFactoryBuilder().setNameFormat("AutoModpackDownload-%d").build());
+		this.hostExecutor = Executors.newFixedThreadPool(HOST_WORKERS, new CustomThreadFactoryBuilder().setNameFormat("AutoModpackHostWorker-%d").setDaemon(true).build());
 		// Owns the batched platform-metadata refetch of this run: concurrent dead links share the bulk API calls.
 		this.platform = new PlatformAttempt(httpDownloader, new FetchManager(List.of(), platformCache));
 		this.probe = new HostProbe(scheduler, rescue);
@@ -146,12 +150,24 @@ public class DownloadManager implements DownloadView {
 		download(name, sha1, murmur, fileType, sources, fileSize, successCallback, ignored -> failureCallback.run());
 	}
 
-	/** Queues one CAS object. {@code name} only labels the progress and the logs; the bytes land under the hash, never at a caller-chosen path. */
+	/** Queues one CAS object and dispatches immediately. */
 	public synchronized void download(String name, String sha1, String murmur, String fileType, List<DownloadSource> sources, long fileSize, Runnable successCallback,
 			Consumer<FailureCategory> failureCallback) {
-		if (queue.queued(sha1)) return;
+		if (!enqueueOnly(name, sha1, murmur, fileType, sources, fileSize, successCallback, failureCallback)) return;
+		downloadNext();
+	}
+
+	/** Queues one CAS object without pumping yet; call {@link #startQueued()} once the batch is enqueued so largest-first order sees every file. */
+	public synchronized boolean enqueueOnly(String name, String sha1, String murmur, String fileType, List<DownloadSource> sources, long fileSize, Runnable successCallback,
+			Consumer<FailureCategory> failureCallback) {
+		if (queue.queued(sha1)) return false;
 		queue.enqueue(new QueuedDownload(sha1, name, sources, murmur, fileType, fileSize, enqueueSequence++, successCallback, failureCallback));
 		totalFilesAdded++;
+		return true;
+	}
+
+	/** Dispatches all objects queued via {@link #enqueueOnly}. */
+	public void startQueued() {
 		downloadNext();
 	}
 
@@ -187,7 +203,7 @@ public class DownloadManager implements DownloadView {
 			DownloadData chosen = null;
 			Path chosenDirectory = null;
 			long chosenTile = -1;
-			for (DownloadData inFlight : queue.inFlightTasks()) {
+			for (DownloadData inFlight : queue.platformInFlightTasks()) {
 				if (inFlight.route != Route.PLATFORM || !probe.worthMeasuring(inFlight)) continue;
 				Path slices = PartialResume.directory(stagingDirectory, inFlight.sha1);
 				long tile;
@@ -222,7 +238,7 @@ public class DownloadManager implements DownloadView {
 	/** Every in-flight platform attempt whose domain the host now outruns by the engage ratio, collected under the monitor and cancelled outside it. */
 	private List<Rerouted> rescueReroutes() {
 		List<Rerouted> reroutes = null;
-		for (DownloadData data : queue.inFlightTasks()) {
+		for (DownloadData data : queue.platformInFlightTasks()) {
 			if (data.route != Route.PLATFORM || data.attemptControl == null || !rescue.engaged(data.activeDomain)) continue;
 			if (reroutes == null) reroutes = new ArrayList<>();
 			reroutes.add(new Rerouted(data.name, data.activeDomain, data.attemptControl));
@@ -272,7 +288,8 @@ public class DownloadManager implements DownloadView {
 			return true;
 		}
 		try {
-			downloadExecutor.execute(() -> {
+			ExecutorService targetPool = data.route == Route.HOST ? hostExecutor : downloadExecutor;
+			targetPool.execute(() -> {
 				try {
 					processDownloadTask(task.sha1, task, data);
 				} catch (Throwable error) {
@@ -368,6 +385,7 @@ public class DownloadManager implements DownloadView {
 			}
 			// The flip is the accounting: the task stops occupying a platform worker the moment its bytes move to the host wire.
 			data.route = Route.HOST;
+			queue.moveToHost(sha1);
 			downloadFromHost(sha1, task, data, partial, sampler);
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
@@ -389,7 +407,7 @@ public class DownloadManager implements DownloadView {
 			// Every byte that arrived is real bandwidth data for the path it actually travelled, whatever happened to the transfer.
 			sampler.flush();
 			try {
-				downloadExecutor.execute(() -> finishHostFile(sha1, task, partial, error));
+				hostExecutor.execute(() -> finishHostFile(sha1, task, partial, error));
 			} catch (RejectedExecutionException rejected) {
 				finishHostFile(sha1, task, partial, error); // shutdown: end the task inline rather than zombie it
 			}
@@ -546,6 +564,7 @@ public class DownloadManager implements DownloadView {
 	public void finish() {
 		batch.close();
 		downloadExecutor.shutdown();
+		hostExecutor.shutdown();
 		closeFileCache();
 	}
 
@@ -577,6 +596,7 @@ public class DownloadManager implements DownloadView {
 		semaphore.release(totalFilesAdded);
 		downloadedCount.set(0);
 		downloadExecutor.shutdown();
+		hostExecutor.shutdown();
 		closeFileCache();
 	}
 

@@ -12,6 +12,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -51,7 +55,10 @@ final class ObjectBatch {
 		void reached(Step step, Path path);
 	}
 
-	private static final long MAX_ASYNC_FORCE_BYTES = 1L << 20;
+	// Overlap up to 64 MiB objects on non-rotational stores so typical mod JARs and resource packs force while downloads
+	// continue instead of stalling sequentially at joinAll(). Rotational stores still stay on the join-time path.
+	private static final long MAX_ASYNC_FORCE_BYTES = 64L << 20;
+	private static final int MAX_PARALLEL_DIRECTORY_FORCES = 4;
 
 	private final Probe probe;
 	private final DataRootResolver.Layout dataLayout;
@@ -224,11 +231,7 @@ final class ObjectBatch {
 			}
 		}
 		List<Held> durable = new ArrayList<>(forced.size());
-		for (Map.Entry<Path, List<Held>> directory : byDirectory.entrySet()) {
-			FileTrees.forceDirectory(directory.getKey());
-			probe.reached(Step.DIRECTORY_FORCED, directory.getKey());
-			durable.addAll(directory.getValue());
-		}
+		forceDirectories(byDirectory, durable);
 		if (!durable.isEmpty()) {
 			Map<Path, String> records = new LinkedHashMap<>(durable.size());
 			for (Held object : durable) {
@@ -257,6 +260,51 @@ final class ObjectBatch {
 		}
 		for (OverlappedForcer.Work next : pending) discard(next.object);
 		return failed;
+	}
+
+	/**
+	 * Forces every touched CAS shard directory. On non-rotational stores (where async overlap is enabled) and with many
+	 * touched shards, fans out across a small bounded pool instead of blocking sequentially on up to 256 fsyncs.
+	 */
+	private void forceDirectories(Map<Path, List<Held>> byDirectory, List<Held> durable) {
+		int workers = Math.min(MAX_PARALLEL_DIRECTORY_FORCES, Runtime.getRuntime().availableProcessors());
+		if (!asynchronous || !Boolean.TRUE.equals(overlapForces) || byDirectory.size() < 4 || workers < 2) {
+			for (Map.Entry<Path, List<Held>> directory : byDirectory.entrySet()) {
+				FileTrees.forceDirectory(directory.getKey());
+				probe.reached(Step.DIRECTORY_FORCED, directory.getKey());
+				durable.addAll(directory.getValue());
+			}
+			return;
+		}
+		ExecutorService pool = Executors.newFixedThreadPool(workers, task -> {
+			Thread thread = new Thread(task, "AutoModpackCasDirForce");
+			thread.setDaemon(true);
+			return thread;
+		});
+		List<Map.Entry<Map.Entry<Path, List<Held>>, Future<?>>> futures = new ArrayList<>(byDirectory.size());
+		try {
+			for (Map.Entry<Path, List<Held>> directory : byDirectory.entrySet()) {
+				futures.add(Map.entry(directory, pool.submit(() -> {
+					FileTrees.forceDirectory(directory.getKey());
+					probe.reached(Step.DIRECTORY_FORCED, directory.getKey());
+				})));
+			}
+			for (var pair : futures) {
+				try {
+					pair.getValue().get();
+					durable.addAll(pair.getKey().getValue());
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+					FileTrees.forceDirectory(pair.getKey().getKey());
+					probe.reached(Step.DIRECTORY_FORCED, pair.getKey().getKey());
+					durable.addAll(pair.getKey().getValue());
+				} catch (ExecutionException e) {
+					LOGGER.warn("Directory force failed for {}", pair.getKey().getKey(), e.getCause());
+				}
+			}
+		} finally {
+			pool.shutdownNow();
+		}
 	}
 
 	/**

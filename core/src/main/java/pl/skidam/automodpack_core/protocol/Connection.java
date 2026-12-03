@@ -99,8 +99,8 @@ class Connection implements AutoCloseable {
 		this.socket = socket;
 		this.transport = transport;
 		this.executor = executor;
-		this.in = new BufferedInputStream(socket.getInputStream());
-		this.out = new BufferedOutputStream(socket.getOutputStream());
+		this.in = new BufferedInputStream(socket.getInputStream(), 64 * 1024);
+		this.out = new BufferedOutputStream(socket.getOutputStream(), 32 * 1024);
 		this.onSlotFreed = onSlotFreed;
 		this.requestLinePrefix = "GET ".getBytes(StandardCharsets.UTF_8);
 		String authorization = secret == null ? "" : "Authorization: Bearer " + secret + "\r\n";
@@ -115,6 +115,13 @@ class Connection implements AutoCloseable {
 	boolean hasRoom(long debit) {
 		synchronized (gate) {
 			return !unhealthy && unsettledBytes + debit <= PIPELINE_WINDOW_BYTES && pending.size() < PIPELINE_MAX_REQUESTS;
+		}
+	}
+
+	/** Bytes currently pipelined on this lane; used by {@link LanePool} to decide when a new lane pays for its TLS handshake. */
+	long unsettledBytes() {
+		synchronized (gate) {
+			return unsettledBytes;
 		}
 	}
 
@@ -229,15 +236,17 @@ class Connection implements AutoCloseable {
 	private void writeLoop() {
 		while (true) {
 			Pending<?> request;
+			boolean flushAfter;
 			synchronized (gate) {
 				request = writeQueue.pollFirst();
 				if (request == null) {
 					writerRunning = false;
 					return;
 				}
+				flushAfter = writeQueue.isEmpty();
 			}
 			try {
-				writeRequest(request.path, request.headers());
+				writeRequest(request.path, request.headers(), flushAfter);
 			} catch (Throwable failure) {
 				synchronized (gate) {
 					writerRunning = false;
@@ -253,13 +262,13 @@ class Connection implements AutoCloseable {
 		}
 	}
 
-	private void writeRequest(String path, String extraHeaders) throws IOException {
+	private void writeRequest(String path, String extraHeaders, boolean flush) throws IOException {
 		out.write(requestLinePrefix);
 		out.write(path.getBytes(StandardCharsets.UTF_8));
 		out.write(requestLineSuffix);
 		if (extraHeaders != null) out.write(extraHeaders.getBytes(StandardCharsets.UTF_8));
 		out.write(CRLF);
-		out.flush();
+		if (flush) out.flush();
 	}
 
 	private void readLoop() {

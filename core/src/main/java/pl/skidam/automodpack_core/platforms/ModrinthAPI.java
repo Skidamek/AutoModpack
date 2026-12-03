@@ -192,9 +192,16 @@ public record ModrinthAPI(String modrinthID, String requestUrl, String downloadU
 	/** The human project slug of every given project id that is publicly downloadable; ids without a slug or a downloadable status are absent. */
 	public static Map<String, String> getProjectSlugs(Collection<String> projectIds) {
 		if (projectIds == null || projectIds.isEmpty()) return Map.of();
-		String requestUrl = BASE_URL + "/projects?ids=" + projectIds.stream().map(id -> "\"" + id + "\"").collect(Collectors.joining(",", "[", "]"));
-		requestUrl = requestUrl.replaceAll("\"", "%22"); // so important!
-		return getProjectSlugs(requestUrl, projectIds);
+		List<String> unique = projectIds.stream().filter(id -> id != null && !id.isBlank()).distinct().toList();
+		if (unique.isEmpty()) return Map.of();
+		Map<String, String> slugs = new LinkedHashMap<>();
+		for (int start = 0; start < unique.size(); start += 100) {
+			List<String> batch = unique.subList(start, Math.min(unique.size(), start + 100));
+			String requestUrl = BASE_URL + "/projects?ids=" + batch.stream().map(id -> "\"" + id + "\"").collect(Collectors.joining(",", "[", "]"));
+			requestUrl = requestUrl.replaceAll("\"", "%22"); // so important!
+			slugs.putAll(getProjectSlugs(requestUrl, batch));
+		}
+		return slugs;
 	}
 
 	/** The request url is injectable so tests can serve the endpoint locally. */
