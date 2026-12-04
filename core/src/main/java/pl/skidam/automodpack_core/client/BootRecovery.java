@@ -15,6 +15,7 @@ import pl.skidam.automodpack_core.config.TomlConfigs;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.GeneratedCopyState;
+import pl.skidam.automodpack_core.update.MissingGenerationContentException;
 import pl.skidam.automodpack_core.update.ProjectionAvailability;
 import pl.skidam.automodpack_core.update.ProjectionState;
 import pl.skidam.automodpack_core.update.PublicationSweep;
@@ -56,6 +57,18 @@ public final class BootRecovery {
 		rebuildGeneratedCopies();
 		importBootstrap();
 		return new BootDecision(trustedBootstrapApply, bootAsIs);
+	}
+
+	/**
+	 * The pointer is fine but its generation content is gone (data root deleted, moved, or not mounted), so the pack
+	 * cannot load this boot. Retire the pointer as evidence and continue without the modpack; joining the server again
+	 * reinstalls it, and the planner repairs the stale instance files as drifted live state.
+	 */
+	static void forgetUnresolvableModpack(ClientStorage storage, MissingGenerationContentException e) throws IOException {
+		DurableFiles.setAside(storage.stateFile(), "Client active state", e);
+		LOGGER.warn(
+				"The installed modpack's records are missing from the shared data root: it was deleted, moved, or the drive is not mounted. Starting without the modpack; join the server again to reinstall it. The old pointer was saved aside next to the state file as evidence.",
+				e);
 	}
 
 	/**
@@ -130,8 +143,7 @@ public final class BootRecovery {
 		}
 		UpdateTransaction transaction = pending.transaction();
 
-		LOGGER.info("Recovering pending update transaction {} (purpose {}, phase {}, recorded result {}, operation {}, path {}, message {})", transaction.transactionId, transaction.purpose,
-				pending.phase(), transaction.resultStatus, transaction.resultOperation, transaction.resultPath, transaction.resultMessage);
+		LOGGER.info("Recovering pending update transaction {} (purpose {}, phase {})", transaction.transactionId, transaction.purpose, pending.phase());
 
 		UpdateCommit commits = new UpdateCommit(storage);
 		try {
@@ -169,7 +181,7 @@ public final class BootRecovery {
 	/** The boot rebuild policy: a pending transaction is rebuilt from what the player now wants; a rebuild failure is terminal, never a crash. */
 	private UpdateCommit.Built rebuildPending(UpdateTransaction pending) throws IOException {
 		try {
-			return UpdateAttempt.pendingRebuild(storage, pending, modpackLoader, Environment.current().loader());
+			return ModpackApply.pendingRebuild(storage, pending, modpackLoader, Environment.current().loader());
 		} catch (UpdateReplanRequiredException e) {
 			throw e;
 		} catch (IOException e) {

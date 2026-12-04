@@ -19,7 +19,6 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.jetbrains.annotations.Nullable;
 
-import pl.skidam.automodpack_core.config.ConnectionJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.group.ModpackContentType;
 import pl.skidam.automodpack_core.platforms.FetchManager;
@@ -38,12 +37,17 @@ import pl.skidam.automodpack_core.utils.cache.FileCache;
 final class ModpackObjectAcquisition {
 	private static final Logger LOGGER = LogManager.getLogger(ModpackObjectAcquisition.class);
 
+	/** Supplies the updater's transfer session, opening the stored route on first need. */
+	@FunctionalInterface
+	interface TransferSession {
+		PackTransport require() throws IOException;
+	}
+
 	private final ClientStorage storage;
 	private final PlatformCache platformCache;
 	private final SourceCatalogue sourceCatalogue;
 	private final ClientUpdatePlanBuilder planBuilder;
-	private final ConnectionJsons.ConnectionInfo connectionInfo;
-	private final PackTransport transport;
+	private final TransferSession transferSession;
 	private final AtomicBoolean playerCancelled;
 	private final Supplier<String> modpackName;
 	private final Runnable onPlayerCancel;
@@ -54,14 +58,12 @@ final class ModpackObjectAcquisition {
 	private DownloadManager downloadManager;
 
 	ModpackObjectAcquisition(ClientStorage storage, PlatformCache platformCache, SourceCatalogue sourceCatalogue, ClientUpdatePlanBuilder planBuilder,
-			ConnectionJsons.ConnectionInfo connectionInfo, PackTransport transport, AtomicBoolean playerCancelled, Supplier<String> modpackName, Runnable onPlayerCancel,
-			String waitingMusicSha1) {
+			TransferSession transferSession, AtomicBoolean playerCancelled, Supplier<String> modpackName, Runnable onPlayerCancel, String waitingMusicSha1) {
 		this.storage = storage;
 		this.platformCache = platformCache;
 		this.sourceCatalogue = sourceCatalogue;
 		this.planBuilder = planBuilder;
-		this.connectionInfo = connectionInfo;
-		this.transport = transport;
+		this.transferSession = transferSession;
 		this.playerCancelled = playerCancelled;
 		this.modpackName = modpackName;
 		this.onPlayerCancel = onPlayerCancel;
@@ -107,7 +109,7 @@ final class ModpackObjectAcquisition {
 
 	/** The download queue needs a complete connection and its client; entry points that can run without a live handshake trip this. */
 	void requireTransferSession() throws IOException {
-		if (connectionInfo == null || !connectionInfo.isComplete() || transport == null) throw new IOException("Modpack transfer session is unavailable");
+		transferSession.require();
 	}
 
 	int acquireTargetObjects(ModpackJsons.ModpackContentFields target, FileCache cache, boolean playerFacing) throws Exception {
@@ -131,13 +133,13 @@ final class ModpackObjectAcquisition {
 			return 0;
 		}
 
-		requireTransferSession();
+		PackTransport transport = transferSession.require();
 		long start = System.currentTimeMillis();
 		long totalBytes = ModpackUtils.remainingUncachedBytes(missing, storage);
 		if (playerFacing) WaitingMusic.start(transport, storage, waitingMusicSha1);
 		FetchManager fetchManager = sourceCatalogue.sourceFetch(missing);
 		try {
-			if (!downloadModpack(missing, start, totalBytes, fetchManager, playerFacing))
+			if (!downloadModpack(missing, transport, start, totalBytes, fetchManager, playerFacing))
 				throw new IOException("One or more selected modpack objects could not be acquired");
 		} catch (Exception | Error e) {
 			if (downloadManager != null) {
@@ -163,15 +165,14 @@ final class ModpackObjectAcquisition {
 		ClientObjectStore.publishOwnership(storage, Set.copyOf(reservedObjectHashes));
 	}
 
-	private boolean downloadModpack(Set<ModpackJsons.ModpackContentFields.ModpackContentItem> files, long startFetching, long totalBytes, @Nullable FetchManager fetchManager,
-			boolean playerFacing) throws InterruptedException {
+	private boolean downloadModpack(Set<ModpackJsons.ModpackContentFields.ModpackContentItem> files, PackTransport transport, long startFetching, long totalBytes,
+			@Nullable FetchManager fetchManager, boolean playerFacing) throws InterruptedException {
 		if (files.isEmpty()) {
 			LOGGER.info("No files to download.");
 			return true;
 		}
 
 		LOGGER.info("In queue left {} files to download ({})", files.size(), ByteFormat.formatSize(totalBytes));
-		if (transport == null) return false;
 		if (fetchManager != null) {
 			if (fetchManager.isComplete()) LOGGER.info("Third-party sources ready ({} of {} files matched)", fetchManager.resolvedFiles(), fetchManager.totalFiles());
 			else LOGGER.info("Downloading from the AutoModpack host without waiting for CurseForge/Modrinth lookup");

@@ -126,7 +126,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 
 			@Override
 			public boolean isCancelled() {
-				return actions != null && actions.reviewCancelled().getAsBoolean();
+				return actions != null && actions.reviewClosed().getAsBoolean();
 			}
 
 			@Override

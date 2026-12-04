@@ -206,7 +206,7 @@ public final class CrossVersionProbe {
 			}
 			ClientStorage storage = ClientStorage.open(GameDirectory.current());
 			Secrets.Secret storedSecret = ModpackId.isValid(ad.pack.id) ? ConnectionStore.getClientSecret(storage, ad.pack.id, attempt.origin()) : null;
-			ClientLoginUpdateFlow.reconcile(null, connectionInfo, storedSecret, storage, ad.require, false).whenComplete((response, error) -> {
+			JoinAdapter.reconcile(null, connectionInfo, storedSecret, storage, ad.require, false).whenComplete((response, error) -> {
 				if (error != null) {
 					Throwable cause = Throwables.unwrap(error);
 					if (Throwables.findCause(cause, UnauthorizedException.class) != null) {

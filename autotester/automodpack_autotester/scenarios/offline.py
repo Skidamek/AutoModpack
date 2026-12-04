@@ -44,6 +44,13 @@ def offline_mod_fixture(case: TestCase) -> None:
         client.stop(force=False)
 
 
+HOSTING_UI_FILE = "automodpack/host-modpack/main/config/hosting-ui.txt"
+
+
+def _token_line(gui: dict) -> str:
+    return next((line for e in (gui.get("other") or ()) for line in str(e.get("text") or "").splitlines() if line.startswith("Content token:")), "")
+
+
 def _click_first(bridge, labels: tuple[str, ...], *, timeout: float = 30.0) -> str:
     """Clicks the first button whose label is present; menus rename these across Minecraft versions."""
     found = bridge.wait_until(
@@ -58,6 +65,7 @@ def _click_first(bridge, labels: tuple[str, ...], *, timeout: float = 30.0) -> s
 @scenario("hosting-ui", description="Open a singleplayer world, then the LAN screen's Hosting button and the hosting screen, with screenshots", groups=("offline", "ui"))
 def hosting_ui(case: TestCase) -> None:
     client = case.client("default")
+    client.write_game_file(HOSTING_UI_FILE, b"published by the hosting-ui scenario\n")
     with case.step("boot client"):
         client.start(fast_timers=case.fast_timers, render=True)
         bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
@@ -97,11 +105,23 @@ def hosting_ui(case: TestCase) -> None:
         bridge.screenshot("lan_screen")
         bridge.assert_layout_clean()
 
-    with case.step("open the hosting screen"):
+    with case.step("open the hosting screen and generate"):
         bridge.click(Selector(role="button", text="Hosting"))
         bridge.wait_screen("HostingScreen")
         bridge.wait_until(lambda g: select_elements(g, Selector(role="button", text="Generate", enabled=True)) or None, timeout=60.0, desc="hosting overview loaded")
         bridge.screenshot("hosting_screen")
+        bridge.assert_layout_clean()
+        before = _token_line(bridge.gui())
+        if not before:
+            raise AssertionError("opening the world must generate the seeded pack")
+        client.write_game_file(HOSTING_UI_FILE, b"changed by the hosting-ui scenario\n")
+        bridge.click(Selector(role="button", text="Generate", enabled=True))
+        bridge.wait_until(
+            lambda g: g if select_elements(g, Selector(role="button", text="Generate", enabled=True)) and _token_line(g) not in ("", before) else None,
+            timeout=180.0,
+            desc="Generate in a running world publishes a new content token",
+        )
+        bridge.screenshot("hosting_generated")
         bridge.assert_layout_clean()
 
     with case.step("quit cleanly"):

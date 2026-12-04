@@ -17,14 +17,8 @@ import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateLoopDetector;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
 
-/** Pins the recovery policy's numbers: the helper's sleep budget receipt and the two-restarts-then-boot-as-installed guard wiring. */
+/** Pins the two-restarts-then-boot-as-installed guard wiring and the launch notice. */
 class UpdateRecoveryTest {
-
-	@Test
-	void helperRetryBudgetMatchesTheDefenderReceipt() {
-		// 500ms→5s geometric over 19 sleeps: 500 + 1000 + 2000 + 4000 + 5000*15 = 82.5s, past Defender's 60s extended cloud check cap.
-		assertEquals(82_500, UpdateRecovery.retryBudgetMillis());
-	}
 
 	@Test
 	void deferredGuardStopsRestartingOnTheThirdFailedRecover(@TempDir Path temp) throws Exception {

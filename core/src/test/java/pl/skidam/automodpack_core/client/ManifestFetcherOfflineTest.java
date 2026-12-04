@@ -15,6 +15,7 @@ import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.auth.ConnectionStore;
 import pl.skidam.automodpack_core.config.ConnectionJsons;
 import pl.skidam.automodpack_core.modpack.ModpackId;
@@ -54,5 +55,12 @@ class ManifestFetcherOfflineTest {
 		assertEquals(ManifestFetcher.ManifestFetchState.CONNECTION_FAILED, result.state());
 
 		assertThrows(StoredModpackConnection.ServerUnreachableException.class, () -> StoredModpackConnection.open(storage, modpackId, false));
+		assertThrows(StoredModpackConnection.ServerUnreachableException.class, () -> StoredModpackConnection.openTransport(storage, modpackId, false));
+
+		ModpackSync sync = new ModpackSync(storage, TestEnvironment.noopLoader());
+		ModpackSync.Route.Stored route = sync.storedRoute(modpackId, false).orElseThrow();
+		ModpackSync.FetchFailure failure = assertThrows(ModpackSync.FetchFailure.class, () -> sync.fetch(route));
+		assertEquals(ManifestFetcher.ManifestFetchState.CONNECTION_FAILED, failure.state());
+		assertTrue(failure.serverUnreachable());
 	}
 }

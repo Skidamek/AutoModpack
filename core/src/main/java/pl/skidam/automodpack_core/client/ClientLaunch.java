@@ -3,43 +3,38 @@ package pl.skidam.automodpack_core.client;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
-import java.util.Objects;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.config.ConnectionJsons;
-import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.ModpackId;
-import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
-import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
-import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
 import pl.skidam.automodpack_core.update.ProjectionAvailability;
 import pl.skidam.automodpack_core.utils.AddressHelpers;
-import pl.skidam.automodpack_core.utils.DurableFiles;
 
 /**
- * After pending recovery, how this client boot starts the selected pack: load the local projection,
- * or contact the server and run {@link ModpackUpdater}. Preload stays the entrypoint that recovers
- * and then calls this.
+ * The launch adapter over {@link ModpackSync}: boot gates, offline fallback, local projection load, and the self-update
+ * dispatch. The sync ladder itself and the apply decisions stay outside this class.
  */
 public final class ClientLaunch {
 	private static final Logger LOGGER = LogManager.getLogger(ClientLaunch.class);
 
 	private final ClientStorage storage;
+	private final ModpackSync sync;
 	private final ModpackLoaderService modpackLoader;
 	private final boolean trustedBootstrapApply;
 	private final boolean bootAsIs;
 
 	public ClientLaunch(ClientStorage storage, boolean trustedBootstrapApply, boolean bootAsIs, ModpackLoaderService modpackLoader) {
-		this.modpackLoader = modpackLoader;
 		this.storage = storage;
+		this.modpackLoader = modpackLoader;
+		this.sync = new ModpackSync(storage, modpackLoader);
 		this.trustedBootstrapApply = trustedBootstrapApply;
 		this.bootAsIs = bootAsIs;
 	}
@@ -47,34 +42,30 @@ public final class ClientLaunch {
 	public void run() throws Exception {
 		if (bootAsIs) {
 			LOGGER.info("Booting the installed modpack without contacting the server");
-			boolean projectionActive = hasActiveProjection();
-			if (projectionActive) loadLocalModpack(null, null, projectionActive);
+			loadLocalModpack(null);
 			return;
 		}
 
 		boolean pendingInstall = !storage.pendingInstallId().isBlank();
 		String followId = followId();
-		StoredModpackConnection.Seeded seeded = seedFollow(followId, pendingInstall);
-		if (seeded == null || !seeded.connection().isComplete()) {
-			bootLocalOrSelfUpdate(null, null);
+		ModpackSync.Route.Stored route = storedRoute(followId, pendingInstall);
+		if (route == null) {
+			bootLocalOrSelfUpdate(null);
 			return;
 		}
 
-		ConnectionJsons.ConnectionInfo connectionInfo = seeded.connection();
-		Secrets.Secret secret = seeded.secret();
-
 		if (!trustedBootstrapApply && !pendingInstall && !storage.clientConfig().current().updateSelectedModpackOnLaunch) {
-			bootLocalOrSelfUpdate(connectionInfo, secret);
+			bootLocalOrSelfUpdate(route);
 			return;
 		}
 
 		if (!trustedBootstrapApply && !pendingInstall && isDetachedFromServer(followId)) {
 			LOGGER.info("Selected modpack is detached; booting the local pack without server sync");
-			bootLocalOrSelfUpdate(connectionInfo, secret);
+			bootLocalOrSelfUpdate(route);
 			return;
 		}
 
-		syncFromServer(followId, connectionInfo, secret);
+		syncFromServer(route);
 	}
 
 	private String followId() {
@@ -82,7 +73,7 @@ public final class ClientLaunch {
 		return !pending.isBlank() ? pending : storage.activeModpackId();
 	}
 
-	private StoredModpackConnection.Seeded seedFollow(String followId, boolean pendingInstall) {
+	private ModpackSync.Route.Stored storedRoute(String followId, boolean pendingInstall) {
 		if (followId.isBlank()) return null;
 		if (!ModpackId.isValid(followId)) {
 			LOGGER.error("Ignoring invalid modpack ID: {}", followId);
@@ -96,80 +87,56 @@ public final class ClientLaunch {
 			return null;
 		}
 		try {
-			return StoredModpackConnection.seed(storage, followId);
+			return sync.storedRoute(followId, false).orElse(null);
 		} catch (IOException e) {
 			LOGGER.error("Failed to load modpack connection state", e);
 			return null;
 		}
 	}
 
-	private void syncFromServer(String followId, ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret) throws Exception {
-		var manifestResult = ManifestFetcher.requestServerModpackContent(storage, connectionInfo, secret, false, followId);
-		if (!manifestResult.successful()) {
+	private void syncFromServer(ModpackSync.Route.Stored route) throws Exception {
+		ModpackSync.Fetched fetched;
+		try {
+			fetched = sync.fetch(route);
+		} catch (ModpackSync.FetchFailure e) {
 			// An unreachable server is a normal boot condition, not a failure: the installed pack keeps working and the
 			// next launch with the server up catches up. One calm line says so; the cause stays at debug.
-			LOGGER.info("Modpack server {} is unreachable; continuing with the local state without a sync", AddressHelpers.formatAddress(connectionInfo.origin));
-			LOGGER.debug("Manifest fetch did not succeed", manifestResult.failure());
-			reconcileStoredTarget(connectionInfo, secret);
+			LOGGER.info("Modpack server {} is unreachable; continuing with the local state without a sync", AddressHelpers.formatAddress(route.seeded().connection().origin));
+			LOGGER.debug("Manifest fetch did not succeed", e.failure());
+			reconcileStoredTarget(route);
 			return;
 		}
 
-		PackTransport transport = manifestResult.transport();
-		SelectedModpackTarget selectedTarget;
-		try {
-			String modpackId = ModpackId.requireValid(manifestResult.content().policy.modpackId);
-			SelectionIntent desired = storage.selections().get(modpackId).orElse(null);
-			ClientPlatform platform = ClientPlatform.effective(desired);
-			selectedTarget = desired == null
-					? SelectedModpackTarget.prepareDefault(manifestResult.content(), platform)
-					: SelectedModpackTarget.prepare(manifestResult.content(), new ClientGenerationStore(storage).appliedSelection(modpackId).orElse(null), desired, platform);
-		} catch (RuntimeException e) {
-			LOGGER.error("Failed to resolve the downloaded modpack catalogue and group selection", e);
-			transport.close();
-			loadLocalModpack(connectionInfo, secret, hasActiveProjection());
-			return;
+		try (fetched) {
+			SelectedModpackTarget selectedTarget;
+			try {
+				selectedTarget = sync.resolve(fetched);
+			} catch (RuntimeException | IOException e) {
+				LOGGER.error("Failed to resolve the downloaded modpack catalogue and group selection", e);
+				loadLocalModpack(route);
+				return;
+			}
+			if (SelfUpdater.update(selectedTarget.flatTarget())) return;
+			ModpackUpdater updater = new ModpackUpdater(selectedTarget, fetched.connection(), fetched.secret(), storage, fetched.takeTransport(), modpackLoader);
+			updater.applyLaunch(trustedBootstrapApply, false, () -> sync.verdict(selectedTarget, fetched.connection()).needsWork());
 		}
-		ModpackJsons.ModpackContentFields latestModpackContent = selectedTarget.flatTarget();
-		if (!Objects.equals(followId, latestModpackContent.modpackId)) {
-			LOGGER.error("Selected modpack catalogue changed ID from {} to {}", followId, latestModpackContent.modpackId);
-			transport.close();
-			loadLocalModpack(connectionInfo, secret, hasActiveProjection());
-			return;
-		}
-		if (SelfUpdater.update(latestModpackContent)) {
-			transport.close();
-			return;
-		}
-		ModpackUpdater updater = new ModpackUpdater(selectedTarget, connectionInfo, secret, storage, transport, modpackLoader);
-		if (trustedBootstrapApply) updater.applyTrustedInstall();
-		else updater.processModpackUpdate(true);
 	}
 
-	private void bootLocalOrSelfUpdate(ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret) throws Exception {
+	private void bootLocalOrSelfUpdate(ModpackSync.Route.Stored route) throws Exception {
 		boolean projectionActive = hasActiveProjection();
-		if (projectionActive) loadLocalModpack(connectionInfo, secret, projectionActive);
+		if (projectionActive) loadLocalModpack(route);
 		if (storage.activeModpackId().isBlank() || !projectionActive) SelfUpdater.update();
 	}
 
-	private void loadLocalModpack(ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret, boolean projectionActive) throws Exception {
-		if (!projectionActive) return;
+	private void loadLocalModpack(ModpackSync.Route.Stored route) throws Exception {
+		if (!hasActiveProjection()) return;
+		ConnectionJsons.ConnectionInfo connection = route == null ? null : route.seeded().connection();
+		Secrets.Secret secret = route == null ? null : route.seeded().secret();
 		try {
-			new ModpackUpdater(connectionInfo, secret, storage, modpackLoader).loadModpack();
+			new ModpackUpdater(connection, secret, storage, modpackLoader).loadModpack();
 		} catch (MissingGenerationContentException e) {
-			forgetUnresolvableModpack(storage, e);
+			BootRecovery.forgetUnresolvableModpack(storage, e);
 		}
-	}
-
-	/**
-	 * The pointer is fine but its generation content is gone (data root deleted, moved, or not mounted), so the pack
-	 * cannot load this boot. Retire the pointer as evidence and continue without the modpack; joining the server again
-	 * reinstalls it, and the planner repairs the stale instance files as drifted live state.
-	 */
-	static void forgetUnresolvableModpack(ClientStorage storage, MissingGenerationContentException e) throws IOException {
-		DurableFiles.setAside(storage.stateFile(), "Client active state", e);
-		LOGGER.warn(
-				"The installed modpack's records are missing from the shared data root: it was deleted, moved, or the drive is not mounted. Starting without the modpack; join the server again to reinstall it. The old pointer was saved aside next to the state file as evidence.",
-				e);
 	}
 
 	/**
@@ -178,20 +145,24 @@ public final class ClientLaunch {
 	 * offline. The updater's launch-apply tails hot-load the projection afterwards, and a target that cannot be
 	 * resolved falls back to the plain projection load.
 	 */
-	private void reconcileStoredTarget(ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret) throws Exception {
+	private void reconcileStoredTarget(ModpackSync.Route.Stored route) throws Exception {
 		if (!hasActiveProjection()) return;
-		SelectedModpackTarget target;
+		ModpackSync.Fetched fetched;
 		try {
-			target = new ClientGenerationStore(storage).readActiveTarget().orElse(null);
+			fetched = sync.fetch(new ModpackSync.Route.Active());
 		} catch (MissingGenerationContentException e) {
-			forgetUnresolvableModpack(storage, e);
+			BootRecovery.forgetUnresolvableModpack(storage, e);
 			return;
 		}
-		if (target == null) {
-			loadLocalModpack(connectionInfo, secret, true);
-			return;
+		try (fetched) {
+			SelectedModpackTarget target = sync.resolve(fetched);
+			if (target == null) {
+				loadLocalModpack(route);
+				return;
+			}
+			new ModpackUpdater(target, route.seeded().connection(), route.seeded().secret(), storage, modpackLoader)
+					.applyLaunch(false, true, () -> sync.verdict(target, route.seeded().connection()).needsWork());
 		}
-		new ModpackUpdater(target, connectionInfo, secret, storage, modpackLoader).applyStoredTargetOffline();
 	}
 
 	/** Whether {@code active/} should load this boot: the directory exists, its projection state is settled, and selected does not disagree with active-state. */

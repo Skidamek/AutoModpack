@@ -122,11 +122,10 @@ public final class PackConfirmScreen extends VersionedScreen {
 		headerSubtitle = buildHeaderSubtitle();
 
 		boolean leftover = firstInstall && !welcome.firstInstallLocalModPaths().isEmpty();
-		boolean customize = PackConfirmCopy.canCustomize(target().manifest());
+		boolean customize = PackConfirmCopy.canCustomize(target().manifest()) && (firstInstall || actions.reviewActive().getAsBoolean());
 		boolean notes = firstInstall
 				? Changelogs.hasNotes(welcome.patchNotes())
 				: laterPreview != null && Changelogs.hasNotes(laterPreview.journal());
-		boolean canRetry = unverified && !unreachableProviders().isEmpty() && actions != null && actions.retrySourceLookup() != null;
 
 		int rightX = panelLeft(BODY) + panelWidth(BODY);
 		if (notes) {
@@ -135,12 +134,6 @@ public final class PackConfirmScreen extends VersionedScreen {
 			rightX -= w;
 			this.addRenderableWidget(ListControlButton.label(this.font, rightX, 12, w, 16, historyText, button -> openHistory()));
 			rightX -= 4;
-		}
-		if (canRetry) {
-			Component retryText = VersionedText.text("automodpack.confirm.retryVerification");
-			int w = Math.max(64, this.font.width(retryText) + 14);
-			rightX -= w;
-			this.addRenderableWidget(ListControlButton.label(this.font, rightX, 12, w, 16, retryText, button -> retryVerification()));
 		}
 
 		Component cancelLabel = VersionedText.text(firstInstall ? "automodpack.firstConnect.cancel" : "automodpack.back");
@@ -313,7 +306,7 @@ public final class PackConfirmScreen extends VersionedScreen {
 	}
 
 	private void confirm() {
-		if (finished && (actions == null || !actions.reviewActive().getAsBoolean() || actions.cancelledByPlayer().getAsBoolean())) return;
+		if (finished) return;
 		if (unverified && !unverifiedPaths.isEmpty() && countdown.running()) return;
 		if (firstInstall) {
 			if (!actions.reviewActive().getAsBoolean()) return;
@@ -341,11 +334,6 @@ public final class PackConfirmScreen extends VersionedScreen {
 			}
 		};
 		ScreenImpl.setScreen(GroupSelectionScreen.forReview(this, target(), originFull.isBlank() ? "" : PackConfirmCopy.displayOrigin(originFull), actions, action));
-	}
-
-	private void retryVerification() {
-		if (actions == null || actions.retrySourceLookup() == null) return;
-		actions.retrySourceLookup().run();
 	}
 
 	private void openFiles() {
@@ -381,15 +369,10 @@ public final class PackConfirmScreen extends VersionedScreen {
 		super.tick();
 		countdown.tick();
 		updatePrimaryButton();
-		if (firstInstall) {
-			if (actions.reviewCancelled().getAsBoolean()) {
-				finished = true;
-				ScreenImpl.multiplayer();
-				return;
-			}
-			if (finished && actions.reviewActive().getAsBoolean() && !actions.cancelledByPlayer().getAsBoolean()) finished = false;
-		} else if (finished && actions.reviewActive().getAsBoolean() && !actions.cancelledByPlayer().getAsBoolean()) {
-			finished = false;
+		if (actions.reviewClosed().getAsBoolean()) {
+			finished = true;
+			if (firstInstall) ScreenImpl.multiplayer();
+			else ScreenImpl.setScreen(parent);
 		}
 	}
 

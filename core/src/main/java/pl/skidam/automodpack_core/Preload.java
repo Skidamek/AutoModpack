@@ -9,7 +9,6 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.client.BootRecovery;
 import pl.skidam.automodpack_core.client.ClientLaunch;
-import pl.skidam.automodpack_core.client.DetachedUpdateHelper;
 import pl.skidam.automodpack_core.client.RuntimeJar;
 import pl.skidam.automodpack_core.client.SelfUpdater;
 import pl.skidam.automodpack_core.client.UpdateRecovery;
@@ -62,7 +61,6 @@ public class Preload {
 			} else {
 				ServerConfigStore.install(ConfigUtils.loadOrCreateServerConfig());
 			}
-			DetachedUpdateHelper.mirrorRecentRuns();
 			updateAll();
 			LOGGER.debug("AutoModpack prelaunched! took " + (System.currentTimeMillis() - start) + "ms");
 		} catch (Exception e) {

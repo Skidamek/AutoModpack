@@ -9,7 +9,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 
-import pl.skidam.automodpack_core.config.ServerConfigStore;
+import pl.skidam.automodpack_core.Hosting;
 import pl.skidam.automodpack_core.loader.LoaderManagerService.EnvironmentType;
 import pl.skidam.automodpack_core.modpack.ModpackExecutor;
 import pl.skidam.automodpack_core.modpack.PackAbsence;
@@ -52,28 +52,23 @@ public final class HostingDesk {
 	}
 
 	/** Generates or previews like the world start would, under the same host role, so the menu can never do what a world may not. */
-	public static Outcome generate(Path gameDirectory, boolean preview, boolean worldRunning) throws IOException {
-		if (worldRunning) return Outcome.refused("A world is running; generate from it with /automodpack generate");
-		ServerConfigStore.loadIfAbsent();
-		ModpackExecutor executor = new ModpackExecutor(gameDirectory, HostRole.ownedElsewhere(EnvironmentType.CLIENT, gameDirectory));
-		try {
-			HostRole role = HostRole.open(EnvironmentType.CLIENT, gameDirectory, executor);
-			Optional<String> refusal = role.generationRefusal();
-			if (refusal.isPresent()) return Outcome.refused(refusal.get());
-			if (preview) {
-				ModpackExecutor.PreviewResult result = executor.preview();
-				if (result instanceof ModpackExecutor.PreviewReady ready)
-					return new Outcome(OutcomeKind.PREVIEW, ready.state().contentToken(), ready.state().summary().files(), ready.absence().map(PackAbsence::detail).orElse(""));
-				return Outcome.refused(((ModpackExecutor.Rejected) result).detail());
-			}
-			ModpackExecutor.PublishResult result = executor.publish();
-			if (result instanceof ModpackExecutor.Published published) return new Outcome(OutcomeKind.PUBLISHED, published.state().contentToken(), published.state().summary().files(), "");
-			if (result instanceof ModpackExecutor.NoChanges noChanges) return new Outcome(OutcomeKind.NO_CHANGES, noChanges.state().contentToken(), noChanges.state().summary().files(), "");
-			if (result instanceof ModpackExecutor.PublishResult.NothingToPublish nothing) return new Outcome(OutcomeKind.NOTHING, null, 0, nothing.absence().detail());
+	public static Outcome generate(boolean preview) {
+		HostRole role = Hosting.roleOrNull();
+		if (role == null) return Outcome.refused("The modpack host is not running");
+		Optional<String> refusal = role.generationRefusal();
+		if (refusal.isPresent()) return Outcome.refused(refusal.get());
+		ModpackExecutor executor = Hosting.executor();
+		if (preview) {
+			ModpackExecutor.PreviewResult result = executor.preview();
+			if (result instanceof ModpackExecutor.PreviewReady ready)
+				return new Outcome(OutcomeKind.PREVIEW, ready.state().contentToken(), ready.state().summary().files(), ready.absence().map(PackAbsence::detail).orElse(""));
 			return Outcome.refused(((ModpackExecutor.Rejected) result).detail());
-		} finally {
-			executor.stop();
 		}
+		ModpackExecutor.PublishResult result = executor.publish();
+		if (result instanceof ModpackExecutor.Published published) return new Outcome(OutcomeKind.PUBLISHED, published.state().contentToken(), published.state().summary().files(), "");
+		if (result instanceof ModpackExecutor.NoChanges noChanges) return new Outcome(OutcomeKind.NO_CHANGES, noChanges.state().contentToken(), noChanges.state().summary().files(), "");
+		if (result instanceof ModpackExecutor.PublishResult.NothingToPublish nothing) return new Outcome(OutcomeKind.NOTHING, null, 0, nothing.absence().detail());
+		return Outcome.refused(((ModpackExecutor.Rejected) result).detail());
 	}
 
 	private static GenerationStore generationStore(Path gameDirectory) {

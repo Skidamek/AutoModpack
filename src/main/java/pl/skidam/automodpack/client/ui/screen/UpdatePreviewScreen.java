@@ -138,7 +138,7 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 	private boolean canCustomize() {
 		// Customize re-enters the review flow, so it only exists when a live review stands behind this preview; a switch
 		// or removal preview has an idle confirmation and reselecting there would dead-end on the missing connection.
-		if (mode != UpdatePreview.Mode.UPDATE || actions == null || !actions.reviewPreviewing().getAsBoolean()) return false;
+		if (mode != UpdatePreview.Mode.UPDATE || actions == null || !actions.reviewActive().getAsBoolean()) return false;
 		try {
 			return PackConfirmCopy.canCustomize(target.manifest());
 		} catch (RuntimeException ignored) {
@@ -191,7 +191,7 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 	}
 
 	private void continueUpdate() {
-		if (finished && (actions == null || !actions.reviewActive().getAsBoolean() || actions.cancelledByPlayer().getAsBoolean())) return;
+		if (finished) return;
 		finished = true;
 		ScreenManager.waiting(actions == null ? null : actions.cancelFromPlayer());
 		continueAction.run();
@@ -277,7 +277,10 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 	public void tick() {
 		super.tick();
 		if (actions == null) return;
-		if (finished && actions.reviewActive().getAsBoolean() && !actions.cancelledByPlayer().getAsBoolean()) finished = false;
+		if (actions.reviewClosed().getAsBoolean()) {
+			finished = true;
+			ScreenImpl.setScreen(parent);
+		}
 	}
 
 	@Override

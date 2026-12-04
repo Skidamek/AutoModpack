@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -20,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.TestEnvironment;
+import pl.skidam.automodpack_core.config.ConnectionJsons;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.loader.ModpackLoadRequest;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
@@ -28,6 +30,7 @@ import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
+import pl.skidam.automodpack_core.protocol.ModpackConnectionMode;
 import pl.skidam.automodpack_core.screen.DownloadView;
 import pl.skidam.automodpack_core.screen.FailureRequest;
 import pl.skidam.automodpack_core.screen.PreviewPayload;
@@ -67,16 +70,28 @@ class ReviewSessionTest {
 		harness.review().beginFirstInstallReview();
 
 		assertTrue(harness.actions().reviewActive().getAsBoolean());
-		assertFalse(harness.actions().reviewCancelled().getAsBoolean());
-		assertTrue(harness.updater().fullDownload);
+		assertFalse(harness.actions().reviewClosed().getAsBoolean());
+		assertEquals(InstallKind.FIRST_INSTALL, harness.review().installKind());
 
 		harness.actions().startConfirmedUpdate().run();
 
-		// The drain cannot prepare anything without a live connection, so it closes the engine and the review lands on CANCELLED.
-		awaitTrue(() -> harness.actions().reviewCancelled().getAsBoolean());
+		// The drain cannot prepare anything without a live connection, so it closes the engine and the review lands closed.
+		awaitTrue(() -> harness.actions().reviewClosed().getAsBoolean());
 		assertFalse(harness.actions().reviewActive().getAsBoolean());
 		assertFalse(screens.waitOpen);
 		assertNotEquals(RecordingScreens.Kind.WAITING, screens.last);
+	}
+
+	@Test
+	void firstInstallConfirmationReachesPreparationInsteadOfBeingRejected() throws Exception {
+		Harness harness = harness(false, true);
+
+		harness.review().beginFirstInstallReview();
+		harness.actions().startConfirmedUpdate().run();
+
+		// The approved first-install review passes the decision guard and fails at the missing transfer session, not at the guard.
+		awaitTrue(() -> screens.last == RecordingScreens.Kind.FAILURE);
+		assertTrue(harness.actions().reviewClosed().getAsBoolean());
 	}
 
 	@Test
@@ -91,32 +106,34 @@ class ReviewSessionTest {
 	}
 
 	@Test
-	void cancelConfirmationFromWaitingMarksTheReviewCancelledAndClosesTheEngine() throws Exception {
+	void cancelConfirmationFromWaitingMarksTheReviewClosedAndClosesTheEngine() throws Exception {
 		Harness harness = harness(false);
 
 		harness.review().beginFirstInstallReview();
 		harness.actions().cancelConfirmation().run();
 
-		assertTrue(harness.actions().reviewCancelled().getAsBoolean());
+		assertTrue(harness.actions().reviewClosed().getAsBoolean());
 		assertFalse(screens.waitOpen);
 	}
 
 	@Test
-	void playerCancelDrainsBackToAnOpenReviewForAFollowUpConfirmation() throws Exception {
+	void playerCancelDuringTheWelcomeEndsTheReviewInsteadOfReopeningIt() throws Exception {
 		Harness harness = harness(false);
 
 		harness.review().beginFirstInstallReview();
-		harness.actions().cancelFromPlayer().run();
-		assertTrue(harness.actions().cancelledByPlayer().getAsBoolean());
+		assertTrue(harness.actions().reviewActive().getAsBoolean());
 
-		// The flag stays raised until drained work observes it; a failed preparation drains through confirmCancellationHandled.
+		harness.actions().cancelFromPlayer().run();
+
+		assertTrue(harness.actions().reviewClosed().getAsBoolean());
+		assertFalse(harness.actions().reviewActive().getAsBoolean());
+		assertEquals(RecordingScreens.Kind.RESTORE, screens.last);
+
+		// A stale confirm click cannot start a cancelled review, and nothing reopens it.
 		harness.actions().startConfirmedUpdate().run();
-		// The failed preparation drains through confirmCancellationHandled: the review returns to WAITING and the
-		// cancel flag clears, so a follow-up confirmation can never race a still-draining run.
-		awaitTrue(() -> harness.actions().reviewActive().getAsBoolean());
-		assertFalse(harness.actions().cancelledByPlayer().getAsBoolean());
 		assertFalse(screens.waitOpen);
-		assertEquals(RecordingScreens.Kind.WELCOME, screens.last);
+		assertNotEquals(RecordingScreens.Kind.WAITING, screens.last);
+		assertNotEquals(RecordingScreens.Kind.WELCOME, screens.last);
 	}
 
 	@Test
@@ -157,7 +174,7 @@ class ReviewSessionTest {
 	}
 
 	@Test
-	void firstInstallKeepExistingAndLaunchConsentSurviveReselectAndCancelRebuild() throws Exception {
+	void firstInstallKeepExistingAndLaunchConsentSurviveReselect() throws Exception {
 		Harness harness = harness(true);
 		harness.review().beginFirstInstallReview();
 		assertFalse(screens.lastWelcome.keepExistingMods());
@@ -172,43 +189,30 @@ class ReviewSessionTest {
 		assertTrue(screens.lastWelcome.launchWritesUnverified());
 		assertTrue(harness.review().existingMods().keepExisting());
 		assertTrue(harness.review().existingMods().archived().isEmpty());
-
-		harness.actions().cancelFromPlayer().run();
-		harness.actions().startConfirmedUpdate().run();
-		awaitTrue(() -> harness.actions().reviewActive().getAsBoolean());
-
-		assertEquals(RecordingScreens.Kind.WELCOME, screens.last);
-		assertTrue(screens.lastWelcome.keepExistingMods());
-		assertTrue(screens.lastWelcome.launchWritesUnverified());
 	}
 
 	@Test
-	void launchConsentIsStagedUntilTheReviewCommits() throws Exception {
+	void launchConsentIsStagedUntilAnApplyCommits() throws Exception {
 		Harness harness = harness(false);
-		String modpackId = harness.updater().getSelectedTarget().manifest().modpackId();
+		String modpackId = harness.updater().apply().target().manifest().modpackId();
 
 		harness.actions().setLaunchWritesUnverified().accept(true);
 		assertFalse(LaunchApplyState.allowsUnverifiedLaunchWrites(harness.storage(), modpackId), "an unconfirmed tick is not consent");
+		assertEquals(Boolean.TRUE, harness.review().stagedLaunchConsent());
 
-		harness.review().applyLaunchConsent();
-		assertTrue(LaunchApplyState.allowsUnverifiedLaunchWrites(harness.storage(), modpackId));
-
-		harness.review().applyLaunchConsent();
-		assertTrue(LaunchApplyState.allowsUnverifiedLaunchWrites(harness.storage(), modpackId), "an answer is written once and only when given");
+		harness.review().resetLaunchConsent();
+		assertNull(harness.review().stagedLaunchConsent(), "a cancelled preview's tick never reaches the next commit");
 	}
 
 	@Test
-	void anUntouchedOrResetLaunchConsentWritesNothing() throws Exception {
+	void anUntouchedLaunchConsentStaysUnset() throws Exception {
 		Harness harness = harness(false);
-		String modpackId = harness.updater().getSelectedTarget().manifest().modpackId();
 
-		harness.review().applyLaunchConsent();
-		assertFalse(LaunchApplyState.allowsUnverifiedLaunchWrites(harness.storage(), modpackId));
-
-		harness.actions().setLaunchWritesUnverified().accept(true);
+		assertNull(harness.review().stagedLaunchConsent());
+		harness.actions().setLaunchWritesUnverified().accept(false);
+		assertEquals(Boolean.FALSE, harness.review().stagedLaunchConsent());
 		harness.review().resetLaunchConsent();
-		harness.review().applyLaunchConsent();
-		assertFalse(LaunchApplyState.allowsUnverifiedLaunchWrites(harness.storage(), modpackId), "a cancelled preview's tick never reaches the next commit");
+		assertNull(harness.review().stagedLaunchConsent());
 	}
 
 	@Test
@@ -279,6 +283,11 @@ class ReviewSessionTest {
 
 	/** One engine on empty storage, with an optional leftover file in the loader-visible mods directory for the consent scan. */
 	private Harness harness(boolean leftoverMod) throws Exception {
+		return harness(leftoverMod, false);
+	}
+
+	/** A live connection without a transport proves the flow passed the review decision and failed in engine preparation. */
+	private Harness harness(boolean leftoverMod, boolean liveConnection) throws Exception {
 		// The plan builder rejects a missing loader; tests have no Preload, so a no-op loader stands in for the real one.
 		if (LoaderServices.modpackLoaderOrNull() == null) {
 			LoaderServices.installModpackLoader(new ModpackLoaderService() {
@@ -294,7 +303,10 @@ class ReviewSessionTest {
 		}
 		GroupManifest manifest = TestPacks.manifest("test pack", "config/a.txt", "hello");
 		SelectedModpackTarget target = SelectedModpackTarget.prepareDefault(TestPacks.head(manifest), ClientPlatform.LINUX);
-		ModpackUpdater updater = new ModpackUpdater(target, null, null, storage, TestEnvironment.noopLoader());
+		ConnectionJsons.ConnectionInfo connection = liveConnection
+				? new ConnectionJsons.ConnectionInfo(InetSocketAddress.createUnresolved("127.0.0.1", 25565), InetSocketAddress.createUnresolved("127.0.0.1", 25565), ModpackConnectionMode.HTTP, null)
+				: null;
+		ModpackUpdater updater = new ModpackUpdater(target, connection, null, storage, TestEnvironment.noopLoader());
 		return new Harness(updater, updater.reviewSession(), updater.reviewConsent(), storage);
 	}
 

@@ -103,6 +103,29 @@ tasks.named<Test>("test") {
 	)
 }
 
+val benchSystemProperties =
+	listOf("automodpack.bench.dir", "automodpack.bench.runs", "automodpack.bench.scale", "automodpack.bench.out", "automodpack.bench.sequential")
+
+tasks.withType<Test> {
+	benchSystemProperties.forEach { name -> providers.systemProperty(name).orNull?.let { systemProperty(name, it) } }
+}
+
+tasks.register<Test>("benchTest") {
+	description = "Runs the opt-in update engine benchmark."
+	group = "verification"
+	dependsOn(tasks.named("testClasses"))
+	testClassesDirs = sourceSets["test"].output.classesDirs
+	classpath = sourceSets["test"].runtimeClasspath
+	maxParallelForks = 1
+	useJUnitPlatform { includeTags("bench") }
+	filter { includeTestsMatching("pl.skidam.automodpack_core.bench.*") }
+	outputs.upToDateWhen { false }
+	testLogging {
+		exceptionFormat = TestExceptionFormat.FULL
+		showStandardStreams = true
+	}
+}
+
 // Configure the ShadowJar task
 tasks.named<ShadowJar>("shadowJar") {
 	archiveBaseName.set("automodpack-server")

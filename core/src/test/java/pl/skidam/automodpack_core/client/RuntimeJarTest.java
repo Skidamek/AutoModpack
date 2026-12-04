@@ -36,9 +36,11 @@ class RuntimeJarTest {
 		Path leftoverRuntime = dir.resolve("automodpack-runtime-old.jar");
 		Path leftoverLock = dir.resolve("automodpack-runtime-old.jar.lock");
 		Path leftoverUuid = dir.resolve("automodpack-update-helper-deadbeef.jar");
+		Path retiredStatus = dir.resolve("last-helper-status.json");
 		Files.writeString(leftoverRuntime, "old");
 		Files.writeString(leftoverLock, "lock");
 		Files.writeString(leftoverUuid, "uuid");
+		Files.writeString(retiredStatus, "{}");
 
 		RuntimeJar.cleanup(dir, jarB);
 		assertFalse(Files.exists(jarA));
@@ -46,5 +48,6 @@ class RuntimeJarTest {
 		assertFalse(Files.exists(leftoverRuntime));
 		assertFalse(Files.exists(leftoverLock));
 		assertFalse(Files.exists(leftoverUuid));
+		assertFalse(Files.exists(retiredStatus));
 	}
 }

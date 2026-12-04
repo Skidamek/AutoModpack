@@ -18,6 +18,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.BiPredicate;
 
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -28,6 +30,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
+import pl.skidam.automodpack_core.Environment;
 import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
@@ -69,6 +72,18 @@ class StackedInGameActionsTest {
 
 	@TempDir
 	Path temporaryDirectory;
+
+	private Environment previousEnvironment;
+
+	@BeforeEach
+	void installEnvironment() {
+		previousEnvironment = TestEnvironment.swap("fabric", "1.20.1", "test", INSTALLED_LOADER);
+	}
+
+	@AfterEach
+	void restoreEnvironment() {
+		TestEnvironment.restore(previousEnvironment);
+	}
 
 	@ParameterizedTest
 	@ValueSource(ints = {2, 3})

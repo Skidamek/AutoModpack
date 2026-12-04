@@ -1,6 +1,7 @@
 package pl.skidam.automodpack_core.client;
 
 import static pl.skidam.automodpack_core.storage.StoragePaths.HELPER_DIR;
+import static pl.skidam.automodpack_core.storage.StoragePaths.LEGACY_HELPER_STATUS_FILE;
 
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
@@ -98,6 +99,11 @@ public final class RuntimeJar {
 		if (!Files.isDirectory(absoluteDirectory)) return;
 		deleteMatching(absoluteDirectory, PREFIX + "*.jar", keep);
 		deleteMatching(absoluteDirectory, SUPERSEDED_PREFIX + "*", null);
+		try {
+			Files.deleteIfExists(absoluteDirectory.resolve(LEGACY_HELPER_STATUS_FILE.getFileName()));
+		} catch (IOException e) {
+			LOGGER.debug("Could not remove the retired helper status file", e);
+		}
 	}
 
 	private static void deleteMatching(Path directory, String glob, Path keep) {

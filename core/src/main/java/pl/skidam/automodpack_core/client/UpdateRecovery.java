@@ -12,6 +12,7 @@ import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.PublicationSweep;
 import pl.skidam.automodpack_core.update.UpdateCommit;
+import pl.skidam.automodpack_core.update.UpdateDeferredException;
 import pl.skidam.automodpack_core.update.UpdateJournal;
 import pl.skidam.automodpack_core.update.UpdateLoopDetector;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
@@ -39,14 +40,6 @@ public final class UpdateRecovery {
 
 	private UpdateRecovery() {}
 
-	/** The helper's total sleep budget across a full retry loop, the number {@link DetachedUpdateHelper}'s lease wait is sized against. */
-	static long retryBudgetMillis() {
-		long total = 0;
-		for (int attempt = 1; attempt < MAX_ATTEMPTS; attempt++)
-			total += Math.min(MAX_BACKOFF_MILLIS, INITIAL_BACKOFF_MILLIS << (attempt - 1));
-		return total;
-	}
-
 	static UpdateLoopDetector deferredGuard(ClientStorage storage) {
 		return UpdateLoopDetector.forStuckTransaction(storage, MAX_DEFERRED_RESTARTS);
 	}
@@ -67,7 +60,7 @@ public final class UpdateRecovery {
 	/**
 	 * The verdict on a failed recovery of a pending transaction: wait out a running helper and retry recovery once;
 	 * otherwise evaluate the deferred-restart guard and either boot as it stands ({@code bootAsIs}) or launch a fresh
-	 * helper and leave the deferral to the caller, which restarts with {@link #deferredPopupMessage}. Nothing is rolled
+	 * helper and leave the deferral to the caller, which restarts with its own deferred text. Nothing is rolled
 	 * back: a started journal keeps what it still owes and every later launch retries it, while restoring its baselines
 	 * would mix generations the way only a finished apply can untangle. The returned outcome and transaction are the
 	 * ones the caller finishes with.
@@ -93,11 +86,11 @@ public final class UpdateRecovery {
 					stuckJournal == null ? "its already-retired journal" : stuckJournal.toAbsolutePath().normalize());
 			return new RecoveryAttempt(outcome, deferred, true);
 		}
+		String blockedOn = outcome instanceof UpdateCommit.Blocked blocked ? blocked.blockedPath() + ": " + blocked.message() : String.valueOf(outcome.status());
 		UpdateLoopDetector.Outcome loop = deferredGuard(storage).evaluateAndRecord(deferred.transactionId);
-		logDeferredRecovery(storage, deferred, outcome, loop);
 		if (loop.decision() == UpdateLoopDetector.Decision.SUPPRESS) {
-			LOGGER.error("The same update transaction {} stayed blocked after {} deferred restarts and {} launches as installed; booting as installed, and every launch retries it",
-					deferred.transactionId, loop.restarts(), loop.suppressed());
+			PreloadErrors.error(LOGGER, "The modpack update {} stayed blocked after {} deferred restarts and {} launches as installed; booting as installed and retrying it on every launch; blocked on {}",
+					deferred.transactionId, loop.restarts(), loop.suppressed(), blockedOn);
 			if (loop.suppressed() >= BOOTS_AS_INSTALLED_BEFORE_NOTICE)
 				SessionNotices.post("AutoModpack update not finished", "The modpack update has not finished for " + loop.suppressed()
 						+ " launches, so the game runs the installed files. Close any program holding modpack files, or send AutoModpack's logs to the modpack author.");
@@ -105,6 +98,8 @@ public final class UpdateRecovery {
 					GameDirectory.current().resolve(HELPER_LOG_FILE).toAbsolutePath().normalize());
 			return new RecoveryAttempt(outcome, deferred, true);
 		}
+		PreloadErrors.error(LOGGER, "The modpack update {} is waiting for the detached update helper to finish (deferred restart {} of {}); blocked on {}", deferred.transactionId,
+				loop.restarts(), loop.maxRestarts(), blockedOn);
 		handoffToHelper();
 		return new RecoveryAttempt(outcome, deferred, false);
 	}
@@ -122,14 +117,9 @@ public final class UpdateRecovery {
 		}
 	}
 
-	private static void logDeferredRecovery(ClientStorage storage, UpdateTransaction transaction, UpdateCommit.Outcome outcome, UpdateLoopDetector.Outcome loop) {
-		PreloadErrors.error(LOGGER, "The pending modpack update did not finish: transaction {} (purpose {}) ended with status {}", transaction.transactionId, transaction.purpose, outcome.status());
-		if (outcome instanceof UpdateCommit.Blocked blocked)
-			LOGGER.error("Blocked operation {}, blocked path {}, message {}", blocked.operation(), blocked.blockedPath(), blocked.message());
-		LOGGER.error("Journal-recorded result: status {}, operation {}, path {}, message {}", transaction.resultStatus, transaction.resultOperation, transaction.resultPath, transaction.resultMessage);
-		LOGGER.error("The full transaction journal is at {}", storage.transactionFile().toAbsolutePath().normalize());
-		LOGGER.error("The detached helper's own log, with its per-attempt recovery failures, is at {}", GameDirectory.current().resolve(HELPER_LOG_FILE).toAbsolutePath().normalize());
-		if (loop.decision() == UpdateLoopDetector.Decision.RESTART)
-			LOGGER.error("This is deferred restart {} of {} for the transaction; when they run out, each launch retries once and boots as installed", loop.restarts(), loop.maxRestarts());
+	/** The single deferral report: what the helper will finish after this process exits, and the first blocked path. */
+	public static void handoffToHelper(UpdateDeferredException deferred) {
+		PreloadErrors.error(LOGGER, "The modpack update {} is waiting for the detached update helper to finish; blocked on {}: {}", deferred.getTransactionId(), deferred.getBlockedPath(), deferred.getMessage());
+		handoffToHelper();
 	}
 }

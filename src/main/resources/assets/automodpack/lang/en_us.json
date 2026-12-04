@@ -32,7 +32,6 @@
   "automodpack.confirm.matchedCurseforgeJoined": "CurseForge: %s",
   "automodpack.confirm.unverifiedExplain": "They can be harmless custom mods, edited mods, or malicious mods. AutoModpack cannot tell which.",
   "automodpack.confirm.unreachablePlatforms": "Could not reach %s to verify mod sources. Some or all of these files may still be unverified.",
-  "automodpack.confirm.retryVerification": "Retry check",
   "automodpack.confirm.launchWrites": "Trust this modpack from now on",
   "automodpack.launchNotice.button": "Pack updated while starting",
   "automodpack.confirm.customize": "Customize",

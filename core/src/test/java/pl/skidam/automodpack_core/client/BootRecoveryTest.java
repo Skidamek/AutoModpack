@@ -140,8 +140,8 @@ class BootRecoveryTest {
 		Files.writeString(storage.stateFile(), "{}", StandardCharsets.UTF_8);
 		MissingGenerationContentException cause = new MissingGenerationContentException("test");
 
-		ClientLaunch.forgetUnresolvableModpack(storage, cause);
-		ClientLaunch.forgetUnresolvableModpack(storage, cause);
+		BootRecovery.forgetUnresolvableModpack(storage, cause);
+		BootRecovery.forgetUnresolvableModpack(storage, cause);
 
 		assertFalse(Files.exists(storage.stateFile()));
 		try (Stream<Path> files = Files.list(storage.stateFile().getParent())) {

@@ -32,7 +32,7 @@ import pl.skidam.automodpack.networking.ModPackets;
 import pl.skidam.automodpack.networking.client.ClientLoginNetworkAddon;
 import pl.skidam.automodpack.networking.client.IntentionalDisconnectControl;
 import pl.skidam.automodpack.networking.packet.CrossVersionProbe;
-import pl.skidam.automodpack.networking.packet.LoginSelfCheck;
+import pl.skidam.automodpack.networking.packet.JoinAdapter;
 
 @Mixin(value = ClientHandshakePacketListenerImpl.class, priority = 300)
 public class ClientLoginNetworkHandlerMixin implements IntentionalDisconnectControl {
@@ -84,7 +84,7 @@ public class ClientLoginNetworkHandlerMixin implements IntentionalDisconnectCont
 	@Unique
 	private void autoModpack$selfCheck() {
 		if (ModPackets.loginQueryArrived() || !autoModpack$selfCheckFired.compareAndSet(false, true)) return;
-		LoginSelfCheck.maybeRun((ClientHandshakePacketListenerImpl) (Object) this);
+		JoinAdapter.selfCheck((ClientHandshakePacketListenerImpl) (Object) this);
 	}
 
 	@Override

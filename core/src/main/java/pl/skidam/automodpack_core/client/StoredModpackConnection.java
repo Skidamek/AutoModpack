@@ -6,25 +6,19 @@ import pl.skidam.automodpack_core.auth.ConnectionStore;
 import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.config.ConnectionJsons;
 import pl.skidam.automodpack_core.config.GenerationJsons;
-import pl.skidam.automodpack_core.loader.ModpackLoaderService;
-import pl.skidam.automodpack_core.modpack.generation.PackDocument;
-import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
+import pl.skidam.automodpack_core.protocol.DownloadClient;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.utils.Throwables;
 
 /** Owns one transfer session opened from a stored per-modpack route. */
 public final class StoredModpackConnection implements AutoCloseable {
-	private final String modpackId;
 	private final ConnectionJsons.ConnectionInfo connection;
-	private final Secrets.Secret secret;
 	private final GenerationJsons.HeadDocumentFields advertisedDocument;
 	private PackTransport transport;
 
-	private StoredModpackConnection(String modpackId, ConnectionJsons.ConnectionInfo connection, Secrets.Secret secret, GenerationJsons.HeadDocumentFields advertisedDocument,
-			PackTransport transport) {
-		this.modpackId = modpackId;
+	private StoredModpackConnection(ConnectionJsons.ConnectionInfo connection, GenerationJsons.HeadDocumentFields advertisedDocument, PackTransport transport) {
 		this.connection = connection;
-		this.secret = secret;
 		this.advertisedDocument = advertisedDocument;
 		this.transport = transport;
 	}
@@ -49,8 +43,13 @@ public final class StoredModpackConnection implements AutoCloseable {
 		}
 	}
 
+	/** Fetches the stored route's advertised head and keeps its transfer session. */
 	public static StoredModpackConnection open(ClientStorage storage, String modpackId, boolean allowAskingUser) throws Exception {
-		Seeded seeded = seed(storage, modpackId);
+		return open(storage, seed(storage, modpackId), modpackId, allowAskingUser);
+	}
+
+	/** The same fetch over an already seeded route, so the caller's connection and secret stay the ones it resolved. */
+	public static StoredModpackConnection open(ClientStorage storage, Seeded seeded, String modpackId, boolean allowAskingUser) throws Exception {
 		if (seeded == null) throw new IOException("Saved modpack connection is unavailable");
 		ConnectionJsons.ConnectionInfo connection = seeded.connection();
 		Secrets.Secret secret = seeded.secret();
@@ -62,16 +61,32 @@ public final class StoredModpackConnection implements AutoCloseable {
 			}
 			throw new IOException(message, result.failure());
 		}
-		PackTransport fetchedTransport = result.transport();
+		return new StoredModpackConnection(connection, result.content(), result.transport());
+	}
+
+	/**
+	 * Opens only the stored route's transfer session. No head is fetched or resolved, so the caller's already-resolved
+	 * target stays authoritative.
+	 */
+	public static StoredModpackConnection openTransport(ClientStorage storage, String modpackId, boolean allowAskingUser) throws Exception {
+		Seeded seeded = seed(storage, modpackId);
+		if (seeded == null) throw new IOException("Saved modpack connection is unavailable");
+		ConnectionJsons.ConnectionInfo connection = seeded.connection();
+		Secrets.Secret secret = seeded.secret();
+		PackTransport opened;
 		try {
-			PackDocument advertised = PackDocument.fromFields(result.content());
-			if (!modpackId.equals(advertised.manifest().modpackId())) throw new IOException("Connected modpack identity does not match the installed pack");
-			StoredModpackConnection session = new StoredModpackConnection(modpackId, connection, secret, result.content(), fetchedTransport);
-			fetchedTransport = null;
-			return session;
-		} finally {
-			if (fetchedTransport != null) fetchedTransport.close();
+			opened = DownloadClient.createAsync(connection, secret == null ? null : secret.secret(), ManifestFetcher.manualValidationCallbackAsync(connection, allowAskingUser)).get();
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw e;
+		} catch (Exception e) {
+			Throwable cause = Throwables.unwrap(e);
+			String message = cause.getMessage() == null ? "Could not open the modpack transfer session" : cause.getMessage();
+			if (ManifestFetcher.isConnectionFailure(cause)) throw new ServerUnreachableException(message, cause);
+			if (cause instanceof RuntimeException runtime) throw runtime;
+			throw cause instanceof Exception exception ? exception : new IOException(message, cause);
 		}
+		return new StoredModpackConnection(connection, null, opened);
 	}
 
 	/** Returns the complete head document validated when this session was opened. */
@@ -79,18 +94,21 @@ public final class StoredModpackConnection implements AutoCloseable {
 		return advertisedDocument;
 	}
 
-	/** The live transfer, or null after {@link #newUpdater} consumed it or {@link #close} ran. */
+	/** The live transfer, or null after {@link #takeTransport} consumed it or {@link #close} ran. */
 	public synchronized PackTransport transport() {
 		return transport;
 	}
 
-	/** Transfers this session's transport ownership to an updater. This connection becomes empty. */
-	public synchronized ModpackUpdater newUpdater(SelectedModpackTarget target, ClientStorage storage, ModpackLoaderService modpackLoader) throws IOException {
-		if (!modpackId.equals(target.manifest().modpackId())) throw new IOException("Selected modpack identity does not match the connected pack");
+	ConnectionJsons.ConnectionInfo connectionInfo() {
+		return connection;
+	}
+
+	/** Transfers this session's transport ownership to the caller. This connection becomes empty. */
+	synchronized PackTransport takeTransport() {
 		if (transport == null) throw new IllegalStateException("Stored modpack transfer session was already consumed");
 		PackTransport transferred = transport;
 		transport = null;
-		return new ModpackUpdater(target, connection, secret, storage, transferred, modpackLoader);
+		return transferred;
 	}
 
 	@Override

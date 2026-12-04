@@ -1,7 +1,6 @@
 package pl.skidam.automodpack.networking.packet;
 
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.List;
@@ -15,49 +14,78 @@ import org.apache.logging.log4j.Logger;
 import net.minecraft.client.multiplayer.ClientHandshakePacketListenerImpl;
 
 import pl.skidam.automodpack.client.ScreenImpl;
+import pl.skidam.automodpack.networking.ModPackets;
 import pl.skidam.automodpack.networking.client.ClientLoginDisconnect;
 import pl.skidam.automodpack.networking.content.LoginUpdateResponse;
 import pl.skidam.automodpack_core.auth.ConnectionStore;
 import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.client.ManifestFetcher;
+import pl.skidam.automodpack_core.client.ModpackSync;
 import pl.skidam.automodpack_core.client.ModpackUpdater;
 import pl.skidam.automodpack_core.config.ConnectionJsons;
-import pl.skidam.automodpack_core.config.GenerationJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.modpack.ModpackId;
-import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
-import pl.skidam.automodpack_core.modpack.group.ClientSelectionStore;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.group.SelectionResolutionException;
 import pl.skidam.automodpack_core.protocol.CertificatePinMismatchException;
 import pl.skidam.automodpack_core.protocol.CertificateTrustCancelledException;
-import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
 import pl.skidam.automodpack_core.screen.ScreenManager;
+import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.utils.AddressHelpers;
 import pl.skidam.automodpack_core.utils.Throwables;
 
-/** Coordinates the client-side work that follows the login data query. */
-final class ClientLoginUpdateFlow {
-	private static final Logger LOGGER = LogManager.getLogger(ClientLoginUpdateFlow.class);
+/** The join-only prompts and wire response mapping over {@link ModpackSync}: offer, origin change, detach, repair, and self-check silence. */
+public final class JoinAdapter {
+	private static final Logger LOGGER = LogManager.getLogger(JoinAdapter.class);
 
-	private ClientLoginUpdateFlow() {}
+	private JoinAdapter() {}
 
 	/**
 	 * The entry to the login work: an optional modpack first asks a client with nothing synced from this server whether it wants the pack at all. The self-check path runs the same ladder: quiet while it is only
-	 * checking, loud the moment it finds work for the player — a plain update syncs after the kick, an update needing a re-pick asks over a kicked-out join.
+	 * checking, loud the moment it finds work for the player: a plain update syncs after the kick, an update needing a re-pick asks over a kicked-out join.
 	 */
 	static CompletableFuture<LoginUpdateResponse> reconcile(ClientHandshakePacketListenerImpl handler, ConnectionJsons.ConnectionInfo connectionInfo,
 			Secrets.Secret secret, ClientStorage storage, boolean requireModpack, boolean selfCheck) {
-		if (!requireModpack && !syncedFromOrigin(storage, connectionInfo.origin)) return offerModpack(handler, connectionInfo, secret, storage);
+		if (!selfCheck && !requireModpack && !syncedFromOrigin(storage, connectionInfo.origin)) return offerModpack(handler, connectionInfo, secret, storage);
 		return fetchAndReconcile(handler, connectionInfo, secret, storage, selfCheck);
+	}
+
+	/** Join-time fallback for AutoModpack server queries a proxy swallowed: the client self-checks against its stored connection to this origin. */
+	public static void selfCheck(ClientHandshakePacketListenerImpl handler) {
+		ModPackets.ConnectionAttempt attempt = ModPackets.getConnectionAttempt();
+		if (attempt == null) return;
+		ModpackUpdater.executor().execute(() -> runSelfCheck(handler, attempt));
+	}
+
+	private static void runSelfCheck(ClientHandshakePacketListenerImpl handler, ModPackets.ConnectionAttempt attempt) {
+		try {
+			ClientStorage storage = ClientStorage.open(GameDirectory.current());
+			ConnectionStore.OriginConnection originConnection = ConnectionStore.connectionForOrigin(storage, attempt.origin());
+			if (originConnection == null) return;
+			String modpackId = originConnection.modpackId();
+			if (new ClientGenerationStore(storage).isDetached(modpackId)) {
+				LOGGER.info("Modpack {} is detached; the self-check leaves it alone", modpackId);
+				return;
+			}
+			ConnectionJsons.ConnectionInfo stored = originConnection.connection();
+			ConnectionJsons.ConnectionInfo connectionInfo = new ConnectionJsons.ConnectionInfo(attempt.origin(), stored.endpoint, stored.connectionMode, attempt.expectedFingerprint());
+			Secrets.Secret secret = ConnectionStore.getClientSecret(storage, modpackId, attempt.origin());
+			LOGGER.info("AutoModpack server queries did not arrive this join; self-checking modpack {} against the stored connection", modpackId);
+			reconcile(handler, connectionInfo, secret, storage, false, true).whenComplete((response, error) -> {
+				if (error != null) LOGGER.warn("AutoModpack self-check for modpack {} failed", modpackId, error);
+				else LOGGER.info("AutoModpack self-check for modpack {} finished: {}", modpackId, response);
+			});
+		} catch (IOException | RuntimeException e) {
+			LOGGER.warn("AutoModpack self-check skipped; cannot read the stored connection state", e);
+		}
 	}
 
 	/** Whether any installed pack's connection record names this joining origin; unreadable storage reads as never synced here, so the offer still shows. */
@@ -73,8 +101,7 @@ final class ClientLoginUpdateFlow {
 	/**
 	 * The join offer for an optional modpack: the player picks before any transport opens, so nothing is fetched or
 	 * persisted yet. Sync chains into the standard flow unchanged; joining without it resumes the login in-session and
-	 * persists no connection record, trust entry or secret; backing out drops the join at the multiplayer hub. Only the
-	 * login query reaches this offer, because the self-check joins a pack it already knows is synced from this origin.
+	 * persists no connection record, trust entry or secret; backing out drops the join at the multiplayer hub.
 	 */
 	private static CompletableFuture<LoginUpdateResponse> offerModpack(ClientHandshakePacketListenerImpl handler, ConnectionJsons.ConnectionInfo connectionInfo,
 			Secrets.Secret secret, ClientStorage storage) {
@@ -105,35 +132,23 @@ final class ClientLoginUpdateFlow {
 
 	private static CompletableFuture<LoginUpdateResponse> fetchAndReconcile(ClientHandshakePacketListenerImpl handler, ConnectionJsons.ConnectionInfo connectionInfo,
 			Secrets.Secret secret, ClientStorage storage, boolean selfCheck) {
-		String activeModpackId = storage.activeModpackId();
-		return ManifestFetcher.requestServerModpackContentAsync(storage, connectionInfo, secret, true, activeModpackId).thenComposeAsync(manifestResult -> {
-			if (!manifestResult.successful()) {
-				Throwable failure = manifestResult.failure() == null ? new IOException("Modpack manifest fetch returned no failure cause") : manifestResult.failure();
-				if (selfCheck) return CompletableFuture.completedFuture(selfCheckStop("the manifest fetch failed", failure));
-				disconnectImmediately(handler);
-				return CompletableFuture.completedFuture(presentReconcileFailure(failure, manifestResult.state(), connectionInfo));
-			}
-
-			PackTransport transport = manifestResult.transport();
-			ClientSelectionStore selections = storage.selections();
+		ModpackSync sync = new ModpackSync(storage, LoaderServices.modpackLoader());
+		ModpackSync.Route.Live route = new ModpackSync.Route.Live(connectionInfo, secret, storage.activeModpackId());
+		return sync.fetchAsync(route).thenComposeAsync(fetched -> {
 			SelectionIntent savedSelection = null;
 			SelectedModpackTarget selectedTarget;
 			try {
-				PackDocument record = PackDocument.fromFields(manifestResult.content());
-				savedSelection = selections.get(record.manifest().modpackId()).orElse(null);
-				SelectionIntent applied = appliedSelectionOrRethrow(storage, record.manifest().modpackId());
-				selectedTarget = savedSelection == null
-						? SelectedModpackTarget.prepareDefault(manifestResult.content(), ClientPlatform.effective(savedSelection))
-						: SelectedModpackTarget.prepare(manifestResult.content(), applied, savedSelection, ClientPlatform.effective(savedSelection));
-			} catch (RuntimeException e) {
-				if (e instanceof SelectionResolutionException && savedSelection != null && canRepair(manifestResult.content(), savedSelection)) {
+				savedSelection = storage.selections().get(fetched.document().manifest().modpackId()).orElse(null);
+				selectedTarget = sync.resolve(fetched);
+			} catch (RuntimeException | IOException e) {
+				if (e instanceof SelectionResolutionException && savedSelection != null && sync.resolvesDefault(fetched, ClientPlatform.effective(savedSelection))) {
 					// Loud for the self-check too: the re-pick is a step of the update, and a swallowed-query proxy offers no later join to ask at.
 					disconnectImmediately(handler);
-					openInteractiveRepair(storage, manifestResult.content(), savedSelection, transport,
-							repaired -> continueReconcile(handler, connectionInfo, secret, storage, transport, repaired, true, false, selfCheck));
+					openInteractiveRepair(storage, sync, fetched, savedSelection,
+							repaired -> continueReconcile(handler, sync, fetched, repaired, true, false, selfCheck, storage));
 					return CompletableFuture.completedFuture(LoginUpdateResponse.UPDATE_REQUIRED);
 				}
-				transport.close();
+				fetched.close();
 				if (selfCheck) return CompletableFuture.completedFuture(selfCheckStop("the fetched head does not resolve against local state", e));
 				presentFailure(e, "automodpack.error.corruptState", FailureCategory.CORRUPT_STATE);
 				disconnectImmediately(handler);
@@ -141,13 +156,13 @@ final class ClientLoginUpdateFlow {
 			}
 
 			return suppliesNothing(selectedTarget)
-					? resolveWhatToInstall(handler, connectionInfo, secret, storage, transport, manifestResult.content(), savedSelection, selfCheck)
-					: continueReconcile(handler, connectionInfo, secret, storage, transport, selectedTarget, false, false, selfCheck);
+					? resolveWhatToInstall(handler, sync, fetched, savedSelection, selfCheck, storage)
+					: continueReconcile(handler, sync, fetched, selectedTarget, false, false, selfCheck, storage);
 		}, ModpackUpdater.executor()).exceptionally(e -> {
 			Throwable failure = Throwables.unwrap(e);
 			if (selfCheck) return selfCheckStop("the reconcile ladder failed", failure);
 			disconnectImmediately(handler);
-			return presentReconcileFailure(failure, null, connectionInfo);
+			return presentReconcileFailure(failure, failure instanceof ModpackSync.FetchFailure fetch ? fetch.state() : null, connectionInfo);
 		});
 	}
 
@@ -157,10 +172,10 @@ final class ClientLoginUpdateFlow {
 	 * the player brought is theirs, and the group screen is the fix, so they get it with the multiplayer hub as the way
 	 * out. Picking still nothing means the pack holds nothing this client can use, which is the operator's again.
 	 */
-	private static CompletableFuture<LoginUpdateResponse> resolveWhatToInstall(ClientHandshakePacketListenerImpl handler, ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret,
-			ClientStorage storage, PackTransport transport, GenerationJsons.HeadDocumentFields fields, SelectionIntent savedSelection, boolean selfCheck) {
+	private static CompletableFuture<LoginUpdateResponse> resolveWhatToInstall(ClientHandshakePacketListenerImpl handler, ModpackSync sync, ModpackSync.Fetched fetched,
+			SelectionIntent savedSelection, boolean selfCheck, ClientStorage storage) {
 		if (savedSelection == null) {
-			transport.close();
+			fetched.close();
 			if (selfCheck) return CompletableFuture.completedFuture(selfCheckStop("the modpack selects nothing for this client", null));
 			presentFailure(new IllegalStateException("The server's modpack selects no files for this client"), "automodpack.error.emptyModpack", FailureCategory.HOST);
 			disconnectImmediately(handler);
@@ -169,13 +184,13 @@ final class ClientLoginUpdateFlow {
 
 		// Loud for the self-check too: the re-pick is a step of the update, and a swallowed-query proxy offers no later join to ask at.
 		disconnectImmediately(handler);
-		openInteractiveRepair(storage, fields, savedSelection, transport, repaired -> {
+		openInteractiveRepair(storage, sync, fetched, savedSelection, repaired -> {
 			if (suppliesNothing(repaired)) {
-				transport.close();
+				fetched.close();
 				presentFailure(new IllegalStateException("The server's modpack selects no files for this client"), "automodpack.error.emptyModpack", FailureCategory.HOST);
 				return;
 			}
-			continueReconcile(handler, connectionInfo, secret, storage, transport, repaired, true, false, selfCheck);
+			continueReconcile(handler, sync, fetched, repaired, true, false, selfCheck, storage);
 		});
 		return CompletableFuture.completedFuture(LoginUpdateResponse.UPDATE_REQUIRED);
 	}
@@ -184,41 +199,27 @@ final class ClientLoginUpdateFlow {
 	 * The shared repair-selection scaffolding: one abandonment flag, the waiting-cancel wiring, the executor hop, and the corrupt-state failure tail; the transport closes exactly once, or the continuation hands it to
 	 * the updater. The picked repair is also the desire now, so it survives a failed apply instead of dying with the screen.
 	 */
-	private static void openInteractiveRepair(ClientStorage storage, GenerationJsons.HeadDocumentFields fields, SelectionIntent savedSelection, PackTransport transport,
+	private static void openInteractiveRepair(ClientStorage storage, ModpackSync sync, ModpackSync.Fetched fetched, SelectionIntent savedSelection,
 			Consumer<SelectedModpackTarget> continuation) {
 		AtomicBoolean abandoned = new AtomicBoolean();
-		ScreenImpl.repairSelection(fields, savedSelection, intent -> {
+		ScreenImpl.repairSelection(fetched.fields(), savedSelection, intent -> {
 			ScreenManager.waiting(() -> {
 				abandoned.set(true);
-				transport.close();
+				fetched.close();
 			});
 			ModpackUpdater.executor().execute(() -> {
 				if (abandoned.get()) return;
 				try {
-					String modpackId = ModpackId.requireValid(fields.policy.modpackId);
-					try {
-						storage.selections().put(modpackId, intent);
-					} catch (IOException desireWrite) {
-						throw new UncheckedIOException(desireWrite);
-					}
-					SelectionIntent applied = appliedSelectionOrRethrow(storage, modpackId);
-					continuation.accept(SelectedModpackTarget.prepare(fields, applied, intent, ClientPlatform.effective(intent)));
-				} catch (RuntimeException repairError) {
+					String modpackId = ModpackId.requireValid(fetched.document().manifest().modpackId());
+					storage.selections().put(modpackId, intent);
+					continuation.accept(sync.resolve(fetched, intent));
+				} catch (RuntimeException | IOException repairError) {
 					if (abandoned.get()) return;
-					transport.close();
+					fetched.close();
 					presentFailure(repairError, "automodpack.error.corruptState", FailureCategory.CORRUPT_STATE);
 				}
 			});
-		}, transport::close);
-	}
-
-	/** The applied selection read as these flows consume it: storage trouble is corrupt state, which their failure tail already owns. */
-	private static SelectionIntent appliedSelectionOrRethrow(ClientStorage storage, String modpackId) {
-		try {
-			return new ClientGenerationStore(storage).appliedSelection(modpackId).orElse(null);
-		} catch (IOException e) {
-			throw new UncheckedIOException(e);
-		}
+		}, fetched::close);
 	}
 
 	private static boolean suppliesNothing(SelectedModpackTarget target) {
@@ -265,45 +266,36 @@ final class ClientLoginUpdateFlow {
 		ScreenManager.failure(request);
 	}
 
-	private static boolean canRepair(GenerationJsons.HeadDocumentFields fields, SelectionIntent savedSelection) {
-		try {
-			PackDocument record = PackDocument.fromFields(fields);
-			SelectedModpackTarget.prepareDefault(fields, ClientPlatform.effective(savedSelection));
-			return true;
-		} catch (RuntimeException ignored) {
-			return false;
-		}
-	}
-
-	private static CompletableFuture<LoginUpdateResponse> continueReconcile(ClientHandshakePacketListenerImpl handler, ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret,
-			ClientStorage storage, PackTransport transport, SelectedModpackTarget selectedTarget, boolean alreadyDisconnected, boolean originApproved, boolean selfCheck) {
+	private static CompletableFuture<LoginUpdateResponse> continueReconcile(ClientHandshakePacketListenerImpl handler, ModpackSync sync, ModpackSync.Fetched fetched,
+			SelectedModpackTarget selectedTarget, boolean alreadyDisconnected, boolean originApproved, boolean selfCheck, ClientStorage storage) {
 		ModpackJsons.ModpackContentFields serverModpackContent = selectedTarget.flatTarget();
 		ConnectionJsons.ConnectionInfo stored = storedConnection(storage, serverModpackContent.modpackId);
-		if (!originApproved && stored != null && stored.origin != null && !stored.isApprovedOrigin(connectionInfo.origin)) {
-			return CompletableFuture.completedFuture(offerOriginChange(handler, connectionInfo, secret, storage, transport, selectedTarget, alreadyDisconnected, stored));
+		if (!originApproved && stored != null && stored.origin != null && !stored.isApprovedOrigin(fetched.connection().origin)) {
+			return CompletableFuture.completedFuture(offerOriginChange(handler, sync, fetched, selectedTarget, alreadyDisconnected, stored, storage));
 		}
 		try {
-			ConnectionStore.saveConnection(storage, serverModpackContent.modpackId, connectionInfo);
-			ConnectionStore.saveClientSecret(storage, serverModpackContent.modpackId, connectionInfo.origin, secret);
+			ConnectionStore.saveConnection(storage, serverModpackContent.modpackId, fetched.connection());
+			ConnectionStore.saveClientSecret(storage, serverModpackContent.modpackId, fetched.connection().origin, fetched.secret());
 		} catch (Exception e) {
-			transport.close();
+			fetched.close();
 			if (selfCheck) return CompletableFuture.completedFuture(selfCheckStop("the connection state cannot be saved", e));
 			presentFailure(e, "automodpack.error.storage", FailureCategory.STORAGE);
 			if (!alreadyDisconnected) disconnectImmediately(handler);
 			return CompletableFuture.completedFuture(LoginUpdateResponse.UPDATE_REQUIRED);
 		}
 
-		ModpackUpdater updater = new ModpackUpdater(selectedTarget, connectionInfo, secret, storage, transport, LoaderServices.modpackLoader());
 		try {
 			ClientGenerationStore generations = new ClientGenerationStore(storage);
 			if (generations.isDetached(serverModpackContent.modpackId)) {
 				boolean headMatchesActive = generations.headMatchesActive(serverModpackContent.modpackId, serverModpackContent.contentToken);
 				LOGGER.info("Modpack {} runs detached from the server head; asking the player before any sync", serverModpackContent.modpackId);
-				return detachedJoin(handler, updater, selectedTarget, alreadyDisconnected, headMatchesActive);
+				return detachedJoin(handler, fetched, selectedTarget, alreadyDisconnected, headMatchesActive, storage);
 			}
-			return CompletableFuture.completedFuture(syncDuringLogin(handler, storage, updater, selectedTarget, alreadyDisconnected));
+			ModpackSync.Verdict verdict = sync.verdict(selectedTarget, fetched.connection());
+			return CompletableFuture.completedFuture(syncDuringLogin(handler, fetched, selectedTarget, alreadyDisconnected, verdict, storage));
 		} catch (Exception e) {
-			updater.close();
+			fetched.close();
+			if (selfCheck) return CompletableFuture.completedFuture(selfCheckStop("the modpack cannot be checked before login", e));
 			presentFailure(e, "automodpack.error.update", FailureCategory.UPDATE);
 			if (!alreadyDisconnected) disconnectImmediately(handler);
 			return CompletableFuture.completedFuture(LoginUpdateResponse.UPDATE_REQUIRED);
@@ -313,15 +305,16 @@ final class ClientLoginUpdateFlow {
 	/**
 	 * The non-detached join: the advertised head is checked against the local generation, an already-current pack lets
 	 * the login proceed, and everything else runs the reviewed update through the engine after the connecting screen is
-	 * released. The failure tail stays with the caller, since the detached prompt shares it.
+	 * released.
 	 */
-	private static LoginUpdateResponse syncDuringLogin(ClientHandshakePacketListenerImpl handler, ClientStorage storage, ModpackUpdater updater,
-			SelectedModpackTarget selectedTarget, boolean alreadyDisconnected) throws Exception {
-		if (!updater.requiresUpdateBeforeLogin()) {
-			updater.close();
+	private static LoginUpdateResponse syncDuringLogin(ClientHandshakePacketListenerImpl handler, ModpackSync.Fetched fetched, SelectedModpackTarget selectedTarget,
+			boolean alreadyDisconnected, ModpackSync.Verdict verdict, ClientStorage storage) throws Exception {
+		if (!verdict.needsWork()) {
+			fetched.close();
 			if (alreadyDisconnected) ScreenImpl.multiplayer();
 			return alreadyDisconnected ? LoginUpdateResponse.UPDATE_REQUIRED : LoginUpdateResponse.CONTINUE;
 		}
+		ModpackUpdater updater = new ModpackUpdater(selectedTarget, fetched.connection(), fetched.secret(), storage, fetched.takeTransport(), LoaderServices.modpackLoader());
 		if (!alreadyDisconnected) {
 			LOGGER.info("Modpack update required; leaving the connecting screen");
 			ScreenManager.waiting(updater::cancelFromPlayer);
@@ -337,25 +330,33 @@ final class ClientLoginUpdateFlow {
 	 * disconnects and runs the reviewed update whose commit attaches the pack. The prompt shows on every detached join;
 	 * {@code headMatchesActive} only picks the body, because equal tokens say nothing about locally changed files.
 	 */
-	private static CompletableFuture<LoginUpdateResponse> detachedJoin(ClientHandshakePacketListenerImpl handler, ModpackUpdater updater, SelectedModpackTarget selectedTarget,
-			boolean alreadyDisconnected, boolean headMatchesActive) {
+	private static CompletableFuture<LoginUpdateResponse> detachedJoin(ClientHandshakePacketListenerImpl handler, ModpackSync.Fetched fetched, SelectedModpackTarget selectedTarget,
+			boolean alreadyDisconnected, boolean headMatchesActive, ClientStorage storage) {
 		CompletableFuture<LoginUpdateResponse> answered = new CompletableFuture<>();
 		String modpackName = selectedTarget.manifest().modpackName();
 		if (modpackName.isBlank()) modpackName = selectedTarget.flatTarget().modpackId;
+		String name = modpackName;
 		Runnable continueJoin = () -> ModpackUpdater.executor().execute(() -> {
-			updater.close();
+			fetched.close();
 			answered.complete(alreadyDisconnected ? LoginUpdateResponse.UPDATE_REQUIRED : LoginUpdateResponse.CONTINUE);
 		});
 		Runnable syncNow = () -> ModpackUpdater.executor().execute(() -> {
 			LOGGER.info("Attaching the detached modpack {} to the server head", selectedTarget.manifest().modpackId());
-			if (!alreadyDisconnected) {
-				ScreenManager.waiting(updater::cancelFromPlayer);
-				disconnectImmediately(handler);
+			try {
+				ModpackUpdater updater = new ModpackUpdater(selectedTarget, fetched.connection(), fetched.secret(), storage, fetched.takeTransport(), LoaderServices.modpackLoader());
+				if (!alreadyDisconnected) {
+					ScreenManager.waiting(updater::cancelFromPlayer);
+					disconnectImmediately(handler);
+				}
+				updater.attachAndSync();
+				answered.complete(LoginUpdateResponse.UPDATE_REQUIRED);
+			} catch (Exception e) {
+				fetched.close();
+				presentFailure(e, "automodpack.error.update", FailureCategory.UPDATE);
+				answered.complete(LoginUpdateResponse.UPDATE_REQUIRED);
 			}
-			updater.attachAndSync();
-			answered.complete(LoginUpdateResponse.UPDATE_REQUIRED);
 		});
-		ScreenManager.detachedJoin(modpackName, headMatchesActive, continueJoin, syncNow);
+		ScreenManager.detachedJoin(name, headMatchesActive, continueJoin, syncNow);
 		return answered;
 	}
 
@@ -384,22 +385,22 @@ final class ClientLoginUpdateFlow {
 	 * once and the approval set makes it stick. Only the login query reaches this prompt: the self-check joins the very
 	 * origin the stored record names, and a record keeps its own origin approved, so its approval always holds.
 	 */
-	private static LoginUpdateResponse offerOriginChange(ClientHandshakePacketListenerImpl handler, ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret,
-			ClientStorage storage, PackTransport transport, SelectedModpackTarget selectedTarget, boolean alreadyDisconnected, ConnectionJsons.ConnectionInfo stored) {
+	private static LoginUpdateResponse offerOriginChange(ClientHandshakePacketListenerImpl handler, ModpackSync sync, ModpackSync.Fetched fetched, SelectedModpackTarget selectedTarget,
+			boolean alreadyDisconnected, ConnectionJsons.ConnectionInfo stored, ClientStorage storage) {
 		if (!alreadyDisconnected) disconnectImmediately(handler);
 		if (!ScreenManager.hasScreen()) {
 			LOGGER.warn("No screen available, refusing the changed origin for modpack {}", selectedTarget.flatTarget().modpackId);
-			transport.close();
+			fetched.close();
 			return LoginUpdateResponse.UPDATE_REQUIRED;
 		}
 		String modpackName = selectedTarget.manifest().modpackName();
 		if (modpackName.isBlank()) modpackName = selectedTarget.flatTarget().modpackId;
 		List<String> approved = new ArrayList<>(stored.approvedOrigins());
 		if (approved.isEmpty() && stored.origin != null) approved.add(AddressHelpers.formatAddress(stored.origin));
-		ScreenManager.originChange(modpackName, String.join(", ", approved), AddressHelpers.formatAddress(connectionInfo.origin),
-				() -> ModpackUpdater.executor().execute(() -> continueReconcile(handler, connectionInfo, secret, storage, transport, selectedTarget, true, true, false)),
+		ScreenManager.originChange(modpackName, String.join(", ", approved), AddressHelpers.formatAddress(fetched.connection().origin),
+				() -> ModpackUpdater.executor().execute(() -> continueReconcile(handler, sync, fetched, selectedTarget, true, true, false, storage)),
 				() -> {
-					transport.close();
+					fetched.close();
 					ScreenImpl.multiplayer();
 				});
 		return LoginUpdateResponse.UPDATE_REQUIRED;

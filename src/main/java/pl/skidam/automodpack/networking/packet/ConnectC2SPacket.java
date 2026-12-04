@@ -113,7 +113,7 @@ public class ConnectC2SPacket {
 		ModpackUpdater.executor().execute(() -> {
 			try {
 				ClientStorage storage = ClientStorage.open(GameDirectory.current());
-				ClientLoginUpdateFlow.reconcile(handler, connectionInfo, secret, storage, connect.require, false)
+				JoinAdapter.reconcile(handler, connectionInfo, secret, storage, connect.require, false)
 						.thenApply(ConnectC2SPacket::buildResponse)
 						.whenComplete((response, error) -> {
 							if (error == null) reconciled.complete(response);

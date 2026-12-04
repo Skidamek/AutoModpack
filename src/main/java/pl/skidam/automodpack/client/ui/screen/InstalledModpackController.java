@@ -29,16 +29,16 @@ import pl.skidam.automodpack_core.client.Changelogs;
 import pl.skidam.automodpack_core.client.ClientOfflineRepair;
 import pl.skidam.automodpack_core.client.InstalledPacks;
 import pl.skidam.automodpack_core.client.LaunchApplyState;
+import pl.skidam.automodpack_core.client.ModpackApply;
+import pl.skidam.automodpack_core.client.ModpackSync;
 import pl.skidam.automodpack_core.client.ModpackUpdater;
 import pl.skidam.automodpack_core.client.ReLauncher;
 import pl.skidam.automodpack_core.client.SessionUpdateState;
-import pl.skidam.automodpack_core.client.StoredModpackConnection;
 import pl.skidam.automodpack_core.client.SwitchFlow;
 import pl.skidam.automodpack_core.client.UpdateRecovery;
 import pl.skidam.automodpack_core.client.UpdateType;
 import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.config.ConnectionJsons;
-import pl.skidam.automodpack_core.config.GenerationJsons;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.PackTarget;
@@ -245,8 +245,7 @@ final class InstalledModpackController {
 					if (result.restartDemand() != RestartDemand.NONE) ScreenManager.restart(UpdateType.UPDATE, changelogs);
 				});
 			} catch (UpdateDeferredException e) {
-				LOGGER.warn("Timeline restore {} is waiting for the detached helper to release {}", e.getTransactionId(), e.getBlockedPath());
-				UpdateRecovery.handoffToHelper();
+				UpdateRecovery.handoffToHelper(e);
 				releaseOnClient(() -> {
 					released.run();
 					new ReLauncher(UpdateType.UPDATE, new Changelogs()).restart(false);
@@ -294,38 +293,43 @@ final class InstalledModpackController {
 		ScreenManager.background(() -> {
 			ModpackUpdater updater = null;
 			try {
+				ModpackSync sync = new ModpackSync(storage, LoaderServices.modpackLoader());
+				ModpackSync.Route.Stored route = sync.storedRoute(pack.modpackId(), true).orElseThrow(() -> new IOException("Saved modpack connection is unavailable"));
 				SelectedModpackTarget target;
-				try (StoredModpackConnection connection = StoredModpackConnection.open(storage, pack.modpackId(), true)) {
-					GenerationJsons.HeadDocumentFields advertised = connection.advertisedFields();
-					SelectionIntent desired = storage.selections().get(pack.modpackId()).orElse(null);
-					SelectionIntent applied = appliedSelection(pack.modpackId());
-					target = desired == null
-							? SelectedModpackTarget.prepareDefault(advertised, ClientPlatform.effective(desired))
-							: SelectedModpackTarget.prepare(advertised, applied, desired, ClientPlatform.effective(desired));
-					updater = connection.newUpdater(target, storage, LoaderServices.modpackLoader());
+				ModpackSync.Fetched fetched = sync.fetch(route);
+				try (fetched) {
+					target = sync.resolve(fetched);
+					ModpackSync.Verdict verdict = sync.verdict(target, fetched.connection());
+					if (!verdict.needsWork()) {
+						try {
+							ModpackApply.attach(storage, pack.modpackId());
+						} catch (IOException attachError) {
+							LOGGER.warn("Modpack {} is attached, but its projection files keep their private copies until the next sync re-links them", pack.modpackId(), attachError);
+						}
+						releaseOnClient(() -> completed.accept(true));
+						return;
+					}
+					updater = new ModpackUpdater(target, fetched.connection(), fetched.secret(), storage, fetched.takeTransport(), LoaderServices.modpackLoader());
 				}
 				// An explicitly requested sync ends attached whatever it had to do; for an attached pack both clears are no-ops.
 				updater.requestAttach();
-				if (!updater.requiresUpdateBeforeLogin()) {
-					updater.finishAttachWithoutChanges();
-					updater.close();
-					releaseOnClient(() -> completed.accept(true));
-					return;
-				}
 				// The outcome is honest: APPLIED only when the update ran inline; a review owns the screen, a restart was deferred, or the flow failed otherwise.
 				ModpackUpdater.UpdateOutcome outcome = updater.processModpackUpdate(false);
 				releaseOnClient(() -> completed.accept(outcome == ModpackUpdater.UpdateOutcome.APPLIED));
-			} catch (StoredModpackConnection.ServerUnreachableException e) {
+			} catch (ModpackSync.FetchFailure e) {
 				if (updater != null) updater.close();
+				if (!e.serverUnreachable()) {
+					releaseOnClient(() -> completed.accept(false));
+					failure(e, "automodpack.error.update", FailureCategory.UPDATE);
+					return;
+				}
 				LOGGER.info("Modpack server is unreachable; skipping sync for {}", pack.modpackId());
-				LOGGER.debug("Server unreachable during sync", e);
+				LOGGER.debug("Server unreachable during sync", e.failure());
 				boolean attachedLocally = false;
 				if (pack.detached()) {
 					try {
-						storage.setDetached(pack.modpackId(), false);
-						new ClientGenerationStore(storage).reconcileProjectionOwnership();
+						ModpackApply.attach(storage, pack.modpackId());
 						attachedLocally = true;
-						LOGGER.info("Modpack {} is attached again and will sync once the server is reachable", pack.modpackId());
 					} catch (IOException attachError) {
 						LOGGER.warn("Could not re-attach modpack {} while the server is unreachable", pack.modpackId(), attachError);
 					}
