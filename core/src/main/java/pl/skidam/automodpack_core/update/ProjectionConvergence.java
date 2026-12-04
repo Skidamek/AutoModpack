@@ -48,7 +48,7 @@ import pl.skidam.automodpack_core.utils.cache.FileCache;
  * <p>
  * Invariants, each enforced here and tested in {@code ProjectionConvergenceTest}:
  * <ul>
- * <li><b>V1 (marked before mixed).</b> When the observation needs work, {@link ProjectionState#converging} is durable
+ * <li><b>V1 (marked before mixed).</b> When the observation needs work, {@link ProjectionMarker#converging} is durable
  * before the first write, with the complete tree observed as the fallback ({@link #converge}).</li>
  * <li><b>V2 (removals first).</b> Every path the target does not name exactly - case included - is removed, and
  * every directory the target does not need is pruned, before anything is installed. So a case-only rename on a
@@ -143,11 +143,11 @@ final class ProjectionConvergence {
 	}
 
 	/** The complete projection a plan converges to: its present projection rows. */
-	static List<ProjectionState.Row> targetRows(UpdatePlan plan) throws IOException {
-		List<ProjectionState.Row> rows = new ArrayList<>();
+	static List<ProjectionMarker.Row> targetRows(UpdatePlan plan) throws IOException {
+		List<ProjectionMarker.Row> rows = new ArrayList<>();
 		for (ProjectedFile projected : plan.projectedFinalState())
 			if (projected != null && projected.root() == Root.PROJECTION && projected.present())
-				rows.add(new ProjectionState.Row(UpdateTransactionValidator.normalizeOperationPath(projected.relativePath()), projected.expectedHash(), projected.expectedSize()));
+				rows.add(new ProjectionMarker.Row(UpdateTransactionValidator.normalizeOperationPath(projected.relativePath()), projected.expectedHash(), projected.expectedSize()));
 		return rows;
 	}
 
@@ -155,44 +155,39 @@ final class ProjectionConvergence {
 	 * Converges {@code active/} onto {@code target}. {@code hints} name the objects the current files are expected to be
 	 * (the committed generation, the plan's baselines), so the fallback answers by identity before any hash.
 	 */
-	Result converge(String transactionId, List<ProjectionState.Row> target, Map<String, String> hints) throws IOException {
-		ProjectionState state = repairing();
+	Result converge(String transactionId, List<ProjectionMarker.Row> target, Map<String, String> hints) throws IOException {
+		ProjectionMarker state = repairing();
 		Observation observed = observe();
 		Work work = plan(observed, target);
 		if (work.isEmpty()) return new Result(false, List.of(), List.of());
 		Set<String> acquired = new HashSet<>();
-		List<ProjectionState.Row> fallback = state.converging() ? List.of() : fallback(observed, hints, acquired);
-		ProjectionState.converging(storage, transactionId, fallback, ProjectionState.digest(target));
+		List<ProjectionMarker.Row> fallback = state.dirty() ? List.of() : fallback(observed, hints, acquired);
+		ProjectionMarker.converging(storage, transactionId, fallback, ProjectionMarker.digest(target));
 		// V6: the state now pins what the fallback acquired, so the in-flight pins can retire into it.
 		if (!acquired.isEmpty()) ClientObjectStore.publishOwnership(storage);
 		writes.marked();
 		// A repaired document fell back to the committed generation, so the tree it found is in no fallback: what the
 		// store cannot give back is kept before the roll-forward replaces it (V7).
-		return execute(work, state.fallbackSource() == ProjectionState.Fallback.COMMITTED);
+		return execute(work, state.fallbackSource() == ProjectionMarker.Fallback.COMMITTED);
 	}
 
 	/**
-	 * P6 of {@link ProjectionState}: unreadable contents are set aside and repaired without destroying anything. With no
-	 * journal nothing can be converging (every convergence runs under one), and a detached pack is the player's, so the
-	 * tree is vouched for as it stands. With a journal the projection may be mixed: it stays converging, falling back to
-	 * the committed generation, while the journal rolls forward. A physical read failure propagates until it has
-	 * persisted across a boot, then is repaired the same way (P8).
+	 * P6 of {@link ProjectionMarker}: unreadable contents are set aside. With no journal nothing can be converging, so the
+	 * marker is rewritten clean and {@code active/} is kept as it stands; with a journal the one bit that cannot be
+	 * rebuilt is whether a convergence was in flight, so it fails safe to dirty and recovery restores the recorded or
+	 * committed fallback. A physical read failure propagates and no writer treats it as corruption.
 	 */
-	private ProjectionState repairing() throws IOException {
+	private ProjectionMarker repairing() throws IOException {
 		try {
-			return ProjectionState.readForWriter(storage);
-		} catch (ProjectionState.UnreadableException e) {
-			ProjectionState.setAsideUnreadable(storage, e);
-			if (activeDetached()) {
-				LOGGER.error("The projection state of a detached pack was unreadable; keeping the projection exactly as it is");
-				return ProjectionState.repairSettled(storage);
-			}
+			return ProjectionMarker.read(storage);
+		} catch (ProjectionMarker.UnreadableException e) {
+			ProjectionMarker.setAsideUnreadable(storage, e);
 			if (!Files.exists(storage.transactionFile(), LinkOption.NOFOLLOW_LINKS)) {
-				LOGGER.warn("The projection state was unreadable and no update is pending; keeping the projection as it is");
-				return ProjectionState.repairSettled(storage);
+				LOGGER.warn("The projection marker was unreadable and no update was in flight; keeping the projection as it stands");
+				return ProjectionMarker.repairClean(storage);
 			}
-			LOGGER.warn("The projection state was unreadable while an update is pending; the update rolls forward over the projection");
-			return ProjectionState.repairConverging(storage);
+			LOGGER.warn("The projection marker was unreadable while an update was in flight; failing safe to a dirty projection and rebuilding it");
+			return ProjectionMarker.repairDirty(storage);
 		}
 	}
 
@@ -206,13 +201,13 @@ final class ProjectionConvergence {
 	 * before leaves no {@code active/} behind. Returns false while a held path keeps it converging.
 	 */
 	boolean restoreFallback() throws IOException {
-		ProjectionState state = repairing();
-		if (!state.converging()) return true;
+		ProjectionMarker state = repairing();
+		if (!state.dirty()) return true;
 		Observation observed = observe();
 		if (activeDetached()) return restoreDetached(state, observed);
-		boolean committed = state.fallbackSource() == ProjectionState.Fallback.COMMITTED;
+		boolean committed = state.fallbackSource() == ProjectionMarker.Fallback.COMMITTED;
 		// A generation committed since the fallback was taken (an older version ran after a downgrade) is the complete one now.
-		if (!committed && !Objects.equals(state.committedToken(), ProjectionState.committedToken(storage))) {
+		if (!committed && !Objects.equals(state.markedGeneration(), ProjectionMarker.activeGeneration(storage))) {
 			LOGGER.warn("The committed generation changed while the projection converged; restoring that generation's projection");
 			committed = true;
 		}
@@ -221,7 +216,7 @@ final class ProjectionConvergence {
 			LOGGER.warn("The projection fallback names objects the store no longer holds; restoring the committed generation's projection");
 			committed = true;
 		}
-		List<ProjectionState.Row> rows = committed ? committedRows() : state.fallback();
+		List<ProjectionMarker.Row> rows = committed ? committedRows() : state.fallback();
 		if (!restorable(observed, rows)) {
 			LOGGER.error("Neither the projection fallback nor the committed generation is complete in the store; the projection stays refused until an update converges it");
 			return false;
@@ -232,7 +227,7 @@ final class ProjectionConvergence {
 			return false;
 		}
 		if (!committed && state.fallback().isEmpty()) deleteEmptyActiveDirectory();
-		ProjectionState.restored(storage, rows);
+		ProjectionMarker.restored(storage, rows);
 		return true;
 	}
 
@@ -241,15 +236,15 @@ final class ProjectionConvergence {
 	 * it detached from. Everything the store still holds is put back and every unknown file is kept first (V7); a row
 	 * the store can no longer give back leaves the projection converging - refused, never vouched for as a mixed tree.
 	 */
-	private boolean restoreDetached(ProjectionState state, Observation observed) throws IOException {
-		if (state.fallbackSource() == ProjectionState.Fallback.COMMITTED) {
+	private boolean restoreDetached(ProjectionMarker state, Observation observed) throws IOException {
+		if (state.fallbackSource() == ProjectionMarker.Fallback.COMMITTED) {
 			LOGGER.error("A detached pack's projection has no recorded tree to fall back to (the state was repaired before the pack detached); it stays refused until the pack is attached and updated");
 			return false;
 		}
 		Work work = plan(observed, state.fallback());
-		List<ProjectionState.Row> installs = new ArrayList<>();
-		List<ProjectionState.Row> missing = new ArrayList<>();
-		for (ProjectionState.Row row : work.installs())
+		List<ProjectionMarker.Row> installs = new ArrayList<>();
+		List<ProjectionMarker.Row> missing = new ArrayList<>();
+		for (ProjectionMarker.Row row : work.installs())
 			(FileIntegrity.matchesNamed(storage.objectFile(row.sha1()), row.size(), row.sha1(), cache) ? installs : missing).add(row);
 		Result result = execute(new Work(work.removals(), work.junk(), work.prunes(), work.junkPrunes(), installs, work.absentInstalls()), true);
 		if (!result.converged()) {
@@ -262,13 +257,13 @@ final class ProjectionConvergence {
 			return false;
 		}
 		if (state.fallback().isEmpty()) deleteEmptyActiveDirectory();
-		ProjectionState.restored(storage, state.fallback());
+		ProjectionMarker.restored(storage, state.fallback());
 		return true;
 	}
 
 	/** Whether every row is already in place, or its object is in the store to put it back. */
-	private boolean restorable(Observation observed, List<ProjectionState.Row> rows) throws IOException {
-		for (ProjectionState.Row row : rows) {
+	private boolean restorable(Observation observed, List<ProjectionMarker.Row> rows) throws IOException {
+		for (ProjectionMarker.Row row : rows) {
 			Observed current = observed.files().get(row.path());
 			if (current != null && isObject(current, row)) continue;
 			if (!FileIntegrity.matchesNamed(storage.objectFile(row.sha1()), row.size(), row.sha1(), cache)) return false;
@@ -291,12 +286,12 @@ final class ProjectionConvergence {
 	}
 
 	/** The projection of the generation the active state names: the tree its COMMITTED marker vouched for. */
-	private List<ProjectionState.Row> committedRows() throws IOException {
-		List<ProjectionState.Row> rows = new ArrayList<>();
+	private List<ProjectionMarker.Row> committedRows() throws IOException {
+		List<ProjectionMarker.Row> rows = new ArrayList<>();
 		var target = new ClientGenerationStore(storage).readActiveTarget();
 		if (target.isPresent() && target.get().flatTarget().list != null)
 			for (var item : target.get().flatTarget().list)
-				if (item != null && item.file != null && HashUtils.isSha1(item.sha1) && item.size >= 0) rows.add(new ProjectionState.Row(item.file, item.sha1, item.size));
+				if (item != null && item.file != null && HashUtils.isSha1(item.sha1) && item.size >= 0) rows.add(new ProjectionMarker.Row(item.file, item.sha1, item.size));
 		return rows;
 	}
 
@@ -361,16 +356,16 @@ final class ProjectionConvergence {
 	 * {@code absentInstalls} names the install paths that held nothing at observation: their direct link may skip the
 	 * destination read, and their cache record has no previous one to preserve.
 	 */
-	private record Work(List<Path> removals, List<Path> junk, List<Path> prunes, List<Path> junkPrunes, List<ProjectionState.Row> installs, Set<String> absentInstalls) {
+	private record Work(List<Path> removals, List<Path> junk, List<Path> prunes, List<Path> junkPrunes, List<ProjectionMarker.Row> installs, Set<String> absentInstalls) {
 		boolean isEmpty() {
 			return removals.isEmpty() && prunes.isEmpty() && installs.isEmpty();
 		}
 	}
 
-	private Work plan(Observation observed, List<ProjectionState.Row> target) throws IOException {
-		Map<String, ProjectionState.Row> wanted = new LinkedHashMap<>();
+	private Work plan(Observation observed, List<ProjectionMarker.Row> target) throws IOException {
+		Map<String, ProjectionMarker.Row> wanted = new LinkedHashMap<>();
 		Set<String> neededDirectories = new HashSet<>();
-		for (ProjectionState.Row row : target) {
+		for (ProjectionMarker.Row row : target) {
 			wanted.put(row.path(), row);
 			for (String parent = parentOf(row.path()); parent != null; parent = parentOf(parent)) neededDirectories.add(parent);
 		}
@@ -399,9 +394,9 @@ final class ProjectionConvergence {
 		observed.directories().entrySet().stream().filter(directory -> !neededDirectories.contains(directory.getKey()))
 				.sorted(Comparator.comparing((Map.Entry<String, Path> directory) -> directory.getKey().length()).reversed())
 				.forEach(directory -> (substantive.contains(directory.getKey()) ? prunes : junkPrunes).add(directory.getValue()));
-		List<ProjectionState.Row> installs = new ArrayList<>();
+		List<ProjectionMarker.Row> installs = new ArrayList<>();
 		Set<String> absentInstalls = new HashSet<>();
-		for (ProjectionState.Row row : wanted.values()) {
+		for (ProjectionMarker.Row row : wanted.values()) {
 			Observed current = observed.files().get(row.path());
 			if (current == null || !isObject(current, row)) {
 				installs.add(row);
@@ -409,7 +404,7 @@ final class ProjectionConvergence {
 			}
 		}
 		// A junk-only directory standing where the target needs a file is in the way, so it is real work.
-		for (ProjectionState.Row row : installs)
+		for (ProjectionMarker.Row row : installs)
 			if (observed.directories().containsKey(row.path()) && !substantive.contains(row.path())) {
 				Path directory = observed.directories().get(row.path());
 				junkPrunes.remove(directory);
@@ -428,7 +423,7 @@ final class ProjectionConvergence {
 	}
 
 	/** V3: the observed file is the target object's inode; without file keys, the cache's identity answers. */
-	private boolean isObject(Observed current, ProjectionState.Row row) {
+	private boolean isObject(Observed current, ProjectionMarker.Row row) {
 		if (current.size() != row.size()) return false;
 		if (current.snapshot() != null && cache.matchesImmutableCachedOnly(current.path(), row.size(), row.sha1(), current.snapshot())) return true;
 		Object key = fileKeyOf(current);
@@ -469,9 +464,9 @@ final class ProjectionConvergence {
 	 * its hinted object, then by its cache record. A file whose bytes are in no object is acquired into CAS first, so the
 	 * restore can always put it back; a symbolic link or special file is not projection content and has no row.
 	 */
-	private List<ProjectionState.Row> fallback(Observation observed, Map<String, String> hints, Set<String> acquired) throws IOException {
-		List<ProjectionState.Row> rows = new ArrayList<>();
-		Map<Path, ProjectionState.Row> acquisitions = new LinkedHashMap<>();
+	private List<ProjectionMarker.Row> fallback(Observation observed, Map<String, String> hints, Set<String> acquired) throws IOException {
+		List<ProjectionMarker.Row> rows = new ArrayList<>();
+		Map<Path, ProjectionMarker.Row> acquisitions = new LinkedHashMap<>();
 		for (Map.Entry<String, Observed> entry : observed.files().entrySet()) {
 			Observed current = entry.getValue();
 			if (ProjectionJunk.isJunk(entry.getKey())) continue;
@@ -481,14 +476,14 @@ final class ProjectionConvergence {
 			}
 			long size = current.size();
 			String hint = hints.get(entry.getKey());
-			ProjectionState.Row row;
-			if (HashUtils.isSha1(hint) && isObject(current, new ProjectionState.Row(entry.getKey(), hint, size))) {
-				row = new ProjectionState.Row(entry.getKey(), hint, size);
+			ProjectionMarker.Row row;
+			if (HashUtils.isSha1(hint) && isObject(current, new ProjectionMarker.Row(entry.getKey(), hint, size))) {
+				row = new ProjectionMarker.Row(entry.getKey(), hint, size);
 				// F1: a cache record can vouch for a file whose object is gone; the row must name bytes the store holds.
 				if (!isObjectInode(current, row) && !FileIntegrity.matchesNamed(storage.objectFile(row.sha1()), size, row.sha1(), cache)) acquisitions.put(current.path(), row);
 			} else {
 				String hash = HashUtils.normalizeSha1(cache.getOrComputeHash(current.path()));
-				row = new ProjectionState.Row(entry.getKey(), hash, size);
+				row = new ProjectionMarker.Row(entry.getKey(), hash, size);
 				if (!FileIntegrity.matchesNamed(storage.objectFile(hash), size, hash, cache)) acquisitions.put(current.path(), row);
 			}
 			rows.add(row);
@@ -496,18 +491,18 @@ final class ProjectionConvergence {
 		if (acquisitions.isEmpty()) return rows;
 		// V6: objects no generation owns yet are pinned in this instance's receipt before they exist, so a concurrent
 		// instance's collection cannot take them in the window before the converging state names them.
-		for (ProjectionState.Row row : acquisitions.values()) acquired.add(row.sha1());
+		for (ProjectionMarker.Row row : acquisitions.values()) acquired.add(row.sha1());
 		ClientObjectStore.publishOwnership(storage, acquired);
 		writes.acquiring(Set.copyOf(acquired));
-		for (Map.Entry<Path, ProjectionState.Row> acquisition : acquisitions.entrySet()) {
-			ProjectionState.Row row = acquisition.getValue();
+		for (Map.Entry<Path, ProjectionMarker.Row> acquisition : acquisitions.entrySet()) {
+			ProjectionMarker.Row row = acquisition.getValue();
 			Path object = storage.objectFile(row.sha1());
 			if (!FileIntegrity.matchesNamed(object, row.size(), row.sha1(), cache)) VerifiedFileTransfer.copyAtomicImmutable(acquisition.getKey(), object, row.size(), row.sha1(), cache);
 		}
 		return rows;
 	}
 
-	private boolean isObjectInode(Observed current, ProjectionState.Row row) {
+	private boolean isObjectInode(Observed current, ProjectionMarker.Row row) {
 		Object key = fileKeyOf(current);
 		return key != null && key.equals(objectKey(row.sha1()));
 	}
@@ -591,11 +586,11 @@ final class ProjectionConvergence {
 	 * force probe says its IO is cheap; a slow store keeps the ordered loop because interleaving metadata work there
 	 * makes the user wait longer.
 	 */
-	private void executeInstalls(List<ProjectionState.Row> installs, Path active, Set<Path> touched, List<Held> held, List<Held> stuck,
+	private void executeInstalls(List<ProjectionMarker.Row> installs, Path active, Set<Path> touched, List<Held> held, List<Held> stuck,
 			Map<Path, String> installed, Map<Path, FileCache.FileFingerprint> fingerprints, Set<Path> absentTargets, List<Path> kept, boolean keepUnknown,
 			Set<String> absentInstalls) throws IOException {
 		if (!parallelInstalls(keepUnknown) || installs.size() < 2) {
-			for (ProjectionState.Row row : installs) {
+			for (ProjectionMarker.Row row : installs) {
 				Path target = resolve(active, row.path());
 				Held blocker = blocker(held, stuck, target);
 				if (blocker != null) {
@@ -625,14 +620,14 @@ final class ProjectionConvergence {
 		installParallel(installs, active, touched, held, stuck, installed, fingerprints, absentTargets, absentInstalls);
 	}
 
-	private void installParallel(List<ProjectionState.Row> installs, Path active, Set<Path> touched, List<Held> held, List<Held> stuck,
+	private void installParallel(List<ProjectionMarker.Row> installs, Path active, Set<Path> touched, List<Held> held, List<Held> stuck,
 			Map<Path, String> installed, Map<Path, FileCache.FileFingerprint> fingerprints, Set<Path> absentTargets, Set<String> absentInstalls)
 			throws IOException {
 		// V5: create every install's parent on this thread before a worker can race it. ensuredDirectories names a
 		// directory before creating it, so a worker that lost that race would skip creation and let linkAtomicResult
 		// build the chain, outside this run's forced set. A blocked target creates nothing: its held path may be a file
 		// standing where a directory would go. Lock failures here stay held (V4), just like the sequential loop.
-		for (ProjectionState.Row row : installs) {
+		for (ProjectionMarker.Row row : installs) {
 			Path target = resolveUnchecked(active, row.path());
 			if (target == null || blocker(held, stuck, target) != null) continue;
 			Path parent = target.getParent();
@@ -670,7 +665,7 @@ final class ProjectionConvergence {
 		}
 	}
 
-	private InstallOutcome installOne(ProjectionState.Row row, Path active, List<Held> held, List<Held> stuck, boolean absent) {
+	private InstallOutcome installOne(ProjectionMarker.Row row, Path active, List<Held> held, List<Held> stuck, boolean absent) {
 		Path target = resolveUnchecked(active, row.path());
 		if (target == null)
 			return new InstallOutcome(active, row.sha1(), null, new IOException("Projection path escapes the active directory: " + row.path()), List.of(), null, absent);
@@ -751,7 +746,7 @@ final class ProjectionConvergence {
 	 * object it shared an inode with is protected again. {@code knownAbsent} is the observation's word that the path held
 	 * nothing: the publication then skips the destination read and reports the source's fingerprint for the batch.
 	 */
-	private FileCache.FileFingerprint install(Path target, ProjectionState.Row row, Collection<Path> touched, boolean knownAbsent) throws IOException {
+	private FileCache.FileFingerprint install(Path target, ProjectionMarker.Row row, Collection<Path> touched, boolean knownAbsent) throws IOException {
 		Path object = storage.objectFile(row.sha1());
 		Path parent = target.getParent();
 		if (parent != null && ensuredDirectories.add(parent)) createDirectories(parent, touched);

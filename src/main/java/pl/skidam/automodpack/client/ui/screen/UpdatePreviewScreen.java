@@ -216,9 +216,11 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 	}
 
 	private void openFiles() {
-		ScreenImpl.setScreen(new ChangeBrowserScreen(this,
+		ChangeBrowserScreen browser = new ChangeBrowserScreen(this,
 				VersionedText.text("automodpack.browser.previewTitle"), VersionedText.text(reviewKey(mode)), changes, preview.featureNames(), null, List.of(), preview.uncachedAcquisitionBytes(),
-				""));
+				"");
+		if (mode == UpdatePreview.Mode.UPDATE || mode == UpdatePreview.Mode.ROLLBACK) browser.withAllFiles(preview.finalContents());
+		ScreenImpl.setScreen(browser);
 	}
 
 	private void openHistory() {

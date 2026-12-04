@@ -23,10 +23,13 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.change.PlatformReferences;
+import pl.skidam.automodpack_core.modpack.generation.ContentTree;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
+import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.screen.HistoryViewRequest;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.storage.GameDirectory;
+import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.utils.ActionAreaLayout;
 
@@ -139,7 +142,7 @@ public final class ContentHistoryScreen extends VersionedScreen {
 					restore.accept(entry);
 				}, true)
 				: null;
-		openBrowserScreen(heading, VersionedText.text("automodpack.history.detailsDescription"), notes, changeSet(entry), restoreAction);
+		openBrowserScreen(heading, VersionedText.text("automodpack.history.detailsDescription"), notes, changeSet(entry), restoreAction, entry);
 	}
 
 	/** Turns one journal entry's recorded changes into the shared logical change model: a removal's size is the bytes it freed, a modification also carries its "was" size. */
@@ -161,14 +164,33 @@ public final class ContentHistoryScreen extends VersionedScreen {
 	}
 
 	/** Resolves the cached Modrinth/CurseForge page references off the render thread, then opens the shared browser. */
-	private void openBrowserScreen(Component heading, Component description, List<MutableComponent> notes, ChangeSet changes, ChangeBrowserScreen.BrowserAction restoreAction) {
+	private void openBrowserScreen(Component heading, Component description, List<MutableComponent> notes, ChangeSet changes, ChangeBrowserScreen.BrowserAction restoreAction, JournalEntry entry) {
 		ScreenManager.background(() -> {
 			ChangeSet referenced = PlatformReferences.withCachedReferences(changes, platformCacheFile());
+			ChangeSet allFiles = generationContents(entry);
 			this.minecraft.execute(() -> {
 				if (closed) return;
-				ScreenImpl.setScreen(new ChangeBrowserScreen(this, heading, description, referenced, Map.of(), restoreAction, notes, 0, ""));
+				ChangeBrowserScreen browser = new ChangeBrowserScreen(this, heading, description, referenced, Map.of(), restoreAction, notes, 0, "");
+				if (allFiles != null) browser.withAllFiles(allFiles);
+				ScreenImpl.setScreen(browser);
 			});
 		});
+	}
+
+	/** The generation's complete file set when its policy document is still kept; null when it was cleaned away. */
+	private static ChangeSet generationContents(JournalEntry entry) {
+		try {
+			GroupManifest manifest = new ClientGenerationStore(ClientStorage.open(GameDirectory.current())).policyDocument(entry.policySha1());
+			List<ChangeSet.Change> changes = new ArrayList<>();
+			ContentTree.fromManifest(manifest).files().forEach((path, files) -> {
+				List<ChangeSet.Occurrence> occurrences = new ArrayList<>();
+				for (ContentTree.ContentFile file : files) occurrences.add(new ChangeSet.Occurrence("generation", path, file.size(), null, null, file.sha1(), null, List.of(), List.of()));
+				changes.add(new ChangeSet.Change(path, ChangeSet.Kind.PRESERVED, occurrences));
+			});
+			return ChangeSet.of(changes);
+		} catch (Exception unavailable) {
+			return null;
+		}
 	}
 
 	private static Path platformCacheFile() {

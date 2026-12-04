@@ -64,20 +64,19 @@ class ProjectionConvergenceTest {
 		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 			assertEquals(OLD, tree(storage));
-			long revision = ProjectionState.read(storage).revision();
 
 			ProjectionConvergence.Result result = converge(storage, cache, NEW, ProjectionConvergence.Writes.NONE);
 			assertTrue(result.changed());
 			assertTrue(result.converged());
 			assertEquals(NEW, tree(storage));
-			assertTrue(ProjectionState.read(storage).converging(), "a convergence settles only with its commit");
-			ProjectionState.settled(storage, "next");
+			assertTrue(ProjectionMarker.read(storage).dirty(), "a convergence settles only with its commit");
+			ProjectionMarker.settled(storage, "next");
 
-			long settled = ProjectionState.read(storage).revision();
-			assertTrue(settled > revision);
+			String settled = ProjectionMarker.read(storage).treeDigest();
+			assertEquals(ProjectionMarker.digest(rows(storage, NEW)), settled);
 			ProjectionConvergence.Result again = converge(storage, cache, NEW, ProjectionConvergence.Writes.NONE);
 			assertFalse(again.changed());
-			assertEquals(settled, ProjectionState.read(storage).revision(), "nothing to do marks nothing");
+			assertEquals(settled, ProjectionMarker.read(storage).treeDigest(), "nothing to do marks nothing");
 		}
 	}
 
@@ -108,7 +107,7 @@ class ProjectionConvergenceTest {
 					if (seen[0]++ == crashAt) throw new Crash();
 				}
 			}));
-			assertTrue(ProjectionState.read(storage).converging(), "marked before the first write");
+			assertTrue(ProjectionMarker.read(storage).dirty(), "marked before the first write");
 			assertNotNull(ProjectionAvailability.stateStanding(storage.gameDirectory()).reason(), "no gate loads a mixed tree");
 			assertNull(ProjectionAvailability.loadableModsDirectory(storage.gameDirectory()));
 			ProjectionAvailability.forget(storage.gameDirectory());
@@ -128,7 +127,7 @@ class ProjectionConvergenceTest {
 			}));
 			assertTrue(converge(storage, cache, NEW, ProjectionConvergence.Writes.NONE).converged());
 			assertEquals(NEW, tree(storage));
-			assertEquals(rows(storage, OLD), sorted(ProjectionState.read(storage).fallback()));
+			assertEquals(rows(storage, OLD), sorted(ProjectionMarker.read(storage).fallback()));
 		}
 	}
 
@@ -245,7 +244,7 @@ class ProjectionConvergenceTest {
 			converge(storage, cache, NEW, ProjectionConvergence.Writes.NONE);
 		}
 		ClientObjectStore.collectUnreachableObjects(storage, Set.of());
-		for (ProjectionState.Row row : ProjectionState.read(storage).fallback()) assertTrue(Files.isRegularFile(storage.objectFile(row.sha1())), row.path());
+		for (ProjectionMarker.Row row : ProjectionMarker.read(storage).fallback()) assertTrue(Files.isRegularFile(storage.objectFile(row.sha1())), row.path());
 	}
 
 	/** Symbolic links and special files are never projection content: removed on the way, and never part of a fallback. */
@@ -297,7 +296,6 @@ class ProjectionConvergenceTest {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
-			long revision = ProjectionState.read(storage).revision();
 			for (String junk : List.of("mods/.DS_Store", "mods/Thumbs.db", "config/desktop.ini", "mods/._alpha-1.0.jar", "mods/.nfs000000001234", "litter/.DS_Store"))
 				Files.createDirectories(storage.activePath(junk).getParent());
 			for (String junk : List.of("mods/.DS_Store", "mods/Thumbs.db", "config/desktop.ini", "mods/._alpha-1.0.jar", "mods/.nfs000000001234", "litter/.DS_Store"))
@@ -305,7 +303,6 @@ class ProjectionConvergenceTest {
 			Files.createDirectories(storage.activePath("empty/nested"));
 
 			assertFalse(converge(storage, cache, OLD, ProjectionConvergence.Writes.NONE).changed(), "litter alone makes no work");
-			assertEquals(revision, ProjectionState.read(storage).revision());
 
 			Path held = storage.activePath("mods/Thumbs.db");
 			ProjectionConvergence.Result result = converge(storage, cache, NEW, holding(path -> path.equals(held)));
@@ -313,7 +310,7 @@ class ProjectionConvergenceTest {
 			assertFalse(Files.exists(storage.activePath("mods/.DS_Store")));
 			assertFalse(Files.exists(storage.activePath("litter")));
 			assertFalse(Files.exists(storage.activePath("empty")));
-			assertTrue(ProjectionState.read(storage).fallback().stream().noneMatch(row -> ProjectionJunk.isJunk(row.path())), "litter is no fallback content");
+			assertTrue(ProjectionMarker.read(storage).fallback().stream().noneMatch(row -> ProjectionJunk.isJunk(row.path())), "litter is no fallback content");
 		}
 	}
 
@@ -388,7 +385,7 @@ class ProjectionConvergenceTest {
 		PublicationSweep.sweepUnpinnedDirectories(storage);
 
 		assertEquals(Map.of("mods/committed.jar", "committed"), tree(storage));
-		assertFalse(ProjectionState.owed(storage));
+		assertFalse(ProjectionMarker.owed(storage));
 	}
 
 	/** The number of writes one OLD -> NEW convergence performs, measured on this storage and then rolled back to OLD. */
@@ -419,8 +416,8 @@ class ProjectionConvergenceTest {
 		}
 	}
 
-	private static List<ProjectionState.Row> sorted(List<ProjectionState.Row> rows) {
-		return rows.stream().sorted(Comparator.comparing(ProjectionState.Row::path)).toList();
+	private static List<ProjectionMarker.Row> sorted(List<ProjectionMarker.Row> rows) {
+		return rows.stream().sorted(Comparator.comparing(ProjectionMarker.Row::path)).toList();
 	}
 
 	private static int mklinkJunction(Path link, Path target) throws Exception {

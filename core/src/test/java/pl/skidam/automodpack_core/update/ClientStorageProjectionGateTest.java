@@ -1,9 +1,11 @@
 package pl.skidam.automodpack_core.update;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -44,22 +46,22 @@ class ClientStorageProjectionGateTest {
 	}
 
 	@Test
-	void scanTimeRefusesAConvergingProjectionAndRecordsTheRevisionItDecidedOn() throws Exception {
+	void scanTimeRefusesADirtyProjectionAndRecordsTheMarkerItDecidedOn() throws Exception {
 		ClientStorage storage = storage();
 		storage.writeActiveState(TestPacks.document(TestPacks.manifest("pack", "config/pack.txt", "pack-file")));
 		Path mods = storage.activePath("mods");
 		Files.createDirectories(mods);
 		Files.writeString(mods.resolve("half.jar"), "jar", StandardCharsets.UTF_8);
-		ProjectionState.converging(storage, "tx", List.of());
+		ProjectionMarker.converging(storage, "tx", List.of());
 
 		assertNull(ProjectionAvailability.loadableModsDirectory(storage.gameDirectory()));
-		assertEquals(1L, ProjectionAvailability.scan(storage.gameDirectory()).revision());
+		assertTrue(ProjectionAvailability.scan(storage.gameDirectory()).state().dirty());
 		assertNotNull(ProjectionAvailability.stateStanding(storage.gameDirectory()).reason());
 
-		ProjectionState.settled(storage, "tx");
+		ProjectionMarker.settled(storage, "tx");
 		assertNull(ProjectionAvailability.stateStanding(storage.gameDirectory()).reason());
 		assertNotNull(ProjectionAvailability.loadableModsDirectory(storage.gameDirectory()));
-		assertEquals(2L, ProjectionAvailability.scan(storage.gameDirectory()).revision());
+		assertFalse(ProjectionAvailability.scan(storage.gameDirectory()).state().dirty());
 	}
 
 	@Test
@@ -71,7 +73,7 @@ class ClientStorageProjectionGateTest {
 
 		assertNotNull(ProjectionAvailability.stateStanding(storage.gameDirectory()).reason());
 		assertNull(ProjectionAvailability.loadableModsDirectory(storage.gameDirectory()));
-		assertEquals(-1L, ProjectionAvailability.scan(storage.gameDirectory()).revision());
+		assertNull(ProjectionAvailability.scan(storage.gameDirectory()).state());
 	}
 
 	@Test

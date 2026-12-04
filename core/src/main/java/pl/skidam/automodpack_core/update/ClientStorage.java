@@ -294,7 +294,7 @@ public final class ClientStorage {
 		return transactionFile;
 	}
 
-	/** The projection state document (embedded in {@code runtime.json}): whether {@code active/} is loadable as it stands ({@link ProjectionState}). */
+	/** The projection marker (embedded in {@code runtime.json}): whether {@code active/} is loadable as it stands ({@link ProjectionMarker}). */
 	public Path projectionStateFile() {
 		return runtimeFile;
 	}

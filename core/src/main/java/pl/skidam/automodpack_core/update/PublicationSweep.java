@@ -24,7 +24,7 @@ public final class PublicationSweep {
 	/**
 	 * Drops what no journal will finish: the {@code incoming/} and {@code backup/} directories older versions published
 	 * through, and a converging projection whose journal is gone, which goes back to its fallback (P4 of
-	 * {@link ProjectionState}), so the game always has a complete projection.
+	 * {@link ProjectionMarker}), so the game always has a complete projection.
 	 */
 	public static void sweepUnpinnedDirectories(ClientStorage storage) throws IOException {
 		ClientStorageMutation.run(storage, () -> {
@@ -32,7 +32,7 @@ public final class PublicationSweep {
 			if (Files.exists(storage.transactionFile(), LinkOption.NOFOLLOW_LINKS)) return null;
 			boolean owed;
 			try {
-				owed = ProjectionState.owed(storage);
+				owed = ProjectionMarker.owed(storage);
 			} catch (IOException e) {
 				// A physical read failure proves nothing about the tree: the writer's read records it, and repairs it only
 				// once it has persisted across a boot (P8); every gate refuses meanwhile (P3).

@@ -2,37 +2,24 @@ package pl.skidam.automodpack_core.update;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
-import pl.skidam.automodpack_core.config.ClientStorageJsons;
-import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.config.TomlConfigs;
 import pl.skidam.automodpack_core.modpack.ModpackId;
-import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
-import pl.skidam.automodpack_core.modpack.generation.PackTarget;
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
-import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
-import pl.skidam.automodpack_core.update.UpdatePlan.BaselineCapture;
-import pl.skidam.automodpack_core.update.UpdatePlan.Conflict;
-import pl.skidam.automodpack_core.update.UpdatePlan.ConflictAction;
-import pl.skidam.automodpack_core.update.UpdatePlan.FileKey;
 import pl.skidam.automodpack_core.update.UpdatePlan.Operation;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
-import pl.skidam.automodpack_core.update.UpdatePlan.Preservation;
-import pl.skidam.automodpack_core.update.UpdatePlan.PreservationProof;
 import pl.skidam.automodpack_core.update.UpdatePlan.ProjectedFile;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
@@ -41,14 +28,14 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.ValidatedSources;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
 
-/** Every structural and precondition check a persisted transaction must pass before its plan may mutate live state. */
+/**
+ * The persisted-file gate of one update transaction: the document parses, every required CAS object is present, the
+ * mutable inputs still match what the plan was made against, and every path stays confined. The planner already proved
+ * the plan's own shape and policy, so recovery does not rebuild the manifest and selection a second time.
+ */
 final class UpdateTransactionValidator {
 	private final ClientStorage storage;
-	/**
-	 * One commit validates its transaction once and then asks for the same target document again at every gate.
-	 * Rebuilding it validates the carried manifest, rehashes the tree, and recomputes the ledger digest, so the
-	 * answer is kept for the one transaction this validator is executing.
-	 */
+	/** One commit asks for the same target document again at every gate; rebuilding it rehashes the tree and recomputes the ledger digest. */
 	private UpdateTransaction memoTransaction;
 	private PackDocument memoDocument;
 	private SelectedModpackTarget memoResolved;
@@ -68,11 +55,12 @@ final class UpdateTransactionValidator {
 	}
 
 	/**
-	 * The one validation door: every structural check, the mutable-input preconditions a journal that never wrote still
-	 * owes, and the delete baselines, so no caller can validate less than another. An unstarted cursor verifies the
-	 * mutable inputs it was planned against; a started one leaves them to the transaction's own operations.
+	 * The one validation door: the transaction parses, its operations agree with its projected final state, the mutable
+	 * inputs a journal that never wrote still owes hold, every required CAS object is present, and the delete baselines
+	 * name their bytes. An unstarted cursor verifies the mutable inputs it was planned against; a started one leaves them
+	 * to the transaction's own operations.
 	 */
-	void validate(UpdateTransaction transaction, SelectedModpackTarget selectedTarget, UpdateJournal.Cursor cursor, FileCache fileCache, ValidatedSources sources) throws IOException {
+	void validate(UpdateTransaction transaction, UpdateJournal.Cursor cursor, FileCache fileCache, ValidatedSources sources) throws IOException {
 		beginPathPass();
 		try {
 			if (transaction == null) throw new IOException("Transaction is missing");
@@ -83,44 +71,17 @@ final class UpdateTransactionValidator {
 				throw new IOException("Invalid transaction UUID", e);
 			}
 			if (transaction.purpose == null) throw new IOException("Transaction purpose is missing");
+			if (transaction.plan() == null) throw new IOException("Transaction plan is missing");
 			if (transaction.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE) {
-				validateTimelineRestore(transaction, selectedTarget, fileCache, sources);
+				validateTimelineRestore(transaction, fileCache, sources);
 				return;
 			}
-			if (transaction.purpose != UpdateTransaction.Purpose.MODPACK_UPDATE && !transaction.plan().generatedCopies().isEmpty())
-				throw new IOException("Generated-copy state is only valid for modpack update transactions");
-
-			ModpackJsons.ModpackContentFields target = null;
-			if (transaction.expectedClientConfig == null) throw new IOException("Expected client configuration is missing");
 			ModpackId.requireValid(transaction.plan().modpackId());
-			if (selectedTarget != null && transaction.purpose != UpdateTransaction.Purpose.MODPACK_UPDATE)
-				throw new IOException("A supplied update target is only valid for a modpack update transaction");
-			PackDocument record = selectedTarget == null ? targetDocument(transaction) : selectedTarget.document();
-			target = selectedTarget == null ? resolvedTarget(transaction, record).flatTarget() : selectedTarget.flatTarget();
-			if (selectedTarget != null) validateSelectedTargetMetadata(transaction, selectedTarget);
-			validateGenerationIdentity(transaction, record, target);
-			validateManifest(target, transaction.plan().modpackId());
-			validateSelectionMetadata(transaction);
-			if (transaction.purpose == UpdateTransaction.Purpose.MODPACK_UPDATE) validateGeneratedCopies(transaction);
-			validateStoredClientState(transaction);
 			if (transaction.plan().plannedClientConfig() == null) throw new IOException("Planned client config is missing");
 			if (mutableInputDrift(transaction, cursor, fileCache).overlay())
 				throw new IOException("Client editable overlay changed after planning");
-
 			Map<InstanceTree.Key, ProjectedFile> finalState = validateFinalState(transaction.plan().projectedFinalState(), transaction.plan().modpackId());
 			validateOperations(transaction, finalState, fileCache, sources);
-			validateBaselineCaptures(transaction);
-			OwnershipLedger installedLedger;
-			try {
-				installedLedger = transaction.expectedInstalled();
-			} catch (RuntimeException e) {
-				throw new IOException("Recorded installed ownership ledger is invalid", e);
-			}
-			Map<FileKey, ProjectedFile> singlePackFinalState = new LinkedHashMap<>();
-			for (var entry : finalState.entrySet()) singlePackFinalState.put(new FileKey(entry.getKey().root(), entry.getKey().path()), entry.getValue());
-			validateConflicts(transaction, singlePackFinalState, target, installedLedger);
-			validatePreservations(transaction, singlePackFinalState, target, installedLedger);
-			if (target != null && transaction.purpose == UpdateTransaction.Purpose.MODPACK_UPDATE) validateManifestProjection(target, singlePackFinalState);
 			requireDeleteBaselines(transaction);
 		} catch (IOException e) {
 			throw e;
@@ -172,21 +133,6 @@ final class UpdateTransactionValidator {
 		return !Objects.equals(current, expected) && !alreadyCommitted;
 	}
 
-	private static void validateSelectedTargetMetadata(UpdateTransaction transaction, SelectedModpackTarget target) throws IOException {
-		if (!Objects.equals(transaction.expectedPriorIntent(), target.expectedPriorIntent()) || !transaction.targetIntent().equals(target.selection().intent())
-				|| !Objects.equals(transaction.platform(), target.platform()))
-			throw new IOException("Transaction selection metadata disagrees with the supplied target");
-	}
-
-	/** Validates the carried plan's generated copies: the identity is the plan's own, so only the entries' contract can be wrong. */
-	private void validateGeneratedCopies(UpdateTransaction transaction) throws IOException {
-		try {
-			GeneratedCopyState.fromCopies(transaction.plan().modpackId(), transaction.plan().packTarget().contentToken(), transaction.selectionDigest(), transaction.plan().generatedCopies());
-		} catch (RuntimeException e) {
-			throw new IOException("Generated-copy state is invalid", e);
-		}
-	}
-
 	PackDocument targetDocument(UpdateTransaction transaction) throws IOException {
 		if (transaction != memoTransaction) {
 			memoTransaction = transaction;
@@ -218,66 +164,7 @@ final class UpdateTransactionValidator {
 		}
 	}
 
-	/** The generation identity a commit can require: the pack, its content token, and the ownership history it was planned against. */
-	private static boolean sameGeneration(PackTarget first, PackTarget second) {
-		return first.modpackId().equals(second.modpackId()) && first.contentToken().equals(second.contentToken()) && first.ledgerDigest().equals(second.ledgerDigest());
-	}
-
-	private void validateGenerationIdentity(UpdateTransaction transaction, PackDocument record, ModpackJsons.ModpackContentFields target) throws IOException {
-		PackTarget transactionTarget;
-		try {
-			transactionTarget = transaction.packTarget();
-		} catch (RuntimeException e) {
-			throw new IOException("Transaction generation identity is invalid", e);
-		}
-		PackTarget recordTarget = PackTarget.from(record);
-		PackTarget flatTarget = PackTarget.fromFlat(target);
-		// The content token is the generation identity - every PackDocument constructor verifies its token against its
-		// tree - so a metadata-only policy advance shares the token with the generation it advances and the journal
-		// mirror can still witness the old policy. The ledger digest stays: same files with a diverging ownership history is real.
-		if (!sameGeneration(transactionTarget, recordTarget) || !sameGeneration(transactionTarget, flatTarget))
-			throw new IOException("Transaction, target generation, and selected target identities disagree");
-		if (!transaction.plan().modpackId().equals(record.manifest().modpackId())) throw new IOException("Target generation belongs to another modpack lineage");
-		try {
-			if (!OwnershipLedger.fromFields(target.ownershipLedger).equals(record.ownershipLedger())) throw new IOException("Selected target ledger disagrees with generation record");
-		} catch (RuntimeException e) {
-			throw new IOException("Selected target ledger is invalid", e);
-		}
-	}
-
-	/**
-	 * The active pointer's coherence, not a generation comparison: equal content tokens already prove equal content -
-	 * every record's constructor verifies its token against its tree - and a metadata-only policy advance legitimately
-	 * shares the token while its document differs.
-	 */
-	private void validateStoredClientState(UpdateTransaction transaction) throws IOException {
-		ClientStorageJsons.ClientGenerationStateFields state = storage.readActiveState();
-		if (state == null) return;
-		if (!ModpackId.isValid(state.modpackId)) throw new IOException("Active client state modpack ID is invalid");
-		if (!HashUtils.isSha1(state.contentToken))
-			throw new IOException("Active client state identity is invalid");
-		PackDocument stateRecord = new ClientGenerationStore(storage).activeDocument()
-				.orElseThrow(() -> new IOException("Active client generation is missing: " + state.contentToken));
-		if (!state.modpackId.equals(stateRecord.manifest().modpackId())) throw new IOException("Active client state and generation belong to different modpacks");
-	}
-
-	private void validateSelectionMetadata(UpdateTransaction transaction) throws IOException {
-		if (transaction.targetSelection == null || !transaction.targetSelection.isCanonical())
-			throw new IOException("Target selection metadata is invalid or non-canonical");
-		if (transaction.expectedPriorSelection != null && !transaction.expectedPriorSelection.isCanonical())
-			throw new IOException("Prior selection metadata is invalid or non-canonical");
-		try {
-			if (!transaction.selectionDigest().equals(UpdateTransaction.digest(transaction.purpose == UpdateTransaction.Purpose.MODPACK_UPDATE
-					? transaction.targetIntent()
-					: transaction.expectedPriorIntent())))
-				throw new IOException("Selection digest does not match selection metadata");
-		} catch (RuntimeException e) {
-			throw new IOException("Selection metadata is invalid", e);
-		}
-	}
-
-	private void validateTimelineRestore(UpdateTransaction transaction, SelectedModpackTarget selectedTarget, FileCache fileCache, ValidatedSources sources) throws IOException {
-		if (selectedTarget != null) throw new IOException("A supplied update target is only valid for a modpack update transaction");
+	private void validateTimelineRestore(UpdateTransaction transaction, FileCache fileCache, ValidatedSources sources) throws IOException {
 		if (!HashUtils.isSha1(transaction.restoreTreeSha1) || transaction.restoreSeq == null || transaction.restoreSeq < 1) throw new IOException("Timeline restore transaction is incomplete");
 		ClientStateJournal.open(storage).tree(HashUtils.normalizeSha1(transaction.restoreTreeSha1));
 		Map<InstanceTree.Key, ProjectedFile> finalState = validateFinalState(transaction.plan().projectedFinalState(), transaction.plan().modpackId());
@@ -314,194 +201,6 @@ final class UpdateTransactionValidator {
 		return explicitPackId != null && !explicitPackId.isEmpty() ? explicitPackId : planModpackId;
 	}
 
-	private void validateManifest(ModpackJsons.ModpackContentFields manifest, String modpackId) throws IOException {
-		if (manifest == null || manifest.list == null || manifest.selectedGroups == null || !modpackId.equals(manifest.modpackId) || !ModpackId.isValid(manifest.modpackId))
-			throw new IOException("Selected target identity is invalid");
-		Set<String> normalizedPaths = new HashSet<>();
-		for (var item : manifest.list) {
-			if (item == null || item.file == null || item.file.isBlank()) throw new IOException("Manifest item is incomplete");
-			String relative = normalizeManifestPath(item.file);
-			if (!normalizedPaths.add(relative)) throw new IOException("Manifest contains duplicate normalized path: " + relative);
-			if (item.size < 0) throw new IOException("Manifest file has a negative size: " + relative);
-			validateHash(item.sha1, "manifest SHA-1");
-		}
-		try {
-			OwnershipLedger ledger = OwnershipLedger.fromFields(manifest.ownershipLedger);
-			if (!modpackId.equals(ledger.modpackId())) throw new IOException("Manifest ledger identity is invalid");
-		} catch (RuntimeException e) {
-			throw new IOException("Manifest ownership ledger is invalid", e);
-		}
-	}
-
-	Map<InstanceTree.Key, ProjectedFile> validateFinalState(List<ProjectedFile> entries, String modpackId) throws IOException {
-		Map<InstanceTree.Key, ProjectedFile> finalState = new LinkedHashMap<>();
-		Set<Path> physicalTargets = new HashSet<>();
-		InstanceTree.Key previous = null;
-		for (ProjectedFile entry : entries) {
-			if (entry == null || entry.root() == null) throw new IOException("Incomplete projected final-state entry");
-			String relative = normalizeOperationPath(entry.relativePath());
-			String overlayPack = overlayPackId(entry.root(), entry.overlayPackId(), modpackId);
-			Path physicalTarget = validateRootAndPath(entry.root(), relative, overlayPack);
-			if (!physicalTargets.add(physicalTarget)) throw new IOException("Projected entries alias the same physical target");
-			InstanceTree.Key key = new InstanceTree.Key(entry.root(), overlayPack, relative);
-			if (previous != null && InstanceTree.Key.ORDER.compare(previous, key) >= 0) throw new IOException("Projected final state is not uniquely ordered");
-			previous = key;
-			if (entry.present()) {
-				validateHash(entry.expectedHash(), "projected SHA-1");
-				if (entry.expectedSize() < 0) throw new IOException("Invalid projected file size");
-			} else if (entry.expectedHash() != null || entry.expectedSize() != -1) throw new IOException("Projected absence has file metadata");
-			finalState.put(key, entry);
-		}
-		return finalState;
-	}
-
-	private void validateBaselineCaptures(UpdateTransaction transaction) throws IOException {
-		if (transaction.purpose != UpdateTransaction.Purpose.MODPACK_UPDATE) {
-			if (!transaction.plan().baselineCaptures().isEmpty()) throw new IOException("Only modpack updates can capture baselines");
-			return;
-		}
-		for (BaselineCapture capture : transaction.plan().baselineCaptures())
-			if (capture == null || capture.root() == null || capture.relativePath() == null || capture.expectedHash() == null)
-				throw new IOException("Invalid baseline capture");
-		List<BaselineCapture> sorted = transaction.plan().baselineCaptures().stream().sorted(Comparator.comparing((BaselineCapture capture) -> capture.root().ordinal())
-				.thenComparing(BaselineCapture::relativePath)).toList();
-		if (!transaction.plan().baselineCaptures().equals(sorted)) throw new IOException("Baseline captures are not deterministically ordered");
-		for (BaselineCapture capture : transaction.plan().baselineCaptures()) {
-			if (capture == null || capture.root() != Root.GAME_DIR) throw new IOException("Invalid baseline capture");
-			String relative = normalizeOperationPath(capture.relativePath());
-			validateRootAndPath(capture.root(), relative, transaction.plan().modpackId());
-			if (capture.absent()) {
-				if (!capture.expectedHash().isEmpty() || capture.expectedSize() != -1) throw new IOException("Absent baseline contains file metadata");
-			} else {
-				validateHash(capture.expectedHash(), "baseline SHA-1");
-				if (capture.expectedSize() < 0) throw new IOException("Invalid baseline size");
-			}
-		}
-	}
-
-	private void validatePreservations(UpdateTransaction transaction, Map<FileKey, ProjectedFile> finalState, ModpackJsons.ModpackContentFields target, OwnershipLedger installedLedger) throws IOException {
-		boolean removal = transaction.purpose == UpdateTransaction.Purpose.MODPACK_REMOVAL || transaction.purpose == UpdateTransaction.Purpose.MODPACK_DEACTIVATION;
-		if (transaction.purpose != UpdateTransaction.Purpose.MODPACK_UPDATE && !removal) {
-			if (!transaction.plan().preservations().isEmpty()) throw new IOException("Only modpack transactions can preserve deleted files");
-			return;
-		}
-		if (target == null) throw new IOException("Preservation validation has no target");
-		if (transaction.plan().preservations().isEmpty()) return;
-		for (Preservation preservation : transaction.plan().preservations())
-			if (preservation == null || preservation.root() == null || preservation.relativePath() == null || preservation.expectedHash() == null || preservation.proof() == null)
-				throw new IOException("Invalid preservation");
-		ClientStorageJsons.ClientGenerationStateFields activeState = storage.readActiveState();
-		OwnershipLedger targetLedger = OwnershipLedger.fromFields(target.ownershipLedger);
-		Set<String> targetPaths = new HashSet<>();
-		for (var item : target.list) targetPaths.add(normalizeManifestPath(item.file));
-		List<Preservation> sorted = transaction.plan().preservations().stream().sorted(Comparator.comparing((Preservation preservation) -> preservation.root().ordinal())
-				.thenComparing(Preservation::relativePath).thenComparing(Preservation::expectedHash).thenComparingLong(Preservation::expectedSize)).toList();
-		if (!transaction.plan().preservations().equals(sorted)) throw new IOException("Preservations are not deterministically ordered");
-		Set<FileKey> preservationKeys = new HashSet<>();
-		for (Preservation preservation : sorted) {
-			if (preservation == null || preservation.root() != Root.GAME_DIR)
-				throw new IOException("Invalid preservation root");
-			if (preservation.proof() == null) throw new IOException("Preservation proof is missing");
-			String relative = normalizeOperationPath(preservation.relativePath());
-			validateRootAndPath(preservation.root(), relative, transaction.plan().modpackId());
-			if (!preservationKeys.add(new FileKey(preservation.root(), relative))) throw new IOException("Duplicate preservation target");
-			validateHash(preservation.expectedHash(), "preservation SHA-1");
-			String logicalPath = relative;
-			if (preservation.proof() == PreservationProof.PLAYER_CONSENT) {
-				if (transaction.purpose != UpdateTransaction.Purpose.MODPACK_UPDATE
-						|| Path.of(relative).getNameCount() != 2 || !Path.of(relative).getName(0).toString().equals(ModpackPathPolicy.MODS_ROOT))
-					throw new IOException("Player-consent preservation is restricted to direct mods files when the pack changes");
-				Operation deletion = transaction.plan().operations().stream().filter(operation -> operation.root() == Root.GAME_DIR
-						&& operation.operation() == OperationType.DELETE && relative.equals(operation.relativePath())).findFirst().orElse(null);
-				Operation installation = transaction.plan().operations().stream().filter(operation -> operation.root() == Root.GAME_DIR
-						&& operation.operation() == OperationType.INSTALL_OBJECT && relative.equals(operation.relativePath())).findFirst().orElse(null);
-				boolean deleteProof = deletion != null && deletion.expectedExistingHash() != null && preservation.expectedHash().equalsIgnoreCase(deletion.expectedExistingHash());
-				boolean replaceProof = installation != null && installation.expectedExistingHash() != null
-						&& preservation.expectedHash().equalsIgnoreCase(installation.expectedExistingHash());
-				if (!deleteProof && !replaceProof) throw new IOException("Player-consent preservation has no matching hash-pinned operation");
-				boolean sameGeneration = activeState != null && transaction.plan().modpackId().equals(activeState.modpackId)
-						&& transaction.plan().packTarget().contentToken().equals(activeState.contentToken);
-				boolean switchingPacks = activeState != null && !transaction.plan().modpackId().equals(activeState.modpackId);
-				if (activeState != null && !sameGeneration && !switchingPacks)
-					throw new IOException("Player-consent preservation is only valid when the pack changes");
-				ProjectedFile projected = finalState.get(new FileKey(preservation.root(), relative));
-				if (projected == null || (deleteProof && projected.present()) || (replaceProof && !projected.present()))
-					throw new IOException("Player-consent preservation target has an invalid projected final state");
-				continue;
-			}
-			if (!removal && targetPaths.contains(logicalPath)) throw new IOException("Preservation target remains in the selected target");
-			boolean againstInstalled = preservation.proof() == PreservationProof.ACTIVE_LEDGER;
-			String ledgerName = againstInstalled ? "installed" : "target";
-			OwnershipLedger ledger = againstInstalled ? installedLedger : targetLedger;
-			if (ledger == null) throw new IOException("Preservation has no " + ledgerName + " ownership ledger");
-			OwnershipLedger.Entry ledgerEntry = ledger.entries().get(logicalPath);
-			if (ledgerEntry == null) throw new IOException("Preservation path is not present in the ownership ledger");
-			if (preservation.proof() == PreservationProof.SERVER_LEDGER && ledgerEntry.currentStatus() != OwnershipLedger.Status.TOMBSTONE)
-				throw new IOException("Server-ledger preservation is not a tombstone");
-			if (!ledgerEntry.historicalHashes().contains(new OwnershipLedger.Content(preservation.expectedHash().toLowerCase(Locale.ROOT), preservation.expectedSize())))
-				throw new IOException("Preservation target is not owned by the " + ledgerName + " ledger");
-			ProjectedFile projected = finalState.get(new FileKey(preservation.root(), relative));
-			if (projected == null) throw new IOException("Preservation target is missing from projected final state");
-			if (projected.present() && preservation.expectedHash().equalsIgnoreCase(projected.expectedHash()) && preservation.expectedSize() == projected.expectedSize())
-				throw new IOException("Preserved bytes remain in projected final state");
-		}
-	}
-
-	private void validateConflicts(UpdateTransaction transaction, Map<FileKey, ProjectedFile> finalState, ModpackJsons.ModpackContentFields target, OwnershipLedger installedLedger) throws IOException {
-		if (transaction.purpose != UpdateTransaction.Purpose.MODPACK_UPDATE) {
-			if (!transaction.plan().conflicts().isEmpty()) throw new IOException("Only modpack updates may contain conflicts");
-			return;
-		}
-		if (target == null) throw new IOException("Conflict validation has no target");
-		for (Conflict conflict : transaction.plan().conflicts()) {
-			if (conflict == null) throw new IOException("Conflict identity is invalid");
-			try {
-				conflict.validate();
-			} catch (RuntimeException e) {
-				throw new IOException("Conflict metadata is invalid", e);
-			}
-		}
-		List<Conflict> sorted = transaction.plan().conflicts().stream().sorted(Comparator.comparing(Conflict::conflictId)).toList();
-		if (!transaction.plan().conflicts().equals(sorted)) throw new IOException("Conflicts are not deterministically ordered");
-		Set<String> targetPaths = new HashSet<>();
-		for (var item : target.list) targetPaths.add(normalizeManifestPath(item.file));
-		// Operation targets are unique per (root, normalized path) by the earlier duplicate check, so one prebuilt map
-		// answers every conflict's source lookup without rescanning the operation list per conflict.
-		Map<String, Operation> gameDirOperations = new HashMap<>();
-		for (Operation operation : transaction.plan().operations())
-			if (operation.root() == Root.GAME_DIR) gameDirOperations.put(normalizeOperationPath(operation.relativePath()), operation);
-		Set<String> conflictIds = new HashSet<>();
-		for (Conflict conflict : sorted) {
-			if (conflict == null || conflict.action() == null || !transaction.plan().modpackId().equals(conflict.modpackId()) || !conflictIds.add(conflict.conflictId()))
-				throw new IOException("Conflict identity is invalid");
-			if (!ModpackPathPolicy.isModPath(conflict.sourcePath()) || !ModpackPathPolicy.isModPath(conflict.targetPath()) || !targetPaths.contains(conflict.targetPath()))
-				throw new IOException("Conflict path is outside the selected target mods");
-			validateHash(conflict.sourceHash(), "conflict source SHA-1");
-			validateHash(conflict.targetHash(), "conflict target SHA-1");
-			if (conflict.sourceSize() < 0 || conflict.targetSize() < 0 || conflict.modIds().isEmpty()) throw new IOException("Conflict content metadata is invalid");
-			FileKey sourceKey = new FileKey(Root.GAME_DIR, conflict.sourcePath());
-			Operation sourceOperation = gameDirOperations.get(conflict.sourcePath());
-			if (sourceOperation == null || (sourceOperation.operation() == OperationType.DELETE && sourceOperation.expectedExistingHash() == null)
-					|| (sourceOperation.operation() == OperationType.INSTALL_OBJECT && (!conflict.sourcePath().equals(conflict.targetPath()) || sourceOperation.expectedExistingHash() == null)))
-				throw new IOException("Conflict has no ownership-safe source operation");
-			if (sourceOperation.expectedExistingHash() != null && !sourceOperation.expectedExistingHash().equalsIgnoreCase(conflict.sourceHash()))
-				throw new IOException("Conflict source operation hash disagrees with metadata");
-			if (sourceOperation.operation() == OperationType.DELETE && sourceOperation.expectedExistingHash() != null
-					&& !sourceOperation.expectedExistingHash().equalsIgnoreCase(conflict.sourceHash()))
-				throw new IOException("Conflict deletion hash disagrees with metadata");
-			boolean owned = installedLedger != null && installedLedger.entries().get(conflict.sourcePath()) != null
-					&& installedLedger.entries().get(conflict.sourcePath()).historicalHashes().contains(new OwnershipLedger.Content(conflict.sourceHash().toLowerCase(Locale.ROOT), conflict.sourceSize()));
-			if (conflict.action() == ConflictAction.REMOVE_OWNED && !owned) throw new IOException("Conflict claims ownership without ledger proof");
-			if (conflict.action() == ConflictAction.PRESERVE_LOCAL && owned) throw new IOException("Conflict preserves a ledger-owned file as local");
-			if (conflict.action() == ConflictAction.PRESERVE_LOCAL && sourceOperation.expectedExistingHash() == null)
-				throw new IOException("Preserved local conflict does not pin the source hash");
-			if (conflict.action() == ConflictAction.PRESERVE_LOCAL && !sourceOperation.expectedExistingHash().equalsIgnoreCase(conflict.sourceHash()))
-				throw new IOException("Preserved local conflict source hash is not pinned");
-			ProjectedFile projected = finalState.get(sourceKey);
-			if (projected == null) throw new IOException("Conflict source is missing from projected final state");
-		}
-	}
-
 	private void validateInstall(Operation operation, ProjectedFile projected, FileCache fileCache, ValidatedSources sources) throws IOException {
 		validateHash(operation.expectedObjectHash(), "install SHA-1");
 		if (operation.expectedExistingHash() != null) validateHash(operation.expectedExistingHash(), "install expected SHA-1");
@@ -529,14 +228,27 @@ final class UpdateTransactionValidator {
 		if (operation.expectedExistingHash() != null) validateHash(operation.expectedExistingHash(), "deletion expected SHA-1");
 	}
 
-	private void validateManifestProjection(ModpackJsons.ModpackContentFields manifest, Map<FileKey, ProjectedFile> finalState) throws IOException {
-		for (var item : manifest.list) {
-			String relative = normalizeManifestPath(item.file);
-			ProjectedFile projected = finalState.get(new FileKey(Root.PROJECTION, relative));
-			if (projected == null || !projected.present()) throw new IOException("Manifest file is absent from projected final state: " + relative);
-			if (!item.sha1.equalsIgnoreCase(projected.expectedHash()) || item.size != projected.expectedSize())
-				throw new IOException("Manifest file does not match projected final state: " + relative);
+	/** The persisted final state parses, is uniquely ordered, stays confined, and never aliases one physical target. */
+	Map<InstanceTree.Key, ProjectedFile> validateFinalState(List<ProjectedFile> entries, String modpackId) throws IOException {
+		Map<InstanceTree.Key, ProjectedFile> finalState = new LinkedHashMap<>();
+		Set<Path> physicalTargets = new HashSet<>();
+		InstanceTree.Key previous = null;
+		for (ProjectedFile entry : entries) {
+			if (entry == null || entry.root() == null) throw new IOException("Incomplete projected final-state entry");
+			String relative = normalizeOperationPath(entry.relativePath());
+			String overlayPack = overlayPackId(entry.root(), entry.overlayPackId(), modpackId);
+			Path physicalTarget = validateRootAndPath(entry.root(), relative, overlayPack);
+			if (!physicalTargets.add(physicalTarget)) throw new IOException("Projected entries alias the same physical target");
+			InstanceTree.Key key = new InstanceTree.Key(entry.root(), overlayPack, relative);
+			if (previous != null && InstanceTree.Key.ORDER.compare(previous, key) >= 0) throw new IOException("Projected final state is not uniquely ordered");
+			previous = key;
+			if (entry.present()) {
+				validateHash(entry.expectedHash(), "projected SHA-1");
+				if (entry.expectedSize() < 0) throw new IOException("Invalid projected file size");
+			} else if (entry.expectedHash() != null || entry.expectedSize() != -1) throw new IOException("Projected absence has file metadata");
+			finalState.put(key, entry);
 		}
+		return finalState;
 	}
 
 	/** The game directory is the player's own and may be relocated; the app-owned roots must never redirect. */
@@ -555,14 +267,6 @@ final class UpdateTransactionValidator {
 		if (root == Root.GAME_DIR && resolved.startsWith(passAutomodpackDirectory)) throw new IOException("GAME_DIR operation uses a narrower root");
 		if (!resolved.startsWith(passGameDirectory)) throw new IOException("Transaction target escaped the game directory");
 		return resolved;
-	}
-
-	static String normalizeManifestPath(String path) throws IOException {
-		try {
-			return LogicalPath.normalize(path);
-		} catch (IllegalArgumentException e) {
-			throw new IOException("Unsafe manifest path", e);
-		}
 	}
 
 	static String normalizeOperationPath(String relativePath) throws IOException {

@@ -2,7 +2,6 @@ package pl.skidam.automodpack_core.update;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -27,8 +26,6 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.TestEnvironment;
-import pl.skidam.automodpack_core.client.BootRecovery;
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.StorageJsons;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
@@ -58,7 +55,7 @@ class ProjectionRepairTest {
 			String hash = replaceWithARecordedCopyAndDropTheObject(storage, cache, "mods/alpha-1.0.jar", "alpha one");
 
 			converge(storage, cache, NEW, Map.of("mods/alpha-1.0.jar", hash), ProjectionConvergence.Writes.NONE);
-			assertTrue(ProjectionState.read(storage).fallback().stream().anyMatch(row -> row.sha1().equals(hash)));
+			assertTrue(ProjectionMarker.read(storage).fallback().stream().anyMatch(row -> row.sha1().equals(hash)));
 			assertTrue(FileIntegrity.matches(storage.objectFile(hash), "alpha one".length(), hash), "the fallback's object exists before the first write");
 
 			assertTrue(new ProjectionConvergence(storage, cache, ProjectionConvergence.Writes.NONE).restoreFallback());
@@ -93,7 +90,7 @@ class ProjectionRepairTest {
 
 			assertTrue(new ProjectionConvergence(storage, cache, ProjectionConvergence.Writes.NONE).restoreFallback());
 			assertEquals(Map.of("mods/committed.jar", "committed"), tree(storage));
-			assertFalse(ProjectionState.read(storage).converging());
+			assertFalse(ProjectionMarker.read(storage).dirty());
 			assertEquals(
 					Map.of(storage.recoveredDirectory().relativize(RecoveredFiles.path(storage, "mods/players.jar", HashUtils.sha1("player added".getBytes(StandardCharsets.UTF_8)))).toString().replace('\\', '/'),
 							"player added"),
@@ -116,20 +113,20 @@ class ProjectionRepairTest {
 			Files.writeString(storage.activePath("mods/dropped.jar"), "players own", StandardCharsets.UTF_8);
 			Path held = storage.activePath("mods/alpha-1.0.jar");
 			assertFalse(converge(storage, cache, NEW, Map.of(), holding(held::equals)).converged());
-			assertTrue(ProjectionState.read(storage).fallback().stream().anyMatch(row -> row.path().equals("mods/dropped.jar")));
+			assertTrue(ProjectionMarker.read(storage).fallback().stream().anyMatch(row -> row.path().equals("mods/dropped.jar")));
 			Map<String, String> mixed = tree(storage);
 
 			Path state = storage.projectionStateFile();
 			Files.setPosixFilePermissions(state, PosixFilePermissions.fromString("---------"));
 			try {
 				Assumptions.assumeFalse(Files.isReadable(state), "this filesystem ignores permissions");
-				IOException physical = assertThrows(IOException.class, () -> ProjectionState.owed(storage));
-				assertFalse(physical instanceof ProjectionState.UnreadableException);
+				IOException physical = assertThrows(IOException.class, () -> ProjectionMarker.owed(storage));
+				assertFalse(physical instanceof ProjectionMarker.UnreadableException);
 				assertNotNull(ProjectionAvailability.stateStanding(storage.gameDirectory()).reason());
 				assertNull(ProjectionAvailability.loadableModsDirectory(storage.gameDirectory()));
 				assertTrue(ProjectionAvailability.scan(storage.gameDirectory()).refusedByState());
 				IOException writer = assertThrows(IOException.class, () -> new ProjectionConvergence(storage, cache, ProjectionConvergence.Writes.NONE).restoreFallback());
-				assertFalse(writer instanceof ProjectionState.UnreadableException);
+				assertFalse(writer instanceof ProjectionMarker.UnreadableException);
 				PublicationSweep.sweepUnpinnedDirectories(storage);
 				assertEquals(mixed, tree(storage), "nothing touched the projection on a read error");
 				assertEquals(List.of(), asides(storage), "nothing was set aside on a read error");
@@ -151,18 +148,18 @@ class ProjectionRepairTest {
 			Path temporary = state.resolveSibling("." + state.getFileName() + "." + UUID.randomUUID() + ".tmp");
 			Files.move(state, temporary);
 
-			assertThrows(ProjectionState.UnreadableException.class, () -> ProjectionState.read(storage));
+			assertThrows(ProjectionMarker.UnreadableException.class, () -> ProjectionMarker.read(storage));
 			assertNotNull(ProjectionAvailability.stateStanding(storage.gameDirectory()).reason());
-			assertTrue(ProjectionState.owed(storage));
+			assertTrue(ProjectionMarker.owed(storage));
 
 			assertTrue(PublicationSweep.restoreFallback(storage));
 			assertEquals(OLD, tree(storage), "no journal: the projection is kept as it is");
-			assertFalse(ProjectionState.owed(storage));
+			assertFalse(ProjectionMarker.owed(storage));
 			assertFalse(Files.exists(temporary), "the temporary is evidence now, not the next document");
 		}
 	}
 
-	/** F4: with no journal nothing can be converging, so an unreadable document is rewritten settled and active/ is left alone. */
+	/** F4: with no journal nothing can be converging, so an unreadable document is rewritten clean and active/ is left alone. */
 	@Test
 	void anUnreadableStateWithoutAJournalSettlesAndLeavesTheProjectionAlone() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
@@ -170,17 +167,16 @@ class ProjectionRepairTest {
 		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, Map.of("mods/committed.jar", "committed"));
 		}
-		long before = ProjectionState.read(storage).revision();
 		Files.writeString(storage.activePath("mods/players.jar"), "player added", StandardCharsets.UTF_8);
 		Files.writeString(storage.projectionStateFile(), "{torn", StandardCharsets.UTF_8);
-		assertTrue(ProjectionState.owed(storage));
+		assertTrue(ProjectionMarker.owed(storage));
 		assertNotNull(ProjectionAvailability.stateStanding(storage.gameDirectory()).reason());
 
 		PublicationSweep.sweepUnpinnedDirectories(storage);
 
 		assertEquals(Map.of("mods/committed.jar", "committed", "mods/players.jar", "player added"), tree(storage));
-		assertFalse(ProjectionState.owed(storage));
-		assertTrue(ProjectionState.read(storage).revision() > before, "the repair moved the revision");
+		assertFalse(ProjectionMarker.owed(storage));
+		assertEquals(0, repairBackups(storage).size(), "nothing was rebuilt, so nothing needed keeping");
 		assertEquals(1, asides(storage).size(), "the unreadable document is kept as evidence");
 	}
 
@@ -196,11 +192,11 @@ class ProjectionRepairTest {
 
 			Path held = storage.activePath("config/alpha.toml");
 			assertFalse(converge(storage, cache, NEW, Map.of(), holding(held::equals)).converged());
-			assertEquals(ProjectionState.Fallback.COMMITTED, ProjectionState.read(storage).fallbackSource());
+			assertEquals(ProjectionMarker.Fallback.COMMITTED, ProjectionMarker.read(storage).fallbackSource());
 			assertTrue(converge(storage, cache, NEW, Map.of(), ProjectionConvergence.Writes.NONE).converged());
-			ProjectionState.settled(storage, "tx");
+			ProjectionMarker.settled(storage, "tx");
 			assertEquals(NEW, tree(storage));
-			assertEquals(ProjectionState.digest(rows(storage, NEW)), ProjectionState.read(storage).contentDigest());
+			assertEquals(ProjectionMarker.digest(rows(storage, NEW)), ProjectionMarker.read(storage).treeDigest());
 		}
 	}
 
@@ -226,14 +222,35 @@ class ProjectionRepairTest {
 			PublicationSweep.sweepUnpinnedDirectories(storage);
 
 			assertEquals(Map.of("mods/committed.jar", "committed"), tree(storage));
-			assertFalse(ProjectionState.owed(storage));
+			assertFalse(ProjectionMarker.owed(storage));
 			assertEquals(Map.of(patchedRecovered, "player patched"), repairBackups(storage), "only the file no object holds is kept");
 		}
 	}
 
-	/** F4: a detached pack's projection is the player's; no repair rebuilds it. */
+	/** F4: a detached pack's projection is the player's; with no journal an unreadable marker leaves it loadable as it stands. */
 	@Test
-	void anUnreadableStateNeverRebuildsADetachedPack() throws Exception {
+	void anUnreadableStateWithoutAJournalKeepsADetachedPackAsItStands() throws Exception {
+		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
+		commit(storage);
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
+			settle(storage, cache, Map.of("mods/committed.jar", "committed"));
+		}
+		String modpackId = storage.readActiveState().modpackId;
+		new ClientGenerationStore(storage).declareDetached(modpackId);
+		Files.writeString(storage.activePath("mods/committed.jar"), "player patched", StandardCharsets.UTF_8);
+		Files.writeString(storage.activePath("mods/players-own.jar"), "player added", StandardCharsets.UTF_8);
+		Files.writeString(storage.projectionStateFile(), "{torn", StandardCharsets.UTF_8);
+		Map<String, String> before = tree(storage);
+
+		assertTrue(PublicationSweep.restoreFallback(storage));
+
+		assertEquals(before, tree(storage));
+		assertFalse(ProjectionMarker.owed(storage));
+	}
+
+	/** F4: with a journal in flight a detached pack has no recorded fallback once the marker is lost, so it stays refused instead of being vouched for. */
+	@Test
+	void anUnreadableDetachedStateStaysRefusedInsteadOfBeingVouchedFor() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		commit(storage);
 		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
@@ -246,12 +263,14 @@ class ProjectionRepairTest {
 		Files.writeString(storage.activePath("mods/players-own.jar"), "player added", StandardCharsets.UTF_8);
 		Files.writeString(storage.transactionFile(), "{}", StandardCharsets.UTF_8);
 		Files.writeString(storage.projectionStateFile(), "{torn", StandardCharsets.UTF_8);
+		Map<String, String> before = tree(storage);
 
-		assertTrue(ProjectionState.owed(storage));
-		assertTrue(PublicationSweep.restoreFallback(storage));
+		assertTrue(ProjectionMarker.owed(storage));
+		assertFalse(PublicationSweep.restoreFallback(storage));
 
-		assertEquals(Map.of("mods/committed.jar", "player patched", "mods/players-own.jar", "player added"), tree(storage));
-		assertFalse(ProjectionState.owed(storage));
+		assertEquals(before, tree(storage), "the player's tree is not touched");
+		assertTrue(ProjectionMarker.owed(storage), "the projection stays refused until the pack is attached and updated");
+		assertNotNull(ProjectionAvailability.stateStanding(storage.gameDirectory()).reason());
 	}
 
 	/** F3: what no wait fixes is a failure with its reason, never a held file; a sharing violation still is one. */
@@ -314,7 +333,6 @@ class ProjectionRepairTest {
 			Path held = storage.activePath("config/alpha.toml");
 			assertFalse(converge(storage, cache, NEW, Map.of(), holding(held::equals)).converged());
 			assertTrue(PublicationSweep.restoreFallback(storage));
-			assertTrue(ProjectionState.read(storage).revision() > scan.revision());
 			assertFalse(ProjectionAvailability.mustRelaunch(storage, scan), "the same tree came back");
 
 			settle(storage, cache, NEW);
@@ -386,20 +404,16 @@ class ProjectionRepairTest {
 		}
 	}
 
-	/** F8: a writer outside the commit that re-links the projection moves the revision and forgets the content digest. */
+	/** F8: a writer outside the commit that re-links the projection forgets the tree digest. */
 	@Test
-	void anOutsideRelinkMovesTheRevision() throws Exception {
+	void anOutsideRelinkForgetsTheTreeDigest() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 		}
-		ProjectionState before = ProjectionState.read(storage);
-		assertNotNull(before.contentDigest());
-		ProjectionState.touched(storage);
-		ProjectionState after = ProjectionState.read(storage);
-		assertTrue(after.revision() > before.revision());
-		assertNull(after.contentDigest());
-		assertFalse(after.sameContentAs(before));
+		assertNotNull(ProjectionMarker.read(storage).treeDigest());
+		ProjectionMarker.touched(storage);
+		assertNull(ProjectionMarker.read(storage).treeDigest());
 	}
 
 	/**
@@ -416,7 +430,7 @@ class ProjectionRepairTest {
 			settle(storage, cache, before);
 			assertEquals(before, tree(storage));
 			assertTrue(converge(storage, cache, after, Map.of(), ProjectionConvergence.Writes.NONE).converged());
-			ProjectionState.settled(storage, "tx");
+			ProjectionMarker.settled(storage, "tx");
 			assertEquals(List.of("lithium-1.1.jar", "sodium.jar"), names(storage.activePath("mods")));
 			assertTrue(names(storage.activeDirectory()).contains("config"), names(storage.activeDirectory()).toString());
 			assertEquals(after, tree(storage));
@@ -442,45 +456,10 @@ class ProjectionRepairTest {
 					assertEquals(List.of(), repairBackups(storage).keySet().stream().toList(), "nothing the store lacks was destroyed");
 					continue;
 				}
-				ProjectionState.settled(storage, "tx" + at);
+				ProjectionMarker.settled(storage, "tx" + at);
 				assertEquals(after, tree(storage));
 			}
 		}
-	}
-
-	/**
-	 * R2-1: a read failure that persists is never a held file and never bricks: this boot refuses and names the file,
-	 * and the next boot sets the document aside and runs the non-destructive repair.
-	 */
-	@Test
-	void aPersistentReadFailureIsRepairedAtTheNextBootAndIsNeverAHeldFile() throws Exception {
-		Assumptions.assumeTrue(Files.getFileAttributeView(temporaryDirectory, PosixFileAttributeView.class) != null);
-		Assumptions.assumeFalse("root".equals(System.getProperty("user.name")));
-		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-			settle(storage, cache, OLD);
-		}
-		Path state = storage.projectionStateFile();
-		Files.setPosixFilePermissions(state, PosixFilePermissions.fromString("---------"));
-		Assumptions.assumeFalse(Files.isReadable(state), "this filesystem ignores permissions");
-
-		new BootRecovery(storage, TestEnvironment.noopLoader()).recover();
-		assertNotNull(ProjectionAvailability.stateStanding(storage.gameDirectory()).reason(), "the first boot that meets it refuses");
-		assertTrue(Files.exists(state.resolveSibling(ProjectionState.READ_FAILURE_FILE)), "and records it");
-		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-			IOException update = assertThrows(IOException.class, () -> converge(storage, cache, NEW, Map.of(), ProjectionConvergence.Writes.NONE));
-			assertInstanceOf(ProjectionState.UnavailableException.class, update);
-			assertTrue(update.getMessage().contains(state.toString()), update.getMessage());
-			assertFalse(StorageConditions.isLockFailure(update, true), "never a held file, not even on Windows");
-			assertFalse(StorageConditions.isLockFailure(update, false));
-		}
-
-		ProjectionState.assumeNextBoot();
-		new BootRecovery(storage, TestEnvironment.noopLoader()).recover();
-		assertNull(ProjectionAvailability.stateStanding(storage.gameDirectory()).reason(), "the next boot repaired it");
-		assertEquals(OLD, tree(storage), "without touching the projection");
-		assertFalse(Files.exists(state.resolveSibling(ProjectionState.READ_FAILURE_FILE)));
-		assertEquals(1, asides(storage).size(), "the unreadable document is kept aside");
 	}
 
 	/** R2-2: full and read-only are decided by the store, in any language; the same message on a store with room is a held file. */
@@ -516,7 +495,7 @@ class ProjectionRepairTest {
 		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 		}
-		ProjectionState state = ProjectionState.read(storage);
+		ProjectionMarker state = ProjectionMarker.read(storage);
 		ProjectionAvailability.Scan refused = new ProjectionAvailability.Scan(state, true, false, null);
 		assertTrue(ProjectionAvailability.mustRelaunch(storage, refused));
 		assertFalse(ProjectionAvailability.mustRelaunch(storage, refused), "the same settled tree does not relaunch again");
@@ -539,11 +518,11 @@ class ProjectionRepairTest {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
-			ProjectionAvailability.Scan scannedOld = new ProjectionAvailability.Scan(ProjectionState.read(storage), false, true, null);
+			ProjectionAvailability.Scan scannedOld = new ProjectionAvailability.Scan(ProjectionMarker.read(storage), false, true, null);
 			settle(storage, cache, NEW);
 			assertTrue(ProjectionAvailability.mustRelaunch(storage, scannedOld), "recovery settled a tree the loader did not take");
 
-			ProjectionAvailability.Scan scannedNew = new ProjectionAvailability.Scan(ProjectionState.read(storage), false, true, null);
+			ProjectionAvailability.Scan scannedNew = new ProjectionAvailability.Scan(ProjectionMarker.read(storage), false, true, null);
 			settle(storage, cache, OLD);
 			assertTrue(ProjectionAvailability.mustRelaunch(storage, scannedNew), "and then the other tree, which is new to the guard");
 
@@ -643,7 +622,7 @@ class ProjectionRepairTest {
 				new ProjectionConvergence(storage, cache, ProjectionConvergence.Writes.NONE).restoreFallback();
 			}
 			if (!Files.exists(unknown)) Files.writeString(unknown, "nobody has me", StandardCharsets.UTF_8);
-			ProjectionState.converging(storage, "again", rows(storage, Map.of("mods/committed.jar", "committed")));
+			ProjectionMarker.converging(storage, "again", rows(storage, Map.of("mods/committed.jar", "committed")));
 		}
 		String unknownHash = HashUtils.sha1("nobody has me".getBytes(StandardCharsets.UTF_8));
 		Path expectedRecovered = RecoveredFiles.path(storage, "mods/unknown.jar", unknownHash);

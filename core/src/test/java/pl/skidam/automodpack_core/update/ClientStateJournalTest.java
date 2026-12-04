@@ -105,6 +105,37 @@ class ClientStateJournalTest {
 	}
 
 	@Test
+	void viewsMarkOnlyTheNewestMatchingEntryCurrent() throws Exception {
+		ClientStorage storage = storage();
+		Set<Key> extra = Set.of(new Key(Root.GAME_DIR, "", "mods/a.jar"));
+		writeTrackedObject(storage, "one");
+		StateHistory.snapshotIfDirty(storage, extra, Kind.INSTALL, "abc1234", "txn-1");
+		writeTrackedObject(storage, "two");
+		StateHistory.snapshotIfDirty(storage, extra, Kind.UPDATE, "abc1234", "txn-2");
+		writeTrackedObject(storage, "one");
+		StateHistory.snapshotIfDirty(storage, extra, Kind.RESTORE, "abc1234", "txn-3");
+
+		List<StateHistory.SnapshotView> views = StateHistory.views(storage);
+
+		assertEquals(3, views.size());
+		assertEquals(StateHistory.Restorability.READY, views.get(0).restorability());
+		assertEquals(StateHistory.Restorability.READY, views.get(1).restorability());
+		assertEquals(StateHistory.Restorability.CURRENT, views.get(2).restorability());
+		assertEquals(1, views.get(1).restoreDiff().size());
+		assertEquals(3, views.get(1).restoreDiff().get(0).after().size());
+		assertEquals(0, views.get(1).missingObjects());
+		assertEquals(3, views.get(1).treeBytes());
+	}
+
+	private static void writeTrackedObject(ClientStorage storage, String content) throws IOException {
+		byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+		Path file = storage.gamePath("mods/a.jar");
+		Files.createDirectories(file.getParent());
+		Files.write(file, bytes);
+		ClientObjectStore.storeObject(storage, HashUtils.sha1(bytes), bytes);
+	}
+
+	@Test
 	void fileRestoreRefusesOwnedAndOverwrite() throws Exception {
 		ClientStorage storage = storage();
 		byte[] bytes = "player-mod".getBytes(StandardCharsets.UTF_8);
@@ -278,7 +309,9 @@ class ClientStateJournalTest {
 		assertFalse(Files.exists(projected));
 		assertEquals(RestartDemand.REQUIRED, result.restartDemand());
 		assertEquals(Kind.RESTORE, ClientStateJournal.open(storage).head().kind());
-		assertEquals(StateHistory.Restorability.CURRENT, StateHistory.views(storage).get(0).restorability());
+		List<StateHistory.SnapshotView> views = StateHistory.views(storage);
+		assertEquals(StateHistory.Restorability.READY, views.get(0).restorability());
+		assertEquals(StateHistory.Restorability.CURRENT, views.get(views.size() - 1).restorability());
 	}
 
 	@Test

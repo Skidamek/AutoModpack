@@ -68,7 +68,67 @@ public final class StateHistory {
 		}
 	}
 
-	public record SnapshotView(Snapshot snapshot, InstanceTree tree, List<FileDiff> diffs, Restorability restorability) {}
+	/**
+	 * One timeline entry with everything a restore decision needs: what the entry changed, what restoring it would
+	 * change now, how many of its objects are still on disk, and how large its tree is. {@code syncOff} is set when the
+	 * entry is the active state of a detached pack.
+	 */
+	public record SnapshotView(Snapshot snapshot, InstanceTree tree, List<FileDiff> diffs, Restorability restorability, List<FileDiff> restoreDiff, long missingObjects, long treeBytes,
+			boolean syncOff) {
+		public SnapshotView {
+			diffs = List.copyOf(diffs);
+			restoreDiff = List.copyOf(restoreDiff);
+		}
+
+		/** The entry's change set in the shared browser model. */
+		public ChangeSet changes() {
+			return changeSet(diffs, false);
+		}
+
+		/** Every file of this entry's tree, with changed files keeping their diff kind and the rest marked kept. */
+		public ChangeSet allFiles() {
+			return changeSet(diffs, true);
+		}
+
+		private ChangeSet changeSet(List<FileDiff> source, boolean wholeTree) {
+			Map<Key, FileDiff> byKey = new HashMap<>();
+			for (FileDiff diff : source) {
+				TrackedFile side = diff.after() == null ? diff.before() : diff.after();
+				if (side != null) byKey.put(side.key(), diff);
+			}
+			List<ChangeSet.Change> changes = new ArrayList<>();
+			if (wholeTree) {
+				for (TrackedFile file : tree.files()) {
+					FileDiff diff = byKey.get(file.key());
+					changes.add(change(file, diff, diff == null ? ChangeSet.Kind.PRESERVED : changeKind(diff.kind())));
+				}
+				return ChangeSet.of(changes);
+			}
+			for (FileDiff diff : source) {
+				TrackedFile side = diff.after() == null ? diff.before() : diff.after();
+				if (side != null) changes.add(change(side, diff, changeKind(diff.kind())));
+			}
+			return ChangeSet.of(changes);
+		}
+
+		private static ChangeSet.Change change(TrackedFile file, FileDiff diff, ChangeSet.Kind kind) {
+			TrackedFile before = diff == null ? null : diff.before();
+			TrackedFile after = diff == null ? file : diff.after();
+			TrackedFile present = after == null ? before : after;
+			String location = present.root().name() + (present.overlayPackId().isEmpty() ? "" : ":" + present.overlayPackId());
+			ChangeSet.Occurrence occurrence = new ChangeSet.Occurrence(location, present.path(), present.size(), before == null ? null : before.size(),
+					before == null ? null : before.sha1(), after == null ? null : after.sha1(), null, List.of(), List.of());
+			return new ChangeSet.Change(present.path(), kind, List.of(occurrence));
+		}
+
+		private static ChangeSet.Kind changeKind(JournalEntry.Change.Kind kind) {
+			return switch (kind) {
+				case ADDED -> ChangeSet.Kind.ADDED;
+				case REMOVED -> ChangeSet.Kind.REMOVED;
+				case CHANGED -> ChangeSet.Kind.MODIFIED;
+			};
+		}
+	}
 
 	public record CheckoutResult(ChangeSet changes, RestartDemand restartDemand) {
 		public CheckoutResult {
@@ -90,7 +150,7 @@ public final class StateHistory {
 		return referenced;
 	}
 
-	/** One pass over the timeline: trees, parent diffs, and restorability, with a single live observation. */
+	/** One pass over the timeline: trees, parent diffs, restore effects, and restorability, with a single live observation. */
 	public static List<SnapshotView> views(ClientStorage storage) throws IOException {
 		return ClientStorageMutation.run(storage, () -> {
 			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
@@ -104,12 +164,41 @@ public final class StateHistory {
 				}
 				InstanceTree live = InstanceTree.observe(storage, extra, cache);
 				Map<String, Set<String>> packVersions = packVersions(storage);
-				List<SnapshotView> views = new ArrayList<>();
+				boolean updatePending = Files.exists(storage.transactionFile(), LinkOption.NOFOLLOW_LINKS);
+				ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
+				List<SnapshotView> provisional = new ArrayList<>();
+				Map<String, Boolean> objectKept = new HashMap<>();
 				for (Snapshot snapshot : journal.entries()) {
 					InstanceTree tree = trees.get(snapshot.seq());
 					InstanceTree parent = snapshot.parentSeq() == ClientStateJournal.NO_PARENT ? null : trees.get(snapshot.parentSeq());
-					views.add(new SnapshotView(snapshot, tree, diff(parent, tree, packVersions, snapshot.kind() != Kind.INSTALL),
-							restorabilityOf(storage, tree, live, cache)));
+					long treeBytes = 0;
+					long missingObjects = 0;
+					Set<String> counted = new HashSet<>();
+					for (TrackedFile file : tree.files()) {
+						if (counted.add(file.sha1())) treeBytes += file.size();
+						if (!objectKept.computeIfAbsent(file.sha1(), sha1 -> FileIntegrity.matchesNamed(storage.objectFile(sha1), file.size(), sha1, cache))) missingObjects++;
+					}
+					boolean syncOff = active != null && active.detached && Objects.equals(active.modpackId, snapshot.modpackId());
+					provisional.add(new SnapshotView(snapshot, tree, diff(parent, tree, packVersions, snapshot.kind() != Kind.INSTALL),
+							Restorability.READY, diff(live, tree, packVersions, false), missingObjects, treeBytes, syncOff));
+				}
+				// Exactly one entry is Current: the newest one whose tree still matches the running instance.
+				int current = -1;
+				for (int index = provisional.size() - 1; index >= 0; index--)
+					if (live.sameRestorableState(provisional.get(index).tree())) {
+						current = index;
+						break;
+					}
+				List<SnapshotView> views = new ArrayList<>(provisional.size());
+				for (int index = 0; index < provisional.size(); index++) {
+					SnapshotView view = provisional.get(index);
+					Restorability restorability = index == current
+							? Restorability.CURRENT
+							: updatePending
+									? Restorability.UPDATE_PENDING
+									: view.missingObjects() == 0 ? Restorability.READY : Restorability.NOT_KEPT;
+					views.add(new SnapshotView(view.snapshot(), view.tree(), view.diffs(), restorability, view.restoreDiff(), view.missingObjects(), view.treeBytes(),
+							view.syncOff() && restorability == Restorability.CURRENT));
 				}
 				return List.copyOf(views);
 			}
@@ -170,16 +259,26 @@ public final class StateHistory {
 
 	public static FileGate fileRestoreGate(ClientStorage storage, Root root, String path) throws IOException {
 		if (root != Root.GAME_DIR) return FileGate.NOT_GAME_DIR;
-		if (InstanceTree.isRunningModJar(storage.gamePath(path))) return FileGate.PROTECTED;
+		return fileRestoreGates(storage, List.of(path)).get(path);
+	}
+
+	/** The gates for many game-directory paths, with the active target read once instead of once per path. */
+	public static Map<String, FileGate> fileRestoreGates(ClientStorage storage, Collection<String> gameDirPaths) throws IOException {
+		Map<String, FileGate> gates = new HashMap<>();
 		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
-		if (active == null) return FileGate.AVAILABLE;
-		var target = new ClientGenerationStore(storage).readActiveTarget().orElse(null);
-		if (target == null) return FileGate.AVAILABLE;
-		String normalized = LogicalPath.normalize(path);
-		if (target.flatTarget().list != null)
-			for (var item : target.flatTarget().list)
-				if (LogicalPath.normalize(item.file).equals(normalized)) return item.editable ? FileGate.AVAILABLE : FileGate.OWNED;
-		return FileGate.AVAILABLE;
+		var target = active == null ? null : new ClientGenerationStore(storage).readActiveTarget().orElse(null);
+		Map<String, Boolean> owned = new HashMap<>();
+		if (target != null && target.flatTarget().list != null)
+			for (var item : target.flatTarget().list) owned.put(LogicalPath.normalize(item.file), item.editable);
+		for (String path : gameDirPaths) {
+			if (InstanceTree.isRunningModJar(storage.gamePath(path))) {
+				gates.put(path, FileGate.PROTECTED);
+				continue;
+			}
+			Boolean editable = owned.get(LogicalPath.normalize(path));
+			gates.put(path, editable == null || editable ? FileGate.AVAILABLE : FileGate.OWNED);
+		}
+		return Map.copyOf(gates);
 	}
 
 	/** Snapshot live if it differs from head. Kind is LIVE when this is a dirty-before row. */
@@ -449,13 +548,6 @@ public final class StateHistory {
 		VerifiedFileTransfer.copyCreateOnly(source, destination, size, hash, cache);
 		FileTrees.requireNoSymbolicLinkDescendants(constrainedRoot, destination, "restore destination", FileTrees.RootTrust.PLAYER_CONFIGURED, trustedRedirects);
 		if (!FileIntegrity.matchesNamed(destination, size, hash, cache)) throw new IOException("Restored file failed verification: " + destination);
-	}
-
-	private static Restorability restorabilityOf(ClientStorage storage, InstanceTree target, InstanceTree live, FileCache cache) throws IOException {
-		if (Files.exists(storage.transactionFile(), LinkOption.NOFOLLOW_LINKS)) return Restorability.UPDATE_PENDING;
-		if (live.sameRestorableState(target)) return Restorability.CURRENT;
-		if (!blobsPresent(storage, target, cache)) return Restorability.NOT_KEPT;
-		return Restorability.READY;
 	}
 
 	private static void requireNoPendingUpdate(ClientStorage storage) throws IOException {

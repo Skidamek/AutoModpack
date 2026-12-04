@@ -111,6 +111,37 @@ class ChangeBrowserProjectionTest {
 		assertEquals(List.of("mods/custom.jar"), custom.files().stream().map(ChangeBrowserProjection.FileRow::path).toList());
 	}
 
+	@Test
+	void groupedModePutsOneSectionBeforeEachKindInReadingOrder() {
+		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection.project(changes(), ChangeBrowserProjection.Mode.GROUPED);
+
+		assertEquals(List.of("section/added", "config/added.json", "section/modified", "config/sub/changed.json", "section/removed", "mods/removed.jar", "section/preserved",
+				"resourcepacks/kept.zip"), projection.rows().stream().map(ChangeBrowserProjection.Row::path).toList());
+		ChangeBrowserProjection.SectionRow added = (ChangeBrowserProjection.SectionRow) projection.rows().get(0);
+		assertEquals(ChangeSet.Kind.ADDED, added.kind());
+		assertEquals(1, added.count());
+	}
+
+	@Test
+	void groupedModeStaysFlatWhenEveryFileSharesOneKind() {
+		GroupManifest.GroupFile file = new GroupManifest.GroupFile(5, false, HASH, null);
+		GroupManifest.Group group = new GroupManifest.Group("Main", "", "", GroupSelectionMode.RECOMMENDED, new TreeSet<>(), Set.of(), new TreeMap<>(Map.of("mods/example.jar", file)));
+		ChangeSet catalogue = ChangeSet.catalogue(new GroupManifest("pack", "Pack", "1", "fabric", "1", "1.21", Map.of(), new TreeMap<>(Map.of("main", group))));
+
+		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection.project(catalogue, ChangeBrowserProjection.Mode.GROUPED);
+
+		assertEquals(List.of("mods/example.jar"), projection.rows().stream().map(ChangeBrowserProjection.Row::path).toList());
+	}
+
+	@Test
+	void groupedModeLabelsASingleChangeKind() {
+		ChangeSet added = ChangeSet.of(List.of(change("config/added.json", ChangeSet.Kind.ADDED, "main", 4, "config")));
+
+		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection.project(added, ChangeBrowserProjection.Mode.GROUPED);
+
+		assertEquals(List.of("section/added", "config/added.json"), projection.rows().stream().map(ChangeBrowserProjection.Row::path).toList());
+	}
+
 	private static ChangeSet changes() {
 		return ChangeSet.of(List.of(
 				change("config/sub/changed.json", ChangeSet.Kind.MODIFIED, "main", 8, "config"),

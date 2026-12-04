@@ -34,26 +34,17 @@ public final class ProjectionAvailability {
 	private static final long SCAN_READ_RETRY_MILLIS = 100;
 
 	/**
-	 * What the scan-time gate decided, from one read: the state it read (null when unreadable), whether that state
+	 * What the scan-time gate decided, from one read: the marker it read (null when unreadable), whether that marker
 	 * refused the projection, whether {@code active/mods} went to the directory-scanning loaders, and the failure when
-	 * the active state could not be read.
+	 * the marker could not be read.
 	 */
-	public record Scan(ProjectionState state, boolean refusedByState, boolean exposed, IOException stateFailure) {
-		public long revision() {
-			return state == null ? -1 : state.revision();
-		}
-	}
+	public record Scan(ProjectionMarker state, boolean refusedByState, boolean exposed, IOException stateFailure) {}
 
 	/** Why a load may not happen, with the failure behind it when there is one. */
 	public record Refusal(String reason, IOException cause) {
 		public boolean none() {
 			return reason == null;
 		}
-	}
-
-	/** The trees this boot's relaunch already visited, newest first; a boot that finds its target among them does not loop. */
-	static final class GuardFields {
-		List<String> relaunched;
 	}
 
 	/**
@@ -81,9 +72,9 @@ public final class ProjectionAvailability {
 
 	/**
 	 * The directory-scanning loader gate: {@code active/mods} when the loaders may take it, null when they may not. The
-	 * directory loads when it exists, the projection state is settled (P3 of {@link ProjectionState}) and selected and
-	 * active state do not disagree; an unreadable state file refuses. It runs before preload, so it reads files only, and
-	 * it records the decision the relaunch guard compares against.
+	 * directory loads when it exists, the projection marker is clean (P3 of {@link ProjectionMarker}), and the active
+	 * state is present; an unreadable marker refuses. It runs before preload, so it reads files only, and it records the
+	 * decision the relaunch guard compares against.
 	 */
 	public static Path loadableModsDirectory(Path gameDirectory) {
 		return of(gameDirectory).expose();
@@ -107,9 +98,9 @@ public final class ProjectionAvailability {
 		}
 	}
 
-	/** The projection state's own answer, for a load that has already checked the selection. */
+	/** The projection marker's own answer: clean, dirty, or unreadable. */
 	public static Refusal stateStanding(Path gameDirectory) {
-		ProjectionState.Inspection inspection = ProjectionState.inspect(ProjectionState.file(gameDirectory));
+		ProjectionMarker.Inspection inspection = ProjectionMarker.inspect(ProjectionMarker.file(gameDirectory));
 		return new Refusal(inspection.refusal(), inspection.failure());
 	}
 
@@ -146,18 +137,18 @@ public final class ProjectionAvailability {
 				clearRelaunched(runtimeFile);
 				return false;
 			}
-			ProjectionState.Inspection inspection = ProjectionState.inspect(storage);
+			ProjectionMarker.Inspection inspection = ProjectionMarker.inspect(storage);
 			if (inspection.state() == null) {
-				LOGGER.error("The projection state cannot be read after recovery; the projection does not load this boot", inspection.failure());
+				LOGGER.error("The projection marker cannot be read after recovery; the projection does not load this boot", inspection.failure());
 				return false;
 			}
-			ProjectionState now = inspection.state();
-			boolean refusedNowLoadable = !now.converging() && scan.refusedByState() && Files.isDirectory(storage.activePath("mods"), LinkOption.NOFOLLOW_LINKS);
-			// Content is the only honest comparison: a revision moves on a re-proof of the same tree. A state that carries
-			// no digest cannot prove it moved, so it never counts as movement.
-			String digest = now.contentDigest() == null ? null : "digest:" + now.contentDigest();
-			String scanned = scan.state() == null || scan.state().contentDigest() == null ? null : "digest:" + scan.state().contentDigest();
-			boolean moved = !now.converging() && scan.exposed() && digest != null && scanned != null && !digest.equals(scanned);
+			ProjectionMarker now = inspection.state();
+			boolean refusedNowLoadable = !now.dirty() && scan.refusedByState() && Files.isDirectory(storage.activePath("mods"), LinkOption.NOFOLLOW_LINKS);
+			// Content is the only honest comparison: a marker that carries no digest cannot prove it moved, so it never
+			// counts as movement.
+			String digest = now.dirty() || now.treeDigest() == null ? null : "digest:" + now.treeDigest();
+			String scanned = scan.state() == null || scan.state().dirty() || scan.state().treeDigest() == null ? null : "digest:" + scan.state().treeDigest();
+			boolean moved = digest != null && scanned != null && scan.exposed() && !digest.equals(scanned);
 			if (!refusedNowLoadable && !moved) {
 				clearRelaunched(runtimeFile);
 				return false;
@@ -201,8 +192,8 @@ public final class ProjectionAvailability {
 		// One read decides the gate and is what the scan record keeps, so recovery compares against exactly what was decided.
 		// A physical read failure this early is usually a startup scanner holding the file: the gate spends the longest
 		// budget on it (5 x 100 ms) rather than refusing Kilt the projection and spending a relaunch on it.
-		ProjectionState.Inspection inspection = ProjectionState.inspect(ProjectionState.file(gameDirectory), SCAN_READ_ATTEMPTS, SCAN_READ_RETRY_MILLIS);
-		ProjectionState projection = inspection.state();
+		ProjectionMarker.Inspection inspection = ProjectionMarker.inspect(ProjectionMarker.file(gameDirectory), SCAN_READ_ATTEMPTS, SCAN_READ_RETRY_MILLIS);
+		ProjectionMarker projection = inspection.state();
 		String refusal = inspection.refusal();
 		scan = new Scan(projection, false, false, null);
 		Path activeDirectory = gameDirectory.resolve(CLIENT_ACTIVE_DIR).normalize();

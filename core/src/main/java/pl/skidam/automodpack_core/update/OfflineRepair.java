@@ -243,8 +243,8 @@ public final class OfflineRepair {
 			if (repaired) repairedFiles++;
 			if (repaired && expected.place() == Place.PROJECTION) projectionRelinked = true;
 		}
-		// P5 of ProjectionState: re-linking the same projection still changes what a loader that scanned before sees.
-		if (projectionRelinked) ProjectionState.touched(storage);
+		// P5 of ProjectionMarker: re-linking the same projection still changes what a loader that scanned before sees.
+		if (projectionRelinked) ProjectionMarker.touched(storage);
 		return new RepairCounts(repairedCas, repairedFiles);
 	}
 

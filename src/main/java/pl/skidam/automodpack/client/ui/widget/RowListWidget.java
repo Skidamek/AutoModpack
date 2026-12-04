@@ -7,7 +7,6 @@ import java.util.function.IntConsumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
-import net.minecraft.util.Util;
 import org.jetbrains.annotations.NotNull;
 
 import pl.skidam.automodpack.client.ui.TextColors;
@@ -25,12 +24,7 @@ public final class RowListWidget extends UniformList<RowListWidget.RowEntry> imp
 	private static final int TEXT_MARGIN = 6;
 	/** Left-side space a checkbox row reserves for the box, so screen-side pre-wrapping clears it. */
 	public static final int CHECKBOX_RESERVE = CheckboxWidget.BOX_SIZE + CheckboxWidget.TEXT_SPACING;
-	/** Vanilla's double-click window; only lists built with a double-pick consumer can ever see a second click land. */
-	private static final long DOUBLE_PICK_MILLIS = 250;
 	private final IntConsumer rowPicked;
-	private final IntConsumer rowDoublePicked;
-	private RowEntry lastPicked;
-	private long lastPickMillis;
 
 	/** One row: pre-wrapped, pre-styled lines plus an optional hover tooltip, checkbox state, right-aligned badge, and 2px left accent color. */
 	public record Row(List<MutableComponent> lines, Component tooltip, CheckboxWidget.State state, Component badge, int accentColor) {
@@ -56,14 +50,8 @@ public final class RowListWidget extends UniformList<RowListWidget.RowEntry> imp
 	}
 
 	public RowListWidget(Minecraft client, int width, int screenHeight, int contentWidth, int left, int top, int bottom, int rowHeight, List<Row> rows, IntConsumer rowPicked) {
-		this(client, width, screenHeight, contentWidth, left, top, bottom, rowHeight, rows, rowPicked, null);
-	}
-
-	public RowListWidget(Minecraft client, int width, int screenHeight, int contentWidth, int left, int top, int bottom, int rowHeight, List<Row> rows, IntConsumer rowPicked,
-			IntConsumer rowDoublePicked) {
 		super(client, width, screenHeight, left, top, bottom, contentWidth, rowHeight);
 		this.rowPicked = Objects.requireNonNull(rowPicked, "row pick");
-		this.rowDoublePicked = rowDoublePicked;
 		for (Row row : Objects.requireNonNull(rows, "rows")) this.addEntry(new RowEntry(row));
 	}
 
@@ -134,16 +122,7 @@ public final class RowListWidget extends UniformList<RowListWidget.RowEntry> imp
 
 	private void activate(RowEntry entry) {
 		this.setSelected(entry);
-		int index = this.children().indexOf(entry);
-		long now = Util.getMillis();
-		if (rowDoublePicked != null && entry == lastPicked && now - lastPickMillis <= DOUBLE_PICK_MILLIS) {
-			lastPicked = null;
-			rowDoublePicked.accept(index);
-			return;
-		}
-		lastPicked = entry;
-		lastPickMillis = now;
-		rowPicked.accept(index);
+		rowPicked.accept(this.children().indexOf(entry));
 	}
 
 	@Override

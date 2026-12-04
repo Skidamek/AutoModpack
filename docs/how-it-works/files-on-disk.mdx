@@ -50,7 +50,7 @@ Do not edit those manually!
 | `state-history/journal.jsonl` | Self-contained instance timeline journal |
 | `overlays/<modpack-id>/` | Player edits that survive generation switches |
 | `state.json` | Durable instance state: active pack, group selections, relay consents, overlay tombstones, and pending install |
-| `runtime.json` | Rebuildable runtime state: projection phase, relaunch and loop guards, and generated dependency copies |
+| `runtime.json` | Rebuildable runtime state: the projection marker, relaunch and loop guards, and generated dependency copies |
 | `update-transaction.json`, `repair.json` | In-flight update or repair journals (present only while an operation is active) |
 
 `automodpack/helper/`, outside `client/`, is where detached update and repair helpers log their runs.

@@ -21,7 +21,7 @@ public class ClientStorageJsons {
 	/** Unified transient/rebuildable client runtime state ({@code automodpack/client/runtime.json}). */
 	public static class ClientRuntimeFields {
 		public int schemaVersion = 1;
-		public ProjectionStateFields projection = null;
+		public ProjectionMarkerFields projection = null;
 		public List<String> relaunchedTrees = List.of();
 		public LoopGuardFields restartLoop = null;
 		public LoopGuardFields stuckTransactionLoop = null;
@@ -36,16 +36,14 @@ public class ClientStorageJsons {
 		public long lastAllowedRestartMillis = 0;
 	}
 
-	public static class ProjectionStateFields {
-		public int schemaVersion = 1;
-		public String phase = null;
-		public long revision = 0;
+	/** The projection marker ({@code runtime.projection}): one dirty bit, its fallback proof, and the tree digest. */
+	public static class ProjectionMarkerFields {
+		public boolean dirty = false;
 		public String transactionId = null;
-		public String committedToken = null;
+		public String markedGeneration = null;
 		public String fallbackSource = null;
-		public String contentDigest = null;
-		public String targetDigest = null;
 		public List<ProjectionRowFields> fallback = null;
+		public String treeDigest = null;
 
 		public static class ProjectionRowFields {
 			public String path = "";

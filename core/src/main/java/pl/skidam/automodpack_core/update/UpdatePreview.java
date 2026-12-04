@@ -85,6 +85,18 @@ public final class UpdatePreview {
 		return decision;
 	}
 
+	/** The complete file set the decision would leave on disk, for the browser's Show all files view. */
+	public ChangeSet finalContents() {
+		List<ChangeSet.Change> changes = new ArrayList<>();
+		for (UpdatePlan.ProjectedFile file : decision.projectedFinalState()) {
+			if (!file.present()) continue;
+			String location = file.root().name() + (file.overlayPackId().isEmpty() ? "" : ":" + file.overlayPackId());
+			changes.add(new ChangeSet.Change(file.relativePath(), ChangeSet.Kind.PRESERVED,
+					List.of(new ChangeSet.Occurrence(location, file.relativePath(), file.expectedSize(), null, null, file.expectedHash(), null, List.of(), List.of()))));
+		}
+		return ChangeSet.of(changes);
+	}
+
 	public GroupConsequences groupConsequences() {
 		return groupConsequences;
 	}

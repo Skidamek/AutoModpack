@@ -244,7 +244,7 @@ class UpdateCommitTest {
 	}
 
 	@Test
-	void everyProjectionChangeRaisesTheRevisionAndIsAScannedChangeOnceADirectoryScanTookIt() throws Exception {
+	void everyProjectionChangeMovesTheTreeDigestAndIsAScannedChangeOnceADirectoryScanTookIt() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		byte[] keepBytes = "kept-pack-file".getBytes(StandardCharsets.UTF_8);
 		String keepHash = store(storage, keepBytes);
@@ -257,8 +257,8 @@ class UpdateCommitTest {
 				List.of(new ProjectedFile(Root.PROJECTION, "mods/gone.jar", true, goneHash, goneBytes.length),
 						new ProjectedFile(Root.PROJECTION, "mods/keep.jar", true, keepHash, keepBytes.length)));
 		assertTrue(UpdateTestFixtures.commit(storage, installedPlan, installed) instanceof UpdateCommit.Applied applied && !applied.scannedFilesChanged());
-		long installedRevision = ProjectionState.read(storage).revision();
-		assertTrue(installedRevision > 0);
+		String installedDigest = ProjectionMarker.read(storage).treeDigest();
+		assertNotNull(installedDigest);
 
 		try {
 			ProjectionAvailability.loadableModsDirectory(storage.gameDirectory());
@@ -271,8 +271,8 @@ class UpdateCommitTest {
 
 			UpdateCommit.Applied applied = assertInstanceOf(UpdateCommit.Applied.class, outcome);
 			assertTrue(applied.scannedChanges().contains(UpdateCommit.PROJECTION_SCANNED_CHANGE));
-			assertTrue(ProjectionState.read(storage).revision() > installedRevision);
-			assertFalse(ProjectionState.read(storage).converging());
+			assertNotEquals(installedDigest, ProjectionMarker.read(storage).treeDigest());
+			assertFalse(ProjectionMarker.read(storage).dirty());
 		} finally {
 			ProjectionAvailability.forget(storage.gameDirectory());
 		}

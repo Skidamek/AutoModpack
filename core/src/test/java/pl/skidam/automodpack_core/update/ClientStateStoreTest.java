@@ -153,12 +153,12 @@ class ClientStateStoreTest {
 	@Test
 	void aRuntimeGuardWriteNeverErasesAConvergingProjection() throws Exception {
 		ClientStorage storage = storage();
-		ProjectionState.converging(storage, "txn", List.of(new ProjectionState.Row("mods/a.jar", "0".repeat(40), 1)));
+		ProjectionMarker.converging(storage, "txn", List.of(new ProjectionMarker.Row("mods/a.jar", "0".repeat(40), 1)));
 
 		UpdateLoopDetector.forRestart(storage).clear();
 		ClientRuntimeStore.writeStandardModsFingerprint(storage, "fingerprint");
 
-		assertTrue(ProjectionState.read(storage).converging(), "a guard write keeps the projection phase");
+		assertTrue(ProjectionMarker.read(storage).dirty(), "a guard write keeps the projection marker dirty");
 	}
 
 	@Test
@@ -167,9 +167,9 @@ class ClientStateStoreTest {
 		Files.createDirectories(storage.runtimeFile().getParent());
 		Files.writeString(storage.runtimeFile(), "{\"schemaVersion\": 1, \"projection\": {\"phase\": \"CONVER", StandardCharsets.UTF_8);
 
-		assertThrows(ProjectionState.UnreadableException.class, () -> ClientRuntimeStore.writeStandardModsFingerprint(storage, "fingerprint"));
+		assertThrows(ProjectionMarker.UnreadableException.class, () -> ClientRuntimeStore.writeStandardModsFingerprint(storage, "fingerprint"));
 
-		assertEquals(ProjectionState.Standing.UNREADABLE, ProjectionState.inspect(storage).standing(), "the gates keep refusing until the projection repair sets it aside");
+		assertEquals(ProjectionMarker.Standing.UNREADABLE, ProjectionMarker.inspect(storage).standing(), "the gates keep refusing until the projection repair sets it aside");
 	}
 
 	private ClientStorage storage() throws Exception {

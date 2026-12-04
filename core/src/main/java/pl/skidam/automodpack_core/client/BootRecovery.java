@@ -17,7 +17,7 @@ import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.GeneratedCopyState;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
 import pl.skidam.automodpack_core.update.ProjectionAvailability;
-import pl.skidam.automodpack_core.update.ProjectionState;
+import pl.skidam.automodpack_core.update.ProjectionMarker;
 import pl.skidam.automodpack_core.update.PublicationSweep;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateDeferredException;
@@ -72,7 +72,7 @@ public final class BootRecovery {
 	}
 
 	/**
-	 * P4 of {@link ProjectionState}: whatever recovery achieved, this boot never runs on owed projection work. A journal
+	 * P4 of {@link ProjectionMarker}: whatever recovery achieved, this boot never runs on owed projection work. A journal
 	 * that still owes it - held paths after the restart budget, a failed replay, a helper that has not finished - keeps
 	 * its PROJECTED phase and is rolled forward by a later run, while this boot gets the complete projection the
 	 * convergence started from, restored from CAS. A restore that cannot finish leaves the state converging, and every
@@ -82,7 +82,7 @@ public final class BootRecovery {
 		try {
 			boolean owed;
 			try {
-				owed = ProjectionState.owed(storage);
+				owed = ProjectionMarker.owed(storage);
 			} catch (IOException physical) {
 				// The writer's read records it and, once it has persisted across a boot, repairs it (P8).
 				owed = true;

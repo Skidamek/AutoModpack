@@ -251,6 +251,11 @@ def ui_gallery(case: TestCase) -> None:
         )
         for gid in ("main", "complementary", "bsl", "minimap", "zoom", "audio"):
             _stage_group_file(case.server.server_dir, gid, f"{gid}-content\n")
+        import zipfile
+        pack_jar = case.server.server_dir / "automodpack" / "host-modpack" / "main" / "mods" / "skyward-example-1.0.0.jar"
+        pack_jar.parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(pack_jar, "w") as zf:
+            zf.writestr("fabric.mod.json", '{"schemaVersion":1,"id":"skyward_example","version":"1.0.0","name":"Skyward Example"}')
 
     render = case.provider.capabilities.rendered_ui
     client = case.client("default")
@@ -329,6 +334,58 @@ def ui_gallery(case: TestCase) -> None:
         if render:
             time.sleep(0.25)
             bridge.screenshot("update_preview")
+        bridge.click(Selector(role="button", key="automodpack.update.apply", enabled=True), timeout=15.0)
+        bridge.wait_until(
+            lambda s: s.get("screenName") in ("RestartScreen", "InstalledModpacksScreen", "ModpackSettingsScreen") or s.get("inWorld"),
+            timeout=120.0,
+            use_gui=False,
+            desc="v2 update applies",
+        )
+        if bridge.state().get("screenName") == "RestartScreen":
+            bridge.click(Selector(role="button", key="automodpack.restart.cancel", enabled=True), timeout=15.0)
+            bridge.wait_until(
+                lambda s: s.get("screenName") in ("TitleScreen", "JoinMultiplayerScreen", "InstalledModpacksScreen", "ModpackSettingsScreen") or s.get("inWorld"),
+                timeout=60.0,
+                use_gui=False,
+                desc="restart prompt dismissed",
+            )
+        if bridge.state().get("screenName") == "TitleScreen":
+            bridge.click(Selector(role="button", key="menu.multiplayer", enabled=True), timeout=15.0)
+            bridge.wait_screen("JoinMultiplayerScreen", timeout=30.0)
+        if bridge.state().get("screenName") == "JoinMultiplayerScreen":
+            bridge.click(Selector(role="button", key="automodpack.packManager.button", enabled=True), timeout=15.0)
+            bridge.wait_screen("InstalledModpacksScreen", timeout=30.0)
+        if bridge.state().get("screenName") == "ModpackSettingsScreen":
+            bridge.click(Selector(role="button", key="automodpack.back", enabled=True), timeout=15.0)
+            bridge.wait_screen("InstalledModpacksScreen", timeout=30.0)
+        bridge.click(Selector(role="button", key="automodpack.management.timelineAndStorage", enabled=True), timeout=15.0)
+        bridge.wait_screen("StateHistoryScreen", timeout=30.0)
+        bridge.wait_until(lambda g: sum(1 for t in _row_texts(g) if "Skyward SMP" in t) >= 2, timeout=20.0, desc="timeline grows after update")
+        bridge.click(Selector(role="other", text="Skyward SMP installed"), timeout=15.0)
+        bridge.assert_layout_clean()
+        if render:
+            time.sleep(0.25)
+            bridge.screenshot("timeline_restore_details")
+        bridge.click(Selector(role="button", key="automodpack.stateHistory.files", enabled=True), timeout=15.0)
+        bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
+        bridge.click(Selector(role="other", text="config/minimap.txt"), timeout=15.0)
+        bridge.assert_layout_clean()
+        if render:
+            time.sleep(0.25)
+            bridge.screenshot("timeline_files")
+        bridge.click(Selector(role="button", key="automodpack.browser.showFolders", enabled=True), timeout=15.0)
+        bridge.assert_layout_clean()
+        if render:
+            time.sleep(0.25)
+            bridge.screenshot("timeline_files_folders")
+        bridge.click(Selector(role="button", key="automodpack.browser.showFlatList", enabled=True), timeout=15.0)
+        bridge.click(Selector(role="button", key="automodpack.browser.showAllFiles", enabled=True), timeout=15.0)
+        bridge.wait_until(lambda s: s.get("screenName") == "ChangeBrowserScreen", timeout=10.0, use_gui=False, desc="all-file view")
+        if render:
+            time.sleep(0.25)
+            bridge.screenshot("timeline_files_all")
+        bridge.click(Selector(role="button", key="automodpack.back", enabled=True), timeout=15.0)
+        bridge.wait_screen("StateHistoryScreen", timeout=30.0)
         client.stop(force=False)
 
     with case.step("stage 8 unverified mods + 2 local client mods and screenshot PackConfirmScreen (unverified rich)"):

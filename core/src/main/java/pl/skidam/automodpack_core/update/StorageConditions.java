@@ -139,8 +139,6 @@ final class StorageConditions {
 	static boolean isLockFailure(IOException exception, boolean windows, long requiredBytes) {
 		if (condition(exception, requiredBytes) != null) return false;
 		for (Throwable current = exception; current != null; current = current.getCause()) {
-			// The projection state is ours alone; no game holds it, so its failures are never a held file (P8).
-			if (current instanceof ProjectionState.UnavailableException) return false;
 			if (current instanceof AccessDeniedException) return windows;
 			if (current instanceof FileSystemException fileSystemException && !definiteNonLock(fileSystemException)) return true;
 		}

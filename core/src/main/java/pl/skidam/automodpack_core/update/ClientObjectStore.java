@@ -552,7 +552,7 @@ public final class ClientObjectStore {
 
 	/** A converging projection's fallback is the tree boot restores when the convergence cannot finish (P4), so its bytes stay. */
 	private static void collectProjectionFallback(ClientStorage storage, ExpectedSizes retained) throws IOException {
-		for (ProjectionState.Row row : ProjectionState.read(storage).fallback()) retained.require(row.sha1(), row.size(), "converging projection fallback");
+		for (ProjectionMarker.Row row : ProjectionMarker.read(storage).fallback()) retained.require(row.sha1(), row.size(), "converging projection fallback");
 	}
 
 	private static void collectRepair(ClientStorage storage, ExpectedSizes retained) throws IOException {

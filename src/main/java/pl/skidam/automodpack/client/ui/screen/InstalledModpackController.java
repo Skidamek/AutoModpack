@@ -3,6 +3,7 @@ package pl.skidam.automodpack.client.ui.screen;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -207,8 +208,8 @@ final class InstalledModpackController {
 		return StateHistory.views(storage);
 	}
 
-	StateHistory.FileGate stateFileGate(UpdatePlan.Root root, String path) throws IOException {
-		return StateHistory.fileRestoreGate(storage, root, path);
+	Map<String, StateHistory.FileGate> stateFileGates(Collection<String> paths) throws IOException {
+		return StateHistory.fileRestoreGates(storage, paths);
 	}
 
 	Path restoreStateFile(long seq, UpdatePlan.Root root, String path) throws IOException {

@@ -1,13 +1,12 @@
 package pl.skidam.automodpack.client.ui.screen;
 
-import java.nio.file.Path;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Future;
 
 import net.minecraft.ChatFormatting;
@@ -25,48 +24,51 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.ListChrome;
 import pl.skidam.automodpack.client.ui.widget.ListControlButton;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
+import pl.skidam.automodpack_core.change.ChangeSet;
+import pl.skidam.automodpack_core.change.PlatformReferences;
+import pl.skidam.automodpack_core.platforms.PlatformCache;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
 import pl.skidam.automodpack_core.screen.ScreenManager;
+import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
+import pl.skidam.automodpack_core.update.ClientStateJournal.Kind;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Snapshot;
+import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.InstanceTree.TrackedFile;
 import pl.skidam.automodpack_core.update.StateHistory;
+import pl.skidam.automodpack_core.update.StateHistory.FileGate;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.ActionAreaLayout;
 
 /**
- * Instance timeline: snapshots this computer lived. Restore checkouts the whole tree. Files shows the parent diff
- * first. Forget drops older snapshots.
+ * Instance timeline: the states this computer lived. Rows name the pack and the change, fold identical neighbours, and
+ * open the shared file browser. Restore checkouts the whole tree. Forget drops older snapshots.
  */
 public final class StateHistoryScreen extends VersionedScreen {
 	private static final int PANEL_WIDTH = 500;
 	private static final int STORAGE_BAR_TOP = 38;
 	private static final int STORAGE_BAR_HEIGHT = 28;
 	private static final int TIMELINE_TOP = 72;
-	private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault());
-
-	private enum Mode {
-		TIMELINE, FILES
-	}
+	private static final int ROW_HEIGHT = 38;
+	private static final int DETAILS_HEIGHT = 36;
 
 	private enum WorkResult {
 		NONE, RESTORED, SAVED
 	}
 
+	/** One visible row: a snapshot, how many identical neighbours it folds, and what its title says. */
+	private record TimelineRow(StateHistory.SnapshotView view, int copies, StateHistory.SnapshotView returnedTo, Pairing pairing) {}
+
 	private final Screen parent;
 	private final InstalledModpackController controller;
 	private final Runnable closedCallback;
 	private List<StateHistory.SnapshotView> views;
+	private List<TimelineRow> rows = List.of();
 	private Long selectedSeq;
-	private String selectedFileKey;
-	private Mode mode = Mode.TIMELINE;
-	private boolean showFullTree;
-	private final Map<String, StateHistory.FileGate> fileGates = new HashMap<>();
 	private RowListWidget timeline;
-	private RowListWidget files;
 	private List<AbstractWidget> timelineButtons;
 	private boolean loading = true;
 	private boolean busy;
@@ -78,6 +80,7 @@ public final class StateHistoryScreen extends VersionedScreen {
 	private ClientObjectStore.StorageReport storageReport;
 	private String storageFeedback;
 	private boolean storageFeedbackWarn;
+	private int detailsTop;
 	private WorkResult result = WorkResult.NONE;
 	private Map<String, String> packNames = Map.of();
 	private Future<?> load;
@@ -92,8 +95,7 @@ public final class StateHistoryScreen extends VersionedScreen {
 	@Override
 	protected void init() {
 		super.init();
-		if (mode == Mode.TIMELINE) initTimeline();
-		else initFiles();
+		initTimeline();
 		if (loading && load == null) load = ScreenManager.background(this::loadEntries);
 	}
 
@@ -135,13 +137,13 @@ public final class StateHistoryScreen extends VersionedScreen {
 		ActionDefinition forget = optionalAction(VersionedText.text(forgetArmed ? "automodpack.stateHistory.forgetArmed" : "automodpack.stateHistory.forgetOlder"), press -> forgetOlder());
 		ActionRow[] rows = {actionRow(ActionAreaLayout.RowKind.AUXILIARY, restore, filesAction, forget),
 				actionRow(ActionAreaLayout.RowKind.FOOTER, secondaryAction(VersionedText.text("automodpack.back"), press -> back()))};
-		int listBottom = actionAreaTop(ActionAreaLayout.FOOTER_RAIL, this.height - 28, rows) - 6;
+		int footerTop = actionAreaTop(ActionAreaLayout.FOOTER_RAIL, this.height - 28, rows);
+		this.detailsTop = footerTop - DETAILS_HEIGHT - 4;
+		int listBottom = detailsTop - 6;
 		List<RowListWidget.Row> listRows = new ArrayList<>();
-		List<Snapshot> newestFirst = reversed();
-		Snapshot selected = selectedEntry();
-		for (Snapshot entry : newestFirst) listRows.add(entryRow(entry));
-		this.timeline = this.addRenderableWidget(new RowListWidget(this.minecraft, this.width, this.height, panelWidth, 0, TIMELINE_TOP, listBottom, 38, listRows, this::select, index -> openFiles()));
-		selectRow(this.timeline, newestFirst, selected);
+		for (TimelineRow row : this.rows) listRows.add(entryRow(row));
+		this.timeline = this.addRenderableWidget(new RowListWidget(this.minecraft, this.width, this.height, panelWidth, 0, TIMELINE_TOP, listBottom, ROW_HEIGHT, listRows, this::select));
+		selectRow(this.rows, selectedSnapshot());
 		this.timelineButtons = this.addActionArea(ActionAreaLayout.FOOTER_RAIL, this.height - 28, rows);
 		updateTimelineButtons();
 	}
@@ -216,100 +218,109 @@ public final class StateHistoryScreen extends VersionedScreen {
 		});
 	}
 
-	/** Selection changes update the actions in place: a rebuild would drop the list's scroll and break double-click detection. */
+	/** Selection changes update the actions in place: a rebuild would drop the list's scroll. */
 	private void updateTimelineButtons() {
 		if (timelineButtons == null) return;
-		Snapshot selected = selectedEntry();
-		StateHistory.Restorability restorability = selected == null ? null : restorability(selected.seq());
+		StateHistory.SnapshotView selected = selectedView();
+		StateHistory.Restorability restorability = selected == null ? null : selected.restorability();
 		boolean timelineLocked = restorability == StateHistory.Restorability.UPDATE_PENDING;
 		timelineButtons.get(0).active = selected != null && restorability == StateHistory.Restorability.READY && !busy;
-		timelineButtons.get(1).active = selected != null && !busy && !timelineLocked;
-		timelineButtons.get(2).active = selected != null && !busy && !timelineLocked && views != null && !views.isEmpty() && selected.seq() != views.get(0).snapshot().seq();
+		timelineButtons.get(1).active = selected != null && !busy;
+		timelineButtons.get(2).active = selected != null && !busy && !timelineLocked && newestSeq() != selected.snapshot().seq();
 		setTooltip(timelineButtons.get(0), restoreTooltip(selected, restorability));
 	}
 
-	private void initFiles() {
-		ActionDefinition restore = primaryAction(VersionedText.text("automodpack.stateHistory.restoreFile"), press -> restoreFile());
-		ActionDefinition save = optionalAction(VersionedText.text("automodpack.stateHistory.saveCopy"), press -> saveFileCopy());
-		ActionDefinition openFolder = optionalAction(VersionedText.text("automodpack.stateHistory.openFolder"), press -> controller.openRecoveredFolder());
-		ActionDefinition all = optionalAction(VersionedText.text(showFullTree ? "automodpack.stateHistory.showDiff" : "automodpack.stateHistory.showAll"), press -> {
-			showFullTree = !showFullTree;
-			super.rebuild();
-		});
-		ActionRow[] rows = {actionRow(ActionAreaLayout.RowKind.AUXILIARY, restore, save, openFolder, all),
-				actionRow(ActionAreaLayout.RowKind.FOOTER, secondaryAction(VersionedText.text("automodpack.back"), press -> showTimeline()))};
-		int listBottom = actionAreaTop(ActionAreaLayout.FOOTER_RAIL, this.height - 28, rows) - 6;
-		List<RowListWidget.Row> listRows = new ArrayList<>();
-		List<TrackedFile> shown = selectedFiles();
-		Map<String, StateHistory.FileDiff> diffsByFile = diffsByFile();
-		for (TrackedFile file : shown) listRows.add(fileRow(file, diffsByFile.get(fileKey(file))));
-		this.files = this.addRenderableWidget(new RowListWidget(this.minecraft, this.width, this.height, this.width - 20, 0, 64, listBottom, 24, listRows, this::pickFile));
-		selectFileRow();
-		TrackedFile selectedFile = selectedFile();
-		StateHistory.FileGate gate = gate(selectedFile);
-		List<AbstractWidget> buttons = this.addActionArea(ActionAreaLayout.FOOTER_RAIL, this.height - 28, rows);
-		boolean timelineLocked = selectedEntry() != null && restorability(selectedEntry().seq()) == StateHistory.Restorability.UPDATE_PENDING;
-		buttons.get(0).active = !busy && gate == StateHistory.FileGate.AVAILABLE && !timelineLocked;
-		buttons.get(1).active = selectedFile != null && !busy;
-		setTooltip(buttons.get(0), timelineLocked ? VersionedText.text("automodpack.stateHistory.restoreUpdatePending") : fileRestoreTooltip(gate));
-	}
-
-	private RowListWidget.Row entryRow(Snapshot entry) {
+	private RowListWidget.Row entryRow(TimelineRow row) {
+		StateHistory.SnapshotView view = row.view();
+		Snapshot entry = view.snapshot();
 		ChatFormatting color = switch (entry.kind()) {
 			case INSTALL, UPDATE, ROLLBACK, RESTORE -> ChatFormatting.GREEN;
 			case LIVE, FILE_RESTORE, REPAIR -> ChatFormatting.YELLOW;
 			case DEACTIVATION, REMOVAL -> ChatFormatting.RED;
 		};
-		MutableComponent title = VersionedText.text("automodpack.stateHistory.kind." + entry.kind().name()).withStyle(color);
-		StateHistory.SnapshotView view = view(entry.seq());
-		List<StateHistory.FileDiff> diffs = view == null ? List.of() : view.diffs();
-		int added = 0, changed = 0, removed = 0;
-		for (StateHistory.FileDiff diff : diffs) {
-			switch (diff.kind()) {
-				case ADDED -> added++;
-				case CHANGED -> changed++;
-				case REMOVED -> removed++;
+		MutableComponent title = eventTitle(row).withStyle(color);
+		Component badge = badge(view);
+		int accent = accent(view);
+		Component tooltip = null;
+		List<StateHistory.FileDiff> changed = byPath(view.diffs());
+		if (changed.size() == 1) {
+			StateHistory.FileDiff diff = changed.get(0);
+			TrackedFile file = diff.after() == null ? diff.before() : diff.after();
+			if (file != null) tooltip = VersionedText.literal(file.path());
+		}
+		return new RowListWidget.Row(List.of(title, VersionedText.literal(summaryLine(row)).withStyle(ChatFormatting.GRAY)), tooltip, null, badge, accent);
+	}
+
+	private MutableComponent eventTitle(TimelineRow row) {
+		StateHistory.SnapshotView view = row.view();
+		Snapshot entry = view.snapshot();
+		String pack = packName(entry.modpackId());
+		if (entry.kind() == Kind.LIVE) {
+			return switch (row.pairing()) {
+				case INSTALL -> VersionedText.text("automodpack.stateHistory.event.beforeInstall", pack);
+				case UPDATE -> VersionedText.text("automodpack.stateHistory.event.beforeUpdate", pack);
+				case REMOVAL -> VersionedText.text("automodpack.stateHistory.event.beforeRemoval", pack);
+				case REPAIR -> VersionedText.text("automodpack.stateHistory.event.beforeRepair", pack);
+				case NONE -> VersionedText.text("automodpack.stateHistory.event.LIVE", pack);
+			};
+		}
+		if (row.returnedTo() != null && returnsToEarlierState(entry.kind()))
+			return VersionedText.text("automodpack.stateHistory.event.backTo", pack, UiFormat.formatInstant(row.returnedTo().snapshot().createdAt()));
+		return VersionedText.text("automodpack.stateHistory.event." + entry.kind().name(), pack);
+	}
+
+	private static boolean returnsToEarlierState(Kind kind) {
+		return switch (kind) {
+			case ROLLBACK, RESTORE, INSTALL, UPDATE -> true;
+			default -> false;
+		};
+	}
+
+	private String summaryLine(TimelineRow row) {
+		StateHistory.SnapshotView view = row.view();
+		String date = UiFormat.formatInstant(view.snapshot().createdAt());
+		List<StateHistory.FileDiff> diffs = byPath(view.diffs());
+		String summary;
+		if (diffs.size() == 1) {
+			StateHistory.FileDiff diff = diffs.get(0);
+			TrackedFile file = diff.after() == null ? diff.before() : diff.after();
+			summary = file == null ? VersionedText.str("automodpack.stateHistory.noFiles") : leafName(file.path());
+		} else if (diffs.isEmpty()) {
+			summary = VersionedText.str(view.tree().files().isEmpty() ? "automodpack.stateHistory.emptyInstance" : "automodpack.stateHistory.noFiles");
+		} else if (view.snapshot().kind() == Kind.REPAIR && allBroughtBack(diffs)) {
+			summary = UiFormat.plural(diffs.size(), "automodpack.stateHistory.putBack").getString();
+		} else {
+			summary = UiFormat.plural(diffs.size(), "automodpack.stateHistory.fileChanges").getString();
+			String breakdown = breakdown(diffs);
+			if (!breakdown.isEmpty()) summary += " (" + breakdown + ")";
+		}
+		if (row.copies() > 1) summary += " · " + UiFormat.plural(row.copies(), "automodpack.stateHistory.copies").getString();
+		return date + " · " + summary;
+	}
+
+	private Component badge(StateHistory.SnapshotView view) {
+		return switch (view.restorability()) {
+			case CURRENT -> {
+				MutableComponent current = VersionedText.text("automodpack.stateHistory.badgeCurrent").withStyle(ChatFormatting.GREEN);
+				if (view.syncOff()) current.append(VersionedText.literal(" · " + VersionedText.str("automodpack.stateHistory.badgeSyncOff")).withStyle(ChatFormatting.YELLOW));
+				yield current;
 			}
-		}
-		int files = view == null ? 0 : view.tree().files().size();
-		String pack = entry.modpackId().isEmpty() ? "" : packNames.getOrDefault(entry.modpackId(), entry.modpackId());
-		String summary = DATE_FORMAT.format(entry.createdAt()) + " · " + pack + " · " + UiFormat.plural(files, "automodpack.stateHistory.entrySummary", added, changed, removed).getString();
-		StateHistory.Restorability state = view == null ? null : view.restorability();
-		Component badge = null;
-		int accent = 0;
-		if (state == StateHistory.Restorability.CURRENT) {
-			badge = VersionedText.text("automodpack.stateHistory.badgeCurrent").withStyle(ChatFormatting.GREEN);
-			accent = 0xFF4CAF50;
-		} else if (state == StateHistory.Restorability.NOT_KEPT) {
-			badge = VersionedText.text("automodpack.stateHistory.badgeNotKept").withStyle(ChatFormatting.GRAY);
-		}
-		return new RowListWidget.Row(List.of(title, VersionedText.literal(summary).withStyle(ChatFormatting.GRAY)), null, null, badge, accent);
+			case READY -> VersionedText.text("automodpack.stateHistory.badgeRestorable").withStyle(ChatFormatting.GREEN);
+			case NOT_KEPT -> VersionedText.text("automodpack.stateHistory.badgeFilesGone").withStyle(ChatFormatting.RED);
+			case UPDATE_PENDING -> VersionedText.text("automodpack.stateHistory.badgeUpdatePending").withStyle(ChatFormatting.YELLOW);
+		};
 	}
 
-	private RowListWidget.Row fileRow(TrackedFile file, StateHistory.FileDiff diff) {
-		MutableComponent title = VersionedText.literal(rootLabel(file.root()) + " · " + file.path()).withStyle(ChatFormatting.WHITE);
-		if (diff != null && diff.broughtBackToPack())
-			return new RowListWidget.Row(List.of(title, VersionedText.text("automodpack.stateHistory.broughtBack").withStyle(ChatFormatting.GRAY)));
-		return new RowListWidget.Row(List.of(title));
+	private static int accent(StateHistory.SnapshotView view) {
+		return switch (view.restorability()) {
+			case CURRENT -> 0xFF4CAF50;
+			case NOT_KEPT -> 0xFFE05252;
+			case UPDATE_PENDING -> 0xFFE0B84C;
+			case READY -> 0;
+		};
 	}
 
-	private Map<String, StateHistory.FileDiff> diffsByFile() {
-		Snapshot selected = selectedEntry();
-		StateHistory.SnapshotView view = selected == null ? null : view(selected.seq());
-		if (view == null) return Map.of();
-		Map<String, StateHistory.FileDiff> diffs = new HashMap<>();
-		for (StateHistory.FileDiff diff : view.diffs()) {
-			TrackedFile side = diff.after() == null ? diff.before() : diff.after();
-			if (side != null) diffs.put(fileKey(side), diff);
-		}
-		return diffs;
-	}
-
-	private static String fileKey(TrackedFile file) {
-		return file.root() + ":" + file.overlayPackId() + ":" + file.path();
-	}
-
-	private MutableComponent restoreTooltip(Snapshot selected, StateHistory.Restorability option) {
+	private MutableComponent restoreTooltip(StateHistory.SnapshotView selected, StateHistory.Restorability option) {
 		if (selected == null) return VersionedText.text("automodpack.stateHistory.restorePickFirst");
 		if (option == null) return VersionedText.text("automodpack.stateHistory.checking");
 		return switch (option) {
@@ -317,22 +328,6 @@ public final class StateHistoryScreen extends VersionedScreen {
 			case CURRENT -> VersionedText.text("automodpack.stateHistory.restoreCurrent");
 			case NOT_KEPT -> VersionedText.text("automodpack.stateHistory.restoreNotKept");
 			case UPDATE_PENDING -> VersionedText.text("automodpack.stateHistory.restoreUpdatePending");
-		};
-	}
-
-	private StateHistory.FileGate gate(TrackedFile file) {
-		Snapshot selected = selectedEntry();
-		if (selected == null || file == null) return null;
-		return fileGates.get(gateKey(selected, file));
-	}
-
-	private MutableComponent fileRestoreTooltip(StateHistory.FileGate gate) {
-		if (gate == null) return VersionedText.text("automodpack.stateHistory.restorePickFirst");
-		return switch (gate) {
-			case AVAILABLE -> VersionedText.text("automodpack.stateHistory.restoreFileReady");
-			case NOT_GAME_DIR -> VersionedText.text("automodpack.stateHistory.restoreFileManaged");
-			case OWNED -> VersionedText.text("automodpack.stateHistory.restoreFileOwned");
-			case PROTECTED -> VersionedText.text("automodpack.stateHistory.restoreFileProtected");
 		};
 	}
 
@@ -358,81 +353,86 @@ public final class StateHistoryScreen extends VersionedScreen {
 		storageReport = report;
 		loading = false;
 		load = null;
-		if (selectedSeq == null && !loaded.isEmpty()) selectedSeq = loaded.get(loaded.size() - 1).snapshot().seq();
-		super.rebuild();
-		if (mode == Mode.FILES) resolveFileGate(selectedFile());
-	}
-
-	private void pickFile(int index) {
-		List<TrackedFile> shown = selectedFiles();
-		if (index < 0 || index >= shown.size() || selectedEntry() == null) return;
-		selectedFileKey = gateKey(selectedEntry(), shown.get(index));
-		resolveFileGate(shown.get(index));
+		rows = buildRows(loaded);
+		boolean keepSelection = selectedSeq != null && rows.stream().anyMatch(row -> row.view().snapshot().seq() == selectedSeq);
+		if (!keepSelection) selectedSeq = rows.isEmpty() ? null : rows.get(0).view().snapshot().seq();
 		super.rebuild();
 	}
 
-	private void resolveFileGate(TrackedFile file) {
-		Snapshot selected = selectedEntry();
-		if (selected == null || file == null || fileGates.containsKey(gateKey(selected, file))) return;
-		ScreenManager.background(() -> {
-			try {
-				StateHistory.FileGate gate = controller.stateFileGate(file.root(), file.path());
-				this.minecraft.execute(() -> {
-					if (closed) return;
-					fileGates.put(gateKey(selected, file), gate);
-					super.rebuild();
-				});
-			} catch (Exception e) {
-				this.minecraft.execute(() -> fail(e));
+	private static List<TimelineRow> buildRows(List<StateHistory.SnapshotView> views) {
+		if (views.isEmpty()) return List.of();
+		Snapshot head = views.get(views.size() - 1).snapshot();
+		List<StateHistory.SnapshotView> visible = new ArrayList<>();
+		for (StateHistory.SnapshotView view : views) {
+			Snapshot snapshot = view.snapshot();
+			if (snapshot.kind() == Kind.LIVE && snapshot.treeSha1().equals(head.treeSha1())) continue;
+			visible.add(view);
+		}
+		List<TimelineRow> newestFirst = new ArrayList<>();
+		for (int index = visible.size() - 1; index >= 0; index--) {
+			StateHistory.SnapshotView view = visible.get(index);
+			if (!newestFirst.isEmpty()) {
+				TimelineRow previous = newestFirst.get(newestFirst.size() - 1);
+				if (previous.view().snapshot().treeSha1().equals(view.snapshot().treeSha1())) {
+					newestFirst.set(newestFirst.size() - 1, new TimelineRow(previous.view(), previous.copies() + 1, previous.returnedTo(), previous.pairing()));
+					continue;
+				}
 			}
-		});
-	}
-
-	private static String gateKey(Snapshot entry, TrackedFile file) {
-		return entry.seq() + ":" + file.root() + ":" + file.overlayPackId() + ":" + file.path();
-	}
-
-	/** The destructive commands fire on the second press only; changing the selection or starting other work disarms them. */
-	private void restoreState() {
-		Snapshot entry = selectedEntry();
-		if (entry == null || restorability(entry.seq()) != StateHistory.Restorability.READY || busy) return;
-		if (!restoreArmed) {
-			restoreArmed = true;
-			forgetArmed = false;
-			super.rebuild();
-			return;
+			newestFirst.add(new TimelineRow(view, 1, returnedTo(views, view), pairedKind(views, view)));
 		}
-		beginWork();
-		controller.restoreState(entry, this::refreshAfterMutation);
+		return List.copyOf(newestFirst);
 	}
 
-	private void forgetOlder() {
-		Snapshot entry = selectedEntry();
-		if (entry == null || busy || views == null || views.isEmpty() || entry.seq() == views.get(0).snapshot().seq()) return;
-		if (restorability(entry.seq()) == StateHistory.Restorability.UPDATE_PENDING) return;
-		if (!forgetArmed) {
-			forgetArmed = true;
-			restoreArmed = false;
-			super.rebuild();
-			return;
+	private enum Pairing {
+		NONE, INSTALL, UPDATE, REMOVAL, REPAIR
+	}
+
+	private static Pairing pairedKind(List<StateHistory.SnapshotView> views, StateHistory.SnapshotView view) {
+		if (view.snapshot().kind() != Kind.LIVE) return Pairing.NONE;
+		String transactionId = view.snapshot().transactionId();
+		for (StateHistory.SnapshotView candidate : views) {
+			if (candidate.snapshot().seq() == view.snapshot().seq()) continue;
+			if (!candidate.snapshot().transactionId().equals(transactionId)) continue;
+			if (candidate.snapshot().kind() == Kind.LIVE) continue;
+			return switch (candidate.snapshot().kind()) {
+				case INSTALL -> Pairing.INSTALL;
+				case REMOVAL, DEACTIVATION -> Pairing.REMOVAL;
+				case REPAIR -> Pairing.REPAIR;
+				default -> Pairing.UPDATE;
+			};
 		}
-		beginWork();
-		controller.forgetOlderThan(entry.seq(), this::refreshAfterMutation);
+		return Pairing.NONE;
 	}
 
-	private void restoreFile() {
-		TrackedFile file = selectedFile();
-		if (file == null || busy) return;
-		if (selectedEntry() != null && restorability(selectedEntry().seq()) == StateHistory.Restorability.UPDATE_PENDING) return;
-		beginWork();
-		runFileOp(() -> controller.restoreStateFile(selectedEntry().seq(), file.root(), file.path()), WorkResult.RESTORED);
+	private static StateHistory.SnapshotView returnedTo(List<StateHistory.SnapshotView> views, StateHistory.SnapshotView view) {
+		if (!returnsToEarlierState(view.snapshot().kind())) return null;
+		StateHistory.SnapshotView returned = null;
+		for (StateHistory.SnapshotView candidate : views) {
+			if (candidate.snapshot().seq() >= view.snapshot().seq()) break;
+			if (candidate.snapshot().treeSha1().equals(view.snapshot().treeSha1())) returned = candidate;
+		}
+		return returned;
 	}
 
-	private void saveFileCopy() {
-		TrackedFile file = selectedFile();
-		if (file == null || busy) return;
-		beginWork();
-		runFileOp(() -> controller.saveStateFileCopy(selectedEntry().seq(), file.root(), file.overlayPackId(), file.path()), WorkResult.SAVED);
+	private static boolean allBroughtBack(List<StateHistory.FileDiff> diffs) {
+		for (StateHistory.FileDiff diff : diffs) if (!diff.broughtBackToPack()) return false;
+		return !diffs.isEmpty();
+	}
+
+	private static String breakdown(List<StateHistory.FileDiff> diffs) {
+		int added = 0, changed = 0, removed = 0;
+		for (StateHistory.FileDiff diff : diffs) {
+			switch (diff.kind()) {
+				case ADDED -> added++;
+				case CHANGED -> changed++;
+				case REMOVED -> removed++;
+			}
+		}
+		List<String> parts = new ArrayList<>();
+		if (added > 0) parts.add(UiFormat.plural(added, "automodpack.stateHistory.added").getString());
+		if (changed > 0) parts.add(UiFormat.plural(changed, "automodpack.stateHistory.changed").getString());
+		if (removed > 0) parts.add(UiFormat.plural(removed, "automodpack.stateHistory.removed").getString());
+		return parts.size() < 2 ? "" : String.join(", ", parts);
 	}
 
 	/** Starts a mutation: the working line replaces any stale result line, so the two never draw over each other. */
@@ -444,15 +444,126 @@ public final class StateHistoryScreen extends VersionedScreen {
 		super.rebuild();
 	}
 
-	private void runFileOp(StateOperation operation, WorkResult done) {
+	/** The destructive commands fire on the second press only; changing the selection or starting other work disarms them. */
+	private void restoreState() {
+		StateHistory.SnapshotView entry = selectedView();
+		if (entry == null || entry.restorability() != StateHistory.Restorability.READY || busy) return;
+		if (!restoreArmed) {
+			restoreArmed = true;
+			forgetArmed = false;
+			super.rebuild();
+			return;
+		}
+		beginWork();
+		controller.restoreState(entry.snapshot(), this::refreshAfterMutation);
+	}
+
+	private void forgetOlder() {
+		StateHistory.SnapshotView entry = selectedView();
+		if (entry == null || busy || views == null || newestSeq() == entry.snapshot().seq()) return;
+		if (entry.restorability() == StateHistory.Restorability.UPDATE_PENDING) return;
+		if (!forgetArmed) {
+			forgetArmed = true;
+			restoreArmed = false;
+			super.rebuild();
+			return;
+		}
+		beginWork();
+		controller.forgetOlderThan(entry.snapshot().seq(), this::refreshAfterMutation);
+	}
+
+	/** Opens the shared browser for this snapshot's changes, with restore and save copy for the player's own files. */
+	private void openFiles() {
+		StateHistory.SnapshotView view = selectedView();
+		if (view == null) return;
+		ChangeSet changes = view.changes();
+		ChangeSet allFiles = view.allFiles();
+		List<TrackedFile> gameDirFiles = new ArrayList<>();
+		Map<String, TrackedFile> filesByPath = new HashMap<>();
+		for (TrackedFile file : view.tree().files()) {
+			TrackedFile current = filesByPath.get(file.path());
+			if (current == null || file.root() == Root.GAME_DIR) filesByPath.put(file.path(), file);
+			if (file.root() == Root.GAME_DIR) gameDirFiles.add(file);
+		}
+		List<String> gameDirPaths = gameDirFiles.stream().map(TrackedFile::path).toList();
+		Set<String> broughtBack = new HashSet<>();
+		for (StateHistory.FileDiff diff : view.diffs()) {
+			if (!diff.broughtBackToPack()) continue;
+			TrackedFile file = diff.after() == null ? diff.before() : diff.after();
+			if (file != null) broughtBack.add(file.path());
+		}
+		long seq = view.snapshot().seq();
+		String heading = VersionedText.str("automodpack.stateHistory.filesTitle", packName(view.snapshot().modpackId()));
 		ScreenManager.background(() -> {
-			try {
-				operation.run();
+			try (PlatformCache platform = PlatformCache.open(ClientStorage.open(GameDirectory.current()).platformCacheFile())) {
+				ChangeSet referenced = PlatformReferences.withCachedReferences(changes, platform);
+				ChangeSet referencedAll = PlatformReferences.withCachedReferences(allFiles, platform);
+				Map<String, FileGate> gates = gameDirPaths.isEmpty() ? Map.of() : controller.stateFileGates(gameDirPaths);
 				this.minecraft.execute(() -> {
 					if (closed) return;
-					result = done;
-					busy = false;
+					ChangeBrowserScreen browser = new ChangeBrowserScreen(this, VersionedText.literal(heading), VersionedText.text("automodpack.stateHistory.filesDescription"),
+							referenced, Map.of(), null, List.of(), 0, "").withAllFiles(referencedAll).withBroughtBack(broughtBack);
+					ChangeBrowserScreen.BrowserFileAction save = saveFileAction(browser, seq, filesByPath);
+					if (!gameDirFiles.isEmpty()) browser.withFileActions(restoreFileAction(seq, gates), save);
+					else if (!view.tree().files().isEmpty()) browser.withFileActions(null, save);
+					ScreenImpl.setScreen(browser);
+				});
+			} catch (Exception e) {
+				this.minecraft.execute(() -> fail(e));
+			}
+		});
+	}
+
+	private ChangeBrowserScreen.BrowserFileAction restoreFileAction(long seq, Map<String, FileGate> gates) {
+		return new ChangeBrowserScreen.BrowserFileAction(VersionedText.text("automodpack.browser.restoreFile"),
+				path -> gates.get(path) == FileGate.AVAILABLE,
+				path -> fileRestoreReason(gates.get(path)),
+				path -> restoreFileFromBrowser(seq, path));
+	}
+
+	private ChangeBrowserScreen.BrowserFileAction saveFileAction(ChangeBrowserScreen browser, long seq, Map<String, TrackedFile> filesByPath) {
+		return new ChangeBrowserScreen.BrowserFileAction(VersionedText.text("automodpack.browser.saveCopy"),
+				filesByPath::containsKey,
+				path -> filesByPath.containsKey(path) ? null : VersionedText.text("automodpack.browser.saveCopyMissing"),
+				path -> saveFileFromBrowser(browser, seq, filesByPath.get(path)));
+	}
+
+	private static Component fileRestoreReason(FileGate gate) {
+		if (gate == null) return VersionedText.text("automodpack.browser.restoreFileManaged");
+		return switch (gate) {
+			case AVAILABLE -> VersionedText.text("automodpack.browser.restoreFileReady");
+			case NOT_GAME_DIR -> VersionedText.text("automodpack.browser.restoreFileManaged");
+			case OWNED -> VersionedText.text("automodpack.browser.restoreFileOwned");
+			case PROTECTED -> VersionedText.text("automodpack.browser.restoreFileProtected");
+		};
+	}
+
+	private void restoreFileFromBrowser(long seq, String path) {
+		if (busy || closed) return;
+		ScreenManager.background(() -> {
+			try {
+				controller.restoreStateFile(seq, Root.GAME_DIR, path);
+				this.minecraft.execute(() -> {
+					if (closed) return;
+					result = WorkResult.RESTORED;
+					ScreenImpl.setScreen(this);
 					refreshAfterMutation();
+				});
+			} catch (Exception e) {
+				this.minecraft.execute(() -> fail(e));
+			}
+		});
+	}
+
+	private void saveFileFromBrowser(ChangeBrowserScreen browser, long seq, TrackedFile file) {
+		if (file == null || closed) return;
+		ScreenManager.background(() -> {
+			try {
+				controller.saveStateFileCopy(seq, file.root(), file.overlayPackId(), file.path());
+				this.minecraft.execute(() -> {
+					if (closed) return;
+					result = WorkResult.SAVED;
+					browser.fileActionFinished(VersionedText.text("automodpack.stateHistory.savedTo"));
 				});
 			} catch (Exception e) {
 				this.minecraft.execute(() -> fail(e));
@@ -463,8 +574,6 @@ public final class StateHistoryScreen extends VersionedScreen {
 	private void refreshAfterMutation() {
 		if (closed) return;
 		busy = false;
-		fileGates.clear();
-		selectedFileKey = null;
 		loading = true;
 		load = ScreenManager.background(this::loadEntries);
 		super.rebuild();
@@ -477,23 +586,9 @@ public final class StateHistoryScreen extends VersionedScreen {
 		ScreenManager.failure(FailureRequest.of(exception, "automodpack.error.storage", FailureCategory.STORAGE, FailureDestination.CURRENT_SCREEN, null));
 	}
 
-	private void openFiles() {
-		if (selectedEntry() == null) return;
-		mode = Mode.FILES;
-		showFullTree = false;
-		selectedFileKey = null;
-		super.rebuild();
-	}
-
-	private void showTimeline() {
-		mode = Mode.TIMELINE;
-		super.rebuild();
-	}
-
 	private void select(int index) {
-		List<Snapshot> newestFirst = reversed();
-		if (index < 0 || index >= newestFirst.size()) return;
-		selectedSeq = newestFirst.get(index).seq();
+		if (index < 0 || index >= rows.size()) return;
+		selectedSeq = rows.get(index).view().snapshot().seq();
 		if (restoreArmed || forgetArmed) {
 			restoreArmed = false;
 			forgetArmed = false;
@@ -503,66 +598,39 @@ public final class StateHistoryScreen extends VersionedScreen {
 		updateTimelineButtons();
 	}
 
-	private Snapshot selectedEntry() {
-		StateHistory.SnapshotView view = selectedSeq == null ? null : view(selectedSeq);
+	private StateHistory.SnapshotView selectedView() {
+		if (selectedSeq == null || views == null) return null;
+		for (StateHistory.SnapshotView view : views) if (view.snapshot().seq() == selectedSeq) return view;
+		return null;
+	}
+
+	private Snapshot selectedSnapshot() {
+		StateHistory.SnapshotView view = selectedView();
 		return view == null ? null : view.snapshot();
 	}
 
-	private StateHistory.SnapshotView view(long seq) {
-		if (views == null) return null;
-		return views.stream().filter(entry -> entry.snapshot().seq() == seq).findFirst().orElse(null);
+	private long newestSeq() {
+		return rows.isEmpty() ? -1 : rows.get(0).view().snapshot().seq();
 	}
 
-	private StateHistory.Restorability restorability(long seq) {
-		StateHistory.SnapshotView view = view(seq);
-		return view == null ? null : view.restorability();
-	}
-
-	private void selectRow(RowListWidget list, List<Snapshot> newestFirst, Snapshot selected) {
-		if (selected == null || newestFirst.isEmpty()) return;
-		int index = newestFirst.indexOf(selected);
-		if (index < 0) return;
-		list.setSelected(list.children().get(index));
-	}
-
-	private void selectFileRow() {
-		if (files == null || selectedFileKey == null || selectedEntry() == null) return;
-		List<TrackedFile> shown = selectedFiles();
-		for (int index = 0; index < shown.size(); index++) {
-			if (selectedFileKey.equals(gateKey(selectedEntry(), shown.get(index)))) {
-				files.setSelected(files.children().get(index));
+	private void selectRow(List<TimelineRow> rows, Snapshot selected) {
+		if (selected == null || rows.isEmpty()) return;
+		for (int index = 0; index < rows.size(); index++) {
+			if (rows.get(index).view().snapshot().seq() == selected.seq()) {
+				timeline.setSelected(timeline.children().get(index));
 				return;
 			}
 		}
 	}
 
-	private List<Snapshot> reversed() {
-		List<Snapshot> newestFirst = new ArrayList<>();
-		if (views != null) for (StateHistory.SnapshotView view : views) newestFirst.add(view.snapshot());
-		Collections.reverse(newestFirst);
-		return newestFirst;
+	private String packName(String modpackId) {
+		if (modpackId == null || modpackId.isEmpty()) return VersionedText.str("automodpack.stateHistory.noPack");
+		return packNames.getOrDefault(modpackId, modpackId);
 	}
 
-	private List<TrackedFile> selectedFiles() {
-		StateHistory.SnapshotView view = selectedSeq == null ? null : view(selectedSeq);
-		if (view == null) return List.of();
-		if (showFullTree) return view.tree().files();
-		List<TrackedFile> files = new ArrayList<>();
-		for (StateHistory.FileDiff diff : view.diffs()) files.add(diff.after() == null ? diff.before() : diff.after());
-		return files;
-	}
-
-	private TrackedFile selectedFile() {
-		List<TrackedFile> shown = selectedFiles();
-		if (shown.isEmpty() || selectedEntry() == null) return null;
-		if (selectedFileKey != null) {
-			for (TrackedFile file : shown) if (selectedFileKey.equals(gateKey(selectedEntry(), file))) return file;
-		}
-		return null;
-	}
-
-	private String rootLabel(Root root) {
-		return VersionedText.str("automodpack.stateHistory.root." + root.name());
+	private static String leafName(String path) {
+		int separator = path.lastIndexOf('/');
+		return separator < 0 ? path : path.substring(separator + 1);
 	}
 
 	private void back() {
@@ -583,51 +651,91 @@ public final class StateHistoryScreen extends VersionedScreen {
 		int left = panelLeft(PANEL_WIDTH);
 		int width = panelWidth(PANEL_WIDTH);
 		drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.management.timelineAndStorage").withStyle(ChatFormatting.BOLD), this.width / 2, 10, TextColors.WHITE);
-		String subtitle = loading
-				? VersionedText.str("automodpack.stateHistory.loading")
-				: mode == Mode.TIMELINE
-						? VersionedText.str("automodpack.stateHistory.shortDescription")
-						: VersionedText.str("automodpack.stateHistory.filesDescription", selectedFiles().size());
+		String subtitle = loading ? VersionedText.str("automodpack.stateHistory.loading") : VersionedText.str("automodpack.stateHistory.shortDescription");
 		drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, subtitle, width)).withStyle(ChatFormatting.GRAY), this.width / 2, 23, TextColors.WHITE);
 
-		if (mode == Mode.TIMELINE) {
-			ListChrome.drawPanel(matrices, left, STORAGE_BAR_TOP, left + width, STORAGE_BAR_TOP + STORAGE_BAR_HEIGHT, 0);
-			String barText;
-			ChatFormatting barColor = ChatFormatting.WHITE;
-			if (isBusyVisible()) {
-				barText = VersionedText.str("automodpack.stateHistory.working");
-				barColor = ChatFormatting.YELLOW;
-			} else if (storageFeedback != null) {
-				barText = storageFeedback;
-				barColor = storageFeedbackWarn ? ChatFormatting.YELLOW : ChatFormatting.GREEN;
-			} else if (storageReport != null) {
-				barText = VersionedText.str("automodpack.storage.barSummary", UiFormat.formatSize(storageReport.objectBytes()), views == null ? 0 : views.size());
-			} else {
-				barText = VersionedText.str("automodpack.stateHistory.loading");
-				barColor = ChatFormatting.GRAY;
-			}
-			int maxBarText = Math.max(40, width - 220);
-			drawTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, barText, maxBarText)).withStyle(barColor), left + 8,
-					STORAGE_BAR_TOP + (STORAGE_BAR_HEIGHT - this.font.lineHeight) / 2, TextColors.WHITE);
-			if (!loading && views != null && views.isEmpty())
-				drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.stateHistory.empty").withStyle(ChatFormatting.GRAY), this.width / 2, TIMELINE_TOP + 24, TextColors.WHITE);
+		ListChrome.drawPanel(matrices, left, STORAGE_BAR_TOP, left + width, STORAGE_BAR_TOP + STORAGE_BAR_HEIGHT, 0);
+		String barText;
+		ChatFormatting barColor = ChatFormatting.WHITE;
+		if (isBusyVisible()) {
+			barText = VersionedText.str("automodpack.stateHistory.working");
+			barColor = ChatFormatting.YELLOW;
+		} else if (storageFeedback != null) {
+			barText = storageFeedback;
+			barColor = storageFeedbackWarn ? ChatFormatting.YELLOW : ChatFormatting.GREEN;
+		} else if (storageReport != null) {
+			barText = VersionedText.str("automodpack.storage.barSummary", UiFormat.formatSize(storageReport.objectBytes()), views == null ? 0 : views.size());
+		} else {
+			barText = VersionedText.str("automodpack.stateHistory.loading");
+			barColor = ChatFormatting.GRAY;
 		}
-		if (result != WorkResult.NONE)
-			drawTextWithShadow(matrices, this.font, VersionedText.text(result == WorkResult.RESTORED ? "automodpack.stateHistory.restoredTo" : "automodpack.stateHistory.savedTo").withStyle(ChatFormatting.GREEN),
-					left + width - this.font.width(VersionedText.text(result == WorkResult.RESTORED ? "automodpack.stateHistory.restoredTo" : "automodpack.stateHistory.savedTo")), 12, TextColors.WHITE);
+		int maxBarText = Math.max(40, width - 220);
+		drawTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, barText, maxBarText)).withStyle(barColor), left + 8,
+				STORAGE_BAR_TOP + (STORAGE_BAR_HEIGHT - this.font.lineHeight) / 2, TextColors.WHITE);
+		if (!loading && views != null && views.isEmpty())
+			drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.stateHistory.empty").withStyle(ChatFormatting.GRAY), this.width / 2, TIMELINE_TOP + 24, TextColors.WHITE);
+		drawDetailsBand(matrices, left, width);
+		if (result != WorkResult.NONE) {
+			String key = result == WorkResult.RESTORED ? "automodpack.stateHistory.restoredTo" : "automodpack.stateHistory.savedTo";
+			drawTextWithShadow(matrices, this.font, VersionedText.text(key).withStyle(ChatFormatting.GREEN), left + width - this.font.width(VersionedText.text(key)), 12, TextColors.WHITE);
+		}
+	}
+
+	private void drawDetailsBand(VersionedMatrices matrices, int left, int width) {
+		StateHistory.SnapshotView view = selectedView();
+		int accent = view == null ? 0 : accent(view);
+		ListChrome.drawPanel(matrices, left, detailsTop, left + width, detailsTop + DETAILS_HEIGHT, accent);
+		if (view == null) {
+			drawTextWithShadow(matrices, this.font, VersionedText.text("automodpack.stateHistory.details.pick").withStyle(ChatFormatting.GRAY), left + 8, detailsTop + 8, TextColors.WHITE);
+			return;
+		}
+		MutableComponent headline = VersionedText.literal("");
+		ChatFormatting color = ChatFormatting.WHITE;
+		switch (view.restorability()) {
+			case UPDATE_PENDING -> {
+				headline = VersionedText.text("automodpack.stateHistory.details.pending");
+				color = ChatFormatting.YELLOW;
+			}
+			case CURRENT -> {
+				headline = VersionedText.text("automodpack.stateHistory.details.current");
+				color = ChatFormatting.GREEN;
+			}
+			case NOT_KEPT -> {
+				headline = UiFormat.plural(view.missingObjects(), "automodpack.stateHistory.details.missing");
+				color = ChatFormatting.RED;
+			}
+			case READY -> {
+				if (view.restoreDiff().isEmpty()) {
+					headline = VersionedText.text("automodpack.stateHistory.details.identity");
+				} else {
+					headline = VersionedText.text("automodpack.stateHistory.details.restore", restoreSummary(byPath(view.restoreDiff())));
+				}
+			}
+		}
+		drawTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, headline.getString(), width - 16)).withStyle(color), left + 8, detailsTop + 6, TextColors.WHITE);
+		String stored = UiFormat.plural(view.tree().files().stream().map(TrackedFile::path).distinct().count(), "automodpack.stateHistory.details.stored", UiFormat.formatSize(view.treeBytes())).getString();
+		drawTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, stored, width - 16)).withStyle(ChatFormatting.GRAY), left + 8, detailsTop + 17, TextColors.WHITE);
+	}
+
+	/** One diff per path, the game-directory copy first: an editable file's overlay default is the same file to the player. */
+	private static List<StateHistory.FileDiff> byPath(List<StateHistory.FileDiff> diffs) {
+		Map<String, StateHistory.FileDiff> byPath = new LinkedHashMap<>();
+		for (StateHistory.FileDiff diff : diffs) {
+			TrackedFile file = diff.after() == null ? diff.before() : diff.after();
+			if (file == null) continue;
+			if (file.root() == Root.GAME_DIR || !byPath.containsKey(file.path())) byPath.put(file.path(), diff);
+		}
+		return List.copyOf(byPath.values());
+	}
+
+	private static String restoreSummary(List<StateHistory.FileDiff> diffs) {
+		String count = UiFormat.plural(diffs.size(), "automodpack.stateHistory.fileCount").getString();
+		String breakdown = breakdown(diffs);
+		return breakdown.isEmpty() ? count : count + " (" + breakdown + ")";
 	}
 
 	@Override
 	public void onClose() {
-		if (mode == Mode.FILES) {
-			showTimeline();
-			return;
-		}
 		back();
-	}
-
-	@FunctionalInterface
-	private interface StateOperation {
-		Path run() throws Exception;
 	}
 }

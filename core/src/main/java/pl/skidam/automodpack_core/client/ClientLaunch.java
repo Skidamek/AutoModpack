@@ -165,7 +165,7 @@ public final class ClientLaunch {
 		}
 	}
 
-	/** Whether {@code active/} should load this boot: the directory exists, its projection state is settled, and selected does not disagree with active-state. */
+	/** Whether {@code active/} should load this boot: the directory exists, its projection marker is clean, and the active state is present. */
 	private boolean hasActiveProjection() throws IOException {
 		if (!Files.isDirectory(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS)) return false;
 		ProjectionAvailability.Refusal refusal = ProjectionAvailability.loadRefusal(storage);

@@ -21,7 +21,7 @@ public final class StoragePaths {
 	public static final Path RECOVERED_DIR = AUTOMODPACK_DIR.resolve("recovered");
 	/** Durable client instance state: active pack pointer, selections, relay consents, pending install, overlay tombstones, and compaction receipts. */
 	public static final Path CLIENT_STATE_FILE = CLIENT_DIR.resolve("state.json");
-	/** Transient/rebuildable client runtime state: projection phase, relaunch guard, loop guards, and generated-copies index. */
+	/** Transient/rebuildable client runtime state: projection marker, relaunch guard, loop guards, and generated-copies index. */
 	public static final Path CLIENT_RUNTIME_FILE = CLIENT_DIR.resolve("runtime.json");
 	public static final Path CLIENT_TRANSACTION_FILE = CLIENT_DIR.resolve("update-transaction.json");
 	public static final Path CLIENT_REPAIR_FILE = CLIENT_DIR.resolve("repair.json");
@@ -32,8 +32,6 @@ public final class StoragePaths {
 	public static final Path LEGACY_CLIENT_SELECTION_FILE = CLIENT_DIR.resolve("selections.json");
 	public static final Path LEGACY_CLIENT_RELAY_FILE = CLIENT_DIR.resolve("relayed-packs.json");
 	public static final Path LEGACY_CLIENT_PENDING_INSTALL_FILE = CLIENT_DIR.resolve("pending-install.json");
-	public static final Path LEGACY_CLIENT_PROJECTION_STATE_FILE = CLIENT_DIR.resolve("projection-state.json");
-	public static final Path LEGACY_CLIENT_PROJECTION_RELAUNCH_FILE = CLIENT_DIR.resolve("projection-relaunch.json");
 	public static final Path LEGACY_CLIENT_RESTART_LOOP_STATE_FILE = CLIENT_DIR.resolve("restart-state.json");
 	public static final Path LEGACY_CLIENT_STUCK_TRANSACTION_STATE_FILE = CLIENT_DIR.resolve("stuck-transaction-state.json");
 	public static final Path LEGACY_CLIENT_GENERATED_COPIES_FILE = CLIENT_DIR.resolve("generated-copies.json");

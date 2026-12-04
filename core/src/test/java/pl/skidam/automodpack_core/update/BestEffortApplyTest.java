@@ -115,7 +115,7 @@ class BestEffortApplyTest {
 		assertFalse(Files.exists(fixture.storage.activePath("mods/old.jar")));
 		assertEquals(fixture.target.packTarget().contentToken(), fixture.storage.readActiveState().contentToken);
 		assertTrue(fixture.storage.readOverlayState(PACK).deletedPaths.isEmpty());
-		assertFalse(ProjectionState.read(fixture.storage).converging());
+		assertFalse(ProjectionMarker.read(fixture.storage).dirty());
 		assertInstanceOf(UpdateCommit.Idle.class, UpdateTestFixtures.commits(fixture.storage).run(new UpdateCommit.Recover(null)));
 	}
 
@@ -152,7 +152,7 @@ class BestEffortApplyTest {
 			assertFalse(Files.exists(fixture.storage.activePath(CONFIG)));
 		}
 		UpdateJournal.Cursor owed = new UpdateJournal(fixture.storage).read();
-		if (ProjectionState.read(fixture.storage).converging()) assertEquals(UpdateTransaction.Phase.PROJECTED, owed.phase(), "PROJECTED is durable before the first projection write");
+		if (ProjectionMarker.read(fixture.storage).dirty()) assertEquals(UpdateTransaction.Phase.PROJECTED, owed.phase(), "PROJECTED is durable before the first projection write");
 
 		assertInstanceOf(UpdateCommit.Applied.class, UpdateTestFixtures.commits(fixture.storage).run(new UpdateCommit.Recover(null)));
 		assertArrayEquals(LF, Files.readAllBytes(fixture.storage.activePath(CONFIG)));
@@ -210,7 +210,7 @@ class BestEffortApplyTest {
 		UpdateCommit inGame = HeldFiles.inGame(fixture.storage, path -> path.equals(fixture.storage.activePath("mods/old.jar")));
 
 		assertInstanceOf(UpdateCommit.Deferred.class, inGame.run(new UpdateCommit.Fresh(() -> built(fixture.storage, fixture.plan, fixture.target), null)));
-		assertTrue(ProjectionState.read(fixture.storage).converging());
+		assertTrue(ProjectionMarker.read(fixture.storage).dirty());
 		assertNotNull(ProjectionAvailability.stateStanding(fixture.storage.gameDirectory()).reason());
 		assertNull(ProjectionAvailability.loadableModsDirectory(fixture.storage.gameDirectory()));
 		ProjectionAvailability.forget(fixture.storage.gameDirectory());
@@ -241,7 +241,7 @@ class BestEffortApplyTest {
 		Fixture fixture = twoGenerations();
 		HeldFiles.inGame(fixture.storage, path -> path.equals(fixture.storage.activePath("mods/old.jar")))
 				.run(new UpdateCommit.Fresh(() -> built(fixture.storage, fixture.plan, fixture.target), null));
-		assertTrue(ProjectionState.read(fixture.storage).converging());
+		assertTrue(ProjectionMarker.read(fixture.storage).dirty());
 
 		assertNotNull(PublicationSweep.retireJournal(fixture.storage));
 
@@ -324,14 +324,14 @@ class BestEffortApplyTest {
 		UpdatePlan firstPlan = stackedPlan(storage, installed, first);
 		assertInstanceOf(UpdateCommit.Deferred.class, HeldFiles.inGame(storage, path -> path.equals(storage.activePath(MANAGED)))
 				.run(new UpdateCommit.Fresh(() -> built(storage, firstPlan, first.target), null)));
-		List<ProjectionState.Row> fallback = ProjectionState.read(storage).fallback();
+		List<ProjectionMarker.Row> fallback = ProjectionMarker.read(storage).fallback();
 		assertFalse(fallback.isEmpty());
 
 		Generation second = generation(storage, first, 2, 2);
 		UpdatePlan secondPlan = stackedPlan(storage, first, second);
 		assertInstanceOf(UpdateCommit.Deferred.class, HeldFiles.inGame(storage, path -> path.equals(storage.activePath(MANAGED)))
 				.run(new UpdateCommit.Fresh(() -> built(storage, secondPlan, second.target), null)));
-		assertEquals(fallback, ProjectionState.read(storage).fallback(), "the fallback is the last complete projection, not a mixed one");
+		assertEquals(fallback, ProjectionMarker.read(storage).fallback(), "the fallback is the last complete projection, not a mixed one");
 		assertArrayEquals(bytes(MOD, 2), Files.readAllBytes(storage.activePath(MOD)));
 
 		assertInstanceOf(UpdateCommit.Applied.class, UpdateTestFixtures.commits(storage).run(new UpdateCommit.Recover(null)));

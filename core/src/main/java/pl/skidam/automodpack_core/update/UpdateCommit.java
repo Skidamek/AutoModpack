@@ -296,7 +296,7 @@ public final class UpdateCommit {
 		UpdateTransaction transaction = built.transaction();
 		return ClientStorageMutation.run(storage, () -> withFileCache(cache -> {
 			UpdateJournal.Cursor fresh = new UpdateJournal.Cursor(transaction, UpdateTransaction.Phase.PLANNED);
-			validator.validate(transaction, built.unpublishedTarget(), fresh, cache, validatedSources);
+			validator.validate(transaction, fresh, cache, validatedSources);
 			verifySelectionUnchanged(fresh);
 			replacePending();
 			journal.write(transaction);
@@ -319,7 +319,7 @@ public final class UpdateCommit {
 			UpdateJournal.Cursor current = journal.read();
 			if (current == null) return new Idle();
 			if (!current.started() && replanRequired(current)) return new ReplanRequired(current.transaction(), null, null, "Pending update input changed after planning");
-			validator.validate(current.transaction(), null, current, fileCache, validatedSources);
+			validator.validate(current.transaction(), current, fileCache, validatedSources);
 			if (!current.started()) verifySelectionUnchanged(current);
 			return executeTransaction(new PhaseTrack(journal, current), null);
 		});
@@ -343,10 +343,15 @@ public final class UpdateCommit {
 
 	private Outcome executeTransaction(PhaseTrack track, SelectedModpackTarget knownTarget) throws IOException {
 		UpdateTransaction transaction = track.transaction();
-		if (transaction.purpose == UpdateTransaction.Purpose.MODPACK_UPDATE)
+		if (transaction.purpose == UpdateTransaction.Purpose.MODPACK_UPDATE) {
 			// The copies' ownership record is rewritten before every apply run, recovery replays included, so a crash
 			// mid-apply never leaves installed copies unowned; a doc of a run that never applied is inert until it does.
-			GeneratedCopyState.fromCopies(transaction.plan().modpackId(), transaction.plan().packTarget().contentToken(), transaction.selectionDigest(), transaction.plan().generatedCopies()).write(storage);
+			try {
+				GeneratedCopyState.fromCopies(transaction.plan().modpackId(), transaction.plan().packTarget().contentToken(), transaction.selectionDigest(), transaction.plan().generatedCopies()).write(storage);
+			} catch (RuntimeException e) {
+				throw new IOException("Generated-copy state is invalid", e);
+			}
+		}
 		if (track.phase() == UpdateTransaction.Phase.COMMITTED) return finalizeCommitted(transaction, knownTarget);
 		AtomicReference<Operation> current = new AtomicReference<>();
 		boolean started = track.started();
@@ -418,7 +423,7 @@ public final class UpdateCommit {
 	 */
 	private Outcome finalizeCommitted(UpdateTransaction transaction, SelectedModpackTarget knownTarget) throws IOException {
 		// P2: the converged tree is loadable from the moment the transaction it belongs to committed; a replayed tail settles it again.
-		if (ProjectionState.owed(storage)) ProjectionState.settled(storage, transaction.transactionId);
+		if (ProjectionMarker.owed(storage)) ProjectionMarker.settled(storage, transaction.transactionId);
 		PublicationSweep.settleLegacyDirectories(storage);
 		recordStateHistory(transaction);
 		journal.retire();
@@ -738,11 +743,11 @@ public final class UpdateCommit {
 	/**
 	 * Converges {@code active/} onto the plan's whole final projection from CAS ({@link ProjectionConvergence}): never
 	 * an operation diff, so a stacked plan, a replay from any crash point, and an older version's half-published journal
-	 * all end in the same tree. A held path stays owed and the projection state stays converging, so no loader gate takes
-	 * the mixed tree; the projection state settles with the COMMITTED tail ({@link #finalizeCommitted}).
+	 * all end in the same tree. A held path stays owed and the projection marker stays dirty, so no loader gate takes the
+	 * mixed tree; the marker settles with the COMMITTED tail ({@link #finalizeCommitted}).
 	 */
 	private List<Lock> convergeProjection(UpdateTransaction transaction) throws IOException {
-		List<ProjectionState.Row> target = ProjectionConvergence.targetRows(transaction.plan());
+		List<ProjectionMarker.Row> target = ProjectionConvergence.targetRows(transaction.plan());
 		ProjectionConvergence.Result result = new ProjectionConvergence(storage, fileCache, new ProjectionConvergence.Writes() {
 			@Override
 			public void beforeWrite(Path target) throws IOException {
@@ -781,9 +786,9 @@ public final class UpdateCommit {
 	 * a file the plan does not touch is already its target object, and one it touches is the baseline its operation
 	 * names. Anything else - a player's file, a stale one - answers from its cache record.
 	 */
-	private static Map<String, String> projectionHints(UpdateTransaction transaction, List<ProjectionState.Row> target) throws IOException {
+	private static Map<String, String> projectionHints(UpdateTransaction transaction, List<ProjectionMarker.Row> target) throws IOException {
 		Map<String, String> hints = new HashMap<>();
-		for (ProjectionState.Row row : target) hints.put(row.path(), row.sha1());
+		for (ProjectionMarker.Row row : target) hints.put(row.path(), row.sha1());
 		for (Operation operation : transaction.plan().operations()) {
 			if (operation.root() != Root.PROJECTION) continue;
 			String path = UpdateTransactionValidator.normalizeOperationPath(operation.relativePath());

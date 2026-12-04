@@ -2,6 +2,8 @@ package pl.skidam.automodpack_core.update;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -66,23 +68,24 @@ class OfflineRepairTest {
 		assertTrue(FileIntegrity.matches(storage.gamePath("config/settings.json"), expectedBytes.length, hash));
 	}
 
-	/** F8: re-linking a damaged projection file moves the projection revision, so a loader that scanned before can tell. */
+	/** F8: re-linking a damaged projection file forgets the tree digest, so a loader that scanned before cannot mistake it for the same tree. */
 	@Test
-	void relinkingTheProjectionMovesItsRevision() throws Exception {
+	void relinkingTheProjectionForgetsItsTreeDigest() throws Exception {
 		ClientStorage storage = storage();
 		byte[] expectedBytes = "mod-bytes".getBytes(StandardCharsets.UTF_8);
 		String hash = HashUtils.sha1(expectedBytes);
 		SelectedModpackTarget target = install(storage, new FileSpec("mods/a.jar", false, hash, expectedBytes.length));
 		write(storage.objectFile(hash), expectedBytes);
 		write(storage.activePath("mods/a.jar"), "damaged".getBytes(StandardCharsets.UTF_8));
-		long before = ProjectionState.read(storage).revision();
+		ProjectionMarker.restored(storage, List.of(new ProjectionMarker.Row("mods/a.jar", hash, expectedBytes.length)));
+		assertNotNull(ProjectionMarker.read(storage).treeDigest());
 		OfflineRepair repair = new OfflineRepair(storage);
 
 		OfflineRepair.Receipt receipt = repair.apply(repair.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of())));
 
 		assertEquals(1, receipt.repairedMaterializedFiles());
 		assertTrue(FileIntegrity.matches(storage.activePath("mods/a.jar"), expectedBytes.length, hash));
-		assertTrue(ProjectionState.read(storage).revision() > before);
+		assertNull(ProjectionMarker.read(storage).treeDigest());
 	}
 
 	@Test

@@ -29,8 +29,8 @@ import pl.skidam.automodpack_core.utils.JarUtils;
 import net.minecraft.client.input.MouseButtonEvent;
 /*?}*/
 
-/** A native selection list for the shared tree/list change projection. */
-public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.Entry> {
+/** A native selection list for the shared grouped change projection. */
+public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.Entry> implements RowViewport {
 	private static final int ROW_HEIGHT = 30;
 	private static final int BADGE_SPACING = 4;
 	private static final int BADGE_MARGIN = 6;
@@ -38,18 +38,24 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 	private static final int BADGE_CURSEFORGE_COLOR = 0xFFF16436;
 	private static final int BADGE_CUSTOM_COLOR = 0xFFAAAAAA;
 	private final boolean referencesResolved;
-	private final Consumer<String> folderToggle;
 	private final Consumer<ChangeBrowserProjection.FileRow> selectionChanged;
+	private final Consumer<String> folderToggle;
+	private final Map<String, String> fileLabels;
+	private final Set<String> broughtBack;
+	private final Set<String> collapsedFolders;
 
-	public ChangeBrowserWidget(ChangeBrowserProjection.Projection projection, Set<String> collapsedFolders, Map<String, String> groupNames, boolean referencesResolved,
-			Consumer<String> folderToggle, Consumer<ChangeBrowserProjection.FileRow> selectionChanged, Minecraft client, int width, int height, int top, int bottom) {
+	public ChangeBrowserWidget(ChangeBrowserProjection.Projection projection, Map<String, String> groupNames, Map<String, String> fileLabels, Set<String> broughtBack,
+			Set<String> collapsedFolders, boolean referencesResolved, Consumer<String> folderToggle, Consumer<ChangeBrowserProjection.FileRow> selectionChanged, Minecraft client, int width,
+			int height, int top, int bottom) {
 		super(client, width, height, 0, top, bottom, Math.min(600, Math.max(1, width - 24)), ROW_HEIGHT);
-		this.folderToggle = Objects.requireNonNull(folderToggle, "folder toggle");
 		this.referencesResolved = referencesResolved;
 		this.selectionChanged = selectionChanged;
-		Set<String> collapsed = Set.copyOf(collapsedFolders == null ? Set.of() : collapsedFolders);
+		this.folderToggle = folderToggle;
+		this.fileLabels = Map.copyOf(fileLabels == null ? Map.of() : fileLabels);
+		this.broughtBack = Set.copyOf(broughtBack == null ? Set.of() : broughtBack);
+		this.collapsedFolders = Set.copyOf(collapsedFolders == null ? Set.of() : collapsedFolders);
 		Map<String, String> names = Map.copyOf(groupNames == null ? Map.of() : groupNames);
-		for (ChangeBrowserProjection.Row row : projection.rows()) this.addEntry(new Entry(row, collapsed.contains(row.path()), names));
+		for (ChangeBrowserProjection.Row row : projection.rows()) this.addEntry(new Entry(row, names));
 	}
 
 	@Override
@@ -99,10 +105,18 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 		}
 	}
 
+	@Override
+	public RowView rowView(int index) {
+		Entry entry = this.children().get(index);
+		boolean selectable = entry.row instanceof ChangeBrowserProjection.FileRow || entry.row instanceof ChangeBrowserProjection.FolderRow;
+		return new RowView(entry.browserText(), selectable, null, false);
+	}
+
 	private void activate(Entry entry) {
+		if (entry.row instanceof ChangeBrowserProjection.SectionRow) return;
 		this.setSelected(entry);
 		if (entry.row instanceof ChangeBrowserProjection.FolderRow folder) {
-			folderToggle.accept(folder.path());
+			if (folderToggle != null) folderToggle.accept(folder.path());
 			return;
 		}
 		if (selectionChanged != null) selectionChanged.accept(entry.row instanceof ChangeBrowserProjection.FileRow file ? file : null);
@@ -110,34 +124,44 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 
 	public final class Entry extends Row<Entry> {
 		private final ChangeBrowserProjection.Row row;
-		private final boolean collapsed;
 		private final Map<String, String> groupNames;
 		private final List<Badge> badges;
+		private final boolean collapsed;
 
-		private Entry(ChangeBrowserProjection.Row row, boolean collapsed, Map<String, String> groupNames) {
+		private Entry(ChangeBrowserProjection.Row row, Map<String, String> groupNames) {
 			this.row = Objects.requireNonNull(row, "browser row");
-			this.collapsed = collapsed;
 			this.groupNames = groupNames;
 			this.badges = badges(row);
+			this.collapsed = collapsedFolders.contains(row.path());
 		}
 
 		@Override
 		public @NotNull Component getNarration() {
+			if (row instanceof ChangeBrowserProjection.SectionRow section) return VersionedText.literal(kindName(section.kind()) + ", " + sectionCount(section.count()));
 			if (row instanceof ChangeBrowserProjection.EffectRow effect) return VersionedText.literal(effectName(effect.effect()) + ", " + detail());
-			return VersionedText.literal(row.path() + ", " + detail());
+			return VersionedText.literal(label() + ", " + detail());
 		}
 
 		@Override
 		protected void versionedRender(VersionedMatrices matrices, int x, int y, int width, int mouseX, int mouseY, boolean hovered, float tickDelta) {
+			if (row instanceof ChangeBrowserProjection.SectionRow section) {
+				VersionedScreen.drawTextWithShadow(matrices, minecraft.font, VersionedText.literal(kindName(section.kind())).withStyle(kindColor(section.kind()), ChatFormatting.BOLD), x + 6, y + 4,
+						TextColors.WHITE);
+				VersionedScreen.drawTextWithShadow(matrices, minecraft.font, VersionedText.literal(sectionCount(section.count())).withStyle(ChatFormatting.GRAY), x + 6, y + 17,
+						TextColors.WHITE);
+				return;
+			}
 			int indent = Math.min(72, row.depth() * 12);
 			int badgeWidth = 0;
 			for (Badge badge : badges) badgeWidth += minecraft.font.width(badge.text()) + BADGE_SPACING;
 			badgeWidth = Math.max(0, badgeWidth - BADGE_SPACING);
 			String marker = marker();
-			String label = row instanceof ChangeBrowserProjection.EffectRow effect ? effectName(effect.effect()) : row instanceof ChangeBrowserProjection.FolderRow || row.depth() > 0 ? leafName(row.path()) : row.path();
-			ChatFormatting color = row instanceof ChangeBrowserProjection.FileRow file ? kindColor(file.kind()) : row instanceof ChangeBrowserProjection.EffectRow effect ? kindColor(effectKind(effect.effect())) : ChatFormatting.WHITE;
+			String label = label();
+			ChatFormatting color = row instanceof ChangeBrowserProjection.FileRow file ? kindColor(file.kind())
+					: row instanceof ChangeBrowserProjection.EffectRow effect ? kindColor(effectKind(effect.effect())) : ChatFormatting.WHITE;
 			VersionedScreen.drawTextWithShadow(matrices, minecraft.font,
-					VersionedText.literal(VersionedScreen.truncateToWidth(minecraft.font, marker + label, Math.max(1, width - indent - 12 - badgeWidth))).withStyle(color), x + indent + 6, y + 4, TextColors.WHITE);
+					VersionedText.literal(VersionedScreen.truncateToWidth(minecraft.font, marker + label, Math.max(1, width - indent - 12 - badgeWidth))).withStyle(color), x + indent + 6, y + 4,
+					TextColors.WHITE);
 			int badgeRight = x + width - BADGE_MARGIN;
 			for (int index = badges.size() - 1; index >= 0; index--) {
 				Badge badge = badges.get(index);
@@ -146,7 +170,8 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 				badgeRight -= BADGE_SPACING;
 			}
 			VersionedScreen.drawTextWithShadow(matrices, minecraft.font,
-					VersionedText.literal(VersionedScreen.truncateToWidth(minecraft.font, detail(), Math.max(1, width - indent - 22))).withStyle(ChatFormatting.GRAY), x + indent + 16, y + 17, TextColors.WHITE);
+					VersionedText.literal(VersionedScreen.truncateToWidth(minecraft.font, detail(), Math.max(1, width - indent - 22))).withStyle(ChatFormatting.GRAY), x + indent + 16, y + 17,
+					TextColors.WHITE);
 			if (hovered) tooltip(matrices, mouseX, mouseY);
 		}
 
@@ -173,19 +198,28 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 
 		private void tooltip(VersionedMatrices matrices, int mouseX, int mouseY) {
 			if (!(row instanceof ChangeBrowserProjection.FileRow file)) return;
-			// One short line: the project identity and the groups supplying the file. Everything else lives in the details pane.
+			List<String> lines = new ArrayList<>();
+			lines.add(file.path());
 			String identity = projectIdentity(file);
+			if (!identity.isEmpty()) lines.add(identity);
 			String groups = String.join(", ", visibleGroups(file));
-			String line = identity.isEmpty() ? groups : groups.isEmpty() ? identity : identity + " · " + groups;
-			if (line.isEmpty()) return;
-			VersionedScreen.showComponentTooltip(VersionedText.literal(line), mouseX, mouseY);
+			if (!groups.isEmpty()) lines.add(VersionedText.str("automodpack.browser.groups", groups));
+			VersionedScreen.showComponentTooltip(VersionedText.literal(String.join("\n", lines)), mouseX, mouseY);
+		}
+
+		private String label() {
+			if (row instanceof ChangeBrowserProjection.EffectRow effect) return effectName(effect.effect());
+			if (row instanceof ChangeBrowserProjection.FolderRow folder) return leafName(folder.path());
+			ChangeBrowserProjection.FileRow file = (ChangeBrowserProjection.FileRow) row;
+			String label = fileLabels.get(file.path());
+			if (label != null && !label.isBlank()) return label;
+			return JarUtils.hasJarExtension(file.path()) ? leafName(file.path()) : file.path();
 		}
 
 		private String marker() {
 			if (row instanceof ChangeBrowserProjection.FolderRow) return collapsed ? "+ " : "- ";
 			if (row instanceof ChangeBrowserProjection.EffectRow effect) return marker(effectKind(effect.effect()));
-			ChangeBrowserProjection.FileRow file = (ChangeBrowserProjection.FileRow) row;
-			return marker(file.kind());
+			return marker(((ChangeBrowserProjection.FileRow) row).kind());
 		}
 
 		private String marker(ChangeSet.Kind kind) {
@@ -194,13 +228,13 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 				case REMOVED -> "- ";
 				case MODIFIED, METADATA_ONLY -> "~ ";
 				case UNSAFE -> "! ";
+				case PRESERVED_CHANGED -> "~ ";
 				default -> "  ";
 			};
 		}
 
 		private String detail() {
-			if (row instanceof ChangeBrowserProjection.FolderRow folder)
-				return folderDetail(folder.aggregate());
+			if (row instanceof ChangeBrowserProjection.FolderRow folder) return folderDetail(folder.aggregate());
 			if (row instanceof ChangeBrowserProjection.EffectRow effect) return kindName(effectKind(effect.effect()));
 			ChangeBrowserProjection.FileRow file = (ChangeBrowserProjection.FileRow) row;
 			List<String> parts = new ArrayList<>();
@@ -208,6 +242,7 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 			parts.add(UiFormat.formatSize(file.size()));
 			Long beforeSize = file.kind() != ChangeSet.Kind.MODIFIED && file.kind() != ChangeSet.Kind.METADATA_ONLY ? null : file.beforeSize();
 			if (beforeSize != null && beforeSize.longValue() != file.size()) parts.add(VersionedText.str("automodpack.browser.wasSize", UiFormat.formatSize(beforeSize)));
+			if (broughtBack.contains(file.path())) parts.add(VersionedText.str("automodpack.browser.broughtBack"));
 			if (!file.contentKinds().isEmpty()) parts.add(String.join(", ", file.contentKinds().stream().map(ChangeBrowserWidget::contentName).toList()));
 			List<String> visibleGroups = visibleGroups(file);
 			if (!visibleGroups.isEmpty()) parts.add(String.join(", ", visibleGroups));
@@ -225,7 +260,15 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 			return detail();
 		}
 
-		private static String folderDetail(ChangeBrowserProjection.Aggregate aggregate) {
+		/** The text tooling sees: path first for file rows, so a scenario can select a row by path. */
+		private String browserText() {
+			if (row instanceof ChangeBrowserProjection.SectionRow section) return kindName(section.kind()) + " " + sectionCount(section.count());
+			if (row instanceof ChangeBrowserProjection.FileRow) return row.path() + " | " + label() + " | " + detail();
+			if (row instanceof ChangeBrowserProjection.EffectRow effect) return effectName(effect.effect()) + " | " + detail();
+			return row.path() + " | " + detail();
+		}
+
+		private String folderDetail(ChangeBrowserProjection.Aggregate aggregate) {
 			List<String> parts = new ArrayList<>();
 			parts.add(UiFormat.plural(aggregate.fileCount(), "automodpack.browser.folderSummary", UiFormat.formatSize(aggregate.byteCount())).getString());
 			long added = aggregate.forKind(ChangeSet.Kind.ADDED).fileCount();
@@ -246,6 +289,10 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 			}
 			// Pack metadata effects carry the modpack id as their value, so the row names the pack it reshaped.
 			return VersionedText.str("automodpack.browser.packEffect", effect.value());
+		}
+
+		private String sectionCount(int count) {
+			return UiFormat.plural(count, "automodpack.browser.sectionCount").getString();
 		}
 
 		/*? if >= 1.21.9 {*/
@@ -276,7 +323,7 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 		return switch (kind) {
 			case ADDED -> ChatFormatting.GREEN;
 			case REMOVED, UNSAFE -> ChatFormatting.RED;
-			case MODIFIED, METADATA_ONLY -> ChatFormatting.YELLOW;
+			case MODIFIED, METADATA_ONLY, PRESERVED_CHANGED -> ChatFormatting.YELLOW;
 			default -> ChatFormatting.WHITE;
 		};
 	}

@@ -33,14 +33,14 @@ final class ProjectionTestFixtures {
 
 	static void settle(ClientStorage storage, FileCache cache, Map<String, String> files) throws Exception {
 		assertTrue(converge(storage, cache, files, ProjectionConvergence.Writes.NONE).converged());
-		ProjectionState.settled(storage, "settle-" + UUID.randomUUID());
+		ProjectionMarker.settled(storage, "settle-" + UUID.randomUUID());
 	}
 
-	static List<ProjectionState.Row> rows(ClientStorage storage, Map<String, String> files) throws Exception {
-		List<ProjectionState.Row> rows = new ArrayList<>();
+	static List<ProjectionMarker.Row> rows(ClientStorage storage, Map<String, String> files) throws Exception {
+		List<ProjectionMarker.Row> rows = new ArrayList<>();
 		for (var entry : new TreeMap<>(files).entrySet()) {
 			byte[] bytes = entry.getValue().getBytes(StandardCharsets.UTF_8);
-			rows.add(new ProjectionState.Row(entry.getKey(), UpdateTestFixtures.store(storage, bytes), bytes.length));
+			rows.add(new ProjectionMarker.Row(entry.getKey(), UpdateTestFixtures.store(storage, bytes), bytes.length));
 		}
 		return rows;
 	}

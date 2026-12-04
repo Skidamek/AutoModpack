@@ -32,6 +32,9 @@ public final class ChangeBrowserProjection {
 	private static final Comparator<Map.Entry<String, TreeNode>> TREE_ORDER = Comparator
 			.comparing((Map.Entry<String, TreeNode> entry) -> entry.getValue().isDirectory() ? 0 : 1)
 			.thenComparing(Map.Entry::getKey);
+	/** Browser sections in reading order: attention first, then additions, changes, removals, and kept files. */
+	private static final List<ChangeSet.Kind> GROUP_ORDER = List.of(ChangeSet.Kind.UNSAFE, ChangeSet.Kind.ADDED, ChangeSet.Kind.MODIFIED, ChangeSet.Kind.METADATA_ONLY,
+			ChangeSet.Kind.REMOVED, ChangeSet.Kind.PRESERVED_CHANGED, ChangeSet.Kind.PRESERVED_UNAVAILABLE, ChangeSet.Kind.PRESERVED_OUTSIDE, ChangeSet.Kind.PRESERVED);
 
 	private ChangeBrowserProjection() {}
 
@@ -49,6 +52,19 @@ public final class ChangeBrowserProjection {
 		if (mode == Mode.LIST) {
 			List<Row> rows = new ArrayList<>(effects);
 			rows.addAll(files.stream().map(file -> file.withDepth(0)).toList());
+			return new Projection(mode, rows, total);
+		}
+		if (mode == Mode.GROUPED) {
+			List<Row> rows = new ArrayList<>(effects);
+			EnumMap<ChangeSet.Kind, List<FileRow>> grouped = new EnumMap<>(ChangeSet.Kind.class);
+			for (FileRow file : files) grouped.computeIfAbsent(file.kind(), ignored -> new ArrayList<>()).add(file);
+			boolean singleGroup = grouped.size() == 1 && grouped.containsKey(ChangeSet.Kind.PRESERVED);
+			for (ChangeSet.Kind kind : GROUP_ORDER) {
+				List<FileRow> members = grouped.get(kind);
+				if (members == null || members.isEmpty()) continue;
+				if (!singleGroup) rows.add(new SectionRow("section/" + kind.name().toLowerCase(Locale.ROOT), 0, kind, members.size()));
+				for (FileRow file : members) rows.add(file.withDepth(0));
+			}
 			return new Projection(mode, rows, total);
 		}
 		TreeNode root = new TreeNode("");
@@ -112,7 +128,8 @@ public final class ChangeBrowserProjection {
 
 	public enum Mode {
 		TREE,
-		LIST
+		LIST,
+		GROUPED
 	}
 
 	/** A query shared by tree and list projections. Empty sets mean no restriction; {@code source} is {@code null} for no restriction, TRUE for occurrences with references, FALSE for unreferenced jars. */
@@ -196,7 +213,7 @@ public final class ChangeBrowserProjection {
 		}
 	}
 
-	public sealed interface Row permits FileRow, FolderRow, EffectRow {
+	public sealed interface Row permits FileRow, FolderRow, EffectRow, SectionRow {
 		String path();
 
 		int depth();
@@ -279,6 +296,21 @@ public final class ChangeBrowserProjection {
 			path = Objects.requireNonNull(path, "effect row path");
 			if (depth < 0) throw new IllegalArgumentException("Effect row depth is negative");
 			effect = Objects.requireNonNull(effect, "change effect");
+		}
+
+		@Override
+		public Aggregate aggregate() {
+			return Aggregate.empty();
+		}
+	}
+
+	/** A grouped-browser heading for one change kind; the row carries the member count for its count line. */
+	public record SectionRow(String path, int depth, ChangeSet.Kind kind, int count) implements Row {
+		public SectionRow {
+			path = Objects.requireNonNull(path, "section row path");
+			if (depth < 0) throw new IllegalArgumentException("Section row depth is negative");
+			kind = Objects.requireNonNull(kind, "section change kind");
+			if (count < 1) throw new IllegalArgumentException("Section row is empty");
 		}
 
 		@Override
