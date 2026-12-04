@@ -273,7 +273,7 @@ public final class StateHistoryScreen extends VersionedScreen {
 		}
 		int files = view == null ? 0 : view.tree().files().size();
 		String pack = entry.modpackId().isEmpty() ? "" : packNames.getOrDefault(entry.modpackId(), entry.modpackId());
-		String summary = VersionedText.str("automodpack.stateHistory.entrySummary", DATE_FORMAT.format(entry.createdAt()), pack, files, added, changed, removed);
+		String summary = DATE_FORMAT.format(entry.createdAt()) + " · " + pack + " · " + UiFormat.plural(files, "automodpack.stateHistory.entrySummary", added, changed, removed).getString();
 		StateHistory.Restorability state = view == null ? null : view.restorability();
 		Component badge = null;
 		int accent = 0;

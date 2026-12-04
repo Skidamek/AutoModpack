@@ -46,7 +46,7 @@ import pl.skidam.automodpack_core.utils.PlatformUtils;
  */
 public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 	private static final Logger LOGGER = LogManager.getLogger(FileCache.class);
-	private static final int FORMAT_VERSION = 1;
+	private static final int FORMAT_VERSION = 2;
 
 	private static final SharedCacheRegistry<FileCache> REGISTRY = new SharedCacheRegistry<>();
 	private static final long UNAVAILABLE_CHANGE_TIME_NANOS = Long.MIN_VALUE;

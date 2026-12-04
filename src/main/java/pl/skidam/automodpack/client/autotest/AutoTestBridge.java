@@ -273,6 +273,7 @@ public final class AutoTestBridge {
 			case "scroll" -> onMain(() -> scroll(req));
 			case "screenshot" -> screenshot(req);
 			case "connect" -> onMain(() -> connect(req));
+			case "pause" -> onMain(AutoTestBridge::pause);
 			case "disconnect" -> onMain(AutoTestBridge::disconnect);
 			case "quit" -> onMain(AutoTestBridge::quit);
 			default -> err("unknown operation: " + optString(req, "op"));
@@ -383,6 +384,14 @@ public final class AutoTestBridge {
 		}
 
 		editBox.setValue(optString(req, "text"));
+		return ok();
+	}
+
+	/** Opens the pause menu the way Escape does in a world, where no screen is open to take a key press. */
+	private static String pause() {
+		Minecraft minecraft = Minecraft.getInstance();
+		if (minecraft.level == null) return err("not in a world");
+		minecraft.pauseGame(false);
 		return ok();
 	}
 

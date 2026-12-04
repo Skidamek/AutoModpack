@@ -129,6 +129,12 @@ Only two things can cause a mismatch: the certificate on the server changed, or 
 
 Ask the operator about the change through a channel you trust. If the change is real, there are two recoveries: the operator hands out a new pinned join address, or you remove the pin yourself. To remove it, select the server in the multiplayer menu, press Edit, press the Certificate pin button twice, and reconnect, verifying the new certificate like a first connection. A published DNS record cannot recover a pin. Until the operator confirms the change, leave the pin in place, because it is what stops an impostor from serving you mods from that address.
 
+## Mods not on Modrinth or CurseForge
+
+AutoModpack looks up every mod jar on Modrinth and CurseForge. A jar found there downloads from their servers. A jar not found there can be a custom build, an edited mod, or malware, and AutoModpack cannot tell which. Unless you trust the pack, an update that brings such a jar waits until you join the server, where the game shows a warning screen with a short countdown.
+
+You can trust a pack on that screen. Later updates of that pack then skip the warning, and with `update-selected-modpack-on-launch` on those jars install when the game starts. Trust covers one pack only, and it never skips the certificate checks above. You can take it back in the pack's **Modpack Settings**. The [client config](configuration/client-config#trusting-a-modpack) page has the full table.
+
 ## Download authorization
 
 Verification proves the server to the player. Authorization is the reverse: the server proving a downloader is a real player.

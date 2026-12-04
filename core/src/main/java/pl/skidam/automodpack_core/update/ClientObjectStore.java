@@ -1,6 +1,8 @@
 package pl.skidam.automodpack_core.update;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -18,6 +20,8 @@ import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.apache.logging.log4j.LogManager;
@@ -46,6 +50,9 @@ import pl.skidam.automodpack_core.utils.cache.FileCache;
 /** Measures and explicitly maintains the client shared object store. */
 public final class ClientObjectStore {
 	private static final Logger LOGGER = LogManager.getLogger(ClientObjectStore.class);
+	private static final Pattern EVIDENCE_SHA1 = Pattern.compile("(?<![0-9A-Fa-f])[0-9A-Fa-f]{40}(?![0-9A-Fa-f])");
+	/** Test seam: runs inside the mutation lock after the state scan, where the old publish used to race this write. */
+	static volatile Runnable beforePublish;
 
 	private ClientObjectStore() {}
 
@@ -182,9 +189,14 @@ public final class ClientObjectStore {
 	public static void publishOwnership(ClientStorage storage, Set<String> temporaryObjectHashes) throws IOException {
 		Objects.requireNonNull(storage, "storage");
 		Objects.requireNonNull(temporaryObjectHashes, "temporary object hashes");
-		ExpectedSizes references = collectReferences(storage);
-		for (String hash : ObjectStoreMaintenance.canonicalPins(temporaryObjectHashes, "temporary object")) references.optional(hash, -1, "in-flight acquisition");
-		SharedObjectOwnership.publish(storage.dataLocation(), "client", references.hashes());
+		ClientStorageMutation.run(storage, () -> {
+			ExpectedSizes references = collectReferences(storage);
+			for (String hash : ObjectStoreMaintenance.canonicalPins(temporaryObjectHashes, "temporary object")) references.optional(hash, -1, "in-flight acquisition");
+			Runnable hook = beforePublish;
+			if (hook != null) hook.run();
+			SharedObjectOwnership.publish(storage.dataLocation(), "client", references.hashes());
+			return null;
+		});
 	}
 
 	/** Returns every CAS hash referenced by validated client state, excluding historical ownership metadata. */
@@ -405,6 +417,7 @@ public final class ClientObjectStore {
 		collectGeneratedCopies(storage, retained);
 		collectActiveGeneration(storage, retained);
 		collectStateJournal(storage, retained);
+		collectStateHistoryEvidence(storage, retained);
 		collectTransaction(storage, retained);
 		collectProjectionFallback(storage, retained);
 		collectRepair(storage, retained);
@@ -439,14 +452,46 @@ public final class ClientObjectStore {
 	private static void collectStateJournal(ClientStorage storage, ExpectedSizes retained) throws IOException {
 		// Successive snapshots repeat most files, so pin each hash once; only a new size can still change the receipt.
 		Map<String, Long> pinned = new HashMap<>();
-		InstanceTree.ProjectionCache projectionCache = new InstanceTree.ProjectionCache();
 		for (ClientStateJournal.Snapshot snapshot : ClientStateJournal.open(storage).entries()) {
-			InstanceTree tree = InstanceTree.read(storage, snapshot, projectionCache);
-			for (InstanceTree.TrackedFile file : tree.files()) {
+			for (InstanceTree.TrackedFile file : snapshot.tree().files()) {
 				Long known = pinned.get(file.sha1());
 				if (known != null && (file.size() == -1 || known.longValue() == file.size())) continue;
 				retained.require(file.sha1(), file.size(), "instance timeline");
 				pinned.put(file.sha1(), file.size());
+			}
+		}
+	}
+
+	/** Evidence files and directories are unique state kept for a human, so every hash they name stays reachable until they are removed. */
+	private static void collectStateHistoryEvidence(ClientStorage storage, ExpectedSizes retained) throws IOException {
+		Path history = storage.stateHistoryJournalFile().getParent();
+		if (history == null || !Files.isDirectory(history, LinkOption.NOFOLLOW_LINKS)) return;
+		List<Path> evidence;
+		try (Stream<Path> paths = Files.list(history)) {
+			evidence = paths.filter(path -> path.getFileName().toString().contains(DurableFiles.CORRUPT_ASIDE_MARKER)).toList();
+		}
+		for (Path path : evidence) {
+			if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+				collectEvidenceHashes(path, retained);
+			} else if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+				Files.walkFileTree(path, new SimpleFileVisitor<>() {
+					@Override
+					public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
+						if (attributes.isRegularFile() && !attributes.isSymbolicLink()) collectEvidenceHashes(file, retained);
+						return FileVisitResult.CONTINUE;
+					}
+				});
+			}
+		}
+	}
+
+	/** Evidence may be unparseable, which is why it is evidence, so the pin comes from a raw scan of every SHA-1 token it still names. */
+	private static void collectEvidenceHashes(Path file, ExpectedSizes retained) throws IOException {
+		try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+			String line;
+			while ((line = reader.readLine()) != null) {
+				Matcher matcher = EVIDENCE_SHA1.matcher(line);
+				while (matcher.find()) retained.optional(matcher.group(), -1, "state history evidence");
 			}
 		}
 	}

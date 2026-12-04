@@ -177,6 +177,16 @@ public class SelfUpdater {
 		return true;
 	}
 
+	static Path plannedTarget(Path modsDirectory, Path currentJar, String fileName, String targetSha1) {
+		Path target = modsDirectory.resolve(Path.of(fileName).getFileName()).normalize();
+		if (!target.equals(currentJar)) return target;
+		String name = target.getFileName().toString();
+		int extension = name.lastIndexOf('.');
+		String stem = extension > 0 ? name.substring(0, extension) : name;
+		String suffix = extension > 0 ? name.substring(extension) : "";
+		return target.resolveSibling(stem + "-update-" + targetSha1.substring(0, 8) + suffix).normalize();
+	}
+
 	/**
 	 * The Minecraft version to look an AutoModpack build up for: the pack's advertised one, or the running game's
 	 * when the pack publishes none. A files-only pack (advertise-versions-to-sync: false) cannot switch the game
@@ -195,7 +205,7 @@ public class SelfUpdater {
 			Path modsDirectory = gameDirectory.resolve(ModpackPathPolicy.MODS_ROOT).toAbsolutePath().normalize();
 			Path currentJar = Environment.current().thisModJar().toAbsolutePath().normalize();
 			if (!currentJar.getParent().equals(modsDirectory)) throw new IllegalStateException("Loaded AutoModpack JAR is not a direct child of the mods directory");
-			Path targetJar = modsDirectory.resolve(Path.of(automodpack.fileName()).getFileName()).normalize();
+			Path targetJar = plannedTarget(modsDirectory, currentJar, automodpack.fileName(), automodpack.SHA1Hash());
 
 			try (PlatformCache platformCache = PlatformCache.open(dataLocation.layout().platformCacheFile())) {
 				DownloadManager downloadManager = new DownloadManager(0, dataLocation.layout(), dataLocation.stagingDirectory(), platformCache);
@@ -231,7 +241,7 @@ public class SelfUpdater {
 			LOGGER.info("AutoModpack update is ready; restart required");
 			new ReLauncher(UpdateType.AUTOMODPACK).restart(true);
 		} catch (Exception e) {
-			LOGGER.error("Failed to update AutoModpack", e);
+			PreloadErrors.error(LOGGER, "Failed to update AutoModpack", e);
 		} finally {
 			try {
 				SharedObjectOwnership.publish(dataLocation, SELF_UPDATE_OWNER, Set.of());

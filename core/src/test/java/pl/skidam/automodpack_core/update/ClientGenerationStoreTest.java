@@ -137,10 +137,9 @@ class ClientGenerationStoreTest {
 				List.of(player, new InstanceTree.TrackedFile(UpdatePlan.Root.PROJECTION, "", "config/pack.txt", packBytes, 19)));
 		InstanceTree removed = InstanceTree.of(InstanceTree.LiveIdentity.empty(), List.of(player));
 		ClientStateJournal journal = ClientStateJournal.open(storage);
-		for (InstanceTree tree : List.of(before, installed, removed)) tree.write(storage);
-		journal.append(before.sha1(), ClientStateJournal.Kind.LIVE, FIRST_PACK, "before");
-		journal.append(installed.sha1(), ClientStateJournal.Kind.INSTALL, FIRST_PACK, "install");
-		journal.append(removed.sha1(), ClientStateJournal.Kind.REMOVAL, FIRST_PACK, "removal");
+		journal.append(before, ClientStateJournal.Kind.LIVE, FIRST_PACK, "before");
+		journal.append(installed, ClientStateJournal.Kind.INSTALL, FIRST_PACK, "install");
+		journal.append(removed, ClientStateJournal.Kind.REMOVAL, FIRST_PACK, "removal");
 
 		var owned = new ClientGenerationStore(storage).packOwnedFiles();
 		assertTrue(owned.owns("config/pack.txt", packBytes), "a removed pack's bytes never become the player's");

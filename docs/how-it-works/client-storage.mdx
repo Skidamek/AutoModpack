@@ -10,7 +10,9 @@ The Instance timeline lists snapshots this Minecraft instance actually lived. Ea
 
 Files on a snapshot show what changed from the previous snapshot. You can save a copy of any file. Restore of a single file only writes into the game folder when that path is free.
 
-Forget older than this drops older snapshots on this computer and then unpins file data nothing else still names. That is the retention control for the timeline. Clean local storage does not drop timeline snapshots.
+Auto-prune is on by default. After each update or modpack removal, it drops the snapshots that are both outside the newest 10 and older than 30 days, and then deletes cached file data that nothing still names. The newest 10 snapshots always stay, whatever their age. Turn it off with the Auto-prune button in **Timeline & Storage**, or with `auto-prune-storage` in the [client config](../configuration/client-config). Set the age with `auto-prune-days`.
+
+Forget older than this drops older snapshots right away and then unpins file data nothing else still names. Clean local storage does not drop timeline snapshots.
 
 ## Clean local storage
 
@@ -18,7 +20,7 @@ Cleaning is the explicit pass for **pack history** objects that the instance tim
 
 A clean refuses to run while an update transaction is active. After it finishes, the screen shows one receipt per pack: the date of the clean, the generation it cleaned through, and how much was reclaimed. Pack-history restore of those older generations then shows as not kept on this computer.
 
-Instance timeline snapshots keep their bytes until you use Forget older than this on the timeline.
+Instance timeline snapshots keep their bytes until auto-prune or Forget older than this drops them.
 
 ## Verify storage
 

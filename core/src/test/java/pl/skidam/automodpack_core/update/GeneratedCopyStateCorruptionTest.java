@@ -121,7 +121,9 @@ class GeneratedCopyStateCorruptionTest {
 		byte[] bundleBytes = "generated-bundle".getBytes(StandardCharsets.UTF_8);
 		Files.write(bundle, bundleBytes);
 		storage.writeActiveState(target.document(), target.selection().intent());
-		Files.writeString(storage.runtimeFile(), "{\"schemaVersion\":2,\"generatedCopies\":[]}", StandardCharsets.UTF_8);
+		// Only the index section is unusable: a whole unreadable runtime.json also carries the projection phase, so boot
+		// sets it aside and repairs it in settleProjection before this rebuild runs, and no guard write may erase it.
+		Files.writeString(storage.runtimeFile(), "{\"schemaVersion\":1,\"generatedCopies\":[{}]}", StandardCharsets.UTF_8);
 
 		GeneratedCopyState.rebuildActive(storage);
 

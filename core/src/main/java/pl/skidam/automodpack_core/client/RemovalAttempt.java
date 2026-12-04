@@ -5,6 +5,9 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 import pl.skidam.automodpack_core.client.RestartDecision.ApplyResult;
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
@@ -24,6 +27,8 @@ import pl.skidam.automodpack_core.update.UpdateTransaction;
 
 /** One player-reviewed removal or deactivation: prepare, review, commit. Restart is the updater's. */
 final class RemovalAttempt implements UpdateAttempt {
+	private static final Logger LOGGER = LogManager.getLogger(RemovalAttempt.class);
+
 	enum Kind {
 		REMOVAL, DEACTIVATION
 	}
@@ -89,7 +94,8 @@ final class RemovalAttempt implements UpdateAttempt {
 		if (storage.clientConfig().current().autoPruneStorage) {
 			try {
 				StateHistory.autoPrune(storage);
-			} catch (IOException ignored) {
+			} catch (IOException e) {
+				LOGGER.warn("The modpack was {}, but automatic storage pruning failed", remove ? "removed" : "deactivated", e);
 			}
 		}
 		changelogs.replaceWith(applied);

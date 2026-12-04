@@ -1,6 +1,7 @@
 package pl.skidam.automodpack_core.client;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -8,10 +9,6 @@ import java.nio.file.Path;
 import java.security.DigestOutputStream;
 import java.util.*;
 import java.util.HexFormat;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -52,6 +49,7 @@ import pl.skidam.automodpack_core.update.PlannedAgainst;
 import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.update.UpdatePlanner;
+import pl.skidam.automodpack_core.utils.BoundedFanOut;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -91,6 +89,10 @@ import pl.skidam.automodpack_core.utils.cache.FileCache;
  */
 final class ClientUpdatePlanBuilder {
 	private static final Logger LOGGER = LogManager.getLogger(ClientUpdatePlanBuilder.class);
+	// Receipt, 482 ATM10 jars inspected with a warm file cache: Linux 12 cpus 1 worker 880-1080 ms, 2 workers 460-480 ms,
+	// 4 workers 280-320 ms, 8 workers 270-280 ms, 12 workers ~330 ms; Windows 11 NTFS 6 cpus 1 worker 2.2-3.5 s, 4 workers
+	// 0.66-0.69 s, 8 workers 0.65-0.73 s. Past eight only contention grows.
+	private static final int MAX_INSPECT_WORKERS = 8;
 
 	private final ClientStorage storage;
 	private final ModpackLoaderService modpackLoader;
@@ -590,22 +592,21 @@ final class ClientUpdatePlanBuilder {
 	private record ActiveModEntry(ModpackJsons.ModpackContentFields.ModpackContentItem item, String relative, Path source, FileInspection.Inspection cached) {}
 
 	/** Single pass over active canonical mod jars: resolves each CAS object once and extracts force-copy services, mod metadata, and nested-conflict roots together. */
-	private ActiveModInspection inspectActiveMods(ModpackJsons.ModpackContentFields target, ClientProjectionView.Snapshot projection, FileCache cache, ModFileCache modCache) {
+	private ActiveModInspection inspectActiveMods(ModpackJsons.ModpackContentFields target, ClientProjectionView.Snapshot projection, FileCache cache, ModFileCache modCache)
+			throws InterruptedIOException {
 		Set<String> requiredServices = modpackLoader.forceCopyServices();
 		boolean checkServices = requiredServices != null && !requiredServices.isEmpty();
 		boolean collectPackRoots = modpackLoader.discoversNestedConflicts();
 		List<ActiveModEntry> entries = new ArrayList<>();
-		int misses = 0;
 		for (var item : target.list.stream().filter(value -> ModpackPathPolicy.isActiveCanonicalMod(LogicalPath.normalize(value.file)))
 				.sorted(Comparator.comparing(value -> value.file)).toList()) {
 			Path source = resolvedObject(item, projection, cache);
 			if (source == null) continue;
 			String relative = LogicalPath.normalize(item.file);
 			FileInspection.Inspection cached = modCache.getCachedInspectionOrNull(item.sha1, source);
-			if (cached == null) misses++;
 			entries.add(new ActiveModEntry(item, relative, source, cached));
 		}
-		Map<String, FileInspection.Inspection> inspectedMisses = inspectMisses(entries, misses, cache, modCache);
+		Map<String, FileInspection.Inspection> inspectedMisses = inspectMisses(entries, cache, modCache);
 		Set<String> forceCopyPaths = new TreeSet<>();
 		List<UpdatePlan.ModInfo> mods = new ArrayList<>();
 		List<NestedConflicts.PackRoot> packRoots = new ArrayList<>();
@@ -622,45 +623,19 @@ final class ClientUpdatePlanBuilder {
 		return new ActiveModInspection(Set.copyOf(forceCopyPaths), mods, packRoots);
 	}
 
-	private static Map<String, FileInspection.Inspection> inspectMisses(List<ActiveModEntry> entries, int misses, FileCache cache, ModFileCache modCache) {
-		if (misses == 0) return Map.of();
-		Map<String, FileInspection.Inspection> results = new HashMap<>(misses * 2);
-		int workers = Math.min(misses, Math.min(Runtime.getRuntime().availableProcessors(), 8));
-		if (misses < 4 || workers < 2) {
-			for (ActiveModEntry entry : entries) {
-				if (entry.cached() != null) continue;
-				try {
-					results.put(entry.relative(), modCache.inspect(entry.source(), entry.item().sha1, cache));
-				} catch (IOException e) {
-					LOGGER.error("Failed to inspect mod metadata for path: {}", entry.source(), e);
-				}
+	private static Map<String, FileInspection.Inspection> inspectMisses(List<ActiveModEntry> entries, FileCache cache, ModFileCache modCache) throws InterruptedIOException {
+		List<ActiveModEntry> missed = entries.stream().filter(entry -> entry.cached() == null).toList();
+		if (missed.isEmpty()) return Map.of();
+		List<FileInspection.Inspection> inspected = BoundedFanOut.map("AutoModpackModInspect", Math.min(MAX_INSPECT_WORKERS, Runtime.getRuntime().availableProcessors()), missed, entry -> {
+			try {
+				return modCache.inspect(entry.source(), entry.item().sha1, cache);
+			} catch (IOException e) {
+				LOGGER.error("Failed to inspect mod metadata for path: {}", entry.source(), e);
+				return null;
 			}
-			return results;
-		}
-		ExecutorService pool = Executors.newFixedThreadPool(workers, task -> {
-			Thread thread = new Thread(task, "AutoModpackModInspect");
-			thread.setDaemon(true);
-			return thread;
 		});
-		List<Map.Entry<ActiveModEntry, Future<FileInspection.Inspection>>> futures = new ArrayList<>(misses);
-		try {
-			for (ActiveModEntry entry : entries) {
-				if (entry.cached() != null) continue;
-				futures.add(Map.entry(entry, pool.submit(() -> modCache.inspect(entry.source(), entry.item().sha1, cache))));
-			}
-			for (var pair : futures) {
-				try {
-					results.put(pair.getKey().relative(), pair.getValue().get());
-				} catch (InterruptedException e) {
-					Thread.currentThread().interrupt();
-					break;
-				} catch (ExecutionException e) {
-					LOGGER.error("Failed to inspect mod metadata for path: {}", pair.getKey().source(), e.getCause());
-				}
-			}
-		} finally {
-			pool.shutdownNow();
-		}
+		Map<String, FileInspection.Inspection> results = new HashMap<>(missed.size() * 2);
+		for (int i = 0; i < missed.size(); i++) if (inspected.get(i) != null) results.put(missed.get(i).relative(), inspected.get(i));
 		return results;
 	}
 

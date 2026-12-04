@@ -18,11 +18,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.logging.log4j.LogManager;
@@ -38,9 +35,11 @@ import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.update.UpdatePlan.Operation;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
+import pl.skidam.automodpack_core.utils.BoundedFanOut;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.ForceProfile;
+import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.ValidatedSources;
 import pl.skidam.automodpack_core.utils.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.utils.WindowsLockProbe;
@@ -79,6 +78,9 @@ import pl.skidam.automodpack_core.utils.cache.FileCache;
  */
 public final class UpdateCommit {
 	private static final Logger LOGGER = LogManager.getLogger(UpdateCommit.class);
+	// Receipt, 482 ATM10 jars (1.4 GB) through copyAtomicBatched: Windows 11 NTFS 1 worker 6.6-11.9 s, 2 workers 5.1-7.1 s,
+	// 4 workers 6.7-8.1 s; Linux btrfs NVMe (reflinks) 1 worker 220-246 ms, 2 workers 158-165 ms, 4 workers 81-86 ms. Windows
+	// copies real bytes and gets slower past two; the reflink gain past two is under 100 ms.
 	private static final int MAX_LIVE_INSTALL_WORKERS = 2;
 
 	private final ClientStorage storage;
@@ -594,10 +596,15 @@ public final class UpdateCommit {
 						batch.add(new LiveInstallTask(op, target, storage.objectFile(op.expectedObjectHash())));
 					index++;
 				}
+				// Everything the scan passed over without a task is already done, so progress counts on from there.
+				int done = index - batch.size();
 				if (batch.size() >= 4) {
-					applyLiveInstallsParallel(batch, current, owed, locks, touchedDirectories, installedCache);
+					applyLiveInstallsParallel(batch, current, owed, locks, touchedDirectories, installedCache, done, operations.size());
 				} else {
-					for (LiveInstallTask task : batch) applySingleLiveInstall(task, current, owed, locks, touchedDirectories, installedCache);
+					for (LiveInstallTask task : batch) {
+						WorkStatus.progress(++done, operations.size());
+						applySingleLiveInstall(task, current, owed, locks, touchedDirectories, installedCache);
+					}
 				}
 			}
 			for (; index < operations.size(); index++) {
@@ -685,72 +692,46 @@ public final class UpdateCommit {
 	}
 
 	private void applyLiveInstallsParallel(List<LiveInstallTask> batch, AtomicReference<Operation> current, List<Operation> owed, List<Lock> locks, Set<Path> touchedDirectories,
-			Map<Path, String> installedCache) throws IOException {
-		int workers = Math.min(MAX_LIVE_INSTALL_WORKERS, Runtime.getRuntime().availableProcessors());
+			Map<Path, String> installedCache, int doneBefore, int total) throws IOException {
 		AtomicBoolean abort = new AtomicBoolean();
-		ExecutorService pool = Executors.newFixedThreadPool(workers, task -> {
-			Thread thread = new Thread(task, "AutoModpackLiveInstall");
-			thread.setDaemon(true);
-			return thread;
+		AtomicInteger done = new AtomicInteger(doneBefore);
+		List<LiveInstallOutcome> outcomes = BoundedFanOut.map("AutoModpackLiveInstall", Math.min(MAX_LIVE_INSTALL_WORKERS, Runtime.getRuntime().availableProcessors()), batch, task -> {
+			if (abort.get()) return null;
+			Operation op = task.operation();
+			try {
+				probe.beforeWrite(task.target());
+				boolean written = VerifiedFileTransfer.copyAtomicBatched(task.source(), task.target(), op.expectedSize(), op.expectedObjectHash(), fileCache, validatedSources);
+				WorkStatus.progress(done.incrementAndGet(), total);
+				return new LiveInstallOutcome(op, task.target(), written, null, null);
+			} catch (IOException e) {
+				long required = Math.max(0, op.expectedSize());
+				if (!StorageConditions.isLockFailure(e, required)) {
+					abort.set(true);
+					return new LiveInstallOutcome(op, task.target(), false, null, StorageConditions.classified(e, required));
+				}
+				return new LiveInstallOutcome(op, task.target(), false, new Lock(op, task.target(), e), null);
+			}
 		});
-		List<Future<LiveInstallOutcome>> futures = new ArrayList<>(batch.size());
-		try {
-			for (LiveInstallTask task : batch) {
-				futures.add(pool.submit(() -> {
-					if (abort.get()) return null;
-					Operation op = task.operation();
-					try {
-						probe.beforeWrite(task.target());
-						boolean written = VerifiedFileTransfer.copyAtomicBatched(task.source(), task.target(), op.expectedSize(), op.expectedObjectHash(), fileCache, validatedSources);
-						return new LiveInstallOutcome(op, task.target(), written, null, null);
-					} catch (IOException e) {
-						long required = Math.max(0, op.expectedSize());
-						if (!StorageConditions.isLockFailure(e, required)) {
-							abort.set(true);
-							return new LiveInstallOutcome(op, task.target(), false, null, StorageConditions.classified(e, required));
-						}
-						return new LiveInstallOutcome(op, task.target(), false, new Lock(op, task.target(), e), null);
-					}
-				}));
+		LiveInstallOutcome firstFailure = null;
+		for (LiveInstallOutcome outcome : outcomes) {
+			if (outcome == null) continue;
+			if (outcome.failure() != null) {
+				if (firstFailure == null) firstFailure = outcome;
+				continue;
 			}
-			List<LiveInstallOutcome> outcomes = new ArrayList<>(futures.size());
-			LiveInstallOutcome firstFailure = null;
-			for (Future<LiveInstallOutcome> future : futures) {
-				try {
-					LiveInstallOutcome outcome = future.get();
-					outcomes.add(outcome);
-					if (outcome != null && outcome.failure() != null && firstFailure == null) firstFailure = outcome;
-				} catch (InterruptedException e) {
-					Thread.currentThread().interrupt();
-					throw new IOException("Interrupted while applying live operations", e);
-				} catch (ExecutionException e) {
-					if (firstFailure == null) {
-						Throwable cause = e.getCause();
-						if (cause instanceof IOException io) throw io;
-						if (cause instanceof RuntimeException runtime) throw runtime;
-						throw new IOException("Live install failed", cause);
-					}
-				}
+			if (outcome.lock() != null) {
+				locks.add(outcome.lock());
+				owed.add(outcome.operation());
+				continue;
 			}
-			for (LiveInstallOutcome outcome : outcomes) {
-				if (outcome == null) continue;
-				if (outcome.failure() != null) continue;
-				if (outcome.lock() != null) {
-					locks.add(outcome.lock());
-					owed.add(outcome.operation());
-					continue;
-				}
-				if (outcome.touched() && outcome.target().getParent() != null) touchedDirectories.add(outcome.target().getParent());
-				installedCache.put(outcome.target(), outcome.operation().expectedObjectHash());
-				String path = UpdateTransactionValidator.normalizeOperationPath(outcome.operation().relativePath());
-				if (outcome.operation().root() == Root.GAME_DIR && ModpackPathPolicy.isModPath(path)) scannedChanges.add("wrote " + path);
-			}
-			if (firstFailure != null) {
-				current.set(firstFailure.operation());
-				throw firstFailure.failure();
-			}
-		} finally {
-			pool.shutdownNow();
+			if (outcome.touched() && outcome.target().getParent() != null) touchedDirectories.add(outcome.target().getParent());
+			installedCache.put(outcome.target(), outcome.operation().expectedObjectHash());
+			String path = UpdateTransactionValidator.normalizeOperationPath(outcome.operation().relativePath());
+			if (outcome.operation().root() == Root.GAME_DIR && ModpackPathPolicy.isModPath(path)) scannedChanges.add("wrote " + path);
+		}
+		if (firstFailure != null) {
+			current.set(firstFailure.operation());
+			throw firstFailure.failure();
 		}
 	}
 
@@ -821,7 +802,7 @@ public final class UpdateCommit {
 		storage.clearPendingInstall();
 		if (transaction.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE) {
 			applyLauncherSwitch(transaction, null);
-			InstanceTree target = InstanceTree.read(storage, transaction.restoreTreeSha1);
+			InstanceTree target = ClientStateJournal.open(storage).tree(HashUtils.normalizeSha1(transaction.restoreTreeSha1));
 			ClientGenerationStore generations = new ClientGenerationStore(storage);
 			boolean reconciled = generations.reconcileActiveClaim(target.identity());
 			if (reconciled) generations.reconcileProjectionOwnership();
@@ -934,7 +915,7 @@ public final class UpdateCommit {
 
 	private void applyOverlayTombstones(UpdateTransaction transaction, SelectedModpackTarget knownTarget) throws IOException {
 		if (transaction.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE) {
-			InstanceTree target = InstanceTree.read(storage, transaction.restoreTreeSha1);
+			InstanceTree target = ClientStateJournal.open(storage).tree(HashUtils.normalizeSha1(transaction.restoreTreeSha1));
 			Map<String, Set<String>> wanted = new TreeMap<>();
 			for (InstanceTree.Tombstone tombstone : target.identity().tombstones()) wanted.put(tombstone.modpackId(), new TreeSet<>(tombstone.deletedPaths()));
 			Set<String> packs = new TreeSet<>(new ClientGenerationStore(storage).installedPackIds());

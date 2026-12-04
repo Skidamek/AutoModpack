@@ -1,6 +1,9 @@
 """Fast client-only offline scenarios (zero server boot)."""
 from __future__ import annotations
 
+import time
+
+from ..bridge import BridgeError, Selector, select_elements
 from ..harness import TestCase
 from ..mod_fixtures import valid_mod_jar_bytes
 from . import scenario
@@ -36,6 +39,70 @@ def offline_mod_fixture(case: TestCase) -> None:
         client.start(fast_timers=case.fast_timers)
         bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
         assert bridge.state().get("screenName") == "TitleScreen"
+
+    with case.step("quit cleanly"):
+        client.stop(force=False)
+
+
+def _click_first(bridge, labels: tuple[str, ...], *, timeout: float = 30.0) -> str:
+    """Clicks the first button whose label is present; menus rename these across Minecraft versions."""
+    found = bridge.wait_until(
+        lambda g: next((label for label in labels if select_elements(g, Selector(role="button", text=label, enabled=True))), None),
+        timeout=timeout,
+        desc=f"one of {labels}",
+    )
+    bridge.click(Selector(role="button", text=found, enabled=True))
+    return found
+
+
+@scenario("hosting-ui", description="Open a singleplayer world, then the LAN screen's Hosting button and the hosting screen, with screenshots", groups=("offline", "ui"))
+def hosting_ui(case: TestCase) -> None:
+    client = case.client("default")
+    with case.step("boot client"):
+        client.start(fast_timers=case.fast_timers, render=True)
+        bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+        bridge.wait_screen("TitleScreen")
+
+    with case.step("create a singleplayer world"):
+        bridge.click(Selector(role="button", text="Singleplayer"))
+        # A fresh instance usually skips the world list and opens world creation directly; screen names are obfuscated on
+        # older Fabric versions, so the list is told apart by its Play button.
+        bridge.wait_until(lambda g: select_elements(g, Selector(role="button", text="Create New World")) or None, desc="world selection")
+        if select_elements(bridge.gui(), Selector(role="button", text="Play Selected World")):
+            bridge.click(Selector(role="button", text="Create New World"))
+            bridge.wait_until(lambda g: not select_elements(g, Selector(role="button", text="Play Selected World")), desc="world creation")
+        # The click starts loading the world inside its own handler, and older versions prepare spawn chunks on the
+        # render thread, so the bridge may not answer the click or anything else until the world is up.
+        try:
+            bridge.click(Selector(role="button", text="Create New World", enabled=True), timeout=30.0)
+        except (BridgeError, OSError):
+            pass
+        deadline = time.monotonic() + 240.0
+        while True:
+            try:
+                st = bridge.state()
+                if st.get("inWorld") and st.get("screenName") is None:
+                    break
+            except (BridgeError, OSError):
+                if time.monotonic() > deadline:
+                    raise
+            if time.monotonic() > deadline:
+                raise TimeoutError("the singleplayer world did not finish loading")
+            time.sleep(0.5)
+
+    with case.step("open the LAN screen and check the Hosting button"):
+        bridge.pause()
+        _click_first(bridge, ("Open to LAN", "Multiplayer Options", "World Options"))
+        bridge.wait_until(lambda g: select_elements(g, Selector(role="button", text="Hosting")) or None, desc="Hosting button")
+        bridge.screenshot("lan_screen")
+        bridge.assert_layout_clean()
+
+    with case.step("open the hosting screen"):
+        bridge.click(Selector(role="button", text="Hosting"))
+        bridge.wait_screen("HostingScreen")
+        bridge.wait_until(lambda g: select_elements(g, Selector(role="button", text="Generate", enabled=True)) or None, timeout=60.0, desc="hosting overview loaded")
+        bridge.screenshot("hosting_screen")
+        bridge.assert_layout_clean()
 
     with case.step("quit cleanly"):
         client.stop(force=False)

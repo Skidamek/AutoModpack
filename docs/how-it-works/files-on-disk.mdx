@@ -55,7 +55,7 @@ Do not edit those manually!
 
 `automodpack/helper/`, outside `client/`, is where detached update and repair helpers log their runs.
 
-Upgrades from earlier `v5.0.0-rc` builds automatically migrate legacy client files (`active-state.json`, `selections.json`, `relayed-packs.json`, `pending-install.json`, `generated-copies.json`, `projection-state.json`, `state-history/trees/`, and loose cache directories) into the consolidated layout on first launch.
+Upgrades from earlier `v5.0.0-rc` builds automatically migrate legacy client files (`active-state.json`, `selections.json`, `relayed-packs.json`, `pending-install.json`, `generated-copies.json`, `projection-state.json`, `state-history/trees/`, and loose cache directories) into the consolidated layout on first launch. If a timeline snapshot from an older build is missing its file or is damaged, it cannot move over: the other snapshots move over, and the old timeline is kept unchanged in `state-history/rc7-timeline.corrupt-<id>/` so nothing is lost. A file AutoModpack cannot read at all is kept the same way, with `.corrupt-<id>` added to its name.
 
 ## Content store
 

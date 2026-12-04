@@ -150,24 +150,11 @@ public class FileInspection {
 		try (FileSystem fs = JarUtils.openJar(file)) {
 			ModMetadata meta = getModMetadata(fs);
 			Set<String> services = getServices(fs, LoaderServicePaths.ALL_SERVICES);
-			Set<String> loaders = new HashSet<>();
-			for (LoaderMetadata location : METADATA_LOCATIONS) {
-				if (Files.exists(fs.getPath(location.path()))) loaders.add(location.loader());
-			}
-			Mod metadata = meta == null ? null : completeMod(fs, meta, hash, file);
-			if (metadata != null) {
-				if (!services.isEmpty() || (!loaders.contains("forge") && !loaders.contains("neoforge") && isLoaderArtifact(fs))) {
-					loaders.add("forge");
-					loaders.add("neoforge");
-				}
-				return new Inspection(true, metadata, services, loaders);
-			}
 			List<Mod> jarJarMods = scanJarJarMods(fs);
 			boolean loaderArtifact = isLoaderArtifact(fs);
-			if (!services.isEmpty() || loaderArtifact || !jarJarMods.isEmpty()) {
-				loaders.add("forge");
-				loaders.add("neoforge");
-			}
+			Set<String> loaders = compatibleLoaders(fs, !services.isEmpty(), loaderArtifact, !jarJarMods.isEmpty());
+			Mod metadata = meta == null ? null : completeMod(fs, meta, hash, file);
+			if (metadata != null) return new Inspection(true, metadata, services, loaders);
 			metadata = singleCompleteJarJarMod(jarJarMods, hash, file);
 			return new Inspection(metadata != null || !services.isEmpty() || loaderArtifact || !jarJarMods.isEmpty(), metadata, services, loaders);
 		} catch (IOException e) {
@@ -260,18 +247,35 @@ public class FileInspection {
 	}
 
 	public static boolean isModCompatible(Path file) {
-		if (isJarInvalid(file)) return false;
+		return isModCompatible(file, getLoader());
+	}
 
+	/** Whether {@code loader} would load this jar; the uncached twin of {@link Inspection#isCompatibleWith}. */
+	public static boolean isModCompatible(Path file, String loader) {
+		if (loader == null || isJarInvalid(file)) return false;
 		try (FileSystem fs = JarUtils.openJar(file)) {
-			String entryPathString = metadataPathForLoader(getLoader());
-
-			if (entryPathString != null && Files.exists(fs.getPath(entryPathString))) return true;
-
-			if (("forge".equals(getLoader()) || "neoforge".equals(getLoader())) && (hasSpecificServices(fs) || isLoaderArtifact(fs) || hasJarJarMod(fs))) return true;
+			return compatibleLoaders(fs, hasSpecificServices(fs), isLoaderArtifact(fs), hasJarJarMod(fs)).contains(loader);
 		} catch (IOException e) {
-			LOGGER.error("Error examining JarJar in {}", e);
+			LOGGER.error("Error examining JarJar in {}", file, e);
+			return false;
 		}
-		return false;
+	}
+
+	/**
+	 * The one definition of which loaders take a jar, shared by the cached inspection and {@link #isModCompatible}: the
+	 * loader whose metadata file it ships, and Forge and NeoForge for any jar they discover without one of their own
+	 * (loader services, an FMLModType loader artifact, or a JarJar nested mod).
+	 */
+	private static Set<String> compatibleLoaders(FileSystem fs, boolean shipsServices, boolean loaderArtifact, boolean jarJarMod) {
+		Set<String> loaders = new HashSet<>();
+		for (LoaderMetadata location : METADATA_LOCATIONS) {
+			if (Files.exists(fs.getPath(location.path()))) loaders.add(location.loader());
+		}
+		if (shipsServices || loaderArtifact || jarJarMod) {
+			loaders.add("forge");
+			loaders.add("neoforge");
+		}
+		return loaders;
 	}
 
 	public static String getModVersion(Path file) {

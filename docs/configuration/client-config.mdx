@@ -18,6 +18,19 @@ The file is standard TOML: comments start with `#` and options are `key = value`
 | `auto-prune-days` | `30` | Days to keep timeline snapshots before auto-pruning (always keeps at least the last 10 snapshots). |
 | `pinned-mod-ids` | `[]` | Mod ids this instance always loads from its own `mods` folder. See below. |
 
+## Trusting a modpack
+
+When an update from a pack you have not trusted brings mod jars that are not on Modrinth or CurseForge, AutoModpack does not install it while the game starts. It waits until you join the server and shows a warning screen with a short countdown. On that screen you can tick **Trust this modpack from now on**. Trust is saved for that one pack.
+
+What later updates do depends on trust and on `update-selected-modpack-on-launch`:
+
+| | Launch setting on | Launch setting off |
+|---|---|---|
+| Not trusted | Updates with only Modrinth and CurseForge mods install when the game starts. Other updates wait for the warning screen when you join. | Updates wait until you join. Updates with other mods show the warning screen. |
+| Trusted | Updates install when the game starts. A first install or a manual version switch still asks you first. After a launch install that changed or removed files, a **Pack updated while starting** button on the title screen opens what changed. | Updates wait until you join and install without the warning. |
+
+To stop trusting a pack, open its **Modpack Settings** and press **Untrust modpack**. A pack installed from an install [bootstrap file](../how-it-works/files-on-disk#bootstrap), made with `/automodpack host bootstrap install`, starts out trusted.
+
 ## Pinned mods
 
 A player who wants to run their own version of a mod adds its id to `pinned-mod-ids`. AutoModpack still syncs the pack's copy into the managed storage but does not load it, so the instance's own jar wins.

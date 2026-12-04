@@ -38,13 +38,13 @@ public abstract class ShareToLanScreenMixin extends Screen {
 	@WrapMethod(method = "init")
 	private void automodpack$addHostingButton(Operation<Void> original) {
 		original.call();
+		Component label = VersionedText.text("automodpack.hosting.button");
+		// The button is the only way into hosting, so it never hides: it widens into the space beside the title when there
+		// is room and otherwise keeps just its label's width.
 		int titleRight = (width + this.font.width(this.title)) / 2;
-		int rightWidth = Math.max(0, width - titleRight - 8);
-		int buttonWidth = Math.min(114, rightWidth);
-		if (buttonWidth < 68) return;
-		Button hostingButton = VersionedScreen.buttonWidget(width - buttonWidth - 4, 8, buttonWidth, 20,
-				VersionedText.text("automodpack.hosting.button"),
-				press -> ScreenImpl.setScreen(new HostingScreen(this)));
+		int besideTitle = width - titleRight - 8;
+		int buttonWidth = Math.max(this.font.width(label) + 16, Math.min(114, besideTitle));
+		Button hostingButton = VersionedScreen.buttonWidget(width - buttonWidth - 4, 8, buttonWidth, 20, label, press -> ScreenImpl.setScreen(new HostingScreen(this)));
 		addRenderableWidget(hostingButton);
 	}
 }

@@ -2,15 +2,38 @@ package pl.skidam.automodpack_core.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.Environment;
 import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.utils.SemanticVersion;
 
 class SelfUpdaterTest {
+
+	@TempDir
+	Path temporaryDirectory;
+
+	@Test
+	void aSameNameUpdateGetsADistinctTarget() throws Exception {
+		Path modsDirectory = Files.createDirectories(temporaryDirectory.resolve("mods")).toAbsolutePath().normalize();
+		Path currentJar = modsDirectory.resolve("automodpack-5.0.0.jar");
+		String targetSha1 = "0123456789abcdef0123456789abcdef01234567";
+
+		Path target = SelfUpdater.plannedTarget(modsDirectory, currentJar, "automodpack-5.0.0.jar", targetSha1);
+
+		assertNotEquals(currentJar, target);
+		assertEquals(modsDirectory, target.getParent());
+		assertTrue(target.getFileName().toString().startsWith("automodpack-5.0.0-"));
+		assertTrue(target.getFileName().toString().endsWith(".jar"));
+		assertEquals(modsDirectory.resolve("automodpack-5.1.0.jar"), SelfUpdater.plannedTarget(modsDirectory, currentJar, "automodpack-5.1.0.jar", targetSha1));
+	}
 
 	@Test
 	void unadvertisedPackVersionsFallBackToTheRunningGameVersion() {

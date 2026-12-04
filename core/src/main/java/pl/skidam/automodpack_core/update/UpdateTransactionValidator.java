@@ -279,7 +279,7 @@ final class UpdateTransactionValidator {
 	private void validateTimelineRestore(UpdateTransaction transaction, SelectedModpackTarget selectedTarget, FileCache fileCache, ValidatedSources sources) throws IOException {
 		if (selectedTarget != null) throw new IOException("A supplied update target is only valid for a modpack update transaction");
 		if (!HashUtils.isSha1(transaction.restoreTreeSha1) || transaction.restoreSeq == null || transaction.restoreSeq < 1) throw new IOException("Timeline restore transaction is incomplete");
-		InstanceTree.read(storage, transaction.restoreTreeSha1);
+		ClientStateJournal.open(storage).tree(HashUtils.normalizeSha1(transaction.restoreTreeSha1));
 		Map<InstanceTree.Key, ProjectedFile> finalState = validateFinalState(transaction.plan().projectedFinalState(), transaction.plan().modpackId());
 		validateOperations(transaction, finalState, fileCache, sources);
 		requireDeleteBaselines(transaction);

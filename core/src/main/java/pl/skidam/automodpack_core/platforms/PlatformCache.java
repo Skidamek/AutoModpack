@@ -15,7 +15,7 @@ import pl.skidam.automodpack_core.utils.cache.SharedCacheRegistry;
 
 /** A shared sha1-keyed cache of resolved Modrinth and CurseForge lookups backed by a single binary index file ({@code platform-cache.bin}). */
 public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
-	private static final int FORMAT_VERSION = 2;
+	private static final int FORMAT_VERSION = 3;
 
 	private static final SharedCacheRegistry<PlatformCache> REGISTRY = new SharedCacheRegistry<>();
 

@@ -12,11 +12,13 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -33,12 +35,19 @@ import pl.skidam.automodpack_core.utils.OsPaths;
  * Shared single-file binary cache for rebuildable records ({@code file-cache.bin}, {@code mod-cache.bin},
  * {@code platform-cache.bin}). Loads once per process into a warm concurrent map, serves reads with zero disk I/O,
  * and flushes dirty mutations once on last-reference close under a short cross-process lock with read-merge-write.
+ * Instances on different builds share one data root, so a file in an older format is ignored and overwritten, and a
+ * file in a newer format is never written over: this build then keeps its cache in memory only. Each entry carries the
+ * day it was last used, and {@link #formatVersion()} covers that base layout too.
  */
 public abstract class BinaryRecordCache<T> implements AutoCloseable {
 	private static final Logger LOGGER = LogManager.getLogger(BinaryRecordCache.class);
 
 	private static final int MAGIC = 0x414D5043; // "AMPC"
-	/** Generous cap so a shared data root used across dozens of modpacks never grows unbounded. */
+	/**
+	 * Tripwire for a shared data root that keeps every instance's paths forever. Receipt: a Prism root holds 620
+	 * file-cache entries at ~415 B each on disk, ~500 B in heap, so the cap bounds the warm map near 25 MB while one
+	 * instance's working set is a few thousand entries. Trimming drops the least recently used days first.
+	 */
 	private static final int MAX_ENTRIES = 50_000;
 	private static final int MAX_STRING_BYTES = 16 * 1024 * 1024;
 	private static final int MAX_COLLECTION_SIZE = 100_000;
@@ -68,18 +77,23 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 			FileStamp current = currentStamp(cacheFile);
 			if (current.equals(store.loadedStamp)) return;
 			if (!current.exists()) {
-				store.records.clear();
+				store.newerFormatOnDisk = false;
+				replaceFromDisk(null);
 				applyPendingLocked(store.records);
 				store.loadedStamp = current;
 				return;
 			}
-			Map<String, T> loaded = readFile(cacheFile);
-			store.records.clear();
-			if (loaded != null) store.records.putAll(loaded);
+			FileStamp before = currentStamp(cacheFile);
+			Loaded<T> loaded = readFile(cacheFile);
+			afterReadFile();
+			replaceFromDisk(loaded);
 			applyPendingLocked(store.records);
-			store.loadedStamp = currentStamp(cacheFile);
+			if (loaded != null) store.loadedStamp = before;
 		}
 	}
+
+	/** Test seam for the window between reading the file and trusting its stamp. */
+	void afterReadFile() {}
 
 	protected T readRecord(String key) {
 		T record = store.records.get(key);
@@ -88,19 +102,35 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 			store.records.remove(key, record);
 			return null;
 		}
+		touch(key);
 		return record;
 	}
 
 	protected T hotRecord(String key) {
-		return store.records.get(key);
+		T record = store.records.get(key);
+		if (record != null) touch(key);
+		return record;
 	}
 
 	protected void putHotOnly(String key, T record) {
 		store.records.put(key, record);
+		touch(key);
+	}
+
+	/** Remembers the day {@code key} was used; a new day makes the next flush persist it even with no other change. */
+	private void touch(String key) {
+		int today = today();
+		Integer previous = store.usedDays.put(key, today);
+		if (previous == null || previous != today) store.touched = true;
+	}
+
+	private static int today() {
+		return (int) Math.floorDiv(System.currentTimeMillis(), TimeUnit.DAYS.toMillis(1));
 	}
 
 	protected void writeRecord(String key, T record) {
 		store.records.put(key, record);
+		touch(key);
 		synchronized (store.ioLock) {
 			store.dirtyPuts.put(key, record);
 			store.dirtyRemoves.remove(key);
@@ -111,6 +141,7 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 	protected void writeRecords(Map<String, T> records) {
 		if (records.isEmpty()) return;
 		store.records.putAll(records);
+		for (String key : records.keySet()) touch(key);
 		synchronized (store.ioLock) {
 			store.dirtyPuts.putAll(records);
 			store.dirtyRemoves.removeAll(records.keySet());
@@ -120,6 +151,7 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 
 	protected void removeRecord(String key) {
 		store.records.remove(key);
+		store.usedDays.remove(key);
 		synchronized (store.ioLock) {
 			store.dirtyPuts.remove(key);
 			store.dirtyRemoves.add(key);
@@ -130,26 +162,29 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 	/** Persists pending mutations with read-merge-write under a short lock. */
 	public void flush() {
 		synchronized (store.ioLock) {
-			if (!store.dirty) return;
-			Map<String, T> puts = new HashMap<>(store.dirtyPuts);
-			Set<String> removes = new HashSet<>(store.dirtyRemoves);
-			store.dirtyPuts.clear();
-			store.dirtyRemoves.clear();
-			store.dirty = false;
+			if (!store.dirty && !store.touched) return;
 			try {
 				Path parent = cacheFile.getParent();
 				if (parent != null) Files.createDirectories(parent);
 				OsPaths.requirePublishableConfig(cacheFile);
 				FileLocks.withLock(store.lockFile, () -> {
 					FileStamp diskStamp = currentStamp(cacheFile);
+					if (!diskStamp.exists()) store.newerFormatOnDisk = false;
 					if (!diskStamp.equals(store.loadedStamp) && diskStamp.exists()) {
-						Map<String, T> fromDisk = readFile(cacheFile);
-						if (fromDisk != null) {
-							store.records.clear();
-							store.records.putAll(fromDisk);
-						}
+						Loaded<T> fromDisk = readFile(cacheFile);
+						if (fromDisk != null) replaceFromDisk(fromDisk);
 					}
-					for (String removed : removes) store.records.remove(removed);
+					if (store.newerFormatOnDisk) return null;
+					Map<String, T> puts = new HashMap<>(store.dirtyPuts);
+					Set<String> removes = new HashSet<>(store.dirtyRemoves);
+					store.dirtyPuts.clear();
+					store.dirtyRemoves.clear();
+					store.dirty = false;
+					store.touched = false;
+					for (String removed : removes) {
+						store.records.remove(removed);
+						store.usedDays.remove(removed);
+					}
 					store.records.putAll(puts);
 					trimToCap(store.records);
 					byte[] encoded = encodeFile(store.records);
@@ -158,7 +193,7 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 					return null;
 				});
 			} catch (IOException e) {
-				LOGGER.debug("Could not persist {} cache {}", description, cacheFile, e);
+				LOGGER.warn("Could not persist the {} cache {}; this session's entries are rebuilt next launch", description, cacheFile, e);
 			}
 		}
 	}
@@ -168,15 +203,40 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 		target.putAll(store.dirtyPuts);
 	}
 
+	/** Swaps in what the disk holds, keeping the later of the two used days for every key. */
+	private void replaceFromDisk(Loaded<T> loaded) {
+		store.records.clear();
+		if (loaded != null) {
+			store.records.putAll(loaded.records());
+			loaded.usedDays().forEach((key, day) -> store.usedDays.merge(key, day, Math::max));
+		}
+		Set<String> keep = new HashSet<>(store.records.keySet());
+		keep.addAll(store.dirtyPuts.keySet());
+		keep.removeAll(store.dirtyRemoves);
+		store.usedDays.keySet().retainAll(keep);
+		int today = today();
+		for (String pending : store.dirtyPuts.keySet()) store.usedDays.putIfAbsent(pending, today);
+	}
+
 	private void trimToCap(Map<String, T> map) {
 		if (map.size() <= MAX_ENTRIES) return;
 		int excess = map.size() - MAX_ENTRIES;
-		List<String> victims = new ArrayList<>(excess);
+		Comparator<Map.Entry<String, Integer>> oldestLast = Map.Entry.<String, Integer>comparingByValue().reversed();
+		PriorityQueue<Map.Entry<String, Integer>> victims = new PriorityQueue<>(excess + 1, oldestLast);
 		for (String key : map.keySet()) {
-			victims.add(key);
-			if (victims.size() >= excess) break;
+			Map.Entry<String, Integer> candidate = Map.entry(key, store.usedDays.getOrDefault(key, 0));
+			if (victims.size() < excess) {
+				victims.add(candidate);
+			} else if (candidate.getValue() < victims.peek().getValue()) {
+				victims.poll();
+				victims.add(candidate);
+			}
 		}
-		for (String victim : victims) map.remove(victim);
+		for (Map.Entry<String, Integer> victim : victims) {
+			map.remove(victim.getKey());
+			store.usedDays.remove(victim.getKey());
+		}
+		LOGGER.info("Trimmed the {} least recently used entries from the {} cache", excess, description);
 	}
 
 	private byte[] encodeFile(Map<String, T> records) throws IOException {
@@ -192,6 +252,7 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 			out.writeInt(entries.size());
 			for (Map.Entry<String, T> entry : entries) {
 				writeString(out, entry.getKey());
+				out.writeInt(store.usedDays.getOrDefault(entry.getKey(), 0));
 				writeValue(out, entry.getValue());
 			}
 		}
@@ -206,7 +267,9 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 		return full.toByteArray();
 	}
 
-	private Map<String, T> readFile(Path file) {
+	private record Loaded<T>(Map<String, T> records, Map<String, Integer> usedDays) {}
+
+	private Loaded<T> readFile(Path file) {
 		byte[] bytes;
 		try {
 			bytes = Files.readAllBytes(file);
@@ -228,9 +291,10 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 				return null;
 			}
 			int version = in.readInt();
+			store.newerFormatOnDisk = version > formatVersion();
 			if (version != formatVersion()) {
-				LOGGER.debug("Rebuilding {} cache {} after format version change ({} -> {})", description, file.getFileName(), version, formatVersion());
-				Files.deleteIfExists(file);
+				LOGGER.debug("Ignoring {} cache {} in format {} (this build reads {}){}", description, file.getFileName(), version, formatVersion(),
+						store.newerFormatOnDisk ? "; a newer build owns it, so this one keeps its cache in memory" : "");
 				return null;
 			}
 			int count = in.readInt();
@@ -239,17 +303,22 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 				return null;
 			}
 			Map<String, T> result = new HashMap<>(Math.min(count * 2, 16_384));
+			Map<String, Integer> usedDays = new HashMap<>(Math.min(count * 2, 16_384));
 			for (int i = 0; i < count; i++) {
 				String key = readString(in);
+				int usedDay = in.readInt();
 				T value = readValue(in);
-				if (key != null && value != null && belongsTo(value, key) && isCurrent(value)) result.put(key, value);
+				if (key != null && value != null && belongsTo(value, key) && isCurrent(value)) {
+					result.put(key, value);
+					usedDays.put(key, usedDay);
+				}
 			}
 			long expectedCrc = in.readLong();
 			if (expectedCrc != crc.getValue() || in.available() != 0) {
 				discardCorrupt(file, "checksum mismatch");
 				return null;
 			}
-			return result;
+			return new Loaded<>(result, usedDays);
 		} catch (IOException | RuntimeException e) {
 			discardCorrupt(file, e.toString());
 			return null;
@@ -342,9 +411,12 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 		final Path lockFile;
 		final Object ioLock = new Object();
 		final ConcurrentHashMap<String, T> records = new ConcurrentHashMap<>();
+		final ConcurrentHashMap<String, Integer> usedDays = new ConcurrentHashMap<>();
 		final Map<String, T> dirtyPuts = new HashMap<>();
 		final Set<String> dirtyRemoves = new HashSet<>();
 		volatile boolean dirty;
+		volatile boolean touched;
+		volatile boolean newerFormatOnDisk;
 		volatile FileStamp loadedStamp = FileStamp.ABSENT;
 
 		Store(Path cacheFile) {

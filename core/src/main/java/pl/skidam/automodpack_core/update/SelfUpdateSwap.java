@@ -1,11 +1,16 @@
 package pl.skidam.automodpack_core.update;
 
 import static pl.skidam.automodpack_core.storage.StoragePaths.SELF_UPDATE_FILE;
+import static pl.skidam.automodpack_core.storage.StoragePaths.SELF_UPDATE_LOCK_FILE;
 
 import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.channels.OverlappingFileLockException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -49,14 +54,51 @@ public final class SelfUpdateSwap {
 		Files.deleteIfExists(gameDirectory.resolve(SELF_UPDATE_FILE).normalize());
 	}
 
+	public enum Recovery {
+		/** No record, or the record was applied and cleared. */
+		COMPLETE,
+		/** Another process holds the recovery lock; the record is untouched and the next boot retries. */
+		BUSY,
+		/** The target is installed but the superseded jar is held open; the record stays so the helper can finish after exit. */
+		RETIRE_LOCKED
+	}
+
+	@FunctionalInterface
+	interface Retire {
+		void retire(Path gameDirectory, StorageJsons.SelfUpdateFields swap) throws IOException;
+	}
+
 	/**
 	 * Applies and clears a pending swap; a no-op when none is pending. A swap that cannot be understood, cannot even
 	 * be read, or whose target bytes are gone is set aside as evidence and skipped, so the instance keeps running its
-	 * current jar and re-running the update is the whole recovery - a stale record must never loop the boot. A
-	 * failure after the target jar is already installed still propagates: the next boot's retry is what completes the swap.
+	 * current jar and re-running the update is the whole recovery - a stale record must never loop the boot. A lock
+	 * failure on the retire step keeps the record and reports {@link Recovery#RETIRE_LOCKED}; any other failure after
+	 * the target jar is installed propagates.
 	 */
-	public static void recover(Path gameDirectory, DataRootResolver.Location dataLocation) throws IOException {
+	public static Recovery recover(Path gameDirectory, DataRootResolver.Location dataLocation) throws IOException {
+		return recover(gameDirectory, dataLocation, SelfUpdateSwap::retireSupersededJar);
+	}
+
+	static Recovery recover(Path gameDirectory, DataRootResolver.Location dataLocation, Retire retire) throws IOException {
 		Path recordFile = gameDirectory.resolve(SELF_UPDATE_FILE).normalize();
+		if (!Files.exists(recordFile, LinkOption.NOFOLLOW_LINKS)) return Recovery.COMPLETE;
+		Path lockFile = gameDirectory.resolve(SELF_UPDATE_LOCK_FILE).normalize();
+		Files.createDirectories(lockFile.getParent());
+		try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+			FileLock lock;
+			try {
+				lock = channel.tryLock();
+			} catch (OverlappingFileLockException e) {
+				return Recovery.BUSY;
+			}
+			if (lock == null) return Recovery.BUSY;
+			try (lock) {
+				return recoverLocked(recordFile, gameDirectory, dataLocation, retire);
+			}
+		}
+	}
+
+	private static Recovery recoverLocked(Path recordFile, Path gameDirectory, DataRootResolver.Location dataLocation, Retire retire) throws IOException {
 		StorageJsons.SelfUpdateFields swap = ConfigTools.readState(recordFile, StorageJsons.SelfUpdateFields.class, "Pending self-update record", fields -> {
 			try {
 				return validated(fields.currentPath, fields.targetPath, fields.targetSha1, fields.targetSize, fields.currentSha1);
@@ -64,16 +106,22 @@ public final class SelfUpdateSwap {
 				throw new IllegalArgumentException("Pending self-update record is invalid", e);
 			}
 		}).orElse(null);
-		if (swap == null) return;
+		if (swap == null) return Recovery.COMPLETE;
 		try {
 			installTarget(gameDirectory, dataLocation, swap);
 		} catch (IOException | RuntimeException e) {
 			DurableFiles.setAside(recordFile, "Pending self-update record", e);
 			LOGGER.error("The pending self-update of {} could not be applied, so AutoModpack stays on its current jar; re-run the update to retry", swap.targetPath, e);
-			return;
+			return Recovery.COMPLETE;
 		}
-		retireSupersededJar(gameDirectory, swap);
+		try {
+			retire.retire(gameDirectory, swap);
+		} catch (IOException e) {
+			if (StorageConditions.isLockFailure(e)) return Recovery.RETIRE_LOCKED;
+			throw e;
+		}
 		Files.deleteIfExists(recordFile);
+		return Recovery.COMPLETE;
 	}
 
 	/** Installs the recorded target jar from the shared CAS; a no-op when the target already matches. Nothing is applied before this verifies. */

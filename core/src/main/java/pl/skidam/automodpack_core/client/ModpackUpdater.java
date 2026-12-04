@@ -402,7 +402,7 @@ public class ModpackUpdater implements AutoCloseable {
 	 */
 	private void applySelectedTargetWithoutReview(boolean applyFirstInstall, boolean offline) {
 		runReviewedFlow(new ApplyFlow(offline ? "Offline launch apply" : "Launch apply", () -> new ReLauncher(UpdateType.UPDATE, changelogs).restart(true), e -> {
-			LOGGER.error("Failed to apply the selected modpack; no projection changes were made outside the existing transaction guarantees", e);
+			PreloadErrors.error(LOGGER, "Failed to apply the selected modpack; no projection changes were made outside the existing transaction guarantees", e);
 			if (!Environment.isPrelaunching() && !review.abortedByPlayer(e)) showUpdateFailure(e);
 		}, this::closeLaunchApply), () -> launchApply(applyFirstInstall, offline));
 	}
@@ -528,7 +528,7 @@ public class ModpackUpdater implements AutoCloseable {
 		try {
 			if (Environment.isPrelaunching()) projectionLoader.loadSelectedActiveProjection();
 		} catch (Exception e) {
-			LOGGER.error("Failed to load the active modpack projection after launch apply", e);
+			PreloadErrors.error(LOGGER, "Failed to load the active modpack projection after launch apply", e);
 		}
 		close();
 	}
@@ -548,11 +548,11 @@ public class ModpackUpdater implements AutoCloseable {
 		} catch (IOException e) {
 			// Past the commit boundary a failed read cannot unapply the correction; the loud log is the receipt and
 			// the restart proceeds, this once without loop suppression.
-			LOGGER.error("Cannot track rapid modpack restarts because the correction or loop state is unreadable; restarting without loop suppression", e);
+			PreloadErrors.error(LOGGER, "Cannot track rapid modpack restarts because the correction or loop state is unreadable; restarting without loop suppression", e);
 			decision = UpdateLoopDetector.Decision.RESTART;
 		}
 		if (decision == UpdateLoopDetector.Decision.SUPPRESS) {
-			LOGGER.error("Automatic restart loop detected. AutoModpack already requested two rapid restarts for the same correction state.");
+			PreloadErrors.error(LOGGER, "Automatic restart loop detected. AutoModpack already requested two rapid restarts for the same correction state.");
 			LOGGER.error("Corrections were applied but still require a restart: {}", String.join(", ", applyResult.reasonDescriptions()));
 			LOGGER.error("Another automatic restart was suppressed. The modpack may not be fully active; inspect the surrounding logs and report recurring issues at https://github.com/Skidamek/AutoModpack/issues");
 			if (!changelogs.changedOrRemovedPaths().isEmpty()) SessionUpdateState.markAppliedContentNotLoaded();

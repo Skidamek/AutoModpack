@@ -1,7 +1,11 @@
 package pl.skidam.automodpack_core.utils;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -37,6 +41,12 @@ public final class JsonLines {
 		}
 	}
 
+	/** Receives one parsed line; an IO failure aborts the read and propagates to the caller. */
+	@FunctionalInterface
+	public interface LineConsumer<T> {
+		void accept(T value) throws IOException;
+	}
+
 	private JsonLines() {}
 
 	/**
@@ -53,39 +63,87 @@ public final class JsonLines {
 		return read(file, description, parser, true, false);
 	}
 
+	/**
+	 * Same read and torn-tail contract as {@link #read}, but hands each value to {@code consumer} instead of collecting
+	 * them, so a rewrite of a long timeline never holds the whole file.
+	 */
+	public static <T> void readEach(Path file, String description, Function<String, T> parser, boolean tolerateTornTail, LineConsumer<T> consumer) throws IOException {
+		read(file, description, parser, tolerateTornTail, tolerateTornTail, consumer);
+	}
+
 	private static <T> List<T> read(Path file, String description, Function<String, T> parser, boolean tolerateTornTail, boolean repair) throws IOException {
-		if (!Files.exists(file)) return List.of();
-		byte[] bytes = Files.readAllBytes(file);
 		List<T> values = new ArrayList<>();
-		int intactBytes = bytes.length;
-		int lineStart = 0;
-		while (lineStart < bytes.length) {
-			int lineEnd = lineStart;
-			while (lineEnd < bytes.length && bytes[lineEnd] != '\n') lineEnd++;
-			boolean finalLine = lineEnd == bytes.length;
-			String line = new String(bytes, lineStart, lineEnd - lineStart, StandardCharsets.UTF_8);
-			int droppedFrom = lineStart;
-			lineStart = finalLine ? bytes.length : lineEnd + 1;
-			if (line.isBlank()) continue;
-			try {
-				values.add(parser.apply(line));
-			} catch (IllegalArgumentException e) {
-				// A line that parses as JSON but breaks the entry contract is real corruption, never a torn write - even at the tail.
-				throw new UnusableContentException(values.size() + 1, "Corrupt " + description + " line " + (values.size() + 1) + " in " + file, e);
-			} catch (JsonParseException e) {
-				if (!finalLine || !tolerateTornTail) throw new UnusableContentException(values.size() + 1, "Malformed " + description + " line " + (values.size() + 1) + " in " + file, e);
-				if (!repair) break;
-				LOGGER.warn("{} {} ends in a torn line after {} intact entries; dropping the last {} bytes and keeping the intact prefix", description, file, values.size(), bytes.length - droppedFrom);
-				truncate(file, droppedFrom);
-				intactBytes = droppedFrom;
-				break;
+		read(file, description, parser, tolerateTornTail, repair, values::add);
+		return List.copyOf(values);
+	}
+
+	private static <T> void read(Path file, String description, Function<String, T> parser, boolean tolerateTornTail, boolean repair, LineConsumer<T> consumer) throws IOException {
+		if (!Files.exists(file)) return;
+		boolean endsWithNewline = endsWithNewline(file);
+		int accepted = 0;
+		try (BufferedReader reader = new BufferedReader(new InputStreamReader(Files.newInputStream(file),
+				StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPLACE).onUnmappableCharacter(CodingErrorAction.REPLACE)))) {
+			String line = reader.readLine();
+			while (line != null) {
+				String next = reader.readLine();
+				boolean finalLine = next == null && !endsWithNewline;
+				if (!line.isBlank()) {
+					try {
+						consumer.accept(parser.apply(line));
+						accepted++;
+					} catch (IllegalArgumentException e) {
+						// A line that parses as JSON but breaks the entry contract is real corruption, never a torn write - even at the tail.
+						throw new UnusableContentException(accepted + 1, "Corrupt " + description + " line " + (accepted + 1) + " in " + file, e);
+					} catch (JsonParseException e) {
+						if (!finalLine || !tolerateTornTail) throw new UnusableContentException(accepted + 1, "Malformed " + description + " line " + (accepted + 1) + " in " + file, e);
+						if (!repair) return;
+						LOGGER.warn("{} {} ends in a torn line after {} intact entries; dropping the last bytes and keeping the intact prefix", description, file, accepted);
+						truncate(file, finalLineStart(file));
+						return;
+					}
+				}
+				line = next;
 			}
 		}
-		if (repair && intactBytes > 0 && bytes[intactBytes - 1] != '\n') {
+		if (repair && Files.size(file) > 0 && !endsWithNewline(file)) {
 			// A crash can land after the entry's bytes but before its newline; the entry parsed fine, so restore the newline before the next append fuses two entries into one line.
 			Files.writeString(file, "\n", StandardCharsets.UTF_8, StandardOpenOption.WRITE, StandardOpenOption.APPEND);
 		}
-		return List.copyOf(values);
+	}
+
+	private static boolean endsWithNewline(Path file) throws IOException {
+		try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
+			long size = channel.size();
+			if (size == 0) return false;
+			ByteBuffer last = ByteBuffer.allocate(1);
+			while (last.hasRemaining()) {
+				int read = channel.read(last, size - 1);
+				if (read < 0) return false;
+			}
+			return last.get(0) == '\n';
+		}
+	}
+
+	/** Byte offset just past the last newline, which is where a torn final line begins. */
+	private static long finalLineStart(Path file) throws IOException {
+		try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
+			long size = channel.size();
+			ByteBuffer buffer = ByteBuffer.allocate(8192);
+			long position = size;
+			while (position > 0) {
+				int wanted = (int) Math.min(buffer.capacity(), position);
+				position -= wanted;
+				buffer.clear().limit(wanted);
+				int read = 0;
+				while (read < wanted) {
+					int count = channel.read(buffer, position + read);
+					if (count < 0) break;
+					read += count;
+				}
+				for (int index = read - 1; index >= 0; index--) if (buffer.get(index) == '\n') return position + index + 1;
+			}
+			return 0;
+		}
 	}
 
 	/** Repairs the torn tail away, so later appends and the served file start from the intact prefix. */

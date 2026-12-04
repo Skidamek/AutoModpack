@@ -53,9 +53,10 @@ public class ReLauncher {
 			ScreenManager.restart(updateType, changelogs);
 		} else if (Environment.isPrelaunching()) {
 			ProcessSignalIO.post("normal_stop"); // let crash assistant know
-			if (isHeadless) LOGGER.info("Please restart the game to apply updates!");
-			else ScreenManager.preloadRestart(text != null ? text : PreloadText.restart(updateType));
+			// Callbacks run first so the window also lists anything they fail with.
 			runCallbacks(callbacks);
+			if (isHeadless) LOGGER.info("Please restart the game to apply updates!");
+			else ScreenManager.preloadRestart(PreloadText.withErrors(text != null ? text : PreloadText.restart(updateType), PreloadErrors.recorded()));
 			System.exit(0);
 		}
 
@@ -73,7 +74,7 @@ public class ReLauncher {
 			try {
 				callback.run();
 			} catch (Exception e) {
-				LOGGER.error("Restart callback failed", e);
+				PreloadErrors.error(LOGGER, "Restart callback failed", e);
 			}
 		}
 	}

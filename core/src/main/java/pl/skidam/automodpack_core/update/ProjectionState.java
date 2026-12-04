@@ -300,7 +300,7 @@ public final class ProjectionState {
 	private static final int READ_ATTEMPTS = 3;
 	private static final long READ_RETRY_MILLIS = 25;
 
-	private static boolean interruptedReplace(Path file) throws IOException {
+	static boolean interruptedReplace(Path file) throws IOException {
 		Path parent = file.getParent();
 		if (parent == null || !Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)) return false;
 		String prefix = "." + file.getFileName() + ".";

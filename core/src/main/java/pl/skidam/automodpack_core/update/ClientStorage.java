@@ -32,7 +32,6 @@ import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.GameDirectory;
-import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.storage.StorageLeftovers;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.FileTrees;
@@ -118,7 +117,7 @@ public final class ClientStorage {
 		this.packsDirectory = dataLayout.packsDirectory();
 		this.knownHostsFile = dataLayout.knownHostsFile();
 		this.knownHostsLockFile = dataLayout.knownHostsLockFile();
-		this.stateStore = new ClientStateStore(stateFile);
+		this.stateStore = new ClientStateStore(stateFile, mutationLockFile);
 		this.pointer = new ActivePackPointer(stateStore);
 		this.selectionStore = new ClientSelectionStore(new ClientSelectionStore.Backing() {
 			@Override
@@ -157,18 +156,27 @@ public final class ClientStorage {
 		}
 		// A dropped instance takes its in-memory copies with it; the reopened one starts from what the files say.
 		storage.clientConfig().adoptFromDisk();
-		if (!SharedObjectOwnership.hasReceipt(storage.dataLocation(), "client")) {
-			try {
-				ClientObjectStore.publishOwnership(storage);
-			} catch (IOException e) {
-				// The receipt is collection bookkeeping: every collection republishes it under the lock first, so a failed
-				// publish only makes the next collection refuse to run - it must never cost the game its boot.
-				LOGGER.error("Could not publish the client object ownership receipt for {}; content collection stays refused until one publishes: {}", storage.gameDirectory, e.getMessage(), e);
-			}
+		// Republished on every open, not only when missing: another instance sharing this data root collects against
+		// it, and a receipt left by an older build or an interrupted path may name too little. Receipt: 94ms for a
+		// 200-snapshot timeline over 200 mirror generations (ClientObjectStoreTest), and unchanged bytes skip the write.
+		try {
+			ClientObjectStore.publishOwnership(storage);
+		} catch (IOException e) {
+			// The receipt is collection bookkeeping: every collection republishes it under the lock first, so a failed
+			// publish only makes the next collection refuse to run - it must never cost the game its boot.
+			LOGGER.error("Could not publish the client object ownership receipt for {}; content collection stays refused until one publishes: {}", storage.gameDirectory, e.getMessage(), e);
 		}
 		OPEN_STORAGE.put(canonicalGameDirectory, new WeakReference<>(storage));
 		StorageLeftovers.warnAbout(storage.automodpackDirectory, storage.dataDirectory);
 		return storage;
+	}
+
+	/** Test seam: one unit test stands in for several boots of the same game directory. */
+	static void forget(Path gameDirectory) throws IOException {
+		Path key = requireDirectoryPath(gameDirectory, "game directory").toRealPath();
+		synchronized (ClientStorage.class) {
+			OPEN_STORAGE.remove(key);
+		}
 	}
 
 	public Path gameDirectory() {
@@ -501,7 +509,7 @@ public final class ClientStorage {
 		ClientStorageMutation.run(this, () -> {
 			stateStore.migrateLegacy(this);
 			ClientRuntimeStore.migrateLegacy(this);
-			ClientStateJournal.migrateLegacyTrees(this);
+			ClientStateJournal.migrateRc7(this);
 			return null;
 		});
 		// The only place a durable migration runs, under the mutation lock: a reader that rewrote state made every

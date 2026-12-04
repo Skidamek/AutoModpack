@@ -11,7 +11,7 @@ Add it to `exclude` in the [server config](configuration/server-config#rule-list
 Keep `validate-secrets` on in the [server config](configuration/server-config), set `online-mode=true` in `server.properties`, and use the whitelist or bans as usual. Downloads then require a secret issued through the Minecraft login. See [security](security#download-authorization).
 
 ### Does it work on a LAN or a single-player world opened to others?
-Yes. Generate the pack with `/automodpack generate` and start the host with `/automodpack host start`.
+Yes. Open Minecraft's **Open to LAN** screen and press **Hosting**. That screen generates the pack from your instance, or shares a modpack you installed, and shows the pin players use on their first join. From chat, `/automodpack generate` publishes a new generation of the pack, and `/automodpack host start` only starts serving the current one.
 
 ### Does it work with single-player worlds shared through Essential, World Host, e4mc, or Porthole?
 Yes. Keep the default `HOLEPUNCH` mode; it uses only the Minecraft port the tool already forwards.

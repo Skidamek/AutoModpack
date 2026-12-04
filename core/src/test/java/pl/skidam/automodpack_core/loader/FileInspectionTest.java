@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.jar.Attributes;
@@ -351,6 +352,38 @@ class FileInspectionTest {
 			assertNull(inspection.metadata());
 		} finally {
 			Files.deleteIfExists(archive);
+		}
+	}
+
+	/** The cached verdict the Forge projection loader asks must match the uncached one jar for jar and loader for loader. */
+	@Test
+	void cachedLoaderCompatibilityMatchesTheUncachedCheck() throws IOException {
+		byte[] fabricJson = "{\"schemaVersion\": 1, \"id\": \"fabricmod\", \"version\": \"1.0.0\"}".getBytes(StandardCharsets.UTF_8);
+		byte[] forgeToml = toml("").getBytes(StandardCharsets.UTF_8);
+		byte[] nestedForgeJar = jar(Map.of("META-INF/mods.toml", forgeToml));
+		Map<String, Map<String, byte[]>> fixtures = Map.of(
+				"fabric", Map.of("fabric.mod.json", fabricJson),
+				"forge", Map.of("META-INF/mods.toml", forgeToml),
+				"neoforge", Map.of("META-INF/neoforge.mods.toml", forgeToml),
+				"fabric-with-jarjar", Map.of("fabric.mod.json", fabricJson, "META-INF/jarjar/nested.jar", nestedForgeJar),
+				"neoforge-library", Map.of("META-INF/neoforge.mods.toml", forgeToml, "META-INF/MANIFEST.MF", manifestWithFmlModType("GAMELIBRARY")),
+				"forge-library", Map.of("META-INF/mods.toml", forgeToml, "META-INF/MANIFEST.MF", manifestWithFmlModType("GAMELIBRARY")),
+				"service-only", Map.of(LoaderServicePaths.FORGE_MOD_LOCATOR, new byte[0]),
+				"fabric-with-service", Map.of("fabric.mod.json", fabricJson, LoaderServicePaths.FORGE_MOD_LOCATOR, new byte[0]),
+				"plain", Map.of("readme.txt", new byte[]{1}));
+		Path directory = Files.createTempDirectory("loader-parity-");
+		try {
+			for (Map.Entry<String, Map<String, byte[]>> fixture : fixtures.entrySet()) {
+				Path jar = directory.resolve(fixture.getKey() + ".jar");
+				Files.write(jar, jar(fixture.getValue()));
+				FileInspection.Inspection inspection = inspection(jar);
+				for (String loader : List.of("fabric", "forge", "neoforge"))
+					assertEquals(FileInspection.isModCompatible(jar, loader), inspection.isCompatibleWith(loader), fixture.getKey() + " on " + loader);
+			}
+			assertTrue(FileInspection.isModCompatible(directory.resolve("fabric-with-jarjar.jar"), "forge"), "Forge discovers a JarJar nested mod whatever the outer metadata");
+			assertTrue(FileInspection.isModCompatible(directory.resolve("forge-library.jar"), "neoforge"), "a loader artifact is a Forge-family jar for both loaders");
+		} finally {
+			FileTrees.delete(directory);
 		}
 	}
 

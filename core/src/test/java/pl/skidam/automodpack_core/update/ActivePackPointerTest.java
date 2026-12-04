@@ -84,7 +84,7 @@ class ActivePackPointerTest {
 	 * One v5.0.0-rc.7 active state: groups nested inside {@code categories}, and the applied selection as flat fields.
 	 * The content token and the ledger digest are the ones rc.7 wrote for exactly these files.
 	 */
-	private static final String RC7_ACTIVE_STATE = """
+	static final String RC7_ACTIVE_STATE = """
 			{
 			  "modpackId": "abc1234",
 			  "contentToken": "b2f90cbc7787346c7ab724cc916237c306bf5cb5",

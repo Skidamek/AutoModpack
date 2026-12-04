@@ -33,17 +33,6 @@ public final class SharedObjectOwnership {
 		T run(Set<String> globallyReferencedHashes) throws IOException;
 	}
 
-	/** Whether this owner already has a readable receipt file on disk (used to avoid redundant boot-time history sweeps). */
-	public static boolean hasReceipt(DataRootResolver.Location location, String component) {
-		try {
-			String canonicalComponent = requireComponent(component);
-			Path receipt = location.layout().objectOwnersDirectory().resolve(location.ownerId() + "." + canonicalComponent + ".json");
-			return Files.isRegularFile(receipt, LinkOption.NOFOLLOW_LINKS) && Files.size(receipt) > 0;
-		} catch (IOException e) {
-			return false;
-		}
-	}
-
 	/** Publishes the owner's complete current receipt before state starts depending on it. */
 	public static void publish(DataRootResolver.Location location, String component, Set<String> referencedHashes) throws IOException {
 		withLock(location, () -> {

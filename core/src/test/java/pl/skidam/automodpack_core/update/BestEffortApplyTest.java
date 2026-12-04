@@ -311,13 +311,8 @@ class BestEffortApplyTest {
 		assertInstanceOf(UpdateCommit.Applied.class, UpdateTestFixtures.commits(storage).run(new UpdateCommit.Recover(null)));
 
 		assertArrayEquals(bytes(held, 1), Files.readAllBytes(storage.gamePath(held)));
-		assertTrue(ClientStateJournal.open(storage).entries().stream().map(entry -> {
-			try {
-				return InstanceTree.read(storage, entry.treeSha1());
-			} catch (IOException e) {
-				throw new IllegalStateException(e);
-			}
-		}).anyMatch(tree -> tree.files().stream().anyMatch(file -> file.path().equals(held) && file.sha1().equals(HashUtils.sha1(rewrite)))), "the rewrite is checkpointed before it is replaced");
+		assertTrue(ClientStateJournal.open(storage).entries().stream().map(ClientStateJournal.Snapshot::tree)
+				.anyMatch(tree -> tree.files().stream().anyMatch(file -> file.path().equals(held) && file.sha1().equals(HashUtils.sha1(rewrite)))), "the rewrite is checkpointed before it is replaced");
 	}
 
 	/** A fresh action replaces a journal whose projection is owed: it converges from the mixed tree onto its own target and keeps the first fallback. */

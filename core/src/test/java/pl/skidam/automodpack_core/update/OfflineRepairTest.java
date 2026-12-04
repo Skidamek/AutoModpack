@@ -187,8 +187,7 @@ class OfflineRepairTest {
 		ClientObjectStore.storeObject(storage, extraHash, "extra".getBytes(StandardCharsets.UTF_8));
 		InstanceTree tree = InstanceTree.of(InstanceTree.LiveIdentity.empty(), List.of(
 				new InstanceTree.TrackedFile(UpdatePlan.Root.GAME_DIR, "", "config/settings.json", hash, expectedBytes.length)));
-		tree.write(storage);
-		ClientStateJournal.open(storage).append(tree.sha1(), ClientStateJournal.Kind.INSTALL, target.manifest().modpackId(), "txn-1");
+		ClientStateJournal.open(storage).append(tree, ClientStateJournal.Kind.INSTALL, target.manifest().modpackId(), "txn-1");
 		OfflineRepair repair = new OfflineRepair(storage);
 
 		repair.apply(repair.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of())), Set.of("config/settings.json"), Set.of("mods/extra.jar"));

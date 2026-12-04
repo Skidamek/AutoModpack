@@ -25,7 +25,7 @@ Patch notes for the next publish can also be written to `automodpack/host-modpac
 - `host fingerprint` - Prints the [certificate fingerprint](security#how-clients-verify-a-server) of the modpack host.
 - `host fingerprint dns <minecraft-hostname>` - Prints a DNSSEC record that lets clients verify a self-signed certificate automatically.
 - `host bootstrap pin <origin> [name <server-name>]` - Writes `automodpack/automodpack-bootstrap.exported.json` with a TLS pin, for distributing to clients. The optional server name also adds the pack to the client's server list.
-- `host bootstrap install <origin> [endpoint <endpoint> <connection-mode>] [name <server-name>]` - Writes an install export with the published pack, a provisioning secret, and the endpoint clients download from. Requires `disable-internal-tls` to be off.
+- `host bootstrap install <origin> [endpoint <endpoint> <connection-mode>] [name <server-name>]` - Writes an install export with the published pack, a provisioning secret, and the endpoint clients download from. Requires `disable-internal-tls` to be off. Put an address with a port in quotes, for example `host bootstrap install "play.example.com:25565"`.
 
 Without an explicit `endpoint`, the export advertises `advertised-endpoint-host` and `advertised-endpoint-port` when they are set. Otherwise the host is the origin, and the port follows the connection mode: HOLEPUNCH uses the Minecraft port, MAGIC uses `bind-port` when set and the Minecraft port otherwise, and HTTP requires `bind-port`. An explicit `endpoint` always wins.
 

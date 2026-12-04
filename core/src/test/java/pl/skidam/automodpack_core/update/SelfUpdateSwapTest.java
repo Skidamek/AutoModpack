@@ -3,9 +3,13 @@ package pl.skidam.automodpack_core.update;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -92,6 +96,67 @@ class SelfUpdateSwapTest {
 		try (var leftovers = Files.list(recordFile(storage).getParent())) {
 			assertTrue(leftovers.anyMatch(path -> path.getFileName().toString().startsWith(recordFile(storage).getFileName() + ".corrupt-")));
 		}
+	}
+
+	@Test
+	void aSecondRecoverySkipsWhileAnotherProcessHoldsTheLock() throws Exception {
+		ClientStorage storage = storage();
+		Path current = Files.writeString(storage.modsDirectory().resolve("automodpack-old.jar"), "old", StandardCharsets.UTF_8);
+		Path target = storage.modsDirectory().resolve("automodpack-new.jar");
+		byte[] replacement = "replacement".getBytes(StandardCharsets.UTF_8);
+		String replacementHash = store(storage, replacement);
+		writeRecord(storage, relative(storage, current), relative(storage, target), replacementHash, replacement.length, HashUtils.getHash(current));
+		Path lockFile = storage.gameDirectory().resolve(StoragePaths.SELF_UPDATE_LOCK_FILE).toAbsolutePath().normalize();
+		Files.createDirectories(lockFile.getParent());
+
+		try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE); FileLock held = channel.lock()) {
+			assertEquals(SelfUpdateSwap.Recovery.BUSY, SelfUpdateSwap.recover(storage.gameDirectory(), storage.dataLocation()));
+			assertTrue(Files.exists(recordFile(storage)));
+			assertTrue(Files.exists(current));
+			assertFalse(Files.exists(target));
+		}
+
+		assertEquals(SelfUpdateSwap.Recovery.COMPLETE, SelfUpdateSwap.recover(storage.gameDirectory(), storage.dataLocation()));
+		assertFalse(Files.exists(current));
+		assertTrue(FileIntegrity.matches(target, replacement.length, replacementHash));
+		assertFalse(Files.exists(recordFile(storage)));
+	}
+
+	@Test
+	void aHeldSupersededJarIsDeferredWithTheRecordKept() throws Exception {
+		ClientStorage storage = storage();
+		Path current = Files.writeString(storage.modsDirectory().resolve("automodpack-old.jar"), "old", StandardCharsets.UTF_8);
+		Path target = storage.modsDirectory().resolve("automodpack-new.jar");
+		byte[] replacement = "replacement".getBytes(StandardCharsets.UTF_8);
+		String replacementHash = store(storage, replacement);
+		writeRecord(storage, relative(storage, current), relative(storage, target), replacementHash, replacement.length, HashUtils.getHash(current));
+
+		SelfUpdateSwap.Recovery recovery = SelfUpdateSwap.recover(storage.gameDirectory(), storage.dataLocation(), (gameDirectory, swap) -> {
+			throw new FileSystemException(current.toString(), null, "The process cannot access the file because it is being used by another process");
+		});
+
+		assertEquals(SelfUpdateSwap.Recovery.RETIRE_LOCKED, recovery);
+		assertTrue(Files.exists(recordFile(storage)));
+		assertTrue(Files.exists(current));
+		assertTrue(FileIntegrity.matches(target, replacement.length, replacementHash));
+	}
+
+	@Test
+	void anyOtherRetireFailureStillFailsTheRecovery() throws Exception {
+		ClientStorage storage = storage();
+		Path current = Files.writeString(storage.modsDirectory().resolve("automodpack-old.jar"), "old", StandardCharsets.UTF_8);
+		Path target = storage.modsDirectory().resolve("automodpack-new.jar");
+		byte[] replacement = "replacement".getBytes(StandardCharsets.UTF_8);
+		String replacementHash = store(storage, replacement);
+		writeRecord(storage, relative(storage, current), relative(storage, target), replacementHash, replacement.length, HashUtils.getHash(current));
+		IOException failure = new IOException("the storage device reported an I/O error");
+
+		IOException thrown = assertThrows(IOException.class, () -> SelfUpdateSwap.recover(storage.gameDirectory(), storage.dataLocation(), (gameDirectory, swap) -> {
+			throw failure;
+		}));
+
+		assertSame(failure, thrown);
+		assertTrue(Files.exists(recordFile(storage)));
 	}
 
 	@Test

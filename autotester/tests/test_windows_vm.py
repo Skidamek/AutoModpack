@@ -81,3 +81,4 @@ def test_qemu_argv_uses_kvm_snapshot_and_ephemeral_overlay(tmp_path: Path):
     provider = WindowsVmProvider({"windowsVm": {"dir": str(tmp_path)}})
     assert provider.capabilities.native_windows_ntfs is True
     assert provider.capabilities.os_family == "windows"
+    assert provider.capabilities.rendered_ui is False

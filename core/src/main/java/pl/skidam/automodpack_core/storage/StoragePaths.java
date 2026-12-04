@@ -52,6 +52,8 @@ public final class StoragePaths {
 
 	/** The instance-level pending self-update swap; consumed at boot before any role machinery wakes up. */
 	public static final Path SELF_UPDATE_FILE = AUTOMODPACK_DIR.resolve("self-update.json");
+	/** Serializes the game process and the detached helper while they recover the pending swap. */
+	public static final Path SELF_UPDATE_LOCK_FILE = AUTOMODPACK_DIR.resolve("self-update.lock");
 	public static final Path HELPER_DIR = AUTOMODPACK_DIR.resolve("helper");
 	/** Held for the helper process's whole life, including the parent wait. launch() probes this and does not spawn a second JVM. */
 	public static final Path HELPER_PRESENCE_FILE = HELPER_DIR.resolve("presence.lock");

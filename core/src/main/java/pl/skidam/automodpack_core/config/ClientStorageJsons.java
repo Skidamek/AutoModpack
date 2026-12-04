@@ -104,9 +104,13 @@ public class ClientStorageJsons {
 		public boolean detached = false;
 	}
 
-	/** One line of the instance timeline journal: self-contained versioned snapshot (schemaVersion 2 embeds {@code tree}). */
+	/**
+	 * One line of the instance timeline journal. The first line carries its whole tree; every later line carries only the
+	 * rows that differ from the line before it ({@code delta}), and {@code treeSha1} names the whole tree it folds to.
+	 * rc.1-rc.7 lines carry no schema version and name an external {@code state-history/trees/<sha1>} document instead.
+	 */
 	public static class SnapshotFields {
-		public int schemaVersion = 2;
+		public int schemaVersion = 0;
 		public long seq = -1;
 		public long parentSeq = 0;
 		public String treeSha1 = "";
@@ -114,9 +118,20 @@ public class ClientStorageJsons {
 		public String modpackId = "";
 		public String transactionId = "";
 		public String createdAt = "";
+		public boolean delta = false;
+		/** The live identity and, on a delta line, only the added or changed rows. */
 		public InstanceTreeFields tree = null;
+		/** On a delta line, the rows the previous tree had and this one does not. */
+		public List<FileKeyFields> removed = List.of();
 	}
 
+	public static class FileKeyFields {
+		public String root = "";
+		public String overlayPackId = "";
+		public String path = "";
+	}
+
+	/** One whole instance tree; its compact serialization is what {@code treeSha1} hashes, so it holds content fields only. */
 	public static class InstanceTreeFields {
 		public String activeModpackId = "";
 		public String contentToken = "";
@@ -124,8 +139,6 @@ public class ClientStorageJsons {
 		public SelectionJsons.SelectionFields selection = null;
 		public String launcherVersions;
 		public List<TombstoneFields> tombstones = List.of();
-		public boolean compactProjection = false;
-		public List<String> removedProjectionPaths = List.of();
 		public List<FileFields> files = List.of();
 
 		public static class TombstoneFields {

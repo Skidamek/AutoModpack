@@ -5,9 +5,12 @@ import json
 import os
 import socket
 import ssl
+import struct
 import threading
 import urllib.request
 from pathlib import Path
+
+import pytest
 
 from automodpack_autotester.bridge import BridgeClient, Selector, select_elements
 from automodpack_autotester.cache import deduplicate_tree, materialize_tree, prune_passed_case
@@ -15,8 +18,9 @@ from automodpack_autotester.harness import _deep_merge, _dump_toml
 from automodpack_autotester.hmc import hmc_asset_name, write_hmc_config
 from automodpack_autotester.mod_fixtures import assert_valid_mod_fixture, valid_mod_jar_bytes
 from automodpack_autotester.process import LogTailer, PortReservation
-from automodpack_autotester.provider import linux_render_wrapper
+from automodpack_autotester.provider import LocalServer, linux_render_wrapper
 from automodpack_autotester.proxy import FaultProxy
+from automodpack_autotester.rcon import RconAuthError, RconError, RconResult, rcon_command
 from automodpack_autotester.server_seed import _download
 from automodpack_autotester.static_server import StaticHttpsHost
 
@@ -210,6 +214,85 @@ def test_render_wrapper_priority_and_hmc_xvfb_flag(tmp_path: Path, monkeypatch):
     write_hmc_config(tmp_path, tmp_path / "mc", tmp_path / "game", tmp_path / "jdk", xvfb_check=True)
     cfg = (tmp_path / "headlessmc" / "config.properties").read_text(encoding="utf-8")
     assert "hmc.xvfb.check=true" in cfg
+
+
+def _rcon_packet(request_id: int, kind: int, body: str = "") -> bytes:
+    payload = struct.pack("<ii", request_id, kind) + body.encode("utf-8") + b"\x00\x00"
+    return struct.pack("<i", len(payload)) + payload
+
+
+def _recv_exact(conn: socket.socket, size: int) -> bytes:
+    data = b""
+    while len(data) < size:
+        piece = conn.recv(size - len(data))
+        if not piece:
+            break
+        data += piece
+    return data
+
+
+def test_rcon_auth_failure_raises_clear_error():
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    port = srv.getsockname()[1]
+
+    def _serve():
+        conn, _ = srv.accept()
+        with conn:
+            length = struct.unpack("<i", _recv_exact(conn, 4))[0]
+            _recv_exact(conn, length)
+            conn.sendall(_rcon_packet(-1, 3))
+        srv.close()
+
+    t = threading.Thread(target=_serve, daemon=True)
+    t.start()
+    try:
+        with pytest.raises(RconAuthError, match="rcon auth failed"):
+            rcon_command("127.0.0.1", port, "wrong", "list", timeout=2.0)
+    finally:
+        t.join(timeout=3)
+
+
+class _ReadyProc:
+    def wait_for_log(self, pattern, timeout=60.0):
+        return None
+
+    def alive(self) -> bool:
+        return True
+
+
+def test_server_wait_ready_retries_transient_rcon_failures(tmp_path: Path):
+    server = LocalServer(None, {}, tmp_path, tmp_path / "artifact.jar")
+    server._proc = _ReadyProc()
+    calls: list[str] = []
+
+    def fake_rcon(command, timeout=15.0):
+        calls.append(command)
+        if len(calls) == 1:
+            raise OSError("connection refused")
+        if len(calls) == 2:
+            raise RconError("rcon connection closed")
+        return RconResult(0, "There are 0 of a max of 20 players online")
+
+    server.rcon = fake_rcon
+    server.wait_ready(timeout=5.0)
+    assert calls == ["list", "list", "list"]
+
+
+def test_server_wait_ready_does_not_retry_rcon_auth_failure(tmp_path: Path):
+    server = LocalServer(None, {}, tmp_path, tmp_path / "artifact.jar")
+    server._proc = _ReadyProc()
+    calls: list[str] = []
+
+    def fake_rcon(command, timeout=15.0):
+        calls.append(command)
+        raise RconAuthError("rcon auth failed for 127.0.0.1:1")
+
+    server.rcon = fake_rcon
+    with pytest.raises(RconAuthError, match="rcon auth failed"):
+        server.wait_ready(timeout=5.0)
+    assert calls == ["list"]
 
 
 def test_server_seed_download_sets_non_urllib_user_agent(tmp_path: Path, monkeypatch):

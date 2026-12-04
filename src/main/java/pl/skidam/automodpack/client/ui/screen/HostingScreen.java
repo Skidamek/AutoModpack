@@ -34,6 +34,9 @@ public final class HostingScreen extends VersionedScreen {
 
 	private final Screen parent;
 	private HostingDesk.Overview overview;
+	/** The active pack and whether this instance relays it, read with the overview; empty until it loads. */
+	private String activeModpackId = "";
+	private boolean relayed;
 	private String outcomeLine;
 	private boolean busy = true;
 	private boolean loading;
@@ -48,19 +51,20 @@ public final class HostingScreen extends VersionedScreen {
 	protected void init() {
 		super.init();
 		closed = false;
-		if (overview == null && busy && !loading) {
+		if (overview == null && !loading) {
+			busy = true;
 			loading = true;
 			ScreenManager.background(this::load);
 		}
 		boolean generates = overview != null && overview.nextSource() instanceof HostSource.Generated && !busy;
 		MutableComponent generate = VersionedText.text("automodpack.hosting.generate");
 		MutableComponent preview = VersionedText.text("automodpack.hosting.preview");
-		String activeModpackId = activeModpackId();
 		List<ActionDefinition> rowDefs = new ArrayList<>();
 		if (!activeModpackId.isEmpty()) {
-			boolean relayed = isRelayed(activeModpackId);
-			rowDefs.add(optionalAction(VersionedText.text(relayed ? "automodpack.management.shareOn" : "automodpack.management.shareOff"),
-					press -> toggleRelay(activeModpackId, !relayed)));
+			MutableComponent share = VersionedText.text(relayed ? "automodpack.management.shareOn" : "automodpack.management.shareOff");
+			String modpackId = activeModpackId;
+			boolean allow = !relayed;
+			rowDefs.add(busy ? disabledAction(share) : optionalAction(share, press -> toggleRelay(modpackId, allow)));
 		}
 		rowDefs.add(generates ? primaryAction(generate, press -> run(false)) : disabledAction(generate));
 		rowDefs.add(generates ? optionalAction(preview, press -> run(true)) : disabledAction(preview));
@@ -74,37 +78,22 @@ public final class HostingScreen extends VersionedScreen {
 		addActionArea(ActionAreaLayout.FOOTER_RAIL, this.height - 28, actions, footer);
 	}
 
-	private static String activeModpackId() {
-		try {
-			var state = ClientStorage.current().readActiveState();
-			return state == null || state.modpackId == null ? "" : state.modpackId;
-		} catch (Exception ignored) {
-			return "";
-		}
-	}
-
-	private static boolean isRelayed(String modpackId) {
-		try {
-			return RelayConsent.isRelayed(ClientStorage.current(), modpackId);
-		} catch (Exception ignored) {
-			return false;
-		}
-	}
-
 	private void toggleRelay(String modpackId, boolean allow) {
-		try {
-			RelayConsent.setRelayed(ClientStorage.current(), modpackId, allow);
-			overview = null;
-			busy = true;
-			loading = true;
-			ScreenManager.background(() -> {
+		if (busy) return;
+		overview = null;
+		busy = true;
+		loading = true;
+		rebuild();
+		ScreenManager.background(() -> {
+			try {
+				RelayConsent.setRelayed(ClientStorage.current(), modpackId, allow);
 				Common.refreshClientHost();
-				load();
-			});
-			rebuild();
-		} catch (Exception e) {
-			fail(e);
-		}
+			} catch (Exception e) {
+				this.minecraft.execute(() -> fail(e));
+				return;
+			}
+			load();
+		});
 	}
 
 	private List<MutableComponent> lines() {
@@ -114,7 +103,7 @@ public final class HostingScreen extends VersionedScreen {
 			lines.add(VersionedText.text("automodpack.hosting.loading").withStyle(ChatFormatting.GRAY));
 			return lines;
 		}
-		lines.add(nextLine(overview.nextSource()).withStyle(ChatFormatting.YELLOW));
+		lines.addAll(wrapParagraph(this.font, nextLine(overview.nextSource()).getString(), panelWidth(PANEL_WIDTH), ChatFormatting.YELLOW));
 		lines.add(blankLine());
 		if (overview.generated().isPresent()) {
 			HostingDesk.Generated generated = overview.generated().get();
@@ -151,7 +140,15 @@ public final class HostingScreen extends VersionedScreen {
 	private void load() {
 		try {
 			HostingDesk.Overview loaded = HostingDesk.read(GameDirectory.current());
-			this.minecraft.execute(() -> loaded(loaded));
+			ClientStorage storage = ClientStorage.current();
+			var active = storage.readActiveState();
+			String modpackId = active == null || active.modpackId == null ? "" : active.modpackId;
+			boolean relaying = !modpackId.isEmpty() && RelayConsent.isRelayed(storage, modpackId);
+			this.minecraft.execute(() -> {
+				activeModpackId = modpackId;
+				relayed = relaying;
+				loaded(loaded);
+			});
 		} catch (Exception e) {
 			this.minecraft.execute(() -> fail(e));
 		}
@@ -175,11 +172,8 @@ public final class HostingScreen extends VersionedScreen {
 		ScreenManager.background(() -> {
 			try {
 				HostingDesk.Outcome outcome = HostingDesk.generate(GameDirectory.current(), preview, Hosting.executorOrNull() != null);
-				HostingDesk.Overview refreshed = HostingDesk.read(GameDirectory.current());
-				this.minecraft.execute(() -> {
-					outcomeLine = describe(outcome);
-					loaded(refreshed);
-				});
+				this.minecraft.execute(() -> outcomeLine = describe(outcome));
+				load();
 			} catch (Exception e) {
 				this.minecraft.execute(() -> fail(e));
 			}

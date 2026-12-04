@@ -1,6 +1,7 @@
 package pl.skidam.automodpack_core.client;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -12,16 +13,13 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
+import pl.skidam.automodpack_core.utils.BoundedFanOut;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.ForceProfile;
@@ -58,7 +56,10 @@ final class ObjectBatch {
 	// Overlap up to 64 MiB objects on non-rotational stores so typical mod JARs and resource packs force while downloads
 	// continue instead of stalling sequentially at joinAll(). Rotational stores still stay on the join-time path.
 	private static final long MAX_ASYNC_FORCE_BYTES = 64L << 20;
-	private static final int MAX_PARALLEL_DIRECTORY_FORCES = 4;
+	// Receipt, 256 CAS shard directories forced: Linux NVMe 1 worker 90-390 ms, 4 workers 27-180 ms, 8 workers 74-90 ms;
+	// Windows 11 NTFS 15 ms vs 5 ms, where a directory cannot be opened for a force at all. Rotational stores never fan out.
+	// Join-time file forces share the cap unmeasured.
+	private static final int MAX_PARALLEL_FORCES = 4;
 
 	private final Probe probe;
 	private final DataRootResolver.Layout dataLayout;
@@ -266,90 +267,54 @@ final class ObjectBatch {
 		return failed;
 	}
 
-	/** Forces remaining unforced objects at join; fans out across a small pool on non-rotational stores when multiple large objects remain. */
+	/** Forces remaining unforced objects at join; fans out across a small pool on non-rotational stores when multiple objects remain. */
 	private void forceUnforcedAtJoin(List<OverlappedForcer.Work> unforced) {
 		if (unforced.isEmpty()) return;
-		int workers = Math.min(Math.min(MAX_PARALLEL_DIRECTORY_FORCES, unforced.size()), Runtime.getRuntime().availableProcessors());
-		if (!asynchronous || !Boolean.TRUE.equals(overlapForces) || unforced.size() < 2 || workers < 2) {
+		if (!overlapsForces()) {
 			for (OverlappedForcer.Work next : unforced) forceAtJoin(next);
 			return;
 		}
 		// Seed enforcementWorks on this thread before workers read it so each worker sees the same verdict without racing.
 		if (enforcementWorks == null) forceAtJoin(unforced.get(0));
-		if (unforced.size() == 1) return;
-		ExecutorService pool = Executors.newFixedThreadPool(workers, task -> {
-			Thread thread = new Thread(task, "AutoModpackJoinForce");
-			thread.setDaemon(true);
-			return thread;
-		});
-		List<Future<?>> futures = new ArrayList<>(unforced.size());
+		List<OverlappedForcer.Work> remaining = unforced.stream().filter(work -> !work.forced && !terminal(work.failure)).toList();
 		try {
-			for (int i = 0; i < unforced.size(); i++) {
-				OverlappedForcer.Work work = unforced.get(i);
-				if (work.forced || terminal(work.failure)) continue;
-				futures.add(pool.submit(() -> forceAtJoin(work)));
-			}
-			for (Future<?> future : futures) {
-				try {
-					future.get();
-				} catch (InterruptedException e) {
-					Thread.currentThread().interrupt();
-				} catch (ExecutionException e) {
-					LOGGER.warn("Join-time force failed unexpectedly", e.getCause());
-				}
-			}
-		} finally {
-			pool.shutdownNow();
-		}
-		// Finish any items left unforced if interrupted before pool tasks completed.
-		for (OverlappedForcer.Work work : unforced) {
-			if (!work.forced && work.failure == null) forceAtJoin(work);
+			BoundedFanOut.map("AutoModpackJoinForce", parallelForces(), remaining, work -> {
+				forceAtJoin(work);
+				return null;
+			});
+		} catch (InterruptedIOException e) {
+			// Durability outranks the interrupt: whatever the pool did not reach is forced here, as the sequential path would.
+			for (OverlappedForcer.Work work : remaining) if (!work.forced && work.failure == null) forceAtJoin(work);
 		}
 	}
 
 	/**
-	 * Forces every touched CAS shard directory. On non-rotational stores (where async overlap is enabled) and with many
-	 * touched shards, fans out across a small bounded pool instead of blocking sequentially on up to 256 fsyncs.
+	 * Forces every touched CAS shard directory. On non-rotational stores (where async overlap is enabled) fans out across a
+	 * small bounded pool instead of blocking sequentially on up to 256 fsyncs.
 	 */
 	private void forceDirectories(Map<Path, List<Held>> byDirectory, List<Held> durable) {
-		int workers = Math.min(MAX_PARALLEL_DIRECTORY_FORCES, Runtime.getRuntime().availableProcessors());
-		if (!asynchronous || !Boolean.TRUE.equals(overlapForces) || byDirectory.size() < 4 || workers < 2) {
-			for (Map.Entry<Path, List<Held>> directory : byDirectory.entrySet()) {
-				FileTrees.forceDirectory(directory.getKey());
-				probe.reached(Step.DIRECTORY_FORCED, directory.getKey());
-				durable.addAll(directory.getValue());
-			}
-			return;
-		}
-		ExecutorService pool = Executors.newFixedThreadPool(workers, task -> {
-			Thread thread = new Thread(task, "AutoModpackCasDirForce");
-			thread.setDaemon(true);
-			return thread;
-		});
-		List<Map.Entry<Map.Entry<Path, List<Held>>, Future<?>>> futures = new ArrayList<>(byDirectory.size());
+		List<Path> directories = List.copyOf(byDirectory.keySet());
 		try {
-			for (Map.Entry<Path, List<Held>> directory : byDirectory.entrySet()) {
-				futures.add(Map.entry(directory, pool.submit(() -> {
-					FileTrees.forceDirectory(directory.getKey());
-					probe.reached(Step.DIRECTORY_FORCED, directory.getKey());
-				})));
-			}
-			for (var pair : futures) {
-				try {
-					pair.getValue().get();
-					durable.addAll(pair.getKey().getValue());
-				} catch (InterruptedException e) {
-					Thread.currentThread().interrupt();
-					FileTrees.forceDirectory(pair.getKey().getKey());
-					probe.reached(Step.DIRECTORY_FORCED, pair.getKey().getKey());
-					durable.addAll(pair.getKey().getValue());
-				} catch (ExecutionException e) {
-					LOGGER.warn("Directory force failed for {}", pair.getKey().getKey(), e.getCause());
-				}
-			}
-		} finally {
-			pool.shutdownNow();
+			BoundedFanOut.map("AutoModpackCasDirForce", overlapsForces() ? parallelForces() : 1, directories, this::forceDirectory);
+		} catch (InterruptedIOException e) {
+			// Durability outranks the interrupt: every directory is forced again here, as the sequential path would have.
+			for (Path directory : directories) forceDirectory(directory);
 		}
+		for (List<Held> objects : byDirectory.values()) durable.addAll(objects);
+	}
+
+	private Void forceDirectory(Path directory) {
+		FileTrees.forceDirectory(directory);
+		probe.reached(Step.DIRECTORY_FORCED, directory);
+		return null;
+	}
+
+	private boolean overlapsForces() {
+		return asynchronous && Boolean.TRUE.equals(overlapForces);
+	}
+
+	private static int parallelForces() {
+		return Math.min(MAX_PARALLEL_FORCES, Runtime.getRuntime().availableProcessors());
 	}
 
 	/**

@@ -107,6 +107,22 @@ public final class DurableFiles {
 		writeAtomic(target, bytes, false);
 	}
 
+	/** Copies one file to a durable target: content forced before publication, then the parent directory entry. */
+	public static void copy(Path source, Path target) throws IOException {
+		Path parent = target.toAbsolutePath().normalize().getParent();
+		if (parent == null) throw new IOException("Path has no parent: " + target);
+		Files.createDirectories(parent);
+		Path temporary = parent.resolve("." + target.getFileName() + "." + UUID.randomUUID() + TEMPORARY_SUFFIX);
+		try {
+			Files.copy(source, temporary);
+			FileTrees.forceFile(temporary);
+			replace(temporary, target);
+			FileTrees.forceDirectory(parent);
+		} finally {
+			Files.deleteIfExists(temporary);
+		}
+	}
+
 	/**
 	 * Same contract as {@link #writeAtomic}, but the temporary is owner-only before any bytes land, so the secret never
 	 * exists under a group- or world-readable name: POSIX creates it {@code rw-------}, and Windows replaces its DACL

@@ -19,10 +19,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.apache.logging.log4j.LogManager;
@@ -31,6 +27,7 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
 import pl.skidam.automodpack_core.update.UpdatePlan.ProjectedFile;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
+import pl.skidam.automodpack_core.utils.BoundedFanOut;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.ForceProfile;
@@ -652,52 +649,14 @@ final class ProjectionConvergence {
 		// pool starts; a held install is a file path, and a target beneath it cannot exist.
 		List<Held> fixedHeld = List.copyOf(held);
 		List<Held> fixedStuck = List.copyOf(stuck);
-		int workers = Math.min(MAX_INSTALL_WORKERS, Runtime.getRuntime().availableProcessors());
 		AtomicBoolean abort = new AtomicBoolean();
-		ExecutorService pool = Executors.newFixedThreadPool(workers, task -> {
-			Thread thread = new Thread(task, "AutoModpackProjectionInstall");
-			thread.setDaemon(true);
-			return thread;
+		List<InstallOutcome> outcomes = BoundedFanOut.map("AutoModpackProjectionInstall", Math.min(MAX_INSTALL_WORKERS, Runtime.getRuntime().availableProcessors()), installs, row -> {
+			if (abort.get()) return null;
+			InstallOutcome outcome = installOne(row, active, fixedHeld, fixedStuck, absentInstalls.contains(row.path()));
+			if (outcome.failure() != null) abort.set(true);
+			return outcome;
 		});
-		List<Future<InstallOutcome>> futures = new ArrayList<>(installs.size());
-		try {
-			for (int index = 0; index < installs.size(); index++) {
-				ProjectionState.Row row = installs.get(index);
-				boolean absent = absentInstalls.contains(row.path());
-				futures.add(pool.submit(() -> {
-					if (abort.get()) return null;
-					InstallOutcome outcome = installOne(row, active, fixedHeld, fixedStuck, absent);
-					if (outcome.failure() != null) abort.set(true);
-					return outcome;
-				}));
-			}
-		} finally {
-			pool.shutdown();
-		}
-		Throwable firstFailure = null;
-		List<InstallOutcome> outcomes = new ArrayList<>(futures.size());
-		try {
-			for (Future<InstallOutcome> future : futures) {
-				try {
-					InstallOutcome outcome = future.get();
-					outcomes.add(outcome);
-					if (outcome != null && outcome.failure() != null && firstFailure == null) firstFailure = outcome.failure();
-				} catch (InterruptedException e) {
-					Thread.currentThread().interrupt();
-					throw new IOException("Interrupted while converging the projection", e);
-				} catch (ExecutionException e) {
-					if (firstFailure == null) firstFailure = e.getCause();
-				}
-			}
-		} finally {
-			pool.shutdownNow();
-		}
-		if (firstFailure != null) {
-			if (firstFailure instanceof IOException failure) throw failure;
-			if (firstFailure instanceof RuntimeException runtime) throw runtime;
-			if (firstFailure instanceof Error error) throw error;
-			throw new IOException("Projection install failed", firstFailure);
-		}
+		for (InstallOutcome outcome : outcomes) if (outcome != null && outcome.failure() != null) throw outcome.failure();
 		for (InstallOutcome outcome : outcomes) {
 			if (outcome == null) continue;
 			if (outcome.held() != null) {

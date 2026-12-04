@@ -161,11 +161,14 @@ public final class UpdateLoopDetector {
 
 	public record Outcome(Decision decision, int restarts, int maxRestarts, int suppressed) {}
 
+	/** Durable Gson type: a no-arg constructor and plain fields, so a stored schema version is read, never a constant inlined over it. */
 	private static final class State {
-		private final int schemaVersion = STATE_VERSION;
-		private final String fingerprint;
-		private final int allowedRestarts;
-		private final long lastAllowedRestartMillis;
+		private int schemaVersion = STATE_VERSION;
+		private String fingerprint;
+		private int allowedRestarts;
+		private long lastAllowedRestartMillis;
+
+		private State() {}
 
 		private State(String fingerprint, int allowedRestarts, long lastAllowedRestartMillis) {
 			this.fingerprint = fingerprint;

@@ -216,8 +216,10 @@ public final class UpdateHelperMain {
 
 	private static boolean recoverSelfUpdate(Path gameDirectory, DataRootResolver.Location dataLocation, RunLog log) {
 		try {
-			SelfUpdateSwap.recover(gameDirectory, dataLocation);
-			return true;
+			SelfUpdateSwap.Recovery recovery = SelfUpdateSwap.recover(gameDirectory, dataLocation);
+			if (recovery == SelfUpdateSwap.Recovery.COMPLETE) return true;
+			log.detail("Self-update recovery is still pending: " + (recovery == SelfUpdateSwap.Recovery.RETIRE_LOCKED ? "the superseded jar is still held open" : "another process holds the recovery lock"));
+			return false;
 		} catch (IOException failure) {
 			log.detail("Self-update recovery failed: " + failure);
 			failure.printStackTrace();

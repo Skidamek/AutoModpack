@@ -32,6 +32,7 @@ public final class StorageLeftovers {
 			name(StoragePaths.CREDENTIALS_DIR),
 			name(StoragePaths.HOST_MODPACK_DIR),
 			name(StoragePaths.SELF_UPDATE_FILE),
+			name(StoragePaths.SELF_UPDATE_LOCK_FILE),
 			name(StoragePaths.SERVER_CONFIG_FILE),
 			name(StoragePaths.CLIENT_CONFIG_FILE),
 			name(StoragePaths.BOOTSTRAP_FILE),
@@ -61,7 +62,14 @@ public final class StorageLeftovers {
 
 	/** Read-only nag. A weird filesystem must never cost the boot that is asking, so this cannot throw. */
 	public static void warnAbout(Path automodpackDirectory) {
-		warnAbout(automodpackDirectory, null);
+		Path dataDirectory;
+		try {
+			dataDirectory = DataRootResolver.resolve(automodpackDirectory.toAbsolutePath().normalize().getParent()).root();
+		} catch (RuntimeException e) {
+			LOGGER.error("Could not resolve the AutoModpack data root while scanning {} for leftovers", automodpackDirectory, e);
+			return;
+		}
+		warnAbout(automodpackDirectory, dataDirectory);
 	}
 
 	/** Read-only nag, treating shared data-root entries as owned when {@code dataDirectory} is co-located with {@code automodpackDirectory}. */

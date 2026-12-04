@@ -353,8 +353,32 @@ class WindowsVmClient:
     def write_game_file(self, rel_path: str, content: bytes) -> None:
         self._agent().call("write_file", path=self._win_path(rel_path), contentB64=base64.b64encode(content).decode("ascii"))
 
+    def game_file_exists(self, rel_path: str) -> bool:
+        return bool(self._agent().call("file_exists", path=self._win_path(rel_path)).get("exists"))
+
     def hold_file_lock(self, rel_path: str) -> str:
         return str(self._agent().call("hold_file_lock", path=self._win_path(rel_path))["lockId"])
+
+    def hold_file_for_reading(self, rel_path: str, *, timeout: float = 60.0) -> str:
+        """Holds the file from a separate reader process that shares only reads, like a scanner or archive viewer; release with kill_reader."""
+        hold_id = f"{self._proc_id}-reader-{secrets.token_hex(2)}"
+        path = self._win_path(rel_path).replace("'", "''")
+        script = f"$held = [System.IO.File]::Open('{path}', 'Open', 'Read', 'Read'); Write-Output held; Start-Sleep -Seconds 3600"
+        agent = self._agent()
+        log_path = agent.call("spawn", id=hold_id, argv=["powershell", "-NoProfile", "-NonInteractive", "-Command", script], cwd=self._guest_case_dir)["logPath"]
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            res = agent.call("read_file", path=log_path)
+            if res.get("ok") and b"held" in base64.b64decode(res["contentB64"]):
+                return hold_id
+            if not agent.call("proc_status", id=hold_id).get("alive"):
+                raise RuntimeError(f"the reader process exited before holding {rel_path}")
+            time.sleep(0.5)
+        agent.call("kill", id=hold_id)
+        raise TimeoutError(f"the reader process did not hold {rel_path} within {timeout:.0f}s")
+
+    def kill_reader(self, hold_id: str) -> None:
+        self._agent().call("kill", id=hold_id)
 
     def release_file_lock(self, lock_id: str) -> None:
         self._agent().call("release_file_lock", lockId=lock_id)
@@ -520,7 +544,7 @@ class WindowsVmProvider:
     def __init__(self, settings: dict):
         self.vm_cfg = WindowsVmConfig.from_settings(settings)
         self._session = _SharedVmSession(self.vm_cfg)
-        self.capabilities = Capabilities(name="windows-vm", os_family="windows", native_windows_ntfs=True, rendered_ui=True)
+        self.capabilities = Capabilities(name="windows-vm", os_family="windows", native_windows_ntfs=True, rendered_ui=False)
 
     def prerequisites(self, settings: dict, targets: list[Target]) -> list[tuple[str, bool, str]]:
         kvm_ok = os.access("/dev/kvm", os.R_OK | os.W_OK)

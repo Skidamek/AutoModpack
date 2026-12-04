@@ -277,11 +277,9 @@ class ClientObjectStoreTest {
 		String hash = store(storage, "timeline-object");
 		ClientStateJournal journal = ClientStateJournal.open(storage);
 		InstanceTree first = InstanceTree.of(InstanceTree.LiveIdentity.empty(), List.of(new InstanceTree.TrackedFile(UpdatePlan.Root.PROJECTION, "", "mods/one.jar", hash, 4)));
-		first.write(storage);
-		journal.append(first.sha1(), ClientStateJournal.Kind.UPDATE, MODPACK_ID, "txn-1");
+		journal.append(first, ClientStateJournal.Kind.UPDATE, MODPACK_ID, "txn-1");
 		InstanceTree second = InstanceTree.of(InstanceTree.LiveIdentity.empty(), List.of(new InstanceTree.TrackedFile(UpdatePlan.Root.PROJECTION, "", "mods/one.jar", hash, 5)));
-		second.write(storage);
-		journal.append(second.sha1(), ClientStateJournal.Kind.UPDATE, MODPACK_ID, "txn-2");
+		journal.append(second, ClientStateJournal.Kind.UPDATE, MODPACK_ID, "txn-2");
 
 		assertThrows(IOException.class, () -> ClientObjectStore.referencedHashes(storage));
 	}
@@ -344,8 +342,7 @@ class ClientObjectStoreTest {
 			int slot = snapshot % 50;
 			files.set(slot, new InstanceTree.TrackedFile(UpdatePlan.Root.PROJECTION, "", "mods/file-" + slot + ".jar", store(storage, changed), changed.length));
 			InstanceTree tree = InstanceTree.of(InstanceTree.LiveIdentity.empty(), files);
-			tree.write(storage);
-			journal.append(tree.sha1(), ClientStateJournal.Kind.UPDATE, MODPACK_ID, "txn-" + snapshot);
+			journal.append(tree, ClientStateJournal.Kind.UPDATE, MODPACK_ID, "txn-" + snapshot);
 		}
 
 		long start = System.nanoTime();

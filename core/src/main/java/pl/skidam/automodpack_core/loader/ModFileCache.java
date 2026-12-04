@@ -23,7 +23,7 @@ import pl.skidam.automodpack_core.utils.cache.SharedCacheRegistry;
 /** A shared content-keyed mod inspection cache backed by a single binary index file ({@code mod-cache.bin}). */
 public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 	private static final Logger LOGGER = LogManager.getLogger(ModFileCache.class);
-	private static final int FORMAT_VERSION = 2;
+	private static final int FORMAT_VERSION = 4;
 
 	private static final SharedCacheRegistry<ModFileCache> REGISTRY = new SharedCacheRegistry<>();
 

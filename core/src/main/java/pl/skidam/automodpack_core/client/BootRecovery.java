@@ -76,9 +76,9 @@ public final class BootRecovery {
 			}
 			if (!owed) return;
 			LOGGER.warn("The pending update still owes projection work; booting the complete projection it started from");
-			if (!PublicationSweep.restoreFallback(storage)) LOGGER.error("The projection could not be restored; this boot runs without the modpack projection");
+			if (!PublicationSweep.restoreFallback(storage)) PreloadErrors.error(LOGGER, "The projection could not be restored; this boot runs without the modpack projection");
 		} catch (IOException | RuntimeException e) {
-			LOGGER.error("The projection could not be restored; this boot runs without the modpack projection", e);
+			PreloadErrors.error(LOGGER, "The projection could not be restored; this boot runs without the modpack projection", e);
 		}
 	}
 
@@ -147,7 +147,7 @@ public final class BootRecovery {
 			if (failed != null && failed.started()) {
 				// Only a finished apply untangles a started one: it stays owed, every boot rolls it forward again without a
 				// restart, and the next sync plans on top of it, which also retires a journal no replay can ever finish.
-				LOGGER.error("The pending update {} failed part-way and stays owed; booting what is installed until a replay or the next sync finishes it", failed.transaction().transactionId, e);
+				PreloadErrors.error(LOGGER, "The pending update {} failed part-way and stays owed; booting what is installed until a replay or the next sync finishes it", failed.transaction().transactionId, e);
 				nameUnscannedChanges(commits);
 				return;
 			}

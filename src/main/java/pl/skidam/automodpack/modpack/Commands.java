@@ -12,6 +12,7 @@ import pl.skidam.automodpack_core.Environment;
 import pl.skidam.automodpack_core.config.ConnectionJsons;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.StringReader;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 /*? if >= 1.21.11 {*/
@@ -144,7 +145,7 @@ public class Commands {
 								)
 								.then(literal("bootstrap")
 										.then(literal("pin")
-												.then(argument("origin", StringArgumentType.word())
+												.then(argument("origin", StringArgumentType.string())
 														.executes(Commands::bootstrapPin)
 														.then(literal("name")
 																.then(argument("server-name", StringArgumentType.greedyString())
@@ -154,7 +155,7 @@ public class Commands {
 												)
 										)
 										.then(literal("install")
-												.then(argument("origin", StringArgumentType.word())
+												.then(argument("origin", StringArgumentType.string())
 														.executes(Commands::bootstrapInstallConfiguredEndpoint)
 														.then(literal("name")
 																.then(argument("server-name", StringArgumentType.greedyString())
@@ -162,7 +163,7 @@ public class Commands {
 																)
 														)
 														.then(literal("endpoint")
-																.then(argument("endpoint", StringArgumentType.word())
+																.then(argument("endpoint", StringArgumentType.string())
 																		.then(argument("connection-mode", StringArgumentType.word())
 																				.executes(Commands::bootstrapInstallExplicitEndpoint)
 																				.then(literal("name")
@@ -279,8 +280,14 @@ public class Commands {
 
 		send(context, "Pinned AutoModpack join address", ChatFormatting.WHITE, copyable(ServerAddressPin.format(address, fingerprint)), ChatFormatting.GREEN, false);
 		send(context, "Plain Minecraft address (vanilla and older clients)", ChatFormatting.WHITE, copyable(address), ChatFormatting.YELLOW, false);
-		send(context, "One-file setup for AutoModpack clients: /automodpack host bootstrap install " + address, ChatFormatting.GRAY, false);
+		send(context, "One-file setup for AutoModpack clients: /automodpack host bootstrap install " + commandArgument(address), ChatFormatting.GRAY, false);
 		return Command.SINGLE_SUCCESS;
+	}
+
+	private static String commandArgument(String value) {
+		for (int i = 0; i < value.length(); i++)
+			if (!StringReader.isAllowedInUnquotedString(value.charAt(i))) return '"' + value.replace("\\", "\\\\").replace("\"", "\\\"") + '"';
+		return value;
 	}
 
 	private static int bootstrapPin(CommandContext<CommandSourceStack> context) {
@@ -500,9 +507,11 @@ public class Commands {
 	}
 
 	private static int startModpackHost(CommandContext<CommandSourceStack> context) {
-		Common.syncClientHostRole();
 		if (refusedHostStart(context)) return 0;
 		runAsync(context, "Host start", () -> {
+			// Re-reading the host role opens files, so it runs here rather than on the server thread.
+			Common.syncClientHostRole();
+			if (refusedHostStart(context)) return;
 			if (Hosting.server().isRunning()) {
 				send(context, "Modpack hosting is already running!", ChatFormatting.RED, false);
 				return;
@@ -533,9 +542,10 @@ public class Commands {
 	}
 
 	private static int restartModpackHost(CommandContext<CommandSourceStack> context) {
-		Common.syncClientHostRole();
 		if (refusedHostStart(context)) return 0;
 		runAsync(context, "Host restart", () -> {
+			Common.syncClientHostRole();
+			if (refusedHostStart(context)) return;
 			send(context, "Restarting modpack hosting...", ChatFormatting.YELLOW, true);
 			if (!Hosting.server().stop()) {
 				send(context, "Couldn't restart server!", ChatFormatting.RED, true);
@@ -551,8 +561,9 @@ public class Commands {
 
 	/** A host start with nothing bound would serve an empty map, so the role's absence answers instead. */
 	private static boolean refusedHostStart(CommandContext<CommandSourceStack> context) {
-		var absence = Hosting.roleOrNull() == null ? null : Hosting.role().absence();
-		if (Hosting.roleOrNull() != null && absence == null) return false;
+		var role = Hosting.roleOrNull();
+		var absence = role == null ? null : role.absence();
+		if (role != null && absence == null) return false;
 		send(context, "FAILED: " + (absence == null ? "The modpack host is not running" : absence.detail()), ChatFormatting.RED, false);
 		return true;
 	}

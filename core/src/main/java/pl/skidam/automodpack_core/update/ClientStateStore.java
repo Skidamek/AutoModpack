@@ -27,6 +27,7 @@ import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.storage.StoragePaths;
+import pl.skidam.automodpack_core.utils.DurableFiles;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /**
@@ -37,12 +38,14 @@ final class ClientStateStore {
 	private static final Logger LOGGER = LogManager.getLogger(ClientStateStore.class);
 
 	private final Path stateFile;
+	private final Path mutationLockFile;
 	private volatile Cached cached;
 
 	private record Cached(FileCache.FileFingerprint fingerprint, ClientStorageJsons.ClientStateFields state) {}
 
-	ClientStateStore(Path stateFile) {
+	ClientStateStore(Path stateFile, Path mutationLockFile) {
 		this.stateFile = Objects.requireNonNull(stateFile, "state file");
+		this.mutationLockFile = Objects.requireNonNull(mutationLockFile, "mutation lock file");
 	}
 
 	Path file() {
@@ -53,18 +56,25 @@ final class ClientStateStore {
 		return copy(readInternal());
 	}
 
+	/**
+	 * One read-modify-write under the mutation lock: every section shares this file, so an unlocked writer of one
+	 * section (a selection saved from the UI) would otherwise drop a concurrent write of another (the active pointer).
+	 */
 	void update(Consumer<ClientStorageJsons.ClientStateFields> mutator) throws IOException {
-		ClientStorageJsons.ClientStateFields state = read();
-		mutator.accept(state);
-		normalize(state);
-		cached = null;
-		if (isEmpty(state)) {
-			Files.deleteIfExists(stateFile);
-			return;
-		}
-		Files.createDirectories(stateFile.getParent());
-		ConfigTools.writeAtomic(stateFile, state);
-		cached = null;
+		ClientStorageMutation.run(mutationLockFile, () -> {
+			ClientStorageJsons.ClientStateFields state = read();
+			mutator.accept(state);
+			normalize(state);
+			cached = null;
+			if (isEmpty(state)) {
+				Files.deleteIfExists(stateFile);
+				return null;
+			}
+			Files.createDirectories(stateFile.getParent());
+			ConfigTools.writeAtomic(stateFile, state);
+			cached = null;
+			return null;
+		});
 	}
 
 	/** Reads the active pack pointer directly for pre-preload loader gates, falling back to legacy active-state.json before first migration. */
@@ -203,8 +213,16 @@ final class ClientStateStore {
 		if (!hasLegacy) return;
 
 		Rc7ClientSelectionMigration.PolicyLookup policies = storage.rc7Policies();
-		Rc7ClientSelectionMigration.migrateActiveState(legacyActive, policies);
-		Rc7ClientSelectionMigration.migrateClientSelections(legacySelections, policies);
+		try {
+			Rc7ClientSelectionMigration.migrateActiveState(legacyActive, policies);
+		} catch (ConfigTools.ConfigException | IllegalArgumentException unusable) {
+			DurableFiles.setAside(legacyActive, "Legacy rc.7 client active state", unusable);
+		}
+		try {
+			Rc7ClientSelectionMigration.migrateClientSelections(legacySelections, policies);
+		} catch (ConfigTools.ConfigException | IllegalArgumentException unusable) {
+			DurableFiles.setAside(legacySelections, "Legacy rc.7 client group selections", unusable);
+		}
 
 		ClientStorageJsons.ClientStateFields state = read();
 		boolean changed = false;

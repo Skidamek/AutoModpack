@@ -65,7 +65,7 @@ final class ProjectionLoader {
 		if (!Files.exists(storage.activeDirectory())) return;
 		ProjectionAvailability.Refusal refusal = ProjectionAvailability.stateStanding(storage.gameDirectory());
 		if (!refusal.none()) {
-			LOGGER.error("Not loading the modpack projection because {}", refusal.reason());
+			PreloadErrors.error(LOGGER, "Not loading the modpack projection because {}", refusal.reason());
 			return;
 		}
 		try (var cache = FileCache.open(storage.fileCacheFile()); var modCache = ModFileCache.open(storage.modCacheFile())) {
@@ -84,8 +84,7 @@ final class ProjectionLoader {
 		// that half-loaded state, so this boot refuses the projection and runs without it.
 		ProjectionAvailability.Refusal withheld = ProjectionAvailability.loaderApiWithholding(storage.gameDirectory());
 		if (!withheld.none()) {
-			if (withheld.cause() != null) LOGGER.error("{}; not loading it through the loader API either", withheld.reason(), withheld.cause());
-			else LOGGER.error("{}; not loading it through the loader API either", withheld.reason());
+			PreloadErrors.error(LOGGER, "{}; not loading it through the loader API either", withheld.reason(), withheld.cause());
 			return;
 		}
 		loadModpack();

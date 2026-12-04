@@ -15,7 +15,7 @@ from .config import Target
 from .hmc import ensure_hmc_binary, ensure_profile_prepared, hmc_env, profile_args, seed_fml_toml, write_hmc_config
 from .java import fast_jvm_flags, java_bin, java_home
 from .process import ManagedProcess, PortReservation
-from .rcon import RconResult, rcon_command
+from .rcon import RconAuthError, RconError, RconResult, rcon_command
 from .server_seed import launch_argv, materialize_server, write_server_properties
 
 
@@ -60,6 +60,7 @@ class ClientProcess(Protocol):
     def game_log(self) -> str: ...
     def read_game_file(self, rel_path: str) -> str | None: ...
     def write_game_file(self, rel_path: str, content: bytes) -> None: ...
+    def game_file_exists(self, rel_path: str) -> bool: ...
 
 
 class Provider(Protocol):
@@ -139,7 +140,21 @@ class LocalServer:
     def wait_ready(self, timeout: float = 180.0) -> None:
         if self._proc is None:
             raise RuntimeError("Server was not started")
+        deadline = time.monotonic() + timeout
         self._proc.wait_for_log(r'Done \(|For help, type "help"', timeout=timeout)
+        # Vanilla prints Done before the mods' server-started hooks run, and Forge refuses logins until they finish
+        # (3-11s on a CI runner for 1.18.2). An RCON command runs on the server thread only after them, so its answer is
+        # the readiness signal on every loader.
+        while True:
+            try:
+                self.rcon("list", timeout=max(1.0, deadline - time.monotonic()))
+                return
+            except RconAuthError:
+                raise
+            except (OSError, RconError):
+                if time.monotonic() >= deadline or not self.alive():
+                    raise
+                time.sleep(0.5)
 
     def wait_for_log(self, pattern: str, timeout: float = 60.0):
         if self._proc is None:
@@ -331,6 +346,9 @@ class LocalClient:
         p = self.game_dir / rel_path
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(content)
+
+    def game_file_exists(self, rel_path: str) -> bool:
+        return (self.game_dir / rel_path).is_file()
 
 
 class LocalProvider:

@@ -89,7 +89,7 @@ public final class UpdateRecovery {
 						+ "); a started journal is only ever rolled forward, so retiring it would lose the half-applied update");
 			Path stuckJournal = PublicationSweep.retireJournal(storage);
 			clearDeferredGuard(storage);
-			LOGGER.error("The pending update {} needs a fresh review a restart cannot give ({}); retired the transaction to {}", deferred.transactionId, blocked.message(),
+			PreloadErrors.error(LOGGER, "The pending update {} needs a fresh review a restart cannot give ({}); retired the transaction to {}", deferred.transactionId, blocked.message(),
 					stuckJournal == null ? "its already-retired journal" : stuckJournal.toAbsolutePath().normalize());
 			return new RecoveryAttempt(outcome, deferred, true);
 		}
@@ -118,12 +118,12 @@ public final class UpdateRecovery {
 		try {
 			DetachedUpdateHelper.launch();
 		} catch (IOException launchFailure) {
-			LOGGER.error("Could not launch the detached update helper", launchFailure);
+			PreloadErrors.error(LOGGER, "Could not launch the detached update helper", launchFailure);
 		}
 	}
 
 	private static void logDeferredRecovery(ClientStorage storage, UpdateTransaction transaction, UpdateCommit.Outcome outcome, UpdateLoopDetector.Outcome loop) {
-		LOGGER.error("The pending modpack update did not finish: transaction {} (purpose {}) ended with status {}", transaction.transactionId, transaction.purpose, outcome.status());
+		PreloadErrors.error(LOGGER, "The pending modpack update did not finish: transaction {} (purpose {}) ended with status {}", transaction.transactionId, transaction.purpose, outcome.status());
 		if (outcome instanceof UpdateCommit.Blocked blocked)
 			LOGGER.error("Blocked operation {}, blocked path {}, message {}", blocked.operation(), blocked.blockedPath(), blocked.message());
 		LOGGER.error("Journal-recorded result: status {}, operation {}, path {}, message {}", transaction.resultStatus, transaction.resultOperation, transaction.resultPath, transaction.resultMessage);

@@ -171,6 +171,9 @@ class BridgeClient:
     def screenshot(self, name: str) -> dict[str, Any]:
         return self.call("screenshot", name=name, timeout=35.0)
 
+    def pause(self) -> None:
+        self.call("pause")
+
     def key(self, key_code: int, scan_code: int = 0, modifiers: int = 0) -> None:
         self.call("key", keyCode=key_code, scanCode=scan_code, modifiers=modifiers)
 

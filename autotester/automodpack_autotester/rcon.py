@@ -11,6 +11,14 @@ _COMMAND = 2
 _RESPONSE_GAP_SECONDS = 0.05
 
 
+class RconError(RuntimeError):
+    """Transient RCON transport failure, worth retrying while the server starts."""
+
+
+class RconAuthError(RconError):
+    """The server rejected the RCON password; retrying cannot succeed."""
+
+
 @dataclass(frozen=True)
 class RconResult:
     returncode: int
@@ -27,7 +35,7 @@ def _read_exact(sock: socket.socket, size: int) -> bytes:
     while len(chunks) < size:
         piece = sock.recv(size - len(chunks))
         if not piece:
-            raise RuntimeError("rcon connection closed")
+            raise RconError("rcon connection closed")
         chunks.extend(piece)
     return bytes(chunks)
 
@@ -45,7 +53,7 @@ def rcon_command(host: str, port: int, password: str, command: str, timeout: flo
         sock.sendall(_packet(1, _LOGIN, password))
         request_id, _kind, _payload = _read_packet(sock)
         if request_id == -1:
-            return RconResult(1, "rcon auth failed")
+            raise RconAuthError(f"rcon auth failed for {host}:{port}")
         sock.sendall(_packet(2, _COMMAND, command))
         pieces = []
         while True:

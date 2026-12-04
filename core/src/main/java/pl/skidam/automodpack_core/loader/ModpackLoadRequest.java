@@ -47,7 +47,7 @@ public record ModpackLoadRequest(Path activeModsDirectory, List<Path> modpackMod
 	/** Whether {@code jar} is compatible with {@code loader}, answering from the pre-cached inspection when available. */
 	public boolean isModCompatible(Path jar, String loader) {
 		FileInspection.Inspection inspection = inspections.get(loadedSpelling(jar, "jar"));
-		return inspection != null ? inspection.isCompatibleWith(loader) : FileInspection.isModCompatible(jar);
+		return inspection != null ? inspection.isCompatibleWith(loader) : FileInspection.isModCompatible(jar, loader);
 	}
 
 	/** True for jars outside the active projection, and for projection jars that this request asked to load. */

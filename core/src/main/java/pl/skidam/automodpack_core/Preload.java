@@ -12,6 +12,7 @@ import pl.skidam.automodpack_core.client.ClientLaunch;
 import pl.skidam.automodpack_core.client.DetachedUpdateHelper;
 import pl.skidam.automodpack_core.client.RuntimeJar;
 import pl.skidam.automodpack_core.client.SelfUpdater;
+import pl.skidam.automodpack_core.client.UpdateRecovery;
 import pl.skidam.automodpack_core.config.ConfigUtils;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.loader.FileInspection;
@@ -72,10 +73,26 @@ public class Preload {
 	/** Both roles run their real jars from mods/, so the instance-level swap recovers before any role machinery wakes up. */
 	private void recoverPendingSelfUpdate() {
 		Path gameDirectory = GameDirectory.current();
+		recoverPendingSelfUpdate(gameDirectory, DataRootResolver.resolve(gameDirectory), SelfUpdateSwap::recover, UpdateRecovery::handoffToHelper);
+	}
+
+	@FunctionalInterface
+	interface SelfUpdateRecovery {
+		SelfUpdateSwap.Recovery recover(Path gameDirectory, DataRootResolver.Location dataLocation) throws IOException;
+	}
+
+	static void recoverPendingSelfUpdate(Path gameDirectory, DataRootResolver.Location dataLocation, SelfUpdateRecovery recovery, Runnable handoffToHelper) {
+		SelfUpdateSwap.Recovery result;
 		try {
-			SelfUpdateSwap.recover(gameDirectory, DataRootResolver.resolve(gameDirectory));
+			result = recovery.recover(gameDirectory, dataLocation);
 		} catch (IOException e) {
 			throw new IllegalStateException("Cannot recover the pending AutoModpack self-update", e);
+		}
+		if (result == SelfUpdateSwap.Recovery.RETIRE_LOCKED) {
+			LOGGER.error("The pending AutoModpack self-update cannot retire its superseded jar because it is held open; keeping the record so the detached helper finishes the delete after this game exits");
+			handoffToHelper.run();
+		} else if (result == SelfUpdateSwap.Recovery.BUSY) {
+			LOGGER.debug("Another process is already recovering the pending AutoModpack self-update; leaving it to the next boot");
 		}
 	}
 

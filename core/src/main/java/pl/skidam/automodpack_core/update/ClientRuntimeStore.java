@@ -3,7 +3,6 @@ package pl.skidam.automodpack_core.update;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -50,20 +49,52 @@ public final class ClientRuntimeStore {
 		}
 	}
 
-	/** Updates one section of {@code runtime.json} atomically, preserving all other sections. */
+	/**
+	 * Updates one section of {@code runtime.json} atomically, preserving all other sections, under the mutation lock so
+	 * two writers of different sections never drop each other's write. The read here is strict, unlike
+	 * {@link #readLenient}: the file also carries the projection phase, and a lenient empty read written back would erase
+	 * a converging phase, which reads as settled (ProjectionState P6, P7). Only a missing file is empty; unparseable
+	 * contents stay for the projection repair to set aside, and a physical read failure propagates.
+	 */
 	static void update(Path runtimeFile, Consumer<ClientStorageJsons.ClientRuntimeFields> mutator) throws IOException {
 		Objects.requireNonNull(runtimeFile, "runtime file");
-		ClientStorageJsons.ClientRuntimeFields fields = readLenient(runtimeFile);
-		mutator.accept(fields);
-		fields.schemaVersion = 1;
+		// Boot gates may write before ClientStorage initialized client/; the lock file lives there too.
+		Files.createDirectories(runtimeFile.getParent());
+		ClientStorageMutation.run(runtimeFile.resolveSibling(StoragePaths.CLIENT_MUTATION_LOCK_FILE.getFileName()), () -> {
+			ClientStorageJsons.ClientRuntimeFields fields = readForUpdate(runtimeFile);
+			mutator.accept(fields);
+			fields.schemaVersion = 1;
+			if (fields.relaunchedTrees == null) fields.relaunchedTrees = List.of();
+			if (fields.generatedCopies == null) fields.generatedCopies = List.of();
+			if (isEmpty(fields)) {
+				Files.deleteIfExists(runtimeFile);
+				return null;
+			}
+			Files.createDirectories(runtimeFile.getParent());
+			DurableFiles.writeAtomic(runtimeFile, ConfigTools.COMPACT.toJson(fields).getBytes(StandardCharsets.UTF_8));
+			return null;
+		});
+	}
+
+	private static ClientStorageJsons.ClientRuntimeFields readForUpdate(Path runtimeFile) throws IOException {
+		String text;
+		try {
+			text = Files.readString(runtimeFile, StandardCharsets.UTF_8);
+		} catch (NoSuchFileException missing) {
+			if (ProjectionState.interruptedReplace(runtimeFile))
+				throw new ProjectionState.UnreadableException("Client runtime state is missing beside the temporary of an interrupted replace: " + runtimeFile, missing);
+			return new ClientStorageJsons.ClientRuntimeFields();
+		}
+		ClientStorageJsons.ClientRuntimeFields fields;
+		try {
+			fields = ConfigTools.COMPACT.fromJson(text, ClientStorageJsons.ClientRuntimeFields.class);
+		} catch (JsonParseException | IllegalStateException e) {
+			throw new ProjectionState.UnreadableException("Client runtime state is unreadable: " + runtimeFile, e);
+		}
+		if (fields == null || fields.schemaVersion != 1) throw new ProjectionState.UnreadableException("Client runtime state is invalid: " + runtimeFile, null);
 		if (fields.relaunchedTrees == null) fields.relaunchedTrees = List.of();
 		if (fields.generatedCopies == null) fields.generatedCopies = List.of();
-		if (isEmpty(fields)) {
-			Files.deleteIfExists(runtimeFile);
-			return;
-		}
-		Files.createDirectories(runtimeFile.getParent());
-		DurableFiles.writeAtomic(runtimeFile, ConfigTools.COMPACT.toJson(fields).getBytes(StandardCharsets.UTF_8));
+		return fields;
 	}
 
 	public static String readStandardModsFingerprint(ClientStorage storage) {
@@ -92,62 +123,40 @@ public final class ClientRuntimeStore {
 		Path legacyStuck = gameDir.resolve(StoragePaths.LEGACY_CLIENT_STUCK_TRANSACTION_STATE_FILE).normalize();
 		Path legacyGenerated = gameDir.resolve(StoragePaths.LEGACY_CLIENT_GENERATED_COPIES_FILE).normalize();
 
-		boolean changed = false;
-		ClientStorageJsons.ClientRuntimeFields runtime = readLenient(runtimeFile);
-
-		if (Files.exists(legacyProjection, LinkOption.NOFOLLOW_LINKS) && runtime.projection == null) {
-			try {
-				ClientStorageJsons.ProjectionStateFields parsed = ConfigTools.COMPACT.fromJson(Files.readString(legacyProjection, StandardCharsets.UTF_8),
-						ClientStorageJsons.ProjectionStateFields.class);
-				if (parsed != null && parsed.schemaVersion == 1 && parsed.phase != null) {
-					runtime.projection = parsed;
-					changed = true;
-				}
-			} catch (IOException | RuntimeException e) {
-				LOGGER.debug("Skipping unreadable legacy projection state {}", legacyProjection, e);
-			}
-		}
-		if (Files.exists(legacyRelaunch, LinkOption.NOFOLLOW_LINKS) && runtime.relaunchedTrees.isEmpty()) {
-			try {
-				ProjectionAvailability.GuardFields parsed = ConfigTools.COMPACT.fromJson(Files.readString(legacyRelaunch, StandardCharsets.UTF_8), ProjectionAvailability.GuardFields.class);
-				if (parsed != null && parsed.relaunched != null && !parsed.relaunched.isEmpty()) {
-					runtime.relaunchedTrees = List.copyOf(parsed.relaunched);
-					changed = true;
-				}
-			} catch (IOException | RuntimeException e) {
-				LOGGER.debug("Skipping unreadable legacy projection relaunch guard {}", legacyRelaunch, e);
-			}
-		}
-		if (Files.exists(legacyRestart, LinkOption.NOFOLLOW_LINKS) && runtime.restartLoop == null) {
-			ClientStorageJsons.LoopGuardFields parsed = readLegacyLoop(legacyRestart);
-			if (parsed != null) {
-				runtime.restartLoop = parsed;
-				changed = true;
-			}
-		}
-		if (Files.exists(legacyStuck, LinkOption.NOFOLLOW_LINKS) && runtime.stuckTransactionLoop == null) {
-			ClientStorageJsons.LoopGuardFields parsed = readLegacyLoop(legacyStuck);
-			if (parsed != null) {
-				runtime.stuckTransactionLoop = parsed;
-				changed = true;
-			}
-		}
-		if (Files.exists(legacyGenerated, LinkOption.NOFOLLOW_LINKS) && runtime.generatedCopies.isEmpty()) {
-			try {
-				ClientStorageJsons.ClientGeneratedCopiesIndexFields parsed = ConfigTools.readState(legacyGenerated, ClientStorageJsons.ClientGeneratedCopiesIndexFields.class,
-						"Legacy generated-copy state", fields -> fields).orElse(null);
-				if (parsed != null && parsed.states != null && !parsed.states.isEmpty()) {
-					runtime.generatedCopies = new ArrayList<>(parsed.states);
-					changed = true;
-				}
-			} catch (IOException | RuntimeException e) {
-				LOGGER.debug("Skipping unreadable legacy generated copies {}", legacyGenerated, e);
-			}
+		ClientStorageJsons.ClientRuntimeFields current;
+		try {
+			current = readForUpdate(runtimeFile);
+		} catch (ProjectionState.UnreadableException unreadable) {
+			LOGGER.warn("Deferring the rc.7 client runtime migration until the runtime state can be read: {}", unreadable.getMessage());
+			return;
 		}
 
-		if (changed) {
-			Files.createDirectories(runtimeFile.getParent());
-			DurableFiles.writeAtomic(runtimeFile, ConfigTools.COMPACT.toJson(runtime).getBytes(StandardCharsets.UTF_8));
+		// Unusable sidecar content is set aside as evidence by readState; real IO trouble propagates so the next boot retries.
+		ClientStorageJsons.ProjectionStateFields projection = current.projection == null
+				? ConfigTools.readState(legacyProjection, ClientStorageJsons.ProjectionStateFields.class, "rc.7 projection state", fields -> {
+					if (fields.schemaVersion != 1 || fields.phase == null) throw new IllegalArgumentException("Unsupported projection state");
+					return fields;
+				}).orElse(null)
+				: null;
+		List<String> relaunched = current.relaunchedTrees.isEmpty()
+				? ConfigTools.readState(legacyRelaunch, ProjectionAvailability.GuardFields.class, "rc.7 projection relaunch guard",
+						fields -> fields.relaunched == null ? List.<String>of() : fields.relaunched).orElse(null)
+				: null;
+		ClientStorageJsons.LoopGuardFields restartLoop = current.restartLoop == null ? readLegacyLoop(legacyRestart, "rc.7 restart loop guard") : null;
+		ClientStorageJsons.LoopGuardFields stuckLoop = current.stuckTransactionLoop == null ? readLegacyLoop(legacyStuck, "rc.7 stuck transaction guard") : null;
+		List<ClientStorageJsons.ClientGeneratedCopiesFields> generated = current.generatedCopies.isEmpty()
+				? ConfigTools.readState(legacyGenerated, ClientStorageJsons.ClientGeneratedCopiesIndexFields.class, "rc.7 generated-copy state",
+						fields -> fields.states == null ? List.<ClientStorageJsons.ClientGeneratedCopiesFields>of() : fields.states).orElse(null)
+				: null;
+		if (projection != null || relaunched != null && !relaunched.isEmpty() || restartLoop != null || stuckLoop != null || generated != null && !generated.isEmpty()) {
+			// The strict update: a lenient empty read written back would erase a converging projection phase.
+			update(runtimeFile, runtime -> {
+				if (runtime.projection == null) runtime.projection = projection;
+				if (runtime.relaunchedTrees.isEmpty() && relaunched != null) runtime.relaunchedTrees = List.copyOf(relaunched);
+				if (runtime.restartLoop == null) runtime.restartLoop = restartLoop;
+				if (runtime.stuckTransactionLoop == null) runtime.stuckTransactionLoop = stuckLoop;
+				if (runtime.generatedCopies.isEmpty() && generated != null) runtime.generatedCopies = new ArrayList<>(generated);
+			});
 		}
 
 		Files.deleteIfExists(legacyProjection);
@@ -160,13 +169,12 @@ public final class ClientRuntimeStore {
 		Files.deleteIfExists(gameDir.resolve(StoragePaths.LEGACY_CLIENT_JOURNAL_TEMP_FILE));
 	}
 
-	private static ClientStorageJsons.LoopGuardFields readLegacyLoop(Path file) {
-		try {
-			ClientStorageJsons.LoopGuardFields parsed = ConfigTools.GSON.fromJson(Files.readString(file, StandardCharsets.UTF_8), ClientStorageJsons.LoopGuardFields.class);
-			if (parsed != null && parsed.schemaVersion == 1 && parsed.fingerprint != null && !parsed.fingerprint.isBlank() && parsed.allowedRestarts > 0) return parsed;
-		} catch (IOException | RuntimeException e) {
-			LOGGER.debug("Skipping unreadable legacy loop guard {}", file, e);
-		}
-		return null;
+	/** An exhausted or blank guard has nothing to carry over; an unknown schema is unusable content. */
+	private static ClientStorageJsons.LoopGuardFields readLegacyLoop(Path file, String description) throws IOException {
+		ClientStorageJsons.LoopGuardFields parsed = ConfigTools.readState(file, ClientStorageJsons.LoopGuardFields.class, description, fields -> {
+			if (fields.schemaVersion != 1) throw new IllegalArgumentException("Unsupported loop guard schema " + fields.schemaVersion);
+			return fields;
+		}).orElse(null);
+		return parsed != null && parsed.fingerprint != null && !parsed.fingerprint.isBlank() && parsed.allowedRestarts > 0 ? parsed : null;
 	}
 }

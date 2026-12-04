@@ -1,5 +1,6 @@
 package pl.skidam.automodpack_core.utils.cache;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -8,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -64,6 +66,22 @@ class FileCacheTest {
 		try (FileCache cache = FileCache.open(cacheDirectory)) {
 			assertEquals(expectedHash, cache.getOrComputeHash(file));
 		}
+	}
+
+	/** Instances on different builds share one data root: an older build never writes over the cache a newer one owns. */
+	@Test
+	void aCacheInANewerFormatIsNeverWrittenOver() throws Exception {
+		Path file = temporaryDirectory.resolve("file.bin");
+		Files.writeString(file, "content", StandardCharsets.UTF_8);
+		Path cacheFile = temporaryDirectory.resolve("file-cache.bin");
+		byte[] newer = ByteBuffer.allocate(24).putInt(0x414D5043).putInt(Integer.MAX_VALUE).putInt(0).putInt(7).putLong(42).array();
+		Files.write(cacheFile, newer);
+
+		try (FileCache cache = FileCache.open(cacheFile)) {
+			assertEquals(HashUtils.sha1("content".getBytes(StandardCharsets.UTF_8)), cache.getOrComputeHash(file));
+		}
+
+		assertArrayEquals(newer, Files.readAllBytes(cacheFile));
 	}
 
 	@Test
