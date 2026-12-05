@@ -1,9 +1,7 @@
 package pl.skidam.automodpack_core.utils;
 
-import java.io.File;
 import java.io.IOException;
 import java.net.URI;
-import java.nio.file.Path;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -35,14 +33,5 @@ public final class UriOpener {
 		} catch (IOException e) {
 			LOGGER.error("Couldn't open location '{}'", uri, e);
 		}
-	}
-
-	public static void openFile(File file) {
-		// Path.toUri always emits the canonical file:/// form, File.toURI's bare file:/ trips xdg-open
-		openUri(file.toPath().toUri());
-	}
-
-	public static void openPath(Path path) {
-		openUri(path.toUri());
 	}
 }

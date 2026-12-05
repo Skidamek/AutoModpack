@@ -6,32 +6,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/**
- * One HTTP/1.x response head read off a stream: the status code, whether the peer spoke HTTP/1.0, and the raw header
- * block. Every reader of this wire shares the bounds - a header line past 8 KiB or a head past 128 lines (interim
- * heads included) is a hostile or broken peer and fails the connection.
- */
-final class HttpHead {
+/** One HTTP/1.x response head; a line past 8 KiB or 128 lines fails. */
+record HttpHead(int status, boolean http10, List<Header> headers) {
 	private static final int MAX_LINE_BYTES = 8 * 1024;
 	private static final int MAX_LINES = 128;
-
-	private final int status;
-	private final boolean http10;
-	private final List<Header> headers;
-
-	private HttpHead(int status, boolean http10, List<Header> headers) {
-		this.status = status;
-		this.http10 = http10;
-		this.headers = headers;
-	}
-
-	int status() {
-		return status;
-	}
-
-	boolean http10() {
-		return http10;
-	}
 
 	/** The last value of the given lower-cased header name, or null when absent. */
 	String headerValue(String lowerName) {
@@ -55,8 +33,10 @@ final class HttpHead {
 			}
 			if (status == 101) throw new IOException("HTTP 101 protocol upgrade is not this wire: " + statusLine);
 			if (status >= 100 && status < 200) {
-				// RFC 9110 §15.2: an interim (1xx) head is never the response - drain its header block and read the real one.
-				budget = drainHeaderBlock(in, budget);
+				// RFC 9110 15.2: an interim head is never the response; drain its block inside the shared budget.
+				for (String line; !(line = readLine(in)).isEmpty();) {
+					if (--budget < 0) throw new IOException("Response head exceeded " + MAX_LINES + " lines");
+				}
 				continue;
 			}
 			List<Header> headers = new ArrayList<>();
@@ -69,15 +49,7 @@ final class HttpHead {
 		}
 	}
 
-	/** Drains an interim head's header block inside the shared line budget; returns the budget left. */
-	private static int drainHeaderBlock(InputStream in, int budget) throws IOException {
-		for (String line; !(line = readLine(in)).isEmpty();) {
-			if (--budget < 0) throw new IOException("Response head exceeded " + MAX_LINES + " lines");
-		}
-		return budget;
-	}
-
-	/** Reads one CRLF-terminated line; TLS already framed the records, so only a hostile peer can stretch one. */
+	/** One CRLF-terminated line; TLS already framed the records, so only a hostile peer can stretch one. */
 	static String readLine(InputStream in) throws IOException {
 		StringBuilder line = new StringBuilder(64);
 		int previous = -1;
@@ -91,5 +63,5 @@ final class HttpHead {
 		}
 	}
 
-	private record Header(String name, String value) {}
+	record Header(String name, String value) {}
 }

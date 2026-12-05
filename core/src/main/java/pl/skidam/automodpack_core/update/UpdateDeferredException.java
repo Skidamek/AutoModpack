@@ -6,7 +6,6 @@ import java.nio.file.Path;
 public class UpdateDeferredException extends IOException {
 	private final String transactionId;
 	private final Path blockedPath;
-
 	public UpdateDeferredException(String transactionId, Path blockedPath, String message) {
 		super(message);
 		this.transactionId = transactionId;

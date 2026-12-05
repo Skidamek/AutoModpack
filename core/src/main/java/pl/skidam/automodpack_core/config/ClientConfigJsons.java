@@ -97,14 +97,6 @@ public class ClientConfigJsons {
 			return Objects.hash(updateSelectedModpackOnLaunch, selfUpdater, syncAutoModpackVersion, syncVersions, playMusic, showModpackSettingsButton, autoPruneStorage, autoPruneDays,
 					PinnedMods.normalize(pinnedModIds));
 		}
-
-		@Override
-		public String toString() {
-			return "ClientConfigFieldsV3[updateSelectedModpackOnLaunch=" + updateSelectedModpackOnLaunch + ", selfUpdater=" + selfUpdater
-					+ ", syncAutoModpackVersion=" + syncAutoModpackVersion + ", syncVersions=" + syncVersions + ", playMusic=" + playMusic
-					+ ", showModpackSettingsButton=" + showModpackSettingsButton + ", autoPruneStorage=" + autoPruneStorage
-					+ ", autoPruneDays=" + autoPruneDays + ", pinnedModIds=" + PinnedMods.normalize(pinnedModIds) + "]";
-		}
 	}
 
 	public static class PendingInstallFields {

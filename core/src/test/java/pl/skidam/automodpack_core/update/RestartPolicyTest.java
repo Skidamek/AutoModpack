@@ -13,10 +13,10 @@ class RestartPolicyTest {
 
 	@Test
 	void preloadRequiresOnlyHotLoadBlockers() {
-		assertEquals(RestartDemand.NONE, RestartPolicy.atPreload(Set.of()));
-		assertEquals(RestartDemand.NONE, RestartPolicy.atPreload(Set.of(RestartReason.CHANGED_GROUP_SELECTION, RestartReason.SELECTED_MODPACK)));
-		assertEquals(RestartDemand.REQUIRED, RestartPolicy.atPreload(Set.of(RestartReason.CHANGED_LOADER_VERSION)));
-		assertEquals(RestartDemand.REQUIRED, RestartPolicy.atPreload(Set.of(RestartReason.CHANGED_GROUP_SELECTION, RestartReason.REMOVED_STANDARD_MODS)));
+		assertEquals(RestartDemand.NONE, RestartPolicy.atPreload(Set.of(), false));
+		assertEquals(RestartDemand.NONE, RestartPolicy.atPreload(Set.of(RestartReason.CHANGED_GROUP_SELECTION, RestartReason.SELECTED_MODPACK), false));
+		assertEquals(RestartDemand.REQUIRED, RestartPolicy.atPreload(Set.of(RestartReason.CHANGED_LOADER_VERSION), false));
+		assertEquals(RestartDemand.REQUIRED, RestartPolicy.atPreload(Set.of(RestartReason.CHANGED_GROUP_SELECTION, RestartReason.REMOVED_STANDARD_MODS), false));
 	}
 
 	@Test

@@ -165,10 +165,5 @@ class BinaryRecordCacheTest {
 		protected boolean belongsTo(String record, String key) {
 			return record != null && record.equals(key);
 		}
-
-		@Override
-		protected boolean releaseFromRegistry() {
-			return true;
-		}
 	}
 }

@@ -68,7 +68,7 @@ public final class ModpackCandidateScanner {
 		Objects.requireNonNull(request);
 		ServerConfigJsons.ModpackFields modpack = request.modpack();
 		validateDeclarations(modpack);
-		Map<String, ServerConfigJsons.CategoryDeclaration> categories = modpack.categories == null ? Map.of() : modpack.categories;
+		Map<String, ModpackJsons.CompleteModpackContentFields.CategoryFields> categories = modpack.categories == null ? Map.of() : modpack.categories;
 		Map<String, GroupRules> rulesByGroup = new LinkedHashMap<>();
 		ServerSideModExclusion packExclusion = ServerSideModExclusion.orDefault(modpack.autoExcludeServerSideMods);
 		for (var entry : modpack.groups.entrySet()) rulesByGroup.put(entry.getKey(), compileRules(entry.getKey(), modpack, entry.getValue()));
@@ -174,16 +174,7 @@ public final class ModpackCandidateScanner {
 			fields.loader = request.loader();
 			fields.loaderVersion = request.loaderVersion();
 			fields.mcVersion = request.mcVersion();
-			Map<String, ModpackJsons.CompleteModpackContentFields.CategoryFields> categoryFields = new LinkedHashMap<>();
-			for (var catEntry : categories.entrySet()) {
-				ServerConfigJsons.CategoryDeclaration cat = catEntry.getValue();
-				ModpackJsons.CompleteModpackContentFields.CategoryFields cf = new ModpackJsons.CompleteModpackContentFields.CategoryFields();
-				cf.name = cat.name;
-				cf.description = cat.description;
-				cf.pick = cat.pick;
-				categoryFields.put(catEntry.getKey(), cf);
-			}
-			fields.categories = categoryFields;
+			fields.categories = new LinkedHashMap<>(categories);
 			Map<String, ModpackJsons.CompleteModpackContentFields.ModpackGroupFields> groupFields = new LinkedHashMap<>();
 			for (var entry : modpack.groups.entrySet()) {
 				ServerConfigJsons.GroupDeclaration declaration = entry.getValue();

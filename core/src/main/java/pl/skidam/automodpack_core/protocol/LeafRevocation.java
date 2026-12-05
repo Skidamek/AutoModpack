@@ -16,12 +16,9 @@ import java.util.concurrent.CompletableFuture;
 import pl.skidam.automodpack_core.utils.FetchCache;
 
 /**
- * Whether a CA-vouched leaf was revoked by its CA, from the CRL its http distribution point names. The data comes from
- * {@link FetchCache}, racing the http distribution point and the same URL over https, and the cache stops waiting for a
- * refetch at {@link #DEADLINE}. A copy that still settles the leaf answers at once and its refresh runs without holding
- * the connection; a revocation that lands after the verdict ends the session through {@code onRevoked}, because a
- * revocation is final. The judging itself is the boundary's ({@link Trust}); this class reads the certificate's
- * distribution point and keeps the newest copy of the CRL.
+ * Whether a CA-vouched leaf was revoked, from the CRL its http distribution point names. {@link FetchCache} races http
+ * and https and stops waiting at {@link #DEADLINE}; a revocation that lands after a good verdict ends the session
+ * through {@code onRevoked}, because a revocation is final. The verdict itself is the boundary's ({@link Trust}).
  */
 final class LeafRevocation {
 
@@ -56,10 +53,8 @@ final class LeafRevocation {
 	}
 
 	/**
-	 * Races the sources of one CRL, cached under the first; only a CRL that settles the leaf's status (signed by its
-	 * issuer, in scope, before its nextUpdate) and is no older than the cached copy wins, so neither a fast bad answer
-	 * nor a replayed older CRL from one source ever beats a good one. A copy that still settles is the answer, and the
-	 * race runs behind it.
+	 * Races one CRL's sources, cached under the first: only a body that settles the leaf and is no older than the
+	 * cached copy wins, so a fast bad answer or a replayed older CRL never beats a good one.
 	 */
 	static CompletableFuture<Status> check(X509Certificate leaf, X509Certificate[] presented, List<String> sources, FetchCache cache, Duration deadline, Runnable onRevoked) {
 		byte[] stored = cache.stored(sources.get(0));
@@ -71,10 +66,7 @@ final class LeafRevocation {
 		return cache.get(sources, body -> settled(leaf, presented, body, stored), deadline).thenApply(status -> status == null ? Status.UNKNOWN : status);
 	}
 
-	/**
-	 * A good verdict is only true of the CRL it came from, so a copy past our freshness window is refreshed without
-	 * holding the connection; a revocation found there is final, so it ends the session that already accepted the leaf.
-	 */
+	/** A good verdict is refreshed behind the connection, and a revocation found there ends the accepted session. */
 	private static void refresh(X509Certificate leaf, X509Certificate[] presented, List<String> sources, FetchCache cache, byte[] stored, Status known, Runnable onRevoked) {
 		if (known == Status.REVOKED) return;
 		cache.get(sources, body -> settled(leaf, presented, body, stored), REFRESH_DEADLINE).thenAccept(status -> {

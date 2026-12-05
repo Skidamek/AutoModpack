@@ -1,12 +1,20 @@
 package pl.skidam.automodpack_core.platforms;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -31,6 +39,7 @@ public class FetchManager {
 	private record FetchedData(List<DownloadSource> sources, List<DownloadSource.Provider> listings, List<String> mainPageUrls) {}
 	private record Datas(FetchData fetchData, FetchedData fetchedData) {}
 	private record DeadLink(String murmur, String fileType) {}
+	private record PlatformMatch(String sha1, String downloadUrl, String mainPageUrl, DownloadSource.Provider provider) {}
 	private final Map<String, Datas> fetchDatas = new HashMap<>();
 	private final PlatformCache platformCache;
 	private final Lookups lookups;
@@ -55,7 +64,6 @@ public class FetchManager {
 		}
 	}
 
-	public final AtomicInteger fetchesDone = new AtomicInteger(0);
 	private volatile CompletableFuture<Void> completableFuture;
 	private volatile boolean complete;
 	private volatile boolean cancelled;
@@ -154,26 +162,18 @@ public class FetchManager {
 		List<String> missing = new ArrayList<>();
 		for (String sha1 : sha1s) {
 			PlatformCache.Record record = cached.get(sha1);
-			if (record != null && record.modrinth() != null) applyModrinth(fetchDatas.get(sha1), record.modrinth());
+			if (record != null && record.modrinth() != null) apply(fetchDatas.get(sha1), record.modrinth().downloadUrl(), record.modrinth().mainPageUrl(), DownloadSource.Provider.MODRINTH);
 			else missing.add(sha1);
 		}
 		if (missing.isEmpty()) return;
-
-		List<ModrinthAPI> results = lookups.modrinthBySha1s().apply(missing);
-		if (results == null) {
-			unreachableProviders.add(DownloadSource.Provider.MODRINTH);
-			return;
+		Map<String, String> fileTypes = new HashMap<>();
+		for (String sha1 : missing) {
+			Datas datas = fetchDatas.get(sha1);
+			if (datas != null) fileTypes.put(sha1.toLowerCase(Locale.ROOT), datas.fetchData.fileType);
 		}
-
-		Map<String, String> slugs = lookups.slugsByProjectIds().apply(results.stream().map(ModrinthAPI::modrinthID).collect(Collectors.toSet()));
-		for (ModrinthAPI info : results) {
-			Datas datas = fetchDatas.get(info.SHA1Hash());
-			String slug = slugs.get(info.modrinthID());
-			if (datas == null || slug == null || slug.isBlank()) continue;
-			String mainPageUrl = ModrinthAPI.getMainPageUrl(datas.fetchData.fileType, slug);
-			platformCache.putModrinth(info.SHA1Hash(), info, mainPageUrl);
-			applyModrinth(datas, info.downloadUrl(), mainPageUrl);
-		}
+		List<PlatformMatch> matches = modrinthMatches(missing, fileTypes);
+		if (matches == null) return;
+		for (PlatformMatch match : matches) apply(fetchDatas.get(match.sha1()), match.downloadUrl(), match.mainPageUrl(), match.provider());
 	}
 
 	private void fetchByMurmur(Map<String, String> hashes) {
@@ -181,27 +181,48 @@ public class FetchManager {
 		Map<String, String> missing = new LinkedHashMap<>();
 		for (Map.Entry<String, String> hash : hashes.entrySet()) {
 			PlatformCache.Record record = cached.get(hash.getKey());
-			if (record != null && record.curseforge() != null) {
-				applyCurseForge(fetchDatas.get(hash.getKey()), record.curseforge().downloadUrl(), record.curseforge().projectPageUrl());
-			} else {
-				missing.put(hash.getKey(), hash.getValue());
-			}
+			if (record != null && record.curseforge() != null) apply(fetchDatas.get(hash.getKey()), record.curseforge().downloadUrl(), record.curseforge().projectPageUrl(), DownloadSource.Provider.CURSEFORGE);
+			else missing.put(hash.getKey(), hash.getValue());
 		}
 		if (missing.isEmpty()) return;
+		List<PlatformMatch> matches = curseForgeMatches(missing);
+		if (matches == null) return;
+		for (PlatformMatch match : matches) apply(fetchDatas.get(match.sha1()), match.downloadUrl(), match.mainPageUrl(), match.provider());
+	}
 
-		List<CurseForgeAPI> results = lookups.curseForgeByMurmurs().apply(missing);
+	/** One platform answer per hash: the listing always, a source only when the platform serves the bytes itself. Null means the platform could not be asked. */
+	private List<PlatformMatch> modrinthMatches(Collection<String> sha1s, Map<String, String> fileTypeBySha1) {
+		List<ModrinthAPI> results = lookups.modrinthBySha1s().apply(List.copyOf(sha1s));
+		if (results == null) {
+			unreachableProviders.add(DownloadSource.Provider.MODRINTH);
+			return null;
+		}
+		Map<String, String> slugs = lookups.slugsByProjectIds().apply(results.stream().map(ModrinthAPI::modrinthID).collect(Collectors.toSet()));
+		List<PlatformMatch> matches = new ArrayList<>();
+		for (ModrinthAPI info : results) {
+			String slug = slugs.get(info.modrinthID());
+			String sha1 = info.SHA1Hash().toLowerCase(Locale.ROOT);
+			if (slug == null || slug.isBlank() || !fileTypeBySha1.containsKey(sha1)) continue;
+			String fileType = fileTypeBySha1.get(sha1);
+			String mainPageUrl = fileType == null ? null : ModrinthAPI.getMainPageUrl(fileType, slug);
+			platformCache.putModrinth(info.SHA1Hash(), info, mainPageUrl);
+			matches.add(new PlatformMatch(info.SHA1Hash(), info.downloadUrl(), mainPageUrl, DownloadSource.Provider.MODRINTH));
+		}
+		return matches;
+	}
+
+	private List<PlatformMatch> curseForgeMatches(Map<String, String> murmurBySha1) {
+		List<CurseForgeAPI> results = lookups.curseForgeByMurmurs().apply(murmurBySha1);
 		if (results == null) {
 			unreachableProviders.add(DownloadSource.Provider.CURSEFORGE);
-			return;
+			return null;
 		}
-
+		List<PlatformMatch> matches = new ArrayList<>(results.size());
 		for (CurseForgeAPI info : results) {
-			Datas datas = fetchDatas.get(info.sha1Hash());
-			if (datas != null) {
-				platformCache.putCurseForge(info.sha1Hash(), info);
-				applyCurseForge(datas, info.downloadUrl(), info.projectPageUrl());
-			}
+			platformCache.putCurseForge(info.sha1Hash(), info);
+			matches.add(new PlatformMatch(info.sha1Hash(), info.downloadUrl(), info.projectPageUrl(), DownloadSource.Provider.CURSEFORGE));
 		}
+		return matches;
 	}
 
 	/** Evicts the cached metadata of a dead platform link and schedules its refetch; reports whether this sha1 joined the pending batch. */
@@ -217,9 +238,8 @@ public class FetchManager {
 
 	/**
 	 * Waits for one batched refetch covering every sha1 whose platform link died, so concurrent dead links share the
-	 * bulk calls. The batch's HTTP round trips run outside the lock - one worker's refetch never serializes another's
-	 * behind it - and the in-flight future is shared, so workers joining a batch already being fetched wait for it
-	 * instead of re-asking the platforms for the same hashes.
+	 * bulk calls. The batch's HTTP round trips run outside the lock, so one worker's refetch never serializes another's
+	 * behind it, and workers joining a batch already being fetched wait for it instead of asking again.
 	 */
 	public List<DownloadSource> awaitMetadataRefetch(String sha1) {
 		String normalizedSha1 = sha1.toLowerCase(Locale.ROOT);
@@ -257,34 +277,27 @@ public class FetchManager {
 	}
 
 	private Map<String, List<DownloadSource>> refetchedModrinthSources(Map<String, DeadLink> batch) {
-		Map<String, List<DownloadSource>> fresh = new HashMap<>();
-		List<ModrinthAPI> modrinthInfos = lookups.modrinthBySha1s().apply(new ArrayList<>(batch.keySet()));
-		if (modrinthInfos == null) return fresh;
-		Map<String, String> slugs = lookups.slugsByProjectIds().apply(modrinthInfos.stream().map(ModrinthAPI::modrinthID).collect(Collectors.toSet()));
-		for (ModrinthAPI info : modrinthInfos) {
-			String slug = slugs.get(info.modrinthID());
-			if (slug == null || slug.isBlank()) continue;
-			String sha1 = info.SHA1Hash().toLowerCase(Locale.ROOT);
-			DeadLink deadLink = batch.get(sha1);
-			String mainPageUrl = deadLink == null ? null : ModrinthAPI.getMainPageUrl(deadLink.fileType(), slug);
-			platformCache.putModrinth(info.SHA1Hash(), info, mainPageUrl);
-			fresh.computeIfAbsent(sha1, key -> new ArrayList<>()).add(new DownloadSource(info.downloadUrl(), DownloadSource.Provider.MODRINTH));
-		}
-		return fresh;
+		Map<String, String> fileTypes = new HashMap<>();
+		batch.forEach((sha1, deadLink) -> fileTypes.put(sha1, deadLink.fileType()));
+		List<PlatformMatch> matches = modrinthMatches(batch.keySet(), fileTypes);
+		if (matches == null) return Map.of();
+		return sourcesBySha1(matches);
 	}
 
 	private Map<String, List<DownloadSource>> refetchedCurseForgeSources(Map<String, DeadLink> batch) {
-		Map<String, List<DownloadSource>> fresh = new HashMap<>();
 		Map<String, String> murmurs = new HashMap<>();
 		for (Map.Entry<String, DeadLink> entry : batch.entrySet()) if (entry.getValue().murmur() != null && !entry.getValue().murmur().isBlank()) murmurs.put(entry.getKey(), entry.getValue().murmur());
-		if (murmurs.isEmpty()) return fresh;
-		List<CurseForgeAPI> curseForgeInfos = lookups.curseForgeByMurmurs().apply(murmurs);
-		if (curseForgeInfos == null) return fresh;
-		for (CurseForgeAPI info : curseForgeInfos) {
-			String sha1 = info.sha1Hash().toLowerCase(Locale.ROOT);
-			platformCache.putCurseForge(info.sha1Hash(), info);
-			if (info.downloadUrl() == null) continue; // a listing without a download is not a source
-			fresh.computeIfAbsent(sha1, key -> new ArrayList<>()).add(new DownloadSource(info.downloadUrl(), DownloadSource.Provider.CURSEFORGE));
+		if (murmurs.isEmpty()) return Map.of();
+		List<PlatformMatch> matches = curseForgeMatches(murmurs);
+		if (matches == null) return Map.of();
+		return sourcesBySha1(matches);
+	}
+
+	private static Map<String, List<DownloadSource>> sourcesBySha1(List<PlatformMatch> matches) {
+		Map<String, List<DownloadSource>> fresh = new HashMap<>();
+		for (PlatformMatch match : matches) {
+			if (match.downloadUrl() == null) continue;
+			fresh.computeIfAbsent(match.sha1().toLowerCase(Locale.ROOT), key -> new ArrayList<>()).add(new DownloadSource(match.downloadUrl(), match.provider()));
 		}
 		return fresh;
 	}
@@ -301,24 +314,11 @@ public class FetchManager {
 		}
 	}
 
-	private void applyModrinth(Datas datas, PlatformCache.ModrinthEntry entry) {
-		applyModrinth(datas, entry.downloadUrl(), entry.mainPageUrl());
-	}
-
-	private void applyModrinth(Datas datas, String downloadUrl, String mainPageUrl) {
+	private void apply(Datas datas, String downloadUrl, String mainPageUrl, DownloadSource.Provider provider) {
 		if (datas == null) return;
-		datas.fetchedData().listings().add(DownloadSource.Provider.MODRINTH);
-		if (downloadUrl != null) datas.fetchedData().sources().add(new DownloadSource(downloadUrl, DownloadSource.Provider.MODRINTH));
-		addMainPageUrl(datas, mainPageUrl, true);
-		fetchesDone.incrementAndGet();
-	}
-
-	private void applyCurseForge(Datas datas, String downloadUrl, String projectPageUrl) {
-		if (datas == null) return;
-		datas.fetchedData().listings().add(DownloadSource.Provider.CURSEFORGE);
-		if (downloadUrl != null) datas.fetchedData().sources().add(new DownloadSource(downloadUrl, DownloadSource.Provider.CURSEFORGE));
-		addMainPageUrl(datas, projectPageUrl, false);
-		fetchesDone.incrementAndGet();
+		datas.fetchedData().listings().add(provider);
+		if (downloadUrl != null) datas.fetchedData().sources().add(new DownloadSource(downloadUrl, provider));
+		addMainPageUrl(datas, mainPageUrl, provider == DownloadSource.Provider.MODRINTH);
 	}
 
 	private static void addMainPageUrl(Datas datas, String url, boolean preferred) {

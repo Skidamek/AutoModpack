@@ -23,11 +23,10 @@ public final class ServerAddressPin {
 
 	public static Parsed parse(String rawAddress) {
 		if (rawAddress == null) return new Parsed(null, null, null);
-
 		String[] parts = rawAddress.split("#", -1);
 		if (parts.length == 1) return new Parsed(rawAddress, null, null);
 
-		String minecraftAddress = parts[0].trim();
+		String address = parts[0].trim();
 		String fingerprint = null;
 		String error = null;
 		boolean hasMetadata = false;
@@ -35,12 +34,10 @@ public final class ServerAddressPin {
 		for (int i = 1; i < parts.length; i++) {
 			String metadata = parts[i];
 			int separator = metadata.indexOf('=');
-			String key = separator < 0 ? metadata : metadata.substring(0, separator);
-			if (!key.equalsIgnoreCase("amp1")) {
+			if (!(separator < 0 ? metadata : metadata.substring(0, separator)).equalsIgnoreCase("amp1")) {
 				remainingMetadata.add(metadata);
 				continue;
 			}
-
 			hasMetadata = true;
 			if (fingerprint != null || error != null || separator < 0) {
 				error = "Invalid AutoModpack pinned address";
@@ -54,9 +51,7 @@ public final class ServerAddressPin {
 		}
 
 		if (!hasMetadata) return new Parsed(rawAddress, null, null);
-		if (minecraftAddress.isEmpty()) error = "Invalid AutoModpack pinned address";
-
-		String address = minecraftAddress;
+		if (address.isEmpty()) error = "Invalid AutoModpack pinned address";
 		if (!remainingMetadata.isEmpty()) address += "#" + String.join("#", remainingMetadata);
 		return new Parsed(address, error == null ? fingerprint : null, error);
 	}

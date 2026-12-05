@@ -9,7 +9,6 @@ import java.util.Set;
 
 import com.google.gson.annotations.SerializedName;
 
-import pl.skidam.automodpack_core.modpack.group.CategoryPickMode;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.ServerSideModExclusion;
 import pl.skidam.automodpack_core.protocol.ModpackConnectionMode;
@@ -97,7 +96,7 @@ public class ServerConfigJsons {
 		public ServerSideModExclusion autoExcludeServerSideMods = ServerSideModExclusion.METADATA;
 		public Set<String> exclude = new LinkedHashSet<>(FACTORY_EXCLUDE);
 		public Set<String> editable = new LinkedHashSet<>(FACTORY_EDITABLE);
-		public Map<String, CategoryDeclaration> categories = new LinkedHashMap<>();
+		public Map<String, ModpackJsons.CompleteModpackContentFields.CategoryFields> categories = new LinkedHashMap<>();
 		public Map<String, GroupDeclaration> groups = new LinkedHashMap<>();
 
 		/** The fresh host bootstrap: defaults plus the {@code main} group. Never a parse default. */
@@ -112,12 +111,6 @@ public class ServerConfigJsons {
 			fields.groups.get("main").fromServer = Set.of();
 			return fields;
 		}
-	}
-
-	public static class CategoryDeclaration {
-		public String name = "";
-		public String description = "";
-		public CategoryPickMode pick = CategoryPickMode.ANY;
 	}
 
 	public static class GroupDeclaration {

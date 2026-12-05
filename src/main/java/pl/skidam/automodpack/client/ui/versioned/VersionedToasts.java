@@ -16,14 +16,10 @@ public final class VersionedToasts {
 
 	/** The mod's one failure toast shape, recorded for the test bridge. */
 	public static void add(Component title, Component description) {
-		add(new SystemToast(SystemToast.SystemToastId.PACK_LOAD_FAILURE, title, description), title, description);
-	}
-
-	public static void add(Toast toast, Component title, Component description) {
 		synchronized (shown) {
 			shown.add(new Shown(title == null ? "" : title.getString(), description == null ? "" : description.getString()));
 		}
-		add(toast);
+		add(new SystemToast(SystemToast.SystemToastId.PACK_LOAD_FAILURE, title, description));
 	}
 
 	public static List<Shown> shown() {
@@ -34,7 +30,7 @@ public final class VersionedToasts {
 
 	public record Shown(String title, String description) {}
 
-	public static void add(Toast toast) {
+	private static void add(Toast toast) {
 		/*? if <1.21.3 {*/
 		/*Minecraft.getInstance().getToasts().addToast(toast);
 		*//*?} elif <26.2 {*/

@@ -29,9 +29,8 @@ public class SecretsStore {
 		private static final Pattern KEY_SHAPE = Pattern.compile("[0-9a-f]{64}");
 		private static final String DESCRIPTION = "Host secrets";
 
-		// Swapped whole on every save and reload, so a validating reader sees the old map or the new one, never a half-built one.
 		private volatile ConcurrentMap<String, IssuedSecret> cache = new ConcurrentHashMap<>();
-		// Recently failed lookups, so a flood of bogus secrets cannot turn into a flood of locked full-file reads.
+		// Recently failed lookups, so bogus secrets cannot become a flood of locked file reads.
 		private final TimedSet<String> knownAbsent = new TimedSet<>(3500);
 		private final Path file;
 
@@ -67,10 +66,12 @@ public class SecretsStore {
 			IssuedSecret issued = new IssuedSecret(playerId, secret.timestamp(), playerName);
 			try {
 				FileLocks.withLock(lockFile(), () -> {
-					// Read fresh inside the lock: the folder may be shared, so an in-memory view is never authoritative.
 					Map<String, IssuedSecret> fresh = readSecrets();
-					replaceByPlayer(fresh, playerId, key, issued);
-					pruneExpired(fresh);
+					fresh.values().removeIf(existing -> existing != null && playerId.equals(existing.playerId()));
+					fresh.put(key, issued);
+					long lifetimeSeconds = ServerConfigStore.current().secretLifetime * 3600;
+					long now = System.currentTimeMillis() / 1000;
+					fresh.values().removeIf(existing -> existing == null || existing.timestamp() == null || existing.timestamp() + lifetimeSeconds <= now);
 					write(fresh);
 					cache = new ConcurrentHashMap<>(fresh);
 					return null;
@@ -128,17 +129,6 @@ public class SecretsStore {
 			return fields.secrets;
 		}
 
-		private static void replaceByPlayer(Map<String, IssuedSecret> secrets, String playerId, String key, IssuedSecret issued) {
-			secrets.values().removeIf(existing -> existing != null && playerId.equals(existing.playerId()));
-			secrets.put(key, issued);
-		}
-
-		private static void pruneExpired(Map<String, IssuedSecret> secrets) {
-			long lifetimeSeconds = ServerConfigStore.current().secretLifetime * 3600;
-			long now = System.currentTimeMillis() / 1000;
-			secrets.values().removeIf(issued -> issued == null || issued.timestamp() == null || issued.timestamp() + lifetimeSeconds <= now);
-		}
-
 		private Path lockFile() {
 			return file.resolveSibling(file.getFileName() + ".lock");
 		}
@@ -154,7 +144,6 @@ public class SecretsStore {
 
 	private static final SecretsCache hostSecrets = new SecretsCache(StoragePaths.SERVER_SECRETS_FILE);
 
-	/** The issued secret presented by a client, or null when no key was ever issued it. */
 	public static IssuedSecret getHostSecret(String secret) {
 		return hostSecrets.bySecret(secret);
 	}

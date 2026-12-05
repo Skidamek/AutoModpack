@@ -28,23 +28,16 @@ import pl.skidam.automodpack_core.utils.RateFuse;
 import pl.skidam.automodpack_core.utils.Throwables;
 
 /**
- * One complete object transfer: {@code destination} is the slice directory {@code staging/<sha1>/}. On success every tile
- * is present; the caller concatenates and hashes. Resume is the directory listing. Remaining work is that directory's
- * missing ranges; the first take is the lowest gap, further takes steal from the highest. A failed take retries its own
- * range in place a bounded number of times before failing the transfer. All bookkeeping runs inside the transfer lock,
- * one thread at a time.
+ * One object transfer into the slice directory: the lowest gap is taken first, further takes steal from the highest,
+ * and a failed take retries a bounded number of times. All bookkeeping runs inside the transfer lock.
  */
 final class ObjectTransfer {
 	private static final Logger LOGGER = LogManager.getLogger(ObjectTransfer.class);
 
 	// Survives two consecutive lane deaths (each retry picks a fresh lane via laneCounter); a third failure means the server, not a lane, is gone.
 	private static final int MAX_TAKE_ATTEMPTS = 3;
-	// The one physical flow-control bound, receipted: a transfer may never hold more unsettled takes than the
-	// whole pool's byte window holds of them (5 lanes × 16 MiB / the 4 MiB take = 20, per the loss bench that
-	// cut the lane window from 64 MiB), so its takes fill every lane exactly once and further tiles queue as
-	// settles free them. Transfers under 20 tiles (~80 MiB) never gate at all, and since the pump only stops
-	// early while takes are still outstanding, every transfer owns at least one unsettled take until its range
-	// is fully claimed - its own settles always re-pump it, so nothing can go dormant and no revive path is needed.
+	// The physical flow-control bound, receipted: 5 lanes x 16 MiB / the 4 MiB take = 20 unsettled takes (the loss
+	// bench cut the lane window from 64 MiB). A transfer's settles always re-pump it, so it cannot go dormant.
 	private static final int MAX_OUTSTANDING_TAKES = (int) (LANES * NetUtils.PIPELINE_WINDOW_BYTES / WIRE_CHUNK_BYTES);
 	// The AIMD floor: one take per lane. Under loss the cap may fall this low, because a refused window costs
 	// waiting while an oversized one costs re-downloading everything queued behind a dropped segment.
@@ -56,7 +49,7 @@ final class ObjectTransfer {
 	private final IntConsumer progress;
 	private final LanePool lanes;
 	private final IntSupplier epoch;
-	private final TransportSession session;
+	private final DownloadClient client;
 	private final CompletableFuture<Path> future = new CompletableFuture<>();
 	private final Object lock = new Object();
 	private final ArrayDeque<long[]> remaining;
@@ -65,15 +58,15 @@ final class ObjectTransfer {
 	private final boolean openEnded;
 	private final int submittedEpoch;
 
-	ObjectTransfer(byte[] sha1Hex, Path directory, long fileSize, IntConsumer progress, LanePool lanes, IntSupplier epoch, TransportSession session) throws IOException {
+	ObjectTransfer(byte[] sha1Hex, Path directory, long fileSize, IntConsumer progress, LanePool lanes, IntSupplier epoch, DownloadClient client) throws IOException {
 		this.sha1Hex = sha1Hex;
 		this.directory = directory;
 		this.fileSize = fileSize;
 		this.progress = progress;
 		this.lanes = lanes;
 		this.epoch = epoch;
-		this.session = session;
-		this.openEnded = session.rangeIgnoredHost();
+		this.client = client;
+		this.openEnded = client.rangeIgnoredHost();
 		this.submittedEpoch = epoch.getAsInt();
 		this.remaining = new ArrayDeque<>(PartialResume.remaining(directory, fileSize));
 	}
@@ -98,14 +91,11 @@ final class ObjectTransfer {
 		return future;
 	}
 
-	// The adaptive bound: starts at the ceiling and halves on every take the wire failed, because in-flight
-	// exposure that buys re-downloads instead of bytes is exactly what loss punishes; doubles back per
-	// window-worth of clean settles. Fast shapes never fail, so they hold the ceiling; a lossy stretch trades
-	// window for waste. This is the one idea worth keeping from the deleted WirePacer, stripped of its machinery.
+	// The adaptive bound halves per wire failure and doubles back per window of clean settles.
 	private int outstandingCap = MAX_OUTSTANDING_TAKES;
 	private int cleanSettles;
 
-	/** Issues tail takes while the transfer holds fewer unsettled takes than the adaptive bound allows; every settle re-pumps. */
+	/** Issues tail takes under the adaptive bound; every settle re-pumps. */
 	private void pump() {
 		while (true) {
 			Take take;
@@ -121,23 +111,19 @@ final class ObjectTransfer {
 	}
 
 	private int laneIndex() {
-		return Math.floorMod(session.nextLane.getAndIncrement(), LANES);
+		return Math.floorMod(client.nextLane.getAndIncrement(), LANES);
 	}
 
 	private void submitTake(Take take, AtomicLong takeBytes) {
-		session.takesSubmitted.incrementAndGet();
+		client.takesSubmitted.incrementAndGet();
 		AtomicReference<Connection> lane = new AtomicReference<>();
-		// Same call pattern as the app's progress hook: decoded byte counts per read chunk, reported only past the
-		// retried attempt's watermark so already-counted bytes never re-fire. The rate fuse runs on those same bytes and
-		// closes the lane asynchronously - never synchronously from the reader's own callback stack - so the retry ladder
-		// recovers the take; a persistently trickling host burns its attempts and fails the transfer loudly.
+		// Decoded counts past the retried attempt's watermark, so already-counted bytes never re-fire. The rate fuse
+		// closes the lane asynchronously, never from the reader's stack, so the retry ladder can recover the take.
 		long budgetNanos = takeBudgetNanos(sliceBytes(take));
 		RateFuse trickleFuse = new RateFuse(TAKE_RATE_FLOOR_BYTES_PER_SECOND, budgetNanos, 1, System::nanoTime, () -> {
 			WireTrace.log("TAKE_FUSED", "object", objectName(), "item", take.start() + "-" + take.end(), "budget", budgetNanos);
-			// Named at warn so a field report reads "pathological host", never the lane-died line the closed
-			// lane's reader emits right after.
 			LOGGER.warn("Take of {} on {} drained {} under the {} B/s floor across its {} s budget; fusing the lane and letting the retry ladder recover it",
-					objectName(), session.endpointHost, ByteFormat.formatSize(sliceBytes(take)), TAKE_RATE_FLOOR_BYTES_PER_SECOND, budgetNanos / 1_000_000_000L);
+					objectName(), client.endpointHost, ByteFormat.formatSize(sliceBytes(take)), TAKE_RATE_FLOOR_BYTES_PER_SECOND, budgetNanos / 1_000_000_000L);
 			Connection fusedLane = lane.get();
 			if (fusedLane != null) DownloadClient.NET_EXECUTOR.execute(() -> closeQuietly(fusedLane));
 		});
@@ -150,8 +136,6 @@ final class ObjectTransfer {
 		CompletableFuture<Path> result;
 		try {
 			long sliceStart = PartialResume.sliceStart(take.start());
-			// The tile takes its final name only once the take has filled it, so a take that dies mid-tile leaves a temp
-			// that no reader counts and the next attempt starts the tile clean.
 			Path slice = PartialResume.sliceTemp(directory, sliceStart);
 			long writeAt = take.start() - sliceStart;
 			long debit = ObjectTake.debit(take.start(), take.end());
@@ -160,7 +144,6 @@ final class ObjectTransfer {
 				return connection.sendDownloadFile(sha1Hex, ObjectTake.rangedSlice(slice, chunkCallback, take.start(), take.end(), fileSize, writeAt));
 			}, submittedEpoch);
 		} catch (Throwable submitFailure) {
-			// The submit never produced a request: the settle path retries or books it like any other failure.
 			WireTrace.log("TAKE_FAIL", "object", objectName(), "item", take.start() + "-" + take.end(), "error", submitFailure);
 			onTakeSettled(take, takeBytes, submitFailure);
 			return;
@@ -168,33 +151,25 @@ final class ObjectTransfer {
 		result.whenComplete((path, takeError) -> onTakeSettled(take, takeBytes, takeError));
 	}
 
-	/** The take's slice size: a bounded take's exact range, or the open-ended tail behind its start. */
+	/** A bounded take's exact range, or the open-ended tail behind its start. */
 	private long sliceBytes(Take take) {
 		return take.end() >= 0 ? take.end() - take.start() + 1 : fileSize - take.start();
 	}
 
-	/**
-	 * The wait before one throttled retry: the provider's Retry-After when it sent one (already clamped to the
-	 * network timeout by the wire), else a bounded default with jitter so a stampede of clients does not retry in
-	 * lockstep. Plain failures - lane deaths, timeouts - retry immediately as always.
-	 */
+	/** The provider's Retry-After, else a jittered 1-2 s default so a stampede does not retry in lockstep. */
 	static long retryDelayMillis(Throwable takeError) {
 		if (!(takeError instanceof HostThrottleException throttled)) return 0;
 		if (throttled.retryAfterMillis() > 0) return throttled.retryAfterMillis();
 		return 1000 + ThreadLocalRandom.current().nextLong(1000);
 	}
 
-	/**
-	 * The trickle fuse budget: a slice must drain within the {@link NetUtils#TAKE_RATE_FLOOR_BYTES_PER_SECOND}
-	 * rate (a 4 MiB slice gets ~1024 s, its congested-share drain at 6.25 KiB/s needs ~655 s), but never inside
-	 * the 90 s write-stall window.
-	 */
+	/** A 4 MiB slice gets ~1024 s at the 4 KiB/s floor, never below the 90 s stall window. */
 	static long takeBudgetNanos(long sliceBytes) {
 		if (sliceBytes > Long.MAX_VALUE / 1_000_000_000L) return Long.MAX_VALUE; // the honest budget for a >8.6 GiB slice saturates instead of overflowing negative
 		return Math.max(TRANSFER_WRITE_STALL_TIMEOUT.toNanos(), sliceBytes * 1_000_000_000L / TAKE_RATE_FLOOR_BYTES_PER_SECOND);
 	}
 
-	/** Halves the in-flight bound on a wire failure, never below one take per lane. */
+	/** Halves the bound on a wire failure, never below one take per lane. */
 	static int reduceOutstandingCap(int outstandingCap) {
 		return Math.max(MIN_OUTSTANDING_TAKES, outstandingCap / 2);
 	}
@@ -207,22 +182,19 @@ final class ObjectTransfer {
 				takeError = new LocalStorageException("Failed to promote downloaded object slice", e);
 			}
 		}
-		if (takeError instanceof RangeIgnoredException) session.markRangeIgnoredHost();
+		if (takeError instanceof RangeIgnoredException) client.markRangeIgnoredHost();
 		boolean retried = takeError != null && take.attempt() < MAX_TAKE_ATTEMPTS && retryWorth(takeError);
 		if (retried) {
-			session.takeRetries.incrementAndGet();
+			client.takeRetries.incrementAndGet();
 			synchronized (lock) {
-				// The retried range is still the same unsettled unit of work, but the wire already proved the
-				// current bound was buying re-downloades. Shrink it before the retry is issued.
+				// The wire proved the current bound buys re-downloads; shrink it before the retry.
 				if (outstandingCap > MIN_OUTSTANDING_TAKES) {
 					outstandingCap = reduceOutstandingCap(outstandingCap);
 					WireTrace.log("TAKE_WINDOW_DOWN", "object", objectName(), "cap", outstandingCap);
 				}
 				cleanSettles = 0;
 			}
-			// The barrier stays charged: the retried range is the same one unsettled unit of work. A throttled
-			// answer waits out its window on the retry clock instead of an immediate re-issue - the wait never
-			// parks a lane's reader, and an abort while waiting settles the take as cancelled, not restarted.
+			// The retried range stays charged. A throttle waits on the retry clock, never parking a lane's reader.
 			long delayMillis = retryDelayMillis(takeError);
 			boolean keepLane = takeError instanceof HostThrottleException;
 			Runnable retry = () -> {
@@ -247,8 +219,7 @@ final class ObjectTransfer {
 			WireTrace.log("TAKE_RETRY", "object", objectName(), "item", take.start() + "-" + take.end(), "attempt", take.attempt(), "delay", delayMillis + "ms", "error", takeError);
 			return;
 		}
-		// The take's whole life is over: its cumulative count is the honest number of bytes its range put on the wire.
-		session.bytesDownloaded.addAndGet(takeBytes.get());
+		client.bytesDownloaded.addAndGet(takeBytes.get());
 		boolean done;
 		Throwable failure;
 		synchronized (lock) {
@@ -276,7 +247,7 @@ final class ObjectTransfer {
 	}
 
 	private void submitOpenEnded(int attempt) {
-		session.takesSubmitted.incrementAndGet();
+		client.takesSubmitted.incrementAndGet();
 		OutputStream writer;
 		try {
 			writer = PartialResume.writer(directory, fileSize, 0);
@@ -299,7 +270,7 @@ final class ObjectTransfer {
 		});
 	}
 
-	/** Pack-hygiene verdicts and the player's own no are final for the range; anything else (a lost lane, a timeout) is worth another attempt. */
+	/** Pack-hygiene verdicts and the player's no are final; a lost lane or timeout is worth another attempt. */
 	private static boolean permanentFailure(Throwable error) {
 		return error instanceof MissingObjectException || error instanceof UnauthorizedException || error instanceof StaleRangeException || error instanceof LocalStorageException
 				|| error instanceof RangeIgnoredException || error instanceof CertificateRejectedException || error instanceof ObjectSizeMismatchException;

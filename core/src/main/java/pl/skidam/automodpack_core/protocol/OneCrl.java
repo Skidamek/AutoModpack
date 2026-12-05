@@ -23,10 +23,8 @@ import com.google.gson.JsonParser;
 import pl.skidam.automodpack_core.utils.FetchCache;
 
 /**
- * Mozilla OneCRL's data: the bundled snapshot is the MITM-resistant floor, and the last Mozilla feed {@link FetchCache}
- * holds overlays it, refetched once it is older than {@link FetchCache#MAX_AGE}. The blocklist itself lives in
- * {@link Trust}, which is the only place a certificate is keyed against it. Refresh the source with
- * core/src/main/onecrl/update.py; the build compresses it to /onecrl.json.zst.
+ * Mozilla OneCRL's data: the bundled snapshot is the MITM-resistant floor, and the cached feed overlays it. The
+ * blocklist lives in {@link Trust}. Refresh with core/src/main/onecrl/update.py.
  */
 public final class OneCrl {
 	private static final Logger LOGGER = LogManager.getLogger(OneCrl.class);

@@ -12,10 +12,8 @@ import java.util.zip.GZIPOutputStream;
 import io.airlift.compress.zstd.ZstdOutputStream;
 
 /**
- * The content codings the wire speaks, in preference order: zstd buys the best ratio at a fraction of gzip's CPU, and
- * gzip remains for middleboxes that rewrite the negotiation (proxies and CDNs re-ask in gzip) and for peers that know
- * neither. Aircompressor's lz4, lzo, and snappy streams never win a negotiation between two ends that share this
- * registry, so they are not here; the order is the negotiation preference.
+ * The content codings the wire speaks, in preference order: zstd first, gzip for middleboxes and older peers. The order
+ * is the negotiation preference.
  */
 public enum WireCodec {
 	ZSTD("zstd") {
@@ -83,9 +81,8 @@ public enum WireCodec {
 	}
 
 	/**
-	 * The first registry codec the header accepts, in registry preference order; null means identity, and an unknown
-	 * name stays null for the caller to reject. Tokens match exactly, and a {@code q} parameter at or below zero
-	 * excludes the coding (an unparseable one counts as excluded - never send what cannot be ruled in).
+	 * The first offered codec the header accepts, in preference order; null means identity. A {@code q} at or below
+	 * zero, or an unparseable one, excludes the coding.
 	 */
 	public static WireCodec negotiate(String acceptEncoding) {
 		if (acceptEncoding == null) return null;

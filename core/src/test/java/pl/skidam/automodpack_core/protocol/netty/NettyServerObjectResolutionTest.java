@@ -132,7 +132,7 @@ class NettyServerObjectResolutionTest {
 		}
 		assertTrue(server.getPath(symlinkKey).isEmpty());
 
-		server.replacePaths(Map.of(symlinkKey, objects.resolve(symlinkKey)));
+		server.replacePaths(new GenerationHosting(Map.of(symlinkKey, objects.resolve(symlinkKey))));
 		assertTrue(server.getPath(valid).isEmpty());
 		assertTrue(server.getPath(symlinkKey).isEmpty());
 	}

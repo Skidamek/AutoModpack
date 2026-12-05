@@ -5,10 +5,7 @@ import java.util.Collection;
 import java.util.Map;
 import java.util.Objects;
 
-/**
- * Platform verdict for a batch of hosted objects: the file size each platform reports for the objects it serves itself.
- * Objects absent from the result have no trustworthy platform source and stay in an export.
- */
+/** The file size each platform reports for the hosted objects it serves itself; absent objects stay in an export. */
 public interface PlatformSourceLookup {
 
 	Map<String, Long> platformSizes(Collection<Query> queries);

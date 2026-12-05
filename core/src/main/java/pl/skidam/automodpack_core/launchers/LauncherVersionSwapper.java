@@ -16,7 +16,6 @@ import java.util.function.BiPredicate;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import pl.skidam.automodpack_core.config.ConfigTools;
@@ -53,10 +52,6 @@ public class LauncherVersionSwapper {
 
 		public boolean required() {
 			return !axes.isEmpty();
-		}
-
-		public boolean manual() {
-			return manual;
 		}
 
 		public boolean refused() {
@@ -135,11 +130,12 @@ public class LauncherVersionSwapper {
 	}
 
 	/** Modloaders a launcher instance can be switched to; quilt and vanilla packs are refused. */
-	private static final Set<String> SWITCHABLE_LOADERS = Set.of("fabric", "forge", "neoforge");
+	static final Set<String> SWITCHABLE_LOADERS = Set.of("fabric", "forge", "neoforge");
 
-	/** The Prism meta uid of the Minecraft component, and the loader uids per switchable loader. */
+	/** The Prism meta uid of the Minecraft component, and the loader uids MultiMC reads for every loader it may run. */
 	static final String MC_UID = "net.minecraft";
-	static final Map<String, String> LOADER_UIDS = Map.of("fabric", "net.fabricmc.fabric-loader", "forge", "net.minecraftforge", "neoforge", "net.neoforged");
+	static final Map<String, String> LOADER_UIDS = Map.of("fabric", "net.fabricmc.fabric-loader", "quilt", "org.quiltmc.quilt-loader", "forge", "net.minecraftforge",
+			"neoforge", "net.neoforged");
 
 	/**
 	 * Decides what launcher-metadata work the target pack demands of this client. The axes come from the detected
@@ -259,15 +255,6 @@ public class LauncherVersionSwapper {
 		return target != null && !target.isBlank() && !target.equalsIgnoreCase(current);
 	}
 
-	static JsonObject readJson(Path path) {
-		try {
-			return readJsonStrict(path);
-		} catch (IOException e) {
-			LOGGER.error("Failed to read launcher metadata at: {}", path, e);
-			return null;
-		}
-	}
-
 	static JsonObject readJsonStrict(Path path) throws IOException {
 		if (!Files.exists(path)) return null;
 		if (!Files.isRegularFile(path)) throw new IOException("Launcher metadata is not a regular file: " + path);
@@ -276,9 +263,5 @@ public class LauncherVersionSwapper {
 		} catch (RuntimeException e) {
 			throw new IOException("Invalid launcher metadata JSON: " + path, e);
 		}
-	}
-
-	static void writeJsonAtomic(Path path, JsonElement json) throws IOException {
-		ConfigTools.writeAtomic(path, json);
 	}
 }

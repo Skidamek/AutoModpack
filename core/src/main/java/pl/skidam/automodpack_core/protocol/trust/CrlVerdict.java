@@ -16,10 +16,8 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Whether a CA-vouched leaf was revoked by its CA, by a CRL body the caller already judged current and in scope. The
- * JDK's PKIX revocation checker validates that CRL (issuer, signature, scope, nextUpdate) against the issuer from the
- * presented chain, offline. A listed serial in a CRL that is not scoped to a distribution point is revoked even when
- * the CRL has passed nextUpdate, because a revocation is final and PKIX refuses to judge an expired body.
+ * Whether a CA-vouched leaf was revoked by its CA, by a CRL the caller judged current and in scope. PKIX validates
+ * the body offline; an unscoped CRL lists a revocation even past nextUpdate, because a revocation is final.
  */
 final class CrlVerdict {
 
@@ -73,11 +71,7 @@ final class CrlVerdict {
 		}
 	}
 
-	/**
-	 * A revocation is final: an entry stays in every later CRL until the certificate expires, so a listed serial is
-	 * revoked even when the CRL has passed nextUpdate. Only a CRL the issuer signed and that names no distribution
-	 * point speaks here; a scoped body is left to PKIX, which enforces the scope.
-	 */
+	/** Only an issuer-signed CRL naming no distribution point speaks here; a scoped body is left to PKIX. */
 	private static boolean revokedBy(X509Certificate leaf, X509Certificate issuer, X509CRL crl) {
 		if (!crl.getIssuerX500Principal().equals(issuer.getSubjectX500Principal())) return false;
 		if (crl.getExtensionValue(ISSUING_DISTRIBUTION_POINT) != null) return false;

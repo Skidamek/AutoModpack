@@ -21,7 +21,7 @@ import com.google.gson.JsonParser;
 import pl.skidam.mcholepunch.HolepunchClient;
 import pl.skidam.mcholepunch.HolepunchRoute;
 
-/** Minimal vanilla Minecraft status ping (nextState=1) used to read a host's advertised protocol version. */
+/** Vanilla Minecraft status ping (nextState=1) for a host's advertised protocol version. */
 public final class StatusPinger {
 	private static final Logger LOGGER = LogManager.getLogger(StatusPinger.class);
 	private static final int TIMEOUT_MILLIS = 3000;

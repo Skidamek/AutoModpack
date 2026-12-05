@@ -47,11 +47,6 @@ public final class Hosting {
 		return current;
 	}
 
-	/** The executor of a host building right now, or null while no world runs. */
-	public static ModpackExecutor executorOrNull() {
-		return executor;
-	}
-
 	/** The host role that gates generation; reading it where nothing is hosted is a bug. */
 	public static HostRole role() {
 		HostRole current = role;

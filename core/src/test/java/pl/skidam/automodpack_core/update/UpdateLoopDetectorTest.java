@@ -1,6 +1,7 @@
 package pl.skidam.automodpack_core.update;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -18,21 +19,19 @@ class UpdateLoopDetectorTest {
 
 	@Test
 	void suppressesThirdRapidRestartAcrossInstances() throws IOException {
-		Path stateFile = tempDir.resolve("restart-state.json");
 		AtomicLong now = new AtomicLong(1_000);
 
-		assertEquals(UpdateLoopDetector.Decision.RESTART, detector(stateFile, now).evaluateAndRecord("same-state").decision());
+		assertEquals(UpdateLoopDetector.Decision.RESTART, detector(now).evaluateAndRecord("same-state").decision());
 		now.addAndGet(30_000);
-		assertEquals(UpdateLoopDetector.Decision.RESTART, detector(stateFile, now).evaluateAndRecord("same-state").decision());
+		assertEquals(UpdateLoopDetector.Decision.RESTART, detector(now).evaluateAndRecord("same-state").decision());
 		now.addAndGet(30_000);
-		assertEquals(UpdateLoopDetector.Decision.SUPPRESS, detector(stateFile, now).evaluateAndRecord("same-state").decision());
+		assertEquals(UpdateLoopDetector.Decision.SUPPRESS, detector(now).evaluateAndRecord("same-state").decision());
 	}
 
 	@Test
 	void countsRestartsUpToTheCap() throws IOException {
-		Path stateFile = tempDir.resolve("restart-state.json");
 		AtomicLong now = new AtomicLong(1_000);
-		UpdateLoopDetector detector = detector(stateFile, now);
+		UpdateLoopDetector detector = detector(now);
 
 		UpdateLoopDetector.Outcome first = detector.evaluateAndRecord("same-state");
 		assertEquals(UpdateLoopDetector.Decision.RESTART, first.decision());
@@ -48,9 +47,8 @@ class UpdateLoopDetectorTest {
 
 	@Test
 	void changedOrExpiredStateStartsNewSequence() throws IOException {
-		Path stateFile = tempDir.resolve("restart-state.json");
 		AtomicLong now = new AtomicLong(1_000);
-		UpdateLoopDetector detector = detector(stateFile, now);
+		UpdateLoopDetector detector = detector(now);
 
 		assertEquals(UpdateLoopDetector.Decision.RESTART, detector.evaluateAndRecord("first-state").decision());
 		assertEquals(UpdateLoopDetector.Decision.RESTART, detector.evaluateAndRecord("changed-state").decision());
@@ -59,25 +57,22 @@ class UpdateLoopDetectorTest {
 	}
 
 	@Test
-	void malformedStateAndClearFailOpen() throws IOException {
-		Path stateFile = tempDir.resolve("restart-state.json");
-		AtomicLong now = new AtomicLong(1_000);
-		Files.writeString(stateFile, "not json");
+	void invalidGuardFieldReadsAsAbsentAndClearSweepsTheSlot() throws IOException {
+		Files.writeString(runtimeFile(), "{\"schemaVersion\":1,\"restartLoop\":{\"schemaVersion\":1,\"fingerprint\":\"\",\"allowedRestarts\":0,\"lastAllowedRestartMillis\":-1}}");
 
-		UpdateLoopDetector detector = detector(stateFile, now);
+		UpdateLoopDetector detector = detector(new AtomicLong(1_000));
 		assertEquals(UpdateLoopDetector.Decision.RESTART, detector.evaluateAndRecord("same-state").decision());
-		now.addAndGet(1_000);
 		assertEquals(UpdateLoopDetector.Decision.RESTART, detector.evaluateAndRecord("same-state").decision());
 		detector.clear();
-		assertEquals(UpdateLoopDetector.Decision.RESTART, detector(stateFile, now).evaluateAndRecord("same-state").decision());
+		assertNull(stateFiles().readRuntimeLenient().restartLoop);
+		assertEquals(UpdateLoopDetector.Decision.RESTART, detector(new AtomicLong(1_000)).evaluateAndRecord("same-state").decision());
 	}
 
 	@Test
 	void customPolicyWithoutWindowDoesNotExpire() throws IOException {
-		Path stateFile = tempDir.resolve("stuck-transaction-state.json");
 		AtomicLong now = new AtomicLong(1_000);
 
-		UpdateLoopDetector detector = new UpdateLoopDetector(stateFile, now::get, 3, null);
+		UpdateLoopDetector detector = new UpdateLoopDetector(stateFiles(), UpdateLoopDetector.Slot.STUCK_TRANSACTION, now::get, 3, null);
 		assertEquals(UpdateLoopDetector.Decision.RESTART, detector.evaluateAndRecord("stuck-transaction").decision());
 		now.addAndGet(Duration.ofDays(30).toMillis());
 		assertEquals(UpdateLoopDetector.Decision.RESTART, detector.evaluateAndRecord("stuck-transaction").decision());
@@ -85,25 +80,33 @@ class UpdateLoopDetectorTest {
 		assertEquals(UpdateLoopDetector.Decision.RESTART, detector.evaluateAndRecord("stuck-transaction").decision());
 		now.addAndGet(Duration.ofDays(30).toMillis());
 		assertEquals(UpdateLoopDetector.Decision.SUPPRESS, detector.evaluateAndRecord("stuck-transaction").decision());
-		assertEquals(UpdateLoopDetector.Decision.SUPPRESS, new UpdateLoopDetector(stateFile, now::get, 3, null).evaluateAndRecord("stuck-transaction").decision());
+		assertEquals(UpdateLoopDetector.Decision.SUPPRESS,
+				new UpdateLoopDetector(stateFiles(), UpdateLoopDetector.Slot.STUCK_TRANSACTION, now::get, 3, null).evaluateAndRecord("stuck-transaction").decision());
 	}
 
 	@Test
 	void suppressedEventsKeepCountingWithoutExtendingTheWindow() throws IOException {
-		Path stateFile = tempDir.resolve("restart-state.json");
 		AtomicLong now = new AtomicLong(1_000);
-		detector(stateFile, now).evaluateAndRecord("same-state");
-		detector(stateFile, now).evaluateAndRecord("same-state");
+		detector(now).evaluateAndRecord("same-state");
+		detector(now).evaluateAndRecord("same-state");
 		now.addAndGet(Duration.ofMinutes(2).toMillis());
-		assertEquals(1, detector(stateFile, now).evaluateAndRecord("same-state").suppressed());
-		assertEquals(2, detector(stateFile, now).evaluateAndRecord("same-state").suppressed());
+		assertEquals(1, detector(now).evaluateAndRecord("same-state").suppressed());
+		assertEquals(2, detector(now).evaluateAndRecord("same-state").suppressed());
 		now.addAndGet(Duration.ofMinutes(2).toMillis());
-		UpdateLoopDetector.Outcome afterWindow = detector(stateFile, now).evaluateAndRecord("same-state");
+		UpdateLoopDetector.Outcome afterWindow = detector(now).evaluateAndRecord("same-state");
 		assertEquals(UpdateLoopDetector.Decision.RESTART, afterWindow.decision());
 		assertEquals(0, afterWindow.suppressed());
 	}
 
-	private UpdateLoopDetector detector(Path stateFile, AtomicLong now) {
-		return new UpdateLoopDetector(stateFile, now::get);
+	private UpdateLoopDetector detector(AtomicLong now) {
+		return new UpdateLoopDetector(stateFiles(), UpdateLoopDetector.Slot.RESTART, now::get, 2, Duration.ofMinutes(3));
+	}
+
+	private Path runtimeFile() {
+		return tempDir.resolve("runtime.json");
+	}
+
+	private ClientStateFiles stateFiles() {
+		return new ClientStateFiles(tempDir.resolve("state.json"), runtimeFile(), tempDir.resolve("mutation.lock"));
 	}
 }

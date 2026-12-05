@@ -128,7 +128,9 @@ class UpdateTransactionValidatorConfinementTest {
 	private record Fixture(ClientStorage storage, SelectedModpackTarget target, UpdateTransaction transaction) {
 		void validate() throws IOException {
 			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-				new UpdateTransactionValidator(storage).validate(transaction, new UpdateJournal.Cursor(transaction, UpdateTransaction.Phase.PLANNED), cache, null);
+				UpdateTransactionValidator validator = new UpdateTransactionValidator(storage);
+				UpdateJournal.Cursor cursor = new UpdateJournal.Cursor(transaction, UpdateTransaction.Phase.PLANNED);
+				validator.validate(transaction, validator.mutableInputDrift(transaction, cursor, cache), cache, null);
 			}
 		}
 	}

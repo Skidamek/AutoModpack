@@ -11,16 +11,13 @@ import java.util.Map;
 import java.util.Set;
 
 import pl.skidam.automodpack_core.utils.cache.BinaryRecordCache;
-import pl.skidam.automodpack_core.utils.cache.SharedCacheRegistry;
 
 /** A shared sha1-keyed cache of resolved Modrinth and CurseForge lookups backed by a single binary index file ({@code platform-cache.bin}). */
 public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
-	private static final int FORMAT_VERSION = 3;
-
-	private static final SharedCacheRegistry<PlatformCache> REGISTRY = new SharedCacheRegistry<>();
+	private static final int FORMAT_VERSION = 4;
 
 	public static PlatformCache open(Path path) throws IOException {
-		return REGISTRY.acquire(path, PlatformCache::new, PlatformCache::syncFromDisk);
+		return open(path, PlatformCache::new, PlatformCache::syncFromDisk);
 	}
 
 	private PlatformCache(Path cacheFile) {
@@ -117,23 +114,19 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 		out.writeBoolean(record.modrinthChecked);
 		out.writeBoolean(record.modrinth != null);
 		if (record.modrinth != null) {
-			writeString(out, record.modrinth.modrinthId);
 			writeString(out, record.modrinth.downloadUrl);
 			writeString(out, record.modrinth.fileVersion);
 			writeString(out, record.modrinth.fileName);
 			out.writeLong(record.modrinth.fileSize);
-			writeString(out, record.modrinth.releaseType);
 			writeString(out, record.modrinth.mainPageUrl);
 			writeString(out, record.modrinth.environment);
 		}
 		out.writeBoolean(record.curseforge != null);
 		if (record.curseforge != null) {
-			out.writeInt(record.curseforge.modId);
 			writeString(out, record.curseforge.downloadUrl);
 			writeString(out, record.curseforge.fileVersion);
 			writeString(out, record.curseforge.fileName);
 			writeString(out, record.curseforge.fileSize);
-			writeString(out, record.curseforge.releaseType);
 			writeString(out, record.curseforge.projectPageUrl);
 		}
 	}
@@ -144,24 +137,20 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 		record.modrinthChecked = in.readBoolean();
 		if (in.readBoolean()) {
 			ModrinthEntry m = new ModrinthEntry();
-			m.modrinthId = readString(in);
 			m.downloadUrl = readString(in);
 			m.fileVersion = readString(in);
 			m.fileName = readString(in);
 			m.fileSize = in.readLong();
-			m.releaseType = readString(in);
 			m.mainPageUrl = readString(in);
 			m.environment = readString(in);
 			record.modrinth = m;
 		}
 		if (in.readBoolean()) {
 			CurseForgeEntry c = new CurseForgeEntry();
-			c.modId = in.readInt();
 			c.downloadUrl = readString(in);
 			c.fileVersion = readString(in);
 			c.fileName = readString(in);
 			c.fileSize = readString(in);
-			c.releaseType = readString(in);
 			c.projectPageUrl = readString(in);
 			record.curseforge = c;
 		}
@@ -171,11 +160,6 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 	@Override
 	protected boolean belongsTo(Record record, String key) {
 		return key.equals(record.sha1);
-	}
-
-	@Override
-	protected boolean releaseFromRegistry() {
-		return REGISTRY.release(cacheFile, this);
 	}
 
 	public static final class Record {
@@ -214,30 +198,22 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 	}
 
 	public static final class ModrinthEntry {
-		private String modrinthId;
 		private String downloadUrl;
 		private String fileVersion;
 		private String fileName;
 		private long fileSize;
-		private String releaseType;
 		private String mainPageUrl;
 		private String environment;
 
 		private ModrinthEntry() {}
 
 		private ModrinthEntry(ModrinthAPI info, String mainPageUrl) {
-			modrinthId = info.modrinthID();
 			downloadUrl = info.downloadUrl();
 			fileVersion = info.fileVersion();
 			fileName = info.fileName();
 			fileSize = info.fileSize();
-			releaseType = info.releaseType();
 			this.mainPageUrl = mainPageUrl;
 			environment = info.environment();
-		}
-
-		public String modrinthId() {
-			return modrinthId;
 		}
 
 		public String downloadUrl() {
@@ -250,48 +226,28 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 
 		public String fileName() {
 			return fileName;
-		}
-
-		public long fileSize() {
-			return fileSize;
-		}
-
-		public String releaseType() {
-			return releaseType;
 		}
 
 		public String mainPageUrl() {
 			return mainPageUrl;
 		}
-
-		public String environment() {
-			return environment;
-		}
 	}
 
 	public static final class CurseForgeEntry {
-		private int modId;
 		private String downloadUrl;
 		private String fileVersion;
 		private String fileName;
 		private String fileSize;
-		private String releaseType;
 		private String projectPageUrl;
 
 		private CurseForgeEntry() {}
 
 		private CurseForgeEntry(CurseForgeAPI info) {
-			modId = info.modId();
 			downloadUrl = info.downloadUrl();
 			fileVersion = info.fileVersion();
 			fileName = info.fileName();
 			fileSize = info.fileSize();
-			releaseType = info.releaseType();
 			projectPageUrl = info.projectPageUrl();
-		}
-
-		public int modId() {
-			return modId;
 		}
 
 		public String downloadUrl() {
@@ -304,14 +260,6 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 
 		public String fileName() {
 			return fileName;
-		}
-
-		public String fileSize() {
-			return fileSize;
-		}
-
-		public String releaseType() {
-			return releaseType;
 		}
 
 		public String projectPageUrl() {

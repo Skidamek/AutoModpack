@@ -25,6 +25,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.sun.net.httpserver.HttpServer;
 
+import pl.skidam.automodpack_core.platforms.ModrinthAPI;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.WireCodec;
 
@@ -122,7 +123,7 @@ class HttpClientPoolTest {
 	void fiveHundredThenTwoHundredRetriesOnceAndSucceeds() {
 		SERVED.clear();
 		String path = "/scripted/retry-then-success";
-		JsonArray array = Json.fromUrlAsArray(url(path));
+		JsonArray array = ModrinthAPI.fromUrlAsArray(url(path));
 		assertEquals(2, array.size());
 		assertServed(path, "GET", 2);
 	}
@@ -131,7 +132,7 @@ class HttpClientPoolTest {
 	void fiveHundredTwiceReturnsNullAfterTheOneRetry() {
 		SERVED.clear();
 		String path = "/scripted/always-500";
-		assertNull(Json.fromUrlAsArray(url(path)));
+		assertNull(ModrinthAPI.fromUrlAsArray(url(path)));
 		assertServed(path, "GET", 2);
 	}
 
@@ -139,7 +140,7 @@ class HttpClientPoolTest {
 	void rateLimitedWithZeroRetryAfterRetriesImmediately() {
 		SERVED.clear();
 		String path = "/scripted/rate-limited";
-		JsonArray array = Json.fromUrlAsArray(url(path));
+		JsonArray array = ModrinthAPI.fromUrlAsArray(url(path));
 		assertEquals(1, array.size());
 		assertServed(path, "GET", 2);
 	}
@@ -148,7 +149,7 @@ class HttpClientPoolTest {
 	void notFoundIsAVerdictThatNeverRetries() {
 		SERVED.clear();
 		String path = "/scripted/not-found";
-		assertNull(Json.fromUrlAsArray(url(path)));
+		assertNull(ModrinthAPI.fromUrlAsArray(url(path)));
 		assertServed(path, "GET", 1);
 	}
 
@@ -157,8 +158,8 @@ class HttpClientPoolTest {
 		SERVED.clear();
 		String gzip = "/scripted/encoded-gzip";
 		String zstd = "/scripted/encoded-zstd";
-		assertEquals(1, Json.fromUrlAsArray(url(gzip)).size());
-		assertEquals(1, Json.fromUrlAsArray(url(zstd)).size());
+		assertEquals(1, ModrinthAPI.fromUrlAsArray(url(gzip)).size());
+		assertEquals(1, ModrinthAPI.fromUrlAsArray(url(zstd)).size());
 		assertServed(gzip, "GET", 1);
 		assertServed(zstd, "GET", 1);
 	}
@@ -167,7 +168,7 @@ class HttpClientPoolTest {
 	void theHashPostRetriesOnFiveHundredAndParsesTheAnswer() {
 		SERVED.clear();
 		String path = "/scripted/hashes";
-		JsonObject object = Json.fromModrinthUrl(url(path), List.of("a".repeat(40)));
+		JsonObject object = ModrinthAPI.fromModrinthUrl(url(path), List.of("a".repeat(40)));
 		assertEquals(0, object.getAsJsonObject("a").size());
 		assertServed(path, "POST", 2);
 	}
@@ -175,7 +176,7 @@ class HttpClientPoolTest {
 	@Test
 	void anEmptyHashListNeverTouchesTheWire() {
 		SERVED.clear();
-		assertNull(Json.fromModrinthUrl(url("/scripted/hashes"), List.of()));
+		assertNull(ModrinthAPI.fromModrinthUrl(url("/scripted/hashes"), List.of()));
 		assertTrue(SERVED.isEmpty(), "a null hash list must not send a request");
 	}
 

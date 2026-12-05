@@ -5,7 +5,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.EnumSet;
 import java.util.Locale;
-import java.util.Set;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -13,14 +12,12 @@ import org.apache.logging.log4j.Logger;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
+import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper.Axis;
 
 // Pandora launcher: the instance's info_v1.json is the full version record (crates/schema/src/instance.rs in Pandora's sources).
 final class PandoraMeta implements LauncherAdapter {
 	private static final Logger LOGGER = LogManager.getLogger(PandoraMeta.class);
-
-	/** Canonical serde forms are lowercase (loader.rs rename_all); the capitalized names remain read aliases. */
-	private static final Set<String> SWITCHABLE_LOADERS = Set.of("fabric", "forge", "neoforge");
 
 	private final Path infoJsonPath;
 
@@ -71,7 +68,7 @@ final class PandoraMeta implements LauncherAdapter {
 			changed = true;
 		}
 		if (axes.contains(Axis.LOADER_TYPE) || axes.contains(Axis.LOADER_VERSION)) {
-			if (!SWITCHABLE_LOADERS.contains(targetLoader)) throw new IOException("Unsupported modloader for Pandora metadata: " + targetLoader);
+			if (!LauncherVersionSwapper.SWITCHABLE_LOADERS.contains(targetLoader)) throw new IOException("Unsupported modloader for Pandora metadata: " + targetLoader);
 			if (!targetLoader.equals(stringOrNull(json, "loader"))) {
 				json.addProperty("loader", targetLoader);
 				changed = true;
@@ -83,7 +80,7 @@ final class PandoraMeta implements LauncherAdapter {
 			}
 		}
 		if (changed) {
-			LauncherVersionSwapper.writeJsonAtomic(infoJsonPath, json);
+			ConfigTools.writeAtomic(infoJsonPath, json);
 			LOGGER.info("Pandora: switched launcher metadata to {} {} {}", targetLoader, targetLoaderVersion, targetMcVersion);
 		}
 		JsonObject persisted = LauncherVersionSwapper.readJsonStrict(infoJsonPath);
@@ -106,10 +103,9 @@ final class PandoraMeta implements LauncherAdapter {
 
 	private static String currentLoader(JsonObject json) {
 		String name = stringOrNull(json, "loader");
-		return name == null ? null : switch (name.toLowerCase(Locale.ROOT)) {
-			case "fabric", "forge", "neoforge" -> name.toLowerCase(Locale.ROOT);
-			default -> null;
-		};
+		if (name == null) return null;
+		String loader = name.toLowerCase(Locale.ROOT);
+		return LauncherVersionSwapper.SWITCHABLE_LOADERS.contains(loader) ? loader : null;
 	}
 
 	/** Pandora keys Forge loader versions by their Minecraft-prefixed maven name; AutoModpack's own loader version is the bare one. */

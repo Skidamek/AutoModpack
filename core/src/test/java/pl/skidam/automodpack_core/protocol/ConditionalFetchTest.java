@@ -326,7 +326,7 @@ class ConditionalFetchTest {
 			assertTrue(FileIntegrity.matches(assembled, object.length, sha1));
 
 			Path storeFile = directory.resolve("object.bin");
-			VerifiedFileTransfer.promoteAtomic(assembled, storeFile, object.length, sha1);
+			VerifiedFileTransfer.promoteAtomic(assembled, storeFile, object.length, sha1, null);
 			assertTrue(Files.exists(storeFile));
 		}
 	}

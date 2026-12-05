@@ -47,12 +47,12 @@ public final class HumanConfigMigration {
 
 	public static ClientConfigJsons.ClientConfigFieldsV3 mapClient(JsonObject json) {
 		ClientConfigJsons.ClientConfigFieldsV3 config = new ClientConfigJsons.ClientConfigFieldsV3();
-		copyBoolean(json, config, "updateSelectedModpackOnLaunch", "update-selected-modpack-on-launch");
-		copyBoolean(json, config, "selfUpdater", "self-updater");
-		copyBoolean(json, config, "syncAutoModpackVersion", "sync-automodpack-version");
-		copyBoolean(json, config, "syncLoaderVersion", "sync-loader-version", "sync-versions");
-		copyBoolean(json, config, "playMusic", "play-music");
-		copyBoolean(json, config, "showModpackSettingsButton", "show-modpack-settings-button");
+		copyBoolean(json, v -> config.updateSelectedModpackOnLaunch = v, "updateSelectedModpackOnLaunch", "update-selected-modpack-on-launch");
+		copyBoolean(json, v -> config.selfUpdater = v, "selfUpdater", "self-updater");
+		copyBoolean(json, v -> config.syncAutoModpackVersion = v, "syncAutoModpackVersion", "sync-automodpack-version");
+		copyBoolean(json, v -> config.syncVersions = v, "syncLoaderVersion", "sync-loader-version", "sync-versions");
+		copyBoolean(json, v -> config.playMusic = v, "playMusic", "play-music");
+		copyBoolean(json, v -> config.showModpackSettingsButton = v, "showModpackSettingsButton", "show-modpack-settings-button");
 		List<String> pins = stringList(first(json, "pinnedModIds", "pinned-mod-ids"));
 		if (pins != null) config.pinnedModIds = pins;
 		for (String key : DROPPED_CLIENT) if (json.has(key)) LOGGER.info("Dropping obsolete client config key {}", key);
@@ -120,10 +120,10 @@ public final class HumanConfigMigration {
 	}
 
 	private static void copySameNameServer(JsonObject json, ServerConfigJsons.ServerConfigFieldsV3 config) {
-		copyBoolean(json, "modpackHost", "modpack-host", v -> config.modpackHost = v);
-		copyBoolean(json, "generateModpackOnStart", "generate-modpack-on-start", v -> config.generateModpackOnStart = v);
-		copyBoolean(json, "requireModpack", "require-modpack", v -> config.requireModpack = v);
-		copyBoolean(json, "nagUnModdedClients", "nag-un-modded-clients", v -> config.nagUnModdedClients = v);
+		copyBoolean(json, v -> config.modpackHost = v, "modpackHost", "modpack-host");
+		copyBoolean(json, v -> config.generateModpackOnStart = v, "generateModpackOnStart", "generate-modpack-on-start");
+		copyBoolean(json, v -> config.requireModpack = v, "requireModpack", "require-modpack");
+		copyBoolean(json, v -> config.nagUnModdedClients = v, "nagUnModdedClients", "nag-un-modded-clients");
 		String nagMessage = string(first(json, "nagMessage", "nag-message"));
 		if (nagMessage != null) config.nagMessage = nagMessage;
 		String nagClickableMessage = string(first(json, "nagClickableMessage", "nag-clickable-message"));
@@ -136,18 +136,18 @@ public final class HumanConfigMigration {
 		String advertisedHost = string(first(json, "advertisedEndpointHost", "advertised-endpoint-host"));
 		if (advertisedHost != null) config.advertisedEndpointHost = advertisedHost;
 		copyInt(json, "advertisedEndpointPort", "advertised-endpoint-port", v -> config.advertisedEndpointPort = v);
-		copyBoolean(json, "disableInternalTLS", "disable-internal-tls", v -> config.disableInternalTLS = v);
-		copyBoolean(json, "acceptProxyProtocol", "accept-proxy-protocol", v -> config.acceptProxyProtocol = v);
+		copyBoolean(json, v -> config.disableInternalTLS = v, "disableInternalTLS", "disable-internal-tls");
+		copyBoolean(json, v -> config.acceptProxyProtocol = v, "acceptProxyProtocol", "accept-proxy-protocol");
 		copyInt(json, "bandwidthLimit", "bandwidth-limit", v -> config.bandwidthLimit = v);
-		copyBoolean(json, "validateSecrets", "validate-secrets", v -> config.validateSecrets = v);
+		copyBoolean(json, v -> config.validateSecrets = v, "validateSecrets", "validate-secrets");
 		copyLong(json, "secretLifetime", "secret-lifetime", v -> config.secretLifetime = v);
 		String exportHttpDirectory = string(first(json, "exportHttpDirectory", "export-http-directory"));
 		if (exportHttpDirectory != null) config.exportHttpDirectory = exportHttpDirectory;
-		copyBoolean(json, "exportHttpIncludeAll", "export-http-include-all", v -> config.exportHttpIncludeAll = v);
-		copyBoolean(json, "selfUpdater", "self-updater", v -> config.selfUpdater = v);
+		copyBoolean(json, v -> config.exportHttpIncludeAll = v, "exportHttpIncludeAll", "export-http-include-all");
+		copyBoolean(json, v -> config.selfUpdater = v, "selfUpdater", "self-updater");
 		List<String> loaders = stringList(first(json, "acceptedLoaders", "accepted-loaders"));
 		if (loaders != null) config.acceptedLoaders = new LinkedHashSet<>(loaders);
-		copyBoolean(json, "advertiseVersionsToSync", "advertise-versions-to-sync", v -> config.advertiseVersionsToSync = v);
+		copyBoolean(json, v -> config.advertiseVersionsToSync = v, "advertiseVersionsToSync", "advertise-versions-to-sync");
 	}
 
 	private static ServerConfigJsons.ModpackFields mapModpack(JsonObject json, String existingName) {
@@ -184,7 +184,7 @@ public final class HumanConfigMigration {
 			String categoryId = "";
 			if (!flatten) {
 				categoryId = CategoryIds.slugify(rawCategory, usedCategoryIds);
-				ServerConfigJsons.CategoryDeclaration cat = new ServerConfigJsons.CategoryDeclaration();
+				ModpackJsons.CompleteModpackContentFields.CategoryFields cat = new ModpackJsons.CompleteModpackContentFields.CategoryFields();
 				cat.name = rawCategory;
 				fields.categories.put(categoryId, cat);
 			}
@@ -267,22 +267,6 @@ public final class HumanConfigMigration {
 		return ConfigTools.enumConstant(ModpackConnectionMode.class, raw);
 	}
 
-	private static void copyBoolean(JsonObject json, ClientConfigJsons.ClientConfigFieldsV3 config, String... names) {
-		JsonElement element = first(json, names);
-		if (element == null || !element.isJsonPrimitive()) return;
-		boolean value = element.getAsBoolean();
-		switch (names[0]) {
-			case "updateSelectedModpackOnLaunch" -> config.updateSelectedModpackOnLaunch = value;
-			case "selfUpdater" -> config.selfUpdater = value;
-			case "syncAutoModpackVersion" -> config.syncAutoModpackVersion = value;
-			case "syncLoaderVersion" -> config.syncVersions = value;
-			case "playMusic" -> config.playMusic = value;
-			case "showModpackSettingsButton" -> config.showModpackSettingsButton = value;
-			default -> {
-			}
-		}
-	}
-
 	private interface BooleanSink {
 		void accept(boolean value);
 	}
@@ -295,8 +279,8 @@ public final class HumanConfigMigration {
 		void accept(long value);
 	}
 
-	private static void copyBoolean(JsonObject json, String camel, String kebab, BooleanSink sink) {
-		JsonElement element = first(json, camel, kebab);
+	private static void copyBoolean(JsonObject json, BooleanSink sink, String... names) {
+		JsonElement element = first(json, names);
 		if (element != null && element.isJsonPrimitive()) sink.accept(element.getAsBoolean());
 	}
 

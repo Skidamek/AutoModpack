@@ -12,20 +12,23 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
+
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.config.ConnectionJsons;
 import pl.skidam.automodpack_core.protocol.Connection.ObjectTake;
 import pl.skidam.automodpack_core.utils.AddressHelpers;
 import pl.skidam.automodpack_core.utils.ByteFormat;
 
-/**
- * The client side of the host wire: one endpoint's identity, its pooled lanes ({@link LanePool}) and the object transfers
- * that run over them ({@link ObjectTransfer}). The executors live here because the platform metadata fetcher shares this
- * client's network executor; everything about one endpoint's behaviour belongs to the two collaborators.
- */
+/** The client side of the host wire: one endpoint's identity, pooled lanes and object transfers. */
 public class DownloadClient implements PackTransport, HostTiles {
+	private static final Logger LOGGER = LogManager.getLogger(DownloadClient.class);
 
 	/** The transport's own async callbacks (connection IO, manifest and platform fetches); app work belongs to the app's executor. */
 	public static final ExecutorService NET_EXECUTOR = Executors.newCachedThreadPool(r -> {
@@ -41,29 +44,29 @@ public class DownloadClient implements PackTransport, HostTiles {
 		return t;
 	});
 
-	// The pooled pipeline lanes. They buy exactly two physical things: loss-regime multiplication (a lost segment stalls
-	// one lane's pipeline, not the transfer) and streaming through a lane re-handshake; on a clean link a single
-	// connection is already bandwidth-equivalent. Measured on the bench fixture (101 files, ~250 MiB): clean and
-	// 0.1%-loss runs are indistinguishable across {1,3,5} lanes, while at 1% loss + 100 ms delay the same transfer
-	// takes 230 s at 5 lanes, 442 s at 3, and 910 s at 1 - the stall regime scales near-linearly with lanes, so the
-	// count stays 5. Kept split from the platform-worker count it used to be welded to.
+	// Loss-regime multiplication and streaming through a re-handshake are the only wins. Measured on the bench
+	// fixture (101 files, ~250 MiB): at 1% loss + 100 ms delay a transfer takes 230 s at 5 lanes, 442 s at 3, 910 s
+	// at 1, while clean and 0.1%-loss runs are indistinguishable across {1,3,5}; the count stays 5.
 	public static final int LANES = 5;
 
-	// The lane-open backoff after failed connects. Receipt: a refused connect fails in well under a millisecond, so the
-	// 1 s base sits >1000x past the failure feedback latency and inside the codebase's retry-spacing band (the 1.5 s
-	// DNS re-resolution in LaneConnector.resolveRouteAsync, the 1-2 s throttle default in ObjectTransfer.retryDelayMillis);
-	// the 30 s cap is half the 90 s TRANSFER_WRITE_STALL_TIMEOUT, so a backed-off pool can never be mistaken for a wedged
-	// transfer, and 2x the 15 s NETWORK_TIMEOUT.
+	// Receipt: the 1 s base sits >1000x past a refused connect and inside the retry band; the 30 s cap is half the
+	// 90 s stall window and twice the 15 s network timeout.
 	static final long LANE_OPEN_COOLDOWN_BASE_MILLIS = 1000;
 	static final long LANE_OPEN_COOLDOWN_CAP_MILLIS = 30_000;
 
-	final TransportSession session;
+	final String endpointHost;
+	final AtomicLong takesSubmitted = new AtomicLong();
+	final AtomicLong takeRetries = new AtomicLong();
+	final AtomicLong bytesDownloaded = new AtomicLong();
+	final AtomicInteger lanesHighWater = new AtomicInteger();
+	final AtomicLong nextLane = new AtomicLong();
+	private final AtomicBoolean rangeIgnoredHost = new AtomicBoolean();
 	private final LanePool lanes;
 
 	private DownloadClient(ConnectionJsons.ConnectionInfo connectionInfo, String secret, Function<X509Certificate, CompletableFuture<Boolean>> trustCallback, EndpointRoute route) {
-		this.session = new TransportSession(route.identityHost());
+		this.endpointHost = route.identityHost();
 		LaneConnector connector = new LaneConnector(connectionInfo, trustCallback, route);
-		this.lanes = new LanePool(session, connector, secret, AddressHelpers.formatAddress(AddressHelpers.format(route.identityHost(), route.identityPort())));
+		this.lanes = new LanePool(this, connector, secret, AddressHelpers.formatAddress(AddressHelpers.format(route.identityHost(), route.identityPort())));
 		// A revocation the session learns after the handshake is final: the live lanes stop with it.
 		connector.sessionTrust().onRevoked(this::abortTransfers);
 	}
@@ -90,7 +93,7 @@ public class DownloadClient implements PackTransport, HostTiles {
 		try {
 			Files.createDirectories(destination);
 			if (fileSize == 0 || PartialResume.complete(destination, fileSize)) return CompletableFuture.completedFuture(destination);
-			return new ObjectTransfer(sha1Hex, destination, fileSize, progress, lanes, lanes::epoch, session).start();
+			return new ObjectTransfer(sha1Hex, destination, fileSize, progress, lanes, lanes::epoch, this).start();
 		} catch (IOException e) {
 			return CompletableFuture.failedFuture(e);
 		}
@@ -143,8 +146,18 @@ public class DownloadClient implements PackTransport, HostTiles {
 	/** The one-line receipt a run summary carries: takes sent, retries and bytes arrived, over the lanes the run actually opened. */
 	@Override
 	public String windowSummary() {
-		int lanes = session.lanesHighWater.get();
-		return session.takesSubmitted.get() + " takes (" + session.takeRetries.get() + " retried), " + ByteFormat.formatSize(session.bytesDownloaded.get()) + " over " + lanes + (lanes == 1 ? " lane" : " lanes");
+		int lanes = lanesHighWater.get();
+		return takesSubmitted.get() + " takes (" + takeRetries.get() + " retried), " + ByteFormat.formatSize(bytesDownloaded.get()) + " over " + lanes + (lanes == 1 ? " lane" : " lanes");
+	}
+
+	boolean rangeIgnoredHost() {
+		return rangeIgnoredHost.get();
+	}
+
+	/** One loud line per client, naming the host every lane of it terminates on. */
+	void markRangeIgnoredHost() {
+		if (rangeIgnoredHost.compareAndSet(false, true))
+			LOGGER.warn("Host {} ignores HTTP Range requests; every object on this client now downloads in one open-ended take", endpointHost);
 	}
 
 	@Override

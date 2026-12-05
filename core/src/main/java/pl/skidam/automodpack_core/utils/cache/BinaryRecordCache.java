@@ -12,16 +12,16 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.zip.CRC32;
 
 import org.apache.logging.log4j.LogManager;
@@ -33,11 +33,10 @@ import pl.skidam.automodpack_core.utils.OsPaths;
 
 /**
  * Shared single-file binary cache for rebuildable records ({@code file-cache.bin}, {@code mod-cache.bin},
- * {@code platform-cache.bin}). Loads once per process into a warm concurrent map, serves reads with zero disk I/O,
- * and flushes dirty mutations once on last-reference close under a short cross-process lock with read-merge-write.
- * Instances on different builds share one data root, so a file in an older format is ignored and overwritten, and a
- * file in a newer format is never written over: this build then keeps its cache in memory only. Each entry carries the
- * day it was last used, and {@link #formatVersion()} covers that base layout too.
+ * {@code platform-cache.bin}). Loads once per process into a warm concurrent map, serves reads with zero disk I/O, and
+ * flushes dirty mutations once on last-reference close under a short cross-process lock with read-merge-write. A file in
+ * an older format is ignored and overwritten; a newer one is never written over, and this build keeps its cache in memory
+ * only. Each entry carries the day it was last used, and {@link #formatVersion()} covers that base layout too.
  */
 public abstract class BinaryRecordCache<T> implements AutoCloseable {
 	private static final Logger LOGGER = LogManager.getLogger(BinaryRecordCache.class);
@@ -58,13 +57,27 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 	private final String description;
 	private final Store<T> store;
 	private final Object[] locks = new Object[64];
+	private boolean closed;
 
 	@SuppressWarnings("unchecked")
 	protected BinaryRecordCache(Path cacheFile, String description) {
 		this.cacheFile = cacheFile.toAbsolutePath().normalize();
 		this.description = description;
 		this.store = (Store<T>) WARM_STORES.computeIfAbsent(this.cacheFile, Store::new);
+		synchronized (store.ioLock) {
+			store.references++;
+		}
 		for (int i = 0; i < locks.length; i++) locks[i] = new Object();
+	}
+
+	/** Opens a cache at {@code path}, creating its directory and loading the warm store from disk. */
+	protected static <C extends BinaryRecordCache<?>> C open(Path path, Function<Path, C> factory, Consumer<C> initializer) throws IOException {
+		Path normalized = path.toAbsolutePath().normalize();
+		Path parent = normalized.getParent();
+		if (parent != null) Files.createDirectories(parent);
+		C instance = factory.apply(normalized);
+		initializer.accept(instance);
+		return instance;
 	}
 
 	protected Object lock(String key) {
@@ -221,20 +234,10 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 	private void trimToCap(Map<String, T> map) {
 		if (map.size() <= MAX_ENTRIES) return;
 		int excess = map.size() - MAX_ENTRIES;
-		Comparator<Map.Entry<String, Integer>> oldestLast = Map.Entry.<String, Integer>comparingByValue().reversed();
-		PriorityQueue<Map.Entry<String, Integer>> victims = new PriorityQueue<>(excess + 1, oldestLast);
-		for (String key : map.keySet()) {
-			Map.Entry<String, Integer> candidate = Map.entry(key, store.usedDays.getOrDefault(key, 0));
-			if (victims.size() < excess) {
-				victims.add(candidate);
-			} else if (candidate.getValue() < victims.peek().getValue()) {
-				victims.poll();
-				victims.add(candidate);
-			}
-		}
-		for (Map.Entry<String, Integer> victim : victims) {
-			map.remove(victim.getKey());
-			store.usedDays.remove(victim.getKey());
+		List<String> victims = store.usedDays.entrySet().stream().sorted(Map.Entry.comparingByValue()).limit(excess).map(Map.Entry::getKey).toList();
+		for (String victim : victims) {
+			map.remove(victim);
+			store.usedDays.remove(victim);
 		}
 		LOGGER.info("Trimmed the {} least recently used entries from the {} cache", excess, description);
 	}
@@ -396,11 +399,14 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 		return true;
 	}
 
-	protected abstract boolean releaseFromRegistry();
-
 	@Override
 	public void close() {
-		if (releaseFromRegistry()) flush();
+		synchronized (store.ioLock) {
+			if (closed) return;
+			closed = true;
+			if (--store.references > 0) return;
+			flush();
+		}
 	}
 
 	private record FileStamp(boolean exists, long size, long mtimeNanos) {
@@ -414,6 +420,7 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 		final ConcurrentHashMap<String, Integer> usedDays = new ConcurrentHashMap<>();
 		final Map<String, T> dirtyPuts = new HashMap<>();
 		final Set<String> dirtyRemoves = new HashSet<>();
+		int references;
 		volatile boolean dirty;
 		volatile boolean touched;
 		volatile boolean newerFormatOnDisk;

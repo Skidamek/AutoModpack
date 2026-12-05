@@ -605,7 +605,7 @@ public final class ClientGenerationDiff {
 		switch (marker.standing()) {
 			case SETTLED -> {
 				if (marker.state() == null || marker.state().treeDigest() == null) doubts.add(Doubt.MARKER_ABSENT);
-				else if (committed != null && !marker.state().treeDigest().equals(ProjectionMarker.digest(committedRows(committed)))) doubts.add(Doubt.MARKER_DIGEST_MISMATCH);
+				else if (committed != null && !marker.state().treeDigest().equals(ProjectionMarker.digest(ProjectionConvergence.rowsOf(committed)))) doubts.add(Doubt.MARKER_DIGEST_MISMATCH);
 			}
 			case CONVERGING -> doubts.add(Doubt.MARKER_CONVERGING);
 			case UNREADABLE -> doubts.add(Doubt.MARKER_UNREADABLE);
@@ -626,16 +626,6 @@ public final class ClientGenerationDiff {
 		} catch (IOException unreadable) {
 			return true;
 		}
-	}
-
-	private static List<ProjectionMarker.Row> committedRows(ModpackJsons.ModpackContentFields committed) {
-		if (committed == null || committed.list == null) return List.of();
-		List<ProjectionMarker.Row> rows = new ArrayList<>();
-		for (var item : committed.list) {
-			if (item == null || item.file == null || !HashUtils.isSha1(item.sha1) || item.size < 0) continue;
-			rows.add(new ProjectionMarker.Row(item.file, item.sha1, item.size));
-		}
-		return rows;
 	}
 
 	private static Map<String, FileState> readProjection(ClientStorage storage, ClientStorageJsons.ClientGenerationStateFields active, ModpackJsons.ModpackContentFields installed,

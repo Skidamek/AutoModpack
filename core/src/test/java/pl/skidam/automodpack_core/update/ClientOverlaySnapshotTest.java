@@ -2,6 +2,7 @@ package pl.skidam.automodpack_core.update;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -9,6 +10,8 @@ import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -58,6 +61,35 @@ class ClientOverlaySnapshotTest {
 			assertEquals(first, second);
 			assertEquals(first.digest(), storage.overlayDigest("abcdefg"));
 			assertEquals(metadataBefore.lastModifiedTime(), metadataAfter.lastModifiedTime());
+		}
+	}
+
+	@Test
+	void digestIsOrderIndependent() throws Exception {
+		ClientStorage storage = storage();
+		Path overlay = storage.overlayFile("abcdefg", "config/physical.txt");
+		Files.createDirectories(overlay.getParent());
+		Files.writeString(overlay, "physical", StandardCharsets.UTF_8);
+		storage.writeOverlayState("abcdefg", Set.of("config/other.txt"));
+
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
+			ClientOverlaySnapshot snapshot = storage.overlaySnapshot("abcdefg", cache);
+			LinkedHashMap<String, UpdatePlan.FileState> unsorted = new LinkedHashMap<>();
+			snapshot.files().entrySet().stream().sorted(Map.Entry.comparingByKey(Comparator.reverseOrder())).forEach(entry -> unsorted.put(entry.getKey(), entry.getValue()));
+			assertEquals(snapshot.digest(), ClientOverlaySnapshot.of(unsorted).digest());
+		}
+	}
+
+	@Test
+	void aTombstoneWinsOverAFileOnDisk() throws Exception {
+		ClientStorage storage = storage();
+		Path overlay = storage.overlayFile("abcdefg", "config/tombstoned.txt");
+		Files.createDirectories(overlay.getParent());
+		Files.writeString(overlay, "still here", StandardCharsets.UTF_8);
+		storage.writeOverlayState("abcdefg", Set.of("config/tombstoned.txt"));
+
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
+			assertFalse(storage.overlaySnapshot("abcdefg", cache).files().get("config/tombstoned.txt").regularFile());
 		}
 	}
 

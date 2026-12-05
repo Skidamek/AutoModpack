@@ -75,34 +75,15 @@ public final class ConnectionStore {
 		});
 	}
 
-	/**
-	 * Installed packs whose saved connection origin equals the active pack's, excluding the active pack itself: the
-	 * leftovers of an origin that lost its modpack identity and republished under a new id. The active pack's own
-	 * connection record names the origin; an unreadable or origin-less record only hides its pack from the offer.
-	 */
+	/** Installed packs on the active pack's origin, excluding the active pack: leftovers that lost their identity. */
 	public static List<String> staleSameOriginPackIds(ClientStorage storage, String activeModpackId) throws IOException {
 		ConnectionJsons.ConnectionInfo active = getConnection(storage, activeModpackId);
 		if (active == null || active.origin == null) return List.of();
-		String origin = AddressHelpers.formatAddress(active.origin);
-		List<String> stale = new ArrayList<>();
-		for (String modpackId : new ClientGenerationStore(storage).installedPackIds()) {
-			if (modpackId.equals(ModpackId.requireValid(activeModpackId))) continue;
-			try {
-				ConnectionJsons.ConnectionInfo connection = getConnection(storage, modpackId);
-				if (connection != null && connection.origin != null && AddressHelpers.formatAddress(connection.origin).equals(origin)) stale.add(modpackId);
-			} catch (IOException | RuntimeException e) {
-				LOGGER.debug("Cannot read the connection record of modpack {}; it is not offered for cleanup", modpackId, e);
-			}
-		}
-		return List.copyOf(stale);
+		String activeId = ModpackId.requireValid(activeModpackId);
+		return originConnections(storage, AddressHelpers.formatAddress(active.origin), activeId).stream().map(OriginConnection::modpackId).toList();
 	}
 
-	/**
-	 * The installed pack whose stored connection origin equals this joining origin, with its record: a client already
-	 * synced from this server skips the join offer for an optional modpack and self-checks against this record. The
-	 * selected pack wins when several packs name the origin, because it is the one the player currently serves it with.
-	 * An unreadable or origin-less record only hides its pack, exactly like the stale-cleanup offer above.
-	 */
+	/** The pack whose origin matches this join, active first: a synced client skips the optional-pack offer. */
 	public record OriginConnection(String modpackId, ConnectionJsons.ConnectionInfo connection) {}
 
 	public static OriginConnection connectionForOrigin(ClientStorage storage, InetSocketAddress origin) throws IOException {
@@ -113,11 +94,18 @@ public final class ConnectionStore {
 			OriginConnection originConnection = originConnection(storage, active, joiningOrigin);
 			if (originConnection != null) return originConnection;
 		}
+		List<OriginConnection> connections = originConnections(storage, joiningOrigin, active);
+		return connections.isEmpty() ? null : connections.get(0);
+	}
+
+	private static List<OriginConnection> originConnections(ClientStorage storage, String origin, String excludeId) throws IOException {
+		List<OriginConnection> connections = new ArrayList<>();
 		for (String modpackId : new ClientGenerationStore(storage).installedPackIds()) {
-			OriginConnection originConnection = originConnection(storage, modpackId, joiningOrigin);
-			if (originConnection != null) return originConnection;
+			if (modpackId.equals(excludeId)) continue;
+			OriginConnection connection = originConnection(storage, modpackId, origin);
+			if (connection != null) connections.add(connection);
 		}
-		return null;
+		return connections;
 	}
 
 	private static OriginConnection originConnection(ClientStorage storage, String modpackId, String joiningOrigin) {
@@ -128,11 +116,6 @@ public final class ConnectionStore {
 			LOGGER.debug("Cannot read the connection record of modpack {}; it does not count as synced here", modpackId, e);
 		}
 		return null;
-	}
-
-	/** Whether {@link #connectionForOrigin} finds a pack for this joining origin. */
-	public static boolean hasOriginConnection(ClientStorage storage, InetSocketAddress origin) throws IOException {
-		return connectionForOrigin(storage, origin) != null;
 	}
 
 	private static Path file(ClientStorage storage, String modpackId) {

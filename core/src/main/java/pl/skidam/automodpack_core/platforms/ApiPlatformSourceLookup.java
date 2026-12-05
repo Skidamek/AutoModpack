@@ -23,8 +23,8 @@ public class ApiPlatformSourceLookup implements PlatformSourceLookup {
 	@Override
 	public Map<String, Long> platformSizes(Collection<Query> queries) {
 		if (queries == null || queries.isEmpty()) return Map.of();
-		Set<String> wanted = Set.copyOf(queries.stream().map(Query::sha1).toList());
 		List<String> sha1s = queries.stream().map(Query::sha1).toList();
+		Set<String> wanted = Set.copyOf(sha1s);
 		CompletableFuture<List<ModrinthAPI>> modrinthFuture = CompletableFuture.supplyAsync(() -> ModrinthAPI.getModsInfosFromListOfSHA1(sha1s), DownloadClient.NET_EXECUTOR);
 		CompletableFuture<List<CurseForgeAPI>> curseForgeFuture = CompletableFuture.supplyAsync(() -> {
 			Map<String, String> murmurs = new LinkedHashMap<>();

@@ -19,13 +19,7 @@ public final class ProvisioningSecretStore {
 
 	private ProvisioningSecretStore() {}
 
-	/**
-	 * The secret, or null when none is provisioned. A disk-backed secret re-checks the file's presence on every
-	 * validation miss (one stat, no read), so deleting the credential file revokes the capability in the running
-	 * process within the positive-validation cache window instead of at the next restart; {@code ensure()} still
-	 * regenerates on the next start either way. An in-process seed no file backs (the test seam) is answered from
-	 * memory.
-	 */
+	/** The secret, or null. A disk-backed secret re-stats its file on every validation miss, revoking within the cache window. */
 	public static synchronized String get() {
 		if (!loaded) {
 			cached = readFile();
@@ -41,9 +35,8 @@ public final class ProvisioningSecretStore {
 		String existing = get();
 		if (existing != null) return existing;
 		cached = Secrets.generateSecret().secret();
-		loaded = true;
+		loaded = fileBacked = true;
 		writeFile(cached);
-		fileBacked = true;
 		return cached;
 	}
 
@@ -55,8 +48,7 @@ public final class ProvisioningSecretStore {
 
 	static synchronized void reset() {
 		cached = null;
-		loaded = false;
-		fileBacked = false;
+		loaded = fileBacked = false;
 	}
 
 	private static String readFile() {

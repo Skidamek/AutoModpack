@@ -13,6 +13,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -20,6 +24,7 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.utils.BoundedFanOut;
+import pl.skidam.automodpack_core.utils.Threads;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.ForceProfile;
@@ -28,21 +33,35 @@ import pl.skidam.automodpack_core.utils.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /**
- * Verified downloads remain private until all content and namespace barriers have completed. One daemon pre-forces
- * held files of at most 1 MiB while downloads continue, starting lazily on the first eligible object; producers append
- * references and never wait for force IO or queue capacity. Larger or unknown-size files remain in the held ledger and use
- * the join-time force. A store whose probe force is slow keeps every object on the join-time path, because interleaving
- * fsyncs with download writes costs more on a spinning disk than the overlap saves; that probe runs on the first eligible
- * object of the run, never on the thread that builds the download batch.
- * {@link #flush} closes admission, waits for every admitted force, forces any remainder, and only then publishes, forces
- * touched store directories, and writes cache records. A force that failed fails only its own object; the rest publish.
- * Closing alone drains admitted forces but never publishes or interrupts native IO. Held files surviving a crash are
- * untrusted and must be rehashed before adoption.
+ * Verified downloads remain private until all content and namespace barriers have completed. One daemon pre-forces held
+ * files of at most 64 MiB while downloads continue, starting lazily on the first eligible object; producers append
+ * references and never wait for force IO or queue capacity. Larger or unknown-size files use the join-time force, as does
+ * every object on a store whose probe force is slow. {@link #flush} closes admission, waits for every admitted force,
+ * forces any remainder, and only then publishes, forces touched store directories, and writes cache records. A force that
+ * failed fails only its own object; the rest publish. Held files surviving a crash are untrusted and must be rehashed.
  */
 final class ObjectBatch {
 	private static final Logger LOGGER = LogManager.getLogger(ObjectBatch.class);
 
-	record Held(String sha1, long size, Path file, Path sliceDirectory, QueuedDownload task) {}
+	static final class Held {
+		final String sha1;
+		final long size;
+		final Path file;
+		final Path sliceDirectory;
+		final QueuedDownload task;
+		/** Written by the force thread, read by its owner after the pool drained. */
+		Throwable failure;
+		/** Only a forced object may publish. */
+		boolean forced;
+
+		Held(String sha1, long size, Path file, Path sliceDirectory, QueuedDownload task) {
+			this.sha1 = sha1;
+			this.size = size;
+			this.file = file;
+			this.sliceDirectory = sliceDirectory;
+			this.task = task;
+		}
+	}
 
 	enum Step {
 		BEFORE_FORCE, FORCED, BEFORE_PUBLISH, PUBLISHED, DIRECTORY_FORCED, BEFORE_RECORD, RECORDED
@@ -63,20 +82,21 @@ final class ObjectBatch {
 
 	private final Probe probe;
 	private final DataRootResolver.Layout dataLayout;
-	private final OverlappedForcer forcer;
 	private final boolean asynchronous;
 	// Guards the held ledger, the closed flag, and pump submission, so closing admission cannot race a producer's hold.
 	private final Object admission = new Object();
 	private final Object overlapProbe = new Object();
-	private final ArrayDeque<OverlappedForcer.Work> held = new ArrayDeque<>();
-	/** References only: bytes stay private in the held file until publication. */
+	private final Object forceAdmission = new Object();
+	private final ArrayDeque<Held> held = new ArrayDeque<>();
 	private final Set<Path> owned = ConcurrentHashMap.newKeySet();
 	// Serializes whole flushes, so only one publisher owns the cache file and one drain wins the ledger.
 	private final Object flushLock = new Object();
-	// Accessed only by one force thread at a time: the pump, then the joining publisher. All held files share the store.
 	private Boolean enforcementWorks;
 	private Boolean overlapForces;
 	private boolean closed;
+	private ExecutorService forcePool;
+	private boolean forcePoolClosed;
+	private boolean forcePoolFailed;
 
 	static ObjectBatch asynchronous(DataRootResolver.Layout layout) {
 		Objects.requireNonNull(layout, "layout");
@@ -93,28 +113,23 @@ final class ObjectBatch {
 		this.dataLayout = layout;
 		this.probe = probe;
 		this.asynchronous = false;
-		this.forcer = new OverlappedForcer(this::forceHeld);
 	}
 
 	private ObjectBatch(DataRootResolver.Layout layout, Probe probe, boolean asynchronous) {
 		this.dataLayout = layout;
 		this.probe = probe;
 		this.asynchronous = asynchronous;
-		this.forcer = new OverlappedForcer(this::forceHeld);
 	}
 
-	/** No producer waits for force IO or queue capacity; the ledger and pump submission share one admission lock. */
 	void hold(Held object) {
-		OverlappedForcer.Work work = new OverlappedForcer.Work(object);
-		boolean overlap = overlaps(object.size());
+		boolean overlap = overlaps(object.size);
 		synchronized (admission) {
-			owned.add(object.file());
-			held.add(work);
-			if (!closed && overlap) forcer.submit(work);
+			owned.add(object.file);
+			held.add(object);
+			if (!closed && overlap) submitForce(object);
 		}
 	}
 
-	/** The size gate first, so a large or unknown-size object never pays for the store probe. */
 	private boolean overlaps(long size) {
 		if (!asynchronous || size < 0 || size > MAX_ASYNC_FORCE_BYTES) return false;
 		synchronized (overlapProbe) {
@@ -141,30 +156,28 @@ final class ObjectBatch {
 		synchronized (admission) {
 			closed = true;
 		}
-		forcer.closeAdmission();
+		closeForceAdmission();
 	}
 
 	/**
-	 * Forces every remaining file before publishing any, then persists namespace barriers and cache records. Like the
-	 * original synchronous flush, an interrupt alone does not abandon an already verified batch: waiting for the pump
-	 * finishes uninterruptibly and the caller's interrupt flag is restored on return. A force failure is final for its own
-	 * object and only its task fails; a failure before reaching the force is retried once here with a fresh descriptor.
+	 * Forces every remaining file before publishing any, then persists namespace barriers and cache records. An interrupt
+	 * alone does not abandon an already verified batch: the wait finishes uninterruptibly and restores the flag.
 	 */
 	List<QueuedDownload> flush() {
 		synchronized (flushLock) {
-			List<OverlappedForcer.Work> pending;
+			List<Held> pending;
 			synchronized (admission) {
 				closed = true;
 				pending = new ArrayList<>(held);
 				held.clear();
 			}
-			forcer.closeAdmission();
-			boolean interrupted = forcer.awaitIdle();
+			closeForceAdmission();
+			boolean interrupted = awaitForces();
 			try {
 				try {
 					return pending.isEmpty() ? List.of() : publish(pending);
 				} finally {
-					for (OverlappedForcer.Work next : pending) owned.remove(next.object.file());
+					for (Held next : pending) owned.remove(next.file);
 				}
 			} finally {
 				if (interrupted) Thread.currentThread().interrupt();
@@ -181,25 +194,83 @@ final class ObjectBatch {
 	}
 
 	/**
-	 * The never-overlapped object and the retry of a failure that never reached the force share this one path; a reported
-	 * force failure is final and never comes here. A retry first clears the read-only policy its failed attempt may
-	 * already have applied. Only IO fails its object here: anything else on the caller's own thread is a bug, not a
-	 * storage condition, and escapes the flush.
+	 * The never-overlapped object and the retry of a failure that never reached the force share this path; a retry first
+	 * clears the read-only policy its failed attempt may have applied.
 	 */
-	private void forceAtJoin(OverlappedForcer.Work work) {
-		if (work.failure != null) try {
-			ImmutableFiles.unprotect(work.object.file());
+	private void forceAtJoin(Held held) {
+		if (held.failure != null) try {
+			ImmutableFiles.unprotect(held.file);
 		} catch (IOException failure) {
-			work.failure = failure;
+			held.failure = failure;
 			return;
 		}
-		work.failure = null;
+		held.failure = null;
 		try {
-			forcer.force(work);
-			work.forced = true;
+			forceHeld(held.file);
+			held.forced = true;
 		} catch (IOException failure) {
-			work.failure = failure;
+			held.failure = failure;
 		}
+	}
+
+	/** Appends without waiting; a failed start leaves the item on the join-time path. */
+	private void submitForce(Held held) {
+		synchronized (forceAdmission) {
+			if (forcePoolClosed) return;
+			if (forcePool == null) {
+				if (forcePoolFailed) return;
+				try {
+					forcePool = Executors.newSingleThreadExecutor(Threads.daemon("AutoModpackObjectForce"));
+				} catch (Throwable failure) {
+					forcePoolFailed = true;
+					LOGGER.warn("Could not start the object force daemon; held objects are forced at join", failure);
+					return;
+				}
+			}
+			try {
+				forcePool.execute(() -> attemptForce(held));
+			} catch (Throwable failure) {
+				forcePoolFailed = true;
+				forcePool.shutdown();
+			}
+		}
+	}
+
+	/** A pump attempt fails only its own item: the failure is logged where it is captured because a cancelled run never reads it. */
+	private void attemptForce(Held held) {
+		held.failure = null;
+		try {
+			forceHeld(held.file);
+			held.forced = true;
+		} catch (Throwable failure) {
+			LOGGER.warn("Force of {} failed", held.file, failure);
+			held.failure = failure;
+		}
+	}
+
+	private void closeForceAdmission() {
+		synchronized (forceAdmission) {
+			forcePoolClosed = true;
+			if (forcePool != null) forcePool.shutdown();
+		}
+	}
+
+	/** Waits for every admitted force with the caller's interrupt flag restored afterwards. */
+	private boolean awaitForces() {
+		boolean interrupted = Thread.interrupted();
+		ExecutorService pool;
+		synchronized (forceAdmission) {
+			pool = forcePool;
+		}
+		if (pool == null) return interrupted;
+		while (!pool.isTerminated()) {
+			try {
+				pool.awaitTermination(1, TimeUnit.DAYS);
+			} catch (InterruptedException ignored) {
+				interrupted = true;
+			}
+		}
+		return interrupted;
 	}
 
 	/** A force or close that reported failure cannot be proven durable by a second attempt, not even one with a fresh descriptor. */
@@ -211,25 +282,25 @@ final class ObjectBatch {
 		return false;
 	}
 
-	private List<QueuedDownload> publish(List<OverlappedForcer.Work> pending) {
+	private List<QueuedDownload> publish(List<Held> pending) {
 		List<QueuedDownload> failed = new ArrayList<>();
 		List<Held> forced = new ArrayList<>(pending.size());
-		List<OverlappedForcer.Work> unforced = new ArrayList<>();
-		for (OverlappedForcer.Work next : pending) {
+		List<Held> unforced = new ArrayList<>();
+		for (Held next : pending) {
 			if (!next.forced && !terminal(next.failure)) unforced.add(next);
 		}
 		forceUnforcedAtJoin(unforced);
-		for (OverlappedForcer.Work next : pending) {
-			if (next.forced) forced.add(next.object);
-			else fail(next.object, failed, next.failure);
+		for (Held next : pending) {
+			if (next.forced) forced.add(next);
+			else fail(next, failed, next.failure);
 		}
 
 		Map<Path, List<Held>> byDirectory = new LinkedHashMap<>();
 		for (Held object : forced) {
 			try {
-				probe.reached(Step.BEFORE_PUBLISH, object.file());
-				Path parent = VerifiedFileTransfer.publishSealed(object.file(), dataLayout.objectFile(object.sha1()), object.size(), object.sha1());
-				probe.reached(Step.PUBLISHED, dataLayout.objectFile(object.sha1()));
+				probe.reached(Step.BEFORE_PUBLISH, object.file);
+				Path parent = VerifiedFileTransfer.publishSealed(object.file, dataLayout.objectFile(object.sha1), object.size, object.sha1);
+				probe.reached(Step.PUBLISHED, dataLayout.objectFile(object.sha1));
 				byDirectory.computeIfAbsent(parent, ignored -> new ArrayList<>()).add(object);
 			} catch (IOException e) {
 				fail(object, failed, e);
@@ -240,22 +311,22 @@ final class ObjectBatch {
 		if (!durable.isEmpty()) {
 			Map<Path, String> records = new LinkedHashMap<>(durable.size());
 			for (Held object : durable) {
-				Path target = dataLayout.objectFile(object.sha1());
+				Path target = dataLayout.objectFile(object.sha1);
 				probe.reached(Step.BEFORE_RECORD, target);
-				records.put(target, object.sha1());
+				records.put(target, object.sha1);
 			}
 			try (FileCache cache = FileCache.open(dataLayout.fileCacheFile())) {
 				try {
 					cache.overwriteCacheBatch(records);
-					for (Held object : durable) probe.reached(Step.RECORDED, dataLayout.objectFile(object.sha1()));
+					for (Held object : durable) probe.reached(Step.RECORDED, dataLayout.objectFile(object.sha1));
 				} catch (IOException batchFailure) {
 					// One bad stat must not hide the rest: fall back to the per-object path that isolates it.
 					for (Held object : durable) {
 						try {
-							cache.overwriteCache(dataLayout.objectFile(object.sha1()), object.sha1());
-							probe.reached(Step.RECORDED, dataLayout.objectFile(object.sha1()));
+							cache.overwriteCache(dataLayout.objectFile(object.sha1), object.sha1);
+							probe.reached(Step.RECORDED, dataLayout.objectFile(object.sha1));
 						} catch (IOException e) {
-							LOGGER.warn("Could not record cached hash for published CAS object {}; it will be rehashed on next read", object.sha1(), e);
+							LOGGER.warn("Could not record cached hash for published CAS object {}; it will be rehashed on next read", object.sha1, e);
 						}
 					}
 				}
@@ -263,44 +334,43 @@ final class ObjectBatch {
 				LOGGER.warn("Could not open file cache to record {} published CAS objects; they will be rehashed on next read", durable.size(), e);
 			}
 		}
-		for (OverlappedForcer.Work next : pending) discard(next.object);
+		for (Held next : pending) discard(next);
 		return failed;
 	}
 
 	/** Forces remaining unforced objects at join; fans out across a small pool on non-rotational stores when multiple objects remain. */
-	private void forceUnforcedAtJoin(List<OverlappedForcer.Work> unforced) {
+	private void forceUnforcedAtJoin(List<Held> unforced) {
 		if (unforced.isEmpty()) return;
 		if (!overlapsForces()) {
-			for (OverlappedForcer.Work next : unforced) forceAtJoin(next);
+			for (Held next : unforced) forceAtJoin(next);
 			return;
 		}
 		// Seed enforcementWorks on this thread before workers read it so each worker sees the same verdict without racing.
 		if (enforcementWorks == null) forceAtJoin(unforced.get(0));
-		List<OverlappedForcer.Work> remaining = unforced.stream().filter(work -> !work.forced && !terminal(work.failure)).toList();
+		List<Held> remaining = unforced.stream().filter(held -> !held.forced && !terminal(held.failure)).toList();
+		fanOut("AutoModpackJoinForce", remaining, this::forceAtJoin);
+	}
+
+	private void forceDirectories(Map<Path, List<Held>> byDirectory, List<Held> durable) {
+		fanOut("AutoModpackCasDirForce", List.copyOf(byDirectory.keySet()), this::forceDirectory);
+		for (List<Held> objects : byDirectory.values()) durable.addAll(objects);
+	}
+
+	private <T> void fanOut(String name, List<T> items, Consumer<T> action) {
+		if (items.isEmpty()) return;
+		if (!overlapsForces()) {
+			for (T item : items) action.accept(item);
+			return;
+		}
 		try {
-			BoundedFanOut.map("AutoModpackJoinForce", parallelForces(), remaining, work -> {
-				forceAtJoin(work);
+			BoundedFanOut.map(name, parallelForces(), items, item -> {
+				action.accept(item);
 				return null;
 			});
 		} catch (InterruptedIOException e) {
-			// Durability outranks the interrupt: whatever the pool did not reach is forced here, as the sequential path would.
-			for (OverlappedForcer.Work work : remaining) if (!work.forced && work.failure == null) forceAtJoin(work);
+			// Durability outranks the interrupt: whatever the pool did not reach is forced here.
+			for (T item : items) action.accept(item);
 		}
-	}
-
-	/**
-	 * Forces every touched CAS shard directory. On non-rotational stores (where async overlap is enabled) fans out across a
-	 * small bounded pool instead of blocking sequentially on up to 256 fsyncs.
-	 */
-	private void forceDirectories(Map<Path, List<Held>> byDirectory, List<Held> durable) {
-		List<Path> directories = List.copyOf(byDirectory.keySet());
-		try {
-			BoundedFanOut.map("AutoModpackCasDirForce", overlapsForces() ? parallelForces() : 1, directories, this::forceDirectory);
-		} catch (InterruptedIOException e) {
-			// Durability outranks the interrupt: every directory is forced again here, as the sequential path would have.
-			for (Path directory : directories) forceDirectory(directory);
-		}
-		for (List<Held> objects : byDirectory.values()) durable.addAll(objects);
 	}
 
 	private Void forceDirectory(Path directory) {
@@ -317,33 +387,29 @@ final class ObjectBatch {
 		return Math.min(MAX_PARALLEL_FORCES, Runtime.getRuntime().availableProcessors());
 	}
 
-	/**
-	 * A held object whose own publication failed is still a success when the store already has its verified bytes, which
-	 * is what another instance adopting or downloading the same object leaves behind. The check hashes, so a torn object
-	 * never passes it.
-	 */
+	/** A held object whose own publication failed is still a success when the store already has its verified bytes. */
 	private void fail(Held object, List<QueuedDownload> failed, Throwable cause) {
-		Path target = dataLayout.objectFile(object.sha1());
-		if (FileIntegrity.matches(target, object.size(), object.sha1())) {
-			LOGGER.debug("Verified CAS object {} was published by another download", object.sha1(), cause);
+		Path target = dataLayout.objectFile(object.sha1);
+		if (FileIntegrity.matches(target, object.size, object.sha1)) {
+			LOGGER.debug("Verified CAS object {} was published by another download", object.sha1, cause);
 			return;
 		}
-		if (!Files.exists(object.file(), LinkOption.NOFOLLOW_LINKS)) {
+		if (!Files.exists(object.file, LinkOption.NOFOLLOW_LINKS)) {
 			// The staged bytes were removed under the run: no storage condition failed and the next acquisition can fetch them again.
-			LOGGER.warn("The staged copy of {} was removed before it could be published; it is downloaded again", object.task().name);
-			object.task().lastFailureCategory = DownloadManager.FailureCategory.UNKNOWN;
+			LOGGER.warn("The staged copy of {} was removed before it could be published; it is downloaded again", object.task.name);
+			object.task.lastFailureCategory = DownloadManager.FailureCategory.UNKNOWN;
 		} else {
-			LOGGER.warn("Failed to persist verified CAS object {}", object.task().name, cause);
-			object.task().lastFailureCategory = DownloadManager.FailureCategory.LOCAL_STORAGE;
+			LOGGER.warn("Failed to persist verified CAS object {}", object.task.name, cause);
+			object.task.lastFailureCategory = DownloadManager.FailureCategory.LOCAL_STORAGE;
 		}
-		failed.add(object.task());
+		failed.add(object.task);
 	}
 
 	private static void discard(Held object) {
 		try {
-			ImmutableFiles.deleteIfExists(object.file());
+			ImmutableFiles.deleteIfExists(object.file);
 		} catch (IOException ignored) {
 		}
-		PartialResume.delete(object.sliceDirectory());
+		PartialResume.delete(object.sliceDirectory);
 	}
 }

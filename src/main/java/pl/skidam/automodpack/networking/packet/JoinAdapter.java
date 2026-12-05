@@ -91,7 +91,7 @@ public final class JoinAdapter {
 	/** Whether any installed pack's connection record names this joining origin; unreadable storage reads as never synced here, so the offer still shows. */
 	private static boolean syncedFromOrigin(ClientStorage storage, InetSocketAddress origin) {
 		try {
-			return ConnectionStore.hasOriginConnection(storage, origin);
+			return ConnectionStore.connectionForOrigin(storage, origin) != null;
 		} catch (IOException | RuntimeException e) {
 			LOGGER.warn("Cannot read the installed packs to compare connection origins; offering the modpack", e);
 			return false;

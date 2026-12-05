@@ -46,24 +46,5 @@ public class SelectionJsons {
 		public SelectionFields copy() {
 			return new SelectionFields(enabled == null ? null : new ArrayList<>(enabled), disabled == null ? null : new ArrayList<>(disabled), platform);
 		}
-
-		public boolean isCanonical() {
-			if (!isCanonicalList(enabled) || !isCanonicalList(disabled)) return false;
-			for (String id : enabled) if (disabled.contains(id)) return false;
-			if (platform != null) {
-				try {
-					if (!ClientPlatform.parse(platform).id().equals(platform)) return false;
-				} catch (RuntimeException e) {
-					return false;
-				}
-			}
-			return true;
-		}
-
-		private static boolean isCanonicalList(List<String> values) {
-			if (values == null) return false;
-			for (String value : values) if (value == null || value.isBlank()) return false;
-			return values.equals(values.stream().distinct().sorted().toList());
-		}
 	}
 }

@@ -13,10 +13,22 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
+import java.util.function.Function;
+import java.util.function.ObjIntConsumer;
+import java.util.function.ObjLongConsumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.function.ToIntFunction;
+import java.util.function.ToLongFunction;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -27,7 +39,7 @@ import com.google.gson.JsonParser;
 import com.google.gson.JsonSyntaxException;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
-import pl.skidam.automodpack_core.config.ServerConfigJsons.CategoryDeclaration;
+import pl.skidam.automodpack_core.config.ModpackJsons.CompleteModpackContentFields.CategoryFields;
 import pl.skidam.automodpack_core.config.ServerConfigJsons.GroupDeclaration;
 import pl.skidam.automodpack_core.config.ServerConfigJsons.ModpackFields;
 import pl.skidam.automodpack_core.config.ServerConfigJsons.ServerConfigFieldsV3;
@@ -61,55 +73,61 @@ public final class TomlConfigs {
 	private static final Logger LOGGER = LogManager.getLogger(TomlConfigs.class);
 	private static final String BANNER = "AutoModpack configuration. Docs: https://moddedmc.wiki/en/project/automodpack/docs";
 
-	private static final TomlSchema SERVER_SCHEMA = TomlSchema.builder()
-			.banner(BANNER)
-			.field(ConfigPath.of("modpack-host"), TomlValue.bool(true))
-			.field(ConfigPath.of("generate-modpack-on-start"), TomlValue.bool(true))
-			.field(ConfigPath.of("require-modpack"), TomlValue.bool(true))
-			.field(ConfigPath.of("self-updater"), TomlValue.bool(false))
-			.field(ConfigPath.of("accepted-loaders"), TomlValue.array(), "extra loaders allowed to join; this server's loader is always accepted")
-			.field(ConfigPath.of("advertise-versions-to-sync"), TomlValue.bool(true), "tell clients the pack Minecraft and loader versions")
-			.comment(ConfigPath.of("modpack"),
-					"host-modpack/<id>/ is included in full. from-server pulls extra files from the server root. exclude and editable apply to every group; groups can extend or negate (!) them.")
-			.field(ConfigPath.of("modpack", "name"), TomlValue.str(""))
-			.field(ConfigPath.of("modpack", "auto-exclude-server-side-mods"), TomlValue.str(ServerSideModExclusion.METADATA.name()),
-					"DISABLED ships every jar. METADATA and PLATFORMS drop dedicated-server jars on a best-effort basis.")
-			.field(ConfigPath.of("modpack", "exclude"), stringArray(ServerConfigJsons.FACTORY_EXCLUDE))
-			.field(ConfigPath.of("modpack", "editable"), stringArray(ServerConfigJsons.FACTORY_EDITABLE))
-			.dynamicTable(ConfigPath.of("categories"))
-			.comment(ConfigPath.of("groups"), "Each group maps 1:1 to host-modpack/<id>/. selection: REQUIRED, RECOMMENDED, OPTIONAL, AUTOMATIC.")
-			.dynamicTable(ConfigPath.of("groups"))
-			.field(ConfigPath.of("network", "connection-mode"), TomlValue.str(ModpackConnectionMode.HOLEPUNCH.name()),
-					"HOLEPUNCH uses the Minecraft port. MAGIC can share it or use bind-port. HTTP uses bind-port.")
-			.field(ConfigPath.of("network", "bind-address"), TomlValue.str(""))
-			.field(ConfigPath.of("network", "bind-port"), TomlValue.integer(-1))
-			.field(ConfigPath.of("network", "advertised-host"), TomlValue.str(""))
-			.field(ConfigPath.of("network", "advertised-port"), TomlValue.integer(-1))
-			.field(ConfigPath.of("network", "disable-internal-tls"), TomlValue.bool(false))
-			.field(ConfigPath.of("network", "accept-proxy-protocol"), TomlValue.bool(false))
-			.field(ConfigPath.of("network", "bandwidth-limit"), TomlValue.integer(0))
-			.field(ConfigPath.of("secrets", "validate"), TomlValue.bool(true), "require a login-issued download secret")
-			.field(ConfigPath.of("secrets", "lifetime-hours"), TomlValue.integer(336))
-			.field(ConfigPath.of("nag", "enabled"), TomlValue.bool(true))
-			.field(ConfigPath.of("nag", "message"), TomlValue.str("Install the AutoModpack mod to get this server's modpack!"))
-			.field(ConfigPath.of("nag", "clickable-message"), TomlValue.str("Click here to get the AutoModpack!"))
-			.field(ConfigPath.of("nag", "clickable-link"), TomlValue.str("https://modrinth.com/project/automodpack"))
-			.field(ConfigPath.of("export-http", "directory"), TomlValue.str(""))
-			.field(ConfigPath.of("export-http", "include-all"), TomlValue.bool(false))
-			.build();
+	private record Row<C>(String section, String key, TomlValue defaultValue, String comment, BiConsumer<C, TableReader> read, BiFunction<C, TomlValue.Table, TomlValue> write) {}
 
-	private static final TomlSchema CLIENT_SCHEMA = TomlSchema.builder()
-			.banner(BANNER)
-			.field(ConfigPath.of("update-selected-modpack-on-launch"), TomlValue.bool(true), "fetch and apply the pack during launch")
-			.field(ConfigPath.of("self-updater"), TomlValue.bool(false))
-			.field(ConfigPath.of("sync-automodpack-version"), TomlValue.bool(true))
-			.field(ConfigPath.of("sync-versions"), TomlValue.bool(true))
-			.field(ConfigPath.of("play-music"), TomlValue.bool(true))
-			.field(ConfigPath.of("show-modpack-settings-button"), TomlValue.bool(true))
-			.field(ConfigPath.of("auto-prune-storage"), TomlValue.bool(true), "automatically prune old timeline snapshots and unreachable cached files")
-			.field(ConfigPath.of("auto-prune-days"), TomlValue.integer(30), "days to keep timeline snapshots before auto-pruning (always keeps at least 10)")
-			.field(ConfigPath.of("pinned-mod-ids"), TomlValue.array(), "mod ids that keep loading from this instance's own mods folder")
-			.build();
+	private static final List<Row<ServerConfigFieldsV3>> SERVER_FIELDS = List.of(
+			boolField(null, "modpack-host", true, null, (c, v) -> c.modpackHost = v, c -> c.modpackHost),
+			boolField(null, "generate-modpack-on-start", true, null, (c, v) -> c.generateModpackOnStart = v, c -> c.generateModpackOnStart),
+			boolField(null, "require-modpack", true, null, (c, v) -> c.requireModpack = v, c -> c.requireModpack),
+			boolField(null, "self-updater", false, null, (c, v) -> c.selfUpdater = v, c -> c.selfUpdater),
+			setField(null, "accepted-loaders", Set.of(), "extra loaders allowed to join; this server's loader is always accepted", (c, v) -> c.acceptedLoaders = v, c -> c.acceptedLoaders),
+			boolField(null, "advertise-versions-to-sync", true, "tell clients the pack Minecraft and loader versions", (c, v) -> c.advertiseVersionsToSync = v, c -> c.advertiseVersionsToSync),
+			new Row<>("modpack", null, null,
+					"host-modpack/<id>/ is included in full. from-server pulls extra files from the server root. exclude and editable apply to every group; groups can extend or negate (!) them.", null, null),
+			strField("modpack", "name", "", null, (c, v) -> c.modpack.name = v, c -> c.modpack.name),
+			enumField("modpack", "auto-exclude-server-side-mods", ServerSideModExclusion.METADATA,
+					"DISABLED ships every jar. METADATA and PLATFORMS drop dedicated-server jars on a best-effort basis.", (c, v) -> c.modpack.autoExcludeServerSideMods = v,
+					c -> c.modpack.autoExcludeServerSideMods),
+			setField("modpack", "exclude", ServerConfigJsons.FACTORY_EXCLUDE, null, (c, v) -> c.modpack.exclude = v, c -> c.modpack.exclude),
+			setField("modpack", "editable", ServerConfigJsons.FACTORY_EDITABLE, null, (c, v) -> c.modpack.editable = v, c -> c.modpack.editable),
+			new Row<>(null, "categories", null, null,
+					(c, r) -> r.tableMap("categories").ifPresent(map -> map.forEach((id, reader) -> c.modpack.categories.put(id, readCategory(reader)))),
+					(c, existing) -> mapToTable("categories", c.modpack.categories, existing, TomlConfigs::categoryToTable)),
+			new Row<>("groups", null, null, "Each group maps 1:1 to host-modpack/<id>/. selection: REQUIRED, RECOMMENDED, OPTIONAL, AUTOMATIC.", null, null),
+			new Row<>(null, "groups", null, null, (c, r) -> r.tableMap("groups").ifPresent(map -> map.forEach((id, reader) -> c.modpack.groups.put(id, readGroup(reader)))),
+					(c, existing) -> mapToTable("groups", c.modpack.groups, existing, TomlConfigs::groupToTable)),
+			enumField("network", "connection-mode", ModpackConnectionMode.HOLEPUNCH, "HOLEPUNCH uses the Minecraft port. MAGIC can share it or use bind-port. HTTP uses bind-port.",
+					(c, v) -> c.connectionMode = v, c -> c.connectionMode),
+			strField("network", "bind-address", "", null, (c, v) -> c.bindAddress = v, c -> c.bindAddress),
+			intField("network", "bind-port", -1, null, (c, v) -> c.bindPort = v, c -> c.bindPort),
+			strField("network", "advertised-host", "", null, (c, v) -> c.advertisedEndpointHost = v, c -> c.advertisedEndpointHost),
+			intField("network", "advertised-port", -1, null, (c, v) -> c.advertisedEndpointPort = v, c -> c.advertisedEndpointPort),
+			boolField("network", "disable-internal-tls", false, null, (c, v) -> c.disableInternalTLS = v, c -> c.disableInternalTLS),
+			boolField("network", "accept-proxy-protocol", false, null, (c, v) -> c.acceptProxyProtocol = v, c -> c.acceptProxyProtocol),
+			intField("network", "bandwidth-limit", 0, null, (c, v) -> c.bandwidthLimit = v, c -> c.bandwidthLimit),
+			boolField("secrets", "validate", true, "require a login-issued download secret", (c, v) -> c.validateSecrets = v, c -> c.validateSecrets),
+			longField("secrets", "lifetime-hours", 336, null, (c, v) -> c.secretLifetime = v, c -> c.secretLifetime),
+			boolField("nag", "enabled", true, null, (c, v) -> c.nagUnModdedClients = v, c -> c.nagUnModdedClients),
+			strField("nag", "message", "Install the AutoModpack mod to get this server's modpack!", null, (c, v) -> c.nagMessage = v, c -> c.nagMessage),
+			strField("nag", "clickable-message", "Click here to get the AutoModpack!", null, (c, v) -> c.nagClickableMessage = v, c -> c.nagClickableMessage),
+			strField("nag", "clickable-link", "https://modrinth.com/project/automodpack", null, (c, v) -> c.nagClickableLink = v, c -> c.nagClickableLink),
+			strField("export-http", "directory", "", null, (c, v) -> c.exportHttpDirectory = v, c -> c.exportHttpDirectory),
+			boolField("export-http", "include-all", false, null, (c, v) -> c.exportHttpIncludeAll = v, c -> c.exportHttpIncludeAll));
+
+	private static final List<Row<ClientConfigFieldsV3>> CLIENT_FIELDS = List.of(
+			boolField(null, "update-selected-modpack-on-launch", true, "fetch and apply the pack during launch", (c, v) -> c.updateSelectedModpackOnLaunch = v, c -> c.updateSelectedModpackOnLaunch),
+			boolField(null, "self-updater", false, null, (c, v) -> c.selfUpdater = v, c -> c.selfUpdater),
+			boolField(null, "sync-automodpack-version", true, null, (c, v) -> c.syncAutoModpackVersion = v, c -> c.syncAutoModpackVersion),
+			boolField(null, "sync-versions", true, null, (c, v) -> c.syncVersions = v, c -> c.syncVersions),
+			boolField(null, "play-music", true, null, (c, v) -> c.playMusic = v, c -> c.playMusic),
+			boolField(null, "show-modpack-settings-button", true, null, (c, v) -> c.showModpackSettingsButton = v, c -> c.showModpackSettingsButton),
+			boolField(null, "auto-prune-storage", true, "automatically prune old timeline snapshots and unreachable cached files", (c, v) -> c.autoPruneStorage = v, c -> c.autoPruneStorage),
+			new Row<>(null, "auto-prune-days", TomlValue.integer(30), "days to keep timeline snapshots before auto-pruning (always keeps at least 10)",
+					(c, r) -> c.autoPruneDays = Math.max(0, r.intVal("auto-prune-days", c.autoPruneDays)), (c, existing) -> TomlValue.integer(Math.max(0, c.autoPruneDays))),
+			listField(null, "pinned-mod-ids", List.of(), "mod ids that keep loading from this instance's own mods folder", (c, v) -> c.pinnedModIds = v, c -> c.pinnedModIds));
+
+	private static final TomlSchema SERVER_SCHEMA = schema(SERVER_FIELDS);
+	private static final TomlSchema CLIENT_SCHEMA = schema(CLIENT_FIELDS);
 
 	private TomlConfigs() {}
 
@@ -227,60 +245,15 @@ public final class TomlConfigs {
 
 	private static ServerConfigFieldsV3 readServerTable(TableReader root, Path path) {
 		ServerConfigFieldsV3 config = new ServerConfigFieldsV3();
-
-		config.modpackHost = root.bool("modpack-host", config.modpackHost);
-		config.generateModpackOnStart = root.bool("generate-modpack-on-start", config.generateModpackOnStart);
-		config.requireModpack = root.bool("require-modpack", config.requireModpack);
-		config.selfUpdater = root.bool("self-updater", config.selfUpdater);
-		config.acceptedLoaders = root.stringSet("accepted-loaders", config.acceptedLoaders);
-		config.advertiseVersionsToSync = root.bool("advertise-versions-to-sync", config.advertiseVersionsToSync);
-
-		TableReader network = root.tableOrEmpty("network");
-		config.connectionMode = network.enumVal("connection-mode", ModpackConnectionMode.class, config.connectionMode);
-		config.bindAddress = network.string("bind-address", config.bindAddress);
-		config.bindPort = network.intVal("bind-port", config.bindPort);
-		config.advertisedEndpointHost = network.string("advertised-host", config.advertisedEndpointHost);
-		config.advertisedEndpointPort = network.intVal("advertised-port", config.advertisedEndpointPort);
-		config.disableInternalTLS = network.bool("disable-internal-tls", config.disableInternalTLS);
-		config.acceptProxyProtocol = network.bool("accept-proxy-protocol", config.acceptProxyProtocol);
-		config.bandwidthLimit = network.intVal("bandwidth-limit", config.bandwidthLimit);
-
-		TableReader secrets = root.tableOrEmpty("secrets");
-		config.validateSecrets = secrets.bool("validate", config.validateSecrets);
-		config.secretLifetime = secrets.longVal("lifetime-hours", config.secretLifetime);
-
-		TableReader nag = root.tableOrEmpty("nag");
-		config.nagUnModdedClients = nag.bool("enabled", config.nagUnModdedClients);
-		config.nagMessage = nag.string("message", config.nagMessage);
-		config.nagClickableMessage = nag.string("clickable-message", config.nagClickableMessage);
-		config.nagClickableLink = nag.string("clickable-link", config.nagClickableLink);
-
-		TableReader exportHttp = root.tableOrEmpty("export-http");
-		config.exportHttpDirectory = exportHttp.string("directory", config.exportHttpDirectory);
-		config.exportHttpIncludeAll = exportHttp.bool("include-all", config.exportHttpIncludeAll);
-
-		Optional<TableReader> modpackOpt = root.table("modpack");
-		Optional<Map<String, TableReader>> categoriesOpt = root.tableMap("categories");
-		Optional<Map<String, TableReader>> groupsOpt = root.tableMap("groups");
 		// The document is authoritative: a table it does not declare stays at the field defaults, and groups it does not declare do not exist.
-		ModpackFields fields = new ModpackFields();
-		if (modpackOpt.isPresent()) {
-			TableReader modpack = modpackOpt.get();
-			fields.name = modpack.string("name", fields.name);
-			fields.autoExcludeServerSideMods = modpack.enumVal("auto-exclude-server-side-mods", ServerSideModExclusion.class, fields.autoExcludeServerSideMods);
-			fields.exclude = modpack.stringSet("exclude", fields.exclude);
-			fields.editable = modpack.stringSet("editable", fields.editable);
-		}
-		categoriesOpt.ifPresent(map -> map.forEach((categoryId, catReader) -> fields.categories.put(categoryId, readCategory(catReader))));
-		groupsOpt.ifPresent(map -> map.forEach((groupId, groupReader) -> fields.groups.put(groupId, readGroup(groupReader))));
-		config.modpack = fields;
-
+		config.modpack = new ModpackFields();
+		readFields(config, root, SERVER_FIELDS);
 		warnUnknownKeys(root, path);
 		return config;
 	}
 
-	private static CategoryDeclaration readCategory(TableReader r) {
-		CategoryDeclaration c = new CategoryDeclaration();
+	private static CategoryFields readCategory(TableReader r) {
+		CategoryFields c = new CategoryFields();
 		c.name = r.string("name", c.name);
 		c.description = r.string("description", c.description);
 		c.pick = r.enumVal("pick", CategoryPickMode.class, c.pick);
@@ -305,17 +278,7 @@ public final class TomlConfigs {
 
 	private static ClientConfigFieldsV3 readClientTable(TableReader root, Path path) {
 		ClientConfigFieldsV3 config = new ClientConfigFieldsV3();
-
-		config.updateSelectedModpackOnLaunch = root.bool("update-selected-modpack-on-launch", config.updateSelectedModpackOnLaunch);
-		config.selfUpdater = root.bool("self-updater", config.selfUpdater);
-		config.syncAutoModpackVersion = root.bool("sync-automodpack-version", config.syncAutoModpackVersion);
-		config.syncVersions = root.bool("sync-versions", config.syncVersions);
-		config.playMusic = root.bool("play-music", config.playMusic);
-		config.showModpackSettingsButton = root.bool("show-modpack-settings-button", config.showModpackSettingsButton);
-		config.autoPruneStorage = root.bool("auto-prune-storage", config.autoPruneStorage);
-		config.autoPruneDays = Math.max(0, root.intVal("auto-prune-days", config.autoPruneDays));
-		config.pinnedModIds = root.stringList("pinned-mod-ids", config.pinnedModIds);
-
+		readFields(config, root, CLIENT_FIELDS);
 		warnUnknownKeys(root, path);
 		return config;
 	}
@@ -328,71 +291,94 @@ public final class TomlConfigs {
 		LOGGER.warn("{}: unknown keys ignored: {}", path.getFileName(), String.join(", ", names));
 	}
 
-	private static TomlValue.Table serverToTable(ServerConfigFieldsV3 c, TomlValue.Table existingTree) {
+	private static <C> Row<C> boolField(String section, String key, boolean defaultValue, String comment, BiConsumer<C, Boolean> setter, Predicate<C> getter) {
+		return new Row<>(section, key, TomlValue.bool(defaultValue), comment, (c, r) -> setter.accept(c, r.bool(key, getter.test(c))), (c, existing) -> TomlValue.bool(getter.test(c)));
+	}
+
+	private static <C> Row<C> intField(String section, String key, int defaultValue, String comment, ObjIntConsumer<C> setter, ToIntFunction<C> getter) {
+		return new Row<>(section, key, TomlValue.integer(defaultValue), comment, (c, r) -> setter.accept(c, r.intVal(key, getter.applyAsInt(c))), (c, existing) -> TomlValue.integer(getter.applyAsInt(c)));
+	}
+
+	private static <C> Row<C> longField(String section, String key, long defaultValue, String comment, ObjLongConsumer<C> setter, ToLongFunction<C> getter) {
+		return new Row<>(section, key, TomlValue.integer(defaultValue), comment, (c, r) -> setter.accept(c, r.longVal(key, getter.applyAsLong(c))), (c, existing) -> TomlValue.integer(getter.applyAsLong(c)));
+	}
+
+	private static <C> Row<C> strField(String section, String key, String defaultValue, String comment, BiConsumer<C, String> setter, Function<C, String> getter) {
+		return new Row<>(section, key, TomlValue.str(defaultValue), comment, (c, r) -> setter.accept(c, r.string(key, getter.apply(c))), (c, existing) -> TomlValue.str(nonNull(getter.apply(c))));
+	}
+
+	private static <C, E extends Enum<E>> Row<C> enumField(String section, String key, E defaultValue, String comment, BiConsumer<C, E> setter, Function<C, E> getter) {
+		Class<E> type = defaultValue.getDeclaringClass();
+		return new Row<>(section, key, TomlValue.str(defaultValue.name()), comment, (c, r) -> setter.accept(c, r.enumVal(key, type, getter.apply(c))),
+				(c, existing) -> TomlValue.str(Objects.requireNonNullElse(getter.apply(c), defaultValue).name()));
+	}
+
+	private static <C> Row<C> setField(String section, String key, Collection<String> defaultValue, String comment, BiConsumer<C, Set<String>> setter, Function<C, Set<String>> getter) {
+		Set<String> defaults = new LinkedHashSet<>(defaultValue);
+		return new Row<>(section, key, stringArray(defaultValue), comment, (c, r) -> setter.accept(c, r.stringSet(key, defaults)), (c, existing) -> stringArray(getter.apply(c)));
+	}
+
+	private static <C> Row<C> listField(String section, String key, List<String> defaultValue, String comment, BiConsumer<C, List<String>> setter, Function<C, List<String>> getter) {
+		return new Row<>(section, key, stringArray(defaultValue), comment, (c, r) -> setter.accept(c, r.stringList(key, defaultValue)), (c, existing) -> stringArray(getter.apply(c)));
+	}
+
+	private static TomlSchema schema(List<? extends Row<?>> rows) {
+		TomlSchema.Builder builder = TomlSchema.builder().banner(BANNER);
+		for (Row<?> row : rows) {
+			if (row.key() == null) {
+				builder.comment(ConfigPath.of(row.section()), row.comment());
+				continue;
+			}
+			ConfigPath path = row.section() == null ? ConfigPath.of(row.key()) : ConfigPath.of(row.section(), row.key());
+			if (row.defaultValue() == null) builder.dynamicTable(path);
+			else builder.field(path, row.defaultValue(), row.comment());
+		}
+		return builder.build();
+	}
+
+	private static <C> void readFields(C config, TableReader root, List<Row<C>> rows) {
+		Map<String, TableReader> sections = new HashMap<>();
+		for (Row<C> row : rows) {
+			if (row.read() == null) continue;
+			TableReader reader = row.section() == null ? root : sections.computeIfAbsent(row.section(), root::tableOrEmpty);
+			row.read().accept(config, reader);
+		}
+	}
+
+	private static <C> TomlValue.Table writeFields(C config, TomlValue.Table existingTree, List<Row<C>> rows) {
 		TomlValue.Table root = TomlValue.table();
-		root.put("modpack-host", TomlValue.bool(c.modpackHost));
-		root.put("generate-modpack-on-start", TomlValue.bool(c.generateModpackOnStart));
-		root.put("require-modpack", TomlValue.bool(c.requireModpack));
-		root.put("self-updater", TomlValue.bool(c.selfUpdater));
-		root.put("accepted-loaders", stringArray(c.acceptedLoaders));
-		root.put("advertise-versions-to-sync", TomlValue.bool(c.advertiseVersionsToSync));
-
-		ModpackFields mp = c.modpack != null ? c.modpack : new ModpackFields();
-		ServerSideModExclusion packExclusion = mp.autoExcludeServerSideMods != null ? mp.autoExcludeServerSideMods : ServerSideModExclusion.METADATA;
-		root.put("modpack", TomlValue.table()
-				.put("name", TomlValue.str(nonNull(mp.name)))
-				.put("auto-exclude-server-side-mods", TomlValue.str(packExclusion.name()))
-				.put("exclude", stringArray(mp.exclude))
-				.put("editable", stringArray(mp.editable)));
-
-		TomlValue.Table existingCategories = childTable(existingTree, "categories");
-		if (mp.categories != null && !mp.categories.isEmpty()) {
-			TomlValue.Table categoriesTable = TomlValue.table();
-			for (var entry : mp.categories.entrySet()) {
-				if (entry.getValue() == null) continue;
-				categoriesTable.put(entry.getKey(), categoryToTable(entry.getValue(), childTable(existingCategories, entry.getKey())));
-			}
-			if (!categoriesTable.members().isEmpty() || existingCategories != null) root.put("categories", categoriesTable);
+		Map<String, TomlValue.Table> sections = new HashMap<>();
+		for (Row<C> row : rows) {
+			if (row.write() == null) continue;
+			TomlValue value = row.write().apply(config, existingTree);
+			if (value == null) continue;
+			if (row.section() == null) root.put(row.key(), value);
+			else sections.computeIfAbsent(row.section(), section -> {
+				TomlValue.Table table = TomlValue.table();
+				root.put(section, table);
+				return table;
+			}).put(row.key(), value);
 		}
-
-		TomlValue.Table existingGroups = childTable(existingTree, "groups");
-		if (mp.groups != null && !mp.groups.isEmpty()) {
-			TomlValue.Table groupsTable = TomlValue.table();
-			for (var entry : mp.groups.entrySet()) {
-				if (entry.getValue() == null) continue;
-				groupsTable.put(entry.getKey(), groupToTable(entry.getValue(), childTable(existingGroups, entry.getKey())));
-			}
-			if (!groupsTable.members().isEmpty() || existingGroups != null) root.put("groups", groupsTable);
-		}
-
-		ModpackConnectionMode mode = c.connectionMode != null ? c.connectionMode : ModpackConnectionMode.HOLEPUNCH;
-		root.put("network", TomlValue.table()
-				.put("connection-mode", TomlValue.str(mode.name()))
-				.put("bind-address", TomlValue.str(nonNull(c.bindAddress)))
-				.put("bind-port", TomlValue.integer(c.bindPort))
-				.put("advertised-host", TomlValue.str(nonNull(c.advertisedEndpointHost)))
-				.put("advertised-port", TomlValue.integer(c.advertisedEndpointPort))
-				.put("disable-internal-tls", TomlValue.bool(c.disableInternalTLS))
-				.put("accept-proxy-protocol", TomlValue.bool(c.acceptProxyProtocol))
-				.put("bandwidth-limit", TomlValue.integer(c.bandwidthLimit)));
-
-		root.put("secrets", TomlValue.table()
-				.put("validate", TomlValue.bool(c.validateSecrets))
-				.put("lifetime-hours", TomlValue.integer(c.secretLifetime)));
-
-		root.put("nag", TomlValue.table()
-				.put("enabled", TomlValue.bool(c.nagUnModdedClients))
-				.put("message", TomlValue.str(nonNull(c.nagMessage)))
-				.put("clickable-message", TomlValue.str(nonNull(c.nagClickableMessage)))
-				.put("clickable-link", TomlValue.str(nonNull(c.nagClickableLink))));
-
-		root.put("export-http", TomlValue.table()
-				.put("directory", TomlValue.str(nonNull(c.exportHttpDirectory)))
-				.put("include-all", TomlValue.bool(c.exportHttpIncludeAll)));
 		return root;
 	}
 
-	private static TomlValue.Table categoryToTable(CategoryDeclaration cat, TomlValue.Table existing) {
+	private static TomlValue.Table serverToTable(ServerConfigFieldsV3 c, TomlValue.Table existingTree) {
+		if (c.modpack == null) c.modpack = new ModpackFields();
+		return writeFields(c, existingTree, SERVER_FIELDS);
+	}
+
+	private static <T> TomlValue.Table mapToTable(String key, Map<String, T> values, TomlValue.Table existingTree, BiFunction<T, TomlValue.Table, TomlValue.Table> toTable) {
+		if (values == null || values.isEmpty()) return null;
+		TomlValue.Table existing = childTable(existingTree, key);
+		TomlValue.Table table = TomlValue.table();
+		for (var entry : values.entrySet()) {
+			if (entry.getValue() == null) continue;
+			table.put(entry.getKey(), toTable.apply(entry.getValue(), childTable(existing, entry.getKey())));
+		}
+		return table.members().isEmpty() && existing == null ? null : table;
+	}
+
+	private static TomlValue.Table categoryToTable(CategoryFields cat, TomlValue.Table existing) {
 		TomlValue.Table t = TomlValue.table();
 		CategoryPickMode pick = cat.pick != null ? cat.pick : CategoryPickMode.ANY;
 		if (hasKey(existing, "name") || !nonNull(cat.name).isEmpty()) t.put("name", TomlValue.str(nonNull(cat.name)));
@@ -432,16 +418,7 @@ public final class TomlConfigs {
 	}
 
 	private static TomlValue.Table clientToTable(ClientConfigFieldsV3 c) {
-		return TomlValue.table()
-				.put("update-selected-modpack-on-launch", TomlValue.bool(c.updateSelectedModpackOnLaunch))
-				.put("self-updater", TomlValue.bool(c.selfUpdater))
-				.put("sync-automodpack-version", TomlValue.bool(c.syncAutoModpackVersion))
-				.put("sync-versions", TomlValue.bool(c.syncVersions))
-				.put("play-music", TomlValue.bool(c.playMusic))
-				.put("show-modpack-settings-button", TomlValue.bool(c.showModpackSettingsButton))
-				.put("auto-prune-storage", TomlValue.bool(c.autoPruneStorage))
-				.put("auto-prune-days", TomlValue.integer(Math.max(0, c.autoPruneDays)))
-				.put("pinned-mod-ids", stringArray(c.pinnedModIds));
+		return writeFields(c, null, CLIENT_FIELDS);
 	}
 
 	private static TomlValue.Array stringArray(Collection<String> values) {
@@ -493,15 +470,13 @@ public final class TomlConfigs {
 		return candidate != null && Files.isRegularFile(candidate) ? candidate : null;
 	}
 
-	static List<Path> jsonSources(Path canonical) {
-		String name = canonical.getFileName().toString();
-		if (name.equals("server.toml")) return List.of(canonical.resolveSibling(V4_SERVER_CONFIG_FILE.getFileName()), canonical.resolveSibling(V4_SERVER_CONFIG_ALT_FILE.getFileName()));
-		if (name.equals("client.toml")) return List.of(canonical.resolveSibling(V4_CLIENT_CONFIG_FILE.getFileName()), canonical.resolveSibling(V4_CLIENT_CONFIG_ALT_FILE.getFileName()));
-		return List.of();
-	}
-
 	private static Path firstJsonSource(Path canonical) {
-		for (Path source : jsonSources(canonical)) if (Files.isRegularFile(source)) return source;
+		String name = canonical.getFileName().toString();
+		List<Path> sources;
+		if (name.equals("server.toml")) sources = List.of(canonical.resolveSibling(V4_SERVER_CONFIG_FILE.getFileName()), canonical.resolveSibling(V4_SERVER_CONFIG_ALT_FILE.getFileName()));
+		else if (name.equals("client.toml")) sources = List.of(canonical.resolveSibling(V4_CLIENT_CONFIG_FILE.getFileName()), canonical.resolveSibling(V4_CLIENT_CONFIG_ALT_FILE.getFileName()));
+		else return null;
+		for (Path source : sources) if (Files.isRegularFile(source)) return source;
 		return null;
 	}
 

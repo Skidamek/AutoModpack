@@ -12,14 +12,12 @@ import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 import javax.net.ssl.SSLContext;
-import javax.net.ssl.SSLSession;
 import javax.net.ssl.TrustManager;
 
 import org.apache.logging.log4j.LogManager;
@@ -55,7 +53,7 @@ public final class HttpClientPool {
 	 */
 	static final Duration EXCHANGE_DEADLINE = NetUtils.NETWORK_TIMEOUT.multipliedBy(2);
 	private static final ScheduledExecutorService EXCHANGE_DEADLINES = Executors.newSingleThreadScheduledExecutor(
-			new CustomThreadFactoryBuilder().setNameFormat("AutoModpackHttpExchangeDeadline").setDaemon(true).build());
+			Threads.daemon("AutoModpackHttpExchangeDeadline"));
 	private static final SSLContext HTTPS_CONTEXT = httpsContext();
 	private static final SSLContext REVOCATION_CONTEXT = revocationContext();
 	private static final HttpClient DIRECT_CLIENT = client(HttpClient.Redirect.NEVER);
@@ -78,12 +76,12 @@ public final class HttpClientPool {
 	 * The revocation data's own exchange. A blocklist must never be able to block the fetch that repairs it, so the
 	 * OneCRL feed and the CA CRLs go through the platform trust manager instead of {@link #HTTPS_CONTEXT}.
 	 */
-	public static HttpResponse<byte[]> requestForRevocationData(String url, Map<String, String> headers, byte[] body) throws IOException {
+	public static Response requestForRevocationData(String url, Map<String, String> headers, byte[] body) throws IOException {
 		return requestWithRetry(url, headers, body, REVOCATION_CLIENT);
 	}
 
 	/** One pooled API exchange; the body is fully read and decoded so the connection is reused. See the class doc for the retry discipline. */
-	public static HttpResponse<byte[]> request(String url, Map<String, String> headers, byte[] body, boolean followRedirects) throws IOException {
+	public static Response request(String url, Map<String, String> headers, byte[] body, boolean followRedirects) throws IOException {
 		try {
 			return requestWithRetry(url, headers, body, followRedirects ? REDIRECT_CLIENT : DIRECT_CLIENT);
 		} catch (BodyRefusedException refused) {
@@ -93,8 +91,8 @@ public final class HttpClientPool {
 		}
 	}
 
-	private static HttpResponse<byte[]> requestWithRetry(String url, Map<String, String> headers, byte[] body, HttpClient client) throws IOException {
-		BufferedResponse response;
+	private static Response requestWithRetry(String url, Map<String, String> headers, byte[] body, HttpClient client) throws IOException {
+		Response response;
 		try {
 			response = exchange(url, headers, body, client);
 		} catch (IOException transportFailure) {
@@ -138,7 +136,7 @@ public final class HttpClientPool {
 		}
 	}
 
-	private static BufferedResponse exchange(String url, Map<String, String> headers, byte[] body, HttpClient client) throws IOException {
+	private static Response exchange(String url, Map<String, String> headers, byte[] body, HttpClient client) throws IOException {
 		HttpRequest.Builder request;
 		try {
 			request = HttpRequest.newBuilder(URI.create(url));
@@ -165,7 +163,7 @@ public final class HttpClientPool {
 			}
 			// The JDK body stream fails every read once closed, so a body the deadline cut never reads as a whole one.
 			try (InputStream in = deadline.watch(response.body())) {
-				return new BufferedResponse(response, readCapped(in, response.uri()));
+				return new Response(response.statusCode(), response.headers(), readCapped(in, response.uri()), response.uri());
 			} catch (IOException e) {
 				if (deadline.expired() && !(e instanceof BodyRefusedException)) throw deadline.refusal(response.uri());
 				throw e;
@@ -201,12 +199,12 @@ public final class HttpClientPool {
 		}
 	}
 
-	private static HttpResponse<byte[]> decode(BufferedResponse response) throws IOException {
+	private static Response decode(Response response) throws IOException {
 		if (response.body().length == 0) return response;
 		WireCodec codec = WireCodec.responseCoding(response.headers().firstValue("Content-Encoding").orElse(null));
 		if (codec == null) return response;
 		try (InputStream in = codec.unwrap(new ByteArrayInputStream(response.body()))) {
-			return new BufferedResponse(response.original(), readCapped(in, response.uri()));
+			return new Response(response.statusCode(), response.headers(), readCapped(in, response.uri()), response.uri());
 		}
 	}
 
@@ -217,43 +215,8 @@ public final class HttpClientPool {
 		}
 	}
 
-	/** A response whose body was read in full; earlier responses of a redirect chain never carry one. */
-	private record BufferedResponse(HttpResponse<InputStream> original, byte[] body) implements HttpResponse<byte[]> {
-		@Override
-		public int statusCode() {
-			return original.statusCode();
-		}
-
-		@Override
-		public HttpRequest request() {
-			return original.request();
-		}
-
-		@Override
-		public Optional<HttpResponse<byte[]>> previousResponse() {
-			return original.previousResponse().map(previous -> new BufferedResponse(previous, new byte[0]));
-		}
-
-		@Override
-		public HttpHeaders headers() {
-			return original.headers();
-		}
-
-		@Override
-		public Optional<SSLSession> sslSession() {
-			return original.sslSession();
-		}
-
-		@Override
-		public URI uri() {
-			return original.uri();
-		}
-
-		@Override
-		public HttpClient.Version version() {
-			return original.version();
-		}
-	}
+	/** One answered exchange with its body read in full and decoded; the status and headers are the server's, the URI the final one after redirects. */
+	public record Response(int statusCode, HttpHeaders headers, byte[] body, URI uri) {}
 
 	private static HttpClient client(HttpClient.Redirect redirects) {
 		return client(redirects, HTTPS_CONTEXT);
@@ -262,7 +225,7 @@ public final class HttpClientPool {
 	private static HttpClient client(HttpClient.Redirect redirects, SSLContext context) {
 		// Daemon pool threads: a parked client must never hold the JVM open.
 		return HttpClient.newBuilder().version(HttpClient.Version.HTTP_2).followRedirects(redirects).connectTimeout(NetUtils.NETWORK_TIMEOUT).sslContext(context)
-				.executor(Executors.newCachedThreadPool(new CustomThreadFactoryBuilder().setNameFormat("AutoModpackHttpClient-%d").setDaemon(true).build())).build();
+				.executor(Executors.newCachedThreadPool(Threads.daemon("AutoModpackHttpClient-%d"))).build();
 	}
 
 	private static SSLContext revocationContext() {

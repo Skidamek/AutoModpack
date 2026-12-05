@@ -102,14 +102,14 @@ class ThermoStressBenchTest {
 		Files.writeString(generationDirectory.resolve("head-doc"), "{}");
 
 		server = new NettyServer();
-		server.replacePaths(pathsFor(universe, true));
+		server.replacePaths(new GenerationHosting(pathsFor(universe, true)));
 		server.start();
 		assertTrue(server.isRunning());
 		serverPort = localPort(server);
 
 		ServerConfigStore.current().disableInternalTLS = true;
 		plaintextServer = new NettyServer();
-		plaintextServer.replacePaths(pathsFor(universe, true));
+		plaintextServer.replacePaths(new GenerationHosting(pathsFor(universe, true)));
 		plaintextServer.start();
 		plaintextPort = localPort(plaintextServer);
 		ServerConfigStore.current().disableInternalTLS = false;
@@ -259,7 +259,7 @@ class ThermoStressBenchTest {
 		}
 		Map<String, Path> paths = pathsFor(universe, true);
 		paths.putAll(tiny);
-		server.replacePaths(paths);
+		server.replacePaths(new GenerationHosting(paths));
 		try (DownloadClient client = client(server, serverPort)) {
 			HeapSampler sampler = new HeapSampler();
 			sampler.start();
@@ -277,7 +277,7 @@ class ThermoStressBenchTest {
 			System.out.printf("[tiny] 2000 x 16 KiB all-at-once: verified=%d wall=%dms, max heap %.0f MiB%n", sha1s.size(), millis, sampler.maxUsedHeapMiB());
 			System.out.println("[tiny] " + client.windowSummary());
 		} finally {
-			server.replacePaths(pathsFor(universe, true));
+			server.replacePaths(new GenerationHosting(pathsFor(universe, true)));
 		}
 	}
 

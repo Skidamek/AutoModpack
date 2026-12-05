@@ -55,9 +55,9 @@ import pl.skidam.automodpack_core.platforms.PlatformSourceLookup;
 import pl.skidam.automodpack_core.protocol.netty.NettyServer;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.GameDirectory;
-import pl.skidam.automodpack_core.utils.CustomThreadFactoryBuilder;
 import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.Threads;
 import pl.skidam.automodpack_core.utils.Throwables;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
 
@@ -103,7 +103,7 @@ public class ModpackExecutor {
 		return new Deps(new GenerationStore(generationRoot, layout.objectsDirectory(), location, serverRoot.resolve(HOST_MODPACK_DIR).resolve(WAITING_MUSIC_FILE)),
 				new ModpackCandidateScanner(new PlatformSideVerdicts(layout.platformCacheFile()))::scan,
 				(ThreadPoolExecutor) Executors.newFixedThreadPool(Math.max(1, Runtime.getRuntime().availableProcessors() * 2),
-						new CustomThreadFactoryBuilder().setNameFormat("AutoModpackCreation-%d").build()),
+						Threads.factory("AutoModpackCreation-%d", false)),
 				hosting -> {
 					NettyServer runningHost = Hosting.serverOrNull();
 					if (runningHost != null) runningHost.replacePaths(hosting);

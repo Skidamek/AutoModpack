@@ -42,13 +42,9 @@ public class Secrets {
 	}
 
 	public static Secret generateSecret() {
-		SecureRandom random = new SecureRandom();
 		byte[] bytes = new byte[BYTE_LENGTH];
-		random.nextBytes(bytes);
-		String secret = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-		long timestamp = System.currentTimeMillis() / 1000;
-
-		return new Secret(secret, timestamp);
+		new SecureRandom().nextBytes(bytes);
+		return new Secret(Base64.getUrlEncoder().withoutPadding().encodeToString(bytes), System.currentTimeMillis() / 1000);
 	}
 
 	public static String normalizeProvisioningSecret(String secret) {
@@ -85,38 +81,25 @@ public class Secrets {
 	private static final TimedSet<String> cachedValidSecrets = new TimedSet<>(3500);
 
 	public static boolean isSecretValid(String secretStr, SocketAddress address) {
-		if (!ServerConfigStore.current().validateSecrets) return true;
-
-		if (cachedValidSecrets.contains(secretStr)) return true;
-
+		if (!ServerConfigStore.current().validateSecrets || cachedValidSecrets.contains(secretStr)) return true;
 		if (isProvisioningSecret(secretStr)) {
 			cachedValidSecrets.add(secretStr);
 			return true;
 		}
-
 		IssuedSecret issued = SecretsStore.getHostSecret(secretStr);
 		if (issued == null) {
 			LOGGER.warn("Rejecting an unknown secret from {}", address);
 			return false;
 		}
-
-		if (!LoaderServices.gameCall().isPlayerAuthorized(address, issued.playerId(), issued.name())) { // check if the player the secret was issued to is still authorized
+		if (!LoaderServices.gameCall().isPlayerAuthorized(address, issued.playerId(), issued.name())) {
 			LOGGER.warn("Rejecting a secret from {}: {} is no longer authorized - make sure they are whitelisted", address, issued.name());
 			return false;
 		}
-
-		long secretLifetime = ServerConfigStore.current().secretLifetime * 3600; // in seconds
-		long currentTime = System.currentTimeMillis() / 1000;
-
-		boolean valid = issued.timestamp() + secretLifetime > currentTime;
-
-		if (!valid) {
+		if (issued.timestamp() + ServerConfigStore.current().secretLifetime * 3600 <= System.currentTimeMillis() / 1000) {
 			LOGGER.warn("Rejecting an expired secret from {}", address);
 			return false;
 		}
-
 		cachedValidSecrets.add(secretStr);
-
 		return true;
 	}
 }

@@ -243,7 +243,7 @@ class TomlConfigsTest {
 	@Test
 	void categoryAndGroupTablesRoundTripSparselyWithoutBloatingOptionalKeys() throws IOException {
 		ServerConfigFieldsV3 config = new ServerConfigFieldsV3();
-		ServerConfigJsons.CategoryDeclaration shaders = new ServerConfigJsons.CategoryDeclaration();
+		ModpackJsons.CompleteModpackContentFields.CategoryFields shaders = new ModpackJsons.CompleteModpackContentFields.CategoryFields();
 		shaders.name = "Shaders";
 		shaders.pick = CategoryPickMode.AT_MOST_ONE;
 		config.modpack.categories.put("shaders", shaders);
@@ -325,7 +325,7 @@ class TomlConfigsTest {
 		ServerConfigFieldsV3 config = TomlConfigs.read(serverConfig(), ServerConfigFieldsV3.class).orElseThrow();
 		config.modpack.categories.remove("obsolete");
 		config.modpack.groups.remove("legacy");
-		ServerConfigJsons.CategoryDeclaration lighting = new ServerConfigJsons.CategoryDeclaration();
+		ModpackJsons.CompleteModpackContentFields.CategoryFields lighting = new ModpackJsons.CompleteModpackContentFields.CategoryFields();
 		lighting.name = "Lighting";
 		lighting.pick = CategoryPickMode.EXACTLY_ONE;
 		config.modpack.categories.put("lighting", lighting);

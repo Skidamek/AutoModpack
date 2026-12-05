@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntConsumer;
@@ -68,8 +69,10 @@ class WaitingMusicTest {
 	void firstContactStreamsAndCachesSecondContactNeverAsks() throws Exception {
 		ClientStorage storage = storage();
 		FakeTransport transport = new FakeTransport(TRACK);
+		transport.hold();
 		WaitingMusic.Session session = WaitingMusic.start(transport, storage, TRACK_SHA1);
 		assertEquals(WaitingMusic.Kind.STREAM, session.kind());
+		transport.release();
 		assertArrayEquals(TRACK, session.audio().readAllBytes());
 		transport.awaitDone();
 		awaitObject(storage, TRACK_SHA1, true);
@@ -114,8 +117,10 @@ class WaitingMusicTest {
 		WaitingMusic.endRun();
 
 		FakeTransport changed = new FakeTransport(NEW_TRACK);
+		changed.hold();
 		WaitingMusic.Session session = WaitingMusic.start(changed, storage, NEW_TRACK_SHA1);
 		assertEquals(WaitingMusic.Kind.STREAM, session.kind());
+		changed.release();
 		assertArrayEquals(NEW_TRACK, session.audio().readAllBytes());
 		changed.awaitDone();
 		awaitObject(storage, NEW_TRACK_SHA1, true);
@@ -193,9 +198,19 @@ class WaitingMusicTest {
 		private final AtomicInteger fetches = new AtomicInteger();
 		private volatile long lastLimit = -1;
 		private volatile boolean done;
+		private volatile CountDownLatch released = new CountDownLatch(0);
 
 		FakeTransport(byte[] track) {
 			this.track = track;
+		}
+
+		/** Holds the fetch open after the streamed bytes, so the session is observably still streaming until {@link #release}. */
+		void hold() {
+			released = new CountDownLatch(1);
+		}
+
+		void release() {
+			released.countDown();
 		}
 
 		void awaitDone() throws InterruptedException {
@@ -223,10 +238,14 @@ class WaitingMusicTest {
 			return CompletableFuture.runAsync(() -> {
 				try {
 					if (tap != null) tap.write(served);
+					released.await();
 					Files.write(destination, served);
 					done = true;
 				} catch (IOException e) {
 					throw new UncheckedIOException(e);
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+					throw new IllegalStateException(e);
 				}
 			}).thenApply(ignored -> destination);
 		}

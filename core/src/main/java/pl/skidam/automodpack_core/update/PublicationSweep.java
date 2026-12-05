@@ -11,21 +11,11 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
 
-/**
- * The working state no journal owns any more, and the journal no apply can finish. Nothing here restores a generation
- * a journal could still roll forward: every apply rolls forward, so the only tree worth keeping is the one the game can
- * load right now.
- */
+/** The working state no journal owns any more; the only tree worth keeping is the one the game can load right now. */
 public final class PublicationSweep {
 	private static final Logger LOGGER = LogManager.getLogger(PublicationSweep.class);
-
 	private PublicationSweep() {}
 
-	/**
-	 * Drops what no journal will finish: the {@code incoming/} and {@code backup/} directories older versions published
-	 * through, and a converging projection whose journal is gone, which goes back to its fallback (P4 of
-	 * {@link ProjectionMarker}), so the game always has a complete projection.
-	 */
 	public static void sweepUnpinnedDirectories(ClientStorage storage) throws IOException {
 		ClientStorageMutation.run(storage, () -> {
 			settleLegacyDirectories(storage);
@@ -52,10 +42,8 @@ public final class PublicationSweep {
 	}
 
 	/**
-	 * Settles the two directories an older version's swap left behind. Its swap moved {@code active/} to {@code backup/}
-	 * and then {@code incoming/} to {@code active/}, so a crash between the moves left {@code backup/} as the only complete
-	 * projection, which goes back to {@code active/}; otherwise {@code active/} is complete and both go. The caller of a
-	 * journal that relied on them as its publication marker persists PROJECTED first.
+	 * Settles the two directories an older version's swap left behind: a crash between its moves left {@code backup/}
+	 * as the only complete projection, which goes back to {@code active/}; otherwise both go.
 	 */
 	static void settleLegacyDirectories(ClientStorage storage) throws IOException {
 		ClientStorageMutation.run(storage, () -> {
@@ -69,7 +57,6 @@ public final class PublicationSweep {
 		});
 	}
 
-	/** P4: puts a converging projection's fallback back from CAS. Returns false while a held path keeps it converging. */
 	public static boolean restoreFallback(ClientStorage storage) throws IOException {
 		return ClientStorageMutation.run(storage, () -> {
 			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
@@ -78,7 +65,6 @@ public final class PublicationSweep {
 		});
 	}
 
-	/** Retires the pending journal to a quarantine file, the receipt of an update only a fresh review can re-approve; null when no journal is left. */
 	public static Path retireJournal(ClientStorage storage) throws IOException {
 		return ClientStorageMutation.run(storage, () -> {
 			Path stuckJournal = new UpdateJournal(storage).quarantine();

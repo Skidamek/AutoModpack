@@ -18,17 +18,14 @@ import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.cache.BinaryRecordCache;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
-import pl.skidam.automodpack_core.utils.cache.SharedCacheRegistry;
 
 /** A shared content-keyed mod inspection cache backed by a single binary index file ({@code mod-cache.bin}). */
 public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 	private static final Logger LOGGER = LogManager.getLogger(ModFileCache.class);
 	private static final int FORMAT_VERSION = 4;
 
-	private static final SharedCacheRegistry<ModFileCache> REGISTRY = new SharedCacheRegistry<>();
-
 	public static ModFileCache open(Path path) throws IOException {
-		return REGISTRY.acquire(path, ModFileCache::new, ModFileCache::syncFromDisk);
+		return open(path, ModFileCache::new, ModFileCache::syncFromDisk);
 	}
 
 	private ModFileCache(Path cacheFile) {
@@ -170,11 +167,6 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 		record.clientPresence = readString(in);
 		record.environmentFromJarKnown = in.readBoolean();
 		return record;
-	}
-
-	@Override
-	protected boolean releaseFromRegistry() {
-		return REGISTRY.release(cacheFile, this);
 	}
 
 	static final class ModRecord {

@@ -54,14 +54,14 @@ class DnsPinResolverTest {
 	void rejectsMultipleAmp1Records() {
 		var result = DnsPinResolver.parseTxtRecords(List.of("v=amp1;fp=" + FP_A, "v=amp1;fp=" + FP_B));
 
-		assertInstanceOf(DnsPinResolver.ResolverMisconfigured.class, result);
+		assertInstanceOf(DnsPinResolver.Misconfigured.class, result.result());
 	}
 
 	@Test
 	void ignoresUnrelatedTxtRecords() {
 		var result = DnsPinResolver.parseTxtRecords(List.of("google-site-verification=example", "v=amp1;fp=" + FP_A));
 
-		var pin = assertInstanceOf(DnsPinResolver.ResolverPin.class, result);
+		var pin = assertInstanceOf(DnsPinResolver.Authoritative.class, result.result());
 		assertEquals(FP_A, pin.fingerprint());
 	}
 
@@ -69,16 +69,17 @@ class DnsPinResolverTest {
 	void parsesWireformatTxtAnswerWithTtl() {
 		byte[] response = dnsResponse(FLAG_RESPONSE | FLAG_RECURSION | FLAG_AUTHENTICATED, List.of(txtRecord(nameBytes("_automodpack.play.example.com"), 600, "v=amp1;fp=" + FP_A)), List.of());
 
-		DnsPinResolver.ResolverPin pin = assertInstanceOf(DnsPinResolver.ResolverPin.class, DnsPinResolver.parseDnsResponse(response));
+		DnsPinResolver.Attempt attempt = DnsPinResolver.parseDnsResponse(response);
+		DnsPinResolver.Authoritative pin = assertInstanceOf(DnsPinResolver.Authoritative.class, attempt.result());
 		assertEquals(FP_A, pin.fingerprint());
-		assertEquals(600, pin.ttlSeconds());
+		assertEquals(600, attempt.ttlSeconds());
 	}
 
 	@Test
 	void joinsSplitTxtCharacterStrings() {
 		byte[] response = dnsResponse(FLAG_RESPONSE | FLAG_RECURSION | FLAG_AUTHENTICATED, List.of(txtRecord(nameBytes("_automodpack.play.example.com"), 600, "v=amp1;", "fp=" + FP_A)), List.of());
 
-		DnsPinResolver.ResolverPin pin = assertInstanceOf(DnsPinResolver.ResolverPin.class, DnsPinResolver.parseDnsResponse(response));
+		DnsPinResolver.Authoritative pin = assertInstanceOf(DnsPinResolver.Authoritative.class, DnsPinResolver.parseDnsResponse(response).result());
 		assertEquals(FP_A, pin.fingerprint());
 	}
 
@@ -87,8 +88,10 @@ class DnsPinResolverTest {
 		byte[] soa = record(nameBytes("play.example.com"), 6, 120, soaRdata(nameBytes("ns.example.com"), nameBytes("hostmaster.example.com"), 90));
 		byte[] response = dnsResponse(FLAG_RESPONSE | FLAG_RECURSION | FLAG_AUTHENTICATED | FLAG_NXDOMAIN, List.of(), List.of(soa));
 
-		DnsPinResolver.ResolverAbsent absent = assertInstanceOf(DnsPinResolver.ResolverAbsent.class, DnsPinResolver.parseDnsResponse(response));
-		assertEquals(90, absent.ttlSeconds());
+		DnsPinResolver.Attempt attempt = DnsPinResolver.parseDnsResponse(response);
+		DnsPinResolver.NoPolicy absent = assertInstanceOf(DnsPinResolver.NoPolicy.class, attempt.result());
+		assertEquals(DnsPinResolver.NoPolicyReason.ABSENT, absent.reason());
+		assertEquals(90, attempt.ttlSeconds());
 	}
 
 	@Test
@@ -98,7 +101,7 @@ class DnsPinResolverTest {
 		byte[] soa = record(nameBytes("play.example.com"), 6, 120, soaRdata(pointed, pointed, 90));
 		byte[] response = dnsResponse(FLAG_RESPONSE | FLAG_RECURSION | FLAG_AUTHENTICATED, List.of(txtRecord(pointed, 600, "v=amp1;fp=" + FP_A)), List.of(soa));
 
-		DnsPinResolver.ResolverPin pin = assertInstanceOf(DnsPinResolver.ResolverPin.class, DnsPinResolver.parseDnsResponse(response));
+		DnsPinResolver.Authoritative pin = assertInstanceOf(DnsPinResolver.Authoritative.class, DnsPinResolver.parseDnsResponse(response).result());
 		assertEquals(FP_A, pin.fingerprint());
 	}
 
@@ -106,15 +109,15 @@ class DnsPinResolverTest {
 	void rejectsUnauthenticatedAnswers() {
 		byte[] response = dnsResponse(FLAG_RESPONSE | FLAG_RECURSION, List.of(txtRecord(nameBytes("_automodpack.play.example.com"), 600, "v=amp1;fp=" + FP_A)), List.of());
 
-		assertInstanceOf(DnsPinResolver.ResolverUnavailable.class, DnsPinResolver.parseDnsResponse(response));
+		assertUnavailable(DnsPinResolver.parseDnsResponse(response));
 	}
 
 	@Test
 	void rejectsErrorCodesAndTruncation() {
 		List<byte[]> answer = List.of(txtRecord(nameBytes("_automodpack.play.example.com"), 600, "v=amp1;fp=" + FP_A));
 
-		assertInstanceOf(DnsPinResolver.ResolverUnavailable.class, DnsPinResolver.parseDnsResponse(dnsResponse(FLAG_RESPONSE | FLAG_RECURSION | FLAG_AUTHENTICATED | FLAG_SERVFAIL, answer, List.of())));
-		assertInstanceOf(DnsPinResolver.ResolverUnavailable.class, DnsPinResolver.parseDnsResponse(dnsResponse(FLAG_RESPONSE | FLAG_RECURSION | FLAG_AUTHENTICATED | FLAG_TRUNCATED, answer, List.of())));
+		assertUnavailable(DnsPinResolver.parseDnsResponse(dnsResponse(FLAG_RESPONSE | FLAG_RECURSION | FLAG_AUTHENTICATED | FLAG_SERVFAIL, answer, List.of())));
+		assertUnavailable(DnsPinResolver.parseDnsResponse(dnsResponse(FLAG_RESPONSE | FLAG_RECURSION | FLAG_AUTHENTICATED | FLAG_TRUNCATED, answer, List.of())));
 	}
 
 	@Test
@@ -131,7 +134,7 @@ class DnsPinResolverTest {
 				record(nameBytes("play.example.com"), 16, 600, new byte[]{20, 'a', 'b'}), record(nameBytes("play.example.com"), 6, 120, new byte[]{9, 'n', 's', 2, 'n', 's', 0, 1, 2, 3}));
 
 		for (int i = 0; i < malformed.size(); i++) {
-			assertInstanceOf(DnsPinResolver.ResolverUnavailable.class, DnsPinResolver.parseDnsResponse(malformed.get(i)), "expected rejection at index " + i);
+			assertUnavailable(DnsPinResolver.parseDnsResponse(malformed.get(i)), "expected rejection at index " + i);
 		}
 	}
 
@@ -143,7 +146,7 @@ class DnsPinResolverTest {
 	@Test
 	void aMisconfiguredResolverPoisonsTheCombination() {
 		var poisoned = DnsPinResolver.combineResolverResults("play.example.com",
-				List.of(new DnsPinResolver.ResolverMisconfigured("unknown amp1 field: host"), new DnsPinResolver.ResolverPin(FP_A, 300)));
+				List.of(misconfigured("unknown amp1 field: host"), pin(FP_A, 300)));
 
 		assertEquals("unknown amp1 field: host", assertInstanceOf(DnsPinResolver.Misconfigured.class, poisoned.result()).reason());
 	}
@@ -151,7 +154,7 @@ class DnsPinResolverTest {
 	@Test
 	void disagreeingPinsPoisonTheCombination() {
 		var disagreeing = DnsPinResolver.combineResolverResults("play.example.com",
-				List.of(new DnsPinResolver.ResolverPin(FP_A, 300), new DnsPinResolver.ResolverPin(FP_B, 300)));
+				List.of(pin(FP_A, 300), pin(FP_B, 300)));
 
 		assertEquals("resolvers disagree on the fingerprint", assertInstanceOf(DnsPinResolver.Misconfigured.class, disagreeing.result()).reason());
 	}
@@ -159,7 +162,7 @@ class DnsPinResolverTest {
 	@Test
 	void unanimousAgreeingPinsAreAuthoritative() {
 		var unanimous = DnsPinResolver.combineResolverResults("play.example.com",
-				List.of(new DnsPinResolver.ResolverPin(FP_A, 300), new DnsPinResolver.ResolverPin(FP_A, 600)));
+				List.of(pin(FP_A, 300), pin(FP_A, 600)));
 
 		assertEquals(FP_A, assertInstanceOf(DnsPinResolver.Authoritative.class, unanimous.result()).fingerprint());
 		assertEquals(300, unanimous.ttlSeconds());
@@ -168,9 +171,9 @@ class DnsPinResolverTest {
 	@Test
 	void aLonePinBesideAbsenceOrUnavailabilityIsNeverAuthoritative() {
 		var pinnedBesideAbsence = DnsPinResolver.combineResolverResults("play.example.com",
-				List.of(new DnsPinResolver.ResolverPin(FP_A, 300), new DnsPinResolver.ResolverAbsent(120)));
+				List.of(pin(FP_A, 300), absent(120)));
 		var pinnedBesideUnavailability = DnsPinResolver.combineResolverResults("play.example.com",
-				List.of(new DnsPinResolver.ResolverPin(FP_A, 300), new DnsPinResolver.ResolverUnavailable()));
+				List.of(pin(FP_A, 300), unavailable()));
 
 		assertEquals(DnsPinResolver.NoPolicyReason.UNAVAILABLE, assertInstanceOf(DnsPinResolver.NoPolicy.class, pinnedBesideAbsence.result()).reason());
 		assertEquals(DnsPinResolver.NoPolicyReason.UNAVAILABLE, assertInstanceOf(DnsPinResolver.NoPolicy.class, pinnedBesideUnavailability.result()).reason());
@@ -179,7 +182,7 @@ class DnsPinResolverTest {
 	@Test
 	void unanimousAbsenceReadsAsNoPolicy() {
 		var absent = DnsPinResolver.combineResolverResults("play.example.com",
-				List.of(new DnsPinResolver.ResolverAbsent(120), new DnsPinResolver.ResolverAbsent(60)));
+				List.of(absent(120), absent(60)));
 
 		assertEquals(DnsPinResolver.NoPolicyReason.ABSENT, assertInstanceOf(DnsPinResolver.NoPolicy.class, absent.result()).reason());
 		assertEquals(60, absent.ttlSeconds());
@@ -188,7 +191,7 @@ class DnsPinResolverTest {
 	@Test
 	void aPinBesideMisconfigurationFailsClosed() {
 		var poisoned = DnsPinResolver.combineResolverResults("play.example.com",
-				List.of(new DnsPinResolver.ResolverPin(FP_A, 300), new DnsPinResolver.ResolverMisconfigured("unsupported amp1 version")));
+				List.of(pin(FP_A, 300), misconfigured("unsupported amp1 version")));
 
 		assertInstanceOf(DnsPinResolver.Misconfigured.class, poisoned.result());
 	}
@@ -196,9 +199,9 @@ class DnsPinResolverTest {
 	@Test
 	void mixedUnavailableReadsAsUnavailableAndNeverAsAbsence() {
 		var unavailable = DnsPinResolver.combineResolverResults("play.example.com",
-				List.of(new DnsPinResolver.ResolverUnavailable(), new DnsPinResolver.ResolverAbsent(120)));
+				List.of(unavailable(), absent(120)));
 		var allUnavailable = DnsPinResolver.combineResolverResults("play.example.com",
-				List.of(new DnsPinResolver.ResolverUnavailable(), new DnsPinResolver.ResolverUnavailable()));
+				List.of(unavailable(), unavailable()));
 
 		assertEquals(DnsPinResolver.NoPolicyReason.UNAVAILABLE, assertInstanceOf(DnsPinResolver.NoPolicy.class, unavailable.result()).reason());
 		assertEquals(DnsPinResolver.NoPolicyReason.UNAVAILABLE, assertInstanceOf(DnsPinResolver.NoPolicy.class, allUnavailable.result()).reason());
@@ -222,10 +225,10 @@ class DnsPinResolverTest {
 	void coalescesParallelResolverPairsAndCapsPositiveCache() {
 		AtomicLong clock = new AtomicLong();
 		AtomicInteger calls = new AtomicInteger();
-		List<CompletableFuture<DnsPinResolver.ResolverResult>> pending = new ArrayList<>();
+		List<CompletableFuture<DnsPinResolver.Attempt>> pending = new ArrayList<>();
 		DnsPinResolver.Resolver resolver = new DnsPinResolver.Resolver(List.of("one", "two"), (ignoredResolver, ignoredName) -> {
 			calls.incrementAndGet();
-			CompletableFuture<DnsPinResolver.ResolverResult> future = new CompletableFuture<>();
+			CompletableFuture<DnsPinResolver.Attempt> future = new CompletableFuture<>();
 			pending.add(future);
 			return future;
 		}, clock::get);
@@ -235,9 +238,9 @@ class DnsPinResolverTest {
 
 		assertSame(first, second);
 		assertEquals(2, calls.get());
-		pending.get(0).complete(new DnsPinResolver.ResolverPin(FP_A, 3600));
+		pending.get(0).complete(pin(FP_A, 3600));
 		assertFalse(first.isDone());
-		pending.get(1).complete(new DnsPinResolver.ResolverPin(FP_A, 3600));
+		pending.get(1).complete(pin(FP_A, 3600));
 		assertEquals(FP_A, assertInstanceOf(DnsPinResolver.Authoritative.class, first.join()).fingerprint());
 
 		clock.set(299_999);
@@ -255,7 +258,7 @@ class DnsPinResolverTest {
 		AtomicInteger absentCalls = new AtomicInteger();
 		DnsPinResolver.Resolver absentResolver = new DnsPinResolver.Resolver(List.of("one", "two"), (ignoredResolver, ignoredName) -> {
 			absentCalls.incrementAndGet();
-			return CompletableFuture.completedFuture(new DnsPinResolver.ResolverAbsent(120));
+			return CompletableFuture.completedFuture(absent(120));
 		}, clock::get);
 
 		assertEquals(DnsPinResolver.NoPolicyReason.ABSENT,
@@ -270,11 +273,35 @@ class DnsPinResolverTest {
 		AtomicInteger unavailableCalls = new AtomicInteger();
 		DnsPinResolver.Resolver unavailableResolver = new DnsPinResolver.Resolver(List.of("one", "two"), (ignoredResolver, ignoredName) -> {
 			unavailableCalls.incrementAndGet();
-			return CompletableFuture.completedFuture(new DnsPinResolver.ResolverUnavailable());
+			return CompletableFuture.completedFuture(unavailable());
 		}, clock::get);
 		unavailableResolver.resolvePinAsync("other.example.com").join();
 		unavailableResolver.resolvePinAsync("other.example.com").join();
 		assertEquals(4, unavailableCalls.get());
+	}
+
+	private static DnsPinResolver.Attempt pin(String fingerprint, long ttlSeconds) {
+		return new DnsPinResolver.Attempt(new DnsPinResolver.Authoritative(fingerprint), ttlSeconds);
+	}
+
+	private static DnsPinResolver.Attempt absent(long ttlSeconds) {
+		return new DnsPinResolver.Attempt(new DnsPinResolver.NoPolicy(DnsPinResolver.NoPolicyReason.ABSENT), ttlSeconds);
+	}
+
+	private static DnsPinResolver.Attempt unavailable() {
+		return new DnsPinResolver.Attempt(new DnsPinResolver.NoPolicy(DnsPinResolver.NoPolicyReason.UNAVAILABLE), 0);
+	}
+
+	private static DnsPinResolver.Attempt misconfigured(String reason) {
+		return new DnsPinResolver.Attempt(new DnsPinResolver.Misconfigured(reason), 0);
+	}
+
+	private static void assertUnavailable(DnsPinResolver.Attempt attempt) {
+		assertEquals(DnsPinResolver.NoPolicyReason.UNAVAILABLE, assertInstanceOf(DnsPinResolver.NoPolicy.class, attempt.result()).reason());
+	}
+
+	private static void assertUnavailable(DnsPinResolver.Attempt attempt, String message) {
+		assertEquals(DnsPinResolver.NoPolicyReason.UNAVAILABLE, assertInstanceOf(DnsPinResolver.NoPolicy.class, attempt.result(), message).reason());
 	}
 
 	private static byte[] dnsResponse(int flags, List<byte[]> answers, List<byte[]> authority) {

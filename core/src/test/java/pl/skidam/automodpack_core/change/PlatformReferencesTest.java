@@ -31,9 +31,9 @@ class PlatformReferencesTest {
 	@Test
 	void ignoresDeletedCurseForgePlaceholderPages() throws Exception {
 		try (PlatformCache cache = PlatformCache.open(temporaryDirectory)) {
-			cache.putModrinth(SHA1, new ModrinthAPI("example", null, "https://cdn.modrinth.com/data/example/file.jar", "1", "example.jar", 1, "release", SHA1), MODRINTH_PAGE);
+			cache.putModrinth(SHA1, new ModrinthAPI("example", "https://cdn.modrinth.com/data/example/file.jar", "1", "example.jar", 1, SHA1), MODRINTH_PAGE);
 			cache.putCurseForge(SHA1,
-					new CurseForgeAPI(null, "https://edge.forgecdn.net/file.jar", "1", "example.jar", "1", "release", "1", SHA1, 1318792, "https://www.curseforge.com/minecraft/mc-mods/project-1318792"));
+					new CurseForgeAPI("https://edge.forgecdn.net/file.jar", "1", "example.jar", "1", SHA1, 1318792, "https://www.curseforge.com/minecraft/mc-mods/project-1318792"));
 			ChangeSet referenced = PlatformReferences.withCachedReferences(catalogue(), cache);
 			assertEquals(List.of(MODRINTH_PAGE), referenced.changes().get(0).occurrences().get(0).references());
 			// A deleted project's public page is unusable, but its side tags still answer whether the client runs the file.
@@ -46,8 +46,8 @@ class PlatformReferencesTest {
 	@Test
 	void attachesCachedPagesWhenACatalogueOccurrenceHasOnlyAnAfterHash() throws Exception {
 		try (PlatformCache cache = PlatformCache.open(temporaryDirectory)) {
-			cache.putModrinth(SHA1, new ModrinthAPI("example", null, "https://cdn.modrinth.com/data/example/file.jar", "1", "example.jar", 1, "release", SHA1), MODRINTH_PAGE);
-			cache.putCurseForge(SHA1, new CurseForgeAPI(null, "https://edge.forgecdn.net/file.jar", "1", "example.jar", "1", "release", "1", SHA1, 12, CURSEFORGE_PAGE));
+			cache.putModrinth(SHA1, new ModrinthAPI("example", "https://cdn.modrinth.com/data/example/file.jar", "1", "example.jar", 1, SHA1), MODRINTH_PAGE);
+			cache.putCurseForge(SHA1, new CurseForgeAPI("https://edge.forgecdn.net/file.jar", "1", "example.jar", "1", SHA1, 12, CURSEFORGE_PAGE));
 			ChangeSet referenced = PlatformReferences.withCachedReferences(catalogue(), cache);
 			assertEquals(List.of(MODRINTH_PAGE, CURSEFORGE_PAGE), referenced.changes().get(0).occurrences().get(0).references());
 		}
@@ -56,7 +56,7 @@ class PlatformReferencesTest {
 	@Test
 	void pathLookupSurvivesCatalogueOccurrencesWithANullBeforeHash() throws Exception {
 		try (PlatformCache cache = PlatformCache.open(temporaryDirectory)) {
-			cache.putModrinth(SHA1, new ModrinthAPI("example", null, "https://cdn.modrinth.com/data/example/file.jar", "1", "example.jar", 1, "release", SHA1), MODRINTH_PAGE);
+			cache.putModrinth(SHA1, new ModrinthAPI("example", "https://cdn.modrinth.com/data/example/file.jar", "1", "example.jar", 1, SHA1), MODRINTH_PAGE);
 		}
 		ChangeSet referenced = PlatformReferences.withCachedReferences(catalogue(), temporaryDirectory);
 		assertEquals(List.of(MODRINTH_PAGE), referenced.changes().get(0).occurrences().get(0).references());
@@ -65,7 +65,7 @@ class PlatformReferencesTest {
 	@Test
 	void editedAfterHashWithoutAHitDoesNotInheritBeforeHashPages() throws Exception {
 		try (PlatformCache cache = PlatformCache.open(temporaryDirectory)) {
-			cache.putModrinth(SHA1, new ModrinthAPI("example", null, "https://cdn.modrinth.com/data/example/file.jar", "1", "example.jar", 1, "release", SHA1), MODRINTH_PAGE);
+			cache.putModrinth(SHA1, new ModrinthAPI("example", "https://cdn.modrinth.com/data/example/file.jar", "1", "example.jar", 1, SHA1), MODRINTH_PAGE);
 		}
 		ChangeSet referenced = PlatformReferences.withCachedReferences(ChangeSet.of(List.of(change("mods/example.jar", ChangeSet.Kind.MODIFIED, SHA1, "2222222222222222222222222222222222222222"))), temporaryDirectory);
 		assertEquals(List.of(), referenced.changes().get(0).occurrences().get(0).references());
@@ -74,7 +74,7 @@ class PlatformReferencesTest {
 	@Test
 	void removedPathWithOnlyABeforeHashKeepsGettingBeforeHashPages() throws Exception {
 		try (PlatformCache cache = PlatformCache.open(temporaryDirectory)) {
-			cache.putModrinth(SHA1, new ModrinthAPI("example", null, "https://cdn.modrinth.com/data/example/file.jar", "1", "example.jar", 1, "release", SHA1), MODRINTH_PAGE);
+			cache.putModrinth(SHA1, new ModrinthAPI("example", "https://cdn.modrinth.com/data/example/file.jar", "1", "example.jar", 1, SHA1), MODRINTH_PAGE);
 		}
 		ChangeSet referenced = PlatformReferences.withCachedReferences(ChangeSet.of(List.of(change("mods/example.jar", ChangeSet.Kind.REMOVED, SHA1, null))), temporaryDirectory);
 		assertEquals(List.of(MODRINTH_PAGE), referenced.changes().get(0).occurrences().get(0).references());

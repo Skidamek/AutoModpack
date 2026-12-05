@@ -5,7 +5,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.EnumSet;
 import java.util.Locale;
-import java.util.Map;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -15,6 +14,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import pl.skidam.automodpack_core.Environment;
+import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper.Axis;
 
 // MultiMC and forks like Prism and forks of forks like Fjord etc.
@@ -22,9 +22,6 @@ final class MultiMCMeta implements LauncherAdapter {
 	private static final Logger LOGGER = LogManager.getLogger(MultiMCMeta.class);
 
 	private static final long DELAY = 5000;
-	private static final String MC_UID = "net.minecraft";
-	private static final Map<String, String> LOADER_UID_MAP = Map.of("fabric", "net.fabricmc.fabric-loader", "quilt", "org.quiltmc.quilt-loader", "forge",
-			"net.minecraftforge", "neoforge", "net.neoforged");
 
 	private final Path mmcPackPath;
 
@@ -41,10 +38,10 @@ final class MultiMCMeta implements LauncherAdapter {
 	public LauncherVersionSwapper.Versions currentVersions() throws IOException {
 		JsonObject json = LauncherVersionSwapper.readJsonStrict(mmcPackPath);
 		if (!isSupported(json)) return null;
-		String mcVersion = componentVersion(json, MC_UID);
+		String mcVersion = componentVersion(json, LauncherVersionSwapper.MC_UID);
 		String uid = loaderUid(json);
 		String loader = null;
-		if (uid != null) for (var entry : LOADER_UID_MAP.entrySet()) if (entry.getValue().equals(uid)) loader = entry.getKey();
+		if (uid != null) for (var entry : LauncherVersionSwapper.LOADER_UIDS.entrySet()) if (entry.getValue().equals(uid)) loader = entry.getKey();
 		String loaderVersion = uid == null ? null : componentVersion(json, uid);
 		return LauncherVersionSwapper.Versions.of(loader, loaderVersion, mcVersion);
 	}
@@ -56,7 +53,7 @@ final class MultiMCMeta implements LauncherAdapter {
 		String targetUid = componentUid(targetLoader);
 		if (targetUid == null) throw new IOException("Unsupported modloader for MultiMC/Prism metadata: " + targetLoader);
 		EnumSet<Axis> axes = EnumSet.noneOf(Axis.class);
-		String mcVersion = componentVersion(json, MC_UID);
+		String mcVersion = componentVersion(json, LauncherVersionSwapper.MC_UID);
 		if (mcVersion != null && !mcVersion.equals(targetMcVersion)) axes.add(Axis.GAME_VERSION);
 		String currentUid = loaderUid(json);
 		if (currentUid == null || !currentUid.equals(targetUid)) {
@@ -74,13 +71,13 @@ final class MultiMCMeta implements LauncherAdapter {
 		String targetUid = componentUid(targetLoader);
 		if (targetUid == null) throw new IOException("Unsupported modloader for MultiMC/Prism metadata: " + targetLoader);
 		boolean changed = false;
-		if (axes.contains(Axis.GAME_VERSION)) changed |= setComponentVersion(json, MC_UID, targetMcVersion);
+		if (axes.contains(Axis.GAME_VERSION)) changed |= setComponentVersion(json, LauncherVersionSwapper.MC_UID, targetMcVersion);
 		if (axes.contains(Axis.LOADER_TYPE)) changed |= replaceLoaderComponent(json, targetUid, targetLoaderVersion);
 		if (axes.contains(Axis.LOADER_VERSION)) changed |= setComponentVersion(json, targetUid, targetLoaderVersion);
 		if (axes.contains(Axis.GAME_VERSION) || axes.contains(Axis.LOADER_TYPE)) changed |= removeDependencyOnlyComponents(json);
 		if (changed) {
 			waitForLauncherWriteWindow(mmcPackPath);
-			LauncherVersionSwapper.writeJsonAtomic(mmcPackPath, json);
+			ConfigTools.writeAtomic(mmcPackPath, json);
 			LOGGER.info("MultiMC/Prism: switched launcher metadata to {} {} {}", targetLoader, targetLoaderVersion, targetMcVersion);
 		}
 		JsonObject persisted = LauncherVersionSwapper.readJsonStrict(mmcPackPath);
@@ -94,14 +91,14 @@ final class MultiMCMeta implements LauncherAdapter {
 	private boolean satisfied(JsonObject json, Axis axis, String targetUid, String targetLoaderVersion, String targetMcVersion) {
 		if (!isSupported(json)) return false;
 		return switch (axis) {
-			case GAME_VERSION -> targetMcVersion.equals(componentVersion(json, MC_UID));
+			case GAME_VERSION -> targetMcVersion.equals(componentVersion(json, LauncherVersionSwapper.MC_UID));
 			case LOADER_TYPE -> targetUid.equals(loaderUid(json));
 			case LOADER_VERSION -> targetUid.equals(loaderUid(json)) && !needsVersionUpdate(json, targetUid, targetLoaderVersion);
 		};
 	}
 
 	private static String componentUid(String loaderType) {
-		return loaderType == null ? null : LOADER_UID_MAP.get(loaderType.toLowerCase(Locale.ROOT));
+		return loaderType == null ? null : LauncherVersionSwapper.LOADER_UIDS.get(loaderType.toLowerCase(Locale.ROOT));
 	}
 
 	/** The uid of the loader component this instance currently runs, or null when the instance has none of the known loaders. */
@@ -110,7 +107,7 @@ final class MultiMCMeta implements LauncherAdapter {
 			JsonObject component = element.getAsJsonObject();
 			if (!component.has("uid")) continue;
 			String uid = component.get("uid").getAsString();
-			if (LOADER_UID_MAP.containsValue(uid)) return uid;
+			if (LauncherVersionSwapper.LOADER_UIDS.containsValue(uid)) return uid;
 		}
 		return null;
 	}
@@ -150,7 +147,7 @@ final class MultiMCMeta implements LauncherAdapter {
 			JsonObject component = components.get(i).getAsJsonObject();
 			if (!component.has("uid")) continue;
 			String uid = component.get("uid").getAsString();
-			if (!LOADER_UID_MAP.containsValue(uid)) continue;
+			if (!LauncherVersionSwapper.LOADER_UIDS.containsValue(uid)) continue;
 			if (uid.equals(targetUid)) {
 				haveTarget = true;
 				component.addProperty("version", targetLoaderVersion);
@@ -216,13 +213,16 @@ final class MultiMCMeta implements LauncherAdapter {
 		if (environment == null) return;
 		long deadline = environment.preloadTime() + DELAY + 500;
 		long snapshot = lastModifiedOrZero(mmcPackPath);
+		long stable = -1;
 		while (System.currentTimeMillis() < deadline) {
-			if (lastModifiedOrZero(mmcPackPath) != snapshot) {
-				waitUntilMtimeStable(mmcPackPath, deadline);
-				return;
+			long current = lastModifiedOrZero(mmcPackPath);
+			// Insurance for forks that dirty twice during the online resolve: the flush is done once the mtime holds still.
+			if (current != snapshot) {
+				if (current == stable) return;
+				stable = current;
 			}
 			try {
-				Thread.sleep(250);
+				Thread.sleep(current == snapshot ? 250 : 1000);
 			} catch (InterruptedException e) {
 				Thread.currentThread().interrupt();
 				throw new IOException("Interrupted before MultiMC/Prism metadata could be persisted", e);
@@ -235,22 +235,6 @@ final class MultiMCMeta implements LauncherAdapter {
 			return Files.getLastModifiedTime(path).toMillis();
 		} catch (IOException e) {
 			return 0;
-		}
-	}
-
-	/** Insurance for forks that dirty twice during the online resolve: the flush is done once the mtime holds still, or once the write window closes. */
-	private static void waitUntilMtimeStable(Path path, long deadline) throws IOException {
-		long last = lastModifiedOrZero(path);
-		while (System.currentTimeMillis() < deadline) {
-			try {
-				Thread.sleep(1000);
-			} catch (InterruptedException e) {
-				Thread.currentThread().interrupt();
-				throw new IOException("Interrupted before MultiMC/Prism metadata could be persisted", e);
-			}
-			long current = lastModifiedOrZero(path);
-			if (current == last) return;
-			last = current;
 		}
 	}
 }

@@ -20,14 +20,4 @@ public final class ContractRoutes {
 		}
 		return null;
 	}
-
-	/** True for the public host advertisement endpoint, which never requires a bearer secret. */
-	public static boolean isAdvertise(String key) {
-		return ADVERTISE_KEY.equals(key);
-	}
-
-	/** True for the two reserved documents, whose validator etag comes from the server's memo rather than from the key itself. */
-	public static boolean isDocument(String key) {
-		return key.equals(GenerationHosting.HEAD_DOCUMENT_KEY) || key.equals(GenerationHosting.JOURNAL_KEY);
-	}
 }

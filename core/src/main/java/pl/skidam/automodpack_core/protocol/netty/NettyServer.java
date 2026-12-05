@@ -11,8 +11,10 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
 import java.security.cert.X509Certificate;
 import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -33,6 +35,8 @@ import io.netty.handler.traffic.GlobalTrafficShapingHandler;
 import io.netty.util.AttributeKey;
 
 import pl.skidam.automodpack_core.AutoModpack;
+import pl.skidam.automodpack_core.config.GenerationJsons;
+import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
@@ -43,16 +47,17 @@ import pl.skidam.automodpack_core.protocol.ServerHolepunchBridge;
 import pl.skidam.automodpack_core.protocol.netty.handler.AmmhGateHandler;
 import pl.skidam.automodpack_core.protocol.netty.handler.HttpContractHandler;
 import pl.skidam.automodpack_core.protocol.netty.handler.ProxyProtocolHandler;
-import pl.skidam.automodpack_core.utils.CustomThreadFactoryBuilder;
 import pl.skidam.automodpack_core.utils.FileLocks;
 import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.ModpackContentTools;
+import pl.skidam.automodpack_core.utils.Threads;
 
 public class NettyServer {
 	private static final Logger LOGGER = LogManager.getLogger(NettyServer.class);
 
 	public static final AttributeKey<SocketAddress> REAL_REMOTE_ADDR = AttributeKey.valueOf("REAL_REMOTE_ADDR");
-	private volatile TrafficShaper trafficShaper;
-	private volatile Map<String, Path> paths = Map.of();
+	private volatile GlobalTrafficShapingHandler trafficHandler;
+	private ScheduledExecutorService trafficExecutor;
 	private volatile GenerationHosting hosting = new GenerationHosting(Map.of());
 	private volatile byte[] advertisePayload;
 	private MultithreadEventLoopGroup eventLoopGroup;
@@ -64,25 +69,38 @@ public class NettyServer {
 	private SslContext sslCtx;
 
 	public GlobalTrafficShapingHandler trafficHandler() {
-		TrafficShaper shaper = trafficShaper;
-		if (shaper == null) throw new IllegalStateException("Traffic shaper is not running");
-		return shaper.handler();
+		GlobalTrafficShapingHandler handler = trafficHandler;
+		if (handler == null) throw new IllegalStateException("Traffic shaper is not running");
+		return handler;
 	}
 
 	public void startSharedTraffic() {
 		closeTraffic();
-		trafficShaper = TrafficShaper.owned();
+		trafficExecutor = Executors.newSingleThreadScheduledExecutor(Threads.daemon("AutoModpack Traffic Shaper #%d"));
+		trafficHandler = new GlobalTrafficShapingHandler(trafficExecutor, bandwidthLimit(), 0);
 	}
 
 	private void startEventLoopTraffic() {
 		closeTraffic();
-		trafficShaper = TrafficShaper.on(eventLoopGroup);
+		trafficHandler = new GlobalTrafficShapingHandler(eventLoopGroup, bandwidthLimit(), 0);
+	}
+
+	private static long bandwidthLimit() {
+		ServerConfigJsons.ServerConfigFieldsV3 config = ServerConfigStore.current();
+		long limit = config.bandwidthLimit * 1024L * 1024L / 8L;
+		if (limit < 0) LOGGER.warn("Invalid configured bandwidth limit ({} Mbps). Setting effective limit to 0 (unlimited).", config.bandwidthLimit);
+		else if (limit > 0) LOGGER.info("Setting bandwidth limit to {} Mbps.", config.bandwidthLimit);
+		return Math.max(0, limit);
 	}
 
 	private void closeTraffic() {
-		if (trafficShaper != null) {
-			trafficShaper.close();
-			trafficShaper = null;
+		if (trafficHandler != null) {
+			trafficHandler.release();
+			trafficHandler = null;
+		}
+		if (trafficExecutor != null) {
+			trafficExecutor.shutdown();
+			trafficExecutor = null;
 		}
 	}
 
@@ -90,14 +108,9 @@ public class NettyServer {
 		return certificateFingerprint;
 	}
 
-	public void replacePaths(Map<String, Path> paths) {
-		replacePaths(new GenerationHosting(paths));
-	}
-
 	public void replacePaths(GenerationHosting hosting) {
 		this.hosting = hosting;
-		this.paths = hosting.asMap();
-		documentEtags.replace(getPath(GenerationHosting.HEAD_DOCUMENT_KEY), getPath(GenerationHosting.JOURNAL_KEY));
+		replaceDocumentEtags(getPath(GenerationHosting.HEAD_DOCUMENT_KEY), getPath(GenerationHosting.JOURNAL_KEY));
 		this.advertisePayload = HostAdvertisement.buildBytes(hosting, null);
 	}
 
@@ -109,21 +122,34 @@ public class NettyServer {
 		return advertisePayload;
 	}
 
-	// The etag memos live in DocumentEtags; the hosting swap is their invalidation point, and start() warms them too.
-	private final DocumentEtags documentEtags = new DocumentEtags();
+	private final Map<Path, Memo> documentEtags = new ConcurrentHashMap<>();
+	private record Memo(long size, long mtimeMillis, String sha1) {}
 
 	/** The served document's sha1 for conditional fetches; null when it cannot be read, mirroring {@code HashUtils.getHash}. */
 	public String documentEtag(Path file) {
-		return documentEtags.etag(file);
+		try {
+			long size = Files.size(file);
+			long mtimeMillis = Files.getLastModifiedTime(file).toMillis();
+			Memo memo = documentEtags.get(file);
+			if (memo != null && memo.size() == size && memo.mtimeMillis() == mtimeMillis) return memo.sha1();
+			String sha1 = HashUtils.getHash(file);
+			if (sha1 == null) return null;
+			if (Files.size(file) == size && Files.getLastModifiedTime(file).toMillis() == mtimeMillis) documentEtags.put(file, new Memo(size, mtimeMillis, sha1));
+			return sha1;
+		} catch (IOException e) {
+			return null;
+		}
+	}
+
+	private void replaceDocumentEtags(Optional<Path> head, Optional<Path> journal) {
+		documentEtags.clear();
+		head.ifPresent(this::documentEtag);
+		journal.ifPresent(this::documentEtag);
 	}
 
 	public Optional<Path> getPath(String requestKey) {
-		if (requestKey == null) return Optional.empty();
-		if (requestKey.equals(GenerationHosting.HEAD_DOCUMENT_KEY) || requestKey.equals(GenerationHosting.JOURNAL_KEY))
-			return regularPath(paths.get(requestKey));
-		if (!HashUtils.isSha1(requestKey)) return Optional.empty();
-
-		return regularPath(paths.get(HashUtils.normalizeSha1(requestKey)));
+		return hosted(requestKey).map(GenerationHosting.HostedObject::file)
+				.filter(path -> !Files.isSymbolicLink(path) && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS));
 	}
 
 	/** The request-serving lookup: validated and sized at the hosting swap, so the event loop touches no filesystem. */
@@ -135,40 +161,34 @@ public class NettyServer {
 		return key == null ? Optional.empty() : hosting.hosted(key);
 	}
 
-	private static Optional<Path> regularPath(Path path) {
-		return path != null && !Files.isSymbolicLink(path) && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) ? Optional.of(path) : Optional.empty();
-	}
-
 	private final ActivityTracker activityTracker = new ActivityTracker();
 
 	public ActivityTracker activityTracker() {
 		return activityTracker;
 	}
 
-	// The activity command's read model resolves hashes against the hosting map and feeds the shaper's throughput.
-	private final ActivityView activityView = new ActivityView(activityTracker, this::getPath,
-			() -> trafficShaper == null ? -1 : trafficShaper.handler().trafficCounter().lastWriteThroughput());
-
 	/** The activity command's read model, with object hashes resolved against the current generation's pack paths. */
 	public ActivityTracker.Snapshot activitySnapshot() {
-		return activityView.snapshot();
+		Map<String, String> names = new HashMap<>();
+		getPath(GenerationHosting.HEAD_DOCUMENT_KEY).ifPresent(head -> {
+			GenerationJsons.HeadDocumentFields document = ModpackContentTools.readHeadDocument(head);
+			if (document != null && document.policy.groups != null)
+				document.policy.groups.forEach((group, fields) -> fields.files.forEach((path, file) -> names.put(file.sha1, path)));
+		});
+		long throughput = trafficHandler == null ? -1 : trafficHandler.trafficCounter().lastWriteThroughput();
+		if (throughput >= 0) activityTracker.writeThroughput(throughput);
+		return activityTracker.snapshot(names);
 	}
 
-	/**
-	 * Who serves the endpoint the login handshake advertises. The built-in host answers for itself, so anything that
-	 * has to reason about what a client will actually fetch - whether an absent generation is the operator's problem or
-	 * nobody's - asks here instead of re-reading the mode and port.
-	 */
+	/** Who serves the endpoint the login handshake advertises; anything reasoning about it asks here. */
 	public enum EndpointOwner {
-		/** This process runs the listener the advertised endpoint points at. */
-		BUILT_IN,
-		/** The advertised endpoint is served outside this process, which cannot validate that routing from here. */
-		EXTERNAL
+		BUILT_IN, EXTERNAL
 	}
 
 	public EndpointOwner endpointOwner() {
-		if (!ServerConfigStore.current().modpackHost) return EndpointOwner.EXTERNAL;
-		return ServerConfigStore.current().connectionMode == ModpackConnectionMode.HTTP && ServerConfigStore.current().bindPort == -1 ? EndpointOwner.EXTERNAL : EndpointOwner.BUILT_IN;
+		ServerConfigJsons.ServerConfigFieldsV3 config = ServerConfigStore.current();
+		if (!config.modpackHost) return EndpointOwner.EXTERNAL;
+		return config.connectionMode == ModpackConnectionMode.HTTP && config.bindPort == -1 ? EndpointOwner.EXTERNAL : EndpointOwner.BUILT_IN;
 	}
 
 	public synchronized Optional<ChannelFuture> start() {
@@ -177,14 +197,13 @@ public class NettyServer {
 			return Optional.ofNullable(serverChannel);
 		}
 
-		if (!ServerConfigStore.current().modpackHost) {
+		ServerConfigJsons.ServerConfigFieldsV3 config = ServerConfigStore.current();
+		if (!config.modpackHost) {
 			LOGGER.warn("Built-in modpack hosting is disabled in config");
 			return Optional.empty();
 		}
 
-		// An externally served endpoint has no listener to prepare, so this is asked before the TLS pair and the disk
-		// reader pool exist rather than after. HOLEPUNCH and MAGIC on the Minecraft port keep theirs below, because
-		// those modes carry the route over the game connection itself.
+		// An externally served endpoint has no listener to prepare; HOLEPUNCH and MAGIC carry the route themselves.
 		if (endpointOwner() == EndpointOwner.EXTERNAL) {
 			return Optional.empty();
 		}
@@ -194,10 +213,10 @@ public class NettyServer {
 			return Optional.empty();
 		}
 		// The first client after a restart must not pay the document hashes on the event loop either.
-		documentEtags.replace(getPath(GenerationHosting.HEAD_DOCUMENT_KEY), getPath(GenerationHosting.JOURNAL_KEY));
+		replaceDocumentEtags(getPath(GenerationHosting.HEAD_DOCUMENT_KEY), getPath(GenerationHosting.JOURNAL_KEY));
 
-		ModpackConnectionMode connectionMode = ServerConfigStore.current().connectionMode;
-		if (ServerConfigStore.current().disableInternalTLS)
+		ModpackConnectionMode connectionMode = config.connectionMode;
+		if (config.disableInternalTLS)
 			LOGGER.info("Internal TLS termination is disabled; the listener serves plaintext and expects TLS to be terminated in front of it");
 
 		try {
@@ -210,7 +229,7 @@ public class NettyServer {
 				startSharedTraffic();
 				holepunchActive = ServerHolepunchBridge.register(this, false);
 				started = Optional.empty();
-			} else if (connectionMode == ModpackConnectionMode.MAGIC && ServerConfigStore.current().bindPort == -1) {
+			} else if (connectionMode == ModpackConnectionMode.MAGIC && config.bindPort == -1) {
 				startSharedTraffic();
 				sharedMagicEnabled = true;
 				if (sslCtx != null) ServerHolepunchBridge.register(this, true);
@@ -230,8 +249,9 @@ public class NettyServer {
 	}
 
 	private Optional<ChannelFuture> startDedicated(ModpackConnectionMode connectionMode) {
-		String address = ServerConfigStore.current().bindAddress;
-		int port = ServerConfigStore.current().bindPort;
+		ServerConfigJsons.ServerConfigFieldsV3 config = ServerConfigStore.current();
+		String address = config.bindAddress;
+		int port = config.bindPort;
 		InetSocketAddress bindAddress;
 		if (address == null || address.isBlank()) {
 			bindAddress = new InetSocketAddress(port);
@@ -244,10 +264,10 @@ public class NettyServer {
 		Class<? extends ServerChannel> socketChannelClass;
 		if (Epoll.isAvailable()) {
 			socketChannelClass = EpollServerSocketChannel.class;
-			eventLoopGroup = new EpollEventLoopGroup(new CustomThreadFactoryBuilder().setNameFormat("AutoModpack Epoll Server IO #%d").setDaemon(true).build());
+			eventLoopGroup = new EpollEventLoopGroup(Threads.daemon("AutoModpack Epoll Server IO #%d"));
 		} else {
 			socketChannelClass = NioServerSocketChannel.class;
-			eventLoopGroup = new NioEventLoopGroup(new CustomThreadFactoryBuilder().setNameFormat("AutoModpack Server IO #%d").setDaemon(true).build());
+			eventLoopGroup = new NioEventLoopGroup(Threads.daemon("AutoModpack Server IO #%d"));
 		}
 
 		startEventLoopTraffic();
@@ -256,12 +276,9 @@ public class NettyServer {
 				.childHandler(new ChannelInitializer<SocketChannel>() {
 					@Override
 					protected void initChannel(SocketChannel ch) {
-						// A PROXY header claims a source address that feeds secret validation, so only a listener whose
-						// operator opted in (a trusted proxy is in front) may consume one.
+						// A PROXY header claims a source address that feeds secret validation, so only an opted-in listener consumes it.
 						if (ServerConfigStore.current().acceptProxyProtocol) ch.pipeline().addLast("proxy-protocol", new ProxyProtocolHandler());
-						// The contract listener is public, so fully silent connections are reaped: the all-idle bound sits
-						// far past any client's keep-alive reuse window, and a streamed body completes a write well
-						// inside it at the receipted drain floor, so the reap never interrupts a live transfer.
+						// Silent connections are reaped far past the keep-alive window; a streamed body completes writes inside it.
 						ch.pipeline().addLast(IdleStateHandler.class.getSimpleName(), new IdleStateHandler(0, 0, NetUtils.HTTP_IDLE_REAP_SECONDS));
 						ch.pipeline().addLast("traffic-shaper", NettyServer.this.trafficHandler());
 						if (connectionMode == ModpackConnectionMode.MAGIC) {
@@ -276,12 +293,13 @@ public class NettyServer {
 
 	/** What clients will dial, so a report shows the advertised route without reproducing the login. */
 	private void logAdvertisedEndpoint(ModpackConnectionMode mode) {
-		String host = ServerConfigStore.current().advertisedEndpointHost == null || ServerConfigStore.current().advertisedEndpointHost.isBlank() ? "<joined host>" : ServerConfigStore.current().advertisedEndpointHost;
-		String port = ServerConfigStore.current().advertisedEndpointPort == -1 ? "<joined port>" : Integer.toString(ServerConfigStore.current().advertisedEndpointPort);
+		ServerConfigJsons.ServerConfigFieldsV3 config = ServerConfigStore.current();
+		String host = config.advertisedEndpointHost == null || config.advertisedEndpointHost.isBlank() ? "<joined host>" : config.advertisedEndpointHost;
+		String port = config.advertisedEndpointPort == -1 ? "<joined port>" : Integer.toString(config.advertisedEndpointPort);
 		LOGGER.info("Modpack endpoint advertised to clients: {}:{} (mode {})", host, port, mode);
-		if (mode != ModpackConnectionMode.HOLEPUNCH && ServerConfigStore.current().bindPort != -1 && ServerConfigStore.current().advertisedEndpointPort == -1) {
+		if (mode != ModpackConnectionMode.HOLEPUNCH && config.bindPort != -1 && config.advertisedEndpointPort == -1) {
 			LOGGER.warn("bind-port is {} but advertised-endpoint-port is -1: clients will use the port they joined on. Set advertised-endpoint-port if the modpack port is not the join port.",
-					ServerConfigStore.current().bindPort);
+					config.bindPort);
 		}
 	}
 
@@ -296,8 +314,7 @@ public class NettyServer {
 
 	/** Same as {@link #installContractHandlers(ChannelPipeline)}, optionally restricting the channel to GET /advertise only. */
 	public void installContractHandlers(ChannelPipeline pipeline, boolean advertiseOnly) {
-		// Streaming responses queue whole chunks ahead of the peer's drain; the watermark bounds that queue and keeps compression overlapped with the wire.
-		// It sits here so every hosting shape - dedicated, shared magic, and holepunch - streams under the same receipts.
+		// The watermark bounds queued chunks and overlaps compression with the wire, for every hosting shape.
 		pipeline.channel().config().setWriteBufferWaterMark(new WriteBufferWaterMark(NetUtils.WRITE_BUFFER_LOW_WATER, NetUtils.WRITE_BUFFER_HIGH_WATER));
 		if (sslCtx != null) pipeline.addLast("tls", sslCtx.newHandler(pipeline.channel().alloc()));
 		else LOGGER.debug("TLS termination handled externally: {}", pipeline.channel().remoteAddress());
@@ -320,14 +337,12 @@ public class NettyServer {
 		X509Certificate cert = NetUtils.loadCertificate(certFile);
 		if (cert == null) throw new IllegalStateException("Server certificate couldn't be loaded");
 
-		sslCtx = SslContextBuilder.forServer(certFile.toFile(), privateKeyFile.toFile()).sslProvider(SslProvider.JDK).protocols("TLSv1.3")
-				.ciphers(Arrays.asList("TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256")).sessionTimeout(1800).build();
+		sslCtx = SslContextBuilder.forServer(certFile.toFile(), privateKeyFile.toFile()).sslProvider(SslProvider.JDK).protocols(NetUtils.TLS_PROTOCOL)
+				.ciphers(NetUtils.TLS_CIPHERS).sessionTimeout(1800).build();
 		certificateFingerprint = NetUtils.getFingerprint(cert);
 	}
 
-	/**
-	 * The credentials folder may be shared by several server processes, so the pair is generated once under one lock and never regenerated over an existing pair - a new certificate would invalidate every client's pin.
-	 */
+	/** The folder may be shared, so the pair is generated once under one lock and never replaced: a new certificate breaks every pin. */
 	private void ensureTlsMaterial(Path certFile, Path privateKeyFile) throws IOException {
 		FileLocks.withLock(certFile.resolveSibling("tls.lock"), () -> {
 			NetUtils.ensureSelfSignedTlsPair(certFile, privateKeyFile);
@@ -336,7 +351,7 @@ public class NettyServer {
 		});
 	}
 
-	/** New keys are created owner-only; an existing world-readable key is left as-is and called out so the operator can chmod 600. */
+	/** New keys are owner-only; an existing world-readable key is left as-is and called out. */
 	private static void warnIfPrivateKeyIsTooOpen(Path privateKeyFile) {
 		Set<PosixFilePermission> permissions;
 		try {
@@ -344,9 +359,8 @@ public class NettyServer {
 		} catch (UnsupportedOperationException | IOException e) {
 			return;
 		}
-		boolean shared = permissions.contains(PosixFilePermission.GROUP_READ) || permissions.contains(PosixFilePermission.GROUP_WRITE) || permissions.contains(PosixFilePermission.GROUP_EXECUTE)
-				|| permissions.contains(PosixFilePermission.OTHERS_READ) || permissions.contains(PosixFilePermission.OTHERS_WRITE) || permissions.contains(PosixFilePermission.OTHERS_EXECUTE);
-		if (shared) LOGGER.warn("{} is readable by group or others; chmod 600 so only the server user can read the private key", privateKeyFile);
+		if (permissions.stream().anyMatch(permission -> permission.name().startsWith("GROUP_") || permission.name().startsWith("OTHERS_")))
+			LOGGER.warn("{} is readable by group or others; chmod 600 so only the server user can read the private key", privateKeyFile);
 	}
 
 	public boolean isSharedMagicEnabled() {
@@ -393,17 +407,9 @@ public class NettyServer {
 		return sharedMagicEnabled || holepunchActive || serverChannel != null && serverChannel.channel().isOpen();
 	}
 
-	/** The pool body-streaming workers run on: one worker per in-flight response, each holding one FileChannel and one reusable chunk buffer off the event loop. */
-	public ExecutorService diskReads() {
-		return diskReads;
-	}
-
 	/** Starts the file-reader pool; every hosting shape streams bodies, so this must run before any listener or swap goes live. */
 	public void startReaders() {
-		// Reads are the only blocking work left in streaming: the event loop writes whenever the channel is writable,
-		// and each response keeps at most two 4 MiB chunks in flight. Four sequential readers saturate any disk, so the
-		// count is a constant that never grows with the client count - the old thread-per-response pool grew one parked
-		// thread per connection for a whole drain.
+		// Four sequential readers saturate any disk; the count never grows with the client count.
 		diskReads = Executors.newFixedThreadPool(4, r -> {
 			Thread t = new Thread(r, "automodpack-disk-reader");
 			t.setDaemon(true);

@@ -13,10 +13,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import javax.net.ssl.X509ExtendedTrustManager;
 
 /**
- * The trust decision. It is loaded by its own loader from this jar (see {@code protocol.Trust}), whose parent is the
- * platform loader, so it resolves only the JDK and this package: no game, loader or mod class is on its path, and its
- * own class loading never reaches the game's transformer. Every method takes and returns JDK types only, because any
- * type defined here is a second copy of the same name on the other side.
+ * The trust decision, loaded from this jar under the platform loader so only the JDK and this package resolve. Every
+ * method takes and returns JDK types only.
  */
 public final class TrustBoundary {
 	private static final System.Logger LOGGER = System.getLogger("AutoModpackTrust");
@@ -84,10 +82,7 @@ public final class TrustBoundary {
 		return RevokingTrustManager.wrap(trustStore);
 	}
 
-	/**
-	 * The verdict ints are a wire format between the two sides of the boundary, which cannot share a type:
-	 * {@code 0} unusable body, {@code 1} good, {@code 2} revoked, {@code 3} unknown.
-	 */
+	/** The wire format between the boundary's sides: 0 unusable, 1 good, 2 revoked, 3 unknown. */
 	public static int crlVerdict(X509Certificate leaf, X509Certificate[] presented, X509CRL crl) {
 		return CrlVerdict.verdict(leaf, presented, crl);
 	}

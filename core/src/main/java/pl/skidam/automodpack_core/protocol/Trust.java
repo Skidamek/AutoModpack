@@ -17,10 +17,8 @@ import javax.net.ssl.X509ExtendedTrustManager;
 import pl.skidam.automodpack_core.utils.JarUtils;
 
 /**
- * The handle on the trust boundary. The decision lives in {@link pl.skidam.automodpack_core.protocol.trust}, loaded
- * from this jar by a class loader whose parent is the platform loader: it cannot see the game or any mod, nothing that
- * loads through the game's loader reaches it, and its own class loading never runs through the game's transformer.
- * The API crosses as JDK types only, because any type defined on both sides is two classes with one name.
+ * The handle on the trust boundary, loaded from this jar under the platform loader: no game, loader or mod class
+ * reaches it, and the API crosses as JDK types only (one type on both sides would be two classes with one name).
  */
 public final class Trust {
 	private static final String BOUNDARY = "pl.skidam.automodpack_core.protocol.trust.TrustBoundary";
@@ -29,10 +27,7 @@ public final class Trust {
 
 	private Trust() {}
 
-	/**
-	 * Builds the boundary, loads its bundled OneCRL floor and overlays the last Mozilla feed from disk. Called once,
-	 * before anything decides trust: the network refresh is deferred, the data the launch starts with is not.
-	 */
+	/** Builds the boundary, loads the bundled OneCRL floor and overlays the cached Mozilla feed. */
 	public static void start() {
 		if (!STARTED.compareAndSet(false, true)) return;
 		OneCrl.Blocklist floor = OneCrl.loadBundledSnapshot();
@@ -69,10 +64,7 @@ public final class Trust {
 		}
 	}
 
-	/**
-	 * Verdict ints, the boundary's wire format: 0 unusable, 1 good, 2 revoked, 3 unknown. The numbers are one shared
-	 * contract with {@code trust.CrlVerdict}, which the isolation test pins, because the two sides cannot share a type.
-	 */
+	/** Verdict ints shared with {@code trust.CrlVerdict} (the isolation test pins them): 0 unusable, 1 good, 2 revoked, 3 unknown. */
 	public static final int UNUSABLE = 0;
 	public static final int GOOD = 1;
 	public static final int REVOKED = 2;

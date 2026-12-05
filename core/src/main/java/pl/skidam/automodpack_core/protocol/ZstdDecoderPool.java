@@ -11,20 +11,14 @@ import io.airlift.compress.zstd.ZstdIncrementalFrameDecompressor;
 import io.airlift.compress.zstd.ZstdInputStream;
 
 /**
- * Lends zstd stream decoders so a client opening one {@link ZstdInputStream} per file reuses the ~400 KB of window,
- * entropy-table and input buffers instead of allocating them for every stream. A decoder serves exactly one open stream:
- * it is taken when the stream opens and comes back only once that stream is closed and no read is still running on it.
- * A stream that is never closed just keeps its decoder, which the GC then collects with it.
+ * Lends zstd stream decoders so a file stream reuses the ~400 KB of window, entropy-table and input buffers instead of
+ * allocating them. A decoder serves one open stream and returns once it is closed with no read running.
  *
  * <p>
- * A pooled decoder is built with {@link #MAX_WINDOW_BYTES} as its window (8 MiB, matching aircompressor's default and
- * the standard HTTP {@code Content-Encoding: zstd} cap; external CDNs such as Cloudflare emit 2 MiB windows, while this
- * protocol's own compressor emits single-segment frames up to 1 MiB and windowLog 20 above it). The window buffer grows
- * lazily with decoded output and never shrinks: measured with the fork, a decoder that saw a stream below 1 MiB holds
- * 256 KiB and one that saw a MiB-window stream holds 1792 KiB. So the pool charges each decoder its
- * {@link ZstdIncrementalFrameDecompressor#retainedWindowBytes() retained bytes} and keeps at most {@link #MAX_IDLE}
- * decoders within {@link #MAX_RETAINED_BYTES}, which is the whole memory bound of the idle pool (a decoder whose window
- * grew past the budget is dropped for GC).
+ * The window is {@link #MAX_WINDOW_BYTES} (8 MiB, aircompressor's default and the HTTP zstd cap; Cloudflare emits
+ * 2 MiB, and this protocol's compressor emits up to 1 MiB entries). A decoder that saw a sub-MiB stream holds 256 KiB
+ * and a MiB-window stream 1792 KiB, so the pool charges retained bytes and keeps at most {@link #MAX_IDLE} decoders
+ * within {@link #MAX_RETAINED_BYTES}; one over budget is dropped for GC.
  */
 final class ZstdDecoderPool {
 	static final int MAX_IDLE = 8;
@@ -70,12 +64,7 @@ final class ZstdDecoderPool {
 		IDLE.offer(decoder);
 	}
 
-	/**
-	 * Hands the decoder back after close, and never while a read may still be using it. Both sides follow the same
-	 * order: {@code close} sets {@code closed} and then checks {@code readers}, and a read registers in {@code readers}
-	 * and then checks {@code closed}. So either the close sees the read and leaves the hand-back to it, or the read sees
-	 * the close and never touches the decoder.
-	 */
+	/** Hands the decoder back only after close with no read running; both sides follow the closed-then-readers order. */
 	private static final class PooledStream extends InputStream {
 		private final ZstdInputStream delegate;
 		private final ZstdIncrementalFrameDecompressor decoder;

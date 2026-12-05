@@ -1,27 +1,43 @@
 package pl.skidam.automodpack_core.client;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import pl.skidam.automodpack_core.protocol.HostTiles;
+import pl.skidam.automodpack_core.protocol.NetUtils;
+import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.utils.ByteFormat;
 import pl.skidam.automodpack_core.utils.DownloadScheduler;
 
 /**
- * The one policy that lets the attached host wire take traffic away from the platform CDNs: it takes over where the
- * fastest platform domain still measures this many times slower than the host - so one healthy candidate keeps the
- * platforms first - once both are measured, and never where a platform domain measures fast enough in its own right.
- * The engage test is a ratio, never a byte rate, so the client's link, the CDN's and the number of attempts sharing
- * them cancel out - the whole reason a per-domain byte floor cannot decide it (five platform attempts share one link,
- * so a floor either indicts every healthy CDN on a slow client or clears a broken one on a fast link). The adequacy
- * bar is the one absolute number here: it exists to say a platform that already delivers needs no fixing, which is
- * the distinction a ratio alone cannot make.
+ * The one policy that lets the attached host wire take traffic away from the platform CDNs, and the one probe that gives
+ * the host its first fact.
+ *
+ * <p>
+ * The engage test is a ratio, never a byte rate, so the client's link, the CDN's and the attempts sharing them cancel
+ * out. A platform domain at the adequacy bar needs no rescue; an unmeasured domain is never outrun. The probes take one
+ * far tile from an object the platform is already sending, so neither side sends the same bytes and a host take is never
+ * charged. A tile rather than a sample window, because a bounded take measures TCP slow start, whose low bias leaves the
+ * rescue off - the safe direction.
+ *
+ * <p>
+ * A sample expires 60 seconds after it was taken. The host is measured only while it has no live sample, when every
+ * platform candidate is measured and at least one is under the bar, so a platform already at the bar is never disturbed.
+ * A host that would not answer while its object was still there is not asked again for that run; a take its object
+ * finished under is neither.
  */
 public final class RescuePolicy {
 
@@ -51,12 +67,8 @@ public final class RescuePolicy {
 	}
 
 	/**
-	 * The route order for one queued file: the host wire ahead of the platform candidates while this policy engages, the
-	 * candidates alone while it does not. An unmeasured host is never offered - it would take over on the scheduler's
-	 * optimistic seed - and neither is any task whose candidates the host does not outrun, so one healthy candidate keeps
-	 * the platforms first. One candidate measuring adequate is enough to keep them ahead at any ratio: an adequate source
-	 * needs no rescue, and where every candidate measures inadequate the host must still outrun the fastest by
-	 * ENGAGE_RATIO.
+	 * The route order for one queued file: the host wire ahead of the candidates while this policy engages. An unmeasured
+	 * host is never offered, and one adequate candidate keeps the platforms ahead at any ratio.
 	 */
 	public List<String> offer(List<String> platformDomains) {
 		if (platformDomains.isEmpty()) return platformDomains;
@@ -87,11 +99,7 @@ public final class RescuePolicy {
 		return rerouted;
 	}
 
-	/**
-	 * Whether the host should be measured for this file: every candidate platform already has a live sample, at least one
-	 * is under the bar, and the host itself has none. One unmeasured candidate may still be the fast path, so no tile is
-	 * taken until it has spoken.
-	 */
+	/** Whether the host should be measured for this file: every platform candidate measured, at least one under the bar, no host sample. */
 	public boolean worthProbing(List<String> platformDomains) {
 		if (scheduler.measuredSpeed(HOST_DOMAIN) != null) return false;
 		if (platformDomains == null || platformDomains.isEmpty()) return false;
@@ -115,10 +123,7 @@ public final class RescuePolicy {
 		return bytesPerSecond >= ADEQUATE_PLATFORM_SPEED;
 	}
 
-	/**
-	 * The engagement, logged once per engaged domain: the observed ratio travels with it, so the constant above has a trail to tune against. Returns the same verdict as {@link #hostFarFaster(String)}, so a reroute reads
-	 * the samples once.
-	 */
+	/** The engagement, logged once per engaged domain: the observed ratio travels with it, so the constants have a trail to tune against. */
 	public boolean engaged(String domain) {
 		Engagement engagement = engagement(domain);
 		if (engagement == null) return false;
@@ -129,7 +134,6 @@ public final class RescuePolicy {
 		return true;
 	}
 
-	/** The two rates behind an engagement, read once so the verdict and its log agree. */
 	private record Engagement(double host, double platform) {}
 
 	/** The engagement this domain warrants right now, null while it does not: the host measured, the domain measured, under the bar and outrun by {@link #ENGAGE_RATIO}. */
@@ -142,5 +146,43 @@ public final class RescuePolicy {
 
 	private static String ratio(double host, double platform) {
 		return String.format(Locale.ROOT, "%.1f", host / platform);
+	}
+
+	/** What one probe established. */
+	public enum Outcome {
+		MEASURED,
+		TOO_LITTLE,
+		OBJECT_FINISHED,
+		UNREACHABLE
+	}
+
+	/** The last tile the platform has not reached and nobody has filled, or -1 when there is none. */
+	public static long takeableTile(Path sliceDirectory, long fileSize) throws IOException {
+		if (fileSize <= NetUtils.WIRE_CHUNK_BYTES) return -1;
+		long frontier = PartialResume.nextByte(sliceDirectory, fileSize);
+		for (long start = (fileSize - 1) / NetUtils.WIRE_CHUNK_BYTES * (long) NetUtils.WIRE_CHUNK_BYTES; start >= frontier; start -= NetUtils.WIRE_CHUNK_BYTES) {
+			if (PartialResume.presentLength(PartialResume.sliceFile(sliceDirectory, start), PartialResume.sliceLength(start, fileSize)) > 0) continue;
+			return start;
+		}
+		return -1;
+	}
+
+	/** Takes one far tile and reports its rate as the host's speed. Nothing here cancels, requeues or charges. */
+	public void probe(HostTiles tiles, Path sliceDirectory, QueuedDownload task, long tileStart, Consumer<Outcome> settled) {
+		AtomicLong bytes = new AtomicLong();
+		AtomicLong firstByteNanos = new AtomicLong();
+		tiles.downloadTile(task.sha1.getBytes(StandardCharsets.UTF_8), sliceDirectory, task.fileSize, tileStart, chunk -> {
+			// Anchored at the first byte like every other sample: reaching the bytes is the transport's cost, not their rate.
+			firstByteNanos.compareAndSet(0, System.nanoTime());
+			bytes.addAndGet(chunk);
+		}).whenComplete((result, error) -> {
+			long received = bytes.get();
+			long elapsed = System.nanoTime() - firstByteNanos.get();
+			if (error != null || received <= 0 || elapsed <= 0) {
+				settled.accept(Files.isDirectory(sliceDirectory) ? Outcome.UNREACHABLE : Outcome.OBJECT_FINISHED);
+				return;
+			}
+			settled.accept(scheduler.report(HOST_DOMAIN, received, elapsed) ? Outcome.MEASURED : Outcome.TOO_LITTLE);
+		});
 	}
 }

@@ -19,11 +19,6 @@ public final class ImmutableFilePublisher {
 	private static final ConcurrentHashMap<Path, ReentrantLock> JVM_LOCKS = new ConcurrentHashMap<>();
 	private ImmutableFilePublisher() {}
 
-	/** Publishes a verified immutable source, using a copy only when a hard link is unavailable, and forces the target's directory entry. */
-	public static boolean publishFile(Path source, Path target, ExistingFileValidator existingFileValidator) throws IOException {
-		return publishFile(source, target, existingFileValidator, true);
-	}
-
 	/**
 	 * Publishes a verified immutable source, using a copy only when a hard link is unavailable. With
 	 * {@code forceDirectory} the caller owns the directory-entry durability: it owes one

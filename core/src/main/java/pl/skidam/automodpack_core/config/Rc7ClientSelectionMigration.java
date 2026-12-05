@@ -14,7 +14,6 @@ import java.util.TreeMap;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -65,16 +64,10 @@ public final class Rc7ClientSelectionMigration {
 				JsonObject legacy = entry.getValue().getAsJsonObject();
 				List<String> categories = values(strings(legacy, List.of("requestedCategories")));
 				ClientPlatform platform = platform(legacy, "platform");
-				List<String> enabled = values(strings(legacy, List.of("requestedGroups")));
-				if (!categories.isEmpty()) {
-					GroupManifest manifest = policies.latest(modpackId);
-					platform = effectivePlatform(platform, manifest, categories);
-					enabled = union(enabled, categoryMembers(manifest, categories, platform));
-				}
-				List<String> disabled = sortedDistinct(values(strings(legacy, List.of("excludedGroups"))));
-				enabled = sortedDistinct(enabled);
-				disabled.removeAll(enabled);
-				migrated.selections.put(modpackId, new SelectionJsons.SelectionFields(enabled, disabled, platform == null ? null : platform.id()));
+				GroupManifest manifest = categories.isEmpty() ? null : policies.latest(modpackId);
+				if (manifest != null) platform = effectivePlatform(platform, manifest, categories);
+				migrated.selections.put(modpackId, selection(values(strings(legacy, List.of("requestedGroups"))), values(strings(legacy, List.of("excludedGroups"))),
+						categories, platform, manifest));
 			}
 		}
 		migrated.selections = new LinkedHashMap<>(new TreeMap<>(migrated.selections));
@@ -146,20 +139,18 @@ public final class Rc7ClientSelectionMigration {
 		List<String> selectedCategories = strings(document, LEGACY_SELECTED_CATEGORIES);
 		if (selectedGroups == null && excludedGroups == null && selectedCategories == null && !document.has(LEGACY_SELECTED_PLATFORM)) return false;
 
-		List<String> expandedCategories = selectedCategories == null || selectedCategories.isEmpty() ? List.of() : categoryMembers(catalogue, selectedCategories, platform);
-		List<String> enabled = sortedDistinct(union(selectedGroups, expandedCategories));
-		List<String> disabled = sortedDistinct(excludedGroups);
-		disabled.removeAll(enabled);
-
-		JsonObject selection = new JsonObject();
-		selection.add("enabled", array(enabled));
-		selection.add("disabled", array(disabled));
-		if (platform != null) selection.addProperty("platform", platform.id());
-
 		document.remove(LEGACY_SELECTED_PLATFORM);
 		removeLegacySelection(document);
-		document.add("selection", selection);
+		document.add("selection", ConfigTools.GSON.toJsonTree(selection(selectedGroups, excludedGroups, selectedCategories, platform, catalogue)));
 		return true;
+	}
+
+	private static SelectionJsons.SelectionFields selection(List<String> groups, List<String> excluded, List<String> categories, ClientPlatform platform, GroupManifest catalogue) throws IOException {
+		if (categories != null && !categories.isEmpty()) groups = union(groups, categoryMembers(catalogue, categories, platform));
+		List<String> enabled = sortedDistinct(groups);
+		List<String> disabled = sortedDistinct(excluded);
+		disabled.removeAll(enabled);
+		return new SelectionJsons.SelectionFields(enabled, disabled, platform == null ? null : platform.id());
 	}
 
 	private static boolean hasActivePack(JsonObject document) {
@@ -240,12 +231,6 @@ public final class Rc7ClientSelectionMigration {
 
 	private static List<String> values(List<String> values) {
 		return values == null ? List.of() : values;
-	}
-
-	private static JsonArray array(List<String> values) {
-		JsonArray array = new JsonArray();
-		for (String value : values) array.add(value);
-		return array;
 	}
 
 	private static List<String> strings(JsonObject document, List<String> keys) {

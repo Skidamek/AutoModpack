@@ -39,33 +39,23 @@ public class HolepunchSocket extends Socket {
 	private volatile TlsRecordCamouflage.Pair trafficCamouflage;
 	private final Object writeLock = new Object();
 
-	public HolepunchSocket(HolepunchConnection connection) {
-		this.connection = Objects.requireNonNull(connection, "connection");
-		this.in = new HolepunchInputStream();
-		this.out = new HolepunchOutputStream();
-	}
-
 	public HolepunchSocket() {
 		this.in = new HolepunchInputStream();
 	}
 
 	public synchronized void setConnection(HolepunchConnection connection) {
-		Objects.requireNonNull(connection, "connection");
-		if (closed) {
-			connection.close();
-			throw new IllegalStateException("HolepunchSocket is closed");
-		}
-		if (this.connection == connection) return;
-		this.connection = connection;
-		this.trafficCamouflage = null;
-		this.out = new HolepunchOutputStream();
-		in.updateReadPause();
+		bind(connection, true);
 	}
 
 	private synchronized void bindOnOpen(HolepunchConnection connection) {
+		bind(connection, false);
+	}
+
+	private void bind(HolepunchConnection connection, boolean throwWhenClosed) {
 		Objects.requireNonNull(connection, "connection");
 		if (closed) {
 			connection.close();
+			if (throwWhenClosed) throw new IllegalStateException("HolepunchSocket is closed");
 			return;
 		}
 		if (this.connection == connection) return;
@@ -104,10 +94,7 @@ public class HolepunchSocket extends Socket {
 
 	CompletionStage<Void> commitTransportUpgrade() {
 		HolepunchConnection activeConnection = connection;
-		if (activeConnection == null) {
-			return CompletableFuture.failedFuture(new IllegalStateException("HolepunchSocket is not connected"));
-		}
-		return activeConnection.commitTransportUpgrade();
+		return activeConnection == null ? CompletableFuture.failedFuture(new IllegalStateException("HolepunchSocket is not connected")) : activeConnection.commitTransportUpgrade();
 	}
 
 	void enableTlsTrafficCamouflage(boolean client) throws SSLKeyException {
@@ -203,7 +190,6 @@ public class HolepunchSocket extends Socket {
 			readTimeoutMillis = timeout;
 		}
 
-		/** Copies a callback-scoped buffer before queuing so the transport can safely reuse its buffer on return. */
 		void feedCopy(ByteBuffer data) {
 			if (!data.hasRemaining() || end) return;
 			byte[] copy = new byte[data.remaining()];
@@ -211,7 +197,6 @@ public class HolepunchSocket extends Socket {
 			feedOwned(ByteBuffer.wrap(copy));
 		}
 
-		/** Queues an already-owned buffer directly without an extra copy. */
 		void feedOwned(ByteBuffer data) {
 			if (!data.hasRemaining() || end) return;
 			queuedBytes.addAndGet(data.remaining());
@@ -220,10 +205,9 @@ public class HolepunchSocket extends Socket {
 		}
 
 		void feedEnd() {
-			if (!end) {
-				end = true;
-				queue.offer(EOF);
-			}
+			if (end) return;
+			end = true;
+			queue.offer(EOF);
 		}
 
 		private synchronized void updateReadPause() {
@@ -256,16 +240,10 @@ public class HolepunchSocket extends Socket {
 				if (end && queue.isEmpty()) return -1;
 
 				try {
-					int timeout = readTimeoutMillis;
-					ByteBuffer next;
-					if (timeout == 0) {
-						next = queue.take();
-					} else {
-						next = queue.poll(timeout, TimeUnit.MILLISECONDS);
-						if (next == null) throw new SocketTimeoutException("Holepunch read timed out");
-					}
+					ByteBuffer next = readTimeoutMillis == 0 ? queue.take() : queue.poll(readTimeoutMillis, TimeUnit.MILLISECONDS);
+					if (next == null) throw new SocketTimeoutException("Holepunch read timed out");
+					// EOF is re-enqueued so any later read observes it immediately after draining.
 					if (next == EOF) {
-						// Re-enqueue so any subsequent read observes EOF immediately after draining.
 						queue.offer(EOF);
 						return -1;
 					}
@@ -317,10 +295,7 @@ public class HolepunchSocket extends Socket {
 		synchronized (writeLock) {
 			HolepunchConnection activeConnection = connection;
 			if (activeConnection == null) throw new IOException("HolepunchSocket is not connected");
-			// The camouflage applies exactly to the raw post-handoff stream era: bytes written
-			// before the transport handoff completes stay plain TLS, bytes written after it are
-			// framed with encrypted record headers. isRaw() flips once and never back, so the
-			// sender-side decision matches the receiver's onRead/onRawRead split byte for byte.
+			// Camouflage starts at the raw post-handoff era; isRaw() flips once, matching onRead/onRawRead byte for byte.
 			TlsRecordCamouflage.Pair camouflage = activeConnection.isRaw() ? trafficCamouflage : null;
 			ByteBuffer outbound = data.duplicate();
 			if (camouflage != null && outbound.hasRemaining()) {
@@ -335,8 +310,7 @@ public class HolepunchSocket extends Socket {
 
 	private static void writeToConnection(HolepunchConnection connection, ByteBuffer data) throws IOException {
 		try {
-			// A write can only stall here if the peer stops draining the socket; surface that inside
-			// the same network window every other wait in the protocol uses.
+			// A write stalls only when the peer stops draining; surface it inside the protocol's network window.
 			connection.write(data).toCompletableFuture().get(NETWORK_TIMEOUT.toSeconds(), TimeUnit.SECONDS);
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();

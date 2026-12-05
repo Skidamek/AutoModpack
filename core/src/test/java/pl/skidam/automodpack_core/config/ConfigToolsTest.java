@@ -44,20 +44,6 @@ class ConfigToolsTest {
 	}
 
 	@Test
-	void readOrCreateOnlyWritesDefaultsWhenAbsent() throws Exception {
-		Path config = temporaryDirectory.resolve("client.json");
-
-		ClientConfigJsons.PendingInstallFields created = ConfigTools.readOrCreate(config, ClientConfigJsons.PendingInstallFields.class, ClientConfigJsons.PendingInstallFields::new);
-		assertEquals("", created.modpackId);
-		assertTrue(Files.isRegularFile(config));
-
-		String existing = "{\"modpackId\":\"preserve\"}";
-		Files.writeString(config, existing, StandardCharsets.UTF_8);
-		assertEquals("preserve", ConfigTools.readOrCreate(config, ClientConfigJsons.PendingInstallFields.class, ClientConfigJsons.PendingInstallFields::new).modpackId);
-		assertEquals(existing, Files.readString(config, StandardCharsets.UTF_8));
-	}
-
-	@Test
 	void writeAtomicReplacesExistingConfiguration() throws Exception {
 		Path config = temporaryDirectory.resolve("client.json");
 		Files.writeString(config, "not-json", StandardCharsets.UTF_8);
@@ -136,62 +122,42 @@ class ConfigToolsTest {
 	}
 
 	@Test
-	void durableEnumsAreExactWhileTheHumanParserForgivesCase() {
+	void durableEnumsAreExactWhileHumanMigrationForgivesCase() {
 		// Durable state is a tripwire: a stored "holepunch" where it wrote "HOLEPUNCH" is corruption and must fail.
 		assertThrows(ConfigTools.ConfigException.class, () -> ConfigTools.parse("{\"connection-mode\": \"holepunch\"}", ServerConfigJsons.ServerConfigFieldsV3.class));
 		assertThrows(ConfigTools.ConfigException.class, () -> ConfigTools.parse("{\"selection\": \"Recommended\"}", ServerConfigJsons.GroupDeclaration.class));
 
-		// A human types configs by hand, so the human-facing reader forgives case without forgiving membership.
-		assertEquals(ModpackConnectionMode.HOLEPUNCH, ConfigTools.parseHuman("{\"connection-mode\": \"holepunch\"}", ServerConfigJsons.ServerConfigFieldsV3.class).connectionMode);
-		assertEquals(GroupSelectionMode.RECOMMENDED, ConfigTools.parseHuman("{\"selection\": \"Recommended\"}", ServerConfigJsons.GroupDeclaration.class).selection);
+		// A human types legacy configs by hand, so the migration reader forgives case without forgiving membership.
 		assertEquals(ModpackConnectionMode.HOLEPUNCH, ConfigTools.enumConstant(ModpackConnectionMode.class, "holepunch"));
 		assertEquals(ModpackConnectionMode.HOLEPUNCH, ConfigTools.enumConstant(ModpackConnectionMode.class, "Holepunch"));
 		assertEquals(GroupSelectionMode.RECOMMENDED, ConfigTools.enumConstant(GroupSelectionMode.class, "Recommended"));
 		assertThrows(ConfigTools.ConfigException.class, () -> ConfigTools.enumConstant(ModpackConnectionMode.class, "holepunchs"));
-		assertThrows(ConfigTools.ConfigException.class, () -> ConfigTools.parseHuman("{\"connection-mode\": \"holepunchs\"}", ServerConfigJsons.ServerConfigFieldsV3.class));
 	}
 
 	@Test
-	void unknownTopLevelAndNestedKeysAreCollected() {
+	void unknownTopLevelKeysAreCollected() {
 		String json = """
 				{
 				  "syncedfile": "typo",
-				  "modpack": {
-				    "unknown-pack-opt": true,
-				    "categories": {
-				      "shaders": {
-				        "bogus-cat": 1
-				      }
-				    },
-				    "groups": {
-				      "main": {"syncedfile": "typo"},
-				      "extra": {"displayName": "Extra", "bogus": true}
-				    }
-				  }
+				  "modpack": {"name": "pack"}
 				}
 				""";
 
-		assertEquals(List.of("syncedfile", "modpack.unknown-pack-opt", "modpack.categories.shaders.bogus-cat", "modpack.groups.main.syncedfile",
-				"modpack.groups.extra.displayName", "modpack.groups.extra.bogus"), ConfigTools.unknownKeys(json, ServerConfigJsons.ServerConfigFieldsV3.class));
+		assertEquals(List.of("syncedfile"), ConfigTools.unknownKeys(json, ServerConfigJsons.ServerConfigFieldsV3.class));
 	}
 
 	@Test
-	void repeatedUnknownKeyScansAgreeDespiteTheCachedFieldMaps() {
+	void repeatedUnknownKeyScansAgreeDespiteTheCachedFieldNames() {
 		String json = """
 				{
 				  "syncedfile": "typo",
-				  "modpack": {
-				    "groups": {
-				      "main": {"syncedfile": "typo"},
-				      "extra": {"displayName": "Extra", "bogus": true}
-				    }
-				  }
+				  "modpack": {"name": "pack"}
 				}
 				""";
 
 		List<String> first = ConfigTools.unknownKeys(json, ServerConfigJsons.ServerConfigFieldsV3.class);
 		List<String> second = ConfigTools.unknownKeys(json, ServerConfigJsons.ServerConfigFieldsV3.class);
-		assertEquals(List.of("syncedfile", "modpack.groups.main.syncedfile", "modpack.groups.extra.displayName", "modpack.groups.extra.bogus"), first);
+		assertEquals(List.of("syncedfile"), first);
 		assertEquals(first, second);
 	}
 
@@ -207,7 +173,7 @@ class ConfigToolsTest {
 		String json = "{\"bind-port\": \"x\"}";
 		Files.writeString(config, json, StandardCharsets.UTF_8);
 
-		assertThrows(ConfigTools.ConfigException.class, () -> ConfigTools.readOrCreate(config, ServerConfigJsons.ServerConfigFieldsV3.class, ServerConfigJsons.ServerConfigFieldsV3::new));
+		assertThrows(ConfigTools.ConfigException.class, () -> ConfigTools.read(config, ServerConfigJsons.ServerConfigFieldsV3.class));
 		assertEquals(json, Files.readString(config, StandardCharsets.UTF_8));
 	}
 
@@ -239,26 +205,6 @@ class ConfigToolsTest {
 		try (var leftovers = Files.list(temporaryDirectory)) {
 			assertEquals(0, leftovers.filter(entry -> entry.getFileName().toString().contains(".corrupt-")).count());
 		}
-	}
-
-	@Test
-	void readCachedDeletesUnusableContentWithoutSettingItAside() throws Exception {
-		Path missing = temporaryDirectory.resolve("missing.json");
-		assertTrue(ConfigTools.readCached(missing, StateDocument.class, "Test cache", StateDocument::validated).isEmpty());
-		assertFalse(Files.exists(missing));
-
-		Path unusable = temporaryDirectory.resolve("cache.json");
-		Files.writeString(unusable, "{\"value\": -1}", StandardCharsets.UTF_8);
-		assertTrue(ConfigTools.readCached(unusable, StateDocument.class, "Test cache", StateDocument::validated).isEmpty());
-		assertFalse(Files.exists(unusable));
-		try (var leftovers = Files.list(temporaryDirectory)) {
-			assertEquals(0, leftovers.filter(entry -> entry.getFileName().toString().contains(".corrupt-")).count());
-		}
-
-		Path directory = temporaryDirectory.resolve("cache-dir.json");
-		Files.createDirectory(directory);
-		assertTrue(ConfigTools.readCached(directory, StateDocument.class, "Test cache", StateDocument::validated).isEmpty());
-		assertFalse(Files.exists(directory));
 	}
 
 	@Test

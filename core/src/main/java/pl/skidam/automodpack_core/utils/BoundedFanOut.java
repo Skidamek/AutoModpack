@@ -34,7 +34,7 @@ public final class BoundedFanOut {
 			return results;
 		}
 		AtomicBoolean failed = new AtomicBoolean();
-		ExecutorService pool = Executors.newFixedThreadPool(threads, new CustomThreadFactoryBuilder().setNameFormat(threadName + "-%d").setDaemon(true).build());
+		ExecutorService pool = Executors.newFixedThreadPool(threads, Threads.daemon(threadName + "-%d"));
 		try {
 			List<Future<O>> futures = new ArrayList<>(inputs.size());
 			for (I input : inputs) {

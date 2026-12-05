@@ -37,7 +37,7 @@ class PlatformCacheTest {
 		Path cacheFile = temporaryDirectory.resolve("platform-cache.bin");
 		try (PlatformCache cache = PlatformCache.open(cacheFile)) {
 			cache.putModrinth(SHA1, modrinth("client_and_server"), "https://modrinth.com/mod/example");
-			cache.putCurseForge(SHA1, new CurseForgeAPI("https://api.curseforge.com/v1/fingerprints", "https://example/a.jar", "1.0", "a.jar", "1", "release", "123", SHA1, 1, "https://example"));
+			cache.putCurseForge(SHA1, new CurseForgeAPI("https://example/a.jar", "1.0", "a.jar", "1", SHA1, 1, "https://example"));
 		}
 
 		Path copied = temporaryDirectory.resolve("platform-cache-copy.bin");
@@ -68,6 +68,6 @@ class PlatformCacheTest {
 	}
 
 	private static ModrinthAPI modrinth(String environment) {
-		return new ModrinthAPI("mod", null, "https://cdn.example/a.jar", "1.0.0", "a.jar", 1L, "release", SHA1, environment);
+		return new ModrinthAPI("mod", "https://cdn.example/a.jar", "1.0.0", "a.jar", 1L, SHA1, environment);
 	}
 }

@@ -111,7 +111,7 @@ class FetchManagerTest {
 
 	@Test
 	void aCurseForgeListingWithoutADownloadUrlVerifiesWithoutBecomingASource() throws Exception {
-		CurseForgeAPI listed = new CurseForgeAPI(null, null, "A 1.2.3", "a.jar", "123", "release", MURMUR, SHA1, 7, "https://www.curseforge.com/minecraft/mc-mods/a-mod");
+		CurseForgeAPI listed = new CurseForgeAPI(null, "A 1.2.3", "a.jar", "123", SHA1, 7, "https://www.curseforge.com/minecraft/mc-mods/a-mod");
 		FetchManager.Lookups lookups = new FetchManager.Lookups(sha1s -> List.of(), ids -> Map.of(), hashes -> List.of(listed));
 		try (PlatformCache cache = PlatformCache.open(temporaryDirectory)) {
 			FetchManager manager = new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache, lookups);
@@ -127,7 +127,7 @@ class FetchManagerTest {
 
 	@Test
 	void aCachedListingVerifiesTheNextLookupWithoutAskingThePlatforms() throws Exception {
-		CurseForgeAPI listed = new CurseForgeAPI(null, null, "A 1.2.3", "a.jar", "123", "release", MURMUR, SHA1, 7, "https://www.curseforge.com/minecraft/mc-mods/a-mod");
+		CurseForgeAPI listed = new CurseForgeAPI(null, "A 1.2.3", "a.jar", "123", SHA1, 7, "https://www.curseforge.com/minecraft/mc-mods/a-mod");
 		FetchManager.Lookups listing = new FetchManager.Lookups(sha1s -> List.of(), ids -> Map.of(), hashes -> List.of(listed));
 		try (PlatformCache cache = PlatformCache.open(temporaryDirectory)) {
 			new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache, listing).fetchAsync().join();
@@ -176,7 +176,7 @@ class FetchManagerTest {
 
 	@Test
 	void aModrinthHitIsBothAListingAndASource() throws Exception {
-		ModrinthAPI hit = new ModrinthAPI("aaaa1111", null, "http://cdn.example/a.jar", "1.2.3", "a.jar", 123, "release", SHA1);
+		ModrinthAPI hit = new ModrinthAPI("aaaa1111", "http://cdn.example/a.jar", "1.2.3", "a.jar", 123, SHA1);
 		FetchManager.Lookups lookups = new FetchManager.Lookups(sha1s -> List.of(hit), ids -> Map.of("aaaa1111", "a-mod"), hashes -> List.of());
 		try (PlatformCache cache = PlatformCache.open(temporaryDirectory)) {
 			FetchManager manager = new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache, lookups);

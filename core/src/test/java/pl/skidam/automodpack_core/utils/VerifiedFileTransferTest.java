@@ -46,11 +46,11 @@ class VerifiedFileTransferTest {
 		String hash = HashUtils.getHash(source);
 		long size = Files.size(source);
 
-		assertTrue(VerifiedFileTransfer.copyCreateOnly(source, target, size, hash));
+		assertTrue(VerifiedFileTransfer.copyCreateOnly(source, target, size, hash, null));
 		assertFalse(Files.isSameFile(source, target));
-		assertFalse(VerifiedFileTransfer.copyCreateOnly(source, target, size, hash));
+		assertFalse(VerifiedFileTransfer.copyCreateOnly(source, target, size, hash, null));
 		Files.writeString(target, "different", StandardCharsets.UTF_8);
-		assertThrows(IOException.class, () -> VerifiedFileTransfer.copyCreateOnly(source, target, size, hash));
+		assertThrows(IOException.class, () -> VerifiedFileTransfer.copyCreateOnly(source, target, size, hash, null));
 		assertEquals("different", Files.readString(target, StandardCharsets.UTF_8));
 	}
 
@@ -61,13 +61,13 @@ class VerifiedFileTransferTest {
 		String hash = HashUtils.getHash(source);
 		long size = Files.size(source);
 
-		assertTrue(VerifiedFileTransfer.copyAtomicImmutable(source, target, size, hash));
+		assertTrue(VerifiedFileTransfer.copyAtomicImmutable(source, target, size, hash, null));
 		assertTrue(ImmutableFiles.isProtected(target));
 		ImmutableFiles.protect(target);
 		assertTrue(ImmutableFiles.isProtected(target));
 		ImmutableFiles.allowOwnerWrite(target);
 		Files.writeString(target, "corrupt", StandardCharsets.UTF_8);
-		assertTrue(VerifiedFileTransfer.copyAtomicImmutable(source, target, size, hash));
+		assertTrue(VerifiedFileTransfer.copyAtomicImmutable(source, target, size, hash, null));
 		assertTrue(FileIntegrity.matches(target, size, hash));
 		assertTrue(ImmutableFiles.isProtected(target));
 	}
@@ -83,7 +83,7 @@ class VerifiedFileTransferTest {
 			String hash = HashUtils.getHash(source);
 			long size = Files.size(source);
 
-			VerifiedFileTransfer.promoteAtomic(source, target, size, hash);
+			VerifiedFileTransfer.promoteAtomic(source, target, size, hash, null);
 
 			assertFalse(Files.exists(source));
 			assertTrue(FileIntegrity.matches(target, size, hash));
@@ -307,7 +307,7 @@ class VerifiedFileTransferTest {
 		String hash = HashUtils.getHash(source);
 		long size = Files.size(source);
 
-		assertThrows(IOException.class, () -> VerifiedFileTransfer.promoteAtomic(source, targetParent.resolve("target"), size, hash));
+		assertThrows(IOException.class, () -> VerifiedFileTransfer.promoteAtomic(source, targetParent.resolve("target"), size, hash, null));
 		assertTrue(Files.exists(source));
 		ImmutableFiles.deleteIfExists(source);
 	}
@@ -320,11 +320,11 @@ class VerifiedFileTransferTest {
 		long size = Files.size(source);
 
 		assertThrows(VerifiedFileTransfer.VerificationMismatchException.class,
-				() -> VerifiedFileTransfer.promoteAtomic(source, target, size, "0000000000000000000000000000000000000000"));
+				() -> VerifiedFileTransfer.promoteAtomic(source, target, size, "0000000000000000000000000000000000000000", null));
 		assertFalse(Files.exists(target));
 		assertTrue(Files.exists(source));
 
-		VerifiedFileTransfer.promoteAtomic(source, target, size, hash);
+		VerifiedFileTransfer.promoteAtomic(source, target, size, hash, null);
 		assertTrue(FileIntegrity.matches(target, size, hash));
 	}
 

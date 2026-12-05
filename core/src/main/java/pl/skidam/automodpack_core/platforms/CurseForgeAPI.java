@@ -4,7 +4,6 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.URL;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -25,8 +24,7 @@ import com.google.gson.JsonParser;
 import pl.skidam.automodpack_core.utils.HttpClientPool;
 
 @SuppressWarnings("deprecation")
-public record CurseForgeAPI(String requestUrl, String downloadUrl, String fileVersion, String fileName, String fileSize, String releaseType, String murmurHash,
-		String sha1Hash, int modId, String projectPageUrl) {
+public record CurseForgeAPI(String downloadUrl, String fileVersion, String fileName, String fileSize, String sha1Hash, int modId, String projectPageUrl) {
 	private static final Logger LOGGER = LogManager.getLogger(CurseForgeAPI.class);
 
 	private static final String KEY = "JDJhJDEwJHNrbDRkNFkyTVI2Yy5uWmhWM3VWSy5HQmVLZDNNTDRSS3lNbnM4RFpxajkxSGpmL0hZcmNT";
@@ -52,10 +50,7 @@ public record CurseForgeAPI(String requestUrl, String downloadUrl, String fileVe
 		return getModInfosFromFingerPrints(BASE_URL, TrustedEndpoint.PRODUCTION, hashes);
 	}
 
-	/**
-	 * The request base url and the endpoint the key is provisioned for travel together, so the pin always holds; tests point both at a local
-	 * server. Every requested fingerprint CurseForge does not match is matched against nothing; null means the platform could not be asked.
-	 */
+	/** The request base url and the endpoint the key is provisioned for travel together, so the pin always holds; tests point both at a local server. */
 	public static List<CurseForgeAPI> getModInfosFromFingerPrints(String baseUrl, TrustedEndpoint endpoint, Map<String, String> hashes) {
 		if (hashes == null || hashes.isEmpty()) return List.of();
 		return PlatformBatches.ask("CurseForge", new ArrayList<>(hashes.entrySet()), batch -> {
@@ -124,16 +119,6 @@ public record CurseForgeAPI(String requestUrl, String downloadUrl, String fileVe
 		}
 
 		JsonObject fileJson = JSONObject.get("file").getAsJsonObject();
-
-		// https://docs.curseforge.com/?java#tocS_FileReleaseType
-		int releaseTypeInt = fileJson.get("releaseType").getAsInt();
-		String releaseType = switch (releaseTypeInt) {
-			case 1 -> "release";
-			case 2 -> "beta";
-			case 3 -> "alpha";
-			default -> null;
-		};
-
 		JsonArray fileHashes = fileJson.getAsJsonArray("hashes");
 
 		String sha1 = null;
@@ -163,10 +148,9 @@ public record CurseForgeAPI(String requestUrl, String downloadUrl, String fileVe
 		String fileName = fileJson.get("fileName").getAsString();
 		String fileVersion = fileJson.get("displayName").isJsonNull() ? null : fileJson.get("displayName").getAsString();
 		String fileSize = String.valueOf(fileJson.get("fileLength").getAsLong());
-		String murmur = hashes.get(sha1);
 		int modId = fileJson.has("modId") && !fileJson.get("modId").isJsonNull() ? fileJson.get("modId").getAsInt() : 0;
 
-		return new CurseForgeAPI(null, downloadUrl, fileVersion, fileName, fileSize, releaseType, murmur, sha1, modId, null);
+		return new CurseForgeAPI(downloadUrl, fileVersion, fileName, fileSize, sha1, modId, null);
 	}
 
 	/** Listed projects keyed by mod id; the page url may be null. Null means the bulk lookup failed, which costs the pages but never the confirmed fingerprint hits. */
@@ -201,7 +185,7 @@ public record CurseForgeAPI(String requestUrl, String downloadUrl, String fileVe
 	}
 
 	private CurseForgeAPI withProjectPageUrl(String url) {
-		return new CurseForgeAPI(requestUrl, downloadUrl, fileVersion, fileName, fileSize, releaseType, murmurHash, sha1Hash, modId, url);
+		return new CurseForgeAPI(downloadUrl, fileVersion, fileName, fileSize, sha1Hash, modId, url);
 	}
 
 	private static JsonObject murmurRequest(List<String> murmurHashes) {
@@ -219,7 +203,7 @@ public record CurseForgeAPI(String requestUrl, String downloadUrl, String fileVe
 		Map<String, String> headers = Map.of("Content-Type", "application/json", "Accept", "application/json", "x-api-key", summonKey());
 		byte[] body = requestBody.toString().getBytes(StandardCharsets.UTF_8);
 		// The key must never see a redirect target, so this request never follows one.
-		HttpResponse<byte[]> response = HttpClientPool.request(requestUrl, headers, body, false);
+		HttpClientPool.Response response = HttpClientPool.request(requestUrl, headers, body, false);
 		int code = response.statusCode();
 		if (code == 200) return parseObject(response.body());
 		if (code == 401) throw new IOException("CurseForge API authorization failed with HTTP 401");

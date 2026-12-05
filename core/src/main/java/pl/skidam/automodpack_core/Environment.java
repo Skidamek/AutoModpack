@@ -11,7 +11,8 @@ import pl.skidam.automodpack_core.loader.LoaderManagerService.ModPlatform;
  * Installed once by {@link Preload}; the facts never change afterwards, so a reader cannot observe a half-seeded
  * environment. Reading the facts before the install throws instead of returning null.
  */
-public final class Environment {
+public record Environment(EnvironmentType side, ModPlatform platform, String loader, String mcVersion, String loaderVersion, String modVersion, boolean development, Path thisModJar,
+		boolean runsBeforeModsDiscovery, long preloadTime) {
 	public enum Phase {
 		/** Preload has not started; the loader's own early-launch environment is still the only source of facts. */
 		NOT_STARTED,
@@ -23,31 +24,6 @@ public final class Environment {
 
 	private static volatile Phase phase = Phase.NOT_STARTED;
 	private static volatile Environment current;
-
-	private final EnvironmentType side;
-	private final ModPlatform platform;
-	private final String loader;
-	private final String mcVersion;
-	private final String loaderVersion;
-	private final String modVersion;
-	private final boolean development;
-	private final Path thisModJar;
-	private final boolean runsBeforeModsDiscovery;
-	private final long preloadTime;
-
-	private Environment(EnvironmentType side, ModPlatform platform, String loader, String mcVersion, String loaderVersion, String modVersion, boolean development, Path thisModJar, boolean runsBeforeModsDiscovery,
-			long preloadTime) {
-		this.side = side;
-		this.platform = platform;
-		this.loader = loader;
-		this.mcVersion = mcVersion;
-		this.loaderVersion = loaderVersion;
-		this.modVersion = modVersion;
-		this.development = development;
-		this.thisModJar = thisModJar;
-		this.runsBeforeModsDiscovery = runsBeforeModsDiscovery;
-		this.preloadTime = preloadTime;
-	}
 
 	/** Marks the start of prelaunch, before the facts are gathered: loaders read the phase while {@link Preload} asks them for versions. */
 	public static void beginPrelaunch() {
@@ -81,10 +57,6 @@ public final class Environment {
 		return phase == Phase.PRELAUNCH;
 	}
 
-	public static Phase phase() {
-		return phase;
-	}
-
 	public static Environment current() {
 		Environment environment = current;
 		if (environment == null) throw new IllegalStateException("The AutoModpack environment is not installed yet: Preload must run before anything reads the process environment");
@@ -99,13 +71,13 @@ public final class Environment {
 	/** True when a loader environment exists and it declared a side; a detached helper and a test environment do not. */
 	public static boolean sideKnown() {
 		Environment environment = current;
-		return environment != null && environment.side != null;
+		return environment != null && environment.side() != null;
 	}
 
 	/** The process side, or null when no loader environment exists; the data-root resolver and client storage accept that. */
 	public static EnvironmentType sideOrNull() {
 		Environment environment = current;
-		return environment == null ? null : environment.side;
+		return environment == null ? null : environment.side();
 	}
 
 	public boolean isServer() {
@@ -114,41 +86,5 @@ public final class Environment {
 
 	public boolean isClient() {
 		return side == EnvironmentType.CLIENT;
-	}
-
-	public ModPlatform platform() {
-		return platform;
-	}
-
-	public String loader() {
-		return loader;
-	}
-
-	public String mcVersion() {
-		return mcVersion;
-	}
-
-	public String loaderVersion() {
-		return loaderVersion;
-	}
-
-	public String modVersion() {
-		return modVersion;
-	}
-
-	public boolean development() {
-		return development;
-	}
-
-	public Path thisModJar() {
-		return thisModJar;
-	}
-
-	public boolean runsBeforeModsDiscovery() {
-		return runsBeforeModsDiscovery;
-	}
-
-	public long preloadTime() {
-		return preloadTime;
 	}
 }

@@ -6,13 +6,13 @@ import java.util.HexFormat;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.UUID;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
+import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.google.gson.JsonPrimitive;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.ConfigTools;
@@ -25,17 +25,11 @@ import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
-/**
- * The single write-ahead record for one client update. It carries the reviewed {@link UpdatePlan} itself - the one
- * durable spelling of what this update means - plus the transactional context the plan cannot know (the observed
- * client state it was planned against, the selection intents, the target's ledger) and the execution result. The
- * execution phase is not part of it: {@link UpdateJournal} owns that, one file, one carrier.
- */
+/** The single write-ahead record: the reviewed plan, the context it was planned against, and the execution result. */
 public final class UpdateTransaction {
 	public static final int CURRENT_SCHEMA_VERSION = 4;
 	/** Schema 3 journals carry no plan digest and still replay exactly as they did before the seal. */
 	public static final int MIN_SUPPORTED_SCHEMA_VERSION = 3;
-
 	public int schemaVersion;
 	public String transactionId;
 	public Purpose purpose;
@@ -56,7 +50,6 @@ public final class UpdateTransaction {
 	public String resultOperation;
 	public String resultPath;
 	public String resultMessage;
-
 	public UpdateTransaction() {}
 
 	static UpdateTransaction validated(UpdateTransaction transaction) {
@@ -87,18 +80,8 @@ public final class UpdateTransaction {
 		if (!plan.packTarget().equals(target.packTarget())) throw new IllegalArgumentException("Plan and selected target generation identities disagree");
 		if (!plan.packTarget().equals(PackTarget.fromFlat(target.flatTarget())))
 			throw new IllegalArgumentException("Plan and selected flat target generation identities disagree");
-
-		UpdateTransaction transaction = base(Purpose.MODPACK_UPDATE);
-		fillGeneration(transaction, plan.packTarget(), target.document().ownershipLedger());
-		transaction.expectedPriorSelection = SelectionJsons.SelectionFields.from(target.expectedPriorIntent());
-		SelectionIntent targetIntent = target.selection().intent().withPlatform(target.platform());
-		transaction.targetSelection = SelectionJsons.SelectionFields.from(targetIntent);
-		transaction.overlayDigest = overlayDigest == null ? "" : overlayDigest;
-		transaction.expectedClientConfig = plannedAgainst.clientConfig();
-		transaction.expectedInstalledLedger = plannedAgainst.installedLedger();
-		transaction.plan = plan;
-		transaction.planDigest = planDigest(plan);
-		return transaction;
+		return build(Purpose.MODPACK_UPDATE, plan, target.packTarget(), target.document().ownershipLedger(), target.expectedPriorIntent(),
+				target.selection().intent().withPlatform(target.platform()), overlayDigest, plannedAgainst);
 	}
 
 	public static UpdateTransaction createRemoval(UpdatePlan plan, ClientPlatform platform, SelectionIntent expectedPriorIntent, String overlayDigest, PlannedAgainst plannedAgainst) {
@@ -125,10 +108,15 @@ public final class UpdateTransaction {
 			String overlayDigest, PlannedAgainst plannedAgainst) {
 		Objects.requireNonNull(plan, "plan");
 		OwnershipLedger ledger = OwnershipLedger.fromFields(Objects.requireNonNull(plannedAgainst.installedLedger(), "plannedAgainst.installedLedger"));
+		return build(purpose, plan, plan.packTarget(), ledger, expectedPriorIntent, new SelectionIntent(Set.of(), Set.of(), platform), overlayDigest, plannedAgainst);
+	}
+
+	private static UpdateTransaction build(Purpose purpose, UpdatePlan plan, PackTarget target, OwnershipLedger ledger, SelectionIntent prior, SelectionIntent targetIntent,
+			String overlayDigest, PlannedAgainst plannedAgainst) {
 		UpdateTransaction transaction = base(purpose);
-		fillGeneration(transaction, plan.packTarget(), ledger);
-		transaction.expectedPriorSelection = SelectionJsons.SelectionFields.from(expectedPriorIntent);
-		transaction.targetSelection = SelectionJsons.SelectionFields.from(new SelectionIntent(Set.of(), Set.of(), platform));
+		fillGeneration(transaction, target, ledger);
+		transaction.expectedPriorSelection = SelectionJsons.SelectionFields.from(prior);
+		transaction.targetSelection = SelectionJsons.SelectionFields.from(targetIntent);
 		transaction.overlayDigest = overlayDigest == null ? "" : overlayDigest;
 		transaction.expectedClientConfig = plannedAgainst.clientConfig();
 		transaction.expectedInstalledLedger = plannedAgainst.installedLedger();
@@ -137,48 +125,23 @@ public final class UpdateTransaction {
 		return transaction;
 	}
 
-	/** The one canonical seal of a durable plan: its persisted shape with object members sorted, so field order cannot change it. */
+	/** The one canonical seal of a durable plan: its persisted shape with object members sorted. */
 	public static String planDigest(UpdatePlan plan) {
 		Objects.requireNonNull(plan, "plan");
-		StringBuilder canonical = new StringBuilder();
-		appendCanonical(JsonParser.parseString(ConfigTools.COMPACT.toJson(plan)), canonical);
-		return HashUtils.sha1(canonical.toString());
+		return HashUtils.sha1(canonical(JsonParser.parseString(ConfigTools.COMPACT.toJson(plan))).toString());
 	}
 
-	private static void appendCanonical(JsonElement element, StringBuilder out) {
-		if (element == null || element.isJsonNull()) {
-			out.append("null");
-			return;
-		}
-		if (element.isJsonObject()) {
-			out.append('{');
-			Map<String, JsonElement> sorted = new TreeMap<>();
-			for (Map.Entry<String, JsonElement> entry : element.getAsJsonObject().entrySet()) sorted.put(entry.getKey(), entry.getValue());
-			boolean first = true;
-			for (Map.Entry<String, JsonElement> entry : sorted.entrySet()) {
-				if (!first) out.append(',');
-				first = false;
-				out.append(quote(entry.getKey())).append(':');
-				appendCanonical(entry.getValue(), out);
-			}
-			out.append('}');
-			return;
-		}
+	private static JsonElement canonical(JsonElement element) {
+		if (element == null || element.isJsonNull()) return JsonNull.INSTANCE;
 		if (element.isJsonArray()) {
-			out.append('[');
-			JsonArray array = element.getAsJsonArray();
-			for (int index = 0; index < array.size(); index++) {
-				if (index > 0) out.append(',');
-				appendCanonical(array.get(index), out);
-			}
-			out.append(']');
-			return;
+			JsonArray out = new JsonArray();
+			for (JsonElement item : element.getAsJsonArray()) out.add(canonical(item));
+			return out;
 		}
-		out.append(element.toString());
-	}
-
-	private static String quote(String value) {
-		return new JsonPrimitive(value).toString();
+		if (!element.isJsonObject()) return element;
+		JsonObject out = new JsonObject();
+		element.getAsJsonObject().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> out.add(entry.getKey(), canonical(entry.getValue())));
+		return out;
 	}
 
 	/** The pending work must be able to rebuild its target generation offline, so every transaction carries its target's exact ledger. */
@@ -200,21 +163,8 @@ public final class UpdateTransaction {
 		return plan;
 	}
 
-	public String modpackId() {
-		return plan().modpackId();
-	}
-
-	public PackTarget packTarget() {
-		return plan().packTarget();
-	}
-
 	public ClientPlatform platform() {
 		return targetSelection == null || targetSelection.platform == null ? null : ClientPlatform.parse(targetSelection.platform);
-	}
-
-	/** The installed projection this plan was planned against, or null when the plan saw no installed generation. */
-	public OwnershipLedger expectedInstalled() {
-		return expectedInstalledLedger == null ? null : OwnershipLedger.fromFields(expectedInstalledLedger);
 	}
 
 	public SelectionIntent expectedPriorIntent() {

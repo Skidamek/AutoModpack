@@ -1,7 +1,6 @@
 package pl.skidam.automodpack_core.utils;
 
 import java.io.IOException;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -36,7 +35,7 @@ public final class FetchCache {
 	private static final Logger LOGGER = LogManager.getLogger(FetchCache.class);
 
 	public static final Duration MAX_AGE = Duration.ofHours(6);
-	private static final ExecutorService FETCHES = Executors.newCachedThreadPool(new CustomThreadFactoryBuilder().setNameFormat("AutoModpackFetchCache-%d").setDaemon(true).build());
+	private static final ExecutorService FETCHES = Executors.newCachedThreadPool(Threads.daemon("AutoModpackFetchCache-%d"));
 	private static volatile FetchCache shared = new FetchCache(null);
 
 	private final Path directory;
@@ -121,7 +120,7 @@ public final class FetchCache {
 	private static <T> String attempt(String url, Function<byte[], T> parse, CompletableFuture<byte[]> winner) {
 		try {
 			// Revocation data repairs itself: the blocklist must never be able to block the fetch that updates it.
-			HttpResponse<byte[]> response = HttpClientPool.requestForRevocationData(url, Map.of(), null);
+			HttpClientPool.Response response = HttpClientPool.requestForRevocationData(url, Map.of(), null);
 			if (response.statusCode() < 200 || response.statusCode() >= 300) return "HTTP " + response.statusCode();
 			if (parseQuietly(response.body(), parse) == null) return "an unusable body";
 			winner.complete(response.body());

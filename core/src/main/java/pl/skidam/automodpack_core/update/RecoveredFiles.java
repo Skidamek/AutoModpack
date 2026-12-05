@@ -17,21 +17,16 @@ import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.OsPaths;
 
-/**
- * Human-facing recovered copies. The one path is {@code automodpack/recovered/{dir}/{stem}-{claim8}{ext}}: original
- * folders stay, and the claim is part of the file name so two preserved files that shared a live path never collide.
- */
+/** Human-facing recovered copies at {@code automodpack/recovered/{dir}/{stem}-{claim8}{ext}}. */
 public final class RecoveredFiles {
 	private static final Logger LOGGER = LogManager.getLogger(RecoveredFiles.class);
 	private static final int CLAIM_NAME = 8;
-
 	private RecoveredFiles() {}
 
 	public static Path directory(ClientStorage storage) {
 		return Objects.requireNonNull(storage, "storage").recoveredDirectory();
 	}
 
-	/** The recovered path for this claim, without checking whether the OS can publish it. */
 	public static Path path(ClientStorage storage, String originalPath, String claimId) {
 		String canonical = LogicalPath.requireCanonical(originalPath);
 		String id = HashUtils.normalizeSha1(claimId);
@@ -47,7 +42,6 @@ public final class RecoveredFiles {
 		return destination;
 	}
 
-	/** {@link #path} after the publishable-path tripwire. Occupied destinations are the caller's problem. */
 	public static Path destination(ClientStorage storage, String originalPath, String claimId) throws IOException {
 		Path destination = path(storage, originalPath, claimId);
 		FileTrees.requireNoSymbolicLinkDescendants(storage.gameDirectory(), destination, "recovered copy", FileTrees.RootTrust.PLAYER_CONFIGURED, storage.playerRedirects());
@@ -55,10 +49,6 @@ public final class RecoveredFiles {
 		return destination;
 	}
 
-	/**
-	 * Durably keeps a displaced projection file whose bytes CAS does not hold under {@code automodpack/recovered/}.
-	 * Returns the kept path, or null when an identical copy is already present.
-	 */
 	static Path keepProjectionFile(ClientStorage storage, Path source, String logicalPath, String sha1, long size) throws IOException {
 		Path kept = destination(storage, logicalPath, sha1);
 		if (Files.isRegularFile(kept, LinkOption.NOFOLLOW_LINKS) && Files.size(kept) == size) return null;

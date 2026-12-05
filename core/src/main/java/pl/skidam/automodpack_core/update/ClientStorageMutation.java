@@ -14,16 +14,13 @@ import java.util.concurrent.locks.ReentrantLock;
 /** Serializes every durable mutation of one game directory across threads and processes. */
 public final class ClientStorageMutation {
 	private static final ConcurrentHashMap<Path, ReentrantLock> JVM_LOCKS = new ConcurrentHashMap<>();
-	/** Values read under the outermost hold; the lock keeps every other writer out until it ends, so they stay current until then. */
 	private static final ConcurrentHashMap<Path, Map<Class<?>, Object>> HELD_VALUES = new ConcurrentHashMap<>();
-
 	private ClientStorageMutation() {}
 
 	public static <T> T run(ClientStorage storage, Operation<T> operation) throws IOException {
 		return run(storage.mutationLockFile(), operation);
 	}
 
-	/** The same lock named by its file, for stores that hold only their own paths. */
 	static <T> T run(Path lockFile, Operation<T> operation) throws IOException {
 		// One key per physical file: a second key for the same file would make this JVM's own FileLock overlap.
 		Path path = lockFile.toAbsolutePath().normalize();
@@ -41,14 +38,12 @@ public final class ClientStorageMutation {
 		}
 	}
 
-	/** The value kept for this hold, or null when the calling thread does not hold the lock or kept nothing. */
 	static <V> V held(ClientStorage storage, Class<V> type) {
 		Path path = heldPath(storage);
 		Map<Class<?>, Object> values = path == null ? null : HELD_VALUES.get(path);
 		return values == null ? null : type.cast(values.get(type));
 	}
 
-	/** Keeps {@code value} until the outermost hold ends; does nothing when the calling thread does not hold the lock. */
 	static <V> void keep(ClientStorage storage, Class<V> type, V value) {
 		Path path = heldPath(storage);
 		if (path == null) return;
@@ -62,7 +57,6 @@ public final class ClientStorageMutation {
 		ReentrantLock jvmLock = JVM_LOCKS.get(path);
 		return jvmLock != null && jvmLock.isHeldByCurrentThread() ? path : null;
 	}
-
 	@FunctionalInterface
 	public interface Operation<T> {
 		T run() throws IOException;

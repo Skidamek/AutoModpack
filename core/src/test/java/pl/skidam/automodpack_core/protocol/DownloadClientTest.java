@@ -109,28 +109,6 @@ class DownloadClientTest {
 	}
 
 	@Test
-	void recognizesOnlyGenuinelySelfSignedCertificates() throws Exception {
-		X509Certificate selfSigned = NetUtils.selfSign(NetUtils.generateKeyPair());
-		KeyPair issuerKeyPair = NetUtils.generateKeyPair();
-		X509Certificate issuer = NetUtils.selfSign(issuerKeyPair);
-		X509Certificate issued = issueCertificate(new X500Name(issuer.getSubjectX500Principal().getName()), new X500Name("CN=Issued"), null,
-				NetUtils.generateKeyPair(), issuerKeyPair, Instant.now().minusSeconds(60), Instant.now().plusSeconds(3600));
-
-		assertTrue(CustomizableTrustManager.isSelfSigned(selfSigned));
-		assertFalse(CustomizableTrustManager.isSelfSigned(issued));
-	}
-
-	@Test
-	void recognizesExpiredCertificateAsSelfSigned() throws Exception {
-		KeyPair keyPair = NetUtils.generateKeyPair();
-		X500Name subject = new X500Name("CN=Expired AutoModpack Certificate");
-		X509Certificate certificate = issueCertificate(subject, subject, null, keyPair, keyPair, Instant.now().minusSeconds(7200),
-				Instant.now().minusSeconds(3600));
-
-		assertTrue(CustomizableTrustManager.isSelfSigned(certificate));
-	}
-
-	@Test
 	void pinsPassDeferAndNothingRecovers() throws Exception {
 		X509Certificate accepted = NetUtils.selfSign(NetUtils.generateKeyPair());
 		X509Certificate changed = NetUtils.selfSign(NetUtils.generateKeyPair());

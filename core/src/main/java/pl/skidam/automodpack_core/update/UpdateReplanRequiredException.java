@@ -6,7 +6,6 @@ import java.nio.file.Path;
 /** Indicates that mutable filesystem input changed and the durable intent must be replanned. */
 public final class UpdateReplanRequiredException extends IOException {
 	private final Path changedPath;
-
 	public UpdateReplanRequiredException(Path changedPath, String message) {
 		super(message);
 		this.changedPath = changedPath;

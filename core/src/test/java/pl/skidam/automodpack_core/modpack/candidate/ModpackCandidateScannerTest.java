@@ -405,7 +405,7 @@ class ModpackCandidateScannerTest {
 	private PlatformSideVerdicts cacheAnsweringModrinth(Path jar, String environment) throws IOException {
 		Path cacheDirectory = tempDir.resolve("platform-cache");
 		try (PlatformCache cache = PlatformCache.open(cacheDirectory)) {
-			cache.putModrinth(HashUtils.getHash(jar), new ModrinthAPI("mod", null, "https://cdn.example/a.jar", "1.0.0", "a.jar", 1L, "release", HashUtils.getHash(jar), environment), null);
+			cache.putModrinth(HashUtils.getHash(jar), new ModrinthAPI("mod", "https://cdn.example/a.jar", "1.0.0", "a.jar", 1L, HashUtils.getHash(jar), environment), null);
 		}
 		return new PlatformSideVerdicts(cacheDirectory);
 	}

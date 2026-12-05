@@ -61,7 +61,7 @@ class AdvertiseEndpointTest {
 			Files.writeString(headFile, ConfigTools.GSON.toJson(head), StandardCharsets.UTF_8);
 
 			NettyServer server = new NettyServer();
-			server.replacePaths(Map.of(GenerationHosting.HEAD_DOCUMENT_KEY, headFile));
+			server.replacePaths(new GenerationHosting(Map.of(GenerationHosting.HEAD_DOCUMENT_KEY, headFile)));
 
 			EmbeddedChannel channel = new EmbeddedChannel(new HttpContractHandler(server, Runnable::run, true));
 			channel.writeInbound(Unpooled.copiedBuffer("GET /advertise HTTP/1.1\r\nHost: localhost\r\n\r\n", StandardCharsets.UTF_8));

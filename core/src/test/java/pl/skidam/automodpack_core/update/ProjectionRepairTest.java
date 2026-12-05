@@ -281,8 +281,8 @@ class ProjectionRepairTest {
 			assertFalse(StorageConditions.isLockFailure(new FileSystemException(file, null, reason), false), reason);
 		for (String reason : List.of("There is not enough space on the disk", "The media is write protected", "The request is not supported"))
 			assertFalse(StorageConditions.isLockFailure(new FileSystemException(file, null, reason), true), reason);
-		assertEquals("the disk is full", StorageConditions.condition(new IOException(new FileSystemException(file, null, "No space left on device"))));
-		assertEquals("the filesystem is read-only", StorageConditions.condition(new FileSystemException(file, null, "Read-only file system")));
+		assertEquals("the disk is full", StorageConditions.condition(new IOException(new FileSystemException(file, null, "No space left on device")), 0));
+		assertEquals("the filesystem is read-only", StorageConditions.condition(new FileSystemException(file, null, "Read-only file system"), 0));
 		assertTrue(StorageConditions.isLockFailure(new FileSystemException(file, null, "The process cannot access the file because it is being used by another process"), true));
 		assertTrue(StorageConditions.isLockFailure(new FileSystemException(file, null, "Text file busy"), false));
 	}
@@ -482,7 +482,7 @@ class ProjectionRepairTest {
 			assertNotNull(StorageConditions.condition(new FileSystemException(file.toString(), null, "Brak miejsca"), (10L << 30)), "a write larger than the free space is full");
 			assertTrue(StorageConditions.isLockFailure(new FileSystemException(file.toString(), null, "Locking not supported by this driver"), true), "no bare substring decides");
 			StorageConditions.stores = existing -> new StorageConditions.Store(true, 10L << 30);
-			assertEquals("the filesystem is read-only", StorageConditions.condition(new FileSystemException(file.toString(), null, "System plików tylko do odczytu")));
+			assertEquals("the filesystem is read-only", StorageConditions.condition(new FileSystemException(file.toString(), null, "System plików tylko do odczytu"), 0));
 		} finally {
 			StorageConditions.stores = real;
 		}

@@ -11,30 +11,19 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 
-import pl.skidam.automodpack_core.client.DownloadData.Route;
-
 /**
- * The run's dispatch queue and its in-flight ledger, and nothing else: which queued file goes out next, and which files
- * are out. Both live here so the worker budget is one count over one map - a platform task occupies a worker for its whole
- * attempt, a host task for the moment it submits its take - instead of a hand-kept counter beside the data it counts.
- * Guarded by the manager's monitor, like the manager that pumps it.
+ * The run's dispatch queue and in-flight ledger, guarded by the manager's monitor. One platform task occupies a worker
+ * for its whole attempt, a host task for the moment it submits its take; the host order keeps a saturated platform pool
+ * from rescans over host-capable work, and a task dispatched through one order leaves a stale entry the other skips.
  */
 public final class DownloadQueue {
 
-	// One object is one queue entry, because a CAS object is addressed by its hash alone.
 	private final Set<String> queued = new HashSet<>();
-	private final Map<String, DownloadData> inFlight = new ConcurrentHashMap<>();
-	// Tracks only platform-routed in-flight tasks so platformTasks(), rescueReroutes(), and probeHost() stay O(PLATFORM_WORKERS)
-	// even when hundreds of host-routed files are in flight simultaneously.
-	private final Map<String, DownloadData> platformInFlight = new ConcurrentHashMap<>();
+	private final Map<String, QueuedDownload> inFlight = new ConcurrentHashMap<>();
+	// Tracks only platform-routed in-flight tasks so platformTasks(), rescueReroutes(), and probeHost() stay O(PLATFORM_WORKERS).
+	private final Map<String, QueuedDownload> platformInFlight = new ConcurrentHashMap<>();
 	private static final Comparator<QueuedDownload> LARGEST_FIRST = Comparator.comparingLong((QueuedDownload task) -> task.fileSize).reversed().thenComparingInt(task -> task.seq);
-	// Largest file first, enqueue order breaks ties. A scan re-queues only the tasks ahead of the one it picked, so the
-	// usual dispatch is one insert or one poll. Largest-first governs enqueue order only: past it the pool's waiter queue
-	// is FIFO, so a tiny file can wait one pipeline generation behind big first-takes - no starvation, every settle
-	// re-pumps the queue.
 	private final PriorityQueue<QueuedDownload> dispatchOrder = new PriorityQueue<>(LARGEST_FIRST);
-	// Host-capable tasks stay in their own order so a saturated platform worker pool never rescans the whole backlog.
-	// Entries are lazily deleted: a task dispatched through the main order is skipped here when its key leaves queued.
 	private final PriorityQueue<QueuedDownload> hostOrder = new PriorityQueue<>(LARGEST_FIRST);
 
 	public boolean queued(String sha1) {
@@ -47,7 +36,6 @@ public final class DownloadQueue {
 		if (task.hostRouteAvailable()) hostOrder.add(task);
 	}
 
-	/** The largest queued file {@code dispatchable} accepts, or null when none of them can run now; the rest stay queued in order. */
 	public QueuedDownload pollDispatchable(Predicate<QueuedDownload> dispatchable) {
 		List<QueuedDownload> skipped = new ArrayList<>();
 		QueuedDownload chosen = null;
@@ -64,7 +52,6 @@ public final class DownloadQueue {
 		return chosen;
 	}
 
-	/** The largest queued file the host wire can take, without touching platform-only tasks; null when none is available. */
 	public QueuedDownload pollHostDispatchable(boolean hostAvailable) {
 		if (!hostAvailable) return null;
 		while (true) {
@@ -77,10 +64,10 @@ public final class DownloadQueue {
 		}
 	}
 
-	public void start(String sha1, DownloadData data) {
-		inFlight.put(sha1, data);
-		if (data.route == Route.PLATFORM) platformInFlight.put(sha1, data);
-		else platformInFlight.remove(sha1);
+	public void start(QueuedDownload task) {
+		inFlight.put(task.sha1, task);
+		if (task.route == QueuedDownload.Route.PLATFORM) platformInFlight.put(task.sha1, task);
+		else platformInFlight.remove(task.sha1);
 	}
 
 	/** Records that a running task moved from a platform worker onto the host wire. */
@@ -88,18 +75,16 @@ public final class DownloadQueue {
 		platformInFlight.remove(sha1);
 	}
 
-	public DownloadData finish(String sha1) {
+	public QueuedDownload finish(String sha1) {
 		platformInFlight.remove(sha1);
 		return inFlight.remove(sha1);
 	}
 
-	/** How many in-flight tasks occupy a platform worker right now. */
 	public int platformTasks() {
 		return platformInFlight.size();
 	}
 
-	/** Snapshot of only the platform-routed in-flight tasks (bounded by PLATFORM_WORKERS). */
-	public List<DownloadData> platformInFlightTasks() {
+	public List<QueuedDownload> platformInFlightTasks() {
 		return platformInFlight.isEmpty() ? List.of() : List.copyOf(platformInFlight.values());
 	}
 
@@ -116,17 +101,16 @@ public final class DownloadQueue {
 	}
 
 	public List<String> downloadingNames() {
-		return inFlight.values().stream().map(data -> data.name).toList();
+		return inFlight.values().stream().map(task -> task.name).toList();
 	}
 
 	/** Bytes still owed by every in-flight task, per domain; the scheduler's backlog input. */
 	public Map<String, Long> inFlightBacklog() {
 		Map<String, Long> backlog = new HashMap<>();
-		for (DownloadData data : inFlight.values()) backlog.merge(data.bookedDomain(), Math.max(0, data.remainingBytes.get()), Long::sum);
+		for (QueuedDownload task : inFlight.values()) backlog.merge(task.bookedDomain(), Math.max(0, task.remainingBytes.get()), Long::sum);
 		return backlog;
 	}
 
-	/** Empties the queue without dispatching it; a cancelled run leaves nothing behind to pick up. */
 	public void clearQueued() {
 		queued.clear();
 		dispatchOrder.clear();

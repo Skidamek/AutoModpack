@@ -12,7 +12,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
-/** Minimal ASN.1 DER reader and writer (ITU-T X.690) for X.509 certificates and CRL extensions. */
+/** Minimal ASN.1 DER reader and writer for X.509 certificates and CRL extensions. */
 final class Der {
 	static final int TAG_INTEGER = 0x02;
 	static final int TAG_BIT_STRING = 0x03;

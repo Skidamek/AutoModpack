@@ -81,18 +81,8 @@ public final class VerifiedFileTransfer {
 		}
 	}
 
-	/** Replaces an immutable object and enforces its read-only policy before returning. */
-	public static boolean copyAtomicImmutable(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1) throws IOException {
-		return copyAtomic(sourceFile, targetFile, expectedSize, expectedSha1, true, null);
-	}
-
 	public static boolean copyAtomicImmutable(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1, FileCache cache) throws IOException {
 		return copyAtomic(sourceFile, targetFile, expectedSize, expectedSha1, true, cache);
-	}
-
-	/** Copies a verified file without replacing a destination created by another operation. */
-	public static boolean copyCreateOnly(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1) throws IOException {
-		return copyCreateOnly(sourceFile, targetFile, expectedSize, expectedSha1, null);
 	}
 
 	public static boolean copyCreateOnly(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1, FileCache cache) throws IOException {
@@ -110,10 +100,6 @@ public final class VerifiedFileTransfer {
 	 * no new bytes and any journal replay rebuilds it, so the caller's phase markers - not this method - carry durability.
 	 * The cache record is the caller's business: a tree that a rename will republish would only invalidate it.
 	 */
-	public static boolean linkAtomic(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1) throws IOException {
-		return linkAtomic(sourceFile, targetFile, expectedSize, expectedSha1, null);
-	}
-
 	public static boolean linkAtomic(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1, FileCache cache) throws IOException {
 		return linkAtomic(sourceFile, targetFile, expectedSize, expectedSha1, cache, null);
 	}
@@ -227,10 +213,6 @@ public final class VerifiedFileTransfer {
 	}
 
 	/** Verifies the temporary once, publishes it as the target, and seeds the cache with the advertised hash. */
-	public static void promoteAtomic(Path temporary, Path targetFile, long expectedSize, String expectedSha1) throws IOException {
-		promoteAtomic(temporary, targetFile, expectedSize, expectedSha1, null);
-	}
-
 	public static void promoteAtomic(Path temporary, Path targetFile, long expectedSize, String expectedSha1, FileCache cache) throws IOException {
 		FileTrees.forceFile(temporary);
 		if (!FileIntegrity.matches(temporary, expectedSize, expectedSha1)) throw new VerificationMismatchException("Downloaded file failed size/SHA-1 verification: " + temporary);
@@ -254,19 +236,10 @@ public final class VerifiedFileTransfer {
 	}
 
 	private static void publishVerified(Path temporary, Path targetFile, long expectedSize, String expectedSha1, FileCache cache) throws IOException {
-		Path targetParent = publishForced(temporary, targetFile, expectedSize, expectedSha1);
+		ImmutableFiles.protect(temporary);
+		Path targetParent = publishSealed(temporary, targetFile, expectedSize, expectedSha1);
 		FileTrees.forceDirectory(targetParent);
 		record(cache, targetFile, expectedSha1);
-	}
-
-	/**
-	 * Swaps a verified temporary the caller already forced to stable storage into place and returns the directory whose
-	 * entry still has to be forced. The caller forces it before recording the target in any cache, so a record never
-	 * outlives a power cut that loses the object it names.
-	 */
-	public static Path publishForced(Path temporary, Path targetFile, long expectedSize, String expectedSha1) throws IOException {
-		ImmutableFiles.protect(temporary);
-		return publishSealed(temporary, targetFile, expectedSize, expectedSha1);
 	}
 
 	/**
@@ -276,7 +249,7 @@ public final class VerifiedFileTransfer {
 	 * was never sealed on a filesystem that can enforce it, is rejected rather than published without that barrier.
 	 * A same-filesystem rename keeps the sealed inode's policy, and the cross-filesystem fallback seals its temporary
 	 * before replacing, so the target never needs a second protection pass. The caller forces the returned directory
-	 * before seeding a cache record, exactly as for {@link #publishForced}.
+	 * before seeding a cache record.
 	 */
 	public static Path publishSealed(Path temporary, Path targetFile, long expectedSize, String expectedSha1) throws IOException {
 		if (!ImmutableFiles.isSealed(temporary)) throw new IOException("Source is not sealed before publication: " + temporary);

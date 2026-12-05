@@ -16,6 +16,7 @@ import java.util.TreeSet;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.config.TomlConfigs;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
@@ -36,7 +37,7 @@ public final class GroupInspector {
 	public static List<String> overview(ServerConfigJsons.ModpackFields modpack, GroupManifest published, Path groupRoot) {
 		Map<String, GroupManifest.Group> publishedGroups = publishedGroups(published);
 		Map<String, ServerConfigJsons.GroupDeclaration> groups = modpack == null || modpack.groups == null ? Map.of() : modpack.groups;
-		Map<String, ServerConfigJsons.CategoryDeclaration> categories = modpack == null || modpack.categories == null ? Map.of() : modpack.categories;
+		Map<String, ModpackJsons.CompleteModpackContentFields.CategoryFields> categories = modpack == null || modpack.categories == null ? Map.of() : modpack.categories;
 		List<String> lines = new ArrayList<>();
 		lines.add("Modpack groups: " + groups.size() + " groups" + (categories.isEmpty() ? "" : ", " + categories.size() + " categories"));
 		boolean anyMissingOrEmpty = false;
@@ -55,7 +56,7 @@ public final class GroupInspector {
 		}
 		for (var catEntry : categories.entrySet()) {
 			String catId = catEntry.getKey();
-			ServerConfigJsons.CategoryDeclaration cat = catEntry.getValue();
+			ModpackJsons.CompleteModpackContentFields.CategoryFields cat = catEntry.getValue();
 			String label = cat != null && cat.name != null && !cat.name.isBlank() ? cat.name + " (" + catId + ")" : catId;
 			String pickSuffix = cat != null && cat.pick != null && cat.pick.isExclusive() ? " [" + cat.pick.name().toLowerCase(Locale.ROOT) + "]" : "";
 			lines.add("  " + label + pickSuffix + ":");

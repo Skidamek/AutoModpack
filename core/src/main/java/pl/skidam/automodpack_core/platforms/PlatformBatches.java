@@ -17,20 +17,14 @@ final class PlatformBatches {
 	private static final Logger LOGGER = LogManager.getLogger(PlatformBatches.class);
 
 	/**
-	 * Hashes per request. Neither bulk endpoint publishes a size cap: Modrinth's /version_files and CurseForge's
-	 * /fingerprints only declare a 400 for a request they reject, so this is a tripwire far past any real pack. Packs run
-	 * a few hundred mods, which stays inside one or two partitions and therefore well inside Modrinth's documented
-	 * 300 requests per minute per IP. A rejected partition is logged and fails the round instead of emptying it.
+	 * Hashes per request. Neither bulk endpoint publishes a size cap: both only declare a 400 for a request they reject,
+	 * so this is a tripwire far past any real pack. A rejected partition is logged and fails the round instead of emptying it.
 	 */
 	private static final int MAX_HASHES_PER_REQUEST = 256;
 
 	private PlatformBatches() {}
 
-	/**
-	 * Every cap-sized partition of {@code items} answered through {@code round}, all asked at once. Null means the
-	 * platform could not be asked: one partition that failed fails the round, because a partial answer must never read
-	 * as "the platform answered and matched nothing".
-	 */
+	/** Every cap-sized partition answered at once. Null means the platform could not be asked: one failed partition fails the round. */
 	static <E, T> List<T> ask(String platform, List<E> items, Function<List<E>, List<T>> round) {
 		if (items == null || items.isEmpty()) return List.of();
 

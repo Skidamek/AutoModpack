@@ -25,56 +25,40 @@ import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.protocol.StaleRangeException;
 import pl.skidam.automodpack_core.protocol.WireCodec;
-import pl.skidam.automodpack_core.utils.CustomThreadFactoryBuilder;
 import pl.skidam.automodpack_core.utils.DownloadSource;
 import pl.skidam.automodpack_core.utils.HttpClientPool;
 import pl.skidam.automodpack_core.utils.RateFuse;
+import pl.skidam.automodpack_core.utils.Threads;
 
 public class HttpFileDownloader {
 
 	private static final Logger LOGGER = LogManager.getLogger();
 
-	// A download worker reuses one 512 KiB read buffer for every attempt instead of allocating half a MiB per call.
 	private static final ThreadLocal<byte[]> READ_BUFFERS = ThreadLocal.withInitial(() -> new byte[NetUtils.READ_BUFFER_BYTES]);
 
 	// The body-stall tripwire, the same receipt as the wire's TRANSFER_WRITE_STALL_TIMEOUT: a CDN body that delivers
 	// zero bytes for 90 s is gone. A live link resets the window with every read - at the receipted drain floor
-	// (~31 KB/s, the 20-client share of a 5 Mbps uplink) a 512 KiB READ_BUFFER_BYTES read completes every ~17 s, 5x
-	// inside the window - so only a stalled or silently dropped body ever touches it. The request timeout covers the
-	// response head only; tripping closes the body stream under its blocked reader, the read throws, and the platform
-	// retry ladder recovers the attempt from the stored partial.
+	// (~31 KB/s) a 512 KiB read completes every ~17 s, 5x inside the window. Tripping closes the body under its reader
+	// and the retry ladder recovers it.
 	private static final Duration BODY_STALL_TIMEOUT = NetUtils.TRANSFER_WRITE_STALL_TIMEOUT;
-	// The watchdog's own cadence: the stall fuse reads it as "no progress since the last tick" and the trickle fuse as
-	// its window length, so one tick measures exactly one rate window.
+	// The watchdog tick is also the trickle fuse's window length, so one tick measures exactly one rate window.
 	private static final long STALL_FUSE_TICK_SECONDS = 15;
-	// The rate window beside the stall tripwire is the watchdog's own tick, so one tick measures exactly one window. The
-	// floor is the codebase's one canonical trickle floor (TAKE_RATE_FLOOR_BYTES_PER_SECOND, receipted on NetUtils), used by
-	// both transports' fuses so there is a single number to reason about; as a per-body tripwire it sits far under anything
-	// healthy - the slowest plausible client link, 1 Mbps split across this run's PLATFORM_WORKERS bodies, still averages
-	// ~25 KB/s per body - so only a genuinely stalled or dripping body ever reaches it. Two consecutive windows under it
-	// corroborate a trickle: at 4 KiB/s one 15 s window still carries ~60 KB of sample, 8x the read granularity, so read
-	// timing cannot fake a slow body.
+	// The trickle floor is NetUtils' one canonical floor, far under anything healthy - 1 Mbps split across
+	// PLATFORM_WORKERS bodies still averages ~25 KB/s per body. Two windows corroborate a trickle: at 4 KiB/s one 15 s
+	// window still carries ~60 KB, 8x the read granularity.
 	private static final int CORROBORATING_WINDOWS = 2;
 
 	/** The one daemon checker for every in-flight platform body; it lives as long as the JVM, like NET_EXECUTOR. */
 	private static final ScheduledExecutorService BODY_STALL_WATCHDOG = Executors.newSingleThreadScheduledExecutor(
-			new CustomThreadFactoryBuilder().setNameFormat("AutoModpackBodyStallFuse").setDaemon(true).build());
+			Threads.daemon("AutoModpackBodyStallFuse"));
 
 	/**
 	 * Downloads a file from a URL to a target path using HTTP/2 if available, with the client-side fuses armed.
 	 * Blocks the calling thread (designed for use in Worker Threads).
 	 *
-	 * @param fileSize
-	 *            Advertised object size; tiles fill {@code target} as {@code staging/<sha1>/}.
-	 * @param offset
-	 *            The first missing object byte; bytes before it already sit in finished tiles.
-	 * @param progressAction
-	 *            A callback to report bytes read (for bandwidth tracking).
 	 * @param rateFuseFloorBytesPerSecond
 	 *            The trickle fuse floor over pre-decode body bytes; 0 keeps it off. Arm it only when a reroute exists
 	 *            behind the burned attempt.
-	 * @param control
-	 *            The external cancel handle this attempt attaches its body to; null when nobody cancels in flight.
 	 * @throws StaleRangeException
 	 *             If the stored partial cannot serve as the resume prefix (the server cannot answer from the offset).
 	 * @throws ReroutedAttemptException
@@ -107,7 +91,6 @@ public class HttpFileDownloader {
 			}
 			response = send(source, uri, false, offset, stopAt, fileSize, HttpClientPool.redirects(), target);
 		}
-
 		int statusCode = response.statusCode();
 		if (statusCode == 416) {
 			try (InputStream ignored = response.body()) {
@@ -165,11 +148,7 @@ public class HttpFileDownloader {
 		}
 	}
 
-	/**
-	 * The per-download body fuse: zero bytes for BODY_STALL_TIMEOUT closes the body stream under its blocked reader, and
-	 * the trickle fuse beside it closes it the same way once the body drained under its floor for CORROBORATING_WINDOWS
-	 * windows. Pure-zero stretches stay owned by the stall fuse.
-	 */
+	/** The per-download body fuse: zero bytes for BODY_STALL_TIMEOUT closes the body under its blocked reader; the trickle fuse closes it the same way. */
 	private static ScheduledFuture<?> armBodyStallFuse(InputStream body, AtomicLong lastProgressNanos, RateFuse trickleFuse, Object fileName) {
 		return BODY_STALL_WATCHDOG.scheduleWithFixedDelay(() -> {
 			if (System.nanoTime() - lastProgressNanos.get() < BODY_STALL_TIMEOUT.toNanos()) {
@@ -240,7 +219,6 @@ public class HttpFileDownloader {
 			if (cancelled) NetUtils.closeQuietly(body);
 		}
 
-		/** True once somebody cancelled this attempt, so the closed stream reads as a reroute instead of a remote failure. */
 		public boolean cancelled() {
 			return cancelled;
 		}

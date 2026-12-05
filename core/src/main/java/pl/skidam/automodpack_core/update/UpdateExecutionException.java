@@ -6,7 +6,6 @@ import java.nio.file.Path;
 public final class UpdateExecutionException extends IOException {
 	private final String operation;
 	private final Path path;
-
 	public UpdateExecutionException(String operation, Path path, IOException cause) {
 		super(cause.getMessage(), cause);
 		this.operation = operation;

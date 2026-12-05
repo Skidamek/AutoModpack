@@ -36,10 +36,10 @@ final class WindowsFileStat {
 	}
 
 	/**
-	 * The whole {@link FileCache.StatSnapshot} from the one native stat, or null when the native is unavailable or the file cannot be answered. The classification mirrors
-	 * OpenJDK's {@code WindowsFileAttributes}: a reparse point is a symlink only when its tag says so, and dedup, WOF-compressed and cloud-placeholder files stay regular files. A junction
-	 * (mount point) is a redirect that Java does not report as a symbolic link, so it is flagged separately; any other non-benign reparse point is treated the same way,
-	 * because following an unknown redirect is the unsafe default.
+	 * The whole {@link FileCache.StatSnapshot} from the one native stat, or null when unavailable. A reparse point is a
+	 * symlink only when its tag says so; dedup, WOF-compressed and cloud-placeholder files stay regular files. A junction
+	 * is flagged separately because Java does not report it as a symbolic link, and following an unknown redirect is the
+	 * unsafe default.
 	 */
 	static FileCache.StatSnapshot statSnapshot(Path path) {
 		long[] raw = stat(path);
@@ -57,11 +57,7 @@ final class WindowsFileStat {
 		return new FileCache.StatSnapshot(lastModified, creation, changeTimeNanos, raw[3], raw[4] + ":" + raw[5], regularFile, symbolicLink, junction);
 	}
 
-	/**
-	 * Reparse tags that carry compression or placeholder metadata without redirecting the path: dedup, Windows Overlay
-	 * Filter (WOF, what {@code compact.exe} writes) and the cloud-family tags (OneDrive placeholders, identified by
-	 * their masked high bits). Any other tag is treated as a redirect because following an unknown one is unsafe.
-	 */
+	/** Compression or placeholder metadata without a redirect: dedup, WOF, and the cloud family; any other tag is treated as a redirect. */
 	static boolean isBenignReparseTag(long tag) {
 		return tag == IO_REPARSE_TAG_DEDUP || tag == IO_REPARSE_TAG_WOF || (tag & ~IO_REPARSE_TAG_CLOUD_MASK) == IO_REPARSE_TAG_CLOUD;
 	}
@@ -77,12 +73,7 @@ final class WindowsFileStat {
 		}
 	}
 
-	/**
-	 * Bulk NTFS directory listing via {@code FileIdBothDirectoryInfo}: one directory handle open, zero per-file
-	 * {@code CreateFileW} opens, returning full {@link FileCache.StatSnapshot} (including {@code fileKey} and
-	 * {@code changeTime}) for every non-reparse entry. Returns {@code null} when the native is unavailable or the
-	 * volume does not support bulk file-ID queries so callers fall back to {@code Files.walkFileTree}.
-	 */
+	/** Bulk NTFS listing from one directory handle; null when the native or the volume cannot answer, so callers fall back to the walk. */
 	static List<DirectoryEntry> listDirectory(Path directory) {
 		if (!WindowsNatives.ensureLoaded() || directory == null) return null;
 		Object[] pair;

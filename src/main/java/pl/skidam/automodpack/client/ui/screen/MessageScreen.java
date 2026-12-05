@@ -194,6 +194,7 @@ public class MessageScreen extends VersionedScreen {
 	}
 
 	public static MessageScreen crossVersion(Screen parent, String titleKey, List<String> paragraphs, Runnable onSwitch) {
+		List<String> copiedParagraphs = List.copyOf(paragraphs);
 		Once once = new Once();
 		Runnable back = once.wrap(() -> ScreenImpl.setScreen(parent));
 		List<Button> footer = onSwitch == null
@@ -203,9 +204,9 @@ public class MessageScreen extends VersionedScreen {
 		return new MessageScreen(VersionedText.text(titleKey).withStyle(ChatFormatting.BOLD), TextColors.WHITE, List.of(), screen -> {
 			int width = Math.max(1, screen.panelWidth(BODY) - 8);
 			List<MutableComponent> lines = new ArrayList<>();
-			for (int index = 0; index < paragraphs.size(); index++) {
+			for (int index = 0; index < copiedParagraphs.size(); index++) {
 				if (index > 0) lines.add(blankLine());
-				lines.addAll(screen.paragraph(paragraphs.get(index), width));
+				lines.addAll(screen.paragraph(copiedParagraphs.get(index), width));
 			}
 			return column(screen, lines);
 		}, List.of(new Row(ActionAreaLayout.RowKind.FOOTER, footer)), back);
@@ -288,7 +289,7 @@ public class MessageScreen extends VersionedScreen {
 	private static void openLogs() {
 		Path gameDirectory = GameDirectory.current();
 		Path logsDirectory = gameDirectory.resolve("logs");
-		UriOpener.openFile((Files.isDirectory(logsDirectory) ? logsDirectory : gameDirectory).toFile());
+		UriOpener.openUri((Files.isDirectory(logsDirectory) ? logsDirectory : gameDirectory).toUri());
 	}
 
 	/** The prompts that sit on a live login query; ScreenImpl.isReturnTarget must never restore them. */

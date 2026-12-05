@@ -19,7 +19,7 @@ import pl.skidam.mcholepunch.HolepunchFailure;
 class HolepunchSocketTest {
 	@Test
 	void timesOutReadsUsingSocketTimeout() throws Exception {
-		try (HolepunchSocket socket = new HolepunchSocket(new StubConnection())) {
+		try (HolepunchSocket socket = socket(new StubConnection())) {
 			socket.setSoTimeout(10);
 			assertThrows(SocketTimeoutException.class, socket.getInputStream()::read);
 		}
@@ -27,7 +27,7 @@ class HolepunchSocketTest {
 
 	@Test
 	void drainsQueuedBytesBeforeRemoteEof() throws Exception {
-		HolepunchSocket socket = new HolepunchSocket(new StubConnection());
+		HolepunchSocket socket = socket(new StubConnection());
 		socket.handler().onRead(ByteBuffer.wrap(new byte[]{1, 2, 3}));
 		socket.handler().onClosed(new HolepunchFailure(HolepunchFailure.Kind.CLOSED, "done", null));
 
@@ -38,7 +38,7 @@ class HolepunchSocketTest {
 
 	@Test
 	void closeWakesBlockedRead() throws Exception {
-		HolepunchSocket socket = new HolepunchSocket(new StubConnection());
+		HolepunchSocket socket = socket(new StubConnection());
 		InputStream input = socket.getInputStream();
 		CompletableFuture<Integer> read = CompletableFuture.supplyAsync(() -> {
 			try {
@@ -59,7 +59,7 @@ class HolepunchSocketTest {
 	@Test
 	void pausesReadsWhenInboundQueueHitsTripwire() throws Exception {
 		StubConnection connection = new StubConnection();
-		try (HolepunchSocket socket = new HolepunchSocket(connection)) {
+		try (HolepunchSocket socket = socket(connection)) {
 			socket.handler().onRead(ByteBuffer.wrap(new byte[HolepunchSocket.MAX_QUEUED_READ_BYTES]));
 			assertEquals(1, connection.pauses.get());
 			assertEquals(0, connection.resumes.get());
@@ -83,7 +83,7 @@ class HolepunchSocketTest {
 		assertFalse(Arrays.equals(Arrays.copyOfRange(wire, 0, 5), Arrays.copyOfRange(wire, first.length, first.length + 5)),
 				"identical TLS headers must mask differently across consecutive records");
 
-		try (HolepunchSocket socket = new HolepunchSocket(new StubConnection())) {
+		try (HolepunchSocket socket = socket(new StubConnection())) {
 			socket.enableTlsTrafficCamouflage(true);
 			// Cut mid-header on the first record and mid-payload on the last record.
 			int headerCut = 2;
@@ -105,7 +105,7 @@ class HolepunchSocketTest {
 		TlsRecordCamouflage.Pair wrongSender = TlsRecordCamouflage.create(wrongSecret, false);
 		byte[] malformed = camouflage(wrongSender.outbound(), tlsRecord(64));
 
-		try (HolepunchSocket socket = new HolepunchSocket(new StubConnection())) {
+		try (HolepunchSocket socket = socket(new StubConnection())) {
 			socket.enableTlsTrafficCamouflage(true);
 
 			assertThrows(IllegalStateException.class, () -> socket.handler().onRawRead(ByteBuffer.wrap(malformed)));
@@ -115,7 +115,7 @@ class HolepunchSocketTest {
 
 	@Test
 	void copiesCallbackScopedReadBuffersBeforeReturning() throws Exception {
-		try (HolepunchSocket socket = new HolepunchSocket(new StubConnection())) {
+		try (HolepunchSocket socket = socket(new StubConnection())) {
 			byte[] backing = {1, 2, 3, 4};
 			socket.handler().onRead(ByteBuffer.wrap(backing).asReadOnlyBuffer());
 			backing[0] = 99;
@@ -145,6 +145,12 @@ class HolepunchSocketTest {
 		closedSocket.close();
 		closedSocket.handler().onOpen(late);
 		assertEquals(1, late.closes.get());
+	}
+
+	private static HolepunchSocket socket(StubConnection connection) {
+		HolepunchSocket socket = new HolepunchSocket();
+		socket.setConnection(connection);
+		return socket;
 	}
 
 	/** A plaintext TLS 1.3 application-data record with a patterned payload. */

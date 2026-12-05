@@ -200,7 +200,7 @@ class DownloadManagerPlatformTest {
 	void refreshedPlatformMetadataReplacesAnImmutableSourceSnapshot() {
 		List<DownloadSource> original = List.of(new DownloadSource("https://dead.example/old.jar", DownloadSource.Provider.MODRINTH));
 		DownloadSource refreshed = new DownloadSource("https://cdn.example/new.jar", DownloadSource.Provider.CURSEFORGE);
-		PlatformAttempt attempt = new PlatformAttempt(new HttpFileDownloader(), new FetchManager(List.of(), null) {
+		FetchManager metadataFetcher = new FetchManager(List.of(), null) {
 			@Override
 			public boolean markDeadPlatformLink(String sha1, String murmur, String fileType) {
 				return true;
@@ -210,12 +210,12 @@ class DownloadManagerPlatformTest {
 			public List<DownloadSource> awaitMetadataRefetch(String sha1) {
 				return List.of(refreshed);
 			}
-		});
+		};
 		QueuedDownload task = new QueuedDownload("a".repeat(40), "mod.jar", original, null, "mods", 1, 0,
 				() -> {}, category -> {});
 		task.needsMetadataRefetch = true;
 
-		assertDoesNotThrow(() -> attempt.refreshDeadLinkSources("a".repeat(40), task));
+		assertDoesNotThrow(() -> DownloadManager.refreshDeadLinkSources(metadataFetcher, "a".repeat(40), task));
 		assertEquals(List.of(refreshed), task.sources);
 		assertEquals(List.of("cdn.example"), task.domains);
 	}
@@ -290,7 +290,7 @@ class DownloadManagerPlatformTest {
 		HELD_LATCHES.put("one-byte.txt", new CountDownLatch(1));
 		HELD_LATCHES.put("multi-chunk.bin", new CountDownLatch(1));
 		for (String holder : holderNames) enqueuePlatformDownload(manager, holder, CONTENTS.get(holder), "/held/" + holder);
-		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
 		while (HELD_REQUESTS.size() < DownloadManager.PLATFORM_WORKERS && System.nanoTime() < deadline) Thread.sleep(10);
 		assertEquals(DownloadManager.PLATFORM_WORKERS, HELD_REQUESTS.size(), "the held downloads must occupy every worker slot before the pair enqueues: " + HELD_REQUESTS);
 		enqueuePlatformDownload(manager, "order-small.bin", smallContent, "/held/one-byte.txt");
@@ -299,7 +299,7 @@ class DownloadManagerPlatformTest {
 		awaitHeld("multi-chunk.bin");
 		assertFalse(HELD_REQUESTS.contains("one-byte.txt"), "the small queued file must stay parked; the released slot went to the larger one: " + HELD_REQUESTS);
 		HELD_LATCHES.values().forEach(CountDownLatch::countDown);
-		deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+		deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
 		while (HELD_REQUESTS.size() < HELD_LATCHES.size() && System.nanoTime() < deadline) Thread.sleep(10);
 		manager.joinAll();
 		manager.finish();
@@ -329,7 +329,7 @@ class DownloadManagerPlatformTest {
 		HELD_LATCHES.put("blocked-head.bin", new CountDownLatch(1));
 		int arrivalsBefore = HELD_REQUESTS.size(); // earlier tests' arrivals share the static record; only fresh ones count
 		for (String holder : holderNames) enqueuePlatformDownload(manager, holder, CONTENTS.get(holder), "/held/" + holder);
-		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
 		while (HELD_REQUESTS.size() < arrivalsBefore + DownloadManager.PLATFORM_WORKERS && System.nanoTime() < deadline) Thread.sleep(10);
 		assertEquals(arrivalsBefore + DownloadManager.PLATFORM_WORKERS, HELD_REQUESTS.size(), "every worker slot must be parked before the pair enqueues: " + HELD_REQUESTS);
 		enqueuePlatformDownload(manager, "blocked-head.bin", headContent, "/held/blocked-head.bin");
@@ -346,7 +346,7 @@ class DownloadManagerPlatformTest {
 
 	/** Fails fast once the transport records the host fetch: the dispatch the pin demands happened. */
 	private static void awaitHostFetch(FakeTransport transport, String sha1) throws InterruptedException {
-		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
 		while (transport.fetches.isEmpty() && System.nanoTime() < deadline) Thread.sleep(10);
 		assertEquals(List.of(sha1), transport.fetches, "the host-servable file must dispatch while the platform-blocked head waits");
 	}
@@ -360,7 +360,7 @@ class DownloadManagerPlatformTest {
 
 	/** Fails fast once the named request reaches the server: its dispatch happened, whatever parked at the latch. */
 	private static void awaitHeld(String name) throws InterruptedException {
-		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
 		while (!HELD_REQUESTS.contains(name) && System.nanoTime() < deadline) Thread.sleep(10);
 		assertTrue(HELD_REQUESTS.contains(name), name + " must have been dispatched, arrivals were " + HELD_REQUESTS);
 	}

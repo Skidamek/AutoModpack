@@ -162,8 +162,6 @@ class CurseForgeAPITest {
 		assertEquals("a.jar", info.fileName());
 		assertEquals("A 1.2.3", info.fileVersion());
 		assertEquals("123", info.fileSize());
-		assertEquals("release", info.releaseType());
-		assertEquals("12345", info.murmurHash());
 		assertEquals(SHA1, info.sha1Hash());
 		assertEquals(7, info.modId());
 		assertEquals("https://www.curseforge.com/minecraft/mc-mods/a-mod", info.projectPageUrl());
@@ -185,8 +183,6 @@ class CurseForgeAPITest {
 		assertEquals("a.jar", info.fileName());
 		assertEquals("A 1.2.3", info.fileVersion());
 		assertEquals("123", info.fileSize());
-		assertEquals("release", info.releaseType());
-		assertEquals("12345", info.murmurHash());
 		assertEquals(SHA1, info.sha1Hash());
 		assertEquals(7, info.modId());
 		assertEquals("https://www.curseforge.com/minecraft/mc-mods/a-mod", info.projectPageUrl(), "the project page lookup still runs without a download url");

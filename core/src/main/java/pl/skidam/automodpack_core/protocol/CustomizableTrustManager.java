@@ -4,7 +4,6 @@ import static pl.skidam.automodpack_core.protocol.NetUtils.getFingerprint;
 import static pl.skidam.automodpack_core.protocol.NetUtils.normalizeFingerprint;
 
 import java.net.Socket;
-import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.security.KeyStoreException;
 import java.security.cert.CertificateEncodingException;
@@ -91,11 +90,8 @@ public class CustomizableTrustManager extends X509ExtendedTrustManager {
 	private final X509ExtendedTrustManager defaultTrustManager;
 	private final SessionTrust sessionTrust;
 	private final Consumer<X509Certificate[]> onValidating;
-	// The deferred trust state is keyed per peer, not per handshake, so one manager serves every lane of a client:
-	// concurrent handshakes defer into their own slots and the trust ladder reads exactly the certificate each
-	// candidate socket presented. Keyed by Socket (the SSLSocket variant the JDK calls for our handshakes), by
-	// SSLEngine for engine handshakes, and by null for the bare checkServerTrusted(chain, authType) variant; an entry
-	// is spent by CandidateTrustValidation when the ladder has judged its socket, pass or fail.
+	// Keyed per peer (Socket, SSLEngine, or null for the bare check), so concurrent lanes defer into their own slots;
+	// CandidateTrustValidation spends an entry once the ladder has judged its socket.
 	private final Map<Object, Deferred> deferred = new HashMap<>();
 
 	public CustomizableTrustManager(SessionTrust sessionTrust, Consumer<X509Certificate[]> onValidating) throws KeyStoreException {
@@ -156,9 +152,7 @@ public class CustomizableTrustManager extends X509ExtendedTrustManager {
 		if (onValidating != null) onValidating.accept(chain);
 		if (chain == null || chain.length == 0) throw new CertificateException("Server did not present a certificate");
 		if (sessionTrust.pinMatches(chain)) {
-			// The pin is law and nothing else runs; the recorded marker is what lets the ladder accept this socket
-			// without judging, while a resumed handshake - which never enters here - has no marker and is judged
-			// against the pin and the session's accepted leaf alone.
+			// The pin is law; the marker lets the ladder accept this socket without judging.
 			synchronized (this) {
 				deferred.put(peer, new Deferred(chain[0], null, true));
 			}
@@ -168,31 +162,15 @@ public class CustomizableTrustManager extends X509ExtendedTrustManager {
 		try {
 			defaultCheck.check();
 		} catch (CertificateException e) {
-			// A chain the CAs reject defers with its failure and the ladder decides: the failure tells the
-			// origin-CA step that the WebPKI said nothing here, a matching DNSSEC record still speaks for the
-			// leaf, and a pinned origin's changed leaf surfaces as the pin mismatch instead of a raw TLS error.
+			// A rejected chain defers with its failure: a matching record can still speak for it, and a pin mismatch is final.
 			synchronized (this) {
 				deferred.put(peer, new Deferred(chain[0], e, false));
 			}
 			return;
 		}
-		// No pin matched this leaf: a first contact or a changed certificate. The ladder decides - a published
-		// DNSSEC fingerprint or a CA chain covering the typed origin speaks for it, and whatever remains is
-		// the player's; a pinned origin never reaches the ladder and its mismatch is final.
+		// No pin matched: a record or an origin-covering CA decides, and whatever remains is the player's.
 		synchronized (this) {
 			deferred.put(peer, new Deferred(chain[0], null, false));
-		}
-	}
-
-	/** A certificate genuinely signed by its own key, not merely one whose subject equals its issuer. */
-	static boolean isSelfSigned(X509Certificate certificate) {
-		if (certificate == null || !certificate.getSubjectX500Principal().equals(certificate.getIssuerX500Principal())) return false;
-
-		try {
-			certificate.verify(certificate.getPublicKey());
-			return true;
-		} catch (GeneralSecurityException e) {
-			return false;
 		}
 	}
 

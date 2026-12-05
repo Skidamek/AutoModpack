@@ -521,7 +521,7 @@ class HttpContractHandlerTest {
 	}
 
 	private EmbeddedChannel channel() {
-		EmbeddedChannel channel = new EmbeddedChannel(new HttpContractHandler(server, Runnable::run));
+		EmbeddedChannel channel = new EmbeddedChannel(new HttpContractHandler(server, Runnable::run, false));
 		channels.add(channel);
 		return channel;
 	}
@@ -690,7 +690,7 @@ class HttpContractHandlerTest {
 	 * only the response head is out and the channel accumulates whatever is pipelined next.
 	 */
 	private HoldableChannel holdableChannel(NettyServer server, String target) {
-		HoldableChannel channel = new HoldableChannel(new HttpContractHandler(server, Runnable::run));
+		HoldableChannel channel = new HoldableChannel(new HttpContractHandler(server, Runnable::run, false));
 		channels.add(channel);
 		channel.writable = false;
 		channel.writeInbound(Unpooled.wrappedBuffer(request(target).getBytes(StandardCharsets.UTF_8)));
@@ -728,7 +728,7 @@ class HttpContractHandlerTest {
 				return HashUtils.isSha1(requestKey) ? Optional.of(new GenerationHosting.HostedObject(object, body.length)) : Optional.empty();
 			}
 		};
-		SlowChannel channel = new SlowChannel(new HttpContractHandler(stallServer, readers, 1, 3));
+		SlowChannel channel = new SlowChannel(new HttpContractHandler(stallServer, readers, 1, 3, false));
 		channels.add(channel);
 		channel.writeInbound(Unpooled.wrappedBuffer(request("/objects/" + HashUtils.sha1(body)).getBytes(StandardCharsets.UTF_8)));
 		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);

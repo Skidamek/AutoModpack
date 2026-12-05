@@ -32,11 +32,7 @@ import pl.skidam.mcholepunch.HolepunchClient;
 import pl.skidam.mcholepunch.HolepunchConnection;
 import pl.skidam.mcholepunch.HolepunchOptions;
 
-/**
- * One lane's way onto an endpoint: resolve the route, connect the transport, complete the magic handshake, wrap TLS, and
- * hand the candidate certificate to the trust ladder. It knows nothing about pooling - the pool asks it for a lane and
- * puts the result wherever it fits.
- */
+/** One lane's way onto an endpoint: resolve the route, open the transport, magic handshake, TLS, trust ladder. */
 final class LaneConnector {
 
 	private record TlsCandidate(SSLSocket socket, Socket transport) {}
@@ -44,8 +40,7 @@ final class LaneConnector {
 	private final ConnectionJsons.ConnectionInfo connectionInfo;
 	private final EndpointRoute route;
 	private final Function<X509Certificate, CompletableFuture<Boolean>> trustCallback;
-	// True the moment the trust ladder asks the player about this client's candidate: only a parked manual-trust
-	// decision justifies the handoff liveness probe in open.
+	// True once the ladder asks the player; only a parked decision justifies the handoff liveness probe.
 	private final AtomicBoolean parkedWhileDeciding = new AtomicBoolean();
 	private final CustomizableTrustManager.SessionTrust sessionTrust;
 	private final CustomizableTrustManager trustManager;
@@ -65,10 +60,8 @@ final class LaneConnector {
 		} catch (KeyStoreException e) {
 			throw new IllegalStateException("Failed to initialize certificate trust", e);
 		}
-		// One trust manager and one SSLContext per client, shared by every lane: the JDK's TLS 1.3 session cache lives in
-		// the context, so lanes past the first resume (PSK) and never re-enter the trust ladder, and the deferred
-		// certificate state keyed per socket in the manager is what makes the sharing safe - concurrent handshakes
-		// defer into their own slots instead of a shared per-handshake field.
+		// One trust manager and SSLContext per client: the TLS 1.3 session cache lives in the context, and the
+		// per-socket deferred state keeps concurrent handshakes from sharing a slot.
 		this.trustManager = manager;
 		this.sslContext = CandidateTrustValidation.newSslContext(manager);
 	}
@@ -82,8 +75,7 @@ final class LaneConnector {
 
 		return CompletableFuture.supplyAsync(() -> {
 			String host = endpoint.getHostString();
-			// Freshly-cut DNS records (quick tunnels cut their name seconds before the first player connects) can lag
-			// the advertisement; retry briefly before declaring the endpoint unresolvable.
+			// Freshly-cut DNS records can lag the advertisement; retry briefly before giving up.
 			IOException failure = new IOException("Failed to resolve endpoint host: " + host);
 			for (int attempt = 0; attempt < 3; attempt++) {
 				if (attempt > 0) {
@@ -102,10 +94,8 @@ final class LaneConnector {
 	}
 
 	/**
-	 * Opens one validated lane. Nothing is ever sent to a candidate parked on a manual trust decision - its peer is
-	 * exactly the one whose certificate nothing vouches for yet - so a slow decision can outlive the server's idle
-	 * reap or a strict host's patience; the handoff probes such a lane once and replaces it with a fresh handshake
-	 * that passes the trust the decision just established, so the player is never asked twice.
+	 * Opens one validated lane. A lane parked on a manual trust decision never sends; the handoff probes it once and
+	 * replaces it with a fresh handshake, so the player is never asked twice.
 	 */
 	CompletableFuture<Connection> open(String secret, String hostHeader, Runnable slotFreed) {
 		return open(secret, hostHeader, slotFreed, true);
@@ -133,11 +123,7 @@ final class LaneConnector {
 		}, DownloadClient.NET_EXECUTOR);
 	}
 
-	/**
-	 * Whether the peer's close already reached a socket nobody wrote to: a bounded read answers EOF, an unexpected
-	 * byte, or an error with dead, and a timeout with alive. Nothing was requested while parked, so a live lane owes
-	 * the probe no bytes; the lane configuration sets its own timeout right after either way.
-	 */
+	/** A bounded read of a socket nobody wrote to: EOF, a byte or an error means dead, a timeout means alive. */
 	private static boolean peerClosed(SSLSocket socket) {
 		try {
 			socket.setSoTimeout(500);
@@ -162,16 +148,13 @@ final class LaneConnector {
 		try {
 			plainSocket.setSoTimeout(NETWORK_TIMEOUT_MILLIS);
 			if (connectionInfo.connectionMode == ModpackConnectionMode.MAGIC) performMagicHandshake(plainSocket);
-			// TLS identity follows the endpoint - the host this socket actually reaches - so proxied frontends like
-			// tunnels present their own certificate (SNI and name check); the origin stays the trust root: its pin
-			// is enforced against the presented leaf, and any unpinned first contact defers to the trust ladder.
+			// TLS identity follows the endpoint, so tunnels present their own certificate; the origin stays the trust root.
 			tlsSocket = CandidateTrustValidation.wrapWithTls(plainSocket, sslContext, route.identityHost(), route.identityPort());
 			if (plainSocket instanceof HolepunchSocket holepunchSocket) awaitTransportUpgrade(holepunchSocket);
 			tlsSocket.setSoTimeout(0);
 			return new TlsCandidate(tlsSocket, plainSocket);
 		} catch (IOException e) {
-			// The candidate never reached validation, so its deferred entry (a handshake that deferred and then died)
-			// is spent here; a failure inside startHandshake itself leaves one small entry keyed by the dead socket.
+			// The candidate never reached validation, so this spends its deferred entry.
 			if (tlsSocket != null) trustManager.forget(tlsSocket);
 			closeQuietly(plainSocket);
 			throw e;
@@ -212,8 +195,7 @@ final class LaneConnector {
 			} catch (IOException e) {
 				throw new IOException("Failed to connect to modpack endpoint " + AddressHelpers.formatAddressLiteral(route.transportAddress()), e);
 			}
-			// Request heads are small writes; without this Nagle holds every head behind its lane's previous segment
-			// while the server, which does set TCP_NODELAY, already waits for it.
+			// Small request heads must not sit behind Nagle while the server waits for them.
 			socket.setTcpNoDelay(true);
 			// Helps plain TCP NAT mappings survive the parked trust decision; zero protocol impact.
 			socket.setKeepAlive(true);
@@ -233,14 +215,9 @@ final class LaneConnector {
 			closeQuietly(socket);
 			Thread.currentThread().interrupt();
 			throw new IOException("Holepunch connect interrupted for " + target, e);
-		} catch (ExecutionException e) {
-			closeQuietly(socket);
-			Throwable cause = e.getCause() == null ? e : e.getCause();
-			if (cause instanceof IOException io) throw new IOException("Holepunch connect failed for " + target, io);
-			throw new IOException("Holepunch connect failed for " + target, cause);
 		} catch (Exception e) {
 			closeQuietly(socket);
-			throw new IOException("Holepunch connect failed for " + target, e);
+			throw new IOException("Holepunch connect failed for " + target, e.getCause() == null ? e : e.getCause());
 		}
 	}
 

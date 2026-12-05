@@ -22,10 +22,6 @@ public final class WorkStatus {
 
 	private WorkStatus() {}
 
-	public static void reset(Phase next) {
-		phase(next);
-	}
-
 	public static void phase(Phase next) {
 		phase = Objects.requireNonNull(next, "phase");
 		completed = -1;

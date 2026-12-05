@@ -8,26 +8,13 @@ import java.util.TreeSet;
 
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
 
-/**
- * What the plan does with the mod files the player already had when a pack takes over their folder: keep them as they
- * are, or move the named paths to the instance timeline. One value because the two answers are exclusive; keep also
- * stops the pack's own tombstones from being applied, so a plan can never archive a file it was told to keep.
- *
- * <p>
- * The answer names paths, not bytes: the plan archives whatever the path holds when it runs, and the preservation
- * records those bytes. A mods folder the player touched while the review was open therefore still gets a well-defined
- * answer instead of refusing the whole update.
- */
+/** What the plan does with mod files the player already had: keep them, or archive the named paths to the timeline. */
 public record ExistingMods(boolean keepExisting, Set<String> archived) {
-	/** No player answer yet: nothing is archived and the pack's tombstones still apply. */
 	public static final ExistingMods NONE = new ExistingMods(false, Set.of());
-
-	/** The player keeps everything already in the folder. */
 	public static ExistingMods keep() {
 		return new ExistingMods(true, Set.of());
 	}
 
-	/** The player moves exactly these paths to the instance timeline. */
 	public static ExistingMods archive(Collection<String> paths) {
 		return new ExistingMods(false, new TreeSet<>(paths));
 	}

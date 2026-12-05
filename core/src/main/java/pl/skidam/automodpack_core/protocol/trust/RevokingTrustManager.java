@@ -31,10 +31,7 @@ import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509ExtendedTrustManager;
 import javax.security.auth.x500.X500Principal;
 
-/**
- * The JDK trust manager, then OneCRL over the certification paths to a trust anchor, which may run through trust-store
- * certificates the server never sent: a path only through blocked certificates is not a WebPKI vouch.
- */
+/** The JDK trust manager, then OneCRL over every certification path to an anchor, including trust-store issuers. */
 final class RevokingTrustManager extends X509ExtendedTrustManager {
 
 	private final X509ExtendedTrustManager delegate;
@@ -98,9 +95,8 @@ final class RevokingTrustManager extends X509ExtendedTrustManager {
 	}
 
 	/**
-	 * OneCRL judges certification paths, never certificates a path does not use, the way Firefox does: the handshake
-	 * stands while one path from the leaf to a trust anchor runs through no blocked certificate, trust-store ones the
-	 * server never sent included. The builder is consulted only when a blocked certificate is anywhere a path could run.
+	 * OneCRL judges paths, not certificates a path does not use: the handshake stands while one leaf-to-anchor path
+	 * runs through no blocked certificate. The builder is consulted only when a blocked certificate is on some path.
 	 */
 	private void rejectBlocked(X509Certificate[] chain) throws CertificateException {
 		List<X509Certificate> presented = Arrays.stream(chain).filter(certificate -> !TrustBoundary.blocks(certificate)).toList();
@@ -109,17 +105,11 @@ final class RevokingTrustManager extends X509ExtendedTrustManager {
 		if (presented.isEmpty() || presented.get(0) != chain[0]) throw blocked();
 		if (builds(chain[0], presented, clean)) return;
 		if (builds(chain[0], List.of(chain), anchors)) throw blocked();
-		// The builder cannot reproduce the path the JDK accepted, for a reason that is not OneCRL's: judge the issuer chains
-		// that path can have been, never a presented certificate none of them uses.
+		// Judge the issuer chains the accepted path can have been, never a presented certificate none of them uses.
 		if (!cleanIssuerChain(chain[0], List.of(chain))) throw blocked();
 	}
 
-	/**
-	 * Whether {@code leaf} reaches a trust anchor through issuers it is linked to by name and signature, with no blocked
-	 * certificate on the way: those are the only chains the JDK can have accepted it through. Whether a certificate is
-	 * blocked and which certificates issued it never depend on the chain below it, so each is searched once and a chain
-	 * padded with certificates cross-signing each other costs no more than its size.
-	 */
+	/** Whether the leaf reaches an anchor through name-and-signature issuers with no blocked certificate on the way. */
 	private boolean cleanIssuerChain(X509Certificate leaf, List<X509Certificate> presented) {
 		Deque<X509Certificate> pending = new ArrayDeque<>(List.of(leaf));
 		Set<X509Certificate> seen = new HashSet<>(pending);

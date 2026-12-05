@@ -12,26 +12,13 @@ import javax.crypto.spec.SecretKeySpec;
 import javax.net.ssl.SSLKeyException;
 
 /**
- * Masks TLS record headers on the post-handoff holepunch stream with zero outer framing.
- *
- * <p>
- * Vanilla Minecraft applies {@code AES/CFB8/NoPadding} as the outermost wire layer after
- * {@code Encryption Response}, so an encrypted Minecraft connection carries no plaintext VarInt
- * length prefixes on the TCP stream. After the mcholepunch transport handoff drops {@code AES/CFB8}
- * in favor of TLS 1.3, writing raw TLS records would expose the plaintext five-byte TLS record
- * header ({@code 17 03 03 ...}), while wrapping each record in a plaintext VarInt would leak a
- * repeating length prefix every ~16 KiB (TLS 1.3's RFC 8446 record fragment limit, not a Minecraft
- * frame size).
- * </p>
- *
- * <p>
- * Instead, each five-byte TLS record header is XORed with a per-record AES-ECB counter block keyed
- * from the holepunch transport secret and direction, and the TLS ciphertext payload streams through
- * untouched. Both peers share an ordered TCP stream and implicit monotonic record counter (the same
- * model TLS 1.3 already relies on for AEAD nonces), so the wire adds zero bytes of framing overhead,
- * buffers at most five header bytes instead of a full 16 KiB record, and stays uniform ciphertext.
- * TLS remains the sole confidentiality and authentication boundary.
- * </p>
+ * Masks TLS record headers on the post-handoff holepunch stream with zero outer framing. Vanilla's outer
+ * {@code AES/CFB8} hides plaintext length prefixes; after the handoff to TLS 1.3 a raw record header
+ * ({@code 17 03 03 ...}) would expose it, while a VarInt wrapper would leak a repeating prefix every ~16 KiB
+ * (TLS 1.3's RFC 8446 fragment limit). Instead each five-byte header is XORed with a per-record AES-ECB
+ * counter block keyed from the transport secret and direction, the payload streams untouched, and both peers
+ * share the ordered stream and implicit counter (TLS 1.3's own AEAD nonce model). TLS stays the sole
+ * confidentiality and authentication boundary; the wire adds zero framing bytes.
  */
 final class TlsRecordCamouflage {
 	static final int TLS_HEADER_LENGTH = 5;
@@ -72,12 +59,10 @@ final class TlsRecordCamouflage {
 		return mac.doFinal(direction);
 	}
 
-	/** Takes plaintext TLS records in any chunking and emits header-masked records with zero framing overhead. */
 	synchronized void encode(ByteBuffer input, ByteBuffer output) throws IOException {
 		transform(input, output, true);
 	}
 
-	/** Takes header-masked TLS records in any chunking and restores plaintext TLS records. */
 	synchronized void decode(ByteBuffer input, ByteBuffer output) throws IOException {
 		transform(input, output, false);
 	}

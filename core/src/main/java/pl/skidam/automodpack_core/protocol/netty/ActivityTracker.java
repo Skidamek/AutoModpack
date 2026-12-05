@@ -9,10 +9,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * One server's request activity for the {@code activity} command: exact counters since startup plus a bounded ring of
- * the transfers that moved bytes or failed. Unchanged (304) checks are counted but never ringed - on a healthy server
- * they are wallpaper, and the ring must read as the story of transfers. Everything lives in memory and is wiped on
- * restart; the command is the only reader and the server log stays for errors.
+ * One server's request activity for the {@code activity} command: exact counters plus a bounded ring of transfers that
+ * moved bytes or failed. Unchanged (304) checks count but never ring. All in memory, wiped on restart.
  */
 public final class ActivityTracker {
 	// 256 completed transfers is ≈25 KB resident: the useful window is "what happened today", not an audit log.
@@ -24,7 +22,6 @@ public final class ActivityTracker {
 	/** One request from head-parse to fully-written response. Identity semantics; never on a Gson graph. */
 	public static final class Span {
 		public final long startMillis = System.currentTimeMillis();
-		public final long startNanos = System.nanoTime();
 		public final String address;
 		public String routeKey;
 		public String actor;

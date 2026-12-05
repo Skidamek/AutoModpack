@@ -1,5 +1,9 @@
 package pl.skidam.automodpack_core.platforms;
 
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -16,16 +20,54 @@ import org.apache.logging.log4j.Logger;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 
 import pl.skidam.automodpack_core.Environment;
-import pl.skidam.automodpack_core.utils.Json;
+import pl.skidam.automodpack_core.utils.HttpClientPool;
 
-public record ModrinthAPI(String modrinthID, String requestUrl, String downloadUrl, String fileVersion, String fileName, long fileSize, String releaseType,
-		String SHA1Hash, String environment) {
+public record ModrinthAPI(String modrinthID, String downloadUrl, String fileVersion, String fileName, long fileSize, String SHA1Hash, String environment) {
 	private static final Logger LOGGER = LogManager.getLogger(ModrinthAPI.class);
 
-	public ModrinthAPI(String modrinthID, String requestUrl, String downloadUrl, String fileVersion, String fileName, long fileSize, String releaseType, String SHA1Hash) {
-		this(modrinthID, requestUrl, downloadUrl, fileVersion, fileName, fileSize, releaseType, SHA1Hash, null);
+	public ModrinthAPI(String modrinthID, String downloadUrl, String fileVersion, String fileName, long fileSize, String SHA1Hash) {
+		this(modrinthID, downloadUrl, fileVersion, fileName, fileSize, SHA1Hash, null);
+	}
+
+	public static JsonArray fromUrlAsArray(String url) {
+		JsonElement element = element(url, Map.of(), null);
+		if (element != null && element.isJsonArray()) return element.getAsJsonArray();
+		return null;
+	}
+
+	public static JsonObject fromModrinthUrl(final String requestUrl, List<String> listOfSha1) {
+		if (listOfSha1 == null || listOfSha1.isEmpty()) return null;
+
+		JsonObject jsonObject = new JsonObject();
+		JsonArray hashes = new JsonArray();
+		listOfSha1.forEach(hashes::add);
+		jsonObject.add("hashes", hashes);
+		jsonObject.addProperty("algorithm", "sha1");
+
+		JsonElement element = element(requestUrl, Map.of("Content-Type", "application/json", "Accept", "application/json"),
+				jsonObject.toString().getBytes(StandardCharsets.UTF_8));
+		if (element != null && !element.isJsonArray()) return element.getAsJsonObject();
+		return null;
+	}
+
+	/** The body parsed as JSON on 200; null on any other status or transport failure - both are already retried and status-logged by the pool. */
+	@SuppressWarnings("deprecation")
+	private static JsonElement element(String url, Map<String, String> headers, byte[] body) {
+		try {
+			HttpClientPool.Response response = HttpClientPool.request(url, headers, body, true);
+			if (response.statusCode() == 200) {
+				try (InputStreamReader reader = new InputStreamReader(new ByteArrayInputStream(response.body()), StandardCharsets.UTF_8)) {
+					return new JsonParser().parse(reader); // Needed to parse by deprecated method because of older minecraft versions (<1.17.1)
+				}
+			}
+			LOGGER.warn("{} responded {} code", url, response.statusCode());
+		} catch (IOException e) {
+			LOGGER.warn("Failed to fetch {}", url, e);
+		}
+		return null;
 	}
 
 	private static final String BASE_URL = "https://api.modrinth.com/v2";
@@ -33,89 +75,40 @@ public record ModrinthAPI(String modrinthID, String requestUrl, String downloadU
 	private static final Set<String> DOWNLOADABLE_PROJECT_STATUSES = Set.of("approved", "archived", "unlisted");
 
 	public static List<ModrinthAPI> getModInfosFromID(String modrinthID) {
-		if (modrinthID == null) return null;
+		return versions(modrinthID, Environment.current().mcVersion());
+	}
 
-		if (modrinthID.isBlank()) return null;
+	public static ModrinthAPI getModSpecificVersion(String modrinthID, String modVersion, String mcVersion) {
+		if (modrinthID == null || modVersion == null || mcVersion == null || modrinthID.isBlank() || modVersion.isBlank() || mcVersion.isBlank()) return null;
+		List<ModrinthAPI> versions = versions(modrinthID, mcVersion);
+		if (versions == null) return null;
+		for (ModrinthAPI candidate : versions) if (modVersion.equals(candidate.fileVersion())) return candidate;
+		return null;
+	}
 
-		String modLoader = Environment.current().loader();
-		String requestUrl = BASE_URL + "/project/" + modrinthID + "/version?loaders=[\"" + modLoader + "\"]&game_versions=[\"" + Environment.current().mcVersion() + "\"]";
-		requestUrl = requestUrl.replaceAll("\"", "%22"); // so important!
-
-		List<ModrinthAPI> modrinthAPIList = new ArrayList<>();
-
+	private static List<ModrinthAPI> versions(String modrinthID, String mcVersion) {
+		if (modrinthID == null || modrinthID.isBlank()) return null;
+		String requestUrl = BASE_URL + "/project/" + modrinthID + "/version?loaders=[\"" + Environment.current().loader() + "\"]&game_versions=[\"" + mcVersion + "\"]";
+		requestUrl = requestUrl.replaceAll("\"", "%22");
+		List<ModrinthAPI> result = new ArrayList<>();
 		try {
-			JsonArray JSONArray = Json.fromUrlAsArray(requestUrl);
-
-			if (JSONArray == null) {
+			JsonArray versions = fromUrlAsArray(requestUrl);
+			if (versions == null) {
 				LOGGER.warn("Can't find mod for your client, tried link " + requestUrl);
 				return null;
 			}
-
-			for (JsonElement jsonElement : JSONArray) {
-				JsonObject JSONObject = jsonElement.getAsJsonObject();
-
-				String fileVersion = JSONObject.get("version_number").getAsString();
-				String releaseType = JSONObject.get("version_type").getAsString();
-
-				JsonObject JSONObjectFiles = JSONObject.getAsJsonArray("files").get(0).getAsJsonObject();
-
-				String downloadUrl = JSONObjectFiles.get("url").getAsString();
-				String fileName = JSONObjectFiles.get("filename").getAsString();
-				long fileSize = JSONObjectFiles.get("size").getAsLong();
-				String SHA1Hash = JSONObjectFiles.get("hashes").getAsJsonObject().get("sha1").getAsString();
-
-				modrinthAPIList.add(new ModrinthAPI(modrinthID, requestUrl, downloadUrl, fileVersion, fileName, fileSize, releaseType, SHA1Hash));
+			for (JsonElement element : versions) {
+				JsonObject version = element.getAsJsonObject();
+				JsonObject file = version.getAsJsonArray("files").get(0).getAsJsonObject();
+				result.add(new ModrinthAPI(modrinthID, file.get("url").getAsString(), version.get("version_number").getAsString(), file.get("filename").getAsString(),
+						file.get("size").getAsLong(), file.get("hashes").getAsJsonObject().get("sha1").getAsString()));
 			}
 		} catch (IndexOutOfBoundsException e) {
 			LOGGER.warn("Can't find mod for your client, tried link " + requestUrl);
 		} catch (Exception e) {
 			LOGGER.error("Failed to fetch data from Modrinth API", e);
 		}
-
-		return modrinthAPIList;
-	}
-
-	public static ModrinthAPI getModSpecificVersion(String modrinthID, String modVersion, String mcVersion) {
-		if (modrinthID == null || modVersion == null || mcVersion == null) return null;
-
-		if (modrinthID.isBlank() || modVersion.isBlank() || mcVersion.isBlank()) return null;
-
-		String modLoader = Environment.current().loader();
-		String requestUrl = BASE_URL + "/project/" + modrinthID + "/version?loaders=[\"" + modLoader + "\"]&game_versions=[\"" + mcVersion + "\"]";
-		requestUrl = requestUrl.replaceAll("\"", "%22"); // important!
-
-		try {
-			JsonArray JSONArray = Json.fromUrlAsArray(requestUrl);
-
-			if (JSONArray == null) {
-				LOGGER.warn("Can't find mod for your client, tried link " + requestUrl);
-				return null;
-			}
-
-			for (JsonElement jsonElement : JSONArray) {
-				JsonObject JSONObject = jsonElement.getAsJsonObject();
-
-				String fileVersion = JSONObject.get("version_number").getAsString();
-
-				if (fileVersion.equals(modVersion)) {
-					String releaseType = JSONObject.get("version_type").getAsString();
-
-					JsonObject JSONObjectFiles = JSONObject.getAsJsonArray("files").get(0).getAsJsonObject();
-
-					String downloadUrl = JSONObjectFiles.get("url").getAsString();
-					String fileName = JSONObjectFiles.get("filename").getAsString();
-					long fileSize = JSONObjectFiles.get("size").getAsLong();
-					String SHA1Hash = JSONObjectFiles.get("hashes").getAsJsonObject().get("sha1").getAsString();
-
-					return new ModrinthAPI(modrinthID, requestUrl, downloadUrl, fileVersion, fileName, fileSize, releaseType, SHA1Hash);
-				}
-			}
-		} catch (Exception e) {
-			LOGGER.error("Failed to fetch data from Modrinth API", e);
-		}
-
-		return null;
-
+		return result;
 	}
 
 	// https://docs.modrinth.com/#tag/version-files/operation/versionsFromHashes
@@ -130,7 +123,7 @@ public record ModrinthAPI(String modrinthID, String requestUrl, String downloadU
 	}
 
 	private static List<ModrinthAPI> versionFiles(String requestUrl, List<String> listOfSha1) {
-		JsonObject versions = Json.fromModrinthUrl(requestUrl, listOfSha1);
+		JsonObject versions = fromModrinthUrl(requestUrl, listOfSha1);
 		if (versions == null) {
 			LOGGER.warn("Modrinth could not be asked about {} hashes at {}", listOfSha1.size(), requestUrl);
 			return null;
@@ -149,7 +142,6 @@ public record ModrinthAPI(String modrinthID, String requestUrl, String downloadU
 
 		String modrinthID = JSONObject.get("project_id").getAsString();
 		String fileVersion = JSONObject.get("version_number").getAsString();
-		String releaseType = JSONObject.get("version_type").getAsString();
 
 		JsonArray filesArray = JSONObject.getAsJsonArray("files");
 		JsonObject JSONObjectFile = null;
@@ -181,7 +173,7 @@ public record ModrinthAPI(String modrinthID, String requestUrl, String downloadU
 		long fileSize = JSONObjectFile.get("size").getAsLong();
 		if (sha1 == null) sha1 = JSONObjectFile.get("hashes").getAsJsonObject().get("sha1").getAsString();
 
-		return new ModrinthAPI(modrinthID, null, downloadUrl, fileVersion, fileName, fileSize, releaseType, sha1, versionEnvironment(JSONObject));
+		return new ModrinthAPI(modrinthID, downloadUrl, fileVersion, fileName, fileSize, sha1, versionEnvironment(JSONObject));
 	}
 
 	private static String versionEnvironment(JsonObject version) {
@@ -198,7 +190,7 @@ public record ModrinthAPI(String modrinthID, String requestUrl, String downloadU
 		for (int start = 0; start < unique.size(); start += 100) {
 			List<String> batch = unique.subList(start, Math.min(unique.size(), start + 100));
 			String requestUrl = BASE_URL + "/projects?ids=" + batch.stream().map(id -> "\"" + id + "\"").collect(Collectors.joining(",", "[", "]"));
-			requestUrl = requestUrl.replaceAll("\"", "%22"); // so important!
+			requestUrl = requestUrl.replaceAll("\"", "%22");
 			slugs.putAll(getProjectSlugs(requestUrl, batch));
 		}
 		return slugs;
@@ -210,7 +202,7 @@ public record ModrinthAPI(String modrinthID, String requestUrl, String downloadU
 
 		Map<String, String> slugs = new LinkedHashMap<>();
 		try {
-			JsonArray projects = Json.fromUrlAsArray(requestUrl);
+			JsonArray projects = fromUrlAsArray(requestUrl);
 			if (projects == null) return Map.of();
 			for (JsonElement element : projects) {
 				JsonObject project = element.getAsJsonObject();

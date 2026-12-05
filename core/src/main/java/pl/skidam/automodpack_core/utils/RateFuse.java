@@ -34,11 +34,6 @@ public final class RateFuse {
 		this.trip = trip;
 	}
 
-	/** True once the fuse closed its body, so the transport can report the fuse's verdict instead of a generic IO failure. */
-	public boolean tripped() {
-		return tripped.get();
-	}
-
 	public void onBytes(long bytes) {
 		long now = nanoClock.getAsLong();
 		windowStartNanos.compareAndSet(0, now);

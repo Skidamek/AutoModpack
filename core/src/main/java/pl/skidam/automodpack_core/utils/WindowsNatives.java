@@ -1,10 +1,10 @@
 package pl.skidam.automodpack_core.utils;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -60,16 +60,11 @@ public final class WindowsNatives {
 			Path directory = Path.of(System.getProperty("java.io.tmpdir"));
 			Path file = directory.resolve("win-natives-" + sha1 + ".dll");
 			if (!dllMatches(file, sha1)) {
-				Path part = directory.resolve("win-natives-" + sha1 + ".dll.part");
-				Files.write(part, bytes);
 				try {
-					Files.move(part, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-				} catch (Throwable moveFailed) {
-					try {
-						Files.deleteIfExists(part);
-					} catch (Throwable ignored) {
-					}
-					if (!dllMatches(file, sha1)) throw moveFailed;
+					DurableFiles.writeVolatile(file, bytes);
+				} catch (IOException replaceFailed) {
+					// Another running AutoModpack JVM may hold the previous version open; reuse it when its bytes match.
+					if (!dllMatches(file, sha1)) throw replaceFailed;
 				}
 			}
 			if (!dllMatches(file, sha1)) {
@@ -88,7 +83,7 @@ public final class WindowsNatives {
 
 	private static boolean dllMatches(Path file, String sha1) {
 		try {
-			return Files.isRegularFile(file) && sha1.equals(HashUtils.sha1(Files.readAllBytes(file)));
+			return Files.isRegularFile(file) && sha1.equals(HashUtils.getHash(file));
 		} catch (Throwable ignored) {
 			return false;
 		}

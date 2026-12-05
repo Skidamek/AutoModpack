@@ -3,7 +3,6 @@ package pl.skidam.automodpack_core.config;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
-import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
@@ -11,9 +10,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.HashMap;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -21,7 +19,6 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.Supplier;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -59,9 +56,6 @@ public final class ConfigTools {
 
 	public static final Gson GSON = buildGson();
 
-	/** Human {@code .conf} parse: unknown enum names still fail, case does not. Durable state stays on {@link #GSON}. */
-	public static final Gson HUMAN = buildHumanGson();
-
 	/** Strict-enums Gson without pretty printing, for JSON-lines documents where one line is one record. */
 	public static final Gson COMPACT = strictEnums(new GsonBuilder().disableHtmlEscaping()).create();
 
@@ -72,13 +66,6 @@ public final class ConfigTools {
 		CUSTOM_JSON_ADAPTERS.forEach(builder::registerTypeAdapter);
 		STRICT_INTEGRAL_DESERIALIZERS.forEach(builder::registerTypeAdapter);
 		return strictEnums(builder).create();
-	}
-
-	private static Gson buildHumanGson() {
-		GsonBuilder builder = new GsonBuilder().disableHtmlEscaping().setPrettyPrinting();
-		CUSTOM_JSON_ADAPTERS.forEach(builder::registerTypeAdapter);
-		STRICT_INTEGRAL_DESERIALIZERS.forEach(builder::registerTypeAdapter);
-		return builder.registerTypeHierarchyAdapter(Enum.class, new HumanEnumTypeAdapter()).create();
 	}
 
 	/** Registers the strict enum adapter every durable-state Gson must carry, so unknown enum names fail loudly instead of deserializing to null. */
@@ -116,18 +103,6 @@ public final class ConfigTools {
 		return tree;
 	}
 
-	public static <T> T readOrCreate(Path path, Class<T> type, Supplier<T> defaults) {
-		Optional<T> existing = read(path, type);
-		if (existing.isPresent()) return existing.get();
-		T value = defaults.get();
-		try {
-			writeAtomic(path, value);
-			return value;
-		} catch (IOException e) {
-			throw new ConfigException("Failed to create configuration " + path.toAbsolutePath().normalize(), e);
-		}
-	}
-
 	/**
 	 * Reads one persisted-but-rebuildable state document: a missing file reads as empty, unusable content (including a
 	 * non-regular path occupying the name) is set aside as evidence and also reads as empty, extra keys are absorbed
@@ -138,15 +113,6 @@ public final class ConfigTools {
 	 */
 	public static <F, S> Optional<S> readState(Path path, Class<F> type, String description, Function<F, S> fromFields) throws IOException {
 		return readPersisted(path, type, description, fromFields, PersistFate.REBUILDABLE);
-	}
-
-	/**
-	 * Reads one rebuildable cache document: a missing file reads as empty, unusable content is deleted and also reads
-	 * as empty, extra keys are absorbed with no log and no rewrite, and only real IO trouble of a regular file
-	 * propagates. A failed delete is IO trouble, never empty.
-	 */
-	public static <F, S> Optional<S> readCached(Path path, Class<F> type, String description, Function<F, S> fromFields) throws IOException {
-		return readPersisted(path, type, description, fromFields, PersistFate.CACHE);
 	}
 
 	/**
@@ -161,7 +127,7 @@ public final class ConfigTools {
 	}
 
 	private enum PersistFate {
-		REBUILDABLE, UNIQUE, CACHE
+		REBUILDABLE, UNIQUE
 	}
 
 	private static <F, S> Optional<S> readPersisted(Path path, Class<F> type, String description, Function<F, S> fromFields, PersistFate fate) throws IOException {
@@ -181,15 +147,6 @@ public final class ConfigTools {
 
 	private static <S> Optional<S> discardUnusable(Path path, String description, Exception cause, PersistFate fate) throws IOException {
 		if (fate == PersistFate.UNIQUE) throw cause instanceof IOException io ? io : new IOException(description + " is unusable; it fails every boot until a human moves, fixes, or deletes it: " + path, cause);
-		if (fate == PersistFate.CACHE) {
-			try {
-				DurableFiles.discard(path);
-			} catch (IOException discardFailure) {
-				discardFailure.addSuppressed(cause);
-				throw new IOException(description + " is unusable and could not be discarded: " + path, discardFailure);
-			}
-			return Optional.empty();
-		}
 		DurableFiles.setAside(path, description, cause);
 		return Optional.empty();
 	}
@@ -215,11 +172,6 @@ public final class ConfigTools {
 		return deserialize(legacyShapes(parseTree(json, type), legacyShapes), type, GSON);
 	}
 
-	/** Human {@code .conf} JSON: enum names match without regard to case, unknown names still fail. */
-	public static <T> T parseHuman(String json, Class<T> type) {
-		return deserialize(parseTree(json, type), type, HUMAN);
-	}
-
 	private static JsonElement parseTree(String json, Class<?> type) {
 		if (json == null) throw new ConfigParseException("Configuration JSON is null");
 		try {
@@ -239,86 +191,32 @@ public final class ConfigTools {
 		}
 	}
 
-	/** JSON paths present in the document that match no field of the target class, so Gson silently drops them; empty for invalid JSON, which {@link #parse} reports instead. */
+	/** JSON keys present in the document that match no field of the target class, so Gson silently drops them; empty for invalid JSON, which {@link #parse} reports instead. */
 	public static List<String> unknownKeys(String json, Class<?> type) {
 		try {
-			return unknownKeys(JsonParser.parseString(json), type);
-		} catch (JsonParseException e) {
+			JsonObject object = JsonParser.parseString(json).getAsJsonObject();
+			Set<String> known = JSON_FIELD_NAMES.computeIfAbsent(type, ConfigTools::declaredJsonNames);
+			return object.keySet().stream().filter(key -> !known.contains(key)).sorted().toList();
+		} catch (JsonParseException | IllegalStateException e) {
 			return List.of();
 		}
 	}
 
-	private static List<String> unknownKeys(JsonElement tree, Class<?> type) {
-		List<String> unknown = new ArrayList<>();
-		collectUnknownKeys(tree, type, "", unknown);
-		return unknown;
-	}
+	/** Per-class JSON names, cached because a bootstrap document scan revisits the same class on every boot. */
+	private static final ConcurrentHashMap<Class<?>, Set<String>> JSON_FIELD_NAMES = new ConcurrentHashMap<>();
 
-	/**
-	 * Walks one JSON document against a type and collects the paths that match no field. Public so an
-	 * {@link UnknownKeyScanner} can hand the generic reflection back in for the parts of its shape that are plain.
-	 */
-	public static void collectUnknownKeys(JsonElement element, Type type, String prefix, List<String> unknown) {
-		if (type instanceof ParameterizedType parameterized) {
-			Class<?> raw = (Class<?>) parameterized.getRawType();
-			Type[] arguments = parameterized.getActualTypeArguments();
-			if (element.isJsonArray() && Collection.class.isAssignableFrom(raw)) {
-				JsonArray array = element.getAsJsonArray();
-				for (int index = 0; index < array.size(); index++) collectUnknownKeys(array.get(index), arguments[0], prefix + "[" + index + "]", unknown);
-			} else if (element.isJsonObject() && Map.class.isAssignableFrom(raw) && arguments[0] == String.class) {
-				for (var entry : element.getAsJsonObject().entrySet()) collectUnknownKeys(entry.getValue(), arguments[1], prefix.isEmpty() ? entry.getKey() : prefix + "." + entry.getKey(), unknown);
+	private static Set<String> declaredJsonNames(Class<?> type) {
+		Set<String> names = new HashSet<>();
+		for (Field field : type.getDeclaredFields()) {
+			if (Modifier.isStatic(field.getModifiers()) || Modifier.isTransient(field.getModifiers()) || field.isSynthetic()) continue;
+			SerializedName name = field.getAnnotation(SerializedName.class);
+			if (name == null) names.add(field.getName());
+			else {
+				names.add(name.value());
+				names.addAll(Arrays.asList(name.alternate()));
 			}
-			return;
 		}
-		if (!(type instanceof Class<?> raw) || !element.isJsonObject()) return;
-		if (OPAQUE_JSON_TYPES.contains(raw)) {
-			// reflection cannot read a custom-JSON shape, so the type itself keeps the unknown-key warning honest
-			if (CUSTOM_JSON_ADAPTERS.get(raw) instanceof UnknownKeyScanner scanner) scanner.collectUnknownKeys(element, prefix, unknown);
-			return;
-		}
-		if (!isInspectable(raw)) return;
-		Map<String, Field> fields = jsonFieldNames(raw);
-		for (var entry : element.getAsJsonObject().entrySet()) {
-			String path = prefix.isEmpty() ? entry.getKey() : prefix + "." + entry.getKey();
-			Field field = fields.get(entry.getKey());
-			if (field == null) unknown.add(path);
-			else collectUnknownKeys(entry.getValue(), field.getGenericType(), path, unknown);
-		}
-	}
-
-	/** Types key-reflection may not inspect, derived from the {@link #CUSTOM_JSON_ADAPTERS} registry; JSON primitives are excluded separately. */
-	private static final Set<Class<?>> OPAQUE_JSON_TYPES = CUSTOM_JSON_ADAPTERS.keySet();
-
-	/**
-	 * A custom-JSON type whose shape reflection cannot read keeps its unknown-key warning by walking its own members
-	 * and calling {@link #collectUnknownKeys} back for the parts of its shape that are plain.
-	 */
-	public interface UnknownKeyScanner {
-		void collectUnknownKeys(JsonElement element, String prefix, List<String> unknown);
-	}
-
-	private static boolean isInspectable(Class<?> raw) {
-		return !raw.isPrimitive() && !raw.isArray() && !raw.isEnum() && !raw.isInterface() && !OPAQUE_JSON_TYPES.contains(raw) && raw != String.class && raw != Boolean.class
-				&& raw != Character.class && !Number.class.isAssignableFrom(raw);
-	}
-
-	/** Per-class JSON name to field maps, cached because a single document scan revisits the same class at every nested JSON object. */
-	private static final ConcurrentHashMap<Class<?>, Map<String, Field>> JSON_FIELDS = new ConcurrentHashMap<>();
-
-	private static Map<String, Field> jsonFieldNames(Class<?> raw) {
-		return JSON_FIELDS.computeIfAbsent(raw, type -> {
-			Map<String, Field> names = new HashMap<>();
-			for (Field field : type.getDeclaredFields()) {
-				if (Modifier.isStatic(field.getModifiers()) || Modifier.isTransient(field.getModifiers()) || field.isSynthetic()) continue;
-				SerializedName serializedName = field.getAnnotation(SerializedName.class);
-				if (serializedName == null) names.put(field.getName(), field);
-				else {
-					names.put(serializedName.value(), field);
-					for (String alternate : serializedName.alternate()) names.put(alternate, field);
-				}
-			}
-			return names;
-		});
+		return Set.copyOf(names);
 	}
 
 	/** Machine-read durable documents serialize compact: nobody hand-edits them, and their bytes are written and re-parsed per apply. */
@@ -329,12 +227,6 @@ public final class ConfigTools {
 	public static void writeAtomic(Path path, Object value) throws IOException {
 		OsPaths.requirePublishableConfig(path);
 		DurableFiles.writeAtomic(path, GSON.toJson(value).getBytes(StandardCharsets.UTF_8));
-	}
-
-	/** Publishes rebuildable cache records: atomic replace without any fsync, because a lost or torn write only costs a recompute. */
-	public static void writeCached(Path path, Object value) throws IOException {
-		OsPaths.requirePublishableConfig(path);
-		DurableFiles.writeVolatile(path, GSON.toJson(value).getBytes(StandardCharsets.UTF_8));
 	}
 
 	private static class InetSocketAddressTypeAdapter implements JsonSerializer<InetSocketAddress> {
@@ -488,20 +380,6 @@ public final class ConfigTools {
 				return Enum.valueOf((Class<? extends Enum>) type, name);
 			} catch (IllegalArgumentException unknown) {
 				throw new JsonParseException("Unknown " + ((Class<?>) type).getSimpleName() + " value '" + name + "'", unknown);
-			}
-		}
-	}
-
-	/** Human config enums: the same membership as {@link StrictEnumTypeAdapter}, matched without regard to case. */
-	public static final class HumanEnumTypeAdapter implements JsonDeserializer<Enum<?>> {
-		@Override
-		@SuppressWarnings({"unchecked", "rawtypes"})
-		public Enum<?> deserialize(JsonElement json, Type type, JsonDeserializationContext context) throws JsonParseException {
-			if (!json.isJsonPrimitive()) throw new JsonParseException("Enum " + ((Class<?>) type).getSimpleName() + " value must be a string name");
-			try {
-				return enumConstant((Class<? extends Enum>) type, json.getAsString());
-			} catch (ConfigParseException e) {
-				throw new JsonParseException(e.getMessage(), e);
 			}
 		}
 	}

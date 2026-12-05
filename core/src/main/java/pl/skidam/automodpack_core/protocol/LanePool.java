@@ -21,24 +21,15 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.utils.Throwables;
 
-/**
- * The pooled lanes of one endpoint: which requests wait for room, which lane serves them, when a dead lane is reaped, and
- * the backoff after a refused connect. Everything it owns is per endpoint - one client is one endpoint, so a proxy that
- * refused seconds ago likely still refuses and a player who said no meant it; both survive abortTransfers() epoch bumps
- * and close(), and the armed flag keeps at most one cooldown re-pump pending on the retry clock.
- */
+/** The pooled lanes of one endpoint: waiters, lane choice, reaping and the refused-connect backoff. */
 final class LanePool {
 	private static final Logger LOGGER = LogManager.getLogger(LanePool.class);
 
-	private final TransportSession session;
+	private final DownloadClient client;
 	private final LaneConnector connector;
 	private final String secret;
 	private final String hostHeader;
-	// The lanes, in creation order: worker i submits to lane i when it has room, so the scheduler's largest-first
-	// dispatch puts concurrent big files on distinct lanes while small files fill each lane's window. Small requests are a
-	// few hundred bytes of head each, so thousands queue per lane behind one large response - the count and byte tripwires
-	// in NetUtils bound the hold; the scheduler dispatches large files to their own workers first, and a non-draining peer
-	// trips the 90 s stall window on its lane alone.
+	// Lanes in creation order: big files spread over distinct lanes, small files fill one lane's byte window.
 	private final List<Connection> lanes = new ArrayList<>();
 	private final Deque<SlotWaiter<?>> slotWaiters = new ArrayDeque<>();
 	private final Object lock = new Object();
@@ -46,38 +37,36 @@ final class LanePool {
 	private int failedLaneOpens;
 	private long laneOpenCooldownUntilNanos;
 	private boolean laneCooldownRePumpArmed;
-	/** The sticky trust verdict, kept as the exception itself so the state and the error handed to every waiter are one value. */
+	/** The sticky trust verdict, kept as the exception itself. */
 	private CertificateRejectedException trustRejection;
-	// abortTransfers() advances this before it closes lanes. A take carries the epoch it submitted under; a settle on a
-	// stale epoch is "Download aborted" and never retried onto the live pool. A later submit carries the new epoch and may
-	// reopen lanes - the review flow keeps one client across cancel-and-retry.
+	// abortTransfers() advances this before closing lanes; a settle on a stale epoch is an abort and never retried.
 	private volatile int transferEpoch;
 	private volatile boolean closed;
 
-	LanePool(TransportSession session, LaneConnector connector, String secret, String hostHeader) {
-		this.session = session;
+	LanePool(DownloadClient client, LaneConnector connector, String secret, String hostHeader) {
+		this.client = client;
 		this.connector = connector;
 		this.secret = secret;
 		this.hostHeader = hostHeader;
 	}
 
-	/** The epoch every submit of this moment belongs to; a transfer captures it once and re-reads it per retry. */
+	/** A transfer captures the epoch once and re-reads it per retry. */
 	int epoch() {
 		return transferEpoch;
 	}
 
-	/** Opens one lane and puts it in the pool; the first lane of a fresh client comes through here. */
+	/** Opens one lane and puts it in the pool. */
 	CompletableFuture<Connection> openLane() {
 		return connector.open(secret, hostHeader, this::slotFreed).thenApply(connection -> {
 			synchronized (lock) {
 				lanes.add(connection);
-				session.lanesHighWater.accumulateAndGet(lanes.size(), Math::max);
+				client.lanesHighWater.accumulateAndGet(lanes.size(), Math::max);
 			}
 			return connection;
 		});
 	}
 
-	/** Queues a submit carrying {@code debit} window bytes on a lane with room; a new lane opens when all of them are full, past which the waiter waits. */
+	/** Queues a submit of {@code debit} window bytes on a lane with room, opening one when all are full. */
 	<T> CompletableFuture<T> withSlot(int lane, long debit, Function<Connection, CompletableFuture<T>> operation) {
 		return withSlot(lane, debit, operation, transferEpoch);
 	}
@@ -109,15 +98,13 @@ final class LanePool {
 		}
 		while (!closed && !slotWaiters.isEmpty() && lanes.size() + openingConnections < LANES) {
 			if (trustRejection != null) {
-				// The player distrusted this endpoint: no open ever again. Live lanes keep serving through pick(); once
-				// nothing alive can serve the queue, failing it loudly is the feature - a queued waiter would hang forever.
+				// The player distrusted this endpoint: live lanes serve, and the queue fails rather than hangs once none can.
 				if (lanes.isEmpty()) failQueuedWaiters(trustRejection);
 				break;
 			}
 			long cooldownRemainingNanos = laneOpenCooldownUntilNanos - System.nanoTime();
 			if (cooldownRemainingNanos > 0) {
-				// Backed off: waiters stay queued (a queued waiter burns nothing - a take only spends an attempt when it
-				// settles with an error) and one re-pump is armed for the remaining delay.
+				// Backed off: waiters stay queued (they burn nothing) and one re-pump is armed for the remaining delay.
 				armLaneCooldownRePump(cooldownRemainingNanos);
 				break;
 			}
@@ -136,10 +123,9 @@ final class LanePool {
 					} else if (error != null) {
 						onLaneOpenFailed(waiter, Throwables.unwrap(error));
 					} else {
-						// The cooldown is definitionally expired when an open proceeds, so the streak restarts here.
 						failedLaneOpens = 0;
 						lanes.add(connection);
-						session.lanesHighWater.accumulateAndGet(lanes.size(), Math::max);
+						client.lanesHighWater.accumulateAndGet(lanes.size(), Math::max);
 						WireTrace.log("LANE_OPEN", "lanes", lanes.size(), "conn", connection.traceId());
 						waiter.dispatch(connection);
 					}
@@ -149,12 +135,12 @@ final class LanePool {
 		}
 	}
 
-	/** A lane open died: a refused certificate ends every future open on this client, anything else buys a jittered exponential cooldown before the next probe. Called under the lock. */
+	/** A refused certificate ends every future open; anything else buys a jittered exponential cooldown. */
 	private void onLaneOpenFailed(SlotWaiter<?> waiter, Throwable failure) {
 		if (failure instanceof CertificateRejectedException rejection) {
 			if (trustRejection == null) {
 				trustRejection = rejection;
-				LOGGER.error("Host {} failed to open a download connection because {}; this client will never connect to it again and every pending transfer on it fails", session.endpointHost,
+				LOGGER.error("Host {} failed to open a download connection because {}; this client will never connect to it again and every pending transfer on it fails", client.endpointHost,
 						rejection.reason() == CertificateRejectedException.Reason.CA_REVOCATION
 								? "the CA revoked the server's certificate"
 								: "the certificate was rejected, and accepting the server's certificate is the only way back");
@@ -164,28 +150,22 @@ final class LanePool {
 			failQueuedWaiters(trustRejection);
 			return;
 		}
-		// The streak counts time-separated failures, not opens: the siblings of one blip (up to LANES of them are in
-		// flight) all land inside the cooldown this first one just bought, so they neither deepen it nor skip past it.
+		// The streak counts time-separated failures: siblings of one blip land inside the cooldown it bought.
 		if (laneOpenCooldownUntilNanos <= System.nanoTime()) failedLaneOpens++;
 		long delayMillis = laneOpenCooldownMillis();
 		laneOpenCooldownUntilNanos = Math.max(laneOpenCooldownUntilNanos, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delayMillis));
 		WireTrace.log("LANE_FAIL", "lane", waiter.lane(), "error", failure, "retryIn", delayMillis + "ms");
 		waiter.future().completeExceptionally(failure);
-		// The rest of the queue keeps waiting instead of being drained now: this cooldown is the ladder, and a queued waiter
-		// burns nothing until it settles with an error, so the take ladder carries the failure to the player on its own
-		// attempt budget. Draining here too would make the ladder pointless exactly when it is needed.
+		// The rest of the queue keeps waiting: the cooldown is the ladder, and a queued waiter burns nothing.
 	}
 
-	/**
-	 * The next lane-open probe's wait: exponential in the consecutive failures, jittered in [0.5, 1.5)x so refused
-	 * endpoints are not re-probed in lockstep, and capped after the jitter so the cap above is the real one.
-	 */
+	/** Exponential in consecutive failures, jittered in [0.5, 1.5)x so refused endpoints are not probed in lockstep. */
 	private long laneOpenCooldownMillis() {
 		long delay = LANE_OPEN_COOLDOWN_BASE_MILLIS << Math.min(failedLaneOpens - 1, 30);
 		return Math.min(LANE_OPEN_COOLDOWN_CAP_MILLIS, (long) (delay * ThreadLocalRandom.current().nextDouble(0.5, 1.5)));
 	}
 
-	/** Schedules the one pending pump for when the lane-open cooldown expires; the pump itself re-arms if the deadline has since moved further out. */
+	/** Schedules the one pending pump for the cooldown's expiry. */
 	private void armLaneCooldownRePump(long remainingNanos) {
 		if (laneCooldownRePumpArmed) return;
 		laneCooldownRePumpArmed = true;
@@ -197,7 +177,7 @@ final class LanePool {
 		}, Math.max(1, TimeUnit.NANOSECONDS.toMillis(remainingNanos)), TimeUnit.MILLISECONDS);
 	}
 
-	/** Fails every queued waiter with the pool-level error of the moment; a stale epoch still reads as the abort it is. */
+	/** Fails every queued waiter; a stale epoch still reads as the abort it is. */
 	private void failQueuedWaiters(Throwable error) {
 		SlotWaiter<?> queued;
 		while ((queued = slotWaiters.poll()) != null) {
@@ -205,12 +185,7 @@ final class LanePool {
 		}
 	}
 
-	/**
-	 * Lane i serves waiter i when it has room for the waiter's debit; when waiter i names a lane that has not been opened
-	 * yet, opens it once existing lanes carry at least one full tile ({@link NetUtils#WIRE_CHUNK_BYTES}) so tiny
-	 * updates do not pay extra TLS handshakes while multi-file packs ramp up to all lanes at 4 MiB instead of 16 MiB.
-	 * Otherwise the first lane with room serves it.
-	 */
+	/** Lane i serves waiter i when it has room; an unopened lane waits for one full tile on every open lane. */
 	private Connection pick(int lane, long debit) {
 		if (lanes.isEmpty()) return null;
 		if (lane < lanes.size() && lanes.get(lane).hasRoom(debit)) return lanes.get(lane);
@@ -224,22 +199,13 @@ final class LanePool {
 	}
 
 	private boolean allLanesBusyAtLeast(long minBytes) {
-		for (Connection connection : lanes) {
-			if (connection.unsettledBytes() < minBytes) return false;
-		}
-		return true;
+		return lanes.stream().allMatch(connection -> connection.unsettledBytes() >= minBytes);
 	}
 
 	private void reapLanes() {
-		List<Connection> dead = null;
-		for (Connection connection : lanes) {
-			if (connection.isActive()) continue;
-			if (dead == null) dead = new ArrayList<>();
-			dead.add(connection);
-		}
-		if (dead == null) return;
-		// Removed before closing: closing a lane fails its pending takes synchronously, which can re-enter the pool on
-		// the same thread, and a nested reap must see a structurally consistent list, not an iterator mid-removal.
+		List<Connection> dead = lanes.stream().filter(connection -> !connection.isActive()).toList();
+		if (dead.isEmpty()) return;
+		// Removed before closing: a close fails takes synchronously and re-enters the pool on this thread.
 		lanes.removeAll(dead);
 		for (Connection connection : dead) {
 			WireTrace.log("LANE_REAP", "conn", connection.traceId(), "lanes", lanes.size());
@@ -247,22 +213,21 @@ final class LanePool {
 		}
 	}
 
-	/** A response completed somewhere, so a slot freed; waiters queued on the pool get their chance. */
+	/** A response completed; queued waiters get their chance. */
 	private void slotFreed() {
 		synchronized (lock) {
 			if (!closed) pump();
 		}
 	}
 
-	/** The error a submit is refused with once the pool is closed or its submit's epoch is stale; a stale epoch names the abort, every other death reads as closed. */
+	/** A stale epoch names the abort, every other death reads as closed. */
 	private IOException deadClientError() {
 		return new IOException(closed ? "Download client is closed" : "Download aborted");
 	}
 
 	/** Drops every pooled and in-flight transfer connection so a cancelled run cannot poison the next one. */
 	void abortTransfers() {
-		// The epoch advances before the lanes close: a take that fails on the close must already see a stale epoch, or
-		// its retry slips past this method onto the freshly reopened pool and completes a transfer nobody wants.
+		// The epoch advances before the lanes close, so a take failing on the close cannot retry onto the reopened pool.
 		List<Connection> connections;
 		List<SlotWaiter<?>> waiters;
 		synchronized (lock) {
@@ -274,12 +239,12 @@ final class LanePool {
 			slotWaiters.clear();
 		}
 		connections.forEach(NetUtils::closeQuietly);
-		// Queued waiters never reach a lane. Later submits carry the new epoch and may reopen lanes for the next run.
+		// Queued waiters never reach a lane; later submits carry the new epoch and may reopen lanes.
 		IOException aborted = new IOException("Download aborted");
 		waiters.forEach(waiter -> waiter.future().completeExceptionally(aborted));
 	}
 
-	/** Closes the pool for good: nothing submits onto it and nothing reopens. */
+	/** Closes the pool for good. */
 	void close() {
 		List<Connection> connections;
 		List<SlotWaiter<?>> waiters;

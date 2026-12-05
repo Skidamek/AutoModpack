@@ -65,7 +65,7 @@ class CloudflaredTunnelLiveTest {
 		ServerConfigStore.install(config);
 		NettyServer server = new NettyServer();
 		try {
-			server.replacePaths(paths);
+			server.replacePaths(new GenerationHosting(paths));
 			var bound = server.start();
 			assertTrue(bound.isPresent(), "contract listener must bind");
 			int originPort = ((InetSocketAddress) bound.get().channel().localAddress()).getPort();
