@@ -207,7 +207,7 @@ class InstalledPackOwnershipTest {
 			UpdateTransaction transaction;
 			String id;
 			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-				ModpackApply.RemovalPreparation prepared = TestApplyPath.removal(storage, loader, "fabric", cache);
+				ApplyPlan.Removal prepared = TestApplyPath.removal(storage, loader, "fabric", cache);
 				id = prepared.installed().modpackId;
 				if (remove) storage.selections().remove(id);
 				transaction = remove

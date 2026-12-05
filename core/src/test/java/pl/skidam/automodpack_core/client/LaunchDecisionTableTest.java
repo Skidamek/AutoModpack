@@ -77,23 +77,23 @@ class LaunchDecisionTableTest {
 
 	static Stream<Arguments> launchInputs() {
 		return Stream.of(
-				Arguments.of("first install waits for the welcome review", false, false, false, Target.SAME, Mutation.NONE, ModpackApply.LaunchAction.WAIT_FOR_REVIEW, null, false),
-				Arguments.of("trusted bootstrap applies a first install", false, true, false, Target.SAME, Mutation.NONE, ModpackApply.LaunchAction.APPLY, UpdateType.FULL, true),
-				Arguments.of("an unchanged installed pack reuses its projection", true, false, false, Target.SAME, Mutation.NONE, ModpackApply.LaunchAction.REUSE_ACTIVE, null, false),
-				Arguments.of("changed standard mods force a plan and then reuse", true, false, false, Target.SAME, Mutation.STANDARD_MODS_CHANGED, ModpackApply.LaunchAction.REUSE_ACTIVE, null, true),
-				Arguments.of("pending projection work forces a plan and then reuses", true, false, false, Target.SAME, Mutation.PENDING_PROJECTION, ModpackApply.LaunchAction.REUSE_ACTIVE, null, true),
-				Arguments.of("a detached pack forces a plan and then reuses", true, false, false, Target.SAME, Mutation.DETACHED, ModpackApply.LaunchAction.REUSE_ACTIVE, null, true),
-				Arguments.of("an installed advance applies as an update", true, false, false, Target.NEW_CONTENT, Mutation.NONE, ModpackApply.LaunchAction.APPLY, UpdateType.UPDATE, true),
-				Arguments.of("an offline installed advance applies as an update", true, false, false, Target.NEW_CONTENT, Mutation.OFFLINE, ModpackApply.LaunchAction.APPLY, UpdateType.UPDATE, true),
-				Arguments.of("a manual version switch is skipped at launch", true, false, false, Target.MANUAL_VERSION, Mutation.NONE, ModpackApply.LaunchAction.SKIP_MANUAL_VERSION, null, true),
-				Arguments.of("unverified jars without launch consent are skipped", true, false, false, Target.UNVERIFIED_JAR, Mutation.NONE, ModpackApply.LaunchAction.SKIP_UNVERIFIED_JARS, null, true),
-				Arguments.of("unverified jars with launch consent apply", true, false, true, Target.UNVERIFIED_JAR, Mutation.NONE, ModpackApply.LaunchAction.APPLY, UpdateType.UPDATE, true),
-				Arguments.of("trusted bootstrap writes unverified jars on a first install", false, true, false, Target.UNVERIFIED_JAR, Mutation.NONE, ModpackApply.LaunchAction.APPLY, UpdateType.FULL, true));
+				Arguments.of("first install waits for the welcome review", false, false, false, Target.SAME, Mutation.NONE, ModpackUpdater.LaunchAction.WAIT_FOR_REVIEW, null, false),
+				Arguments.of("trusted bootstrap applies a first install", false, true, false, Target.SAME, Mutation.NONE, ModpackUpdater.LaunchAction.APPLY, UpdateType.FULL, true),
+				Arguments.of("an unchanged installed pack reuses its projection", true, false, false, Target.SAME, Mutation.NONE, ModpackUpdater.LaunchAction.REUSE_ACTIVE, null, false),
+				Arguments.of("changed standard mods force a plan and then reuse", true, false, false, Target.SAME, Mutation.STANDARD_MODS_CHANGED, ModpackUpdater.LaunchAction.REUSE_ACTIVE, null, true),
+				Arguments.of("pending projection work forces a plan and then reuses", true, false, false, Target.SAME, Mutation.PENDING_PROJECTION, ModpackUpdater.LaunchAction.REUSE_ACTIVE, null, true),
+				Arguments.of("a detached pack forces a plan and then reuses", true, false, false, Target.SAME, Mutation.DETACHED, ModpackUpdater.LaunchAction.REUSE_ACTIVE, null, true),
+				Arguments.of("an installed advance applies as an update", true, false, false, Target.NEW_CONTENT, Mutation.NONE, ModpackUpdater.LaunchAction.APPLY, UpdateType.UPDATE, true),
+				Arguments.of("an offline installed advance applies as an update", true, false, false, Target.NEW_CONTENT, Mutation.OFFLINE, ModpackUpdater.LaunchAction.APPLY, UpdateType.UPDATE, true),
+				Arguments.of("a manual version switch is skipped at launch", true, false, false, Target.MANUAL_VERSION, Mutation.NONE, ModpackUpdater.LaunchAction.SKIP_MANUAL_VERSION, null, true),
+				Arguments.of("unverified jars without launch consent are skipped", true, false, false, Target.UNVERIFIED_JAR, Mutation.NONE, ModpackUpdater.LaunchAction.SKIP_UNVERIFIED_JARS, null, true),
+				Arguments.of("unverified jars with launch consent apply", true, false, true, Target.UNVERIFIED_JAR, Mutation.NONE, ModpackUpdater.LaunchAction.APPLY, UpdateType.UPDATE, true),
+				Arguments.of("trusted bootstrap writes unverified jars on a first install", false, true, false, Target.UNVERIFIED_JAR, Mutation.NONE, ModpackUpdater.LaunchAction.APPLY, UpdateType.FULL, true));
 	}
 
 	@ParameterizedTest(name = "{0}")
 	@MethodSource("launchInputs")
-	void launchDecision(String name, boolean installed, boolean trusted, boolean launchConsent, Target targetKind, Mutation mutation, ModpackApply.LaunchAction expectedAction,
+	void launchDecision(String name, boolean installed, boolean trusted, boolean launchConsent, Target targetKind, Mutation mutation, ModpackUpdater.LaunchAction expectedAction,
 			UpdateType expectedType, boolean expectedPlanned) throws Exception {
 		World world = world();
 		SelectedModpackTarget installedTarget = installed ? install(world) : null;
@@ -102,33 +102,27 @@ class LaunchDecisionTableTest {
 		boolean offline = mutation == Mutation.OFFLINE;
 		mutation.apply(world, installedTarget);
 
-		try (ModpackApply apply = open(world, target, offline)) {
+		try (ModpackUpdater updater = open(world, target, offline)) {
 			ModpackSync sync = new ModpackSync(world.storage(), world.loader());
-			ModpackApply.LaunchDecision gate = apply.gateLaunch(trusted, offline, () -> sync.verdict(target, offline ? null : connection()).needsWork());
-			if (!expectedPlanned) {
-				assertEquals(expectedAction, gate.action(), "gate");
-			} else if (expectedAction != ModpackApply.LaunchAction.WAIT_FOR_REVIEW) {
-				assertEquals(ModpackApply.LaunchAction.NEEDS_PLAN, gate.action(), "gate");
-			}
-			ModpackApply.LaunchDecision decision;
-			if (gate.action() == ModpackApply.LaunchAction.NEEDS_PLAN) {
-				decision = apply.decideLaunch(apply.planUpdate(null, ExistingMods.NONE, false, false), trusted);
-			} else {
-				decision = gate;
-			}
+			ModpackUpdater.LaunchDecision decision = updater.launchDecision(trusted, offline, () -> sync.verdict(target, offline ? null : connection()).needsWork());
 			assertEquals(expectedAction, decision.action(), name);
-			assertEquals(expectedPlanned, decision.planned(), "whether a plan was built");
-			assertEquals(expectedType, decision.restartType(), "restart type");
+			assertEquals(expectedPlanned, decision.prepared() != null, "whether a plan was built");
+			if (expectedType != null) {
+				try (ModpackApply engine = ModpackApply.open(target, world.storage(), null, null, null, false, world.loader())) {
+					ModpackApply.Applied applied = new ModpackApply.Applied(new Changelogs(), decision.prepared().installKind(), decision.prepared().plan().restartReasons(), false);
+					assertEquals(expectedType, engine.restartPlan(applied, ModpackApply.RestartMode.LAUNCH).type(), "restart type");
+				}
+			}
 		}
 	}
 
 	@Test
 	void noResolvedTargetSkipsTheLaunchApply() throws Exception {
 		World world = world();
-		try (ModpackApply apply = ModpackApply.open(null, world.storage(), null, null, null, null, world.loader())) {
-			ModpackApply.LaunchDecision decision = apply.gateLaunch(false, true, () -> false);
-			assertEquals(ModpackApply.LaunchAction.SKIP_NO_TARGET, decision.action());
-			assertNull(decision.restartType());
+		try (ModpackUpdater updater = new ModpackUpdater(world.storage(), world.loader(), null, ModpackUpdater.Source.offline())) {
+			ModpackUpdater.LaunchDecision decision = updater.launchDecision(false, true, () -> false);
+			assertEquals(ModpackUpdater.LaunchAction.SKIP_NO_TARGET, decision.action());
+			assertNull(decision.prepared());
 		}
 	}
 
@@ -136,7 +130,7 @@ class LaunchDecisionTableTest {
 	void launchConsentIsWrittenOnlyByTheCommit() throws Exception {
 		World world = world();
 		SelectedModpackTarget target = target(world, null, Target.SAME);
-		try (ModpackApply apply = open(world, target, true)) {
+		try (ModpackApply apply = ModpackApply.open(target, world.storage(), null, null, null, false, world.loader())) {
 			ModpackApply.Prepared prepared = apply.planUpdate(InstallKind.FIRST_INSTALL, ExistingMods.NONE, false, false);
 			ModpackApply.Prepared approved = apply.consent(prepared, new ModpackApply.Consent(false, true));
 			assertFalse(LaunchApplyState.allowsUnverifiedLaunchWrites(world.storage(), PACK), "the dialog answer is not consent before the commit");
@@ -200,16 +194,16 @@ class LaunchDecisionTableTest {
 
 	private SelectedModpackTarget install(World world) throws Exception {
 		SelectedModpackTarget target = target(world, null, Target.SAME);
-		try (ModpackApply apply = open(world, target, false)) {
+		try (ModpackApply apply = ModpackApply.open(target, world.storage(), null, null, null, false, world.loader())) {
 			ModpackApply.Prepared prepared = apply.planUpdate(null, ExistingMods.NONE, false, false);
 			apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE));
 		}
 		return target;
 	}
 
-	private static ModpackApply open(World world, SelectedModpackTarget target, boolean offline) {
-		if (offline) return ModpackApply.open(target, world.storage(), null, null, null, null, world.loader());
-		return ModpackApply.open(target, world.storage(), connection(), null, new NoopTransport(), null, world.loader());
+	private static ModpackUpdater open(World world, SelectedModpackTarget target, boolean offline) {
+		if (offline) return new ModpackUpdater(world.storage(), world.loader(), target, ModpackUpdater.Source.offline());
+		return new ModpackUpdater(world.storage(), world.loader(), target, ModpackUpdater.Source.live(connection(), new NoopTransport()));
 	}
 
 	private static ConnectionJsons.ConnectionInfo connection() {

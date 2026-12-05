@@ -27,7 +27,7 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** The single write-ahead record: the reviewed plan, the context it was planned against, and the execution result. */
 public final class UpdateTransaction {
-	public static final int CURRENT_SCHEMA_VERSION = 4;
+	public static final int CURRENT_SCHEMA_VERSION = 5;
 	/** Schema 3 journals carry no plan digest and still replay exactly as they did before the seal. */
 	public static final int MIN_SUPPORTED_SCHEMA_VERSION = 3;
 	public int schemaVersion;
@@ -78,8 +78,6 @@ public final class UpdateTransaction {
 		Objects.requireNonNull(target, "target");
 		if (!plan.modpackId().equals(target.manifest().modpackId())) throw new IllegalArgumentException("Plan and selected target modpack IDs disagree");
 		if (!plan.packTarget().equals(target.packTarget())) throw new IllegalArgumentException("Plan and selected target generation identities disagree");
-		if (!plan.packTarget().equals(PackTarget.fromFlat(target.flatTarget())))
-			throw new IllegalArgumentException("Plan and selected flat target generation identities disagree");
 		return build(Purpose.MODPACK_UPDATE, plan, target.packTarget(), target.document().ownershipLedger(), target.expectedPriorIntent(),
 				target.selection().intent().withPlatform(target.platform()), overlayDigest, plannedAgainst);
 	}

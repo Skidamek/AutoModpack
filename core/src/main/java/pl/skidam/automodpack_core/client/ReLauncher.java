@@ -32,50 +32,32 @@ public class ReLauncher {
 		this.text = text;
 	}
 
-	public final void restart(boolean shutdownInPreload, Runnable... callbacks) {
-		if (Environment.isPrelaunching() && !shutdownInPreload) {
-			runCallbacks(callbacks);
-			return;
-		}
+	public final void restart(boolean shutdownInPreload) {
+		if (Environment.isPrelaunching() && !shutdownInPreload) return;
 
 		boolean isClient = Environment.current().isClient();
 		boolean isHeadless = GraphicsEnvironment.isHeadless();
 
 		if (isClient) {
-			handleClientRestart(callbacks, isHeadless);
+			handleClientRestart(isHeadless);
 		} else {
-			handleServerRestart(callbacks);
+			handleServerRestart();
 		}
 	}
 
-	private void handleClientRestart(Runnable[] callbacks, boolean isHeadless) {
+	private void handleClientRestart(boolean isHeadless) {
 		if (updateType != null && ScreenManager.hasScreen()) {
 			ScreenManager.restart(updateType, changelogs);
 		} else if (Environment.isPrelaunching()) {
 			ProcessSignalIO.post("normal_stop"); // let crash assistant know
-			// Callbacks run first so the window also lists anything they fail with.
-			runCallbacks(callbacks);
 			if (isHeadless) LOGGER.info("Please restart the game to apply updates!");
 			else ScreenManager.preloadRestart(PreloadText.withErrors(text != null ? text : PreloadText.restart(updateType), PreloadErrors.recorded()));
 			System.exit(0);
 		}
-
-		runCallbacks(callbacks);
 	}
 
-	private void handleServerRestart(Runnable[] callbacks) {
+	private void handleServerRestart() {
 		LOGGER.info("Please restart the server to apply updates!");
-		runCallbacks(callbacks);
 		System.exit(0);
-	}
-
-	private void runCallbacks(Runnable[] callbacks) {
-		for (Runnable callback : callbacks) {
-			try {
-				callback.run();
-			} catch (Exception e) {
-				PreloadErrors.error(LOGGER, "Restart callback failed", e);
-			}
-		}
 	}
 }

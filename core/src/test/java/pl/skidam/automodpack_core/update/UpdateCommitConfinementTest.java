@@ -12,9 +12,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
-import pl.skidam.automodpack_core.update.UpdatePlan.Operation;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
-import pl.skidam.automodpack_core.update.UpdatePlan.ProjectedFile;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -38,11 +37,11 @@ class UpdateCommitConfinementTest {
 		Files.write(config.resolve("a.toml"), first);
 		Files.write(config.resolve("b.toml"), second);
 		UpdatePlan plan = UpdateTestFixtures.plan(target,
-				List.of(new Operation(Root.PROJECTION, "mods/new.jar", OperationType.INSTALL_OBJECT, shippedHash, shipped.length, null),
-						new Operation(Root.GAME_DIR, "config/a.toml", OperationType.DELETE, null, -1, HashUtils.sha1(first)),
-						new Operation(Root.GAME_DIR, "config/b.toml", OperationType.DELETE, null, -1, HashUtils.sha1(second))).stream().sorted(Operation.ORDER).toList(),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/new.jar", true, shippedHash, shipped.length), new ProjectedFile(Root.GAME_DIR, "config/a.toml", false, null, -1),
-						new ProjectedFile(Root.GAME_DIR, "config/b.toml", false, null, -1)));
+				List.of(PlanRows.operation(Root.PROJECTION, "mods/new.jar", OperationType.INSTALL_OBJECT, shippedHash, shipped.length, null),
+						PlanRows.operation(Root.GAME_DIR, "config/a.toml", OperationType.DELETE, null, -1, HashUtils.sha1(first)),
+						PlanRows.operation(Root.GAME_DIR, "config/b.toml", OperationType.DELETE, null, -1, HashUtils.sha1(second))).stream().sorted(FileEdit.ORDER).toList(),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/new.jar", true, shippedHash, shipped.length), PlanRows.projected(Root.GAME_DIR, "config/a.toml", false, null, -1),
+						PlanRows.projected(Root.GAME_DIR, "config/b.toml", false, null, -1)));
 		UpdateTransaction transaction = UpdateTestFixtures.createTransaction(storage, plan, target);
 		Path outside = Files.createDirectories(tempDir.resolve("outside"));
 		UpdateCommit.Probe swapAfterFirstRemoval = new UpdateCommit.Probe() {

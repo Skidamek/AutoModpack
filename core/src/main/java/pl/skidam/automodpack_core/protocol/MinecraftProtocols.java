@@ -15,7 +15,9 @@ import pl.skidam.automodpack_core.utils.JarUtils;
 
 /**
  * Vanilla protocol numbers for the shipped versions, packed from stonecutter.properties.toml; a tilde key answers its
- * whole patch line ({@code 26.1.3} rides {@code ~26.1}). Works in preload, where Minecraft classes cannot load.
+ * whole patch line ({@code 26.1.3} rides {@code ~26.1}). Exact and tilde keys share one keyspace after the strip, but a
+ * version no cover names crashes in {@code ImplManifest.entryFor} first, so only tilde-covered patch releases ever walk.
+ * The build fails on drift, and this class works in preload, where Minecraft classes cannot load.
  */
 public final class MinecraftProtocols {
 	private static final String ENTRY = "mc-protocols.json";

@@ -22,6 +22,7 @@ import pl.skidam.automodpack_core.utils.PlatformUtils;
 /** Storage conditions no waiting fixes; the failed path's store is asked before any localized message. */
 final class StorageConditions {
 	private StorageConditions() {}
+	/** Free-space margin: filesystems keep reserves and allocate whole clusters, so a write fails before usable space reaches zero. */
 	static final long MARGIN_BYTES = 1L << 20;
 
 	static final class ConditionException extends IOException {

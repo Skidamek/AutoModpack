@@ -110,8 +110,6 @@ def write_hmc_config(
     game_dir: Path,
     java_home: Path,
     *,
-    username: str | None = None,
-    user_uuid: str | None = None,
     xvfb_check: bool = False,
 ) -> None:
     cfg_dir = config_root / "headlessmc"
@@ -126,11 +124,29 @@ def write_hmc_config(
         "hmc.jline.enabled": "false",
         "hmc.xvfb.check": "true" if xvfb_check else "false",
     }
-    if username:
-        props["hmc.offline.username"] = username
-    if user_uuid:
-        props["hmc.offline.uuid"] = user_uuid
     (cfg_dir / "config.properties").write_text("".join(f"{k}={v}\n" for k, v in props.items()), encoding="utf-8")
+
+
+def offline_account_files(username: str, user_uuid: str) -> dict[str, str]:
+    """HeadlessMC 3 offline account store, relative to its data dir; the launch uses the last selected account."""
+    account = {"provider": "offline", "name": username, "uuid": user_uuid, "token": "", "type": "msa", "xuid": ""}
+    return {
+        ".auth/offline/.accounts.json": json.dumps({"accounts": {username: account}, "version": 0}),
+        ".auth/last/.accounts.json": json.dumps({"accounts": {"latest": [{"provider": "offline", "name": username}]}, "version": 0}),
+    }
+
+
+def hmc_data_dir(config_root: Path) -> Path:
+    if sys.platform.startswith("win"):
+        return config_root / "headlessmc"
+    return config_root / ".local" / "share" / "headlessmc"
+
+
+def seed_offline_account(config_root: Path, username: str, user_uuid: str) -> None:
+    for rel, text in offline_account_files(username, user_uuid).items():
+        path = hmc_data_dir(config_root) / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
 
 
 def seed_fml_toml(game_dir: Path, target: Target) -> None:
@@ -156,6 +172,7 @@ def hmc_env(mc_cache: Path, java_home: Path, config_root: Path) -> dict[str, str
     else:
         env["XDG_CONFIG_HOME"] = str(config_root)
         env["HOME"] = str(config_root)
+        env["XDG_DATA_HOME"] = str(config_root / ".local" / "share")
         env["LANG"] = "C.UTF-8"
         env["LC_ALL"] = "C.UTF-8"
         env["PATH"] = f"{java_home / 'bin'}:{env.get('PATH', '')}"

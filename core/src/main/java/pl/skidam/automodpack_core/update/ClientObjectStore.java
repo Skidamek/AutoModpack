@@ -426,23 +426,9 @@ public final class ClientObjectStore {
 	private static void collectTransaction(ClientStorage storage, ExpectedSizes retained) throws IOException {
 		UpdateJournal.Cursor pending = new UpdateJournal(storage).observe();
 		if (pending == null) return;
-		UpdateTransaction transaction = pending.transaction();
-		for (UpdatePlan.Operation operation : transaction.plan().operations()) {
-			retained.ifPresent(operation.expectedObjectHash(), operation.expectedSize(), "in-flight transaction operation");
-			retained.ifPresent(operation.expectedExistingHash(), -1, "in-flight transaction source");
-		}
-		for (UpdatePlan.ProjectedFile projected : transaction.plan().projectedFinalState()) {
-			if (projected.present()) retained.optional(projected.expectedHash(), projected.expectedSize(), "in-flight transaction projection");
-		}
-		for (UpdatePlan.BaselineCapture capture : transaction.plan().baselineCaptures()) {
-			if (!capture.absent()) retained.optional(capture.expectedHash(), capture.expectedSize(), "in-flight transaction baseline");
-		}
-		for (UpdatePlan.Preservation preservation : transaction.plan().preservations()) {
-			retained.optional(preservation.expectedHash(), preservation.expectedSize(), "in-flight transaction preservation");
-		}
-		for (UpdatePlan.Conflict conflict : transaction.plan().conflicts()) {
-			retained.optional(conflict.sourceHash(), conflict.sourceSize(), "in-flight transaction conflict source");
-			retained.optional(conflict.targetHash(), conflict.targetSize(), "in-flight transaction conflict target");
+		for (UpdatePlan.FileEdit file : pending.transaction().plan().files()) {
+			if (file.after() != null) retained.optional(file.after().sha1(), file.after().size(), "in-flight transaction destination");
+			if (file.before() != null && file.beforeKnown()) retained.optional(file.before().sha1(), file.before().size(), "in-flight transaction source");
 		}
 	}
 

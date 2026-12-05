@@ -27,7 +27,6 @@ import pl.skidam.automodpack_core.platforms.PlatformCache;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.screen.ScreenManager;
-import pl.skidam.automodpack_core.screen.SourceCounts;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
@@ -57,8 +56,7 @@ final class UpdateSession {
 	private final Runnable onPlayerCancel;
 	private final String waitingMusicSha1;
 	private final Set<String> reservedObjectHashes = new TreeSet<>();
-	private final Map<ModpackJsons.ModpackContentFields.ModpackContentItem, List<String>> failedDownloads = new ConcurrentHashMap<>();
-	private final Map<ModpackJsons.ModpackContentFields.ModpackContentItem, DownloadManager.FailureCategory> failedDownloadCategories = new ConcurrentHashMap<>();
+	private final Map<ModpackJsons.ModpackContentFields.ModpackContentItem, DownloadManager.FailureCategory> failed = new ConcurrentHashMap<>();
 	private volatile FetchManager sourceFetchManager;
 	private DownloadManager downloadManager;
 
@@ -95,11 +93,7 @@ final class UpdateSession {
 	}
 
 	/** Remaining wire cost of the diff's missing objects, counting finished staging slices as already fetched. */
-	long remainingBytes(ClientGenerationDiff.ObjectCensus objects) throws IOException {
-		return remainingBytes(objects.fetchItems());
-	}
-
-	private long remainingBytes(Collection<ModpackJsons.ModpackContentFields.ModpackContentItem> items) throws IOException {
+	long remainingBytes(Collection<ModpackJsons.ModpackContentFields.ModpackContentItem> items) throws IOException {
 		long bytes = 0;
 		for (var item : items) bytes += PartialResume.remainingBytes(storage.stagingDirectory(), item.sha1, item.size);
 		return bytes;
@@ -109,10 +103,9 @@ final class UpdateSession {
 	 * Copies every verified local source the diff named, then downloads only the objects still missing. The diff's
 	 * census is the only inventory; this method verifies the bytes it moves and leaves final validation to the commit.
 	 */
-	int acquire(ClientGenerationDiff.ObjectCensus objects, FileCache cache, boolean playerFacing) throws Exception {
+	void acquire(ClientGenerationDiff.ObjectCensus objects, FileCache cache, boolean playerFacing) throws Exception {
 		WorkStatus.phase(WorkStatus.Phase.CHECKING);
-		failedDownloads.clear();
-		failedDownloadCategories.clear();
+		failed.clear();
 		reserveObjects(objects.targetHashes());
 		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> itemsByHash = objects.items();
 		Set<ModpackJsons.ModpackContentFields.ModpackContentItem> missing = new LinkedHashSet<>();
@@ -128,7 +121,7 @@ final class UpdateSession {
 		if (missing.isEmpty()) {
 			LOGGER.info("All {} selected modpack objects are already acquired locally", objects.targetHashes().size());
 			WorkStatus.phase(WorkStatus.Phase.PREPARING);
-			return 0;
+			return;
 		}
 
 		PackTransport transport = transferSession.require();
@@ -147,7 +140,6 @@ final class UpdateSession {
 			throw e;
 		}
 		WorkStatus.phase(WorkStatus.Phase.PREPARING);
-		return missing.size();
 	}
 
 	private void reserveObjects(Set<String> hashes) throws IOException {
@@ -177,8 +169,7 @@ final class UpdateSession {
 				List<DownloadSource> sources = fetchManager.sourcesFor(serverItem.sha1);
 				Consumer<DownloadManager.FailureCategory> failureCallback = category -> {
 					if (category == DownloadManager.FailureCategory.CANCELLED) return;
-					failedDownloads.put(serverItem, sources.stream().map(DownloadSource::url).toList());
-					failedDownloadCategories.put(serverItem, category);
+					failed.put(serverItem, category);
 				};
 				downloadManager.enqueueOnly(serverItem.file, serverItem.sha1, serverItem.murmur, ModpackContentType.platformProjectKind(serverItem.file), sources, serverItem.size, () -> {}, failureCallback);
 			}
@@ -190,12 +181,12 @@ final class UpdateSession {
 				LOGGER.info("Download canceled");
 				return false;
 			}
-			if (failedDownloads.isEmpty()) return true;
-			if (failedDownloadCategories.values().stream().anyMatch(category -> category != DownloadManager.FailureCategory.REMOTE_SOURCE)) {
-				LOGGER.error("Object acquisition failed locally; regeneration is not allowed: {}", failedDownloadCategories);
+			if (failed.isEmpty()) return true;
+			if (failed.values().stream().anyMatch(category -> category != DownloadManager.FailureCategory.REMOTE_SOURCE)) {
+				LOGGER.error("Object acquisition failed locally; regeneration is not allowed: {}", failed);
 				return false;
 			}
-			LOGGER.error("Remote object acquisition failed for {}; the advertised generation remains unchanged", failedDownloads.keySet());
+			LOGGER.error("Remote object acquisition failed for {}; the advertised generation remains unchanged", failed.keySet());
 			return false;
 		} finally {
 			downloadManager.finish();
@@ -250,10 +241,6 @@ final class UpdateSession {
 		manager.fetch();
 	}
 
-	private static boolean gatedJar(String path) {
-		return JarUtils.hasJarExtension(path);
-	}
-
 	/** A sha1 counts as first-party when the running lookup confirmed it on a platform, downloadable or not, or a previous resolution is persisted in the platform cache. */
 	private boolean firstPartyHit(String sha1) {
 		if (sha1 == null || sha1.isBlank()) return false;
@@ -268,7 +255,7 @@ final class UpdateSession {
 		if (target == null || target.flatTarget().list == null || !lookupSettled()) return List.of();
 		List<String> unverified = new ArrayList<>();
 		for (var item : target.flatTarget().list) {
-			if (!gatedJar(item.file)) continue;
+			if (!JarUtils.hasJarExtension(item.file)) continue;
 			if (!firstPartyHit(item.sha1)) unverified.add(item.file);
 		}
 		return List.copyOf(unverified);
@@ -280,43 +267,13 @@ final class UpdateSession {
 		return manager == null || (manager.isComplete() && !manager.isCancelled());
 	}
 
-	/** Jar counts by lookup source over the target's selected files; the server-only count equals the unverified set. */
-	SourceCounts selectedJarSourceCounts() {
-		SelectedModpackTarget target = selectedTarget.get();
-		if (target == null || target.flatTarget().list == null) return new SourceCounts(0, 0, 0);
-		FetchManager manager = sourceFetchManager;
-		if (manager != null && (manager.isCancelled() || !manager.isComplete())) return new SourceCounts(0, 0, 0);
-		Set<String> hashes = new LinkedHashSet<>();
-		for (var item : target.flatTarget().list) if (gatedJar(item.file) && item.sha1 != null && !item.sha1.isBlank()) hashes.add(item.sha1);
-		Map<String, PlatformCache.Record> records = hashes.isEmpty() ? Map.of() : platformCache.getAll(hashes);
-		int modrinth = 0, curseforge = 0, serverOnly = 0;
-		for (var item : target.flatTarget().list) {
-			if (!gatedJar(item.file)) continue;
-			boolean modrinthHit = platformHit(item.sha1, records, DownloadSource.Provider.MODRINTH);
-			boolean curseforgeHit = platformHit(item.sha1, records, DownloadSource.Provider.CURSEFORGE);
-			if (modrinthHit) modrinth++;
-			if (curseforgeHit) curseforge++;
-			if (!modrinthHit && !curseforgeHit) serverOnly++;
-		}
-		return new SourceCounts(modrinth, curseforge, serverOnly);
-	}
-
-	/** Same hit semantics as {@link #firstPartyHit}, narrowed to one platform: the running lookup or a persisted cache record. */
-	private boolean platformHit(String sha1, Map<String, PlatformCache.Record> records, DownloadSource.Provider provider) {
-		if (sha1 == null || sha1.isBlank()) return false;
-		FetchManager manager = sourceFetchManager;
-		if (manager != null && manager.listedOn(sha1, provider)) return true;
-		PlatformCache.Record record = records.get(sha1);
-		return record != null && (provider == DownloadSource.Provider.MODRINTH ? record.modrinth() != null : record.curseforge() != null);
-	}
-
 	int planUnverifiedJarCount(UpdatePlan plan) {
 		if (plan == null) return 0;
 		int count = 0;
-		for (UpdatePlan.Operation operation : plan.operations()) {
-			if (operation.operation() != UpdatePlan.OperationType.INSTALL_OBJECT) continue;
-			if (!gatedJar(operation.relativePath())) continue;
-			if (!firstPartyHit(operation.expectedObjectHash())) count++;
+		for (UpdatePlan.FileEdit operation : plan.files()) {
+			if (operation.after() == null || !operation.hasWork() || operation.landed()) continue;
+			if (!JarUtils.hasJarExtension(operation.relativePath())) continue;
+			if (!firstPartyHit(operation.expectedHash())) count++;
 		}
 		return count;
 	}
@@ -352,15 +309,15 @@ final class UpdateSession {
 		unique.putIfAbsent(sha1, new FetchManager.FetchData(file, sha1, murmur, ModpackContentType.platformProjectKind(file)));
 	}
 
-	ChangeSet.ReferenceProvider resolveMainPageReferences(ModpackApply.PreparedPlan prepared) {
+	ChangeSet.ReferenceProvider resolveMainPageReferences(ApplyPlan.PreparedPlan prepared) {
 		FetchManager manager = sourceFetchManager;
 		if (manager == null) return (location, path) -> List.of();
 		Map<UpdatePlan.FileKey, String> hashes = new LinkedHashMap<>();
-		for (UpdatePlan.Operation operation : prepared.plan().operations()) {
+		for (UpdatePlan.FileEdit operation : prepared.plan().files()) {
+			if (!operation.hasWork() || operation.landed()) continue;
 			UpdatePlan.FileKey file = new UpdatePlan.FileKey(operation.root(), operation.relativePath());
-			if (operation.operation() == UpdatePlan.OperationType.INSTALL_OBJECT && operation.expectedObjectHash() != null) {
-				hashes.put(file, operation.expectedObjectHash());
-			} else if (operation.operation() == UpdatePlan.OperationType.DELETE) {
+			if (operation.after() != null) hashes.put(file, operation.expectedHash());
+			else {
 				UpdatePlan.FileState original = prepared.originalFiles().get(file);
 				if (original != null && original.sha1() != null) hashes.put(file, original.sha1());
 			}

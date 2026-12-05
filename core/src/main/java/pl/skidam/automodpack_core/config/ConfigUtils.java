@@ -89,7 +89,7 @@ public class ConfigUtils {
 	 */
 	private static Set<String> normalizeRuleSet(Set<String> ruleSet, String configKey, String groupId, Pattern ownGroupPrefix, boolean dropOwnGroupPaths) {
 		Set<String> normalized = new LinkedHashSet<>();
-		for (String rule : rules(ruleSet)) {
+		for (String rule : ruleSet == null ? Set.<String>of() : ruleSet) {
 			String path = clean(rule, configKey);
 			if (path == null) continue;
 			boolean negated = path.startsWith("!");
@@ -135,10 +135,6 @@ public class ConfigUtils {
 		trimmed = trimmed.replace('\\', '/');
 		while (trimmed.startsWith("/")) trimmed = trimmed.substring(1);
 		return trimmed;
-	}
-
-	private static Set<String> rules(Set<String> ruleSet) {
-		return ruleSet == null ? Set.of() : ruleSet;
 	}
 
 	/** Loaders advertised in the login handshake: the file's extra names plus this server's loader. */

@@ -28,9 +28,8 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
-import pl.skidam.automodpack_core.update.UpdatePlan.Operation;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
-import pl.skidam.automodpack_core.update.UpdatePlan.ProjectedFile;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 
 /**
@@ -49,7 +48,7 @@ class ValidatorMutationTest {
 		Fixture fixture = fixture();
 		UpdateTransaction transaction = fixture.transaction();
 		UpdatePlan plan = fixture.plan();
-		transaction.plan = new UpdatePlan(plan.modpackId(), plan.packTarget(), plan.operations(), plan.projectedFinalState(), plan.plannedClientConfig(), plan.restartReasons(),
+		transaction.plan = UpdateTestFixtures.plan(plan.modpackId(), plan.packTarget(), plan.operations(), plan.files(), plan.plannedClientConfig(), plan.restartReasons(),
 				List.of(), List.of(), List.of(), plan.generatedCopies(), plan.consequences());
 		new UpdateJournal(fixture.storage).write(transaction);
 
@@ -63,24 +62,9 @@ class ValidatorMutationTest {
 	}
 
 	@Test
-	void aFinalStateMissingAnOperationTargetIsRefused() throws Exception {
-		Fixture fixture = fixture();
-		UpdatePlan plan = fixture.plan();
-		List<ProjectedFile> gameDirOnly = plan.projectedFinalState().stream().filter(row -> row.root() != Root.GAME_DIR).toList();
-		UpdatePlan mutated = new UpdatePlan(plan.modpackId(), plan.packTarget(), plan.operations(), gameDirOnly, plan.plannedClientConfig(), plan.restartReasons(),
-				plan.preservations(), plan.baselineCaptures(), plan.conflicts(), plan.generatedCopies(), plan.consequences());
-		new UpdateJournal(fixture.storage).write(UpdateTestFixtures.createTransaction(fixture.storage, mutated, fixture.target));
-
-		IOException refused = assertThrows(IOException.class, () -> UpdateTestFixtures.commits(fixture.storage).run(new UpdateCommit.Recover(null)));
-
-		assertTrue(refused.getMessage().contains("missing from projected final state"), refused.getMessage());
-		assertFalse(Files.exists(fixture.storage.gamePath(CONFIG)), "nothing landed");
-	}
-
-	@Test
 	void anOperationPathThatEscapesConfinementIsStillRefused() throws Exception {
 		Fixture fixture = fixture();
-		UpdatePlan mutated = fixture.planWithOperation(new Operation(Root.PROJECTION, "../escape.jar", OperationType.INSTALL_OBJECT, fixture.modHash(), fixture.modContent().length(), null));
+		UpdatePlan mutated = fixture.planWithOperation(PlanRows.operation(Root.PROJECTION, "../escape.jar", OperationType.INSTALL_OBJECT, fixture.modHash(), fixture.modContent().length(), null));
 		new UpdateJournal(fixture.storage).write(UpdateTestFixtures.createTransaction(fixture.storage, mutated, fixture.target));
 
 		assertThrows(IOException.class, () -> UpdateTestFixtures.commits(fixture.storage).run(new UpdateCommit.Recover(null)));
@@ -91,7 +75,7 @@ class ValidatorMutationTest {
 	@Test
 	void anInstallWhoseCasObjectIsMissingIsStillRefused() throws Exception {
 		Fixture fixture = fixture();
-		UpdatePlan mutated = fixture.planWithOperation(new Operation(Root.PROJECTION, "mods/missing.jar", OperationType.INSTALL_OBJECT, "0".repeat(40), 1, null));
+		UpdatePlan mutated = fixture.planWithOperation(PlanRows.operation(Root.PROJECTION, "mods/missing.jar", OperationType.INSTALL_OBJECT, "0".repeat(40), 1, null));
 		new UpdateJournal(fixture.storage).write(UpdateTestFixtures.createTransaction(fixture.storage, mutated, fixture.target));
 
 		IOException refused = assertThrows(IOException.class, () -> UpdateTestFixtures.commits(fixture.storage).run(new UpdateCommit.Recover(null)));
@@ -104,11 +88,11 @@ class ValidatorMutationTest {
 	void aPhysicalDeleteWithoutItsBaselineIsStillRefused() throws Exception {
 		Fixture fixture = fixture();
 		UpdatePlan plan = fixture.plan();
-		List<ProjectedFile> withoutConfig = new ArrayList<>(plan.projectedFinalState().stream().filter(row -> row.root() != Root.GAME_DIR).toList());
-		withoutConfig.add(new ProjectedFile(Root.GAME_DIR, CONFIG, false, null, -1));
-		withoutConfig.sort(Comparator.comparing((ProjectedFile row) -> row.root().ordinal()).thenComparing(ProjectedFile::relativePath));
-		UpdatePlan mutated = new UpdatePlan(plan.modpackId(), plan.packTarget(), List.of(new Operation(Root.GAME_DIR, CONFIG, OperationType.DELETE, null, -1, null)), withoutConfig,
-				plan.plannedClientConfig(), plan.restartReasons(), plan.preservations(), plan.baselineCaptures(), plan.conflicts(), plan.generatedCopies(), plan.consequences());
+		List<FileEdit> withoutConfig = new ArrayList<>(plan.files().stream().filter(row -> row.root() != Root.GAME_DIR).toList());
+		withoutConfig.add(PlanRows.projected(Root.GAME_DIR, CONFIG, false, null, -1));
+		withoutConfig.sort(Comparator.comparing((FileEdit row) -> row.root().ordinal()).thenComparing(FileEdit::relativePath));
+		UpdatePlan mutated = UpdateTestFixtures.plan(plan.modpackId(), plan.packTarget(), List.of(PlanRows.operation(Root.GAME_DIR, CONFIG, OperationType.DELETE, null, -1, null)), withoutConfig,
+				plan.plannedClientConfig(), plan.restartReasons(), PlanRows.preservations(plan), PlanRows.baselineCaptures(plan), plan.conflicts(), plan.generatedCopies(), plan.consequences());
 		new UpdateJournal(fixture.storage).write(UpdateTestFixtures.createTransaction(fixture.storage, mutated, fixture.target));
 
 		IOException refused = assertThrows(IOException.class, () -> UpdateTestFixtures.commits(fixture.storage).run(new UpdateCommit.Recover(null)));
@@ -124,14 +108,14 @@ class ValidatorMutationTest {
 		String modHash = UpdateTestFixtures.store(storage, modContent.getBytes(StandardCharsets.UTF_8));
 		String configHash = UpdateTestFixtures.store(storage, configContent.getBytes(StandardCharsets.UTF_8));
 		SelectedModpackTarget target = target(storage, modHash, modContent.length(), configHash, configContent.length());
-		List<Operation> operations = List.of(
-				new Operation(Root.PROJECTION, MOD, OperationType.INSTALL_OBJECT, modHash, modContent.length(), null),
-				new Operation(Root.PROJECTION, CONFIG, OperationType.INSTALL_OBJECT, configHash, configContent.length(), null),
-				new Operation(Root.GAME_DIR, CONFIG, OperationType.INSTALL_OBJECT, configHash, configContent.length(), null)).stream().sorted(Operation.ORDER).toList();
-		List<ProjectedFile> finalState = List.of(new ProjectedFile(Root.PROJECTION, MOD, true, modHash, modContent.length()),
-				new ProjectedFile(Root.PROJECTION, CONFIG, true, configHash, configContent.length()),
-				new ProjectedFile(Root.GAME_DIR, CONFIG, true, configHash, configContent.length()))
-				.stream().sorted(Comparator.comparing((ProjectedFile row) -> row.root().ordinal()).thenComparing(ProjectedFile::relativePath)).toList();
+		List<FileEdit> operations = List.of(
+				PlanRows.operation(Root.PROJECTION, MOD, OperationType.INSTALL_OBJECT, modHash, modContent.length(), null),
+				PlanRows.operation(Root.PROJECTION, CONFIG, OperationType.INSTALL_OBJECT, configHash, configContent.length(), null),
+				PlanRows.operation(Root.GAME_DIR, CONFIG, OperationType.INSTALL_OBJECT, configHash, configContent.length(), null)).stream().sorted(FileEdit.ORDER).toList();
+		List<FileEdit> finalState = List.of(PlanRows.projected(Root.PROJECTION, MOD, true, modHash, modContent.length()),
+				PlanRows.projected(Root.PROJECTION, CONFIG, true, configHash, configContent.length()),
+				PlanRows.projected(Root.GAME_DIR, CONFIG, true, configHash, configContent.length()))
+				.stream().sorted(Comparator.comparing((FileEdit row) -> row.root().ordinal()).thenComparing(FileEdit::relativePath)).toList();
 		UpdatePlan plan = UpdateTestFixtures.plan(target, operations, finalState);
 		return new Fixture(storage, target, plan, modHash, modContent, configContent);
 	}
@@ -157,10 +141,10 @@ class ValidatorMutationTest {
 			return UpdateTestFixtures.createTransaction(storage, plan, target);
 		}
 
-		UpdatePlan planWithOperation(Operation operation) {
-			List<Operation> operations = List.of(operation);
-			return new UpdatePlan(plan.modpackId(), plan.packTarget(), operations, plan.projectedFinalState(), plan.plannedClientConfig(), plan.restartReasons(),
-					plan.preservations(), plan.baselineCaptures(), plan.conflicts(), plan.generatedCopies(), plan.consequences());
+		UpdatePlan planWithOperation(FileEdit operation) {
+			List<FileEdit> operations = List.of(operation);
+			return UpdateTestFixtures.plan(plan.modpackId(), plan.packTarget(), operations, plan.files(), plan.plannedClientConfig(), plan.restartReasons(),
+					PlanRows.preservations(plan), PlanRows.baselineCaptures(plan), plan.conflicts(), plan.generatedCopies(), plan.consequences());
 		}
 	}
 }

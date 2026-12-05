@@ -18,7 +18,9 @@ final class PlatformBatches {
 
 	/**
 	 * Hashes per request. Neither bulk endpoint publishes a size cap: both only declare a 400 for a request they reject,
-	 * so this is a tripwire far past any real pack. A rejected partition is logged and fails the round instead of emptying it.
+	 * so this is a tripwire far past any real pack. Packs run a few hundred mods, so one or two partitions stay well
+	 * inside Modrinth's 300 requests per minute per IP. A rejected partition is logged and fails the round instead of
+	 * emptying it.
 	 */
 	private static final int MAX_HASHES_PER_REQUEST = 256;
 

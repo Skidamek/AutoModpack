@@ -46,9 +46,8 @@ import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
-import pl.skidam.automodpack_core.update.UpdatePlan.Operation;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
-import pl.skidam.automodpack_core.update.UpdatePlan.ProjectedFile;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -68,8 +67,8 @@ class UpdateCommitTest {
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/new.jar", "mod", false, hash, bytes.length);
 		Path projectionFile = storage.activePath("mods/new.jar");
 		UpdatePlan plan = UpdateTestFixtures.plan(target, clientConfig(target.manifest().modpackId()),
-				List.of(new Operation(Root.PROJECTION, "mods/new.jar", OperationType.INSTALL_OBJECT, hash, bytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/new.jar", true, hash, bytes.length)));
+				List.of(PlanRows.operation(Root.PROJECTION, "mods/new.jar", OperationType.INSTALL_OBJECT, hash, bytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/new.jar", true, hash, bytes.length)));
 
 		UpdateCommit.Outcome execution = UpdateTestFixtures.commit(storage, plan, target);
 
@@ -92,8 +91,8 @@ class UpdateCommitTest {
 		String hash = store(storage, bytes);
 		SelectedModpackTarget installed = UpdateTestFixtures.target(storage, "mods/new.jar", "mod", false, hash, bytes.length);
 		UpdatePlan install = UpdateTestFixtures.plan(installed, clientConfig(installed.manifest().modpackId()),
-				List.of(new Operation(Root.PROJECTION, "mods/new.jar", OperationType.INSTALL_OBJECT, hash, bytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/new.jar", true, hash, bytes.length)));
+				List.of(PlanRows.operation(Root.PROJECTION, "mods/new.jar", OperationType.INSTALL_OBJECT, hash, bytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/new.jar", true, hash, bytes.length)));
 		assertTrue(UpdateTestFixtures.commit(storage, install, installed) instanceof UpdateCommit.Applied);
 
 		// The server reorganized the policy without touching the served bytes: same content token, new policy document.
@@ -102,7 +101,7 @@ class UpdateCommitTest {
 		SelectedModpackTarget target = SelectedModpackTarget.prepare(advanced, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
 		assertEquals(installed.packTarget().contentToken(), target.packTarget().contentToken());
 		UpdatePlan plan = UpdateTestFixtures.plan(target, clientConfig(target.manifest().modpackId()), List.of(),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/new.jar", true, hash, bytes.length)));
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/new.jar", true, hash, bytes.length)));
 
 		UpdateCommit.Outcome execution = UpdateTestFixtures.commit(storage, plan, target);
 
@@ -118,8 +117,8 @@ class UpdateCommitTest {
 		String hash = store(storage, bytes);
 		SelectedModpackTarget installed = UpdateTestFixtures.target(storage, "mods/new.jar", "mod", false, hash, bytes.length);
 		UpdatePlan install = UpdateTestFixtures.plan(installed, clientConfig(installed.manifest().modpackId()),
-				List.of(new Operation(Root.PROJECTION, "mods/new.jar", OperationType.INSTALL_OBJECT, hash, bytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/new.jar", true, hash, bytes.length)));
+				List.of(PlanRows.operation(Root.PROJECTION, "mods/new.jar", OperationType.INSTALL_OBJECT, hash, bytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/new.jar", true, hash, bytes.length)));
 		assertTrue(UpdateTestFixtures.commit(storage, install, installed) instanceof UpdateCommit.Applied);
 
 		// The mirror only witnessed the generation the old policy came with; the head advanced the policy without a journal sync.
@@ -128,7 +127,7 @@ class UpdateCommitTest {
 		SelectedModpackTarget target = SelectedModpackTarget.prepare(advancedDocument, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
 		assertEquals(installed.packTarget().contentToken(), target.packTarget().contentToken());
 		UpdatePlan plan = UpdateTestFixtures.plan(target, clientConfig(target.manifest().modpackId()), List.of(),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/new.jar", true, hash, bytes.length)));
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/new.jar", true, hash, bytes.length)));
 		new UpdateJournal(storage).write(UpdateTestFixtures.createTransaction(storage, plan, target));
 
 		UpdateCommit.Outcome execution = UpdateTestFixtures.commits(storage).run(new UpdateCommit.Recover(null));
@@ -146,11 +145,11 @@ class UpdateCommitTest {
 		String nestedHash = store(storage, nestedBytes);
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/root.jar", "mod", false, rootHash, rootBytes.length);
 		UpdatePlan.NestedCopy generated = new UpdatePlan.NestedCopy("mods/nested.jar", nestedHash, nestedBytes.length);
-		UpdatePlan plan = new UpdatePlan(target.manifest().modpackId(), target.packTarget(), List.of(
-				new Operation(Root.PROJECTION, "mods/root.jar", OperationType.INSTALL_OBJECT, rootHash, rootBytes.length, null),
-				new Operation(Root.GAME_DIR, "mods/nested.jar", OperationType.INSTALL_OBJECT, nestedHash, nestedBytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/root.jar", true, rootHash, rootBytes.length),
-						new ProjectedFile(Root.GAME_DIR, "mods/nested.jar", true, nestedHash, nestedBytes.length)),
+		UpdatePlan plan = UpdateTestFixtures.plan(target.manifest().modpackId(), target.packTarget(), List.of(
+				PlanRows.operation(Root.PROJECTION, "mods/root.jar", OperationType.INSTALL_OBJECT, rootHash, rootBytes.length, null),
+				PlanRows.operation(Root.GAME_DIR, "mods/nested.jar", OperationType.INSTALL_OBJECT, nestedHash, nestedBytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/root.jar", true, rootHash, rootBytes.length),
+						PlanRows.projected(Root.GAME_DIR, "mods/nested.jar", true, nestedHash, nestedBytes.length)),
 				clientConfig(target.manifest().modpackId()), Set.of(UpdatePlan.RestartReason.FIXED_NESTED_MODS), List.of(), List.of(), List.of(), List.of(generated), ChangeSet.empty());
 
 		assertTrue(UpdateTestFixtures.commit(storage, plan, target) instanceof UpdateCommit.Applied);
@@ -171,11 +170,11 @@ class UpdateCommitTest {
 		String nestedHash = store(storage, nestedBytes);
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/root.jar", "mod", false, rootHash, rootBytes.length);
 		UpdatePlan.NestedCopy generated = new UpdatePlan.NestedCopy("mods/nested.jar", nestedHash, nestedBytes.length);
-		UpdatePlan plan = new UpdatePlan(target.manifest().modpackId(), target.packTarget(), List.of(
-				new Operation(Root.PROJECTION, "mods/root.jar", OperationType.INSTALL_OBJECT, rootHash, rootBytes.length, null),
-				new Operation(Root.GAME_DIR, "mods/nested.jar", OperationType.INSTALL_OBJECT, nestedHash, nestedBytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/root.jar", true, rootHash, rootBytes.length),
-						new ProjectedFile(Root.GAME_DIR, "mods/nested.jar", true, nestedHash, nestedBytes.length)),
+		UpdatePlan plan = UpdateTestFixtures.plan(target.manifest().modpackId(), target.packTarget(), List.of(
+				PlanRows.operation(Root.PROJECTION, "mods/root.jar", OperationType.INSTALL_OBJECT, rootHash, rootBytes.length, null),
+				PlanRows.operation(Root.GAME_DIR, "mods/nested.jar", OperationType.INSTALL_OBJECT, nestedHash, nestedBytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/root.jar", true, rootHash, rootBytes.length),
+						PlanRows.projected(Root.GAME_DIR, "mods/nested.jar", true, nestedHash, nestedBytes.length)),
 				clientConfig(target.manifest().modpackId()), Set.of(UpdatePlan.RestartReason.FIXED_NESTED_MODS), List.of(), List.of(), List.of(), List.of(generated), ChangeSet.empty());
 		Files.createDirectories(storage.modsDirectory().resolve("nested.jar"));
 
@@ -194,14 +193,16 @@ class UpdateCommitTest {
 		String sourceHash = "a".repeat(HashUtils.SHA1_HEX_LENGTH);
 		String targetHash = "b".repeat(HashUtils.SHA1_HEX_LENGTH);
 		List<Object> values = List.of(
-				new Operation(Root.PROJECTION, "mods/example.jar", OperationType.INSTALL_OBJECT, sourceHash, 12, null),
-				new ProjectedFile(Root.PROJECTION, "mods/example.jar", true, sourceHash, 12),
-				new UpdatePlan.Preservation(Root.GAME_DIR, "mods/local.jar", sourceHash, 12, UpdatePlan.PreservationProof.PLAYER_CONSENT),
-				new UpdatePlan.BaselineCapture(Root.PROJECTION, "config/example.json", targetHash, 9, false),
-				new UpdatePlan.Conflict("pack123", sourceHash, Set.of("example"), "mods/local.jar", sourceHash, 12, "mods/server.jar", targetHash, 14,
-						UpdatePlan.ConflictAction.PRESERVE_LOCAL));
+				PlanRows.operation(Root.PROJECTION, "mods/example.jar", OperationType.INSTALL_OBJECT, sourceHash, 12, null),
+				PlanRows.projected(Root.PROJECTION, "mods/example.jar", true, sourceHash, 12),
+				PlanRows.preservation(Root.GAME_DIR, "mods/local.jar", sourceHash, 12, UpdatePlan.PreservationProof.PLAYER_CONSENT),
+				PlanRows.baseline(Root.PROJECTION, "config/example.json", targetHash, 9, false),
+				new UpdatePlan.Conflict("pack123", sourceHash, Set.of("example"), "mods/local.jar", "mods/server.jar"));
 
-		for (Object value : values) assertEquals(value, ConfigTools.parse(ConfigTools.GSON.toJson(value), value.getClass()));
+		for (Object value : values.subList(0, values.size() - 1)) assertEquals(value, ConfigTools.parse(ConfigTools.GSON.toJson(value), value.getClass()));
+		UpdatePlan.Conflict conflict = (UpdatePlan.Conflict) values.get(values.size() - 1);
+		UpdatePlan.Conflict parsed = ConfigTools.parse(ConfigTools.GSON.toJson(conflict), UpdatePlan.Conflict.class);
+		assertEquals(ConfigTools.GSON.toJson(conflict), ConfigTools.GSON.toJson(parsed));
 	}
 
 	@Test
@@ -211,8 +212,8 @@ class UpdateCommitTest {
 		Files.createDirectories(storage.activePath("mods"));
 		String hash = HashUtils.getHash(Files.write(storage.activePath("mods/existing.jar"), bytes));
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/existing.jar", "mod", false, hash, bytes.length);
-		UpdatePlan plan = new UpdatePlan(target.manifest().modpackId(), target.packTarget(), List.of(),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/existing.jar", true, hash, bytes.length)), clientConfig(target.manifest().modpackId()), Set.of(), List.of(), List.of(), List.of(), List.of(),
+		UpdatePlan plan = UpdateTestFixtures.plan(target.manifest().modpackId(), target.packTarget(), List.of(),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/existing.jar", true, hash, bytes.length)), clientConfig(target.manifest().modpackId()), Set.of(), List.of(), List.of(), List.of(), List.of(),
 				ChangeSet.empty());
 
 		UpdateCommit.Outcome execution = UpdateTestFixtures.commit(storage, plan, target);
@@ -234,8 +235,8 @@ class UpdateCommitTest {
 		Path stray = storage.activePath("shaderpacks/ComplementaryReimagined_r5.8.1.zip.txt");
 		Files.writeString(stray, "#Mon Aug 24 12:06:20 PDT 2026\nFXAA_STRENGTH=100\n", StandardCharsets.UTF_8);
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/existing.jar", "mod", false, hash, bytes.length);
-		UpdatePlan plan = new UpdatePlan(target.manifest().modpackId(), target.packTarget(), List.of(),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/existing.jar", true, hash, bytes.length)), clientConfig(target.manifest().modpackId()), Set.of(), List.of(), List.of(), List.of(), List.of(),
+		UpdatePlan plan = UpdateTestFixtures.plan(target.manifest().modpackId(), target.packTarget(), List.of(),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/existing.jar", true, hash, bytes.length)), clientConfig(target.manifest().modpackId()), Set.of(), List.of(), List.of(), List.of(), List.of(),
 				ChangeSet.empty());
 
 		UpdateCommit.Outcome execution = UpdateTestFixtures.commit(storage, plan, target);
@@ -255,10 +256,10 @@ class UpdateCommitTest {
 		String goneHash = store(storage, goneBytes);
 		SelectedModpackTarget installed = twoFileTarget(storage, "mods/keep.jar", "mods/gone.jar", keepHash, keepBytes.length, goneHash, goneBytes.length);
 		UpdatePlan installedPlan = UpdateTestFixtures.plan(installed, clientConfig(installed.manifest().modpackId()), List.of(
-				new Operation(Root.PROJECTION, "mods/gone.jar", OperationType.INSTALL_OBJECT, goneHash, goneBytes.length, null),
-				new Operation(Root.PROJECTION, "mods/keep.jar", OperationType.INSTALL_OBJECT, keepHash, keepBytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/gone.jar", true, goneHash, goneBytes.length),
-						new ProjectedFile(Root.PROJECTION, "mods/keep.jar", true, keepHash, keepBytes.length)));
+				PlanRows.operation(Root.PROJECTION, "mods/gone.jar", OperationType.INSTALL_OBJECT, goneHash, goneBytes.length, null),
+				PlanRows.operation(Root.PROJECTION, "mods/keep.jar", OperationType.INSTALL_OBJECT, keepHash, keepBytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/gone.jar", true, goneHash, goneBytes.length),
+						PlanRows.projected(Root.PROJECTION, "mods/keep.jar", true, keepHash, keepBytes.length)));
 		assertTrue(UpdateTestFixtures.commit(storage, installedPlan, installed) instanceof UpdateCommit.Applied applied && !applied.scannedFilesChanged());
 		String installedDigest = ProjectionMarker.read(storage).treeDigest();
 		assertNotNull(installedDigest);
@@ -267,9 +268,9 @@ class UpdateCommitTest {
 			ProjectionAvailability.loadableModsDirectory(storage.gameDirectory());
 			SelectedModpackTarget next = nextTarget(storage, installed, "mods/keep.jar", keepHash, keepBytes.length, Instant.parse("2026-01-02T00:00:00Z"));
 			UpdatePlan update = UpdateTestFixtures.plan(next, clientConfig(next.manifest().modpackId()), List.of(
-					new Operation(Root.PROJECTION, "mods/gone.jar", OperationType.DELETE, null, -1, goneHash)),
-					List.of(new ProjectedFile(Root.PROJECTION, "mods/gone.jar", false, null, -1),
-							new ProjectedFile(Root.PROJECTION, "mods/keep.jar", true, keepHash, keepBytes.length)));
+					PlanRows.operation(Root.PROJECTION, "mods/gone.jar", OperationType.DELETE, null, -1, goneHash)),
+					List.of(PlanRows.projected(Root.PROJECTION, "mods/gone.jar", false, null, -1),
+							PlanRows.projected(Root.PROJECTION, "mods/keep.jar", true, keepHash, keepBytes.length)));
 			UpdateCommit.Outcome outcome = UpdateTestFixtures.commit(storage, update, next);
 
 			UpdateCommit.Applied applied = assertInstanceOf(UpdateCommit.Applied.class, outcome);
@@ -289,8 +290,8 @@ class UpdateCommitTest {
 		SelectedModpackTarget oldTarget = UpdateTestFixtures.target(storage, "mods/old.jar", "mod", false, oldHash, oldBytes.length);
 		UpdateCommit commits = UpdateTestFixtures.commits(storage);
 		assertTrue(UpdateTestFixtures.commit(storage, UpdateTestFixtures.plan(oldTarget, clientConfig(oldTarget.manifest().modpackId()), List.of(
-				new Operation(Root.PROJECTION, "mods/old.jar", OperationType.INSTALL_OBJECT, oldHash, oldBytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/old.jar", true, oldHash, oldBytes.length))), oldTarget) instanceof UpdateCommit.Applied);
+				PlanRows.operation(Root.PROJECTION, "mods/old.jar", OperationType.INSTALL_OBJECT, oldHash, oldBytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/old.jar", true, oldHash, oldBytes.length))), oldTarget) instanceof UpdateCommit.Applied);
 
 		byte[] newBytes = "new-projection".getBytes(StandardCharsets.UTF_8);
 		String newHash = store(storage, newBytes);
@@ -300,8 +301,8 @@ class UpdateCommitTest {
 		TestPacks.stageGeneration(storage, newRecord);
 		SelectedModpackTarget newTarget = SelectedModpackTarget.prepare(newRecord, intent, intent, ClientPlatform.LINUX);
 		UpdatePlan newPlan = UpdateTestFixtures.plan(newTarget, clientConfig(newTarget.manifest().modpackId()), List.of(
-				new Operation(Root.PROJECTION, "mods/new.jar", OperationType.INSTALL_OBJECT, newHash, newBytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/new.jar", true, newHash, newBytes.length)));
+				PlanRows.operation(Root.PROJECTION, "mods/new.jar", OperationType.INSTALL_OBJECT, newHash, newBytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/new.jar", true, newHash, newBytes.length)));
 		UpdateTransaction transaction = UpdateTestFixtures.createTransaction(storage, newPlan, newTarget);
 		new UpdateJournal(storage).write(transaction);
 		Files.move(storage.activeDirectory(), storage.legacyBackupDirectory());
@@ -323,15 +324,15 @@ class UpdateCommitTest {
 		String oldHash = store(storage, oldBytes);
 		SelectedModpackTarget oldTarget = UpdateTestFixtures.target(storage, "mods/old.jar", "mod", false, oldHash, oldBytes.length);
 		assertTrue(UpdateTestFixtures.commit(storage, UpdateTestFixtures.plan(oldTarget, clientConfig(oldTarget.manifest().modpackId()), List.of(
-				new Operation(Root.PROJECTION, "mods/old.jar", OperationType.INSTALL_OBJECT, oldHash, oldBytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/old.jar", true, oldHash, oldBytes.length))), oldTarget) instanceof UpdateCommit.Applied);
+				PlanRows.operation(Root.PROJECTION, "mods/old.jar", OperationType.INSTALL_OBJECT, oldHash, oldBytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/old.jar", true, oldHash, oldBytes.length))), oldTarget) instanceof UpdateCommit.Applied);
 
 		byte[] newBytes = "new-projection".getBytes(StandardCharsets.UTF_8);
 		String newHash = store(storage, newBytes);
 		SelectedModpackTarget newTarget = nextTarget(storage, oldTarget, "mods/new.jar", newHash, newBytes.length, Instant.parse("2026-01-02T00:00:00Z"));
 		UpdatePlan newPlan = UpdateTestFixtures.plan(newTarget, clientConfig(newTarget.manifest().modpackId()), List.of(
-				new Operation(Root.PROJECTION, "mods/new.jar", OperationType.INSTALL_OBJECT, newHash, newBytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/new.jar", true, newHash, newBytes.length)));
+				PlanRows.operation(Root.PROJECTION, "mods/new.jar", OperationType.INSTALL_OBJECT, newHash, newBytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/new.jar", true, newHash, newBytes.length)));
 		new UpdateJournal(storage).write(UpdateTestFixtures.createTransaction(storage, newPlan, newTarget));
 		// The swap moved active aside and stopped before incoming moved in.
 		Files.move(storage.activeDirectory(), storage.legacyBackupDirectory());
@@ -355,15 +356,15 @@ class UpdateCommitTest {
 		String oldHash = store(storage, oldBytes);
 		SelectedModpackTarget oldTarget = UpdateTestFixtures.target(storage, "mods/old.jar", "mod", false, oldHash, oldBytes.length);
 		assertTrue(UpdateTestFixtures.commit(storage, UpdateTestFixtures.plan(oldTarget, clientConfig(oldTarget.manifest().modpackId()), List.of(
-				new Operation(Root.PROJECTION, "mods/old.jar", OperationType.INSTALL_OBJECT, oldHash, oldBytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/old.jar", true, oldHash, oldBytes.length))), oldTarget) instanceof UpdateCommit.Applied);
+				PlanRows.operation(Root.PROJECTION, "mods/old.jar", OperationType.INSTALL_OBJECT, oldHash, oldBytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/old.jar", true, oldHash, oldBytes.length))), oldTarget) instanceof UpdateCommit.Applied);
 
 		byte[] newBytes = "new-projection".getBytes(StandardCharsets.UTF_8);
 		String newHash = store(storage, newBytes);
 		SelectedModpackTarget newTarget = nextTarget(storage, oldTarget, "mods/new.jar", newHash, newBytes.length, Instant.parse("2026-01-02T00:00:00Z"));
 		UpdatePlan newPlan = UpdateTestFixtures.plan(newTarget, clientConfig(newTarget.manifest().modpackId()), List.of(
-				new Operation(Root.PROJECTION, "mods/new.jar", OperationType.INSTALL_OBJECT, newHash, newBytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/new.jar", true, newHash, newBytes.length)));
+				PlanRows.operation(Root.PROJECTION, "mods/new.jar", OperationType.INSTALL_OBJECT, newHash, newBytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/new.jar", true, newHash, newBytes.length)));
 		new UpdateJournal(storage).write(UpdateTestFixtures.createTransaction(storage, newPlan, newTarget));
 		Files.move(storage.activeDirectory(), storage.legacyBackupDirectory());
 		Files.createDirectories(storage.activePath("mods"));
@@ -394,10 +395,10 @@ class UpdateCommitTest {
 		String hash = store(storage, bytes);
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "config/applied.json", "config", false, hash, bytes.length);
 		UpdatePlan plan = UpdateTestFixtures.plan(target, clientConfig(target.manifest().modpackId()), List.of(
-				new Operation(Root.PROJECTION, "config/applied.json", OperationType.INSTALL_OBJECT, hash, bytes.length, null),
-				new Operation(Root.GAME_DIR, "config/applied.json", OperationType.INSTALL_OBJECT, hash, bytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "config/applied.json", true, hash, bytes.length),
-						new ProjectedFile(Root.GAME_DIR, "config/applied.json", true, hash, bytes.length)));
+				PlanRows.operation(Root.PROJECTION, "config/applied.json", OperationType.INSTALL_OBJECT, hash, bytes.length, null),
+				PlanRows.operation(Root.GAME_DIR, "config/applied.json", OperationType.INSTALL_OBJECT, hash, bytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "config/applied.json", true, hash, bytes.length),
+						PlanRows.projected(Root.GAME_DIR, "config/applied.json", true, hash, bytes.length)));
 
 		UpdateCommit.Outcome execution = UpdateTestFixtures.commit(storage, plan, target);
 
@@ -412,10 +413,10 @@ class UpdateCommitTest {
 		String expectedHash = store(storage, expectedBytes);
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "config/replanned.json", "config", false, expectedHash, expectedBytes.length);
 		UpdatePlan plan = UpdateTestFixtures.plan(target, clientConfig(target.manifest().modpackId()), List.of(
-				new Operation(Root.PROJECTION, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null),
-				new Operation(Root.GAME_DIR, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "config/replanned.json", true, expectedHash, expectedBytes.length),
-						new ProjectedFile(Root.GAME_DIR, "config/replanned.json", true, expectedHash, expectedBytes.length)));
+				PlanRows.operation(Root.PROJECTION, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null),
+				PlanRows.operation(Root.GAME_DIR, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "config/replanned.json", true, expectedHash, expectedBytes.length),
+						PlanRows.projected(Root.GAME_DIR, "config/replanned.json", true, expectedHash, expectedBytes.length)));
 		UpdateTransaction transaction = UpdateTestFixtures.createTransaction(storage, plan, target);
 		Path live = storage.gameDirectory().resolve("config/replanned.json");
 		byte[] newerBytes = "newer-player-file".getBytes(StandardCharsets.UTF_8);
@@ -443,13 +444,13 @@ class UpdateCommitTest {
 		Files.createDirectories(live.getParent());
 		Files.write(live, plannedBytes);
 		String plannedHash = HashUtils.sha1(plannedBytes);
-		UpdatePlan plan = new UpdatePlan(target.manifest().modpackId(), target.packTarget(), List.of(
-				new Operation(Root.PROJECTION, "config/durw/cache.db", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null),
-				new Operation(Root.GAME_DIR, "config/durw/cache.db", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, plannedHash)),
-				List.of(new ProjectedFile(Root.PROJECTION, "config/durw/cache.db", true, expectedHash, expectedBytes.length),
-						new ProjectedFile(Root.GAME_DIR, "config/durw/cache.db", true, expectedHash, expectedBytes.length)),
+		UpdatePlan plan = UpdateTestFixtures.plan(target.manifest().modpackId(), target.packTarget(), List.of(
+				PlanRows.operation(Root.PROJECTION, "config/durw/cache.db", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null),
+				PlanRows.operation(Root.GAME_DIR, "config/durw/cache.db", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, plannedHash)),
+				List.of(PlanRows.projected(Root.PROJECTION, "config/durw/cache.db", true, expectedHash, expectedBytes.length),
+						PlanRows.projected(Root.GAME_DIR, "config/durw/cache.db", true, expectedHash, expectedBytes.length)),
 				clientConfig(target.manifest().modpackId()), Set.of(), List.of(),
-				List.of(new UpdatePlan.BaselineCapture(Root.GAME_DIR, "config/durw/cache.db", plannedHash, plannedBytes.length, false)),
+				List.of(PlanRows.baseline(Root.GAME_DIR, "config/durw/cache.db", plannedHash, plannedBytes.length, false)),
 				List.of(), List.of(), ChangeSet.empty());
 		new UpdateJournal(storage).write(UpdateTestFixtures.createTransaction(storage, plan, target));
 		// A running mod rewrites its cache file between planning and the next boot's recovery, so the pinned baseline no longer names the live bytes.
@@ -479,18 +480,18 @@ class UpdateCommitTest {
 		Files.createDirectories(liveConfig.getParent());
 		Files.write(liveConfig, configBytes);
 		Files.write(livePack, oldPack);
-		UpdatePlan plan = new UpdatePlan(target.manifest().modpackId(), target.packTarget(), List.of(
-				new Operation(Root.PROJECTION, "config/first.properties", OperationType.INSTALL_OBJECT, configHash, configBytes.length, null),
-				new Operation(Root.PROJECTION, "config/later.properties", OperationType.INSTALL_OBJECT, newPackHash, newPack.length, null),
-				new Operation(Root.GAME_DIR, "config/first.properties", OperationType.INSTALL_OBJECT, configHash, configBytes.length, null),
-				new Operation(Root.GAME_DIR, "config/later.properties", OperationType.INSTALL_OBJECT, newPackHash, newPack.length, oldPackHash)).stream().sorted(Operation.ORDER).toList(),
-				List.of(new ProjectedFile(Root.PROJECTION, "config/first.properties", true, configHash, configBytes.length),
-						new ProjectedFile(Root.PROJECTION, "config/later.properties", true, newPackHash, newPack.length),
-						new ProjectedFile(Root.GAME_DIR, "config/first.properties", true, configHash, configBytes.length),
-						new ProjectedFile(Root.GAME_DIR, "config/later.properties", true, newPackHash, newPack.length)),
+		UpdatePlan plan = UpdateTestFixtures.plan(target.manifest().modpackId(), target.packTarget(), List.of(
+				PlanRows.operation(Root.PROJECTION, "config/first.properties", OperationType.INSTALL_OBJECT, configHash, configBytes.length, null),
+				PlanRows.operation(Root.PROJECTION, "config/later.properties", OperationType.INSTALL_OBJECT, newPackHash, newPack.length, null),
+				PlanRows.operation(Root.GAME_DIR, "config/first.properties", OperationType.INSTALL_OBJECT, configHash, configBytes.length, null),
+				PlanRows.operation(Root.GAME_DIR, "config/later.properties", OperationType.INSTALL_OBJECT, newPackHash, newPack.length, oldPackHash)).stream().sorted(FileEdit.ORDER).toList(),
+				List.of(PlanRows.projected(Root.PROJECTION, "config/first.properties", true, configHash, configBytes.length),
+						PlanRows.projected(Root.PROJECTION, "config/later.properties", true, newPackHash, newPack.length),
+						PlanRows.projected(Root.GAME_DIR, "config/first.properties", true, configHash, configBytes.length),
+						PlanRows.projected(Root.GAME_DIR, "config/later.properties", true, newPackHash, newPack.length)),
 				clientConfig(target.manifest().modpackId()), Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), List.of(),
-				List.of(new UpdatePlan.BaselineCapture(Root.GAME_DIR, "config/first.properties", "", -1, true),
-						new UpdatePlan.BaselineCapture(Root.GAME_DIR, "config/later.properties", oldPackHash, oldPack.length, false)),
+				List.of(PlanRows.baseline(Root.GAME_DIR, "config/first.properties", "", -1, true),
+						PlanRows.baseline(Root.GAME_DIR, "config/later.properties", oldPackHash, oldPack.length, false)),
 				List.of(), List.of(), ChangeSet.empty());
 		new UpdateJournal(storage).write(UpdateTestFixtures.createTransaction(storage, plan, target));
 
@@ -519,18 +520,18 @@ class UpdateCommitTest {
 		Path livePack = storage.gameDirectory().resolve("config/later.properties");
 		Files.createDirectories(livePack.getParent());
 		Files.write(livePack, oldPack);
-		UpdatePlan plan = new UpdatePlan(target.manifest().modpackId(), target.packTarget(), List.of(
-				new Operation(Root.PROJECTION, "config/first.properties", OperationType.INSTALL_OBJECT, configHash, configBytes.length, null),
-				new Operation(Root.PROJECTION, "config/later.properties", OperationType.INSTALL_OBJECT, newPackHash, newPack.length, null),
-				new Operation(Root.GAME_DIR, "config/first.properties", OperationType.INSTALL_OBJECT, configHash, configBytes.length, null),
-				new Operation(Root.GAME_DIR, "config/later.properties", OperationType.INSTALL_OBJECT, newPackHash, newPack.length, oldPackHash)).stream().sorted(Operation.ORDER).toList(),
-				List.of(new ProjectedFile(Root.PROJECTION, "config/first.properties", true, configHash, configBytes.length),
-						new ProjectedFile(Root.PROJECTION, "config/later.properties", true, newPackHash, newPack.length),
-						new ProjectedFile(Root.GAME_DIR, "config/first.properties", true, configHash, configBytes.length),
-						new ProjectedFile(Root.GAME_DIR, "config/later.properties", true, newPackHash, newPack.length)),
+		UpdatePlan plan = UpdateTestFixtures.plan(target.manifest().modpackId(), target.packTarget(), List.of(
+				PlanRows.operation(Root.PROJECTION, "config/first.properties", OperationType.INSTALL_OBJECT, configHash, configBytes.length, null),
+				PlanRows.operation(Root.PROJECTION, "config/later.properties", OperationType.INSTALL_OBJECT, newPackHash, newPack.length, null),
+				PlanRows.operation(Root.GAME_DIR, "config/first.properties", OperationType.INSTALL_OBJECT, configHash, configBytes.length, null),
+				PlanRows.operation(Root.GAME_DIR, "config/later.properties", OperationType.INSTALL_OBJECT, newPackHash, newPack.length, oldPackHash)).stream().sorted(FileEdit.ORDER).toList(),
+				List.of(PlanRows.projected(Root.PROJECTION, "config/first.properties", true, configHash, configBytes.length),
+						PlanRows.projected(Root.PROJECTION, "config/later.properties", true, newPackHash, newPack.length),
+						PlanRows.projected(Root.GAME_DIR, "config/first.properties", true, configHash, configBytes.length),
+						PlanRows.projected(Root.GAME_DIR, "config/later.properties", true, newPackHash, newPack.length)),
 				clientConfig(target.manifest().modpackId()), Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), List.of(),
-				List.of(new UpdatePlan.BaselineCapture(Root.GAME_DIR, "config/first.properties", "", -1, true),
-						new UpdatePlan.BaselineCapture(Root.GAME_DIR, "config/later.properties", oldPackHash, oldPack.length, false)),
+				List.of(PlanRows.baseline(Root.GAME_DIR, "config/first.properties", "", -1, true),
+						PlanRows.baseline(Root.GAME_DIR, "config/later.properties", oldPackHash, oldPack.length, false)),
 				List.of(), List.of(), ChangeSet.empty());
 
 		try (FileChannel ignored = FileChannel.open(livePack, StandardOpenOption.READ, StandardOpenOption.WRITE, noShareDelete)) {
@@ -559,13 +560,13 @@ class UpdateCommitTest {
 		Path live = storage.gameDirectory().resolve("config/locked.bin");
 		Files.createDirectories(live.getParent());
 		Files.write(live, plannedBytes);
-		UpdatePlan plan = new UpdatePlan(target.manifest().modpackId(), target.packTarget(), List.of(
-				new Operation(Root.PROJECTION, "config/locked.bin", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null),
-				new Operation(Root.GAME_DIR, "config/locked.bin", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, plannedHash)),
-				List.of(new ProjectedFile(Root.PROJECTION, "config/locked.bin", true, expectedHash, expectedBytes.length),
-						new ProjectedFile(Root.GAME_DIR, "config/locked.bin", true, expectedHash, expectedBytes.length)),
+		UpdatePlan plan = UpdateTestFixtures.plan(target.manifest().modpackId(), target.packTarget(), List.of(
+				PlanRows.operation(Root.PROJECTION, "config/locked.bin", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null),
+				PlanRows.operation(Root.GAME_DIR, "config/locked.bin", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, plannedHash)),
+				List.of(PlanRows.projected(Root.PROJECTION, "config/locked.bin", true, expectedHash, expectedBytes.length),
+						PlanRows.projected(Root.GAME_DIR, "config/locked.bin", true, expectedHash, expectedBytes.length)),
 				clientConfig(target.manifest().modpackId()), Set.of(), List.of(),
-				List.of(new UpdatePlan.BaselineCapture(Root.GAME_DIR, "config/locked.bin", plannedHash, plannedBytes.length, false)),
+				List.of(PlanRows.baseline(Root.GAME_DIR, "config/locked.bin", plannedHash, plannedBytes.length, false)),
 				List.of(), List.of(), ChangeSet.empty());
 		new UpdateJournal(storage).write(UpdateTestFixtures.createTransaction(storage, plan, target));
 		Set<PosixFilePermission> previous = Files.getPosixFilePermissions(live);
@@ -605,14 +606,14 @@ class UpdateCommitTest {
 
 		// Attempt one plans against a world without the player's file and dies on it before any live write.
 		UpdatePlan interruptedPlan = UpdateTestFixtures.plan(target, clientConfig(target.manifest().modpackId()), List.of(
-				new Operation(Root.GAME_DIR, "config/early.txt", OperationType.INSTALL_OBJECT, earlyHash, earlyBytes.length, null),
-				new Operation(Root.GAME_DIR, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null),
-				new Operation(Root.PROJECTION, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null))
-				.stream().sorted(Operation.ORDER).toList(),
-				List.of(new ProjectedFile(Root.PROJECTION, "config/early.txt", true, earlyHash, earlyBytes.length),
-						new ProjectedFile(Root.PROJECTION, "config/replanned.json", true, expectedHash, expectedBytes.length),
-						new ProjectedFile(Root.GAME_DIR, "config/early.txt", true, earlyHash, earlyBytes.length),
-						new ProjectedFile(Root.GAME_DIR, "config/replanned.json", true, expectedHash, expectedBytes.length)));
+				PlanRows.operation(Root.GAME_DIR, "config/early.txt", OperationType.INSTALL_OBJECT, earlyHash, earlyBytes.length, null),
+				PlanRows.operation(Root.GAME_DIR, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null),
+				PlanRows.operation(Root.PROJECTION, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null))
+				.stream().sorted(FileEdit.ORDER).toList(),
+				List.of(PlanRows.projected(Root.PROJECTION, "config/early.txt", true, earlyHash, earlyBytes.length),
+						PlanRows.projected(Root.PROJECTION, "config/replanned.json", true, expectedHash, expectedBytes.length),
+						PlanRows.projected(Root.GAME_DIR, "config/early.txt", true, earlyHash, earlyBytes.length),
+						PlanRows.projected(Root.GAME_DIR, "config/replanned.json", true, expectedHash, expectedBytes.length)));
 		UpdateCommit.Outcome first = UpdateTestFixtures.commits(storage).run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(UpdateTestFixtures.createTransaction(storage, interruptedPlan, target)), null));
 
 		assertTrue(first instanceof UpdateCommit.ReplanRequired);
@@ -622,14 +623,14 @@ class UpdateCommitTest {
 
 		// The rebuild names the live tree attempt one refused to touch: early still absent, the player's file still present.
 		UpdatePlan rebuiltPlan = UpdateTestFixtures.plan(target, clientConfig(target.manifest().modpackId()), List.of(
-				new Operation(Root.GAME_DIR, "config/early.txt", OperationType.INSTALL_OBJECT, earlyHash, earlyBytes.length, null),
-				new Operation(Root.GAME_DIR, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, playerHash),
-				new Operation(Root.PROJECTION, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null))
-				.stream().sorted(Operation.ORDER).toList(),
-				List.of(new ProjectedFile(Root.PROJECTION, "config/early.txt", true, earlyHash, earlyBytes.length),
-						new ProjectedFile(Root.PROJECTION, "config/replanned.json", true, expectedHash, expectedBytes.length),
-						new ProjectedFile(Root.GAME_DIR, "config/early.txt", true, earlyHash, earlyBytes.length),
-						new ProjectedFile(Root.GAME_DIR, "config/replanned.json", true, expectedHash, expectedBytes.length)));
+				PlanRows.operation(Root.GAME_DIR, "config/early.txt", OperationType.INSTALL_OBJECT, earlyHash, earlyBytes.length, null),
+				PlanRows.operation(Root.GAME_DIR, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, playerHash),
+				PlanRows.operation(Root.PROJECTION, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null))
+				.stream().sorted(FileEdit.ORDER).toList(),
+				List.of(PlanRows.projected(Root.PROJECTION, "config/early.txt", true, earlyHash, earlyBytes.length),
+						PlanRows.projected(Root.PROJECTION, "config/replanned.json", true, expectedHash, expectedBytes.length),
+						PlanRows.projected(Root.GAME_DIR, "config/early.txt", true, earlyHash, earlyBytes.length),
+						PlanRows.projected(Root.GAME_DIR, "config/replanned.json", true, expectedHash, expectedBytes.length)));
 		UpdateCommit.Outcome second = UpdateTestFixtures.commits(storage).run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(UpdateTestFixtures.createTransaction(storage, rebuiltPlan, target)), null));
 
 		assertTrue(second instanceof UpdateCommit.Applied);
@@ -653,23 +654,23 @@ class UpdateCommitTest {
 		Files.write(drifted, playerBytes);
 		String playerHash = HashUtils.sha1(playerBytes);
 		UpdatePlan interruptedPlan = UpdateTestFixtures.plan(target, clientConfig(target.manifest().modpackId()), List.of(
-				new Operation(Root.GAME_DIR, "config/early.txt", OperationType.INSTALL_OBJECT, earlyHash, earlyBytes.length, null),
-				new Operation(Root.GAME_DIR, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null),
-				new Operation(Root.PROJECTION, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null))
-				.stream().sorted(Operation.ORDER).toList(),
-				List.of(new ProjectedFile(Root.PROJECTION, "config/early.txt", true, earlyHash, earlyBytes.length),
-						new ProjectedFile(Root.PROJECTION, "config/replanned.json", true, expectedHash, expectedBytes.length),
-						new ProjectedFile(Root.GAME_DIR, "config/early.txt", true, earlyHash, earlyBytes.length),
-						new ProjectedFile(Root.GAME_DIR, "config/replanned.json", true, expectedHash, expectedBytes.length)));
+				PlanRows.operation(Root.GAME_DIR, "config/early.txt", OperationType.INSTALL_OBJECT, earlyHash, earlyBytes.length, null),
+				PlanRows.operation(Root.GAME_DIR, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null),
+				PlanRows.operation(Root.PROJECTION, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null))
+				.stream().sorted(FileEdit.ORDER).toList(),
+				List.of(PlanRows.projected(Root.PROJECTION, "config/early.txt", true, earlyHash, earlyBytes.length),
+						PlanRows.projected(Root.PROJECTION, "config/replanned.json", true, expectedHash, expectedBytes.length),
+						PlanRows.projected(Root.GAME_DIR, "config/early.txt", true, earlyHash, earlyBytes.length),
+						PlanRows.projected(Root.GAME_DIR, "config/replanned.json", true, expectedHash, expectedBytes.length)));
 		UpdatePlan rebuiltPlan = UpdateTestFixtures.plan(target, clientConfig(target.manifest().modpackId()), List.of(
-				new Operation(Root.GAME_DIR, "config/early.txt", OperationType.INSTALL_OBJECT, earlyHash, earlyBytes.length, null),
-				new Operation(Root.GAME_DIR, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, playerHash),
-				new Operation(Root.PROJECTION, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null))
-				.stream().sorted(Operation.ORDER).toList(),
-				List.of(new ProjectedFile(Root.PROJECTION, "config/early.txt", true, earlyHash, earlyBytes.length),
-						new ProjectedFile(Root.PROJECTION, "config/replanned.json", true, expectedHash, expectedBytes.length),
-						new ProjectedFile(Root.GAME_DIR, "config/early.txt", true, earlyHash, earlyBytes.length),
-						new ProjectedFile(Root.GAME_DIR, "config/replanned.json", true, expectedHash, expectedBytes.length)));
+				PlanRows.operation(Root.GAME_DIR, "config/early.txt", OperationType.INSTALL_OBJECT, earlyHash, earlyBytes.length, null),
+				PlanRows.operation(Root.GAME_DIR, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, playerHash),
+				PlanRows.operation(Root.PROJECTION, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null))
+				.stream().sorted(FileEdit.ORDER).toList(),
+				List.of(PlanRows.projected(Root.PROJECTION, "config/early.txt", true, earlyHash, earlyBytes.length),
+						PlanRows.projected(Root.PROJECTION, "config/replanned.json", true, expectedHash, expectedBytes.length),
+						PlanRows.projected(Root.GAME_DIR, "config/early.txt", true, earlyHash, earlyBytes.length),
+						PlanRows.projected(Root.GAME_DIR, "config/replanned.json", true, expectedHash, expectedBytes.length)));
 		UpdateCommit commits = UpdateTestFixtures.commits(storage);
 
 		UpdatePlan applied = commits.commit(() -> UpdateCommit.Built.of(UpdateTestFixtures.createTransaction(storage, interruptedPlan, target)),
@@ -692,14 +693,14 @@ class UpdateCommitTest {
 		Files.createDirectories(drifted.getParent());
 		Files.write(drifted, "newer-player-file".getBytes(StandardCharsets.UTF_8));
 		UpdatePlan interruptedPlan = UpdateTestFixtures.plan(target, clientConfig(target.manifest().modpackId()), List.of(
-				new Operation(Root.GAME_DIR, "config/early.txt", OperationType.INSTALL_OBJECT, earlyHash, earlyBytes.length, null),
-				new Operation(Root.GAME_DIR, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null),
-				new Operation(Root.PROJECTION, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null))
-				.stream().sorted(Operation.ORDER).toList(),
-				List.of(new ProjectedFile(Root.PROJECTION, "config/early.txt", true, earlyHash, earlyBytes.length),
-						new ProjectedFile(Root.PROJECTION, "config/replanned.json", true, expectedHash, expectedBytes.length),
-						new ProjectedFile(Root.GAME_DIR, "config/early.txt", true, earlyHash, earlyBytes.length),
-						new ProjectedFile(Root.GAME_DIR, "config/replanned.json", true, expectedHash, expectedBytes.length)));
+				PlanRows.operation(Root.GAME_DIR, "config/early.txt", OperationType.INSTALL_OBJECT, earlyHash, earlyBytes.length, null),
+				PlanRows.operation(Root.GAME_DIR, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null),
+				PlanRows.operation(Root.PROJECTION, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null))
+				.stream().sorted(FileEdit.ORDER).toList(),
+				List.of(PlanRows.projected(Root.PROJECTION, "config/early.txt", true, earlyHash, earlyBytes.length),
+						PlanRows.projected(Root.PROJECTION, "config/replanned.json", true, expectedHash, expectedBytes.length),
+						PlanRows.projected(Root.GAME_DIR, "config/early.txt", true, earlyHash, earlyBytes.length),
+						PlanRows.projected(Root.GAME_DIR, "config/replanned.json", true, expectedHash, expectedBytes.length)));
 		UpdateCommit commits = UpdateTestFixtures.commits(storage);
 
 		// The rebuild still names a world the live tree disagrees with, so the budget is spent and the second verdict is terminal.
@@ -717,8 +718,8 @@ class UpdateCommitTest {
 		String hash = store(storage, bytes);
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/refused.jar", "mod", false, hash, bytes.length);
 		UpdatePlan plan = UpdateTestFixtures.plan(target, clientConfig(target.manifest().modpackId()), List.of(
-				new Operation(Root.PROJECTION, "mods/refused.jar", OperationType.INSTALL_OBJECT, hash, bytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/refused.jar", true, hash, bytes.length)));
+				PlanRows.operation(Root.PROJECTION, "mods/refused.jar", OperationType.INSTALL_OBJECT, hash, bytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/refused.jar", true, hash, bytes.length)));
 		UpdateTransaction pending = UpdateTestFixtures.createTransaction(storage, plan, target);
 		// The configuration moved after planning, so recovery must rebuild before it can replay.
 		ClientConfigJsons.ClientConfigFieldsV3 newer = new ClientConfigJsons.ClientConfigFieldsV3(pending.expectedClientConfig);
@@ -752,32 +753,32 @@ class UpdateCommitTest {
 		Files.write(drifted, playerBytes);
 		String playerHash = HashUtils.sha1(playerBytes);
 		UpdatePlan pendingPlan = UpdateTestFixtures.plan(target, clientConfig(target.manifest().modpackId()), List.of(
-				new Operation(Root.GAME_DIR, "config/early.txt", OperationType.INSTALL_OBJECT, earlyHash, earlyBytes.length, null),
-				new Operation(Root.GAME_DIR, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null),
-				new Operation(Root.PROJECTION, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null))
-				.stream().sorted(Operation.ORDER).toList(),
-				List.of(new ProjectedFile(Root.PROJECTION, "config/early.txt", true, earlyHash, earlyBytes.length),
-						new ProjectedFile(Root.PROJECTION, "config/replanned.json", true, expectedHash, expectedBytes.length),
-						new ProjectedFile(Root.GAME_DIR, "config/early.txt", true, earlyHash, earlyBytes.length),
-						new ProjectedFile(Root.GAME_DIR, "config/replanned.json", true, expectedHash, expectedBytes.length)));
+				PlanRows.operation(Root.GAME_DIR, "config/early.txt", OperationType.INSTALL_OBJECT, earlyHash, earlyBytes.length, null),
+				PlanRows.operation(Root.GAME_DIR, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null),
+				PlanRows.operation(Root.PROJECTION, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null))
+				.stream().sorted(FileEdit.ORDER).toList(),
+				List.of(PlanRows.projected(Root.PROJECTION, "config/early.txt", true, earlyHash, earlyBytes.length),
+						PlanRows.projected(Root.PROJECTION, "config/replanned.json", true, expectedHash, expectedBytes.length),
+						PlanRows.projected(Root.GAME_DIR, "config/early.txt", true, earlyHash, earlyBytes.length),
+						PlanRows.projected(Root.GAME_DIR, "config/replanned.json", true, expectedHash, expectedBytes.length)));
 		UpdatePlan stillDriftedPlan = UpdateTestFixtures.plan(target, clientConfig(target.manifest().modpackId()), List.of(
-				new Operation(Root.GAME_DIR, "config/early.txt", OperationType.INSTALL_OBJECT, earlyHash, earlyBytes.length, null),
-				new Operation(Root.GAME_DIR, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null),
-				new Operation(Root.PROJECTION, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null))
-				.stream().sorted(Operation.ORDER).toList(),
-				List.of(new ProjectedFile(Root.PROJECTION, "config/early.txt", true, earlyHash, earlyBytes.length),
-						new ProjectedFile(Root.PROJECTION, "config/replanned.json", true, expectedHash, expectedBytes.length),
-						new ProjectedFile(Root.GAME_DIR, "config/early.txt", true, earlyHash, earlyBytes.length),
-						new ProjectedFile(Root.GAME_DIR, "config/replanned.json", true, expectedHash, expectedBytes.length)));
+				PlanRows.operation(Root.GAME_DIR, "config/early.txt", OperationType.INSTALL_OBJECT, earlyHash, earlyBytes.length, null),
+				PlanRows.operation(Root.GAME_DIR, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null),
+				PlanRows.operation(Root.PROJECTION, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null))
+				.stream().sorted(FileEdit.ORDER).toList(),
+				List.of(PlanRows.projected(Root.PROJECTION, "config/early.txt", true, earlyHash, earlyBytes.length),
+						PlanRows.projected(Root.PROJECTION, "config/replanned.json", true, expectedHash, expectedBytes.length),
+						PlanRows.projected(Root.GAME_DIR, "config/early.txt", true, earlyHash, earlyBytes.length),
+						PlanRows.projected(Root.GAME_DIR, "config/replanned.json", true, expectedHash, expectedBytes.length)));
 		UpdatePlan settledPlan = UpdateTestFixtures.plan(target, clientConfig(target.manifest().modpackId()), List.of(
-				new Operation(Root.GAME_DIR, "config/early.txt", OperationType.INSTALL_OBJECT, earlyHash, earlyBytes.length, null),
-				new Operation(Root.GAME_DIR, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, playerHash),
-				new Operation(Root.PROJECTION, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null))
-				.stream().sorted(Operation.ORDER).toList(),
-				List.of(new ProjectedFile(Root.PROJECTION, "config/early.txt", true, earlyHash, earlyBytes.length),
-						new ProjectedFile(Root.PROJECTION, "config/replanned.json", true, expectedHash, expectedBytes.length),
-						new ProjectedFile(Root.GAME_DIR, "config/early.txt", true, earlyHash, earlyBytes.length),
-						new ProjectedFile(Root.GAME_DIR, "config/replanned.json", true, expectedHash, expectedBytes.length)));
+				PlanRows.operation(Root.GAME_DIR, "config/early.txt", OperationType.INSTALL_OBJECT, earlyHash, earlyBytes.length, null),
+				PlanRows.operation(Root.GAME_DIR, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, playerHash),
+				PlanRows.operation(Root.PROJECTION, "config/replanned.json", OperationType.INSTALL_OBJECT, expectedHash, expectedBytes.length, null))
+				.stream().sorted(FileEdit.ORDER).toList(),
+				List.of(PlanRows.projected(Root.PROJECTION, "config/early.txt", true, earlyHash, earlyBytes.length),
+						PlanRows.projected(Root.PROJECTION, "config/replanned.json", true, expectedHash, expectedBytes.length),
+						PlanRows.projected(Root.GAME_DIR, "config/early.txt", true, earlyHash, earlyBytes.length),
+						PlanRows.projected(Root.GAME_DIR, "config/replanned.json", true, expectedHash, expectedBytes.length)));
 		// The pending journal drifted its configuration after planning, so the recovery rebuilds before it replays.
 		UpdateTransaction pending = UpdateTestFixtures.createTransaction(storage, pendingPlan, target);
 		ClientConfigJsons.ClientConfigFieldsV3 newer = new ClientConfigJsons.ClientConfigFieldsV3(pending.expectedClientConfig);
@@ -806,8 +807,8 @@ class UpdateCommitTest {
 		String hash = store(storage, bytes);
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/config-drift.jar", "mod", false, hash, bytes.length);
 		UpdatePlan plan = UpdateTestFixtures.plan(target, clientConfig(target.manifest().modpackId()), List.of(
-				new Operation(Root.PROJECTION, "mods/config-drift.jar", OperationType.INSTALL_OBJECT, hash, bytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/config-drift.jar", true, hash, bytes.length)));
+				PlanRows.operation(Root.PROJECTION, "mods/config-drift.jar", OperationType.INSTALL_OBJECT, hash, bytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/config-drift.jar", true, hash, bytes.length)));
 		ClientConfigJsons.ClientConfigFieldsV3 expected = new ClientConfigJsons.ClientConfigFieldsV3();
 		TomlConfigs.save(storage.clientConfigFile(), expected, ClientConfigJsons.ClientConfigFieldsV3.class, ClientConfigJsons.ClientConfigFieldsV3::new);
 		UpdateTransaction transaction = UpdateTransaction.create(plan, target, storage.overlayDigest(target.manifest().modpackId()), new PlannedAgainst(expected, null));
@@ -829,15 +830,15 @@ class UpdateCommitTest {
 		String oldHash = store(storage, oldBytes);
 		SelectedModpackTarget installed = UpdateTestFixtures.target(storage, "mods/mailbox-old.jar", "mod", false, oldHash, oldBytes.length);
 		assertTrue(UpdateTestFixtures.commit(storage, UpdateTestFixtures.plan(installed, clientConfig(installed.manifest().modpackId()), List.of(
-				new Operation(Root.PROJECTION, "mods/mailbox-old.jar", OperationType.INSTALL_OBJECT, oldHash, oldBytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/mailbox-old.jar", true, oldHash, oldBytes.length))), installed) instanceof UpdateCommit.Applied);
+				PlanRows.operation(Root.PROJECTION, "mods/mailbox-old.jar", OperationType.INSTALL_OBJECT, oldHash, oldBytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/mailbox-old.jar", true, oldHash, oldBytes.length))), installed) instanceof UpdateCommit.Applied);
 
 		byte[] deferredBytes = "mailbox-deferred".getBytes(StandardCharsets.UTF_8);
 		String deferredHash = store(storage, deferredBytes);
 		SelectedModpackTarget deferredTarget = nextTarget(storage, installed, "mods/mailbox-deferred.jar", deferredHash, deferredBytes.length, Instant.parse("2026-01-02T00:00:00Z"));
 		UpdatePlan deferredPlan = UpdateTestFixtures.plan(deferredTarget, clientConfig(deferredTarget.manifest().modpackId()), List.of(
-				new Operation(Root.PROJECTION, "mods/mailbox-deferred.jar", OperationType.INSTALL_OBJECT, deferredHash, deferredBytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/mailbox-deferred.jar", true, deferredHash, deferredBytes.length)));
+				PlanRows.operation(Root.PROJECTION, "mods/mailbox-deferred.jar", OperationType.INSTALL_OBJECT, deferredHash, deferredBytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/mailbox-deferred.jar", true, deferredHash, deferredBytes.length)));
 		UpdateTransaction deferred = UpdateTestFixtures.createTransaction(storage, deferredPlan, deferredTarget);
 		deferred.resultStatus = UpdateTransaction.Status.DEFERRED_LOCKED;
 		new UpdateJournal(storage).write(deferred);
@@ -855,7 +856,7 @@ class UpdateCommitTest {
 			assertNotNull(view.files().get(new UpdatePlan.FileKey(Root.PROJECTION, "shaderpacks/ComplementaryReimagined_r5.8.1.zip.txt")));
 			ModpackJsons.ModpackContentFields.ModpackContentItem deferredItem = deferredTarget.flatTarget().list.stream()
 					.filter(item -> item.file.equals("mods/mailbox-deferred.jar")).findFirst().orElseThrow();
-			assertTrue(view.sourceCandidates(storage, deferredItem).contains(storage.objectFile(deferredHash)));
+			assertTrue(ClientGenerationDiff.candidatePaths(storage, deferredItem, pending).contains(storage.objectFile(deferredHash)));
 		}
 		assertTrue(FileIntegrity.matches(storage.activePath("mods/mailbox-old.jar"), oldBytes.length, oldHash));
 		Files.createDirectories(storage.legacyIncomingDirectory());
@@ -865,8 +866,8 @@ class UpdateCommitTest {
 		String latestHash = store(storage, latestBytes);
 		SelectedModpackTarget latestTarget = nextTarget(storage, deferredTarget, "mods/mailbox-latest.jar", latestHash, latestBytes.length, Instant.parse("2026-01-03T00:00:00Z"));
 		UpdatePlan latestPlan = UpdateTestFixtures.plan(latestTarget, clientConfig(latestTarget.manifest().modpackId()), List.of(
-				new Operation(Root.PROJECTION, "mods/mailbox-latest.jar", OperationType.INSTALL_OBJECT, latestHash, latestBytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/mailbox-latest.jar", true, latestHash, latestBytes.length)));
+				PlanRows.operation(Root.PROJECTION, "mods/mailbox-latest.jar", OperationType.INSTALL_OBJECT, latestHash, latestBytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/mailbox-latest.jar", true, latestHash, latestBytes.length)));
 
 		assertTrue(UpdateTestFixtures.commit(storage, latestPlan, latestTarget) instanceof UpdateCommit.Applied);
 		assertTrue(FileIntegrity.matches(storage.activePath("mods/mailbox-latest.jar"), latestBytes.length, latestHash));
@@ -888,8 +889,8 @@ class UpdateCommitTest {
 		TestPacks.stageGeneration(storage, record);
 		SelectedModpackTarget target = SelectedModpackTarget.prepare(record, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
 		UpdatePlan plan = UpdateTestFixtures.plan(target, clientConfig(target.manifest().modpackId()), List.of(
-				new Operation(Root.PROJECTION, "mods/pending-selection.jar", OperationType.INSTALL_OBJECT, hash, bytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/pending-selection.jar", true, hash, bytes.length)));
+				PlanRows.operation(Root.PROJECTION, "mods/pending-selection.jar", OperationType.INSTALL_OBJECT, hash, bytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/pending-selection.jar", true, hash, bytes.length)));
 		plan.plannedClientConfig().syncVersions = false;
 		UpdateTransaction transaction = UpdateTestFixtures.createTransaction(storage, plan, target);
 		ClientConfigJsons.ClientConfigFieldsV3 current = new ClientConfigJsons.ClientConfigFieldsV3();
@@ -898,8 +899,8 @@ class UpdateCommitTest {
 		TomlConfigs.save(storage.clientConfigFile(), current, ClientConfigJsons.ClientConfigFieldsV3.class, ClientConfigJsons.ClientConfigFieldsV3::new);
 		new UpdateJournal(storage).write(transaction);
 
-		assertFalse(PendingUpdateView.observe(storage).logicalConfig(current).syncVersions);
-		assertFalse(PendingUpdateView.observe(storage).logicalConfig(current).playMusic);
+		assertFalse(PendingUpdateView.observe(storage).logicalConfig(current, current).syncVersions);
+		assertFalse(PendingUpdateView.observe(storage).logicalConfig(current, current).playMusic);
 	}
 
 	@Test
@@ -909,15 +910,15 @@ class UpdateCommitTest {
 		String liveHash = store(storage, liveBytes);
 		SelectedModpackTarget liveTarget = UpdateTestFixtures.target(storage, "mods/observed.jar", "mod", false, liveHash, liveBytes.length);
 		assertTrue(UpdateTestFixtures.commit(storage, UpdateTestFixtures.plan(liveTarget, clientConfig(liveTarget.manifest().modpackId()), List.of(
-				new Operation(Root.PROJECTION, "mods/observed.jar", OperationType.INSTALL_OBJECT, liveHash, liveBytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/observed.jar", true, liveHash, liveBytes.length))), liveTarget) instanceof UpdateCommit.Applied);
+				PlanRows.operation(Root.PROJECTION, "mods/observed.jar", OperationType.INSTALL_OBJECT, liveHash, liveBytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/observed.jar", true, liveHash, liveBytes.length))), liveTarget) instanceof UpdateCommit.Applied);
 
 		byte[] stagedBytes = "staged-after-observation".getBytes(StandardCharsets.UTF_8);
 		String stagedHash = store(storage, stagedBytes);
 		SelectedModpackTarget stagedTarget = nextTarget(storage, liveTarget, "mods/staged.jar", stagedHash, stagedBytes.length, Instant.parse("2026-01-02T00:00:00Z"));
 		UpdateTransaction staged = UpdateTestFixtures.createTransaction(storage, UpdateTestFixtures.plan(stagedTarget, clientConfig(stagedTarget.manifest().modpackId()), List.of(
-				new Operation(Root.PROJECTION, "mods/staged.jar", OperationType.INSTALL_OBJECT, stagedHash, stagedBytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/staged.jar", true, stagedHash, stagedBytes.length))), stagedTarget);
+				PlanRows.operation(Root.PROJECTION, "mods/staged.jar", OperationType.INSTALL_OBJECT, stagedHash, stagedBytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/staged.jar", true, stagedHash, stagedBytes.length))), stagedTarget);
 
 		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(storage,
@@ -992,10 +993,10 @@ class UpdateCommitTest {
 		String goneHash = store(storage, goneBytes);
 		SelectedModpackTarget installed = twoFileTarget(storage, "mods/keep.jar", "mods/gone.jar", keepHash, keepBytes.length, goneHash, goneBytes.length);
 		UpdatePlan installedPlan = UpdateTestFixtures.plan(installed, clientConfig(installed.manifest().modpackId()), List.of(
-				new Operation(Root.PROJECTION, "mods/gone.jar", OperationType.INSTALL_OBJECT, goneHash, goneBytes.length, null),
-				new Operation(Root.PROJECTION, "mods/keep.jar", OperationType.INSTALL_OBJECT, keepHash, keepBytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/gone.jar", true, goneHash, goneBytes.length),
-						new ProjectedFile(Root.PROJECTION, "mods/keep.jar", true, keepHash, keepBytes.length)));
+				PlanRows.operation(Root.PROJECTION, "mods/gone.jar", OperationType.INSTALL_OBJECT, goneHash, goneBytes.length, null),
+				PlanRows.operation(Root.PROJECTION, "mods/keep.jar", OperationType.INSTALL_OBJECT, keepHash, keepBytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/gone.jar", true, goneHash, goneBytes.length),
+						PlanRows.projected(Root.PROJECTION, "mods/keep.jar", true, keepHash, keepBytes.length)));
 		assertTrue(UpdateTestFixtures.commit(storage, installedPlan, installed) instanceof UpdateCommit.Applied);
 
 		// The next generation no longer ships gone.jar; the planner plans its removal from the projection.
@@ -1005,7 +1006,7 @@ class UpdateCommitTest {
 		UpdatePlan first = UpdatePlanner.plan(new UpdatePlanner.Input(installed.flatTarget(), next.flatTarget(),
 				Map.of(new UpdatePlan.FileKey(Root.PROJECTION, "mods/keep.jar"), keepState, new UpdatePlan.FileKey(Root.PROJECTION, "mods/gone.jar"), goneState),
 				Set.of(), List.of(), List.of(), List.of(), List.of(), null, clientConfig(next.manifest().modpackId()), null));
-		assertTrue(first.operations().stream().anyMatch(operation -> operation.operation() == OperationType.DELETE && operation.relativePath().equals("mods/gone.jar")),
+		assertTrue(first.files().stream().anyMatch(operation -> operation.operation() == OperationType.DELETE && operation.relativePath().equals("mods/gone.jar")),
 				"The plan must remove the file the next generation dropped");
 
 		// The delete prefix applies for real; the rebuilt plan then observes a world where it is already done.
@@ -1014,8 +1015,7 @@ class UpdateCommitTest {
 				Map.of(new UpdatePlan.FileKey(Root.PROJECTION, "mods/keep.jar"), keepState),
 				Set.of(), List.of(), List.of(), List.of(), List.of(), null, clientConfig(next.manifest().modpackId()), null));
 
-		assertTrue(ReviewedUpdatePlan.outcomeCompatible(first, rebuilt), "An applied delete prefix must not read as a changed review");
-		ReviewedUpdatePlan.pending(first).requireCompatible(rebuilt);
+		assertTrue(first.sameOutcome(rebuilt), "An applied delete prefix must not read as a changed review");
 	}
 
 	@Test
@@ -1027,8 +1027,8 @@ class UpdateCommitTest {
 		String goneHash = store(storage, goneBytes);
 		SelectedModpackTarget installed = UpdateTestFixtures.target(storage, "mods/keep.jar", "mod", false, keepHash, keepBytes.length);
 		UpdatePlan installedPlan = UpdateTestFixtures.plan(installed, clientConfig(installed.manifest().modpackId()), List.of(
-				new Operation(Root.PROJECTION, "mods/keep.jar", OperationType.INSTALL_OBJECT, keepHash, keepBytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/keep.jar", true, keepHash, keepBytes.length)));
+				PlanRows.operation(Root.PROJECTION, "mods/keep.jar", OperationType.INSTALL_OBJECT, keepHash, keepBytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/keep.jar", true, keepHash, keepBytes.length)));
 		assertTrue(UpdateTestFixtures.commit(storage, installedPlan, installed) instanceof UpdateCommit.Applied);
 
 		// gone.jar is extra projection: not on the installed or next manifest, so only the first plan carries its absent row.
@@ -1038,7 +1038,7 @@ class UpdateCommitTest {
 		UpdatePlan first = UpdatePlanner.plan(new UpdatePlanner.Input(installed.flatTarget(), installed.flatTarget(),
 				Map.of(new UpdatePlan.FileKey(Root.PROJECTION, "mods/keep.jar"), keepState, new UpdatePlan.FileKey(Root.PROJECTION, "mods/gone.jar"), goneState),
 				Set.of(), List.of(), List.of(), List.of(), List.of(), null, clientConfig(installed.manifest().modpackId()), null));
-		assertTrue(first.operations().stream().anyMatch(operation -> operation.operation() == OperationType.DELETE && operation.relativePath().equals("mods/gone.jar")),
+		assertTrue(first.files().stream().anyMatch(operation -> operation.operation() == OperationType.DELETE && operation.relativePath().equals("mods/gone.jar")),
 				"The plan must remove the extra projection the target never listed");
 
 		Files.delete(storage.activePath("mods/gone.jar"));
@@ -1046,9 +1046,8 @@ class UpdateCommitTest {
 				Map.of(new UpdatePlan.FileKey(Root.PROJECTION, "mods/keep.jar"), keepState),
 				Set.of(), List.of(), List.of(), List.of(), List.of(), null, clientConfig(installed.manifest().modpackId()), null));
 
-		assertNotEquals(first.projectedFinalState(), rebuilt.projectedFinalState(), "The extra delete leaves an absent row only on the first plan");
-		assertTrue(ReviewedUpdatePlan.outcomeCompatible(first, rebuilt), "destination() must ignore the already-applied extra delete");
-		ReviewedUpdatePlan.pending(first).requireCompatible(rebuilt);
+		assertNotEquals(first.files(), rebuilt.files(), "The extra delete leaves an absent row only on the first plan");
+		assertTrue(first.sameOutcome(rebuilt), "destination() must ignore the already-applied extra delete");
 	}
 
 	@Test
@@ -1058,8 +1057,8 @@ class UpdateCommitTest {
 		String hash = store(storage, bytes);
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/blocked.jar", "mod", false, hash, bytes.length);
 		UpdatePlan plan = UpdateTestFixtures.plan(target, clientConfig(target.manifest().modpackId()), List.of(
-				new Operation(Root.PROJECTION, "mods/blocked.jar", OperationType.INSTALL_OBJECT, hash, bytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/blocked.jar", true, hash, bytes.length)));
+				PlanRows.operation(Root.PROJECTION, "mods/blocked.jar", OperationType.INSTALL_OBJECT, hash, bytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/blocked.jar", true, hash, bytes.length)));
 		Files.writeString(storage.transactionFile(), "active", StandardCharsets.UTF_8);
 
 		// An unparseable pending transaction is evidence, not a blocker: it is set aside and the fresh plan proceeds.
@@ -1076,8 +1075,8 @@ class UpdateCommitTest {
 		String hash = HashUtils.sha1(bytes);
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/missing.jar", "mod", false, hash, bytes.length);
 		UpdatePlan plan = UpdateTestFixtures.plan(target, clientConfig(target.manifest().modpackId()), List.of(
-				new Operation(Root.PROJECTION, "mods/missing.jar", OperationType.INSTALL_OBJECT, hash, bytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/missing.jar", true, hash, bytes.length)));
+				PlanRows.operation(Root.PROJECTION, "mods/missing.jar", OperationType.INSTALL_OBJECT, hash, bytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/missing.jar", true, hash, bytes.length)));
 
 		assertThrows(IOException.class, () -> UpdateTestFixtures.commit(storage, plan, target));
 
@@ -1092,14 +1091,14 @@ class UpdateCommitTest {
 		byte[] editedBytes = "player-edit".getBytes(StandardCharsets.UTF_8);
 		String editedHash = store(storage, editedBytes);
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "config/settings.json", "config", true, baseHash, baseBytes.length);
-		List<Operation> operations = List.of(
-				new Operation(Root.PROJECTION, "config/settings.json", OperationType.INSTALL_OBJECT, baseHash, baseBytes.length, null),
-				new Operation(Root.OVERLAY, "config/settings.json", OperationType.INSTALL_OBJECT, editedHash, editedBytes.length, null),
-				new Operation(Root.GAME_DIR, "config/settings.json", OperationType.INSTALL_OBJECT, editedHash, editedBytes.length, null));
-		List<ProjectedFile> finalState = List.of(
-				new ProjectedFile(Root.PROJECTION, "config/settings.json", true, baseHash, baseBytes.length),
-				new ProjectedFile(Root.OVERLAY, "config/settings.json", true, editedHash, editedBytes.length),
-				new ProjectedFile(Root.GAME_DIR, "config/settings.json", true, editedHash, editedBytes.length));
+		List<FileEdit> operations = List.of(
+				PlanRows.operation(Root.PROJECTION, "config/settings.json", OperationType.INSTALL_OBJECT, baseHash, baseBytes.length, null),
+				PlanRows.operation(Root.OVERLAY, "config/settings.json", OperationType.INSTALL_OBJECT, editedHash, editedBytes.length, null),
+				PlanRows.operation(Root.GAME_DIR, "config/settings.json", OperationType.INSTALL_OBJECT, editedHash, editedBytes.length, null));
+		List<FileEdit> finalState = List.of(
+				PlanRows.projected(Root.PROJECTION, "config/settings.json", true, baseHash, baseBytes.length),
+				PlanRows.projected(Root.OVERLAY, "config/settings.json", true, editedHash, editedBytes.length),
+				PlanRows.projected(Root.GAME_DIR, "config/settings.json", true, editedHash, editedBytes.length));
 
 		UpdateCommit.Outcome execution = UpdateTestFixtures.commit(storage, UpdateTestFixtures.plan(target, clientConfig(target.manifest().modpackId()), operations, finalState), target);
 
@@ -1124,10 +1123,10 @@ class UpdateCommitTest {
 		String restoredPath = "config/pack-a.json";
 		SelectedModpackTarget installed = UpdateTestFixtures.target(storage, restoredPath, "config", false, serverHash, serverBytes.length);
 		UpdatePlan installedPlan = UpdateTestFixtures.plan(installed, clientConfig(installed.manifest().modpackId()), List.of(
-				new Operation(Root.PROJECTION, restoredPath, OperationType.INSTALL_OBJECT, serverHash, serverBytes.length, null),
-				new Operation(Root.GAME_DIR, restoredPath, OperationType.INSTALL_OBJECT, serverHash, serverBytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, restoredPath, true, serverHash, serverBytes.length),
-						new ProjectedFile(Root.GAME_DIR, restoredPath, true, serverHash, serverBytes.length)));
+				PlanRows.operation(Root.PROJECTION, restoredPath, OperationType.INSTALL_OBJECT, serverHash, serverBytes.length, null),
+				PlanRows.operation(Root.GAME_DIR, restoredPath, OperationType.INSTALL_OBJECT, serverHash, serverBytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, restoredPath, true, serverHash, serverBytes.length),
+						PlanRows.projected(Root.GAME_DIR, restoredPath, true, serverHash, serverBytes.length)));
 		assertTrue(UpdateTestFixtures.commit(storage, installedPlan, installed) instanceof UpdateCommit.Applied);
 		ImmutableFiles.deleteIfExists(storage.objectFile(serverHash));
 
@@ -1145,9 +1144,12 @@ class UpdateCommitTest {
 		UpdatePlan switchPlan = UpdatePlanner.plan(new UpdatePlanner.Input(installed.flatTarget(), target.flatTarget(), files, Set.of(), List.of(), List.of(),
 				List.of(), List.of(), selection, clientConfig(target.manifest().modpackId())));
 
-		assertEquals(List.of(new UpdatePlan.Preservation(Root.GAME_DIR, restoredPath, serverHash, serverBytes.length)), switchPlan.preservations());
-		assertTrue(switchPlan.projectedFinalState().stream().anyMatch(file -> file.root() == Root.GAME_DIR && file.relativePath().equals(restoredPath)
-				&& file.present() && baselineHash.equals(file.expectedHash())));
+		FileEdit preserved = PlanRows.preservations(switchPlan).get(0);
+		assertEquals(restoredPath, preserved.relativePath());
+		assertEquals(serverHash, preserved.expectedExistingHash());
+		assertEquals(UpdatePlan.PreservationProof.ACTIVE_LEDGER, preserved.preservation());
+		assertTrue(switchPlan.files().stream().anyMatch(file -> file.root() == Root.GAME_DIR && file.relativePath().equals(restoredPath)
+				&& file.after() != null && baselineHash.equals(file.expectedHash())));
 		assertTrue(UpdateTestFixtures.commit(storage, switchPlan, target) instanceof UpdateCommit.Applied);
 		assertArrayEquals(baselineBytes, Files.readAllBytes(storage.gameDirectory().resolve(restoredPath)));
 		assertTrue(FileIntegrity.matches(storage.objectFile(serverHash), serverBytes.length, serverHash));
@@ -1160,8 +1162,8 @@ class UpdateCommitTest {
 		String hash = store(storage, bytes);
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/remove.jar", "mod", false, hash, bytes.length);
 		UpdatePlan install = UpdateTestFixtures.plan(target, clientConfig(target.manifest().modpackId()),
-				List.of(new Operation(Root.PROJECTION, "mods/remove.jar", OperationType.INSTALL_OBJECT, hash, bytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/remove.jar", true, hash, bytes.length)));
+				List.of(PlanRows.operation(Root.PROJECTION, "mods/remove.jar", OperationType.INSTALL_OBJECT, hash, bytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/remove.jar", true, hash, bytes.length)));
 		UpdateCommit commits = UpdateTestFixtures.commits(storage);
 		UpdateTestFixtures.commit(storage, install, target);
 		Path live = storage.gameDirectory().resolve("mods/remove.jar");
@@ -1183,7 +1185,7 @@ class UpdateCommitTest {
 				new UpdatePlan.FileKey(Root.GAME_DIR, ModpackPathPolicy.generatedBundlePath()), new UpdatePlan.FileState(generatedHash, generatedBytes.length, true));
 		ClientConfigJsons.ClientConfigFieldsV3 removalConfig = new ClientConfigJsons.ClientConfigFieldsV3();
 		UpdatePlan removal = UpdatePlanner.planRemoval(new UpdatePlanner.RemovalInput(target.flatTarget(), baseline, files, Set.of(), removalConfig));
-		assertEquals(List.of(new UpdatePlan.Preservation(Root.GAME_DIR, "mods/remove.jar", hash, bytes.length)), removal.preservations());
+		assertEquals(List.of(PlanRows.preservation(Root.GAME_DIR, "mods/remove.jar", hash, bytes.length, UpdatePlan.PreservationProof.ACTIVE_LEDGER)), PlanRows.preservations(removal));
 		assertTrue(removal.operations().stream().anyMatch(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals(ModpackPathPolicy.generatedBundlePath())
 				&& operation.operation() == OperationType.DELETE && generatedHash.equals(operation.expectedExistingHash())));
 		UpdateTransaction transaction = UpdateTransaction.createRemoval(removal, ClientPlatform.LINUX, expected,
@@ -1212,8 +1214,8 @@ class UpdateCommitTest {
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, managedPath, "config", false, hash, bytes.length);
 		UpdateCommit commits = UpdateTestFixtures.commits(storage);
 		UpdateTestFixtures.commit(storage, UpdateTestFixtures.plan(target, clientConfig(target.manifest().modpackId()),
-				List.of(new Operation(Root.PROJECTION, managedPath, OperationType.INSTALL_OBJECT, hash, bytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, managedPath, true, hash, bytes.length))), target);
+				List.of(PlanRows.operation(Root.PROJECTION, managedPath, OperationType.INSTALL_OBJECT, hash, bytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, managedPath, true, hash, bytes.length))), target);
 		Path live = storage.gameDirectory().resolve(managedPath);
 		Files.createDirectories(live.getParent());
 		Files.write(live, bytes);

@@ -25,7 +25,7 @@ class ChangeBrowserProjectionTest {
 				new ChangeBrowserProjection.Filter("SUB", Set.of("CONFIG"), Set.of("main"), null));
 
 		assertEquals(List.of("config", "config/sub", "config/sub/changed.json"), projection.rows().stream().map(ChangeBrowserProjection.Row::path).toList());
-		ChangeBrowserProjection.FolderRow folder = projection.folders().get(1);
+		ChangeBrowserProjection.FolderRow folder = (ChangeBrowserProjection.FolderRow) projection.rows().get(1);
 		assertEquals(1, folder.aggregate().fileCount());
 		assertEquals(8, folder.aggregate().byteCount());
 		assertEquals(new ChangeBrowserProjection.KindAggregate(1, 8), folder.aggregate().forKind(ChangeSet.Kind.MODIFIED));
@@ -60,9 +60,9 @@ class ChangeBrowserProjectionTest {
 	@Test
 	void infersPathContentKindWhenAProducerHasNoExplicitType() {
 		ChangeSet.Change change = new ChangeSet.Change("config/options.json", ChangeSet.Kind.MODIFIED,
-				List.of(new ChangeSet.Occurrence("projection", "config/options.json", 3)));
+				List.of(new ChangeSet.Occurrence("projection", "config/options.json", 3, null, null, null, null, List.of(), List.of())));
 		ChangeSet.Change mod = new ChangeSet.Change("mods/example.jar", ChangeSet.Kind.ADDED,
-				List.of(new ChangeSet.Occurrence("projection", "mods/example.jar", 3)));
+				List.of(new ChangeSet.Occurrence("projection", "mods/example.jar", 3, null, null, null, null, List.of(), List.of())));
 
 		assertEquals(Set.of("config"), new ChangeBrowserProjection.FileRow(change.logicalPath(), 0, change.kind(), change.occurrences()).contentKinds());
 		assertEquals(Set.of("mod"), new ChangeBrowserProjection.FileRow(mod.logicalPath(), 0, mod.kind(), mod.occurrences()).contentKinds());

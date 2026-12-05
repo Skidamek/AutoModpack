@@ -12,7 +12,7 @@ from typing import Protocol
 
 from .bridge import BridgeClient
 from .config import Target
-from .hmc import ensure_hmc_binary, ensure_profile_prepared, hmc_env, profile_args, seed_fml_toml, write_hmc_config
+from .hmc import ensure_hmc_binary, ensure_profile_prepared, hmc_env, profile_args, seed_fml_toml, seed_offline_account, write_hmc_config
 from .java import fast_jvm_flags, java_bin, java_home
 from .process import ManagedProcess, PortReservation
 from .rcon import RconAuthError, RconError, RconResult, rcon_command
@@ -219,7 +219,8 @@ class LocalClient:
         player_name = f"amp_{self.name}"[:16]
         player_uuid = str(uuid.uuid3(uuid.NAMESPACE_DNS, f"OfflinePlayer:{player_name}"))
         cfg_root = self.client_root / "hmc-config"
-        write_hmc_config(cfg_root, mc_cache, self.game_dir, home, username=player_name, user_uuid=player_uuid, xvfb_check=xvfb_check)
+        write_hmc_config(cfg_root, mc_cache, self.game_dir, home, xvfb_check=xvfb_check)
+        seed_offline_account(cfg_root, player_name, player_uuid)
         self._prepared = True
         return mc_cache, home, cfg_root
 
@@ -252,7 +253,6 @@ class LocalClient:
             str(hmc_bin),
             "launch",
             *profile_args(self.target),
-            "--offline",
             *([] if render else ["-lwjgl"]),
             "--jvm",
             " ".join(jvm_args),

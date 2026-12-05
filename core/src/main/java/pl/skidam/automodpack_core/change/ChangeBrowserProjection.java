@@ -17,16 +17,8 @@ import pl.skidam.automodpack_core.modpack.group.LogicalPath;
 import pl.skidam.automodpack_core.utils.JarUtils;
 
 /**
- * Pure projections of a canonical {@link ChangeSet} for file browsers.
- *
- * <p>
- * The projection applies the same query to both modes. A list contains the
- * matching files, while a tree inserts only the directory ancestors needed
- * to reach those files. A tree folder's aggregate counts its descendant
- * logical files once, even when a file has more than one physical occurrence.
- * The source decides whether a change is a current catalogue entry or a diff;
- * this module does not branch on that workflow distinction.
- * </p>
+ * Pure projections of a canonical {@link ChangeSet} for file browsers. A tree folder counts its descendant logical
+ * files once, even when a file has more than one physical occurrence.
  */
 public final class ChangeBrowserProjection {
 	private static final Comparator<Map.Entry<String, TreeNode>> TREE_ORDER = Comparator
@@ -47,21 +39,19 @@ public final class ChangeBrowserProjection {
 		Objects.requireNonNull(mode, "projection mode");
 		Objects.requireNonNull(filter, "change filter");
 		List<FileRow> files = visibleFiles(changes, filter);
-		List<EffectRow> effects = visibleEffects(changes, filter);
 		Aggregate total = aggregate(files);
+		List<Row> rows = new ArrayList<>(visibleEffects(changes, filter));
 		if (mode == Mode.LIST) {
-			List<Row> rows = new ArrayList<>(effects);
-			rows.addAll(files.stream().map(file -> file.withDepth(0)).toList());
+			for (FileRow file : files) rows.add(file.withDepth(0));
 			return new Projection(mode, rows, total);
 		}
 		if (mode == Mode.GROUPED) {
-			List<Row> rows = new ArrayList<>(effects);
 			EnumMap<ChangeSet.Kind, List<FileRow>> grouped = new EnumMap<>(ChangeSet.Kind.class);
 			for (FileRow file : files) grouped.computeIfAbsent(file.kind(), ignored -> new ArrayList<>()).add(file);
 			boolean singleGroup = grouped.size() == 1 && grouped.containsKey(ChangeSet.Kind.PRESERVED);
 			for (ChangeSet.Kind kind : GROUP_ORDER) {
 				List<FileRow> members = grouped.get(kind);
-				if (members == null || members.isEmpty()) continue;
+				if (members == null) continue;
 				if (!singleGroup) rows.add(new SectionRow("section/" + kind.name().toLowerCase(Locale.ROOT), 0, kind, members.size()));
 				for (FileRow file : members) rows.add(file.withDepth(0));
 			}
@@ -70,7 +60,6 @@ public final class ChangeBrowserProjection {
 		TreeNode root = new TreeNode("");
 		for (FileRow file : files) root.add(file);
 		aggregateNode(root);
-		List<Row> rows = new ArrayList<>(effects);
 		appendTreeRows(root, 0, rows);
 		return new Projection(mode, rows, total);
 	}
@@ -90,8 +79,7 @@ public final class ChangeBrowserProjection {
 		List<FileRow> visible = new ArrayList<>();
 		for (ChangeSet.Change change : changes.changes()) {
 			List<ChangeSet.Occurrence> occurrences = filter.visibleOccurrences(change);
-			if (occurrences.isEmpty()) continue;
-			visible.add(new FileRow(change.logicalPath(), 0, change.kind(), occurrences));
+			if (!occurrences.isEmpty()) visible.add(new FileRow(change.logicalPath(), 0, change.kind(), occurrences));
 		}
 		return List.copyOf(visible);
 	}
@@ -110,8 +98,7 @@ public final class ChangeBrowserProjection {
 	private static Aggregate aggregateNode(TreeNode node) {
 		Aggregate aggregate = node.file == null ? Aggregate.empty() : node.file.aggregate();
 		for (TreeNode child : node.children.values()) aggregate = aggregate.merge(aggregateNode(child));
-		node.aggregate = aggregate;
-		return aggregate;
+		return node.aggregate = aggregate;
 	}
 
 	private static Aggregate aggregateChildren(TreeNode node) {
@@ -136,8 +123,8 @@ public final class ChangeBrowserProjection {
 	public record Filter(String search, Set<String> contentKinds, Set<String> featureIds, Boolean source) {
 		public Filter {
 			search = search == null ? "" : search.trim().toLowerCase(Locale.ROOT);
-			contentKinds = normalizedKinds(contentKinds);
-			featureIds = normalizedFeatures(featureIds);
+			contentKinds = normalized(contentKinds, true);
+			featureIds = normalized(featureIds, false);
 		}
 
 		public static Filter all() {
@@ -146,20 +133,14 @@ public final class ChangeBrowserProjection {
 
 		private List<ChangeSet.Occurrence> visibleOccurrences(ChangeSet.Change change) {
 			List<ChangeSet.Occurrence> filtered = change.occurrences().stream().filter(this::matchesOccurrence).toList();
-			if (filtered.isEmpty()) return List.of();
-			if (search.isBlank() || contains(search, change.logicalPath())) return filtered;
+			if (filtered.isEmpty() || search.isBlank() || contains(search, change.logicalPath())) return filtered;
 			return filtered.stream().filter(this::matchesSearch).toList();
 		}
 
 		private boolean matchesOccurrence(ChangeSet.Occurrence occurrence) {
 			return (contentKinds.isEmpty() || contentKinds.contains(occurrence.contentKind()))
 					&& (featureIds.isEmpty() || occurrence.featureIds().stream().anyMatch(featureIds::contains))
-					&& (source == null || matchesSource(occurrence));
-		}
-
-		private boolean matchesSource(ChangeSet.Occurrence occurrence) {
-			if (source.booleanValue()) return !occurrence.references().isEmpty();
-			return occurrence.references().isEmpty() && JarUtils.hasJarExtension(occurrence.logicalPath());
+					&& (source == null || (source ? !occurrence.references().isEmpty() : occurrence.references().isEmpty() && JarUtils.hasJarExtension(occurrence.logicalPath())));
 		}
 
 		private boolean matchesSearch(ChangeSet.Occurrence occurrence) {
@@ -170,15 +151,9 @@ public final class ChangeBrowserProjection {
 			return value != null && value.toLowerCase(Locale.ROOT).contains(query);
 		}
 
-		private static Set<String> normalizedKinds(Collection<String> values) {
+		private static Set<String> normalized(Collection<String> values, boolean lowerCase) {
 			TreeSet<String> normalized = new TreeSet<>();
-			if (values != null) for (String value : values) if (value != null && !value.isBlank()) normalized.add(value.trim().toLowerCase(Locale.ROOT));
-			return Collections.unmodifiableSet(normalized);
-		}
-
-		private static Set<String> normalizedFeatures(Collection<String> values) {
-			TreeSet<String> normalized = new TreeSet<>();
-			if (values != null) for (String value : values) if (value != null && !value.isBlank()) normalized.add(value.trim());
+			if (values != null) for (String value : values) if (value != null && !value.isBlank()) normalized.add(lowerCase ? value.trim().toLowerCase(Locale.ROOT) : value.trim());
 			return Collections.unmodifiableSet(normalized);
 		}
 	}
@@ -194,10 +169,6 @@ public final class ChangeBrowserProjection {
 			return rows.stream().filter(FileRow.class::isInstance).map(FileRow.class::cast).toList();
 		}
 
-		public List<FolderRow> folders() {
-			return rows.stream().filter(FolderRow.class::isInstance).map(FolderRow.class::cast).toList();
-		}
-
 		public List<EffectRow> effects() {
 			return rows.stream().filter(EffectRow.class::isInstance).map(EffectRow.class::cast).toList();
 		}
@@ -208,8 +179,7 @@ public final class ChangeBrowserProjection {
 			Set<String> normalized = new TreeSet<>();
 			for (String folder : collapsedFolders) if (folder != null && !folder.isBlank()) normalized.add(LogicalPath.requireCanonical(folder.trim()));
 			if (normalized.isEmpty()) return this;
-			List<Row> visible = rows.stream().filter(row -> normalized.stream().noneMatch(folder -> !row.path().equals(folder) && row.path().startsWith(folder + "/"))).toList();
-			return new Projection(mode, visible, total);
+			return new Projection(mode, rows.stream().filter(row -> normalized.stream().noneMatch(folder -> !row.path().equals(folder) && row.path().startsWith(folder + "/"))).toList(), total);
 		}
 	}
 
@@ -224,16 +194,8 @@ public final class ChangeBrowserProjection {
 	public record FileRow(String path, int depth, ChangeSet.Kind kind, List<ChangeSet.Occurrence> occurrences) implements Row {
 		public FileRow {
 			path = LogicalPath.requireCanonical(path);
-			if (depth < 0) throw new IllegalArgumentException("File row depth is negative");
 			kind = Objects.requireNonNull(kind, "file row change kind");
-			if (occurrences == null || occurrences.isEmpty()) throw new IllegalArgumentException("File row has no occurrences");
-			List<ChangeSet.Occurrence> normalized = new ArrayList<>(occurrences.size());
-			for (ChangeSet.Occurrence occurrence : occurrences) {
-				Objects.requireNonNull(occurrence, "file row occurrence");
-				if (!path.equals(occurrence.logicalPath())) throw new IllegalArgumentException("File row occurrence path does not match row path");
-				normalized.add(occurrence);
-			}
-			occurrences = List.copyOf(normalized);
+			occurrences = List.copyOf(occurrences);
 		}
 
 		@Override
@@ -245,11 +207,6 @@ public final class ChangeBrowserProjection {
 		public String writtenHash() {
 			ChangeSet.Occurrence occurrence = occurrences.get(0);
 			return occurrence.afterHash() != null ? occurrence.afterHash() : occurrence.beforeHash();
-		}
-
-		/** The hash of the state this row replaces: the first occurrence's before-hash, else {@code null}. */
-		public String previousHash() {
-			return occurrences.get(0).beforeHash();
 		}
 
 		public long size() {
@@ -286,7 +243,6 @@ public final class ChangeBrowserProjection {
 	public record FolderRow(String path, int depth, Aggregate aggregate) implements Row {
 		public FolderRow {
 			path = LogicalPath.requireCanonical(path);
-			if (depth < 0) throw new IllegalArgumentException("Folder row depth is negative");
 			aggregate = Objects.requireNonNull(aggregate, "folder aggregate");
 		}
 	}
@@ -294,7 +250,6 @@ public final class ChangeBrowserProjection {
 	public record EffectRow(String path, int depth, ChangeSet.Effect effect) implements Row {
 		public EffectRow {
 			path = Objects.requireNonNull(path, "effect row path");
-			if (depth < 0) throw new IllegalArgumentException("Effect row depth is negative");
 			effect = Objects.requireNonNull(effect, "change effect");
 		}
 
@@ -308,9 +263,7 @@ public final class ChangeBrowserProjection {
 	public record SectionRow(String path, int depth, ChangeSet.Kind kind, int count) implements Row {
 		public SectionRow {
 			path = Objects.requireNonNull(path, "section row path");
-			if (depth < 0) throw new IllegalArgumentException("Section row depth is negative");
 			kind = Objects.requireNonNull(kind, "section change kind");
-			if (count < 1) throw new IllegalArgumentException("Section row is empty");
 		}
 
 		@Override
@@ -321,8 +274,11 @@ public final class ChangeBrowserProjection {
 
 	public record Aggregate(long fileCount, long byteCount, Map<ChangeSet.Kind, KindAggregate> byKind) {
 		public Aggregate {
-			if (fileCount < 0 || byteCount < 0) throw new IllegalArgumentException("Aggregate values are negative");
-			byKind = immutableKindMap(byKind);
+			EnumMap<ChangeSet.Kind, KindAggregate> normalized = new EnumMap<>(ChangeSet.Kind.class);
+			if (byKind != null)
+				for (Map.Entry<ChangeSet.Kind, KindAggregate> entry : byKind.entrySet())
+					if (entry.getValue() != null && entry.getValue().fileCount() > 0) normalized.put(Objects.requireNonNull(entry.getKey(), "aggregate change kind"), entry.getValue());
+			byKind = Collections.unmodifiableMap(normalized);
 		}
 
 		public static Aggregate empty() {
@@ -343,24 +299,12 @@ public final class ChangeBrowserProjection {
 			for (Map.Entry<ChangeSet.Kind, KindAggregate> entry : other.byKind.entrySet()) merged.merge(entry.getKey(), entry.getValue(), KindAggregate::merge);
 			return new Aggregate(Math.addExact(fileCount, other.fileCount), Math.addExact(byteCount, other.byteCount), merged);
 		}
-
-		private static Map<ChangeSet.Kind, KindAggregate> immutableKindMap(Map<ChangeSet.Kind, KindAggregate> values) {
-			EnumMap<ChangeSet.Kind, KindAggregate> normalized = new EnumMap<>(ChangeSet.Kind.class);
-			if (values != null) for (Map.Entry<ChangeSet.Kind, KindAggregate> entry : values.entrySet()) {
-				ChangeSet.Kind kind = Objects.requireNonNull(entry.getKey(), "aggregate change kind");
-				KindAggregate aggregate = Objects.requireNonNull(entry.getValue(), "aggregate kind totals");
-				if (aggregate.fileCount() == 0) continue;
-				normalized.put(kind, aggregate);
-			}
-			return Collections.unmodifiableMap(normalized);
-		}
 	}
 
 	public record KindAggregate(long fileCount, long byteCount) {
 		private static final KindAggregate EMPTY = new KindAggregate(0, 0);
 
 		public KindAggregate {
-			if (fileCount < 0 || byteCount < 0) throw new IllegalArgumentException("Kind aggregate values are negative");
 		}
 
 		private static KindAggregate merge(KindAggregate first, KindAggregate second) {

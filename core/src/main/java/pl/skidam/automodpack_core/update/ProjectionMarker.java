@@ -272,6 +272,7 @@ public final class ProjectionMarker {
 
 	static ProjectionMarker converging(ClientStorage storage, String transactionId, List<Row> fallback, String treeDigest) throws IOException {
 		ProjectionMarker current = read(storage);
+		// Re-entering keeps the first fallback: it is the last complete tree.
 		if (current.dirty)
 			return write(storage, new ProjectionMarker(true, transactionId, current.markedGeneration, current.fallbackSource, treeDigest, current.fallback));
 		return write(storage, new ProjectionMarker(true, transactionId, activeGeneration(storage), Fallback.RECORDED, treeDigest, fallback));

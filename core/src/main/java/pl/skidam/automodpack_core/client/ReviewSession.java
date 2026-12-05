@@ -1,26 +1,14 @@
 package pl.skidam.automodpack_core.client;
 
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
-import java.nio.file.Path;
-import java.util.Collections;
 import java.util.List;
 import java.util.OptionalLong;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.stream.Stream;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.Environment;
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
-import pl.skidam.automodpack_core.loader.FileInspection;
-import pl.skidam.automodpack_core.loader.ModFileCache;
-import pl.skidam.automodpack_core.loader.PinnedMods;
-import pl.skidam.automodpack_core.modpack.group.LogicalPath;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.protocol.CertificateTrustCancelledException;
 import pl.skidam.automodpack_core.screen.ReviewConsent;
@@ -29,10 +17,8 @@ import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
-import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.Throwables;
 import pl.skidam.automodpack_core.utils.WorkStatus;
-import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /**
  * The player-facing review of a planned update: the one approve-or-cancel decision, the first-install consent, the
@@ -50,10 +36,6 @@ final class ReviewSession {
 	 */
 	private enum Decision {
 		OPEN, APPROVED, STARTED, CANCELLED
-	}
-
-	private enum PreviewRequestResult {
-		PREVIEW_SHOWN, PREVIEW_NOT_SHOWN, APPLIED, DEFERRED, FAILED
 	}
 
 	private final ModpackUpdater updater;
@@ -74,16 +56,6 @@ final class ReviewSession {
 
 	InstallKind installKind() {
 		return installKind;
-	}
-
-	void installKind(InstallKind value) {
-		installKind = value;
-	}
-
-	/** Clears any earlier review's leftover consent so a launch apply can never inherit it. */
-	void resetLocalModConsent() {
-		existingMods = ExistingMods.NONE;
-		archiveLocalMods = false;
 	}
 
 	/** The first-install answer the confirm screen collected, carried into the plan this review commits. */
@@ -139,12 +111,11 @@ final class ReviewSession {
 			LOGGER.warn("Cannot measure the first-install download cost", e);
 			uncached = -1;
 		}
-		return new ReviewPayload(apply.target(), apply.catalogue(), apply.firstInstallPatchNotes(), apply.joinOrigin(), apply.sources().unverifiedSelectedJarPaths(), apply.sources().selectedJarSourceCounts(),
+		return new ReviewPayload(apply.target(), apply.catalogue(), apply.firstInstallPatchNotes(), apply.joinOrigin(), apply.sources().unverifiedSelectedJarPaths(),
 				firstInstallLocalModPaths(), uncached < 0 ? OptionalLong.empty() : OptionalLong.of(uncached), existingMods.keepExisting(), effectiveLaunchWritesUnverified(),
 				apply.sources().unreachableProviders(), reviewConsent());
 	}
 
-	/** Direct regular files currently visible in the loader's standard mods directory during first install. */
 	List<String> firstInstallLocalModPaths() {
 		return List.copyOf(firstInstallLocalModPaths);
 	}
@@ -174,33 +145,8 @@ final class ReviewSession {
 
 	/** The mods the cleanup answer applies to, and the default answer the confirm screen shows: archive them all. */
 	private void refreshFirstInstallLocalMods() throws IOException {
-		firstInstallLocalModPaths = apply.storedTarget() == null ? scanFirstInstallLocalMods() : Set.of();
+		firstInstallLocalModPaths = ExistingMods.scan(storage);
 		existingMods = ExistingMods.archive(firstInstallLocalModPaths);
-	}
-
-	private Set<String> scanFirstInstallLocalMods() throws IOException {
-		Path modsDirectory = storage.modsDirectory();
-		if (Files.notExists(modsDirectory, LinkOption.NOFOLLOW_LINKS)) return Set.of();
-		FileTrees.requirePlayerDirectory(modsDirectory, "Loader-visible mods directory");
-		Environment environment = Environment.installed();
-		Path thisModJar = environment == null ? null : environment.thisModJar();
-		Path loadedMod = thisModJar == null ? null : thisModJar.toAbsolutePath().normalize();
-		TreeSet<String> observed = new TreeSet<>();
-		ClientConfigJsons.ClientConfigFieldsV3 currentConfig = storage.clientConfig().current();
-		Set<String> listedPins = PinnedMods.index(currentConfig == null ? List.of() : currentConfig.pinnedModIds);
-		try (var cache = FileCache.open(storage.fileCacheFile()); var modCache = ModFileCache.open(storage.modCacheFile()); Stream<Path> stream = Files.list(modsDirectory)) {
-			for (Path path : stream.toList()) {
-				if (FileTrees.isRedirectingLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue;
-				Path normalized = path.toAbsolutePath().normalize();
-				if (loadedMod != null && normalized.equals(loadedMod)) continue;
-				if (!listedPins.isEmpty()) {
-					FileInspection.Mod inspected = modCache.getModOrNull(normalized, cache);
-					if (inspected != null && PinnedMods.matches(listedPins, inspected.IDs())) continue;
-				}
-				observed.add(LogicalPath.normalize(storage.gameDirectory().relativize(normalized).toString()));
-			}
-		}
-		return Collections.unmodifiableSortedSet(observed);
 	}
 
 	public void startConfirmedUpdate() {
@@ -208,7 +154,8 @@ final class ReviewSession {
 			LOGGER.info("Ignoring modpack download confirmation while another confirmation run is still active");
 			return;
 		}
-		ModpackUpdater.executor().execute(() -> startUpdate(true));
+		ScreenManager.waiting(this::cancelFromPlayer);
+		ModpackUpdater.executor().execute(() -> startUpdate());
 	}
 
 	public void cancelConfirmation() {
@@ -254,11 +201,11 @@ final class ReviewSession {
 			return;
 		}
 		ScreenManager.waiting(this::cancelFromPlayer);
-		ModpackUpdater.executor().execute(() -> startUpdate(true));
+		ModpackUpdater.executor().execute(() -> startUpdate());
 	}
 
 	/** Returns {@link ModpackUpdater.UpdateOutcome#REVIEW_OPENED} only when the review preview was accepted for display; every other outcome still owns the screen. */
-	ModpackUpdater.UpdateOutcome startUpdate(boolean showWaitingScreen) {
+	ModpackUpdater.UpdateOutcome startUpdate() {
 		WorkStatus.phase(WorkStatus.Phase.CHECKING);
 		decision.compareAndSet(null, Decision.OPEN);
 		Decision current = decision.get();
@@ -268,26 +215,7 @@ final class ReviewSession {
 		}
 		try {
 			apply.requireLiveConnection();
-			if (showWaitingScreen) ScreenManager.waiting(this::cancelFromPlayer);
-			ModpackUpdater.UpdateOutcome outcome = switch (requestUpdatePreview()) {
-				case PREVIEW_SHOWN -> ModpackUpdater.UpdateOutcome.REVIEW_OPENED;
-				case APPLIED -> {
-					LOGGER.info("Applied an already-authorized no-op update without opening a review screen");
-					yield ModpackUpdater.UpdateOutcome.APPLIED;
-				}
-				case DEFERRED -> {
-					LOGGER.info("Already-authorized no-op update was deferred to the detached helper");
-					yield ModpackUpdater.UpdateOutcome.INCOMPLETE;
-				}
-				case FAILED -> {
-					if (!isCancelledByPlayer()) LOGGER.error("Already-authorized no-op update failed; the installed generation was not advanced");
-					yield ModpackUpdater.UpdateOutcome.INCOMPLETE;
-				}
-				case PREVIEW_NOT_SHOWN -> {
-					if (!isCancelledByPlayer()) LOGGER.warn("Update preview could not be shown; leaving the installed generation unchanged");
-					yield ModpackUpdater.UpdateOutcome.INCOMPLETE;
-				}
-			};
+			ModpackUpdater.UpdateOutcome outcome = requestUpdatePreview();
 			if (outcome == ModpackUpdater.UpdateOutcome.REVIEW_OPENED) return outcome; // the updater stays open; the review flow owns it now
 			updater.close();
 			return outcome;
@@ -299,23 +227,23 @@ final class ReviewSession {
 		}
 	}
 
-	private PreviewRequestResult requestUpdatePreview() throws Exception {
+	private ModpackUpdater.UpdateOutcome requestUpdatePreview() throws Exception {
 		apply.target(); // the engine's requireNonNull states the unavailable-target error
 		resetLocalModCleanup();
 		if (installKind != InstallKind.FIRST_INSTALL) resetLaunchConsent();
-		if (isCancelledByPlayer()) return PreviewRequestResult.PREVIEW_NOT_SHOWN;
+		if (isCancelledByPlayer()) return ModpackUpdater.UpdateOutcome.INCOMPLETE;
 		apply.sources().startSourceFetch();
-		if (isCancelledByPlayer()) return PreviewRequestResult.PREVIEW_NOT_SHOWN;
+		if (isCancelledByPlayer()) return ModpackUpdater.UpdateOutcome.INCOMPLETE;
 		apply.requireLiveConnection();
 		ModpackApply.Prepared prepared = apply.planUpdate(installKind, installKind == InstallKind.FIRST_INSTALL ? existingMods : ExistingMods.NONE, true, false);
-		if (isCancelledByPlayer()) return PreviewRequestResult.PREVIEW_NOT_SHOWN;
+		if (isCancelledByPlayer()) return ModpackUpdater.UpdateOutcome.INCOMPLETE;
 		if (installKind == InstallKind.FIRST_INSTALL) {
-			if (!decision.compareAndSet(Decision.APPROVED, Decision.STARTED)) return PreviewRequestResult.PREVIEW_NOT_SHOWN;
+			if (!decision.compareAndSet(Decision.APPROVED, Decision.STARTED)) return ModpackUpdater.UpdateOutcome.INCOMPLETE;
 			ModpackApply.Prepared approved = apply.consent(prepared, new ModpackApply.Consent(false, launchConsent));
 			return applyApprovedPlan(approved, System.currentTimeMillis());
 		}
 		if (apply.decide(prepared) == ModpackApply.Decision.APPLY) {
-			if (!decision.compareAndSet(Decision.OPEN, Decision.STARTED)) return PreviewRequestResult.PREVIEW_NOT_SHOWN;
+			if (!decision.compareAndSet(Decision.OPEN, Decision.STARTED)) return ModpackUpdater.UpdateOutcome.INCOMPLETE;
 			ModpackApply.Prepared approved = apply.consent(prepared, new ModpackApply.Consent(false, launchConsent));
 			return applyApprovedPlan(approved, System.currentTimeMillis());
 		}
@@ -336,25 +264,24 @@ final class ReviewSession {
 			detachOnDeclinedUpdate();
 			updater.close();
 		};
-		return updater.confirm(prepared, prepared.modpackName(), continueAction, cancelAction) ? PreviewRequestResult.PREVIEW_SHOWN : PreviewRequestResult.PREVIEW_NOT_SHOWN;
+		return updater.confirm(prepared, prepared.modpackName(), continueAction, cancelAction) ? ModpackUpdater.UpdateOutcome.REVIEW_OPENED : ModpackUpdater.UpdateOutcome.INCOMPLETE;
 	}
 
-	private PreviewRequestResult applyApprovedPlan(ModpackApply.Prepared prepared, long start) {
+	private ModpackUpdater.UpdateOutcome applyApprovedPlan(ModpackApply.Prepared prepared, long start) {
 		if (isCancelledByPlayer()) {
 			updater.close();
-			return PreviewRequestResult.FAILED;
+			return ModpackUpdater.UpdateOutcome.INCOMPLETE;
 		}
 		try {
-			ModpackUpdater.Outcome outcome = updater.commit(prepared, ModpackApply.RestartMode.IN_GAME_UPDATE, UpdateType.UPDATE, this::abortedByPlayer);
+			ModpackUpdater.Outcome outcome = updater.commit(prepared, ModpackApply.RestartMode.IN_GAME, UpdateType.UPDATE, this::abortedByPlayer);
 			return switch (outcome.result()) {
 				case NO_RESTART, RESTART_ASKED -> {
 					if (outcome.result() == ModpackUpdater.Result.NO_RESTART) ModpackUpdater.completeWithoutRestart(outcome.applied());
 					LOGGER.info("Update completed! Took: {}ms", System.currentTimeMillis() - start);
-					yield PreviewRequestResult.APPLIED;
+					yield ModpackUpdater.UpdateOutcome.APPLIED;
 				}
-				case FORGOTTEN -> PreviewRequestResult.APPLIED;
-				case DEFERRED -> PreviewRequestResult.DEFERRED;
-				case FAILED -> PreviewRequestResult.FAILED;
+				case FORGOTTEN -> ModpackUpdater.UpdateOutcome.APPLIED;
+				case DEFERRED, FAILED -> ModpackUpdater.UpdateOutcome.INCOMPLETE;
 			};
 		} finally {
 			updater.close();

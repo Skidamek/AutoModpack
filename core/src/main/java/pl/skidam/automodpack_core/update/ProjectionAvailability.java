@@ -19,12 +19,8 @@ import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
 
 /**
  * One process's answer about the active projection: whether a loader may take it now, whether a directory-scanning
- * loader already did, and whether this boot must relaunch because recovery changed what that loader took.
- *
- * <p>
- * A loader resolves the game directory before preload, so the scan decision is process state keyed by that directory.
- * Holding the decision, its failure and the persisted relaunch guard here gives every gate one question and leaves
- * {@link ClientStorage} with none of it.
+ * loader already did, and whether this boot must relaunch because recovery changed what that loader took. The scan
+ * decision is process state keyed by the game directory, which a loader resolves before preload.
  */
 public final class ProjectionAvailability {
 	private static final Logger LOGGER = LogManager.getLogger(ProjectionAvailability.class);
@@ -34,9 +30,8 @@ public final class ProjectionAvailability {
 	private static final long SCAN_READ_RETRY_MILLIS = 100;
 
 	/**
-	 * What the scan-time gate decided, from one read: the marker it read (null when unreadable), whether that marker
-	 * refused the projection, whether {@code active/mods} went to the directory-scanning loaders, and the failure when
-	 * the marker could not be read.
+	 * What the scan-time gate decided, from one read: the marker it read (null when unreadable), whether that marker refused the projection, whether {@code active/mods} went to the directory-scanning loaders, and the
+	 * failure when the marker could not be read.
 	 */
 	public record Scan(ProjectionMarker state, boolean refusedByState, boolean exposed, IOException stateFailure) {}
 
@@ -106,8 +101,7 @@ public final class ProjectionAvailability {
 
 	public static Refusal loadRefusal(ClientStorage storage) throws IOException {
 		Refusal standing = stateStanding(storage.gameDirectory());
-		if (!standing.none()) return standing;
-		return new Refusal(storage.readActiveState() == null ? "the active state is missing" : null, null);
+		return standing.none() ? new Refusal(storage.readActiveState() == null ? "the active state is missing" : null, null) : standing;
 	}
 
 	/** What the scan-time gate withheld from a load through the loader API, or none. */
@@ -144,6 +138,7 @@ public final class ProjectionAvailability {
 			}
 			ProjectionMarker now = inspection.state();
 			boolean refusedNowLoadable = !now.dirty() && scan.refusedByState() && Files.isDirectory(storage.activePath("mods"), LinkOption.NOFOLLOW_LINKS);
+			// Content is the only honest comparison: a marker that carries no digest cannot prove it moved, so it never counts as movement.
 			// Content is the only honest comparison: a marker that carries no digest cannot prove it moved, so it never
 			// counts as movement.
 			String digest = now.dirty() || now.treeDigest() == null ? null : "digest:" + now.treeDigest();
@@ -169,9 +164,7 @@ public final class ProjectionAvailability {
 	}
 
 	private static void clearRelaunched(ClientStateFiles files) throws IOException {
-		if (!files.readRuntimeLenient().relaunchedTrees.isEmpty()) {
-			files.updateRuntime(runtime -> runtime.relaunchedTrees = List.of());
-		}
+		if (!files.readRuntimeLenient().relaunchedTrees.isEmpty()) files.updateRuntime(runtime -> runtime.relaunchedTrees = List.of());
 	}
 
 	/** Makes {@code tree} the newest remembered tree, keeping the last few so no short cycle can relaunch forever. */
@@ -179,11 +172,10 @@ public final class ProjectionAvailability {
 		files.updateRuntime(runtime -> {
 			List<String> relaunched = new ArrayList<>();
 			relaunched.add(tree);
-			if (runtime.relaunchedTrees != null)
-				for (String previous : runtime.relaunchedTrees) {
-					if (relaunched.size() >= RELAUNCHED_TREES_REMEMBERED) break;
-					if (!relaunched.contains(previous)) relaunched.add(previous);
-				}
+			if (runtime.relaunchedTrees != null) for (String previous : runtime.relaunchedTrees) {
+				if (relaunched.size() >= RELAUNCHED_TREES_REMEMBERED) break;
+				if (!relaunched.contains(previous)) relaunched.add(previous);
+			}
 			runtime.relaunchedTrees = List.copyOf(relaunched);
 		});
 	}
@@ -205,7 +197,6 @@ public final class ProjectionAvailability {
 			scan = new Scan(projection, true, false, null);
 			return null;
 		}
-
 		ClientStorageJsons.ClientGenerationStateFields state;
 		try {
 			state = ClientStateFiles.readActiveForBootGate(gameDirectory);

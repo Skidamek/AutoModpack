@@ -3,6 +3,8 @@ package pl.skidam.automodpack_core.update;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -13,6 +15,7 @@ import pl.skidam.automodpack_core.config.GenerationJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.config.TomlConfigs;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
+import pl.skidam.automodpack_core.modpack.generation.PackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
@@ -20,8 +23,6 @@ import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
-import pl.skidam.automodpack_core.update.UpdatePlan.Operation;
-import pl.skidam.automodpack_core.update.UpdatePlan.ProjectedFile;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** The fixture layer shared by the update transaction tests; helpers here must stay behavior-identical for every user. */
@@ -67,13 +68,44 @@ final class UpdateTestFixtures {
 		return commits(storage).run(new UpdateCommit.Fresh(() -> new UpdateCommit.Built(createTransaction(storage, plan, target), target), null));
 	}
 
-	static UpdatePlan plan(SelectedModpackTarget target, ClientConfigJsons.ClientConfigFieldsV3 config, List<Operation> operations, List<ProjectedFile> finalState) {
-		return new UpdatePlan(target.manifest().modpackId(), target.packTarget(), operations, finalState, config, Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), List.of(), List.of(),
+	static UpdatePlan plan(SelectedModpackTarget target, ClientConfigJsons.ClientConfigFieldsV3 config, List<? extends UpdatePlan.FileEdit> operations, List<? extends UpdatePlan.FileEdit> finalState) {
+		return plan(target.manifest().modpackId(), target.packTarget(), operations, finalState, config, Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), List.of(), List.of(),
 				List.of(), List.of(), ChangeSet.empty());
 	}
 
-	static UpdatePlan plan(SelectedModpackTarget target, List<Operation> operations, List<ProjectedFile> finalState) {
+	static UpdatePlan plan(SelectedModpackTarget target, List<? extends UpdatePlan.FileEdit> operations, List<? extends UpdatePlan.FileEdit> finalState) {
 		return plan(target, new ClientConfigJsons.ClientConfigFieldsV3(), operations, finalState);
+	}
+
+	static UpdatePlan plan(String modpackId, PackTarget packTarget, List<? extends UpdatePlan.FileEdit> operations, List<? extends UpdatePlan.FileEdit> finalState,
+			ClientConfigJsons.ClientConfigFieldsV3 config, Set<UpdatePlan.RestartReason> restartReasons, List<? extends UpdatePlan.FileEdit> preservations,
+			List<? extends UpdatePlan.FileEdit> baselineCaptures, List<UpdatePlan.Conflict> conflicts, List<UpdatePlan.NestedCopy> generatedCopies, ChangeSet consequences) {
+		Map<UpdatePlan.FileKey, UpdatePlan.FileEdit> rows = new LinkedHashMap<>();
+		for (UpdatePlan.FileEdit row : finalState) rows.put(row.key(), row);
+		for (UpdatePlan.FileEdit operation : operations) {
+			UpdatePlan.FileEdit existing = rows.get(operation.key());
+			rows.put(operation.key(), new UpdatePlan.FileEdit(operation.root(), operation.overlayPackId(), operation.relativePath(), operation.before(), operation.after(),
+					operation.beforeKnown(), existing == null ? null : existing.preservation(), existing == null ? null : existing.generatedCopy(), null));
+		}
+		for (UpdatePlan.FileEdit preservation : preservations) {
+			UpdatePlan.FileEdit existing = rows.get(preservation.key());
+			if (existing == null) rows.put(preservation.key(), preservation);
+			else
+				rows.put(preservation.key(), new UpdatePlan.FileEdit(existing.root(), existing.overlayPackId(), existing.relativePath(), existing.before(), existing.after(),
+						existing.beforeKnown(), preservation.preservation(), existing.generatedCopy(), null));
+		}
+		for (UpdatePlan.NestedCopy copy : generatedCopies) {
+			UpdatePlan.FileKey key = new UpdatePlan.FileKey(UpdatePlan.Root.GAME_DIR, copy.relativePath());
+			UpdatePlan.FileEdit existing = rows.get(key);
+			UpdatePlan.Content content = new UpdatePlan.Content(copy.sha1(), copy.size());
+			rows.put(key, new UpdatePlan.FileEdit(key.root(), "", key.relativePath(), existing == null ? content : existing.before(), content,
+					existing == null ? Boolean.TRUE : existing.beforeKnown(), existing == null ? null : existing.preservation(), Boolean.TRUE, null));
+		}
+		List<UpdatePlan.FileEdit> ordered = rows.values().stream()
+				.sorted(Comparator.comparingInt((UpdatePlan.FileEdit row) -> row.root().ordinal()).thenComparing(UpdatePlan.FileEdit::overlayPackId)
+						.thenComparing(UpdatePlan.FileEdit::relativePath))
+				.toList();
+		return new UpdatePlan(modpackId, packTarget, ordered, config, restartReasons, conflicts, consequences);
 	}
 
 	static SelectedModpackTarget target(ClientStorage storage, String path, String type, boolean editable, String hash, long size) throws IOException {

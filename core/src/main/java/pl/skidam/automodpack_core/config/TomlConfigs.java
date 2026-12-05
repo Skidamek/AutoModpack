@@ -192,14 +192,7 @@ public final class TomlConfigs {
 	}
 
 	private static Document parseExistingForEdit(Path path) throws IOException {
-		byte[] bytes = Files.readAllBytes(path);
-		ParseResult result = TomlEdit.parse(bytes);
-		if (!result.isOk()) {
-			ParseError error = result.error();
-			throw new ConfigTools.ConfigParseException("Cannot save " + path.getFileName() + ": the file is corrupt at line " + error.line() + ":"
-					+ error.column() + " (" + error.kind() + "): " + error.message() + "; fix or remove the file and retry");
-		}
-		return result.document();
+		return parse(Files.readAllBytes(path), "Cannot save " + path.getFileName() + ": the file is corrupt at line ", "; fix or remove the file and retry");
 	}
 
 	private static <T> byte[] prepareSaveBytes(Path path, T model, Class<T> type) throws IOException {
@@ -451,13 +444,14 @@ public final class TomlConfigs {
 	}
 
 	private static Document parseDocument(Path path, byte[] bytes) {
+		return parse(bytes, "Invalid configuration " + path.getFileName() + " at line ", "");
+	}
+
+	private static Document parse(byte[] bytes, String prefix, String suffix) {
 		ParseResult result = TomlEdit.parse(bytes);
-		if (!result.isOk()) {
-			ParseError error = result.error();
-			throw new ConfigTools.ConfigParseException("Invalid configuration " + path.getFileName() + " at line " + error.line() + ":" + error.column() + " ("
-					+ error.kind() + "): " + error.message());
-		}
-		return result.document();
+		if (result.isOk()) return result.document();
+		ParseError error = result.error();
+		throw new ConfigTools.ConfigParseException(prefix + error.line() + ":" + error.column() + " (" + error.kind() + "): " + error.message() + suffix);
 	}
 
 	// ------------------------------------------------------------------ one-shot legacy migrations (.conf and .json -> .toml)

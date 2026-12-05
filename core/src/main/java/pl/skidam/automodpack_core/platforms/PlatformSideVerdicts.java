@@ -16,7 +16,10 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.utils.HashUtils;
 
-/** Asks Modrinth whether clients run the leftover universal mod jars, fills the platform cache, and returns the exclusion reasons. */
+/**
+ * Asks Modrinth whether clients run the leftover universal mod jars, fills the platform cache, and returns the exclusion
+ * reasons. A round that could not be asked leaves the jar in the pack, never reported as the platform matched nothing.
+ */
 public final class PlatformSideVerdicts {
 	private static final Logger LOGGER = LogManager.getLogger(PlatformSideVerdicts.class);
 

@@ -20,9 +20,7 @@ import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
-import pl.skidam.automodpack_core.update.UpdatePlan.Operation;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
-import pl.skidam.automodpack_core.update.UpdatePlan.ProjectedFile;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -97,10 +95,10 @@ class RecordedInstalledLedgerTest {
 		String preservedPath = "config/old.json";
 		SelectedModpackTarget stagedTarget = UpdateTestFixtures.target(storage, preservedPath, "config", false, stagedHash, stagedBytes.length);
 		UpdateTransaction staged = UpdateTestFixtures.createTransaction(storage, UpdateTestFixtures.plan(stagedTarget, List.of(
-				new Operation(Root.PROJECTION, preservedPath, OperationType.INSTALL_OBJECT, stagedHash, stagedBytes.length, null),
-				new Operation(Root.GAME_DIR, preservedPath, OperationType.INSTALL_OBJECT, stagedHash, stagedBytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, preservedPath, true, stagedHash, stagedBytes.length),
-						new ProjectedFile(Root.GAME_DIR, preservedPath, true, stagedHash, stagedBytes.length))),
+				PlanRows.operation(Root.PROJECTION, preservedPath, OperationType.INSTALL_OBJECT, stagedHash, stagedBytes.length, null),
+				PlanRows.operation(Root.GAME_DIR, preservedPath, OperationType.INSTALL_OBJECT, stagedHash, stagedBytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, preservedPath, true, stagedHash, stagedBytes.length),
+						PlanRows.projected(Root.GAME_DIR, preservedPath, true, stagedHash, stagedBytes.length))),
 				stagedTarget);
 		UpdateJournal journal = new UpdateJournal(storage);
 		journal.write(staged);
@@ -120,7 +118,7 @@ class RecordedInstalledLedgerTest {
 				Map.of(new UpdatePlan.FileKey(Root.GAME_DIR, preservedPath), new UpdatePlan.FileState(stagedHash, stagedBytes.length, true)),
 				Set.of(), List.of(), List.of(), List.of(), List.of(),
 				new UpdatePlanner.SelectionContext(installed.modpackId, installed), new ClientConfigJsons.ClientConfigFieldsV3()));
-		assertEquals(List.of(new UpdatePlan.Preservation(Root.GAME_DIR, preservedPath, stagedHash, stagedBytes.length)), replacement.preservations());
+		assertEquals(List.of(PlanRows.preservation(Root.GAME_DIR, preservedPath, stagedHash, stagedBytes.length, UpdatePlan.PreservationProof.ACTIVE_LEDGER)), PlanRows.preservations(replacement));
 		return new StagedReplacement(replacement, UpdateTestFixtures.createTransaction(storage, replacement, target, installed.ownershipLedger), target, preservedPath, stagedHash, stagedBytes.length);
 	}
 

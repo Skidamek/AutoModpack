@@ -34,9 +34,10 @@ import pl.skidam.automodpack_core.utils.OsPaths;
 /**
  * Shared single-file binary cache for rebuildable records ({@code file-cache.bin}, {@code mod-cache.bin},
  * {@code platform-cache.bin}). Loads once per process into a warm concurrent map, serves reads with zero disk I/O, and
- * flushes dirty mutations once on last-reference close under a short cross-process lock with read-merge-write. A file in
- * an older format is ignored and overwritten; a newer one is never written over, and this build keeps its cache in memory
- * only. Each entry carries the day it was last used, and {@link #formatVersion()} covers that base layout too.
+ * flushes dirty mutations once on last-reference close under a short cross-process lock with read-merge-write. Instances
+ * on different builds share one data root: a file in an older format is ignored and overwritten; a newer one is never
+ * written over, and this build keeps its cache in memory only. Each entry carries the day it was last used, and
+ * {@link #formatVersion()} covers that base layout too.
  */
 public abstract class BinaryRecordCache<T> implements AutoCloseable {
 	private static final Logger LOGGER = LogManager.getLogger(BinaryRecordCache.class);

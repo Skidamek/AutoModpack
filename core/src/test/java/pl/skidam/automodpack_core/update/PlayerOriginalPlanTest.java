@@ -59,7 +59,7 @@ class PlayerOriginalPlanTest {
 				new ClientConfigJsons.ClientConfigFieldsV3()));
 
 		assertTrue(plan.operations().stream().noneMatch(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals("config/connector.json")));
-		assertTrue(plan.preservations().isEmpty());
+		assertTrue(PlanRows.preservations(plan).isEmpty());
 	}
 
 	@Test
@@ -76,9 +76,9 @@ class PlayerOriginalPlanTest {
 				Map.of(new FileKey(Root.GAME_DIR, "config/connector.json"), new FileState(OLD_HASH, 8, true)), Set.of(), List.of(), List.of(), List.of(), List.of(), selection,
 				new ClientConfigJsons.ClientConfigFieldsV3()));
 
-		assertEquals(List.of(), plan.preservations());
+		assertEquals(List.of(), PlanRows.preservations(plan));
 		assertEquals(baselineHash, plan.operations().stream().filter(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals("config/connector.json"))
-				.findFirst().orElseThrow().expectedObjectHash());
+				.findFirst().orElseThrow().expectedHash());
 	}
 
 	@Test
@@ -96,7 +96,7 @@ class PlayerOriginalPlanTest {
 
 		assertEquals(OperationType.DELETE, plan.operations().stream().filter(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals("config/connector.json"))
 				.findFirst().orElseThrow().operation());
-		assertEquals(PreservationProof.ACTIVE_LEDGER, plan.preservations().get(0).proof());
+		assertEquals(PreservationProof.ACTIVE_LEDGER, PlanRows.preservations(plan).get(0).preservation());
 	}
 
 	@Test

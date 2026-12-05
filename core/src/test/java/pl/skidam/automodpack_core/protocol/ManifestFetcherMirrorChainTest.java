@@ -21,7 +21,6 @@ import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.client.ManifestFetcher;
 import pl.skidam.automodpack_core.client.ModpackSync;
-import pl.skidam.automodpack_core.client.StoredModpackConnection;
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.ConnectionJsons;
 import pl.skidam.automodpack_core.config.GenerationJsons;
@@ -87,7 +86,7 @@ class ManifestFetcherMirrorChainTest {
 
 		ClientStorage storage = storage();
 		ModpackSync sync = new ModpackSync(storage, TestEnvironment.noopLoader());
-		ModpackSync.Route.Stored route = new ModpackSync.Route.Stored(new StoredModpackConnection.Seeded(connectionInfo(), secret()), MODPACK_ID, false);
+		ModpackSync.Route.Stored route = new ModpackSync.Route.Stored(new ModpackSync.Seeded(connectionInfo(), secret()), MODPACK_ID, false);
 
 		try (ModpackSync.Fetched first = sync.fetch(route)) {
 			assertEquals(head.contentToken, first.fields().contentToken);

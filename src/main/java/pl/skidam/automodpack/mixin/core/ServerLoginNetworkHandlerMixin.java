@@ -20,7 +20,9 @@ public abstract class ServerLoginNetworkHandlerMixin {
 	 *   1.18.2-1.20.1: HELLO, KEY, AUTHENTICATING, NEGOTIATING, READY_TO_ACCEPT, DELAY_ACCEPT, ACCEPTED
 	 *   1.21.1+:       HELLO, KEY, AUTHENTICATING, NEGOTIATING, VERIFYING, WAITING_FOR_DUPE_DISCONNECT, PROTOCOL_SWITCHING, ACCEPTED
 	 * NEGOTIATING starts our queries; READY_TO_ACCEPT and VERIFYING call the login finaliser and must wait for them.
-	 * A server without a proxy goes straight to READY_TO_ACCEPT / VERIFYING, so NEGOTIATING alone would miss it.
+	 * Cancelling those two is what delays the finaliser; a late response against a compression- or protocol-swapped
+	 * pipeline would fail. A server without a proxy goes straight to READY_TO_ACCEPT / VERIFYING, so NEGOTIATING alone
+	 * would miss it.
 	 * HELLO, KEY and AUTHENTICATING run before custom queries are possible and are not intercepted.
 	 */
 	@Shadow

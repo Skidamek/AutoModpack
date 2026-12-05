@@ -28,9 +28,7 @@ import com.google.gson.JsonParser;
 import pl.skidam.automodpack_core.client.UpdateRecovery;
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
-import pl.skidam.automodpack_core.update.UpdatePlan.Operation;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
-import pl.skidam.automodpack_core.update.UpdatePlan.ProjectedFile;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 
 /**
@@ -56,8 +54,8 @@ class UpdateTransactionPhaseJournalTest {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		String hash = UpdateTestFixtures.store(storage, BYTES);
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, MOD, "mod", false, hash, BYTES.length);
-		UpdatePlan plan = UpdateTestFixtures.plan(target, List.of(new Operation(Root.PROJECTION, MOD, OperationType.INSTALL_OBJECT, hash, BYTES.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, MOD, true, hash, BYTES.length)));
+		UpdatePlan plan = UpdateTestFixtures.plan(target, List.of(PlanRows.operation(Root.PROJECTION, MOD, OperationType.INSTALL_OBJECT, hash, BYTES.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, MOD, true, hash, BYTES.length)));
 		return new Installed(storage, target, plan);
 	}
 
@@ -277,6 +275,23 @@ class UpdateTransactionPhaseJournalTest {
 	}
 
 	@Test
+	void aSchemaFourJournalFromTheRowModelIsSetAsideAndTheNextApplyReplans() throws Exception {
+		Installed installed = install();
+		Path journal = installed.storage().transactionFile();
+		String plan = "{\"modpackId\":\"packaa1\",\"contentToken\":\"" + TOKEN + "\",\"policySha1\":\"" + TOKEN + "\",\"ledgerDigest\":\"" + TOKEN + "\","
+				+ "\"operations\":[{\"root\":\"PROJECTION\",\"relativePath\":\"mods/sealed.jar\",\"operation\":\"INSTALL_OBJECT\",\"expectedObjectHash\":\"" + TOKEN + "\",\"expectedSize\":1}],"
+				+ "\"projectedFinalState\":[{\"root\":\"PROJECTION\",\"relativePath\":\"mods/sealed.jar\",\"present\":true,\"expectedHash\":\"" + TOKEN + "\",\"expectedSize\":1}],"
+				+ "\"restartReasons\":[\"SELECTED_MODPACK\"],\"preservations\":[],\"baselineCaptures\":[],\"conflicts\":[],\"generatedCopies\":[],"
+				+ "\"plannedClientConfig\":null,\"consequences\":{\"changes\":[],\"effects\":[]}}";
+		Files.writeString(journal, "{\"schemaVersion\":4,\"transactionId\":\"t1\",\"purpose\":\"MODPACK_UPDATE\",\"phase\":\"PLANNED\",\"planDigest\":\"" + TOKEN + "\",\"plan\":" + plan + "}");
+
+		assertNull(new UpdateJournal(installed.storage()).read(), "a v4 journal carries the row model this build replaced");
+		assertSetAside(journal);
+		assertInstanceOf(UpdateCommit.Applied.class, UpdateTestFixtures.commit(installed.storage(), installed.plan(), installed.target()));
+		assertArrayEquals(BYTES, Files.readAllBytes(installed.storage().activePath(MOD)));
+	}
+
+	@Test
 	void anObserverReadsTheSamePhasesButNeverSetsACorruptJournalAside() throws Exception {
 		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.COMMITTED);
 		assertEquals(UpdateTransaction.Phase.COMMITTED, new UpdateJournal(fixture.storage()).readWithoutRepair().phase());
@@ -349,7 +364,7 @@ class UpdateTransactionPhaseJournalTest {
 	void validTransactionStillLoads() throws Exception {
 		Path file = temporaryDirectory.resolve("update-transaction.json");
 		String plan = "{\"modpackId\":\"packaa1\",\"contentToken\":\"" + TOKEN + "\",\"policySha1\":\"" + TOKEN + "\",\"ledgerDigest\":\"" + TOKEN + "\","
-				+ "\"operations\":[],\"projectedFinalState\":[],\"restartReasons\":[\"SELECTED_MODPACK\"],\"preservations\":[],\"baselineCaptures\":[],\"conflicts\":[],\"generatedCopies\":[],"
+				+ "\"files\":[],\"restartReasons\":[\"SELECTED_MODPACK\"],\"conflicts\":[],"
 				+ "\"plannedClientConfig\":null,\"consequences\":{\"changes\":[],\"effects\":[]}}";
 		String digest = UpdateTransaction.planDigest(ConfigTools.COMPACT.fromJson(plan, UpdatePlan.class));
 		Files.writeString(file, "{\"schemaVersion\":" + UpdateTransaction.CURRENT_SCHEMA_VERSION + ",\"transactionId\":\"t1\",\"purpose\":\"MODPACK_UPDATE\",\"phase\":\"PLANNED\",\"targetPlatform\":\"linux\","

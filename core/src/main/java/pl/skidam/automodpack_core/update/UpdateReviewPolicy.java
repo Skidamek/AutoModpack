@@ -8,6 +8,7 @@ import pl.skidam.automodpack_core.modpack.generation.PackTarget;
 public final class UpdateReviewPolicy {
 	private UpdateReviewPolicy() {}
 
+	/** A generation identity change is reviewable even with an empty file plan so the player can inspect metadata and patch notes. */
 	public static boolean requiresPlayerReview(boolean firstInstall, PackTarget installedTarget, PackTarget advertisedTarget, boolean planImpact) {
 		Objects.requireNonNull(advertisedTarget, "advertised target");
 		return firstInstall || installedTarget == null || !installedTarget.equals(advertisedTarget) || planImpact;

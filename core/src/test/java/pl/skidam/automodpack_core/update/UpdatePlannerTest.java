@@ -15,6 +15,7 @@ import pl.skidam.automodpack_core.modpack.generation.ContentRef;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.UpdatePlan.*;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 
 class UpdatePlannerTest {
 	static final String TARGET_HASH = "1111111111111111111111111111111111111111";
@@ -51,7 +52,7 @@ class UpdatePlannerTest {
 				ledger(entry(path, TARGET_HASH, 9, OwnershipLedger.Status.PRESENT))), Map.of()));
 
 		assertTrue(plan.operations().stream().anyMatch(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals(path)
-				&& operation.operation() == OperationType.INSTALL_OBJECT && TARGET_HASH.equals(operation.expectedObjectHash())));
+				&& operation.operation() == OperationType.INSTALL_OBJECT && TARGET_HASH.equals(operation.expectedHash())));
 		assertFalse(plan.restartReasons().contains(RestartReason.CORRECTED_FILE_LOCATIONS));
 	}
 
@@ -62,7 +63,7 @@ class UpdatePlannerTest {
 				ledger(entry(path, TARGET_HASH, 9, OwnershipLedger.Status.PRESENT))), Map.of()));
 
 		assertTrue(plan.operations().stream().anyMatch(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals(path)
-				&& operation.operation() == OperationType.INSTALL_OBJECT && TARGET_HASH.equals(operation.expectedObjectHash())));
+				&& operation.operation() == OperationType.INSTALL_OBJECT && TARGET_HASH.equals(operation.expectedHash())));
 	}
 
 	@Test
@@ -75,7 +76,7 @@ class UpdatePlannerTest {
 
 		UpdatePlan plan = UpdatePlanner.plan(input);
 
-		assertEquals(List.of(new Preservation(Root.GAME_DIR, path, OLD_HASH, 8, PreservationProof.PLAYER_CONSENT)), plan.preservations());
+		assertEquals(List.of(PlanRows.preservation(Root.GAME_DIR, path, OLD_HASH, 8, PreservationProof.PLAYER_CONSENT)), PlanRows.preservations(plan));
 		assertTrue(plan.operations().stream().anyMatch(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals(path)
 				&& operation.operation() == OperationType.DELETE && OLD_HASH.equals(operation.expectedExistingHash())));
 		assertTrue(plan.restartReasons().contains(RestartReason.REMOVED_LOCAL_MODS));
@@ -89,7 +90,7 @@ class UpdatePlannerTest {
 				new ClientConfigJsons.ClientConfigFieldsV3(), ExistingMods.archive(Set.of(path))));
 
 		assertTrue(plan.operations().isEmpty());
-		assertTrue(plan.preservations().isEmpty());
+		assertTrue(PlanRows.preservations(plan).isEmpty());
 	}
 
 	@Test
@@ -110,12 +111,12 @@ class UpdatePlannerTest {
 		UpdatePlan plan = UpdatePlanner.plan(new UpdatePlanner.Input(null, target, files, Set.of(), List.of(), List.of(), List.of(), List.of(), null,
 				new ClientConfigJsons.ClientConfigFieldsV3(), ExistingMods.archive(Set.of(path))));
 
-		Operation live = plan.operations().stream().filter(value -> value.root() == Root.GAME_DIR && value.relativePath().equals(path)).findFirst().orElseThrow();
+		FileEdit live = plan.operations().stream().filter(value -> value.root() == Root.GAME_DIR && value.relativePath().equals(path)).findFirst().orElseThrow();
 		assertEquals(OperationType.DELETE, live.operation());
 		assertEquals(OLD_HASH, live.expectedExistingHash());
-		assertTrue(plan.operations().stream().anyMatch(value -> value.root() == Root.PROJECTION && value.relativePath().equals(path) && value.operation() == OperationType.INSTALL_OBJECT
-				&& TARGET_HASH.equals(value.expectedObjectHash())));
-		assertEquals(PreservationProof.PLAYER_CONSENT, plan.preservations().get(0).proof());
+		assertTrue(plan.files().stream().anyMatch(value -> value.root() == Root.PROJECTION && value.relativePath().equals(path) && value.operation() == OperationType.INSTALL_OBJECT
+				&& TARGET_HASH.equals(value.expectedHash())));
+		assertEquals(PreservationProof.PLAYER_CONSENT, PlanRows.preservations(plan).get(0).preservation());
 	}
 
 	@Test
@@ -129,7 +130,7 @@ class UpdatePlannerTest {
 		UpdatePlan plan = UpdatePlanner.plan(new UpdatePlanner.Input(installed, target, files, Set.of(), List.of(), List.of(), List.of(), List.of(), null,
 				new ClientConfigJsons.ClientConfigFieldsV3(), ExistingMods.archive(Set.of(path))));
 
-		assertEquals(List.of(new Preservation(Root.GAME_DIR, path, OLD_HASH, 8, PreservationProof.PLAYER_CONSENT)), plan.preservations());
+		assertEquals(List.of(PlanRows.preservation(Root.GAME_DIR, path, OLD_HASH, 8, PreservationProof.PLAYER_CONSENT)), PlanRows.preservations(plan));
 		assertTrue(plan.operations().stream().anyMatch(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals(path)
 				&& operation.operation() == OperationType.DELETE && OLD_HASH.equals(operation.expectedExistingHash())));
 	}
@@ -178,8 +179,8 @@ class UpdatePlannerTest {
 				List.of(new ModInfo("mods/server.jar", OLD_HASH, 8, "1.0.0", Set.of("sodium"), Set.of())), List.of(), List.of(), null, config));
 
 		assertTrue(plan.operations().stream().noneMatch(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals("mods/server.jar")));
-		assertTrue(plan.projectedFinalState().stream().anyMatch(file -> file.root() == Root.PROJECTION && file.relativePath().equals("mods/server.jar") && !file.present()));
-		assertTrue(plan.projectedFinalState().stream().anyMatch(file -> file.root() == Root.GAME_DIR && file.relativePath().equals("mods/server.jar") && file.present()));
+		assertTrue(plan.files().stream().anyMatch(file -> file.root() == Root.PROJECTION && file.relativePath().equals("mods/server.jar") && !(file.after() != null)));
+		assertTrue(plan.files().stream().anyMatch(file -> file.root() == Root.GAME_DIR && file.relativePath().equals("mods/server.jar") && file.after() != null));
 	}
 
 	@Test
@@ -199,7 +200,7 @@ class UpdatePlannerTest {
 				List.of(new ModInfo("mods/server.jar", OTHER_HASH, 8, "1.0.0", Set.of("sodium"), Set.of())), List.of(), List.of(), selection, config));
 
 		assertTrue(plan.operations().stream().noneMatch(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals("mods/server.jar")));
-		assertTrue(plan.projectedFinalState().stream().anyMatch(file -> file.root() == Root.GAME_DIR && file.relativePath().equals("mods/server.jar")
+		assertTrue(plan.files().stream().anyMatch(file -> file.root() == Root.GAME_DIR && file.relativePath().equals("mods/server.jar")
 				&& OTHER_HASH.equals(file.expectedHash())));
 	}
 
@@ -233,7 +234,7 @@ class UpdatePlannerTest {
 				List.of(new ModInfo("mods/removed.jar", OLD_HASH, 8, "1.0.0", Set.of("sodium"), Set.of())), List.of(), List.of(), null, config));
 
 		assertTrue(plan.operations().stream().noneMatch(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals("mods/removed.jar")));
-		assertTrue(plan.preservations().isEmpty());
+		assertTrue(PlanRows.preservations(plan).isEmpty());
 	}
 
 	@Test
@@ -245,13 +246,13 @@ class UpdatePlannerTest {
 		UpdatePlan kept = UpdatePlanner.plan(new UpdatePlanner.Input(null, target, files, Set.of(), List.of(), List.of(), List.of(), List.of(), null,
 				new ClientConfigJsons.ClientConfigFieldsV3(), ExistingMods.keep(), UpdatePlanner.Owed.NOTHING, Map.of()));
 		assertTrue(kept.operations().stream().noneMatch(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals(path)));
-		assertTrue(kept.preservations().isEmpty());
+		assertTrue(PlanRows.preservations(kept).isEmpty());
 
 		UpdatePlan cleaned = UpdatePlanner.plan(new UpdatePlanner.Input(null, target, files, Set.of(), List.of(), List.of(), List.of(), List.of(), null,
 				new ClientConfigJsons.ClientConfigFieldsV3(), ExistingMods.NONE, UpdatePlanner.Owed.NOTHING, Map.of()));
 		assertTrue(cleaned.operations().stream().anyMatch(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals(path)
 				&& operation.operation() == OperationType.DELETE && OLD_HASH.equals(operation.expectedExistingHash())));
-		assertEquals(List.of(new Preservation(Root.GAME_DIR, path, OLD_HASH, 8, PreservationProof.SERVER_LEDGER)), cleaned.preservations());
+		assertEquals(List.of(PlanRows.preservation(Root.GAME_DIR, path, OLD_HASH, 8, PreservationProof.SERVER_LEDGER)), PlanRows.preservations(cleaned));
 	}
 
 	@Test
@@ -266,7 +267,7 @@ class UpdatePlannerTest {
 
 		UpdatePlan plan = UpdatePlanner.plan(input);
 
-		assertTrue(plan.preservations().isEmpty());
+		assertTrue(PlanRows.preservations(plan).isEmpty());
 		assertTrue(plan.operations().stream().noneMatch(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals(path)));
 	}
 
@@ -282,7 +283,6 @@ class UpdatePlannerTest {
 				List.of(new ModInfo("mods/local.jar", OLD_HASH, 8, "1.0.0", Set.of("sodium"), Set.of())), List.of(), List.of(), null, new ClientConfigJsons.ClientConfigFieldsV3()));
 
 		assertEquals(1, plan.conflicts().size());
-		assertEquals(ConflictAction.PRESERVE_LOCAL, plan.conflicts().get(0).action());
 		assertTrue(plan.operations().stream().anyMatch(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals("mods/local.jar")
 				&& operation.operation() == OperationType.DELETE && OLD_HASH.equals(operation.expectedExistingHash())));
 	}
@@ -300,9 +300,9 @@ class UpdatePlannerTest {
 
 		// The live copy holds the pack's own bytes, so it is a plain delete: the generation pins the bytes already.
 		assertTrue(plan.conflicts().isEmpty());
-		assertTrue(plan.preservations().isEmpty());
+		assertTrue(PlanRows.preservations(plan).isEmpty());
 		assertTrue(plan.restartReasons().contains(RestartReason.REMOVED_DUPLICATE_MODS));
-		Operation delete = plan.operations().stream().filter(operation -> operation.root() == Root.GAME_DIR).findFirst().orElseThrow();
+		FileEdit delete = plan.operations().stream().filter(operation -> operation.root() == Root.GAME_DIR).findFirst().orElseThrow();
 		assertEquals(OperationType.DELETE, delete.operation());
 		assertEquals(TARGET_HASH, delete.expectedExistingHash());
 	}
@@ -339,15 +339,15 @@ class UpdatePlannerTest {
 				List.of(mod("mods/shared.jar", sharedA, "shared"), mod("mods/a.jar", aOnly, "a")), List.of(mod("mods/local.jar", local, "local")), List.of(), List.of(),
 				new UpdatePlanner.SelectionContext("packbb1", b, Map.of()), config("packaa1")));
 
-		assertTrue(second.operations().stream().anyMatch(operation -> operation.root() == Root.PROJECTION && operation.relativePath().equals("mods/a.jar")
+		assertTrue(second.files().stream().anyMatch(operation -> operation.root() == Root.PROJECTION && operation.relativePath().equals("mods/a.jar")
 				&& operation.operation() == OperationType.DELETE));
 		assertFalse(second.operations().stream().anyMatch(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals("mods/local.jar")));
-		assertTrue(second.projectedFinalState().stream().anyMatch(file -> file.root() == Root.PROJECTION && file.relativePath().equals("mods/b.jar") && file.present()));
-		assertFalse(third.projectedFinalState().stream().anyMatch(file -> file.root() == Root.PROJECTION && file.relativePath().equals("mods/b.jar") && file.present()));
+		assertTrue(second.files().stream().anyMatch(file -> file.root() == Root.PROJECTION && file.relativePath().equals("mods/b.jar") && file.after() != null));
+		assertFalse(third.files().stream().anyMatch(file -> file.root() == Root.PROJECTION && file.relativePath().equals("mods/b.jar") && file.after() != null));
 		// Overlay rows are never planned as installs: they are part of the seeded state or published by editable-state
 		// reconciliation after the plan, so switching packs plans no overlay operation at all.
 		assertTrue(third.operations().stream().noneMatch(operation -> operation.root() == Root.OVERLAY));
-		assertTrue(third.projectedFinalState().stream().anyMatch(file -> file.root() == Root.GAME_DIR && file.relativePath().equals("mods/local.jar") && file.present()));
+		assertTrue(third.files().stream().anyMatch(file -> file.root() == Root.GAME_DIR && file.relativePath().equals("mods/local.jar") && file.after() != null));
 	}
 
 	@Test
@@ -362,8 +362,8 @@ class UpdatePlannerTest {
 
 		UpdatePlan plan = UpdatePlanner.plan(new UpdatePlanner.Input(installed, target, files, Set.of(), List.of(), List.of(), List.of(), List.of(), null, new ClientConfigJsons.ClientConfigFieldsV3()));
 
-		assertTrue(plan.operations().stream().anyMatch(operation -> operation.root() == Root.PROJECTION && operation.relativePath().equals(stray) && operation.operation() == OperationType.DELETE));
-		assertFalse(plan.projectedFinalState().stream().anyMatch(file -> file.root() == Root.PROJECTION && file.relativePath().equals(stray) && file.present()));
+		assertTrue(plan.files().stream().anyMatch(operation -> operation.root() == Root.PROJECTION && operation.relativePath().equals(stray) && operation.operation() == OperationType.DELETE));
+		assertFalse(plan.files().stream().anyMatch(file -> file.root() == Root.PROJECTION && file.relativePath().equals(stray) && file.after() != null));
 	}
 
 	@Test
@@ -389,8 +389,13 @@ class UpdatePlannerTest {
 				&& OLD_HASH.equals(operation.expectedExistingHash())));
 		assertTrue(plan.restartReasons().contains(RestartReason.REMOVED_STANDARD_MODS));
 		assertEquals(1, plan.restartReasons().size());
-		assertEquals(List.of(new Preservation(Root.GAME_DIR, "mods/old.jar", OLD_HASH, 8)), plan.preservations());
-		assertEquals(List.of(new BaselineCapture(Root.GAME_DIR, "mods/old.jar", OLD_HASH, 8, false)), plan.baselineCaptures());
+		FileEdit preserved = PlanRows.preservations(plan).get(0);
+		assertEquals("mods/old.jar", preserved.relativePath());
+		assertEquals(OLD_HASH, preserved.expectedExistingHash());
+		assertEquals(PreservationProof.ACTIVE_LEDGER, preserved.preservation());
+		FileEdit capture = PlanRows.baselineCaptures(plan).get(0);
+		assertEquals("mods/old.jar", capture.relativePath());
+		assertEquals(OLD_HASH, capture.expectedExistingHash());
 	}
 
 	@Test
@@ -418,9 +423,9 @@ class UpdatePlannerTest {
 
 		UpdatePlan plan = planWithGeneratedCopies(manifest(Map.of(), ledger()), files, previous, targetCopies);
 
-		Operation operation = plan.operations().stream().filter(value -> value.root() == Root.GAME_DIR && value.relativePath().equals("mods/nested.jar")).findFirst().orElseThrow();
+		FileEdit operation = plan.operations().stream().filter(value -> value.root() == Root.GAME_DIR && value.relativePath().equals("mods/nested.jar")).findFirst().orElseThrow();
 		assertEquals(OperationType.INSTALL_OBJECT, operation.operation());
-		assertEquals(TARGET_HASH, operation.expectedObjectHash());
+		assertEquals(TARGET_HASH, operation.expectedHash());
 		assertEquals(OLD_HASH, operation.expectedExistingHash());
 	}
 
@@ -441,7 +446,7 @@ class UpdatePlannerTest {
 
 		UpdatePlan plan = planWithGeneratedCopies(manifest(Map.of(), ledger()), Map.of(), previous, targetCopies);
 
-		Operation operation = plan.operations().stream().filter(value -> value.root() == Root.GAME_DIR && value.relativePath().equals("mods/nested.jar")).findFirst().orElseThrow();
+		FileEdit operation = plan.operations().stream().filter(value -> value.root() == Root.GAME_DIR && value.relativePath().equals("mods/nested.jar")).findFirst().orElseThrow();
 		assertEquals(OperationType.INSTALL_OBJECT, operation.operation());
 		assertNull(operation.expectedExistingHash());
 	}
@@ -459,14 +464,14 @@ class UpdatePlannerTest {
 
 		UpdatePlan plan = UpdatePlanner.planRemoval(new UpdatePlanner.RemovalInput(installed, baseline, files, Set.of(), new ClientConfigJsons.ClientConfigFieldsV3()));
 
-		Operation bundle = plan.operations().stream().filter(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals(ModpackPathPolicy.generatedBundlePath()))
+		FileEdit bundle = plan.operations().stream().filter(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals(ModpackPathPolicy.generatedBundlePath()))
 				.findFirst().orElseThrow();
 		assertEquals(OperationType.DELETE, bundle.operation());
 		assertEquals(OTHER_HASH, bundle.expectedExistingHash());
 		assertTrue(plan.operations().stream().noneMatch(operation -> operation.relativePath().equals("mods/local.jar")));
-		assertTrue(plan.projectedFinalState().stream()
-				.noneMatch(file -> file.root() == Root.GAME_DIR && file.relativePath().equals(ModpackPathPolicy.generatedBundlePath()) && file.present()));
-		assertTrue(plan.projectedFinalState().stream().anyMatch(file -> file.root() == Root.GAME_DIR && file.relativePath().equals("mods/local.jar") && file.present()));
+		assertTrue(plan.files().stream()
+				.noneMatch(file -> file.root() == Root.GAME_DIR && file.relativePath().equals(ModpackPathPolicy.generatedBundlePath()) && file.after() != null));
+		assertTrue(plan.files().stream().anyMatch(file -> file.root() == Root.GAME_DIR && file.relativePath().equals("mods/local.jar") && file.after() != null));
 		assertTrue(plan.restartReasons().contains(RestartReason.SELECTED_MODPACK));
 	}
 
@@ -482,7 +487,7 @@ class UpdatePlannerTest {
 
 		UpdatePlan plan = UpdatePlanner.planRemoval(new UpdatePlanner.RemovalInput(installed, baseline, files, Set.of(), new ClientConfigJsons.ClientConfigFieldsV3()));
 
-		Operation operation = plan.operations().stream().filter(value -> value.root() == Root.GAME_DIR && value.relativePath().equals(ModpackPathPolicy.generatedBundlePath())).findFirst().orElseThrow();
+		FileEdit operation = plan.operations().stream().filter(value -> value.root() == Root.GAME_DIR && value.relativePath().equals(ModpackPathPolicy.generatedBundlePath())).findFirst().orElseThrow();
 		assertEquals(OperationType.DELETE, operation.operation());
 		assertEquals(OLD_HASH, operation.expectedExistingHash());
 	}
@@ -539,7 +544,7 @@ class UpdatePlannerTest {
 
 		assertTrue(plan.operations().stream().noneMatch(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals("mods/sodium.jar")
 				&& operation.operation() == OperationType.DELETE));
-		assertTrue(plan.projectedFinalState().stream().anyMatch(file -> file.root() == Root.GAME_DIR && file.relativePath().equals("mods/sodium.jar") && file.present()));
+		assertTrue(plan.files().stream().anyMatch(file -> file.root() == Root.GAME_DIR && file.relativePath().equals("mods/sodium.jar") && file.after() != null));
 	}
 
 	@Test
@@ -552,7 +557,7 @@ class UpdatePlannerTest {
 				new ClientConfigJsons.ClientConfigFieldsV3()));
 
 		assertTrue(plan.operations().stream().noneMatch(operation -> operation.relativePath().equals("config/connector.json")));
-		assertTrue(plan.preservations().isEmpty());
+		assertTrue(PlanRows.preservations(plan).isEmpty());
 	}
 
 	@Test
@@ -565,7 +570,7 @@ class UpdatePlannerTest {
 
 		assertTrue(plan.operations().stream().anyMatch(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals("mods/removed.jar")
 				&& operation.operation() == OperationType.DELETE));
-		assertEquals(PreservationProof.SERVER_LEDGER, plan.preservations().get(0).proof());
+		assertEquals(PreservationProof.SERVER_LEDGER, PlanRows.preservations(plan).get(0).preservation());
 		assertTrue(plan.operations().stream().noneMatch(operation -> operation.relativePath().equals("mods/unrelated.jar")));
 	}
 
@@ -595,10 +600,10 @@ class UpdatePlannerTest {
 
 		// The lineage overlay row survives the plan untouched - installs never target the overlay root.
 		assertTrue(plan.operations().stream().noneMatch(operation -> operation.root() == Root.OVERLAY));
-		assertTrue(plan.projectedFinalState().stream().anyMatch(file -> file.root() == Root.OVERLAY
+		assertTrue(plan.files().stream().anyMatch(file -> file.root() == Root.OVERLAY
 				&& file.relativePath().equals("config/settings.json") && editedOldHash.equals(file.expectedHash())));
 		assertTrue(plan.operations().stream().anyMatch(operation -> operation.root() == Root.GAME_DIR
-				&& operation.relativePath().equals("config/settings.json") && operation.expectedObjectHash().equals(editedOldHash)));
+				&& operation.relativePath().equals("config/settings.json") && operation.expectedHash().equals(editedOldHash)));
 		assertTrue(plan.restartReasons().contains(RestartReason.SELECTED_MODPACK));
 	}
 
@@ -640,7 +645,7 @@ class UpdatePlannerTest {
 		assertTrue(plan.conflicts().isEmpty());
 		assertFalse(plan.operations().stream().anyMatch(operation -> operation.root() == Root.GAME_DIR
 				&& operation.relativePath().equals("mods/edit.jar") && operation.operation() == OperationType.DELETE));
-		assertTrue(plan.projectedFinalState().stream().anyMatch(file -> file.root() == Root.GAME_DIR
+		assertTrue(plan.files().stream().anyMatch(file -> file.root() == Root.GAME_DIR
 				&& file.relativePath().equals("mods/edit.jar") && OTHER_HASH.equals(file.expectedHash())));
 	}
 
@@ -682,9 +687,9 @@ class UpdatePlannerTest {
 						new ModInfo("mods/other.jar", OTHER_HASH, 7, "1.0.0", Set.of("unrelated"), Set.of())),
 				List.of(), List.of(candidate), null, new ClientConfigJsons.ClientConfigFieldsV3()));
 
-		Operation install = plan.operations().stream().filter(value -> value.relativePath().equals("mods/nested.jar")).findFirst().orElseThrow();
+		FileEdit install = plan.operations().stream().filter(value -> value.relativePath().equals("mods/nested.jar")).findFirst().orElseThrow();
 		assertEquals(OperationType.INSTALL_OBJECT, install.operation());
-		assertEquals(TARGET_HASH, install.expectedObjectHash());
+		assertEquals(TARGET_HASH, install.expectedHash());
 		assertEquals(1, plan.generatedCopies().size());
 		assertEquals("mods/nested.jar", plan.generatedCopies().get(0).relativePath());
 		assertTrue(plan.restartReasons().contains(RestartReason.FIXED_NESTED_MODS));
@@ -718,9 +723,9 @@ class UpdatePlannerTest {
 				List.of(new ModInfo("mods/local.jar", OLD_HASH, 8, "1.0.0", Set.of("r"), Set.of())), List.of(), List.of(candidate), null,
 				new ClientConfigJsons.ClientConfigFieldsV3()));
 
-		Operation install = kept.operations().stream().filter(value -> value.relativePath().equals("mods/provider.jar")).findFirst().orElseThrow();
+		FileEdit install = kept.operations().stream().filter(value -> value.relativePath().equals("mods/provider.jar")).findFirst().orElseThrow();
 		assertEquals(OperationType.INSTALL_OBJECT, install.operation());
-		assertEquals(TARGET_HASH, install.expectedObjectHash());
+		assertEquals(TARGET_HASH, install.expectedHash());
 		assertEquals(1, kept.generatedCopies().size());
 	}
 
@@ -776,9 +781,9 @@ class UpdatePlannerTest {
 				List.of(new ModInfo(packPath, TARGET_HASH, 9, "5.0.0", Set.of("automodpack"), Set.of()), new ModInfo(otherPath, OTHER_HASH, 7, "1.0.0", Set.of("other"), Set.of())),
 				List.of(new ModInfo(livePath, OLD_HASH, 8, "4.0.6", Set.of("automodpack"), Set.of())), List.of(), List.of(), null, new ClientConfigJsons.ClientConfigFieldsV3()));
 
-		assertTrue(plan.operations().stream().noneMatch(operation -> operation.relativePath().equals(packPath)));
+		assertTrue(plan.files().stream().noneMatch(operation -> operation.relativePath().equals(packPath)));
 		assertTrue(plan.operations().stream().noneMatch(operation -> operation.relativePath().equals(livePath)));
-		assertTrue(plan.operations().stream().anyMatch(operation -> operation.relativePath().equals(otherPath) && operation.operation() == OperationType.INSTALL_OBJECT));
+		assertTrue(plan.files().stream().anyMatch(operation -> operation.relativePath().equals(otherPath) && operation.operation() == OperationType.INSTALL_OBJECT));
 		assertTrue(plan.conflicts().isEmpty());
 	}
 
@@ -792,7 +797,7 @@ class UpdatePlannerTest {
 		UpdatePlan plan = UpdatePlanner.plan(new UpdatePlanner.Input(null, target, files, Set.of(), List.of(new ModInfo(packPath, TARGET_HASH, 9, "5.0.0", Set.of("automodpack_mod"), Set.of())),
 				List.of(), List.of(), List.of(), null, new ClientConfigJsons.ClientConfigFieldsV3()));
 
-		assertTrue(plan.operations().stream().anyMatch(operation -> operation.root() == Root.PROJECTION && operation.relativePath().equals(packPath) && operation.operation() == OperationType.DELETE));
+		assertTrue(plan.files().stream().anyMatch(operation -> operation.root() == Root.PROJECTION && operation.relativePath().equals(packPath) && operation.operation() == OperationType.DELETE));
 		assertTrue(plan.restartReasons().contains(RestartReason.REMOVED_DUPLICATE_MODS));
 	}
 
@@ -832,7 +837,7 @@ class UpdatePlannerTest {
 		for (FileKey key : List.of(tombstone, missing, unhashed)) session.delete(key, null);
 
 		// A present file whose bytes the plan cannot name is a planner bug: its delete stays for the commit's validation to refuse.
-		assertEquals(List.of(new Operation(Root.GAME_DIR, "config/c.toml", OperationType.DELETE, null, -1, null)), session.operations());
+		assertEquals(List.of(PlanRows.operation(Root.GAME_DIR, "config/c.toml", OperationType.DELETE, null, -1, null)), session.work());
 	}
 
 	@Test
@@ -860,8 +865,8 @@ class UpdatePlannerTest {
 		String foreignOverlay = "config/other-pack.toml";
 		ModpackJsons.ModpackContentFields previous = manifest(Map.of(kept, item(kept, TARGET_HASH, 4, "config")), ledger(entry(kept, TARGET_HASH, 4, OwnershipLedger.Status.PRESENT)));
 		ModpackJsons.ModpackContentFields target = manifest(Map.of(kept, item(kept, TARGET_HASH, 4, "config")), ledger(entry(kept, TARGET_HASH, 4, OwnershipLedger.Status.PRESENT)));
-		UpdatePlanner.Owed owed = new UpdatePlanner.Owed(target.modpackId, List.of(new Operation(Root.GAME_DIR, duplicate, OperationType.DELETE, null, -1, OTHER_HASH)));
-		UpdatePlanner.Owed foreign = new UpdatePlanner.Owed("other99", List.of(new Operation(Root.OVERLAY, foreignOverlay, OperationType.DELETE, null, -1, OTHER_HASH)));
+		UpdatePlanner.Owed owed = new UpdatePlanner.Owed(target.modpackId, List.of(PlanRows.operation(Root.GAME_DIR, duplicate, OperationType.DELETE, null, -1, OTHER_HASH)));
+		UpdatePlanner.Owed foreign = new UpdatePlanner.Owed("other99", List.of(PlanRows.operation(Root.OVERLAY, foreignOverlay, OperationType.DELETE, null, -1, OTHER_HASH)));
 		Map<FileKey, FileState> files = new LinkedHashMap<>(Map.of(new FileKey(Root.PROJECTION, kept), new FileState(TARGET_HASH, 4, true),
 				new FileKey(Root.GAME_DIR, kept), new FileState(TARGET_HASH, 4, true), new FileKey(Root.OVERLAY, foreignOverlay), new FileState(OTHER_HASH, 4, true)));
 
@@ -936,8 +941,8 @@ class UpdatePlannerTest {
 
 	private static Map<FileKey, FileState> projectedFiles(UpdatePlan plan) {
 		Map<FileKey, FileState> files = new LinkedHashMap<>();
-		for (ProjectedFile file : plan.projectedFinalState())
-			if (file.present()) files.put(new FileKey(file.root(), file.relativePath()), new FileState(file.expectedHash(), file.expectedSize(), true));
+		for (FileEdit file : plan.files())
+			if (file.after() != null) files.put(new FileKey(file.root(), file.relativePath()), new FileState(file.expectedHash(), file.expectedSize(), true));
 		return files;
 	}
 

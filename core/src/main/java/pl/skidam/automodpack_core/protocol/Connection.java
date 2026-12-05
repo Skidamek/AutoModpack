@@ -58,6 +58,7 @@ class Connection implements AutoCloseable {
 	// Guards the queues so order matches socket order; never held across a read or write, so a stopped peer parks only the writer.
 	private final Object gate = new Object();
 	private final ArrayDeque<Pending<?>> pending = new ArrayDeque<>();
+	// Heads booked but not yet on the wire, FIFO in pending order; drained by the lane's one writer outside every lock.
 	private final ArrayDeque<Pending<?>> writeQueue = new ArrayDeque<>();
 	private long unsettledBytes;
 	private boolean readerRunning;
@@ -236,6 +237,7 @@ class Connection implements AutoCloseable {
 				}
 				LOGGER.debug("The modpack wire lane died: conn={} pending={} request={} failure={}", traceId, waiting, request.originPath, failure.toString());
 				WireTrace.log("READER_EXIT", "conn", traceId, "reason", "fail:" + failure);
+				// Dead before any failure is announced, so an inline re-issue lands on a fresh lane.
 				failPending(failure);
 				return;
 			}
@@ -245,6 +247,7 @@ class Connection implements AutoCloseable {
 					if (completed == null) return;
 					unsettledBytes -= completed.debit;
 				}
+				// The debit releases before the pool callback, so the waiter it admits sees the freed room in this same stack.
 				try {
 					onSlotFreed.run();
 				} catch (Throwable failure) {
@@ -286,6 +289,7 @@ class Connection implements AutoCloseable {
 		unhealthy = true;
 		List<Pending<?>> failed;
 		synchronized (gate) {
+			// The books zero before failures are announced, so an inline re-issue sees an empty window.
 			failed = new ArrayList<>(pending);
 			pending.clear();
 			writeQueue.clear();
@@ -545,7 +549,9 @@ class Connection implements AutoCloseable {
 
 	/**
 	 * Writes the framed body; a decoder may stop early and the drain consumes the rest, so the next head starts exactly
-	 * behind it. Truncate is only safe for a single writer. The return value says whether the limit was the verdict.
+	 * behind it. Truncate is only safe for a single writer: an object partial shares positioned writers across pipelined
+	 * requests, so truncating it would wipe bytes another writer settled. The return value says whether the limit was the
+	 * verdict.
 	 */
 	private boolean consumeBody(ResponseHead head, Path destination, long writeOffset, IntConsumer chunkCallback, MessageDigest hash, OutputStream tap, boolean truncate, long limitBytes, long failPastBytes)
 			throws IOException {

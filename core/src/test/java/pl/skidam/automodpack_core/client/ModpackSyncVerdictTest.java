@@ -97,11 +97,11 @@ class ModpackSyncVerdictTest {
 		SelectedModpackTarget target = target(world, Map.of(BASE, "base"));
 		install(world, target);
 		ModpackSync sync = new ModpackSync(world.storage(), world.loader());
-		try (ModpackApply apply = ModpackApply.open(target, world.storage(), null, null, null, null, world.loader())) {
-			apply.gateLaunch(false, true, () -> sync.verdict(target, connection()).needsWork());
+		try (ModpackUpdater updater = new ModpackUpdater(world.storage(), world.loader(), target, ModpackUpdater.Source.offline())) {
+			updater.launchDecision(false, true, () -> sync.verdict(target, connection()).needsWork());
 			FileCache.resetComputedHashCount();
-			ModpackApply.LaunchDecision decision = apply.gateLaunch(false, true, () -> sync.verdict(target, connection()).needsWork());
-			assertEquals(ModpackApply.LaunchAction.REUSE_ACTIVE, decision.action());
+			ModpackUpdater.LaunchDecision decision = updater.launchDecision(false, true, () -> sync.verdict(target, connection()).needsWork());
+			assertEquals(ModpackUpdater.LaunchAction.REUSE_ACTIVE, decision.action());
 			assertEquals(0, FileCache.computedHashCount(), "a warm no-op launch reads no unchanged file bytes");
 		}
 		FileCache.resetComputedHashCount();
@@ -208,7 +208,7 @@ class ModpackSyncVerdictTest {
 	}
 
 	private void install(World world, SelectedModpackTarget target) throws Exception {
-		try (ModpackApply apply = ModpackApply.open(target, world.storage(), null, null, null, null, world.loader())) {
+		try (ModpackApply apply = ModpackApply.open(target, world.storage(), null, null, null, false, world.loader())) {
 			ModpackApply.Prepared prepared = apply.planUpdate(null, ExistingMods.NONE, false, false);
 			apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE));
 		}

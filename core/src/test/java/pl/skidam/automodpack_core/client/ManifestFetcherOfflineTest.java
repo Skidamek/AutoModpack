@@ -73,12 +73,17 @@ class ManifestFetcherOfflineTest {
 		assertFalse(result.successful());
 		assertEquals(ManifestFetcher.ManifestFetchState.CONNECTION_FAILED, result.state());
 
-		assertThrows(StoredModpackConnection.ServerUnreachableException.class, () -> StoredModpackConnection.openTransport(storage, modpackId, false));
+		assertThrows(ModpackSync.ServerUnreachableException.class, () -> openTransport(storage, modpackId));
 
 		ModpackSync sync = new ModpackSync(storage, TestEnvironment.noopLoader());
 		ModpackSync.Route.Stored route = sync.storedRoute(modpackId, false).orElseThrow();
 		ModpackSync.FetchFailure failure = assertThrows(ModpackSync.FetchFailure.class, () -> sync.fetch(route));
 		assertEquals(ManifestFetcher.ManifestFetchState.CONNECTION_FAILED, failure.state());
 		assertTrue(failure.serverUnreachable());
+	}
+
+	private static void openTransport(ClientStorage storage, String modpackId) throws Exception {
+		ModpackSync.Seeded seeded = ModpackSync.seed(storage, modpackId);
+		ModpackSync.openTransport(seeded.connection(), seeded.secret(), false);
 	}
 }

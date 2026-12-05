@@ -14,9 +14,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
-import pl.skidam.automodpack_core.update.UpdatePlan.Operation;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
-import pl.skidam.automodpack_core.update.UpdatePlan.ProjectedFile;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.PlatformUtils;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
@@ -119,9 +117,9 @@ class UpdateTransactionValidatorConfinementTest {
 		byte[] content = "a".getBytes(UTF_8);
 		String hash = UpdateTestFixtures.store(storage, content);
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "config/a.toml", "config", false, hash, content.length);
-		UpdatePlan plan = UpdateTestFixtures.plan(target, List.of(new Operation(Root.GAME_DIR, "config/a.toml", OperationType.INSTALL_OBJECT, hash, content.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "config/a.toml", true, hash, content.length),
-						new ProjectedFile(Root.GAME_DIR, "config/a.toml", true, hash, content.length)));
+		UpdatePlan plan = UpdateTestFixtures.plan(target, List.of(PlanRows.operation(Root.GAME_DIR, "config/a.toml", OperationType.INSTALL_OBJECT, hash, content.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "config/a.toml", true, hash, content.length),
+						PlanRows.projected(Root.GAME_DIR, "config/a.toml", true, hash, content.length)));
 		return new Fixture(storage, target, UpdateTestFixtures.createTransaction(storage, plan, target));
 	}
 

@@ -31,7 +31,7 @@ import pl.skidam.automodpack_core.modpack.group.LogicalPath;
 import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
-import pl.skidam.automodpack_core.update.UpdatePlan.Operation;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -62,7 +62,7 @@ class StaleDiffCommitTest {
 			observed = ClientGenerationDiff.reconcile(storage, observed, cache);
 			observed = ClientGenerationDiff.afterAcquisition(storage, observed, cache, mods, request -> {});
 			UpdatePlan plan = UpdatePlanner.plan(observed.plannerInput(observed.plannedConfig(), ExistingMods.NONE));
-			assertTrue(plan.operations().stream().anyMatch(operation -> operation.expectedObjectHash() != null && operation.expectedObjectHash().equals(HashUtils.sha1(nextBytes))));
+			assertTrue(plan.operations().stream().anyMatch(operation -> operation.expectedHash() != null && operation.expectedHash().equals(HashUtils.sha1(nextBytes))));
 			transaction = UpdateTransaction.create(plan, next, observed.overlay().digest(),
 					new PlannedAgainst(observed.expectedConfig(), observed.installed() == null ? null : observed.installed().ownershipLedger));
 		}
@@ -74,18 +74,18 @@ class StaleDiffCommitTest {
 	}
 
 	private void install(ClientStorage storage, SelectedModpackTarget target) throws Exception {
-		List<Operation> operations = new ArrayList<>();
-		List<UpdatePlan.ProjectedFile> projected = new ArrayList<>();
+		List<FileEdit> operations = new ArrayList<>();
+		List<UpdatePlan.FileEdit> projected = new ArrayList<>();
 		for (var item : target.flatTarget().list) {
 			String relative = LogicalPath.normalize(item.file);
-			operations.add(new Operation(Root.PROJECTION, relative, OperationType.INSTALL_OBJECT, item.sha1, item.size, null));
-			projected.add(new UpdatePlan.ProjectedFile(Root.PROJECTION, relative, true, item.sha1, item.size));
+			operations.add(PlanRows.operation(Root.PROJECTION, relative, OperationType.INSTALL_OBJECT, item.sha1, item.size, null));
+			projected.add(PlanRows.projected(Root.PROJECTION, relative, true, item.sha1, item.size));
 			if (ModpackPathPolicy.isActiveCanonicalMod(relative)) continue;
-			operations.add(new Operation(Root.GAME_DIR, relative, OperationType.INSTALL_OBJECT, item.sha1, item.size, null));
-			projected.add(new UpdatePlan.ProjectedFile(Root.GAME_DIR, relative, true, item.sha1, item.size));
+			operations.add(PlanRows.operation(Root.GAME_DIR, relative, OperationType.INSTALL_OBJECT, item.sha1, item.size, null));
+			projected.add(PlanRows.projected(Root.GAME_DIR, relative, true, item.sha1, item.size));
 		}
-		operations.sort(Operation.ORDER);
-		projected.sort(Comparator.comparing((UpdatePlan.ProjectedFile file) -> file.root().ordinal()).thenComparing(UpdatePlan.ProjectedFile::relativePath));
+		operations.sort(FileEdit.ORDER);
+		projected.sort(Comparator.comparing((UpdatePlan.FileEdit file) -> file.root().ordinal()).thenComparing(UpdatePlan.FileEdit::relativePath));
 		assertInstanceOf(UpdateCommit.Applied.class, UpdateTestFixtures.commit(storage, UpdateTestFixtures.plan(target, operations, projected), target));
 	}
 

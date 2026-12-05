@@ -164,6 +164,11 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		return resolve(file, snapshot, Policy.WORKTREE);
 	}
 
+	/**
+	 * Identity of a worktree row the player may edit in place; ctime is racy too, because a coarse Windows clock can
+	 * restore mtime on a same-size rewrite. Deliberately not the default: link() and chmod() move ctime on files whose
+	 * bytes cannot change.
+	 */
 	public String getOrComputeHashEditable(Path file) throws IOException {
 		return getOrComputeHashEditable(file, statSnapshot(file));
 	}
@@ -555,6 +560,7 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 	/**
 	 * The racy reference for a proof of a file last modified at {@code lastModifiedNanos}: the mtime of one persistent
 	 * {@value #CLOCK_FILE} file, so a coarse filesystem clock cannot run behind the write. An earlier reading stays valid.
+	 * A file proven on another filesystem (a network share, another drive) gets roughly the wall-clock guarantee instead.
 	 */
 	private long validatedAt(long lastModifiedNanos) {
 		long stamp = clockStamp;

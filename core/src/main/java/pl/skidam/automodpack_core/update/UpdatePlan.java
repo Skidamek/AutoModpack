@@ -25,6 +25,11 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 /**
  * Immutable prepared reconciliation decision. A class, not a record: the Gson shipped in Minecraft 1.18 cannot
  * deserialize records, and this object is the durable plan on {@link UpdateTransaction}.
+ *
+ * <p>
+ * Every physical file the plan decides or observed is one {@link FileEdit}: its before and after content, whether the
+ * bytes were preserved, and whether the row is a generated copy. Work, the final projection, baseline captures, and
+ * the generated-copy index are derived from those rows instead of being separate spellings of the same file.
  */
 public final class UpdatePlan {
 	private static final String LAUNCHER_SWITCH = "launcher.switch";
@@ -33,67 +38,54 @@ public final class UpdatePlan {
 	private String contentToken;
 	private String policySha1;
 	private String ledgerDigest;
-	private List<Operation> operations;
-	private List<ProjectedFile> projectedFinalState;
+	private List<FileEdit> files;
 	private ClientConfigJsons.ClientConfigFieldsV3 plannedClientConfig;
 	private Set<RestartReason> restartReasons;
-	private List<Preservation> preservations;
-	private List<BaselineCapture> baselineCaptures;
 	private List<Conflict> conflicts;
-	private List<NestedCopy> generatedCopies;
 	private ChangeSet consequences;
 	private transient PackTarget packTarget;
 
 	public UpdatePlan() {}
 
-	public UpdatePlan(String modpackId, PackTarget packTarget, List<Operation> operations, List<ProjectedFile> projectedFinalState,
-			ClientConfigJsons.ClientConfigFieldsV3 plannedClientConfig, Set<RestartReason> restartReasons, List<Preservation> preservations,
-			List<BaselineCapture> baselineCaptures, List<Conflict> conflicts, List<NestedCopy> generatedCopies, ChangeSet consequences) {
+	public UpdatePlan(String modpackId, PackTarget packTarget, List<FileEdit> files, ClientConfigJsons.ClientConfigFieldsV3 plannedClientConfig,
+			Set<RestartReason> restartReasons, List<Conflict> conflicts, ChangeSet consequences) {
 		this.packTarget = Objects.requireNonNull(packTarget, "packTarget");
 		if (modpackId != null && !modpackId.equals(packTarget.modpackId())) throw new IllegalArgumentException("Plan and pack target modpack IDs disagree");
 		this.modpackId = packTarget.modpackId();
 		this.contentToken = packTarget.contentToken();
 		this.policySha1 = packTarget.policySha1();
 		this.ledgerDigest = packTarget.ledgerDigest();
-		initCommon(operations, projectedFinalState, plannedClientConfig, restartReasons, preservations, baselineCaptures, conflicts, generatedCopies, consequences);
+		initCommon(files, plannedClientConfig, restartReasons, conflicts, consequences);
 	}
 
-	private UpdatePlan(String modpackId, List<Operation> operations, List<ProjectedFile> projectedFinalState, Set<RestartReason> restartReasons, ChangeSet consequences) {
+	private UpdatePlan(String modpackId, List<FileEdit> files, Set<RestartReason> restartReasons, ChangeSet consequences) {
 		this.modpackId = modpackId == null || modpackId.isBlank() ? "" : ModpackId.requireValid(modpackId);
 		this.contentToken = "";
 		this.policySha1 = "";
 		this.ledgerDigest = "";
-		initCommon(operations, projectedFinalState, null, restartReasons, List.of(), List.of(), List.of(), List.of(), consequences);
+		initCommon(files, null, restartReasons, List.of(), consequences);
 	}
 
-	public static UpdatePlan forTimelineRestore(String activeModpackId, List<Operation> operations, List<ProjectedFile> projectedFinalState, Set<RestartReason> restartReasons,
-			ChangeSet consequences) {
-		return new UpdatePlan(activeModpackId, operations, projectedFinalState, restartReasons, consequences);
+	public static UpdatePlan forTimelineRestore(String activeModpackId, List<FileEdit> files, Set<RestartReason> restartReasons, ChangeSet consequences) {
+		return new UpdatePlan(activeModpackId, files, restartReasons, consequences);
 	}
 
-	private void initCommon(List<Operation> operations, List<ProjectedFile> projectedFinalState, ClientConfigJsons.ClientConfigFieldsV3 plannedClientConfig,
-			Set<RestartReason> restartReasons, List<Preservation> preservations, List<BaselineCapture> baselineCaptures, List<Conflict> conflicts,
-			List<NestedCopy> generatedCopies, ChangeSet consequences) {
-		if (operations == null || projectedFinalState == null || preservations == null || baselineCaptures == null || conflicts == null || generatedCopies == null)
-			throw new IllegalArgumentException("Update plan fields are incomplete");
-		this.operations = List.copyOf(operations);
-		this.projectedFinalState = List.copyOf(projectedFinalState);
+	private void initCommon(List<FileEdit> files, ClientConfigJsons.ClientConfigFieldsV3 plannedClientConfig, Set<RestartReason> restartReasons,
+			List<Conflict> conflicts, ChangeSet consequences) {
+		if (files == null || conflicts == null) throw new IllegalArgumentException("Update plan fields are incomplete");
+		List<FileEdit> validated = new ArrayList<>(files.size());
+		for (FileEdit file : files) validated.add(Objects.requireNonNull(file, "file edit").validated());
+		this.files = List.copyOf(validated);
 		this.plannedClientConfig = plannedClientConfig;
 		this.restartReasons = stableSet(restartReasons);
-		this.preservations = List.copyOf(preservations);
-		this.baselineCaptures = List.copyOf(baselineCaptures);
 		this.conflicts = List.copyOf(conflicts);
-		List<NestedCopy> copies = new ArrayList<>();
-		for (NestedCopy copy : generatedCopies) copies.add(Objects.requireNonNull(copy, "generated copy").validated());
-		this.generatedCopies = List.copyOf(copies);
 		this.consequences = Objects.requireNonNull(consequences, "reconciliation consequences").validated();
 	}
 
 	public UpdatePlan validated() {
 		if (hasPackTarget())
-			return new UpdatePlan(modpackId, new PackTarget(modpackId, contentToken, policySha1, ledgerDigest), operations, projectedFinalState, plannedClientConfig, restartReasons,
-					preservations, baselineCaptures, conflicts, generatedCopies, consequences);
-		return new UpdatePlan(modpackId, operations, projectedFinalState, restartReasons, consequences);
+			return new UpdatePlan(modpackId, new PackTarget(modpackId, contentToken, policySha1, ledgerDigest), files, plannedClientConfig, restartReasons, conflicts, consequences);
+		return new UpdatePlan(modpackId, files, restartReasons, consequences);
 	}
 
 	boolean hasPackTarget() {
@@ -110,40 +102,41 @@ public final class UpdatePlan {
 		return packTarget;
 	}
 
-	public List<Operation> operations() {
-		return operations;
+	/** Every file the plan observed or decided, in final-state order. */
+	public List<FileEdit> files() {
+		return files;
 	}
 
-	public List<ProjectedFile> projectedFinalState() {
-		return projectedFinalState;
+	/** The work still owed: non-projection rows whose before and after differ. */
+	public List<FileEdit> operations() {
+		return files.stream().filter(file -> file.root() != Root.PROJECTION && file.hasWork() && !file.landed()).sorted(FileEdit.ORDER).toList();
 	}
 
 	public ClientConfigJsons.ClientConfigFieldsV3 plannedClientConfig() {
 		return plannedClientConfig;
 	}
 
-	UpdatePlan withOperations(List<Operation> remaining) {
-		if (!hasPackTarget()) return new UpdatePlan(modpackId, remaining, projectedFinalState, restartReasons, consequences);
-		Set<String> owedGamePaths = remaining.stream().filter(operation -> operation.root() == Root.GAME_DIR)
-				.map(operation -> LogicalPath.normalize(operation.relativePath())).collect(Collectors.toSet());
-		List<Conflict> owedConflicts = conflicts().stream().filter(conflict -> owedGamePaths.contains(conflict.sourcePath())).toList();
-		List<Preservation> owedPreservations = preservations().stream()
-				.filter(preservation -> preservation.proof() != PreservationProof.PLAYER_CONSENT || owedGamePaths.contains(LogicalPath.normalize(preservation.relativePath())))
-				.toList();
-		return new UpdatePlan(modpackId, packTarget(), remaining, projectedFinalState, plannedClientConfig, restartReasons(), owedPreservations, baselineCaptures(),
-				owedConflicts, generatedCopies(), consequences());
+	/** Whether this plan moves any bytes at all, including a projection-only generation advance. */
+	public boolean hasWork() {
+		return files.stream().anyMatch(FileEdit::hasWork);
+	}
+
+	UpdatePlan withOperations(List<FileEdit> remaining) {
+		Set<FileKey> owed = remaining.stream().map(FileEdit::key).collect(Collectors.toSet());
+		List<FileEdit> kept = new ArrayList<>(files.size());
+		for (FileEdit file : files) {
+			if (owed.contains(file.key()) || file.preservation() == PreservationProof.PLAYER_CONSENT || file.root() == Root.PROJECTION) kept.add(file);
+			else kept.add(file.done());
+		}
+		if (!hasPackTarget()) return new UpdatePlan(modpackId, kept, restartReasons, consequences);
+		Set<String> owedGamePaths = remaining.stream().filter(file -> file.root() == Root.GAME_DIR).map(file -> LogicalPath.normalize(file.relativePath()))
+				.collect(Collectors.toSet());
+		List<Conflict> owedConflicts = conflicts.stream().filter(conflict -> owedGamePaths.contains(conflict.sourcePath())).toList();
+		return new UpdatePlan(modpackId, packTarget(), kept, plannedClientConfig, restartReasons, owedConflicts, consequences);
 	}
 
 	public Set<RestartReason> restartReasons() {
 		return restartReasons;
-	}
-
-	public List<Preservation> preservations() {
-		return preservations;
-	}
-
-	public List<BaselineCapture> baselineCaptures() {
-		return baselineCaptures;
 	}
 
 	public List<Conflict> conflicts() {
@@ -151,32 +144,44 @@ public final class UpdatePlan {
 	}
 
 	public List<NestedCopy> generatedCopies() {
-		return generatedCopies;
+		return files.stream().filter(file -> file.generatedCopy() && file.after() != null)
+				.map(file -> new NestedCopy(file.relativePath(), file.after().sha1(), file.after().size())).sorted(Comparator.comparing(NestedCopy::relativePath)).toList();
 	}
 
 	public ChangeSet consequences() {
 		return consequences;
 	}
 
+	/** Whether a rebuilt plan still means the same approved outcome: target generation, destination files, generated copies, and planned config. */
+	public boolean sameOutcome(UpdatePlan candidate) {
+		Objects.requireNonNull(candidate, "candidate plan");
+		return modpackId().equals(candidate.modpackId()) && Objects.equals(packTarget(), candidate.packTarget()) && destination().equals(candidate.destination())
+				&& generatedCopies().equals(candidate.generatedCopies()) && Objects.equals(plannedClientConfig(), candidate.plannedClientConfig());
+	}
+
+	/** The approved destinations that remain, never leftover absent rows from already-applied deletes. */
+	private List<FileEdit> destination() {
+		return files.stream().filter(file -> file.after() != null)
+				.sorted(Comparator.comparingInt((FileEdit file) -> file.root().ordinal()).thenComparing(FileEdit::overlayPackId).thenComparing(FileEdit::relativePath)).toList();
+	}
+
 	public UpdatePlan withRestartReason(RestartReason reason) {
 		LinkedHashSet<RestartReason> reasons = new LinkedHashSet<>(restartReasons);
 		if (!reasons.add(Objects.requireNonNull(reason, "restart reason"))) return this;
 		ChangeSet updated = consequences.withEffects(List.of(ChangeSet.Effect.restart(reason.name())));
-		if (!hasPackTarget()) return new UpdatePlan(modpackId, operations, projectedFinalState, reasons, updated);
-		return new UpdatePlan(modpackId, packTarget(), operations, projectedFinalState, plannedClientConfig, reasons, preservations, baselineCaptures, conflicts, generatedCopies, updated);
+		if (!hasPackTarget()) return new UpdatePlan(modpackId, files, reasons, updated);
+		return new UpdatePlan(modpackId, packTarget(), files, plannedClientConfig, reasons, conflicts, updated);
 	}
 
 	public UpdatePlan withRestartReasons(Collection<RestartReason> reasons) {
-		UpdatePlan plan = this;
-		for (RestartReason reason : reasons) plan = plan.withRestartReason(reason);
-		return plan;
+		return reasons.stream().reduce(this, UpdatePlan::withRestartReason, (first, second) -> second);
 	}
 
 	public UpdatePlan withLauncherSwitch(LauncherVersionSwapper.Switch launcherSwitch) {
 		UpdatePlan plan = withRestartReasons(launcherSwitch.axes().stream().map(RestartReason::of).toList());
 		ChangeSet updated = plan.consequences.withEffects(List.of(new ChangeSet.Effect(LAUNCHER_SWITCH, launcherSwitch.versions().encode())));
-		if (!hasPackTarget()) return new UpdatePlan(modpackId, operations, projectedFinalState, plan.restartReasons, updated);
-		return new UpdatePlan(modpackId, packTarget(), operations, projectedFinalState, plannedClientConfig, plan.restartReasons, preservations, baselineCaptures, conflicts, generatedCopies, updated);
+		if (!hasPackTarget()) return new UpdatePlan(modpackId, files, plan.restartReasons, updated);
+		return new UpdatePlan(modpackId, packTarget(), files, plannedClientConfig, plan.restartReasons, conflicts, updated);
 	}
 
 	public LauncherVersionSwapper.Switch launcherSwitch(ModpackJsons.ModpackContentFields target) {
@@ -262,263 +267,120 @@ public final class UpdatePlan {
 		PLAYER_CONSENT
 	}
 
-	/* These entries are persisted in UpdateTransaction; old Minecraft Gson can read classes but not record fields. */
-	public static final class Preservation {
-		private Root root;
-		private String relativePath;
-		private String expectedHash;
-		private long expectedSize;
-		private PreservationProof proof;
+	/** A persisted content identity; {@code null} where a side of a {@link FileEdit} is absent. */
+	public static final class Content {
+		private String sha1;
+		private long size;
 
-		public Preservation() {}
+		public Content() {}
 
-		public Preservation(Root root, String relativePath, String expectedHash, long expectedSize, PreservationProof proof) {
-			this.root = root;
-			this.relativePath = relativePath;
-			this.expectedHash = expectedHash;
-			this.expectedSize = expectedSize;
-			this.proof = proof;
+		public Content(String sha1, long size) {
+			this.sha1 = sha1;
+			this.size = size;
 		}
 
-		public Preservation(Root root, String relativePath, String expectedHash, long expectedSize) {
-			this(root, relativePath, expectedHash, expectedSize, PreservationProof.ACTIVE_LEDGER);
+		public String sha1() {
+			return sha1;
 		}
 
-		public Root root() {
-			return root;
-		}
-
-		public String relativePath() {
-			return relativePath;
-		}
-
-		public String expectedHash() {
-			return expectedHash;
-		}
-
-		public long expectedSize() {
-			return expectedSize;
-		}
-
-		public PreservationProof proof() {
-			return proof;
+		public long size() {
+			return size;
 		}
 
 		@Override
 		public boolean equals(Object object) {
 			if (this == object) return true;
-			if (!(object instanceof Preservation other)) return false;
-			return expectedSize == other.expectedSize && root == other.root && Objects.equals(relativePath, other.relativePath)
-					&& Objects.equals(expectedHash, other.expectedHash) && proof == other.proof;
-		}
-
-		@Override
-		public int hashCode() {
-			return Objects.hash(root, relativePath, expectedHash, expectedSize, proof);
-		}
-
-		@Override
-		public String toString() {
-			return "Preservation[root=" + root + ", relativePath=" + relativePath + ", expectedHash=" + expectedHash + ", expectedSize=" + expectedSize + ", proof=" + proof + "]";
+			if (!(object instanceof Content other)) return false;
+			return (size < 0 || other.size < 0 || size == other.size) && Objects.equals(sha1, other.sha1);
 		}
 	}
 
-	public static final class BaselineCapture {
-		private Root root;
-		private String relativePath;
-		private String expectedHash;
-		private long expectedSize;
-		private boolean absent;
-
-		public BaselineCapture() {}
-
-		public BaselineCapture(Root root, String relativePath, String expectedHash, long expectedSize, boolean absent) {
-			this.root = root;
-			this.relativePath = relativePath;
-			this.expectedHash = expectedHash;
-			this.expectedSize = expectedSize;
-			this.absent = absent;
-		}
-
-		public Root root() {
-			return root;
-		}
-
-		public String relativePath() {
-			return relativePath;
-		}
-
-		public String expectedHash() {
-			return expectedHash;
-		}
-
-		public long expectedSize() {
-			return expectedSize;
-		}
-
-		public boolean absent() {
-			return absent;
-		}
-
-		@Override
-		public boolean equals(Object object) {
-			if (this == object) return true;
-			if (!(object instanceof BaselineCapture other)) return false;
-			return expectedSize == other.expectedSize && absent == other.absent && root == other.root && Objects.equals(relativePath, other.relativePath)
-					&& Objects.equals(expectedHash, other.expectedHash);
-		}
-
-		@Override
-		public int hashCode() {
-			return Objects.hash(root, relativePath, expectedHash, expectedSize, absent);
-		}
-
-		@Override
-		public String toString() {
-			return "BaselineCapture[root=" + root + ", relativePath=" + relativePath + ", expectedHash=" + expectedHash + ", expectedSize=" + expectedSize + ", absent=" + absent + "]";
-		}
-	}
-
-	public enum ConflictAction {
-		PRESERVE_LOCAL,
-		REMOVE_OWNED
-	}
-
+	/** One relation between the player's standard-directory file and the pack's copy of it. */
 	public static final class Conflict {
 		private String modpackId;
 		private String conflictId;
 		private Set<String> modIds;
 		private String sourcePath;
-		private String sourceHash;
-		private long sourceSize;
 		private String targetPath;
-		private String targetHash;
-		private long targetSize;
-		private ConflictAction action;
 
 		public Conflict() {}
 
-		public Conflict(String modpackId, String conflictId, Set<String> modIds, String sourcePath, String sourceHash, long sourceSize,
-				String targetPath, String targetHash, long targetSize, ConflictAction action) {
+		public Conflict(String modpackId, String conflictId, Set<String> modIds, String sourcePath, String targetPath) {
 			this.modpackId = modpackId;
 			this.conflictId = conflictId;
 			this.modIds = modIds;
 			this.sourcePath = sourcePath;
-			this.sourceHash = sourceHash;
-			this.sourceSize = sourceSize;
 			this.targetPath = targetPath;
-			this.targetHash = targetHash;
-			this.targetSize = targetSize;
-			this.action = action;
 			validate();
 		}
 
 		public void validate() {
 			ModpackId.requireValid(modpackId);
 			if (!HashUtils.isCanonicalSha1(conflictId)) throw new IllegalArgumentException("Invalid conflict ID");
-			TreeSet<String> normalizedIds = new TreeSet<>();
+			LinkedHashSet<String> normalizedIds = new LinkedHashSet<>();
 			if (modIds != null) for (String modId : modIds) {
 				if (modId == null || modId.isBlank()) throw new IllegalArgumentException("Conflict mod ID is missing");
 				normalizedIds.add(modId.toLowerCase(Locale.ROOT));
 			}
 			if (normalizedIds.isEmpty()) throw new IllegalArgumentException("Conflict has no mod IDs");
-			modIds = Collections.unmodifiableSet(new LinkedHashSet<>(normalizedIds));
+			modIds = Collections.unmodifiableSet(new TreeSet<>(normalizedIds));
 			sourcePath = LogicalPath.requireCanonical(sourcePath);
 			targetPath = LogicalPath.requireCanonical(targetPath);
-			if (!HashUtils.isSha1(sourceHash) || sourceSize < 0)
-				throw new IllegalArgumentException("Conflict source content is invalid");
-			if (!HashUtils.isSha1(targetHash) || targetSize < 0)
-				throw new IllegalArgumentException("Conflict target content is invalid");
-			action = Objects.requireNonNull(action, "conflict action");
-		}
-
-		public String modpackId() {
-			return modpackId;
 		}
 
 		public String conflictId() {
 			return conflictId;
 		}
 
-		public Set<String> modIds() {
-			return modIds;
-		}
-
 		public String sourcePath() {
 			return sourcePath;
-		}
-
-		public String sourceHash() {
-			return sourceHash;
-		}
-
-		public long sourceSize() {
-			return sourceSize;
 		}
 
 		public String targetPath() {
 			return targetPath;
 		}
-
-		public String targetHash() {
-			return targetHash;
-		}
-
-		public long targetSize() {
-			return targetSize;
-		}
-
-		public ConflictAction action() {
-			return action;
-		}
-
-		@Override
-		public boolean equals(Object object) {
-			if (this == object) return true;
-			if (!(object instanceof Conflict other)) return false;
-			return sourceSize == other.sourceSize && targetSize == other.targetSize && Objects.equals(modpackId, other.modpackId)
-					&& Objects.equals(conflictId, other.conflictId) && Objects.equals(modIds, other.modIds) && Objects.equals(sourcePath, other.sourcePath)
-					&& Objects.equals(sourceHash, other.sourceHash) && Objects.equals(targetPath, other.targetPath) && Objects.equals(targetHash, other.targetHash)
-					&& action == other.action;
-		}
-
-		@Override
-		public int hashCode() {
-			return Objects.hash(modpackId, conflictId, modIds, sourcePath, sourceHash, sourceSize, targetPath, targetHash, targetSize, action);
-		}
-
-		@Override
-		public String toString() {
-			return "Conflict[modpackId=" + modpackId + ", conflictId=" + conflictId + ", modIds=" + modIds + ", sourcePath=" + sourcePath + ", sourceHash=" + sourceHash
-					+ ", sourceSize=" + sourceSize + ", targetPath=" + targetPath + ", targetHash=" + targetHash + ", targetSize=" + targetSize + ", action=" + action + "]";
-		}
 	}
 
-	public static final class Operation {
-		public static final Comparator<Operation> ORDER = Comparator.comparing((Operation operation) -> operation.operation().ordinal())
-				.thenComparing(operation -> operation.root().ordinal()).thenComparing(Operation::overlayPackId).thenComparing(Operation::relativePath);
+	/** One row per physical file: what must be there before, what must be there after, and why the bytes survive. */
+	public static final class FileEdit {
+		public static final Comparator<FileEdit> ORDER = Comparator.comparing((FileEdit file) -> file.after() == null)
+				.thenComparingInt(file -> file.root().ordinal()).thenComparing(FileEdit::overlayPackId).thenComparing(FileEdit::relativePath);
 		private Root root;
 		private String overlayPackId;
 		private String relativePath;
-		private OperationType operation;
-		private String expectedObjectHash;
-		private long expectedSize;
-		private String expectedExistingHash;
+		private Content before;
+		private Content after;
+		private Boolean beforeKnown;
+		private PreservationProof preservation;
+		private Boolean generatedCopy;
+		private Boolean landed;
 
-		public Operation() {}
+		public FileEdit() {}
 
-		public Operation(Root root, String relativePath, OperationType operation, String expectedObjectHash, long expectedSize, String expectedExistingHash) {
-			this(root, "", relativePath, operation, expectedObjectHash, expectedSize, expectedExistingHash);
+		public FileEdit(Root root, String relativePath, Content before, Content after) {
+			this(root, "", relativePath, before, after, null, null, null, null);
 		}
 
-		public Operation(Root root, String overlayPackId, String relativePath, OperationType operation, String expectedObjectHash, long expectedSize, String expectedExistingHash) {
+		public FileEdit(Root root, String relativePath, Content before, Content after, Boolean beforeKnown, PreservationProof preservation,
+				Boolean generatedCopy, Boolean landed) {
+			this(root, "", relativePath, before, after, beforeKnown, preservation, generatedCopy, landed);
+		}
+
+		public FileEdit(Root root, String overlayPackId, String relativePath, Content before, Content after, Boolean beforeKnown,
+				PreservationProof preservation, Boolean generatedCopy, Boolean landed) {
 			this.root = root;
 			this.overlayPackId = overlayPackId == null || overlayPackId.isEmpty() ? null : overlayPackId;
 			this.relativePath = relativePath;
-			this.operation = operation;
-			this.expectedObjectHash = expectedObjectHash;
-			this.expectedSize = expectedSize;
-			this.expectedExistingHash = expectedExistingHash;
+			this.before = before;
+			this.after = after;
+			this.beforeKnown = Boolean.FALSE.equals(beforeKnown) ? Boolean.FALSE : null;
+			this.preservation = preservation;
+			this.generatedCopy = Boolean.TRUE.equals(generatedCopy) ? Boolean.TRUE : null;
+			this.landed = Boolean.TRUE.equals(landed) ? Boolean.TRUE : null;
+		}
+
+		public FileEdit validated() {
+			return new FileEdit(root, overlayPackId, relativePath, before, after, beforeKnown, preservation, generatedCopy, landed);
 		}
 
 		public Root root() {
@@ -533,107 +395,70 @@ public final class UpdatePlan {
 			return relativePath;
 		}
 
-		public OperationType operation() {
-			return operation;
+		public Content before() {
+			return before;
 		}
 
-		public String expectedObjectHash() {
-			return expectedObjectHash;
+		public Content after() {
+			return after;
 		}
 
-		public long expectedSize() {
-			return expectedSize;
+		public boolean beforeKnown() {
+			return !Boolean.FALSE.equals(beforeKnown);
 		}
 
-		public String expectedExistingHash() {
-			return expectedExistingHash;
+		public PreservationProof preservation() {
+			return preservation;
 		}
 
-		@Override
-		public boolean equals(Object object) {
-			if (this == object) return true;
-			if (!(object instanceof Operation other)) return false;
-			return expectedSize == other.expectedSize && root == other.root && Objects.equals(overlayPackId(), other.overlayPackId())
-					&& Objects.equals(relativePath, other.relativePath) && operation == other.operation
-					&& Objects.equals(expectedObjectHash, other.expectedObjectHash) && Objects.equals(expectedExistingHash, other.expectedExistingHash);
+		public boolean generatedCopy() {
+			return Boolean.TRUE.equals(generatedCopy);
 		}
 
-		@Override
-		public int hashCode() {
-			return Objects.hash(root, overlayPackId(), relativePath, operation, expectedObjectHash, expectedSize, expectedExistingHash);
+		public boolean landed() {
+			return Boolean.TRUE.equals(landed);
 		}
 
-		@Override
-		public String toString() {
-			return "Operation[root=" + root + ", overlayPackId=" + overlayPackId() + ", relativePath=" + relativePath + ", operation=" + operation + ", expectedObjectHash=" + expectedObjectHash
-					+ ", expectedSize=" + expectedSize + ", expectedExistingHash=" + expectedExistingHash + "]";
-		}
-	}
-
-	public static final class ProjectedFile {
-		private Root root;
-		private String overlayPackId;
-		private String relativePath;
-		private boolean present;
-		private String expectedHash;
-		private long expectedSize;
-
-		public ProjectedFile() {}
-
-		public ProjectedFile(Root root, String relativePath, boolean present, String expectedHash, long expectedSize) {
-			this(root, "", relativePath, present, expectedHash, expectedSize);
+		public FileKey key() {
+			return new FileKey(root, relativePath);
 		}
 
-		public ProjectedFile(Root root, String overlayPackId, String relativePath, boolean present, String expectedHash, long expectedSize) {
-			this.root = root;
-			this.overlayPackId = overlayPackId == null || overlayPackId.isEmpty() ? null : overlayPackId;
-			this.relativePath = relativePath;
-			this.present = present;
-			this.expectedHash = expectedHash;
-			this.expectedSize = expectedSize;
-		}
-
-		public Root root() {
-			return root;
-		}
-
-		public String overlayPackId() {
-			return overlayPackId == null ? "" : overlayPackId;
-		}
-
-		public String relativePath() {
-			return relativePath;
-		}
-
-		public boolean present() {
-			return present;
+		public boolean hasWork() {
+			if (!beforeKnown()) return true;
+			if (after == null) return before != null;
+			return before == null || !after.equals(before);
 		}
 
 		public String expectedHash() {
-			return expectedHash;
+			return after == null ? null : after.sha1();
 		}
 
 		public long expectedSize() {
-			return expectedSize;
+			return after == null ? -1 : after.size();
+		}
+
+		public String expectedExistingHash() {
+			return before == null ? null : before.sha1();
+		}
+
+		public OperationType operation() {
+			return after != null ? OperationType.INSTALL_OBJECT : OperationType.DELETE;
+		}
+
+		public FileEdit done() {
+			if (!hasWork() || landed()) return this;
+			return new FileEdit(root, overlayPackId, relativePath, before, after, beforeKnown, null, generatedCopy, Boolean.TRUE);
+		}
+
+		public FileEdit generated() {
+			return new FileEdit(root, overlayPackId, relativePath, before, after, beforeKnown, preservation, Boolean.TRUE, landed);
 		}
 
 		@Override
 		public boolean equals(Object object) {
 			if (this == object) return true;
-			if (!(object instanceof ProjectedFile other)) return false;
-			return present == other.present && expectedSize == other.expectedSize && root == other.root && Objects.equals(overlayPackId(), other.overlayPackId())
-					&& Objects.equals(relativePath, other.relativePath) && Objects.equals(expectedHash, other.expectedHash);
-		}
-
-		@Override
-		public int hashCode() {
-			return Objects.hash(root, overlayPackId(), relativePath, present, expectedHash, expectedSize);
-		}
-
-		@Override
-		public String toString() {
-			return "ProjectedFile[root=" + root + ", overlayPackId=" + overlayPackId() + ", relativePath=" + relativePath + ", present=" + present + ", expectedHash=" + expectedHash
-					+ ", expectedSize=" + expectedSize + "]";
+			if (!(object instanceof FileEdit other)) return false;
+			return root == other.root && Objects.equals(overlayPackId(), other.overlayPackId()) && Objects.equals(relativePath, other.relativePath) && Objects.equals(after, other.after);
 		}
 	}
 
@@ -650,35 +475,13 @@ public final class UpdatePlan {
 		}
 	}
 
-	public static final class NestedCopy {
-		private String relativePath;
-		private String sha1;
-		private long size;
-
-		public NestedCopy() {}
-
-		public NestedCopy(String relativePath, String sha1, long size) {
-			this.relativePath = LogicalPath.requireCanonical(relativePath);
+	/** A generated bundle's identity, independent of the plan row it becomes. */
+	public record NestedCopy(String relativePath, String sha1, long size) {
+		public NestedCopy {
+			relativePath = LogicalPath.requireCanonical(relativePath);
 			if (!HashUtils.isSha1(sha1)) throw new IllegalArgumentException("Nested-copy SHA-1 is invalid");
-			this.sha1 = HashUtils.normalizeSha1(sha1);
+			sha1 = HashUtils.normalizeSha1(sha1);
 			if (size < 0) throw new IllegalArgumentException("Nested-copy size is invalid");
-			this.size = size;
-		}
-
-		public NestedCopy validated() {
-			return new NestedCopy(relativePath, sha1, size);
-		}
-
-		public String relativePath() {
-			return relativePath;
-		}
-
-		public String sha1() {
-			return sha1;
-		}
-
-		public long size() {
-			return size;
 		}
 	}
 

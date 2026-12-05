@@ -32,9 +32,8 @@ import pl.skidam.automodpack_core.update.ClientStateJournal.Kind;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Snapshot;
 import pl.skidam.automodpack_core.update.InstanceTree.Key;
 import pl.skidam.automodpack_core.update.InstanceTree.TrackedFile;
-import pl.skidam.automodpack_core.update.UpdatePlan.Operation;
-import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
-import pl.skidam.automodpack_core.update.UpdatePlan.ProjectedFile;
+import pl.skidam.automodpack_core.update.UpdatePlan.Content;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.FileTrees;
@@ -344,26 +343,21 @@ public final class StateHistory {
 				Map<Key, TrackedFile> liveMap = new HashMap<>();
 				for (TrackedFile file : live.files()) liveMap.put(file.key(), file);
 				Map<Key, TrackedFile> targetMap = new HashMap<>();
-				List<Operation> operations = new ArrayList<>();
-				List<ProjectedFile> projected = new ArrayList<>();
+				List<FileEdit> files = new ArrayList<>();
 				for (TrackedFile file : target.files()) {
 					if (InstanceTree.isRunningModJar(storage.rootedPath(file.root(), file.overlayPackId(), file.path()))) continue;
 					targetMap.put(file.key(), file);
-					projected.add(new ProjectedFile(file.root(), file.overlayPackId(), file.path(), true, file.sha1(), file.size()));
-					if (file.root() == Root.PROJECTION) continue;
 					TrackedFile current = liveMap.get(file.key());
-					if (current == null || !current.sha1().equals(file.sha1()) || current.size() != file.size())
-						operations.add(new Operation(file.root(), file.overlayPackId(), file.path(), OperationType.INSTALL_OBJECT, file.sha1(), file.size(), current == null ? null : current.sha1()));
+					Content before = current == null ? null : new Content(current.sha1(), current.size());
+					files.add(new FileEdit(file.root(), file.overlayPackId(), file.path(), before, new Content(file.sha1(), file.size()), Boolean.TRUE, null, null, null));
 				}
 				for (TrackedFile file : live.files()) {
 					if (file.root() == Root.PROJECTION || targetMap.containsKey(file.key())) continue;
 					if (InstanceTree.isRunningModJar(storage.rootedPath(file.root(), file.overlayPackId(), file.path()))) continue;
-					projected.add(new ProjectedFile(file.root(), file.overlayPackId(), file.path(), false, null, -1));
-					operations.add(new Operation(file.root(), file.overlayPackId(), file.path(), OperationType.DELETE, null, -1, file.sha1()));
+					files.add(new FileEdit(file.root(), file.overlayPackId(), file.path(), new Content(file.sha1(), file.size()), null, Boolean.TRUE, null, null, null));
 				}
-				operations.sort(Operation.ORDER);
-				projected.sort(Comparator.comparing((ProjectedFile f) -> f.root().ordinal()).thenComparing(ProjectedFile::overlayPackId).thenComparing(ProjectedFile::relativePath));
-				UpdatePlan plan = UpdatePlan.forTimelineRestore(target.identity().activeModpackId(), operations, projected, Set.of(), changesBetween(live, target));
+				files.sort(Comparator.comparingInt((FileEdit file) -> file.root().ordinal()).thenComparing(FileEdit::overlayPackId).thenComparing(FileEdit::relativePath));
+				UpdatePlan plan = UpdatePlan.forTimelineRestore(target.identity().activeModpackId(), files, Set.of(), changesBetween(live, target));
 				LauncherVersionSwapper.Versions targetVersions = target.identity().launcherVersions();
 				if (targetVersions != null && targetVersions.loader() != null && targetVersions.loaderVersion() != null && targetVersions.mcVersion() != null) {
 					LauncherAdapter adapter = LauncherVersionSwapper.detect(storage.gameDirectory());
@@ -520,9 +514,7 @@ public final class StateHistory {
 
 	static Set<Key> planPaths(UpdatePlan plan) {
 		Set<Key> paths = new TreeSet<>(Key.ORDER);
-		for (UpdatePlan.ProjectedFile projected : plan.projectedFinalState()) paths.add(plannedKey(plan, projected.root(), projected.overlayPackId(), projected.relativePath()));
-		for (UpdatePlan.Operation operation : plan.operations()) paths.add(plannedKey(plan, operation.root(), operation.overlayPackId(), operation.relativePath()));
-		for (UpdatePlan.Preservation preservation : plan.preservations()) paths.add(plannedKey(plan, preservation.root(), "", preservation.relativePath()));
+		for (FileEdit file : plan.files()) paths.add(plannedKey(plan, file.root(), file.overlayPackId(), file.relativePath()));
 		return paths;
 	}
 
@@ -568,8 +560,8 @@ public final class StateHistory {
 	}
 
 	private static boolean alreadyMovedTowardPlan(InstanceTree live, InstanceTree head, UpdatePlan plan) {
-		Map<Key, UpdatePlan.ProjectedFile> projected = new HashMap<>();
-		for (UpdatePlan.ProjectedFile file : plan.projectedFinalState()) projected.put(plannedKey(plan, file.root(), file.overlayPackId(), file.relativePath()), file);
+		Map<Key, FileEdit> projected = new HashMap<>();
+		for (FileEdit file : plan.files()) projected.put(plannedKey(plan, file.root(), file.overlayPackId(), file.relativePath()), file);
 		Map<Key, TrackedFile> liveFiles = new HashMap<>();
 		for (TrackedFile file : live.files()) liveFiles.put(file.key(), file);
 		Map<Key, TrackedFile> headFiles = new HashMap<>();
@@ -579,8 +571,8 @@ public final class StateHistory {
 			TrackedFile now = liveFiles.get(key);
 			TrackedFile before = headFiles.get(key);
 			if (now.sha1().equals(before.sha1()) && now.size() == before.size()) continue;
-			UpdatePlan.ProjectedFile wanted = projected.get(key);
-			if (wanted == null || !wanted.present() || !now.sha1().equalsIgnoreCase(wanted.expectedHash()) || now.size() != wanted.expectedSize()) return false;
+			FileEdit wanted = projected.get(key);
+			if (wanted == null || wanted.after() == null || !now.sha1().equalsIgnoreCase(wanted.expectedHash()) || now.size() != wanted.expectedSize()) return false;
 		}
 		return true;
 	}

@@ -1,11 +1,7 @@
 package pl.skidam.automodpack_core.client;
 
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -21,29 +17,12 @@ public class Changelogs {
 	private String requiredLoader = "";
 	private ChangeSet changeSet = ChangeSet.empty();
 
-	/** Changed files derived on demand from the canonical change set. */
-	public Map<String, FileChange> changedFiles() {
-		return fileChanges(ChangeSet.Kind.ADDED, ChangeSet.Kind.MODIFIED);
-	}
-
-	/** Removed files derived on demand from the canonical change set. */
-	public Map<String, FileChange> removedFiles() {
-		return fileChanges(ChangeSet.Kind.REMOVED);
-	}
-
 	/** Logical paths of added, modified, or removed files; the in-game restart policy reads these. */
 	public Set<String> changedOrRemovedPaths() {
 		Set<String> paths = new LinkedHashSet<>();
-		paths.addAll(changedFiles().keySet());
-		paths.addAll(removedFiles().keySet());
+		for (ChangeSet.Change change : changeSet.changes())
+			if (change.kind() == ChangeSet.Kind.ADDED || change.kind() == ChangeSet.Kind.MODIFIED || change.kind() == ChangeSet.Kind.REMOVED) paths.add(change.logicalPath());
 		return paths;
-	}
-
-	private Map<String, FileChange> fileChanges(ChangeSet.Kind... kinds) {
-		Set<ChangeSet.Kind> wanted = Set.of(kinds);
-		Map<String, FileChange> files = new LinkedHashMap<>();
-		for (ChangeSet.Change change : changeSet.changes()) if (wanted.contains(change.kind())) files.put(change.logicalPath(), new FileChange(change.logicalPath(), references(change)));
-		return Collections.unmodifiableMap(files);
 	}
 
 	/** The complete applied change set, including every physical occurrence and source reference. */
@@ -101,19 +80,5 @@ public class Changelogs {
 			return;
 		}
 		requiredLoader = loaderVersion == null || loaderVersion.isBlank() ? loader : loader + " " + loaderVersion;
-	}
-
-	private static List<String> references(ChangeSet.Change change) {
-		List<String> references = new ArrayList<>();
-		for (ChangeSet.Occurrence occurrence : change.occurrences())
-			for (String reference : occurrence.references()) if (!references.contains(reference)) references.add(reference);
-		return List.copyOf(references);
-	}
-
-	public record FileChange(String logicalPath, List<String> mainPageUrls) {
-		public FileChange {
-			if (logicalPath == null || logicalPath.isBlank()) throw new IllegalArgumentException("Changelog path is missing");
-			mainPageUrls = List.copyOf(mainPageUrls == null ? List.of() : mainPageUrls);
-		}
 	}
 }

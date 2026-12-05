@@ -42,8 +42,8 @@ public class RestartScreen extends VersionedScreen {
 		super.init();
 		assert this.minecraft != null;
 		loadStalePacks();
-		boolean hasChangelogs = changelogs != null && (!changelogs.changedFiles().isEmpty() || !changelogs.removedFiles().isEmpty() || !changelogs.latestPatchNotes().isBlank());
-		int preservedFiles = hasChangelogs ? changelogs.changeSet().summary().preservedFiles() : 0;
+		boolean hasChangelogs = changelogs != null && (summary().addedFiles() > 0 || summary().modifiedFiles() > 0 || summary().removedFiles() > 0 || !changelogs.latestPatchNotes().isBlank());
+		int preservedFiles = hasChangelogs ? summary().preservedFiles() : 0;
 		List<ActionRow> rows = new ArrayList<>();
 		if (hasChangelogs) rows.add(actionRow(ActionAreaLayout.RowKind.AUXILIARY, optionalAction(VersionedText.text("automodpack.changelog.view"), button -> ScreenManager.changelog(changelogs))));
 		if (preservedFiles > 0)
@@ -60,6 +60,10 @@ public class RestartScreen extends VersionedScreen {
 		this.titleTop = layout.titleTop();
 		this.addActionArea(ActionAreaLayout.FOOTER_RAIL, this.height - 28, rowArray);
 		this.addCenteredScrollBody(BODY, layout.column().bodyTop(), layout.column().bodyBottom(), lines);
+	}
+
+	private ChangeSet.Summary summary() {
+		return changelogs == null ? ChangeSet.empty().summary() : changelogs.changeSet().summary();
 	}
 
 	/** The stale-pack scan reads storage, so it runs off the render thread; the row appears when the scan lands. */

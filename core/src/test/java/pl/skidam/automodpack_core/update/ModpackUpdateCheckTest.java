@@ -13,9 +13,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
-import pl.skidam.automodpack_core.update.UpdatePlan.Operation;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
-import pl.skidam.automodpack_core.update.UpdatePlan.ProjectedFile;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.ImmutableFiles;
@@ -34,10 +32,10 @@ class ModpackUpdateCheckTest {
 		ClientObjectStore.storeObject(storage, hash, bytes);
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "config/durw/cache.db", "config", false, hash, bytes.length);
 		UpdatePlan plan = UpdateTestFixtures.plan(target, new ClientConfigJsons.ClientConfigFieldsV3(), List.of(
-				new Operation(Root.PROJECTION, "config/durw/cache.db", OperationType.INSTALL_OBJECT, hash, bytes.length, null),
-				new Operation(Root.GAME_DIR, "config/durw/cache.db", OperationType.INSTALL_OBJECT, hash, bytes.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "config/durw/cache.db", true, hash, bytes.length),
-						new ProjectedFile(Root.GAME_DIR, "config/durw/cache.db", true, hash, bytes.length)));
+				PlanRows.operation(Root.PROJECTION, "config/durw/cache.db", OperationType.INSTALL_OBJECT, hash, bytes.length, null),
+				PlanRows.operation(Root.GAME_DIR, "config/durw/cache.db", OperationType.INSTALL_OBJECT, hash, bytes.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "config/durw/cache.db", true, hash, bytes.length),
+						PlanRows.projected(Root.GAME_DIR, "config/durw/cache.db", true, hash, bytes.length)));
 		assertTrue(UpdateTestFixtures.commit(storage, plan, target) instanceof UpdateCommit.Applied);
 
 		// A running mod rewrites the game-dir copy between sessions; the join verdict must not see it as an update.

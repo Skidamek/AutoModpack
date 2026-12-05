@@ -4,7 +4,10 @@ import java.io.IOException;
 
 import pl.skidam.automodpack_core.modpack.ModpackId;
 
-/** The installed packs the player agreed to re-serve; a pack is shared only after the player says so here. */
+/**
+ * The installed packs the player agreed to re-serve. Sharing re-serves bytes a pack's server may only hand to its own
+ * players, so a pack is shared only after the player says so here.
+ */
 public final class RelayConsent {
 	private RelayConsent() {}
 

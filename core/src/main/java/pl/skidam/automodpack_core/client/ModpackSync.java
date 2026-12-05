@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import pl.skidam.automodpack_core.auth.ConnectionStore;
 import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.config.ConnectionJsons;
 import pl.skidam.automodpack_core.config.GenerationJsons;
@@ -20,6 +21,7 @@ import pl.skidam.automodpack_core.modpack.generation.PackTarget;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
+import pl.skidam.automodpack_core.protocol.DownloadClient;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
@@ -27,6 +29,7 @@ import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
 import pl.skidam.automodpack_core.update.ProjectionAvailability;
 import pl.skidam.automodpack_core.utils.AddressHelpers;
+import pl.skidam.automodpack_core.utils.Throwables;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /**
@@ -39,7 +42,7 @@ public final class ModpackSync {
 	/** Where the target document comes from; the route carries its own transport policy and identity pin. */
 	public interface Route {
 		/** A stored per-pack connection: launch and manager pin the served id and may ask for certificate trust on the manager route. */
-		record Stored(StoredModpackConnection.Seeded seeded, String modpackId, boolean mayAskUser) implements Route {}
+		record Stored(Seeded seeded, String modpackId, boolean mayAskUser) implements Route {}
 
 		/** The live login route: the server may advertise any pack id, which is how a new pack installs. */
 		record Live(ConnectionJsons.ConnectionInfo connection, Secrets.Secret secret, String validatorId) implements Route {}
@@ -48,15 +51,21 @@ public final class ModpackSync {
 		record Active() implements Route {}
 	}
 
+	/** A stored connection seeded with its exact certificate pin and the client secret its login issued, when it issued one. */
+	public record Seeded(ConnectionJsons.ConnectionInfo connection, Secrets.Secret secret) {}
+
+	/** Thrown when the server endpoint could not be reached (offline, refused, DNS failure, timeout). */
+	public static final class ServerUnreachableException extends IOException {
+		public ServerUnreachableException(String message, Throwable cause) {
+			super(message, cause);
+		}
+	}
+
 	/**
 	 * The cheap answer before any plan: whether the installed state needs work, the dispatch facts a flow needs, and
 	 * whether the only work is a silent projection write-back that must not open an update screen.
 	 */
-	public record Verdict(boolean needsWork, boolean firstInstall, boolean activeProjectionMissing, boolean silentCorrection) {
-		public Verdict(boolean needsWork, boolean firstInstall, boolean activeProjectionMissing) {
-			this(needsWork, firstInstall, activeProjectionMissing, false);
-		}
-	}
+	public record Verdict(boolean needsWork, boolean firstInstall, boolean activeProjectionMissing, boolean silentCorrection) {}
 
 	/** A wire route that produced no document, with the fetch state that says whether the server was reachable at all. */
 	public static final class FetchFailure extends IOException {
@@ -166,9 +175,38 @@ public final class ModpackSync {
 
 	/** Loads a stored route, or empty when the pack has no complete saved connection. */
 	public Optional<Route.Stored> storedRoute(String modpackId, boolean mayAskUser) throws IOException {
-		StoredModpackConnection.Seeded seeded = StoredModpackConnection.seed(storage, modpackId);
+		Seeded seeded = seed(storage, modpackId);
 		if (seeded == null || !seeded.connection().isComplete()) return Optional.empty();
 		return Optional.of(new Route.Stored(seeded, modpackId, mayAskUser));
+	}
+
+	/** Loads the stored connection route and seeds its fingerprint-checked connection and secret; null when no complete connection is stored. */
+	public static Seeded seed(ClientStorage storage, String modpackId) throws IOException {
+		ConnectionJsons.ConnectionInfo stored = ConnectionStore.getConnection(storage, modpackId);
+		if (stored == null || stored.connectionMode == null || stored.origin == null || stored.endpoint == null) return null;
+		ConnectionJsons.ConnectionInfo connection = new ConnectionJsons.ConnectionInfo(stored.origin, stored.endpoint, stored.connectionMode,
+				CertificateTrustStore.getFingerprint(stored.origin));
+		stored.approvedOrigins().forEach(connection::approveOrigin);
+		return new Seeded(connection, ConnectionStore.getClientSecret(storage, modpackId, stored.origin));
+	}
+
+	/** Opens only the stored route's transfer session. No head is fetched or resolved, so the caller's already-resolved target stays authoritative. */
+	public static PackTransport openTransport(ConnectionJsons.ConnectionInfo connection, Secrets.Secret secret, boolean allowAskingUser) throws Exception {
+		PackTransport opened;
+		try {
+			opened = ManifestFetcher.await(DownloadClient.createAsync(connection, secret == null ? null : secret.secret(), ManifestFetcher.manualValidationCallbackAsync(connection, allowAskingUser)),
+					null, null);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw e;
+		} catch (Exception e) {
+			Throwable cause = Throwables.unwrap(e);
+			String message = cause.getMessage() == null ? "Could not open the modpack transfer session" : cause.getMessage();
+			if (ManifestFetcher.classify(cause).serverUnreachable()) throw new ServerUnreachableException(message, cause);
+			if (cause instanceof RuntimeException runtime) throw runtime;
+			throw cause instanceof Exception exception ? exception : new IOException(message, cause);
+		}
+		return opened;
 	}
 
 	/** Fetches a blocking route; the live login route uses {@link #fetchAsync}. */
@@ -214,7 +252,7 @@ public final class ModpackSync {
 		SelectionIntent desired = repairedDesire != null ? repairedDesire : storage.selections().get(modpackId).orElse(null);
 		ClientPlatform platform = ClientPlatform.effective(desired);
 		SelectionIntent applied = new ClientGenerationStore(storage).appliedSelection(modpackId).orElse(null);
-		return desired == null ? SelectedModpackTarget.prepareDefault(document, platform) : SelectedModpackTarget.prepare(document, applied, desired, platform);
+		return SelectedModpackTarget.resolve(document, desired, applied, platform);
 	}
 
 	/** Whether the fetched head resolves a default selection under the platform; the join repair gate. */
@@ -305,7 +343,7 @@ public final class ModpackSync {
 			}
 			if (SelfUpdater.update(selectedTarget.flatTarget())) return;
 			ModpackUpdater updater = new ModpackUpdater(storage, modpackLoader, selectedTarget,
-					ModpackUpdater.Source.live(fetched.connection(), fetched.secret(), fetched.takeTransport()));
+					ModpackUpdater.Source.live(fetched.connection(), fetched.takeTransport()));
 			updater.applyLaunch(trustedBootstrapApply, false, () -> verdict(selectedTarget, fetched.connection()).needsWork());
 		}
 	}
@@ -320,7 +358,7 @@ public final class ModpackSync {
 		if (!hasActiveProjection()) return;
 		ModpackUpdater.Source source = route == null
 				? ModpackUpdater.Source.offline()
-				: ModpackUpdater.Source.live(route.seeded().connection(), route.seeded().secret(), null);
+				: ModpackUpdater.Source.live(route.seeded().connection(), null);
 		try {
 			new ModpackUpdater(storage, modpackLoader, null, source).loadModpack();
 		} catch (MissingGenerationContentException e) {
@@ -343,7 +381,7 @@ public final class ModpackSync {
 				loadLocalModpack(route);
 				return;
 			}
-			new ModpackUpdater(storage, modpackLoader, target, ModpackUpdater.Source.live(route.seeded().connection(), route.seeded().secret(), null))
+			new ModpackUpdater(storage, modpackLoader, target, ModpackUpdater.Source.live(route.seeded().connection(), null))
 					.applyLaunch(false, true, () -> verdict(target, route.seeded().connection()).needsWork());
 		}
 	}
@@ -367,7 +405,7 @@ public final class ModpackSync {
 		String modpackId = target.manifest().modpackId();
 		boolean firstInstall = !new ClientGenerationStore(storage).hasLocalState(modpackId);
 		boolean activeProjectionMissing = storage.readActiveState() == null || !Files.isDirectory(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS);
-		if (firstInstall || activeProjectionMissing) return new Verdict(true, firstInstall, activeProjectionMissing);
+		if (firstInstall || activeProjectionMissing) return new Verdict(true, firstInstall, activeProjectionMissing, false);
 		try (var cache = FileCache.open(storage.fileCacheFile())) {
 			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(storage,
 					new ClientGenerationDiff.Request(target, storage.clientConfig().current(), ClientGenerationDiff.Scope.JOIN), cache, null, modpackLoader);
@@ -378,8 +416,7 @@ public final class ModpackSync {
 			boolean configChanged = !Objects.equals(observed.plannedConfig(), observed.logicalConfig());
 			boolean projectionChanged = observed.verdict() == ClientGenerationDiff.Verdict.UPDATE && observed.projectionChanged();
 			boolean needsWork = projectionChanged || identityChanged || configChanged;
-			boolean silent = projectionChanged && !contentChanged && !configChanged && observed.pending().pending() == null
-					&& !observed.doubts().contains(ClientGenerationDiff.Doubt.REPAIR_PENDING);
+			boolean silent = projectionChanged && !contentChanged && !configChanged && observed.pending().pending() == null && !observed.repairPending();
 			return new Verdict(needsWork, false, false, silent && needsWork);
 		}
 	}

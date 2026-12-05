@@ -11,7 +11,10 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
 
-/** The working state no journal owns any more; the only tree worth keeping is the one the game can load right now. */
+/**
+ * The working state no journal owns any more. Nothing here restores a generation a journal could still roll forward:
+ * every apply rolls forward, so the only tree worth keeping is the one the game can load right now.
+ */
 public final class PublicationSweep {
 	private static final Logger LOGGER = LogManager.getLogger(PublicationSweep.class);
 	private PublicationSweep() {}

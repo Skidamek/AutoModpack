@@ -20,7 +20,8 @@ import pl.skidam.automodpack_core.utils.JsonLines;
 
 /**
  * The one file of a pending client update: line 1 is the compact transaction document, every later line is one phase
- * record appended at a boundary. A record this build cannot read is unusable content set aside with a loud log.
+ * record appended at a boundary. A record this build cannot read is unusable content set aside with a loud log,
+ * because ignoring one would silently walk the phase backwards.
  */
 public final class UpdateJournal {
 	private static final String DESCRIPTION = "Persisted update transaction";
@@ -54,6 +55,7 @@ public final class UpdateJournal {
 			return phase.ordinal() >= UpdateTransaction.Phase.PROJECTED.ordinal();
 		}
 	}
+	/** The canonical reader: unusable content is set aside as evidence and reads as no pending update, while physical IO propagates. */
 	public Cursor read() throws IOException {
 		try {
 			requireRegularOrAbsent();
@@ -66,6 +68,7 @@ public final class UpdateJournal {
 		}
 	}
 
+	/** Reads for a planning observer: corrupt content is set aside, while a torn final line is ignored in memory and never repaired, because an observer may race a helper's locked append. */
 	public Cursor observe() throws IOException {
 		try {
 			requireRegularOrAbsent();
@@ -78,6 +81,7 @@ public final class UpdateJournal {
 		}
 	}
 
+	/** Reads without repairing or asiding: a journal retired during the read is no pending update, and unusable content stays where recovery will find it. */
 	public Cursor readWithoutRepair() throws IOException {
 		try {
 			requireRegularOrAbsent();
@@ -91,6 +95,10 @@ public final class UpdateJournal {
 		if (transaction.plan != null && !HashUtils.isSha1(transaction.planDigest)) throw new IllegalStateException("Update transaction " + transaction.transactionId + " is not sealed");
 	}
 
+	/**
+	 * Writes the fresh journal. The trailing newline is part of the format: without it the first appended phase record
+	 * would fuse onto the document line.
+	 */
 	public void write(UpdateTransaction transaction) throws IOException {
 		requireSealed(transaction);
 		DurableFiles.writeAtomic(file, (ConfigTools.COMPACT.toJson(transaction) + "\n").getBytes(StandardCharsets.UTF_8));
@@ -100,6 +108,7 @@ public final class UpdateJournal {
 		JsonLines.appendLine(file, ConfigTools.COMPACT.toJson(new PhaseRecord(transaction.transactionId, phase)));
 	}
 
+	/** Rewrites the journal as its document plus the terminal phase record in one atomic replace, so a crash can never keep one without the other. */
 	public void writeResult(UpdateTransaction transaction, UpdateTransaction.Phase phase) throws IOException {
 		requireSealed(transaction);
 		DurableFiles.writeAtomic(file, (ConfigTools.COMPACT.toJson(transaction) + "\n" + ConfigTools.COMPACT.toJson(new PhaseRecord(transaction.transactionId, phase)) + "\n")
@@ -117,6 +126,7 @@ public final class UpdateJournal {
 		return quarantined;
 	}
 
+	/** One attribute read answers both questions, so a journal retired between two calls reads as absent, not unusable. */
 	private void requireRegularOrAbsent() throws JsonLines.UnusableContentException {
 		BasicFileAttributes attributes;
 		try {
@@ -145,6 +155,7 @@ public final class UpdateJournal {
 		return new Cursor(transaction, phase);
 	}
 
+	/** A phase this build does not know is unusable content, never a record to skip: skipping it would read the phase from an earlier record. */
 	private static UpdateTransaction.Phase phaseOf(PhaseRecord record, int lineNumber) throws JsonLines.UnusableContentException {
 		try {
 			return UpdateTransaction.Phase.valueOf(record.phase);
@@ -158,6 +169,7 @@ public final class UpdateJournal {
 		return line -> position[0]++ == 0 ? document(line) : phaseRecord(line);
 	}
 
+	/** The document is published by one atomic replace, so any failure in it is unusable content rather than a torn tail. */
 	private static UpdateTransaction document(String line) {
 		try {
 			return UpdateTransaction.validated(ConfigTools.COMPACT.fromJson(line, UpdateTransaction.class));
@@ -166,6 +178,10 @@ public final class UpdateJournal {
 		}
 	}
 
+	/**
+	 * An unknown schema or a missing transaction name is corrupt anywhere. Malformed JSON deliberately stays a
+	 * {@link com.google.gson.JsonParseException} so the torn-tail rule still applies to the final line.
+	 */
 	private static PhaseRecord phaseRecord(String line) {
 		PhaseRecord record = ConfigTools.COMPACT.fromJson(line, PhaseRecord.class);
 		if (record == null || record.schemaVersion != PHASE_RECORD_SCHEMA_VERSION) throw new IllegalArgumentException("An update transaction phase record names no known record schema: " + line);

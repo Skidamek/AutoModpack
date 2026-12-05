@@ -252,9 +252,9 @@ public final class ClientGenerationStore {
 			if (cursor == null) return;
 			UpdateTransaction pending = cursor.transaction();
 			Set<String> ships = pending.ownershipLedger == null ? Set.of() : shippedPaths(OwnershipLedger.fromFields(pending.ownershipLedger));
-			for (UpdatePlan.ProjectedFile row : pending.plan().projectedFinalState()) {
+			for (UpdatePlan.FileEdit row : pending.plan().files()) {
 				String path = LogicalPath.normalize(row.relativePath());
-				if (row.root() == UpdatePlan.Root.GAME_DIR && row.present() && ships.contains(path)) planned.add(path);
+				if (row.root() == UpdatePlan.Root.GAME_DIR && row.after() != null && ships.contains(path)) planned.add(path);
 			}
 		} catch (IOException | RuntimeException unreadable) {
 			LOGGER.warn("The pending update transaction cannot be read; every path a mirrored modpack ships stays out of generated packs", unreadable);
@@ -281,11 +281,7 @@ public final class ClientGenerationStore {
 
 	/** The active pack's document, refused when the active pack is not {@code modpackId}, as {@link #hosting(String)} refuses. */
 	public PackDocument activeDocument(String modpackId) throws IOException {
-		ClientStorageJsons.ClientGenerationStateFields state = storage.readActiveState();
-		if (state == null || state.modpackId == null || state.modpackId.isBlank()) throw new IOException("No active modpack is selected");
-		if (!state.modpackId.equals(ModpackId.requireValid(modpackId)))
-			throw new IOException("The active modpack is " + state.modpackId + ", not the shared " + modpackId);
-		return activeDocument(state);
+		return activeDocument(requireActive(modpackId));
 	}
 
 	/** One build per caller: the pointer's own parse and validation are what the cache answers, and the derived document is cheap enough to rebuild. */
@@ -680,8 +676,8 @@ public final class ClientGenerationStore {
 		if (current != null && modpackId.equals(current.modpackId) && document.contentToken().equals(current.contentToken) && current.detached
 				&& current.selection != null && current.selection.toIntent().equals(applied))
 			return false;
-		storage.writeActiveState(document, applied, true);
 		unprotectProjection();
+		storage.writeActiveState(document, applied, true);
 		return true;
 	}
 

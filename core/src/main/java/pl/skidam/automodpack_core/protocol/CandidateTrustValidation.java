@@ -41,7 +41,8 @@ import pl.skidam.automodpack_core.utils.Throwables;
 
 /**
  * The trust ladder: a saved pin is law; an unrevoked CA chain covering the typed host accepts before any DNS; a
- * published DNSSEC fingerprint decides what the CAs did not cover; the player decides the rest.
+ * published DNSSEC fingerprint decides what the CAs did not cover; the player decides the rest. A CA vouch or record is
+ * never stored; acceptance pins the leaf into the session, so later handshakes pass without asking again.
  */
 public final class CandidateTrustValidation {
 	private static final Logger LOGGER = LogManager.getLogger(CandidateTrustValidation.class);

@@ -14,6 +14,7 @@ import java.util.concurrent.locks.ReentrantLock;
 /** Serializes every durable mutation of one game directory across threads and processes. */
 public final class ClientStorageMutation {
 	private static final ConcurrentHashMap<Path, ReentrantLock> JVM_LOCKS = new ConcurrentHashMap<>();
+	/** Values read under the outermost hold; the lock keeps every other writer out until it ends, so they stay current until then. */
 	private static final ConcurrentHashMap<Path, Map<Class<?>, Object>> HELD_VALUES = new ConcurrentHashMap<>();
 	private ClientStorageMutation() {}
 

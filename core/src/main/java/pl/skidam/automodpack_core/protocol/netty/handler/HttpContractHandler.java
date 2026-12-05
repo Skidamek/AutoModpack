@@ -210,6 +210,8 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	private void serveLoop(ChannelHandlerContext ctx) {
 		while (ctx.channel().isActive() && activeStream == null && cumulation != null) {
 			int headerEnd = headerEnd(cumulation);
+			// The cap binds the block whether or not a terminator arrived: junk followed by a terminator must find no
+			// richer welcome than an unterminated trickle.
 			if (headerEnd < 0 || headerEnd > MAX_HEADER_BLOCK_BYTES) {
 				if (headerEnd > MAX_HEADER_BLOCK_BYTES || cumulation.readableBytes() > MAX_HEADER_BLOCK_BYTES) rejectUnparseable(ctx, MAX_HEADER_BLOCK_BYTES);
 				return;
@@ -238,6 +240,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 
 		String[] lines = request.split("\r\n", -1);
 		String[] requestLine = lines[0].split(" ");
+		// A malformed request line never earns a response: the block is not HTTP, so the connection just closes.
 		if (requestLine.length != 3 || (!requestLine[2].equals("HTTP/1.1") && !requestLine[2].equals("HTTP/1.0"))) return rejectGarbage(ctx, span);
 		RequestHead head = parseHead(lines, requestLine);
 		if (head == null) return finishBodyless(ctx, span, STATUS_400, 0, null, null, false);

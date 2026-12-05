@@ -3,6 +3,8 @@ package pl.skidam.automodpack_core.client;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.util.Comparator;
+import java.util.Objects;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -12,19 +14,31 @@ import pl.skidam.automodpack_core.config.BootstrapInstaller;
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.TomlConfigs;
+import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
+import pl.skidam.automodpack_core.modpack.ModpackId;
+import pl.skidam.automodpack_core.modpack.generation.PackDocument;
+import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
+import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
+import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
+import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.update.GeneratedCopyState;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
 import pl.skidam.automodpack_core.update.ProjectionAvailability;
 import pl.skidam.automodpack_core.update.ProjectionMarker;
 import pl.skidam.automodpack_core.update.PublicationSweep;
+import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateDeferredException;
 import pl.skidam.automodpack_core.update.UpdateJournal;
+import pl.skidam.automodpack_core.update.UpdatePlan;
+import pl.skidam.automodpack_core.update.UpdatePlanner;
 import pl.skidam.automodpack_core.update.UpdateReplanRequiredException;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
 import pl.skidam.automodpack_core.utils.DurableFiles;
+import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /**
  * The client boot ordering: load the config, recover the offline repair, recover the pending update transaction,
@@ -181,12 +195,65 @@ public final class BootRecovery {
 	/** The boot rebuild policy: a pending transaction is rebuilt from what the player now wants; a rebuild failure is terminal, never a crash. */
 	private UpdateCommit.Built rebuildPending(UpdateTransaction pending) throws IOException {
 		try {
-			return ModpackApply.pendingRebuild(storage, pending, modpackLoader, Environment.current().loader());
+			return switch (pending.purpose) {
+				case MODPACK_UPDATE -> rebuildUpdate(pending);
+				case MODPACK_REMOVAL, MODPACK_DEACTIVATION -> rebuildRemoval(pending);
+				case TIMELINE_RESTORE -> UpdateCommit.Built.of(StateHistory.buildRestoreTransaction(storage, pending.restoreSeq));
+			};
 		} catch (UpdateReplanRequiredException e) {
 			throw e;
-		} catch (IOException e) {
+		} catch (Exception e) {
 			throw new UpdateReplanRequiredException(null, "Pending update could not be replanned", e);
 		}
+	}
+
+	private UpdateCommit.Built rebuildUpdate(UpdateTransaction pending) throws Exception {
+		SelectedModpackTarget target = targetFor(pending);
+		try (FileCache cache = FileCache.open(storage.fileCacheFile()); ModFileCache modCache = ModFileCache.open(storage.modCacheFile())) {
+			ApplyPlan plans = new ApplyPlan(storage, modpackLoader, Environment.current().loader(), null);
+			ApplyPlan.Observation observed = plans.observe(target, ExistingMods.NONE, false, false, cache, modCache);
+			UpdatePlan raw = UpdatePlanner.plan(observed.result().plannerInput(observed.result().plannedConfig(), ExistingMods.NONE));
+			if (!pending.plan().sameOutcome(raw)) throw new UpdateReplanRequiredException(null, "Mutable inputs changed the pending update outcome; a new review is required");
+			plans.preparePlanObjects(observed.plan().plan(), target.flatTarget(), cache);
+			// The rebuilt transaction must keep the pending one's state-history story, or a resumed rollback lands mislabeled.
+			UpdateTransaction transaction = UpdateTransaction.create(observed.plan().plan(), target, observed.plan().overlayDigest(), observed.plan().plannedAgainst());
+			transaction.stateKind = pending.stateKind;
+			return new UpdateCommit.Built(transaction, target);
+		}
+	}
+
+	private UpdateCommit.Built rebuildRemoval(UpdateTransaction pending) throws Exception {
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
+			ApplyPlan plans = new ApplyPlan(storage, modpackLoader, Environment.current().loader(), null);
+			ApplyPlan.Removal preparation = plans.prepareRemoval(cache);
+			boolean remove = pending.purpose == UpdateTransaction.Purpose.MODPACK_REMOVAL;
+			UpdateTransaction transaction = ApplyPlan.transactionOf(preparation, remove, storage.overlayDigest(preparation.installed().modpackId));
+			if (!pending.plan().sameOutcome(preparation.plan())) throw new UpdateReplanRequiredException(null, "Mutable inputs changed the pending removal outcome; a new review is required");
+			return UpdateCommit.Built.of(transaction);
+		}
+	}
+
+	private SelectedModpackTarget targetFor(UpdateTransaction pending) throws IOException {
+		ClientGenerationStore generations = new ClientGenerationStore(storage);
+		PackDocument pendingDocument = generations.document(pending);
+		PackDocument record = newer(pendingDocument, newest(generations, pending.plan().modpackId()));
+		SelectionIntent desired = storage.selections().get(record.manifest().modpackId()).orElse(null);
+		SelectionIntent applied = generations.appliedSelection(record.manifest().modpackId()).orElse(null);
+		ClientPlatform effective = desired != null && desired.platform() != null ? desired.platform() : pending.platform();
+		if (record.manifest().modpackId().equals(pending.plan().modpackId()) && Objects.equals(desired, pending.targetIntent()) && Objects.equals(effective, pending.platform()))
+			return SelectedModpackTarget.resolve(record, pending.targetIntent(), applied, pending.platform());
+		return SelectedModpackTarget.resolve(record, desired, applied, effective);
+	}
+
+	private static PackDocument newest(ClientGenerationStore generations, String modpackId) throws IOException {
+		if (!ModpackId.isValid(modpackId)) return null;
+		return generations.newestDocument(modpackId);
+	}
+
+	private static PackDocument newer(PackDocument first, PackDocument second) {
+		if (second == null) return first;
+		if (first == null) return second;
+		return Comparator.comparing(PackDocument::createdAt).thenComparing(PackDocument::contentToken).compare(first, second) >= 0 ? first : second;
 	}
 
 	private void finishPendingRecovery(UpdateCommit.Outcome outcome, UpdateTransaction original, UpdateCommit commits) throws IOException {

@@ -59,11 +59,11 @@ class UnownedLocalModsTest {
 		};
 		try (FileCache cache = FileCache.open(storage.fileCacheFile()); ModFileCache modCache = ModFileCache.open(storage.modCacheFile())) {
 			SelectedModpackTarget target = SelectedModpackTarget.prepare(replacement, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
-			ModpackApply.PreparedPlan switchPlan = TestApplyPath.plan(storage, target, ExistingMods.NONE, loader, "fabric", cache, modCache, false);
+			ApplyPlan.PreparedPlan switchPlan = TestApplyPath.plan(storage, target, ExistingMods.NONE, loader, "fabric", cache, modCache, false);
 			assertEquals(List.of("mods/local.jar"), List.copyOf(switchPlan.unownedLocalMods().keySet()));
 
 			SelectedModpackTarget samePack = SelectedModpackTarget.prepare(installed, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
-			ModpackApply.PreparedPlan updatePlan = TestApplyPath.plan(storage, samePack, ExistingMods.NONE, loader, "fabric", cache, modCache, false);
+			ApplyPlan.PreparedPlan updatePlan = TestApplyPath.plan(storage, samePack, ExistingMods.NONE, loader, "fabric", cache, modCache, false);
 			assertTrue(updatePlan.unownedLocalMods().isEmpty());
 		}
 	}

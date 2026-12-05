@@ -41,9 +41,8 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
-import pl.skidam.automodpack_core.update.UpdatePlan.Operation;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
-import pl.skidam.automodpack_core.update.UpdatePlan.ProjectedFile;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.ForceProfilePin;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -246,25 +245,25 @@ class CrashSweepTest {
 	}
 
 	private static UpdatePlan plan(ClientStorage storage, Generation generation, Generation previous) throws Exception {
-		List<Operation> operations = new ArrayList<>();
-		List<ProjectedFile> finalState = new ArrayList<>();
+		List<FileEdit> operations = new ArrayList<>();
+		List<FileEdit> finalState = new ArrayList<>();
 		for (var entry : generation.files.entrySet()) {
 			String path = entry.getKey();
 			byte[] content = entry.getValue();
 			String hash = HashUtils.sha1(content);
 			long size = content.length;
-			finalState.add(new ProjectedFile(Root.PROJECTION, path, true, hash, size));
+			finalState.add(PlanRows.projected(Root.PROJECTION, path, true, hash, size));
 			boolean projectionChanged = previous == null || !Arrays.equals(previous.files.get(path), content);
-			if (projectionChanged) operations.add(new Operation(Root.PROJECTION, path, OperationType.INSTALL_OBJECT, hash, size, null));
+			if (projectionChanged) operations.add(PlanRows.operation(Root.PROJECTION, path, OperationType.INSTALL_OBJECT, hash, size, null));
 			if (!CONFIGS.contains(path)) continue;
-			finalState.add(new ProjectedFile(Root.GAME_DIR, path, true, hash, size));
+			finalState.add(PlanRows.projected(Root.GAME_DIR, path, true, hash, size));
 			Path live = storage.gamePath(path);
 			byte[] observed = Files.exists(live) ? Files.readAllBytes(live) : null;
 			if (observed != null && Arrays.equals(observed, content)) continue;
-			operations.add(new Operation(Root.GAME_DIR, path, OperationType.INSTALL_OBJECT, hash, size, observed == null ? null : HashUtils.sha1(observed)));
+			operations.add(PlanRows.operation(Root.GAME_DIR, path, OperationType.INSTALL_OBJECT, hash, size, observed == null ? null : HashUtils.sha1(observed)));
 		}
-		operations.sort(Operation.ORDER);
-		finalState.sort(Comparator.comparing((ProjectedFile row) -> row.root().ordinal()).thenComparing(ProjectedFile::relativePath));
+		operations.sort(FileEdit.ORDER);
+		finalState.sort(Comparator.comparing((FileEdit row) -> row.root().ordinal()).thenComparing(FileEdit::relativePath));
 		return UpdateTestFixtures.plan(generation.target, operations, finalState);
 	}
 

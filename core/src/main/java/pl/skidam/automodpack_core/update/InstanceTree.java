@@ -265,15 +265,15 @@ public final class InstanceTree {
 		paths.addAll(extraPaths);
 		ClientStateJournal journal = ClientStateJournal.open(storage);
 		if (!journal.entries().isEmpty()) paths.addAll(journal.head().tree().keys());
-		Map<String, UpdatePlan.ProjectedFile> publishedProjection = new HashMap<>();
-		Map<Key, UpdatePlan.Operation> publishedLiveInstalls = new HashMap<>();
+		Map<String, UpdatePlan.FileEdit> publishedProjection = new HashMap<>();
+		Map<Key, UpdatePlan.FileEdit> publishedLiveInstalls = new HashMap<>();
 		if (published != null) {
-			for (UpdatePlan.ProjectedFile projected : published.projectedFinalState())
-				if (projected != null && projected.root() == Root.PROJECTION) publishedProjection.put(LogicalPath.normalize(projected.relativePath()), projected);
-			for (UpdatePlan.Operation operation : published.operations()) {
-				if (operation.root() == Root.PROJECTION || operation.operation() != UpdatePlan.OperationType.INSTALL_OBJECT) continue;
-				String overlayPackId = operation.root() == Root.OVERLAY ? published.modpackId() : "";
-				publishedLiveInstalls.put(new Key(operation.root(), overlayPackId, LogicalPath.normalize(operation.relativePath())), operation);
+			for (UpdatePlan.FileEdit file : published.files()) {
+				if (file.root() == Root.PROJECTION) publishedProjection.put(LogicalPath.normalize(file.relativePath()), file);
+				else if (file.hasWork() && file.after() != null) {
+					String overlayPackId = file.root() == Root.OVERLAY ? published.modpackId() : "";
+					publishedLiveInstalls.put(new Key(file.root(), overlayPackId, LogicalPath.normalize(file.relativePath())), file);
+				}
 			}
 		}
 		// Bulk-walk active/ once when observing live projection rows so Windows avoids per-file CreateFileW opens.
@@ -291,9 +291,9 @@ public final class InstanceTree {
 		List<TrackedFile> files = new ArrayList<>();
 		for (Key key : paths) {
 			if (key.root() == Root.PROJECTION) {
-				UpdatePlan.ProjectedFile projected = publishedProjection.get(key.path());
+				UpdatePlan.FileEdit projected = publishedProjection.get(key.path());
 				if (projected != null) {
-					if (projected.present()) files.add(new TrackedFile(Root.PROJECTION, "", key.path(), projected.expectedHash(), projected.expectedSize()));
+					if (projected.after() != null) files.add(new TrackedFile(Root.PROJECTION, "", key.path(), projected.expectedHash(), projected.expectedSize()));
 					continue;
 				}
 				if (activeSnapshots != null) {
@@ -310,9 +310,9 @@ public final class InstanceTree {
 			Path disk = storage.rootedPath(key.root(), key.overlayPackId(), key.path());
 			if (!Files.isRegularFile(disk, LinkOption.NOFOLLOW_LINKS) || isRunningModJar(disk)) continue;
 			long size = Files.size(disk);
-			UpdatePlan.Operation installed = publishedLiveInstalls.get(key);
+			UpdatePlan.FileEdit installed = publishedLiveInstalls.get(key);
 			if (installed != null && size == installed.expectedSize()) {
-				files.add(new TrackedFile(key.root(), key.overlayPackId(), key.path(), HashUtils.normalizeSha1(installed.expectedObjectHash()), size));
+				files.add(new TrackedFile(key.root(), key.overlayPackId(), key.path(), HashUtils.normalizeSha1(installed.expectedHash()), size));
 				continue;
 			}
 			String hash = key.root() == Root.PROJECTION ? projectionHash(storage, cache, disk) : cache.getOrComputeHashEditable(disk);

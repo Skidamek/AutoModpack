@@ -315,7 +315,7 @@ public final class JoinAdapter {
 			return alreadyDisconnected ? LoginUpdateResponse.UPDATE_REQUIRED : LoginUpdateResponse.CONTINUE;
 		}
 		ModpackUpdater updater = new ModpackUpdater(storage, LoaderServices.modpackLoader(), selectedTarget,
-				ModpackUpdater.Source.live(fetched.connection(), fetched.secret(), fetched.takeTransport()));
+				ModpackUpdater.Source.live(fetched.connection(), fetched.takeTransport()));
 		if (verdict.silentCorrection()) {
 			LOGGER.info("Projection files changed outside AutoModpack; writing them back without an update screen");
 			boolean applied = updater.processSilentUpdate();
@@ -325,8 +325,7 @@ public final class JoinAdapter {
 		}
 		if (!alreadyDisconnected) {
 			LOGGER.info("Modpack update required; leaving the connecting screen");
-			ScreenManager.waiting(updater::cancelFromPlayer);
-			disconnectImmediately(handler);
+			leaveConnecting(handler, updater);
 		}
 		updater.processModpackUpdate(true);
 		return LoginUpdateResponse.UPDATE_REQUIRED;
@@ -341,9 +340,7 @@ public final class JoinAdapter {
 	private static CompletableFuture<LoginUpdateResponse> detachedJoin(ClientHandshakePacketListenerImpl handler, ModpackSync.Fetched fetched, SelectedModpackTarget selectedTarget,
 			boolean alreadyDisconnected, boolean headMatchesActive, ClientStorage storage) {
 		CompletableFuture<LoginUpdateResponse> answered = new CompletableFuture<>();
-		String modpackName = selectedTarget.manifest().modpackName();
-		if (modpackName.isBlank()) modpackName = selectedTarget.flatTarget().modpackId;
-		String name = modpackName;
+		String name = displayName(selectedTarget);
 		Runnable continueJoin = () -> ModpackUpdater.executor().execute(() -> {
 			fetched.close();
 			answered.complete(alreadyDisconnected ? LoginUpdateResponse.UPDATE_REQUIRED : LoginUpdateResponse.CONTINUE);
@@ -352,11 +349,8 @@ public final class JoinAdapter {
 			LOGGER.info("Attaching the detached modpack {} to the server head", selectedTarget.manifest().modpackId());
 			try {
 				ModpackUpdater updater = new ModpackUpdater(storage, LoaderServices.modpackLoader(), selectedTarget,
-						ModpackUpdater.Source.live(fetched.connection(), fetched.secret(), fetched.takeTransport()));
-				if (!alreadyDisconnected) {
-					ScreenManager.waiting(updater::cancelFromPlayer);
-					disconnectImmediately(handler);
-				}
+						ModpackUpdater.Source.live(fetched.connection(), fetched.takeTransport()));
+				if (!alreadyDisconnected) leaveConnecting(handler, updater);
 				updater.attachAndSync();
 				answered.complete(LoginUpdateResponse.UPDATE_REQUIRED);
 			} catch (Exception e) {
@@ -367,6 +361,16 @@ public final class JoinAdapter {
 		});
 		ScreenManager.detachedJoin(name, headMatchesActive, continueJoin, syncNow);
 		return answered;
+	}
+
+	private static String displayName(SelectedModpackTarget target) {
+		String name = target.manifest().modpackName();
+		return name.isBlank() ? target.flatTarget().modpackId : name;
+	}
+
+	private static void leaveConnecting(ClientHandshakePacketListenerImpl handler, ModpackUpdater updater) {
+		ScreenManager.waiting(updater::cancelFromPlayer);
+		disconnectImmediately(handler);
 	}
 
 	/** Nobody asked for this check and the server demanded nothing, so a stopped check is one logged line: no screen, no disconnect, and the join keeps its course. */
@@ -402,8 +406,7 @@ public final class JoinAdapter {
 			fetched.close();
 			return LoginUpdateResponse.UPDATE_REQUIRED;
 		}
-		String modpackName = selectedTarget.manifest().modpackName();
-		if (modpackName.isBlank()) modpackName = selectedTarget.flatTarget().modpackId;
+		String modpackName = displayName(selectedTarget);
 		List<String> approved = new ArrayList<>(stored.approvedOrigins());
 		if (approved.isEmpty() && stored.origin != null) approved.add(AddressHelpers.formatAddress(stored.origin));
 		ScreenManager.originChange(modpackName, String.join(", ", approved), AddressHelpers.formatAddress(fetched.connection().origin),

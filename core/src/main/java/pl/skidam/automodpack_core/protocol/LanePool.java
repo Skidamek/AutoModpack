@@ -21,7 +21,7 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.utils.Throwables;
 
-/** The pooled lanes of one endpoint: waiters, lane choice, reaping and the refused-connect backoff. */
+/** The pooled lanes of one endpoint: waiters, lane choice, reaping and the refused-connect backoff. The trust verdict and cooldown are per endpoint and survive abort epoch bumps and close. */
 final class LanePool {
 	private static final Logger LOGGER = LogManager.getLogger(LanePool.class);
 
@@ -185,7 +185,10 @@ final class LanePool {
 		}
 	}
 
-	/** Lane i serves waiter i when it has room; an unopened lane waits for one full tile on every open lane. */
+	/**
+	 * Lane i serves waiter i when it has room; an unopened lane waits until every open lane carries one full tile, so
+	 * tiny updates do not pay extra TLS handshakes and packs ramp to all lanes at 4 MiB instead of 16 MiB.
+	 */
 	private Connection pick(int lane, long debit) {
 		if (lanes.isEmpty()) return null;
 		if (lane < lanes.size() && lanes.get(lane).hasRoom(debit)) return lanes.get(lane);

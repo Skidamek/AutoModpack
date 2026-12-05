@@ -36,9 +36,6 @@ public final class JsonLines {
 			this.lineNumber = lineNumber;
 		}
 
-		public int lineNumber() {
-			return lineNumber;
-		}
 	}
 
 	/** Receives one parsed line; an IO failure aborts the read and propagates to the caller. */

@@ -48,7 +48,7 @@ class UpdatePreviewTest {
 		assertEquals(ChangeSet.Kind.ADDED, change(preview, "config/new.json").kind());
 		assertEquals(ChangeSet.Kind.MODIFIED, change(preview, "config/changed.json").kind());
 		assertEquals(ChangeSet.Kind.REMOVED, change(preview, "config/old.json").kind());
-		ChangeSet.Occurrence changed = change(preview, "config/changed.json").primaryOccurrence();
+		ChangeSet.Occurrence changed = change(preview, "config/changed.json").occurrences().get(0);
 		assertEquals("config", changed.contentKind());
 		assertEquals(OTHER_HASH, changed.beforeHash());
 		assertEquals(TARGET_HASH, changed.afterHash());
@@ -70,7 +70,7 @@ class UpdatePreviewTest {
 		assertEquals(ChangeSet.Kind.ADDED, change.kind());
 		assertEquals(List.of("GAME_DIR", "PROJECTION"), change.occurrences().stream().map(ChangeSet.Occurrence::location).toList());
 		assertEquals(9, preview.addedBytes());
-		assertEquals(1, preview.summary().changedFiles());
+		assertEquals(1, preview.changeSet().summary().addedFiles());
 	}
 
 	@Test
@@ -111,7 +111,7 @@ class UpdatePreviewTest {
 		UpdatePreview named = preview.withFeatureManifest(manifest);
 
 		assertEquals(change(preview, "mods/example.jar").kind(), change(named, "mods/example.jar").kind());
-		assertEquals(List.of("main"), change(named, "mods/example.jar").primaryOccurrence().featureIds());
+		assertEquals(List.of("main"), change(named, "mods/example.jar").occurrences().get(0).featureIds());
 		assertEquals("Main feature", named.featureNames().get("main"));
 	}
 

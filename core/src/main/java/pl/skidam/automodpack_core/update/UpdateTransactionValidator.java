@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -18,9 +17,7 @@ import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
-import pl.skidam.automodpack_core.update.UpdatePlan.Operation;
-import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
-import pl.skidam.automodpack_core.update.UpdatePlan.ProjectedFile;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.FileTrees;
@@ -31,6 +28,7 @@ import pl.skidam.automodpack_core.utils.cache.FileCache;
 /** The persisted-file gate of one update transaction: the document parses, every required CAS object is present, the mutable inputs hold, and every path stays confined. */
 final class UpdateTransactionValidator {
 	private final ClientStorage storage;
+	// One commit asks for the same target document again at every gate; rebuilding it rehashes the tree and recomputes the ledger digest.
 	private UpdateTransaction memoTransaction;
 	private PackDocument memoDocument;
 	private SelectedModpackTarget memoResolved;
@@ -60,8 +58,8 @@ final class UpdateTransactionValidator {
 				if (transaction.plan().plannedClientConfig() == null) throw new IOException("Planned client config is missing");
 				if (drift.overlay()) throw new IOException("Client editable overlay changed after planning");
 			}
-			Map<InstanceTree.Key, ProjectedFile> finalState = validateFinalState(transaction.plan().projectedFinalState(), transaction.plan().modpackId());
-			validateOperations(transaction, finalState, fileCache, sources);
+			validateFinalState(transaction.plan().files(), transaction.plan().modpackId());
+			validateOperations(transaction, fileCache, sources);
 			requireDeleteBaselines(transaction);
 		} catch (IOException e) {
 			throw e;
@@ -80,6 +78,10 @@ final class UpdateTransactionValidator {
 		return new MutableInputDrift(configurationChanged(transaction), selectionChanged(transaction), overlayChanged(transaction, cursor, fileCache));
 	}
 
+	/**
+	 * The overlay digest holds only until the transaction's own overlay steps may have run; after its first write the
+	 * operations' classification and final-state check own the overlay, so a digest compare would call its own progress drift.
+	 */
 	private boolean overlayChanged(UpdateTransaction transaction, UpdateJournal.Cursor cursor, FileCache fileCache) throws IOException {
 		if (cursor.started()) return false;
 		return !Objects.equals(transaction.overlayDigest, storage.overlayDigest(transaction.plan().modpackId(), fileCache));
@@ -130,28 +132,38 @@ final class UpdateTransactionValidator {
 		}
 	}
 
-	private void validateOperations(UpdateTransaction transaction, Map<InstanceTree.Key, ProjectedFile> finalState, FileCache fileCache, ValidatedSources sources) throws IOException {
-		Set<InstanceTree.Key> operationKeys = new HashSet<>();
-		Set<Path> operationTargets = new HashSet<>();
-		Operation previous = null;
-		for (Operation operation : transaction.plan().operations()) {
-			if (operation == null || operation.root() == null || operation.operation() == null || operation.relativePath() == null)
-				throw new IOException("Incomplete transaction operation");
-			if (previous != null && Operation.ORDER.compare(previous, operation) >= 0) throw new IOException("Transaction operations are not uniquely ordered");
-			previous = operation;
-			String relative = normalizeOperationPath(operation.relativePath());
-			String overlayPackId = overlayPackId(operation.root(), operation.overlayPackId(), transaction.plan().modpackId());
-			InstanceTree.Key key = new InstanceTree.Key(operation.root(), overlayPackId, relative);
-			if (!operationKeys.add(key)) throw new IOException("Duplicate transaction operation target");
-			Path physicalTarget = validateRootAndPath(operation.root(), relative, overlayPackId);
-			if (!operationTargets.add(physicalTarget)) throw new IOException("Transaction operations alias the same physical target");
-			ProjectedFile projected = finalState.get(key);
-			if (projected == null && operation.root() != Root.PROJECTION) throw new IOException("Operation target is missing from projected final state");
-			switch (operation.operation()) {
-				case INSTALL_OBJECT -> validateInstall(operation, projected, fileCache, sources);
-				case DELETE -> validateDelete(operation, projected);
-			}
+	private void validateOperations(UpdateTransaction transaction, FileCache fileCache, ValidatedSources sources) throws IOException {
+		for (FileEdit operation : transaction.plan().files()) {
+			if (operation == null || operation.root() == null || operation.relativePath() == null) throw new IOException("Incomplete transaction operation");
+			if (!operation.hasWork() || operation.landed()) continue;
+			if (operation.after() == null) validateDelete(operation);
+			else validateInstall(operation, fileCache, sources);
 		}
+	}
+
+	private void validateInstall(FileEdit operation, FileCache fileCache, ValidatedSources sources) throws IOException {
+		validateHash(operation.expectedHash(), "install SHA-1");
+		if (operation.expectedExistingHash() != null) validateHash(operation.expectedExistingHash(), "install expected SHA-1");
+		if (operation.expectedSize() < 0) throw new IOException("Invalid install size");
+		Path source = storage.objectFile(operation.expectedHash()).normalize();
+		boolean valid = sources != null
+				? sources.matches(source, operation.expectedSize(), operation.expectedHash())
+				: FileIntegrity.matchesNamed(source, operation.expectedSize(), operation.expectedHash(), fileCache);
+		if (!source.startsWith(storage.objectsDirectory()) || !valid)
+			throw new IOException("Required CAS object is missing or corrupt: " + operation.expectedHash());
+	}
+
+	/** Every physical delete names its bytes, so a replay can tell already deleted from never there; destination-wins completes one that finds nothing. */
+	private static void requireDeleteBaselines(UpdateTransaction transaction) throws IOException {
+		for (FileEdit operation : transaction.plan().files())
+			if (operation.hasWork() && !operation.landed() && operation.after() == null && operation.root() != Root.PROJECTION
+					&& (!operation.beforeKnown() || operation.expectedExistingHash() == null))
+				throw new IOException("Delete operation has no baseline: " + operation.root() + " " + operation.relativePath());
+	}
+
+	private static void validateDelete(FileEdit operation) throws IOException {
+		if (operation.expectedHash() != null || operation.expectedSize() != -1) throw new IOException("Invalid delete operation metadata");
+		if (operation.expectedExistingHash() != null) validateHash(operation.expectedExistingHash(), "deletion expected SHA-1");
 	}
 
 	private static String overlayPackId(Root root, String explicitPackId, String planModpackId) {
@@ -159,37 +171,10 @@ final class UpdateTransactionValidator {
 		return explicitPackId != null && !explicitPackId.isEmpty() ? explicitPackId : planModpackId;
 	}
 
-	private void validateInstall(Operation operation, ProjectedFile projected, FileCache fileCache, ValidatedSources sources) throws IOException {
-		validateHash(operation.expectedObjectHash(), "install SHA-1");
-		if (operation.expectedExistingHash() != null) validateHash(operation.expectedExistingHash(), "install expected SHA-1");
-		if (operation.expectedSize() < 0 || (projected != null && (!projected.present() || operation.expectedSize() != projected.expectedSize()
-				|| !operation.expectedObjectHash().equalsIgnoreCase(projected.expectedHash()))))
-			throw new IOException("Install operation does not match projected final state");
-		Path source = storage.objectFile(operation.expectedObjectHash()).normalize();
-		boolean valid = sources != null
-				? sources.matches(source, operation.expectedSize(), operation.expectedObjectHash())
-				: FileIntegrity.matchesNamed(source, operation.expectedSize(), operation.expectedObjectHash(), fileCache);
-		if (!source.startsWith(storage.objectsDirectory()) || !valid)
-			throw new IOException("Required CAS object is missing or corrupt: " + operation.expectedObjectHash());
-	}
-
-	private static void requireDeleteBaselines(UpdateTransaction transaction) throws IOException {
-		for (Operation operation : transaction.plan().operations())
-			if (operation.operation() == OperationType.DELETE && operation.root() != Root.PROJECTION && operation.expectedExistingHash() == null)
-				throw new IOException("Delete operation has no baseline: " + operation.root() + " " + operation.relativePath());
-	}
-
-	private static void validateDelete(Operation operation, ProjectedFile projected) throws IOException {
-		if (operation.expectedObjectHash() != null || operation.expectedSize() != -1 || (projected != null && projected.present()))
-			throw new IOException("Invalid delete operation metadata");
-		if (operation.expectedExistingHash() != null) validateHash(operation.expectedExistingHash(), "deletion expected SHA-1");
-	}
-
-	Map<InstanceTree.Key, ProjectedFile> validateFinalState(List<ProjectedFile> entries, String modpackId) throws IOException {
-		Map<InstanceTree.Key, ProjectedFile> finalState = new LinkedHashMap<>();
+	private void validateFinalState(List<FileEdit> entries, String modpackId) throws IOException {
 		Set<Path> physicalTargets = new HashSet<>();
 		InstanceTree.Key previous = null;
-		for (ProjectedFile entry : entries) {
+		for (FileEdit entry : entries) {
 			if (entry == null || entry.root() == null) throw new IOException("Incomplete projected final-state entry");
 			String relative = normalizeOperationPath(entry.relativePath());
 			String overlayPack = overlayPackId(entry.root(), entry.overlayPackId(), modpackId);
@@ -198,16 +183,15 @@ final class UpdateTransactionValidator {
 			InstanceTree.Key key = new InstanceTree.Key(entry.root(), overlayPack, relative);
 			if (previous != null && InstanceTree.Key.ORDER.compare(previous, key) >= 0) throw new IOException("Projected final state is not uniquely ordered");
 			previous = key;
-			if (entry.present()) {
+			if (entry.after() != null) {
 				validateHash(entry.expectedHash(), "projected SHA-1");
 				if (entry.expectedSize() < 0) throw new IOException("Invalid projected file size");
 			} else if (entry.expectedHash() != null || entry.expectedSize() != -1) throw new IOException("Projected absence has file metadata");
-			finalState.put(key, entry);
 		}
-		return finalState;
 	}
 
-	private static FileTrees.RootTrust rootTrust(Root root) {
+	/** The game directory is the player's own and may be relocated; app-owned roots must never redirect. */
+	static FileTrees.RootTrust rootTrust(Root root) {
 		return root == Root.GAME_DIR ? FileTrees.RootTrust.PLAYER_CONFIGURED : FileTrees.RootTrust.MANAGED;
 	}
 
@@ -242,6 +226,7 @@ final class UpdateTransactionValidator {
 		return ((drive >= 'a' && drive <= 'z') || (drive >= 'A' && drive <= 'Z')) && colon == ':' && (separator == '/' || separator == '\\');
 	}
 
+	/** A path LogicalPath.normalize would return unchanged: relative, forward slashes, no dot segment, ASCII only, so no platform-specific path syntax can make Path.normalize disagree. */
 	private static boolean isCanonicalOperationPath(String path) {
 		int segmentStart = 0;
 		for (int i = 0; i <= path.length(); i++) {

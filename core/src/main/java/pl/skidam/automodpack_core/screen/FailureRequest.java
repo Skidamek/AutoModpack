@@ -51,10 +51,6 @@ public record FailureRequest(Throwable cause, String messageKey, List<Object> me
 		return List.copyOf(lines);
 	}
 
-	public static FailureRequest internal(Throwable cause) {
-		return of(cause, "automodpack.error.internal", FailureCategory.INTERNAL, FailureDestination.CURRENT_SCREEN, null);
-	}
-
 	public Object[] translationArguments() {
 		return messageArguments.toArray();
 	}

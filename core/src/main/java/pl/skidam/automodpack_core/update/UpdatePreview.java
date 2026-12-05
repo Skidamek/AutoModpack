@@ -13,7 +13,6 @@ import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.ResolvedSelection;
 import pl.skidam.automodpack_core.update.UpdatePlan.Conflict;
-import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
 import pl.skidam.automodpack_core.update.UpdatePlan.RestartReason;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 
@@ -29,8 +28,8 @@ public final class UpdatePreview {
 	private final List<String> unownedLocalMods;
 	private final Long remainingWireBytes;
 
-	private UpdatePreview(UpdatePlan decision, GroupConsequences groupConsequences, String patchNotes,
-			List<JournalEntry> journal, Mode mode, ChangeSet changeSet, Map<String, String> featureNames, List<String> unownedLocalMods, Long remainingWireBytes) {
+	private UpdatePreview(UpdatePlan decision, GroupConsequences groupConsequences, String patchNotes, List<JournalEntry> journal, Mode mode, ChangeSet changeSet,
+			Map<String, String> featureNames, List<String> unownedLocalMods, Long remainingWireBytes) {
 		this.decision = Objects.requireNonNull(decision, "reconciliation decision");
 		this.changeSet = Objects.requireNonNull(changeSet, "reconciliation consequences");
 		this.groupConsequences = Objects.requireNonNull(groupConsequences, "group consequences");
@@ -42,8 +41,7 @@ public final class UpdatePreview {
 		this.remainingWireBytes = remainingWireBytes;
 	}
 
-	public static UpdatePreview create(UpdatePlan decision, ResolvedSelection selection, Mode mode, String patchNotes,
-			List<JournalEntry> journal) {
+	public static UpdatePreview create(UpdatePlan decision, ResolvedSelection selection, Mode mode, String patchNotes, List<JournalEntry> journal) {
 		Objects.requireNonNull(decision, "reconciliation decision");
 		GroupConsequences consequences = selection == null
 				? new GroupConsequences(Set.of(), Set.of(), Set.of())
@@ -51,7 +49,7 @@ public final class UpdatePreview {
 		return new UpdatePreview(decision, consequences, patchNotes, journal, mode, decision.consequences(), Map.of(), List.of(), null);
 	}
 
-	/** Picks this pack will not install: groups that vanished and groups this platform cannot install. The preview calls both "no longer available". */
+	/** Picks this pack will not install: groups that vanished and groups this platform cannot install. */
 	private static Set<String> uninstalledRequests(ResolvedSelection selection) {
 		Set<String> lost = new TreeSet<>(selection.staleGroups());
 		lost.addAll(selection.requestedUnavailableGroups());
@@ -88,8 +86,8 @@ public final class UpdatePreview {
 	/** The complete file set the decision would leave on disk, for the browser's Show all files view. */
 	public ChangeSet finalContents() {
 		List<ChangeSet.Change> changes = new ArrayList<>();
-		for (UpdatePlan.ProjectedFile file : decision.projectedFinalState()) {
-			if (!file.present()) continue;
+		for (UpdatePlan.FileEdit file : decision.files()) {
+			if (file.after() == null) continue;
 			String location = file.root().name() + (file.overlayPackId().isEmpty() ? "" : ":" + file.overlayPackId());
 			changes.add(new ChangeSet.Change(file.relativePath(), ChangeSet.Kind.PRESERVED,
 					List.of(new ChangeSet.Occurrence(location, file.relativePath(), file.expectedSize(), null, null, file.expectedHash(), null, List.of(), List.of()))));
@@ -144,12 +142,10 @@ public final class UpdatePreview {
 				changes.add(change);
 				continue;
 			}
-			List<ChangeSet.Occurrence> occurrences = change.occurrences().stream()
-					.map(occurrence -> new ChangeSet.Occurrence(occurrence.location(), occurrence.logicalPath(), occurrence.size(), occurrence.beforeSize(), occurrence.beforeHash(), occurrence.afterHash(),
-							occurrence.contentKind(), owners,
-							occurrence.references()))
-					.toList();
-			changes.add(new ChangeSet.Change(change.logicalPath(), change.kind(), occurrences));
+			changes.add(new ChangeSet.Change(change.logicalPath(), change.kind(), change.occurrences().stream()
+					.map(occurrence -> new ChangeSet.Occurrence(occurrence.location(), occurrence.logicalPath(), occurrence.size(), occurrence.beforeSize(), occurrence.beforeHash(),
+							occurrence.afterHash(), occurrence.contentKind(), owners, occurrence.references()))
+					.toList()));
 		}
 		return new UpdatePreview(decision, groupConsequences, patchNotes, journal, mode, ChangeSet.of(changes, changeSet.effects()), names, unownedLocalMods, remainingWireBytes);
 	}
@@ -179,14 +175,8 @@ public final class UpdatePreview {
 
 	public long uncachedAcquisitionBytes() {
 		if (remainingWireBytes != null) return remainingWireBytes;
-		return decision.operations().stream()
-				.filter(operation -> operation.operation() == OperationType.INSTALL_OBJECT && operation.root() == Root.PROJECTION)
-				.mapToLong(UpdatePlan.Operation::expectedSize).sum();
-	}
-
-	public Summary summary() {
-		ChangeSet.Summary summary = changeSet.summary();
-		return new Summary(summary.addedFiles() + summary.modifiedFiles(), summary.removedFiles(), summary.preservedFiles(), summary.unsafeFiles(), summary.effectCount());
+		return decision.files().stream().filter(file -> file.root() == Root.PROJECTION && file.after() != null && file.hasWork() && !file.landed())
+				.mapToLong(file -> file.after().size()).sum();
 	}
 
 	public String latestPatchNotes() {
@@ -199,16 +189,10 @@ public final class UpdatePreview {
 
 	/** In-game restart demand for this preview. Preload never shows this screen. */
 	public RestartDemand restartDemand() {
-		return RestartPolicy.inGame(decision.restartReasons(), changedOrRemovedPaths());
-	}
-
-	private List<String> changedOrRemovedPaths() {
 		List<String> paths = new ArrayList<>();
-		for (ChangeSet.Change change : changeSet.changes()) {
-			if (change.kind() == ChangeSet.Kind.ADDED || change.kind() == ChangeSet.Kind.MODIFIED || change.kind() == ChangeSet.Kind.REMOVED)
-				paths.add(change.logicalPath());
-		}
-		return paths;
+		for (ChangeSet.Change change : changeSet.changes())
+			if (change.kind() == ChangeSet.Kind.ADDED || change.kind() == ChangeSet.Kind.MODIFIED || change.kind() == ChangeSet.Kind.REMOVED) paths.add(change.logicalPath());
+		return RestartPolicy.inGame(decision.restartReasons(), paths);
 	}
 
 	public List<Conflict> conflicts() {
@@ -216,14 +200,9 @@ public final class UpdatePreview {
 	}
 
 	private long bytesOf(ChangeSet.Kind kind) {
-		return changeSet.changes().stream().filter(change -> change.kind() == kind).mapToLong(UpdatePreview::largestOccurrence).sum();
+		return changeSet.changes().stream().filter(change -> change.kind() == kind)
+				.mapToLong(change -> change.occurrences().stream().mapToLong(ChangeSet.Occurrence::size).max().orElse(0)).sum();
 	}
-
-	private static long largestOccurrence(ChangeSet.Change change) {
-		return change.occurrences().stream().mapToLong(ChangeSet.Occurrence::size).max().orElse(0);
-	}
-
-	public record Summary(int changedFiles, int removedFiles, int preservedFiles, int unsafeFiles, int otherEffects) {}
 
 	public record GroupConsequences(Set<String> resolvedGroups, Set<String> staleGroups, Set<String> newGroups) {
 		public GroupConsequences {

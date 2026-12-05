@@ -41,7 +41,7 @@ import pl.skidam.automodpack_core.utils.DurableFiles;
 import pl.skidam.automodpack_core.utils.OsPaths;
 
 public final class ConfigTools {
-	/** The custom JSON shapes registered on {@link #GSON}; the same set defines which types key-reflection may not inspect. */
+	/** The custom JSON shapes registered on {@link #GSON}. */
 	private static final Map<Class<?>, Object> CUSTOM_JSON_ADAPTERS = Map.of(InetSocketAddress.class, new InetSocketAddressTypeAdapter(), ConnectionJsons.ConnectionInfo.class,
 			new ConnectionInfoTypeAdapter(), ConnectionJsons.CertificateTrustEntry.class, new CertificateTrustEntryTypeAdapter());
 
@@ -74,8 +74,7 @@ public final class ConfigTools {
 	}
 
 	public static <T> Optional<T> read(Path path, Class<T> type) {
-		if (!Files.isRegularFile(path)) return Optional.empty();
-		return Optional.of(deserialize(readTree(path, type), type, GSON));
+		return read(path, type, ignored -> {});
 	}
 
 	/**
@@ -138,8 +137,6 @@ public final class ConfigTools {
 		}
 		try {
 			return Optional.of(fromFields.apply(readDocument(path, type, description)));
-		} catch (IOException e) {
-			throw e;
 		} catch (RuntimeException e) {
 			return discardUnusable(path, description, e, fate);
 		}

@@ -15,7 +15,7 @@ import pl.skidam.automodpack_core.utils.DownloadSource;
  * measured; the screen hides the stat instead of failing the review over it.
  */
 public record ReviewPayload(SelectedModpackTarget target, ChangeSet catalogue, List<JournalEntry> patchNotes, String origin, List<String> unverifiedJarPaths,
-		SourceCounts sourceCounts, List<String> firstInstallLocalModPaths, OptionalLong uncachedTargetBytes, boolean keepExistingMods, boolean launchWritesUnverified, Set<DownloadSource.Provider> unreachableProviders,
+		List<String> firstInstallLocalModPaths, OptionalLong uncachedTargetBytes, boolean keepExistingMods, boolean launchWritesUnverified, Set<DownloadSource.Provider> unreachableProviders,
 		ReviewConsent actions) {
 
 	public ReviewPayload {

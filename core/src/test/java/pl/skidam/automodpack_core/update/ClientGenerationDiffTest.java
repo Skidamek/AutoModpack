@@ -27,9 +27,7 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileKey;
-import pl.skidam.automodpack_core.update.UpdatePlan.Operation;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
-import pl.skidam.automodpack_core.update.UpdatePlan.ProjectedFile;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.ImmutableFiles;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
@@ -67,13 +65,13 @@ class ClientGenerationDiffTest {
 			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(fixture.storage(), join(fixture.target()), cache, null, request -> {});
 			assertEquals(ClientGenerationDiff.Verdict.UPDATE, observed.verdict());
 			assertTrue(observed.projectionChanged());
-			assertTrue(observed.paths().drift().contains(new FileKey(Root.PROJECTION, MOD)));
+			assertTrue(observed.drift().contains(new FileKey(Root.PROJECTION, MOD)));
 			assertEquals(1, FileCache.computedHashCount(), "only the changed projection file is read");
 		}
 	}
 
 	@Test
-	void anExtraProjectionNameIsUnknownAndAJunkNameIsNot() throws Exception {
+	void anExtraProjectionNameIsObservedAndAJunkNameIsNot() throws Exception {
 		Fixture fixture = install();
 		try (FileCache cache = FileCache.open(fixture.storage().fileCacheFile())) {
 			Files.createDirectories(fixture.storage().activePath("config"));
@@ -81,8 +79,7 @@ class ClientGenerationDiffTest {
 			Files.writeString(fixture.storage().activePath("mods/.DS_Store"), "litter", StandardCharsets.UTF_8);
 			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(fixture.storage(), join(fixture.target()), cache, null, request -> {});
 			assertEquals(ClientGenerationDiff.Verdict.UPDATE, observed.verdict());
-			assertTrue(observed.paths().unknownNames().contains(new FileKey(Root.PROJECTION, "config/player-extra.toml")));
-			assertFalse(observed.paths().unknownNames().contains(new FileKey(Root.PROJECTION, "mods/.DS_Store")));
+			assertNotNull(observed.files().get(new FileKey(Root.PROJECTION, "config/player-extra.toml")));
 			assertNull(observed.files().get(new FileKey(Root.PROJECTION, "mods/.DS_Store")));
 		}
 	}
@@ -129,7 +126,6 @@ class ClientGenerationDiffTest {
 		try (FileCache cache = FileCache.open(fixture.storage().fileCacheFile())) {
 			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(fixture.storage(), join(fixture.target()), cache, null, request -> {});
 			observed = ClientGenerationDiff.reconcile(fixture.storage(), observed, cache);
-			assertEquals(1, observed.repairs().size());
 		}
 		assertEquals("observed config", Files.readString(fixture.storage().gamePath(CONFIG), StandardCharsets.UTF_8));
 		List<ClientStateJournal.Snapshot> entries = ClientStateJournal.open(fixture.storage()).entries();
@@ -155,45 +151,36 @@ class ClientGenerationDiffTest {
 	void editableFilesAreNeverDriftAndTheirEditIsCapturedAsOverlay() throws Exception {
 		Fixture fixture = installEditable();
 		Files.writeString(fixture.storage().gamePath(EDITABLE), "player edit", StandardCharsets.UTF_8);
-		try (FileCache cache = FileCache.open(fixture.storage().fileCacheFile())) {
-			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(fixture.storage(), join(fixture.target()), cache, null, request -> {});
+		try (FileCache cache = FileCache.open(fixture.storage().fileCacheFile()); var modCache = ModFileCache.open(fixture.storage().modCacheFile())) {
+			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(fixture.storage(), plan(fixture.target()), cache, modCache, request -> {});
 			assertEquals(ClientGenerationDiff.Verdict.CURRENT, observed.verdict());
-			assertFalse(observed.paths().drift().contains(new FileKey(Root.GAME_DIR, EDITABLE)));
+			assertFalse(observed.drift().contains(new FileKey(Root.GAME_DIR, EDITABLE)));
 			observed = ClientGenerationDiff.reconcile(fixture.storage(), observed, cache);
 			assertEquals("player edit", Files.readString(fixture.storage().overlayFile(fixture.target().manifest().modpackId(), EDITABLE), StandardCharsets.UTF_8));
 		}
 	}
 
 	@Test
-	void aMissingMarkerForcesFullModeAndTheCommittedTreeStillDrivesTheVerdict() throws Exception {
+	void aMissingRuntimeFileDoesNotChangeTheCommittedVerdict() throws Exception {
 		Fixture fixture = install();
 		Files.deleteIfExists(fixture.storage().runtimeFile());
 		try (FileCache cache = FileCache.open(fixture.storage().fileCacheFile())) {
 			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(fixture.storage(), join(fixture.target()), cache, null, request -> {});
-			assertEquals(ClientGenerationDiff.Mode.FULL, observed.mode());
-			assertTrue(observed.doubts().contains(ClientGenerationDiff.Doubt.MARKER_ABSENT));
 			assertEquals(ClientGenerationDiff.Verdict.CURRENT, observed.verdict());
 		}
 	}
 
 	@Test
-	void aDetachedPackAndAPendingJournalBothForceFullMode() throws Exception {
+	void aPendingJournalIsObservedWithoutChangingTheVerdict() throws Exception {
 		Fixture fixture = install();
-		fixture.storage().setDetached(fixture.target().manifest().modpackId(), true);
-		try (FileCache cache = FileCache.open(fixture.storage().fileCacheFile())) {
-			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(fixture.storage(), join(fixture.target()), cache, null, request -> {});
-			assertEquals(ClientGenerationDiff.Mode.FULL, observed.mode());
-			assertTrue(observed.doubts().contains(ClientGenerationDiff.Doubt.DETACHED));
-		}
-		fixture.storage().setDetached(fixture.target().manifest().modpackId(), false);
 		UpdatePlan plan = UpdateTestFixtures.plan(fixture.target(), List.of(
-				new Operation(Root.PROJECTION, MOD, OperationType.INSTALL_OBJECT, fixture.modHash(), fixture.modBytes().length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, MOD, true, fixture.modHash(), fixture.modBytes().length)));
+				PlanRows.operation(Root.PROJECTION, MOD, OperationType.INSTALL_OBJECT, fixture.modHash(), fixture.modBytes().length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, MOD, true, fixture.modHash(), fixture.modBytes().length)));
 		new UpdateJournal(fixture.storage()).write(UpdateTestFixtures.createTransaction(fixture.storage(), plan, fixture.target()));
 		try (FileCache cache = FileCache.open(fixture.storage().fileCacheFile())) {
 			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(fixture.storage(), join(fixture.target()), cache, null, request -> {});
-			assertEquals(ClientGenerationDiff.Mode.FULL, observed.mode());
-			assertTrue(observed.doubts().contains(ClientGenerationDiff.Doubt.PENDING_JOURNAL));
+			assertNotNull(observed.pending().pending());
+			assertEquals(ClientGenerationDiff.Verdict.CURRENT, observed.verdict());
 		}
 	}
 
@@ -212,12 +199,12 @@ class ClientGenerationDiffTest {
 		flat.contentToken = "1".repeat(40);
 		SelectedModpackTarget target = target(storage, flat);
 		UpdatePlan plan = UpdateTestFixtures.plan(target, List.of(
-				new Operation(Root.PROJECTION, CONFIG, OperationType.INSTALL_OBJECT, configHash, config.length, null),
-				new Operation(Root.PROJECTION, MOD, OperationType.INSTALL_OBJECT, modHash, mod.length, null),
-				new Operation(Root.GAME_DIR, CONFIG, OperationType.INSTALL_OBJECT, configHash, config.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, CONFIG, true, configHash, config.length),
-						new ProjectedFile(Root.PROJECTION, MOD, true, modHash, mod.length),
-						new ProjectedFile(Root.GAME_DIR, CONFIG, true, configHash, config.length)));
+				PlanRows.operation(Root.PROJECTION, CONFIG, OperationType.INSTALL_OBJECT, configHash, config.length, null),
+				PlanRows.operation(Root.PROJECTION, MOD, OperationType.INSTALL_OBJECT, modHash, mod.length, null),
+				PlanRows.operation(Root.GAME_DIR, CONFIG, OperationType.INSTALL_OBJECT, configHash, config.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, CONFIG, true, configHash, config.length),
+						PlanRows.projected(Root.PROJECTION, MOD, true, modHash, mod.length),
+						PlanRows.projected(Root.GAME_DIR, CONFIG, true, configHash, config.length)));
 		assertTrue(UpdateTestFixtures.commit(storage, plan, target) instanceof UpdateCommit.Applied);
 		return new Fixture(storage, target, modHash, mod, configHash);
 	}
@@ -232,10 +219,10 @@ class ClientGenerationDiffTest {
 		flat.contentToken = "2".repeat(40);
 		SelectedModpackTarget target = target(storage, flat);
 		UpdatePlan plan = UpdateTestFixtures.plan(target, List.of(
-				new Operation(Root.PROJECTION, EDITABLE, OperationType.INSTALL_OBJECT, hash, config.length, null),
-				new Operation(Root.GAME_DIR, EDITABLE, OperationType.INSTALL_OBJECT, hash, config.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, EDITABLE, true, hash, config.length),
-						new ProjectedFile(Root.GAME_DIR, EDITABLE, true, hash, config.length)));
+				PlanRows.operation(Root.PROJECTION, EDITABLE, OperationType.INSTALL_OBJECT, hash, config.length, null),
+				PlanRows.operation(Root.GAME_DIR, EDITABLE, OperationType.INSTALL_OBJECT, hash, config.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, EDITABLE, true, hash, config.length),
+						PlanRows.projected(Root.GAME_DIR, EDITABLE, true, hash, config.length)));
 		assertTrue(UpdateTestFixtures.commit(storage, plan, target) instanceof UpdateCommit.Applied);
 		return new Fixture(storage, target, hash, config, hash);
 	}

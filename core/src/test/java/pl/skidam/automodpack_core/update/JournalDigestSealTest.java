@@ -19,9 +19,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
-import pl.skidam.automodpack_core.update.UpdatePlan.Operation;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
-import pl.skidam.automodpack_core.update.UpdatePlan.ProjectedFile;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 
 /** The plan seal: old journals replay without one, a mismatching new journal is set aside, and rc.7 stays unreadable. */
@@ -92,8 +90,8 @@ class JournalDigestSealTest {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		String hash = UpdateTestFixtures.store(storage, BYTES);
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, MOD, "mod", false, hash, BYTES.length);
-		UpdatePlan plan = UpdateTestFixtures.plan(target, List.of(new Operation(Root.PROJECTION, MOD, OperationType.INSTALL_OBJECT, hash, BYTES.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, MOD, true, hash, BYTES.length)));
+		UpdatePlan plan = UpdateTestFixtures.plan(target, List.of(PlanRows.operation(Root.PROJECTION, MOD, OperationType.INSTALL_OBJECT, hash, BYTES.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, MOD, true, hash, BYTES.length)));
 		return new Fixture(storage, target, plan);
 	}
 }

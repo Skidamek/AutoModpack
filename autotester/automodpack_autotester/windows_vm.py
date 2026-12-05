@@ -19,7 +19,7 @@ from typing import Any
 
 from .bridge import BridgeClient
 from .config import Target
-from .hmc import profile_args
+from .hmc import offline_account_files, profile_args
 from .process import PortReservation
 from .provider import Capabilities, LocalServer, ServerProcess
 
@@ -406,10 +406,10 @@ class WindowsVmClient:
             "hmc.launcher.crash-report-watcher=true\n"
             "hmc.jline.enabled=false\n"
             "hmc.xvfb.check=false\n"
-            f"hmc.offline.username={player_name}\n"
-            f"hmc.offline.uuid={player_uuid}\n"
         )
         self._write_win_text(agent, rf"{self._guest_appdata}\headlessmc\config.properties", props)
+        for rel, text in offline_account_files(player_name, player_uuid).items():
+            self._write_win_text(agent, rf"{self._guest_appdata}\headlessmc\{rel.replace('/', chr(92))}", text)
 
     def _ensure_guest_profile(self, agent: AgentRpcClient) -> None:
         with _GUEST_PREP_LOCK:
@@ -462,7 +462,6 @@ class WindowsVmClient:
             r"C:\amp\hmc.exe",
             "launch",
             *profile_args(self.target),
-            "--offline",
             "-lwjgl",
             "--jvm",
             " ".join(jvm_args),

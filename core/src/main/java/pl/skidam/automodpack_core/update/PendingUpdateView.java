@@ -12,7 +12,6 @@ import java.util.TreeSet;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
-import pl.skidam.automodpack_core.config.TomlConfigs;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
@@ -39,8 +38,7 @@ public final class PendingUpdateView {
 
 	/** Observes the journal once; every answer this instance gives is that observation. */
 	public static PendingUpdateView observe(ClientStorage storage) throws IOException {
-		Objects.requireNonNull(storage, "storage");
-		return new PendingUpdateView(storage, new UpdateJournal(storage).observe());
+		return new PendingUpdateView(Objects.requireNonNull(storage, "storage"), new UpdateJournal(storage).observe());
 	}
 
 	public UpdateJournal.Cursor journal() {
@@ -82,27 +80,22 @@ public final class PendingUpdateView {
 	/** The projection rows a started transaction already published, or empty when no mutation started. */
 	public Map<String, UpdatePlan.FileState> stagedProjectionFiles() throws IOException {
 		UpdateTransaction pending = pending();
-		if (!started() || pending == null || pending.plan().projectedFinalState() == null) return Map.of();
+		if (!started() || pending == null || pending.plan().files() == null) return Map.of();
 		Map<String, UpdatePlan.FileState> files = new LinkedHashMap<>();
-		for (UpdatePlan.ProjectedFile projected : pending.plan().projectedFinalState()) {
-			if (projected == null || projected.root() != UpdatePlan.Root.PROJECTION || !projected.present()) continue;
+		for (UpdatePlan.FileEdit projected : pending.plan().files()) {
+			if (projected == null || projected.root() != UpdatePlan.Root.PROJECTION || projected.after() == null) continue;
 			if (!HashUtils.isSha1(projected.expectedHash()) || projected.expectedSize() < 0) throw new IOException("Pending projection file metadata is invalid");
 			files.put(LogicalPath.normalize(projected.relativePath()), new UpdatePlan.FileState(projected.expectedHash(), projected.expectedSize(), true));
 		}
 		return Collections.unmodifiableMap(files);
 	}
 
-	/** The live states the pending transaction already owns, keyed by normalized path. */
-	public Map<String, List<UpdatePlan.FileState>> pendingGameStates() throws IOException {
-		if (pendingGameStates == null) pendingGameStates = readPendingGameStates(pending());
-		return pendingGameStates;
-	}
-
 	/** Returns whether the observed live state is one of the states already owned by a pending transaction. */
 	public boolean matchesPendingGameState(String relativePath, UpdatePlan.FileState observed) throws IOException {
 		if (pending() == null || observed == null) return false;
 		String relative = LogicalPath.normalize(relativePath);
-		return pendingGameStates().getOrDefault(relative, List.of()).stream().anyMatch(expected -> expected.regularFile() == observed.regularFile()
+		if (pendingGameStates == null) pendingGameStates = readPendingGameStates(pending());
+		return pendingGameStates.getOrDefault(relative, List.of()).stream().anyMatch(expected -> expected.regularFile() == observed.regularFile()
 				&& expected.size() == observed.size() && Objects.equals(expected.sha1(), observed.sha1()));
 	}
 
@@ -112,7 +105,7 @@ public final class PendingUpdateView {
 		if (pending == null) return Set.of();
 		try {
 			TreeSet<String> paths = new TreeSet<>();
-			for (UpdatePlan.ProjectedFile projected : pending.plan().projectedFinalState())
+			for (UpdatePlan.FileEdit projected : pending.plan().files())
 				if (projected != null && projected.root() == UpdatePlan.Root.GAME_DIR) paths.add(LogicalPath.normalize(projected.relativePath()));
 			return Collections.unmodifiableSet(paths);
 		} catch (RuntimeException e) {
@@ -130,15 +123,7 @@ public final class PendingUpdateView {
 	/** The launcher switch the pending transaction still owes, or null. */
 	public LauncherVersionSwapper.Switch owedLauncherSwitch(ModpackJsons.ModpackContentFields target) {
 		UpdateTransaction pending = pending();
-		if (!started() || pending == null) return null;
-		return pending.plan().launcherSwitch(target);
-	}
-
-	/** The same rebase over the config currently persisted, for callers that did not read it already. */
-	public ClientConfigJsons.ClientConfigFieldsV3 logicalConfig(ClientConfigJsons.ClientConfigFieldsV3 current) throws IOException {
-		ClientConfigJsons.ClientConfigFieldsV3 persisted = TomlConfigs.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
-				.orElseGet(ClientConfigJsons.ClientConfigFieldsV3::new);
-		return logicalConfig(current, persisted);
+		return !started() || pending == null ? null : pending.plan().launcherSwitch(target);
 	}
 
 	/**
@@ -154,38 +139,31 @@ public final class PendingUpdateView {
 		return persisted.rebase(pending.expectedClientConfig, pending.plan().plannedClientConfig());
 	}
 
+	private static UpdatePlan.FileState state(UpdatePlan.Content content) {
+		return content == null ? new UpdatePlan.FileState(null, -1, false) : new UpdatePlan.FileState(content.sha1(), content.size(), true);
+	}
+
 	private static Map<String, List<UpdatePlan.FileState>> readPendingGameStates(UpdateTransaction pending) throws IOException {
-		if (pending == null || pending.plan().projectedFinalState() == null) return Map.of();
+		if (pending == null || pending.plan().files() == null) return Map.of();
 		Map<String, List<UpdatePlan.FileState>> states = new LinkedHashMap<>();
 		try {
-			for (UpdatePlan.ProjectedFile projected : pending.plan().projectedFinalState()) {
-				if (projected == null || projected.root() != UpdatePlan.Root.GAME_DIR) continue;
-				String relative = LogicalPath.normalize(projected.relativePath());
-				UpdatePlan.FileState state = projected.present()
-						? new UpdatePlan.FileState(projected.expectedHash(), projected.expectedSize(), true)
-						: new UpdatePlan.FileState(null, -1, false);
-				states.computeIfAbsent(relative, ignored -> new ArrayList<>()).add(state);
-			}
-			if (pending.plan().baselineCaptures() != null) {
-				for (UpdatePlan.BaselineCapture capture : pending.plan().baselineCaptures()) {
-					if (capture == null || capture.root() != UpdatePlan.Root.GAME_DIR) continue;
-					String relative = LogicalPath.normalize(capture.relativePath());
-					UpdatePlan.FileState state = capture.absent()
-							? new UpdatePlan.FileState(null, -1, false)
-							: new UpdatePlan.FileState(capture.expectedHash(), capture.expectedSize(), true);
-					states.computeIfAbsent(relative, ignored -> new ArrayList<>()).add(state);
-				}
+			for (UpdatePlan.FileEdit file : pending.plan().files()) {
+				if (file == null || file.root() != UpdatePlan.Root.GAME_DIR) continue;
+				String relative = LogicalPath.normalize(file.relativePath());
+				List<UpdatePlan.FileState> owned = states.computeIfAbsent(relative, ignored -> new ArrayList<>());
+				if (file.beforeKnown()) owned.add(state(file.before()));
+				owned.add(state(file.after()));
 			}
 		} catch (RuntimeException e) {
 			throw new IOException("Pending managed live paths are invalid", e);
 		}
 		Map<String, List<UpdatePlan.FileState>> immutable = new LinkedHashMap<>();
-		for (Map.Entry<String, List<UpdatePlan.FileState>> entry : states.entrySet()) immutable.put(entry.getKey(), List.copyOf(entry.getValue()));
+		for (var entry : states.entrySet()) immutable.put(entry.getKey(), List.copyOf(entry.getValue()));
 		return Collections.unmodifiableMap(immutable);
 	}
 
 	private ModpackJsons.ModpackContentFields resolveStagedTarget(UpdateTransaction pending) throws IOException {
-		if (!isProjectionTransaction(pending) || pending.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE) return null;
+		if (pending == null || pending.purpose == null || pending.plan().files() == null || pending.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE) return null;
 		if (pending.plan().packTarget().contentToken() == null) throw new IOException("Pending projection target generation is missing");
 		try {
 			PackDocument document = new ClientGenerationStore(storage).document(pending);
@@ -194,9 +172,5 @@ public final class PendingUpdateView {
 		} catch (RuntimeException e) {
 			throw new IOException("Staged client projection target is invalid", e);
 		}
-	}
-
-	private static boolean isProjectionTransaction(UpdateTransaction transaction) {
-		return transaction != null && transaction.purpose != null && transaction.plan().projectedFinalState() != null;
 	}
 }

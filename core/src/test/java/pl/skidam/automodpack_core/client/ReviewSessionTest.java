@@ -194,7 +194,7 @@ class ReviewSessionTest {
 	@Test
 	void launchConsentIsStagedUntilAnApplyCommits() throws Exception {
 		Harness harness = harness(false);
-		String modpackId = harness.updater().apply().target().manifest().modpackId();
+		String modpackId = harness.modpackId();
 
 		harness.actions().setLaunchWritesUnverified().accept(true);
 		assertFalse(LaunchApplyState.allowsUnverifiedLaunchWrites(harness.storage(), modpackId), "an unconfirmed tick is not consent");
@@ -223,10 +223,10 @@ class ReviewSessionTest {
 	}
 
 	private static PreviewPayload payload(boolean writesUnverifiedJar, boolean launchWritesUnverified) {
-		return new PreviewPayload(null, "", "", writesUnverifiedJar ? 1 : 0, null, List.of(), null, launchWritesUnverified, Set.of(), null, () -> {}, () -> {});
+		return new PreviewPayload(null, "", "", writesUnverifiedJar ? 1 : 0, null, List.of(), launchWritesUnverified, Set.of(), null, () -> {}, () -> {});
 	}
 
-	private record Harness(ModpackUpdater updater, ReviewSession review, ReviewConsent actions, ClientStorage storage) {}
+	private record Harness(ModpackUpdater updater, ReviewSession review, ReviewConsent actions, ClientStorage storage, String modpackId) {}
 
 	/** Records the screen seam so a wait episode cannot silently outlive the engine in these tests. */
 	private static final class RecordingScreens implements ScreenService {
@@ -306,8 +306,8 @@ class ReviewSessionTest {
 		ConnectionJsons.ConnectionInfo connection = liveConnection
 				? new ConnectionJsons.ConnectionInfo(InetSocketAddress.createUnresolved("127.0.0.1", 25565), InetSocketAddress.createUnresolved("127.0.0.1", 25565), ModpackConnectionMode.HTTP, null)
 				: null;
-		ModpackUpdater updater = new ModpackUpdater(storage, TestEnvironment.noopLoader(), target, connection == null ? ModpackUpdater.Source.offline() : ModpackUpdater.Source.live(connection, null, null));
-		return new Harness(updater, updater.reviewSession(), updater.reviewConsent(), storage);
+		ModpackUpdater updater = new ModpackUpdater(storage, TestEnvironment.noopLoader(), target, connection == null ? ModpackUpdater.Source.offline() : ModpackUpdater.Source.live(connection, null));
+		return new Harness(updater, updater.reviewSession(), updater.reviewConsent(), storage, target.manifest().modpackId());
 	}
 
 	private static void awaitTrue(BooleanSupplier condition) throws InterruptedException {

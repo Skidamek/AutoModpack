@@ -20,6 +20,7 @@ import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.generation.ContentRef;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.update.UpdatePlan.*;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 
 /** Which of the server's deletions a sync applies: all on first install and switch, only unseen ones on an update of the same pack. */
 class ServerTombstonePlanTest {
@@ -35,7 +36,7 @@ class ServerTombstonePlanTest {
 
 		assertDeleted(plan, "mods/old.jar");
 		assertDeleted(plan, "config/old.toml");
-		assertTrue(plan.preservations().stream().allMatch(preservation -> preservation.proof() == PreservationProof.SERVER_LEDGER));
+		assertTrue(PlanRows.preservations(plan).stream().allMatch(preservation -> preservation.preservation() == PreservationProof.SERVER_LEDGER));
 	}
 
 	@Test
@@ -109,7 +110,7 @@ class ServerTombstonePlanTest {
 		UpdatePlan plan = UpdatePlanner.plan(new UpdatePlanner.Input(a, b, files, Set.of(), List.of(), List.of(), List.of(), List.of(), selection, new ClientConfigJsons.ClientConfigFieldsV3()));
 
 		assertDeleted(plan, "mods/shared.jar");
-		assertEquals(NEWLY_DROPPED.replace('6', '8'), op(plan, "mods/own.jar").orElseThrow().expectedObjectHash());
+		assertEquals(NEWLY_DROPPED.replace('6', '8'), op(plan, "mods/own.jar").orElseThrow().expectedHash());
 	}
 
 	@Test
@@ -122,7 +123,7 @@ class ServerTombstonePlanTest {
 				new ClientConfigJsons.ClientConfigFieldsV3(), ExistingMods.NONE, UpdatePlanner.Owed.NOTHING, Map.of(game("config/Foo.toml"), game("config/foo.toml"))));
 
 		assertTrue(plan.operations().stream().noneMatch(operation -> operation.operation() == OperationType.DELETE));
-		assertTrue(plan.preservations().isEmpty());
+		assertTrue(PlanRows.preservations(plan).isEmpty());
 	}
 
 	@Test
@@ -197,7 +198,7 @@ class ServerTombstonePlanTest {
 		return new FileState(hash, 8, true);
 	}
 
-	private static Optional<Operation> op(UpdatePlan plan, String path) {
+	private static Optional<FileEdit> op(UpdatePlan plan, String path) {
 		return plan.operations().stream().filter(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals(path)).findFirst();
 	}
 

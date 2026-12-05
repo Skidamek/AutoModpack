@@ -118,7 +118,7 @@ class ModpackUpdaterFlowTest {
 
 	private SelectedModpackTarget installTarget(ClientStorage storage, String content) throws Exception {
 		SelectedModpackTarget target = target(storage, null, content, 0);
-		try (ModpackApply apply = ModpackApply.open(target, storage, null, null, null, null, loader())) {
+		try (ModpackApply apply = ModpackApply.open(target, storage, null, null, null, false, loader())) {
 			ModpackApply.Prepared prepared = apply.planUpdate(null, ExistingMods.NONE, false, false);
 			apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE));
 		}

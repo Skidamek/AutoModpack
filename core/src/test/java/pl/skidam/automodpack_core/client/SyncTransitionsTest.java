@@ -881,7 +881,7 @@ class SyncTransitionsTest {
 			UpdateTransaction transaction;
 			String id;
 			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-				ModpackApply.RemovalPreparation prepared = TestApplyPath.removal(storage, loader, "fabric", cache);
+				ApplyPlan.Removal prepared = TestApplyPath.removal(storage, loader, "fabric", cache);
 				id = prepared.installed().modpackId;
 				storage.selections().remove(id);
 				transaction = UpdateTransaction.createRemoval(prepared.plan(), ClientPlatform.current(), prepared.expectedPriorIntent(), storage.overlayDigest(id), prepared.plannedAgainst());
@@ -893,7 +893,7 @@ class SyncTransitionsTest {
 		void deactivate() throws Exception {
 			UpdateTransaction transaction;
 			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-				ModpackApply.RemovalPreparation prepared = TestApplyPath.removal(storage, loader, "fabric", cache);
+				ApplyPlan.Removal prepared = TestApplyPath.removal(storage, loader, "fabric", cache);
 				transaction = UpdateTransaction.createDeactivation(prepared.plan(), ClientPlatform.current(), prepared.expectedPriorIntent(),
 						storage.overlayDigest(prepared.installed().modpackId), prepared.plannedAgainst());
 			}

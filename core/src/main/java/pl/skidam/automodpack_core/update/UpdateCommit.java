@@ -32,7 +32,7 @@ import pl.skidam.automodpack_core.config.TomlConfigs;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
 import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
-import pl.skidam.automodpack_core.update.UpdatePlan.Operation;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.update.UpdateTransactionValidator.MutableInputDrift;
@@ -51,12 +51,13 @@ import pl.skidam.automodpack_core.utils.cache.FileCache;
  * The one durable client commit module: applies a reviewed plan or replays the persisted journal. Every apply persists
  * its transaction and ownership receipt before the first mutation and gets one rebuild per drift trigger. A held path
  * stays owed while the rest runs; the journal keeps exactly the owed operations, so a started publication proves every
- * live operation landed.
+ * live operation landed. From the first live write on nothing replans or rolls back: a drifted path is written over
+ * whatever it holds, and the state-history snapshot taken at the start of the run keeps those bytes.
  *
  * <p>
  * Each live operation is baseline, destination, or drift: still the planned before-state, already this apply's
  * after-state, or neither. A sharing violation while observing or writing the live path is a lock, not drift.
- * {@link UpdatePlan#baselineCaptures()} names CAS retention and history; it is not an apply-time gate.
+ * {@link UpdatePlan#files()} names CAS retention and history; it is not an apply-time gate.
  */
 public final class UpdateCommit {
 	private static final Logger LOGGER = LogManager.getLogger(UpdateCommit.class);
@@ -72,6 +73,7 @@ public final class UpdateCommit {
 	private ValidatedSources validatedSources;
 	/** The loader-scanned paths this run changed, in order: a boot that does not relaunch after them names them. */
 	private final List<String> scannedChanges = new ArrayList<>();
+	/** The scanned change of a projection a directory-scanning loader took before preload. */
 	static final String PROJECTION_SCANNED_CHANGE = "changed the modpack projection";
 	public List<String> scannedChanges() {
 		return List.copyOf(scannedChanges);
@@ -177,7 +179,7 @@ public final class UpdateCommit {
 		}
 	}
 
-	private record Lock(Operation operation, Path path, IOException cause) {}
+	private record Lock(FileEdit operation, Path path, IOException cause) {}
 	public UpdateCommit(ClientStorage storage) {
 		this(storage, Probe.NONE);
 	}
@@ -208,11 +210,11 @@ public final class UpdateCommit {
 	public Outcome run(Recover recover) throws IOException {
 		UpdateJournal.Cursor pending = journal.read();
 		if (pending == null) return new Idle();
-		return withFileCache(cache -> recoverPending(pending, recover.rebuild()));
+		return withFileCache(() -> recoverPending(pending, recover.rebuild()));
 	}
 
 	private Outcome recoverPending(UpdateJournal.Cursor pending, Replan rebuild) throws IOException {
-		if (pending.started() || rebuild == null || !replanRequired(pending)) return executeRecovered(pending);
+		if (pending.started() || rebuild == null || !validator.mutableInputDrift(pending.transaction(), pending, fileCache).any()) return executeRecovered(pending);
 		LOGGER.warn("The pending update's inputs moved after planning; rebuilding the plan from mutable inputs");
 		Rebuilt first = rebuildOrRefuse(rebuild, new Cause(pending.transaction(), null, "Pending update input changed after planning"));
 		if (first.refused() || !(first.outcome() instanceof ReplanRequired replan)) return first.outcome();
@@ -232,10 +234,10 @@ public final class UpdateCommit {
 
 	private Outcome apply(Built built) throws IOException {
 		UpdateTransaction transaction = built.transaction();
-		return ClientStorageMutation.run(storage, () -> withFileCache(cache -> {
+		return ClientStorageMutation.run(storage, () -> withFileCache(() -> {
 			UpdateJournal.Cursor fresh = new UpdateJournal.Cursor(transaction, UpdateTransaction.Phase.PLANNED);
-			MutableInputDrift drift = validator.mutableInputDrift(transaction, fresh, cache);
-			validator.validate(transaction, drift, cache, validatedSources);
+			MutableInputDrift drift = validator.mutableInputDrift(transaction, fresh, fileCache);
+			validator.validate(transaction, drift, fileCache, validatedSources);
 			if (drift.selection()) throw new IOException("Group selection changed after planning for modpack " + transaction.plan().modpackId());
 			replacePending();
 			journal.write(transaction);
@@ -263,6 +265,8 @@ public final class UpdateCommit {
 		if (Files.exists(storage.repairJournalFile(), LinkOption.NOFOLLOW_LINKS)) throw new IOException("An offline repair must finish before an update can start");
 		UpdateJournal.Cursor pending = journal.read();
 		if (pending != null && pending.phase() == UpdateTransaction.Phase.COMMITTED) {
+			// A crash can land after COMMITTED persisted but before this checkpoint; replaying the tail here records the
+			// entry before the record that produced it retires.
 			recordStateHistory(pending.transaction());
 			journal.retire();
 		}
@@ -281,7 +285,7 @@ public final class UpdateCommit {
 			}
 		}
 		if (track.cursor.phase() == UpdateTransaction.Phase.COMMITTED) return finalizeCommitted(transaction, knownTarget);
-		AtomicReference<Operation> current = new AtomicReference<>();
+		AtomicReference<FileEdit> current = new AtomicReference<>();
 		boolean started = track.cursor.started();
 		boolean preserveNewerSelection = started && drift.selection();
 		UpdatePlan reviewed = transaction.plan();
@@ -300,11 +304,11 @@ public final class UpdateCommit {
 				probe.reached(Step.COMMITTED);
 			}
 		} catch (IOException e) {
-			Operation currentOperation = current.get();
+			FileEdit currentOperation = current.get();
 			Path blockedPath = currentOperation == null
 					? null
 					: FileTrees.resolveConfined(storage.root(currentOperation.root(), overlayPackId(currentOperation, transaction)),
-							UpdateTransactionValidator.normalizeOperationPath(currentOperation.relativePath()), "Operation target", rootTrust(currentOperation.root()),
+							UpdateTransactionValidator.normalizeOperationPath(currentOperation.relativePath()), "Operation target", UpdateTransactionValidator.rootTrust(currentOperation.root()),
 							currentOperation.root() == Root.GAME_DIR ? storage.playerRedirects() : Set.of());
 			if (e instanceof UpdateReplanRequiredException replan && blockedPath == null) blockedPath = replan.changedPath();
 			if (blockedPath == null && e instanceof FileSystemException fileSystem && fileSystem.getFile() != null && !fileSystem.getFile().isBlank()) blockedPath = Path.of(fileSystem.getFile());
@@ -340,6 +344,10 @@ public final class UpdateCommit {
 		return new Deferred(transaction, operationName, first.path(), message, held);
 	}
 
+	/**
+	 * The one durable commit tail. A receipt publish is a full-state sweep, so it runs at commit start and here, never
+	 * per file; a failed one only refuses the next collection.
+	 */
 	private Outcome finalizeCommitted(UpdateTransaction transaction, SelectedModpackTarget knownTarget) throws IOException {
 		if (ProjectionMarker.owed(storage)) ProjectionMarker.settled(storage, transaction.transactionId);
 		PublicationSweep.settleLegacyDirectories(storage);
@@ -360,6 +368,7 @@ public final class UpdateCommit {
 		return new Applied(transaction, scannedChanges());
 	}
 
+	/** The checkpoint lands before the journal retires; a replay of the tail records the same single entry. */
 	private void recordStateHistory(UpdateTransaction transaction) throws IOException {
 		StateHistory.snapshotApplied(storage, transaction.plan(), snapshotKind(transaction), transaction.plan().modpackId(), transaction.transactionId);
 	}
@@ -379,9 +388,9 @@ public final class UpdateCommit {
 		return seen ? ClientStateJournal.Kind.UPDATE : ClientStateJournal.Kind.INSTALL;
 	}
 
-	private List<Lock> applyModpackTransaction(UpdateTransaction transaction, AtomicReference<Operation> current, PhaseTrack track, boolean preserveNewerSelection,
+	private List<Lock> applyModpackTransaction(UpdateTransaction transaction, AtomicReference<FileEdit> current, PhaseTrack track, boolean preserveNewerSelection,
 			SelectedModpackTarget knownTarget, ExecutionProofs proofs, MutableInputDrift drift) throws IOException {
-		Map<Operation, InFlight> preChecked = null;
+		Map<FileEdit, InFlight> preChecked = null;
 		if (!track.cursor.started()) {
 			if (drift.configuration()) throw new UpdateReplanRequiredException(null, "Client configuration changed after planning the update");
 			requireLauncherWritable(transaction, knownTarget);
@@ -391,17 +400,20 @@ public final class UpdateCommit {
 		StateHistory.snapshotIfDirty(storage, StateHistory.planPaths(transaction.plan()), ClientStateJournal.Kind.LIVE, transaction.plan().modpackId(), transaction.transactionId,
 				transaction.plan());
 		if (!track.cursor.started()) track.advance(UpdateTransaction.Phase.PREPARING);
+		List<Lock> owed = List.of();
 		if (!published) {
 			WorkStatus.phase(WorkStatus.Phase.APPLYING);
-			List<Lock> owed = applyOperations(transaction, current, proofs, preChecked);
+			owed = applyOperations(transaction, current, proofs, preChecked);
 			current.set(null);
-			applyOverlayTombstones(transaction, knownTarget);
+		}
+		applyOverlayTombstones(transaction, knownTarget);
+		if (!published) {
 			probe.reached(Step.LIVE_APPLIED);
 			if (!owed.isEmpty()) return owed;
-		} else {
-			applyOverlayTombstones(transaction, knownTarget);
 		}
 		if (!published) track.advance(UpdateTransaction.Phase.PROJECTED);
+		// PROJECTED is durable only after every live operation landed and before the first projection write, so a
+		// replay never writes a landed file again (an editable one is the player's).
 		// A journal of an older version proved its publication only by these directories; PROJECTED is durable now.
 		PublicationSweep.settleLegacyDirectories(storage);
 		WorkStatus.phase(WorkStatus.Phase.FINISHING);
@@ -416,10 +428,9 @@ public final class UpdateCommit {
 		BASELINE, DESTINATION, DRIFT
 	}
 
-	private Map<Operation, InFlight> capturePinnedBytes(UpdateTransaction transaction, ExecutionProofs proofs) throws IOException {
-		Map<Operation, InFlight> states = new IdentityHashMap<>();
-		for (Operation operation : transaction.plan().operations()) {
-			if (operation.root() == Root.PROJECTION) continue;
+	private Map<FileEdit, InFlight> capturePinnedBytes(UpdateTransaction transaction, ExecutionProofs proofs) throws IOException {
+		Map<FileEdit, InFlight> states = new IdentityHashMap<>();
+		for (FileEdit operation : transaction.plan().operations()) {
 			Path live = resolve(operation, transaction, proofs);
 			InFlight state = inFlight(live, operation);
 			if (state == InFlight.DRIFT)
@@ -435,7 +446,7 @@ public final class UpdateCommit {
 		return states;
 	}
 
-	private InFlight inFlight(Path live, Operation operation) throws IOException {
+	private InFlight inFlight(Path live, FileEdit operation) throws IOException {
 		FileCache.StatSnapshot snapshot;
 		try {
 			snapshot = FileCache.statSnapshot(live);
@@ -444,7 +455,7 @@ public final class UpdateCommit {
 		}
 		boolean atDestination = operation.operation() == OperationType.DELETE
 				? snapshot == null
-				: snapshot != null && FileIntegrity.observeNamed(live, operation.expectedSize(), operation.expectedObjectHash(), fileCache);
+				: snapshot != null && FileIntegrity.observeNamed(live, operation.expectedSize(), operation.expectedHash(), fileCache);
 		// The destination wins a tie: an operation whose target already holds its after-state is complete, whatever its
 		// baseline was. Its before-bytes are either pinned by the attempt that moved them or are the destination object.
 		if (atDestination) return InFlight.DESTINATION;
@@ -452,28 +463,24 @@ public final class UpdateCommit {
 		return snapshot != null && snapshot.isTrackedRegularFile() && FileIntegrity.observe(live, snapshot.size(), operation.expectedExistingHash(), fileCache) ? InFlight.BASELINE : InFlight.DRIFT;
 	}
 
-	private record LiveInstallTask(Operation operation, Path target) {}
+	private record LiveInstallTask(FileEdit operation, Path target) {}
 
-	private record LiveInstallOutcome(Operation operation, Path target, boolean touched, String scannedChange, Lock lock, IOException failure) {}
+	private record LiveInstallOutcome(FileEdit operation, Path target, boolean touched, String scannedChange, Lock lock, IOException failure) {}
 
-	private List<Lock> applyOperations(UpdateTransaction transaction, AtomicReference<Operation> current, ExecutionProofs proofs, Map<Operation, InFlight> preChecked) throws IOException {
-		List<Operation> owed = new ArrayList<>();
+	/** Lands every owed live operation; installs before deletes, a drifted path is written over, and a held path stays owed. */
+	private List<Lock> applyOperations(UpdateTransaction transaction, AtomicReference<FileEdit> current, ExecutionProofs proofs, Map<FileEdit, InFlight> preChecked) throws IOException {
+		List<FileEdit> owed = new ArrayList<>();
 		List<Lock> locks = new ArrayList<>();
 		Set<Path> touchedDirectories = new LinkedHashSet<>();
 		Map<Path, String> installedCache = new LinkedHashMap<>();
-		List<Operation> operations = transaction.plan().operations();
+		List<FileEdit> operations = transaction.plan().operations();
 		try {
 			int index = 0;
 			if (parallelLiveInstalls()) {
 				List<LiveInstallTask> batch = new ArrayList<>();
 				Set<Path> batchTargets = new LinkedHashSet<>();
 				while (index < operations.size()) {
-					Operation op = operations.get(index);
-					if (op.root() == Root.PROJECTION) {
-						owed.add(op);
-						index++;
-						continue;
-					}
+					FileEdit op = operations.get(index);
 					if (op.operation() != OperationType.INSTALL_OBJECT) break;
 					Path target = resolve(op, transaction, proofs);
 					if (!batchTargets.add(target)) break;
@@ -494,12 +501,8 @@ public final class UpdateCommit {
 				}
 			}
 			for (; index < operations.size(); index++) {
-				Operation operation = operations.get(index);
+				FileEdit operation = operations.get(index);
 				WorkStatus.progress(index + 1, operations.size());
-				if (operation.root() == Root.PROJECTION) {
-					owed.add(operation);
-					continue;
-				}
 				current.set(operation);
 				Path target = resolve(operation, transaction, proofs);
 				try {
@@ -556,10 +559,10 @@ public final class UpdateCommit {
 		}
 	}
 
-	private LiveInstallOutcome installLive(Operation operation, Path target) {
+	private LiveInstallOutcome installLive(FileEdit operation, Path target) {
 		try {
 			probe.beforeWrite(target);
-			boolean written = VerifiedFileTransfer.copyAtomicBatched(storage.objectFile(operation.expectedObjectHash()), target, operation.expectedSize(), operation.expectedObjectHash(), fileCache,
+			boolean written = VerifiedFileTransfer.copyAtomicBatched(storage.objectFile(operation.expectedHash()), target, operation.expectedSize(), operation.expectedHash(), fileCache,
 					validatedSources);
 			String path = UpdateTransactionValidator.normalizeOperationPath(operation.relativePath());
 			String scannedChange = operation.root() == Root.GAME_DIR && ModpackPathPolicy.isModPath(path) ? "wrote " + path : null;
@@ -571,7 +574,7 @@ public final class UpdateCommit {
 		}
 	}
 
-	private IOException mergeInstall(LiveInstallOutcome outcome, List<Operation> owed, List<Lock> locks, Set<Path> touchedDirectories, Map<Path, String> installedCache) {
+	private IOException mergeInstall(LiveInstallOutcome outcome, List<FileEdit> owed, List<Lock> locks, Set<Path> touchedDirectories, Map<Path, String> installedCache) {
 		if (outcome.failure() != null) return outcome.failure();
 		if (outcome.lock() != null) {
 			locks.add(outcome.lock());
@@ -579,12 +582,12 @@ public final class UpdateCommit {
 			return null;
 		}
 		if (outcome.touched() && outcome.target().getParent() != null) touchedDirectories.add(outcome.target().getParent());
-		installedCache.put(outcome.target(), outcome.operation().expectedObjectHash());
+		installedCache.put(outcome.target(), outcome.operation().expectedHash());
 		if (outcome.scannedChange() != null) scannedChanges.add(outcome.scannedChange());
 		return null;
 	}
 
-	private void applyLiveInstallsParallel(List<LiveInstallTask> batch, AtomicReference<Operation> current, List<Operation> owed, List<Lock> locks, Set<Path> touchedDirectories,
+	private void applyLiveInstallsParallel(List<LiveInstallTask> batch, AtomicReference<FileEdit> current, List<FileEdit> owed, List<Lock> locks, Set<Path> touchedDirectories,
 			Map<Path, String> installedCache, int doneBefore, int total) throws IOException {
 		AtomicBoolean abort = new AtomicBoolean();
 		AtomicInteger done = new AtomicInteger(doneBefore);
@@ -607,6 +610,10 @@ public final class UpdateCommit {
 		}
 	}
 
+	/**
+	 * Converges active/ onto the plan's whole final projection, never an operation diff, so a stacked plan or a replay
+	 * from any crash point ends in the same tree. A held path keeps the marker dirty, so no gate loads a mixed tree.
+	 */
 	private List<Lock> convergeProjection(UpdateTransaction transaction) throws IOException {
 		List<ProjectionMarker.Row> target = ProjectionConvergence.targetRows(transaction.plan());
 		ProjectionConvergence.Result result = new ProjectionConvergence(storage, fileCache, new ProjectionConvergence.Writes() {
@@ -632,14 +639,15 @@ public final class UpdateCommit {
 		return List.of();
 	}
 
+	/** The objects current projection files are expected to be: an untouched target object, or a touched path's baseline; anything else answers from its cache record. */
 	private static Map<String, String> projectionHints(UpdateTransaction transaction, List<ProjectionMarker.Row> target) throws IOException {
 		Map<String, String> hints = new HashMap<>();
 		for (ProjectionMarker.Row row : target) hints.put(row.path(), row.sha1());
-		for (Operation operation : transaction.plan().operations()) {
-			if (operation.root() != Root.PROJECTION) continue;
-			String path = UpdateTransactionValidator.normalizeOperationPath(operation.relativePath());
-			if (operation.expectedExistingHash() != null) hints.put(path, operation.expectedExistingHash());
-			else hints.remove(path);
+		for (FileEdit file : transaction.plan().files()) {
+			if (file.root() != Root.PROJECTION || !file.hasWork()) continue;
+			String path = UpdateTransactionValidator.normalizeOperationPath(file.relativePath());
+			if (file.after() != null) hints.remove(path);
+			else if (file.expectedExistingHash() != null) hints.put(path, file.expectedExistingHash());
 		}
 		return hints;
 	}
@@ -650,8 +658,7 @@ public final class UpdateCommit {
 			applyLauncherSwitch(transaction, null);
 			InstanceTree target = ClientStateJournal.open(storage).tree(HashUtils.normalizeSha1(transaction.restoreTreeSha1));
 			ClientGenerationStore generations = new ClientGenerationStore(storage);
-			boolean reconciled = generations.reconcileActiveClaim(target.identity());
-			if (reconciled) generations.reconcileProjectionOwnership();
+			if (generations.reconcileActiveClaim(target.identity())) generations.reconcileProjectionOwnership();
 			GeneratedCopyState.rebuildActive(storage);
 			return;
 		}
@@ -709,6 +716,7 @@ public final class UpdateCommit {
 		}
 	}
 
+	/** One execution's phase; every advance goes through the journal, so this copy is the record just written. */
 	private static final class PhaseTrack {
 		private final UpdateJournal journal;
 		private UpdateJournal.Cursor cursor;
@@ -721,10 +729,6 @@ public final class UpdateCommit {
 			journal.advance(cursor.transaction(), phase);
 			cursor = new UpdateJournal.Cursor(cursor.transaction(), phase);
 		}
-	}
-
-	private boolean replanRequired(UpdateJournal.Cursor pending) throws IOException {
-		return validator.mutableInputDrift(pending.transaction(), pending, fileCache).any();
 	}
 
 	private void applyOverlayTombstones(UpdateTransaction transaction, SelectedModpackTarget knownTarget) throws IOException {
@@ -744,18 +748,14 @@ public final class UpdateCommit {
 		storage.writeOverlayState(modpackId, UpdatePlanner.retainedTombstones(storage.readOverlayState(modpackId).deletedPaths, target));
 	}
 
-	private static String overlayPackId(Operation operation, UpdateTransaction transaction) {
+	private static String overlayPackId(FileEdit operation, UpdateTransaction transaction) {
 		if (operation.root() != Root.OVERLAY) return transaction.plan().modpackId();
 		return !operation.overlayPackId().isEmpty() ? operation.overlayPackId() : transaction.plan().modpackId();
 	}
 
-	private Path resolve(Operation operation, UpdateTransaction transaction, ExecutionProofs proofs) throws IOException {
+	private Path resolve(FileEdit operation, UpdateTransaction transaction, ExecutionProofs proofs) throws IOException {
 		Path rootPath = storage.root(operation.root(), overlayPackId(operation, transaction));
 		return proofs.under(operation.root(), rootPath).resolve(UpdateTransactionValidator.normalizeOperationPath(operation.relativePath()), "Operation target");
-	}
-
-	private static FileTrees.RootTrust rootTrust(Root root) {
-		return root == Root.GAME_DIR ? FileTrees.RootTrust.PLAYER_CONFIGURED : FileTrees.RootTrust.MANAGED;
 	}
 
 	private final class ExecutionProofs {
@@ -767,7 +767,7 @@ public final class UpdateCommit {
 
 		private FileTrees.Confinement under(Root root, Path rootPath) {
 			return byRoot.computeIfAbsent(rootPath.toAbsolutePath().normalize(),
-					normalized -> FileTrees.Confinement.under(normalized, rootTrust(root), root == Root.GAME_DIR ? playerRedirects : Set.of()));
+					normalized -> FileTrees.Confinement.under(normalized, UpdateTransactionValidator.rootTrust(root), root == Root.GAME_DIR ? playerRedirects : Set.of()));
 		}
 
 		private void removed(Root root, String packId, Path target) {
@@ -776,17 +776,13 @@ public final class UpdateCommit {
 		}
 	}
 
-	private interface FileCacheWork<T> {
-		T run(FileCache cache) throws IOException;
-	}
-
-	private <T> T withFileCache(FileCacheWork<T> work) throws IOException {
-		if (fileCache != null) return work.run(fileCache);
+	private <T> T withFileCache(ClientStorageMutation.Operation<T> work) throws IOException {
+		if (fileCache != null) return work.run();
 		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			fileCache = cache;
 			validatedSources = new ValidatedSources(cache);
 			try {
-				return work.run(cache);
+				return work.run();
 			} finally {
 				fileCache = null;
 				validatedSources = null;

@@ -67,6 +67,11 @@ public record SelectedModpackTarget(
 		return prepareResolved(document, expectedPriorIntent, resolved, platform);
 	}
 
+	/** Resolves one wire document against the saved desire and applied pointer; no desire keeps the document's own default selection. */
+	public static SelectedModpackTarget resolve(PackDocument document, SelectionIntent desired, SelectionIntent applied, ClientPlatform platform) {
+		return desired == null ? prepareDefault(document, platform) : prepare(document, applied, desired, platform);
+	}
+
 	private static SelectedModpackTarget prepareResolved(PackDocument document, SelectionIntent expectedPriorIntent, ResolvedSelection resolved, ClientPlatform platform) {
 		GroupManifest manifest = document.manifest();
 		ModpackJsons.ModpackContentFields flatTarget = SelectedTreeComposer.compose(manifest, resolved, PackTarget.from(document));

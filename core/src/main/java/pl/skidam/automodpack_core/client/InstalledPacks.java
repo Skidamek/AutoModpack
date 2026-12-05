@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Locale;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -36,17 +35,13 @@ public final class InstalledPacks {
 		ServerNames NONE = origin -> "";
 	}
 
-	public record Pack(PackDocument record, String name, boolean active, boolean detached, String connectionOrigin, String connectionDetail, int fileCount, long fileBytes) {
+	public record Pack(PackDocument record, String name, boolean active, boolean detached, String connectionOrigin, int fileCount, long fileBytes) {
 		public boolean connectionAvailable() {
 			return connectionOrigin != null;
 		}
 
 		public String modpackId() {
 			return record.manifest().modpackId();
-		}
-
-		public int groupCount() {
-			return record.manifest().groups().size();
 		}
 	}
 
@@ -157,7 +152,7 @@ public final class InstalledPacks {
 				byteCount += file.size();
 			}
 		String origin = connection == null ? null : displayOrigin(AddressHelpers.formatAddress(connection.origin));
-		return new Pack(record, displayName(record, origin, serverNames), active, detached, origin, connectionDetail(connection), fileCount, byteCount);
+		return new Pack(record, displayName(record, origin, serverNames), active, detached, origin, fileCount, byteCount);
 	}
 
 	private static String displayName(PackDocument record, String connectionOrigin, ServerNames serverNames) {
@@ -169,10 +164,6 @@ public final class InstalledPacks {
 			return connectionOrigin;
 		}
 		return record.manifest().modpackId();
-	}
-
-	private static String connectionDetail(ConnectionJsons.ConnectionInfo connection) {
-		return connection == null ? null : AddressHelpers.formatAddress(connection.endpoint) + " · " + connection.connectionMode.name().toLowerCase(Locale.ROOT).replace('_', ' ');
 	}
 
 	private static boolean detached(ClientStorageJsons.ClientGenerationStateFields activeState, String modpackId) {

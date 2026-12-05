@@ -43,9 +43,8 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
-import pl.skidam.automodpack_core.update.UpdatePlan.Operation;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
-import pl.skidam.automodpack_core.update.UpdatePlan.ProjectedFile;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -271,7 +270,7 @@ class BestEffortApplyTest {
 			assertArrayEquals(bytes(MANAGED, 0), Files.readAllBytes(storage.gamePath(MANAGED)), "the held file never moved");
 			assertArrayEquals(bytes(MOD, 0), Files.readAllBytes(storage.activePath(MOD)), "the running game keeps its projection");
 			UpdateJournal.Cursor owed = new UpdateJournal(storage).read();
-			assertEquals(List.of(MANAGED), owed.transaction().plan().operations().stream().filter(operation -> operation.root() != Root.PROJECTION).map(Operation::relativePath).toList());
+			assertEquals(List.of(MANAGED), owed.transaction().plan().operations().stream().filter(operation -> operation.root() != Root.PROJECTION).map(FileEdit::relativePath).toList());
 			assertTrue(owed.started());
 			assertFalse(owed.published());
 			if (action == 1) {
@@ -342,7 +341,7 @@ class BestEffortApplyTest {
 		assertNull(ProjectionAvailability.stateStanding(storage.gameDirectory()).reason());
 	}
 
-	/** No unexpected marker fields: the v3 journals this engine writes carry only the documented selection and result schema. */
+	/** No unexpected marker fields: the journals this engine writes carry only the documented selection, row, and result schema. */
 	@Test
 	void anOwedJournalSpeaksOnlyTheReleaseCandidateSchema() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
@@ -361,7 +360,9 @@ class BestEffortApplyTest {
 				"expectedClientConfig.auto-prune-storage", "plan.plannedClientConfig.auto-prune-storage",
 				"expectedClientConfig.auto-prune-days", "plan.plannedClientConfig.auto-prune-days",
 				"targetSelection", "targetSelection.enabled", "targetSelection.disabled", "targetSelection.platform",
-				"expectedPriorSelection", "expectedPriorSelection.enabled", "expectedPriorSelection.disabled", "expectedPriorSelection.platform"));
+				"expectedPriorSelection", "expectedPriorSelection.enabled", "expectedPriorSelection.disabled", "expectedPriorSelection.platform",
+				"plan.files", "plan.files[].root", "plan.files[].relativePath", "plan.files[].after", "plan.files[].after.sha1", "plan.files[].after.size",
+				"plan.files[].before", "plan.files[].before.sha1", "plan.files[].before.size", "plan.files[].landed"));
 
 		Set<String> unknown = new TreeSet<>(written);
 		unknown.removeAll(released);
@@ -452,25 +453,25 @@ class BestEffortApplyTest {
 	 * write for each pack config the stacked previous target did not already ship, baselined on the live bytes.
 	 */
 	private static UpdatePlan stackedPlan(ClientStorage storage, Generation previous, Generation next) throws Exception {
-		List<Operation> operations = new ArrayList<>();
-		List<ProjectedFile> finalState = new ArrayList<>();
+		List<FileEdit> operations = new ArrayList<>();
+		List<FileEdit> finalState = new ArrayList<>();
 		for (var entry : next.files.entrySet()) {
 			String path = entry.getKey();
 			String hash = HashUtils.sha1(entry.getValue());
 			long size = entry.getValue().length;
-			finalState.add(new ProjectedFile(Root.PROJECTION, path, true, hash, size));
+			finalState.add(PlanRows.projected(Root.PROJECTION, path, true, hash, size));
 			if (previous == null || !Arrays.equals(previous.files.get(path), entry.getValue()))
-				operations.add(new Operation(Root.PROJECTION, path, OperationType.INSTALL_OBJECT, hash, size, null));
+				operations.add(PlanRows.operation(Root.PROJECTION, path, OperationType.INSTALL_OBJECT, hash, size, null));
 			if (path.startsWith("mods/")) continue;
-			finalState.add(new ProjectedFile(Root.GAME_DIR, path, true, hash, size));
+			finalState.add(PlanRows.projected(Root.GAME_DIR, path, true, hash, size));
 			Path live = storage.gamePath(path);
 			byte[] observed = Files.exists(live) ? Files.readAllBytes(live) : null;
 			boolean shipped = previous != null && Arrays.equals(previous.files.get(path), entry.getValue());
 			if (shipped || Arrays.equals(observed, entry.getValue())) continue;
-			operations.add(new Operation(Root.GAME_DIR, path, OperationType.INSTALL_OBJECT, hash, size, observed == null ? null : HashUtils.sha1(observed)));
+			operations.add(PlanRows.operation(Root.GAME_DIR, path, OperationType.INSTALL_OBJECT, hash, size, observed == null ? null : HashUtils.sha1(observed)));
 		}
-		operations.sort(Operation.ORDER);
-		finalState.sort(Comparator.comparing((ProjectedFile row) -> row.root().ordinal()).thenComparing(ProjectedFile::relativePath));
+		operations.sort(FileEdit.ORDER);
+		finalState.sort(Comparator.comparing((FileEdit row) -> row.root().ordinal()).thenComparing(FileEdit::relativePath));
 		return UpdateTestFixtures.plan(next.target, operations, finalState);
 	}
 
@@ -482,20 +483,20 @@ class BestEffortApplyTest {
 		String old = UpdateTestFixtures.store(storage, OLD_JAR);
 		SelectedModpackTarget oldTarget = UpdateTestFixtures.target(storage, "mods/old.jar", "mod", false, old, OLD_JAR.length);
 		assertInstanceOf(UpdateCommit.Applied.class, UpdateTestFixtures.commit(storage, UpdateTestFixtures.plan(oldTarget,
-				List.of(new Operation(Root.PROJECTION, "mods/old.jar", OperationType.INSTALL_OBJECT, old, OLD_JAR.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, "mods/old.jar", true, old, OLD_JAR.length))), oldTarget));
+				List.of(PlanRows.operation(Root.PROJECTION, "mods/old.jar", OperationType.INSTALL_OBJECT, old, OLD_JAR.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, "mods/old.jar", true, old, OLD_JAR.length))), oldTarget));
 		String lf = UpdateTestFixtures.store(storage, LF);
 		var manifest = GroupManifestValidator.validate(UpdateTestFixtures.fields(CONFIG, "config", true, lf, LF.length));
 		PackDocument document = PackDocument.create(manifest, TestPacks.policySha1(manifest), TestPacks.CREATED, oldTarget.document().ownershipLedger());
 		TestPacks.stageGeneration(storage, document);
 		SelectedModpackTarget target = SelectedModpackTarget.prepare(document, SelectionIntent.ofEnabled(Set.of("main")), SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
 		String baseline = HashUtils.sha1(CRLF);
-		UpdatePlan plan = UpdateTestFixtures.plan(target, List.of(new Operation(Root.PROJECTION, CONFIG, OperationType.INSTALL_OBJECT, lf, LF.length, null),
-				new Operation(Root.PROJECTION, "mods/old.jar", OperationType.DELETE, null, -1, old), new Operation(Root.GAME_DIR, CONFIG, OperationType.INSTALL_OBJECT, lf, LF.length, baseline))
-				.stream().sorted(Operation.ORDER).toList(),
-				List.of(new ProjectedFile(Root.PROJECTION, CONFIG, true, lf, LF.length), new ProjectedFile(Root.PROJECTION, "mods/old.jar", false, null, -1),
-						new ProjectedFile(Root.GAME_DIR, CONFIG, true, lf, LF.length)).stream()
-						.sorted(Comparator.comparing((ProjectedFile row) -> row.root().ordinal()).thenComparing(ProjectedFile::relativePath)).toList());
+		UpdatePlan plan = UpdateTestFixtures.plan(target, List.of(PlanRows.operation(Root.PROJECTION, CONFIG, OperationType.INSTALL_OBJECT, lf, LF.length, null),
+				PlanRows.operation(Root.PROJECTION, "mods/old.jar", OperationType.DELETE, null, -1, old), PlanRows.operation(Root.GAME_DIR, CONFIG, OperationType.INSTALL_OBJECT, lf, LF.length, baseline))
+				.stream().sorted(FileEdit.ORDER).toList(),
+				List.of(PlanRows.projected(Root.PROJECTION, CONFIG, true, lf, LF.length), PlanRows.projected(Root.PROJECTION, "mods/old.jar", false, null, -1),
+						PlanRows.projected(Root.GAME_DIR, CONFIG, true, lf, LF.length)).stream()
+						.sorted(Comparator.comparing((FileEdit row) -> row.root().ordinal()).thenComparing(FileEdit::relativePath)).toList());
 		write(storage.gamePath(CONFIG), CRLF);
 		return new Fixture(storage, oldTarget, old, target, plan);
 	}

@@ -283,7 +283,7 @@ class StackedInGameActionsTest {
 		UpdateTransaction plan(SelectedModpackTarget target) throws Exception {
 			storage.selections().put(PACK, target.selection().intent());
 			try (FileCache cache = FileCache.open(storage.fileCacheFile()); ModFileCache mods = ModFileCache.open(storage.modCacheFile())) {
-				ModpackApply.PreparedPlan prepared = TestApplyPath.plan(storage, target, ExistingMods.NONE, loader(), "fabric", cache, mods, true, launcherVersionKnown);
+				ApplyPlan.PreparedPlan prepared = TestApplyPath.plan(storage, target, ExistingMods.NONE, loader(), "fabric", cache, mods, true, launcherVersionKnown);
 				return UpdateTransaction.create(prepared.plan(), target, prepared.overlayDigest(), prepared.plannedAgainst());
 			}
 		}
@@ -303,7 +303,7 @@ class StackedInGameActionsTest {
 		UpdateCommit.Outcome remove() throws Exception {
 			UpdateTransaction transaction;
 			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-				ModpackApply.RemovalPreparation prepared = TestApplyPath.removal(storage, loader(), "fabric", cache);
+				ApplyPlan.Removal prepared = TestApplyPath.removal(storage, loader(), "fabric", cache);
 				storage.selections().remove(PACK);
 				transaction = UpdateTransaction.createRemoval(prepared.plan(), ClientPlatform.current(), prepared.expectedPriorIntent(), storage.overlayDigest(PACK), prepared.plannedAgainst());
 			}

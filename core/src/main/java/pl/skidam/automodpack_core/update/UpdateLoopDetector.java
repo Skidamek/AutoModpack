@@ -48,6 +48,10 @@ public final class UpdateLoopDetector {
 		this.window = window;
 	}
 
+	/**
+	 * One same-fingerprint event: restarts is the 1-based count or the reached cap when suppressing, suppressed counts
+	 * this event too, and a null or blank fingerprint counts as the first restart.
+	 */
 	public Outcome evaluateAndRecord(String fingerprint) throws IOException {
 		if (fingerprint == null || fingerprint.isBlank()) return new Outcome(Decision.RESTART, 1, maxAllowedRestarts, 0);
 		long now = currentTimeMillis.getAsLong();

@@ -254,6 +254,7 @@ public class DownloadManager implements DownloadView {
 		QueuedDownload task = platformFull ? queue.pollHostDispatchable(transport != null) : queue.pollDispatchable(candidate -> dispatchable(candidate, platformTasks));
 		if (task == null) return false;
 		List<String> candidates = platformFull ? List.of(HOST_DOMAIN) : candidateDomains(task);
+		// The backlog is built only when more than one domain is on offer, so a host-only wave never pays for it.
 		String domain = scheduler.chooseDomain(new DownloadScheduler.QueuedFile(task.fileSize, candidates), candidates.size() > 1 ? queue.inFlightBacklog() : Map.of());
 		LOGGER.debug("Queueing download for: {} {} {}", task.name, task.fileSize, domain);
 		task.route = domain.equals(HOST_DOMAIN) ? Route.HOST : Route.PLATFORM;

@@ -17,7 +17,10 @@ import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.OsPaths;
 
-/** Human-facing recovered copies at {@code automodpack/recovered/{dir}/{stem}-{claim8}{ext}}. */
+/**
+ * Human-facing recovered copies at {@code automodpack/recovered/{dir}/{stem}-{claim8}{ext}}: original folders stay, and
+ * the claim is part of the file name so two preserved files that shared a live path never collide.
+ */
 public final class RecoveredFiles {
 	private static final Logger LOGGER = LogManager.getLogger(RecoveredFiles.class);
 	private static final int CLAIM_NAME = 8;

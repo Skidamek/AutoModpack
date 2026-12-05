@@ -27,7 +27,11 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.JarUtils;
 import pl.skidam.automodpack_core.utils.VerifiedFileTransfer;
 
-/** The durable swap of AutoModpack's own jar in the instance's {@code mods/} directory. */
+/**
+ * The durable swap of AutoModpack's own jar in the instance's {@code mods/} directory. Instance-level state: both a
+ * client and a dedicated server run their real jars from {@code mods/}, can crash mid-swap, and can hold the old jar
+ * locked on Windows until exit; the record is recovered before any role machinery wakes up and applied idempotently.
+ */
 public final class SelfUpdateSwap {
 	private static final Logger LOGGER = LogManager.getLogger(SelfUpdateSwap.class);
 	private SelfUpdateSwap() {}
@@ -53,6 +57,10 @@ public final class SelfUpdateSwap {
 		void retire(Path gameDirectory, StorageJsons.SelfUpdateFields swap) throws IOException;
 	}
 
+	/**
+	 * Applies and clears a pending swap; a no-op when none is pending. An unreadable record or missing target bytes is
+	 * set aside and skipped, so a stale record never loops the boot, and a retire lock keeps the record for the next boot.
+	 */
 	public static Recovery recover(Path gameDirectory, DataRootResolver.Location dataLocation) throws IOException {
 		return recover(gameDirectory, dataLocation, SelfUpdateSwap::retireSupersededJar);
 	}

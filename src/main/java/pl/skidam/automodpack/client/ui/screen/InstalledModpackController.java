@@ -291,7 +291,7 @@ final class InstalledModpackController {
 						return;
 					}
 					updater = new ModpackUpdater(storage, LoaderServices.modpackLoader(), target,
-							ModpackUpdater.Source.live(fetched.connection(), fetched.secret(), fetched.takeTransport()));
+							ModpackUpdater.Source.live(fetched.connection(), fetched.takeTransport()));
 				}
 				// An explicitly requested sync ends attached whatever it had to do; for an attached pack both clears are no-ops.
 				updater.requestAttach();
@@ -481,7 +481,7 @@ final class InstalledModpackController {
 
 	/** The forget-this-pack preview: a removal plan over the installed record with no operations of its own. */
 	private static UpdatePreview removalPreview(String modpackId, PackDocument record, ChangeSet changes) {
-		UpdatePlan plan = new UpdatePlan(modpackId, PackTarget.from(record), List.of(), List.of(), null, Set.of(), List.of(), List.of(), List.of(), List.of(), changes);
+		UpdatePlan plan = new UpdatePlan(modpackId, PackTarget.from(record), List.of(), null, Set.of(), List.of(), changes);
 		return UpdatePreview.create(plan, null, UpdatePreview.Mode.REMOVAL).withFeatureManifest(record.manifest());
 	}
 

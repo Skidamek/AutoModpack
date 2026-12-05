@@ -22,17 +22,15 @@ import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.client.AdvertiseFetcher;
 import pl.skidam.automodpack_core.client.ModpackUpdater;
 import pl.skidam.automodpack_core.client.SelfUpdater;
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.ConnectionJsons;
+import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.config.WireJsons;
-import pl.skidam.automodpack_core.platforms.ModrinthAPI;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.update.ClientStorage;
-import pl.skidam.automodpack_core.utils.SemanticVersion;
 
 public class ConnectC2SPacket {
 	private static final Logger LOGGER = LogManager.getLogger(ConnectC2SPacket.class);
@@ -134,25 +132,11 @@ public class ConnectC2SPacket {
 
 	private static boolean trySelfUpdate(ClientHandshakePacketListenerImpl handler, String serverAMVersion, String serverMCVersion) {
 		if (!shouldCheckSelfUpdate(serverAMVersion, serverMCVersion)) return false;
-		ClientConfigJsons.ClientConfigFieldsV3 clientConfig = ClientStorage.current().clientConfig().current();
-		if (clientConfig != null && !clientConfig.syncAutoModpackVersion) {
-			LOGGER.warn("AutoModpack version syncing is disabled in client config. Cannot sync to server version: {}", serverAMVersion);
-			return false;
-		}
-
-		LOGGER.debug("Versions mismatch. Server: {}; Client: {}", serverAMVersion, Environment.current().modVersion());
-		ModrinthAPI automodpack = ModrinthAPI.getModSpecificVersion(SelfUpdater.AUTOMODPACK_ID, serverAMVersion, Environment.current().mcVersion());
-		if (automodpack == null) {
-			LOGGER.warn("Couldn't find {} version of automodpack for minecraft {} required by server", serverAMVersion, serverMCVersion);
-			return false;
-		}
-		SemanticVersion semver = SemanticVersion.parse(automodpack.fileVersion());
-		if (!SelfUpdater.validUpdate(semver, SemanticVersion.parse(Environment.current().modVersion()))) return false;
-
-		LOGGER.info("Updating AutoModpack to {}", serverAMVersion);
-		ScreenManager.waiting();
+		ModpackJsons.ModpackContentFields advertised = new ModpackJsons.ModpackContentFields();
+		advertised.automodpackVersion = serverAMVersion;
+		advertised.mcVersion = serverMCVersion;
+		if (!SelfUpdater.update(advertised)) return false;
 		ClientLoginDisconnect.disconnect(handler);
-		SelfUpdater.installModVersion(automodpack);
 		return true;
 	}
 

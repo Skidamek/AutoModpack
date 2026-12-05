@@ -311,9 +311,9 @@ class ClientGenerationStoreTest {
 		PackDocument next = PackDocument.create(manifest, TestPacks.policySha1(manifest), TestPacks.CREATED, null);
 		TestPacks.stageGeneration(storage, next);
 		SelectedModpackTarget target = SelectedModpackTarget.prepare(next, SelectionIntent.ofEnabled(Set.of("main")), SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
-		UpdatePlan plan = UpdateTestFixtures.plan(target, List.of(new UpdatePlan.Operation(UpdatePlan.Root.GAME_DIR, config, UpdatePlan.OperationType.INSTALL_OBJECT, pack, 11, null),
-				new UpdatePlan.Operation(UpdatePlan.Root.PROJECTION, config, UpdatePlan.OperationType.INSTALL_OBJECT, pack, 11, null)).stream().sorted(UpdatePlan.Operation.ORDER).toList(),
-				List.of(new UpdatePlan.ProjectedFile(UpdatePlan.Root.PROJECTION, config, true, pack, 11), new UpdatePlan.ProjectedFile(UpdatePlan.Root.GAME_DIR, config, true, pack, 11)));
+		UpdatePlan plan = UpdateTestFixtures.plan(target, List.of(PlanRows.operation(UpdatePlan.Root.GAME_DIR, config, UpdatePlan.OperationType.INSTALL_OBJECT, pack, 11, null),
+				PlanRows.operation(UpdatePlan.Root.PROJECTION, config, UpdatePlan.OperationType.INSTALL_OBJECT, pack, 11, null)).stream().sorted(UpdatePlan.FileEdit.ORDER).toList(),
+				List.of(PlanRows.projected(UpdatePlan.Root.PROJECTION, config, true, pack, 11), PlanRows.projected(UpdatePlan.Root.GAME_DIR, config, true, pack, 11)));
 		UpdateTransaction transaction = UpdateTestFixtures.createTransaction(storage, plan, target);
 		try {
 			new UpdateCommit(storage, probe).run(new UpdateCommit.Fresh(() -> new UpdateCommit.Built(transaction, target), null));
@@ -361,8 +361,8 @@ class ClientGenerationStoreTest {
 		Path journal = storage.transactionFile();
 		String old = store(storage, "old-jar");
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/old.jar", "mod", false, old, 7);
-		new UpdateJournal(journal).write(UpdateTestFixtures.createTransaction(storage, UpdateTestFixtures.plan(target, List.of(new UpdatePlan.Operation(UpdatePlan.Root.PROJECTION,
-				"mods/old.jar", UpdatePlan.OperationType.INSTALL_OBJECT, old, 7, null)), List.of(new UpdatePlan.ProjectedFile(UpdatePlan.Root.PROJECTION, "mods/old.jar", true, old, 7))), target));
+		new UpdateJournal(journal).write(UpdateTestFixtures.createTransaction(storage, UpdateTestFixtures.plan(target, List.of(PlanRows.operation(UpdatePlan.Root.PROJECTION,
+				"mods/old.jar", UpdatePlan.OperationType.INSTALL_OBJECT, old, 7, null)), List.of(PlanRows.projected(UpdatePlan.Root.PROJECTION, "mods/old.jar", true, old, 7))), target));
 		byte[] pending = Files.readAllBytes(journal);
 		assertNotNull(new UpdateJournal(journal).readWithoutRepair());
 		for (int attempt = 0; attempt < 500; attempt++) {

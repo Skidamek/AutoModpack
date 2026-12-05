@@ -7,13 +7,12 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
@@ -32,8 +31,7 @@ public record ClientOverlaySnapshot(Map<String, UpdatePlan.FileState> files, Str
 	public static ClientOverlaySnapshot capture(ClientStorage storage, String modpackId, FileCache cache) throws IOException {
 		Path root = storage.overlayDirectory(modpackId);
 		var overlayState = storage.readOverlayState(modpackId);
-		Map<String, UpdatePlan.FileState> files = new HashMap<>();
-		List<OverlayFile> physicalFiles = new ArrayList<>();
+		Map<String, UpdatePlan.FileState> files = new TreeMap<>();
 		if (Files.exists(root, LinkOption.NOFOLLOW_LINKS)) {
 			if (FileTrees.isRedirectingLink(root) || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Client overlay root is not a directory: " + root);
 			List<Path> ordered = new ArrayList<>();
@@ -45,6 +43,7 @@ public record ClientOverlaySnapshot(Map<String, UpdatePlan.FileState> files, Str
 
 				@Override
 				public void other(Path path, FileCache.StatSnapshot snapshot) throws IOException {
+					// A junction is a directory to Java and the walk would descend into its target; refuse before that.
 					if (FileTrees.isRedirectingLink(path)) throw new IOException("Client overlay contains a symbolic link: " + path);
 				}
 			});
@@ -53,34 +52,29 @@ public record ClientOverlaySnapshot(Map<String, UpdatePlan.FileState> files, Str
 				String relative = LogicalPath.normalize(root.relativize(path).toString());
 				String hash = FileIntegrity.identityHash(path, cache);
 				if (hash == null) throw new IOException("Cannot hash client overlay file: " + path);
-				long size = Files.size(path);
-				files.put(relative, new UpdatePlan.FileState(hash, size, true));
-				physicalFiles.add(new OverlayFile(relative, hash, size));
+				files.put(relative, new UpdatePlan.FileState(hash, Files.size(path), true));
 			}
 		}
-		for (String deletedPath : overlayState.deletedPaths) files.put(deletedPath, new UpdatePlan.FileState(null, -1, false));
-		return new ClientOverlaySnapshot(files, digest(physicalFiles, overlayState.deletedPaths));
+		for (String deletedPath : overlayState.deletedPaths) files.put(LogicalPath.normalize(deletedPath), new UpdatePlan.FileState(null, -1, false));
+		return of(files);
 	}
 
 	public static ClientOverlaySnapshot of(Map<String, UpdatePlan.FileState> files) {
-		List<OverlayFile> physicalFiles = new ArrayList<>();
-		List<String> deletedPaths = new ArrayList<>();
+		Map<String, UpdatePlan.FileState> ordered = new TreeMap<>(files);
+		return new ClientOverlaySnapshot(ordered, digest(ordered));
+	}
+
+	private static String digest(Map<String, UpdatePlan.FileState> files) {
+		MessageDigest digest = HashUtils.newSha1Digest();
+		for (Map.Entry<String, UpdatePlan.FileState> entry : files.entrySet())
+			if (entry.getValue() != null && !entry.getValue().regularFile())
+				digest.update(("D\0" + LogicalPath.normalize(entry.getKey()) + "\n").getBytes(StandardCharsets.UTF_8));
 		for (Map.Entry<String, UpdatePlan.FileState> entry : files.entrySet()) {
 			UpdatePlan.FileState state = entry.getValue();
-			if (state == null) continue;
-			if (state.regularFile()) physicalFiles.add(new OverlayFile(LogicalPath.normalize(entry.getKey()), state.sha1(), state.size()));
-			else deletedPaths.add(LogicalPath.normalize(entry.getKey()));
+			if (state == null || !state.regularFile()) continue;
+			String relative = LogicalPath.normalize(entry.getKey());
+			digest.update((relative + "\0" + state.size() + "\0" + state.sha1().toLowerCase(Locale.ROOT) + "\n").getBytes(StandardCharsets.UTF_8));
 		}
-		return new ClientOverlaySnapshot(files, digest(physicalFiles, deletedPaths));
-	}
-
-	private static String digest(List<OverlayFile> physicalFiles, Collection<String> deletedPaths) {
-		MessageDigest digest = HashUtils.newSha1Digest();
-		for (String deletedPath : deletedPaths.stream().sorted().toList()) digest.update(("D\0" + deletedPath + "\n").getBytes(StandardCharsets.UTF_8));
-		for (OverlayFile file : physicalFiles.stream().sorted(Comparator.comparing(OverlayFile::relativePath)).toList())
-			digest.update((file.relativePath + "\0" + file.size + "\0" + file.sha1.toLowerCase(Locale.ROOT) + "\n").getBytes(StandardCharsets.UTF_8));
 		return HexFormat.of().formatHex(digest.digest());
 	}
-
-	private record OverlayFile(String relativePath, String sha1, long size) {}
 }

@@ -18,10 +18,7 @@ import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.TomlConfigs;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
-import pl.skidam.automodpack_core.update.UpdatePlan.BaselineCapture;
-import pl.skidam.automodpack_core.update.UpdatePlan.Operation;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
-import pl.skidam.automodpack_core.update.UpdatePlan.ProjectedFile;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 
 /** The pending view carries the journal, the staged target, the live states it owns, and what it still owes. */
@@ -41,7 +38,7 @@ class PendingUpdateViewTest {
 		assertFalse(view.started());
 		assertFalse(view.published());
 		assertTrue(view.stagedProjectionFiles().isEmpty());
-		assertTrue(view.pendingGameStates().isEmpty());
+		assertFalse(view.matchesPendingGameState("config/anything.toml", new UpdatePlan.FileState(null, -1, false)));
 		assertTrue(view.gamePaths().isEmpty());
 		assertTrue(view.owed().operations().isEmpty());
 	}
@@ -54,11 +51,11 @@ class PendingUpdateViewTest {
 		String modHash = UpdateTestFixtures.store(storage, mod);
 		String configHash = UpdateTestFixtures.store(storage, config);
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, MOD, "mod", false, modHash, mod.length);
-		UpdatePlan plan = new UpdatePlan(target.manifest().modpackId(), target.packTarget(), List.of(
-				new Operation(Root.PROJECTION, MOD, OperationType.INSTALL_OBJECT, modHash, mod.length, null),
-				new Operation(Root.GAME_DIR, CONFIG, OperationType.INSTALL_OBJECT, configHash, config.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, MOD, true, modHash, mod.length), new ProjectedFile(Root.GAME_DIR, CONFIG, true, configHash, config.length)),
-				new ClientConfigJsons.ClientConfigFieldsV3(), Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), List.of(), List.of(new BaselineCapture(Root.GAME_DIR, CONFIG, configHash, config.length, false)),
+		UpdatePlan plan = UpdateTestFixtures.plan(target.manifest().modpackId(), target.packTarget(), List.of(
+				PlanRows.operation(Root.PROJECTION, MOD, OperationType.INSTALL_OBJECT, modHash, mod.length, null),
+				PlanRows.operation(Root.GAME_DIR, CONFIG, OperationType.INSTALL_OBJECT, configHash, config.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, MOD, true, modHash, mod.length), PlanRows.projected(Root.GAME_DIR, CONFIG, true, configHash, config.length)),
+				new ClientConfigJsons.ClientConfigFieldsV3(), Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), List.of(), List.of(PlanRows.baseline(Root.GAME_DIR, CONFIG, configHash, config.length, false)),
 				List.of(), List.of(), ChangeSet.empty());
 		UpdateTransaction transaction = UpdateTestFixtures.createTransaction(storage, plan, target);
 		UpdateJournal journal = new UpdateJournal(storage);
@@ -72,14 +69,13 @@ class PendingUpdateViewTest {
 		PendingUpdateView preparing = PendingUpdateView.observe(storage);
 		assertTrue(preparing.started());
 		assertFalse(preparing.published());
-		assertEquals(2, preparing.owed().operations().size());
+		assertEquals(1, preparing.owed().operations().size());
 		assertNotNull(preparing.stagedTarget());
 		assertEquals(target.packTarget().contentToken(), preparing.stagedTarget().contentToken);
 		assertEquals(target.packTarget().contentToken(), preparing.installed(target.flatTarget()).contentToken);
 		assertEquals(new UpdatePlan.FileState(modHash, mod.length, true), preparing.stagedProjectionFiles().get(MOD));
 		assertTrue(preparing.gamePaths().contains(CONFIG));
 		assertTrue(preparing.matchesPendingGameState(CONFIG, new UpdatePlan.FileState(configHash, config.length, true)));
-		assertTrue(preparing.pendingGameStates().get(CONFIG).contains(new UpdatePlan.FileState(configHash, config.length, true)));
 
 		journal.advance(transaction, UpdateTransaction.Phase.PROJECTED);
 		PendingUpdateView published = PendingUpdateView.observe(storage);
@@ -95,8 +91,8 @@ class PendingUpdateViewTest {
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, MOD, "mod", false, hash, mod.length);
 		ClientConfigJsons.ClientConfigFieldsV3 current = new ClientConfigJsons.ClientConfigFieldsV3();
 		UpdatePlan plan = UpdateTestFixtures.plan(target, current, List.of(
-				new Operation(Root.PROJECTION, MOD, OperationType.INSTALL_OBJECT, hash, mod.length, null)),
-				List.of(new ProjectedFile(Root.PROJECTION, MOD, true, hash, mod.length)));
+				PlanRows.operation(Root.PROJECTION, MOD, OperationType.INSTALL_OBJECT, hash, mod.length, null)),
+				List.of(PlanRows.projected(Root.PROJECTION, MOD, true, hash, mod.length)));
 		UpdateTransaction transaction = UpdateTestFixtures.createTransaction(storage, plan, target);
 		transaction.plan().plannedClientConfig().syncVersions = false;
 		transaction.expectedClientConfig = new ClientConfigJsons.ClientConfigFieldsV3(current);
@@ -104,7 +100,7 @@ class PendingUpdateViewTest {
 		TomlConfigs.save(storage.clientConfigFile(), current, ClientConfigJsons.ClientConfigFieldsV3.class, ClientConfigJsons.ClientConfigFieldsV3::new);
 		new UpdateJournal(storage).write(transaction);
 
-		ClientConfigJsons.ClientConfigFieldsV3 logical = PendingUpdateView.observe(storage).logicalConfig(current);
+		ClientConfigJsons.ClientConfigFieldsV3 logical = PendingUpdateView.observe(storage).logicalConfig(current, current);
 
 		assertFalse(logical.syncVersions, "the planned value wins while its precondition still matches");
 		assertFalse(logical.playMusic, "the player's later edit wins over the stale plan");

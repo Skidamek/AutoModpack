@@ -17,6 +17,7 @@ import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.generation.ContentRef;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.update.UpdatePlan.*;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 
 /**
  * A rename between generations whose two spellings a filesystem may or may not resolve to one file. Only the
@@ -32,29 +33,29 @@ class CaseFoldedPlanTest {
 	void aCaseOnlyRenameReplacesTheOneFileInPlace() {
 		UpdatePlan plan = plan(NEW, true);
 
-		assertEquals(List.of(new Operation(Root.GAME_DIR, AFTER, OperationType.INSTALL_OBJECT, NEW, 9, OLD)), gameOperations(plan));
-		assertEquals(List.of(new ProjectedFile(Root.GAME_DIR, AFTER, true, NEW, 9)), rows(plan, Root.GAME_DIR));
+		assertEquals(List.of(PlanRows.operation(Root.GAME_DIR, AFTER, OperationType.INSTALL_OBJECT, NEW, 9, OLD)), gameOperations(plan));
+		assertEquals(List.of(PlanRows.projected(Root.GAME_DIR, AFTER, true, NEW, 9)), rows(plan, Root.GAME_DIR));
 		// The projection is rebuilt whole from its present rows, so its old spelling simply retires.
-		assertEquals(List.of(new ProjectedFile(Root.PROJECTION, BEFORE, false, null, -1), new ProjectedFile(Root.PROJECTION, AFTER, true, NEW, 9)), rows(plan, Root.PROJECTION));
-		assertEquals(List.of(), plan.preservations());
+		assertEquals(List.of(PlanRows.projected(Root.PROJECTION, BEFORE, false, null, -1), PlanRows.projected(Root.PROJECTION, AFTER, true, NEW, 9)), rows(plan, Root.PROJECTION));
+		assertEquals(List.of(), PlanRows.preservations(plan));
 	}
 
 	@Test
 	void aCaseOnlyRenameOfTheSameBytesKeepsTheFile() {
 		UpdatePlan plan = plan(OLD, true);
 
-		assertEquals(List.of(new Operation(Root.GAME_DIR, AFTER, OperationType.INSTALL_OBJECT, OLD, 9, OLD)), gameOperations(plan));
-		assertEquals(List.of(new ProjectedFile(Root.GAME_DIR, AFTER, true, OLD, 9)), rows(plan, Root.GAME_DIR));
+		assertEquals(List.of(), gameOperations(plan));
+		assertEquals(List.of(PlanRows.projected(Root.GAME_DIR, AFTER, true, OLD, 9)), rows(plan, Root.GAME_DIR));
 	}
 
 	@Test
 	void aCaseSensitiveFilesystemMovesTheFileToItsNewName() {
 		UpdatePlan plan = plan(NEW, false);
 
-		assertEquals(List.of(new Operation(Root.GAME_DIR, AFTER, OperationType.INSTALL_OBJECT, NEW, 9, null), new Operation(Root.GAME_DIR, BEFORE, OperationType.DELETE, null, -1, OLD)),
+		assertEquals(List.of(PlanRows.operation(Root.GAME_DIR, AFTER, OperationType.INSTALL_OBJECT, NEW, 9, null), PlanRows.operation(Root.GAME_DIR, BEFORE, OperationType.DELETE, null, -1, OLD)),
 				gameOperations(plan));
-		assertEquals(List.of(new ProjectedFile(Root.GAME_DIR, BEFORE, false, null, -1), new ProjectedFile(Root.GAME_DIR, AFTER, true, NEW, 9)), rows(plan, Root.GAME_DIR));
-		assertEquals(List.of(new Preservation(Root.GAME_DIR, BEFORE, OLD, 9, PreservationProof.ACTIVE_LEDGER)), plan.preservations());
+		assertEquals(List.of(PlanRows.projected(Root.GAME_DIR, BEFORE, false, null, -1), PlanRows.projected(Root.GAME_DIR, AFTER, true, NEW, 9)), rows(plan, Root.GAME_DIR));
+		assertEquals(List.of(PlanRows.preservation(Root.GAME_DIR, BEFORE, OLD, 9, PreservationProof.ACTIVE_LEDGER)), PlanRows.preservations(plan));
 	}
 
 	@Test
@@ -102,7 +103,7 @@ class CaseFoldedPlanTest {
 		UpdatePlan plan = UpdatePlanner.plan(new UpdatePlanner.Input(null, target, files, Set.of(), List.of(), List.of(), List.of(), List.of(), null,
 				new ClientConfigJsons.ClientConfigFieldsV3(), ExistingMods.NONE, UpdatePlanner.Owed.NOTHING, Map.of()));
 
-		assertEquals(List.of(new Operation(Root.GAME_DIR, "config/caf\u00e9.toml", OperationType.INSTALL_OBJECT, NEW, 9, null)), gameOperations(plan),
+		assertEquals(List.of(PlanRows.operation(Root.GAME_DIR, "config/caf\u00e9.toml", OperationType.INSTALL_OBJECT, NEW, 9, null)), gameOperations(plan),
 				"the NFC path holds nothing on NTFS, so the install must not expect the player's NFD file there");
 	}
 
@@ -120,7 +121,7 @@ class CaseFoldedPlanTest {
 				files, Set.of(player), new ClientConfigJsons.ClientConfigFieldsV3(), UpdatePlanner.Owed.NOTHING,
 				Map.of(new FileKey(Root.GAME_DIR, AFTER), new FileKey(Root.GAME_DIR, BEFORE))));
 
-		assertEquals(List.of(new ProjectedFile(Root.GAME_DIR, BEFORE, true, player, 9)), rows(plan, Root.GAME_DIR));
+		assertEquals(List.of(PlanRows.projected(Root.GAME_DIR, BEFORE, true, player, 9)), rows(plan, Root.GAME_DIR));
 	}
 
 	private static UpdatePlan plan(String targetHash, boolean bothSpellingsStat) {
@@ -141,12 +142,12 @@ class CaseFoldedPlanTest {
 				new ClientConfigJsons.ClientConfigFieldsV3(), ExistingMods.NONE, UpdatePlanner.Owed.NOTHING, sameFiles));
 	}
 
-	private static List<Operation> gameOperations(UpdatePlan plan) {
+	private static List<FileEdit> gameOperations(UpdatePlan plan) {
 		return plan.operations().stream().filter(operation -> operation.root() == Root.GAME_DIR).toList();
 	}
 
-	private static List<ProjectedFile> rows(UpdatePlan plan, Root root) {
-		return plan.projectedFinalState().stream().filter(file -> file.root() == root).toList();
+	private static List<FileEdit> rows(UpdatePlan plan, Root root) {
+		return plan.files().stream().filter(file -> file.root() == root).toList();
 	}
 
 	private static ModpackJsons.ModpackContentFields manifest(ModpackJsons.ModpackContentFields.ModpackContentItem item, OwnershipLedger.Entry... entries) {
