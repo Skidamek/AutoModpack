@@ -8,7 +8,6 @@ import org.apache.logging.log4j.Logger;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.components.AbstractWidget;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
@@ -44,7 +43,7 @@ public class DownloadScreen extends VersionedScreen {
 	private long visibleSince = System.currentTimeMillis();
 	private long lastPhasePoll;
 	private AbstractWidget cancelButton;
-	private Button musicButton;
+	private VersionedIconButton musicButton;
 
 	private String cachedStage = "0/0";
 	private double cachedPercentage = 0.0;
@@ -115,26 +114,6 @@ public class DownloadScreen extends VersionedScreen {
 		}
 	}
 
-	private Component getStage() {
-		return VersionedText.literal(cachedStage);
-	}
-
-	private Component getTotalDownloadSpeed() {
-		return "-1".equals(cachedSpeed) ? VersionedText.text("automodpack.download.calculating") : VersionedText.literal(cachedSpeed);
-	}
-
-	private Component getTotalETA() {
-		return "-1".equals(cachedETA) ? null : VersionedText.text("automodpack.download.eta", cachedETA);
-	}
-
-	private Component getFailedSummary() {
-		return download.failed() > 0 ? VersionedText.text("automodpack.download.failedCount", download.failed()) : null;
-	}
-
-	private float getDownloadScale() {
-		return (float) (Math.max(0.0, Math.min(100.0, cachedPercentage)) * 0.01);
-	}
-
 	private boolean downloadsInProgress() {
 		return download != null && !download.downloadingNames().isEmpty();
 	}
@@ -168,14 +147,14 @@ public class DownloadScreen extends VersionedScreen {
 				drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.download.saving").withStyle(ChatFormatting.GRAY), this.width / 2, this.height / 2 - 20, TextColors.WHITE);
 				drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.download.savingDetail").withStyle(ChatFormatting.DARK_GRAY), this.width / 2, this.height / 2 - 4, TextColors.WHITE);
 			} else {
-				drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.download.files", getStage().getString()).append(" · " + (int) cachedPercentage + "%"), this.width / 2,
+				drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.download.files", cachedStage).append(" · " + (int) cachedPercentage + "%"), this.width / 2,
 						this.height / 2 - 20, TextColors.WHITE);
-				Component eta = getTotalETA();
-				if (eta != null) drawCenteredTextWithShadow(matrices, this.font, (MutableComponent) eta, this.width / 2, this.height / 2 - 4, TextColors.WHITE);
+				Component eta = "-1".equals(cachedETA) ? null : VersionedText.text("automodpack.download.eta", cachedETA);
+				if (eta != null) drawCenteredTextWithShadow(matrices, this.font, eta, this.width / 2, this.height / 2 - 4, TextColors.WHITE);
 			}
 
 			float scaleBar = 1.35F;
-			int barFilledWidth = (int) (PROGRESS_BAR_WIDTH * getDownloadScale());
+			int barFilledWidth = (int) (PROGRESS_BAR_WIDTH * (float) (Math.max(0.0, Math.min(100.0, cachedPercentage)) * 0.01));
 			int barY = this.height / 2 + 8;
 			float barDrawX = (this.width - PROGRESS_BAR_WIDTH * scaleBar) / 2.0F / scaleBar;
 			float barDrawY = barY / scaleBar;
@@ -188,9 +167,11 @@ public class DownloadScreen extends VersionedScreen {
 					PROGRESS_BAR_HEIGHT);
 			matrices.popPose();
 
-			if (!complete) drawCenteredTextWithShadow(matrices, this.font, (MutableComponent) getTotalDownloadSpeed(), this.width / 2, this.height / 2 + 24, TextColors.WHITE);
-			Component failed = getFailedSummary();
-			if (failed != null) drawCenteredTextWithShadow(matrices, this.font, (MutableComponent) failed, this.width / 2, this.height / 2 + 36, TextColors.GRAY);
+			if (!complete)
+				drawCenteredTextWithShadow(matrices, this.font,
+						"-1".equals(cachedSpeed) ? VersionedText.text("automodpack.download.calculating") : VersionedText.literal(cachedSpeed), this.width / 2, this.height / 2 + 24, TextColors.WHITE);
+			Component failed = download.failed() > 0 ? VersionedText.text("automodpack.download.failedCount", download.failed()) : null;
+			if (failed != null) drawCenteredTextWithShadow(matrices, this.font, failed, this.width / 2, this.height / 2 + 36, TextColors.GRAY);
 			cancelButton.active = true;
 			cancelButton.visible = !complete;
 		} else {
@@ -259,8 +240,8 @@ public class DownloadScreen extends VersionedScreen {
 	private void updateMusicButton() {
 		boolean playing = AudioManager.isMusicPlaying();
 		Component action = VersionedText.text(playing ? "automodpack.music.stop" : "automodpack.music.play");
-		((VersionedIconButton) musicButton).setSprite(playing ? "mute-music-note" : "music-note");
-		((VersionedIconButton) musicButton).setNarration(action);
+		musicButton.setSprite(playing ? "mute-music-note" : "music-note");
+		musicButton.setNarration(action);
 		setTooltip(musicButton, action);
 	}
 

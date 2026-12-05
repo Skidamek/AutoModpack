@@ -17,11 +17,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 /*import com.mojang.blaze3d.vertex.PoseStack;
 *//*?}*/
 
-/** The vanilla icon-only button look with the icon drawn from our own texture through the TextureManager instead of
- * the gui atlas: vanilla's SpriteIconButton and ImageButton read their pixels through resource packs on the versions
- * we support, and no server-pushed pack may stand in for our icons. A toggle swaps its own sprite through
- * {@link #setSprite}, so one widget carries both of its states.
- */
+/** The vanilla icon-only look, with the icon from our own texture through the TextureManager rather than the gui atlas, so no server-pushed pack can replace it. */
 public final class VersionedIconButton extends Button {
 	private String sprite;
 	private Component narration;
@@ -102,20 +98,11 @@ public final class VersionedIconButton extends Button {
 		return spriteTexture(sprite);
 	}
 
-	// Positions are read live: lists build rows at 0,0 and move the widgets during layout.
 	private int iconLeft() {
-		/*? if >=1.19.4 {*/
-		return getX() + (this.width - spriteWidth) / 2;
-		/*?} else {*/
-		/*return this.x + (this.width - spriteWidth) / 2;
-		*//*?}*/
+		return VersionedScreen.widgetX(this) + (this.width - spriteWidth) / 2;
 	}
 
 	private int iconTop() {
-		/*? if >=1.19.4 {*/
-		return getY() + (this.height - spriteWidth) / 2;
-		/*?} else {*/
-		/*return this.y + (this.height - spriteWidth) / 2;
-		*//*?}*/
+		return VersionedScreen.widgetY(this) + (this.height - spriteWidth) / 2;
 	}
 }

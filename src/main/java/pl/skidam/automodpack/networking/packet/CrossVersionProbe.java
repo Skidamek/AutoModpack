@@ -16,7 +16,7 @@ import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.gui.screens.Screen;
 
 import pl.skidam.automodpack.client.ScreenImpl;
-import pl.skidam.automodpack.client.ui.screen.CrossVersionOfferScreen;
+import pl.skidam.automodpack.client.ui.screen.MessageScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.networking.ModPackets;
 import pl.skidam.automodpack_core.Environment;
@@ -60,8 +60,7 @@ public final class CrossVersionProbe {
 
 		if (AdvertiseFetcher.isEssentialRelayHost(attempt.origin())) {
 			LOGGER.warn("Cannot probe or sync through Essential's closed relay ({})", attempt.origin().getHostString());
-			ScreenManager.failure(FailureRequest.of(new IOException("Essential world hosting relay does not expose a reachable AutoModpack endpoint"), "automodpack.error.essentialRelay",
-					FailureCategory.CONNECTION, FailureDestination.MULTIPLAYER, null));
+			failure(new IOException("Essential world hosting relay does not expose a reachable AutoModpack endpoint"), "automodpack.error.essentialRelay", FailureCategory.CONNECTION);
 			return;
 		}
 
@@ -112,7 +111,7 @@ public final class CrossVersionProbe {
 					return;
 				}
 				if (cause instanceof CertificatePinMismatchException) {
-					ScreenManager.failure(FailureRequest.of(cause, "automodpack.pin.mismatch", FailureCategory.SECURITY, FailureDestination.MULTIPLAYER, null));
+					failure(cause, "automodpack.pin.mismatch", FailureCategory.SECURITY);
 					return;
 				}
 				LOGGER.debug("Advertisement probe for {} returned no AutoModpack host: {}", originKey, cause == null ? "null" : cause.getMessage());
@@ -140,7 +139,7 @@ public final class CrossVersionProbe {
 		if (ad.v != WireJsons.WIRE_CONTRACT_VERSION) {
 			String targetVersion = ad.amVersion == null || ad.amVersion.isBlank() ? "the server's version" : ad.amVersion;
 			List<String> paragraphs = List.of(VersionedText.str("automodpack.crossVersion.contractMismatch", ad.v, targetVersion));
-			ScreenManager.clientThread(() -> ScreenImpl.setScreen(new CrossVersionOfferScreen(originalDisconnectScreen, "automodpack.crossVersion.contractMismatchTitle", paragraphs, null)));
+			ScreenManager.clientThread(() -> ScreenImpl.setScreen(MessageScreen.crossVersion(originalDisconnectScreen, "automodpack.crossVersion.contractMismatchTitle", paragraphs, null)));
 			return;
 		}
 
@@ -193,15 +192,14 @@ public final class CrossVersionProbe {
 		}
 
 		Runnable switchAction = onSwitch;
-		ScreenManager.clientThread(() -> ScreenImpl.setScreen(new CrossVersionOfferScreen(originalDisconnectScreen, paragraphs, switchAction)));
+		ScreenManager.clientThread(() -> ScreenImpl.setScreen(MessageScreen.crossVersion(originalDisconnectScreen, paragraphs, switchAction)));
 	}
 
 	private static void trySameVersionInstall(ModPackets.ConnectionAttempt attempt, WireJsons.AdvertiseFields ad) {
 		try {
 			ConnectionJsons.ConnectionInfo connectionInfo = AdvertiseFetcher.resolveAdvertisedConnection(attempt.origin(), attempt.origin(), attempt.expectedFingerprint(), ad.route);
 			if (connectionInfo == null || !connectionInfo.isComplete()) {
-				ScreenManager.failure(FailureRequest.of(new IOException("Server did not advertise a reachable endpoint"), "automodpack.error.connection", FailureCategory.CONNECTION,
-						FailureDestination.MULTIPLAYER, null));
+				failure(new IOException("Server did not advertise a reachable endpoint"), "automodpack.error.connection", FailureCategory.CONNECTION);
 				return;
 			}
 			ClientStorage storage = ClientStorage.open(GameDirectory.current());
@@ -210,14 +208,14 @@ public final class CrossVersionProbe {
 				if (error != null) {
 					Throwable cause = Throwables.unwrap(error);
 					if (Throwables.findCause(cause, UnauthorizedException.class) != null) {
-						ScreenManager.failure(FailureRequest.of(cause, "automodpack.error.proxySwallowedQueries", FailureCategory.CONNECTION, FailureDestination.MULTIPLAYER, null));
+						failure(cause, "automodpack.error.proxySwallowedQueries", FailureCategory.CONNECTION);
 					} else {
-						ScreenManager.failure(FailureRequest.of(cause, "automodpack.error.connection", FailureCategory.CONNECTION, FailureDestination.MULTIPLAYER, null));
+						failure(cause, "automodpack.error.connection", FailureCategory.CONNECTION);
 					}
 				}
 			});
 		} catch (Exception e) {
-			ScreenManager.failure(FailureRequest.of(e, "automodpack.error.connection", FailureCategory.CONNECTION, FailureDestination.MULTIPLAYER, null));
+			failure(e, "automodpack.error.connection", FailureCategory.CONNECTION);
 		}
 	}
 
@@ -236,9 +234,13 @@ public final class CrossVersionProbe {
 				}
 				ScreenManager.restart(UpdateType.SELECT, null);
 			} catch (Exception e) {
-				ScreenManager.failure(FailureRequest.of(e, "automodpack.error.storage", FailureCategory.STORAGE, FailureDestination.MULTIPLAYER, null));
+				failure(e, "automodpack.error.storage", FailureCategory.STORAGE);
 			}
 		});
+	}
+
+	private static void failure(Throwable cause, String messageKey, FailureCategory category) {
+		ScreenManager.failure(FailureRequest.of(cause, messageKey, category, FailureDestination.MULTIPLAYER, null));
 	}
 
 	private static String formatTarget(String mc, String loader, String loaderVersion) {

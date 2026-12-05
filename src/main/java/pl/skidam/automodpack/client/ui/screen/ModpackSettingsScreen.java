@@ -6,7 +6,6 @@ import java.util.List;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.components.AbstractWidget;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -39,7 +38,7 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 	private int statusAccent;
 	private String metaLine;
 	private MutableComponent headerTooltip;
-	private Button musicButton;
+	private VersionedIconButton musicButton;
 	private final WaitingMusicPlayer music;
 	private boolean launchWrites;
 
@@ -81,7 +80,7 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 			List<ActionDefinition> rowActions = new ArrayList<>(end - index);
 			for (int rowIndex = index; rowIndex < end; rowIndex++) {
 				Action action = actions.get(rowIndex);
-				Component message = action.label() != null ? action.label() : VersionedText.text(action.labelKey());
+				Component message = VersionedText.text(action.labelKey());
 				rowActions.add(rowIndex == 0 ? primaryAction(message, button -> action.action().run()) : optionalAction(message, button -> action.action().run()));
 			}
 			rows.add(actionRow(ActionAreaLayout.RowKind.AUXILIARY, rowActions.toArray(ActionDefinition[]::new)));
@@ -93,7 +92,7 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 				actionRow(ActionAreaLayout.RowKind.FOOTER, secondaryAction(VersionedText.text("automodpack.back"), button -> ScreenImpl.setScreen(parent)))).get(0);
 		int iconX = panelLeft(ActionAreaLayout.FOOTER_RAIL) + panelWidth(ActionAreaLayout.FOOTER_RAIL) - ActionAreaLayout.BUTTON_HEIGHT;
 		int iconY = VersionedScreen.widgetY(back);
-		musicButton = addRenderableWidget(VersionedScreen.iconButtonWidget(iconX, iconY, ActionAreaLayout.BUTTON_HEIGHT, 16, button -> toggleMusic(), "music-note"));
+		musicButton = addRenderableWidget(VersionedScreen.iconButtonWidget(iconX, iconY, ActionAreaLayout.BUTTON_HEIGHT, 16, button -> toggleMusic(), "music-note", VersionedText.literal("")));
 
 		for (int index = 0; index < actions.size() && index < actionButtons.size(); index++) {
 			Component tooltip = actions.get(index).tooltip();
@@ -122,13 +121,9 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		tickBusy(this::updateActions);
 	}
 
-	private record Action(String labelKey, Runnable action, Component tooltip, Component label) {
+	private record Action(String labelKey, Runnable action, Component tooltip) {
 		Action(String labelKey, Runnable action) {
-			this(labelKey, action, null, null);
-		}
-
-		Action(String labelKey, Runnable action, Component tooltip) {
-			this(labelKey, action, tooltip, null);
+			this(labelKey, action, null);
 		}
 	}
 
@@ -238,10 +233,10 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		if (pack.active()) {
 			if (pack.detached()) {
 				statusBadge = VersionedText.text("automodpack.packManager.badgeDetached").withStyle(ChatFormatting.YELLOW);
-				statusAccent = 0xFFE0A84B;
+				statusAccent = ListChrome.ACCENT_ATTENTION;
 			} else {
 				statusBadge = VersionedText.text("automodpack.packManager.badgeActive").withStyle(ChatFormatting.GREEN);
-				statusAccent = 0xFF4CAF50;
+				statusAccent = ListChrome.ACCENT_ACTIVE;
 			}
 		} else {
 			statusBadge = VersionedText.text("automodpack.packManager.badgeInactive").withStyle(ChatFormatting.GRAY);
@@ -297,8 +292,8 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		if (musicButton == null) return;
 		WaitingMusicPlayer.MusicState state = music.state();
 		Component action = VersionedText.text(state.playing() ? "automodpack.music.stop" : "automodpack.music.play");
-		((VersionedIconButton) musicButton).setSprite(state.playing() ? "mute-music-note" : "music-note");
-		((VersionedIconButton) musicButton).setNarration(action);
+		musicButton.setSprite(state.playing() ? "mute-music-note" : "music-note");
+		musicButton.setNarration(action);
 		musicButton.active = !state.busy();
 		setTooltip(musicButton, state.fetching()
 				? VersionedText.text("automodpack.waitingMusic.fetching")

@@ -46,7 +46,7 @@ public final class UnverifiedJarList extends UniformList<UnverifiedJarList.Entry
 
 	@Override
 	protected int panelAccentColor() {
-		return 0xFFE05252;
+		return ListChrome.ACCENT_ERROR;
 	}
 
 	public final class Entry extends Row<Entry> {

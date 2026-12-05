@@ -51,14 +51,8 @@ public class ClientLoginNetworkAddon {
 		try {
 			CompletableFuture<FriendlyByteBuf> future = handler.receive(this.client, this.handler, buf);
 			future.whenComplete((resultBuf, throwable) -> {
-				if (throwable != null) {
-					LOGGER.error("Failed to handle login query in channel \"{}\"", channelName, throwable);
-					resultBuf = new FriendlyByteBuf(Unpooled.buffer());
-				}
-				if (resultBuf == null) {
-					resultBuf = new FriendlyByteBuf(Unpooled.buffer());
-				}
-				sendResponse(queryId, channelName, resultBuf);
+				if (throwable != null) LOGGER.error("Failed to handle login query in channel \"{}\"", channelName, throwable);
+				sendResponse(queryId, channelName, resultBuf == null || throwable != null ? new FriendlyByteBuf(Unpooled.buffer()) : resultBuf);
 			});
 		} catch (Throwable e) {
 			LOGGER.error("Encountered exception while handling in channel with name \"{}\"", channelName, e);

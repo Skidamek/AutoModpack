@@ -702,18 +702,12 @@ public final class AutoTestBridge {
 		if (!(listener instanceof AbstractWidget widget)) return;
 		// The row element stands for its primary control; a bare widget would duplicate the row.
 		if (listener instanceof CheckboxWidget || listener instanceof GroupSelectionList.RowPrimaryControl) return;
-		int y = widgetY(widget);
+		int y = VersionedScreen.widgetY(widget);
 		if (y < viewportTop || y + widget.getHeight() > viewportBottom) return;
 		widgets.add(widget);
 	}
 
-	private static int widgetY(AbstractWidget widget) {
-		/*? if >= 1.19.4 {*/
-		return widget.getY();
-		/*?} else {*/
-		/*return widget.y;
-		*//*?}*/
-	}
+
 
 	private static JsonArray elementsJson(List<GuiElement> elements) {
 		JsonArray a = new JsonArray();

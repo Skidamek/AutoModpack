@@ -14,11 +14,6 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedText;
  * hover. Screens declare facts; this component owns layout and language.
  */
 public final class ChangeSummary {
-	/** One labeled fact: a count and what was counted, drawn in the segment's canonical color. */
-	public record Segment(String text, ChatFormatting color) {}
-
-	private static final int LINE_HEIGHT = 12;
-
 	private ChangeSummary() {}
 
 	/** "+1 added ~4 changed -6 removed 3 kept !0 unsafe" - zero segments are omitted. */

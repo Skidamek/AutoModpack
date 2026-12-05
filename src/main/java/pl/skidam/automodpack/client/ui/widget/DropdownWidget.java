@@ -32,10 +32,8 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 *//*?}*/
 
 /**
- * The one dropdown on every Minecraft version: a plain vanilla button whose menu panel opens under it. The menu
- * is not a screen child - the screen forwards clicks, scrolling and the test bridge to the open menus - but it
- * renders in the screen's overlay pass, above widgets and content on every version. The panel itself is drawn
- * here because vanilla draws list panels through different - version-specific - machinery.
+ * The one dropdown on every version: a vanilla button that opens a menu panel under it. The menu is not a screen
+ * child; the screen forwards clicks, scrolling and the test bridge to it and renders it in the overlay pass.
  */
 public final class DropdownWidget extends Button {
 	/** Row height of the menu panel; the panel spans exactly the button's width, like a vanilla menu. */
@@ -108,12 +106,13 @@ public final class DropdownWidget extends Button {
 		for (int index = 0; index < options.size(); index++)
 			rows.add(new RowListWidget.Row(List.of(VersionedText.literal(VersionedScreen.truncateToWidth(font, options.get(index).getString(), Math.max(1, getWidth() - 12)))
 					.withStyle(index == selected ? ChatFormatting.YELLOW : ChatFormatting.WHITE))));
-		int top = top() + getHeight() + MENU_GAP;
+		int top = VersionedScreen.widgetY(this) + getHeight() + MENU_GAP;
 		// The caller's limit is the taste - which rail to stop above; the screen edge is the hard bound the widget
 		// enforces itself, keeping the panel sprite's soft margin on-screen. One row is the floor either way.
 		int bottom = Math.min(bottomLimit, minecraft.getWindow().getGuiScaledHeight() - SPRITE_MARGIN);
 		int visibleRows = Math.max(1, Math.min(options.size(), (bottom - top) / MENU_ROW_HEIGHT));
-		menu = new RowListWidget(minecraft, getWidth(), minecraft.getWindow().getGuiScaledHeight(), getWidth(), left(), top, top + visibleRows * MENU_ROW_HEIGHT, MENU_ROW_HEIGHT, rows,
+		menu = new RowListWidget(minecraft, getWidth(), minecraft.getWindow().getGuiScaledHeight(), getWidth(), VersionedScreen.widgetX(this), top, top + visibleRows * MENU_ROW_HEIGHT,
+				MENU_ROW_HEIGHT, rows,
 				index -> {
 					closeMenu();
 					onPick.accept(index);
@@ -192,23 +191,7 @@ public final class DropdownWidget extends Button {
 
 	/** The same vanilla 26.1 tooltip panel the tooltips use, drawn around the menu rows. */
 	private void drawPanel(VersionedMatrices matrices) {
-		VersionedPanels.drawTooltipPanel(matrices, left() - SPRITE_MARGIN, panelTop - SPRITE_MARGIN, getWidth() + 2 * SPRITE_MARGIN, (panelBottom - panelTop) + 2 * SPRITE_MARGIN);
-	}
-
-	protected int left() {
-		/*? if >=1.19.4 {*/
-		return getX();
-		/*?} else {*/
-		/*return x;
-		*//*?}*/
-	}
-
-	protected int top() {
-		/*? if >=1.19.4 {*/
-		return getY();
-		/*?} else {*/
-		/*return y;
-		*//*?}*/
+		VersionedPanels.drawTooltipPanel(matrices, VersionedScreen.widgetX(this) - SPRITE_MARGIN, panelTop - SPRITE_MARGIN, getWidth() + 2 * SPRITE_MARGIN, (panelBottom - panelTop) + 2 * SPRITE_MARGIN);
 	}
 
 	/*? if >=26.1 {*/

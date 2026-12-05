@@ -242,11 +242,11 @@ public final class PackConfirmScreen extends VersionedScreen {
 			appendGroupLines(lines, wrapWidth);
 			appendExistingModsLine(lines, wrapWidth);
 			if (!lines.isEmpty()) lines.add(blankLine());
-			lines.addAll(wrapParagraph(this.font, PackConfirmCopy.matchedHonesty(), wrapWidth, ChatFormatting.WHITE));
+			lines.addAll(wrapParagraph(this.font, VersionedText.str("automodpack.confirm.matchedHonesty"), wrapWidth, ChatFormatting.WHITE));
 			lines.add(blankLine());
-			lines.addAll(wrapParagraph(this.font, PackConfirmCopy.computerRisk(), wrapWidth, ChatFormatting.GRAY));
+			lines.addAll(wrapParagraph(this.font, VersionedText.str("automodpack.confirm.computerRisk"), wrapWidth, ChatFormatting.GRAY));
 			lines.add(blankLine());
-			lines.addAll(wrapParagraph(this.font, PackConfirmCopy.sharedCommands(), wrapWidth, ChatFormatting.YELLOW));
+			lines.addAll(wrapParagraph(this.font, VersionedText.str("automodpack.confirm.commands"), wrapWidth, ChatFormatting.YELLOW));
 			int bodyHeight = Math.min(contentBottom - HEADER_BOTTOM, lines.size() * LINE_HEIGHT + 8);
 			int top = HEADER_BOTTOM + Math.max(0, (contentBottom - HEADER_BOTTOM - bodyHeight) / 2);
 			this.addScrollBody(BODY, top, top + bodyHeight, lines, false);
@@ -261,9 +261,9 @@ public final class PackConfirmScreen extends VersionedScreen {
 			warningLines.addAll(wrapParagraph(this.font, PackConfirmCopy.unreachableNotice(unreachableProviders()), wrapWidth, ChatFormatting.YELLOW));
 		}
 		warningLines.add(blankLine());
-		warningLines.addAll(wrapParagraph(this.font, PackConfirmCopy.unverifiedExplain(), wrapWidth, ChatFormatting.GRAY));
+		warningLines.addAll(wrapParagraph(this.font, VersionedText.str("automodpack.confirm.unverifiedExplain"), wrapWidth, ChatFormatting.GRAY));
 		warningLines.add(blankLine());
-		warningLines.addAll(wrapParagraph(this.font, PackConfirmCopy.computerRisk(), wrapWidth, ChatFormatting.RED));
+		warningLines.addAll(wrapParagraph(this.font, VersionedText.str("automodpack.confirm.computerRisk"), wrapWidth, ChatFormatting.RED));
 		if (laterPreview != null && laterPreview.mode() == UpdatePreview.Mode.ROLLBACK) {
 			warningLines.add(blankLine());
 			warningLines.addAll(wrapParagraph(this.font, VersionedText.str("automodpack.update.rollbackDetaches"), wrapWidth, ChatFormatting.YELLOW));
@@ -339,7 +339,7 @@ public final class PackConfirmScreen extends VersionedScreen {
 	private void openFiles() {
 		if (firstInstall) {
 			ScreenImpl.setScreen(new ChangeBrowserScreen(this, VersionedText.text("automodpack.browser.previewTitle"), VersionedText.text("automodpack.firstConnect.description"),
-					welcome.catalogue(), PackConfirmCopy.groupNames(target().manifest()), null, List.of(), PackConfirmCopy.selectedBytes(target()), ""));
+					welcome.catalogue(), InstalledModpackController.groupNames(target().manifest()), null, List.of(), PackConfirmCopy.selectedBytes(target()), ""));
 			return;
 		}
 		ScreenImpl.setScreen(new ChangeBrowserScreen(this, VersionedText.text("automodpack.browser.previewTitle"), VersionedText.text(UpdatePreviewScreen.reviewKey(laterPreview.mode())),

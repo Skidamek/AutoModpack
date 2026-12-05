@@ -209,11 +209,11 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 
 		private String label() {
 			if (row instanceof ChangeBrowserProjection.EffectRow effect) return effectName(effect.effect());
-			if (row instanceof ChangeBrowserProjection.FolderRow folder) return leafName(folder.path());
+			if (row instanceof ChangeBrowserProjection.FolderRow folder) return UiFormat.leafName(folder.path());
 			ChangeBrowserProjection.FileRow file = (ChangeBrowserProjection.FileRow) row;
 			String label = fileLabels.get(file.path());
 			if (label != null && !label.isBlank()) return label;
-			return JarUtils.hasJarExtension(file.path()) ? leafName(file.path()) : file.path();
+			return JarUtils.hasJarExtension(file.path()) ? UiFormat.leafName(file.path()) : file.path();
 		}
 
 		private String marker() {
@@ -392,8 +392,4 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 		return VersionedText.str("automodpack.browser.content." + contentKind);
 	}
 
-	private static String leafName(String path) {
-		int separator = path.lastIndexOf('/');
-		return separator < 0 ? path : path.substring(separator + 1);
-	}
 }

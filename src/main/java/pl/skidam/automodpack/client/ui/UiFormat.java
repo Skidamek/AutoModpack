@@ -39,4 +39,10 @@ public final class UiFormat {
 	public static String formatInstant(Instant instant) {
 		return HISTORY_TIME.format(instant);
 	}
+
+	/** The last path segment, for labels that sit beside a path tooltip. */
+	public static String leafName(String path) {
+		int separator = path.lastIndexOf('/');
+		return separator < 0 ? path : path.substring(separator + 1);
+	}
 }

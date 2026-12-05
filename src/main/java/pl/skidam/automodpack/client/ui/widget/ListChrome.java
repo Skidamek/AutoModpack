@@ -100,6 +100,12 @@ public final class ListChrome {
 		drawOutline(matrices, x, y, width, height, border);
 	}
 
+	/** The shared status accents: live, detached, waiting, and failed. */
+	public static final int ACCENT_ACTIVE = 0xFF4CAF50;
+	public static final int ACCENT_ATTENTION = 0xFFE0A84B;
+	public static final int ACCENT_PENDING = 0xFFE0B84C;
+	public static final int ACCENT_ERROR = 0xFFE05252;
+
 	/** A bounded neutral glass panel for dialog bodies, summary cards, and read-only lists; optional 2px left accent bar when {@code accentColor != 0}. */
 	public static void drawPanel(VersionedMatrices matrices, int x0, int y0, int x1, int y1, int accentColor) {
 		if (x1 <= x0 || y1 <= y0) return;

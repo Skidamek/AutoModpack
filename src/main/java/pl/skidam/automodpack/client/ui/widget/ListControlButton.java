@@ -64,30 +64,13 @@ public abstract class ListControlButton extends Button {
 	protected abstract void drawContent(VersionedMatrices matrices, int left, int top, int width, int height, boolean highlighted);
 
 	private void renderControl(VersionedMatrices matrices, int mouseX, int mouseY) {
-		int left = left();
-		int top = top();
+		int left = VersionedScreen.widgetX(this);
+		int top = VersionedScreen.widgetY(this);
 		int width = getWidth();
 		int height = getHeight();
 		boolean hovered = mouseX >= left && mouseX < left + width && mouseY >= top && mouseY < top + height;
 		boolean highlighted = this.active && (hovered || isFocused());
 		ListChrome.drawControl(matrices, left, top, width, height, highlighted, this.active);
 		drawContent(matrices, left, top, width, height, highlighted);
-	}
-
-	// Positions are read live: lists build rows at 0,0 and move the widgets during layout.
-	protected int left() {
-		/*? if >=1.19.4 {*/
-		return getX();
-		/*?} else {*/
-		/*return this.x;
-		*//*?}*/
-	}
-
-	protected int top() {
-		/*? if >=1.19.4 {*/
-		return getY();
-		/*?} else {*/
-		/*return this.y;
-		*//*?}*/
 	}
 }

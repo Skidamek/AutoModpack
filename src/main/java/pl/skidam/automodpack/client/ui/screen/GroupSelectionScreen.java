@@ -5,7 +5,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -54,27 +56,63 @@ public class GroupSelectionScreen extends VersionedScreen {
 
 		boolean allowSubmitUnchanged();
 
-		default String unchangedTooltipKey() {
-			return null;
-		}
+		String unchangedTooltipKey();
 
 		SelectionIntent initialSelection();
 
-		default String origin() {
-			return "";
-		}
+		String origin();
 
-		default boolean isCancelled() {
-			return false;
-		}
+		boolean isCancelled();
 
-		default SourceAvailability sourceAvailability() {
-			return null;
-		}
+		SourceAvailability sourceAvailability();
 
 		void submit(SelectionIntent intent, Runnable release);
 
-		default void cancel() {}
+		void cancel();
+	}
+
+	@FunctionalInterface
+	private interface Submit {
+		void accept(SelectionIntent intent, Runnable release);
+	}
+
+	private record SessionData(String submitLabelKey, boolean allowSubmitUnchanged, String unchangedTooltipKey, SelectionIntent initialSelection, String origin,
+			BooleanSupplier cancelled, Supplier<SourceAvailability> availability, Submit onSubmit, Runnable onCancel) implements Session {
+		SessionData {
+			origin = origin == null ? "" : origin;
+			onCancel = onCancel == null ? () -> {} : onCancel;
+		}
+
+		@Override
+		public boolean isCancelled() {
+			return cancelled.getAsBoolean();
+		}
+
+		@Override
+		public SourceAvailability sourceAvailability() {
+			return availability.get();
+		}
+
+		@Override
+		public void submit(SelectionIntent intent, Runnable release) {
+			onSubmit.accept(intent, release);
+		}
+
+		@Override
+		public void cancel() {
+			onCancel.run();
+		}
+	}
+
+	private static Submit previewSubmit(Consumer<SelectionIntent> selectionAction) {
+		return (intent, release) -> {
+			try {
+				selectionAction.accept(intent);
+			} catch (RuntimeException e) {
+				release.run();
+				ScreenManager.failure(FailureRequest.of(e, "automodpack.error.update", FailureCategory.UPDATE, FailureDestination.CURRENT_SCREEN, null));
+			}
+		};
 	}
 
 	private final Screen parent;
@@ -102,121 +140,24 @@ public class GroupSelectionScreen extends VersionedScreen {
 	public static GroupSelectionScreen forReview(Screen parent, SelectedModpackTarget target, String origin, ReviewConsent actions, Consumer<SelectionIntent> selectionAction) {
 		Objects.requireNonNull(target, "target");
 		Objects.requireNonNull(selectionAction, "selectionAction");
-		String safeOrigin = origin == null ? "" : origin;
-		return new GroupSelectionScreen(parent, target.manifest(), new Session() {
-			@Override
-			public String submitLabelKey() {
-				return "automodpack.selection.preview";
-			}
-
-			@Override
-			public boolean allowSubmitUnchanged() {
-				return true;
-			}
-
-			@Override
-			public SelectionIntent initialSelection() {
-				return target.selection().intent();
-			}
-
-			@Override
-			public String origin() {
-				return safeOrigin;
-			}
-
-			@Override
-			public boolean isCancelled() {
-				return actions != null && actions.reviewClosed().getAsBoolean();
-			}
-
-			@Override
-			public SourceAvailability sourceAvailability() {
-				return actions == null ? null : actions.sourceAvailability().get();
-			}
-
-			@Override
-			public void submit(SelectionIntent intent, Runnable release) {
-				try {
-					selectionAction.accept(intent);
-				} catch (RuntimeException e) {
-					release.run();
-					ScreenManager.failure(FailureRequest.of(e, "automodpack.error.update", FailureCategory.UPDATE, FailureDestination.CURRENT_SCREEN, null));
-				}
-			}
-		});
+		Session session = new SessionData("automodpack.selection.preview", true, null, target.selection().intent(), origin == null ? "" : origin,
+				() -> actions != null && actions.reviewClosed().getAsBoolean(), () -> actions == null ? null : actions.sourceAvailability().get(), previewSubmit(selectionAction), null);
+		return new GroupSelectionScreen(parent, target.manifest(), session);
 	}
 
 	public static GroupSelectionScreen repair(Screen parent, GroupManifest manifest, SelectionIntent savedSelection, Consumer<SelectionIntent> selectionAction, Runnable cancelAction) {
 		Objects.requireNonNull(selectionAction, "selectionAction");
-		Runnable safeCancel = cancelAction == null ? () -> {} : cancelAction;
-		return new GroupSelectionScreen(parent, manifest, new Session() {
-			@Override
-			public String submitLabelKey() {
-				return "automodpack.selection.preview";
-			}
-
-			@Override
-			public boolean allowSubmitUnchanged() {
-				return true;
-			}
-
-			@Override
-			public SelectionIntent initialSelection() {
-				return savedSelection;
-			}
-
-			@Override
-			public void submit(SelectionIntent intent, Runnable release) {
-				try {
-					selectionAction.accept(intent);
-				} catch (RuntimeException e) {
-					release.run();
-					ScreenManager.failure(FailureRequest.of(e, "automodpack.error.update", FailureCategory.UPDATE, FailureDestination.CURRENT_SCREEN, null));
-				}
-			}
-
-			@Override
-			public void cancel() {
-				safeCancel.run();
-			}
-		});
+		Session session = new SessionData("automodpack.selection.preview", true, null, savedSelection, "", () -> false, () -> null, previewSubmit(selectionAction), cancelAction);
+		return new GroupSelectionScreen(parent, manifest, session);
 	}
 
 	static GroupSelectionScreen forInstalled(Screen parent, InstalledModpackController controller, PackDocument record) {
 		Objects.requireNonNull(controller, "controller");
 		Objects.requireNonNull(record, "record");
 		GroupManifest manifest = record.manifest();
-		return new GroupSelectionScreen(parent, manifest, new Session() {
-			@Override
-			public String submitLabelKey() {
-				return "automodpack.selection.save";
-			}
-
-			@Override
-			public boolean allowSubmitUnchanged() {
-				return false;
-			}
-
-			@Override
-			public String unchangedTooltipKey() {
-				return "automodpack.selection.noChanges";
-			}
-
-			@Override
-			public SelectionIntent initialSelection() {
-				return controller.savedSelection(manifest.modpackId());
-			}
-
-			@Override
-			public String origin() {
-				return controller.originFor(manifest.modpackId());
-			}
-
-			@Override
-			public void submit(SelectionIntent intent, Runnable release) {
-				controller.switchSelection(record, intent, manifest.modpackName(), release);
-			}
-		});
+		Session session = new SessionData("automodpack.selection.save", false, "automodpack.selection.noChanges", controller.savedSelection(manifest.modpackId()),
+				controller.originFor(manifest.modpackId()), () -> false, () -> null, (intent, release) -> controller.switchSelection(record, intent, manifest.modpackName(), release), null);
+		return new GroupSelectionScreen(parent, manifest, session);
 	}
 
 	private GroupSelectionScreen(Screen parent, GroupManifest manifest, Session session) {

@@ -966,14 +966,7 @@ public class Commands {
 	}
 
 	private static void send(CommandContext<CommandSourceStack> context, String msg, ChatFormatting msgColor, String appendMsg, ChatFormatting appendMsgColor, boolean broadcast) {
-		sendOnServerThread(context, () -> VersionedCommandSource.sendFeedback(context,
-				VersionedText.literal(msg)
-						.withStyle(msgColor)
-						.append(VersionedText.literal(" - ")
-								.withStyle(ChatFormatting.WHITE))
-						.append(VersionedText.literal(appendMsg)
-								.withStyle(appendMsgColor)),
-				broadcast));
+		send(context, msg, msgColor, VersionedText.literal(appendMsg), appendMsgColor, broadcast);
 	}
 
 	private static void send(CommandContext<CommandSourceStack> context, String msg, ChatFormatting msgColor, MutableComponent appendMsg, ChatFormatting appendMsgColor, boolean broadcast) {

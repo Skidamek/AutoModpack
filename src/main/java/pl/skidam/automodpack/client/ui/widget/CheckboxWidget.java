@@ -27,11 +27,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 /*import com.mojang.blaze3d.vertex.PoseStack;
 *//*?}*/
 
-/**
- * One checkbox drawn exactly like the vanilla 26.1 {@code Checkbox} on every Minecraft version: a 17px sprite box
- * (unchecked, checked or the indeterminate dash), a label wrapped to at most two rows to the right of it, a toggle
- * on press. Own widget instead of vanilla's so the look, and the test bridge's view of it, never fork by version.
- */
+/** The vanilla 26.1 checkbox look on every version: the 17px sprite box, a label wrapped to two rows, press toggles. */
 public class CheckboxWidget extends AbstractButton {
 	private static final Identifier TEXTURE = Common.id("textures/gui/sprites/checkbox.png");
 	protected static final int BOX_SIZE = 17;
@@ -153,9 +149,11 @@ public class CheckboxWidget extends AbstractButton {
 	*//*?}*/
 
 	protected void versionedRender(VersionedMatrices matrices) {
-		drawBox(matrices, left(), top(), state);
-		int textX = left() + BOX_SIZE + TEXT_SPACING;
-		int textY = top() + BOX_SIZE / 2 - labelLines.size() * font.lineHeight / 2;
+		int left = VersionedScreen.widgetX(this);
+		int top = VersionedScreen.widgetY(this);
+		drawBox(matrices, left, top, state);
+		int textX = left + BOX_SIZE + TEXT_SPACING;
+		int textY = top + BOX_SIZE / 2 - labelLines.size() * font.lineHeight / 2;
 		for (int line = 0; line < labelLines.size(); line++) VersionedScreen.drawTextWithShadow(matrices, font, labelLines.get(line), textX, textY + line * font.lineHeight, TextColors.WHITE);
 	}
 
@@ -164,30 +162,9 @@ public class CheckboxWidget extends AbstractButton {
 		VersionedScreen.drawTexture(TEXTURE, matrices, x, y, state.ordinal() * BOX_SIZE, 0, BOX_SIZE, BOX_SIZE, BOX_SIZE * 3, BOX_SIZE);
 	}
 
-	protected int left() {
-		/*? if >=1.19.4 {*/
-		return getX();
-		/*?} else {*/
-		/*return x;
-		*//*?}*/
-	}
-
-	protected int top() {
-		/*? if >=1.19.4 {*/
-		return getY();
-		/*?} else {*/
-		/*return y;
-		*//*?}*/
-	}
-
 	/** Version-proof geometry access for screens that lay the checkbox out manually. */
 	public void moveTo(int x, int y) {
-		/*? if >=1.19.4 {*/
-		setPosition(x, y);
-		/*?} else {*/
-		/*this.x = x;
-		this.y = y;
-		*//*?}*/
+		VersionedScreen.positionWidget(this, x, y);
 	}
 
 	/**
@@ -206,14 +183,6 @@ public class CheckboxWidget extends AbstractButton {
 		int target = Math.min(Math.max(1, width), natural);
 		relayout(target);
 		moveTo(left + (width - target) / 2, y);
-	}
-
-	public int xPosition() {
-		return left();
-	}
-
-	public int yPosition() {
-		return top();
 	}
 
 	public int boxHeight() {

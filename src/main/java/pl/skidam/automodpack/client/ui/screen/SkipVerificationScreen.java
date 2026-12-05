@@ -9,8 +9,6 @@ import org.apache.logging.log4j.Logger;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.EditBox;
-import net.minecraft.client.gui.components.toasts.SystemToast;
-import net.minecraft.client.gui.components.toasts.Toast;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.MutableComponent;
 
@@ -31,9 +29,6 @@ public class SkipVerificationScreen extends VersionedScreen implements LoginGate
 	private static final int BODY = 420;
 	private final Screen verificationScreen;
 	private final Runnable validatedCallback;
-	private final Toast failedToast = new SystemToast(SystemToast.SystemToastId.PACK_LOAD_FAILURE,
-			VersionedText.text("automodpack.validation.skip.failed"),
-			VersionedText.text("automodpack.retry"));
 	private static final String ENGLISH_REQUIRED_TEXT = "I accept the risk";
 	private static final int TIMER_SECONDS = 10;
 	private final Countdown countdown = new Countdown(TIMER_SECONDS);
@@ -100,7 +95,7 @@ public class SkipVerificationScreen extends VersionedScreen implements LoginGate
 			validatedCallback.run();
 		} else {
 			LOGGER.error("Skip verification text mismatch, try again");
-			VersionedToasts.add(failedToast);
+			VersionedToasts.add(VersionedText.text("automodpack.validation.skip.failed"), VersionedText.text("automodpack.retry"));
 		}
 	}
 

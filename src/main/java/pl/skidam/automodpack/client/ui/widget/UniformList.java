@@ -16,19 +16,10 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 *//*?}*/
 
 /**
- * The shared foundation of every list in the mod: {@link ListChrome} draws one list look identically on every
- * version, while the window, row geometry and scrollbar are pinned - vanilla's own chrome is stripped so no
- * version can render a list differently. The scrollbar is anchored right of the rows in absolute screen
- * coordinates - the vanilla relative position made every click inside a menu panel land on a phantom scrollbar.
- * Contract: the rows occupy exactly the [top, bottom] window the constructor is given, so a list whose content
- * fits never scrolls and never shows a scrollbar, whatever vanilla's internal first-row inset and content
- * padding are. Lists extending this only describe their rows. Rows are content-sized here (a 9px row is exactly
- * one font line), so a row draws from its raw row rectangle on every version - vanilla's content accessors carry
- * a 2px padding that pushes an 8px glyph past the row bottom, where the list scissor amputates the last row's
- * descenders. The one per-version entry fork lives in {@link Row}; list entries extend it and never fork
- * rendering again. The window geometry and the per-version list plumbing both read their numbers from
- * {@link ListChrome}, so {@link GroupSelectionList} - which cannot extend this because it needs
- * {@code ContainerObjectSelectionList} - pins the same rows from the same numbers.
+ * The shared list foundation: {@link ListChrome} supplies the one look and window geometry, vanilla's own chrome
+ * is stripped, and the scrollbar is anchored right of the rows in absolute coordinates so clicks inside a menu
+ * panel cannot land on a phantom scrollbar. Rows occupy the exact [top, bottom] window given, so a list whose
+ * content fits never scrolls and never shows one. Entries extend {@link Row}, the only per-version entry fork.
  */
 public abstract class UniformList<T extends ObjectSelectionList.Entry<T>> extends ObjectSelectionList<T> {
 	private final int contentWidth;
@@ -229,15 +220,13 @@ public abstract class UniformList<T extends ObjectSelectionList.Entry<T>> extend
 	*//*?}*/
 
 	/**
-	 * One row of any UniformList, and the only version fork a list entry ever needs: vanilla's per-version
-	 * entry callbacks - the extract pipeline on 26.x, {@code renderContent} since 1.21.9, plain {@code render}
-	 * before - all funnel into {@link #versionedRender} with the row's raw rectangle, after the shared entry
-	 * chrome. Nothing here may route through vanilla's content accessors: their 2px padding assumes rows taller
-	 * than their content, while these rows are exactly their content, so the padding would draw every row 2px low
-	 * and the list scissor would cut the last row's descenders off.
+	 * One row of any UniformList and the only per-version entry fork: the extract, renderContent and render
+	 * callbacks all funnel into {@link #versionedRender} with the row's raw rectangle. Vanilla's content
+	 * accessors add 2px padding for taller rows; these rows are their content, and that padding would draw
+	 * every row low and let the list scissor cut the last row's descenders.
 	 */
 	public abstract static class Row<E extends Row<E>> extends ObjectSelectionList.Entry<E> {
-		/** The list this row belongs to; bound by UniformList's addEntry so the shared entry chrome can find the selection. A row is an inner class in every language but this one, because UniformList's element type is bounded by the row type and javac cannot resolve that cycle through an enclosing instance. */
+		/** Bound by addEntry; javac cannot resolve the row/list type cycle through an enclosing instance. */
 		UniformList<?> owner;
 		/*? if >=26.1 {*/
 		@Override

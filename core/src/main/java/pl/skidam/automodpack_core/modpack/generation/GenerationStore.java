@@ -94,10 +94,6 @@ public final class GenerationStore {
 		return objectsDirectory;
 	}
 
-	Path journalFile() {
-		return journalFile;
-	}
-
 	/** The current generation: the journal head's content with its policy document and ledger. */
 	public Optional<Current> loadCurrent() throws IOException {
 		return reading(this::peek);

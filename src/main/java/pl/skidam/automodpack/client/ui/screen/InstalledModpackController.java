@@ -1,11 +1,9 @@
 package pl.skidam.automodpack.client.ui.screen;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collection;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -16,9 +14,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.components.toasts.SystemToast;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.network.chat.Component;
 
 import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.client.ui.versioned.VersionedServers;
@@ -57,14 +53,12 @@ import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.OfflineRepair;
-import pl.skidam.automodpack_core.update.RecoveredFiles;
 import pl.skidam.automodpack_core.update.RestartDemand;
 import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.UpdateDeferredException;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.update.UpdatePreview;
 import pl.skidam.automodpack_core.utils.AddressHelpers;
-import pl.skidam.automodpack_core.utils.UriOpener;
 
 /**
  * Owns local installed-pack discovery and lifecycle operations used by the pack manager screens.
@@ -219,19 +213,6 @@ final class InstalledModpackController {
 		return StateHistory.saveFileCopy(storage, seq, root, overlayPackId, path);
 	}
 
-	/** The recovered-copies folder is where saved copies land; opening it spares the player a path too long for any screen. */
-	void openRecoveredFolder() {
-		ScreenManager.background(() -> {
-			try {
-				Path folder = RecoveredFiles.directory(storage);
-				Files.createDirectories(folder);
-				UriOpener.openPath(folder);
-			} catch (Exception e) {
-				failure(e, "automodpack.error.storage", FailureCategory.STORAGE);
-			}
-		});
-	}
-
 	void restoreState(ClientStateJournal.Snapshot snapshot, Runnable released) {
 		ScreenManager.background(() -> {
 			try {
@@ -337,9 +318,7 @@ final class InstalledModpackController {
 				}
 				boolean result = attachedLocally;
 				releaseOnClient(() -> {
-					Component title = VersionedText.text("automodpack.error.connection");
-					Component description = VersionedText.literal(pack.name());
-					VersionedToasts.add(new SystemToast(SystemToast.SystemToastId.PACK_LOAD_FAILURE, title, description), title, description);
+					VersionedToasts.add(VersionedText.text("automodpack.error.connection"), VersionedText.literal(pack.name()));
 					completed.accept(result);
 				});
 			} catch (Exception e) {
@@ -474,14 +453,6 @@ final class InstalledModpackController {
 		}
 	}
 
-	private static boolean detached(ClientStorageJsons.ClientGenerationStateFields activeState, String modpackId) {
-		return activeState != null && activeState.modpackId.equals(modpackId) && activeState.detached;
-	}
-
-	private static String activeId(ClientStorageJsons.ClientGenerationStateFields state) {
-		return state == null || state.modpackId == null ? "" : state.modpackId;
-	}
-
 	String activeModpackId() {
 		try {
 			ClientStorageJsons.ClientGenerationStateFields state = storage.readActiveState();
@@ -512,14 +483,6 @@ final class InstalledModpackController {
 	private static UpdatePreview removalPreview(String modpackId, PackDocument record, ChangeSet changes) {
 		UpdatePlan plan = new UpdatePlan(modpackId, PackTarget.from(record), List.of(), List.of(), null, Set.of(), List.of(), List.of(), List.of(), List.of(), changes);
 		return UpdatePreview.create(plan, null, UpdatePreview.Mode.REMOVAL).withFeatureManifest(record.manifest());
-	}
-
-	private static String connectionOrigin(ConnectionJsons.ConnectionInfo connection) {
-		return connection == null ? null : PackConfirmCopy.displayOrigin(AddressHelpers.formatAddress(connection.origin));
-	}
-
-	private static String connectionDetail(ConnectionJsons.ConnectionInfo connection) {
-		return connection == null ? null : AddressHelpers.formatAddress(connection.endpoint) + " · " + connection.connectionMode.name().toLowerCase(Locale.ROOT).replace('_', ' ');
 	}
 
 	private void releaseOnClient(Runnable released) {

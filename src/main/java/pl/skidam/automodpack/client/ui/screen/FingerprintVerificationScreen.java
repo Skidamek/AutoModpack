@@ -9,8 +9,6 @@ import org.apache.logging.log4j.Logger;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.EditBox;
-import net.minecraft.client.gui.components.toasts.SystemToast;
-import net.minecraft.client.gui.components.toasts.Toast;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.MutableComponent;
 
@@ -35,9 +33,6 @@ public class FingerprintVerificationScreen extends VersionedScreen implements Lo
 	private final Runnable canceledCallback;
 	private boolean validated = false;
 	private String inputText = "";
-	private final Toast failedToast = new SystemToast(SystemToast.SystemToastId.PACK_LOAD_FAILURE,
-			VersionedText.text("automodpack.validation.failed"),
-			VersionedText.text("automodpack.retry"));
 	private EditBox textField;
 	private AbstractWidget verifyButton;
 	private String originDisplay = "";
@@ -77,7 +72,7 @@ public class FingerprintVerificationScreen extends VersionedScreen implements Lo
 		// The fingerprint pins with the field it feeds: paste instruction, caption, value, then the field and its method hint.
 		List<MutableComponent> stack = new ArrayList<>(wrapParagraph(this.font, VersionedText.str("automodpack.validation.confirm.text"), wrapWidth, ChatFormatting.GRAY));
 		stack.addAll(wrapParagraph(this.font, VersionedText.str("automodpack.validation.fingerprint.label"), wrapWidth, ChatFormatting.GRAY));
-		stack.add(VersionedText.literal(getConcatenatedFingerprint()).withStyle(ChatFormatting.GRAY));
+		stack.add(VersionedText.literal(NetUtils.shortenFingerprint(serverFingerprint, 16)).withStyle(ChatFormatting.GRAY));
 		stackLines = List.copyOf(stack);
 		hintLines = wrapParagraph(this.font, VersionedText.str("automodpack.validation.identity.methodHint"), wrapWidth, ChatFormatting.GRAY);
 
@@ -102,27 +97,19 @@ public class FingerprintVerificationScreen extends VersionedScreen implements Lo
 		this.textField = fieldWidget(fieldLeft, fieldY, panelWidth(BODY), VersionedText.text("automodpack.validation.fingerprint.field"), VersionedText.text("automodpack.learnmore"), 128);
 	}
 
-	private void forceValidate() {
-		verifyButton.active = false;
-		this.validated = true;
-		this.inputText = "";
-		ScreenManager.waiting();
-		validatedCallback.run();
-	}
-
 	private void verifyFingerprint() {
 		String input = textField.getValue().strip();
 		inputText = input;
 		if (NetUtils.matchesFingerprint(input, serverFingerprint)) {
-			forceValidate();
+			verifyButton.active = false;
+			this.validated = true;
+			this.inputText = "";
+			ScreenManager.waiting();
+			validatedCallback.run();
 		} else {
 			LOGGER.error("Server fingerprint validation failed, try again");
-			VersionedToasts.add(failedToast);
+			VersionedToasts.add(VersionedText.text("automodpack.validation.failed"), VersionedText.text("automodpack.retry"));
 		}
-	}
-
-	private String getConcatenatedFingerprint() {
-		return NetUtils.shortenFingerprint(serverFingerprint, 16);
 	}
 
 	@Override

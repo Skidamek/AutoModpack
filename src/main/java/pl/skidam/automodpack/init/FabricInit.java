@@ -7,7 +7,6 @@ import pl.skidam.automodpack_core.Environment;
 
 /*? if fabric {*/
 import pl.skidam.automodpack.client.ScreenImpl;
-import pl.skidam.automodpack.client.audio.AudioManager;
 import pl.skidam.automodpack.networking.ModPackets;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 
@@ -30,7 +29,6 @@ public class FabricInit {
 		} else {
 			ScreenManager.install(new ScreenImpl());
 			ModPackets.registerC2SPackets();
-			new AudioManager();
 		}
 
 		LOGGER.debug("AutoModpack launched! took " + (System.currentTimeMillis() - start) + "ms");

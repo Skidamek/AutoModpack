@@ -20,7 +20,6 @@ import net.minecraft.resources.Identifier;
 public class LoginQueryParser {
 	private static final Logger LOGGER = LogManager.getLogger(LoginQueryParser.class);
 
-	public Packet<?> packet;
 	public boolean success = true;
 	public int queryId;
 	public FriendlyByteBuf buf;
@@ -28,7 +27,6 @@ public class LoginQueryParser {
 
 	public LoginQueryParser(Packet<?> packet) {
 		if (packet instanceof ClientboundCustomQueryPacket packetS2C) {
-			this.packet = packetS2C;
 			/*? if <1.20.2 {*/
 			/*this.queryId = packetS2C.getTransactionId();
 			this.buf = packetS2C.getData();
@@ -42,7 +40,6 @@ public class LoginQueryParser {
 			}
 			/*?}*/
 		} else if (packet instanceof ServerboundCustomQueryAnswerPacket packetC2S) {
-			this.packet = packetC2S;
 			/*? if <1.20.2 {*/
 			/*this.queryId = packetC2S.getTransactionId();
 			this.buf = packetC2S.getData();

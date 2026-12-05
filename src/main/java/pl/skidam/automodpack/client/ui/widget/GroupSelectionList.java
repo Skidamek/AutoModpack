@@ -46,7 +46,6 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 	private static final int ICON_SIZE = 16;
 	/** Text column shared by every card, past the checkbox, radio and padlock. */
 	private static final int CARD_TEXT_INSET = 26;
-	private static final int PADLOCK_WIDTH = 8;
 	private static final int PADLOCK_HEIGHT = 10;
 	private static final int FILES_BUTTON_WIDTH = CARD_HEIGHT;
 	private static final int HEADER_DIVIDER = 0x30FFFFFF;
@@ -74,12 +73,8 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 	}
 	*//*?}*/
 
-	public static int filesButtonWidth() {
-		return FILES_BUTTON_WIDTH;
-	}
-
 	public static int cardTextWidth(int rowWidth) {
-		int cardWidth = Math.max(1, rowWidth - CHILD_INDENT - filesButtonWidth() - ActionAreaLayout.SEAM);
+		int cardWidth = Math.max(1, rowWidth - CHILD_INDENT - FILES_BUTTON_WIDTH - ActionAreaLayout.SEAM);
 		return Math.max(1, cardWidth - 32);
 	}
 
@@ -277,7 +272,6 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 			Component tooltip,
 			boolean selected,
 			boolean canToggle,
-			boolean showFilesButton,
 			String actionLabel,
 			int accentColor) {
 		public Item {
@@ -292,21 +286,21 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 
 		public static Item header(String categoryId, Component title, Component subtitle, String actionLabel) {
 			String label = actionLabel == null ? "" : actionLabel;
-			return new Item(Kind.HEADER, categoryId, categoryId, title, subtitle, VersionedText.literal(""), null, false, !label.isBlank(), false, label, 0);
+			return new Item(Kind.HEADER, categoryId, categoryId, title, subtitle, VersionedText.literal(""), null, false, !label.isBlank(), label, 0);
 		}
 
 		public static Item checkable(String id, String categoryId, Component title, Component subtitle, Component badge, Component tooltip, boolean selected, boolean canToggle, int accentColor) {
-			return new Item(Kind.CHECKBOX_GROUP, id, categoryId, title, subtitle, badge, tooltip, selected, canToggle, true, "", accentColor);
+			return new Item(Kind.CHECKBOX_GROUP, id, categoryId, title, subtitle, badge, tooltip, selected, canToggle, "", accentColor);
 		}
 
 		/** The None option names no group, so it is the one radio row without a files control. */
 		public static Item radio(String id, String categoryId, Component title, Component subtitle, Component badge, Component tooltip, boolean selected, boolean canToggle, int accentColor) {
 			String rowId = id == null ? "" : id;
-			return new Item(Kind.RADIO_GROUP, rowId, categoryId, title, subtitle, badge, tooltip, selected, canToggle, !rowId.isEmpty(), "", accentColor);
+			return new Item(Kind.RADIO_GROUP, rowId, categoryId, title, subtitle, badge, tooltip, selected, canToggle, "", accentColor);
 		}
 
 		public static Item included(String id, String categoryId, Component title, Component subtitle, Component badge, Component tooltip) {
-			return new Item(Kind.INCLUDED_GROUP, id, categoryId, title, subtitle, badge, tooltip, true, false, true, "", 0);
+			return new Item(Kind.INCLUDED_GROUP, id, categoryId, title, subtitle, badge, tooltip, true, false, "", 0);
 		}
 	}
 
@@ -343,14 +337,14 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 				return;
 			}
 
-			int filesWidth = filesButtonWidth();
+			int filesWidth = FILES_BUTTON_WIDTH;
 			int cardWidth = Math.max(1, rowWidth - CHILD_INDENT - filesWidth - ActionAreaLayout.SEAM);
 			GroupCardButton card = new GroupCardButton(minecraft.font, 0, 0, cardWidth, CARD_HEIGHT, item, () -> onToggle.accept(item));
 			card.active = item.canToggle();
 			if (item.tooltip() != null) VersionedScreen.setTooltip(card, item.tooltip());
 			this.primaryControl = card;
 			this.actionButton = null;
-			if (item.showFilesButton()) {
+			if (item.kind() != Kind.HEADER && (item.kind() != Kind.RADIO_GROUP || !item.id().isEmpty())) {
 				Button files = new GroupFilesButton(0, 0, filesWidth, CARD_HEIGHT, filesLabel(), button -> onInspect.accept(item));
 				VersionedScreen.setTooltip(files, filesLabel());
 				this.filesButton = files;
@@ -445,20 +439,11 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 			this.setHeight(ROW_HEIGHT);
 			/*?}*/
 			int rowWidth = GroupSelectionList.this.getRowWidth();
-			if (actionButton != null) positionWidget(actionButton, x + rowWidth - actionButton.getWidth(), y + (ROW_HEIGHT - actionButton.getHeight()) / 2);
-			if (primaryControl != null) positionWidget(primaryControl, x + CHILD_INDENT, y);
-			if (filesButton != null) positionWidget(filesButton, x + rowWidth - filesButton.getWidth(), y);
+			if (actionButton != null) VersionedScreen.positionWidget(actionButton, x + rowWidth - actionButton.getWidth(), y + (ROW_HEIGHT - actionButton.getHeight()) / 2);
+			if (primaryControl != null) VersionedScreen.positionWidget(primaryControl, x + CHILD_INDENT, y);
+			if (filesButton != null) VersionedScreen.positionWidget(filesButton, x + rowWidth - filesButton.getWidth(), y);
 		}
 
-		private static void positionWidget(AbstractWidget widget, int x, int y) {
-			/*? if >=1.19.4 {*/
-			widget.setX(x);
-			widget.setY(y);
-			/*?} else {*/
-			/*widget.x = x;
-			widget.y = y;
-			*//*?}*/
-		}
 	}
 
 	/** Compact {@code Select all} / {@code Clear} control. */
@@ -550,8 +535,8 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 		*//*?}*/
 
 		private void renderCard(VersionedMatrices matrices, int mouseX, int mouseY) {
-			int left = cardLeft();
-			int top = cardTop();
+			int left = VersionedScreen.widgetX(this);
+			int top = VersionedScreen.widgetY(this);
 			int width = getWidth();
 			int height = getHeight();
 			boolean hovered = mouseX >= left && mouseX < left + width && mouseY >= top && mouseY < top + height;
@@ -623,20 +608,5 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 			}
 		}
 
-		private int cardLeft() {
-			/*? if >=1.19.4 {*/
-			return getX();
-			/*?} else {*/
-			/*return x;
-			*//*?}*/
-		}
-
-		private int cardTop() {
-			/*? if >=1.19.4 {*/
-			return getY();
-			/*?} else {*/
-			/*return y;
-			*//*?}*/
-		}
 	}
 }

@@ -14,6 +14,7 @@ import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
+import pl.skidam.automodpack.client.ui.widget.ListChrome;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
 import pl.skidam.automodpack_core.client.InstalledPacks;
 import pl.skidam.automodpack_core.screen.FailureCategory;
@@ -27,9 +28,6 @@ public final class InstalledModpacksScreen extends VersionedScreen {
 	private static final int PANEL_WIDTH = 440;
 	private static final int ROW_HEIGHT = 38;
 	private static final int LIST_TOP = 50;
-	private static final int ACCENT_ACTIVE = 0xFF4CAF50;
-	private static final int ACCENT_DETACHED = 0xFFE0A84B;
-
 	private final Screen parent;
 	private final InstalledModpackController controller;
 	private List<InstalledPacks.Pack> entries = List.of();
@@ -75,10 +73,10 @@ public final class InstalledModpacksScreen extends VersionedScreen {
 				activeIndex = index;
 				if (entry.detached()) {
 					badge = VersionedText.text("automodpack.packManager.badgeDetached").withStyle(ChatFormatting.YELLOW);
-					accent = ACCENT_DETACHED;
+					accent = ListChrome.ACCENT_ATTENTION;
 				} else {
 					badge = VersionedText.text("automodpack.packManager.badgeActive").withStyle(ChatFormatting.GREEN);
-					accent = ACCENT_ACTIVE;
+					accent = ListChrome.ACCENT_ACTIVE;
 				}
 			}
 			MutableComponent name = VersionedText.literal(entry.name()).withStyle(entry.active() ? ChatFormatting.BOLD : ChatFormatting.WHITE);

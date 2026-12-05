@@ -61,8 +61,7 @@ public class AudioManager {
 	private static volatile Loop PLAYER;
 
 
-	/** Kept so every loader's init call site stays identical; the loop itself starts lazily in playMusic(). */
-	public AudioManager() {}
+	private AudioManager() {}
 
 	public static void playMusic() {
 		synchronized (LOCK) {
@@ -172,9 +171,14 @@ public class AudioManager {
 		private byte[] readPreroll(AudioStream stream) throws IOException {
 			this.format = stream.getFormat();
 			double bytesPerSecond = format.getSampleRate() * format.getChannels() * (format.getSampleSizeInBits() / 8.0);
-			int needed = (int) Math.ceil(bytesPerSecond * PREROLL_SECONDS);
-			ByteArrayOutputStream pcm = new ByteArrayOutputStream(Math.max(needed, WRITE_CHUNK));
-			while (pcm.size() < needed) {
+			return readPcm(stream, (int) Math.ceil(bytesPerSecond * PREROLL_SECONDS));
+		}
+
+		/** Reads the decoded PCM up to {@code limit} bytes, or to the end of the stream; this sets the decoded format. */
+		private byte[] readPcm(AudioStream stream, int limit) throws IOException {
+			this.format = stream.getFormat();
+			ByteArrayOutputStream pcm = new ByteArrayOutputStream(limit == Integer.MAX_VALUE ? WRITE_CHUNK : Math.max(limit, WRITE_CHUNK));
+			while (pcm.size() < limit) {
 				if (stopped) break;
 				ByteBuffer chunk = stream.read(WRITE_CHUNK);
 				if (chunk == null || !chunk.hasRemaining()) break;
@@ -285,13 +289,9 @@ public class AudioManager {
 			output.stopSource();
 		}
 
-		/** Copies one WRITE_CHUNK of PCM through the direct staging buffer into the AL buffer, wrapping back to the top when the loop point passes; returns the position after this fill. */
+		/** Copies one WRITE_CHUNK through the direct staging buffer, wrapping to the top when the loop point passes. */
 		private int fill(byte[] pcm, int format, int buffer, ByteBuffer staging, int position) {
-			if (position >= pcm.length) position = 0;
-			int size = Math.min(WRITE_CHUNK, pcm.length - position);
-			staging.clear().put(pcm, position, size).flip();
-			AL10.alBufferData(buffer, format, staging, (int) this.format.getSampleRate());
-			return position + size;
+			return fillOnce(pcm, format, buffer, staging, position >= pcm.length ? 0 : position);
 		}
 
 		private void sleepWhile() {
@@ -334,19 +334,12 @@ public class AudioManager {
 		/** Decodes one ogg source to resident PCM; null with the failure logged means this source has no usable audio. */
 		private byte[] decodeStream(InputStream input, String description) throws Exception {
 			try (AudioStream stream = openStream(input)) {
-				this.format = stream.getFormat();
-				ByteArrayOutputStream pcm = new ByteArrayOutputStream();
-				ByteBuffer chunk;
-				while ((chunk = stream.read(WRITE_CHUNK)) != null && chunk.hasRemaining()) {
-					byte[] bytes = new byte[chunk.remaining()];
-					chunk.get(bytes);
-					pcm.write(bytes);
-				}
-				if (pcm.size() == 0) {
+				byte[] pcm = readPcm(stream, Integer.MAX_VALUE);
+				if (pcm.length == 0) {
 					LOGGER.error("The waiting music decoded to no audio from {}", description);
 					return null;
 				}
-				return pcm.toByteArray();
+				return pcm;
 			}
 		}
 

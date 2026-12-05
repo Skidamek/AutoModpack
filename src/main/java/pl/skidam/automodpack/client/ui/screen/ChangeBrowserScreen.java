@@ -18,7 +18,6 @@ import java.util.function.Predicate;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractWidget;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
@@ -79,7 +78,7 @@ public class ChangeBrowserScreen extends VersionedScreen {
 	private int paneActionsY;
 	private ChangeBrowserProjection.Projection currentProjection;
 	private String summaryText;
-	private final List<Button> paneButtons = new ArrayList<>();
+	private final List<AbstractWidget> paneButtons = new ArrayList<>();
 	private Set<String> broughtBack = Set.of();
 	private Map<String, String> fileLabels = Map.of();
 	private BrowserFileAction restoreFile;
@@ -89,10 +88,6 @@ public class ChangeBrowserScreen extends VersionedScreen {
 	private boolean fileActionBusy;
 	private final Set<String> collapsedFolders = new TreeSet<>();
 	private Component feedback;
-
-	public ChangeBrowserScreen(Screen parent, Component heading, Component description, ChangeSet changes, Map<String, String> groupNames) {
-		this(parent, heading, description, changes, groupNames, null, List.of(), 0, "");
-	}
 
 	public ChangeBrowserScreen(Screen parent, Component heading, Component description, ChangeSet changes, Map<String, String> groupNames, BrowserAction auxiliaryAction) {
 		this(parent, heading, description, changes, groupNames, auxiliaryAction, List.of(), 0, "");
@@ -219,85 +214,76 @@ public class ChangeBrowserScreen extends VersionedScreen {
 
 	/** Re-sets every dropdown's label, options and highlight from the current selection and change set. */
 	private void refreshDropdowns() {
-		if (contentDropdown != null) {
-			contentDropdown.setMessage(VersionedText.text("automodpack.browser.contentFilter",
-					selectedContent.isBlank() ? VersionedText.str("automodpack.browser.all") : VersionedText.str("automodpack.browser.content." + selectedContent)));
-			List<String> ids = new ArrayList<>();
-			ids.add("");
-			ids.addAll(contentKinds());
-			List<Component> options = new ArrayList<>(ids.size());
-			for (String id : ids)
-				options.add(id.isBlank() ? VersionedText.text("automodpack.browser.all") : VersionedText.text("automodpack.browser.content." + id));
-			contentDropdown.setOptions(options, Math.max(0, ids.indexOf(selectedContent)), browserBottom, index -> pickContent(ids.get(index)));
-		}
-		if (groupDropdown != null) {
-			groupDropdown.active = !groupIds().isEmpty();
-			groupDropdown.setMessage(VersionedText.text("automodpack.browser.groupFilter",
-					selectedGroup.isBlank() ? VersionedText.str("automodpack.browser.allGroups") : groupName(selectedGroup)));
-			List<String> optionIds = new ArrayList<>();
-			optionIds.add("");
-			List<String> ids = new ArrayList<>(groupIds());
-			ids.sort(Comparator.comparing(this::groupName, String.CASE_INSENSITIVE_ORDER));
-			optionIds.addAll(ids);
-			List<Component> options = new ArrayList<>(optionIds.size());
-			for (String optionId : optionIds)
-				options.add(optionId.isBlank() ? VersionedText.text("automodpack.browser.allGroups") : VersionedText.literal(groupName(optionId)));
-			groupDropdown.setOptions(options, Math.max(0, optionIds.indexOf(selectedGroup)), browserBottom, index -> pickGroup(optionIds.get(index)));
-		}
-		if (sourceDropdown != null) {
-			sourceDropdown.setMessage(VersionedText.text("automodpack.browser.sourceFilter",
-					selectedSource == null
-							? VersionedText.str("automodpack.browser.all")
-							: VersionedText.str(selectedSource.booleanValue() ? "automodpack.browser.source.published" : "automodpack.browser.source.custom")));
-			List<Boolean> ids = Arrays.asList(null, Boolean.TRUE, Boolean.FALSE);
-			sourceDropdown.setOptions(List.of(
-					VersionedText.text("automodpack.browser.all"),
-					VersionedText.text("automodpack.browser.source.published"),
-					VersionedText.text("automodpack.browser.source.custom")), selectedSource == null ? 0 : selectedSource.booleanValue() ? 1 : 2, browserBottom, index -> pickSource(ids.get(index)));
-		}
+		List<String> contentIds = new ArrayList<>();
+		contentIds.add("");
+		contentIds.addAll(contentKinds());
+		fillFilter(contentDropdown, VersionedText.text("automodpack.browser.contentFilter",
+				selectedContent.isBlank() ? VersionedText.str("automodpack.browser.all") : VersionedText.str("automodpack.browser.content." + selectedContent)), contentIds,
+				id -> id.isBlank() ? VersionedText.text("automodpack.browser.all") : VersionedText.text("automodpack.browser.content." + id), selectedContent, this::pickContent);
+		if (groupDropdown != null) groupDropdown.active = !groupIds().isEmpty();
+		List<String> groupIds = new ArrayList<>();
+		groupIds.add("");
+		List<String> sortedGroups = new ArrayList<>(groupIds());
+		sortedGroups.sort(Comparator.comparing(this::groupName, String.CASE_INSENSITIVE_ORDER));
+		groupIds.addAll(sortedGroups);
+		fillFilter(groupDropdown, VersionedText.text("automodpack.browser.groupFilter",
+				selectedGroup.isBlank() ? VersionedText.str("automodpack.browser.allGroups") : groupName(selectedGroup)), groupIds,
+				id -> id.isBlank() ? VersionedText.text("automodpack.browser.allGroups") : VersionedText.literal(groupName(id)), selectedGroup, this::pickGroup);
+		List<Boolean> sources = Arrays.asList(null, Boolean.TRUE, Boolean.FALSE);
+		fillFilter(sourceDropdown, VersionedText.text("automodpack.browser.sourceFilter",
+				selectedSource == null
+						? VersionedText.str("automodpack.browser.all")
+						: VersionedText.str(selectedSource.booleanValue() ? "automodpack.browser.source.published" : "automodpack.browser.source.custom")),
+				sources,
+				source -> source == null
+						? VersionedText.text("automodpack.browser.all")
+						: VersionedText.text(source.booleanValue() ? "automodpack.browser.source.published" : "automodpack.browser.source.custom"),
+				selectedSource, this::pickSource);
+	}
+
+	private <T> void fillFilter(DropdownWidget dropdown, Component message, List<T> ids, Function<T, Component> label, T selected, Consumer<T> pick) {
+		if (dropdown == null) return;
+		dropdown.setMessage(message);
+		dropdown.setOptions(ids.stream().map(label).toList(), Math.max(0, ids.indexOf(selected)), browserBottom, index -> pick.accept(ids.get(index)));
 	}
 
 	/** The selection's fixed details rail: file actions first, then the storefront pages and Copy hash. */
 	private void addPaneActions(int topY) {
-		for (Button button : paneButtons) this.removeWidget(button);
+		for (AbstractWidget button : paneButtons) this.removeWidget(button);
 		paneButtons.clear();
 		ChangeBrowserProjection.FileRow selected = selectedFile();
 		String hash = selected == null ? null : selected.writtenHash();
-		List<ActionAreaLayout.Action> geometry = new ArrayList<>();
-		if (restoreFile != null) geometry.add(new ActionAreaLayout.Action("restore", ActionAreaLayout.Role.OPTIONAL));
-		if (saveFile != null) geometry.add(new ActionAreaLayout.Action("save", ActionAreaLayout.Role.OPTIONAL));
-		geometry.add(new ActionAreaLayout.Action("modrinth", ActionAreaLayout.Role.OPTIONAL));
-		geometry.add(new ActionAreaLayout.Action("curseforge", ActionAreaLayout.Role.OPTIONAL));
-		geometry.add(new ActionAreaLayout.Action("hash", ActionAreaLayout.Role.OPTIONAL));
-		ActionAreaLayout.Layout layout = ActionAreaLayout.fromTop(panelLeft(PANEL_WIDTH), topY, panelWidth(PANEL_WIDTH), ActionAreaLayout.GAP,
-				List.of(new ActionAreaLayout.Row(ActionAreaLayout.RowKind.AUXILIARY, geometry)));
-		for (ActionAreaLayout.Placement placement : layout.placements()) {
-			Button button = switch (placement.id()) {
-				case "restore" -> fileActionButton(placement, restoreFile);
-				case "save" -> fileActionButton(placement, saveFile);
-				case "modrinth" ->
-					buttonWidget(placement.x(), placement.y(), placement.width(), placement.height(), VersionedText.text("automodpack.browser.modrinth"), press -> openPage(platformUrl("modrinth")));
-				case "curseforge" ->
-					buttonWidget(placement.x(), placement.y(), placement.width(), placement.height(), VersionedText.text("automodpack.browser.curseforge"), press -> openPage(platformUrl("curseforge")));
-				default -> buttonWidget(placement.x(), placement.y(), placement.width(), placement.height(), VersionedText.text("automodpack.browser.copyHash"), press -> copyHash());
-			};
-			if (placement.id().equals("modrinth") || placement.id().equals("curseforge")) button.active = platformUrl(placement.id()) != null;
-			if (placement.id().equals("hash")) {
-				button.active = hash != null;
-				if (hash != null) setTooltip(button, VersionedText.text("automodpack.browser.copyHashTooltip").append("\n" + hash));
-			}
-			paneButtons.add(button);
-			this.addRenderableWidget(button);
+		String modrinth = platformUrl("modrinth");
+		String curseforge = platformUrl("curseforge");
+		List<ActionDefinition> definitions = new ArrayList<>();
+		List<Consumer<AbstractWidget>> configure = new ArrayList<>();
+		if (restoreFile != null) {
+			definitions.add(optionalAction(restoreFile.label(), press -> runFileAction(restoreFile)));
+			configure.add(button -> fileActionState(button, restoreFile));
 		}
+		if (saveFile != null) {
+			definitions.add(optionalAction(saveFile.label(), press -> runFileAction(saveFile)));
+			configure.add(button -> fileActionState(button, saveFile));
+		}
+		definitions.add(optionalAction(VersionedText.text("automodpack.browser.modrinth"), press -> openPage(modrinth)));
+		configure.add(button -> button.active = modrinth != null);
+		definitions.add(optionalAction(VersionedText.text("automodpack.browser.curseforge"), press -> openPage(curseforge)));
+		configure.add(button -> button.active = curseforge != null);
+		definitions.add(optionalAction(VersionedText.text("automodpack.browser.copyHash"), press -> copyHash()));
+		configure.add(button -> {
+			button.active = hash != null;
+			if (hash != null) setTooltip(button, VersionedText.text("automodpack.browser.copyHashTooltip").append("\n" + hash));
+		});
+		List<AbstractWidget> buttons = addActionAreaAt(PANEL_WIDTH, topY, actionRow(ActionAreaLayout.RowKind.AUXILIARY, definitions.toArray(ActionDefinition[]::new)));
+		for (int index = 0; index < buttons.size(); index++) configure.get(index).accept(buttons.get(index));
+		paneButtons.addAll(buttons);
 	}
 
-	private Button fileActionButton(ActionAreaLayout.Placement placement, BrowserFileAction action) {
-		Button button = buttonWidget(placement.x(), placement.y(), placement.width(), placement.height(), action.label(), press -> runFileAction(action));
+	private void fileActionState(AbstractWidget button, BrowserFileAction action) {
 		ChangeBrowserProjection.FileRow selected = selectedFile();
 		button.active = selected != null && !fileActionBusy && action.enabled().test(selected.path());
 		if (selected == null) setTooltip(button, VersionedText.text("automodpack.browser.selectHint"));
 		else if (!action.enabled().test(selected.path()) && action.disabledReason() != null) setTooltip(button, action.disabledReason().apply(selected.path()));
-		return button;
 	}
 
 	private void runFileAction(BrowserFileAction action) {
@@ -366,15 +352,11 @@ public class ChangeBrowserScreen extends VersionedScreen {
 	}
 
 	private List<String> contentKinds() {
-		Set<String> values = new TreeSet<>();
-		for (ChangeSet.Change change : displayedChanges().changes()) for (ChangeSet.Occurrence occurrence : change.occurrences()) values.add(occurrence.contentKind());
-		return List.copyOf(values);
+		return displayedChanges().changes().stream().flatMap(change -> change.occurrences().stream()).map(ChangeSet.Occurrence::contentKind).distinct().sorted().toList();
 	}
 
 	private List<String> groupIds() {
-		Set<String> values = new TreeSet<>();
-		for (ChangeSet.Change change : displayedChanges().changes()) for (ChangeSet.Occurrence occurrence : change.occurrences()) values.addAll(occurrence.featureIds());
-		return List.copyOf(values);
+		return displayedChanges().changes().stream().flatMap(change -> change.occurrences().stream()).flatMap(occurrence -> occurrence.featureIds().stream()).distinct().sorted().toList();
 	}
 
 	private String groupName(String groupId) {
@@ -496,21 +478,14 @@ public class ChangeBrowserScreen extends VersionedScreen {
 
 	/** A jar whose every occurrence lacks a platform reference: no Modrinth or CurseForge page is recorded for it. */
 	private static boolean isUnreferencedJar(ChangeBrowserProjection.FileRow file) {
-		if (!JarUtils.hasJarExtension(file.path())) return false;
-		for (ChangeSet.Occurrence occurrence : file.occurrences()) if (!occurrence.references().isEmpty()) return false;
-		return true;
+		return JarUtils.hasJarExtension(file.path()) && file.occurrences().stream().allMatch(occurrence -> occurrence.references().isEmpty());
 	}
 
 	/** The selected file's first cached page URL for the platform, or null when it has none. */
 	private String platformUrl(String platform) {
 		if (selectedPath == null || selectedPath.isBlank()) return null;
-		for (ChangeSet.Change change : displayedChanges().changes()) {
-			if (!change.logicalPath().equals(selectedPath)) continue;
-			for (ChangeSet.Occurrence occurrence : change.occurrences())
-				for (String reference : occurrence.references())
-					if (ChangeBrowserWidget.platform(reference).equals(platform)) return reference;
-		}
-		return null;
+		return displayedChanges().changes().stream().filter(change -> change.logicalPath().equals(selectedPath)).flatMap(change -> change.occurrences().stream())
+				.flatMap(occurrence -> occurrence.references().stream()).filter(reference -> ChangeBrowserWidget.platform(reference).equals(platform)).findFirst().orElse(null);
 	}
 
 	private void openPage(String url) {

@@ -2,7 +2,6 @@ package pl.skidam.automodpack.client.ui.screen;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 import net.minecraft.network.chat.Component;
@@ -18,22 +17,6 @@ import pl.skidam.automodpack_core.utils.JarUtils;
 /** Shared copy and catalogue helpers for the pack confirm screen. */
 final class PackConfirmCopy {
 	private PackConfirmCopy() {}
-
-	static String computerRisk() {
-		return VersionedText.str("automodpack.confirm.computerRisk");
-	}
-
-	static String sharedCommands() {
-		return VersionedText.str("automodpack.confirm.commands");
-	}
-
-	static String matchedHonesty() {
-		return VersionedText.str("automodpack.confirm.matchedHonesty");
-	}
-
-	static String unverifiedExplain() {
-		return VersionedText.str("automodpack.confirm.unverifiedExplain");
-	}
 
 	/** Why jars still read as unverified: a platform that never answered is not the same as a platform that answered with nothing. */
 	static String unreachableNotice(Set<DownloadSource.Provider> unreachable) {
@@ -115,10 +98,6 @@ final class PackConfirmCopy {
 			if (JarUtils.hasJarExtension(item.file)) count++;
 		}
 		return count;
-	}
-
-	static Map<String, String> groupNames(GroupManifest manifest) {
-		return InstalledModpackController.groupNames(manifest);
 	}
 
 	static boolean canCustomize(GroupManifest manifest) {

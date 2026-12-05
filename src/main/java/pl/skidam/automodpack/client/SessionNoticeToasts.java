@@ -1,7 +1,5 @@
 package pl.skidam.automodpack.client;
 
-import net.minecraft.client.gui.components.toasts.SystemToast;
-
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.versioned.VersionedToasts;
 import pl.skidam.automodpack_core.client.SessionNotices;
@@ -14,7 +12,7 @@ public final class SessionNoticeToasts {
 		for (SessionNotices.Notice notice : SessionNotices.take()) {
 			var title = VersionedText.literal(notice.title());
 			var description = VersionedText.literal(notice.message());
-			VersionedToasts.add(new SystemToast(SystemToast.SystemToastId.PACK_LOAD_FAILURE, title, description), title, description);
+			VersionedToasts.add(title, description);
 		}
 	}
 }

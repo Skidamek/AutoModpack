@@ -24,7 +24,7 @@ import net.minecraft.resources.Identifier;
 
 /*? if <1.19.4 {*/
 /*import net.minecraft.client.gui.components.Widget;
-*//*?} else {*/
+*//*?} elif <26.1 {*/
 import net.minecraft.client.gui.components.Renderable;
 /*?}*/
 
@@ -68,7 +68,7 @@ public class VersionedScreen extends Screen {
 	// Vanilla keeps its render list private on every version, so the screen mirrors it to control when widgets draw.
 	/*? if <1.19.4 {*/
 	/*private final List<Widget> renderOrder = new ArrayList<>();
-	*//*?} else {*/
+	*//*?} elif <26.1 {*/
 	private final List<Renderable> renderOrder = new ArrayList<>();
 	/*?}*/
 
@@ -173,7 +173,7 @@ public class VersionedScreen extends Screen {
 		return open;
 	}
 
-	/** The currently open dropdown menus; the frame renders them and the test bridge reads their rows. */
+	/** The open menu panels, for the frame overlay and the test bridge. */
 	public final List<RowListWidget> openMenus() {
 		List<RowListWidget> menus = new ArrayList<>();
 		for (DropdownWidget dropdown : dropdowns) if (dropdown.isMenuOpen()) menus.add(dropdown.menu());
@@ -235,7 +235,7 @@ public class VersionedScreen extends Screen {
 
 
 	/*? if >=1.20 {*/
-	public static void drawCenteredTextWithShadow(VersionedMatrices matrices, Font textRenderer, MutableComponent text, int centerX, int y, int color) {
+	public static void drawCenteredTextWithShadow(VersionedMatrices matrices, Font textRenderer, Component text, int centerX, int y, int color) {
 		/*? if >=26.1 {*/
 		matrices.getContext().text(textRenderer, text, centerX - textRenderer.width(text) / 2, y, color, true);
 		/*?} else {*/
@@ -243,13 +243,13 @@ public class VersionedScreen extends Screen {
 		*//*?}*/
 	}
 	/*?} else {*/
-	/*public static void drawCenteredTextWithShadow(VersionedMatrices matrices, Font textRenderer, MutableComponent text, int centerX, int y, int color) {
+	/*public static void drawCenteredTextWithShadow(VersionedMatrices matrices, Font textRenderer, Component text, int centerX, int y, int color) {
 		textRenderer.drawShadow(matrices.getContext(), text, (float)(centerX - textRenderer.width(text) / 2), (float)y, color);
 	}
 	*//*?}*/
 
 	/*? if >=1.20 {*/
-	public static void drawTextWithShadow(VersionedMatrices matrices, Font textRenderer, MutableComponent text, int x, int y, int color) {
+	public static void drawTextWithShadow(VersionedMatrices matrices, Font textRenderer, Component text, int x, int y, int color) {
 		/*? if >=26.1 {*/
 		matrices.getContext().text(textRenderer, text, x, y, color, true);
 		/*?} else {*/
@@ -257,7 +257,7 @@ public class VersionedScreen extends Screen {
 		*//*?}*/
 	}
 	/*?} else {*/
-	/*public static void drawTextWithShadow(VersionedMatrices matrices, Font textRenderer, MutableComponent text, int x, int y, int color) {
+	/*public static void drawTextWithShadow(VersionedMatrices matrices, Font textRenderer, Component text, int x, int y, int color) {
 		textRenderer.drawShadow(matrices.getContext(), text, (float)x, (float)y, color);
 	}
 	*//*?}*/
@@ -332,8 +332,8 @@ public class VersionedScreen extends Screen {
 		List<AbstractWidget> widgets = new ArrayList<>(area.layout().placements().size());
 		for (ActionAreaLayout.Placement placement : area.layout().placements()) {
 			ActionDefinition definition = area.definitions().get(placement.id());
-			AbstractWidget widget = buttonWidget(placement.x(), placement.y(), placement.width(), placement.height(), definition.message(), definition.onPress());
-			widget.active = definition.enabled();
+			AbstractWidget widget = buttonWidget(placement.x(), placement.y(), placement.width(), placement.height(), definition.message, definition.onPress);
+			widget.active = definition.enabled;
 			definition.widget = widget;
 			this.addRenderableWidget(widget);
 			widgets.add(widget);
@@ -350,7 +350,7 @@ public class VersionedScreen extends Screen {
 			for (int actionIndex = 0; actionIndex < row.actions().size(); actionIndex++) {
 				String id = rowIndex + ":" + actionIndex;
 				ActionDefinition definition = row.actions().get(actionIndex);
-				geometryActions.add(new ActionAreaLayout.Action(id, definition.role()));
+				geometryActions.add(new ActionAreaLayout.Action(id, definition.role));
 				definitions.put(id, definition);
 			}
 			geometryRows.add(new ActionAreaLayout.Row(row.kind(), geometryActions));
@@ -362,12 +362,6 @@ public class VersionedScreen extends Screen {
 				? ActionAreaLayout.fromTop(left, anchorY, width, actionRowGap(), geometryRows)
 				: ActionAreaLayout.fromBottom(left, anchorY + ActionAreaLayout.BUTTON_HEIGHT, width, actionRowGap(), geometryRows);
 		return new ActionArea(layout, definitions);
-	}
-
-	/** Shows the tooltip while the pointer stays inside the given text bounds, matching vanilla hover-on-text behavior. */
-	protected final void showHoverTooltip(Component tooltip, int x, int y, int width, int mouseX, int mouseY) {
-		if (mouseX < x || mouseX >= x + width || mouseY < y || mouseY >= y + this.font.lineHeight) return;
-		showComponentTooltip(tooltip, mouseX, mouseY);
 	}
 
 	/** Claims the frame's tooltip at the pointer; works as a static twin too, so list rows outside the screen hierarchy can call it. */
@@ -383,6 +377,14 @@ public class VersionedScreen extends Screen {
 		if (versioned != null) versioned.widgetTooltips.put(widget, tooltip);
 	}
 
+	public static int widgetX(AbstractWidget widget) {
+		/*? if >=1.19.4 {*/
+		return widget.getX();
+		/*?} else {*/
+		/*return widget.x;
+		*//*?}*/
+	}
+
 	public static int widgetY(AbstractWidget widget) {
 		/*? if >=1.19.4 {*/
 		return widget.getY();
@@ -391,8 +393,18 @@ public class VersionedScreen extends Screen {
 		*//*?}*/
 	}
 
+	public static void positionWidget(AbstractWidget widget, int x, int y) {
+		/*? if >=1.19.4 {*/
+		widget.setX(x);
+		widget.setY(y);
+		/*?} else {*/
+		/*widget.x = x;
+		widget.y = y;
+		*//*?}*/
+	}
+
 	/** The screen the game currently shows when it is one of ours; the accessor is renamed on 26.2. */
-	private static VersionedScreen currentScreen() {
+	protected static VersionedScreen currentScreen() {
 		/*? if >=26.2 {*/
 		return Minecraft.getInstance().gui.screen() instanceof VersionedScreen versioned ? versioned : null;
 		/*?} else {*/
@@ -464,12 +476,6 @@ public class VersionedScreen extends Screen {
 		return field;
 	}
 
-	protected final TextScrollWidget addScrollBody(int contentWidth, int topY, int bottomY, List<String> lines) {
-		List<MutableComponent> components = new ArrayList<>();
-		for (String line : lines) components.add(VersionedText.literal(line == null ? "" : line));
-		return addScrollBody(contentWidth, topY, bottomY, components, false);
-	}
-
 	protected final TextScrollWidget addCenteredScrollBody(int contentWidth, int topY, int bottomY, List<? extends Component> lines) {
 		return addScrollBody(contentWidth, topY, bottomY, lines, true);
 	}
@@ -494,7 +500,7 @@ public class VersionedScreen extends Screen {
 	/** Draws centered lines advancing by LINE_HEIGHT and returns the y below the last line. */
 	protected final int drawCenteredLines(VersionedMatrices matrices, List<? extends Component> lines, int y) {
 		for (Component line : lines) {
-			drawCenteredTextWithShadow(matrices, this.font, line instanceof MutableComponent mutable ? mutable : VersionedText.literal(line.getString()), this.width / 2, y, TextColors.WHITE);
+			drawCenteredTextWithShadow(matrices, this.font, line, this.width / 2, y, TextColors.WHITE);
 			y += LINE_HEIGHT;
 		}
 		return y;
@@ -531,25 +537,6 @@ public class VersionedScreen extends Screen {
 		for (String line : wrapToWidth(font, text, maxWidth)) {
 			MutableComponent component = VersionedText.literal(line);
 			if (styles.length > 0) component = component.withStyle(styles);
-			lines.add(component);
-		}
-		return lines;
-	}
-
-	protected static List<MutableComponent> wrapWithHighlight(Font font, String text, String highlight, int maxWidth, ChatFormatting... highlightStyles) {
-		String token = highlight == null ? "" : highlight;
-		List<MutableComponent> lines = new ArrayList<>();
-		for (String line : wrapToWidth(font, text, maxWidth)) {
-			int index = token.isEmpty() ? -1 : line.indexOf(token);
-			if (index < 0) {
-				lines.add(VersionedText.literal(line));
-				continue;
-			}
-			MutableComponent component = VersionedText.literal(line.substring(0, index));
-			MutableComponent marked = VersionedText.literal(token);
-			if (highlightStyles.length > 0) marked = marked.withStyle(highlightStyles);
-			component.append(marked);
-			component.append(VersionedText.literal(line.substring(index + token.length())));
 			lines.add(component);
 		}
 		return lines;
@@ -623,11 +610,7 @@ public class VersionedScreen extends Screen {
 	}
 
 	/** One icon button for every version: our texture through the TextureManager, never the pack-resolvable gui atlas. */
-	public static Button iconButtonWidget(int x, int y, int buttonWidth, int spriteWidth, Button.OnPress onPress, String spritePath) {
-		return iconButtonWidget(x, y, buttonWidth, spriteWidth, onPress, spritePath, VersionedText.literal(""));
-	}
-
-	public static Button iconButtonWidget(int x, int y, int buttonWidth, int spriteWidth, Button.OnPress onPress, String spritePath, Component message) {
+	public static VersionedIconButton iconButtonWidget(int x, int y, int buttonWidth, int spriteWidth, Button.OnPress onPress, String spritePath, Component message) {
 		return new VersionedIconButton(x, y, buttonWidth, spriteWidth, onPress, spritePath, message);
 	}
 
@@ -645,45 +628,13 @@ public class VersionedScreen extends Screen {
 			this.enabled = enabled;
 		}
 
-		private Component message() {
-			return message;
-		}
-
-		private Button.OnPress onPress() {
-			return onPress;
-		}
-
-		private ActionAreaLayout.Role role() {
-			return role;
-		}
-
-		private boolean enabled() {
-			return enabled;
-		}
-
 		/** The widget this action was built into by the last {@code addActionArea} call, so screens never replay row conditionals as indices. */
 		public AbstractWidget widget() {
 			return widget;
 		}
 	}
 
-	protected static final class ActionRow {
-		private final ActionAreaLayout.RowKind kind;
-		private final List<ActionDefinition> actions;
-
-		private ActionRow(ActionAreaLayout.RowKind kind, List<ActionDefinition> actions) {
-			this.kind = kind;
-			this.actions = List.copyOf(actions);
-		}
-
-		private ActionAreaLayout.RowKind kind() {
-			return kind;
-		}
-
-		private List<ActionDefinition> actions() {
-			return actions;
-		}
-	}
+	protected record ActionRow(ActionAreaLayout.RowKind kind, List<ActionDefinition> actions) {}
 
 	private record ActionArea(ActionAreaLayout.Layout layout, Map<String, ActionDefinition> definitions) {}
 
