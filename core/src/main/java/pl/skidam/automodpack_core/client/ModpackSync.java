@@ -85,7 +85,7 @@ public final class ModpackSync {
 		private final Secrets.Secret secret;
 		private final String expectedModpackId;
 		private final SelectedModpackTarget activeTarget;
-		private final PackDocument document;
+		private PackDocument document;
 		private PackTransport transport;
 
 		private Fetched(GenerationJsons.HeadDocumentFields fields, ConnectionJsons.ConnectionInfo connection, Secrets.Secret secret, String expectedModpackId, PackTransport transport,
@@ -96,7 +96,6 @@ public final class ModpackSync {
 			this.expectedModpackId = expectedModpackId;
 			this.transport = transport;
 			this.activeTarget = activeTarget;
-			this.document = fields != null ? PackDocument.fromFields(fields) : null;
 		}
 
 		private static Fetched wire(GenerationJsons.HeadDocumentFields fields, ConnectionJsons.ConnectionInfo connection, Secrets.Secret secret, String expectedModpackId,
@@ -121,6 +120,7 @@ public final class ModpackSync {
 		}
 
 		public PackDocument document() {
+			if (document == null) document = PackDocument.fromFields(Objects.requireNonNull(fields, "wire document"));
 			return document;
 		}
 
@@ -181,7 +181,6 @@ public final class ModpackSync {
 		return opened;
 	}
 
-	/** Fetches a stored pack head, seeding its saved connection and secret; the one blocking route. */
 	public Fetched fetchStored(String modpackId, boolean mayAskUser) throws Exception {
 		Seeded seeded = seed(storage, modpackId);
 		if (seeded == null || !seeded.connection().isComplete()) throw new IOException("Saved modpack connection is unavailable");
@@ -196,7 +195,6 @@ public final class ModpackSync {
 						: CompletableFuture.failedFuture(new FetchFailure(result.state(), result.failure())));
 	}
 
-	/** A seeded stored-route fetch; kept apart so a caller that already read the connection does not read it twice. */
 	public Fetched fetch(Seeded seeded, String modpackId, boolean mayAskUser) throws Exception {
 		ManifestFetcher.ManifestFetchResult result = ManifestFetcher.requestServerModpackContent(storage, seeded.connection(), seeded.secret(), mayAskUser, modpackId);
 		if (!result.successful()) throw new FetchFailure(result.state(), result.failure());
@@ -207,7 +205,6 @@ public final class ModpackSync {
 		return Fetched.active(new ClientGenerationStore(storage).readActiveTarget().orElse(null));
 	}
 
-	/** The one resolve: saved desire plus applied pointer for a wire route, the applied pointer only for an active route. */
 	public SelectedModpackTarget resolve(Fetched fetched, SelectionIntent repairedDesire) throws IOException {
 		if (fetched.activeTarget != null) return fetched.activeTarget;
 		PackDocument document = fetched.document();
@@ -238,7 +235,8 @@ public final class ModpackSync {
 		}
 
 		boolean pendingInstall = !storage.pendingInstallId().isBlank();
-		Seeded route = resolveStoredRoute(pendingInstall);
+		String followId = followId();
+		Seeded route = resolveStoredRoute(followId, pendingInstall);
 		if (route == null) {
 			bootLocalOrSelfUpdate(null);
 			return;
@@ -249,14 +247,14 @@ public final class ModpackSync {
 				bootLocalOrSelfUpdate(route);
 				return;
 			}
-			if (new ClientGenerationStore(storage).isDetached(followId())) {
+			if (new ClientGenerationStore(storage).isDetached(followId)) {
 				LOGGER.info("Selected modpack is detached; booting the local pack without server sync");
 				bootLocalOrSelfUpdate(route);
 				return;
 			}
 		}
 
-		syncFromServer(route, trustedBootstrapApply);
+		syncFromServer(route, followId, trustedBootstrapApply);
 	}
 
 	private String followId() {
@@ -264,8 +262,7 @@ public final class ModpackSync {
 		return pending.isBlank() ? storage.activeModpackId() : pending;
 	}
 
-	private Seeded resolveStoredRoute(boolean pendingInstall) {
-		String followId = followId();
+	private Seeded resolveStoredRoute(String followId, boolean pendingInstall) {
 		if (followId.isBlank()) return null;
 		if (!ModpackId.isValid(followId)) {
 			LOGGER.error("Ignoring invalid modpack ID: {}", followId);
@@ -286,10 +283,10 @@ public final class ModpackSync {
 		}
 	}
 
-	private void syncFromServer(Seeded route, boolean trustedBootstrapApply) throws Exception {
+	private void syncFromServer(Seeded route, String followId, boolean trustedBootstrapApply) throws Exception {
 		Fetched fetched;
 		try {
-			fetched = fetch(route, followId(), false);
+			fetched = fetch(route, followId, false);
 		} catch (FetchFailure e) {
 			LOGGER.info("Modpack server {} is unreachable; continuing with the local state without a sync", AddressHelpers.formatAddress(route.connection().origin));
 			LOGGER.debug("Manifest fetch did not succeed", e.failure());
@@ -361,7 +358,6 @@ public final class ModpackSync {
 		return true;
 	}
 
-	/** The one cheap verdict: no plan is built here; the plan-dependent gates stay in {@link ModpackApply}. */
 	public Verdict verdict(SelectedModpackTarget target, ConnectionJsons.ConnectionInfo connection) throws Exception {
 		String modpackId = target.manifest().modpackId();
 		boolean firstInstall = !new ClientGenerationStore(storage).hasLocalState(modpackId);

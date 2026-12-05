@@ -19,4 +19,18 @@ public final class TestDataRoot {
 			else System.setProperty(StoragePaths.DATA_ROOT_PROPERTY, previous);
 		}
 	}
+
+	/** Opens a storage whose loader-visible {@code mods/} already exists, the shape every in-game install starts from. */
+	public static ClientStorage openWithMods(Path gameDirectory, Path dataDirectory) throws Exception {
+		ClientStorage storage = open(gameDirectory, dataDirectory);
+		Files.createDirectories(storage.modsDirectory());
+		return storage;
+	}
+
+	/** Creates an NTFS junction; callers keep their Windows-only assumption guard. Returns the {@code mklink} exit code. */
+	public static int mklinkJunction(Path link, Path target) throws Exception {
+		Process process = new ProcessBuilder("cmd", "/c", "mklink", "/J", link.toString(), target.toString()).redirectErrorStream(true).start();
+		process.getInputStream().readAllBytes();
+		return process.waitFor();
+	}
 }

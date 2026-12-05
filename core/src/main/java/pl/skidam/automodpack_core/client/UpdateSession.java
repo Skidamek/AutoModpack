@@ -3,7 +3,6 @@ package pl.skidam.automodpack_core.client;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -35,7 +34,6 @@ import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.utils.ByteFormat;
 import pl.skidam.automodpack_core.utils.DownloadSource;
-import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.JarUtils;
 import pl.skidam.automodpack_core.utils.WorkStatus;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
@@ -64,10 +62,10 @@ final class UpdateSession {
 	private volatile FetchManager sourceFetchManager;
 	private DownloadManager downloadManager;
 
-	UpdateSession(ClientStorage storage, PlatformCache platformCache, Supplier<SelectedModpackTarget> selectedTarget, TransferSession transferSession, AtomicBoolean playerCancelled, Supplier<String> modpackName,
+	UpdateSession(ClientStorage storage, Supplier<SelectedModpackTarget> selectedTarget, TransferSession transferSession, AtomicBoolean playerCancelled, Supplier<String> modpackName,
 			Runnable onPlayerCancel, String waitingMusicSha1, ModpackLoaderService loader) {
 		this.storage = storage;
-		this.platformCache = platformCache;
+		this.platformCache = openPlatformCache(storage);
 		this.selectedTarget = selectedTarget;
 		this.transferSession = transferSession;
 		this.playerCancelled = playerCancelled;
@@ -80,6 +78,18 @@ final class UpdateSession {
 	void interrupt() {
 		DownloadManager manager = downloadManager;
 		if (manager != null && manager.isRunning()) manager.cancelAllAndShutdown();
+	}
+
+	private static PlatformCache openPlatformCache(ClientStorage storage) {
+		try {
+			return PlatformCache.open(storage.platformCacheFile());
+		} catch (IOException e) {
+			throw new IllegalStateException("Cannot open platform cache for " + storage.gameDirectory(), e);
+		}
+	}
+
+	void close() {
+		platformCache.close();
 	}
 
 	void release() {
@@ -102,33 +112,6 @@ final class UpdateSession {
 		long bytes = 0;
 		for (var item : items) bytes += PartialResume.remainingBytes(storage.stagingDirectory(), item.sha1, item.size);
 		return bytes;
-	}
-
-	/** The selected target's remaining wire cost: missing objects minus finished staging slices. */
-	long remainingSelectedBytes() throws IOException {
-		SelectedModpackTarget target = selectedTarget.get();
-		if (target == null || target.flatTarget() == null) throw new IOException("Selected modpack target is unavailable");
-		try (var cache = FileCache.open(storage.fileCacheFile())) {
-			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(storage,
-					new ClientGenerationDiff.Request(target, storage.clientConfig().current(), ClientGenerationDiff.Scope.OBJECTS), cache, null, loader);
-			return remainingBytes(observed.objects().fetchItems());
-		}
-	}
-
-	/** Drops slice directories whose sha1 is not in the selected target; acquired objects already deleted theirs on promote. */
-	void reconcileStaging() {
-		try {
-			Set<String> needed = new HashSet<>();
-			SelectedModpackTarget target = selectedTarget.get();
-			if (target != null && target.flatTarget().list != null) {
-				for (var item : target.flatTarget().list) {
-					if (item.sha1 != null && !item.sha1.isBlank()) needed.add(HashUtils.normalizeSha1(item.sha1));
-				}
-			}
-			PartialResume.keepOnly(storage.stagingDirectory(), needed);
-		} catch (IOException e) {
-			LOGGER.warn("Could not drop unneeded download slices after the update", e);
-		}
 	}
 
 	/**
@@ -232,28 +215,19 @@ final class UpdateSession {
 		FetchManager manager = sourceFetchManager;
 		SelectedModpackTarget target = selectedTarget.get();
 		if (manager == null || target == null || path == null || path.isBlank()) return List.of();
-		String sha1 = null;
 		var items = target.completeTarget().list;
-		if (items != null) for (var item : items) if (path.equals(item.file)) {
-			sha1 = item.sha1;
-			break;
-		}
-		if (sha1 == null || sha1.isBlank()) return List.of();
-		return manager.mainPageUrlsFor(sha1);
+		if (items == null) return List.of();
+		for (var item : items) if (path.equals(item.file)) return item.sha1 == null || item.sha1.isBlank() ? List.of() : manager.mainPageUrlsFor(item.sha1);
+		return List.of();
 	}
 
 	void startSourceFetch() throws IOException, InterruptedException {
 		if (sourceFetchManager != null && sourceFetchManager.isCancelled()) sourceFetchManager = null;
 		if (sourceFetchManager == null) {
-			Map<String, FetchManager.FetchData> unique = new LinkedHashMap<>();
 			SelectedModpackTarget target = selectedTarget.get();
-			if (target != null) {
-				ModpackJsons.ModpackContentFields catalogue = target.completeTarget();
-				if (catalogue.list != null)
-					for (var item : catalogue.list)
-						addSourceFetchData(unique, item.file, item.sha1, item.murmur);
-			}
-			if (!unique.isEmpty()) beginSourceFetch(new ArrayList<>(unique.values()));
+			ModpackJsons.ModpackContentFields catalogue = target == null ? null : target.completeTarget();
+			List<FetchManager.FetchData> fetchData = catalogue == null || catalogue.list == null ? List.of() : fetchData(catalogue.list);
+			if (!fetchData.isEmpty()) beginSourceFetch(fetchData);
 		}
 		if (sourceFetchManager != null) sourceFetchManager.fetch();
 	}
@@ -281,19 +255,14 @@ final class UpdateSession {
 
 	List<String> unverifiedSelectedJarPaths() {
 		SelectedModpackTarget target = selectedTarget.get();
-		if (target == null || target.flatTarget().list == null || !lookupSettled()) return List.of();
+		FetchManager manager = sourceFetchManager;
+		if (target == null || target.flatTarget().list == null || manager != null && (!manager.isComplete() || manager.isCancelled())) return List.of();
 		List<String> unverified = new ArrayList<>();
 		for (var item : target.flatTarget().list) {
 			if (!JarUtils.hasJarExtension(item.file)) continue;
 			if (!firstPartyHit(item.sha1)) unverified.add(item.file);
 		}
 		return List.copyOf(unverified);
-	}
-
-	/** True when the platform lookup finished without being aborted, so a miss is a real miss. */
-	private boolean lookupSettled() {
-		FetchManager manager = sourceFetchManager;
-		return manager == null || (manager.isComplete() && !manager.isCancelled());
 	}
 
 	int planUnverifiedJarCount(UpdatePlan plan) {
@@ -318,13 +287,17 @@ final class UpdateSession {
 	}
 
 	FetchManager sourceFetch(Collection<ModpackJsons.ModpackContentFields.ModpackContentItem> items) {
-		Map<String, FetchManager.FetchData> unique = new LinkedHashMap<>();
-		for (var item : items) addSourceFetchData(unique, item.file, item.sha1, item.murmur);
-		List<FetchManager.FetchData> fetchData = new ArrayList<>(unique.values());
+		List<FetchManager.FetchData> fetchData = fetchData(items);
 		FetchManager current = sourceFetchManager;
 		if (current != null && !current.isCancelled() && fetchData.stream().allMatch(item -> current.tracks(item.sha1()))) return current;
 		if (current != null) current.cancel();
 		return beginSourceFetch(fetchData);
+	}
+
+	private static List<FetchManager.FetchData> fetchData(Collection<ModpackJsons.ModpackContentFields.ModpackContentItem> items) {
+		Map<String, FetchManager.FetchData> unique = new LinkedHashMap<>();
+		for (var item : items) addSourceFetchData(unique, item.file, item.sha1, item.murmur);
+		return new ArrayList<>(unique.values());
 	}
 
 	private FetchManager beginSourceFetch(List<FetchManager.FetchData> fetchData) {

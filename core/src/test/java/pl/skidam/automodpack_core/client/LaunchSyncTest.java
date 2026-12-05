@@ -1,0 +1,823 @@
+package pl.skidam.automodpack_core.client;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
+import java.util.function.IntConsumer;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
+
+import pl.skidam.automodpack_core.Environment;
+import pl.skidam.automodpack_core.TestEnvironment;
+import pl.skidam.automodpack_core.config.ConnectionJsons;
+import pl.skidam.automodpack_core.config.ModpackJsons;
+import pl.skidam.automodpack_core.loader.LoaderServices;
+import pl.skidam.automodpack_core.loader.ModpackLoaderService;
+import pl.skidam.automodpack_core.modpack.generation.PackDocument;
+import pl.skidam.automodpack_core.modpack.generation.TestPacks;
+import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
+import pl.skidam.automodpack_core.modpack.group.GroupManifest;
+import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
+import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
+import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
+import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
+import pl.skidam.automodpack_core.protocol.DocumentFetch;
+import pl.skidam.automodpack_core.protocol.ModpackConnectionMode;
+import pl.skidam.automodpack_core.protocol.PackTransport;
+import pl.skidam.automodpack_core.screen.DownloadView;
+import pl.skidam.automodpack_core.screen.FailureRequest;
+import pl.skidam.automodpack_core.screen.PreviewPayload;
+import pl.skidam.automodpack_core.screen.ReviewConsent;
+import pl.skidam.automodpack_core.screen.ReviewPayload;
+import pl.skidam.automodpack_core.screen.ScreenManager;
+import pl.skidam.automodpack_core.screen.ScreenService;
+import pl.skidam.automodpack_core.storage.TestDataRoot;
+import pl.skidam.automodpack_core.update.ClientGenerationStore;
+import pl.skidam.automodpack_core.update.ClientObjectStore;
+import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.update.ExistingMods;
+import pl.skidam.automodpack_core.update.UpdatePlan;
+import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.ImmutableFiles;
+import pl.skidam.automodpack_core.utils.cache.FileCache;
+
+/**
+ * The launch and join decision tables plus the in-game review surface: the real engine decides every input, the plan
+ * comes from the real planner over real storage, and the screen seam records what the flow does instead of re-deciding it.
+ */
+class LaunchSyncTest {
+	private static final String PACK = "launch1";
+	private static final String CONFIG = "config/base.toml";
+	private static final String ADDED = "config/added.toml";
+	private static final String JAR = "mods/extra.jar";
+
+	@TempDir
+	Path temporaryDirectory;
+
+	private Environment previousEnvironment;
+	private RecordingScreens screens;
+	private int worlds;
+
+	@BeforeEach
+	void installEnvironment() {
+		previousEnvironment = TestEnvironment.swap("fabric", "1.20.1", "test", "0.16.0");
+		if (LoaderServices.modpackLoaderOrNull() == null) LoaderServices.installModpackLoader(TestEnvironment.noopLoader());
+		screens = new RecordingScreens();
+		ScreenManager.install(screens);
+	}
+
+	@AfterEach
+	void restoreEnvironment() {
+		ScreenManager.install(new ScreenService() {
+		});
+		TestEnvironment.restore(previousEnvironment);
+	}
+
+	private record World(ClientScenario client) {
+		ClientStorage storage() {
+			return client.storage;
+		}
+
+		ModpackLoaderService loader() {
+			return client.loader;
+		}
+	}
+
+	private static SelectedModpackTarget install(World world, SelectedModpackTarget target) throws Exception {
+		try (ModpackApply apply = ModpackApply.open(target, world.storage(), null, null, null, false, world.loader())) {
+			ModpackApply.Prepared prepared = apply.planUpdate(null, ExistingMods.NONE, false, false);
+			apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE));
+		}
+		return target;
+	}
+
+	private World world() throws Exception {
+		return new World(ClientScenario.open(temporaryDirectory.resolve("world" + worlds++)));
+	}
+
+	// --- launch decisions ---
+
+	private enum Target {
+		SAME, NEW_CONTENT, MANUAL_VERSION, UNVERIFIED_JAR
+	}
+
+	private enum Mutation {
+		NONE {
+			@Override
+			void apply(World world, SelectedModpackTarget installed) {}
+		},
+		STANDARD_MODS_CHANGED {
+			@Override
+			void apply(World world, SelectedModpackTarget installed) throws IOException {
+				Files.writeString(world.storage().modsDirectory().resolve("player.jar"), "player");
+			}
+		},
+		PENDING_PROJECTION {
+			@Override
+			void apply(World world, SelectedModpackTarget installed) throws IOException {
+				Files.writeString(world.storage().transactionFile(), "unusable pending transaction");
+			}
+		},
+		DETACHED {
+			@Override
+			void apply(World world, SelectedModpackTarget installed) throws IOException {
+				world.storage().setDetached(installed.manifest().modpackId(), true);
+			}
+		},
+		OFFLINE {
+			@Override
+			void apply(World world, SelectedModpackTarget installed) {}
+		};
+
+		abstract void apply(World world, SelectedModpackTarget installed) throws IOException;
+	}
+
+	static Stream<Arguments> launchInputs() {
+		return Stream.of(
+				Arguments.of("first install waits for the welcome review", false, false, false, Target.SAME, Mutation.NONE, ModpackUpdater.LaunchAction.WAIT_FOR_REVIEW, null, false),
+				Arguments.of("trusted bootstrap applies a first install", false, true, false, Target.SAME, Mutation.NONE, ModpackUpdater.LaunchAction.APPLY, UpdateType.FULL, true),
+				Arguments.of("an unchanged installed pack reuses its projection", true, false, false, Target.SAME, Mutation.NONE, ModpackUpdater.LaunchAction.REUSE_ACTIVE, null, false),
+				Arguments.of("changed standard mods force a plan and then reuse", true, false, false, Target.SAME, Mutation.STANDARD_MODS_CHANGED, ModpackUpdater.LaunchAction.REUSE_ACTIVE, null, true),
+				Arguments.of("pending projection work forces a plan and then reuses", true, false, false, Target.SAME, Mutation.PENDING_PROJECTION, ModpackUpdater.LaunchAction.REUSE_ACTIVE, null, true),
+				Arguments.of("a detached pack forces a plan and then reuses", true, false, false, Target.SAME, Mutation.DETACHED, ModpackUpdater.LaunchAction.REUSE_ACTIVE, null, true),
+				Arguments.of("an installed advance applies as an update", true, false, false, Target.NEW_CONTENT, Mutation.NONE, ModpackUpdater.LaunchAction.APPLY, UpdateType.UPDATE, true),
+				Arguments.of("an offline installed advance applies as an update", true, false, false, Target.NEW_CONTENT, Mutation.OFFLINE, ModpackUpdater.LaunchAction.APPLY, UpdateType.UPDATE, true),
+				Arguments.of("a manual version switch is skipped at launch", true, false, false, Target.MANUAL_VERSION, Mutation.NONE, ModpackUpdater.LaunchAction.SKIP_MANUAL_VERSION, null, true),
+				Arguments.of("unverified jars without launch consent are skipped", true, false, false, Target.UNVERIFIED_JAR, Mutation.NONE, ModpackUpdater.LaunchAction.SKIP_UNVERIFIED_JARS, null, true),
+				Arguments.of("unverified jars with launch consent apply", true, false, true, Target.UNVERIFIED_JAR, Mutation.NONE, ModpackUpdater.LaunchAction.APPLY, UpdateType.UPDATE, true),
+				Arguments.of("trusted bootstrap writes unverified jars on a first install", false, true, false, Target.UNVERIFIED_JAR, Mutation.NONE, ModpackUpdater.LaunchAction.APPLY, UpdateType.FULL, true));
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@MethodSource("launchInputs")
+	void launchDecision(String name, boolean installed, boolean trusted, boolean launchConsent, Target targetKind, Mutation mutation, ModpackUpdater.LaunchAction expectedAction,
+			UpdateType expectedType, boolean expectedPlanned) throws Exception {
+		World world = world();
+		SelectedModpackTarget installedTarget = installed ? install(world, target(world, null, files(CONFIG, "base"), "1.20.1")) : null;
+		SelectedModpackTarget target = target(world, installedTarget, targetKind);
+		if (launchConsent) LaunchApplyState.setAllowsUnverifiedLaunchWrites(world.storage(), target.manifest().modpackId(), true);
+		boolean offline = mutation == Mutation.OFFLINE;
+		mutation.apply(world, installedTarget);
+
+		try (ModpackUpdater updater = open(world, target, offline)) {
+			ModpackSync sync = new ModpackSync(world.storage(), world.loader());
+			ModpackUpdater.LaunchDecision decision = updater.launchDecision(trusted, offline, () -> sync.verdict(target, offline ? null : connection()).needsWork());
+			assertEquals(expectedAction, decision.action(), name);
+			assertEquals(expectedPlanned, decision.prepared() != null, "whether a plan was built");
+			if (expectedType != null) {
+				ModpackApply.Applied applied = new ModpackApply.Applied(new Changelogs(), decision.prepared().installKind(), decision.prepared().plan().restartReasons(), false);
+				assertEquals(expectedType, updater.restartPlan(applied, ModpackUpdater.RestartMode.LAUNCH).type(), "restart type");
+			}
+		}
+	}
+
+	@Test
+	void noResolvedTargetSkipsTheLaunchApply() throws Exception {
+		World world = world();
+		try (ModpackUpdater updater = new ModpackUpdater(world.storage(), world.loader(), null, ModpackUpdater.Source.offline())) {
+			ModpackUpdater.LaunchDecision decision = updater.launchDecision(false, true, () -> false);
+			assertEquals(ModpackUpdater.LaunchAction.SKIP_NO_TARGET, decision.action());
+			assertNull(decision.prepared());
+		}
+	}
+
+	@Test
+	void launchConsentIsWrittenOnlyByTheCommit() throws Exception {
+		World world = world();
+		SelectedModpackTarget target = target(world, null, files(CONFIG, "base"), "1.20.1");
+		try (ModpackApply apply = ModpackApply.open(target, world.storage(), null, null, null, false, world.loader())) {
+			ModpackApply.Prepared prepared = apply.planUpdate(InstallKind.FIRST_INSTALL, ExistingMods.NONE, false, false);
+			ModpackApply.Prepared approved = apply.consent(prepared, new ModpackApply.Consent(false, true));
+			assertFalse(LaunchApplyState.allowsUnverifiedLaunchWrites(world.storage(), PACK), "the dialog answer is not consent before the commit");
+
+			apply.apply(approved);
+
+			assertTrue(LaunchApplyState.allowsUnverifiedLaunchWrites(world.storage(), PACK));
+		}
+	}
+
+	@Test
+	void launchRestartTypeNamesASelectionChangeAsSelect() {
+		assertEquals(UpdateType.SELECT, ModpackUpdater.launchRestartType(InstallKind.INSTALLED, Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK)));
+		assertEquals(UpdateType.UPDATE, ModpackUpdater.launchRestartType(InstallKind.INSTALLED, Set.of()));
+	}
+
+	// --- the cheap join verdict ---
+
+	private enum State {
+		UNCHANGED {
+			@Override
+			void apply(World world, SelectedModpackTarget target) {}
+		},
+		DAMAGED_FILE {
+			@Override
+			void apply(World world, SelectedModpackTarget target) throws IOException {
+				Path file = world.storage().activeDirectory().resolve(CONFIG);
+				Files.delete(file);
+				Files.writeString(file, "damaged");
+			}
+		},
+		MISSING_PROJECTION {
+			@Override
+			void apply(World world, SelectedModpackTarget target) throws IOException {
+				try (var stream = Files.walk(world.storage().activeDirectory())) {
+					for (Path path : stream.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
+				}
+			}
+		},
+		NEW_GENERATION {
+			@Override
+			void apply(World world, SelectedModpackTarget target) {}
+		};
+
+		abstract void apply(World world, SelectedModpackTarget target) throws IOException;
+	}
+
+	static Stream<Arguments> verdicts() {
+		return Stream.of(
+				Arguments.of("a fresh instance needs the first install", false, State.UNCHANGED, true, true, true),
+				Arguments.of("an unchanged installed pack needs nothing", true, State.UNCHANGED, false, false, false),
+				Arguments.of("a damaged projection file needs work", true, State.DAMAGED_FILE, true, false, false),
+				Arguments.of("a missing projection needs work", true, State.MISSING_PROJECTION, true, false, true),
+				Arguments.of("a new generation needs work", true, State.NEW_GENERATION, true, false, false));
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@MethodSource("verdicts")
+	void verdict(String name, boolean installed, State state, boolean needsWork, boolean firstInstall, boolean projectionMissing) throws Exception {
+		World world = world();
+		SelectedModpackTarget target = target(world, null, files(CONFIG, "base"), "1.20.1");
+		if (installed) world.client().apply(target);
+		state.apply(world, target);
+		if (state == State.NEW_GENERATION) target = target(world, target, files(CONFIG, "base", ADDED, "added"), "1.20.1");
+
+		ModpackSync.Verdict verdict = new ModpackSync(world.storage(), world.loader()).verdict(target, connection());
+
+		assertEquals(needsWork, verdict.needsWork(), name);
+		assertEquals(firstInstall, verdict.firstInstall(), name);
+		assertEquals(projectionMissing, verdict.activeProjectionMissing(), name);
+	}
+
+	@Test
+	void aWarmNoOpLaunchAndJoinHashNoUnchangedFiles() throws Exception {
+		World world = world();
+		SelectedModpackTarget target = target(world, null, files(CONFIG, "base"), "1.20.1");
+		install(world, target);
+		ModpackSync sync = new ModpackSync(world.storage(), world.loader());
+		try (ModpackUpdater updater = new ModpackUpdater(world.storage(), world.loader(), target, ModpackUpdater.Source.offline())) {
+			updater.launchDecision(false, true, () -> sync.verdict(target, connection()).needsWork());
+			FileCache.resetComputedHashCount();
+			ModpackUpdater.LaunchDecision decision = updater.launchDecision(false, true, () -> sync.verdict(target, connection()).needsWork());
+			assertEquals(ModpackUpdater.LaunchAction.REUSE_ACTIVE, decision.action());
+			assertEquals(0, FileCache.computedHashCount(), "a warm no-op launch reads no unchanged file bytes");
+		}
+		FileCache.resetComputedHashCount();
+		ModpackSync.Verdict join = sync.verdict(target, connection());
+		assertFalse(join.needsWork());
+		assertEquals(0, FileCache.computedHashCount(), "a warm no-op join reads no unchanged file bytes");
+	}
+
+	@Test
+	void projectionDriftAtJoinIsASilentCorrection() throws Exception {
+		World world = world();
+		SelectedModpackTarget target = target(world, null, files(CONFIG, "base"), "1.20.1");
+		world.client().apply(target);
+		Path file = world.storage().activeDirectory().resolve(CONFIG);
+		ImmutableFiles.deleteIfExists(file);
+		Files.writeString(file, "damaged", StandardCharsets.UTF_8);
+
+		ModpackSync.Verdict verdict = new ModpackSync(world.storage(), world.loader()).verdict(target, connection());
+
+		assertTrue(verdict.needsWork());
+		assertTrue(verdict.silentCorrection(), "a projection the committed generation no longer matches is written back silently");
+	}
+
+	@Test
+	void aSilentJoinWritesTheDriftedProjectionBackWithoutAnUpdateScreen() throws Exception {
+		World world = world();
+		SelectedModpackTarget target = target(world, null, files(CONFIG, "base"), "1.20.1");
+		world.client().apply(target);
+		Path file = world.storage().activeDirectory().resolve(CONFIG);
+		ImmutableFiles.deleteIfExists(file);
+		Files.writeString(file, "damaged", StandardCharsets.UTF_8);
+		ModpackSync sync = new ModpackSync(world.storage(), world.loader());
+		assertTrue(sync.verdict(target, connection()).silentCorrection());
+
+		try (ModpackUpdater updater = new ModpackUpdater(world.storage(), world.loader(), target, ModpackUpdater.Source.offline())) {
+			updater.processSilentUpdate();
+		}
+
+		assertEquals("base", Files.readString(file, StandardCharsets.UTF_8));
+	}
+
+	@Test
+	void aNewGenerationAtJoinIsNotSilent() throws Exception {
+		World world = world();
+		SelectedModpackTarget installed = target(world, null, files(CONFIG, "base"), "1.20.1");
+		world.client().apply(installed);
+		SelectedModpackTarget next = target(world, installed, files(CONFIG, "base", ADDED, "added"), "1.20.1");
+
+		ModpackSync.Verdict verdict = new ModpackSync(world.storage(), world.loader()).verdict(next, connection());
+
+		assertTrue(verdict.needsWork());
+		assertFalse(verdict.silentCorrection());
+	}
+
+	@Test
+	void anUnchangedPackWithADamagedEditableFileStillNeedsNoWork() throws Exception {
+		World world = world();
+		SelectedModpackTarget target = target(world, null, files("config/editable.toml", "editable"), "1.20.1", true);
+		world.client().apply(target);
+		Files.writeString(world.storage().gamePath("config/editable.toml"), "changed by the player", StandardCharsets.UTF_8);
+
+		ModpackSync.Verdict verdict = new ModpackSync(world.storage(), world.loader()).verdict(target, connection());
+
+		assertFalse(verdict.needsWork());
+	}
+
+	// --- in-game removal and switch through the shared pipeline ---
+
+	@Test
+	void removalCommitsFromThePreviewAndRunsReleasedAndRemoved() throws Exception {
+		ClientStorage storage = TestDataRoot.openWithMods(temporaryDirectory.resolve("flow-game"), temporaryDirectory.resolve("flow-data"));
+		installTarget(storage, "v1");
+		assertNotNull(storage.readActiveState());
+		boolean[] released = new boolean[1];
+		boolean[] removed = new boolean[1];
+
+		new ModpackUpdater(storage, TestEnvironment.noopLoader(), null, ModpackUpdater.Source.offline()).removeOrDeactivate(false, "Flow", () -> released[0] = true,
+				() -> removed[0] = true);
+
+		await(() -> screens.preview != null || screens.failure != null);
+		assertNull(screens.failure, String.valueOf(screens.failure));
+		screens.preview.continueAction().run();
+
+		await(() -> released[0] || screens.failure != null);
+		assertNull(screens.failure, String.valueOf(screens.failure));
+		assertTrue(released[0]);
+		assertFalse(removed[0], "a removal that changes a game file offers the restart instead of navigating away");
+		assertTrue(screens.restart);
+		assertNull(storage.readActiveState());
+		assertTrue(storage.selections().get(PACK).isEmpty());
+		assertFalse(screens.completed, "removal keeps the caller's navigation instead of completing the update screen");
+	}
+
+	@Test
+	void anUngatedSwitchAppliesInlineAndOffersTheRestart() throws Exception {
+		ClientStorage storage = TestDataRoot.openWithMods(temporaryDirectory.resolve("switch-game"), temporaryDirectory.resolve("switch-data"));
+		SelectedModpackTarget installed = installTarget(storage, "v1");
+		SelectedModpackTarget next = target(storage, installed.document(), "v2", 1);
+		SelectionIntent applied = new ClientGenerationStore(storage).appliedSelection(PACK).orElse(null);
+		storage.selections().put(PACK, next.selection().intent());
+		boolean[] released = new boolean[1];
+
+		ModpackUpdater.switchInstalled(storage, next.document(), applied, next.selection().intent(), "Flow", () -> released[0] = true, TestEnvironment.noopLoader());
+
+		await(() -> screens.restart || screens.failure != null);
+		await(() -> screens.last == RecordingScreens.Kind.RESTORE || screens.failure != null);
+		assertNull(screens.failure, String.valueOf(screens.failure));
+		assertNull(screens.preview, "nothing unverified or unowned asks the player first");
+		assertFalse(released[0], "a committed switch owns the screen instead of releasing it");
+		assertTrue(screens.restart);
+		assertEquals(next.packTarget().contentToken(), storage.readActiveState().contentToken);
+	}
+
+	private static SelectedModpackTarget installTarget(ClientStorage storage, String content) throws Exception {
+		SelectedModpackTarget target = target(storage, null, content, 0);
+		try (ModpackApply apply = ModpackApply.open(target, storage, null, null, null, false, TestEnvironment.noopLoader())) {
+			ModpackApply.Prepared prepared = apply.planUpdate(null, ExistingMods.NONE, false, false);
+			apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE));
+		}
+		return target;
+	}
+
+	private static SelectedModpackTarget target(ClientStorage storage, PackDocument parent, String content, int version) throws Exception {
+		byte[] bytes = (CONFIG + " " + content).getBytes(StandardCharsets.UTF_8);
+		ClientObjectStore.storeObject(storage, HashUtils.sha1(bytes), bytes);
+		ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
+		fields.modpackId = PACK;
+		fields.modpackName = "Flow";
+		fields.loader = "fabric";
+		fields.loaderVersion = "0.16.0";
+		fields.mcVersion = "1.20.1";
+		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
+		group.selection = GroupSelectionMode.REQUIRED;
+		group.files = Map.of(CONFIG, new ModpackJsons.CompleteModpackContentFields.GroupFileFields(String.valueOf(bytes.length), false, HashUtils.sha1(bytes), "0"));
+		fields.groups = Map.of("main", group);
+		GroupManifest manifest = GroupManifestValidator.validate(fields);
+		PackDocument document = parent == null ? TestPacks.document(manifest) : TestPacks.document(manifest, parent.ownershipLedger(), TestPacks.CREATED.plusSeconds(version));
+		TestPacks.stageGeneration(storage, document);
+		return SelectedModpackTarget.prepare(document, parent == null ? null : SelectionIntent.DEFAULTS, SelectionIntent.DEFAULTS, ClientPlatform.LINUX);
+	}
+
+	// --- the review state machine and launch-consent staging ---
+
+	@Test
+	void welcomeOpensTheReviewAndConfirmDrainsToCancelledWhenPreparationCannotRun() throws Exception {
+		Harness harness = harness(false);
+
+		harness.updater().beginFirstInstallReview();
+
+		assertTrue(harness.actions().reviewActive().getAsBoolean());
+		assertFalse(harness.actions().reviewClosed().getAsBoolean());
+		assertEquals(InstallKind.FIRST_INSTALL, harness.updater().installKind());
+
+		harness.actions().startConfirmedUpdate().run();
+
+		awaitTrue(() -> harness.actions().reviewClosed().getAsBoolean());
+		assertFalse(harness.actions().reviewActive().getAsBoolean());
+		assertFalse(screens.waitOpen);
+		assertNotEquals(RecordingScreens.Kind.WAITING, screens.last);
+	}
+
+	@Test
+	void firstInstallConfirmationReachesPreparationInsteadOfBeingRejected() throws Exception {
+		Harness harness = harness(false, true);
+
+		harness.updater().beginFirstInstallReview();
+		harness.actions().startConfirmedUpdate().run();
+
+		awaitTrue(() -> screens.last == RecordingScreens.Kind.FAILURE);
+		assertTrue(harness.actions().reviewClosed().getAsBoolean());
+	}
+
+	@Test
+	void playerCancelDuringFirstInstallLookupAbortsInsteadOfOpeningTheWarningWelcome() throws Exception {
+		Harness harness = harness(false);
+
+		harness.updater().cancelFromPlayer();
+		assertThrows(InterruptedException.class, () -> harness.updater().beginFirstInstallReview());
+
+		assertNull(screens.last);
+		assertFalse(harness.actions().reviewActive().getAsBoolean());
+	}
+
+	@Test
+	void cancelConfirmationFromWaitingMarksTheReviewClosedAndClosesTheEngine() throws Exception {
+		Harness harness = harness(false);
+
+		harness.updater().beginFirstInstallReview();
+		harness.actions().cancelConfirmation().run();
+
+		assertTrue(harness.actions().reviewClosed().getAsBoolean());
+		assertFalse(screens.waitOpen);
+	}
+
+	@Test
+	void playerCancelDuringTheWelcomeEndsTheReviewInsteadOfReopeningIt() throws Exception {
+		Harness harness = harness(false);
+
+		harness.updater().beginFirstInstallReview();
+		assertTrue(harness.actions().reviewActive().getAsBoolean());
+
+		harness.actions().cancelFromPlayer().run();
+
+		assertTrue(harness.actions().reviewClosed().getAsBoolean());
+		assertFalse(harness.actions().reviewActive().getAsBoolean());
+		assertEquals(RecordingScreens.Kind.RESTORE, screens.last);
+
+		harness.actions().startConfirmedUpdate().run();
+		assertFalse(screens.waitOpen);
+		assertNotEquals(RecordingScreens.Kind.WAITING, screens.last);
+		assertNotEquals(RecordingScreens.Kind.WELCOME, screens.last);
+	}
+
+	@Test
+	void closingTheEngineSettlesAnOpenWait() throws Exception {
+		Harness harness = harness(false);
+		harness.updater().beginFirstInstallReview();
+		ScreenManager.waiting(harness.actions()::cancelFromPlayer);
+		assertTrue(screens.waitOpen);
+
+		harness.updater().close();
+
+		assertFalse(screens.waitOpen);
+		assertEquals(RecordingScreens.Kind.RESTORE, screens.last);
+	}
+
+	@Test
+	void cleanupConsentFollowsTheReviewState() throws Exception {
+		Harness harness = harness(true);
+
+		harness.actions().setFirstInstallLocalModCleanup().accept(true);
+		assertTrue(harness.updater().existingMods().archived().isEmpty());
+
+		harness.updater().beginFirstInstallReview();
+		assertEquals(1, harness.updater().existingMods().archived().size());
+		assertFalse(harness.updater().existingMods().keepExisting());
+		harness.actions().setFirstInstallLocalModCleanup().accept(true);
+		assertEquals(1, harness.updater().existingMods().archived().size());
+		assertFalse(harness.updater().existingMods().keepExisting());
+
+		harness.actions().setFirstInstallLocalModCleanup().accept(false);
+		assertTrue(harness.updater().existingMods().archived().isEmpty());
+		assertTrue(harness.updater().existingMods().keepExisting());
+
+		harness.actions().cancelConfirmation().run();
+		harness.actions().setFirstInstallLocalModCleanup().accept(true);
+		assertTrue(harness.updater().existingMods().archived().isEmpty());
+	}
+
+	@Test
+	void firstInstallKeepExistingAndLaunchConsentSurviveReselect() throws Exception {
+		Harness harness = harness(true);
+		harness.updater().beginFirstInstallReview();
+		assertFalse(screens.lastWelcome.keepExistingMods());
+		assertFalse(screens.lastWelcome.launchWritesUnverified());
+
+		harness.actions().setFirstInstallLocalModCleanup().accept(false);
+		harness.actions().setLaunchWritesUnverified().accept(true);
+		harness.actions().reselectAndPreview().accept(SelectionIntent.ofEnabled(Set.of("main")));
+
+		assertEquals(RecordingScreens.Kind.WELCOME, screens.last);
+		assertTrue(screens.lastWelcome.keepExistingMods());
+		assertTrue(screens.lastWelcome.launchWritesUnverified());
+		assertTrue(harness.updater().existingMods().keepExisting());
+		assertTrue(harness.updater().existingMods().archived().isEmpty());
+	}
+
+	@Test
+	void launchConsentIsStagedUntilAnApplyCommits() throws Exception {
+		Harness harness = harness(false);
+		String modpackId = harness.modpackId();
+
+		harness.actions().setLaunchWritesUnverified().accept(true);
+		assertFalse(LaunchApplyState.allowsUnverifiedLaunchWrites(harness.storage(), modpackId), "an unconfirmed tick is not consent");
+		assertEquals(Boolean.TRUE, harness.updater().stagedLaunchConsent());
+
+		harness.updater().resetLaunchConsent();
+		assertNull(harness.updater().stagedLaunchConsent(), "a cancelled preview's tick never reaches the next commit");
+	}
+
+	@Test
+	void anUntouchedLaunchConsentStaysUnset() throws Exception {
+		Harness harness = harness(false);
+
+		assertNull(harness.updater().stagedLaunchConsent());
+		harness.actions().setLaunchWritesUnverified().accept(false);
+		assertEquals(Boolean.FALSE, harness.updater().stagedLaunchConsent());
+		harness.updater().resetLaunchConsent();
+		assertNull(harness.updater().stagedLaunchConsent());
+	}
+
+	@Test
+	void unverifiedJarGateOnlyAppliesWhenTheFlowCarriesNoLaunchConsent() {
+		assertTrue(payload(true, false).requiresUnverifiedGate());
+		assertFalse(payload(true, true).requiresUnverifiedGate());
+		assertFalse(payload(false, false).requiresUnverifiedGate());
+	}
+
+	private static PreviewPayload payload(boolean writesUnverifiedJar, boolean launchWritesUnverified) {
+		return new PreviewPayload(null, "", "", writesUnverifiedJar ? 1 : 0, null, List.of(), launchWritesUnverified, Set.of(), null, () -> {}, () -> {});
+	}
+
+	private record Harness(ModpackUpdater updater, ReviewConsent actions, ClientStorage storage, String modpackId) {}
+
+	private Harness harness(boolean leftoverMod) throws Exception {
+		return harness(leftoverMod, false);
+	}
+
+	private Harness harness(boolean leftoverMod, boolean liveConnection) throws Exception {
+		ClientStorage storage = TestDataRoot.openWithMods(temporaryDirectory.resolve("review-game" + worlds), temporaryDirectory.resolve("review-data" + worlds));
+		worlds++;
+		if (leftoverMod) Files.writeString(storage.modsDirectory().resolve("leftover.jar"), "not a real mod jar");
+		GroupManifest manifest = TestPacks.manifest("test pack", "config/a.txt", "hello");
+		SelectedModpackTarget target = SelectedModpackTarget.prepareDefault(TestPacks.head(manifest), ClientPlatform.LINUX);
+		ConnectionJsons.ConnectionInfo connection = liveConnection
+				? new ConnectionJsons.ConnectionInfo(InetSocketAddress.createUnresolved("127.0.0.1", 25565), InetSocketAddress.createUnresolved("127.0.0.1", 25565), ModpackConnectionMode.HTTP, null)
+				: null;
+		ModpackUpdater updater = new ModpackUpdater(storage, TestEnvironment.noopLoader(), target, connection == null ? ModpackUpdater.Source.offline() : ModpackUpdater.Source.live(connection, null));
+		return new Harness(updater, updater.reviewConsent(), storage, target.manifest().modpackId());
+	}
+
+	// --- the durable launch-apply state ---
+
+	@Test
+	void unverifiedLaunchWritesDefaultOffAndRoundTrip() throws Exception {
+		ClientStorage storage = reviewStorage("consent");
+		assertFalse(LaunchApplyState.allowsUnverifiedLaunchWrites(storage, "abc1234"));
+		LaunchApplyState.setAllowsUnverifiedLaunchWrites(storage, "abc1234", true);
+		assertTrue(LaunchApplyState.allowsUnverifiedLaunchWrites(storage, "abc1234"));
+		LaunchApplyState.setAllowsUnverifiedLaunchWrites(storage, "abc1234", false);
+		assertFalse(LaunchApplyState.allowsUnverifiedLaunchWrites(storage, "abc1234"));
+	}
+
+	@Test
+	void theUnseenApplyReceiptIsReadableWithoutBeingTaken() throws Exception {
+		ClientStorage storage = reviewStorage("receipt");
+		assertFalse(LaunchApplyState.hasUnseenApply(storage, "abc1234"));
+		LaunchApplyState.recordUnseenApply(storage, "abc1234");
+		assertTrue(LaunchApplyState.hasUnseenApply(storage, "abc1234"));
+		assertTrue(LaunchApplyState.hasUnseenApply(storage, "abc1234"), "reading the receipt does not consume it");
+		assertTrue(LaunchApplyState.takeUnseenApply(storage, "abc1234"));
+		assertFalse(LaunchApplyState.hasUnseenApply(storage, "abc1234"));
+		assertFalse(LaunchApplyState.takeUnseenApply(storage, "abc1234"));
+	}
+
+	@Test
+	void theNoticeNamesTheActivePackAndIsConsumedOnce() throws Exception {
+		ClientStorage storage = reviewStorage("notice");
+		var doc = TestPacks.document(TestPacks.manifest("pack", "config/a.txt", "a"));
+		String id = doc.manifest().modpackId();
+		storage.writeActiveState(doc);
+		assertNull(LaunchApplyState.unseenNoticeModpackId(storage));
+
+		LaunchApplyState.recordUnseenApply(storage, id);
+		String notice = LaunchApplyState.unseenNoticeModpackId(storage);
+		assertEquals(id, notice);
+		assertTrue(LaunchApplyState.hasUnseenApply(storage, id), "reading the notice does not consume it");
+		assertTrue(LaunchApplyState.takeUnseenApply(storage, notice));
+		assertNull(LaunchApplyState.unseenNoticeModpackId(storage));
+		assertFalse(LaunchApplyState.takeUnseenApply(storage, notice));
+	}
+
+	private ClientStorage reviewStorage(String name) throws Exception {
+		return TestDataRoot.open(Files.createDirectory(temporaryDirectory.resolve("game-" + name)), Files.createDirectory(temporaryDirectory.resolve("data-" + name)));
+	}
+
+	// --- shared plumbing ---
+
+	private SelectedModpackTarget target(World world, SelectedModpackTarget installed, Target kind) throws Exception {
+		Map<String, String> files = new LinkedHashMap<>();
+		files.put(CONFIG, "base");
+		switch (kind) {
+			case NEW_CONTENT -> files.put(ADDED, "added");
+			case UNVERIFIED_JAR -> files.put(JAR, "jar bytes");
+			default -> {
+			}
+		}
+		String mcVersion = kind == Target.MANUAL_VERSION ? "1.20.2" : "1.20.1";
+		return target(world, installed, files, mcVersion);
+	}
+
+	private static SelectedModpackTarget target(World world, SelectedModpackTarget installed, Map<String, String> files, String mcVersion) throws Exception {
+		return target(world, installed, files, mcVersion, false);
+	}
+
+	private static SelectedModpackTarget target(World world, SelectedModpackTarget installed, Map<String, String> files, String mcVersion, boolean editable) throws Exception {
+		Set<String> editablePaths = editable ? files.keySet() : Set.of();
+		return TestPacks.generation(world.storage(), PACK, "fabric", "0.16.0", mcVersion, files, editablePaths, installed, TestPacks.CREATED.plusSeconds(1));
+	}
+
+	private static Map<String, String> files(String... pairs) {
+		Map<String, String> files = new LinkedHashMap<>();
+		for (int index = 0; index < pairs.length; index += 2) files.put(pairs[index], pairs[index + 1]);
+		return files;
+	}
+
+	private static ModpackUpdater open(World world, SelectedModpackTarget target, boolean offline) {
+		if (offline) return new ModpackUpdater(world.storage(), world.loader(), target, ModpackUpdater.Source.offline());
+		return new ModpackUpdater(world.storage(), world.loader(), target, ModpackUpdater.Source.live(connection(), new NoopTransport()));
+	}
+
+	private static ConnectionJsons.ConnectionInfo connection() {
+		return new ConnectionJsons.ConnectionInfo(InetSocketAddress.createUnresolved("127.0.0.1", 25565), InetSocketAddress.createUnresolved("127.0.0.1", 25565), ModpackConnectionMode.HTTP, null);
+	}
+
+	private static void await(BooleanSupplier condition) throws InterruptedException {
+		long deadline = System.currentTimeMillis() + 30_000;
+		while (System.currentTimeMillis() < deadline) {
+			if (condition.getAsBoolean()) return;
+			Thread.sleep(20);
+		}
+		fail("condition did not become true in time");
+	}
+
+	private static void awaitTrue(BooleanSupplier condition) throws InterruptedException {
+		long deadline = System.currentTimeMillis() + 5_000;
+		while (System.currentTimeMillis() < deadline) {
+			if (condition.getAsBoolean()) return;
+			Thread.sleep(20);
+		}
+		fail("condition did not become true in time");
+	}
+
+	/** Records the screen seam the flows drive; one recorder serves the review, switch and removal cases. */
+	private static final class RecordingScreens implements ScreenService {
+		enum Kind {
+			WAITING, WELCOME, PREVIEW, FAILURE, RESTORE, DOWNLOAD
+		}
+
+		volatile Kind last;
+		volatile boolean waitOpen;
+		volatile ReviewPayload lastWelcome;
+		volatile PreviewPayload preview;
+		volatile boolean completed;
+		volatile boolean restart;
+		volatile Throwable failure;
+
+		@Override
+		public void waiting(Runnable onCancel) {
+			show(Kind.WAITING);
+			waitOpen = true;
+		}
+
+		@Override
+		public void welcome(ReviewPayload payload) {
+			lastWelcome = payload;
+			show(Kind.WELCOME);
+			waitOpen = false;
+		}
+
+		@Override
+		public boolean preview(PreviewPayload payload) {
+			preview = payload;
+			show(Kind.PREVIEW);
+			waitOpen = false;
+			return true;
+		}
+
+		@Override
+		public void failure(FailureRequest request) {
+			failure = request.cause();
+			show(Kind.FAILURE);
+			waitOpen = false;
+		}
+
+		@Override
+		public void restore() {
+			show(Kind.RESTORE);
+			waitOpen = false;
+		}
+
+		@Override
+		public void download(DownloadView download, String modpackName, Runnable onCancel) {
+			show(Kind.DOWNLOAD);
+			waitOpen = true;
+		}
+
+		@Override
+		public void completeWithoutRestart() {
+			completed = true;
+		}
+
+		@Override
+		public void restart(UpdateType updateType, Changelogs changelogs) {
+			restart = true;
+		}
+
+		private void show(Kind kind) {
+			last = kind;
+		}
+	}
+
+	/** Never reached: every object the launch plans need is already in the local store. */
+	private static final class NoopTransport implements PackTransport {
+		@Override
+		public CompletableFuture<Path> downloadObject(byte[] sha1Hex, Path destination, long fileSize, IntConsumer progress) {
+			return CompletableFuture.failedFuture(new IOException("No wire in the launch decision test"));
+		}
+
+		@Override
+		public CompletableFuture<Path> downloadSmallObject(byte[] sha1Hex, Path destination, long maxBytes, OutputStream tap) {
+			return CompletableFuture.failedFuture(new IOException("No wire in the launch decision test"));
+		}
+
+		@Override
+		public CompletableFuture<DocumentFetch> downloadDocument(byte[] key, Path destination, PackTransport.DocumentConditional conditional, IntConsumer progress) {
+			return CompletableFuture.failedFuture(new IOException("No wire in the launch decision test"));
+		}
+
+		@Override
+		public CompletableFuture<DocumentFetch> downloadDocument(byte[] key, Path destination, PackTransport.DocumentConditional conditional, OutputStream tap) {
+			return CompletableFuture.failedFuture(new IOException("No wire in the launch decision test"));
+		}
+
+		@Override
+		public String windowSummary() {
+			return "";
+		}
+
+		@Override
+		public void abortTransfers() {}
+
+		@Override
+		public void close() {}
+	}
+}

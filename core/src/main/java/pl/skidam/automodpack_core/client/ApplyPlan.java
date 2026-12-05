@@ -9,6 +9,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.function.BiPredicate;
 import java.util.stream.Collectors;
 
@@ -23,6 +25,7 @@ import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
 import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
+import pl.skidam.automodpack_core.modpack.group.ResolvedSelection;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
@@ -59,7 +62,7 @@ final class ApplyPlan {
 	}
 
 	record Removal(UpdatePlan plan, ModpackJsons.ModpackContentFields installed, SelectionIntent expectedPriorIntent, ClientConfigJsons.ClientConfigFieldsV3 plannedConfig,
-			PlannedAgainst plannedAgainst) {
+			PlannedAgainst plannedAgainst, ResolvedSelection selection) {
 		Removal {
 			Objects.requireNonNull(plan, "plan");
 			Objects.requireNonNull(installed, "installed");
@@ -69,7 +72,7 @@ final class ApplyPlan {
 	}
 
 	private final ClientStorage storage;
-	private final ModpackLoaderService loader;
+	final ModpackLoaderService loader;
 	private final String loaderType;
 	private final UpdateSession session;
 
@@ -78,14 +81,6 @@ final class ApplyPlan {
 		this.loader = Objects.requireNonNull(loader, "loader");
 		this.loaderType = Objects.requireNonNull(loaderType, "loaderType");
 		this.session = session;
-	}
-
-	ModpackLoaderService loader() {
-		return loader;
-	}
-
-	PreparedPlan observe(SelectedModpackTarget target, ExistingMods localMods, boolean acquire, boolean playerFacing, FileCache cache, ModFileCache modCache) throws Exception {
-		return observe(target, localMods, acquire, playerFacing, cache, modCache, PrismMeta::isVersionResolvable);
 	}
 
 	PreparedPlan observe(SelectedModpackTarget target, ExistingMods localMods, boolean acquire, boolean playerFacing, FileCache cache, ModFileCache modCache,
@@ -121,8 +116,9 @@ final class ApplyPlan {
 		UpdatePlan plan = UpdatePlanner.planRemoval(reconciled.removalInput(reconciled.plannedConfig()));
 		requireFileSlots(plan);
 		plan = withSwitchConsequences(plan, null, reconciled.pending(), reconciled.installed(), reconciled.logicalConfig().syncVersions, PrismMeta::isVersionResolvable);
-		return new Removal(plan, reconciled.installed(), new ClientGenerationStore(storage).appliedSelection(reconciled.installed().modpackId).orElse(null), reconciled.plannedConfig(),
-				new PlannedAgainst(reconciled.expectedConfig(), reconciled.installed().ownershipLedger));
+		SelectionIntent prior = new ClientGenerationStore(storage).appliedSelection(reconciled.installed().modpackId).orElse(null);
+		return new Removal(plan, reconciled.installed(), prior, reconciled.plannedConfig(), new PlannedAgainst(reconciled.expectedConfig(), reconciled.installed().ownershipLedger),
+				removalSelection(reconciled.installed(), prior));
 	}
 
 	/**
@@ -180,17 +176,14 @@ final class ApplyPlan {
 						.collect(Collectors.toMap(item -> item.sha1.toLowerCase(Locale.ROOT), item -> item, (first, second) -> first));
 			var item = itemsByHash.get(operation.expectedHash().toLowerCase(Locale.ROOT));
 			if (item == null) throw new IOException("Planned CAS object is unavailable: " + operation.expectedHash());
-			List<Path> candidates = new ArrayList<>();
-			candidates.add(storage.activePath(item.file));
-			candidates.add(storage.gamePath(item.file));
+			List<Path> candidates = new ArrayList<>(List.of(storage.activePath(item.file), storage.gamePath(item.file)));
 			UpdateTransaction transaction = pending.pending();
 			if (transaction != null && transaction.plan().files() != null) {
 				String relative = LogicalPath.normalize(item.file);
-				for (UpdatePlan.FileEdit projected : transaction.plan().files()) {
-					if (projected == null || projected.root() != UpdatePlan.Root.PROJECTION || projected.after() == null || !HashUtils.isSha1(projected.expectedHash())) continue;
-					if (!relative.equals(LogicalPath.normalize(projected.relativePath()))) continue;
-					candidates.add(storage.objectFile(projected.expectedHash()));
-				}
+				for (UpdatePlan.FileEdit projected : transaction.plan().files())
+					if (projected != null && projected.root() == UpdatePlan.Root.PROJECTION && projected.after() != null && HashUtils.isSha1(projected.expectedHash())
+							&& relative.equals(LogicalPath.normalize(projected.relativePath())))
+						candidates.add(storage.objectFile(projected.expectedHash()));
 			}
 			if (ClientObjectStore.acquireVerified(storeFile, operation.expectedHash(), operation.expectedSize(), candidates, cache, ClientObjectStore.CorruptObjectPolicy.KEEP).missing())
 				throw new IOException("Required object is absent from CAS and verified live locations: " + operation.expectedHash());
@@ -222,6 +215,14 @@ final class ApplyPlan {
 		} catch (IOException | RuntimeException e) {
 			return true;
 		}
+	}
+
+	private static ResolvedSelection removalSelection(ModpackJsons.ModpackContentFields installed, SelectionIntent intent) {
+		if (intent == null) return null;
+		Set<String> selected = installed.selectedGroups == null ? Set.of() : installed.selectedGroups;
+		Set<String> stale = new TreeSet<>(intent.enabled());
+		stale.removeAll(selected);
+		return new ResolvedSelection(intent, new TreeSet<>(selected), new TreeSet<>(stale));
 	}
 
 	static UpdateTransaction transactionOf(Removal preparation, boolean removal, String overlayDigest) {

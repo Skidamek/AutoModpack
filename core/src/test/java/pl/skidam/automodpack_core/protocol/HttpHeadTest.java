@@ -1,6 +1,9 @@
 package pl.skidam.automodpack_core.protocol;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -44,7 +47,6 @@ class HttpHeadTest {
 		assertThrows(IOException.class, () -> HttpHead.read(new ByteArrayInputStream("HTTP/2 200 OK\r\n\r\n".getBytes(StandardCharsets.UTF_8))));
 	}
 
-	/** The line budget counts across skipped interim heads, so a hostile peer cannot loop 1xx heads forever. */
 	@Test
 	void loopedInterimHeadsExhaustTheLineBudget() {
 		StringBuilder wire = new StringBuilder();

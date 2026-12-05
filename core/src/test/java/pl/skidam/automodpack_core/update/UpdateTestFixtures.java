@@ -77,6 +77,12 @@ final class UpdateTestFixtures {
 		return plan(target, new ClientConfigJsons.ClientConfigFieldsV3(), operations, finalState);
 	}
 
+	static UpdatePlan plan(SelectedModpackTarget target, List<? extends UpdatePlan.FileEdit> operations, List<? extends UpdatePlan.FileEdit> finalState,
+			ClientConfigJsons.ClientConfigFieldsV3 config, Set<UpdatePlan.RestartReason> restartReasons, List<? extends UpdatePlan.FileEdit> preservations,
+			List<? extends UpdatePlan.FileEdit> baselineCaptures, List<UpdatePlan.Conflict> conflicts, List<UpdatePlan.NestedCopy> generatedCopies, ChangeSet consequences) {
+		return plan(target.manifest().modpackId(), target.packTarget(), operations, finalState, config, restartReasons, preservations, baselineCaptures, conflicts, generatedCopies, consequences);
+	}
+
 	static UpdatePlan plan(String modpackId, PackTarget packTarget, List<? extends UpdatePlan.FileEdit> operations, List<? extends UpdatePlan.FileEdit> finalState,
 			ClientConfigJsons.ClientConfigFieldsV3 config, Set<UpdatePlan.RestartReason> restartReasons, List<? extends UpdatePlan.FileEdit> preservations,
 			List<? extends UpdatePlan.FileEdit> baselineCaptures, List<UpdatePlan.Conflict> conflicts, List<UpdatePlan.NestedCopy> generatedCopies, ChangeSet consequences) {

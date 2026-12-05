@@ -14,6 +14,7 @@ import pl.skidam.automodpack_core.config.BootstrapInstaller;
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.TomlConfigs;
+import pl.skidam.automodpack_core.launchers.PrismMeta;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.ModpackId;
@@ -194,7 +195,7 @@ public final class BootRecovery {
 		SelectedModpackTarget target = targetFor(pending);
 		try (FileCache cache = FileCache.open(storage.fileCacheFile()); ModFileCache modCache = ModFileCache.open(storage.modCacheFile())) {
 			ApplyPlan plans = new ApplyPlan(storage, modpackLoader, Environment.current().loader(), null);
-			ApplyPlan.PreparedPlan rebuilt = plans.observe(target, ExistingMods.NONE, false, false, cache, modCache);
+			ApplyPlan.PreparedPlan rebuilt = plans.observe(target, ExistingMods.NONE, false, false, cache, modCache, PrismMeta::isVersionResolvable);
 			if (!pending.plan().sameOutcome(rebuilt.plan())) throw new UpdateReplanRequiredException(null, "Mutable inputs changed the pending update outcome; a new review is required");
 			plans.preparePlanObjects(rebuilt.plan(), target.flatTarget(), cache);
 			// The rebuilt transaction must keep the pending one's state-history story, or a resumed rollback lands mislabeled.

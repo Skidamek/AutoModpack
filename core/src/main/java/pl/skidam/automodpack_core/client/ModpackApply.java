@@ -3,6 +3,7 @@ package pl.skidam.automodpack_core.client;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -20,31 +21,26 @@ import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.config.ConnectionJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
+import pl.skidam.automodpack_core.launchers.PrismMeta;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
-import pl.skidam.automodpack_core.modpack.generation.PackTarget;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
-import pl.skidam.automodpack_core.modpack.group.GroupManifest;
-import pl.skidam.automodpack_core.modpack.group.ResolvedSelection;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
-import pl.skidam.automodpack_core.platforms.PlatformCache;
 import pl.skidam.automodpack_core.protocol.PackTransport;
+import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
-import pl.skidam.automodpack_core.update.RestartDemand;
-import pl.skidam.automodpack_core.update.RestartPolicy;
 import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateDeferredException;
-import pl.skidam.automodpack_core.update.UpdateLoopDetector;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.update.UpdatePreview;
 import pl.skidam.automodpack_core.update.UpdateReplanRequiredException;
-import pl.skidam.automodpack_core.update.UpdateReviewPolicy;
+import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /**
@@ -67,17 +63,6 @@ public final class ModpackApply implements AutoCloseable {
 
 	record Applied(Changelogs changelogs, InstallKind installKind, Set<UpdatePlan.RestartReason> restartReasons, boolean touchedStandardEarlyServiceMod) {}
 
-	/** The restart the flow should execute; {@code suppressed} is the loop guard's verdict for a preload relaunch. */
-	record RestartPlan(RestartDemand demand, UpdateType type, boolean suppressed) {}
-
-	/** How the flow will use the restart plan; the mode is the flow's only restart choice. */
-	enum RestartMode {
-		LAUNCH,
-		IN_GAME,
-		/** A join-time write-back of drifted projection bytes: the running game read the pack's copies, so only a required restart stands. */
-		IN_GAME_SILENT_CORRECTION
-	}
-
 	static final class Prepared {
 		private final SelectedModpackTarget target;
 		private final ApplyPlan.PreparedPlan update;
@@ -91,10 +76,7 @@ public final class ModpackApply implements AutoCloseable {
 		private final Changelogs changelogs = new Changelogs();
 		private Boolean launchWritesUnverified;
 		private boolean touchedStandardEarlyServiceMod;
-		private boolean approved;
-		private boolean executing;
-		private boolean finished;
-		private boolean cancelled;
+		private State state = State.NEW;
 
 		private Prepared(SelectedModpackTarget target, ApplyPlan.PreparedPlan update, ApplyPlan.Removal removal, boolean objectsPrepared, UpdatePreview.Mode mode, boolean mirrorHeadFallback,
 				InstallKind installKind, ExistingMods localMods, String modpackName) {
@@ -134,33 +116,34 @@ public final class ModpackApply implements AutoCloseable {
 		}
 
 		void approve() {
-			if (approved || executing || finished || cancelled) throw new IllegalStateException("Update plan is not waiting for approval");
-			approved = true;
+			if (state != State.NEW) throw new IllegalStateException("Update plan is not waiting for approval");
+			state = State.APPROVED;
 		}
 
 		/** Marks the approved plan as committed-to-execution; cancellation can no longer roll it back. */
 		void beginExecution() {
-			if (!approved || finished || cancelled) throw new IllegalStateException("Only an approved update plan can begin execution");
-			executing = true;
+			if (state != State.APPROVED) throw new IllegalStateException("Only an approved update plan can begin execution");
+			state = State.EXECUTING;
 		}
 
 		void complete() {
-			if (!approved || cancelled) throw new IllegalStateException("Only an approved update plan can be completed");
-			executing = false;
-			finished = true;
+			if (state != State.APPROVED && state != State.EXECUTING) throw new IllegalStateException("Only an approved update plan can be completed");
+			state = State.FINISHED;
 		}
 
 		/** Abandons an open review. An executing commit runs to completion, and a finished plan has nothing to abandon. */
 		void cancel() {
-			if (!executing && !finished) cancelled = true;
+			if (state == State.NEW || state == State.APPROVED) state = State.CANCELLED;
+		}
+
+		private enum State {
+			NEW, APPROVED, EXECUTING, FINISHED, CANCELLED
 		}
 	}
 
 	private final ClientStorage storage;
-	private final PlatformCache platformCache;
 	private final UpdateSession updateSession;
 	private final ApplyPlan plans;
-	private final UpdateLoopDetector updateLoopDetector;
 	private final String storedModpackId;
 	private final boolean storedMayAskUser;
 	private final AtomicBoolean cancelled = new AtomicBoolean();
@@ -176,27 +159,17 @@ public final class ModpackApply implements AutoCloseable {
 		this.selectedTarget = selectedTarget;
 		this.connectionInfo = connectionInfo;
 		this.storage = Objects.requireNonNull(storage, "storage");
-		this.platformCache = openPlatformCache(storage);
-		this.updateLoopDetector = UpdateLoopDetector.forRestart(storage);
 		this.transport = transport;
 		this.storedModpackId = storedModpackId;
 		this.storedMayAskUser = storedMayAskUser;
-		this.updateSession = new UpdateSession(this.storage, this.platformCache, () -> selectedTarget, this::requireTransferTransport, this.cancelled, this::modpackName,
-				this::cancelFromPlayer, selectedTarget == null ? "" : selectedTarget.document().waitingMusicSha1(), Objects.requireNonNull(modpackLoader, "modpackLoader"));
+		this.updateSession = new UpdateSession(this.storage, () -> selectedTarget, this::requireTransferTransport, this.cancelled, this::modpackName, this::cancelFromPlayer,
+				selectedTarget == null ? "" : selectedTarget.document().waitingMusicSha1(), Objects.requireNonNull(modpackLoader, "modpackLoader"));
 		this.plans = new ApplyPlan(this.storage, modpackLoader, Environment.current().loader(), this.updateSession);
 	}
 
 	static ModpackApply open(SelectedModpackTarget target, ClientStorage storage, ConnectionJsons.ConnectionInfo connectionInfo, PackTransport transport, String storedModpackId,
 			boolean storedMayAskUser, ModpackLoaderService modpackLoader) {
 		return new ModpackApply(target, connectionInfo, storage, transport, storedModpackId, storedMayAskUser, modpackLoader);
-	}
-
-	private static PlatformCache openPlatformCache(ClientStorage storage) {
-		try {
-			return PlatformCache.open(storage.platformCacheFile());
-		} catch (IOException e) {
-			throw new IllegalStateException("Cannot open platform cache for " + storage.gameDirectory(), e);
-		}
 	}
 
 	private SelectedModpackTarget requireTarget() {
@@ -263,7 +236,7 @@ public final class ModpackApply implements AutoCloseable {
 	private Prepared prepare(SelectedModpackTarget target, ExistingMods localMods, boolean playerFacing, boolean prepareObjects, UpdatePreview.Mode mode, boolean mirrorHeadFallback,
 			InstallKind installKind, String modpackName) throws Exception {
 		try (var cache = FileCache.open(storage.fileCacheFile()); var modCache = ModFileCache.open(storage.modCacheFile())) {
-			ApplyPlan.PreparedPlan observed = plans.observe(target, localMods, true, playerFacing, cache, modCache);
+			ApplyPlan.PreparedPlan observed = plans.observe(target, localMods, true, playerFacing, cache, modCache, PrismMeta::isVersionResolvable);
 			if (prepareObjects) plans.preparePlanObjects(observed.plan(), target.flatTarget(), cache);
 			InstallKind kind = installKind != null ? installKind : new ClientGenerationStore(storage).hasLocalState(target.manifest().modpackId()) ? InstallKind.INSTALLED : InstallKind.FIRST_INSTALL;
 			return new Prepared(target, observed, null, prepareObjects, mode, mirrorHeadFallback, kind, localMods, modpackName);
@@ -303,7 +276,7 @@ public final class ModpackApply implements AutoCloseable {
 		if (switchAlreadyApplied(target)) return Optional.empty();
 		try (var cache = FileCache.open(storage.fileCacheFile())) {
 			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(storage,
-					new ClientGenerationDiff.Request(target, storage.clientConfig().current(), ClientGenerationDiff.Scope.OBJECTS), cache, null, plans.loader());
+					new ClientGenerationDiff.Request(target, storage.clientConfig().current(), ClientGenerationDiff.Scope.OBJECTS), cache, null, plans.loader);
 			if (!observed.objects().fetchItems().isEmpty()) throw new IOException("This version's files are no longer kept on this computer, so it cannot be restored");
 		}
 		updateSession.startSourceFetch();
@@ -366,6 +339,15 @@ public final class ModpackApply implements AutoCloseable {
 		return plan.removal != null ? applyRemoval(plan) : applyUpdate(plan);
 	}
 
+	private void prune(String failureMessage) {
+		if (!storage.clientConfig().current().autoPruneStorage) return;
+		try {
+			StateHistory.autoPrune(storage);
+		} catch (IOException e) {
+			LOGGER.warn(failureMessage, e);
+		}
+	}
+
 	private Applied applyUpdate(Prepared plan) throws Exception {
 		SelectedModpackTarget target = plan.target;
 		String modpackId = target.manifest().modpackId();
@@ -395,18 +377,12 @@ public final class ModpackApply implements AutoCloseable {
 				LOGGER.warn("Modpack generation committed, but the pack could not be attached again; it still reads as detached until the next sync", e);
 			}
 		}
-		if (storage.clientConfig().current().autoPruneStorage) {
-			try {
-				StateHistory.autoPrune(storage);
-			} catch (IOException e) {
-				LOGGER.warn("Modpack generation committed, but automatic storage pruning failed", e);
-			}
-		}
+		prune("Modpack generation committed, but automatic storage pruning failed");
 		Boolean allowed = plan.launchWritesUnverified;
 		plan.launchWritesUnverified = null;
 		if (allowed != null) LaunchApplyState.setAllowsUnverifiedLaunchWrites(storage, modpackId, allowed);
 		ModpackUpdater.recordStandardModsFingerprint(storage);
-		updateSession.reconcileStaging();
+		reconcileStaging();
 		return new Applied(plan.changelogs, plan.installKind, committed.restartReasons(), plan.touchedStandardEarlyServiceMod);
 	}
 
@@ -426,32 +402,10 @@ public final class ModpackApply implements AutoCloseable {
 		if (outcome instanceof UpdateCommit.Deferred deferred) throw new UpdateDeferredException(deferred.transaction().transactionId, deferred.blockedPath(), deferred.message());
 		if (!(outcome instanceof UpdateCommit.Applied)) throw new IOException(remove ? "Modpack removal did not complete" : "Modpack deactivation did not complete");
 		plan.complete();
-		if (storage.clientConfig().current().autoPruneStorage) {
-			try {
-				StateHistory.autoPrune(storage);
-			} catch (IOException e) {
-				LOGGER.warn("The modpack was {}, but automatic storage pruning failed", remove ? "removed" : "deactivated", e);
-			}
-		}
+		prune("The modpack was " + (remove ? "removed" : "deactivated") + ", but automatic storage pruning failed");
 		plan.changelogs.replaceWith(appliedPreview);
 		ModpackUpdater.recordStandardModsFingerprint(storage);
 		return new Applied(plan.changelogs, InstallKind.INSTALLED, plan.removal.plan().restartReasons(), false);
-	}
-
-	/** Whether the plan needs a player review: a missing projection or any plan impact. */
-	boolean needsReview(Prepared plan) {
-		if (plan.installKind == InstallKind.FIRST_INSTALL) return true;
-		boolean planImpact = hasPlanImpact(plan);
-		ModpackJsons.ModpackContentFields installed = plan.installed();
-		if (installed != null && !planImpact) return false;
-		var installedTarget = installed == null ? null : PackTarget.fromFlat(installed);
-		return UpdateReviewPolicy.requiresPlayerReview(false, installedTarget, plan.plan().packTarget(), planImpact);
-	}
-
-	private boolean hasPlanImpact(Prepared plan) {
-		UpdatePlan applied = plan.plan();
-		return applied.hasWork() || !applied.conflicts().isEmpty() || !applied.restartReasons().isEmpty()
-				|| !Objects.equals(applied.plannedClientConfig(), plan.update != null ? plan.update.logicalConfig() : null);
 	}
 
 	UpdatePreview preview(Prepared plan) throws IOException {
@@ -513,7 +467,7 @@ public final class ModpackApply implements AutoCloseable {
 		try (var cache = FileCache.open(storage.fileCacheFile()); var modCache = ModFileCache.open(storage.modCacheFile())) {
 			ApplyPlan.PreparedPlan observed;
 			try {
-				observed = plans.observe(target, plan.localMods, false, false, cache, modCache);
+				observed = plans.observe(target, plan.localMods, false, false, cache, modCache, PrismMeta::isVersionResolvable);
 			} catch (IOException e) {
 				throw e;
 			} catch (Exception e) {
@@ -529,76 +483,18 @@ public final class ModpackApply implements AutoCloseable {
 	}
 
 	private UpdatePreview removalPreview(Prepared plan) throws IOException {
-		return UpdatePreview.create(plan.removal.plan(), removalSelection(plan.removal), plan.mode).withFeatureManifest(removalManifest(plan.removal));
+		return UpdatePreview.create(plan.removal.plan(), plan.removal.selection(), plan.mode).withFeatureManifest(new ClientGenerationStore(storage).policyDocument(plan.removal.installed().policySha1));
 	}
 
-	private static ResolvedSelection removalSelection(ApplyPlan.Removal preparation) {
-		SelectionIntent intent = preparation.expectedPriorIntent();
-		if (intent == null) return null;
-		Set<String> selected = preparation.installed().selectedGroups == null ? Set.of() : preparation.installed().selectedGroups;
-		Set<String> stale = new TreeSet<>(intent.enabled());
-		stale.removeAll(selected);
-		return new ResolvedSelection(intent, new TreeSet<>(selected), new TreeSet<>(stale));
-	}
-
-	private GroupManifest removalManifest(ApplyPlan.Removal preparation) throws IOException {
-		return new ClientGenerationStore(storage).policyDocument(preparation.installed().policySha1);
-	}
-
-	RestartPlan restartPlan(Applied applied, RestartMode mode) {
-		Set<String> changedPaths = applied.changelogs().changedOrRemovedPaths();
-		if (mode == RestartMode.LAUNCH) {
-			RestartDemand demand = RestartPolicy.atPreload(applied.restartReasons(), canAbsorbStandardModsMutations(applied));
-			return new RestartPlan(demand, launchRestartType(applied.installKind(), applied.restartReasons()), demand == RestartDemand.REQUIRED && suppressRestart(applied));
+	/** The selected target's remaining wire cost: missing objects minus finished staging slices. */
+	long remainingSelectedBytes() throws IOException {
+		SelectedModpackTarget target = requireTarget();
+		if (target.flatTarget() == null) throw new IOException("Selected modpack target is unavailable");
+		try (var cache = FileCache.open(storage.fileCacheFile())) {
+			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(storage,
+					new ClientGenerationDiff.Request(target, storage.clientConfig().current(), ClientGenerationDiff.Scope.OBJECTS), cache, null, plans.loader);
+			return updateSession.remainingBytes(observed.objects().fetchItems());
 		}
-		RestartPlan inGame = inGameRestart(applied, changedPaths);
-		return mode == RestartMode.IN_GAME || inGame.demand() == RestartDemand.REQUIRED ? inGame : new RestartPlan(RestartDemand.NONE, inGame.type(), false);
-	}
-
-	private RestartPlan inGameRestart(Applied applied, Set<String> changedPaths) {
-		RestartDemand demand = RestartPolicy.inGame(applied.restartReasons(), changedPaths);
-		if (demand == RestartDemand.NONE) updateLoopDetector.clear();
-		return new RestartPlan(demand, inGameRestartType(applied.installKind(), applied.restartReasons()), false);
-	}
-
-	/**
-	 * Launch restart type: a first install reads as a full download even though the fresh pack also matches
-	 * {@code SELECTED_MODPACK}; only a later changed selection counts as a select.
-	 */
-	static UpdateType launchRestartType(InstallKind installKind, Set<UpdatePlan.RestartReason> reasons) {
-		return installKind == InstallKind.FIRST_INSTALL ? UpdateType.FULL : reasons.contains(UpdatePlan.RestartReason.SELECTED_MODPACK) ? UpdateType.SELECT : UpdateType.UPDATE;
-	}
-
-	/**
-	 * In-game restart type: an explicit stable pack selection outranks a full download because the player chose it; that
-	 * is the opposite priority of {@link #launchRestartType}, and both orderings are load-bearing.
-	 */
-	private static UpdateType inGameRestartType(InstallKind installKind, Set<UpdatePlan.RestartReason> reasons) {
-		return reasons.contains(UpdatePlan.RestartReason.SELECTED_MODPACK) ? UpdateType.SELECT : installKind == InstallKind.FIRST_INSTALL ? UpdateType.FULL : UpdateType.UPDATE;
-	}
-
-	private static boolean canAbsorbStandardModsMutations(Applied applied) {
-		Environment environment = Environment.installed();
-		return Environment.isPrelaunching() && environment != null && environment.runsBeforeModsDiscovery() && !applied.touchedStandardEarlyServiceMod();
-	}
-
-	/** Records the restart and answers whether the loop guard suppresses this one; a read failure restarts once without suppression. */
-	private boolean suppressRestart(Applied applied) {
-		try {
-			return updateLoopDetector.evaluateAndRecord(stateFingerprint(applied)).decision() == UpdateLoopDetector.Decision.SUPPRESS;
-		} catch (IOException e) {
-			// Past the commit boundary a failed read cannot unapply the correction; the loud log is the receipt and the
-			// restart proceeds, this once without loop suppression.
-			PreloadErrors.error(LOGGER, "Cannot track rapid modpack restarts because the correction or loop state is unreadable; restarting without loop suppression", e);
-			return false;
-		}
-	}
-
-	private String stateFingerprint(Applied applied) throws IOException {
-		ClientStorageJsons.ClientGenerationStateFields state = storage.readActiveState();
-		String contentToken = state == null ? "none" : state.contentToken;
-		List<String> reasonIds = applied.restartReasons().stream().map(Enum::name).toList();
-		return String.join("\n", storage.activeDirectory().toAbsolutePath().normalize().toString(), contentToken, String.join(",", reasonIds));
 	}
 
 	/** Acquires the first install's target objects before the welcome, so the review does not move under the player. */
@@ -606,8 +502,24 @@ public final class ModpackApply implements AutoCloseable {
 		SelectedModpackTarget target = requireTarget();
 		try (var cache = FileCache.open(storage.fileCacheFile())) {
 			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(storage,
-					new ClientGenerationDiff.Request(target, storage.clientConfig().current(), ClientGenerationDiff.Scope.OBJECTS), cache, null, plans.loader());
+					new ClientGenerationDiff.Request(target, storage.clientConfig().current(), ClientGenerationDiff.Scope.OBJECTS), cache, null, plans.loader);
 			updateSession.acquire(observed.objects(), cache, false);
+		}
+	}
+
+	/** Drops slice directories whose sha1 is not in the selected target; acquired objects already deleted theirs on promote. */
+	void reconcileStaging() {
+		try {
+			Set<String> needed = new HashSet<>();
+			SelectedModpackTarget target = selectedTarget;
+			if (target != null && target.flatTarget().list != null) {
+				for (var item : target.flatTarget().list) {
+					if (item.sha1 != null && !item.sha1.isBlank()) needed.add(HashUtils.normalizeSha1(item.sha1));
+				}
+			}
+			PartialResume.keepOnly(storage.stagingDirectory(), needed);
+		} catch (IOException e) {
+			LOGGER.warn("Could not drop unneeded download slices after the update", e);
 		}
 	}
 
@@ -663,7 +575,7 @@ public final class ModpackApply implements AutoCloseable {
 					transport.close();
 					transport = null;
 				}
-				platformCache.close();
+				updateSession.close();
 			}
 		}
 	}
