@@ -344,7 +344,7 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 			if (item.tooltip() != null) VersionedScreen.setTooltip(card, item.tooltip());
 			this.primaryControl = card;
 			this.actionButton = null;
-			if (item.kind() != Kind.HEADER && (item.kind() != Kind.RADIO_GROUP || !item.id().isEmpty())) {
+			if (item.kind() != Kind.RADIO_GROUP || !item.id().isEmpty()) {
 				Button files = new GroupFilesButton(0, 0, filesWidth, CARD_HEIGHT, filesLabel(), button -> onInspect.accept(item));
 				VersionedScreen.setTooltip(files, filesLabel());
 				this.filesButton = files;
@@ -396,29 +396,17 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 		*//*?}*/
 
 		private void versionedRender(VersionedMatrices matrices, int x, int y, int entryWidth, int mouseX, int mouseY, float tickDelta) {
-			if (item.kind() == Kind.HEADER) {
-				renderHeader(matrices, x, y, entryWidth);
-				if (actionButton != null) renderWidget(actionButton, matrices, mouseX, mouseY, tickDelta);
-				return;
-			}
-			if (primaryControl != null) renderWidget(primaryControl, matrices, mouseX, mouseY, tickDelta);
-			if (filesButton != null) renderWidget(filesButton, matrices, mouseX, mouseY, tickDelta);
+			if (item.kind() == Kind.HEADER) renderHeader(matrices, x, y, entryWidth);
+			for (AbstractWidget widget : children) renderWidget(widget, matrices, mouseX, mouseY, tickDelta);
 		}
 
 		private void renderHeader(VersionedMatrices matrices, int x, int y, int entryWidth) {
 			int rightReserve = actionButton == null ? 0 : actionButton.getWidth() + ActionAreaLayout.SEAM;
 			int maxTextWidth = Math.max(1, entryWidth - rightReserve - 4);
-			Font font = minecraft.font;
 			boolean hasSubtitle = !item.subtitle().getString().isBlank();
-			int titleY = hasSubtitle ? y + 6 : y + ROW_HEIGHT - font.lineHeight - 7;
-			MutableComponent title = item.title() instanceof MutableComponent mutable
-					? VersionedText.literal(VersionedScreen.truncateToWidth(font, mutable.getString(), maxTextWidth)).withStyle(mutable.getStyle())
-					: VersionedText.literal(VersionedScreen.truncateToWidth(font, item.title().getString(), maxTextWidth));
-			VersionedScreen.drawTextWithShadow(matrices, font, title, x + 2, titleY, TextColors.WHITE);
-			if (hasSubtitle) {
-				String sub = VersionedScreen.truncateToWidth(font, item.subtitle().getString(), maxTextWidth);
-				VersionedScreen.drawTextWithShadow(matrices, font, VersionedText.literal(sub), x + 2, y + 18, TextColors.LIGHT_GRAY);
-			}
+			int titleY = hasSubtitle ? y + 6 : y + ROW_HEIGHT - minecraft.font.lineHeight - 7;
+			drawStyled(matrices, minecraft.font, item.title(), x + 2, titleY, maxTextWidth, TextColors.WHITE);
+			if (hasSubtitle) drawStyled(matrices, minecraft.font, item.subtitle(), x + 2, y + 18, maxTextWidth, TextColors.LIGHT_GRAY);
 			matrices.fill(x, y + ROW_HEIGHT - 2, x + entryWidth, y + ROW_HEIGHT - 1, HEADER_DIVIDER);
 		}
 
@@ -438,10 +426,9 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 			this.setWidth(entryWidth);
 			this.setHeight(ROW_HEIGHT);
 			/*?}*/
-			int rowWidth = GroupSelectionList.this.getRowWidth();
-			if (actionButton != null) VersionedScreen.positionWidget(actionButton, x + rowWidth - actionButton.getWidth(), y + (ROW_HEIGHT - actionButton.getHeight()) / 2);
+			if (actionButton != null) VersionedScreen.positionWidget(actionButton, x + entryWidth - actionButton.getWidth(), y + (ROW_HEIGHT - actionButton.getHeight()) / 2);
 			if (primaryControl != null) VersionedScreen.positionWidget(primaryControl, x + CHILD_INDENT, y);
-			if (filesButton != null) VersionedScreen.positionWidget(filesButton, x + rowWidth - filesButton.getWidth(), y);
+			if (filesButton != null) VersionedScreen.positionWidget(filesButton, x + entryWidth - filesButton.getWidth(), y);
 		}
 
 	}
@@ -576,18 +563,11 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 			String subtitleText = item.subtitle().getString();
 			boolean hasSubtitle = !subtitleText.isBlank();
 			int titleY = hasSubtitle ? top + 6 : top + (height - font.lineHeight + 1) / 2;
-			VersionedScreen.drawTextWithShadow(matrices, font, styledCopy(item.title(), VersionedScreen.truncateToWidth(font, item.title().getString(), titleMaxWidth)), textLeft, titleY, titleColor);
+			drawStyled(matrices, font, item.title(), textLeft, titleY, titleMaxWidth, titleColor);
 			if (badgeWidth > 0) VersionedScreen.drawTextWithShadow(matrices, font, styledCopy(item.badge(), badgeText), textRight - badgeWidth, titleY, badgeColor);
-			if (hasSubtitle) {
-				VersionedScreen.drawTextWithShadow(matrices, font, styledCopy(item.subtitle(), VersionedScreen.truncateToWidth(font, subtitleText, Math.max(1, textRight - textLeft))), textLeft, top + 18,
-						subtitleColor);
-			}
+			if (hasSubtitle) drawStyled(matrices, font, item.subtitle(), textLeft, top + 18, Math.max(1, textRight - textLeft), subtitleColor);
 		}
 
-		private static MutableComponent styledCopy(Component original, String truncatedText) {
-			MutableComponent copy = VersionedText.literal(truncatedText);
-			return original instanceof MutableComponent mutable ? copy.withStyle(mutable.getStyle()) : copy;
-		}
 
 		private static void drawRadioCircle(VersionedMatrices matrices, int x, int y, boolean selected, boolean active, boolean hovered) {
 			int border = !active ? RADIO_BORDER_DISABLED : selected || hovered ? RADIO_BORDER_ACTIVE : RADIO_BORDER;
@@ -609,4 +589,13 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 		}
 
 	}
+	private static void drawStyled(VersionedMatrices matrices, Font font, Component original, int x, int y, int maxWidth, int color) {
+		VersionedScreen.drawTextWithShadow(matrices, font, styledCopy(original, VersionedScreen.truncateToWidth(font, original.getString(), maxWidth)), x, y, color);
+	}
+
+	private static MutableComponent styledCopy(Component original, String truncatedText) {
+		MutableComponent copy = VersionedText.literal(truncatedText);
+		return original instanceof MutableComponent mutable ? copy.withStyle(mutable.getStyle()) : copy;
+	}
+
 }

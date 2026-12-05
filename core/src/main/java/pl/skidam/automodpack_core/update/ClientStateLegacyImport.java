@@ -32,10 +32,12 @@ final class ClientStateLegacyImport {
 		Path legacySelections = gameDir.resolve(StoragePaths.LEGACY_CLIENT_SELECTION_FILE).normalize();
 		Path legacyRelay = gameDir.resolve(StoragePaths.LEGACY_CLIENT_RELAY_FILE).normalize();
 		Path legacyPending = gameDir.resolve(StoragePaths.LEGACY_CLIENT_PENDING_INSTALL_FILE).normalize();
+		List<Path> overlayFiles = legacyOverlayFiles(storage.overlaysDirectory());
+		List<Path> compactionFiles = legacyCompactionFiles(storage.historyDirectory());
 
 		boolean hasLegacy = Files.exists(legacyActive, LinkOption.NOFOLLOW_LINKS) || Files.exists(legacySelections, LinkOption.NOFOLLOW_LINKS)
 				|| Files.exists(legacyRelay, LinkOption.NOFOLLOW_LINKS) || Files.exists(legacyPending, LinkOption.NOFOLLOW_LINKS)
-				|| hasLegacyOverlayFiles(storage.overlaysDirectory()) || hasLegacyCompactionFiles(storage.historyDirectory());
+				|| !overlayFiles.isEmpty() || !compactionFiles.isEmpty();
 		if (!hasLegacy) return;
 
 		Rc7ClientSelectionMigration.PolicyLookup policies = storage.rc7Policies();
@@ -52,8 +54,6 @@ final class ClientStateLegacyImport {
 
 		ClientStorageJsons.ClientStateFields state = files.read();
 		boolean changed = false;
-		List<Path> migratedOverlayFiles = new ArrayList<>();
-		List<Path> migratedCompactionFiles = new ArrayList<>();
 
 		ClientStorageJsons.ClientGenerationStateFields active = ConfigTools.readUnique(legacyActive, ClientStorageJsons.ClientGenerationStateFields.class, "Client active state",
 				ClientStateFiles::validatedActive).orElse(null);
@@ -84,40 +84,27 @@ final class ClientStateLegacyImport {
 			state.pendingInstall = pending.modpackId;
 			changed = true;
 		}
-		if (Files.isDirectory(storage.overlaysDirectory(), LinkOption.NOFOLLOW_LINKS)) {
-			try (DirectoryStream<Path> entries = Files.newDirectoryStream(storage.overlaysDirectory(), "*.json")) {
-				for (Path overlayJson : entries) {
-					if (Files.isRegularFile(overlayJson, LinkOption.NOFOLLOW_LINKS)) {
-						String fileName = overlayJson.getFileName().toString();
-						String packId = fileName.substring(0, fileName.length() - ".json".length());
-						if (ModpackId.isValid(packId)) {
-							ClientStorageJsons.ClientOverlayFields overlay = ConfigTools.readUnique(overlayJson, ClientStorageJsons.ClientOverlayFields.class, "Client overlay state", fields -> fields)
-									.orElse(null);
-							if (overlay != null && overlay.deletedPaths != null && !overlay.deletedPaths.isEmpty() && !state.overlayTombstones.containsKey(packId)) {
-								state.overlayTombstones.put(packId, overlay.deletedPaths);
-								changed = true;
-							}
-						}
-					}
-					migratedOverlayFiles.add(overlayJson);
+		for (Path overlayJson : overlayFiles) {
+			if (!Files.isRegularFile(overlayJson, LinkOption.NOFOLLOW_LINKS)) continue;
+			String fileName = overlayJson.getFileName().toString();
+			String packId = fileName.substring(0, fileName.length() - ".json".length());
+			if (ModpackId.isValid(packId)) {
+				ClientStorageJsons.ClientOverlayFields overlay = ConfigTools.readUnique(overlayJson, ClientStorageJsons.ClientOverlayFields.class, "Client overlay state", fields -> fields)
+						.orElse(null);
+				if (overlay != null && overlay.deletedPaths != null && !overlay.deletedPaths.isEmpty() && !state.overlayTombstones.containsKey(packId)) {
+					state.overlayTombstones.put(packId, overlay.deletedPaths);
+					changed = true;
 				}
 			}
 		}
-		if (Files.isDirectory(storage.historyDirectory(), LinkOption.NOFOLLOW_LINKS)) {
-			try (DirectoryStream<Path> packs = Files.newDirectoryStream(storage.historyDirectory())) {
-				for (Path packDir : packs) {
-					if (!Files.isDirectory(packDir, LinkOption.NOFOLLOW_LINKS)) continue;
-					String packId = packDir.getFileName().toString();
-					Path compaction = packDir.resolve("compaction.json");
-					if (!ModpackId.isValid(packId) || !Files.isRegularFile(compaction, LinkOption.NOFOLLOW_LINKS)) continue;
-					ClientStorageJsons.ClientCompactionReceiptFields receipt = ConfigTools.readState(compaction, ClientStorageJsons.ClientCompactionReceiptFields.class, "Compaction receipt",
-							fields -> fields).orElse(null);
-					if (receipt != null && !state.compactionReceipts.containsKey(packId)) {
-						state.compactionReceipts.put(packId, receipt);
-						changed = true;
-					}
-					migratedCompactionFiles.add(compaction);
-				}
+		for (Path compaction : compactionFiles) {
+			String packId = compaction.getParent().getFileName().toString();
+			if (!ModpackId.isValid(packId)) continue;
+			ClientStorageJsons.ClientCompactionReceiptFields receipt = ConfigTools.readState(compaction, ClientStorageJsons.ClientCompactionReceiptFields.class, "Compaction receipt",
+					fields -> fields).orElse(null);
+			if (receipt != null && !state.compactionReceipts.containsKey(packId)) {
+				state.compactionReceipts.put(packId, receipt);
+				changed = true;
 			}
 		}
 
@@ -132,8 +119,8 @@ final class ClientStateLegacyImport {
 		Files.deleteIfExists(legacySelections);
 		Files.deleteIfExists(legacyRelay);
 		Files.deleteIfExists(legacyPending);
-		for (Path overlayJson : migratedOverlayFiles) Files.deleteIfExists(overlayJson);
-		for (Path compaction : migratedCompactionFiles) Files.deleteIfExists(compaction);
+		for (Path overlayJson : overlayFiles) Files.deleteIfExists(overlayJson);
+		for (Path compaction : compactionFiles) Files.deleteIfExists(compaction);
 	}
 
 	static void runtime(ClientStateFiles files, ClientStorage storage) throws IOException {
@@ -180,20 +167,25 @@ final class ClientStateLegacyImport {
 		return parsed != null && parsed.fingerprint != null && !parsed.fingerprint.isBlank() && parsed.allowedRestarts > 0 ? parsed : null;
 	}
 
-	private static boolean hasLegacyOverlayFiles(Path overlaysDir) throws IOException {
-		if (!Files.isDirectory(overlaysDir, LinkOption.NOFOLLOW_LINKS)) return false;
+	private static List<Path> legacyOverlayFiles(Path overlaysDir) throws IOException {
+		if (!Files.isDirectory(overlaysDir, LinkOption.NOFOLLOW_LINKS)) return List.of();
+		List<Path> files = new ArrayList<>();
 		try (DirectoryStream<Path> entries = Files.newDirectoryStream(overlaysDir, "*.json")) {
-			return entries.iterator().hasNext();
+			for (Path entry : entries) files.add(entry);
 		}
+		return List.copyOf(files);
 	}
 
-	private static boolean hasLegacyCompactionFiles(Path historyDir) throws IOException {
-		if (!Files.isDirectory(historyDir, LinkOption.NOFOLLOW_LINKS)) return false;
+	private static List<Path> legacyCompactionFiles(Path historyDir) throws IOException {
+		if (!Files.isDirectory(historyDir, LinkOption.NOFOLLOW_LINKS)) return List.of();
+		List<Path> files = new ArrayList<>();
 		try (DirectoryStream<Path> packs = Files.newDirectoryStream(historyDir)) {
 			for (Path pack : packs) {
-				if (Files.isRegularFile(pack.resolve("compaction.json"), LinkOption.NOFOLLOW_LINKS)) return true;
+				if (!Files.isDirectory(pack, LinkOption.NOFOLLOW_LINKS)) continue;
+				Path compaction = pack.resolve("compaction.json");
+				if (Files.isRegularFile(compaction, LinkOption.NOFOLLOW_LINKS)) files.add(compaction);
 			}
 		}
-		return false;
+		return List.copyOf(files);
 	}
 }

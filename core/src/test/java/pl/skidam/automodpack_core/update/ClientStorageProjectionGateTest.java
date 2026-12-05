@@ -69,7 +69,7 @@ class ClientStorageProjectionGateTest {
 		ClientStorage storage = storage();
 		storage.writeActiveState(TestPacks.document(TestPacks.manifest("pack", "config/pack.txt", "pack-file")));
 		Files.createDirectories(storage.activePath("mods"));
-		Files.writeString(storage.projectionStateFile(), "{not json", StandardCharsets.UTF_8);
+		Files.writeString(storage.runtimeFile(), "{not json", StandardCharsets.UTF_8);
 
 		assertNotNull(ProjectionAvailability.stateStanding(storage.gameDirectory()).reason());
 		assertNull(ProjectionAvailability.loadableModsDirectory(storage.gameDirectory()));

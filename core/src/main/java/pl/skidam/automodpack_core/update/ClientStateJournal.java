@@ -1,7 +1,5 @@
 package pl.skidam.automodpack_core.update;
 
-import static pl.skidam.automodpack_core.utils.HashUtils.isCanonicalSha1;
-
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.Writer;
@@ -61,11 +59,9 @@ public final class ClientStateJournal {
 		}
 	}
 
-	public record Snapshot(long seq, long parentSeq, String treeSha1, Kind kind, String modpackId, String transactionId, Instant createdAt, InstanceTree tree) {
+	public record Snapshot(long seq, Kind kind, String modpackId, String transactionId, Instant createdAt, InstanceTree tree) {
 		public Snapshot {
 			if (seq < 1) throw new IllegalArgumentException("Snapshot sequence must be positive");
-			if (parentSeq < NO_PARENT) throw new IllegalArgumentException("Invalid parent snapshot");
-			if (!isCanonicalSha1(treeSha1)) throw new IllegalArgumentException("Invalid snapshot tree hash");
 			Objects.requireNonNull(kind, "kind");
 			modpackId = modpackId == null || modpackId.isBlank() ? "" : ModpackId.requireValid(modpackId);
 			if (transactionId == null || transactionId.isBlank()) throw new IllegalArgumentException("Snapshot is missing its transaction id");
@@ -73,8 +69,9 @@ public final class ClientStateJournal {
 			Objects.requireNonNull(tree, "tree");
 		}
 
-		private Snapshot withParent(long parent) {
-			return new Snapshot(seq, parent, treeSha1, kind, modpackId, transactionId, createdAt, tree);
+		/** The tree hash this snapshot records: the hash of the tree itself, proven when the line is folded. */
+		public String treeSha1() {
+			return tree.sha1();
 		}
 	}
 
@@ -141,7 +138,7 @@ public final class ClientStateJournal {
 			if (fields.delta && previous == null) throw new IllegalArgumentException("The first snapshot " + fields.seq + " carries only changes");
 			String proof = (previous == null ? "" : previous.tree().sha1()) + ':' + HashUtils.sha1(line);
 			boolean proven = PROVEN.contains(proof);
-			Snapshot snapshot = new Snapshot(fields.seq, fields.parentSeq, fields.treeSha1, kind(fields.kind), fields.modpackId, fields.transactionId, instant(fields.createdAt),
+			Snapshot snapshot = new Snapshot(fields.seq, kind(fields.kind), fields.modpackId, fields.transactionId, instant(fields.createdAt),
 					InstanceTree.recorded(fields.tree, fields.delta ? previous.tree().files() : List.of(), fields.delta ? fields.removed : List.of(), fields.treeSha1, proven));
 			if (!proven) {
 				if (PROVEN.size() >= MAX_PROVEN) PROVEN.clear();
@@ -152,11 +149,9 @@ public final class ClientStateJournal {
 		}
 
 		private static Kind kind(String name) {
-			try {
-				return Kind.valueOf(name);
-			} catch (IllegalArgumentException | NullPointerException e) {
-				throw new IllegalArgumentException("Unknown snapshot kind '" + name + "'", e);
-			}
+			Kind kind = Kind.parseDeclared(name);
+			if (kind == null) throw new IllegalArgumentException("Snapshot is missing its kind");
+			return kind;
 		}
 
 		private static Instant instant(String value) {
@@ -169,12 +164,12 @@ public final class ClientStateJournal {
 	}
 
 	/** The line for {@code entry}: its whole tree when it has no parent, otherwise only what differs from {@code parent}. */
-	private static ClientStorageJsons.SnapshotFields encode(Snapshot entry, InstanceTree parent) {
+	private static ClientStorageJsons.SnapshotFields encode(Snapshot entry, Snapshot parent) {
 		ClientStorageJsons.SnapshotFields fields = new ClientStorageJsons.SnapshotFields();
 		fields.schemaVersion = SCHEMA_VERSION;
 		fields.seq = entry.seq();
-		fields.parentSeq = entry.parentSeq();
-		fields.treeSha1 = entry.treeSha1();
+		fields.parentSeq = parent == null ? NO_PARENT : parent.seq();
+		fields.treeSha1 = entry.tree().sha1();
 		fields.kind = entry.kind().name();
 		fields.modpackId = entry.modpackId();
 		fields.transactionId = entry.transactionId();
@@ -184,12 +179,12 @@ public final class ClientStateJournal {
 			return fields;
 		}
 		Map<Key, TrackedFile> before = new HashMap<>();
-		for (TrackedFile file : parent.files()) before.put(file.key(), file);
+		for (TrackedFile file : parent.tree().files()) before.put(file.key(), file);
 		List<TrackedFile> changed = new ArrayList<>();
 		for (TrackedFile file : entry.tree().files())
 			if (!file.equals(before.remove(file.key()))) changed.add(file);
 		List<ClientStorageJsons.FileKeyFields> removed = new ArrayList<>();
-		for (TrackedFile gone : parent.files()) {
+		for (TrackedFile gone : parent.tree().files()) {
 			if (!before.containsKey(gone.key())) continue;
 			ClientStorageJsons.FileKeyFields key = new ClientStorageJsons.FileKeyFields();
 			key.root = gone.root().name();
@@ -276,7 +271,6 @@ public final class ClientStateJournal {
 		private int migrated;
 		private boolean sawRc7;
 		private boolean sawCurrent;
-		private boolean published;
 
 		Rc7Migration(ClientStorage storage, Path journalFile) {
 			this.storage = storage;
@@ -292,14 +286,13 @@ public final class ClientStateJournal {
 			Snapshot snapshot;
 			try {
 				InstanceTree tree = InstanceTree.readRc7(storage, fields.treeSha1);
-				snapshot = new Snapshot(fields.seq, previous == null ? NO_PARENT : previous.seq(), tree.sha1(), Fold.kind(fields.kind), fields.modpackId, fields.transactionId,
-						Fold.instant(fields.createdAt), tree);
+				snapshot = new Snapshot(fields.seq, Fold.kind(fields.kind), fields.modpackId, fields.transactionId, Fold.instant(fields.createdAt), tree);
 			} catch (InstanceTree.UnusableTreeException | IllegalArgumentException e) {
 				unusable.add(fields.seq + " (" + e.getMessage() + ")");
 				return;
 			}
 			if (writer == null) open();
-			writer.write(ConfigTools.COMPACT.toJson(encode(snapshot, previous == null ? null : previous.tree())));
+			writer.write(ConfigTools.COMPACT.toJson(encode(snapshot, previous)));
 			writer.write('\n');
 			previous = snapshot;
 			migrated++;
@@ -318,7 +311,7 @@ public final class ClientStateJournal {
 			FileTrees.forceFile(temporary);
 			DurableFiles.replace(temporary, journalFile);
 			FileTrees.forceDirectory(temporary.toAbsolutePath().normalize().getParent());
-			published = true;
+			temporary = null;
 		}
 
 		void discard() throws IOException {
@@ -343,7 +336,7 @@ public final class ClientStateJournal {
 			} catch (IOException ignored) {
 				// The caller's failure is the one worth reporting; an unclosed temporary is deleted below.
 			}
-			if (published || temporary == null) return;
+			if (temporary == null) return;
 			try {
 				Files.deleteIfExists(temporary);
 			} catch (IOException ignored) {
@@ -380,39 +373,35 @@ public final class ClientStateJournal {
 	/** The newest snapshot's tree recorded under {@code treeSha1}, the name a restore transaction keeps across a crash. */
 	public InstanceTree tree(String treeSha1) throws IOException {
 		for (int index = entries.size() - 1; index >= 0; index--)
-			if (entries.get(index).treeSha1().equals(treeSha1)) return entries.get(index).tree();
+			if (entries.get(index).tree().sha1().equals(treeSha1)) return entries.get(index).tree();
 		throw new IOException("No instance snapshot records tree " + treeSha1);
 	}
 
 	public synchronized Snapshot append(InstanceTree tree, Kind kind, String modpackId, String transactionId) throws IOException {
 		long seq = entries.isEmpty() ? 1 : head().seq() + 1;
-		long parent = entries.isEmpty() ? NO_PARENT : head().seq();
-		return append(new Snapshot(seq, parent, tree.sha1(), kind, modpackId, transactionId, Instant.now(), tree));
+		return append(new Snapshot(seq, kind, modpackId, transactionId, Instant.now(), tree));
 	}
 
 	synchronized Snapshot append(Snapshot entry) throws IOException {
 		Objects.requireNonNull(entry, "entry");
 		long expected = entries.isEmpty() ? 1 : head().seq() + 1;
 		if (entry.seq() != expected) throw new IOException("Snapshot " + entry.seq() + " does not follow " + (expected - 1));
-		long expectedParent = entries.isEmpty() ? NO_PARENT : head().seq();
-		if (entry.parentSeq() != expectedParent) throw new IOException("Snapshot " + entry.seq() + " parent does not match the timeline head");
-		writing(() -> JsonLines.appendLine(file, ConfigTools.COMPACT.toJson(encode(entry, entries.isEmpty() ? null : head().tree()))));
+		writing(() -> JsonLines.appendLine(file, ConfigTools.COMPACT.toJson(encode(entry, entries.isEmpty() ? null : head()))));
 		List<Snapshot> updated = new ArrayList<>(entries);
 		updated.add(entry);
 		entries = List.copyOf(updated);
 		return entry;
 	}
 
-	/** Rewrites the journal to {@code remaining}, used by forget-prefix and migration: the first remaining snapshot loses its parent and carries its whole tree. */
+	/** Rewrites the journal to {@code remaining}, used by forget-prefix and migration: the first remaining snapshot carries its whole tree. */
 	public synchronized void replaceAll(List<Snapshot> remaining) throws IOException {
 		if (remaining.isEmpty()) throw new IOException("The instance timeline cannot be empty after forget");
 		List<Snapshot> rewritten = new ArrayList<>();
 		StringBuilder text = new StringBuilder();
 		for (Snapshot entry : remaining) {
 			Snapshot previous = rewritten.isEmpty() ? null : rewritten.get(rewritten.size() - 1);
-			Snapshot linked = entry.withParent(previous == null ? NO_PARENT : previous.seq());
-			rewritten.add(linked);
-			text.append(ConfigTools.COMPACT.toJson(encode(linked, previous == null ? null : previous.tree()))).append('\n');
+			rewritten.add(entry);
+			text.append(ConfigTools.COMPACT.toJson(encode(entry, previous))).append('\n');
 		}
 		writing(() -> {
 			Files.createDirectories(file.getParent());

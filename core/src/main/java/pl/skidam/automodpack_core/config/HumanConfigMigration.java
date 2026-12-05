@@ -7,11 +7,13 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.IntConsumer;
+import java.util.function.LongConsumer;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
@@ -217,10 +219,10 @@ public final class HumanConfigMigration {
 		if (displayName != null) group.name = displayName;
 		String description = string(json.get("description"));
 		if (description != null) group.description = description;
-		if (json.has("selection")) group.selection = selectionEnum(json.get("selection"));
+		if (json.has("selection")) group.selection = enumValue(json.get("selection"), GroupSelectionMode.class, "Group selection");
 		else if (json.has("required") || json.has("defaultSelected") || json.has("default-selected")) group.selection = GroupSelectionMigration.fromLegacyPair(json, "Group '" + groupId + "'");
 		JsonElement exclusion = first(json, "auto-exclude-server-side-mods", "autoExcludeServerSideMods");
-		if (exclusion != null) group.autoExcludeServerSideMods = exclusionEnum(exclusion);
+		if (exclusion != null) group.autoExcludeServerSideMods = enumValue(exclusion, ServerSideModExclusion.class, "auto-exclude-server-side-mods");
 		List<String> conflicts = stringList(first(json, "breaksWith", "breaks-with"));
 		if (conflicts != null) group.conflicts = new LinkedHashSet<>(conflicts);
 		List<String> requires = stringList(json.get("requires"));
@@ -236,15 +238,10 @@ public final class HumanConfigMigration {
 		return group;
 	}
 
-	/** The selection key must be a string naming a mode - Gson would otherwise hand a null or an object to a raw runtime exception instead of the parse failure. */
-	private static GroupSelectionMode selectionEnum(JsonElement element) {
-		if (!element.isJsonPrimitive()) throw new ConfigTools.ConfigParseException("Group selection must be a string value, got " + element);
-		return ConfigTools.enumConstant(GroupSelectionMode.class, element.getAsString());
-	}
-
-	private static ServerSideModExclusion exclusionEnum(JsonElement element) {
-		if (!element.isJsonPrimitive()) throw new ConfigTools.ConfigParseException("auto-exclude-server-side-mods must be a string value, got " + element);
-		return ConfigTools.enumConstant(ServerSideModExclusion.class, element.getAsString());
+	/** The value must be a string naming a mode - Gson would otherwise hand a null or an object to a raw runtime exception instead of the parse failure. */
+	private static <E extends Enum<E>> E enumValue(JsonElement element, Class<E> type, String what) {
+		if (!element.isJsonPrimitive()) throw new ConfigTools.ConfigParseException(what + " must be a string value, got " + element);
+		return ConfigTools.enumConstant(type, element.getAsString());
 	}
 
 	private static Set<String> stripLeadingSlashes(List<String> rules) {
@@ -267,29 +264,17 @@ public final class HumanConfigMigration {
 		return ConfigTools.enumConstant(ModpackConnectionMode.class, raw);
 	}
 
-	private interface BooleanSink {
-		void accept(boolean value);
-	}
-
-	private interface IntSink {
-		void accept(int value);
-	}
-
-	private interface LongSink {
-		void accept(long value);
-	}
-
-	private static void copyBoolean(JsonObject json, BooleanSink sink, String... names) {
+	private static void copyBoolean(JsonObject json, Consumer<Boolean> sink, String... names) {
 		JsonElement element = first(json, names);
 		if (element != null && element.isJsonPrimitive()) sink.accept(element.getAsBoolean());
 	}
 
-	private static void copyInt(JsonObject json, String camel, String kebab, IntSink sink) {
+	private static void copyInt(JsonObject json, String camel, String kebab, IntConsumer sink) {
 		JsonElement element = first(json, camel, kebab);
 		if (element != null && element.isJsonPrimitive()) sink.accept(element.getAsInt());
 	}
 
-	private static void copyLong(JsonObject json, String camel, String kebab, LongSink sink) {
+	private static void copyLong(JsonObject json, String camel, String kebab, LongConsumer sink) {
 		JsonElement element = first(json, camel, kebab);
 		if (element != null && element.isJsonPrimitive()) sink.accept(element.getAsLong());
 	}
@@ -300,21 +285,14 @@ public final class HumanConfigMigration {
 	}
 
 	private static String string(JsonElement element) {
-		if (element == null || element.isJsonNull()) return null;
-		if (element.isJsonPrimitive()) return element.getAsString();
-		return null;
+		return element != null && element.isJsonPrimitive() ? element.getAsString() : null;
 	}
 
 	private static List<String> stringList(JsonElement element) {
-		if (element == null || element.isJsonNull()) return null;
-		if (!element.isJsonArray()) return null;
-		JsonArray array = element.getAsJsonArray();
+		if (element == null || !element.isJsonArray()) return null;
 		List<String> out = new ArrayList<>();
-		for (JsonElement item : array) {
-			if (item != null && item.isJsonPrimitive()) {
-				JsonPrimitive primitive = item.getAsJsonPrimitive();
-				if (primitive.isString()) out.add(primitive.getAsString());
-			}
+		for (JsonElement item : element.getAsJsonArray()) {
+			if (item.isJsonPrimitive() && item.getAsJsonPrimitive().isString()) out.add(item.getAsString());
 		}
 		return out;
 	}

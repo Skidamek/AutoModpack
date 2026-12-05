@@ -29,7 +29,6 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
-import com.google.gson.JsonPrimitive;
 import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
 import com.google.gson.JsonSyntaxException;
@@ -42,17 +41,16 @@ import pl.skidam.automodpack_core.utils.OsPaths;
 
 public final class ConfigTools {
 	/** The custom JSON shapes registered on {@link #GSON}. */
-	private static final Map<Class<?>, Object> CUSTOM_JSON_ADAPTERS = Map.of(InetSocketAddress.class, new InetSocketAddressTypeAdapter(), ConnectionJsons.ConnectionInfo.class,
-			new ConnectionInfoTypeAdapter(), ConnectionJsons.CertificateTrustEntry.class, new CertificateTrustEntryTypeAdapter());
+	private static final Map<Class<?>, Object> CUSTOM_JSON_ADAPTERS = Map.of(ConnectionJsons.ConnectionInfo.class, new ConnectionInfoTypeAdapter(), ConnectionJsons.CertificateTrustEntry.class,
+			new CertificateTrustEntryTypeAdapter());
 
 	/**
 	 * Stream-reader strictness for the integral types, registered because Gson 2.8.9 deserializing from a parsed tree
 	 * instead of a string narrows every number through a double and silently truncates out-of-range or fractional
 	 * literals - a hand-edited or corrupt config must fail loudly at parse, never take a truncated port or size.
 	 */
-	private static final Map<Class<?>, Object> STRICT_INTEGRAL_DESERIALIZERS = Map.of(byte.class, StrictIntegralDeserializer.BYTE, Byte.class, StrictIntegralDeserializer.BYTE,
-			short.class, StrictIntegralDeserializer.SHORT, Short.class, StrictIntegralDeserializer.SHORT, int.class, StrictIntegralDeserializer.INT, Integer.class,
-			StrictIntegralDeserializer.INT, long.class, StrictIntegralDeserializer.LONG, Long.class, StrictIntegralDeserializer.LONG);
+	private static final Map<Class<?>, Object> STRICT_INTEGRAL_DESERIALIZERS = Map.of(int.class, StrictIntegralDeserializer.INT, Integer.class, StrictIntegralDeserializer.INT, long.class,
+			StrictIntegralDeserializer.LONG, Long.class, StrictIntegralDeserializer.LONG);
 
 	public static final Gson GSON = buildGson();
 
@@ -84,17 +82,13 @@ public final class ConfigTools {
 	 */
 	public static <T> Optional<T> read(Path path, Class<T> type, Consumer<JsonObject> legacyShapes) {
 		if (!Files.isRegularFile(path)) return Optional.empty();
-		return Optional.of(deserialize(legacyShapes(readTree(path, type), legacyShapes), type, GSON));
-	}
-
-	private static JsonElement readTree(Path path, Class<?> type) {
 		String json;
 		try {
 			json = Files.readString(path, StandardCharsets.UTF_8);
 		} catch (IOException e) {
 			throw new ConfigException("Failed to read configuration " + path.toAbsolutePath().normalize(), e);
 		}
-		return parseTree(json, type);
+		return Optional.of(deserialize(legacyShapes(parseTree(json, type), legacyShapes), type, GSON));
 	}
 
 	private static JsonElement legacyShapes(JsonElement tree, Consumer<JsonObject> legacyShapes) {
@@ -183,7 +177,7 @@ public final class ConfigTools {
 			T value = gson.fromJson(tree, type);
 			if (value == null) throw new ConfigParseException("Configuration JSON produced null for " + type.getSimpleName());
 			return value;
-		} catch (JsonParseException e) {
+		} catch (JsonParseException | ClassCastException e) {
 			throw new ConfigParseException("Invalid JSON for " + type.getSimpleName(), e);
 		}
 	}
@@ -224,13 +218,6 @@ public final class ConfigTools {
 	public static void writeAtomic(Path path, Object value) throws IOException {
 		OsPaths.requirePublishableConfig(path);
 		DurableFiles.writeAtomic(path, GSON.toJson(value).getBytes(StandardCharsets.UTF_8));
-	}
-
-	private static class InetSocketAddressTypeAdapter implements JsonSerializer<InetSocketAddress> {
-		@Override
-		public JsonElement serialize(InetSocketAddress source, Type type, JsonSerializationContext context) {
-			return new JsonPrimitive(AddressHelpers.formatAddress(source));
-		}
 	}
 
 	private static class ConnectionInfoTypeAdapter implements JsonSerializer<ConnectionJsons.ConnectionInfo>, JsonDeserializer<ConnectionJsons.ConnectionInfo> {
@@ -314,8 +301,6 @@ public final class ConfigTools {
 	 * own adapters would otherwise read the tree's numbers leniently and accept what the string path has always refused.
 	 */
 	private static final class StrictIntegralDeserializer implements JsonDeserializer<Number> {
-		static final StrictIntegralDeserializer BYTE = new StrictIntegralDeserializer("an int", literal -> (byte) streamInt(literal));
-		static final StrictIntegralDeserializer SHORT = new StrictIntegralDeserializer("an int", literal -> (short) streamInt(literal));
 		static final StrictIntegralDeserializer INT = new StrictIntegralDeserializer("an int", ConfigTools::streamInt);
 		static final StrictIntegralDeserializer LONG = new StrictIntegralDeserializer("a long", ConfigTools::streamLong);
 

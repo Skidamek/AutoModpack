@@ -229,22 +229,20 @@ public final class HttpClientPool {
 	}
 
 	private static SSLContext revocationContext() {
-		try {
-			SSLContext context = SSLContext.getInstance("TLS");
-			context.init(null, null, new SecureRandom());
-			return context;
-		} catch (GeneralSecurityException e) {
-			throw new IllegalStateException("Failed to initialize the revocation data trust", e);
-		}
+		return sslContext(null, "revocation data");
 	}
 
 	private static SSLContext httpsContext() {
+		return sslContext(new TrustManager[]{Trust.trustManager(null)}, "HTTPS");
+	}
+
+	private static SSLContext sslContext(TrustManager[] trustManagers, String purpose) {
 		try {
 			SSLContext context = SSLContext.getInstance("TLS");
-			context.init(null, new TrustManager[]{Trust.trustManager(null)}, new SecureRandom());
+			context.init(null, trustManagers, new SecureRandom());
 			return context;
 		} catch (GeneralSecurityException e) {
-			throw new IllegalStateException("Failed to initialize HTTPS trust", e);
+			throw new IllegalStateException("Failed to initialize " + purpose + " trust", e);
 		}
 	}
 }

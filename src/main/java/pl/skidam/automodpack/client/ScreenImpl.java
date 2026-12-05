@@ -74,7 +74,7 @@ public class ScreenImpl implements ScreenService {
 	@Override
 	public void restart(UpdateType updateType, Changelogs changelogs) {
 		commitSuccessor();
-		executeOnClient(() -> setScreen(new RestartScreen(updateType, changelogs)));
+		executeOnClient(() -> setScreen(MessageScreen.restart(updateType, changelogs)));
 	}
 
 	@Override

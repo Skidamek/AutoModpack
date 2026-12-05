@@ -50,6 +50,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -149,7 +150,7 @@ public class Commands {
 														.executes(Commands::bootstrapPin)
 														.then(literal("name")
 																.then(argument("server-name", StringArgumentType.greedyString())
-																		.executes(Commands::bootstrapPinNamed)
+																		.executes(Commands::bootstrapPin)
 																)
 														)
 												)
@@ -159,7 +160,7 @@ public class Commands {
 														.executes(Commands::bootstrapInstallConfiguredEndpoint)
 														.then(literal("name")
 																.then(argument("server-name", StringArgumentType.greedyString())
-																		.executes(Commands::bootstrapInstallConfiguredEndpointNamed)
+																		.executes(Commands::bootstrapInstallConfiguredEndpoint)
 																)
 														)
 														.then(literal("endpoint")
@@ -168,7 +169,7 @@ public class Commands {
 																				.executes(Commands::bootstrapInstallExplicitEndpoint)
 																				.then(literal("name")
 																						.then(argument("server-name", StringArgumentType.greedyString())
-																								.executes(Commands::bootstrapInstallExplicitEndpointNamed)
+																								.executes(Commands::bootstrapInstallExplicitEndpoint)
 																						)
 																				)
 																		)
@@ -189,7 +190,7 @@ public class Commands {
 							.requires((source) -> source.permissions().hasPermission(new Permission.HasCommandLevel(PermissionLevel.byId(3))))
 							.executes(Commands::modpackGroups)
 							.then(literal("import")
-									.executes(Commands::modpackGroupsImportAll)
+									.executes(Commands::modpackGroupsImportOne)
 									.then(argument("folder", StringArgumentType.word())
 											.executes(Commands::modpackGroupsImportOne)
 									)
@@ -291,11 +292,7 @@ public class Commands {
 	}
 
 	private static int bootstrapPin(CommandContext<CommandSourceStack> context) {
-		return exportBootstrapPin(context, null);
-	}
-
-	private static int bootstrapPinNamed(CommandContext<CommandSourceStack> context) {
-		return exportBootstrapPin(context, StringArgumentType.getString(context, "server-name"));
+		return exportBootstrapPin(context, optionalArgument(context, "server-name"));
 	}
 
 	private static int exportBootstrapPin(CommandContext<CommandSourceStack> context, String serverName) {
@@ -309,20 +306,12 @@ public class Commands {
 	}
 
 	private static int bootstrapInstallConfiguredEndpoint(CommandContext<CommandSourceStack> context) {
-		return exportBootstrapInstall(context, null, null, null);
-	}
-
-	private static int bootstrapInstallConfiguredEndpointNamed(CommandContext<CommandSourceStack> context) {
-		return exportBootstrapInstall(context, null, null, StringArgumentType.getString(context, "server-name"));
+		return exportBootstrapInstall(context, null, null, optionalArgument(context, "server-name"));
 	}
 
 	private static int bootstrapInstallExplicitEndpoint(CommandContext<CommandSourceStack> context) {
-		return exportBootstrapInstall(context, StringArgumentType.getString(context, "endpoint"), StringArgumentType.getString(context, "connection-mode"), null);
-	}
-
-	private static int bootstrapInstallExplicitEndpointNamed(CommandContext<CommandSourceStack> context) {
 		return exportBootstrapInstall(context, StringArgumentType.getString(context, "endpoint"), StringArgumentType.getString(context, "connection-mode"),
-				StringArgumentType.getString(context, "server-name"));
+				optionalArgument(context, "server-name"));
 	}
 
 	private static int exportBootstrapInstall(CommandContext<CommandSourceStack> context, String endpoint, String connectionMode, String serverName) {
@@ -403,11 +392,7 @@ public class Commands {
 		try {
 			return ModpackConnectionMode.valueOf(value.toUpperCase(Locale.ROOT));
 		} catch (IllegalArgumentException e) {
-			StringBuilder modes = new StringBuilder();
-			for (ModpackConnectionMode mode : ModpackConnectionMode.values()) {
-				if (modes.length() > 0) modes.append(", ");
-				modes.append(mode.name());
-			}
+			String modes = String.join(", ", Arrays.stream(ModpackConnectionMode.values()).map(Enum::name).toList());
 			throw new IllegalArgumentException("Unknown connection mode '" + value + "'; valid values: " + modes);
 		}
 	}
@@ -847,12 +832,8 @@ public class Commands {
 		return Command.SINGLE_SUCCESS;
 	}
 
-	private static int modpackGroupsImportAll(CommandContext<CommandSourceStack> context) {
-		return importGroups(context, null);
-	}
-
 	private static int modpackGroupsImportOne(CommandContext<CommandSourceStack> context) {
-		return importGroups(context, StringArgumentType.getString(context, "folder"));
+		return importGroups(context, optionalArgument(context, "folder"));
 	}
 
 	private static int importGroups(CommandContext<CommandSourceStack> context, String folder) {

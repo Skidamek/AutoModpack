@@ -57,7 +57,7 @@ class ClientStateJournalTest {
 		ClientStateJournal journal = ClientStateJournal.open(storage);
 		journal.append(tree, Kind.LIVE, "", "txn-1");
 		journal.append(tree, Kind.INSTALL, "abc1234", "txn-2");
-		assertThrows(Exception.class, () -> journal.append(new Snapshot(2, 1, tree.sha1(), Kind.UPDATE, "abc1234", "txn-3", Instant.parse("2026-09-18T00:00:00Z"), tree)));
+		assertThrows(Exception.class, () -> journal.append(new Snapshot(2, Kind.UPDATE, "abc1234", "txn-3", Instant.parse("2026-09-18T00:00:00Z"), tree)));
 
 		List<Snapshot> entries = ClientStateJournal.open(storage).entries();
 		assertEquals(2, entries.size());

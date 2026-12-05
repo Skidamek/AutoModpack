@@ -72,11 +72,14 @@ public final class StateHistory {
 	 * change now, how many of its objects are still on disk, and how large its tree is. {@code syncOff} is set when the
 	 * entry is the active state of a detached pack.
 	 */
-	public record SnapshotView(Snapshot snapshot, InstanceTree tree, List<FileDiff> diffs, Restorability restorability, List<FileDiff> restoreDiff, long missingObjects, long treeBytes,
-			boolean syncOff) {
+	public record SnapshotView(Snapshot snapshot, List<FileDiff> diffs, Restorability restorability, List<FileDiff> restoreDiff, long missingObjects, long treeBytes, boolean syncOff) {
 		public SnapshotView {
 			diffs = List.copyOf(diffs);
 			restoreDiff = List.copyOf(restoreDiff);
+		}
+
+		public InstanceTree tree() {
+			return snapshot.tree();
 		}
 
 		/** The entry's change set in the shared browser model. */
@@ -86,7 +89,7 @@ public final class StateHistory {
 
 		/** Every file of this entry's tree, with changed files keeping their diff kind and the rest marked kept. */
 		public ChangeSet allFiles() {
-			return toChangeSet(diffs, tree);
+			return toChangeSet(diffs, tree());
 		}
 	}
 
@@ -111,16 +114,25 @@ public final class StateHistory {
 		return ClientStorageMutation.run(storage, () -> {
 			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 				ClientStateJournal journal = ClientStateJournal.open(storage);
+				List<Snapshot> entries = journal.entries();
 				Set<Key> extra = new TreeSet<>(Key.ORDER);
-				for (Snapshot snapshot : journal.entries()) extra.addAll(snapshot.tree().keys());
+				for (Snapshot snapshot : entries) extra.addAll(snapshot.tree().keys());
 				InstanceTree live = InstanceTree.observe(storage, extra, cache);
 				Map<String, Set<String>> packVersions = packVersions(storage);
 				boolean updatePending = Files.exists(storage.transactionFile(), LinkOption.NOFOLLOW_LINKS);
 				ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
-				List<SnapshotView> provisional = new ArrayList<>();
+				// Exactly one entry is Current: the newest one whose tree still matches the running instance.
+				int current = -1;
+				for (int index = entries.size() - 1; index >= 0; index--)
+					if (live.sameRestorableState(entries.get(index).tree())) {
+						current = index;
+						break;
+					}
+				List<SnapshotView> views = new ArrayList<>(entries.size());
 				Map<String, Boolean> objectKept = new HashMap<>();
 				InstanceTree parent = null;
-				for (Snapshot snapshot : journal.entries()) {
+				for (int index = 0; index < entries.size(); index++) {
+					Snapshot snapshot = entries.get(index);
 					InstanceTree tree = snapshot.tree();
 					long treeBytes = 0;
 					long missingObjects = 0;
@@ -129,28 +141,15 @@ public final class StateHistory {
 						if (counted.add(file.sha1())) treeBytes += file.size();
 						if (!objectKept.computeIfAbsent(file.sha1(), sha1 -> FileIntegrity.matchesNamed(storage.objectFile(sha1), file.size(), sha1, cache))) missingObjects++;
 					}
-					boolean syncOff = active != null && active.detached && Objects.equals(active.modpackId, snapshot.modpackId());
-					provisional.add(new SnapshotView(snapshot, tree, diff(parent, tree, packVersions, snapshot.kind() != Kind.INSTALL),
-							Restorability.READY, diff(live, tree, packVersions, false), missingObjects, treeBytes, syncOff));
-					parent = tree;
-				}
-				// Exactly one entry is Current: the newest one whose tree still matches the running instance.
-				int current = -1;
-				for (int index = provisional.size() - 1; index >= 0; index--)
-					if (live.sameRestorableState(provisional.get(index).tree())) {
-						current = index;
-						break;
-					}
-				List<SnapshotView> views = new ArrayList<>(provisional.size());
-				for (int index = 0; index < provisional.size(); index++) {
-					SnapshotView view = provisional.get(index);
 					Restorability restorability = index == current
 							? Restorability.CURRENT
 							: updatePending
 									? Restorability.UPDATE_PENDING
-									: view.missingObjects() == 0 ? Restorability.READY : Restorability.NOT_KEPT;
-					views.add(new SnapshotView(view.snapshot(), view.tree(), view.diffs(), restorability, view.restoreDiff(), view.missingObjects(), view.treeBytes(),
-							view.syncOff() && restorability == Restorability.CURRENT));
+									: missingObjects == 0 ? Restorability.READY : Restorability.NOT_KEPT;
+					boolean syncOff = restorability == Restorability.CURRENT && active != null && active.detached && Objects.equals(active.modpackId, snapshot.modpackId());
+					views.add(new SnapshotView(snapshot, diff(parent, tree, packVersions, snapshot.kind() != Kind.INSTALL), restorability,
+							diff(live, tree, packVersions, false), missingObjects, treeBytes, syncOff));
+					parent = tree;
 				}
 				return List.copyOf(views);
 			}
@@ -262,7 +261,7 @@ public final class StateHistory {
 	public static Map<String, FileGate> fileRestoreGates(ClientStorage storage, Collection<String> gameDirPaths) throws IOException {
 		Map<String, FileGate> gates = new HashMap<>();
 		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
-		var target = active == null ? null : new ClientGenerationStore(storage).readActiveTarget().orElse(null);
+		var target = active == null ? null : new ClientGenerationStore(storage).readActiveTarget(active).orElse(null);
 		Map<String, Boolean> owned = new HashMap<>();
 		if (target != null && target.flatTarget().list != null)
 			for (var item : target.flatTarget().list) owned.put(LogicalPath.normalize(item.file), item.editable);
@@ -340,19 +339,18 @@ public final class StateHistory {
 				InstanceTree target = snapshot.tree();
 				if (!blobsPresent(storage, target, cache)) throw new IOException("Instance snapshot " + seq + " is missing file data on this computer");
 				InstanceTree live = InstanceTree.observe(storage, target.keys(), cache);
-				Map<Key, TrackedFile> liveMap = new HashMap<>();
-				for (TrackedFile file : live.files()) liveMap.put(file.key(), file);
-				Map<Key, TrackedFile> targetMap = new HashMap<>();
+				Map<Key, TrackedFile> liveMap = filesByKey(live);
+				Set<Key> targetKeys = new HashSet<>();
 				List<FileEdit> files = new ArrayList<>();
 				for (TrackedFile file : target.files()) {
 					if (InstanceTree.isRunningModJar(storage.rootedPath(file.root(), file.overlayPackId(), file.path()))) continue;
-					targetMap.put(file.key(), file);
+					targetKeys.add(file.key());
 					TrackedFile current = liveMap.get(file.key());
 					Content before = current == null ? null : new Content(current.sha1(), current.size());
 					files.add(new FileEdit(file.root(), file.overlayPackId(), file.path(), before, new Content(file.sha1(), file.size()), Boolean.TRUE, null, null, null));
 				}
 				for (TrackedFile file : live.files()) {
-					if (file.root() == Root.PROJECTION || targetMap.containsKey(file.key())) continue;
+					if (file.root() == Root.PROJECTION || targetKeys.contains(file.key())) continue;
 					if (InstanceTree.isRunningModJar(storage.rootedPath(file.root(), file.overlayPackId(), file.path()))) continue;
 					files.add(new FileEdit(file.root(), file.overlayPackId(), file.path(), new Content(file.sha1(), file.size()), null, Boolean.TRUE, null, null, null));
 				}

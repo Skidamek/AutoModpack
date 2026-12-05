@@ -264,7 +264,7 @@ public final class StateHistoryScreen extends VersionedScreen {
 			summary = file == null ? VersionedText.str("automodpack.stateHistory.noFiles") : UiFormat.leafName(file.path());
 		} else if (diffs.isEmpty()) {
 			summary = VersionedText.str(view.tree().files().isEmpty() ? "automodpack.stateHistory.emptyInstance" : "automodpack.stateHistory.noFiles");
-		} else if (view.snapshot().kind() == Kind.REPAIR && allBroughtBack(diffs)) {
+		} else if (view.snapshot().kind() == Kind.REPAIR && !diffs.isEmpty() && diffs.stream().allMatch(StateHistory.FileDiff::broughtBackToPack)) {
 			summary = UiFormat.plural(diffs.size(), "automodpack.stateHistory.putBack").getString();
 		} else {
 			summary = UiFormat.plural(diffs.size(), "automodpack.stateHistory.fileChanges").getString();
@@ -374,11 +374,6 @@ public final class StateHistoryScreen extends VersionedScreen {
 			if (candidate.snapshot().treeSha1().equals(view.snapshot().treeSha1())) returned = candidate;
 		}
 		return returned;
-	}
-
-	private static boolean allBroughtBack(List<StateHistory.FileDiff> diffs) {
-		for (StateHistory.FileDiff diff : diffs) if (!diff.broughtBackToPack()) return false;
-		return !diffs.isEmpty();
 	}
 
 	private static String breakdown(List<StateHistory.FileDiff> diffs) {

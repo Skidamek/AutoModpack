@@ -229,7 +229,7 @@ public final class ProjectionMarker {
 	}
 
 	public static Inspection inspect(ClientStorage storage) {
-		return inspect(storage.projectionStateFile());
+		return inspect(storage.runtimeFile());
 	}
 
 	public static Inspection inspect(Path file) {
@@ -258,7 +258,7 @@ public final class ProjectionMarker {
 
 	static void setAsideUnreadable(ClientStorage storage, UnreadableException cause) throws IOException {
 		LOGGER.error("The projection marker is unreadable; keeping it as evidence and repairing it", cause);
-		Path file = storage.projectionStateFile();
+		Path file = storage.runtimeFile();
 		if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) DurableFiles.setAside(file, "Projection marker", cause);
 		// The temporary of an interrupted non-atomic replace (P7) is evidence too: it is no longer the next document.
 		Path parent = file.getParent();

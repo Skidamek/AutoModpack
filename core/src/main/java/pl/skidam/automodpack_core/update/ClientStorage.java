@@ -239,10 +239,6 @@ public final class ClientStorage {
 		return gameDirectory.resolve(CLIENT_STATE_FILE).normalize();
 	}
 
-	public Path runtimeFile() {
-		return gameDirectory.resolve(CLIENT_RUNTIME_FILE).normalize();
-	}
-
 	ClientStateFiles stateFiles() {
 		return stateFiles;
 	}
@@ -264,7 +260,7 @@ public final class ClientStorage {
 	}
 
 	/** The projection marker (embedded in {@code runtime.json}): whether {@code active/} is loadable as it stands ({@link ProjectionMarker}). */
-	public Path projectionStateFile() {
+	public Path runtimeFile() {
 		return gameDirectory.resolve(CLIENT_RUNTIME_FILE).normalize();
 	}
 

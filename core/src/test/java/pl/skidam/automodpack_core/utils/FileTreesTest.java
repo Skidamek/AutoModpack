@@ -147,7 +147,7 @@ class FileTreesTest {
 			Assumptions.assumeTrue(false, "symbolic links are not available here: " + e.getMessage());
 		}
 
-		FileTrees.Confinement trusted = FileTrees.Confinement.under(root, FileTrees.RootTrust.PLAYER_CONFIGURED);
+		FileTrees.Confinement trusted = FileTrees.Confinement.under(root, FileTrees.RootTrust.PLAYER_CONFIGURED, Set.of());
 		assertEquals(root.resolve("mods/alpha.jar"), trusted.resolve("mods/alpha.jar", "Transaction target"));
 		assertThrows(IOException.class, () -> FileTrees.Confinement.under(root).resolve("mods/alpha.jar", "Transaction target"));
 
@@ -170,7 +170,7 @@ class FileTreesTest {
 
 		FileTrees.Confinement trusted = FileTrees.Confinement.under(root, FileTrees.RootTrust.PLAYER_CONFIGURED, Set.of(root.resolve("mods")));
 		assertEquals(root.resolve("mods/alpha.jar"), trusted.resolve("mods/alpha.jar", "Pack path"));
-		assertThrows(IOException.class, () -> FileTrees.Confinement.under(root, FileTrees.RootTrust.PLAYER_CONFIGURED).resolve("mods/alpha.jar", "Pack path"));
+		assertThrows(IOException.class, () -> FileTrees.Confinement.under(root, FileTrees.RootTrust.PLAYER_CONFIGURED, Set.of()).resolve("mods/alpha.jar", "Pack path"));
 
 		Path outside = Files.createDirectories(tempDir.resolve("outside"));
 		Files.writeString(outside.resolve("nested.jar"), "outside");
@@ -187,7 +187,7 @@ class FileTreesTest {
 		assertEquals(0, mklinkJunction(root, real), "mklink /J should succeed without elevation");
 		FileTrees.requirePlayerDirectory(root, "Game directory");
 
-		FileTrees.Confinement trusted = FileTrees.Confinement.under(root, FileTrees.RootTrust.PLAYER_CONFIGURED);
+		FileTrees.Confinement trusted = FileTrees.Confinement.under(root, FileTrees.RootTrust.PLAYER_CONFIGURED, Set.of());
 		assertEquals(root.resolve("mods/alpha.jar"), trusted.resolve("mods/alpha.jar", "Transaction target"));
 		assertThrows(IOException.class, () -> FileTrees.Confinement.under(root).resolve("mods/alpha.jar", "Transaction target"));
 

@@ -131,10 +131,7 @@ public final class HashUtils {
 		while ((bytesRead = is.read(buffer)) != -1) digest.update(buffer, 0, bytesRead);
 	}
 
-	// Files up to 1 MiB are read once into a bounded buffer for MurmurHash2 (bounded RAM even with parallel scanners);
-	// larger files stay on the two-pass 32 KiB streaming path so big resource packs never risk OOM.
-	private static final long MURMUR_SINGLE_PASS_MAX_BYTES = 1L << 20;
-
+	// Two passes over 32 KiB chunks: bounded RAM even with parallel scanners, and the seed needs the whitespace-stripped length first.
 	/**
 	 * Calculates the CurseForge specific MurmurHash2.
 	 * Normalized by ignoring whitespace (0x9, 0xA, 0xD, 0x20).
@@ -142,17 +139,6 @@ public final class HashUtils {
 	public static String getCurseforgeMurmurHash(Path file) throws IOException {
 		if (!Files.exists(file)) return null;
 		try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
-			long fileSize = channel.size();
-			if (fileSize <= MURMUR_SINGLE_PASS_MAX_BYTES) {
-				byte[] data = new byte[(int) fileSize];
-				ByteBuffer full = ByteBuffer.wrap(data);
-				while (full.hasRemaining()) {
-					if (channel.read(full) == -1) break;
-				}
-				int length = full.position();
-				long validLength = countNonWhitespace(data, length);
-				return hashMurmurBuffer(data, length, validLength);
-			}
 			byte[] array = new byte[STREAM_BUFFER];
 			ByteBuffer buffer = ByteBuffer.wrap(array);
 			long validLength = 0;
@@ -174,11 +160,6 @@ public final class HashUtils {
 			}
 			return finalizeMurmur(h, k, shift);
 		}
-	}
-
-	private static String hashMurmurBuffer(byte[] array, int length, long validLength) {
-		long[] state = mixChunk(array, length, MURMUR_SEED ^ validLength, 0, 0);
-		return finalizeMurmur(state[0], state[1], (int) state[2]);
 	}
 
 	private static long[] mixChunk(byte[] array, int bytesRead, long h, long k, int shift) {

@@ -27,14 +27,6 @@ public record SemanticVersion(long major, long minor, long patch, List<Part> tai
 
 	/** One maximal run of the version: a number or a case-folded alphabetical run; exactly one of the two is present. */
 	public record Part(long number, String alpha) {
-		public static Part numeric(long number) {
-			return new Part(number, null);
-		}
-
-		public static Part alphabetical(String alpha) {
-			return new Part(0, alpha);
-		}
-
 		public boolean numeric() {
 			return alpha == null;
 		}
@@ -84,7 +76,7 @@ public record SemanticVersion(long major, long minor, long patch, List<Part> tai
 			boolean letter = index < version.length() && Character.isLetter(version.charAt(index));
 			if (digit) {
 				if (alpha != null) {
-					parts.add(Part.alphabetical(alpha.toString()));
+					parts.add(new Part(0, alpha.toString()));
 					alpha = null;
 				}
 				number = (number == null ? 0 : number) * 10 + (version.charAt(index) - '0');
@@ -92,18 +84,18 @@ public record SemanticVersion(long major, long minor, long patch, List<Part> tai
 				if (number < 0) number = Long.MAX_VALUE;
 			} else if (letter) {
 				if (number != null) {
-					parts.add(Part.numeric(number));
+					parts.add(new Part(number, null));
 					number = null;
 				}
 				if (alpha == null) alpha = new StringBuilder();
 				alpha.append(Character.toLowerCase(version.charAt(index)));
 			} else {
 				if (number != null) {
-					parts.add(Part.numeric(number));
+					parts.add(new Part(number, null));
 					number = null;
 				}
 				if (alpha != null) {
-					parts.add(Part.alphabetical(alpha.toString()));
+					parts.add(new Part(0, alpha.toString()));
 					alpha = null;
 				}
 			}

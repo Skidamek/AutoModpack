@@ -2,6 +2,7 @@ package pl.skidam.automodpack.client.ui.screen;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
@@ -239,40 +240,32 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 					TextColors.WHITE);
 	}
 
+	private record ModeText(String title, String namedTitle, String review, String action) {}
+
+	private static final Map<UpdatePreview.Mode, ModeText> MODE_TEXT = Map.of(
+			UpdatePreview.Mode.UPDATE, new ModeText("automodpack.update.title", "automodpack.update.updateNamed", "automodpack.update.reviewUpdate", "automodpack.update.apply"),
+			UpdatePreview.Mode.DEACTIVATION, new ModeText("automodpack.update.deactivationTitle", "automodpack.update.deactivateNamed", "automodpack.update.reviewDeactivation", "automodpack.update.deactivate"),
+			UpdatePreview.Mode.REMOVAL, new ModeText("automodpack.update.removalTitle", "automodpack.update.removeNamed", "automodpack.update.reviewRemoval", "automodpack.update.remove"),
+			UpdatePreview.Mode.ROLLBACK, new ModeText("automodpack.update.rollbackTitle", "automodpack.update.rollbackNamed", "automodpack.update.reviewRollback", "automodpack.update.rollbackApply"));
+
+	private static ModeText text(UpdatePreview.Mode mode) {
+		return MODE_TEXT.get(mode);
+	}
+
 	static String titleKey(UpdatePreview.Mode mode) {
-		return switch (mode) {
-			case UPDATE -> "automodpack.update.title";
-			case DEACTIVATION -> "automodpack.update.deactivationTitle";
-			case REMOVAL -> "automodpack.update.removalTitle";
-			case ROLLBACK -> "automodpack.update.rollbackTitle";
-		};
+		return text(mode).title();
 	}
 
 	private static String namedTitleKey(UpdatePreview.Mode mode) {
-		return switch (mode) {
-			case UPDATE -> "automodpack.update.updateNamed";
-			case DEACTIVATION -> "automodpack.update.deactivateNamed";
-			case REMOVAL -> "automodpack.update.removeNamed";
-			case ROLLBACK -> "automodpack.update.rollbackNamed";
-		};
+		return text(mode).namedTitle();
 	}
 
 	static String reviewKey(UpdatePreview.Mode mode) {
-		return switch (mode) {
-			case UPDATE -> "automodpack.update.reviewUpdate";
-			case DEACTIVATION -> "automodpack.update.reviewDeactivation";
-			case REMOVAL -> "automodpack.update.reviewRemoval";
-			case ROLLBACK -> "automodpack.update.reviewRollback";
-		};
+		return text(mode).review();
 	}
 
 	static String actionKey(UpdatePreview.Mode mode) {
-		return switch (mode) {
-			case UPDATE -> "automodpack.update.apply";
-			case DEACTIVATION -> "automodpack.update.deactivate";
-			case REMOVAL -> "automodpack.update.remove";
-			case ROLLBACK -> "automodpack.update.rollbackApply";
-		};
+		return text(mode).action();
 	}
 
 	@Override

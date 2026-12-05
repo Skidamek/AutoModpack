@@ -1,9 +1,6 @@
 package pl.skidam.automodpack_core.config;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.LinkedHashSet;
 import java.util.Set;
@@ -14,7 +11,6 @@ import org.apache.logging.log4j.Logger;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 
 import pl.skidam.automodpack_core.modpack.group.CategoryPickMode;
 
@@ -61,15 +57,8 @@ public final class Rc7PolicyMigration {
 	}
 
 	private static JsonObject migrateFile(Path file, Predicate<JsonObject> shapes) throws IOException {
-		if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return null;
-		JsonElement tree;
-		try {
-			tree = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8));
-		} catch (IOException | RuntimeException unreadable) {
-			return null;
-		}
-		if (!tree.isJsonObject()) return null;
-		JsonObject document = tree.getAsJsonObject();
+		JsonObject document = Rc7ClientSelectionMigration.readObject(file);
+		if (document == null) return null;
 		try {
 			return shapes.test(document) ? document : null;
 		} catch (RuntimeException invalid) {

@@ -24,7 +24,8 @@ public class ConfigUtils {
 		Optional<ServerConfigJsons.ServerConfigFieldsV3> read = TomlConfigs.read(SERVER_CONFIG_FILE, ServerConfigJsons.ServerConfigFieldsV3.class);
 		if (read.isEmpty()) return Optional.empty();
 		ServerConfigJsons.ServerConfigFieldsV3 config = read.get();
-		normalizeServerConfig(config, true);
+		normalizeServerConfig(config);
+		saveServerConfig(config);
 		boolean connectionSettingsChanged = connectionRuntimeChanged(ServerConfigStore.current(), config);
 		ServerConfigStore.install(config);
 		return Optional.of(new ReloadedServerConfig(config, connectionSettingsChanged));
@@ -53,11 +54,6 @@ public class ConfigUtils {
 		} catch (IOException e) {
 			throw new ConfigTools.ConfigException("Failed to save server configuration", e);
 		}
-	}
-
-	public static void normalizeServerConfig(ServerConfigJsons.ServerConfigFieldsV3 config, boolean saveAfter) {
-		normalizeServerConfig(config);
-		if (saveAfter) saveServerConfig(config);
 	}
 
 	public static void normalizeServerConfig(ServerConfigJsons.ServerConfigFieldsV3 config) {

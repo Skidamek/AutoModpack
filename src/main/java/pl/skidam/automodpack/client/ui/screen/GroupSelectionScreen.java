@@ -274,14 +274,11 @@ public class GroupSelectionScreen extends VersionedScreen {
 		GroupResolution explanation = resolution.resolution(groupId);
 		Component title = VersionedText.literal(manifest.displayName(groupId));
 		Component badge = VersionedText.literal(UiFormat.plural(group.files().size(), "automodpack.selection.metrics", UiFormat.formatSize(groupBytes(group))).getString());
-		Component subtitle = includedSubtitle(explanation);
+		Component subtitle = explanation != null && !explanation.relatedGroups().isEmpty()
+				? VersionedText.text("automodpack.selection.dependencyNamed", names(explanation.relatedGroups()))
+				: VersionedText.text("automodpack.selection.required");
 		Component tooltip = cardTooltip(groupId, group, explanation, subtitle);
 		return GroupSelectionList.Item.included(groupId, group.category(), title, subtitle, badge, tooltip);
-	}
-
-	private Component includedSubtitle(GroupResolution explanation) {
-		if (explanation != null && !explanation.relatedGroups().isEmpty()) return VersionedText.text("automodpack.selection.dependencyNamed", names(explanation.relatedGroups()));
-		return VersionedText.text("automodpack.selection.required");
 	}
 
 	private GroupSelectionList.Item categoryHeaderItem(String catId, GroupManifest.Category cat) {
@@ -320,16 +317,15 @@ public class GroupSelectionScreen extends VersionedScreen {
 		boolean selected = resolution.selectedGroups().contains(groupId);
 		boolean canToggle = canToggle(groupId, group);
 		GroupResolution explanation = resolution.resolution(groupId);
-		ChatFormatting color = rowColor(groupId, group, explanation);
-		MutableComponent title = VersionedText.literal(manifest.displayName(groupId)).withStyle(color);
+		RowStyle style = rowStyle(groupId, selected, explanation);
+		MutableComponent title = VersionedText.literal(manifest.displayName(groupId)).withStyle(style.color());
 		MutableComponent badge = VersionedText.literal(UiFormat.plural(group.files().size(), "automodpack.selection.metrics", UiFormat.formatSize(groupBytes(group))).getString())
 				.withStyle(ChatFormatting.GRAY);
 		Component subtitle = cardSubtitle(groupId, group, explanation);
 		Component tooltip = cardTooltip(groupId, group, explanation, subtitle);
-		int accent = accentColor(groupId, selected, explanation);
 		return radio
-				? GroupSelectionList.Item.radio(groupId, group.category(), title, subtitle, badge, tooltip, selected, canToggle, accent)
-				: GroupSelectionList.Item.checkable(groupId, group.category(), title, subtitle, badge, tooltip, selected, canToggle, accent);
+				? GroupSelectionList.Item.radio(groupId, group.category(), title, subtitle, badge, tooltip, selected, canToggle, style.accent())
+				: GroupSelectionList.Item.checkable(groupId, group.category(), title, subtitle, badge, tooltip, selected, canToggle, style.accent());
 	}
 
 	private Component cardSubtitle(String groupId, GroupManifest.Group group, GroupResolution explanation) {
@@ -383,20 +379,12 @@ public class GroupSelectionScreen extends VersionedScreen {
 		return VersionedText.literal(String.join("\n", lines)).withStyle(ChatFormatting.GRAY);
 	}
 
-	private int accentColor(String groupId, boolean selected, GroupResolution explanation) {
-		if (isUnavailableOrConflicting(explanation)) return ACCENT_ERROR;
-		if (!selected) return 0;
-		if (draft.enabled().contains(groupId)) return ACCENT_SELECTED;
-		return ACCENT_DEFAULT;
-	}
+	private record RowStyle(ChatFormatting color, int accent) {}
 
-	private ChatFormatting rowColor(String groupId, GroupManifest.Group group, GroupResolution explanation) {
-		if (isUnavailableOrConflicting(explanation)) return ChatFormatting.RED;
-		if (resolution.selectedGroups().contains(groupId)) {
-			if (draft.enabled().contains(groupId)) return ChatFormatting.GREEN;
-			return ChatFormatting.AQUA;
-		}
-		return ChatFormatting.WHITE;
+	private RowStyle rowStyle(String groupId, boolean selected, GroupResolution explanation) {
+		if (isUnavailableOrConflicting(explanation)) return new RowStyle(ChatFormatting.RED, ACCENT_ERROR);
+		if (!selected) return new RowStyle(ChatFormatting.WHITE, 0);
+		return draft.enabled().contains(groupId) ? new RowStyle(ChatFormatting.GREEN, ACCENT_SELECTED) : new RowStyle(ChatFormatting.AQUA, ACCENT_DEFAULT);
 	}
 
 	private static boolean isUnavailableOrConflicting(GroupResolution explanation) {

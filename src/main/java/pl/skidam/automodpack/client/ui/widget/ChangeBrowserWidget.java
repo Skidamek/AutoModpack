@@ -350,16 +350,14 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 
 	/** "slug (Modrinth), slug (CurseForge)" from the file's storefront references, once as "slug (Modrinth, CurseForge)" when both agree, else "" when no slug is known. */
 	private static String projectIdentity(ChangeBrowserProjection.FileRow file) {
-		Map<String, String> slugs = new LinkedHashMap<>();
+		String modrinth = null;
+		String curseforge = null;
 		for (ChangeSet.Occurrence occurrence : file.occurrences())
 			for (String reference : occurrence.references()) {
 				String platform = platform(reference);
-				if (!platform.equals("modrinth") && !platform.equals("curseforge")) continue;
-				String slug = slug(reference);
-				if (slug != null) slugs.putIfAbsent(platform, slug);
+				if (platform.equals("modrinth") && modrinth == null) modrinth = slug(reference);
+				if (platform.equals("curseforge") && curseforge == null) curseforge = slug(reference);
 			}
-		String modrinth = slugs.get("modrinth");
-		String curseforge = slugs.get("curseforge");
 		if (modrinth == null && curseforge == null) return "";
 		if (modrinth != null && modrinth.equals(curseforge)) return modrinth + " (" + platformName("modrinth") + ", " + platformName("curseforge") + ")";
 		List<String> entries = new ArrayList<>();

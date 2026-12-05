@@ -37,7 +37,7 @@ public final class VerifiedFileTransfer {
 	}
 
 	public static boolean copyAtomic(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1) throws IOException {
-		return copyAtomic(sourceFile, targetFile, expectedSize, expectedSha1, false, null);
+		return copyAtomic(sourceFile, targetFile, expectedSize, expectedSha1, false, true, true, null, null);
 	}
 
 	public static boolean copyAtomic(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1, FileCache cache) throws IOException {
@@ -50,10 +50,6 @@ public final class VerifiedFileTransfer {
 	 */
 	public static boolean copyAtomicBatched(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1, FileCache cache, ValidatedSources sources) throws IOException {
 		return copyAtomic(sourceFile, targetFile, expectedSize, expectedSha1, false, false, false, cache, sources);
-	}
-
-	private static boolean copyAtomic(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1, boolean immutable, FileCache cache) throws IOException {
-		return copyAtomic(sourceFile, targetFile, expectedSize, expectedSha1, immutable, true, true, cache, null);
 	}
 
 	private static boolean copyAtomic(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1, boolean immutable, boolean forceDirectory, boolean recordCache, FileCache cache,
@@ -82,7 +78,7 @@ public final class VerifiedFileTransfer {
 	}
 
 	public static boolean copyAtomicImmutable(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1, FileCache cache) throws IOException {
-		return copyAtomic(sourceFile, targetFile, expectedSize, expectedSha1, true, cache);
+		return copyAtomic(sourceFile, targetFile, expectedSize, expectedSha1, true, true, true, cache, null);
 	}
 
 	public static boolean copyCreateOnly(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1, FileCache cache) throws IOException {

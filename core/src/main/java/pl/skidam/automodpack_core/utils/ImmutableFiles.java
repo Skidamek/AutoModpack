@@ -240,10 +240,7 @@ public final class ImmutableFiles {
 		PosixFileAttributeView posix = Files.getFileAttributeView(normalized, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
 		if (posix != null) {
 			if (!disjoint(posix.readAttributes().permissions(), WRITE_PERMISSIONS)) return;
-			Set<PosixFilePermission> permissions = EnumSet.noneOf(PosixFilePermission.class);
-			permissions.addAll(posix.readAttributes().permissions());
-			permissions.add(PosixFilePermission.OWNER_WRITE);
-			posix.setPermissions(permissions);
+			grantOwnerWrite(posix);
 			return;
 		}
 		DosFileAttributeView dos = Files.getFileAttributeView(normalized, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
@@ -283,10 +280,7 @@ public final class ImmutableFiles {
 		Path normalized = file.toAbsolutePath().normalize();
 		PosixFileAttributeView posix = Files.getFileAttributeView(normalized, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
 		if (posix != null) {
-			Set<PosixFilePermission> permissions = EnumSet.noneOf(PosixFilePermission.class);
-			permissions.addAll(posix.readAttributes().permissions());
-			permissions.add(PosixFilePermission.OWNER_WRITE);
-			posix.setPermissions(permissions);
+			grantOwnerWrite(posix);
 			return;
 		}
 		DosFileAttributeView dos = Files.getFileAttributeView(normalized, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
@@ -295,6 +289,13 @@ public final class ImmutableFiles {
 			return;
 		}
 		if (!normalized.toFile().setWritable(true, true)) throw new IOException("Cannot make publication temporary writable: " + normalized);
+	}
+
+	private static void grantOwnerWrite(PosixFileAttributeView posix) throws IOException {
+		Set<PosixFilePermission> permissions = EnumSet.noneOf(PosixFilePermission.class);
+		permissions.addAll(posix.readAttributes().permissions());
+		permissions.add(PosixFilePermission.OWNER_WRITE);
+		posix.setPermissions(permissions);
 	}
 
 	private static boolean disjoint(Set<PosixFilePermission> left, Set<PosixFilePermission> right) {

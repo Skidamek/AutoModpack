@@ -11,7 +11,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -22,6 +21,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.ObjIntConsumer;
 import java.util.function.ObjLongConsumer;
@@ -33,10 +33,7 @@ import java.util.function.ToLongFunction;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
-import com.google.gson.JsonSyntaxException;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
 import pl.skidam.automodpack_core.config.ModpackJsons.CompleteModpackContentFields.CategoryFields;
@@ -128,6 +125,16 @@ public final class TomlConfigs {
 
 	private static final TomlSchema SERVER_SCHEMA = schema(SERVER_FIELDS);
 	private static final TomlSchema CLIENT_SCHEMA = schema(CLIENT_FIELDS);
+	private static final Kind<ServerConfigFieldsV3> SERVER = new Kind<>(SERVER_FIELDS, SERVER_SCHEMA, () -> {
+		ServerConfigFieldsV3 config = new ServerConfigFieldsV3();
+		config.modpack = new ModpackFields();
+		return config;
+	}, config -> {
+		if (config.modpack == null) config.modpack = new ModpackFields();
+	}, HumanConfigMigration::mapServer);
+	private static final Kind<ClientConfigFieldsV3> CLIENT = new Kind<>(CLIENT_FIELDS, CLIENT_SCHEMA, ClientConfigFieldsV3::new, config -> {}, HumanConfigMigration::mapClient);
+
+	private record Kind<C>(List<Row<C>> rows, TomlSchema schema, Supplier<C> readDefaults, Consumer<C> prepare, Function<JsonObject, C> fromLegacy) {}
 
 	private TomlConfigs() {}
 
@@ -137,11 +144,12 @@ public final class TomlConfigs {
 	 * {@code .toml} never writes; only one-shot legacy migrations ({@code .conf} or {@code .json}) write.
 	 */
 	public static <T> Optional<T> read(Path path, Class<T> type) {
-		if (Files.isRegularFile(path)) return Optional.of(readToml(path, type));
+		Kind<T> kind = kind(type);
+		if (Files.isRegularFile(path)) return Optional.of(readToml(path, kind));
 		Path confSource = legacyConfSource(path);
-		if (confSource != null) return Optional.of(migrateLegacyConf(path, confSource, type));
+		if (confSource != null) return Optional.of(migrateLegacyConf(path, confSource, kind));
 		Path jsonSource = firstJsonSource(path);
-		if (jsonSource != null) return Optional.of(migrateJson(path, jsonSource, type));
+		if (jsonSource != null) return Optional.of(migrateJson(path, jsonSource, kind));
 		return Optional.empty();
 	}
 
@@ -150,7 +158,7 @@ public final class TomlConfigs {
 		Optional<T> existing = read(path, type);
 		if (existing.isPresent()) return existing.get();
 		T value = defaults.get();
-		writeFresh(path, value, type);
+		writeFresh(path, value, kind(type));
 		return value;
 	}
 
@@ -185,7 +193,7 @@ public final class TomlConfigs {
 		} else {
 			ServerConfigFieldsV3 config = new ServerConfigFieldsV3();
 			config.modpack.groups.putAll(imported);
-			bytes = canonicalBytes(config, ServerConfigFieldsV3.class);
+			bytes = canonicalBytes(config, SERVER);
 		}
 		OsPaths.requirePublishableConfig(path);
 		DurableFiles.writeAtomic(path, bytes);
@@ -196,20 +204,12 @@ public final class TomlConfigs {
 	}
 
 	private static <T> byte[] prepareSaveBytes(Path path, T model, Class<T> type) throws IOException {
-		if (!Files.isRegularFile(path)) {
-			return canonicalBytes(model, type);
-		}
+		Kind<T> kind = kind(type);
+		if (!Files.isRegularFile(path)) return canonicalBytes(model, kind);
 		Document document = parseExistingForEdit(path);
 		try {
-			if (type == ServerConfigFieldsV3.class) {
-				ServerConfigFieldsV3 server = (ServerConfigFieldsV3) model;
-				SERVER_SCHEMA.apply(document, serverToTable(server, document.tree()), ReconcilePolicy.SYNC);
-			} else if (type == ClientConfigFieldsV3.class) {
-				ClientConfigFieldsV3 client = (ClientConfigFieldsV3) model;
-				CLIENT_SCHEMA.apply(document, clientToTable(client), ReconcilePolicy.SYNC);
-			} else {
-				throw new ConfigTools.ConfigException("Unsupported TOML config type: " + type.getSimpleName());
-			}
+			kind.prepare().accept(model);
+			kind.schema().apply(document, writeFields(model, document.tree(), kind.rows()), ReconcilePolicy.SYNC);
 		} catch (TomlException e) {
 			throw new ConfigTools.ConfigParseException("Cannot save " + path.getFileName() + ": " + e.getMessage(), e);
 		}
@@ -218,31 +218,23 @@ public final class TomlConfigs {
 
 	// ------------------------------------------------------------------ TOML read / write
 
-	@SuppressWarnings("unchecked")
-	private static <T> T readToml(Path path, Class<T> type) {
+	private static <T> T readToml(Path path, Kind<T> kind) {
 		byte[] bytes;
 		try {
 			bytes = Files.readAllBytes(path);
 		} catch (IOException e) {
 			throw new ConfigTools.ConfigException("Failed to read configuration " + path.toAbsolutePath().normalize(), e);
 		}
-		Document document = parseDocument(path, bytes);
+		Document document = parse(bytes, "Invalid configuration " + path.getFileName() + " at line ", "");
 		try {
-			if (type == ServerConfigFieldsV3.class) return (T) readServerTable(document.reader(), path);
-			if (type == ClientConfigFieldsV3.class) return (T) readClientTable(document.reader(), path);
-			throw new ConfigTools.ConfigException("Unsupported TOML config type: " + type.getSimpleName());
+			// The document is authoritative: a table it does not declare stays at the field defaults, and groups it does not declare do not exist.
+			T config = kind.readDefaults().get();
+			readFields(config, document.reader(), kind.rows());
+			warnUnknownKeys(document.reader(), path);
+			return config;
 		} catch (TomlException e) {
 			throw new ConfigTools.ConfigParseException("Invalid configuration " + path.getFileName() + ": " + e.getMessage(), e);
 		}
-	}
-
-	private static ServerConfigFieldsV3 readServerTable(TableReader root, Path path) {
-		ServerConfigFieldsV3 config = new ServerConfigFieldsV3();
-		// The document is authoritative: a table it does not declare stays at the field defaults, and groups it does not declare do not exist.
-		config.modpack = new ModpackFields();
-		readFields(config, root, SERVER_FIELDS);
-		warnUnknownKeys(root, path);
-		return config;
 	}
 
 	private static CategoryFields readCategory(TableReader r) {
@@ -269,19 +261,9 @@ public final class TomlConfigs {
 		return g;
 	}
 
-	private static ClientConfigFieldsV3 readClientTable(TableReader root, Path path) {
-		ClientConfigFieldsV3 config = new ClientConfigFieldsV3();
-		readFields(config, root, CLIENT_FIELDS);
-		warnUnknownKeys(root, path);
-		return config;
-	}
-
 	private static void warnUnknownKeys(TableReader root, Path path) {
 		List<ConfigPath> unknown = root.unknownKeys();
-		if (unknown.isEmpty()) return;
-		List<String> names = new ArrayList<>(unknown.size());
-		for (ConfigPath p : unknown) names.add(p.toString());
-		LOGGER.warn("{}: unknown keys ignored: {}", path.getFileName(), String.join(", ", names));
+		if (!unknown.isEmpty()) LOGGER.warn("{}: unknown keys ignored: {}", path.getFileName(), String.join(", ", unknown.stream().map(ConfigPath::toString).toList()));
 	}
 
 	private static <C> Row<C> boolField(String section, String key, boolean defaultValue, String comment, BiConsumer<C, Boolean> setter, Predicate<C> getter) {
@@ -355,11 +337,6 @@ public final class TomlConfigs {
 		return root;
 	}
 
-	private static TomlValue.Table serverToTable(ServerConfigFieldsV3 c, TomlValue.Table existingTree) {
-		if (c.modpack == null) c.modpack = new ModpackFields();
-		return writeFields(c, existingTree, SERVER_FIELDS);
-	}
-
 	private static <T> TomlValue.Table mapToTable(String key, Map<String, T> values, TomlValue.Table existingTree, BiFunction<T, TomlValue.Table, TomlValue.Table> toTable) {
 		if (values == null || values.isEmpty()) return null;
 		TomlValue.Table existing = childTable(existingTree, key);
@@ -410,17 +387,9 @@ public final class TomlConfigs {
 		return values == null || values.isEmpty();
 	}
 
-	private static TomlValue.Table clientToTable(ClientConfigFieldsV3 c) {
-		return writeFields(c, null, CLIENT_FIELDS);
-	}
-
 	private static TomlValue.Array stringArray(Collection<String> values) {
 		TomlValue.Array arr = TomlValue.array();
-		if (values != null) {
-			for (String v : values) {
-				if (v != null) arr.add(TomlValue.str(v));
-			}
-		}
+		if (values != null) values.stream().filter(Objects::nonNull).forEach(value -> arr.add(TomlValue.str(value)));
 		return arr;
 	}
 
@@ -428,23 +397,25 @@ public final class TomlConfigs {
 		return s == null ? "" : s;
 	}
 
-	private static <T> byte[] canonicalBytes(T model, Class<T> type) {
-		if (type == ServerConfigFieldsV3.class) return SERVER_SCHEMA.canonical(serverToTable((ServerConfigFieldsV3) model, null));
-		if (type == ClientConfigFieldsV3.class) return CLIENT_SCHEMA.canonical(clientToTable((ClientConfigFieldsV3) model));
-		throw new ConfigTools.ConfigException("Unsupported TOML config type: " + type.getSimpleName());
+	private static <T> byte[] canonicalBytes(T model, Kind<T> kind) {
+		kind.prepare().accept(model);
+		return kind.schema().canonical(writeFields(model, null, kind.rows()));
 	}
 
-	private static <T> void writeFresh(Path path, T model, Class<T> type) {
+	private static <T> void writeFresh(Path path, T model, Kind<T> kind) {
 		try {
 			OsPaths.requirePublishableConfig(path);
-			DurableFiles.writeAtomic(path, canonicalBytes(model, type));
+			DurableFiles.writeAtomic(path, canonicalBytes(model, kind));
 		} catch (IOException e) {
 			throw new ConfigTools.ConfigException("Failed to create configuration " + path.toAbsolutePath().normalize(), e);
 		}
 	}
 
-	private static Document parseDocument(Path path, byte[] bytes) {
-		return parse(bytes, "Invalid configuration " + path.getFileName() + " at line ", "");
+	@SuppressWarnings("unchecked")
+	private static <T> Kind<T> kind(Class<T> type) {
+		if (type == ServerConfigFieldsV3.class) return (Kind<T>) SERVER;
+		if (type == ClientConfigFieldsV3.class) return (Kind<T>) CLIENT;
+		throw new ConfigTools.ConfigException("Unsupported TOML config type: " + type.getSimpleName());
 	}
 
 	private static Document parse(byte[] bytes, String prefix, String suffix) {
@@ -466,62 +437,43 @@ public final class TomlConfigs {
 
 	private static Path firstJsonSource(Path canonical) {
 		String name = canonical.getFileName().toString();
-		List<Path> sources;
-		if (name.equals("server.toml")) sources = List.of(canonical.resolveSibling(V4_SERVER_CONFIG_FILE.getFileName()), canonical.resolveSibling(V4_SERVER_CONFIG_ALT_FILE.getFileName()));
-		else if (name.equals("client.toml")) sources = List.of(canonical.resolveSibling(V4_CLIENT_CONFIG_FILE.getFileName()), canonical.resolveSibling(V4_CLIENT_CONFIG_ALT_FILE.getFileName()));
-		else return null;
-		for (Path source : sources) if (Files.isRegularFile(source)) return source;
+		List<String> sources = name.equals("server.toml")
+				? List.of(V4_SERVER_CONFIG_FILE.getFileName().toString(), V4_SERVER_CONFIG_ALT_FILE.getFileName().toString())
+				: name.equals("client.toml") ? List.of(V4_CLIENT_CONFIG_FILE.getFileName().toString(), V4_CLIENT_CONFIG_ALT_FILE.getFileName().toString()) : List.of();
+		for (String source : sources) {
+			Path candidate = canonical.resolveSibling(source);
+			if (Files.isRegularFile(candidate)) return candidate;
+		}
 		return null;
 	}
 
-	private static <T> T migrateLegacyConf(Path canonical, Path confSource, Class<T> type) {
+	private static <T> T migrateLegacyConf(Path canonical, Path confSource, Kind<T> kind) {
 		byte[] bytes;
 		try {
 			bytes = Files.readAllBytes(confSource);
 		} catch (IOException e) {
 			throw new ConfigTools.ConfigException("Failed to read legacy configuration " + confSource.toAbsolutePath().normalize(), e);
 		}
-		JsonObject object = LegacyConfParser.parse(bytes, confSource.getFileName().toString());
-		T model = mapLegacyObject(canonical, confSource, object, type);
-		LOGGER.info("Migrated legacy {} to {}", confSource.getFileName(), canonical.getFileName());
-		return model;
+		return migrate(canonical, confSource, LegacyConfParser.parse(bytes, confSource.getFileName().toString()), kind);
 	}
 
-	private static <T> T migrateJson(Path canonical, Path jsonSource, Class<T> type) {
-		JsonObject object = readJsonObject(jsonSource);
-		T model = mapLegacyObject(canonical, jsonSource, object, type);
-		LOGGER.info("Migrated legacy {} to {}", jsonSource.getFileName(), canonical.getFileName());
-		return model;
+	private static <T> T migrateJson(Path canonical, Path jsonSource, Kind<T> kind) {
+		return migrate(canonical, jsonSource, readJsonObject(jsonSource), kind);
 	}
 
-	@SuppressWarnings("unchecked")
-	private static <T> T mapLegacyObject(Path canonical, Path legacySource, JsonObject object, Class<T> type) {
-		T model;
-		if (type == ServerConfigFieldsV3.class) {
-			model = (T) HumanConfigMigration.mapServer(object);
-		} else if (type == ClientConfigFieldsV3.class) {
-			model = (T) HumanConfigMigration.mapClient(object);
-		} else {
-			throw new ConfigTools.ConfigException("Cannot migrate " + legacySource.getFileName() + " to " + type.getSimpleName());
-		}
-		writeFresh(canonical, model, type);
+	private static <T> T migrate(Path canonical, Path legacySource, JsonObject object, Kind<T> kind) {
+		T model = kind.fromLegacy().apply(object);
+		writeFresh(canonical, model, kind);
 		backupLegacy(legacySource);
+		LOGGER.info("Migrated legacy {} to {}", legacySource.getFileName(), canonical.getFileName());
 		return model;
 	}
 
 	private static JsonObject readJsonObject(Path path) {
-		String text;
 		try {
-			text = Files.readString(path, StandardCharsets.UTF_8);
+			return ConfigTools.parse(Files.readString(path, StandardCharsets.UTF_8), JsonObject.class);
 		} catch (IOException e) {
 			throw new ConfigTools.ConfigException("Failed to read configuration " + path.toAbsolutePath().normalize(), e);
-		}
-		try {
-			JsonElement tree = JsonParser.parseString(text);
-			if (tree == null || !tree.isJsonObject()) throw new ConfigTools.ConfigParseException("Configuration JSON is not an object: " + path.getFileName());
-			return tree.getAsJsonObject();
-		} catch (JsonSyntaxException e) {
-			throw new ConfigTools.ConfigParseException("Invalid JSON for " + path.getFileName(), e);
 		}
 	}
 

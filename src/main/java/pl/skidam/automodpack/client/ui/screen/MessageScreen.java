@@ -4,8 +4,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
@@ -14,11 +17,17 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ScreenImpl;
+import pl.skidam.automodpack.client.ui.ChangeSummary;
 import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
+import pl.skidam.automodpack_core.change.ChangeSet;
+import pl.skidam.automodpack_core.client.Changelogs;
+import pl.skidam.automodpack_core.client.InstalledPacks;
+import pl.skidam.automodpack_core.client.UpdateType;
 import pl.skidam.automodpack_core.screen.FailureRequest;
+import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.utils.ActionAreaLayout;
 import pl.skidam.automodpack_core.utils.UriOpener;
@@ -45,18 +54,18 @@ public class MessageScreen extends VersionedScreen {
 	private final int headingColor;
 	private final List<Function<MessageScreen, Component>> headers;
 	private final Body body;
-	private final List<Row> rows;
+	private final Supplier<List<Row>> rows;
 	private final Runnable onCloseAction;
 	private boolean copied;
 	private int titleTop;
 
-	private MessageScreen(Component heading, int headingColor, List<Function<MessageScreen, Component>> headers, Body body, List<Row> rows, Runnable onCloseAction) {
+	private MessageScreen(Component heading, int headingColor, List<Function<MessageScreen, Component>> headers, Body body, Supplier<List<Row>> rows, Runnable onCloseAction) {
 		super(heading);
 		this.heading = heading;
 		this.headingColor = headingColor;
 		this.headers = List.copyOf(headers);
 		this.body = body;
-		this.rows = List.copyOf(rows);
+		this.rows = rows;
 		this.onCloseAction = onCloseAction;
 	}
 
@@ -66,8 +75,9 @@ public class MessageScreen extends VersionedScreen {
 		int headerLines = 1;
 		for (Function<MessageScreen, Component> header : headers) if (header.apply(this) != null) headerLines++;
 		BodyContent content = body.build(this);
-		ActionRow[] actionRows = new ActionRow[rows.size()];
-		for (int index = 0; index < rows.size(); index++) actionRows[index] = actionRow(rows.get(index).kind(), definitions(rows.get(index)));
+		List<Row> builtRows = rows.get();
+		ActionRow[] actionRows = new ActionRow[builtRows.size()];
+		for (int index = 0; index < builtRows.size(); index++) actionRows[index] = actionRow(builtRows.get(index).kind(), definitions(builtRows.get(index)));
 		DialogLayout layout = layoutDialogWithActions(28, headerLines * LINE_HEIGHT, content.lines().size() * LINE_HEIGHT, 0, actionRows);
 		this.titleTop = layout.titleTop();
 		addActionArea(ActionAreaLayout.FOOTER_RAIL, this.height - 28, actionRows);
@@ -106,6 +116,36 @@ public class MessageScreen extends VersionedScreen {
 		return new BodyContent(screen.panelWidth(BODY), true, lines);
 	}
 
+	/** The one footer/auxiliary row shape and the one per-key button shape; every prompt factory below composes these. */
+	private static Row footer(Button... buttons) {
+		return new Row(ActionAreaLayout.RowKind.FOOTER, List.of(buttons));
+	}
+
+	private static Row auxiliary(Button... buttons) {
+		return new Row(ActionAreaLayout.RowKind.AUXILIARY, List.of(buttons));
+	}
+
+	private static Button button(String key, Runnable action, ActionAreaLayout.Role role) {
+		return new Button(VersionedText.text(key), action, role);
+	}
+
+	private static Component heading(String key) {
+		return VersionedText.text(key).withStyle(ChatFormatting.BOLD);
+	}
+
+	/** Paragraphs separated by one blank line, each wrapped to the dialog body width. */
+	private static Body paragraphs(String... paragraphs) {
+		return screen -> {
+			int width = Math.max(1, screen.panelWidth(BODY) - 8);
+			List<MutableComponent> lines = new ArrayList<>();
+			for (String paragraph : paragraphs) {
+				if (!lines.isEmpty()) lines.add(blankLine());
+				lines.addAll(screen.paragraph(paragraph, width));
+			}
+			return column(screen, lines);
+		};
+	}
+
 	private static BodyContent fullWidth(MessageScreen screen, List<MutableComponent> lines) {
 		int width = Math.max(1, screen.width - 30);
 		return new BodyContent(width, true, lines);
@@ -130,37 +170,20 @@ public class MessageScreen extends VersionedScreen {
 
 	public static MessageScreen offer(Screen parent, Runnable syncModpack, Runnable joinWithout, Runnable cancel) {
 		Once once = new Once();
-		List<Button> footer = List.of(
-				new Button(VersionedText.text("automodpack.back"), once.wrap(cancel), ActionAreaLayout.Role.SECONDARY),
-				new Button(VersionedText.text("automodpack.offer.joinWithout"), once.wrap(() -> {
+		return new Login(heading("automodpack.offer.title"), TextColors.WHITE, List.of(),
+				paragraphs(VersionedText.str("automodpack.offer.serverModpack"), VersionedText.str("automodpack.offer.syncAnytime")),
+				() -> List.of(footer(button("automodpack.back", once.wrap(cancel), ActionAreaLayout.Role.SECONDARY), button("automodpack.offer.joinWithout", once.wrap(() -> {
 					ScreenImpl.setScreen(parent);
 					joinWithout.run();
-				}), ActionAreaLayout.Role.OPTIONAL),
-				new Button(VersionedText.text("automodpack.offer.syncModpack"), once.wrap(syncModpack), ActionAreaLayout.Role.PRIMARY));
-		return new Login(VersionedText.text("automodpack.offer.title").withStyle(ChatFormatting.BOLD), TextColors.WHITE, List.of(), screen -> {
-			int width = Math.max(1, screen.panelWidth(BODY) - 8);
-			List<MutableComponent> lines = new ArrayList<>(screen.paragraph(VersionedText.str("automodpack.offer.serverModpack"), width));
-			lines.add(blankLine());
-			lines.addAll(screen.paragraph(VersionedText.str("automodpack.offer.syncAnytime"), width));
-			return column(screen, lines);
-		}, List.of(new Row(ActionAreaLayout.RowKind.FOOTER, footer)), once.wrap(cancel));
+				}), ActionAreaLayout.Role.OPTIONAL), button("automodpack.offer.syncModpack", once.wrap(syncModpack), ActionAreaLayout.Role.PRIMARY))), once.wrap(cancel));
 	}
 
 	public static MessageScreen originChange(String name, String approvedOrigins, String newOrigin, Runnable allowed, Runnable refused) {
-		List<Button> footer = List.of(
-				new Button(VersionedText.text("automodpack.originChange.refuse"), refused, ActionAreaLayout.Role.SECONDARY),
-				new Button(VersionedText.text("automodpack.originChange.allow"), allowed, ActionAreaLayout.Role.PRIMARY));
-		return new Login(VersionedText.text("automodpack.originChange.title").withStyle(ChatFormatting.BOLD), TextColors.WHITE, List.of(), screen -> {
-			int width = Math.max(1, screen.panelWidth(BODY) - 8);
-			List<MutableComponent> lines = new ArrayList<>(screen.paragraph(VersionedText.str("automodpack.originChange.installed", name, approvedOrigins), width));
-			lines.add(blankLine());
-			lines.addAll(screen.paragraph(VersionedText.str("automodpack.originChange.nowServed", newOrigin), width));
-			lines.add(blankLine());
-			lines.addAll(screen.paragraph(VersionedText.str("automodpack.originChange.explain"), width));
-			lines.add(blankLine());
-			lines.addAll(screen.paragraph(VersionedText.str("automodpack.originChange.remember"), width));
-			return column(screen, lines);
-		}, List.of(new Row(ActionAreaLayout.RowKind.FOOTER, footer)), refused);
+		return new Login(heading("automodpack.originChange.title"), TextColors.WHITE, List.of(),
+				paragraphs(VersionedText.str("automodpack.originChange.installed", name, approvedOrigins), VersionedText.str("automodpack.originChange.nowServed", newOrigin),
+						VersionedText.str("automodpack.originChange.explain"), VersionedText.str("automodpack.originChange.remember")),
+				() -> List.of(footer(button("automodpack.originChange.refuse", refused, ActionAreaLayout.Role.SECONDARY), button("automodpack.originChange.allow", allowed, ActionAreaLayout.Role.PRIMARY))),
+				refused);
 	}
 
 	public static MessageScreen detachedJoin(Screen parent, String modpackName, boolean headMatchesActive, Runnable continueJoin, Runnable syncNow) {
@@ -170,13 +193,10 @@ public class MessageScreen extends VersionedScreen {
 			ScreenImpl.setScreen(parent);
 			continueJoin.run();
 		});
-		List<Button> footer = List.of(
-				new Button(VersionedText.text("automodpack.detached.continueJoin"), continuePlaying, ActionAreaLayout.Role.SECONDARY),
-				new Button(VersionedText.text("automodpack.detached.syncNow"), once.wrap(syncNow), ActionAreaLayout.Role.PRIMARY));
 		List<Function<MessageScreen, Component>> headers = name.isBlank()
 				? List.of()
 				: List.of(screen -> VersionedText.literal(name).withStyle(ChatFormatting.GRAY));
-		return new Login(VersionedText.text("automodpack.detached.title").withStyle(ChatFormatting.BOLD), TextColors.WHITE, headers, screen -> {
+		return new Login(heading("automodpack.detached.title"), TextColors.WHITE, headers, screen -> {
 			int width = Math.max(1, screen.panelWidth(BODY) - 8);
 			List<MutableComponent> lines = new ArrayList<>(screen.paragraph(VersionedText.str("automodpack.detached.localState", name), width));
 			lines.add(blankLine());
@@ -186,7 +206,8 @@ public class MessageScreen extends VersionedScreen {
 			lines.add(blankLine());
 			lines.addAll(screen.paragraph(VersionedText.str("automodpack.detached.syncAnytime"), width));
 			return column(screen, lines);
-		}, List.of(new Row(ActionAreaLayout.RowKind.FOOTER, footer)), continuePlaying);
+		}, () -> List.of(footer(button("automodpack.detached.continueJoin", continuePlaying, ActionAreaLayout.Role.SECONDARY),
+				button("automodpack.detached.syncNow", once.wrap(syncNow), ActionAreaLayout.Role.PRIMARY))), continuePlaying);
 	}
 
 	public static MessageScreen crossVersion(Screen parent, List<String> paragraphs, Runnable onSwitch) {
@@ -197,19 +218,111 @@ public class MessageScreen extends VersionedScreen {
 		List<String> copiedParagraphs = List.copyOf(paragraphs);
 		Once once = new Once();
 		Runnable back = once.wrap(() -> ScreenImpl.setScreen(parent));
-		List<Button> footer = onSwitch == null
-				? List.of(new Button(VersionedText.text("automodpack.back"), back, ActionAreaLayout.Role.PRIMARY))
-				: List.of(new Button(VersionedText.text("automodpack.back"), back, ActionAreaLayout.Role.SECONDARY),
-						new Button(VersionedText.text("automodpack.crossVersion.switch"), once.wrap(onSwitch), ActionAreaLayout.Role.PRIMARY));
-		return new MessageScreen(VersionedText.text(titleKey).withStyle(ChatFormatting.BOLD), TextColors.WHITE, List.of(), screen -> {
-			int width = Math.max(1, screen.panelWidth(BODY) - 8);
+		Row footer = onSwitch == null
+				? footer(button("automodpack.back", back, ActionAreaLayout.Role.PRIMARY))
+				: footer(button("automodpack.back", back, ActionAreaLayout.Role.SECONDARY), button("automodpack.crossVersion.switch", once.wrap(onSwitch), ActionAreaLayout.Role.PRIMARY));
+		return new MessageScreen(heading(titleKey), TextColors.WHITE, List.of(), paragraphs(copiedParagraphs.toArray(String[]::new)), () -> List.of(footer), back);
+	}
+
+	public static MessageScreen restart(UpdateType updateType, Changelogs changelogs) {
+		AtomicReference<Restart> self = new AtomicReference<>();
+		Restart restart = new Restart(VersionedText.text("automodpack.restart." + updateType).withStyle(ChatFormatting.BOLD), changelogs, screen -> self.get().body(),
+				() -> self.get().rows());
+		self.set(restart);
+		return restart;
+	}
+
+	/** The restart prompt: the changelog door, the stale-pack cleanup and the instance timeline sit above the restart pair. */
+	private static final class Restart extends MessageScreen {
+		private final Changelogs changelogs;
+		private final InstalledModpackController controller = new InstalledModpackController();
+		private List<InstalledPacks.Stale> stalePacks = List.of();
+		private boolean stalePacksLoaded;
+		private Future<?> staleLoad;
+
+		private Restart(Component heading, Changelogs changelogs, Body body, Supplier<List<Row>> rows) {
+			super(heading, TextColors.WHITE, List.of(), body, rows, ScreenImpl::multiplayer);
+			this.changelogs = changelogs;
+		}
+
+		@Override
+		protected void init() {
+			super.init();
+			loadStalePacks();
+		}
+
+		/** The stale-pack scan reads storage, so it runs off the render thread; the row appears when the scan lands. */
+		private void loadStalePacks() {
+			if (stalePacksLoaded || staleLoad != null) return;
+			staleLoad = ScreenManager.background(() -> {
+				List<InstalledPacks.Stale> loaded = controller.stalePacks();
+				this.minecraft.execute(() -> {
+					stalePacksLoaded = true;
+					staleLoad = null;
+					stalePacks = loaded;
+					rebuild();
+				});
+			});
+		}
+
+		private List<Row> rows() {
+			ChangeSet.Summary summary = summary();
+			boolean hasChangelogs = changelogs != null
+					&& (summary.addedFiles() > 0 || summary.modifiedFiles() > 0 || summary.removedFiles() > 0 || !changelogs.latestPatchNotes().isBlank());
+			List<Row> rows = new ArrayList<>();
+			if (hasChangelogs) rows.add(auxiliary(button("automodpack.changelog.view", () -> ScreenManager.changelog(changelogs), ActionAreaLayout.Role.OPTIONAL)));
+			if (hasChangelogs && summary.preservedFiles() > 0)
+				rows.add(auxiliary(button("automodpack.management.preservedFilesCount", this::openStateHistory, ActionAreaLayout.Role.OPTIONAL)));
+			if (!stalePacks.isEmpty()) rows.add(auxiliary(button("automodpack.restart.removeStale", () -> controller.offerStalePackRemoval(() -> ScreenImpl.setScreen(this)), ActionAreaLayout.Role.OPTIONAL)));
+			rows.add(footer(button("automodpack.restart.cancel", ScreenImpl::multiplayer, ActionAreaLayout.Role.SECONDARY),
+					new Button(VersionedText.text("automodpack.restart.confirm").withStyle(ChatFormatting.BOLD), () -> Minecraft.getInstance().stop(), ActionAreaLayout.Role.PRIMARY)));
+			return rows;
+		}
+
+		private BodyContent body() {
+			int wrapWidth = Math.max(1, panelWidth(BODY) - 8);
 			List<MutableComponent> lines = new ArrayList<>();
-			for (int index = 0; index < copiedParagraphs.size(); index++) {
-				if (index > 0) lines.add(blankLine());
-				lines.addAll(screen.paragraph(copiedParagraphs.get(index), width));
+			lines.addAll(wrapParagraph(this.font, VersionedText.str("automodpack.restart.description"), wrapWidth));
+			lines.addAll(wrapParagraph(this.font, VersionedText.str("automodpack.restart.secDescription"), wrapWidth));
+			if (changelogs != null) {
+				ChangeSet.Summary summary = summary();
+				boolean hasDiff = summary.addedFiles() > 0 || summary.modifiedFiles() > 0 || summary.removedFiles() > 0 || summary.preservedFiles() > 0 || summary.unsafeFiles() > 0;
+				if (hasDiff) {
+					lines.add(blankLine());
+					lines.addAll(ChangeSummary.diffLines(summary.addedFiles(), summary.modifiedFiles(), summary.removedFiles(), summary.preservedFiles(), summary.unsafeFiles()));
+				}
+				List<String> reasons = changelogs.restartReasons();
+				if (!reasons.isEmpty()) {
+					lines.add(blankLine());
+					lines.addAll(wrapParagraph(this.font, VersionedText.str("automodpack.restart.reasonsTitle"), wrapWidth, ChatFormatting.YELLOW));
+					for (String reason : reasons) {
+						List<String> args = changelogs.restartReasonArgs(reason);
+						lines.addAll(wrapParagraph(this.font, args.isEmpty() ? VersionedText.str("automodpack.restart.reason." + reason) : VersionedText.str("automodpack.restart.reason." + reason, args.toArray()),
+								wrapWidth, ChatFormatting.GRAY));
+					}
+				}
+				if (summary.preservedFiles() > 0) {
+					lines.add(blankLine());
+					lines.addAll(wrapParagraph(this.font, VersionedText.str("automodpack.restart.preservedFiles", summary.preservedFiles()), wrapWidth, ChatFormatting.GRAY));
+				}
+				String notes = changelogs.latestPatchNotes();
+				if (!notes.isBlank()) {
+					lines.add(blankLine());
+					lines.addAll(wrapParagraph(this.font, VersionedText.str("automodpack.patchNotes.latest"), wrapWidth, ChatFormatting.YELLOW));
+					lines.addAll(wrapParagraph(this.font, notes, wrapWidth));
+				}
 			}
-			return column(screen, lines);
-		}, List.of(new Row(ActionAreaLayout.RowKind.FOOTER, footer)), back);
+			return column(this, lines);
+		}
+
+		private ChangeSet.Summary summary() {
+			return changelogs == null ? ChangeSet.empty().summary() : changelogs.changeSet().summary();
+		}
+
+		/** Kept files from this update live on the instance timeline. */
+		private void openStateHistory() {
+			controller.openStateHistory(this, this::rebuild);
+		}
 	}
 
 	public static MessageScreen error(Screen parent, FailureRequest request) {
@@ -218,24 +331,17 @@ public class MessageScreen extends VersionedScreen {
 			ScreenImpl.setScreen(parent);
 			request.retryAction().run();
 		};
+		Button copyDetails = button("automodpack.error.copyDetails", () -> copy(request.diagnosticText()), ActionAreaLayout.Role.OPTIONAL);
 		List<Row> rows = retry == null
-				? List.of(
-						new Row(ActionAreaLayout.RowKind.AUXILIARY, List.of(
-								new Button(VersionedText.text("automodpack.error.openLogs"), MessageScreen::openLogs, ActionAreaLayout.Role.OPTIONAL),
-								new Button(VersionedText.text("automodpack.error.copyDetails"), () -> copy(request.diagnosticText()), ActionAreaLayout.Role.OPTIONAL))),
-						new Row(ActionAreaLayout.RowKind.FOOTER, List.of(new Button(VersionedText.text("automodpack.back"), back, ActionAreaLayout.Role.SECONDARY))))
-				: List.of(
-						new Row(ActionAreaLayout.RowKind.AUXILIARY, List.of(
-								new Button(VersionedText.text("automodpack.error.retry"), retry, ActionAreaLayout.Role.PRIMARY),
-								new Button(VersionedText.text("automodpack.error.openLogs"), MessageScreen::openLogs, ActionAreaLayout.Role.OPTIONAL))),
-						new Row(ActionAreaLayout.RowKind.FOOTER, List.of(
-								new Button(VersionedText.text("automodpack.back"), back, ActionAreaLayout.Role.SECONDARY),
-								new Button(VersionedText.text("automodpack.error.copyDetails"), () -> copy(request.diagnosticText()), ActionAreaLayout.Role.OPTIONAL))));
+				? List.of(auxiliary(button("automodpack.error.openLogs", MessageScreen::openLogs, ActionAreaLayout.Role.OPTIONAL), copyDetails),
+						footer(button("automodpack.back", back, ActionAreaLayout.Role.SECONDARY)))
+				: List.of(auxiliary(button("automodpack.error.retry", retry, ActionAreaLayout.Role.PRIMARY), button("automodpack.error.openLogs", MessageScreen::openLogs, ActionAreaLayout.Role.OPTIONAL)),
+						footer(button("automodpack.back", back, ActionAreaLayout.Role.SECONDARY), copyDetails));
 		List<Function<MessageScreen, Component>> headers = List.of(
 				screen -> screen.copied ? VersionedText.text("automodpack.error.copied").withStyle(ChatFormatting.GREEN) : null,
 				screen -> VersionedText.text("automodpack.error.category", VersionedText.text(request.category().translationKey())).withStyle(ChatFormatting.GRAY));
 		return new MessageScreen(VersionedText.text("automodpack.error.titleLine", VersionedText.str("automodpack.error")).withStyle(ChatFormatting.RED), TextColors.WHITE, headers,
-				screen -> fullWidth(screen, errorBody(screen, Math.max(1, screen.width - 30), request)), rows, back);
+				screen -> fullWidth(screen, errorBody(screen, Math.max(1, screen.width - 30), request)), () -> rows, back);
 	}
 
 	private static List<MutableComponent> errorBody(MessageScreen screen, int width, FailureRequest request) {
@@ -251,12 +357,10 @@ public class MessageScreen extends VersionedScreen {
 				screen -> VersionedText.literal(origin).withStyle(ChatFormatting.YELLOW, ChatFormatting.BOLD),
 				screen -> screen.copied ? VersionedText.text("automodpack.error.copied").withStyle(ChatFormatting.GREEN) : null);
 		List<Row> rows = List.of(
-				new Row(ActionAreaLayout.RowKind.AUXILIARY, List.of(
-						new Button(VersionedText.text("automodpack.error.copyDetails"),
-								() -> copy("Origin: " + origin + "\nExpected fingerprint: " + expectedFingerprint + "\nPresented fingerprint: " + presentedFingerprint), ActionAreaLayout.Role.OPTIONAL),
-						new Button(VersionedText.text("automodpack.learnmore"), () -> UriOpener.openUri(SECURITY_DOCS_URL + "#certificate-mismatch"), ActionAreaLayout.Role.OPTIONAL))),
-				new Row(ActionAreaLayout.RowKind.FOOTER, List.of(new Button(VersionedText.text("automodpack.back"), back, ActionAreaLayout.Role.SECONDARY))));
-		return new MessageScreen(VersionedText.text("automodpack.pinMismatch.title").withStyle(ChatFormatting.BOLD), TextColors.LIGHT_RED, headers, screen -> {
+				auxiliary(button("automodpack.error.copyDetails", () -> copy("Origin: " + origin + "\nExpected fingerprint: " + expectedFingerprint + "\nPresented fingerprint: " + presentedFingerprint),
+						ActionAreaLayout.Role.OPTIONAL), button("automodpack.learnmore", () -> UriOpener.openUri(SECURITY_DOCS_URL + "#certificate-mismatch"), ActionAreaLayout.Role.OPTIONAL)),
+				footer(button("automodpack.back", back, ActionAreaLayout.Role.SECONDARY)));
+		return new MessageScreen(heading("automodpack.pinMismatch.title"), TextColors.LIGHT_RED, headers, screen -> {
 			int width = Math.max(1, screen.panelWidth(BODY) - 8);
 			List<MutableComponent> lines = new ArrayList<>(screen.paragraph(VersionedText.str("automodpack.pinMismatch.happened", origin), width));
 			lines.add(blankLine());
@@ -271,7 +375,7 @@ public class MessageScreen extends VersionedScreen {
 			lines.add(blankLine());
 			lines.addAll(screen.paragraph(VersionedText.str("automodpack.pinMismatch.dont"), width, ChatFormatting.RED));
 			return column(screen, lines);
-		}, rows, back);
+		}, () -> rows, back);
 	}
 
 	private static MessageScreen currentMessageScreen() {
@@ -294,7 +398,7 @@ public class MessageScreen extends VersionedScreen {
 
 	/** The prompts that sit on a live login query; ScreenImpl.isReturnTarget must never restore them. */
 	public static final class Login extends MessageScreen implements LoginGate {
-		private Login(Component heading, int headingColor, List<Function<MessageScreen, Component>> headers, Body body, List<Row> rows, Runnable onCloseAction) {
+		private Login(Component heading, int headingColor, List<Function<MessageScreen, Component>> headers, Body body, Supplier<List<Row>> rows, Runnable onCloseAction) {
 			super(heading, headingColor, headers, body, rows, onCloseAction);
 		}
 	}

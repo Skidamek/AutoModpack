@@ -97,20 +97,18 @@ public final class ContentHistoryScreen extends VersionedScreen {
 	private RowListWidget.Row row(JournalEntry entry, int width) {
 		List<MutableComponent> lines = new ArrayList<>();
 		String updated = VersionedText.str("automodpack.history.updated", UiFormat.formatInstant(entry.createdAt()));
-		MutableComponent header = VersionedText.literal(truncateToWidth(this.font, updated, width)).withStyle(ChatFormatting.GRAY);
-		if (isCurrent(entry)) {
-			MutableComponent badge = VersionedText.literal(VersionedText.str("automodpack.history.current") + " · ").withStyle(ChatFormatting.GREEN);
-			badge.append(VersionedText.literal(truncateToWidth(this.font, updated, width - this.font.width(badge))).withStyle(ChatFormatting.GRAY));
-			header = badge;
-		} else if (restore != null && restorableSeqs.contains(entry.seq())) {
-			MutableComponent badge = VersionedText.literal(VersionedText.str("automodpack.history.hadThis") + " · ").withStyle(ChatFormatting.YELLOW);
+		String badgeKey = isCurrent(entry) ? "automodpack.history.current" : restore != null && restorableSeqs.contains(entry.seq()) ? "automodpack.history.hadThis" : null;
+		MutableComponent header;
+		if (badgeKey != null) {
+			MutableComponent badge = VersionedText.literal(VersionedText.str(badgeKey) + " · ").withStyle(isCurrent(entry) ? ChatFormatting.GREEN : ChatFormatting.YELLOW);
 			badge.append(VersionedText.literal(truncateToWidth(this.font, updated, width - this.font.width(badge))).withStyle(ChatFormatting.GRAY));
 			header = badge;
 		} else if (restore != null) {
 			String badge = " · " + VersionedText.str("automodpack.history.notRestorable");
-			MutableComponent marked = VersionedText.literal(truncateToWidth(this.font, updated, width - this.font.width(badge))).withStyle(ChatFormatting.GRAY);
-			marked.append(VersionedText.literal(badge).withStyle(ChatFormatting.DARK_GRAY));
-			header = marked;
+			header = VersionedText.literal(truncateToWidth(this.font, updated, width - this.font.width(badge))).withStyle(ChatFormatting.GRAY);
+			header.append(VersionedText.literal(badge).withStyle(ChatFormatting.DARK_GRAY));
+		} else {
+			header = VersionedText.literal(truncateToWidth(this.font, updated, width)).withStyle(ChatFormatting.GRAY);
 		}
 		lines.add(header);
 		if (entry.notes().isBlank()) {

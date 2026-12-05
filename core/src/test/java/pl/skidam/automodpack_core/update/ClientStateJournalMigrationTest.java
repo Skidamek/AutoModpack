@@ -122,7 +122,7 @@ class ClientStateJournalMigrationTest {
 		List<Snapshot> migrated = new ArrayList<>(lines.size());
 		for (ClientStorageJsons.SnapshotFields fields : lines) {
 			InstanceTree tree = InstanceTree.readRc7(storage, fields.treeSha1);
-			migrated.add(new Snapshot(fields.seq, ClientStateJournal.NO_PARENT, tree.sha1(), Kind.valueOf(fields.kind), fields.modpackId, fields.transactionId, Instant.parse(fields.createdAt), tree));
+			migrated.add(new Snapshot(fields.seq, Kind.valueOf(fields.kind), fields.modpackId, fields.transactionId, Instant.parse(fields.createdAt), tree));
 		}
 		ClientStorage referenceStorage = TestDataRoot.open(referenceRoot.resolve("game"), referenceRoot.resolve("data"));
 		ClientStateJournal.open(referenceStorage).replaceAll(migrated);

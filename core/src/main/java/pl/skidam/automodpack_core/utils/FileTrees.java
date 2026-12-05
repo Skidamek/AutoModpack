@@ -100,13 +100,6 @@ public final class FileTrees {
 			throw new IOException("Managed " + description + " is not a directory: " + directory);
 	}
 
-	/** Requires a non-symbolic-link regular file. */
-	public static Path requireRegularFile(Path file, String description) throws IOException {
-		requireNoSymbolicLink(file, description);
-		if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException(description + " is not a regular file: " + file);
-		return file;
-	}
-
 	/** Requires a non-symbolic-link directory. */
 	public static void requireDirectory(Path directory, String description) throws IOException {
 		requireNoSymbolicLink(directory, description);
@@ -217,17 +210,9 @@ public final class FileTrees {
 			return new Confinement(root, RootTrust.MANAGED, Set.of());
 		}
 
-		public static Confinement under(Path root, RootTrust trust) {
-			return new Confinement(root, trust, Set.of());
-		}
-
 		/** A confinement where the root and the named player-owned directories may themselves be a redirect. */
 		public static Confinement under(Path root, RootTrust trust, Collection<Path> trustedRedirects) {
 			return new Confinement(root, trust, trustedRedirects);
-		}
-
-		public Path root() {
-			return root;
 		}
 
 		/** Resolves a root-relative path, proving unvisited directory prefixes and always checking the leaf. */

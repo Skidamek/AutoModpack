@@ -220,11 +220,11 @@ public class ChangeBrowserScreen extends VersionedScreen {
 		fillFilter(contentDropdown, VersionedText.text("automodpack.browser.contentFilter",
 				selectedContent.isBlank() ? VersionedText.str("automodpack.browser.all") : VersionedText.str("automodpack.browser.content." + selectedContent)), contentIds,
 				id -> id.isBlank() ? VersionedText.text("automodpack.browser.all") : VersionedText.text("automodpack.browser.content." + id), selectedContent, this::pickContent);
-		if (groupDropdown != null) groupDropdown.active = !groupIds().isEmpty();
-		List<String> groupIds = new ArrayList<>();
-		groupIds.add("");
 		List<String> sortedGroups = new ArrayList<>(groupIds());
 		sortedGroups.sort(Comparator.comparing(this::groupName, String.CASE_INSENSITIVE_ORDER));
+		if (groupDropdown != null) groupDropdown.active = !sortedGroups.isEmpty();
+		List<String> groupIds = new ArrayList<>();
+		groupIds.add("");
 		groupIds.addAll(sortedGroups);
 		fillFilter(groupDropdown, VersionedText.text("automodpack.browser.groupFilter",
 				selectedGroup.isBlank() ? VersionedText.str("automodpack.browser.allGroups") : groupName(selectedGroup)), groupIds,
@@ -367,7 +367,8 @@ public class ChangeBrowserScreen extends VersionedScreen {
 	private void resolveCachedReferences() {
 		if (cacheLookupStarted) return;
 		cacheLookupStarted = true;
-		if (!hasAnyHash()) {
+		Map<String, String> writtenHashes = writtenHashes();
+		if (writtenHashes.isEmpty()) {
 			referencesResolved = true;
 			return;
 		}
@@ -377,7 +378,7 @@ public class ChangeBrowserScreen extends VersionedScreen {
 					ModFileCache mods = ModFileCache.open(storage.modCacheFile())) {
 				ChangeSet referenced = PlatformReferences.withCachedReferences(changes, platform);
 				ChangeSet referencedAll = allChanges == null ? null : PlatformReferences.withCachedReferences(allChanges, platform);
-				Map<String, String> labels = resolveFileLabels(referenced, referencedAll, storage, mods, platform);
+				Map<String, String> labels = resolveFileLabels(writtenHashes, storage, mods, platform);
 				this.minecraft.execute(() -> {
 					referencesResolved = true;
 					if (closed) return;
@@ -404,35 +405,31 @@ public class ChangeBrowserScreen extends VersionedScreen {
 		});
 	}
 
-	private static Map<String, String> resolveFileLabels(ChangeSet changes, ChangeSet allChanges, ClientStorage storage, ModFileCache mods, PlatformCache platform) {
-		Set<String> hashes = new HashSet<>();
+	/** The written hash of every change, by logical path; the one walk the label lookup and the reference rewrite share. */
+	private Map<String, String> writtenHashes() {
+		Map<String, String> hashes = new HashMap<>();
 		if (changes != null) collectHashes(changes, hashes);
 		if (allChanges != null) collectHashes(allChanges, hashes);
-		if (hashes.isEmpty()) return Map.of();
-		Map<String, PlatformCache.Record> records = platform.getAll(hashes);
+		return hashes;
+	}
+
+	private static void collectHashes(ChangeSet changes, Map<String, String> hashes) {
+		for (ChangeSet.Change change : changes.changes()) {
+			String hash = writtenHash(change);
+			if (hash != null) hashes.putIfAbsent(change.logicalPath(), hash);
+		}
+	}
+
+	private static Map<String, String> resolveFileLabels(Map<String, String> writtenHashes, ClientStorage storage, ModFileCache mods, PlatformCache platform) {
+		Map<String, PlatformCache.Record> records = platform.getAll(new HashSet<>(writtenHashes.values()));
 		Map<String, String> labels = new HashMap<>();
-		if (changes != null) collectLabels(changes, storage, mods, records, labels);
-		if (allChanges != null) collectLabels(allChanges, storage, mods, records, labels);
+		for (Map.Entry<String, String> entry : writtenHashes.entrySet()) {
+			if (!JarUtils.hasJarExtension(entry.getKey())) continue;
+			String label = modLabel(mods.getCachedInspectionOrNull(entry.getValue(), storage.gamePath(entry.getKey())));
+			if (label == null) label = storefrontLabel(records.get(entry.getValue()));
+			if (label != null) labels.putIfAbsent(entry.getKey(), label);
+		}
 		return Map.copyOf(labels);
-	}
-
-	private static void collectHashes(ChangeSet changes, Set<String> hashes) {
-		for (ChangeSet.Change change : changes.changes()) {
-			if (!JarUtils.hasJarExtension(change.logicalPath())) continue;
-			String hash = writtenHash(change);
-			if (hash != null) hashes.add(hash);
-		}
-	}
-
-	private static void collectLabels(ChangeSet changes, ClientStorage storage, ModFileCache mods, Map<String, PlatformCache.Record> records, Map<String, String> labels) {
-		for (ChangeSet.Change change : changes.changes()) {
-			if (!JarUtils.hasJarExtension(change.logicalPath())) continue;
-			String hash = writtenHash(change);
-			if (hash == null) continue;
-			String label = modLabel(mods.getCachedInspectionOrNull(hash, storage.gamePath(change.logicalPath())));
-			if (label == null) label = storefrontLabel(records.get(hash));
-			if (label != null) labels.putIfAbsent(change.logicalPath(), label);
-		}
 	}
 
 	private static String writtenHash(ChangeSet.Change change) {
@@ -463,17 +460,6 @@ public class ChangeBrowserScreen extends VersionedScreen {
 
 	private static String stripJar(String fileName) {
 		return fileName.toLowerCase(Locale.ROOT).endsWith(".jar") ? fileName.substring(0, fileName.length() - 4) : fileName;
-	}
-
-	private boolean hasAnyHash() {
-		return hasAnyHash(changes) || allChanges != null && hasAnyHash(allChanges);
-	}
-
-	private static boolean hasAnyHash(ChangeSet changes) {
-		for (ChangeSet.Change change : changes.changes())
-			for (ChangeSet.Occurrence occurrence : change.occurrences())
-				if (occurrence.beforeHash() != null || occurrence.afterHash() != null) return true;
-		return false;
 	}
 
 	/** A jar whose every occurrence lacks a platform reference: no Modrinth or CurseForge page is recorded for it. */

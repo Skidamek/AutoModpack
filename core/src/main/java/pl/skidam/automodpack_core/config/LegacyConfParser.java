@@ -1,6 +1,7 @@
 package pl.skidam.automodpack_core.config;
 
 import java.nio.charset.StandardCharsets;
+import java.util.regex.Pattern;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -16,6 +17,7 @@ import com.google.gson.JsonPrimitive;
  */
 final class LegacyConfParser {
 	private static final int MAX_DEPTH = 255;
+	private static final Pattern NUMBER_LITERAL = Pattern.compile("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?");
 	private static final boolean[] START_EXCLUDED = asciiSet('\t', '\n', '\r', ' ', '{', '}', '[', ']', ',', '"', '#', '$', '+', '=', '\\', '@', '^', '&', '`', ':');
 	private static final boolean[] VALUE_EXCLUDED = asciiSet('\t', '\n', '\r', ' ', '{', '}', '[', ']', ',', '"', '#', '$', '\\', '@', '^', '&', '`');
 
@@ -44,78 +46,38 @@ final class LegacyConfParser {
 			if (pos < len) throw error(fileName, "unexpected trailing content");
 			return root;
 		}
-		if (s.charAt(pos) == '[') {
-			throw error(fileName, "root must be an object, not an array");
-		}
-		return parseMembers(fileName, '\0');
+		if (s.charAt(pos) == '[') throw error(fileName, "root must be an object, not an array");
+		return (JsonObject) parseContainer(fileName, '\0', false, true);
 	}
 
 	private JsonObject parseObject(String fileName) {
-		if (++depth > MAX_DEPTH) throw error(fileName, "nesting exceeds " + MAX_DEPTH);
-		pos++; // '{'
-		JsonObject obj = parseMembers(fileName, '}');
-		if (pos >= len || s.charAt(pos) != '}') throw error(fileName, "unterminated object");
-		pos++; // '}'
-		depth--;
-		return obj;
+		return (JsonObject) parseContainer(fileName, '}', false, false);
 	}
 
-	private JsonObject parseMembers(String fileName, char closer) {
-		JsonObject obj = new JsonObject();
+	private JsonArray parseArray(String fileName) {
+		return (JsonArray) parseContainer(fileName, ']', true, false);
+	}
+
+	private JsonElement parseContainer(String fileName, char closer, boolean array, boolean root) {
+		if (!root) {
+			if (++depth > MAX_DEPTH) throw error(fileName, "nesting exceeds " + MAX_DEPTH);
+			pos++; // opener
+		}
+		JsonObject obj = array ? null : new JsonObject();
+		JsonArray arr = array ? new JsonArray() : null;
 		boolean first = true;
 		boolean afterComma = false;
 		while (true) {
 			boolean sawNewline = skipTrivia();
 			if (pos >= len) {
-				if (closer == '\0') return obj;
-				throw error(fileName, "unterminated object");
+				if (root) return obj;
+				throw error(fileName, array ? "unterminated array" : "unterminated object");
 			}
 			char c = s.charAt(pos);
-			if (closer != '\0' && c == closer) return obj;
-			if (c == ',') {
-				if (first || afterComma) throw error(fileName, "unexpected ','");
-				pos++;
-				afterComma = true;
-				continue;
-			}
-			if (!first && !afterComma && !sawNewline) {
-				throw error(fileName, "expected newline or ',' between entries");
-			}
-			String key = parseKey(fileName);
-			skipTrivia();
-			if (pos >= len) throw error(fileName, "expected ':' or '{' after key '" + key + "'");
-			char sep = s.charAt(pos);
-			JsonElement value;
-			if (sep == ':') {
-				pos++;
-				skipTrivia();
-				value = parseValue(fileName);
-			} else if (sep == '{') {
-				value = parseObject(fileName);
-			} else {
-				throw error(fileName, "expected ':' or '{' after key '" + key + "'");
-			}
-			if (obj.has(key)) throw error(fileName, "duplicate key '" + key + "'");
-			obj.add(key, value);
-			first = false;
-			afterComma = false;
-		}
-	}
-
-	private JsonArray parseArray(String fileName) {
-		if (++depth > MAX_DEPTH) throw error(fileName, "nesting exceeds " + MAX_DEPTH);
-		pos++; // '['
-		JsonArray arr = new JsonArray();
-		boolean first = true;
-		boolean afterComma = false;
-		while (true) {
-			boolean sawNewline = skipTrivia();
-			if (pos >= len) throw error(fileName, "unterminated array");
-			char c = s.charAt(pos);
-			if (c == ']') {
+			if (!root && c == closer) {
 				pos++;
 				depth--;
-				return arr;
+				return array ? arr : obj;
 			}
 			if (c == ',') {
 				if (first || afterComma) throw error(fileName, "unexpected ','");
@@ -123,10 +85,27 @@ final class LegacyConfParser {
 				afterComma = true;
 				continue;
 			}
-			if (!first && !afterComma && !sawNewline) {
-				throw error(fileName, "expected newline or ',' between array elements");
+			if (!first && !afterComma && !sawNewline) throw error(fileName, array ? "expected newline or ',' between array elements" : "expected newline or ',' between entries");
+			if (array) {
+				arr.add(parseValue(fileName));
+			} else {
+				String key = parseKey(fileName);
+				skipTrivia();
+				if (pos >= len) throw error(fileName, "expected ':' or '{' after key '" + key + "'");
+				char sep = s.charAt(pos);
+				JsonElement value;
+				if (sep == ':') {
+					pos++;
+					skipTrivia();
+					value = parseValue(fileName);
+				} else if (sep == '{') {
+					value = parseObject(fileName);
+				} else {
+					throw error(fileName, "expected ':' or '{' after key '" + key + "'");
+				}
+				if (obj.has(key)) throw error(fileName, "duplicate key '" + key + "'");
+				obj.add(key, value);
 			}
-			arr.add(parseValue(fileName));
 			first = false;
 			afterComma = false;
 		}
@@ -279,26 +258,7 @@ final class LegacyConfParser {
 	}
 
 	private static boolean isNumberLiteral(String s) {
-		int i = 0;
-		int n = s.length();
-		if (i < n && s.charAt(i) == '-') i++;
-		if (i >= n) return false;
-		char c = s.charAt(i);
-		if (c == '0') i++;
-		else if (c >= '1' && c <= '9') while (i < n && s.charAt(i) >= '0' && s.charAt(i) <= '9') i++;
-		else return false;
-		if (i < n && s.charAt(i) == '.') {
-			i++;
-			if (i >= n || s.charAt(i) < '0' || s.charAt(i) > '9') return false;
-			while (i < n && s.charAt(i) >= '0' && s.charAt(i) <= '9') i++;
-		}
-		if (i < n && (s.charAt(i) == 'e' || s.charAt(i) == 'E')) {
-			i++;
-			if (i < n && (s.charAt(i) == '+' || s.charAt(i) == '-')) i++;
-			if (i >= n || s.charAt(i) < '0' || s.charAt(i) > '9') return false;
-			while (i < n && s.charAt(i) >= '0' && s.charAt(i) <= '9') i++;
-		}
-		return i == n;
+		return NUMBER_LITERAL.matcher(s).matches();
 	}
 
 	private static boolean[] asciiSet(char... chars) {

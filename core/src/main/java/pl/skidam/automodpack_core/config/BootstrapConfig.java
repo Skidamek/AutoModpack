@@ -49,10 +49,6 @@ public final class BootstrapConfig {
 		return AddressHelpers.parseEndpoint(AddressHelpers.formatAddress(AddressHelpers.format(host, port)));
 	}
 
-	public static ConnectionJsons.KnownHostsBootstrapFields pin(InetSocketAddress origin, String fingerprint) {
-		return pin(origin, fingerprint, null);
-	}
-
 	public static ConnectionJsons.KnownHostsBootstrapFields pin(InetSocketAddress origin, String fingerprint, String serverName) {
 		Validated validated = validate(fields(origin, fingerprint, null, null, null, null, serverName));
 		return fields(validated.origin(), validated.fingerprint(), null, null, null, null, validated.serverName());
@@ -71,16 +67,11 @@ public final class BootstrapConfig {
 
 	private static ConnectionJsons.KnownHostsBootstrapFields fields(InetSocketAddress origin, String fingerprint, String modpackId, InetSocketAddress endpoint,
 			ModpackConnectionMode connectionMode, String secret, String serverName) {
-		return fields(AddressHelpers.formatAddress(origin), fingerprint, modpackId, endpoint == null ? null : AddressHelpers.formatAddress(endpoint), connectionMode, secret, serverName);
-	}
-
-	private static ConnectionJsons.KnownHostsBootstrapFields fields(String origin, String fingerprint, String modpackId, String endpoint, ModpackConnectionMode connectionMode,
-			String secret, String serverName) {
 		ConnectionJsons.KnownHostsBootstrapFields fields = new ConnectionJsons.KnownHostsBootstrapFields();
-		fields.origin = origin;
+		fields.origin = AddressHelpers.formatAddress(origin);
 		fields.fingerprint = fingerprint;
 		fields.modpackId = modpackId;
-		fields.endpoint = endpoint;
+		fields.endpoint = endpoint == null ? null : AddressHelpers.formatAddress(endpoint);
 		fields.connectionMode = connectionMode;
 		fields.secret = secret;
 		fields.serverName = serverName;
@@ -88,9 +79,7 @@ public final class BootstrapConfig {
 	}
 
 	private static String normalizeServerName(String serverName) {
-		if (serverName == null || serverName.isBlank()) return null;
-		String trimmed = serverName.trim();
-		return trimmed.isEmpty() ? null : trimmed;
+		return serverName == null || serverName.isBlank() ? null : serverName.trim();
 	}
 
 	public record Validated(InetSocketAddress origin, String fingerprint, String modpackId, InetSocketAddress endpoint, ModpackConnectionMode connectionMode, String secret,

@@ -52,7 +52,6 @@ public final class PackConfirmScreen extends VersionedScreen {
 	private final Runnable laterContinue;
 	private final Runnable laterCancel;
 	private final Countdown countdown = new Countdown(TIMER_SECONDS);
-	private final List<String> unverifiedPaths = new ArrayList<>();
 	private final List<UnverifiedJarList.UnverifiedFile> unverifiedFiles = new ArrayList<>();
 	private boolean keepExistingMods;
 	private boolean launchWrites;
@@ -115,7 +114,7 @@ public final class PackConfirmScreen extends VersionedScreen {
 		super.init();
 		originFull = firstInstall ? welcome.origin() : "";
 		refreshUnverifiedFiles();
-		if (unverified && !unverifiedPaths.isEmpty()) countdown.restart();
+		if (unverified && !unverifiedFiles.isEmpty()) countdown.restart();
 		else countdown.finish();
 
 		headerTitle = this.title.getString();
@@ -201,16 +200,13 @@ public final class PackConfirmScreen extends VersionedScreen {
 	}
 
 	private void refreshUnverifiedFiles() {
-		List<String> currentPaths = unverifiedJarPaths();
-		unverifiedPaths.clear();
-		unverifiedPaths.addAll(currentPaths);
 		unverifiedFiles.clear();
-		for (String path : currentPaths) unverifiedFiles.add(new UnverifiedJarList.UnverifiedFile(path, PackConfirmCopy.selectedJarSize(target(), path)));
+		for (String path : unverifiedJarPaths()) unverifiedFiles.add(new UnverifiedJarList.UnverifiedFile(path, PackConfirmCopy.selectedJarSize(target(), path)));
 	}
 
 	private void updatePrimaryButton() {
 		if (primaryButton == null) return;
-		boolean locked = unverified && !unverifiedPaths.isEmpty() && countdown.running();
+		boolean locked = unverified && !unverifiedFiles.isEmpty() && countdown.running();
 		primaryButton.active = !locked;
 		if (locked) {
 			primaryButton.setMessage(primaryBaseLabel.copy().append(" (" + countdown.secondsRemaining() + "s)"));
@@ -255,7 +251,7 @@ public final class PackConfirmScreen extends VersionedScreen {
 
 		List<MutableComponent> warningLines = new ArrayList<>();
 		int jars = PackConfirmCopy.selectedJarCount(target());
-		warningLines.addAll(wrapParagraph(this.font, PackConfirmCopy.unverifiedCount(unverifiedPaths.size(), jars), wrapWidth, ChatFormatting.RED));
+		warningLines.addAll(wrapParagraph(this.font, PackConfirmCopy.unverifiedCount(unverifiedFiles.size(), jars), wrapWidth, ChatFormatting.RED));
 		if (!unreachableProviders().isEmpty()) {
 			warningLines.add(blankLine());
 			warningLines.addAll(wrapParagraph(this.font, PackConfirmCopy.unreachableNotice(unreachableProviders()), wrapWidth, ChatFormatting.YELLOW));
@@ -307,7 +303,7 @@ public final class PackConfirmScreen extends VersionedScreen {
 
 	private void confirm() {
 		if (finished) return;
-		if (unverified && !unverifiedPaths.isEmpty() && countdown.running()) return;
+		if (unverified && !unverifiedFiles.isEmpty() && countdown.running()) return;
 		if (firstInstall) {
 			if (!actions.reviewActive().getAsBoolean()) return;
 			finished = true;

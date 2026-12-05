@@ -239,19 +239,23 @@ public final class ClientStateFiles {
 
 	/** Publishes the pointer for what the client now runs, keeping the pack's current detachment. */
 	void writeActive(PackDocument document, SelectionIntent applied) throws IOException {
-		writeActive(applied, activeBase(document));
+		ClientStorageJsons.ClientGenerationStateFields state = activeBase(document);
+		state.selection = SelectionJsons.SelectionFields.from(Objects.requireNonNull(applied, "applied selection"));
+		update(fields -> fields.active = state);
 	}
 
 	/** Publishes a generation with the detachment chosen by an explicit state transition. */
 	void writeActive(PackDocument document, SelectionIntent applied, boolean detached) throws IOException {
 		ClientStorageJsons.ClientGenerationStateFields state = activeBase(document);
 		state.detached = detached;
-		writeActive(applied, state);
+		state.selection = SelectionJsons.SelectionFields.from(Objects.requireNonNull(applied, "applied selection"));
+		update(fields -> fields.active = state);
 	}
 
 	/** Stages a pointer with no recorded selection: the pre-split shape, whose applied answer falls back to the store. */
 	void writeActive(PackDocument document) throws IOException {
-		publishActive(activeBase(document));
+		ClientStorageJsons.ClientGenerationStateFields state = activeBase(document);
+		update(fields -> fields.active = state);
 	}
 
 	/** Clears the pointer: the client runs no active pack. */
@@ -271,12 +275,7 @@ public final class ClientStateFiles {
 		ClientStorageJsons.ClientGenerationStateFields state = readActive();
 		if (state == null || !state.modpackId.equals(normalizedModpackId) || state.detached == detached) return;
 		state.detached = detached;
-		publishActive(state);
-	}
-
-	private void writeActive(SelectionIntent applied, ClientStorageJsons.ClientGenerationStateFields state) throws IOException {
-		state.selection = SelectionJsons.SelectionFields.from(Objects.requireNonNull(applied, "applied selection"));
-		publishActive(state);
+		update(fields -> fields.active = state);
 	}
 
 	private ClientStorageJsons.ClientGenerationStateFields activeBase(PackDocument document) throws IOException {
@@ -290,10 +289,6 @@ public final class ClientStateFiles {
 		state.createdAt = document.createdAt().toString();
 		state.detached = currentDetachmentFor(state.modpackId);
 		return state;
-	}
-
-	private void publishActive(ClientStorageJsons.ClientGenerationStateFields state) throws IOException {
-		update(fields -> fields.active = state);
 	}
 
 	/** What one read hands out: a top-level copy of the cached document, so no reader can edit another's answer. */
@@ -324,12 +319,7 @@ public final class ClientStateFiles {
 	/** Lenient read for rebuildable guards/indexes: missing or corrupt content reads as empty. */
 	ClientStorageJsons.ClientRuntimeFields readRuntimeLenient() {
 		try {
-			ClientStorageJsons.ClientRuntimeFields fields = ConfigTools.COMPACT.fromJson(Files.readString(runtimeFile, StandardCharsets.UTF_8),
-					ClientStorageJsons.ClientRuntimeFields.class);
-			if (fields == null || fields.schemaVersion != 1) return new ClientStorageJsons.ClientRuntimeFields();
-			if (fields.relaunchedTrees == null) fields.relaunchedTrees = List.of();
-			if (fields.generatedCopies == null) fields.generatedCopies = List.of();
-			return fields;
+			return parseRuntime(Files.readString(runtimeFile, StandardCharsets.UTF_8));
 		} catch (NoSuchFileException missing) {
 			return new ClientStorageJsons.ClientRuntimeFields();
 		} catch (IOException | JsonParseException | IllegalStateException e) {
@@ -373,14 +363,19 @@ public final class ClientStateFiles {
 				throw new ProjectionMarker.UnreadableException("Client runtime state is missing beside the temporary of an interrupted replace: " + runtimeFile, missing);
 			return new ClientStorageJsons.ClientRuntimeFields();
 		}
-		ClientStorageJsons.ClientRuntimeFields fields;
+		return parseRuntime(text);
+	}
+
+	/** Parses one runtime document; the projection marker read is strict here because its dirty bit is not rebuildable. */
+	private ClientStorageJsons.ClientRuntimeFields parseRuntime(String text) throws IOException {
+		JsonObject runtime;
 		try {
-			JsonObject runtime = ConfigTools.COMPACT.fromJson(text, JsonObject.class);
+			runtime = ConfigTools.COMPACT.fromJson(text, JsonObject.class);
 			ProjectionMarker.fromRuntime(runtime, runtimeFile);
-			fields = ConfigTools.COMPACT.fromJson(runtime, ClientStorageJsons.ClientRuntimeFields.class);
 		} catch (JsonParseException | IllegalStateException e) {
 			throw new ProjectionMarker.UnreadableException("Client runtime state is unreadable: " + runtimeFile, e);
 		}
+		ClientStorageJsons.ClientRuntimeFields fields = ConfigTools.COMPACT.fromJson(runtime, ClientStorageJsons.ClientRuntimeFields.class);
 		if (fields == null || fields.schemaVersion != 1) throw new ProjectionMarker.UnreadableException("Client runtime state is invalid: " + runtimeFile, null);
 		if (fields.relaunchedTrees == null) fields.relaunchedTrees = List.of();
 		if (fields.generatedCopies == null) fields.generatedCopies = List.of();

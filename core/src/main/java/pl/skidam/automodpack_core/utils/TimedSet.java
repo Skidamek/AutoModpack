@@ -7,9 +7,7 @@ import java.util.concurrent.ConcurrentHashMap;
 * A simple set-like structure where elements expire after a certain lifetime.
 * */
 public class TimedSet<T> {
-	private record Entry(long expiryTime) {}
-
-	private final Map<T, Entry> map = new ConcurrentHashMap<>();
+	private final Map<T, Long> map = new ConcurrentHashMap<>();
 	private final long lifetimeMillis;
 
 	public TimedSet(long lifetimeMillis) {
@@ -18,13 +16,13 @@ public class TimedSet<T> {
 
 	public void add(T value) {
 		cleanup();
-		map.put(value, new Entry(System.currentTimeMillis() + lifetimeMillis));
+		map.put(value, System.currentTimeMillis() + lifetimeMillis);
 	}
 
 	public boolean contains(T value) {
 		cleanup();
-		Entry e = map.get(value);
-		return e != null && e.expiryTime() > System.currentTimeMillis();
+		Long expiryTime = map.get(value);
+		return expiryTime != null && expiryTime > System.currentTimeMillis();
 	}
 
 	public void remove(T value) {
@@ -33,6 +31,6 @@ public class TimedSet<T> {
 
 	private void cleanup() {
 		long now = System.currentTimeMillis();
-		map.entrySet().removeIf(e -> e.getValue().expiryTime() <= now);
+		map.entrySet().removeIf(entry -> entry.getValue() <= now);
 	}
 }

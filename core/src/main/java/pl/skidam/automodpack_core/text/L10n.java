@@ -96,10 +96,8 @@ public final class L10n {
 		if (locale == null) return FALLBACK_LANGUAGE;
 		String language = locale.getLanguage().toLowerCase(Locale.ROOT);
 		if (language.isBlank()) return FALLBACK_LANGUAGE;
-		String country = locale.getCountry().toLowerCase(Locale.ROOT);
-		if (!country.isBlank()) return language + "_" + country;
-		if ("zh".equals(language) && "Hant".equalsIgnoreCase(locale.getScript())) return "zh_hant";
-		return language;
+		if (!locale.getCountry().isBlank()) return language + "_" + locale.getCountry().toLowerCase(Locale.ROOT);
+		return "zh".equals(language) && "Hant".equalsIgnoreCase(locale.getScript()) ? "zh_hant" : language;
 	}
 
 	/** The language the game was last set to; before Minecraft loads its own translations, its options file is the only record of it. */

@@ -62,8 +62,8 @@ class ProjectionMarkerTest {
 	@Test
 	void aCleanMarkerCarryingAFallbackIsInvalid() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		Files.createDirectories(storage.projectionStateFile().getParent());
-		Files.writeString(storage.projectionStateFile(),
+		Files.createDirectories(storage.runtimeFile().getParent());
+		Files.writeString(storage.runtimeFile(),
 				"{\"schemaVersion\":1,\"projection\":{\"dirty\":false,\"fallback\":[{\"path\":\"a\",\"sha1\":\"" + "0".repeat(40) + "\",\"size\":1}]}}");
 		assertThrows(ProjectionMarker.UnreadableException.class, () -> ProjectionMarker.read(storage));
 	}
@@ -71,9 +71,9 @@ class ProjectionMarkerTest {
 	@Test
 	void anUnknownEnumNameIsUnreadableInsteadOfDefaulting() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		Files.createDirectories(storage.projectionStateFile().getParent());
+		Files.createDirectories(storage.runtimeFile().getParent());
 		// Reading an effect we never wrote as RECORDED would restore a tree the marker did not name.
-		Files.writeString(storage.projectionStateFile(),
+		Files.writeString(storage.runtimeFile(),
 				"{\"schemaVersion\":1,\"projection\":{\"dirty\":true,\"fallbackSource\":\"SOMETHING_ELSE\",\"fallback\":[]}}");
 		assertThrows(ProjectionMarker.UnreadableException.class, () -> ProjectionMarker.read(storage));
 	}
@@ -81,9 +81,9 @@ class ProjectionMarkerTest {
 	@Test
 	void readingNeverSetsTheDocumentAside() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		Files.createDirectories(storage.projectionStateFile().getParent());
-		Files.writeString(storage.projectionStateFile(), "garbage");
+		Files.createDirectories(storage.runtimeFile().getParent());
+		Files.writeString(storage.runtimeFile(), "garbage");
 		assertThrows(ProjectionMarker.UnreadableException.class, () -> ProjectionMarker.read(storage));
-		assertTrue(Files.exists(storage.projectionStateFile()));
+		assertTrue(Files.exists(storage.runtimeFile()));
 	}
 }

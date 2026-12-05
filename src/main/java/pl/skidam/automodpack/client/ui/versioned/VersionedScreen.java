@@ -270,10 +270,6 @@ public class VersionedScreen extends Screen {
 		return (this.width - panelWidth(preferredWidth)) / 2;
 	}
 
-	protected final int actionRowGap() {
-		return ActionAreaLayout.GAP;
-	}
-
 	protected final ActionDefinition secondaryAction(Component message, Button.OnPress onPress) {
 		return action(message, onPress, ActionAreaLayout.Role.SECONDARY, true);
 	}
@@ -359,8 +355,8 @@ public class VersionedScreen extends Screen {
 		int left = panelLeft(footerWidth);
 		int width = panelWidth(footerWidth);
 		ActionAreaLayout.Layout layout = fromTop
-				? ActionAreaLayout.fromTop(left, anchorY, width, actionRowGap(), geometryRows)
-				: ActionAreaLayout.fromBottom(left, anchorY + ActionAreaLayout.BUTTON_HEIGHT, width, actionRowGap(), geometryRows);
+				? ActionAreaLayout.fromTop(left, anchorY, width, ActionAreaLayout.GAP, geometryRows)
+				: ActionAreaLayout.fromBottom(left, anchorY + ActionAreaLayout.BUTTON_HEIGHT, width, ActionAreaLayout.GAP, geometryRows);
 		return new ActionArea(layout, definitions);
 	}
 

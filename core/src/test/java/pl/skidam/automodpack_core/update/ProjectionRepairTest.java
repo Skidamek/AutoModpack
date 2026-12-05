@@ -116,7 +116,7 @@ class ProjectionRepairTest {
 			assertTrue(ProjectionMarker.read(storage).fallback().stream().anyMatch(row -> row.path().equals("mods/dropped.jar")));
 			Map<String, String> mixed = tree(storage);
 
-			Path state = storage.projectionStateFile();
+			Path state = storage.runtimeFile();
 			Files.setPosixFilePermissions(state, PosixFilePermissions.fromString("---------"));
 			try {
 				Assumptions.assumeFalse(Files.isReadable(state), "this filesystem ignores permissions");
@@ -144,7 +144,7 @@ class ProjectionRepairTest {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
-			Path state = storage.projectionStateFile();
+			Path state = storage.runtimeFile();
 			Path temporary = state.resolveSibling("." + state.getFileName() + "." + UUID.randomUUID() + ".tmp");
 			Files.move(state, temporary);
 
@@ -168,7 +168,7 @@ class ProjectionRepairTest {
 			settle(storage, cache, Map.of("mods/committed.jar", "committed"));
 		}
 		Files.writeString(storage.activePath("mods/players.jar"), "player added", StandardCharsets.UTF_8);
-		Files.writeString(storage.projectionStateFile(), "{torn", StandardCharsets.UTF_8);
+		Files.writeString(storage.runtimeFile(), "{torn", StandardCharsets.UTF_8);
 		assertTrue(ProjectionMarker.owed(storage));
 		assertNotNull(ProjectionAvailability.stateStanding(storage.gameDirectory()).reason());
 
@@ -188,7 +188,7 @@ class ProjectionRepairTest {
 		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 			Files.writeString(storage.transactionFile(), "{}", StandardCharsets.UTF_8);
-			Files.writeString(storage.projectionStateFile(), "{torn", StandardCharsets.UTF_8);
+			Files.writeString(storage.runtimeFile(), "{torn", StandardCharsets.UTF_8);
 
 			Path held = storage.activePath("config/alpha.toml");
 			assertFalse(converge(storage, cache, NEW, Map.of(), holding(held::equals)).converged());
@@ -210,7 +210,7 @@ class ProjectionRepairTest {
 			ImmutableFiles.deleteIfExists(storage.activePath("mods/beta.jar"));
 			Files.writeString(storage.activePath("mods/beta.jar"), "player patched", StandardCharsets.UTF_8);
 			Files.writeString(storage.transactionFile(), "{}", StandardCharsets.UTF_8);
-			Files.writeString(storage.projectionStateFile(), "{torn", StandardCharsets.UTF_8);
+			Files.writeString(storage.runtimeFile(), "{torn", StandardCharsets.UTF_8);
 			// The journal's roll-forward runs first and stays owed on a held path.
 			Path held = storage.activePath("config/alpha.toml");
 			assertFalse(converge(storage, cache, NEW, Map.of(), holding(held::equals)).converged());
@@ -239,7 +239,7 @@ class ProjectionRepairTest {
 		new ClientGenerationStore(storage).declareDetached(modpackId);
 		Files.writeString(storage.activePath("mods/committed.jar"), "player patched", StandardCharsets.UTF_8);
 		Files.writeString(storage.activePath("mods/players-own.jar"), "player added", StandardCharsets.UTF_8);
-		Files.writeString(storage.projectionStateFile(), "{torn", StandardCharsets.UTF_8);
+		Files.writeString(storage.runtimeFile(), "{torn", StandardCharsets.UTF_8);
 		Map<String, String> before = tree(storage);
 
 		assertTrue(PublicationSweep.restoreFallback(storage));
@@ -262,7 +262,7 @@ class ProjectionRepairTest {
 		Files.writeString(storage.activePath("mods/committed.jar"), "player patched", StandardCharsets.UTF_8);
 		Files.writeString(storage.activePath("mods/players-own.jar"), "player added", StandardCharsets.UTF_8);
 		Files.writeString(storage.transactionFile(), "{}", StandardCharsets.UTF_8);
-		Files.writeString(storage.projectionStateFile(), "{torn", StandardCharsets.UTF_8);
+		Files.writeString(storage.runtimeFile(), "{torn", StandardCharsets.UTF_8);
 		Map<String, String> before = tree(storage);
 
 		assertTrue(ProjectionMarker.owed(storage));
@@ -544,7 +544,7 @@ class ProjectionRepairTest {
 		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 		}
-		Path state = storage.projectionStateFile();
+		Path state = storage.runtimeFile();
 		Files.setPosixFilePermissions(state, PosixFilePermissions.fromString("---------"));
 		Assumptions.assumeFalse(Files.isReadable(state), "this filesystem ignores permissions");
 		Thread release = new Thread(() -> {
@@ -610,7 +610,7 @@ class ProjectionRepairTest {
 		Path unknown = storage.activePath("mods/unknown.jar");
 		Files.writeString(unknown, "nobody has me", StandardCharsets.UTF_8);
 		Files.writeString(storage.transactionFile(), "{}", StandardCharsets.UTF_8);
-		Files.writeString(storage.projectionStateFile(), "{torn", StandardCharsets.UTF_8);
+		Files.writeString(storage.runtimeFile(), "{torn", StandardCharsets.UTF_8);
 		for (int attempt = 0; attempt < 3; attempt++) {
 			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 				assertFalse(new ProjectionConvergence(storage, cache, holding(unknown::equals)).restoreFallback());

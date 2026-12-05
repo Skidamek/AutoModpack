@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.stream.Stream;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -34,6 +35,7 @@ public final class Rc7ClientSelectionMigration {
 	private static final List<String> LEGACY_SELECTED_GROUPS = List.of("selectedGroups", "requestedGroups");
 	private static final List<String> LEGACY_EXCLUDED_GROUPS = List.of("excludedGroups");
 	private static final List<String> LEGACY_SELECTED_CATEGORIES = List.of("selectedCategories", "requestedCategories");
+	private static final List<String> LEGACY_SELECTION_KEYS = List.of("selectedGroups", "requestedGroups", "excludedGroups", "selectedCategories", "requestedCategories");
 	private static final String LEGACY_SELECTED_PLATFORM = "selectedPlatform";
 
 	private Rc7ClientSelectionMigration() {}
@@ -118,7 +120,7 @@ public final class Rc7ClientSelectionMigration {
 		return converted;
 	}
 
-	private static JsonObject readObject(Path file) throws IOException {
+	static JsonObject readObject(Path file) throws IOException {
 		if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return null;
 		try {
 			JsonElement tree = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8));
@@ -159,16 +161,11 @@ public final class Rc7ClientSelectionMigration {
 	}
 
 	private static boolean hasLegacySelection(JsonObject document) {
-		for (String key : LEGACY_SELECTED_GROUPS) if (document.has(key)) return true;
-		for (String key : LEGACY_EXCLUDED_GROUPS) if (document.has(key)) return true;
-		for (String key : LEGACY_SELECTED_CATEGORIES) if (document.has(key)) return true;
-		return false;
+		return LEGACY_SELECTION_KEYS.stream().anyMatch(document::has);
 	}
 
 	private static void removeLegacySelection(JsonObject document) {
-		for (String key : LEGACY_SELECTED_GROUPS) document.remove(key);
-		for (String key : LEGACY_EXCLUDED_GROUPS) document.remove(key);
-		for (String key : LEGACY_SELECTED_CATEGORIES) document.remove(key);
+		LEGACY_SELECTION_KEYS.forEach(document::remove);
 	}
 
 	private static List<String> categoryMembers(GroupManifest manifest, List<String> selectedCategories, ClientPlatform platform) throws IOException {
@@ -223,10 +220,7 @@ public final class Rc7ClientSelectionMigration {
 	}
 
 	private static List<String> union(List<String> first, List<String> second) {
-		List<String> joined = new ArrayList<>();
-		if (first != null) joined.addAll(first);
-		if (second != null) joined.addAll(second);
-		return joined;
+		return Stream.concat(first == null ? Stream.empty() : first.stream(), second == null ? Stream.empty() : second.stream()).toList();
 	}
 
 	private static List<String> values(List<String> values) {

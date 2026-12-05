@@ -185,8 +185,7 @@ public final class InstanceTree {
 		}
 		Set<Key> written = new HashSet<>();
 		for (ClientStorageJsons.InstanceTreeFields.FileFields row : fields.files) {
-			if (row == null) throw new IllegalArgumentException("Snapshot holds a missing row");
-			TrackedFile file = new TrackedFile(root(row.root), row.overlayPackId, present(row.path), row.sha1, row.size);
+			TrackedFile file = tracked(row);
 			if (!written.add(file.key())) throw new IllegalArgumentException("Snapshot repeats a row: " + file.path());
 			files.put(file.key(), file);
 		}
@@ -222,10 +221,7 @@ public final class InstanceTree {
 			ClientStorageJsons.InstanceTreeFields fields = ConfigTools.parse(document, ClientStorageJsons.InstanceTreeFields.class);
 			if (fields.files == null || fields.tombstones == null) throw new IllegalArgumentException("Instance tree is incomplete");
 			List<TrackedFile> files = new ArrayList<>();
-			for (ClientStorageJsons.InstanceTreeFields.FileFields row : fields.files) {
-				if (row == null) throw new IllegalArgumentException("Instance tree holds a missing row");
-				files.add(new TrackedFile(root(row.root), row.overlayPackId, present(row.path), row.sha1, row.size));
-			}
+			for (ClientStorageJsons.InstanceTreeFields.FileFields row : fields.files) files.add(tracked(row));
 			return of(identity(fields), files);
 		} catch (JsonParseException | IllegalArgumentException | IllegalStateException | ConfigTools.ConfigException unusable) {
 			throw new UnusableTreeException("Instance tree is unusable: " + name, unusable);
@@ -240,6 +236,11 @@ public final class InstanceTree {
 		}
 		SelectionIntent selection = fields.selection == null ? null : fields.selection.toIntent();
 		return new LiveIdentity(fields.activeModpackId, fields.contentToken, fields.detached, selection, tombstones, LauncherVersionSwapper.Versions.decode(fields.launcherVersions));
+	}
+
+	private static TrackedFile tracked(ClientStorageJsons.InstanceTreeFields.FileFields row) {
+		if (row == null) throw new IllegalArgumentException("Instance tree holds a missing row");
+		return new TrackedFile(root(row.root), row.overlayPackId, present(row.path), row.sha1, row.size);
 	}
 
 	private static Root root(String name) {
