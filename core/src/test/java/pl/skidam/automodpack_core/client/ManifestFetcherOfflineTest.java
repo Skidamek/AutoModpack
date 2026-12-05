@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.net.ConnectException;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
+import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.nio.file.Path;
@@ -19,6 +20,7 @@ import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.auth.ConnectionStore;
 import pl.skidam.automodpack_core.config.ConnectionJsons;
 import pl.skidam.automodpack_core.modpack.ModpackId;
+import pl.skidam.automodpack_core.protocol.MissingObjectException;
 import pl.skidam.automodpack_core.protocol.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.UnauthorizedException;
 import pl.skidam.automodpack_core.update.ClientStorage;
@@ -26,16 +28,33 @@ import pl.skidam.automodpack_core.update.ClientStorage;
 class ManifestFetcherOfflineTest {
 
 	@Test
-	void classifiesConnectionFailuresDistinctlyFromProtocolErrors() {
-		assertTrue(ManifestFetcher.isConnectionFailure(new ConnectException("Connection refused")));
-		assertTrue(ManifestFetcher.isConnectionFailure(new UnknownHostException("offline.invalid")));
-		assertTrue(ManifestFetcher.isConnectionFailure(new SocketTimeoutException("Read timed out")));
-		assertTrue(ManifestFetcher.isConnectionFailure(new TimeoutException("Timed out")));
-		assertTrue(ManifestFetcher.isConnectionFailure(new CompletionException(new IOException("wrapped", new ConnectException("refused")))));
+	void classifiesReachabilityAndLaneRecoveryFromOneCauseChain() {
+		ManifestFetcher.Failure refused = ManifestFetcher.classify(new ConnectException("Connection refused"));
+		assertTrue(refused.serverUnreachable());
+		assertFalse(refused.retryableLaneLoss(), "a refused route is not a lane that can be re-issued");
 
-		assertFalse(ManifestFetcher.isConnectionFailure(new UnauthorizedException()));
-		assertFalse(ManifestFetcher.isConnectionFailure(new IllegalStateException("corrupt")));
-		assertFalse(ManifestFetcher.isConnectionFailure(null));
+		ManifestFetcher.Failure reset = ManifestFetcher.classify(new SocketException("Connection reset"));
+		assertTrue(reset.serverUnreachable());
+		assertTrue(reset.retryableLaneLoss(), "a reset lane is re-issued even though the endpoint counts as unreachable when the retries are spent");
+
+		ManifestFetcher.Failure readTimeout = ManifestFetcher.classify(new SocketTimeoutException("Read timed out"));
+		assertTrue(readTimeout.serverUnreachable());
+		assertTrue(readTimeout.retryableLaneLoss());
+
+		ManifestFetcher.Failure waitTimeout = ManifestFetcher.classify(new TimeoutException("Timed out"));
+		assertTrue(waitTimeout.serverUnreachable());
+		assertFalse(waitTimeout.retryableLaneLoss());
+
+		assertTrue(ManifestFetcher.classify(new UnknownHostException("offline.invalid")).serverUnreachable());
+		assertTrue(ManifestFetcher.classify(new CompletionException(new IOException("wrapped", new ConnectException("refused")))).serverUnreachable());
+		assertTrue(ManifestFetcher.classify(new IOException("lane lost")).retryableLaneLoss());
+
+		assertFalse(ManifestFetcher.classify(new UnauthorizedException()).retryableLaneLoss());
+		assertFalse(ManifestFetcher.classify(new MissingObjectException()).retryableLaneLoss());
+		assertFalse(ManifestFetcher.classify(new IllegalStateException("corrupt")).serverUnreachable());
+		assertFalse(ManifestFetcher.classify(new IllegalStateException("corrupt")).retryableLaneLoss());
+		assertFalse(ManifestFetcher.classify(null).serverUnreachable());
+		assertFalse(ManifestFetcher.classify(null).retryableLaneLoss());
 	}
 
 	@Test
@@ -54,7 +73,6 @@ class ManifestFetcherOfflineTest {
 		assertFalse(result.successful());
 		assertEquals(ManifestFetcher.ManifestFetchState.CONNECTION_FAILED, result.state());
 
-		assertThrows(StoredModpackConnection.ServerUnreachableException.class, () -> StoredModpackConnection.open(storage, modpackId, false));
 		assertThrows(StoredModpackConnection.ServerUnreachableException.class, () -> StoredModpackConnection.openTransport(storage, modpackId, false));
 
 		ModpackSync sync = new ModpackSync(storage, TestEnvironment.noopLoader());

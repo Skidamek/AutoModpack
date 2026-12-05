@@ -9,7 +9,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
-import java.util.Set;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
@@ -55,8 +54,7 @@ class StateHistoryPruneTest {
 		assertTrue(Files.exists(storage.objectFile(liveHash)));
 		assertTrue(Files.exists(storage.objectFile(usableEvidenceHash)), "The evidence tree's object was pruned");
 		assertTrue(Files.exists(storage.objectFile(unparseableEvidenceHash)), "The unparseable evidence's object was pruned");
-		Set<String> referenced = ClientObjectStore.referencedHashes(storage);
-		assertTrue(referenced.containsAll(Set.of(liveHash, usableEvidenceHash, unparseableEvidenceHash)), "Evidence hashes must stay pinned: " + referenced);
+		assertEquals(0, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(), "Evidence hashes must stay pinned");
 		assertTrue(Files.exists(evidence.get(0)), "Pruning never removes evidence");
 	}
 
@@ -72,7 +70,7 @@ class StateHistoryPruneTest {
 
 		StateHistory.autoPrune(storage, Instant.now());
 
-		assertTrue(ClientObjectStore.referencedHashes(storage).contains(evidenceHash));
+		assertEquals(0, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount());
 		assertTrue(Files.exists(storage.objectFile(evidenceHash)), "The corrupt journal file's object was pruned");
 		try (Stream<Path> listing = Files.list(storage.stateHistoryJournalFile().getParent())) {
 			assertTrue(listing.anyMatch(path -> path.getFileName().toString().startsWith(storage.stateHistoryJournalFile().getFileName() + ".corrupt-")), "The corrupt journal stays as evidence");

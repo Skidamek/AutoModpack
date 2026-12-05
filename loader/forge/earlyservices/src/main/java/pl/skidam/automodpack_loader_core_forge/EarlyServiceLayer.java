@@ -364,27 +364,11 @@ public final class EarlyServiceLayer {
 	 */
 	public static void orderDependencyLocators() {
 		boolean hostedDependencyPass = registeredJars().stream().anyMatch(jar -> !serviceImpls(jar, DEPENDENCY_LOCATOR_SERVICE).isEmpty());
-		try {
-			Method getDiscoverer = FMLLoader.class.getDeclaredMethod("getModDiscoverer");
-			getDiscoverer.setAccessible(true);
-			Object discoverer = getDiscoverer.invoke(null);
-			Field field = discoverer.getClass().getDeclaredField("dependencyLocatorList");
-			field.setAccessible(true);
-			@SuppressWarnings("unchecked")
-			List<IDependencyLocator> locators = (List<IDependencyLocator>) field.get(discoverer);
+		List<IDependencyLocator> locators = pinFirstLocator("dependencyLocatorList", DependencyLocatorDispatcher.class, "dependency locator",
+				"[AutoModpack] Could not order FML's dependency locators; refusing to launch with the embedded impl or hosted locators in an unproven position");
 
-			int index = indexOf(locators, DependencyLocatorDispatcher.class);
-			if (index < 0) throw new IllegalStateException("AutoModpack's own dependency locator is missing from FML's list");
-			if (index > 0) {
-				Collections.swap(locators, 0, index);
-				LOGGER.debug("[AutoModpack] Moved the embedded impl dependency locator to the front (was at position {})", index);
-			}
-
-			if (hostedDependencyPass && locators.stream().noneMatch(HostedDependencyLocator.class::isInstance)) locators.add(new HostedDependencyLocator());
-			LOGGER.debug("[AutoModpack] Dependency locators ordered: embedded impl first{} ({} locator(s))", hostedDependencyPass ? ", hosted pass last" : "", locators.size());
-		} catch (Throwable t) {
-			throw new IllegalStateException("[AutoModpack] Could not order FML's dependency locators; refusing to launch with the embedded impl or hosted locators in an unproven position", t);
-		}
+		if (hostedDependencyPass && locators.stream().noneMatch(HostedDependencyLocator.class::isInstance)) locators.add(new HostedDependencyLocator());
+		LOGGER.debug("[AutoModpack] Dependency locators ordered: embedded impl first{} ({} locator(s))", hostedDependencyPass ? ", hosted pass last" : "", locators.size());
 	}
 
 	/**
@@ -396,23 +380,29 @@ public final class EarlyServiceLayer {
 	 * already visited, so no candidate locator is skipped.
 	 */
 	public static void pinLegacyModLocatorFirst() {
+		List<IModLocator> locators = pinFirstLocator("modLocatorList", ModLocatorDispatcher.class, "mod locator",
+				"[AutoModpack] Could not move the embedded impl mod locator ahead of JarInJar; refusing to launch with its nested MixinExtras unexpanded");
+		LOGGER.debug("[AutoModpack] Embedded impl mod locator pinned first ({} locator(s))", locators.size());
+	}
+
+	private static <T> List<T> pinFirstLocator(String fieldName, Class<?> type, String description, String failureMessage) {
 		try {
 			Method getDiscoverer = FMLLoader.class.getDeclaredMethod("getModDiscoverer");
 			getDiscoverer.setAccessible(true);
 			Object discoverer = getDiscoverer.invoke(null);
-			Field field = discoverer.getClass().getDeclaredField("modLocatorList");
+			Field field = discoverer.getClass().getDeclaredField(fieldName);
 			field.setAccessible(true);
 			@SuppressWarnings("unchecked")
-			List<IModLocator> locators = (List<IModLocator>) field.get(discoverer);
-			int index = indexOf(locators, ModLocatorDispatcher.class);
-			if (index < 0) throw new IllegalStateException("AutoModpack's own mod locator is missing from FML's list");
+			List<T> locators = (List<T>) field.get(discoverer);
+			int index = indexOf(locators, type);
+			if (index < 0) throw new IllegalStateException("AutoModpack's own " + description + " is missing from FML's list");
 			if (index > 0) {
 				Collections.swap(locators, 0, index);
-				LOGGER.debug("[AutoModpack] Moved the embedded impl mod locator to the front (was at position {})", index);
+				LOGGER.debug("[AutoModpack] Moved the embedded impl {} to the front (was at position {})", description, index);
 			}
-			LOGGER.debug("[AutoModpack] Embedded impl mod locator pinned first ({} locator(s))", locators.size());
+			return locators;
 		} catch (Throwable t) {
-			throw new IllegalStateException("[AutoModpack] Could not move the embedded impl mod locator ahead of JarInJar; refusing to launch with its nested MixinExtras unexpanded", t);
+			throw new IllegalStateException(failureMessage, t);
 		}
 	}
 

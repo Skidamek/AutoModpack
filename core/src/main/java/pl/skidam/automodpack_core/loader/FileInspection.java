@@ -120,10 +120,6 @@ public class FileInspection {
 			environment = environment == null ? ModEnvironment.UNIVERSAL : environment;
 			clientPresence = clientPresence == null ? ClientPresence.OPTIONAL : clientPresence;
 		}
-
-		public Mod at(Path newPath) {
-			return new Mod(IDs, hash, version, newPath, deps, nestedMods, id, environment, clientPresence);
-		}
 	}
 
 	private record ModMetadata(String modId, String version, Set<String> provides, Set<String> deps, ModEnvironment environment, Set<String> declaredJars, DisplayTest displayTest) {

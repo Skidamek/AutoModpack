@@ -15,7 +15,7 @@ import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.utils.DurableFiles;
 
-class ClientRuntimeStoreMigrationTest {
+class ClientStateFilesRuntimeMigrationTest {
 	@TempDir
 	Path temporaryDirectory;
 
@@ -38,7 +38,7 @@ class ClientRuntimeStoreMigrationTest {
 		ClientStorage reopened = TestDataRoot.open(game, temporaryDirectory.resolve("data"));
 
 		assertFalse(Files.exists(sidecar), "the next open migrates the sidecar once runtime.json can be written");
-		assertEquals("restart-fingerprint", ClientRuntimeStore.readLenient(reopened.runtimeFile()).restartLoop.fingerprint);
+		assertEquals("restart-fingerprint", reopened.stateFiles().readRuntimeLenient().restartLoop.fingerprint);
 	}
 
 	@Test
@@ -57,6 +57,6 @@ class ClientRuntimeStoreMigrationTest {
 			assertEquals(0, listing.filter(path -> path.getFileName().toString().startsWith(sidecar.getFileName() + DurableFiles.CORRUPT_ASIDE_MARKER)).count(),
 					"the sidecar is never parsed, so it never becomes evidence");
 		}
-		assertEquals("kept", ClientRuntimeStore.readLenient(storage.runtimeFile()).restartLoop.fingerprint);
+		assertEquals("kept", storage.stateFiles().readRuntimeLenient().restartLoop.fingerprint);
 	}
 }

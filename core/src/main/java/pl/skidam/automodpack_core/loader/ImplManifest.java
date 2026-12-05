@@ -72,11 +72,6 @@ public final class ImplManifest {
 		return entries;
 	}
 
-	/** The entry for {@code id}; an id the manifest does not carry is a broken launch and crashes with the ids that exist. */
-	public Entry entry(String id) {
-		return entries.stream().filter(entry -> entry.id().equals(id)).findFirst().orElseThrow(() -> new IllegalStateException("This AutoModpack jar carries no impl for " + id + "; available impls: " + ids()));
-	}
-
 	/**
 	 * The entry whose id names this launch's loader and whose covers name this launch's Minecraft
 	 * version - a patch release like {@code 26.1.2} resolves to the {@code 26.1-fabric} target that
@@ -95,11 +90,6 @@ public final class ImplManifest {
 			throw new IllegalStateException(
 					"Minecraft " + mcVersion + " on " + loader + " is covered by " + matches.stream().map(Entry::id).sorted().collect(Collectors.joining(" and ")) + " - ambiguous impl selection; covered: " + coverage());
 		return matches.get(0);
-	}
-
-	/** The uncompressed solid size the manifest describes. */
-	public long totalSize() {
-		return entries.stream().mapToLong(Entry::length).sum();
 	}
 
 	/** The dot-separated numeric prefix of {@code version} - the {@code -suffix} of a pre-release is dropped. */
@@ -191,10 +181,6 @@ public final class ImplManifest {
 
 	private static String message(Exception e) {
 		return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-	}
-
-	private String ids() {
-		return entries.stream().map(Entry::id).sorted().collect(Collectors.joining(", "));
 	}
 
 	private String coverage() {

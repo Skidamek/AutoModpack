@@ -15,6 +15,7 @@ import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.loader.NestedConflicts;
 import pl.skidam.automodpack_core.loader.PinnedMods;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
+import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.OfflineRepair;
@@ -68,7 +69,7 @@ public final class ClientOfflineRepair {
 					mods, cache);
 			Set<String> pinnedModPaths = new TreeSet<>();
 			if (!pins.isEmpty())
-				for (NestedConflicts.StandardRoot root : ClientUpdatePlanBuilder.standardRoots(storage, cache, mods))
+				for (NestedConflicts.StandardRoot root : ClientGenerationDiff.standardRoots(storage, cache, mods))
 					if (PinnedMods.matches(pins, root.mod().IDs())) pinnedModPaths.add(root.logicalPath());
 			return new OfflineRepair.Request(target, forceCopyPaths, protectedModPath, pinnedModPaths);
 		}

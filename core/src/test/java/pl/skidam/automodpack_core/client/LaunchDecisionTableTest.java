@@ -125,7 +125,7 @@ class LaunchDecisionTableTest {
 	@Test
 	void noResolvedTargetSkipsTheLaunchApply() throws Exception {
 		World world = world();
-		try (ModpackApply apply = ModpackApply.open(null, null, null, world.storage(), world.loader())) {
+		try (ModpackApply apply = ModpackApply.open(null, world.storage(), null, null, null, null, world.loader())) {
 			ModpackApply.LaunchDecision decision = apply.gateLaunch(false, true, () -> false);
 			assertEquals(ModpackApply.LaunchAction.SKIP_NO_TARGET, decision.action());
 			assertNull(decision.restartType());
@@ -208,8 +208,8 @@ class LaunchDecisionTableTest {
 	}
 
 	private static ModpackApply open(World world, SelectedModpackTarget target, boolean offline) {
-		if (offline) return ModpackApply.open(target, null, null, world.storage(), world.loader());
-		return ModpackApply.open(target, connection(), null, world.storage(), new NoopTransport(), world.loader());
+		if (offline) return ModpackApply.open(target, world.storage(), null, null, null, null, world.loader());
+		return ModpackApply.open(target, world.storage(), connection(), null, new NoopTransport(), null, world.loader());
 	}
 
 	private static ConnectionJsons.ConnectionInfo connection() {

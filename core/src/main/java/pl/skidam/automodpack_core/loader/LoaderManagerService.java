@@ -11,8 +11,6 @@ public interface LoaderManagerService {
 
 	ModPlatform getPlatformType();
 
-	boolean isModLoaded(String modId);
-
 	String getLoaderVersion();
 
 	EnvironmentType getEnvironmentType();

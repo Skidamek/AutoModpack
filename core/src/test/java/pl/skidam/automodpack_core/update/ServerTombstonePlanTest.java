@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static pl.skidam.automodpack_core.update.UpdatePlannerTest.item;
 import static pl.skidam.automodpack_core.update.UpdatePlannerTest.manifest;
 
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableSet;
@@ -18,6 +17,7 @@ import org.junit.jupiter.api.Test;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.generation.ContentRef;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.update.UpdatePlan.*;
 
@@ -184,8 +184,8 @@ class ServerTombstonePlanTest {
 	}
 
 	private static OwnershipLedger.Entry entry(String path, OwnershipLedger.Status status, String... hashes) {
-		NavigableSet<OwnershipLedger.Content> contents = new TreeSet<>(Comparator.comparing(OwnershipLedger.Content::sha1).thenComparingLong(OwnershipLedger.Content::size));
-		for (String hash : hashes) contents.add(new OwnershipLedger.Content(hash, 8));
+		NavigableSet<ContentRef> contents = new TreeSet<>();
+		for (String hash : hashes) contents.add(new ContentRef(hash, 8));
 		return new OwnershipLedger.Entry(path, contents, new TreeSet<>(Set.of("main")), status);
 	}
 

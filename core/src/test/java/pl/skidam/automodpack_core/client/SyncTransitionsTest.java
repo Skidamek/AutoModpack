@@ -19,7 +19,6 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.ModpackLoadRequest;
@@ -35,8 +34,8 @@ import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
-import pl.skidam.automodpack_core.update.ClientProjectionView;
 import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -866,36 +865,38 @@ class SyncTransitionsTest {
 		return new Spec(content, true);
 	}
 
-	private record Client(ClientStorage storage, ClientUpdatePlanBuilder builder) {
+	private record Client(ClientStorage storage, ModpackLoaderService loader) {
 		void apply(SelectedModpackTarget target) throws Exception {
 			String id = target.manifest().modpackId();
 			storage.selections().put(id, target.selection().intent());
 			UpdateTransaction transaction;
 			try (FileCache cache = FileCache.open(storage.fileCacheFile()); ModFileCache mods = ModFileCache.open(storage.modCacheFile())) {
-				ClientProjectionView view = ClientProjectionView.observe(storage);
-				builder.reconcileEditableState(cache, view, target.flatTarget());
-				ClientUpdatePlanBuilder.PreparedPlan prepared = builder.buildPlan(new ClientUpdatePlanBuilder.Input(target, null, new ClientConfigJsons.ClientConfigFieldsV3()), view, cache, mods);
-				builder.preparePlanObjects(prepared.plan(), target.flatTarget(), ClientProjectionView.observe(storage), cache);
-				transaction = UpdateTransaction.create(prepared.plan(), target, prepared.overlayDigest(), prepared.plannedAgainst());
+				transaction = TestApplyPath.updateTransaction(storage, target, ExistingMods.NONE, loader, "fabric", cache, mods);
 			}
 			UpdateCommit.Outcome outcome = new UpdateCommit(storage).run(new UpdateCommit.Fresh(() -> new UpdateCommit.Built(transaction, target), null));
 			assertInstanceOf(UpdateCommit.Applied.class, outcome, String.valueOf(outcome));
 		}
 
 		void remove() throws Exception {
-			ClientUpdatePlanBuilder.RemovalPreparation prepared = builder.prepareRemoval();
-			String id = prepared.installed().modpackId;
-			storage.selections().remove(id);
-			UpdateTransaction transaction = UpdateTransaction.createRemoval(prepared.plan(), ClientPlatform.current(), prepared.expectedPriorIntent(), storage.overlayDigest(id),
-					prepared.plannedAgainst());
+			UpdateTransaction transaction;
+			String id;
+			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
+				ModpackApply.RemovalPreparation prepared = TestApplyPath.removal(storage, loader, "fabric", cache);
+				id = prepared.installed().modpackId;
+				storage.selections().remove(id);
+				transaction = UpdateTransaction.createRemoval(prepared.plan(), ClientPlatform.current(), prepared.expectedPriorIntent(), storage.overlayDigest(id), prepared.plannedAgainst());
+			}
 			UpdateCommit.Outcome outcome = new UpdateCommit(storage).run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null));
 			assertInstanceOf(UpdateCommit.Applied.class, outcome, String.valueOf(outcome));
 		}
 
 		void deactivate() throws Exception {
-			ClientUpdatePlanBuilder.RemovalPreparation prepared = builder.prepareRemoval();
-			UpdateTransaction transaction = UpdateTransaction.createDeactivation(prepared.plan(), ClientPlatform.current(), prepared.expectedPriorIntent(),
-					storage.overlayDigest(prepared.installed().modpackId), prepared.plannedAgainst());
+			UpdateTransaction transaction;
+			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
+				ModpackApply.RemovalPreparation prepared = TestApplyPath.removal(storage, loader, "fabric", cache);
+				transaction = UpdateTransaction.createDeactivation(prepared.plan(), ClientPlatform.current(), prepared.expectedPriorIntent(),
+						storage.overlayDigest(prepared.installed().modpackId), prepared.plannedAgainst());
+			}
 			UpdateCommit.Outcome outcome = new UpdateCommit(storage).run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null));
 			assertInstanceOf(UpdateCommit.Applied.class, outcome, String.valueOf(outcome));
 		}
@@ -915,10 +916,10 @@ class SyncTransitionsTest {
 	private Client client() throws Exception {
 		ClientStorage storage = TestDataRoot.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
 		Files.createDirectories(storage.modsDirectory());
-		return new Client(storage, new ClientUpdatePlanBuilder(storage, new ModpackLoaderService() {
+		return new Client(storage, new ModpackLoaderService() {
 			@Override
 			public void loadModpack(ModpackLoadRequest request) {}
-		}, "fabric", (uid, version) -> true));
+		});
 	}
 
 	private static SelectedModpackTarget pack(Client client, String modpackId, Map<String, Spec> files) throws Exception {

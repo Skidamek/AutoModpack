@@ -23,6 +23,7 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.change.PlatformReferences;
+import pl.skidam.automodpack_core.modpack.generation.ContentRef;
 import pl.skidam.automodpack_core.modpack.generation.ContentTree;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
@@ -184,7 +185,7 @@ public final class ContentHistoryScreen extends VersionedScreen {
 			List<ChangeSet.Change> changes = new ArrayList<>();
 			ContentTree.fromManifest(manifest).files().forEach((path, files) -> {
 				List<ChangeSet.Occurrence> occurrences = new ArrayList<>();
-				for (ContentTree.ContentFile file : files) occurrences.add(new ChangeSet.Occurrence("generation", path, file.size(), null, null, file.sha1(), null, List.of(), List.of()));
+				for (ContentRef file : files) occurrences.add(new ChangeSet.Occurrence("generation", path, file.size(), null, null, file.sha1(), null, List.of(), List.of()));
 				changes.add(new ChangeSet.Change(path, ChangeSet.Kind.PRESERVED, occurrences));
 			});
 			return ChangeSet.of(changes);

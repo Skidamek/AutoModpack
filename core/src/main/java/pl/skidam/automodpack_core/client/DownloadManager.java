@@ -23,7 +23,6 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.platforms.FetchManager;
-import pl.skidam.automodpack_core.platforms.PlatformCache;
 import pl.skidam.automodpack_core.protocol.CertificateRejectedException;
 import pl.skidam.automodpack_core.protocol.HostTiles;
 import pl.skidam.automodpack_core.protocol.LocalStorageException;
@@ -118,23 +117,22 @@ public class DownloadManager implements DownloadView {
 	/** An in-flight platform attempt the rescue wants moved off its domain. */
 	private record Rerouted(String task, String domain, HttpFileDownloader.AttemptControl control) {}
 
-	public DownloadManager(long bytesToDownload, DataRootResolver.Layout dataLayout, Path stagingDirectory, PlatformCache platformCache) {
-		this(bytesToDownload, dataLayout, stagingDirectory, platformCache, ObjectBatch::asynchronous);
+	public DownloadManager(long bytesToDownload, DataRootResolver.Layout dataLayout, Path stagingDirectory, FetchManager metadataFetcher) {
+		this(bytesToDownload, dataLayout, stagingDirectory, metadataFetcher, ObjectBatch::asynchronous);
 	}
 
-	DownloadManager(long bytesToDownload, DataRootResolver.Layout dataLayout, Path stagingDirectory, PlatformCache platformCache, Function<DataRootResolver.Layout, ObjectBatch> batches) {
+	DownloadManager(long bytesToDownload, DataRootResolver.Layout dataLayout, Path stagingDirectory, FetchManager metadataFetcher, Function<DataRootResolver.Layout, ObjectBatch> batches) {
 		totalBytesToDownload.set(bytesToDownload);
 		speedometer.setExpectedBytes(bytesToDownload);
 		this.dataLayout = Objects.requireNonNull(dataLayout, "dataLayout");
 		this.stagingDirectory = Objects.requireNonNull(stagingDirectory, "stagingDirectory");
-		Objects.requireNonNull(platformCache, "platformCache");
 		Objects.requireNonNull(batches, "batches");
 		// The dispatch discipline caps platform-routed tasks at PLATFORM_WORKERS; host-routed setup/promotion runs on its
 		// own bounded pool so neither side can starve the other and large host waves never spawn hundreds of OS threads.
 		this.downloadExecutor = Executors.newCachedThreadPool(new CustomThreadFactoryBuilder().setNameFormat("AutoModpackDownload-%d").build());
 		this.hostExecutor = Executors.newFixedThreadPool(HOST_WORKERS, new CustomThreadFactoryBuilder().setNameFormat("AutoModpackHostWorker-%d").setDaemon(true).build());
-		// Owns the batched platform-metadata refetch of this run: concurrent dead links share the bulk API calls.
-		this.platform = new PlatformAttempt(httpDownloader, new FetchManager(List.of(), platformCache));
+		// Concurrent dead links share the session's batched platform-metadata refetch.
+		this.platform = new PlatformAttempt(httpDownloader, Objects.requireNonNull(metadataFetcher, "metadataFetcher"));
 		this.probe = new HostProbe(scheduler, rescue);
 		// Build the batch only after validating arguments and constructing the other run components.
 		this.batch = Objects.requireNonNull(batches.apply(this.dataLayout), "batch");

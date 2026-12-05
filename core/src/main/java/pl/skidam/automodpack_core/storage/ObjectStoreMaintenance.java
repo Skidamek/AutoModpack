@@ -6,7 +6,6 @@ import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -52,13 +51,6 @@ public final class ObjectStoreMaintenance {
 	 */
 	public static final class ExpectedSizes {
 		private final TreeMap<String, Long> sizes = new TreeMap<>();
-		private final HashSet<String> required = new HashSet<>();
-
-		/** Adds a reference whose object must exist and be valid. */
-		public void require(String hash, long size, String source) throws IOException {
-			add(hash, size, source);
-			required.add(hash);
-		}
 
 		/** Adds a reference; size -1 means the advertised size is unknown. */
 		public void optional(String hash, long size, String source) throws IOException {
@@ -96,10 +88,6 @@ public final class ObjectStoreMaintenance {
 
 		public Map<String, Long> sizes() {
 			return Map.copyOf(sizes);
-		}
-
-		public Set<String> required() {
-			return Set.copyOf(required);
 		}
 	}
 

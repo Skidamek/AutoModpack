@@ -11,11 +11,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -88,20 +90,20 @@ class ClientStateJournalTest {
 		ClientObjectStore.storeObject(storage, hash, bytes);
 
 		StateHistory.snapshotIfDirty(storage, Set.of(new Key(Root.GAME_DIR, "", "mods/player.jar")), Kind.LIVE, "", "before");
-		assertEquals(1, StateHistory.entries(storage).size());
+		assertEquals(1, ClientStateJournal.open(storage).entries().size());
 		StateHistory.snapshotIfDirty(storage, Set.of(new Key(Root.GAME_DIR, "", "mods/player.jar")), Kind.LIVE, "", "before");
-		assertEquals(1, StateHistory.entries(storage).size(), "Identical live is not a second row");
+		assertEquals(1, ClientStateJournal.open(storage).entries().size(), "Identical live is not a second row");
 
 		Files.write(storage.gamePath("mods/player.jar"), "changed".getBytes(StandardCharsets.UTF_8));
 		byte[] changed = "changed".getBytes(StandardCharsets.UTF_8);
 		String changedHash = HashUtils.sha1(changed);
 		ClientObjectStore.storeObject(storage, changedHash, changed);
 		StateHistory.snapshotIfDirty(storage, Set.of(new Key(Root.GAME_DIR, "", "mods/player.jar")), Kind.UPDATE, "abc1234", "after");
-		assertEquals(2, StateHistory.entries(storage).size());
+		assertEquals(2, ClientStateJournal.open(storage).entries().size());
 
-		StateHistory.forgetOlderThan(storage, StateHistory.entries(storage).get(1).seq());
-		assertEquals(1, StateHistory.entries(storage).size());
-		assertEquals(Kind.UPDATE, StateHistory.entries(storage).get(0).kind());
+		StateHistory.forgetOlderThan(storage, ClientStateJournal.open(storage).entries().get(1).seq());
+		assertEquals(1, ClientStateJournal.open(storage).entries().size());
+		assertEquals(Kind.UPDATE, ClientStateJournal.open(storage).entries().get(0).kind());
 	}
 
 	@Test
@@ -150,7 +152,8 @@ class ClientStateJournalTest {
 		storage.writeActiveState(document, SelectionIntent.ofEnabled(Set.of("main")));
 		Path restored = StateHistory.restoreFile(storage, 1, Root.GAME_DIR, "oldmods/player.jar");
 		assertEquals("player-mod", Files.readString(restored, StandardCharsets.UTF_8));
-		assertEquals(Kind.FILE_RESTORE, StateHistory.entries(storage).get(StateHistory.entries(storage).size() - 1).kind());
+		List<Snapshot> restoredEntries = ClientStateJournal.open(storage).entries();
+		assertEquals(Kind.FILE_RESTORE, restoredEntries.get(restoredEntries.size() - 1).kind());
 		assertFalse(storage.readActiveState().detached);
 
 		Files.writeString(restored, "changed by hand", StandardCharsets.UTF_8);
@@ -173,7 +176,7 @@ class ClientStateJournalTest {
 			StateHistory.snapshotIfDirty(storage, extra, Kind.LIVE, "", "txn-1");
 			InstanceTree head = ClientStateJournal.open(storage).head().tree();
 			assertEquals(List.of(), head.files());
-			assertEquals(StateHistory.FileGate.PROTECTED, StateHistory.fileRestoreGate(storage, Root.GAME_DIR, "mods/automodpack-9.9.9.jar"));
+			assertEquals(StateHistory.FileGate.PROTECTED, StateHistory.fileRestoreGates(storage, List.of("mods/automodpack-9.9.9.jar")).get("mods/automodpack-9.9.9.jar"));
 			assertThrows(Exception.class, () -> StateHistory.restoreFile(storage, 1, Root.GAME_DIR, "mods/automodpack-9.9.9.jar"));
 			assertEquals("automodpack-jar", Files.readString(runningJar, StandardCharsets.UTF_8));
 		} finally {
@@ -312,6 +315,42 @@ class ClientStateJournalTest {
 		List<StateHistory.SnapshotView> views = StateHistory.views(storage);
 		assertEquals(StateHistory.Restorability.READY, views.get(0).restorability());
 		assertEquals(StateHistory.Restorability.CURRENT, views.get(views.size() - 1).restorability());
+	}
+
+	@Test
+	void checkoutKeepsThePointerWhenThePolicyDocumentCannotBeReadRightNow() throws Exception {
+		ClientStorage storage = storage();
+		byte[] bytes = "mod".getBytes(StandardCharsets.UTF_8);
+		String hash = HashUtils.sha1(bytes);
+		ClientObjectStore.storeObject(storage, hash, bytes);
+		GroupManifest.GroupFile mod = new GroupManifest.GroupFile(bytes.length, false, hash, null);
+		GroupManifest.Group group = new GroupManifest.Group("", "test pack", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of("mods/test.jar", mod));
+		GroupManifest manifest = new GroupManifest("abc1234", "test pack", "", "", "", "", Map.of(), Map.of("main", group));
+		PackDocument document = PackDocument.create(manifest, TestPacks.policySha1(manifest), TestPacks.CREATED, null);
+		TestPacks.stageGeneration(storage, document);
+		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
+		storage.writeActiveState(document, selection);
+		InstanceTree installed = InstanceTree.of(new LiveIdentity("abc1234", document.contentToken(), false, selection, List.of()),
+				List.of(new TrackedFile(Root.PROJECTION, "", "mods/test.jar", hash, bytes.length)));
+		ClientStateJournal.open(storage).append(installed, Kind.INSTALL, "abc1234", "install");
+		Path policy = storage.objectFile(document.policySha1());
+		Set<PosixFilePermission> permissions;
+		try {
+			permissions = Files.getPosixFilePermissions(policy);
+		} catch (UnsupportedOperationException e) {
+			Assumptions.assumeTrue(false, "POSIX permissions are needed to make the policy document unreadable");
+			return;
+		}
+		Files.setPosixFilePermissions(policy, Set.of());
+		try {
+			Assumptions.assumeFalse(Files.isReadable(policy), "the test user can read a file without permissions");
+			Throwable failure = assertThrows(Exception.class, () -> StateHistory.checkout(storage, 1));
+			while (failure != null && !(failure instanceof FileSystemException)) failure = failure.getCause();
+			assertTrue(failure instanceof FileSystemException);
+			assertEquals(document.contentToken(), storage.readActiveState().contentToken);
+		} finally {
+			Files.setPosixFilePermissions(policy, permissions);
+		}
 	}
 
 	@Test
@@ -515,7 +554,8 @@ class ClientStateJournalTest {
 		String installed = store(storage, "installed-bytes");
 		InstanceTree tree = InstanceTree.of(LiveIdentity.empty(), List.of(new TrackedFile(Root.PROJECTION, "", "mods/installed.jar", installed, "installed-bytes".length())));
 		ClientStateJournal.open(storage).append(tree, Kind.INSTALL, "abc1234", "txn-1");
-		assertTrue(ClientObjectStore.referencedHashes(storage).contains(installed));
+		assertEquals(0, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount());
+		assertTrue(Files.exists(storage.objectFile(installed)));
 	}
 
 	/**

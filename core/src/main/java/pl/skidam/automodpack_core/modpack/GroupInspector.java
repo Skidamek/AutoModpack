@@ -51,12 +51,7 @@ public final class GroupInspector {
 		if (!uncategorized.isEmpty()) {
 			String indent = categories.isEmpty() ? "  " : "    ";
 			if (!categories.isEmpty()) lines.add("  (uncategorized):");
-			for (var group : uncategorized) {
-				GroupManifest.Group pub = publishedGroups.get(group.getKey());
-				boolean missingFolder = isFolderMissing(groupRoot, group.getKey());
-				if (missingFolder || (pub != null && pub.files().isEmpty())) anyMissingOrEmpty = true;
-				lines.add(indent + summaryLine(group.getKey(), group.getValue(), pub, missingFolder));
-			}
+			anyMissingOrEmpty |= appendGroups(lines, indent, uncategorized, publishedGroups, groupRoot);
 		}
 		for (var catEntry : categories.entrySet()) {
 			String catId = catEntry.getKey();
@@ -64,12 +59,7 @@ public final class GroupInspector {
 			String label = cat != null && cat.name != null && !cat.name.isBlank() ? cat.name + " (" + catId + ")" : catId;
 			String pickSuffix = cat != null && cat.pick != null && cat.pick.isExclusive() ? " [" + cat.pick.name().toLowerCase(Locale.ROOT) + "]" : "";
 			lines.add("  " + label + pickSuffix + ":");
-			for (var group : byCategory.getOrDefault(catId, List.of())) {
-				GroupManifest.Group pub = publishedGroups.get(group.getKey());
-				boolean missingFolder = isFolderMissing(groupRoot, group.getKey());
-				if (missingFolder || (pub != null && pub.files().isEmpty())) anyMissingOrEmpty = true;
-				lines.add("    " + summaryLine(group.getKey(), group.getValue(), pub, missingFolder));
-			}
+			anyMissingOrEmpty |= appendGroups(lines, "    ", byCategory.getOrDefault(catId, List.of()), publishedGroups, groupRoot);
 		}
 		if (anyMissingOrEmpty) lines.add("Hint: remove [groups.<id>] from server.toml and run /automodpack generate to delete a group.");
 		return lines;
@@ -163,6 +153,18 @@ public final class GroupInspector {
 
 		if (!toInsert.isEmpty()) TomlConfigs.insertImportedGroups(serverConfigFile, toInsert);
 		return new ImportResult(List.copyOf(imported), List.copyOf(skipped), List.copyOf(warnings));
+	}
+
+	private static boolean appendGroups(List<String> lines, String indent, List<Map.Entry<String, ServerConfigJsons.GroupDeclaration>> groups,
+			Map<String, GroupManifest.Group> publishedGroups, Path groupRoot) {
+		boolean anyMissingOrEmpty = false;
+		for (var group : groups) {
+			GroupManifest.Group pub = publishedGroups.get(group.getKey());
+			boolean missingFolder = isFolderMissing(groupRoot, group.getKey());
+			if (missingFolder || (pub != null && pub.files().isEmpty())) anyMissingOrEmpty = true;
+			lines.add(indent + summaryLine(group.getKey(), group.getValue(), pub, missingFolder));
+		}
+		return anyMissingOrEmpty;
 	}
 
 	private static boolean isFolderMissing(Path groupRoot, String groupId) {

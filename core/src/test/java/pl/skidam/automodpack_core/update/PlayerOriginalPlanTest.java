@@ -39,7 +39,7 @@ class PlayerOriginalPlanTest {
 				new FileKey(Root.OVERLAY, path), new FileState(edited, 6, true),
 				new FileKey(Root.GAME_DIR, path), new FileState(edited, 6, true));
 
-		UpdatePlan plan = UpdatePlanner.planRemoval(new UpdatePlanner.RemovalInput(installed, baseline, files, Set.of(), null, new ClientConfigJsons.ClientConfigFieldsV3()));
+		UpdatePlan plan = UpdatePlanner.planRemoval(new UpdatePlanner.RemovalInput(installed, baseline, files, Set.of(), new ClientConfigJsons.ClientConfigFieldsV3()));
 
 		assertEquals(List.of(), plan.operations().stream().filter(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals(path)).toList(),
 				"the original's object is unavailable, so the edited copy is the only copy of the player's work left");

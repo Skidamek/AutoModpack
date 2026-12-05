@@ -8,7 +8,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.client.BootRecovery;
-import pl.skidam.automodpack_core.client.ClientLaunch;
+import pl.skidam.automodpack_core.client.ModpackSync;
 import pl.skidam.automodpack_core.client.RuntimeJar;
 import pl.skidam.automodpack_core.client.SelfUpdater;
 import pl.skidam.automodpack_core.client.UpdateRecovery;
@@ -29,7 +29,7 @@ import pl.skidam.automodpack_core.utils.*;
 /**
  * The loader-side prelaunch: seed the process constants, recover the instance-level self-update, then hand the
  * client's boot recovery to {@link BootRecovery} and start the launch's update work. Everything after the constants
- * is either the adapter's one-line delegations or the update phase ({@link ClientLaunch}); the entrypoints construct
+ * is either the adapter's one-line delegations or the update phase ({@link ModpackSync}); the entrypoints construct
  * this and nothing else.
  */
 public class Preload {
@@ -99,7 +99,7 @@ public class Preload {
 			SelfUpdater.update();
 			return;
 		}
-		new ClientLaunch(storage, trustedBootstrapApply, bootAsIs, modpackLoader).run();
+		new ModpackSync(storage, modpackLoader).launch(trustedBootstrapApply, bootAsIs);
 	}
 
 	private void initializeEnvironment(LoaderManagerService loaderManager, ModpackLoaderService modpackLoader) {

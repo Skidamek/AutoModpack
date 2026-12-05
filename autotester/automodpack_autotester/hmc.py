@@ -135,7 +135,7 @@ def write_hmc_config(
 
 def seed_fml_toml(game_dir: Path, target: Target) -> None:
     """Prevent Forge/NeoForge earlyWindowControl crashes in headless runs on all OSes."""
-    if target.loader not in ("forge", "neoforge"):
+    if not target.has_early_window:
         return
     cfg = game_dir / "config" / "fml.toml"
     if cfg.is_file():

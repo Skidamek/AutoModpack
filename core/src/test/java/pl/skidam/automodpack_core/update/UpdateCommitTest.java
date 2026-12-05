@@ -43,6 +43,7 @@ import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
+import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.update.UpdatePlan.Operation;
@@ -156,7 +157,8 @@ class UpdateCommitTest {
 
 		GeneratedCopyState state = GeneratedCopyState.read(storage, target.manifest().modpackId(), target.packTarget().contentToken(),
 				UpdateTransaction.digest(target.selection().intent()));
-		assertEquals(List.of(new GeneratedCopyState.Entry("mods/nested.jar", nestedHash, nestedBytes.length)), state.entries());
+		assertEquals(nestedHash, state.bundleSha1());
+		assertEquals(nestedBytes.length, state.bundleSize());
 		assertTrue(FileIntegrity.matches(storage.modsDirectory().resolve("nested.jar"), nestedBytes.length, nestedHash));
 	}
 
@@ -182,7 +184,8 @@ class UpdateCommitTest {
 		assertTrue(execution instanceof UpdateCommit.ReplanRequired);
 		GeneratedCopyState state = GeneratedCopyState.read(storage, target.manifest().modpackId(), target.packTarget().contentToken(),
 				UpdateTransaction.digest(target.selection().intent()));
-		assertEquals(List.of(new GeneratedCopyState.Entry("mods/nested.jar", nestedHash, nestedBytes.length)), state.entries());
+		assertEquals(nestedHash, state.bundleSha1());
+		assertEquals(nestedBytes.length, state.bundleSize());
 		assertTrue(Files.isDirectory(storage.modsDirectory().resolve("nested.jar")), "The live mutation must not have run");
 	}
 
@@ -842,13 +845,17 @@ class UpdateCommitTest {
 		Files.writeString(storage.activePath("shaderpacks/ComplementaryReimagined_r5.8.1.zip.txt"), "#Mon leftover\n", StandardCharsets.UTF_8);
 
 		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-			ClientProjectionView.Snapshot view = ClientProjectionView.observe(storage).snapshot(cache);
-			assertFalse(ClientProjectionView.publicationStarted(new UpdateJournal(storage).read()));
-			assertEquals(installed.flatTarget().contentToken, view.target().contentToken);
-			assertEquals(new UpdatePlan.FileState(oldHash, oldBytes.length, true), view.files().get("mods/mailbox-old.jar"));
-			assertNull(view.files().get("mods/mailbox-deferred.jar"));
-			assertNotNull(view.files().get("shaderpacks/ComplementaryReimagined_r5.8.1.zip.txt"));
-			assertTrue(view.sourceCandidates("mods/mailbox-deferred.jar").contains(storage.objectFile(deferredHash)));
+			PendingUpdateView pending = PendingUpdateView.observe(storage);
+			assertFalse(pending.published());
+			assertEquals(installed.flatTarget().contentToken, pending.installed(installed.flatTarget()).contentToken);
+			ClientGenerationDiff.Result view = ClientGenerationDiff.read(storage,
+					new ClientGenerationDiff.Request(installed, new ClientConfigJsons.ClientConfigFieldsV3(), ClientGenerationDiff.Scope.JOIN), cache, null, request -> {});
+			assertEquals(new UpdatePlan.FileState(oldHash, oldBytes.length, true), view.files().get(new UpdatePlan.FileKey(Root.PROJECTION, "mods/mailbox-old.jar")));
+			assertNull(view.files().get(new UpdatePlan.FileKey(Root.PROJECTION, "mods/mailbox-deferred.jar")));
+			assertNotNull(view.files().get(new UpdatePlan.FileKey(Root.PROJECTION, "shaderpacks/ComplementaryReimagined_r5.8.1.zip.txt")));
+			ModpackJsons.ModpackContentFields.ModpackContentItem deferredItem = deferredTarget.flatTarget().list.stream()
+					.filter(item -> item.file.equals("mods/mailbox-deferred.jar")).findFirst().orElseThrow();
+			assertTrue(view.sourceCandidates(storage, deferredItem).contains(storage.objectFile(deferredHash)));
 		}
 		assertTrue(FileIntegrity.matches(storage.activePath("mods/mailbox-old.jar"), oldBytes.length, oldHash));
 		Files.createDirectories(storage.legacyIncomingDirectory());
@@ -883,16 +890,16 @@ class UpdateCommitTest {
 		UpdatePlan plan = UpdateTestFixtures.plan(target, clientConfig(target.manifest().modpackId()), List.of(
 				new Operation(Root.PROJECTION, "mods/pending-selection.jar", OperationType.INSTALL_OBJECT, hash, bytes.length, null)),
 				List.of(new ProjectedFile(Root.PROJECTION, "mods/pending-selection.jar", true, hash, bytes.length)));
+		plan.plannedClientConfig().syncVersions = false;
 		UpdateTransaction transaction = UpdateTestFixtures.createTransaction(storage, plan, target);
-		transaction.plan().plannedClientConfig().syncVersions = false;
 		ClientConfigJsons.ClientConfigFieldsV3 current = new ClientConfigJsons.ClientConfigFieldsV3();
 		transaction.expectedClientConfig = new ClientConfigJsons.ClientConfigFieldsV3(current);
 		current.playMusic = false;
 		TomlConfigs.save(storage.clientConfigFile(), current, ClientConfigJsons.ClientConfigFieldsV3.class, ClientConfigJsons.ClientConfigFieldsV3::new);
 		new UpdateJournal(storage).write(transaction);
 
-		assertFalse(ClientProjectionView.observe(storage).logicalConfig(current).syncVersions);
-		assertFalse(ClientProjectionView.observe(storage).logicalConfig(current).playMusic);
+		assertFalse(PendingUpdateView.observe(storage).logicalConfig(current).syncVersions);
+		assertFalse(PendingUpdateView.observe(storage).logicalConfig(current).playMusic);
 	}
 
 	@Test
@@ -913,19 +920,20 @@ class UpdateCommitTest {
 				List.of(new ProjectedFile(Root.PROJECTION, "mods/staged.jar", true, stagedHash, stagedBytes.length))), stagedTarget);
 
 		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-			ClientProjectionView observed = ClientProjectionView.observe(storage);
-			assertEquals(liveTarget.packTarget().contentToken(), observed.target().contentToken);
+			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(storage,
+					new ClientGenerationDiff.Request(liveTarget, new ClientConfigJsons.ClientConfigFieldsV3(), ClientGenerationDiff.Scope.JOIN), cache, null, request -> {});
+			assertEquals(liveTarget.packTarget().contentToken(), observed.installed().contentToken);
 
 			UpdateJournal journal = new UpdateJournal(storage);
 			journal.write(staged);
 			journal.advance(staged, UpdateTransaction.Phase.PROJECTED);
 
-			assertEquals(liveTarget.packTarget().contentToken(), observed.target().contentToken, "One observation must not follow a journal it already read");
-			assertEquals(liveTarget.packTarget().contentToken(), observed.snapshot(cache).target().contentToken, "target() and snapshot() must answer from the same observation");
-			assertEquals(new UpdatePlan.FileState(liveHash, liveBytes.length, true), observed.snapshot(cache).files().get("mods/observed.jar"));
-			assertNull(observed.snapshot(cache).files().get("mods/staged.jar"), "The snapshot must not describe a publication that started after the observation");
+			assertEquals(liveTarget.packTarget().contentToken(), observed.installed().contentToken, "One observation must not follow a journal it already read");
+			assertEquals(new UpdatePlan.FileState(liveHash, liveBytes.length, true), observed.files().get(new UpdatePlan.FileKey(Root.PROJECTION, "mods/observed.jar")));
+			assertNull(observed.files().get(new UpdatePlan.FileKey(Root.PROJECTION, "mods/staged.jar")), "The snapshot must not describe a publication that started after the observation");
 			// A fresh observation does see that publication, so the assertions above are not vacuous.
-			assertEquals(stagedTarget.packTarget().contentToken(), ClientProjectionView.observe(storage).target().contentToken);
+			PendingUpdateView fresh = PendingUpdateView.observe(storage);
+			assertEquals(stagedTarget.packTarget().contentToken(), fresh.installed(liveTarget.flatTarget()).contentToken);
 		}
 	}
 
@@ -1158,24 +1166,25 @@ class UpdateCommitTest {
 		UpdateTestFixtures.commit(storage, install, target);
 		Path live = storage.gameDirectory().resolve("mods/remove.jar");
 		Files.write(live, bytes);
-		Path generatedLive = storage.gameDirectory().resolve("mods/generated-remove.jar");
+		Path generatedLive = storage.gameDirectory().resolve(ModpackPathPolicy.generatedBundlePath());
 		byte[] generatedBytes = "generated-removable-object".getBytes(StandardCharsets.UTF_8);
+		Files.createDirectories(generatedLive.getParent());
 		Files.write(generatedLive, generatedBytes);
 		String generatedHash = HashUtils.getHash(generatedLive);
 		SelectionIntent expected = target.selection().intent();
 		GeneratedCopyState generatedCopies = new GeneratedCopyState(target.manifest().modpackId(), target.packTarget().contentToken(),
-				UpdateTransaction.digest(expected), List.of(new GeneratedCopyState.Entry("mods/generated-remove.jar", generatedHash, generatedBytes.length)));
+				UpdateTransaction.digest(expected), generatedHash, generatedBytes.length);
 		generatedCopies.write(storage);
 
 		Map<String, InstanceTree.TrackedFile> baseline = Map.of();
 		Map<UpdatePlan.FileKey, UpdatePlan.FileState> files = Map.of(
 				new UpdatePlan.FileKey(Root.PROJECTION, "mods/remove.jar"), new UpdatePlan.FileState(hash, bytes.length, true),
 				new UpdatePlan.FileKey(Root.GAME_DIR, "mods/remove.jar"), new UpdatePlan.FileState(hash, bytes.length, true),
-				new UpdatePlan.FileKey(Root.GAME_DIR, "mods/generated-remove.jar"), new UpdatePlan.FileState(generatedHash, generatedBytes.length, true));
+				new UpdatePlan.FileKey(Root.GAME_DIR, ModpackPathPolicy.generatedBundlePath()), new UpdatePlan.FileState(generatedHash, generatedBytes.length, true));
 		ClientConfigJsons.ClientConfigFieldsV3 removalConfig = new ClientConfigJsons.ClientConfigFieldsV3();
-		UpdatePlan removal = UpdatePlanner.planRemoval(new UpdatePlanner.RemovalInput(target.flatTarget(), baseline, files, Set.of(), generatedCopies, removalConfig));
+		UpdatePlan removal = UpdatePlanner.planRemoval(new UpdatePlanner.RemovalInput(target.flatTarget(), baseline, files, Set.of(), removalConfig));
 		assertEquals(List.of(new UpdatePlan.Preservation(Root.GAME_DIR, "mods/remove.jar", hash, bytes.length)), removal.preservations());
-		assertTrue(removal.operations().stream().anyMatch(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals("mods/generated-remove.jar")
+		assertTrue(removal.operations().stream().anyMatch(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals(ModpackPathPolicy.generatedBundlePath())
 				&& operation.operation() == OperationType.DELETE && generatedHash.equals(operation.expectedExistingHash())));
 		UpdateTransaction transaction = UpdateTransaction.createRemoval(removal, ClientPlatform.LINUX, expected,
 				storage.overlayDigest(target.manifest().modpackId()), new PlannedAgainst(clientConfig(target.manifest().modpackId()), target.flatTarget().ownershipLedger));
@@ -1215,12 +1224,12 @@ class UpdateCommitTest {
 		Map<String, InstanceTree.TrackedFile> baseline = Map.of();
 		SelectionIntent expected = target.selection().intent();
 		GeneratedCopyState generatedCopies = new GeneratedCopyState(target.manifest().modpackId(), target.packTarget().contentToken(),
-				UpdateTransaction.digest(expected), List.of());
+				UpdateTransaction.digest(expected), HashUtils.sha1("generated-bundle"), 1);
 		generatedCopies.write(storage);
 		Map<UpdatePlan.FileKey, UpdatePlan.FileState> files = Map.of(
 				new UpdatePlan.FileKey(Root.PROJECTION, managedPath), new UpdatePlan.FileState(hash, bytes.length, true),
 				new UpdatePlan.FileKey(Root.GAME_DIR, managedPath), new UpdatePlan.FileState(hash, bytes.length, true));
-		UpdatePlan deactivation = UpdatePlanner.planRemoval(new UpdatePlanner.RemovalInput(target.flatTarget(), baseline, files, Set.of(), generatedCopies,
+		UpdatePlan deactivation = UpdatePlanner.planRemoval(new UpdatePlanner.RemovalInput(target.flatTarget(), baseline, files, Set.of(),
 				new ClientConfigJsons.ClientConfigFieldsV3()));
 
 		assertTrue(commits.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(UpdateTransaction.createDeactivation(deactivation, ClientPlatform.LINUX, expected,
@@ -1281,12 +1290,13 @@ class UpdateCommitTest {
 		String second = HashUtils.sha1("second-generation");
 		String nested = HashUtils.sha1("nested");
 		// The migration race in miniature: two writers that both read the whole index and write back what they read.
-		new GeneratedCopyState("abc1234", first, HashUtils.sha1("selection"), List.of(new GeneratedCopyState.Entry("mods/first.jar", nested, 1))).write(storage);
-		new GeneratedCopyState("def5678", second, HashUtils.sha1("selection"), List.of(new GeneratedCopyState.Entry("mods/second.jar", nested, 2))).write(storage);
+		new GeneratedCopyState("abc1234", first, HashUtils.sha1("selection"), nested, 1).write(storage);
+		new GeneratedCopyState("def5678", second, HashUtils.sha1("selection"), nested, 2).write(storage);
 
 		assertEquals(2, GeneratedCopyState.loadAll(storage).size());
-		assertEquals(List.of(new GeneratedCopyState.Entry("mods/second.jar", nested, 2)),
-				GeneratedCopyState.read(storage, "def5678", second, HashUtils.sha1("selection")).entries());
+		GeneratedCopyState secondState = GeneratedCopyState.read(storage, "def5678", second, HashUtils.sha1("selection"));
+		assertEquals(nested, secondState.bundleSha1());
+		assertEquals(2, secondState.bundleSize());
 	}
 
 	private static String legacyDocument(String contentToken, String selectionDigest, String nestedHash) {

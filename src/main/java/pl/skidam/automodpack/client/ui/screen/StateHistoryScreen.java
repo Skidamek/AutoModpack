@@ -199,8 +199,8 @@ public final class StateHistoryScreen extends VersionedScreen {
 		ScreenManager.background(() -> {
 			try {
 				ClientGenerationStore.CompactionResult compacted = controller.compactStorage();
-				ClientObjectStore.StorageReport after = compacted.collection().after();
-				long freed = Math.max(0L, compacted.collection().before().objectBytes() - after.objectBytes()) + compacted.collection().deletedStagingBytes();
+				long freed = compacted.collection().deletedObjectBytes() + compacted.collection().deletedStagingBytes();
+				ClientObjectStore.StorageReport after = controller.inspectStorage();
 				this.minecraft.execute(() -> {
 					if (closed) return;
 					busy = false;
@@ -235,7 +235,7 @@ public final class StateHistoryScreen extends VersionedScreen {
 		Snapshot entry = view.snapshot();
 		ChatFormatting color = switch (entry.kind()) {
 			case INSTALL, UPDATE, ROLLBACK, RESTORE -> ChatFormatting.GREEN;
-			case LIVE, FILE_RESTORE, REPAIR -> ChatFormatting.YELLOW;
+			case LIVE, FILE_RESTORE, REPAIR, SYNC_BACK -> ChatFormatting.YELLOW;
 			case DEACTIVATION, REMOVAL -> ChatFormatting.RED;
 		};
 		MutableComponent title = eventTitle(row).withStyle(color);

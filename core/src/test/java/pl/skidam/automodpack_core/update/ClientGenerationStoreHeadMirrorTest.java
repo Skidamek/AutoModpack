@@ -19,7 +19,7 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
-class HeadMirrorTest {
+class ClientGenerationStoreHeadMirrorTest {
 	private static final String MODPACK_ID = "abc1234";
 
 	@TempDir
@@ -28,12 +28,12 @@ class HeadMirrorTest {
 	@Test
 	void firstSwapCreatesTheHistoryPackDirectoryAndConsumesTheFetchedFile() throws Exception {
 		ClientStorage storage = storage();
-		HeadMirror mirror = new HeadMirror(storage);
+		ClientGenerationStore mirror = new ClientGenerationStore(storage);
 		Path fetched = fetchedHead(storage, "first-pack");
 
 		assertFalse(Files.exists(storage.historyHeadFile(MODPACK_ID).getParent()), "precondition: a fresh pack has no history directory yet");
 
-		mirror.replaceFrom(fetched);
+		mirror.replaceHeadFrom(fetched);
 
 		assertEquals(headJson("first-pack"), Files.readString(storage.historyHeadFile(MODPACK_ID), StandardCharsets.UTF_8));
 		assertFalse(Files.exists(fetched), "The fetched file is consumed by the atomic swap");
@@ -47,25 +47,25 @@ class HeadMirrorTest {
 	@Test
 	void installedSha1VouchesForTheMirrorBytesWhileTheUpdateIsStillPending() throws Exception {
 		ClientStorage storage = storage();
-		HeadMirror mirror = new HeadMirror(storage);
+		ClientGenerationStore mirror = new ClientGenerationStore(storage);
 
-		assertNull(mirror.installedSha1(MODPACK_ID), "No mirror, no vouch");
+		assertNull(mirror.installedHeadSha1(MODPACK_ID), "No mirror, no vouch");
 
 		Path fetched = fetchedHead(storage, "not-yet-applied");
-		mirror.replaceFrom(fetched);
+		mirror.replaceHeadFrom(fetched);
 		assertNull(storage.readActiveState(), "precondition: the fetched head has not been applied, so nothing is active");
 
-		assertEquals(HashUtils.getHash(storage.historyHeadFile(MODPACK_ID)), mirror.installedSha1(MODPACK_ID), "The held bytes are what the validator stands for");
+		assertEquals(HashUtils.getHash(storage.historyHeadFile(MODPACK_ID)), mirror.installedHeadSha1(MODPACK_ID), "The held bytes are what the validator stands for");
 	}
 
 	@Test
 	void unreadableMirrorReadsAsAbsentAndIsSetAside() throws Exception {
 		ClientStorage storage = storage();
-		HeadMirror mirror = new HeadMirror(storage);
-		mirror.replaceFrom(fetchedHead(storage, "soon-corrupt"));
+		ClientGenerationStore mirror = new ClientGenerationStore(storage);
+		mirror.replaceHeadFrom(fetchedHead(storage, "soon-corrupt"));
 		Files.writeString(storage.historyHeadFile(MODPACK_ID), "{not a head document", StandardCharsets.UTF_8);
 
-		assertNull(mirror.read(MODPACK_ID));
+		assertNull(mirror.headDocument(MODPACK_ID));
 		assertTrue(Files.exists(asideEvidence(storage)), "The unusable mirror is set aside as evidence");
 	}
 

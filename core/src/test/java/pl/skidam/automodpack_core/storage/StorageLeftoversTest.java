@@ -1,8 +1,6 @@
 package pl.skidam.automodpack_core.storage;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -35,10 +33,12 @@ class StorageLeftoversTest {
 	}
 
 	@Test
-	void corruptAsideRenamesStaySilent() {
-		assertFalse(StorageLeftovers.isLeftover("self-update.json.corrupt-1d2e3f"));
-		assertFalse(StorageLeftovers.isLeftover("recovered"));
-		assertTrue(StorageLeftovers.isLeftover("modpacks"));
+	void corruptAsideRenamesStaySilent() throws IOException {
+		Path automodpack = Files.createDirectories(temporaryDirectory.resolve("corrupt"));
+		Files.createDirectories(automodpack.resolve("recovered"));
+		Files.createFile(automodpack.resolve("self-update.json.corrupt-1d2e3f"));
+		Files.createDirectories(automodpack.resolve("modpacks"));
+		assertEquals(List.of("modpacks"), StorageLeftovers.leftovers(automodpack));
 	}
 
 	@Test

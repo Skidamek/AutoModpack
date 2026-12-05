@@ -73,5 +73,25 @@ public record ClientOverlaySnapshot(Map<String, UpdatePlan.FileState> files, Str
 		return new ClientOverlaySnapshot(files, HexFormat.of().formatHex(digest.digest()));
 	}
 
+	/** One snapshot from an already observed row set, so a reconciliation can patch its digest without walking the overlay again. */
+	public static ClientOverlaySnapshot of(Map<String, UpdatePlan.FileState> files) {
+		List<OverlayFile> physicalFiles = new ArrayList<>();
+		for (Map.Entry<String, UpdatePlan.FileState> entry : files.entrySet()) {
+			UpdatePlan.FileState state = entry.getValue();
+			if (state != null && state.regularFile()) physicalFiles.add(new OverlayFile(LogicalPath.normalize(entry.getKey()), state.sha1(), state.size()));
+		}
+		physicalFiles.sort(Comparator.comparing(OverlayFile::relativePath));
+		MessageDigest digest = HashUtils.newSha1Digest();
+		List<String> deletedPaths = new ArrayList<>();
+		for (Map.Entry<String, UpdatePlan.FileState> entry : files.entrySet()) {
+			UpdatePlan.FileState state = entry.getValue();
+			if (state != null && !state.regularFile()) deletedPaths.add(LogicalPath.normalize(entry.getKey()));
+		}
+		deletedPaths.sort(Comparator.naturalOrder());
+		for (String deletedPath : deletedPaths) digest.update(("D\0" + deletedPath + "\n").getBytes(StandardCharsets.UTF_8));
+		for (OverlayFile file : physicalFiles) digest.update((file.relativePath + "\0" + file.size + "\0" + file.sha1.toLowerCase(Locale.ROOT) + "\n").getBytes(StandardCharsets.UTF_8));
+		return new ClientOverlaySnapshot(files, HexFormat.of().formatHex(digest.digest()));
+	}
+
 	private record OverlayFile(String relativePath, String sha1, long size) {}
 }

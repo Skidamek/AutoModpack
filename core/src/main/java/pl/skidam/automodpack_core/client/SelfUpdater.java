@@ -17,6 +17,7 @@ import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
 import pl.skidam.automodpack_core.modpack.group.ModpackContentType;
 import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
+import pl.skidam.automodpack_core.platforms.FetchManager;
 import pl.skidam.automodpack_core.platforms.ModrinthAPI;
 import pl.skidam.automodpack_core.platforms.PlatformCache;
 import pl.skidam.automodpack_core.screen.ScreenManager;
@@ -208,7 +209,7 @@ public class SelfUpdater {
 			Path targetJar = plannedTarget(modsDirectory, currentJar, automodpack.fileName(), automodpack.SHA1Hash());
 
 			try (PlatformCache platformCache = PlatformCache.open(dataLocation.layout().platformCacheFile())) {
-				DownloadManager downloadManager = new DownloadManager(0, dataLocation.layout(), dataLocation.stagingDirectory(), platformCache);
+				DownloadManager downloadManager = new DownloadManager(0, dataLocation.layout(), dataLocation.stagingDirectory(), new FetchManager(List.of(), platformCache));
 				try {
 					// No transport owns a self-update download: end any session a previous in-process pack download
 					// left behind, or the audio layer replays the previous server's track over this screen.

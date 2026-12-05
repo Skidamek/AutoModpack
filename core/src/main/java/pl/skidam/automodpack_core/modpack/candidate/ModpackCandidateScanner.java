@@ -69,19 +69,14 @@ public final class ModpackCandidateScanner {
 		ServerConfigJsons.ModpackFields modpack = request.modpack();
 		validateDeclarations(modpack);
 		Map<String, ServerConfigJsons.CategoryDeclaration> categories = modpack.categories == null ? Map.of() : modpack.categories;
-		Map<String, ServerConfigJsons.GroupDeclaration> declarations = new LinkedHashMap<>();
 		Map<String, GroupRules> rulesByGroup = new LinkedHashMap<>();
 		ServerSideModExclusion packExclusion = ServerSideModExclusion.orDefault(modpack.autoExcludeServerSideMods);
-		for (var entry : modpack.groups.entrySet()) {
-			declarations.put(entry.getKey(), entry.getValue());
-			rulesByGroup.put(entry.getKey(), compileRules(entry.getKey(), modpack, entry.getValue()));
-		}
+		for (var entry : modpack.groups.entrySet()) rulesByGroup.put(entry.getKey(), compileRules(entry.getKey(), modpack, entry.getValue()));
 
 		List<ExcludedCandidate> ruleExclusions = new ArrayList<>();
 		Map<String, SourcePair> sources = new TreeMap<>();
-		for (var entry : declarations.entrySet()) {
+		for (var entry : modpack.groups.entrySet()) {
 			String groupId = entry.getKey();
-			ServerConfigJsons.GroupDeclaration declaration = entry.getValue();
 			GroupRules groupRules = rulesByGroup.get(groupId);
 			Path groupDirectory = request.groupRoot().resolve(groupId).normalize();
 			if (!groupDirectory.startsWith(request.groupRoot().toAbsolutePath().normalize()))
@@ -95,7 +90,7 @@ public final class ModpackCandidateScanner {
 					continue;
 				}
 				CandidateSource source = new CandidateSource(groupId, file.getKey(), CandidateSource.SourceKind.GROUP_DIRECTORY, file.getValue(), null);
-				sources.computeIfAbsent(ModpackCandidate.provenanceKey(groupId, file.getKey()), ignored -> new SourcePair()).explicit = source;
+				sources.computeIfAbsent(sourceKey(groupId, file.getKey()), ignored -> new SourcePair()).explicit = source;
 			}
 		}
 
@@ -120,7 +115,7 @@ public final class ModpackCandidateScanner {
 							continue;
 						}
 						CandidateSource source = new CandidateSource(groupId, file.getKey(), CandidateSource.SourceKind.SYNCED_ROOT, file.getValue(), included.decisiveRule());
-						SourcePair pair = sources.computeIfAbsent(ModpackCandidate.provenanceKey(groupId, file.getKey()), ignored -> new SourcePair());
+						SourcePair pair = sources.computeIfAbsent(sourceKey(groupId, file.getKey()), ignored -> new SourcePair());
 						if (pair.synced != null && !pair.synced.sourcePath().equals(source.sourcePath()))
 							throw new CandidateBuildException("Multiple synchronized sources resolve to group '" + groupId + "' path '" + file.getKey() + "'");
 						pair.synced = source;
@@ -133,7 +128,7 @@ public final class ModpackCandidateScanner {
 		try {
 			for (SourcePair pair : sources.values()) futures.add(CompletableFuture.supplyAsync(() -> {
 				try {
-					return process(pair, rulesByGroup.get(pair.groupId()), exclusionMode(declarations.get(pair.groupId()), packExclusion), request);
+					return process(pair, rulesByGroup.get(pair.groupId()), exclusionMode(modpack.groups.get(pair.groupId()), packExclusion), request);
 				} catch (CandidateBuildException e) {
 					throw new CompletionException(e);
 				}
@@ -157,9 +152,8 @@ public final class ModpackCandidateScanner {
 		applyPlatformSideVerdicts(results, request);
 
 		Map<String, Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields>> filesByGroup = new TreeMap<>();
-		for (String groupId : declarations.keySet()) filesByGroup.put(groupId, new TreeMap<>());
+		for (String groupId : modpack.groups.keySet()) filesByGroup.put(groupId, new TreeMap<>());
 		Map<String, StagedObject> objects = new TreeMap<>();
-		Map<String, CandidateProvenance> provenance = new TreeMap<>();
 		List<ExcludedCandidate> exclusions = new ArrayList<>(ruleExclusions);
 		try {
 			for (PathResult result : results) {
@@ -171,7 +165,6 @@ public final class ModpackCandidateScanner {
 					StagedObject redundant = objects.putIfAbsent(file.sha1().toLowerCase(Locale.ROOT), result.object);
 					if (redundant != null) result.object.delete();
 				}
-				provenance.put(ModpackCandidate.provenanceKey(result.selected.groupId(), result.selected.logicalPath()), result.provenance);
 			}
 
 			ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
@@ -192,7 +185,7 @@ public final class ModpackCandidateScanner {
 			}
 			fields.categories = categoryFields;
 			Map<String, ModpackJsons.CompleteModpackContentFields.ModpackGroupFields> groupFields = new LinkedHashMap<>();
-			for (var entry : declarations.entrySet()) {
+			for (var entry : modpack.groups.entrySet()) {
 				ServerConfigJsons.GroupDeclaration declaration = entry.getValue();
 				ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 				group.name = declaration.name;
@@ -206,9 +199,12 @@ public final class ModpackCandidateScanner {
 				groupFields.put(entry.getKey(), group);
 			}
 			fields.groups = groupFields;
-			auditEditableRules(modpack, declarations, filesByGroup);
+			Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> allPackFiles = new TreeMap<>();
+			for (var groupFiles : filesByGroup.values()) allPackFiles.putAll(groupFiles);
+			auditEditableRules(modpack.editable, allPackFiles, null);
+			for (var entry : modpack.groups.entrySet()) auditEditableRules(entry.getValue().editable, filesByGroup.get(entry.getKey()), entry.getKey());
 			GroupManifest manifest = GroupManifestValidator.validateForPublish(fields);
-			return new ModpackCandidate(manifest, new TreeMap<>(objects), new TreeMap<>(provenance), exclusions);
+			return new ModpackCandidate(manifest, new TreeMap<>(objects), exclusions);
 		} catch (Exception e) {
 			cleanup(results, e);
 			if (e instanceof CandidateBuildException candidateBuildException) throw candidateBuildException;
@@ -237,13 +233,11 @@ public final class ModpackCandidateScanner {
 				object = snapshot.object();
 			}
 		}
-		CandidateProvenance provenance = null;
 		if (selected != null && file != null) {
 			PathRuleSet.Decision editable = rules.editable(selected.logicalPath());
 			file = new GroupManifest.GroupFile(file.size(), editable.matched(), file.sha1(), file.murmur());
-			provenance = new CandidateProvenance(selected, editable.decisiveRule());
 		}
-		return new PathResult(selected, file, object, provenance, exclusions, pair.explicit != null ? pair.explicit : pair.synced, snapshot == null ? null : snapshot.environment(),
+		return new PathResult(selected, file, object, exclusions, pair.explicit != null ? pair.explicit : pair.synced, snapshot == null ? null : snapshot.environment(),
 				snapshot == null || snapshot.clientMayBeAbsent(), file != null && HashUtils.isSha1(file.sha1()) ? HashUtils.normalizeSha1(file.sha1()) : null, exclusion,
 				snapshot != null && snapshot.mod());
 	}
@@ -295,9 +289,9 @@ public final class ModpackCandidateScanner {
 				} catch (IOException e) {
 					LOGGER.error("Could not delete the staged object of the platform-excluded {}", result.selected.logicalPath(), e);
 				}
-				results.set(i, new PathResult(null, null, null, null, exclusions, result.sourceForOrdering, result.environment, result.clientMayBeAbsent, null, result.exclusionMode, false));
+				results.set(i, new PathResult(null, null, null, exclusions, result.sourceForOrdering, result.environment, result.clientMayBeAbsent, null, result.exclusionMode, false));
 			} else
-				results.set(i, new PathResult(result.selected, result.file, result.object, result.provenance, exclusions, result.sourceForOrdering, result.environment, result.clientMayBeAbsent, result.normalizedSha1,
+				results.set(i, new PathResult(result.selected, result.file, result.object, exclusions, result.sourceForOrdering, result.environment, result.clientMayBeAbsent, result.normalizedSha1,
 						result.exclusionMode, result.mod()));
 		}
 	}
@@ -320,48 +314,25 @@ public final class ModpackCandidateScanner {
 	}
 
 	/** Warns about editable rules that match no pack files, and about rules matching active mods, which load from the standard mods folder instead of the projection. */
-	private static void auditEditableRules(ServerConfigJsons.ModpackFields modpack, Map<String, ServerConfigJsons.GroupDeclaration> declarations,
-			Map<String, Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields>> filesByGroup) {
-		if (modpack.editable != null && !modpack.editable.isEmpty()) {
-			Set<String> allPackPaths = new LinkedHashSet<>();
-			for (var groupFiles : filesByGroup.values()) allPackPaths.addAll(groupFiles.keySet());
-			for (String rule : modpack.editable) {
-				if (rule == null || rule.startsWith("!")) continue;
-				PathRuleSet matcher = new PathRuleSet(List.of(rule));
-				boolean matched = false;
-				long matchedMods = 0;
-				for (String path : allPackPaths) if (matcher.matches(path)) {
-					matched = true;
-					if (ModpackPathPolicy.isActiveMod(path)) matchedMods++;
-				}
-				if (!matched) LOGGER.warn("pack-wide editable rule '{}' matched no pack files", rule);
-				else
-					if (matchedMods > 0)
-						LOGGER.warn(
-								"pack-wide editable rule '{}' matches {} active mod(s), which will load from the standard mods folder instead of the modpack projection. Not recommended: such mods need a restart to update and fall outside in-place mod management. Use this only for mods that break when loaded in place.",
-								rule, matchedMods);
+	private static void auditEditableRules(Iterable<String> rules, Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> files, String groupId) {
+		if (rules == null) return;
+		String prefix = groupId == null ? "pack-wide " : "";
+		String suffix = groupId == null ? "" : " in group '" + groupId + "'";
+		for (String rule : rules) {
+			if (rule == null || rule.startsWith("!")) continue;
+			PathRuleSet matcher = new PathRuleSet(List.of(rule));
+			boolean matched = false;
+			long matchedMods = 0;
+			for (String path : files.keySet()) if (matcher.matches(path)) {
+				matched = true;
+				if (ModpackPathPolicy.isActiveMod(path)) matchedMods++;
 			}
-		}
-		for (var entry : declarations.entrySet()) {
-			Set<String> rules = entry.getValue().editable;
-			if (rules == null || rules.isEmpty()) continue;
-			Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> files = filesByGroup.getOrDefault(entry.getKey(), Map.of());
-			for (String rule : rules) {
-				if (rule == null || rule.startsWith("!")) continue;
-				PathRuleSet matcher = new PathRuleSet(List.of(rule));
-				boolean matched = false;
-				long matchedMods = 0;
-				for (var file : files.entrySet()) if (matcher.matches(file.getKey())) {
-					matched = true;
-					if (ModpackPathPolicy.isActiveMod(file.getKey())) matchedMods++;
-				}
-				if (!matched) LOGGER.warn("editable rule '{}' in group '{}' matched no pack files", rule, entry.getKey());
-				else
-					if (matchedMods > 0)
-						LOGGER.warn(
-								"editable rule '{}' in group '{}' matches {} active mod(s), which will load from the standard mods folder instead of the modpack projection. Not recommended: such mods need a restart to update and fall outside in-place mod management. Use this only for mods that break when loaded in place.",
-								rule, entry.getKey(), matchedMods);
-			}
+			if (!matched) LOGGER.warn("{}editable rule '{}'{} matched no pack files", prefix, rule, suffix);
+			else
+				if (matchedMods > 0)
+					LOGGER.warn(
+							"{}editable rule '{}'{} matches {} active mod(s), which will load from the standard mods folder instead of the modpack projection. Not recommended: such mods need a restart to update and fall outside in-place mod management. Use this only for mods that break when loaded in place.",
+							prefix, rule, suffix, matchedMods);
 		}
 	}
 
@@ -481,6 +452,10 @@ public final class ModpackCandidateScanner {
 		}
 	}
 
+	private static String sourceKey(String groupId, String logicalPath) {
+		return groupId + '\0' + logicalPath;
+	}
+
 	private static final class SourcePair {
 		private CandidateSource explicit;
 		private CandidateSource synced;
@@ -494,7 +469,6 @@ public final class ModpackCandidateScanner {
 			CandidateSource selected,
 			GroupManifest.GroupFile file,
 			StagedObject object,
-			CandidateProvenance provenance,
 			List<ExcludedCandidate> exclusions,
 			CandidateSource sourceForOrdering,
 			ModEnvironment environment,

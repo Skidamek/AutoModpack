@@ -195,7 +195,7 @@ class AmmhGateHandlerTest {
 		group.description = "test";
 		group.files = Map.of("config/example.txt", new ModpackJsons.CompleteModpackContentFields.GroupFileFields(String.valueOf(bytes.length), false, hash, null));
 		fields.groups = Map.of("main", group);
-		ModpackCandidate candidate = new ModpackCandidate(GroupManifestValidator.validate(fields), new TreeMap<>(Map.of(hash, new StagedObject(hash, bytes.length, staged))), new TreeMap<>(), List.of());
+		ModpackCandidate candidate = new ModpackCandidate(GroupManifestValidator.validate(fields), new TreeMap<>(Map.of(hash, new StagedObject(hash, bytes.length, staged))), List.of());
 		GenerationStore.Publication publication = store.publish(candidate, "", null);
 		server.replacePaths(publication.hostingPaths());
 	}

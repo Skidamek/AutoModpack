@@ -21,7 +21,7 @@ import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.utils.DurableFiles;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
-class JournalMirrorTest {
+class ClientGenerationStoreJournalMirrorTest {
 	private static final String MODPACK_ID = "abc1234";
 
 	@TempDir
@@ -30,30 +30,30 @@ class JournalMirrorTest {
 	@Test
 	void missingMirrorReadsEmptyAndReplaceFromInstallsTheFetchedReplica() throws Exception {
 		ClientStorage storage = storage();
-		JournalMirror mirror = new JournalMirror(storage);
+		ClientGenerationStore mirror = new ClientGenerationStore(storage);
 		String headToken = sha1("head-content");
 		Path fetched = fetchedJournal(storage, headToken, sha1("older-content"));
 
-		assertTrue(mirror.lastEntryToken(MODPACK_ID).isEmpty());
-		assertTrue(mirror.entries(MODPACK_ID).isEmpty());
+		assertTrue(mirror.lastJournalToken(MODPACK_ID).isEmpty());
+		assertTrue(mirror.journalEntries(MODPACK_ID).isEmpty());
 
-		mirror.replaceFrom(MODPACK_ID, fetched);
+		mirror.replaceJournalFrom(MODPACK_ID, fetched);
 
-		assertEquals(headToken, mirror.lastEntryToken(MODPACK_ID).orElseThrow());
-		assertEquals(2, mirror.entries(MODPACK_ID).size());
+		assertEquals(headToken, mirror.lastJournalToken(MODPACK_ID).orElseThrow());
+		assertEquals(2, mirror.journalEntries(MODPACK_ID).size());
 		assertFalse(Files.exists(fetched), "The fetched file is consumed by the atomic swap");
 	}
 
 	@Test
 	void unreadableMirrorIsSetAsideAndReadsEmpty() throws Exception {
 		ClientStorage storage = storage();
-		JournalMirror mirror = new JournalMirror(storage);
+		ClientGenerationStore mirror = new ClientGenerationStore(storage);
 		Path fetched = fetchedJournal(storage, sha1("new-head"), sha1("older-content"));
-		mirror.replaceFrom(MODPACK_ID, fetched);
+		mirror.replaceJournalFrom(MODPACK_ID, fetched);
 
 		Files.writeString(storage.historyJournalFile(MODPACK_ID), "{not a journal", StandardCharsets.UTF_8);
 
-		assertTrue(mirror.entries(MODPACK_ID).isEmpty());
+		assertTrue(mirror.journalEntries(MODPACK_ID).isEmpty());
 		Path journal = storage.historyJournalFile(MODPACK_ID);
 		assertFalse(Files.exists(journal));
 		try (var siblings = Files.list(journal.getParent())) {
@@ -64,14 +64,14 @@ class JournalMirrorTest {
 	@Test
 	void replaceFromRefusesAFetchedFileThatIsNotAJournal() throws Exception {
 		ClientStorage storage = storage();
-		JournalMirror mirror = new JournalMirror(storage);
+		ClientGenerationStore mirror = new ClientGenerationStore(storage);
 		Path garbage = Files.createTempFile(storage.gameDirectory(), "journal-", ".temp");
 		Files.writeString(garbage, "definitely not jsonl", StandardCharsets.UTF_8);
 
-		assertThrows(IOException.class, () -> mirror.replaceFrom(MODPACK_ID, garbage));
+		assertThrows(IOException.class, () -> mirror.replaceJournalFrom(MODPACK_ID, garbage));
 
-		assertFalse(mirror.exists(MODPACK_ID));
-		assertTrue(mirror.entries(MODPACK_ID).isEmpty());
+		assertFalse(Files.exists(storage.historyJournalFile(MODPACK_ID)));
+		assertTrue(mirror.journalEntries(MODPACK_ID).isEmpty());
 	}
 
 	/** Builds a two-entry journal file the way the server's append-only journal looks, ending at {@code headToken}. */

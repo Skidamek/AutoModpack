@@ -43,8 +43,8 @@ import pl.skidam.automodpack_core.utils.HashUtils;
  * {@code active/} held at that moment, before its first projection write ({@code ProjectionConvergence.converge}), and
  * returns to clean only after its transaction's COMMITTED marker, or after the fallback was restored.</li>
  * <li><b>P3 (gates consult it).</b> Every loader gate refuses {@code active/} while the marker is dirty or cannot be
- * read, for any reason: {@link ProjectionAvailability#loadableModsDirectory}, {@code ClientLaunch.hasActiveProjection}
- * and {@code ProjectionLoader}, through {@link ProjectionAvailability}.</li>
+ * read, for any reason: {@link ProjectionAvailability#loadableModsDirectory}, {@code ModpackSync.launch} and
+ * {@code ProjectionLoader}, through {@link ProjectionAvailability}.</li>
  * <li><b>P4 (a boot never runs on owed projection work).</b> Boot recovery and the publication sweep restore the
  * fallback from CAS whenever they leave a dirty projection behind ({@code BootRecovery.settleProjection},
  * {@code PublicationSweep}).</li>
@@ -409,7 +409,7 @@ public final class ProjectionMarker {
 
 	private static ProjectionMarker write(ClientStorage storage, ProjectionMarker marker) throws IOException {
 		ClientStorageJsons.ProjectionMarkerFields fields = toFields(marker);
-		ClientRuntimeStore.update(storage.runtimeFile(), runtime -> runtime.projection = fields);
+		storage.stateFiles().updateRuntime(runtime -> runtime.projection = fields);
 		return marker;
 	}
 

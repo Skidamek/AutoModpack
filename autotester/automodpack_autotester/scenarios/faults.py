@@ -17,26 +17,25 @@ def fault_mid_transfer_drop(case: TestCase) -> None:
     marker_rel = "config/amp-fault-marker.txt"
     payload = "X" * 65536
 
-    with case.step("stage server with 64KiB payload"):
-        case.configure_server(connection_mode="HTTP")
+    with case.step("stage server with 64KiB payload behind a fault proxy on the modpack endpoint"):
+        proxy_bind = "0.0.0.0" if case.provider.capabilities.name == "windows-vm" else "127.0.0.1"
+        proxy = case.start_proxy("127.0.0.1", case.server.endpoint_port, bind_host=proxy_bind)
+        proxy.set_fault(delay_ms=10, drop_after_bytes=4096, drop_once=True)
+        case.configure_server(connection_mode="HTTP", overrides={"network": {"advertised-port": proxy.port}})
         case.stage_server_file(marker_rel, payload)
 
-    with case.step("start server and fault proxy"):
+    with case.step("start server"):
         case.server.start()
         case.server.wait_ready(timeout=float(case.settings["timeouts"]["serverStartSeconds"]))
-        proxy_bind = "0.0.0.0" if case.provider.capabilities.name == "windows-vm" else "127.0.0.1"
-        proxy = case.start_proxy("127.0.0.1", case.server.game_port, bind_host=proxy_bind)
-        proxy.set_fault(delay_ms=10, drop_after_bytes=4096, drop_once=True)
 
     client = case.client("default")
-    with case.step("connect through fault proxy and recover"):
+    with case.step("connect, lose the transfer mid-way, and recover"):
         client.start(fast_timers=case.fast_timers)
         bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
-        bridge.connect(f"{case.server.host}:{proxy.port}")
-        proxy.clear_faults()
         bridge.connect(f"{case.server.host}:{case.server.game_port}")
         accept_certificate_and_confirm(case, bridge, check_layout=False)
         wait_for_client_file(client, marker_rel, expected_text=payload, timeout=120.0)
+        assert proxy.drops_triggered == 1, f"expected one dropped transfer, saw {proxy.drops_triggered}"
 
     with case.step("quit cleanly"):
         client.stop(force=False)

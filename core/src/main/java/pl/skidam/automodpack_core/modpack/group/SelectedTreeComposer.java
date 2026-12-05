@@ -54,19 +54,17 @@ public final class SelectedTreeComposer {
 
 	private static Set<ModpackJsons.ModpackContentFields.ModpackContentItem> resolvedItems(Map<String, GroupManifest.GroupFile> files) {
 		Set<ModpackJsons.ModpackContentFields.ModpackContentItem> items = new LinkedHashSet<>();
-		for (var entry : files.entrySet()) {
-			GroupManifest.GroupFile file = entry.getValue();
-			items.add(new ModpackJsons.ModpackContentFields.ModpackContentItem(entry.getKey(), file.size(), file.editable(), file.sha1(), file.murmur()));
-		}
+		for (var entry : files.entrySet()) items.add(item(entry.getKey(), entry.getValue()));
 		return items;
 	}
 
 	private static Set<ModpackJsons.ModpackContentFields.ModpackContentItem> allItems(GroupManifest manifest, Collection<String> groupIds) {
 		Set<ModpackJsons.ModpackContentFields.ModpackContentItem> items = new LinkedHashSet<>();
-		for (String groupId : groupIds) for (var entry : manifest.groups().get(groupId).files().entrySet()) {
-			GroupManifest.GroupFile file = entry.getValue();
-			items.add(new ModpackJsons.ModpackContentFields.ModpackContentItem(entry.getKey(), file.size(), file.editable(), file.sha1(), file.murmur()));
-		}
+		for (String groupId : groupIds) for (var entry : manifest.groups().get(groupId).files().entrySet()) items.add(item(entry.getKey(), entry.getValue()));
 		return items;
+	}
+
+	private static ModpackJsons.ModpackContentFields.ModpackContentItem item(String path, GroupManifest.GroupFile file) {
+		return new ModpackJsons.ModpackContentFields.ModpackContentItem(path, file.size(), file.editable(), file.sha1(), file.murmur());
 	}
 }

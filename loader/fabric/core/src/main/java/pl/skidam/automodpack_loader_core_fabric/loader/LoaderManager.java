@@ -17,11 +17,6 @@ public class LoaderManager implements LoaderManagerService {
 	}
 
 	@Override
-	public boolean isModLoaded(String modId) {
-		return FabricLoader.getInstance().isModLoaded(modId);
-	}
-
-	@Override
 	public String getLoaderVersion() {
 		Optional<ModContainer> modContainer = FabricLoader.getInstance().getModContainer("fabricloader");
 		return modContainer.map(container -> container.getMetadata().getVersion().getFriendlyString()).orElse(null);

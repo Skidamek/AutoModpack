@@ -3,9 +3,9 @@ package pl.skidam.automodpack_core.modpack.generation;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.NavigableSet;
@@ -18,25 +18,15 @@ import pl.skidam.automodpack_core.config.GenerationJsons;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
-import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.PathFold;
 
 /** Immutable cumulative ownership projection for one modpack lineage. */
 public record OwnershipLedger(String modpackId, NavigableMap<String, Entry> entries, String digest) {
-	private static final Comparator<Content> CONTENT_ORDER = Comparator.comparing(Content::sha1).thenComparingLong(Content::size);
-
 	public enum Status {
 		PRESENT, TOMBSTONE
 	}
 
-	public record Content(String sha1, long size) {
-		public Content {
-			if (!HashUtils.isCanonicalSha1(sha1)) throw new IllegalArgumentException("Invalid ledger SHA-1");
-			if (size < 0) throw new IllegalArgumentException("Negative ledger content size");
-		}
-	}
-
-	public record Entry(String logicalPath, NavigableSet<Content> historicalHashes, NavigableSet<String> historicalGroupIds, Status currentStatus) {
+	public record Entry(String logicalPath, NavigableSet<ContentRef> historicalHashes, NavigableSet<String> historicalGroupIds, Status currentStatus) {
 		public Entry {
 			logicalPath = LogicalPath.normalize(logicalPath);
 			historicalHashes = immutableContents(historicalHashes);
@@ -46,8 +36,8 @@ public record OwnershipLedger(String modpackId, NavigableMap<String, Entry> entr
 			if (historicalGroupIds.isEmpty()) throw new IllegalArgumentException("Ledger entry has no historical groups");
 		}
 
-		private static NavigableSet<Content> immutableContents(Collection<Content> values) {
-			TreeSet<Content> result = new TreeSet<>(CONTENT_ORDER);
+		private static NavigableSet<ContentRef> immutableContents(Collection<ContentRef> values) {
+			TreeSet<ContentRef> result = new TreeSet<>();
 			if (values != null) result.addAll(values);
 			return Collections.unmodifiableNavigableSet(result);
 		}
@@ -97,10 +87,10 @@ public record OwnershipLedger(String modpackId, NavigableMap<String, Entry> entr
 		NavigableMap<String, Entry> entries = new TreeMap<>();
 		for (GenerationJsons.OwnershipLedgerFields.EntryFields serialized : fields.entries) {
 			if (serialized == null || serialized.historicalHashes == null) throw new IllegalArgumentException("Ownership ledger entry is incomplete");
-			NavigableSet<Content> hashes = new TreeSet<>(CONTENT_ORDER);
+			NavigableSet<ContentRef> hashes = new TreeSet<>();
 			for (GenerationJsons.OwnershipLedgerFields.ContentFields content : serialized.historicalHashes) {
 				if (content == null) throw new IllegalArgumentException("Ownership ledger content is incomplete");
-				hashes.add(new Content(content.sha1, content.size));
+				hashes.add(new ContentRef(content.sha1, content.size));
 			}
 			Entry entry = new Entry(serialized.logicalPath, hashes, new TreeSet<>(serialized.historicalGroupIds), parseStatus(serialized.currentStatus));
 			if (entries.put(entry.logicalPath(), entry) != null) throw new IllegalArgumentException("Duplicate ledger path: " + entry.logicalPath());
@@ -110,84 +100,6 @@ public record OwnershipLedger(String modpackId, NavigableMap<String, Entry> entr
 
 	public static OwnershipLedger empty(String modpackId) {
 		return new OwnershipLedger(modpackId, Map.of());
-	}
-
-	/** Mutable reconstruction state used by the generation store while replaying compact deltas. */
-	public static Builder builder(String modpackId) {
-		return new Builder(empty(modpackId));
-	}
-
-	/** Mutable reconstruction state seeded from one already materialized ledger. */
-	public static Builder builder(OwnershipLedger ledger) {
-		return new Builder(Objects.requireNonNull(ledger));
-	}
-
-	public static final class Builder {
-		private final String modpackId;
-		private final TreeMap<String, Entry> entries;
-
-		private Builder(OwnershipLedger base) {
-			modpackId = base.modpackId();
-			entries = new TreeMap<>(base.entries());
-		}
-
-		public Builder apply(OwnershipDelta delta) {
-			Objects.requireNonNull(delta, "ownership delta");
-			if (!modpackId.equals(delta.modpackId())) throw new IllegalArgumentException("Delta and ledger modpack IDs disagree");
-			for (OwnershipDelta.Change change : delta.changes().values()) apply(change);
-			return this;
-		}
-
-		public OwnershipLedger build() {
-			return new OwnershipLedger(modpackId, entries);
-		}
-
-		NavigableMap<String, Entry> entriesView() {
-			return Collections.unmodifiableNavigableMap(entries);
-		}
-
-		private void apply(OwnershipDelta.Change change) {
-			String path = change.logicalPath();
-			Entry old = entries.get(path);
-			NavigableSet<Content> hashes = old == null ? new TreeSet<>(CONTENT_ORDER) : new TreeSet<>(old.historicalHashes());
-			NavigableSet<String> groups = old == null ? new TreeSet<>() : new TreeSet<>(old.historicalGroupIds());
-			switch (change.kind()) {
-				case ADDED -> {
-					if (old != null) throw new IllegalArgumentException("Added ownership path already exists: " + path);
-					hashes.addAll(change.contents());
-					groups.addAll(change.groupIds());
-					entries.put(path, new Entry(path, hashes, groups, Status.PRESENT));
-				}
-				case REPLACED -> {
-					requirePresent(old, path, change.kind());
-					hashes.addAll(change.contents());
-					groups.addAll(change.groupIds());
-					entries.put(path, new Entry(path, hashes, groups, Status.PRESENT));
-				}
-				case RETURNED -> {
-					if (old == null || old.currentStatus() != Status.TOMBSTONE)
-						throw new IllegalArgumentException("Returned ownership path is not a tombstone: " + path);
-					hashes.addAll(change.contents());
-					groups.addAll(change.groupIds());
-					entries.put(path, new Entry(path, hashes, groups, Status.PRESENT));
-				}
-				case GROUP_OWNERSHIP_CHANGED -> {
-					requirePresent(old, path, change.kind());
-					hashes.addAll(change.contents());
-					groups.addAll(change.groupIds());
-					entries.put(path, new Entry(path, hashes, groups, Status.PRESENT));
-				}
-				case REMOVED -> {
-					requirePresent(old, path, change.kind());
-					entries.put(path, new Entry(path, old.historicalHashes(), old.historicalGroupIds(), Status.TOMBSTONE));
-				}
-			}
-		}
-
-		private static void requirePresent(Entry entry, String path, OwnershipDelta.Kind kind) {
-			if (entry == null || entry.currentStatus() != Status.PRESENT)
-				throw new IllegalArgumentException(kind + " ownership path is not present: " + path);
-		}
 	}
 
 	/**
@@ -212,7 +124,24 @@ public record OwnershipLedger(String modpackId, NavigableMap<String, Entry> entr
 		Objects.requireNonNull(parent, "parent");
 		Objects.requireNonNull(manifest, "manifest");
 		if (!parent.modpackId().equals(manifest.modpackId())) throw new IllegalArgumentException("Ledger and catalogue modpack IDs disagree");
-		return builder(parent).apply(OwnershipDelta.between(parent, manifest)).build();
+		TreeMap<String, Entry> entries = new TreeMap<>(parent.entries());
+		Set<String> shipped = new TreeSet<>();
+		for (var group : manifest.groups().entrySet())
+			for (var file : group.getValue().files().entrySet()) {
+				String path = LogicalPath.normalize(file.getKey());
+				shipped.add(path);
+				ContentRef content = new ContentRef(file.getValue().sha1().toLowerCase(Locale.ROOT), file.getValue().size());
+				Entry old = entries.get(path);
+				TreeSet<ContentRef> hashes = old == null ? new TreeSet<>() : new TreeSet<>(old.historicalHashes());
+				hashes.add(content);
+				TreeSet<String> groups = old == null ? new TreeSet<>() : new TreeSet<>(old.historicalGroupIds());
+				groups.add(group.getKey());
+				entries.put(path, new Entry(path, hashes, groups, Status.PRESENT));
+			}
+		for (Entry entry : List.copyOf(entries.values()))
+			if (entry.currentStatus() == Status.PRESENT && !shipped.contains(entry.logicalPath()))
+				entries.put(entry.logicalPath(), new Entry(entry.logicalPath(), entry.historicalHashes(), entry.historicalGroupIds(), Status.TOMBSTONE));
+		return new OwnershipLedger(manifest.modpackId(), entries);
 	}
 
 	public static String digest(String modpackId, Map<String, Entry> entries) {
@@ -226,7 +155,7 @@ public record OwnershipLedger(String modpackId, NavigableMap<String, Entry> entr
 		encoder.integer(sorted.size());
 		for (Entry entry : sorted.values()) {
 			encoder.string(entry.logicalPath()).integer(entry.historicalHashes().size());
-			for (Content content : entry.historicalHashes()) encoder.string(content.sha1()).longValue(content.size());
+			for (ContentRef content : entry.historicalHashes()) encoder.string(content.sha1()).longValue(content.size());
 			encoder.integer(entry.historicalGroupIds().size());
 			for (String group : entry.historicalGroupIds()) encoder.string(group);
 			/* Publication IDs are provenance metadata. Excluding them avoids a digest/identity cycle. */

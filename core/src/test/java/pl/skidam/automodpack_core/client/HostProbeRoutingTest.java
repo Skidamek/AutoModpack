@@ -23,6 +23,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import com.sun.net.httpserver.HttpServer;
 
+import pl.skidam.automodpack_core.platforms.FetchManager;
 import pl.skidam.automodpack_core.platforms.PlatformCache;
 import pl.skidam.automodpack_core.protocol.DocumentFetch;
 import pl.skidam.automodpack_core.protocol.HostTiles;
@@ -132,7 +133,7 @@ class HostProbeRoutingTest {
 		try {
 			// One file is enough now: the probe takes from a file the platform is already sending.
 			int files = 1;
-			DownloadManager manager = new DownloadManager((long) files * CRAWLING.length, layout, layout.stagingDirectory(), cache);
+			DownloadManager manager = new DownloadManager((long) files * CRAWLING.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache));
 			manager.attachTransport(host);
 			List<DownloadSource> sources = List.of(new DownloadSource("http://127.0.0.1:" + server.getAddress().getPort() + "/mod/a", DownloadSource.Provider.MODRINTH));
 			for (int i = 0; i < files; i++) {
@@ -151,7 +152,7 @@ class HostProbeRoutingTest {
 	void aPlatformAlreadyDeliveringKeepsEveryByteOnTheAuthorChannel() throws Exception {
 		setUp(64 * MiB);
 		try {
-			DownloadManager manager = new DownloadManager(CRAWLING.length, layout, layout.stagingDirectory(), cache);
+			DownloadManager manager = new DownloadManager(CRAWLING.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache));
 			manager.attachTransport(host);
 			List<DownloadSource> sources = List.of(new DownloadSource("http://127.0.0.1:" + server.getAddress().getPort() + "/mod/b", DownloadSource.Provider.MODRINTH));
 			manager.download("mod.jar", HashUtils.sha1(CRAWLING), null, "mods", sources, CRAWLING.length, () -> {}, category -> {});

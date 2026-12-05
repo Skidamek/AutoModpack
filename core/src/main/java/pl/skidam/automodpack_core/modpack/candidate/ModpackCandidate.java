@@ -8,7 +8,6 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 public record ModpackCandidate(
 		GroupManifest manifest,
 		NavigableMap<String, StagedObject> objects,
-		NavigableMap<String, CandidateProvenance> provenance,
 		List<ExcludedCandidate> exclusions) implements AutoCloseable {
 	public ModpackCandidate {
 		TreeMap<String, StagedObject> stagedObjects = new TreeMap<>();
@@ -21,9 +20,6 @@ public record ModpackCandidate(
 				stagedObjects.put(sha1, object);
 			}
 		objects = Collections.unmodifiableNavigableMap(stagedObjects);
-		TreeMap<String, CandidateProvenance> provenanceMap = new TreeMap<>();
-		if (provenance != null) provenanceMap.putAll(provenance);
-		provenance = Collections.unmodifiableNavigableMap(provenanceMap);
 		exclusions = exclusions == null ? List.of() : exclusions.stream().sorted().toList();
 	}
 
@@ -38,9 +34,5 @@ public record ModpackCandidate(
 				else failure.addSuppressed(e);
 			}
 		if (failure != null) throw failure;
-	}
-
-	public static String provenanceKey(String groupId, String logicalPath) {
-		return groupId + '\0' + logicalPath;
 	}
 }

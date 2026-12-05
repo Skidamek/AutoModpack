@@ -26,6 +26,13 @@ public record GroupManifest(
 		return platforms;
 	}
 
+	/** Every platform any rule may match on: the detectable built-ins plus the names the manifest itself declares. */
+	public Set<ClientPlatform> coveredPlatforms() {
+		Set<ClientPlatform> platforms = new TreeSet<>(ClientPlatform.builtIns());
+		platforms.addAll(declaredPlatforms());
+		return platforms;
+	}
+
 	public boolean hasDeclaredPlatforms() {
 		return groups.values().stream().anyMatch(group -> !group.compatiblePlatforms().isEmpty());
 	}

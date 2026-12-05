@@ -38,15 +38,8 @@ public final class HttpExporter {
 		this.platformSourceLookup = platformSourceLookup;
 	}
 
-	/**
-	 * One export, over one hosting snapshot and one config snapshot, under the caller's operation lease. The lease is a
-	 * parameter because the journal is appended in place during a publish: a lease-free export can copy a torn one. It
-	 * is therefore this method's precondition to hold, not one it takes and hides, and there is nothing left for the
-	 * caller to enforce on itself. A publication runs this from inside its own lease, over the hosting snapshot it just
-	 * built; a manual export takes a lease and hands it over.
-	 */
-	public Result export(Path targetDirectory, boolean includeAll, ServerConfigJsons.ServerConfigFieldsV3 config, GenerationHosting hosting, OperationLocks.Lease lease) throws IOException {
-		Objects.requireNonNull(lease, "an export runs under an operation lease");
+	/** One export, over one hosting snapshot and one config snapshot; the caller holds the operation lease so the journal cannot be torn by a concurrent publish. */
+	public Result export(Path targetDirectory, boolean includeAll, ServerConfigJsons.ServerConfigFieldsV3 config, GenerationHosting hosting) throws IOException {
 		if (config != null && config.validateSecrets) return new Result.Refused(new Refusal("The pack validates download secrets, which a public mirror cannot enforce", null));
 		boolean exportEverything = includeAll || (config != null && config.exportHttpIncludeAll);
 		return exportCopied(resolveTarget(targetDirectory), exportEverything, hosting, resolvePlatformServed(hosting, exportEverything));

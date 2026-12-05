@@ -20,16 +20,16 @@ class ImplManifestTest {
 
 		assertEquals(DIGEST, manifest.digest());
 		assertEquals(2, manifest.entries().size());
-		ImplManifest.Entry first = manifest.entry("1.20.1-fabric");
+		ImplManifest.Entry first = manifest.entries().stream().filter(entry -> entry.id().equals("1.20.1-fabric")).findFirst().orElseThrow();
 		assertEquals(List.of("1.20", "1.20.1"), first.covers());
 		assertEquals(1024, first.offset());
 		assertEquals(8192, first.length());
 		assertEquals(SLICE_A_SHA1, first.sha1());
-		ImplManifest.Entry second = manifest.entry("26.1-fabric");
+		ImplManifest.Entry second = manifest.entries().stream().filter(entry -> entry.id().equals("26.1-fabric")).findFirst().orElseThrow();
 		assertEquals(List.of("~26.1"), second.covers());
 		assertEquals(1024L + 8192L, second.offset());
 		assertEquals(1, second.length());
-		assertEquals(8192L + 1, manifest.totalSize());
+		assertEquals(8192L + 1, manifest.entries().stream().mapToLong(ImplManifest.Entry::length).sum());
 	}
 
 	@Test
@@ -73,14 +73,6 @@ class ImplManifestTest {
 		assertEquals("26.1.1-fabric", manifest.entryFor("fabric", "26.1.9.9").id());
 		assertThrows(IllegalStateException.class, () -> manifest.entryFor("fabric", "26.2"));
 		assertEquals("26.1-fabric", manifest.entryFor("fabric", "26.1-rc1").id());
-	}
-
-	@Test
-	void unknownIdCrashesWithTheManifestIds() {
-		ImplManifest manifest = parse(manifestJson());
-
-		IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> manifest.entry("1.12.2-forge"));
-		assertTrue(thrown.getMessage().contains("1.20.1-fabric") && thrown.getMessage().contains("26.1-fabric"));
 	}
 
 	@Test

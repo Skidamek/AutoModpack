@@ -13,7 +13,6 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.ModpackLoadRequest;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
@@ -26,8 +25,8 @@ import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
-import pl.skidam.automodpack_core.update.ClientProjectionView;
 import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
 
@@ -54,16 +53,17 @@ class UnownedLocalModsTest {
 		storeContent(storage, "replacement");
 		TestPacks.stageGeneration(storage, replacement);
 
-		ClientUpdatePlanBuilder builder = builder(storage);
+		ModpackLoaderService loader = new ModpackLoaderService() {
+			@Override
+			public void loadModpack(ModpackLoadRequest request) {}
+		};
 		try (FileCache cache = FileCache.open(storage.fileCacheFile()); ModFileCache modCache = ModFileCache.open(storage.modCacheFile())) {
 			SelectedModpackTarget target = SelectedModpackTarget.prepare(replacement, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
-			ClientUpdatePlanBuilder.PreparedPlan switchPlan = builder.buildPlan(new ClientUpdatePlanBuilder.Input(target, null, new ClientConfigJsons.ClientConfigFieldsV3()),
-					ClientProjectionView.observe(storage), cache, modCache);
+			ModpackApply.PreparedPlan switchPlan = TestApplyPath.plan(storage, target, ExistingMods.NONE, loader, "fabric", cache, modCache, false);
 			assertEquals(List.of("mods/local.jar"), List.copyOf(switchPlan.unownedLocalMods().keySet()));
 
 			SelectedModpackTarget samePack = SelectedModpackTarget.prepare(installed, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
-			ClientUpdatePlanBuilder.PreparedPlan updatePlan = builder.buildPlan(new ClientUpdatePlanBuilder.Input(samePack, null, new ClientConfigJsons.ClientConfigFieldsV3()),
-					ClientProjectionView.observe(storage), cache, modCache);
+			ModpackApply.PreparedPlan updatePlan = TestApplyPath.plan(storage, samePack, ExistingMods.NONE, loader, "fabric", cache, modCache, false);
 			assertTrue(updatePlan.unownedLocalMods().isEmpty());
 		}
 	}
@@ -84,12 +84,5 @@ class UnownedLocalModsTest {
 		GroupManifest.GroupFile file = new GroupManifest.GroupFile(bytes.length, false, HashUtils.sha1(bytes), null);
 		GroupManifest.Group group = new GroupManifest.Group("", modpackId, "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of(path, file));
 		return new GroupManifest(modpackId, modpackId, "", "", "", "", Map.of(), Map.of("main", group));
-	}
-
-	private static ClientUpdatePlanBuilder builder(ClientStorage storage) {
-		return new ClientUpdatePlanBuilder(storage, new ModpackLoaderService() {
-			@Override
-			public void loadModpack(ModpackLoadRequest request) {}
-		}, "fabric");
 	}
 }

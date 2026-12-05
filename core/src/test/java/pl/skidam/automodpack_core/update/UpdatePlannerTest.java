@@ -11,6 +11,7 @@ import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.GenerationJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.loader.NestedConflicts;
+import pl.skidam.automodpack_core.modpack.generation.ContentRef;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.UpdatePlan.*;
@@ -446,31 +447,25 @@ class UpdatePlannerTest {
 	}
 
 	@Test
-	void removalCleansEveryGeneratedCopyStateEntryIncludingDriftedOnes() {
+	void removalRetiresTheReservedBundlePathEvenWhenItsBytesDrifted() {
 		ModpackJsons.ModpackContentFields installed = manifest(Map.of("mods/root.jar", item("mods/root.jar", TARGET_HASH, 9, "mod")),
 				ledger(entry("mods/root.jar", TARGET_HASH, 9, OwnershipLedger.Status.PRESENT)));
 		Map<String, InstanceTree.TrackedFile> baseline = Map.of();
 		Map<FileKey, FileState> files = Map.of(
 				new FileKey(Root.PROJECTION, "mods/root.jar"), new FileState(TARGET_HASH, 9, true),
 				new FileKey(Root.GAME_DIR, "mods/root.jar"), new FileState(TARGET_HASH, 9, true),
-				new FileKey(Root.GAME_DIR, "mods/nested.jar"), new FileState(OLD_HASH, 8, true),
-				new FileKey(Root.GAME_DIR, "mods/nested-edited.jar"), new FileState(OTHER_HASH, 8, true),
+				new FileKey(Root.GAME_DIR, ModpackPathPolicy.generatedBundlePath()), new FileState(OTHER_HASH, 8, true),
 				new FileKey(Root.GAME_DIR, "mods/local.jar"), new FileState(TARGET_HASH, 9, true));
-		GeneratedCopyState generated = new GeneratedCopyState(installed.modpackId, installed.contentToken, "3".repeat(40), List.of(
-				new GeneratedCopyState.Entry("mods/nested.jar", OLD_HASH, 8), new GeneratedCopyState.Entry("mods/nested-edited.jar", OLD_HASH, 8),
-				new GeneratedCopyState.Entry("mods/nested-gone.jar", OLD_HASH, 8)));
 
-		UpdatePlan plan = UpdatePlanner.planRemoval(new UpdatePlanner.RemovalInput(installed, baseline, files, Set.of(), generated, new ClientConfigJsons.ClientConfigFieldsV3()));
+		UpdatePlan plan = UpdatePlanner.planRemoval(new UpdatePlanner.RemovalInput(installed, baseline, files, Set.of(), new ClientConfigJsons.ClientConfigFieldsV3()));
 
-		Operation matching = plan.operations().stream().filter(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals("mods/nested.jar")).findFirst().orElseThrow();
-		assertEquals(OperationType.DELETE, matching.operation());
-		assertEquals(OLD_HASH, matching.expectedExistingHash());
-		Operation drifted = plan.operations().stream().filter(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals("mods/nested-edited.jar")).findFirst().orElseThrow();
-		assertEquals(OperationType.DELETE, drifted.operation());
-		assertEquals(OTHER_HASH, drifted.expectedExistingHash());
-		assertTrue(plan.operations().stream().noneMatch(operation -> operation.relativePath().equals("mods/nested-gone.jar") || operation.relativePath().equals("mods/local.jar")));
+		Operation bundle = plan.operations().stream().filter(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals(ModpackPathPolicy.generatedBundlePath()))
+				.findFirst().orElseThrow();
+		assertEquals(OperationType.DELETE, bundle.operation());
+		assertEquals(OTHER_HASH, bundle.expectedExistingHash());
+		assertTrue(plan.operations().stream().noneMatch(operation -> operation.relativePath().equals("mods/local.jar")));
 		assertTrue(plan.projectedFinalState().stream()
-				.noneMatch(file -> file.root() == Root.GAME_DIR && (file.relativePath().equals("mods/nested.jar") || file.relativePath().equals("mods/nested-edited.jar")) && file.present()));
+				.noneMatch(file -> file.root() == Root.GAME_DIR && file.relativePath().equals(ModpackPathPolicy.generatedBundlePath()) && file.present()));
 		assertTrue(plan.projectedFinalState().stream().anyMatch(file -> file.root() == Root.GAME_DIR && file.relativePath().equals("mods/local.jar") && file.present()));
 		assertTrue(plan.restartReasons().contains(RestartReason.SELECTED_MODPACK));
 	}
@@ -485,8 +480,7 @@ class UpdatePlannerTest {
 				new FileKey(Root.GAME_DIR, "mods/root.jar"), new FileState(TARGET_HASH, 9, true),
 				new FileKey(Root.GAME_DIR, ModpackPathPolicy.generatedBundlePath()), new FileState(OLD_HASH, 8, true));
 
-		UpdatePlan plan = UpdatePlanner.planRemoval(new UpdatePlanner.RemovalInput(installed, baseline, files, Set.of(), null,
-				new ClientConfigJsons.ClientConfigFieldsV3()));
+		UpdatePlan plan = UpdatePlanner.planRemoval(new UpdatePlanner.RemovalInput(installed, baseline, files, Set.of(), new ClientConfigJsons.ClientConfigFieldsV3()));
 
 		Operation operation = plan.operations().stream().filter(value -> value.root() == Root.GAME_DIR && value.relativePath().equals(ModpackPathPolicy.generatedBundlePath())).findFirst().orElseThrow();
 		assertEquals(OperationType.DELETE, operation.operation());
@@ -503,8 +497,7 @@ class UpdatePlannerTest {
 				new FileKey(Root.PROJECTION, path), new FileState(TARGET_HASH, 9, true),
 				new FileKey(Root.GAME_DIR, path), new FileState(TARGET_HASH, 9, true));
 
-		UpdatePlan plan = UpdatePlanner.planRemoval(new UpdatePlanner.RemovalInput(installed, baseline, files, Set.of(), null,
-				new ClientConfigJsons.ClientConfigFieldsV3()));
+		UpdatePlan plan = UpdatePlanner.planRemoval(new UpdatePlanner.RemovalInput(installed, baseline, files, Set.of(), new ClientConfigJsons.ClientConfigFieldsV3()));
 
 		assertTrue(plan.operations().stream().anyMatch(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals(path)
 				&& operation.operation() == OperationType.DELETE && TARGET_HASH.equals(operation.expectedExistingHash())));
@@ -874,7 +867,7 @@ class UpdatePlannerTest {
 
 		files.put(new FileKey(Root.GAME_DIR, duplicate), new FileState(OTHER_HASH, 4, true));
 		UpdatePlan update = UpdatePlanner.plan(stackedInput(previous, target, files, owed));
-		UpdatePlan removal = UpdatePlanner.planRemoval(new UpdatePlanner.RemovalInput(previous, Map.of(), files, Set.of(), null, new ClientConfigJsons.ClientConfigFieldsV3(), owed, Map.of()));
+		UpdatePlan removal = UpdatePlanner.planRemoval(new UpdatePlanner.RemovalInput(previous, Map.of(), files, Set.of(), new ClientConfigJsons.ClientConfigFieldsV3(), owed, Map.of()));
 		UpdatePlan otherPack = UpdatePlanner.plan(stackedInput(previous, target, files, foreign));
 		files.put(new FileKey(Root.GAME_DIR, duplicate), new FileState(TARGET_HASH, 4, true));
 		UpdatePlan playerReplacedIt = UpdatePlanner.plan(stackedInput(previous, target, files, owed));
@@ -964,8 +957,8 @@ class UpdatePlannerTest {
 	}
 
 	static OwnershipLedger.Entry entry(String path, String hash, long size, OwnershipLedger.Status status) {
-		NavigableSet<OwnershipLedger.Content> hashes = new TreeSet<>(Comparator.comparing(OwnershipLedger.Content::sha1).thenComparingLong(OwnershipLedger.Content::size));
-		hashes.add(new OwnershipLedger.Content(hash, size));
+		NavigableSet<ContentRef> hashes = new TreeSet<>();
+		hashes.add(new ContentRef(hash, size));
 		return new OwnershipLedger.Entry(path, hashes, new TreeSet<>(Set.of("main")), status);
 	}
 }

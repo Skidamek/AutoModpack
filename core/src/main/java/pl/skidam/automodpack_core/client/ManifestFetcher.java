@@ -13,7 +13,9 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.X509Certificate;
+import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -39,10 +41,9 @@ import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.protocol.PackTransport.DocumentConditional;
 import pl.skidam.automodpack_core.protocol.UnauthorizedException;
 import pl.skidam.automodpack_core.screen.ScreenManager;
+import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
-import pl.skidam.automodpack_core.update.HeadMirror;
-import pl.skidam.automodpack_core.update.JournalMirror;
 import pl.skidam.automodpack_core.utils.AddressHelpers;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.ModpackContentTools;
@@ -66,26 +67,34 @@ public final class ManifestFetcher {
 
 	public static ManifestFetchResult requestServerModpackContent(ClientStorage storage, ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret, boolean allowAskingUser,
 			String selectedModpackId) {
-		if (allowAskingUser) {
-			try {
-				return requestServerModpackContentAsync(storage, connectionInfo, secret, allowAskingUser, selectedModpackId).get();
-			} catch (Exception e) {
-				return new ManifestFetchResult(ManifestFetchState.CONNECTION_FAILED, null, null, Throwables.unwrap(e));
-			}
-		}
 		TransportAbandonment abandonment = new TransportAbandonment();
 		try {
 			// Non-interactive fetch: the budget is a best-effort surrender, not a bound - DNS resolution is unbounded and
 			// document bodies carry no stall fuse, so the chain can settle long after the budget is gone. The surrender
 			// is honest because of the abandonment: any chain completion that lands after it closes the transport, so
-			// neither a wedged lookup nor a late success leaks one.
-			return requestServerModpackContentAsync(storage, connectionInfo, secret, allowAskingUser, selectedModpackId, abandonment)
-					.get(NetUtils.NETWORK_TIMEOUT.multipliedBy(6).toSeconds(), TimeUnit.SECONDS);
-		} catch (TimeoutException e) {
-			abandonment.abandon();
-			return new ManifestFetchResult(ManifestFetchState.CONNECTION_FAILED, null, null, Throwables.unwrap(e));
+			// neither a wedged lookup nor a late success leaks one. A prompt owns the time, so only a non-interactive
+			// wait has a budget.
+			return await(requestServerModpackContentAsync(storage, connectionInfo, secret, allowAskingUser, selectedModpackId, abandonment), abandonment::abandon,
+					allowAskingUser ? null : NetUtils.NETWORK_TIMEOUT.multipliedBy(6));
 		} catch (Exception e) {
 			return new ManifestFetchResult(ManifestFetchState.CONNECTION_FAILED, null, null, Throwables.unwrap(e));
+		}
+	}
+
+	/** One blocking wait over a fetch; a null budget waits for the prompt that owns the time. */
+	static <T> T await(CompletableFuture<T> future, Runnable onTimeout, Duration budget) throws Exception {
+		try {
+			return budget == null ? future.get() : future.get(budget.toMillis(), TimeUnit.MILLISECONDS);
+		} catch (TimeoutException e) {
+			if (onTimeout != null) onTimeout.run();
+			throw e;
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			throw e;
+		} catch (ExecutionException e) {
+			Throwable cause = Throwables.unwrap(e);
+			if (cause instanceof Exception exception) throw exception;
+			throw new IOException(cause);
 		}
 	}
 
@@ -110,7 +119,7 @@ public final class ManifestFetcher {
 						if (error != null || fetched == null) {
 							transport.close();
 							Throwable cause = error == null ? new IOException("Server returned no usable modpack content") : Throwables.unwrap(error);
-							ManifestFetchState state = isConnectionFailure(cause) ? ManifestFetchState.CONNECTION_FAILED : ManifestFetchState.OPERATION_FAILED;
+							ManifestFetchState state = classify(cause).serverUnreachable() ? ManifestFetchState.CONNECTION_FAILED : ManifestFetchState.OPERATION_FAILED;
 							return new ManifestFetchResult(state, null, null, cause);
 						}
 						return new ManifestFetchResult(ManifestFetchState.SUCCESS, fetched, transport, null);
@@ -166,7 +175,7 @@ public final class ManifestFetcher {
 			String head = null;
 			String journal = null;
 			try {
-				head = new HeadMirror(storage).installedSha1(selectedModpackId);
+				head = new ClientGenerationStore(storage).installedHeadSha1(selectedModpackId);
 				Path journalMirror = storage.historyJournalFile(selectedModpackId);
 				journal = Files.exists(journalMirror, LinkOption.NOFOLLOW_LINKS) ? HashUtils.getHash(journalMirror) : null;
 			} catch (IOException | RuntimeException e) {
@@ -198,7 +207,7 @@ public final class ManifestFetcher {
 		return headFetched
 				.thenComposeAsync(fetch -> applyFetchedHead(storage, connectionInfo, transport, selectedModpackId, headExpected, journalExpected, journalFetched, fetch, validators), DownloadClient.NET_EXECUTOR)
 				.exceptionallyCompose(error -> {
-					if (!retryableLaneLoss(error)) return CompletableFuture.failedFuture(error);
+					if (!classify(error).retryableLaneLoss()) return CompletableFuture.failedFuture(error);
 					LOGGER.debug("The head fetch lost its lane; fetching head and journal sequentially on a fresh one", error);
 					return fetchHead(transport, storage, headConditional)
 							.thenComposeAsync(
@@ -219,24 +228,27 @@ public final class ManifestFetcher {
 		return transport.downloadDocument(GenerationHosting.HEAD_DOCUMENT_KEY.getBytes(StandardCharsets.UTF_8), storage.modpackContentTempFile(), headConditional, (IntConsumer) null);
 	}
 
-	/** Whether the failure indicates the server could not be reached rather than a protocol or content error. */
-	public static boolean isConnectionFailure(Throwable error) {
-		Throwable current = Throwables.unwrap(error);
-		while (current != null) {
+	/** The two independent wire verdicts a failure carries: whether the host was reachable, and whether the failed lane can be re-issued. */
+	public record Failure(boolean serverUnreachable, boolean retryableLaneLoss) {}
+
+	/**
+	 * One cause-chain walk answers both questions. Reachability can hide behind completion wrappers and nested causes,
+	 * while lane recovery is about the failure the transfer actually threw: only a top-level IO failure that is not a
+	 * refused or unresolved route, a rejected secret, or a missing document can be re-issued on a fresh lane.
+	 */
+	public static Failure classify(Throwable error) {
+		Throwable cause = Throwables.unwrap(error);
+		boolean unreachable = false;
+		for (Throwable current = cause; current != null; current = current.getCause()) {
 			if (current instanceof ConnectException || current instanceof UnknownHostException || current instanceof NoRouteToHostException
 					|| current instanceof SocketTimeoutException || current instanceof TimeoutException || current instanceof SocketException) {
-				return true;
+				unreachable = true;
+				break;
 			}
-			current = current.getCause();
 		}
-		return false;
-	}
-
-	private static boolean retryableLaneLoss(Throwable error) {
-		Throwable cause = Throwables.unwrap(error);
-		if (!(cause instanceof IOException)) return false;
-		if (cause instanceof ConnectException || cause instanceof UnknownHostException || cause instanceof NoRouteToHostException) return false;
-		return !(cause instanceof UnauthorizedException) && !(cause instanceof MissingObjectException);
+		boolean laneLoss = cause instanceof IOException && !(cause instanceof ConnectException) && !(cause instanceof UnknownHostException)
+				&& !(cause instanceof NoRouteToHostException) && !(cause instanceof UnauthorizedException) && !(cause instanceof MissingObjectException);
+		return new Failure(unreachable, laneLoss);
 	}
 
 	/** One full journal fetch into the temp file; callers delete the temp only after their last consumer of the fetch has run. */
@@ -252,7 +264,7 @@ public final class ManifestFetcher {
 	private static CompletableFuture<DocumentFetch> fetchPipelinedJournal(PackTransport transport, ClientStorage storage, DocumentConditional journalConditional) {
 		return fetchJournal(transport, storage, journalConditional).exceptionallyCompose(error -> {
 			Throwable cause = Throwables.unwrap(error);
-			if (!retryableLaneLoss(error)) return CompletableFuture.failedFuture(error);
+			if (!classify(error).retryableLaneLoss()) return CompletableFuture.failedFuture(error);
 			LOGGER.debug("The pipelined journal fetch lost its lane; fetching the journal again on a fresh one", cause);
 			return fetchJournal(transport, storage, journalConditional);
 		});
@@ -288,7 +300,7 @@ public final class ManifestFetcher {
 			if (content != null) {
 				try {
 					// Write-through before the caller's temp deletion; the swap moves the temp into the mirror.
-					new HeadMirror(storage).replaceFrom(storage.modpackContentTempFile());
+					new ClientGenerationStore(storage).replaceHeadFrom(storage.modpackContentTempFile());
 					// The mirror now holds the served bytes, so the served etag stands for them and may be replayed.
 					validators.put(endpoint, GenerationHosting.HEAD_DOCUMENT_KEY, fetch.etag());
 				} catch (IOException e) {
@@ -326,7 +338,7 @@ public final class ManifestFetcher {
 			CompletableFuture<DocumentFetch> journalFetched, HostValidatorCache validators) {
 		if (content == null) return CompletableFuture.completedFuture(false);
 		String modpackId;
-		JournalMirror mirror = new JournalMirror(storage);
+		ClientGenerationStore mirror = new ClientGenerationStore(storage);
 		try {
 			modpackId = ModpackId.requireValid(content.policy.modpackId);
 			byte[] policyBytes = ConfigTools.GSON.toJson(content.policy).getBytes(StandardCharsets.UTF_8);
@@ -346,7 +358,7 @@ public final class ManifestFetcher {
 				// A conditional match means the served journal equals the mirror's own bytes: nothing to replace.
 				if (!fetch.unchanged()) {
 					LOGGER.info("Fetched modpack history from the server for {}", modpackId);
-					mirror.replaceFrom(modpackId, fetch.path());
+					mirror.replaceJournalFrom(modpackId, fetch.path());
 					// The mirror now holds the served bytes, so the served etag stands for them and may be replayed.
 					validators.put(connectionInfo.endpoint, GenerationHosting.JOURNAL_KEY, fetch.etag());
 				}

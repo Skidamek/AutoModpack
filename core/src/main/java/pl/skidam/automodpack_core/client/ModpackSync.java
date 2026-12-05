@@ -7,13 +7,12 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
-import pl.skidam.automodpack_core.Environment;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 import pl.skidam.automodpack_core.auth.Secrets;
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.ConnectionJsons;
 import pl.skidam.automodpack_core.config.GenerationJsons;
-import pl.skidam.automodpack_core.config.ModpackJsons;
-import pl.skidam.automodpack_core.config.TomlConfigs;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
@@ -22,9 +21,12 @@ import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.protocol.PackTransport;
+import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
-import pl.skidam.automodpack_core.update.ClientProjectionView;
 import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.update.MissingGenerationContentException;
+import pl.skidam.automodpack_core.update.ProjectionAvailability;
+import pl.skidam.automodpack_core.utils.AddressHelpers;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /**
@@ -32,6 +34,8 @@ import pl.skidam.automodpack_core.utils.cache.FileCache;
  * installed state needs work. Screens, prompts, self-update, and projection loads stay with the flow that owns them.
  */
 public final class ModpackSync {
+	private static final Logger LOGGER = LogManager.getLogger(ModpackSync.class);
+
 	/** Where the target document comes from; the route carries its own transport policy and identity pin. */
 	public interface Route {
 		/** A stored per-pack connection: launch and manager pin the served id and may ask for certificate trust on the manager route. */
@@ -44,8 +48,15 @@ public final class ModpackSync {
 		record Active() implements Route {}
 	}
 
-	/** The cheap answer before any plan: whether the installed state needs work, and the dispatch facts a flow needs. */
-	public record Verdict(boolean needsWork, boolean firstInstall, boolean activeProjectionMissing) {}
+	/**
+	 * The cheap answer before any plan: whether the installed state needs work, the dispatch facts a flow needs, and
+	 * whether the only work is a silent projection write-back that must not open an update screen.
+	 */
+	public record Verdict(boolean needsWork, boolean firstInstall, boolean activeProjectionMissing, boolean silentCorrection) {
+		public Verdict(boolean needsWork, boolean firstInstall, boolean activeProjectionMissing) {
+			this(needsWork, firstInstall, activeProjectionMissing, false);
+		}
+	}
 
 	/** A wire route that produced no document, with the fetch state that says whether the server was reachable at all. */
 	public static final class FetchFailure extends IOException {
@@ -125,6 +136,11 @@ public final class ModpackSync {
 			return activeTarget;
 		}
 
+		/** The live transfer, or null after {@link #takeTransport} consumed it or {@link #close} ran. */
+		public synchronized PackTransport transport() {
+			return transport;
+		}
+
 		public synchronized PackTransport takeTransport() {
 			PackTransport taken = transport;
 			transport = null;
@@ -172,13 +188,10 @@ public final class ModpackSync {
 	}
 
 	private Fetched fetchStored(Route.Stored route) throws Exception {
-		try (StoredModpackConnection opened = StoredModpackConnection.open(storage, route.seeded(), route.modpackId(), route.mayAskUser())) {
-			return Fetched.wire(opened.advertisedFields(), route.seeded().connection(), route.seeded().secret(), route.modpackId(), opened.takeTransport());
-		} catch (StoredModpackConnection.ServerUnreachableException e) {
-			throw new FetchFailure(ManifestFetcher.ManifestFetchState.CONNECTION_FAILED, e);
-		} catch (IOException e) {
-			throw new FetchFailure(ManifestFetcher.ManifestFetchState.OPERATION_FAILED, e);
-		}
+		ManifestFetcher.ManifestFetchResult result = ManifestFetcher.requestServerModpackContent(storage, route.seeded().connection(), route.seeded().secret(),
+				route.mayAskUser(), route.modpackId());
+		if (!result.successful()) throw new FetchFailure(result.state(), result.failure());
+		return Fetched.wire(result.content(), route.seeded().connection(), route.seeded().secret(), route.modpackId(), result.transport());
 	}
 
 	private Fetched fetchActive() throws IOException {
@@ -214,6 +227,141 @@ public final class ModpackSync {
 		}
 	}
 
+	/** The preload launch: follow the stored pack, fetch its head, resolve the target, self-update, and hand the resolved route to the launch apply. */
+	public void launch(boolean trustedBootstrapApply, boolean bootAsIs) throws Exception {
+		if (bootAsIs) {
+			LOGGER.info("Booting the installed modpack without contacting the server");
+			loadLocalModpack(null);
+			return;
+		}
+
+		boolean pendingInstall = !storage.pendingInstallId().isBlank();
+		String followId = followId();
+		Route.Stored route = resolveStoredRoute(followId, pendingInstall);
+		if (route == null) {
+			bootLocalOrSelfUpdate(null);
+			return;
+		}
+
+		if (!trustedBootstrapApply && !pendingInstall && !storage.clientConfig().current().updateSelectedModpackOnLaunch) {
+			bootLocalOrSelfUpdate(route);
+			return;
+		}
+
+		if (!trustedBootstrapApply && !pendingInstall && isDetachedFromServer(followId)) {
+			LOGGER.info("Selected modpack is detached; booting the local pack without server sync");
+			bootLocalOrSelfUpdate(route);
+			return;
+		}
+
+		syncFromServer(route, trustedBootstrapApply);
+	}
+
+	private String followId() {
+		String pending = storage.pendingInstallId();
+		return !pending.isBlank() ? pending : storage.activeModpackId();
+	}
+
+	private Route.Stored resolveStoredRoute(String followId, boolean pendingInstall) {
+		if (followId.isBlank()) return null;
+		if (!ModpackId.isValid(followId)) {
+			LOGGER.error("Ignoring invalid modpack ID: {}", followId);
+			if (pendingInstall) {
+				try {
+					storage.clearPendingInstall();
+				} catch (IOException e) {
+					LOGGER.error("Failed to clear invalid pending install ID", e);
+				}
+			}
+			return null;
+		}
+		try {
+			return storedRoute(followId, false).orElse(null);
+		} catch (IOException e) {
+			LOGGER.error("Failed to load modpack connection state", e);
+			return null;
+		}
+	}
+
+	private void syncFromServer(Route.Stored route, boolean trustedBootstrapApply) throws Exception {
+		Fetched fetched;
+		try {
+			fetched = fetch(route);
+		} catch (FetchFailure e) {
+			LOGGER.info("Modpack server {} is unreachable; continuing with the local state without a sync", AddressHelpers.formatAddress(route.seeded().connection().origin));
+			LOGGER.debug("Manifest fetch did not succeed", e.failure());
+			reconcileStoredTarget(route);
+			return;
+		}
+
+		try (fetched) {
+			SelectedModpackTarget selectedTarget;
+			try {
+				selectedTarget = resolve(fetched);
+			} catch (RuntimeException | IOException e) {
+				LOGGER.error("Failed to resolve the downloaded modpack catalogue and group selection", e);
+				loadLocalModpack(route);
+				return;
+			}
+			if (SelfUpdater.update(selectedTarget.flatTarget())) return;
+			ModpackUpdater updater = new ModpackUpdater(storage, modpackLoader, selectedTarget,
+					ModpackUpdater.Source.live(fetched.connection(), fetched.secret(), fetched.takeTransport()));
+			updater.applyLaunch(trustedBootstrapApply, false, () -> verdict(selectedTarget, fetched.connection()).needsWork());
+		}
+	}
+
+	private void bootLocalOrSelfUpdate(Route.Stored route) throws Exception {
+		boolean projectionActive = hasActiveProjection();
+		if (projectionActive) loadLocalModpack(route);
+		if (storage.activeModpackId().isBlank() || !projectionActive) SelfUpdater.update();
+	}
+
+	private void loadLocalModpack(Route.Stored route) throws Exception {
+		if (!hasActiveProjection()) return;
+		ModpackUpdater.Source source = route == null
+				? ModpackUpdater.Source.offline()
+				: ModpackUpdater.Source.live(route.seeded().connection(), route.seeded().secret(), null);
+		try {
+			new ModpackUpdater(storage, modpackLoader, null, source).loadModpack();
+		} catch (MissingGenerationContentException e) {
+			BootRecovery.forgetUnresolvableModpack(storage, e);
+		}
+	}
+
+	private void reconcileStoredTarget(Route.Stored route) throws Exception {
+		if (!hasActiveProjection()) return;
+		Fetched fetched;
+		try {
+			fetched = fetch(new Route.Active());
+		} catch (MissingGenerationContentException e) {
+			BootRecovery.forgetUnresolvableModpack(storage, e);
+			return;
+		}
+		try (fetched) {
+			SelectedModpackTarget target = resolve(fetched);
+			if (target == null) {
+				loadLocalModpack(route);
+				return;
+			}
+			new ModpackUpdater(storage, modpackLoader, target, ModpackUpdater.Source.live(route.seeded().connection(), route.seeded().secret(), null))
+					.applyLaunch(false, true, () -> verdict(target, route.seeded().connection()).needsWork());
+		}
+	}
+
+	private boolean hasActiveProjection() throws IOException {
+		if (!Files.isDirectory(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS)) return false;
+		ProjectionAvailability.Refusal refusal = ProjectionAvailability.loadRefusal(storage);
+		if (!refusal.none()) {
+			LOGGER.error("Skipping active modpack load because {}", refusal.reason());
+			return false;
+		}
+		return true;
+	}
+
+	private boolean isDetachedFromServer(String followId) throws IOException {
+		return new ClientGenerationStore(storage).isDetached(followId);
+	}
+
 	/** The one cheap verdict: no plan is built here; the plan-dependent gates stay in {@link ModpackApply}. */
 	public Verdict verdict(SelectedModpackTarget target, ConnectionJsons.ConnectionInfo connection) throws Exception {
 		String modpackId = target.manifest().modpackId();
@@ -221,19 +369,18 @@ public final class ModpackSync {
 		boolean activeProjectionMissing = storage.readActiveState() == null || !Files.isDirectory(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS);
 		if (firstInstall || activeProjectionMissing) return new Verdict(true, firstInstall, activeProjectionMissing);
 		try (var cache = FileCache.open(storage.fileCacheFile())) {
-			ClientProjectionView projectionView = ClientProjectionView.observe(storage);
-			if (ModpackUtils.isUpdate(target.flatTarget(), storage, projectionView, cache).requiresUpdate()) return new Verdict(true, false, false);
-			new ClientUpdatePlanBuilder(storage, modpackLoader, Environment.current().loader()).reconcileEditableState(cache, projectionView, target.flatTarget());
-			ModpackJsons.ModpackContentFields installed = projectionView.target();
-			if (installed == null) return new Verdict(true, false, false);
-			if (!PackTarget.fromFlat(installed).equals(PackTarget.fromFlat(target.flatTarget()))) return new Verdict(true, false, false);
-			ClientConfigJsons.ClientConfigFieldsV3 expectedClientConfig = TomlConfigs.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
-					.orElseGet(ClientConfigJsons.ClientConfigFieldsV3::new);
-			ClientConfigJsons.ClientConfigFieldsV3 logicalConfig = projectionView.logicalConfig(storage.clientConfig().current(), expectedClientConfig);
-			ClientConfigJsons.ClientConfigFieldsV3 plannedConfig = connection != null && connection.isComplete()
-					? ModpackUtils.planModpackSelection(modpackId, connection, logicalConfig)
-					: ModpackUtils.planCachedModpackSelection(modpackId, logicalConfig);
-			return new Verdict(!Objects.equals(plannedConfig, logicalConfig), false, false);
+			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(storage,
+					new ClientGenerationDiff.Request(target, storage.clientConfig().current(), ClientGenerationDiff.Scope.JOIN), cache, null, modpackLoader);
+			observed = ClientGenerationDiff.reconcile(storage, observed, cache);
+			boolean identityChanged = observed.installed() == null || !PackTarget.fromFlat(observed.installed()).equals(PackTarget.fromFlat(target.flatTarget()));
+			boolean contentChanged = observed.installed() == null || !observed.installed().modpackId.equals(target.flatTarget().modpackId)
+					|| !observed.installed().contentToken.equals(target.flatTarget().contentToken);
+			boolean configChanged = !Objects.equals(observed.plannedConfig(), observed.logicalConfig());
+			boolean projectionChanged = observed.verdict() == ClientGenerationDiff.Verdict.UPDATE && observed.projectionChanged();
+			boolean needsWork = projectionChanged || identityChanged || configChanged;
+			boolean silent = projectionChanged && !contentChanged && !configChanged && observed.pending().pending() == null
+					&& !observed.doubts().contains(ClientGenerationDiff.Doubt.REPAIR_PENDING);
+			return new Verdict(needsWork, false, false, silent && needsWork);
 		}
 	}
 }

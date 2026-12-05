@@ -15,6 +15,7 @@ import java.util.function.Function;
 
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.utils.DurableFiles;
+import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.JsonLines;
 
 /**
@@ -105,8 +106,14 @@ public final class UpdateJournal {
 		}
 	}
 
+	/** Every plan assignment seals the transaction; a journal line whose digest is missing would be set aside on the next read. */
+	private static void requireSealed(UpdateTransaction transaction) {
+		if (transaction.plan != null && !HashUtils.isSha1(transaction.planDigest)) throw new IllegalStateException("Update transaction " + transaction.transactionId + " is not sealed");
+	}
+
 	/** Writes the fresh journal: the plan document as one line, with no record after it yet. */
 	public void write(UpdateTransaction transaction) throws IOException {
+		requireSealed(transaction);
 		// The terminator is part of the format: without it the first appended record would fuse onto the document line.
 		DurableFiles.writeAtomic(file, (ConfigTools.COMPACT.toJson(transaction) + "\n").getBytes(StandardCharsets.UTF_8));
 	}
@@ -118,6 +125,7 @@ public final class UpdateJournal {
 
 	/** Rewrites the journal as its document plus the terminal phase record in one atomic replace, so a crash can never keep one without the other. */
 	public void writeResult(UpdateTransaction transaction, UpdateTransaction.Phase phase) throws IOException {
+		requireSealed(transaction);
 		DurableFiles.writeAtomic(file, (ConfigTools.COMPACT.toJson(transaction) + "\n" + ConfigTools.COMPACT.toJson(new PhaseRecord(transaction.transactionId, phase)) + "\n")
 				.getBytes(StandardCharsets.UTF_8));
 	}

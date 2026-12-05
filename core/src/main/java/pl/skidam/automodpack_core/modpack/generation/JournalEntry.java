@@ -30,10 +30,6 @@ public record JournalEntry(long seq, String contentToken, String policySha1, Ins
 	}
 
 	/** The per-entry change list kept server-side; summaries ride the wire instead. */
-	public List<Change> treeChanges() {
-		return changes;
-	}
-
 	public Summary summary() {
 		return summaryOf(changes);
 	}

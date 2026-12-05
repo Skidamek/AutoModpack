@@ -180,8 +180,8 @@ class WaitingMusicTest {
 		WaitingMusic.Session first = WaitingMusic.start(transport, storage, TRACK_SHA1);
 		WaitingMusic.Session second = WaitingMusic.start(transport, storage, TRACK_SHA1);
 		assertSame(first, second);
-		assertEquals(WaitingMusic.Kind.STREAM, first.kind());
 		transport.awaitDone();
+		assertEquals(1, transport.fetches.get());
 		WaitingMusic.endRun();
 	}
 

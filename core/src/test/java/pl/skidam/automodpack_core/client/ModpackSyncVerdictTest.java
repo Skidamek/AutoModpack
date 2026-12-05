@@ -2,6 +2,7 @@ package pl.skidam.automodpack_core.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -40,6 +41,8 @@ import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.ImmutableFiles;
+import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /** The cheap verdict table: real storage and real plans decide every input, no mock re-implements a decision. */
 class ModpackSyncVerdictTest {
@@ -86,6 +89,71 @@ class ModpackSyncVerdictTest {
 		assertEquals(needsWork, verdict.needsWork(), name);
 		assertEquals(firstInstall, verdict.firstInstall(), name);
 		assertEquals(projectionMissing, verdict.activeProjectionMissing(), name);
+	}
+
+	@Test
+	void aWarmNoOpLaunchAndJoinHashNoUnchangedFiles() throws Exception {
+		World world = world();
+		SelectedModpackTarget target = target(world, Map.of(BASE, "base"));
+		install(world, target);
+		ModpackSync sync = new ModpackSync(world.storage(), world.loader());
+		try (ModpackApply apply = ModpackApply.open(target, world.storage(), null, null, null, null, world.loader())) {
+			apply.gateLaunch(false, true, () -> sync.verdict(target, connection()).needsWork());
+			FileCache.resetComputedHashCount();
+			ModpackApply.LaunchDecision decision = apply.gateLaunch(false, true, () -> sync.verdict(target, connection()).needsWork());
+			assertEquals(ModpackApply.LaunchAction.REUSE_ACTIVE, decision.action());
+			assertEquals(0, FileCache.computedHashCount(), "a warm no-op launch reads no unchanged file bytes");
+		}
+		FileCache.resetComputedHashCount();
+		ModpackSync.Verdict join = sync.verdict(target, connection());
+		assertFalse(join.needsWork());
+		assertEquals(0, FileCache.computedHashCount(), "a warm no-op join reads no unchanged file bytes");
+	}
+
+	@Test
+	void projectionDriftAtJoinIsASilentCorrection() throws Exception {
+		World world = world();
+		SelectedModpackTarget target = target(world, Map.of(BASE, "base"));
+		install(world, target);
+		Path file = world.storage().activeDirectory().resolve(BASE);
+		ImmutableFiles.deleteIfExists(file);
+		Files.writeString(file, "damaged", StandardCharsets.UTF_8);
+
+		ModpackSync.Verdict verdict = new ModpackSync(world.storage(), world.loader()).verdict(target, connection());
+
+		assertTrue(verdict.needsWork());
+		assertTrue(verdict.silentCorrection(), "a projection the committed generation no longer matches is written back silently");
+	}
+
+	@Test
+	void aSilentJoinWritesTheDriftedProjectionBackWithoutAnUpdateScreen() throws Exception {
+		World world = world();
+		SelectedModpackTarget target = target(world, Map.of(BASE, "base"));
+		install(world, target);
+		Path file = world.storage().activeDirectory().resolve(BASE);
+		ImmutableFiles.deleteIfExists(file);
+		Files.writeString(file, "damaged", StandardCharsets.UTF_8);
+		ModpackSync sync = new ModpackSync(world.storage(), world.loader());
+		assertTrue(sync.verdict(target, connection()).silentCorrection());
+
+		try (ModpackUpdater updater = new ModpackUpdater(world.storage(), world.loader(), target, ModpackUpdater.Source.offline())) {
+			updater.processSilentUpdate();
+		}
+
+		assertEquals("base", Files.readString(file, StandardCharsets.UTF_8));
+	}
+
+	@Test
+	void aNewGenerationAtJoinIsNotSilent() throws Exception {
+		World world = world();
+		SelectedModpackTarget installed = target(world, Map.of(BASE, "base"));
+		install(world, installed);
+		SelectedModpackTarget next = target(world, Map.of(BASE, "base", ADDED, "added"));
+
+		ModpackSync.Verdict verdict = new ModpackSync(world.storage(), world.loader()).verdict(next, connection());
+
+		assertTrue(verdict.needsWork());
+		assertFalse(verdict.silentCorrection());
 	}
 
 	@Test
@@ -140,7 +208,7 @@ class ModpackSyncVerdictTest {
 	}
 
 	private void install(World world, SelectedModpackTarget target) throws Exception {
-		try (ModpackApply apply = ModpackApply.open(target, null, null, world.storage(), world.loader())) {
+		try (ModpackApply apply = ModpackApply.open(target, world.storage(), null, null, null, null, world.loader())) {
 			ModpackApply.Prepared prepared = apply.planUpdate(null, ExistingMods.NONE, false, false);
 			apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE));
 		}

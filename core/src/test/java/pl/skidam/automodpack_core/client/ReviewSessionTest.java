@@ -306,7 +306,7 @@ class ReviewSessionTest {
 		ConnectionJsons.ConnectionInfo connection = liveConnection
 				? new ConnectionJsons.ConnectionInfo(InetSocketAddress.createUnresolved("127.0.0.1", 25565), InetSocketAddress.createUnresolved("127.0.0.1", 25565), ModpackConnectionMode.HTTP, null)
 				: null;
-		ModpackUpdater updater = new ModpackUpdater(target, connection, null, storage, TestEnvironment.noopLoader());
+		ModpackUpdater updater = new ModpackUpdater(storage, TestEnvironment.noopLoader(), target, connection == null ? ModpackUpdater.Source.offline() : ModpackUpdater.Source.live(connection, null, null));
 		return new Harness(updater, updater.reviewSession(), updater.reviewConsent(), storage);
 	}
 

@@ -32,7 +32,6 @@ import com.google.gson.JsonParser;
 
 import pl.skidam.automodpack_core.Environment;
 import pl.skidam.automodpack_core.TestEnvironment;
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.ModpackLoadRequest;
@@ -47,8 +46,8 @@ import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
-import pl.skidam.automodpack_core.update.ClientProjectionView;
 import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.update.HeldFiles;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
@@ -275,7 +274,7 @@ class StackedInGameActionsTest {
 	}
 
 	/** One client instance on a Prism launcher; in-game, the running game holds two pack files and everything in {@code mods/}. */
-	private record Instance(ClientStorage storage, ClientUpdatePlanBuilder builder, UpdateCommit inGame, SelectedModpackTarget installed) {
+	private record Instance(ClientStorage storage, BiPredicate<String, String> launcherVersionKnown, UpdateCommit inGame, SelectedModpackTarget installed) {
 		UpdateCommit.Outcome update(SelectedModpackTarget target) throws Exception {
 			UpdateTransaction transaction = plan(target);
 			return inGame.run(new UpdateCommit.Fresh(() -> new UpdateCommit.Built(transaction, target), null));
@@ -284,24 +283,30 @@ class StackedInGameActionsTest {
 		UpdateTransaction plan(SelectedModpackTarget target) throws Exception {
 			storage.selections().put(PACK, target.selection().intent());
 			try (FileCache cache = FileCache.open(storage.fileCacheFile()); ModFileCache mods = ModFileCache.open(storage.modCacheFile())) {
-				ClientProjectionView view = ClientProjectionView.observe(storage);
-				builder.reconcileEditableState(cache, view, target.flatTarget());
-				ClientUpdatePlanBuilder.PreparedPlan prepared = builder.buildPlan(new ClientUpdatePlanBuilder.Input(target, null, new ClientConfigJsons.ClientConfigFieldsV3()), view, cache, mods);
-				builder.preparePlanObjects(prepared.plan(), target.flatTarget(), ClientProjectionView.observe(storage), cache);
+				ModpackApply.PreparedPlan prepared = TestApplyPath.plan(storage, target, ExistingMods.NONE, loader(), "fabric", cache, mods, true, launcherVersionKnown);
 				return UpdateTransaction.create(prepared.plan(), target, prepared.overlayDigest(), prepared.plannedAgainst());
 			}
 		}
 
+		private static ModpackLoaderService loader() {
+			return new ModpackLoaderService() {
+				@Override
+				public void loadModpack(ModpackLoadRequest request) {}
+			};
+		}
+
 		/** The same instance out of game, where nothing is held. */
 		Instance unheld() {
-			return new Instance(storage, builder, new UpdateCommit(storage), installed);
+			return new Instance(storage, launcherVersionKnown, new UpdateCommit(storage), installed);
 		}
 
 		UpdateCommit.Outcome remove() throws Exception {
-			ClientUpdatePlanBuilder.RemovalPreparation prepared = builder.prepareRemoval();
-			storage.selections().remove(PACK);
-			UpdateTransaction transaction = UpdateTransaction.createRemoval(prepared.plan(), ClientPlatform.current(), prepared.expectedPriorIntent(), storage.overlayDigest(PACK),
-					prepared.plannedAgainst());
+			UpdateTransaction transaction;
+			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
+				ModpackApply.RemovalPreparation prepared = TestApplyPath.removal(storage, loader(), "fabric", cache);
+				storage.selections().remove(PACK);
+				transaction = UpdateTransaction.createRemoval(prepared.plan(), ClientPlatform.current(), prepared.expectedPriorIntent(), storage.overlayDigest(PACK), prepared.plannedAgainst());
+			}
 			return inGame.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null));
 		}
 
@@ -329,9 +334,9 @@ class StackedInGameActionsTest {
 
 		/** The same instance with Prism meta out of reach: any version lookup fails the test. */
 		Instance offline() {
-			return new Instance(storage, StackedInGameActionsTest.builder(storage, (uid, version) -> {
+			return new Instance(storage, (uid, version) -> {
 				throw new AssertionError("no network: " + uid + " " + version);
-			}), inGame, installed);
+			}, inGame, installed);
 		}
 	}
 
@@ -340,19 +345,12 @@ class StackedInGameActionsTest {
 		Files.createDirectories(storage.modsDirectory());
 		Files.writeString(mmcPack(storage), "{\"formatVersion\":1,\"components\":[{\"uid\":\"net.minecraft\",\"version\":\"1.21.1\"},{\"uid\":\"" + FABRIC + "\",\"version\":\""
 				+ INSTALLED_LOADER + "\",\"cachedVersion\":\"" + INSTALLED_LOADER + "\"}]}");
-		ClientUpdatePlanBuilder builder = builder(storage, (uid, version) -> true);
+		BiPredicate<String, String> versionKnown = (uid, version) -> true;
 		SelectedModpackTarget installed = generation(storage, null, 0, INSTALLED_LOADER, extra);
-		Instance outOfGame = new Instance(storage, builder, new UpdateCommit(storage), installed);
+		Instance outOfGame = new Instance(storage, versionKnown, new UpdateCommit(storage), installed);
 		assertInstanceOf(UpdateCommit.Applied.class, outOfGame.update(installed));
 		Set<Path> held = Set.of(storage.gamePath(MANAGED), storage.gamePath(DROPPED));
-		return new Instance(storage, builder, HeldFiles.inGame(storage, path -> held.contains(path) || path.startsWith(storage.modsDirectory())), installed);
-	}
-
-	private static ClientUpdatePlanBuilder builder(ClientStorage storage, BiPredicate<String, String> versionKnown) {
-		return new ClientUpdatePlanBuilder(storage, new ModpackLoaderService() {
-			@Override
-			public void loadModpack(ModpackLoadRequest request) {}
-		}, "fabric", versionKnown);
+		return new Instance(storage, versionKnown, HeldFiles.inGame(storage, path -> held.contains(path) || path.startsWith(storage.modsDirectory())), installed);
 	}
 
 	private static Path mmcPack(ClientStorage storage) {

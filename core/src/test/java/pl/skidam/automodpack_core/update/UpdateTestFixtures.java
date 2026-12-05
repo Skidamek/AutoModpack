@@ -46,6 +46,12 @@ final class UpdateTestFixtures {
 		return storage;
 	}
 
+	static ModpackJsons.ModpackContentFields installed(ClientStorage storage) throws IOException {
+		PendingUpdateView pending = PendingUpdateView.observe(storage);
+		ModpackJsons.ModpackContentFields committed = new ClientGenerationStore(storage).readActiveTarget().map(SelectedModpackTarget::flatTarget).orElse(null);
+		return pending.installed(committed);
+	}
+
 	/** Stores {@code bytes} as a CAS object and returns its SHA-1. */
 	static String store(ClientStorage storage, byte[] bytes) throws Exception {
 		String hash = HashUtils.sha1(bytes);
@@ -93,7 +99,7 @@ final class UpdateTestFixtures {
 	}
 
 	static UpdateTransaction createTransaction(ClientStorage storage, UpdatePlan plan, SelectedModpackTarget target) throws IOException {
-		ModpackJsons.ModpackContentFields installed = ClientProjectionView.observe(storage).target();
+		ModpackJsons.ModpackContentFields installed = installed(storage);
 		return createTransaction(storage, plan, target, installed == null ? null : installed.ownershipLedger);
 	}
 

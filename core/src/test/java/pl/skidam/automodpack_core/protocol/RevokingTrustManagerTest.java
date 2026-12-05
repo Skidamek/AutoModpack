@@ -240,9 +240,12 @@ class RevokingTrustManagerTest {
 	private record Blocked(X500Name issuer, BigInteger serial) {}
 
 	private static Blocked blockedEntry() {
-		String blocked = OneCrl.loadBundledSnapshot().issuerSerial().stream().filter(key -> Integer.parseInt(key.substring(key.indexOf('|') + 1, key.indexOf('|') + 3), 16) < 0x80)
-				.findFirst().orElseThrow();
 		HexFormat hex = HexFormat.of();
+		String blocked = OneCrl.loadBundledSnapshot().issuerSerial().stream().filter(key -> {
+			BigInteger serial = new BigInteger(hex.parseHex(key.substring(key.indexOf('|') + 1)));
+			// The generated certificates use 1, 2, and 10; the entry this test blocks must not be one of them.
+			return serial.compareTo(BigInteger.ONE) > 0 && !serial.equals(BigInteger.TWO) && !serial.equals(BigInteger.TEN);
+		}).findFirst().orElseThrow();
 		return new Blocked(X500Name.getInstance(hex.parseHex(blocked.substring(0, blocked.indexOf('|')))), new BigInteger(hex.parseHex(blocked.substring(blocked.indexOf('|') + 1))));
 	}
 

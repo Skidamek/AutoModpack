@@ -43,9 +43,10 @@ class ProjectionMarkerMigrationTest {
 
 		ProjectionMarker marker = ProjectionMarker.read(storage);
 		assertFalse(marker.dirty());
-		assertEquals("restart-fingerprint", ClientRuntimeStore.readLenient(storage.runtimeFile()).restartLoop.fingerprint);
-		assertEquals("stuck-fingerprint", ClientRuntimeStore.readLenient(storage.runtimeFile()).stuckTransactionLoop.fingerprint);
-		assertEquals(1, ClientRuntimeStore.readLenient(storage.runtimeFile()).generatedCopies.size());
+		assertEquals("restart-fingerprint", storage.stateFiles().readRuntimeLenient().restartLoop.fingerprint);
+		assertEquals("stuck-fingerprint", storage.stateFiles().readRuntimeLenient().stuckTransactionLoop.fingerprint);
+		assertEquals(1, storage.stateFiles().readRuntimeLenient().generatedCopies.size());
+		assertEquals(OBJECT, storage.stateFiles().readRuntimeLenient().generatedCopies.get(0).bundleSha1);
 		assertFalse(Files.exists(game.resolve(StoragePaths.LEGACY_CLIENT_RESTART_LOOP_STATE_FILE)));
 		assertFalse(Files.exists(game.resolve(StoragePaths.LEGACY_CLIENT_GENERATED_COPIES_FILE)));
 	}
@@ -60,8 +61,9 @@ class ProjectionMarkerMigrationTest {
 
 		ClientStorage storage = TestDataRoot.open(game, temporaryDirectory.resolve("data"));
 
-		assertEquals(1, ClientRuntimeStore.readLenient(storage.runtimeFile()).generatedCopies.size());
-		assertEquals("mods/generated-nested.jar", ClientRuntimeStore.readLenient(storage.runtimeFile()).generatedCopies.get(0).entries.get(0).logicalPath);
+		assertEquals(1, storage.stateFiles().readRuntimeLenient().generatedCopies.size());
+		assertEquals(OBJECT, storage.stateFiles().readRuntimeLenient().generatedCopies.get(0).bundleSha1);
+		assertEquals(7, storage.stateFiles().readRuntimeLenient().generatedCopies.get(0).bundleSize);
 		assertFalse(Files.exists(generation.resolve(SELECTION + ".json")));
 	}
 
@@ -74,7 +76,7 @@ class ProjectionMarkerMigrationTest {
 
 		ClientStorage storage = TestDataRoot.open(game, temporaryDirectory.resolve("data"));
 
-		assertEquals("rc1-fingerprint", ClientRuntimeStore.readLenient(storage.runtimeFile()).restartLoop.fingerprint);
-		assertEquals(2, ClientRuntimeStore.readLenient(storage.runtimeFile()).restartLoop.allowedRestarts);
+		assertEquals("rc1-fingerprint", storage.stateFiles().readRuntimeLenient().restartLoop.fingerprint);
+		assertEquals(2, storage.stateFiles().readRuntimeLenient().restartLoop.allowedRestarts);
 	}
 }

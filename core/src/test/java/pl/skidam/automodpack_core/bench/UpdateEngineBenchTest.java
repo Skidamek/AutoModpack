@@ -18,7 +18,6 @@ import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -45,6 +44,7 @@ import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
+import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.ForceProfilePin;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -63,7 +63,7 @@ class UpdateEngineBenchTest {
 	private static final String MC_VERSION = "1.20.1";
 	private static final String DRIFT_PATH = "config/bench-config-000.toml";
 	private static final SelectionIntent MAIN = SelectionIntent.ofEnabled(Set.of("main"));
-	private static final List<String> WORKLOADS = List.of("first-install", "noop-rejoin", "update-20", "drift-writeback");
+	private static final List<String> WORKLOADS = List.of("first-install", "noop-rejoin", "drift-writeback", "update-20");
 
 	@TempDir
 	Path temporaryDirectory;
@@ -95,61 +95,54 @@ class UpdateEngineBenchTest {
 		String configuredOutput = System.getProperty("automodpack.bench.out");
 		Path output = configuredOutput == null || configuredOutput.isBlank() ? null : Path.of(configuredOutput).toAbsolutePath().normalize();
 
-		for (String workload : WORKLOADS) {
-			List<Double> measured = new ArrayList<>();
-			for (int iteration = 0; iteration <= runs; iteration++) {
-				Path iterationRoot = root.resolve(workload + "-" + iteration);
-				deleteRecursively(iterationRoot);
-				Files.createDirectories(iterationRoot);
-				double millis = runWorkload(workload, iterationRoot, scale) / 1_000_000.0;
-				deleteRecursively(iterationRoot);
-				if (iteration > 0) measured.add(millis);
-			}
-			report(workload, runs, measured, output);
+		Set<String> selected = selectedWorkloads();
+		int last = 0;
+		for (int index = 0; index < WORKLOADS.size(); index++) if (selected.contains(WORKLOADS.get(index))) last = index;
+		Map<String, List<Double>> measured = new LinkedHashMap<>();
+		for (String workload : WORKLOADS) if (selected.contains(workload)) measured.put(workload, new ArrayList<>());
+		for (int iteration = 0; iteration <= runs; iteration++) {
+			Path iterationRoot = root.resolve("chain-" + iteration);
+			FileTrees.delete(iterationRoot);
+			Files.createDirectories(iterationRoot);
+			Map<String, Long> nanos = runChain(iterationRoot, scale, last);
+			FileTrees.delete(iterationRoot);
+			if (iteration > 0) for (Map.Entry<String, List<Double>> entry : measured.entrySet()) entry.getValue().add(nanos.get(entry.getKey()) / 1_000_000.0);
 		}
+		for (Map.Entry<String, List<Double>> entry : measured.entrySet()) report(entry.getKey(), runs, entry.getValue(), output);
 	}
 
-	private long runWorkload(String workload, Path root, double scale) throws Exception {
+	private static Set<String> selectedWorkloads() {
+		String configured = System.getProperty("automodpack.bench.workloads");
+		if (configured == null || configured.isBlank()) return Set.copyOf(WORKLOADS);
+		Set<String> selected = Set.of(configured.split(","));
+		for (String workload : selected) if (!WORKLOADS.contains(workload)) throw new IllegalArgumentException("Unknown workload: " + workload);
+		return selected;
+	}
+
+	/** One install feeds every later workload, each measured from the state it names; steps past {@code last} are skipped. */
+	private Map<String, Long> runChain(Path root, double scale, int last) throws Exception {
 		ClientStorage storage = TestDataRoot.open(root.resolve("game"), root.resolve("data"));
 		Files.createDirectories(storage.modsDirectory());
 		writeMmcPack(storage);
 		Fixture fixture = Fixture.create(storage, scale);
 		SelectedModpackTarget installed = fixture.target(storage, null, Set.of());
-		switch (workload) {
-			case "first-install" : {
-				long nanos = planAndApply(storage, installed);
-				assertStored(storage, fixture, modPath(0));
-				return nanos;
-			}
-			case "noop-rejoin" : {
-				apply(storage, installed);
-				long nanos = planAndApply(storage, installed);
-				assertStored(storage, fixture, DRIFT_PATH);
-				return nanos;
-			}
-			case "update-20" : {
-				apply(storage, installed);
-				SelectedModpackTarget updated = fixture.updated(storage, installed);
-				long nanos = planAndApply(storage, updated);
-				assertStored(storage, fixture, modPath(0));
-				assertStored(storage, fixture, configPath(0));
-				assertFalse(Files.exists(storage.activePath(modPath(MOD_COUNT - 1))));
-				return nanos;
-			}
-			case "drift-writeback" : {
-				apply(storage, installed);
-				Files.write(storage.gamePath(DRIFT_PATH), "player edit".getBytes(StandardCharsets.UTF_8));
-				long nanos = planAndApply(storage, installed);
-				assertStored(storage, fixture, DRIFT_PATH);
-				return nanos;
-			}
-			default :
-				throw new IllegalArgumentException("Unknown workload: " + workload);
-		}
-	}
-
-	private static void apply(ClientStorage storage, SelectedModpackTarget target) throws Exception {
-		planAndApply(storage, target);
+		Map<String, Long> nanos = new LinkedHashMap<>();
+		nanos.put("first-install", planAndApply(storage, installed));
+		assertStored(storage, fixture, modPath(0));
+		if (last < 1) return nanos;
+		nanos.put("noop-rejoin", planAndApply(storage, installed));
+		assertStored(storage, fixture, DRIFT_PATH);
+		if (last < 2) return nanos;
+		Files.write(storage.gamePath(DRIFT_PATH), "player edit".getBytes(StandardCharsets.UTF_8));
+		nanos.put("drift-writeback", planAndApply(storage, installed));
+		assertStored(storage, fixture, DRIFT_PATH);
+		if (last < 3) return nanos;
+		SelectedModpackTarget updated = fixture.updated(storage, installed);
+		nanos.put("update-20", planAndApply(storage, updated));
+		assertStored(storage, fixture, modPath(0));
+		assertStored(storage, fixture, configPath(0));
+		assertFalse(Files.exists(storage.activePath(modPath(MOD_COUNT - 1))));
+		return nanos;
 	}
 
 	private static long planAndApply(ClientStorage storage, SelectedModpackTarget target) throws Exception {
@@ -204,13 +197,6 @@ class UpdateEngineBenchTest {
 	private static void writeMmcPack(ClientStorage storage) throws IOException {
 		Files.writeString(mmcPack(storage), "{\"formatVersion\":1,\"components\":[{\"uid\":\"net.minecraft\",\"version\":\"" + MC_VERSION
 				+ "\"},{\"uid\":\"net.fabricmc.fabric-loader\",\"version\":\"" + LOADER_VERSION + "\",\"cachedVersion\":\"" + LOADER_VERSION + "\"}]}", StandardCharsets.UTF_8);
-	}
-
-	private static void deleteRecursively(Path path) throws IOException {
-		if (path == null || Files.notExists(path)) return;
-		try (Stream<Path> paths = Files.walk(path)) {
-			for (Path entry : paths.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(entry);
-		}
 	}
 
 	private record Meta(int size, String sha1) {

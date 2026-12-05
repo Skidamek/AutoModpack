@@ -26,7 +26,7 @@ import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.utils.DurableFiles;
 
 /** {@code state.json} holds every unique client section in one file, so no writer of one section may drop another's write. */
-class ClientStateStoreTest {
+class ClientStateFilesTest {
 	@TempDir
 	Path temporaryDirectory;
 
@@ -53,7 +53,7 @@ class ClientStateStoreTest {
 		} finally {
 			pool.shutdownNow();
 		}
-		ClientStorageJsons.ClientStateFields state = storage.stateStore().read();
+		ClientStorageJsons.ClientStateFields state = storage.stateFiles().read();
 		assertEquals(writes, state.relayedPacks.size(), "every relay consent survives the concurrent selection writes");
 		assertEquals(writes, state.selections.size(), "every selection survives the concurrent relay writes");
 	}
@@ -62,7 +62,7 @@ class ClientStateStoreTest {
 	void migratesEveryRc7SectionAndRemovesOnlyWhatItImported() throws Exception {
 		Path game = Files.createDirectories(temporaryDirectory.resolve("game"));
 		Path client = Files.createDirectories(game.resolve(StoragePaths.CLIENT_DIR));
-		Files.writeString(game.resolve(StoragePaths.LEGACY_CLIENT_ACTIVE_STATE_FILE), ActivePackPointerTest.RC7_ACTIVE_STATE, StandardCharsets.UTF_8);
+		Files.writeString(game.resolve(StoragePaths.LEGACY_CLIENT_ACTIVE_STATE_FILE), ClientStateFilesActiveStateTest.RC7_ACTIVE_STATE, StandardCharsets.UTF_8);
 		Files.writeString(game.resolve(StoragePaths.LEGACY_CLIENT_SELECTION_FILE), """
 				{"schemaVersion": 2, "selections": {"abc1234": {"enabled": ["shaders"], "disabled": ["lowspec"], "platform": "linux"}}}
 				""", StandardCharsets.UTF_8);
@@ -83,7 +83,7 @@ class ClientStateStoreTest {
 
 		ClientStorage storage = TestDataRoot.open(game, temporaryDirectory.resolve("data"));
 
-		ClientStorageJsons.ClientStateFields state = storage.stateStore().read();
+		ClientStorageJsons.ClientStateFields state = storage.stateFiles().read();
 		assertNotNull(state.active, "the active pointer is unique state and must survive the upgrade");
 		assertEquals("abc1234", state.active.modpackId);
 		assertEquals("b2f90cbc7787346c7ab724cc916237c306bf5cb5", state.active.contentToken);
@@ -143,7 +143,7 @@ class ClientStateStoreTest {
 
 		// A leftover legacy file (an interrupted delete) must not win over the newer consolidated state.
 		Files.writeString(game.resolve(StoragePaths.LEGACY_CLIENT_PENDING_INSTALL_FILE), "{\"modpackId\": \"def5678\"}", StandardCharsets.UTF_8);
-		first.stateStore().migrateLegacy(first);
+		ClientStateLegacyImport.state(first.stateFiles(), first);
 
 		assertEquals("abc1234", first.pendingInstallId());
 		assertTrue(RelayConsent.isRelayed(first, "abc1234"));
@@ -156,7 +156,7 @@ class ClientStateStoreTest {
 		ProjectionMarker.converging(storage, "txn", List.of(new ProjectionMarker.Row("mods/a.jar", "0".repeat(40), 1)));
 
 		UpdateLoopDetector.forRestart(storage).clear();
-		ClientRuntimeStore.writeStandardModsFingerprint(storage, "fingerprint");
+		storage.stateFiles().writeStandardModsFingerprint("fingerprint");
 
 		assertTrue(ProjectionMarker.read(storage).dirty(), "a guard write keeps the projection marker dirty");
 	}
@@ -167,7 +167,7 @@ class ClientStateStoreTest {
 		Files.createDirectories(storage.runtimeFile().getParent());
 		Files.writeString(storage.runtimeFile(), "{\"schemaVersion\": 1, \"projection\": {\"phase\": \"CONVER", StandardCharsets.UTF_8);
 
-		assertThrows(ProjectionMarker.UnreadableException.class, () -> ClientRuntimeStore.writeStandardModsFingerprint(storage, "fingerprint"));
+		assertThrows(ProjectionMarker.UnreadableException.class, () -> storage.stateFiles().writeStandardModsFingerprint("fingerprint"));
 
 		assertEquals(ProjectionMarker.Standing.UNREADABLE, ProjectionMarker.inspect(storage).standing(), "the gates keep refusing until the projection repair sets it aside");
 	}

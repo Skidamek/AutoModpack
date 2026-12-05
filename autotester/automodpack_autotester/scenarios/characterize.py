@@ -179,11 +179,10 @@ def _rejoin(case: TestCase, client) -> None:
 
 @scenario(
     "drift-repair",
-    description="A managed file rewritten locally is repaired silently at launch; active/ drift still opens the update preview at join",
+    description="A managed file rewritten locally is repaired silently at launch, and active/ drift is put back silently at join",
     groups=("characterize",),
 )
 def drift_repair(case: TestCase) -> None:
-    """The join assertion flips to no preview when drift becomes silent at join."""
     config_rel = "config/amp-drift.cfg"
     active_rel = f"{_ACTIVE_DIR}/{config_rel}"
     pack_value = "pack-v1\n"
@@ -218,11 +217,12 @@ def drift_repair(case: TestCase) -> None:
         assert "Launch apply completed" in client.game_log(), "active/ drift was not repaired at launch"
         assert "Restart required because:" not in client.game_log(), "active/ drift demanded a restart at launch"
 
-    with case.step("corrupt active/ while running and join: the update preview is shown"):
+    with case.step("corrupt active/ while running and join: it is put back without a review"):
         _replace_game_file(client, active_rel, "drifted-active-join\n")
         bridge.connect(f"{case.server.host}:{case.server.game_port}")
-        bridge.wait_screen("UpdatePreviewScreen", timeout=60.0)
-        assert "Active projection requires update!" in client.game_log()
+        bridge.wait_in_world(timeout=120.0)
+        _wait_for_game_content(client, active_rel, pack_value)
+        assert "Active projection requires update!" not in client.game_log(), "join-time active/ drift went through the update review"
         client.stop(force=False)
 
 

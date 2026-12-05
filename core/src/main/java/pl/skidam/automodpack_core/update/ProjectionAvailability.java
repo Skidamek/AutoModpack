@@ -131,10 +131,10 @@ public final class ProjectionAvailability {
 	}
 
 	static boolean mustRelaunch(ClientStorage storage, Scan scan) {
-		Path runtimeFile = storage.runtimeFile();
+		ClientStateFiles files = storage.stateFiles();
 		try {
 			if (scan == null) {
-				clearRelaunched(runtimeFile);
+				clearRelaunched(files);
 				return false;
 			}
 			ProjectionMarker.Inspection inspection = ProjectionMarker.inspect(storage);
@@ -150,16 +150,16 @@ public final class ProjectionAvailability {
 			String scanned = scan.state() == null || scan.state().dirty() || scan.state().treeDigest() == null ? null : "digest:" + scan.state().treeDigest();
 			boolean moved = digest != null && scanned != null && scan.exposed() && !digest.equals(scanned);
 			if (!refusedNowLoadable && !moved) {
-				clearRelaunched(runtimeFile);
+				clearRelaunched(files);
 				return false;
 			}
 			String tree = digest == null ? UNNAMED_TREE : digest;
-			List<String> relaunched = ClientRuntimeStore.readLenient(runtimeFile).relaunchedTrees;
+			List<String> relaunched = files.readRuntimeLenient().relaunchedTrees;
 			if (relaunched.contains(tree)) {
 				LOGGER.info("Recovery settled a projection this boot has already relaunched into; keeping what the loader took instead of looping");
 				return false;
 			}
-			remember(runtimeFile, tree);
+			remember(files, tree);
 		} catch (IOException e) {
 			LOGGER.error("The projection relaunch guard cannot be updated; not relaunching, so no relaunch can repeat", e);
 			return false;
@@ -168,15 +168,15 @@ public final class ProjectionAvailability {
 		return true;
 	}
 
-	private static void clearRelaunched(Path runtimeFile) throws IOException {
-		if (!ClientRuntimeStore.readLenient(runtimeFile).relaunchedTrees.isEmpty()) {
-			ClientRuntimeStore.update(runtimeFile, runtime -> runtime.relaunchedTrees = List.of());
+	private static void clearRelaunched(ClientStateFiles files) throws IOException {
+		if (!files.readRuntimeLenient().relaunchedTrees.isEmpty()) {
+			files.updateRuntime(runtime -> runtime.relaunchedTrees = List.of());
 		}
 	}
 
 	/** Makes {@code tree} the newest remembered tree, keeping the last few so no short cycle can relaunch forever. */
-	private static void remember(Path runtimeFile, String tree) throws IOException {
-		ClientRuntimeStore.update(runtimeFile, runtime -> {
+	private static void remember(ClientStateFiles files, String tree) throws IOException {
+		files.updateRuntime(runtime -> {
 			List<String> relaunched = new ArrayList<>();
 			relaunched.add(tree);
 			if (runtime.relaunchedTrees != null)
@@ -208,7 +208,7 @@ public final class ProjectionAvailability {
 
 		ClientStorageJsons.ClientGenerationStateFields state;
 		try {
-			state = ClientStateStore.readActiveForBootGate(gameDirectory);
+			state = ClientStateFiles.readActiveForBootGate(gameDirectory);
 		} catch (IOException e) {
 			// The state is durable, so this is a locked or unreadable file, not corrupt content. The gate cannot decide,
 			// and returning null quietly would let preload load a projection the directory-scanning loaders never

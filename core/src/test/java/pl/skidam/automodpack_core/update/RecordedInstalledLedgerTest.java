@@ -115,7 +115,7 @@ class RecordedInstalledLedgerTest {
 		PackDocument targetDocument = TestPacks.document(GroupManifestValidator.validate(targetFields));
 		TestPacks.stageGeneration(storage, targetDocument);
 		SelectedModpackTarget target = SelectedModpackTarget.prepare(targetDocument, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
-		ModpackJsons.ModpackContentFields installed = ClientProjectionView.observe(storage).target();
+		ModpackJsons.ModpackContentFields installed = UpdateTestFixtures.installed(storage);
 		UpdatePlan replacement = UpdatePlanner.plan(new UpdatePlanner.Input(installed, target.flatTarget(),
 				Map.of(new UpdatePlan.FileKey(Root.GAME_DIR, preservedPath), new UpdatePlan.FileState(stagedHash, stagedBytes.length, true)),
 				Set.of(), List.of(), List.of(), List.of(), List.of(),

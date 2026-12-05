@@ -29,6 +29,7 @@ import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.loader.NestedConflicts;
 import pl.skidam.automodpack_core.loader.PinnedMods;
 import pl.skidam.automodpack_core.modpack.ModpackId;
+import pl.skidam.automodpack_core.modpack.generation.ContentRef;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.generation.PackTarget;
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
@@ -148,11 +149,11 @@ public final class UpdatePlanner {
 	}
 
 	public record RemovalInput(ModpackJsons.ModpackContentFields installedManifest, Map<String, InstanceTree.TrackedFile> priorGameDir,
-			Map<FileKey, FileState> files, Set<String> availableBaselineObjects, GeneratedCopyState generatedCopies, ClientConfigJsons.ClientConfigFieldsV3 plannedClientConfig,
-			Owed owed, Map<FileKey, FileKey> sameFiles) {
+			Map<FileKey, FileState> files, Set<String> availableBaselineObjects, ClientConfigJsons.ClientConfigFieldsV3 plannedClientConfig, Owed owed,
+			Map<FileKey, FileKey> sameFiles) {
 		public RemovalInput(ModpackJsons.ModpackContentFields installedManifest, Map<String, InstanceTree.TrackedFile> priorGameDir, Map<FileKey, FileState> files,
-				Set<String> availableBaselineObjects, GeneratedCopyState generatedCopies, ClientConfigJsons.ClientConfigFieldsV3 plannedClientConfig) {
-			this(installedManifest, priorGameDir, files, availableBaselineObjects, generatedCopies, plannedClientConfig, Owed.NOTHING, Map.of());
+				Set<String> availableBaselineObjects, ClientConfigJsons.ClientConfigFieldsV3 plannedClientConfig) {
+			this(installedManifest, priorGameDir, files, availableBaselineObjects, plannedClientConfig, Owed.NOTHING, Map.of());
 		}
 
 		public RemovalInput {
@@ -173,9 +174,6 @@ public final class UpdatePlanner {
 		PackTarget packTarget = PackTarget.fromFlat(installed);
 		OwnershipLedger ledger = OwnershipLedger.fromFields(installed.ownershipLedger);
 		if (!installed.modpackId.equals(ledger.modpackId())) throw new IllegalArgumentException("Removal ledger modpack ID does not match installed modpack");
-		if (input.generatedCopies() != null && (!installed.modpackId.equals(input.generatedCopies().modpackId())
-				|| !packTarget.contentToken().equals(input.generatedCopies().contentToken())))
-			throw new IllegalArgumentException("Removal generated-copy state identity is invalid");
 		if (input.plannedClientConfig() == null) throw new IllegalArgumentException("Removal client config is missing");
 
 		PlanningSession session = new PlanningSession(input.files(), input.sameFiles());
@@ -190,19 +188,8 @@ public final class UpdatePlanner {
 			}
 		}
 
-		if (input.generatedCopies() != null) for (GeneratedCopyState.Entry generated : input.generatedCopies().entries()) {
-			FileKey key = new FileKey(Root.GAME_DIR, generated.logicalPath());
-			FileState state = session.projected(key);
-			if (state == null || !state.regularFile() || state.sha1() == null) continue;
-			// A drifted copy is still owned garbage once the pack goes: deleting the bytes observed at plan time is what
-			// lets finalize's unconditional generation-dir delete never orphan it.
-			boolean drifted = !matches(state, generated.sha1(), generated.size());
-			session.delete(key, drifted ? state.sha1() : generated.sha1());
-			session.restart(RestartReason.FIXED_NESTED_MODS);
-		}
-
-		// The reserved path is the one game-directory file no manifest can ship, so removal owns it even when the copy-state
-		// doc is missing or predates the file: retiring the observed bytes keeps a stale bundle from loading on.
+		// The reserved path is the one game-directory file no manifest can ship, so removal owns it from the observation alone:
+		// retiring the observed bytes keeps a stale bundle from loading on.
 		FileKey reservedBundle = new FileKey(Root.GAME_DIR, ModpackPathPolicy.generatedBundlePath());
 		if (!session.hasOperation(reservedBundle)) {
 			FileState bundleState = session.projected(reservedBundle);
@@ -218,7 +205,7 @@ public final class UpdatePlanner {
 			FileKey key = candidateKey.get();
 			FileState state = session.projected(key);
 			if (state == null || !state.regularFile() || state.sha1() == null) continue;
-			OwnershipLedger.Content current = new OwnershipLedger.Content(state.sha1().toLowerCase(Locale.ROOT), state.size());
+			ContentRef current = new ContentRef(state.sha1().toLowerCase(Locale.ROOT), state.size());
 			if (!ledgerEntry.historicalHashes().contains(current)) continue;
 			restoreOwnedLiveFile(key, state, priorGameDir.apply(ledgerEntry.logicalPath()), input.availableBaselineObjects(), true, session);
 		}
@@ -469,7 +456,7 @@ public final class UpdatePlanner {
 			} else if (!HashUtils.isSha1(current.sha1()) || current.size() < 0) {
 				kind = ChangeSet.Kind.PRESERVED_UNAVAILABLE;
 			} else {
-				OwnershipLedger.Content content = new OwnershipLedger.Content(current.sha1().toLowerCase(Locale.ROOT), current.size());
+				ContentRef content = new ContentRef(current.sha1().toLowerCase(Locale.ROOT), current.size());
 				kind = ledgerEntry.historicalHashes().contains(content)
 						? removal ? ChangeSet.Kind.PRESERVED_UNAVAILABLE : ChangeSet.Kind.PRESERVED_OUTSIDE
 						: ChangeSet.Kind.PRESERVED_CHANGED;
@@ -515,7 +502,7 @@ public final class UpdatePlanner {
 			FileKey key = candidateKey.get();
 			FileState state = session.projected(key);
 			if (state == null || !state.regularFile() || state.sha1() == null) continue;
-			OwnershipLedger.Content content = new OwnershipLedger.Content(state.sha1().toLowerCase(Locale.ROOT), state.size());
+			ContentRef content = new ContentRef(state.sha1().toLowerCase(Locale.ROOT), state.size());
 			if (!entry.historicalHashes().contains(content)) continue;
 			restoreOwnedLiveFile(key, state, baselines.apply(entry.logicalPath()), baselineObjects, preserveReplacedBytes, session);
 		}
@@ -561,7 +548,7 @@ public final class UpdatePlanner {
 			FileKey key = candidateKey.get();
 			FileState state = session.projected(key);
 			if (state == null || !state.regularFile() || state.sha1() == null) continue;
-			OwnershipLedger.Content content = new OwnershipLedger.Content(state.sha1().toLowerCase(Locale.ROOT), state.size());
+			ContentRef content = new ContentRef(state.sha1().toLowerCase(Locale.ROOT), state.size());
 			if (!entry.historicalHashes().contains(content)) continue;
 			session.preserve(new Preservation(key.root(), key.relativePath(), state.sha1().toLowerCase(Locale.ROOT), state.size(), PreservationProof.SERVER_LEDGER));
 			session.delete(key, state.sha1());
@@ -702,7 +689,7 @@ public final class UpdatePlanner {
 	private static boolean isOwned(ModInfo standard, String standardPath, OwnershipLedger ledger) {
 		if (ledger == null) return false;
 		OwnershipLedger.Entry entry = ledger.entries().get(standardPath);
-		return entry != null && entry.historicalHashes().contains(new OwnershipLedger.Content(standard.sha1().toLowerCase(Locale.ROOT), standard.size()));
+		return entry != null && entry.historicalHashes().contains(new ContentRef(standard.sha1().toLowerCase(Locale.ROOT), standard.size()));
 	}
 
 	private static Conflict conflict(String modpackId, String targetPath, ModInfo target, String standardPath, ModInfo standard, ConflictAction action) {

@@ -40,7 +40,7 @@ class GeneratedCopyStateCorruptionTest {
 
 		GeneratedCopyState state = GeneratedCopyState.read(storage, MODPACK_ID, CONTENT_TOKEN, SELECTION_DIGEST);
 
-		assertTrue(state.entries().isEmpty());
+		assertFalse(state.hasBundle());
 	}
 
 	/**
@@ -54,7 +54,8 @@ class GeneratedCopyStateCorruptionTest {
 
 		GeneratedCopyState state = GeneratedCopyState.read(storage, MODPACK_ID, CONTENT_TOKEN, SELECTION_DIGEST);
 
-		assertEquals(List.of(new GeneratedCopyState.Entry("mods/nested.jar", HashUtils.sha1("nested"), 1)), state.entries());
+		assertEquals(HashUtils.sha1("nested"), state.bundleSha1());
+		assertEquals(1, state.bundleSize());
 		assertFalse(Files.exists(storage.generatedCopiesDirectory()), "The imported legacy tree is gone, evidence aside");
 		assertTrue(Files.exists(storage.runtimeFile()));
 	}
@@ -77,9 +78,9 @@ class GeneratedCopyStateCorruptionTest {
 
 		ClientStorage storage = TestDataRoot.open(tempDir.resolve("game"), tempDir.resolve("data"));
 
-		assertEquals(List.of(new GeneratedCopyState.Entry("mods/applied.jar", HashUtils.sha1("applied"), 3)),
-				GeneratedCopyState.read(storage, MODPACK_ID, CONTENT_TOKEN, appliedDigest).entries());
-		assertTrue(GeneratedCopyState.read(storage, MODPACK_ID, CONTENT_TOKEN, SELECTION_DIGEST).entries().isEmpty());
+		assertEquals(HashUtils.sha1("applied"), GeneratedCopyState.read(storage, MODPACK_ID, CONTENT_TOKEN, appliedDigest).bundleSha1());
+		assertEquals(3, GeneratedCopyState.read(storage, MODPACK_ID, CONTENT_TOKEN, appliedDigest).bundleSize());
+		assertFalse(GeneratedCopyState.read(storage, MODPACK_ID, CONTENT_TOKEN, SELECTION_DIGEST).hasBundle());
 		assertEquals(1, GeneratedCopyState.loadAll(storage).size());
 	}
 
@@ -94,8 +95,8 @@ class GeneratedCopyStateCorruptionTest {
 		ClientStorage storage = TestDataRoot.open(tempDir.resolve("game"), tempDir.resolve("data"));
 
 		assertEquals(2, GeneratedCopyState.loadAll(storage).size());
-		assertEquals(List.of(new GeneratedCopyState.Entry("mods/other.jar", HashUtils.sha1("other-nested"), 2)),
-				GeneratedCopyState.read(storage, "def5678", CONTENT_TOKEN, otherSelection).entries());
+		assertEquals(HashUtils.sha1("other-nested"), GeneratedCopyState.read(storage, "def5678", CONTENT_TOKEN, otherSelection).bundleSha1());
+		assertEquals(2, GeneratedCopyState.read(storage, "def5678", CONTENT_TOKEN, otherSelection).bundleSize());
 	}
 
 	@Test
@@ -121,18 +122,25 @@ class GeneratedCopyStateCorruptionTest {
 		byte[] bundleBytes = "generated-bundle".getBytes(StandardCharsets.UTF_8);
 		Files.write(bundle, bundleBytes);
 		storage.writeActiveState(target.document(), target.selection().intent());
-		// Only the index section is unusable: a whole unreadable runtime.json also carries the projection marker, so boot
-		// sets it aside and repairs it in settleProjection before this rebuild runs, and no guard write may erase it.
-		Files.writeString(storage.runtimeFile(), "{\"schemaVersion\":1,\"generatedCopies\":[{}]}", StandardCharsets.UTF_8);
+		// A record written before the record named the bundle cannot answer the applied selection, so it reads as absent
+		// even though its identity matches; a whole unreadable runtime.json would also carry the projection marker, so
+		// this test keeps the document readable and only the record stale.
+		String appliedDigest = UpdateTransaction.digest(target.selection().intent());
+		Files.writeString(storage.runtimeFile(),
+				"{\"schemaVersion\":1,\"generatedCopies\":[{\"schemaVersion\":1,\"modpackId\":\"" + target.manifest().modpackId() + "\",\"contentToken\":\""
+						+ target.packTarget().contentToken() + "\",\"selectionDigest\":\"" + appliedDigest
+						+ "\",\"entries\":[{\"logicalPath\":\"mods/automodpack-generated.jar\",\"sha1\":\"" + HashUtils.sha1("stale-bundle") + "\",\"size\":7}]}]}",
+				StandardCharsets.UTF_8);
 
 		GeneratedCopyState.rebuildActive(storage);
 
-		GeneratedCopyState rebuilt = GeneratedCopyState.read(storage, target.manifest().modpackId(), target.packTarget().contentToken(), UpdateTransaction.digest(target.selection().intent()));
-		assertEquals(List.of(new GeneratedCopyState.Entry(ModpackPathPolicy.generatedBundlePath(), HashUtils.sha1(bundleBytes), bundleBytes.length)), rebuilt.entries());
+		GeneratedCopyState rebuilt = GeneratedCopyState.read(storage, target.manifest().modpackId(), target.packTarget().contentToken(), appliedDigest);
+		assertEquals(HashUtils.sha1(bundleBytes), rebuilt.bundleSha1());
+		assertEquals(bundleBytes.length, rebuilt.bundleSize());
 		assertEquals(1, GeneratedCopyState.loadAll(storage).size(), "Only the active generation is rebuilt");
 		SelectionIntent applied = new SelectionIntent(Set.of("main"), Set.of(), ClientPlatform.LINUX);
 		GeneratedCopyState read = GeneratedCopyState.read(storage, target.manifest().modpackId(), target.packTarget().contentToken(), UpdateTransaction.digest(applied));
-		assertEquals(rebuilt.entries(), read.entries(), "The rebuilt record answers to the selection the pointer committed under");
+		assertEquals(rebuilt, read, "The rebuilt record answers to the selection the pointer committed under");
 	}
 
 	/**
@@ -154,7 +162,8 @@ class GeneratedCopyStateCorruptionTest {
 
 		GeneratedCopyState rebuilt = GeneratedCopyState.read(storage, target.manifest().modpackId(), target.packTarget().contentToken(),
 				UpdateTransaction.digest(target.selection().intent()));
-		assertEquals(List.of(new GeneratedCopyState.Entry(ModpackPathPolicy.generatedBundlePath(), HashUtils.sha1(bundleBytes), bundleBytes.length)), rebuilt.entries());
+		assertEquals(HashUtils.sha1(bundleBytes), rebuilt.bundleSha1());
+		assertEquals(bundleBytes.length, rebuilt.bundleSize());
 		assertEquals(1, GeneratedCopyState.loadAll(storage).size(), "The superseded record is replaced, never kept beside the rebuilt one");
 	}
 

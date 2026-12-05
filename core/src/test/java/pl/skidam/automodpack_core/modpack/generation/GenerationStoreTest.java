@@ -580,7 +580,7 @@ class GenerationStoreTest {
 		group.description = "multi";
 		group.files = entries;
 		fields.groups = Map.of("main", group);
-		return new ModpackCandidate(GroupManifestValidator.validate(fields), staged, new TreeMap<>(), List.of());
+		return new ModpackCandidate(GroupManifestValidator.validate(fields), staged, List.of());
 	}
 
 	private ModpackCandidate exclusiveCandidate(String performanceContent, String fantasyContent) throws IOException {
@@ -609,7 +609,7 @@ class GenerationStoreTest {
 		TreeMap<String, StagedObject> staged = new TreeMap<>();
 		staged.put(performanceHash, stagedObject(performanceFile, performanceHash, performanceContent.length()));
 		staged.put(fantasyHash, stagedObject(fantasyFile, fantasyHash, fantasyContent.length()));
-		return new ModpackCandidate(GroupManifestValidator.validate(fields), staged, new TreeMap<>(), List.of());
+		return new ModpackCandidate(GroupManifestValidator.validate(fields), staged, List.of());
 	}
 
 	private ModpackCandidate candidate(String description, String content) throws IOException {
@@ -625,7 +625,7 @@ class GenerationStoreTest {
 		group.files = Map.of("config/example.txt", new ModpackJsons.CompleteModpackContentFields.GroupFileFields(String.valueOf(content.length()), false, hash, null));
 		fields.groups = Map.of("main", group);
 		GroupManifest manifest = GroupManifestValidator.validate(fields);
-		return new ModpackCandidate(manifest, new TreeMap<>(Map.of(hash, stagedObject(staged, hash, content.length()))), new TreeMap<>(), List.of());
+		return new ModpackCandidate(manifest, new TreeMap<>(Map.of(hash, stagedObject(staged, hash, content.length()))), List.of());
 	}
 
 	private StagedObject stagedObject(Path staged, String hash, long size) throws IOException {

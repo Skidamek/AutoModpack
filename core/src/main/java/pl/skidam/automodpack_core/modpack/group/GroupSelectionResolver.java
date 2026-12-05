@@ -572,7 +572,6 @@ public final class GroupSelectionResolver {
 
 	private static void enableGroupTree(GroupManifest manifest, String groupId, Set<String> enabled, Set<String> disabled, ClientPlatform platform) {
 		GroupManifest.Group target = manifest.groups().get(groupId);
-		if (target == null) return;
 		if (target.selection() == GroupSelectionMode.OPTIONAL) enabled.add(groupId);
 		disabled.remove(groupId);
 
@@ -631,7 +630,7 @@ public final class GroupSelectionResolver {
 	}
 
 	/** The group and everything it requires. */
-	private static Set<String> activationClosure(GroupManifest manifest, String groupId) {
+	public static Set<String> activationClosure(GroupManifest manifest, String groupId) {
 		Set<String> closure = new LinkedHashSet<>();
 		ArrayDeque<String> queue = new ArrayDeque<>();
 		closure.add(groupId);

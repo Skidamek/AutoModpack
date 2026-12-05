@@ -1,19 +1,24 @@
 package pl.skidam.automodpack_core.update;
 
 import java.io.IOException;
+import java.nio.file.FileSystemException;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributeView;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 
 import org.apache.logging.log4j.LogManager;
@@ -26,8 +31,10 @@ import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.config.Rc7PolicyMigration;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.candidate.PackOwnedFiles;
+import pl.skidam.automodpack_core.modpack.generation.ContentRef;
 import pl.skidam.automodpack_core.modpack.generation.ContentTree;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
+import pl.skidam.automodpack_core.modpack.generation.Journal;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
@@ -36,6 +43,7 @@ import pl.skidam.automodpack_core.modpack.group.ClientSelectionStore;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
+import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance.ExpectedSizes;
@@ -54,11 +62,104 @@ import pl.skidam.automodpack_core.utils.cache.FileCache;
  */
 public final class ClientGenerationStore {
 	private static final Logger LOGGER = LogManager.getLogger(ClientGenerationStore.class);
+	/*
+	 * A journal mirror is replaced whole by an atomic rename, so parsed entries stay valid while the file's
+	 * (mtime, size) is unchanged. Joins and sweeps parse the same mirror several times per pass; the memo turns every
+	 * repeat into a stat. An asided copy is never memoized - the aside changes the file underneath.
+	 */
+	private static final Map<Path, VerifiedMirror> VERIFIED_MIRRORS = new ConcurrentHashMap<>();
+
+	private record VerifiedMirror(FileTime modified, long size, List<JournalEntry> entries) {}
 
 	private final ClientStorage storage;
 
 	public ClientGenerationStore(ClientStorage storage) {
 		this.storage = Objects.requireNonNull(storage);
+	}
+
+	/** The parsed per-pack head replica, or null when none exists yet. Unusable content is set aside as evidence and reads as absent. */
+	public GenerationJsons.HeadDocumentFields headDocument(String modpackId) throws IOException {
+		Path file = storage.historyHeadFile(modpackId);
+		if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return null;
+		if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Client head mirror is not a regular file: " + file);
+		try {
+			return ModpackContentTools.readHeadDocument(file);
+		} catch (ConfigTools.ConfigParseException e) {
+			DurableFiles.setAside(file, "Client head mirror", e);
+			return null;
+		}
+	}
+
+	/** The sha1 of the mirror bytes when the mirror parses and names a generation; null otherwise. */
+	public String installedHeadSha1(String modpackId) throws IOException {
+		GenerationJsons.HeadDocumentFields head = headDocument(modpackId);
+		if (head == null || head.contentToken == null || head.contentToken.isBlank()) return null;
+		return HashUtils.getHash(storage.historyHeadFile(modpackId));
+	}
+
+	/** Verifies the fetched head document parses and names a pack, then swaps it in as that pack's mirror under the mutation lock. */
+	public void replaceHeadFrom(Path fetchedFile) throws IOException {
+		GenerationJsons.HeadDocumentFields head = ModpackContentTools.readHeadDocument(fetchedFile);
+		if (head == null) throw new IOException("Fetched head document is empty: " + fetchedFile);
+		String modpackId = ModpackId.requireValid(head.policy.modpackId);
+		ClientStorageMutation.run(storage, () -> {
+			// Re-read under the lock so the swap publishes exactly the bytes that were verified.
+			GenerationJsons.HeadDocumentFields verified = ModpackContentTools.readHeadDocument(fetchedFile);
+			if (verified == null || !modpackId.equals(verified.policy.modpackId)) throw new IOException("Fetched head document changed while it was swapped into the mirror");
+			Path mirror = storage.historyHeadFile(modpackId);
+			Files.createDirectories(mirror.getParent());
+			DurableFiles.replace(fetchedFile, mirror);
+			return null;
+		});
+	}
+
+	/** Every journal entry of the pack's mirror, or an empty list when no mirror exists yet. Unusable content is set aside as evidence and reads as empty. */
+	public List<JournalEntry> journalEntries(String modpackId) throws IOException {
+		Path file = storage.historyJournalFile(modpackId);
+		if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return List.of();
+		if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Client journal mirror is not a regular file: " + file);
+		BasicFileAttributes attributes = Files.getFileAttributeView(file, BasicFileAttributeView.class, LinkOption.NOFOLLOW_LINKS).readAttributes();
+		VerifiedMirror memo = VERIFIED_MIRRORS.get(file);
+		if (memo != null && memo.modified().equals(attributes.lastModifiedTime()) && memo.size() == attributes.size()) return memo.entries();
+		try {
+			List<JournalEntry> entries = Journal.openComplete(file).entries();
+			VERIFIED_MIRRORS.put(file, new VerifiedMirror(attributes.lastModifiedTime(), attributes.size(), entries));
+			return entries;
+		} catch (Journal.UnusableContentException e) {
+			DurableFiles.setAside(file, "Client journal mirror", e);
+			return List.of();
+		}
+	}
+
+	/** The content token of the mirror's last entry, or empty when the mirror is missing or empty. */
+	public Optional<String> lastJournalToken(String modpackId) throws IOException {
+		List<JournalEntry> entries = journalEntries(modpackId);
+		return entries.isEmpty() ? Optional.empty() : Optional.of(entries.get(entries.size() - 1).contentToken());
+	}
+
+	/** Verifies the fetched journal file parses completely, then swaps it in as the pack's mirror under the mutation lock. */
+	public void replaceJournalFrom(String modpackId, Path fetchedFile) throws IOException {
+		ModpackId.requireValid(modpackId);
+		FileCache.StatSnapshot beforeParse = FileCache.statSnapshot(fetchedFile);
+		if (!beforeParse.isTrackedRegularFile()) throw new IOException("Fetched journal is not a regular file: " + fetchedFile);
+		List<JournalEntry> entries = Journal.openComplete(fetchedFile).entries();
+		FileCache.StatSnapshot afterParse = FileCache.statSnapshot(fetchedFile);
+		if (!sameContentStat(beforeParse, afterParse)) throw new IOException("Fetched journal changed while it was parsed");
+		ClientStorageMutation.run(storage, () -> {
+			if (!sameContentStat(afterParse, FileCache.statSnapshot(fetchedFile))) throw new IOException("Fetched journal changed while it was swapped into the mirror");
+			Path mirror = storage.historyJournalFile(modpackId);
+			Files.createDirectories(mirror.getParent());
+			DurableFiles.replace(fetchedFile, mirror);
+			BasicFileAttributes attributes = Files.getFileAttributeView(mirror, BasicFileAttributeView.class, LinkOption.NOFOLLOW_LINKS).readAttributes();
+			VERIFIED_MIRRORS.put(mirror, new VerifiedMirror(attributes.lastModifiedTime(), attributes.size(), entries));
+			return null;
+		});
+	}
+
+	/** Identity, size or modification time moved; the change time is left out because scanners touch it without writing. */
+	private static boolean sameContentStat(FileCache.StatSnapshot a, FileCache.StatSnapshot b) {
+		FileCache.FileFingerprint x = a.fingerprint(), y = b.fingerprint();
+		return x.size() == y.size() && x.lastModifiedNanos() == y.lastModifiedNanos() && Objects.equals(x.fileKey(), y.fileKey());
 	}
 
 	/** Every modpack id with a local journal mirror, consent or not: the mirror is cache a head fetch writes, never a record of an install. */
@@ -121,11 +222,11 @@ public final class ClientGenerationStore {
 			PackDocument newest = readableNewest(modpackId, activeState);
 			if (newest == null) continue;
 			for (OwnershipLedger.Entry entry : newest.ownershipLedger().entries().values())
-				for (OwnershipLedger.Content content : entry.historicalHashes()) owned.historic(entry.logicalPath(), content.sha1());
+				for (ContentRef content : entry.historicalHashes()) owned.historic(entry.logicalPath(), content.sha1());
 		}
 		addPendingPaths(owned, activeState);
 		for (GeneratedCopyState copies : GeneratedCopyState.loadAll(storage))
-			for (GeneratedCopyState.Entry entry : copies.entries()) owned.historic(entry.logicalPath(), entry.sha1());
+			if (copies.hasBundle()) owned.historic(ModpackPathPolicy.generatedBundlePath(), copies.bundleSha1());
 		return owned.build();
 	}
 
@@ -216,12 +317,6 @@ public final class ClientGenerationStore {
 		return document(state.modpackId, mirrorEntry(state.modpackId, state.contentToken), OwnershipLedger.fromFields(state.ownershipLedger), state.manifest, state.manifestSha1);
 	}
 
-	/** Whether an active pack pointer exists; {@link #hosting(String)} resolves the rest. */
-	public boolean hasActivePack() throws IOException {
-		ClientStorageJsons.ClientGenerationStateFields state = storage.readActiveState();
-		return state != null && state.modpackId != null && !state.modpackId.isBlank();
-	}
-
 	/**
 	 * The active pack's full hosting surface: the mirrored head and journal plus every object the policy references, so
 	 * joining players get byte-exactly what this client runs. Every mapped file must exist; a missing object means the
@@ -270,19 +365,19 @@ public final class ClientGenerationStore {
 	/** Reconstructs the active target from the active document and the persisted selection intent, without server access. */
 	public Optional<SelectedModpackTarget> readActiveTarget(ClientPlatform platform) throws IOException {
 		Objects.requireNonNull(platform, "platform");
-		return activeTarget(storage.readActiveState(), platform);
+		ClientStorageJsons.ClientGenerationStateFields state = storage.readActiveState();
+		return state == null ? Optional.empty() : Optional.of(resolveActive(state, platform));
 	}
 
-	/** Same, resolving under the applied selection's own platform: the exact platform the selection last committed under. */
+	/** The active target resolved under the applied selection's own platform: the exact platform the selection last committed under. */
 	public Optional<SelectedModpackTarget> readActiveTarget() throws IOException {
-		ClientStorageJsons.ClientGenerationStateFields state = storage.readActiveState();
+		return readActiveTarget(storage.readActiveState());
+	}
+
+	/** The same resolution over an active state the caller already read, so one planning pass parses the pointer once. */
+	public Optional<SelectedModpackTarget> readActiveTarget(ClientStorageJsons.ClientGenerationStateFields state) throws IOException {
 		if (state == null) return Optional.empty();
 		ClientPlatform platform = ClientPlatform.effective(appliedSelection(state, state.modpackId).orElse(null));
-		return activeTarget(state, platform);
-	}
-
-	private Optional<SelectedModpackTarget> activeTarget(ClientStorageJsons.ClientGenerationStateFields state, ClientPlatform platform) throws IOException {
-		if (state == null) return Optional.empty();
 		return Optional.of(resolveActive(state, platform));
 	}
 
@@ -315,7 +410,8 @@ public final class ClientGenerationStore {
 	public PackDocument document(UpdateTransaction transaction) throws IOException {
 		Objects.requireNonNull(transaction, "transaction");
 		if (transaction.ownershipLedger == null) throw new IOException("Pending modpack transaction carries no ownership ledger: " + transaction.transactionId);
-		return document(transaction.plan().modpackId(), mirrorEntry(transaction.plan().modpackId(), transaction.plan().packTarget().contentToken()), OwnershipLedger.fromFields(transaction.ownershipLedger));
+		return document(transaction.plan().modpackId(), mirrorEntry(transaction.plan().modpackId(), transaction.plan().packTarget().contentToken()),
+				OwnershipLedger.fromFields(transaction.ownershipLedger), null, null);
 	}
 
 	/** The newest mirror generation of one pack; its ledger comes from the active pointer, else the head mirror, else a witnessed fold. */
@@ -325,12 +421,12 @@ public final class ClientGenerationStore {
 
 	public PackDocument newestDocument(String modpackId, ClientStorageJsons.ClientGenerationStateFields activeState) throws IOException {
 		String normalizedModpackId = ModpackId.requireValid(modpackId);
-		List<JournalEntry> entries = new JournalMirror(storage).entries(normalizedModpackId);
+		List<JournalEntry> entries = journalEntries(normalizedModpackId);
 		if (entries.isEmpty()) throw new IOException("Installed modpack journal mirror is missing: " + normalizedModpackId);
 		JournalEntry newest = entries.get(entries.size() - 1);
 		if (activeState != null && activeState.modpackId.equals(normalizedModpackId) && activeState.contentToken.equals(newest.contentToken()))
 			return document(normalizedModpackId, newest, activeState);
-		GenerationJsons.HeadDocumentFields head = new HeadMirror(storage).read(normalizedModpackId);
+		GenerationJsons.HeadDocumentFields head = headDocument(normalizedModpackId);
 		if (head != null && head.contentToken != null && !head.contentToken.isBlank() && head.policySha1 != null && !head.policySha1.isBlank()) {
 			try {
 				if (newest.contentToken().equals(HashUtils.normalizeSha1(head.contentToken)) && newest.policySha1().equals(HashUtils.normalizeSha1(head.policySha1))) return PackDocument.fromFields(head);
@@ -349,8 +445,8 @@ public final class ClientGenerationStore {
 	public PackDocument document(String modpackId, JournalEntry entry, ClientStorageJsons.ClientGenerationStateFields activeState) throws IOException {
 		String normalizedModpackId = ModpackId.requireValid(modpackId);
 		if (activeState != null && activeState.modpackId.equals(normalizedModpackId) && activeState.contentToken.equals(entry.contentToken()))
-			return document(normalizedModpackId, entry, OwnershipLedger.fromFields(activeState.ownershipLedger));
-		return document(normalizedModpackId, entry, replayedLedger(normalizedModpackId, entry));
+			return document(normalizedModpackId, entry, OwnershipLedger.fromFields(activeState.ownershipLedger), null, null);
+		return document(normalizedModpackId, entry, replayedLedger(normalizedModpackId, entry), null, null);
 	}
 
 	GroupManifest manifestForGeneration(String modpackId, String contentToken) throws IOException {
@@ -372,7 +468,7 @@ public final class ClientGenerationStore {
 		}
 		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			for (var pathEntry : ContentTree.fromManifest(manifest).files().entrySet()) {
-				for (ContentTree.ContentFile file : pathEntry.getValue()) {
+				for (ContentRef file : pathEntry.getValue()) {
 					if (FileIntegrity.matchesNamed(storage.objectFile(file.sha1()), file.size(), file.sha1(), cache)) continue;
 					if (FileIntegrity.matchesObject(storage.gamePath(pathEntry.getKey()), storage.objectFile(file.sha1()), file.size(), file.sha1(), cache)) continue;
 					return false;
@@ -398,6 +494,7 @@ public final class ClientGenerationStore {
 					.orElseThrow(() -> new IOException("Client policy document is empty: " + object));
 			return GroupManifestValidator.validate(fields);
 		} catch (RuntimeException e) {
+			if (e instanceof ConfigTools.ConfigException && e.getCause() instanceof IOException unreadable) throw unreadable;
 			throw new IOException("Client policy document is invalid: " + object, e);
 		}
 	}
@@ -417,14 +514,14 @@ public final class ClientGenerationStore {
 		if (activeState != null && normalizedModpackId.equals(activeState.modpackId)) throw new IOException("Cannot forget the active modpack");
 		storage.selections().remove(normalizedModpackId);
 		RelayConsent.setRelayed(storage, normalizedModpackId, false);
-		if (storage.stateStore().read().compactionReceipts.containsKey(normalizedModpackId)) {
-			storage.stateStore().update(state -> state.compactionReceipts.remove(normalizedModpackId));
+		if (storage.stateFiles().read().compactionReceipts.containsKey(normalizedModpackId)) {
+			storage.stateFiles().update(state -> state.compactionReceipts.remove(normalizedModpackId));
 		}
-		GeneratedCopyState.removePack(storage, normalizedModpackId);
+		GeneratedCopyState.prune(storage, state -> state.modpackId().equals(normalizedModpackId));
 		storage.clearOverlay(normalizedModpackId);
 		if (!StateHistory.referencedModpackIdsLocked(storage).contains(normalizedModpackId)) FileTrees.delete(storage.historyPackDirectory(normalizedModpackId));
 		FileTrees.delete(storage.connectionDirectory(normalizedModpackId));
-		ClientObjectStore.collectUnreachableObjects(storage, Set.of());
+		ClientObjectStore.pruneUnreachableObjects(storage);
 	}
 
 	Set<String> pruneUnreferencedMirrorsLocked(Set<String> candidates) throws IOException {
@@ -449,7 +546,7 @@ public final class ClientGenerationStore {
 	}
 
 	/** The receipt of one explicitly requested compaction pass: the shared object collection plus every pack's new boundary marker. */
-	public record CompactionResult(ClientObjectStore.CollectionResult collection, List<CompactionReceipt> receipts) {
+	public record CompactionResult(ClientObjectStore.PruneResult collection, List<CompactionReceipt> receipts) {
 		public CompactionResult {
 			collection = Objects.requireNonNull(collection, "collection");
 			receipts = List.copyOf(receipts);
@@ -476,7 +573,7 @@ public final class ClientGenerationStore {
 		List<KeptPack> keptPacks = new ArrayList<>();
 		ClientStorageJsons.ClientGenerationStateFields activeState = storage.readActiveState();
 		for (String modpackId : installedPackIds()) {
-			List<JournalEntry> entries = new JournalMirror(storage).entries(modpackId);
+			List<JournalEntry> entries = journalEntries(modpackId);
 			Set<String> keptTokens = new TreeSet<>();
 			for (JournalEntry entry : entries) if (ClientObjectStore.holdsObject(storage, entry.policySha1())) kept.optional(entry.policySha1(), -1, "kept policy document");
 			if (!entries.isEmpty()) {
@@ -496,7 +593,7 @@ public final class ClientGenerationStore {
 		for (var claim : ClientObjectStore.collectMirrorClaims(storage, archivedMirrors).entrySet())
 			kept.optional(claim.getKey(), claim.getValue(), "timeline-restorable pack history");
 		ClientObjectStore.collectNonHistoryReferences(storage, kept);
-		ClientObjectStore.CollectionResult collection = ClientObjectStore.collectUnreachableObjects(storage, kept);
+		ClientObjectStore.PruneResult collection = ClientObjectStore.collectUnreachableObjects(storage, kept);
 		List<CompactionReceipt> receipts = new ArrayList<>();
 		for (KeptPack pack : keptPacks) receipts.add(writeCompactionReceipt(pack.modpackId(), pack.boundarySeq(), collection));
 		return new CompactionResult(collection, receipts);
@@ -513,10 +610,11 @@ public final class ClientGenerationStore {
 
 	/** Deletes the generated-copy state of trimmed generations; it pins objects and only serves generations the compaction no longer keeps. */
 	private void removeGeneratedCopies(String modpackId, Set<String> keptTokens) throws IOException {
-		GeneratedCopyState.retainPackGenerations(storage, modpackId, keptTokens);
+		String pack = ModpackId.requireValid(modpackId);
+		GeneratedCopyState.prune(storage, state -> state.modpackId().equals(pack) && !keptTokens.contains(state.contentToken()));
 	}
 
-	private CompactionReceipt writeCompactionReceipt(String modpackId, long boundarySeq, ClientObjectStore.CollectionResult collection) throws IOException {
+	private CompactionReceipt writeCompactionReceipt(String modpackId, long boundarySeq, ClientObjectStore.PruneResult collection) throws IOException {
 		CompactionReceipt receipt = new CompactionReceipt(modpackId, boundarySeq, Instant.now(), collection.deletedObjectCount(), collection.deletedObjectBytes());
 		ClientStorageJsons.ClientCompactionReceiptFields fields = new ClientStorageJsons.ClientCompactionReceiptFields();
 		fields.modpackId = receipt.modpackId();
@@ -524,24 +622,21 @@ public final class ClientGenerationStore {
 		fields.compactedAt = receipt.compactedAt().toString();
 		fields.reclaimedObjectCount = receipt.reclaimedObjectCount();
 		fields.reclaimedObjectBytes = receipt.reclaimedObjectBytes();
-		storage.stateStore().update(state -> state.compactionReceipts.put(modpackId, fields));
+		storage.stateFiles().update(state -> state.compactionReceipts.put(modpackId, fields));
 		return receipt;
 	}
 
 	/** The stored boundary marker of one pack's last manual compaction, or empty when the pack was never compacted. */
 	public Optional<CompactionReceipt> compactionReceipt(String modpackId) throws IOException {
 		String normalizedModpackId = ModpackId.requireValid(modpackId);
-		ClientStorageJsons.ClientCompactionReceiptFields fields = storage.stateStore().read().compactionReceipts.get(normalizedModpackId);
+		ClientStorageJsons.ClientCompactionReceiptFields fields = storage.stateFiles().read().compactionReceipts.get(normalizedModpackId);
 		if (fields == null) return Optional.empty();
-		if (!normalizedModpackId.equals(fields.modpackId) || fields.boundarySeq < 1 || fields.reclaimedObjectCount < 0 || fields.reclaimedObjectBytes < 0 || fields.compactedAt == null)
-			throw new IOException("Client compaction receipt identity is invalid for " + normalizedModpackId);
-		Instant compactedAt;
+		if (!normalizedModpackId.equals(fields.modpackId)) throw new IOException("Client compaction receipt identity is invalid for " + normalizedModpackId);
 		try {
-			compactedAt = Instant.parse(fields.compactedAt);
+			return Optional.of(new CompactionReceipt(normalizedModpackId, fields.boundarySeq, Instant.parse(fields.compactedAt), fields.reclaimedObjectCount, fields.reclaimedObjectBytes));
 		} catch (RuntimeException e) {
-			throw new IOException("Client compaction receipt instant is invalid for " + normalizedModpackId, e);
+			throw new IOException("Client compaction receipt is invalid for " + normalizedModpackId, e);
 		}
-		return Optional.of(new CompactionReceipt(normalizedModpackId, fields.boundarySeq, compactedAt, fields.reclaimedObjectCount, fields.reclaimedObjectBytes));
 	}
 
 	private record KeptPack(String modpackId, long boundarySeq) {}
@@ -586,7 +681,7 @@ public final class ClientGenerationStore {
 				&& current.selection != null && current.selection.toIntent().equals(applied))
 			return false;
 		storage.writeActiveState(document, applied, true);
-		makeProjectionEditable();
+		unprotectProjection();
 		return true;
 	}
 
@@ -597,14 +692,16 @@ public final class ClientGenerationStore {
 	}
 
 	/** The generation the snapshot ran: its own mirror entry when still retained, the newest generation as the fallback. */
-	private PackDocument snapshotDocument(String modpackId, String contentToken) {
+	private PackDocument snapshotDocument(String modpackId, String contentToken) throws FileSystemException {
 		try {
 			if (!contentToken.isEmpty()) {
-				for (JournalEntry entry : new JournalMirror(storage).entries(modpackId))
+				for (JournalEntry entry : journalEntries(modpackId))
 					if (entry.contentToken().equals(contentToken)) return document(modpackId, entry);
 				LOGGER.info("Timeline snapshot generation {} of {} is no longer in the mirror; pointing at the newest generation", contentToken, modpackId);
 			}
 			return newestDocument(modpackId);
+		} catch (FileSystemException e) {
+			throw e;
 		} catch (IOException | RuntimeException e) {
 			LOGGER.warn("Cannot rebuild the {} generation {} from the mirror and CAS", modpackId, contentToken, e);
 			return null;
@@ -630,15 +727,6 @@ public final class ClientGenerationStore {
 		unprotectProjection();
 		storage.setDetached(modpackId, true);
 		if (!wasDetached) LOGGER.info("Modpack {} is detached: every file stays as it is and server updates stop until you resume syncing", modpackId);
-	}
-
-	/**
-	 * Makes the active projection editable without touching the pointer: each file that still shares its inode with a
-	 * CAS object gets a private copy first, then the read-only policy drops. Timeline restore publishes a generation and
-	 * then calls this, so the restored files behave like any other detached pack's files.
-	 */
-	public void makeProjectionEditable() throws IOException {
-		unprotectProjection();
 	}
 
 	/**
@@ -811,21 +899,12 @@ public final class ClientGenerationStore {
 		return state != null && state.modpackId.equals(ModpackId.requireValid(modpackId)) ? state.contentToken : null;
 	}
 
-	private PackDocument document(String modpackId, JournalEntry entry, OwnershipLedger ledger) throws IOException {
-		return document(modpackId, entry, ledger, null, null);
-	}
-
-	/**
-	 * One generation's document. {@code carriedManifest} and {@code carriedPolicySha1} are the policy document the
-	 * caller already holds in durable state; without them the content-addressed copy is the only source, and a pointer
-	 * that outlives that copy cannot describe what the client runs. Both travel together because a mirror can carry
-	 * several generations under one content token: pairing this manifest with another entry's hash would be a document
-	 * that never existed.
-	 */
+	/** {@code carriedManifest} and {@code carriedPolicySha1} travel together: a content token can name several policies, and pairing one with another's hash would be a generation that never existed. */
 	private PackDocument document(String modpackId, JournalEntry entry, OwnershipLedger ledger, ModpackJsons.CompleteModpackContentFields carriedManifest, String carriedPolicySha1) throws IOException {
 		try {
 			GroupManifest manifest = carriedManifest == null ? policyDocument(entry.policySha1()) : GroupManifestValidator.validate(carriedManifest);
-			return new PackDocument(manifest, entry.contentToken(), carriedManifest == null ? entry.policySha1() : carriedPolicySha1, entry.createdAt(), ledger, advertisedTrack(modpackId, entry));
+			return new PackDocument(manifest, entry.contentToken(), carriedManifest == null ? entry.policySha1() : carriedPolicySha1, entry.createdAt(), ledger,
+					advertisedTrack(modpackId, entry.contentToken(), entry.policySha1()));
 		} catch (IOException e) {
 			throw e;
 		} catch (RuntimeException e) {
@@ -834,12 +913,8 @@ public final class ClientGenerationStore {
 	}
 
 	/** The advertised track's hash when the head mirror names this exact generation; the mirror is the only offline record of the track. */
-	private String advertisedTrack(String modpackId, JournalEntry entry) throws IOException {
-		return advertisedTrack(modpackId, entry.contentToken(), entry.policySha1());
-	}
-
 	private String advertisedTrack(String modpackId, String contentToken, String policySha1) throws IOException {
-		GenerationJsons.HeadDocumentFields head = new HeadMirror(storage).read(modpackId);
+		GenerationJsons.HeadDocumentFields head = headDocument(modpackId);
 		return head != null && contentToken.equals(head.contentToken) && policySha1.equals(head.policySha1) ? head.waitingMusicSha1 : "";
 	}
 
@@ -856,7 +931,7 @@ public final class ClientGenerationStore {
 		String normalizedToken = HashUtils.normalizeSha1(contentToken);
 		JournalEntry newest = null;
 		JournalEntry newestWitnessed = null;
-		for (JournalEntry entry : new JournalMirror(storage).entries(normalizedModpackId)) {
+		for (JournalEntry entry : journalEntries(normalizedModpackId)) {
 			if (!entry.contentToken().equals(normalizedToken)) continue;
 			newest = entry;
 			if (Files.exists(storage.objectFile(ClientObjectStore.normalizeHash(entry.policySha1())), LinkOption.NOFOLLOW_LINKS)) newestWitnessed = entry;
@@ -880,7 +955,7 @@ public final class ClientGenerationStore {
 	private OwnershipLedger replayedLedger(String modpackId, JournalEntry target) throws IOException {
 		OwnershipLedger ledger = null;
 		int unwitnessed = 0;
-		for (JournalEntry entry : new JournalMirror(storage).entries(modpackId)) {
+		for (JournalEntry entry : journalEntries(modpackId)) {
 			GroupManifest manifest;
 			try {
 				manifest = policyDocument(entry.policySha1());

@@ -55,84 +55,45 @@ public final class ClientStorage {
 	private final DataRootResolver.Location dataLocation;
 	private final DataRootResolver.Layout dataLayout;
 	private final Path gameDirectory;
-	private final Path automodpackDirectory;
 	private final Path clientDirectory;
-	private final Path dataDirectory;
 	private final Path objectsDirectory;
 	private final Path overlaysDirectory;
-	private final Path generatedCopiesDirectory;
 	private final Path activeDirectory;
-	private final Path legacyIncomingDirectory;
-	private final Path legacyBackupDirectory;
-	private final Path stateFile;
-	private final Path runtimeFile;
-	private final Path transactionFile;
-	private final Path repairJournalFile;
-	private final Path mutationLockFile;
-	private final Path clientConfigFile;
 	private final ClientConfigStore clientConfig;
-	private final Path modpackContentTempFile;
-	private final Path historyDirectory;
-	private final Path stateHistoryDirectory;
-	private final Path journalTempFile;
-	private final Path bootstrapFile;
 	private final Path fileCacheFile;
 	private final Path modCacheFile;
 	private final Path platformCacheFile;
-	private final Path packsDirectory;
-	private final Path knownHostsFile;
-	private final Path knownHostsLockFile;
-	private final ClientStateStore stateStore;
-	private final ActivePackPointer pointer;
+	private final ClientStateFiles stateFiles;
 	private final ClientSelectionStore selectionStore;
 
 	private ClientStorage(DataRootResolver.Location dataLocation) {
 		this.dataLocation = Objects.requireNonNull(dataLocation, "data location");
 		this.dataLayout = dataLocation.layout();
 		this.gameDirectory = requireDirectoryPath(dataLocation.ownerPath(), "game directory");
-		this.automodpackDirectory = gameDirectory.resolve(AUTOMODPACK_DIR).normalize();
 		this.clientDirectory = gameDirectory.resolve(CLIENT_DIR).normalize();
-		this.dataDirectory = dataLocation.root();
 		this.objectsDirectory = dataLayout.objectsDirectory();
 		this.overlaysDirectory = gameDirectory.resolve(CLIENT_OVERLAYS_DIR).normalize();
-		this.generatedCopiesDirectory = gameDirectory.resolve(LEGACY_CLIENT_GENERATED_COPIES_DIR).normalize();
 		this.activeDirectory = gameDirectory.resolve(CLIENT_ACTIVE_DIR).normalize();
-		this.legacyIncomingDirectory = gameDirectory.resolve(LEGACY_CLIENT_INCOMING_DIR).normalize();
-		this.legacyBackupDirectory = gameDirectory.resolve(LEGACY_CLIENT_BACKUP_DIR).normalize();
-		this.stateFile = gameDirectory.resolve(CLIENT_STATE_FILE).normalize();
-		this.runtimeFile = gameDirectory.resolve(CLIENT_RUNTIME_FILE).normalize();
-		this.transactionFile = gameDirectory.resolve(CLIENT_TRANSACTION_FILE).normalize();
-		this.repairJournalFile = gameDirectory.resolve(CLIENT_REPAIR_FILE).normalize();
-		this.mutationLockFile = gameDirectory.resolve(CLIENT_MUTATION_LOCK_FILE).normalize();
-		this.clientConfigFile = gameDirectory.resolve(CLIENT_CONFIG_FILE).normalize();
-		this.clientConfig = new ClientConfigStore(clientConfigFile);
-		this.modpackContentTempFile = dataLocation.stagingDirectory().resolve("incoming-manifest.json.temp").normalize();
-		this.historyDirectory = gameDirectory.resolve(CLIENT_HISTORY_DIR).normalize();
-		this.stateHistoryDirectory = gameDirectory.resolve(CLIENT_STATE_HISTORY_DIR).normalize();
-		this.journalTempFile = dataLocation.stagingDirectory().resolve("incoming-journal.jsonl.temp").normalize();
-		this.bootstrapFile = gameDirectory.resolve(BOOTSTRAP_FILE).normalize();
+		this.clientConfig = new ClientConfigStore(gameDirectory.resolve(CLIENT_CONFIG_FILE).normalize());
 		this.fileCacheFile = dataLayout.fileCacheFile();
 		this.modCacheFile = dataLayout.modCacheFile();
 		this.platformCacheFile = dataLayout.platformCacheFile();
-		this.packsDirectory = dataLayout.packsDirectory();
-		this.knownHostsFile = dataLayout.knownHostsFile();
-		this.knownHostsLockFile = dataLayout.knownHostsLockFile();
-		this.stateStore = new ClientStateStore(stateFile, mutationLockFile);
-		this.pointer = new ActivePackPointer(stateStore);
+		this.stateFiles = new ClientStateFiles(gameDirectory.resolve(CLIENT_STATE_FILE).normalize(), gameDirectory.resolve(CLIENT_RUNTIME_FILE).normalize(),
+				gameDirectory.resolve(CLIENT_MUTATION_LOCK_FILE).normalize());
 		this.selectionStore = new ClientSelectionStore(new ClientSelectionStore.Backing() {
 			@Override
 			public Optional<SelectionIntent> get(String modpackId) throws IOException {
-				return stateStore.selection(modpackId);
+				return stateFiles.selection(modpackId);
 			}
 
 			@Override
 			public void put(String modpackId, SelectionIntent target) throws IOException {
-				stateStore.putSelection(modpackId, target);
+				stateFiles.putSelection(modpackId, target);
 			}
 
 			@Override
 			public void remove(String modpackId) throws IOException {
-				stateStore.removeSelection(modpackId);
+				stateFiles.removeSelection(modpackId);
 			}
 		});
 		validateLayout();
@@ -167,7 +128,7 @@ public final class ClientStorage {
 			LOGGER.error("Could not publish the client object ownership receipt for {}; content collection stays refused until one publishes: {}", storage.gameDirectory, e.getMessage(), e);
 		}
 		OPEN_STORAGE.put(canonicalGameDirectory, new WeakReference<>(storage));
-		StorageLeftovers.warnAbout(storage.automodpackDirectory, storage.dataDirectory);
+		StorageLeftovers.warnAbout(storage.automodpackDirectory(), storage.dataDirectory());
 		return storage;
 	}
 
@@ -188,7 +149,7 @@ public final class ClientStorage {
 	}
 
 	public Path automodpackDirectory() {
-		return automodpackDirectory;
+		return gameDirectory.resolve(AUTOMODPACK_DIR).normalize();
 	}
 
 	public Path clientDirectory() {
@@ -196,7 +157,7 @@ public final class ClientStorage {
 	}
 
 	public Path dataDirectory() {
-		return dataDirectory;
+		return dataLocation.root();
 	}
 
 	public DataRootResolver.Location dataLocation() {
@@ -216,12 +177,12 @@ public final class ClientStorage {
 	}
 
 	public Path generatedCopiesDirectory() {
-		return generatedCopiesDirectory;
+		return gameDirectory.resolve(LEGACY_CLIENT_GENERATED_COPIES_DIR).normalize();
 	}
 
-	/** rc.1/rc.2 per-identity path; {@link GeneratedCopyState#migrateLegacyTree} imports these into {@link #runtimeFile()} once, at initialization. */
+	/** rc.1/rc.2 per-identity path; {@link GeneratedCopyLegacyImport#tree} imports these into {@link #runtimeFile()} once, at initialization. */
 	public Path legacyGeneratedCopiesFile(String modpackId, String contentToken, String selectionDigest) {
-		Path packRoot = generatedCopiesDirectory.resolve(ModpackId.requireValid(modpackId)).normalize();
+		Path packRoot = generatedCopiesDirectory().resolve(ModpackId.requireValid(modpackId)).normalize();
 		Path generationRoot = packRoot.resolve(HashUtils.requireDigest(contentToken, "generation ID")).normalize();
 		Path file = generationRoot.resolve(HashUtils.requireDigest(selectionDigest, "generated-copy selection digest") + ".json").normalize();
 		if (!file.startsWith(generationRoot)) throw new IllegalArgumentException("Generated-copy state escaped its generation root");
@@ -259,11 +220,11 @@ public final class ClientStorage {
 	 * only to roll a journal that version left behind forward, and swept ({@link PublicationSweep#settleLegacyDirectories}).
 	 */
 	public Path legacyIncomingDirectory() {
-		return legacyIncomingDirectory;
+		return gameDirectory.resolve(LEGACY_CLIENT_INCOMING_DIR).normalize();
 	}
 
 	public Path legacyBackupDirectory() {
-		return legacyBackupDirectory;
+		return gameDirectory.resolve(LEGACY_CLIENT_BACKUP_DIR).normalize();
 	}
 
 	public Path recoveredDirectory() {
@@ -275,15 +236,23 @@ public final class ClientStorage {
 	}
 
 	public Path stateFile() {
-		return stateFile;
+		return gameDirectory.resolve(CLIENT_STATE_FILE).normalize();
 	}
 
 	public Path runtimeFile() {
-		return runtimeFile;
+		return gameDirectory.resolve(CLIENT_RUNTIME_FILE).normalize();
 	}
 
-	ClientStateStore stateStore() {
-		return stateStore;
+	ClientStateFiles stateFiles() {
+		return stateFiles;
+	}
+
+	public String standardModsFingerprint() {
+		return stateFiles.readStandardModsFingerprint();
+	}
+
+	public void writeStandardModsFingerprint(String fingerprint) throws IOException {
+		stateFiles.writeStandardModsFingerprint(fingerprint);
 	}
 
 	public ClientSelectionStore selections() {
@@ -291,24 +260,24 @@ public final class ClientStorage {
 	}
 
 	public Path transactionFile() {
-		return transactionFile;
+		return gameDirectory.resolve(CLIENT_TRANSACTION_FILE).normalize();
 	}
 
 	/** The projection marker (embedded in {@code runtime.json}): whether {@code active/} is loadable as it stands ({@link ProjectionMarker}). */
 	public Path projectionStateFile() {
-		return runtimeFile;
+		return gameDirectory.resolve(CLIENT_RUNTIME_FILE).normalize();
 	}
 
 	public Path repairJournalFile() {
-		return repairJournalFile;
+		return gameDirectory.resolve(CLIENT_REPAIR_FILE).normalize();
 	}
 
 	public Path mutationLockFile() {
-		return mutationLockFile;
+		return gameDirectory.resolve(CLIENT_MUTATION_LOCK_FILE).normalize();
 	}
 
 	public Path clientConfigFile() {
-		return clientConfigFile;
+		return gameDirectory.resolve(CLIENT_CONFIG_FILE).normalize();
 	}
 
 	/** The document this instance runs on: the only door to reading or changing the client config. */
@@ -332,7 +301,7 @@ public final class ClientStorage {
 
 	public String pendingInstallId() {
 		try {
-			String id = stateStore.read().pendingInstall;
+			String id = stateFiles.read().pendingInstall;
 			return id == null ? "" : id;
 		} catch (IOException e) {
 			throw new IllegalStateException("Cannot read client pending install state", e);
@@ -344,12 +313,12 @@ public final class ClientStorage {
 			clearPendingInstall();
 			return;
 		}
-		stateStore.update(fields -> fields.pendingInstall = modpackId);
+		stateFiles.update(fields -> fields.pendingInstall = modpackId);
 	}
 
 	public void clearPendingInstall() throws IOException {
 		if (pendingInstallId().isBlank()) return;
-		stateStore.update(fields -> fields.pendingInstall = "");
+		stateFiles.update(fields -> fields.pendingInstall = "");
 	}
 
 	public Path fileCacheFile() {
@@ -365,32 +334,32 @@ public final class ClientStorage {
 	}
 
 	public Path packsDirectory() {
-		return packsDirectory;
+		return dataLayout.packsDirectory();
 	}
 
 	public Path knownHostsFile() {
-		return knownHostsFile;
+		return dataLayout.knownHostsFile();
 	}
 
 	public Path knownHostsLockFile() {
-		return knownHostsLockFile;
+		return dataLayout.knownHostsLockFile();
 	}
 
 	public Path modpackContentTempFile() {
-		return modpackContentTempFile;
+		return dataLocation.stagingDirectory().resolve("incoming-manifest.json.temp").normalize();
 	}
 
 	public Path historyDirectory() {
-		return historyDirectory;
+		return gameDirectory.resolve(CLIENT_HISTORY_DIR).normalize();
 	}
 
 	/** The instance timeline journal: one small line per snapshot. */
 	public Path stateHistoryJournalFile() {
-		return stateHistoryDirectory.resolve("journal.jsonl").normalize();
+		return gameDirectory.resolve(CLIENT_STATE_HISTORY_DIR).resolve("journal.jsonl").normalize();
 	}
 
 	public Path stateHistoryTreesDirectory() {
-		return stateHistoryDirectory.resolve("trees").normalize();
+		return gameDirectory.resolve(CLIENT_STATE_HISTORY_DIR).resolve("trees").normalize();
 	}
 
 	public Path stateHistoryTreeFile(String sha1) {
@@ -398,7 +367,7 @@ public final class ClientStorage {
 	}
 
 	public Path historyPackDirectory(String modpackId) {
-		return historyDirectory.resolve(ModpackId.requireValid(modpackId)).normalize();
+		return historyDirectory().resolve(ModpackId.requireValid(modpackId)).normalize();
 	}
 
 	/** The per-pack replica of the server journal file; a pure server artifact the client only swaps atomically. */
@@ -412,11 +381,11 @@ public final class ClientStorage {
 	}
 
 	public Path journalTempFile() {
-		return journalTempFile;
+		return dataLocation.stagingDirectory().resolve("incoming-journal.jsonl.temp").normalize();
 	}
 
 	public Path bootstrapFile() {
-		return bootstrapFile;
+		return gameDirectory.resolve(BOOTSTRAP_FILE).normalize();
 	}
 
 	public Path modsDirectory() {
@@ -432,11 +401,11 @@ public final class ClientStorage {
 	}
 
 	public Path connectionFile(String modpackId) {
-		return packsDirectory.resolve(ModpackId.requireValid(modpackId)).resolve("connection.json").normalize();
+		return packsDirectory().resolve(ModpackId.requireValid(modpackId)).resolve("connection.json").normalize();
 	}
 
 	public Path connectionDirectory(String modpackId) {
-		return packsDirectory.resolve(ModpackId.requireValid(modpackId)).normalize();
+		return packsDirectory().resolve(ModpackId.requireValid(modpackId)).normalize();
 	}
 
 	public Path connectionLockFile(String modpackId) {
@@ -457,7 +426,7 @@ public final class ClientStorage {
 	/** The pack's overlay tombstones, or an empty overlay state when none was persisted. Unusable content fails this boot in place so deleted overlay files cannot silently return. */
 	public ClientStorageJsons.ClientOverlayFields readOverlayState(String modpackId) throws IOException {
 		String normalizedModpackId = ModpackId.requireValid(modpackId);
-		List<String> deleted = stateStore.read().overlayTombstones.getOrDefault(normalizedModpackId, List.of());
+		List<String> deleted = stateFiles.read().overlayTombstones.getOrDefault(normalizedModpackId, List.of());
 		ClientStorageJsons.ClientOverlayFields fields = new ClientStorageJsons.ClientOverlayFields();
 		fields.modpackId = normalizedModpackId;
 		fields.deletedPaths = List.copyOf(deleted);
@@ -470,7 +439,7 @@ public final class ClientStorage {
 		for (String path : deletedPaths) canonical.add(requireLogicalPath(path));
 		ClientStorageJsons.ClientOverlayFields current = readOverlayState(normalizedModpackId);
 		if (current.deletedPaths.equals(List.copyOf(canonical))) return;
-		stateStore.update(fields -> {
+		stateFiles.update(fields -> {
 			if (canonical.isEmpty()) fields.overlayTombstones.remove(normalizedModpackId);
 			else fields.overlayTombstones.put(normalizedModpackId, List.copyOf(canonical));
 		});
@@ -479,8 +448,8 @@ public final class ClientStorage {
 	public void clearOverlay(String modpackId) throws IOException {
 		String normalizedModpackId = ModpackId.requireValid(modpackId);
 		FileTrees.delete(overlayDirectory(normalizedModpackId));
-		if (stateStore.read().overlayTombstones.containsKey(normalizedModpackId)) {
-			stateStore.update(fields -> fields.overlayTombstones.remove(normalizedModpackId));
+		if (stateFiles.read().overlayTombstones.containsKey(normalizedModpackId)) {
+			stateFiles.update(fields -> fields.overlayTombstones.remove(normalizedModpackId));
 		}
 	}
 
@@ -501,20 +470,20 @@ public final class ClientStorage {
 	private void initialize() throws IOException {
 		FileTrees.createManagedDirectory(clientDirectory, "client state root");
 		FileTrees.createManagedDirectory(objectsDirectory, "client object store");
-		FileTrees.createManagedDirectory(packsDirectory, "shared pack state");
+		FileTrees.createManagedDirectory(packsDirectory(), "shared pack state");
 		FileTrees.createManagedDirectory(overlaysDirectory, "client overlays");
 		FileTrees.createManagedDirectory(stagingDirectory(), "client download staging");
-		FileTrees.createManagedDirectory(historyDirectory, "client journal mirrors");
-		FileTrees.createManagedDirectory(stateHistoryDirectory, "client state history");
+		FileTrees.createManagedDirectory(historyDirectory(), "client journal mirrors");
+		FileTrees.createManagedDirectory(gameDirectory.resolve(CLIENT_STATE_HISTORY_DIR).normalize(), "client state history");
 		ClientStorageMutation.run(this, () -> {
-			stateStore.migrateLegacy(this);
-			ClientRuntimeStore.migrateLegacy(this);
+			ClientStateLegacyImport.state(stateFiles, this);
+			ClientStateLegacyImport.runtime(stateFiles, this);
 			ClientStateJournal.migrateRc7(this);
 			return null;
 		});
 		// The only place a durable migration runs, under the mutation lock: a reader that rewrote state made every
 		// unlocked caller a writer, and two processes racing the index dropped each other's entries.
-		GeneratedCopyState.migrateLegacyTree(this);
+		GeneratedCopyLegacyImport.tree(this);
 	}
 
 	/**
@@ -539,51 +508,47 @@ public final class ClientStorage {
 		};
 	}
 
-	static ClientStorageJsons.ClientGenerationStateFields validatedActiveState(ClientStorageJsons.ClientGenerationStateFields state) {
-		return ActivePackPointer.validated(state);
-	}
-
 	/** The active pack pointer, or null when none was persisted yet. */
 	public ClientStorageJsons.ClientGenerationStateFields readActiveState() throws IOException {
-		return pointer.read();
+		return stateFiles.readActive();
 	}
 
 	/** Publishes the pointer for what the client now runs. */
 	public void writeActiveState(PackDocument document, SelectionIntent applied) throws IOException {
-		pointer.write(document, applied);
+		stateFiles.writeActive(document, applied);
 	}
 
 	/** Publishes a generation with the detachment chosen by an explicit state transition. */
 	public void writeActiveState(PackDocument document, SelectionIntent applied, boolean detached) throws IOException {
-		pointer.write(document, applied, detached);
+		stateFiles.writeActive(document, applied, detached);
 	}
 
 	/** Stages a pointer with no recorded selection: the pre-split shape, whose applied answer falls back to the store. */
 	public void writeActiveState(PackDocument document) throws IOException {
-		pointer.write(document);
+		stateFiles.writeActive(document);
 	}
 
 	public void clearActiveState() throws IOException {
-		pointer.clear();
+		stateFiles.clearActive();
 	}
 
 	/** Whether the active pack runs detached: local sovereignty over server enforcement. Packs without the active state never are. */
 	public boolean isDetached(String modpackId) throws IOException {
-		return pointer.isDetached(modpackId);
+		return stateFiles.isDetached(modpackId);
 	}
 
 	/** Sets the active pack's detachment flag; a no-op for packs without the active state, since the flag lives there. */
 	public void setDetached(String modpackId, boolean detached) throws IOException {
-		pointer.setDetached(modpackId, detached);
+		stateFiles.setDetached(modpackId, detached);
 	}
 
 	private void validateLayout() {
-		validateWithin(gameDirectory, automodpackDirectory);
-		validateWithin(automodpackDirectory, clientDirectory, clientConfigFile, bootstrapFile, gameDirectory.resolve(RECOVERED_DIR));
-		validateWithin(clientDirectory, overlaysDirectory, generatedCopiesDirectory, activeDirectory, legacyIncomingDirectory, legacyBackupDirectory, historyDirectory,
-				stateHistoryDirectory, stateFile, runtimeFile, transactionFile, repairJournalFile, mutationLockFile);
-		validateWithin(dataDirectory, objectsDirectory, fileCacheFile, modCacheFile, platformCacheFile, packsDirectory, stagingDirectory(), modpackContentTempFile, journalTempFile, knownHostsFile,
-				knownHostsLockFile);
+		validateWithin(gameDirectory, automodpackDirectory());
+		validateWithin(automodpackDirectory(), clientDirectory, clientConfigFile(), bootstrapFile(), gameDirectory.resolve(RECOVERED_DIR));
+		validateWithin(clientDirectory, overlaysDirectory, generatedCopiesDirectory(), activeDirectory, legacyIncomingDirectory(), legacyBackupDirectory(), historyDirectory(),
+				gameDirectory.resolve(CLIENT_STATE_HISTORY_DIR).normalize(), stateFile(), runtimeFile(), transactionFile(), repairJournalFile(), mutationLockFile());
+		validateWithin(dataDirectory(), objectsDirectory, fileCacheFile, modCacheFile, platformCacheFile, packsDirectory(), stagingDirectory(), modpackContentTempFile(), journalTempFile(),
+				knownHostsFile(), knownHostsLockFile());
 	}
 
 	private static void validateWithin(Path parent, Path... children) {

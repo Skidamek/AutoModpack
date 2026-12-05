@@ -439,7 +439,7 @@ class WindowsVmClient:
         self._write_guest_hmc_config(agent)
         self._ensure_guest_profile(agent)
         self._write_win_text(agent, rf"{self._guest_game_dir}\options.txt", "onboardAccessibility:false\nskipMultiplayerWarning:true\n")
-        if self.target.loader in ("forge", "neoforge"):
+        if self.target.has_early_window:
             self._write_win_text(agent, rf"{self._guest_game_dir}\config\fml.toml", "earlyWindowControl = false\n")
         jar_b64 = base64.b64encode(self.artifact.read_bytes()).decode("ascii")
         agent.call("write_file", path=rf"{self._guest_game_dir}\mods\{self.artifact.name}", contentB64=jar_b64)

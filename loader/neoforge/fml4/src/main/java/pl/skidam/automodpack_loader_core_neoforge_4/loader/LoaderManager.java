@@ -2,7 +2,6 @@ package pl.skidam.automodpack_loader_core_neoforge_4.loader;
 
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.loading.FMLLoader;
-import net.neoforged.fml.loading.LoadingModList;
 import net.neoforged.fml.loading.moddiscovery.ModInfo;
 
 import pl.skidam.automodpack_core.Environment;
@@ -15,17 +14,6 @@ public class LoaderManager implements LoaderManagerService {
 	@Override
 	public ModPlatform getPlatformType() {
 		return ModPlatform.NEOFORGE;
-	}
-
-	@Override
-	public boolean isModLoaded(String modId) {
-		LoadingModList loadingModList;
-		try {
-			loadingModList = FMLLoader.getLoadingModList();
-		} catch (IllegalStateException e) {
-			return false;
-		}
-		return loadingModList.getModFileById(modId) != null;
 	}
 
 	@Override

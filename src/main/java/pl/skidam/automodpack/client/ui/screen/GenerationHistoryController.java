@@ -1,6 +1,8 @@
 package pl.skidam.automodpack.client.ui.screen;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -11,7 +13,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 
 import pl.skidam.automodpack.client.ScreenImpl;
-import pl.skidam.automodpack_core.client.SwitchFlow;
+import pl.skidam.automodpack_core.client.ModpackUpdater;
 import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
@@ -22,7 +24,6 @@ import pl.skidam.automodpack_core.screen.HistoryViewRequest;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
-import pl.skidam.automodpack_core.update.JournalMirror;
 
 /**
  * Builds the history projection from the pack's journal mirror, the client's replica of the server journal.
@@ -43,9 +44,8 @@ final class GenerationHistoryController {
 		Objects.requireNonNull(closed, "closed callback");
 		ScreenManager.background(() -> {
 			try {
-				JournalMirror mirror = new JournalMirror(storage);
-				if (!mirror.exists(modpackId)) throw new IOException("Installed modpack journal is missing: " + modpackId);
-				List<JournalEntry> journal = mirror.entries(modpackId);
+				if (!Files.exists(storage.historyJournalFile(modpackId), LinkOption.NOFOLLOW_LINKS)) throw new IOException("Installed modpack journal is missing: " + modpackId);
+				List<JournalEntry> journal = new ClientGenerationStore(storage).journalEntries(modpackId);
 				ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
 				boolean activePack = active != null && active.modpackId.equals(modpackId);
 				long currentSeq = -1;
@@ -58,7 +58,9 @@ final class GenerationHistoryController {
 						else if (entry.seq() >= boundarySeq && generations.locallyRestorable(modpackId, entry)) restorableSeqs.add(entry.seq());
 					}
 				}
-				Consumer<JournalEntry> restore = activePack ? entry -> SwitchFlow.rollback(storage, modpackId, entry, modpackName, closed, LoaderServices.modpackLoader()) : null;
+				Consumer<JournalEntry> restore = activePack
+						? entry -> ModpackUpdater.rollbackInstalled(storage, modpackId, entry, modpackName, closed, LoaderServices.modpackLoader())
+						: null;
 				HistoryViewRequest request = new HistoryViewRequest(journal, currentSeq, modpackName, closed, restorableSeqs, restore);
 				if (parent == null) ScreenManager.history(request);
 				else Minecraft.getInstance().execute(() -> ScreenImpl.setScreen(new ContentHistoryScreen(parent, request)));

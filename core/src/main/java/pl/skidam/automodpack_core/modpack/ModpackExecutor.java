@@ -10,7 +10,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.util.ArrayDeque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -19,9 +18,9 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.TreeSet;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -164,7 +163,7 @@ public class ModpackExecutor {
 
 	public PreviewResult preview(String inlineNotes) {
 		ServerConfigJsons.ServerConfigFieldsV3 serverConfig = config.get();
-		try (OperationLocks.Lease operation = locks.acquire(OperationLocks.Operation.SCAN)) {
+		return under(OperationLocks.Operation.SCAN, "Failed to preview modpack generation", lease -> {
 			GenerationStore.Current current = generationStore.loadCurrent().orElse(null);
 			try (ModpackCandidate candidate = buildCandidate(serverConfig, current, false)) {
 				warnUnusableSelectedGroups(candidate.manifest());
@@ -174,12 +173,7 @@ public class ModpackExecutor {
 				GenerationPatchNotes.Resolution notes = GenerationPatchNotes.resolve(inlineNotes, patchNotesFile);
 				return new PreviewReady(candidateState(current, candidate, token, diff, Optional.of(notes.source())), Optional.ofNullable(absence));
 			}
-		} catch (OperationLocks.BusyException busy) {
-			return new PreviewResult.Rejected(new Refusal(OperationLocks.BUSY, busy));
-		} catch (Exception e) {
-			LOGGER.error("Failed to preview modpack generation", e);
-			return new PreviewResult.Rejected(new Refusal(Throwables.detail(e), e));
-		}
+		}, e -> new PreviewResult.Rejected(new Refusal(Throwables.detail(e), e)));
 	}
 
 	public PublishResult publish() {
@@ -188,10 +182,6 @@ public class ModpackExecutor {
 
 	public PublishResult publish(String inlineNotes) {
 		return publishInternal(null, inlineNotes);
-	}
-
-	public PublishResult publishIfContent(String expectedContentToken) {
-		return publishIfContent(expectedContentToken, null);
 	}
 
 	public PublishResult publishIfContent(String expectedContentToken, String inlineNotes) {
@@ -203,7 +193,7 @@ public class ModpackExecutor {
 		if (targetSeq < 1) return new RevertResult.Rejected(new Refusal("Rollback target must be a positive journal sequence", null));
 		ServerConfigJsons.ServerConfigFieldsV3 serverConfig = config.get();
 		try (OperationLocks.Lease operation = locks.acquire(OperationLocks.Operation.PUBLICATION)) {
-			return bindHosting(revertLocked(targetSeq, inlineNotes), operation, serverConfig);
+			return bindHosting(revertLocked(targetSeq, inlineNotes), serverConfig);
 		} catch (IllegalArgumentException e) {
 			return new RevertResult.Rejected(new Refusal(e.getMessage() == null ? "Invalid rollback target" : e.getMessage(), e));
 		} catch (OperationLocks.BusyException busy) {
@@ -239,20 +229,10 @@ public class ModpackExecutor {
 		return generationStore.revertPreview(targetSeq);
 	}
 
-	public ReplaceNotesResult replaceNotes() {
-		return replaceNotes(null);
-	}
-
 	public ReplaceNotesResult replaceNotes(String inlineNotes) {
 		ServerConfigJsons.ServerConfigFieldsV3 serverConfig = config.get();
-		try (OperationLocks.Lease operation = locks.acquire(OperationLocks.Operation.PUBLICATION)) {
-			return bindHosting(replaceNotesLocked(inlineNotes), operation, serverConfig);
-		} catch (OperationLocks.BusyException busy) {
-			return new ReplaceNotesResult.Rejected(new Refusal(OperationLocks.BUSY, busy));
-		} catch (Exception e) {
-			LOGGER.error("Failed to replace patch notes", e);
-			return new ReplaceNotesResult.Rejected(new Refusal(Throwables.detail(e), e));
-		}
+		return under(OperationLocks.Operation.PUBLICATION, "Failed to replace patch notes", lease -> bindHosting(replaceNotesLocked(inlineNotes), serverConfig),
+				e -> new ReplaceNotesResult.Rejected(new Refusal(Throwables.detail(e), e)));
 	}
 
 	private ReplaceNotesResult replaceNotesLocked(String inlineNotes) throws Exception {
@@ -266,14 +246,10 @@ public class ModpackExecutor {
 		return new NotesReplaced(entry, currentDocument(current), List.of(), generationStore.hosting());
 	}
 
-	public HttpExporter.Result exportHttp(Path targetDirectory) throws IOException {
-		return exportHttp(targetDirectory, false);
-	}
-
 	public HttpExporter.Result exportHttp(Path targetDirectory, boolean includeAll) throws IOException {
 		ServerConfigJsons.ServerConfigFieldsV3 serverConfig = config.get();
 		try (OperationLocks.Lease operation = locks.acquire(OperationLocks.Operation.SCAN)) {
-			return httpExporter.export(targetDirectory, includeAll, serverConfig, generationStore.hosting(), operation);
+			return httpExporter.export(targetDirectory, includeAll, serverConfig, generationStore.hosting());
 		} catch (OperationLocks.BusyException busy) {
 			return new HttpExporter.Result.Refused(new Refusal(OperationLocks.BUSY, busy));
 		}
@@ -293,16 +269,11 @@ public class ModpackExecutor {
 
 	private PublishResult publishInternal(String expectedContentToken, String inlineNotes) {
 		ServerConfigJsons.ServerConfigFieldsV3 serverConfig = config.get();
-		try (OperationLocks.Lease operation = locks.acquire(OperationLocks.Operation.PUBLICATION)) {
-			PublishResult result = bindHosting(publishLocked(serverConfig, expectedContentToken, inlineNotes), operation, serverConfig);
-			if (result instanceof PublishResult.NothingToPublish nothing) packAbsence = nothing.absence();
-			return result;
-		} catch (OperationLocks.BusyException busy) {
-			return new PublishResult.Rejected(new Refusal(OperationLocks.BUSY, busy));
-		} catch (Exception e) {
-			LOGGER.error("Failed to publish modpack generation", e);
-			return new PublishResult.Rejected(new Refusal(Throwables.detail(e), e));
-		}
+		PublishResult result = under(OperationLocks.Operation.PUBLICATION, "Failed to publish modpack generation",
+				lease -> bindHosting(publishLocked(serverConfig, expectedContentToken, inlineNotes), serverConfig),
+				e -> new PublishResult.Rejected(new Refusal(Throwables.detail(e), e)));
+		if (result instanceof PublishResult.NothingToPublish nothing) packAbsence = nothing.absence();
+		return result;
 	}
 
 	private PublishResult publishLocked(ServerConfigJsons.ServerConfigFieldsV3 serverConfig, String expectedContentToken, String inlineNotes) throws Exception {
@@ -340,7 +311,7 @@ public class ModpackExecutor {
 
 	public LoadResult loadLast() {
 		ServerConfigJsons.ServerConfigFieldsV3 serverConfig = config.get();
-		try (OperationLocks.Lease operation = locks.acquire(OperationLocks.Operation.SCAN)) {
+		return under(OperationLocks.Operation.SCAN, "Failed to load the current modpack generation", lease -> {
 			GenerationStore.Current current = generationStore.loadPinned().orElse(null);
 			if (current == null) {
 				PackAbsence absence = new PackAbsence(Kind.NEVER_PUBLISHED, "No modpack has been published yet. Run /automodpack generate, or leave generate-modpack-on-start enabled to publish one at startup.");
@@ -349,16 +320,11 @@ public class ModpackExecutor {
 			}
 			PackDocument document = currentDocument(current);
 			warnUnusableSelectedGroups(document.manifest());
-			LoadResult loaded = bindHosting(new Loaded(document, generationStore.hosting()), operation, serverConfig);
+			LoadResult loaded = bindHosting(new Loaded(document, generationStore.hosting()), serverConfig);
 			// The bind clears the absence; the loaded generation's own emptiness sets it right back when it serves nobody.
 			packAbsence = absenceOf(document.manifest());
 			return loaded;
-		} catch (OperationLocks.BusyException busy) {
-			return new LoadResult.Rejected(new Refusal(OperationLocks.BUSY, busy));
-		} catch (Exception e) {
-			LOGGER.error("Failed to load the current modpack generation", e);
-			return new LoadResult.Rejected(new Refusal(Throwables.detail(e), e));
-		}
+		}, e -> new LoadResult.Rejected(new Refusal(Throwables.detail(e), e)));
 	}
 
 	public Optional<PackDocument> currentDocument() throws IOException {
@@ -366,12 +332,8 @@ public class ModpackExecutor {
 	}
 
 	/**
-	 * Why this server hosts no modpack, or null when it hosts one. The verdict of the last generation attempt, kept
-	 * here so the boot, the login handshake and the commands all read the same answer instead of re-deriving it: a
-	 * joining client is told what this server can offer, and a live {@code /automodpack generate} that succeeds clears
-	 * the absence without a restart. Clearing lives where hosting binds, so a revert to a real generation
-	 * re-advertises it the same way a publish does; a rejected attempt changed nothing about what the store holds, so
-	 * the previous verdict stands.
+	 * Why this server hosts no modpack, or null when it hosts one: the verdict of the last attempt, shared by boot, the
+	 * handshake and the commands. Binding a commit clears it; a rejected attempt leaves the previous verdict standing.
 	 */
 	public PackAbsence packAbsence() {
 		return packAbsence;
@@ -386,7 +348,7 @@ public class ModpackExecutor {
 	}
 
 	private CandidateState candidateState(GenerationStore.Current current, ModpackCandidate candidate, String token, GenerationDiff diff, Optional<GenerationPatchNotes.Source> source) {
-		return new CandidateState(Optional.ofNullable(current).map(this::currentDocument), token, diff, CandidateSummary.from(candidate, diff), source);
+		return new CandidateState(Optional.ofNullable(current).map(this::currentDocument), token, diff, CandidateSummary.from(candidate), source);
 	}
 
 	private ModpackCandidate buildCandidate(ServerConfigJsons.ServerConfigFieldsV3 serverConfig, GenerationStore.Current previous, boolean materializeMissingObjects) throws IOException,
@@ -462,10 +424,8 @@ public class ModpackExecutor {
 	}
 
 	private static Set<String> defaultSelectedGroups(GroupManifest manifest) {
-		Set<ClientPlatform> platforms = new TreeSet<>(ClientPlatform.builtIns());
-		platforms.addAll(manifest.declaredPlatforms());
 		Set<String> active = new HashSet<>();
-		for (ClientPlatform platform : platforms) {
+		for (ClientPlatform platform : manifest.coveredPlatforms()) {
 			try {
 				active.addAll(GroupSelectionResolver.resolveDefault(manifest, platform).selectedGroups());
 			} catch (SelectionResolutionException invalidDefaults) {
@@ -479,14 +439,7 @@ public class ModpackExecutor {
 		Set<String> reachableFromSelectable = new HashSet<>();
 		for (var entry : manifest.groups().entrySet()) {
 			if (entry.getValue().selection().automatic()) continue;
-			ArrayDeque<String> queue = new ArrayDeque<>();
-			queue.add(entry.getKey());
-			while (!queue.isEmpty()) {
-				String id = queue.removeFirst();
-				if (!reachableFromSelectable.add(id)) continue;
-				GroupManifest.Group group = manifest.groups().get(id);
-				if (group != null) queue.addAll(group.requires());
-			}
+			reachableFromSelectable.addAll(GroupSelectionResolver.activationClosure(manifest, entry.getKey()));
 		}
 		for (var entry : manifest.groups().entrySet()) {
 			GroupManifest.Group group = entry.getValue();
@@ -505,11 +458,27 @@ public class ModpackExecutor {
 		return files;
 	}
 
+	@FunctionalInterface
+	private interface OperationBody<R> {
+		R run(OperationLocks.Lease lease) throws Exception;
+	}
+
+	private <R> R under(OperationLocks.Operation operation, String failureLog, OperationBody<R> body, Function<Exception, R> rejected) {
+		try (OperationLocks.Lease lease = locks.acquire(operation)) {
+			return body.run(lease);
+		} catch (OperationLocks.BusyException busy) {
+			return rejected.apply(busy);
+		} catch (Exception e) {
+			LOGGER.error(failureLog, e);
+			return rejected.apply(e);
+		}
+	}
+
 	/**
-	 * Hosting follows the committed generation of every outcome that carries one, bound once here inside the operation lease instead of remembered per code path; a failed swap is reported on the committed outcome, never
-	 * as a rejection of a durable commit. Binding a generation is also what clears the pack absence: a bound host has something to serve.
+	 * Binds the committed generation inside the caller's lease. A failed swap is reported on the commit, never as a
+	 * rejection of durable state; binding also clears the pack absence.
 	 */
-	private <R extends HostingOutcome> R bindHosting(R result, OperationLocks.Lease lease, ServerConfigJsons.ServerConfigFieldsV3 serverConfig) {
+	private <R> R bindHosting(R result, ServerConfigJsons.ServerConfigFieldsV3 serverConfig) {
 		if (!(result instanceof CommittedOutcome committed)) return result;
 		packAbsence = null;
 		R bound = result;
@@ -521,19 +490,16 @@ public class ModpackExecutor {
 			R failed = (R) committed.withHostingFailure(e);
 			bound = failed;
 		}
-		autoExportHttp(committed.hosting(), lease, serverConfig);
+		autoExportHttp(committed.hosting(), serverConfig);
 		return bound;
 	}
 
-	/**
-	 * Publish-time mirror of the URL contract for static hosting; a failed or refused export is logged loudly but never fails the committed publication. It runs inside the publication's own lease, over the snapshot that
-	 * publication built.
-	 */
-	private void autoExportHttp(GenerationHosting hosting, OperationLocks.Lease lease, ServerConfigJsons.ServerConfigFieldsV3 serverConfig) {
+	/** Copies the committed snapshot to the static mirror; failures are logged, never fail the publication. */
+	private void autoExportHttp(GenerationHosting hosting, ServerConfigJsons.ServerConfigFieldsV3 serverConfig) {
 		String directory = serverConfig == null || serverConfig.exportHttpDirectory == null ? "" : serverConfig.exportHttpDirectory.trim();
 		if (directory.isEmpty()) return;
 		try {
-			HttpExporter.Result result = httpExporter.export(Path.of(directory), false, serverConfig, hosting, lease);
+			HttpExporter.Result result = httpExporter.export(Path.of(directory), false, serverConfig, hosting);
 			if (result instanceof HttpExporter.Result.Exported exported) LOGGER.info(exported.receipt(directory));
 			else if (result instanceof HttpExporter.Result.Refused refused) LOGGER.warn("Refused to export the HTTP contract tree to {}: {}", directory, refused.refusal().detail());
 		} catch (Exception e) {
@@ -542,10 +508,8 @@ public class ModpackExecutor {
 	}
 
 	private void consumePatchNotes(GenerationPatchNotes.Resolution notes) {
-		if (notes.isFileSourced()) {
-			GenerationPatchNotes.CleanupResult cleanup = notes.consumeIfUnchanged();
-			if (!cleanup.warning().isEmpty()) LOGGER.warn("Patch notes cleanup: {}", cleanup.warning());
-		}
+		String warning = notes.consumeIfUnchanged();
+		if (!warning.isEmpty()) LOGGER.warn("Patch notes cleanup: {}", warning);
 		try {
 			GenerationPatchNotes.ensurePresent(patchNotesFile);
 		} catch (IOException e) {
@@ -603,21 +567,18 @@ public class ModpackExecutor {
 		creationExecutor.shutdown();
 	}
 
-	public record CandidateSummary(int groups, int files, int objects, List<ExcludedCandidate> excluded, GenerationDiff.Summary diff) {
+	public record CandidateSummary(int files, List<ExcludedCandidate> excluded) {
 		public CandidateSummary {
-			if (groups < 0 || files < 0 || objects < 0) throw new IllegalArgumentException("Negative generation summary count");
-			Objects.requireNonNull(excluded, "excluded");
-			excluded = List.copyOf(excluded);
-			Objects.requireNonNull(diff, "diff");
+			if (files < 0) throw new IllegalArgumentException("Negative generation summary count");
+			excluded = List.copyOf(Objects.requireNonNull(excluded, "excluded"));
 		}
 
 		public int exclusions() {
 			return excluded.size();
 		}
 
-		static CandidateSummary from(ModpackCandidate candidate, GenerationDiff diff) {
-			int files = fileCount(candidate.manifest());
-			return new CandidateSummary(candidate.manifest().groups().size(), files, candidate.objects().size(), candidate.exclusions(), diff.summary());
+		static CandidateSummary from(ModpackCandidate candidate) {
+			return new CandidateSummary(fileCount(candidate.manifest()), candidate.exclusions());
 		}
 	}
 
@@ -641,10 +602,8 @@ public class ModpackExecutor {
 	}
 
 	/**
-	 * The refusal every operation's outcomes share: what the operator is told and the cause behind it. Each outcome
-	 * carries its own refusal type, so an outcome is never another outcome's - the sealed hierarchies stay disjoint and
-	 * a publication result can never pass for a preview. This one shape is what a caller matches on when it only needs
-	 * to say why.
+	 * The refusal every outcome shares. Each result family stays disjoint, so a publication result can never pass for a
+	 * preview; callers that only need the reason match on this shape.
 	 */
 	public interface Rejected {
 		Refusal refusal();
@@ -660,7 +619,6 @@ public class ModpackExecutor {
 
 	public sealed interface PreviewResult permits PreviewReady, PreviewResult.Rejected {
 
-		/** The preview produced nothing; the refusal explains the refusal or the failure behind it. */
 		record Rejected(Refusal refusal) implements PreviewResult, ModpackExecutor.Rejected {
 			public Rejected {
 				Objects.requireNonNull(refusal, "refusal");
@@ -668,10 +626,7 @@ public class ModpackExecutor {
 		}
 	}
 
-	/**
-	 * A ready preview, carrying the absence that would refuse its publication. The preview still answers "what would
-	 * this scan produce", so an unpublishable candidate previews truthfully and the caller says so next to it.
-	 */
+	/** A ready preview carrying the absence that would refuse its publication; an unpublishable candidate previews truthfully. */
 	public record PreviewReady(CandidateState state, Optional<PackAbsence> absence) implements PreviewResult {
 		public PreviewReady {
 			Objects.requireNonNull(state, "state");
@@ -680,9 +635,8 @@ public class ModpackExecutor {
 		}
 	}
 
-	public sealed interface RevertResult extends HostingOutcome permits Reverted, RevertResult.Rejected {
+	public sealed interface RevertResult permits Reverted, RevertResult.Rejected {
 
-		/** The revert produced nothing; the refusal explains the refusal or the failure behind it. */
 		record Rejected(Refusal refusal) implements RevertResult, ModpackExecutor.Rejected {
 			public Rejected {
 				Objects.requireNonNull(refusal, "refusal");
@@ -708,19 +662,15 @@ public class ModpackExecutor {
 		}
 	}
 
-	public sealed interface PublishResult extends HostingOutcome permits Published, NoChanges, PublishResult.NothingToPublish, PublishResult.Rejected {
+	public sealed interface PublishResult permits Published, NoChanges, PublishResult.NothingToPublish, PublishResult.Rejected {
 
-		/**
-		 * The candidate was a truthful scan of the server and must not be published; the absence says which way, in
-		 * the words that fix it. This is a state, not a failure, so the boot logs it and keeps the world running.
-		 */
+		/** A truthful scan that must not be published; a state, not a failure, so boot logs it and keeps running. */
 		record NothingToPublish(PackAbsence absence) implements PublishResult {
 			public NothingToPublish {
 				absence = Objects.requireNonNull(absence, "absence");
 			}
 		}
 
-		/** The publication produced nothing; the refusal explains the refusal or the failure behind it. */
 		record Rejected(Refusal refusal) implements PublishResult, ModpackExecutor.Rejected {
 			public Rejected {
 				Objects.requireNonNull(refusal, "refusal");
@@ -770,7 +720,7 @@ public class ModpackExecutor {
 		}
 	}
 
-	public sealed interface LoadResult extends HostingOutcome permits Loaded, LoadResult.NothingPublished, LoadResult.Rejected {
+	public sealed interface LoadResult permits Loaded, LoadResult.NothingPublished, LoadResult.Rejected {
 
 		/** No generation was ever published, which is the same state a refused publication leaves behind. */
 		record NothingPublished(PackAbsence absence) implements LoadResult {
@@ -779,7 +729,6 @@ public class ModpackExecutor {
 			}
 		}
 
-		/** The load produced nothing; the refusal explains the refusal or the failure behind it. */
 		record Rejected(Refusal refusal) implements LoadResult, ModpackExecutor.Rejected {
 			public Rejected {
 				Objects.requireNonNull(refusal, "refusal");
@@ -803,7 +752,7 @@ public class ModpackExecutor {
 		}
 	}
 
-	public sealed interface ReplaceNotesResult extends HostingOutcome permits NotesReplaced, ReplaceNotesResult.Rejected {
+	public sealed interface ReplaceNotesResult permits NotesReplaced, ReplaceNotesResult.Rejected {
 
 		record Rejected(Refusal refusal) implements ReplaceNotesResult, ModpackExecutor.Rejected {
 			public Rejected {

@@ -35,14 +35,6 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 		super(cacheFile, "mod metadata");
 	}
 
-	public FileInspection.Mod getOrComputeMod(Path file, FileCache cache) throws IOException {
-		return getOrComputeMod(file, null, cache);
-	}
-
-	public FileInspection.Mod getOrComputeMod(Path file, String knownSha1, FileCache cache) throws IOException {
-		return inspect(file, knownSha1, cache).metadata();
-	}
-
 	public FileInspection.Mod getModOrNull(Path path, FileCache cache) {
 		return getModOrNull(path, null, cache);
 	}

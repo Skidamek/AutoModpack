@@ -18,7 +18,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
@@ -30,6 +29,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.client.BootRecovery;
+import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.ImmutableFiles;
 import pl.skidam.automodpack_core.utils.PlatformUtils;
@@ -243,7 +243,7 @@ class ProjectionConvergenceTest {
 			settle(storage, cache, OLD);
 			converge(storage, cache, NEW, ProjectionConvergence.Writes.NONE);
 		}
-		ClientObjectStore.collectUnreachableObjects(storage, Set.of());
+		ClientObjectStore.pruneUnreachableObjects(storage);
 		for (ProjectionMarker.Row row : ProjectionMarker.read(storage).fallback()) assertTrue(Files.isRegularFile(storage.objectFile(row.sha1())), row.path());
 	}
 
@@ -320,8 +320,10 @@ class ProjectionConvergenceTest {
 		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 			settle(storage, cache, OLD);
 			Files.writeString(storage.activePath("mods/.DS_Store"), "litter", StandardCharsets.UTF_8);
-			assertNull(ClientProjectionView.observe(storage).snapshot(cache).files().get("mods/.DS_Store"));
-			assertNotNull(ClientProjectionView.observe(storage).snapshot(cache).files().get("mods/beta.jar"));
+			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(storage,
+					new ClientGenerationDiff.Request(null, new ClientConfigJsons.ClientConfigFieldsV3(), ClientGenerationDiff.Scope.REMOVAL), cache, null, request -> {});
+			assertNull(observed.files().get(new UpdatePlan.FileKey(UpdatePlan.Root.PROJECTION, "mods/.DS_Store")));
+			assertNotNull(observed.files().get(new UpdatePlan.FileKey(UpdatePlan.Root.PROJECTION, "mods/beta.jar")));
 		}
 	}
 

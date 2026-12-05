@@ -17,8 +17,11 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.client.ManifestFetcher;
+import pl.skidam.automodpack_core.client.ModpackSync;
+import pl.skidam.automodpack_core.client.StoredModpackConnection;
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.ConnectionJsons;
 import pl.skidam.automodpack_core.config.GenerationJsons;
@@ -72,6 +75,33 @@ class ManifestFetcherMirrorChainTest {
 		assertEquals(head.contentToken, second.content().contentToken);
 		assertEquals(head.policySha1, second.content().policySha1);
 		assertEquals(new String(headBytes, StandardCharsets.UTF_8), Files.readString(storage.historyHeadFile(MODPACK_ID), StandardCharsets.UTF_8));
+	}
+
+	@Test
+	void aStoredRouteFetchReturnsItsHeadAndOneTransferSession() throws Exception {
+		server = new ConditionalFetchTest.ContractServer();
+		GroupManifest manifest = TestPacks.manifest("stored route test", "config/example.txt", "chain-content");
+		GenerationJsons.HeadDocumentFields head = TestPacks.head(manifest);
+		server.store().put("head", ConfigTools.GSON.toJson(head).getBytes(StandardCharsets.UTF_8));
+		server.store().put("journal", journalBytes(head.contentToken, manifest));
+
+		ClientStorage storage = storage();
+		ModpackSync sync = new ModpackSync(storage, TestEnvironment.noopLoader());
+		ModpackSync.Route.Stored route = new ModpackSync.Route.Stored(new StoredModpackConnection.Seeded(connectionInfo(), secret()), MODPACK_ID, false);
+
+		try (ModpackSync.Fetched first = sync.fetch(route)) {
+			assertEquals(head.contentToken, first.fields().contentToken);
+			assertNotNull(first.transport(), "the fetched head keeps the transfer session that serves its objects");
+		}
+		assertTrue(Files.exists(storage.historyHeadFile(MODPACK_ID)));
+		storage.writeActiveState(PackDocument.fromFields(head));
+
+		int afterFirst = server.requests.size();
+		try (ModpackSync.Fetched second = sync.fetch(route)) {
+			assertEquals(head.contentToken, second.fields().contentToken);
+			assertNotNull(second.transport());
+		}
+		assertEquals(afterFirst + 2, server.requests.size(), "a stored route recheck makes one conditional head request and one pipelined journal fetch");
 	}
 
 	@Test

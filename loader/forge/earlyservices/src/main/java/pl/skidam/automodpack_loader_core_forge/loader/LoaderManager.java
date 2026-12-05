@@ -18,11 +18,6 @@ public class LoaderManager implements LoaderManagerService {
 	}
 
 	@Override
-	public boolean isModLoaded(String modId) {
-		return FMLLoader.getLoadingModList().getModFileById(modId) != null;
-	}
-
-	@Override
 	public String getLoaderVersion() {
 		// versionInfo() is still null when Preload runs from onLoad() (see
 		// AutoModpackTransformationService) - use the launch args captured there for that window;

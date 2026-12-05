@@ -8,8 +8,8 @@ import org.junit.jupiter.api.Test;
 
 class ComputedLedgerConstructionTest {
 	static OwnershipLedger.Entry entry(String path, String hash) {
-		var hs = new TreeSet<OwnershipLedger.Content>(Comparator.comparing(OwnershipLedger.Content::sha1).thenComparingLong(OwnershipLedger.Content::size));
-		hs.add(new OwnershipLedger.Content(hash.repeat(40), 7));
+		var hs = new TreeSet<ContentRef>();
+		hs.add(new ContentRef(hash.repeat(40), 7));
 		return new OwnershipLedger.Entry(path, hs, new TreeSet<>(Set.of("main")), OwnershipLedger.Status.PRESENT);
 	}
 

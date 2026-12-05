@@ -112,10 +112,6 @@ public final class NestedConflicts {
 	 * dependency - it would satisfy the scan, get retired, and resurrect the crash one launch later - so
 	 * {@code previouslyCopiedPaths} are skipped when the provision set is collected.
 	 */
-	public static List<Candidate> detect(List<PackRoot> packRoots, List<StandardRoot> standardRoots, Set<String> packRootIds) {
-		return detect(packRoots, standardRoots, packRootIds, Set.of(), Set.of());
-	}
-
 	public static List<Candidate> detect(List<PackRoot> packRoots, List<StandardRoot> standardRoots, Set<String> packRootIds, Set<String> previouslyCopiedPaths, Set<String> forceCopyPaths) {
 		// The managed bundle is never scanned as a standard root: its stale nests would phantom-collide a fresh selection against the bundle itself one generation past their last dependent.
 		standardRoots = standardRoots.stream().filter(root -> !ModpackPathPolicy.isGeneratedBundlePath(root.logicalPath())).toList();

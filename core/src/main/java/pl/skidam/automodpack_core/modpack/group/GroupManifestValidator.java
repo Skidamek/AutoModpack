@@ -72,10 +72,6 @@ public final class GroupManifestValidator {
 					errors.add("Invalid group ID: " + id);
 					continue;
 				}
-				if (groups.containsKey(id)) {
-					errors.add("Group '" + id + "' is declared more than once");
-					continue;
-				}
 				ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = entry.getValue();
 				if (group == null) {
 					errors.add("Group '" + id + "' is missing its declaration");
@@ -176,7 +172,7 @@ public final class GroupManifestValidator {
 	}
 
 	private static void validatePlatformPaths(GroupManifest manifest, boolean publishing, List<String> errors, PairMemo pairs) {
-		for (ClientPlatform platform : coveredPlatforms(manifest)) {
+		for (ClientPlatform platform : manifest.coveredPlatforms()) {
 			Map<String, List<PathOwner>> aliases = new LinkedHashMap<>();
 			Map<String, List<PathOwner>> modBasenameAliases = new LinkedHashMap<>();
 			for (var groupEntry : manifest.groups().entrySet()) {
@@ -290,7 +286,7 @@ public final class GroupManifestValidator {
 	}
 
 	private static void validateDefaultAndIndividualSelections(GroupManifest manifest, List<String> errors) {
-		for (ClientPlatform platform : coveredPlatforms(manifest)) {
+		for (ClientPlatform platform : manifest.coveredPlatforms()) {
 			try {
 				GroupSelectionResolver.resolveDefault(manifest, platform);
 			} catch (SelectionResolutionException e) {
@@ -369,7 +365,7 @@ public final class GroupManifestValidator {
 			Set<String> firstTriggers = activatorsByGroup.getOrDefault(first, Set.of());
 			Set<String> secondTriggers = activatorsByGroup.getOrDefault(second, Set.of());
 			if (firstTriggers.isEmpty() || secondTriggers.isEmpty()) return false;
-			for (ClientPlatform platform : coveredPlatforms(manifest)) {
+			for (ClientPlatform platform : manifest.coveredPlatforms()) {
 				GroupManifest.Group firstGroup = manifest.groups().get(first);
 				GroupManifest.Group secondGroup = manifest.groups().get(second);
 				if (!firstGroup.supports(platform) || !secondGroup.supports(platform)) continue;
@@ -434,13 +430,6 @@ public final class GroupManifestValidator {
 				errors.add("Group '" + groupId + "' has " + e.getMessage());
 			}
 		}
-		return platforms;
-	}
-
-	/** Every platform any rule may match on: the detectable built-ins plus the names the manifest itself declares. */
-	private static Set<ClientPlatform> coveredPlatforms(GroupManifest manifest) {
-		Set<ClientPlatform> platforms = new TreeSet<>(ClientPlatform.builtIns());
-		platforms.addAll(manifest.declaredPlatforms());
 		return platforms;
 	}
 

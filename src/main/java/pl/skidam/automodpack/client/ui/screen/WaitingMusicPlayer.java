@@ -1,5 +1,7 @@
 package pl.skidam.automodpack.client.ui.screen;
 
+import java.io.IOException;
+
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -7,8 +9,9 @@ import net.minecraft.client.Minecraft;
 
 import pl.skidam.automodpack.client.audio.AudioManager;
 import pl.skidam.automodpack_core.client.InstalledPacks;
-import pl.skidam.automodpack_core.client.StoredModpackConnection;
+import pl.skidam.automodpack_core.client.ModpackSync;
 import pl.skidam.automodpack_core.client.WaitingMusic;
+import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.update.ClientStorage;
@@ -87,29 +90,32 @@ final class WaitingMusicPlayer {
 	}
 
 	private WaitingMusicListen openWaitingMusic(InstalledPacks.Pack pack) {
+		ModpackSync.Fetched fetched;
 		try {
-			StoredModpackConnection connection = StoredModpackConnection.open(storage, pack.modpackId(), false);
-			PackTransport transport = connection.transport();
-			if (transport == null) {
-				connection.close();
-				LOGGER.warn("The connection to {} answered without a transfer route; playing the stored track or the bundled track", pack.modpackId());
-				return new WaitingMusicListen.NotYetStored(pack.record().waitingMusicSha1());
-			}
-			return new WaitingMusicListen.Refreshed(connection, transport, connection.advertisedFields().waitingMusicSha1);
+			ModpackSync sync = new ModpackSync(storage, LoaderServices.modpackLoader());
+			ModpackSync.Route.Stored route = sync.storedRoute(pack.modpackId(), false).orElseThrow(() -> new IOException("Saved modpack connection is unavailable"));
+			fetched = sync.fetch(route);
 		} catch (Exception e) {
 			LOGGER.warn("Could not refresh waiting music from the server; playing the stored track or the bundled track", e);
 			return new WaitingMusicListen.NotYetStored(pack.record().waitingMusicSha1());
 		}
+		PackTransport transport = fetched.transport();
+		if (transport == null) {
+			fetched.close();
+			LOGGER.warn("The connection to {} answered without a transfer route; playing the stored track or the bundled track", pack.modpackId());
+			return new WaitingMusicListen.NotYetStored(pack.record().waitingMusicSha1());
+		}
+		return new WaitingMusicListen.Refreshed(fetched, transport, fetched.fields().waitingMusicSha1);
 	}
 
 	sealed interface WaitingMusicListen extends AutoCloseable {
 		@Override
 		void close();
 
-		record Refreshed(StoredModpackConnection connection, PackTransport transport, String sha1) implements WaitingMusicListen {
+		record Refreshed(ModpackSync.Fetched fetched, PackTransport transport, String sha1) implements WaitingMusicListen {
 			@Override
 			public void close() {
-				connection.close();
+				fetched.close();
 			}
 		}
 

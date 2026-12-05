@@ -1,10 +1,12 @@
 package pl.skidam.automodpack_core.client;
 
 import java.io.IOException;
+import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.function.Consumer;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Predicate;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -12,26 +14,32 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.config.ConnectionJsons;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
+import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
+import pl.skidam.automodpack_core.modpack.generation.PackDocument;
+import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
+import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
 import pl.skidam.automodpack_core.screen.ReviewConsent;
 import pl.skidam.automodpack_core.screen.ScreenManager;
+import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
 import pl.skidam.automodpack_core.update.RestartDemand;
 import pl.skidam.automodpack_core.update.UpdateDeferredException;
+import pl.skidam.automodpack_core.utils.WorkStatus;
 
 /**
- * The client flow facade over {@link ModpackApply}: launch, join, manager, switch, and lifecycle callers get one
- * object that owns the engine, the review, and the screen that outlives them. Every apply decision and commit lives
- * in {@link ModpackApply}; this class only turns its data into screens, hot-loads, and relaunches.
+ * The one in-game and launch session over {@link ModpackApply}: each flow plans, previews, and commits through the same
+ * three steps, while the launch path keeps its own gate and restart tail.
  */
 public class ModpackUpdater implements AutoCloseable {
 	private static final Logger LOGGER = LogManager.getLogger(ModpackUpdater.class);
+	private static final String LAUNCH_FAILURE = "Failed to apply the selected modpack; no projection changes were made outside the existing transaction guarantees";
 
 	/** The update engine's background pool: one daemon-thread pool for flow, review, and controller dispatch on the client; the transport keeps its own. */
 	private static final ExecutorService APP_EXECUTOR = Executors.newCachedThreadPool(r -> {
@@ -40,60 +48,57 @@ public class ModpackUpdater implements AutoCloseable {
 		return t;
 	});
 
-	/** The app's client-side background pool. */
 	public static ExecutorService executor() {
 		return APP_EXECUTOR;
+	}
+
+	public record Source(ConnectionJsons.ConnectionInfo connection, Secrets.Secret secret, PackTransport transport, ModpackApply.TransferSessionOpener opener) {
+		public static Source live(ConnectionJsons.ConnectionInfo connection, Secrets.Secret secret, PackTransport transport) {
+			return new Source(connection, secret, transport, null);
+		}
+
+		static Source stored(ModpackApply.TransferSessionOpener opener) {
+			return new Source(null, null, null, opener);
+		}
+
+		public static Source offline() {
+			return new Source(null, null, null, null);
+		}
+	}
+
+	enum Result {
+		NO_RESTART, RESTART_ASKED, DEFERRED, FORGOTTEN, FAILED
+	}
+
+	record Outcome(Result result, ModpackApply.Applied applied) {}
+
+	@FunctionalInterface
+	private interface Body {
+		void run() throws Exception;
 	}
 
 	private final ModpackApply apply;
 	private final ClientStorage storage;
 	private final ProjectionLoader projectionLoader;
 	private final ReviewSession review;
-	private final LifecycleFlow lifecycle;
 
-	public ModpackUpdater(SelectedModpackTarget selectedTarget, ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret, ClientStorage storage, ModpackLoaderService modpackLoader) {
-		this(ModpackApply.open(selectedTarget, connectionInfo, secret, storage, modpackLoader));
-	}
-
-	public ModpackUpdater(ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret, ClientStorage storage, ModpackLoaderService modpackLoader) {
-		this(ModpackApply.open(null, connectionInfo, secret, storage, modpackLoader));
-	}
-
-	public ModpackUpdater(SelectedModpackTarget selectedTarget, ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret, ClientStorage storage, PackTransport transport,
-			ModpackLoaderService modpackLoader) {
-		this(ModpackApply.open(selectedTarget, connectionInfo, secret, storage, transport, modpackLoader));
-	}
-
-	ModpackUpdater(SelectedModpackTarget selectedTarget, ClientStorage storage, ModpackApply.TransferSessionOpener transferSessionOpener, ModpackLoaderService modpackLoader) {
-		this(ModpackApply.open(selectedTarget, storage, transferSessionOpener, modpackLoader));
-	}
-
-	private ModpackUpdater(ModpackApply apply) {
-		this.apply = apply;
-		this.storage = apply.storage();
-		this.projectionLoader = new ProjectionLoader(storage, apply::storedTarget, apply.modpackLoader());
+	public ModpackUpdater(ClientStorage storage, ModpackLoaderService modpackLoader, SelectedModpackTarget target, Source source) {
+		this.apply = ModpackApply.open(target, storage, source.connection(), source.secret(), source.transport(), source.opener(), modpackLoader);
+		this.storage = storage;
+		this.projectionLoader = new ProjectionLoader(storage, apply::storedTarget, modpackLoader);
 		this.review = new ReviewSession(this, apply, storage);
-		this.lifecycle = new LifecycleFlow(this);
 	}
 
 	ModpackApply apply() {
 		return apply;
 	}
 
-	ClientStorage storage() {
-		return storage;
-	}
-
-	private String getModpackName() {
-		return apply.modpackName();
-	}
-
-	/** The review this engine drives; package-visible so the state machine tests drive the same instance the engine does. */
+	/** The review this session drives; package-visible so the state machine tests drive the same instance the session does. */
 	ReviewSession reviewSession() {
 		return review;
 	}
 
-	/** The actions and live polls a review-backed screen may drive; the seam type, backed by this engine's review. */
+	/** The actions and live polls a review-backed screen may drive; the seam type, backed by this session's review. */
 	ReviewConsent reviewConsent() {
 		return review.reviewConsent();
 	}
@@ -102,18 +107,15 @@ public class ModpackUpdater implements AutoCloseable {
 		review.cancelFromPlayer();
 	}
 
-	/** Explicit attach of a detached pack: the player asked to sync to the server head, so the reviewed update runs and its commit dissolves the detachment. */
 	public void attachAndSync() {
 		requestAttach();
 		processModpackUpdate(true);
 	}
 
-	/** Declares the attaching intent of an explicitly requested sync; an attached pack simply stays attached. */
 	public void requestAttach() {
 		apply.requestAttach();
 	}
 
-	/** How an update attempt ended: a player-facing review took over the screen, the update applied inline, or nothing was applied. */
 	public enum UpdateOutcome {
 		/** A first-install welcome or a review preview took the screen; completion belongs to that flow now. */
 		REVIEW_OPENED,
@@ -123,26 +125,17 @@ public class ModpackUpdater implements AutoCloseable {
 		INCOMPLETE
 	}
 
-	/**
-	 * When {@code showWaitingScreen} is false a player-facing screen already owns the wait and shows its own busy state.
-	 * Returns {@link UpdateOutcome#APPLIED} exactly when the update ran inline to completion; {@link
-	 * UpdateOutcome#REVIEW_OPENED} when a player-facing flow took over (first-install welcome, or a review preview
-	 * accepted for display); {@link UpdateOutcome#INCOMPLETE} when the flow was cancelled, deferred to a restart, or
-	 * failed. A wait episode never outlives this call: a successor screen or {@link ScreenManager#restore()} settled it.
-	 */
 	public UpdateOutcome processModpackUpdate(boolean showWaitingScreen) {
 		try {
 			apply.requireLiveConnection();
 			if (showWaitingScreen) ScreenManager.waiting(review::cancelFromPlayer);
 			apply.target();
 
-			// Handle a modpack installed for the first time: the local-mod consent and group defaults only apply here
 			if (!apply.hasLocalState()) {
 				review.beginFirstInstallReview();
 				return UpdateOutcome.REVIEW_OPENED;
 			}
-			// Handle an installed modpack without an active projection: reactivate it through the reviewed switch plan
-			if (apply.activeProjectionMissing()) return SwitchFlow.previewAndApply(this, getModpackName(), SwitchFlow.PreviewPolicy.ALWAYS, false, null);
+			if (apply.activeProjectionMissing()) return reactivate();
 			return review.startUpdate(showWaitingScreen);
 		} catch (UpdateDeferredException e) {
 			Changelogs changelogs = apply.lastChangelogs();
@@ -160,15 +153,34 @@ public class ModpackUpdater implements AutoCloseable {
 	}
 
 	/**
+	 * Silently writes back a projection the committed generation no longer matches, with no update screen. Returns true
+	 * only when the apply finished and the login can continue; a demanded restart or a failure owns the screen and the
+	 * caller must treat the connection as updating.
+	 */
+	public boolean processSilentUpdate() {
+		try {
+			ModpackApply.Prepared prepared = apply.planUpdate(InstallKind.INSTALLED, ExistingMods.NONE, false, false);
+			ModpackApply.Prepared approved = apply.consent(prepared, ModpackApply.Consent.APPROVE);
+			Outcome outcome = commit(approved, ModpackApply.RestartMode.IN_GAME_SILENT_CORRECTION, UpdateType.UPDATE, e -> false);
+			if (outcome.result() != Result.NO_RESTART) return false;
+			LOGGER.info("Wrote back the projection without an update screen");
+			return true;
+		} catch (Exception e) {
+			showUpdateFailure(e);
+			return false;
+		} finally {
+			close();
+		}
+	}
+
+	/**
 	 * Applies the selected pack during launch. Preload has no review screen. The plan's restart reasons are the
 	 * authority: a deferred transaction restarts for the detached helper. First install waits for in-game review unless
 	 * {@code applyFirstInstall} is set (trusted bootstrap). Offline skips the live-connection guard because the target
 	 * was resolved from local storage; acquisition still fails loudly when content is missing locally.
 	 */
 	void applyLaunch(boolean applyFirstInstall, boolean offline, Callable<Boolean> needsWork) {
-		runReviewedFlow(new ApplyFlow(() -> new ReLauncher(UpdateType.UPDATE, apply.lastChangelogs()).restart(true),
-				e -> PreloadErrors.error(LOGGER, "Failed to apply the selected modpack; no projection changes were made outside the existing transaction guarantees", e), this::closeLaunchApply),
-				() -> launchApply(applyFirstInstall, offline, needsWork));
+		runAtLaunch(() -> launchApply(applyFirstInstall, offline, needsWork));
 	}
 
 	private void launchApply(boolean applyFirstInstall, boolean offline, Callable<Boolean> needsWork) throws Exception {
@@ -181,7 +193,7 @@ public class ModpackUpdater implements AutoCloseable {
 				if (applyFirstInstall) apply.rememberLaunchConsent();
 			}
 			case NEEDS_PLAN -> {
-				apply.startSourceLookup();
+				apply.sources().startSourceFetch();
 				long start = System.currentTimeMillis();
 				ModpackApply.Prepared prepared = apply.planUpdate(null, ExistingMods.NONE, false, false);
 				ModpackApply.LaunchDecision decision = apply.decideLaunch(prepared, applyFirstInstall);
@@ -208,16 +220,6 @@ public class ModpackUpdater implements AutoCloseable {
 		}
 	}
 
-	/** Launch apply's close handling: hot-load the active projection, then close. */
-	private void closeLaunchApply() {
-		try {
-			projectionLoader.loadSelectedActiveProjection();
-		} catch (Exception e) {
-			PreloadErrors.error(LOGGER, "Failed to load the active modpack projection after launch apply", e);
-		}
-		close();
-	}
-
 	/** The one launch restart tail: relaunch at preload when the applied plan needs it, with the loop guard. */
 	private void restartAfterLaunchApply(ModpackApply.Applied applied, ModpackApply.RestartPlan restart) {
 		if (restart.demand() != RestartDemand.REQUIRED) {
@@ -235,18 +237,61 @@ public class ModpackUpdater implements AutoCloseable {
 		new ReLauncher(restart.type(), applied.changelogs()).restart(true);
 	}
 
+	/** Switches an installed generation, reusing local objects and connecting only when the selected target needs more. */
+	public static void switchInstalled(ClientStorage storage, PackDocument record, SelectionIntent expectedSelection, SelectionIntent targetSelection, String modpackName, Runnable released,
+			ModpackLoaderService modpackLoader) {
+		executor().execute(() -> {
+			ModpackUpdater updater = null;
+			try {
+				SelectedModpackTarget target = SelectedModpackTarget.prepare(record, expectedSelection, targetSelection, ClientPlatform.effective(targetSelection));
+				updater = new ModpackUpdater(storage, modpackLoader, target, Source.stored(() -> StoredModpackConnection.openTransport(storage, target.manifest().modpackId(), true)));
+				updater.switchTo(modpackName, released);
+			} catch (Exception e) {
+				if (updater != null) updater.close();
+				ScreenManager.clientThread(released);
+				showUpdateFailure(e);
+			}
+		});
+	}
+
+	/** Rolls the active pack back to one journal generation, reconstructed offline from the mirror and CAS. */
+	public static void rollbackInstalled(ClientStorage storage, String modpackId, JournalEntry entry, String modpackName, Runnable released, ModpackLoaderService modpackLoader) {
+		executor().execute(() -> {
+			ModpackUpdater updater = null;
+			try {
+				ClientGenerationStore generations = new ClientGenerationStore(storage);
+				PackDocument record = generations.document(modpackId, entry);
+				SelectionIntent appliedSelection = generations.appliedSelection(modpackId).orElse(null);
+				SelectionIntent desiredSelection = storage.selections().get(modpackId).orElse(null);
+				SelectionIntent targetSelection = desiredSelection == null ? SelectionIntent.DEFAULTS : desiredSelection;
+				SelectedModpackTarget target = SelectedModpackTarget.prepare(record, appliedSelection, targetSelection, ClientPlatform.effective(targetSelection));
+				updater = new ModpackUpdater(storage, modpackLoader, target, Source.offline());
+				updater.rollbackTo(modpackName, released);
+			} catch (Exception e) {
+				if (updater != null) updater.close();
+				ScreenManager.clientThread(released);
+				showUpdateFailure(e);
+			}
+		});
+	}
+
 	void loadModpack() throws Exception {
 		projectionLoader.loadModpack();
 	}
 
-	/** Removal and deactivation of the installed modpack: the lifecycle flow owns the dance, the facade is its construction point. */
+	/** Removal and deactivation of the installed modpack: the preview confirms, the commit removes, then the caller navigates. */
 	public void removeOrDeactivate(boolean deactivation, String modpackName, Runnable released, Runnable removed) {
-		lifecycle.removeOrDeactivate(deactivation, modpackName, released, removed);
+		ModpackApply.RemovalKind kind = deactivation ? ModpackApply.RemovalKind.DEACTIVATION : ModpackApply.RemovalKind.REMOVAL;
+		inGame(released, () -> remove(kind, modpackName, released, removed));
 	}
 
-	/** Runs the reviewed plan's flow through the shared harness; the review drives it, the engine owns the tails. */
 	static void showUpdateFailure(Exception e) {
 		ScreenManager.failure(FailureRequest.of(e, "automodpack.error.update", FailureCategory.UPDATE, FailureDestination.CURRENT_SCREEN, null));
+	}
+
+	static void completeWithoutRestart(ModpackApply.Applied applied) {
+		if (!applied.changelogs().changedOrRemovedPaths().isEmpty()) SessionUpdateState.markAppliedContentNotLoaded();
+		ScreenManager.completeWithoutRestart();
 	}
 
 	@Override
@@ -256,37 +301,169 @@ public class ModpackUpdater implements AutoCloseable {
 		ScreenManager.restore();
 	}
 
-	/** One launch flow's tail decisions, stated by the flow instead of absorbed into the harness. */
-	private record ApplyFlow(Runnable deferredRestart, Consumer<Exception> failed, Runnable closed) {}
+	private void switchTo(String modpackName, Runnable released) {
+		select(modpackName, released, apply::planSwitch, false);
+	}
 
-	@FunctionalInterface
-	private interface FlowBody {
-		void run() throws Exception;
+	private void rollbackTo(String modpackName, Runnable released) {
+		select(modpackName, released, apply::planRollback, true);
+	}
+
+	private void select(String modpackName, Runnable released, Callable<Optional<ModpackApply.Prepared>> plan, boolean alwaysPreview) {
+		inGame(released, () -> {
+			WorkStatus.phase(WorkStatus.Phase.CHECKING);
+			review.resetLocalModCleanup();
+			Optional<ModpackApply.Prepared> planned = plan.call();
+			if (planned.isEmpty() || apply.isCancelled()) {
+				closeAndRelease(released);
+				return;
+			}
+			ModpackApply.Prepared prepared = planned.get();
+			if (!alwaysPreview && !apply.switchNeedsPreview(prepared)) {
+				applySwitch(prepared, false, released);
+			} else if (!confirm(prepared, modpackName, () -> inGame(released, () -> applySwitch(prepared, true, released)), () -> closeAndRelease(released))) {
+				closeAndRelease(released);
+			}
+		});
+	}
+
+	private void applySwitch(ModpackApply.Prepared prepared, boolean reviewed, Runnable released) throws Exception {
+		Boolean launchConsent = reviewed ? review.stagedLaunchConsent() : null;
+		boolean archive = reviewed && review.localModArchive();
+		ModpackApply.Prepared approved = apply.consent(prepared, new ModpackApply.Consent(archive, launchConsent));
+		Outcome outcome = commit(approved, ModpackApply.RestartMode.IN_GAME_SWITCH, UpdateType.SELECT, e -> apply.isCancelled());
+		if (outcome.result() == Result.NO_RESTART) completeWithoutRestart(outcome.applied());
+		if (outcome.result() == Result.FAILED) closeAndRelease(released);
+		else close();
+	}
+
+	private void remove(ModpackApply.RemovalKind kind, String modpackName, Runnable released, Runnable removed) throws Exception {
+		ModpackApply.Prepared prepared = apply.planRemoval(kind, modpackName);
+		boolean shown = confirm(prepared, modpackName, () -> inGame(released, () -> removeConfirmed(prepared, released, removed)), () -> closeAndRelease(released));
+		if (!shown) closeAndRelease(released);
+	}
+
+	private void removeConfirmed(ModpackApply.Prepared prepared, Runnable released, Runnable removed) throws Exception {
+		ModpackApply.Prepared approved = apply.consent(prepared, ModpackApply.Consent.APPROVE);
+		Outcome outcome = commit(approved, ModpackApply.RestartMode.IN_GAME_REMOVAL, UpdateType.UPDATE, e -> false);
+		close();
+		boolean navigate = removed != null && outcome.result() == Result.NO_RESTART;
+		ScreenManager.clientThread(() -> {
+			if (released != null) released.run();
+			if (navigate) removed.run();
+		});
+	}
+
+	private UpdateOutcome reactivate() throws Exception {
+		WorkStatus.phase(WorkStatus.Phase.CHECKING);
+		review.resetLocalModCleanup();
+		Optional<ModpackApply.Prepared> planned = apply.planSwitch();
+		if (planned.isEmpty() || apply.isCancelled()) {
+			close();
+			return UpdateOutcome.INCOMPLETE;
+		}
+		ModpackApply.Prepared prepared = planned.get();
+		if (!confirm(prepared, getModpackName(), () -> inGame(null, () -> applySwitch(prepared, true, null)), this::close)) {
+			close();
+			return UpdateOutcome.INCOMPLETE;
+		}
+		return UpdateOutcome.REVIEW_OPENED;
+	}
+
+	private String getModpackName() {
+		return apply.modpackName();
+	}
+
+	Outcome commit(ModpackApply.Prepared approved, ModpackApply.RestartMode mode, UpdateType deferredRestart, Predicate<Throwable> quiet) {
+		try {
+			ModpackApply.Applied applied = apply.apply(approved);
+			ModpackApply.RestartPlan restart = apply.restartPlan(applied, mode);
+			if (restart.demand() == RestartDemand.NONE) return new Outcome(Result.NO_RESTART, applied);
+			if (!applied.changelogs().changedOrRemovedPaths().isEmpty()) SessionUpdateState.markAppliedContentNotLoaded();
+			LOGGER.info("Update applied with in-game restart demand {}; asking the player to restart", restart.demand());
+			LOGGER.info("Restart required because: {}", String.join(", ", restart.reasonDescriptions()));
+			ScreenManager.restart(restart.type(), applied.changelogs());
+			return new Outcome(Result.RESTART_ASKED, applied);
+		} catch (UpdateDeferredException e) {
+			UpdateRecovery.handoffToHelper(e);
+			if (!quiet.test(e)) new ReLauncher(deferredRestart, apply.lastChangelogs()).restart(false);
+			return new Outcome(Result.DEFERRED, null);
+		} catch (MissingGenerationContentException e) {
+			try {
+				BootRecovery.forgetUnresolvableModpack(storage, e);
+				return new Outcome(Result.FORGOTTEN, null);
+			} catch (IOException recoveryFailure) {
+				recoveryFailure.addSuppressed(e);
+				fail(recoveryFailure, quiet);
+				return new Outcome(Result.FAILED, null);
+			}
+		} catch (Exception e) {
+			fail(e, quiet);
+			return new Outcome(Result.FAILED, null);
+		}
+	}
+
+	boolean confirm(ModpackApply.Prepared prepared, String modpackName, Runnable onConfirm, Runnable onCancel) throws IOException {
+		AtomicBoolean armed = new AtomicBoolean(true);
+		return ScreenManager.preview(apply.previewPayload(prepared, modpackName, review.reviewConsent(), () -> {
+			if (!armed.compareAndSet(true, false)) return;
+			executor().execute(() -> {
+				if (!apply.isCurrent(prepared)) return;
+				onConfirm.run();
+			});
+		}, onCancel));
+	}
+
+	private void inGame(Runnable released, Body body) {
+		executor().execute(() -> {
+			try {
+				body.run();
+			} catch (Exception e) {
+				close();
+				if (released != null) ScreenManager.clientThread(released);
+				if (!apply.isCancelled()) showUpdateFailure(e);
+			}
+		});
+	}
+
+	private void closeAndRelease(Runnable released) {
+		close();
+		if (released != null) ScreenManager.clientThread(released);
+	}
+
+	private void fail(Exception e, Predicate<Throwable> quiet) {
+		if (quiet.test(e)) LOGGER.info("Modpack apply was aborted by the player");
+		else showUpdateFailure(e);
 	}
 
 	/**
 	 * The launch apply harness: a deferred transaction takes the launch deferred restart, missing generation content
 	 * forgets the pack through the shared boot recovery instead of a launch failure, a failure goes to the launch
-	 * failure handling, and every exit closes through the launch close handling.
+	 * failure handling, and every exit hot-loads the active projection and closes.
 	 */
-	private void runReviewedFlow(ApplyFlow flow, FlowBody body) {
+	private void runAtLaunch(Body body) {
 		try {
 			body.run();
 			apply.reconcileStaging();
 		} catch (UpdateDeferredException e) {
 			UpdateRecovery.handoffToHelper(e);
-			flow.deferredRestart().run();
+			new ReLauncher(UpdateType.UPDATE, apply.lastChangelogs()).restart(true);
 		} catch (MissingGenerationContentException e) {
 			try {
 				BootRecovery.forgetUnresolvableModpack(storage, e);
 			} catch (IOException recoveryFailure) {
 				recoveryFailure.addSuppressed(e);
-				flow.failed().accept(recoveryFailure);
+				PreloadErrors.error(LOGGER, LAUNCH_FAILURE, recoveryFailure);
 			}
 		} catch (Exception e) {
-			flow.failed().accept(e);
+			PreloadErrors.error(LOGGER, LAUNCH_FAILURE, e);
 		} finally {
-			flow.closed().run();
+			try {
+				projectionLoader.loadSelectedActiveProjection();
+			} catch (Exception e) {
+				PreloadErrors.error(LOGGER, "Failed to load the active modpack projection after launch apply", e);
+			}
+			close();
 		}
 	}
 }

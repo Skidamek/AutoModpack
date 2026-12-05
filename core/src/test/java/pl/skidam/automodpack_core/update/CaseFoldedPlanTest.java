@@ -3,7 +3,6 @@ package pl.skidam.automodpack_core.update;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +14,7 @@ import org.junit.jupiter.api.Test;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.generation.ContentRef;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.update.UpdatePlan.*;
 
@@ -117,7 +117,7 @@ class CaseFoldedPlanTest {
 		files.put(new FileKey(Root.GAME_DIR, BEFORE), new FileState(OLD, 9, true));
 		files.put(new FileKey(Root.GAME_DIR, AFTER), new FileState(OLD, 9, true));
 		UpdatePlan plan = UpdatePlanner.planRemoval(new UpdatePlanner.RemovalInput(installed, Map.of(AFTER, new InstanceTree.TrackedFile(Root.GAME_DIR, "", AFTER, player, 9)),
-				files, Set.of(player), null, new ClientConfigJsons.ClientConfigFieldsV3(), UpdatePlanner.Owed.NOTHING,
+				files, Set.of(player), new ClientConfigJsons.ClientConfigFieldsV3(), UpdatePlanner.Owed.NOTHING,
 				Map.of(new FileKey(Root.GAME_DIR, AFTER), new FileKey(Root.GAME_DIR, BEFORE))));
 
 		assertEquals(List.of(new ProjectedFile(Root.GAME_DIR, BEFORE, true, player, 9)), rows(plan, Root.GAME_DIR));
@@ -165,8 +165,8 @@ class CaseFoldedPlanTest {
 	}
 
 	private static OwnershipLedger.Entry entry(String path, String hash, OwnershipLedger.Status status) {
-		TreeSet<OwnershipLedger.Content> hashes = new TreeSet<>(Comparator.comparing(OwnershipLedger.Content::sha1).thenComparingLong(OwnershipLedger.Content::size));
-		hashes.add(new OwnershipLedger.Content(hash, 9));
+		TreeSet<ContentRef> hashes = new TreeSet<>();
+		hashes.add(new ContentRef(hash, 9));
 		return new OwnershipLedger.Entry(path, hashes, new TreeSet<>(Set.of("main")), status);
 	}
 }

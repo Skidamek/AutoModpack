@@ -13,6 +13,7 @@ import pl.skidam.automodpack_core.Environment;
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.loader.PinnedMods;
+import pl.skidam.automodpack_core.modpack.generation.ContentRef;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.ClientStorage;
@@ -67,6 +68,6 @@ final class UnownedLocalMods {
 	private static boolean ownedBy(OwnershipLedger ledger, String relative, UpdatePlan.FileState observed) {
 		if (ledger == null) return false;
 		OwnershipLedger.Entry entry = ledger.entries().get(relative);
-		return entry != null && entry.historicalHashes().contains(new OwnershipLedger.Content(observed.sha1().toLowerCase(Locale.ROOT), observed.size()));
+		return entry != null && entry.historicalHashes().contains(new ContentRef(observed.sha1().toLowerCase(Locale.ROOT), observed.size()));
 	}
 }

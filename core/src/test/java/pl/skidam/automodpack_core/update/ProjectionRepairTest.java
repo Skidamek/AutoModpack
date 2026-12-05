@@ -308,14 +308,14 @@ class ProjectionRepairTest {
 
 			assertTrue(PublicationSweep.restoreFallback(storage));
 			assertTrue(ProjectionAvailability.mustRelaunch(storage, refused));
-			assertFalse(ClientRuntimeStore.readLenient(storage.runtimeFile()).relaunchedTrees.isEmpty());
+			assertFalse(storage.stateFiles().readRuntimeLenient().relaunchedTrees.isEmpty());
 			assertFalse(ProjectionAvailability.mustRelaunch(storage, refused), "the same settled tree does not relaunch again");
 
 			assertNotNull(ProjectionAvailability.loadableModsDirectory(storage.gameDirectory()));
 			ProjectionAvailability.Scan exposed = ProjectionAvailability.scan(storage.gameDirectory());
 			assertTrue(exposed.exposed());
 			assertFalse(ProjectionAvailability.mustRelaunch(storage, exposed));
-			assertTrue(ClientRuntimeStore.readLenient(storage.runtimeFile()).relaunchedTrees.isEmpty(), "a stable boot clears the guard");
+			assertTrue(storage.stateFiles().readRuntimeLenient().relaunchedTrees.isEmpty(), "a stable boot clears the guard");
 		}
 	}
 
@@ -499,17 +499,17 @@ class ProjectionRepairTest {
 		ProjectionAvailability.Scan refused = new ProjectionAvailability.Scan(state, true, false, null);
 		assertTrue(ProjectionAvailability.mustRelaunch(storage, refused));
 		assertFalse(ProjectionAvailability.mustRelaunch(storage, refused), "the same settled tree does not relaunch again");
-		assertFalse(ClientRuntimeStore.readLenient(storage.runtimeFile()).relaunchedTrees.isEmpty());
+		assertFalse(storage.stateFiles().readRuntimeLenient().relaunchedTrees.isEmpty());
 
 		assertFalse(ProjectionAvailability.mustRelaunch(storage, null), "a boot without a directory scan needs none");
-		assertTrue(ClientRuntimeStore.readLenient(storage.runtimeFile()).relaunchedTrees.isEmpty(), "and clears the guard");
+		assertTrue(storage.stateFiles().readRuntimeLenient().relaunchedTrees.isEmpty(), "and clears the guard");
 		assertTrue(ProjectionAvailability.mustRelaunch(storage, refused), "so a later need relaunches");
 
-		ClientRuntimeStore.update(storage.runtimeFile(), runtime -> runtime.relaunchedTrees = List.of("digest:other"));
+		storage.stateFiles().updateRuntime(runtime -> runtime.relaunchedTrees = List.of("digest:other"));
 		assertTrue(ProjectionAvailability.mustRelaunch(storage, refused), "a different tree always relaunches");
 		assertFalse(ProjectionAvailability.mustRelaunch(storage, refused), "that tree is now the one already relaunched into");
 		assertFalse(ProjectionAvailability.mustRelaunch(storage, new ProjectionAvailability.Scan(state, false, true, null)));
-		assertTrue(ClientRuntimeStore.readLenient(storage.runtimeFile()).relaunchedTrees.isEmpty(), "a clean scan clears it");
+		assertTrue(storage.stateFiles().readRuntimeLenient().relaunchedTrees.isEmpty(), "a clean scan clears it");
 	}
 
 	/** R2-3: the guard remembers the trees it already relaunched into, so a repair that alternates between two cannot loop. */

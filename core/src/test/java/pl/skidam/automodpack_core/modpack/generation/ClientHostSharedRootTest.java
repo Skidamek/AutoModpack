@@ -8,7 +8,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.TreeMap;
 
 import org.junit.jupiter.api.Test;
@@ -59,7 +58,7 @@ class ClientHostSharedRootTest {
 		GenerationStore.Publication publication = host.publish(candidate(hostState, "ccccccc", "hosted-bytes"), "root", null);
 
 		ClientStorage other = TestDataRoot.open(tmp.resolve("otherInst"), shared);
-		ClientObjectStore.collectUnreachableObjects(other, Set.of());
+		ClientObjectStore.pruneUnreachableObjects(other);
 		assertTrue(Files.exists(DataRootResolver.objectFile(objects, sha1("hosted-bytes"))));
 		assertTrue(Files.exists(DataRootResolver.objectFile(objects, publication.entry().policySha1())));
 
@@ -78,7 +77,7 @@ class ClientHostSharedRootTest {
 		new GenerationStore(hostState, objects, location(shared, "hostInst"), null).loadCurrent();
 		new GenerationStore(hostState, objects, location(shared, "hostInst"), null).publishRestore(1, "back");
 
-		ClientObjectStore.collectUnreachableObjects(TestDataRoot.open(tmp.resolve("otherInst"), shared), Set.of());
+		ClientObjectStore.pruneUnreachableObjects(TestDataRoot.open(tmp.resolve("otherInst"), shared));
 		assertTrue(Files.exists(DataRootResolver.objectFile(objects, sha1("first-bytes"))));
 	}
 
@@ -131,7 +130,7 @@ class ClientHostSharedRootTest {
 		group.description = "g";
 		group.files = Map.of("config/x.txt", new ModpackJsons.CompleteModpackContentFields.GroupFileFields(String.valueOf(content.length()), false, hash, null));
 		fields.groups = Map.of("main", group);
-		return new ModpackCandidate(GroupManifestValidator.validate(fields), new TreeMap<>(Map.of(hash, new StagedObject(hash, content.length(), staged))), new TreeMap<>(), List.of());
+		return new ModpackCandidate(GroupManifestValidator.validate(fields), new TreeMap<>(Map.of(hash, new StagedObject(hash, content.length(), staged))), List.of());
 	}
 
 	private static String sha1(String s) {

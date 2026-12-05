@@ -26,6 +26,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import pl.skidam.automodpack_core.client.UpdateRecovery;
+import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.update.UpdatePlan.Operation;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
@@ -347,10 +348,12 @@ class UpdateTransactionPhaseJournalTest {
 	@Test
 	void validTransactionStillLoads() throws Exception {
 		Path file = temporaryDirectory.resolve("update-transaction.json");
-		Files.writeString(file, "{\"schemaVersion\":" + UpdateTransaction.CURRENT_SCHEMA_VERSION + ",\"transactionId\":\"t1\",\"purpose\":\"MODPACK_UPDATE\",\"phase\":\"PLANNED\",\"targetPlatform\":\"linux\","
-				+ "\"plan\":{\"modpackId\":\"packaa1\",\"contentToken\":\"" + TOKEN + "\",\"policySha1\":\"" + TOKEN + "\",\"ledgerDigest\":\"" + TOKEN + "\","
+		String plan = "{\"modpackId\":\"packaa1\",\"contentToken\":\"" + TOKEN + "\",\"policySha1\":\"" + TOKEN + "\",\"ledgerDigest\":\"" + TOKEN + "\","
 				+ "\"operations\":[],\"projectedFinalState\":[],\"restartReasons\":[\"SELECTED_MODPACK\"],\"preservations\":[],\"baselineCaptures\":[],\"conflicts\":[],\"generatedCopies\":[],"
-				+ "\"plannedClientConfig\":null,\"consequences\":{\"changes\":[],\"effects\":[]}}}");
+				+ "\"plannedClientConfig\":null,\"consequences\":{\"changes\":[],\"effects\":[]}}";
+		String digest = UpdateTransaction.planDigest(ConfigTools.COMPACT.fromJson(plan, UpdatePlan.class));
+		Files.writeString(file, "{\"schemaVersion\":" + UpdateTransaction.CURRENT_SCHEMA_VERSION + ",\"transactionId\":\"t1\",\"purpose\":\"MODPACK_UPDATE\",\"phase\":\"PLANNED\",\"targetPlatform\":\"linux\","
+				+ "\"planDigest\":\"" + digest + "\",\"plan\":" + plan + "}");
 
 		UpdateJournal.Cursor cursor = new UpdateJournal(file).read();
 

@@ -12,14 +12,13 @@ import java.util.TreeSet;
 import java.util.function.BiConsumer;
 
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
-import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** The served content of one generation: every unique (path, bytes) triple. Path is unique within a group, not across exclusive groups. */
-public record ContentTree(NavigableMap<String, NavigableSet<ContentFile>> files) {
+public record ContentTree(NavigableMap<String, NavigableSet<ContentRef>> files) {
 	private static final String TOKEN_DOMAIN = "automodpack-content-v1";
-	private static final NavigableSet<ContentFile> NO_FILES = Collections.unmodifiableNavigableSet(new TreeSet<>());
+	private static final NavigableSet<ContentRef> NO_FILES = Collections.unmodifiableNavigableSet(new TreeSet<>());
 	public ContentTree {
-		TreeMap<String, NavigableSet<ContentFile>> copy = new TreeMap<>();
+		TreeMap<String, NavigableSet<ContentRef>> copy = new TreeMap<>();
 		if (files != null) for (var entry : files.entrySet()) {
 			if (entry.getValue() == null || entry.getValue().isEmpty()) continue;
 			copy.put(entry.getKey(), Collections.unmodifiableNavigableSet(new TreeSet<>(entry.getValue())));
@@ -27,23 +26,10 @@ public record ContentTree(NavigableMap<String, NavigableSet<ContentFile>> files)
 		files = Collections.unmodifiableNavigableMap(copy);
 	}
 
-	public record ContentFile(String sha1, long size) implements Comparable<ContentFile> {
-		public ContentFile {
-			if (!HashUtils.isCanonicalSha1(sha1)) throw new IllegalArgumentException("Invalid content SHA-1: " + sha1);
-			if (size < 0) throw new IllegalArgumentException("Negative content size for " + sha1);
-		}
-
-		@Override
-		public int compareTo(ContentFile other) {
-			int order = sha1.compareTo(other.sha1);
-			return order != 0 ? order : Long.compare(size, other.size);
-		}
-	}
-
 	/** Number of unique (path, sha1, size) triples. */
 	public int size() {
 		int count = 0;
-		for (NavigableSet<ContentFile> variants : files.values()) count += variants.size();
+		for (NavigableSet<ContentRef> variants : files.values()) count += variants.size();
 		return count;
 	}
 
@@ -54,18 +40,18 @@ public record ContentTree(NavigableMap<String, NavigableSet<ContentFile>> files)
 		return encoder.sha1();
 	}
 
-	public void forEach(BiConsumer<String, ContentFile> consumer) {
-		for (var entry : files.entrySet()) for (ContentFile file : entry.getValue()) consumer.accept(entry.getKey(), file);
+	public void forEach(BiConsumer<String, ContentRef> consumer) {
+		for (var entry : files.entrySet()) for (ContentRef file : entry.getValue()) consumer.accept(entry.getKey(), file);
 	}
 
 	public Set<String> objectHashes() {
 		TreeSet<String> hashes = new TreeSet<>();
-		for (NavigableSet<ContentFile> variants : files.values()) for (ContentFile file : variants) hashes.add(file.sha1());
+		for (NavigableSet<ContentRef> variants : files.values()) for (ContentRef file : variants) hashes.add(file.sha1());
 		return hashes;
 	}
 
-	public NavigableSet<ContentFile> filesAt(String path) {
-		NavigableSet<ContentFile> variants = files.get(path);
+	public NavigableSet<ContentRef> filesAt(String path) {
+		NavigableSet<ContentRef> variants = files.get(path);
 		return variants == null ? NO_FILES : variants;
 	}
 
@@ -80,16 +66,16 @@ public record ContentTree(NavigableMap<String, NavigableSet<ContentFile>> files)
 		paths.addAll(files.keySet());
 		paths.addAll(after.files.keySet());
 		for (String path : paths) {
-			NavigableSet<ContentFile> before = filesAt(path);
-			NavigableSet<ContentFile> next = after.filesAt(path);
+			NavigableSet<ContentRef> before = filesAt(path);
+			NavigableSet<ContentRef> next = after.filesAt(path);
 			if (before.size() == 1 && next.size() == 1 && !before.first().equals(next.first())) {
-				ContentFile oldFile = before.first();
-				ContentFile newFile = next.first();
+				ContentRef oldFile = before.first();
+				ContentRef newFile = next.first();
 				changes.add(new JournalEntry.Change(path, oldFile.sha1(), oldFile.size(), newFile.sha1(), newFile.size()));
 				continue;
 			}
-			for (ContentFile oldFile : before) if (!next.contains(oldFile)) changes.add(JournalEntry.Change.removed(path, oldFile.sha1(), oldFile.size()));
-			for (ContentFile newFile : next) if (!before.contains(newFile)) changes.add(JournalEntry.Change.added(path, newFile.sha1(), newFile.size()));
+			for (ContentRef oldFile : before) if (!next.contains(oldFile)) changes.add(JournalEntry.Change.removed(path, oldFile.sha1(), oldFile.size()));
+			for (ContentRef newFile : next) if (!before.contains(newFile)) changes.add(JournalEntry.Change.added(path, newFile.sha1(), newFile.size()));
 		}
 		return changes;
 	}
@@ -98,7 +84,7 @@ public record ContentTree(NavigableMap<String, NavigableSet<ContentFile>> files)
 		Objects.requireNonNull(manifest, "manifest");
 		Builder builder = builder();
 		for (var group : manifest.groups().entrySet()) {
-			for (var file : group.getValue().files().entrySet()) builder.add(file.getKey(), new ContentFile(file.getValue().sha1(), file.getValue().size()));
+			for (var file : group.getValue().files().entrySet()) builder.add(file.getKey(), new ContentRef(file.getValue().sha1(), file.getValue().size()));
 		}
 		return builder.build();
 	}
@@ -117,9 +103,9 @@ public record ContentTree(NavigableMap<String, NavigableSet<ContentFile>> files)
 	}
 
 	public static final class Builder {
-		private final TreeMap<String, TreeSet<ContentFile>> files = new TreeMap<>();
+		private final TreeMap<String, TreeSet<ContentRef>> files = new TreeMap<>();
 
-		public Builder add(String path, ContentFile file) {
+		public Builder add(String path, ContentRef file) {
 			files.computeIfAbsent(path, ignored -> new TreeSet<>()).add(file);
 			return this;
 		}
@@ -127,25 +113,25 @@ public record ContentTree(NavigableMap<String, NavigableSet<ContentFile>> files)
 		public Builder apply(JournalEntry.Change change) {
 			Objects.requireNonNull(change, "change");
 			return switch (change.kind()) {
-				case ADDED -> add(change.path(), new ContentFile(change.toSha1(), change.toSize()));
+				case ADDED -> add(change.path(), new ContentRef(change.toSha1(), change.toSize()));
 				case REMOVED -> remove(change.path(), change.fromSha1(), change.fromSize());
 				case CHANGED -> {
 					remove(change.path(), change.fromSha1(), change.fromSize());
-					add(change.path(), new ContentFile(change.toSha1(), change.toSize()));
+					add(change.path(), new ContentRef(change.toSha1(), change.toSize()));
 					yield this;
 				}
 			};
 		}
 
 		public ContentTree build() {
-			TreeMap<String, NavigableSet<ContentFile>> snapshot = new TreeMap<>();
+			TreeMap<String, NavigableSet<ContentRef>> snapshot = new TreeMap<>();
 			for (var entry : files.entrySet()) snapshot.put(entry.getKey(), entry.getValue());
 			return new ContentTree(snapshot);
 		}
 
 		private Builder remove(String path, String sha1, long size) {
-			TreeSet<ContentFile> variants = files.get(path);
-			ContentFile file = new ContentFile(sha1, size);
+			TreeSet<ContentRef> variants = files.get(path);
+			ContentRef file = new ContentRef(sha1, size);
 			if (variants == null || !variants.remove(file)) throw new IllegalArgumentException("Journal change removes missing content for path '" + path + "'");
 			if (variants.isEmpty()) files.remove(path);
 			return this;

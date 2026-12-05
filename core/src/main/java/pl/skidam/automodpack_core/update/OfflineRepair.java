@@ -24,6 +24,7 @@ import java.util.stream.Stream;
 
 import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.config.ConfigTools;
+import pl.skidam.automodpack_core.modpack.generation.ContentRef;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
@@ -220,7 +221,7 @@ public final class OfflineRepair {
 			if (source == null) continue;
 			assertPinned(request, pinned);
 			FileTrees.requireNoSymbolicLinkDescendants(storage.objectsDirectory(), expected.path(), "Repair object path");
-			if (VerifiedFileTransfer.copyAtomicImmutable(source, expected.path(), expected.content().size(), expected.content().hash(), fileCache)) repairedCas++;
+			if (VerifiedFileTransfer.copyAtomicImmutable(source, expected.path(), expected.content().size(), expected.content().sha1(), fileCache)) repairedCas++;
 		}
 
 		Analysis withRepairedCas = analyze(request, fileCache);
@@ -229,7 +230,7 @@ public final class OfflineRepair {
 		for (Expected expected : withRepairedCas.expected().values().stream().filter(value -> value.place() != Place.CAS).sorted(Expected.ORDER).toList()) {
 			Observation observation = withRepairedCas.observations().get(expected.path());
 			if (matches(observation, expected.content()) || observation != null && observation.unsupported()) continue;
-			Path object = storage.objectFile(expected.content().hash()).normalize();
+			Path object = storage.objectFile(expected.content().sha1()).normalize();
 			Observation objectObservation = withRepairedCas.observations().get(object);
 			if (!matches(objectObservation, expected.content())) continue;
 			assertPinned(request, pinned);
@@ -237,9 +238,9 @@ public final class OfflineRepair {
 			FileTrees.requireNoSymbolicLinkDescendants(expected.root(), expected.path(), "Repair path", trust,
 					trust == FileTrees.RootTrust.PLAYER_CONFIGURED ? storage.playerRedirects() : Set.of());
 			boolean repaired = expected.place() == Place.PROJECTION
-					? VerifiedFileTransfer.linkAtomic(object, expected.path(), expected.content().size(), expected.content().hash(), fileCache)
-					: VerifiedFileTransfer.copyAtomic(object, expected.path(), expected.content().size(), expected.content().hash(), fileCache);
-			if (expected.place() == Place.PROJECTION) fileCache.overwriteCache(expected.path(), expected.content().hash());
+					? VerifiedFileTransfer.linkAtomic(object, expected.path(), expected.content().size(), expected.content().sha1(), fileCache)
+					: VerifiedFileTransfer.copyAtomic(object, expected.path(), expected.content().size(), expected.content().sha1(), fileCache);
+			if (expected.place() == Place.PROJECTION) fileCache.overwriteCache(expected.path(), expected.content().sha1());
 			if (repaired) repairedFiles++;
 			if (repaired && expected.place() == Place.PROJECTION) projectionRelinked = true;
 		}
@@ -403,19 +404,19 @@ public final class OfflineRepair {
 		Map<String, Observation> overlays = inspectOverlay(modpackId, fileCache, observations, observationsByFileKey);
 		for (var item : request.activeTarget().flatTarget().list.stream().sorted(Comparator.comparing(value -> LogicalPath.normalize(value.file))).toList()) {
 			String logicalPath = LogicalPath.normalize(item.file);
-			Content content = new Content(item.sha1, item.size);
-			addExpected(expected, new Expected(Place.CAS, logicalPath, storage.objectsDirectory(), storage.objectFile(content.hash()).normalize(), content));
+			ContentRef content = new ContentRef(item.sha1, item.size);
+			addExpected(expected, new Expected(Place.CAS, logicalPath, storage.objectsDirectory(), storage.objectFile(content.sha1()).normalize(), content));
 			addExpected(expected, new Expected(Place.PROJECTION, logicalPath, storage.activeDirectory(), storage.activePath(logicalPath), content));
 
 			Path livePath = storage.gamePath(logicalPath);
 			if (item.editable) {
 				Observation live = observe(livePath, storage.gameDirectory(), fileCache, observations, observationsByFileKey);
 				if (!matches(live, content))
-					editable.put(logicalPath, new EditableResetCandidate(logicalPath, content.hash(), content.size(), live == null ? null : live.hash(), live == null ? -1 : live.size(), live == null));
+					editable.put(logicalPath, new EditableResetCandidate(logicalPath, content.sha1(), content.size(), live == null ? null : live.hash(), live == null ? -1 : live.size(), live == null));
 				Observation overlay = overlays.get(logicalPath);
 				if (overlay != null && !overlay.unsupported())
 					addExpected(expected,
-							new Expected(Place.CAS, logicalPath, storage.objectsDirectory(), storage.objectFile(overlay.hash()).normalize(), new Content(overlay.hash(), overlay.size())));
+							new Expected(Place.CAS, logicalPath, storage.objectsDirectory(), storage.objectFile(overlay.hash()).normalize(), new ContentRef(overlay.hash(), overlay.size())));
 			} else if (!ModpackPathPolicy.isActiveCanonicalMod(logicalPath) || request.forceCopyPaths().contains(logicalPath)) {
 				addExpected(expected, new Expected(Place.LIVE, logicalPath, storage.gameDirectory(), livePath, content));
 			}
@@ -423,11 +424,12 @@ public final class OfflineRepair {
 
 		String selectionDigest = UpdateTransaction.digest(request.activeTarget().selection().intent());
 		GeneratedCopyState generated = GeneratedCopyState.read(storage, modpackId, contentToken, selectionDigest);
-		for (GeneratedCopyState.Entry entry : generated.entries()) {
-			Content content = new Content(entry.sha1(), entry.size());
-			addExpected(expected, new Expected(Place.CAS, entry.logicalPath(), storage.objectsDirectory(), storage.objectFile(content.hash()).normalize(), content));
-			Path live = storage.gamePath(entry.logicalPath());
-			addExpected(expected, new Expected(Place.GENERATED_COPY, entry.logicalPath(), storage.gameDirectory(), live, content));
+		if (generated.hasBundle()) {
+			String logicalPath = ModpackPathPolicy.generatedBundlePath();
+			ContentRef content = new ContentRef(generated.bundleSha1(), generated.bundleSize());
+			addExpected(expected, new Expected(Place.CAS, logicalPath, storage.objectsDirectory(), storage.objectFile(content.sha1()).normalize(), content));
+			Path live = storage.gamePath(logicalPath);
+			addExpected(expected, new Expected(Place.GENERATED_COPY, logicalPath, storage.gameDirectory(), live, content));
 		}
 
 		Set<String> ownedLiveMods = new TreeSet<>();
@@ -445,9 +447,9 @@ public final class OfflineRepair {
 		// Twins recorded under both paths share one Observation, so the distinct view is the honest source list and
 		// direct-hash receipt: one entry per file actually hashed, not one per path that saw the hash.
 		List<Observation> hashed = observations.values().stream().filter(observation -> !observation.unsupported()).distinct().toList();
-		Map<Content, List<Path>> sources = new HashMap<>();
+		Map<ContentRef, List<Path>> sources = new HashMap<>();
 		for (Observation observation : hashed)
-			sources.computeIfAbsent(new Content(observation.hash(), observation.size()), ignoredContent -> new ArrayList<>()).add(observation.path());
+			sources.computeIfAbsent(new ContentRef(observation.hash(), observation.size()), ignoredContent -> new ArrayList<>()).add(observation.path());
 		for (List<Path> paths : sources.values()) paths.sort(Comparator.comparing(Path::toString));
 		List<Finding> findings = new ArrayList<>();
 		for (Expected value : expected.values()) {
@@ -455,7 +457,7 @@ public final class OfflineRepair {
 			if (matches(observation, value.content())) continue;
 			Condition condition = observation == null ? Condition.MISSING : observation.unsupported() ? Condition.UNSUPPORTED_PATH : Condition.DAMAGED;
 			boolean repairable = condition != Condition.UNSUPPORTED_PATH && sources.getOrDefault(value.content(), List.of()).stream().anyMatch(path -> !path.equals(value.path()));
-			findings.add(new Finding(value.place(), value.logicalPath(), value.content().hash(), value.content().size(), condition,
+			findings.add(new Finding(value.place(), value.logicalPath(), value.content().sha1(), value.content().size(), condition,
 					observation == null || observation.unsupported() ? null : observation.hash(), observation == null || observation.unsupported() ? -1 : observation.size(), repairable));
 		}
 		List<EditableResetCandidate> editableCandidates = editable.values().stream().sorted(EDITABLE_ORDER).toList();
@@ -509,7 +511,7 @@ public final class OfflineRepair {
 			Path path = storage.gamePath(logicalPath);
 			if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue;
 			Observation observation = observe(path.toAbsolutePath().normalize(), storage.gameDirectory(), fileCache, observations, observationsByFileKey);
-			if (observation != null && !observation.unsupported() && entry.historicalHashes().contains(new OwnershipLedger.Content(observation.hash(), observation.size())))
+			if (observation != null && !observation.unsupported() && entry.historicalHashes().contains(new ContentRef(observation.hash(), observation.size())))
 				tombstoned.add(logicalPath);
 		}
 		return List.copyOf(tombstoned);
@@ -588,11 +590,11 @@ public final class OfflineRepair {
 			throw new IOException("Active repair identity changed after preparation");
 	}
 
-	private static Path verifiedSource(Collection<Path> candidates, Path target, Content content, FileCache fileCache) throws IOException {
+	private static Path verifiedSource(Collection<Path> candidates, Path target, ContentRef content, FileCache fileCache) throws IOException {
 		for (Path candidate : candidates) {
 			if (candidate.equals(target) || !Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(candidate)) continue;
 			String hash = fileCache.hash(candidate);
-			if (content.hash().equals(hash) && Files.size(candidate) == content.size()) return candidate;
+			if (content.sha1().equals(hash) && Files.size(candidate) == content.size()) return candidate;
 		}
 		return null;
 	}
@@ -602,24 +604,17 @@ public final class OfflineRepair {
 		if (previous != null && !previous.content().equals(candidate.content())) throw new IOException("Repair graph expects conflicting content at " + candidate.path());
 	}
 
-	private static boolean matches(Observation observation, Content content) {
-		return observation != null && !observation.unsupported() && observation.size() == content.size() && observation.hash().equals(content.hash());
+	private static boolean matches(Observation observation, ContentRef content) {
+		return observation != null && !observation.unsupported() && observation.size() == content.size() && observation.hash().equals(content.sha1());
 	}
 
-	private static Map<Content, List<Path>> immutableSources(Map<Content, List<Path>> values) {
-		Map<Content, List<Path>> result = new HashMap<>();
+	private static Map<ContentRef, List<Path>> immutableSources(Map<ContentRef, List<Path>> values) {
+		Map<ContentRef, List<Path>> result = new HashMap<>();
 		values.forEach((content, paths) -> result.put(content, List.copyOf(paths)));
 		return Map.copyOf(result);
 	}
 
-	private record Content(String hash, long size) {
-		private Content {
-			hash = HashUtils.normalizeSha1(hash);
-			if (size < 0) throw new IllegalArgumentException("Repair content size is invalid");
-		}
-	}
-
-	private record Expected(Place place, String logicalPath, Path root, Path path, Content content) {
+	private record Expected(Place place, String logicalPath, Path root, Path path, ContentRef content) {
 		private static final Comparator<Expected> ORDER = Comparator.comparing((Expected value) -> value.place().ordinal()).thenComparing(Expected::logicalPath);
 		private Expected {
 			logicalPath = LogicalPath.normalize(logicalPath);
@@ -635,7 +630,7 @@ public final class OfflineRepair {
 		}
 	}
 
-	private record Analysis(Prepared prepared, Map<Path, Expected> expected, Map<Path, Observation> observations, Map<Content, List<Path>> sources) {}
+	private record Analysis(Prepared prepared, Map<Path, Expected> expected, Map<Path, Observation> observations, Map<ContentRef, List<Path>> sources) {}
 
 	private record RepairCounts(long casObjects, long materializedFiles) {}
 }

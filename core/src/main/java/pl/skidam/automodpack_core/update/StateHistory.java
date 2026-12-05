@@ -82,51 +82,12 @@ public final class StateHistory {
 
 		/** The entry's change set in the shared browser model. */
 		public ChangeSet changes() {
-			return changeSet(diffs, false);
+			return toChangeSet(diffs, null);
 		}
 
 		/** Every file of this entry's tree, with changed files keeping their diff kind and the rest marked kept. */
 		public ChangeSet allFiles() {
-			return changeSet(diffs, true);
-		}
-
-		private ChangeSet changeSet(List<FileDiff> source, boolean wholeTree) {
-			Map<Key, FileDiff> byKey = new HashMap<>();
-			for (FileDiff diff : source) {
-				TrackedFile side = diff.after() == null ? diff.before() : diff.after();
-				if (side != null) byKey.put(side.key(), diff);
-			}
-			List<ChangeSet.Change> changes = new ArrayList<>();
-			if (wholeTree) {
-				for (TrackedFile file : tree.files()) {
-					FileDiff diff = byKey.get(file.key());
-					changes.add(change(file, diff, diff == null ? ChangeSet.Kind.PRESERVED : changeKind(diff.kind())));
-				}
-				return ChangeSet.of(changes);
-			}
-			for (FileDiff diff : source) {
-				TrackedFile side = diff.after() == null ? diff.before() : diff.after();
-				if (side != null) changes.add(change(side, diff, changeKind(diff.kind())));
-			}
-			return ChangeSet.of(changes);
-		}
-
-		private static ChangeSet.Change change(TrackedFile file, FileDiff diff, ChangeSet.Kind kind) {
-			TrackedFile before = diff == null ? null : diff.before();
-			TrackedFile after = diff == null ? file : diff.after();
-			TrackedFile present = after == null ? before : after;
-			String location = present.root().name() + (present.overlayPackId().isEmpty() ? "" : ":" + present.overlayPackId());
-			ChangeSet.Occurrence occurrence = new ChangeSet.Occurrence(location, present.path(), present.size(), before == null ? null : before.size(),
-					before == null ? null : before.sha1(), after == null ? null : after.sha1(), null, List.of(), List.of());
-			return new ChangeSet.Change(present.path(), kind, List.of(occurrence));
-		}
-
-		private static ChangeSet.Kind changeKind(JournalEntry.Change.Kind kind) {
-			return switch (kind) {
-				case ADDED -> ChangeSet.Kind.ADDED;
-				case REMOVED -> ChangeSet.Kind.REMOVED;
-				case CHANGED -> ChangeSet.Kind.MODIFIED;
-			};
+			return toChangeSet(diffs, tree);
 		}
 	}
 
@@ -135,10 +96,6 @@ public final class StateHistory {
 			Objects.requireNonNull(changes, "checkout changes");
 			Objects.requireNonNull(restartDemand, "restart demand");
 		}
-	}
-
-	public static List<Snapshot> entries(ClientStorage storage) throws IOException {
-		return ClientStorageMutation.run(storage, () -> ClientStateJournal.open(storage).entries());
 	}
 
 	static Set<String> referencedModpackIdsLocked(ClientStorage storage) throws IOException {
@@ -155,22 +112,17 @@ public final class StateHistory {
 		return ClientStorageMutation.run(storage, () -> {
 			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 				ClientStateJournal journal = ClientStateJournal.open(storage);
-				Map<Long, InstanceTree> trees = new HashMap<>();
 				Set<Key> extra = new TreeSet<>(Key.ORDER);
-				for (Snapshot snapshot : journal.entries()) {
-					InstanceTree tree = snapshot.tree();
-					trees.put(snapshot.seq(), tree);
-					extra.addAll(tree.keys());
-				}
+				for (Snapshot snapshot : journal.entries()) extra.addAll(snapshot.tree().keys());
 				InstanceTree live = InstanceTree.observe(storage, extra, cache);
 				Map<String, Set<String>> packVersions = packVersions(storage);
 				boolean updatePending = Files.exists(storage.transactionFile(), LinkOption.NOFOLLOW_LINKS);
 				ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
 				List<SnapshotView> provisional = new ArrayList<>();
 				Map<String, Boolean> objectKept = new HashMap<>();
+				InstanceTree parent = null;
 				for (Snapshot snapshot : journal.entries()) {
-					InstanceTree tree = trees.get(snapshot.seq());
-					InstanceTree parent = snapshot.parentSeq() == ClientStateJournal.NO_PARENT ? null : trees.get(snapshot.parentSeq());
+					InstanceTree tree = snapshot.tree();
 					long treeBytes = 0;
 					long missingObjects = 0;
 					Set<String> counted = new HashSet<>();
@@ -181,6 +133,7 @@ public final class StateHistory {
 					boolean syncOff = active != null && active.detached && Objects.equals(active.modpackId, snapshot.modpackId());
 					provisional.add(new SnapshotView(snapshot, tree, diff(parent, tree, packVersions, snapshot.kind() != Kind.INSTALL),
 							Restorability.READY, diff(live, tree, packVersions, false), missingObjects, treeBytes, syncOff));
+					parent = tree;
 				}
 				// Exactly one entry is Current: the newest one whose tree still matches the running instance.
 				int current = -1;
@@ -224,7 +177,7 @@ public final class StateHistory {
 		Map<String, Set<String>> versions = new HashMap<>();
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
 		for (String modpackId : generations.installedPackIds()) {
-			for (JournalEntry entry : new JournalMirror(storage).entries(modpackId)) {
+			for (JournalEntry entry : generations.journalEntries(modpackId)) {
 				try {
 					ContentTree.fromManifest(generations.policyDocument(entry.policySha1()))
 							.forEach((path, file) -> versions.computeIfAbsent(LogicalPath.normalize(path), ignored -> new HashSet<>()).add(HashUtils.normalizeSha1(file.sha1())));
@@ -236,30 +189,74 @@ public final class StateHistory {
 		return versions;
 	}
 
-	static List<FileDiff> diff(InstanceTree parent, InstanceTree current, Map<String, Set<String>> packVersions, boolean labelBroughtBack) {
-		Map<Key, TrackedFile> before = new HashMap<>();
-		if (parent != null) for (TrackedFile file : parent.files()) before.put(file.key(), file);
-		Map<Key, TrackedFile> after = new HashMap<>();
-		for (TrackedFile file : current.files()) after.put(file.key(), file);
+	private static Map<Key, TrackedFile> filesByKey(InstanceTree tree) {
+		Map<Key, TrackedFile> files = new HashMap<>();
+		if (tree != null) for (TrackedFile file : tree.files()) files.put(file.key(), file);
+		return files;
+	}
+
+	private static Set<Key> keyUnion(Map<Key, TrackedFile> before, Map<Key, TrackedFile> after) {
 		Set<Key> keys = new TreeSet<>(Key.ORDER);
 		keys.addAll(before.keySet());
 		keys.addAll(after.keySet());
+		return keys;
+	}
+
+	private static boolean sameContents(TrackedFile before, TrackedFile after) {
+		return before != null && after != null && before.sha1().equals(after.sha1()) && before.size() == after.size();
+	}
+
+	private static ChangeSet.Change changeOf(TrackedFile before, TrackedFile after, ChangeSet.Kind kind) {
+		TrackedFile present = after == null ? before : after;
+		String location = present.root().name() + (present.overlayPackId().isEmpty() ? "" : ":" + present.overlayPackId());
+		ChangeSet.Occurrence occurrence = new ChangeSet.Occurrence(location, present.path(), present.size(), before == null ? null : before.size(),
+				before == null ? null : before.sha1(), after == null ? null : after.sha1(), null, List.of(), List.of());
+		return new ChangeSet.Change(present.path(), kind, List.of(occurrence));
+	}
+
+	private static ChangeSet toChangeSet(List<FileDiff> diffs, InstanceTree wholeTree) {
+		Map<Key, FileDiff> byKey = new HashMap<>();
+		for (FileDiff diff : diffs) {
+			TrackedFile side = diff.after() == null ? diff.before() : diff.after();
+			if (side != null) byKey.put(side.key(), diff);
+		}
+		List<ChangeSet.Change> changes = new ArrayList<>();
+		if (wholeTree != null) {
+			for (TrackedFile file : wholeTree.files()) {
+				FileDiff diff = byKey.get(file.key());
+				changes.add(changeOf(diff == null ? null : diff.before(), diff == null ? file : diff.after(), diff == null ? ChangeSet.Kind.PRESERVED : toChangeSetKind(diff.kind())));
+			}
+		} else {
+			for (FileDiff diff : diffs) {
+				TrackedFile side = diff.after() == null ? diff.before() : diff.after();
+				if (side != null) changes.add(changeOf(diff.before(), diff.after(), toChangeSetKind(diff.kind())));
+			}
+		}
+		return ChangeSet.of(changes);
+	}
+
+	private static ChangeSet.Kind toChangeSetKind(JournalEntry.Change.Kind kind) {
+		return switch (kind) {
+			case ADDED -> ChangeSet.Kind.ADDED;
+			case REMOVED -> ChangeSet.Kind.REMOVED;
+			case CHANGED -> ChangeSet.Kind.MODIFIED;
+		};
+	}
+
+	static List<FileDiff> diff(InstanceTree parent, InstanceTree current, Map<String, Set<String>> packVersions, boolean labelBroughtBack) {
+		Map<Key, TrackedFile> before = filesByKey(parent);
+		Map<Key, TrackedFile> after = filesByKey(current);
 		List<FileDiff> diffs = new ArrayList<>();
-		for (Key key : keys) {
+		for (Key key : keyUnion(before, after)) {
 			TrackedFile left = before.get(key);
 			TrackedFile right = after.get(key);
-			if (left != null && right != null && left.sha1().equals(right.sha1()) && left.size() == right.size()) continue;
+			if (sameContents(left, right)) continue;
 			Set<String> packSha1s = packVersions.getOrDefault(key.path(), Set.of());
 			// The pack moving a path back to content it ships - over a local change or a removal - is the silent sync-back receipt.
 			boolean broughtBack = labelBroughtBack && right != null && packSha1s.contains(right.sha1()) && (left == null || !packSha1s.contains(left.sha1()));
 			diffs.add(new FileDiff(left, right, broughtBack));
 		}
 		return diffs;
-	}
-
-	public static FileGate fileRestoreGate(ClientStorage storage, Root root, String path) throws IOException {
-		if (root != Root.GAME_DIR) return FileGate.NOT_GAME_DIR;
-		return fileRestoreGates(storage, List.of(path)).get(path);
 	}
 
 	/** The gates for many game-directory paths, with the active target read once instead of once per path. */
@@ -383,8 +380,9 @@ public final class StateHistory {
 	public static void forgetOlderThan(ClientStorage storage, long seq) throws IOException {
 		ClientStorageMutation.run(storage, () -> {
 			requireNoPendingUpdate(storage);
-			forgetOlderThanLocked(storage, seq);
-			ClientObjectStore.collectUnreachableObjects(storage, Set.of());
+			ClientStateJournal journal = ClientStateJournal.open(storage);
+			forgetOlderThanLocked(storage, journal, journal.entries(), seq);
+			ClientObjectStore.pruneUnreachableObjects(storage);
 			return null;
 		});
 	}
@@ -415,7 +413,7 @@ public final class StateHistory {
 				while (cutoff > 0 && entries.get(cutoff - 1).createdAt().isAfter(ageFloor)) cutoff--;
 				if (cutoff > 0) {
 					long keepFromSeq = entries.get(cutoff).seq();
-					pruned = forgetOlderThanLocked(storage, keepFromSeq);
+					pruned = forgetOlderThanLocked(storage, journal, entries, keepFromSeq);
 				}
 			}
 			ClientObjectStore.PruneResult collection = ClientObjectStore.pruneUnreachableObjects(storage);
@@ -423,9 +421,7 @@ public final class StateHistory {
 		});
 	}
 
-	private static int forgetOlderThanLocked(ClientStorage storage, long seq) throws IOException {
-		ClientStateJournal journal = ClientStateJournal.open(storage);
-		List<Snapshot> entries = journal.entries();
+	private static int forgetOlderThanLocked(ClientStorage storage, ClientStateJournal journal, List<Snapshot> entries, long seq) throws IOException {
 		List<Snapshot> remaining = entries.stream().filter(entry -> entry.seq() >= seq).toList();
 		if (remaining.isEmpty()) throw new IOException("Forgetting that prefix would leave no snapshots");
 		int pruned = entries.size() - remaining.size();
@@ -447,8 +443,8 @@ public final class StateHistory {
 			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
 				Snapshot snapshot = ClientStateJournal.open(storage).require(seq);
 				InstanceTree tree = snapshot.tree();
-				FileGate gate = fileRestoreGate(storage, root, path);
-				if (gate == FileGate.NOT_GAME_DIR) throw new IOException("Only game-directory files can be restored to their original path");
+				if (root != Root.GAME_DIR) throw new IOException("Only game-directory files can be restored to their original path");
+				FileGate gate = fileRestoreGates(storage, List.of(path)).get(path);
 				if (gate == FileGate.OWNED) throw new IOException("The active modpack still owns " + path);
 				if (gate == FileGate.PROTECTED) throw new IOException("The running AutoModpack jar cannot be restored over");
 				TrackedFile file = requireFile(tree, root, "", path);
@@ -590,26 +586,7 @@ public final class StateHistory {
 	}
 
 	private static ChangeSet changesBetween(InstanceTree before, InstanceTree after) {
-		Map<Key, TrackedFile> oldFiles = new HashMap<>();
-		for (TrackedFile file : before.files()) oldFiles.put(file.key(), file);
-		Map<Key, TrackedFile> newFiles = new HashMap<>();
-		for (TrackedFile file : after.files()) newFiles.put(file.key(), file);
-		Set<Key> keys = new TreeSet<>(Key.ORDER);
-		keys.addAll(oldFiles.keySet());
-		keys.addAll(newFiles.keySet());
-		List<ChangeSet.Change> changes = new ArrayList<>();
-		for (Key key : keys) {
-			TrackedFile oldFile = oldFiles.get(key);
-			TrackedFile newFile = newFiles.get(key);
-			if (oldFile != null && newFile != null && oldFile.sha1().equals(newFile.sha1()) && oldFile.size() == newFile.size()) continue;
-			TrackedFile file = newFile == null ? oldFile : newFile;
-			ChangeSet.Kind kind = oldFile == null ? ChangeSet.Kind.ADDED : newFile == null ? ChangeSet.Kind.REMOVED : ChangeSet.Kind.MODIFIED;
-			String location = file.root().name() + (file.overlayPackId().isEmpty() ? "" : ":" + file.overlayPackId());
-			ChangeSet.Occurrence occurrence = new ChangeSet.Occurrence(location, file.path(), file.size(), oldFile == null ? null : oldFile.size(),
-					oldFile == null ? null : oldFile.sha1(), newFile == null ? null : newFile.sha1(), null, List.of(), List.of());
-			changes.add(new ChangeSet.Change(file.path(), kind, List.of(occurrence)));
-		}
-		return ChangeSet.of(changes);
+		return toChangeSet(diff(before, after, Map.of(), false), null);
 	}
 
 	private static TrackedFile requireFile(InstanceTree tree, Root root, String overlayPackId, String path) throws IOException {

@@ -249,7 +249,7 @@ class ClientGenerationStoreTest {
 		TestPacks.stageGeneration(storage, second);
 		storage.writeActiveState(second);
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
-		List<JournalEntry> entries = new JournalMirror(storage).entries(FIRST_PACK);
+		List<JournalEntry> entries = new ClientGenerationStore(storage).journalEntries(FIRST_PACK);
 
 		PackDocument rollback = generations.document(FIRST_PACK, entries.get(0));
 		PackDocument active = generations.document(FIRST_PACK, entries.get(1));
@@ -434,7 +434,7 @@ class ClientGenerationStoreTest {
 		ConfigTools.writeAtomic(storage.historyHeadFile(FIRST_PACK), head);
 
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
-		List<JournalEntry> entries = new JournalMirror(storage).entries(FIRST_PACK);
+		List<JournalEntry> entries = new ClientGenerationStore(storage).journalEntries(FIRST_PACK);
 		JournalEntry firstEntry = entries.get(0);
 		JournalEntry secondEntry = entries.get(1);
 
@@ -453,7 +453,7 @@ class ClientGenerationStoreTest {
 		TestPacks.stageGeneration(storage, second);
 		storage.writeActiveState(second);
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
-		List<JournalEntry> entries = new JournalMirror(storage).entries(FIRST_PACK);
+		List<JournalEntry> entries = new ClientGenerationStore(storage).journalEntries(FIRST_PACK);
 
 		assertTrue(generations.locallyRestorable(FIRST_PACK, entries.get(0)));
 		assertTrue(generations.locallyRestorable(FIRST_PACK, entries.get(1)));
@@ -774,10 +774,10 @@ class ClientGenerationStoreTest {
 		byte[] overlayObject = "overlay-object".getBytes(StandardCharsets.UTF_8);
 		ClientObjectStore.storeObject(storage, overlayHash, overlayObject);
 		String selectionDigest = HashUtils.sha1("selection".getBytes(StandardCharsets.UTF_8));
-		new GeneratedCopyState(FIRST_PACK, second.contentToken(), selectionDigest, List.of(new GeneratedCopyState.Entry("mods/trimmed.jar", secondHash, Files.size(storage.objectFile(secondHash))))).write(storage);
-		new GeneratedCopyState(FIRST_PACK, third.contentToken(), selectionDigest, List.of(new GeneratedCopyState.Entry("mods/kept.jar", thirdHash, Files.size(storage.objectFile(thirdHash))))).write(storage);
+		new GeneratedCopyState(FIRST_PACK, second.contentToken(), selectionDigest, secondHash, Files.size(storage.objectFile(secondHash))).write(storage);
+		new GeneratedCopyState(FIRST_PACK, third.contentToken(), selectionDigest, thirdHash, Files.size(storage.objectFile(thirdHash))).write(storage);
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
-		List<JournalEntry> entries = new JournalMirror(storage).entries(FIRST_PACK);
+		List<JournalEntry> entries = new ClientGenerationStore(storage).journalEntries(FIRST_PACK);
 		byte[] mirrorBefore = Files.readAllBytes(storage.historyJournalFile(FIRST_PACK));
 		for (JournalEntry entry : entries) assertTrue(generations.locallyRestorable(FIRST_PACK, entry));
 
@@ -822,7 +822,7 @@ class ClientGenerationStoreTest {
 
 		ClientGenerationStore.CompactionResult result = new ClientGenerationStore(storage).compact();
 
-		assertEquals(0, result.collection().after().missingReferencedObjectCount());
+		assertEquals(0, ClientObjectStore.measure(storage).missingReferencedObjectCount());
 		assertTrue(Files.exists(storage.objectFile(second.policySha1())));
 		assertFalse(Files.exists(storage.objectFile(first.policySha1())));
 	}
@@ -900,7 +900,7 @@ class ClientGenerationStoreTest {
 		IOException refused = assertThrows(IOException.class, () -> generations.hosting(FIRST_PACK));
 		assertTrue(refused.getMessage().contains("different generation"));
 
-		ClientObjectStore.collectUnreachableObjects(storage, Set.of());
+		ClientObjectStore.pruneUnreachableObjects(storage);
 		assertTrue(Files.exists(storage.objectFile(installed.policySha1())), "active policy stays pinned after mirror lineage replacement");
 		assertTrue(Files.exists(storage.objectFile(installedHash)), "active content stays pinned after mirror lineage replacement");
 
@@ -908,7 +908,7 @@ class ClientGenerationStoreTest {
 		assertTrue(Files.exists(storage.objectFile(installed.policySha1())), "active policy survives compaction after mirror lineage replacement");
 		assertTrue(Files.exists(storage.objectFile(installedHash)), "active content survives compaction after mirror lineage replacement");
 		assertTrue(Files.exists(storage.objectFile(newLineageHash)), "newest mirror generation stays intact");
-		assertEquals(0, compaction.collection().after().missingReferencedObjectCount());
+		assertEquals(0, ClientObjectStore.measure(storage).missingReferencedObjectCount());
 		assertEquals(installed, generations.activeDocument().orElseThrow());
 	}
 

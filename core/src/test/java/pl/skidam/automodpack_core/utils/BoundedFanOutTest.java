@@ -50,14 +50,18 @@ class BoundedFanOutTest {
 	void theFirstFailureInInputOrderIsRethrownAsThrownAfterStartedTasksFinish() throws Exception {
 		IOException early = new IOException("early");
 		IOException late = new IOException("late");
+		CountDownLatch earlyStarted = new CountDownLatch(1);
 		CountDownLatch lateThrown = new CountDownLatch(1);
 		AtomicInteger finished = new AtomicInteger();
 
 		IOException thrown = assertThrows(IOException.class, () -> BoundedFanOut.map("FanOutTest", 2, List.of(0, 1), value -> {
 			if (value == 1) {
+				// A task not yet started is skipped after a failure, so input 1 fails only once input 0 is running.
+				assertTrue(earlyStarted.await(10, TimeUnit.SECONDS));
 				lateThrown.countDown();
 				throw late;
 			}
+			earlyStarted.countDown();
 			// Input 0 fails only after input 1 already has, so input order, not completion order, decides.
 			assertTrue(lateThrown.await(10, TimeUnit.SECONDS));
 			finished.incrementAndGet();

@@ -14,10 +14,6 @@ public record GroupResolution(String groupId, Status status, NavigableSet<Reason
 		relatedGroups = immutableStrings(relatedGroups);
 	}
 
-	public boolean selected() {
-		return status == Status.SELECTED;
-	}
-
 	private static NavigableSet<Reason> immutableReasons(Collection<Reason> values) {
 		TreeSet<Reason> sorted = new TreeSet<>(Comparator.comparing(Enum::name));
 		if (values != null) sorted.addAll(values);

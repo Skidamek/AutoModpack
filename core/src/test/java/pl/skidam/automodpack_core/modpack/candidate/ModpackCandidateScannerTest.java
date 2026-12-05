@@ -86,7 +86,7 @@ class ModpackCandidateScannerTest {
 	}
 
 	@Test
-	void groupFolderShadowsSyncedSourceAndRecordsProvenance() throws Exception {
+	void groupFolderShadowsSyncedSource() throws Exception {
 		Path server = tempDir.resolve("server");
 		Path groups = tempDir.resolve("groups");
 		Files.createDirectories(server.resolve("config"));
@@ -97,11 +97,8 @@ class ModpackCandidateScannerTest {
 
 		ModpackCandidate candidate = scan(server, groups, Map.of("main", main));
 
-		CandidateProvenance provenance = candidate.provenance().get(ModpackCandidate.provenanceKey("main", "config/example.txt"));
-		assertNotNull(provenance);
-		assertEquals(CandidateSource.SourceKind.GROUP_DIRECTORY, provenance.selectedSource().kind());
-		assertEquals("config/example.txt", provenance.selectedSource().logicalPath());
 		assertEquals("config/example.txt", candidate.manifest().groups().get("main").files().keySet().iterator().next());
+		assertEquals(8, candidate.manifest().groups().get("main").files().get("config/example.txt").size());
 		assertEquals("", candidate.manifest().groups().get("main").category());
 		assertEquals("main", candidate.manifest().toFields().groups.keySet().iterator().next());
 	}

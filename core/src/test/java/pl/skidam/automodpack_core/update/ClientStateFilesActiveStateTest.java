@@ -21,7 +21,7 @@ import pl.skidam.automodpack_core.modpack.group.CategoryPickMode;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 
-class ActivePackPointerTest {
+class ClientStateFilesActiveStateTest {
 	@TempDir
 	Path temporaryDirectory;
 
@@ -43,7 +43,7 @@ class ActivePackPointerTest {
 		});
 
 		ClientStorageJsons.ClientGenerationStateFields state = ConfigTools.readUnique(stateFile, ClientStorageJsons.ClientGenerationStateFields.class, "Client active state",
-				ActivePackPointer::validated).orElse(null);
+				ClientStateFiles::validatedActive).orElse(null);
 
 		assertNotNull(state);
 		assertEquals("abc1234", state.modpackId);
@@ -77,7 +77,7 @@ class ActivePackPointerTest {
 		String converged = Files.readString(stateFile, StandardCharsets.UTF_8);
 		assertFalse(converged.contains("selectedGroups"), converged);
 		assertEquals(state.manifest.groups.keySet(),
-				ConfigTools.readUnique(stateFile, ClientStorageJsons.ClientGenerationStateFields.class, "Client active state", ActivePackPointer::validated).orElseThrow().manifest.groups.keySet());
+				ConfigTools.readUnique(stateFile, ClientStorageJsons.ClientGenerationStateFields.class, "Client active state", ClientStateFiles::validatedActive).orElseThrow().manifest.groups.keySet());
 	}
 
 	/**

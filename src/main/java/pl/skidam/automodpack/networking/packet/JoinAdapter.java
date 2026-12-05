@@ -314,7 +314,15 @@ public final class JoinAdapter {
 			if (alreadyDisconnected) ScreenImpl.multiplayer();
 			return alreadyDisconnected ? LoginUpdateResponse.UPDATE_REQUIRED : LoginUpdateResponse.CONTINUE;
 		}
-		ModpackUpdater updater = new ModpackUpdater(selectedTarget, fetched.connection(), fetched.secret(), storage, fetched.takeTransport(), LoaderServices.modpackLoader());
+		ModpackUpdater updater = new ModpackUpdater(storage, LoaderServices.modpackLoader(), selectedTarget,
+				ModpackUpdater.Source.live(fetched.connection(), fetched.secret(), fetched.takeTransport()));
+		if (verdict.silentCorrection()) {
+			LOGGER.info("Projection files changed outside AutoModpack; writing them back without an update screen");
+			boolean applied = updater.processSilentUpdate();
+			if (applied) return alreadyDisconnected ? LoginUpdateResponse.UPDATE_REQUIRED : LoginUpdateResponse.CONTINUE;
+			if (!alreadyDisconnected) disconnectImmediately(handler);
+			return LoginUpdateResponse.UPDATE_REQUIRED;
+		}
 		if (!alreadyDisconnected) {
 			LOGGER.info("Modpack update required; leaving the connecting screen");
 			ScreenManager.waiting(updater::cancelFromPlayer);
@@ -343,7 +351,8 @@ public final class JoinAdapter {
 		Runnable syncNow = () -> ModpackUpdater.executor().execute(() -> {
 			LOGGER.info("Attaching the detached modpack {} to the server head", selectedTarget.manifest().modpackId());
 			try {
-				ModpackUpdater updater = new ModpackUpdater(selectedTarget, fetched.connection(), fetched.secret(), storage, fetched.takeTransport(), LoaderServices.modpackLoader());
+				ModpackUpdater updater = new ModpackUpdater(storage, LoaderServices.modpackLoader(), selectedTarget,
+						ModpackUpdater.Source.live(fetched.connection(), fetched.secret(), fetched.takeTransport()));
 				if (!alreadyDisconnected) {
 					ScreenManager.waiting(updater::cancelFromPlayer);
 					disconnectImmediately(handler);

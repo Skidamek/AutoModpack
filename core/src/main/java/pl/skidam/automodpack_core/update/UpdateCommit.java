@@ -368,6 +368,7 @@ public final class UpdateCommit {
 			if (locks.isEmpty()) {
 				// Only an owed journal is trimmed; the one that lands whole keeps the plan this run was handed.
 				transaction.plan = reviewed;
+				transaction.planDigest = UpdateTransaction.planDigest(reviewed);
 				track.advance(UpdateTransaction.Phase.COMMITTED);
 				probe.reached(Step.COMMITTED);
 			}
@@ -664,6 +665,7 @@ public final class UpdateCommit {
 			}
 		}
 		transaction.plan = transaction.plan().withOperations(owed);
+		transaction.planDigest = UpdateTransaction.planDigest(transaction.plan);
 		return locks;
 	}
 
@@ -828,7 +830,8 @@ public final class UpdateCommit {
 		if (transaction.purpose == UpdateTransaction.Purpose.MODPACK_UPDATE) {
 			storage.writeActiveState(resolved.document(), resolved.selection().intent());
 		} else if (transaction.purpose == UpdateTransaction.Purpose.MODPACK_REMOVAL) {
-			GeneratedCopyState.removeGeneration(storage, transaction.plan().modpackId(), transaction.plan().packTarget().contentToken());
+			GeneratedCopyState.prune(storage,
+					state -> state.modpackId().equals(transaction.plan().modpackId()) && state.contentToken().equals(transaction.plan().packTarget().contentToken()));
 			storage.clearActiveState();
 		} else {
 			storage.clearActiveState();

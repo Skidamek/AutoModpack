@@ -196,8 +196,9 @@ class OfflineRepairTest {
 		repair.apply(repair.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of())), Set.of("config/settings.json"), Set.of("mods/extra.jar"));
 
 		assertEquals(ClientStateJournal.Kind.REPAIR, ClientStateJournal.open(storage).head().kind());
-		assertTrue(ClientObjectStore.referencedHashes(storage).contains(editedHash));
-		assertTrue(ClientObjectStore.referencedHashes(storage).contains(extraHash));
+		assertEquals(0, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount());
+		assertTrue(Files.exists(storage.objectFile(editedHash)));
+		assertTrue(Files.exists(storage.objectFile(extraHash)));
 	}
 
 	@Test
@@ -275,7 +276,7 @@ class OfflineRepairTest {
 		write(storage.objectFile(hash), expectedBytes);
 		write(storage.activePath("config/settings.json"), expectedBytes);
 		write(storage.gamePath("config/settings.json"), "damaged-live".getBytes(StandardCharsets.UTF_8));
-		List<JournalEntry> journalBefore = new JournalMirror(storage).entries(target.manifest().modpackId());
+		List<JournalEntry> journalBefore = new ClientGenerationStore(storage).journalEntries(target.manifest().modpackId());
 		// The repair request is built the way ClientOfflineRepair builds it: the mirror + CAS + active-state reconstruction.
 		SelectedModpackTarget active = new ClientGenerationStore(storage).readActiveTarget(ClientPlatform.current()).orElseThrow();
 		OfflineRepair repair = new OfflineRepair(storage);
@@ -289,7 +290,7 @@ class OfflineRepairTest {
 		assertTrue(FileIntegrity.matches(storage.activePath("config/settings.json"), expectedBytes.length, hash));
 		assertTrue(storage.isDetached(target.manifest().modpackId()), "repair keeps the pack detached");
 		assertEquals(target.document().contentToken(), storage.readActiveState().contentToken);
-		assertEquals(journalBefore, new JournalMirror(storage).entries(target.manifest().modpackId()), "repair never rewrites the mirror");
+		assertEquals(journalBefore, new ClientGenerationStore(storage).journalEntries(target.manifest().modpackId()), "repair never rewrites the mirror");
 	}
 
 	@Test

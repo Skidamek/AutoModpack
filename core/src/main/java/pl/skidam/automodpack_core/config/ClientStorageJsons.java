@@ -25,7 +25,7 @@ public class ClientStorageJsons {
 		public List<String> relaunchedTrees = List.of();
 		public LoopGuardFields restartLoop = null;
 		public LoopGuardFields stuckTransactionLoop = null;
-		public List<ClientGeneratedCopiesFields> generatedCopies = List.of();
+		public List<ClientGeneratedCopyFields> generatedCopies = List.of();
 		public String standardModsFingerprint = "";
 	}
 
@@ -52,23 +52,15 @@ public class ClientStorageJsons {
 		}
 	}
 
-	public static class ClientGeneratedCopiesIndexFields {
-		public int schemaVersion = 1;
-		public List<ClientGeneratedCopiesFields> states = List.of();
-	}
-
-	public static class ClientGeneratedCopiesFields {
+	/** One generation's generated dependency bundle; an empty {@code bundleSha1} means the generation produced none. */
+	public static class ClientGeneratedCopyFields {
 		public int schemaVersion = 1;
 		public String modpackId = "";
 		public String contentToken = "";
 		public String selectionDigest = "";
-		public List<EntryFields> entries = List.of();
-
-		public static class EntryFields {
-			public String logicalPath = "";
-			public String sha1 = "";
-			public long size = -1;
-		}
+		/** Null only in a record written before the record named the bundle; such a record reads as absent. */
+		public String bundleSha1 = null;
+		public long bundleSize = -1;
 	}
 
 	public static class ClientGenerationStateFields {

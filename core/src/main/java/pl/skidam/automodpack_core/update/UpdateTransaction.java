@@ -3,11 +3,19 @@ package pl.skidam.automodpack_core.update;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
+
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
+import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.GenerationJsons;
 import pl.skidam.automodpack_core.config.SelectionJsons;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
@@ -24,7 +32,9 @@ import pl.skidam.automodpack_core.utils.HashUtils;
  * execution phase is not part of it: {@link UpdateJournal} owns that, one file, one carrier.
  */
 public final class UpdateTransaction {
-	public static final int CURRENT_SCHEMA_VERSION = 3;
+	public static final int CURRENT_SCHEMA_VERSION = 4;
+	/** Schema 3 journals carry no plan digest and still replay exactly as they did before the seal. */
+	public static final int MIN_SUPPORTED_SCHEMA_VERSION = 3;
 
 	public int schemaVersion;
 	public String transactionId;
@@ -34,6 +44,8 @@ public final class UpdateTransaction {
 	public SelectionJsons.SelectionFields expectedPriorSelection;
 	public SelectionJsons.SelectionFields targetSelection;
 	public String overlayDigest;
+	/** The seal of {@link #plan} as written; a new-version journal whose seal does not match its plan is set aside. */
+	public String planDigest;
 	public ClientConfigJsons.ClientConfigFieldsV3 expectedClientConfig;
 	public GenerationJsons.OwnershipLedgerFields ownershipLedger;
 	public GenerationJsons.OwnershipLedgerFields expectedInstalledLedger;
@@ -48,9 +60,17 @@ public final class UpdateTransaction {
 	public UpdateTransaction() {}
 
 	static UpdateTransaction validated(UpdateTransaction transaction) {
-		if (transaction.schemaVersion != CURRENT_SCHEMA_VERSION || transaction.plan == null || transaction.purpose == null)
+		if (transaction.schemaVersion < MIN_SUPPORTED_SCHEMA_VERSION || transaction.schemaVersion > CURRENT_SCHEMA_VERSION || transaction.plan == null || transaction.purpose == null)
 			throw new IllegalArgumentException("Persisted update transaction fields are incomplete");
+		int persistedSchema = transaction.schemaVersion;
 		transaction.plan = transaction.plan.validated();
+		if (persistedSchema >= 4) {
+			if (!HashUtils.isSha1(transaction.planDigest)) throw new IllegalArgumentException("Persisted update transaction carries no plan digest");
+			if (!transaction.planDigest.equalsIgnoreCase(planDigest(transaction.plan))) throw new IllegalArgumentException("Persisted update transaction plan digest does not match its plan");
+		} else {
+			transaction.planDigest = planDigest(transaction.plan);
+		}
+		transaction.schemaVersion = CURRENT_SCHEMA_VERSION;
 		if (transaction.purpose == Purpose.TIMELINE_RESTORE) {
 			if (!HashUtils.isSha1(transaction.restoreTreeSha1) || transaction.restoreSeq == null || transaction.restoreSeq < 1)
 				throw new IllegalArgumentException("Timeline restore transaction is incomplete");
@@ -77,6 +97,7 @@ public final class UpdateTransaction {
 		transaction.expectedClientConfig = plannedAgainst.clientConfig();
 		transaction.expectedInstalledLedger = plannedAgainst.installedLedger();
 		transaction.plan = plan;
+		transaction.planDigest = planDigest(plan);
 		return transaction;
 	}
 
@@ -96,6 +117,7 @@ public final class UpdateTransaction {
 		transaction.restoreSeq = seq;
 		transaction.restoreTreeSha1 = HashUtils.normalizeSha1(treeSha1);
 		transaction.stateKind = ClientStateJournal.Kind.RESTORE.name();
+		transaction.planDigest = planDigest(plan);
 		return transaction;
 	}
 
@@ -111,7 +133,52 @@ public final class UpdateTransaction {
 		transaction.expectedClientConfig = plannedAgainst.clientConfig();
 		transaction.expectedInstalledLedger = plannedAgainst.installedLedger();
 		transaction.plan = plan;
+		transaction.planDigest = planDigest(plan);
 		return transaction;
+	}
+
+	/** The one canonical seal of a durable plan: its persisted shape with object members sorted, so field order cannot change it. */
+	public static String planDigest(UpdatePlan plan) {
+		Objects.requireNonNull(plan, "plan");
+		StringBuilder canonical = new StringBuilder();
+		appendCanonical(JsonParser.parseString(ConfigTools.COMPACT.toJson(plan)), canonical);
+		return HashUtils.sha1(canonical.toString());
+	}
+
+	private static void appendCanonical(JsonElement element, StringBuilder out) {
+		if (element == null || element.isJsonNull()) {
+			out.append("null");
+			return;
+		}
+		if (element.isJsonObject()) {
+			out.append('{');
+			Map<String, JsonElement> sorted = new TreeMap<>();
+			for (Map.Entry<String, JsonElement> entry : element.getAsJsonObject().entrySet()) sorted.put(entry.getKey(), entry.getValue());
+			boolean first = true;
+			for (Map.Entry<String, JsonElement> entry : sorted.entrySet()) {
+				if (!first) out.append(',');
+				first = false;
+				out.append(quote(entry.getKey())).append(':');
+				appendCanonical(entry.getValue(), out);
+			}
+			out.append('}');
+			return;
+		}
+		if (element.isJsonArray()) {
+			out.append('[');
+			JsonArray array = element.getAsJsonArray();
+			for (int index = 0; index < array.size(); index++) {
+				if (index > 0) out.append(',');
+				appendCanonical(array.get(index), out);
+			}
+			out.append(']');
+			return;
+		}
+		out.append(element.toString());
+	}
+
+	private static String quote(String value) {
+		return new JsonPrimitive(value).toString();
 	}
 
 	/** The pending work must be able to rebuild its target generation offline, so every transaction carries its target's exact ledger. */

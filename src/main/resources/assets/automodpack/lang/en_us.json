@@ -489,6 +489,7 @@
   "automodpack.stateHistory.event.REMOVAL": "%s removed",
   "automodpack.stateHistory.event.DEACTIVATION": "%s deactivated",
   "automodpack.stateHistory.event.REPAIR": "%s repaired files",
+  "automodpack.stateHistory.event.SYNC_BACK": "%s put back changed files",
   "automodpack.stateHistory.event.FILE_RESTORE": "%s restored a file",
   "automodpack.stateHistory.event.LIVE": "%s changed outside AutoModpack",
   "automodpack.stateHistory.event.beforeUpdate": "Before %s update",

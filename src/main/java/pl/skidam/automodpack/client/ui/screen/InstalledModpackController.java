@@ -35,7 +35,6 @@ import pl.skidam.automodpack_core.client.ModpackSync;
 import pl.skidam.automodpack_core.client.ModpackUpdater;
 import pl.skidam.automodpack_core.client.ReLauncher;
 import pl.skidam.automodpack_core.client.SessionUpdateState;
-import pl.skidam.automodpack_core.client.SwitchFlow;
 import pl.skidam.automodpack_core.client.UpdateRecovery;
 import pl.skidam.automodpack_core.client.UpdateType;
 import pl.skidam.automodpack_core.config.ClientStorageJsons;
@@ -118,7 +117,7 @@ final class InstalledModpackController {
 			// The prior is read before the desire lands: legacy pointers fall back to this store for their applied selection.
 			SelectionIntent applied = appliedSelection(record.manifest().modpackId());
 			storage.selections().put(record.manifest().modpackId(), target);
-			SwitchFlow.start(storage, record, applied, target, modpackName, released, LoaderServices.modpackLoader());
+			ModpackUpdater.switchInstalled(storage, record, applied, target, modpackName, released, LoaderServices.modpackLoader());
 		} catch (IOException e) {
 			released.run();
 			failure(e, "automodpack.error.update", FailureCategory.UPDATE);
@@ -310,7 +309,8 @@ final class InstalledModpackController {
 						releaseOnClient(() -> completed.accept(true));
 						return;
 					}
-					updater = new ModpackUpdater(target, fetched.connection(), fetched.secret(), storage, fetched.takeTransport(), LoaderServices.modpackLoader());
+					updater = new ModpackUpdater(storage, LoaderServices.modpackLoader(), target,
+							ModpackUpdater.Source.live(fetched.connection(), fetched.secret(), fetched.takeTransport()));
 				}
 				// An explicitly requested sync ends attached whatever it had to do; for an attached pack both clears are no-ops.
 				updater.requestAttach();
@@ -385,7 +385,7 @@ final class InstalledModpackController {
 		try {
 			SelectionIntent desired = storage.selections().get(pack.modpackId()).orElse(null);
 			SelectionIntent targetSelection = desired == null ? SelectionIntent.DEFAULTS : desired;
-			SwitchFlow.start(storage, pack.record(), appliedSelection(pack.modpackId()), targetSelection, pack.name(), released, LoaderServices.modpackLoader());
+			ModpackUpdater.switchInstalled(storage, pack.record(), appliedSelection(pack.modpackId()), targetSelection, pack.name(), released, LoaderServices.modpackLoader());
 		} catch (IOException | RuntimeException e) {
 			released.run();
 			failure(e, "automodpack.error.corruptState", FailureCategory.CORRUPT_STATE);
@@ -452,7 +452,7 @@ final class InstalledModpackController {
 	private void removeActive(InstalledPacks.Pack pack, boolean deactivation, Runnable released, Runnable removed) {
 		ModpackUpdater updater;
 		try {
-			updater = new ModpackUpdater(null, null, storage, LoaderServices.modpackLoader());
+			updater = new ModpackUpdater(storage, LoaderServices.modpackLoader(), null, ModpackUpdater.Source.offline());
 		} catch (RuntimeException e) {
 			released.run();
 			failure(e, "automodpack.error.storage", FailureCategory.STORAGE);

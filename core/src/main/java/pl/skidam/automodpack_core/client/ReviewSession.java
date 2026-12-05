@@ -126,7 +126,7 @@ final class ReviewSession {
 	/** The actions and live polls a review-backed screen may drive; the seam type, backed by this session. */
 	ReviewConsent reviewConsent() {
 		return new ReviewConsent(this::setFirstInstallLocalModCleanup, this::setLocalModCleanup, this::localModArchive, this::startConfirmedUpdate, this::reselectAndPreview, this::setLaunchWritesUnverified,
-				this::cancelConfirmation, this::cancelFromPlayer, this::reviewActive, this::reviewClosed, apply::sourceAvailability);
+				this::cancelConfirmation, this::cancelFromPlayer, this::reviewActive, this::reviewClosed, apply.sources()::sourceAvailability);
 	}
 
 	/** The first-install welcome snapshot; everything is settled before the screen opens, so the review never moves under it. */
@@ -139,9 +139,9 @@ final class ReviewSession {
 			LOGGER.warn("Cannot measure the first-install download cost", e);
 			uncached = -1;
 		}
-		return new ReviewPayload(apply.target(), apply.catalogue(), apply.firstInstallPatchNotes(), apply.joinOrigin(), apply.unverifiedSelectedJarPaths(), apply.selectedJarSourceCounts(),
+		return new ReviewPayload(apply.target(), apply.catalogue(), apply.firstInstallPatchNotes(), apply.joinOrigin(), apply.sources().unverifiedSelectedJarPaths(), apply.sources().selectedJarSourceCounts(),
 				firstInstallLocalModPaths(), uncached < 0 ? OptionalLong.empty() : OptionalLong.of(uncached), existingMods.keepExisting(), effectiveLaunchWritesUnverified(),
-				apply.unreachableProviders(), reviewConsent());
+				apply.sources().unreachableProviders(), reviewConsent());
 	}
 
 	/** Direct regular files currently visible in the loader's standard mods directory during first install. */
@@ -163,7 +163,7 @@ final class ReviewSession {
 		WorkStatus.phase(WorkStatus.Phase.CHECKING);
 		installKind = InstallKind.FIRST_INSTALL;
 		LOGGER.info("First-time install; scanning existing mods before the review screen");
-		apply.startSourceLookup();
+		apply.sources().startSourceFetch();
 		if (apply.isCancelled()) throw new InterruptedException("Modpack update cancelled by the player");
 		refreshFirstInstallLocalMods();
 		resetLaunchConsent();
@@ -304,7 +304,7 @@ final class ReviewSession {
 		resetLocalModCleanup();
 		if (installKind != InstallKind.FIRST_INSTALL) resetLaunchConsent();
 		if (isCancelledByPlayer()) return PreviewRequestResult.PREVIEW_NOT_SHOWN;
-		apply.startSourceLookup();
+		apply.sources().startSourceFetch();
 		if (isCancelledByPlayer()) return PreviewRequestResult.PREVIEW_NOT_SHOWN;
 		apply.requireLiveConnection();
 		ModpackApply.Prepared prepared = apply.planUpdate(installKind, installKind == InstallKind.FIRST_INSTALL ? existingMods : ExistingMods.NONE, true, false);
@@ -320,7 +320,6 @@ final class ReviewSession {
 			return applyApprovedPlan(approved, System.currentTimeMillis());
 		}
 		Runnable continueAction = () -> {
-			if (!apply.isCurrent(prepared)) return;
 			if (!decision.compareAndSet(Decision.OPEN, Decision.APPROVED)) return;
 			try {
 				ModpackApply.Prepared approved = apply.consent(prepared, new ModpackApply.Consent(localModArchive(), launchConsent));
@@ -337,11 +336,7 @@ final class ReviewSession {
 			detachOnDeclinedUpdate();
 			updater.close();
 		};
-		return requestPreparedPlanPreview(prepared, continueAction, cancelAction) ? PreviewRequestResult.PREVIEW_SHOWN : PreviewRequestResult.PREVIEW_NOT_SHOWN;
-	}
-
-	private boolean requestPreparedPlanPreview(ModpackApply.Prepared prepared, Runnable continueAction, Runnable cancelAction) throws IOException {
-		return ScreenManager.preview(apply.previewPayload(prepared, prepared.modpackName(), reviewConsent(), (Runnable) () -> ModpackUpdater.executor().execute(continueAction), cancelAction));
+		return updater.confirm(prepared, prepared.modpackName(), continueAction, cancelAction) ? PreviewRequestResult.PREVIEW_SHOWN : PreviewRequestResult.PREVIEW_NOT_SHOWN;
 	}
 
 	private PreviewRequestResult applyApprovedPlan(ModpackApply.Prepared prepared, long start) {
@@ -350,10 +345,10 @@ final class ReviewSession {
 			return PreviewRequestResult.FAILED;
 		}
 		try {
-			InGameApply.Outcome outcome = InGameApply.run(apply, prepared, ModpackApply.RestartMode.IN_GAME_UPDATE, UpdateType.UPDATE, this::abortedByPlayer);
+			ModpackUpdater.Outcome outcome = updater.commit(prepared, ModpackApply.RestartMode.IN_GAME_UPDATE, UpdateType.UPDATE, this::abortedByPlayer);
 			return switch (outcome.result()) {
 				case NO_RESTART, RESTART_ASKED -> {
-					if (outcome.result() == InGameApply.Result.NO_RESTART) InGameApply.completeWithoutRestart(outcome.applied());
+					if (outcome.result() == ModpackUpdater.Result.NO_RESTART) ModpackUpdater.completeWithoutRestart(outcome.applied());
 					LOGGER.info("Update completed! Took: {}ms", System.currentTimeMillis() - start);
 					yield PreviewRequestResult.APPLIED;
 				}

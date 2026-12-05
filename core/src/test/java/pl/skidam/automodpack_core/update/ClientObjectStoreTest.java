@@ -52,13 +52,11 @@ class ClientObjectStoreTest {
 		ClientObjectStore.StorageReport report = ClientObjectStore.measure(storage);
 
 		assertEquals(2, report.objectCount());
-		assertEquals(Set.of(referenced), ClientObjectStore.referencedHashes(storage));
 		assertEquals(1, report.referencedObjectCount());
 		assertEquals(1, report.validReferencedObjectCount());
+		assertEquals(0, report.missingReferencedObjectCount());
+		assertEquals(0, report.invalidReferencedObjectCount());
 		assertEquals(Files.size(storage.objectFile(referenced)) + Files.size(storage.objectFile(orphan)), report.objectBytes());
-		assertTrue(report.metadataBytes() > 0);
-		assertTrue(report.overlayBytes() > 0);
-		assertTrue(report.referencedObjectCoverageRatio().orElseThrow() == 1.0);
 		assertTrue(Files.exists(storage.objectFile(orphan)));
 	}
 
@@ -71,14 +69,13 @@ class ClientObjectStoreTest {
 		head.waitingMusicSha1 = track;
 		Files.createDirectories(storage.modsDirectory());
 		Path fetched = Files.writeString(storage.modsDirectory().resolve("fetched-head.json"), ConfigTools.GSON.toJson(head), StandardCharsets.UTF_8);
-		new HeadMirror(storage).replaceFrom(fetched);
+		new ClientGenerationStore(storage).replaceHeadFrom(fetched);
 
-		ClientObjectStore.CollectionResult result = ClientObjectStore.collectUnreachableObjects(storage, Set.of());
+		ClientObjectStore.PruneResult result = ClientObjectStore.pruneUnreachableObjects(storage);
 
 		assertTrue(Files.exists(storage.objectFile(track)));
 		assertFalse(Files.exists(storage.objectFile(orphan)));
 		assertEquals(1, result.deletedObjectCount());
-		assertTrue(ClientObjectStore.referencedHashes(storage).contains(track));
 	}
 
 	@Test
@@ -91,14 +88,12 @@ class ClientObjectStoreTest {
 		TestPacks.stageGeneration(storage, record);
 		storage.writeActiveState(record);
 
-		ClientObjectStore.CollectionResult result = ClientObjectStore.collectUnreachableObjects(storage, Set.of());
+		ClientObjectStore.PruneResult result = ClientObjectStore.pruneUnreachableObjects(storage);
 
 		assertEquals(1, result.deletedObjectCount());
 		assertEquals("orphan".getBytes(StandardCharsets.UTF_8).length, result.deletedObjectBytes());
 		assertTrue(Files.exists(storage.objectFile(referenced)));
 		assertFalse(Files.exists(storage.objectFile(orphan)));
-		assertEquals(2, result.after().validReferencedObjectCount(), "The generation object and its policy document stay referenced");
-		assertTrue(result.after().objectBytes() < result.before().objectBytes());
 	}
 
 	@Test
@@ -113,7 +108,7 @@ class ClientObjectStoreTest {
 		TestPacks.stageGeneration(second, record);
 		ClientObjectStore.publishOwnership(second);
 
-		ClientObjectStore.CollectionResult result = ClientObjectStore.collectUnreachableObjects(first, Set.of());
+		ClientObjectStore.PruneResult result = ClientObjectStore.pruneUnreachableObjects(first);
 
 		assertEquals(1, result.deletedObjectCount());
 		assertTrue(Files.exists(first.objectFile(hash)));
@@ -129,7 +124,7 @@ class ClientObjectStoreTest {
 		ClientObjectStore.publishOwnership(removed, Set.of(hash));
 		FileTrees.delete(removed.gameDirectory());
 
-		ClientObjectStore.CollectionResult result = ClientObjectStore.collectUnreachableObjects(first, Set.of());
+		ClientObjectStore.PruneResult result = ClientObjectStore.pruneUnreachableObjects(first);
 
 		assertEquals(0, result.deletedObjectCount());
 		assertTrue(Files.exists(first.objectFile(hash)));
@@ -146,16 +141,16 @@ class ClientObjectStoreTest {
 		Path receipt = sharedData.resolve("object-owners").resolve(second.dataLocation().ownerId() + ".client.json");
 		Files.writeString(receipt, "{not a receipt", StandardCharsets.UTF_8);
 
-		assertThrows(IOException.class, () -> ClientObjectStore.collectUnreachableObjects(first, Set.of()));
+		assertThrows(IOException.class, () -> ClientObjectStore.pruneUnreachableObjects(first));
 		assertTrue(Files.exists(first.objectFile(referenced)), "An unreadable receipt cannot release another installation's object pins");
 		assertTrue(Files.exists(first.objectFile(orphan)), "A blocked collection deletes nothing");
-		assertThrows(IOException.class, () -> ClientObjectStore.collectUnreachableObjects(first, Set.of()), "The quarantined receipt blocks later collections too");
+		assertThrows(IOException.class, () -> ClientObjectStore.pruneUnreachableObjects(first), "The quarantined receipt blocks later collections too");
 		try (var receipts = Files.list(receipt.getParent())) {
 			assertTrue(receipts.anyMatch(path -> path.getFileName().toString().startsWith(receipt.getFileName() + ".corrupt-")), "The unreadable receipt stays as evidence");
 		}
 
 		ClientObjectStore.publishOwnership(second, Set.of(referenced));
-		ClientObjectStore.CollectionResult result = ClientObjectStore.collectUnreachableObjects(first, Set.of());
+		ClientObjectStore.PruneResult result = ClientObjectStore.pruneUnreachableObjects(first);
 		assertEquals(1, result.deletedObjectCount());
 		assertTrue(Files.exists(first.objectFile(referenced)));
 		assertFalse(Files.exists(first.objectFile(orphan)));
@@ -193,7 +188,7 @@ class ClientObjectStoreTest {
 		TestPacks.stageGeneration(storage, active);
 		storage.writeActiveState(active);
 
-		ClientObjectStore.CollectionResult result = ClientObjectStore.collectUnreachableObjects(storage, Set.of());
+		ClientObjectStore.PruneResult result = ClientObjectStore.pruneUnreachableObjects(storage);
 
 		assertEquals(1, result.deletedObjectCount());
 		assertTrue(Files.exists(storage.objectFile(activeHash)));
@@ -210,7 +205,7 @@ class ClientObjectStoreTest {
 		Files.writeString(storage.historyJournalFile(MODPACK_ID), "{not a journal", StandardCharsets.UTF_8);
 
 		// The malformed mirror is set aside as evidence, so it pins nothing and the collection runs over the rest.
-		ClientObjectStore.CollectionResult result = ClientObjectStore.collectUnreachableObjects(storage, Set.of());
+		ClientObjectStore.PruneResult result = ClientObjectStore.pruneUnreachableObjects(storage);
 		assertEquals(1, result.deletedObjectCount());
 		assertFalse(Files.exists(storage.objectFile(orphan)));
 		assertTrue(Files.notExists(storage.historyJournalFile(MODPACK_ID)));
@@ -229,8 +224,7 @@ class ClientObjectStoreTest {
 		writeMirror(storage, new JournalEntry.Change("mods/one.jar", null, 0, contested, bytes.length + 5),
 				new JournalEntry.Change("mods/two.jar", null, 0, contested, bytes.length));
 
-		assertTrue(ClientObjectStore.referencedHashes(storage).contains(contested));
-		ClientObjectStore.CollectionResult result = ClientObjectStore.collectUnreachableObjects(storage, Set.of());
+		ClientObjectStore.PruneResult result = ClientObjectStore.pruneUnreachableObjects(storage);
 
 		assertEquals(1, result.deletedObjectCount());
 		assertTrue(Files.exists(storage.objectFile(contested)), "The contested object stays reachable through the lying mirror");
@@ -264,10 +258,9 @@ class ClientObjectStoreTest {
 		assertEquals(1, report.referencedObjectCount());
 		assertEquals(1, report.validReferencedObjectCount());
 		assertEquals(0, report.missingReferencedObjectCount());
-		assertFalse(ClientObjectStore.referencedHashes(storage).contains(HashUtils.sha1("test-policy".getBytes(StandardCharsets.UTF_8))));
 
-		ClientObjectStore.CollectionResult result = ClientObjectStore.collectUnreachableObjects(storage, Set.of());
-		assertEquals(0, result.after().missingReferencedObjectCount());
+		ClientObjectStore.PruneResult result = ClientObjectStore.pruneUnreachableObjects(storage);
+		assertEquals(0, ClientObjectStore.measure(storage).missingReferencedObjectCount());
 		assertTrue(Files.exists(storage.objectFile(current)));
 	}
 
@@ -281,7 +274,7 @@ class ClientObjectStoreTest {
 		InstanceTree second = InstanceTree.of(InstanceTree.LiveIdentity.empty(), List.of(new InstanceTree.TrackedFile(UpdatePlan.Root.PROJECTION, "", "mods/one.jar", hash, 5)));
 		journal.append(second, ClientStateJournal.Kind.UPDATE, MODPACK_ID, "txn-2");
 
-		assertThrows(IOException.class, () -> ClientObjectStore.referencedHashes(storage));
+		assertThrows(IOException.class, () -> ClientObjectStore.measure(storage));
 	}
 
 	@Test
@@ -308,7 +301,7 @@ class ClientObjectStoreTest {
 		Files.createSymbolicLink(storage.objectsDirectory().resolve("not-an-object"), target);
 
 		assertThrows(IOException.class, () -> ClientObjectStore.measure(storage));
-		assertThrows(IOException.class, () -> ClientObjectStore.collectUnreachableObjects(storage, Set.of()));
+		assertThrows(IOException.class, () -> ClientObjectStore.pruneUnreachableObjects(storage));
 		assertTrue(Files.exists(target));
 	}
 
@@ -317,7 +310,7 @@ class ClientObjectStoreTest {
 		assertEquals("0123456789abcdef0123456789abcdef01234567", ClientObjectStore.normalizeHash("0123456789ABCDEF0123456789ABCDEF01234567"));
 		assertThrows(IllegalArgumentException.class, () -> ClientObjectStore.normalizeHash("not-a-sha1"));
 		ClientStorage storage = storage();
-		assertThrows(IOException.class, () -> ClientObjectStore.collectUnreachableObjects(storage, Set.of("not-a-sha1")));
+		assertThrows(IOException.class, () -> ClientObjectStore.publishOwnership(storage, Set.of("not-a-sha1")));
 	}
 
 	/** The receipt behind publishOwnership's per-commit cost. The tripwire is structural, not a speed test. */
@@ -337,6 +330,7 @@ class ClientObjectStoreTest {
 			files.add(new InstanceTree.TrackedFile(UpdatePlan.Root.PROJECTION, "", "mods/file-" + index + ".jar", store(storage, bytes), bytes.length));
 		}
 		ClientStateJournal journal = ClientStateJournal.open(storage);
+		journal.append(InstanceTree.of(InstanceTree.LiveIdentity.empty(), files), ClientStateJournal.Kind.UPDATE, MODPACK_ID, "txn-base");
 		for (int snapshot = 0; snapshot < 200; snapshot++) {
 			byte[] changed = ("changed-" + snapshot).getBytes(StandardCharsets.UTF_8);
 			int slot = snapshot % 50;
@@ -346,15 +340,16 @@ class ClientObjectStoreTest {
 		}
 
 		long start = System.nanoTime();
-		Set<String> referenced = ClientObjectStore.referencedHashes(storage);
+		ClientObjectStore.publishOwnership(storage);
 		long sweepMillis = (System.nanoTime() - start) / 1_000_000;
+		ClientObjectStore.PruneResult pruned = ClientObjectStore.pruneUnreachableObjects(storage);
 
-		// 200 mirror generations plus a 200-snapshot instance timeline of a 50-file pack. Forget-prefix is the
+		// 200 mirror generations plus a 201-snapshot instance timeline of a 50-file pack. Forget-prefix is the
 		// only unpin; this tripwire fails if the sweep became structural rather than incremental. The pin floor
-		// is the measured 649: ~400 mirror pins plus the timeline's 50 base files and 200 changed snapshots.
-		assertTrue(sweepMillis < 5_000, "The reference sweep took " + sweepMillis + "ms for a 200-entry journal and 200-snapshot timeline");
-		assertTrue(referenced.size() >= 649, "The reference sweep pinned only " + referenced.size() + " hashes for a 200-entry journal and 200-snapshot timeline");
-		System.out.println("Reference sweep over a 200-entry journal and 200-snapshot timeline: " + sweepMillis + "ms, " + referenced.size() + " referenced hashes");
+		// is the measured 650: ~400 mirror pins plus the timeline's 50 base files and 200 changed snapshots.
+		assertTrue(sweepMillis < 5_000, "The reference sweep took " + sweepMillis + "ms for a 200-entry journal and 201-snapshot timeline");
+		assertEquals(0, pruned.deletedObjectCount(), "The reference sweep unpinned objects for a 200-entry journal and 201-snapshot timeline");
+		System.out.println("Reference sweep over a 200-entry journal and 201-snapshot timeline: " + sweepMillis + "ms");
 	}
 
 	private ClientStorage storage() throws Exception {
@@ -375,7 +370,7 @@ class ClientObjectStoreTest {
 		Journal journal = Journal.open(fetched);
 		journal.append(new JournalEntry(1, HashUtils.sha1("test-token".getBytes(StandardCharsets.UTF_8)), HashUtils.sha1("test-policy".getBytes(StandardCharsets.UTF_8)), TestPacks.CREATED, "Crafted",
 				JournalEntry.NO_RESTORE, List.of(changes)));
-		new JournalMirror(storage).replaceFrom(MODPACK_ID, fetched);
+		new ClientGenerationStore(storage).replaceJournalFrom(MODPACK_ID, fetched);
 	}
 
 	private static String store(ClientStorage storage, byte[] bytes) throws Exception {

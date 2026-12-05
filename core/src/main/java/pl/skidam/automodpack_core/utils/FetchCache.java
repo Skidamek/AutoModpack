@@ -73,11 +73,12 @@ public final class FetchCache {
 		if (fetch == null) {
 			fetch = created;
 			FETCHES.execute(() -> {
+				byte[] body = null;
 				try {
-					created.complete(fetch(urls, parse, file));
+					body = fetch(urls, parse, file);
 				} finally {
 					inFlight.remove(key, created);
-					created.complete(null);
+					created.complete(body);
 				}
 			});
 		}

@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiPredicate;
 
 import org.apache.logging.log4j.LogManager;
@@ -61,6 +62,18 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 	/** Rewritten by every clock reading; its mtime is the records filesystem's current time. */
 	static final String CLOCK_FILE = ".clock";
 	private volatile long clockStamp = Long.MIN_VALUE;
+
+	private static final AtomicLong COMPUTED_HASHES = new AtomicLong();
+
+	/** Files whose bytes were read to compute a hash in this process; a warm no-op must not move it. */
+	public static long computedHashCount() {
+		return COMPUTED_HASHES.get();
+	}
+
+	/** Test and diagnostic receipt reset for {@link #computedHashCount()}. */
+	public static void resetComputedHashCount() {
+		COMPUTED_HASHES.set(0);
+	}
 
 	public static final class CachedFile {
 		private String path;
@@ -615,6 +628,7 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 	}
 
 	private ComputedHash computeStableHash(Path file, FileFingerprint initialFingerprint) {
+		COMPUTED_HASHES.incrementAndGet();
 		FileFingerprint beforeFingerprint = initialFingerprint;
 		for (int attempt = 0; attempt < 3; attempt++) {
 			String hash = HashUtils.getHash(file);

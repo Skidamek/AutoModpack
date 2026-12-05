@@ -19,18 +19,7 @@ public final class GenerationPatchNotes {
 	private GenerationPatchNotes() {}
 
 	public enum Source {
-		INLINE, FILE, EMPTY, INHERITED
-	}
-
-	public enum CleanupStatus {
-		NOT_APPLICABLE, CLEARED, CREATED, PRESERVED_CHANGED, PRESERVED_FAILURE
-	}
-
-	public record CleanupResult(CleanupStatus status, String warning) {
-		public CleanupResult {
-			status = Objects.requireNonNull(status);
-			warning = warning == null ? "" : warning;
-		}
+		INLINE, FILE, EMPTY
 	}
 
 	public static final class Resolution {
@@ -54,27 +43,22 @@ public final class GenerationPatchNotes {
 			return source;
 		}
 
-		public boolean isFileSourced() {
-			return source == Source.FILE;
-		}
-
-		public CleanupResult consumeIfUnchanged() {
-			if (source != Source.FILE) return new CleanupResult(CleanupStatus.NOT_APPLICABLE, "");
+		public String consumeIfUnchanged() {
+			if (source != Source.FILE) return "";
 			try {
 				RawFile current = readStable(sourcePath);
-				if (!rawDigest.equals(current.digest()))
-					return new CleanupResult(CleanupStatus.PRESERVED_CHANGED, "Patch notes file changed during publication and was preserved");
+				if (!rawDigest.equals(current.digest())) return "Patch notes file changed during publication and was preserved";
 				clear(sourcePath);
-				return new CleanupResult(CleanupStatus.CLEARED, "");
+				return "";
 			} catch (NoSuchFileException e) {
 				try {
 					ensurePresent(sourcePath);
-					return new CleanupResult(CleanupStatus.CREATED, "");
+					return "";
 				} catch (Exception create) {
-					return new CleanupResult(CleanupStatus.PRESERVED_FAILURE, "Patch notes file could not be consumed and was preserved");
+					return "Patch notes file could not be consumed and was preserved";
 				}
 			} catch (Exception e) {
-				return new CleanupResult(CleanupStatus.PRESERVED_FAILURE, "Patch notes file could not be consumed and was preserved");
+				return "Patch notes file could not be consumed and was preserved";
 			}
 		}
 	}

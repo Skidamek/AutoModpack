@@ -72,6 +72,13 @@ class Target:
     neoforge_version: str | None = None
     artifact_pattern: str = "automodpack-*.jar"
 
+    @property
+    def has_early_window(self) -> bool:
+        """Forge grew the early loading window (and fml.toml's earlyWindowControl key) in 46.x; older FML crashes correcting the unknown key."""
+        if self.loader == "neoforge":
+            return True
+        return self.loader == "forge" and self.forge_version is not None and int(self.forge_version.split(".")[0]) >= 46
+
 
 def load_targets() -> dict[str, Target]:
     raw = load_yaml(ROOT / "targets.yaml")

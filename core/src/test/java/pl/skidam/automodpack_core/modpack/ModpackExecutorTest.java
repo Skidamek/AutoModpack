@@ -67,7 +67,7 @@ class ModpackExecutorTest {
 		ModpackExecutor executor = new ModpackExecutor(server, groups, generationRoot);
 		try {
 			assertEquals("A state guard is unavailable before the root generation is published",
-					assertInstanceOf(ModpackExecutor.PublishResult.Rejected.class, executor.publishIfContent("0".repeat(40))).detail());
+					assertInstanceOf(ModpackExecutor.PublishResult.Rejected.class, executor.publishIfContent("0".repeat(40), null)).detail());
 			ModpackExecutor.PreviewResult preview = executor.preview();
 			ModpackExecutor.PreviewReady ready = assertInstanceOf(ModpackExecutor.PreviewReady.class, preview);
 			assertTrue(Files.notExists(generationRoot.resolve(StoragePaths.SERVER_JOURNAL_FILE.getFileName().toString())));
@@ -92,13 +92,13 @@ class ModpackExecutorTest {
 			assertTrue(Files.exists(notes));
 
 			Files.writeString(source, "two", StandardCharsets.UTF_8);
-			ModpackExecutor.PublishResult.Rejected mismatch = assertInstanceOf(ModpackExecutor.PublishResult.Rejected.class, executor.publishIfContent(rootToken));
+			ModpackExecutor.PublishResult.Rejected mismatch = assertInstanceOf(ModpackExecutor.PublishResult.Rejected.class, executor.publishIfContent(rootToken, null));
 			assertEquals("Fresh candidate content does not match the requested guard", mismatch.detail());
 			assertNull(mismatch.cause());
 			assertTrue(Files.exists(notes));
 
 			String nextToken = assertInstanceOf(ModpackExecutor.PreviewReady.class, executor.preview()).state().contentToken();
-			ModpackExecutor.Published changed = assertInstanceOf(ModpackExecutor.Published.class, executor.publishIfContent(nextToken));
+			ModpackExecutor.Published changed = assertInstanceOf(ModpackExecutor.Published.class, executor.publishIfContent(nextToken, null));
 			assertEquals(nextToken, changed.state().contentToken());
 			assertEquals(rootToken, changed.state().parent().orElseThrow().contentToken());
 			assertEquals(nextToken, executor.currentDocument().orElseThrow().contentToken());
@@ -141,7 +141,7 @@ class ModpackExecutorTest {
 			assertEquals("", executor.technicalHistory(10).get(0).notes());
 
 			Files.writeString(notes, "   \n", StandardCharsets.UTF_8);
-			assertEquals("Patch notes are empty", assertInstanceOf(ModpackExecutor.ReplaceNotesResult.Rejected.class, executor.replaceNotes()).detail());
+			assertEquals("Patch notes are empty", assertInstanceOf(ModpackExecutor.ReplaceNotesResult.Rejected.class, executor.replaceNotes(null)).detail());
 			assertEquals("   \n", Files.readString(notes, StandardCharsets.UTF_8));
 			assertEquals("", executor.technicalHistory(10).get(0).notes());
 
@@ -149,7 +149,7 @@ class ModpackExecutorTest {
 			assertInstanceOf(ModpackExecutor.NoChanges.class, executor.publish());
 			assertEquals("pending for next gen", Files.readString(notes, StandardCharsets.UTF_8));
 
-			ModpackExecutor.NotesReplaced replaced = assertInstanceOf(ModpackExecutor.NotesReplaced.class, executor.replaceNotes());
+			ModpackExecutor.NotesReplaced replaced = assertInstanceOf(ModpackExecutor.NotesReplaced.class, executor.replaceNotes(null));
 			assertEquals(published.current().contentToken(), replaced.current().contentToken());
 			assertEquals("pending for next gen", replaced.entry().notes());
 			assertEquals("", Files.readString(notes, StandardCharsets.UTF_8));
@@ -332,7 +332,7 @@ class ModpackExecutorTest {
 			assertEquals(1, bound.size());
 
 			assertEquals("Guard token must be a canonical 40-character lowercase SHA-1",
-					assertInstanceOf(ModpackExecutor.PublishResult.Rejected.class, clean.publishIfContent("nope")).detail());
+					assertInstanceOf(ModpackExecutor.PublishResult.Rejected.class, clean.publishIfContent("nope", null)).detail());
 
 			ModpackExecutor.PublishResult.Rejected scanFailure = assertInstanceOf(ModpackExecutor.PublishResult.Rejected.class, guarded.publish());
 			assertEquals("Candidate scan failed", scanFailure.detail());
@@ -368,7 +368,7 @@ class ModpackExecutorTest {
 			assertTrue(Files.exists(autoExport.resolve(GenerationHosting.JOURNAL_KEY)));
 
 			Path exportRoot = tempDir.resolve("manual-export");
-			HttpExporter.Result.Exported exported = assertInstanceOf(HttpExporter.Result.Exported.class, executor.exportHttp(exportRoot));
+			HttpExporter.Result.Exported exported = assertInstanceOf(HttpExporter.Result.Exported.class, executor.exportHttp(exportRoot, false));
 			GenerationStore store = new GenerationStore(generationRoot, DataRootResolver.resolve(server).layout().objectsDirectory());
 			var hosting = store.hosting().asMap();
 			assertEquals(hosting.size(), exported.exportedCount());
@@ -382,8 +382,8 @@ class ModpackExecutorTest {
 			}
 
 			// Deterministic and idempotent, with a relative target resolved against the server root.
-			assertEquals(exported, executor.exportHttp(exportRoot));
-			assertEquals(exported, executor.exportHttp(Path.of("relative-export")));
+			assertEquals(exported, executor.exportHttp(exportRoot, false));
+			assertEquals(exported, executor.exportHttp(Path.of("relative-export"), false));
 			assertTrue(Files.exists(server.resolve("relative-export").resolve(GenerationHosting.HEAD_DOCUMENT_KEY)));
 
 			// A synced tree serves keys in write order, so every object lands before the journal and the journal
@@ -425,7 +425,7 @@ class ModpackExecutorTest {
 		try {
 			assertInstanceOf(ModpackExecutor.Published.class, executor.publish());
 			Path exportRoot = tempDir.resolve("export");
-			assertInstanceOf(HttpExporter.Result.Exported.class, executor.exportHttp(exportRoot));
+			assertInstanceOf(HttpExporter.Result.Exported.class, executor.exportHttp(exportRoot, false));
 			Path exportedHead = exportRoot.resolve(GenerationHosting.HEAD_DOCUMENT_KEY);
 			byte[] head = Files.readAllBytes(exportedHead);
 
@@ -435,7 +435,7 @@ class ModpackExecutorTest {
 
 			// Documents are the one file whose freshness the mirror exists to serve: the next export restores them
 			// from the store even though the stale copy's size matches.
-			assertInstanceOf(HttpExporter.Result.Exported.class, executor.exportHttp(exportRoot));
+			assertInstanceOf(HttpExporter.Result.Exported.class, executor.exportHttp(exportRoot, false));
 			assertArrayEquals(head, Files.readAllBytes(exportedHead));
 		} finally {
 			executor.stop();
@@ -465,7 +465,7 @@ class ModpackExecutorTest {
 		try {
 			assertInstanceOf(ModpackExecutor.Published.class, executor.publish());
 			Path exportRoot = tempDir.resolve("new-export-target");
-			HttpExporter.Result.Exported exported = assertInstanceOf(HttpExporter.Result.Exported.class, executor.exportHttp(exportRoot));
+			HttpExporter.Result.Exported exported = assertInstanceOf(HttpExporter.Result.Exported.class, executor.exportHttp(exportRoot, false));
 			assertEquals(2, exported.omittedCount());
 			assertTrue(Files.isDirectory(exportRoot));
 			assertTrue(Files.exists(exportRoot.resolve(GenerationHosting.HEAD_DOCUMENT_KEY)));
@@ -515,7 +515,7 @@ class ModpackExecutorTest {
 			// A platform hit with a matching size prunes the object from the tree.
 			platformServed.put(platformSha, Files.size(objects.get(platformSha)));
 			Path mirror = tempDir.resolve("mirror");
-			HttpExporter.Result.Exported exported = assertInstanceOf(HttpExporter.Result.Exported.class, executor.exportHttp(mirror));
+			HttpExporter.Result.Exported exported = assertInstanceOf(HttpExporter.Result.Exported.class, executor.exportHttp(mirror, false));
 			assertEquals(4, exported.exportedCount());
 			assertEquals(1, exported.omittedCount());
 			assertEquals(2, exported.unresolvableCount());
@@ -526,11 +526,11 @@ class ModpackExecutorTest {
 			assertEquals("Exported 4 files to " + mirror + " (1 objects omitted: served by Modrinth/CurseForge; 2 unresolvable → included)", exported.receipt(mirror.toString()));
 
 			// Deterministic and idempotent.
-			assertEquals(exported, executor.exportHttp(mirror));
+			assertEquals(exported, executor.exportHttp(mirror, false));
 
 			// A hit whose reported size differs is a collision: the object stays in the tree as unresolvable.
 			platformServed.put(platformSha, Files.size(objects.get(platformSha)) + 1);
-			HttpExporter.Result.Exported mismatched = assertInstanceOf(HttpExporter.Result.Exported.class, executor.exportHttp(tempDir.resolve("mirror-mismatch")));
+			HttpExporter.Result.Exported mismatched = assertInstanceOf(HttpExporter.Result.Exported.class, executor.exportHttp(tempDir.resolve("mirror-mismatch"), false));
 			assertEquals(5, mismatched.exportedCount());
 			assertEquals(0, mismatched.omittedCount());
 			assertEquals(3, mismatched.unresolvableCount());
@@ -538,7 +538,7 @@ class ModpackExecutorTest {
 
 			// No platform resolves anything: every object is included as unresolvable.
 			platformServed.clear();
-			HttpExporter.Result.Exported unresolvable = assertInstanceOf(HttpExporter.Result.Exported.class, executor.exportHttp(tempDir.resolve("mirror-unresolvable")));
+			HttpExporter.Result.Exported unresolvable = assertInstanceOf(HttpExporter.Result.Exported.class, executor.exportHttp(tempDir.resolve("mirror-unresolvable"), false));
 			assertEquals(5, unresolvable.exportedCount());
 			assertEquals(0, unresolvable.omittedCount());
 			assertEquals(3, unresolvable.unresolvableCount());
@@ -553,7 +553,7 @@ class ModpackExecutorTest {
 
 			// The config flag keeps the same backstop without the command flag.
 			fixture.exportHttpIncludeAll = true;
-			HttpExporter.Result.Exported configAll = assertInstanceOf(HttpExporter.Result.Exported.class, executor.exportHttp(tempDir.resolve("mirror-config-all")));
+			HttpExporter.Result.Exported configAll = assertInstanceOf(HttpExporter.Result.Exported.class, executor.exportHttp(tempDir.resolve("mirror-config-all"), false));
 			assertEquals(flagAll, configAll);
 			assertTrue(Files.exists(tempDir.resolve("mirror-config-all").resolve("objects").resolve(platformSha)));
 		} finally {
@@ -587,7 +587,7 @@ class ModpackExecutorTest {
 			// The publish-time hook refuses instead of exporting a private pack's contract.
 			assertTrue(Files.notExists(tempDir.resolve("auto-export").resolve(GenerationHosting.HEAD_DOCUMENT_KEY)));
 
-			HttpExporter.Result.Refused refused = assertInstanceOf(HttpExporter.Result.Refused.class, executor.exportHttp(tempDir.resolve("mirror")));
+			HttpExporter.Result.Refused refused = assertInstanceOf(HttpExporter.Result.Refused.class, executor.exportHttp(tempDir.resolve("mirror"), false));
 			assertEquals("The pack validates download secrets, which a public mirror cannot enforce", refused.refusal().detail());
 			assertTrue(Files.notExists(tempDir.resolve("mirror")));
 		} finally {
