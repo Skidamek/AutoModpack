@@ -10,12 +10,8 @@ import pl.skidam.automodpack_core.loader.GenerationProbes;
 import pl.skidam.automodpack_core.loader.ImplStore;
 
 /**
- * Cross-generation linkage: the universal outer jar registers this class and the fml4 locator under
- * the same IDependencyLocator service, whose single abstract {@code scanMods(List, IDiscoveryPipeline)}
- * is identical in neoforgespi 4.x, 10.x and 11.x, and this class's only supertype beyond it is Object -
- * so it loads on every NeoForge generation, and the {@link GenerationProbes#NEOFORGE_EARLYSERVICES}
- * guard no-ops it wherever the ModLauncher-era generation runs. The fml.jarcontents types in the body
- * sit behind that guard.
+ * Generation guard and linkage: see {@link GenerationProbes}. The fml.jarcontents types in the body sit behind
+ * the {@link GenerationProbes#NEOFORGE_EARLYSERVICES} guard.
  */
 @SuppressWarnings("unused")
 public class LazyModLocator implements IDependencyLocator {

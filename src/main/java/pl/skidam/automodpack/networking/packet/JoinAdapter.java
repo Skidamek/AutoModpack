@@ -133,13 +133,12 @@ public final class JoinAdapter {
 	private static CompletableFuture<LoginUpdateResponse> fetchAndReconcile(ClientHandshakePacketListenerImpl handler, ConnectionJsons.ConnectionInfo connectionInfo,
 			Secrets.Secret secret, ClientStorage storage, boolean selfCheck) {
 		ModpackSync sync = new ModpackSync(storage, LoaderServices.modpackLoader());
-		ModpackSync.Route.Live route = new ModpackSync.Route.Live(connectionInfo, secret, storage.activeModpackId());
-		return sync.fetchAsync(route).thenComposeAsync(fetched -> {
+		return sync.fetchLive(connectionInfo, secret, storage.activeModpackId()).thenComposeAsync(fetched -> {
 			SelectionIntent savedSelection = null;
 			SelectedModpackTarget selectedTarget;
 			try {
 				savedSelection = storage.selections().get(fetched.document().manifest().modpackId()).orElse(null);
-				selectedTarget = sync.resolve(fetched);
+				selectedTarget = sync.resolve(fetched, null);
 			} catch (RuntimeException | IOException e) {
 				if (e instanceof SelectionResolutionException && savedSelection != null && sync.resolvesDefault(fetched, ClientPlatform.effective(savedSelection))) {
 					// Loud for the self-check too: the re-pick is a step of the update, and a swallowed-query proxy offers no later join to ask at.

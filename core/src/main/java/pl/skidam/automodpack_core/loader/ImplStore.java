@@ -130,9 +130,7 @@ public final class ImplStore {
 			ZipEntry solidEntry = zip.getEntry(SOLID_ENTRY);
 			if (solidEntry == null) throw new IllegalStateException("Outer jar " + outerJar + " carries no solid impl blob at " + SOLID_ENTRY);
 			try (InputStream zstd = new ZstdInputStream(zip.getInputStream(solidEntry)); OutputStream out = Files.newOutputStream(stagedJar)) {
-				byte[] buffer = new byte[STREAM_BUFFER_BYTES];
-				skipExact(zstd, entry.offset(), buffer, entry.id());
-				String sha1 = copyAndHashExact(zstd, out, entry.length(), buffer, entry.id());
+				String sha1 = copyAndHashExact(zstd, out, entry.offset(), entry.length(), entry.id());
 				if (!sha1.equalsIgnoreCase(entry.sha1()))
 					throw new IllegalStateException("Impl " + entry.id() + " in " + outerJar.getFileName() + " does not match its manifest SHA-1 - the outer jar is corrupt");
 			}
@@ -153,18 +151,16 @@ public final class ImplStore {
 		FileTrees.moveRecoverableDirectory(staging, cacheDir);
 	}
 
-	private static void skipExact(InputStream in, long bytes, byte[] buffer, String entryId) throws IOException {
-		long remaining = bytes;
+	private static String copyAndHashExact(InputStream in, OutputStream out, long skip, long bytes, String entryId) throws IOException {
+		byte[] buffer = new byte[STREAM_BUFFER_BYTES];
+		long remaining = skip;
 		while (remaining > 0) {
 			int read = in.read(buffer, 0, (int) Math.min(buffer.length, remaining));
 			if (read < 0) throw new IllegalStateException("Solid impl blob ended early while seeking to " + entryId);
 			remaining -= read;
 		}
-	}
-
-	private static String copyAndHashExact(InputStream in, OutputStream out, long bytes, byte[] buffer, String entryId) throws IOException {
 		MessageDigest digest = HashUtils.newSha1Digest();
-		long remaining = bytes;
+		remaining = bytes;
 		while (remaining > 0) {
 			int read = in.read(buffer, 0, (int) Math.min(buffer.length, remaining));
 			if (read < 0) throw new IllegalStateException("Solid impl blob ended early while reading " + entryId);

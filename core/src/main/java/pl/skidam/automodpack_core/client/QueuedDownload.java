@@ -1,6 +1,6 @@
 package pl.skidam.automodpack_core.client;
 
-import static pl.skidam.automodpack_core.client.RescuePolicy.HOST_DOMAIN;
+import static pl.skidam.automodpack_core.client.RoutePolicy.HOST_DOMAIN;
 
 import java.net.URI;
 import java.nio.file.Path;
@@ -24,7 +24,6 @@ public class QueuedDownload {
 	public final String sha1;
 	public final String name;
 	public final List<DownloadSource> sources;
-	/** Every source's host, replaced rather than mutated on refresh so the probe reads a stable list. */
 	public volatile List<String> domains;
 	public final String murmur;
 	public final String fileType;
@@ -34,14 +33,13 @@ public class QueuedDownload {
 	public int attempts;
 	public final Runnable successCallback;
 	public final Consumer<DownloadManager.FailureCategory> failureCallback;
-	/** UNKNOWN until something judges this attempt; a null category would make "undecided" and "just succeeded" one value. */
 	public DownloadManager.FailureCategory lastFailureCategory = DownloadManager.FailureCategory.UNKNOWN;
 	public boolean needsMetadataRefetch;
 	public Path partialFile;
 	public volatile Route route;
 	public volatile String activeDomain;
+	public volatile DownloadSource activeSource;
 	public final AtomicLong remainingBytes = new AtomicLong();
-	/** Set by the worker right before the platform attempt and cleared after it; the rescue cancels through it. */
 	public volatile HttpFileDownloader.AttemptControl attemptControl;
 
 	public QueuedDownload(String sha1, String name, List<DownloadSource> sources, String murmur, String fileType, long fileSize, int seq, Runnable successCallback,
@@ -55,7 +53,7 @@ public class QueuedDownload {
 		this.seq = seq;
 		this.successCallback = successCallback;
 		this.failureCallback = failureCallback;
-		this.domains = List.copyOf(hostsOf(sources));
+		this.domains = List.copyOf(sources.stream().map(source -> hostOf(source.url())).toList());
 		this.remainingBytes.set(fileSize);
 	}
 
@@ -67,12 +65,6 @@ public class QueuedDownload {
 		} catch (IllegalArgumentException unparseable) {
 			return url;
 		}
-	}
-
-	private static List<String> hostsOf(List<DownloadSource> sources) {
-		List<String> hosts = new ArrayList<>(sources.size());
-		for (DownloadSource source : sources) hosts.add(hostOf(source.url()));
-		return hosts;
 	}
 
 	/** The domain this attempt's bytes and backlog belong to: dispatch fixes it, and the burned-budget fallback moves it to the host. */

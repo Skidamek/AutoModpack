@@ -109,8 +109,7 @@ public final class GroupManifestValidator {
 			if (!populatedCategories.contains(catId)) errors.add("Category '" + catId + "' has no groups");
 		}
 
-		validateReferences(groups, errors);
-		validateCycles(groups, errors);
+		validateGraph(groups, errors);
 
 		if (!errors.isEmpty()) throw new GroupValidationException(errors.stream().distinct().sorted().toList());
 		GroupManifest manifest = new GroupManifest(fields.modpackId, value(fields.modpackName), value(fields.automodpackVersion), value(fields.loader),
@@ -122,7 +121,6 @@ public final class GroupManifestValidator {
 					if (ModpackPathPolicy.isPlayerRuntimePath(path)) errors.add("Group '" + group.getKey() + "' file '" + path + "' is in a folder the game keeps for the player");
 		validatePlatformPaths(manifest, publishing, errors, pairs);
 		validateDefaultAndIndividualSelections(manifest, errors);
-		validateObjectSizes(manifest, errors);
 		validateOverlaps(manifest, errors, pairs);
 		if (!errors.isEmpty()) throw new GroupValidationException(errors.stream().distinct().sorted().toList());
 		return manifest;
@@ -254,7 +252,9 @@ public final class GroupManifestValidator {
 
 	private record PathOwner(String groupId, String path) {}
 
-	private static void validateReferences(Map<String, GroupManifest.Group> groups, List<String> errors) {
+	private static void validateGraph(Map<String, GroupManifest.Group> groups, List<String> errors) {
+		Set<String> visited = new HashSet<>();
+		Set<String> active = new LinkedHashSet<>();
 		for (var entry : groups.entrySet()) {
 			String id = entry.getKey();
 			GroupManifest.Group group = entry.getValue();
@@ -264,13 +264,8 @@ public final class GroupManifestValidator {
 				if (conflict.equals(id)) errors.add("Group '" + id + "' cannot conflict with itself");
 				else if (!groups.containsKey(conflict)) errors.add("Group '" + id + "' conflicts with missing group '" + conflict + "'");
 			}
+			detectCycle(id, groups, visited, active, errors);
 		}
-	}
-
-	private static void validateCycles(Map<String, GroupManifest.Group> groups, List<String> errors) {
-		Set<String> visited = new HashSet<>();
-		Set<String> active = new LinkedHashSet<>();
-		for (String id : groups.keySet()) detectCycle(id, groups, visited, active, errors);
 	}
 
 	private static void detectCycle(String id, Map<String, GroupManifest.Group> groups, Set<String> visited, Set<String> active, List<String> errors) {
@@ -312,21 +307,16 @@ public final class GroupManifestValidator {
 		return resolution != null && (resolution.status() == GroupResolution.Status.BLOCKED || resolution.status() == GroupResolution.Status.UNAVAILABLE);
 	}
 
-	private static void validateObjectSizes(GroupManifest manifest, List<String> errors) {
+	private static void validateOverlaps(GroupManifest manifest, List<String> errors, PairMemo pairs) {
 		Map<String, Long> sizesByHash = new LinkedHashMap<>();
+		Map<String, List<Map.Entry<String, GroupManifest.GroupFile>>> byPath = new LinkedHashMap<>();
 		for (var groupEntry : manifest.groups().entrySet()) for (var fileEntry : groupEntry.getValue().files().entrySet()) {
 			GroupManifest.GroupFile file = fileEntry.getValue();
 			Long previous = sizesByHash.putIfAbsent(file.sha1(), file.size());
 			if (previous != null && previous.longValue() != file.size())
 				errors.add("SHA-1 '" + file.sha1() + "' has inconsistent advertised sizes: " + previous + " and " + file.size());
+			byPath.computeIfAbsent(fileEntry.getKey(), ignored -> new ArrayList<>()).add(Map.entry(groupEntry.getKey(), file));
 		}
-	}
-
-	private static void validateOverlaps(GroupManifest manifest, List<String> errors, PairMemo pairs) {
-		Map<String, List<Map.Entry<String, GroupManifest.GroupFile>>> byPath = new LinkedHashMap<>();
-		for (var groupEntry : manifest.groups().entrySet())
-			for (var fileEntry : groupEntry.getValue().files().entrySet())
-				byPath.computeIfAbsent(fileEntry.getKey(), ignored -> new ArrayList<>()).add(Map.entry(groupEntry.getKey(), fileEntry.getValue()));
 
 		for (var pathEntry : byPath.entrySet()) {
 			List<Map.Entry<String, GroupManifest.GroupFile>> owners = pathEntry.getValue();
@@ -365,9 +355,9 @@ public final class GroupManifestValidator {
 			Set<String> firstTriggers = activatorsByGroup.getOrDefault(first, Set.of());
 			Set<String> secondTriggers = activatorsByGroup.getOrDefault(second, Set.of());
 			if (firstTriggers.isEmpty() || secondTriggers.isEmpty()) return false;
+			GroupManifest.Group firstGroup = manifest.groups().get(first);
+			GroupManifest.Group secondGroup = manifest.groups().get(second);
 			for (ClientPlatform platform : manifest.coveredPlatforms()) {
-				GroupManifest.Group firstGroup = manifest.groups().get(first);
-				GroupManifest.Group secondGroup = manifest.groups().get(second);
 				if (!firstGroup.supports(platform) || !secondGroup.supports(platform)) continue;
 				for (String t1 : firstTriggers) {
 					if (!manifest.groups().get(t1).supports(platform)) continue;

@@ -142,7 +142,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	@Override
 	public void channelInactive(ChannelHandlerContext ctx) {
 		LOGGER.debug("HTTP contract connection closed: streaming={} pendingHeaders={}B", activeStream != null, cumulation == null ? 0 : cumulation.readableBytes());
-		if (inFlightSpan != null) tracker.completeDropped(inFlightSpan);
+		if (inFlightSpan != null) tracker.complete(inFlightSpan, ActivityTracker.STATUS_DROPPED, inFlightSpan.bytes());
 		cleanup();
 	}
 
@@ -152,8 +152,11 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	}
 
 	private void cleanup() {
-		if (activeStream != null) activeStream.discard();
-		releaseCumulation();
+		if (activeStream != null) activeStream.stop();
+		if (cumulation != null) {
+			cumulation.release();
+			cumulation = null;
+		}
 	}
 
 	@Override
@@ -278,18 +281,14 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		Path file = hosted.get().file();
 		long total = hosted.get().size();
 
-		// Objects are their hash; document etags come from the server's memo, so no conditional fetch hashes here.
+		// Objects are their hash; document etags come from the server's swap-time hash, so no conditional fetch hashes here.
 		boolean document = key.equals(GenerationHosting.HEAD_DOCUMENT_KEY) || key.equals(GenerationHosting.JOURNAL_KEY);
-		String etag = document ? null : key;
-		if (head.ifNoneMatch() != null) {
-			etag = document ? server.documentEtag(file) : key;
-			if (etag == null) return finishBodyless(ctx, span, STATUS_404, 0, null, null, head.keepAlive());
-		}
+		String etag = document ? (head.ifNoneMatch() == null ? null : server.documentEtag(key)) : key;
+		if (document && head.ifNoneMatch() != null && etag == null) return finishBodyless(ctx, span, STATUS_404, 0, null, null, head.keepAlive());
 
 		if (head.ifNoneMatch() != null && ifNoneMatchMatches(head.ifNoneMatch(), etag)) {
 			// The 304 head states the length a 200 would have sent (RFC 9110); nothing is served.
-			tracker.complete(span, 304, 0);
-			return respondOrClose(ctx, STATUS_304, total, etag, null, head.keepAlive());
+			return finishBodyless(ctx, span, STATUS_304, total, etag, null, head.keepAlive());
 		}
 
 		ByteRange byteRange = head.range() == null ? null : parseRange(head.range(), total);
@@ -309,9 +308,8 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		// 1.16x (gzip 1.13x), worth ~14% of served bytes, while compression CPU (~500 MB/s) far outruns any drain.
 		WireCodec codec = head.http11() && head.acceptEncoding() != null ? WireCodec.negotiate(head.acceptEncoding()) : null;
 		inFlightSpan = span;
-		activeStream = new StreamedBody(ctx, file, null, codec, offset, length, total, head.keepAlive(), span, status, etag, contentRange);
-		if (codec == null) activeStream.openThenStream();
-		else activeStream.start(ctx.channel().writeAndFlush(responseHead(status, null, etag, contentRange, codec.wireName(), true, !head.keepAlive())));
+		activeStream = new StreamedBody(ctx, file, codec, offset, length, total, head.keepAlive(), span, status, etag, contentRange);
+		activeStream.start();
 		return false;
 	}
 
@@ -362,7 +360,9 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 
 	private boolean finishBodyless(ChannelHandlerContext ctx, ActivityTracker.Span span, String status, long contentLength, String etag, String contentRange, boolean keepAlive) {
 		tracker.complete(span, statusNumber(status), contentLength);
-		return respondOrClose(ctx, status, contentLength, etag, contentRange, keepAlive);
+		ChannelFuture written = ctx.writeAndFlush(responseHead(status, contentLength, etag, contentRange, null, false, !keepAlive));
+		if (!keepAlive) written.addListener(ChannelFutureListener.CLOSE);
+		return keepAlive;
 	}
 
 	private static int statusNumber(String status) {
@@ -398,26 +398,23 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		private final ActivityTracker.Span span;
 		private final String status;
 
-		private FileChannel file; // opened by the caller for identity, by the first read for negotiated
+		private FileChannel file; // opened off the loop before the head is promised
 		private OutputStream compressor; // the codec's continuous stream; read tasks only
 		private ExposedByteArrayOutputStream frames; // its sink, drained on every emitted frame; read tasks only
 		private long flushed; // compressed wire bytes emitted so far; read tasks only
 		private long fileRemaining; // loop mirror of the file bytes left
 		private long sent; // completed wire bytes: the tracker's progress and the fuse's counter
-		private long fuseMark;
 		private long stallDeadlineNanos = Long.MAX_VALUE;
 		private int draining; // buffers handed to the socket and not yet fully written
 		private boolean reading; // a read task is queued or running
 		private boolean eof; // the file has no bytes left
 		private boolean done; // finished or failed; every later callback is ignored
-		private boolean closed; // the file channel has been closed
 		private ScheduledFuture<?> fuse;
 
-		StreamedBody(ChannelHandlerContext ctx, Path path, FileChannel file, WireCodec codec, long offset, long length, long expectedTotal, boolean keepAlive, ActivityTracker.Span span, String status, String etag,
+		StreamedBody(ChannelHandlerContext ctx, Path path, WireCodec codec, long offset, long length, long expectedTotal, boolean keepAlive, ActivityTracker.Span span, String status, String etag,
 				String contentRange) {
 			this.ctx = ctx;
 			this.path = path;
-			this.file = file;
 			this.codec = codec;
 			this.etag = etag;
 			this.contentRange = contentRange;
@@ -430,28 +427,27 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 			this.status = status;
 		}
 
-		void start(ChannelFuture headWritten) {
+		/** Opens the file off the loop, then writes the head and streams; an unopenable object still answers 404. */
+		void start() {
 			armFuse();
-			headWritten.addListener(future -> {
-				if (future.isSuccess()) pump();
-				else fail(causeOf(future));
-			});
-		}
-
-		/** Opens the file off the loop, then writes the head and streams - an unopenable object still answers 404. */
-		void openThenStream() {
 			diskReads.execute(() -> {
 				try {
 					file = openVerified();
-					ctx.executor().execute(() -> start(ctx.writeAndFlush(responseHead(status, length, etag, contentRange, null, false, !keepAlive))));
+					ctx.executor().execute(() -> {
+						boolean chunked = codec != null;
+						ctx.writeAndFlush(responseHead(status, chunked ? null : length, etag, contentRange, chunked ? codec.wireName() : null, chunked, !keepAlive))
+								.addListener(future -> {
+									if (future.isSuccess()) pump();
+									else fail(causeOf(future));
+								});
+					});
 				} catch (GenerationSwapped swapped) {
 					// A publish swapped the file between the stat and the open; serving would mix generations, so die loudly and let the client retry into the new one.
 					ctx.executor().execute(() -> fail(swapped));
 				} catch (Throwable openFailure) {
 					ctx.executor().execute(() -> {
 						stop();
-						tracker.complete(span, 404, 0);
-						respondOrClose(ctx, STATUS_404, 0, null, null, keepAlive);
+						finishBodyless(ctx, span, STATUS_404, 0, null, null, keepAlive);
 						activeStream = null;
 						if (keepAlive && ctx.channel().isActive()) serveLoop(ctx);
 					});
@@ -490,55 +486,64 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		private void read(long position, long remaining) {
 			ByteBuf out = null;
 			try {
-				if (file == null) file = openVerified();
+				long consumed;
+				boolean last;
+				long wireBytes;
 				if (codec == null) {
 					int chunk = (int) Math.min((long) STREAM_WRITE_BYTES, remaining);
 					out = ctx.alloc().heapBuffer(chunk, chunk);
-					int read = fill(file, out.nioBuffer(0, chunk));
+					ByteBuffer target = out.nioBuffer(0, chunk);
+					int read = 0;
+					while (target.hasRemaining()) {
+						int n = file.read(target);
+						if (n < 0) break;
+						read += n;
+					}
 					if (read != chunk) throw new IOException("File ended before the response was fully streamed");
 					out.writerIndex(read);
-					boolean last = remaining == chunk;
-					ByteBuf finalOut = out;
-					ctx.executor().execute(() -> deliver(finalOut, chunk, last, chunk));
-					return;
-				}
-				if (compressor == null) {
-					// One continuous zstd stream per response: size small files tightly so 2 KiB configs do not allocate 512 KiB.
-					int initialCapacity = (int) Math.max(4096, Math.min(remaining + 1024, STREAM_WRITE_BYTES));
-					frames = new ExposedByteArrayOutputStream(initialCapacity);
-					compressor = codec.wrap(frames);
-				}
-				long consumed = 0;
-				boolean last = false;
-				byte[] inputChunk = COMPRESS_INPUT_BUFFERS.get();
-				do {
-					int chunk = (int) Math.min((long) COMPRESS_INPUT_CHUNK, remaining - consumed);
-					ByteBuffer input = ByteBuffer.wrap(inputChunk, 0, chunk);
-					int read = file.read(input, position + consumed);
-					if (read < 0) throw new IOException("File ended before the response was fully streamed");
-					compressor.write(inputChunk, 0, read);
-					consumed += read;
-					if (consumed == remaining) {
-						last = true;
-						compressor.close(); // flushes the encoder's tail into the frame buffer
+					consumed = chunk;
+					last = remaining == chunk;
+					wireBytes = chunk;
+				} else {
+					if (compressor == null) {
+						// One continuous zstd stream per response: size small files tightly so 2 KiB configs do not allocate 512 KiB.
+						int initialCapacity = (int) Math.max(4096, Math.min(remaining + 1024, STREAM_WRITE_BYTES));
+						frames = new ExposedByteArrayOutputStream(initialCapacity);
+						compressor = codec.wrap(frames);
 					}
-					tracker.progress(span, flushed);
-				} while (!last && frames.size() < STREAM_WRITE_BYTES);
-				int frameLength = frames.size();
-				flushed += frameLength;
-				byte[] sizeLine = (Integer.toHexString(frameLength) + "\r\n").getBytes(StandardCharsets.US_ASCII);
-				int wireBytes = sizeLine.length + frameLength + CRLF.length + (last ? FINAL_CHUNK.length : 0);
-				// Copy directly from the internal buffer into one pooled Netty ByteBuf, avoiding frames.toByteArray().
-				out = ctx.alloc().buffer(wireBytes);
-				out.writeBytes(sizeLine);
-				out.writeBytes(frames.buffer(), 0, frameLength);
-				out.writeBytes(CRLF);
-				if (last) out.writeBytes(FINAL_CHUNK);
-				frames.reset();
+					consumed = 0;
+					last = false;
+					byte[] inputChunk = COMPRESS_INPUT_BUFFERS.get();
+					do {
+						int chunk = (int) Math.min((long) COMPRESS_INPUT_CHUNK, remaining - consumed);
+						ByteBuffer input = ByteBuffer.wrap(inputChunk, 0, chunk);
+						int read = file.read(input, position + consumed);
+						if (read < 0) throw new IOException("File ended before the response was fully streamed");
+						compressor.write(inputChunk, 0, read);
+						consumed += read;
+						if (consumed == remaining) {
+							last = true;
+							compressor.close(); // flushes the encoder's tail into the frame buffer
+						}
+						tracker.progress(span, flushed);
+					} while (!last && frames.size() < STREAM_WRITE_BYTES);
+					int frameLength = frames.size();
+					flushed += frameLength;
+					byte[] sizeLine = (Integer.toHexString(frameLength) + "\r\n").getBytes(StandardCharsets.US_ASCII);
+					wireBytes = sizeLine.length + frameLength + CRLF.length + (last ? FINAL_CHUNK.length : 0);
+					// Copy directly from the internal buffer into one pooled Netty ByteBuf, avoiding frames.toByteArray().
+					out = ctx.alloc().buffer((int) wireBytes);
+					out.writeBytes(sizeLine);
+					out.writeBytes(frames.buffer(), 0, frameLength);
+					out.writeBytes(CRLF);
+					if (last) out.writeBytes(FINAL_CHUNK);
+					frames.reset();
+				}
 				ByteBuf finalOut = out;
-				long consumedTotal = consumed;
-				boolean finalSegment = last;
-				ctx.executor().execute(() -> deliver(finalOut, consumedTotal, finalSegment, wireBytes));
+				long finalConsumed = consumed;
+				boolean finalLast = last;
+				long finalWire = wireBytes;
+				ctx.executor().execute(() -> deliver(finalOut, finalConsumed, finalLast, finalWire));
 			} catch (Throwable readFailure) {
 				if (out != null) out.release();
 				ctx.executor().execute(() -> fail(readFailure));
@@ -557,6 +562,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 			draining++;
 			ctx.writeAndFlush(out).addListener(future -> {
 				sent += wireBytes;
+				stallDeadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(stallSeconds);
 				draining--;
 				// Identity's one progress report, taken where sent is exact; negotiated reports from its read loop instead.
 				if (codec == null) tracker.progress(span, sent);
@@ -572,14 +578,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		}
 
 		private void checkFuse() {
-			if (done) return;
-			long now = System.nanoTime();
-			if (sent > fuseMark) {
-				fuseMark = sent;
-				stallDeadlineNanos = now + TimeUnit.SECONDS.toNanos(stallSeconds);
-				return;
-			}
-			if (now >= stallDeadlineNanos) fail(new IOException("Write stalled: the peer stopped draining the connection"));
+			if (!done && System.nanoTime() >= stallDeadlineNanos) fail(new IOException("Write stalled: the peer stopped draining the connection"));
 		}
 
 		private void fail(Throwable failure) {
@@ -598,15 +597,9 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		}
 
 		/** Disconnect cleanup: everything the loop can no longer drive goes away with the channel. */
-		private void discard() {
-			stop();
-		}
-
 		private void stop() {
 			done = true;
 			if (fuse != null) fuse.cancel(false);
-			if (closed) return;
-			closed = true;
 			closeQuietly(file);
 			file = null;
 		}
@@ -663,14 +656,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	}
 
 	private void rejectUnauthorized(ChannelHandlerContext ctx, ActivityTracker.Span span) {
-		tracker.complete(span, 401, 0);
-		respondOrClose(ctx, STATUS_401, 0, null, null, false);
-	}
-
-	private boolean respondOrClose(ChannelHandlerContext ctx, String status, long contentLength, String etag, String contentRange, boolean keepAlive) {
-		ChannelFuture written = ctx.writeAndFlush(responseHead(status, contentLength, etag, contentRange, null, false, !keepAlive));
-		if (!keepAlive) written.addListener(ChannelFutureListener.CLOSE);
-		return keepAlive;
+		finishBodyless(ctx, span, STATUS_401, 0, null, null, false);
 	}
 
 	/** Single-range only: multi-part, suffix and malformed specs serve full; a start past the file is a 416. */
@@ -690,8 +676,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		}
 		if (start < 0) return null;
 		if (start >= total) return new ByteRange(0, 0, false);
-		if (end < start) return null;
-		return new ByteRange(start, Math.min(end, total - 1), true);
+		return end < start ? null : new ByteRange(start, Math.min(end, total - 1), true);
 	}
 
 	private record ByteRange(long start, long endInclusive, boolean satisfiable) {}
@@ -727,16 +712,6 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	private static Throwable causeOf(Future<?> future) {
 		Throwable cause = future.cause();
 		return cause != null ? cause : new IOException("Unknown");
-	}
-
-	private static int fill(FileChannel file, ByteBuffer buffer) throws IOException {
-		int length = 0;
-		while (buffer.hasRemaining()) {
-			int read = file.read(buffer);
-			if (read < 0) break;
-			length += read;
-		}
-		return length;
 	}
 
 }

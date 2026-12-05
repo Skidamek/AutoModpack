@@ -172,7 +172,7 @@ def _rejoin(case: TestCase, client) -> None:
     assert bridge.state().get("screenName") == "TitleScreen"
     log_start = len(client.game_log())
     bridge.connect(f"{case.server.host}:{case.server.game_port}")
-    _wait_in_world_without(bridge, ("UpdatePreviewScreen", "PackConfirmScreen", "RestartScreen"))
+    _wait_in_world_without(bridge, ("UpdatePreviewScreen", "PackConfirmScreen", "Restart"))
     assert "Restart required because:" not in client.game_log()[log_start:], "a no-op rejoin demanded a restart"
     client.stop(force=False)
 
@@ -270,7 +270,7 @@ def preload_first_install(case: TestCase) -> None:
 
     with case.step("join and verify the mod loaded in world"):
         bridge.connect(f"{case.server.host}:{case.server.game_port}")
-        _wait_in_world_without(bridge, ("UpdatePreviewScreen", "PackConfirmScreen", "RestartScreen"))
+        _wait_in_world_without(bridge, ("UpdatePreviewScreen", "PackConfirmScreen", "Restart"))
         loaded_log = client.game_log()
         assert "amp_preload_fx" in loaded_log or mod_filename in loaded_log or "AutoModpack autotest fixture" in loaded_log, "the target mod was not discovered by the loader"
         client.stop(force=False)
@@ -356,5 +356,5 @@ def fault_sigkill_mid_apply(case: TestCase) -> None:
 
     with case.step("join and verify the recovered client boots into the world"):
         bridge.connect(f"{case.server.host}:{case.server.game_port}")
-        _wait_in_world_without(bridge, ("UpdatePreviewScreen", "PackConfirmScreen", "RestartScreen"))
+        _wait_in_world_without(bridge, ("UpdatePreviewScreen", "PackConfirmScreen", "Restart"))
         client.stop(force=False)

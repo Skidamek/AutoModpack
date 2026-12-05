@@ -24,18 +24,9 @@ import pl.skidam.automodpack_core.loader.GenerationProbes;
 import pl.skidam.automodpack_loader_core_neoforge.mods.ModpackLoader;
 
 /**
- * Cross-generation linkage: the universal outer jar registers this class and the fml4 locator under
- * the same IModFileCandidateLocator service, whose single abstract {@code findCandidates} (plus the
- * IOrderedProvider parent) is identical in neoforgespi 4.x, 10.x and 11.x, and this class's only
- * supertype beyond it is Object - so it loads on every NeoForge generation, and the
- * {@link GenerationProbes#NEOFORGE_EARLYSERVICES} guard no-ops it wherever the ModLauncher-era
- * generation runs. ILaunchContext/IDiscoveryPipeline descriptors themselves differ per generation but
- * are never resolved by loading this class, and the fml.jarcontents types in the body sit behind the
- * guard.
- *
- * <p>
- * Preload runs from {@link EarlyServiceBootstrapper} / {@link EarlyBootstrap} before mod
- * discovery, so {@code ModpackLoader.modsToLoad} is already populated by the time we get here.
+ * Generation guard and linkage: see {@link GenerationProbes}. The fml.jarcontents types in the body sit behind
+ * the guard, and the per-generation ILaunchContext/IDiscoveryPipeline descriptors are never resolved by loading
+ * this class. Preload runs before mod discovery, so {@code ModpackLoader.modsToLoad} is already populated here.
  */
 public class EarlyModLocator implements IModFileCandidateLocator {
 	private static final Logger LOGGER = LogManager.getLogger(EarlyModLocator.class);

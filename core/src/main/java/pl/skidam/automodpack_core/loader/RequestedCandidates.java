@@ -31,13 +31,10 @@ public final class RequestedCandidates {
 	public interface Accessor<T> {
 		boolean isRoot(T candidate);
 
-		/** Paths of a root candidate, empty for candidates without a path (builtins). */
 		List<Path> paths(T candidate);
 
-		/** Candidates nested directly inside this candidate, possibly empty. */
 		Collection<T> nestedMods(T candidate);
 
-		/** Every id this candidate occupies in a resolver's eyes: its own and the ones it provides. */
 		Set<String> ids(T candidate);
 	}
 

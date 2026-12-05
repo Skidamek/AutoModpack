@@ -273,7 +273,7 @@ def ui_gallery(case: TestCase) -> None:
             bridge.screenshot("pack_confirm_matched")
         bridge.click(Selector(role="button", key="automodpack.firstConnect.download", enabled=True), timeout=15.0)
         bridge.wait_until(
-            lambda s: s.get("screenName") in ("JoinMultiplayerScreen", "TitleScreen", "DisconnectedScreen", "RestartScreen") or s.get("inWorld"),
+            lambda s: s.get("screenName") in ("JoinMultiplayerScreen", "TitleScreen", "DisconnectedScreen", "Restart") or s.get("inWorld"),
             timeout=90.0,
             use_gui=False,
             desc="install completes",
@@ -336,12 +336,15 @@ def ui_gallery(case: TestCase) -> None:
             bridge.screenshot("update_preview")
         bridge.click(Selector(role="button", key="automodpack.update.apply", enabled=True), timeout=15.0)
         bridge.wait_until(
-            lambda s: s.get("screenName") in ("RestartScreen", "InstalledModpacksScreen", "ModpackSettingsScreen") or s.get("inWorld"),
+            lambda s: s.get("screenName") in ("Restart", "InstalledModpacksScreen", "ModpackSettingsScreen") or s.get("inWorld"),
             timeout=120.0,
             use_gui=False,
             desc="v2 update applies",
         )
-        if bridge.state().get("screenName") == "RestartScreen":
+        if bridge.state().get("screenName") == "Restart":
+            if render:
+                time.sleep(0.25)
+                bridge.screenshot("restart_prompt")
             bridge.click(Selector(role="button", key="automodpack.restart.cancel", enabled=True), timeout=15.0)
             bridge.wait_until(
                 lambda s: s.get("screenName") in ("TitleScreen", "JoinMultiplayerScreen", "InstalledModpacksScreen", "ModpackSettingsScreen") or s.get("inWorld"),

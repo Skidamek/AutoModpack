@@ -47,10 +47,6 @@ public class HolepunchSocket extends Socket {
 		bind(connection, true);
 	}
 
-	private synchronized void bindOnOpen(HolepunchConnection connection) {
-		bind(connection, false);
-	}
-
 	private void bind(HolepunchConnection connection, boolean throwWhenClosed) {
 		Objects.requireNonNull(connection, "connection");
 		if (closed) {
@@ -69,7 +65,7 @@ public class HolepunchSocket extends Socket {
 		return new HolepunchHandler() {
 			@Override
 			public void onOpen(HolepunchConnection connection) {
-				bindOnOpen(connection);
+				bind(connection, false);
 			}
 
 			@Override
@@ -165,7 +161,7 @@ public class HolepunchSocket extends Socket {
 		if (camouflage != null && data.hasRemaining()) {
 			try {
 				ByteBuffer decoded = ByteBuffer.allocate(data.remaining() + camouflage.inbound().pendingHeaderBytes());
-				camouflage.inbound().decode(data, decoded);
+				camouflage.inbound().transform(data, decoded, false);
 				decoded.flip();
 				in.feedOwned(decoded);
 				return;
@@ -300,23 +296,19 @@ public class HolepunchSocket extends Socket {
 			ByteBuffer outbound = data.duplicate();
 			if (camouflage != null && outbound.hasRemaining()) {
 				ByteBuffer encoded = ByteBuffer.allocate(outbound.remaining() + camouflage.outbound().pendingHeaderBytes());
-				camouflage.outbound().encode(outbound, encoded);
+				camouflage.outbound().transform(outbound, encoded, true);
 				encoded.flip();
 				outbound = encoded;
 			}
-			writeToConnection(activeConnection, outbound);
-		}
-	}
-
-	private static void writeToConnection(HolepunchConnection connection, ByteBuffer data) throws IOException {
-		try {
-			// A write stalls only when the peer stops draining; surface it inside the protocol's network window.
-			connection.write(data).toCompletableFuture().get(NETWORK_TIMEOUT.toSeconds(), TimeUnit.SECONDS);
-		} catch (InterruptedException e) {
-			Thread.currentThread().interrupt();
-			throw new IOException("write interrupted", e);
-		} catch (Exception e) {
-			throw new IOException("write failed", e);
+			try {
+				// A write stalls only when the peer stops draining; surface it inside the protocol's network window.
+				activeConnection.write(outbound).toCompletableFuture().get(NETWORK_TIMEOUT.toSeconds(), TimeUnit.SECONDS);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				throw new IOException("write interrupted", e);
+			} catch (Exception e) {
+				throw new IOException("write failed", e);
+			}
 		}
 	}
 

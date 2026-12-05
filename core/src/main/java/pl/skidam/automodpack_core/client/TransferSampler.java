@@ -4,8 +4,6 @@ import java.time.Duration;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.IntConsumer;
 
-import pl.skidam.automodpack_core.utils.DownloadScheduler;
-
 /**
  * Everything one attempt's written bytes mean: global progress, the bytes still owed for the scheduler's backlog, the
  * interval sample the scheduler estimates the domain's speed from, and the trickle floor this attempt's body fuse runs
@@ -17,16 +15,16 @@ final class TransferSampler {
 	// even at the 4 KiB/s trickle floor a window holds measurable bytes, and 9 fit inside the 90 s stall timeout.
 	private static final long SPEED_SAMPLE_WINDOW_NANOS = Duration.ofSeconds(10).toNanos();
 
-	private final DownloadScheduler scheduler;
+	private final RoutePolicy route;
 	private final QueuedDownload task;
 	private final IntConsumer progress;
-	private final long rateFuseFloor;
+	final long rateFuseFloor;
 	private final Runnable sampleReported;
 	private final AtomicLong windowStartNanos = new AtomicLong();
 	private final AtomicLong windowBytes = new AtomicLong();
 
-	TransferSampler(DownloadScheduler scheduler, QueuedDownload task, IntConsumer progress, long rateFuseFloor, Runnable sampleReported) {
-		this.scheduler = scheduler;
+	TransferSampler(RoutePolicy route, QueuedDownload task, IntConsumer progress, long rateFuseFloor, Runnable sampleReported) {
+		this.route = route;
 		this.task = task;
 		this.progress = progress;
 		this.rateFuseFloor = rateFuseFloor;
@@ -39,10 +37,6 @@ final class TransferSampler {
 			task.remainingBytes.addAndGet(-bytes);
 			onBytes(bytes);
 		};
-	}
-
-	long rateFuseFloor() {
-		return rateFuseFloor;
 	}
 
 	private void onBytes(int bytes) {
@@ -72,6 +66,6 @@ final class TransferSampler {
 		if (bytes <= 0 || durationNanos <= 0) return;
 		// A fresh estimate is the only thing the rescue policy reads, so the run is pumped whenever one lands rather
 		// than on every window that fed it.
-		if (scheduler.report(task.bookedDomain(), bytes, durationNanos)) sampleReported.run();
+		if (route.report(task.bookedDomain(), bytes, durationNanos)) sampleReported.run();
 	}
 }

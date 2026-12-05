@@ -25,6 +25,7 @@ import pl.skidam.automodpack_core.config.ConnectionJsons;
 import pl.skidam.automodpack_core.protocol.Connection.ObjectTake;
 import pl.skidam.automodpack_core.utils.AddressHelpers;
 import pl.skidam.automodpack_core.utils.ByteFormat;
+import pl.skidam.mcholepunch.HolepunchRoute;
 
 /** The client side of the host wire: one endpoint's identity, pooled lanes and object transfers. */
 public class DownloadClient implements PackTransport, HostTiles {
@@ -63,10 +64,10 @@ public class DownloadClient implements PackTransport, HostTiles {
 	private final AtomicBoolean rangeIgnoredHost = new AtomicBoolean();
 	private final LanePool lanes;
 
-	private DownloadClient(ConnectionJsons.ConnectionInfo connectionInfo, String secret, Function<X509Certificate, CompletableFuture<Boolean>> trustCallback, EndpointRoute route) {
-		this.endpointHost = route.identityHost();
+	private DownloadClient(ConnectionJsons.ConnectionInfo connectionInfo, String secret, Function<X509Certificate, CompletableFuture<Boolean>> trustCallback, HolepunchRoute route) {
+		this.endpointHost = route.handshakeHost();
 		LaneConnector connector = new LaneConnector(connectionInfo, trustCallback, route);
-		this.lanes = new LanePool(this, connector, secret, AddressHelpers.formatAddress(AddressHelpers.format(route.identityHost(), route.identityPort())));
+		this.lanes = new LanePool(this, connector, secret, AddressHelpers.formatAddress(AddressHelpers.format(route.handshakeHost(), route.handshakePort())));
 		// A revocation the session learns after the handshake is final: the live lanes stop with it.
 		connector.sessionTrust().onRevoked(this::abortTransfers);
 	}
@@ -78,7 +79,7 @@ public class DownloadClient implements PackTransport, HostTiles {
 
 		return LaneConnector.resolveRouteAsync(connectionInfo).thenCompose(route -> {
 			DownloadClient client = new DownloadClient(connectionInfo, secret, trustCallback, route);
-			return client.lanes.openLane().thenApply(ignored -> client);
+			return client.lanes.withSlot(0, 0, CompletableFuture::completedFuture).thenApply(ignored -> client);
 		}).whenComplete((client, error) -> {
 			if (error != null && client != null) client.close();
 		});
@@ -91,7 +92,6 @@ public class DownloadClient implements PackTransport, HostTiles {
 	@Override
 	public CompletableFuture<Path> downloadObject(byte[] sha1Hex, Path destination, long fileSize, IntConsumer progress) {
 		try {
-			Files.createDirectories(destination);
 			if (fileSize == 0 || PartialResume.complete(destination, fileSize)) return CompletableFuture.completedFuture(destination);
 			return new ObjectTransfer(sha1Hex, destination, fileSize, progress, lanes, lanes::epoch, this).start();
 		} catch (IOException e) {

@@ -32,6 +32,18 @@ public class Speedometer {
 		totalBytesExpected.set(bytes);
 	}
 
+	/** Bytes credited to the run without passing through the rate window: a store hit or an adopted held object. */
+	public void addSilentBytes(long bytes) {
+		totalBytesReceived.addAndGet(bytes);
+	}
+
+	public double getPrecisePercentage() {
+		long total = totalBytesExpected.get();
+		if (total == 0) return 0.0;
+		double percentage = (double) totalBytesReceived.get() * 100.0 / total;
+		return Math.max(0.0, Math.min(100.0, percentage));
+	}
+
 	private synchronized void update() {
 		long now = System.currentTimeMillis();
 		long currentBytes = totalBytesReceived.get();

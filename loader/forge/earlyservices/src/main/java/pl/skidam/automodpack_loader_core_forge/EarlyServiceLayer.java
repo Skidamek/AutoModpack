@@ -120,7 +120,6 @@ public final class EarlyServiceLayer {
 
 	private record LocatorKey(Path jar, String impl) {}
 
-	/** Captures the loader's launch arguments; both dispatchers forward their initArguments here. */
 	public static void captureLaunchArguments(Map<String, ?> arguments) {
 		launchArguments = arguments;
 	}
@@ -183,7 +182,6 @@ public final class EarlyServiceLayer {
 		return ServiceJarIndex.facts(jar, HANDLED_SERVICES, ACTIVELY_RUN_SERVICES);
 	}
 
-	/** The impl class names of an {@link #ACTIVELY_RUN_SERVICES} service declared at the jar's root. */
 	public static List<String> serviceImpls(Path jar, String serviceFile) {
 		return facts(jar).implsOf(serviceFile);
 	}
@@ -201,7 +199,6 @@ public final class EarlyServiceLayer {
 		return !facts.serviceImpls().isEmpty() && HANDLEABLE_SERVICES.containsAll(facts.services()) && nativelyServiceClaimed(facts);
 	}
 
-	/** Whether native Forge would claim this jar for the SERVICE layer (see {@link #eligibleForInPlace}). */
 	private static boolean nativelyServiceClaimed(ServiceJarIndex.Facts<?> facts) {
 		for (String service : facts.serviceImpls().keySet()) {
 			if (NATIVE_EXCLUSION_SERVICES.contains(service)) return true;
@@ -269,7 +266,13 @@ public final class EarlyServiceLayer {
 			}
 			runInitArguments(locator, impl, jar);
 			LOGGER.debug("[AutoModpack] Running in-place dependency locator {} from {}", impl, jar.getFileName());
-			invokeScanModsIterable(locator, impl, jar, loadedMods, out);
+			Method scanMods;
+			try {
+				scanMods = locator.getClass().getMethod("scanMods", Iterable.class);
+			} catch (Throwable t) {
+				throw new IllegalStateException("[AutoModpack] Dependency locator " + impl + " from " + jar.getFileName() + " does not implement scanMods(Iterable); refusing to skip the mod it supplies", t);
+			}
+			invokeScanMods(scanMods, locator, impl, jar, loadedMods, out);
 		}
 	}
 
@@ -314,16 +317,6 @@ public final class EarlyServiceLayer {
 		}
 	}
 
-	private static void invokeScanModsIterable(Object locator, String impl, Path jar, Iterable<IModFile> loadedMods, List<IModFile> out) {
-		Method scanMods;
-		try {
-			scanMods = locator.getClass().getMethod("scanMods", Iterable.class);
-		} catch (Throwable t) {
-			throw new IllegalStateException("[AutoModpack] Dependency locator " + impl + " from " + jar.getFileName() + " does not implement scanMods(Iterable); refusing to skip the mod it supplies", t);
-		}
-		invokeScanMods(scanMods, locator, impl, jar, loadedMods, out);
-	}
-
 	private static void invokeScanMods(Method scanMods, Object locator, String impl, Path jar, Iterable<IModFile> loadedMods, List<IModFile> out) {
 		try {
 			@SuppressWarnings("unchecked")
@@ -334,7 +327,6 @@ public final class EarlyServiceLayer {
 		}
 	}
 
-	/** Every currently-registered early-service jar path, in projection order (for replay loops in the locators). */
 	public static List<Path> registeredJars() {
 		return ModLauncherEarlyServiceBridge.registeredJars();
 	}
@@ -394,8 +386,9 @@ public final class EarlyServiceLayer {
 			field.setAccessible(true);
 			@SuppressWarnings("unchecked")
 			List<T> locators = (List<T>) field.get(discoverer);
-			int index = indexOf(locators, type);
-			if (index < 0) throw new IllegalStateException("AutoModpack's own " + description + " is missing from FML's list");
+			int index = 0;
+			while (index < locators.size() && !type.isInstance(locators.get(index))) index++;
+			if (index >= locators.size()) throw new IllegalStateException("AutoModpack's own " + description + " is missing from FML's list");
 			if (index > 0) {
 				Collections.swap(locators, 0, index);
 				LOGGER.debug("[AutoModpack] Moved the embedded impl {} to the front (was at position {})", description, index);
@@ -404,13 +397,6 @@ public final class EarlyServiceLayer {
 		} catch (Throwable t) {
 			throw new IllegalStateException(failureMessage, t);
 		}
-	}
-
-	private static int indexOf(List<?> locators, Class<?> type) {
-		for (int i = 0; i < locators.size(); i++) {
-			if (type.isInstance(locators.get(i))) return i;
-		}
-		return -1;
 	}
 
 	/**

@@ -55,15 +55,9 @@ final class LanePool {
 		return transferEpoch;
 	}
 
-	/** Opens one lane and puts it in the pool. */
-	CompletableFuture<Connection> openLane() {
-		return connector.open(secret, hostHeader, this::slotFreed).thenApply(connection -> {
-			synchronized (lock) {
-				lanes.add(connection);
-				client.lanesHighWater.accumulateAndGet(lanes.size(), Math::max);
-			}
-			return connection;
-		});
+	private void addLane(Connection connection) {
+		lanes.add(connection);
+		client.lanesHighWater.accumulateAndGet(lanes.size(), Math::max);
 	}
 
 	/** Queues a submit of {@code debit} window bytes on a lane with room, opening one when all are full. */
@@ -88,10 +82,6 @@ final class LanePool {
 		reapLanes();
 		while (!slotWaiters.isEmpty()) {
 			SlotWaiter<?> waiter = slotWaiters.peek();
-			if (waiter.epoch() != transferEpoch) {
-				slotWaiters.remove().future().completeExceptionally(deadClientError());
-				continue;
-			}
 			Connection connection = pick(waiter.lane(), waiter.debit());
 			if (connection == null) break;
 			slotWaiters.remove().dispatch(connection);
@@ -109,10 +99,6 @@ final class LanePool {
 				break;
 			}
 			SlotWaiter<?> waiter = slotWaiters.remove();
-			if (waiter.epoch() != transferEpoch) {
-				waiter.future().completeExceptionally(deadClientError());
-				continue;
-			}
 			openingConnections++;
 			connector.open(secret, hostHeader, this::slotFreed).whenComplete((connection, error) -> {
 				synchronized (lock) {
@@ -124,9 +110,7 @@ final class LanePool {
 						onLaneOpenFailed(waiter, Throwables.unwrap(error));
 					} else {
 						failedLaneOpens = 0;
-						lanes.add(connection);
-						client.lanesHighWater.accumulateAndGet(lanes.size(), Math::max);
-						WireTrace.log("LANE_OPEN", "lanes", lanes.size(), "conn", connection.traceId());
+						addLane(connection);
 						waiter.dispatch(connection);
 					}
 					pump();
@@ -145,7 +129,6 @@ final class LanePool {
 								? "the CA revoked the server's certificate"
 								: "the certificate was rejected, and accepting the server's certificate is the only way back");
 			}
-			WireTrace.log("LANE_FAIL", "lane", waiter.lane(), "error", failure);
 			waiter.future().completeExceptionally(rejection);
 			failQueuedWaiters(trustRejection);
 			return;
@@ -154,7 +137,6 @@ final class LanePool {
 		if (laneOpenCooldownUntilNanos <= System.nanoTime()) failedLaneOpens++;
 		long delayMillis = laneOpenCooldownMillis();
 		laneOpenCooldownUntilNanos = Math.max(laneOpenCooldownUntilNanos, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delayMillis));
-		WireTrace.log("LANE_FAIL", "lane", waiter.lane(), "error", failure, "retryIn", delayMillis + "ms");
 		waiter.future().completeExceptionally(failure);
 		// The rest of the queue keeps waiting: the cooldown is the ladder, and a queued waiter burns nothing.
 	}
@@ -193,16 +175,12 @@ final class LanePool {
 		if (lanes.isEmpty()) return null;
 		if (lane < lanes.size() && lanes.get(lane).hasRoom(debit)) return lanes.get(lane);
 		if (lane >= lanes.size() && lanes.size() + openingConnections < LANES && trustRejection == null && laneOpenCooldownUntilNanos <= System.nanoTime()
-				&& allLanesBusyAtLeast(NetUtils.WIRE_CHUNK_BYTES))
+				&& lanes.stream().allMatch(connection -> connection.unsettledBytes() >= NetUtils.WIRE_CHUNK_BYTES))
 			return null;
 		for (Connection connection : lanes) {
 			if (connection.hasRoom(debit)) return connection;
 		}
 		return null;
-	}
-
-	private boolean allLanesBusyAtLeast(long minBytes) {
-		return lanes.stream().allMatch(connection -> connection.unsettledBytes() >= minBytes);
 	}
 
 	private void reapLanes() {
@@ -211,7 +189,6 @@ final class LanePool {
 		// Removed before closing: a close fails takes synchronously and re-enters the pool on this thread.
 		lanes.removeAll(dead);
 		for (Connection connection : dead) {
-			WireTrace.log("LANE_REAP", "conn", connection.traceId(), "lanes", lanes.size());
 			closeQuietly(connection);
 		}
 	}
@@ -230,12 +207,22 @@ final class LanePool {
 
 	/** Drops every pooled and in-flight transfer connection so a cancelled run cannot poison the next one. */
 	void abortTransfers() {
+		detach(new IOException("Download aborted"), false);
+	}
+
+	/** Closes the pool for good. */
+	void close() {
+		detach(new IOException("Download client is closed"), true);
+	}
+
+	private void detach(IOException error, boolean forGood) {
 		// The epoch advances before the lanes close, so a take failing on the close cannot retry onto the reopened pool.
 		List<Connection> connections;
 		List<SlotWaiter<?>> waiters;
 		synchronized (lock) {
 			if (closed) return;
-			transferEpoch++;
+			if (forGood) closed = true;
+			else transferEpoch++;
 			connections = new ArrayList<>(lanes);
 			waiters = new ArrayList<>(slotWaiters);
 			lanes.clear();
@@ -243,26 +230,7 @@ final class LanePool {
 		}
 		connections.forEach(NetUtils::closeQuietly);
 		// Queued waiters never reach a lane; later submits carry the new epoch and may reopen lanes.
-		IOException aborted = new IOException("Download aborted");
-		waiters.forEach(waiter -> waiter.future().completeExceptionally(aborted));
-	}
-
-	/** Closes the pool for good. */
-	void close() {
-		List<Connection> connections;
-		List<SlotWaiter<?>> waiters;
-		synchronized (lock) {
-			if (closed) return;
-			closed = true;
-			connections = new ArrayList<>(lanes);
-			waiters = new ArrayList<>(slotWaiters);
-			lanes.clear();
-			slotWaiters.clear();
-		}
-
-		IOException closedError = new IOException("Download client is closed");
-		waiters.forEach(waiter -> waiter.future().completeExceptionally(closedError));
-		connections.forEach(NetUtils::closeQuietly);
+		waiters.forEach(waiter -> waiter.future().completeExceptionally(error));
 	}
 
 	private record SlotWaiter<T>(int lane, long debit, Function<Connection, CompletableFuture<T>> operation, CompletableFuture<T> future, int epoch) {

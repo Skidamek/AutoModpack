@@ -44,7 +44,7 @@ public final class ImplManifest {
 		try {
 			root = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
 		} catch (Exception e) {
-			throw new IllegalStateException("Impl manifest is not a JSON object: " + message(e), e);
+			throw new IllegalStateException("Impl manifest is not a JSON object: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()), e);
 		}
 		String digest = string(root, "digest");
 		if (!SHA1_HEX.matcher(digest).matches()) throw new IllegalStateException("Impl manifest digest " + digest + " is not a SHA-1 hash");
@@ -177,10 +177,6 @@ public final class ImplManifest {
 	private static JsonObject object(JsonElement element, String what) {
 		if (!element.isJsonObject()) throw new IllegalStateException("Impl manifest " + what + " is not an object: " + element);
 		return element.getAsJsonObject();
-	}
-
-	private static String message(Exception e) {
-		return e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
 	}
 
 	private String coverage() {

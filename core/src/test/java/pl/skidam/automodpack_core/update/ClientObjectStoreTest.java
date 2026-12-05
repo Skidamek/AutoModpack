@@ -170,7 +170,7 @@ class ClientObjectStoreTest {
 			acquisition = ClientObjectStore.acquireVerified(object, hash, expected.length, List.of(), cache, ClientObjectStore.CorruptObjectPolicy.KEEP);
 		}
 
-		assertTrue(acquisition.missing());
+		assertEquals(ClientObjectStore.Acquisition.Outcome.MISSING_SOURCE, acquisition.outcome(), "The store holds no verified copy after this acquisition");
 		assertTrue(Files.exists(object), "Failed acquisition must not remove bytes that durable history may still need");
 	}
 

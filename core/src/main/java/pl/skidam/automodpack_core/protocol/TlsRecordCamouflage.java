@@ -59,20 +59,12 @@ final class TlsRecordCamouflage {
 		return mac.doFinal(direction);
 	}
 
-	synchronized void encode(ByteBuffer input, ByteBuffer output) throws IOException {
-		transform(input, output, true);
-	}
-
-	synchronized void decode(ByteBuffer input, ByteBuffer output) throws IOException {
-		transform(input, output, false);
-	}
-
 	/** Number of partial header bytes buffered across calls (0..4), bounding output expansion on the next call. */
 	int pendingHeaderBytes() {
 		return headerBytes;
 	}
 
-	private void transform(ByteBuffer input, ByteBuffer output, boolean encode) throws IOException {
+	synchronized void transform(ByteBuffer input, ByteBuffer output, boolean encode) throws IOException {
 		while (input.hasRemaining()) {
 			if (payloadRemaining > 0) {
 				int copy = Math.min(input.remaining(), payloadRemaining);

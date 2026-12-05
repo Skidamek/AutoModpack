@@ -60,21 +60,8 @@ final class CanonicalEncoder {
 		}
 	}
 
-	CanonicalEncoder bool(boolean value) {
-		try {
-			output.writeBoolean(value);
-			return this;
-		} catch (IOException e) {
-			throw new IllegalStateException("Failed to encode canonical value", e);
-		}
-	}
-
 	/** Hashes exactly the written prefix, without copying the complete canonical document into another array. */
 	String sha1() {
 		return bytes.sha1();
-	}
-
-	byte[] bytes() {
-		return bytes.toByteArray();
 	}
 }

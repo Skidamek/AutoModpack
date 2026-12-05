@@ -26,27 +26,24 @@ public final class OriginTrustStore {
 	public static void save(ClientStorage storage, InetSocketAddress origin, ConnectionJsons.CertificateTrustEntry trust) throws IOException {
 		if (origin == null || trust == null) throw new IllegalArgumentException("Origin and trust entry are required");
 		String key = AddressHelpers.formatAddress(origin);
-		FileLocks.withLock(storage.knownHostsLockFile(), () -> {
-			Path file = storage.knownHostsFile();
-			ConnectionJsons.KnownHostsFields fields = readUnlocked(file);
+		mutate(storage, fields -> {
 			ConnectionJsons.CertificateTrustEntry existing = fields.hosts.put(key, trust);
-			if (existing == null || !Objects.equals(existing.fingerprint, trust.fingerprint) || !Objects.equals(existing.reason, trust.reason)) {
-				Files.createDirectories(file.getParent());
-				ConfigTools.writeAtomic(file, fields);
-			}
-			return null;
+			return existing == null || !Objects.equals(existing.fingerprint, trust.fingerprint) || !Objects.equals(existing.reason, trust.reason);
 		});
 	}
 
 	public static void remove(ClientStorage storage, InetSocketAddress origin) throws IOException {
 		if (origin == null) return;
+		mutate(storage, fields -> fields.hosts.remove(AddressHelpers.formatAddress(origin)) != null);
+	}
+
+	private static void mutate(ClientStorage storage, Function<ConnectionJsons.KnownHostsFields, Boolean> change) throws IOException {
 		FileLocks.withLock(storage.knownHostsLockFile(), () -> {
 			Path file = storage.knownHostsFile();
 			ConnectionJsons.KnownHostsFields fields = readUnlocked(file);
-			if (fields.hosts.remove(AddressHelpers.formatAddress(origin)) != null) {
-				Files.createDirectories(file.getParent());
-				ConfigTools.writeAtomic(file, fields);
-			}
+			if (!change.apply(fields)) return null;
+			Files.createDirectories(file.getParent());
+			ConfigTools.writeAtomic(file, fields);
 			return null;
 		});
 	}

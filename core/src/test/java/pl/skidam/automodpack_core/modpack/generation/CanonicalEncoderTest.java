@@ -30,14 +30,11 @@ class CanonicalEncoderTest {
 			}
 			int integer = random.nextInt();
 			long number = random.nextLong();
-			boolean flag = random.nextBoolean();
-			encoder.integer(integer).longValue(number).bool(flag);
+			encoder.integer(integer).longValue(number);
 			legacy.writeInt(integer);
 			legacy.writeLong(number);
-			legacy.writeBoolean(flag);
 			if (i % 17 == 0 || i == 499) {
 				byte[] expected = bytes.toByteArray();
-				assertArrayEquals(expected, encoder.bytes());
 				String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-1").digest(expected));
 				assertEquals(hash, encoder.sha1());
 				assertEquals(hash, encoder.sha1(), "hashing does not reset or expose the buffer");

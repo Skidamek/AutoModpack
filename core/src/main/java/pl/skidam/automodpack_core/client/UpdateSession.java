@@ -3,6 +3,7 @@ package pl.skidam.automodpack_core.client;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -20,6 +21,7 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.config.ModpackJsons;
+import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.group.ModpackContentType;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.platforms.FetchManager;
@@ -33,6 +35,7 @@ import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.utils.ByteFormat;
 import pl.skidam.automodpack_core.utils.DownloadSource;
+import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.JarUtils;
 import pl.skidam.automodpack_core.utils.WorkStatus;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
@@ -55,13 +58,14 @@ final class UpdateSession {
 	private final Supplier<String> modpackName;
 	private final Runnable onPlayerCancel;
 	private final String waitingMusicSha1;
+	private final ModpackLoaderService loader;
 	private final Set<String> reservedObjectHashes = new TreeSet<>();
 	private final Map<ModpackJsons.ModpackContentFields.ModpackContentItem, DownloadManager.FailureCategory> failed = new ConcurrentHashMap<>();
 	private volatile FetchManager sourceFetchManager;
 	private DownloadManager downloadManager;
 
 	UpdateSession(ClientStorage storage, PlatformCache platformCache, Supplier<SelectedModpackTarget> selectedTarget, TransferSession transferSession, AtomicBoolean playerCancelled, Supplier<String> modpackName,
-			Runnable onPlayerCancel, String waitingMusicSha1) {
+			Runnable onPlayerCancel, String waitingMusicSha1, ModpackLoaderService loader) {
 		this.storage = storage;
 		this.platformCache = platformCache;
 		this.selectedTarget = selectedTarget;
@@ -70,6 +74,7 @@ final class UpdateSession {
 		this.modpackName = modpackName;
 		this.onPlayerCancel = onPlayerCancel;
 		this.waitingMusicSha1 = waitingMusicSha1;
+		this.loader = loader;
 	}
 
 	void interrupt() {
@@ -97,6 +102,33 @@ final class UpdateSession {
 		long bytes = 0;
 		for (var item : items) bytes += PartialResume.remainingBytes(storage.stagingDirectory(), item.sha1, item.size);
 		return bytes;
+	}
+
+	/** The selected target's remaining wire cost: missing objects minus finished staging slices. */
+	long remainingSelectedBytes() throws IOException {
+		SelectedModpackTarget target = selectedTarget.get();
+		if (target == null || target.flatTarget() == null) throw new IOException("Selected modpack target is unavailable");
+		try (var cache = FileCache.open(storage.fileCacheFile())) {
+			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(storage,
+					new ClientGenerationDiff.Request(target, storage.clientConfig().current(), ClientGenerationDiff.Scope.OBJECTS), cache, null, loader);
+			return remainingBytes(observed.objects().fetchItems());
+		}
+	}
+
+	/** Drops slice directories whose sha1 is not in the selected target; acquired objects already deleted theirs on promote. */
+	void reconcileStaging() {
+		try {
+			Set<String> needed = new HashSet<>();
+			SelectedModpackTarget target = selectedTarget.get();
+			if (target != null && target.flatTarget().list != null) {
+				for (var item : target.flatTarget().list) {
+					if (item.sha1 != null && !item.sha1.isBlank()) needed.add(HashUtils.normalizeSha1(item.sha1));
+				}
+			}
+			PartialResume.keepOnly(storage.stagingDirectory(), needed);
+		} catch (IOException e) {
+			LOGGER.warn("Could not drop unneeded download slices after the update", e);
+		}
 	}
 
 	/**
@@ -130,7 +162,7 @@ final class UpdateSession {
 		if (playerFacing) WaitingMusic.start(transport, storage, waitingMusicSha1);
 		FetchManager fetchManager = sourceFetch(missing);
 		try {
-			if (!downloadModpack(missing, transport, start, totalBytes, fetchManager, playerFacing))
+			if (!downloadModpack(missing, transport, start, totalBytes, fetchManager, playerFacing, cache))
 				throw new IOException("One or more selected modpack objects could not be acquired");
 		} catch (Exception | Error e) {
 			if (downloadManager != null) {
@@ -148,7 +180,7 @@ final class UpdateSession {
 	}
 
 	private boolean downloadModpack(Set<ModpackJsons.ModpackContentFields.ModpackContentItem> files, PackTransport transport, long startFetching, long totalBytes, FetchManager fetchManager,
-			boolean playerFacing) throws InterruptedException {
+			boolean playerFacing, FileCache cache) throws InterruptedException {
 		if (files.isEmpty()) {
 			LOGGER.info("No files to download.");
 			return true;
@@ -160,17 +192,14 @@ final class UpdateSession {
 			else LOGGER.info("Downloading from the AutoModpack host without waiting for CurseForge/Modrinth lookup");
 		}
 
-		downloadManager = new DownloadManager(totalBytes, storage.dataLocation().layout(), storage.stagingDirectory(), fetchManager);
+		downloadManager = new DownloadManager(totalBytes, storage.dataLocation().layout(), storage.stagingDirectory(), fetchManager, cache);
 		try {
 			WorkStatus.phase(WorkStatus.Phase.DOWNLOADING);
 			if (playerFacing) ScreenManager.download(downloadManager, modpackName.get(), onPlayerCancel);
 			downloadManager.attachTransport(transport);
 			for (var serverItem : files) {
 				List<DownloadSource> sources = fetchManager.sourcesFor(serverItem.sha1);
-				Consumer<DownloadManager.FailureCategory> failureCallback = category -> {
-					if (category == DownloadManager.FailureCategory.CANCELLED) return;
-					failed.put(serverItem, category);
-				};
+				Consumer<DownloadManager.FailureCategory> failureCallback = category -> failed.put(serverItem, category);
 				downloadManager.enqueueOnly(serverItem.file, serverItem.sha1, serverItem.murmur, ModpackContentType.platformProjectKind(serverItem.file), sources, serverItem.size, () -> {}, failureCallback);
 			}
 			downloadManager.startQueued();

@@ -32,7 +32,6 @@ public final class GroupSelectionResolver {
 		resolution.selectChoosable();
 		resolution.resolveExclusiveCategories();
 		resolution.expandDependencies();
-		resolution.lockCoreDependencies();
 		resolution.rejectConflicts();
 		ResolvedSelection resolved = resolution.build();
 		if (!resolution.errors.isEmpty()) throw new SelectionResolutionException(resolution.errors.stream().distinct().toList(), resolved);
@@ -91,7 +90,6 @@ public final class GroupSelectionResolver {
 			}
 		}
 
-		// REQUIRED groups: a platform-scoped one stays unavailable, not an error.
 		void selectRequired() {
 			Map<String, GroupManifest.Group> groups = manifest.groups();
 			for (var entry : groups.entrySet()) {
@@ -109,7 +107,6 @@ public final class GroupSelectionResolver {
 			}
 		}
 
-		// Uncategorized and ANY-category groups.
 		void selectChoosable() {
 			Map<String, GroupManifest.Group> groups = manifest.groups();
 			for (var entry : groups.entrySet()) {
@@ -141,7 +138,6 @@ public final class GroupSelectionResolver {
 			}
 		}
 
-		// Exclusive categories.
 		void resolveExclusiveCategories() {
 			Map<String, GroupManifest.Group> groups = manifest.groups();
 			Map<String, GroupManifest.Category> categories = manifest.categories();
@@ -214,7 +210,6 @@ public final class GroupSelectionResolver {
 			}
 		}
 
-		// Dependency closure; tracks core-locked and dependency groups.
 		void expandDependencies() {
 			Map<String, GroupManifest.Group> groups = manifest.groups();
 			requiredGroups.addAll(coreRoots);
@@ -246,23 +241,6 @@ public final class GroupSelectionResolver {
 			}
 		}
 
-		// Re-propagate core-locked when a non-core group reached a dependency first.
-		void lockCoreDependencies() {
-			Map<String, GroupManifest.Group> groups = manifest.groups();
-			ArrayDeque<String> coreQueue = new ArrayDeque<>(coreRoots);
-			Set<String> coreVisited = new HashSet<>();
-			while (!coreQueue.isEmpty()) {
-				String coreId = coreQueue.removeFirst();
-				if (!coreVisited.add(coreId)) continue;
-				GroupManifest.Group coreGroup = groups.get(coreId);
-				if (coreGroup == null) continue;
-				for (String dep : coreGroup.requires()) {
-					if (selected.contains(dep) && requiredGroups.add(dep)) coreQueue.addLast(dep);
-				}
-			}
-		}
-
-		// Reject exclusive categories and conflicting pairs that dependency expansion produced.
 		void rejectConflicts() {
 			Map<String, List<String>> categoryConflicts = new LinkedHashMap<>();
 			for (var catEntry : exclusiveMembers.entrySet()) {
@@ -327,7 +305,6 @@ public final class GroupSelectionResolver {
 		}
 	}
 
-	/** Activates a group and resolves any displaced category pick or conflict. */
 	public static SelectionUpdate activateGroup(GroupManifest manifest, SelectionIntent current, String groupId, ClientPlatform platform) {
 		Objects.requireNonNull(manifest, "manifest");
 		Objects.requireNonNull(current, "current");
@@ -629,7 +606,6 @@ public final class GroupSelectionResolver {
 		return closure;
 	}
 
-	/** The group and everything it requires. */
 	public static Set<String> activationClosure(GroupManifest manifest, String groupId) {
 		Set<String> closure = new LinkedHashSet<>();
 		ArrayDeque<String> queue = new ArrayDeque<>();

@@ -51,7 +51,7 @@ class GenerationDiffTest {
 		assertEquals(List.of("cat-a"), diff.categoryMetadata().removed());
 		assertEquals(List.of("cat-b"), diff.categoryMetadata().added());
 		assertEquals(List.of("main"), diff.groupMetadata().modified());
-		assertFalse(diff.isEmpty());
+		assertFalse(diff.summary().equals(new GenerationDiff.Summary(0, 0, 0, 0, 0)));
 	}
 
 	@Test
@@ -62,7 +62,7 @@ class GenerationDiffTest {
 		assertEquals(2, diff.files().size());
 		assertTrue(diff.files().stream().allMatch(change -> change.classification() == GenerationDiff.FileClassification.ADDED
 				|| change.classification() == GenerationDiff.FileClassification.REMOVED));
-		assertTrue(GenerationDiff.between(parent, parent).isEmpty());
+		assertTrue(GenerationDiff.between(parent, parent).summary().equals(new GenerationDiff.Summary(0, 0, 0, 0, 0)));
 	}
 
 	@Test

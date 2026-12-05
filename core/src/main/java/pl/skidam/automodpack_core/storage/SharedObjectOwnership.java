@@ -129,12 +129,7 @@ public final class SharedObjectOwnership {
 	}
 
 	private static Set<String> canonical(Set<String> hashes) throws IOException {
-		TreeSet<String> result = new TreeSet<>();
-		for (String hash : hashes) {
-			if (!HashUtils.isSha1(hash)) throw new IOException("Invalid shared object ownership hash: " + hash);
-			result.add(HashUtils.normalizeSha1(hash));
-		}
-		return Collections.unmodifiableSet(result);
+		return ObjectStoreMaintenance.canonicalPins(hashes, "shared object ownership");
 	}
 
 	private static String requireComponent(String component) throws IOException {

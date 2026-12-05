@@ -167,7 +167,7 @@ class HolepunchSocketTest {
 
 	private static byte[] camouflage(TlsRecordCamouflage camouflage, byte[] record) throws Exception {
 		ByteBuffer output = ByteBuffer.allocate(record.length);
-		camouflage.encode(ByteBuffer.wrap(record), output);
+		camouflage.transform(ByteBuffer.wrap(record), output, true);
 		output.flip();
 		byte[] frame = new byte[output.remaining()];
 		output.get(frame);

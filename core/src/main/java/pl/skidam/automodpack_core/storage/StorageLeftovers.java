@@ -89,10 +89,6 @@ public final class StorageLeftovers {
 	}
 
 	/** Top-level entry names the current layout does not own, sorted, accounting for a co-located data root. */
-	static List<String> leftovers(Path automodpackDirectory) throws IOException {
-		return leftovers(automodpackDirectory, null);
-	}
-
 	static List<String> leftovers(Path automodpackDirectory, Path dataDirectory) throws IOException {
 		if (!Files.isDirectory(automodpackDirectory, LinkOption.NOFOLLOW_LINKS)) return List.of();
 		boolean colocatedDataRoot = dataDirectory != null && dataDirectory.toAbsolutePath().normalize().equals(automodpackDirectory.toAbsolutePath().normalize());

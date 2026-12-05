@@ -31,6 +31,7 @@ import pl.skidam.automodpack_core.utils.AddressHelpers;
 import pl.skidam.mcholepunch.HolepunchClient;
 import pl.skidam.mcholepunch.HolepunchConnection;
 import pl.skidam.mcholepunch.HolepunchOptions;
+import pl.skidam.mcholepunch.HolepunchRoute;
 
 /** One lane's way onto an endpoint: resolve the route, open the transport, magic handshake, TLS, trust ladder. */
 final class LaneConnector {
@@ -38,7 +39,7 @@ final class LaneConnector {
 	private record TlsCandidate(SSLSocket socket, Socket transport) {}
 
 	private final ConnectionJsons.ConnectionInfo connectionInfo;
-	private final EndpointRoute route;
+	private final HolepunchRoute route;
 	private final Function<X509Certificate, CompletableFuture<Boolean>> trustCallback;
 	// True once the ladder asks the player; only a parked decision justifies the handoff liveness probe.
 	private final AtomicBoolean parkedWhileDeciding = new AtomicBoolean();
@@ -46,7 +47,11 @@ final class LaneConnector {
 	private final CustomizableTrustManager trustManager;
 	private final SSLContext sslContext;
 
-	LaneConnector(ConnectionJsons.ConnectionInfo connectionInfo, Function<X509Certificate, CompletableFuture<Boolean>> trustCallback, EndpointRoute route) {
+	CustomizableTrustManager.SessionTrust sessionTrust() {
+		return sessionTrust;
+	}
+
+	LaneConnector(ConnectionJsons.ConnectionInfo connectionInfo, Function<X509Certificate, CompletableFuture<Boolean>> trustCallback, HolepunchRoute route) {
 		this.connectionInfo = connectionInfo;
 		this.route = route;
 		this.trustCallback = trustCallback == null ? null : certificate -> {
@@ -67,29 +72,28 @@ final class LaneConnector {
 	}
 
 	/** Resolves the route once per session: holepunch's resolved route, or a direct address after a brief DNS retry for freshly cut records. */
-	static CompletableFuture<EndpointRoute> resolveRouteAsync(ConnectionJsons.ConnectionInfo connectionInfo) {
+	static CompletableFuture<HolepunchRoute> resolveRouteAsync(ConnectionJsons.ConnectionInfo connectionInfo) {
 		InetSocketAddress endpoint = connectionInfo.endpoint;
 		if (connectionInfo.connectionMode == ModpackConnectionMode.HOLEPUNCH) {
-			return HolepunchClient.resolve(endpoint.getHostString(), endpoint.getPort()).toCompletableFuture().thenApply(EndpointRoute::from);
+			return HolepunchClient.resolve(endpoint.getHostString(), endpoint.getPort()).toCompletableFuture();
 		}
 
 		return CompletableFuture.supplyAsync(() -> {
 			String host = endpoint.getHostString();
 			// Freshly-cut DNS records can lag the advertisement; retry briefly before giving up.
-			IOException failure = new IOException("Failed to resolve endpoint host: " + host);
 			for (int attempt = 0; attempt < 3; attempt++) {
 				if (attempt > 0) {
 					try {
 						Thread.sleep(1500);
 					} catch (InterruptedException e) {
 						Thread.currentThread().interrupt();
-						throw new CompletionException(failure);
+						throw new CompletionException(new IOException("Interrupted while resolving endpoint host: " + host));
 					}
 				}
 				InetSocketAddress address = new InetSocketAddress(host, endpoint.getPort());
-				if (!address.isUnresolved()) return new EndpointRoute(host, endpoint.getPort(), address);
+				if (!address.isUnresolved()) return HolepunchRoute.at(host, endpoint.getPort(), address);
 			}
-			throw new CompletionException(failure);
+			throw new CompletionException(new IOException("Failed to resolve endpoint host: " + host));
 		}, DownloadClient.NET_EXECUTOR);
 	}
 
@@ -105,74 +109,73 @@ final class LaneConnector {
 	private CompletableFuture<Connection> open(String secret, String hostHeader, Runnable slotFreed, boolean retryHandoff) {
 		parkedWhileDeciding.set(false);
 		return CompletableFuture.supplyAsync(() -> {
+			Socket plainSocket;
 			try {
-				return openTlsCandidate();
+				plainSocket = connectTransport();
 			} catch (IOException e) {
 				throw new CompletionException(e);
 			}
-		}, DownloadClient.NET_EXECUTOR).thenCompose(this::validateCandidate).thenComposeAsync(candidate -> {
-			if (retryHandoff && parkedWhileDeciding.get() && peerClosed(candidate.socket())) {
-				closeQuietly(candidate.socket());
-				return open(secret, hostHeader, slotFreed, false);
-			}
+			SSLSocket tlsSocket = null;
 			try {
-				return CompletableFuture.completedFuture(configuredConnection(candidate, secret, hostHeader, slotFreed));
+				plainSocket.setSoTimeout(NETWORK_TIMEOUT_MILLIS);
+				if (connectionInfo.connectionMode == ModpackConnectionMode.MAGIC) {
+					DataOutputStream plainOut = new DataOutputStream(new BufferedOutputStream(plainSocket.getOutputStream()));
+					DataInputStream plainIn = new DataInputStream(new BufferedInputStream(plainSocket.getInputStream()));
+					byte[] hostBytes = route.handshakeHost().getBytes(StandardCharsets.UTF_8);
+					plainOut.writeInt(MAGIC_AMMH);
+					plainOut.writeShort(hostBytes.length);
+					plainOut.write(hostBytes);
+					plainOut.flush();
+					int handshakeResponse = plainIn.readInt();
+					if (handshakeResponse != MAGIC_AMOK) throw new IOException("Invalid response from server: " + handshakeResponse);
+				}
+				// TLS identity follows the endpoint, so tunnels present their own certificate; the origin stays the trust root.
+				tlsSocket = CandidateTrustValidation.wrapWithTls(plainSocket, sslContext, route.handshakeHost(), route.handshakePort());
+				if (plainSocket instanceof HolepunchSocket holepunchSocket) {
+					try {
+						holepunchSocket.enableTlsTrafficCamouflage(true);
+						holepunchSocket.commitTransportUpgrade().toCompletableFuture().get(NETWORK_TIMEOUT.toSeconds(), TimeUnit.SECONDS);
+					} catch (InterruptedException e) {
+						Thread.currentThread().interrupt();
+						throw new IOException("Holepunch transport upgrade interrupted", e);
+					} catch (ExecutionException | TimeoutException e) {
+						throw new IOException("Holepunch transport handoff failed", e);
+					}
+				}
+				tlsSocket.setSoTimeout(0);
+				return new TlsCandidate(tlsSocket, plainSocket);
 			} catch (IOException e) {
+				// The candidate never reached validation, so this spends its deferred entry.
+				if (tlsSocket != null) trustManager.forget(tlsSocket);
+				closeQuietly(plainSocket);
 				throw new CompletionException(e);
 			}
-		}, DownloadClient.NET_EXECUTOR);
+		}, DownloadClient.NET_EXECUTOR).thenCompose(candidate -> CandidateTrustValidation.validate(new CandidateTrustValidation.Candidate(candidate.socket(), trustManager, sessionTrust,
+				connectionInfo.origin.getHostString(), route.handshakeHost(), trustCallback)).thenApply(ignored -> candidate)).thenComposeAsync(candidate -> {
+					if (retryHandoff && parkedWhileDeciding.get() && peerClosed(candidate.socket())) {
+						closeQuietly(candidate.socket());
+						return open(secret, hostHeader, slotFreed, false);
+					}
+					try {
+						candidate.socket().setSoTimeout(TRANSFER_IDLE_TIMEOUT_MILLIS);
+						return CompletableFuture.completedFuture(new Connection(candidate.socket(), candidate.transport(), secret, hostHeader, DownloadClient.NET_EXECUTOR, slotFreed));
+					} catch (IOException e) {
+						closeQuietly(candidate.socket());
+						throw new CompletionException(e);
+					}
+				}, DownloadClient.NET_EXECUTOR);
 	}
 
 	/** A bounded read of a socket nobody wrote to: EOF, a byte or an error means dead, a timeout means alive. */
 	private static boolean peerClosed(SSLSocket socket) {
 		try {
 			socket.setSoTimeout(500);
-			try {
-				socket.getInputStream().read();
-				return true;
-			} catch (SocketTimeoutException alive) {
-				return false;
-			}
+			socket.getInputStream().read();
+			return true;
+		} catch (SocketTimeoutException alive) {
+			return false;
 		} catch (IOException dead) {
 			return true;
-		}
-	}
-
-	CustomizableTrustManager.SessionTrust sessionTrust() {
-		return sessionTrust;
-	}
-
-	private TlsCandidate openTlsCandidate() throws IOException {
-		Socket plainSocket = connectTransport();
-		SSLSocket tlsSocket = null;
-		try {
-			plainSocket.setSoTimeout(NETWORK_TIMEOUT_MILLIS);
-			if (connectionInfo.connectionMode == ModpackConnectionMode.MAGIC) performMagicHandshake(plainSocket);
-			// TLS identity follows the endpoint, so tunnels present their own certificate; the origin stays the trust root.
-			tlsSocket = CandidateTrustValidation.wrapWithTls(plainSocket, sslContext, route.identityHost(), route.identityPort());
-			if (plainSocket instanceof HolepunchSocket holepunchSocket) awaitTransportUpgrade(holepunchSocket);
-			tlsSocket.setSoTimeout(0);
-			return new TlsCandidate(tlsSocket, plainSocket);
-		} catch (IOException e) {
-			// The candidate never reached validation, so this spends its deferred entry.
-			if (tlsSocket != null) trustManager.forget(tlsSocket);
-			closeQuietly(plainSocket);
-			throw e;
-		}
-	}
-
-	private void awaitTransportUpgrade(HolepunchSocket socket) throws IOException {
-		try {
-			socket.enableTlsTrafficCamouflage(true);
-			socket.commitTransportUpgrade().toCompletableFuture().get(NETWORK_TIMEOUT.toSeconds(), TimeUnit.SECONDS);
-		} catch (InterruptedException e) {
-			Thread.currentThread().interrupt();
-			throw new IOException("Holepunch transport upgrade interrupted", e);
-		} catch (ExecutionException e) {
-			Throwable cause = e.getCause() == null ? e : e.getCause();
-			throw new IOException("Holepunch transport handoff failed", cause);
-		} catch (TimeoutException e) {
-			throw new IOException("Holepunch transport handoff timed out", e);
 		}
 	}
 
@@ -207,7 +210,7 @@ final class LaneConnector {
 
 		HolepunchSocket socket = new HolepunchSocket();
 		try {
-			HolepunchConnection connection = HolepunchClient.connect(route.holepunchRoute(), protocolVersion, socket.handler(), holepunchOptions())
+			HolepunchConnection connection = HolepunchClient.connect(route, protocolVersion, socket.handler(), holepunchOptions())
 					.toCompletableFuture().get(NETWORK_TIMEOUT.plus(NETWORK_TIMEOUT).toSeconds(), TimeUnit.SECONDS);
 			socket.setConnection(connection);
 			return socket;
@@ -221,34 +224,4 @@ final class LaneConnector {
 		}
 	}
 
-	private void performMagicHandshake(Socket plainSocket) throws IOException {
-		DataOutputStream plainOut = new DataOutputStream(new BufferedOutputStream(plainSocket.getOutputStream()));
-		DataInputStream plainIn = new DataInputStream(new BufferedInputStream(plainSocket.getInputStream()));
-		byte[] hostBytes = route.identityHost().getBytes(StandardCharsets.UTF_8);
-
-		plainOut.writeInt(MAGIC_AMMH);
-		plainOut.writeShort(hostBytes.length);
-		plainOut.write(hostBytes);
-		plainOut.flush();
-
-		int handshakeResponse = plainIn.readInt();
-		if (handshakeResponse != MAGIC_AMOK) throw new IOException("Invalid response from server: " + handshakeResponse);
-	}
-
-	/** The shared candidate trust ladder; completion means the certificate is pinned into this session's trust. */
-	private CompletableFuture<TlsCandidate> validateCandidate(TlsCandidate candidate) {
-		return CandidateTrustValidation.validate(new CandidateTrustValidation.Candidate(candidate.socket(), trustManager, sessionTrust, connectionInfo.origin.getHostString(),
-				route.identityHost(), trustCallback)).thenApply(ignored -> candidate);
-	}
-
-	/** Turns a validated candidate into a pooled connection, releasing the socket when construction fails. */
-	private Connection configuredConnection(TlsCandidate candidate, String secret, String hostHeader, Runnable slotFreed) throws IOException {
-		try {
-			candidate.socket().setSoTimeout(TRANSFER_IDLE_TIMEOUT_MILLIS);
-			return new Connection(candidate.socket(), candidate.transport(), secret, hostHeader, DownloadClient.NET_EXECUTOR, slotFreed);
-		} catch (IOException e) {
-			closeQuietly(candidate.socket());
-			throw e;
-		}
-	}
 }

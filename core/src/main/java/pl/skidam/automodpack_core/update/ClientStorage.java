@@ -128,7 +128,7 @@ public final class ClientStorage {
 			LOGGER.error("Could not publish the client object ownership receipt for {}; content collection stays refused until one publishes: {}", storage.gameDirectory, e.getMessage(), e);
 		}
 		OPEN_STORAGE.put(canonicalGameDirectory, new WeakReference<>(storage));
-		StorageLeftovers.warnAbout(storage.automodpackDirectory(), storage.dataDirectory());
+		StorageLeftovers.warnAbout(storage.automodpackDirectory(), storage.dataLocation().root());
 		return storage;
 	}
 
@@ -154,10 +154,6 @@ public final class ClientStorage {
 
 	public Path clientDirectory() {
 		return clientDirectory;
-	}
-
-	public Path dataDirectory() {
-		return dataLocation.root();
 	}
 
 	public DataRootResolver.Location dataLocation() {
@@ -281,7 +277,6 @@ public final class ClientStorage {
 		return clientConfig;
 	}
 
-	/** The running instance's storage; one client instance per process. */
 	public static ClientStorage current() {
 		return open(GameDirectory.current());
 	}
@@ -400,10 +395,6 @@ public final class ClientStorage {
 		return packsDirectory().resolve(ModpackId.requireValid(modpackId)).resolve("connection.json").normalize();
 	}
 
-	public Path connectionDirectory(String modpackId) {
-		return packsDirectory().resolve(ModpackId.requireValid(modpackId)).normalize();
-	}
-
 	public Path connectionLockFile(String modpackId) {
 		return connectionFile(modpackId).resolveSibling("connection.json.lock");
 	}
@@ -504,17 +495,14 @@ public final class ClientStorage {
 		};
 	}
 
-	/** The active pack pointer, or null when none was persisted yet. */
 	public ClientStorageJsons.ClientGenerationStateFields readActiveState() throws IOException {
 		return stateFiles.readActive();
 	}
 
-	/** Publishes the pointer for what the client now runs. */
 	public void writeActiveState(PackDocument document, SelectionIntent applied) throws IOException {
 		stateFiles.writeActive(document, applied);
 	}
 
-	/** Publishes a generation with the detachment chosen by an explicit state transition. */
 	public void writeActiveState(PackDocument document, SelectionIntent applied, boolean detached) throws IOException {
 		stateFiles.writeActive(document, applied, detached);
 	}
@@ -528,12 +516,10 @@ public final class ClientStorage {
 		stateFiles.clearActive();
 	}
 
-	/** Whether the active pack runs detached: local sovereignty over server enforcement. Packs without the active state never are. */
 	public boolean isDetached(String modpackId) throws IOException {
 		return stateFiles.isDetached(modpackId);
 	}
 
-	/** Sets the active pack's detachment flag; a no-op for packs without the active state, since the flag lives there. */
 	public void setDetached(String modpackId, boolean detached) throws IOException {
 		stateFiles.setDetached(modpackId, detached);
 	}
@@ -543,7 +529,7 @@ public final class ClientStorage {
 		validateWithin(automodpackDirectory(), clientDirectory, clientConfigFile(), bootstrapFile(), gameDirectory.resolve(RECOVERED_DIR));
 		validateWithin(clientDirectory, overlaysDirectory, generatedCopiesDirectory(), activeDirectory, legacyIncomingDirectory(), legacyBackupDirectory(), historyDirectory(),
 				gameDirectory.resolve(CLIENT_STATE_HISTORY_DIR).normalize(), stateFile(), runtimeFile(), transactionFile(), repairJournalFile(), mutationLockFile());
-		validateWithin(dataDirectory(), objectsDirectory, fileCacheFile, modCacheFile, platformCacheFile, packsDirectory(), stagingDirectory(), modpackContentTempFile(), journalTempFile(),
+		validateWithin(dataLocation.root(), objectsDirectory, fileCacheFile, modCacheFile, platformCacheFile, packsDirectory(), stagingDirectory(), modpackContentTempFile(), journalTempFile(),
 				knownHostsFile(), knownHostsLockFile());
 	}
 

@@ -91,7 +91,7 @@ public class AmmhGateHandler extends ByteToMessageDecoder {
 			pipeline.addLast(IdleStateHandler.class.getSimpleName(), new IdleStateHandler(0, 0, HTTP_IDLE_REAP_SECONDS));
 			pipeline.addLast("traffic-shaper", server.trafficHandler());
 		}
-		server.installContractHandlers(pipeline);
+		server.installContractHandlers(pipeline, false);
 		pipeline.remove(this);
 	}
 }

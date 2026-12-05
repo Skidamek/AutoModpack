@@ -99,7 +99,6 @@ public final class Journal {
 		return entry;
 	}
 
-	/** Replaces notes on the live head entry; seq, tokens, time, restore pointer, and changes stay. */
 	public synchronized JournalEntry replaceHeadNotes(String notes) throws IOException {
 		if (entries.isEmpty()) throw new IOException("The journal is empty");
 		JournalEntry head = entries.get(entries.size() - 1);

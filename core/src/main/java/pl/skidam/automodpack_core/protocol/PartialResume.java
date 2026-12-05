@@ -48,11 +48,10 @@ public final class PartialResume {
 	public static long requireResumeStart(String contentRange, long offset) throws IOException {
 		if (contentRange == null) throw new StaleRangeException();
 		String spec = contentRange.trim();
-		if (!spec.startsWith("bytes ")) throw new IOException("Unparseable Content-Range: " + contentRange);
 		int dash = spec.indexOf('-');
 		long start;
 		try {
-			if (dash < 0) throw new NumberFormatException();
+			if (!spec.startsWith("bytes ") || dash < 0) throw new NumberFormatException();
 			start = Long.parseLong(spec.substring("bytes ".length(), dash).trim());
 		} catch (NumberFormatException e) {
 			throw new IOException("Unparseable Content-Range: " + contentRange);
@@ -73,9 +72,7 @@ public final class PartialResume {
 		return directory.resolve(Long.toString(sliceStart) + DurableFiles.TEMPORARY_SUFFIX);
 	}
 
-	/**
-	 * A host take's own temp for the same tile: both sides write the same bytes, and the rename decides which copy is kept.
-	 */
+	/** A host take's own temp for the same tile: both sides write the same bytes, and the rename decides which copy is kept. */
 	public static Path sliceHostTemp(Path directory, long sliceStart) {
 		return directory.resolve(Long.toString(sliceStart) + HOST_SUFFIX);
 	}
@@ -102,21 +99,20 @@ public final class PartialResume {
 		Path tile = sliceFile(directory, sliceStart);
 		if (Files.isRegularFile(tile)) return false;
 		long expected = sliceLength(sliceStart, fileSize);
-		Path temp = null;
-		for (Path candidate : List.of(sliceTemp(directory, sliceStart), sliceHostTemp(directory, sliceStart))) {
-			if (Files.isRegularFile(candidate) && Files.size(candidate) == expected) {
-				temp = candidate;
-				break;
+		for (Path temp : List.of(sliceTemp(directory, sliceStart), sliceHostTemp(directory, sliceStart))) {
+			if (!Files.isRegularFile(temp) || Files.size(temp) != expected) continue;
+			try {
+				Files.move(temp, tile);
+				return true;
+			} catch (FileAlreadyExistsException lost) {
+				try {
+					Files.deleteIfExists(temp);
+				} catch (IOException ignored) {
+				}
+				return false;
 			}
 		}
-		if (temp == null) return false;
-		try {
-			Files.move(temp, tile);
-			return true;
-		} catch (FileAlreadyExistsException lost) {
-			discard(temp);
-			return false;
-		}
+		return false;
 	}
 
 	private static void discard(Path temp) {
@@ -126,15 +122,12 @@ public final class PartialResume {
 		}
 	}
 
-	/** Bytes in a still-filling temp: a resume point, never progress, so an interrupted transfer does not count twice. */
-	public static long inProgressLength(Path temp, long expected) throws IOException {
-		if (!Files.isRegularFile(temp)) return 0;
-		return Math.min(Files.size(temp), expected);
-	}
-
-	public static long resumeOffset(Path directory, long sliceStart, long fileSize) throws IOException {
-		long expected = sliceLength(sliceStart, fileSize);
-		return Math.max(presentLength(sliceFile(directory, sliceStart), expected), inProgressLength(sliceTemp(directory, sliceStart), expected));
+	/** The bytes of one tile already on disk, whole or still filling. */
+	private static long present(Path directory, long start, long fileSize) throws IOException {
+		long expected = sliceLength(start, fileSize);
+		Path temp = sliceTemp(directory, start);
+		long filling = Files.isRegularFile(temp) ? Math.min(Files.size(temp), expected) : 0;
+		return Math.max(presentLength(sliceFile(directory, start), expected), filling);
 	}
 
 	/** Remaining wire ranges as {@code [absStart, absEnd]} inclusive, lowest tile first, skipping tiles somebody else filled. */
@@ -144,9 +137,7 @@ public final class PartialResume {
 		Files.createDirectories(directory);
 		for (long start = 0; start < fileSize; start += NetUtils.WIRE_CHUNK_BYTES) {
 			long expected = sliceLength(start, fileSize);
-			long present = presentLength(sliceFile(directory, start), expected);
-			if (present >= expected) continue;
-			long from = Math.max(present, inProgressLength(sliceTemp(directory, start), expected));
+			long from = present(directory, start, fileSize);
 			if (from < expected) work.add(new long[]{start + from, start + expected - 1});
 		}
 		return work;
@@ -183,8 +174,7 @@ public final class PartialResume {
 		Files.createDirectories(directory);
 		for (long start = 0; start < fileSize; start += NetUtils.WIRE_CHUNK_BYTES) {
 			long expected = sliceLength(start, fileSize);
-			if (presentLength(sliceFile(directory, start), expected) >= expected) continue;
-			long from = resumeOffset(directory, start, fileSize);
+			long from = present(directory, start, fileSize);
 			if (from < expected) return start + from;
 		}
 		return fileSize;
@@ -198,7 +188,6 @@ public final class PartialResume {
 		if (parent != null) Files.createDirectories(parent);
 		MessageDigest digest = HashUtils.newSha1Digest();
 		byte[] buffer = new byte[ASSEMBLY_BUFFER];
-		long written = 0;
 		try (OutputStream out = Files.newOutputStream(destination)) {
 			for (long start = 0; start < fileSize; start += NetUtils.WIRE_CHUNK_BYTES) {
 				try (InputStream in = Files.newInputStream(sliceFile(directory, start))) {
@@ -206,12 +195,11 @@ public final class PartialResume {
 					while ((read = in.read(buffer)) != -1) {
 						digest.update(buffer, 0, read);
 						out.write(buffer, 0, read);
-						written += read;
 					}
 				}
 			}
 		}
-		if (written != fileSize || Files.size(destination) != fileSize) throw new IOException("Assembled object size does not match " + fileSize);
+		if (Files.size(destination) != fileSize) throw new IOException("Assembled object size does not match " + fileSize);
 		return HexFormat.of().formatHex(digest.digest());
 	}
 
@@ -324,36 +312,31 @@ public final class PartialResume {
 		public void write(byte[] bytes, int offset, int length) throws IOException {
 			while (length > 0) {
 				if (pos >= fileSize) return;
-				if (current == null) open();
-				if (current == null) return;
+				if (current == null) {
+					// Opens the tile this position falls in; a tile somebody else already finished whole is discarded from the stream.
+					long start = sliceStart(pos);
+					long expected = sliceLength(start, fileSize);
+					currentStart = start;
+					currentEnd = start + expected;
+					if (presentLength(sliceFile(directory, start), expected) >= expected) {
+						current = OutputStream.nullOutputStream();
+					} else {
+						long offsetInTile = pos - start;
+						current = offsetInTile == 0 ? LocalFileWriter.open(sliceTemp(directory, start)) : LocalFileWriter.openAt(sliceTemp(directory, start), offsetInTile);
+					}
+				}
 				int n = (int) Math.min(length, currentEnd - pos);
 				current.write(bytes, offset, n);
 				pos += n;
 				offset += n;
 				length -= n;
-				if (pos == currentEnd) closeCurrent();
+				if (pos == currentEnd) {
+					// A full tile is named; one cut short stays a temp for the next open.
+					current.close();
+					current = null;
+					promoteSlice(directory, currentStart, fileSize);
+				}
 			}
-		}
-
-		/** Opens the tile this position falls in; a tile somebody else already finished whole is discarded from the stream. */
-		private void open() throws IOException {
-			long start = sliceStart(pos);
-			long expected = sliceLength(start, fileSize);
-			currentStart = start;
-			currentEnd = start + expected;
-			if (presentLength(sliceFile(directory, start), expected) >= expected) {
-				current = OutputStream.nullOutputStream();
-				return;
-			}
-			long offsetInTile = pos - start;
-			current = offsetInTile == 0 ? LocalFileWriter.open(sliceTemp(directory, start)) : LocalFileWriter.openAt(sliceTemp(directory, start), offsetInTile);
-		}
-
-		/** A full tile is named; one cut short stays a temp for the next open. */
-		private void closeCurrent() throws IOException {
-			current.close();
-			current = null;
-			promoteSlice(directory, currentStart, fileSize);
 		}
 
 		@Override

@@ -26,7 +26,13 @@ public final class MinecraftProtocols {
 	private MinecraftProtocols() {}
 
 	public static int forVersion(String minecraftVersion) {
-		Map<String, Integer> protocols = load();
+		Map<String, Integer> protocols = table;
+		if (protocols == null) {
+			synchronized (MinecraftProtocols.class) {
+				if (table == null) table = readFromJar();
+				protocols = table;
+			}
+		}
 		String version = minecraftVersion;
 		int suffix = version.indexOf('-');
 		if (suffix >= 0) version = version.substring(0, suffix);
@@ -39,15 +45,6 @@ public final class MinecraftProtocols {
 			throw new IllegalArgumentException("Unsupported Minecraft version: " + minecraftVersion + "; shipped: " + String.join(", ", protocols.keySet()));
 		}
 		return protocol;
-	}
-
-	private static Map<String, Integer> load() {
-		Map<String, Integer> cached = table;
-		if (cached != null) return cached;
-		synchronized (MinecraftProtocols.class) {
-			if (table == null) table = readFromJar();
-			return table;
-		}
 	}
 
 	/** A failed read stays uncached so a retried handshake can succeed once the jar is readable. */

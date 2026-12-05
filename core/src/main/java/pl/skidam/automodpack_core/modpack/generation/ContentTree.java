@@ -26,14 +26,12 @@ public record ContentTree(NavigableMap<String, NavigableSet<ContentRef>> files) 
 		files = Collections.unmodifiableNavigableMap(copy);
 	}
 
-	/** Number of unique (path, sha1, size) triples. */
 	public int size() {
 		int count = 0;
 		for (NavigableSet<ContentRef> variants : files.values()) count += variants.size();
 		return count;
 	}
 
-	/** The content token: the canonical identity of exactly this served file set. */
 	public String token() {
 		CanonicalEncoder encoder = new CanonicalEncoder().string(TOKEN_DOMAIN).integer(size());
 		forEach((path, file) -> encoder.string(path).string(file.sha1()).longValue(file.size()));
@@ -97,7 +95,6 @@ public record ContentTree(NavigableMap<String, NavigableSet<ContentRef>> files) 
 		return new Builder();
 	}
 
-	/** The content token of the served file set described by a policy document. */
 	public static String tokenOf(GroupManifest manifest) {
 		return fromManifest(manifest).token();
 	}

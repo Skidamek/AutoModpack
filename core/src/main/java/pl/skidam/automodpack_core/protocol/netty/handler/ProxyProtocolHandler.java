@@ -71,26 +71,19 @@ public class ProxyProtocolHandler extends ByteToMessageDecoder {
 	}
 
 	private static MatchResult check(ByteBuf in) {
+		int v2 = prefixMatch(in, V2_SIG);
+		if (v2 == 2) return MatchResult.MATCHED;
+		int v1 = prefixMatch(in, V1_SIG);
+		if (v1 == 2) return MatchResult.MATCHED;
+		return v1 == 1 || v2 == 1 ? MatchResult.PARTIAL : MatchResult.MISMATCH;
+	}
+
+	/** 2 when the whole signature matches, 1 when the readable bytes are its prefix, 0 when they diverge. */
+	private static int prefixMatch(ByteBuf in, byte[] signature) {
 		int start = in.readerIndex();
 		int readable = in.readableBytes();
-		boolean v1Possible = true;
-		boolean v2Possible = true;
-		for (int i = 0; i < V2_SIG.length; i++) {
-			if (readable <= i) break;
-			if (in.getByte(start + i) != V2_SIG[i]) {
-				v2Possible = false;
-				break;
-			}
-			if (i == V2_SIG.length - 1) return MatchResult.MATCHED;
-		}
-		for (int i = 0; i < V1_SIG.length; i++) {
-			if (readable <= i) break;
-			if (in.getByte(start + i) != V1_SIG[i]) {
-				v1Possible = false;
-				break;
-			}
-			if (i == V1_SIG.length - 1) return MatchResult.MATCHED;
-		}
-		return !v1Possible && !v2Possible ? MatchResult.MISMATCH : MatchResult.PARTIAL;
+		int compared = Math.min(readable, signature.length);
+		for (int i = 0; i < compared; i++) if (in.getByte(start + i) != signature[i]) return 0;
+		return readable >= signature.length ? 2 : 1;
 	}
 }

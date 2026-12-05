@@ -16,8 +16,7 @@ import io.netty.buffer.ByteBuf;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelPipeline;
-import io.netty.handler.codec.ByteToMessageDecoder;
-import io.netty.handler.codec.MessageToMessageEncoder;
+import io.netty.handler.codec.MessageToMessageCodec;
 import io.netty.handler.ssl.SslHandler;
 import io.netty.handler.timeout.IdleStateHandler;
 
@@ -44,7 +43,8 @@ public final class ServerHolepunchBridge {
 	public static synchronized boolean register(NettyServer server, boolean advertiseOnly) {
 		if (!ServerConfigStore.current().modpackHost || registration != null) return false;
 		if (!advertiseOnly && ServerConfigStore.current().connectionMode != ModpackConnectionMode.HOLEPUNCH) return false;
-		registration = NettyChannelRegistry.register(maxPendingWriteBytes(), (channel, connection) -> install(server, channel, connection, advertiseOnly));
+		// One 512 KiB stream write plus a record's framing expansion fits inside this 4 MiB tripwire.
+		registration = NettyChannelRegistry.register(WIRE_CHUNK_BYTES + (long) TlsRecordCamouflage.MAX_RECORD_LENGTH, (channel, connection) -> install(server, channel, connection, advertiseOnly));
 		return true;
 	}
 
@@ -68,8 +68,7 @@ public final class ServerHolepunchBridge {
 		ChannelPipeline pipeline = channel.pipeline();
 		TlsRecordCamouflage.Pair camouflage = TlsRecordCamouflage.create(connection.transportSecret(), false);
 		// Wire-side of TLS: inbound records decamouflage before decrypt, outbound camouflage after encrypt.
-		pipeline.addLast("holepunch-camouflage-encoder", new CamouflageEncoder(connection, camouflage.outbound()));
-		pipeline.addLast("holepunch-camouflage-decoder", new CamouflageDecoder(connection, camouflage.inbound()));
+		pipeline.addLast("holepunch-camouflage", new CamouflageHandler(connection, camouflage));
 		pipeline.addLast(IdleStateHandler.class.getSimpleName(), new IdleStateHandler(0, 0, HTTP_IDLE_REAP_SECONDS));
 		pipeline.addLast("traffic-shaper", server.trafficHandler());
 		server.installContractHandlers(pipeline, advertiseOnly);
@@ -90,69 +89,47 @@ public final class ServerHolepunchBridge {
 		LOGGER.debug("AutoModpack connection handed over: {}", remoteAddress);
 	}
 
-	static final class CamouflageDecoder extends ByteToMessageDecoder {
+	static final class CamouflageHandler extends MessageToMessageCodec<ByteBuf, ByteBuf> {
 		private final HolepunchConnection connection;
-		private final TlsRecordCamouflage inbound;
+		private final TlsRecordCamouflage.Pair camouflage;
 
-		CamouflageDecoder(HolepunchConnection connection, TlsRecordCamouflage inbound) {
+		CamouflageHandler(HolepunchConnection connection, TlsRecordCamouflage.Pair camouflage) {
 			this.connection = connection;
-			this.inbound = inbound;
+			this.camouflage = camouflage;
 		}
 
 		@Override
 		protected void decode(ChannelHandlerContext context, ByteBuf input, List<Object> output) throws IOException {
-			if (!connection.isRaw()) {
-				output.add(input.readRetainedSlice(input.readableBytes()));
-				return;
-			}
-			ByteBuf decoded = context.alloc().ioBuffer(input.readableBytes() + inbound.pendingHeaderBytes());
-			ByteBuffer view = decoded.nioBuffer(0, decoded.capacity());
-			try {
-				inbound.decode(readableView(input), view);
-			} catch (IOException exception) {
-				// The pipeline error path cannot release this method's local, so release it before throwing.
-				decoded.release();
-				throw exception;
-			}
-			if (view.position() == 0) {
-				decoded.release();
-				return;
-			}
-			decoded.writerIndex(view.position());
-			output.add(decoded);
-		}
-	}
-
-	static final class CamouflageEncoder extends MessageToMessageEncoder<ByteBuf> {
-		private final HolepunchConnection connection;
-		private final TlsRecordCamouflage outbound;
-
-		CamouflageEncoder(HolepunchConnection connection, TlsRecordCamouflage outbound) {
-			this.connection = connection;
-			this.outbound = outbound;
+			ByteBuf decoded = transform(context, input, connection, camouflage.inbound(), false);
+			if (decoded != null) output.add(decoded);
 		}
 
 		@Override
 		protected void encode(ChannelHandlerContext context, ByteBuf message, List<Object> output) throws IOException {
-			if (!connection.isRaw()) {
-				output.add(message.retain());
-				return;
-			}
-			ByteBuf encoded = context.alloc().ioBuffer(message.readableBytes() + outbound.pendingHeaderBytes());
-			ByteBuffer view = encoded.nioBuffer(0, encoded.capacity());
-			try {
-				outbound.encode(readableView(message), view);
-			} catch (IOException exception) {
-				encoded.release();
-				throw exception;
-			}
-			if (view.position() == 0) {
-				encoded.release();
-				return;
-			}
-			encoded.writerIndex(view.position());
-			output.add(encoded);
+			ByteBuf encoded = transform(context, message, connection, camouflage.outbound(), true);
+			if (encoded != null) output.add(encoded);
 		}
+	}
+
+	/** Passes the transport era through untouched and masks the TLS record headers of the raw era. */
+	private static ByteBuf transform(ChannelHandlerContext context, ByteBuf message, HolepunchConnection connection, TlsRecordCamouflage codec, boolean encode) throws IOException {
+		if (!connection.isRaw()) return encode ? message.retain() : message.readRetainedSlice(message.readableBytes());
+		ByteBuf out = context.alloc().ioBuffer(message.readableBytes() + codec.pendingHeaderBytes());
+		ByteBuffer view = out.nioBuffer(0, out.capacity());
+		try {
+			if (encode) codec.transform(readableView(message), view, true);
+			else codec.transform(readableView(message), view, false);
+		} catch (IOException exception) {
+			// The pipeline error path cannot release this method's local, so release it before throwing.
+			out.release();
+			throw exception;
+		}
+		if (view.position() == 0) {
+			out.release();
+			return null;
+		}
+		out.writerIndex(view.position());
+		return out;
 	}
 
 	private static ByteBuffer readableView(ByteBuf buffer) {
@@ -164,10 +141,5 @@ public final class ServerHolepunchBridge {
 		byte[] bytes = new byte[buffer.readableBytes()];
 		buffer.readBytes(bytes);
 		return ByteBuffer.wrap(bytes);
-	}
-
-	/** One 512 KiB stream write plus a record's framing expansion fits inside this 4 MiB tripwire. */
-	private static long maxPendingWriteBytes() {
-		return WIRE_CHUNK_BYTES + (long) TlsRecordCamouflage.MAX_RECORD_LENGTH;
 	}
 }

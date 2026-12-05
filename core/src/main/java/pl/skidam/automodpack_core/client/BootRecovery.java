@@ -33,8 +33,6 @@ import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateDeferredException;
 import pl.skidam.automodpack_core.update.UpdateJournal;
-import pl.skidam.automodpack_core.update.UpdatePlan;
-import pl.skidam.automodpack_core.update.UpdatePlanner;
 import pl.skidam.automodpack_core.update.UpdateReplanRequiredException;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
 import pl.skidam.automodpack_core.utils.DurableFiles;
@@ -63,13 +61,21 @@ public final class BootRecovery {
 	public record BootDecision(boolean trustedBootstrapApply, boolean bootAsIs) {}
 
 	public BootDecision recover() throws IOException {
-		loadClientConfig();
+		long startTime = System.currentTimeMillis();
+		ClientConfigJsons.ClientConfigFieldsV3 config = TomlConfigs.readOrCreate(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class, ClientConfigJsons.ClientConfigFieldsV3::new);
+		if (config == null) throw new RuntimeException("Failed to load config!");
+		storage.clientConfig().adopt(config);
+		LOGGER.info("Loaded config! took {}ms", System.currentTimeMillis() - startTime);
+
 		recoverPendingRepair();
 		recoverPendingTransaction();
 		settleProjection();
 		relaunchIfScannedProjectionMoved();
-		rebuildGeneratedCopies();
-		importBootstrap();
+		GeneratedCopyState.rebuildActive(storage);
+		BootstrapInstaller.importIfPresent(storage, storage.clientConfig().current()).ifPresent(receipt -> {
+			storage.clientConfig().adopt(receipt.clientConfig());
+			trustedBootstrapApply = receipt.installsModpack();
+		});
 		return new BootDecision(trustedBootstrapApply, bootAsIs);
 	}
 
@@ -119,14 +125,6 @@ public final class BootRecovery {
 		if (ProjectionAvailability.mustRelaunch(storage)) new ReLauncher(UpdateType.UPDATE).restart(true);
 	}
 
-	private void loadClientConfig() {
-		long startTime = System.currentTimeMillis();
-		ClientConfigJsons.ClientConfigFieldsV3 document = TomlConfigs.readOrCreate(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class, ClientConfigJsons.ClientConfigFieldsV3::new);
-		if (document == null) throw new RuntimeException("Failed to load config!");
-		storage.clientConfig().adopt(document);
-		LOGGER.info("Loaded config! took {}ms", System.currentTimeMillis() - startTime);
-	}
-
 	private void recoverPendingRepair() throws IOException {
 		if (!Files.exists(storage.repairJournalFile(), LinkOption.NOFOLLOW_LINKS)) return;
 		try {
@@ -141,12 +139,6 @@ public final class BootRecovery {
 	}
 
 	private void recoverPendingTransaction() throws IOException {
-		if (!Files.exists(storage.transactionFile(), LinkOption.NOFOLLOW_LINKS)) {
-			UpdateRecovery.clearDeferredGuard(storage);
-			PublicationSweep.sweepUnpinnedDirectories(storage);
-			return;
-		}
-
 		// The canonical reader asides unusable content as *.corrupt- evidence and returns null; physical read trouble propagates and crashes loudly.
 		UpdateJournal journal = new UpdateJournal(storage);
 		UpdateJournal.Cursor pending = journal.read();
@@ -183,15 +175,6 @@ public final class BootRecovery {
 		}
 	}
 
-	/**
-	 * The generated-copy record of the active generation, rebuilt from what is installed. It runs after the pending
-	 * transaction is settled, because a replayed apply writes the record itself and a still-owed one leaves the last
-	 * committed generation as the truth.
-	 */
-	private void rebuildGeneratedCopies() throws IOException {
-		GeneratedCopyState.rebuildActive(storage);
-	}
-
 	/** The boot rebuild policy: a pending transaction is rebuilt from what the player now wants; a rebuild failure is terminal, never a crash. */
 	private UpdateCommit.Built rebuildPending(UpdateTransaction pending) throws IOException {
 		try {
@@ -211,12 +194,11 @@ public final class BootRecovery {
 		SelectedModpackTarget target = targetFor(pending);
 		try (FileCache cache = FileCache.open(storage.fileCacheFile()); ModFileCache modCache = ModFileCache.open(storage.modCacheFile())) {
 			ApplyPlan plans = new ApplyPlan(storage, modpackLoader, Environment.current().loader(), null);
-			ApplyPlan.Observation observed = plans.observe(target, ExistingMods.NONE, false, false, cache, modCache);
-			UpdatePlan raw = UpdatePlanner.plan(observed.result().plannerInput(observed.result().plannedConfig(), ExistingMods.NONE));
-			if (!pending.plan().sameOutcome(raw)) throw new UpdateReplanRequiredException(null, "Mutable inputs changed the pending update outcome; a new review is required");
-			plans.preparePlanObjects(observed.plan().plan(), target.flatTarget(), cache);
+			ApplyPlan.PreparedPlan rebuilt = plans.observe(target, ExistingMods.NONE, false, false, cache, modCache);
+			if (!pending.plan().sameOutcome(rebuilt.plan())) throw new UpdateReplanRequiredException(null, "Mutable inputs changed the pending update outcome; a new review is required");
+			plans.preparePlanObjects(rebuilt.plan(), target.flatTarget(), cache);
 			// The rebuilt transaction must keep the pending one's state-history story, or a resumed rollback lands mislabeled.
-			UpdateTransaction transaction = UpdateTransaction.create(observed.plan().plan(), target, observed.plan().overlayDigest(), observed.plan().plannedAgainst());
+			UpdateTransaction transaction = UpdateTransaction.create(rebuilt.plan(), target, rebuilt.overlayDigest(), rebuilt.plannedAgainst());
 			transaction.stateKind = pending.stateKind;
 			return new UpdateCommit.Built(transaction, target);
 		}
@@ -224,36 +206,26 @@ public final class BootRecovery {
 
 	private UpdateCommit.Built rebuildRemoval(UpdateTransaction pending) throws Exception {
 		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-			ApplyPlan plans = new ApplyPlan(storage, modpackLoader, Environment.current().loader(), null);
-			ApplyPlan.Removal preparation = plans.prepareRemoval(cache);
-			boolean remove = pending.purpose == UpdateTransaction.Purpose.MODPACK_REMOVAL;
-			UpdateTransaction transaction = ApplyPlan.transactionOf(preparation, remove, storage.overlayDigest(preparation.installed().modpackId));
+			ApplyPlan.Removal preparation = new ApplyPlan(storage, modpackLoader, Environment.current().loader(), null).prepareRemoval(cache);
 			if (!pending.plan().sameOutcome(preparation.plan())) throw new UpdateReplanRequiredException(null, "Mutable inputs changed the pending removal outcome; a new review is required");
-			return UpdateCommit.Built.of(transaction);
+			boolean remove = pending.purpose == UpdateTransaction.Purpose.MODPACK_REMOVAL;
+			return UpdateCommit.Built.of(ApplyPlan.transactionOf(preparation, remove, storage.overlayDigest(preparation.installed().modpackId)));
 		}
 	}
 
 	private SelectedModpackTarget targetFor(UpdateTransaction pending) throws IOException {
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
 		PackDocument pendingDocument = generations.document(pending);
-		PackDocument record = newer(pendingDocument, newest(generations, pending.plan().modpackId()));
+		PackDocument newest = ModpackId.isValid(pending.plan().modpackId()) ? generations.newestDocument(pending.plan().modpackId()) : null;
+		PackDocument record = pendingDocument == null
+				? newest
+				: newest == null ? pendingDocument : Comparator.comparing(PackDocument::createdAt).thenComparing(PackDocument::contentToken).compare(pendingDocument, newest) >= 0 ? pendingDocument : newest;
 		SelectionIntent desired = storage.selections().get(record.manifest().modpackId()).orElse(null);
 		SelectionIntent applied = generations.appliedSelection(record.manifest().modpackId()).orElse(null);
 		ClientPlatform effective = desired != null && desired.platform() != null ? desired.platform() : pending.platform();
 		if (record.manifest().modpackId().equals(pending.plan().modpackId()) && Objects.equals(desired, pending.targetIntent()) && Objects.equals(effective, pending.platform()))
 			return SelectedModpackTarget.resolve(record, pending.targetIntent(), applied, pending.platform());
 		return SelectedModpackTarget.resolve(record, desired, applied, effective);
-	}
-
-	private static PackDocument newest(ClientGenerationStore generations, String modpackId) throws IOException {
-		if (!ModpackId.isValid(modpackId)) return null;
-		return generations.newestDocument(modpackId);
-	}
-
-	private static PackDocument newer(PackDocument first, PackDocument second) {
-		if (second == null) return first;
-		if (first == null) return second;
-		return Comparator.comparing(PackDocument::createdAt).thenComparing(PackDocument::contentToken).compare(first, second) >= 0 ? first : second;
 	}
 
 	private void finishPendingRecovery(UpdateCommit.Outcome outcome, UpdateTransaction original, UpdateCommit commits) throws IOException {
@@ -294,12 +266,5 @@ public final class BootRecovery {
 	private static void nameUnscannedChanges(UpdateCommit commits) {
 		if (!commits.scannedChanges().isEmpty())
 			LOGGER.warn("This session runs on what the loader scanned before the replay changed it; the next launch loads: {}", String.join(", ", commits.scannedChanges()));
-	}
-
-	private void importBootstrap() {
-		BootstrapInstaller.importIfPresent(storage, storage.clientConfig().current()).ifPresent(receipt -> {
-			storage.clientConfig().adopt(receipt.clientConfig());
-			trustedBootstrapApply = receipt.installsModpack();
-		});
 	}
 }

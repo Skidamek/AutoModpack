@@ -16,11 +16,7 @@ public class CertificateRejectedException extends IOException {
 	private final Reason reason;
 
 	public CertificateRejectedException(Reason reason) {
-		this(reason, reason == Reason.CA_REVOCATION ? "The certificate was revoked by its CA" : "User rejected certificate");
-	}
-
-	public CertificateRejectedException(Reason reason, String message) {
-		super(message);
+		super(reason == Reason.CA_REVOCATION ? "The certificate was revoked by its CA" : "User rejected certificate");
 		this.reason = Objects.requireNonNull(reason, "reason");
 	}
 

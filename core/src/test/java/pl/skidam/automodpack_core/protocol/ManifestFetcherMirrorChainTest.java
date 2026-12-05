@@ -86,9 +86,9 @@ class ManifestFetcherMirrorChainTest {
 
 		ClientStorage storage = storage();
 		ModpackSync sync = new ModpackSync(storage, TestEnvironment.noopLoader());
-		ModpackSync.Route.Stored route = new ModpackSync.Route.Stored(new ModpackSync.Seeded(connectionInfo(), secret()), MODPACK_ID, false);
+		ModpackSync.Seeded seeded = new ModpackSync.Seeded(connectionInfo(), secret());
 
-		try (ModpackSync.Fetched first = sync.fetch(route)) {
+		try (ModpackSync.Fetched first = sync.fetch(seeded, MODPACK_ID, false)) {
 			assertEquals(head.contentToken, first.fields().contentToken);
 			assertNotNull(first.transport(), "the fetched head keeps the transfer session that serves its objects");
 		}
@@ -96,7 +96,7 @@ class ManifestFetcherMirrorChainTest {
 		storage.writeActiveState(PackDocument.fromFields(head));
 
 		int afterFirst = server.requests.size();
-		try (ModpackSync.Fetched second = sync.fetch(route)) {
+		try (ModpackSync.Fetched second = sync.fetch(seeded, MODPACK_ID, false)) {
 			assertEquals(head.contentToken, second.fields().contentToken);
 			assertNotNull(second.transport());
 		}

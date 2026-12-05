@@ -11,7 +11,6 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
 import java.security.cert.X509Certificate;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -110,7 +109,7 @@ public class NettyServer {
 
 	public void replacePaths(GenerationHosting hosting) {
 		this.hosting = hosting;
-		replaceDocumentEtags(getPath(GenerationHosting.HEAD_DOCUMENT_KEY), getPath(GenerationHosting.JOURNAL_KEY));
+		refreshDocumentEtags();
 		this.advertisePayload = HostAdvertisement.buildBytes(hosting, null);
 	}
 
@@ -122,29 +121,17 @@ public class NettyServer {
 		return advertisePayload;
 	}
 
-	private final Map<Path, Memo> documentEtags = new ConcurrentHashMap<>();
-	private record Memo(long size, long mtimeMillis, String sha1) {}
+	private volatile String headEtag;
+	private volatile String journalEtag;
 
-	/** The served document's sha1 for conditional fetches; null when it cannot be read, mirroring {@code HashUtils.getHash}. */
-	public String documentEtag(Path file) {
-		try {
-			long size = Files.size(file);
-			long mtimeMillis = Files.getLastModifiedTime(file).toMillis();
-			Memo memo = documentEtags.get(file);
-			if (memo != null && memo.size() == size && memo.mtimeMillis() == mtimeMillis) return memo.sha1();
-			String sha1 = HashUtils.getHash(file);
-			if (sha1 == null) return null;
-			if (Files.size(file) == size && Files.getLastModifiedTime(file).toMillis() == mtimeMillis) documentEtags.put(file, new Memo(size, mtimeMillis, sha1));
-			return sha1;
-		} catch (IOException e) {
-			return null;
-		}
+	/** The reserved documents' sha1 for conditional fetches, hashed once at the hosting swap; null when unreadable. */
+	public String documentEtag(String key) {
+		return GenerationHosting.HEAD_DOCUMENT_KEY.equals(key) ? headEtag : GenerationHosting.JOURNAL_KEY.equals(key) ? journalEtag : null;
 	}
 
-	private void replaceDocumentEtags(Optional<Path> head, Optional<Path> journal) {
-		documentEtags.clear();
-		head.ifPresent(this::documentEtag);
-		journal.ifPresent(this::documentEtag);
+	private void refreshDocumentEtags() {
+		headEtag = getPath(GenerationHosting.HEAD_DOCUMENT_KEY).map(HashUtils::getHash).orElse(null);
+		journalEtag = getPath(GenerationHosting.JOURNAL_KEY).map(HashUtils::getHash).orElse(null);
 	}
 
 	public Optional<Path> getPath(String requestKey) {
@@ -213,7 +200,7 @@ public class NettyServer {
 			return Optional.empty();
 		}
 		// The first client after a restart must not pay the document hashes on the event loop either.
-		replaceDocumentEtags(getPath(GenerationHosting.HEAD_DOCUMENT_KEY), getPath(GenerationHosting.JOURNAL_KEY));
+		refreshDocumentEtags();
 
 		ModpackConnectionMode connectionMode = config.connectionMode;
 		if (config.disableInternalTLS)
@@ -239,7 +226,7 @@ public class NettyServer {
 				if (sslCtx != null) ServerHolepunchBridge.register(this, true);
 			}
 			logAdvertisedEndpoint(connectionMode);
-			logHostFingerprint();
+			if (certificateFingerprint != null) LOGGER.info("AutoModpack host certificate fingerprint: {}", certificateFingerprint);
 			return started;
 		} catch (Exception e) {
 			LOGGER.error("Failed to start modpack hosting", e);
@@ -252,12 +239,7 @@ public class NettyServer {
 		ServerConfigJsons.ServerConfigFieldsV3 config = ServerConfigStore.current();
 		String address = config.bindAddress;
 		int port = config.bindPort;
-		InetSocketAddress bindAddress;
-		if (address == null || address.isBlank()) {
-			bindAddress = new InetSocketAddress(port);
-		} else {
-			bindAddress = new InetSocketAddress(address, port);
-		}
+		InetSocketAddress bindAddress = address == null || address.isBlank() ? new InetSocketAddress(port) : new InetSocketAddress(address, port);
 
 		LOGGER.info("Starting modpack host server on {}", bindAddress);
 
@@ -285,7 +267,7 @@ public class NettyServer {
 							ch.pipeline().addLast(AutoModpack.ID + "-magic-gate", new AmmhGateHandler(NettyServer.this, false));
 							return;
 						}
-						installContractHandlers(ch.pipeline());
+						installContractHandlers(ch.pipeline(), false);
 					}
 				}).group(eventLoopGroup).localAddress(bindAddress).bind().syncUninterruptibly();
 		return Optional.of(serverChannel);
@@ -303,16 +285,7 @@ public class NettyServer {
 		}
 	}
 
-	private void logHostFingerprint() {
-		if (certificateFingerprint != null) LOGGER.info("AutoModpack host certificate fingerprint: {}", certificateFingerprint);
-	}
-
 	/** TLS (when internal termination is on) and the URL contract, appended after whatever wire-side stack is present. */
-	public void installContractHandlers(ChannelPipeline pipeline) {
-		installContractHandlers(pipeline, false);
-	}
-
-	/** Same as {@link #installContractHandlers(ChannelPipeline)}, optionally restricting the channel to GET /advertise only. */
 	public void installContractHandlers(ChannelPipeline pipeline, boolean advertiseOnly) {
 		// The watermark bounds queued chunks and overlaps compression with the wire, for every hosting shape.
 		pipeline.channel().config().setWriteBufferWaterMark(new WriteBufferWaterMark(NetUtils.WRITE_BUFFER_LOW_WATER, NetUtils.WRITE_BUFFER_HIGH_WATER));
@@ -332,7 +305,12 @@ public class NettyServer {
 
 		Path certFile = SERVER_CERT_FILE;
 		Path privateKeyFile = SERVER_PRIVATE_KEY_FILE;
-		ensureTlsMaterial(certFile, privateKeyFile);
+		// The folder may be shared, so the pair is generated once under one lock and never replaced: a new certificate breaks every pin.
+		FileLocks.withLock(certFile.resolveSibling("tls.lock"), () -> {
+			NetUtils.ensureSelfSignedTlsPair(certFile, privateKeyFile);
+			warnIfPrivateKeyIsTooOpen(privateKeyFile);
+			return null;
+		});
 
 		X509Certificate cert = NetUtils.loadCertificate(certFile);
 		if (cert == null) throw new IllegalStateException("Server certificate couldn't be loaded");
@@ -340,15 +318,6 @@ public class NettyServer {
 		sslCtx = SslContextBuilder.forServer(certFile.toFile(), privateKeyFile.toFile()).sslProvider(SslProvider.JDK).protocols(NetUtils.TLS_PROTOCOL)
 				.ciphers(NetUtils.TLS_CIPHERS).sessionTimeout(1800).build();
 		certificateFingerprint = NetUtils.getFingerprint(cert);
-	}
-
-	/** The folder may be shared, so the pair is generated once under one lock and never replaced: a new certificate breaks every pin. */
-	private void ensureTlsMaterial(Path certFile, Path privateKeyFile) throws IOException {
-		FileLocks.withLock(certFile.resolveSibling("tls.lock"), () -> {
-			NetUtils.ensureSelfSignedTlsPair(certFile, privateKeyFile);
-			warnIfPrivateKeyIsTooOpen(privateKeyFile);
-			return null;
-		});
 	}
 
 	/** New keys are owner-only; an existing world-readable key is left as-is and called out. */

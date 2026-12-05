@@ -87,8 +87,8 @@ class ClientHostSharedRootTest {
 		Path ownRoot = instance.resolve("automodpack/server/data");
 		Path objects = ownRoot.resolve("objects");
 		Path state = instance.resolve("automodpack/server");
-		new GenerationStore(state, objects, (Path) null).publish(candidate(state, "ddddddd", "legacy-bytes"), "root", null);
-		new GenerationStore(state, objects, (Path) null).collectUnreachable();
+		new GenerationStore(state, objects).publish(candidate(state, "ddddddd", "legacy-bytes"), "root", null);
+		new GenerationStore(state, objects).collectUnreachable();
 		assertEquals(List.of(legacyReceipt(objects)), receipts(ownRoot));
 
 		DataRootResolver.Location own = new DataRootResolver.Location(ownRoot, HashUtils.sha1("server"), instance);
@@ -98,8 +98,8 @@ class ClientHostSharedRootTest {
 		Path shared = tmp.resolve("shared-data");
 		Path sharedObjects = shared.resolve("objects");
 		Path clientState = tmp.resolve("client/automodpack/server");
-		new GenerationStore(clientState, sharedObjects, (Path) null).publish(candidate(clientState, "eeeeeee", "client-bytes"), "root", null);
-		new GenerationStore(clientState, sharedObjects, (Path) null).collectUnreachable();
+		new GenerationStore(clientState, sharedObjects).publish(candidate(clientState, "eeeeeee", "client-bytes"), "root", null);
+		new GenerationStore(clientState, sharedObjects).collectUnreachable();
 		new GenerationStore(clientState, sharedObjects, location(shared, "client"), null).loadPinned();
 		assertTrue(receipts(shared).contains(legacyReceipt(sharedObjects)), "a shared root keeps the receipt another instance may still rely on");
 	}

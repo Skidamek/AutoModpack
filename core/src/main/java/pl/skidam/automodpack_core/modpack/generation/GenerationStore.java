@@ -68,16 +68,6 @@ public final class GenerationStore {
 				objectsDirectory.getParent()), null);
 	}
 
-	public GenerationStore(Path root, Path objectsDirectory, DataRootResolver.Location dataLocation) {
-		this(root, objectsDirectory, dataLocation, null);
-	}
-
-	/** {@code waitingMusicSource} is the convention track file; when present at publish it joins the object store and the head document. */
-	public GenerationStore(Path root, Path objectsDirectory, Path waitingMusicSource) {
-		this(root, objectsDirectory, new DataRootResolver.Location(objectsDirectory.getParent(), legacyOwnerId(objectsDirectory),
-				objectsDirectory.getParent()), waitingMusicSource);
-	}
-
 	/** The production shape: {@code dataLocation} names this instance as the owner of the objects its generations pin. */
 	public GenerationStore(Path root, Path objectsDirectory, DataRootResolver.Location dataLocation, Path waitingMusicSource) {
 		this.root = root.toAbsolutePath().normalize();
@@ -94,7 +84,6 @@ public final class GenerationStore {
 		return objectsDirectory;
 	}
 
-	/** The current generation: the journal head's content with its policy document and ledger. */
 	public Optional<Current> loadCurrent() throws IOException {
 		return reading(this::peek);
 	}
@@ -274,7 +263,6 @@ public final class GenerationStore {
 		});
 	}
 
-	/** Restores the exact content and policy of a past journal entry as a new head entry. */
 	public Publication publishRestore(long targetSeq, String notes) throws IOException {
 		return locked(() -> publishRestoreLocked(targetSeq, notes));
 	}
@@ -319,7 +307,6 @@ public final class GenerationStore {
 		return new Publication(entry, manifest, ledger, hosting(updated));
 	}
 
-	/** Recent journal entries, oldest first, at most {@code limit} of them. */
 	public List<JournalEntry> history(int limit) throws IOException {
 		return reading(() -> {
 			peek();
@@ -340,7 +327,7 @@ public final class GenerationStore {
 
 	private GenerationHosting hosting(Current current) {
 		return GenerationHosting.of(projectionFile, journalFile, current.policySha1(), current.tree(), current.waitingMusicSha1(),
-				sha1 -> DataRootResolver.objectFile(objectsDirectory, sha1));
+				sha1 -> DataRootResolver.objectFile(objectsDirectory, sha1), new GenerationHosting.HostedCatalogue(current.manifest(), current.contentToken()));
 	}
 
 	/**
@@ -357,11 +344,9 @@ public final class GenerationStore {
 	private CollectionSummary collectUnreachableLocked() throws IOException {
 		Current current = head().orElse(null);
 		return SharedObjectOwnership.withGlobalReferences(dataLocation, OWNERSHIP_COMPONENT, reachable(current), globallyReferenced -> {
-			List<Path> objects = ObjectStoreMaintenance.objectFiles(objectsDirectory);
-			long beforeBytes = 0;
-			for (Path file : objects) beforeBytes = ObjectStoreMaintenance.addExact(beforeBytes, Files.size(file), "object store bytes");
+			ObjectStoreMaintenance.FileTotals before = ObjectStoreMaintenance.fileTotals(ObjectStoreMaintenance.objectFiles(objectsDirectory));
 			ObjectStoreMaintenance.DeletionReceipt deletion = ObjectStoreMaintenance.deleteUnreachable(objectsDirectory, globallyReferenced);
-			return new CollectionSummary(objects.size(), beforeBytes, deletion.deletedCount(), deletion.deletedBytes());
+			return new CollectionSummary(before.count(), before.bytes(), deletion.deletedCount(), deletion.deletedBytes());
 		});
 	}
 

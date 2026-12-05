@@ -19,14 +19,12 @@ public record GroupManifest(
 		groups = immutableMap(groups);
 	}
 
-	/** The platforms this manifest's groups declare, in id order; most groups declare none. */
 	public Set<ClientPlatform> declaredPlatforms() {
 		Set<ClientPlatform> platforms = new TreeSet<>();
 		for (Group group : groups.values()) platforms.addAll(group.compatiblePlatforms());
 		return platforms;
 	}
 
-	/** Every platform any rule may match on: the detectable built-ins plus the names the manifest itself declares. */
 	public Set<ClientPlatform> coveredPlatforms() {
 		Set<ClientPlatform> platforms = new TreeSet<>(ClientPlatform.builtIns());
 		platforms.addAll(declaredPlatforms());

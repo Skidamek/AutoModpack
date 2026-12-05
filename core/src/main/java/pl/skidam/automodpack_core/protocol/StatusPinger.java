@@ -41,7 +41,7 @@ public final class StatusPinger {
 				socket.setTcpNoDelay(true);
 
 				DataOutputStream out = new DataOutputStream(socket.getOutputStream());
-				writePacket(out, buildHandshakePayload(clientProtocol, route.handshakeHost(), route.handshakePort()));
+				writeHandshake(out, clientProtocol, route.handshakeHost(), route.handshakePort());
 				// Status Request: packet id 0, no payload.
 				out.writeByte(1);
 				out.writeByte(0);
@@ -74,8 +74,8 @@ public final class StatusPinger {
 		}
 	}
 
-	private static byte[] buildHandshakePayload(int protocolVersion, String host, int port) throws IOException {
-		ByteArrayOutputStream payload = new ByteArrayOutputStream(64);
+	private static void writeHandshake(DataOutputStream out, int protocolVersion, String host, int port) throws IOException {
+		ByteArrayOutputStream payload = new ByteArrayOutputStream(72);
 		writeVarInt(payload, 0);
 		writeVarInt(payload, protocolVersion);
 		byte[] hostBytes = host.getBytes(StandardCharsets.UTF_8);
@@ -84,13 +84,9 @@ public final class StatusPinger {
 		payload.write((port >>> 8) & 0xFF);
 		payload.write(port & 0xFF);
 		writeVarInt(payload, STATUS_STATE);
-		return payload.toByteArray();
-	}
-
-	private static void writePacket(DataOutputStream out, byte[] payload) throws IOException {
-		ByteArrayOutputStream framed = new ByteArrayOutputStream(payload.length + 5);
-		writeVarInt(framed, payload.length);
-		framed.write(payload);
+		ByteArrayOutputStream framed = new ByteArrayOutputStream(payload.size() + 5);
+		writeVarInt(framed, payload.size());
+		payload.writeTo(framed);
 		out.write(framed.toByteArray());
 	}
 

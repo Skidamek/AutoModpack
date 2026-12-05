@@ -586,14 +586,14 @@ class ClientGenerationStoreTest {
 		Path overlay = storage.overlayFile(FIRST_PACK, "config/options.txt");
 		Files.createDirectories(overlay.getParent());
 		Files.writeString(overlay, "edit", StandardCharsets.UTF_8);
-		Files.createDirectories(storage.connectionDirectory(FIRST_PACK));
-		Files.writeString(storage.connectionDirectory(FIRST_PACK).resolve("connection.json"), "{}", StandardCharsets.UTF_8);
+		Files.createDirectories(storage.connectionFile(FIRST_PACK).getParent());
+		Files.writeString(storage.connectionFile(FIRST_PACK).getParent().resolve("connection.json"), "{}", StandardCharsets.UTF_8);
 
 		generations.forgetModpack(FIRST_PACK);
 
 		assertEquals(List.of(SECOND_PACK), generations.installedPackIds());
 		assertFalse(Files.exists(storage.overlayDirectory(FIRST_PACK)));
-		assertFalse(Files.exists(storage.connectionDirectory(FIRST_PACK)));
+		assertFalse(Files.exists(storage.connectionFile(FIRST_PACK).getParent()));
 		assertTrue(storage.selections().get(FIRST_PACK).isEmpty());
 		assertFalse(Files.exists(storage.objectFile(firstHash)));
 		assertTrue(Files.exists(storage.objectFile(secondHash)));

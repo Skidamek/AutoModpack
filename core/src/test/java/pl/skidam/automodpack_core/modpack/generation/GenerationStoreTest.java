@@ -100,8 +100,8 @@ class GenerationStoreTest {
 		GenerationStore.Publication publication = store.publish(exclusiveCandidate(performanceText, fantasyText), "Exclusive variants", null);
 		String performanceHash = sha1(performanceText);
 		String fantasyHash = sha1(fantasyText);
-		assertTrue(publication.hostingPaths().containsKey(performanceHash));
-		assertTrue(publication.hostingPaths().containsKey(fantasyHash));
+		assertTrue(publication.hostingPaths().asMap().containsKey(performanceHash));
+		assertTrue(publication.hostingPaths().asMap().containsKey(fantasyHash));
 		ContentTree tree = ContentTree.fromManifest(publication.manifest());
 		assertEquals(2, tree.size());
 		assertEquals(Set.of(performanceHash, fantasyHash), tree.objectHashes());
@@ -376,7 +376,7 @@ class GenerationStoreTest {
 		Path objects = tempDir.resolve("objects");
 		Path track = tempDir.resolve("waiting-music.ogg");
 		Files.write(track, "track-bytes".getBytes(StandardCharsets.UTF_8));
-		GenerationStore store = new GenerationStore(tempDir.resolve("state"), objects, track);
+		GenerationStore store = new GenerationStore(tempDir.resolve("state"), objects, location(objects), track);
 		store.publish(candidate("one", "content-one"), "First", null);
 
 		Path object = DataRootResolver.objectFile(objects, sha1("track-bytes"));
@@ -402,7 +402,7 @@ class GenerationStoreTest {
 		Path objects = tempDir.resolve("objects");
 		Path track = tempDir.resolve("waiting-music.ogg");
 		Files.write(track, "track-bytes".getBytes(StandardCharsets.UTF_8));
-		GenerationStore store = new GenerationStore(tempDir.resolve("state"), objects, track);
+		GenerationStore store = new GenerationStore(tempDir.resolve("state"), objects, location(objects), track);
 		store.publish(candidate("one", "content-one"), "First", null);
 		Files.createDirectories(objects.resolve("ff"));
 		Path orphan = objects.resolve("ff").resolve(sha1("orphan").substring(2));
@@ -640,5 +640,9 @@ class GenerationStoreTest {
 		static GenerationJsons.HeadDocumentFields read(Path path) throws IOException {
 			return ConfigTools.read(path, GenerationJsons.HeadDocumentFields.class).orElseThrow();
 		}
+	}
+
+	private static DataRootResolver.Location location(Path objects) {
+		return new DataRootResolver.Location(objects.getParent(), HashUtils.sha1("test:" + objects), objects.getParent());
 	}
 }

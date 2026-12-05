@@ -30,25 +30,15 @@ import pl.skidam.automodpack_loader_core_neoforge.loader.LoaderManager;
 import pl.skidam.automodpack_loader_core_neoforge.mods.ModpackLoader;
 
 /**
- * Cross-generation linkage: the universal outer jar registers this class and the fml4 bootstrapper
- * under the same GraphicsBootstrapper service, and {@link EarlyBootstrap} under EarlyBootstrapper
- * (FML 12.0.10+ / NeoForge 26.3.0.66+). GraphicsBootstrapper is client-only from that FML on;
- * EarlyBootstrapper runs in every env. Both call {@link #run(String[])}, which executes once.
- * This class's only SPI supertype is GraphicsBootstrapper, which exists on every NeoForge
- * generation this module loads in, and the {@link GenerationProbes#NEOFORGE_EARLYSERVICES} guard
- * no-ops it wherever the ModLauncher-era generation runs.
+ * Generation guard and linkage: see {@link GenerationProbes}; generation-specific work lives in
+ * {@link EarlyServiceLayer}, which only this generation executes into and therefore ever links.
+ * {@link EarlyBootstrap} (EarlyBootstrapper, FML 12.0.10+ / NeoForge 26.3.0.66+) covers every env, while
+ * GraphicsBootstrapper is client-only from that FML on; both call {@link #run(String[])}, which executes once.
  *
  * <p>
- * "Loads on every generation" is about LINKAGE, not just execution: verification resolves the types
- * named in a class's own bytecode, so an {@code if}-guard cannot protect generation-specific
- * linkage - everything generation-specific lives in {@link EarlyServiceLayer}, which only this
- * generation executes into and therefore ever links.
- *
- * <p>
- * FML 10/11 strips {@code --fml.mcVersion} into {@link VersionInfo} before this callback, so the
- * bootstrap argument list does not carry it. Installer launches have those fields already; userdev
- * leaves them empty until GameLocator, and the Minecraft jar is already on the classpath with
- * {@code version.json} - the same file GameLocator reads.
+ * FML 10/11 strips {@code --fml.mcVersion} into {@link VersionInfo} before this callback, so the bootstrap
+ * argument list does not carry it. Userdev leaves the fields empty until GameLocator, and the Minecraft jar is
+ * already on the classpath with {@code version.json} - the same file GameLocator reads.
  */
 public class EarlyServiceBootstrapper implements GraphicsBootstrapper {
 	private static final Logger LOGGER = LogManager.getLogger(EarlyServiceBootstrapper.class);

@@ -34,7 +34,7 @@ class DownloadQueueTest {
 	void hostOrderHonoursTheHostAttemptBudget() {
 		DownloadQueue queue = new DownloadQueue();
 		QueuedDownload task = task("c".repeat(40), 5, "host.jar", List.of());
-		task.domainFailures.put(RescuePolicy.HOST_DOMAIN, DownloadManager.MAX_DOWNLOAD_ATTEMPTS);
+		task.domainFailures.put(RoutePolicy.HOST_DOMAIN, DownloadManager.MAX_DOWNLOAD_ATTEMPTS);
 		queue.enqueue(task);
 
 		assertNull(queue.pollHostDispatchable(true));

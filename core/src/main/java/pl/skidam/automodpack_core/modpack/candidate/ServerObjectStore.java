@@ -69,7 +69,7 @@ public final class ServerObjectStore {
 			LOGGER.warn("Immutable object {} no longer matches its Git-stat tripwire; replacing from a fresh source snapshot", destination);
 			ImmutableFiles.deleteIfExists(destination);
 		}
-		requireStagedSize(object);
+		requireSize(object.stagedPath(), object);
 		ImmutableFilePublisher.publishFile(object.stagedPath(), destination, path -> requireSize(path, object), false);
 		touchedDirectories.add(destination.getParent());
 		object.delete();
@@ -95,10 +95,6 @@ public final class ServerObjectStore {
 		Path stagedReal = staged.toRealPath();
 		if (!stagedReal.startsWith(stagingReal) || stagedReal.equals(stagingReal))
 			throw new IOException("Staged object resolves outside the managed staging directory: " + staged);
-	}
-
-	private static void requireStagedSize(StagedObject object) throws IOException {
-		requireSize(object.stagedPath(), object);
 	}
 
 	private static void requireSize(Path path, StagedObject object) throws IOException {

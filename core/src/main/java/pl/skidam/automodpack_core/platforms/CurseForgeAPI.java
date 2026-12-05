@@ -74,9 +74,9 @@ public record CurseForgeAPI(String downloadUrl, String fileVersion, String fileN
 			}
 			Map<Integer, String> listedPages = getListedProjectPages(hits, baseUrl, endpoint);
 			if (listedPages == null) return hits;
-			List<CurseForgeAPI> listed = new LinkedList<>();
-			for (CurseForgeAPI info : hits) if (listedPages.containsKey(info.modId())) listed.add(info.withProjectPageUrl(listedPages.get(info.modId())));
-			return listed;
+			hits.removeIf(info -> !listedPages.containsKey(info.modId()));
+			hits.replaceAll(info -> info.withProjectPageUrl(listedPages.get(info.modId())));
+			return hits;
 		} catch (IOException e) {
 			LOGGER.error("Failed to fetch data from CurseForge API", e);
 			return null;
@@ -122,22 +122,18 @@ public record CurseForgeAPI(String downloadUrl, String fileVersion, String fileN
 		JsonArray fileHashes = fileJson.getAsJsonArray("hashes");
 
 		String sha1 = null;
-		boolean found = false;
-
 		for (JsonElement hashElement : fileHashes) {
 			JsonObject hashObject = hashElement.getAsJsonObject();
 			// sha1 - https://docs.curseforge.com/?java#tocS_FileHash
-			if (hashObject.get("algo").getAsInt() == 1) {
-				var hash = hashObject.get("value").getAsString();
-				if (hashes.containsKey(hash)) {
-					sha1 = hash;
-					found = true;
-					break;
-				}
+			if (hashObject.get("algo").getAsInt() != 1) continue;
+			String hash = hashObject.get("value").getAsString();
+			if (hashes.containsKey(hash)) {
+				sha1 = hash;
+				break;
 			}
 		}
 
-		if (!found) {
+		if (sha1 == null) {
 			// The file's own sha1 is only assigned on the found path, so the receipt names what was asked for instead.
 			LOGGER.error("CurseForgeAPI response file carries none of the requested SHA1 hashes: {}", hashes.keySet());
 			return null;
@@ -198,7 +194,6 @@ public record CurseForgeAPI(String downloadUrl, String fileVersion, String fileN
 
 	/** The parsed body of an answered request; anything else is an IOException carrying the status, so a refusal can never read as an empty answer. */
 	private static JsonObject fromCurseForgeUrl(String requestUrl, TrustedEndpoint endpoint, JsonObject requestBody) throws IOException {
-		if (requestBody == null) return null;
 		endpoint.refuseForeign(requestUrl);
 		Map<String, String> headers = Map.of("Content-Type", "application/json", "Accept", "application/json", "x-api-key", summonKey());
 		byte[] body = requestBody.toString().getBytes(StandardCharsets.UTF_8);

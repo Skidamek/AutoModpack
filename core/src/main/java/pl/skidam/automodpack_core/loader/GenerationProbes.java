@@ -4,7 +4,14 @@ package pl.skidam.automodpack_core.loader;
  * Which mod-loader generation this JVM is actually running. The universal outer jar carries every
  * generation's service providers, so each provider guards its entry points with its own flag here:
  * ServiceLoader instantiates every provider of an interface the running loader knows, and only the
- * matching generation may ever act (or even load the classes of the others' loader APIs).
+ * matching generation may ever act.
+ *
+ * <p>
+ * Linkage, not just execution: verification resolves the types named in a class's own bytecode before
+ * any body runs, so an {@code if}-guard cannot protect generation-specific linkage. Every provider
+ * class therefore names only loader types present on all generations it is registered on; the
+ * generation-specific work lives in a class only the matching generation executes into and links.
+ * </p>
  */
 public final class GenerationProbes {
 	/** Present on every ModLauncher-era loader: legacy Forge and NeoForge up to 1.21.1. */

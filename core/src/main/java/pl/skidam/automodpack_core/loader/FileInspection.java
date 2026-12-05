@@ -72,12 +72,10 @@ public class FileInspection {
 			return metadata == null ? ClientPresence.OPTIONAL : metadata.clientPresence();
 		}
 
-		/** Whether the loader would let a client run without this jar. */
 		public boolean clientMayBeAbsent() {
 			return clientPresence() != ClientPresence.REQUIRED;
 		}
 
-		/** Whether the jar's own metadata names it a server-only mod. */
 		public boolean declaresServerOnly() {
 			return clientPresence() == ClientPresence.SERVER_ONLY;
 		}
@@ -240,10 +238,6 @@ public class FileInspection {
 		} catch (IOException e) {
 			return false;
 		}
-	}
-
-	public static boolean isModCompatible(Path file) {
-		return isModCompatible(file, getLoader());
 	}
 
 	/** Whether {@code loader} would load this jar; the uncached twin of {@link Inspection#isCompatibleWith}. */
@@ -554,7 +548,6 @@ public class FileInspection {
 	private static final List<LoaderMetadata> METADATA_LOCATIONS = List.of(new LoaderMetadata("neoforge", "META-INF/neoforge.mods.toml"), new LoaderMetadata("fabric", "fabric.mod.json"),
 			new LoaderMetadata("forge", "META-INF/mods.toml"));
 
-	/** The metadata file the running loader prefers, or null when the running loader has none. */
 	private static String metadataPathForLoader(String loader) {
 		return METADATA_LOCATIONS.stream().filter(location -> location.loader().equals(loader)).findFirst().map(LoaderMetadata::path).orElse(null);
 	}
@@ -613,17 +606,6 @@ public class FileInspection {
 		collectSpecificServicesNested(fs, ofInterest, found, false);
 
 		return found;
-	}
-
-	/** Same over a jar file: the only service read that works for a service-only jar, which has no mod metadata to inspect. */
-	public static Set<String> getServices(Path file, Set<String> ofInterest) {
-		if (isJarInvalid(file)) return Set.of();
-		try (FileSystem fs = JarUtils.openJar(file)) {
-			return getServices(fs, ofInterest);
-		} catch (IOException e) {
-			LOGGER.debug("Failed to read loader services of {}", file);
-			return Set.of();
-		}
 	}
 
 	/**

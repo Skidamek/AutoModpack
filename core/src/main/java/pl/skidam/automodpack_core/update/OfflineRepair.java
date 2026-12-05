@@ -138,10 +138,6 @@ public final class OfflineRepair {
 		public boolean complete() {
 			return after.healthy();
 		}
-
-		public boolean changedFiles() {
-			return repairedMaterializedFiles > 0 || resetEditableFiles > 0 || archivedUnownedMods > 0;
-		}
 	}
 
 	/** Performs a read-only, cache-bypassing inspection. */

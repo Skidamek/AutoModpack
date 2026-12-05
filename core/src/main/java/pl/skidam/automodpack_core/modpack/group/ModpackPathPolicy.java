@@ -33,7 +33,6 @@ public final class ModpackPathPolicy {
 		return RESERVED_ROOTS.contains(firstComponent(logicalPath).toLowerCase(Locale.ROOT));
 	}
 
-	/** Whether this path is in a vanilla folder the game writes for the player. */
 	public static boolean isPlayerRuntimePath(String logicalPath) {
 		return PLAYER_RUNTIME_ROOTS.contains(firstComponent(logicalPath).toLowerCase(Locale.ROOT));
 	}

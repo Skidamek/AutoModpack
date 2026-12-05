@@ -117,7 +117,6 @@ class FetchManagerTest {
 			FetchManager manager = new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache, lookups);
 			manager.fetchAsync().join();
 			assertTrue(manager.hasListing(SHA1), "the CurseForge hit must verify the file");
-			assertTrue(manager.listedOn(SHA1, DownloadSource.Provider.CURSEFORGE));
 			assertTrue(manager.sourcesFor(SHA1).isEmpty(), "a listing without a download url is not a download source");
 			assertEquals(1, manager.resolvedFiles(), "the file counts as matched even though only the host can serve it");
 			PlatformCache.Record record = cache.getAll(List.of(SHA1)).get(SHA1);
@@ -182,7 +181,6 @@ class FetchManagerTest {
 			FetchManager manager = new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache, lookups);
 			manager.fetchAsync().join();
 			assertTrue(manager.hasListing(SHA1));
-			assertTrue(manager.listedOn(SHA1, DownloadSource.Provider.MODRINTH));
 			assertEquals(List.of(new DownloadSource("http://cdn.example/a.jar", DownloadSource.Provider.MODRINTH)), manager.sourcesFor(SHA1));
 		}
 	}

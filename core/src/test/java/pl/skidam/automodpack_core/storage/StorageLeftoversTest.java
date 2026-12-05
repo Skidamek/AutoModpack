@@ -29,7 +29,7 @@ class StorageLeftoversTest {
 		Files.createFile(automodpack.resolve("self-update.json.corrupt-1d2e3f"));
 
 		assertEquals(List.of(".private", "automodpack-client.json", "automodpack-client.json.backup", "automodpack-content.json.temp", "automodpack-dummy-files.json", "automodpack-server.json.backup-2", "modpacks"),
-				StorageLeftovers.leftovers(automodpack));
+				StorageLeftovers.leftovers(automodpack, null));
 	}
 
 	@Test
@@ -38,12 +38,12 @@ class StorageLeftoversTest {
 		Files.createDirectories(automodpack.resolve("recovered"));
 		Files.createFile(automodpack.resolve("self-update.json.corrupt-1d2e3f"));
 		Files.createDirectories(automodpack.resolve("modpacks"));
-		assertEquals(List.of("modpacks"), StorageLeftovers.leftovers(automodpack));
+		assertEquals(List.of("modpacks"), StorageLeftovers.leftovers(automodpack, null));
 	}
 
 	@Test
 	void missingDirectoryHasNoLeftovers(@TempDir Path empty) throws IOException {
-		assertEquals(List.of(), StorageLeftovers.leftovers(empty.resolve("automodpack")));
+		assertEquals(List.of(), StorageLeftovers.leftovers(empty.resolve("automodpack"), null));
 	}
 
 	@Test

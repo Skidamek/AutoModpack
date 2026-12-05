@@ -10,7 +10,6 @@ import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -69,12 +68,10 @@ public final class ClientObjectStore {
 			PRESENT, COPIED, MISSING_SOURCE, EVICTION_FAILED
 		}
 
-		/** Whether the store already held the verified object before this acquisition ran. */
 		public boolean present() {
 			return outcome == Outcome.PRESENT;
 		}
 
-		/** Whether the store does not hold the verified object after this acquisition ran. */
 		public boolean missing() {
 			return outcome != Outcome.PRESENT && outcome != Outcome.COPIED;
 		}
@@ -121,14 +118,16 @@ public final class ClientObjectStore {
 	}
 
 	/** A deterministic receipt for client CAS health; the counts are the storage screen's verify line. */
-	public record StorageReport(long objectCount, long objectBytes, long referencedObjectCount, long validReferencedObjectCount, long missingReferencedObjectCount,
-			long invalidReferencedObjectCount) {
+	public record StorageReport(long objectCount, long objectBytes, long referencedObjectCount, long missingReferencedObjectCount, long invalidReferencedObjectCount) {
 		public StorageReport {
-			if (List.of(objectCount, objectBytes, referencedObjectCount, validReferencedObjectCount, missingReferencedObjectCount, invalidReferencedObjectCount).stream()
-					.anyMatch(value -> value < 0))
+			if (List.of(objectCount, objectBytes, referencedObjectCount, missingReferencedObjectCount, invalidReferencedObjectCount).stream().anyMatch(value -> value < 0))
 				throw new IllegalArgumentException("Client storage report values cannot be negative");
-			if (validReferencedObjectCount > referencedObjectCount || missingReferencedObjectCount > referencedObjectCount || invalidReferencedObjectCount > referencedObjectCount - missingReferencedObjectCount)
+			if (missingReferencedObjectCount > referencedObjectCount || invalidReferencedObjectCount > referencedObjectCount - missingReferencedObjectCount)
 				throw new IllegalArgumentException("Client storage reference counts are inconsistent");
+		}
+
+		public long validReferencedObjectCount() {
+			return referencedObjectCount - missingReferencedObjectCount - invalidReferencedObjectCount;
 		}
 	}
 
@@ -138,8 +137,7 @@ public final class ClientObjectStore {
 		ExpectedSizes references = collectReferences(storage);
 		ObjectStoreMaintenance.FileTotals objects = ObjectStoreMaintenance.fileTotals(ObjectStoreMaintenance.objectFiles(storage.objectsDirectory()));
 		ReferenceValidity validity = referencedValidity(storage, references);
-		return new StorageReport(objects.count(), objects.bytes(), references.hashes().size(), references.hashes().size() - validity.missingCount() - validity.invalidCount(),
-				validity.missingCount(), validity.invalidCount());
+		return new StorageReport(objects.count(), objects.bytes(), references.hashes().size(), validity.missingCount(), validity.invalidCount());
 	}
 
 	/**
@@ -177,11 +175,7 @@ public final class ClientObjectStore {
 	public static PruneResult pruneUnreachableObjects(ClientStorage storage) throws IOException {
 		Objects.requireNonNull(storage, "storage");
 		ExpectedSizes references = collectReferences(storage);
-		return SharedObjectOwnership.withGlobalReferences(storage.dataLocation(), "client", references.hashes(), globallyReferenced -> {
-			ObjectStoreMaintenance.DeletionReceipt deletion = ObjectStoreMaintenance.deleteUnreachable(storage.objectsDirectory(), globallyReferenced);
-			ObjectStoreMaintenance.DeletionReceipt staging = PartialResume.wipeSliceDirectories(storage.stagingDirectory());
-			return new PruneResult(deletion.deletedCount(), deletion.deletedBytes(), staging.deletedCount(), staging.deletedBytes());
-		});
+		return SharedObjectOwnership.withGlobalReferences(storage.dataLocation(), "client", references.hashes(), globallyReferenced -> sweep(storage, globallyReferenced));
 	}
 
 	public record PruneResult(long deletedObjectCount, long deletedObjectBytes, long deletedStagingCount, long deletedStagingBytes) {}
@@ -194,10 +188,14 @@ public final class ClientObjectStore {
 			ReferenceValidity validity = referencedValidity(storage, references);
 			if (validity.missingCount() > 0 || validity.invalidCount() > 0)
 				LOGGER.warn("Client storage collection completed with {} missing and {} corrupt referenced objects; those hashes remain pinned", validity.missingCount(), validity.invalidCount());
-			ObjectStoreMaintenance.DeletionReceipt deletion = ObjectStoreMaintenance.deleteUnreachable(storage.objectsDirectory(), globallyReferenced);
-			ObjectStoreMaintenance.DeletionReceipt staging = PartialResume.wipeSliceDirectories(storage.stagingDirectory());
-			return new PruneResult(deletion.deletedCount(), deletion.deletedBytes(), staging.deletedCount(), staging.deletedBytes());
+			return sweep(storage, globallyReferenced);
 		});
+	}
+
+	private static PruneResult sweep(ClientStorage storage, Set<String> globallyReferenced) throws IOException {
+		ObjectStoreMaintenance.DeletionReceipt deletion = ObjectStoreMaintenance.deleteUnreachable(storage.objectsDirectory(), globallyReferenced);
+		ObjectStoreMaintenance.DeletionReceipt staging = PartialResume.wipeSliceDirectories(storage.stagingDirectory());
+		return new PruneResult(deletion.deletedCount(), deletion.deletedBytes(), staging.deletedCount(), staging.deletedBytes());
 	}
 
 	private static ExpectedSizes collectReferences(ClientStorage storage) throws IOException {
@@ -253,7 +251,6 @@ public final class ClientObjectStore {
 		} else if (known < 0 && size >= 0) claims.put(normalized, size);
 	}
 
-	/** Whether this CAS holds the named object as a regular file. */
 	static boolean holdsObject(ClientStorage storage, String hash) {
 		return Files.isRegularFile(storage.objectFile(hash), LinkOption.NOFOLLOW_LINKS);
 	}
@@ -328,7 +325,6 @@ public final class ClientObjectStore {
 		retainGeneration(ContentTree.fromManifest(GroupManifestValidator.validate(active.manifest)), retained, "active generation content");
 	}
 
-	/** Every content object of one generation, at the sizes its tree records. */
 	static void retainGeneration(ContentTree tree, ExpectedSizes retained, String source) throws IOException {
 		for (var pathEntry : tree.files().entrySet())
 			for (ContentRef file : pathEntry.getValue()) retained.optional(file.sha1(), file.size(), source);
@@ -395,25 +391,9 @@ public final class ClientObjectStore {
 	private static void collectOverlays(ClientStorage storage, ExpectedSizes retained) throws IOException {
 		try (FileCache metadata = FileCache.open(storage.fileCacheFile())) {
 			for (Path modpack : childDirectories(storage.overlaysDirectory(), "client overlays")) {
-				String modpackId = modpack.getFileName().toString();
-				requireModpackId(modpackId, "client overlay directory");
-				List<Path> ordered = new ArrayList<>();
-				Files.walkFileTree(modpack, new SimpleFileVisitor<>() {
-					@Override
-					public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) throws IOException {
-						if (!directory.equals(modpack) && FileTrees.isRedirectingLink(directory)) throw new IOException("client overlay contains a symbolic link: " + directory);
-						return FileVisitResult.CONTINUE;
-					}
-
-					@Override
-					public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
-						FileTrees.requireNoSymbolicLink(file, "client overlay");
-						if (attributes.isRegularFile()) ordered.add(file);
-						return FileVisitResult.CONTINUE;
-					}
-				});
-				ordered.sort(Comparator.naturalOrder());
-				for (Path file : ordered) retained.optional(metadata.getOrComputeHash(file), Files.size(file), "client overlay");
+				String modpackId = requireModpackId(modpack.getFileName().toString(), "client overlay directory");
+				for (UpdatePlan.FileState state : ClientOverlaySnapshot.capture(storage, modpackId, metadata).files().values())
+					if (state != null && state.regularFile()) retained.optional(state.sha1(), state.size(), "client overlay");
 			}
 		}
 	}

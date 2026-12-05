@@ -42,6 +42,7 @@ import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.utils.DownloadSource;
 import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /**
  * The platform path against a real HTTP server: platform-first priority (the transport never sees a file the platform
@@ -240,8 +241,9 @@ class DownloadManagerPlatformTest {
 	void aHostOnlyTaskSettlesAfterItsHostBudgetBurns() throws Exception {
 		layout = new DataRootResolver.Layout(tempDir.resolve("data"));
 		PlatformCache cache = PlatformCache.open(tempDir.resolve("platform-cache"));
+		FileCache fileCache = FileCache.open(layout.fileCacheFile());
 		byte[] content = CONTENTS.get("one-byte.txt");
-		DownloadManager manager = new DownloadManager(content.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache));
+		DownloadManager manager = new DownloadManager(content.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
 		manager.attachTransport(new FakeTransport(null));
 		String sha1 = HashUtils.getHash(writeExpected("host-only.bin", content));
 		manager.download("host-only.bin", sha1, null, "mods", List.of(), content.length, () -> {}, category -> {});
@@ -250,14 +252,16 @@ class DownloadManagerPlatformTest {
 		assertEquals(1L, manager.failed(), "the task must settle instead of staying queued forever");
 		manager.finish();
 		cache.close();
+		fileCache.close();
 	}
 
 	@Test
 	void aPlatformOnlyTaskWithoutATransportSettlesWhenItsBudgetBurns() throws Exception {
 		layout = new DataRootResolver.Layout(tempDir.resolve("data"));
 		PlatformCache cache = PlatformCache.open(tempDir.resolve("platform-cache"));
+		FileCache fileCache = FileCache.open(layout.fileCacheFile());
 		byte[] content = CONTENTS.get("one-byte.txt");
-		DownloadManager manager = new DownloadManager(content.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache));
+		DownloadManager manager = new DownloadManager(content.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
 		String sha1 = HashUtils.getHash(writeExpected("no-transport.bin", content));
 		List<DownloadSource> sources = List.of(new DownloadSource("http://127.0.0.1:" + server.getAddress().getPort() + "/missing/no-transport.bin", DownloadSource.Provider.MODRINTH));
 		manager.download("no-transport.bin", sha1, null, "mods", sources, content.length, () -> {}, category -> {});
@@ -266,6 +270,7 @@ class DownloadManagerPlatformTest {
 		assertEquals(1L, manager.failed(), "a platform-only task with no transport must settle once its budget burns");
 		manager.finish();
 		cache.close();
+		fileCache.close();
 	}
 
 	/**
@@ -279,12 +284,13 @@ class DownloadManagerPlatformTest {
 	void dispatchesTheLargestQueuedFileFirstRegardlessOfEnqueueOrder() throws Exception {
 		layout = new DataRootResolver.Layout(tempDir.resolve("data"));
 		PlatformCache cache = PlatformCache.open(tempDir.resolve("platform-cache"));
+		FileCache fileCache = FileCache.open(layout.fileCacheFile());
 		byte[] smallContent = CONTENTS.get("one-byte.txt");
 		byte[] largeContent = CONTENTS.get("multi-chunk.bin");
 		byte[] heldContent = CONTENTS.get("held.bin");
 		List<String> holderNames = List.of("chunk-under.bin", "chunk-exact.bin", "chunk-over.bin", "held.bin", "resume.bin");
 		long totalBytes = holderNames.size() * (long) heldContent.length + smallContent.length + largeContent.length;
-		DownloadManager manager = new DownloadManager(totalBytes, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache));
+		DownloadManager manager = new DownloadManager(totalBytes, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
 		manager.attachTransport(new FakeTransport(null)); // any host fetch would fail this test loudly
 		for (String holder : holderNames) HELD_LATCHES.put(holder, new CountDownLatch(1));
 		HELD_LATCHES.put("one-byte.txt", new CountDownLatch(1));
@@ -304,6 +310,7 @@ class DownloadManagerPlatformTest {
 		manager.joinAll();
 		manager.finish();
 		cache.close();
+		fileCache.close();
 		assertArrayEquals(smallContent, Files.readAllBytes(layout.objectFile(HashUtils.getHash(writeExpected("order-small.bin", smallContent)))));
 		assertArrayEquals(largeContent, Files.readAllBytes(layout.objectFile(HashUtils.getHash(writeExpected("order-large.bin", largeContent)))));
 	}
@@ -318,11 +325,12 @@ class DownloadManagerPlatformTest {
 	void aHostServableFileDispatchesWhileThePlatformBlockedHeadWaits() throws Exception {
 		layout = new DataRootResolver.Layout(tempDir.resolve("data"));
 		PlatformCache cache = PlatformCache.open(tempDir.resolve("platform-cache"));
+		FileCache fileCache = FileCache.open(layout.fileCacheFile());
 		byte[] headContent = CONTENTS.get("blocked-head.bin");
 		byte[] hostContent = CONTENTS.get("one-byte.txt");
 		List<String> holderNames = List.of("chunk-under.bin", "chunk-exact.bin", "chunk-over.bin", "held.bin", "resume.bin");
 		long totalBytes = holderNames.size() * (long) CONTENTS.get("held.bin").length + headContent.length + hostContent.length;
-		DownloadManager manager = new DownloadManager(totalBytes, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache));
+		DownloadManager manager = new DownloadManager(totalBytes, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
 		FakeTransport transport = new FakeTransport(hostContent);
 		manager.attachTransport(transport);
 		for (String holder : holderNames) HELD_LATCHES.put(holder, new CountDownLatch(1));
@@ -341,6 +349,7 @@ class DownloadManagerPlatformTest {
 		manager.joinAll();
 		manager.finish();
 		cache.close();
+		fileCache.close();
 		assertArrayEquals(hostContent, Files.readAllBytes(layout.objectFile(hostSha1)));
 	}
 
@@ -369,7 +378,8 @@ class DownloadManagerPlatformTest {
 		layout = new DataRootResolver.Layout(tempDir.resolve("data"));
 		byte[] content = CONTENTS.get(contentKey);
 		PlatformCache cache = PlatformCache.open(tempDir.resolve("platform-cache"));
-		DownloadManager manager = new DownloadManager(content.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache));
+		FileCache fileCache = FileCache.open(layout.fileCacheFile());
+		DownloadManager manager = new DownloadManager(content.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
 		manager.attachTransport(transport);
 		List<DownloadSource> sources = List.of(new DownloadSource("http://127.0.0.1:" + server.getAddress().getPort() + serverPath, DownloadSource.Provider.MODRINTH));
 		String sha1 = HashUtils.getHash(writeExpected(name, content));
@@ -377,6 +387,7 @@ class DownloadManagerPlatformTest {
 		manager.joinAll();
 		manager.finish();
 		cache.close();
+		fileCache.close();
 		return layout.objectFile(sha1);
 	}
 
@@ -385,13 +396,15 @@ class DownloadManagerPlatformTest {
 	void emptyFileMaterializesWithoutAnySourceOrWire() throws Exception {
 		layout = new DataRootResolver.Layout(tempDir.resolve("data"));
 		PlatformCache cache = PlatformCache.open(tempDir.resolve("platform-cache"));
-		DownloadManager manager = new DownloadManager(0, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache));
+		FileCache fileCache = FileCache.open(layout.fileCacheFile());
+		DownloadManager manager = new DownloadManager(0, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
 		manager.attachTransport(new FakeTransport(null)); // any host fetch would fail this test
 		String sha1 = HashUtils.getHash(writeExpected("zero.bin", new byte[0]));
 		manager.download("zero.bin", sha1, null, "config", List.of(), 0, () -> {}, category -> {});
 		manager.joinAll();
 		manager.finish();
 		cache.close();
+		fileCache.close();
 		assertArrayEquals(new byte[0], Files.readAllBytes(layout.objectFile(sha1)));
 	}
 

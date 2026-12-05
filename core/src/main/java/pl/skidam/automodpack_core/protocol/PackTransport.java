@@ -5,9 +5,8 @@ import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.IntConsumer;
 
-/** The client transfer seam: one session to the pack's host. Each transport owns its tiling behind {@link #downloadObject}. */
+/** The client transfer seam: one session to the pack's host; each transport owns its tiling behind {@link #downloadObject}. */
 public interface PackTransport extends AutoCloseable {
-
 	/** One object transfer into the slice directory {@code destination}; on success every tile is present. */
 	CompletableFuture<Path> downloadObject(byte[] sha1Hex, Path destination, long fileSize, IntConsumer progress);
 
@@ -21,8 +20,8 @@ public interface PackTransport extends AutoCloseable {
 	CompletableFuture<DocumentFetch> downloadDocument(byte[] key, Path destination, DocumentConditional conditional, OutputStream tap);
 
 	/**
-	 * The validators one conditional fetch sends: the vouched sha1, and the host's own raw ETag behind it so a foreign
-	 * host can answer 304. The ETag is never sent alone, because a 304 must mean the vouched mirror is current.
+	 * The validators one conditional fetch sends: the vouched sha1 and the host's own raw ETag behind it, so a foreign host can answer 304; the ETag is never sent alone, because a 304 must mean the vouched mirror is
+	 * current.
 	 */
 	record DocumentConditional(String sha1Hex, String hostEtag) {
 		/** The If-None-Match header value: one quoted sha1, or a comma-separated list carrying the host's own etag too. */

@@ -38,15 +38,6 @@ public final class LocalFileWriter {
 		}
 
 		@Override
-		public void write(int value) throws IOException {
-			try {
-				out.write(value);
-			} catch (IOException e) {
-				throw new LocalStorageException("Failed to write local destination", e);
-			}
-		}
-
-		@Override
 		public void write(byte[] bytes, int offset, int length) throws IOException {
 			try {
 				out.write(bytes, offset, length);

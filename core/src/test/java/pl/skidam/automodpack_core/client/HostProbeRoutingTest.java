@@ -32,6 +32,7 @@ import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.utils.DownloadSource;
 import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /**
  * The rescue reaching the host wire on its own, and staying out of its way when it should.
@@ -51,6 +52,7 @@ class HostProbeRoutingTest {
 
 	private HttpServer server;
 	private PlatformCache cache;
+	private FileCache fileCache;
 	private DataRootResolver.Layout layout;
 	private RecordingTransport host;
 	private final List<String> platformServed = Collections.synchronizedList(new ArrayList<>());
@@ -97,6 +99,7 @@ class HostProbeRoutingTest {
 	private void setUp(double platformBytesPerSecond) throws IOException {
 		layout = new DataRootResolver.Layout(tempDir.resolve("data"));
 		cache = PlatformCache.open(tempDir.resolve("platform-cache"));
+		fileCache = FileCache.open(layout.fileCacheFile());
 		host = new RecordingTransport();
 		server = serve(platformBytesPerSecond);
 	}
@@ -104,6 +107,7 @@ class HostProbeRoutingTest {
 	private void tearDown() {
 		if (server != null) server.stop(0);
 		if (cache != null) cache.close();
+		if (fileCache != null) fileCache.close();
 	}
 
 	/** Waits for every queued file to settle, or fails with what the run did instead. */
@@ -133,7 +137,7 @@ class HostProbeRoutingTest {
 		try {
 			// One file is enough now: the probe takes from a file the platform is already sending.
 			int files = 1;
-			DownloadManager manager = new DownloadManager((long) files * CRAWLING.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache));
+			DownloadManager manager = new DownloadManager((long) files * CRAWLING.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
 			manager.attachTransport(host);
 			List<DownloadSource> sources = List.of(new DownloadSource("http://127.0.0.1:" + server.getAddress().getPort() + "/mod/a", DownloadSource.Provider.MODRINTH));
 			for (int i = 0; i < files; i++) {
@@ -152,7 +156,7 @@ class HostProbeRoutingTest {
 	void aPlatformAlreadyDeliveringKeepsEveryByteOnTheAuthorChannel() throws Exception {
 		setUp(64 * MiB);
 		try {
-			DownloadManager manager = new DownloadManager(CRAWLING.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache));
+			DownloadManager manager = new DownloadManager(CRAWLING.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
 			manager.attachTransport(host);
 			List<DownloadSource> sources = List.of(new DownloadSource("http://127.0.0.1:" + server.getAddress().getPort() + "/mod/b", DownloadSource.Provider.MODRINTH));
 			manager.download("mod.jar", HashUtils.sha1(CRAWLING), null, "mods", sources, CRAWLING.length, () -> {}, category -> {});

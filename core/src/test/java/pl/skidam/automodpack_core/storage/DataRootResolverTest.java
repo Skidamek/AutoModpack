@@ -59,7 +59,7 @@ class DataRootResolverTest {
 		Path game = Files.createDirectory(temporaryDirectory.resolve("configured-game"));
 		Path data = Files.createDirectory(temporaryDirectory.resolve("configured-data"));
 		ClientStorage storage = TestDataRoot.open(game, data);
-		assertEquals(data.toAbsolutePath().normalize(), storage.dataDirectory());
+		assertEquals(data.toAbsolutePath().normalize(), storage.dataLocation().root());
 	}
 
 	@Test
@@ -68,7 +68,7 @@ class DataRootResolverTest {
 		ClientStorage original = TestDataRoot.open(temporaryDirectory.resolve("original-game"), data);
 		ClientStorage clone = TestDataRoot.open(temporaryDirectory.resolve("cloned-game"), data);
 		assertNotEquals(original.dataLocation().ownerId(), clone.dataLocation().ownerId());
-		assertEquals(original.dataDirectory(), clone.dataDirectory());
+		assertEquals(original.dataLocation().root(), clone.dataLocation().root());
 	}
 
 	@Test

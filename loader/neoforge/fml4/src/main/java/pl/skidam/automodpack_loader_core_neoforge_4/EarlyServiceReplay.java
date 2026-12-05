@@ -126,7 +126,6 @@ public final class EarlyServiceReplay {
 		}
 	}
 
-	/** {@code IOrderedProvider.getPriority()} of a replayed provider, or the default (0) if it can't be read. */
 	private static int priority(Object provider) {
 		try {
 			return (int) provider.getClass().getMethod("getPriority").invoke(provider);

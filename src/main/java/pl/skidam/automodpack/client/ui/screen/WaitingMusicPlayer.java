@@ -1,7 +1,5 @@
 package pl.skidam.automodpack.client.ui.screen;
 
-import java.io.IOException;
-
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -93,8 +91,7 @@ final class WaitingMusicPlayer {
 		ModpackSync.Fetched fetched;
 		try {
 			ModpackSync sync = new ModpackSync(storage, LoaderServices.modpackLoader());
-			ModpackSync.Route.Stored route = sync.storedRoute(pack.modpackId(), false).orElseThrow(() -> new IOException("Saved modpack connection is unavailable"));
-			fetched = sync.fetch(route);
+			fetched = sync.fetchStored(pack.modpackId(), false);
 		} catch (Exception e) {
 			LOGGER.warn("Could not refresh waiting music from the server; playing the stored track or the bundled track", e);
 			return new WaitingMusicListen.NotYetStored(pack.record().waitingMusicSha1());

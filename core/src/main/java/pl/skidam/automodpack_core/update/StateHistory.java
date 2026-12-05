@@ -82,12 +82,10 @@ public final class StateHistory {
 			return snapshot.tree();
 		}
 
-		/** The entry's change set in the shared browser model. */
 		public ChangeSet changes() {
 			return toChangeSet(diffs, null);
 		}
 
-		/** Every file of this entry's tree, with changed files keeping their diff kind and the rest marked kept. */
 		public ChangeSet allFiles() {
 			return toChangeSet(diffs, tree());
 		}

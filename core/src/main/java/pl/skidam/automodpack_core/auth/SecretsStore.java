@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 
 import org.apache.logging.log4j.LogManager;
@@ -65,16 +66,13 @@ public class SecretsStore {
 			String key = hash(secret.secret());
 			IssuedSecret issued = new IssuedSecret(playerId, secret.timestamp(), playerName);
 			try {
-				FileLocks.withLock(lockFile(), () -> {
-					Map<String, IssuedSecret> fresh = readSecrets();
+				mutate(fresh -> {
 					fresh.values().removeIf(existing -> existing != null && playerId.equals(existing.playerId()));
 					fresh.put(key, issued);
 					long lifetimeSeconds = ServerConfigStore.current().secretLifetime * 3600;
 					long now = System.currentTimeMillis() / 1000;
 					fresh.values().removeIf(existing -> existing == null || existing.timestamp() == null || existing.timestamp() + lifetimeSeconds <= now);
-					write(fresh);
-					cache = new ConcurrentHashMap<>(fresh);
-					return null;
+					return true;
 				});
 			} catch (IOException e) {
 				throw new ConfigTools.ConfigException("Failed to save the host secrets", e);
@@ -85,17 +83,21 @@ public class SecretsStore {
 		public synchronized void removeByPlayer(String playerId) {
 			if (playerId == null || playerId.isBlank()) return;
 			try {
-				FileLocks.withLock(lockFile(), () -> {
-					Map<String, IssuedSecret> fresh = readSecrets();
-					if (fresh.values().removeIf(existing -> existing != null && playerId.equals(existing.playerId()))) {
-						write(fresh);
-						cache = new ConcurrentHashMap<>(fresh);
-					}
-					return null;
-				});
+				mutate(fresh -> fresh.values().removeIf(existing -> existing != null && playerId.equals(existing.playerId())));
 			} catch (IOException e) {
 				LOGGER.warn("Failed to revoke unused host secret for {}", playerId, e);
 			}
+		}
+
+		/** Applies one change under the file lock and republishes the cache; false leaves the file untouched. */
+		private void mutate(Function<Map<String, IssuedSecret>, Boolean> change) throws IOException {
+			FileLocks.withLock(lockFile(), () -> {
+				Map<String, IssuedSecret> fresh = readSecrets();
+				if (!change.apply(fresh)) return null;
+				write(fresh);
+				cache = new ConcurrentHashMap<>(fresh);
+				return null;
+			});
 		}
 
 		private Map<String, IssuedSecret> readSecrets() {

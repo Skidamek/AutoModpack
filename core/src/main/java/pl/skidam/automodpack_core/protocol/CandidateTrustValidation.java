@@ -26,6 +26,7 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLParameters;
@@ -129,11 +130,20 @@ public final class CandidateTrustValidation {
 			}
 		}
 		CertificateException deferredFailure = candidate.trustManager().getDeferredFailure(candidate.socket());
-		if (isRevocationFailure(deferredFailure)) return reject(candidate, revokedByCa());
+		for (Throwable current = deferredFailure; current != null; current = current.getCause())
+			if (current instanceof CertificateRevokedException) return reject(candidate, revokedByCa());
 		// No deferral failure means the CAs vouched; the SAN must cover the typed origin, and a CA revocation is final.
 		if (deferredFailure == null && leafCoversOrigin(certificate, candidate.originHost())) {
 			return LeafRevocation.check(certificate, peerChain(candidate), candidate.sessionTrust()::revoke).thenCompose(status -> switch (status) {
-				case GOOD -> trustCaVouch(candidate, certificate);
+				case GOOD -> {
+					try {
+						candidate.sessionTrust().accept(certificate);
+						LOGGER.info("Trusting the certificate from {} because its CA chain covers the origin {}", candidate.endpointHost(), candidate.originHost());
+						yield CompletableFuture.completedFuture(null);
+					} catch (CertificateException e) {
+						yield reject(candidate, new IOException("Cannot fingerprint the CA-signed certificate", e));
+					}
+				}
 				case REVOKED -> reject(candidate, revokedByCa());
 				case UNKNOWN -> {
 					LOGGER.warn("Cannot tell whether the CA revoked the certificate from {}; only a published record or the player can trust it", candidate.endpointHost());
@@ -144,25 +154,8 @@ public final class CandidateTrustValidation {
 		return recordOrPlayer(candidate, certificate);
 	}
 
-	private static boolean isRevocationFailure(Throwable failure) {
-		for (Throwable current = failure; current != null; current = current.getCause()) {
-			if (current instanceof CertificateRevokedException) return true;
-		}
-		return false;
-	}
-
 	private static CertificateRejectedException revokedByCa() {
 		return new CertificateRejectedException(CertificateRejectedException.Reason.CA_REVOCATION);
-	}
-
-	private static CompletableFuture<Void> trustCaVouch(Candidate candidate, X509Certificate certificate) {
-		try {
-			candidate.sessionTrust().accept(certificate);
-			LOGGER.info("Trusting the certificate from {} because its CA chain covers the origin {}", candidate.endpointHost(), candidate.originHost());
-			return CompletableFuture.completedFuture(null);
-		} catch (CertificateException e) {
-			return reject(candidate, new IOException("Cannot fingerprint the CA-signed certificate", e));
-		}
 	}
 
 	/** Whatever the CAs did not vouch for: a published DNSSEC fingerprint decides it, and without one the player does. */
@@ -216,16 +209,10 @@ public final class CandidateTrustValidation {
 
 	/** Whether the host holds only characters an IP literal can: hex digits, dots, and colons, with a dot or colon present. */
 	private static boolean looksLikeIpLiteral(String host) {
-		if (host.isEmpty()) return false;
-		boolean separator = false;
-		for (int i = 0; i < host.length(); i++) {
-			char c = host.charAt(i);
-			boolean hexOrSeparator = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F') || c == ':' || c == '.';
-			if (!hexOrSeparator) return false;
-			separator |= c == ':' || c == '.';
-		}
-		return separator; // every IPv4 literal has a dot and every IPv6 literal a colon, so hex hostnames never parse here
+		return IP_LITERAL.matcher(host).matches() && (host.indexOf('.') >= 0 || host.indexOf(':') >= 0);
 	}
+
+	private static final Pattern IP_LITERAL = Pattern.compile("[0-9a-fA-F:.]+");
 
 	private static byte[] parseAddress(String host) {
 		try {

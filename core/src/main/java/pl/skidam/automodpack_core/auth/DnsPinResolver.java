@@ -2,14 +2,13 @@ package pl.skidam.automodpack_core.auth;
 
 import static pl.skidam.automodpack_core.protocol.NetUtils.normalizeFingerprint;
 
-import java.io.ByteArrayOutputStream;
-import java.io.DataOutputStream;
-import java.io.IOException;
-import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -110,21 +109,19 @@ public final class DnsPinResolver {
 
 		private CompletableFuture<LookupResult> queryResolvers(String host) {
 			String name = RECORD_PREFIX + host;
-			List<CompletableFuture<Attempt>> futures = resolvers.stream().map(resolver -> safeQuery(resolver, name)).toList();
+			List<CompletableFuture<Attempt>> futures = resolvers.stream().map(resolver -> {
+				try {
+					return query.query(resolver, name).exceptionally(error -> unavailable());
+				} catch (Exception e) {
+					return CompletableFuture.completedFuture(unavailable());
+				}
+			}).toList();
 
 			return CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).thenApply(ignored -> {
 				Attempt combined = combineResolverResults(host, futures.stream().map(CompletableFuture::join).toList());
 				cache(host, combined);
 				return combined.result();
 			});
-		}
-
-		private CompletableFuture<Attempt> safeQuery(String resolver, String name) {
-			try {
-				return query.query(resolver, name).exceptionally(error -> unavailable());
-			} catch (Exception e) {
-				return CompletableFuture.completedFuture(unavailable());
-			}
 		}
 
 		private LookupResult getCached(String host) {
@@ -140,15 +137,10 @@ public final class DnsPinResolver {
 		}
 
 		private void cache(String host, Attempt combined) {
-			long maxMillis;
-			if (combined.result() instanceof Authoritative) {
-				maxMillis = MAX_PIN_CACHE_TIME.toMillis();
-			} else if (combined.result() instanceof NoPolicy noPolicy && noPolicy.reason() == NoPolicyReason.ABSENT) {
-				maxMillis = MAX_ABSENCE_CACHE_TIME.toMillis();
-			} else {
-				return;
-			}
-			if (combined.ttlSeconds() <= 0) return;
+			long maxMillis = combined.result() instanceof Authoritative
+					? MAX_PIN_CACHE_TIME.toMillis()
+					: combined.result() instanceof NoPolicy noPolicy && noPolicy.reason() == NoPolicyReason.ABSENT ? MAX_ABSENCE_CACHE_TIME.toMillis() : 0;
+			if (maxMillis == 0 || combined.ttlSeconds() <= 0) return;
 
 			long ttlMillis = Math.min(combined.ttlSeconds(), maxMillis / 1000) * 1000;
 			long expiresAt = currentTimeMillis.getAsLong() + ttlMillis;
@@ -166,26 +158,29 @@ public final class DnsPinResolver {
 		// The record is the operator's explicit statement, so the combination fails closed: a malformed record or a
 		// fingerprint disagreement is a contradiction. A pin needs every resolver's DNSSEC-validated agreement, since
 		// one validated answer beside an absent or unavailable peer is no chorus.
+		List<String> pins = new ArrayList<>(2);
+		boolean allAuthoritative = true;
+		boolean allAbsent = true;
 		for (Attempt attempt : results) {
 			if (attempt.result() instanceof Misconfigured misconfigured) {
 				LOGGER.error("DNSSEC AutoModpack fingerprint for {} is invalid: {}", host, misconfigured.reason());
 				return new Attempt(misconfigured, 0);
 			}
+			if (attempt.result() instanceof Authoritative authoritative) {
+				if (!pins.contains(authoritative.fingerprint())) pins.add(authoritative.fingerprint());
+				allAbsent = false;
+			} else {
+				allAuthoritative = false;
+				if (((NoPolicy) attempt.result()).reason() != NoPolicyReason.ABSENT) allAbsent = false;
+			}
 		}
 
-		List<String> pins = results.stream().map(Attempt::result).filter(Authoritative.class::isInstance).map(Authoritative.class::cast).map(Authoritative::fingerprint).distinct().toList();
 		if (pins.size() > 1) {
 			LOGGER.error("DNS resolvers disagree on the AutoModpack fingerprint for {}", host);
 			return new Attempt(new Misconfigured("resolvers disagree on the fingerprint"), 0);
 		}
-
-		if (pins.size() == 1 && results.stream().allMatch(attempt -> attempt.result() instanceof Authoritative)) {
-			return new Attempt(new Authoritative(pins.get(0)), minimumTtl(results));
-		}
-
-		if (results.stream().allMatch(attempt -> attempt.result() instanceof NoPolicy noPolicy && noPolicy.reason() == NoPolicyReason.ABSENT)) {
-			return new Attempt(new NoPolicy(NoPolicyReason.ABSENT), minimumTtl(results));
-		}
+		if (pins.size() == 1 && allAuthoritative) return new Attempt(new Authoritative(pins.get(0)), minimumTtl(results));
+		if (allAbsent) return new Attempt(new NoPolicy(NoPolicyReason.ABSENT), minimumTtl(results));
 		return new Attempt(new NoPolicy(NoPolicyReason.UNAVAILABLE), 0);
 	}
 
@@ -224,37 +219,16 @@ public final class DnsPinResolver {
 	 * answers when the query asks for DNSSEC (measured on both).
 	 */
 	private static byte[] buildTxtQuery(String name) {
-		try {
-			ByteArrayOutputStream buffer = new ByteArrayOutputStream(32 + name.length());
-			DataOutputStream out = new DataOutputStream(buffer);
-			out.writeShort(0); // id, not matched - the TLS transport is what authenticates the response
-			out.writeShort(0x0100); // recursion desired
-			out.writeShort(1); // question count
-			out.writeShort(0); // answer count
-			out.writeShort(0); // authority count
-			out.writeShort(1); // additional count
-			writeName(out, name);
-			out.writeShort(TYPE_TXT);
-			out.writeShort(CLASS_IN);
-			out.writeByte(0); // root
-			out.writeShort(TYPE_OPT);
-			out.writeShort(EDNS_PAYLOAD_SIZE);
-			out.writeInt(DNSSEC_OK_FLAG);
-			out.writeShort(0); // no OPT options
-			return buffer.toByteArray();
-		} catch (IOException e) {
-			throw new UncheckedIOException(e); // DataOutputStream over a ByteArrayOutputStream never throws
-		}
-	}
-
-	private static void writeName(DataOutputStream out, String name) throws IOException {
+		ByteBuffer query = ByteBuffer.allocate(32 + name.length());
+		query.putShort((short) 0).putShort((short) 0x0100).putShort((short) 1).putShort((short) 0).putShort((short) 0).putShort((short) 1);
 		for (String label : name.split("\\.")) {
 			byte[] bytes = label.getBytes(StandardCharsets.US_ASCII);
 			if (label.isEmpty() || bytes.length > MAX_LABEL_LENGTH) throw new IllegalArgumentException("invalid dns label: " + label);
-			out.writeByte(bytes.length);
-			out.write(bytes);
+			query.put((byte) bytes.length).put(bytes);
 		}
-		out.writeByte(0);
+		query.put((byte) 0).putShort((short) TYPE_TXT).putShort((short) CLASS_IN).put((byte) 0);
+		query.putShort((short) TYPE_OPT).putShort((short) EDNS_PAYLOAD_SIZE).putInt(DNSSEC_OK_FLAG).putShort((short) 0);
+		return Arrays.copyOf(query.array(), query.position());
 	}
 
 	/** Parses a DoH wire answer: no AD is unusable, NXDOMAIN carries the SOA's negative TTL, malformed is unavailable. */
@@ -351,32 +325,21 @@ public final class DnsPinResolver {
 	static String parsePin(String txt) {
 		if (txt == null) throw new IllegalArgumentException("empty amp1 record");
 
-		String version = null;
-		String fingerprint = null;
-
+		Map<String, String> fields = new HashMap<>(2);
 		for (String rawPart : txt.split(";", -1)) {
 			String part = rawPart.trim();
 			int separator = part.indexOf('=');
 			if (separator <= 0) throw new IllegalArgumentException("invalid amp1 field: " + part);
-
 			String key = part.substring(0, separator).trim().toLowerCase(Locale.ROOT);
 			String value = part.substring(separator + 1).trim();
-			switch (key) {
-				case "v" -> {
-					if (version != null) throw new IllegalArgumentException("duplicate amp1 version");
-					version = value;
-				}
-				case "fp" -> {
-					if (fingerprint != null) throw new IllegalArgumentException("duplicate amp1 fingerprint");
-					fingerprint = normalizeFingerprint(value);
-				}
-				default -> throw new IllegalArgumentException("unknown amp1 field: " + key);
-			}
+			if (!key.equals("v") && !key.equals("fp")) throw new IllegalArgumentException("unknown amp1 field: " + key);
+			if (fields.putIfAbsent(key, value) != null) throw new IllegalArgumentException("duplicate amp1 field: " + key);
 		}
 
-		if (!RECORD_VERSION.equals(version)) throw new IllegalArgumentException("unsupported amp1 version");
+		if (!RECORD_VERSION.equals(fields.get("v"))) throw new IllegalArgumentException("unsupported amp1 version");
+		String fingerprint = fields.get("fp");
 		if (fingerprint == null) throw new IllegalArgumentException("amp1 fingerprint is missing");
-		return fingerprint;
+		return normalizeFingerprint(fingerprint);
 	}
 
 	public static String formatRecord(String minecraftHost, String fingerprint) {

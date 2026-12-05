@@ -11,7 +11,6 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -233,13 +232,12 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 	}
 
 	private void trimToCap(Map<String, T> map) {
-		if (map.size() <= MAX_ENTRIES) return;
 		int excess = map.size() - MAX_ENTRIES;
-		List<String> victims = store.usedDays.entrySet().stream().sorted(Map.Entry.comparingByValue()).limit(excess).map(Map.Entry::getKey).toList();
-		for (String victim : victims) {
-			map.remove(victim);
-			store.usedDays.remove(victim);
-		}
+		if (excess <= 0) return;
+		store.usedDays.entrySet().stream().sorted(Map.Entry.comparingByValue()).limit(excess).map(Map.Entry::getKey).toList().forEach(key -> {
+			map.remove(key);
+			store.usedDays.remove(key);
+		});
 		LOGGER.info("Trimmed the {} least recently used entries from the {} cache", excess, description);
 	}
 
@@ -248,11 +246,8 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 		try (DataOutputStream out = new DataOutputStream(payloadBuffer)) {
 			out.writeInt(MAGIC);
 			out.writeInt(formatVersion());
-			List<Map.Entry<String, T>> entries = new ArrayList<>(records.size());
-			for (Map.Entry<String, T> entry : records.entrySet()) {
-				T value = entry.getValue();
-				if (value != null && belongsTo(value, entry.getKey()) && isCurrent(value)) entries.add(entry);
-			}
+			List<Map.Entry<String, T>> entries = records.entrySet().stream().filter(entry -> entry.getValue() != null && belongsTo(entry.getValue(), entry.getKey()) && isCurrent(entry.getValue()))
+					.toList();
 			out.writeInt(entries.size());
 			for (Map.Entry<String, T> entry : entries) {
 				writeString(out, entry.getKey());

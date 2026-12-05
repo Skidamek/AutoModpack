@@ -47,7 +47,9 @@ import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /** The one observation-to-plan pipeline and transaction build shared by update, switch, rollback, replan, and boot recovery. */
 final class ApplyPlan {
-	record PreparedPlan(UpdatePlan plan, Map<FileKey, FileState> originalFiles, Map<String, FileState> unownedLocalMods, String overlayDigest, PlannedAgainst plannedAgainst) {
+	/** The built plan plus the observed state and ownership proofs the commit needs; {@code installed}/{@code logicalConfig} are the review's inputs. */
+	record PreparedPlan(UpdatePlan plan, Map<FileKey, FileState> originalFiles, Map<String, FileState> unownedLocalMods, String overlayDigest, PlannedAgainst plannedAgainst,
+			ModpackJsons.ModpackContentFields installed, ClientConfigJsons.ClientConfigFieldsV3 logicalConfig) {
 		PreparedPlan {
 			originalFiles = Map.copyOf(originalFiles);
 			unownedLocalMods = Map.copyOf(unownedLocalMods);
@@ -66,8 +68,6 @@ final class ApplyPlan {
 		}
 	}
 
-	record Observation(PreparedPlan plan, ClientGenerationDiff.Result result) {}
-
 	private final ClientStorage storage;
 	private final ModpackLoaderService loader;
 	private final String loaderType;
@@ -84,11 +84,11 @@ final class ApplyPlan {
 		return loader;
 	}
 
-	Observation observe(SelectedModpackTarget target, ExistingMods localMods, boolean acquire, boolean playerFacing, FileCache cache, ModFileCache modCache) throws Exception {
+	PreparedPlan observe(SelectedModpackTarget target, ExistingMods localMods, boolean acquire, boolean playerFacing, FileCache cache, ModFileCache modCache) throws Exception {
 		return observe(target, localMods, acquire, playerFacing, cache, modCache, PrismMeta::isVersionResolvable);
 	}
 
-	Observation observe(SelectedModpackTarget target, ExistingMods localMods, boolean acquire, boolean playerFacing, FileCache cache, ModFileCache modCache,
+	PreparedPlan observe(SelectedModpackTarget target, ExistingMods localMods, boolean acquire, boolean playerFacing, FileCache cache, ModFileCache modCache,
 			BiPredicate<String, String> launcherVersionKnown) throws Exception {
 		ClientGenerationDiff.Result observed = ClientGenerationDiff.read(storage,
 				new ClientGenerationDiff.Request(target, storage.clientConfig().current(), ClientGenerationDiff.Scope.PLAN), cache, modCache, loader);
@@ -100,7 +100,7 @@ final class ApplyPlan {
 		observed = ClientGenerationDiff.reconcile(storage, observed, cache);
 		observed = ClientGenerationDiff.afterAcquisition(storage, observed, cache, modCache, loader);
 		WorkStatus.phase(WorkStatus.Phase.PREPARING);
-		return new Observation(planFrom(target, localMods, observed, launcherVersionKnown), observed);
+		return planFrom(target, localMods, observed, launcherVersionKnown);
 	}
 
 	PreparedPlan planFrom(SelectedModpackTarget target, ExistingMods localMods, ClientGenerationDiff.Result observed, BiPredicate<String, String> launcherVersionKnown) throws IOException {
@@ -110,7 +110,7 @@ final class ApplyPlan {
 				launcherVersionKnown);
 		return new PreparedPlan(plan, observed.files(),
 				UnownedLocalMods.of(storage, observed.installed(), observed.files(), plan, observed.mods().standardMods(), storage.clientConfig().current()), observed.overlay().digest(),
-				new PlannedAgainst(observed.expectedConfig(), observed.installed() == null ? null : observed.installed().ownershipLedger));
+				new PlannedAgainst(observed.expectedConfig(), observed.installed() == null ? null : observed.installed().ownershipLedger), observed.installed(), observed.logicalConfig());
 	}
 
 	Removal prepareRemoval(FileCache cache) throws Exception {
@@ -121,8 +121,7 @@ final class ApplyPlan {
 		UpdatePlan plan = UpdatePlanner.planRemoval(reconciled.removalInput(reconciled.plannedConfig()));
 		requireFileSlots(plan);
 		plan = withSwitchConsequences(plan, null, reconciled.pending(), reconciled.installed(), reconciled.logicalConfig().syncVersions, PrismMeta::isVersionResolvable);
-		SelectionIntent expectedPriorIntent = new ClientGenerationStore(storage).appliedSelection(reconciled.installed().modpackId).orElse(null);
-		return new Removal(plan, reconciled.installed(), expectedPriorIntent, reconciled.plannedConfig(),
+		return new Removal(plan, reconciled.installed(), new ClientGenerationStore(storage).appliedSelection(reconciled.installed().modpackId).orElse(null), reconciled.plannedConfig(),
 				new PlannedAgainst(reconciled.expectedConfig(), reconciled.installed().ownershipLedger));
 	}
 
@@ -171,11 +170,10 @@ final class ApplyPlan {
 			if (FileIntegrity.matchesNamed(storeFile, operation.expectedSize(), operation.expectedHash(), cache)) continue;
 			if (operation.root() == UpdatePlan.Root.OVERLAY) {
 				Path overlay = storage.overlayFile(targetManifest.modpackId, operation.relativePath());
-				if (FileIntegrity.matches(overlay, operation.expectedSize(), operation.expectedHash(), cache)) {
-					VerifiedFileTransfer.copyAtomicImmutable(overlay, storeFile, operation.expectedSize(), operation.expectedHash(), cache);
-					continue;
-				}
-				throw new IOException("Required editable overlay object is unavailable: " + operation.expectedHash());
+				if (!FileIntegrity.matches(overlay, operation.expectedSize(), operation.expectedHash(), cache))
+					throw new IOException("Required editable overlay object is unavailable: " + operation.expectedHash());
+				VerifiedFileTransfer.copyAtomicImmutable(overlay, storeFile, operation.expectedSize(), operation.expectedHash(), cache);
+				continue;
 			}
 			if (itemsByHash == null)
 				itemsByHash = targetManifest.list.stream()
@@ -209,21 +207,18 @@ final class ApplyPlan {
 	boolean touchesStandardEarlyServiceMod(UpdatePlan update, FileCache cache, ModFileCache modCache) {
 		for (UpdatePlan.FileEdit op : update.operations()) {
 			if (op.root() != UpdatePlan.Root.GAME_DIR || !ModpackPathPolicy.isModPath(op.relativePath())) continue;
-			if (op.operation() == UpdatePlan.OperationType.INSTALL_OBJECT
-					&& hasEarlyServiceOrUnreadable(storage.objectFile(op.expectedHash()), op.expectedHash(), cache, modCache))
-				return true;
-			if (op.expectedExistingHash() != null && hasEarlyServiceOrUnreadable(storage.gamePath(op.relativePath()), op.expectedExistingHash(), cache, modCache)) return true;
+			if (op.operation() == UpdatePlan.OperationType.INSTALL_OBJECT && hasEarlyService(storage.objectFile(op.expectedHash()), op.expectedHash(), cache, modCache)) return true;
+			if (op.expectedExistingHash() != null && hasEarlyService(storage.gamePath(op.relativePath()), op.expectedExistingHash(), cache, modCache)) return true;
 		}
 		return false;
 	}
 
-	private static boolean hasEarlyServiceOrUnreadable(Path file, String knownSha1, FileCache cache, ModFileCache modCache) {
+	private static boolean hasEarlyService(Path file, String knownSha1, FileCache cache, ModFileCache modCache) {
 		if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return true;
 		FileInspection.Inspection cached = modCache.getCachedInspectionOrNull(knownSha1, file);
 		if (cached != null) return !cached.services().isEmpty();
 		try {
-			FileInspection.Inspection inspected = modCache.inspect(file, knownSha1, cache);
-			return !inspected.services().isEmpty();
+			return !modCache.inspect(file, knownSha1, cache).services().isEmpty();
 		} catch (IOException | RuntimeException e) {
 			return true;
 		}

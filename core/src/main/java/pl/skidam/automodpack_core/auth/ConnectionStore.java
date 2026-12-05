@@ -7,7 +7,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Objects;
 import java.util.function.Consumer;
 
 import org.apache.logging.log4j.LogManager;
@@ -33,11 +32,10 @@ public final class ConnectionStore {
 	}
 
 	public static void update(ClientStorage storage, String modpackId, Consumer<ConnectionJsons.ConnectionRecordFields> update) throws IOException {
-		Objects.requireNonNull(update, "update");
 		Path file = file(storage, modpackId);
 		FileLocks.withLock(storage.connectionLockFile(modpackId), () -> {
 			ConnectionJsons.ConnectionRecordFields fields = readUnlocked(file);
-			normalize(fields);
+			if (fields.secrets == null) fields.secrets = new HashMap<>();
 			update.accept(fields);
 			Files.createDirectories(file.getParent());
 			ConfigTools.writeAtomic(file, fields);
@@ -124,12 +122,9 @@ public final class ConnectionStore {
 
 	private static ConnectionJsons.ConnectionRecordFields readUnlocked(Path file) throws IOException {
 		return ConfigTools.readState(file, ConnectionJsons.ConnectionRecordFields.class, "Connection record", fields -> {
-			normalize(fields);
+			if (fields.secrets == null) fields.secrets = new HashMap<>();
 			return fields;
 		}).orElseGet(ConnectionJsons.ConnectionRecordFields::new);
 	}
 
-	private static void normalize(ConnectionJsons.ConnectionRecordFields fields) {
-		if (fields.secrets == null) fields.secrets = new HashMap<>();
-	}
 }

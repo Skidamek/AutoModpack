@@ -1,7 +1,5 @@
 package pl.skidam.automodpack_core.modpack;
 
-import java.util.Objects;
-
 /**
  * Why a server hosts no modpack. The kind is what behaviour keys off; the detail is the one wording every call site
  * renders, so the operator log, the generation command and the preview all say the same thing about the same state.
@@ -27,8 +25,4 @@ public record PackAbsence(Kind kind, String detail) {
 		HOST_UNAVAILABLE
 	}
 
-	public PackAbsence {
-		kind = Objects.requireNonNull(kind, "kind");
-		detail = Objects.requireNonNull(detail, "detail");
-	}
 }

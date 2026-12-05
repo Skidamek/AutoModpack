@@ -19,22 +19,19 @@ class EndpointRouteTest {
 		ConnectionJsons.ConnectionInfo connection = new ConnectionJsons.ConnectionInfo(AddressHelpers.parseOrigin("play.example.com:25565"),
 				AddressHelpers.parseEndpoint("127.0.0.1:25567"), ModpackConnectionMode.MAGIC, null);
 
-		EndpointRoute route = LaneConnector.resolveRouteAsync(connection).get(5, TimeUnit.SECONDS);
+		HolepunchRoute route = LaneConnector.resolveRouteAsync(connection).get(5, TimeUnit.SECONDS);
 
-		assertEquals("127.0.0.1", route.identityHost());
-		assertEquals(25567, route.identityPort());
+		assertEquals("127.0.0.1", route.handshakeHost());
+		assertEquals(25567, route.handshakePort());
 		assertEquals(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 25567), route.transportAddress());
 	}
 
 	@Test
 	void holepunchRouteKeepsIdentityAndTransportSeparate() throws Exception {
-		HolepunchRoute holepunch = HolepunchRoute.at("play.example.com", 25565, new InetSocketAddress(InetAddress.getByName("203.0.113.8"), 25565));
+		HolepunchRoute route = HolepunchRoute.at("play.example.com", 25565, new InetSocketAddress(InetAddress.getByName("203.0.113.8"), 25565));
 
-		EndpointRoute route = EndpointRoute.from(holepunch);
-
-		assertEquals("play.example.com", route.identityHost());
-		assertEquals(25565, route.identityPort());
+		assertEquals("play.example.com", route.handshakeHost());
+		assertEquals(25565, route.handshakePort());
 		assertEquals("203.0.113.8", route.transportAddress().getAddress().getHostAddress());
-		assertEquals(holepunch, route.holepunchRoute());
 	}
 }

@@ -36,20 +36,66 @@ public class FetchManager {
 	}
 
 	public record FetchData(String file, String sha1, String murmur, String fileType) {}
-	private record FetchedData(List<DownloadSource> sources, List<DownloadSource.Provider> listings, List<String> mainPageUrls) {}
-	private record Datas(FetchData fetchData, FetchedData fetchedData) {}
 	private record DeadLink(String murmur, String fileType) {}
-	private record PlatformMatch(String sha1, String downloadUrl, String mainPageUrl, DownloadSource.Provider provider) {}
-	private final Map<String, Datas> fetchDatas = new HashMap<>();
+
+	/** One queued object's platform answers: the listing always, a source only when the platform serves the bytes itself. */
+	private static final class Entry {
+		final FetchData data;
+		final List<DownloadSource> sources = Collections.synchronizedList(new ArrayList<>(2));
+		final List<DownloadSource.Provider> listings = Collections.synchronizedList(new ArrayList<>(2));
+		final List<String> mainPageUrls = Collections.synchronizedList(new ArrayList<>(2));
+
+		Entry(FetchData data) {
+			this.data = data;
+		}
+
+		void apply(String downloadUrl, String mainPageUrl, DownloadSource.Provider provider) {
+			listings.add(provider);
+			if (downloadUrl != null) sources.add(new DownloadSource(downloadUrl, provider));
+			if (mainPageUrl == null || mainPageUrl.isBlank()) return;
+			synchronized (mainPageUrls) {
+				if (mainPageUrls.contains(mainPageUrl)) return;
+				mainPageUrls.add(provider == DownloadSource.Provider.MODRINTH ? 0 : mainPageUrls.size(), mainPageUrl);
+			}
+		}
+
+		List<DownloadSource> sourceSnapshot() {
+			synchronized (sources) {
+				return List.copyOf(sources);
+			}
+		}
+
+		List<String> mainPageSnapshot() {
+			synchronized (mainPageUrls) {
+				return List.copyOf(mainPageUrls);
+			}
+		}
+
+		List<DownloadSource.Provider> listingSnapshot() {
+			synchronized (listings) {
+				return List.copyOf(listings);
+			}
+		}
+
+		void clearSources() {
+			synchronized (sources) {
+				sources.clear();
+			}
+		}
+	}
+
+	private final Map<String, Entry> entries = new HashMap<>();
 	private final PlatformCache platformCache;
 	private final Lookups lookups;
 	private final Set<DownloadSource.Provider> unreachableProviders = ConcurrentHashMap.newKeySet();
 
 	private final Object metadataRefetchLock = new Object();
-	private CompletableFuture<Map<String, List<DownloadSource>>> inFlightRefetch;
+	private CompletableFuture<Void> inFlightRefetch;
 	private final Map<String, DeadLink> pendingMetadataRefetch = new HashMap<>();
-	private final Map<String, List<DownloadSource>> resolvedMetadataRefetches = new HashMap<>();
 	private final Set<String> refetchedSha1s = new HashSet<>();
+
+	private volatile CompletableFuture<Void> completableFuture;
+	private volatile boolean cancelled;
 
 	public FetchManager(List<FetchData> fetchDatas, PlatformCache platformCache) {
 		this(fetchDatas, platformCache, Lookups.production());
@@ -58,15 +104,8 @@ public class FetchManager {
 	FetchManager(List<FetchData> fetchDatas, PlatformCache platformCache, Lookups lookups) {
 		this.platformCache = platformCache;
 		this.lookups = lookups;
-		for (FetchData fetchData : fetchDatas) {
-			this.fetchDatas.put(fetchData.sha1,
-					new Datas(fetchData, new FetchedData(Collections.synchronizedList(new ArrayList<>(2)), Collections.synchronizedList(new ArrayList<>(2)), Collections.synchronizedList(new ArrayList<>(2)))));
-		}
+		for (FetchData fetchData : fetchDatas) entries.put(fetchData.sha1, new Entry(fetchData));
 	}
-
-	private volatile CompletableFuture<Void> completableFuture;
-	private volatile boolean complete;
-	private volatile boolean cancelled;
 
 	public void cancel() {
 		cancelled = true;
@@ -81,17 +120,14 @@ public class FetchManager {
 			if (completableFuture != null) return completableFuture;
 			Map<String, String> cfHashes = new HashMap<>();
 			List<String> moHashes = new ArrayList<>();
-
-			for (Datas data : fetchDatas.values()) {
-				if (data.fetchData.murmur != null && !data.fetchData.murmur.isBlank()) cfHashes.put(data.fetchData.sha1, data.fetchData.murmur);
-				moHashes.add(data.fetchData.sha1);
+			for (Entry entry : entries.values()) {
+				if (entry.data.murmur != null && !entry.data.murmur.isBlank()) cfHashes.put(entry.data.sha1, entry.data.murmur);
+				moHashes.add(entry.data.sha1);
 			}
-
 			CompletableFuture<Void> cfFuture = CompletableFuture.runAsync(() -> fetchByMurmur(cfHashes), DownloadClient.NET_EXECUTOR);
 			CompletableFuture<Void> moFuture = CompletableFuture.runAsync(() -> fetchBySha1(moHashes), DownloadClient.NET_EXECUTOR);
 			completableFuture = CompletableFuture.allOf(cfFuture, moFuture).whenComplete((ignored, failure) -> {
 				if (failure == null && !cancelled) randomizeFinalOrder();
-				complete = true;
 			});
 			return completableFuture;
 		}
@@ -105,23 +141,22 @@ public class FetchManager {
 		try {
 			fetchAsync().join();
 		} catch (CancellationException e) {
-			Thread.currentThread().interrupt();
-			throw new InterruptedException("Third-party source lookup was cancelled");
+			throw cancelledLookup();
 		} catch (CompletionException e) {
-			if (cancelled) {
-				Thread.currentThread().interrupt();
-				throw new InterruptedException("Third-party source lookup was cancelled");
-			}
+			if (cancelled) throw cancelledLookup();
 			LOGGER.warn("Third-party source lookup failed", e.getCause() == null ? e : e.getCause());
 		}
-		if (cancelled) {
-			Thread.currentThread().interrupt();
-			throw new InterruptedException("Third-party source lookup was cancelled");
-		}
+		if (cancelled) throw cancelledLookup();
+	}
+
+	private static InterruptedException cancelledLookup() {
+		Thread.currentThread().interrupt();
+		return new InterruptedException("Third-party source lookup was cancelled");
 	}
 
 	public boolean isComplete() {
-		return complete;
+		CompletableFuture<Void> future = completableFuture;
+		return future != null && future.isDone() && !future.isCancelled();
 	}
 
 	public boolean isCancelled() {
@@ -129,30 +164,21 @@ public class FetchManager {
 	}
 
 	public int totalFiles() {
-		return fetchDatas.size();
+		return entries.size();
 	}
 
 	public int resolvedFiles() {
 		int resolved = 0;
-		for (Datas data : fetchDatas.values()) {
-			synchronized (data.fetchedData.listings()) {
-				if (!data.fetchedData.listings().isEmpty()) resolved++;
-			}
-		}
+		for (Entry entry : entries.values()) if (!entry.listingSnapshot().isEmpty()) resolved++;
 		return resolved;
 	}
 
 	private void randomizeFinalOrder() {
 		ThreadLocalRandom rng = ThreadLocalRandom.current();
-		for (Datas data : fetchDatas.values()) {
-			List<DownloadSource> sources = data.fetchedData().sources();
-
+		for (Entry entry : entries.values()) {
+			List<DownloadSource> sources = entry.sources;
 			synchronized (sources) {
-				if (sources.size() == 2 && rng.nextBoolean()) {
-					DownloadSource first = sources.get(0);
-					sources.set(0, sources.get(1));
-					sources.set(1, first);
-				}
+				if (sources.size() == 2 && rng.nextBoolean()) Collections.swap(sources, 0, 1);
 			}
 		}
 	}
@@ -162,18 +188,14 @@ public class FetchManager {
 		List<String> missing = new ArrayList<>();
 		for (String sha1 : sha1s) {
 			PlatformCache.Record record = cached.get(sha1);
-			if (record != null && record.modrinth() != null) apply(fetchDatas.get(sha1), record.modrinth().downloadUrl(), record.modrinth().mainPageUrl(), DownloadSource.Provider.MODRINTH);
-			else missing.add(sha1);
+			PlatformCache.ModrinthEntry hit = record == null ? null : record.modrinth();
+			if (hit == null) missing.add(sha1);
+			else apply(sha1, hit.downloadUrl(), hit.mainPageUrl(), DownloadSource.Provider.MODRINTH);
 		}
 		if (missing.isEmpty()) return;
 		Map<String, String> fileTypes = new HashMap<>();
-		for (String sha1 : missing) {
-			Datas datas = fetchDatas.get(sha1);
-			if (datas != null) fileTypes.put(sha1.toLowerCase(Locale.ROOT), datas.fetchData.fileType);
-		}
-		List<PlatformMatch> matches = modrinthMatches(missing, fileTypes);
-		if (matches == null) return;
-		for (PlatformMatch match : matches) apply(fetchDatas.get(match.sha1()), match.downloadUrl(), match.mainPageUrl(), match.provider());
+		for (String sha1 : missing) fileTypes.put(sha1.toLowerCase(Locale.ROOT), entries.get(sha1).data.fileType);
+		modrinthMatches(missing, fileTypes);
 	}
 
 	private void fetchByMurmur(Map<String, String> hashes) {
@@ -181,24 +203,27 @@ public class FetchManager {
 		Map<String, String> missing = new LinkedHashMap<>();
 		for (Map.Entry<String, String> hash : hashes.entrySet()) {
 			PlatformCache.Record record = cached.get(hash.getKey());
-			if (record != null && record.curseforge() != null) apply(fetchDatas.get(hash.getKey()), record.curseforge().downloadUrl(), record.curseforge().projectPageUrl(), DownloadSource.Provider.CURSEFORGE);
-			else missing.put(hash.getKey(), hash.getValue());
+			PlatformCache.CurseForgeEntry hit = record == null ? null : record.curseforge();
+			if (hit == null) missing.put(hash.getKey(), hash.getValue());
+			else apply(hash.getKey(), hit.downloadUrl(), hit.projectPageUrl(), DownloadSource.Provider.CURSEFORGE);
 		}
 		if (missing.isEmpty()) return;
-		List<PlatformMatch> matches = curseForgeMatches(missing);
-		if (matches == null) return;
-		for (PlatformMatch match : matches) apply(fetchDatas.get(match.sha1()), match.downloadUrl(), match.mainPageUrl(), match.provider());
+		curseForgeMatches(missing);
 	}
 
-	/** One platform answer per hash: the listing always, a source only when the platform serves the bytes itself. Null means the platform could not be asked. */
-	private List<PlatformMatch> modrinthMatches(Collection<String> sha1s, Map<String, String> fileTypeBySha1) {
+	private void apply(String sha1, String downloadUrl, String mainPageUrl, DownloadSource.Provider provider) {
+		Entry entry = entries.get(sha1);
+		if (entry != null) entry.apply(downloadUrl, mainPageUrl, provider);
+	}
+
+	/** One platform answer per hash: the listing always, a source only when the platform serves the bytes itself. */
+	private void modrinthMatches(Collection<String> sha1s, Map<String, String> fileTypeBySha1) {
 		List<ModrinthAPI> results = lookups.modrinthBySha1s().apply(List.copyOf(sha1s));
 		if (results == null) {
 			unreachableProviders.add(DownloadSource.Provider.MODRINTH);
-			return null;
+			return;
 		}
 		Map<String, String> slugs = lookups.slugsByProjectIds().apply(results.stream().map(ModrinthAPI::modrinthID).collect(Collectors.toSet()));
-		List<PlatformMatch> matches = new ArrayList<>();
 		for (ModrinthAPI info : results) {
 			String slug = slugs.get(info.modrinthID());
 			String sha1 = info.SHA1Hash().toLowerCase(Locale.ROOT);
@@ -206,23 +231,20 @@ public class FetchManager {
 			String fileType = fileTypeBySha1.get(sha1);
 			String mainPageUrl = fileType == null ? null : ModrinthAPI.getMainPageUrl(fileType, slug);
 			platformCache.putModrinth(info.SHA1Hash(), info, mainPageUrl);
-			matches.add(new PlatformMatch(info.SHA1Hash(), info.downloadUrl(), mainPageUrl, DownloadSource.Provider.MODRINTH));
+			apply(info.SHA1Hash(), info.downloadUrl(), mainPageUrl, DownloadSource.Provider.MODRINTH);
 		}
-		return matches;
 	}
 
-	private List<PlatformMatch> curseForgeMatches(Map<String, String> murmurBySha1) {
+	private void curseForgeMatches(Map<String, String> murmurBySha1) {
 		List<CurseForgeAPI> results = lookups.curseForgeByMurmurs().apply(murmurBySha1);
 		if (results == null) {
 			unreachableProviders.add(DownloadSource.Provider.CURSEFORGE);
-			return null;
+			return;
 		}
-		List<PlatformMatch> matches = new ArrayList<>(results.size());
 		for (CurseForgeAPI info : results) {
 			platformCache.putCurseForge(info.sha1Hash(), info);
-			matches.add(new PlatformMatch(info.sha1Hash(), info.downloadUrl(), info.projectPageUrl(), DownloadSource.Provider.CURSEFORGE));
+			apply(info.sha1Hash(), info.downloadUrl(), info.projectPageUrl(), DownloadSource.Provider.CURSEFORGE);
 		}
-		return matches;
 	}
 
 	/** Evicts the cached metadata of a dead platform link and schedules its refetch; reports whether this sha1 joined the pending batch. */
@@ -244,116 +266,55 @@ public class FetchManager {
 	public List<DownloadSource> awaitMetadataRefetch(String sha1) {
 		String normalizedSha1 = sha1.toLowerCase(Locale.ROOT);
 		while (true) {
-			CompletableFuture<Map<String, List<DownloadSource>>> inFlight;
+			CompletableFuture<Void> inFlight;
 			synchronized (metadataRefetchLock) {
-				List<DownloadSource> resolved = resolvedMetadataRefetches.remove(normalizedSha1);
-				if (resolved != null) return resolved;
-				if (!pendingMetadataRefetch.containsKey(normalizedSha1)) return List.of();
+				if (!pendingMetadataRefetch.containsKey(normalizedSha1)) return sourcesFor(normalizedSha1);
 				if (inFlightRefetch != null && inFlightRefetch.isDone()) inFlightRefetch = null;
 				if (inFlightRefetch == null) {
 					Map<String, DeadLink> batch = new LinkedHashMap<>(pendingMetadataRefetch);
 					pendingMetadataRefetch.clear();
-					inFlightRefetch = CompletableFuture.supplyAsync(() -> refetchPlatformMetadata(batch), DownloadClient.NET_EXECUTOR);
+					for (String dead : batch.keySet()) {
+						Entry entry = entries.get(dead);
+						if (entry != null) entry.clearSources();
+					}
+					inFlightRefetch = CompletableFuture.runAsync(() -> refetchPlatformMetadata(batch), DownloadClient.NET_EXECUTOR);
 				}
 				inFlight = inFlightRefetch;
 			}
-			Map<String, List<DownloadSource>> fresh = inFlight.join();
-			synchronized (metadataRefetchLock) {
-				for (Map.Entry<String, List<DownloadSource>> entry : fresh.entrySet())
-					resolvedMetadataRefetches.put(entry.getKey(), entry.getValue());
-			}
+			inFlight.join();
 		}
 	}
 
-	/** Both platforms are asked in parallel and their answers merged; one API's failure stays one API's missing sources. */
-	private Map<String, List<DownloadSource>> refetchPlatformMetadata(Map<String, DeadLink> batch) {
-		CompletableFuture<Map<String, List<DownloadSource>>> modrinth = CompletableFuture.supplyAsync(() -> refetchedModrinthSources(batch), DownloadClient.NET_EXECUTOR);
-		CompletableFuture<Map<String, List<DownloadSource>>> curseForge = CompletableFuture.supplyAsync(() -> refetchedCurseForgeSources(batch), DownloadClient.NET_EXECUTOR);
-		Map<String, List<DownloadSource>> fresh = new HashMap<>(joinRefetchLeg(modrinth));
-		for (Map.Entry<String, List<DownloadSource>> entry : joinRefetchLeg(curseForge).entrySet()) {
-			fresh.computeIfAbsent(entry.getKey(), key -> new ArrayList<>()).addAll(entry.getValue());
-		}
-		return fresh;
-	}
-
-	private Map<String, List<DownloadSource>> refetchedModrinthSources(Map<String, DeadLink> batch) {
-		Map<String, String> fileTypes = new HashMap<>();
-		batch.forEach((sha1, deadLink) -> fileTypes.put(sha1, deadLink.fileType()));
-		List<PlatformMatch> matches = modrinthMatches(batch.keySet(), fileTypes);
-		if (matches == null) return Map.of();
-		return sourcesBySha1(matches);
-	}
-
-	private Map<String, List<DownloadSource>> refetchedCurseForgeSources(Map<String, DeadLink> batch) {
+	/** Both platforms are asked in parallel through the first-lookup path; one API's failure stays one API's missing sources. */
+	private void refetchPlatformMetadata(Map<String, DeadLink> batch) {
+		joinRefetchLeg(CompletableFuture.runAsync(() -> fetchBySha1(new ArrayList<>(batch.keySet())), DownloadClient.NET_EXECUTOR));
 		Map<String, String> murmurs = new HashMap<>();
 		for (Map.Entry<String, DeadLink> entry : batch.entrySet()) if (entry.getValue().murmur() != null && !entry.getValue().murmur().isBlank()) murmurs.put(entry.getKey(), entry.getValue().murmur());
-		if (murmurs.isEmpty()) return Map.of();
-		List<PlatformMatch> matches = curseForgeMatches(murmurs);
-		if (matches == null) return Map.of();
-		return sourcesBySha1(matches);
-	}
-
-	private static Map<String, List<DownloadSource>> sourcesBySha1(List<PlatformMatch> matches) {
-		Map<String, List<DownloadSource>> fresh = new HashMap<>();
-		for (PlatformMatch match : matches) {
-			if (match.downloadUrl() == null) continue;
-			fresh.computeIfAbsent(match.sha1().toLowerCase(Locale.ROOT), key -> new ArrayList<>()).add(new DownloadSource(match.downloadUrl(), match.provider()));
-		}
-		return fresh;
+		if (!murmurs.isEmpty()) joinRefetchLeg(CompletableFuture.runAsync(() -> fetchByMurmur(murmurs), DownloadClient.NET_EXECUTOR));
 	}
 
 	/** A failed leg is that platform's empty result, never the other's loss; cancellation still restores the interrupt. */
-	private static Map<String, List<DownloadSource>> joinRefetchLeg(CompletableFuture<Map<String, List<DownloadSource>>> future) {
+	private static void joinRefetchLeg(CompletableFuture<Void> future) {
 		try {
-			return future.join();
+			future.join();
 		} catch (CompletionException | CancellationException e) {
 			Throwable cause = e instanceof CompletionException completion && completion.getCause() != null ? completion.getCause() : e;
 			if (cause instanceof InterruptedException) Thread.currentThread().interrupt();
 			LOGGER.warn("Third-party metadata refetch leg failed", cause);
-			return Map.of();
-		}
-	}
-
-	private void apply(Datas datas, String downloadUrl, String mainPageUrl, DownloadSource.Provider provider) {
-		if (datas == null) return;
-		datas.fetchedData().listings().add(provider);
-		if (downloadUrl != null) datas.fetchedData().sources().add(new DownloadSource(downloadUrl, provider));
-		addMainPageUrl(datas, mainPageUrl, provider == DownloadSource.Provider.MODRINTH);
-	}
-
-	private static void addMainPageUrl(Datas datas, String url, boolean preferred) {
-		if (url == null || url.isBlank()) return;
-		List<String> urls = datas.fetchedData().mainPageUrls();
-		synchronized (urls) {
-			if (urls.contains(url)) return;
-			if (preferred) urls.add(0, url);
-			else urls.add(url);
 		}
 	}
 
 	// Lookups accept the hash in any case because plan hashes and manifest hashes may differ in case
-	private Datas dataFor(String sha1) {
+	private Entry entryFor(String sha1) {
 		if (sha1 == null) return null;
-		Datas data = fetchDatas.get(sha1);
-		return data != null ? data : fetchDatas.get(sha1.toLowerCase(Locale.ROOT));
-	}
-
-	private static <T> List<T> snapshot(List<T> list) {
-		synchronized (list) {
-			return List.copyOf(list);
-		}
+		Entry entry = entries.get(sha1);
+		return entry != null ? entry : entries.get(sha1.toLowerCase(Locale.ROOT));
 	}
 
 	/** Whether the third-party lookup confirmed this sha1 on a platform, downloadable from it or not. */
 	public boolean hasListing(String sha1) {
-		Datas data = dataFor(sha1);
-		return data != null && !snapshot(data.fetchedData().listings()).isEmpty();
-	}
-
-	/** Whether this sha1 is confirmed on the given platform, downloadable from it or not. */
-	public boolean listedOn(String sha1, DownloadSource.Provider provider) {
-		Datas data = dataFor(sha1);
-		return data != null && snapshot(data.fetchedData().listings()).contains(provider);
+		Entry entry = entryFor(sha1);
+		return entry != null && !entry.listingSnapshot().isEmpty();
 	}
 
 	/** Platforms whose lookup returned no answer at all, as opposed to an answer that matched nothing. */
@@ -363,18 +324,18 @@ public class FetchManager {
 
 	/** Whether this sha1 takes part in the third-party lookup at all. */
 	public boolean tracks(String sha1) {
-		return dataFor(sha1) != null;
+		return entryFor(sha1) != null;
 	}
 
 	/** Snapshot of the lookup sources for this sha1; empty when unknown. */
 	public List<DownloadSource> sourcesFor(String sha1) {
-		Datas data = dataFor(sha1);
-		return data == null ? List.of() : snapshot(data.fetchedData().sources());
+		Entry entry = entryFor(sha1);
+		return entry == null ? List.of() : entry.sourceSnapshot();
 	}
 
 	/** Snapshot of the Modrinth/CurseForge page urls for this sha1; empty when unknown. */
 	public List<String> mainPageUrlsFor(String sha1) {
-		Datas data = dataFor(sha1);
-		return data == null ? List.of() : snapshot(data.fetchedData().mainPageUrls());
+		Entry entry = entryFor(sha1);
+		return entry == null ? List.of() : entry.mainPageSnapshot();
 	}
 }

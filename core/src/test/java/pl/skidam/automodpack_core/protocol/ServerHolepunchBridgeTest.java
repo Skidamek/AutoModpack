@@ -23,8 +23,7 @@ class ServerHolepunchBridgeTest {
 		FakeConnection connection = new FakeConnection();
 		TlsRecordCamouflage.Pair serverCamouflage = TlsRecordCamouflage.create(connection.transportSecret(), false);
 		EmbeddedChannel channel = new EmbeddedChannel();
-		channel.pipeline().addLast("holepunch-camouflage-encoder", new ServerHolepunchBridge.CamouflageEncoder(connection, serverCamouflage.outbound()));
-		channel.pipeline().addLast("holepunch-camouflage-decoder", new ServerHolepunchBridge.CamouflageDecoder(connection, serverCamouflage.inbound()));
+		channel.pipeline().addLast("holepunch-camouflage", new ServerHolepunchBridge.CamouflageHandler(connection, serverCamouflage));
 		byte[] record = tlsRecord(64);
 		TlsRecordCamouflage.Pair client = TlsRecordCamouflage.create(connection.transportSecret(), true);
 
@@ -36,14 +35,14 @@ class ServerHolepunchBridgeTest {
 		ByteBuffer framed = ByteBuffer.wrap(readBytes(channel.readOutbound()));
 		assertEquals(record.length, framed.remaining());
 		ByteBuffer decoded = ByteBuffer.allocate(record.length);
-		client.inbound().decode(framed, decoded);
+		client.inbound().transform(framed, decoded, false);
 		decoded.flip();
 		byte[] roundTripped = new byte[decoded.remaining()];
 		decoded.get(roundTripped);
 		assertArrayEquals(record, roundTripped);
 
 		ByteBuffer encodedByClient = ByteBuffer.allocate(record.length);
-		client.outbound().encode(ByteBuffer.wrap(record), encodedByClient);
+		client.outbound().transform(ByteBuffer.wrap(record), encodedByClient, true);
 		encodedByClient.flip();
 		byte[] camouflaged = new byte[encodedByClient.remaining()];
 		encodedByClient.get(camouflaged);

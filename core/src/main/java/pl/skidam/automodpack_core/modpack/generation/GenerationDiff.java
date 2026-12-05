@@ -29,8 +29,7 @@ public record GenerationDiff(
 		Map<FileKey, GroupManifest.GroupFile> before = files(parent);
 		Map<FileKey, GroupManifest.GroupFile> after = files(child);
 		List<FileChange> changes = new ArrayList<>();
-		TreeSet<FileKey> keys = new TreeSet<>();
-		keys.addAll(before.keySet());
+		TreeSet<FileKey> keys = new TreeSet<>(before.keySet());
 		keys.addAll(after.keySet());
 		for (FileKey key : keys) {
 			GroupManifest.GroupFile oldFile = before.get(key);
@@ -46,10 +45,6 @@ public record GenerationDiff(
 		return new GenerationDiff(changes, packSummary(parent, child), categorySummary(parent, child), groupSummary(parent, child));
 	}
 
-	public boolean isEmpty() {
-		return changeSet().changes().isEmpty() && changeSet().effects().isEmpty();
-	}
-
 	public Summary summary() {
 		ChangeSet.Summary summary = changeSet().summary();
 		return new Summary(summary.addedFiles(), summary.modifiedFiles(), summary.removedFiles(), summary.metadataOnlyFiles(), summary.effectCount());
@@ -62,9 +57,8 @@ public record GenerationDiff(
 			GroupManifest.GroupFile before = change.before();
 			GroupManifest.GroupFile after = change.after();
 			long size = after == null ? before.size() : after.size();
-			String contentKind = ModpackContentType.kindForPath(change.logicalPath());
 			ChangeSet.Occurrence occurrence = new ChangeSet.Occurrence("catalogue", change.logicalPath(), size, null,
-					before == null ? null : before.sha1(), after == null ? null : after.sha1(), contentKind, List.of(change.groupId()), List.of());
+					before == null ? null : before.sha1(), after == null ? null : after.sha1(), ModpackContentType.kindForPath(change.logicalPath()), List.of(change.groupId()), List.of());
 			changes.add(new ChangeSet.Change(change.logicalPath(), canonicalKind(change.classification()), List.of(occurrence)));
 		}
 		List<ChangeSet.Effect> effects = new ArrayList<>();
@@ -80,9 +74,7 @@ public record GenerationDiff(
 		appendMetadataChanges(changes, "pack metadata", packMetadata);
 		appendMetadataChanges(changes, "category", categoryMetadata);
 		appendMetadataChanges(changes, "group", groupMetadata);
-		for (FileChange change : files) {
-			changes.add(change.classification().action() + " file '" + change.groupId() + "/" + change.logicalPath() + "'");
-		}
+		for (FileChange change : files) changes.add(change.classification().action() + " file '" + change.groupId() + "/" + change.logicalPath() + "'");
 		return changes.isEmpty() ? List.of("No catalogue changes.") : List.copyOf(changes);
 	}
 
@@ -108,33 +100,31 @@ public record GenerationDiff(
 	}
 
 	public enum FileClassification {
-		ADDED("Added", false, true, "Added file change endpoints do not match classification"),
-		MODIFIED("Changed", true, true, "Changed file endpoints are incomplete"),
-		REMOVED("Removed", true, false, "Removed file change endpoints do not match classification"),
-		METADATA_ONLY("Changed metadata for", true, true, "Changed file endpoints are incomplete");
-
-		private final String action;
-		private final boolean beforeRequired;
-		private final boolean afterRequired;
-		private final String endpointError;
-
-		FileClassification(String action, boolean beforeRequired, boolean afterRequired, String endpointError) {
-			this.action = action;
-			this.beforeRequired = beforeRequired;
-			this.afterRequired = afterRequired;
-			this.endpointError = endpointError;
-		}
+		ADDED, MODIFIED, REMOVED, METADATA_ONLY;
 
 		private String action() {
-			return action;
+			return switch (this) {
+				case ADDED -> "Added";
+				case REMOVED -> "Removed";
+				case MODIFIED -> "Changed";
+				case METADATA_ONLY -> "Changed metadata for";
+			};
 		}
 
 		private boolean validEndpoints(GroupManifest.GroupFile before, GroupManifest.GroupFile after) {
-			return (before != null) == beforeRequired && (after != null) == afterRequired;
+			return switch (this) {
+				case ADDED -> before == null && after != null;
+				case REMOVED -> before != null && after == null;
+				case MODIFIED, METADATA_ONLY -> before != null && after != null;
+			};
 		}
 
 		private String endpointError() {
-			return endpointError;
+			return switch (this) {
+				case ADDED -> "Added file change endpoints do not match classification";
+				case REMOVED -> "Removed file change endpoints do not match classification";
+				case MODIFIED, METADATA_ONLY -> "Changed file endpoints are incomplete";
+			};
 		}
 	}
 
@@ -154,10 +144,6 @@ public record GenerationDiff(
 			modified = sorted(modified);
 			removed = sorted(removed);
 		}
-
-		public boolean isEmpty() {
-			return added.isEmpty() && modified.isEmpty() && removed.isEmpty();
-		}
 	}
 
 	public record Summary(int addedFiles, int modifiedFiles, int removedFiles, int metadataOnlyFiles, int metadataChanges) {}
@@ -175,21 +161,18 @@ public record GenerationDiff(
 	}
 
 	private static MetadataSummary categorySummary(GroupManifest parent, GroupManifest child) {
-		Map<String, GroupManifest.Category> before = parent == null ? Map.of() : parent.categories();
-		return compareKeys(before, child.categories(), GroupManifest.Category::hasSameMetadata);
+		return compareKeys(parent == null ? Map.of() : parent.categories(), child.categories(), GroupManifest.Category::hasSameMetadata);
 	}
 
 	private static MetadataSummary groupSummary(GroupManifest parent, GroupManifest child) {
-		Map<String, GroupManifest.Group> before = parent == null ? Map.of() : parent.groups();
-		return compareKeys(before, child.groups(), GroupManifest.Group::hasSameMetadata);
+		return compareKeys(parent == null ? Map.of() : parent.groups(), child.groups(), GroupManifest.Group::hasSameMetadata);
 	}
 
 	private static <T> MetadataSummary compareKeys(Map<String, T> before, Map<String, T> after, BiPredicate<T, T> equal) {
 		List<String> added = new ArrayList<>();
 		List<String> modified = new ArrayList<>();
 		List<String> removed = new ArrayList<>();
-		TreeSet<String> keys = new TreeSet<>();
-		keys.addAll(before.keySet());
+		TreeSet<String> keys = new TreeSet<>(before.keySet());
 		keys.addAll(after.keySet());
 		for (String key : keys) {
 			if (!before.containsKey(key)) added.add(key);
@@ -204,11 +187,10 @@ public record GenerationDiff(
 	}
 
 	private static Map<FileKey, GroupManifest.GroupFile> files(GroupManifest manifest) {
-		if (manifest == null) return Map.of();
 		TreeMap<FileKey, GroupManifest.GroupFile> result = new TreeMap<>();
-		for (var group : manifest.groups().entrySet())
-			for (var file : group.getValue().files().entrySet())
-				result.put(new FileKey(group.getKey(), file.getKey()), file.getValue());
+		if (manifest != null)
+			for (var group : manifest.groups().entrySet())
+				for (var file : group.getValue().files().entrySet()) result.put(new FileKey(group.getKey(), file.getKey()), file.getValue());
 		return result;
 	}
 
@@ -221,6 +203,6 @@ public record GenerationDiff(
 	}
 
 	private static List<String> sorted(Collection<String> values) {
-		return values == null ? List.of() : Collections.unmodifiableList(new ArrayList<>(values.stream().sorted().toList()));
+		return values == null ? List.of() : List.copyOf(values.stream().sorted().toList());
 	}
 }

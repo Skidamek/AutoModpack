@@ -11,10 +11,8 @@ import net.neoforged.neoforgespi.coremod.ICoreMod;
  * FML-collected one.)
  *
  * <p>
- * Cross-generation linkage: ICoreMod exists in neoforgespi 4.x only - neoforgespi 10.x/11.x dropped
- * the class entirely, and Forge/fabric never read the net.neoforged.neoforgespi services files - so
- * the services entry is provably unreadable everywhere but the fml4 generation, and no generation
- * guard is needed.
+ * Linkage: ICoreMod exists in neoforgespi 4.x only, and no other loader reads the neoforgespi services
+ * files, so the services entry is provably unreadable everywhere but the fml4 generation.
  *
  * <p>
  * {@code ICoreMod} is an FML SPI, not a ModLauncher one: FML's own {@code transformers()} pass

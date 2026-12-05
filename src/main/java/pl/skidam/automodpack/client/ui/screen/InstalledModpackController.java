@@ -275,11 +275,10 @@ final class InstalledModpackController {
 			ModpackUpdater updater = null;
 			try {
 				ModpackSync sync = new ModpackSync(storage, LoaderServices.modpackLoader());
-				ModpackSync.Route.Stored route = sync.storedRoute(pack.modpackId(), true).orElseThrow(() -> new IOException("Saved modpack connection is unavailable"));
 				SelectedModpackTarget target;
-				ModpackSync.Fetched fetched = sync.fetch(route);
+				ModpackSync.Fetched fetched = sync.fetchStored(pack.modpackId(), true);
 				try (fetched) {
-					target = sync.resolve(fetched);
+					target = sync.resolve(fetched, null);
 					ModpackSync.Verdict verdict = sync.verdict(target, fetched.connection());
 					if (!verdict.needsWork()) {
 						try {

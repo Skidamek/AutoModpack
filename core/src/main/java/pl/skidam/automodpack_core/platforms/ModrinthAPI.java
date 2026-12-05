@@ -81,8 +81,7 @@ public record ModrinthAPI(String modrinthID, String downloadUrl, String fileVers
 	public static ModrinthAPI getModSpecificVersion(String modrinthID, String modVersion, String mcVersion) {
 		if (modrinthID == null || modVersion == null || mcVersion == null || modrinthID.isBlank() || modVersion.isBlank() || mcVersion.isBlank()) return null;
 		List<ModrinthAPI> versions = versions(modrinthID, mcVersion);
-		if (versions == null) return null;
-		for (ModrinthAPI candidate : versions) if (modVersion.equals(candidate.fileVersion())) return candidate;
+		if (versions != null) for (ModrinthAPI candidate : versions) if (modVersion.equals(candidate.fileVersion())) return candidate;
 		return null;
 	}
 
@@ -99,12 +98,15 @@ public record ModrinthAPI(String modrinthID, String downloadUrl, String fileVers
 			}
 			for (JsonElement element : versions) {
 				JsonObject version = element.getAsJsonObject();
-				JsonObject file = version.getAsJsonArray("files").get(0).getAsJsonObject();
+				JsonArray files = version.getAsJsonArray("files");
+				if (files.isEmpty()) {
+					LOGGER.warn("Can't find mod for your client, tried link " + requestUrl);
+					return result;
+				}
+				JsonObject file = files.get(0).getAsJsonObject();
 				result.add(new ModrinthAPI(modrinthID, file.get("url").getAsString(), version.get("version_number").getAsString(), file.get("filename").getAsString(),
 						file.get("size").getAsLong(), file.get("hashes").getAsJsonObject().get("sha1").getAsString()));
 			}
-		} catch (IndexOutOfBoundsException e) {
-			LOGGER.warn("Can't find mod for your client, tried link " + requestUrl);
 		} catch (Exception e) {
 			LOGGER.error("Failed to fetch data from Modrinth API", e);
 		}
@@ -137,43 +139,19 @@ public record ModrinthAPI(String modrinthID, String downloadUrl, String fileVers
 		return hits;
 	}
 
-	private static ModrinthAPI parseJsonObject(JsonObject JSONObject, Set<String> wantedSha1s) {
-		if (JSONObject == null || !isDownloadableVersion(JSONObject)) return null;
-
-		String modrinthID = JSONObject.get("project_id").getAsString();
-		String fileVersion = JSONObject.get("version_number").getAsString();
-
-		JsonArray filesArray = JSONObject.getAsJsonArray("files");
-		JsonObject JSONObjectFile = null;
-
-		String sha1 = wantedSha1s.size() == 1 ? wantedSha1s.iterator().next() : null;
-
+	private static ModrinthAPI parseJsonObject(JsonObject version, Set<String> wantedSha1s) {
+		if (version == null || !isDownloadableVersion(version)) return null;
+		String modrinthID = version.get("project_id").getAsString();
+		String fileVersion = version.get("version_number").getAsString();
 		// some projects can have more than one file under the same version
-		for (JsonElement fileElement : filesArray) {
-			JsonObject fileObject = fileElement.getAsJsonObject();
-			JsonObject hashesObject = fileObject.getAsJsonObject("hashes");
-			String sha1Hash = hashesObject.get("sha1").getAsString();
-
-			if (sha1 != null && sha1.equals(sha1Hash)) {
-				JSONObjectFile = fileObject;
-				break;
-			} else if (wantedSha1s.contains(sha1Hash)) {
-				JSONObjectFile = fileObject;
-				break;
-			}
+		for (JsonElement fileElement : version.getAsJsonArray("files")) {
+			JsonObject file = fileElement.getAsJsonObject();
+			String sha1 = file.getAsJsonObject("hashes").get("sha1").getAsString();
+			if (!wantedSha1s.contains(sha1)) continue;
+			return new ModrinthAPI(modrinthID, file.get("url").getAsString(), fileVersion, file.get("filename").getAsString(), file.get("size").getAsLong(), sha1,
+					versionEnvironment(version));
 		}
-
-		if (JSONObjectFile == null) {
-			if (sha1 != null) LOGGER.error("Can't find file with SHA1 hash: " + sha1);
-			return null;
-		}
-
-		String downloadUrl = JSONObjectFile.get("url").getAsString();
-		String fileName = JSONObjectFile.get("filename").getAsString();
-		long fileSize = JSONObjectFile.get("size").getAsLong();
-		if (sha1 == null) sha1 = JSONObjectFile.get("hashes").getAsJsonObject().get("sha1").getAsString();
-
-		return new ModrinthAPI(modrinthID, downloadUrl, fileVersion, fileName, fileSize, sha1, versionEnvironment(JSONObject));
+		return null;
 	}
 
 	private static String versionEnvironment(JsonObject version) {

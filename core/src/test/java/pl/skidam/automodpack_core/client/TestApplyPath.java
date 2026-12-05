@@ -22,9 +22,9 @@ final class TestApplyPath {
 	static ApplyPlan.PreparedPlan plan(ClientStorage storage, SelectedModpackTarget target, ExistingMods mods, ModpackLoaderService loader, String loaderType, FileCache cache,
 			ModFileCache modCache, boolean prepareObjects, BiPredicate<String, String> launcherVersionKnown) throws Exception {
 		ApplyPlan plans = new ApplyPlan(storage, loader, loaderType, null);
-		ApplyPlan.Observation observed = plans.observe(target, mods, false, false, cache, modCache, launcherVersionKnown);
-		if (prepareObjects) plans.preparePlanObjects(observed.plan().plan(), target.flatTarget(), cache);
-		return observed.plan();
+		ApplyPlan.PreparedPlan observed = plans.observe(target, mods, false, false, cache, modCache, launcherVersionKnown);
+		if (prepareObjects) plans.preparePlanObjects(observed.plan(), target.flatTarget(), cache);
+		return observed;
 	}
 
 	static ApplyPlan.Removal removal(ClientStorage storage, ModpackLoaderService loader, String loaderType, FileCache cache) throws Exception {

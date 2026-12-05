@@ -75,9 +75,9 @@ public final class DownloadQueue {
 		platformInFlight.remove(sha1);
 	}
 
-	public QueuedDownload finish(String sha1) {
+	public void finish(String sha1) {
 		platformInFlight.remove(sha1);
-		return inFlight.remove(sha1);
+		inFlight.remove(sha1);
 	}
 
 	public int platformTasks() {

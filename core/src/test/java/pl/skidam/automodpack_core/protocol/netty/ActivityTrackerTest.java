@@ -70,7 +70,7 @@ class ActivityTrackerTest {
 		String sha1 = "a".repeat(40);
 		ActivityTracker.Span dropped = span(tracker, "Steve", sha1);
 		tracker.progress(dropped, 2048);
-		tracker.completeDropped(dropped);
+		tracker.complete(dropped, ActivityTracker.STATUS_DROPPED, dropped.bytes());
 		tracker.complete(dropped, 500, 10); // a re-completion after the drop is ignored
 		ActivityTracker.Snapshot snapshot = tracker.snapshot(Map.of(sha1, "mods/create.jar"));
 		assertEquals(1, snapshot.totalRequests());

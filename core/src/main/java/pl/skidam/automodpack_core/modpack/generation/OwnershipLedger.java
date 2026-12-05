@@ -29,24 +29,18 @@ public record OwnershipLedger(String modpackId, NavigableMap<String, Entry> entr
 	public record Entry(String logicalPath, NavigableSet<ContentRef> historicalHashes, NavigableSet<String> historicalGroupIds, Status currentStatus) {
 		public Entry {
 			logicalPath = LogicalPath.normalize(logicalPath);
-			historicalHashes = immutableContents(historicalHashes);
-			historicalGroupIds = immutableStrings(historicalGroupIds);
+			historicalHashes = immutableSorted(historicalHashes);
+			historicalGroupIds = immutableSorted(historicalGroupIds);
 			currentStatus = Objects.requireNonNull(currentStatus, "current status");
 			if (historicalHashes.isEmpty()) throw new IllegalArgumentException("Ledger entry has no historical hashes");
 			if (historicalGroupIds.isEmpty()) throw new IllegalArgumentException("Ledger entry has no historical groups");
 		}
+	}
 
-		private static NavigableSet<ContentRef> immutableContents(Collection<ContentRef> values) {
-			TreeSet<ContentRef> result = new TreeSet<>();
-			if (values != null) result.addAll(values);
-			return Collections.unmodifiableNavigableSet(result);
-		}
-
-		private static NavigableSet<String> immutableStrings(Collection<String> values) {
-			TreeSet<String> result = new TreeSet<>();
-			if (values != null) result.addAll(values);
-			return Collections.unmodifiableNavigableSet(result);
-		}
+	private static <T extends Comparable<? super T>> NavigableSet<T> immutableSorted(Collection<T> values) {
+		TreeSet<T> result = new TreeSet<>();
+		if (values != null) result.addAll(values);
+		return Collections.unmodifiableNavigableSet(result);
 	}
 
 	public OwnershipLedger {
@@ -62,7 +56,7 @@ public record OwnershipLedger(String modpackId, NavigableMap<String, Entry> entr
 	}
 
 	public OwnershipLedger(String modpackId, Map<String, Entry> entries) {
-		this(modpackId, toNavigableMap(entries), digest(modpackId, entries));
+		this(modpackId, entries == null ? new TreeMap<>() : new TreeMap<>(entries), digest(modpackId, entries));
 	}
 
 	public GenerationJsons.OwnershipLedgerFields toFields() {
@@ -162,10 +156,6 @@ public record OwnershipLedger(String modpackId, NavigableMap<String, Entry> entr
 			encoder.string(entry.currentStatus().name());
 		}
 		return encoder.sha1();
-	}
-
-	private static NavigableMap<String, Entry> toNavigableMap(Map<String, Entry> entries) {
-		return entries == null ? new TreeMap<>() : new TreeMap<>(entries);
 	}
 
 	private static Status parseStatus(String value) {

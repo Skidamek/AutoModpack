@@ -3,9 +3,11 @@ package pl.skidam.automodpack_core.protocol;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.stream.Collectors;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
@@ -56,12 +58,7 @@ public enum WireCodec {
 
 	/** The names this end offers in Accept-Encoding, most preferred first. */
 	public static String offeredEncodings() {
-		StringBuilder offer = new StringBuilder();
-		for (WireCodec codec : values()) {
-			if (offer.length() > 0) offer.append(", ");
-			offer.append(codec.wireName);
-		}
-		return offer.toString();
+		return Arrays.stream(values()).map(WireCodec::wireName).collect(Collectors.joining(", "));
 	}
 
 	/**

@@ -36,18 +36,15 @@ import cpw.mods.modlauncher.api.IncompatibleEnvironmentException;
 import joptsimple.OptionSpecBuilder;
 
 /**
- * The ModLauncher-family half of both loaders' {@code EarlyServiceLayer} (legacy Forge and NeoForge
- * fml4): both run the same ModLauncher/securejarhandler module-layer machinery ({@code cpw.mods.*}),
- * so the child-layer build, the GAME-classloader bridge mechanics, the in-place {@code
- * ITransformationService} forwarding engine and the child-layer registry are identical and live here
- * once. Only the SPI-specific parts (per-layer service-name constants, jar inspection/eligibility
- * rules, locator replay) stay in each loader's own {@code EarlyServiceLayer}, which delegates here.
+ * The ModLauncher-family half of both loaders' {@code EarlyServiceLayer}: the child-layer build, the GAME-classloader
+ * bridge, the in-place {@code ITransformationService} forwarding and the child-layer registry are identical across
+ * legacy Forge and NeoForge fml4 and live here once; each loader's {@code EarlyServiceLayer} keeps only its
+ * SPI-specific constants, eligibility rules and locator replay.
  *
  * <p>
- * Compiled against legacy Forge's republished ModLauncher and bundled into both jars (relocated
- * alongside {@link ModuleClassLoaderAccess}): every {@code cpw.mods.*} type referenced here is
- * present with identical erasure in both runtime families (modlauncher 9/10 for Forge, 11 for
- * NeoForge fml4). The flat-classloader NeoForge generation never links this class.
+ * Compiled against legacy Forge's republished ModLauncher and relocated into both jars: every {@code cpw.mods.*} type
+ * here is erasure-identical in modlauncher 9/10 (Forge) and 11 (NeoForge fml4). The flat-classloader NeoForge
+ * generation never links this class.
  */
 public final class ModLauncherEarlyServiceBridge {
 	private static final Logger LOGGER = LogManager.getLogger(ModLauncherEarlyServiceBridge.class);
@@ -86,7 +83,6 @@ public final class ModLauncherEarlyServiceBridge {
 	// GAME -> childA -> (fallback) -> GAME -> childB could still ping-pong.
 	private static final Set<String> BRIDGED_PACKAGES = ConcurrentHashMap.newKeySet();
 
-	/** Registers a handled jar's child SERVICE layer classloader/layer and its own module name on it. */
 	public static void register(Path jar, ClassLoader serviceClassLoader, ModuleLayer childLayer, String moduleName) {
 		Path key = canonical(jar);
 		JAR_SERVICES.put(key, new JarService(serviceClassLoader, childLayer, moduleName));
@@ -103,12 +99,10 @@ public final class ModLauncherEarlyServiceBridge {
 		return service == null ? null : service.classLoader();
 	}
 
-	/** Every currently-registered early-service jar path, in the order the bootstrapper registered them. */
 	public static List<Path> registeredJars() {
 		return List.copyOf(REGISTRATION_ORDER);
 	}
 
-	/** Runs {@code consumer} against every registered jar and its child-layer classloader, in registration order. */
 	public static void forEachRegistered(BiConsumer<Path, ClassLoader> consumer) {
 		for (Path jar : REGISTRATION_ORDER) {
 			JarService service = JAR_SERVICES.get(jar);
@@ -124,19 +118,11 @@ public final class ModLauncherEarlyServiceBridge {
 	}
 
 	/**
-	 * Resolves the given jars into ONE shared child configuration/layer/classloader - mirroring how
-	 * the loader's own SERVICE layer resolves every jar destined for it together in a single {@code
-	 * Configuration.resolveAndBind} call, so an early-service jar split across, or dependent on, more
-	 * than one modpack-folder jar resolves exactly as it would on the real layer - and registers each
-	 * with {@link #register}. Returns the jars that registered. If the shared resolution fails (e.g.
-	 * two jars deriving the same automatic module name throw for the whole batch), each jar is
-	 * retried on its own layer so one bad jar doesn't take every other early-service mod down with
-	 * it; cross-jar {@code requires} edges are lost in that degraded mode. A jar that fails on every
-	 * attempt throws: a silently absent mod is the one outcome this pipeline refuses to produce.
-	 *
-	 * <p>
-	 * {@code loaderName} is the child {@link ModuleClassLoader}'s display name; each family passes its
-	 * own ("AutoModpack Early Services" / "FML Early Services").
+	 * Resolves the jars into ONE shared child configuration/layer/classloader, mirroring the loader's own SERVICE-layer
+	 * {@code Configuration.resolveAndBind}, so a split or dependent early-service jar resolves as it would natively. If
+	 * the batch fails (e.g. duplicate automatic module names), each jar is retried alone; cross-jar {@code requires}
+	 * edges are lost in that degraded mode. A jar that fails every attempt throws: a silently absent mod is refused.
+	 * {@code loaderName} is the child {@link ModuleClassLoader}'s display name.
 	 */
 	public static List<Path> buildChildLayers(List<Path> jars, ModuleLayer serviceLayer, String loaderName) {
 		if (jars.isEmpty()) return List.of();
@@ -161,7 +147,6 @@ public final class ModLauncherEarlyServiceBridge {
 		return List.copyOf(registered);
 	}
 
-	/** Resolves the given jars into one child configuration/layer/classloader and registers each in the shared registry. */
 	private static boolean buildAndRegister(List<Path> jars, ModuleLayer serviceLayer, String loaderName, boolean captureFailure) {
 		try {
 			SecureJar[] secureJars = new SecureJar[jars.size()];
@@ -205,7 +190,6 @@ public final class ModLauncherEarlyServiceBridge {
 		return result;
 	}
 
-	/** Keeps an in-place jar's freshly instantiated {@code ITransformationService} for later forwarding. */
 	public static void addTransformationService(Path jar, ITransformationService service) {
 		TRANSFORMATION_SERVICES.computeIfAbsent(jar, k -> new ArrayList<>()).add(service);
 	}
@@ -276,7 +260,6 @@ public final class ModLauncherEarlyServiceBridge {
 		forEachTransformationService("argumentValues", service -> service.argumentValues(option));
 	}
 
-	/** {@link #forEachTransformationService}, collecting and logging each non-empty result. */
 	public static <R> List<R> collectFromTransformationServices(String verb, ServiceQuery<R> query) {
 		List<R> results = new ArrayList<>();
 		forEachTransformationService(verb, service -> {
@@ -289,33 +272,15 @@ public final class ModLauncherEarlyServiceBridge {
 	}
 
 	/**
-	 * Points the GAME classloader at each in-place early-service jar's child SERVICE layer - the
-	 * layer its services were actually bootstrapped on - so the outer classes resolve there, in
-	 * place, with no GAME-library copy. Jars for which {@code skipJar} yields true are left alone.
-	 *
-	 * <p>
-	 * The inner mod (on the GAME layer) references its outer jar's classes; natively those resolve
-	 * because the outer jar sits on the SERVICE layer, a GAME ancestor. Our child layer is only a
-	 * sibling, so we add the child as a {@code parentLoaders} delegate for each of the outer jar's
-	 * packages (dropping any stale GAME {@code packageLookup} entry). Every outer class - whether
-	 * referenced structurally during Mixin config prep or read for its static state at runtime -
-	 * then resolves to the single, already-initialised child copy: no second class, no split state.
-	 *
-	 * <p>
-	 * Mixin prepares every mod's config as the launch target starts, loading outer classes before
-	 * any post-GAME mod hook exists. We beat that by running from an {@link EarlyServiceBridgePlugin}
-	 * launch plugin injected into ModLauncher: its {@code initializeLaunch} fires during
-	 * {@code announceLaunch}, after the GAME {@code TransformingClassLoader} is built but before Mixin's
-	 * prep. Idempotent via {@link #GAME_BRIDGE_DONE}, claimed only once we actually hold the GAME
-	 * classloader, so a too-early call does not poison the real one.
-	 *
-	 * <p>
-	 * Bridges both classes ({@code parentLoaders}) and resources ({@code resolvedRoots}), so it
-	 * works for a plain split early service (Sodium) AND for a coremod whose outer jar owns the mixins
-	 * (Sinytra Connector) - Mixin reads mixin classes as bytecode resources. Each loader's {@code
-	 * EarlyServiceLayer} decides via {@code skipJar} which jars must not be bridged (NeoForge fml4
-	 * skips a <em>standalone</em> coremod - itself a mod, added to the GAME layer as its real self;
-	 * legacy Forge registers only jars natively excluded from mod discovery and skips none).
+	 * Points the GAME classloader at each in-place jar's child SERVICE layer, the layer its services were bootstrapped
+	 * on, so the outer classes resolve to the single already-initialised child copy. The inner GAME-layer mod references
+	 * outer classes that natively resolve through the SERVICE ancestor; our child is a sibling, so each outer package
+	 * becomes a {@code parentLoaders} delegate and each jar's {@code resolvedRoots} entry is added, because Mixin reads
+	 * mixin classes as resources. Runs from an {@link EarlyServiceBridgePlugin} {@code initializeLaunch} during
+	 * announceLaunch - after the GAME {@code TransformingClassLoader} exists but before Mixin prep loads outer
+	 * classes - and is idempotent via {@link #GAME_BRIDGE_DONE}, claimed only with the real GAME classloader in hand.
+	 * Each loader's {@code skipJar} decides what is not bridged: NeoForge fml4 skips a standalone coremod added to the
+	 * GAME layer as its real self; legacy Forge registers only jars natively excluded from discovery and skips none.
 	 */
 	public static void bridgeEarlyServicesToGameLayer(Predicate<Path> skipJar) {
 		if (GAME_BRIDGE_DONE.get()) return;
@@ -411,11 +376,9 @@ public final class ModLauncherEarlyServiceBridge {
 	}
 
 	/**
-	 * One-pass bridge-time verification: {@code module.getPackages()} (what we just routed) and the
-	 * child loader's LIVE {@code packageLookup} (what its {@code loadClass} will actually consult)
-	 * are built from the same {@code Configuration}, so a "ghost" package (in the descriptor but
-	 * not the live map) should be statically impossible per securejarhandler's constructor. Ghosts
-	 * are never routed (see the loop guards); this logs them to pin any live divergence.
+	 * Bridge-time verification: descriptor packages and the child's LIVE {@code packageLookup} come from one
+	 * {@code Configuration}, so a "ghost" (in the descriptor, absent from the live map) should be impossible per
+	 * securejarhandler's constructor. Ghosts are never routed; this logs any live divergence.
 	 */
 	private static void logBridgeDiagnostics(Path jar, String moduleName, ClassLoader childLoader, Module module, int bridged, int skipped, int nativeRouted,
 			int unservable) {
@@ -443,17 +406,11 @@ public final class ModLauncherEarlyServiceBridge {
 	}
 
 	/**
-	 * Wires JPMS read edges both ways between the GAME layer and a bridged jar's child SERVICE layer:
-	 * every GAME module reads every child module (so an inner module can access classes from the
-	 * outer service module) and vice versa (so an outer class can access {@code net.minecraft.*}).
-	 *
-	 * <p>
-	 * Natively these edges form across the SERVICE-&gt;GAME parent boundary via {@code requires}
-	 * resolution. Our child layer is only a <em>sibling</em> of GAME, so no edge forms and the inner
-	 * mod fails with {@code IllegalAccessError} once {@code ImmediateWindowHandler.acceptGameLayer}
-	 * runs {@code updateModuleReads} - i.e. on any client launch. Edges are added broadly rather than
-	 * by {@code requires} because the inner module is often automatic (no {@code requires} to key
-	 * off); a read edge only grants access, so this cannot break anything.
+	 * Wires JPMS read edges both ways between the GAME layer and a bridged jar's child SERVICE layer. Natively they
+	 * form across the SERVICE-&gt;GAME parent boundary via {@code requires}; our child layer is a sibling, so without
+	 * them the inner mod hits {@code IllegalAccessError} once {@code ImmediateWindowHandler.acceptGameLayer} runs
+	 * {@code updateModuleReads} - on any client launch. Added broadly because the inner module is often automatic;
+	 * a read edge only grants access.
 	 */
 	private static void linkModuleReads(ModuleLayer gameLayer, ModuleLayer childLayer, Path jar) {
 		if (gameLayer == null || childLayer == null) return;
@@ -470,11 +427,9 @@ public final class ModLauncherEarlyServiceBridge {
 	}
 
 	/**
-	 * The GAME {@code ModuleLayer} at the bridge (announceLaunch) phase. Deliberately not
-	 * {@code FMLLoader.getGameLayer()}: FML only publishes that in {@code beforeStart}, which runs
-	 * after our launch plugin's {@code initializeLaunch}, so it is still null here. The GAME layer
-	 * already exists though (TransformingClassLoader is built); reached via ModLauncher's own
-	 * {@code IModuleLayerManager} through {@code Launcher.INSTANCE} by plain reflection.
+	 * The GAME layer at announceLaunch. Deliberately not {@code FMLLoader.getGameLayer()}, which FML publishes only in
+	 * {@code beforeStart}, after our plugin's {@code initializeLaunch}; the layer already exists, reached through
+	 * ModLauncher's {@code IModuleLayerManager} by plain reflection.
 	 */
 	private static ModuleLayer gameLayerOrNull() {
 		try {
@@ -491,13 +446,9 @@ public final class ModLauncherEarlyServiceBridge {
 	}
 
 	/**
-	 * Resolves the GAME {@code TransformingClassLoader}. ModLauncher sets it as the thread context
-	 * classloader before {@code launch()}, so it is in scope both at {@code announceLaunch} (our
-	 * injected launch plugin's {@code initializeLaunch}) and during class transformation (the coremod
-	 * fallback). Falls back to {@link #gameLayerOrNull()} - ModLauncher's own layer manager, not
-	 * FML's - if the context loader is not (yet) a module classloader; unlike FML's game-layer
-	 * accessor, that one carries no "mod discovery completed" precondition, so it works as a fallback
-	 * at exactly the point where the context loader can't be relied on yet either.
+	 * Resolves the GAME {@code TransformingClassLoader}: ModLauncher sets it as the thread context loader before
+	 * {@code launch()}, so it is in scope at announceLaunch and during transformation. Falls back to
+	 * {@link #gameLayerOrNull()}, whose layer manager carries no "mod discovery completed" precondition.
 	 */
 	private static ClassLoader resolveGameClassLoader() {
 		ClassLoader ctx = Thread.currentThread().getContextClassLoader();
@@ -513,19 +464,10 @@ public final class ModLauncherEarlyServiceBridge {
 	}
 
 	/**
-	 * A child SERVICE layer's fallback classloader (replaces GAME itself as the direct fallback).
-	 * Delegates to GAME normally, but refuses outright (no delegation) a class whose package is one
-	 * WE routed into {@code gameParentLoaders} ({@link #BRIDGED_PACKAGES}): that package's authority
-	 * is a child loader, which already had first crack at the class (via its own {@code
-	 * packageLookup}/{@code findClass}) and fell through here BECAUSE it failed - GAME would only
-	 * route the same package straight back to a child (itself or another sharing this same set),
-	 * so bouncing there again can only recurse. Breaking that hop here makes the cycle structurally
-	 * impossible instead of merely unlikely.
-	 *
-	 * <p>
-	 * Resources are unaffected: {@code ModuleClassLoader.findResourceList} never consults {@code
-	 * parentLoaders} or the fallback loader, only {@code resolvedRoots}, so {@link #getResource} and
-	 * {@link #getResources} delegate to GAME unconditionally.
+	 * A child SERVICE layer's fallback. Delegates to GAME normally, but refuses outright a class whose package WE routed
+	 * into {@code gameParentLoaders}: that package's authority is a child that already failed, so GAME would route it
+	 * straight back and recurse. Resources are unaffected: {@code findResourceList} consults only {@code resolvedRoots},
+	 * so {@link #getResource}/{@link #getResources} delegate to GAME unconditionally.
 	 */
 	private static final class NonReentrantGameFallback extends ClassLoader {
 		private final ClassLoader gameClassLoader;

@@ -12,7 +12,6 @@ import java.util.Locale;
  * holder must never drag a loader type into a class-load.
  */
 public final class EarlyLaunchEnvironment {
-	/** The running Minecraft version. */
 	public static volatile String MC_VERSION;
 	/** The loader's own version: {@code forgeVersion} on Forge, {@code neoForgeVersion} on NeoForge. */
 	public static volatile String LOADER_VERSION;

@@ -258,7 +258,6 @@ public final class ClientStateFiles {
 		update(fields -> fields.active = state);
 	}
 
-	/** Clears the pointer: the client runs no active pack. */
 	void clearActive() throws IOException {
 		update(fields -> fields.active = null);
 	}
@@ -375,7 +374,12 @@ public final class ClientStateFiles {
 		} catch (JsonParseException | IllegalStateException e) {
 			throw new ProjectionMarker.UnreadableException("Client runtime state is unreadable: " + runtimeFile, e);
 		}
-		ClientStorageJsons.ClientRuntimeFields fields = ConfigTools.COMPACT.fromJson(runtime, ClientStorageJsons.ClientRuntimeFields.class);
+		ClientStorageJsons.ClientRuntimeFields fields;
+		try {
+			fields = ConfigTools.COMPACT.fromJson(runtime, ClientStorageJsons.ClientRuntimeFields.class);
+		} catch (JsonParseException | IllegalStateException e) {
+			throw new ProjectionMarker.UnreadableException("Client runtime state is unreadable: " + runtimeFile, e);
+		}
 		if (fields == null || fields.schemaVersion != 1) throw new ProjectionMarker.UnreadableException("Client runtime state is invalid: " + runtimeFile, null);
 		if (fields.relaunchedTrees == null) fields.relaunchedTrees = List.of();
 		if (fields.generatedCopies == null) fields.generatedCopies = List.of();

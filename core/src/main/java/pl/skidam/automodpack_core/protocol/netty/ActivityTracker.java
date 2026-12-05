@@ -31,6 +31,10 @@ public final class ActivityTracker {
 		Span(String address) {
 			this.address = address;
 		}
+
+		public long bytes() {
+			return bytes;
+		}
 	}
 
 	/** One finished request; displayName resolves the sha1 route key against the current generation. */
@@ -99,15 +103,6 @@ public final class ActivityTracker {
 				while (players.size() > PLAYERS_CAP) players.remove(players.keySet().iterator().next());
 			}
 		}
-	}
-
-	/** Ends a span whose connection died mid-stream. */
-	public void completeDropped(Span span) {
-		long bytes;
-		synchronized (lock) {
-			bytes = span.bytes;
-		}
-		complete(span, STATUS_DROPPED, bytes);
 	}
 
 	/** Publishes the shaper's current outbound rate for the summary line; zero hides the field. */

@@ -84,7 +84,7 @@ final class ObjectTransfer {
 			return future;
 		}
 		long[] head = remaining.pollFirst();
-		int lane = laneIndex();
+		int lane = Math.floorMod(client.nextLane.getAndIncrement(), LANES);
 		LOGGER.debug("[download] lane {} takes bytes {}..{} of {}", lane, head[0], head[1], objectName());
 		submitTake(new Take(head[0], head[1], lane, 1, 0), new AtomicLong());
 		pump();
@@ -103,15 +103,11 @@ final class ObjectTransfer {
 				if (error != null || pendingItems >= outstandingCap || remaining.isEmpty()) return;
 				long[] range = remaining.pollLast();
 				pendingItems++;
-				take = new Take(range[0], range[1], laneIndex(), 1, 0);
+				take = new Take(range[0], range[1], Math.floorMod(client.nextLane.getAndIncrement(), LANES), 1, 0);
 			}
 			LOGGER.debug("[download] lane {} takes bytes {}..{} of {}", take.lane(), take.start(), take.end(), objectName());
 			submitTake(take, new AtomicLong());
 		}
-	}
-
-	private int laneIndex() {
-		return Math.floorMod(client.nextLane.getAndIncrement(), LANES);
 	}
 
 	private void submitTake(Take take, AtomicLong takeBytes) {
@@ -119,11 +115,11 @@ final class ObjectTransfer {
 		AtomicReference<Connection> lane = new AtomicReference<>();
 		// Decoded counts past the retried attempt's watermark, so already-counted bytes never re-fire. The rate fuse
 		// closes the lane asynchronously, never from the reader's stack, so the retry ladder can recover the take.
-		long budgetNanos = takeBudgetNanos(sliceBytes(take));
+		long objectBytes = take.end() >= 0 ? take.end() - take.start() + 1 : fileSize - take.start();
+		long budgetNanos = takeBudgetNanos(objectBytes);
 		RateFuse trickleFuse = new RateFuse(TAKE_RATE_FLOOR_BYTES_PER_SECOND, budgetNanos, 1, System::nanoTime, () -> {
-			WireTrace.log("TAKE_FUSED", "object", objectName(), "item", take.start() + "-" + take.end(), "budget", budgetNanos);
 			LOGGER.warn("Take of {} on {} drained {} under the {} B/s floor across its {} s budget; fusing the lane and letting the retry ladder recover it",
-					objectName(), client.endpointHost, ByteFormat.formatSize(sliceBytes(take)), TAKE_RATE_FLOOR_BYTES_PER_SECOND, budgetNanos / 1_000_000_000L);
+					objectName(), client.endpointHost, ByteFormat.formatSize(objectBytes), TAKE_RATE_FLOOR_BYTES_PER_SECOND, budgetNanos / 1_000_000_000L);
 			Connection fusedLane = lane.get();
 			if (fusedLane != null) DownloadClient.NET_EXECUTOR.execute(() -> closeQuietly(fusedLane));
 		});
@@ -144,16 +140,10 @@ final class ObjectTransfer {
 				return connection.sendDownloadFile(sha1Hex, ObjectTake.rangedSlice(slice, chunkCallback, take.start(), take.end(), fileSize, writeAt));
 			}, submittedEpoch);
 		} catch (Throwable submitFailure) {
-			WireTrace.log("TAKE_FAIL", "object", objectName(), "item", take.start() + "-" + take.end(), "error", submitFailure);
 			onTakeSettled(take, takeBytes, submitFailure);
 			return;
 		}
 		result.whenComplete((path, takeError) -> onTakeSettled(take, takeBytes, takeError));
-	}
-
-	/** A bounded take's exact range, or the open-ended tail behind its start. */
-	private long sliceBytes(Take take) {
-		return take.end() >= 0 ? take.end() - take.start() + 1 : fileSize - take.start();
 	}
 
 	/** The provider's Retry-After, else a jittered 1-2 s default so a stampede does not retry in lockstep. */
@@ -183,14 +173,16 @@ final class ObjectTransfer {
 			}
 		}
 		if (takeError instanceof RangeIgnoredException) client.markRangeIgnoredHost();
-		boolean retried = takeError != null && take.attempt() < MAX_TAKE_ATTEMPTS && retryWorth(takeError);
+		// Pack-hygiene verdicts and the player's no are final; a lost lane or timeout is worth another attempt.
+		boolean permanent = takeError instanceof MissingObjectException || takeError instanceof UnauthorizedException || takeError instanceof StaleRangeException || takeError instanceof LocalStorageException
+				|| takeError instanceof RangeIgnoredException || takeError instanceof CertificateRejectedException || takeError instanceof ObjectSizeMismatchException;
+		boolean retried = takeError != null && !permanent && take.attempt() < MAX_TAKE_ATTEMPTS && submittedEpoch == epoch.getAsInt();
 		if (retried) {
 			client.takeRetries.incrementAndGet();
 			synchronized (lock) {
 				// The wire proved the current bound buys re-downloads; shrink it before the retry.
 				if (outstandingCap > MIN_OUTSTANDING_TAKES) {
 					outstandingCap = reduceOutstandingCap(outstandingCap);
-					WireTrace.log("TAKE_WINDOW_DOWN", "object", objectName(), "cap", outstandingCap);
 				}
 				cleanSettles = 0;
 			}
@@ -207,7 +199,12 @@ final class ObjectTransfer {
 						submitOpenEnded(take.attempt() + 1);
 						return;
 					}
-					Take next = retryTake(take, takeBytes.get(), keepLane);
+					long sliceStart = PartialResume.sliceStart(take.start());
+					long expected = PartialResume.sliceLength(sliceStart, fileSize);
+					long present = PartialResume.presentLength(PartialResume.sliceFile(directory, sliceStart), expected);
+					Take next = present >= expected
+							? new Take(take.end() + 1, take.end(), take.lane(), take.attempt() + 1, takeBytes.get())
+							: new Take(sliceStart + present, sliceStart + expected - 1, keepLane ? take.lane() : Math.floorMod(client.nextLane.getAndIncrement(), LANES), take.attempt() + 1, takeBytes.get());
 					if (next.start() > next.end()) onTakeSettled(take, takeBytes, null);
 					else submitTake(next, takeBytes);
 				} catch (IOException e) {
@@ -216,7 +213,6 @@ final class ObjectTransfer {
 			};
 			if (delayMillis > 0) RETRY_SCHEDULER.schedule(retry, delayMillis, TimeUnit.MILLISECONDS);
 			else retry.run();
-			WireTrace.log("TAKE_RETRY", "object", objectName(), "item", take.start() + "-" + take.end(), "attempt", take.attempt(), "delay", delayMillis + "ms", "error", takeError);
 			return;
 		}
 		client.bytesDownloaded.addAndGet(takeBytes.get());
@@ -227,7 +223,6 @@ final class ObjectTransfer {
 				cleanSettles = 0;
 				if (outstandingCap < MAX_OUTSTANDING_TAKES) {
 					outstandingCap = Math.min(MAX_OUTSTANDING_TAKES, outstandingCap * 2);
-					WireTrace.log("TAKE_WINDOW_UP", "object", objectName(), "cap", outstandingCap);
 				}
 			}
 			if (takeError != null && error == null) error = Throwables.unwrap(takeError);
@@ -238,21 +233,14 @@ final class ObjectTransfer {
 		else pump();
 	}
 
-	private Take retryTake(Take take, long progressBase, boolean keepLane) throws IOException {
-		long sliceStart = PartialResume.sliceStart(take.start());
-		long expected = PartialResume.sliceLength(sliceStart, fileSize);
-		long present = PartialResume.presentLength(PartialResume.sliceFile(directory, sliceStart), expected);
-		if (present >= expected) return new Take(take.end() + 1, take.end(), take.lane(), take.attempt() + 1, progressBase);
-		return new Take(sliceStart + present, sliceStart + expected - 1, keepLane ? take.lane() : laneIndex(), take.attempt() + 1, progressBase);
-	}
-
 	private void submitOpenEnded(int attempt) {
 		client.takesSubmitted.incrementAndGet();
+		Take take = new Take(0, -1, 0, attempt, 0);
 		OutputStream writer;
 		try {
 			writer = PartialResume.writer(directory, fileSize, 0);
 		} catch (IOException e) {
-			onTakeSettled(new Take(0, -1, 0, attempt, 0), new AtomicLong(), e);
+			onTakeSettled(take, new AtomicLong(), e);
 			return;
 		}
 		AtomicLong takeBytes = new AtomicLong();
@@ -260,7 +248,6 @@ final class ObjectTransfer {
 			takeBytes.addAndGet(bytes);
 			if (progress != null) progress.accept(bytes);
 		};
-		Take take = new Take(0, -1, 0, attempt, 0);
 		lanes.withSlot(0, WIRE_CHUNK_BYTES, connection -> connection.sendDownloadFile(sha1Hex, ObjectTake.openEnded(writer, chunkCallback, 0, fileSize)), submittedEpoch).whenComplete((path, takeError) -> {
 			try {
 				writer.close();
@@ -268,16 +255,6 @@ final class ObjectTransfer {
 			}
 			onTakeSettled(take, takeBytes, takeError);
 		});
-	}
-
-	/** Pack-hygiene verdicts and the player's no are final; a lost lane or timeout is worth another attempt. */
-	private static boolean permanentFailure(Throwable error) {
-		return error instanceof MissingObjectException || error instanceof UnauthorizedException || error instanceof StaleRangeException || error instanceof LocalStorageException
-				|| error instanceof RangeIgnoredException || error instanceof CertificateRejectedException || error instanceof ObjectSizeMismatchException;
-	}
-
-	private boolean retryWorth(Throwable error) {
-		return !permanentFailure(error) && submittedEpoch == epoch.getAsInt();
 	}
 
 	private void finish(Throwable failure) {
@@ -289,11 +266,9 @@ final class ObjectTransfer {
 			}
 		}
 		if (failure != null) {
-			WireTrace.log("DONE", "object", objectName(), "status", "fail:" + Throwables.detail(failure));
 			future.completeExceptionally(failure);
 			return;
 		}
-		WireTrace.log("DONE", "object", objectName(), "status", "promote");
 		future.complete(directory);
 	}
 

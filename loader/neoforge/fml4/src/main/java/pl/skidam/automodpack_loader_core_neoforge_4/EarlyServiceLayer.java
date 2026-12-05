@@ -109,7 +109,6 @@ public final class EarlyServiceLayer {
 		return ServiceJarIndex.facts(jar, HANDLED_SERVICES, ACTIVELY_RUN_SERVICES, fs -> Files.exists(fs.getPath("META-INF/neoforge.mods.toml")));
 	}
 
-	/** The impl class names of an {@link #ACTIVELY_RUN_SERVICES} service declared at the jar's root. */
 	public static List<String> serviceImpls(Path jar, String serviceFile) {
 		return facts(jar).implsOf(serviceFile);
 	}

@@ -109,14 +109,12 @@ public final class HostRole {
 		}
 	}
 
-	/** Why nothing is served, or null when a pack is. */
 	public PackAbsence absence() {
 		if (source instanceof HostSource.None none) return none.absence();
 		if (source instanceof HostSource.Generated) return executor.packAbsence();
 		return null;
 	}
 
-	/** The document joining players receive. */
 	public Optional<PackDocument> currentDocument() throws IOException {
 		if (source instanceof HostSource.Generated) return executor.currentDocument();
 		if (source instanceof HostSource.Relay relay) return Optional.of(new ClientGenerationStore(clientStorage).activeDocument(relay.modpackId()));

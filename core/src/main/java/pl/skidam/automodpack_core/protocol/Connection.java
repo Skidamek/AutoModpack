@@ -25,6 +25,7 @@ import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.function.IntConsumer;
+import java.util.function.Supplier;
 
 import javax.net.ssl.SSLSocket;
 
@@ -106,7 +107,8 @@ class Connection implements AutoCloseable {
 	}
 
 	public CompletableFuture<Path> sendDownloadFile(byte[] fileHash, ObjectTake take) {
-		return submit(new ObjectRequest("/objects/" + new String(fileHash, StandardCharsets.UTF_8), take));
+		return submit(new Pending<>("/objects/" + new String(fileHash, StandardCharsets.UTF_8), take.destination(), take.chunks(), take.debit(), () -> objectHeaders(take),
+				(request, head) -> deliverObject(request, take, head)));
 	}
 
 	/** One object take: range (negative end means EOF), destination and position, tap, offer, limits, size and debit. */
@@ -135,27 +137,18 @@ class Connection implements AutoCloseable {
 
 	/** A document request; a matching conditional answers 304, and a 200's body hash is the ground truth. */
 	public CompletableFuture<DocumentFetch> sendDownloadDocument(byte[] key, Path destination, DocumentConditional conditional, IntConsumer chunkCallback, OutputStream tap) {
-		return submit(new DocumentRequest("/" + new String(key, StandardCharsets.UTF_8), destination, conditional, chunkCallback, tap));
+		return submit(new Pending<>("/" + new String(key, StandardCharsets.UTF_8), destination, chunkCallback, WIRE_CHUNK_BYTES, () -> documentHeaders(conditional),
+				(request, head) -> deliverDocument(request, conditional, tap, head)));
 	}
 
 	/** Registers one request and queues its head for the writer; the pool only hands out room, so an over-submit is a tripwire, not a flow-control path. */
 	private <T> CompletableFuture<T> submit(Pending<T> request) {
 		synchronized (gate) {
-			if (unhealthy) {
-				WireTrace.log("SUBMIT_REJECT", "conn", traceId, "task", shortPath(request.originPath), "why", "unhealthy");
-				request.future.completeExceptionally(new IOException("Server connection is closed"));
-				return request.future;
-			}
-			if (unsettledBytes + request.debit > PIPELINE_WINDOW_BYTES) {
-				WireTrace.log("SUBMIT_REJECT", "conn", traceId, "task", shortPath(request.originPath), "why", "window");
-				request.future.completeExceptionally(new IOException("Connection pipeline window exceeded its " + PIPELINE_WINDOW_BYTES + " byte budget"));
-				return request.future;
-			}
-			if (pending.size() >= PIPELINE_MAX_REQUESTS) {
-				WireTrace.log("SUBMIT_REJECT", "conn", traceId, "task", shortPath(request.originPath), "why", "requests");
-				request.future.completeExceptionally(new IOException("Connection pipeline exceeded its " + PIPELINE_MAX_REQUESTS + " request bound"));
-				return request.future;
-			}
+			if (unhealthy) return reject(request, "unhealthy", "Server connection is closed");
+			if (unsettledBytes + request.debit > PIPELINE_WINDOW_BYTES)
+				return reject(request, "window", "Connection pipeline window exceeded its " + PIPELINE_WINDOW_BYTES + " byte budget");
+			if (pending.size() >= PIPELINE_MAX_REQUESTS)
+				return reject(request, "requests", "Connection pipeline exceeded its " + PIPELINE_MAX_REQUESTS + " request bound");
 			pending.addLast(request);
 			writeQueue.addLast(request);
 			unsettledBytes += request.debit;
@@ -169,6 +162,11 @@ class Connection implements AutoCloseable {
 				}
 			}
 		}
+		return request.future;
+	}
+
+	private <T> CompletableFuture<T> reject(Pending<T> request, String why, String message) {
+		request.future.completeExceptionally(new IOException(message));
 		return request.future;
 	}
 
@@ -236,7 +234,6 @@ class Connection implements AutoCloseable {
 					waiting = pending.size();
 				}
 				LOGGER.debug("The modpack wire lane died: conn={} pending={} request={} failure={}", traceId, waiting, request.originPath, failure.toString());
-				WireTrace.log("READER_EXIT", "conn", traceId, "reason", "fail:" + failure);
 				// Dead before any failure is announced, so an inline re-issue lands on a fresh lane.
 				failPending(failure);
 				return;
@@ -252,7 +249,6 @@ class Connection implements AutoCloseable {
 					onSlotFreed.run();
 				} catch (Throwable failure) {
 					// A dead pool callback would strand the pipeline, so fail the lane loudly instead.
-					WireTrace.log("READER_EXIT", "conn", traceId, "reason", "slot-free-callback:" + failure);
 					failPending(new IOException("Slot-free callback failed", failure));
 					return;
 				}
@@ -295,174 +291,133 @@ class Connection implements AutoCloseable {
 			writeQueue.clear();
 			unsettledBytes = 0;
 		}
-		WireTrace.log("FAIL_PENDING", "conn", traceId, "count", failed.size(), "cause", String.valueOf(cause));
 		closeQuietly(socket);
 		for (Pending<?> request : failed) request.future.completeExceptionally(cause);
 		onSlotFreed.run();
 	}
-	private abstract class Pending<T> {
+	@FunctionalInterface
+	private interface Deliver<T> {
+		void deliver(Pending<T> request, ResponseHead head) throws IOException;
+	}
+
+	private final class Pending<T> {
 		final CompletableFuture<T> future = new CompletableFuture<>();
 		final String originPath;
 		final Path destination;
 		final IntConsumer chunks;
 		final long debit;
+		private final Supplier<String> headers;
+		private final Deliver<T> deliver;
 		String path;
 		int redirects;
 
-		Pending(String path, Path destination, IntConsumer chunks, long debit) {
+		Pending(String path, Path destination, IntConsumer chunks, long debit, Supplier<String> headers, Deliver<T> deliver) {
 			this.path = path;
 			this.originPath = path;
 			this.destination = destination;
 			this.chunks = chunks;
 			this.debit = debit;
+			this.headers = headers;
+			this.deliver = deliver;
 		}
 
-		abstract String headers();
+		String headers() {
+			return headers.get();
+		}
 
-		abstract void deliver(ResponseHead head) throws IOException;
+		void deliver(ResponseHead head) throws IOException {
+			deliver.deliver(this, head);
+		}
 	}
 
-	private final class ObjectRequest extends Pending<Path> {
-		private final ObjectTake take;
+	private static String objectHeaders(ObjectTake take) {
+		String end = take.endInclusive() >= 0 ? "-" + take.endInclusive() : "-";
+		String range = take.endInclusive() >= 0 || take.offset() > 0 ? "Range: bytes=" + take.offset() + end + "\r\n" : "";
+		return range + (take.offerEncoding() ? ACCEPT_ENCODING : "");
+	}
 
-		ObjectRequest(String path, ObjectTake take) {
-			super(path, take.destination(), take.chunks(), take.debit());
-			this.take = take;
+	private void deliverObject(Pending<Path> request, ObjectTake take, ResponseHead head) throws IOException {
+		if (take.limitBytes() >= 0 && head.contentLength() != null && head.contentLength() > take.limitBytes()) {
+			discardBody(head);
+			request.future.completeExceptionally(new IOException("Object exceeds the " + take.limitBytes() + " byte limit for " + request.originPath));
+			return;
 		}
-
-		@Override
-		String headers() {
-			String end = take.endInclusive() >= 0 ? "-" + take.endInclusive() : "-";
-			String range = take.endInclusive() >= 0 || take.offset() > 0 ? "Range: bytes=" + take.offset() + end + "\r\n" : "";
-			return range + (take.offerEncoding() ? ACCEPT_ENCODING : "");
+		if (head.status() == 503 || head.status() == 429) {
+			// A throttled host's frame is discarded, so only this take fails; Retry-After drives the ladder's wait.
+			discardBody(head);
+			long retryAfterMillis = head.retryAfterSeconds() == null
+					? -1
+					: Math.min(Math.max(head.retryAfterSeconds(), 0), NETWORK_TIMEOUT.toSeconds()) * 1000L;
+			request.future.completeExceptionally(new HostThrottleException(head.status(), retryAfterMillis));
+			return;
 		}
-
-		private boolean overLimit(ResponseHead head) {
-			return take.limitBytes() >= 0 && head.contentLength() != null && head.contentLength() > take.limitBytes();
-		}
-
-		private long objectBound(ResponseHead head) {
-			if (take.limitBytes() >= 0) return -1;
-			if (take.endInclusive() >= 0) return take.endInclusive() - take.offset() + 1;
-			if (take.expectedSize() < 0) return -1;
-			return head.status() == 206 || head.contentRange() != null ? take.expectedSize() - take.offset() : take.expectedSize();
-		}
-
-		private boolean consumeAndComplete(ResponseHead head, long writeOffset) throws IOException {
-			long bound = objectBound(head);
-			boolean identity = head.contentEncoding() == null || head.contentEncoding().isBlank();
-			if (bound >= 0 && identity && head.contentLength() != null && head.contentLength() > bound) {
-				unhealthy = true;
-				throw new IOException("Declared Content-Length " + head.contentLength() + " runs past the " + bound + " byte object answer for " + originPath);
-			}
-			if (!consumeBody(head, destination, writeOffset, chunks, null, take.tap(), false, take.limitBytes(), bound)) return false;
-			future.completeExceptionally(new IOException("Object exceeds the " + take.limitBytes() + " byte limit for " + originPath));
-			return true;
-		}
-
-		@Override
-		void deliver(ResponseHead head) throws IOException {
-			if (overLimit(head)) {
-				discardBody(head);
-				future.completeExceptionally(new IOException("Object exceeds the " + take.limitBytes() + " byte limit for " + originPath));
-				return;
-			}
-			if (head.status() == 206) {
-				// A 206 must resume exactly at the requested offset; a chunked encoded body has no length by design.
-				if (head.contentLength() == null && !head.chunked()) throw new IOException("HTTP 206 without Content-Length");
-				PartialResume.requireResumeStart(head.contentRange(), take.offset());
-				if (consumeAndComplete(head, take.writeAt())) return;
-				future.complete(destination);
-				return;
-			}
-			if (head.status() == 200) {
-				// A 200 ignoring Range: equal length is acceptable, shorter is broken, longer is the range-ignored
-				// verdict and is drained.
-				if (take.endInclusive() >= 0 && head.contentLength() != null) {
-					long sliceBytes = take.endInclusive() - take.offset() + 1;
-					if (head.contentLength() < sliceBytes) throw new IOException("Declared Content-Length " + head.contentLength() + " is shorter than the " + sliceBytes + " byte slice for " + originPath);
-					if (head.contentLength() > sliceBytes) {
-						discardBody(head);
-						future.completeExceptionally(new RangeIgnoredException(originPath));
-						return;
-					}
-					if (consumeAndComplete(head, take.writeAt())) return;
-					future.complete(destination);
-					return;
-				}
-				if (take.endInclusive() >= 0) {
-					// No declared length cannot be judged; draining would read the whole object, so the lane is spent.
-					unhealthy = true;
-					throw new RangeIgnoredException(originPath);
-				}
-				if (head.contentRange() == null && take.expectedSize() >= 0 && head.contentLength() != null && head.contentLength() != take.expectedSize()) {
-					discardBody(head);
-					future.completeExceptionally(new ObjectSizeMismatchException(head.contentLength(), take.expectedSize(), originPath));
-					return;
-				}
-				boolean resumed = take.offset() > 0 && head.contentRange() != null;
-				if (resumed) PartialResume.requireResumeStart(head.contentRange(), take.offset());
-				if (consumeAndComplete(head, take.writeAt())) return;
-				future.complete(destination);
-				return;
-			}
-			if (head.status() == 503 || head.status() == 429) {
-				// A throttled host's frame is discarded, so only this take fails; Retry-After drives the ladder's wait.
-				discardBody(head);
-				long retryAfterMillis = head.retryAfterSeconds() == null
-						? -1
-						: Math.min(Math.max(head.retryAfterSeconds(), 0), NETWORK_TIMEOUT.toSeconds()) * 1000L;
-				future.completeExceptionally(new HostThrottleException(head.status(), retryAfterMillis));
-				return;
-			}
+		if (head.status() != 200 && head.status() != 206) {
 			discardBody(head);
 			throw statusFailure(head, take.offset() > 0 || take.endInclusive() >= 0);
 		}
+		long sliceBytes = take.endInclusive() >= 0 ? take.endInclusive() - take.offset() + 1 : -1;
+		if (head.status() == 206) {
+			// A 206 must resume exactly at the requested offset; a chunked encoded body has no length by design.
+			if (head.contentLength() == null && !head.chunked()) throw new IOException("HTTP 206 without Content-Length");
+			PartialResume.requireResumeStart(head.contentRange(), take.offset());
+		} else if (sliceBytes >= 0) {
+			// A 200 ignoring Range: equal length is acceptable, shorter is broken, longer is the range-ignored
+			// verdict and is drained.
+			if (head.contentLength() == null) {
+				// No declared length cannot be judged; draining would read the whole object, so the lane is spent.
+				unhealthy = true;
+				throw new RangeIgnoredException(request.originPath);
+			}
+			if (head.contentLength() < sliceBytes)
+				throw new IOException("Declared Content-Length " + head.contentLength() + " is shorter than the " + sliceBytes + " byte slice for " + request.originPath);
+			if (head.contentLength() > sliceBytes) {
+				discardBody(head);
+				request.future.completeExceptionally(new RangeIgnoredException(request.originPath));
+				return;
+			}
+		} else if (head.contentRange() == null && take.expectedSize() >= 0 && head.contentLength() != null && head.contentLength() != take.expectedSize()) {
+			discardBody(head);
+			request.future.completeExceptionally(new ObjectSizeMismatchException(head.contentLength(), take.expectedSize(), request.originPath));
+			return;
+		}
+		if (head.status() == 200 && take.offset() > 0 && head.contentRange() != null) PartialResume.requireResumeStart(head.contentRange(), take.offset());
+		long bound = -1;
+		if (take.limitBytes() < 0) {
+			if (take.endInclusive() >= 0) bound = take.endInclusive() - take.offset() + 1;
+			else if (take.expectedSize() >= 0) bound = head.status() == 206 || head.contentRange() != null ? take.expectedSize() - take.offset() : take.expectedSize();
+		}
+		boolean identity = head.contentEncoding() == null || head.contentEncoding().isBlank();
+		if (bound >= 0 && identity && head.contentLength() != null && head.contentLength() > bound) {
+			unhealthy = true;
+			throw new IOException("Declared Content-Length " + head.contentLength() + " runs past the " + bound + " byte object answer for " + request.originPath);
+		}
+		if (consumeBody(head, request.destination, take.writeAt(), request.chunks, null, take.tap(), false, take.limitBytes(), bound))
+			request.future.completeExceptionally(new IOException("Object exceeds the " + take.limitBytes() + " byte limit for " + request.originPath));
+		else
+			request.future.complete(request.destination);
 	}
 
-	private final class DocumentRequest extends Pending<DocumentFetch> {
-		private final DocumentConditional conditional;
-		private final OutputStream tap;
+	private static String documentHeaders(DocumentConditional conditional) {
+		String ifNoneMatch = conditional == null ? null : conditional.ifNoneMatchValue();
+		return ifNoneMatch == null ? ACCEPT_ENCODING : "If-None-Match: " + ifNoneMatch + "\r\n" + ACCEPT_ENCODING;
+	}
 
-		DocumentRequest(String path, Path destination, DocumentConditional conditional, IntConsumer chunks, OutputStream tap) {
-			super(path, destination, chunks, WIRE_CHUNK_BYTES);
-			this.conditional = conditional;
-			this.tap = tap;
+	private void deliverDocument(Pending<DocumentFetch> request, DocumentConditional conditional, OutputStream tap, ResponseHead head) throws IOException {
+		String sha1Hex = conditional == null ? null : conditional.sha1Hex();
+		if (head.status() == 304) {
+			if (conditional == null || conditional.ifNoneMatchValue() == null) throw new IOException("HTTP 304 without a sent If-None-Match");
+			request.future.complete(new DocumentFetch(null, true, null));
+			return;
 		}
-
-		@Override
-		String headers() {
-			String ifNoneMatch = conditional == null ? null : conditional.ifNoneMatchValue();
-			return ifNoneMatch == null ? ACCEPT_ENCODING : "If-None-Match: " + ifNoneMatch + "\r\n" + ACCEPT_ENCODING;
+		if (head.status() == 200) {
+			MessageDigest hash = sha1Hex == null ? null : HashUtils.newSha1Digest();
+			consumeBody(head, request.destination, 0, request.chunks, hash, tap, true, -1L, -1L);
+			boolean unchanged = hash != null && HexFormat.of().formatHex(hash.digest()).equals(sha1Hex);
+			request.future.complete(new DocumentFetch(request.destination, unchanged, head.etag()));
+			return;
 		}
-
-		@Override
-		void deliver(ResponseHead head) throws IOException {
-			String sha1Hex = conditional == null ? null : conditional.sha1Hex();
-			if (head.status() == 304) {
-				if (conditional == null || conditional.ifNoneMatchValue() == null) throw new IOException("HTTP 304 without a sent If-None-Match");
-				future.complete(new DocumentFetch(null, true, null));
-				return;
-			}
-			if (head.status() == 200) {
-				if (sha1Hex == null) {
-					consumeBody(head, destination, 0, chunks, null, tap, true, -1L, -1L);
-					future.complete(new DocumentFetch(destination, false, head.etag()));
-					return;
-				}
-				MessageDigest hash = HashUtils.newSha1Digest();
-				consumeBody(head, destination, 0, chunks, hash, tap, true, -1L, -1L);
-				boolean unchanged = HexFormat.of().formatHex(hash.digest()).equals(sha1Hex);
-				future.complete(new DocumentFetch(destination, unchanged, head.etag()));
-				return;
-			}
-			discardBody(head);
-			future.completeExceptionally(statusFailure(head, false));
-		}
-
-		private boolean ifNoneMatchSent() {
-			return conditional == null || conditional.ifNoneMatchValue() == null;
-		}
+		discardBody(head);
+		request.future.completeExceptionally(statusFailure(head, false));
 	}
 
 	private static boolean isRedirect(ResponseHead head) {
@@ -567,9 +522,8 @@ class Connection implements AutoCloseable {
 			framed = in;
 			closeFramed = true;
 		}
-		String encoding = head.contentEncoding() == null ? "" : head.contentEncoding().trim().toLowerCase(Locale.ROOT);
-		WireCodec codec = WireCodec.negotiate(encoding);
-		if (codec == null && !encoding.isEmpty()) throw new IOException("Unsupported Content-Encoding: " + head.contentEncoding());
+		String encoding = head.contentEncoding();
+		WireCodec codec = WireCodec.responseCoding(encoding);
 		InputStream source = codec == null ? framed : codec.unwrap(framed);
 		LimitedBody limited = limitBytes >= 0 ? new LimitedBody(source, limitBytes, false) : null;
 		if (limited != null) source = limited;
@@ -689,15 +643,7 @@ class Connection implements AutoCloseable {
 		@Override
 		public int read(byte[] buffer, int offset, int length) throws IOException {
 			if (done) return -1;
-			if (chunkRemaining == 0) {
-				long size = parseChunkSize(HttpHead.readLine(in));
-				if (size == 0) {
-					consumeTrailers();
-					done = true;
-					return -1;
-				}
-				chunkRemaining = size;
-			}
+			if (chunkRemaining == 0 && !nextChunk()) return -1;
 			int read = in.read(buffer, offset, (int) Math.min(length, chunkRemaining));
 			if (read < 0) throw new IOException("Connection ended inside a chunked body");
 			chunkRemaining -= read;
@@ -705,18 +651,22 @@ class Connection implements AutoCloseable {
 			return read;
 		}
 
+		/** Advances to the next chunk; false once the terminal chunk and its trailers are consumed. */
+		private boolean nextChunk() throws IOException {
+			long size = parseChunkSize(HttpHead.readLine(in));
+			if (size == 0) {
+				consumeTrailers();
+				done = true;
+				return false;
+			}
+			chunkRemaining = size;
+			return true;
+		}
+
 		/** Consumes the rest of the frame after the decoder hit EOF, so the next head starts exactly behind it. */
 		void drainToFrameEnd() throws IOException {
 			while (!done) {
-				if (chunkRemaining == 0) {
-					long size = parseChunkSize(HttpHead.readLine(in));
-					if (size == 0) {
-						consumeTrailers();
-						done = true;
-						return;
-					}
-					chunkRemaining = size;
-				}
+				if (chunkRemaining == 0 && !nextChunk()) return;
 				long skipped = in.skip(chunkRemaining);
 				if (skipped <= 0) {
 					if (in.read() < 0) throw new IOException("Connection ended inside a chunked body");

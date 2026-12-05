@@ -200,40 +200,22 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 	}
 
 	private enum Policy {
-		WORKTREE {
-			boolean matches(CachedFile cached, FileFingerprint fingerprint) {
-				return statsMatch(cached, fingerprint);
-			}
+		WORKTREE(false, false), EDITABLE(true, false), IMMUTABLE(false, true);
 
-			boolean racy(CachedFile cached, FileFingerprint fingerprint) {
-				return isRacyTimestamp(cached, fingerprint);
-			}
-		},
-		EDITABLE {
-			boolean matches(CachedFile cached, FileFingerprint fingerprint) {
-				return statsMatch(cached, fingerprint);
-			}
+		private final boolean editable;
+		private final boolean immutable;
 
-			boolean racy(CachedFile cached, FileFingerprint fingerprint) {
-				return isRacyWorktree(cached, fingerprint);
-			}
-		},
-		IMMUTABLE {
-			boolean matches(CachedFile cached, FileFingerprint fingerprint) {
-				return immutableStatsMatch(cached, fingerprint);
-			}
+		Policy(boolean editable, boolean immutable) {
+			this.editable = editable;
+			this.immutable = immutable;
+		}
 
-			boolean racy(CachedFile cached, FileFingerprint fingerprint) {
-				return isRacyTimestamp(cached, fingerprint);
-			}
-		};
+		boolean matches(CachedFile cached, FileFingerprint fingerprint) {
+			return immutable ? immutableStatsMatch(cached, fingerprint) : statsMatch(cached, fingerprint);
+		}
 
-		abstract boolean matches(CachedFile cached, FileFingerprint fingerprint);
-
-		abstract boolean racy(CachedFile cached, FileFingerprint fingerprint);
-
-		boolean newestTimestamp() {
-			return this == EDITABLE;
+		boolean racy(CachedFile cached, FileFingerprint fingerprint) {
+			return editable ? isRacyWorktree(cached, fingerprint) : isRacyTimestamp(cached, fingerprint);
 		}
 	}
 
@@ -242,12 +224,26 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		String pathKey = absPath.toString();
 		synchronized (lock(pathKey)) {
 			FileFingerprint fingerprint = snapshot.fingerprint();
-			CachedFile cached = readRecord(pathKey);
-			if (policy.matches(cached, fingerprint) && !policy.racy(cached, fingerprint)) return cached.contentHash();
+			CachedFile cached = validRecord(pathKey, fingerprint, policy);
+			if (cached != null) return cached.contentHash();
 			ComputedHash computed = computeStableHash(absPath, fingerprint);
 			if (computed == null) return null;
 			return publishComputed(pathKey, computed, policy);
 		}
+	}
+
+	private CachedFile validRecord(String pathKey, FileFingerprint fingerprint, Policy policy) {
+		CachedFile cached = readRecord(pathKey);
+		return policy.matches(cached, fingerprint) && !policy.racy(cached, fingerprint) ? cached : null;
+	}
+
+	private static CachedFile withMurmur(CachedFile cached, String murmur) {
+		return new CachedFile(cached.path(), cached.contentHash(), cached.lastModifiedNanos(), cached.creationTimeNanos(), cached.changeTimeNanos(), cached.size(), cached.fileKey(), cached.validatedAtNanos(), murmur);
+	}
+
+	private CachedFile record(String pathKey, String hash, FileFingerprint fingerprint, long racyReference, String murmur) {
+		return new CachedFile(pathKey, hash, fingerprint.lastModifiedNanos(), fingerprint.creationTimeNanos(), fingerprint.changeTimeNanos(), fingerprint.size(), fingerprint.fileKey(),
+				validatedAt(racyReference), murmur);
 	}
 
 	/**
@@ -259,9 +255,8 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		FileFingerprint stableFingerprint = computed.fingerprint();
 		CachedFile previous = hotRecord(pathKey);
 		boolean sameHash = previous != null && Objects.equals(previous.contentHash(), computed.hash());
-		long racyReference = policy.newestTimestamp() ? newestTimestampNanos(stableFingerprint) : stableFingerprint.lastModifiedNanos();
-		CachedFile record = new CachedFile(pathKey, computed.hash(), stableFingerprint.lastModifiedNanos(), stableFingerprint.creationTimeNanos(), stableFingerprint.changeTimeNanos(), stableFingerprint.size(),
-				stableFingerprint.fileKey(), validatedAt(racyReference), sameHash ? previous.murmur() : null);
+		long racyReference = policy.editable ? newestTimestampNanos(stableFingerprint) : stableFingerprint.lastModifiedNanos();
+		CachedFile record = record(pathKey, computed.hash(), stableFingerprint, racyReference, sameHash ? previous.murmur() : null);
 		if (sameHash && policy.matches(previous, stableFingerprint) && (!policy.racy(previous, stableFingerprint) || policy.racy(record, stableFingerprint)))
 			putHotOnly(pathKey, record);
 		else
@@ -277,29 +272,22 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 			CachedFile cached = readRecord(pathKey);
 			if (cached == null || !statsMatch(cached, statSnapshot(absPath).fingerprint())) throw new IOException("Cannot attach a computed murmur without a stable hash record: " + absPath);
 			if (cached.murmur() != null) return;
-			writeRecord(pathKey, new CachedFile(cached.path(), cached.contentHash(), cached.lastModifiedNanos(), cached.creationTimeNanos(), cached.changeTimeNanos(), cached.size(), cached.fileKey(),
-					cached.validatedAtNanos(), murmur));
+			writeRecord(pathKey, withMurmur(cached, murmur));
 		}
 	}
 
 	public String getOrComputeMurmur(Path file) throws IOException {
 		Path absPath = file.toAbsolutePath().normalize();
+		resolve(absPath, statSnapshot(absPath), Policy.WORKTREE);
 		String pathKey = absPath.toString();
 		synchronized (lock(pathKey)) {
 			FileFingerprint fingerprint = statSnapshot(absPath).fingerprint();
 			CachedFile cached = readRecord(pathKey);
-			if (!statsMatch(cached, fingerprint)) {
-				resolve(absPath, statSnapshot(absPath), Policy.WORKTREE);
-				cached = readRecord(pathKey);
-				if (!statsMatch(cached, statSnapshot(absPath).fingerprint()))
-					throw new IOException("Cannot obtain a stable hash record for murmur: " + absPath);
-			}
+			if (!statsMatch(cached, fingerprint)) throw new IOException("Cannot obtain a stable hash record for murmur: " + absPath);
 			if (cached.murmur() != null) return cached.murmur();
 			String murmur = HashUtils.getCurseforgeMurmurHash(absPath);
 			if (murmur == null) throw new IOException("CurseForge murmur calculation returned null: " + absPath);
-			CachedFile updated = new CachedFile(cached.path(), cached.contentHash(), cached.lastModifiedNanos(), cached.creationTimeNanos(), cached.changeTimeNanos(), cached.size(), cached.fileKey(),
-					cached.validatedAtNanos(), murmur);
-			writeRecord(pathKey, updated);
+			writeRecord(pathKey, withMurmur(cached, murmur));
 			return murmur;
 		}
 	}
@@ -325,10 +313,8 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		if (snapshot == null || !snapshot.isTrackedRegularFile()) return null;
 		String pathKey = file.toAbsolutePath().normalize().toString();
 		synchronized (lock(pathKey)) {
-			CachedFile cached = readRecord(pathKey);
-			FileFingerprint fingerprint = snapshot.fingerprint();
-			if (policy.matches(cached, fingerprint) && !policy.racy(cached, fingerprint)) return cached.contentHash();
-			return null;
+			CachedFile cached = validRecord(pathKey, snapshot.fingerprint(), policy);
+			return cached == null ? null : cached.contentHash();
 		}
 	}
 
@@ -345,8 +331,7 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		String pathKey = absPath.toString();
 		FileFingerprint fp = snapshot.fingerprint();
 		synchronized (lock(pathKey)) {
-			writeRecord(pathKey, new CachedFile(pathKey, HashUtils.normalizeSha1(sha1), fp.lastModifiedNanos(), fp.creationTimeNanos(), fp.changeTimeNanos(), fp.size(), fp.fileKey(),
-					validatedAt(fp.lastModifiedNanos()), null));
+			writeRecord(pathKey, record(pathKey, HashUtils.normalizeSha1(sha1), fp, fp.lastModifiedNanos(), null));
 		}
 	}
 
@@ -671,9 +656,7 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		synchronized (lock(pathKey)) {
 			CachedFile previous = readRecord(pathKey);
 			String storedMurmur = murmur != null ? murmur : previous != null && Objects.equals(previous.contentHash(), hash) ? previous.murmur() : null;
-			CachedFile record = new CachedFile(pathKey, hash, fingerprint.lastModifiedNanos(), fingerprint.creationTimeNanos(), fingerprint.changeTimeNanos(), fingerprint.size(), fingerprint.fileKey(),
-					validatedAt(fingerprint.lastModifiedNanos()), storedMurmur);
-			writeRecord(pathKey, record);
+			writeRecord(pathKey, record(pathKey, hash, fingerprint, fingerprint.lastModifiedNanos(), storedMurmur));
 		}
 	}
 
@@ -697,8 +680,7 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 			synchronized (lock(pathKey)) {
 				CachedFile previous = noPreviousRecord.contains(absPath) ? null : readRecord(pathKey);
 				String storedMurmur = previous != null && Objects.equals(previous.contentHash(), entry.getValue()) ? previous.murmur() : null;
-				records.put(pathKey, new CachedFile(pathKey, entry.getValue(), fingerprint.lastModifiedNanos(), fingerprint.creationTimeNanos(), fingerprint.changeTimeNanos(), fingerprint.size(),
-						fingerprint.fileKey(), validatedAt(fingerprint.lastModifiedNanos()), storedMurmur));
+				records.put(pathKey, record(pathKey, entry.getValue(), fingerprint, fingerprint.lastModifiedNanos(), storedMurmur));
 			}
 		}
 		writeRecords(records);

@@ -58,16 +58,8 @@ public final class DataRootResolver {
 			return root.resolve("host-validators.json").normalize();
 		}
 
-		public Path legacyFileCacheDirectory() {
-			return root.resolve("file-cache").normalize();
-		}
-
-		public Path legacyModCacheDirectory() {
-			return root.resolve("mod-cache").normalize();
-		}
-
-		public Path legacyPlatformCacheDirectory() {
-			return root.resolve("platform-cache").normalize();
+		public List<Path> legacyCacheDirectories() {
+			return List.of(root.resolve("file-cache").normalize(), root.resolve("mod-cache").normalize(), root.resolve("platform-cache").normalize());
 		}
 
 		public Path packsDirectory() {
@@ -217,23 +209,18 @@ public final class DataRootResolver {
 	}
 
 	private static Path configuredRoot(Path gameRoot) {
-		String value = firstNonBlank(System.getProperty(StoragePaths.DATA_ROOT_PROPERTY), System.getenv(StoragePaths.DATA_ROOT_ENV));
+		String property = System.getProperty(StoragePaths.DATA_ROOT_PROPERTY);
+		String env = System.getenv(StoragePaths.DATA_ROOT_ENV);
+		String value = property != null && !property.isBlank() ? property : env != null && !env.isBlank() ? env : null;
 		if (value == null) return null;
 		Path configured = Path.of(value);
 		return (configured.isAbsolute() ? configured : gameRoot.resolve(configured)).toAbsolutePath().normalize();
 	}
 
-	private static String firstNonBlank(String property, String env) {
-		if (property != null && !property.isBlank()) return property;
-		if (env != null && !env.isBlank()) return env;
-		return null;
-	}
-
 	/** Identifies a game installation across symlink aliases without trusting a user-controlled path string. */
 	private static String computeOwnerIdentity(Path gameRoot) throws IOException {
-		Path realRoot = gameRoot.toRealPath();
-		Object fileKey = Files.readAttributes(realRoot, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).fileKey();
-		return HashUtils.sha1(fileKey == null ? "real-path\n" + realRoot : "file-key\n" + fileKey);
+		Object fileKey = Files.readAttributes(gameRoot, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).fileKey();
+		return HashUtils.sha1(fileKey == null ? "real-path\n" + gameRoot : "file-key\n" + fileKey);
 	}
 
 	/** Returns null when the root is usable, otherwise a one-line reason it is not. */
@@ -257,7 +244,7 @@ public final class DataRootResolver {
 	}
 
 	private static void sweepLegacyCacheDirectories(Layout layout) {
-		for (Path legacy : List.of(layout.legacyFileCacheDirectory(), layout.legacyModCacheDirectory(), layout.legacyPlatformCacheDirectory())) {
+		for (Path legacy : layout.legacyCacheDirectories()) {
 			if (!Files.isDirectory(legacy, LinkOption.NOFOLLOW_LINKS)) continue;
 			try {
 				FileTrees.delete(legacy);

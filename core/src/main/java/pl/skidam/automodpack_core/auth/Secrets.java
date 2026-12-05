@@ -3,6 +3,7 @@ package pl.skidam.automodpack_core.auth;
 import java.net.SocketAddress;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.Arrays;
 import java.util.Base64;
 
 import org.apache.logging.log4j.LogManager;
@@ -55,23 +56,19 @@ public class Secrets {
 		} catch (IllegalArgumentException e) {
 			throw new IllegalArgumentException("Bootstrap secret is not valid Base64URL", e);
 		}
-		if (bytes.length != BYTE_LENGTH) throw new IllegalArgumentException("Bootstrap secret must be " + BYTE_LENGTH + " bytes");
-		if (isZeroed(bytes)) throw new IllegalArgumentException("Bootstrap secret cannot be the anonymous secret");
+		if (bytes.length != BYTE_LENGTH || isZeroed(bytes)) throw new IllegalArgumentException("Bootstrap secret must be " + BYTE_LENGTH + " non-zero bytes");
 		return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
 	}
 
 	private static boolean isZeroed(byte[] bytes) {
-		for (byte value : bytes) if (value != 0) return false;
-		return true;
+		return Arrays.equals(bytes, new byte[bytes.length]);
 	}
 
 	private static boolean isProvisioningSecret(String secretStr) {
 		String expected = ProvisioningSecretStore.get();
 		if (expected == null || expected.isBlank() || secretStr == null || secretStr.isBlank()) return false;
 		try {
-			byte[] presented = Base64.getUrlDecoder().decode(secretStr);
-			byte[] configured = Base64.getUrlDecoder().decode(expected);
-			return presented.length == BYTE_LENGTH && configured.length == BYTE_LENGTH && MessageDigest.isEqual(presented, configured);
+			return MessageDigest.isEqual(Base64.getUrlDecoder().decode(secretStr), Base64.getUrlDecoder().decode(expected));
 		} catch (IllegalArgumentException e) {
 			return false;
 		}

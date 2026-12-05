@@ -34,13 +34,11 @@ public final class PlatformSideVerdicts {
 		if (modJars.isEmpty()) return Map.of();
 		try (PlatformCache cache = PlatformCache.open(cacheDirectory)) {
 			askModrinth(cache, modJars);
-			Map<String, PlatformCache.Record> records = cache.getAll(modJars);
 			Map<String, String> reasons = new HashMap<>();
-			for (String sha1 : modJars) {
-				PlatformCache.Record record = records.get(sha1);
-				String reason = record == null ? null : record.clientExclusionReason();
+			cache.getAll(modJars).forEach((sha1, record) -> {
+				String reason = record.clientExclusionReason();
 				if (reason != null) reasons.put(sha1, reason);
-			}
+			});
 			return reasons;
 		} catch (IOException | UncheckedIOException e) {
 			LOGGER.error("The platform cache at {} could not be read, so no mod jar among {} carries a client-side verdict", cacheDirectory, modJars.size(), e);

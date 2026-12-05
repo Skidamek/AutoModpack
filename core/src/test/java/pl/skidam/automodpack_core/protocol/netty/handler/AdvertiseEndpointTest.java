@@ -31,6 +31,8 @@ import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.config.WireJsons;
 import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
+import pl.skidam.automodpack_core.modpack.group.GroupManifest;
+import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.host.HostAdvertisement;
 import pl.skidam.automodpack_core.protocol.ModpackConnectionMode;
@@ -53,15 +55,19 @@ class AdvertiseEndpointTest {
 			GenerationJsons.HeadDocumentFields head = new GenerationJsons.HeadDocumentFields();
 			head.contentToken = "gen-1";
 			head.policy = new ModpackJsons.CompleteModpackContentFields();
-			head.policy.modpackId = "test-pack";
+			head.policy.modpackId = "testpk1";
 			head.policy.modpackName = "Test Pack";
 			head.policy.mcVersion = "1.21.1";
 			head.policy.loader = "fabric";
 			head.policy.loaderVersion = "0.16.10";
+			ModpackJsons.CompleteModpackContentFields.ModpackGroupFields core = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
+			core.selection = GroupSelectionMode.REQUIRED;
+			core.files = Map.of();
+			head.policy.groups = Map.of("core", core);
 			Files.writeString(headFile, ConfigTools.GSON.toJson(head), StandardCharsets.UTF_8);
 
 			NettyServer server = new NettyServer();
-			server.replacePaths(new GenerationHosting(Map.of(GenerationHosting.HEAD_DOCUMENT_KEY, headFile)));
+			server.replacePaths(hosting(headFile, head.policy, head.contentToken));
 
 			EmbeddedChannel channel = new EmbeddedChannel(new HttpContractHandler(server, Runnable::run, true));
 			channel.writeInbound(Unpooled.copiedBuffer("GET /advertise HTTP/1.1\r\nHost: localhost\r\n\r\n", StandardCharsets.UTF_8));
@@ -71,7 +77,7 @@ class AdvertiseEndpointTest {
 			WireJsons.AdvertiseFields parsed = WireJsons.AdvertiseFields.fromJson(body);
 			assertEquals(WireJsons.WIRE_CONTRACT_VERSION, parsed.v);
 			assertNotNull(parsed.pack);
-			assertEquals("test-pack", parsed.pack.id);
+			assertEquals("testpk1", parsed.pack.id);
 			assertEquals("Test Pack", parsed.pack.name);
 			assertEquals("1.21.1", parsed.target.mc);
 
@@ -127,15 +133,16 @@ class AdvertiseEndpointTest {
 			groups.put("optional", opt);
 			head.policy.groups = groups;
 			Files.writeString(headFile, ConfigTools.GSON.toJson(head), StandardCharsets.UTF_8);
+			GenerationHosting variant = hosting(headFile, head.policy, head.contentToken);
 
-			WireJsons.AdvertiseFields ad = HostAdvertisement.build(new GenerationHosting(Map.of(GenerationHosting.HEAD_DOCUMENT_KEY, headFile)), null);
+			WireJsons.AdvertiseFields ad = HostAdvertisement.build(variant, null);
 			assertNotNull(ad.pack);
 			assertNotNull(ad.route);
 			assertEquals(1, ad.pack.files);
 			assertEquals(100L, ad.pack.bytes);
 
 			cfg.modpackHost = false;
-			WireJsons.AdvertiseFields noHost = HostAdvertisement.build(new GenerationHosting(Map.of(GenerationHosting.HEAD_DOCUMENT_KEY, headFile)), null);
+			WireJsons.AdvertiseFields noHost = HostAdvertisement.build(variant, null);
 			assertNull(noHost.route);
 
 			// Files-only pack (advertise-versions-to-sync: false) must leave target null rather than synthesizing one.
@@ -143,7 +150,7 @@ class AdvertiseEndpointTest {
 			head.policy.loader = null;
 			head.policy.loaderVersion = null;
 			Files.writeString(headFile, ConfigTools.GSON.toJson(head), StandardCharsets.UTF_8);
-			WireJsons.AdvertiseFields filesOnly = HostAdvertisement.build(new GenerationHosting(Map.of(GenerationHosting.HEAD_DOCUMENT_KEY, headFile)), null);
+			WireJsons.AdvertiseFields filesOnly = HostAdvertisement.build(hosting(headFile, head.policy, head.contentToken), null);
 			assertNull(filesOnly.target);
 		} finally {
 			ServerConfigStore.install(prev);
@@ -166,6 +173,11 @@ class AdvertiseEndpointTest {
 
 		assertThrows(IllegalArgumentException.class,
 				() -> AdvertiseFetcher.resolveAdvertisedConnection(origin, origin, null, new WireJsons.RouteFields(ModpackConnectionMode.HTTP, "cdn.example.com", 70000)));
+	}
+
+	private static GenerationHosting hosting(Path headFile, ModpackJsons.CompleteModpackContentFields policy, String contentToken) {
+		GroupManifest manifest = GroupManifestValidator.validate(policy);
+		return new GenerationHosting(Map.of(GenerationHosting.HEAD_DOCUMENT_KEY, headFile), new GenerationHosting.HostedCatalogue(manifest, contentToken));
 	}
 
 	private static String readAllOutbound(EmbeddedChannel channel) {

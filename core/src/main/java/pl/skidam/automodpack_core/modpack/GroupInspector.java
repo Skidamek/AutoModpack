@@ -66,7 +66,6 @@ public final class GroupInspector {
 		return lines;
 	}
 
-	/** The detail view of one group, or empty when neither the config nor the published manifest knows the id. */
 	public static Optional<List<String>> detail(ServerConfigJsons.ModpackFields modpack, String groupId, GroupManifest published, Path groupRoot) {
 		ServerConfigJsons.GroupDeclaration declaration = modpack != null && modpack.groups != null ? modpack.groups.get(groupId) : null;
 		GroupManifest.Group publishedGroup = publishedGroups(published).get(groupId);
@@ -107,7 +106,6 @@ public final class GroupInspector {
 		return Optional.of(lines);
 	}
 
-	/** Declares one folder, or every undeclared non-empty folder, under {@code groupRoot} in {@code serverConfigFile}. */
 	public static ImportResult importFolders(Path serverConfigFile, Path groupRoot, ServerConfigJsons.ModpackFields modpack, String singleFolder) throws IOException {
 		List<String> imported = new ArrayList<>();
 		List<String> skipped = new ArrayList<>();

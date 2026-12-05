@@ -27,6 +27,7 @@ import pl.skidam.automodpack_core.utils.BoundedFanOut;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.ForceProfile;
+import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.ImmutableFiles;
 import pl.skidam.automodpack_core.utils.Threads;
 import pl.skidam.automodpack_core.utils.VerifiedFileTransfer;
@@ -47,18 +48,16 @@ final class ObjectBatch {
 		final String sha1;
 		final long size;
 		final Path file;
-		final Path sliceDirectory;
 		final QueuedDownload task;
 		/** Written by the force thread, read by its owner after the pool drained. */
 		Throwable failure;
 		/** Only a forced object may publish. */
 		boolean forced;
 
-		Held(String sha1, long size, Path file, Path sliceDirectory, QueuedDownload task) {
+		Held(String sha1, long size, Path file, QueuedDownload task) {
 			this.sha1 = sha1;
 			this.size = size;
 			this.file = file;
-			this.sliceDirectory = sliceDirectory;
 			this.task = task;
 		}
 	}
@@ -82,6 +81,7 @@ final class ObjectBatch {
 
 	private final Probe probe;
 	private final DataRootResolver.Layout dataLayout;
+	private final Path stagingDirectory;
 	private final boolean asynchronous;
 	// Guards the held ledger, the closed flag, and pump submission, so closing admission cannot race a producer's hold.
 	private final Object admission = new Object();
@@ -98,26 +98,22 @@ final class ObjectBatch {
 	private boolean forcePoolClosed;
 	private boolean forcePoolFailed;
 
-	static ObjectBatch asynchronous(DataRootResolver.Layout layout) {
-		Objects.requireNonNull(layout, "layout");
-		return new ObjectBatch(layout, (step, path) -> {}, true);
+	static ObjectBatch asynchronous(DataRootResolver.Layout layout, Path stagingDirectory) {
+		return new ObjectBatch(layout, stagingDirectory, (step, path) -> {}, true);
 	}
 
 	ObjectBatch(DataRootResolver.Layout layout) {
-		this(layout, (step, path) -> {});
+		this(layout, layout.stagingDirectory(), (step, path) -> {}, false);
 	}
 
 	ObjectBatch(DataRootResolver.Layout layout, Probe probe) {
-		Objects.requireNonNull(layout, "layout");
-		Objects.requireNonNull(probe, "probe");
-		this.dataLayout = layout;
-		this.probe = probe;
-		this.asynchronous = false;
+		this(layout, layout.stagingDirectory(), probe, false);
 	}
 
-	private ObjectBatch(DataRootResolver.Layout layout, Probe probe, boolean asynchronous) {
-		this.dataLayout = layout;
-		this.probe = probe;
+	private ObjectBatch(DataRootResolver.Layout layout, Path stagingDirectory, Probe probe, boolean asynchronous) {
+		this.dataLayout = Objects.requireNonNull(layout, "layout");
+		this.stagingDirectory = Objects.requireNonNull(stagingDirectory, "stagingDirectory");
+		this.probe = Objects.requireNonNull(probe, "probe");
 		this.asynchronous = asynchronous;
 	}
 
@@ -149,6 +145,95 @@ final class ObjectBatch {
 
 	boolean holds(Path file) {
 		return owned.contains(file);
+	}
+
+	/** Creates the task's slice directory {@code staging/<sha1>/}; null with the failure recorded means the attempt cannot start. */
+	Path preparePartial(QueuedDownload task) {
+		try {
+			if (task.partialFile == null) {
+				task.partialFile = PartialResume.directory(stagingDirectory, task.sha1);
+				Files.createDirectories(task.partialFile);
+			}
+			return task.partialFile;
+		} catch (IOException e) {
+			task.lastFailureCategory = DownloadManager.FailureCategory.LOCAL_STORAGE;
+			LOGGER.warn("Failed to create temporary CAS object {}", task.sha1, e);
+			return null;
+		}
+	}
+
+	/**
+	 * Verifies the finished slices and swaps them into the CAS store; false with the failure recorded means the download is
+	 * retried. A one-tile object is moved to a private name and published as is, a larger one is hashed while it is stitched,
+	 * so either way the bytes are written once more at most and read exactly once before they are published.
+	 */
+	boolean promote(QueuedDownload task, Path partial) {
+		Path assembled = PartialResume.newHeldFile(partial);
+		boolean heldHere = false;
+		try {
+			String hashed;
+			if (PartialResume.adoptSoleTile(partial, assembled, task.fileSize)) {
+				hashed = HashUtils.hashFile(assembled);
+			} else {
+				hashed = PartialResume.assembleHashing(partial, assembled, task.fileSize);
+			}
+			VerifiedFileTransfer.requireHashed(assembled, task.fileSize, task.sha1, hashed);
+			PartialResume.deleteTiles(partial, task.fileSize);
+			hold(new Held(task.sha1, task.fileSize, assembled, task));
+			heldHere = true;
+			// The batch owns the slice directory from here: it deletes it once the object is durable in the store.
+			task.partialFile = null;
+		} catch (VerifiedFileTransfer.VerificationMismatchException e) {
+			task.lastFailureCategory = DownloadManager.FailureCategory.REMOTE_SOURCE;
+			LOGGER.warn("Size or hash mismatch for downloaded file {}", task.name);
+			deletePartial(task);
+			return false;
+		} catch (IOException e) {
+			task.lastFailureCategory = DownloadManager.FailureCategory.LOCAL_STORAGE;
+			LOGGER.warn("Failed to persist verified CAS object {}", task.name, e);
+			deletePartial(task);
+			return false;
+		} finally {
+			if (!heldHere) try {
+				ImmutableFiles.deleteIfExists(assembled);
+			} catch (IOException ignored) {
+			}
+		}
+		deletePartial(task);
+		task.lastFailureCategory = DownloadManager.FailureCategory.UNKNOWN;
+		return true;
+	}
+
+	/**
+	 * Holds an object an earlier run verified but may have lost to a power cut before its sync, so this run's batch
+	 * publishes it with everything else. The held bytes are untrusted, so they are hashed again; true means the batch
+	 * now owns them.
+	 */
+	boolean adoptHeld(QueuedDownload task) {
+		Path directory = PartialResume.directory(stagingDirectory, task.sha1);
+		try {
+			for (Path heldFile : PartialResume.heldFiles(directory)) {
+				if (holds(heldFile)) continue;
+				try {
+					VerifiedFileTransfer.requireHashed(heldFile, task.fileSize, task.sha1, HashUtils.hashFile(heldFile));
+					hold(new Held(task.sha1, task.fileSize, heldFile, task));
+					return true;
+				} catch (VerifiedFileTransfer.VerificationMismatchException torn) {
+					LOGGER.info("Dropping a held copy of {} that did not survive to its sync", task.name);
+					ImmutableFiles.deleteIfExists(heldFile);
+				}
+			}
+		} catch (IOException e) {
+			LOGGER.debug("Could not adopt a held copy of {}; downloading it again", task.name, e);
+		}
+		return false;
+	}
+
+	/** Deletes the task's slice directory; the next attempt, if any, starts from zero. */
+	static void deletePartial(QueuedDownload task) {
+		if (task.partialFile == null) return;
+		PartialResume.delete(task.partialFile);
+		task.partialFile = null;
 	}
 
 	/** Closes async admission without interrupting native force IO; the pump still attempts everything it already accepted. */
@@ -238,10 +323,9 @@ final class ObjectBatch {
 
 	/** A pump attempt fails only its own item: the failure is logged where it is captured because a cancelled run never reads it. */
 	private void attemptForce(Held held) {
-		held.failure = null;
 		try {
-			forceHeld(held.file);
-			held.forced = true;
+			forceAtJoin(held);
+			if (held.failure != null) LOGGER.warn("Force of {} failed", held.file, held.failure);
 		} catch (Throwable failure) {
 			LOGGER.warn("Force of {} failed", held.file, failure);
 			held.failure = failure;
@@ -306,8 +390,9 @@ final class ObjectBatch {
 				fail(object, failed, e);
 			}
 		}
+		fanOut("AutoModpackCasDirForce", List.copyOf(byDirectory.keySet()), this::forceDirectory);
 		List<Held> durable = new ArrayList<>(forced.size());
-		forceDirectories(byDirectory, durable);
+		for (List<Held> objects : byDirectory.values()) durable.addAll(objects);
 		if (!durable.isEmpty()) {
 			Map<Path, String> records = new LinkedHashMap<>(durable.size());
 			for (Held object : durable) {
@@ -349,11 +434,6 @@ final class ObjectBatch {
 		if (enforcementWorks == null) forceAtJoin(unforced.get(0));
 		List<Held> remaining = unforced.stream().filter(held -> !held.forced && !terminal(held.failure)).toList();
 		fanOut("AutoModpackJoinForce", remaining, this::forceAtJoin);
-	}
-
-	private void forceDirectories(Map<Path, List<Held>> byDirectory, List<Held> durable) {
-		fanOut("AutoModpackCasDirForce", List.copyOf(byDirectory.keySet()), this::forceDirectory);
-		for (List<Held> objects : byDirectory.values()) durable.addAll(objects);
 	}
 
 	private <T> void fanOut(String name, List<T> items, Consumer<T> action) {
@@ -410,6 +490,6 @@ final class ObjectBatch {
 			ImmutableFiles.deleteIfExists(object.file);
 		} catch (IOException ignored) {
 		}
-		PartialResume.delete(object.sliceDirectory);
+		PartialResume.delete(object.file.getParent());
 	}
 }

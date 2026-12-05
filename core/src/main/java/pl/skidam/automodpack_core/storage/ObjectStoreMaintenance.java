@@ -6,6 +6,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -30,10 +31,6 @@ public final class ObjectStoreMaintenance {
 	public record FileTotals(long count, long bytes) {
 		public FileTotals {
 			if (count < 0 || bytes < 0) throw new IllegalArgumentException("File totals cannot be negative");
-		}
-
-		public FileTotals plus(FileTotals other) throws IOException {
-			return new FileTotals(addExact(count, other.count, "object store file count"), addExact(bytes, other.bytes, "object store bytes"));
 		}
 	}
 
@@ -77,11 +74,7 @@ public final class ObjectStoreMaintenance {
 			if (previous != null && previous == -1 && size >= 0) sizes.put(normalized, size);
 		}
 
-		/** Records an additional expected size discovered while verifying, with the same conflict rules. */
-		public void addExpectedSize(String hash, long expectedSize) throws IOException {
-			add(hash, expectedSize, "verified reference");
-		}
-
+		/** Records an expected size discovered while verifying, with the same conflict rules. */
 		public Set<String> hashes() {
 			return Set.copyOf(sizes.keySet());
 		}
@@ -135,7 +128,7 @@ public final class ObjectStoreMaintenance {
 			if (!HashUtils.isSha1(pin)) throw new IOException("Invalid " + description + " hash: " + pin);
 			result.add(HashUtils.normalizeSha1(pin));
 		}
-		return Set.copyOf(result);
+		return Collections.unmodifiableNavigableSet(result);
 	}
 
 	/**

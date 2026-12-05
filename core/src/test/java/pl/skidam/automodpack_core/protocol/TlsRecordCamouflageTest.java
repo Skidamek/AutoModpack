@@ -34,8 +34,8 @@ class TlsRecordCamouflageTest {
 		TlsRecordCamouflage.Pair server = TlsRecordCamouflage.create(transportSecret, false);
 
 		ByteBuffer wire = ByteBuffer.allocate(records.length);
-		client.outbound().encode(ByteBuffer.wrap(records, 0, 3), wire);
-		client.outbound().encode(ByteBuffer.wrap(records, 3, records.length - 3), wire);
+		client.outbound().transform(ByteBuffer.wrap(records, 0, 3), wire, true);
+		client.outbound().transform(ByteBuffer.wrap(records, 3, records.length - 3), wire, true);
 		wire.flip();
 
 		assertEquals(records.length, wire.remaining(), "camouflage must add zero framing bytes");
@@ -47,8 +47,8 @@ class TlsRecordCamouflageTest {
 
 		byte[] wireBytes = Arrays.copyOfRange(wire.array(), 0, wire.limit());
 		ByteBuffer plain = ByteBuffer.allocate(records.length);
-		server.inbound().decode(ByteBuffer.wrap(wireBytes, 0, 4), plain);
-		server.inbound().decode(ByteBuffer.wrap(wireBytes, 4, wireBytes.length - 4), plain);
+		server.inbound().transform(ByteBuffer.wrap(wireBytes, 0, 4), plain, false);
+		server.inbound().transform(ByteBuffer.wrap(wireBytes, 4, wireBytes.length - 4), plain, false);
 		plain.flip();
 		byte[] roundTrip = new byte[plain.remaining()];
 		plain.get(roundTrip);
@@ -64,15 +64,15 @@ class TlsRecordCamouflageTest {
 		TlsRecordCamouflage.Pair server = TlsRecordCamouflage.create(transportSecret, false);
 
 		ByteBuffer wire = ByteBuffer.allocate(record.length);
-		client.outbound().encode(ByteBuffer.wrap(record), wire);
+		client.outbound().transform(ByteBuffer.wrap(record), wire, true);
 		wire.flip();
 		byte[] corrupted = Arrays.copyOfRange(wire.array(), 0, wire.limit());
 		corrupted[0] ^= 0x40;
 
-		assertThrows(IOException.class, () -> server.inbound().decode(ByteBuffer.wrap(corrupted), ByteBuffer.allocate(corrupted.length)));
+		assertThrows(IOException.class, () -> server.inbound().transform(ByteBuffer.wrap(corrupted), ByteBuffer.allocate(corrupted.length), false));
 
 		int tooLarge = TlsRecordCamouflage.MAX_RECORD_LENGTH + 1;
 		byte[] oversized = {0x17, 0x03, 0x03, (byte) (tooLarge >>> 8), (byte) tooLarge};
-		assertThrows(IOException.class, () -> client.outbound().encode(ByteBuffer.wrap(oversized), ByteBuffer.allocate(oversized.length)));
+		assertThrows(IOException.class, () -> client.outbound().transform(ByteBuffer.wrap(oversized), ByteBuffer.allocate(oversized.length), true));
 	}
 }

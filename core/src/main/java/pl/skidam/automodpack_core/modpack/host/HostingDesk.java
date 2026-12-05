@@ -27,7 +27,6 @@ public final class HostingDesk {
 	public record Generated(String modpackId, String name, String contentToken) {}
 
 	public record Overview(HostSource nextSource, Optional<Generated> generated, List<JournalEntry> history, String fingerprint) {
-		/** The suffix that lets a joiner pin this host on first contact, or null before the certificate exists. */
 		public String pinSuffix() {
 			return fingerprint == null ? null : "#amp1=" + fingerprint;
 		}

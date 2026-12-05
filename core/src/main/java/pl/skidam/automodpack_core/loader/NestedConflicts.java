@@ -57,10 +57,8 @@ public final class NestedConflicts {
 		}
 	}
 
-	/** A standard root jar: its game-directory logical path plus its inspected tree of nested mods. */
 	public record StandardRoot(String logicalPath, FileInspection.Mod mod) {}
 
-	/** One materialized pack root jar: the game-directory logical path it ships at plus its inspected tree rooted at its readable jar. */
 	public record PackRoot(String logicalPath, FileInspection.Mod tree) {}
 
 	/**
@@ -201,7 +199,6 @@ public final class NestedConflicts {
 			return providedByStandards.contains(id) || providedByForceCopy.contains(id) || emittedIds.contains(id);
 		}
 
-		/** Records {@code node} as an emitted candidate carrying {@code colliders} and takes its ids. */
 		private void emit(Node node, List<Collider> colliders) {
 			FileInspection.Mod mod = node.mod;
 			candidates.add(new Candidate(mod, node.entryName, source(node), colliders));
@@ -299,7 +296,6 @@ public final class NestedConflicts {
 			}
 		}
 
-		/** Adds {@code root} as a collider on the already-emitted candidate claiming {@code id}, deduplicated by path. */
 		private void claimDependent(String id, StandardRoot root) {
 			if (root.mod().hash() == null) return;
 			for (int index = 0; index < candidates.size(); index++) {

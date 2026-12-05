@@ -67,11 +67,11 @@ class ReviewSessionTest {
 	void welcomeOpensTheReviewAndConfirmDrainsToCancelledWhenPreparationCannotRun() throws Exception {
 		Harness harness = harness(false);
 
-		harness.review().beginFirstInstallReview();
+		harness.updater().beginFirstInstallReview();
 
 		assertTrue(harness.actions().reviewActive().getAsBoolean());
 		assertFalse(harness.actions().reviewClosed().getAsBoolean());
-		assertEquals(InstallKind.FIRST_INSTALL, harness.review().installKind());
+		assertEquals(InstallKind.FIRST_INSTALL, harness.updater().installKind());
 
 		harness.actions().startConfirmedUpdate().run();
 
@@ -86,7 +86,7 @@ class ReviewSessionTest {
 	void firstInstallConfirmationReachesPreparationInsteadOfBeingRejected() throws Exception {
 		Harness harness = harness(false, true);
 
-		harness.review().beginFirstInstallReview();
+		harness.updater().beginFirstInstallReview();
 		harness.actions().startConfirmedUpdate().run();
 
 		// The approved first-install review passes the decision guard and fails at the missing transfer session, not at the guard.
@@ -98,8 +98,8 @@ class ReviewSessionTest {
 	void playerCancelDuringFirstInstallLookupAbortsInsteadOfOpeningTheWarningWelcome() throws Exception {
 		Harness harness = harness(false);
 
-		harness.review().cancelFromPlayer();
-		assertThrows(InterruptedException.class, () -> harness.review().beginFirstInstallReview());
+		harness.updater().cancelFromPlayer();
+		assertThrows(InterruptedException.class, () -> harness.updater().beginFirstInstallReview());
 
 		assertNull(screens.last);
 		assertFalse(harness.actions().reviewActive().getAsBoolean());
@@ -109,7 +109,7 @@ class ReviewSessionTest {
 	void cancelConfirmationFromWaitingMarksTheReviewClosedAndClosesTheEngine() throws Exception {
 		Harness harness = harness(false);
 
-		harness.review().beginFirstInstallReview();
+		harness.updater().beginFirstInstallReview();
 		harness.actions().cancelConfirmation().run();
 
 		assertTrue(harness.actions().reviewClosed().getAsBoolean());
@@ -120,7 +120,7 @@ class ReviewSessionTest {
 	void playerCancelDuringTheWelcomeEndsTheReviewInsteadOfReopeningIt() throws Exception {
 		Harness harness = harness(false);
 
-		harness.review().beginFirstInstallReview();
+		harness.updater().beginFirstInstallReview();
 		assertTrue(harness.actions().reviewActive().getAsBoolean());
 
 		harness.actions().cancelFromPlayer().run();
@@ -139,7 +139,7 @@ class ReviewSessionTest {
 	@Test
 	void closingTheEngineSettlesAnOpenWait() throws Exception {
 		Harness harness = harness(false);
-		harness.review().beginFirstInstallReview();
+		harness.updater().beginFirstInstallReview();
 		ScreenManager.waiting(harness.actions()::cancelFromPlayer);
 		assertTrue(screens.waitOpen);
 
@@ -155,28 +155,28 @@ class ReviewSessionTest {
 
 		// The consent checkbox is inert before the review is open.
 		harness.actions().setFirstInstallLocalModCleanup().accept(true);
-		assertTrue(harness.review().existingMods().archived().isEmpty());
+		assertTrue(harness.updater().existingMods().archived().isEmpty());
 
-		harness.review().beginFirstInstallReview();
-		assertEquals(1, harness.review().existingMods().archived().size());
-		assertFalse(harness.review().existingMods().keepExisting());
+		harness.updater().beginFirstInstallReview();
+		assertEquals(1, harness.updater().existingMods().archived().size());
+		assertFalse(harness.updater().existingMods().keepExisting());
 		harness.actions().setFirstInstallLocalModCleanup().accept(true);
-		assertEquals(1, harness.review().existingMods().archived().size());
-		assertFalse(harness.review().existingMods().keepExisting());
+		assertEquals(1, harness.updater().existingMods().archived().size());
+		assertFalse(harness.updater().existingMods().keepExisting());
 
 		harness.actions().setFirstInstallLocalModCleanup().accept(false);
-		assertTrue(harness.review().existingMods().archived().isEmpty());
-		assertTrue(harness.review().existingMods().keepExisting());
+		assertTrue(harness.updater().existingMods().archived().isEmpty());
+		assertTrue(harness.updater().existingMods().keepExisting());
 
 		harness.actions().cancelConfirmation().run();
 		harness.actions().setFirstInstallLocalModCleanup().accept(true);
-		assertTrue(harness.review().existingMods().archived().isEmpty());
+		assertTrue(harness.updater().existingMods().archived().isEmpty());
 	}
 
 	@Test
 	void firstInstallKeepExistingAndLaunchConsentSurviveReselect() throws Exception {
 		Harness harness = harness(true);
-		harness.review().beginFirstInstallReview();
+		harness.updater().beginFirstInstallReview();
 		assertFalse(screens.lastWelcome.keepExistingMods());
 		assertFalse(screens.lastWelcome.launchWritesUnverified());
 
@@ -187,8 +187,8 @@ class ReviewSessionTest {
 		assertEquals(RecordingScreens.Kind.WELCOME, screens.last);
 		assertTrue(screens.lastWelcome.keepExistingMods());
 		assertTrue(screens.lastWelcome.launchWritesUnverified());
-		assertTrue(harness.review().existingMods().keepExisting());
-		assertTrue(harness.review().existingMods().archived().isEmpty());
+		assertTrue(harness.updater().existingMods().keepExisting());
+		assertTrue(harness.updater().existingMods().archived().isEmpty());
 	}
 
 	@Test
@@ -198,21 +198,21 @@ class ReviewSessionTest {
 
 		harness.actions().setLaunchWritesUnverified().accept(true);
 		assertFalse(LaunchApplyState.allowsUnverifiedLaunchWrites(harness.storage(), modpackId), "an unconfirmed tick is not consent");
-		assertEquals(Boolean.TRUE, harness.review().stagedLaunchConsent());
+		assertEquals(Boolean.TRUE, harness.updater().stagedLaunchConsent());
 
-		harness.review().resetLaunchConsent();
-		assertNull(harness.review().stagedLaunchConsent(), "a cancelled preview's tick never reaches the next commit");
+		harness.updater().resetLaunchConsent();
+		assertNull(harness.updater().stagedLaunchConsent(), "a cancelled preview's tick never reaches the next commit");
 	}
 
 	@Test
 	void anUntouchedLaunchConsentStaysUnset() throws Exception {
 		Harness harness = harness(false);
 
-		assertNull(harness.review().stagedLaunchConsent());
+		assertNull(harness.updater().stagedLaunchConsent());
 		harness.actions().setLaunchWritesUnverified().accept(false);
-		assertEquals(Boolean.FALSE, harness.review().stagedLaunchConsent());
-		harness.review().resetLaunchConsent();
-		assertNull(harness.review().stagedLaunchConsent());
+		assertEquals(Boolean.FALSE, harness.updater().stagedLaunchConsent());
+		harness.updater().resetLaunchConsent();
+		assertNull(harness.updater().stagedLaunchConsent());
 	}
 
 	@Test
@@ -226,7 +226,7 @@ class ReviewSessionTest {
 		return new PreviewPayload(null, "", "", writesUnverifiedJar ? 1 : 0, null, List.of(), launchWritesUnverified, Set.of(), null, () -> {}, () -> {});
 	}
 
-	private record Harness(ModpackUpdater updater, ReviewSession review, ReviewConsent actions, ClientStorage storage, String modpackId) {}
+	private record Harness(ModpackUpdater updater, ReviewConsent actions, ClientStorage storage, String modpackId) {}
 
 	/** Records the screen seam so a wait episode cannot silently outlive the engine in these tests. */
 	private static final class RecordingScreens implements ScreenService {
@@ -307,7 +307,7 @@ class ReviewSessionTest {
 				? new ConnectionJsons.ConnectionInfo(InetSocketAddress.createUnresolved("127.0.0.1", 25565), InetSocketAddress.createUnresolved("127.0.0.1", 25565), ModpackConnectionMode.HTTP, null)
 				: null;
 		ModpackUpdater updater = new ModpackUpdater(storage, TestEnvironment.noopLoader(), target, connection == null ? ModpackUpdater.Source.offline() : ModpackUpdater.Source.live(connection, null));
-		return new Harness(updater, updater.reviewSession(), updater.reviewConsent(), storage, target.manifest().modpackId());
+		return new Harness(updater, updater.reviewConsent(), storage, target.manifest().modpackId());
 	}
 
 	private static void awaitTrue(BooleanSupplier condition) throws InterruptedException {

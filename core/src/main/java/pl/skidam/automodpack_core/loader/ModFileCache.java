@@ -33,26 +33,20 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 	}
 
 	public FileInspection.Mod getModOrNull(Path path, FileCache cache) {
-		return getModOrNull(path, null, cache);
+		try {
+			return inspect(path, cache).metadata();
+		} catch (IOException e) {
+			LOGGER.error("Failed to compute mod metadata for path: {}", path, e);
+			return null;
+		}
 	}
 
-	/** Looks up already-cached mod inspection by known SHA-1 without touching the filesystem. */
 	public FileInspection.Inspection getCachedInspectionOrNull(String knownSha1, Path path) {
 		if (knownSha1 == null || !HashUtils.isSha1(knownSha1)) return null;
 		String hash = HashUtils.normalizeSha1(knownSha1);
 		synchronized (lock(hash)) {
 			ModRecord cached = readRecord(hash);
 			return cached == null ? null : cached.at(path.toAbsolutePath().normalize());
-		}
-	}
-
-	/** The metadata when there is any, with an unreadable file reading as none. */
-	public FileInspection.Mod getModOrNull(Path path, String knownSha1, FileCache cache) {
-		try {
-			return inspect(path, knownSha1, cache).metadata();
-		} catch (IOException e) {
-			LOGGER.error("Failed to compute mod metadata for path: {}", path, e);
-			return null;
 		}
 	}
 

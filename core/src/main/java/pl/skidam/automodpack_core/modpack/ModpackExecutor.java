@@ -453,9 +453,7 @@ public class ModpackExecutor {
 	}
 
 	private static int fileCount(GroupManifest manifest) {
-		int files = 0;
-		for (var group : manifest.groups().values()) files += group.files().size();
-		return files;
+		return manifest.groups().values().stream().mapToInt(group -> group.files().size()).sum();
 	}
 
 	@FunctionalInterface
@@ -536,10 +534,8 @@ public class ModpackExecutor {
 		for (Path groupDirectory : groupDirectories.values()) Files.createDirectories(groupDirectory);
 		Path main = groupDirectories.get("main");
 		if (main == null) return;
-		Files.createDirectories(main.resolve(ModpackPathPolicy.MODS_ROOT));
-		Files.createDirectories(main.resolve(ModpackPathPolicy.CONFIG_ROOT));
-		Files.createDirectories(main.resolve(ModpackPathPolicy.SHADERPACKS_ROOT));
-		Files.createDirectories(main.resolve(ModpackPathPolicy.RESOURCEPACKS_ROOT));
+		for (String root : List.of(ModpackPathPolicy.MODS_ROOT, ModpackPathPolicy.CONFIG_ROOT, ModpackPathPolicy.SHADERPACKS_ROOT, ModpackPathPolicy.RESOURCEPACKS_ROOT))
+			Files.createDirectories(main.resolve(root));
 	}
 
 	private void warnUndeclaredGroupFolders(ServerConfigJsons.ServerConfigFieldsV3 serverConfig) {
@@ -570,7 +566,7 @@ public class ModpackExecutor {
 	public record CandidateSummary(int files, List<ExcludedCandidate> excluded) {
 		public CandidateSummary {
 			if (files < 0) throw new IllegalArgumentException("Negative generation summary count");
-			excluded = List.copyOf(Objects.requireNonNull(excluded, "excluded"));
+			excluded = List.copyOf(excluded);
 		}
 
 		public int exclusions() {
@@ -585,11 +581,7 @@ public class ModpackExecutor {
 	public record CandidateState(Optional<PackDocument> parent, String contentToken, GenerationDiff diff, CandidateSummary summary,
 			Optional<GenerationPatchNotes.Source> patchNotesSource) {
 		public CandidateState {
-			Objects.requireNonNull(parent, "parent");
 			if (!HashUtils.isCanonicalSha1(contentToken)) throw new IllegalArgumentException("Invalid candidate content token");
-			Objects.requireNonNull(diff, "diff");
-			Objects.requireNonNull(summary, "summary");
-			Objects.requireNonNull(patchNotesSource, "patch notes source");
 		}
 
 		CandidateState withPatchNotesSource(GenerationPatchNotes.Source source) {
@@ -601,10 +593,7 @@ public class ModpackExecutor {
 		}
 	}
 
-	/**
-	 * The refusal every outcome shares. Each result family stays disjoint, so a publication result can never pass for a
-	 * preview; callers that only need the reason match on this shape.
-	 */
+	/** The refusal every outcome shares; each result family stays disjoint so a publication result cannot pass for a preview. */
 	public interface Rejected {
 		Refusal refusal();
 
@@ -618,38 +607,24 @@ public class ModpackExecutor {
 	}
 
 	public sealed interface PreviewResult permits PreviewReady, PreviewResult.Rejected {
-
-		record Rejected(Refusal refusal) implements PreviewResult, ModpackExecutor.Rejected {
-			public Rejected {
-				Objects.requireNonNull(refusal, "refusal");
-			}
-		}
+		record Rejected(Refusal refusal) implements PreviewResult, ModpackExecutor.Rejected {}
 	}
 
 	/** A ready preview carrying the absence that would refuse its publication; an unpublishable candidate previews truthfully. */
 	public record PreviewReady(CandidateState state, Optional<PackAbsence> absence) implements PreviewResult {
 		public PreviewReady {
-			Objects.requireNonNull(state, "state");
-			Objects.requireNonNull(absence, "absence");
 			if (state.patchNotesSource().isEmpty()) throw new IllegalArgumentException("Preview result requires a resolved patch-note source");
 		}
 	}
 
 	public sealed interface RevertResult permits Reverted, RevertResult.Rejected {
-
-		record Rejected(Refusal refusal) implements RevertResult, ModpackExecutor.Rejected {
-			public Rejected {
-				Objects.requireNonNull(refusal, "refusal");
-			}
-		}
+		record Rejected(Refusal refusal) implements RevertResult, ModpackExecutor.Rejected {}
 	}
 
 	public record Reverted(PackDocument current, long targetSeq, List<String> warnings, GenerationHosting hosting, Throwable hostingSwapFailure) implements RevertResult, CommittedOutcome {
 		public Reverted {
-			Objects.requireNonNull(current, "current");
 			if (targetSeq < 1) throw new IllegalArgumentException("Invalid rollback target sequence");
 			warnings = warnings == null ? List.of() : List.copyOf(warnings);
-			Objects.requireNonNull(hosting, "hosting");
 		}
 
 		public Reverted(PackDocument current, long targetSeq, List<String> warnings, GenerationHosting hosting) {
@@ -665,25 +640,14 @@ public class ModpackExecutor {
 	public sealed interface PublishResult permits Published, NoChanges, PublishResult.NothingToPublish, PublishResult.Rejected {
 
 		/** A truthful scan that must not be published; a state, not a failure, so boot logs it and keeps running. */
-		record NothingToPublish(PackAbsence absence) implements PublishResult {
-			public NothingToPublish {
-				absence = Objects.requireNonNull(absence, "absence");
-			}
-		}
+		record NothingToPublish(PackAbsence absence) implements PublishResult {}
 
-		record Rejected(Refusal refusal) implements PublishResult, ModpackExecutor.Rejected {
-			public Rejected {
-				Objects.requireNonNull(refusal, "refusal");
-			}
-		}
+		record Rejected(Refusal refusal) implements PublishResult, ModpackExecutor.Rejected {}
 	}
 
 	public record Published(CandidateState state, PackDocument current, List<String> warnings, GenerationHosting hosting, Throwable hostingSwapFailure) implements PublishResult, CommittedOutcome {
 		public Published {
-			Objects.requireNonNull(state, "state");
-			Objects.requireNonNull(current, "current");
 			warnings = warnings == null ? List.of() : List.copyOf(warnings);
-			Objects.requireNonNull(hosting, "hosting");
 			if (!current.contentToken().equals(state.contentToken()))
 				throw new IllegalArgumentException("Published generation content does not match the candidate");
 			if (state.patchNotesSource().isEmpty()) throw new IllegalArgumentException("Published generation requires a resolved patch-note source");
@@ -701,10 +665,7 @@ public class ModpackExecutor {
 
 	public record NoChanges(CandidateState state, PackDocument current, List<String> warnings, GenerationHosting hosting, Throwable hostingSwapFailure) implements PublishResult, CommittedOutcome {
 		public NoChanges {
-			Objects.requireNonNull(state, "state");
-			Objects.requireNonNull(current, "current");
 			warnings = warnings == null ? List.of() : List.copyOf(warnings);
-			Objects.requireNonNull(hosting, "hosting");
 			if (!current.contentToken().equals(state.contentToken()))
 				throw new IllegalArgumentException("Current generation content does not match the unchanged candidate");
 			if (state.patchNotesSource().isPresent()) throw new IllegalArgumentException("No-change result cannot resolve patch notes");
@@ -723,23 +684,13 @@ public class ModpackExecutor {
 	public sealed interface LoadResult permits Loaded, LoadResult.NothingPublished, LoadResult.Rejected {
 
 		/** No generation was ever published, which is the same state a refused publication leaves behind. */
-		record NothingPublished(PackAbsence absence) implements LoadResult {
-			public NothingPublished {
-				absence = Objects.requireNonNull(absence, "absence");
-			}
-		}
+		record NothingPublished(PackAbsence absence) implements LoadResult {}
 
-		record Rejected(Refusal refusal) implements LoadResult, ModpackExecutor.Rejected {
-			public Rejected {
-				Objects.requireNonNull(refusal, "refusal");
-			}
-		}
+		record Rejected(Refusal refusal) implements LoadResult, ModpackExecutor.Rejected {}
 	}
 
 	public record Loaded(PackDocument current, GenerationHosting hosting, Throwable hostingSwapFailure) implements LoadResult, CommittedOutcome {
 		public Loaded {
-			Objects.requireNonNull(current, "current");
-			Objects.requireNonNull(hosting, "hosting");
 		}
 
 		public Loaded(PackDocument current, GenerationHosting hosting) {
@@ -753,20 +704,12 @@ public class ModpackExecutor {
 	}
 
 	public sealed interface ReplaceNotesResult permits NotesReplaced, ReplaceNotesResult.Rejected {
-
-		record Rejected(Refusal refusal) implements ReplaceNotesResult, ModpackExecutor.Rejected {
-			public Rejected {
-				Objects.requireNonNull(refusal, "refusal");
-			}
-		}
+		record Rejected(Refusal refusal) implements ReplaceNotesResult, ModpackExecutor.Rejected {}
 	}
 
 	public record NotesReplaced(JournalEntry entry, PackDocument current, List<String> warnings, GenerationHosting hosting, Throwable hostingSwapFailure) implements ReplaceNotesResult, CommittedOutcome {
 		public NotesReplaced {
-			Objects.requireNonNull(entry, "entry");
-			Objects.requireNonNull(current, "current");
 			warnings = warnings == null ? List.of() : List.copyOf(warnings);
-			Objects.requireNonNull(hosting, "hosting");
 			if (entry.notes().isBlank()) throw new IllegalArgumentException("Replaced patch notes are empty");
 		}
 

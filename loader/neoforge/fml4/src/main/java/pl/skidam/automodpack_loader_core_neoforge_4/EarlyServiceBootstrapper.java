@@ -20,18 +20,9 @@ import pl.skidam.automodpack_loader_core_neoforge_4.loader.LoaderManager;
 import pl.skidam.automodpack_loader_core_neoforge_4.mods.ModpackLoader;
 
 /**
- * Cross-generation linkage: the universal outer jar registers this class and the 21.10+ bootstrapper
- * under the same GraphicsBootstrapper service. That interface declares the identical abstract pair
- * {@code name()}/{@code bootstrap(String[])} in neoforgespi 4.x, 10.x and 11.x, and this class's only
- * supertype beyond it is Object - so it loads on every NeoForge generation, and the
- * {@link GenerationProbes#NEOFORGE_FML4} guard no-ops it wherever the flat-classloader generation runs.
- *
- * <p>
- * "Loads on every generation" is about LINKAGE, not just execution: ServiceLoader links every provider
- * it instantiates, and verification resolves the types named in a class's own bytecode - so everything
- * generation-specific (SecureJar, cpw.mods.cl, the module-layer build) lives in {@link
- * EarlyServiceLayer}, which only the fml4 generation ever executes into and therefore ever links. An
- * {@code if}-guard alone cannot protect that: linking happens before any body runs.
+ * Generation guard and linkage: see {@link GenerationProbes}. Everything generation-specific (SecureJar,
+ * cpw.mods.cl, the module-layer build) stays in {@link EarlyServiceLayer}, which only the fml4 generation ever
+ * executes into and therefore ever links.
  */
 public class EarlyServiceBootstrapper implements GraphicsBootstrapper {
 	private static final Logger LOGGER = LogManager.getLogger(EarlyServiceBootstrapper.class);

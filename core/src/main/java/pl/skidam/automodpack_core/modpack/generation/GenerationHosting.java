@@ -12,6 +12,7 @@ import java.util.Optional;
 import java.util.TreeMap;
 import java.util.function.Function;
 
+import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** Immutable object paths published for the active generation host. */
@@ -24,8 +25,20 @@ public final class GenerationHosting {
 	/** A served entry with the size its publication promised, so request serving never stats the filesystem. */
 	public record HostedObject(Path file, long size) {}
 
+	/**
+	 * The already-validated catalogue a published generation serves, so building its advertisement never re-reads and
+	 * re-validates the head document. Absent on a bare path-map snapshot, which has no catalogue to advertise.
+	 */
+	public record HostedCatalogue(GroupManifest manifest, String contentToken) {
+		public HostedCatalogue {
+			manifest = Objects.requireNonNull(manifest, "manifest");
+			contentToken = Objects.requireNonNull(contentToken, "content token");
+		}
+	}
+
 	private final NavigableMap<String, Path> paths;
 	private final Map<String, HostedObject> objects;
+	private final HostedCatalogue catalogue;
 
 	/**
 	 * Builds the hosting surface of one generation: the reserved head and journal keys, the policy document object,
@@ -33,6 +46,11 @@ public final class GenerationHosting {
 	 * of its hash; a track a collect has already removed stops being hosted, exactly as an absent advertisement would.
 	 */
 	public static GenerationHosting of(Path headDocument, Path journal, String policySha1, ContentTree tree, String waitingMusicSha1, Function<String, Path> objectFile) {
+		return of(headDocument, journal, policySha1, tree, waitingMusicSha1, objectFile, null);
+	}
+
+	public static GenerationHosting of(Path headDocument, Path journal, String policySha1, ContentTree tree, String waitingMusicSha1, Function<String, Path> objectFile,
+			HostedCatalogue catalogue) {
 		TreeMap<String, Path> paths = new TreeMap<>();
 		paths.put(HEAD_DOCUMENT_KEY, headDocument);
 		paths.put(JOURNAL_KEY, journal);
@@ -43,10 +61,15 @@ public final class GenerationHosting {
 			Path object = objectFile.apply(sha1);
 			if (Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS)) paths.put(sha1, object);
 		}
-		return new GenerationHosting(paths);
+		return new GenerationHosting(paths, catalogue);
 	}
 
 	public GenerationHosting(Map<String, Path> paths) {
+		this(paths, null);
+	}
+
+	public GenerationHosting(Map<String, Path> paths, HostedCatalogue catalogue) {
+		this.catalogue = catalogue;
 		TreeMap<String, Path> normalized = new TreeMap<>();
 		Map<String, HostedObject> hosted = new TreeMap<>();
 		if (paths != null) {
@@ -71,8 +94,9 @@ public final class GenerationHosting {
 		return paths.get(key);
 	}
 
-	public boolean containsKey(String key) {
-		return paths.containsKey(key);
+	/** The validated catalogue this generation serves, or null for a bare path-map snapshot. */
+	public HostedCatalogue catalogue() {
+		return catalogue;
 	}
 
 	public NavigableMap<String, Path> asMap() {

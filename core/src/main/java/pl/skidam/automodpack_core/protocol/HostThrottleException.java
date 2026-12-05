@@ -3,9 +3,8 @@ package pl.skidam.automodpack_core.protocol;
 import java.io.IOException;
 
 /**
- * A throttled host's answer (503, 429): framed and consumed, so the lane stays aligned and only this take failed. The
- * provider's {@code Retry-After} in milliseconds when it sent one (seconds-form, clamped to the network timeout),
- * negative when it did not - the retry ladder waits it out instead of burning attempts into the throttle window.
+ * A throttled host's answer (503, 429): framed and consumed, so only this take failed. Retry-After is in milliseconds
+ * when the provider sent a seconds-form value, negative when it did not; the retry ladder waits it out.
  */
 public class HostThrottleException extends IOException {
 	private final long retryAfterMillis;
