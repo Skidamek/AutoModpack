@@ -113,6 +113,42 @@ public final class ClientGenerationStore {
 		});
 	}
 
+	/** The root of every generation-owned object: the active pointer's generation and each pack's advertised waiting track. */
+	static GcRoot root(ClientStorage storage) {
+		ClientGenerationStore generations = new ClientGenerationStore(storage);
+		return retained -> {
+			ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
+			if (active != null && active.manifest != null) {
+				if (HashUtils.isSha1(active.manifestSha1)) retained.optional(HashUtils.normalizeSha1(active.manifestSha1), -1, "active generation policy");
+				retainGeneration(ContentTree.fromManifest(GroupManifestValidator.validate(active.manifest)), retained, "active generation content");
+			}
+			if (active != null && HashUtils.isSha1(active.bundleSha1)) retained.optional(HashUtils.normalizeSha1(active.bundleSha1), active.bundleSize, "active generated bundle");
+			// Each pack's current head may advertise a waiting track; the hash is the only record, so the object stays pinned.
+			for (String modpackId : generations.mirroredPackIds()) {
+				GenerationJsons.HeadDocumentFields head = generations.headDocumentForCollection(modpackId);
+				if (head == null || !HashUtils.isSha1(head.waitingMusicSha1)) continue;
+				retained.optional(head.waitingMusicSha1, -1, "waiting music");
+			}
+		};
+	}
+
+	/** GC's head reader: a head this CAS cannot read throws, so collection refuses instead of dropping the waiting track. */
+	private GenerationJsons.HeadDocumentFields headDocumentForCollection(String modpackId) throws IOException {
+		Path file = storage.historyHeadFile(modpackId);
+		if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return null;
+		if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Client head mirror is not a regular file: " + file);
+		try {
+			return ModpackContentTools.readHeadDocument(file);
+		} catch (RuntimeException e) {
+			throw new IOException("Client head mirror is unreadable: " + file, e);
+		}
+	}
+
+	static void retainGeneration(ContentTree tree, ExpectedSizes retained, String source) throws IOException {
+		for (var pathEntry : tree.files().entrySet())
+			for (ContentRef file : pathEntry.getValue()) retained.optional(file.sha1(), file.size(), source);
+	}
+
 	/** Every journal entry of the pack's mirror, or an empty list when no mirror exists yet. Unusable content is set aside as evidence and reads as empty. */
 	public List<JournalEntry> journalEntries(String modpackId) throws IOException {
 		Path file = storage.historyJournalFile(modpackId);
@@ -224,8 +260,8 @@ public final class ClientGenerationStore {
 				for (ContentRef content : entry.historicalHashes()) owned.historic(entry.logicalPath(), content.sha1());
 		}
 		addPendingPaths(owned, activeState);
-		for (GeneratedCopyState copies : GeneratedCopyState.loadAll(storage))
-			if (copies.hasBundle()) owned.historic(ModpackPathPolicy.generatedBundlePath(), copies.bundleSha1());
+		if (activeState != null && HashUtils.isSha1(activeState.bundleSha1))
+			owned.historic(ModpackPathPolicy.generatedBundlePath(), HashUtils.normalizeSha1(activeState.bundleSha1));
 		return owned.build();
 	}
 
@@ -459,13 +495,12 @@ public final class ClientGenerationStore {
 		} catch (IOException unavailable) {
 			return false;
 		}
-		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-			for (var pathEntry : ContentTree.fromManifest(manifest).files().entrySet()) {
-				for (ContentRef file : pathEntry.getValue()) {
-					if (FileIntegrity.matchesNamed(storage.objectFile(file.sha1()), file.size(), file.sha1(), cache)) continue;
-					if (FileIntegrity.matchesObject(storage.gamePath(pathEntry.getKey()), storage.objectFile(file.sha1()), file.size(), file.sha1(), cache)) continue;
-					return false;
-				}
+		FileCache cache = storage.identity().files;
+		for (var pathEntry : ContentTree.fromManifest(manifest).files().entrySet()) {
+			for (ContentRef file : pathEntry.getValue()) {
+				if (FileIntegrity.matchesNamed(storage.objectFile(file.sha1()), file.size(), file.sha1(), cache)) continue;
+				if (FileIntegrity.matchesObject(storage.gamePath(pathEntry.getKey()), storage.objectFile(file.sha1()), file.size(), file.sha1(), cache)) continue;
+				return false;
 			}
 		}
 		return true;
@@ -510,7 +545,6 @@ public final class ClientGenerationStore {
 		if (storage.stateFiles().read().compactionReceipts.containsKey(normalizedModpackId)) {
 			storage.stateFiles().update(state -> state.compactionReceipts.remove(normalizedModpackId));
 		}
-		GeneratedCopyState.prune(storage, state -> state.modpackId().equals(normalizedModpackId));
 		storage.clearOverlay(normalizedModpackId);
 		if (!StateHistory.referencedModpackIdsLocked(storage).contains(normalizedModpackId)) FileTrees.delete(storage.historyPackDirectory(normalizedModpackId));
 		FileTrees.delete(storage.connectionFile(normalizedModpackId).getParent());
@@ -567,21 +601,17 @@ public final class ClientGenerationStore {
 		ClientStorageJsons.ClientGenerationStateFields activeState = storage.readActiveState();
 		for (String modpackId : installedPackIds()) {
 			List<JournalEntry> entries = journalEntries(modpackId);
-			Set<String> keptTokens = new TreeSet<>();
 			for (JournalEntry entry : entries) if (ClientObjectStore.holdsObject(storage, entry.policySha1())) kept.optional(entry.policySha1(), -1, "kept policy document");
 			if (!entries.isEmpty()) {
 				JournalEntry newest = entries.get(entries.size() - 1);
 				retainGenerationContent(policyDocument(newest.policySha1()), kept);
-				keptTokens.add(newest.contentToken());
 				keptPacks.add(new KeptPack(modpackId, newest.seq()));
 			}
-			if (activeState != null && activeState.modpackId.equals(modpackId)) {
+			if (activeState != null && activeState.modpackId.equals(modpackId) && activeState.manifest == null) {
 				// The sweep pins the active generation from the pointer; only a pointer written before it carried its
 				// manifest still needs the mirror to say which objects those are.
-				keptTokens.add(activeState.contentToken);
-				if (activeState.manifest == null) retainGenerationContent(policyDocument(mirrorEntry(modpackId, activeState.contentToken).policySha1()), kept);
+				retainGenerationContent(policyDocument(mirrorEntry(modpackId, activeState.contentToken).policySha1()), kept);
 			}
-			GeneratedCopyState.prune(storage, state -> state.modpackId().equals(modpackId) && !keptTokens.isEmpty() && !keptTokens.contains(state.contentToken()));
 		}
 		for (var claim : ClientObjectStore.collectMirrorClaims(storage, archivedMirrors).entrySet())
 			kept.optional(claim.getKey(), claim.getValue(), "timeline-restorable pack history");
@@ -594,7 +624,7 @@ public final class ClientGenerationStore {
 
 	/** The content objects of one kept generation: every file of its folded policy tree. */
 	private void retainGenerationContent(GroupManifest manifest, ExpectedSizes kept) throws IOException {
-		ClientObjectStore.retainGeneration(ContentTree.fromManifest(manifest), kept, "kept generation content");
+		retainGeneration(ContentTree.fromManifest(manifest), kept, "kept generation content");
 	}
 
 	private CompactionReceipt writeCompactionReceipt(String modpackId, long boundarySeq, ClientObjectStore.PruneResult collection) throws IOException {
@@ -645,7 +675,8 @@ public final class ClientGenerationStore {
 	 * rebuild clears the pointer instead of letting it describe a tree it does not carry. The restored pack is detached
 	 * because the restored tree is not the head the next join would sync to.
 	 */
-	boolean reconcileActiveClaim(InstanceTree.LiveIdentity identity) throws IOException {
+	boolean reconcileActiveClaim(InstanceTree target) throws IOException {
+		InstanceTree.LiveIdentity identity = target.identity();
 		ClientStorageJsons.ClientGenerationStateFields current = storage.readActiveState();
 		String modpackId = identity.activeModpackId();
 		if (modpackId.isEmpty()) return clearActivePointer(current);
@@ -663,7 +694,9 @@ public final class ClientGenerationStore {
 				&& current.selection != null && current.selection.toIntent().equals(applied))
 			return false;
 		unprotectProjection();
-		storage.writeActiveState(document, applied, true);
+		InstanceTree.TrackedFile bundle = target.file(UpdatePlan.Root.GAME_DIR, "", ModpackPathPolicy.generatedBundlePath());
+		storage.writeActiveState(document, applied, true,
+				bundle == null ? null : new UpdatePlan.NestedCopy(ModpackPathPolicy.generatedBundlePath(), bundle.sha1(), bundle.size()));
 		return true;
 	}
 
@@ -702,7 +735,7 @@ public final class ClientGenerationStore {
 	 * Declares local sovereignty over the active pack: no sync until an explicit attach, and the active projection
 	 * loses its immutability so the owner can edit, delete, and rearrange every file of the kept state. The files are
 	 * made private first: a crash between the two leaves an attached pack whose rows are already copies, which the
-	 * next convergence re-links, where the other order would leave a detached pack that silently stays sealed.
+	 * next projection commit re-links, where the other order would leave a detached pack that silently stays sealed.
 	 */
 	public void declareDetached(String modpackId) throws IOException {
 		boolean wasDetached = storage.isDetached(modpackId);
@@ -714,7 +747,7 @@ public final class ClientGenerationStore {
 	/**
 	 * One pass that puts projection ownership back where the durable flag says it belongs, and does nothing when it
 	 * already is. Attaching re-seals what a detach left private; detaching frees what an attach left sealed. Every
-	 * attach exit and every convergence calls it, so a crash in either direction is repaired by the next run instead
+	 * attach exit and every projection commit calls it, so a crash in either direction is repaired by the next run instead
 	 * of leaving a half-owned projection behind.
 	 */
 	public void reconcileProjectionOwnership() throws IOException {
@@ -742,66 +775,63 @@ public final class ClientGenerationStore {
 			LOGGER.warn("Leaving the active projection protected: the managed root is a symbolic link: {}", active);
 			return;
 		}
-		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-			Files.walkFileTree(active, new SimpleFileVisitor<>() {
-				@Override
-				public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) {
-					// A junction is a directory to Java but opens its target; skipping it keeps every external file out
-					// of the detach, which only ever speaks for files this projection actually owns.
-					if (!directory.equals(active) && FileTrees.isRedirectingLink(directory)) return FileVisitResult.SKIP_SUBTREE;
-					return FileVisitResult.CONTINUE;
-				}
+		Files.walkFileTree(active, new SimpleFileVisitor<>() {
+			@Override
+			public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) {
+				// A junction is a directory to Java but opens its target; skipping it keeps every external file out
+				// of the detach, which only ever speaks for files this projection actually owns.
+				if (!directory.equals(active) && FileTrees.isRedirectingLink(directory)) return FileVisitResult.SKIP_SUBTREE;
+				return FileVisitResult.CONTINUE;
+			}
 
-				@Override
-				public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
-					if (!attributes.isRegularFile()) return FileVisitResult.CONTINUE;
-					breakSharedObjectLink(file, cache);
-					ImmutableFiles.unprotect(file);
-					return FileVisitResult.CONTINUE;
-				}
+			@Override
+			public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
+				if (!attributes.isRegularFile()) return FileVisitResult.CONTINUE;
+				breakSharedObjectLink(file, storage.identity().files);
+				ImmutableFiles.unprotect(file);
+				return FileVisitResult.CONTINUE;
+			}
 
-				@Override
-				public FileVisitResult visitFileFailed(Path file, IOException failure) throws IOException {
-					throw failure;
-				}
-			});
-		}
+			@Override
+			public FileVisitResult visitFileFailed(Path file, IOException failure) throws IOException {
+				throw failure;
+			}
+		});
 	}
 
 	/**
 	 * Attach: every projection file whose bytes are a CAS object again becomes that object's hard link, so the store
 	 * and the projection share one inode and one sealed policy again. A row the store holds no copy of is the player's
-	 * own file or a generation this client never fetched; it is left alone and the next convergence decides it.
+	 * own file or a generation this client never fetched; it is left alone and the next projection commit decides it.
 	 */
 	private void resealProjection() throws IOException {
 		Path active = storage.activeDirectory();
 		int relinked = 0;
 		int keptCopies = 0;
 		IOException firstLinkFailure = null;
-		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-			for (Path file : projectionFiles(active)) {
-				try {
-					// A sealed file cannot be rewritten in place, so the immutable tripwire answers it from one stat; an
-					// unsealed copy is the player's until this pass re-links it, so it needs the one that also proves a
-					// same-tick rewrite before its bytes are allowed to become an object's.
-					String hash = ImmutableFiles.isProtected(file) ? cache.getOrComputeHashImmutable(file) : cache.getOrComputeHashEditable(file);
-					Path object = HashUtils.isSha1(hash) ? storage.objectFile(HashUtils.normalizeSha1(hash)) : null;
-					if (object == null || !Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS)) continue;
-					if (FileIntegrity.sameInode(file, object)) {
-						ImmutableFiles.protect(file);
-						continue;
-					}
-					IOException failure = relink(file, object);
-					if (failure == null) {
-						relinked++;
-						continue;
-					}
-					keptCopies++;
-					if (firstLinkFailure == null) firstLinkFailure = failure;
+		FileCache cache = storage.identity().files;
+		for (Path file : projectionFiles(active)) {
+			try {
+				// A sealed file cannot be rewritten in place, so the immutable tripwire answers it from one stat; an
+				// unsealed copy is the player's until this pass re-links it, so it needs the one that also proves a
+				// same-tick rewrite before its bytes are allowed to become an object's.
+				String hash = ImmutableFiles.isProtected(file) ? cache.getOrComputeHashImmutable(file) : cache.getOrComputeHashEditable(file);
+				Path object = HashUtils.isSha1(hash) ? storage.objectFile(HashUtils.normalizeSha1(hash)) : null;
+				if (object == null || !Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS)) continue;
+				if (FileIntegrity.sameInode(file, object)) {
 					ImmutableFiles.protect(file);
-				} catch (IOException e) {
-					LOGGER.warn("Cannot re-seal {}: it stays the file it is until the next sync", file, e);
+					continue;
 				}
+				IOException failure = relink(file, object);
+				if (failure == null) {
+					relinked++;
+					continue;
+				}
+				keptCopies++;
+				if (firstLinkFailure == null) firstLinkFailure = failure;
+				ImmutableFiles.protect(file);
+			} catch (IOException e) {
+				LOGGER.warn("Cannot re-seal {}: it stays the file it is until the next sync", file, e);
 			}
 		}
 		if (relinked > 0) LOGGER.info("Re-linked {} projection files to the shared store after the pack was attached again", relinked);
@@ -863,7 +893,8 @@ public final class ClientGenerationStore {
 		hash = HashUtils.normalizeSha1(hash);
 		Path object = storage.objectFile(hash);
 		if (!Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS) || !FileIntegrity.sameInode(file, object)) return;
-		VerifiedFileTransfer.copyBreak(object, file, Files.size(file), hash, cache);
+		VerifiedFileTransfer.publish(VerifiedFileTransfer.Request.of(object, file, Files.size(file), hash, VerifiedFileTransfer.How.COPY,
+				VerifiedFileTransfer.Collision.ALWAYS_REPLACE, VerifiedFileTransfer.Protection.MUTABLE).cache(cache));
 	}
 
 	/**

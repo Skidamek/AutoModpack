@@ -23,6 +23,7 @@ client -> <root>
 client -> auth
 client -> change
 client -> config
+client -> identity
 client -> launchers
 client -> loader
 client -> modpack
@@ -41,6 +42,9 @@ config -> protocol
 config -> storage
 config -> update
 config -> utils
+identity -> loader
+identity -> platforms
+identity -> utils
 launchers -> <root>
 launchers -> config
 launchers -> utils
@@ -52,6 +56,7 @@ loader -> utils
 modpack -> <root>
 modpack -> change
 modpack -> config
+modpack -> identity
 modpack -> loader
 modpack -> platforms
 modpack -> protocol
@@ -81,6 +86,7 @@ storage -> utils
 update -> <root>
 update -> change
 update -> config
+update -> identity
 update -> launchers
 update -> loader
 update -> modpack

@@ -353,6 +353,7 @@ tasks.register("formatCheck") {
 	dependsOn("spotlessCheck")
 	dependsOn("checkNoFullyQualifiedNames")
 	dependsOn("checkNoBareGson")
+	dependsOn("checkNoDirectClientStoreInUi")
 }
 
 tasks.register("checkNoBareGson") {
@@ -376,6 +377,64 @@ tasks.register("checkNoBareGson") {
 		if (violations.isNotEmpty()) {
 			throw GradleException(
 				"Bare Gson/GsonBuilder construction is forbidden outside ConfigTools (use ConfigTools.GSON or ConfigTools.COMPACT):\n" +
+					violations.sorted().joinToString("\n"),
+			)
+		}
+	}
+}
+
+// The screen layer chooses an action and renders its result; client storage belongs behind InstalledModpackController.
+// The files below still hold a direct store handle from before that migration. They are temporarily exempt, any other
+// UI file that reaches around the controller fails here, and an exempt file fails once it drops the import so the list
+// can only shrink.
+tasks.register("checkNoDirectClientStoreInUi") {
+	group = "verification"
+	description = "Fails when a UI file imports client storage instead of going through InstalledModpackController."
+	doLast {
+		val pendingMigration =
+			setOf(
+				"ChangeBrowserScreen.java",
+				"ClientPreferences.java",
+				"ContentHistoryScreen.java",
+				"DownloadScreen.java",
+				"GenerationHistoryController.java",
+				"HostingScreen.java",
+				"LaunchApplyNotice.java",
+				"PinnedModsScreen.java",
+				"StateHistoryScreen.java",
+				"WaitingMusicPlayer.java",
+			)
+		val directStore = Regex("""^import\s+pl\.skidam\.automodpack_core\.update\.Client(?:Storage|.*Store)(?:[.;])""")
+		val wildcardStore = Regex("""^import\s+pl\.skidam\.automodpack_core\.(?:storage|update)\.\*""")
+		val violations = mutableListOf<String>()
+		val stillExempt = mutableSetOf<String>()
+		fileTree("src/main/java/pl/skidam/automodpack/client/ui") { include("**/*.java") }.visit {
+			if (isDirectory) return@visit
+			if (file.name == "InstalledModpackController.java") return@visit
+			val exempt = file.name in pendingMigration
+			var importsStore = false
+			file.readLines().forEachIndexed { idx, line ->
+				val wildcard = wildcardStore.containsMatchIn(line)
+				val direct = directStore.containsMatchIn(line)
+				if (wildcard || direct) importsStore = true
+				if (wildcard) {
+					violations.add("$path:${idx + 1}: ${line.trim()}")
+				} else if (direct && !exempt) {
+					violations.add("$path:${idx + 1}: ${line.trim()}")
+				}
+			}
+			if (exempt && importsStore) stillExempt.add(file.name)
+		}
+		val staleExemptions = pendingMigration - stillExempt
+		if (staleExemptions.isNotEmpty()) {
+			throw GradleException(
+				"These exempt files no longer import client storage; remove them from pendingMigration:\n" +
+					staleExemptions.sorted().joinToString("\n"),
+			)
+		}
+		if (violations.isNotEmpty()) {
+			throw GradleException(
+				"UI code must reach client storage through InstalledModpackController, not import it directly:\n" +
 					violations.sorted().joinToString("\n"),
 			)
 		}

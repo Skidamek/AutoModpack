@@ -19,7 +19,7 @@ import pl.skidam.automodpack_loader_core_modlauncher.ModLauncherEarlyServiceBrid
  */
 public class AutoModpackTransformationService extends GenerationTransformationService {
 
-	static final String NAME = "automodpack_early_services_neoforge";
+	static final String NAME = Fml4EarlyServiceGeneration.ARGUMENT_PREFIX;
 
 	@Override
 	public String name() {

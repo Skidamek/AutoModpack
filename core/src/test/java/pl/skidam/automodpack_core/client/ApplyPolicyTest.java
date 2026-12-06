@@ -151,7 +151,7 @@ class ApplyPolicyTest {
 		try (ModpackUpdater updater = new ModpackUpdater(world.storage(), world.loader(), target, ModpackUpdater.Source.offline())) {
 			ModpackApply.Prepared prepared = updater.launchDecision(true, true, () -> true).prepared();
 			assertNotNull(prepared, row.name());
-			assertEquals(row.expected(), updater.needsReview(prepared), row.name());
+			assertEquals(row.expected(), ApplyPolicy.needsReview(prepared), row.name());
 		}
 	}
 
@@ -433,8 +433,8 @@ class ApplyPolicyTest {
 	@ParameterizedTest(name = "{0}")
 	@MethodSource("restartTypeRows")
 	void restartType(RestartTypeRow row) {
-		assertEquals(row.expectedLaunch(), ModpackUpdater.launchRestartType(row.installKind(), row.reasons()), row.name());
-		assertEquals(row.expectedInGame(), ModpackUpdater.inGameRestartType(row.installKind(), row.reasons()), row.name());
+		assertEquals(row.expectedLaunch(), ApplyPolicy.launchRestartType(row.installKind(), row.reasons()), row.name());
+		assertEquals(row.expectedInGame(), ApplyPolicy.inGameRestartType(row.installKind(), row.reasons()), row.name());
 	}
 
 	// --- ModpackSync.Verdict.silentCorrection: only a drifted projection corrects silently ---

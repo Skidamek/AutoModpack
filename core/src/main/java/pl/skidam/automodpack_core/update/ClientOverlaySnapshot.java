@@ -2,25 +2,17 @@ package pl.skidam.automodpack_core.update;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
-import java.nio.file.Path;
 import java.security.MessageDigest;
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.HexFormat;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 
+import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
-import pl.skidam.automodpack_core.utils.FileIntegrity;
-import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.HashUtils;
-import pl.skidam.automodpack_core.utils.cache.FileCache;
 
-/** A validated, per-operation view of one editable overlay and its tombstones. */
+/** A validated, per-operation view of one editable overlay and its tombstones, every file a CAS reference in {@code state.json}. */
 public record ClientOverlaySnapshot(Map<String, UpdatePlan.FileState> files, String digest) {
 
 	public ClientOverlaySnapshot {
@@ -28,35 +20,20 @@ public record ClientOverlaySnapshot(Map<String, UpdatePlan.FileState> files, Str
 		if (!HashUtils.isCanonicalSha1(digest)) throw new IllegalArgumentException("Overlay digest is invalid");
 	}
 
-	public static ClientOverlaySnapshot capture(ClientStorage storage, String modpackId, FileCache cache) throws IOException {
-		Path root = storage.overlayDirectory(modpackId);
-		var overlayState = storage.readOverlayState(modpackId);
+	public static ClientOverlaySnapshot capture(ClientStorage storage, String modpackId) throws IOException {
 		Map<String, UpdatePlan.FileState> files = new TreeMap<>();
-		if (Files.exists(root, LinkOption.NOFOLLOW_LINKS)) {
-			if (FileTrees.isRedirectingLink(root) || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Client overlay root is not a directory: " + root);
-			List<Path> ordered = new ArrayList<>();
-			FileCache.walkTree(root, new FileCache.TreeVisitor() {
-				@Override
-				public void regularFile(Path file, FileCache.StatSnapshot snapshot) {
-					ordered.add(file);
-				}
-
-				@Override
-				public void other(Path path, FileCache.StatSnapshot snapshot) throws IOException {
-					// A junction is a directory to Java and the walk would descend into its target; refuse before that.
-					if (FileTrees.isRedirectingLink(path)) throw new IOException("Client overlay contains a symbolic link: " + path);
-				}
-			});
-			ordered.sort(Comparator.naturalOrder());
-			for (Path path : ordered) {
-				String relative = LogicalPath.normalize(root.relativize(path).toString());
-				String hash = FileIntegrity.identityHash(path, cache);
-				if (hash == null) throw new IOException("Cannot hash client overlay file: " + path);
-				files.put(relative, new UpdatePlan.FileState(hash, Files.size(path), true));
-			}
-		}
-		for (String deletedPath : overlayState.deletedPaths) files.put(LogicalPath.normalize(deletedPath), new UpdatePlan.FileState(null, -1, false));
+		for (var entry : storage.readOverlayFiles(modpackId).entrySet())
+			files.put(entry.getKey(), new UpdatePlan.FileState(entry.getValue().sha1, entry.getValue().size, true));
+		for (String deletedPath : storage.readOverlayState(modpackId).deletedPaths) files.put(LogicalPath.normalize(deletedPath), new UpdatePlan.FileState(null, -1, false));
 		return of(files);
+	}
+
+	/** The root of every overlay ref's bytes; unreadable state refuses collection instead of dropping overlay bytes. */
+	static GcRoot root(ClientStorage storage) {
+		return retained -> {
+			for (var pack : storage.stateFiles().read().overlayFiles.entrySet())
+				for (ClientStorageJsons.ClientFileRefFields ref : pack.getValue().values()) retained.optional(ref.sha1, ref.size, "client overlay");
+		};
 	}
 
 	public static ClientOverlaySnapshot of(Map<String, UpdatePlan.FileState> files) {

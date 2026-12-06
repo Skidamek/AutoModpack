@@ -23,6 +23,7 @@ import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
+import pl.skidam.automodpack_core.utils.ForceProfile;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** The fixture layer shared by the update transaction tests; helpers here must stay behavior-identical for every user. */
@@ -62,6 +63,10 @@ final class UpdateTestFixtures {
 
 	static UpdateCommit commits(ClientStorage storage) {
 		return new UpdateCommit(storage);
+	}
+
+	static UpdateCommit commits(ClientStorage storage, ForceProfile.Check forceProfile) {
+		return new UpdateCommit(storage, UpdateCommit.Probe.NONE, forceProfile);
 	}
 
 	static UpdateCommit.Outcome commit(ClientStorage storage, UpdatePlan plan, SelectedModpackTarget target) throws IOException {

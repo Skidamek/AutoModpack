@@ -1,6 +1,8 @@
 package pl.skidam.automodpack.networking.server;
 
-import java.util.*;
+import java.util.Collection;
+import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Future;
@@ -15,19 +17,20 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.login.ClientboundCustomQueryPacket;
 import net.minecraft.network.protocol.login.ClientboundLoginDisconnectPacket;
 import net.minecraft.network.protocol.login.ServerboundCustomQueryAnswerPacket;
-import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerLoginPacketListenerImpl;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.mixin.core.ServerLoginNetworkHandlerAccessor;
-import pl.skidam.automodpack.networking.LoginNetworkingIDs;
-import pl.skidam.automodpack.networking.LoginQueryParser;
-import pl.skidam.automodpack.networking.ModPackets;
-import pl.skidam.automodpack.networking.PacketSender;
+import pl.skidam.automodpack.networking.LoginChannel;
+import pl.skidam.automodpack.networking.packet.ConnectS2CPacket;
+
+/*? if >=1.20.2 {*/
+import pl.skidam.automodpack.networking.client.LoginResponsePayload;
+/*?}*/
 
 
 // credits to fabric api
-public class ServerLoginNetworkAddon implements PacketSender {
+public class ServerLoginNetworkAddon {
 	private static final Logger LOGGER = LogManager.getLogger(ServerLoginNetworkAddon.class);
 
 
@@ -35,7 +38,7 @@ public class ServerLoginNetworkAddon implements PacketSender {
 	private final Connection connection;
 	private final MinecraftServer server;
 	private final Collection<Future<?>> synchronizers = new ConcurrentLinkedQueue<>();
-	public final Map<Integer, Identifier> channels = new ConcurrentHashMap<>();
+	private final Map<Integer, LoginChannel> channels = new ConcurrentHashMap<>();
 	private final AtomicInteger processingCount = new AtomicInteger(0);
 	private boolean firstTick = true;
 
@@ -53,7 +56,7 @@ public class ServerLoginNetworkAddon implements PacketSender {
 		if (this.firstTick) {
 
 			// Fire onReady event
-			ModPackets.onReady(this.handler, this.server, this.synchronizers::add, this);
+			ConnectS2CPacket.sendOnReady(this.handler, this.server, this);
 
 			this.firstTick = false;
 		}
@@ -80,6 +83,10 @@ public class ServerLoginNetworkAddon implements PacketSender {
 		return this.processingCount.get() == 0 && this.channels.isEmpty() && this.synchronizers.isEmpty();
 	}
 
+	public void waitFor(Future<?> future) {
+		this.synchronizers.add(future);
+	}
+
 	/**
 	 * Handles an incoming query response during login.
 	 *
@@ -89,9 +96,11 @@ public class ServerLoginNetworkAddon implements PacketSender {
 	public boolean handle(ServerboundCustomQueryAnswerPacket packet) {
 		this.processingCount.incrementAndGet();
 		try {
-			LoginQueryParser loginQuery = new LoginQueryParser(packet);
-			if (loginQuery.success) return handle(loginQuery.queryId, loginQuery.buf);
-			return false;
+			/*? if <1.20.2 {*/
+			/*return handle(packet.getTransactionId(), packet.getData());
+			*//*?} else {*/
+			return handle(packet.transactionId(), packet.payload() instanceof LoginResponsePayload response ? response.data() : null);
+			/*?}*/
 		} finally {
 			this.processingCount.decrementAndGet();
 		}
@@ -99,7 +108,7 @@ public class ServerLoginNetworkAddon implements PacketSender {
 
 	private boolean handle(int queryId, @Nullable FriendlyByteBuf originalBuf) {
 
-		Identifier channel = this.channels.remove(queryId);
+		LoginChannel channel = this.channels.remove(queryId);
 
 		if (channel == null) {
 			// Not an AutoModpack packet.
@@ -107,16 +116,13 @@ public class ServerLoginNetworkAddon implements PacketSender {
 		}
 
 		boolean understood = originalBuf != null;
-		@Nullable ServerLoginNetworking.LoginQueryResponseHandler handler = ServerLoginNetworking.getHandler(channel);
-
-		if (handler == null) {
-			return false;
-		}
-
 		FriendlyByteBuf buf = understood ? new FriendlyByteBuf(originalBuf.slice()) : new FriendlyByteBuf(Unpooled.EMPTY_BUFFER);
 
 		try {
-			handler.receive(this.server, this.handler, understood, buf, this.synchronizers::add, this);
+			switch (channel) {
+				case CONNECT -> ConnectS2CPacket.receive(this.server, this.handler, understood, buf, this);
+				case HANDSHAKE -> ConnectS2CPacket.receiveLegacyHandshake(this.server, this.handler, understood, buf, this);
+			}
 		} catch (Throwable e) {
 			LOGGER.error("Encountered exception while handling in channel \"{}\"", channel, e);
 			throw e;
@@ -125,27 +131,12 @@ public class ServerLoginNetworkAddon implements PacketSender {
 		return true;
 	}
 
-	@Override
-	public ClientboundCustomQueryPacket createPacket(Identifier channelName, FriendlyByteBuf buf) {
-		Integer queryId = LoginNetworkingIDs.getByKey(channelName);
+	public void sendQuery(LoginChannel channel, FriendlyByteBuf buf) {
+		Objects.requireNonNull(channel, "Channel cannot be null");
+		Objects.requireNonNull(buf, "Payload cannot be null");
 
-		if (queryId == null) {
-			return null;
-		}
-
-		return new ClientboundCustomQueryPacket(queryId, /*? if <1.20.2 {*/ /*channelName, buf *//*?} else {*/ new LoginRequestPayload(channelName, buf) /*?}*/);
-	}
-
-	@Override
-	public void sendPacket(ClientboundCustomQueryPacket packet) {
-		Objects.requireNonNull(packet, "Connection cannot be null");
-
-		LoginQueryParser loginQuery = new LoginQueryParser(packet);
-		if (loginQuery.success) {
-			this.channels.put(loginQuery.queryId, loginQuery.channelName);
-			this.connection.send(packet);
-		} else {
-			LOGGER.error("Failed to send packet: {}", packet);
-		}
+		ClientboundCustomQueryPacket packet = new ClientboundCustomQueryPacket(channel.queryId(), /*? if <1.20.2 {*/ /*channel.id(), buf *//*?} else {*/ new LoginRequestPayload(channel.id(), buf) /*?}*/);
+		this.channels.put(channel.queryId(), channel);
+		this.connection.send(packet);
 	}
 }

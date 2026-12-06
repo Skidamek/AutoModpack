@@ -247,7 +247,8 @@ class ContractFetchTest {
 			assertArrayEquals(object, Files.readAllBytes(assembled));
 			assertTrue(FileIntegrity.matches(assembled, object.length, sha1));
 			Path storeFile = directory.resolve("object.bin");
-			VerifiedFileTransfer.promoteAtomic(assembled, storeFile, object.length, sha1, null);
+			VerifiedFileTransfer.publish(VerifiedFileTransfer.Request.of(assembled, storeFile, object.length, sha1, VerifiedFileTransfer.How.MOVE,
+					VerifiedFileTransfer.Collision.ALWAYS_REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE));
 			assertTrue(Files.exists(storeFile));
 		}
 	}

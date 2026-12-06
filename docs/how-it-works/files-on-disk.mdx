@@ -45,17 +45,16 @@ Do not edit those manually!
 
 | Path | Role |
 | --- | --- |
-| `active/` | The one live projection the game loads from |
+| `active/` | The one live projection the game loads from; a complete replacement is staged in `active.next/` and swapped in with two renames |
 | `history/<modpack-id>/` | The journal and head mirror for one pack, so pack history works offline |
 | `state-history/journal.jsonl` | Self-contained instance timeline journal |
-| `overlays/<modpack-id>/` | Player edits that survive generation switches |
-| `state.json` | Durable instance state: active pack, group selections, relay consents, overlay tombstones, and pending install |
-| `runtime.json` | Rebuildable runtime state: the projection marker, relaunch and loop guards, and generated dependency copies |
+| `state.json` | Durable instance state: the active pack pointer with its generated bundle, group selections, relay consents, overlay file refs and tombstones, and pending install |
+| `runtime.json` | Rebuildable runtime state: loop guards and the standard-mods fingerprint |
 | `update-transaction.json`, `repair.json` | In-flight update or repair journals (present only while an operation is active) |
 
 `automodpack/helper/`, outside `client/`, is where detached update and repair helpers log their runs.
 
-Upgrades from earlier `v5.0.0-rc` builds automatically migrate legacy client files (`active-state.json`, `selections.json`, `relayed-packs.json`, `pending-install.json`, `generated-copies.json`, `state-history/trees/`, and loose cache directories) into the consolidated layout on first launch. If a timeline snapshot from an older build is missing its file or is damaged, it cannot move over: the other snapshots move over, and the old timeline is kept unchanged in `state-history/rc7-timeline.corrupt-<id>/` so nothing is lost. A file AutoModpack cannot read at all is kept the same way, with `.corrupt-<id>` added to its name.
+Upgrades from earlier `v5.0.0-rc` builds automatically migrate legacy client files (`active-state.json`, `selections.json`, `relayed-packs.json`, `pending-install.json`, `generated-copies.json`, `overlays/<modpack-id>/`, `state-history/trees/`, and loose cache directories) into the consolidated layout on first launch. Legacy overlay files are copied into the content store and recorded as refs in `state.json` before the old overlay directory is removed, and a legacy generated-copy record seeds the active pointer's bundle. If a timeline snapshot from an older build is missing its file or is damaged, it cannot move over: the other snapshots move over, and the old timeline is kept unchanged in `state-history/rc7-timeline.corrupt-<id>/` so nothing is lost. A file AutoModpack cannot read at all is kept the same way, with `.corrupt-<id>` added to its name.
 
 ## Content store
 
@@ -71,7 +70,7 @@ The store contains Git-style objects under `objects/`, single-file binary metada
 
 ## The projection
 
-The selected generation is materialized into the fixed path `~/automodpack/client/active/`. Immutable files are hard-linked from the content store where the filesystem allows it, so most packs cost little extra disk space. All editable files keep their live copy in the game directory and use the overlay only after the player changes them.
+The selected generation is materialized into the fixed path `~/automodpack/client/active/`. A new generation is built completely in `~/automodpack/client/active.next/`, hard-linked from the content store where the filesystem allows it, so most packs cost little extra disk space. Only then are `active/` and `active.next/` swapped with two same-volume renames (`active.prev/` is the short-lived middle state). The live directory is never written in place while the game may hold its jars, and a crash at any point leaves either the old tree or the new one, never a mixture; the next boot finishes or discards a staged swap before any loader opens a jar. All editable files keep their live copy in the game directory; once the player changes one, its bytes are stored once in the content store and `state.json` keeps a ref to them, so the edit survives generation switches without a second overlay tree.
 
 The game directory receives live copies for files the loader or game must read there, and for every editable file, players included: the standard `mods` folder gets the AutoModpack loader, loader-required copies, files pinned through `pinned-mod-ids`, and editable mod jars. Non-editable mods load straight from the projection, so a pack jar only meets the player's `mods` folder when the pack says the player may touch it. The projection path never changes with generation identity, so switching or restoring a generation rewires one tree instead of juggling one physical tree per pack.
 

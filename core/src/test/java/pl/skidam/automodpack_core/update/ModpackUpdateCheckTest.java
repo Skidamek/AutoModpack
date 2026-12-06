@@ -51,9 +51,8 @@ class ModpackUpdateCheckTest {
 	}
 
 	private static boolean requiresUpdate(ClientStorage storage, SelectedModpackTarget target) throws Exception {
-		try (var cache = FileCache.open(storage.fileCacheFile())) {
-			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(storage,
-					new ClientGenerationDiff.Request(target, new ClientConfigJsons.ClientConfigFieldsV3(), ClientGenerationDiff.Scope.JOIN), cache, null, request -> {});
+		try (var cache = new FileCache(storage.fileCacheFile())) {
+			ClientGenerationDiff.Result observed = ClientGenerationVerdict.read(storage, target, new ClientConfigJsons.ClientConfigFieldsV3());
 			return observed.verdict() == ClientGenerationDiff.Verdict.UPDATE;
 		}
 	}

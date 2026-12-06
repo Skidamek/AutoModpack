@@ -14,18 +14,23 @@ public class ClientStorageJsons {
 		public Map<String, SelectionJsons.SelectionFields> selections = new LinkedHashMap<>();
 		public Set<String> relayedPacks = new TreeSet<>();
 		public String pendingInstall = "";
+		/** Per-pack overlay refs: the player-edited bytes of an editable path, stored once in CAS instead of a mirror tree. */
+		public Map<String, Map<String, ClientFileRefFields>> overlayFiles = new LinkedHashMap<>();
 		public Map<String, List<String>> overlayTombstones = new LinkedHashMap<>();
 		public Map<String, ClientCompactionReceiptFields> compactionReceipts = new LinkedHashMap<>();
+	}
+
+	/** One content-addressed file reference: the CAS hash and the size a reader verifies it with. */
+	public static class ClientFileRefFields {
+		public String sha1 = "";
+		public long size = -1;
 	}
 
 	/** Unified transient/rebuildable client runtime state ({@code automodpack/client/runtime.json}). */
 	public static class ClientRuntimeFields {
 		public int schemaVersion = 1;
-		public ProjectionMarkerFields projection = null;
-		public List<String> relaunchedTrees = List.of();
 		public LoopGuardFields restartLoop = null;
 		public LoopGuardFields stuckTransactionLoop = null;
-		public List<ClientGeneratedCopyFields> generatedCopies = List.of();
 		public String standardModsFingerprint = "";
 	}
 
@@ -34,33 +39,6 @@ public class ClientStorageJsons {
 		public String fingerprint = "";
 		public int allowedRestarts = 0;
 		public long lastAllowedRestartMillis = 0;
-	}
-
-	/** The projection marker ({@code runtime.projection}): one dirty bit, its fallback proof, and the tree digest. */
-	public static class ProjectionMarkerFields {
-		public boolean dirty = false;
-		public String transactionId = null;
-		public String markedGeneration = null;
-		public String fallbackSource = null;
-		public List<ProjectionRowFields> fallback = null;
-		public String treeDigest = null;
-
-		public static class ProjectionRowFields {
-			public String path = "";
-			public String sha1 = "";
-			public long size = -1;
-		}
-	}
-
-	/** One generation's generated dependency bundle; an empty {@code bundleSha1} means the generation produced none. */
-	public static class ClientGeneratedCopyFields {
-		public int schemaVersion = 1;
-		public String modpackId = "";
-		public String contentToken = "";
-		public String selectionDigest = "";
-		/** Null only in a record written before the record named the bundle; such a record reads as absent. */
-		public String bundleSha1 = null;
-		public long bundleSize = -1;
 	}
 
 	public static class ClientGenerationStateFields {
@@ -85,6 +63,9 @@ public class ClientStorageJsons {
 		public String createdAt = "";
 		/** The selection this pointer was committed under; null on pointers written before it was recorded, where readers use the selection store. */
 		public SelectionJsons.SelectionFields selection = null;
+		/** The generated dependency bundle this generation runs; empty when it produced none. Additive, so an older pointer reads as bundleless. */
+		public String bundleSha1 = "";
+		public long bundleSize = -1;
 		/**
 		 * Local sovereignty of the active pack. Exactly two transition kinds exist, both explicit: declared true by
 		 * declining a reviewed update, rolling back to an older generation, or the details screen's stop-syncing
@@ -164,29 +145,5 @@ public class ClientStorageJsons {
 		/** The compaction pass's reclaimed objects; the object store is shared, so this is the pass total, not a per-pack attribution. */
 		public long reclaimedObjectCount = 0;
 		public long reclaimedObjectBytes = 0;
-	}
-
-	public static class OfflineRepairJournalFields {
-		public int schemaVersion = 1;
-		public String modpackId = "";
-		public String contentToken = "";
-		public String selectionDigest = "";
-		public List<EditableResetFields> editableResets = List.of();
-		public List<UnownedModFields> unownedMods = List.of();
-
-		public static class EditableResetFields {
-			public String logicalPath = "";
-			public String defaultHash = "";
-			public long defaultSize = -1;
-			public String currentHash;
-			public long currentSize = -1;
-			public boolean absent;
-		}
-
-		public static class UnownedModFields {
-			public String logicalPath = "";
-			public String objectHash = "";
-			public long size = -1;
-		}
 	}
 }

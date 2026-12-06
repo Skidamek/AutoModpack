@@ -1,24 +1,37 @@
 package pl.skidam.automodpack_core.utils;
 
 import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 
 import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /**
- * Durable file installation. Ingress (untrusted bytes) hashes while copying. A source that already
- * passes {@link FileIntegrity#matchesNamed} is copied or linked without a second SHA-1; the destination
- * cache record is seeded from the advertised hash. Promotion is the single-flight verification point for
- * downloaded bytes: the temporary is read and hashed exactly once, published on match, and the resulting
- * hash is recorded.
+ * Durable file installation. One {@link #publish(Request)} verb owns the ordering every publication shares: content
+ * forced, read-only policy applied, name renamed or linked, target directory forced, then the cache record seeded. A
+ * cache record never outlives bytes that failed a barrier.
+ *
+ * <p>
+ * Ingress (untrusted bytes) hashes while copying. A source that already passes {@link FileIntegrity#matchesNamed} is
+ * copied or linked without a second SHA-1; the destination cache record is seeded from the advertised hash. A
+ * promotion is the single-flight verification point for downloaded bytes: the private temporary is read and hashed
+ * exactly once, published on match, and the resulting hash is recorded.
  */
 public final class VerifiedFileTransfer {
+	private static final ConcurrentHashMap<Path, ReentrantLock> PUBLICATION_LOCKS = new ConcurrentHashMap<>();
+
 	private VerifiedFileTransfer() {}
 
 	/**
@@ -36,129 +49,438 @@ public final class VerifiedFileTransfer {
 		}
 	}
 
-	public static boolean copyAtomic(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1) throws IOException {
-		return copyAtomic(sourceFile, targetFile, expectedSize, expectedSha1, false, true, true, null, null);
+	/** Where the published bytes come from. */
+	public enum How {
+		/** Copies the source to a same-directory temporary and renames it over the target. */
+		COPY,
+		/** Hard-links the source, falling back to a verified copy when the filesystem refuses a link. */
+		LINK,
+		/** Consumes a private, verified temporary by renaming it over the target. */
+		MOVE
 	}
 
-	public static boolean copyAtomic(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1, FileCache cache) throws IOException {
-		return copyAtomic(sourceFile, targetFile, expectedSize, expectedSha1, false, true, true, cache, null);
+	/** What a publication does with a target that is already there. */
+	public enum Collision {
+		/** Keeps a target that already holds the expected bytes, otherwise replaces it. */
+		REPLACE,
+		/** Keeps a matching target, refuses to replace a different one. */
+		KEEP_EXISTING,
+		/** Replaces the target even when it already holds the expected bytes. */
+		ALWAYS_REPLACE
+	}
+
+	/** Whether the published name carries the filesystem's read-only policy. */
+	public enum Protection {
+		MUTABLE,
+		IMMUTABLE
 	}
 
 	/**
-	 * Copies a verified file atomically without forcing its parent directory or writing the cache record per file.
-	 * The caller must flush {@code cache} and call {@link FileTrees#forceDirectory} once per touched parent directory.
+	 * Who owns the last two durability steps. {@link #INLINE} forces the target directory and seeds the cache record
+	 * here; {@link #DEFER} leaves both to the caller, which owes one directory force and one cache flush per batch.
 	 */
-	public static boolean copyAtomicBatched(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1, FileCache cache, ValidatedSources sources) throws IOException {
-		return copyAtomic(sourceFile, targetFile, expectedSize, expectedSha1, false, false, false, cache, sources);
+	public enum Durability {
+		INLINE,
+		DEFER
 	}
 
-	private static boolean copyAtomic(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1, boolean immutable, boolean forceDirectory, boolean recordCache, FileCache cache,
-			ValidatedSources sources) throws IOException {
-		if (targetMatches(targetFile, expectedSize, expectedSha1, immutable, cache)) {
-			if (immutable) ImmutableFiles.protect(targetFile);
-			if (recordCache) record(cache, targetFile, expectedSha1);
-			return false;
-		}
-		boolean sourceProven = sources != null && sources.matches(sourceFile, expectedSize, expectedSha1);
-		if (!sourceProven) requireValidSource(sourceFile, expectedSize, expectedSha1, cache);
+	/**
+	 * What the caller already proved about a source. {@link #VERIFY} reads the bytes, {@link #caller(String)} carries
+	 * a SHA-1 the caller took over exactly those bytes, and {@link #SEALED} means the caller already forced and
+	 * protected a private temporary with {@link ImmutableFiles#protectAndForce}.
+	 */
+	public record SourceProof(String sha1, boolean sealed, boolean hashed) {
+		public static final SourceProof VERIFY = new SourceProof(null, false, false);
+		public static final SourceProof SEALED = new SourceProof(null, true, false);
 
-		Path temporary = copyToTemporary(sourceFile, targetFile, expectedSize, expectedSha1, cache, sourceProven);
+		public static SourceProof caller(String sha1) {
+			return new SourceProof(sha1, false, true);
+		}
+
+		public SourceProof {
+			if (sealed && hashed) throw new IllegalArgumentException("A sealed source proof carries no hash");
+			if (sealed && sha1 != null) throw new IllegalArgumentException("A sealed source proof carries no hash: " + sha1);
+		}
+	}
+
+	/**
+	 * One publication. {@link #of} names the dimensions every caller must decide; the helper methods add the
+	 * transaction records and proofs that only some callers hold. {@code sources} is the calling transaction's
+	 * already-validated source record, {@code proof} is what the caller proved about a {@code MOVE} source, and
+	 * {@code targetKnownAbsent} lets a caller that observed an absent destination skip one stat. A link defers the
+	 * directory force and cache record by default because a link carries no new bytes and its journal replays it.
+	 */
+	public record Request(Path source, Path target, long expectedSize, String expectedSha1, How how, Collision collision, Protection protection, FileCache cache,
+			ValidatedSources sources, Durability durability, boolean targetKnownAbsent, SourceProof proof) {
+
+		public static Request of(Path source, Path target, long expectedSize, String expectedSha1, How how, Collision collision, Protection protection) {
+			return new Request(source, target, expectedSize, expectedSha1, how, collision, protection, null, null, how == How.LINK ? Durability.DEFER : Durability.INLINE,
+					false, SourceProof.VERIFY);
+		}
+
+		public Request {
+			Objects.requireNonNull(source, "source");
+			Objects.requireNonNull(target, "target");
+			Objects.requireNonNull(how, "how");
+			Objects.requireNonNull(collision, "collision");
+			Objects.requireNonNull(protection, "protection");
+			Objects.requireNonNull(durability, "durability");
+			if (proof == null) proof = SourceProof.VERIFY;
+			if (expectedSize < 0) throw new IllegalArgumentException("Expected size is negative: " + expectedSize);
+		}
+
+		public Request cache(FileCache value) {
+			return new Request(source, target, expectedSize, expectedSha1, how, collision, protection, value, sources, durability, targetKnownAbsent, proof);
+		}
+
+		public Request sources(ValidatedSources value) {
+			return new Request(source, target, expectedSize, expectedSha1, how, collision, protection, cache, value, durability, targetKnownAbsent, proof);
+		}
+
+		public Request deferred() {
+			return new Request(source, target, expectedSize, expectedSha1, how, collision, protection, cache, sources, Durability.DEFER, targetKnownAbsent, proof);
+		}
+
+		public Request targetKnownAbsent(boolean value) {
+			return new Request(source, target, expectedSize, expectedSha1, how, collision, protection, cache, sources, durability, value, proof);
+		}
+
+		public Request proof(SourceProof value) {
+			return new Request(source, target, expectedSize, expectedSha1, how, collision, protection, cache, sources, durability, targetKnownAbsent,
+					value == null ? SourceProof.VERIFY : value);
+		}
+
+		public Request callerSha1(String value) {
+			return proof(SourceProof.caller(value));
+		}
+
+		public Request sealedSource() {
+			return proof(SourceProof.SEALED);
+		}
+	}
+
+	/**
+	 * What one publication did. {@code fingerprint} is the published name's immutable identity when the publication was
+	 * a hard link to a validated source: {@code link()} changes only ctime on the shared inode, and the immutable cache
+	 * tripwire compares size, mtime and file key by design. It is null when the path already matched or a copy fallback
+	 * produced a distinct inode, so the caller measures that name itself. {@code directory} is the forced (or to be
+	 * forced, under {@link Durability#DEFER}) target parent.
+	 */
+	public record Publication(boolean changed, FileCache.FileFingerprint fingerprint, Path directory) {}
+
+	/** Publishes one source to one target with the ordering every durable install shares. */
+	public static Publication publish(Request request) throws IOException {
+		Objects.requireNonNull(request, "request");
+		return switch (request.how()) {
+			case COPY -> publishCopy(request);
+			case LINK -> publishLink(request);
+			case MOVE -> publishMove(request);
+		};
+	}
+
+	/**
+	 * The size and caller-taken hash check of a hashed promotion, for a caller that forces and publishes later. This is
+	 * a read-only question: nothing is published and no cache record is written.
+	 */
+	public static void requireHashed(Path temporary, long expectedSize, String expectedSha1, String actualSha1) throws IOException {
+		if (Files.size(temporary) != expectedSize || actualSha1 == null || !expectedSha1.equalsIgnoreCase(actualSha1))
+			throw new VerificationMismatchException("Downloaded file failed size/SHA-1 verification: " + temporary);
+	}
+
+	private static Publication publishCopy(Request request) throws IOException {
+		Path source = request.source();
+		Path target = request.target();
+		long expectedSize = request.expectedSize();
+		String expectedSha1 = request.expectedSha1();
+		boolean immutable = request.protection() == Protection.IMMUTABLE;
+		Path parent = OsPaths.requirePublishableParent(target, "Target path");
+		if (request.collision() != Collision.ALWAYS_REPLACE && targetMatches(request, target, expectedSize, expectedSha1, immutable)) {
+			if (immutable) ImmutableFiles.protect(target);
+			recordIfInline(request, target, expectedSha1);
+			return new Publication(false, null, parent);
+		}
+		if (request.collision() == Collision.KEEP_EXISTING && Files.exists(target, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Refusing to overwrite a different file at " + target);
+
+		boolean sourceProven = sourceProven(request, source, expectedSize, expectedSha1);
+		Path temporary = copyToTemporary(source, target, expectedSize, expectedSha1, request.cache(), sourceProven);
 		try {
-			if (immutable) ImmutableFiles.protect(temporary);
-			DurableFiles.replace(temporary, targetFile);
-			if (forceDirectory) FileTrees.forceDirectory(temporary.getParent());
-			// A normal rename keeps the sealed inode, but the non-atomic replace fallback may copy; re-protect so that
-			// path cannot publish a writable target. The fast path makes this a single attribute read for a sealed file.
-			if (immutable) ImmutableFiles.protect(targetFile);
-			if (recordCache) record(cache, targetFile, expectedSha1);
-			return true;
+			if (request.collision() == Collision.KEEP_EXISTING) {
+				if (!publishCreateOnly(temporary, target, parent, expectedSize, expectedSha1, request.cache())) {
+					recordIfInline(request, target, expectedSha1);
+					return new Publication(false, null, parent);
+				}
+			} else {
+				if (immutable) ImmutableFiles.protect(temporary);
+				replaceMaybeProtected(temporary, target, source);
+			}
+			if (immutable) ImmutableFiles.protect(target);
+			finish(request, target, parent, expectedSha1);
+			return new Publication(true, null, parent);
 		} finally {
 			Files.deleteIfExists(temporary);
 		}
 	}
 
-	public static boolean copyAtomicImmutable(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1, FileCache cache) throws IOException {
-		return copyAtomic(sourceFile, targetFile, expectedSize, expectedSha1, true, true, true, cache, null);
-	}
-
-	public static boolean copyCreateOnly(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1, FileCache cache) throws IOException {
-		requireValidSource(sourceFile, expectedSize, expectedSha1, cache);
-		boolean published = ImmutableFilePublisher.publishCreateOnlyCopy(sourceFile, targetFile, path -> {
-			if (Files.size(path) != expectedSize) throw new IOException("Immutable copy has different size: " + path);
-		});
-		record(cache, targetFile, expectedSha1);
-		return published;
-	}
-
-	/**
-	 * Installs an immutable object as a hard link, with verified-copy fallback when linking is unavailable. Protection is
-	 * per-inode and the source is protected once here, so the created link needs no policy work of its own; a link carries
-	 * no new bytes and any journal replay rebuilds it, so the caller's phase markers - not this method - carry durability.
-	 * The cache record is the caller's business: a tree that a rename will republish would only invalidate it.
-	 */
-	public static boolean linkAtomic(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1, FileCache cache) throws IOException {
-		return linkAtomic(sourceFile, targetFile, expectedSize, expectedSha1, cache, null);
-	}
-
-	/**
-	 * {@link #linkAtomic} with the calling transaction's already-validated source record. The record is answered from one
-	 * stat while its fingerprint agrees, so the validator, the destination check and the link itself prove the same CAS
-	 * object once instead of three times; a changed fingerprint re-validates and re-protects before any link.
-	 */
-	public static boolean linkAtomic(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1, FileCache cache, ValidatedSources sources) throws IOException {
-		return linkAtomicResult(sourceFile, targetFile, expectedSize, expectedSha1, cache, sources, false).changed();
-	}
-
-	/**
-	 * What one {@link #linkAtomicResult} publication did. {@code fingerprint} is the published name's immutable identity
-	 * when the publication was a hard link to the validated source: {@code link()} changes only ctime on the shared inode,
-	 * and the immutable cache tripwire compares size, mtime and file key by design. It is null when the path already
-	 * matched or a copy fallback produced a distinct inode, so the caller measures that name itself.
-	 */
-	public record Publication(boolean changed, FileCache.FileFingerprint fingerprint) {}
-
-	/**
-	 * {@link #linkAtomic} that also reports the published name's fingerprint, and lets a caller that observed the target
-	 * absent skip the destination read. Skipping it never weakens the publication: an existing name still makes the direct
-	 * link fail and takes the replace path, so the target ends at the same verified inode either way.
-	 */
-	public static Publication linkAtomicResult(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1, FileCache cache, ValidatedSources sources,
-			boolean targetKnownAbsent) throws IOException {
-		if (!targetKnownAbsent && FileIntegrity.matchesObject(targetFile, sourceFile, expectedSize, expectedSha1, cache)) return new Publication(false, null);
-		FileCache.FileFingerprint proven = null;
-		if (sources != null) {
-			proven = sources.require(sourceFile, expectedSize, expectedSha1).fingerprint();
-		} else {
-			requireValidSource(sourceFile, expectedSize, expectedSha1, cache);
-			ImmutableFiles.protect(sourceFile);
+	private static Publication publishLink(Request request) throws IOException {
+		Path source = request.source();
+		Path target = request.target();
+		long expectedSize = request.expectedSize();
+		String expectedSha1 = request.expectedSha1();
+		boolean immutable = request.protection() == Protection.IMMUTABLE;
+		Path parent = OsPaths.requirePublishableParent(target, "Target path");
+		if (!request.targetKnownAbsent() && request.collision() != Collision.ALWAYS_REPLACE && FileIntegrity.matchesObject(target, source, expectedSize, expectedSha1, request.cache())) {
+			if (immutable) ImmutableFiles.protect(target);
+			return new Publication(false, null, parent);
 		}
-		Path parent = targetFile.toAbsolutePath().normalize().getParent();
-		if (parent == null) throw new IOException("Target path has no parent: " + targetFile);
-		OsPaths.requirePublishableFile(targetFile);
-		// The projection-install case leaves the target absent, and linking straight to its final name is the whole
-		// publication: one link syscall with no temporary, no post-link size stat and no rename. The name is still
-		// published atomically (it either points at the verified, sealed inode or does not exist) and a concurrent
-		// writer that wins the race is converged through the replace path below.
-		if (tryLink(targetFile, sourceFile)) return new Publication(true, proven);
-		Files.createDirectories(parent);
-		Path temporary = parent.resolve("." + targetFile.getFileName() + DurableFiles.TEMPORARY_SUFFIX);
-		deleteProtectedTemp(temporary, sourceFile);
+		if (request.collision() == Collision.KEEP_EXISTING && Files.exists(target, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Refusing to overwrite a different file at " + target);
+		FileCache.FileFingerprint proven = proveLinkedSource(request, source, expectedSize, expectedSha1);
+
+		if (request.collision() == Collision.KEEP_EXISTING) {
+			LinkOutcome direct = tryLink(target, source);
+			if (direct == LinkOutcome.LINKED) {
+				if (immutable) ImmutableFiles.protect(target);
+				finish(request, target, parent, expectedSha1);
+				return new Publication(true, proven, parent);
+			}
+			if (direct == LinkOutcome.EXISTS) {
+				if (!targetMatches(request, target, expectedSize, expectedSha1, immutable)) throw new IOException("Refusing to overwrite a different file at " + target);
+				if (immutable) ImmutableFiles.protect(target);
+				return new Publication(false, null, parent);
+			}
+			return publishCreateOnlyCopy(source, target, parent, expectedSize, expectedSha1, request, immutable);
+		}
+
+		if (tryLink(target, source) == LinkOutcome.LINKED) {
+			if (immutable) ImmutableFiles.protect(target);
+			finish(request, target, parent, expectedSha1);
+			return new Publication(true, proven, parent);
+		}
+
+		Path temporary = parent.resolve("." + target.getFileName() + DurableFiles.TEMPORARY_SUFFIX);
+		deleteProtectedTemp(temporary, source);
 		boolean published = false;
 		try {
-			boolean linked = tryLink(temporary, sourceFile);
+			boolean linked = tryLink(temporary, source) == LinkOutcome.LINKED;
 			if (!linked) {
-				copyNamedOrHashed(sourceFile, temporary, expectedSize, expectedSha1, cache);
+				copyNamedOrHashed(source, temporary, expectedSize, expectedSha1, request.cache(), true);
 				FileTrees.forceFile(temporary);
-				ImmutableFiles.protect(temporary);
+				if (immutable) ImmutableFiles.protect(temporary);
 			}
-			// A hard link is the verified source inode, whose size the caller's source check already proved; a
-			// post-link size stat would only tell the same inode about itself.
-			DurableFiles.replace(temporary, targetFile);
+			// A hard link is the verified source inode, whose size the source check already proved; a post-link size
+			// stat would only tell the same inode about itself.
+			DurableFiles.replace(temporary, target);
 			published = true;
-			return new Publication(true, linked ? proven : null);
+			if (immutable) ImmutableFiles.protect(target);
+			finish(request, target, parent, expectedSha1);
+			return new Publication(true, linked ? proven : null, parent);
 		} finally {
 			// The rename already moved the temporary on success; probing for it would be one wasted unlink syscall.
-			if (!published) deleteProtectedTemp(temporary, sourceFile);
+			if (!published) deleteProtectedTemp(temporary, source);
+		}
+	}
+
+	private static Publication publishCreateOnlyCopy(Path source, Path target, Path parent, long expectedSize, String expectedSha1, Request request, boolean immutable)
+			throws IOException {
+		Path temporary = Files.createTempFile(parent, ".immutable-", DurableFiles.TEMPORARY_SUFFIX);
+		try {
+			Files.copy(source, temporary, StandardCopyOption.REPLACE_EXISTING);
+			ImmutableFiles.allowOwnerWrite(temporary);
+			FileTrees.forceFile(temporary);
+			if (Files.size(temporary) != expectedSize) throw new IOException("Immutable copy has different size: " + temporary);
+			if (!publishCreateOnly(temporary, target, parent, expectedSize, expectedSha1, request.cache())) return new Publication(false, null, parent);
+			// Protection lands on the published target only after the temporary's link is gone: read-only is a property
+			// of the shared inode, so protecting earlier would make the consumed temporary undeletable on Windows.
+			if (immutable) ImmutableFiles.protect(target);
+			finish(request, target, parent, expectedSha1);
+			return new Publication(true, null, parent);
+		} finally {
+			Files.deleteIfExists(temporary);
+		}
+	}
+
+	private static Publication publishMove(Request request) throws IOException {
+		Path source = request.source();
+		Path target = request.target();
+		long expectedSize = request.expectedSize();
+		String expectedSha1 = request.expectedSha1();
+		boolean immutable = request.protection() == Protection.IMMUTABLE;
+		Path parent = OsPaths.requirePublishableParent(target, "Target path");
+		if (request.collision() == Collision.KEEP_EXISTING && Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+			if (!targetMatches(request, target, expectedSize, expectedSha1, immutable)) throw new IOException("Refusing to overwrite a different file at " + target);
+			if (immutable) ImmutableFiles.protect(target);
+			recordIfInline(request, target, expectedSha1);
+			return new Publication(false, null, parent);
+		}
+
+		SourceProof proof = request.proof();
+		if (proof.sealed()) {
+			if (immutable && !ImmutableFiles.isSealed(source)) throw new IOException("Source is not sealed before publication: " + source);
+		} else {
+			FileTrees.forceFile(source);
+			if (proof.hashed()) requireHashed(source, expectedSize, expectedSha1, proof.sha1());
+			else if (!FileIntegrity.matches(source, expectedSize, expectedSha1)) throw new VerificationMismatchException("Downloaded file failed size/SHA-1 verification: " + source);
+			if (immutable) ImmutableFiles.protect(source);
+		}
+
+		publishMoved(request, source, target, parent, expectedSize, expectedSha1);
+		finish(request, target, parent, expectedSha1);
+		return new Publication(true, null, parent);
+	}
+
+	/**
+	 * Publishes bytes that are private and verified as a target. A same-filesystem rename keeps the sealed inode's
+	 * policy; the cross-filesystem fallback copies, forces, verifies and seals its own temporary before replacing, so
+	 * the target never needs a second protection pass.
+	 */
+	private static void publishMoved(Request request, Path source, Path target, Path parent, long expectedSize, String expectedSha1) throws IOException {
+		boolean crossFileSystem = false;
+		try {
+			DurableFiles.replaceAtomically(source, target);
+		} catch (AtomicMoveNotSupportedException crossFileSystemFailure) {
+			promoteAcrossFileSystems(request, source, target, parent, expectedSize, expectedSha1, crossFileSystemFailure);
+			crossFileSystem = true;
+		}
+		if (crossFileSystem) ImmutableFiles.deleteIfExists(source);
+	}
+
+	private static void promoteAcrossFileSystems(Request request, Path temporary, Path target, Path parent, long expectedSize, String expectedSha1,
+			AtomicMoveNotSupportedException crossFileSystem) throws IOException {
+		Path targetTemporary = Files.createTempFile(parent, "." + target.getFileName() + ".", DurableFiles.TEMPORARY_SUFFIX);
+		try {
+			Files.copy(temporary, targetTemporary, StandardCopyOption.REPLACE_EXISTING);
+			ImmutableFiles.allowOwnerWrite(targetTemporary);
+			FileTrees.forceFile(targetTemporary);
+			if (!FileIntegrity.matches(targetTemporary, expectedSize, expectedSha1))
+				throw new VerificationMismatchException("Cross-filesystem promotion failed size/SHA-1 verification: " + targetTemporary, crossFileSystem);
+			if (request.protection() == Protection.IMMUTABLE) ImmutableFiles.protect(targetTemporary);
+			DurableFiles.replace(targetTemporary, target);
+		} finally {
+			Files.deleteIfExists(targetTemporary);
+		}
+	}
+
+	private static boolean sourceProven(Request request, Path source, long expectedSize, String expectedSha1) throws IOException {
+		SourceProof proof = request.proof();
+		if (proof.sealed()) throw new IOException("A sealed source proof applies only to a move: " + source);
+		if (proof.hashed()) {
+			requireHashed(source, expectedSize, expectedSha1, proof.sha1());
+			return true;
+		}
+		if (request.sources() != null && request.sources().matches(source, expectedSize, expectedSha1)) return true;
+		requireValidSource(source, expectedSize, expectedSha1, request.cache());
+		return false;
+	}
+
+	private static FileCache.FileFingerprint proveLinkedSource(Request request, Path source, long expectedSize, String expectedSha1) throws IOException {
+		SourceProof proof = request.proof();
+		if (proof.sealed()) throw new IOException("A sealed source proof applies only to a move: " + source);
+		if (request.sources() != null) return request.sources().require(source, expectedSize, expectedSha1).fingerprint();
+		if (proof.hashed()) requireHashed(source, expectedSize, expectedSha1, proof.sha1());
+		else requireValidSource(source, expectedSize, expectedSha1, request.cache());
+		if (request.protection() == Protection.IMMUTABLE) ImmutableFiles.protect(source);
+		return null;
+	}
+
+	private static boolean targetMatches(Request request, Path target, long expectedSize, String expectedSha1, boolean immutable) {
+		if (immutable && request.cache() != null) return FileIntegrity.matchesNamed(target, expectedSize, expectedSha1, request.cache());
+		return FileIntegrity.matches(target, expectedSize, expectedSha1, request.cache());
+	}
+
+	private static void finish(Request request, Path target, Path parent, String expectedSha1) throws IOException {
+		if (request.durability() != Durability.INLINE) return;
+		FileTrees.forceDirectory(parent);
+		record(request.cache(), target, expectedSha1);
+	}
+
+	private static void recordIfInline(Request request, Path target, String expectedSha1) throws IOException {
+		if (request.durability() == Durability.INLINE) record(request.cache(), target, expectedSha1);
+	}
+
+	/** One hard-link attempt; an existing name and any filesystem refusal are reported to the caller's fallback. */
+	private static LinkOutcome tryLink(Path link, Path source) throws IOException {
+		try {
+			Files.createLink(link, source);
+			return LinkOutcome.LINKED;
+		} catch (FileAlreadyExistsException exists) {
+			return LinkOutcome.EXISTS;
+		} catch (UnsupportedOperationException | FileSystemException unsupportedLink) {
+			return LinkOutcome.UNSUPPORTED;
+		}
+	}
+
+	private enum LinkOutcome {
+		LINKED,
+		EXISTS,
+		UNSUPPORTED
+	}
+
+	/**
+	 * Publishes a private temporary without replacing an existing target. A link creates the name atomically; where the
+	 * filesystem refuses links, one publication lock serializes the atomic move so two writers cannot both win.
+	 */
+	private static boolean publishCreateOnly(Path temporary, Path target, Path parent, long expectedSize, String expectedSha1, FileCache cache) throws IOException {
+		LinkOutcome outcome = tryLink(target, temporary);
+		if (outcome == LinkOutcome.LINKED) {
+			// The link owns the inode now; drop this directory entry while the inode is still unprotected.
+			Files.deleteIfExists(temporary);
+			return true;
+		}
+		if (outcome == LinkOutcome.EXISTS) {
+			if (!matchesExpected(target, expectedSize, expectedSha1, cache)) throw new IOException("Refusing to overwrite a different file at " + target);
+			return false;
+		}
+		return moveCreateOnly(temporary, target, parent, expectedSize, expectedSha1, cache);
+	}
+
+	private static boolean moveCreateOnly(Path temporary, Path target, Path parent, long expectedSize, String expectedSha1, FileCache cache) throws IOException {
+		Path lockFile = publicationLockPath(parent);
+		ReentrantLock jvmLock = PUBLICATION_LOCKS.computeIfAbsent(lockFile, ignored -> new ReentrantLock());
+		jvmLock.lock();
+		try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS); FileLock ignored = channel.lock()) {
+			if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+				if (!matchesExpected(target, expectedSize, expectedSha1, cache)) throw new IOException("Refusing to overwrite a different file at " + target);
+				return false;
+			}
+			try {
+				Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE);
+				return true;
+			} catch (FileAlreadyExistsException exists) {
+				if (!matchesExpected(target, expectedSize, expectedSha1, cache)) throw new IOException("Refusing to overwrite a different file at " + target);
+				return false;
+			}
+		} finally {
+			jvmLock.unlock();
+		}
+	}
+
+	private static boolean matchesExpected(Path file, long expectedSize, String expectedSha1, FileCache cache) {
+		return cache == null ? FileIntegrity.matches(file, expectedSize, expectedSha1) : FileIntegrity.matchesNamed(file, expectedSize, expectedSha1, cache);
+	}
+
+	private static Path publicationLockPath(Path parent) throws IOException {
+		Path name = parent.getFileName();
+		Path ancestor = parent.getParent();
+		if (name == null || ancestor == null) throw new IOException("Immutable target directory cannot host a publication lock: " + parent);
+		return ancestor.resolve("." + name + ".publication.lock").normalize();
+	}
+
+	/**
+	 * Replaces a destination that may be read-only or share the source inode with a private copy. Protection is
+	 * per-inode, so unprotecting a hard-linked projection would otherwise make the content-addressed object writable;
+	 * the source's policy is restored after the retry.
+	 */
+	private static void replaceMaybeProtected(Path temporary, Path target, Path source) throws IOException {
+		try {
+			DurableFiles.replace(temporary, target);
+		} catch (AccessDeniedException denied) {
+			if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) throw denied;
+			boolean sourceProtected = ImmutableFiles.isProtected(source);
+			ImmutableFiles.unprotect(target);
+			try {
+				DurableFiles.replace(temporary, target);
+			} finally {
+				if (sourceProtected) ImmutableFiles.protect(source);
+			}
 		}
 	}
 
@@ -177,111 +499,6 @@ public final class VerifiedFileTransfer {
 		}
 	}
 
-	/** One hard-link attempt; any filesystem refusal, including an existing target, takes the caller's fallback. */
-	private static boolean tryLink(Path link, Path source) throws IOException {
-		try {
-			Files.createLink(link, source);
-			return true;
-		} catch (UnsupportedOperationException | FileSystemException unsupportedLink) {
-			return false;
-		}
-	}
-
-	/**
-	 * Replaces a destination that shares the source inode with a private copy. Protection is per-inode, so unprotecting
-	 * a hard-linked projection would otherwise make the content-addressed object writable.
-	 */
-	public static void copyBreak(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1, FileCache cache) throws IOException {
-		requireValidSource(sourceFile, expectedSize, expectedSha1, cache);
-		Path temporary = copyToTemporary(sourceFile, targetFile, expectedSize, expectedSha1, cache);
-		try {
-			try {
-				DurableFiles.replace(temporary, targetFile);
-			} catch (AccessDeniedException denied) {
-				ImmutableFiles.unprotect(targetFile);
-				DurableFiles.replace(temporary, targetFile);
-				ImmutableFiles.protect(sourceFile);
-			}
-			record(cache, targetFile, expectedSha1);
-		} finally {
-			Files.deleteIfExists(temporary);
-		}
-	}
-
-	/** Verifies the temporary once, publishes it as the target, and seeds the cache with the advertised hash. */
-	public static void promoteAtomic(Path temporary, Path targetFile, long expectedSize, String expectedSha1, FileCache cache) throws IOException {
-		FileTrees.forceFile(temporary);
-		if (!FileIntegrity.matches(temporary, expectedSize, expectedSha1)) throw new VerificationMismatchException("Downloaded file failed size/SHA-1 verification: " + temporary);
-		publishVerified(temporary, targetFile, expectedSize, expectedSha1, cache);
-	}
-
-	/**
-	 * {@link #promoteAtomic} for a private temporary whose SHA-1 the caller already took over exactly the bytes it holds,
-	 * as it wrote or moved them into place: the size and that hash are checked here, and the bytes are not read again.
-	 */
-	public static void promoteHashed(Path temporary, Path targetFile, long expectedSize, String expectedSha1, String actualSha1, FileCache cache) throws IOException {
-		FileTrees.forceFile(temporary);
-		requireHashed(temporary, expectedSize, expectedSha1, actualSha1);
-		publishVerified(temporary, targetFile, expectedSize, expectedSha1, cache);
-	}
-
-	/** The size and caller-taken hash check of {@link #promoteHashed}, for a caller that forces and publishes later. */
-	public static void requireHashed(Path temporary, long expectedSize, String expectedSha1, String actualSha1) throws IOException {
-		if (Files.size(temporary) != expectedSize || actualSha1 == null || !expectedSha1.equalsIgnoreCase(actualSha1))
-			throw new VerificationMismatchException("Downloaded file failed size/SHA-1 verification: " + temporary);
-	}
-
-	private static void publishVerified(Path temporary, Path targetFile, long expectedSize, String expectedSha1, FileCache cache) throws IOException {
-		ImmutableFiles.protect(temporary);
-		Path targetParent = publishSealed(temporary, targetFile, expectedSize, expectedSha1);
-		FileTrees.forceDirectory(targetParent);
-		record(cache, targetFile, expectedSha1);
-	}
-
-	/**
-	 * Publishes private, verified bytes whose content and read-only policy the caller already forced together with
-	 * {@link ImmutableFiles#protectAndForce}. The source remains exclusively owned until this call; repeating its
-	 * protection here would add filesystem probes and stats without changing it. A source that lost its sealing, or
-	 * was never sealed on a filesystem that can enforce it, is rejected rather than published without that barrier.
-	 * A same-filesystem rename keeps the sealed inode's policy, and the cross-filesystem fallback seals its temporary
-	 * before replacing, so the target never needs a second protection pass. The caller forces the returned directory
-	 * before seeding a cache record.
-	 */
-	public static Path publishSealed(Path temporary, Path targetFile, long expectedSize, String expectedSha1) throws IOException {
-		if (!ImmutableFiles.isSealed(temporary)) throw new IOException("Source is not sealed before publication: " + temporary);
-		Path targetParent = OsPaths.requirePublishableParent(targetFile, "Target path");
-		boolean crossFileSystem = false;
-		try {
-			DurableFiles.replaceAtomically(temporary, targetFile);
-		} catch (AtomicMoveNotSupportedException crossFileSystemFailure) {
-			promoteAcrossFileSystems(temporary, targetFile, targetParent, expectedSize, expectedSha1, crossFileSystemFailure);
-			crossFileSystem = true;
-		}
-		if (crossFileSystem) ImmutableFiles.deleteIfExists(temporary);
-		return targetParent;
-	}
-
-	private static void promoteAcrossFileSystems(Path temporary, Path targetFile, Path targetParent, long expectedSize, String expectedSha1,
-			AtomicMoveNotSupportedException crossFileSystem) throws IOException {
-		Path targetTemporary = Files.createTempFile(targetParent, "." + targetFile.getFileName() + ".", DurableFiles.TEMPORARY_SUFFIX);
-		try {
-			Files.copy(temporary, targetTemporary, StandardCopyOption.REPLACE_EXISTING);
-			ImmutableFiles.allowOwnerWrite(targetTemporary);
-			FileTrees.forceFile(targetTemporary);
-			if (!FileIntegrity.matches(targetTemporary, expectedSize, expectedSha1))
-				throw new VerificationMismatchException("Cross-filesystem promotion failed size/SHA-1 verification: " + targetTemporary, crossFileSystem);
-			ImmutableFiles.protect(targetTemporary);
-			DurableFiles.replace(targetTemporary, targetFile);
-		} finally {
-			Files.deleteIfExists(targetTemporary);
-		}
-	}
-
-	private static boolean targetMatches(Path targetFile, long expectedSize, String expectedSha1, boolean immutable, FileCache cache) {
-		if (cache != null && immutable) return FileIntegrity.matchesNamed(targetFile, expectedSize, expectedSha1, cache);
-		return FileIntegrity.matches(targetFile, expectedSize, expectedSha1, cache);
-	}
-
 	private static void requireValidSource(Path sourceFile, long expectedSize, String expectedSha1, FileCache cache) throws IOException {
 		if (namedSource(sourceFile, expectedSize, expectedSha1, cache)) return;
 		if (!FileIntegrity.matches(sourceFile, expectedSize, expectedSha1, cache))
@@ -295,10 +512,6 @@ public final class VerifiedFileTransfer {
 	private static void record(FileCache cache, Path file, String sha1) throws IOException {
 		if (cache == null) return;
 		cache.overwriteCache(file, sha1);
-	}
-
-	private static Path copyToTemporary(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1, FileCache cache) throws IOException {
-		return copyToTemporary(sourceFile, targetFile, expectedSize, expectedSha1, cache, false);
 	}
 
 	private static Path copyToTemporary(Path sourceFile, Path targetFile, long expectedSize, String expectedSha1, FileCache cache, boolean sourceProven) throws IOException {
@@ -319,10 +532,6 @@ public final class VerifiedFileTransfer {
 	 * Copies a verified source into the caller's private temporary. The result is always owner-writable whatever the source's mode: a copied store object inherits the source's mode, and the caller force-syncs what it
 	 * receives.
 	 */
-	static void copyNamedOrHashed(Path sourceFile, Path temporary, long expectedSize, String expectedSha1, FileCache cache) throws IOException {
-		copyNamedOrHashed(sourceFile, temporary, expectedSize, expectedSha1, cache, false);
-	}
-
 	private static void copyNamedOrHashed(Path sourceFile, Path temporary, long expectedSize, String expectedSha1, FileCache cache, boolean sourceProven) throws IOException {
 		if (sourceProven || namedSource(sourceFile, expectedSize, expectedSha1, cache)) {
 			Files.copy(sourceFile, temporary, StandardCopyOption.REPLACE_EXISTING);

@@ -54,8 +54,8 @@ import pl.skidam.automodpack_core.protocol.DocumentFetch;
 import pl.skidam.automodpack_core.protocol.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.screen.DownloadView;
-import pl.skidam.automodpack_core.screen.FailureRequest;
 import pl.skidam.automodpack_core.screen.PreviewPayload;
+import pl.skidam.automodpack_core.screen.Prompt;
 import pl.skidam.automodpack_core.screen.ReviewConsent;
 import pl.skidam.automodpack_core.screen.ReviewPayload;
 import pl.skidam.automodpack_core.screen.ScreenManager;
@@ -242,8 +242,8 @@ class LaunchSyncTest {
 
 	@Test
 	void launchRestartTypeNamesASelectionChangeAsSelect() {
-		assertEquals(UpdateType.SELECT, ModpackUpdater.launchRestartType(InstallKind.INSTALLED, Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK)));
-		assertEquals(UpdateType.UPDATE, ModpackUpdater.launchRestartType(InstallKind.INSTALLED, Set.of()));
+		assertEquals(UpdateType.SELECT, ApplyPolicy.launchRestartType(InstallKind.INSTALLED, Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK)));
+		assertEquals(UpdateType.UPDATE, ApplyPolicy.launchRestartType(InstallKind.INSTALLED, Set.of()));
 	}
 
 	// --- the cheap join verdict ---
@@ -618,7 +618,7 @@ class LaunchSyncTest {
 		assertFalse(LaunchApplyState.allowsUnverifiedLaunchWrites(harness.storage(), modpackId), "an unconfirmed tick is not consent");
 		assertEquals(Boolean.TRUE, harness.updater().stagedLaunchConsent());
 
-		harness.updater().resetLaunchConsent();
+		harness.updater().resetForNewPreview();
 		assertNull(harness.updater().stagedLaunchConsent(), "a cancelled preview's tick never reaches the next commit");
 	}
 
@@ -629,7 +629,7 @@ class LaunchSyncTest {
 		assertNull(harness.updater().stagedLaunchConsent());
 		harness.actions().setLaunchWritesUnverified().accept(false);
 		assertEquals(Boolean.FALSE, harness.updater().stagedLaunchConsent());
-		harness.updater().resetLaunchConsent();
+		harness.updater().resetForNewPreview();
 		assertNull(harness.updater().stagedLaunchConsent());
 	}
 
@@ -801,10 +801,13 @@ class LaunchSyncTest {
 		}
 
 		@Override
-		public void failure(FailureRequest request) {
-			failure = request.cause();
-			show(Kind.FAILURE);
+		public CompletableFuture<String> show(Prompt prompt) {
 			waitOpen = false;
+			if (prompt.kind() == Prompt.Kind.FAILURE || prompt.kind() == Prompt.Kind.PIN_MISMATCH) {
+				failure = new IllegalStateException("recorded prompt failure");
+				show(Kind.FAILURE);
+			}
+			return CompletableFuture.completedFuture(prompt.closeAnswer());
 		}
 
 		@Override

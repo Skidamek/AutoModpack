@@ -40,6 +40,7 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
+import pl.skidam.automodpack_core.utils.Durable;
 import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.ImmutableFiles;
@@ -187,7 +188,8 @@ class ClientGenerationStoreTest {
 		storage.writeActiveState(document);
 		Path activeFile = storage.activePath("config/kept.txt");
 		Files.createDirectories(activeFile.getParent());
-		VerifiedFileTransfer.linkAtomic(object, activeFile, bytes.length, hash, null);
+		VerifiedFileTransfer.publish(VerifiedFileTransfer.Request.of(object, activeFile, bytes.length, hash, VerifiedFileTransfer.How.LINK, VerifiedFileTransfer.Collision.REPLACE,
+				VerifiedFileTransfer.Protection.IMMUTABLE));
 		assertTrue(ImmutableFiles.isProtected(object));
 		assertTrue(ImmutableFiles.isProtected(activeFile));
 		new ClientGenerationStore(storage).declareDetached(FIRST_PACK);
@@ -364,7 +366,7 @@ class ClientGenerationStoreTest {
 		GenerationJsons.HeadDocumentFields head = TestPacks.head(second.manifest());
 		head.policySha1 = second.policySha1();
 		head.waitingMusicSha1 = trackSha1;
-		ConfigTools.writeAtomic(storage.historyHeadFile(FIRST_PACK), head);
+		Durable.unique(storage.historyHeadFile(FIRST_PACK), GenerationJsons.HeadDocumentFields.class, "Server generation projection").write(head);
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
 		List<JournalEntry> entries = generations.journalEntries(FIRST_PACK);
 		assertEquals("", generations.document(FIRST_PACK, entries.get(0)).waitingMusicSha1());
@@ -476,14 +478,13 @@ class ClientGenerationStoreTest {
 		TestPacks.stageGeneration(storage, second);
 		storage.selections().put(FIRST_PACK, SelectionIntent.ofEnabled(Set.of("main")));
 		storage.writeActiveState(second);
-		Path overlay = storage.overlayFile(FIRST_PACK, "config/options.txt");
-		Files.createDirectories(overlay.getParent());
-		Files.writeString(overlay, "edit", StandardCharsets.UTF_8);
+		String overlayHash = store(storage, "edit");
+		storage.writeOverlayFile(FIRST_PACK, "config/options.txt", overlayHash, "edit".getBytes(StandardCharsets.UTF_8).length);
 		Files.createDirectories(storage.connectionFile(FIRST_PACK).getParent());
 		Files.writeString(storage.connectionFile(FIRST_PACK).getParent().resolve("connection.json"), "{}", StandardCharsets.UTF_8);
 		generations.forgetModpack(FIRST_PACK);
 		assertEquals(List.of(SECOND_PACK), generations.installedPackIds());
-		assertFalse(Files.exists(storage.overlayDirectory(FIRST_PACK)));
+		assertTrue(storage.readOverlayFiles(FIRST_PACK).isEmpty());
 		assertFalse(Files.exists(storage.connectionFile(FIRST_PACK).getParent()));
 		assertTrue(storage.selections().get(FIRST_PACK).isEmpty());
 		assertFalse(Files.exists(storage.objectFile(firstHash)));
@@ -634,13 +635,8 @@ class ClientGenerationStoreTest {
 		TestPacks.stageGeneration(storage, second);
 		TestPacks.stageGeneration(storage, third);
 		storage.writeActiveState(first);
-		Files.createDirectories(storage.overlayFile(FIRST_PACK, "config/options.txt").getParent());
-		Files.writeString(storage.overlayFile(FIRST_PACK, "config/options.txt"), "overlay-object", StandardCharsets.UTF_8);
-		String overlayHash = HashUtils.sha1("overlay-object".getBytes(StandardCharsets.UTF_8));
-		ClientObjectStore.storeObject(storage, overlayHash, "overlay-object".getBytes(StandardCharsets.UTF_8));
-		String selectionDigest = HashUtils.sha1("selection".getBytes(StandardCharsets.UTF_8));
-		new GeneratedCopyState(FIRST_PACK, second.contentToken(), selectionDigest, secondHash, Files.size(storage.objectFile(secondHash))).write(storage);
-		new GeneratedCopyState(FIRST_PACK, third.contentToken(), selectionDigest, thirdHash, Files.size(storage.objectFile(thirdHash))).write(storage);
+		String overlayHash = store(storage, "overlay-object");
+		storage.writeOverlayFile(FIRST_PACK, "config/options.txt", overlayHash, "overlay-object".getBytes(StandardCharsets.UTF_8).length);
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
 		List<JournalEntry> entries = generations.journalEntries(FIRST_PACK);
 		byte[] mirrorBefore = Files.readAllBytes(storage.historyJournalFile(FIRST_PACK));
@@ -650,15 +646,13 @@ class ClientGenerationStoreTest {
 		assertTrue(Files.exists(storage.objectFile(thirdHash)));
 		assertTrue(Files.exists(storage.objectFile(first.policySha1())) && Files.exists(storage.objectFile(second.policySha1())) && Files.exists(storage.objectFile(third.policySha1())));
 		assertTrue(Files.exists(storage.objectFile(overlayHash)));
-		assertTrue(GeneratedCopyState.loadAll(storage).stream().anyMatch(state -> state.contentToken().equals(third.contentToken()) && state.selectionDigest().equals(selectionDigest)));
-		assertTrue(GeneratedCopyState.loadAll(storage).stream().noneMatch(state -> state.contentToken().equals(second.contentToken())));
 		assertFalse(Files.exists(storage.objectFile(secondHash)));
 		assertFalse(Files.exists(storage.objectFile(orphanHash)));
 		assertEquals(2, result.collection().deletedObjectCount());
 		assertEquals("second-object".getBytes(StandardCharsets.UTF_8).length + "orphan".getBytes(StandardCharsets.UTF_8).length, result.collection().deletedObjectBytes());
 		assertArrayEquals(mirrorBefore, Files.readAllBytes(storage.historyJournalFile(FIRST_PACK)));
 		assertEquals(first.contentToken(), storage.readActiveState().contentToken);
-		assertTrue(Files.exists(storage.overlayFile(FIRST_PACK, "config/options.txt")));
+		assertEquals(overlayHash, storage.readOverlayFiles(FIRST_PACK).get("config/options.txt").sha1);
 		assertTrue(generations.locallyRestorable(FIRST_PACK, entries.get(0)));
 		assertFalse(generations.locallyRestorable(FIRST_PACK, entries.get(1)));
 		assertTrue(generations.locallyRestorable(FIRST_PACK, entries.get(2)));
@@ -845,7 +839,7 @@ class ClientGenerationStoreTest {
 		head.contentToken = document.contentToken();
 		head.policySha1 = document.policySha1();
 		head.journalHead = 1;
-		ConfigTools.writeAtomic(storage.historyHeadFile(modpackId), head);
+		Durable.unique(storage.historyHeadFile(modpackId), GenerationJsons.HeadDocumentFields.class, "Server generation projection").write(head);
 	}
 
 	private static PackDocument document(String modpackId, String hash, long size, Instant createdAt) {

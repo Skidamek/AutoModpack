@@ -5,7 +5,7 @@ import java.util.*;
 import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.generation.PackTarget;
 
-public final class SelectedTreeComposer {
+final class SelectedTreeComposer {
 	private SelectedTreeComposer() {}
 
 	public static ModpackJsons.ModpackContentFields compose(GroupManifest manifest, ResolvedSelection selection) {

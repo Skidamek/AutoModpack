@@ -1,14 +1,13 @@
 package pl.skidam.automodpack_core.update;
 
 import static pl.skidam.automodpack_core.storage.StoragePaths.CLIENT_ACTIVE_DIR;
+import static pl.skidam.automodpack_core.storage.StoragePaths.CLIENT_MUTATION_LOCK_FILE;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 
 import org.apache.logging.log4j.LogManager;
@@ -18,22 +17,18 @@ import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
 
 /**
- * One process's answer about the active projection: whether a loader may take it now, whether a directory-scanning
- * loader already did, and whether this boot must relaunch because recovery changed what that loader took. The scan
- * decision is process state keyed by the game directory, which a loader resolves before preload.
+ * One process's answer about the live client projection: whether a loader may take {@code active/mods} now, and whether
+ * a boot that already scanned it must relaunch because a swap finished after the scan. There is no durable marker any
+ * more: a staged swap only ever renames a complete tree into {@code active/}, so the directory's presence is the answer,
+ * and the only recovery left is finishing a swap a locked live tree deferred.
  */
 public final class ProjectionAvailability {
 	private static final Logger LOGGER = LogManager.getLogger(ProjectionAvailability.class);
 
 	private static final Map<Path, ProjectionAvailability> BY_GAME_DIRECTORY = new HashMap<>();
-	private static final int SCAN_READ_ATTEMPTS = 5;
-	private static final long SCAN_READ_RETRY_MILLIS = 100;
 
-	/**
-	 * What the scan-time gate decided, from one read: the marker it read (null when unreadable), whether that marker refused the projection, whether {@code active/mods} went to the directory-scanning loaders, and the
-	 * failure when the marker could not be read.
-	 */
-	public record Scan(ProjectionMarker state, boolean refusedByState, boolean exposed, IOException stateFailure) {}
+	/** What the scan-time gate decided: the active generation it exposed, whether it exposed anything, or its failure. */
+	public record Scan(String identity, boolean exposed, IOException failure) {}
 
 	/** Why a load may not happen, with the failure behind it when there is one. */
 	public record Refusal(String reason, IOException cause) {
@@ -41,15 +36,6 @@ public final class ProjectionAvailability {
 			return reason == null;
 		}
 	}
-
-	/**
-	 * How many trees the guard remembers. A recovery that alternates between two trees would otherwise relaunch on
-	 * every boot forever; four covers the pairs and short cycles a repair can produce while keeping the file one
-	 * small list.
-	 */
-	private static final int RELAUNCHED_TREES_REMEMBERED = 4;
-	/** The guard's key for a settled tree whose document carries no content digest: one relaunch, never a second. */
-	private static final String UNNAMED_TREE = "unknown";
 
 	private final Path gameDirectory;
 	private volatile Scan scan;
@@ -66,10 +52,9 @@ public final class ProjectionAvailability {
 	}
 
 	/**
-	 * The directory-scanning loader gate: {@code active/mods} when the loaders may take it, null when they may not. The
-	 * directory loads when it exists, the projection marker is clean (P3 of {@link ProjectionMarker}), and the active
-	 * state is present; an unreadable marker refuses. It runs before preload, so it reads files only, and it records the
-	 * decision the relaunch guard compares against.
+	 * The directory-scanning loader gate: {@code active/mods} when the loaders may take it, null when they may not. It
+	 * finishes any swap a locked live tree deferred before answering, so a loader never opens a jar from a stale tree
+	 * the pre-loader could have replaced, then exposes the live mods directory only when the active state exists.
 	 */
 	public static Path loadableModsDirectory(Path gameDirectory) {
 		return of(gameDirectory).expose();
@@ -93,10 +78,26 @@ public final class ProjectionAvailability {
 		}
 	}
 
-	/** The projection marker's own answer: clean, dirty, or unreadable. */
+	/** Whether a staged tree or its predecessor is still on disk and a boot should not treat the projection as settled. */
+	public static boolean hasPendingSwap(Path gameDirectory) {
+		return StagedProjection.hasPending(gameDirectory);
+	}
+
+	/** Finishes or cleans any staged swap under the mutation lock, so preload and the loader gates see one live tree. */
+	public static void finishPendingSwap(Path gameDirectory) throws IOException {
+		Path client = gameDirectory.resolve(CLIENT_ACTIVE_DIR).getParent();
+		if (client == null || !Files.isDirectory(client, LinkOption.NOFOLLOW_LINKS)) return;
+		ClientStorageMutation.run(gameDirectory.resolve(CLIENT_MUTATION_LOCK_FILE), () -> {
+			StagedProjection.recover(gameDirectory);
+			return null;
+		});
+	}
+
+	/** Whether the live projection directory is present and shaped like a tree a loader can scan. */
 	public static Refusal stateStanding(Path gameDirectory) {
-		ProjectionMarker.Inspection inspection = ProjectionMarker.inspect(ProjectionMarker.file(gameDirectory));
-		return new Refusal(inspection.refusal(), inspection.failure());
+		Path active = gameDirectory.resolve(CLIENT_ACTIVE_DIR).normalize();
+		if (!Files.isDirectory(active, LinkOption.NOFOLLOW_LINKS)) return new Refusal("the client active projection is missing", null);
+		return new Refusal(null, null);
 	}
 
 	public static Refusal loadRefusal(ClientStorage storage) throws IOException {
@@ -108,93 +109,72 @@ public final class ProjectionAvailability {
 	public static Refusal loaderApiWithholding(Path gameDirectory) {
 		Scan current = of(gameDirectory).scan;
 		if (current == null) return new Refusal(null, null);
-		if (current.stateFailure() != null)
-			return new Refusal("the scan-time projection gate could not read the client active state, so directory-scanning loaders did not receive the projection", current.stateFailure());
-		if (current.refusedByState()) return new Refusal("directory-scanning loaders were refused the projection at scan time and this boot did not relaunch into it", null);
+		if (current.failure() != null)
+			return new Refusal("the scan-time projection gate could not finish the client projection swap, so directory-scanning loaders did not receive the projection", current.failure());
+		if (!current.exposed() && loadableNow(gameDirectory))
+			return new Refusal("directory-scanning loaders were refused the projection at scan time and this boot did not relaunch into it", null);
 		return new Refusal(null, null);
 	}
 
 	/**
-	 * Directory-scanning loaders already took {@code active/mods} this boot. If recovery then settled a different
-	 * tree, this process cannot load those mods: they are only discovered at preload. Restart into the settled tree.
-	 * The guard remembers the trees this boot already relaunched into, so a repair that alternates between two of them
-	 * cannot relaunch on every boot; only a tree none of them names is new.
+	 * Directory-scanning loaders already took {@code active/mods} this boot. If recovery then adopted another generation,
+	 * this process cannot load those mods: they are only discovered at preload. Restart into the adopted generation. The
+	 * comparison is in memory only, which is enough because a staged swap leaves no half tree a later boot could keep
+	 * alternating between.
 	 */
 	public static boolean mustRelaunch(ClientStorage storage) {
 		return mustRelaunch(storage, of(storage.gameDirectory()).scan);
 	}
 
 	static boolean mustRelaunch(ClientStorage storage, Scan scan) {
-		ClientStateFiles files = storage.stateFiles();
+		if (scan == null) return false;
+		String now = currentIdentity(storage);
+		if (scan.exposed()) return now != null && !scan.identity().equals(now);
+		return now != null && Files.isDirectory(storage.activePath(ModpackPathPolicy.MODS_ROOT), LinkOption.NOFOLLOW_LINKS);
+	}
+
+	private static String currentIdentity(ClientStorage storage) {
 		try {
-			if (scan == null) {
-				clearRelaunched(files);
-				return false;
-			}
-			ProjectionMarker.Inspection inspection = ProjectionMarker.inspect(storage);
-			if (inspection.state() == null) {
-				LOGGER.error("The projection marker cannot be read after recovery; the projection does not load this boot", inspection.failure());
-				return false;
-			}
-			ProjectionMarker now = inspection.state();
-			boolean refusedNowLoadable = !now.dirty() && scan.refusedByState() && Files.isDirectory(storage.activePath("mods"), LinkOption.NOFOLLOW_LINKS);
-			// Content is the only honest comparison: a marker that carries no digest cannot prove it moved, so it never counts as movement.
-			// Content is the only honest comparison: a marker that carries no digest cannot prove it moved, so it never
-			// counts as movement.
-			String digest = now.dirty() || now.treeDigest() == null ? null : "digest:" + now.treeDigest();
-			String scanned = scan.state() == null || scan.state().dirty() || scan.state().treeDigest() == null ? null : "digest:" + scan.state().treeDigest();
-			boolean moved = digest != null && scanned != null && scan.exposed() && !digest.equals(scanned);
-			if (!refusedNowLoadable && !moved) {
-				clearRelaunched(files);
-				return false;
-			}
-			String tree = digest == null ? UNNAMED_TREE : digest;
-			List<String> relaunched = files.readRuntimeLenient().relaunchedTrees;
-			if (relaunched.contains(tree)) {
-				LOGGER.info("Recovery settled a projection this boot has already relaunched into; keeping what the loader took instead of looping");
-				return false;
-			}
-			remember(files, tree);
+			ClientStorageJsons.ClientGenerationStateFields state = storage.readActiveState();
+			return state == null ? null : identity(state);
 		} catch (IOException e) {
-			LOGGER.error("The projection relaunch guard cannot be updated; not relaunching, so no relaunch can repeat", e);
+			LOGGER.error("The active client state cannot be read; not relaunching after recovery", e);
+			return null;
+		}
+	}
+
+	private static boolean loadableNow(Path gameDirectory) {
+		try {
+			ClientStorageJsons.ClientGenerationStateFields state = ClientStateFiles.readActiveForBootGate(gameDirectory);
+			return state != null && Files.isDirectory(gameDirectory.resolve(CLIENT_ACTIVE_DIR).resolve(ModpackPathPolicy.MODS_ROOT), LinkOption.NOFOLLOW_LINKS);
+		} catch (IOException e) {
 			return false;
 		}
-		LOGGER.info("Recovery changed the projection a directory-scanning loader decided on; restarting into it");
-		return true;
 	}
 
-	private static void clearRelaunched(ClientStateFiles files) throws IOException {
-		if (!files.readRuntimeLenient().relaunchedTrees.isEmpty()) files.updateRuntime(runtime -> runtime.relaunchedTrees = List.of());
-	}
-
-	/** Makes {@code tree} the newest remembered tree, keeping the last few so no short cycle can relaunch forever. */
-	private static void remember(ClientStateFiles files, String tree) throws IOException {
-		files.updateRuntime(runtime -> {
-			List<String> relaunched = new ArrayList<>();
-			relaunched.add(tree);
-			if (runtime.relaunchedTrees != null) for (String previous : runtime.relaunchedTrees) {
-				if (relaunched.size() >= RELAUNCHED_TREES_REMEMBERED) break;
-				if (!relaunched.contains(previous)) relaunched.add(previous);
-			}
-			runtime.relaunchedTrees = List.copyOf(relaunched);
-		});
+	private static String identity(ClientStorageJsons.ClientGenerationStateFields state) {
+		return state.modpackId + "|" + state.contentToken + "|" + UpdateTransaction.digest(state.selection == null ? null : state.selection.toIntent());
 	}
 
 	private Path expose() {
-		// One read decides the gate and is what the scan record keeps, so recovery compares against exactly what was decided.
-		// A physical read failure this early is usually a startup scanner holding the file: the gate spends the longest
-		// budget on it (5 x 100 ms) rather than refusing Kilt the projection and spending a relaunch on it.
-		ProjectionMarker.Inspection inspection = ProjectionMarker.inspect(ProjectionMarker.file(gameDirectory), SCAN_READ_ATTEMPTS, SCAN_READ_RETRY_MILLIS);
-		ProjectionMarker projection = inspection.state();
-		String refusal = inspection.refusal();
-		scan = new Scan(projection, false, false, null);
 		Path activeDirectory = gameDirectory.resolve(CLIENT_ACTIVE_DIR).normalize();
-		if (!Files.isDirectory(activeDirectory, LinkOption.NOFOLLOW_LINKS)) return null;
 		Path activeModsDirectory = activeDirectory.resolve(ModpackPathPolicy.MODS_ROOT);
-		if (!Files.isDirectory(activeModsDirectory, LinkOption.NOFOLLOW_LINKS)) return null;
-		if (refusal != null) {
-			LOGGER.warn("Not exposing the projection to directory-scanning loaders before recovery: {}", refusal);
-			scan = new Scan(projection, true, false, null);
+		try {
+			finishPendingSwap(gameDirectory);
+		} catch (IOException e) {
+			// The stage is complete but the live tree could not be released, or the marker could not be cleaned: refusing
+			// is safer than letting a loader open jars from a tree the next boot will replace.
+			LOGGER.error("The client projection swap could not be finished; not exposing the projection to directory-scanning loaders", e);
+			scan = new Scan(null, false, e);
+			return null;
+		}
+		if (StagedProjection.hasPending(gameDirectory)) {
+			LOGGER.warn("A staged client projection swap is still pending; not exposing the old projection to directory-scanning loaders");
+			scan = new Scan(null, false, null);
+			return null;
+		}
+		if (!Files.isDirectory(activeDirectory, LinkOption.NOFOLLOW_LINKS) || !Files.isDirectory(activeModsDirectory, LinkOption.NOFOLLOW_LINKS)) {
+			scan = new Scan(null, false, null);
 			return null;
 		}
 		ClientStorageJsons.ClientGenerationStateFields state;
@@ -202,14 +182,16 @@ public final class ProjectionAvailability {
 			state = ClientStateFiles.readActiveForBootGate(gameDirectory);
 		} catch (IOException e) {
 			// The state is durable, so this is a locked or unreadable file, not corrupt content. The gate cannot decide,
-			// and returning null quietly would let preload load a projection the directory-scanning loaders never
-			// received, so the failure is recorded and the authoritative load refuses to run on this boot.
+			// and returning null quietly would let preload load a projection the directory-scanning loaders never received.
 			LOGGER.error("Failed to read the client active state; not exposing the projection to directory-scanning loaders", e);
-			scan = new Scan(projection, false, false, e);
+			scan = new Scan(null, false, e);
 			return null;
 		}
-		if (state == null) return null;
-		scan = new Scan(projection, false, true, null);
+		if (state == null) {
+			scan = new Scan(null, false, null);
+			return null;
+		}
+		scan = new Scan(identity(state), true, null);
 		return activeModsDirectory;
 	}
 }

@@ -110,7 +110,7 @@ class TransactionTest {
 		UpdateTransaction.Phase expected = switch (step) {
 			case JOURNALED -> UpdateTransaction.Phase.PLANNED;
 			case LIVE_APPLIED -> UpdateTransaction.Phase.PREPARING;
-			case PROJECTION_MARKED, PROJECTION_CONVERGED, FINALIZED -> UpdateTransaction.Phase.PROJECTED;
+			case PROJECTION_STAGED, FINALIZED -> UpdateTransaction.Phase.LIVE_APPLIED;
 			case COMMITTED -> UpdateTransaction.Phase.COMMITTED;
 		};
 		Path journal = installed.storage().transactionFile();
@@ -119,7 +119,7 @@ class TransactionTest {
 		assertEquals(switch (step) {
 			case JOURNALED -> 0;
 			case LIVE_APPLIED -> 1;
-			case PROJECTION_MARKED, PROJECTION_CONVERGED, FINALIZED -> 2;
+			case PROJECTION_STAGED, FINALIZED -> 2;
 			case COMMITTED -> 3;
 		}, recordCount(journal));
 		assertInstanceOf(UpdateCommit.Applied.class, UpdateTestFixtures.commits(installed.storage()).run(new UpdateCommit.Recover(null)));
@@ -180,7 +180,7 @@ class TransactionTest {
 	@Test
 	void aTornRecordWithAPartialUtf8SequenceIsIgnored() throws Exception {
 		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.LIVE_APPLIED);
-		byte[] fragment = ("\n{\"schemaVersion\":1,\"transactionId\":\"" + fixture.transactionId() + "\",\"phase\":\"PROJECTED\",\"pad\":\"").getBytes(StandardCharsets.UTF_8);
+		byte[] fragment = ("\n{\"schemaVersion\":1,\"transactionId\":\"" + fixture.transactionId() + "\",\"phase\":\"LIVE_APPLIED\",\"pad\":\"").getBytes(StandardCharsets.UTF_8);
 		byte[] truncatedEuro = {(byte) 0xE2, (byte) 0x82};
 		fixture.appendBytes(fragment, truncatedEuro);
 		assertEquals(UpdateTransaction.Phase.PREPARING, fixture.cursor().phase());
@@ -190,15 +190,15 @@ class TransactionTest {
 	@Test
 	void aCompleteRecordWithoutItsTrailingNewlineIsReadAndItsNewlineRestored() throws Exception {
 		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.LIVE_APPLIED);
-		fixture.appendRaw("\n{\"schemaVersion\":1,\"transactionId\":\"" + fixture.transactionId() + "\",\"phase\":\"PROJECTED\"}");
-		assertEquals(UpdateTransaction.Phase.PROJECTED, fixture.cursor().phase());
+		fixture.appendRaw("\n{\"schemaVersion\":1,\"transactionId\":\"" + fixture.transactionId() + "\",\"phase\":\"LIVE_APPLIED\"}");
+		assertEquals(UpdateTransaction.Phase.LIVE_APPLIED, fixture.cursor().phase());
 		assertTrue(Files.readString(fixture.journal(), StandardCharsets.UTF_8).endsWith("\n"));
 		assertStillRecovers(fixture);
 	}
 
 	@Test
 	void aTerminatedGarbageLineSetsTheJournalAside() throws Exception {
-		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.PROJECTION_MARKED);
+		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.PROJECTION_STAGED);
 		fixture.appendRaw("\n{\"schemaVersion\":1\n");
 		assertNull(fixture.cursor());
 		assertSetAside(fixture.journal());
@@ -206,7 +206,7 @@ class TransactionTest {
 
 	@Test
 	void anUnknownPhaseNameSetsTheJournalAsideInsteadOfReadingAnEarlierPhase() throws Exception {
-		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.PROJECTION_MARKED);
+		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.PROJECTION_STAGED);
 		fixture.appendRaw("\n{\"schemaVersion\":1,\"transactionId\":\"" + fixture.transactionId() + "\",\"phase\":\"EXPLODED\"}");
 		assertNull(fixture.cursor());
 		assertSetAside(fixture.journal());
@@ -214,7 +214,7 @@ class TransactionTest {
 
 	@Test
 	void aRecordOfAnotherTransactionSetsTheJournalAside() throws Exception {
-		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.PROJECTION_MARKED);
+		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.PROJECTION_STAGED);
 		fixture.appendRaw("\n{\"schemaVersion\":1,\"transactionId\":\"00000000-0000-0000-0000-000000000000\",\"phase\":\"COMMITTED\"}\n");
 		assertNull(fixture.cursor());
 		assertSetAside(fixture.journal());
@@ -222,7 +222,7 @@ class TransactionTest {
 
 	@Test
 	void aRecordWithAnUnknownRecordSchemaSetsTheJournalAside() throws Exception {
-		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.PROJECTION_MARKED);
+		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.PROJECTION_STAGED);
 		fixture.appendRaw("\n{\"schemaVersion\":9,\"transactionId\":\"" + fixture.transactionId() + "\",\"phase\":\"COMMITTED\"}\n");
 		assertNull(fixture.cursor());
 		assertSetAside(fixture.journal());
@@ -543,7 +543,7 @@ class TransactionTest {
 
 	private record ConfinementFixture(ClientStorage storage, SelectedModpackTarget target, UpdateTransaction transaction) {
 		void validate() throws IOException {
-			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
+			try (FileCache cache = new FileCache(storage.fileCacheFile())) {
 				UpdateTransactionValidator validator = new UpdateTransactionValidator(storage);
 				UpdateJournal.Cursor cursor = new UpdateJournal.Cursor(transaction, UpdateTransaction.Phase.PLANNED);
 				validator.validate(transaction, validator.mutableInputDrift(transaction, cursor, cache), cache, null);

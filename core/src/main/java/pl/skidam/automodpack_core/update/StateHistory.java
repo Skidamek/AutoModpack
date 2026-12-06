@@ -110,47 +110,46 @@ public final class StateHistory {
 	/** One pass over the timeline: trees, parent diffs, restore effects, and restorability, with a single live observation. */
 	public static List<SnapshotView> views(ClientStorage storage) throws IOException {
 		return ClientStorageMutation.run(storage, () -> {
-			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-				ClientStateJournal journal = ClientStateJournal.open(storage);
-				List<Snapshot> entries = journal.entries();
-				Set<Key> extra = new TreeSet<>(Key.ORDER);
-				for (Snapshot snapshot : entries) extra.addAll(snapshot.tree().keys());
-				InstanceTree live = InstanceTree.observe(storage, extra, cache);
-				Map<String, Set<String>> packVersions = packVersions(storage);
-				boolean updatePending = Files.exists(storage.transactionFile(), LinkOption.NOFOLLOW_LINKS);
-				ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
-				// Exactly one entry is Current: the newest one whose tree still matches the running instance.
-				int current = -1;
-				for (int index = entries.size() - 1; index >= 0; index--)
-					if (live.sameRestorableState(entries.get(index).tree())) {
-						current = index;
-						break;
-					}
-				List<SnapshotView> views = new ArrayList<>(entries.size());
-				Map<String, Boolean> objectKept = new HashMap<>();
-				InstanceTree parent = null;
-				for (int index = 0; index < entries.size(); index++) {
-					Snapshot snapshot = entries.get(index);
-					InstanceTree tree = snapshot.tree();
-					long treeBytes = 0;
-					long missingObjects = 0;
-					Set<String> counted = new HashSet<>();
-					for (TrackedFile file : tree.files()) {
-						if (counted.add(file.sha1())) treeBytes += file.size();
-						if (!objectKept.computeIfAbsent(file.sha1(), sha1 -> FileIntegrity.matchesNamed(storage.objectFile(sha1), file.size(), sha1, cache))) missingObjects++;
-					}
-					Restorability restorability = index == current
-							? Restorability.CURRENT
-							: updatePending
-									? Restorability.UPDATE_PENDING
-									: missingObjects == 0 ? Restorability.READY : Restorability.NOT_KEPT;
-					boolean syncOff = restorability == Restorability.CURRENT && active != null && active.detached && Objects.equals(active.modpackId, snapshot.modpackId());
-					views.add(new SnapshotView(snapshot, diff(parent, tree, packVersions, snapshot.kind() != Kind.INSTALL), restorability,
-							diff(live, tree, packVersions, false), missingObjects, treeBytes, syncOff));
-					parent = tree;
+			FileCache cache = storage.identity().files;
+			ClientStateJournal journal = ClientStateJournal.open(storage);
+			List<Snapshot> entries = journal.entries();
+			Set<Key> extra = new TreeSet<>(Key.ORDER);
+			for (Snapshot snapshot : entries) extra.addAll(snapshot.tree().keys());
+			InstanceTree live = InstanceTree.observe(storage, extra);
+			Map<String, Set<String>> packVersions = packVersions(storage);
+			boolean updatePending = Files.exists(storage.transactionFile(), LinkOption.NOFOLLOW_LINKS);
+			ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
+			// Exactly one entry is Current: the newest one whose tree still matches the running instance.
+			int current = -1;
+			for (int index = entries.size() - 1; index >= 0; index--)
+				if (live.sameRestorableState(entries.get(index).tree())) {
+					current = index;
+					break;
 				}
-				return List.copyOf(views);
+			List<SnapshotView> views = new ArrayList<>(entries.size());
+			Map<String, Boolean> objectKept = new HashMap<>();
+			InstanceTree parent = null;
+			for (int index = 0; index < entries.size(); index++) {
+				Snapshot snapshot = entries.get(index);
+				InstanceTree tree = snapshot.tree();
+				long treeBytes = 0;
+				long missingObjects = 0;
+				Set<String> counted = new HashSet<>();
+				for (TrackedFile file : tree.files()) {
+					if (counted.add(file.sha1())) treeBytes += file.size();
+					if (!objectKept.computeIfAbsent(file.sha1(), sha1 -> FileIntegrity.matchesNamed(storage.objectFile(sha1), file.size(), sha1, cache))) missingObjects++;
+				}
+				Restorability restorability = index == current
+						? Restorability.CURRENT
+						: updatePending
+								? Restorability.UPDATE_PENDING
+								: missingObjects == 0 ? Restorability.READY : Restorability.NOT_KEPT;
+				boolean syncOff = restorability == Restorability.CURRENT && active != null && active.detached && Objects.equals(active.modpackId, snapshot.modpackId());
+				views.add(new SnapshotView(snapshot, diff(parent, tree, packVersions, snapshot.kind() != Kind.INSTALL), restorability,
+						diff(live, tree, packVersions, false), missingObjects, treeBytes, syncOff));
+				parent = tree;
 			}
+			return List.copyOf(views);
 		});
 	}
 
@@ -286,17 +285,16 @@ public final class StateHistory {
 	 */
 	public static void snapshotIfDirty(ClientStorage storage, Set<Key> extraPaths, Kind kind, String modpackId, String transactionId, UpdatePlan toward) throws IOException {
 		ClientStorageMutation.run(storage, () -> {
-			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-				InstanceTree live = InstanceTree.observe(storage, extraPaths, cache);
-				ClientStateJournal journal = ClientStateJournal.open(storage);
-				if (!journal.entries().isEmpty()) {
-					InstanceTree head = journal.head().tree();
-					if (live.sameAs(head) || toward != null && alreadyMovedTowardPlan(live, head, toward)) return null;
-				}
-				acquireTreeBlobs(storage, live, cache);
-				journal.append(live, kind, modpackId, transactionId);
-				return null;
+			FileCache cache = storage.identity().files;
+			InstanceTree live = InstanceTree.observe(storage, extraPaths);
+			ClientStateJournal journal = ClientStateJournal.open(storage);
+			if (!journal.entries().isEmpty()) {
+				InstanceTree head = journal.head().tree();
+				if (live.sameAs(head) || toward != null && alreadyMovedTowardPlan(live, head, toward)) return null;
 			}
+			acquireTreeBlobs(storage, live, cache);
+			journal.append(live, kind, modpackId, transactionId);
+			return null;
 		});
 	}
 
@@ -307,14 +305,13 @@ public final class StateHistory {
 	 */
 	public static void snapshotApplied(ClientStorage storage, UpdatePlan plan, Kind kind, String modpackId, String transactionId) throws IOException {
 		ClientStorageMutation.run(storage, () -> {
-			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-				InstanceTree live = InstanceTree.observe(storage, planPaths(plan), cache, plan);
-				ClientStateJournal journal = ClientStateJournal.open(storage);
-				if (!journal.entries().isEmpty() && live.sameAs(journal.head().tree())) return null;
-				acquireTreeBlobs(storage, live, cache);
-				journal.append(live, kind, modpackId, transactionId);
-				return null;
-			}
+			FileCache cache = storage.identity().files;
+			InstanceTree live = InstanceTree.observe(storage, planPaths(plan), plan);
+			ClientStateJournal journal = ClientStateJournal.open(storage);
+			if (!journal.entries().isEmpty() && live.sameAs(journal.head().tree())) return null;
+			acquireTreeBlobs(storage, live, cache);
+			journal.append(live, kind, modpackId, transactionId);
+			return null;
 		});
 	}
 
@@ -332,38 +329,37 @@ public final class StateHistory {
 		return ClientStorageMutation.run(storage, () -> {
 			if (Files.exists(storage.repairJournalFile(), LinkOption.NOFOLLOW_LINKS))
 				throw new IOException("An offline repair is pending; finish or discard it before restoring a timeline snapshot");
-			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-				Snapshot snapshot = ClientStateJournal.open(storage).require(seq);
-				InstanceTree target = snapshot.tree();
-				if (!blobsPresent(storage, target, cache)) throw new IOException("Instance snapshot " + seq + " is missing file data on this computer");
-				InstanceTree live = InstanceTree.observe(storage, target.keys(), cache);
-				Map<Key, TrackedFile> liveMap = filesByKey(live);
-				Set<Key> targetKeys = new HashSet<>();
-				List<FileEdit> files = new ArrayList<>();
-				for (TrackedFile file : target.files()) {
-					if (InstanceTree.isRunningModJar(storage.rootedPath(file.root(), file.overlayPackId(), file.path()))) continue;
-					targetKeys.add(file.key());
-					TrackedFile current = liveMap.get(file.key());
-					Content before = current == null ? null : new Content(current.sha1(), current.size());
-					files.add(new FileEdit(file.root(), file.overlayPackId(), file.path(), before, new Content(file.sha1(), file.size()), Boolean.TRUE, null, null, null));
-				}
-				for (TrackedFile file : live.files()) {
-					if (file.root() == Root.PROJECTION || targetKeys.contains(file.key())) continue;
-					if (InstanceTree.isRunningModJar(storage.rootedPath(file.root(), file.overlayPackId(), file.path()))) continue;
-					files.add(new FileEdit(file.root(), file.overlayPackId(), file.path(), new Content(file.sha1(), file.size()), null, Boolean.TRUE, null, null, null));
-				}
-				files.sort(Comparator.comparingInt((FileEdit file) -> file.root().ordinal()).thenComparing(FileEdit::overlayPackId).thenComparing(FileEdit::relativePath));
-				UpdatePlan plan = UpdatePlan.forTimelineRestore(target.identity().activeModpackId(), files, Set.of(), changesBetween(live, target));
-				LauncherVersionSwapper.Versions targetVersions = target.identity().launcherVersions();
-				if (targetVersions != null && targetVersions.loader() != null && targetVersions.loaderVersion() != null && targetVersions.mcVersion() != null) {
-					LauncherAdapter adapter = LauncherVersionSwapper.detect(storage.gameDirectory());
-					if (adapter != null) {
-						EnumSet<LauncherVersionSwapper.Axis> axes = adapter.requiredAxes(targetVersions.loader(), targetVersions.loaderVersion(), targetVersions.mcVersion());
-						if (!axes.isEmpty()) plan = plan.withLauncherSwitch(new LauncherVersionSwapper.Switch(axes, targetVersions));
-					}
-				}
-				return UpdateTransaction.createTimelineRestore(plan, seq, target.sha1());
+			FileCache cache = storage.identity().files;
+			Snapshot snapshot = ClientStateJournal.open(storage).require(seq);
+			InstanceTree target = snapshot.tree();
+			if (!blobsPresent(storage, target, cache)) throw new IOException("Instance snapshot " + seq + " is missing file data on this computer");
+			InstanceTree live = InstanceTree.observe(storage, target.keys());
+			Map<Key, TrackedFile> liveMap = filesByKey(live);
+			Set<Key> targetKeys = new HashSet<>();
+			List<FileEdit> files = new ArrayList<>();
+			for (TrackedFile file : target.files()) {
+				if (InstanceTree.isRunningModJar(storage.rootedPath(file.root(), file.overlayPackId(), file.path()))) continue;
+				targetKeys.add(file.key());
+				TrackedFile current = liveMap.get(file.key());
+				Content before = current == null ? null : new Content(current.sha1(), current.size());
+				files.add(new FileEdit(file.root(), file.overlayPackId(), file.path(), before, new Content(file.sha1(), file.size()), Boolean.TRUE, null, null, null));
 			}
+			for (TrackedFile file : live.files()) {
+				if (file.root() == Root.PROJECTION || targetKeys.contains(file.key())) continue;
+				if (InstanceTree.isRunningModJar(storage.rootedPath(file.root(), file.overlayPackId(), file.path()))) continue;
+				files.add(new FileEdit(file.root(), file.overlayPackId(), file.path(), new Content(file.sha1(), file.size()), null, Boolean.TRUE, null, null, null));
+			}
+			files.sort(Comparator.comparingInt((FileEdit file) -> file.root().ordinal()).thenComparing(FileEdit::overlayPackId).thenComparing(FileEdit::relativePath));
+			UpdatePlan plan = UpdatePlan.forTimelineRestore(target.identity().activeModpackId(), files, Set.of(), changesBetween(live, target));
+			LauncherVersionSwapper.Versions targetVersions = target.identity().launcherVersions();
+			if (targetVersions != null && targetVersions.loader() != null && targetVersions.loaderVersion() != null && targetVersions.mcVersion() != null) {
+				LauncherAdapter adapter = LauncherVersionSwapper.detect(storage.gameDirectory());
+				if (adapter != null) {
+					EnumSet<LauncherVersionSwapper.Axis> axes = adapter.requiredAxes(targetVersions.loader(), targetVersions.loaderVersion(), targetVersions.mcVersion());
+					if (!axes.isEmpty()) plan = plan.withLauncherSwitch(new LauncherVersionSwapper.Switch(axes, targetVersions));
+				}
+			}
+			return UpdateTransaction.createTimelineRestore(plan, seq, target.sha1());
 		});
 	}
 
@@ -430,35 +426,33 @@ public final class StateHistory {
 	public static Path restoreFile(ClientStorage storage, long seq, Root root, String path) throws IOException {
 		return ClientStorageMutation.run(storage, () -> {
 			requireNoPendingUpdate(storage);
-			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-				Snapshot snapshot = ClientStateJournal.open(storage).require(seq);
-				InstanceTree tree = snapshot.tree();
-				if (root != Root.GAME_DIR) throw new IOException("Only game-directory files can be restored to their original path");
-				FileGate gate = fileRestoreGates(storage, List.of(path)).get(path);
-				if (gate == FileGate.OWNED) throw new IOException("The active modpack still owns " + path);
-				if (gate == FileGate.PROTECTED) throw new IOException("The running AutoModpack jar cannot be restored over");
-				TrackedFile file = requireFile(tree, root, "", path);
-				Path destination = storage.gamePath(path);
-				if (Files.exists(destination, LinkOption.NOFOLLOW_LINKS) && FileIntegrity.matchesNamed(destination, file.size(), file.sha1(), cache)) return destination;
-				Set<Key> extra = Set.of(file.key());
-				String transactionId = "file-restore-" + seq;
-				snapshotIfDirty(storage, extra, Kind.LIVE, snapshot.modpackId(), transactionId);
-				copyWithoutOverwrite(storage.gameDirectory(), storage.objectFile(file.sha1()), destination, file.size(), file.sha1(), cache, storage.playerRedirects());
-				snapshotIfDirty(storage, extra, Kind.FILE_RESTORE, snapshot.modpackId(), transactionId);
-				return destination;
-			}
+			FileCache cache = storage.identity().files;
+			Snapshot snapshot = ClientStateJournal.open(storage).require(seq);
+			InstanceTree tree = snapshot.tree();
+			if (root != Root.GAME_DIR) throw new IOException("Only game-directory files can be restored to their original path");
+			FileGate gate = fileRestoreGates(storage, List.of(path)).get(path);
+			if (gate == FileGate.OWNED) throw new IOException("The active modpack still owns " + path);
+			if (gate == FileGate.PROTECTED) throw new IOException("The running AutoModpack jar cannot be restored over");
+			TrackedFile file = requireFile(tree, root, "", path);
+			Path destination = storage.gamePath(path);
+			if (Files.exists(destination, LinkOption.NOFOLLOW_LINKS) && FileIntegrity.matchesNamed(destination, file.size(), file.sha1(), cache)) return destination;
+			Set<Key> extra = Set.of(file.key());
+			String transactionId = "file-restore-" + seq;
+			snapshotIfDirty(storage, extra, Kind.LIVE, snapshot.modpackId(), transactionId);
+			copyWithoutOverwrite(storage.gameDirectory(), storage.objectFile(file.sha1()), destination, file.size(), file.sha1(), cache, storage.playerRedirects());
+			snapshotIfDirty(storage, extra, Kind.FILE_RESTORE, snapshot.modpackId(), transactionId);
+			return destination;
 		});
 	}
 
 	public static Path saveFileCopy(ClientStorage storage, long seq, Root root, String overlayPackId, String path) throws IOException {
 		return ClientStorageMutation.run(storage, () -> {
-			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-				InstanceTree tree = ClientStateJournal.open(storage).require(seq).tree();
-				TrackedFile file = requireFile(tree, root, overlayPackId, path);
-				Path destination = RecoveredFiles.destination(storage, path, file.sha1());
-				copyWithoutOverwrite(storage.gameDirectory(), storage.objectFile(file.sha1()), destination, file.size(), file.sha1(), cache, storage.playerRedirects());
-				return destination;
-			}
+			FileCache cache = storage.identity().files;
+			InstanceTree tree = ClientStateJournal.open(storage).require(seq).tree();
+			TrackedFile file = requireFile(tree, root, overlayPackId, path);
+			Path destination = RecoveredFiles.destination(storage, path, file.sha1());
+			copyWithoutOverwrite(storage.gameDirectory(), storage.objectFile(file.sha1()), destination, file.size(), file.sha1(), cache, storage.playerRedirects());
+			return destination;
 		});
 	}
 
@@ -529,7 +523,8 @@ public final class StateHistory {
 				throw new IOException("Refusing to overwrite a different file at " + destination);
 			return;
 		}
-		VerifiedFileTransfer.copyCreateOnly(source, destination, size, hash, cache);
+		VerifiedFileTransfer.publish(VerifiedFileTransfer.Request.of(source, destination, size, hash, VerifiedFileTransfer.How.COPY, VerifiedFileTransfer.Collision.KEEP_EXISTING,
+				VerifiedFileTransfer.Protection.MUTABLE).cache(cache));
 		FileTrees.requireNoSymbolicLinkDescendants(constrainedRoot, destination, "restore destination", FileTrees.RootTrust.PLAYER_CONFIGURED, trustedRedirects);
 		if (!FileIntegrity.matchesNamed(destination, size, hash, cache)) throw new IOException("Restored file failed verification: " + destination);
 	}
@@ -543,9 +538,11 @@ public final class StateHistory {
 		for (TrackedFile file : tree.files()) {
 			Path object = storage.objectFile(file.sha1());
 			if (FileIntegrity.matchesNamed(object, file.size(), file.sha1(), cache)) continue;
+			if (file.root() == Root.OVERLAY) throw new IOException("Cannot pin instance tree file: " + file.path());
 			Path live = storage.rootedPath(file.root(), file.overlayPackId(), file.path());
 			if (!FileIntegrity.matchesNamed(live, file.size(), file.sha1(), cache)) throw new IOException("Cannot pin instance tree file: " + file.path());
-			VerifiedFileTransfer.copyAtomicImmutable(live, object, file.size(), file.sha1(), cache);
+			VerifiedFileTransfer.publish(VerifiedFileTransfer.Request.of(live, object, file.size(), file.sha1(), VerifiedFileTransfer.How.COPY,
+					VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE).cache(cache));
 		}
 	}
 

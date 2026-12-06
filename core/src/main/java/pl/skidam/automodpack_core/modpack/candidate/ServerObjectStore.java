@@ -10,8 +10,8 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.FileTrees;
-import pl.skidam.automodpack_core.utils.ImmutableFilePublisher;
 import pl.skidam.automodpack_core.utils.ImmutableFiles;
+import pl.skidam.automodpack_core.utils.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /** Promotes verified candidate snapshots into the immutable server object directory. */
@@ -70,7 +70,10 @@ public final class ServerObjectStore {
 			ImmutableFiles.deleteIfExists(destination);
 		}
 		requireSize(object.stagedPath(), object);
-		ImmutableFilePublisher.publishFile(object.stagedPath(), destination, path -> requireSize(path, object), false);
+		VerifiedFileTransfer.publish(VerifiedFileTransfer.Request
+				.of(object.stagedPath(), destination, object.size(), object.sha1(), VerifiedFileTransfer.How.LINK, VerifiedFileTransfer.Collision.KEEP_EXISTING,
+						VerifiedFileTransfer.Protection.IMMUTABLE)
+				.cache(cache).callerSha1(object.sha1()).deferred());
 		touchedDirectories.add(destination.getParent());
 		object.delete();
 		ImmutableFiles.protect(destination);

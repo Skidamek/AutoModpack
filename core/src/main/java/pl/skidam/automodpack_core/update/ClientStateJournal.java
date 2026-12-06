@@ -1,13 +1,17 @@
 package pl.skidam.automodpack_core.update;
 
+import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -18,6 +22,9 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -25,8 +32,10 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.modpack.ModpackId;
+import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance.ExpectedSizes;
 import pl.skidam.automodpack_core.update.InstanceTree.Key;
 import pl.skidam.automodpack_core.update.InstanceTree.TrackedFile;
+import pl.skidam.automodpack_core.utils.Durable;
 import pl.skidam.automodpack_core.utils.DurableFiles;
 import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -42,6 +51,7 @@ import pl.skidam.automodpack_core.utils.JsonLines;
 public final class ClientStateJournal {
 	private static final Logger LOGGER = LogManager.getLogger(ClientStateJournal.class);
 	private static final int SCHEMA_VERSION = 3;
+	private static final Pattern EVIDENCE_SHA1 = Pattern.compile("(?<![0-9A-Fa-f])[0-9A-Fa-f]{40}(?![0-9A-Fa-f])");
 
 	public static final long NO_PARENT = 0;
 
@@ -83,12 +93,14 @@ public final class ClientStateJournal {
 	}
 
 	private final Path file;
+	private final Durable.Journal<ClientStorageJsons.SnapshotFields> journal;
 	private List<Snapshot> entries;
 	/** A write that failed may have reached the disk anyway, so this instance no longer knows the file and is never shared again. */
 	private boolean writeFailed;
 
-	private ClientStateJournal(Path file, List<Snapshot> entries) {
+	private ClientStateJournal(Path file, Durable.Journal<ClientStorageJsons.SnapshotFields> journal, List<Snapshot> entries) {
 		this.file = file;
+		this.journal = journal;
 		this.entries = entries;
 	}
 
@@ -106,14 +118,13 @@ public final class ClientStateJournal {
 	}
 
 	private static ClientStateJournal open(Path file) throws IOException {
-		Fold fold = new Fold();
-		try {
-			return new ClientStateJournal(file, JsonLines.read(file, "instance timeline", fold::next, true));
-		} catch (JsonLines.UnusableContentException e) {
-			LOGGER.error("The instance timeline is corrupt and was moved aside; earlier snapshots are no longer restorable from it: {}", file, e);
-			DurableFiles.setAside(file, "Instance timeline", e);
-			return new ClientStateJournal(file, List.of());
-		}
+		Durable.Journal<ClientStorageJsons.SnapshotFields> journal = journal(file);
+		// A corrupt line is set aside whole: the timeline is the only record of the trees the CAS sweeper must keep.
+		return new ClientStateJournal(file, journal, journal.read(new Fold()::next));
+	}
+
+	private static Durable.Journal<ClientStorageJsons.SnapshotFields> journal(Path file) {
+		return Durable.journal(file, ClientStorageJsons.SnapshotFields.class, "Instance timeline");
 	}
 
 	/** Folds the lines in file order: each line's tree is the previous tree with that line's rows applied, proven against its recorded hash. */
@@ -361,6 +372,71 @@ public final class ClientStateJournal {
 		return entries;
 	}
 
+	/** The root of the timeline's own bytes: every file hash every snapshot still names. */
+	static GcRoot root(ClientStorage storage) {
+		return retained -> {
+			// Successive snapshots repeat most files, so pin each hash once; only a new size can still change the receipt.
+			Map<String, Long> pinned = new HashMap<>();
+			for (Snapshot snapshot : readForCollection(storage.stateHistoryJournalFile())) {
+				for (TrackedFile file : snapshot.tree().files()) {
+					Long known = pinned.get(file.sha1());
+					if (known != null && (file.size() == -1 || known.longValue() == file.size())) continue;
+					retained.optional(file.sha1(), file.size(), "instance timeline");
+					pinned.put(file.sha1(), file.size());
+				}
+			}
+		};
+	}
+
+	/** GC's timeline reader: a damaged timeline throws, because a sweep that cannot see every snapshot must refuse to run. */
+	private static List<Snapshot> readForCollection(Path file) throws IOException {
+		try {
+			return journal(file).readWithoutAside(new Fold()::next);
+		} catch (JsonLines.UnusableContentException e) {
+			throw new IOException("Client instance timeline is unreadable; refusing to collect: " + file, e);
+		}
+	}
+
+	/** Evidence files and directories are unique state kept for a human, so every hash they name stays reachable until they are removed. */
+	static GcRoot evidenceRoot(ClientStorage storage) {
+		return retained -> {
+			Path history = storage.stateHistoryJournalFile().getParent();
+			if (history == null || !Files.isDirectory(history, LinkOption.NOFOLLOW_LINKS)) return;
+			List<Path> evidence;
+			try (Stream<Path> paths = Files.list(history)) {
+				evidence = paths.filter(path -> path.getFileName().toString().contains(DurableFiles.CORRUPT_ASIDE_MARKER)).toList();
+			}
+			for (Path path : evidence) {
+				if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+					collectEvidenceHashes(path, retained);
+				} else if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
+					Files.walkFileTree(path, new SimpleFileVisitor<>() {
+						@Override
+						public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
+							if (!attributes.isRegularFile()) throw new IOException("State history evidence contains an unsupported entry: " + file);
+							collectEvidenceHashes(file, retained);
+							return FileVisitResult.CONTINUE;
+						}
+					});
+				} else {
+					throw new IOException("State history evidence is not a file or directory: " + path);
+				}
+			}
+		};
+	}
+
+	/** Evidence may be unparseable, which is why it is evidence, so the pin comes from a raw scan of every SHA-1 token it still names. */
+	private static void collectEvidenceHashes(Path file, ExpectedSizes retained) throws IOException {
+		// ISO_8859_1 maps every byte, so damaged evidence still yields its hex tokens.
+		try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.ISO_8859_1)) {
+			String line;
+			while ((line = reader.readLine()) != null) {
+				Matcher matcher = EVIDENCE_SHA1.matcher(line);
+				while (matcher.find()) retained.optional(matcher.group(), -1, "state history evidence");
+			}
+		}
+	}
+
 	public Snapshot head() {
 		if (entries.isEmpty()) throw new IllegalStateException("The instance timeline is empty");
 		return entries.get(entries.size() - 1);
@@ -386,7 +462,7 @@ public final class ClientStateJournal {
 		Objects.requireNonNull(entry, "entry");
 		long expected = entries.isEmpty() ? 1 : head().seq() + 1;
 		if (entry.seq() != expected) throw new IOException("Snapshot " + entry.seq() + " does not follow " + (expected - 1));
-		writing(() -> JsonLines.appendLine(file, ConfigTools.COMPACT.toJson(encode(entry, entries.isEmpty() ? null : head()))));
+		writing(() -> journal.append(encode(entry, entries.isEmpty() ? null : head())));
 		List<Snapshot> updated = new ArrayList<>(entries);
 		updated.add(entry);
 		entries = List.copyOf(updated);

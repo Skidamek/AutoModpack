@@ -159,7 +159,7 @@ class ChangeTextTest {
 
 	@Test
 	void ignoresDeletedCurseForgePlaceholderPages() throws Exception {
-		try (PlatformCache cache = PlatformCache.open(temporaryDirectory)) {
+		try (PlatformCache cache = new PlatformCache(temporaryDirectory)) {
 			cache.putModrinth(NEW_HASH, new ModrinthAPI("example", "https://cdn.modrinth.com/data/example/file.jar", "1", "example.jar", 1, NEW_HASH), MODRINTH_PAGE);
 			cache.putCurseForge(NEW_HASH, new CurseForgeAPI("https://edge.forgecdn.net/file.jar", "1", "example.jar", "1", NEW_HASH, 1318792,
 					"https://www.curseforge.com/minecraft/mc-mods/project-1318792"));
@@ -171,7 +171,7 @@ class ChangeTextTest {
 
 	@Test
 	void attachesCachedPagesWhenACatalogueOccurrenceHasOnlyAnAfterHash() throws Exception {
-		try (PlatformCache cache = PlatformCache.open(temporaryDirectory)) {
+		try (PlatformCache cache = new PlatformCache(temporaryDirectory)) {
 			cache.putModrinth(NEW_HASH, new ModrinthAPI("example", "https://cdn.modrinth.com/data/example/file.jar", "1", "example.jar", 1, NEW_HASH), MODRINTH_PAGE);
 			cache.putCurseForge(NEW_HASH, new CurseForgeAPI("https://edge.forgecdn.net/file.jar", "1", "example.jar", "1", NEW_HASH, 12, CURSEFORGE_PAGE));
 			assertEquals(List.of(MODRINTH_PAGE, CURSEFORGE_PAGE), occurrences(PlatformReferences.withCachedReferences(catalogue(), cache)).get(0).references());
@@ -180,23 +180,21 @@ class ChangeTextTest {
 
 	@Test
 	void diffOccurrencesLookUpTheirAfterHashButRemovalsKeepTheirBeforeHash() throws Exception {
-		try (PlatformCache cache = PlatformCache.open(temporaryDirectory)) {
+		try (PlatformCache cache = new PlatformCache(temporaryDirectory)) {
 			cache.putModrinth(NEW_HASH, new ModrinthAPI("example", "https://cdn.modrinth.com/data/example/file.jar", "1", "example.jar", 1, NEW_HASH), MODRINTH_PAGE);
-			ChangeSet edited = PlatformReferences.withCachedReferences(ChangeSet.of(List.of(change("mods/example.jar", ChangeSet.Kind.MODIFIED, "diff", OLD_HASH, NEW_HASH, List.of()))),
-					temporaryDirectory);
+			ChangeSet edited = PlatformReferences.withCachedReferences(ChangeSet.of(List.of(change("mods/example.jar", ChangeSet.Kind.MODIFIED, "diff", OLD_HASH, NEW_HASH, List.of()))), cache);
 			assertEquals(List.of(MODRINTH_PAGE), occurrences(edited).get(0).references(), "an edited file resolves through its new bytes");
-			ChangeSet removed = PlatformReferences.withCachedReferences(ChangeSet.of(List.of(change("mods/example.jar", ChangeSet.Kind.REMOVED, "diff", NEW_HASH, null, List.of()))),
-					temporaryDirectory);
+			ChangeSet removed = PlatformReferences.withCachedReferences(ChangeSet.of(List.of(change("mods/example.jar", ChangeSet.Kind.REMOVED, "diff", NEW_HASH, null, List.of()))), cache);
 			assertEquals(List.of(MODRINTH_PAGE), occurrences(removed).get(0).references(), "a removed file still answers through its old bytes");
 		}
 	}
 
 	@Test
 	void editedAfterHashWithoutAHitDoesNotInheritBeforeHashPages() throws Exception {
-		try (PlatformCache cache = PlatformCache.open(temporaryDirectory)) {
+		try (PlatformCache cache = new PlatformCache(temporaryDirectory)) {
 			cache.putModrinth(NEW_HASH, new ModrinthAPI("example", "https://cdn.modrinth.com/data/example/file.jar", "1", "example.jar", 1, NEW_HASH), MODRINTH_PAGE);
 			ChangeSet referenced = PlatformReferences.withCachedReferences(
-					ChangeSet.of(List.of(change("mods/example.jar", ChangeSet.Kind.MODIFIED, "diff", NEW_HASH, OLD_HASH, List.of()))), temporaryDirectory);
+					ChangeSet.of(List.of(change("mods/example.jar", ChangeSet.Kind.MODIFIED, "diff", NEW_HASH, OLD_HASH, List.of()))), cache);
 			assertEquals(List.of(), occurrences(referenced).get(0).references());
 		}
 	}

@@ -45,7 +45,7 @@ import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
 import pl.skidam.automodpack_core.utils.FileTrees;
-import pl.skidam.automodpack_core.utils.ForceProfilePin;
+import pl.skidam.automodpack_core.utils.ForceProfile;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 @Tag("bench")
@@ -69,17 +69,17 @@ class UpdateEngineBenchTest {
 	Path temporaryDirectory;
 
 	private Environment previousEnvironment;
+	private ForceProfile.Check forceProfile;
 
 	@BeforeEach
 	void installEnvironment() {
 		previousEnvironment = TestEnvironment.swap(LOADER, MC_VERSION, "test", LOADER_VERSION);
-		ForceProfilePin.pinRotational(Boolean.getBoolean("automodpack.bench.sequential"));
+		forceProfile = Boolean.getBoolean("automodpack.bench.sequential") ? directory -> false : ForceProfile.MEASURED;
 	}
 
 	@AfterEach
 	void restoreEnvironment() {
 		TestEnvironment.restore(previousEnvironment);
-		ForceProfilePin.pinRotational(false);
 	}
 
 	@Test
@@ -127,28 +127,28 @@ class UpdateEngineBenchTest {
 		Fixture fixture = Fixture.create(storage, scale);
 		SelectedModpackTarget installed = fixture.target(storage, null, Set.of());
 		Map<String, Long> nanos = new LinkedHashMap<>();
-		nanos.put("first-install", planAndApply(storage, installed));
+		nanos.put("first-install", planAndApply(storage, installed, forceProfile));
 		assertStored(storage, fixture, modPath(0));
 		if (last < 1) return nanos;
-		nanos.put("noop-rejoin", planAndApply(storage, installed));
+		nanos.put("noop-rejoin", planAndApply(storage, installed, forceProfile));
 		assertStored(storage, fixture, DRIFT_PATH);
 		if (last < 2) return nanos;
 		Files.write(storage.gamePath(DRIFT_PATH), "player edit".getBytes(StandardCharsets.UTF_8));
-		nanos.put("drift-writeback", planAndApply(storage, installed));
+		nanos.put("drift-writeback", planAndApply(storage, installed, forceProfile));
 		assertStored(storage, fixture, DRIFT_PATH);
 		if (last < 3) return nanos;
 		SelectedModpackTarget updated = fixture.updated(storage, installed);
-		nanos.put("update-20", planAndApply(storage, updated));
+		nanos.put("update-20", planAndApply(storage, updated, forceProfile));
 		assertStored(storage, fixture, modPath(0));
 		assertStored(storage, fixture, configPath(0));
 		assertFalse(Files.exists(storage.activePath(modPath(MOD_COUNT - 1))));
 		return nanos;
 	}
 
-	private static long planAndApply(ClientStorage storage, SelectedModpackTarget target) throws Exception {
+	private static long planAndApply(ClientStorage storage, SelectedModpackTarget target, ForceProfile.Check forceProfile) throws Exception {
 		long start = System.nanoTime();
 		UpdateTransaction transaction = BenchPlanDriver.plan(storage, target);
-		UpdateCommit.Outcome outcome = new UpdateCommit(storage).run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null));
+		UpdateCommit.Outcome outcome = new UpdateCommit(storage, forceProfile).run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null));
 		long nanos = System.nanoTime() - start;
 		assertInstanceOf(UpdateCommit.Applied.class, outcome, String.valueOf(outcome));
 		return nanos;

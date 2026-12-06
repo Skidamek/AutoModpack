@@ -30,7 +30,6 @@ import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.Throwables;
 import pl.skidam.automodpack_core.utils.VerifiedFileTransfer;
-import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /**
  * The server's custom waiting track, published in the head document as the sha1 of the convention file
@@ -230,9 +229,8 @@ public final class WaitingMusic {
 		private void publish(Path object, Path temp) throws IOException {
 			Path parent = object.getParent();
 			if (parent != null) Files.createDirectories(parent);
-			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-				VerifiedFileTransfer.promoteAtomic(temp, object, Files.size(temp), advertisedSha1, cache);
-			}
+			VerifiedFileTransfer.publish(VerifiedFileTransfer.Request.of(temp, object, Files.size(temp), advertisedSha1, VerifiedFileTransfer.How.MOVE,
+					VerifiedFileTransfer.Collision.ALWAYS_REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE).cache(storage.identity().files));
 			loopFile = object;
 			LOGGER.info("Stored the server's custom waiting music ({})", ByteFormat.formatSize(Files.size(object)));
 		}

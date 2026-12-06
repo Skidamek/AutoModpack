@@ -19,18 +19,8 @@ public final class BoundedFanOut {
 	// Receipt, an interrupted ObjectBatch join force over six objects drained its longest worker in 235 ms across three
 	// runs; 60 s is a tripwire for a worker that ignores interrupts, not an expected drain budget.
 	private static final long DEFAULT_DRAIN_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(60);
-	private static volatile long drainTimeoutNanos = DEFAULT_DRAIN_TIMEOUT_NANOS;
 
 	private BoundedFanOut() {}
-
-	/** Test hook: bounds how long an interrupted caller waits for the tasks that already started. */
-	static void drainTimeout(long timeout, TimeUnit unit) {
-		drainTimeoutNanos = unit.toNanos(timeout);
-	}
-
-	static void resetDrainTimeout() {
-		drainTimeoutNanos = DEFAULT_DRAIN_TIMEOUT_NANOS;
-	}
 
 	@FunctionalInterface
 	public interface Task<I, O, E extends Exception> {
@@ -46,6 +36,12 @@ public final class BoundedFanOut {
 	 * the wait instead of hanging the caller forever.
 	 */
 	public static <I, O, E extends Exception> List<O> map(String threadName, int workers, List<I> inputs, Task<I, O, E> task) throws E, InterruptedIOException {
+		return map(threadName, workers, inputs, task, DEFAULT_DRAIN_TIMEOUT_NANOS);
+	}
+
+	/** Same contract with an explicit drain bound, so a test can exercise the timeout without mutating process-wide state. */
+	static <I, O, E extends Exception> List<O> map(String threadName, int workers, List<I> inputs, Task<I, O, E> task, long drainTimeoutNanos)
+			throws E, InterruptedIOException {
 		int threads = Math.min(workers, inputs.size());
 		List<O> results = new ArrayList<>(inputs.size());
 		if (threads < 2) {
@@ -87,7 +83,7 @@ public final class BoundedFanOut {
 			failed.set(true);
 			pool.shutdown();
 			try {
-				awaitTermination(pool, threadName, e);
+				awaitTermination(pool, threadName, e, drainTimeoutNanos);
 			} finally {
 				Thread.currentThread().interrupt();
 			}
@@ -99,8 +95,7 @@ public final class BoundedFanOut {
 		}
 	}
 
-	private static void awaitTermination(ExecutorService pool, String threadName, InterruptedException interrupt) throws InterruptedIOException {
-		long timeoutNanos = drainTimeoutNanos;
+	private static void awaitTermination(ExecutorService pool, String threadName, InterruptedException interrupt, long timeoutNanos) throws InterruptedIOException {
 		long deadline = System.nanoTime() + timeoutNanos;
 		while (true) {
 			try {

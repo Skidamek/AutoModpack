@@ -7,8 +7,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.nio.file.attribute.FileTime;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -36,8 +34,8 @@ import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
+import pl.skidam.automodpack_core.utils.Durable;
 import pl.skidam.automodpack_core.utils.DurableFiles;
-import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /** {@code state.json} and {@code runtime.json} own every unique client section; sidecars migrate once and never overwrite newer state. */
 class StateFilesTest {
@@ -88,21 +86,11 @@ class StateFilesTest {
 	}
 
 	@Test
-	void aRuntimeGuardWriteNeverErasesAConvergingProjection() throws Exception {
+	void aRuntimeGuardWriteKeepsTheOtherRebuildableSections() throws Exception {
 		ClientStorage storage = storage();
-		ProjectionMarker.converging(storage, "txn", List.of(new ProjectionMarker.Row("mods/a.jar", "0".repeat(40), 1)));
 		UpdateLoopDetector.forRestart(storage).clear();
-		storage.stateFiles().writeStandardModsFingerprint("fingerprint");
-		assertTrue(ProjectionMarker.read(storage).dirty());
-	}
-
-	@Test
-	void unreadableRuntimeContentsAreNeverOverwrittenByAGuardWrite() throws Exception {
-		ClientStorage storage = storage();
-		Files.createDirectories(storage.runtimeFile().getParent());
-		Files.writeString(storage.runtimeFile(), "{\"schemaVersion\": 1, \"projection\": {\"phase\": \"CONVER", StandardCharsets.UTF_8);
-		assertThrows(ProjectionMarker.UnreadableException.class, () -> storage.stateFiles().writeStandardModsFingerprint("fingerprint"));
-		assertEquals(ProjectionMarker.Standing.UNREADABLE, ProjectionMarker.inspect(storage).standing());
+		storage.stateFiles().updateRuntime(runtime -> runtime.standardModsFingerprint = "fingerprint");
+		assertEquals("fingerprint", storage.stateFiles().readRuntimeLenient().standardModsFingerprint);
 	}
 
 	// ---- rc.7 state migration ----
@@ -181,21 +169,18 @@ class StateFilesTest {
 	}
 
 	@Test
-	void anInterruptedFirstPublishDefersTheRc7MigrationToTheNextOpen() throws Exception {
+	void anInterruptedRuntimePublishDoesNotBlockTheRc7Migration() throws Exception {
 		Path game = Files.createDirectories(temporaryDirectory.resolve("game"));
 		Path client = Files.createDirectories(game.resolve(StoragePaths.CLIENT_DIR));
 		Path sidecar = client.resolve(StoragePaths.LEGACY_CLIENT_RESTART_LOOP_STATE_FILE.getFileName());
 		Files.writeString(sidecar, "{\"version\":1,\"fingerprint\":\"restart-fingerprint\",\"allowedRestarts\":1,\"lastAllowedRestartMillis\":123}", StandardCharsets.UTF_8);
 		Path interrupted = client.resolve(".runtime.json.interrupted" + DurableFiles.TEMPORARY_SUFFIX);
 		Files.writeString(interrupted, "{\"schemaVersion\":1,\"projection\":{\"dirty", StandardCharsets.UTF_8);
-		TestDataRoot.open(game, temporaryDirectory.resolve("data"));
-		assertTrue(Files.exists(sidecar));
-		assertTrue(Files.exists(interrupted));
-		Files.delete(interrupted);
-		ClientStorage.forget(game);
-		ClientStorage reopened = TestDataRoot.open(game, temporaryDirectory.resolve("data"));
+		ClientStorage storage = TestDataRoot.open(game, temporaryDirectory.resolve("data"));
+		// The runtime document is rebuildable now, so a leftover temporary is harmless evidence, not a blocker.
 		assertFalse(Files.exists(sidecar));
-		assertEquals("restart-fingerprint", reopened.stateFiles().readRuntimeLenient().restartLoop.fingerprint);
+		assertTrue(Files.exists(interrupted));
+		assertEquals("restart-fingerprint", storage.stateFiles().readRuntimeLenient().restartLoop.fingerprint);
 	}
 
 	@Test
@@ -229,8 +214,8 @@ class StateFilesTest {
 				throw new AssertionError("Active state migration does not read the desire store");
 			}
 		});
-		ClientStorageJsons.ClientGenerationStateFields state = ConfigTools.readUnique(stateFile, ClientStorageJsons.ClientGenerationStateFields.class, "Client active state",
-				ClientStateFiles::validatedActive).orElse(null);
+		ClientStorageJsons.ClientGenerationStateFields state = Durable.unique(stateFile, ClientStorageJsons.ClientGenerationStateFields.class, "Client active state",
+				ClientStateFiles::validatedActive).readUnlocked().orElse(null);
 		assertNotNull(state);
 		assertEquals("abc1234", state.modpackId);
 		assertEquals("b2f90cbc7787346c7ab724cc916237c306bf5cb5", state.contentToken);
@@ -254,7 +239,7 @@ class StateFilesTest {
 	// ---- runtime sidecars from rc.1 / rc.7 ----
 
 	@Test
-	void theShippedRc7SidecarsBecomeOneRuntimeDocument() throws Exception {
+	void theShippedRc7LoopSidecarsBecomeOneRuntimeDocument() throws Exception {
 		Path game = Files.createDirectories(temporaryDirectory.resolve("game"));
 		Path client = Files.createDirectories(game.resolve(StoragePaths.CLIENT_DIR));
 		Files.writeString(client.resolve(StoragePaths.LEGACY_CLIENT_RESTART_LOOP_STATE_FILE.getFileName()),
@@ -266,28 +251,25 @@ class StateFilesTest {
 						+ "b".repeat(40) + "\",\"entries\":[{\"logicalPath\":\"mods/generated-nested.jar\",\"sha1\":\"" + "c".repeat(40) + "\",\"size\":7}]}]}",
 				StandardCharsets.UTF_8);
 		ClientStorage storage = TestDataRoot.open(game, temporaryDirectory.resolve("data"));
-		ProjectionMarker marker = ProjectionMarker.read(storage);
-		assertFalse(marker.dirty());
 		assertEquals("restart-fingerprint", storage.stateFiles().readRuntimeLenient().restartLoop.fingerprint);
 		assertEquals("stuck-fingerprint", storage.stateFiles().readRuntimeLenient().stuckTransactionLoop.fingerprint);
-		assertEquals(1, storage.stateFiles().readRuntimeLenient().generatedCopies.size());
-		assertEquals("c".repeat(40), storage.stateFiles().readRuntimeLenient().generatedCopies.get(0).bundleSha1);
 		assertFalse(Files.exists(game.resolve(StoragePaths.LEGACY_CLIENT_RESTART_LOOP_STATE_FILE)));
+		assertFalse(Files.exists(game.resolve(StoragePaths.LEGACY_CLIENT_STUCK_TRANSACTION_STATE_FILE)));
+		// Rebuildable legacy generated-copy sidecar is cleaned up after one import.
 		assertFalse(Files.exists(game.resolve(StoragePaths.LEGACY_CLIENT_GENERATED_COPIES_FILE)));
 	}
 
 	@Test
-	void theShippedRc1GeneratedCopyTreeImportsIntoTheRuntimeIndex() throws Exception {
+	void anUnownedRc1GeneratedCopyTreeIsCleanedUpAfterOneImport() throws Exception {
 		Path game = Files.createDirectories(temporaryDirectory.resolve("game"));
 		Path generation = Files.createDirectories(game.resolve(StoragePaths.LEGACY_CLIENT_GENERATED_COPIES_DIR).resolve("abc1234").resolve("a".repeat(40)));
-		Files.writeString(generation.resolve("b".repeat(40) + ".json"), "{\"schemaVersion\":1,\"modpackId\":\"abc1234\",\"contentToken\":\"" + "a".repeat(40)
+		Path record = generation.resolve("b".repeat(40) + ".json");
+		Files.writeString(record, "{\"schemaVersion\":1,\"modpackId\":\"abc1234\",\"contentToken\":\"" + "a".repeat(40)
 				+ "\",\"selectionDigest\":\"" + "b".repeat(40) + "\",\"entries\":[{\"logicalPath\":\"mods/generated-nested.jar\",\"sha1\":\"" + "c".repeat(40) + "\",\"size\":7}]}",
 				StandardCharsets.UTF_8);
 		ClientStorage storage = TestDataRoot.open(game, temporaryDirectory.resolve("data"));
-		assertEquals(1, storage.stateFiles().readRuntimeLenient().generatedCopies.size());
-		assertEquals("c".repeat(40), storage.stateFiles().readRuntimeLenient().generatedCopies.get(0).bundleSha1);
-		assertEquals(7, storage.stateFiles().readRuntimeLenient().generatedCopies.get(0).bundleSize);
-		assertFalse(Files.exists(generation.resolve("b".repeat(40) + ".json")));
+		assertTrue(storage.readOverlayFiles("abc1234").isEmpty());
+		assertFalse(Files.exists(record));
 	}
 
 	@Test
@@ -317,51 +299,38 @@ class StateFilesTest {
 	}
 
 	@Test
-	void snapshotReusesFileCacheAndPreservesDigestSemantics() throws Exception {
+	void snapshotReadsCASRefsWithoutTouchingTheFileCache() throws Exception {
 		ClientStorage storage = storage();
-		Path overlay = storage.overlayFile("abcdefg", "config/example.txt");
-		Files.createDirectories(overlay.getParent());
-		Files.writeString(overlay, "overlay", StandardCharsets.UTF_8);
+		String hash = ClientStoreFixtures.store(storage, "overlay");
+		storage.writeOverlayFile("abcdefg", "config/example.txt", hash, "overlay".getBytes(StandardCharsets.UTF_8).length);
 		storage.writeOverlayState("abcdefg", Set.of("config/deleted.txt"));
-		Files.setLastModifiedTime(overlay, FileTime.from(Instant.now().minusSeconds(86400)));
-		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-			ClientOverlaySnapshot first = storage.overlaySnapshot("abcdefg", cache);
-			cache.flush();
-			BasicFileAttributes metadataBefore = readAttributes(storage.fileCacheFile());
-			ClientOverlaySnapshot second = storage.overlaySnapshot("abcdefg", cache);
-			cache.flush();
-			BasicFileAttributes metadataAfter = readAttributes(storage.fileCacheFile());
-			assertEquals(first, second);
-			assertEquals(first.digest(), storage.overlayDigest("abcdefg"));
-			assertEquals(metadataBefore.lastModifiedTime(), metadataAfter.lastModifiedTime());
-		}
+		ClientOverlaySnapshot first = storage.overlaySnapshot("abcdefg");
+		ClientOverlaySnapshot second = storage.overlaySnapshot("abcdefg");
+		assertEquals(first, second);
+		assertEquals(first.digest(), storage.overlayDigest("abcdefg"));
+		assertEquals(hash, first.files().get("config/example.txt").sha1());
+		assertFalse(Files.exists(storage.fileCacheFile()));
 	}
 
 	@Test
 	void digestIsOrderIndependent() throws Exception {
 		ClientStorage storage = storage();
-		Path overlay = storage.overlayFile("abcdefg", "config/physical.txt");
-		Files.createDirectories(overlay.getParent());
-		Files.writeString(overlay, "physical", StandardCharsets.UTF_8);
+		String hash = ClientStoreFixtures.store(storage, "physical");
+		storage.writeOverlayFile("abcdefg", "config/physical.txt", hash, "physical".getBytes(StandardCharsets.UTF_8).length);
 		storage.writeOverlayState("abcdefg", Set.of("config/other.txt"));
-		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-			ClientOverlaySnapshot snapshot = storage.overlaySnapshot("abcdefg", cache);
-			LinkedHashMap<String, UpdatePlan.FileState> unsorted = new LinkedHashMap<>();
-			snapshot.files().entrySet().stream().sorted(Map.Entry.comparingByKey(Comparator.reverseOrder())).forEach(entry -> unsorted.put(entry.getKey(), entry.getValue()));
-			assertEquals(snapshot.digest(), ClientOverlaySnapshot.of(unsorted).digest());
-		}
+		ClientOverlaySnapshot snapshot = storage.overlaySnapshot("abcdefg");
+		LinkedHashMap<String, UpdatePlan.FileState> unsorted = new LinkedHashMap<>();
+		snapshot.files().entrySet().stream().sorted(Map.Entry.comparingByKey(Comparator.reverseOrder())).forEach(entry -> unsorted.put(entry.getKey(), entry.getValue()));
+		assertEquals(snapshot.digest(), ClientOverlaySnapshot.of(unsorted).digest());
 	}
 
 	@Test
-	void aTombstoneWinsOverAFileOnDisk() throws Exception {
+	void aTombstoneWinsOverARef() throws Exception {
 		ClientStorage storage = storage();
-		Path overlay = storage.overlayFile("abcdefg", "config/tombstoned.txt");
-		Files.createDirectories(overlay.getParent());
-		Files.writeString(overlay, "still here", StandardCharsets.UTF_8);
+		String hash = ClientStoreFixtures.store(storage, "still here");
+		storage.writeOverlayFile("abcdefg", "config/tombstoned.txt", hash, "still here".getBytes(StandardCharsets.UTF_8).length);
 		storage.writeOverlayState("abcdefg", Set.of("config/tombstoned.txt"));
-		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-			assertFalse(storage.overlaySnapshot("abcdefg", cache).files().get("config/tombstoned.txt").regularFile());
-		}
+		assertFalse(storage.overlaySnapshot("abcdefg").files().get("config/tombstoned.txt").regularFile());
 	}
 
 	// ---- relay consent ----

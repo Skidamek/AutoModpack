@@ -15,8 +15,8 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.init.Common;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
+import pl.skidam.automodpack_core.modpack.host.HostCommands;
 import pl.skidam.automodpack_core.modpack.host.HostSource;
-import pl.skidam.automodpack_core.modpack.host.HostingDesk;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
@@ -32,14 +32,17 @@ public final class HostingScreen extends VersionedScreen {
 	private static final int SHORT_TOKEN = 12;
 
 	private final Screen parent;
-	private HostingDesk.Overview overview;
+	private HostCommands.Overview overview;
 	/** The active pack and whether this instance relays it, read with the overview; empty until it loads. */
 	private String activeModpackId = "";
 	private boolean relayed;
 	private String outcomeLine;
 	private boolean busy = true;
 	private boolean loading;
-	private boolean closed;
+
+	private record HostingState(HostCommands.Overview overview, String modpackId, boolean relayed) {}
+
+	private record GeneratedState(HostCommands.Outcome outcome, HostingState hosting) {}
 
 	public HostingScreen(Screen parent) {
 		super(VersionedText.text("automodpack.hosting.title"));
@@ -49,11 +52,10 @@ public final class HostingScreen extends VersionedScreen {
 	@Override
 	protected void init() {
 		super.init();
-		closed = false;
 		if (overview == null && !loading) {
 			busy = true;
 			loading = true;
-			ScreenManager.background(this::load);
+			load();
 		}
 		boolean generates = overview != null && overview.nextSource() instanceof HostSource.Generated && !busy;
 		MutableComponent generate = VersionedText.text("automodpack.hosting.generate");
@@ -83,16 +85,11 @@ public final class HostingScreen extends VersionedScreen {
 		busy = true;
 		loading = true;
 		rebuild();
-		ScreenManager.background(() -> {
-			try {
-				RelayConsent.setRelayed(ClientStorage.current(), modpackId, allow);
-				Common.refreshClientHost();
-			} catch (Exception e) {
-				this.minecraft.execute(() -> fail(e));
-				return;
-			}
-			load();
-		});
+		task(() -> {
+			RelayConsent.setRelayed(ClientStorage.current(), modpackId, allow);
+			Common.refreshClientHost();
+			return read();
+		}, this::loaded, this::fail);
 	}
 
 	private List<MutableComponent> lines() {
@@ -105,7 +102,7 @@ public final class HostingScreen extends VersionedScreen {
 		lines.addAll(wrapParagraph(this.font, nextLine(overview.nextSource()).getString(), panelWidth(PANEL_WIDTH), ChatFormatting.YELLOW));
 		lines.add(blankLine());
 		if (overview.generated().isPresent()) {
-			HostingDesk.Generated generated = overview.generated().get();
+			HostCommands.Generated generated = overview.generated().get();
 			String name = generated.name().isBlank() ? generated.modpackId() : generated.name();
 			lines.add(VersionedText.text("automodpack.hosting.generated", name, generated.modpackId()).withStyle(ChatFormatting.WHITE));
 			lines.add(VersionedText.text("automodpack.hosting.content", shortToken(generated.contentToken())).withStyle(ChatFormatting.GRAY));
@@ -137,26 +134,23 @@ public final class HostingScreen extends VersionedScreen {
 	}
 
 	private void load() {
-		try {
-			HostingDesk.Overview loaded = HostingDesk.read(GameDirectory.current());
-			ClientStorage storage = ClientStorage.current();
-			var active = storage.readActiveState();
-			String modpackId = active == null || active.modpackId == null ? "" : active.modpackId;
-			boolean relaying = !modpackId.isEmpty() && RelayConsent.isRelayed(storage, modpackId);
-			this.minecraft.execute(() -> {
-				activeModpackId = modpackId;
-				relayed = relaying;
-				loaded(loaded);
-			});
-		} catch (Exception e) {
-			this.minecraft.execute(() -> fail(e));
-		}
+		task(this::read, this::loaded, this::fail);
 	}
 
-	private void loaded(HostingDesk.Overview loaded) {
+	private HostingState read() throws Exception {
+		HostCommands.Overview loaded = HostCommands.readOverview(GameDirectory.current());
+		ClientStorage storage = ClientStorage.current();
+		var active = storage.readActiveState();
+		String modpackId = active == null || active.modpackId == null ? "" : active.modpackId;
+		boolean relaying = !modpackId.isEmpty() && RelayConsent.isRelayed(storage, modpackId);
+		return new HostingState(loaded, modpackId, relaying);
+	}
+
+	private void loaded(HostingState state) {
 		loading = false;
-		if (closed) return;
-		overview = loaded;
+		activeModpackId = state.modpackId();
+		relayed = state.relayed();
+		overview = state.overview();
 		busy = false;
 		endBusy();
 		rebuild();
@@ -168,15 +162,10 @@ public final class HostingScreen extends VersionedScreen {
 		beginBusy();
 		outcomeLine = null;
 		rebuild();
-		ScreenManager.background(() -> {
-			try {
-				HostingDesk.Outcome outcome = HostingDesk.generate(preview);
-				this.minecraft.execute(() -> outcomeLine = describe(outcome));
-				load();
-			} catch (Exception e) {
-				this.minecraft.execute(() -> fail(e));
-			}
-		});
+		task(() -> new GeneratedState(HostCommands.generateForScreen(preview), read()), state -> {
+			outcomeLine = describe(state.outcome());
+			loaded(state.hosting());
+		}, this::fail);
 	}
 
 	@Override
@@ -185,7 +174,7 @@ public final class HostingScreen extends VersionedScreen {
 		tickBusy(null);
 	}
 
-	private static String describe(HostingDesk.Outcome outcome) {
+	private static String describe(HostCommands.Outcome outcome) {
 		String token = outcome.contentToken() == null ? "" : shortToken(outcome.contentToken());
 		String line = switch (outcome.kind()) {
 			case PUBLISHED -> VersionedText.str("automodpack.hosting.published", outcome.files(), token);
@@ -193,16 +182,15 @@ public final class HostingScreen extends VersionedScreen {
 			case PREVIEW -> VersionedText.str("automodpack.hosting.previewReady", outcome.files(), token);
 			case NOTHING, REFUSED -> VersionedText.str("automodpack.hosting.failed", outcome.detail());
 		};
-		return outcome.kind() == HostingDesk.OutcomeKind.PREVIEW && !outcome.detail().isBlank() ? line + " " + outcome.detail() : line;
+		return outcome.kind() == HostCommands.OutcomeKind.PREVIEW && !outcome.detail().isBlank() ? line + " " + outcome.detail() : line;
 	}
 
 	private static String shortToken(String token) {
 		return token.length() <= SHORT_TOKEN ? token : token.substring(0, SHORT_TOKEN);
 	}
 
-	private void fail(Exception exception) {
+	private void fail(Throwable exception) {
 		loading = false;
-		if (closed) return;
 		busy = false;
 		endBusy();
 		ScreenManager.failure(FailureRequest.of(exception, "automodpack.error.storage", FailureCategory.STORAGE, FailureDestination.CURRENT_SCREEN, null));
@@ -216,12 +204,6 @@ public final class HostingScreen extends VersionedScreen {
 			if (outcomeLine != null)
 				drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, outcomeLine, panelWidth(PANEL_WIDTH))).withStyle(ChatFormatting.GREEN),
 						this.width / 2, this.height - 64, TextColors.WHITE);
-	}
-
-	@Override
-	public void removed() {
-		closed = true;
-		super.removed();
 	}
 
 	@Override

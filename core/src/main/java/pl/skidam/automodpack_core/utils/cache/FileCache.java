@@ -147,12 +147,11 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 
 	private record ComputedHash(String hash, FileFingerprint fingerprint) {}
 
-	public static FileCache open(Path path) throws IOException {
-		return open(path, FileCache::new, FileCache::syncFromDisk);
-	}
-
-	private FileCache(Path cacheFile) {
+	public FileCache(Path cacheFile) throws IOException {
 		super(cacheFile, "file");
+		Path parent = this.cacheFile.getParent();
+		if (parent != null) Files.createDirectories(parent);
+		syncFromDisk();
 	}
 
 	/** Git worktree identity. Named CAS objects use {@link #matchesImmutable}. */
@@ -199,7 +198,7 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		return hash;
 	}
 
-	private enum Policy {
+	public enum Policy {
 		WORKTREE(false, false), EDITABLE(true, false), IMMUTABLE(false, true);
 
 		private final boolean editable;

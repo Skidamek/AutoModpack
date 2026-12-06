@@ -8,7 +8,8 @@ import threading
 from pathlib import Path
 
 from automodpack_autotester.windows_agent import GuestAgentState
-from automodpack_autotester.windows_vm import WindowsVmConfig, WindowsVmProvider, build_qemu_argv
+from automodpack_autotester.windows_qemu import WindowsVmConfig, build_qemu_argv
+from automodpack_autotester.windows_vm import WindowsVmProvider
 
 
 def test_guest_agent_file_ops_and_exclusive_lock_lifecycle(tmp_path: Path):

@@ -45,8 +45,7 @@ class ClientObjectStoreTest {
 		ClientStorage storage = storage();
 		String referenced = store(storage, "referenced");
 		String orphan = store(storage, "orphan");
-		Files.createDirectories(storage.overlayFile(FIRST_PACK, "config/options.txt").getParent());
-		Files.writeString(storage.overlayFile(FIRST_PACK, "config/options.txt"), "referenced", StandardCharsets.UTF_8);
+		storage.writeOverlayFile(FIRST_PACK, "config/options.txt", referenced, "referenced".getBytes(StandardCharsets.UTF_8).length);
 		Files.writeString(storage.fileCacheFile(), "metadata", StandardCharsets.UTF_8);
 		ClientObjectStore.StorageReport report = ClientObjectStore.measure(storage);
 		assertEquals(2, report.objectCount());
@@ -152,7 +151,7 @@ class ClientObjectStoreTest {
 		Files.createDirectories(object.getParent());
 		Files.writeString(object, "corrupt-object", StandardCharsets.UTF_8);
 		ClientObjectStore.Acquisition acquisition;
-		try (var cache = FileCache.open(storage.fileCacheFile())) {
+		try (var cache = new FileCache(storage.fileCacheFile())) {
 			acquisition = ClientObjectStore.acquireVerified(object, hash, expected.length, List.of(), cache, ClientObjectStore.CorruptObjectPolicy.KEEP);
 		}
 		assertEquals(ClientObjectStore.Acquisition.Outcome.MISSING_SOURCE, acquisition.outcome());
@@ -298,6 +297,27 @@ class ClientObjectStoreTest {
 	}
 
 	@Test
+	void aCorruptOwnerRefusesCollectionAndDeletesNothing() throws Exception {
+		assertCorruptOwnerRefusesCollection("state", storage -> Files.writeString(storage.stateFile(), "{not state", StandardCharsets.UTF_8));
+		assertCorruptOwnerRefusesCollection("timeline", storage -> {
+			Files.createDirectories(storage.stateHistoryJournalFile().getParent());
+			Files.writeString(storage.stateHistoryJournalFile(), "{not timeline\n", StandardCharsets.UTF_8);
+		});
+		assertCorruptOwnerRefusesCollection("transaction", storage -> Files.writeString(storage.transactionFile(), "{not transaction\n", StandardCharsets.UTF_8));
+		assertCorruptOwnerRefusesCollection("waiting-head", storage -> {
+			Files.createDirectories(storage.historyPackDirectory(FIRST_PACK));
+			Files.writeString(storage.historyHeadFile(FIRST_PACK), "{not head", StandardCharsets.UTF_8);
+		});
+		assertCorruptOwnerRefusesCollection("evidence", storage -> {
+			Path evidence = storage.stateHistoryJournalFile().getParent().resolve("journal.jsonl" + DurableFiles.CORRUPT_ASIDE_MARKER + "not-a-file");
+			Files.createDirectories(evidence.getParent());
+			Files.createSymbolicLink(evidence, temporaryDirectory.resolve("nowhere"));
+		});
+		assertCorruptOwnerRefusesCollection("overlay", storage -> Files.writeString(storage.stateFile(),
+				"{\"schemaVersion\":1,\"overlayFiles\":{\"abc1234\":{\"config/linked.txt\":{\"sha1\":\"not-a-sha1\",\"size\":1}}}}", StandardCharsets.UTF_8));
+	}
+
+	@Test
 	void referenceSweepStaysCheapOnATwoHundredEntryJournal() throws Exception {
 		ClientStorage storage = storage();
 		for (int generation = 0; generation < 200; generation++) {
@@ -329,6 +349,21 @@ class ClientObjectStoreTest {
 
 	private ClientStorage storage() throws Exception {
 		return ClientStoreFixtures.storage(temporaryDirectory);
+	}
+
+	private void assertCorruptOwnerRefusesCollection(String name, CorruptOwner corrupt) throws Exception {
+		ClientStorage storage = ClientStoreFixtures.storage(temporaryDirectory.resolve("corrupt-" + name), "game", temporaryDirectory.resolve("corrupt-data-" + name));
+		String referenced = store(storage, name + "-referenced-object");
+		String orphan = store(storage, name + "-orphan-object");
+		corrupt.corrupt(storage);
+		assertThrows(IOException.class, () -> ClientObjectStore.pruneUnreachableObjects(storage), "Collection must refuse when the " + name + " owner is unreadable");
+		assertTrue(Files.exists(storage.objectFile(referenced)), name + " owner bytes must survive a refused collection");
+		assertTrue(Files.exists(storage.objectFile(orphan)), name + " orphan must survive a refused collection");
+	}
+
+	@FunctionalInterface
+	private interface CorruptOwner {
+		void corrupt(ClientStorage storage) throws Exception;
 	}
 
 	private static GroupManifest manifest(String hash, long size) {

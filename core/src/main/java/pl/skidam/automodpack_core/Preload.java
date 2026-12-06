@@ -15,7 +15,7 @@ import pl.skidam.automodpack_core.client.SelfUpdater;
 import pl.skidam.automodpack_core.client.UpdateRecovery;
 import pl.skidam.automodpack_core.config.ConfigUtils;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
-import pl.skidam.automodpack_core.loader.FileInspection;
+import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.LoaderManagerService;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
@@ -109,6 +109,6 @@ public class Preload {
 		LoaderServices.installModpackLoader(modpackLoader);
 		Path thisModJar = JarUtils.getJarPath(this.getClass());
 		Environment.install(loaderManager.getEnvironmentType(), loaderManager.getPlatformType(), loaderManager.getPlatformType().toString().toLowerCase(Locale.ROOT), loaderManager.getModVersion("minecraft"),
-				loaderManager.getLoaderVersion(), FileInspection.getModVersion(thisModJar), loaderManager.isDevelopmentEnvironment(), thisModJar, loaderManager.runsBeforeModsDiscovery());
+				loaderManager.getLoaderVersion(), JarFacts.getModVersion(thisModJar), loaderManager.isDevelopmentEnvironment(), thisModJar, loaderManager.runsBeforeModsDiscovery());
 	}
 }

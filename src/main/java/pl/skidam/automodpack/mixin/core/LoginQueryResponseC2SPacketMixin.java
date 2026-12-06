@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Shadow;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
-import pl.skidam.automodpack.networking.LoginNetworkingIDs;
+import pl.skidam.automodpack.networking.LoginChannel;
 import pl.skidam.automodpack.networking.PayloadHelper;
 import pl.skidam.automodpack.networking.client.LoginResponsePayload;
 /*?}*/
@@ -29,8 +29,8 @@ public class LoginQueryResponseC2SPacketMixin {
 
 	@WrapMethod(method = "readPayload")
 	private static CustomQueryAnswerPayload readResponse(int queryId, FriendlyByteBuf buf, Operation<CustomQueryAnswerPayload> original) {
-		Identifier automodpackID = LoginNetworkingIDs.getByValue(queryId);
-		if (automodpackID == null) {
+		LoginChannel automodpackChannel = LoginChannel.byQueryId(queryId);
+		if (automodpackChannel == null) {
 			return original.call(queryId, buf);
 		}
 
@@ -40,7 +40,7 @@ public class LoginQueryResponseC2SPacketMixin {
 			return null;
 		}
 
-		return new LoginResponsePayload(automodpackID, PayloadHelper.read(buf, MAX_PAYLOAD_SIZE));
+		return new LoginResponsePayload(automodpackChannel.id(), PayloadHelper.read(buf, MAX_PAYLOAD_SIZE));
 	}
 	/*?}*/
 }

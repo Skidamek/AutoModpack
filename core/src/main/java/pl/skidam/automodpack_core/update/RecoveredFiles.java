@@ -13,6 +13,7 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
 import pl.skidam.automodpack_core.utils.DurableFiles;
+import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.OsPaths;
@@ -52,20 +53,25 @@ public final class RecoveredFiles {
 		return destination;
 	}
 
-	static Path keepProjectionFile(ClientStorage storage, Path source, String logicalPath, String sha1, long size) throws IOException {
+	/** Keeps one deleted file under {@code recovered/} for the player, whether or not the store also holds its bytes. */
+	public static Path keepFile(ClientStorage storage, Path source, String logicalPath, String sha1, long size) throws IOException {
 		Path kept = destination(storage, logicalPath, sha1);
-		if (Files.isRegularFile(kept, LinkOption.NOFOLLOW_LINKS) && Files.size(kept) == size) return null;
-		Files.createDirectories(kept.getParent());
-		Path temporary = kept.resolveSibling("." + kept.getFileName() + "." + UUID.randomUUID() + DurableFiles.TEMPORARY_SUFFIX);
+		if (Files.isRegularFile(kept, LinkOption.NOFOLLOW_LINKS) && Files.size(kept) == size && FileIntegrity.matchesNamed(kept, size, sha1, null)) return kept;
+		copy(source, kept);
+		LOGGER.warn("Archived {} as {}", source, kept);
+		return kept;
+	}
+
+	private static void copy(Path source, Path destination) throws IOException {
+		Files.createDirectories(destination.getParent());
+		Path temporary = destination.resolveSibling("." + destination.getFileName() + "." + UUID.randomUUID() + DurableFiles.TEMPORARY_SUFFIX);
 		try {
 			Files.copy(source, temporary, StandardCopyOption.REPLACE_EXISTING);
 			FileTrees.forceFile(temporary);
-			DurableFiles.replace(temporary, kept);
+			DurableFiles.replace(temporary, destination);
 		} finally {
 			Files.deleteIfExists(temporary);
 		}
-		for (Path directory = kept.getParent(); directory != null && directory.startsWith(storage.recoveredDirectory()); directory = directory.getParent()) FileTrees.forceDirectory(directory);
-		LOGGER.warn("Kept {} as {} before the projection replaced it: the store holds no copy of it", source, kept);
-		return kept;
 	}
+
 }

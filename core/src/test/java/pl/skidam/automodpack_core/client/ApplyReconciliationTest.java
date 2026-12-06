@@ -31,6 +31,7 @@ import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
+import pl.skidam.automodpack_core.update.ClientGenerationInventory;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -79,7 +80,9 @@ class ApplyReconciliationTest {
 		reconcile(storage, packTarget);
 
 		assertTrue(storage.readOverlayState(PACK_ID).deletedPaths.isEmpty());
-		assertArrayEquals(edited, Files.readAllBytes(storage.overlayFile(PACK_ID, EDITABLE_PATH)));
+		String overlayHash = storage.readOverlayFiles(PACK_ID).get(EDITABLE_PATH).sha1;
+		assertEquals(HashUtils.sha1(edited), overlayHash);
+		assertArrayEquals(edited, Files.readAllBytes(storage.objectFile(overlayHash)));
 		assertArrayEquals(edited, Files.readAllBytes(storage.gamePath(EDITABLE_PATH)));
 	}
 
@@ -107,14 +110,15 @@ class ApplyReconciliationTest {
 		write(editable.gamePath(EDITABLE_PATH), rewrite);
 		reconcile(editable, editableTarget);
 		assertArrayEquals(rewrite, Files.readAllBytes(editable.gamePath(EDITABLE_PATH)));
-		assertArrayEquals(rewrite, Files.readAllBytes(editable.overlayFile(PACK_ID, EDITABLE_PATH)));
+		String overlayHash = editable.readOverlayFiles(PACK_ID).get(EDITABLE_PATH).sha1;
+		assertEquals(HashUtils.sha1(rewrite), overlayHash);
+		assertArrayEquals(rewrite, Files.readAllBytes(editable.objectFile(overlayHash)));
 	}
 
 	private static void reconcile(ClientStorage storage, SelectedModpackTarget target) throws Exception {
-		try (FileCache cache = FileCache.open(storage.fileCacheFile()); ModFileCache mods = ModFileCache.open(storage.modCacheFile())) {
-			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(storage,
-					new ClientGenerationDiff.Request(target, storage.clientConfig().current(), ClientGenerationDiff.Scope.PLAN), cache, mods, request -> {});
-			ClientGenerationDiff.reconcile(storage, observed, cache);
+		try (FileCache cache = new FileCache(storage.fileCacheFile()); ModFileCache mods = new ModFileCache(storage.modCacheFile())) {
+			ClientGenerationDiff.Result observed = ClientGenerationInventory.plan(storage, target, storage.clientConfig().current());
+			ClientGenerationDiff.reconcile(storage, observed);
 		}
 	}
 

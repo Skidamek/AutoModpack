@@ -97,7 +97,7 @@ class CacheInternalsTest {
 		Files.setLastModifiedTime(file, originalLastModifiedTime);
 		before = WindowsFileStat.read(file);
 		assumeTrue(before != null, "Windows NTFS stat native is unavailable");
-		try (FileCache cache = FileCache.open(temporaryDirectory.resolve("file-cache"))) {
+		try (FileCache cache = new FileCache(temporaryDirectory.resolve("file-cache"))) {
 			String firstHash = cache.getOrComputeHash(file);
 			Files.writeString(file, "other", StandardCharsets.UTF_8);
 			Files.setLastModifiedTime(file, originalLastModifiedTime);
@@ -167,7 +167,7 @@ class CacheInternalsTest {
 		FileTime storedSecondTime = Files.getLastModifiedTime(file);
 		assumeTrue(!storedFirstTime.equals(storedSecondTime), "The filesystem does not expose sub-millisecond timestamps");
 		Files.setLastModifiedTime(file, firstTime);
-		try (FileCache cache = FileCache.open(temporaryDirectory.resolve("file-cache"))) {
+		try (FileCache cache = new FileCache(temporaryDirectory.resolve("file-cache"))) {
 			String firstHash = cache.getOrComputeHash(file);
 			Files.writeString(file, "two", StandardCharsets.UTF_8);
 			Files.setLastModifiedTime(file, secondTime);
@@ -182,16 +182,16 @@ class CacheInternalsTest {
 		Files.setLastModifiedTime(file, originalLastModifiedTime);
 		Path cacheDirectory = temporaryDirectory.resolve("file-cache");
 		String expectedHash;
-		try (FileCache cache = FileCache.open(cacheDirectory)) {
+		try (FileCache cache = new FileCache(cacheDirectory)) {
 			expectedHash = cache.getOrComputeHash(file);
 		}
-		try (FileCache cache = FileCache.open(cacheDirectory)) {
+		try (FileCache cache = new FileCache(cacheDirectory)) {
 			assertEquals(expectedHash, cache.getOrComputeHash(file));
 		}
 		Path newerCache = temporaryDirectory.resolve("file-cache.bin");
 		byte[] newer = ByteBuffer.allocate(24).putInt(0x414D5043).putInt(Integer.MAX_VALUE).putInt(0).putInt(7).putLong(42).array();
 		Files.write(newerCache, newer);
-		try (FileCache cache = FileCache.open(newerCache)) {
+		try (FileCache cache = new FileCache(newerCache)) {
 			assertEquals(HashUtils.sha1("persisted".getBytes(StandardCharsets.UTF_8)), cache.getOrComputeHash(file));
 		}
 		assertArrayEquals(newer, Files.readAllBytes(newerCache));
@@ -207,12 +207,12 @@ class CacheInternalsTest {
 		String firstHash = HashUtils.getHash(first);
 		String secondHash = HashUtils.getHash(second);
 		Path cacheFile = temporaryDirectory.resolve("file-cache.bin");
-		try (FileCache cache = FileCache.open(cacheFile)) {
+		try (FileCache cache = new FileCache(cacheFile)) {
 			cache.overwriteCacheBatch(Map.of(first, firstHash, second, secondHash));
 		}
 		Path freshFile = temporaryDirectory.resolve("fresh-file-cache.bin");
 		Files.copy(cacheFile, freshFile);
-		try (FileCache cache = FileCache.open(freshFile)) {
+		try (FileCache cache = new FileCache(freshFile)) {
 			assertTrue(cache.matchesImmutable(first, Files.size(first), firstHash));
 			assertTrue(cache.matchesImmutable(second, Files.size(second), secondHash));
 		}
@@ -220,7 +220,7 @@ class CacheInternalsTest {
 		String hash = HashUtils.getHash(published);
 		FileCache.FileFingerprint supplied = new FileCache.FileFingerprint(1_700_000_123L, 1_700_000_456L, 1_700_000_789L, 12_345L, "supplied-inode");
 		Path suppliedCache = temporaryDirectory.resolve("supplied-cache.bin");
-		try (FileCache cache = FileCache.open(suppliedCache)) {
+		try (FileCache cache = new FileCache(suppliedCache)) {
 			cache.overwriteCacheBatch(Map.of(published, hash), Map.of(published, supplied), Set.of(published));
 			FileCache.CachedFile record = cache.readRecord(published.toAbsolutePath().normalize().toString());
 			assertNotNull(record);
@@ -238,7 +238,7 @@ class CacheInternalsTest {
 		Path file = Files.writeString(temporaryDirectory.resolve("previous.bin"), "preserved-murmur", StandardCharsets.UTF_8);
 		String hash = HashUtils.getHash(file);
 		FileCache.FileFingerprint fingerprint = FileCache.statSnapshot(file).fingerprint();
-		try (FileCache cache = FileCache.open(temporaryDirectory.resolve("file-cache"))) {
+		try (FileCache cache = new FileCache(temporaryDirectory.resolve("file-cache"))) {
 			cache.overwriteCache(file, hash);
 			cache.publishMurmur(file, "987654321");
 			String key = file.toAbsolutePath().normalize().toString();
@@ -258,7 +258,7 @@ class CacheInternalsTest {
 		FileCache.FileFingerprint real = FileCache.statSnapshot(file).fingerprint();
 		FileCache.FileFingerprint changedCtime = new FileCache.FileFingerprint(real.lastModifiedNanos(), real.creationTimeNanos(), real.changeTimeNanos() + 1, real.size(), real.fileKey());
 		String sentinel = "0123456789abcdef0123456789abcdef01234567";
-		try (FileCache cache = FileCache.open(temporaryDirectory.resolve("file-cache"))) {
+		try (FileCache cache = new FileCache(temporaryDirectory.resolve("file-cache"))) {
 			cache.overwriteCacheBatch(Map.of(file, sentinel), Map.of(file, changedCtime), Set.of(file));
 			assertEquals(sentinel, cache.getOrComputeHashImmutable(file), "size, mtime and file key still name the record");
 			assertEquals(realHash, cache.getOrComputeHash(file), "worktree identity treats the ctime change as disturbed");
@@ -278,7 +278,7 @@ class CacheInternalsTest {
 			assumeTrue(false, "The filesystem does not expose Unix change time");
 			return;
 		}
-		try (FileCache cache = FileCache.open(temporaryDirectory.resolve("file-cache"))) {
+		try (FileCache cache = new FileCache(temporaryDirectory.resolve("file-cache"))) {
 			String firstHash = cache.getOrComputeHash(file);
 			Files.writeString(file, "other", StandardCharsets.UTF_8);
 			Files.setLastModifiedTime(file, originalLastModifiedTime);
@@ -295,7 +295,7 @@ class CacheInternalsTest {
 		}
 		FileTime objectLastModifiedTime = Files.getLastModifiedTime(object);
 		Object objectChangeTime = Files.getAttribute(object, "unix:ctime");
-		try (FileCache cache = FileCache.open(temporaryDirectory.resolve("hardlink-cache"))) {
+		try (FileCache cache = new FileCache(temporaryDirectory.resolve("hardlink-cache"))) {
 			String originalHash = cache.getOrComputeHash(object);
 			Files.writeString(projection, "other", StandardCharsets.UTF_8);
 			Files.setLastModifiedTime(projection, objectLastModifiedTime);
@@ -310,24 +310,24 @@ class CacheInternalsTest {
 		Files.setLastModifiedTime(file, FileTime.from(Instant.ofEpochSecond(1_700_000_000L)));
 		Path cacheFile = temporaryDirectory.resolve("file-cache.bin");
 		String expectedHash;
-		try (FileCache cache = FileCache.open(cacheFile)) {
+		try (FileCache cache = new FileCache(cacheFile)) {
 			expectedHash = cache.getOrComputeHash(file);
 		}
 		FileTime sentinel = FileTime.from(Instant.ofEpochSecond(1_600_000_000L));
 		Files.setLastModifiedTime(cacheFile, sentinel);
-		try (FileCache cache = FileCache.open(cacheFile)) {
+		try (FileCache cache = new FileCache(cacheFile)) {
 			assertEquals(expectedHash, cache.getOrComputeHash(file));
 		}
 		assertEquals(sentinel, Files.getLastModifiedTime(cacheFile));
 		Path pack = Files.writeString(temporaryDirectory.resolve("pack.zip"), "resource pack", StandardCharsets.UTF_8);
 		Path cacheDirectory = temporaryDirectory.resolve("murmur-cache");
 		String murmur;
-		try (FileCache cache = FileCache.open(cacheDirectory)) {
+		try (FileCache cache = new FileCache(cacheDirectory)) {
 			cache.getOrComputeHash(pack);
 			murmur = cache.getOrComputeMurmur(pack);
 			assertEquals(murmur, cache.getOrComputeMurmur(pack));
 		}
-		try (FileCache cache = FileCache.open(cacheDirectory)) {
+		try (FileCache cache = new FileCache(cacheDirectory)) {
 			assertEquals(murmur, cache.getOrComputeMurmur(pack));
 		}
 	}
@@ -336,7 +336,7 @@ class CacheInternalsTest {
 	void namedObjectTripwireTrustsSizeAndPublishesTheObservedHashWhenFalse() throws Exception {
 		Path object = Files.writeString(temporaryDirectory.resolve("object.bin"), "named-bytes", StandardCharsets.UTF_8);
 		String sha1;
-		try (FileCache cache = FileCache.open(temporaryDirectory.resolve("file-cache"))) {
+		try (FileCache cache = new FileCache(temporaryDirectory.resolve("file-cache"))) {
 			sha1 = cache.getOrComputeHash(object);
 			assertTrue(cache.matchesImmutable(object, Files.size(object), sha1));
 			Files.writeString(object, "other-bytes", StandardCharsets.UTF_8);
@@ -345,11 +345,11 @@ class CacheInternalsTest {
 		Path observedFile = Files.writeString(temporaryDirectory.resolve("observed.bin"), "named-bytes", StandardCharsets.UTF_8);
 		Path cacheFile = temporaryDirectory.resolve("observed-cache.bin");
 		String expectedSha1;
-		try (FileCache cache = FileCache.open(cacheFile)) {
+		try (FileCache cache = new FileCache(cacheFile)) {
 			expectedSha1 = cache.getOrComputeHash(observedFile);
 		}
 		Files.writeString(observedFile, "other-bytes", StandardCharsets.UTF_8);
-		try (FileCache cache = FileCache.open(cacheFile)) {
+		try (FileCache cache = new FileCache(cacheFile)) {
 			assertFalse(cache.matchesImmutable(observedFile, Files.size(observedFile), expectedSha1));
 			assertNotNull(cache.readRecord(observedFile.toAbsolutePath().normalize().toString()), "the false answer was paid for with a full read and seeds the tripwire");
 			String observedSha1 = cache.getOrComputeHash(observedFile);
@@ -365,7 +365,7 @@ class CacheInternalsTest {
 		Path object = Files.writeString(temporaryDirectory.resolve("object.bin"), "named-bytes", StandardCharsets.UTF_8);
 		FileTime racy = FileTime.from(Instant.now().plusSeconds(3600));
 		Files.setLastModifiedTime(object, racy);
-		try (FileCache cache = FileCache.open(temporaryDirectory.resolve("file-cache"))) {
+		try (FileCache cache = new FileCache(temporaryDirectory.resolve("file-cache"))) {
 			String sha1 = cache.getOrComputeHash(object);
 			assertTrue(cache.matchesImmutable(object, Files.size(object), sha1));
 			Files.writeString(object, "other-bytes", StandardCharsets.UTF_8);
@@ -376,7 +376,7 @@ class CacheInternalsTest {
 		String pathKey = object.toAbsolutePath().normalize().toString();
 		Path cacheFile = temporaryDirectory.resolve("reproof-cache.bin");
 		String sha1;
-		try (FileCache cache = FileCache.open(cacheFile)) {
+		try (FileCache cache = new FileCache(cacheFile)) {
 			sha1 = cache.getOrComputeHash(object);
 			FileCache.CachedFile existing = cache.readRecord(pathKey);
 			cache.writeRecord(pathKey, new FileCache.CachedFile(existing.path(), existing.contentHash(), existing.lastModifiedNanos(), existing.creationTimeNanos(), existing.changeTimeNanos(),
@@ -384,13 +384,13 @@ class CacheInternalsTest {
 		}
 		Path restartedFile = temporaryDirectory.resolve("restarted-file-cache.bin");
 		Files.copy(cacheFile, restartedFile);
-		try (FileCache cache = FileCache.open(restartedFile)) {
+		try (FileCache cache = new FileCache(restartedFile)) {
 			assertTrue(isRacyRecord(cache.readRecord(pathKey)));
 			assertTrue(cache.matchesImmutable(object, Files.size(object), sha1));
 		}
 		Path secondRestartFile = temporaryDirectory.resolve("restarted-file-cache-2.bin");
 		Files.copy(restartedFile, secondRestartFile);
-		try (FileCache cache = FileCache.open(secondRestartFile)) {
+		try (FileCache cache = new FileCache(secondRestartFile)) {
 			assertFalse(isRacyRecord(cache.readRecord(pathKey)), "the settled re-proof must reach disk, or every restart rehashes the object again");
 		}
 	}
@@ -399,7 +399,7 @@ class CacheInternalsTest {
 	void clockReadingsRewriteOnePersistentFileAndFallBackConservatively() throws Exception {
 		Path cacheDir = temporaryDirectory.resolve("data");
 		Path cacheFile = cacheDir.resolve("file-cache.bin");
-		try (FileCache cache = FileCache.open(cacheFile)) {
+		try (FileCache cache = new FileCache(cacheFile)) {
 			for (int i = 0; i < 5; i++) {
 				Path file = temporaryDirectory.resolve("file-" + i + ".bin");
 				Files.writeString(file, "bytes-" + i, StandardCharsets.UTF_8);
@@ -416,7 +416,7 @@ class CacheInternalsTest {
 		Files.createDirectories(unwritableDir.resolve(FileCache.CLOCK_FILE));
 		Path file = Files.writeString(temporaryDirectory.resolve("clock-file.bin"), "bytes", StandardCharsets.UTF_8);
 		Files.setLastModifiedTime(file, FileTime.from(Instant.ofEpochSecond(1_700_000_000L)));
-		try (FileCache cache = FileCache.open(unwritableDir.resolve("file-cache.bin"))) {
+		try (FileCache cache = new FileCache(unwritableDir.resolve("file-cache.bin"))) {
 			String sha1 = cache.getOrComputeHash(file);
 			assertNotNull(sha1);
 			assertTrue(cache.matchesImmutable(file, Files.size(file), sha1));
@@ -424,7 +424,7 @@ class CacheInternalsTest {
 		}
 		Path stickyDir = temporaryDirectory.resolve("sticky-clock-data");
 		Path stickyFile = stickyDir.resolve("file-cache.bin");
-		try (FileCache cache = FileCache.open(stickyFile)) {
+		try (FileCache cache = new FileCache(stickyFile)) {
 			Path first = Files.writeString(temporaryDirectory.resolve("first.bin"), "first", StandardCharsets.UTF_8);
 			Files.setLastModifiedTime(first, FileTime.from(Instant.now().plusSeconds(3600)));
 			cache.getOrComputeHash(first);
@@ -444,12 +444,12 @@ class CacheInternalsTest {
 		Files.setLastModifiedTime(object, FileTime.from(Instant.now().plusSeconds(3600)));
 		Path cacheFile = temporaryDirectory.resolve("racy-file-cache.bin");
 		String sha1;
-		try (FileCache cache = FileCache.open(cacheFile)) {
+		try (FileCache cache = new FileCache(cacheFile)) {
 			sha1 = cache.getOrComputeHash(object);
 		}
 		Object key = Files.readAttributes(cacheFile, BasicFileAttributes.class).fileKey();
 		assumeTrue(key != null, "The filesystem does not expose file keys");
-		try (FileCache cache = FileCache.open(cacheFile)) {
+		try (FileCache cache = new FileCache(cacheFile)) {
 			for (int i = 0; i < 3; i++) assertTrue(cache.matchesImmutable(object, Files.size(object), sha1));
 		}
 		assertEquals(key, Files.readAttributes(cacheFile, BasicFileAttributes.class).fileKey(), "a re-proof that cannot settle must not rewrite the cache file on every ask");
@@ -461,13 +461,13 @@ class CacheInternalsTest {
 		Files.setLastModifiedTime(object, FileTime.from(Instant.ofEpochSecond(1_700_000_000L)));
 		Path cacheFile = temporaryDirectory.resolve("hardlink-file-cache.bin");
 		String sha1;
-		try (FileCache cache = FileCache.open(cacheFile)) {
+		try (FileCache cache = new FileCache(cacheFile)) {
 			sha1 = cache.getOrComputeHash(object);
 			assertTrue(cache.matchesImmutable(object, Files.size(object), sha1));
 		}
 		FileTime recordStamp = Files.getLastModifiedTime(cacheFile);
 		Files.createLink(temporaryDirectory.resolve("alias.bin"), object);
-		try (FileCache cache = FileCache.open(cacheFile)) {
+		try (FileCache cache = new FileCache(cacheFile)) {
 			assertTrue(cache.matchesImmutable(object, Files.size(object), sha1));
 		}
 		assertEquals(recordStamp, Files.getLastModifiedTime(cacheFile), "a ctime-only bump is trusted without a rehash");
@@ -607,7 +607,7 @@ class CacheInternalsTest {
 		assertTrue(snapB != null && snapB.isTrackedRegularFile() && snapB.size() == 6);
 		assertEquals(FileCache.statSnapshot(a).fileKey(), snapA.fileKey());
 		assertEquals(FileCache.statSnapshot(b).fileKey(), snapB.fileKey());
-		try (FileCache cache = FileCache.open(temporaryDirectory.resolve("file-cache.bin"))) {
+		try (FileCache cache = new FileCache(temporaryDirectory.resolve("file-cache.bin"))) {
 			String sha1A = cache.getOrComputeHash(a, snapA);
 			assertTrue(cache.matchesImmutableCachedOnly(a, 5, sha1A, snapA));
 			assertEquals(sha1A, cache.getImmutableHashCachedOnly(a, snapA));
@@ -658,10 +658,8 @@ class CacheInternalsTest {
 
 	private static final class TestCache extends BinaryRecordCache<String> {
 
-		private final Runnable afterRead;
 		private TestCache(Path cacheFile, Runnable afterRead) {
-			super(cacheFile, "test");
-			this.afterRead = afterRead;
+			super(cacheFile, "test", afterRead);
 		}
 
 		static TestCache open(Path cacheFile) {
@@ -682,11 +680,6 @@ class CacheInternalsTest {
 				writeRecord(key, value);
 				return value;
 			}
-		}
-
-		@Override
-		void afterReadFile() {
-			if (afterRead != null) afterRead.run();
 		}
 
 		@Override

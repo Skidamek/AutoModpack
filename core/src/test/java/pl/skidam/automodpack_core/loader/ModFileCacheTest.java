@@ -1,8 +1,8 @@
 package pl.skidam.automodpack_core.loader;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static pl.skidam.automodpack_core.loader.LoaderTestFixtures.bytes;
 import static pl.skidam.automodpack_core.loader.LoaderTestFixtures.cacheDirectory;
@@ -37,15 +37,15 @@ class ModFileCacheTest {
 		writeMod(first);
 		Files.copy(first, second);
 
-		try (FileCache hashCache = FileCache.open(cacheDirectory(temporaryDirectory)); ModFileCache modCache = ModFileCache.open(temporaryDirectory.resolve("mod-cache"))) {
-			FileInspection.Mod firstMod = modCache.inspect(first, hashCache).metadata();
-			FileInspection.Mod secondMod = modCache.inspect(second, hashCache).metadata();
+		try (FileCache hashCache = new FileCache(cacheDirectory(temporaryDirectory)); ModFileCache modCache = new ModFileCache(temporaryDirectory.resolve("mod-cache"))) {
+			JarFacts firstMod = modCache.inspect(first, hashCache);
+			JarFacts secondMod = modCache.inspect(second, hashCache);
 
 			assertNotNull(firstMod);
 			assertNotNull(secondMod);
 			assertEquals(firstMod.hash(), secondMod.hash());
 			assertEquals(second.toAbsolutePath().normalize(), secondMod.path());
-			assertEquals("example", secondMod.IDs().iterator().next());
+			assertEquals("example", secondMod.ids().iterator().next());
 		}
 	}
 
@@ -57,21 +57,21 @@ class ModFileCacheTest {
 		writeNestedPack(pack);
 		writeFabricMod(dependent, "nesteddep_user", "\"nesteddep_lib\":\"*\"");
 
-		try (FileCache hashCache = FileCache.open(cacheDirectory(temporaryDirectory)); ModFileCache modCache = ModFileCache.open(cacheFile)) {
-			modCache.inspect(pack, hashCache).metadata();
-			modCache.inspect(dependent, hashCache).metadata();
+		try (FileCache hashCache = new FileCache(cacheDirectory(temporaryDirectory)); ModFileCache modCache = new ModFileCache(cacheFile)) {
+			modCache.inspect(pack, hashCache);
+			modCache.inspect(dependent, hashCache);
 		}
 		Path copied = temporaryDirectory.resolve("mod-cache-nested-copy.bin");
 		Files.copy(cacheFile, copied);
-		try (FileCache hashCache = FileCache.open(cacheDirectory(temporaryDirectory)); ModFileCache modCache = ModFileCache.open(copied)) {
-			FileInspection.Mod cachedPack = modCache.inspect(pack, hashCache).metadata();
-			FileInspection.Mod cachedDependent = modCache.inspect(dependent, hashCache).metadata();
-			FileInspection.Mod nested = cachedPack.nestedMods().iterator().next();
+		try (FileCache hashCache = new FileCache(cacheDirectory(temporaryDirectory)); ModFileCache modCache = new ModFileCache(copied)) {
+			JarFacts cachedPack = modCache.inspect(pack, hashCache);
+			JarFacts cachedDependent = modCache.inspect(dependent, hashCache);
+			JarFacts nested = cachedPack.nestedMods().iterator().next();
 
 			assertEquals(Path.of("META-INF/jars/nesteddep-lib.jar"), nested.path());
 			assertEquals(List.of("mods/pack.jar/META-INF/jars/nesteddep-lib.jar"),
 					entryNames(NestedConflicts.detect(List.of(new NestedConflicts.PackRoot("mods/pack.jar", cachedPack)),
-							List.of(new NestedConflicts.StandardRoot("mods/dependent.jar", cachedDependent)), cachedPack.IDs(), Set.of(), Set.of())));
+							List.of(new NestedConflicts.StandardRoot("mods/dependent.jar", cachedDependent)), cachedPack.ids(), Set.of(), Set.of())));
 		}
 	}
 
@@ -83,12 +83,12 @@ class ModFileCacheTest {
 		Files.createDirectories(contentAddressedObject.getParent());
 		Files.copy(source, contentAddressedObject);
 
-		try (FileCache hashCache = FileCache.open(cacheDirectory(temporaryDirectory)); ModFileCache modCache = ModFileCache.open(temporaryDirectory.resolve("mod-cache"))) {
-			FileInspection.Mod mod = modCache.inspect(contentAddressedObject, hashCache).metadata();
+		try (FileCache hashCache = new FileCache(cacheDirectory(temporaryDirectory)); ModFileCache modCache = new ModFileCache(temporaryDirectory.resolve("mod-cache"))) {
+			JarFacts mod = modCache.inspect(contentAddressedObject, hashCache);
 
 			assertNotNull(mod);
 			assertEquals(contentAddressedObject.toAbsolutePath().normalize(), mod.path());
-			assertEquals("example", mod.IDs().iterator().next());
+			assertEquals("example", mod.ids().iterator().next());
 		}
 	}
 
@@ -101,17 +101,17 @@ class ModFileCacheTest {
 			zip.closeEntry();
 		}
 
-		try (FileCache hashCache = FileCache.open(cacheDirectory(temporaryDirectory)); ModFileCache modCache = ModFileCache.open(cacheFile)) {
+		try (FileCache hashCache = new FileCache(cacheDirectory(temporaryDirectory)); ModFileCache modCache = new ModFileCache(cacheFile)) {
 			assertTrue(modCache.inspect(jar, hashCache).mod());
 		}
 
 		Path copied = temporaryDirectory.resolve("mod-cache-copy.bin");
 		Files.copy(cacheFile, copied);
-		try (FileCache hashCache = FileCache.open(cacheDirectory(temporaryDirectory)); ModFileCache modCache = ModFileCache.open(copied)) {
-			FileInspection.Inspection cached = modCache.inspect(jar, hashCache);
+		try (FileCache hashCache = new FileCache(cacheDirectory(temporaryDirectory)); ModFileCache modCache = new ModFileCache(copied)) {
+			JarFacts cached = modCache.inspect(jar, hashCache);
 
 			assertTrue(cached.mod(), "a persisted service-only jar still reads as a mod");
-			assertNull(cached.metadata());
+			assertFalse(cached.hasMetadata());
 			assertTrue(cached.providesAny(Set.of(LoaderServicePaths.FORGE_MOD_LOCATOR)), "the services that jar ships are the cached identity");
 		}
 	}
@@ -121,16 +121,16 @@ class ModFileCacheTest {
 		Path jar = temporaryDirectory.resolve("mod.jar");
 		Path cacheFile = temporaryDirectory.resolve("mod-cache-version.bin");
 		writeMod(jar);
-		try (FileCache hashCache = FileCache.open(cacheDirectory(temporaryDirectory)); ModFileCache modCache = ModFileCache.open(cacheFile)) {
-			assertNotNull(modCache.inspect(jar, hashCache).metadata());
+		try (FileCache hashCache = new FileCache(cacheDirectory(temporaryDirectory)); ModFileCache modCache = new ModFileCache(cacheFile)) {
+			assertTrue(modCache.inspect(jar, hashCache).hasMetadata());
 		}
 
 		byte[] bytes = Files.readAllBytes(cacheFile);
 		bytes[7] = (byte) (bytes[7] + 1);
 		Path copied = temporaryDirectory.resolve("mod-cache-version-copy.bin");
 		Files.write(copied, bytes);
-		try (FileCache hashCache = FileCache.open(cacheDirectory(temporaryDirectory)); ModFileCache modCache = ModFileCache.open(copied)) {
-			assertNotNull(modCache.inspect(jar, hashCache).metadata());
+		try (FileCache hashCache = new FileCache(cacheDirectory(temporaryDirectory)); ModFileCache modCache = new ModFileCache(copied)) {
+			assertTrue(modCache.inspect(jar, hashCache).hasMetadata());
 			assertEquals(List.of(), setAsideCopies(), "a format version bump is a rebuild, not corruption");
 		}
 	}
@@ -142,8 +142,8 @@ class ModFileCacheTest {
 		writeMod(jar);
 		Files.writeString(cacheFile, "not-a-binary-cache", StandardCharsets.UTF_8);
 
-		try (FileCache hashCache = FileCache.open(cacheDirectory(temporaryDirectory)); ModFileCache modCache = ModFileCache.open(cacheFile)) {
-			assertNotNull(modCache.inspect(jar, hashCache).metadata());
+		try (FileCache hashCache = new FileCache(cacheDirectory(temporaryDirectory)); ModFileCache modCache = new ModFileCache(cacheFile)) {
+			assertTrue(modCache.inspect(jar, hashCache).hasMetadata());
 			assertEquals(List.of(), setAsideCopies(), "an unreadable cache file is discarded, not filed as corruption");
 		}
 	}

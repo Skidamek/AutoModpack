@@ -19,7 +19,8 @@ from .config import (
     shared_cache_root,
 )
 from .harness import CaseResult, run_scenario_fn
-from .provider import LocalProvider, Provider
+from .local import LocalProvider
+from .provider import Provider
 from .scenarios import list_scenarios, resolve_scenarios
 
 
@@ -176,7 +177,7 @@ def _cmd_run(args) -> int:
 
 
 def _cmd_windows_vm(args) -> int:
-    from .windows_vm import cli_windows_vm
+    from .windows_vm_cli import cli_windows_vm
 
     return cli_windows_vm(args, load_settings())
 

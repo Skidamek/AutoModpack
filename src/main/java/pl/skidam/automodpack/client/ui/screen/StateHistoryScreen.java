@@ -69,7 +69,6 @@ public final class StateHistoryScreen extends VersionedScreen {
 	private List<AbstractWidget> timelineButtons;
 	private boolean loading = true;
 	private boolean busy;
-	private boolean closed;
 	private boolean restoreArmed;
 	private boolean forgetArmed;
 	private boolean compactArmed;
@@ -81,6 +80,7 @@ public final class StateHistoryScreen extends VersionedScreen {
 	private String resultKey;
 	private Map<String, String> packNames = Map.of();
 	private Future<?> load;
+	private boolean callbackRan;
 
 	public StateHistoryScreen(Screen parent, InstalledModpackController controller, Runnable closedCallback) {
 		super(VersionedText.text("automodpack.stateHistory.title"));
@@ -93,7 +93,7 @@ public final class StateHistoryScreen extends VersionedScreen {
 	protected void init() {
 		super.init();
 		initTimeline();
-		if (loading && load == null) load = ScreenManager.background(this::loadEntries);
+		if (loading && load == null) load = task(this::loadEntries, this::loaded, this::fail);
 	}
 
 	private void initTimeline() {
@@ -153,7 +153,7 @@ public final class StateHistoryScreen extends VersionedScreen {
 	}
 
 	private void compactPressed() {
-		if (busy || closed) return;
+		if (busy || isScreenClosed()) return;
 		if (!compactArmed) {
 			compactArmed = true;
 			restoreArmed = false;
@@ -167,31 +167,23 @@ public final class StateHistoryScreen extends VersionedScreen {
 			storageFeedbackWarn = false;
 			storageFeedback = VersionedText.str("automodpack.storage.cleanedSummary", UiFormat.formatSize(freed));
 			loading = true;
-			load = ScreenManager.background(this::loadEntries);
+			load = task(this::loadEntries, this::loaded, this::fail);
 		});
 	}
 
 	private <T> void runStorageWork(Callable<T> work, Consumer<T> done) {
-		if (busy || closed) return;
+		if (busy || isScreenClosed()) return;
 		busy = true;
 		beginBusy();
 		compactArmed = false;
 		storageFeedback = null;
 		super.rebuild();
-		ScreenManager.background(() -> {
-			try {
-				T result = work.call();
-				this.minecraft.execute(() -> {
-					if (closed) return;
-					busy = false;
-					endBusy();
-					done.accept(result);
-					super.rebuild();
-				});
-			} catch (Exception e) {
-				this.minecraft.execute(() -> fail(e));
-			}
-		});
+		task(work, result -> {
+			busy = false;
+			endBusy();
+			done.accept(result);
+			super.rebuild();
+		}, this::fail);
 	}
 
 	/** Selection changes update the actions in place: a rebuild would drop the list's scroll. */
@@ -201,7 +193,7 @@ public final class StateHistoryScreen extends VersionedScreen {
 		StateHistory.Restorability restorability = selected == null ? null : selected.restorability();
 		boolean timelineLocked = restorability == StateHistory.Restorability.UPDATE_PENDING;
 		timelineButtons.get(0).active = selected != null && restorability == StateHistory.Restorability.READY && !busy;
-		timelineButtons.get(1).active = selected != null && !busy;
+		timelineButtons.get(1).active = selected != null && !busy && !timelineLocked;
 		timelineButtons.get(2).active = selected != null && !busy && !timelineLocked && newestSeq() != selected.snapshot().seq();
 		setTooltip(timelineButtons.get(0), selected == null
 				? VersionedText.text("automodpack.stateHistory.restorePickFirst")
@@ -293,33 +285,30 @@ public final class StateHistoryScreen extends VersionedScreen {
 		};
 	}
 
-	private void loadEntries() {
-		try {
-			List<StateHistory.SnapshotView> loaded = controller.stateViews();
-			ClientObjectStore.StorageReport report = storageReport == null ? controller.inspectStorage() : storageReport;
-			Map<String, String> names = new HashMap<>();
-			for (StateHistory.SnapshotView view : loaded) {
-				String modpackId = view.snapshot().modpackId();
-				if (!modpackId.isEmpty()) names.putIfAbsent(modpackId, controller.packName(modpackId));
-			}
-			this.minecraft.execute(() -> loaded(loaded, names, report));
-		} catch (Exception e) {
-			this.minecraft.execute(() -> fail(e));
+	private Entries loadEntries() throws Exception {
+		List<StateHistory.SnapshotView> loaded = controller.stateViews();
+		ClientObjectStore.StorageReport report = storageReport == null ? controller.inspectStorage() : storageReport;
+		Map<String, String> names = new HashMap<>();
+		for (StateHistory.SnapshotView view : loaded) {
+			String modpackId = view.snapshot().modpackId();
+			if (!modpackId.isEmpty()) names.putIfAbsent(modpackId, controller.packName(modpackId));
 		}
+		return new Entries(loaded, names, report);
 	}
 
-	private void loaded(List<StateHistory.SnapshotView> loaded, Map<String, String> names, ClientObjectStore.StorageReport report) {
-		if (closed) return;
-		views = loaded;
-		packNames = names;
-		storageReport = report;
+	private void loaded(Entries entries) {
+		views = entries.views();
+		packNames = entries.names();
+		storageReport = entries.report();
 		loading = false;
 		load = null;
-		rows = buildRows(loaded);
+		rows = buildRows(entries.views());
 		boolean keepSelection = selectedSeq != null && rows.stream().anyMatch(row -> row.view().snapshot().seq() == selectedSeq);
 		if (!keepSelection) selectedSeq = rows.isEmpty() ? null : rows.get(0).view().snapshot().seq();
 		super.rebuild();
 	}
+
+	private record Entries(List<StateHistory.SnapshotView> views, Map<String, String> names, ClientObjectStore.StorageReport report) {}
 
 	private static List<TimelineRow> buildRows(List<StateHistory.SnapshotView> views) {
 		if (views.isEmpty()) return List.of();
@@ -451,25 +440,24 @@ public final class StateHistoryScreen extends VersionedScreen {
 		}
 		long seq = view.snapshot().seq();
 		String heading = VersionedText.str("automodpack.stateHistory.filesTitle", packName(view.snapshot().modpackId()));
-		ScreenManager.background(() -> {
-			try (PlatformCache platform = PlatformCache.open(ClientStorage.open(GameDirectory.current()).platformCacheFile())) {
+		task(() -> {
+			try (PlatformCache platform = new PlatformCache(ClientStorage.open(GameDirectory.current()).platformCacheFile())) {
 				ChangeSet referenced = PlatformReferences.withCachedReferences(changes, platform);
 				ChangeSet referencedAll = PlatformReferences.withCachedReferences(allFiles, platform);
 				Map<String, FileGate> gates = gameDirPaths.isEmpty() ? Map.of() : controller.stateFileGates(gameDirPaths);
-				this.minecraft.execute(() -> {
-					if (closed) return;
-					ChangeBrowserScreen browser = new ChangeBrowserScreen(this, VersionedText.literal(heading), VersionedText.text("automodpack.stateHistory.filesDescription"),
-							referenced, Map.of(), null, List.of(), 0, "").withAllFiles(referencedAll).withBroughtBack(broughtBack);
-					ChangeBrowserScreen.BrowserFileAction save = saveFileAction(browser, seq, filesByPath);
-					if (!gameDirFiles.isEmpty()) browser.withFileActions(restoreFileAction(seq, gates), save);
-					else if (!view.tree().files().isEmpty()) browser.withFileActions(null, save);
-					ScreenImpl.setScreen(browser);
-				});
-			} catch (Exception e) {
-				this.minecraft.execute(() -> fail(e));
+				return new FilesData(referenced, referencedAll, gates);
 			}
-		});
+		}, data -> {
+			ChangeBrowserScreen browser = new ChangeBrowserScreen(this, VersionedText.literal(heading), VersionedText.text("automodpack.stateHistory.filesDescription"),
+					data.referenced(), Map.of(), null, List.of(), 0, "").withAllFiles(data.allFiles()).withBroughtBack(broughtBack);
+			ChangeBrowserScreen.BrowserFileAction save = saveFileAction(browser, seq, filesByPath);
+			if (!gameDirFiles.isEmpty()) browser.withFileActions(restoreFileAction(seq, data.gates()), save);
+			else if (!view.tree().files().isEmpty()) browser.withFileActions(null, save);
+			ScreenImpl.setScreen(browser);
+		}, this::fail);
 	}
+
+	private record FilesData(ChangeSet referenced, ChangeSet allFiles, Map<String, FileGate> gates) {}
 
 	private ChangeBrowserScreen.BrowserFileAction restoreFileAction(long seq, Map<String, FileGate> gates) {
 		return new ChangeBrowserScreen.BrowserFileAction(VersionedText.text("automodpack.browser.restoreFile"),
@@ -496,49 +484,39 @@ public final class StateHistoryScreen extends VersionedScreen {
 	}
 
 	private void restoreFileFromBrowser(long seq, String path) {
-		if (busy || closed) return;
-		ScreenManager.background(() -> {
-			try {
-				controller.restoreStateFile(seq, Root.GAME_DIR, path);
-				this.minecraft.execute(() -> {
-					if (closed) return;
-					resultKey = "automodpack.stateHistory.restoredTo";
-					ScreenImpl.setScreen(this);
-					refreshAfterMutation();
-				});
-			} catch (Exception e) {
-				this.minecraft.execute(() -> fail(e));
-			}
-		});
+		if (busy || isScreenClosed()) return;
+		task(() -> {
+			controller.restoreStateFile(seq, Root.GAME_DIR, path);
+			return null;
+		}, ignored -> {
+			resultKey = "automodpack.stateHistory.restoredTo";
+			ScreenImpl.setScreen(this);
+			refreshAfterMutation();
+		}, this::fail);
 	}
 
 	private void saveFileFromBrowser(ChangeBrowserScreen browser, long seq, TrackedFile file) {
-		if (file == null || closed) return;
-		ScreenManager.background(() -> {
-			try {
-				controller.saveStateFileCopy(seq, file.root(), file.overlayPackId(), file.path());
-				this.minecraft.execute(() -> {
-					if (closed) return;
-					resultKey = "automodpack.stateHistory.savedTo";
-					browser.fileActionFinished(VersionedText.text("automodpack.stateHistory.savedTo"));
-				});
-			} catch (Exception e) {
-				this.minecraft.execute(() -> fail(e));
-			}
-		});
+		if (file == null || isScreenClosed()) return;
+		task(() -> {
+			controller.saveStateFileCopy(seq, file.root(), file.overlayPackId(), file.path());
+			return null;
+		}, ignored -> {
+			resultKey = "automodpack.stateHistory.savedTo";
+			browser.fileActionFinished(VersionedText.text("automodpack.stateHistory.savedTo"));
+		}, this::fail);
 	}
 
 	private void refreshAfterMutation() {
-		if (closed) return;
+		if (isScreenClosed()) return;
 		busy = false;
 		loading = true;
-		load = ScreenManager.background(this::loadEntries);
+		load = task(this::loadEntries, this::loaded, this::fail);
 		super.rebuild();
 	}
 
-	private void fail(Exception exception) {
-		if (closed) return;
-		closed = true;
+	private void fail(Throwable exception) {
+		if (isScreenClosed() || callbackRan) return;
+		callbackRan = true;
 		closedCallback.run();
 		ScreenManager.failure(FailureRequest.of(exception, "automodpack.error.storage", FailureCategory.STORAGE, FailureDestination.CURRENT_SCREEN, null));
 	}
@@ -586,8 +564,8 @@ public final class StateHistoryScreen extends VersionedScreen {
 	}
 
 	private void back() {
-		if (closed) return;
-		closed = true;
+		if (isScreenClosed() || callbackRan) return;
+		callbackRan = true;
 		closedCallback.run();
 		ScreenImpl.setScreen(parent);
 	}

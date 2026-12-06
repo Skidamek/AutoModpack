@@ -483,7 +483,7 @@ class GroupRulesTest {
 		ResolvedSelection blocked = GroupSelectionResolver.resolve(manifest, SelectionIntent.ofEnabled(Set.of("feature")), ClientPlatform.LINUX);
 		assertEquals(Set.of(), blocked.selectedGroups());
 		assertEquals(Set.of("feature"), blocked.requestedUnavailableGroups());
-		assertEquals(GroupResolution.Status.BLOCKED, blocked.resolution("feature").status());
+		assertEquals(GroupSelection.Status.BLOCKED, blocked.resolution("feature").status());
 		assertEquals(Set.of("dependency"), blocked.resolution("feature").relatedGroups());
 		GroupSelectionResolver.SelectionUpdate refused = GroupSelectionResolver.toggleGroup(manifest, SelectionIntent.DEFAULTS, "feature", ClientPlatform.LINUX);
 		assertTrue(refused.error().contains("feature") && refused.error().contains("dependency"), refused.error());
@@ -578,14 +578,14 @@ class GroupRulesTest {
 		GroupManifest manifest = manifest(Map.of(), Map.of("mobile", mobile, "desktop", desktop));
 		ResolvedSelection defaults = GroupSelectionResolver.resolveDefault(manifest, ClientPlatform.LINUX);
 		assertFalse(defaults.selectedGroups().contains("mobile"));
-		assertEquals(GroupResolution.Status.UNAVAILABLE, defaults.resolution("mobile").status());
+		assertEquals(GroupSelection.Status.UNAVAILABLE, defaults.resolution("mobile").status());
 		assertEquals(Set.of("desktop"), defaults.selectedGroups());
 		assertTrue(GroupSelectionResolver.resolve(manifest, new SelectionIntent(Set.of("mobile"), Set.of(), android), android).selectedGroups().contains("mobile"));
 		GroupManifest any = manifest(Map.of(), Map.of("any", group(GroupSelectionMode.RECOMMENDED, Set.of()), "windows", new GroupManifest.Group("Windows", "", "",
 				GroupSelectionMode.RECOMMENDED, new TreeSet<>(), Set.of(ClientPlatform.WINDOWS), new TreeMap<>())));
 		ResolvedSelection noPlatform = GroupSelectionResolver.resolveDefault(any, null);
 		assertEquals(Set.of("any"), noPlatform.selectedGroups());
-		assertEquals(GroupResolution.Status.UNAVAILABLE, noPlatform.resolution("windows").status());
+		assertEquals(GroupSelection.Status.UNAVAILABLE, noPlatform.resolution("windows").status());
 	}
 
 	@Test
@@ -597,7 +597,7 @@ class GroupRulesTest {
 		assertEquals(Set.of("main", "win-core"), windows.requiredGroups());
 		ResolvedSelection linux = GroupSelectionResolver.resolveDefault(manifest, ClientPlatform.LINUX);
 		assertEquals(Set.of("main"), linux.selectedGroups());
-		assertEquals(GroupResolution.Status.UNAVAILABLE, linux.resolution("win-core").status());
+		assertEquals(GroupSelection.Status.UNAVAILABLE, linux.resolution("win-core").status());
 		assertTrue(linux.unavailableGroups().contains("win-core"));
 	}
 
@@ -612,8 +612,8 @@ class GroupRulesTest {
 				() -> GroupSelectionResolver.resolve(manifest, SelectionIntent.ofEnabled(Set.of("audio", "zoom")), ClientPlatform.LINUX));
 		assertTrue(failure.errors().contains("Groups 'audio' and 'zoom' conflict with each other"), failure.errors().toString());
 		for (String id : List.of("audio", "zoom")) {
-			assertEquals(GroupResolution.Status.CONFLICT, failure.resolution().resolution(id).status());
-			assertTrue(failure.resolution().resolution(id).reasons().contains(GroupResolution.Reason.PAIRWISE_CONFLICT));
+			assertEquals(GroupSelection.Status.CONFLICT, failure.resolution().resolution(id).status());
+			assertTrue(failure.resolution().resolution(id).reasons().contains(GroupSelection.Reason.PAIRWISE_CONFLICT));
 		}
 		assertEquals(Set.of("zoom"), failure.resolution().resolution("audio").relatedGroups());
 		assertEquals(Set.of("audio"), failure.resolution().resolution("zoom").relatedGroups());
@@ -751,8 +751,8 @@ class GroupRulesTest {
 		SelectionResolutionException failure = assertThrows(SelectionResolutionException.class, () -> SelectedModpackTarget.prepare(TestPacks.head(manifest), store, ClientPlatform.LINUX));
 		assertEquals(persisted, failure.resolution().intent());
 		assertTrue(failure.resolution().selectedGroups().isEmpty());
-		assertEquals(GroupResolution.Status.CONFLICT, failure.resolution().resolution("first").status());
-		assertEquals(GroupResolution.Status.CONFLICT, failure.resolution().resolution("second").status());
+		assertEquals(GroupSelection.Status.CONFLICT, failure.resolution().resolution("first").status());
+		assertEquals(GroupSelection.Status.CONFLICT, failure.resolution().resolution("second").status());
 	}
 
 	@Test

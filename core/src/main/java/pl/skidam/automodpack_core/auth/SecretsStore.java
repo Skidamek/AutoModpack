@@ -8,7 +8,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -20,6 +19,7 @@ import pl.skidam.automodpack_core.config.AuthJsons;
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.storage.StoragePaths;
+import pl.skidam.automodpack_core.utils.Durable;
 import pl.skidam.automodpack_core.utils.FileLocks;
 import pl.skidam.automodpack_core.utils.Threads;
 
@@ -34,13 +34,14 @@ public class SecretsStore {
 
 		private volatile HostSecrets snapshot;
 		private volatile ScheduledExecutorService refresher;
-		private final AtomicBoolean refresherRunning = new AtomicBoolean();
 		private final AtomicLong documentReads = new AtomicLong();
 		private volatile String refreshThreadName;
 		private final Path file;
+		private final Durable.Rebuildable<AuthJsons.SecretsFields> document;
 
 		SecretsCache(Path file) {
 			this.file = file;
+			this.document = Durable.rebuildable(file, AuthJsons.SecretsFields.class, DESCRIPTION, SecretsCache::validated);
 			this.snapshot = HostSecrets.empty(DocumentStamp.ABSENT);
 			loadInitial();
 			startRefresher();
@@ -96,16 +97,15 @@ public class SecretsStore {
 		}
 
 		/** Starts the one daemon that keeps the snapshot current; hosting starts it before any listener answers. */
-		public void startRefresher() {
-			if (!refresherRunning.compareAndSet(false, true)) return;
+		public synchronized void startRefresher() {
+			if (refresher != null) return;
 			ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(Threads.daemon("AutoModpack Secrets Refresher #%d"));
 			refresher = executor;
 			executor.scheduleWithFixedDelay(this::refresh, REFRESH_INTERVAL_MILLIS, REFRESH_INTERVAL_MILLIS, TimeUnit.MILLISECONDS);
 		}
 
 		/** Stops the daemon on server stop; a later save or hosting start brings it back. */
-		public void stopRefresher() {
-			refresherRunning.set(false);
+		public synchronized void stopRefresher() {
 			ScheduledExecutorService executor = refresher;
 			refresher = null;
 			if (executor != null) executor.shutdownNow();
@@ -113,7 +113,7 @@ public class SecretsStore {
 
 		private void loadInitial() {
 			try {
-				FileLocks.withLock(lockFile(), () -> {
+				FileLocks.withLock(document.lockPath(), () -> {
 					snapshot = readSnapshot();
 					return null;
 				});
@@ -129,7 +129,7 @@ public class SecretsStore {
 				if (snapshot.stamp().matches(DocumentStamp.read(file))) return;
 				synchronized (this) {
 					if (snapshot.stamp().matches(DocumentStamp.read(file))) return;
-					FileLocks.withLock(lockFile(), () -> {
+					FileLocks.withLock(document.lockPath(), () -> {
 						DocumentStamp stamp = DocumentStamp.read(file);
 						if (!snapshot.stamp().matches(stamp)) snapshot = readSnapshot(stamp);
 						return null;
@@ -142,7 +142,7 @@ public class SecretsStore {
 
 		/** Applies one change under the file lock and republishes the snapshot; false leaves the file untouched. */
 		private void mutate(Function<Map<String, IssuedSecret>, Boolean> change) throws IOException {
-			FileLocks.withLock(lockFile(), () -> {
+			FileLocks.withLock(document.lockPath(), () -> {
 				Map<String, IssuedSecret> fresh = readSecrets();
 				if (!change.apply(fresh)) return null;
 				write(fresh);
@@ -163,7 +163,7 @@ public class SecretsStore {
 		private Map<String, IssuedSecret> readSecrets() {
 			documentReads.incrementAndGet();
 			try {
-				return new ConcurrentHashMap<>(ConfigTools.readState(file, AuthJsons.SecretsFields.class, DESCRIPTION, SecretsCache::validated).orElseGet(Map::of));
+				return new ConcurrentHashMap<>(document.readUnlocked().map(fields -> fields.secrets).orElseGet(Map::of));
 			} catch (IOException e) {
 				throw new ConfigTools.ConfigException("Failed to read " + DESCRIPTION, e);
 			}
@@ -172,11 +172,13 @@ public class SecretsStore {
 		private void write(Map<String, IssuedSecret> secrets) throws IOException {
 			AuthJsons.SecretsFields fields = new AuthJsons.SecretsFields();
 			fields.secrets = new ConcurrentHashMap<>(secrets);
-			ConfigTools.writeAtomic(file, fields);
+			// The issuing side trusts its caller and writes without the read validator; the validating fate boundary is the read. Same bytes as Durable's pretty serializer.
+			document.writeUnlockedUnvalidated(fields);
 		}
 
-		private static Map<String, IssuedSecret> validated(AuthJsons.SecretsFields fields) {
-			if (fields == null || fields.secrets == null) return Map.of();
+		private static AuthJsons.SecretsFields validated(AuthJsons.SecretsFields fields) {
+			if (fields == null) fields = new AuthJsons.SecretsFields();
+			if (fields.secrets == null) fields.secrets = new ConcurrentHashMap<>();
 			for (var entry : fields.secrets.entrySet()) {
 				if (!KEY_SHAPE.matcher(entry.getKey()).matches()) throw new ConfigTools.ConfigParseException(DESCRIPTION + " key is not a lowercase SHA-256 hex digest: " + entry.getKey());
 				IssuedSecret issued = entry.getValue();
@@ -189,11 +191,7 @@ public class SecretsStore {
 				if (issued.name() == null || issued.name().isBlank()) throw new ConfigTools.ConfigParseException(DESCRIPTION + " entry " + entry.getKey() + " has no player name");
 				if (issued.timestamp() == null || issued.timestamp() <= 0) throw new ConfigTools.ConfigParseException(DESCRIPTION + " entry " + entry.getKey() + " has no issue timestamp");
 			}
-			return fields.secrets;
-		}
-
-		private Path lockFile() {
-			return file.resolveSibling(file.getFileName() + ".lock");
+			return fields;
 		}
 	}
 

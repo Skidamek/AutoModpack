@@ -19,7 +19,6 @@ import java.util.function.Consumer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 
 import pl.skidam.automodpack_core.config.ClientStorageJsons;
@@ -33,20 +32,18 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.storage.StoragePaths;
+import pl.skidam.automodpack_core.utils.Durable;
 import pl.skidam.automodpack_core.utils.DurableFiles;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /**
  * Owns the two durable client documents and the one lock both are written under:
- * {@code automodpack/client/state.json} holds all unique client state (active pack pointer, group selections, relay
- * consents, pending install, overlay tombstones, and compaction receipts), and {@code automodpack/client/runtime.json}
- * holds rebuildable runtime state (projection marker, relaunch and loop guards, and the generated-bundle records).
- *
- * <p>
- * The runtime document is read strictly before every write because its projection marker is the one non-rebuildable
- * bit: a lenient empty read written back would erase a dirty marker and make a mixed projection look clean. Guards that
- * only rebuild from it read leniently, where missing or unusable content is just empty.
+ * {@code automodpack/client/state.json} holds all unique client state (active pack pointer with its generated bundle,
+ * group selections, relay consents, pending install, overlay refs and tombstones, and compaction receipts), and
+ * {@code automodpack/client/runtime.json} holds rebuildable runtime state (loop guards and the standard-mods
+ * fingerprint). Every runtime section is rebuilt or advisory, so a missing or unusable document reads as empty and a
+ * guard write may replace it.
  */
 public final class ClientStateFiles {
 	private static final Logger LOGGER = LogManager.getLogger(ClientStateFiles.class);
@@ -54,6 +51,7 @@ public final class ClientStateFiles {
 	private final Path stateFile;
 	private final Path runtimeFile;
 	private final Path mutationLockFile;
+	private final Durable.Unique<ClientStorageJsons.ClientStateFields> stateDocument;
 	private volatile Cached cached;
 
 	private record Cached(FileCache.FileFingerprint fingerprint, ClientStorageJsons.ClientStateFields state) {}
@@ -62,6 +60,7 @@ public final class ClientStateFiles {
 		this.stateFile = Objects.requireNonNull(stateFile, "state file");
 		this.runtimeFile = Objects.requireNonNull(runtimeFile, "runtime file");
 		this.mutationLockFile = Objects.requireNonNull(mutationLockFile, "mutation lock file");
+		this.stateDocument = stateDocument(stateFile, Durable.Options.defaults().withLockPath(mutationLockFile));
 	}
 
 	Path stateFile() {
@@ -95,12 +94,15 @@ public final class ClientStateFiles {
 	static ClientStorageJsons.ClientGenerationStateFields readActiveForBootGate(Path gameDirectory) throws IOException {
 		Path stateFile = gameDirectory.resolve(StoragePaths.CLIENT_STATE_FILE).normalize();
 		if (Files.exists(stateFile, LinkOption.NOFOLLOW_LINKS)) {
-			ClientStorageJsons.ClientStateFields state = ConfigTools.readUnique(stateFile, ClientStorageJsons.ClientStateFields.class, "Client state", ClientStateFiles::validatedState)
-					.orElse(null);
+			ClientStorageJsons.ClientStateFields state = stateDocument(stateFile, Durable.Options.defaults()).readUnlocked().orElse(null);
 			return state == null ? null : state.active;
 		}
 		Path legacy = gameDirectory.resolve(StoragePaths.LEGACY_CLIENT_ACTIVE_STATE_FILE).normalize();
-		return ConfigTools.readUnique(legacy, ClientStorageJsons.ClientGenerationStateFields.class, "Client active state", ClientStateFiles::validatedActive).orElse(null);
+		return Durable.unique(legacy, ClientStorageJsons.ClientGenerationStateFields.class, "Client active state", ClientStateFiles::validatedActive).readUnlocked().orElse(null);
+	}
+
+	private static Durable.Unique<ClientStorageJsons.ClientStateFields> stateDocument(Path stateFile, Durable.Options options) {
+		return Durable.unique(stateFile, ClientStorageJsons.ClientStateFields.class, "Client state", ClientStateFiles::validatedState, options);
 	}
 
 	private ClientStorageJsons.ClientStateFields readInternal() throws IOException {
@@ -122,7 +124,7 @@ public final class ClientStateFiles {
 	}
 
 	private ClientStorageJsons.ClientStateFields readFromDisk() throws IOException {
-		return ConfigTools.readUnique(stateFile, ClientStorageJsons.ClientStateFields.class, "Client state", ClientStateFiles::validatedState).orElseGet(ClientStateFiles::empty);
+		return stateDocument.readUnlocked().orElseGet(ClientStateFiles::empty);
 	}
 
 	static ClientStorageJsons.ClientStateFields validatedState(ClientStorageJsons.ClientStateFields state) {
@@ -139,6 +141,15 @@ public final class ClientStateFiles {
 		if (state.relayedPacks == null) state.relayedPacks = new TreeSet<>();
 		for (String id : state.relayedPacks) ModpackId.requireValid(id);
 		if (state.pendingInstall == null) state.pendingInstall = "";
+		if (state.overlayFiles == null) state.overlayFiles = new LinkedHashMap<>();
+		for (var pack : state.overlayFiles.entrySet()) {
+			ModpackId.requireValid(pack.getKey());
+			if (pack.getValue() == null) throw new IllegalArgumentException("Overlay files for " + pack.getKey() + " are null");
+			for (var entry : pack.getValue().entrySet()) {
+				LogicalPath.requireCanonical(entry.getKey());
+				validateFileRef(entry.getValue(), "Overlay file " + entry.getKey());
+			}
+		}
 		if (state.overlayTombstones == null) state.overlayTombstones = new LinkedHashMap<>();
 		for (var entry : state.overlayTombstones.entrySet()) {
 			ModpackId.requireValid(entry.getKey());
@@ -153,11 +164,31 @@ public final class ClientStateFiles {
 		return state;
 	}
 
+	private static void validateFileRef(ClientStorageJsons.ClientFileRefFields ref, String description) {
+		if (ref == null || !HashUtils.isSha1(ref.sha1) || ref.size < 0) throw new IllegalArgumentException(description + " reference is invalid");
+	}
+
 	static void normalize(ClientStorageJsons.ClientStateFields state) {
 		state.schemaVersion = 1;
 		state.selections = state.selections == null ? new LinkedHashMap<>() : new LinkedHashMap<>(new TreeMap<>(state.selections));
 		state.relayedPacks = state.relayedPacks == null ? new TreeSet<>() : new TreeSet<>(state.relayedPacks);
 		state.pendingInstall = state.pendingInstall == null ? "" : state.pendingInstall;
+		if (state.overlayFiles == null) {
+			state.overlayFiles = new LinkedHashMap<>();
+		} else {
+			Map<String, Map<String, ClientStorageJsons.ClientFileRefFields>> sorted = new LinkedHashMap<>();
+			for (var pack : new TreeMap<>(state.overlayFiles).entrySet()) {
+				if (pack.getValue() == null || pack.getValue().isEmpty()) continue;
+				Map<String, ClientStorageJsons.ClientFileRefFields> files = new TreeMap<>();
+				for (var entry : pack.getValue().entrySet()) {
+					ClientStorageJsons.ClientFileRefFields ref = entry.getValue();
+					if (ref == null || !HashUtils.isSha1(ref.sha1)) continue;
+					files.put(LogicalPath.requireCanonical(entry.getKey()), ref);
+				}
+				if (!files.isEmpty()) sorted.put(pack.getKey(), files);
+			}
+			state.overlayFiles = sorted;
+		}
 		if (state.overlayTombstones == null) {
 			state.overlayTombstones = new LinkedHashMap<>();
 		} else {
@@ -173,8 +204,8 @@ public final class ClientStateFiles {
 
 	private static boolean isEmpty(ClientStorageJsons.ClientStateFields state) {
 		return state.active == null && (state.selections == null || state.selections.isEmpty()) && (state.relayedPacks == null || state.relayedPacks.isEmpty())
-				&& (state.pendingInstall == null || state.pendingInstall.isBlank()) && (state.overlayTombstones == null || state.overlayTombstones.isEmpty())
-				&& (state.compactionReceipts == null || state.compactionReceipts.isEmpty());
+				&& (state.pendingInstall == null || state.pendingInstall.isBlank()) && (state.overlayFiles == null || state.overlayFiles.isEmpty())
+				&& (state.overlayTombstones == null || state.overlayTombstones.isEmpty()) && (state.compactionReceipts == null || state.compactionReceipts.isEmpty());
 	}
 
 	private static ClientStorageJsons.ClientStateFields empty() {
@@ -189,6 +220,17 @@ public final class ClientStateFiles {
 		if (source.selections != null) for (var entry : source.selections.entrySet()) copy.selections.put(entry.getKey(), entry.getValue().copy());
 		copy.relayedPacks = source.relayedPacks == null ? new TreeSet<>() : new TreeSet<>(source.relayedPacks);
 		copy.pendingInstall = source.pendingInstall == null ? "" : source.pendingInstall;
+		copy.overlayFiles = new LinkedHashMap<>();
+		if (source.overlayFiles != null) for (var pack : source.overlayFiles.entrySet()) {
+			Map<String, ClientStorageJsons.ClientFileRefFields> files = new LinkedHashMap<>();
+			for (var entry : pack.getValue().entrySet()) {
+				ClientStorageJsons.ClientFileRefFields ref = new ClientStorageJsons.ClientFileRefFields();
+				ref.sha1 = entry.getValue().sha1;
+				ref.size = entry.getValue().size;
+				files.put(entry.getKey(), ref);
+			}
+			copy.overlayFiles.put(pack.getKey(), files);
+		}
 		copy.overlayTombstones = new LinkedHashMap<>();
 		if (source.overlayTombstones != null) for (var entry : source.overlayTombstones.entrySet()) copy.overlayTombstones.put(entry.getKey(), List.copyOf(entry.getValue()));
 		copy.compactionReceipts = new LinkedHashMap<>();
@@ -197,8 +239,7 @@ public final class ClientStateFiles {
 	}
 
 	void writeState(ClientStorageJsons.ClientStateFields state) throws IOException {
-		Files.createDirectories(stateFile.getParent());
-		ConfigTools.writeAtomic(stateFile, state);
+		stateDocument.writeUnlocked(state);
 		cached = null;
 	}
 
@@ -229,6 +270,13 @@ public final class ClientStateFiles {
 			throw new IllegalArgumentException("Client active state identity is invalid");
 		OwnershipLedger.fromFields(state.ownershipLedger);
 		if (!state.modpackId.equals(state.ownershipLedger.modpackId)) throw new IllegalArgumentException("Client active state and its ledger belong to different modpacks");
+		if (state.bundleSha1 == null) state.bundleSha1 = "";
+		if (state.bundleSha1.isEmpty()) {
+			if (state.bundleSize != -1) throw new IllegalArgumentException("A generation without a generated bundle has no bundle size");
+		} else {
+			if (!HashUtils.isSha1(state.bundleSha1) || state.bundleSize < 0) throw new IllegalArgumentException("Client active state bundle is invalid");
+			state.bundleSha1 = HashUtils.normalizeSha1(state.bundleSha1);
+		}
 		// A carried manifest has to be the generation this pointer names, or the pointer would describe something it does not run.
 		if (state.manifest != null && !ContentTree.fromManifest(GroupManifestValidator.validate(state.manifest)).token().equals(state.contentToken))
 			throw new IllegalArgumentException("Client active state carries a manifest that is not its own generation");
@@ -239,8 +287,14 @@ public final class ClientStateFiles {
 
 	/** Publishes the pointer for what the client now runs, keeping the pack's current detachment. */
 	void writeActive(PackDocument document, SelectionIntent applied) throws IOException {
+		writeActive(document, applied, List.of());
+	}
+
+	/** Publishes the pointer with the generated bundle this generation runs, keeping the pack's current detachment. */
+	void writeActive(PackDocument document, SelectionIntent applied, List<UpdatePlan.NestedCopy> generatedCopies) throws IOException {
 		ClientStorageJsons.ClientGenerationStateFields state = activeBase(document);
 		state.selection = SelectionJsons.SelectionFields.from(Objects.requireNonNull(applied, "applied selection"));
+		setBundle(state, generatedCopies);
 		update(fields -> fields.active = state);
 	}
 
@@ -250,6 +304,41 @@ public final class ClientStateFiles {
 		state.detached = detached;
 		state.selection = SelectionJsons.SelectionFields.from(Objects.requireNonNull(applied, "applied selection"));
 		update(fields -> fields.active = state);
+	}
+
+	/** Publishes a restored generation with its detachment and the bundle its tree ran. */
+	void writeActive(PackDocument document, SelectionIntent applied, boolean detached, UpdatePlan.NestedCopy bundle) throws IOException {
+		ClientStorageJsons.ClientGenerationStateFields state = activeBase(document);
+		state.detached = detached;
+		state.selection = SelectionJsons.SelectionFields.from(Objects.requireNonNull(applied, "applied selection"));
+		setBundle(state, bundle == null ? List.of() : List.of(bundle));
+		update(fields -> fields.active = state);
+	}
+
+	private static void setBundle(ClientStorageJsons.ClientGenerationStateFields state, List<UpdatePlan.NestedCopy> copies) {
+		if (copies.size() > 1) throw new IllegalArgumentException("A generation holds at most one generated bundle");
+		if (copies.isEmpty()) {
+			state.bundleSha1 = "";
+			state.bundleSize = -1;
+			return;
+		}
+		state.bundleSha1 = copies.get(0).sha1();
+		state.bundleSize = copies.get(0).size();
+	}
+
+	/** Attaches a bundle a legacy record named to the pointer that already names the same generation. */
+	void attachBundle(String modpackId, String contentToken, String bundleSha1, long bundleSize) throws IOException {
+		String pack = ModpackId.requireValid(modpackId);
+		String token = HashUtils.requireDigest(contentToken, "generation ID");
+		String hash = HashUtils.normalizeSha1(bundleSha1);
+		if (bundleSize < 0) throw new IllegalArgumentException("Generated bundle size is invalid");
+		update(fields -> {
+			ClientStorageJsons.ClientGenerationStateFields active = fields.active;
+			if (active == null || !pack.equals(active.modpackId) || !token.equals(active.contentToken)) return;
+			if (!active.bundleSha1.isEmpty() && !active.bundleSha1.equalsIgnoreCase(hash)) return;
+			active.bundleSha1 = hash;
+			active.bundleSize = bundleSize;
+		});
 	}
 
 	/** Stages a pointer with no recorded selection: the pre-split shape, whose applied answer falls back to the store. */
@@ -303,6 +392,8 @@ public final class ClientStateFiles {
 		copy.manifestSha1 = state.manifestSha1;
 		copy.createdAt = state.createdAt;
 		copy.selection = state.selection == null ? null : state.selection.copy();
+		copy.bundleSha1 = state.bundleSha1 == null ? "" : state.bundleSha1;
+		copy.bundleSize = state.bundleSize;
 		copy.detached = state.detached;
 		return copy;
 	}
@@ -330,20 +421,16 @@ public final class ClientStateFiles {
 
 	/**
 	 * Updates one section of {@code runtime.json} atomically, preserving all other sections, under the mutation lock so
-	 * two writers of different sections never drop each other's write. The read here is strict, unlike
-	 * {@link #readRuntimeLenient}: the file also carries the projection marker, and a lenient empty read written back
-	 * would erase a dirty marker, which reads as clean (ProjectionMarker P6, P7). Only a missing file is empty;
-	 * unparseable contents stay for the projection repair to set aside, and a physical read failure propagates.
+	 * two writers of different sections never drop each other's write. Every section is rebuildable or advisory, so an
+	 * unusable document reads as empty and the write replaces it.
 	 */
 	void updateRuntime(Consumer<ClientStorageJsons.ClientRuntimeFields> mutator) throws IOException {
 		// Boot gates may write before ClientStorage initialized client/; the lock file lives there too.
 		Files.createDirectories(runtimeFile.getParent());
 		ClientStorageMutation.run(mutationLockFile, () -> {
-			ClientStorageJsons.ClientRuntimeFields fields = readForUpdate();
+			ClientStorageJsons.ClientRuntimeFields fields = readRuntimeLenient();
 			mutator.accept(fields);
 			fields.schemaVersion = 1;
-			if (fields.relaunchedTrees == null) fields.relaunchedTrees = List.of();
-			if (fields.generatedCopies == null) fields.generatedCopies = List.of();
 			if (isEmpty(fields)) {
 				Files.deleteIfExists(runtimeFile);
 				return null;
@@ -354,36 +441,13 @@ public final class ClientStateFiles {
 		});
 	}
 
-	ClientStorageJsons.ClientRuntimeFields readForUpdate() throws IOException {
-		String text;
-		try {
-			text = Files.readString(runtimeFile, StandardCharsets.UTF_8);
-		} catch (NoSuchFileException missing) {
-			if (ProjectionMarker.interruptedReplace(runtimeFile))
-				throw new ProjectionMarker.UnreadableException("Client runtime state is missing beside the temporary of an interrupted replace: " + runtimeFile, missing);
-			return new ClientStorageJsons.ClientRuntimeFields();
-		}
-		return parseRuntime(text);
+	ClientStorageJsons.ClientRuntimeFields readForUpdate() {
+		return readRuntimeLenient();
 	}
 
-	/** Parses one runtime document; the projection marker read is strict here because its dirty bit is not rebuildable. */
-	private ClientStorageJsons.ClientRuntimeFields parseRuntime(String text) throws IOException {
-		JsonObject runtime;
-		try {
-			runtime = ConfigTools.COMPACT.fromJson(text, JsonObject.class);
-			ProjectionMarker.fromRuntime(runtime, runtimeFile);
-		} catch (JsonParseException | IllegalStateException e) {
-			throw new ProjectionMarker.UnreadableException("Client runtime state is unreadable: " + runtimeFile, e);
-		}
-		ClientStorageJsons.ClientRuntimeFields fields;
-		try {
-			fields = ConfigTools.COMPACT.fromJson(runtime, ClientStorageJsons.ClientRuntimeFields.class);
-		} catch (JsonParseException | IllegalStateException e) {
-			throw new ProjectionMarker.UnreadableException("Client runtime state is unreadable: " + runtimeFile, e);
-		}
-		if (fields == null || fields.schemaVersion != 1) throw new ProjectionMarker.UnreadableException("Client runtime state is invalid: " + runtimeFile, null);
-		if (fields.relaunchedTrees == null) fields.relaunchedTrees = List.of();
-		if (fields.generatedCopies == null) fields.generatedCopies = List.of();
+	private ClientStorageJsons.ClientRuntimeFields parseRuntime(String text) throws JsonParseException {
+		ClientStorageJsons.ClientRuntimeFields fields = ConfigTools.COMPACT.fromJson(text, ClientStorageJsons.ClientRuntimeFields.class);
+		if (fields == null || fields.schemaVersion != 1) throw new JsonParseException("Client runtime state is invalid: " + runtimeFile);
 		return fields;
 	}
 
@@ -399,8 +463,6 @@ public final class ClientStateFiles {
 	}
 
 	private static boolean isEmpty(ClientStorageJsons.ClientRuntimeFields fields) {
-		return fields.projection == null && (fields.relaunchedTrees == null || fields.relaunchedTrees.isEmpty()) && fields.restartLoop == null
-				&& fields.stuckTransactionLoop == null && (fields.generatedCopies == null || fields.generatedCopies.isEmpty())
-				&& (fields.standardModsFingerprint == null || fields.standardModsFingerprint.isEmpty());
+		return fields.restartLoop == null && fields.stuckTransactionLoop == null && (fields.standardModsFingerprint == null || fields.standardModsFingerprint.isEmpty());
 	}
 }

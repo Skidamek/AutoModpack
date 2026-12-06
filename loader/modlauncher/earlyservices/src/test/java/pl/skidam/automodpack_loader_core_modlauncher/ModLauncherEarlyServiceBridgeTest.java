@@ -6,14 +6,22 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.BiFunction;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import cpw.mods.modlauncher.api.IEnvironment;
 import cpw.mods.modlauncher.api.ITransformationService;
@@ -33,6 +41,11 @@ import joptsimple.OptionSpecBuilder;
 class ModLauncherEarlyServiceBridgeTest {
 
 	private static final String FORWARDER = "automodpack_early_services";
+	private static final String CANDIDATE = "META-INF/services/test.Candidate";
+	private static final String OTHER = "META-INF/services/test.Other";
+
+	@TempDir
+	Path temporaryDirectory;
 
 	@AfterEach
 	void forgetServices() {
@@ -96,6 +109,82 @@ class ModLauncherEarlyServiceBridgeTest {
 
 		assertSame(broken, assertThrows(IllegalStateException.class, () -> ModLauncherEarlyServiceBridge.onLoad(null, Set.of(FORWARDER))));
 	}
+
+	@Test
+	void factsAndEligibilityUseTheProfileSets() throws IOException {
+		Path jar = jar(Map.of(CANDIDATE, LocatorOne.class.getName() + "\n" + LocatorTwo.class.getName() + "\n"));
+		EarlyServiceProfile profile = profile(Set.of(CANDIDATE), Set.of(CANDIDATE));
+
+		assertEquals(List.of(LocatorOne.class.getName(), LocatorTwo.class.getName()), ModLauncherEarlyServiceBridge.serviceImpls(jar, CANDIDATE, profile));
+		assertTrue(ModLauncherEarlyServiceBridge.eligibleForInPlace(jar, profile));
+	}
+
+	@Test
+	void aServiceOutsideTheHandleableSetMakesTheJarIneligible() throws IOException {
+		Path jar = jar(Map.of(CANDIDATE, LocatorOne.class.getName() + "\n", OTHER, "test.OtherImpl\n"));
+		EarlyServiceProfile profile = profile(Set.of(CANDIDATE, OTHER), Set.of(CANDIDATE));
+
+		assertFalse(ModLauncherEarlyServiceBridge.eligibleForInPlace(jar, profile));
+	}
+
+	@Test
+	void runLocatorsInstantiatesInServiceFileOrder() throws IOException {
+		Path jar = jar(Map.of(CANDIDATE, LocatorOne.class.getName() + "\n" + LocatorTwo.class.getName() + "\n"));
+		ModLauncherEarlyServiceBridge.register(jar, new ClassLoader(getClass().getClassLoader()) {
+		}, null, "test");
+
+		List<String> ran = new ArrayList<>();
+		ModLauncherEarlyServiceBridge.runLocators(jar, CANDIDATE, "candidate locator", profile(Set.of(CANDIDATE), Set.of(CANDIDATE)),
+				(locator, impl, source) -> ran.add(impl));
+
+		assertEquals(List.of(LocatorOne.class.getName(), LocatorTwo.class.getName()), ran);
+	}
+
+	@Test
+	void aLocatorInstantiationFailureNamesTheJarAndCrashes() throws IOException {
+		Path jar = jar(Map.of(CANDIDATE, "test.MissingLocator\n"));
+		ModLauncherEarlyServiceBridge.register(jar, new ClassLoader(getClass().getClassLoader()) {
+		}, null, "test");
+
+		IllegalStateException failure = assertThrows(IllegalStateException.class,
+				() -> ModLauncherEarlyServiceBridge.runLocators(jar, CANDIDATE, "candidate locator", profile(Set.of(CANDIDATE), Set.of(CANDIDATE)),
+						(locator, impl, source) -> {}));
+
+		assertTrue(failure.getMessage().contains(jar.getFileName().toString()), failure.getMessage());
+		assertTrue(failure.getMessage().contains("test.MissingLocator"), failure.getMessage());
+	}
+
+	@Test
+	void runLocatorsRefusesAJarWithoutARegisteredClassLoader() throws IOException {
+		Path jar = jar(Map.of(CANDIDATE, LocatorOne.class.getName() + "\n"));
+
+		IllegalStateException failure = assertThrows(IllegalStateException.class,
+				() -> ModLauncherEarlyServiceBridge.runLocators(jar, CANDIDATE, "candidate locator", profile(Set.of(CANDIDATE), Set.of(CANDIDATE)),
+						(locator, impl, source) -> {}));
+
+		assertTrue(failure.getMessage().contains(jar.toString()), failure.getMessage());
+	}
+
+	private static EarlyServiceProfile profile(Set<String> handled, Set<String> handleable) {
+		return new EarlyServiceProfile("META-INF/services/test.Transformation", handled, List.of(CANDIDATE), handleable, "Test Early Services", null, facts -> true,
+				jar -> false);
+	}
+
+	private Path jar(Map<String, String> serviceFiles) throws IOException {
+		Path jar = Files.createTempFile(temporaryDirectory, "early-services-", ".jar");
+		try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(jar))) {
+			for (Map.Entry<String, String> entry : new LinkedHashMap<>(serviceFiles).entrySet()) {
+				zip.putNextEntry(new ZipEntry(entry.getKey()));
+				zip.write(entry.getValue().getBytes(StandardCharsets.UTF_8));
+				zip.closeEntry();
+			}
+		}
+		return jar;
+	}
+
+	public static final class LocatorOne {}
+
+	public static final class LocatorTwo {}
 
 	private static final class Service implements ITransformationService {
 		private final String name;

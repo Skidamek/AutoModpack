@@ -52,7 +52,7 @@ final class ClientScenario {
 		String modpackId = target.manifest().modpackId();
 		storage.selections().put(modpackId, target.selection().intent());
 		UpdateTransaction transaction;
-		try (FileCache cache = FileCache.open(storage.fileCacheFile()); ModFileCache mods = ModFileCache.open(storage.modCacheFile())) {
+		try (FileCache cache = new FileCache(storage.fileCacheFile()); ModFileCache mods = new ModFileCache(storage.modCacheFile())) {
 			transaction = TestApplyPath.updateTransaction(storage, target, ExistingMods.NONE, loader, "fabric", cache, mods);
 		}
 		commit(new UpdateCommit.Fresh(() -> new UpdateCommit.Built(transaction, target), null));
@@ -72,7 +72,7 @@ final class ClientScenario {
 
 	private void removeOrDeactivate(boolean remove) throws Exception {
 		UpdateTransaction transaction;
-		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
+		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
 			ApplyPlan.Removal prepared = TestApplyPath.removal(storage, loader, "fabric", cache);
 			String modpackId = prepared.installed().modpackId;
 			if (remove) storage.selections().remove(modpackId);

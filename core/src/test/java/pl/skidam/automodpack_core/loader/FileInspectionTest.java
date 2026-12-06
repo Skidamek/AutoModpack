@@ -2,7 +2,6 @@ package pl.skidam.automodpack_core.loader;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static pl.skidam.automodpack_core.loader.LoaderTestFixtures.bytes;
 import static pl.skidam.automodpack_core.loader.LoaderTestFixtures.inspect;
@@ -68,7 +67,7 @@ class FileInspectionTest {
 				""";
 		Path jar = write(temporaryDirectory, "tomlmod.jar", jar(Map.of("META-INF/mods.toml", bytes(toml))));
 
-		FileInspection.Mod mod = inspect(jar);
+		JarFacts mod = inspect(jar);
 
 		assertEquals(Set.of("required_default", "mandatory_explicit", "required_type", "minecraft"), mod.deps());
 		assertEquals(ModEnvironment.UNIVERSAL, mod.environment(), "a minecraft dependency side is not this jar's environment");
@@ -89,7 +88,7 @@ class FileInspectionTest {
 	void displayTestDecidesWhetherAClientMayLackTheJar(String name, String metadataFile, String displayTest, ClientPresence presence, boolean mayBeAbsent, boolean serverOnly) throws IOException {
 		Path jar = write(temporaryDirectory, name + ".jar", jar(Map.of(metadataFile, bytes(toml(displayTest)))));
 
-		FileInspection.Inspection inspection = inspection(jar);
+		JarFacts inspection = inspection(jar);
 
 		assertEquals(presence, inspection.clientPresence(), name);
 		assertEquals(mayBeAbsent, inspection.clientMayBeAbsent(), name);
@@ -111,7 +110,7 @@ class FileInspectionTest {
 				jar(Map.of("META-INF/mods.toml", bytes(toml("displayTest = \"IGNORE_SERVER_VERSION\"\n")), "META-INF/jarjar/nested.jar",
 						jar(Map.of("fabric.mod.json", bytes("{\"id\": \"nested\", \"version\": \"1.0.0\"}"))))));
 
-		FileInspection.Inspection inspection = inspection(jar);
+		JarFacts inspection = inspection(jar);
 
 		assertEquals(ClientPresence.REQUIRED, inspection.clientPresence(), "the root entry cannot speak for nested jars");
 		assertFalse(inspection.clientMayBeAbsent());
@@ -122,10 +121,10 @@ class FileInspectionTest {
 	void fabricJsonEnvironmentMatchesMetadata() throws IOException {
 		Path jar = write(temporaryDirectory, "jsonmod.jar", jar(Map.of("fabric.mod.json", bytes("{\"id\": \"jsonmod\", \"version\": \"2.0.0\", \"environment\": \"client\", \"depends\": {\"fabric-api\": \"*\"}}"))));
 
-		FileInspection.Mod mod = inspect(jar);
+		JarFacts mod = inspect(jar);
 
 		assertEquals("2.0.0", mod.version());
-		assertEquals(Set.of("jsonmod"), mod.IDs());
+		assertEquals(Set.of("jsonmod"), mod.ids());
 		assertEquals(Set.of("fabric-api"), mod.deps());
 		assertEquals(ModEnvironment.CLIENT, mod.environment());
 	}
@@ -138,7 +137,7 @@ class FileInspectionTest {
 		Path jar = write(temporaryDirectory, "rootmod.jar", jar(Map.of("fabric.mod.json", bytes(root), "META-INF/jars/mid.jar",
 				jar(Map.of("fabric.mod.json", bytes(mid), "META-INF/jars/deep.jar", jar(Map.of("fabric.mod.json", bytes(deep))))))));
 
-		FileInspection.Mod mod = inspect(jar);
+		JarFacts mod = inspect(jar);
 
 		assertEquals("depthmod", onlyNested(onlyNested(mod)).id());
 	}
@@ -157,13 +156,13 @@ class FileInspectionTest {
 			throws IOException {
 		Path jar = write(temporaryDirectory, name + ".jar", jar(entries));
 
-		FileInspection.Inspection inspection = inspection(jar);
+		JarFacts inspection = inspection(jar);
 
 		assertEquals(mod, inspection.mod(), name);
-		assertEquals(uncachedMod, FileInspection.isMod(jar), name);
-		assertEquals(expectedId, inspection.metadata() == null ? null : inspection.metadata().id(), name);
-		if (inspection.metadata() != null) assertEquals(jar, inspection.metadata().path(), name);
-		if (mod && inspection.metadata() == null) assertEquals(environment, inspection.environment(), name);
+		assertEquals(uncachedMod, JarFacts.isMod(jar), name);
+		assertEquals(expectedId, inspection.hasMetadata() ? inspection.id() : null, name);
+		if (inspection.hasMetadata()) assertEquals(jar, inspection.path(), name);
+		if (mod && !inspection.hasMetadata()) assertEquals(environment, inspection.environment(), name);
 		if (!services.isEmpty()) assertTrue(inspection.providesAny(services), name);
 	}
 
@@ -189,10 +188,10 @@ class FileInspectionTest {
 	void aTruncatedArchiveWithANonJarNameIsNotAMod() throws IOException {
 		Path archive = write(temporaryDirectory, "mod.jar.disabled", new byte[]{'P', 'K', 3, 4, 0, 0});
 
-		FileInspection.Inspection inspection = inspection(archive);
+		JarFacts inspection = inspection(archive);
 
 		assertFalse(inspection.mod());
-		assertNull(inspection.metadata());
+		assertFalse(inspection.hasMetadata());
 	}
 
 	/** The cached verdict the Forge projection loader asks must match the uncached one jar for jar and loader for loader. */
@@ -216,12 +215,12 @@ class FileInspectionTest {
 			for (Map.Entry<String, Map<String, byte[]>> fixture : fixtures.entrySet()) {
 				Path jar = directory.resolve(fixture.getKey() + ".jar");
 				Files.write(jar, jar(fixture.getValue()));
-				FileInspection.Inspection inspection = inspection(jar);
+				JarFacts inspection = inspection(jar);
 				for (String loader : List.of("fabric", "forge", "neoforge"))
-					assertEquals(FileInspection.isModCompatible(jar, loader), inspection.isCompatibleWith(loader), fixture.getKey() + " on " + loader);
+					assertEquals(JarFacts.inspect(jar).isCompatibleWith(loader), inspection.isCompatibleWith(loader), fixture.getKey() + " on " + loader);
 			}
-			assertTrue(FileInspection.isModCompatible(directory.resolve("fabric-with-jarjar.jar"), "forge"), "Forge discovers a JarJar nested mod whatever the outer metadata");
-			assertTrue(FileInspection.isModCompatible(directory.resolve("forge-library.jar"), "neoforge"), "a loader artifact is a Forge-family jar for both loaders");
+			assertTrue(JarFacts.inspect(directory.resolve("fabric-with-jarjar.jar")).isCompatibleWith("forge"), "Forge discovers a JarJar nested mod whatever the outer metadata");
+			assertTrue(JarFacts.inspect(directory.resolve("forge-library.jar")).isCompatibleWith("neoforge"), "a loader artifact is a Forge-family jar for both loaders");
 		} finally {
 			FileTrees.delete(directory);
 		}

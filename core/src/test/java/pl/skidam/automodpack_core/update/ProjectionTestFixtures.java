@@ -1,10 +1,7 @@
 package pl.skidam.automodpack_core.update;
 
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -12,13 +9,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.UUID;
-import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import pl.skidam.automodpack_core.utils.cache.FileCache;
 
-/** The projection suites' harness: one tree as CAS rows, one convergence run, one settle, and injected holds. */
+/** The projection suites' harness: one tree as CAS rows, one staged swap, and directory snapshots. */
 final class ProjectionTestFixtures {
 	private ProjectionTestFixtures() {}
 
@@ -26,37 +21,17 @@ final class ProjectionTestFixtures {
 		return UpdateTestFixtures.storage(temporaryDirectory);
 	}
 
-	static ProjectionConvergence.Result converge(ClientStorage storage, FileCache cache, Map<String, String> files, ProjectionConvergence.Writes writes) throws Exception {
-		return converge(storage, cache, files, Map.of(), writes);
-	}
-
-	static ProjectionConvergence.Result converge(ClientStorage storage, FileCache cache, Map<String, String> files, Map<String, String> hints, ProjectionConvergence.Writes writes)
-			throws Exception {
-		return new ProjectionConvergence(storage, cache, writes).converge("tx", rows(storage, files), hints);
-	}
-
-	static void settle(ClientStorage storage, FileCache cache, Map<String, String> files) throws Exception {
-		assertTrue(converge(storage, cache, files, ProjectionConvergence.Writes.NONE).converged());
-		ProjectionMarker.settled(storage, "settle-" + UUID.randomUUID());
-	}
-
-	static List<ProjectionMarker.Row> rows(ClientStorage storage, Map<String, String> files) throws Exception {
-		List<ProjectionMarker.Row> rows = new ArrayList<>();
+	static List<StagedProjection.Row> rows(ClientStorage storage, Map<String, String> files) throws Exception {
+		List<StagedProjection.Row> rows = new ArrayList<>();
 		for (var entry : new TreeMap<>(files).entrySet()) {
 			byte[] bytes = entry.getValue().getBytes(StandardCharsets.UTF_8);
-			rows.add(new ProjectionMarker.Row(entry.getKey(), UpdateTestFixtures.store(storage, bytes), bytes.length));
+			rows.add(new StagedProjection.Row(entry.getKey(), UpdateTestFixtures.store(storage, bytes), bytes.length));
 		}
 		return rows;
 	}
 
-	/** A writer that fails the paths {@code held} accepts with the sharing violation a held file produces on Windows. */
-	static ProjectionConvergence.Writes holding(Predicate<Path> held) {
-		return new ProjectionConvergence.Writes() {
-			@Override
-			public void beforeWrite(Path target) throws IOException {
-				if (held.test(target)) throw new FileSystemException(target.toString(), null, "The process cannot access the file because it is being used by another process");
-			}
-		};
+	static StagedProjection.StageResult stage(ClientStorage storage, FileCache cache, Map<String, String> files) throws Exception {
+		return new StagedProjection(storage, cache, null).stage(rows(storage, files), StagedProjection.Hooks.NONE);
 	}
 
 	/** Every regular file under {@code root} by its slash-joined relative path. */

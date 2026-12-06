@@ -33,14 +33,14 @@ final class LoaderTestFixtures {
 		return Files.createDirectories(temporaryDirectory.resolve("file-cache-" + CACHES.incrementAndGet()));
 	}
 
-	static FileInspection.Mod inspect(Path jar) throws IOException {
-		return inspection(jar).metadata();
+	static JarFacts inspect(Path jar) throws IOException {
+		return inspection(jar);
 	}
 
-	static FileInspection.Inspection inspection(Path jar) throws IOException {
+	static JarFacts inspection(Path jar) throws IOException {
 		Path cacheDirectory = Files.createTempDirectory("file-cache-");
-		try (FileCache cache = FileCache.open(cacheDirectory)) {
-			return FileInspection.inspect(jar, cache);
+		try (FileCache cache = new FileCache(cacheDirectory)) {
+			return JarFacts.inspect(jar, cache);
 		} finally {
 			FileTrees.delete(cacheDirectory);
 		}
@@ -63,7 +63,7 @@ final class LoaderTestFixtures {
 		return "modLoader = \"javafml\"\n[[mods]]\nmodId = \"tomlmod\"\nversion = \"1.0.0\"\n" + displayTestLine;
 	}
 
-	static FileInspection.Mod onlyNested(FileInspection.Mod mod) {
+	static JarFacts onlyNested(JarFacts mod) {
 		assertEquals(1, mod.nestedMods().size());
 		return mod.nestedMods().iterator().next();
 	}

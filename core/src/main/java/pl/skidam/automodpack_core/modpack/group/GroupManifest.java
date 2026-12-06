@@ -73,6 +73,20 @@ public record GroupManifest(
 		return conflicts;
 	}
 
+	/** The group plus every group it requires, transitively; an unknown id contributes only itself. */
+	public Set<String> activationClosure(String groupId) {
+		Set<String> closure = new LinkedHashSet<>();
+		ArrayDeque<String> queue = new ArrayDeque<>();
+		closure.add(groupId);
+		queue.addLast(groupId);
+		while (!queue.isEmpty()) {
+			Group group = groups.get(queue.removeFirst());
+			if (group == null) continue;
+			for (String dependency : group.requires()) if (closure.add(dependency)) queue.addLast(dependency);
+		}
+		return closure;
+	}
+
 	public ModpackJsons.CompleteModpackContentFields toFields() {
 		ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
 		fields.modpackId = modpackId;

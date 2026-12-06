@@ -1,8 +1,6 @@
 package pl.skidam.automodpack_core.platforms;
 
-import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -23,16 +21,16 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 public final class PlatformSideVerdicts {
 	private static final Logger LOGGER = LogManager.getLogger(PlatformSideVerdicts.class);
 
-	private final Path cacheDirectory;
+	private final PlatformCache cache;
 
-	public PlatformSideVerdicts(Path cacheDirectory) {
-		this.cacheDirectory = Objects.requireNonNull(cacheDirectory, "cacheDirectory").toAbsolutePath().normalize();
+	public PlatformSideVerdicts(PlatformCache cache) {
+		this.cache = Objects.requireNonNull(cache, "platform cache");
 	}
 
 	/** Exclusion reasons for the given mod jars, keyed by the same normalized sha1s; an absent key stays in the pack. */
 	public Map<String, String> excludeFromClientPack(Set<String> modJars) {
 		if (modJars.isEmpty()) return Map.of();
-		try (PlatformCache cache = PlatformCache.open(cacheDirectory)) {
+		try {
 			askModrinth(cache, modJars);
 			Map<String, String> reasons = new HashMap<>();
 			cache.getAll(modJars).forEach((sha1, record) -> {
@@ -40,8 +38,8 @@ public final class PlatformSideVerdicts {
 				if (reason != null) reasons.put(sha1, reason);
 			});
 			return reasons;
-		} catch (IOException | UncheckedIOException e) {
-			LOGGER.error("The platform cache at {} could not be read, so no mod jar among {} carries a client-side verdict", cacheDirectory, modJars.size(), e);
+		} catch (UncheckedIOException e) {
+			LOGGER.error("The platform cache could not be read, so no mod jar among {} carries a client-side verdict", modJars.size(), e);
 			return Map.of();
 		}
 	}

@@ -24,12 +24,12 @@ import pl.skidam.automodpack_core.protocol.DownloadClient;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
+import pl.skidam.automodpack_core.update.ClientGenerationVerdict;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
 import pl.skidam.automodpack_core.update.ProjectionAvailability;
 import pl.skidam.automodpack_core.utils.AddressHelpers;
 import pl.skidam.automodpack_core.utils.Throwables;
-import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /**
  * The one client sync ladder: seed a route, fetch its head, resolve the selected target, and answer whether the
@@ -98,7 +98,7 @@ public final class ModpackSync {
 			this.activeTarget = activeTarget;
 		}
 
-		private static Fetched wire(GenerationJsons.HeadDocumentFields fields, ConnectionJsons.ConnectionInfo connection, Secrets.Secret secret, String expectedModpackId,
+		static Fetched wire(GenerationJsons.HeadDocumentFields fields, ConnectionJsons.ConnectionInfo connection, Secrets.Secret secret, String expectedModpackId,
 				PackTransport transport) {
 			return new Fetched(Objects.requireNonNull(fields, "wire document"), connection, secret, expectedModpackId, transport, null);
 		}
@@ -363,18 +363,15 @@ public final class ModpackSync {
 		boolean firstInstall = !new ClientGenerationStore(storage).hasLocalState(modpackId);
 		boolean activeProjectionMissing = storage.readActiveState() == null || !Files.isDirectory(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS);
 		if (firstInstall || activeProjectionMissing) return new Verdict(true, firstInstall, activeProjectionMissing, false);
-		try (var cache = FileCache.open(storage.fileCacheFile())) {
-			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(storage,
-					new ClientGenerationDiff.Request(target, storage.clientConfig().current(), ClientGenerationDiff.Scope.JOIN), cache, null, modpackLoader);
-			observed = ClientGenerationDiff.reconcile(storage, observed, cache);
-			boolean identityChanged = observed.installed() == null || !PackTarget.fromFlat(observed.installed()).equals(PackTarget.fromFlat(target.flatTarget()));
-			boolean contentChanged = observed.installed() == null || !observed.installed().modpackId.equals(target.flatTarget().modpackId)
-					|| !observed.installed().contentToken.equals(target.flatTarget().contentToken);
-			boolean configChanged = !Objects.equals(observed.plannedConfig(), observed.logicalConfig());
-			boolean projectionChanged = observed.verdict() == ClientGenerationDiff.Verdict.UPDATE && observed.projectionChanged();
-			boolean needsWork = projectionChanged || identityChanged || configChanged;
-			boolean silent = projectionChanged && !contentChanged && !configChanged && observed.pending().pending() == null && !observed.repairPending();
-			return new Verdict(needsWork, false, false, silent && needsWork);
-		}
+		ClientGenerationDiff.Result observed = ClientGenerationVerdict.read(storage, target, storage.clientConfig().current());
+		observed = ClientGenerationDiff.reconcile(storage, observed);
+		boolean identityChanged = observed.installed() == null || !PackTarget.fromFlat(observed.installed()).equals(PackTarget.fromFlat(target.flatTarget()));
+		boolean contentChanged = observed.installed() == null || !observed.installed().modpackId.equals(target.flatTarget().modpackId)
+				|| !observed.installed().contentToken.equals(target.flatTarget().contentToken);
+		boolean configChanged = !Objects.equals(observed.plannedConfig(), observed.logicalConfig());
+		boolean projectionChanged = observed.verdict() == ClientGenerationDiff.Verdict.UPDATE && observed.projectionChanged();
+		boolean needsWork = projectionChanged || identityChanged || configChanged;
+		boolean silent = ApplyPolicy.silentCorrection(needsWork, projectionChanged, contentChanged, configChanged, observed.pending().pending() != null, observed.repairPending());
+		return new Verdict(needsWork, false, false, silent);
 	}
 }

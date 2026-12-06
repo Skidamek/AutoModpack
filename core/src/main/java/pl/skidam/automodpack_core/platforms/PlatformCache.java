@@ -3,6 +3,7 @@ package pl.skidam.automodpack_core.platforms;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collection;
 import java.util.HashMap;
@@ -16,12 +17,11 @@ import pl.skidam.automodpack_core.utils.cache.BinaryRecordCache;
 public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 	private static final int FORMAT_VERSION = 4;
 
-	public static PlatformCache open(Path path) throws IOException {
-		return open(path, PlatformCache::new, PlatformCache::syncFromDisk);
-	}
-
-	private PlatformCache(Path cacheFile) {
+	public PlatformCache(Path cacheFile) throws IOException {
 		super(cacheFile, "platform");
+		Path parent = this.cacheFile.getParent();
+		if (parent != null) Files.createDirectories(parent);
+		syncFromDisk();
 	}
 
 	/** The cached records for the given sha1 digests, keyed by the normalized digest they were requested under, omitting the missing ones. */

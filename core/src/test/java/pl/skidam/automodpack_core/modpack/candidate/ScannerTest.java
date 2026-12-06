@@ -39,6 +39,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
+import pl.skidam.automodpack_core.identity.Identity;
 import pl.skidam.automodpack_core.modpack.generation.ContentTree;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
@@ -440,7 +441,7 @@ class ScannerTest {
 			copies.incrementAndGet();
 			return HashUtils.copyAndSha1(sourceFile, staged);
 		});
-		try (FileCache cache = FileCache.open(tempDir.resolve("file-cache"))) {
+		try (FileCache cache = new FileCache(tempDir.resolve("file-cache"))) {
 			StableSourceSnapshotter.Snapshot first = snapshotter.snapshot(source, false, tempDir.resolve("staging"), cache, null, tempDir.resolve("objects"), false);
 			StableSourceSnapshotter.Snapshot second = snapshotter.snapshot(source, false, tempDir.resolve("staging"), cache, null, tempDir.resolve("objects"), false);
 			assertNotNull(first.file().sha1());
@@ -452,7 +453,7 @@ class ScannerTest {
 		}
 		Path staging = tempDir.resolve("cas-staging");
 		Path objects = tempDir.resolve("objects");
-		try (FileCache cache = FileCache.open(tempDir.resolve("cas-cache"))) {
+		try (FileCache cache = new FileCache(tempDir.resolve("cas-cache"))) {
 			StableSourceSnapshotter.Snapshot first = snapshotter.snapshot(source, false, staging, cache, null, objects, true);
 			assertNotNull(first.object());
 			Path object = DataRootResolver.objectFile(objects, first.file().sha1());
@@ -589,10 +590,9 @@ class ScannerTest {
 
 	private PlatformSideVerdicts cacheAnsweringModrinth(Path jar, String environment) throws IOException {
 		Path cacheDirectory = tempDir.resolve("platform-cache");
-		try (PlatformCache cache = PlatformCache.open(cacheDirectory)) {
-			cache.putModrinth(HashUtils.getHash(jar), new ModrinthAPI("mod", "https://cdn.example/a.jar", "1.0.0", "a.jar", 1L, HashUtils.getHash(jar), environment), null);
-		}
-		return new PlatformSideVerdicts(cacheDirectory);
+		PlatformCache cache = Identity.of(cacheDirectory).platforms;
+		cache.putModrinth(HashUtils.getHash(jar), new ModrinthAPI("mod", "https://cdn.example/a.jar", "1.0.0", "a.jar", 1L, HashUtils.getHash(jar), environment), null);
+		return new PlatformSideVerdicts(cache);
 	}
 
 	private static ServerConfigJsons.GroupDeclaration group(String... rules) {

@@ -43,22 +43,25 @@ import pl.skidam.automodpack_core.utils.HashUtils;
  * Held projections, full disks, and stacked in-game actions that still owe work at the next boot.
  */
 class CommitCrashHeldTest extends CommitCrashFixtures {
+	private static final class Crash extends Error {}
+
 	// ---- held projections, full disks, stacked actions ----
 
 	@Test
-	void aHeldProjectionFinishesAtTheNextBootWithoutReplanningAModsRewrite() throws Exception {
+	void aHeldLiveFileFinishesAtTheNextBootWithoutReplanningAModsRewrite() throws Exception {
 		Generation fixture = twoGenerations();
-		UpdateCommit inGame = HeldFiles.inGame(fixture.storage, path -> path.equals(fixture.storage.activePath("mods/old.jar")));
+		UpdateCommit inGame = HeldFiles.inGame(fixture.storage, path -> path.equals(fixture.storage.gamePath(CONFIG)));
 		UpdateCommit.Outcome deferred = inGame.run(new UpdateCommit.Fresh(() -> built(fixture.storage, fixture.plan, fixture.target), null));
 		assertInstanceOf(UpdateCommit.Deferred.class, deferred, String.valueOf(deferred));
-		assertArrayEquals(LF, Files.readAllBytes(fixture.storage.gamePath(CONFIG)));
+		assertArrayEquals(CRLF, Files.readAllBytes(fixture.storage.gamePath(CONFIG)));
+		assertFalse(Files.exists(fixture.storage.activePath(CONFIG)));
 		UpdateJournal.Cursor owed = new UpdateJournal(fixture.storage).read();
-		assertTrue(owed.transaction().plan().operations().stream().allMatch(operation -> operation.root() == Root.PROJECTION));
+		assertTrue(owed.transaction().plan().operations().stream().anyMatch(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals(CONFIG)));
 		write(fixture.storage.gamePath(CONFIG), CRLF);
 		assertInstanceOf(UpdateCommit.Applied.class, commits(fixture.storage).run(new UpdateCommit.Recover(cause -> {
 			throw new AssertionError("a started journal never replans: " + cause.message());
 		})));
-		assertArrayEquals(CRLF, Files.readAllBytes(fixture.storage.gamePath(CONFIG)));
+		assertArrayEquals(LF, Files.readAllBytes(fixture.storage.gamePath(CONFIG)));
 		assertArrayEquals(LF, Files.readAllBytes(fixture.storage.activePath(CONFIG)));
 		assertEquals(fixture.target.packTarget().contentToken(), fixture.storage.readActiveState().contentToken);
 		assertInstanceOf(UpdateCommit.Idle.class, commits(fixture.storage).run(new UpdateCommit.Recover(null)));
@@ -70,7 +73,7 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		UpdateCommit full = new UpdateCommit(fixture.storage, new UpdateCommit.Probe() {
 			@Override
 			public void beforeWrite(Path target) throws IOException {
-				if (target.equals(fixture.storage.activePath("mods/old.jar"))) throw new FileSystemException(target.toString(), null, "Brak miejsca na urządzeniu");
+				if (target.equals(fixture.storage.gamePath(CONFIG))) throw new FileSystemException(target.toString(), null, "Brak miejsca na urządzeniu");
 			}
 		});
 		StorageConditions.Stores real = StorageConditions.stores;
@@ -90,7 +93,7 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		UpdateCommit full = new UpdateCommit(fixture.storage, new UpdateCommit.Probe() {
 			@Override
 			public void beforeWrite(Path target) throws IOException {
-				if (target.equals(fixture.storage.activePath("mods/old.jar"))) throw new FileSystemException(target.toString(), null, "No space left on device");
+				if (target.equals(fixture.storage.gamePath(CONFIG))) throw new FileSystemException(target.toString(), null, "No space left on device");
 			}
 		});
 		UpdateExecutionException failure = assertThrows(UpdateExecutionException.class, () -> full.run(new UpdateCommit.Fresh(() -> built(fixture.storage, fixture.plan, fixture.target), null)));
@@ -101,40 +104,40 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 	}
 
 	@Test
-	void aHeldJarKeepsTheProjectionOwedAndABootGetsTheCompleteOldOne() throws Exception {
+	void aLockedLiveTreeLeavesTheStagedProjectionForTheNextBoot() throws Exception {
 		Generation fixture = twoGenerations();
-		UpdateCommit inGame = HeldFiles.inGame(fixture.storage, path -> path.equals(fixture.storage.activePath("mods/old.jar")));
-		assertInstanceOf(UpdateCommit.Deferred.class, inGame.run(new UpdateCommit.Fresh(() -> built(fixture.storage, fixture.plan, fixture.target), null)));
-		assertTrue(ProjectionMarker.read(fixture.storage).dirty());
-		assertNotNull(ProjectionAvailability.stateStanding(fixture.storage.gameDirectory()).reason());
-		assertNull(ProjectionAvailability.loadableModsDirectory(fixture.storage.gameDirectory()));
-		ProjectionAvailability.forget(fixture.storage.gameDirectory());
-		assertTrue(Files.exists(fixture.storage.activePath(CONFIG)) && Files.exists(fixture.storage.activePath("mods/old.jar")));
-		assertEquals(UpdateTransaction.Phase.PROJECTED, new UpdateJournal(fixture.storage).read().phase());
-		assertTrue(PublicationSweep.restoreFallback(fixture.storage));
-		assertNull(ProjectionAvailability.stateStanding(fixture.storage.gameDirectory()).reason());
+		UpdateCommit inGame = new UpdateCommit(fixture.storage, new UpdateCommit.Probe() {
+			@Override
+			public void beforeFlip(Path activeDirectory) throws FileSystemException {
+				throw new FileSystemException(activeDirectory.toString(), null, "The process cannot access the file because it is being used by another process");
+			}
+		});
+		assertInstanceOf(UpdateCommit.Applied.class, inGame.run(new UpdateCommit.Fresh(() -> built(fixture.storage, fixture.plan, fixture.target), null)));
 		assertTrue(FileIntegrity.matches(fixture.storage.activePath("mods/old.jar"), OLD_JAR.length, fixture.oldHash));
 		assertFalse(Files.exists(fixture.storage.activePath(CONFIG)));
-		assertEquals(fixture.oldTarget.packTarget().contentToken(), fixture.storage.readActiveState().contentToken);
-		write(fixture.storage.gamePath(CONFIG), CRLF);
-		assertInstanceOf(UpdateCommit.Applied.class, commits(fixture.storage).run(new UpdateCommit.Recover(cause -> {
-			throw new AssertionError("a started journal never replans: " + cause.message());
-		})));
+		assertTrue(StagedProjection.hasPending(fixture.storage.gameDirectory()));
+		assertEquals(fixture.target.packTarget().contentToken(), fixture.storage.readActiveState().contentToken);
+
+		ProjectionAvailability.finishPendingSwap(fixture.storage.gameDirectory());
 		assertArrayEquals(LF, Files.readAllBytes(fixture.storage.activePath(CONFIG)));
 		assertFalse(Files.exists(fixture.storage.activePath("mods/old.jar")));
-		assertArrayEquals(CRLF, Files.readAllBytes(fixture.storage.gamePath(CONFIG)));
-		assertEquals(fixture.target.packTarget().contentToken(), fixture.storage.readActiveState().contentToken);
-		assertNull(ProjectionAvailability.stateStanding(fixture.storage.gameDirectory()).reason());
+		assertFalse(StagedProjection.hasPending(fixture.storage.gameDirectory()));
+		ProjectionAvailability.forget(fixture.storage.gameDirectory());
 	}
 
 	@Test
-	void retiringAConvergingJournalRestoresTheProjectionItStartedFrom() throws Exception {
+	void retiringAStartedJournalDiscardsItsStagedTree() throws Exception {
 		Generation fixture = twoGenerations();
-		HeldFiles.inGame(fixture.storage, path -> path.equals(fixture.storage.activePath("mods/old.jar")))
-				.run(new UpdateCommit.Fresh(() -> built(fixture.storage, fixture.plan, fixture.target), null));
-		assertTrue(ProjectionMarker.read(fixture.storage).dirty());
+		UpdateCommit crashing = new UpdateCommit(fixture.storage, new UpdateCommit.Probe() {
+			@Override
+			public void reached(UpdateCommit.Step step) {
+				if (step == UpdateCommit.Step.PROJECTION_STAGED) throw new Crash();
+			}
+		});
+		assertThrows(Crash.class, () -> crashing.run(new UpdateCommit.Fresh(() -> built(fixture.storage, fixture.plan, fixture.target), null)));
+		assertTrue(StagedProjection.hasPending(fixture.storage.gameDirectory()));
 		assertNotNull(PublicationSweep.retireJournal(fixture.storage));
-		assertNull(ProjectionAvailability.stateStanding(fixture.storage.gameDirectory()).reason());
+		assertFalse(StagedProjection.hasPending(fixture.storage.gameDirectory()));
 		assertTrue(FileIntegrity.matches(fixture.storage.activePath("mods/old.jar"), OLD_JAR.length, fixture.oldHash));
 		assertFalse(Files.exists(fixture.storage.activePath(CONFIG)));
 	}
@@ -146,6 +149,7 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		ServerGeneration current = install(storage, 0);
 		UpdateCommit inGame = HeldFiles.inGame(storage, path -> path.equals(storage.gamePath(MANAGED)));
 		byte[] edit = bytes("player edit");
+		// The live file, not the projection, is what the running instance holds; the projection stays whole either way.
 		for (int action = 1; action <= actions; action++) {
 			ServerGeneration next = generation(storage, current, action, action == 1 ? action : 1);
 			UpdatePlan plan = stackedPlan(storage, current, next);
@@ -194,21 +198,18 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 	}
 
 	@Test
-	void anActionReplacingAJournalWithAnOwedProjectionConvergesOntoItsOwnTarget() throws Exception {
+	void anActionReplacingAJournalWithAnOwedLivePathConvergesOntoItsOwnTarget() throws Exception {
 		ClientStorage storage = storage();
 		ServerGeneration installed = install(storage, 0);
 		ServerGeneration first = generation(storage, installed, 1, 1);
 		UpdatePlan firstPlan = stackedPlan(storage, installed, first);
-		assertInstanceOf(UpdateCommit.Deferred.class, HeldFiles.inGame(storage, path -> path.equals(storage.activePath(MANAGED)))
+		assertInstanceOf(UpdateCommit.Deferred.class, HeldFiles.inGame(storage, path -> path.equals(storage.gamePath(MANAGED)))
 				.run(new UpdateCommit.Fresh(() -> built(storage, firstPlan, first.target), null)));
-		List<ProjectionMarker.Row> fallback = ProjectionMarker.read(storage).fallback();
-		assertFalse(fallback.isEmpty());
 		ServerGeneration second = generation(storage, first, 2, 2);
 		UpdatePlan secondPlan = stackedPlan(storage, first, second);
-		assertInstanceOf(UpdateCommit.Deferred.class, HeldFiles.inGame(storage, path -> path.equals(storage.activePath(MANAGED)))
+		assertInstanceOf(UpdateCommit.Deferred.class, HeldFiles.inGame(storage, path -> path.equals(storage.gamePath(MANAGED)))
 				.run(new UpdateCommit.Fresh(() -> built(storage, secondPlan, second.target), null)));
-		assertEquals(fallback, ProjectionMarker.read(storage).fallback());
-		assertArrayEquals(bytes(MOD, 2), Files.readAllBytes(storage.activePath(MOD)));
+		assertArrayEquals(bytes(MOD, 0), Files.readAllBytes(storage.activePath(MOD)));
 		assertInstanceOf(UpdateCommit.Applied.class, commits(storage).run(new UpdateCommit.Recover(null)));
 		assertArrayEquals(bytes(MOD, 2), Files.readAllBytes(storage.activePath(MOD)));
 		assertArrayEquals(bytes(MANAGED, 2), Files.readAllBytes(storage.activePath(MANAGED)));

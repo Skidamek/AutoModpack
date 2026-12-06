@@ -13,6 +13,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import pl.skidam.automodpack_core.modpack.group.CategoryPickMode;
+import pl.skidam.automodpack_core.utils.Durable;
 
 public final class Rc7PolicyMigration {
 	private static final Logger LOGGER = LogManager.getLogger(Rc7PolicyMigration.class);
@@ -52,7 +53,7 @@ public final class Rc7PolicyMigration {
 	public static void migrateProjection(Path file) throws IOException {
 		JsonObject migrated = migrateFile(file, Rc7PolicyMigration::headDocument);
 		if (migrated == null) return;
-		ConfigTools.writeAtomicCompact(file, migrated);
+		Durable.rebuildable(file, JsonObject.class, "rc.7 server generation projection", value -> value, Durable.Options.compact()).writeUnlocked(migrated);
 		LOGGER.info("Migrated legacy rc.7 server generation projection to the current shape: {}", file);
 	}
 

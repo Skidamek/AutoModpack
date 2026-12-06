@@ -36,8 +36,19 @@ public final class ProvisioningSecretStore {
 		if (existing != null) return existing;
 		cached = Secrets.generateSecret().secret();
 		loaded = fileBacked = true;
-		writeFile(cached);
+		writeFile(PROVISIONING_SECRET_FILE, cached);
 		return cached;
+	}
+
+	/** The secret stored at {@code file}, creating and persisting one when absent; a game-directory-aware sibling of {@link #ensure()}. */
+	public static synchronized String ensure(Path file) {
+		Path normalized = file.toAbsolutePath().normalize();
+		if (normalized.equals(PROVISIONING_SECRET_FILE.toAbsolutePath().normalize())) return ensure();
+		String existing = readFile(normalized);
+		if (existing != null) return existing;
+		String generated = Secrets.generateSecret().secret();
+		writeFile(normalized, generated);
+		return generated;
 	}
 
 	static synchronized void load(String secret) {
@@ -52,7 +63,10 @@ public final class ProvisioningSecretStore {
 	}
 
 	private static String readFile() {
-		Path file = PROVISIONING_SECRET_FILE;
+		return readFile(PROVISIONING_SECRET_FILE);
+	}
+
+	private static String readFile(Path file) {
 		if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return null;
 		if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
 			throw new ConfigTools.ConfigException("Provisioning secret is not a regular file: " + file.toAbsolutePath().normalize());
@@ -66,9 +80,13 @@ public final class ProvisioningSecretStore {
 	}
 
 	private static void writeFile(String secret) {
-		Path file = PROVISIONING_SECRET_FILE.toAbsolutePath().normalize();
+		writeFile(PROVISIONING_SECRET_FILE, secret);
+	}
+
+	private static void writeFile(Path file, String secret) {
+		Path normalized = file.toAbsolutePath().normalize();
 		try {
-			DurableFiles.writeAtomic(file, (secret + "\n").getBytes(StandardCharsets.UTF_8));
+			DurableFiles.writeAtomicPrivate(normalized, (secret + "\n").getBytes(StandardCharsets.UTF_8));
 		} catch (IOException e) {
 			throw new ConfigTools.ConfigException("Failed to save provisioning secret", e);
 		}

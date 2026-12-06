@@ -1,6 +1,5 @@
 package pl.skidam.automodpack.client.ui.screen;
 
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -28,7 +27,6 @@ import pl.skidam.automodpack_core.modpack.generation.ContentTree;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.screen.HistoryViewRequest;
-import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
@@ -55,8 +53,8 @@ public final class ContentHistoryScreen extends VersionedScreen {
 	private final Set<Long> restorableSeqs;
 	private final Consumer<JournalEntry> restore;
 	private RowListWidget historyList;
-	private boolean closed;
 	private boolean restoreInFlight;
+	private boolean callbackRan;
 
 	public ContentHistoryScreen(Screen parent, HistoryViewRequest request) {
 		super(VersionedText.text("automodpack.history.title"));
@@ -164,17 +162,14 @@ public final class ContentHistoryScreen extends VersionedScreen {
 
 	/** Resolves the cached Modrinth/CurseForge page references off the render thread, then opens the shared browser. */
 	private void openBrowserScreen(Component heading, Component description, List<MutableComponent> notes, ChangeSet changes, ChangeBrowserScreen.BrowserAction restoreAction, JournalEntry entry) {
-		ScreenManager.background(() -> {
-			ChangeSet referenced = PlatformReferences.withCachedReferences(changes, platformCacheFile());
-			ChangeSet allFiles = generationContents(entry);
-			this.minecraft.execute(() -> {
-				if (closed) return;
-				ChangeBrowserScreen browser = new ChangeBrowserScreen(this, heading, description, referenced, Map.of(), restoreAction, notes, 0, "");
-				if (allFiles != null) browser.withAllFiles(allFiles);
-				ScreenImpl.setScreen(browser);
-			});
+		task(() -> new BrowserData(PlatformReferences.withCachedReferences(changes, ClientStorage.open(GameDirectory.current()).identity().platforms), generationContents(entry)), data -> {
+			ChangeBrowserScreen browser = new ChangeBrowserScreen(this, heading, description, data.referenced(), Map.of(), restoreAction, notes, 0, "");
+			if (data.allFiles() != null) browser.withAllFiles(data.allFiles());
+			ScreenImpl.setScreen(browser);
 		});
 	}
+
+	private record BrowserData(ChangeSet referenced, ChangeSet allFiles) {}
 
 	/** The generation's complete file set when its policy document is still kept; null when it was cleaned away. */
 	private static ChangeSet generationContents(JournalEntry entry) {
@@ -192,13 +187,9 @@ public final class ContentHistoryScreen extends VersionedScreen {
 		}
 	}
 
-	private static Path platformCacheFile() {
-		return ClientStorage.open(GameDirectory.current()).platformCacheFile();
-	}
-
 	private void back() {
-		if (closed) return;
-		closed = true;
+		if (isScreenClosed() || callbackRan) return;
+		callbackRan = true;
 		closedCallback.run();
 		ScreenImpl.setScreen(parent);
 	}

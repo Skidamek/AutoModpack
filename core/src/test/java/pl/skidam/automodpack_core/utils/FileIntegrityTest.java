@@ -28,7 +28,7 @@ class FileIntegrityTest {
 		Path file = Files.writeString(temporaryDirectory.resolve("object.bin"), "expected-bytes", StandardCharsets.UTF_8);
 		long size = Files.size(file);
 		String hash = HashUtils.getHash(file);
-		try (FileCache cache = FileCache.open(temporaryDirectory.resolve("file-cache"))) {
+		try (FileCache cache = new FileCache(temporaryDirectory.resolve("file-cache"))) {
 			assertTrue(FileIntegrity.matches(file, size, hash, cache));
 			assertEquals(hash, FileIntegrity.identityHash(file, cache));
 			assertTrue(FileIntegrity.matches(file, size, hash, cache));
@@ -49,7 +49,7 @@ class FileIntegrityTest {
 		Path file = Files.writeString(temporaryDirectory.resolve("live.bin"), "pack-bytes", StandardCharsets.UTF_8);
 		long size = Files.size(file);
 		String hash = HashUtils.getHash(file);
-		try (FileCache cache = FileCache.open(temporaryDirectory.resolve("file-cache"))) {
+		try (FileCache cache = new FileCache(temporaryDirectory.resolve("file-cache"))) {
 			assertEquals(hash, FileIntegrity.observedHash(file, size, hash, cache));
 			Files.writeString(file, "other-bytes", StandardCharsets.UTF_8);
 			assertNotEquals(hash, FileIntegrity.observedHash(file, size, hash, cache));
@@ -77,7 +77,7 @@ class FileIntegrityTest {
 		String hash = HashUtils.getHash(object);
 		Path copied = Files.writeString(temporaryDirectory.resolve("copied.bin"), "named-bytes", StandardCharsets.UTF_8);
 		Path edited = Files.writeString(temporaryDirectory.resolve("edited.bin"), "tampered-x!", StandardCharsets.UTF_8);
-		try (FileCache cache = FileCache.open(temporaryDirectory.resolve("file-cache"))) {
+		try (FileCache cache = new FileCache(temporaryDirectory.resolve("file-cache"))) {
 			assertTrue(FileIntegrity.matchesNamed(object, size, hash, cache));
 			assertTrue(FileIntegrity.matches(object, size, hash, cache));
 			assertTrue(FileIntegrity.matchesObject(object, object, size, hash, cache));
@@ -102,7 +102,7 @@ class FileIntegrityTest {
 		}
 		Path gone = Files.writeString(temporaryDirectory.resolve("gone-object"), "named-bytes", StandardCharsets.UTF_8);
 		Path copy = Files.writeString(temporaryDirectory.resolve("gone-projection"), "named-bytes", StandardCharsets.UTF_8);
-		try (FileCache cache = FileCache.open(temporaryDirectory.resolve("gone-cache"))) {
+		try (FileCache cache = new FileCache(temporaryDirectory.resolve("gone-cache"))) {
 			assertTrue(FileIntegrity.matchesNamed(copy, size, hash, cache));
 			Files.delete(gone);
 			assertTrue(FileIntegrity.matchesObject(copy, gone, size, hash, cache), "a published copy still matches when the canonical object is gone");

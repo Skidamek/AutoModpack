@@ -1,9 +1,13 @@
 package pl.skidam.automodpack_core.client;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import org.apache.logging.log4j.LogManager;
@@ -15,7 +19,6 @@ import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.TomlConfigs;
 import pl.skidam.automodpack_core.launchers.PrismMeta;
-import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
@@ -25,11 +28,10 @@ import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
-import pl.skidam.automodpack_core.update.GeneratedCopyState;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
 import pl.skidam.automodpack_core.update.ProjectionAvailability;
-import pl.skidam.automodpack_core.update.ProjectionMarker;
 import pl.skidam.automodpack_core.update.PublicationSweep;
+import pl.skidam.automodpack_core.update.RecoveredFiles;
 import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateDeferredException;
@@ -37,13 +39,12 @@ import pl.skidam.automodpack_core.update.UpdateJournal;
 import pl.skidam.automodpack_core.update.UpdateReplanRequiredException;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
 import pl.skidam.automodpack_core.utils.DurableFiles;
-import pl.skidam.automodpack_core.utils.cache.FileCache;
+import pl.skidam.automodpack_core.utils.FileIntegrity;
 
 /**
  * The client boot ordering: load the config, recover the offline repair, recover the pending update transaction,
- * rebuild the generated-copy record the active generation needs, and import a bootstrap install - in that order, once,
- * before any update work runs. Preload is its thin loader adapter; the deferred-transaction policy itself lives in
- * {@link UpdateRecovery}.
+ * settle any staged projection swap, and import a bootstrap install - in that order, once, before any update work
+ * runs. Preload is its thin loader adapter; the deferred-transaction policy itself lives in {@link UpdateRecovery}.
  */
 public final class BootRecovery {
 	private static final Logger LOGGER = LogManager.getLogger(BootRecovery.class);
@@ -68,11 +69,10 @@ public final class BootRecovery {
 		storage.clientConfig().adopt(config);
 		LOGGER.info("Loaded config! took {}ms", System.currentTimeMillis() - startTime);
 
-		recoverPendingRepair();
+		discardLegacyRepairJournal();
 		recoverPendingTransaction();
 		settleProjection();
 		relaunchIfScannedProjectionMoved();
-		GeneratedCopyState.rebuildActive(storage);
 		BootstrapInstaller.importIfPresent(storage, storage.clientConfig().current()).ifPresent(receipt -> {
 			storage.clientConfig().adopt(receipt.clientConfig());
 			trustedBootstrapApply = receipt.installsModpack();
@@ -93,26 +93,15 @@ public final class BootRecovery {
 	}
 
 	/**
-	 * P4 of {@link ProjectionMarker}: whatever recovery achieved, this boot never runs on owed projection work. A journal
-	 * that still owes it - held paths after the restart budget, a failed replay, a helper that has not finished - keeps
-	 * its PROJECTED phase and is rolled forward by a later run, while this boot gets the complete projection the
-	 * convergence started from, restored from CAS. A restore that cannot finish leaves the state converging, and every
-	 * loader gate then refuses the projection for this boot instead of loading a mixed one.
+	 * Whatever recovery achieved, this boot never runs on a half swap. A complete stage a locked live tree deferred is
+	 * renamed in now, before any loader opens a jar; an incomplete stage is discarded, and a swap that still cannot
+	 * finish leaves one complete live tree for a later boot instead of a mixture.
 	 */
 	private void settleProjection() {
 		try {
-			boolean owed;
-			try {
-				owed = ProjectionMarker.owed(storage);
-			} catch (IOException physical) {
-				// An unreadable marker must count as owed so a half-written projection is never allowed to boot.
-				owed = true;
-			}
-			if (!owed) return;
-			LOGGER.warn("The pending update still owes projection work; booting the complete projection it started from");
-			if (!PublicationSweep.restoreFallback(storage)) PreloadErrors.error(LOGGER, "The projection could not be restored; this boot runs without the modpack projection");
+			ProjectionAvailability.finishPendingSwap(storage.gameDirectory());
 		} catch (IOException | RuntimeException e) {
-			PreloadErrors.error(LOGGER, "The projection could not be restored; this boot runs without the modpack projection", e);
+			PreloadErrors.error(LOGGER, "The projection swap could not be finished; this boot runs without the modpack projection", e);
 		}
 	}
 
@@ -126,16 +115,55 @@ public final class BootRecovery {
 		if (ProjectionAvailability.mustRelaunch(storage)) new ReLauncher(UpdateType.UPDATE).restart(true);
 	}
 
-	private void recoverPendingRepair() throws IOException {
-		if (!Files.exists(storage.repairJournalFile(), LinkOption.NOFOLLOW_LINKS)) return;
+	/**
+	 * rc.1-rc.7 kept a second repair journal at {@code client/repair.json}. Repair is idempotent from analysis now, so
+	 * the file is only stale intent: recover the bytes it archived, say so loudly, and remove it instead of replaying a
+	 * second transaction engine.
+	 */
+	private void discardLegacyRepairJournal() throws IOException {
+		Path legacy = storage.repairJournalFile();
+		if (!Files.exists(legacy, LinkOption.NOFOLLOW_LINKS)) return;
+		LOGGER.warn("Discarding the legacy offline repair journal {}; repair is now a normal update transaction and can be re-run from the installed-pack screen", legacy);
+		keepLegacyArchivedBytes(legacy);
+		Files.deleteIfExists(legacy);
+	}
+
+	/**
+	 * rc.7 could crash after deleting a source file but before deleting its journal, and its GC root is gone now. Recover
+	 * any journaled bytes the live tree no longer holds and the store still matches, so deleting the journal loses
+	 * nothing the player could have kept.
+	 */
+	private void keepLegacyArchivedBytes(Path legacy) {
+		Map<?, ?> journal;
 		try {
-			new ClientOfflineRepair(storage, modpackLoader).recover()
-					.ifPresent(receipt -> LOGGER.info("Recovered offline repair for {} (complete: {})", receipt.before().modpackId(), receipt.complete()));
+			journal = ConfigTools.GSON.fromJson(Files.readString(legacy, StandardCharsets.UTF_8), Map.class);
 		} catch (IOException | RuntimeException e) {
-			// The journal can name state that no longer exists (its generation was checked out, an editable
-			// file changed). An unresumable repair must not boot-loop the game; the aside is the receipt and
-			// the repair can be re-run from the installed-pack screens.
-			DurableFiles.setAside(storage.repairJournalFile(), "Offline repair journal", e);
+			LOGGER.warn("Cannot read the legacy repair journal; its archived bytes stay where the store keeps them", e);
+			return;
+		}
+		if (journal == null) return;
+		keepLegacyRows(journal.get("unownedMods"), "objectHash", "size", false);
+		keepLegacyRows(journal.get("editableResets"), "currentHash", "currentSize", true);
+	}
+
+	private void keepLegacyRows(Object rows, String hashKey, String sizeKey, boolean editable) {
+		if (!(rows instanceof List<?> list)) return;
+		for (Object row : list) {
+			if (!(row instanceof Map<?, ?> fields)) continue;
+			try {
+				if (editable && Boolean.TRUE.equals(fields.get("absent"))) continue;
+				if (!(fields.get("logicalPath") instanceof String logicalPath) || !(fields.get(hashKey) instanceof String hash) || !(fields.get(sizeKey) instanceof Number size))
+					continue;
+				long bytes = size.longValue();
+				Path live = storage.gamePath(logicalPath);
+				Path object = storage.objectFile(hash);
+				if (!FileIntegrity.matchesNamed(object, bytes, hash, null)) continue;
+				boolean liveStillHoldsIt = editable ? FileIntegrity.matches(live, bytes, hash, null) : Files.exists(live, LinkOption.NOFOLLOW_LINKS);
+				if (liveStillHoldsIt) continue;
+				RecoveredFiles.keepFile(storage, object, logicalPath, hash, bytes);
+			} catch (IOException | RuntimeException e) {
+				LOGGER.warn("Cannot recover a file the legacy repair journal archived", e);
+			}
 		}
 	}
 
@@ -183,6 +211,7 @@ public final class BootRecovery {
 				case MODPACK_UPDATE -> rebuildUpdate(pending);
 				case MODPACK_REMOVAL, MODPACK_DEACTIVATION -> rebuildRemoval(pending);
 				case TIMELINE_RESTORE -> UpdateCommit.Built.of(StateHistory.buildRestoreTransaction(storage, pending.restoreSeq));
+				case REPAIR -> UpdateCommit.Built.of(pending);
 			};
 		} catch (UpdateReplanRequiredException e) {
 			throw e;
@@ -193,25 +222,21 @@ public final class BootRecovery {
 
 	private UpdateCommit.Built rebuildUpdate(UpdateTransaction pending) throws Exception {
 		SelectedModpackTarget target = targetFor(pending);
-		try (FileCache cache = FileCache.open(storage.fileCacheFile()); ModFileCache modCache = ModFileCache.open(storage.modCacheFile())) {
-			ApplyPlan plans = new ApplyPlan(storage, modpackLoader, Environment.current().loader(), null);
-			ApplyPlan.PreparedPlan rebuilt = plans.observe(target, ExistingMods.NONE, false, false, cache, modCache, PrismMeta::isVersionResolvable);
-			if (!pending.plan().sameOutcome(rebuilt.plan())) throw new UpdateReplanRequiredException(null, "Mutable inputs changed the pending update outcome; a new review is required");
-			plans.preparePlanObjects(rebuilt.plan(), target.flatTarget(), cache);
-			// The rebuilt transaction must keep the pending one's state-history story, or a resumed rollback lands mislabeled.
-			UpdateTransaction transaction = UpdateTransaction.create(rebuilt.plan(), target, rebuilt.overlayDigest(), rebuilt.plannedAgainst());
-			transaction.stateKind = pending.stateKind;
-			return new UpdateCommit.Built(transaction, target);
-		}
+		ApplyPlan plans = new ApplyPlan(storage, modpackLoader, Environment.current().loader(), null);
+		ApplyPlan.PreparedPlan rebuilt = plans.observe(target, ExistingMods.NONE, false, false, PrismMeta::isVersionResolvable);
+		if (!pending.plan().sameOutcome(rebuilt.plan())) throw new UpdateReplanRequiredException(null, "Mutable inputs changed the pending update outcome; a new review is required");
+		plans.preparePlanObjects(rebuilt.plan(), target.flatTarget());
+		// The rebuilt transaction must keep the pending one's state-history story, or a resumed rollback lands mislabeled.
+		UpdateTransaction transaction = UpdateTransaction.create(rebuilt.plan(), target, rebuilt.overlayDigest(), rebuilt.plannedAgainst());
+		transaction.stateKind = pending.stateKind;
+		return new UpdateCommit.Built(transaction, target);
 	}
 
 	private UpdateCommit.Built rebuildRemoval(UpdateTransaction pending) throws Exception {
-		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-			ApplyPlan.Removal preparation = new ApplyPlan(storage, modpackLoader, Environment.current().loader(), null).prepareRemoval(cache);
-			if (!pending.plan().sameOutcome(preparation.plan())) throw new UpdateReplanRequiredException(null, "Mutable inputs changed the pending removal outcome; a new review is required");
-			boolean remove = pending.purpose == UpdateTransaction.Purpose.MODPACK_REMOVAL;
-			return UpdateCommit.Built.of(ApplyPlan.transactionOf(preparation, remove, storage.overlayDigest(preparation.installed().modpackId)));
-		}
+		ApplyPlan.Removal preparation = new ApplyPlan(storage, modpackLoader, Environment.current().loader(), null).prepareRemoval();
+		if (!pending.plan().sameOutcome(preparation.plan())) throw new UpdateReplanRequiredException(null, "Mutable inputs changed the pending removal outcome; a new review is required");
+		boolean remove = pending.purpose == UpdateTransaction.Purpose.MODPACK_REMOVAL;
+		return UpdateCommit.Built.of(ApplyPlan.transactionOf(preparation, remove, storage.overlayDigest(preparation.installed().modpackId)));
 	}
 
 	private SelectedModpackTarget targetFor(UpdateTransaction pending) throws IOException {

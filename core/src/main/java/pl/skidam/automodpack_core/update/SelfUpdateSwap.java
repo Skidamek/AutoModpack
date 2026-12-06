@@ -15,11 +15,11 @@ import java.nio.file.StandardOpenOption;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.StorageJsons;
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
 import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
+import pl.skidam.automodpack_core.utils.Durable;
 import pl.skidam.automodpack_core.utils.DurableFiles;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.FileTrees;
@@ -39,7 +39,7 @@ public final class SelfUpdateSwap {
 	public static void commit(Path gameDirectory, DataRootResolver.Location dataLocation, String currentPath, String targetPath, String targetSha1, long targetSize, String currentSha1)
 			throws IOException {
 		StorageJsons.SelfUpdateFields swap = validated(currentPath, targetPath, targetSha1, targetSize, currentSha1);
-		ConfigTools.writeAtomic(gameDirectory.resolve(SELF_UPDATE_FILE).normalize(), swap);
+		record(gameDirectory).write(swap);
 		// Strict on purpose, and deliberately not recover's aside-and-continue: a swap failing moments after it was
 		// planned means the plan is wrong now, so this update must fail loudly instead of quietly staying on the old jar.
 		installTarget(gameDirectory, dataLocation, swap);
@@ -79,13 +79,7 @@ public final class SelfUpdateSwap {
 			}
 			if (lock == null) return Recovery.BUSY;
 			try (lock) {
-				StorageJsons.SelfUpdateFields swap = ConfigTools.readState(recordFile, StorageJsons.SelfUpdateFields.class, "Pending self-update record", fields -> {
-					try {
-						return validated(fields.currentPath, fields.targetPath, fields.targetSha1, fields.targetSize, fields.currentSha1);
-					} catch (IOException e) {
-						throw new IllegalArgumentException("Pending self-update record is invalid", e);
-					}
-				}).orElse(null);
+				StorageJsons.SelfUpdateFields swap = record(gameDirectory).readUnlocked().orElse(null);
 				if (swap == null) return Recovery.COMPLETE;
 				try {
 					installTarget(gameDirectory, dataLocation, swap);
@@ -106,6 +100,17 @@ public final class SelfUpdateSwap {
 		}
 	}
 
+	/** The pending swap record: regenerable only by re-planning, so unusable bytes are set aside and the boot carries on. */
+	private static Durable.Rebuildable<StorageJsons.SelfUpdateFields> record(Path gameDirectory) {
+		return Durable.rebuildable(gameDirectory.resolve(SELF_UPDATE_FILE).normalize(), StorageJsons.SelfUpdateFields.class, "Pending self-update record", fields -> {
+			try {
+				return validated(fields.currentPath, fields.targetPath, fields.targetSha1, fields.targetSize, fields.currentSha1);
+			} catch (IOException e) {
+				throw new IllegalArgumentException("Pending self-update record is invalid", e);
+			}
+		}, Durable.Options.defaults().withLockPath(gameDirectory.resolve(SELF_UPDATE_LOCK_FILE).normalize()));
+	}
+
 	private static void installTarget(Path gameDirectory, DataRootResolver.Location dataLocation, StorageJsons.SelfUpdateFields swap) throws IOException {
 		Path target = LogicalPath.resolve(gameDirectory, swap.targetPath);
 		if (FileIntegrity.matches(target, swap.targetSize, swap.targetSha1)) return;
@@ -113,7 +118,8 @@ public final class SelfUpdateSwap {
 		Path source = dataLocation.layout().objectFile(swap.targetSha1);
 		if (!FileIntegrity.matches(source, swap.targetSize, swap.targetSha1)) throw new IOException("Self-update CAS object is missing or corrupt: " + source);
 		Files.createDirectories(target.getParent());
-		VerifiedFileTransfer.copyAtomic(source, target, swap.targetSize, swap.targetSha1);
+		VerifiedFileTransfer.publish(VerifiedFileTransfer.Request.of(source, target, swap.targetSize, swap.targetSha1, VerifiedFileTransfer.How.COPY,
+				VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.MUTABLE));
 	}
 
 	private static void retireSupersededJar(Path gameDirectory, StorageJsons.SelfUpdateFields swap) throws IOException {

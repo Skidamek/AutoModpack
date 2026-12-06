@@ -11,7 +11,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.loader.FileInspection;
+import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.LoaderServicePaths;
 import pl.skidam.automodpack_core.loader.ServiceJarIndex;
 
@@ -94,7 +94,7 @@ public final class EarlyServiceLayer {
 
 	private static ServiceJarIndex.Facts<Boolean> facts(Path jar) {
 		return ServiceJarIndex.facts(jar, HANDLED_SERVICES, INVOKED_SERVICES,
-				fs -> Files.exists(fs.getPath("META-INF/neoforge.mods.toml")) && !FileInspection.hasNestedModWithSameId(fs));
+				fs -> Files.exists(fs.getPath("META-INF/neoforge.mods.toml")) && !JarFacts.hasNestedModWithSameId(fs));
 	}
 
 	public static List<String> serviceImpls(Path jar, String serviceFile) {

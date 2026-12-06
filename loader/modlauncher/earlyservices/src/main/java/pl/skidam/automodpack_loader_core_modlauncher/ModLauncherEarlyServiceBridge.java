@@ -35,6 +35,8 @@ import cpw.mods.modlauncher.api.ITransformationService;
 import cpw.mods.modlauncher.api.IncompatibleEnvironmentException;
 import joptsimple.OptionSpecBuilder;
 
+import pl.skidam.automodpack_core.loader.ServiceJarIndex;
+
 /**
  * The ModLauncher-family half of both loaders' {@code EarlyServiceLayer}: the child-layer build, the GAME-classloader
  * bridge, the in-place {@code ITransformationService} forwarding and the child-layer registry are identical across
@@ -101,6 +103,28 @@ public final class ModLauncherEarlyServiceBridge {
 
 	public static List<Path> registeredJars() {
 		return List.copyOf(REGISTRATION_ORDER);
+	}
+
+	// Per-jar facts come from the shared ServiceJarIndex, scoped to the generation's handled and
+	// replayed services so a legacy/removed SPI cannot make a jar look unhostable.
+	public static ServiceJarIndex.Facts<?> facts(Path jar, EarlyServiceProfile profile) {
+		ServiceJarIndex.ExtraFacts<Boolean> extraFacts = profile.extraFacts();
+		if (extraFacts == null) return ServiceJarIndex.facts(jar, profile.handledServices(), profile.activelyRunServices());
+		return ServiceJarIndex.facts(jar, profile.handledServices(), profile.activelyRunServices(), extraFacts);
+	}
+
+	public static List<String> serviceImpls(Path jar, String serviceFile, EarlyServiceProfile profile) {
+		return facts(jar, profile).implsOf(serviceFile);
+	}
+
+	/**
+	 * Whether this jar's early services can all run from the active projection: it must declare at
+	 * least one actively-run service, ship no service outside the generation's handleable set, and
+	 * pass the generation's own native-claim rule.
+	 */
+	public static boolean eligibleForInPlace(Path jar, EarlyServiceProfile profile) {
+		ServiceJarIndex.Facts<?> facts = facts(jar, profile);
+		return !facts.serviceImpls().isEmpty() && profile.handleableServices().containsAll(facts.services()) && profile.nativelyServiceClaimed().test(facts);
 	}
 
 	public static void forEachRegistered(BiConsumer<Path, ClassLoader> consumer) {
@@ -196,6 +220,22 @@ public final class ModLauncherEarlyServiceBridge {
 		if (!REGISTRATION_ORDER.contains(key)) REGISTRATION_ORDER.add(key);
 	}
 
+	/** Instantiates every registered jar's declared transformation services for forwarding. */
+	public static void instantiateTransformationServices(EarlyServiceProfile profile) {
+		forEachRegistered((jar, classLoader) -> {
+			for (String impl : serviceImpls(jar, profile.transformationService(), profile)) {
+				try {
+					ITransformationService service = (ITransformationService) Class.forName(impl, true, classLoader).getDeclaredConstructor().newInstance();
+					addTransformationService(jar, service);
+					LOGGER.debug("[AutoModpack] Instantiated in-place transformation service {} ({})", impl, jar.getFileName());
+				} catch (Throwable t) {
+					throw new IllegalStateException("[AutoModpack] Failed to instantiate in-place transformation service " + impl + " from " + jar.getFileName()
+							+ "; refusing to continue with the mod silently missing", t);
+				}
+			}
+		});
+	}
+
 	/** Each test starts from no registered service; a launch registers once and never forgets. */
 	static void clearTransformationServices() {
 		TRANSFORMATION_SERVICES.clear();
@@ -279,6 +319,38 @@ public final class ModLauncherEarlyServiceBridge {
 			LOGGER.debug("[AutoModpack] Forwarded {} {} result(s) from in-place transformation service {}", produced.size(), verb, service.getClass().getName());
 		});
 		return results;
+	}
+
+	/** Runs one already-instantiated locator with the caller's generation-specific SPI arguments. */
+	@FunctionalInterface
+	public interface LocatorInvoker {
+		void invoke(Object locator, String impl, Path jar) throws Exception;
+	}
+
+	/**
+	 * Instantiates every impl of {@code serviceFile} declared by {@code jar}, in file order, and runs
+	 * it through {@code invoker}. A jar without a registered classloader, an instantiation failure and
+	 * any invoker failure all crash naming the jar: a silently absent mod is never acceptable.
+	 */
+	public static void runLocators(Path jar, String serviceFile, String kind, EarlyServiceProfile profile, LocatorInvoker invoker) {
+		ClassLoader classLoader = classLoaderFor(jar);
+		if (classLoader == null)
+			throw new IllegalStateException("[AutoModpack] No early-service class loader registered for " + jar + "; cannot run its " + kind);
+		for (String impl : serviceImpls(jar, serviceFile, profile)) {
+			Object locator;
+			try {
+				locator = Class.forName(impl, true, classLoader).getDeclaredConstructor().newInstance();
+			} catch (Throwable t) {
+				throw new IllegalStateException("[AutoModpack] Failed to load " + kind + " " + impl + " from " + jar.getFileName()
+						+ "; refusing to continue with the mod silently missing", t);
+			}
+			try {
+				invoker.invoke(locator, impl, jar);
+			} catch (Throwable t) {
+				throw new IllegalStateException("[AutoModpack] " + kind + " " + impl + " from " + jar.getFileName()
+						+ " failed; refusing to continue with the mod silently missing", t);
+			}
+		}
 	}
 
 	/**

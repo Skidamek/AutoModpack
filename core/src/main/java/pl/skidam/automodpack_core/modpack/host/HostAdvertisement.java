@@ -10,8 +10,7 @@ import pl.skidam.automodpack_core.config.WireJsons;
 import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
-import pl.skidam.automodpack_core.modpack.group.GroupSelectionResolver;
-import pl.skidam.automodpack_core.modpack.group.SelectedTreeComposer;
+import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 
 /** Builds the pre-serialized host advertisement served by GET /advertise. */
 public final class HostAdvertisement {
@@ -40,7 +39,7 @@ public final class HostAdvertisement {
 		}
 
 		GroupManifest manifest = catalogue.manifest();
-		ModpackJsons.ModpackContentFields composed = SelectedTreeComposer.compose(manifest, GroupSelectionResolver.resolveDefault(manifest, null));
+		ModpackJsons.ModpackContentFields composed = SelectedModpackTarget.composeDefault(manifest, null);
 		long totalBytes = 0L;
 		for (var item : composed.list) {
 			if (item != null) totalBytes += Math.max(0L, item.size);

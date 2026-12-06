@@ -15,7 +15,8 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 
-import pl.skidam.automodpack_core.loader.FileInspection;
+import pl.skidam.automodpack_core.identity.Identity;
+import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.LoaderManagerService;
 import pl.skidam.automodpack_core.protocol.Trust;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
@@ -114,6 +115,11 @@ public final class UpdateHelperMain {
 						}
 					}
 				}
+			} finally {
+				try {
+					Identity.of(dataLocation.root()).checkpoint();
+				} catch (IOException ignored) {
+				}
 			}
 		}
 	}
@@ -210,7 +216,7 @@ public final class UpdateHelperMain {
 		Path helperJar = null;
 		try {
 			helperJar = JarUtils.getJarPath(UpdateHelperMain.class);
-			String found = FileInspection.getModVersion(helperJar);
+			String found = JarFacts.getModVersion(helperJar);
 			if (found != null && !found.isBlank()) version = found;
 		} catch (RuntimeException ignored) {
 		}

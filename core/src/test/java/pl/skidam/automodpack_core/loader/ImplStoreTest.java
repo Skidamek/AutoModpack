@@ -48,6 +48,22 @@ class ImplStoreTest {
 	}
 
 	@Test
+	void leavesNoLockFileInsideThePublishedCache() throws IOException {
+		byte[] fabricBytes = repeatBytes((byte) 0x21, 4096);
+		byte[] neoforgeBytes = repeatBytes((byte) 0x31, 4096);
+		Path outerJar = writeOuterJar(temporaryDirectory.resolve("lockless.jar"), fabricBytes, neoforgeBytes, false);
+		Path cacheDir = temporaryDirectory.resolve("impl-cache-lockless");
+
+		Path implJar = ImplStore.select(outerJar, "fabric", "26.2", cacheDir);
+
+		assertArrayEquals(fabricBytes, Files.readAllBytes(implJar));
+		assertFalse(Files.exists(cacheDir.resolve("stamp.json.lock")), "the stamp read must not create a lock inside the cache");
+		try (var files = Files.list(cacheDir)) {
+			assertFalse(files.anyMatch(path -> path.getFileName().toString().endsWith(".lock")), "a lock inside the cache tree blocks the Windows rename");
+		}
+	}
+
+	@Test
 	void rejectsCorruptSliceSha1() throws IOException {
 		byte[] fabricBytes = repeatBytes((byte) 0x55, 1024);
 		byte[] neoforgeBytes = repeatBytes((byte) 0x66, 1024);

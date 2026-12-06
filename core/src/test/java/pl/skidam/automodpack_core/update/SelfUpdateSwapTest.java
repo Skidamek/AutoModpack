@@ -14,11 +14,11 @@ import java.nio.file.StandardOpenOption;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.StorageJsons;
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
+import pl.skidam.automodpack_core.utils.Durable;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -196,7 +196,7 @@ class SelfUpdateSwapTest {
 		record.targetSha1 = targetSha1;
 		record.targetSize = targetSize;
 		record.currentSha1 = currentSha1;
-		ConfigTools.writeAtomic(recordFile(storage), record);
+		Durable.unique(recordFile(storage), StorageJsons.SelfUpdateFields.class, "Pending self-update record").write(record);
 	}
 
 	private static String store(ClientStorage storage, byte[] bytes) throws Exception {

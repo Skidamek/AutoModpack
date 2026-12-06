@@ -1,12 +1,10 @@
 package pl.skidam.automodpack_core.config;
 
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -24,8 +22,9 @@ import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.protocol.ModpackConnectionMode;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.utils.AddressHelpers;
+import pl.skidam.automodpack_core.utils.Durable;
 
-/** JSON read/write discipline, strict value parsing, and the state and history file set-aside rules. */
+/** JSON read/write discipline and strict value parsing. */
 
 class ConfigToolsTest {
 
@@ -50,11 +49,11 @@ class ConfigToolsTest {
 	}
 
 	@Test
-	void writeAtomicReplacesExistingConfigurationWithoutTemporaryLeftover() throws Exception {
+	void durableWriteReplacesExistingConfigurationWithoutTemporaryLeftover() throws Exception {
 		Path config = Files.writeString(dir.resolve("client.json"), "not-json", StandardCharsets.UTF_8);
 		ClientConfigJsons.PendingInstallFields value = new ClientConfigJsons.PendingInstallFields();
 		value.modpackId = "replacement";
-		ConfigTools.writeAtomic(config, value);
+		Durable.unique(config, ClientConfigJsons.PendingInstallFields.class, "Client config").write(value);
 		assertEquals("replacement", ConfigTools.read(config, ClientConfigJsons.PendingInstallFields.class).orElseThrow().modpackId);
 		try (var files = Files.list(dir)) {
 			assertFalse(files.anyMatch(path -> path.getFileName().toString().endsWith(".tmp")));
@@ -78,7 +77,7 @@ class ConfigToolsTest {
 		ClientConfigJsons.ClientConfigFieldsV3 config = ConfigTools.parse(configJson, ClientConfigJsons.ClientConfigFieldsV3.class);
 		assertTrue(config.playMusic);
 		Path path = dir.resolve("client.json");
-		ConfigTools.writeAtomic(path, config);
+		Durable.unique(path, ClientConfigJsons.ClientConfigFieldsV3.class, "Client config").write(config);
 		String serialized = Files.readString(path, StandardCharsets.UTF_8);
 		assertFalse(serialized.contains("\"modpackConnections\""));
 		assertFalse(serialized.contains("installedModpacks"));
@@ -169,91 +168,12 @@ class ConfigToolsTest {
 	}
 
 	@Test
-	void readStateAbsorbsUnknownKeysAndSetsUnusableContentAside() throws Exception {
-		Path path = Files.writeString(dir.resolve("state.json"), "{\"value\":3,\"retired\":true}", StandardCharsets.UTF_8);
-		assertEquals(3, ConfigTools.readState(path, StateDocument.class, "Test state", StateDocument::validated).orElseThrow().value);
-		assertEquals("{\"value\":3,\"retired\":true}", Files.readString(path, StandardCharsets.UTF_8));
-		assertTrue(leftovers("state.json.corrupt-").isEmpty());
-		Files.writeString(path, "{\"value\": -1}", StandardCharsets.UTF_8);
-		assertTrue(ConfigTools.readState(path, StateDocument.class, "Test state", StateDocument::validated).isEmpty());
-		assertFalse(Files.exists(path));
-		List<Path> aside = leftovers("state.json.corrupt-");
-		assertEquals(1, aside.size());
-		assertEquals("{\"value\": -1}", Files.readString(aside.get(0)));
-		Files.writeString(path, "{\"value\": 3}", StandardCharsets.UTF_8);
-		assertEquals(3, ConfigTools.readState(path, StateDocument.class, "Test state", StateDocument::validated).orElseThrow().value);
-	}
-
-	@Test
-	void readStateSetsANonRegularPathAsideAsUnusableContent() throws Exception {
-		Path path = Files.createDirectory(dir.resolve("state.json"));
-		assertTrue(ConfigTools.readState(path, StateDocument.class, "Test state", StateDocument::validated).isEmpty());
-		assertFalse(Files.exists(path));
-		assertEquals(1, leftovers("state.json.corrupt-").size());
-	}
-
-	@Test
-	void readStateTreatsAMissingPathAsAbsentWithoutCreatingIt() throws Exception {
-		Path missing = dir.resolve("missing-state.json");
-		assertTrue(ConfigTools.readState(missing, StateDocument.class, "Test state", StateDocument::validated).isEmpty());
-		assertFalse(Files.exists(missing));
-	}
-
-	@Test
-	void readUniqueFailsEveryBootInPlaceUntilAHumanMovesTheHistory() throws Exception {
-		Path unusable = Files.writeString(dir.resolve("history.json"), "{\"value\": -1}", StandardCharsets.UTF_8);
-		assertThrows(IOException.class, () -> ConfigTools.readUnique(unusable, StateDocument.class, "Test history", StateDocument::validated));
-		assertEquals("{\"value\": -1}", Files.readString(unusable, StandardCharsets.UTF_8));
-		assertTrue(leftovers("history.json.corrupt-").isEmpty());
-		assertThrows(IOException.class, () -> ConfigTools.readUnique(unusable, StateDocument.class, "Test history", StateDocument::validated));
-		Files.delete(unusable);
-		assertTrue(ConfigTools.readUnique(unusable, StateDocument.class, "Test history", StateDocument::validated).isEmpty());
-	}
-
-	@Test
-	void readUniqueFailsInPlaceOnANonRegularPathWithoutTouchingIt() throws Exception {
-		Path path = Files.createDirectory(dir.resolve("history.json"));
-		assertThrows(IOException.class, () -> ConfigTools.readUnique(path, StateDocument.class, "Test history", StateDocument::validated));
-		assertTrue(Files.isDirectory(path));
-		assertTrue(leftovers("history.json.corrupt-").isEmpty());
-	}
-
-	@Test
-	void readStateSetsInvalidUtf8AsideWhileReadUniqueFailsInPlace() throws Exception {
-		byte[] invalid = {(byte) 0xC3, 0x28};
-		Path state = Files.write(dir.resolve("state.json"), invalid);
-		assertTrue(ConfigTools.readState(state, StateDocument.class, "Test state", StateDocument::validated).isEmpty());
-		assertFalse(Files.exists(state));
-		List<Path> aside = leftovers("state.json.corrupt-");
-		assertEquals(1, aside.size());
-		assertArrayEquals(invalid, Files.readAllBytes(aside.get(0)));
-		Path history = Files.write(dir.resolve("history.json"), invalid);
-		assertThrows(IOException.class, () -> ConfigTools.readUnique(history, StateDocument.class, "Test history", StateDocument::validated));
-		assertArrayEquals(invalid, Files.readAllBytes(history));
-		assertTrue(leftovers("history.json.corrupt-").isEmpty());
-	}
-
-	@Test
 	void deserializesTypedTrustEntriesInKnownHostsState() {
 		String fingerprint = "ab".repeat(32);
 		ConnectionJsons.KnownHostsFields trust = ConfigTools.GSON.fromJson("{\"hosts\":{\"play.example.com\":\"" + fingerprint + "\"}}", ConnectionJsons.KnownHostsFields.class);
 		assertEquals(fingerprint, trust.hosts.get("play.example.com").fingerprint);
 		assertEquals("TOFU", trust.hosts.get("play.example.com").reason);
 		assertTrue(ConfigTools.GSON.toJson(trust).contains("\"reason\": \"TOFU\""));
-	}
-
-	private List<Path> leftovers(String prefix) throws IOException {
-		try (var entries = Files.list(dir)) {
-			return entries.filter(path -> path.getFileName().toString().startsWith(prefix)).toList();
-		}
-	}
-
-	public static class StateDocument {
-		public int value;
-		public static StateDocument validated(StateDocument document) {
-			if (document.value < 0) throw new IllegalArgumentException("Test state value is invalid");
-			return document;
-		}
 	}
 
 	public static class EnumHolder {

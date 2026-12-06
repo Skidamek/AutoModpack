@@ -3,7 +3,6 @@ package pl.skidam.automodpack.networking.client;
 import java.util.concurrent.CompletableFuture;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.jetbrains.annotations.Nullable;
 import io.netty.buffer.Unpooled;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientHandshakePacketListenerImpl;
@@ -12,7 +11,12 @@ import net.minecraft.network.protocol.login.ClientboundCustomQueryPacket;
 import net.minecraft.network.protocol.login.ServerboundCustomQueryAnswerPacket;
 import net.minecraft.resources.Identifier;
 import pl.skidam.automodpack.mixin.core.ClientLoginNetworkHandlerAccessor;
-import pl.skidam.automodpack.networking.LoginQueryParser;
+import pl.skidam.automodpack.networking.LoginChannel;
+import pl.skidam.automodpack.networking.packet.ConnectC2SPacket;
+
+/*? if >=1.20.2 {*/
+import pl.skidam.automodpack.networking.server.LoginRequestPayload;
+/*?}*/
 
 
 // credits to fabric api
@@ -34,37 +38,43 @@ public class ClientLoginNetworkAddon {
 	 * @return true if the packet was handled
 	 */
 	public boolean handlePacket(ClientboundCustomQueryPacket packet) {
-		LoginQueryParser loginQuery = new LoginQueryParser(packet);
-		if (loginQuery.success) return handlePacket(loginQuery.queryId, loginQuery.channelName, loginQuery.buf);
+		/*? if <1.20.2 {*/
+		/*return handlePacket(packet.getTransactionId(), packet.getIdentifier(), packet.getData());
+		*//*?} else {*/
+		if (packet.payload() instanceof LoginRequestPayload query) return handlePacket(packet.transactionId(), query.id(), query.data());
 		return false;
+		/*?}*/
 	}
 
 	private boolean handlePacket(int queryId, Identifier channelName, FriendlyByteBuf payload) {
-		@Nullable ClientLoginNetworking.LoginQueryRequestHandler handler = ClientLoginNetworking.getHandler(channelName);
+		LoginChannel channel = LoginChannel.byId(channelName);
 
-		if (handler == null) {
+		if (channel == null) {
 			return false;
 		}
 
 		FriendlyByteBuf buf = new FriendlyByteBuf(payload.slice());
 
 		try {
-			CompletableFuture<FriendlyByteBuf> future = handler.receive(this.client, this.handler, buf);
+			CompletableFuture<FriendlyByteBuf> future = switch (channel) {
+				case CONNECT -> ConnectC2SPacket.receive(this.client, this.handler, buf);
+				case HANDSHAKE -> ConnectC2SPacket.receiveLegacyHandshake(this.client, this.handler, buf);
+			};
 			future.whenComplete((resultBuf, throwable) -> {
-				if (throwable != null) LOGGER.error("Failed to handle login query in channel \"{}\"", channelName, throwable);
-				sendResponse(queryId, channelName, resultBuf == null || throwable != null ? new FriendlyByteBuf(Unpooled.buffer()) : resultBuf);
+				if (throwable != null) LOGGER.error("Failed to handle login query in channel \"{}\"", channel, throwable);
+				sendResponse(queryId, channel, resultBuf == null || throwable != null ? new FriendlyByteBuf(Unpooled.buffer()) : resultBuf);
 			});
 		} catch (Throwable e) {
-			LOGGER.error("Encountered exception while handling in channel with name \"{}\"", channelName, e);
-			sendResponse(queryId, channelName, new FriendlyByteBuf(Unpooled.buffer()));
+			LOGGER.error("Encountered exception while handling in channel with name \"{}\"", channel, e);
+			sendResponse(queryId, channel, new FriendlyByteBuf(Unpooled.buffer()));
 			throw e;
 		}
 
 		return true;
 	}
 
-	private void sendResponse(int queryId, Identifier channelName, FriendlyByteBuf resultBuf) {
-		ServerboundCustomQueryAnswerPacket packet = new ServerboundCustomQueryAnswerPacket(queryId, /*? if <1.20.2 {*/ /*resultBuf *//*?} else {*/ new LoginResponsePayload(channelName, resultBuf) /*?}*/);
+	private void sendResponse(int queryId, LoginChannel channel, FriendlyByteBuf resultBuf) {
+		ServerboundCustomQueryAnswerPacket packet = new ServerboundCustomQueryAnswerPacket(queryId, /*? if <1.20.2 {*/ /*resultBuf *//*?} else {*/ new LoginResponsePayload(channel.id(), resultBuf) /*?}*/);
 		((ClientLoginNetworkHandlerAccessor) this.handler).getConnection().send(packet);
 	}
 }

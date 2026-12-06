@@ -1,7 +1,5 @@
 package pl.skidam.automodpack_core.change;
 
-import java.io.IOException;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -32,15 +30,6 @@ public final class PlatformReferences {
 		Objects.requireNonNull(cache, "platform cache");
 		if (sha1 == null || sha1.isBlank()) return List.of();
 		return pagesOf(cache.getAll(List.of(sha1)).get(sha1));
-	}
-
-	/** Attaches cached project pages as references, opening a short-lived cache instance; pages attach for the state each row writes (see {@link #withCachedReferences(ChangeSet, PlatformCache)}). */
-	public static ChangeSet withCachedReferences(ChangeSet changes, Path platformCacheFile) {
-		try (PlatformCache cache = PlatformCache.open(platformCacheFile)) {
-			return withCachedReferences(changes, cache);
-		} catch (IOException | RuntimeException e) {
-			return changes;
-		}
 	}
 
 	public static ChangeSet withCachedReferences(ChangeSet changes, PlatformCache cache) {

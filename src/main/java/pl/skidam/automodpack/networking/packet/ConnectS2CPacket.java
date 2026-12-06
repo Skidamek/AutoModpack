@@ -1,8 +1,5 @@
 package pl.skidam.automodpack.networking.packet;
 
-import static pl.skidam.automodpack.networking.ModPackets.CONNECT;
-import static pl.skidam.automodpack.networking.ModPackets.HANDSHAKE;
-
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.UUID;
@@ -24,10 +21,10 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.init.Common;
 import pl.skidam.automodpack.mixin.core.ServerLoginNetworkHandlerAccessor;
 import pl.skidam.automodpack.modpack.GameHelpers;
-import pl.skidam.automodpack.networking.PacketSender;
+import pl.skidam.automodpack.networking.LoginChannel;
 import pl.skidam.automodpack.networking.content.HandshakePacket;
 import pl.skidam.automodpack.networking.content.LoginUpdateResponse;
-import pl.skidam.automodpack.networking.server.ServerLoginNetworking;
+import pl.skidam.automodpack.networking.server.ServerLoginNetworkAddon;
 import pl.skidam.automodpack_core.Environment;
 import pl.skidam.automodpack_core.Hosting;
 import pl.skidam.automodpack_core.auth.Secrets;
@@ -44,8 +41,8 @@ import pl.skidam.automodpack_core.protocol.netty.NettyServer;
 public class ConnectS2CPacket {
 	private static final Logger LOGGER = LogManager.getLogger(ConnectS2CPacket.class);
 
-	public static void sendOnReady(ServerLoginPacketListenerImpl handler, MinecraftServer server, ServerLoginNetworking.LoginSynchronizer synchronizer, PacketSender sender) {
-		synchronizer.waitFor(server.submit(() -> {
+	public static void sendOnReady(ServerLoginPacketListenerImpl handler, MinecraftServer server, ServerLoginNetworkAddon addon) {
+		addon.waitFor(server.submit(() -> {
 			try {
 				Connection connection = ((ServerLoginNetworkHandlerAccessor) handler).getConnection();
 				GameProfile profile = resolveProfile(handler);
@@ -86,7 +83,7 @@ public class ConnectS2CPacket {
 
 				FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
 				buf.writeUtf(connectData.toJson(), Short.MAX_VALUE);
-				sender.sendPacket(CONNECT, buf);
+				addon.sendQuery(LoginChannel.CONNECT, buf);
 			} catch (Exception e) {
 				LOGGER.error("Failed to build AutoModpack connect packet", e);
 				disconnect(handler, VersionedText.literal("[AutoModpack] The server failed to process your handshake. Ask the server administrator to check the server log."));
@@ -95,16 +92,16 @@ public class ConnectS2CPacket {
 	}
 
 	public static void receive(MinecraftServer server, ServerLoginPacketListenerImpl handler, boolean understood, FriendlyByteBuf buf,
-			ServerLoginNetworking.LoginSynchronizer loginSynchronizer, PacketSender sender) {
-		loginSynchronizer.waitFor(server.submit(() -> handleConnectResponse(handler, understood, buf, sender)));
+			ServerLoginNetworkAddon addon) {
+		addon.waitFor(server.submit(() -> handleConnectResponse(handler, understood, buf, addon)));
 	}
 
 	public static void receiveLegacyHandshake(MinecraftServer server, ServerLoginPacketListenerImpl handler, boolean understood, FriendlyByteBuf buf,
-			ServerLoginNetworking.LoginSynchronizer loginSynchronizer, PacketSender sender) {
-		loginSynchronizer.waitFor(server.submit(() -> handleLegacyHandshakeResponse(handler, understood)));
+			ServerLoginNetworkAddon addon) {
+		addon.waitFor(server.submit(() -> handleLegacyHandshakeResponse(handler, understood)));
 	}
 
-	private static void handleConnectResponse(ServerLoginPacketListenerImpl handler, boolean understood, FriendlyByteBuf buf, PacketSender sender) {
+	private static void handleConnectResponse(ServerLoginPacketListenerImpl handler, boolean understood, FriendlyByteBuf buf, ServerLoginNetworkAddon addon) {
 		try {
 			GameProfile profile = resolveProfile(handler);
 			String playerName = GameHelpers.getPlayerName(profile);
@@ -114,7 +111,7 @@ public class ConnectS2CPacket {
 				FriendlyByteBuf legacyBuf = new FriendlyByteBuf(Unpooled.buffer());
 				HandshakePacket legacy = new HandshakePacket(ConfigUtils.advertisedLoaders(ServerConfigStore.current()), Environment.current().modVersion(), Environment.current().mcVersion());
 				legacyBuf.writeUtf(legacy.toJson(), Short.MAX_VALUE);
-				sender.sendPacket(HANDSHAKE, legacyBuf);
+				addon.sendQuery(LoginChannel.HANDSHAKE, legacyBuf);
 				return;
 			}
 

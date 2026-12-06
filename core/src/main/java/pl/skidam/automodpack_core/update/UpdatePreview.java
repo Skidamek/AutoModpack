@@ -11,7 +11,7 @@ import java.util.TreeSet;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
-import pl.skidam.automodpack_core.modpack.group.ResolvedSelection;
+import pl.skidam.automodpack_core.modpack.group.GroupSelection;
 import pl.skidam.automodpack_core.update.UpdatePlan.Conflict;
 import pl.skidam.automodpack_core.update.UpdatePlan.RestartReason;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
@@ -41,7 +41,7 @@ public final class UpdatePreview {
 		this.remainingWireBytes = remainingWireBytes;
 	}
 
-	public static UpdatePreview create(UpdatePlan decision, ResolvedSelection selection, Mode mode, String patchNotes, List<JournalEntry> journal) {
+	public static UpdatePreview create(UpdatePlan decision, GroupSelection selection, Mode mode, String patchNotes, List<JournalEntry> journal) {
 		Objects.requireNonNull(decision, "reconciliation decision");
 		GroupConsequences consequences = selection == null
 				? new GroupConsequences(Set.of(), Set.of(), Set.of())
@@ -50,18 +50,18 @@ public final class UpdatePreview {
 	}
 
 	/** Picks this pack will not install: groups that vanished and groups this platform cannot install. */
-	private static Set<String> uninstalledRequests(ResolvedSelection selection) {
+	private static Set<String> uninstalledRequests(GroupSelection selection) {
 		Set<String> lost = new TreeSet<>(selection.staleGroups());
 		lost.addAll(selection.requestedUnavailableGroups());
 		return lost;
 	}
 
-	public static UpdatePreview create(UpdatePlan decision, ResolvedSelection selection, Mode mode) {
+	public static UpdatePreview create(UpdatePlan decision, GroupSelection selection, Mode mode) {
 		return create(decision, selection, mode, "", List.of());
 	}
 
 	/** Update preview of one target advance: the journal entries published after the installed state and its newest entry's patch notes. */
-	public static UpdatePreview forUpdate(UpdatePlan decision, ResolvedSelection selection, List<JournalEntry> journal, String installedToken) {
+	public static UpdatePreview forUpdate(UpdatePlan decision, GroupSelection selection, List<JournalEntry> journal, String installedToken) {
 		List<JournalEntry> tail = journalTail(journal, installedToken);
 		return create(decision, selection, Mode.UPDATE, tail.isEmpty() ? "" : tail.get(tail.size() - 1).notes(), tail);
 	}

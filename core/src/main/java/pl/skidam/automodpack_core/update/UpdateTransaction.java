@@ -82,6 +82,16 @@ public final class UpdateTransaction {
 		return createRemovalLike(Purpose.MODPACK_DEACTIVATION, plan, platform, expectedPriorIntent, overlayDigest, plannedAgainst);
 	}
 
+	/** A repair keeps the active generation and its pinned selection; only the files the player picked change. */
+	public static UpdateTransaction createRepair(UpdatePlan plan, SelectedModpackTarget target, String overlayDigest, PlannedAgainst plannedAgainst) {
+		Objects.requireNonNull(plan, "plan");
+		Objects.requireNonNull(target, "target");
+		if (!plan.modpackId().equals(target.manifest().modpackId())) throw new IllegalArgumentException("Plan and selected target modpack IDs disagree");
+		if (!plan.packTarget().equals(target.packTarget())) throw new IllegalArgumentException("Plan and selected target generation identities disagree");
+		SelectionIntent pinned = target.selection().intent().withPlatform(target.platform());
+		return build(Purpose.REPAIR, plan, target.packTarget(), target.document().ownershipLedger(), pinned, pinned, overlayDigest, plannedAgainst);
+	}
+
 	public static UpdateTransaction createTimelineRestore(UpdatePlan plan, long seq, String treeSha1) {
 		Objects.requireNonNull(plan, "plan");
 		if (seq < 1) throw new IllegalArgumentException("Snapshot sequence must be positive");
@@ -183,8 +193,8 @@ public final class UpdateTransaction {
 	public enum Phase {
 		PLANNED,
 		PREPARING,
-		/** Every live operation landed and the projection convergence may have begun: persisted before its first write. */
-		PROJECTED,
+		/** Every live operation landed and the projection stage may have begun: persisted before the first staged write. */
+		LIVE_APPLIED,
 		COMMITTED
 	}
 
@@ -192,7 +202,8 @@ public final class UpdateTransaction {
 		MODPACK_UPDATE,
 		MODPACK_DEACTIVATION,
 		MODPACK_REMOVAL,
-		TIMELINE_RESTORE
+		TIMELINE_RESTORE,
+		REPAIR
 	}
 
 	public enum Status {

@@ -14,7 +14,7 @@ import pl.skidam.automodpack_core.config.ServerConfigJsons.ServerConfigFieldsV3;
 
 /** Server config rule normalization: posted path prefixes, own-group stripping, and null declarations. */
 
-class ConfigUtilsTest {
+class TomlConfigsNormalizationTest {
 
 	@Test
 	void preservesRuleOrderAndNormalizesPostedPathsWithoutDroppingNegations() {
@@ -26,7 +26,7 @@ class ConfigUtilsTest {
 		group.exclude = new LinkedHashSet<>(List.of("/automodpack/host-modpack/main/secret.bin", "!/automodpack/host-modpack/main/keep.bin"));
 		group.editable = new LinkedHashSet<>(List.of("//config/**"));
 		config.modpack.groups = new LinkedHashMap<>(Map.of("main", group));
-		ConfigUtils.normalizeServerConfig(config);
+		TomlConfigs.normalizeServer(config);
 		assertEquals(List.of("logs/*.log", "!logs/keep.log"), List.copyOf(config.modpack.exclude));
 		assertEquals(List.of("options.txt", "!config/locked.json"), List.copyOf(config.modpack.editable));
 		assertEquals(List.of("mods/*.jar", "!kubejs/server_scripts/**", "!kubejs/assets/**"), List.copyOf(group.fromServer));
@@ -42,7 +42,7 @@ class ConfigUtilsTest {
 		group.exclude = new LinkedHashSet<>(List.of("automodpack/host-modpack/main/**", "automodpack/host-modpack/other/**", "/automodpack/host-modpack/main",
 				"automodpack/host-modpack/main/**/**", "automodpack/host-modpack/main/**/*"));
 		config.modpack.groups = new LinkedHashMap<>(Map.of("main", group));
-		ConfigUtils.normalizeServerConfig(config);
+		TomlConfigs.normalizeServer(config);
 		assertEquals(List.of(), List.copyOf(group.fromServer), "own-group synced rules are redundant: the directory is included in full");
 		assertEquals(List.of("automodpack/host-modpack/other/**"), List.copyOf(group.exclude), "only whole-directory remainders collapse; a foreign group stays verbatim");
 	}
@@ -52,11 +52,11 @@ class ConfigUtilsTest {
 		ServerConfigFieldsV3 nullCategory = new ServerConfigFieldsV3();
 		nullCategory.modpack.categories = new LinkedHashMap<>();
 		nullCategory.modpack.categories.put("broken", null);
-		assertThrows(ConfigTools.ConfigParseException.class, () -> ConfigUtils.normalizeServerConfig(nullCategory));
+		assertThrows(ConfigTools.ConfigParseException.class, () -> TomlConfigs.normalizeServer(nullCategory));
 		ServerConfigFieldsV3 nullGroup = new ServerConfigFieldsV3();
 		Map<String, ServerConfigJsons.GroupDeclaration> groups = new LinkedHashMap<>();
 		groups.put("main", null);
 		nullGroup.modpack.groups = groups;
-		assertThrows(ConfigTools.ConfigParseException.class, () -> ConfigUtils.normalizeServerConfig(nullGroup));
+		assertThrows(ConfigTools.ConfigParseException.class, () -> TomlConfigs.normalizeServer(nullGroup));
 	}
 }

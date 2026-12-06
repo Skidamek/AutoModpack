@@ -17,6 +17,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 
 import pl.skidam.automodpack.client.ScreenImpl;
+import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedServers;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.versioned.VersionedToasts;
@@ -159,7 +160,7 @@ final class InstalledModpackController {
 
 	/** The restart footer only offers the action; consent is the same removal preview the pack manager uses, one pack at a time. */
 	void offerStalePackRemoval(Runnable completed) {
-		ScreenManager.background(() -> previewStaleRemoval(stalePacks(), 0, completed));
+		VersionedScreen.backgroundTask(() -> previewStaleRemoval(stalePacks(), 0, completed));
 	}
 
 	/** Builds one pack's removal preview off the player thread and offers it on the client thread; the forget callback recurses to the next pack. */
@@ -185,7 +186,7 @@ final class InstalledModpackController {
 
 	private void showStaleRemoval(List<InstalledPacks.Stale> stale, int index, InstalledPacks.Stale pack, UpdatePreview preview, String origin, Runnable completed) {
 		boolean shown = ScreenManager.preview(PreviewPayload.storageRemoval(preview, pack.name(), origin, null,
-				(Runnable) () -> ScreenManager.background(() -> {
+				(Runnable) () -> VersionedScreen.backgroundTask(() -> {
 					try {
 						new ClientGenerationStore(storage).forgetModpack(pack.modpackId());
 						releaseOnClient(() -> previewStaleRemoval(stale, index + 1, completed));
@@ -214,7 +215,7 @@ final class InstalledModpackController {
 	}
 
 	void restoreState(ClientStateJournal.Snapshot snapshot, Runnable released) {
-		ScreenManager.background(() -> {
+		VersionedScreen.backgroundTask(() -> {
 			try {
 				StateHistory.CheckoutResult result = StateHistory.checkout(storage, snapshot.seq());
 				Changelogs changelogs = new Changelogs();
@@ -239,7 +240,7 @@ final class InstalledModpackController {
 	}
 
 	void forgetOlderThan(long seq, Runnable released) {
-		ScreenManager.background(() -> {
+		VersionedScreen.backgroundTask(() -> {
 			try {
 				StateHistory.forgetOlderThan(storage, seq);
 				releaseOnClient(released);
@@ -271,7 +272,7 @@ final class InstalledModpackController {
 			releaseOnClient(() -> completed.accept(false));
 			return;
 		}
-		ScreenManager.background(() -> {
+		VersionedScreen.backgroundTask(() -> {
 			ModpackUpdater updater = null;
 			try {
 				ModpackSync sync = new ModpackSync(storage, LoaderServices.modpackLoader());
@@ -330,7 +331,7 @@ final class InstalledModpackController {
 
 	/** Declares local sovereignty for the active pack: a pure local statement that stops every sync until the player explicitly syncs again. */
 	void stopSyncing(InstalledPacks.Pack pack, Runnable completed) {
-		ScreenManager.background(() -> {
+		VersionedScreen.backgroundTask(() -> {
 			try {
 				new ClientGenerationStore(storage).declareDetached(pack.modpackId());
 				releaseOnClient(completed);
@@ -346,7 +347,7 @@ final class InstalledModpackController {
 			releaseOnClient(() -> completed.accept(false));
 			return;
 		}
-		ScreenManager.background(() -> {
+		VersionedScreen.backgroundTask(() -> {
 			try {
 				ClientOfflineRepair repair = new ClientOfflineRepair(storage, LoaderServices.modpackLoader());
 				OfflineRepair.Prepared prepared = repair.inspect();
@@ -382,7 +383,7 @@ final class InstalledModpackController {
 		try {
 			UpdatePreview preview = removalPreview(pack.modpackId(), pack.record(), ChangeSet.empty());
 			boolean shown = ScreenManager.preview(PreviewPayload.storageRemoval(preview, pack.name(), originFor(pack.modpackId()), null,
-					(Runnable) () -> ScreenManager.background(() -> forget(pack, released, removed)), released));
+					(Runnable) () -> VersionedScreen.backgroundTask(() -> forget(pack, released, removed)), released));
 			if (!shown) released.run();
 		} catch (Exception e) {
 			released.run();
@@ -399,7 +400,7 @@ final class InstalledModpackController {
 	}
 
 	void openHistory(InstalledPacks.Pack pack, Runnable released) {
-		ScreenManager.background(() -> {
+		VersionedScreen.backgroundTask(() -> {
 			try {
 				GenerationHistoryController.open(storage, pack.modpackId(), pack.name(), released);
 			} catch (Exception e) {

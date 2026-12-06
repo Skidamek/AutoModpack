@@ -1,9 +1,11 @@
 package pl.skidam.automodpack_core.config;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -20,6 +22,12 @@ import com.google.gson.JsonParser;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
+import pl.skidam.automodpack_core.storage.StoragePaths;
+import pl.skidam.automodpack_core.storage.TestDataRoot;
+import pl.skidam.automodpack_core.update.ClientObjectStore;
+import pl.skidam.automodpack_core.update.ClientOverlaySnapshot;
+import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.utils.HashUtils;
 
 class Rc7MigrationTest {
 	@Test
@@ -107,6 +115,35 @@ class Rc7MigrationTest {
 		ClientStorageJsons.ClientGenerationStateFields migrated = ConfigTools.read(state, ClientStorageJsons.ClientGenerationStateFields.class).orElseThrow();
 		assertEquals(List.of("extras"), migrated.selection.enabled);
 		assertEquals("linux", migrated.selection.platform);
+	}
+
+	@Test
+	void rc7OverlayFilesAndTombstonesSurviveIntoCasAndCollection(@TempDir Path temporaryDirectory) throws Exception {
+		String pack = "abc1234";
+		Path game = Files.createDirectories(temporaryDirectory.resolve("game"));
+		Path overlays = Files.createDirectories(game.resolve(StoragePaths.CLIENT_OVERLAYS_DIR));
+		Path legacyDir = Files.createDirectories(overlays.resolve(pack).resolve("config"));
+		byte[] edited = "player edit".getBytes(StandardCharsets.UTF_8);
+		Path legacyFile = Files.write(legacyDir.resolve("edited.txt"), edited);
+		Path legacyTombstones = Files.writeString(overlays.resolve(pack + ".json"), "{\"modpackId\":\"abc1234\",\"deletedPaths\":[\"config/removed.txt\"]}",
+				StandardCharsets.UTF_8);
+
+		ClientStorage storage = TestDataRoot.open(game, temporaryDirectory.resolve("data"));
+
+		String hash = HashUtils.sha1(edited);
+		assertEquals(hash, storage.readOverlayFiles(pack).get("config/edited.txt").sha1);
+		assertEquals(edited.length, storage.readOverlayFiles(pack).get("config/edited.txt").size);
+		assertArrayEquals(edited, Files.readAllBytes(storage.objectFile(hash)));
+		assertEquals(List.of("config/removed.txt"), storage.readOverlayState(pack).deletedPaths);
+		assertFalse(Files.exists(legacyFile));
+		assertFalse(Files.exists(legacyTombstones));
+		assertFalse(Files.exists(overlays.resolve(pack)));
+		ClientOverlaySnapshot before = storage.overlaySnapshot(pack);
+
+		ClientObjectStore.pruneUnreachableObjects(storage);
+		assertTrue(Files.exists(storage.objectFile(hash)));
+		assertEquals(before, storage.overlaySnapshot(pack));
+		assertEquals(before.digest(), storage.overlayDigest(pack));
 	}
 
 	@Test

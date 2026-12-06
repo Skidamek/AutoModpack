@@ -21,6 +21,7 @@ import java.util.function.Consumer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import pl.skidam.automodpack_core.identity.Identity;
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.utils.BoundedFanOut;
@@ -384,7 +385,12 @@ final class ObjectBatch {
 		for (Held object : forced) {
 			try {
 				probe.reached(Step.BEFORE_PUBLISH, object.file);
-				Path parent = VerifiedFileTransfer.publishSealed(object.file, dataLayout.objectFile(object.sha1), object.size, object.sha1);
+				Path parent = VerifiedFileTransfer
+						.publish(VerifiedFileTransfer.Request
+								.of(object.file, dataLayout.objectFile(object.sha1), object.size, object.sha1, VerifiedFileTransfer.How.MOVE,
+										VerifiedFileTransfer.Collision.ALWAYS_REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE)
+								.deferred().sealedSource())
+						.directory();
 				probe.reached(Step.PUBLISHED, dataLayout.objectFile(object.sha1));
 				byDirectory.computeIfAbsent(parent, ignored -> new ArrayList<>()).add(object);
 			} catch (IOException e) {
@@ -401,23 +407,20 @@ final class ObjectBatch {
 				probe.reached(Step.BEFORE_RECORD, target);
 				records.put(target, object.sha1);
 			}
-			try (FileCache cache = FileCache.open(dataLayout.fileCacheFile())) {
-				try {
-					cache.overwriteCacheBatch(records);
-					for (Held object : durable) probe.reached(Step.RECORDED, dataLayout.objectFile(object.sha1));
-				} catch (IOException batchFailure) {
-					// One bad stat must not hide the rest: fall back to the per-object path that isolates it.
-					for (Held object : durable) {
-						try {
-							cache.overwriteCache(dataLayout.objectFile(object.sha1), object.sha1);
-							probe.reached(Step.RECORDED, dataLayout.objectFile(object.sha1));
-						} catch (IOException e) {
-							LOGGER.warn("Could not record cached hash for published CAS object {}; it will be rehashed on next read", object.sha1, e);
-						}
+			FileCache cache = Identity.of(dataLayout.root()).files;
+			try {
+				cache.overwriteCacheBatch(records);
+				for (Held object : durable) probe.reached(Step.RECORDED, dataLayout.objectFile(object.sha1));
+			} catch (IOException batchFailure) {
+				// One bad stat must not hide the rest: fall back to the per-object path that isolates it.
+				for (Held object : durable) {
+					try {
+						cache.overwriteCache(dataLayout.objectFile(object.sha1), object.sha1);
+						probe.reached(Step.RECORDED, dataLayout.objectFile(object.sha1));
+					} catch (IOException e) {
+						LOGGER.warn("Could not record cached hash for published CAS object {}; it will be rehashed on next read", object.sha1, e);
 					}
 				}
-			} catch (IOException e) {
-				LOGGER.warn("Could not open file cache to record {} published CAS objects; they will be rehashed on next read", durable.size(), e);
 			}
 		}
 		for (Held next : pending) discard(next);

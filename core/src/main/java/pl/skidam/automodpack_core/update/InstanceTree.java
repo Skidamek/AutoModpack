@@ -256,11 +256,12 @@ public final class InstanceTree {
 		return value;
 	}
 
-	static InstanceTree observe(ClientStorage storage, Set<Key> extraPaths, FileCache cache) throws IOException {
-		return observe(storage, extraPaths, cache, null);
+	static InstanceTree observe(ClientStorage storage, Set<Key> extraPaths) throws IOException {
+		return observe(storage, extraPaths, null);
 	}
 
-	static InstanceTree observe(ClientStorage storage, Set<Key> extraPaths, FileCache cache, UpdatePlan published) throws IOException {
+	static InstanceTree observe(ClientStorage storage, Set<Key> extraPaths, UpdatePlan published) throws IOException {
+		FileCache cache = storage.identity().files;
 		LiveIdentity identity = observeIdentity(storage);
 		Set<Key> paths = new TreeSet<>(Key.ORDER);
 		paths.addAll(extraPaths);
@@ -278,23 +279,41 @@ public final class InstanceTree {
 			}
 		}
 		// Bulk-walk active/ once when observing live projection rows so Windows avoids per-file CreateFileW opens.
+		// When a committed swap is waiting in active.next/ for the next boot, read its manifest instead of the stale active/.
 		Map<String, FileCache.StatSnapshot> activeSnapshots = null;
+		Map<String, StagedProjection.Row> deferredProjection = null;
 		boolean needsLiveProjection = published == null && paths.stream().anyMatch(key -> key.root() == Root.PROJECTION);
 		if (needsLiveProjection) {
-			activeSnapshots = new HashMap<>();
-			Path activeDir = storage.activeDirectory();
-			if (Files.isDirectory(activeDir, LinkOption.NOFOLLOW_LINKS)) {
-				Map<String, FileCache.StatSnapshot> targetSnapshots = activeSnapshots;
-				FileCache.walkRegularFiles(activeDir, (path, snapshot) -> targetSnapshots.put(LogicalPath.normalize(activeDir.relativize(path).toString()), snapshot));
+			StagedProjection.Manifest deferred = StagedProjection.pendingComplete(storage);
+			if (deferred != null) {
+				deferredProjection = new HashMap<>();
+				for (StagedProjection.Row row : deferred.files()) deferredProjection.put(row.path(), row);
+			} else {
+				activeSnapshots = new HashMap<>();
+				Path activeDir = storage.activeDirectory();
+				if (Files.isDirectory(activeDir, LinkOption.NOFOLLOW_LINKS)) {
+					Map<String, FileCache.StatSnapshot> targetSnapshots = activeSnapshots;
+					FileCache.walkRegularFiles(activeDir, (path, snapshot) -> targetSnapshots.put(LogicalPath.normalize(activeDir.relativize(path).toString()), snapshot));
+				}
 			}
 		}
 		Map<String, Object> objectKeys = new HashMap<>();
 		List<TrackedFile> files = new ArrayList<>();
 		for (Key key : paths) {
+			if (key.root() == Root.OVERLAY) {
+				ClientStorageJsons.ClientFileRefFields ref = storage.readOverlayFiles(key.overlayPackId()).get(key.path());
+				if (ref != null) files.add(new TrackedFile(Root.OVERLAY, key.overlayPackId(), key.path(), ref.sha1, ref.size));
+				continue;
+			}
 			if (key.root() == Root.PROJECTION) {
 				UpdatePlan.FileEdit projected = publishedProjection.get(key.path());
 				if (projected != null) {
 					if (projected.after() != null) files.add(new TrackedFile(Root.PROJECTION, "", key.path(), projected.expectedHash(), projected.expectedSize()));
+					continue;
+				}
+				if (deferredProjection != null) {
+					StagedProjection.Row row = deferredProjection.get(key.path());
+					if (row != null) files.add(new TrackedFile(Root.PROJECTION, "", key.path(), row.sha1(), row.size()));
 					continue;
 				}
 				if (activeSnapshots != null) {

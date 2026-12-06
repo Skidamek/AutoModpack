@@ -304,7 +304,7 @@ public final class GroupManifestValidator {
 		GroupManifest.Group group = manifest.groups().get(groupId);
 		if (group == null || group.alwaysInstalled()) return false;
 		GroupResolution resolution = selection.resolution(groupId);
-		return resolution != null && (resolution.status() == GroupResolution.Status.BLOCKED || resolution.status() == GroupResolution.Status.UNAVAILABLE);
+		return resolution != null && (resolution.status() == GroupSelection.Status.BLOCKED || resolution.status() == GroupSelection.Status.UNAVAILABLE);
 	}
 
 	private static void validateOverlaps(GroupManifest manifest, List<String> errors, PairMemo pairs) {

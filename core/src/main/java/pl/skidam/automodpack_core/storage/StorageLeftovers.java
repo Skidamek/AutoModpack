@@ -50,6 +50,7 @@ public final class StorageLeftovers {
 			"platform-cache.bin",
 			"platform-cache.bin.lock",
 			"host-validators.json",
+			"host-validators.json.lock",
 			"packs",
 			"known-hosts.json",
 			"known-hosts.json.lock",

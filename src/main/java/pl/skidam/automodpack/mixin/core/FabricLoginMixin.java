@@ -6,7 +6,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
-import pl.skidam.automodpack.networking.LoginNetworkingIDs;
+import pl.skidam.automodpack.networking.LoginChannel;
 
 @Pseudo
 @Mixin(targets = "net.fabricmc.fabric.impl.networking.server.ServerLoginNetworkAddon", remap = false)
@@ -20,6 +20,6 @@ public class FabricLoginMixin {
 		Identifier id = packet.payload().id();
 		/*?}*/
 		// Skip Fabric's registration only for AutoModpack channels.
-		if (LoginNetworkingIDs.getByKey(id) == null) original.call(packet);
+		if (LoginChannel.byId(id) == null) original.call(packet);
 	}
 }

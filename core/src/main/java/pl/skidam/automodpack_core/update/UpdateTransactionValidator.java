@@ -11,6 +11,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
+import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.config.TomlConfigs;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
@@ -57,6 +58,7 @@ final class UpdateTransactionValidator {
 				ModpackId.requireValid(transaction.plan().modpackId());
 				if (transaction.plan().plannedClientConfig() == null) throw new IOException("Planned client config is missing");
 				if (drift.overlay()) throw new IOException("Client editable overlay changed after planning");
+				if (transaction.purpose == UpdateTransaction.Purpose.REPAIR) requireSamePinnedIdentity(transaction);
 			}
 			validateFinalState(transaction.plan().files(), transaction.plan().modpackId());
 			validateOperations(transaction, fileCache, sources);
@@ -74,17 +76,38 @@ final class UpdateTransactionValidator {
 		}
 	}
 	MutableInputDrift mutableInputDrift(UpdateTransaction transaction, UpdateJournal.Cursor cursor, FileCache fileCache) throws IOException {
-		if (transaction.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE) return new MutableInputDrift(false, false, false);
-		return new MutableInputDrift(configurationChanged(transaction), selectionChanged(transaction), overlayChanged(transaction, cursor, fileCache));
+		if (transaction.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE || transaction.purpose == UpdateTransaction.Purpose.REPAIR)
+			return new MutableInputDrift(false, false, false);
+		return new MutableInputDrift(configurationChanged(transaction), selectionChanged(transaction), overlayChanged(transaction, cursor));
+	}
+
+	/**
+	 * A repair is only ever allowed to touch files of the generation it was planned against and under the selection the
+	 * player had; a changed pointer or selection is a stale repair, never a repair that switches the pack.
+	 */
+	private void requireSamePinnedIdentity(UpdateTransaction transaction) throws IOException {
+		if (transaction.plan().packTarget() == null) throw new IOException("Repair transaction is missing its pinned generation");
+		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
+		if (active == null || !transaction.plan().modpackId().equals(active.modpackId) || !transaction.plan().packTarget().contentToken().equals(active.contentToken))
+			throw new IOException("Repair target is no longer the active installed generation");
+		SelectedModpackTarget activeTarget;
+		try {
+			activeTarget = new ClientGenerationStore(storage).readActiveTarget(transaction.platform()).orElse(null);
+		} catch (RuntimeException e) {
+			throw new IOException("Active client target is unavailable", e);
+		}
+		if (activeTarget == null) throw new IOException("Active client target is unavailable");
+		if (!activeTarget.packTarget().equals(transaction.plan().packTarget())) throw new IOException("Repair generation changed after planning");
+		if (!activeTarget.selection().intent().equals(transaction.targetIntent())) throw new IOException("Repair selection changed after planning");
 	}
 
 	/**
 	 * The overlay digest holds only until the transaction's own overlay steps may have run; after its first write the
 	 * operations' classification and final-state check own the overlay, so a digest compare would call its own progress drift.
 	 */
-	private boolean overlayChanged(UpdateTransaction transaction, UpdateJournal.Cursor cursor, FileCache fileCache) throws IOException {
+	private boolean overlayChanged(UpdateTransaction transaction, UpdateJournal.Cursor cursor) throws IOException {
 		if (cursor.started()) return false;
-		return !Objects.equals(transaction.overlayDigest, storage.overlayDigest(transaction.plan().modpackId(), fileCache));
+		return !Objects.equals(transaction.overlayDigest, storage.overlayDigest(transaction.plan().modpackId()));
 	}
 
 	private boolean configurationChanged(UpdateTransaction transaction) throws IOException {

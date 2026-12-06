@@ -3,17 +3,21 @@ package pl.skidam.automodpack_core.update;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
+import java.time.Instant;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
+import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
+import pl.skidam.automodpack_core.utils.cache.FileCache;
 
-/** The scan-time storage gate: the mods directory is handed over only from one readable, settled, attached state. */
+/** The scan-time storage gate: the mods directory is handed over only from one complete, readable, attached state. */
 class ProjectionAvailabilityTest {
 	@TempDir
 	Path temporaryDirectory;
@@ -23,8 +27,6 @@ class ProjectionAvailabilityTest {
 		Files.createDirectories(storage.modsDirectory());
 		return storage;
 	}
-
-	// ---- storage gate ----
 
 	@Test
 	void scanTimeHidesTheModsDirectoryWhenNoActiveStateExists() throws Exception {
@@ -48,31 +50,27 @@ class ProjectionAvailabilityTest {
 	}
 
 	@Test
-	void scanTimeRefusesADirtyProjectionAndRecordsTheMarkerItDecidedOn() throws Exception {
+	void scanTimeFinishesAPendingSwapBeforeHandingOverTheModsDirectory() throws Exception {
 		ClientStorage storage = gateStorage();
-		storage.writeActiveState(TestPacks.document(TestPacks.manifest("pack", "config/pack.txt", "pack-file")));
-		Path mods = storage.activePath("mods");
-		Files.createDirectories(mods);
-		Files.writeString(mods.resolve("half.jar"), "jar", StandardCharsets.UTF_8);
-		ProjectionMarker.converging(storage, "tx", List.of());
-		assertNull(ProjectionAvailability.loadableModsDirectory(storage.gameDirectory()));
-		assertTrue(ProjectionAvailability.scan(storage.gameDirectory()).state().dirty());
-		assertNotNull(ProjectionAvailability.stateStanding(storage.gameDirectory()).reason());
-		ProjectionMarker.settled(storage, "tx");
-		assertNull(ProjectionAvailability.stateStanding(storage.gameDirectory()).reason());
-		assertNotNull(ProjectionAvailability.loadableModsDirectory(storage.gameDirectory()));
-		assertFalse(ProjectionAvailability.scan(storage.gameDirectory()).state().dirty());
-	}
-
-	@Test
-	void anUnreadableProjectionStateRefusesEveryGate() throws Exception {
-		ClientStorage storage = gateStorage();
-		storage.writeActiveState(TestPacks.document(TestPacks.manifest("pack", "config/pack.txt", "pack-file")));
-		Files.createDirectories(storage.activePath("mods"));
-		Files.writeString(storage.runtimeFile(), "{not json", StandardCharsets.UTF_8);
-		assertNotNull(ProjectionAvailability.stateStanding(storage.gameDirectory()).reason());
-		assertNull(ProjectionAvailability.loadableModsDirectory(storage.gameDirectory()));
-		assertNull(ProjectionAvailability.scan(storage.gameDirectory()).state());
+		byte[] oldBytes = "old".getBytes(StandardCharsets.UTF_8);
+		String oldHash = UpdateTestFixtures.store(storage, oldBytes);
+		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/old.jar", "mod", false, oldHash, oldBytes.length);
+		storage.writeActiveState(target.document(), target.selection().intent());
+		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
+			assertTrue(new StagedProjection(storage, cache, null).stage(ProjectionTestFixtures.rows(storage, Map.of("mods/old.jar", "old")), StagedProjection.Hooks.NONE).flipped());
+			assertFalse(new StagedProjection(storage, cache, null).stage(ProjectionTestFixtures.rows(storage, Map.of("mods/new.jar", "new bytes")), new StagedProjection.Hooks() {
+				@Override
+				public void beforeFlip(Path activeDirectory) throws FileSystemException {
+					throw new FileSystemException(activeDirectory.toString(), null, "The process cannot access the file because it is being used by another process");
+				}
+			}).flipped());
+		}
+		assertTrue(StagedProjection.hasPending(storage.gameDirectory()));
+		Path mods = ProjectionAvailability.loadableModsDirectory(storage.gameDirectory());
+		assertNotNull(mods);
+		assertTrue(Files.isRegularFile(storage.activePath("mods/new.jar")));
+		assertFalse(Files.exists(storage.activePath("mods/old.jar")));
+		assertFalse(StagedProjection.hasPending(storage.gameDirectory()));
 	}
 
 	@Test
@@ -86,5 +84,40 @@ class ProjectionAvailabilityTest {
 		assertSame(scan, ProjectionAvailability.scan(storage.gameDirectory()));
 		ProjectionAvailability.forget(storage.gameDirectory());
 		assertNull(ProjectionAvailability.scan(storage.gameDirectory()));
+	}
+
+	@Test
+	void aScanOfOneGenerationRelaunchesOnceRecoveryAdoptsAnother() throws Exception {
+		ClientStorage storage = gateStorage();
+		byte[] oldBytes = "old".getBytes(StandardCharsets.UTF_8);
+		String oldHash = UpdateTestFixtures.store(storage, oldBytes);
+		SelectedModpackTarget installed = UpdateTestFixtures.target(storage, "mods/old.jar", "mod", false, oldHash, oldBytes.length);
+		storage.writeActiveState(installed.document(), installed.selection().intent());
+		Files.createDirectories(storage.activePath("mods"));
+		Files.writeString(storage.activePath("mods/old.jar"), "old", StandardCharsets.UTF_8);
+		assertNotNull(ProjectionAvailability.loadableModsDirectory(storage.gameDirectory()));
+
+		byte[] newBytes = "new".getBytes(StandardCharsets.UTF_8);
+		String newHash = UpdateTestFixtures.store(storage, newBytes);
+		SelectedModpackTarget next = CommitCrashFixtures.nextTarget(storage, installed, "mods/new.jar", newHash, newBytes.length, Instant.parse("2026-01-02T00:00:00Z"));
+		storage.writeActiveState(next.document(), next.selection().intent());
+		assertTrue(ProjectionAvailability.mustRelaunch(storage));
+		ProjectionAvailability.forget(storage.gameDirectory());
+		assertFalse(ProjectionAvailability.mustRelaunch(storage));
+	}
+
+	@Test
+	void aRefusedScanRelaunchesOnceTheAdoptedStateIsLoadable() throws Exception {
+		ClientStorage storage = gateStorage();
+		Path mods = storage.activePath("mods");
+		Files.createDirectories(mods);
+		Files.writeString(mods.resolve("restored.jar"), "jar", StandardCharsets.UTF_8);
+		assertNull(ProjectionAvailability.loadableModsDirectory(storage.gameDirectory()));
+		ProjectionAvailability.Scan refused = ProjectionAvailability.scan(storage.gameDirectory());
+		storage.writeActiveState(TestPacks.document(TestPacks.manifest("pack", "config/pack.txt", "pack-file")));
+		assertTrue(ProjectionAvailability.mustRelaunch(storage, refused));
+		// The decision is per boot: once this boot relaunches, the next boot decides from the adopted tree instead.
+		ProjectionAvailability.forget(storage.gameDirectory());
+		assertFalse(ProjectionAvailability.mustRelaunch(storage));
 	}
 }

@@ -1,5 +1,6 @@
 package pl.skidam.automodpack_core.l10n;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -8,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -17,12 +19,23 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+
+import pl.skidam.automodpack_core.change.ChangeSet;
+import pl.skidam.automodpack_core.client.Changelogs;
+import pl.skidam.automodpack_core.client.UpdateType;
+import pl.skidam.automodpack_core.screen.FailureCategory;
+import pl.skidam.automodpack_core.screen.FailureDestination;
+import pl.skidam.automodpack_core.screen.FailureRequest;
+import pl.skidam.automodpack_core.screen.Prompt;
+import pl.skidam.automodpack_core.screen.Prompts;
+import pl.skidam.automodpack_core.update.UpdatePlan;
 
 /**
  * Keeps every shipped prompt catalog a faithful translation of en_us.json: the same regular keys, the same number of
@@ -102,6 +115,96 @@ class PromptCatalogTest {
 		}
 		assertTrue(missing.isEmpty() && interleaved.isEmpty(),
 				() -> locale + ".json plural keys violate CONTRIBUTING.md. Missing: " + missing + ". Families not kept together: " + interleaved);
+	}
+
+	@Test
+	void everyPromptKeyExistsInEnglish() throws IOException {
+		Map<String, String> english = catalog(ENGLISH);
+		Set<String> missing = new TreeSet<>();
+		for (Prompt prompt : samplePrompts()) for (Prompt.Text text : prompt.texts()) if (!english.containsKey(text.key())) missing.add(text.key());
+		assertTrue(missing.isEmpty(), () -> "Prompt keys missing from en_us.json: " + missing);
+	}
+
+	@Test
+	void everyPromptArgumentCountMatchesEnglish() throws IOException {
+		Map<String, String> english = catalog(ENGLISH);
+		Set<String> mismatches = new TreeSet<>();
+		for (Prompt prompt : samplePrompts()) {
+			for (Prompt.Text text : prompt.texts()) {
+				String value = english.get(text.key());
+				if (value == null) continue;
+				int expected = formatArgumentCount(value);
+				int actual = text.args().size();
+				if (expected != actual) mismatches.add(text.key() + " has " + actual + ", en_us has " + expected);
+			}
+		}
+		assertTrue(mismatches.isEmpty(), () -> "Prompt format arguments do not match en_us.json: " + String.join("; ", mismatches));
+	}
+
+	@Test
+	void everyPromptClosesOnAnAnswer() {
+		for (Prompt prompt : samplePrompts()) {
+			Set<String> answers = new TreeSet<>();
+			for (Prompt.ActionRow row : prompt.rows()) for (Prompt.Action action : row.actions()) answers.add(action.answer());
+			assertTrue(answers.contains(prompt.closeAnswer()), () -> prompt.kind() + " has no action for its close answer " + prompt.closeAnswer());
+		}
+	}
+
+	@Test
+	void aCloseAnswerThatIsNotAnActionIsRejected() {
+		Prompt valid = Prompts.offer();
+		assertThrows(IllegalArgumentException.class, () -> new Prompt(valid.kind(), valid.title(), valid.titleTone(), valid.headers(), valid.body(), valid.stack(),
+				valid.fieldHint(), valid.rows(), valid.field(), valid.holdsLogin(), valid.enabledAfterSeconds(), "notAnAnswer", valid.copyText(), valid.fullWidth(),
+				valid.parentAnswers(), valid.returnTarget()));
+	}
+
+	/** Every standard prompt with sample arguments, including every restart branch and title variant. */
+	private static List<Prompt> samplePrompts() {
+		Changelogs changelogs = sampleChangelogs();
+		List<Prompt> prompts = new ArrayList<>();
+		prompts.add(Prompts.offer());
+		prompts.add(Prompts.originChange("pack", "old.example:25565", "new.example:25565"));
+		prompts.add(Prompts.detachedJoin("pack", true));
+		prompts.add(Prompts.detachedJoin("pack", false));
+		prompts.add(Prompts.failure(FailureRequest.of(new IOException("boom"), "automodpack.error.update", FailureCategory.UPDATE, FailureDestination.CURRENT_SCREEN, null)));
+		prompts.add(Prompts.error(FailureRequest.of(new IOException("boom"), "automodpack.error.storage", FailureCategory.STORAGE, FailureDestination.MULTIPLAYER, () -> {})));
+		prompts.add(Prompts.pinMismatch("origin.example:25565", "AA:BB", "CC:DD"));
+		prompts.add(Prompts.fingerprintVerification("AA:BB:CC:DD", "origin.example:25565"));
+		prompts.add(Prompts.skipVerification());
+		prompts.add(Prompts.crossVersion("automodpack.crossVersion.title", List.of("first paragraph", "second paragraph"), true));
+		prompts.add(Prompts.crossVersion("automodpack.crossVersion.contractMismatchTitle", List.of("contract paragraph"), false));
+		for (UpdateType type : UpdateType.values()) prompts.add(Prompts.restart(type, changelogs));
+		return prompts;
+	}
+
+	private static Changelogs sampleChangelogs() {
+		List<String> reasons = Arrays.stream(UpdatePlan.RestartReason.values()).map(Enum::name).toList();
+		return new Changelogs() {
+			@Override
+			public ChangeSet changeSet() {
+				return ChangeSet.of(List.of(change("mods/added.jar", ChangeSet.Kind.ADDED), change("mods/changed.jar", ChangeSet.Kind.MODIFIED), change("mods/removed.jar", ChangeSet.Kind.REMOVED),
+						change("config/kept.toml", ChangeSet.Kind.PRESERVED), change("mods/unsafe.jar", ChangeSet.Kind.UNSAFE)));
+			}
+
+			@Override
+			public List<String> restartReasons() {
+				return reasons;
+			}
+
+			@Override
+			public List<String> restartReasonArgs(String reason) {
+				return "MANUAL_VERSION_SWITCH".equals(reason) ? List.of("1.20.1", "fabric 0.15.0") : List.of();
+			}
+
+			@Override
+			public String latestPatchNotes() {
+				return "Sample patch notes";
+			}
+		};
+	}
+
+	private static ChangeSet.Change change(String path, ChangeSet.Kind kind) {
+		return new ChangeSet.Change(path, kind, List.of(new ChangeSet.Occurrence("sample", path, 1L, null, null, null, null, List.of(), List.of())));
 	}
 
 	private static Path langDirectory() {

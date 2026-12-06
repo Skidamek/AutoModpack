@@ -19,7 +19,7 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.Environment;
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
-import pl.skidam.automodpack_core.loader.FileInspection;
+import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.ModpackLoadRequest;
 import pl.skidam.automodpack_core.loader.ModpackLoadSelection;
@@ -68,9 +68,7 @@ final class ProjectionLoader {
 			PreloadErrors.error(LOGGER, "Not loading the modpack projection because {}", refusal.reason());
 			return;
 		}
-		try (var cache = FileCache.open(storage.fileCacheFile()); var modCache = ModFileCache.open(storage.modCacheFile())) {
-			loadModpackMods(cache, modCache);
-		}
+		loadModpackMods();
 	}
 
 	void loadSelectedActiveProjection() throws Exception {
@@ -92,7 +90,9 @@ final class ProjectionLoader {
 
 	// Load the modpack mods that aren't already present in the standard mods
 	// directory, without requiring a restart.
-	private void loadModpackMods(FileCache cache, ModFileCache modCache) throws Exception {
+	private void loadModpackMods() throws Exception {
+		FileCache cache = storage.identity().files;
+		ModFileCache modCache = storage.identity().mods;
 		if (!Environment.isPrelaunching()) {
 			LOGGER.info("Modpack is already loaded");
 			return;
@@ -108,8 +108,8 @@ final class ProjectionLoader {
 				liveModPaths.add(relative);
 				String hash = cache.getHashOrNull(path);
 				if (hash != null) liveHashes.add(hash);
-				FileInspection.Mod inspected = modCache.getModOrNull(path, cache);
-				if (inspected != null) liveJarIds.add(inspected.IDs());
+				JarFacts inspected = modCache.getModOrNull(path, cache);
+				if (inspected != null) liveJarIds.add(inspected.ids());
 			}
 		} catch (IOException e) {
 			LOGGER.error("Failed to list standard mods directory", e);
@@ -131,7 +131,7 @@ final class ProjectionLoader {
 		List<String> pinnedModIds = currentConfig == null || currentConfig.pinnedModIds == null ? List.of() : currentConfig.pinnedModIds;
 		Path activeModsDirectory = storage.activePath(ModpackPathPolicy.MODS_ROOT).toAbsolutePath().normalize();
 		List<ModpackLoadSelection.Jar> projectionJars = new ArrayList<>();
-		Map<Path, FileInspection.Inspection> inspections = new HashMap<>();
+		Map<Path, JarFacts> inspections = new HashMap<>();
 		if (Files.isDirectory(activeModsDirectory, LinkOption.NOFOLLOW_LINKS)) {
 			try {
 				FileCache.walkRegularFiles(activeModsDirectory, (path, snapshot) -> {
@@ -144,7 +144,7 @@ final class ProjectionLoader {
 					Path jar = storage.activePath(relative);
 					String hash = cache.getImmutableHashCachedOnly(jar, snapshot);
 					if (hash == null) hash = cache.getOrComputeHashEditable(jar, snapshot);
-					FileInspection.Inspection inspection = modCache.getCachedInspectionOrNull(hash, jar);
+					JarFacts inspection = modCache.getCachedFactsOrNull(hash, jar);
 					if (inspection == null) {
 						try {
 							inspection = modCache.inspect(jar, hash, cache);
@@ -156,8 +156,7 @@ final class ProjectionLoader {
 						inspections.put(jar, inspection);
 						ServiceJarIndex.seedKnownServices(jar, inspection.services());
 					}
-					FileInspection.Mod inspected = inspection == null ? null : inspection.metadata();
-					projectionJars.add(new ModpackLoadSelection.Jar(jar, relative, hash, editableActiveModPaths.contains(relative), inspected == null ? Set.of() : inspected.IDs()));
+					projectionJars.add(new ModpackLoadSelection.Jar(jar, relative, hash, editableActiveModPaths.contains(relative), inspection == null ? Set.of() : inspection.ids()));
 				});
 			} catch (IOException e) {
 				LOGGER.error("Failed to list modpack mods directory", e);

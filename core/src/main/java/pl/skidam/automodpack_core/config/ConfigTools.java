@@ -6,10 +6,8 @@ import java.lang.reflect.Modifier;
 import java.lang.reflect.Type;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
-import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -37,8 +35,6 @@ import com.google.gson.annotations.SerializedName;
 
 import pl.skidam.automodpack_core.protocol.ModpackConnectionMode;
 import pl.skidam.automodpack_core.utils.AddressHelpers;
-import pl.skidam.automodpack_core.utils.DurableFiles;
-import pl.skidam.automodpack_core.utils.OsPaths;
 
 public final class ConfigTools {
 	/** The custom JSON shapes registered on {@link #GSON}. */
@@ -95,62 +91,6 @@ public final class ConfigTools {
 	private static JsonElement legacyShapes(JsonElement tree, Consumer<JsonObject> legacyShapes) {
 		if (tree.isJsonObject()) legacyShapes.accept(tree.getAsJsonObject());
 		return tree;
-	}
-
-	/**
-	 * Reads one persisted-but-rebuildable state document: a missing file reads as empty, unusable content (including a
-	 * non-regular path occupying the name) is set aside as evidence and also reads as empty, extra keys are absorbed
-	 * with no log and no rewrite, and only real IO trouble of a regular file propagates. The mapper folds every content
-	 * validation in; the state's owner stays the sole authority on what its document must look like. A failed aside is
-	 * IO trouble, never empty. This leniency is for machine-written state only - user-owned config files take the
-	 * strict {@link #read} path, which never sets anything aside.
-	 */
-	public static <F, S> Optional<S> readState(Path path, Class<F> type, String description, Function<F, S> fromFields) throws IOException {
-		return readPersisted(path, type, description, fromFields, PersistFate.REBUILDABLE);
-	}
-
-	/**
-	 * Reads unique client history (baseline, vault, overlay tombstones, the active pointer): missing still means
-	 * never written, and unusable content fails this boot in place. No aside happens, so the evidence stays where
-	 * the owner wrote it and every later boot keeps failing with the same cause instead of reading the history as
-	 * empty; moving, fixing, or deleting the file is the explicit human decision that unblocks the next boot. Real
-	 * IO trouble of a regular file propagates the same way.
-	 */
-	public static <F, S> Optional<S> readUnique(Path path, Class<F> type, String description, Function<F, S> fromFields) throws IOException {
-		return readPersisted(path, type, description, fromFields, PersistFate.UNIQUE);
-	}
-
-	private enum PersistFate {
-		REBUILDABLE, UNIQUE
-	}
-
-	private static <F, S> Optional<S> readPersisted(Path path, Class<F> type, String description, Function<F, S> fromFields, PersistFate fate) throws IOException {
-		if (!Files.exists(path, LinkOption.NOFOLLOW_LINKS)) return Optional.empty();
-		if (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
-			IOException unusable = new IOException(description + " is not a regular file: " + path);
-			return discardUnusable(path, description, unusable, fate);
-		}
-		try {
-			return Optional.of(fromFields.apply(readDocument(path, type, description)));
-		} catch (CharacterCodingException e) {
-			// Invalid UTF-8 is unusable content, not IO trouble: Files.readString throws it as an IOException, outside the runtime failures below.
-			return discardUnusable(path, description, e, fate);
-		} catch (RuntimeException e) {
-			return discardUnusable(path, description, e, fate);
-		}
-	}
-
-	private static <S> Optional<S> discardUnusable(Path path, String description, Exception cause, PersistFate fate) throws IOException {
-		if (fate == PersistFate.UNIQUE) throw cause instanceof IOException io ? io : new IOException(description + " is unusable; it fails every boot until a human moves, fixes, or deletes it: " + path, cause);
-		DurableFiles.setAside(path, description, cause);
-		return Optional.empty();
-	}
-
-	/** Reads one regular file as JSON without wrapping physical IO in {@link ConfigException}. */
-	private static <T> T readDocument(Path path, Class<T> type, String description) throws IOException {
-		String json = Files.readString(path, StandardCharsets.UTF_8);
-		if (json.isBlank()) throw new ConfigParseException(description + " is empty: " + path);
-		return deserialize(parseTree(json, type), type, GSON);
 	}
 
 	public static <T> T parse(String json, Class<T> type) {
@@ -212,16 +152,6 @@ public final class ConfigTools {
 			}
 		}
 		return Set.copyOf(names);
-	}
-
-	/** Machine-read durable documents serialize compact: nobody hand-edits them, and their bytes are written and re-parsed per apply. */
-	public static void writeAtomicCompact(Path path, Object value) throws IOException {
-		DurableFiles.writeAtomic(path, COMPACT.toJson(value).getBytes(StandardCharsets.UTF_8));
-	}
-
-	public static void writeAtomic(Path path, Object value) throws IOException {
-		OsPaths.requirePublishableConfig(path);
-		DurableFiles.writeAtomic(path, GSON.toJson(value).getBytes(StandardCharsets.UTF_8));
 	}
 
 	private static class ConnectionInfoTypeAdapter implements JsonSerializer<ConnectionJsons.ConnectionInfo>, JsonDeserializer<ConnectionJsons.ConnectionInfo> {

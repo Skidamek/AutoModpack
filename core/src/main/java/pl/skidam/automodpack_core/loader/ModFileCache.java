@@ -24,24 +24,24 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 	private static final Logger LOGGER = LogManager.getLogger(ModFileCache.class);
 	private static final int FORMAT_VERSION = 4;
 
-	public static ModFileCache open(Path path) throws IOException {
-		return open(path, ModFileCache::new, ModFileCache::syncFromDisk);
-	}
-
-	private ModFileCache(Path cacheFile) {
+	public ModFileCache(Path cacheFile) throws IOException {
 		super(cacheFile, "mod metadata");
+		Path parent = this.cacheFile.getParent();
+		if (parent != null) Files.createDirectories(parent);
+		syncFromDisk();
 	}
 
-	public FileInspection.Mod getModOrNull(Path path, FileCache cache) {
+	public JarFacts getModOrNull(Path path, FileCache cache) {
 		try {
-			return inspect(path, cache).metadata();
+			JarFacts facts = inspect(path, cache);
+			return facts.hasMetadata() ? facts : null;
 		} catch (IOException e) {
 			LOGGER.error("Failed to compute mod metadata for path: {}", path, e);
 			return null;
 		}
 	}
 
-	public FileInspection.Inspection getCachedInspectionOrNull(String knownSha1, Path path) {
+	public JarFacts getCachedFactsOrNull(String knownSha1, Path path) {
 		if (knownSha1 == null || !HashUtils.isSha1(knownSha1)) return null;
 		String hash = HashUtils.normalizeSha1(knownSha1);
 		synchronized (lock(hash)) {
@@ -50,15 +50,15 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 		}
 	}
 
-	/** Whether the bytes are a mod jar and the metadata when there is any, from one mount; a service-only jar is a mod without metadata. */
-	public FileInspection.Inspection inspect(Path path, FileCache cache) throws IOException {
+	/** Whether the bytes are a mod jar and the facts when there are any, from one mount; a service-only jar is a mod without metadata. */
+	public JarFacts inspect(Path path, FileCache cache) throws IOException {
 		return inspect(path, null, cache);
 	}
 
-	public FileInspection.Inspection inspect(Path path, String knownSha1, FileCache cache) throws IOException {
+	public JarFacts inspect(Path path, String knownSha1, FileCache cache) throws IOException {
 		Path absPath = path.toAbsolutePath().normalize();
 		String hash = contentHash(absPath, knownSha1, cache);
-		if (hash == null) return new FileInspection.Inspection(false, null, Set.of());
+		if (hash == null) return JarFacts.absent();
 
 		synchronized (lock(hash)) {
 			ModRecord cached = readRecord(hash);
@@ -121,7 +121,7 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 
 	private static void writeModRecord(DataOutputStream out, ModRecord record) throws IOException {
 		out.writeBoolean(record.isMod);
-		writeStringSet(out, record.IDs);
+		writeStringSet(out, record.ids);
 		writeString(out, record.hash);
 		writeString(out, record.version);
 		writeStringSet(out, record.deps);
@@ -143,7 +143,7 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 	private static ModRecord readModRecord(DataInputStream in) throws IOException {
 		ModRecord record = new ModRecord();
 		record.isMod = in.readBoolean();
-		record.IDs = readStringSet(in);
+		record.ids = readStringSet(in);
 		record.hash = readString(in);
 		record.version = readString(in);
 		record.deps = readStringSet(in);
@@ -165,7 +165,7 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 
 	static final class ModRecord {
 		private boolean isMod;
-		private Set<String> IDs;
+		private Set<String> ids;
 		private String hash;
 		private String version;
 		private Set<String> deps;
@@ -181,39 +181,38 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 
 		private ModRecord() {}
 
-		private ModRecord(String contentHash, FileInspection.Inspection inspection) {
-			this(contentHash, inspection, null);
+		private ModRecord(String contentHash, JarFacts facts) {
+			this(contentHash, facts, null);
 		}
 
-		private ModRecord(String contentHash, FileInspection.Inspection inspection, String entryPath) {
+		private ModRecord(String contentHash, JarFacts facts, String entryPath) {
 			hash = contentHash;
 			this.entryPath = entryPath;
-			isMod = inspection.mod();
-			services = inspection.services();
-			compatibleLoaders = inspection.compatibleLoaders();
+			isMod = facts.mod();
+			services = facts.services();
+			compatibleLoaders = facts.compatibleLoaders();
 			environmentFromJarKnown = true;
-			clientPresence = inspection.clientPresence().name();
-			FileInspection.Mod mod = inspection.metadata();
-			if (mod == null) return;
-			IDs = mod.IDs();
-			version = mod.version();
-			deps = mod.deps();
-			nestedMods = mod.nestedMods().stream().map(nested -> new ModRecord(nested.hash(), new FileInspection.Inspection(true, nested, Set.of()),
-					nested.path() == null ? null : LogicalPath.normalize(nested.path().toString()))).collect(Collectors.toSet());
-			id = mod.id();
-			environment = mod.environment().name();
+			clientPresence = facts.clientPresence().name();
+			id = facts.id();
+			if (id == null) return;
+			ids = facts.ids();
+			version = facts.version();
+			deps = facts.deps();
+			nestedMods = facts.nestedMods().stream()
+					.map(nested -> new ModRecord(nested.hash(), nested, nested.path() == null ? null : LogicalPath.normalize(nested.path().toString()))).collect(Collectors.toSet());
+			environment = facts.environment().name();
 		}
 
-		private FileInspection.Inspection at(Path path) {
+		private JarFacts at(Path path) {
 			Set<String> shipped = services == null ? Set.of() : services;
 			Set<String> loaders = compatibleLoaders == null ? Set.of() : compatibleLoaders;
-			if (id == null) return new FileInspection.Inspection(isMod, null, shipped, loaders);
-			Set<String> modIds = IDs == null ? Set.of() : IDs;
+			if (id == null) return JarFacts.absent(isMod, shipped, loaders);
+			Set<String> modIds = ids == null ? Set.of() : ids;
 			Set<String> modDeps = deps == null ? Set.of() : deps;
-			Set<FileInspection.Mod> nested = nestedMods == null
+			Set<JarFacts> nested = nestedMods == null
 					? Set.of()
-					: nestedMods.stream().map(record -> record.at(record.entryPath == null ? null : Path.of(record.entryPath)).metadata()).collect(Collectors.toSet());
-			return new FileInspection.Inspection(true, new FileInspection.Mod(modIds, hash, version, path, modDeps, nested, id, environmentOf(environment), clientPresenceOf(clientPresence)), shipped, loaders);
+					: nestedMods.stream().map(record -> record.at(record.entryPath == null ? null : Path.of(record.entryPath))).collect(Collectors.toSet());
+			return new JarFacts(true, modIds, hash, version, path, modDeps, nested, id, environmentOf(environment), clientPresenceOf(clientPresence), shipped, loaders);
 		}
 	}
 

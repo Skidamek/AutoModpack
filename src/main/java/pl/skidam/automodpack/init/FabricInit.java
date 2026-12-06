@@ -7,7 +7,6 @@ import pl.skidam.automodpack_core.Environment;
 
 /*? if fabric {*/
 import pl.skidam.automodpack.client.ScreenImpl;
-import pl.skidam.automodpack.networking.ModPackets;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 
 
@@ -28,7 +27,6 @@ public class FabricInit {
 			Common.serverInit();
 		} else {
 			ScreenManager.install(new ScreenImpl());
-			ModPackets.registerC2SPackets();
 		}
 
 		LOGGER.debug("AutoModpack launched! took " + (System.currentTimeMillis() - start) + "ms");

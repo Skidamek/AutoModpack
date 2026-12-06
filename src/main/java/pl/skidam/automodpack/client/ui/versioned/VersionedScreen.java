@@ -6,6 +6,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Future;
+import java.util.function.Consumer;
+
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -31,6 +37,7 @@ import net.minecraft.client.gui.components.Renderable;
 import pl.skidam.automodpack.client.ui.widget.DropdownWidget;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
 import pl.skidam.automodpack.client.ui.widget.TextScrollWidget;
+import pl.skidam.automodpack_core.screen.ScreenManager;
 
 /*? if >= 1.21.9 {*/
 import net.minecraft.client.input.KeyEvent;
@@ -60,9 +67,76 @@ import pl.skidam.automodpack_core.utils.ActionAreaLayout;
 import pl.skidam.automodpack_core.utils.UriOpener;
 
 public class VersionedScreen extends Screen {
+	private static final Logger LOGGER = LogManager.getLogger(VersionedScreen.class);
+
+	/** True from {@code removed()} until the next {@code init()}; task deliveries are dropped while it is set. */
+	private boolean closed;
+	private int tasksInFlight;
+
+	/** True while the screen has been removed and not reopened yet; subclasses read it but never change it. */
+	protected final boolean isScreenClosed() {
+		return closed;
+	}
 
 	protected VersionedScreen(Component title) {
 		super(title);
+	}
+
+	/**
+	 * Runs {@code work} off the player thread and delivers its result on the client thread, only while this screen is
+	 * still open. The background work itself always finishes, so a write started just before closing is never lost.
+	 */
+	protected final <T> Future<?> task(Callable<T> work, Consumer<T> onResult) {
+		return task(work, onResult, failure -> LOGGER.error("A screen task failed", failure));
+	}
+
+	/** The error path is only delivered while the screen is open too; a close drops the screen's reaction, not the work. */
+	protected final <T> Future<?> task(Callable<T> work, Consumer<T> onResult, Consumer<Throwable> onError) {
+		tasksInFlight++;
+		try {
+			return ScreenManager.background(() -> {
+				T result;
+				try {
+					result = work.call();
+				} catch (Throwable failure) {
+					deliverTask(() -> onError.accept(failure));
+					return;
+				}
+				deliverTask(() -> onResult.accept(result));
+			});
+		} catch (RuntimeException rejected) {
+			// The executor refused the work, so nothing will ever deliver and clear the counter.
+			tasksInFlight--;
+			throw rejected;
+		}
+	}
+
+	/** True while at least one task started by {@link #task} has not delivered yet; screens use it to stop re-entry. */
+	protected final boolean taskBusy() {
+		return tasksInFlight > 0;
+	}
+
+	/**
+	 * Runs work off the player thread for a controller or helper that has no screen lifecycle of its own. Unlike
+	 * {@link #task}, nobody is waiting on a result: the block owns its own client-thread delivery, and an escaped
+	 * failure is logged instead of disappearing into the executor.
+	 */
+	public static Future<?> backgroundTask(Runnable work) {
+		return ScreenManager.background(() -> {
+			try {
+				work.run();
+			} catch (Throwable failure) {
+				LOGGER.error("A screen background task failed", failure);
+			}
+		});
+	}
+
+	private void deliverTask(Runnable delivery) {
+		ScreenManager.clientThread(() -> {
+			if (tasksInFlight > 0) tasksInFlight--;
+			if (closed) return;
+			delivery.run();
+		});
 	}
 
 	// Vanilla keeps its render list private on every version, so the screen mirrors it to control when widgets draw.
@@ -417,9 +491,17 @@ public class VersionedScreen extends Screen {
 	@Override
 	protected void init() {
 		super.init();
+		// A screen can come back after a temporary replacement, so init reopens a lifecycle removed() had closed.
+		closed = false;
 		// Cleared on re-init so replaced widgets cannot answer for their successors.
 		widgetTooltips.clear();
 		dropdowns.clear();
+	}
+
+	@Override
+	public void removed() {
+		closed = true;
+		super.removed();
 	}
 
 	private void renderTooltips(VersionedMatrices matrices, int mouseX, int mouseY) {

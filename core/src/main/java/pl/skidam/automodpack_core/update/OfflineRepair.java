@@ -1,32 +1,29 @@
 package pl.skidam.automodpack_core.update;
 
 import java.io.IOException;
-import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import pl.skidam.automodpack_core.change.ChangeSet;
+import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.ClientStorageJsons;
-import pl.skidam.automodpack_core.config.ConfigTools;
+import pl.skidam.automodpack_core.config.TomlConfigs;
 import pl.skidam.automodpack_core.modpack.generation.ContentRef;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
-import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
 import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
@@ -34,7 +31,6 @@ import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.HashUtils;
-import pl.skidam.automodpack_core.utils.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /**
@@ -45,9 +41,16 @@ import pl.skidam.automodpack_core.utils.cache.FileCache;
 public final class OfflineRepair {
 	private static final Comparator<EditableResetCandidate> EDITABLE_ORDER = Comparator.comparing(EditableResetCandidate::logicalPath);
 	private final ClientStorage storage;
+	private final UpdateCommit.Probe probe;
 
 	public OfflineRepair(ClientStorage storage) {
+		this(storage, UpdateCommit.Probe.NONE);
+	}
+
+	/** Test seam: runs the repair transaction through a crash probe. */
+	OfflineRepair(ClientStorage storage, UpdateCommit.Probe probe) {
 		this.storage = Objects.requireNonNull(storage, "client storage");
+		this.probe = Objects.requireNonNull(probe, "probe");
 	}
 
 	public enum Place {
@@ -72,13 +75,6 @@ public final class OfflineRepair {
 			forceCopyPaths = Set.copyOf(normalizedForceCopyPaths);
 			protectedModPath = protectedModPath == null ? null : protectedModPath.toAbsolutePath().normalize();
 			pinnedModPaths = Objects.requireNonNull(pinnedModPaths, "pinned mod paths").stream().map(LogicalPath::normalize).collect(Collectors.toUnmodifiableSet());
-		}
-	}
-
-	/** One read of the pinned generation identity; the per-row guards evaluate it instead of re-parsing the durable documents per repaired row. */
-	private record PinnedGeneration(ClientStorageJsons.ClientGenerationStateFields state, SelectedModpackTarget activeTarget) {
-		static PinnedGeneration read(ClientStorage storage, ClientPlatform platform) throws IOException {
-			return new PinnedGeneration(storage.readActiveState(), new ClientGenerationStore(storage).readActiveTarget(platform).orElse(null));
 		}
 	}
 
@@ -142,24 +138,7 @@ public final class OfflineRepair {
 
 	/** Performs a read-only, cache-bypassing inspection. */
 	public Prepared inspect(Request request) throws IOException {
-		try (FileCache fileCache = FileCache.open(storage.fileCacheFile())) {
-			return analyze(request, fileCache).prepared();
-		}
-	}
-
-	/** Resumes a power-interrupted repair from its durable intent, if one exists. */
-	public Optional<Receipt> recover(Request request) throws IOException {
-		return ClientStorageMutation.run(storage, () -> recoverLocked(request));
-	}
-
-	private Optional<Receipt> recoverLocked(Request request) throws IOException {
-		if (!Files.exists(storage.repairJournalFile(), LinkOption.NOFOLLOW_LINKS)) return Optional.empty();
-		try (FileCache fileCache = FileCache.open(storage.fileCacheFile())) {
-			Analysis current = analyze(request, fileCache);
-			ClientStorageJsons.OfflineRepairJournalFields journal = readJournal(current.prepared());
-			if (journal == null) return Optional.empty();
-			return Optional.of(executeJournal(current.prepared(), current, journal, fileCache));
-		}
+		return analyze(request).prepared();
 	}
 
 	/** Repairs every locally repairable non-editable finding and returns a fresh direct-hash receipt. */
@@ -177,200 +156,125 @@ public final class OfflineRepair {
 		Set<String> requestedEditableResets = normalizedSelection(editableResetPaths);
 		Set<String> requestedUnownedMods = normalizedSelection(unownedModPaths);
 		Request request = prepared.request();
-		try (FileCache fileCache = FileCache.open(storage.fileCacheFile())) {
-			Analysis current = analyze(request, fileCache);
-			requireSamePinnedIdentity(prepared, current.prepared());
-			requireSelections(current.prepared(), requestedEditableResets, requestedUnownedMods);
-			ClientStorageJsons.OfflineRepairJournalFields journal = createJournal(current, requestedEditableResets, requestedUnownedMods);
-			ConfigTools.writeAtomic(storage.repairJournalFile(), journal);
-			ClientObjectStore.publishOwnership(storage);
-			return executeJournal(prepared, current, journal, fileCache);
-		}
-	}
-
-	private Receipt executeJournal(Prepared prepared, Analysis current, ClientStorageJsons.OfflineRepairJournalFields journal, FileCache fileCache)
-			throws IOException {
-		PinnedGeneration pinned = PinnedGeneration.read(storage, current.prepared().request().activeTarget().platform());
-		Set<InstanceTree.Key> extra = new TreeSet<>(InstanceTree.Key.ORDER);
-		for (var reset : journal.editableResets) extra.add(new InstanceTree.Key(Root.GAME_DIR, "", reset.logicalPath));
-		for (var mod : journal.unownedMods) extra.add(new InstanceTree.Key(Root.GAME_DIR, "", mod.logicalPath));
-		StateHistory.snapshotIfDirty(storage, extra, ClientStateJournal.Kind.LIVE, prepared.modpackId(), "repair");
-		RepairCounts repaired = repairLocally(current, pinned, fileCache);
-		int resetEdits = resetJournalEditable(current.prepared().request(), journal, pinned, fileCache);
-		int archivedUnowned = archiveJournalUnowned(current.prepared().request(), journal, pinned, fileCache);
-		Prepared after = analyze(current.prepared().request(), fileCache).prepared();
+		Analysis current = analyze(request);
+		requireSamePinnedIdentity(prepared, current.prepared());
+		requireSelections(current.prepared(), requestedEditableResets, requestedUnownedMods);
+		RepairWork work = buildRepair(current, requestedEditableResets, requestedUnownedMods);
+		if (!work.rows().isEmpty()) commitRepair(current, work.rows());
+		Prepared after = analyze(request).prepared();
 		requireSamePinnedIdentity(prepared, after);
-		Files.deleteIfExists(storage.repairJournalFile());
-		StateHistory.snapshotIfDirty(storage, extra, ClientStateJournal.Kind.REPAIR, prepared.modpackId(), "repair");
-		FileTrees.forceDirectory(storage.clientDirectory());
-		ClientObjectStore.publishOwnership(storage);
-		return new Receipt(current.prepared(), after, repaired.casObjects(), repaired.materializedFiles(), resetEdits, archivedUnowned);
+		return new Receipt(current.prepared(), after, work.repairedCasObjects(), work.repairedMaterializedFiles(), work.resetEditableFiles(), work.archivedUnownedMods());
 	}
 
-	private RepairCounts repairLocally(Analysis current, PinnedGeneration pinned, FileCache fileCache) throws IOException {
-		Request request = current.prepared().request();
-		long repairedCas = 0;
-		for (Expected expected : current.expected().values().stream().filter(value -> value.place() == Place.CAS).sorted(Expected.ORDER).toList()) {
+	/** One durable REPAIR transaction: the pinned generation, the plan's exact rows, and the current player choices. */
+	private void commitRepair(Analysis current, List<UpdatePlan.FileEdit> rows) throws IOException {
+		SelectedModpackTarget target = current.prepared().request().activeTarget();
+		ClientConfigJsons.ClientConfigFieldsV3 config = TomlConfigs.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
+				.orElseGet(ClientConfigJsons.ClientConfigFieldsV3::new);
+		UpdatePlan plan = new UpdatePlan(current.prepared().modpackId(), target.packTarget(), rows, config, Set.of(), List.of(), ChangeSet.empty());
+		PlannedAgainst plannedAgainst = new PlannedAgainst(config, target.document().ownershipLedger().toFields());
+		String overlayDigest = storage.overlayDigest(target.manifest().modpackId());
+		UpdateTransaction transaction = UpdateTransaction.createRepair(plan, target, overlayDigest, plannedAgainst);
+		UpdateCommit.Outcome outcome = new UpdateCommit(storage, probe).run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null));
+		if (outcome instanceof UpdateCommit.Deferred deferred)
+			throw new UpdateDeferredException(deferred.transaction().transactionId, deferred.blockedPath(), deferred.message());
+		if (outcome instanceof UpdateCommit.ReplanRequired replan) throw new UpdateReplanRequiredException(replan.blockedPath(), replan.message());
+		if (!(outcome instanceof UpdateCommit.Applied)) throw new IOException("Repair transaction did not apply: " + outcome);
+	}
+
+	private RepairWork buildRepair(Analysis current, Set<String> editableResetPaths, Set<String> unownedModPaths) throws IOException {
+		FileCache fileCache = storage.identity().files;
+		long repairedCas = healCasObjects(current);
+		List<UpdatePlan.FileEdit> rows = new ArrayList<>();
+		long repairedFiles = 0;
+		for (Expected expected : current.expected().values().stream().filter(value -> value.place() != Place.CAS).sorted(Expected.ORDER).toList()) {
 			Observation observation = current.observations().get(expected.path());
 			if (matches(observation, expected.content()) || observation != null && observation.unsupported()) continue;
-			Path source = verifiedSource(current.sources().getOrDefault(expected.content(), List.of()), expected.path(), expected.content(), fileCache);
-			if (source == null) continue;
-			assertPinned(request, pinned);
-			FileTrees.requireNoSymbolicLinkDescendants(storage.objectsDirectory(), expected.path(), "Repair object path");
-			if (VerifiedFileTransfer.copyAtomicImmutable(source, expected.path(), expected.content().size(), expected.content().sha1(), fileCache)) repairedCas++;
+			if (!FileIntegrity.matchesNamed(storage.objectFile(expected.content().sha1()), expected.content().size(), expected.content().sha1(), fileCache)) continue;
+			rows.add(new UpdatePlan.FileEdit(rootOf(expected.place()), expected.logicalPath(), before(observation), content(expected.content()), Boolean.TRUE, null, null, null));
+			repairedFiles++;
 		}
-
-		Analysis withRepairedCas = analyze(request, fileCache);
-		long repairedFiles = 0;
-		boolean projectionRelinked = false;
-		for (Expected expected : withRepairedCas.expected().values().stream().filter(value -> value.place() != Place.CAS).sorted(Expected.ORDER).toList()) {
-			Observation observation = withRepairedCas.observations().get(expected.path());
-			if (matches(observation, expected.content()) || observation != null && observation.unsupported()) continue;
-			Path object = storage.objectFile(expected.content().sha1()).normalize();
-			Observation objectObservation = withRepairedCas.observations().get(object);
-			if (!matches(objectObservation, expected.content())) continue;
-			assertPinned(request, pinned);
-			FileTrees.RootTrust trust = expected.place() == Place.LIVE || expected.place() == Place.GENERATED_COPY ? FileTrees.RootTrust.PLAYER_CONFIGURED : FileTrees.RootTrust.MANAGED;
-			FileTrees.requireNoSymbolicLinkDescendants(expected.root(), expected.path(), "Repair path", trust,
-					trust == FileTrees.RootTrust.PLAYER_CONFIGURED ? storage.playerRedirects() : Set.of());
-			boolean repaired = expected.place() == Place.PROJECTION
-					? VerifiedFileTransfer.linkAtomic(object, expected.path(), expected.content().size(), expected.content().sha1(), fileCache)
-					: VerifiedFileTransfer.copyAtomic(object, expected.path(), expected.content().size(), expected.content().sha1(), fileCache);
-			if (expected.place() == Place.PROJECTION) fileCache.overwriteCache(expected.path(), expected.content().sha1());
-			if (repaired) repairedFiles++;
-			if (repaired && expected.place() == Place.PROJECTION) projectionRelinked = true;
-		}
-		// P5 of ProjectionMarker: re-linking the same projection still changes what a loader that scanned before sees.
-		if (projectionRelinked) ProjectionMarker.touched(storage);
-		return new RepairCounts(repairedCas, repairedFiles);
-	}
-
-	private ClientStorageJsons.OfflineRepairJournalFields createJournal(Analysis analysis, Set<String> editableResetPaths, Set<String> unownedModPaths) throws IOException {
-		ClientStorageJsons.OfflineRepairJournalFields journal = new ClientStorageJsons.OfflineRepairJournalFields();
-		journal.modpackId = analysis.prepared().modpackId();
-		journal.contentToken = analysis.prepared().contentToken();
-		journal.selectionDigest = analysis.prepared().selectionDigest();
-		Map<String, EditableResetCandidate> editable = analysis.prepared().editableResetCandidates().stream()
+		long resets = 0;
+		Map<String, EditableResetCandidate> editable = current.prepared().editableResetCandidates().stream()
 				.collect(Collectors.toMap(EditableResetCandidate::logicalPath, candidate -> candidate));
-		List<ClientStorageJsons.OfflineRepairJournalFields.EditableResetFields> resets = new ArrayList<>();
 		for (String path : editableResetPaths.stream().sorted().toList()) {
 			EditableResetCandidate candidate = editable.get(path);
 			if (candidate == null) throw new IOException("Editable reset selection is stale: " + path);
-			ClientStorageJsons.OfflineRepairJournalFields.EditableResetFields fields = new ClientStorageJsons.OfflineRepairJournalFields.EditableResetFields();
-			fields.logicalPath = candidate.logicalPath();
-			fields.defaultHash = candidate.defaultHash();
-			fields.defaultSize = candidate.defaultSize();
-			fields.currentHash = candidate.currentHash();
-			fields.currentSize = candidate.currentSize();
-			fields.absent = candidate.absent();
-			resets.add(fields);
+			if (!FileIntegrity.matchesNamed(storage.objectFile(candidate.defaultHash()), candidate.defaultSize(), candidate.defaultHash(), fileCache)) continue;
+			rows.add(new UpdatePlan.FileEdit(Root.GAME_DIR, candidate.logicalPath(), before(candidate), content(candidate.defaultHash(), candidate.defaultSize()),
+					Boolean.TRUE, UpdatePlan.PreservationProof.PLAYER_CONSENT, null, null));
+			resets++;
+			UpdatePlan.FileEdit overlayRemoval = overlayRemoval(current, candidate.logicalPath());
+			if (overlayRemoval != null) rows.add(overlayRemoval);
 		}
-		journal.editableResets = List.copyOf(resets);
-		List<ClientStorageJsons.OfflineRepairJournalFields.UnownedModFields> unowned = new ArrayList<>();
-		TreeSet<String> archived = new TreeSet<>(unownedModPaths);
-		archived.addAll(analysis.prepared().ledgerTombstonePaths());
-		for (String path : archived) {
-			Observation observation = analysis.observations().get(storage.gamePath(path).toAbsolutePath().normalize());
-			if (observation == null || observation.unsupported()) throw new IOException("Unowned mod selection is stale: " + path);
-			ClientStorageJsons.OfflineRepairJournalFields.UnownedModFields fields = new ClientStorageJsons.OfflineRepairJournalFields.UnownedModFields();
-			fields.logicalPath = path;
-			fields.objectHash = observation.hash();
-			fields.size = observation.size();
-			unowned.add(fields);
-		}
-		journal.unownedMods = List.copyOf(unowned);
-		return journal;
-	}
-
-	/**
-	 * The durable resume intent, or null when none survives: a journal that cannot be understood is set aside as
-	 * evidence and reads as none, so a torn repair journal can never block the boot. One that answers to another
-	 * repair is stale state and still fails loudly.
-	 */
-	private ClientStorageJsons.OfflineRepairJournalFields readJournal(Prepared prepared) throws IOException {
-		Path path = storage.repairJournalFile();
-		ClientStorageJsons.OfflineRepairJournalFields journal = ConfigTools
-				.readState(path, ClientStorageJsons.OfflineRepairJournalFields.class, "Offline repair journal", OfflineRepair::validatedJournal)
-				.orElse(null);
-		if (journal == null) return null;
-		if (!prepared.modpackId().equals(journal.modpackId) || !prepared.contentToken().equals(journal.contentToken)
-				|| !prepared.selectionDigest().equals(journal.selectionDigest))
-			throw new IOException("Offline repair journal identity is invalid: " + path);
-		return journal;
-	}
-
-	/** The repair journal's content contract; an unusable one is set aside as evidence by every reader. */
-	static ClientStorageJsons.OfflineRepairJournalFields validatedJournal(ClientStorageJsons.OfflineRepairJournalFields fields) {
-		if (fields.schemaVersion != 1 || fields.editableResets == null || fields.unownedMods == null) throw new IllegalArgumentException("Offline repair journal is incomplete");
-		if (fields.editableResets.stream().anyMatch(Objects::isNull) || fields.unownedMods.stream().anyMatch(Objects::isNull))
-			throw new IllegalArgumentException("Offline repair journal contains incomplete rows");
-		List<String> editablePaths = fields.editableResets.stream().map(reset -> LogicalPath.normalize(reset.logicalPath)).toList();
-		List<String> unownedPaths = fields.unownedMods.stream().map(mod -> LogicalPath.normalize(mod.logicalPath)).toList();
-		if (!editablePaths.equals(editablePaths.stream().distinct().sorted().toList()) || !unownedPaths.equals(unownedPaths.stream().distinct().sorted().toList()))
-			throw new IllegalArgumentException("Offline repair journal paths are not canonical");
-		for (var reset : fields.editableResets)
-			new EditableResetCandidate(reset.logicalPath, reset.defaultHash, reset.defaultSize, reset.currentHash, reset.currentSize, reset.absent);
-		for (var mod : fields.unownedMods) {
-			HashUtils.normalizeSha1(mod.objectHash);
-			if (mod.size < 0) throw new IllegalArgumentException("Offline repair journal contains an invalid unowned mod size");
-		}
-		return fields;
-	}
-
-	private int resetJournalEditable(Request request, ClientStorageJsons.OfflineRepairJournalFields journal, PinnedGeneration pinned, FileCache fileCache) throws IOException {
-		int applied = 0;
-		if (journal.editableResets.isEmpty()) return applied;
-		TreeSet<String> tombstones = new TreeSet<>(storage.readOverlayState(journal.modpackId).deletedPaths);
-		for (var fields : journal.editableResets) {
-			Path live = storage.gamePath(fields.logicalPath);
-			Path object = storage.objectFile(fields.defaultHash).normalize();
-			if (!FileIntegrity.matchesNamed(object, fields.defaultSize, fields.defaultHash, fileCache)) throw new IOException("Editable default is unavailable locally: " + fields.logicalPath);
-			boolean alreadyReset = FileIntegrity.matchesNamed(live, fields.defaultSize, fields.defaultHash, fileCache);
-			if (!alreadyReset) {
-				if (fields.absent) {
-					if (Files.exists(live, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Editable file changed after repair was journaled: " + fields.logicalPath);
-				} else if (!FileIntegrity.matches(live, fields.currentSize, fields.currentHash, fileCache)) {
-					throw new IOException("Editable file changed after repair was journaled: " + fields.logicalPath);
-				}
-				assertPinned(request, pinned);
-				if (!fields.absent) {
-					Path drifted = storage.objectFile(fields.currentHash).normalize();
-					if (!FileIntegrity.matchesNamed(drifted, fields.currentSize, fields.currentHash, fileCache))
-						VerifiedFileTransfer.copyAtomicImmutable(live, drifted, fields.currentSize, fields.currentHash, fileCache);
-					FileTrees.requireNoSymbolicLinkDescendants(storage.gameDirectory(), live, "Repair path", FileTrees.RootTrust.PLAYER_CONFIGURED, storage.playerRedirects());
-					VerifiedFileTransfer.copyAtomic(object, live, fields.defaultSize, fields.defaultHash, fileCache);
-					applied++;
-				}
+		long archived = 0;
+		TreeSet<String> unowned = new TreeSet<>(unownedModPaths);
+		unowned.addAll(current.prepared().ledgerTombstonePaths());
+		for (String path : unowned) {
+			Path source = storage.gamePath(path);
+			if (source.toAbsolutePath().normalize().equals(current.prepared().request().protectedModPath()))
+				throw new IOException("The running AutoModpack JAR cannot be archived");
+			Observation observation = current.observations().get(source.toAbsolutePath().normalize());
+			if (observation == null || observation.unsupported()) {
+				if (!Files.exists(source, LinkOption.NOFOLLOW_LINKS)) continue;
+				throw new IOException("Unowned mod selection is stale: " + path);
 			}
-			Files.deleteIfExists(storage.overlayFile(journal.modpackId, fields.logicalPath));
-			tombstones.remove(fields.logicalPath);
+			RecoveredFiles.keepFile(storage, source, path, observation.hash(), observation.size());
+			rows.add(new UpdatePlan.FileEdit(Root.GAME_DIR, path, before(observation), null, Boolean.TRUE, UpdatePlan.PreservationProof.PLAYER_CONSENT, null, null));
+			archived++;
 		}
-		storage.writeOverlayState(journal.modpackId, tombstones);
-		return applied;
+		rows.sort(Comparator.comparingInt((UpdatePlan.FileEdit file) -> file.root().ordinal())
+				.thenComparing(UpdatePlan.FileEdit::overlayPackId).thenComparing(UpdatePlan.FileEdit::relativePath));
+		return new RepairWork(List.copyOf(rows), repairedCas, repairedFiles, resets, archived);
 	}
 
-	private int archiveJournalUnowned(Request request, ClientStorageJsons.OfflineRepairJournalFields journal, PinnedGeneration pinned, FileCache fileCache) throws IOException {
-		int applied = 0;
-		if (journal.unownedMods.isEmpty()) return applied;
-		for (var fields : journal.unownedMods) {
-			Path source = storage.gamePath(fields.logicalPath);
-			if (source.toAbsolutePath().normalize().equals(request.protectedModPath())) throw new IOException("The running AutoModpack JAR cannot be archived");
-			if (!Files.exists(source, LinkOption.NOFOLLOW_LINKS)) {
-				if (!FileIntegrity.matchesNamed(storage.objectFile(fields.objectHash).normalize(), fields.size, fields.objectHash, fileCache))
-					throw new IOException("Journaled unowned mod disappeared before its bytes were captured: " + fields.logicalPath);
-				continue;
+	/** Rebuilds a corrupt CAS object from any other path the analysis hash-proved as the same bytes. */
+	private long healCasObjects(Analysis current) throws IOException {
+		FileCache fileCache = storage.identity().files;
+		long repaired = 0;
+		for (Expected expected : current.expected().values().stream().filter(value -> value.place() == Place.CAS).sorted(Expected.ORDER).toList()) {
+			Observation observation = current.observations().get(expected.path());
+			if (matches(observation, expected.content()) || observation != null && observation.unsupported()) continue;
+			List<Path> candidates = new ArrayList<>();
+			for (Path candidate : current.sources().getOrDefault(expected.content(), List.of())) {
+				if (candidate.equals(expected.path()) || Files.isSymbolicLink(candidate) || !Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) continue;
+				candidates.add(candidate);
 			}
-			FileTrees.requireNoSymbolicLinkDescendants(storage.gameDirectory(), source, "Repair path", FileTrees.RootTrust.PLAYER_CONFIGURED, storage.playerRedirects());
-			if (!FileIntegrity.matches(source, fields.size, fields.objectHash, fileCache)) throw new IOException("Unowned mod changed after repair was journaled: " + fields.logicalPath);
-			assertPinned(request, pinned);
-			Path object = storage.objectFile(fields.objectHash).normalize();
-			if (!FileIntegrity.matchesNamed(object, fields.size, fields.objectHash, fileCache))
-				VerifiedFileTransfer.copyAtomicImmutable(source, object, fields.size, fields.objectHash, fileCache);
-			Files.delete(source);
-			FileTrees.pruneEmptyAncestors(source, storage.gameDirectory());
-			applied++;
+			if (candidates.isEmpty()) continue;
+			Path object = storage.objectFile(expected.content().sha1()).normalize();
+			FileTrees.requireNoSymbolicLinkDescendants(storage.objectsDirectory(), expected.path(), "Repair object path");
+			ClientObjectStore.Acquisition acquisition = ClientObjectStore.acquireVerified(object, expected.content().sha1(), expected.content().size(), candidates, fileCache,
+					ClientObjectStore.CorruptObjectPolicy.KEEP);
+			if (acquisition.evictionFailure() != null) throw acquisition.evictionFailure();
+			if (acquisition.outcome() == ClientObjectStore.Acquisition.Outcome.COPIED) repaired++;
 		}
-		return applied;
+		return repaired;
+	}
+
+	private UpdatePlan.FileEdit overlayRemoval(Analysis current, String logicalPath) throws IOException {
+		ClientStorageJsons.ClientFileRefFields ref = storage.readOverlayFiles(current.prepared().modpackId()).get(logicalPath);
+		if (ref == null) return null;
+		return new UpdatePlan.FileEdit(Root.OVERLAY, logicalPath, new UpdatePlan.Content(ref.sha1, ref.size), null, Boolean.TRUE, null, null, null);
+	}
+
+	private static Root rootOf(Place place) {
+		return place == Place.PROJECTION ? Root.PROJECTION : Root.GAME_DIR;
+	}
+
+	private static UpdatePlan.Content before(Observation observation) {
+		return observation == null || observation.unsupported() ? null : new UpdatePlan.Content(observation.hash(), observation.size());
+	}
+
+	private static UpdatePlan.Content before(EditableResetCandidate candidate) {
+		return candidate.absent() ? null : new UpdatePlan.Content(candidate.currentHash(), candidate.currentSize());
+	}
+
+	private static UpdatePlan.Content content(ContentRef content) {
+		return new UpdatePlan.Content(content.sha1(), content.size());
+	}
+
+	private static UpdatePlan.Content content(String sha1, long size) {
+		return new UpdatePlan.Content(sha1, size);
 	}
 
 	private static Set<String> normalizedSelection(Set<String> paths) {
@@ -385,9 +289,9 @@ public final class OfflineRepair {
 		if (!Set.copyOf(prepared.unownedModPaths()).containsAll(unowned)) throw new IOException("Unowned-mod selection contains a stale path");
 	}
 
-	private Analysis analyze(Request request, FileCache fileCache) throws IOException {
+	private Analysis analyze(Request request) throws IOException {
 		Objects.requireNonNull(request, "repair request");
-		assertPinned(request, PinnedGeneration.read(storage, request.activeTarget().platform()));
+		assertPinned(request);
 		Map<Path, Expected> expected = new LinkedHashMap<>();
 		Map<Path, Observation> observations = new HashMap<>();
 		Map<Object, Observation> observationsByFileKey = new HashMap<>();
@@ -395,34 +299,35 @@ public final class OfflineRepair {
 		String modpackId = request.activeTarget().manifest().modpackId();
 		String contentToken = request.activeTarget().packTarget().contentToken();
 
-		// The state reader validates editable tombstone identity and canonical paths.
+		// The state reader validates editable overlay identity and canonical paths.
 		ClientStorageJsons.ClientOverlayFields overlayState = storage.readOverlayState(modpackId);
-		Map<String, Observation> overlays = inspectOverlay(modpackId, fileCache, observations, observationsByFileKey);
+		Map<String, ClientStorageJsons.ClientFileRefFields> overlays = storage.readOverlayFiles(modpackId);
+		Path projectionRoot = StagedProjection.pendingComplete(storage) != null ? storage.activeNextDirectory() : storage.activeDirectory();
 		for (var item : request.activeTarget().flatTarget().list.stream().sorted(Comparator.comparing(value -> LogicalPath.normalize(value.file))).toList()) {
 			String logicalPath = LogicalPath.normalize(item.file);
 			ContentRef content = new ContentRef(item.sha1, item.size);
 			addExpected(expected, new Expected(Place.CAS, logicalPath, storage.objectsDirectory(), storage.objectFile(content.sha1()).normalize(), content));
-			addExpected(expected, new Expected(Place.PROJECTION, logicalPath, storage.activeDirectory(), storage.activePath(logicalPath), content));
+			addExpected(expected, new Expected(Place.PROJECTION, logicalPath, projectionRoot, projectionRoot.resolve(logicalPath).normalize(), content));
 
 			Path livePath = storage.gamePath(logicalPath);
 			if (item.editable) {
-				Observation live = observe(livePath, storage.gameDirectory(), fileCache, observations, observationsByFileKey);
+				Observation live = observe(livePath, storage.gameDirectory(), observations, observationsByFileKey);
 				if (!matches(live, content))
 					editable.put(logicalPath, new EditableResetCandidate(logicalPath, content.sha1(), content.size(), live == null ? null : live.hash(), live == null ? -1 : live.size(), live == null));
-				Observation overlay = overlays.get(logicalPath);
-				if (overlay != null && !overlay.unsupported())
+				ClientStorageJsons.ClientFileRefFields overlay = overlays.get(logicalPath);
+				if (overlay != null)
 					addExpected(expected,
-							new Expected(Place.CAS, logicalPath, storage.objectsDirectory(), storage.objectFile(overlay.hash()).normalize(), new ContentRef(overlay.hash(), overlay.size())));
+							new Expected(Place.CAS, logicalPath, storage.objectsDirectory(), storage.objectFile(overlay.sha1).normalize(), new ContentRef(overlay.sha1, overlay.size)));
 			} else if (!ModpackPathPolicy.isActiveCanonicalMod(logicalPath) || request.forceCopyPaths().contains(logicalPath)) {
 				addExpected(expected, new Expected(Place.LIVE, logicalPath, storage.gameDirectory(), livePath, content));
 			}
 		}
 
 		String selectionDigest = UpdateTransaction.digest(request.activeTarget().selection().intent());
-		GeneratedCopyState generated = GeneratedCopyState.read(storage, modpackId, contentToken, selectionDigest);
-		if (generated.hasBundle()) {
+		UpdatePlan.NestedCopy generated = storage.activeBundle();
+		if (generated != null) {
 			String logicalPath = ModpackPathPolicy.generatedBundlePath();
-			ContentRef content = new ContentRef(generated.bundleSha1(), generated.bundleSize());
+			ContentRef content = new ContentRef(generated.sha1(), generated.size());
 			addExpected(expected, new Expected(Place.CAS, logicalPath, storage.objectsDirectory(), storage.objectFile(content.sha1()).normalize(), content));
 			Path live = storage.gamePath(logicalPath);
 			addExpected(expected, new Expected(Place.GENERATED_COPY, logicalPath, storage.gameDirectory(), live, content));
@@ -435,10 +340,10 @@ public final class OfflineRepair {
 			String editablePath = LogicalPath.normalize(item.file);
 			if (item.editable && !overlayState.deletedPaths.contains(editablePath) && ModpackPathPolicy.isActiveCanonicalMod(editablePath)) ownedLiveMods.add(editablePath);
 		}
-		List<String> unownedMods = inspectMods(request.protectedModPath(), ownedLiveMods, fileCache, observations, observationsByFileKey).stream()
+		List<String> unownedMods = inspectMods(request.protectedModPath(), ownedLiveMods, observations, observationsByFileKey).stream()
 				.filter(path -> !request.pinnedModPaths().contains(path)).toList();
-		List<String> tombstoned = inspectTombstones(request.activeTarget(), fileCache, observations, observationsByFileKey);
-		for (Expected value : expected.values()) observe(value.path(), value.root(), fileCache, observations, observationsByFileKey);
+		List<String> tombstoned = inspectTombstones(request.activeTarget(), observations, observationsByFileKey);
+		for (Expected value : expected.values()) observe(value.path(), value.root(), observations, observationsByFileKey);
 
 		// Twins recorded under both paths share one Observation, so the distinct view is the honest source list and
 		// direct-hash receipt: one entry per file actually hashed, not one per path that saw the hash.
@@ -463,41 +368,11 @@ public final class OfflineRepair {
 		return new Analysis(prepared, Map.copyOf(expected), Map.copyOf(observations), immutableSources(sources));
 	}
 
-	private Map<String, Observation> inspectOverlay(String modpackId, FileCache fileCache, Map<Path, Observation> observations, Map<Object, Observation> observationsByFileKey) throws IOException {
-		Path root = storage.overlayDirectory(modpackId);
-		if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return Map.of();
-		if (FileTrees.isRedirectingLink(root) || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Client editable overlay root is not a directory: " + root);
-		Map<String, Observation> result = new TreeMap<>();
-		List<Path> ordered = new ArrayList<>();
-		Files.walkFileTree(root, new SimpleFileVisitor<>() {
-			@Override
-			public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) throws IOException {
-				// A junction is a directory to Java and the walk would descend into its target; refuse before that.
-				if (!directory.equals(root) && FileTrees.isRedirectingLink(directory)) throw new IOException("Client editable overlay contains a symbolic link: " + directory);
-				return FileVisitResult.CONTINUE;
-			}
-
-			@Override
-			public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
-				if (FileTrees.isRedirectingLink(file)) throw new IOException("Client editable overlay contains a symbolic link: " + file);
-				if (attributes.isRegularFile()) ordered.add(file);
-				return FileVisitResult.CONTINUE;
-			}
-		});
-		ordered.sort(Comparator.naturalOrder());
-		for (Path path : ordered) {
-			String relative = LogicalPath.normalize(root.relativize(path).toString());
-			Observation observation = observe(path, root, fileCache, observations, observationsByFileKey);
-			if (observation != null) result.put(relative, observation);
-		}
-		return Map.copyOf(result);
-	}
-
 	/**
 	 * Repair applies every tombstone of the active pack, as a first install does: a file the pack once shipped there, byte
 	 * for byte, that it no longer ships. Active mods stay with the unowned-mod archive, whose keep choice is the player's.
 	 */
-	private List<String> inspectTombstones(SelectedModpackTarget target, FileCache fileCache, Map<Path, Observation> observations, Map<Object, Observation> observationsByFileKey)
+	private List<String> inspectTombstones(SelectedModpackTarget target, Map<Path, Observation> observations, Map<Object, Observation> observationsByFileKey)
 			throws IOException {
 		List<String> shipped = target.flatTarget().list.stream().map(item -> item.file).toList();
 		List<String> tombstoned = new ArrayList<>();
@@ -506,14 +381,14 @@ public final class OfflineRepair {
 			if (ModpackPathPolicy.isActiveCanonicalMod(logicalPath) || UpdatePlanner.managedCleanupKey(logicalPath).isEmpty()) continue;
 			Path path = storage.gamePath(logicalPath);
 			if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue;
-			Observation observation = observe(path.toAbsolutePath().normalize(), storage.gameDirectory(), fileCache, observations, observationsByFileKey);
+			Observation observation = observe(path.toAbsolutePath().normalize(), storage.gameDirectory(), observations, observationsByFileKey);
 			if (observation != null && !observation.unsupported() && entry.historicalHashes().contains(new ContentRef(observation.hash(), observation.size())))
 				tombstoned.add(logicalPath);
 		}
 		return List.copyOf(tombstoned);
 	}
 
-	private List<String> inspectMods(Path protectedModPath, Set<String> ownedLiveMods, FileCache fileCache, Map<Path, Observation> observations, Map<Object, Observation> observationsByFileKey) throws IOException {
+	private List<String> inspectMods(Path protectedModPath, Set<String> ownedLiveMods, Map<Path, Observation> observations, Map<Object, Observation> observationsByFileKey) throws IOException {
 		Path root = storage.modsDirectory();
 		if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return List.of();
 		FileTrees.requirePlayerDirectory(root, "Mods path");
@@ -523,14 +398,15 @@ public final class OfflineRepair {
 				if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || FileTrees.isRedirectingLink(path)) continue;
 				Path normalized = path.toAbsolutePath().normalize();
 				String logicalPath = LogicalPath.normalize(storage.gameDirectory().relativize(normalized).toString());
-				observe(normalized, storage.gameDirectory(), fileCache, observations, observationsByFileKey);
+				observe(normalized, storage.gameDirectory(), observations, observationsByFileKey);
 				if (!ownedLiveMods.contains(logicalPath) && !normalized.equals(protectedModPath)) unowned.add(logicalPath);
 			}
 		}
 		return List.copyOf(unowned);
 	}
 
-	private Observation observe(Path path, Path root, FileCache fileCache, Map<Path, Observation> observations, Map<Object, Observation> observationsByFileKey) throws IOException {
+	private Observation observe(Path path, Path root, Map<Path, Observation> observations, Map<Object, Observation> observationsByFileKey) throws IOException {
+		FileCache fileCache = storage.identity().files;
 		Path normalized = path.toAbsolutePath().normalize();
 		if (observations.containsKey(normalized)) return observations.get(normalized);
 		boolean playerRoot = root.toAbsolutePath().normalize().equals(storage.gameDirectory());
@@ -571,28 +447,22 @@ public final class OfflineRepair {
 		}
 	}
 
-	private void assertPinned(Request request, PinnedGeneration pinned) throws IOException {
+	private void assertPinned(Request request) throws IOException {
 		if (Files.exists(storage.transactionFile(), LinkOption.NOFOLLOW_LINKS)) throw new IOException("Cannot repair while an update transaction is active");
 		String modpackId = request.activeTarget().manifest().modpackId();
 		String contentToken = request.activeTarget().packTarget().contentToken();
-		if (pinned.state() == null || !modpackId.equals(pinned.state().modpackId) || !contentToken.equals(pinned.state().contentToken)) throw new IOException("Repair target is no longer the active installed generation");
-		if (pinned.activeTarget() == null) throw new IOException("Active client target is unavailable");
-		if (!pinned.activeTarget().document().equals(request.activeTarget().document()) || !pinned.activeTarget().selection().intent().equals(request.activeTarget().selection().intent()))
+		ClientStorageJsons.ClientGenerationStateFields state = storage.readActiveState();
+		if (state == null || !modpackId.equals(state.modpackId) || !contentToken.equals(state.contentToken))
+			throw new IOException("Repair target is no longer the active installed generation");
+		SelectedModpackTarget active = new ClientGenerationStore(storage).readActiveTarget(request.activeTarget().platform()).orElse(null);
+		if (active == null) throw new IOException("Active client target is unavailable");
+		if (!active.document().equals(request.activeTarget().document()) || !active.selection().intent().equals(request.activeTarget().selection().intent()))
 			throw new IOException("Repair selection changed after preparation");
 	}
 
 	private static void requireSamePinnedIdentity(Prepared expected, Prepared actual) throws IOException {
 		if (!expected.modpackId().equals(actual.modpackId()) || !expected.contentToken().equals(actual.contentToken()) || !expected.selectionDigest().equals(actual.selectionDigest()))
 			throw new IOException("Active repair identity changed after preparation");
-	}
-
-	private static Path verifiedSource(Collection<Path> candidates, Path target, ContentRef content, FileCache fileCache) throws IOException {
-		for (Path candidate : candidates) {
-			if (candidate.equals(target) || !Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(candidate)) continue;
-			String hash = fileCache.hash(candidate);
-			if (content.sha1().equals(hash) && Files.size(candidate) == content.size()) return candidate;
-		}
-		return null;
 	}
 
 	private static void addExpected(Map<Path, Expected> expected, Expected candidate) throws IOException {
@@ -628,5 +498,5 @@ public final class OfflineRepair {
 
 	private record Analysis(Prepared prepared, Map<Path, Expected> expected, Map<Path, Observation> observations, Map<ContentRef, List<Path>> sources) {}
 
-	private record RepairCounts(long casObjects, long materializedFiles) {}
+	private record RepairWork(List<UpdatePlan.FileEdit> rows, long repairedCasObjects, long repairedMaterializedFiles, long resetEditableFiles, long archivedUnownedMods) {}
 }

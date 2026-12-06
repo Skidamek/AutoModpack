@@ -2,7 +2,6 @@ package pl.skidam.automodpack_core.auth;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -12,12 +11,12 @@ import java.util.function.Consumer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.ConnectionJsons;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.utils.AddressHelpers;
+import pl.skidam.automodpack_core.utils.Durable;
 import pl.skidam.automodpack_core.utils.FileLocks;
 
 /** Shared per-user route and client-secret state keyed by modpack identity. */
@@ -27,18 +26,17 @@ public final class ConnectionStore {
 	private ConnectionStore() {}
 
 	public static ConnectionJsons.ConnectionRecordFields read(ClientStorage storage, String modpackId) throws IOException {
-		Path file = file(storage, modpackId);
-		return FileLocks.withLock(storage.connectionLockFile(modpackId), () -> readUnlocked(file));
+		Durable.Rebuildable<ConnectionJsons.ConnectionRecordFields> document = document(storage, modpackId);
+		return FileLocks.withLock(document.lockPath(), () -> document.readUnlocked().orElseGet(ConnectionJsons.ConnectionRecordFields::new));
 	}
 
 	public static void update(ClientStorage storage, String modpackId, Consumer<ConnectionJsons.ConnectionRecordFields> update) throws IOException {
-		Path file = file(storage, modpackId);
-		FileLocks.withLock(storage.connectionLockFile(modpackId), () -> {
-			ConnectionJsons.ConnectionRecordFields fields = readUnlocked(file);
+		Durable.Rebuildable<ConnectionJsons.ConnectionRecordFields> document = document(storage, modpackId);
+		FileLocks.withLock(document.lockPath(), () -> {
+			ConnectionJsons.ConnectionRecordFields fields = document.readUnlocked().orElseGet(ConnectionJsons.ConnectionRecordFields::new);
 			if (fields.secrets == null) fields.secrets = new HashMap<>();
 			update.accept(fields);
-			Files.createDirectories(file.getParent());
-			ConfigTools.writeAtomic(file, fields);
+			document.writeUnlocked(fields);
 			return null;
 		});
 	}
@@ -120,11 +118,14 @@ public final class ConnectionStore {
 		return storage.connectionFile(ModpackId.requireValid(modpackId));
 	}
 
-	private static ConnectionJsons.ConnectionRecordFields readUnlocked(Path file) throws IOException {
-		return ConfigTools.readState(file, ConnectionJsons.ConnectionRecordFields.class, "Connection record", fields -> {
-			if (fields.secrets == null) fields.secrets = new HashMap<>();
-			return fields;
-		}).orElseGet(ConnectionJsons.ConnectionRecordFields::new);
+	private static Durable.Rebuildable<ConnectionJsons.ConnectionRecordFields> document(ClientStorage storage, String modpackId) {
+		Path file = file(storage, modpackId);
+		return Durable.rebuildable(file, ConnectionJsons.ConnectionRecordFields.class, "Connection record", ConnectionStore::normalized,
+				Durable.Options.defaults().withLockPath(storage.connectionLockFile(modpackId)));
 	}
 
+	private static ConnectionJsons.ConnectionRecordFields normalized(ConnectionJsons.ConnectionRecordFields fields) {
+		if (fields.secrets == null) fields.secrets = new HashMap<>();
+		return fields;
+	}
 }

@@ -15,12 +15,12 @@ import pl.skidam.automodpack_core.Environment;
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
+import pl.skidam.automodpack_core.identity.Identity;
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
 import pl.skidam.automodpack_core.modpack.group.ModpackContentType;
 import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
 import pl.skidam.automodpack_core.platforms.FetchManager;
 import pl.skidam.automodpack_core.platforms.ModrinthAPI;
-import pl.skidam.automodpack_core.platforms.PlatformCache;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.GameDirectory;
@@ -30,7 +30,6 @@ import pl.skidam.automodpack_core.update.SelfUpdateSwap;
 import pl.skidam.automodpack_core.utils.DownloadSource;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.SemanticVersion;
-import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 public class SelfUpdater {
 	private static final Logger LOGGER = LogManager.getLogger(SelfUpdater.class);
@@ -215,20 +214,20 @@ public class SelfUpdater {
 			if (!currentJar.getParent().equals(modsDirectory)) throw new IllegalStateException("Loaded AutoModpack JAR is not a direct child of the mods directory");
 			Path targetJar = plannedTarget(modsDirectory, currentJar, automodpack.fileName(), automodpack.SHA1Hash());
 
-			try (PlatformCache platformCache = PlatformCache.open(dataLocation.layout().platformCacheFile()); FileCache fileCache = FileCache.open(dataLocation.layout().fileCacheFile())) {
-				DownloadManager downloadManager = new DownloadManager(0, dataLocation.layout(), dataLocation.stagingDirectory(), new FetchManager(List.of(), platformCache), fileCache);
-				try {
-					// No transport owns a self-update download: end any session a previous in-process pack download
-					// left behind, or the audio layer replays the previous server's track over this screen.
-					WaitingMusic.endRun();
-					ScreenManager.download(downloadManager, "AutoModpack " + automodpack.fileVersion());
-					downloadManager.download(targetJar.getFileName().toString(), automodpack.SHA1Hash(), null, ModpackContentType.MOD,
-							List.of(new DownloadSource(automodpack.downloadUrl(), DownloadSource.Provider.MODRINTH)), automodpack.fileSize(),
-							() -> LOGGER.debug("Downloaded update for AutoModpack."), category -> LOGGER.error("Failed to download update for AutoModpack."));
-					downloadManager.joinAll();
-				} finally {
-					downloadManager.finish();
-				}
+			Identity identity = Identity.of(dataLocation.root());
+			DownloadManager downloadManager = new DownloadManager(0, dataLocation.layout(), dataLocation.stagingDirectory(), new FetchManager(List.of(), identity.platforms),
+					identity.files);
+			try {
+				// No transport owns a self-update download: end any session a previous in-process pack download
+				// left behind, or the audio layer replays the previous server's track over this screen.
+				WaitingMusic.endRun();
+				ScreenManager.download(downloadManager, "AutoModpack " + automodpack.fileVersion());
+				downloadManager.download(targetJar.getFileName().toString(), automodpack.SHA1Hash(), null, ModpackContentType.MOD,
+						List.of(new DownloadSource(automodpack.downloadUrl(), DownloadSource.Provider.MODRINTH)), automodpack.fileSize(),
+						() -> LOGGER.debug("Downloaded update for AutoModpack."), category -> LOGGER.error("Failed to download update for AutoModpack."));
+				downloadManager.joinAll();
+			} finally {
+				downloadManager.finish();
 			}
 
 			Path storeObject = dataLocation.layout().objectFile(automodpack.SHA1Hash());

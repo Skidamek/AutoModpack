@@ -3,6 +3,7 @@ package pl.skidam.automodpack_core.screen;
 import java.awt.GraphicsEnvironment;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Future;
 
 import org.apache.logging.log4j.LogManager;
@@ -26,7 +27,7 @@ public final class ScreenManager {
 	}
 
 	public static void download(DownloadView download, String modpackName) {
-		instance.download(download, modpackName);
+		instance.download(download, modpackName, null);
 	}
 
 	public static void download(DownloadView download, String modpackName, Runnable onCancel) {
@@ -70,27 +71,66 @@ public final class ScreenManager {
 		if (Throwables.findCause(request.cause(), InterruptedException.class) != null) return;
 		String previousScreen = getScreenKind().orElse("none");
 		LOGGER.error("AutoModpack client failure [{}] ({}) on {}", request.category().key(), request.messageKey(), previousScreen, request.cause());
-		instance.failure(request);
+		instance.show(Prompts.failure(request)).thenAccept(answer -> {
+			if (Prompts.RETRY.equals(answer) && request.retryAction() != null) request.retryAction().run();
+		});
+	}
+
+	/** Shows a standard prompt and answers with the selected action id, or the safe close answer on Esc. */
+	public static CompletableFuture<String> show(Prompt prompt) {
+		return instance.show(Objects.requireNonNull(prompt, "prompt"));
 	}
 
 	public static void validation(String fingerprint, String origin, Runnable validated, Runnable canceled) {
-		instance.validation(fingerprint, origin, validated, canceled);
+		instance.show(Prompts.fingerprintVerification(fingerprint, origin)).thenAccept(answer -> {
+			switch (answer) {
+				case Prompts.VERIFY -> {
+					waiting();
+					validated.run();
+				}
+				case Prompts.SKIP -> presentSkip(fingerprint, origin, validated, canceled);
+				default -> canceled.run();
+			}
+		});
+	}
+
+	private static void presentSkip(String fingerprint, String origin, Runnable validated, Runnable canceled) {
+		instance.show(Prompts.skipVerification()).thenAccept(answer -> {
+			if (Prompts.CONFIRM_SKIP.equals(answer)) {
+				waiting();
+				validated.run();
+				return;
+			}
+			validation(fingerprint, origin, validated, canceled);
+		});
 	}
 
 	public static void originChange(String modpackName, String approvedOrigins, String newOrigin, Runnable allowed, Runnable refused) {
-		instance.originChange(modpackName, approvedOrigins, newOrigin, allowed, refused);
+		instance.show(Prompts.originChange(modpackName, approvedOrigins, newOrigin)).thenAccept(answer -> {
+			if (Prompts.ALLOW.equals(answer)) allowed.run();
+			else refused.run();
+		});
 	}
 
 	public static void detachedJoin(String modpackName, boolean headMatchesActive, Runnable continueJoin, Runnable syncNow) {
-		instance.detachedJoin(modpackName, headMatchesActive, continueJoin, syncNow);
+		instance.show(Prompts.detachedJoin(modpackName, headMatchesActive)).thenAccept(answer -> {
+			if (Prompts.SYNC_NOW.equals(answer)) syncNow.run();
+			else continueJoin.run();
+		});
 	}
 
 	public static void modpackOffer(Runnable syncModpack, Runnable joinWithout, Runnable cancel) {
-		instance.modpackOffer(syncModpack, joinWithout, cancel);
+		instance.show(Prompts.offer()).thenAccept(answer -> {
+			switch (answer) {
+				case Prompts.JOIN_WITHOUT -> joinWithout.run();
+				case Prompts.SYNC_MODPACK -> syncModpack.run();
+				default -> cancel.run();
+			}
+		});
 	}
 
 	public static void waiting() {
-		instance.waiting();
+		instance.waiting(null);
 	}
 
 	/** Runs a task on the client thread; headless adapters run it inline. */
@@ -116,7 +156,7 @@ public final class ScreenManager {
 	}
 
 	public static boolean hasScreen() {
-		return instance.hasScreen();
+		return instance.getScreenKind().isPresent();
 	}
 
 	public static Optional<String> getScreenKind() {

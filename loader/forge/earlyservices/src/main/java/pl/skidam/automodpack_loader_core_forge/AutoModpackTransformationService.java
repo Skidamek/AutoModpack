@@ -26,7 +26,7 @@ import pl.skidam.automodpack_loader_core_modlauncher.ModuleClassLoaderAccess;
  */
 public class AutoModpackTransformationService extends GenerationTransformationService {
 
-	static final String NAME = "automodpack_early_services";
+	static final String NAME = ForgeEarlyServiceGeneration.ARGUMENT_PREFIX;
 
 	@Override
 	public String name() {

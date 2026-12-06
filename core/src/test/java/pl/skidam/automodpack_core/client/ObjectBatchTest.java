@@ -45,7 +45,7 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 			assertNull(task.partialFile, "the batch owns the slice directory once the object is held");
 		}
 		assertEquals(objects.size(), batch.size());
-		try (FileCache cache = FileCache.open(layout.fileCacheFile())) {
+		try (FileCache cache = new FileCache(layout.fileCacheFile())) {
 			for (byte[] data : objects) {
 				String sha1 = HashUtils.sha1(data);
 				assertFalse(Files.exists(layout.objectFile(sha1)), "nothing that reads the store can see an object before its sync");
@@ -56,7 +56,7 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 		assertEquals(List.of(), batch.flush());
 
 		assertEquals(0, batch.size());
-		try (FileCache cache = FileCache.open(layout.fileCacheFile())) {
+		try (FileCache cache = new FileCache(layout.fileCacheFile())) {
 			for (byte[] data : objects) {
 				String sha1 = HashUtils.sha1(data);
 				assertArrayEquals(data, Files.readAllBytes(layout.objectFile(sha1)));
@@ -88,7 +88,7 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 		assertFalse(Files.exists(layout.objectFile(intactSha1)), "adoption holds for this run's batch instead of publishing on its own");
 		assertEquals(1, next.size());
 		assertEquals(List.of(), next.flush());
-		try (FileCache cache = FileCache.open(layout.fileCacheFile())) {
+		try (FileCache cache = new FileCache(layout.fileCacheFile())) {
 			assertArrayEquals(intact, Files.readAllBytes(layout.objectFile(intactSha1)));
 			assertTrue(cache.matchesImmutable(layout.objectFile(intactSha1), intact.length, intactSha1));
 		}
@@ -238,7 +238,7 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 				}
 			}
 			ObjectBatch restarted = new ObjectBatch(layout);
-			try (FileCache cache = FileCache.open(layout.fileCacheFile())) {
+			try (FileCache cache = new FileCache(layout.fileCacheFile())) {
 				for (byte[] bytes : contents) {
 					assertFalse(restarted.adoptHeld(objectTask(bytes)), "torn held bytes cannot become a trusted object");
 					stage(restarted, bytes);
@@ -264,7 +264,7 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 		ImmutableFiles.protectAndForce(held);
 		assertFalse(Files.exists(layout.objectFile(sha1)), "sealing is not publication");
 		ObjectBatch restartedBatch = new ObjectBatch(layout);
-		try (FileCache cache = FileCache.open(layout.fileCacheFile())) {
+		try (FileCache cache = new FileCache(layout.fileCacheFile())) {
 			assertTrue(restartedBatch.adoptHeld(objectTask(sha1, data.length)), "durable held bytes need no redownload");
 			assertEquals(List.of(), restartedBatch.flush(), "the adopted object reached the store");
 			assertPublished(layout, sha1, data, cache);
@@ -288,7 +288,7 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 		Path partial = stagePartial(batch, task, data);
 		Object tileKey = c.movedTile() ? Files.readAttributes(PartialResume.sliceFile(partial, 0), "basic:fileKey").get("fileKey") : null;
 
-		try (FileCache cache = FileCache.open(layout.fileCacheFile())) {
+		try (FileCache cache = new FileCache(layout.fileCacheFile())) {
 			assertTrue(batch.promote(task, partial));
 			assertEquals(List.of(), batch.flush(), "the held object reached the store");
 			assertPublished(layout, sha1, data, cache);
@@ -316,7 +316,7 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 			try (OutputStream out = PartialResume.writer(partial, size, from)) {
 				out.write(data, (int) from, size - (int) from);
 			}
-			try (FileCache cache = FileCache.open(layout.fileCacheFile())) {
+			try (FileCache cache = new FileCache(layout.fileCacheFile())) {
 				assertTrue(batch.promote(task, partial), "size " + size);
 				assertEquals(List.of(), batch.flush(), "the held object reached the store");
 				assertPublished(layout, sha1, data, cache);
@@ -385,7 +385,7 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 		if (c.state() == StoreState.MATCHING) ImmutableFiles.protect(object);
 		QueuedDownload task = objectTask(sha1, data.length);
 		Path partial = stagePartial(batch, task, data);
-		try (FileCache cache = FileCache.open(layout.fileCacheFile())) {
+		try (FileCache cache = new FileCache(layout.fileCacheFile())) {
 			assertTrue(batch.promote(task, partial));
 			assertEquals(List.of(), batch.flush(), "the held object reached the store");
 			assertPublished(layout, sha1, data, cache);
@@ -399,7 +399,7 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 		String sha1 = HashUtils.sha1(new byte[0]);
 		QueuedDownload task = objectTask(sha1, 0);
 		Path partial = batch.preparePartial(task);
-		try (FileCache cache = FileCache.open(layout.fileCacheFile())) {
+		try (FileCache cache = new FileCache(layout.fileCacheFile())) {
 			assertTrue(batch.promote(task, partial));
 			assertEquals(List.of(), batch.flush(), "the held object reached the store");
 			assertPublished(layout, sha1, new byte[0], cache);

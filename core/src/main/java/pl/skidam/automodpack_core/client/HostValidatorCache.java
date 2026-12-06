@@ -2,8 +2,6 @@ package pl.skidam.automodpack_core.client;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -12,12 +10,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import com.google.gson.reflect.TypeToken;
-
-import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.utils.AddressHelpers;
-import pl.skidam.automodpack_core.utils.DurableFiles;
+import pl.skidam.automodpack_core.utils.Durable;
 
 /**
  * Persists each host's own ETag per reserved document, so foreign hosts whose ETags are not our sha1 (buckets, static
@@ -35,9 +30,11 @@ public final class HostValidatorCache {
 
 	private final Path file;
 	private final Map<String, String> entries;
+	private final Durable.Rebuildable<Map<String, String>> document;
 
-	private HostValidatorCache(Path file, Map<String, String> entries) {
+	private HostValidatorCache(Path file, Durable.Rebuildable<Map<String, String>> document, Map<String, String> entries) {
 		this.file = file;
+		this.document = document;
 		this.entries = entries;
 	}
 
@@ -54,22 +51,32 @@ public final class HostValidatorCache {
 
 	private static HostValidatorCache loadFromDisk(Path file) {
 		Map<String, String> entries = new LinkedHashMap<>();
-		if (Files.isRegularFile(file)) {
-			try {
-				String json = Files.readString(file);
-				ConfigTools.GSON.<Map<String, String>>fromJson(json, new TypeToken<LinkedHashMap<String, String>>() {
-				}.getType())
-						.forEach(entries::put);
-			} catch (IOException | RuntimeException e) {
-				try {
-					DurableFiles.discard(file);
-				} catch (IOException discardFailure) {
-					e.addSuppressed(discardFailure);
-				}
-				LOGGER.warn("Cannot read the host validator cache {}; conditionals fall back to sha1-only", file.getFileName(), e);
-			}
+		Durable.Rebuildable<Map<String, String>> document = document(file);
+		try {
+			document.read().ifPresent(entries::putAll);
+		} catch (IOException e) {
+			LOGGER.warn("Cannot read the host validator cache {}; conditionals fall back to sha1-only", file.getFileName(), e);
 		}
-		return new HostValidatorCache(file, entries);
+		return new HostValidatorCache(file, document, entries);
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Durable.Rebuildable<Map<String, String>> document(Path file) {
+		return Durable.rebuildable(file, (Class<Map<String, String>>) (Class<?>) Map.class, "Host validator cache", HostValidatorCache::normalized);
+	}
+
+	private static Map<String, String> normalized(Map<String, String> entries) {
+		if (entries == null) return new LinkedHashMap<>();
+		Map<String, String> normalized = new LinkedHashMap<>();
+		for (Map.Entry<?, ?> entry : entries.entrySet()) {
+			Object key = entry.getKey();
+			Object value = entry.getValue();
+			// Raw Map parsing turns JSON numbers and objects into Double and LinkedTreeMap: reject before any String cast so
+			// the corrupt document is set aside instead of failing a reader with a ClassCastException.
+			if (!(key instanceof String) || !(value instanceof String)) throw new IllegalArgumentException("Host validator cache entry is not a string pair");
+			normalized.put((String) key, (String) value);
+		}
+		return normalized;
 	}
 
 	/** The cached raw ETag for one document on one endpoint, null when none; the value includes its quotes and replays verbatim. */
@@ -92,8 +99,7 @@ public final class HostValidatorCache {
 			}
 		}
 		try {
-			Files.createDirectories(file.getParent());
-			DurableFiles.writeAtomic(file, ConfigTools.GSON.toJson(entries).getBytes(StandardCharsets.UTF_8));
+			document.write(new LinkedHashMap<>(entries));
 		} catch (IOException e) {
 			// A cache that cannot persist costs only the optimization: the next sync fetches unconditionally.
 			LOGGER.warn("Cannot persist the host validator cache {}", file.getFileName(), e);

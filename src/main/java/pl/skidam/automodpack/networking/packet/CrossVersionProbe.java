@@ -16,7 +16,6 @@ import net.minecraft.client.gui.screens.DisconnectedScreen;
 import net.minecraft.client.gui.screens.Screen;
 
 import pl.skidam.automodpack.client.ScreenImpl;
-import pl.skidam.automodpack.client.ui.screen.MessageScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.networking.ModPackets;
 import pl.skidam.automodpack_core.Environment;
@@ -38,6 +37,7 @@ import pl.skidam.automodpack_core.protocol.UnauthorizedException;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
+import pl.skidam.automodpack_core.screen.Prompts;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.update.ClientStorage;
@@ -139,7 +139,7 @@ public final class CrossVersionProbe {
 		if (ad.v != WireJsons.WIRE_CONTRACT_VERSION) {
 			String targetVersion = ad.amVersion == null || ad.amVersion.isBlank() ? "the server's version" : ad.amVersion;
 			List<String> paragraphs = List.of(VersionedText.str("automodpack.crossVersion.contractMismatch", ad.v, targetVersion));
-			ScreenManager.clientThread(() -> ScreenImpl.setScreen(MessageScreen.crossVersion(originalDisconnectScreen, "automodpack.crossVersion.contractMismatchTitle", paragraphs, null)));
+			ScreenManager.show(Prompts.crossVersion("automodpack.crossVersion.contractMismatchTitle", paragraphs, false)).thenAccept(answer -> ScreenImpl.setScreen(originalDisconnectScreen));
 			return;
 		}
 
@@ -192,7 +192,10 @@ public final class CrossVersionProbe {
 		}
 
 		Runnable switchAction = onSwitch;
-		ScreenManager.clientThread(() -> ScreenImpl.setScreen(MessageScreen.crossVersion(originalDisconnectScreen, paragraphs, switchAction)));
+		ScreenManager.show(Prompts.crossVersion("automodpack.crossVersion.title", paragraphs, switchAction != null)).thenAccept(answer -> {
+			if (Prompts.SWITCH.equals(answer) && switchAction != null) switchAction.run();
+			else ScreenImpl.setScreen(originalDisconnectScreen);
+		});
 	}
 
 	private static void trySameVersionInstall(ModPackets.ConnectionAttempt attempt, WireJsons.AdvertiseFields ad) {
@@ -204,7 +207,7 @@ public final class CrossVersionProbe {
 			}
 			ClientStorage storage = ClientStorage.open(GameDirectory.current());
 			Secrets.Secret storedSecret = ModpackId.isValid(ad.pack.id) ? ConnectionStore.getClientSecret(storage, ad.pack.id, attempt.origin()) : null;
-			JoinAdapter.reconcile(null, connectionInfo, storedSecret, storage, ad.require, false).whenComplete((response, error) -> {
+			JoinAdapter.reconcile(null, connectionInfo, storedSecret, storage, ad.require).whenComplete((response, error) -> {
 				if (error != null) {
 					Throwable cause = Throwables.unwrap(error);
 					if (Throwables.findCause(cause, UnauthorizedException.class) != null) {

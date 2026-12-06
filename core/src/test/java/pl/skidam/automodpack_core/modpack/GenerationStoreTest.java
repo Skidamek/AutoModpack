@@ -42,8 +42,7 @@ import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
-import pl.skidam.automodpack_core.modpack.group.GroupSelectionResolver;
-import pl.skidam.automodpack_core.modpack.group.SelectedTreeComposer;
+import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
@@ -107,8 +106,7 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		ContentTree tree = ContentTree.fromManifest(publication.manifest());
 		assertEquals(2, tree.size());
 		assertEquals(Set.of(performanceHash, fantasyHash), tree.objectHashes());
-		var performance = SelectedTreeComposer.compose(publication.manifest(),
-				GroupSelectionResolver.resolve(publication.manifest(), SelectionIntent.ofEnabled(Set.of("performance")), ClientPlatform.LINUX));
+		var performance = SelectedModpackTarget.compose(publication.manifest(), SelectionIntent.ofEnabled(Set.of("performance")), ClientPlatform.LINUX);
 		assertEquals(performanceHash, performance.list.iterator().next().sha1);
 		assertNotEquals(ContentTree.tokenOf(TestPacks.manifest("only", "config/example.txt", performanceText)), publication.entry().contentToken());
 		ContentTree replayed = Journal.open(tempDir.resolve("state").resolve("journal.jsonl")).treeAt(publication.entry().seq());

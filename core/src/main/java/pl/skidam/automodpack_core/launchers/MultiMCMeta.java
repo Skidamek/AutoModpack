@@ -14,8 +14,8 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import pl.skidam.automodpack_core.Environment;
-import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper.Axis;
+import pl.skidam.automodpack_core.utils.Durable;
 
 // MultiMC and forks like Prism and forks of forks like Fjord etc.
 final class MultiMCMeta implements LauncherAdapter {
@@ -77,7 +77,7 @@ final class MultiMCMeta implements LauncherAdapter {
 		if (axes.contains(Axis.GAME_VERSION) || axes.contains(Axis.LOADER_TYPE)) changed |= removeDependencyOnlyComponents(json);
 		if (changed) {
 			waitForLauncherWriteWindow(mmcPackPath);
-			ConfigTools.writeAtomic(mmcPackPath, json);
+			Durable.rebuildable(mmcPackPath, JsonObject.class, "MultiMC/Prism launcher metadata").writeUnlocked(json);
 			LOGGER.info("MultiMC/Prism: switched launcher metadata to {} {} {}", targetLoader, targetLoaderVersion, targetMcVersion);
 		}
 		JsonObject persisted = LauncherVersionSwapper.readJsonStrict(mmcPackPath);

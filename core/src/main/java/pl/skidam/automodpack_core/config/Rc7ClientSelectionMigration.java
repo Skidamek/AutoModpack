@@ -23,6 +23,7 @@ import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
+import pl.skidam.automodpack_core.utils.Durable;
 
 public final class Rc7ClientSelectionMigration {
 	public interface PolicyLookup {
@@ -44,7 +45,7 @@ public final class Rc7ClientSelectionMigration {
 	public static void migrateActiveState(Path file, PolicyLookup policies) throws IOException {
 		JsonObject document = readObject(file);
 		if (document == null || !activeState(document, policies)) return;
-		ConfigTools.writeAtomic(file, document);
+		Durable.rebuildable(file, JsonObject.class, "rc.7 client active state").writeUnlocked(document);
 		LOGGER.info("Migrated legacy rc.7 client active state to the current shape: {}", file);
 	}
 
@@ -73,7 +74,7 @@ public final class Rc7ClientSelectionMigration {
 			}
 		}
 		migrated.selections = new LinkedHashMap<>(new TreeMap<>(migrated.selections));
-		ConfigTools.writeAtomic(file, migrated);
+		Durable.rebuildable(file, SelectionJsons.ClientSelectionStoreFields.class, "rc.7 client group selections").writeUnlocked(migrated);
 		LOGGER.info("Migrated legacy rc.7 client group selections: {}", file);
 	}
 

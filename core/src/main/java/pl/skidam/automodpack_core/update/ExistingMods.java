@@ -14,7 +14,7 @@ import java.util.stream.Stream;
 
 import pl.skidam.automodpack_core.Environment;
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
-import pl.skidam.automodpack_core.loader.FileInspection;
+import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.PinnedMods;
 import pl.skidam.automodpack_core.modpack.group.LogicalPath;
@@ -55,14 +55,16 @@ public record ExistingMods(boolean keepExisting, Set<String> archived) {
 		TreeSet<String> observed = new TreeSet<>();
 		ClientConfigJsons.ClientConfigFieldsV3 currentConfig = storage.clientConfig().current();
 		Set<String> listedPins = PinnedMods.index(currentConfig == null ? List.of() : currentConfig.pinnedModIds);
-		try (var cache = FileCache.open(storage.fileCacheFile()); var modCache = ModFileCache.open(storage.modCacheFile()); Stream<Path> stream = Files.list(modsDirectory)) {
+		FileCache cache = storage.identity().files;
+		ModFileCache modCache = storage.identity().mods;
+		try (Stream<Path> stream = Files.list(modsDirectory)) {
 			for (Path path : stream.toList()) {
 				if (FileTrees.isRedirectingLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue;
 				Path normalized = path.toAbsolutePath().normalize();
 				if (loadedMod != null && normalized.equals(loadedMod)) continue;
 				if (!listedPins.isEmpty()) {
-					FileInspection.Mod inspected = modCache.getModOrNull(normalized, cache);
-					if (inspected != null && PinnedMods.matches(listedPins, inspected.IDs())) continue;
+					JarFacts inspected = modCache.getModOrNull(normalized, cache);
+					if (inspected != null && PinnedMods.matches(listedPins, inspected.ids())) continue;
 				}
 				observed.add(LogicalPath.normalize(storage.gameDirectory().relativize(normalized).toString()));
 			}

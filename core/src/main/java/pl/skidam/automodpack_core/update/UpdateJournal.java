@@ -14,6 +14,7 @@ import java.util.UUID;
 import java.util.function.Function;
 
 import pl.skidam.automodpack_core.config.ConfigTools;
+import pl.skidam.automodpack_core.utils.Durable;
 import pl.skidam.automodpack_core.utils.DurableFiles;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.JsonLines;
@@ -28,12 +29,14 @@ public final class UpdateJournal {
 	private static final int PHASE_RECORD_SCHEMA_VERSION = 1;
 	private static final String QUARANTINE_PREFIX = "update-transaction.stuck-";
 	private final Path file;
+	private final Durable.Journal<PhaseRecord> journal;
 	public UpdateJournal(ClientStorage storage) {
 		this(storage.transactionFile());
 	}
 
 	public UpdateJournal(Path file) {
 		this.file = Objects.requireNonNull(file, "file");
+		this.journal = Durable.journal(file, PhaseRecord.class, DESCRIPTION);
 	}
 
 	public Path file() {
@@ -50,16 +53,16 @@ public final class UpdateJournal {
 			return phase.ordinal() >= UpdateTransaction.Phase.PREPARING.ordinal();
 		}
 
-		/** Whether the projection convergence may have begun, which proves every live operation landed: PROJECTED is persisted before its first write. */
+		/** Whether the projection stage may have begun, which proves every live operation landed: LIVE_APPLIED is persisted before its first write. */
 		public boolean published() {
-			return phase.ordinal() >= UpdateTransaction.Phase.PROJECTED.ordinal();
+			return phase.ordinal() >= UpdateTransaction.Phase.LIVE_APPLIED.ordinal();
 		}
 	}
 	/** The canonical reader: unusable content is set aside as evidence and reads as no pending update, while physical IO propagates. */
 	public Cursor read() throws IOException {
 		try {
 			requireRegularOrAbsent();
-			return observed(JsonLines.read(file, DESCRIPTION, parser(), true));
+			return observed(journal.read(parser()));
 		} catch (JsonLines.UnusableContentException unusable) {
 			DurableFiles.setAside(file, DESCRIPTION, unusable);
 			return null;
@@ -72,10 +75,33 @@ public final class UpdateJournal {
 	public Cursor observe() throws IOException {
 		try {
 			requireRegularOrAbsent();
-			return observed(JsonLines.readIgnoringTornTail(file, DESCRIPTION, parser()));
+			return observed(journal.observe(parser()));
 		} catch (JsonLines.UnusableContentException unusable) {
 			DurableFiles.setAside(file, DESCRIPTION, unusable);
 			return null;
+		} catch (NoSuchFileException retired) {
+			return null;
+		}
+	}
+
+	/** The root of an in-flight transaction's sources and destinations; a journal it cannot read throws. */
+	static GcRoot root(ClientStorage storage) {
+		UpdateJournal journal = new UpdateJournal(storage);
+		return retained -> {
+			Cursor pending = journal.readForCollection();
+			if (pending == null) return;
+			for (UpdatePlan.FileEdit file : pending.transaction().plan().files()) {
+				if (file.after() != null) retained.optional(file.after().sha1(), file.after().size(), "in-flight transaction destination");
+				if (file.before() != null && file.beforeKnown()) retained.optional(file.before().sha1(), file.before().size(), "in-flight transaction source");
+			}
+		};
+	}
+
+	/** GC's journal reader: it never sets a damaged journal aside, because a sweep that cannot read the pending plan must refuse. */
+	private Cursor readForCollection() throws IOException {
+		requireRegularOrAbsent();
+		try {
+			return observed(journal.readWithoutAside(parser()));
 		} catch (NoSuchFileException retired) {
 			return null;
 		}
@@ -85,7 +111,7 @@ public final class UpdateJournal {
 	public Cursor readWithoutRepair() throws IOException {
 		try {
 			requireRegularOrAbsent();
-			return observed(JsonLines.readIgnoringTornTail(file, DESCRIPTION, parser()));
+			return observed(journal.observeWithoutAside(parser()));
 		} catch (NoSuchFileException retired) {
 			return null;
 		}
@@ -105,7 +131,7 @@ public final class UpdateJournal {
 	}
 
 	public void advance(UpdateTransaction transaction, UpdateTransaction.Phase phase) throws IOException {
-		JsonLines.appendLine(file, ConfigTools.COMPACT.toJson(new PhaseRecord(transaction.transactionId, phase)));
+		journal.append(new PhaseRecord(transaction.transactionId, phase));
 	}
 
 	/** Rewrites the journal as its document plus the terminal phase record in one atomic replace, so a crash can never keep one without the other. */

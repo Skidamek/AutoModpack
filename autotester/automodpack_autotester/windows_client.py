@@ -1,0 +1,246 @@
+"""Windows guest Minecraft client driven through the guest agent (spawn, files, NTFS primitives)."""
+from __future__ import annotations
+
+import base64
+import itertools
+import json
+import secrets
+import threading
+import time
+import uuid
+from pathlib import Path
+
+from .bridge import BridgeClient
+from .config import Target
+from .hmc import offline_account_files, profile_args
+from .windows_agent_client import AgentRpcClient, VmBridgeClient
+from .windows_session import SharedVmSession
+
+_GUEST_PORT_COUNTER = itertools.count(19550)
+_GUEST_PREP_LOCK = threading.Lock()
+_GUEST_PREPARED_TARGETS: set[str] = set()
+
+
+class WindowsVmClient:
+    """Runs a real Windows Minecraft client inside the provider's shared KVM Windows VM."""
+
+    def __init__(self, name: str, target: Target, settings: dict, client_root: Path, artifact: Path, session: SharedVmSession):
+        self.name = name
+        self.target = target
+        self.settings = settings
+        self.client_root = client_root
+        self.game_dir = client_root / "game"
+        self.artifact = artifact
+        self._session = session
+        self.token = secrets.token_hex(16)
+        self.bridge: BridgeClient | None = None
+        case_tag = f"{client_root.parent.parent.name}-{name}"
+        self._proc_id = f"{case_tag}-{secrets.token_hex(2)}"
+        self._guest_case_dir = rf"C:\amp\work\{case_tag}"
+        self._guest_game_dir = rf"{self._guest_case_dir}\game"
+        self._guest_appdata = rf"{self._guest_case_dir}\appdata"
+        self._guest_hmc_cache = rf"C:\amp\hmc-cache\{target.id}"
+        self._guest_java_home = rf"C:\jdk{target.java}"
+        self._guest_bridge_port = next(_GUEST_PORT_COUNTER)
+
+    def _agent(self) -> AgentRpcClient:
+        return self._session.agent()
+
+    def _win_path(self, rel_path: str) -> str:
+        return self._guest_game_dir + "\\" + rel_path.replace("/", "\\")
+
+    def _write_win_text(self, agent: AgentRpcClient, path: str, text: str) -> None:
+        agent.call("write_file", path=path, contentB64=base64.b64encode(text.encode("utf-8")).decode("ascii"))
+
+    def read_game_file(self, rel_path: str) -> str | None:
+        try:
+            res = self._agent().call("read_file", path=self._win_path(rel_path))
+            return base64.b64decode(res["contentB64"]).decode("utf-8", errors="replace")
+        except Exception:
+            return None
+
+    def write_game_file(self, rel_path: str, content: bytes) -> None:
+        self._agent().call("write_file", path=self._win_path(rel_path), contentB64=base64.b64encode(content).decode("ascii"))
+
+    def game_file_exists(self, rel_path: str) -> bool:
+        return bool(self._agent().call("file_exists", path=self._win_path(rel_path)).get("exists"))
+
+    def hold_file_lock(self, rel_path: str) -> str:
+        return str(self._agent().call("hold_file_lock", path=self._win_path(rel_path))["lockId"])
+
+    def hold_file_for_reading(self, rel_path: str, *, timeout: float = 60.0) -> str:
+        """Holds the file from a separate reader process that shares only reads, like a scanner or archive viewer; release with kill_reader."""
+        hold_id = f"{self._proc_id}-reader-{secrets.token_hex(2)}"
+        path = self._win_path(rel_path).replace("'", "''")
+        script = f"$held = [System.IO.File]::Open('{path}', 'Open', 'Read', 'Read'); Write-Output held; Start-Sleep -Seconds 3600"
+        agent = self._agent()
+        log_path = agent.call("spawn", id=hold_id, argv=["powershell", "-NoProfile", "-NonInteractive", "-Command", script], cwd=self._guest_case_dir)["logPath"]
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            res = agent.call("read_file", path=log_path)
+            if res.get("ok") and b"held" in base64.b64decode(res["contentB64"]):
+                return hold_id
+            if not agent.call("proc_status", id=hold_id).get("alive"):
+                raise RuntimeError(f"the reader process exited before holding {rel_path}")
+            time.sleep(0.5)
+        agent.call("kill", id=hold_id)
+        raise TimeoutError(f"the reader process did not hold {rel_path} within {timeout:.0f}s")
+
+    def kill_reader(self, hold_id: str) -> None:
+        self._agent().call("kill", id=hold_id)
+
+    def release_file_lock(self, lock_id: str) -> None:
+        self._agent().call("release_file_lock", lockId=lock_id)
+
+    def create_junction(self, rel_link: str, rel_target: str) -> None:
+        self._agent().call("create_junction", linkPath=self._win_path(rel_link), targetPath=self._win_path(rel_target))
+
+    def _guest_env(self) -> dict[str, str]:
+        return {
+            "APPDATA": self._guest_appdata,
+            "HMC_HOME": self._guest_hmc_cache,
+            "JAVA_HOME": self._guest_java_home,
+            "AUTOMODPACK_DATA_ROOT": "automodpack",
+        }
+
+    def _write_guest_hmc_config(self, agent: AgentRpcClient) -> None:
+        player_name = f"amp_{self.name}"[:16]
+        player_uuid = str(uuid.uuid3(uuid.NAMESPACE_DNS, f"OfflinePlayer:{player_name}"))
+        props = (
+            f"hmc.files.mc={self._guest_hmc_cache.replace(chr(92), '/')}\n"
+            f"hmc.files.game={self._guest_game_dir.replace(chr(92), '/')}\n"
+            "hmc.files.game-for-each-version=false\n"
+            "hmc.java.download=false\n"
+            f"hmc.java.versions={self._guest_java_home.replace(chr(92), '/')}\n"
+            "hmc.launcher.crash-report-watcher=true\n"
+            "hmc.jline.enabled=false\n"
+            "hmc.xvfb.check=false\n"
+        )
+        self._write_win_text(agent, rf"{self._guest_appdata}\headlessmc\config.properties", props)
+        for rel, text in offline_account_files(player_name, player_uuid).items():
+            self._write_win_text(agent, rf"{self._guest_appdata}\headlessmc\{rel.replace('/', chr(92))}", text)
+
+    def _ensure_guest_profile(self, agent: AgentRpcClient) -> None:
+        with _GUEST_PREP_LOCK:
+            if self.target.id in _GUEST_PREPARED_TARGETS:
+                return
+            receipt = rf"{self._guest_hmc_cache}\prepared-{self.target.id}.ok"
+            if agent.call("file_exists", path=receipt).get("exists"):
+                _GUEST_PREPARED_TARGETS.add(self.target.id)
+                return
+            prep_id = f"prep-{self.target.id}"
+            argv = [r"C:\amp\hmc.exe", "version", "install", *profile_args(self.target)]
+            agent.call("spawn", id=prep_id, argv=argv, cwd=self._guest_hmc_cache, env=self._guest_env())
+            deadline = time.monotonic() + 300.0
+            while time.monotonic() < deadline:
+                st = agent.call("proc_status", id=prep_id)
+                if not st.get("alive"):
+                    if int(st.get("returncode") or 0) != 0:
+                        raise RuntimeError(f"Windows HMC install failed for {self.target.id} (code={st.get('returncode')})")
+                    self._write_win_text(agent, receipt, "ok\n")
+                    _GUEST_PREPARED_TARGETS.add(self.target.id)
+                    return
+                time.sleep(0.5)
+            raise TimeoutError(f"Windows HMC install for {self.target.id} timed out")
+
+    def start(self, *, fast_timers: bool = True, render: bool = False, extra_jvm_args: list[str] | None = None) -> None:
+        agent = self._agent()
+        self._write_guest_hmc_config(agent)
+        self._ensure_guest_profile(agent)
+        self._write_win_text(agent, rf"{self._guest_game_dir}\options.txt", "onboardAccessibility:false\nskipMultiplayerWarning:true\n")
+        if self.target.has_early_window:
+            self._write_win_text(agent, rf"{self._guest_game_dir}\config\fml.toml", "earlyWindowControl = false\n")
+        jar_b64 = base64.b64encode(self.artifact.read_bytes()).decode("ascii")
+        agent.call("write_file", path=rf"{self._guest_game_dir}\mods\{self.artifact.name}", contentB64=jar_b64)
+        memory = str((self.settings.get("jvm") or {}).get("clientMemory", "1G"))
+        jvm_args = [
+            "-Xms256M",
+            f"-Xmx{memory}",
+            "-XX:TieredStopAtLevel=1",
+            f"-Dautomodpack.autotest.gamedir={self._guest_game_dir.replace(chr(92), '/')}",
+            f"-Dautomodpack.autotest.token={self.token}",
+            "-Dautomodpack.autotest.port=0",
+            f"-Dautomodpack.autotest.fastTimers={'true' if fast_timers else 'false'}",
+            "-Dautomodpack.autotest.render=false",
+            "-Dcom.mojang.text2speech=false",
+            "-Djava.awt.headless=true",
+            "-Dmcholepunch.debug=true",
+            *(extra_jvm_args or []),
+        ]
+        argv = [
+            r"C:\amp\hmc.exe",
+            "launch",
+            *profile_args(self.target),
+            "-lwjgl",
+            "--jvm",
+            " ".join(jvm_args),
+            "--game",
+            "--width 854 --height 480",
+            "--resolution",
+            "854x480",
+        ]
+        agent.call("spawn", id=self._proc_id, argv=argv, cwd=self._guest_game_dir, env=self._guest_env())
+
+    def wait_ready(self, timeout: float = 180.0) -> BridgeClient:
+        agent = self._agent()
+        deadline = time.monotonic() + timeout
+        last_err: Exception | None = None
+        while time.monotonic() < deadline:
+            st = agent.call("proc_status", id=self._proc_id)
+            if not st.get("alive"):
+                raise RuntimeError(f"Windows VM client {self.name!r} exited early (code={st.get('returncode')})\n--- log ---\n{self.logs(60)}")
+            raw = self.read_game_file("automodpack/autotest/bridge-state.json")
+            if raw:
+                try:
+                    data = json.loads(raw)
+                    if data.get("status") == "ready" and data.get("port"):
+                        self._guest_bridge_port = int(data["port"])
+                        bridge = VmBridgeClient(agent, self._guest_bridge_port, self.token)
+                        bridge.call("ping", timeout=5.0)
+                        self.bridge = bridge
+                        return bridge
+                except Exception as e:
+                    last_err = e
+            time.sleep(0.2)
+        raise TimeoutError(f"Windows VM client {self.name!r} bridge did not become ready within {timeout:.0f}s (last={last_err})\n--- log ---\n{self.logs(60)}")
+
+    def wait_exit(self, timeout: float = 60.0) -> int:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            st = self._agent().call("proc_status", id=self._proc_id)
+            if not st.get("alive"):
+                return int(st.get("returncode") or 0)
+            time.sleep(0.2)
+        return 0
+
+    def stop(self, *, force: bool = True) -> None:
+        if not self._session.is_connected():
+            return
+        if self.bridge is not None and not force:
+            try:
+                self.bridge.quit()
+            except Exception:
+                pass
+        try:
+            if not force:
+                self.wait_exit(timeout=15.0)
+            self._agent().call("kill", id=self._proc_id)
+        except Exception:
+            pass
+
+    def alive(self) -> bool:
+        try:
+            return bool(self._agent().call("proc_status", id=self._proc_id).get("alive"))
+        except Exception:
+            return False
+
+    def logs(self, tail: int = 120) -> str:
+        try:
+            res = self._agent().call("read_file", path=rf"{self._guest_game_dir}\{self._proc_id}.stdout.log")
+            text = base64.b64decode(res["contentB64"]).decode("utf-8", errors="replace")
+            return "\n".join(text.splitlines()[-tail:])
+        except Exception:
+            return ""
+
+    def game_log(self) -> str:
+        return self.read_game_file("logs/latest.log") or ""

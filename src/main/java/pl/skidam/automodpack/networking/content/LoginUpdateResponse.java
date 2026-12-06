@@ -1,28 +1,35 @@
 package pl.skidam.automodpack.networking.content;
 
+import pl.skidam.automodpack_core.client.JoinOutcome;
+
+/** The login wire response; every code is owned by the core join outcome so the two vocabularies cannot drift. */
 public enum LoginUpdateResponse {
-	CONTINUE((byte) 0),
-	UPDATE_REQUIRED((byte) 1),
-	HOST_ERROR((byte) 2),
-	CLIENT_REJECTED((byte) 3),
-	CLIENT_DECLINED((byte) 4),
-	JOIN_CANCELLED((byte) 5),
-	CONTRACT_MISMATCH((byte) 6),
-	LOADER_MISMATCH((byte) 7),
-	GENERATING((byte) 8);
+	CONTINUE(JoinOutcome.CONTINUE),
+	UPDATE_REQUIRED(JoinOutcome.UPDATE_REQUIRED),
+	HOST_ERROR(JoinOutcome.HOST_ERROR),
+	CLIENT_REJECTED(JoinOutcome.CLIENT_REJECTED),
+	CLIENT_DECLINED(JoinOutcome.CLIENT_DECLINED),
+	JOIN_CANCELLED(JoinOutcome.JOIN_CANCELLED),
+	CONTRACT_MISMATCH(JoinOutcome.CONTRACT_MISMATCH),
+	LOADER_MISMATCH(JoinOutcome.LOADER_MISMATCH),
+	GENERATING(JoinOutcome.GENERATING);
 
-	private final byte code;
+	private final JoinOutcome outcome;
 
-	LoginUpdateResponse(byte code) {
-		this.code = code;
+	LoginUpdateResponse(JoinOutcome outcome) {
+		this.outcome = outcome;
 	}
 
 	public byte code() {
-		return code;
+		return outcome.code();
+	}
+
+	public static LoginUpdateResponse fromOutcome(JoinOutcome outcome) {
+		for (LoginUpdateResponse response : values()) if (response.outcome == outcome) return response;
+		return HOST_ERROR;
 	}
 
 	public static LoginUpdateResponse fromCode(byte code) {
-		for (LoginUpdateResponse response : values()) if (response.code == code) return response;
-		return HOST_ERROR;
+		return fromOutcome(JoinOutcome.fromCode(code));
 	}
 }

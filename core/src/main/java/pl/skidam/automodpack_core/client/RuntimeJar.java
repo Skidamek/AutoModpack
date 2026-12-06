@@ -12,6 +12,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.Environment;
+import pl.skidam.automodpack_core.identity.Identity;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
@@ -72,23 +73,21 @@ public final class RuntimeJar {
 		if (!Files.isRegularFile(sourceJar)) throw new IOException("Runnable AutoModpack JAR is missing: " + sourceJar);
 		long size = Files.size(sourceJar);
 		FileCache cache = openBootFileCache();
-		try {
-			String hash = FileIntegrity.identityHash(sourceJar, cache);
-			if (hash == null) throw new IOException("Cannot hash the runnable AutoModpack JAR");
-			Path absoluteDirectory = directory.toAbsolutePath().normalize();
-			Files.createDirectories(absoluteDirectory);
-			Path runtimeJar = absoluteDirectory.resolve(PREFIX + hash + ".jar");
-			if (!FileIntegrity.matches(runtimeJar, size, hash, cache)) VerifiedFileTransfer.copyAtomic(sourceJar, runtimeJar, size, hash, cache);
-			return runtimeJar;
-		} finally {
-			if (cache != null) cache.close();
-		}
+		String hash = FileIntegrity.identityHash(sourceJar, cache);
+		if (hash == null) throw new IOException("Cannot hash the runnable AutoModpack JAR");
+		Path absoluteDirectory = directory.toAbsolutePath().normalize();
+		Files.createDirectories(absoluteDirectory);
+		Path runtimeJar = absoluteDirectory.resolve(PREFIX + hash + ".jar");
+		if (!FileIntegrity.matches(runtimeJar, size, hash, cache))
+			VerifiedFileTransfer.publish(VerifiedFileTransfer.Request.of(sourceJar, runtimeJar, size, hash, VerifiedFileTransfer.How.COPY,
+					VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.MUTABLE).cache(cache));
+		return runtimeJar;
 	}
 
 	private static FileCache openBootFileCache() {
 		try {
-			return FileCache.open(DataRootResolver.resolve(GameDirectory.current()).layout().fileCacheFile());
-		} catch (IOException | RuntimeException e) {
+			return Identity.of(DataRootResolver.resolve(GameDirectory.current()).root()).files;
+		} catch (RuntimeException e) {
 			return null;
 		}
 	}

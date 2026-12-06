@@ -29,10 +29,8 @@ import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.group.CategoryPickMode;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
-import pl.skidam.automodpack_core.modpack.group.GroupResolution;
-import pl.skidam.automodpack_core.modpack.group.GroupSelectionResolver;
+import pl.skidam.automodpack_core.modpack.group.GroupSelection;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionSummary;
-import pl.skidam.automodpack_core.modpack.group.ResolvedSelection;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.group.SelectionResolutionException;
@@ -43,7 +41,7 @@ import pl.skidam.automodpack_core.screen.ReviewConsent;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.utils.ActionAreaLayout;
 
-/** Group picker: cards under category headers, with radio buttons for exclusive categories. Selection math is in {@link GroupSelectionResolver}, submission in {@link Session}. */
+/** Group picker: cards under category headers, with radio buttons for exclusive categories. Selection math is in {@link SelectedModpackTarget}, submission in {@link Session}. */
 public class GroupSelectionScreen extends VersionedScreen {
 	private static final int PANEL_WIDTH = 500;
 	private static final int LIST_FOOTER_GAP = 12;
@@ -125,13 +123,13 @@ public class GroupSelectionScreen extends VersionedScreen {
 	private final ClientPlatform detectedPlatform;
 
 	private SelectionIntent draft;
-	private ResolvedSelection resolution;
+	private GroupSelection resolution;
 	private GroupSelectionSummary summary;
 	private String resolutionError = "";
 	private String notice = "";
 
-	private boolean closed;
 	private boolean submitting;
+	private boolean leaving;
 	private AbstractWidget saveButton;
 	private GroupSelectionList groupList;
 	private double scrollAmount;
@@ -174,9 +172,9 @@ public class GroupSelectionScreen extends VersionedScreen {
 		this.initialSelection = initial;
 		this.draft = initial;
 		try {
-			useResolved(GroupSelectionResolver.resolve(manifest, draft, effectivePlatform()));
+			useSelection(SelectedModpackTarget.resolve(manifest, draft, effectivePlatform()));
 		} catch (SelectionResolutionException e) {
-			useResolved(Objects.requireNonNull(e.resolution(), "Invalid selection did not include a partial resolution"));
+			useSelection(Objects.requireNonNull(e.selection(), "Invalid selection did not include a partial resolution"));
 			this.resolutionError = VersionedText.str("automodpack.selection.savedInvalid");
 		}
 	}
@@ -271,7 +269,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 
 	private GroupSelectionList.Item includedGroupItem(String groupId) {
 		GroupManifest.Group group = groups.get(groupId);
-		GroupResolution explanation = resolution.resolution(groupId);
+		GroupSelection.Explanation explanation = resolution.explanation(groupId);
 		Component title = VersionedText.literal(manifest.displayName(groupId));
 		Component badge = VersionedText.literal(UiFormat.plural(group.files().size(), "automodpack.selection.metrics", UiFormat.formatSize(groupBytes(group))).getString());
 		Component subtitle = explanation != null && !explanation.relatedGroups().isEmpty()
@@ -284,7 +282,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 	private GroupSelectionList.Item categoryHeaderItem(String catId, GroupManifest.Category cat) {
 		String actionLabel = "";
 		if (!cat.pick().isExclusive()) {
-			List<String> toggleable = GroupSelectionResolver.bulkToggleTargets(manifest, resolution, catId, effectivePlatform());
+			List<String> toggleable = SelectedModpackTarget.bulkToggleTargets(manifest, resolution, catId, effectivePlatform());
 			if (toggleable.size() >= 2) {
 				boolean allSelected = toggleable.stream().allMatch(resolution.selectedGroups()::contains);
 				actionLabel = VersionedText.str(allSelected ? "automodpack.selection.clearCategory" : "automodpack.selection.selectAll");
@@ -316,7 +314,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 		GroupManifest.Group group = groups.get(groupId);
 		boolean selected = resolution.selectedGroups().contains(groupId);
 		boolean canToggle = canToggle(groupId, group);
-		GroupResolution explanation = resolution.resolution(groupId);
+		GroupSelection.Explanation explanation = resolution.explanation(groupId);
 		RowStyle style = rowStyle(groupId, selected, explanation);
 		MutableComponent title = VersionedText.literal(manifest.displayName(groupId)).withStyle(style.color());
 		MutableComponent badge = VersionedText.literal(UiFormat.plural(group.files().size(), "automodpack.selection.metrics", UiFormat.formatSize(groupBytes(group))).getString())
@@ -328,14 +326,14 @@ public class GroupSelectionScreen extends VersionedScreen {
 				: GroupSelectionList.Item.checkable(groupId, group.category(), title, subtitle, badge, tooltip, selected, canToggle, style.accent());
 	}
 
-	private Component cardSubtitle(String groupId, GroupManifest.Group group, GroupResolution explanation) {
-		if (explanation != null && explanation.status() == GroupResolution.Status.CONFLICT && !explanation.relatedGroups().isEmpty()) {
+	private Component cardSubtitle(String groupId, GroupManifest.Group group, GroupSelection.Explanation explanation) {
+		if (explanation != null && explanation.status() == GroupSelection.Status.CONFLICT && !explanation.relatedGroups().isEmpty()) {
 			return VersionedText.text("automodpack.selection.conflictsWith", names(explanation.relatedGroups())).withStyle(ChatFormatting.RED);
 		}
-		if (explanation != null && explanation.status() == GroupResolution.Status.UNAVAILABLE) {
+		if (explanation != null && explanation.status() == GroupSelection.Status.UNAVAILABLE) {
 			return VersionedText.text("automodpack.selection.unavailableOn", platformDisplay(effectivePlatform())).withStyle(ChatFormatting.RED);
 		}
-		if (explanation != null && explanation.status() == GroupResolution.Status.BLOCKED) {
+		if (explanation != null && explanation.status() == GroupSelection.Status.BLOCKED) {
 			String text = explanation.relatedGroups().isEmpty()
 					? VersionedText.str("automodpack.selection.status.dependencyUnavailable")
 					: VersionedText.str("automodpack.selection.blockedBy", names(explanation.relatedGroups()));
@@ -351,20 +349,20 @@ public class GroupSelectionScreen extends VersionedScreen {
 		return VersionedText.literal("");
 	}
 
-	private Component cardTooltip(String groupId, GroupManifest.Group group, GroupResolution explanation, Component subtitle) {
+	private Component cardTooltip(String groupId, GroupManifest.Group group, GroupSelection.Explanation explanation, Component subtitle) {
 		List<String> lines = new ArrayList<>();
 		if (!group.description().isBlank()) lines.add(group.description());
 		if (!group.requires().isEmpty()) lines.add(VersionedText.str("automodpack.selection.requires", names(group.requires())));
 		Set<String> conflicts = manifest.conflictsOf(groupId);
 		if (!conflicts.isEmpty()) lines.add(VersionedText.str("automodpack.selection.conflictsWith", names(conflicts)));
-		if (explanation != null && !explanation.relatedGroups().isEmpty() && explanation.reasons().contains(GroupResolution.Reason.DEPENDENCY)) {
+		if (explanation != null && !explanation.relatedGroups().isEmpty() && explanation.reasons().contains(GroupSelection.Reason.DEPENDENCY)) {
 			lines.add(VersionedText.str("automodpack.selection.dependencyNamed", names(explanation.relatedGroups())));
 		}
 		if (!group.compatiblePlatforms().isEmpty()) {
 			List<String> platforms = group.compatiblePlatforms().stream().map(this::platformDisplay).toList();
 			lines.add(VersionedText.str("automodpack.selection.onlyFor", String.join(", ", platforms)));
 		}
-		if (explanation != null && explanation.status() == GroupResolution.Status.BLOCKED) {
+		if (explanation != null && explanation.status() == GroupSelection.Status.BLOCKED) {
 			lines.add(explanation.relatedGroups().isEmpty()
 					? VersionedText.str("automodpack.selection.status.dependencyUnavailable")
 					: VersionedText.str("automodpack.selection.blockedBy", names(explanation.relatedGroups())));
@@ -381,35 +379,35 @@ public class GroupSelectionScreen extends VersionedScreen {
 
 	private record RowStyle(ChatFormatting color, int accent) {}
 
-	private RowStyle rowStyle(String groupId, boolean selected, GroupResolution explanation) {
+	private RowStyle rowStyle(String groupId, boolean selected, GroupSelection.Explanation explanation) {
 		if (isUnavailableOrConflicting(explanation)) return new RowStyle(ChatFormatting.RED, ACCENT_ERROR);
 		if (!selected) return new RowStyle(ChatFormatting.WHITE, 0);
 		return draft.enabled().contains(groupId) ? new RowStyle(ChatFormatting.GREEN, ACCENT_SELECTED) : new RowStyle(ChatFormatting.AQUA, ACCENT_DEFAULT);
 	}
 
-	private static boolean isUnavailableOrConflicting(GroupResolution explanation) {
-		return explanation != null && (explanation.status() == GroupResolution.Status.UNAVAILABLE || explanation.status() == GroupResolution.Status.BLOCKED
-				|| explanation.status() == GroupResolution.Status.CONFLICT || explanation.reasons().contains(GroupResolution.Reason.EXPLICIT_ENABLE_UNAVAILABLE));
+	private static boolean isUnavailableOrConflicting(GroupSelection.Explanation explanation) {
+		return explanation != null && (explanation.status() == GroupSelection.Status.UNAVAILABLE || explanation.status() == GroupSelection.Status.BLOCKED
+				|| explanation.status() == GroupSelection.Status.CONFLICT || explanation.reasons().contains(GroupSelection.Reason.EXPLICIT_ENABLE_UNAVAILABLE));
 	}
 
 	private void onListToggle(GroupSelectionList.Item item) {
 		if (item.kind() == GroupSelectionList.Kind.HEADER) {
-			List<String> toggleable = GroupSelectionResolver.bulkToggleTargets(manifest, resolution, item.categoryId(), effectivePlatform());
+			List<String> toggleable = SelectedModpackTarget.bulkToggleTargets(manifest, resolution, item.categoryId(), effectivePlatform());
 			boolean allSelected = toggleable.stream().allMatch(resolution.selectedGroups()::contains);
-			applyUpdate(GroupSelectionResolver.setCategoryAll(manifest, draft, item.categoryId(), !allSelected, effectivePlatform()));
+			applyUpdate(SelectedModpackTarget.setCategoryAll(manifest, draft, item.categoryId(), !allSelected, effectivePlatform()));
 			return;
 		}
 		if (item.kind() == GroupSelectionList.Kind.RADIO_GROUP) {
 			if (carriesUninstalledAsk(item.id())) {
 				// A radio pick this platform cannot install has no choice to re-pick; clicking it forgets the ask.
-				applyUpdate(GroupSelectionResolver.toggleGroup(manifest, draft, item.id(), effectivePlatform()));
+				applyUpdate(SelectedModpackTarget.toggleGroup(manifest, draft, item.id(), effectivePlatform()));
 				return;
 			}
 			String chosen = item.id().isEmpty() ? null : item.id();
-			applyUpdate(GroupSelectionResolver.pickInCategory(manifest, draft, item.categoryId(), chosen, effectivePlatform()));
+			applyUpdate(SelectedModpackTarget.pickInCategory(manifest, draft, item.categoryId(), chosen, effectivePlatform()));
 			return;
 		}
-		applyUpdate(GroupSelectionResolver.toggleGroup(manifest, draft, item.id(), effectivePlatform()));
+		applyUpdate(SelectedModpackTarget.toggleGroup(manifest, draft, item.id(), effectivePlatform()));
 	}
 
 	/** An ask for a group that is not selected here: its platform or a blocked dependency keeps it from installing, so the click can only forget it. */
@@ -417,14 +415,14 @@ public class GroupSelectionScreen extends VersionedScreen {
 		return !groupId.isEmpty() && draft.enabled().contains(groupId) && !resolution.selectedGroups().contains(groupId);
 	}
 
-	private void applyUpdate(GroupSelectionResolver.SelectionUpdate update) {
+	private void applyUpdate(SelectedModpackTarget.SelectionUpdate update) {
 		if (!update.ok()) {
 			this.resolutionError = update.error();
 			rebuild();
 			return;
 		}
 		this.draft = update.intent();
-		useResolved(update.resolution());
+		useSelection(update.resolution());
 		this.resolutionError = "";
 		String noticeKey = update.turnedOffByConflict() ? "automodpack.selection.conflictTurnedOff" : "automodpack.selection.cascadeTurnedOff";
 		this.notice = update.turnedOff().isEmpty() ? "" : UiFormat.plural(update.turnedOff().size(), noticeKey, names(update.turnedOff())).getString();
@@ -434,9 +432,9 @@ public class GroupSelectionScreen extends VersionedScreen {
 	private void resetToDefaults() {
 		SelectionIntent reset = SelectionIntent.DEFAULTS.withPlatform(override());
 		try {
-			ResolvedSelection resolved = GroupSelectionResolver.resolve(manifest, reset, effectivePlatform());
+			GroupSelection resolved = SelectedModpackTarget.resolve(manifest, reset, effectivePlatform());
 			this.draft = reset;
-			useResolved(resolved);
+			useSelection(resolved);
 			this.resolutionError = "";
 			this.notice = "";
 			rebuild();
@@ -467,12 +465,12 @@ public class GroupSelectionScreen extends VersionedScreen {
 		if (resolution.requiredGroups().contains(groupId)) return false;
 		GroupManifest.Category cat = manifest.categoryOf(groupId);
 		if (cat != null && cat.pick() == CategoryPickMode.EXACTLY_ONE && resolution.selectedGroups().contains(groupId)) return false;
-		GroupResolution explanation = resolution.resolution(groupId);
-		if (explanation != null && explanation.status() == GroupResolution.Status.BLOCKED && !resolution.selectedGroups().contains(groupId) && !draft.enabled().contains(groupId)) return false;
+		GroupSelection.Explanation explanation = resolution.explanation(groupId);
+		if (explanation != null && explanation.status() == GroupSelection.Status.BLOCKED && !resolution.selectedGroups().contains(groupId) && !draft.enabled().contains(groupId)) return false;
 		return group.supports(effectivePlatform()) || draft.enabled().contains(groupId);
 	}
 
-	private void useResolved(ResolvedSelection resolved) {
+	private void useSelection(GroupSelection resolved) {
 		this.resolution = Objects.requireNonNull(resolved, "resolution");
 		this.summary = GroupSelectionSummary.of(manifest, resolved.selectedGroups());
 	}
@@ -487,15 +485,15 @@ public class GroupSelectionScreen extends VersionedScreen {
 	private void releaseSubmit() {
 		Runnable finish = () -> {
 			submitting = false;
-			if (!closed) rebuild();
+			if (!isScreenClosed()) rebuild();
 		};
 		if (this.minecraft != null) this.minecraft.execute(finish);
 		else finish.run();
 	}
 
 	private void back() {
-		if (closed) return;
-		closed = true;
+		if (isScreenClosed() || leaving) return;
+		leaving = true;
 		session.cancel();
 		ScreenImpl.setScreen(parent);
 	}
@@ -524,7 +522,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 	private void pickPlatform(ClientPlatform platform) {
 		ClientPlatform nextOverride = Objects.equals(detectedPlatform, platform) ? null : platform;
 		ClientPlatform effective = nextOverride != null ? nextOverride : detectedPlatform;
-		applyUpdate(GroupSelectionResolver.withPlatform(manifest, draft, nextOverride, effective));
+		applyUpdate(SelectedModpackTarget.withPlatform(manifest, draft, nextOverride, effective));
 	}
 
 	private boolean canSave() {

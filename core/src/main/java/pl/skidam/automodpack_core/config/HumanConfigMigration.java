@@ -7,9 +7,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Consumer;
-import java.util.function.IntConsumer;
-import java.util.function.LongConsumer;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -33,9 +30,11 @@ public final class HumanConfigMigration {
 	private static final List<String> DROPPED_CLIENT = List.of("selectedModpack", "installedModpacks", "allowRemoteNonModpackDeletions");
 
 	public static ServerConfigJsons.ServerConfigFieldsV3 mapServer(JsonObject json) {
-		ServerConfigJsons.ServerConfigFieldsV3 config = isV4Server(json) ? mapV4Server(json) : mapV5Server(json);
-		applyTopLevelExclusion(config, json);
-		return config;
+		ServerConfigJsons.ServerConfigFieldsV3 config = new ServerConfigJsons.ServerConfigFieldsV3();
+		TomlConfigs.copyLegacyServer(json, config);
+		ServerConfigJsons.ServerConfigFieldsV3 mapped = isV4Server(json) ? mapV4Server(json, config) : mapV5Server(json, config);
+		applyTopLevelExclusion(mapped, json);
+		return mapped;
 	}
 
 	private static void applyTopLevelExclusion(ServerConfigJsons.ServerConfigFieldsV3 config, JsonObject json) {
@@ -49,14 +48,9 @@ public final class HumanConfigMigration {
 
 	public static ClientConfigJsons.ClientConfigFieldsV3 mapClient(JsonObject json) {
 		ClientConfigJsons.ClientConfigFieldsV3 config = new ClientConfigJsons.ClientConfigFieldsV3();
-		copyBoolean(json, v -> config.updateSelectedModpackOnLaunch = v, "updateSelectedModpackOnLaunch", "update-selected-modpack-on-launch");
-		copyBoolean(json, v -> config.selfUpdater = v, "selfUpdater", "self-updater");
-		copyBoolean(json, v -> config.syncAutoModpackVersion = v, "syncAutoModpackVersion", "sync-automodpack-version");
-		copyBoolean(json, v -> config.syncVersions = v, "syncLoaderVersion", "sync-loader-version", "sync-versions");
-		copyBoolean(json, v -> config.playMusic = v, "playMusic", "play-music");
-		copyBoolean(json, v -> config.showModpackSettingsButton = v, "showModpackSettingsButton", "show-modpack-settings-button");
-		List<String> pins = stringList(first(json, "pinnedModIds", "pinned-mod-ids"));
-		if (pins != null) config.pinnedModIds = pins;
+		TomlConfigs.copyLegacyClient(json, config);
+		JsonElement syncLoaderVersion = first(json, "syncLoaderVersion", "sync-loader-version");
+		if (syncLoaderVersion != null && syncLoaderVersion.isJsonPrimitive()) config.syncVersions = syncLoaderVersion.getAsBoolean();
 		for (String key : DROPPED_CLIENT) if (json.has(key)) LOGGER.info("Dropping obsolete client config key {}", key);
 		return config;
 	}
@@ -66,9 +60,7 @@ public final class HumanConfigMigration {
 		return json.has("modpackName") || json.has("syncedFiles") || json.has("requireAutoModpackOnClient");
 	}
 
-	private static ServerConfigJsons.ServerConfigFieldsV3 mapV4Server(JsonObject json) {
-		ServerConfigJsons.ServerConfigFieldsV3 config = new ServerConfigJsons.ServerConfigFieldsV3();
-		copySameNameServer(json, config);
+	private static ServerConfigJsons.ServerConfigFieldsV3 mapV4Server(JsonObject json, ServerConfigJsons.ServerConfigFieldsV3 config) {
 		String name = string(json.get("modpackName"));
 		if (name != null) config.modpack.name = name;
 		if (json.has("requireAutoModpackOnClient")) config.requireModpack = json.get("requireAutoModpackOnClient").getAsBoolean();
@@ -98,9 +90,7 @@ public final class HumanConfigMigration {
 		return ModpackConnectionMode.HOLEPUNCH;
 	}
 
-	private static ServerConfigJsons.ServerConfigFieldsV3 mapV5Server(JsonObject json) {
-		ServerConfigJsons.ServerConfigFieldsV3 config = new ServerConfigJsons.ServerConfigFieldsV3();
-		copySameNameServer(json, config);
+	private static ServerConfigJsons.ServerConfigFieldsV3 mapV5Server(JsonObject json, ServerConfigJsons.ServerConfigFieldsV3 config) {
 		if (json.has("syncLoaderVersion") && !json.has("advertiseVersionsToSync") && !json.has("advertise-versions-to-sync"))
 			config.advertiseVersionsToSync = json.get("syncLoaderVersion").getAsBoolean();
 		if (json.has("modpackName") && (config.modpack.name == null || config.modpack.name.isEmpty())) {
@@ -119,37 +109,6 @@ public final class HumanConfigMigration {
 		if (mode != null) config.connectionMode = mode;
 		logDropped(json, DROPPED_SERVER);
 		return config;
-	}
-
-	private static void copySameNameServer(JsonObject json, ServerConfigJsons.ServerConfigFieldsV3 config) {
-		copyBoolean(json, v -> config.modpackHost = v, "modpackHost", "modpack-host");
-		copyBoolean(json, v -> config.generateModpackOnStart = v, "generateModpackOnStart", "generate-modpack-on-start");
-		copyBoolean(json, v -> config.requireModpack = v, "requireModpack", "require-modpack");
-		copyBoolean(json, v -> config.nagUnModdedClients = v, "nagUnModdedClients", "nag-un-modded-clients");
-		String nagMessage = string(first(json, "nagMessage", "nag-message"));
-		if (nagMessage != null) config.nagMessage = nagMessage;
-		String nagClickableMessage = string(first(json, "nagClickableMessage", "nag-clickable-message"));
-		if (nagClickableMessage != null) config.nagClickableMessage = nagClickableMessage;
-		String nagClickableLink = string(first(json, "nagClickableLink", "nag-clickable-link"));
-		if (nagClickableLink != null) config.nagClickableLink = nagClickableLink;
-		String bindAddress = string(first(json, "bindAddress", "bind-address"));
-		if (bindAddress != null) config.bindAddress = bindAddress;
-		copyInt(json, "bindPort", "bind-port", v -> config.bindPort = v);
-		String advertisedHost = string(first(json, "advertisedEndpointHost", "advertised-endpoint-host"));
-		if (advertisedHost != null) config.advertisedEndpointHost = advertisedHost;
-		copyInt(json, "advertisedEndpointPort", "advertised-endpoint-port", v -> config.advertisedEndpointPort = v);
-		copyBoolean(json, v -> config.disableInternalTLS = v, "disableInternalTLS", "disable-internal-tls");
-		copyBoolean(json, v -> config.acceptProxyProtocol = v, "acceptProxyProtocol", "accept-proxy-protocol");
-		copyInt(json, "bandwidthLimit", "bandwidth-limit", v -> config.bandwidthLimit = v);
-		copyBoolean(json, v -> config.validateSecrets = v, "validateSecrets", "validate-secrets");
-		copyLong(json, "secretLifetime", "secret-lifetime", v -> config.secretLifetime = v);
-		String exportHttpDirectory = string(first(json, "exportHttpDirectory", "export-http-directory"));
-		if (exportHttpDirectory != null) config.exportHttpDirectory = exportHttpDirectory;
-		copyBoolean(json, v -> config.exportHttpIncludeAll = v, "exportHttpIncludeAll", "export-http-include-all");
-		copyBoolean(json, v -> config.selfUpdater = v, "selfUpdater", "self-updater");
-		List<String> loaders = stringList(first(json, "acceptedLoaders", "accepted-loaders"));
-		if (loaders != null) config.acceptedLoaders = new LinkedHashSet<>(loaders);
-		copyBoolean(json, v -> config.advertiseVersionsToSync = v, "advertiseVersionsToSync", "advertise-versions-to-sync");
 	}
 
 	private static ServerConfigJsons.ModpackFields mapModpack(JsonObject json, String existingName) {
@@ -262,21 +221,6 @@ public final class HumanConfigMigration {
 		String raw = element.getAsString();
 		if ("DIRECT".equals(raw)) return ModpackConnectionMode.HTTP;
 		return ConfigTools.enumConstant(ModpackConnectionMode.class, raw);
-	}
-
-	private static void copyBoolean(JsonObject json, Consumer<Boolean> sink, String... names) {
-		JsonElement element = first(json, names);
-		if (element != null && element.isJsonPrimitive()) sink.accept(element.getAsBoolean());
-	}
-
-	private static void copyInt(JsonObject json, String camel, String kebab, IntConsumer sink) {
-		JsonElement element = first(json, camel, kebab);
-		if (element != null && element.isJsonPrimitive()) sink.accept(element.getAsInt());
-	}
-
-	private static void copyLong(JsonObject json, String camel, String kebab, LongConsumer sink) {
-		JsonElement element = first(json, camel, kebab);
-		if (element != null && element.isJsonPrimitive()) sink.accept(element.getAsLong());
 	}
 
 	private static JsonElement first(JsonObject json, String... names) {

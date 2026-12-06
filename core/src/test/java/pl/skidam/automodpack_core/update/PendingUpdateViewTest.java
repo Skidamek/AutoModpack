@@ -77,7 +77,7 @@ class PendingUpdateViewTest {
 		assertTrue(preparing.gamePaths().contains(CONFIG));
 		assertTrue(preparing.matchesPendingGameState(CONFIG, new UpdatePlan.FileState(configHash, config.length, true)));
 
-		journal.advance(transaction, UpdateTransaction.Phase.PROJECTED);
+		journal.advance(transaction, UpdateTransaction.Phase.LIVE_APPLIED);
 		PendingUpdateView published = PendingUpdateView.observe(storage);
 		assertTrue(published.published());
 		assertTrue(published.owed().operations().isEmpty());

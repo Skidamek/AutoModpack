@@ -90,8 +90,8 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 	@Test
 	void aHostOnlyTaskSettlesAfterItsHostBudgetBurns() throws Exception {
 		DataRootResolver.Layout layout = layout();
-		PlatformCache cache = PlatformCache.open(temporaryDirectory.resolve("platform-cache-" + layouts));
-		FileCache fileCache = FileCache.open(layout.fileCacheFile());
+		PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache-" + layouts));
+		FileCache fileCache = new FileCache(layout.fileCacheFile());
 		byte[] content = CONTENTS.get("one-byte.txt");
 		DownloadManager manager = new DownloadManager(content.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
 		manager.attachTransport(new FakeTransport(null));
@@ -108,8 +108,8 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 	@Test
 	void aPlatformOnlyTaskWithoutATransportSettlesWhenItsBudgetBurns() throws Exception {
 		DataRootResolver.Layout layout = layout();
-		PlatformCache cache = PlatformCache.open(temporaryDirectory.resolve("platform-cache-" + layouts));
-		FileCache fileCache = FileCache.open(layout.fileCacheFile());
+		PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache-" + layouts));
+		FileCache fileCache = new FileCache(layout.fileCacheFile());
 		byte[] content = CONTENTS.get("one-byte.txt");
 		DownloadManager manager = new DownloadManager(content.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
 		String sha1 = HashUtils.getHash(writeExpected("no-transport.bin", content));
@@ -126,8 +126,8 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 	@Test
 	void aDeadLinkOnTheLastRoutableDomainRefetchesItsSourcesInsteadOfGivingUp() throws Exception {
 		DataRootResolver.Layout layout = layout();
-		PlatformCache cache = PlatformCache.open(temporaryDirectory.resolve("platform-cache-" + layouts));
-		FileCache fileCache = FileCache.open(layout.fileCacheFile());
+		PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache-" + layouts));
+		FileCache fileCache = new FileCache(layout.fileCacheFile());
 		byte[] content = CONTENTS.get("one-byte.txt");
 		List<DownloadSource> refreshed = List.of(new DownloadSource("http://127.0.0.1:" + server.getAddress().getPort() + "/good/one-byte.txt",
 				DownloadSource.Provider.MODRINTH));
@@ -163,8 +163,8 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 	@Test
 	void aFailedFlushDoesNotReleaseTheJoinPermitTwice() throws Exception {
 		DataRootResolver.Layout layout = layout();
-		PlatformCache cache = PlatformCache.open(temporaryDirectory.resolve("platform-cache-" + layouts));
-		FileCache fileCache = FileCache.open(layout.fileCacheFile());
+		PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache-" + layouts));
+		FileCache fileCache = new FileCache(layout.fileCacheFile());
 		byte[] content = CONTENTS.get("one-byte.txt");
 		DownloadManager manager = new DownloadManager(content.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
 		manager.attachTransport(new FakeTransport(null));
@@ -196,8 +196,8 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 	@Test
 	void dispatchesTheLargestQueuedFileFirstRegardlessOfEnqueueOrder() throws Exception {
 		DataRootResolver.Layout layout = layout();
-		PlatformCache cache = PlatformCache.open(temporaryDirectory.resolve("platform-cache-" + layouts));
-		FileCache fileCache = FileCache.open(layout.fileCacheFile());
+		PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache-" + layouts));
+		FileCache fileCache = new FileCache(layout.fileCacheFile());
 		byte[] smallContent = CONTENTS.get("one-byte.txt");
 		byte[] largeContent = CONTENTS.get("multi-chunk.bin");
 		byte[] heldContent = CONTENTS.get("held.bin");
@@ -229,8 +229,8 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 	@Test
 	void aHostServableFileDispatchesWhileThePlatformBlockedHeadWaits() throws Exception {
 		DataRootResolver.Layout layout = layout();
-		PlatformCache cache = PlatformCache.open(temporaryDirectory.resolve("platform-cache-" + layouts));
-		FileCache fileCache = FileCache.open(layout.fileCacheFile());
+		PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache-" + layouts));
+		FileCache fileCache = new FileCache(layout.fileCacheFile());
 		byte[] headContent = CONTENTS.get("blocked-head.bin");
 		byte[] hostContent = CONTENTS.get("one-byte.txt");
 		List<String> holderNames = List.of("chunk-under.bin", "chunk-exact.bin", "chunk-over.bin", "held.bin", "resume.bin");
@@ -282,8 +282,8 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 	private Path downloadViaPlatform(String name, String contentKey, String serverPath, FakeTransport transport) throws Exception {
 		DataRootResolver.Layout layout = layout();
 		byte[] content = CONTENTS.get(contentKey);
-		PlatformCache cache = PlatformCache.open(temporaryDirectory.resolve("platform-cache-" + layouts));
-		FileCache fileCache = FileCache.open(layout.fileCacheFile());
+		PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache-" + layouts));
+		FileCache fileCache = new FileCache(layout.fileCacheFile());
 		DownloadManager manager = new DownloadManager(content.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
 		manager.attachTransport(transport);
 		List<DownloadSource> sources = List.of(new DownloadSource("http://127.0.0.1:" + server.getAddress().getPort() + serverPath, DownloadSource.Provider.MODRINTH));
@@ -299,8 +299,8 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 	@Test
 	void emptyFileMaterializesWithoutAnySourceOrWire() throws Exception {
 		DataRootResolver.Layout layout = layout();
-		PlatformCache cache = PlatformCache.open(temporaryDirectory.resolve("platform-cache-" + layouts));
-		FileCache fileCache = FileCache.open(layout.fileCacheFile());
+		PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache-" + layouts));
+		FileCache fileCache = new FileCache(layout.fileCacheFile());
 		DownloadManager manager = new DownloadManager(0, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
 		manager.attachTransport(new FakeTransport(null));
 		String sha1 = HashUtils.getHash(writeExpected("zero.bin", new byte[0]));
@@ -378,8 +378,8 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 	@Test
 	void cancellingTheRunAbortsAnInFlightPlatformBody() throws Exception {
 		DataRootResolver.Layout layout = layout();
-		PlatformCache cache = PlatformCache.open(temporaryDirectory.resolve("platform-cache-" + layouts));
-		FileCache fileCache = FileCache.open(layout.fileCacheFile());
+		PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache-" + layouts));
+		FileCache fileCache = new FileCache(layout.fileCacheFile());
 		DownloadManager manager = new DownloadManager(CRAWLING.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
 		try {
 			String path = "/slow/65536/cancel-run";
@@ -409,8 +409,8 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 	@Test
 	void aCrawlingPlatformReachesTheHostWireWithoutBeingToldTo() throws Exception {
 		DataRootResolver.Layout layout = layout();
-		PlatformCache cache = PlatformCache.open(temporaryDirectory.resolve("platform-cache-" + layouts));
-		FileCache fileCache = FileCache.open(layout.fileCacheFile());
+		PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache-" + layouts));
+		FileCache fileCache = new FileCache(layout.fileCacheFile());
 		try {
 			DownloadManager manager = new DownloadManager(CRAWLING.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
 			HostTransport host = new HostTransport();
@@ -430,8 +430,8 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 	@Test
 	void aPlatformAlreadyDeliveringKeepsEveryByteOnTheAuthorChannel() throws Exception {
 		DataRootResolver.Layout layout = layout();
-		PlatformCache cache = PlatformCache.open(temporaryDirectory.resolve("platform-cache-" + layouts));
-		FileCache fileCache = FileCache.open(layout.fileCacheFile());
+		PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache-" + layouts));
+		FileCache fileCache = new FileCache(layout.fileCacheFile());
 		try {
 			DownloadManager manager = new DownloadManager(CRAWLING.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
 			HostTransport host = new HostTransport();

@@ -4,27 +4,20 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.file.Path;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import cpw.mods.modlauncher.api.ITransformationService;
 import net.minecraftforge.fml.loading.FMLLoader;
 import net.minecraftforge.forgespi.locating.IDependencyLocator;
 import net.minecraftforge.forgespi.locating.IModFile;
 import net.minecraftforge.forgespi.locating.IModLocator;
 
 import pl.skidam.automodpack_core.Environment;
-import pl.skidam.automodpack_core.loader.LoaderServicePaths;
-import pl.skidam.automodpack_core.loader.ServiceJarIndex;
 import pl.skidam.automodpack_loader_core_forge.mods.ModpackLoader;
 import pl.skidam.automodpack_loader_core_modlauncher.EarlyServiceBridgePlugin;
 import pl.skidam.automodpack_loader_core_modlauncher.ModLauncherEarlyServiceBridge;
@@ -44,72 +37,18 @@ import pl.skidam.automodpack_loader_core_modlauncher.ModLauncherEarlyServiceBrid
  * let a mod shipping only these load straight from the active projection with no copy.
  *
  * <p>
- * The ModLauncher-family machinery this shares with NeoForge fml4 - the child-layer build, the
- * child-layer registry, the {@code ITransformationService} forwarding engine and the GAME-classloader
- * bridge - lives in {@link ModLauncherEarlyServiceBridge}.
+ * The ModLauncher-family machinery this shares with NeoForge fml4 - facts, eligibility, the
+ * child-layer build, the {@code ITransformationService} forwarding engine and the GAME-classloader
+ * bridge - lives in {@link ModLauncherEarlyServiceBridge}. What stays here is Forge-only: its
+ * forgespi locator replay and the legacy hosted-dependency pass.
  */
 public final class EarlyServiceLayer {
 	private static final Logger LOGGER = LogManager.getLogger(EarlyServiceLayer.class);
 
-	private EarlyServiceLayer() {}
-
-	public static final String CANDIDATE_LOCATOR_SERVICE = LoaderServicePaths.FORGE_MOD_LOCATOR;
-	public static final String DEPENDENCY_LOCATOR_SERVICE = LoaderServicePaths.FORGE_DEPENDENCY_LOCATOR;
-	public static final String LANGUAGE_LOADER_SERVICE = LoaderServicePaths.FORGE_LANGUAGE_PROVIDER;
-	public static final String TRANSFORMATION_SERVICE = LoaderServicePaths.TRANSFORMATION_SERVICE;
-
-	// Services requiring active work: candidate/dependency locators are replayed, and a
-	// transformation service's lifecycle is forwarded (see AutoModpackTransformationService).
-	static final List<String> ACTIVELY_RUN_SERVICES = List.of(CANDIDATE_LOCATOR_SERVICE, DEPENDENCY_LOCATOR_SERVICE, TRANSFORMATION_SERVICE);
-
-	// Every service hostable from the active projection without copying: the actively-run ones above,
-	// plus language providers (passive - picked up from the GAME layer).
-	public static final Set<String> HANDLEABLE_SERVICES = Stream.concat(ACTIVELY_RUN_SERVICES.stream(), Stream.of(LANGUAGE_LOADER_SERVICE))
-			.collect(Collectors.toUnmodifiableSet());
-
-	// Services the running Forge's own ModDirTransformerDiscoverer scans for - a mods/-dir jar
-	// shipping any of these is claimed for the SERVICE layer and excluded from mod discovery by
-	// ModsFolderLocator, even with a root mods.toml. Read from the loader's own SERVICES field
-	// (1.20.1+; 1.18.2 hardcodes the check instead, hence the fallback) so it's exact per version.
-	private static final Set<String> NATIVE_EXCLUSION_SERVICES = computeNativeExclusionServices();
-
-	// Every service this Forge version actually handles: natively-excluded set above, plus
-	// IDependencyLocator (run post-discovery) and language providers.
-	private static final Set<String> HANDLED_SERVICES = computeHandledServices();
-
-	private static Set<String> computeNativeExclusionServices() {
-		Set<String> excluded = new HashSet<>();
-		try {
-			Class<?> discoverer = Class.forName("net.minecraftforge.fml.loading.ModDirTransformerDiscoverer");
-			Field field = discoverer.getDeclaredField("SERVICES");
-			field.setAccessible(true);
-			Object services = field.get(null);
-			if (services instanceof Set<?> names) {
-				for (Object name : names) {
-					// SERVICES holds dotted class names; we compare full service-file paths elsewhere.
-					excluded.add("META-INF/services/" + name);
-				}
-			}
-		} catch (Throwable t) {
-			// Optional probe: the SERVICES field exists on 1.20.1+ only, so its absence on an older
-			// loader is expected and the built-in list is a correct fallback, not a degraded boot.
-			LOGGER.warn("[AutoModpack] Could not read the loader's early-service list (not present on this version); using the built-in fallback ({}: {})", t.getClass().getName(),
-					t.getMessage());
-			excluded.add(CANDIDATE_LOCATOR_SERVICE);
-			excluded.add(TRANSFORMATION_SERVICE);
-		}
-		return Set.copyOf(excluded);
-	}
-
-	private static Set<String> computeHandledServices() {
-		Set<String> handled = new HashSet<>(NATIVE_EXCLUSION_SERVICES);
-		handled.add(DEPENDENCY_LOCATOR_SERVICE);
-		handled.add(LANGUAGE_LOADER_SERVICE);
-		return Set.copyOf(handled);
-	}
-
-	// bootstrap() must run exactly once; EarlyModLocator#scanMods() can be invoked more than once.
+	// Forge's early-service bootstrap must run exactly once; its locator pass can ask more than once.
 	private static final AtomicBoolean BOOTSTRAPPED = new AtomicBoolean(false);
+
+	private EarlyServiceLayer() {}
 
 	// FML's launch argument map, captured from our dispatchers' initArguments so hosted locators get
 	// the same call natively-visible ones get. Null before FML's discovery setup; replaying without it
@@ -132,7 +71,7 @@ public final class EarlyServiceLayer {
 	 * registers it, instantiates each jar's declared {@code ITransformationService}(s) (forwarded
 	 * lazily by {@link AutoModpackTransformationService}), and replays each jar's candidate/dependency
 	 * locators so their real (inner) mods are discovered. Idempotent - safe to call from every
-	 * {@link EarlyModLocator#scanMods} invocation.
+	 * {@link EarlyModLocator} invocation.
 	 */
 	public static void bootstrap() {
 		if (!BOOTSTRAPPED.compareAndSet(false, true)) return;
@@ -144,7 +83,8 @@ public final class EarlyServiceLayer {
 			// Preload owns what this launch loads; host early services only for jars on that list, so a
 			// projection that was skipped (no active state, pinned conflicts, standard-mods duplicates)
 			// is never half-bootstrapped.
-			List<Path> earlyServiceJars = ModpackLoader.modsToLoad.stream().filter(EarlyServiceLayer::eligibleForInPlace).toList();
+			List<Path> earlyServiceJars = ModpackLoader.modsToLoad.stream()
+					.filter(jar -> ModLauncherEarlyServiceBridge.eligibleForInPlace(jar, ForgeEarlyServiceGeneration.PROFILE)).toList();
 			if (earlyServiceJars.isEmpty()) return;
 
 			LOGGER.info("[AutoModpack] Bootstrapping {} early-service mod(s) from the active projection in place", earlyServiceJars.size());
@@ -155,59 +95,14 @@ public final class EarlyServiceLayer {
 				return;
 			}
 
-			List<Path> registered = ModLauncherEarlyServiceBridge.buildChildLayers(earlyServiceJars, serviceLayer, "AutoModpack Early Services");
-
-			for (Path jar : registered) {
-				for (String impl : serviceImpls(jar, TRANSFORMATION_SERVICE)) {
-					try {
-						ITransformationService service = (ITransformationService) Class.forName(impl, true, ModLauncherEarlyServiceBridge.classLoaderFor(jar))
-								.getDeclaredConstructor()
-								.newInstance();
-						ModLauncherEarlyServiceBridge.addTransformationService(jar, service);
-						LOGGER.debug("[AutoModpack] Instantiated in-place transformation service {} ({})", impl, jar.getFileName());
-					} catch (Throwable t) {
-						throw new IllegalStateException("[AutoModpack] Failed to instantiate in-place transformation service " + impl + " from " + jar.getFileName()
-								+ "; refusing to continue with the mod silently missing", t);
-					}
-				}
-			}
-
-			EarlyServiceBridgePlugin.registerFirst(EarlyServiceLayer::bridgeEarlyServicesToGameLayer);
+			ModLauncherEarlyServiceBridge.buildChildLayers(earlyServiceJars, serviceLayer, ForgeEarlyServiceGeneration.PROFILE.childLoaderName());
+			ModLauncherEarlyServiceBridge.instantiateTransformationServices(ForgeEarlyServiceGeneration.PROFILE);
+			EarlyServiceBridgePlugin.registerFirst(() -> ModLauncherEarlyServiceBridge.bridgeEarlyServicesToGameLayer(ForgeEarlyServiceGeneration.PROFILE.skipGameBridge()));
 		} catch (Throwable t) {
 			LOGGER.error("[AutoModpack] Early-service bootstrap failed", t);
 			// Bootstrap failures must crash the launch; swallowing them would boot without the pack (see the NeoForge twins).
 			throw new RuntimeException("AutoModpack early-service bootstrap failed", t);
 		}
-	}
-
-	// Per-jar facts (services, replayed impls) come from the shared ServiceJarIndex, scoped to
-	// HANDLED_SERVICES so a legacy/removed SPI can't make a jar look unhostable.
-	private static ServiceJarIndex.Facts<Void> facts(Path jar) {
-		return ServiceJarIndex.facts(jar, HANDLED_SERVICES, ACTIVELY_RUN_SERVICES);
-	}
-
-	public static List<String> serviceImpls(Path jar, String serviceFile) {
-		return facts(jar).implsOf(serviceFile);
-	}
-
-	/**
-	 * Whether this jar's early services can all be run from the active projection: it must declare at
-	 * least one actively-run service, ship no service outside {@link #HANDLEABLE_SERVICES}, and be a
-	 * jar native Forge would itself exclude from mod discovery for the SERVICE layer. The last part is
-	 * what makes in-place treatment safe - such a jar never loads as a plain mod natively, so replaying
-	 * its locators can't double-load or shadow anything (e.g. CrashAssistant's outer/inner jars share
-	 * one modId; loading both natively would be a duplicate-mod crash).
-	 */
-	public static boolean eligibleForInPlace(Path jar) {
-		ServiceJarIndex.Facts<Void> facts = facts(jar);
-		return !facts.serviceImpls().isEmpty() && HANDLEABLE_SERVICES.containsAll(facts.services()) && nativelyServiceClaimed(facts);
-	}
-
-	private static boolean nativelyServiceClaimed(ServiceJarIndex.Facts<?> facts) {
-		for (String service : facts.serviceImpls().keySet()) {
-			if (NATIVE_EXCLUSION_SERVICES.contains(service)) return true;
-		}
-		return false;
 	}
 
 	/**
@@ -225,20 +120,14 @@ public final class EarlyServiceLayer {
 	 * FML calls it on the natively-discovered instance before discovery.
 	 */
 	public static void runCandidateLocators(Path jar, List<Object> out) {
-		ClassLoader cl = ModLauncherEarlyServiceBridge.classLoaderFor(jar);
-		if (cl == null) return;
-		for (String impl : serviceImpls(jar, CANDIDATE_LOCATOR_SERVICE)) {
-			try {
-				Object locator = Class.forName(impl, true, cl).getDeclaredConstructor().newInstance();
-				runInitArguments(locator, impl, jar);
-				CANDIDATE_INSTANCES.put(new LocatorKey(jar, impl), locator);
-				LOGGER.debug("[AutoModpack] Running in-place candidate locator {} from {}", impl, jar.getFileName());
-				List<?> result = (List<?>) locator.getClass().getMethod("scanMods").invoke(locator);
-				out.addAll(result);
-			} catch (Throwable t) {
-				throw new IllegalStateException("[AutoModpack] Candidate locator " + impl + " from " + jar.getFileName() + " failed; refusing to continue with the mod silently missing", t);
-			}
-		}
+		ModLauncherEarlyServiceBridge.runLocators(jar, ForgeEarlyServiceGeneration.CANDIDATE_LOCATOR_SERVICE, "candidate locator", ForgeEarlyServiceGeneration.PROFILE,
+				(locator, impl, source) -> {
+					runInitArguments(locator, impl, source);
+					CANDIDATE_INSTANCES.put(new LocatorKey(source, impl), locator);
+					LOGGER.debug("[AutoModpack] Running in-place candidate locator {} from {}", impl, source.getFileName());
+					List<?> result = (List<?>) locator.getClass().getMethod("scanMods").invoke(locator);
+					out.addAll(result);
+				});
 	}
 
 	/**
@@ -247,7 +136,7 @@ public final class EarlyServiceLayer {
 	 * {@code IDependencyLocator} with {@code scanMods(Iterable)}.
 	 */
 	public static void runHostedDependencyLocators(Iterable<IModFile> loadedMods, List<IModFile> out) {
-		for (Path jar : registeredJars()) {
+		for (Path jar : ModLauncherEarlyServiceBridge.registeredJars()) {
 			runDependencyLocators(jar, loadedMods, out);
 		}
 	}
@@ -259,25 +148,19 @@ public final class EarlyServiceLayer {
 	 * provider that happens to carry one is not a provider FML would ever run.
 	 */
 	private static void runDependencyLocators(Path jar, Iterable<IModFile> loadedMods, List<IModFile> out) {
-		ClassLoader cl = ModLauncherEarlyServiceBridge.classLoaderFor(jar);
-		if (cl == null) return;
-		for (String impl : serviceImpls(jar, DEPENDENCY_LOCATOR_SERVICE)) {
-			Object locator;
-			try {
-				locator = Class.forName(impl, true, cl).getDeclaredConstructor().newInstance();
-			} catch (Throwable t) {
-				throw new IllegalStateException("[AutoModpack] Dependency locator " + impl + " from " + jar.getFileName() + " failed to load; refusing to continue with the mod silently missing", t);
-			}
-			runInitArguments(locator, impl, jar);
-			LOGGER.debug("[AutoModpack] Running in-place dependency locator {} from {}", impl, jar.getFileName());
-			Method scanMods;
-			try {
-				scanMods = locator.getClass().getMethod("scanMods", Iterable.class);
-			} catch (Throwable t) {
-				throw new IllegalStateException("[AutoModpack] Dependency locator " + impl + " from " + jar.getFileName() + " does not implement scanMods(Iterable); refusing to skip the mod it supplies", t);
-			}
-			invokeScanMods(scanMods, locator, impl, jar, loadedMods, out);
-		}
+		ModLauncherEarlyServiceBridge.runLocators(jar, ForgeEarlyServiceGeneration.DEPENDENCY_LOCATOR_SERVICE, "dependency locator", ForgeEarlyServiceGeneration.PROFILE,
+				(locator, impl, source) -> {
+					runInitArguments(locator, impl, source);
+					LOGGER.debug("[AutoModpack] Running in-place dependency locator {} from {}", impl, source.getFileName());
+					Method scanMods;
+					try {
+						scanMods = locator.getClass().getMethod("scanMods", Iterable.class);
+					} catch (Throwable t) {
+						throw new IllegalStateException("[AutoModpack] Dependency locator " + impl + " from " + source.getFileName()
+								+ " does not implement scanMods(Iterable); refusing to skip the mod it supplies", t);
+					}
+					invokeScanMods(scanMods, locator, impl, source, loadedMods, out);
+				});
 	}
 
 	/**
@@ -289,9 +172,10 @@ public final class EarlyServiceLayer {
 	 * candidate locators and are skipped, exactly as FML skips them.
 	 */
 	public static void runLegacyHostedDependencyLocators(Iterable<IModFile> loadedMods, List<IModFile> out) {
-		for (Path jar : registeredJars()) {
+		for (Path jar : ModLauncherEarlyServiceBridge.registeredJars()) {
 			if (ModLauncherEarlyServiceBridge.classLoaderFor(jar) == null) continue;
-			for (String impl : serviceImpls(jar, CANDIDATE_LOCATOR_SERVICE)) {
+			for (String impl : ModLauncherEarlyServiceBridge.serviceImpls(jar, ForgeEarlyServiceGeneration.CANDIDATE_LOCATOR_SERVICE,
+					ForgeEarlyServiceGeneration.PROFILE)) {
 				Object locator = CANDIDATE_INSTANCES.get(new LocatorKey(jar, impl));
 				if (locator == null)
 					throw new IllegalStateException(
@@ -362,7 +246,9 @@ public final class EarlyServiceLayer {
 	 * reordering, and the front move happens even when no hosted dependency locator exists.
 	 */
 	public static void orderDependencyLocators() {
-		boolean hostedDependencyPass = registeredJars().stream().anyMatch(jar -> !serviceImpls(jar, DEPENDENCY_LOCATOR_SERVICE).isEmpty());
+		boolean hostedDependencyPass = ModLauncherEarlyServiceBridge.registeredJars().stream()
+				.anyMatch(jar -> !ModLauncherEarlyServiceBridge.serviceImpls(jar, ForgeEarlyServiceGeneration.DEPENDENCY_LOCATOR_SERVICE,
+						ForgeEarlyServiceGeneration.PROFILE).isEmpty());
 		List<IDependencyLocator> locators = pinFirstLocator("dependencyLocatorList", DependencyLocatorDispatcher.class, "dependency locator",
 				"[AutoModpack] Could not order FML's dependency locators; refusing to launch with the embedded impl or hosted locators in an unproven position");
 
@@ -414,7 +300,7 @@ public final class EarlyServiceLayer {
 	public static void bridgeEarlyServicesToGameLayer() {
 		// Every registered jar is one native Forge would exclude from mod discovery (see
 		// eligibleForInPlace), so none of them has a GAME-layer twin to shadow - bridge them all.
-		ModLauncherEarlyServiceBridge.bridgeEarlyServicesToGameLayer(jar -> false);
+		ModLauncherEarlyServiceBridge.bridgeEarlyServicesToGameLayer(ForgeEarlyServiceGeneration.PROFILE.skipGameBridge());
 	}
 
 	public static boolean isEarlyServiceJar(Path jar) {

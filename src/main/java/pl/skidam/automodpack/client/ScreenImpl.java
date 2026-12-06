@@ -1,6 +1,8 @@
 package pl.skidam.automodpack.client;
 
+import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
@@ -23,14 +25,13 @@ import pl.skidam.automodpack_core.config.GenerationJsons;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
-import pl.skidam.automodpack_core.protocol.CertificatePinMismatchException;
 import pl.skidam.automodpack_core.screen.DownloadView;
-import pl.skidam.automodpack_core.screen.FailureRequest;
 import pl.skidam.automodpack_core.screen.HistoryViewRequest;
 import pl.skidam.automodpack_core.screen.PreviewPayload;
+import pl.skidam.automodpack_core.screen.Prompt;
+import pl.skidam.automodpack_core.screen.Prompts;
 import pl.skidam.automodpack_core.screen.ReviewPayload;
 import pl.skidam.automodpack_core.screen.ScreenService;
-import pl.skidam.automodpack_core.utils.Throwables;
 
 public class ScreenImpl implements ScreenService {
 	private static final Logger LOGGER = LogManager.getLogger(ScreenImpl.class);
@@ -52,11 +53,6 @@ public class ScreenImpl implements ScreenService {
 	}
 
 	@Override
-	public void download(DownloadView download, String modpackName) {
-		download(download, modpackName, null);
-	}
-
-	@Override
 	public void download(DownloadView download, String modpackName, Runnable onCancel) {
 		long token = beginWait();
 		executeOnClient(() -> {
@@ -74,7 +70,7 @@ public class ScreenImpl implements ScreenService {
 	@Override
 	public void restart(UpdateType updateType, Changelogs changelogs) {
 		commitSuccessor();
-		executeOnClient(() -> setScreen(MessageScreen.restart(updateType, changelogs)));
+		executeOnClient(() -> setScreen(new MessageScreen.Restart(Prompts.restart(updateType, changelogs), changelogs)));
 	}
 
 	@Override
@@ -110,49 +106,24 @@ public class ScreenImpl implements ScreenService {
 	}
 
 	@Override
-	public void failure(FailureRequest request) {
+	public CompletableFuture<String> show(Prompt prompt) {
+		Objects.requireNonNull(prompt, "prompt");
 		commitSuccessor();
+		CompletableFuture<String> answered = new CompletableFuture<>();
 		executeOnClient(() -> {
-			Screen parent = switch (request.returnDestination()) {
-				case CURRENT_SCREEN -> returnTarget(flowParent());
+			Screen rawCurrent = getScreen();
+			Screen parent = switch (prompt.returnTarget()) {
 				case MULTIPLAYER -> multiplayerScreen();
+				case LOGIN -> rawCurrent;
+				case CURRENT -> returnTarget(flowParent());
 			};
-			CertificatePinMismatchException mismatch = Throwables.findCause(request.cause(), CertificatePinMismatchException.class);
-			if (mismatch != null) {
-				setScreen(MessageScreen.pinMismatch(parent, mismatch.getOrigin(), mismatch.getExpectedFingerprint(), mismatch.getPresentedFingerprint()));
-				return;
-			}
-			setScreen(MessageScreen.error(parent, request));
+			Consumer<String> onAnswer = value -> {
+				if (prompt.parentAnswers().contains(value)) setScreen(parent);
+				answered.complete(value);
+			};
+			setScreen(MessageScreen.forPrompt(prompt, onAnswer));
 		});
-	}
-
-	@Override
-	public void validation(String fingerprint, String origin, Runnable validated, Runnable canceled) {
-		commitSuccessor();
-		executeOnClient(() -> setScreen(new FingerprintVerificationScreen(multiplayerScreen(), fingerprint, origin, validated, canceled)));
-	}
-
-	@Override
-	public void originChange(String modpackName, String approvedOrigins, String newOrigin, Runnable allowed, Runnable refused) {
-		commitSuccessor();
-		executeOnClient(() -> setScreen(MessageScreen.originChange(modpackName, approvedOrigins, newOrigin, allowed, refused)));
-	}
-
-	@Override
-	public void detachedJoin(String modpackName, boolean headMatchesActive, Runnable continueJoin, Runnable syncNow) {
-		commitSuccessor();
-		executeOnClient(() -> setScreen(MessageScreen.detachedJoin(getScreen(), modpackName, headMatchesActive, continueJoin, syncNow)));
-	}
-
-	@Override
-	public void modpackOffer(Runnable syncModpack, Runnable joinWithout, Runnable cancel) {
-		commitSuccessor();
-		executeOnClient(() -> setScreen(MessageScreen.offer(getScreen(), syncModpack, joinWithout, cancel)));
-	}
-
-	@Override
-	public void waiting() {
-		waiting(null);
+		return answered;
 	}
 
 	@Override
@@ -187,11 +158,6 @@ public class ScreenImpl implements ScreenService {
 	@Override
 	public void discardReturnTarget() {
 		executeOnClient(() -> interactiveParent = null);
-	}
-
-	@Override
-	public boolean hasScreen() {
-		return getScreen() != null;
 	}
 
 	@Override

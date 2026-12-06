@@ -9,12 +9,7 @@ import pl.skidam.automodpack_core.client.UpdateType;
 
 public interface ScreenService {
 
-	default void download(DownloadView download, String modpackName) {}
-
-	/** Shows the download screen; {@code onCancel} is the same player-cancel seam the preparing screen uses. */
-	default void download(DownloadView download, String modpackName, Runnable onCancel) {
-		download(download, modpackName);
-	}
+	default void download(DownloadView download, String modpackName, Runnable onCancel) {}
 
 	default void changelog(Changelogs changelogs) {}
 
@@ -30,40 +25,13 @@ public interface ScreenService {
 
 	default void history(HistoryViewRequest request) {}
 
-	default void failure(FailureRequest request) {}
-
 	/**
-	 * Asks the player to verify a server certificate during a join. The join is already owned by this prompt, so
-	 * backing out of it always lands on the multiplayer hub - never on the vanilla connecting screen the prompt
-	 * interrupted, which has no live connection to return to.
+	 * Shows a standard prompt built by {@link Prompts} and answers with the selected action id. The future completes
+	 * with {@link Prompt#closeAnswer()} when the player leaves the prompt with Esc.
 	 */
-	default void validation(String fingerprint, String origin, Runnable validated, Runnable canceled) {}
-
-	/** Asks before an installed modpack starts being served from a different address; exactly one of the runnables runs. */
-	default void originChange(String modpackName, String approvedOrigins, String newOrigin, Runnable allowed, Runnable refused) {
-		refused.run();
+	default CompletableFuture<String> show(Prompt prompt) {
+		return CompletableFuture.completedFuture(prompt.closeAnswer());
 	}
-
-	/**
-	 * Warn-but-allow prompt for a pack running detached from its server; exactly one of the runnables runs. The prompt
-	 * shows on every detached join, and {@code headMatchesActive} only picks the body paragraph: equal tokens say
-	 * nothing about locally changed files. The default continues the join headlessly, keeping the local sovereignty
-	 * the detached state promises.
-	 */
-	default void detachedJoin(String modpackName, boolean headMatchesActive, Runnable continueJoin, Runnable syncNow) {
-		continueJoin.run();
-	}
-
-	/**
-	 * Offers the server's optional modpack before any sync transport opens; exactly one of the runnables runs. No
-	 * modpack name is known yet, since nothing was fetched. The default joins without the pack headlessly, keeping the
-	 * no-pack join an optional offer promises.
-	 */
-	default void modpackOffer(Runnable syncModpack, Runnable joinWithout, Runnable cancel) {
-		joinWithout.run();
-	}
-
-	default void waiting() {}
 
 	/** Runs a task on the client thread; headless adapters run it inline. */
 	default void clientThread(Runnable task) {
@@ -81,9 +49,7 @@ public interface ScreenService {
 	}
 
 	/** Shows the preparing screen; {@code onCancel} runs when the player backs out with Esc. */
-	default void waiting(Runnable onCancel) {
-		waiting();
-	}
+	default void waiting(Runnable onCancel) {}
 
 	/**
 	 * Ends the current wait/download episode and returns to the remembered parent. No-op when a successor already
@@ -99,11 +65,6 @@ public interface ScreenService {
 	 * screen shows.
 	 */
 	default void discardReturnTarget() {}
-
-	/** True when a Minecraft screen is showing; core does not hold the Screen type. */
-	default boolean hasScreen() {
-		return false;
-	}
 
 	/** Simple class name of the current screen, for logs. */
 	default Optional<String> getScreenKind() {

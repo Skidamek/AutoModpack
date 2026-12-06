@@ -9,6 +9,7 @@ import java.util.Objects;
 
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.GenerationJsons;
+import pl.skidam.automodpack_core.utils.Durable;
 import pl.skidam.automodpack_core.utils.DurableFiles;
 import pl.skidam.automodpack_core.utils.JsonLines;
 
@@ -26,11 +27,13 @@ public final class Journal {
 	}
 
 	private final Path file;
+	private final Durable.Journal<GenerationJsons.JournalEntryFields> document;
 	private List<JournalEntry> entries;
 
 	private Journal(Path file, List<JournalEntry> entries) {
 		this.file = file;
 		this.entries = entries;
+		this.document = Durable.journal(file, GenerationJsons.JournalEntryFields.class, "Server generation journal");
 	}
 
 	/** Opens the local durable journal, repairing away a torn final line left by a crash or power cut mid-append. */
@@ -92,7 +95,8 @@ public final class Journal {
 		if (entry.seq() != expected) throw new IOException("Journal entry " + entry.seq() + " does not follow " + (expected - 1));
 		// The publication order is journal first, projection second: the appended entry must reach stable storage
 		// before the projection that names it is forced, or a power cut rolls the published head back one generation.
-		JsonLines.appendLine(file, ConfigTools.COMPACT.toJson(entry.toFields()));
+		// Durable repairs a torn tail under its append lock first, so a new entry never fuses onto a crashed one.
+		document.append(entry.toFields());
 		List<JournalEntry> updated = new ArrayList<>(entries);
 		updated.add(entry);
 		entries = List.copyOf(updated);

@@ -37,10 +37,9 @@ import pl.skidam.automodpack.client.ui.widget.DropdownWidget;
 import pl.skidam.automodpack_core.change.ChangeBrowserProjection;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.change.PlatformReferences;
-import pl.skidam.automodpack_core.loader.FileInspection;
+import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.platforms.PlatformCache;
-import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.utils.ActionAreaLayout;
@@ -63,7 +62,6 @@ public class ChangeBrowserScreen extends VersionedScreen {
 	private ChangeSet allChanges;
 	private Map<String, String> groupNames;
 	private final BrowserAction auxiliaryAction;
-	private boolean closed;
 	private boolean cacheLookupStarted;
 	private boolean referencesResolved;
 	private String search = "";
@@ -379,39 +377,36 @@ public class ChangeBrowserScreen extends VersionedScreen {
 			referencesResolved = true;
 			return;
 		}
-		ScreenManager.background(() -> {
+		task(() -> {
 			ClientStorage storage = ClientStorage.open(GameDirectory.current());
-			try (PlatformCache platform = PlatformCache.open(storage.platformCacheFile());
-					ModFileCache mods = ModFileCache.open(storage.modCacheFile())) {
+			try (PlatformCache platform = new PlatformCache(storage.platformCacheFile());
+					ModFileCache mods = new ModFileCache(storage.modCacheFile())) {
 				ChangeSet referenced = PlatformReferences.withCachedReferences(changes, platform);
 				ChangeSet referencedAll = allChanges == null ? null : PlatformReferences.withCachedReferences(allChanges, platform);
 				Map<String, String> labels = resolveFileLabels(writtenHashes, storage, mods, platform);
-				this.minecraft.execute(() -> {
-					referencesResolved = true;
-					if (closed) return;
-					this.changes = referenced;
-					this.allChanges = referencedAll;
-					this.fileLabels = labels;
-					// In-place refresh instead of a full screen rebuild, so the search field keeps its content and focus.
-					double scrollAmount = this.browser == null ? 0 : this.browser.preservedScrollAmount();
-					rebuildBrowser();
-					if (this.browser == null) return;
-					// Both vanilla setters clamp, so a stale scroll from the smaller old list is safe.
-					this.browser.restoreScrollAmount(scrollAmount);
-					if (this.currentProjection != null && !menuOpen()) this.browser.selectPath(selectedPath);
-					addPaneActions(this.paneActionsY);
-				});
-			} catch (Exception e) {
-				LOGGER.warn("Failed to resolve change references; showing the browser without them", e);
-				this.minecraft.execute(() -> {
-					if (!closed) {
-						referencesResolved = true;
-						rebuildBrowser();
-					}
-				});
+				return new ResolvedReferences(referenced, referencedAll, labels);
 			}
+		}, resolved -> {
+			referencesResolved = true;
+			this.changes = resolved.changes();
+			this.allChanges = resolved.allChanges();
+			this.fileLabels = resolved.labels();
+			// In-place refresh instead of a full screen rebuild, so the search field keeps its content and focus.
+			double scrollAmount = this.browser == null ? 0 : this.browser.preservedScrollAmount();
+			rebuildBrowser();
+			if (this.browser == null) return;
+			// Both vanilla setters clamp, so a stale scroll from the smaller old list is safe.
+			this.browser.restoreScrollAmount(scrollAmount);
+			if (this.currentProjection != null && !menuOpen()) this.browser.selectPath(selectedPath);
+			addPaneActions(this.paneActionsY);
+		}, error -> {
+			LOGGER.warn("Failed to resolve change references; showing the browser without them", error);
+			referencesResolved = true;
+			rebuildBrowser();
 		});
 	}
+
+	private record ResolvedReferences(ChangeSet changes, ChangeSet allChanges, Map<String, String> labels) {}
 
 	/** The written hash of every change, by logical path; the one walk the label lookup and the reference rewrite share. */
 	private Map<String, String> writtenHashes() {
@@ -433,7 +428,7 @@ public class ChangeBrowserScreen extends VersionedScreen {
 		Map<String, String> labels = new HashMap<>();
 		for (Map.Entry<String, String> entry : writtenHashes.entrySet()) {
 			if (!JarUtils.hasJarExtension(entry.getKey())) continue;
-			String label = modLabel(mods.getCachedInspectionOrNull(entry.getValue(), storage.gamePath(entry.getKey())));
+			String label = modLabel(mods.getCachedFactsOrNull(entry.getValue(), storage.gamePath(entry.getKey())));
 			if (label == null) label = storefrontLabel(records.get(entry.getValue()));
 			if (label != null) labels.putIfAbsent(entry.getKey(), label);
 		}
@@ -448,12 +443,11 @@ public class ChangeBrowserScreen extends VersionedScreen {
 		return null;
 	}
 
-	private static String modLabel(FileInspection.Inspection inspection) {
-		if (inspection == null || inspection.metadata() == null) return null;
-		FileInspection.Mod mod = inspection.metadata();
-		String name = mod.id();
-		if (name == null || name.isBlank()) name = mod.IDs().stream().filter(id -> id != null && !id.isBlank()).findFirst().orElse(null);
-		String version = mod.version();
+	private static String modLabel(JarFacts inspection) {
+		if (inspection == null || !inspection.hasMetadata()) return null;
+		String name = inspection.id();
+		if (name == null || name.isBlank()) name = inspection.ids().stream().filter(id -> id != null && !id.isBlank()).findFirst().orElse(null);
+		String version = inspection.version();
 		if (name == null || name.isBlank()) return version == null || version.isBlank() ? null : version;
 		return version == null || version.isBlank() ? name : name + " " + version;
 	}
@@ -531,12 +525,6 @@ public class ChangeBrowserScreen extends VersionedScreen {
 			return;
 		}
 		back();
-	}
-
-	@Override
-	public void removed() {
-		closed = true;
-		super.removed();
 	}
 
 	public record BrowserAction(Component label, Consumer<Screen> action, boolean active) {

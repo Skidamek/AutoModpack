@@ -44,11 +44,11 @@ class ClientGenerationDiffTest {
 	@Test
 	void aWarmNoOpJoinHashesZeroUnchangedFiles() throws Exception {
 		Fixture fixture = install();
-		try (FileCache cache = FileCache.open(fixture.storage().fileCacheFile())) {
-			warm(fixture, cache);
+		try (FileCache cache = new FileCache(fixture.storage().fileCacheFile())) {
+			warm(fixture);
 			FileCache.resetComputedHashCount();
-			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(fixture.storage(), join(fixture.target()), cache, null, request -> {});
-			observed = ClientGenerationDiff.reconcile(fixture.storage(), observed, cache);
+			ClientGenerationDiff.Result observed = ClientGenerationVerdict.read(fixture.storage(), fixture.target(), new ClientConfigJsons.ClientConfigFieldsV3());
+			observed = ClientGenerationDiff.reconcile(fixture.storage(), observed);
 			assertEquals(ClientGenerationDiff.Verdict.CURRENT, observed.verdict());
 			assertEquals(0, FileCache.computedHashCount(), "a warm no-op join reads no unchanged file bytes");
 		}
@@ -57,12 +57,12 @@ class ClientGenerationDiffTest {
 	@Test
 	void aTamperedProjectionFileHashesExactlyThatFile() throws Exception {
 		Fixture fixture = install();
-		try (FileCache cache = FileCache.open(fixture.storage().fileCacheFile())) {
-			warm(fixture, cache);
+		try (FileCache cache = new FileCache(fixture.storage().fileCacheFile())) {
+			warm(fixture);
 			ImmutableFiles.deleteIfExists(fixture.storage().activePath(MOD));
 			Files.write(fixture.storage().activePath(MOD), "tampered".getBytes(StandardCharsets.UTF_8));
 			FileCache.resetComputedHashCount();
-			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(fixture.storage(), join(fixture.target()), cache, null, request -> {});
+			ClientGenerationDiff.Result observed = ClientGenerationVerdict.read(fixture.storage(), fixture.target(), new ClientConfigJsons.ClientConfigFieldsV3());
 			assertEquals(ClientGenerationDiff.Verdict.UPDATE, observed.verdict());
 			assertTrue(observed.projectionChanged());
 			assertTrue(observed.drift().contains(new FileKey(Root.PROJECTION, MOD)));
@@ -73,11 +73,11 @@ class ClientGenerationDiffTest {
 	@Test
 	void anExtraProjectionNameIsObservedAndAJunkNameIsNot() throws Exception {
 		Fixture fixture = install();
-		try (FileCache cache = FileCache.open(fixture.storage().fileCacheFile())) {
+		try (FileCache cache = new FileCache(fixture.storage().fileCacheFile())) {
 			Files.createDirectories(fixture.storage().activePath("config"));
 			Files.writeString(fixture.storage().activePath("config/player-extra.toml"), "player", StandardCharsets.UTF_8);
 			Files.writeString(fixture.storage().activePath("mods/.DS_Store"), "litter", StandardCharsets.UTF_8);
-			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(fixture.storage(), join(fixture.target()), cache, null, request -> {});
+			ClientGenerationDiff.Result observed = ClientGenerationVerdict.read(fixture.storage(), fixture.target(), new ClientConfigJsons.ClientConfigFieldsV3());
 			assertEquals(ClientGenerationDiff.Verdict.UPDATE, observed.verdict());
 			assertNotNull(observed.files().get(new FileKey(Root.PROJECTION, "config/player-extra.toml")));
 			assertNull(observed.files().get(new FileKey(Root.PROJECTION, "mods/.DS_Store")));
@@ -90,10 +90,10 @@ class ClientGenerationDiffTest {
 		Files.write(fixture.storage().gamePath("mods/player.jar"), "player mod".getBytes(StandardCharsets.UTF_8));
 		Files.createDirectories(fixture.storage().gamePath("config"));
 		Files.writeString(fixture.storage().gamePath("config/player.toml"), "player", StandardCharsets.UTF_8);
-		try (FileCache cache = FileCache.open(fixture.storage().fileCacheFile()); var modCache = ModFileCache.open(fixture.storage().modCacheFile())) {
-			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(fixture.storage(), plan(fixture.target()), cache, modCache, request -> {});
-			observed = ClientGenerationDiff.reconcile(fixture.storage(), observed, cache);
-			observed = ClientGenerationDiff.afterAcquisition(fixture.storage(), observed, cache, modCache, request -> {});
+		try (FileCache cache = new FileCache(fixture.storage().fileCacheFile()); var modCache = new ModFileCache(fixture.storage().modCacheFile())) {
+			ClientGenerationDiff.Result observed = ClientGenerationInventory.plan(fixture.storage(), fixture.target(), new ClientConfigJsons.ClientConfigFieldsV3());
+			observed = ClientGenerationDiff.reconcile(fixture.storage(), observed);
+			observed = ClientGenerationDiff.afterAcquisition(fixture.storage(), observed, request -> {});
 			assertNotNull(observed.files().get(new FileKey(Root.GAME_DIR, "mods/player.jar")));
 			UpdatePlan plan = UpdatePlanner.plan(observed.plannerInput(observed.plannedConfig(), ExistingMods.NONE));
 			assertFalse(plan.operations().stream().anyMatch(operation -> operation.root() == Root.GAME_DIR
@@ -104,16 +104,16 @@ class ClientGenerationDiffTest {
 	@Test
 	void theObjectCensusNamesOnlyObjectsWithoutAVerifiedLocalSource() throws Exception {
 		Fixture fixture = install();
-		try (FileCache cache = FileCache.open(fixture.storage().fileCacheFile()); var modCache = ModFileCache.open(fixture.storage().modCacheFile())) {
+		try (FileCache cache = new FileCache(fixture.storage().fileCacheFile()); var modCache = new ModFileCache(fixture.storage().modCacheFile())) {
 			ImmutableFiles.deleteIfExists(fixture.storage().objectFile(fixture.modHash()));
-			ClientGenerationDiff.Result fromProjection = ClientGenerationDiff.read(fixture.storage(), plan(fixture.target()), cache, modCache, request -> {});
+			ClientGenerationDiff.Result fromProjection = ClientGenerationInventory.plan(fixture.storage(), fixture.target(), new ClientConfigJsons.ClientConfigFieldsV3());
 			assertFalse(fromProjection.objects().present().contains(fixture.modHash()));
 			assertTrue(fromProjection.objects().missing().isEmpty(), "the active copy is a verified source");
 			assertTrue(fromProjection.objects().fetchItems().isEmpty());
 			assertTrue(fromProjection.objects().sources().get(fixture.modHash()).contains(fixture.storage().activePath(MOD)));
 
 			ImmutableFiles.deleteIfExists(fixture.storage().activePath(MOD));
-			ClientGenerationDiff.Result withoutSources = ClientGenerationDiff.read(fixture.storage(), plan(fixture.target()), cache, modCache, request -> {});
+			ClientGenerationDiff.Result withoutSources = ClientGenerationInventory.plan(fixture.storage(), fixture.target(), new ClientConfigJsons.ClientConfigFieldsV3());
 			assertTrue(withoutSources.objects().missing().contains(fixture.modHash()));
 			assertTrue(withoutSources.objects().fetchItems().stream().anyMatch(item -> item.file.equals(MOD)));
 		}
@@ -123,9 +123,9 @@ class ClientGenerationDiffTest {
 	void aSilentResetRecordsItsResultInTheTimeline() throws Exception {
 		Fixture fixture = install();
 		Files.writeString(fixture.storage().gamePath(CONFIG), "changed outside automodpack", StandardCharsets.UTF_8);
-		try (FileCache cache = FileCache.open(fixture.storage().fileCacheFile())) {
-			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(fixture.storage(), join(fixture.target()), cache, null, request -> {});
-			observed = ClientGenerationDiff.reconcile(fixture.storage(), observed, cache);
+		try (FileCache cache = new FileCache(fixture.storage().fileCacheFile())) {
+			ClientGenerationDiff.Result observed = ClientGenerationVerdict.read(fixture.storage(), fixture.target(), new ClientConfigJsons.ClientConfigFieldsV3());
+			observed = ClientGenerationDiff.reconcile(fixture.storage(), observed);
 		}
 		assertEquals("observed config", Files.readString(fixture.storage().gamePath(CONFIG), StandardCharsets.UTF_8));
 		List<ClientStateJournal.Snapshot> entries = ClientStateJournal.open(fixture.storage()).entries();
@@ -139,9 +139,8 @@ class ClientGenerationDiffTest {
 	void removalReadsPlayerModsWithoutAModCache() throws Exception {
 		Fixture fixture = install();
 		Files.write(fixture.storage().gamePath("mods/player.jar"), "player mod".getBytes(StandardCharsets.UTF_8));
-		try (FileCache cache = FileCache.open(fixture.storage().fileCacheFile())) {
-			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(fixture.storage(),
-					new ClientGenerationDiff.Request(null, new ClientConfigJsons.ClientConfigFieldsV3(), ClientGenerationDiff.Scope.REMOVAL), cache, null, request -> {});
+		try (FileCache cache = new FileCache(fixture.storage().fileCacheFile())) {
+			ClientGenerationDiff.Result observed = ClientGenerationInventory.removal(fixture.storage(), new ClientConfigJsons.ClientConfigFieldsV3());
 			assertNotNull(observed.files().get(new FileKey(Root.GAME_DIR, "mods/player.jar")));
 			assertEquals(fixture.target().manifest().modpackId(), observed.installed().modpackId);
 		}
@@ -151,12 +150,13 @@ class ClientGenerationDiffTest {
 	void editableFilesAreNeverDriftAndTheirEditIsCapturedAsOverlay() throws Exception {
 		Fixture fixture = installEditable();
 		Files.writeString(fixture.storage().gamePath(EDITABLE), "player edit", StandardCharsets.UTF_8);
-		try (FileCache cache = FileCache.open(fixture.storage().fileCacheFile()); var modCache = ModFileCache.open(fixture.storage().modCacheFile())) {
-			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(fixture.storage(), plan(fixture.target()), cache, modCache, request -> {});
+		try (FileCache cache = new FileCache(fixture.storage().fileCacheFile()); var modCache = new ModFileCache(fixture.storage().modCacheFile())) {
+			ClientGenerationDiff.Result observed = ClientGenerationInventory.plan(fixture.storage(), fixture.target(), new ClientConfigJsons.ClientConfigFieldsV3());
 			assertEquals(ClientGenerationDiff.Verdict.CURRENT, observed.verdict());
 			assertFalse(observed.drift().contains(new FileKey(Root.GAME_DIR, EDITABLE)));
-			observed = ClientGenerationDiff.reconcile(fixture.storage(), observed, cache);
-			assertEquals("player edit", Files.readString(fixture.storage().overlayFile(fixture.target().manifest().modpackId(), EDITABLE), StandardCharsets.UTF_8));
+			observed = ClientGenerationDiff.reconcile(fixture.storage(), observed);
+			String overlayHash = fixture.storage().readOverlayFiles(fixture.target().manifest().modpackId()).get(EDITABLE).sha1;
+			assertEquals("player edit", Files.readString(fixture.storage().objectFile(overlayHash), StandardCharsets.UTF_8));
 		}
 	}
 
@@ -164,14 +164,14 @@ class ClientGenerationDiffTest {
 	void aMissingRuntimeFileDoesNotChangeTheCommittedVerdict() throws Exception {
 		Fixture fixture = install();
 		Files.deleteIfExists(fixture.storage().runtimeFile());
-		try (FileCache cache = FileCache.open(fixture.storage().fileCacheFile())) {
-			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(fixture.storage(), join(fixture.target()), cache, null, request -> {});
+		try (FileCache cache = new FileCache(fixture.storage().fileCacheFile())) {
+			ClientGenerationDiff.Result observed = ClientGenerationVerdict.read(fixture.storage(), fixture.target(), new ClientConfigJsons.ClientConfigFieldsV3());
 			assertEquals(ClientGenerationDiff.Verdict.CURRENT, observed.verdict());
 		}
 	}
 
 	@Test
-	void noActiveStateIsAnUpdateForEveryVerdictScope() throws Exception {
+	void noActiveStateIsAnUpdateForTheVerdict() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		byte[] mod = "no active mod".getBytes(StandardCharsets.UTF_8);
 		String modHash = UpdateTestFixtures.store(storage, mod);
@@ -180,20 +180,38 @@ class ClientGenerationDiffTest {
 		flat.modpackId = "noactiv";
 		flat.contentToken = "3".repeat(40);
 		SelectedModpackTarget target = target(storage, flat);
-		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-			for (ClientGenerationDiff.Scope scope : List.of(ClientGenerationDiff.Scope.VERDICT, ClientGenerationDiff.Scope.JOIN)) {
-				ClientGenerationDiff.Result withoutProjection = ClientGenerationDiff.read(storage,
-						new ClientGenerationDiff.Request(target, new ClientConfigJsons.ClientConfigFieldsV3(), scope), cache, null, request -> {});
-				assertNull(withoutProjection.active());
-				assertEquals(ClientGenerationDiff.Verdict.UPDATE, withoutProjection.verdict());
-			}
+		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
+			ClientGenerationDiff.Result withoutProjection = ClientGenerationVerdict.read(storage, target, new ClientConfigJsons.ClientConfigFieldsV3());
+			assertNull(withoutProjection.active());
+			assertEquals(ClientGenerationDiff.Verdict.UPDATE, withoutProjection.verdict());
+
 			Files.createDirectories(storage.activeDirectory());
-			for (ClientGenerationDiff.Scope scope : List.of(ClientGenerationDiff.Scope.VERDICT, ClientGenerationDiff.Scope.JOIN)) {
-				ClientGenerationDiff.Result withProjectionDirectory = ClientGenerationDiff.read(storage,
-						new ClientGenerationDiff.Request(target, new ClientConfigJsons.ClientConfigFieldsV3(), scope), cache, null, request -> {});
-				assertNull(withProjectionDirectory.active());
-				assertEquals(ClientGenerationDiff.Verdict.UPDATE, withProjectionDirectory.verdict());
-			}
+			ClientGenerationDiff.Result withProjectionDirectory = ClientGenerationVerdict.read(storage, target, new ClientConfigJsons.ClientConfigFieldsV3());
+			assertNull(withProjectionDirectory.active());
+			assertEquals(ClientGenerationDiff.Verdict.UPDATE, withProjectionDirectory.verdict());
+		}
+	}
+
+	@Test
+	void aDeletedAdvertisedProjectionFileIsStillAnUpdate() throws Exception {
+		Fixture fixture = install();
+		Files.delete(fixture.storage().activePath(MOD));
+		try (FileCache cache = new FileCache(fixture.storage().fileCacheFile())) {
+			ClientGenerationDiff.Result observed = ClientGenerationVerdict.read(fixture.storage(), fixture.target(), new ClientConfigJsons.ClientConfigFieldsV3());
+			assertEquals(ClientGenerationDiff.Verdict.UPDATE, observed.verdict());
+			assertTrue(observed.projectionChanged());
+		}
+	}
+
+	@Test
+	void theVerdictInspectsNoModJar() throws Exception {
+		Fixture fixture = install();
+		try (FileCache cache = new FileCache(fixture.storage().fileCacheFile())) {
+			warm(fixture);
+			FileCache.resetComputedHashCount();
+			ClientGenerationDiff.Result observed = ClientGenerationVerdict.read(fixture.storage(), fixture.target(), new ClientConfigJsons.ClientConfigFieldsV3());
+			assertEquals(ClientGenerationDiff.ModCensus.EMPTY, observed.mods(), "the login verdict builds no mod census");
+			assertEquals(0, FileCache.computedHashCount(), "the login verdict inspects no mod jar");
 		}
 	}
 
@@ -204,8 +222,8 @@ class ClientGenerationDiffTest {
 				PlanRows.operation(Root.PROJECTION, MOD, OperationType.INSTALL_OBJECT, fixture.modHash(), fixture.modBytes().length, null)),
 				List.of(PlanRows.projected(Root.PROJECTION, MOD, true, fixture.modHash(), fixture.modBytes().length)));
 		new UpdateJournal(fixture.storage()).write(UpdateTestFixtures.createTransaction(fixture.storage(), plan, fixture.target()));
-		try (FileCache cache = FileCache.open(fixture.storage().fileCacheFile())) {
-			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(fixture.storage(), join(fixture.target()), cache, null, request -> {});
+		try (FileCache cache = new FileCache(fixture.storage().fileCacheFile())) {
+			ClientGenerationDiff.Result observed = ClientGenerationVerdict.read(fixture.storage(), fixture.target(), new ClientConfigJsons.ClientConfigFieldsV3());
 			assertNotNull(observed.pending().pending());
 			assertEquals(ClientGenerationDiff.Verdict.CURRENT, observed.verdict());
 		}
@@ -254,17 +272,9 @@ class ClientGenerationDiffTest {
 		return new Fixture(storage, target, hash, config, hash);
 	}
 
-	private static void warm(Fixture fixture, FileCache cache) throws Exception {
-		ClientGenerationDiff.Result observed = ClientGenerationDiff.read(fixture.storage(), join(fixture.target()), cache, null, request -> {});
-		ClientGenerationDiff.reconcile(fixture.storage(), observed, cache);
-	}
-
-	private static ClientGenerationDiff.Request join(SelectedModpackTarget target) {
-		return new ClientGenerationDiff.Request(target, new ClientConfigJsons.ClientConfigFieldsV3(), ClientGenerationDiff.Scope.JOIN);
-	}
-
-	private static ClientGenerationDiff.Request plan(SelectedModpackTarget target) {
-		return new ClientGenerationDiff.Request(target, new ClientConfigJsons.ClientConfigFieldsV3(), ClientGenerationDiff.Scope.PLAN);
+	private static void warm(Fixture fixture) throws Exception {
+		ClientGenerationDiff.Result observed = ClientGenerationVerdict.read(fixture.storage(), fixture.target(), new ClientConfigJsons.ClientConfigFieldsV3());
+		ClientGenerationDiff.reconcile(fixture.storage(), observed);
 	}
 
 	private static SelectedModpackTarget target(ClientStorage storage, ModpackJsons.ModpackContentFields flat) throws Exception {

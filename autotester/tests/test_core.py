@@ -18,7 +18,7 @@ from automodpack_autotester.harness import _deep_merge, _dump_toml
 from automodpack_autotester.hmc import hmc_asset_name, write_hmc_config
 from automodpack_autotester.mod_fixtures import assert_valid_mod_fixture, valid_mod_jar_bytes
 from automodpack_autotester.process import LogTailer, PortReservation
-from automodpack_autotester.provider import LocalServer, linux_render_wrapper
+from automodpack_autotester.local import LocalServer, linux_render_wrapper
 from automodpack_autotester.proxy import FaultProxy
 from automodpack_autotester.rcon import RconAuthError, RconError, RconResult, rcon_command
 from automodpack_autotester.server_seed import _download

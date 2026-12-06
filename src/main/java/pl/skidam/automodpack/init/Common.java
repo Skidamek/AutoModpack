@@ -8,7 +8,6 @@ import org.apache.logging.log4j.Logger;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import pl.skidam.automodpack.loader.GameCall;
-import pl.skidam.automodpack.networking.ModPackets;
 import pl.skidam.automodpack_core.AutoModpack;
 import pl.skidam.automodpack_core.Deferred;
 import pl.skidam.automodpack_core.Environment;
@@ -36,7 +35,6 @@ public class Common {
 
 	public static synchronized void serverInit() {
 		prepareServerRuntime();
-		ModPackets.registerS2CPackets();
 	}
 
 	private static void prepareServerRuntime() {

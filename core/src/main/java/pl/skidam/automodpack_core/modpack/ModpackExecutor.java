@@ -31,7 +31,7 @@ import pl.skidam.automodpack_core.Environment;
 import pl.skidam.automodpack_core.Hosting;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
-import pl.skidam.automodpack_core.loader.ModFileCache;
+import pl.skidam.automodpack_core.identity.Identity;
 import pl.skidam.automodpack_core.modpack.PackAbsence.Kind;
 import pl.skidam.automodpack_core.modpack.candidate.CandidateBuildException;
 import pl.skidam.automodpack_core.modpack.candidate.ExcludedCandidate;
@@ -47,8 +47,8 @@ import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
-import pl.skidam.automodpack_core.modpack.group.GroupSelectionResolver;
 import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
+import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionResolutionException;
 import pl.skidam.automodpack_core.platforms.PlatformSideVerdicts;
 import pl.skidam.automodpack_core.platforms.PlatformSourceLookup;
@@ -101,7 +101,7 @@ public class ModpackExecutor {
 		DataRootResolver.Location location = DataRootResolver.resolve(serverRoot);
 		DataRootResolver.Layout layout = location.layout();
 		return new Deps(new GenerationStore(generationRoot, layout.objectsDirectory(), location, serverRoot.resolve(HOST_MODPACK_DIR).resolve(WAITING_MUSIC_FILE)),
-				new ModpackCandidateScanner(new PlatformSideVerdicts(layout.platformCacheFile()))::scan,
+				new ModpackCandidateScanner(new PlatformSideVerdicts(Identity.of(layout.root()).platforms))::scan,
 				(ThreadPoolExecutor) Executors.newFixedThreadPool(Math.max(1, Runtime.getRuntime().availableProcessors() * 2),
 						Threads.factory("AutoModpackCreation-%d", false)),
 				hosting -> {
@@ -276,14 +276,21 @@ public class ModpackExecutor {
 		return result;
 	}
 
+	private void checkpointIdentity() {
+		try {
+			Identity.of(dataLayout.root()).checkpoint();
+		} catch (Exception ignored) {
+		}
+	}
+
 	private PublishResult publishLocked(ServerConfigJsons.ServerConfigFieldsV3 serverConfig, String expectedContentToken, String inlineNotes) throws Exception {
 		GenerationStore.Publication publication = null;
 		CandidateState committedState = null;
 		try {
 			GenerationStore.Current current = generationStore.loadCurrent().orElse(null);
 			if (expectedContentToken != null && current == null) return new PublishResult.Rejected(new Refusal("A state guard is unavailable before the root generation is published", null));
-			try (FileCache fileCache = FileCache.open(dataLayout.fileCacheFile());
-					ModpackCandidate candidate = buildCandidate(serverConfig, current, true, fileCache)) {
+			FileCache fileCache = Identity.of(dataLayout.root()).files;
+			try (ModpackCandidate candidate = buildCandidate(serverConfig, current, true, fileCache)) {
 				warnUnusableSelectedGroups(candidate.manifest());
 				PackAbsence absence = refuse(candidate);
 				if (absence != null) return new PublishResult.NothingToPublish(absence);
@@ -353,9 +360,7 @@ public class ModpackExecutor {
 
 	private ModpackCandidate buildCandidate(ServerConfigJsons.ServerConfigFieldsV3 serverConfig, GenerationStore.Current previous, boolean materializeMissingObjects) throws IOException,
 			CandidateBuildException {
-		try (FileCache fileCache = FileCache.open(dataLayout.fileCacheFile())) {
-			return buildCandidate(serverConfig, previous, materializeMissingObjects, fileCache);
-		}
+		return buildCandidate(serverConfig, previous, materializeMissingObjects, Identity.of(dataLayout.root()).files);
 	}
 
 	private ModpackCandidate buildCandidate(ServerConfigJsons.ServerConfigFieldsV3 serverConfig, GenerationStore.Current previous, boolean materializeMissingObjects, FileCache fileCache)
@@ -364,29 +369,28 @@ public class ModpackExecutor {
 		prepareDirectories(serverConfig);
 		warnUndeclaredGroupFolders(serverConfig);
 		String modpackId = previous == null ? ModpackId.generate() : ModpackId.requireValid(previous.manifest().modpackId());
-		try (ModFileCache modFileCache = ModFileCache.open(dataLayout.modCacheFile())) {
-			// Unadvertised versions leave the manifest fields empty, so clients see a files-only pack instead of a
-			// pack whose versions they must switch to.
-			boolean advertiseVersions = serverConfig.advertiseVersionsToSync;
-			// A preview reports the files a publish would drop; only a publish takes them out of the manifest.
-			ModpackCandidateScanner.Request request = new ModpackCandidateScanner.Request(modpackId, serverConfig.modpack.name, Environment.current().modVersion(),
-					advertiseVersions ? Environment.current().loader() : null, advertiseVersions ? Environment.current().loaderVersion() : null, advertiseVersions ? Environment.current().mcVersion() : null, serverRoot,
-					groupRoot,
-					serverConfig.modpack, materializeMissingObjects, generationRoot.resolve(SERVER_STAGING_DIR.getFileName()),
-					creationExecutor, generationStore.objectRoot(), fileCache, modFileCache, materializeMissingObjects, ownedElsewhere.read());
-			ModpackCandidate candidate = candidateScan.scan(request);
-			for (var entry : candidate.manifest().groups().entrySet()) {
-				if (entry.getValue().files().isEmpty()) {
-					String groupId = entry.getKey();
-					LOGGER.warn("Group '{}' has no files (host-modpack/{}/ is empty and no from-server rules matched). Add files to host-modpack/{}/ or remove [groups.{}] from server.toml to delete it.",
-							groupId, groupId, groupId, groupId);
-				}
+		// Unadvertised versions leave the manifest fields empty, so clients see a files-only pack instead of a
+		// pack whose versions they must switch to.
+		boolean advertiseVersions = serverConfig.advertiseVersionsToSync;
+		// A preview reports the files a publish would drop; only a publish takes them out of the manifest.
+		ModpackCandidateScanner.Request request = new ModpackCandidateScanner.Request(modpackId, serverConfig.modpack.name, Environment.current().modVersion(),
+				advertiseVersions ? Environment.current().loader() : null, advertiseVersions ? Environment.current().loaderVersion() : null, advertiseVersions ? Environment.current().mcVersion() : null, serverRoot,
+				groupRoot,
+				serverConfig.modpack, materializeMissingObjects, generationRoot.resolve(SERVER_STAGING_DIR.getFileName()),
+				creationExecutor, generationStore.objectRoot(), fileCache, Identity.of(dataLayout.root()).mods, materializeMissingObjects, ownedElsewhere.read());
+		ModpackCandidate candidate = candidateScan.scan(request);
+		for (var entry : candidate.manifest().groups().entrySet()) {
+			if (entry.getValue().files().isEmpty()) {
+				String groupId = entry.getKey();
+				LOGGER.warn("Group '{}' has no files (host-modpack/{}/ is empty and no from-server rules matched). Add files to host-modpack/{}/ or remove [groups.{}] from server.toml to delete it.",
+						groupId, groupId, groupId, groupId);
 			}
-			for (ExcludedCandidate exclusion : candidate.exclusions())
-				LOGGER.info("Excluded from the modpack: {}/{} - {} ({})", exclusion.source().groupId(), exclusion.source().logicalPath(),
-						exclusion.reason().name().toLowerCase(Locale.ROOT), exclusion.message());
-			return candidate;
 		}
+		for (ExcludedCandidate exclusion : candidate.exclusions())
+			LOGGER.info("Excluded from the modpack: {}/{} - {} ({})", exclusion.source().groupId(), exclusion.source().logicalPath(),
+					exclusion.reason().name().toLowerCase(Locale.ROOT), exclusion.message());
+		checkpointIdentity();
+		return candidate;
 	}
 
 	/**
@@ -427,7 +431,7 @@ public class ModpackExecutor {
 		Set<String> active = new HashSet<>();
 		for (ClientPlatform platform : manifest.coveredPlatforms()) {
 			try {
-				active.addAll(GroupSelectionResolver.resolveDefault(manifest, platform).selectedGroups());
+				active.addAll(SelectedModpackTarget.resolveDefault(manifest, platform).selectedGroups());
 			} catch (SelectionResolutionException invalidDefaults) {
 				LOGGER.warn("Default group selection is invalid on {}; it contributes nothing to the absence check: {}", platform.id(), invalidDefaults.errors());
 			}
@@ -439,7 +443,7 @@ public class ModpackExecutor {
 		Set<String> reachableFromSelectable = new HashSet<>();
 		for (var entry : manifest.groups().entrySet()) {
 			if (entry.getValue().selection().automatic()) continue;
-			reachableFromSelectable.addAll(GroupSelectionResolver.activationClosure(manifest, entry.getKey()));
+			reachableFromSelectable.addAll(manifest.activationClosure(entry.getKey()));
 		}
 		for (var entry : manifest.groups().entrySet()) {
 			GroupManifest.Group group = entry.getValue();

@@ -7,7 +7,7 @@ import java.util.Objects;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.loader.FileInspection;
+import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.ModEnvironment;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
@@ -50,7 +50,7 @@ public final class StableSourceSnapshotter {
 			if (!beforeFingerprint.equals(FileCache.fingerprint(source.sourcePath())))
 				throw new CandidateBuildException("Source changed while being snapshotted: " + source.sourcePath());
 
-			FileInspection.Inspection inspection = modFileCache == null ? FileInspection.inspect(source.sourcePath(), fileCache) : modFileCache.inspect(source.sourcePath(), fileCache);
+			JarFacts inspection = modFileCache == null ? JarFacts.inspect(source.sourcePath(), fileCache) : modFileCache.inspect(source.sourcePath(), fileCache);
 			if (isSelfFile(inspection)) return Snapshot.SKIPPED;
 			ModEnvironment environment = inspection.environment();
 			boolean clientMayBeAbsent = inspection.clientMayBeAbsent();
@@ -127,9 +127,8 @@ public final class StableSourceSnapshotter {
 	 * The AutoModpack jar itself never becomes a candidate; clients receive it through the bootstrap flow, so it is not an
 	 * exclusion event either. A file the inspection already answered carries its own ids, so this reopens nothing.
 	 */
-	private static boolean isSelfFile(FileInspection.Inspection inspection) {
-		FileInspection.Mod mod = inspection.metadata();
-		return mod != null && ModpackPathPolicy.isSelfMod(mod.IDs());
+	private static boolean isSelfFile(JarFacts inspection) {
+		return inspection.hasMetadata() && ModpackPathPolicy.isSelfMod(inspection.ids());
 	}
 
 	/**
@@ -137,7 +136,7 @@ public final class StableSourceSnapshotter {
 	 * {@code IGNORE_SERVER_VERSION}. A minecraft/forge/neoforge dependency {@code side} is not a signal — those jars still
 	 * load on the client. A Forge jar on MATCH_VERSION stays even when another signal looks server-only.
 	 */
-	private static Exclusion expectedContentExclusion(boolean autoExcludeServerMods, FileInspection.Inspection inspection) {
+	private static Exclusion expectedContentExclusion(boolean autoExcludeServerMods, JarFacts inspection) {
 		if (!autoExcludeServerMods) return null;
 		if (!inspection.clientMayBeAbsent()) return null;
 		if (inspection.environment() != ModEnvironment.SERVER && !inspection.declaresServerOnly()) return null;

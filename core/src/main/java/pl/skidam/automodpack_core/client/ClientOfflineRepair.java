@@ -3,7 +3,6 @@ package pl.skidam.automodpack_core.client;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -15,7 +14,7 @@ import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.loader.NestedConflicts;
 import pl.skidam.automodpack_core.loader.PinnedMods;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
-import pl.skidam.automodpack_core.update.ClientGenerationDiff;
+import pl.skidam.automodpack_core.update.ClientGenerationInventory;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.OfflineRepair;
@@ -41,14 +40,7 @@ public final class ClientOfflineRepair {
 	}
 
 	public OfflineRepair.Prepared inspect() throws IOException {
-		OfflineRepair.Request request = request();
-		repair.recover(request);
-		return repair.inspect(request);
-	}
-
-	/** Resumes a player-approved repair before normal update or projection loading starts. */
-	public Optional<OfflineRepair.Receipt> recover() throws IOException {
-		return repair.recover(request());
+		return repair.inspect(request());
 	}
 
 	public OfflineRepair.Receipt apply(OfflineRepair.Prepared prepared) throws IOException {
@@ -64,15 +56,15 @@ public final class ClientOfflineRepair {
 				.orElseThrow(() -> new IOException("Repair is available only for the active installed modpack"));
 		Set<String> pins = PinnedMods.index(TomlConfigs.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
 				.orElseGet(ClientConfigJsons.ClientConfigFieldsV3::new).pinnedModIds);
-		try (FileCache cache = FileCache.open(storage.fileCacheFile()); ModFileCache mods = ModFileCache.open(storage.modCacheFile())) {
-			Set<String> forceCopyPaths = ForceCopyPaths.ofActiveMods(target.flatTarget().list, loader.forceCopyServices(), item -> verifiedSource(item.file, item.size, item.sha1, cache),
-					mods, cache);
-			Set<String> pinnedModPaths = new TreeSet<>();
-			if (!pins.isEmpty())
-				for (NestedConflicts.StandardRoot root : ClientGenerationDiff.standardRoots(storage, cache, mods))
-					if (PinnedMods.matches(pins, root.mod().IDs())) pinnedModPaths.add(root.logicalPath());
-			return new OfflineRepair.Request(target, forceCopyPaths, protectedModPath, pinnedModPaths);
-		}
+		FileCache cache = storage.identity().files;
+		ModFileCache mods = storage.identity().mods;
+		Set<String> forceCopyPaths = ForceCopyPaths.ofActiveMods(target.flatTarget().list, loader.forceCopyServices(), item -> verifiedSource(item.file, item.size, item.sha1, cache),
+				mods, cache);
+		Set<String> pinnedModPaths = new TreeSet<>();
+		if (!pins.isEmpty())
+			for (NestedConflicts.StandardRoot root : ClientGenerationInventory.standardRoots(storage))
+				if (PinnedMods.matches(pins, root.mod().ids())) pinnedModPaths.add(root.logicalPath());
+		return new OfflineRepair.Request(target, forceCopyPaths, protectedModPath, pinnedModPaths);
 	}
 
 	private Path verifiedSource(String logicalPath, long size, String hash, FileCache cache) {

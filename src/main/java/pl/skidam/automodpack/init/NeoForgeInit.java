@@ -14,7 +14,6 @@ import net.neoforged.fml.common.EventBusSubscriber;
 import pl.skidam.automodpack.client.NeoForgeClientConfig;
 import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.modpack.Commands;
-import pl.skidam.automodpack.networking.ModPackets;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 
 import net.neoforged.bus.api.SubscribeEvent;
@@ -38,7 +37,6 @@ public class NeoForgeInit {
 			Common.serverInit();
 		} else {
 			ScreenManager.install(new ScreenImpl());
-			ModPackets.registerC2SPackets();
 			NeoForgeClientConfig.register();
 		}
 

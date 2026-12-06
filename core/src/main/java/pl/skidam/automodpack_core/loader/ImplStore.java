@@ -22,6 +22,7 @@ import io.airlift.compress.zstd.ZstdInputStream;
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.storage.StoragePaths;
+import pl.skidam.automodpack_core.utils.Durable;
 import pl.skidam.automodpack_core.utils.DurableFiles;
 import pl.skidam.automodpack_core.utils.FileLocks;
 import pl.skidam.automodpack_core.utils.FileTrees;
@@ -106,10 +107,7 @@ public final class ImplStore {
 
 	/** Whether the cached worktree holds exactly this manifest digest and active impl: the stamp and jar stat must agree. */
 	private static boolean stampHits(Path cacheDir, ImplManifest manifest, ImplManifest.Entry entry) throws IOException {
-		StampFields stamp = ConfigTools.readState(cacheDir.resolve(STAMP_FILE), StampFields.class, "Impl cache stamp", fields -> {
-			if (fields.digest == null || fields.digest.isBlank()) throw new IllegalArgumentException("Impl cache stamp carries no digest");
-			return fields;
-		}).orElse(null);
+		StampFields stamp = stamp(cacheDir).readUnlocked().orElse(null);
 		if (stamp == null || !manifest.digest().equalsIgnoreCase(stamp.digest) || !entry.id().equals(stamp.entryId)
 				|| !entry.sha1().equalsIgnoreCase(stamp.sha1) || stamp.length != entry.length() || stamp.lastModifiedNanos == Long.MIN_VALUE)
 			return false;
@@ -118,6 +116,14 @@ public final class ImplStore {
 		BasicFileAttributes attrs = Files.readAttributes(jar, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
 		return attrs.isRegularFile() && !attrs.isSymbolicLink() && attrs.size() == entry.length()
 				&& attrs.lastModifiedTime().to(TimeUnit.NANOSECONDS) == stamp.lastModifiedNanos;
+	}
+
+	/** The cache stamp document: regenerable, so unusable bytes are set aside and cost one restage. */
+	private static Durable.Rebuildable<StampFields> stamp(Path directory) {
+		return Durable.rebuildable(directory.resolve(STAMP_FILE), StampFields.class, "Impl cache stamp", fields -> {
+			if (fields.digest == null || fields.digest.isBlank()) throw new IllegalArgumentException("Impl cache stamp carries no digest");
+			return fields;
+		});
 	}
 
 	private static void restage(Path outerJar, ImplManifest manifest, ImplManifest.Entry entry, Path cacheDir) throws IOException {
@@ -143,6 +149,8 @@ public final class ImplStore {
 		stamp.sha1 = entry.sha1();
 		stamp.length = entry.length();
 		stamp.lastModifiedNanos = stagedAttrs.lastModifiedTime().to(TimeUnit.NANOSECONDS);
+		// No lock file inside the staging tree: it is about to be renamed into the live cache, and a lock held by
+		// another instance would make that rename fail on Windows. The stamp is regenerable, so publication is volatile.
 		DurableFiles.writeVolatile(staging.resolve(STAMP_FILE), ConfigTools.GSON.toJson(stamp).getBytes(StandardCharsets.UTF_8));
 
 		// Publish is the rename: nothing at the live path until the whole tree is on disk, and any

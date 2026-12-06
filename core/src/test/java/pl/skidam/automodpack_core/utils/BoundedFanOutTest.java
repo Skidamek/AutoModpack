@@ -22,7 +22,6 @@ class BoundedFanOutTest {
 		CountDownLatch callerDone = new CountDownLatch(1);
 		AtomicReference<Throwable> thrown = new AtomicReference<>();
 		AtomicBoolean callerInterrupted = new AtomicBoolean();
-		BoundedFanOut.drainTimeout(200, TimeUnit.MILLISECONDS);
 
 		Thread caller = new Thread(() -> {
 			try {
@@ -36,7 +35,7 @@ class BoundedFanOutTest {
 							// A blocking write ignores the interrupt too, so this worker keeps running.
 						}
 					}
-				});
+				}, TimeUnit.MILLISECONDS.toNanos(200));
 			} catch (Throwable failure) {
 				thrown.set(failure);
 				callerInterrupted.set(Thread.currentThread().isInterrupted());
@@ -52,7 +51,6 @@ class BoundedFanOutTest {
 		} finally {
 			release.countDown();
 			caller.join(TimeUnit.SECONDS.toMillis(10));
-			BoundedFanOut.resetDrainTimeout();
 		}
 
 		assertInstanceOf(InterruptedIOException.class, thrown.get());

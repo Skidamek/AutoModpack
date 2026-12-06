@@ -182,6 +182,24 @@ class TomlConfigsTest {
 	}
 
 	@Test
+	void readReturnsANormalizedModelWithoutACallerStep() throws IOException {
+		Files.writeString(server(), """
+				[modpack]
+				exclude = ["/logs/*.log", "!/logs/keep.log"]
+				[groups.main]
+				from-server = ["/mods/*.jar", "/automodpack/host-modpack/main/extra", "!kubejs/server_scripts/**"]
+				exclude = ["/automodpack/host-modpack/main/secret.bin", "/automodpack/host-modpack/other/**"]
+				""", StandardCharsets.UTF_8);
+		ServerConfigFieldsV3 config = TomlConfigs.read(server(), ServerConfigFieldsV3.class).orElseThrow();
+		assertEquals(List.of("logs/*.log", "!logs/keep.log"), List.copyOf(config.modpack.exclude));
+		assertEquals(List.of("mods/*.jar", "!kubejs/server_scripts/**"), List.copyOf(config.modpack.groups.get("main").fromServer),
+				"own-group rules are redundant and are dropped by read");
+		assertEquals(List.of("secret.bin", "automodpack/host-modpack/other/**"), List.copyOf(config.modpack.groups.get("main").exclude));
+		assertEquals(ModpackConnectionMode.HOLEPUNCH, config.connectionMode);
+		assertEquals(ServerSideModExclusion.METADATA, config.modpack.autoExcludeServerSideMods);
+	}
+
+	@Test
 	void unknownHumanEnumFailsLoudly() throws IOException {
 		Files.writeString(server(), "[network]\nconnection-mode = \"holepunchs\"\n", StandardCharsets.UTF_8);
 		ConfigTools.ConfigParseException error = assertThrows(ConfigTools.ConfigParseException.class, () -> TomlConfigs.read(server(), ServerConfigFieldsV3.class));

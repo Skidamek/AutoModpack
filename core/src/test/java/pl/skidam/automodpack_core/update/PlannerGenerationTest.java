@@ -36,7 +36,7 @@ class PlannerGenerationTest {
 
 		UpdatePlan plan;
 		ClientGenerationDiff.Result observed;
-		try (FileCache cache = FileCache.open(storage.fileCacheFile()); ModFileCache mods = ModFileCache.open(storage.modCacheFile())) {
+		try (FileCache cache = new FileCache(storage.fileCacheFile()); ModFileCache mods = new ModFileCache(storage.modCacheFile())) {
 			observed = read(storage, next, cache, mods);
 			plan = UpdatePlanner.plan(observed.plannerInput(observed.plannedConfig(), ExistingMods.NONE));
 		}
@@ -60,7 +60,7 @@ class PlannerGenerationTest {
 		assertEquals("add", Files.readString(storage.gamePath("config/add.toml"), StandardCharsets.UTF_8));
 		assertEquals("mod-two", Files.readString(storage.activePath("mods/model.jar"), StandardCharsets.UTF_8));
 
-		try (FileCache cache = FileCache.open(storage.fileCacheFile()); ModFileCache mods = ModFileCache.open(storage.modCacheFile())) {
+		try (FileCache cache = new FileCache(storage.fileCacheFile()); ModFileCache mods = new ModFileCache(storage.modCacheFile())) {
 			ClientGenerationDiff.Result current = read(storage, next, cache, mods);
 			assertTrue(UpdatePlanner.plan(current.plannerInput(current.plannedConfig(), ExistingMods.NONE)).operations().isEmpty());
 		}
@@ -71,7 +71,7 @@ class PlannerGenerationTest {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		SelectedModpackTarget target = target(storage, Map.of("config/keep.toml", "keep", "config/change.toml", "one"), null);
 		install(storage, target);
-		try (FileCache cache = FileCache.open(storage.fileCacheFile()); ModFileCache mods = ModFileCache.open(storage.modCacheFile())) {
+		try (FileCache cache = new FileCache(storage.fileCacheFile()); ModFileCache mods = new ModFileCache(storage.modCacheFile())) {
 			read(storage, target, cache, mods);
 			FileCache.resetComputedHashCount();
 			ClientGenerationDiff.Result observed = read(storage, target, cache, mods);

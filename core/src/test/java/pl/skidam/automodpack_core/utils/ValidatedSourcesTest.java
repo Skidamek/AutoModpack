@@ -45,7 +45,7 @@ class ValidatedSourcesTest {
 		byte[] content = bytes("verified bytes");
 		Files.write(source, content);
 		String hash = HashUtils.sha1(content);
-		try (FileCache cache = FileCache.open(temporaryDirectory.resolve("cache"))) {
+		try (FileCache cache = new FileCache(temporaryDirectory.resolve("cache"))) {
 			ValidatedSources sources = new ValidatedSources(cache);
 			ValidatedSources.Source first = sources.require(source, content.length, hash);
 			assertTrue(first.sealed(), "the first proof applies the read-only policy");
@@ -63,7 +63,7 @@ class ValidatedSourcesTest {
 		byte[] content = bytes("first bytes");
 		Files.write(source, content);
 		String hash = HashUtils.sha1(content);
-		try (FileCache cache = FileCache.open(temporaryDirectory.resolve("cache"))) {
+		try (FileCache cache = new FileCache(temporaryDirectory.resolve("cache"))) {
 			ValidatedSources sources = new ValidatedSources(cache);
 			assertTrue(sources.matches(source, content.length, hash));
 
@@ -84,7 +84,7 @@ class ValidatedSourcesTest {
 		byte[] content = bytes("same bytes");
 		Files.write(source, content);
 		String hash = HashUtils.sha1(content);
-		try (FileCache cache = FileCache.open(temporaryDirectory.resolve("cache"))) {
+		try (FileCache cache = new FileCache(temporaryDirectory.resolve("cache"))) {
 			ValidatedSources sources = new ValidatedSources(cache);
 			assertTrue(sources.matches(source, content.length, hash));
 			Path replacement = temporaryDirectory.resolve("replacement");
@@ -103,7 +103,7 @@ class ValidatedSourcesTest {
 		Files.write(first, content);
 		Files.write(second, content);
 		String hash = HashUtils.sha1(content);
-		try (FileCache cache = FileCache.open(temporaryDirectory.resolve("cache"))) {
+		try (FileCache cache = new FileCache(temporaryDirectory.resolve("cache"))) {
 			ValidatedSources sources = new ValidatedSources(cache);
 			assertEquals(first.toAbsolutePath().normalize(), sources.require(first, content.length, hash).path());
 			assertEquals(second.toAbsolutePath().normalize(), sources.require(second, content.length, hash).path());
@@ -117,7 +117,7 @@ class ValidatedSourcesTest {
 		byte[] content = bytes("right bytes");
 		Files.write(source, content);
 		String hash = HashUtils.sha1(content);
-		try (FileCache cache = FileCache.open(temporaryDirectory.resolve("cache"))) {
+		try (FileCache cache = new FileCache(temporaryDirectory.resolve("cache"))) {
 			ValidatedSources sources = new ValidatedSources(cache);
 			Files.write(source, bytes("wrong bytes"));
 			assertThrows(IOException.class, () -> sources.require(source, content.length, hash));
@@ -132,7 +132,7 @@ class ValidatedSourcesTest {
 		Path source = temporaryDirectory.resolve("object");
 		byte[] content = bytes("sized bytes");
 		Files.write(source, content);
-		try (FileCache cache = FileCache.open(temporaryDirectory.resolve("cache"))) {
+		try (FileCache cache = new FileCache(temporaryDirectory.resolve("cache"))) {
 			ValidatedSources sources = new ValidatedSources(cache);
 			assertThrows(IOException.class, () -> sources.require(source, content.length + 1, HashUtils.sha1(content)));
 			assertFalse(sources.matches(source, content.length + 1, HashUtils.sha1(content)));
@@ -159,7 +159,7 @@ class ValidatedSourcesTest {
 		byte[] content = bytes("sealed");
 		Files.write(source, content);
 		String hash = HashUtils.sha1(content);
-		try (FileCache cache = FileCache.open(temporaryDirectory.resolve("cache"))) {
+		try (FileCache cache = new FileCache(temporaryDirectory.resolve("cache"))) {
 			ValidatedSources sources = new ValidatedSources(cache);
 			assertTrue(sources.require(source, content.length, hash).sealed());
 			ImmutableFiles.unprotect(source);

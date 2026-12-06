@@ -2,8 +2,8 @@ package pl.skidam.automodpack_core.modpack.group;
 
 import java.util.*;
 
-public record GroupResolution(String groupId, Status status, NavigableSet<Reason> reasons, NavigableSet<String> relatedGroups) {
-	public GroupResolution(String groupId, Status status, Collection<Reason> reasons, Collection<String> relatedGroups) {
+record GroupResolution(String groupId, GroupSelection.Status status, NavigableSet<GroupSelection.Reason> reasons, NavigableSet<String> relatedGroups) {
+	public GroupResolution(String groupId, GroupSelection.Status status, Collection<GroupSelection.Reason> reasons, Collection<String> relatedGroups) {
 		this(groupId, status, immutableReasons(reasons), immutableStrings(relatedGroups));
 	}
 
@@ -14,8 +14,8 @@ public record GroupResolution(String groupId, Status status, NavigableSet<Reason
 		relatedGroups = immutableStrings(relatedGroups);
 	}
 
-	private static NavigableSet<Reason> immutableReasons(Collection<Reason> values) {
-		TreeSet<Reason> sorted = new TreeSet<>(Comparator.comparing(Enum::name));
+	private static NavigableSet<GroupSelection.Reason> immutableReasons(Collection<GroupSelection.Reason> values) {
+		TreeSet<GroupSelection.Reason> sorted = new TreeSet<>(Comparator.comparing(Enum::name));
 		if (values != null) sorted.addAll(values);
 		return Collections.unmodifiableNavigableSet(sorted);
 	}
@@ -24,29 +24,5 @@ public record GroupResolution(String groupId, Status status, NavigableSet<Reason
 		TreeSet<String> sorted = new TreeSet<>();
 		if (values != null) sorted.addAll(values);
 		return Collections.unmodifiableNavigableSet(sorted);
-	}
-
-	public enum Status {
-		SELECTED,
-		AVAILABLE,
-		UNAVAILABLE,
-		BLOCKED,
-		EXCLUDED,
-		CONFLICT
-	}
-
-	public enum Reason {
-		REQUIRED,
-		EXPLICIT_ENABLE,
-		RECOMMENDED,
-		CATEGORY_DEFAULT,
-		DEPENDENCY,
-		EXPLICIT_DISABLE,
-		PLATFORM_INCOMPATIBLE,
-		EXPLICIT_ENABLE_UNAVAILABLE,
-		BLOCKED_BY_DEPENDENCY,
-		EXCLUSIVE_CONFLICT,
-		PAIRWISE_CONFLICT,
-		AUTOMATIC_UNUSED
 	}
 }

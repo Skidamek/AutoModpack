@@ -19,8 +19,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
-import java.util.function.Function;
 import java.util.zip.CRC32;
 
 import org.apache.logging.log4j.LogManager;
@@ -56,26 +54,19 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 	protected final Path cacheFile;
 	private final String description;
 	private final Store<T> store;
-	private boolean closed;
+	/** Runs after reading the file and before its stamp is trusted, for a test that changes the file in that window. */
+	private final Runnable afterRead;
+
+	protected BinaryRecordCache(Path cacheFile, String description) {
+		this(cacheFile, description, null);
+	}
 
 	@SuppressWarnings("unchecked")
-	protected BinaryRecordCache(Path cacheFile, String description) {
+	BinaryRecordCache(Path cacheFile, String description, Runnable afterRead) {
 		this.cacheFile = cacheFile.toAbsolutePath().normalize();
 		this.description = description;
 		this.store = (Store<T>) WARM_STORES.computeIfAbsent(this.cacheFile, Store::new);
-		synchronized (store.ioLock) {
-			store.references++;
-		}
-	}
-
-	/** Opens a cache at {@code path}, creating its directory and loading the warm store from disk. */
-	protected static <C extends BinaryRecordCache<?>> C open(Path path, Function<Path, C> factory, Consumer<C> initializer) throws IOException {
-		Path normalized = path.toAbsolutePath().normalize();
-		Path parent = normalized.getParent();
-		if (parent != null) Files.createDirectories(parent);
-		C instance = factory.apply(normalized);
-		initializer.accept(instance);
-		return instance;
+		this.afterRead = afterRead == null ? () -> {} : afterRead;
 	}
 
 	protected Object lock(String key) {
@@ -96,15 +87,12 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 			}
 			FileStamp before = currentStamp(cacheFile);
 			Loaded<T> loaded = readFile(cacheFile);
-			afterReadFile();
+			afterRead.run();
 			replaceFromDisk(loaded);
 			applyPendingLocked(store.records);
 			if (loaded != null) store.loadedStamp = before;
 		}
 	}
-
-	/** Test seam for the window between reading the file and trusting its stamp. */
-	void afterReadFile() {}
 
 	protected T readRecord(String key) {
 		T record = store.records.get(key);
@@ -397,12 +385,7 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 
 	@Override
 	public void close() {
-		synchronized (store.ioLock) {
-			if (closed) return;
-			closed = true;
-			if (--store.references > 0) return;
-			flush();
-		}
+		flush();
 	}
 
 	private record FileStamp(boolean exists, long size, long mtimeNanos) {
@@ -417,7 +400,6 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 		final ConcurrentHashMap<String, Integer> usedDays = new ConcurrentHashMap<>();
 		final Map<String, T> dirtyPuts = new HashMap<>();
 		final Set<String> dirtyRemoves = new HashSet<>();
-		int references;
 		volatile boolean dirty;
 		volatile boolean touched;
 		volatile boolean newerFormatOnDisk;

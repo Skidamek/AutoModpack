@@ -31,7 +31,7 @@ class FetchManagerRefetchTest {
 			lookups.incrementAndGet();
 			return List.of();
 		});
-		try (PlatformCache cache = PlatformCache.open(directory)) {
+		try (PlatformCache cache = new PlatformCache(directory)) {
 			FetchManager manager = new FetchManager(List.of(), cache, counting);
 			manager.markDeadPlatformLink(SHA1, MURMUR, "mods");
 			assertEquals(List.of(), manager.awaitMetadataRefetch(SHA1), "a manager with no entries has nothing to refetch");
@@ -43,7 +43,7 @@ class FetchManagerRefetchTest {
 	void aPlatformAnswerInAnotherHashCaseStillReachesItsEntry(@TempDir Path directory) throws Exception {
 		ModrinthAPI answer = new ModrinthAPI("aaaa1111", "http://cdn.example/a.jar", "1.2.3", "a.jar", 123, SHA1.toUpperCase(Locale.ROOT));
 		FetchManager.Lookups lookups = new FetchManager.Lookups(sha1s -> List.of(answer), ids -> Map.of("aaaa1111", "a-mod"), hashes -> List.of());
-		try (PlatformCache cache = PlatformCache.open(directory)) {
+		try (PlatformCache cache = new PlatformCache(directory)) {
 			FetchManager manager = new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache, lookups);
 			manager.fetchAsync().join();
 			assertTrue(manager.hasListing(SHA1), "the platform answer must reach the entry it was requested for despite the hash case");
@@ -62,7 +62,7 @@ class FetchManagerRefetchTest {
 			meetAt(together, overlapped);
 			return List.of();
 		});
-		try (PlatformCache cache = PlatformCache.open(directory)) {
+		try (PlatformCache cache = new PlatformCache(directory)) {
 			FetchManager manager = new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache, lookups);
 			manager.markDeadPlatformLink(SHA1, MURMUR, "mods");
 			manager.awaitMetadataRefetch(SHA1);

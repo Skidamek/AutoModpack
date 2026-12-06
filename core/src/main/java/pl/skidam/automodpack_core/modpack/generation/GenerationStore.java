@@ -18,7 +18,6 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
-import java.util.function.Function;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -34,6 +33,7 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance;
 import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
+import pl.skidam.automodpack_core.utils.Durable;
 import pl.skidam.automodpack_core.utils.DurableFiles;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.FileLocks;
@@ -48,12 +48,15 @@ public final class GenerationStore {
 	private static final Logger LOGGER = LogManager.getLogger(GenerationStore.class);
 
 	private static final String OWNERSHIP_COMPONENT = "server";
+	private static final String PROJECTION_DESCRIPTION = "Server generation projection";
 	private static final ConcurrentHashMap<Path, ReentrantLock> JVM_LOCKS = new ConcurrentHashMap<>();
 
 	private final Path root;
 	private final Path journalFile;
 	private final Path projectionFile;
 	private final Path lockFile;
+	private final Durable.Unique<GenerationJsons.HeadDocumentFields> uniqueProjection;
+	private final Durable.Rebuildable<GenerationJsons.HeadDocumentFields> rebuildableProjection;
 	private final ServerObjectStore objectStore;
 	private final Path objectsDirectory;
 	private final Path waitingMusicSource;
@@ -74,6 +77,11 @@ public final class GenerationStore {
 		this.journalFile = this.root.resolve(SERVER_JOURNAL_FILE.getFileName().toString());
 		this.projectionFile = this.root.resolve(SERVER_PROJECTION_FILE.getFileName().toString());
 		this.lockFile = this.root.resolve(SERVER_GENERATION_LOCK_FILE.getFileName().toString());
+		// The store lock already serializes every projection write and the locked repair path, so the documents only
+		// declare its path and every caller uses the unlocked operations symmetric with that lock.
+		Durable.Options projectionOptions = Durable.Options.compact().withLockPath(lockFile);
+		this.uniqueProjection = Durable.unique(projectionFile, GenerationJsons.HeadDocumentFields.class, PROJECTION_DESCRIPTION, GenerationStore::complete, projectionOptions);
+		this.rebuildableProjection = Durable.rebuildable(projectionFile, GenerationJsons.HeadDocumentFields.class, PROJECTION_DESCRIPTION, GenerationStore::complete, projectionOptions);
 		this.objectsDirectory = objectsDirectory.toAbsolutePath().normalize();
 		this.waitingMusicSource = waitingMusicSource == null ? null : waitingMusicSource.toAbsolutePath().normalize();
 		this.objectStore = new ServerObjectStore(this.objectsDirectory, this.root.resolve("staging"));
@@ -180,13 +188,9 @@ public final class GenerationStore {
 			// The projection is the served head document, so this convergence also updates what clients fetch.
 			Rc7PolicyMigration.migrateProjection(projectionFile);
 		}
-		Function<GenerationJsons.HeadDocumentFields, GenerationJsons.HeadDocumentFields> complete = document -> {
-			if (document.policy == null || document.ownershipLedger == null) throw new IllegalArgumentException("Projection document is missing its policy or ownership ledger");
-			return document;
-		};
-		GenerationJsons.HeadDocumentFields fields = (repairing
-				? ConfigTools.readState(projectionFile, GenerationJsons.HeadDocumentFields.class, "Server generation projection", complete)
-				: ConfigTools.readUnique(projectionFile, GenerationJsons.HeadDocumentFields.class, "Server generation projection", complete)).orElse(null);
+		// A cold read fails in place on unusable bytes and escalates to the locked repair below; the repair path sets
+		// the same projection aside as evidence and rebuilds it from the journal.
+		GenerationJsons.HeadDocumentFields fields = (repairing ? rebuildableProjection.readUnlocked() : uniqueProjection.readUnlocked()).orElse(null);
 		if (fields == null) return null;
 		JournalEntry head = journal.head();
 		if (fields.journalHead != head.seq() || !fields.contentToken.equals(head.contentToken()) || !fields.policySha1.equals(head.policySha1())) return null;
@@ -498,7 +502,13 @@ public final class GenerationStore {
 		head.waitingMusicSha1 = current.waitingMusicSha1();
 		head.ownershipLedger = current.ledger().toFields();
 		head.policy = current.manifest().toFields();
-		ConfigTools.writeAtomicCompact(projectionFile, head);
+		rebuildableProjection.writeUnlocked(head);
+	}
+
+	/** The projection is the served head, so its declared completeness is also its write contract. */
+	private static GenerationJsons.HeadDocumentFields complete(GenerationJsons.HeadDocumentFields document) {
+		if (document.policy == null || document.ownershipLedger == null) throw new IllegalArgumentException("Projection document is missing its policy or ownership ledger");
+		return document;
 	}
 
 	/** The convention track's object when it is already stored, without promoting anything: what a read may advertise. */

@@ -19,6 +19,7 @@ import pl.skidam.automodpack_core.protocol.ModpackConnectionMode;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.utils.AddressHelpers;
+import pl.skidam.automodpack_core.utils.Durable;
 import pl.skidam.automodpack_core.utils.ServerListFile;
 
 /** Bootstrap install file import, trust seeding, server list entry, and drop-file rejection. */
@@ -38,7 +39,7 @@ class BootstrapInstallerTest {
 		String secret = Secrets.generateSecret().secret();
 		ConnectionJsons.KnownHostsBootstrapFields fields = BootstrapConfig.install(AddressHelpers.parseOrigin("play.example.com"), FINGERPRINT, "abc1234",
 				AddressHelpers.parseEndpoint("downloads.example.com:25564"), ModpackConnectionMode.HTTP, secret, "Pack Server");
-		ConfigTools.writeAtomic(storage.bootstrapFile(), fields);
+		Durable.rebuildable(storage.bootstrapFile(), ConnectionJsons.KnownHostsBootstrapFields.class, "Bootstrap export").write(fields);
 		storage.writePendingInstall("oldpack1");
 		BootstrapInstaller.Receipt receipt = BootstrapInstaller.importIfPresent(storage, new ClientConfigJsons.ClientConfigFieldsV3()).orElseThrow();
 		assertFalse(Files.exists(storage.bootstrapFile()));
@@ -60,7 +61,7 @@ class BootstrapInstallerTest {
 		ClientStorage storage = TestDataRoot.open(game, data);
 		ConnectionJsons.KnownHostsBootstrapFields evil = new ConnectionJsons.KnownHostsBootstrapFields();
 		evil.origin = "evil.example.com";
-		ConfigTools.writeAtomic(game.resolve("automodpack-bootstrap.json"), evil);
+		Durable.rebuildable(game.resolve("automodpack-bootstrap.json"), ConnectionJsons.KnownHostsBootstrapFields.class, "Bootstrap export").write(evil);
 		assertTrue(BootstrapInstaller.importIfPresent(storage, new ClientConfigJsons.ClientConfigFieldsV3()).isEmpty());
 		assertTrue(Files.exists(game.resolve("automodpack-bootstrap.json")));
 		assertNull(OriginTrustStore.get(storage, AddressHelpers.parseOrigin("evil.example.com")));
@@ -68,7 +69,7 @@ class BootstrapInstallerTest {
 		ClientStorage originStorage = TestDataRoot.open(originGame, Files.createDirectory(dir.resolve("origin-data")));
 		ConnectionJsons.KnownHostsBootstrapFields origin = new ConnectionJsons.KnownHostsBootstrapFields();
 		origin.origin = "play.example.com";
-		ConfigTools.writeAtomic(originStorage.bootstrapFile(), origin);
+		Durable.rebuildable(originStorage.bootstrapFile(), ConnectionJsons.KnownHostsBootstrapFields.class, "Bootstrap export").write(origin);
 		BootstrapInstaller.Receipt receipt = BootstrapInstaller.importIfPresent(originStorage, new ClientConfigJsons.ClientConfigFieldsV3()).orElseThrow();
 		assertFalse(receipt.bootstrap().hasFingerprint());
 		assertNull(OriginTrustStore.get(originStorage, AddressHelpers.parseOrigin("play.example.com")));

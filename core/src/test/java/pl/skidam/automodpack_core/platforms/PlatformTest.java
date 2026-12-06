@@ -173,26 +173,26 @@ class PlatformTest {
 	@Test
 	void persistsModrinthAndCurseForgeEntriesAcrossRestarts(@TempDir Path temporaryDirectory) throws Exception {
 		Path cacheFile = temporaryDirectory.resolve("platform-cache.bin");
-		try (PlatformCache cache = PlatformCache.open(cacheFile)) {
+		try (PlatformCache cache = new PlatformCache(cacheFile)) {
 			cache.putModrinth(SHA1, modrinth("client_and_server"), "https://modrinth.com/mod/example");
 			cache.putCurseForge(SHA1, new CurseForgeAPI("https://example/a.jar", "1.0", "a.jar", "1", SHA1, 1, "https://example"));
 		}
 		Path copied = temporaryDirectory.resolve("platform-cache-copy.bin");
 		Files.copy(cacheFile, copied);
-		try (PlatformCache cache = PlatformCache.open(copied)) {
+		try (PlatformCache cache = new PlatformCache(copied)) {
 			PlatformCache.Record record = cache.getAll(List.of(SHA1)).get(SHA1);
 			assertEquals("https://example/a.jar", record.curseforge().downloadUrl());
 			assertEquals("https://cdn.example/a.jar", record.modrinth().downloadUrl());
 			assertEquals("https://modrinth.com/mod/example", record.modrinth().mainPageUrl());
 		}
-		try (PlatformCache cache = PlatformCache.open(temporaryDirectory.resolve("platform-cache"))) {
+		try (PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache"))) {
 			cache.putModrinth(SHA1, modrinth("dedicated_server_only"), null);
 			assertEquals("modrinth environment dedicated_server_only", cache.getAll(List.of(SHA1.toUpperCase(Locale.ROOT))).get(SHA1).clientExclusionReason());
 		}
 	}
 
 	private String reason(Path directory, ModrinthAPI modrinth) throws IOException {
-		try (PlatformCache cache = PlatformCache.open(directory.resolve("platform-cache"))) {
+		try (PlatformCache cache = new PlatformCache(directory.resolve("platform-cache"))) {
 			cache.putModrinth(SHA1, modrinth, null);
 			PlatformCache.Record record = cache.getAll(List.of(SHA1)).get(SHA1);
 			return record == null ? null : record.clientExclusionReason();
@@ -205,7 +205,7 @@ class PlatformTest {
 
 	@Test
 	void cancelledLookupIsAnAbortNotACompletedMiss(@TempDir Path temporaryDirectory) throws Exception {
-		try (PlatformCache cache = PlatformCache.open(temporaryDirectory)) {
+		try (PlatformCache cache = new PlatformCache(temporaryDirectory)) {
 			FetchManager manager = new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", SHA1, null, "mod")), cache);
 			manager.fetchAsync();
 			manager.cancel();
@@ -220,7 +220,7 @@ class PlatformTest {
 	void aCurseForgeListingWithoutADownloadUrlVerifiesWithoutBecomingASource(@TempDir Path temporaryDirectory) throws Exception {
 		CurseForgeAPI listed = new CurseForgeAPI(null, "A 1.2.3", "a.jar", "123", SHA1, 7, "https://www.curseforge.com/minecraft/mc-mods/a-mod");
 		FetchManager.Lookups lookups = new FetchManager.Lookups(sha1s -> List.of(), ids -> Map.of(), hashes -> List.of(listed));
-		try (PlatformCache cache = PlatformCache.open(temporaryDirectory)) {
+		try (PlatformCache cache = new PlatformCache(temporaryDirectory)) {
 			FetchManager manager = new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache, lookups);
 			manager.fetchAsync().join();
 			assertTrue(manager.hasListing(SHA1), "the CurseForge hit must verify the file");
@@ -235,7 +235,7 @@ class PlatformTest {
 	void aCachedListingVerifiesTheNextLookupWithoutAskingThePlatforms(@TempDir Path temporaryDirectory) throws Exception {
 		CurseForgeAPI listed = new CurseForgeAPI(null, "A 1.2.3", "a.jar", "123", SHA1, 7, "https://www.curseforge.com/minecraft/mc-mods/a-mod");
 		FetchManager.Lookups listing = new FetchManager.Lookups(sha1s -> List.of(), ids -> Map.of(), hashes -> List.of(listed));
-		try (PlatformCache cache = PlatformCache.open(temporaryDirectory)) {
+		try (PlatformCache cache = new PlatformCache(temporaryDirectory)) {
 			new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache, listing).fetchAsync().join();
 			FetchManager.Lookups silent = new FetchManager.Lookups(sha1s -> List.of(), ids -> Map.of(), hashes -> List.of());
 			FetchManager second = new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache, silent);
@@ -252,7 +252,7 @@ class PlatformTest {
 		List<UnreachableCase> cases = List.of(new UnreachableCase("modrinth", new FetchManager.Lookups(sha1s -> null, ids -> Map.of(), hashes -> List.of()), DownloadSource.Provider.MODRINTH),
 				new UnreachableCase("curseforge", new FetchManager.Lookups(sha1s -> List.of(), ids -> Map.of(), hashes -> null), DownloadSource.Provider.CURSEFORGE));
 		for (UnreachableCase unreachable : cases) {
-			try (PlatformCache cache = PlatformCache.open(temporaryDirectory.resolve(unreachable.name()))) {
+			try (PlatformCache cache = new PlatformCache(temporaryDirectory.resolve(unreachable.name()))) {
 				FetchManager manager = new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache, unreachable.lookups());
 				manager.fetchAsync().join();
 				assertEquals(Set.of(unreachable.provider()), manager.unreachableProviders(), unreachable.name());
@@ -260,7 +260,7 @@ class PlatformTest {
 				assertTrue(manager.sourcesFor(SHA1).isEmpty());
 			}
 		}
-		try (PlatformCache cache = PlatformCache.open(temporaryDirectory.resolve("empty"))) {
+		try (PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("empty"))) {
 			FetchManager manager = new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache,
 					new FetchManager.Lookups(sha1s -> List.of(), ids -> Map.of(), hashes -> List.of()));
 			manager.fetchAsync().join();
@@ -273,7 +273,7 @@ class PlatformTest {
 	void aModrinthHitIsBothAListingAndASource(@TempDir Path temporaryDirectory) throws Exception {
 		ModrinthAPI hit = new ModrinthAPI("aaaa1111", "http://cdn.example/a.jar", "1.2.3", "a.jar", 123, SHA1);
 		FetchManager.Lookups lookups = new FetchManager.Lookups(sha1s -> List.of(hit), ids -> Map.of("aaaa1111", "a-mod"), hashes -> List.of());
-		try (PlatformCache cache = PlatformCache.open(temporaryDirectory)) {
+		try (PlatformCache cache = new PlatformCache(temporaryDirectory)) {
 			FetchManager manager = new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache, lookups);
 			manager.fetchAsync().join();
 			assertTrue(manager.hasListing(SHA1));
@@ -287,7 +287,7 @@ class PlatformTest {
 			http.clear();
 			http.fail("/modrinth/version_files", dead.equals("modrinth") ? 2 : 0);
 			http.fail("/v1/fingerprints", dead.equals("curseforge") ? 2 : 0);
-			try (PlatformCache cache = PlatformCache.open(temporaryDirectory.resolve(dead))) {
+			try (PlatformCache cache = new PlatformCache(temporaryDirectory.resolve(dead))) {
 				FetchManager manager = new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mods")), cache, http.lookups());
 				assertTrue(manager.markDeadPlatformLink(SHA1, MURMUR, "mods"));
 				List<DownloadSource> sources = manager.awaitMetadataRefetch(SHA1);

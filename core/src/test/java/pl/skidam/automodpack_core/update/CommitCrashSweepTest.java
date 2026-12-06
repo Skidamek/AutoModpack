@@ -37,7 +37,7 @@ import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
-import pl.skidam.automodpack_core.utils.ForceProfilePin;
+import pl.skidam.automodpack_core.utils.ForceProfile;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
@@ -70,98 +70,83 @@ class CommitCrashSweepTest extends CommitCrashFixtures {
 	}
 
 	private void assertCrashAtStep(UpdateCommit.Step step, boolean parallel) throws Exception {
-		ForceProfilePin.pinRotational(!parallel);
-		try {
-			SweepFixture fixture = sweepFixture(temporaryDirectory.resolve(step.name() + "-" + parallel));
-			UpdateCommit crashes = new UpdateCommit(fixture.storage, new UpdateCommit.Probe() {
-				@Override
-				public void reached(UpdateCommit.Step reached) {
-					if (reached == step) throw new Crash();
-				}
+		SweepFixture fixture = sweepFixture(temporaryDirectory.resolve(step.name() + "-" + parallel), parallel);
+		UpdateCommit crashes = new UpdateCommit(fixture.storage, new UpdateCommit.Probe() {
+			@Override
+			public void reached(UpdateCommit.Step reached) {
+				if (reached == step) throw new Crash();
+			}
 
-				@Override
-				public boolean parallelSafe() {
-					return parallel;
-				}
-			});
-			assertThrows(Crash.class, () -> crashes.run(new UpdateCommit.Fresh(() -> sweepBuilt(fixture), null)));
-			assertOldOrRefused(fixture);
-			assertReplayConverges(fixture);
-		} finally {
-			ForceProfilePin.pinRotational(false);
-		}
+			@Override
+			public boolean parallelSafe() {
+				return parallel;
+			}
+		}, forceProfile(parallel));
+		assertThrows(Crash.class, () -> crashes.run(new UpdateCommit.Fresh(() -> sweepBuilt(fixture), null)));
+		assertOldOrRefused(fixture);
+		assertReplayConverges(fixture, parallel);
 	}
 
 	private void assertCrashAtWrite(int crashAt, boolean parallel) throws Exception {
-		ForceProfilePin.pinRotational(!parallel);
-		try {
-			SweepFixture fixture = sweepFixture(temporaryDirectory.resolve("write-" + parallel + "-" + crashAt));
-			AtomicInteger seen = new AtomicInteger();
-			UpdateCommit crashes = new UpdateCommit(fixture.storage, new UpdateCommit.Probe() {
-				@Override
-				public void beforeWrite(Path target) {
-					if (seen.getAndIncrement() == crashAt) throw new Crash();
-				}
+		SweepFixture fixture = sweepFixture(temporaryDirectory.resolve("write-" + parallel + "-" + crashAt), parallel);
+		AtomicInteger seen = new AtomicInteger();
+		UpdateCommit crashes = new UpdateCommit(fixture.storage, new UpdateCommit.Probe() {
+			@Override
+			public void beforeWrite(Path target) {
+				if (seen.getAndIncrement() == crashAt) throw new Crash();
+			}
 
-				@Override
-				public boolean parallelSafe() {
-					return parallel;
-				}
-			});
-			assertThrows(Crash.class, () -> crashes.run(new UpdateCommit.Fresh(() -> sweepBuilt(fixture), null)), "write " + crashAt + " of " + seen.get());
-			// Every generated index is below the counted write total, so it must have been reached. The parallel
-			// probe may be called concurrently, so the counter can legitimately pass the index before the throw.
-			assertTrue(seen.get() > crashAt, "the sweep never reached write " + crashAt);
-			assertOldOrRefused(fixture);
-			assertReplayConverges(fixture);
-		} finally {
-			ForceProfilePin.pinRotational(false);
-		}
+			@Override
+			public boolean parallelSafe() {
+				return parallel;
+			}
+		}, forceProfile(parallel));
+		assertThrows(Crash.class, () -> crashes.run(new UpdateCommit.Fresh(() -> sweepBuilt(fixture), null)), "write " + crashAt + " of " + seen.get());
+		// Every generated index is below the counted write total, so it must have been reached. The parallel
+		// probe may be called concurrently, so the counter can legitimately pass the index before the throw.
+		assertTrue(seen.get() > crashAt, "the sweep never reached write " + crashAt);
+		assertOldOrRefused(fixture);
+		assertReplayConverges(fixture, parallel);
+	}
+
+	private static ForceProfile.Check forceProfile(boolean parallel) {
+		return directory -> parallel;
 	}
 
 	private static void assertOldOrRefused(SweepFixture fixture) throws Exception {
-		boolean loadable = ProjectionAvailability.stateStanding(fixture.storage.gameDirectory()).none();
-		if (!loadable) {
-			assertNotNull(ProjectionAvailability.stateStanding(fixture.storage.gameDirectory()).reason());
-			return;
-		}
-		assertEquals(sweepTree(fixture.oldGeneration), ProjectionTestFixtures.tree(fixture.storage));
+		Map<String, String> active = ProjectionTestFixtures.tree(fixture.storage);
+		assertTrue(active.equals(sweepTree(fixture.oldGeneration)) || active.equals(sweepTree(fixture.newGeneration)),
+				"a crash left a tree that is neither the old nor the new generation: " + active.keySet());
 	}
 
-	private static void assertReplayConverges(SweepFixture fixture) throws Exception {
-		UpdateCommit.Outcome recovered = UpdateTestFixtures.commits(fixture.storage).run(new UpdateCommit.Recover(null));
+	private static void assertReplayConverges(SweepFixture fixture, boolean parallel) throws Exception {
+		UpdateCommit.Outcome recovered = UpdateTestFixtures.commits(fixture.storage, forceProfile(parallel)).run(new UpdateCommit.Recover(null));
 		assertInstanceOf(UpdateCommit.Applied.class, recovered, String.valueOf(recovered));
-		assertFalse(ProjectionMarker.read(fixture.storage).dirty());
 		assertNull(ProjectionAvailability.stateStanding(fixture.storage.gameDirectory()).reason());
 		assertEquals(sweepTree(fixture.newGeneration), ProjectionTestFixtures.tree(fixture.storage));
 		for (String path : List.of("config/one.toml", "config/two.toml"))
 			assertEquals(new String(fixture.newGeneration.files.get(path), StandardCharsets.UTF_8), Files.readString(fixture.storage.gamePath(path)));
 		assertFalse(Files.exists(fixture.storage.transactionFile()));
-		assertInstanceOf(UpdateCommit.Idle.class, UpdateTestFixtures.commits(fixture.storage).run(new UpdateCommit.Recover(null)));
+		assertInstanceOf(UpdateCommit.Idle.class, UpdateTestFixtures.commits(fixture.storage, forceProfile(parallel)).run(new UpdateCommit.Recover(null)));
 	}
 
 	private int countWrites(Path directory, boolean parallel) throws Exception {
-		ForceProfilePin.pinRotational(!parallel);
-		try {
-			SweepFixture fixture = sweepFixture(directory);
-			AtomicInteger seen = new AtomicInteger();
-			UpdateCommit counting = new UpdateCommit(fixture.storage, new UpdateCommit.Probe() {
-				@Override
-				public void beforeWrite(Path target) {
-					seen.incrementAndGet();
-				}
+		SweepFixture fixture = sweepFixture(directory, parallel);
+		AtomicInteger seen = new AtomicInteger();
+		UpdateCommit counting = new UpdateCommit(fixture.storage, new UpdateCommit.Probe() {
+			@Override
+			public void beforeWrite(Path target) {
+				seen.incrementAndGet();
+			}
 
-				@Override
-				public boolean parallelSafe() {
-					return parallel;
-				}
-			});
-			assertInstanceOf(UpdateCommit.Applied.class, counting.run(new UpdateCommit.Fresh(() -> sweepBuilt(fixture), null)));
-			assertEquals(sweepTree(fixture.newGeneration), ProjectionTestFixtures.tree(fixture.storage));
-			return seen.get();
-		} finally {
-			ForceProfilePin.pinRotational(false);
-		}
+			@Override
+			public boolean parallelSafe() {
+				return parallel;
+			}
+		}, forceProfile(parallel));
+		assertInstanceOf(UpdateCommit.Applied.class, counting.run(new UpdateCommit.Fresh(() -> sweepBuilt(fixture), null)));
+		assertEquals(sweepTree(fixture.newGeneration), ProjectionTestFixtures.tree(fixture.storage));
+		return seen.get();
 	}
 
 	private static final List<String> SWEEP_MODS = List.of("mods/alpha.jar", "mods/beta.jar", "mods/gamma.jar", "mods/delta.jar", "mods/epsilon.jar");
@@ -171,11 +156,11 @@ class CommitCrashSweepTest extends CommitCrashFixtures {
 
 	private record SweepFixture(ClientStorage storage, SweepGeneration oldGeneration, UpdatePlan plan, SweepGeneration newGeneration) {}
 
-	private SweepFixture sweepFixture(Path directory) throws Exception {
+	private SweepFixture sweepFixture(Path directory, boolean parallel) throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(directory);
 		SweepGeneration oldGeneration = sweepGeneration(storage, null, 0);
 		UpdatePlan oldPlan = sweepPlan(storage, oldGeneration, null);
-		assertInstanceOf(UpdateCommit.Applied.class, UpdateTestFixtures.commits(storage).run(new UpdateCommit.Fresh(() -> sweepBuilt(storage, oldPlan, oldGeneration.target), null)));
+		assertInstanceOf(UpdateCommit.Applied.class, UpdateTestFixtures.commits(storage, forceProfile(parallel)).run(new UpdateCommit.Fresh(() -> sweepBuilt(storage, oldPlan, oldGeneration.target), null)));
 		SweepGeneration newGeneration = sweepGeneration(storage, oldGeneration, 1);
 		return new SweepFixture(storage, oldGeneration, sweepPlan(storage, newGeneration, oldGeneration), newGeneration);
 	}

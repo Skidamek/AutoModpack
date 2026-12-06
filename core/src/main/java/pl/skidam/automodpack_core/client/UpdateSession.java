@@ -66,7 +66,7 @@ final class UpdateSession {
 	UpdateSession(ClientStorage storage, Supplier<SelectedModpackTarget> selectedTarget, TransferSession transferSession, AtomicBoolean playerCancelled, Supplier<String> modpackName,
 			Runnable onPlayerCancel, String waitingMusicSha1, ModpackLoaderService loader) {
 		this.storage = storage;
-		this.platformCache = openPlatformCache(storage);
+		this.platformCache = storage.identity().platforms;
 		this.selectedTarget = selectedTarget;
 		this.transferSession = transferSession;
 		this.playerCancelled = playerCancelled;
@@ -81,16 +81,12 @@ final class UpdateSession {
 		if (manager != null && manager.isRunning()) manager.cancelAllAndShutdown();
 	}
 
-	private static PlatformCache openPlatformCache(ClientStorage storage) {
-		try {
-			return PlatformCache.open(storage.platformCacheFile());
-		} catch (IOException e) {
-			throw new IllegalStateException("Cannot open platform cache for " + storage.gameDirectory(), e);
-		}
-	}
-
 	void close() {
-		platformCache.close();
+		try {
+			storage.identity().checkpoint();
+		} catch (IOException e) {
+			LOGGER.warn("Could not persist the identity caches for {}; they are rebuilt next launch", storage.gameDirectory(), e);
+		}
 	}
 
 	synchronized void release() {

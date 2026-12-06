@@ -7,6 +7,7 @@ import java.util.*;
 import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.SelectionJsons;
 import pl.skidam.automodpack_core.modpack.ModpackId;
+import pl.skidam.automodpack_core.utils.Durable;
 
 /** The player's sparse per-modpack group selection, written at every consent. */
 public final class ClientSelectionStore {
@@ -19,15 +20,18 @@ public final class ClientSelectionStore {
 	}
 
 	private final Path path;
+	private final Durable.Rebuildable<SelectionJsons.ClientSelectionStoreFields> document;
 	private final Backing backing;
 
 	public ClientSelectionStore(Path path) {
 		this.path = Objects.requireNonNull(path);
+		this.document = Durable.rebuildable(path, SelectionJsons.ClientSelectionStoreFields.class, "Client group selection", ClientSelectionStore::validated);
 		this.backing = null;
 	}
 
 	public ClientSelectionStore(Backing backing) {
 		this.path = null;
+		this.document = null;
 		this.backing = Objects.requireNonNull(backing);
 	}
 
@@ -56,7 +60,7 @@ public final class ClientSelectionStore {
 		SelectionJsons.ClientSelectionStoreFields fields = read();
 		fields.selections.put(modpackId, SelectionJsons.SelectionFields.from(target));
 		fields.selections = new LinkedHashMap<>(new TreeMap<>(fields.selections));
-		ConfigTools.writeAtomic(path, fields);
+		document.write(fields);
 	}
 
 	/** Clears the desire: the player asked for the pack to go. */
@@ -69,13 +73,12 @@ public final class ClientSelectionStore {
 		SelectionJsons.ClientSelectionStoreFields fields = read();
 		if (fields.selections.remove(modpackId) == null) return;
 		fields.selections = new LinkedHashMap<>(new TreeMap<>(fields.selections));
-		ConfigTools.writeAtomic(path, fields);
+		document.write(fields);
 	}
 
 	private SelectionJsons.ClientSelectionStoreFields read() {
 		try {
-			SelectionJsons.ClientSelectionStoreFields fields = ConfigTools.readState(path, SelectionJsons.ClientSelectionStoreFields.class, "Client group selection", ClientSelectionStore::validated)
-					.orElseGet(SelectionJsons.ClientSelectionStoreFields::new);
+			SelectionJsons.ClientSelectionStoreFields fields = document.read().orElseGet(SelectionJsons.ClientSelectionStoreFields::new);
 			if (fields.selections == null) fields.selections = new LinkedHashMap<>();
 			return fields;
 		} catch (IOException e) {

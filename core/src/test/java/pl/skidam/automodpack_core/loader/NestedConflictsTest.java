@@ -44,15 +44,15 @@ class NestedConflictsTest {
 	}
 
 	static Stream<ConflictCase> conflicts() {
-		FileInspection.Mod packApi = tree("pack.jar", "1.0.0", Set.of("pack"), Set.of(), tree("/META-INF/jars/api.jar", "2.0.0", Set.of("fabric-api"), Set.of()));
-		FileInspection.Mod equalPack = tree("pack.jar", "1.0.0", Set.of("pack"), Set.of(), tree("/META-INF/jars/a.jar", "1.0.0", Set.of("a"), Set.of()));
-		FileInspection.Mod winner = tree("pack.jar", "1.0.0", Set.of("pack"), Set.of(), tree("/META-INF/jars/old.jar", "1.0.0", Set.of("a"), Set.of()),
+		JarFacts packApi = tree("pack.jar", "1.0.0", Set.of("pack"), Set.of(), tree("/META-INF/jars/api.jar", "2.0.0", Set.of("fabric-api"), Set.of()));
+		JarFacts equalPack = tree("pack.jar", "1.0.0", Set.of("pack"), Set.of(), tree("/META-INF/jars/a.jar", "1.0.0", Set.of("a"), Set.of()));
+		JarFacts winner = tree("pack.jar", "1.0.0", Set.of("pack"), Set.of(), tree("/META-INF/jars/old.jar", "1.0.0", Set.of("a"), Set.of()),
 				tree("/META-INF/jars/z.jar", "3.0.0", Set.of("a"), Set.of()), tree("/META-INF/jars/b.jar", "3.0.0", Set.of("a"), Set.of()));
-		FileInspection.Mod covered = tree("pack.jar", "1.0.0", Set.of("pack"), Set.of(), tree("/META-INF/jars/shared.jar", "2.0.0", Set.of("a", "b"), Set.of()));
-		FileInspection.Mod colliders = tree("pack.jar", "1.0.0", Set.of("pack"), Set.of(), tree("/META-INF/jars/winner.jar", "2.0.0", Set.of("a", "b"), Set.of()));
-		FileInspection.Mod parseablePack = tree("pack.jar", "1.0.0", Set.of("pack"), Set.of(), tree("/META-INF/jars/a.jar", "2.0.0", Set.of("a"), Set.of()));
-		FileInspection.Mod missingPack = tree("pack.jar", "1.0.0", Set.of("pack"), Set.of(), tree("/META-INF/jars/a.jar", null, Set.of("a"), Set.of()));
-		FileInspection.Mod drag = tree("pack.jar", "1.0.0", Set.of("pack"), Set.of(), tree("/META-INF/jars/w.jar", "2.0.0", Set.of("a"), Set.of("sib")),
+		JarFacts covered = tree("pack.jar", "1.0.0", Set.of("pack"), Set.of(), tree("/META-INF/jars/shared.jar", "2.0.0", Set.of("a", "b"), Set.of()));
+		JarFacts colliders = tree("pack.jar", "1.0.0", Set.of("pack"), Set.of(), tree("/META-INF/jars/winner.jar", "2.0.0", Set.of("a", "b"), Set.of()));
+		JarFacts parseablePack = tree("pack.jar", "1.0.0", Set.of("pack"), Set.of(), tree("/META-INF/jars/a.jar", "2.0.0", Set.of("a"), Set.of()));
+		JarFacts missingPack = tree("pack.jar", "1.0.0", Set.of("pack"), Set.of(), tree("/META-INF/jars/a.jar", null, Set.of("a"), Set.of()));
+		JarFacts drag = tree("pack.jar", "1.0.0", Set.of("pack"), Set.of(), tree("/META-INF/jars/w.jar", "2.0.0", Set.of("a"), Set.of("sib")),
 				tree("/META-INF/jars/sib.jar", "1.0.0", Set.of("sib"), Set.of()));
 		return Stream.of(
 				conflict("newer nested id becomes a copy", List.of(root(packApi)), List.of(standard("mods/local.jar", nested(Set.of("fabric-api"), "1.0.0"))),
@@ -185,40 +185,40 @@ class NestedConflictsTest {
 
 	@Test
 	void aPackRootClaimingTheReservedBundleIdIsRejected() {
-		FileInspection.Mod impostor = tree("impostor.jar", "1.0.0", Set.of(GeneratedBundle.MOD_ID), Set.of());
+		JarFacts impostor = tree("impostor.jar", "1.0.0", Set.of(GeneratedBundle.MOD_ID), Set.of());
 
 		assertThrows(IllegalArgumentException.class, () -> NestedConflicts.detect(List.of(root(impostor)), List.of(), Set.of(), Set.of(), Set.of()));
 	}
 
 	@Test
 	void aNestedJarClaimingTheReservedBundleIdIsRejectedToo() {
-		FileInspection.Mod packRoot = tree("pack.jar", "1.0.0", Set.of("pack"), Set.of(), tree("/META-INF/jars/impostor.jar", "1.0.0", Set.of("other", GeneratedBundle.MOD_ID), Set.of()));
+		JarFacts packRoot = tree("pack.jar", "1.0.0", Set.of("pack"), Set.of(), tree("/META-INF/jars/impostor.jar", "1.0.0", Set.of("other", GeneratedBundle.MOD_ID), Set.of()));
 
 		assertThrows(IllegalArgumentException.class,
 				() -> NestedConflicts.detect(List.of(root(packRoot)), List.of(standard("mods/local.jar", nested(Set.of("other"), "1.0.0"))), Set.of(), Set.of(), Set.of()));
 	}
 
-	private static NestedConflicts.PackRoot root(FileInspection.Mod tree) {
+	private static NestedConflicts.PackRoot root(JarFacts tree) {
 		return root("mods/pack.jar", tree);
 	}
 
-	private static NestedConflicts.PackRoot root(String logicalPath, FileInspection.Mod tree) {
+	private static NestedConflicts.PackRoot root(String logicalPath, JarFacts tree) {
 		return new NestedConflicts.PackRoot(logicalPath, tree);
 	}
 
-	private static FileInspection.Mod nested(Set<String> ids, String version) {
-		return new FileInspection.Mod(ids, null, version, Path.of("/META-INF/jars/nested.jar"), Set.of(), Set.of());
+	private static JarFacts nested(Set<String> ids, String version) {
+		return new JarFacts(ids, null, version, Path.of("/META-INF/jars/nested.jar"), Set.of(), Set.of());
 	}
 
-	private static FileInspection.Mod tree(String path, String version, Set<String> ids, Set<String> deps, FileInspection.Mod... nested) {
-		return new FileInspection.Mod(ids, null, version, Path.of(path), deps, Set.of(nested));
+	private static JarFacts tree(String path, String version, Set<String> ids, Set<String> deps, JarFacts... nested) {
+		return new JarFacts(ids, null, version, Path.of(path), deps, Set.of(nested));
 	}
 
-	private static StandardRoot standard(String logicalPath, FileInspection.Mod... nested) {
+	private static StandardRoot standard(String logicalPath, JarFacts... nested) {
 		return standard(logicalPath, Set.of("root"), Set.of(), nested);
 	}
 
-	private static StandardRoot standard(String logicalPath, Set<String> ids, Set<String> deps, FileInspection.Mod... nested) {
-		return new StandardRoot(logicalPath, new FileInspection.Mod(ids, ROOT_HASH, "1.0.0", Path.of(logicalPath), deps, Set.of(nested)));
+	private static StandardRoot standard(String logicalPath, Set<String> ids, Set<String> deps, JarFacts... nested) {
+		return new StandardRoot(logicalPath, new JarFacts(ids, ROOT_HASH, "1.0.0", Path.of(logicalPath), deps, Set.of(nested)));
 	}
 }

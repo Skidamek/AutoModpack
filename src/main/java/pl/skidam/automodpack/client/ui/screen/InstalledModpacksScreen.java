@@ -2,7 +2,6 @@ package pl.skidam.automodpack.client.ui.screen;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.Future;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.screens.Screen;
@@ -34,8 +33,6 @@ public final class InstalledModpacksScreen extends VersionedScreen {
 	private RowListWidget packList;
 	private boolean discoveryFailureShown;
 	private boolean loading = true;
-	private boolean closed;
-	private Future<?> load;
 	private MutableComponent titleLine;
 	private MutableComponent subtitleLine;
 
@@ -48,8 +45,7 @@ public final class InstalledModpacksScreen extends VersionedScreen {
 	@Override
 	protected void init() {
 		super.init();
-		closed = false;
-		if (loading && load == null) load = ScreenManager.background(this::loadEntries);
+		if (loading && !taskBusy()) task(this::loadEntries, this::loaded, this::fail);
 		if (controller.discoveryFailure() != null && !discoveryFailureShown) {
 			discoveryFailureShown = true;
 			ScreenManager.failure(FailureRequest.of(controller.discoveryFailure(), "automodpack.error.storage", FailureCategory.STORAGE,
@@ -115,7 +111,6 @@ public final class InstalledModpacksScreen extends VersionedScreen {
 	void reload() {
 		entries = List.of();
 		loading = true;
-		load = null;
 	}
 
 	private void reloadEntries() {
@@ -123,25 +118,17 @@ public final class InstalledModpacksScreen extends VersionedScreen {
 		rebuild();
 	}
 
-	private void loadEntries() {
-		try {
-			List<InstalledPacks.Pack> loaded = controller.installed();
-			this.minecraft.execute(() -> loaded(loaded));
-		} catch (Exception e) {
-			this.minecraft.execute(() -> fail(e));
-		}
+	private List<InstalledPacks.Pack> loadEntries() {
+		return controller.installed();
 	}
 
 	private void loaded(List<InstalledPacks.Pack> loaded) {
-		if (closed) return;
 		entries = loaded;
 		loading = false;
-		load = null;
 		rebuild();
 	}
 
-	private void fail(Exception exception) {
-		if (closed) return;
+	private void fail(Throwable exception) {
 		ScreenManager.failure(FailureRequest.of(exception, "automodpack.error.storage", FailureCategory.STORAGE, FailureDestination.CURRENT_SCREEN, null));
 	}
 
@@ -153,13 +140,6 @@ public final class InstalledModpacksScreen extends VersionedScreen {
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
 		drawCenteredTextWithShadow(matrices, this.font, titleLine, this.width / 2, 14, TextColors.WHITE);
 		drawCenteredTextWithShadow(matrices, this.font, subtitleLine, this.width / 2, 28, TextColors.WHITE);
-	}
-
-	@Override
-	public void removed() {
-		closed = true;
-		if (load != null) load.cancel(true);
-		super.removed();
 	}
 
 	@Override

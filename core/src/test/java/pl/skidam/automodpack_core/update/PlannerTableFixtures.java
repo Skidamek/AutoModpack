@@ -284,10 +284,9 @@ final class PlannerTableFixtures {
 	}
 
 	static ClientGenerationDiff.Result read(ClientStorage storage, SelectedModpackTarget target, FileCache cache, ModFileCache mods) throws Exception {
-		ClientGenerationDiff.Result observed = ClientGenerationDiff.read(storage,
-				new ClientGenerationDiff.Request(target, new ClientConfigJsons.ClientConfigFieldsV3(), ClientGenerationDiff.Scope.PLAN), cache, mods, request -> {});
-		observed = ClientGenerationDiff.reconcile(storage, observed, cache);
-		return ClientGenerationDiff.afterAcquisition(storage, observed, cache, mods, request -> {});
+		ClientGenerationDiff.Result observed = ClientGenerationInventory.plan(storage, target, new ClientConfigJsons.ClientConfigFieldsV3());
+		observed = ClientGenerationDiff.reconcile(storage, observed);
+		return ClientGenerationDiff.afterAcquisition(storage, observed, request -> {});
 	}
 
 	static String hashOf(String content) {

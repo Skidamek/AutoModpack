@@ -2,8 +2,8 @@ package pl.skidam.automodpack_core.update;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -24,8 +24,6 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.config.ClientStorageJsons;
-import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
@@ -68,24 +66,21 @@ class OfflineRepairTest {
 		assertTrue(FileIntegrity.matches(storage.gamePath("config/settings.json"), expectedBytes.length, hash));
 	}
 
-	/** F8: re-linking a damaged projection file forgets the tree digest, so a loader that scanned before cannot mistake it for the same tree. */
+	/** A repair relinks the exact damaged projection path to its CAS object without touching the live tree. */
 	@Test
-	void relinkingTheProjectionForgetsItsTreeDigest() throws Exception {
+	void relinkingTheProjectionRepairsTheMaterializedFile() throws Exception {
 		ClientStorage storage = storage();
 		byte[] expectedBytes = "mod-bytes".getBytes(StandardCharsets.UTF_8);
 		String hash = HashUtils.sha1(expectedBytes);
 		SelectedModpackTarget target = install(storage, new FileSpec("mods/a.jar", false, hash, expectedBytes.length));
 		write(storage.objectFile(hash), expectedBytes);
 		write(storage.activePath("mods/a.jar"), "damaged".getBytes(StandardCharsets.UTF_8));
-		ProjectionMarker.restored(storage, List.of(new ProjectionMarker.Row("mods/a.jar", hash, expectedBytes.length)));
-		assertNotNull(ProjectionMarker.read(storage).treeDigest());
 		OfflineRepair repair = new OfflineRepair(storage);
 
 		OfflineRepair.Receipt receipt = repair.apply(repair.inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of())));
 
 		assertEquals(1, receipt.repairedMaterializedFiles());
 		assertTrue(FileIntegrity.matches(storage.activePath("mods/a.jar"), expectedBytes.length, hash));
-		assertNull(ProjectionMarker.read(storage).treeDigest());
 	}
 
 	@Test
@@ -202,46 +197,40 @@ class OfflineRepairTest {
 	}
 
 	@Test
-	void resumesJournaledRepairAfterPowerLoss() throws Exception {
+	void interruptedRepairResumesThroughTheUpdateTransactionJournal() throws Exception {
 		ClientStorage storage = storage();
 		byte[] expectedBytes = "server-default".getBytes(StandardCharsets.UTF_8);
 		String hash = HashUtils.sha1(expectedBytes);
 		SelectedModpackTarget target = install(storage, new FileSpec("config/settings.json", true, hash, expectedBytes.length));
 		write(storage.objectFile(hash), expectedBytes);
 		write(storage.activePath("config/settings.json"), expectedBytes);
-		byte[] editedBytes = "my-local-edit".getBytes(StandardCharsets.UTF_8);
-		Path live = write(storage.gamePath("config/settings.json"), editedBytes);
+		Path live = write(storage.gamePath("config/settings.json"), "my-local-edit".getBytes(StandardCharsets.UTF_8));
 		Path extra = write(storage.modsDirectory().resolve("extra.jar"), "extra".getBytes(StandardCharsets.UTF_8));
-		OfflineRepair repair = new OfflineRepair(storage);
 		OfflineRepair.Request request = new OfflineRepair.Request(target, Set.of(), null, Set.of());
-		OfflineRepair.Prepared prepared = repair.inspect(request);
-		OfflineRepair.EditableResetCandidate candidate = prepared.editableResetCandidates().get(0);
-		ClientStorageJsons.OfflineRepairJournalFields journal = new ClientStorageJsons.OfflineRepairJournalFields();
-		journal.modpackId = prepared.modpackId();
-		journal.contentToken = prepared.contentToken();
-		journal.selectionDigest = prepared.selectionDigest();
-		ClientStorageJsons.OfflineRepairJournalFields.EditableResetFields reset = new ClientStorageJsons.OfflineRepairJournalFields.EditableResetFields();
-		reset.logicalPath = candidate.logicalPath();
-		reset.defaultHash = candidate.defaultHash();
-		reset.defaultSize = candidate.defaultSize();
-		reset.currentHash = candidate.currentHash();
-		reset.currentSize = candidate.currentSize();
-		reset.absent = candidate.absent();
-		journal.editableResets = List.of(reset);
-		ClientStorageJsons.OfflineRepairJournalFields.UnownedModFields unowned = new ClientStorageJsons.OfflineRepairJournalFields.UnownedModFields();
-		unowned.logicalPath = "mods/extra.jar";
-		unowned.objectHash = HashUtils.getHash(extra);
-		unowned.size = Files.size(extra);
-		journal.unownedMods = List.of(unowned);
-		ConfigTools.writeAtomic(storage.repairJournalFile(), journal);
+		OfflineRepair.Prepared prepared = new OfflineRepair(storage).inspect(request);
+		OfflineRepair repair = new OfflineRepair(storage, new UpdateCommit.Probe() {
+			@Override
+			public void beforeWrite(Path target) {
+				if (target.equals(extra.toAbsolutePath().normalize())) throw new IllegalStateException("simulated power loss");
+			}
+		});
 
-		OfflineRepair.Receipt receipt = repair.recover(request).orElseThrow();
+		assertThrows(IllegalStateException.class, () -> repair.apply(prepared, Set.of("config/settings.json"), Set.of("mods/extra.jar")));
 
-		assertTrue(FileIntegrity.matches(live, expectedBytes.length, hash));
+		assertTrue(FileIntegrity.matches(live, expectedBytes.length, hash), "the operation before the crash landed");
+		assertTrue(Files.exists(extra), "the operation after the crash stays owed");
+		assertTrue(Files.exists(storage.transactionFile()));
+		UpdateJournal.Cursor pending = new UpdateJournal(storage).read();
+		assertEquals(UpdateTransaction.Purpose.REPAIR, pending.transaction().purpose);
+		assertEquals(UpdateTransaction.Phase.PREPARING, pending.phase());
+
+		assertInstanceOf(UpdateCommit.Applied.class, new UpdateCommit(storage).run(new UpdateCommit.Recover(null)));
+
 		assertFalse(Files.exists(extra));
-		assertFalse(Files.exists(storage.repairJournalFile()));
-		assertEquals(1, receipt.resetEditableFiles());
-		assertEquals(1, receipt.archivedUnownedMods());
+		assertFalse(Files.exists(storage.transactionFile()));
+		String extraHash = HashUtils.sha1("extra".getBytes(StandardCharsets.UTF_8));
+		assertTrue(Files.exists(storage.recoveredDirectory().resolve("mods").resolve("extra-" + extraHash.substring(0, 8) + ".jar")),
+				"an archived unowned mod keeps a human-facing copy");
 	}
 
 	@Test
@@ -325,8 +314,9 @@ class OfflineRepairTest {
 		Path unowned = write(storage.modsDirectory().resolve("local-unowned.jar"), "unowned".getBytes(StandardCharsets.UTF_8));
 		StateHistory.snapshotIfDirty(storage, Set.of(), ClientStateJournal.Kind.INSTALL, modpackId, "install");
 		write(storage.gamePath("config/shared.txt"), edited);
-		write(storage.overlayFile(modpackId, "config/shared.txt"), edited);
-		ClientObjectStore.storeObject(storage, HashUtils.sha1(edited), edited);
+		String editedHash = HashUtils.sha1(edited);
+		ClientObjectStore.storeObject(storage, editedHash, edited);
+		storage.writeOverlayFile(modpackId, "config/shared.txt", editedHash, edited.length);
 		byte[] corrupt = "AutoModpack autotester deliberate corruption\n".getBytes(StandardCharsets.UTF_8);
 		corruptInPlace(storage.objectFile(alphaHash), corrupt);
 		corruptInPlace(storage.gamePath("config/beta.json"), corrupt);

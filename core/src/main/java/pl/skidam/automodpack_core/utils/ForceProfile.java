@@ -29,10 +29,18 @@ public final class ForceProfile {
 	// forceNanos with its own bar instead. Bounded by the number of stores because FileStore overrides equals per device.
 	private static final long NOT_ROTATIONAL_FORCE_NANOS = TimeUnit.MILLISECONDS.toNanos(8);
 	private static final ConcurrentHashMap<FileStore, Long> FORCE_NANOS = new ConcurrentHashMap<>();
-	static volatile boolean pinnedRotational;
 
 	/** No measurement: the store could not be inspected or probed, so none of its forces is proven cheap. */
 	public static final long UNMEASURED = Long.MAX_VALUE;
+
+	/** Answers whether a path's store is solid-state; {@link #isNotRotationalStore(Path)} carries the measured answer. */
+	@FunctionalInterface
+	public interface Check {
+		boolean isNotRotational(Path directory);
+	}
+
+	/** The measured check: probes each store once and caches the answer. */
+	public static final Check MEASURED = ForceProfile::isNotRotationalStore;
 
 	private ForceProfile() {}
 
@@ -86,7 +94,6 @@ public final class ForceProfile {
 
 	/** Whether this path's store is solid-state rather than rotational; {@link #forceNanos} carries the measurement. */
 	public static boolean isNotRotationalStore(Path directory) {
-		if (pinnedRotational) return false;
 		long nanos = forceNanos(directory);
 		if (nanos <= NOT_ROTATIONAL_FORCE_NANOS) return true;
 		if (nanos != UNMEASURED) LOGGER.info("Force probe took {} ms; this store is treated as rotational", TimeUnit.NANOSECONDS.toMillis(nanos));

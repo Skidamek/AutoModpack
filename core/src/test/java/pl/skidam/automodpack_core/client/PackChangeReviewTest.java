@@ -65,7 +65,7 @@ class PackChangeReviewTest {
 		storeContent(client.storage, "replacement");
 		TestPacks.stageGeneration(client.storage, replacement);
 
-		try (FileCache cache = FileCache.open(client.storage.fileCacheFile()); ModFileCache modCache = ModFileCache.open(client.storage.modCacheFile())) {
+		try (FileCache cache = new FileCache(client.storage.fileCacheFile()); ModFileCache modCache = new ModFileCache(client.storage.modCacheFile())) {
 			SelectedModpackTarget target = SelectedModpackTarget.prepare(replacement, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
 			ApplyPlan.PreparedPlan switchPlan = TestApplyPath.plan(client.storage, target, ExistingMods.NONE, client.loader, "fabric", cache, modCache, false);
 			assertEquals(List.of("mods/local.jar"), List.copyOf(switchPlan.unownedLocalMods().keySet()));

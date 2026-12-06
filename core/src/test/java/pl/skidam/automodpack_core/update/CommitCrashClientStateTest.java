@@ -32,6 +32,7 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
+import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
@@ -81,16 +82,15 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		Files.createDirectories(storage.activePath("shaderpacks"));
 		Files.writeString(storage.activePath("shaderpacks/ComplementaryReimagined_r5.8.1.zip.txt"), "#Mon leftover\n", StandardCharsets.UTF_8);
 
-		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
+		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
 			PendingUpdateView pending = PendingUpdateView.observe(storage);
 			assertFalse(pending.published());
 			assertEquals(installed.flatTarget().contentToken, pending.installed(installed.flatTarget()).contentToken);
-			ClientGenerationDiff.Result view = ClientGenerationDiff.read(storage,
-					new ClientGenerationDiff.Request(installed, new ClientConfigJsons.ClientConfigFieldsV3(), ClientGenerationDiff.Scope.JOIN), cache, null, request -> {});
+			ClientGenerationDiff.Result view = ClientGenerationVerdict.read(storage, installed, new ClientConfigJsons.ClientConfigFieldsV3());
 			assertEquals(new UpdatePlan.FileState(oldHash, oldBytes.length, true), view.files().get(new UpdatePlan.FileKey(Root.PROJECTION, "mods/mailbox-old.jar")));
 			assertNull(view.files().get(new UpdatePlan.FileKey(Root.PROJECTION, "mods/mailbox-deferred.jar")));
 			assertNotNull(view.files().get(new UpdatePlan.FileKey(Root.PROJECTION, "shaderpacks/ComplementaryReimagined_r5.8.1.zip.txt")));
-			assertTrue(ClientGenerationDiff.candidatePaths(storage, deferredTarget.flatTarget().list.stream().filter(item -> item.file.equals("mods/mailbox-deferred.jar")).findFirst().orElseThrow(),
+			assertTrue(ClientGenerationInventory.candidatePaths(storage, deferredTarget.flatTarget().list.stream().filter(item -> item.file.equals("mods/mailbox-deferred.jar")).findFirst().orElseThrow(),
 					pending).contains(storage.objectFile(deferredHash)));
 		}
 		assertTrue(FileIntegrity.matches(storage.activePath("mods/mailbox-old.jar"), oldBytes.length, oldHash));
@@ -143,13 +143,12 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		String stagedHash = store(storage, stagedBytes);
 		SelectedModpackTarget stagedTarget = nextTarget(storage, liveTarget, "mods/staged.jar", stagedHash, stagedBytes.length, Instant.parse("2026-01-02T00:00:00Z"));
 		UpdateTransaction staged = UpdateTestFixtures.createTransaction(storage, projectionPlan(stagedTarget, "mods/staged.jar", stagedBytes), stagedTarget);
-		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-			ClientGenerationDiff.Result observed = ClientGenerationDiff.read(storage,
-					new ClientGenerationDiff.Request(liveTarget, new ClientConfigJsons.ClientConfigFieldsV3(), ClientGenerationDiff.Scope.JOIN), cache, null, request -> {});
+		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
+			ClientGenerationDiff.Result observed = ClientGenerationVerdict.read(storage, liveTarget, new ClientConfigJsons.ClientConfigFieldsV3());
 			assertEquals(liveTarget.packTarget().contentToken(), observed.installed().contentToken);
 			UpdateJournal journal = new UpdateJournal(storage);
 			journal.write(staged);
-			journal.advance(staged, UpdateTransaction.Phase.PROJECTED);
+			journal.advance(staged, UpdateTransaction.Phase.LIVE_APPLIED);
 			assertEquals(liveTarget.packTarget().contentToken(), observed.installed().contentToken);
 			assertEquals(new UpdatePlan.FileState(liveHash, liveBytes.length, true), observed.files().get(new UpdatePlan.FileKey(Root.PROJECTION, "mods/observed.jar")));
 			assertNull(observed.files().get(new UpdatePlan.FileKey(Root.PROJECTION, "mods/staged.jar")));
@@ -292,9 +291,8 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 				PlanRows.projected(Root.GAME_DIR, "config/settings.json", true, editedHash, editedBytes.length));
 
 		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, UpdateTestFixtures.plan(target, clientConfig(), operations, finalState), target));
-		Path overlay = storage.overlayFile(target.manifest().modpackId(), "config/settings.json");
 		Path live = storage.gameDirectory().resolve("config/settings.json");
-		assertTrue(FileIntegrity.matches(overlay, editedBytes.length, editedHash));
+		assertEquals(editedHash, storage.readOverlayFiles(target.manifest().modpackId()).get("config/settings.json").sha1);
 		assertFalse(Files.isSameFile(storage.objectFile(editedHash), live));
 		assertArrayEquals(editedBytes, Files.readAllBytes(live));
 		assertTrue(FileIntegrity.matches(storage.activePath("config/settings.json"), baseBytes.length, baseHash));
@@ -355,7 +353,6 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		Files.write(generatedLive, generatedBytes);
 		String generatedHash = HashUtils.getHash(generatedLive);
 		SelectionIntent expected = target.selection().intent();
-		new GeneratedCopyState(target.manifest().modpackId(), target.packTarget().contentToken(), UpdateTransaction.digest(expected), generatedHash, generatedBytes.length).write(storage);
 
 		Map<UpdatePlan.FileKey, UpdatePlan.FileState> files = Map.of(
 				new UpdatePlan.FileKey(Root.PROJECTION, "mods/remove.jar"), new UpdatePlan.FileState(hash, bytes.length, true),
@@ -371,7 +368,6 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		assertInstanceOf(UpdateCommit.Applied.class, commits.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null)));
 		assertFalse(Files.exists(live));
 		assertFalse(Files.exists(generatedLive));
-		assertTrue(GeneratedCopyState.loadAll(storage).stream().noneMatch(state -> state.modpackId().equals(target.manifest().modpackId()) && state.contentToken().equals(target.packTarget().contentToken())));
 		assertTrue(FileIntegrity.matches(storage.objectFile(hash), bytes.length, hash));
 		assertFalse(Files.exists(storage.activeDirectory()));
 		assertNull(storage.readActiveState());
@@ -392,11 +388,9 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		Files.createDirectories(live.getParent());
 		Files.write(live, bytes);
 		Path userFile = Files.writeString(storage.gameDirectory().resolve("config/user.txt"), "user-owned", StandardCharsets.UTF_8);
-		Path overlay = storage.overlayFile(target.manifest().modpackId(), "config/options.txt");
-		Files.createDirectories(overlay.getParent());
-		Files.writeString(overlay, "player-edit", StandardCharsets.UTF_8);
+		String overlayHash = store(storage, bytes("player-edit"));
+		storage.writeOverlayFile(target.manifest().modpackId(), "config/options.txt", overlayHash, bytes("player-edit").length);
 		SelectionIntent expected = target.selection().intent();
-		new GeneratedCopyState(target.manifest().modpackId(), target.packTarget().contentToken(), UpdateTransaction.digest(expected), HashUtils.sha1("generated-bundle"), 1).write(storage);
 		Map<UpdatePlan.FileKey, UpdatePlan.FileState> files = Map.of(
 				new UpdatePlan.FileKey(Root.PROJECTION, managedPath), new UpdatePlan.FileState(hash, bytes.length, true),
 				new UpdatePlan.FileKey(Root.GAME_DIR, managedPath), new UpdatePlan.FileState(hash, bytes.length, true));
@@ -411,9 +405,7 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		assertNull(storage.readActiveState());
 		assertTrue(Files.exists(storage.historyJournalFile(target.manifest().modpackId())));
 		assertEquals(expected, storage.selections().get(target.manifest().modpackId()).orElseThrow());
-		assertTrue(GeneratedCopyState.loadAll(storage).stream().anyMatch(state -> state.modpackId().equals(target.manifest().modpackId())
-				&& state.contentToken().equals(target.packTarget().contentToken()) && state.selectionDigest().equals(UpdateTransaction.digest(expected))));
-		assertEquals("player-edit", Files.readString(overlay, StandardCharsets.UTF_8));
+		assertEquals(overlayHash, storage.readOverlayFiles(target.manifest().modpackId()).get("config/options.txt").sha1);
 	}
 
 	@Test
@@ -438,26 +430,13 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		ClientStorage storage = storage();
 		String contentToken = HashUtils.sha1("generation");
 		String selectionDigest = HashUtils.sha1("selection");
-		Path legacy = storage.legacyGeneratedCopiesFile("abc1234", contentToken, selectionDigest);
+		Path legacy = storage.gameDirectory().resolve(StoragePaths.LEGACY_CLIENT_GENERATED_COPIES_DIR).resolve("abc1234").resolve(contentToken)
+				.resolve(selectionDigest + ".json");
 		Files.createDirectories(legacy.getParent());
 		Files.writeString(legacy, legacyDocument(contentToken, selectionDigest, HashUtils.sha1("nested")), StandardCharsets.UTF_8);
 		ClientObjectStore.measure(storage);
 		assertTrue(Files.exists(legacy));
-		assertTrue(GeneratedCopyState.loadAll(storage).isEmpty());
-	}
-
-	@Test
-	void twoPacksWrittenInSequenceBothSurviveTheIndex() throws Exception {
-		ClientStorage storage = storage();
-		String first = HashUtils.sha1("first-generation");
-		String second = HashUtils.sha1("second-generation");
-		String nested = HashUtils.sha1("nested");
-		new GeneratedCopyState("abc1234", first, HashUtils.sha1("selection"), nested, 1).write(storage);
-		new GeneratedCopyState("def5678", second, HashUtils.sha1("selection"), nested, 2).write(storage);
-		assertEquals(2, GeneratedCopyState.loadAll(storage).size());
-		GeneratedCopyState secondState = GeneratedCopyState.read(storage, "def5678", second, HashUtils.sha1("selection"));
-		assertEquals(nested, secondState.bundleSha1());
-		assertEquals(2, secondState.bundleSize());
+		assertNull(storage.activeBundle());
 	}
 
 	private static String legacyDocument(String contentToken, String selectionDigest, String nestedHash) {

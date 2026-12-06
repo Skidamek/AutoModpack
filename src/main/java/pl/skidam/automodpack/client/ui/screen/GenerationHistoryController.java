@@ -13,6 +13,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 
 import pl.skidam.automodpack.client.ScreenImpl;
+import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack_core.client.ModpackUpdater;
 import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.loader.LoaderServices;
@@ -42,7 +43,7 @@ final class GenerationHistoryController {
 		Objects.requireNonNull(storage, "storage");
 		Objects.requireNonNull(modpackId, "modpack id");
 		Objects.requireNonNull(closed, "closed callback");
-		ScreenManager.background(() -> {
+		VersionedScreen.backgroundTask(() -> {
 			try {
 				if (!Files.exists(storage.historyJournalFile(modpackId), LinkOption.NOFOLLOW_LINKS)) throw new IOException("Installed modpack journal is missing: " + modpackId);
 				List<JournalEntry> journal = new ClientGenerationStore(storage).journalEntries(modpackId);

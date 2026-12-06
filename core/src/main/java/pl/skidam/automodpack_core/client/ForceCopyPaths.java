@@ -34,7 +34,7 @@ final class ForceCopyPaths {
 			Path source = resolve.apply(item);
 			if (source == null) continue;
 			try {
-				var inspection = mods.getCachedInspectionOrNull(item.sha1, source);
+				var inspection = mods.getCachedFactsOrNull(item.sha1, source);
 				if (inspection == null) inspection = mods.inspect(source, item.sha1, cache);
 				if (inspection.providesAny(services)) paths.add(relative);
 			} catch (IOException e) {

@@ -5,41 +5,20 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
-
 import pl.skidam.automodpack_core.utils.FileTrees;
-import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /**
- * The working state no journal owns any more. Nothing here restores a generation a journal could still roll forward:
- * every apply rolls forward, so the only tree worth keeping is the one the game can load right now.
+ * The working state no journal owns any more. Every apply rolls forward, so the only tree worth keeping is the one the
+ * game can load right now; a complete stage a locked live tree deferred is finished here, and an incomplete one goes.
  */
 public final class PublicationSweep {
-	private static final Logger LOGGER = LogManager.getLogger(PublicationSweep.class);
 	private PublicationSweep() {}
 
 	public static void sweepUnpinnedDirectories(ClientStorage storage) throws IOException {
 		ClientStorageMutation.run(storage, () -> {
 			settleLegacyDirectories(storage);
 			if (Files.exists(storage.transactionFile(), LinkOption.NOFOLLOW_LINKS)) return null;
-			boolean owed;
-			try {
-				owed = ProjectionMarker.owed(storage);
-			} catch (IOException e) {
-				// A physical read failure proves nothing about the tree: the writer's read records it, and repairs it only
-				// once it has persisted across a boot (P8); every gate refuses meanwhile (P3).
-				try {
-					restoreFallback(storage);
-				} catch (IOException unavailable) {
-					LOGGER.error(unavailable.getMessage(), unavailable.getCause());
-				}
-				return null;
-			}
-			if (owed) {
-				LOGGER.warn("A projection convergence has no journal left to finish it; restoring the projection it started from");
-				restoreFallback(storage);
-			}
+			StagedProjection.recover(storage.gameDirectory());
 			return null;
 		});
 	}
@@ -60,17 +39,16 @@ public final class PublicationSweep {
 		});
 	}
 
-	public static boolean restoreFallback(ClientStorage storage) throws IOException {
-		return ClientStorageMutation.run(storage, () -> {
-			try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-				return new ProjectionConvergence(storage, cache, ProjectionConvergence.Writes.NONE).restoreFallback();
-			}
-		});
-	}
-
 	public static Path retireJournal(ClientStorage storage) throws IOException {
 		return ClientStorageMutation.run(storage, () -> {
-			Path stuckJournal = new UpdateJournal(storage).quarantine();
+			UpdateJournal journal = new UpdateJournal(storage);
+			UpdateJournal.Cursor pending = journal.observe();
+			Path stuckJournal = journal.quarantine();
+			// Only a started journal could have staged active.next/; an unstarted one leaves any earlier committed stage intact.
+			if (pending != null && pending.started()) {
+				Files.deleteIfExists(storage.activeNextMarkerFile());
+				FileTrees.delete(storage.activeNextDirectory());
+			}
 			if (stuckJournal == null) return null;
 			sweepUnpinnedDirectories(storage);
 			return stuckJournal;

@@ -116,15 +116,13 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 				clientConfig(), Set.of(UpdatePlan.RestartReason.FIXED_NESTED_MODS), List.of(), List.of(), List.of(), List.of(generated), ChangeSet.empty());
 
 		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, plan, target));
-		GeneratedCopyState state = GeneratedCopyState.read(storage, target.manifest().modpackId(), target.packTarget().contentToken(),
-				UpdateTransaction.digest(target.selection().intent()));
-		assertEquals(nestedHash, state.bundleSha1());
-		assertEquals(nestedBytes.length, state.bundleSize());
+		assertEquals(nestedHash, storage.activeBundle().sha1());
+		assertEquals(nestedBytes.length, storage.activeBundle().size());
 		assertTrue(FileIntegrity.matches(storage.modsDirectory().resolve("nested.jar"), nestedBytes.length, nestedHash));
 	}
 
 	@Test
-	void persistsGeneratedCopyOwnershipBeforeTheFirstLiveMutation() throws Exception {
+	void aReplannedApplyDoesNotPublishTheGenerationsBundle() throws Exception {
 		ClientStorage storage = storage();
 		byte[] rootBytes = bytes("root-object");
 		byte[] nestedBytes = bytes("nested-object");
@@ -141,10 +139,7 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 		Files.createDirectories(storage.modsDirectory().resolve("nested.jar"));
 
 		assertInstanceOf(UpdateCommit.ReplanRequired.class, commit(storage, plan, target));
-		GeneratedCopyState state = GeneratedCopyState.read(storage, target.manifest().modpackId(), target.packTarget().contentToken(),
-				UpdateTransaction.digest(target.selection().intent()));
-		assertEquals(nestedHash, state.bundleSha1());
-		assertEquals(nestedBytes.length, state.bundleSize());
+		assertNull(storage.activeBundle());
 		assertTrue(Files.isDirectory(storage.modsDirectory().resolve("nested.jar")));
 	}
 
@@ -200,7 +195,7 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 	}
 
 	@Test
-	void everyProjectionChangeMovesTheTreeDigestAndIsAScannedChangeOnceADirectoryScanTookIt() throws Exception {
+	void aProjectionChangeIsAScannedChangeOnceADirectoryScanTookTheOldTree() throws Exception {
 		ClientStorage storage = storage();
 		byte[] keepBytes = bytes("kept-pack-file");
 		String keepHash = store(storage, keepBytes);
@@ -213,8 +208,6 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 				List.of(PlanRows.projected(Root.PROJECTION, "mods/gone.jar", true, goneHash, goneBytes.length),
 						PlanRows.projected(Root.PROJECTION, "mods/keep.jar", true, keepHash, keepBytes.length)));
 		assertTrue(commit(storage, installedPlan, installed) instanceof UpdateCommit.Applied applied && !applied.scannedFilesChanged());
-		String installedDigest = ProjectionMarker.read(storage).treeDigest();
-		assertNotNull(installedDigest);
 
 		try {
 			ProjectionAvailability.loadableModsDirectory(storage.gameDirectory());
@@ -223,11 +216,49 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 					List.of(PlanRows.projected(Root.PROJECTION, "mods/gone.jar", false, null, -1), PlanRows.projected(Root.PROJECTION, "mods/keep.jar", true, keepHash, keepBytes.length)));
 			UpdateCommit.Applied applied = assertInstanceOf(UpdateCommit.Applied.class, commit(storage, update, next));
 			assertTrue(applied.scannedChanges().contains(UpdateCommit.PROJECTION_SCANNED_CHANGE));
-			assertNotEquals(installedDigest, ProjectionMarker.read(storage).treeDigest());
-			assertFalse(ProjectionMarker.read(storage).dirty());
+			assertFalse(Files.exists(storage.activePath("mods/gone.jar")));
+			assertTrue(FileIntegrity.matches(storage.activePath("mods/keep.jar"), keepBytes.length, keepHash));
+			assertFalse(StagedProjection.hasPending(storage.gameDirectory()));
 		} finally {
 			ProjectionAvailability.forget(storage.gameDirectory());
 		}
+	}
+
+	@Test
+	void liveOnlyDriftRepairsGameDirWithoutFlippingActiveDirectory() throws Exception {
+		ClientStorage storage = storage();
+		byte[] modBytes = bytes("projection-mod");
+		String modHash = store(storage, modBytes);
+		byte[] cfgBytes = bytes("config-v1");
+		String cfgHash = store(storage, cfgBytes);
+		SelectedModpackTarget target = twoFileTarget(storage, "mods/keep.jar", CONFIG, modHash, modBytes.length, cfgHash, cfgBytes.length);
+		UpdatePlan initial = UpdateTestFixtures.plan(target, clientConfig(), List.of(
+				PlanRows.operation(Root.GAME_DIR, CONFIG, OperationType.INSTALL_OBJECT, cfgHash, cfgBytes.length, null),
+				PlanRows.operation(Root.PROJECTION, "mods/keep.jar", OperationType.INSTALL_OBJECT, modHash, modBytes.length, null),
+				PlanRows.operation(Root.PROJECTION, CONFIG, OperationType.INSTALL_OBJECT, cfgHash, cfgBytes.length, null)),
+				List.of(PlanRows.projected(Root.GAME_DIR, CONFIG, true, cfgHash, cfgBytes.length),
+						PlanRows.projected(Root.PROJECTION, "mods/keep.jar", true, modHash, modBytes.length),
+						PlanRows.projected(Root.PROJECTION, CONFIG, true, cfgHash, cfgBytes.length)));
+		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, initial, target));
+
+		byte[] drifted = bytes("player-broke-managed-config");
+		Files.write(storage.gamePath(CONFIG), drifted);
+		String driftedHash = HashUtils.sha1(drifted);
+		UpdatePlan repairLive = UpdateTestFixtures.plan(target, clientConfig(),
+				List.of(PlanRows.operation(Root.GAME_DIR, CONFIG, OperationType.INSTALL_OBJECT, cfgHash, cfgBytes.length, driftedHash)),
+				List.of(PlanRows.projected(Root.GAME_DIR, CONFIG, true, cfgHash, cfgBytes.length),
+						PlanRows.projected(Root.PROJECTION, "mods/keep.jar", true, modHash, modBytes.length),
+						PlanRows.projected(Root.PROJECTION, CONFIG, true, cfgHash, cfgBytes.length)));
+		UpdateCommit.Outcome outcome = new UpdateCommit(storage, new UpdateCommit.Probe() {
+			@Override
+			public void beforeFlip(Path activeDirectory) {
+				fail("live-only drift must not stage or flip active/");
+			}
+		}).run(new UpdateCommit.Fresh(() -> new UpdateCommit.Built(UpdateTestFixtures.createTransaction(storage, repairLive, target), target), null));
+		assertInstanceOf(UpdateCommit.Applied.class, outcome);
+		assertTrue(FileIntegrity.matches(storage.gamePath(CONFIG), cfgBytes.length, cfgHash));
+		assertTrue(FileIntegrity.matches(storage.activePath("mods/keep.jar"), modBytes.length, modHash));
+		assertFalse(StagedProjection.hasPending(storage.gameDirectory()));
 	}
 
 	private static ModpackJsons.CompleteModpackContentFields reorganizedFields(String hash, long size) {

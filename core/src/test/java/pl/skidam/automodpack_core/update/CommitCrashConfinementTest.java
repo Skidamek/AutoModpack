@@ -107,7 +107,7 @@ class CommitCrashConfinementTest extends CommitCrashFixtures {
 				List.of(PlanRows.projected(Root.PROJECTION, "config/kept.txt", true, kept, keptBytes.length)));
 		UpdateTransaction transaction = UpdateTestFixtures.createTransaction(storage, plan, target);
 		new UpdateJournal(storage).write(transaction);
-		new UpdateJournal(storage).advance(transaction, UpdateTransaction.Phase.PROJECTED);
+		new UpdateJournal(storage).advance(transaction, UpdateTransaction.Phase.LIVE_APPLIED);
 		assertInstanceOf(UpdateCommit.Applied.class, commits(storage).run(new UpdateCommit.Recover(cause -> {
 			throw new AssertionError("a published replay must not rebuild: " + cause.message());
 		})));
@@ -125,11 +125,10 @@ class CommitCrashConfinementTest extends CommitCrashFixtures {
 		transaction.resultStatus = UpdateTransaction.Status.REPLAN_REQUIRED;
 		new UpdateJournal(storage).write(transaction);
 		byte[] edit = bytes("player edit\n");
-		Path overlay = storage.overlayFile(PACK, "config/kept.txt");
-		Files.createDirectories(overlay.getParent());
-		Files.write(overlay, edit);
+		String editHash = store(storage, edit);
+		storage.writeOverlayFile(PACK, "config/kept.txt", editHash, edit.length);
 		assertInstanceOf(UpdateCommit.ReplanRequired.class, commits(storage).run(new UpdateCommit.Recover(null)));
-		assertArrayEquals(edit, Files.readAllBytes(overlay));
+		assertEquals(editHash, storage.readOverlayFiles(PACK).get("config/kept.txt").sha1);
 	}
 
 	@Test
@@ -181,7 +180,7 @@ class CommitCrashConfinementTest extends CommitCrashFixtures {
 				stagedTarget);
 		UpdateJournal journal = new UpdateJournal(storage);
 		journal.write(staged);
-		journal.advance(staged, UpdateTransaction.Phase.PROJECTED);
+		journal.advance(staged, UpdateTransaction.Phase.LIVE_APPLIED);
 		Files.createDirectories(storage.gameDirectory().resolve("config"));
 		Files.write(storage.gameDirectory().resolve(preservedPath), stagedBytes);
 

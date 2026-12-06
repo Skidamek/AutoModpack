@@ -1,37 +1,20 @@
 package pl.skidam.automodpack_core.update;
 
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.SimpleFileVisitor;
-import java.nio.file.attribute.BasicFileAttributes;
-import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-import java.util.stream.Stream;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.config.ClientStorageJsons;
-import pl.skidam.automodpack_core.config.ConfigTools;
-import pl.skidam.automodpack_core.config.GenerationJsons;
-import pl.skidam.automodpack_core.modpack.ModpackId;
-import pl.skidam.automodpack_core.modpack.generation.ContentRef;
-import pl.skidam.automodpack_core.modpack.generation.ContentTree;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
-import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance;
@@ -39,7 +22,6 @@ import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance.ExpectedSizes;
 import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.utils.DurableFiles;
 import pl.skidam.automodpack_core.utils.FileIntegrity;
-import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.ImmutableFiles;
 import pl.skidam.automodpack_core.utils.VerifiedFileTransfer;
@@ -48,7 +30,6 @@ import pl.skidam.automodpack_core.utils.cache.FileCache;
 /** Measures and explicitly maintains the client shared object store. */
 public final class ClientObjectStore {
 	private static final Logger LOGGER = LogManager.getLogger(ClientObjectStore.class);
-	private static final Pattern EVIDENCE_SHA1 = Pattern.compile("(?<![0-9A-Fa-f])[0-9A-Fa-f]{40}(?![0-9A-Fa-f])");
 	/** Test seam: runs inside the mutation lock after the state scan, where the old publish used to race this write. */
 	static volatile Runnable beforePublish;
 
@@ -96,7 +77,8 @@ public final class ClientObjectStore {
 		if (evictionFailure != null) return new Acquisition(Acquisition.Outcome.EVICTION_FAILED, evictionFailure);
 		for (Path candidate : candidates) {
 			if (!FileIntegrity.matchesObject(candidate, storeObject, size, sha1, cache)) continue;
-			VerifiedFileTransfer.copyAtomicImmutable(candidate, storeObject, size, sha1, cache);
+			VerifiedFileTransfer.publish(VerifiedFileTransfer.Request.of(candidate, storeObject, size, sha1, VerifiedFileTransfer.How.COPY, VerifiedFileTransfer.Collision.REPLACE,
+					VerifiedFileTransfer.Protection.IMMUTABLE).cache(cache));
 			return new Acquisition(Acquisition.Outcome.COPIED, null);
 		}
 		return new Acquisition(Acquisition.Outcome.MISSING_SOURCE, null);
@@ -304,178 +286,27 @@ public final class ClientObjectStore {
 		if (disagreements > 0) LOGGER.warn("Local state and the journal mirror disagree about the size of {} objects; keeping the locally verified receipts", disagreements);
 	}
 
-	/** Adds every durable client pin outside the mirror's history: overlays, generated copies, the active generation, the state history, the pending transaction, and repair state. */
+	/** Adds every durable client pin outside the mirror's history by walking the one fixed list of owners. */
 	static void collectNonHistoryReferences(ClientStorage storage, ExpectedSizes retained) throws IOException {
-		collectOverlays(storage, retained);
-		collectGeneratedCopies(storage, retained);
-		collectActiveGeneration(storage, retained);
-		collectStateJournal(storage, retained);
-		collectStateHistoryEvidence(storage, retained);
-		collectTransaction(storage, retained);
-		collectProjectionFallback(storage, retained);
-		collectRepair(storage, retained);
-		collectWaitingMusic(storage, retained);
-		validateActiveProjection(storage);
-	}
-
-	private static void collectActiveGeneration(ClientStorage storage, ExpectedSizes retained) throws IOException {
-		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
-		if (active == null || active.manifest == null) return;
-		if (HashUtils.isSha1(active.manifestSha1)) retained.optional(HashUtils.normalizeSha1(active.manifestSha1), -1, "active generation policy");
-		retainGeneration(ContentTree.fromManifest(GroupManifestValidator.validate(active.manifest)), retained, "active generation content");
-	}
-
-	static void retainGeneration(ContentTree tree, ExpectedSizes retained, String source) throws IOException {
-		for (var pathEntry : tree.files().entrySet())
-			for (ContentRef file : pathEntry.getValue()) retained.optional(file.sha1(), file.size(), source);
-	}
-
-	/** Each pack's current head may advertise a waiting track; the hash is the only record, so the object stays pinned. */
-	private static void collectWaitingMusic(ClientStorage storage, ExpectedSizes retained) throws IOException {
-		ClientGenerationStore generations = new ClientGenerationStore(storage);
-		for (String modpackId : generations.mirroredPackIds()) {
-			GenerationJsons.HeadDocumentFields head = generations.headDocument(modpackId);
-			if (head == null || !HashUtils.isSha1(head.waitingMusicSha1)) continue;
-			retained.optional(head.waitingMusicSha1, -1, "waiting music");
-		}
-	}
-
-	/** Every instance-tree file hash is a required pin, so cleanup cannot strand a snapshot. Forget-prefix is the only unpin. */
-	private static void collectStateJournal(ClientStorage storage, ExpectedSizes retained) throws IOException {
-		// Successive snapshots repeat most files, so pin each hash once; only a new size can still change the receipt.
-		Map<String, Long> pinned = new HashMap<>();
-		for (ClientStateJournal.Snapshot snapshot : ClientStateJournal.open(storage).entries()) {
-			for (InstanceTree.TrackedFile file : snapshot.tree().files()) {
-				Long known = pinned.get(file.sha1());
-				if (known != null && (file.size() == -1 || known.longValue() == file.size())) continue;
-				retained.optional(file.sha1(), file.size(), "instance timeline");
-				pinned.put(file.sha1(), file.size());
-			}
-		}
-	}
-
-	/** Evidence files and directories are unique state kept for a human, so every hash they name stays reachable until they are removed. */
-	private static void collectStateHistoryEvidence(ClientStorage storage, ExpectedSizes retained) throws IOException {
-		Path history = storage.stateHistoryJournalFile().getParent();
-		if (history == null || !Files.isDirectory(history, LinkOption.NOFOLLOW_LINKS)) return;
-		List<Path> evidence;
-		try (Stream<Path> paths = Files.list(history)) {
-			evidence = paths.filter(path -> path.getFileName().toString().contains(DurableFiles.CORRUPT_ASIDE_MARKER)).toList();
-		}
-		for (Path path : evidence) {
-			if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
-				collectEvidenceHashes(path, retained);
-			} else if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
-				Files.walkFileTree(path, new SimpleFileVisitor<>() {
-					@Override
-					public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
-						if (attributes.isRegularFile() && !attributes.isSymbolicLink()) collectEvidenceHashes(file, retained);
-						return FileVisitResult.CONTINUE;
-					}
-				});
-			}
-		}
-	}
-
-	/** Evidence may be unparseable, which is why it is evidence, so the pin comes from a raw scan of every SHA-1 token it still names. */
-	private static void collectEvidenceHashes(Path file, ExpectedSizes retained) throws IOException {
-		// ISO_8859_1 maps every byte, so damaged evidence still yields its hex tokens.
-		try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.ISO_8859_1)) {
-			String line;
-			while ((line = reader.readLine()) != null) {
-				Matcher matcher = EVIDENCE_SHA1.matcher(line);
-				while (matcher.find()) retained.optional(matcher.group(), -1, "state history evidence");
-			}
-		}
-	}
-
-	private static void collectOverlays(ClientStorage storage, ExpectedSizes retained) throws IOException {
-		try (FileCache metadata = FileCache.open(storage.fileCacheFile())) {
-			for (Path modpack : childDirectories(storage.overlaysDirectory(), "client overlays")) {
-				String modpackId = requireModpackId(modpack.getFileName().toString(), "client overlay directory");
-				for (UpdatePlan.FileState state : ClientOverlaySnapshot.capture(storage, modpackId, metadata).files().values())
-					if (state != null && state.regularFile()) retained.optional(state.sha1(), state.size(), "client overlay");
-			}
-		}
-	}
-
-	private static void collectGeneratedCopies(ClientStorage storage, ExpectedSizes retained) throws IOException {
-		for (GeneratedCopyState state : GeneratedCopyState.loadAll(storage))
-			if (state.hasBundle()) retained.optional(state.bundleSha1(), state.bundleSize(), "generated-copy state");
-	}
-
-	private static void collectTransaction(ClientStorage storage, ExpectedSizes retained) throws IOException {
-		UpdateJournal.Cursor pending = new UpdateJournal(storage).observe();
-		if (pending == null) return;
-		for (UpdatePlan.FileEdit file : pending.transaction().plan().files()) {
-			if (file.after() != null) retained.optional(file.after().sha1(), file.after().size(), "in-flight transaction destination");
-			if (file.before() != null && file.beforeKnown()) retained.optional(file.before().sha1(), file.before().size(), "in-flight transaction source");
-		}
-	}
-
-	/** A converging projection's fallback is the tree boot restores when the convergence cannot finish (P4), so its bytes stay. */
-	private static void collectProjectionFallback(ClientStorage storage, ExpectedSizes retained) throws IOException {
-		for (ProjectionMarker.Row row : ProjectionMarker.read(storage).fallback()) retained.optional(row.sha1(), row.size(), "converging projection fallback");
-	}
-
-	private static void collectRepair(ClientStorage storage, ExpectedSizes retained) throws IOException {
-		ClientStorageJsons.OfflineRepairJournalFields journal = ConfigTools
-				.readState(storage.repairJournalFile(), ClientStorageJsons.OfflineRepairJournalFields.class, "Offline repair journal", OfflineRepair::validatedJournal)
-				.orElse(null);
-		if (journal == null) return;
-		for (var reset : journal.editableResets) {
-			retained.optional(reset.defaultHash, reset.defaultSize, "offline repair editable default");
-			retained.ifPresent(reset.currentHash, reset.currentSize, "offline repair editable source");
-		}
-		for (var mod : journal.unownedMods) {
-			retained.ifPresent(mod.objectHash, mod.size, "offline repair unowned mod");
-		}
-	}
-
-	private static void validateActiveProjection(ClientStorage storage) throws IOException {
-		if (Files.exists(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS))
-			throw new IOException("Client active projection is not a directory");
+		for (GcRoot root : ClientGcRoots.of(storage)) root.pin(retained);
 	}
 
 	private static ReferenceValidity referencedValidity(ClientStorage storage, ExpectedSizes references) throws IOException {
 		long missingCount = 0;
 		long invalidCount = 0;
-		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
-			for (var entry : references.sizes().entrySet()) {
-				String hash = entry.getKey();
-				long expectedSize = entry.getValue();
-				Path object = storage.objectFile(hash);
-				if (Files.isSymbolicLink(object) || !Files.exists(object, LinkOption.NOFOLLOW_LINKS)) {
-					missingCount = ObjectStoreMaintenance.addExact(missingCount, 1, "missing referenced object count");
-					continue;
-				}
-				long size = expectedSize >= 0 ? expectedSize : Files.size(object);
-				if (!FileIntegrity.matchesNamed(object, size, hash, cache)) invalidCount = ObjectStoreMaintenance.addExact(invalidCount, 1, "invalid referenced object count");
+		FileCache cache = storage.identity().files;
+		for (var entry : references.sizes().entrySet()) {
+			String hash = entry.getKey();
+			long expectedSize = entry.getValue();
+			Path object = storage.objectFile(hash);
+			if (Files.isSymbolicLink(object) || !Files.exists(object, LinkOption.NOFOLLOW_LINKS)) {
+				missingCount = ObjectStoreMaintenance.addExact(missingCount, 1, "missing referenced object count");
+				continue;
 			}
+			long size = expectedSize >= 0 ? expectedSize : Files.size(object);
+			if (!FileIntegrity.matchesNamed(object, size, hash, cache)) invalidCount = ObjectStoreMaintenance.addExact(invalidCount, 1, "invalid referenced object count");
 		}
 		return new ReferenceValidity(missingCount, invalidCount);
-	}
-
-	private static List<Path> childDirectories(Path root, String description) throws IOException {
-		if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return List.of();
-		FileTrees.requireDirectory(root, description);
-		try (Stream<Path> paths = Files.list(root)) {
-			List<Path> result = new ArrayList<>();
-			for (Path path : paths.toList()) {
-				FileTrees.requireNoSymbolicLink(path, description);
-				if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) result.add(path);
-				else if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw new IOException(description + " contains an unsupported entry: " + path);
-			}
-			return result;
-		}
-	}
-
-	private static String requireModpackId(String value, String description) throws IOException {
-		try {
-			return ModpackId.requireValid(value);
-		} catch (RuntimeException e) {
-			throw new IOException("Invalid " + description + ": " + value, e);
-		}
 	}
 
 	public static String normalizeHash(String sha1) {

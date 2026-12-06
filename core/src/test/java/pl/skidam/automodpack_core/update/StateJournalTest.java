@@ -361,7 +361,8 @@ class StateJournalTest {
 		storage.writeActiveState(document, selection);
 		Path projected = storage.activePath("mods/test.jar");
 		Files.createDirectories(projected.getParent());
-		VerifiedFileTransfer.linkAtomic(object, projected, bytes.length, hash, null);
+		VerifiedFileTransfer.publish(VerifiedFileTransfer.Request.of(object, projected, bytes.length, hash, VerifiedFileTransfer.How.LINK, VerifiedFileTransfer.Collision.REPLACE,
+				VerifiedFileTransfer.Protection.IMMUTABLE));
 		InstanceTree installed = InstanceTree.of(new LiveIdentity("abc1234", document.contentToken(), false, selection, List.of()),
 				List.of(new TrackedFile(Root.PROJECTION, "", "mods/test.jar", hash, bytes.length)));
 		ClientStateJournal.open(storage).append(installed, Kind.INSTALL, "abc1234", "install");
@@ -465,7 +466,7 @@ class StateJournalTest {
 	}
 
 	@Test
-	void checkoutDefersLockedFilesAndRestoresTombstonesAndLauncherVersionsOnReplay() throws Exception {
+	void checkoutRestoresTombstonesAndLauncherVersionsWithoutTouchingTheOldProjection() throws Exception {
 		ClientStorage storage = storage();
 		Path mmcPack = storage.gameDirectory().getParent().resolve("mmc-pack.json");
 		Files.writeString(mmcPack, """
@@ -490,17 +491,15 @@ class StateJournalTest {
 		Files.createDirectories(projected.getParent());
 		Files.write(projected, bytes);
 		StateHistory.snapshotIfDirty(storage, Set.of(new Key(Root.PROJECTION, "", "mods/test.jar")), Kind.INSTALL, manifest.modpackId(), "install");
-		UpdateCommit lockingCommit = new UpdateCommit(storage, new UpdateCommit.Probe() {
+		// The old live tree is never written: a restore stages its replacement beside it, so a held old file cannot block it.
+		UpdateCommit stagingCommit = new UpdateCommit(storage, new UpdateCommit.Probe() {
 			@Override
 			public void beforeWrite(Path target) throws IOException {
 				if (target.equals(projected)) throw new FileSystemException(target.toString(), null, "The process cannot access the file because it is being used by another process");
 			}
 		});
-		UpdateCommit.Outcome deferred = lockingCommit.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(StateHistory.buildRestoreTransaction(storage, 1)), null));
-		assertTrue(deferred instanceof UpdateCommit.Deferred);
-		assertTrue(Files.exists(storage.transactionFile()));
-		UpdateCommit.Outcome recovered = new UpdateCommit(storage).run(new UpdateCommit.Recover(null));
-		assertTrue(recovered instanceof UpdateCommit.Applied);
+		UpdateCommit.Outcome applied = stagingCommit.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(StateHistory.buildRestoreTransaction(storage, 1)), null));
+		assertTrue(applied instanceof UpdateCommit.Applied);
 		assertFalse(Files.exists(storage.transactionFile()));
 		assertNull(storage.readActiveState());
 		assertEquals("", storage.activeModpackId());

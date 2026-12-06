@@ -5,7 +5,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.concurrent.Future;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -46,8 +45,7 @@ public final class OfflineRepairScreen extends VersionedScreen {
 	private boolean keepUnownedMods;
 	private boolean busy;
 	private boolean presentingFailure;
-	private boolean closed;
-	private Future<?> work;
+	private boolean callbackRan;
 
 	public OfflineRepairScreen(Screen parent, String modpackName, ClientOfflineRepair repair, OfflineRepair.Prepared prepared, Runnable updateAction, Runnable closedCallback) {
 		super(VersionedText.text("automodpack.repair.title"));
@@ -166,26 +164,18 @@ public final class OfflineRepairScreen extends VersionedScreen {
 	}
 
 	private void apply(boolean updateAfterRepair) {
-		if (busy || closed || !hasRepairWork()) return;
+		if (busy || isScreenClosed() || !hasRepairWork()) return;
 		busy = true;
 		beginBusy();
 		rebuild();
 		Set<String> editable = Set.copyOf(selectedEditablePaths);
 		Set<String> unowned = keepUnownedMods ? Set.of() : Set.copyOf(prepared.unownedModPaths());
-		work = ScreenManager.background(() -> {
-			try {
-				OfflineRepair.Receipt result = repair.apply(prepared, editable, unowned);
-				this.minecraft.execute(() -> applied(result, updateAfterRepair));
-			} catch (Exception e) {
-				this.minecraft.execute(() -> fail(e));
-			}
-		});
+		task(() -> repair.apply(prepared, editable, unowned), result -> applied(result, updateAfterRepair), this::fail);
 	}
 
 	private void applied(OfflineRepair.Receipt result, boolean updateAfterRepair) {
-		if (closed) return;
 		if (updateAfterRepair) {
-			closed = true;
+			callbackRan = true;
 			ScreenImpl.setScreen(parent);
 			updateAction.run();
 			return;
@@ -202,35 +192,28 @@ public final class OfflineRepairScreen extends VersionedScreen {
 	}
 
 	private void updateAndFinish() {
-		if (busy || closed || updateAction == null) return;
+		if (busy || isScreenClosed() || updateAction == null) return;
 		if (hasRepairWork()) apply(true);
 		else {
-			closed = true;
+			callbackRan = true;
 			ScreenImpl.setScreen(parent);
 			updateAction.run();
 		}
 	}
 
 	private void back() {
-		if (closed) return;
-		closed = true;
-		cancelWork();
+		if (isScreenClosed() || callbackRan) return;
+		callbackRan = true;
 		closedCallback.run();
 		ScreenImpl.setScreen(parent);
 	}
 
-	private void fail(Exception exception) {
-		if (closed) return;
+	private void fail(Throwable exception) {
 		busy = false;
 		endBusy();
 		rebuild();
 		presentingFailure = true;
 		ScreenManager.failure(FailureRequest.of(exception, "automodpack.error.repair", FailureCategory.STORAGE, FailureDestination.CURRENT_SCREEN, null));
-	}
-
-	private void cancelWork() {
-		Future<?> current = work;
-		if (current != null && !current.isDone()) current.cancel(true);
 	}
 
 	@Override
@@ -240,9 +223,8 @@ public final class OfflineRepairScreen extends VersionedScreen {
 			super.removed();
 			return;
 		}
-		if (!closed) {
-			closed = true;
-			cancelWork();
+		if (!callbackRan) {
+			callbackRan = true;
 			closedCallback.run();
 		}
 		super.removed();

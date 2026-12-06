@@ -2,7 +2,7 @@ package pl.skidam.automodpack_core.modpack.group;
 
 import java.util.*;
 
-public record ResolvedSelection(
+record ResolvedSelection(
 		SelectionIntent intent,
 		NavigableSet<String> selectedGroups,
 		NavigableSet<String> staleGroups,
@@ -10,13 +10,13 @@ public record ResolvedSelection(
 		NavigableSet<String> dependencyGroups,
 		NavigableSet<String> unavailableGroups,
 		NavigableSet<String> requestedUnavailableGroups,
-		NavigableMap<String, GroupResolution> groupResolutions) {
-	public ResolvedSelection(SelectionIntent intent, Collection<String> selectedGroups, Collection<String> staleGroups) {
+		NavigableMap<String, GroupResolution> groupResolutions) implements GroupSelection {
+	ResolvedSelection(SelectionIntent intent, Collection<String> selectedGroups, Collection<String> staleGroups) {
 		this(intent, immutableSet(selectedGroups), immutableSet(staleGroups), immutableSet(Set.of()), immutableSet(Set.of()), immutableSet(Set.of()),
 				immutableSet(Set.of()), immutableMap(Map.of()));
 	}
 
-	public ResolvedSelection {
+	ResolvedSelection {
 		intent = Objects.requireNonNull(intent);
 		selectedGroups = immutableSet(selectedGroups);
 		staleGroups = immutableSet(staleGroups);
@@ -27,8 +27,15 @@ public record ResolvedSelection(
 		groupResolutions = immutableMap(groupResolutions);
 	}
 
-	public GroupResolution resolution(String groupId) {
+	GroupResolution resolution(String groupId) {
 		return groupResolutions.get(groupId);
+	}
+
+	@Override
+	public Explanation explanation(String groupId) {
+		GroupResolution resolution = groupResolutions.get(groupId);
+		if (resolution == null) return null;
+		return new Explanation(resolution.status(), resolution.reasons(), resolution.relatedGroups());
 	}
 
 	private static NavigableSet<String> immutableSet(Collection<String> values) {

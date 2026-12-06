@@ -6,12 +6,12 @@ import org.apache.logging.log4j.Logger;
 import net.minecraft.client.Minecraft;
 
 import pl.skidam.automodpack.client.audio.AudioManager;
+import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack_core.client.InstalledPacks;
 import pl.skidam.automodpack_core.client.ModpackSync;
 import pl.skidam.automodpack_core.client.WaitingMusic;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.protocol.PackTransport;
-import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.update.ClientStorage;
 
 /**
@@ -46,7 +46,7 @@ final class WaitingMusicPlayer {
 		busy = true;
 		fetching = true;
 		int started = ++generation;
-		ScreenManager.background(() -> {
+		VersionedScreen.backgroundTask(() -> {
 			WaitingMusicListen opened = openWaitingMusic(pack);
 			Minecraft.getInstance().execute(() -> {
 				if (started != generation) {

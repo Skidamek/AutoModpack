@@ -2,7 +2,6 @@ package pl.skidam.automodpack.client.ui.screen;
 
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.Future;
 
 import net.minecraft.client.gui.screens.Screen;
 
@@ -11,12 +10,11 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack_core.client.Changelogs;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.screen.HistoryViewRequest;
-import pl.skidam.automodpack_core.screen.ScreenManager;
 
 /** Shows the applied file changes through the same browser as previews and installed catalogues. */
 public final class ChangelogScreen extends ChangeBrowserScreen {
 	private boolean groupNamesLoaded;
-	private Future<?> groupNamesLoad;
+	private boolean groupNamesRequested;
 
 	public ChangelogScreen(Screen parent, Changelogs changelogs) {
 		super(parent, VersionedText.text("automodpack.changelog.title"),
@@ -29,15 +27,12 @@ public final class ChangelogScreen extends ChangeBrowserScreen {
 	@Override
 	protected void init() {
 		super.init();
-		if (groupNamesLoaded || groupNamesLoad != null) return;
-		groupNamesLoad = ScreenManager.background(() -> {
-			Map<String, String> loaded = new InstalledModpackController().activeGroupNames();
-			this.minecraft.execute(() -> {
-				groupNamesLoaded = true;
-				groupNamesLoad = null;
-				setGroupNames(loaded);
-				rebuild();
-			});
+		if (groupNamesLoaded || groupNamesRequested) return;
+		groupNamesRequested = true;
+		task(() -> new InstalledModpackController().activeGroupNames(), loaded -> {
+			groupNamesLoaded = true;
+			setGroupNames(loaded);
+			rebuild();
 		});
 	}
 
