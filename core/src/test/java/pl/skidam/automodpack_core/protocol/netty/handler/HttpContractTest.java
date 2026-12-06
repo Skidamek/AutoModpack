@@ -5,7 +5,9 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.lang.reflect.Field;
 import java.net.InetSocketAddress;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -21,6 +23,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.GZIPInputStream;
 
 import org.junit.jupiter.api.AfterEach;
@@ -312,6 +315,19 @@ class HttpContractTest {
 	}
 
 	@Test
+	void notModifiedResponsesDoNotCountAsServedBytes() throws Exception {
+		Fixture fixture = fixture();
+		EmbeddedChannel channel = channel();
+		String response = exchange(channel, request("/objects/" + fixture.objectHash(), "If-None-Match: \"" + fixture.objectHash() + "\""));
+		assertTrue(response.startsWith("HTTP/1.1 304 Not Modified\r\n"), response);
+		assertTrue(response.contains("Content-Length: " + fixture.objectContent().length() + "\r\n"), response);
+		assertEquals("", bodyOf(response));
+		ActivityTracker.Snapshot snapshot = server.activityTracker().snapshot(Map.of());
+		assertEquals(1, snapshot.unchangedChecks());
+		assertEquals(0, snapshot.totalBytes(), "a 304 sends no body, so it must not count as served bytes");
+	}
+
+	@Test
 	void oversizedHeaderBlocksAndGarbageCloseTheConnection() throws Exception {
 		fixture();
 		EmbeddedChannel channel = channel();
@@ -426,6 +442,38 @@ class HttpContractTest {
 	}
 
 	@Test
+	void aDisconnectWhileOpeningTheObjectClosesTheOpenedFile() throws Exception {
+		byte[] body = new byte[NetUtils.STREAM_WRITE_BYTES * 3];
+		Path object = tempDir.resolve("opening.bin");
+		Files.write(object, body);
+		String hash = HashUtils.sha1(body);
+		NettyServer openServer = serverWithObject(hash, object, body.length);
+		AtomicReference<Runnable> open = new AtomicReference<>();
+		HttpContractHandler handler = new HttpContractHandler(openServer, open::set, false);
+		EmbeddedChannel channel = new EmbeddedChannel(handler);
+		channels.add(channel);
+		channel.writeInbound(Unpooled.wrappedBuffer(request("/objects/" + hash).getBytes(StandardCharsets.UTF_8)));
+		assertNotNull(open.get(), "the object open is queued off the loop");
+		channel.close();
+		channel.runPendingTasks();
+		open.get().run();
+		channel.runPendingTasks();
+		FileChannel file = openedFile(handler);
+		assertNotNull(file, "the object open ran");
+		assertFalse(file.isOpen(), "a disconnect during the open must close the opened file channel");
+	}
+
+	private static FileChannel openedFile(HttpContractHandler handler) throws ReflectiveOperationException {
+		Field activeStream = HttpContractHandler.class.getDeclaredField("activeStream");
+		activeStream.setAccessible(true);
+		Object stream = activeStream.get(handler);
+		if (stream == null) return null;
+		Field file = stream.getClass().getDeclaredField("file");
+		file.setAccessible(true);
+		return (FileChannel) file.get(stream);
+	}
+
+	@Test
 	void aStoppedDrainerIsClosedByTheStallFuse() throws Exception {
 		byte[] body = new byte[NetUtils.WIRE_CHUNK_BYTES * 2 + 1024];
 		Path object = tempDir.resolve("stall.bin");
@@ -497,6 +545,22 @@ class HttpContractTest {
 		assertNull(plain.pipeline().get(ProxyProtocolHandler.class));
 		assertArrayEquals(untouched, readBytes(plain));
 		plain.finishAndReleaseAll();
+	}
+
+	@Test
+	void aProxyHeaderSplitAcrossPacketsWaitsForTheRestBeforeFeedingRealRemoteAddr() {
+		EmbeddedChannel channel = new EmbeddedChannel(new ProxyProtocolHandler());
+		channel.writeInbound(Unpooled.copiedBuffer("PROXY TCP4 192.0.2.1 198.", StandardCharsets.US_ASCII));
+		assertTrue(channel.isOpen(), "an incomplete PROXY header must not close the connection");
+		channel.writeInbound(Unpooled.copiedBuffer("51.100.1 41000 25565\r\nhello", StandardCharsets.US_ASCII));
+		ByteBuf payload = channel.readInbound();
+		try {
+			assertEquals("hello", payload.toString(StandardCharsets.US_ASCII));
+		} finally {
+			payload.release();
+		}
+		assertEquals(new InetSocketAddress("192.0.2.1", 41000), channel.attr(NettyServer.REAL_REMOTE_ADDR).get());
+		channel.finishAndReleaseAll();
 	}
 
 	private record GateCase(boolean shared, boolean magic, boolean closed, boolean forwarded, boolean served) {}

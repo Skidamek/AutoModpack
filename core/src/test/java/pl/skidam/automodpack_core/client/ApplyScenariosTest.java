@@ -461,6 +461,18 @@ class ApplyScenariosTest {
 		assertEquals("edited", client.read(F));
 	}
 
+	@Test
+	void reselectingAGroupReviewsTheNewSelectionsUnverifiedJars() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		Map<String, GroupSpec> groups = Map.of("main", group(true, Set.of(), files(G, "g")), "extra", group(false, Set.of(), files("mods/extra.jar", "jar")));
+		SelectedModpackTarget mainOnly = grouped(client.storage, null, groups, 0, Set.of("main"));
+		try (ModpackApply apply = ModpackApply.open(mainOnly, client.storage, null, null, null, false, TestEnvironment.noopLoader())) {
+			assertEquals(List.of(), apply.sources().unverifiedSelectedJarPaths());
+			apply.reselectTarget(SelectionIntent.ofEnabled(Set.of("main", "extra")));
+			assertEquals(List.of("mods/extra.jar"), apply.sources().unverifiedSelectedJarPaths());
+		}
+	}
+
 	private static SelectedModpackTarget grouped(ClientStorage storage, SelectedModpackTarget parent, Map<String, GroupSpec> groups, int version, Set<String> requested) throws Exception {
 		Map<String, ModpackJsons.CompleteModpackContentFields.ModpackGroupFields> groupFields = new LinkedHashMap<>();
 		for (var groupEntry : groups.entrySet()) {

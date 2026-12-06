@@ -191,7 +191,9 @@ public final class ModLauncherEarlyServiceBridge {
 	}
 
 	public static void addTransformationService(Path jar, ITransformationService service) {
-		TRANSFORMATION_SERVICES.computeIfAbsent(jar, k -> new ArrayList<>()).add(service);
+		Path key = canonical(jar);
+		TRANSFORMATION_SERVICES.computeIfAbsent(key, k -> new ArrayList<>()).add(service);
+		if (!REGISTRATION_ORDER.contains(key)) REGISTRATION_ORDER.add(key);
 	}
 
 	/** Each test starts from no registered service; a launch registers once and never forgets. */
@@ -212,15 +214,19 @@ public final class ModLauncherEarlyServiceBridge {
 	 * nothing around a stage, so whatever a service throws fails the launch, here after one line naming that service.
 	 */
 	public static void forEachTransformationService(String verb, ServiceAction action) {
-		TRANSFORMATION_SERVICES.forEach((jar, services) -> services.forEach(service -> {
-			try {
-				action.run(service);
-			} catch (Throwable t) {
-				LOGGER.error("[AutoModpack] In-place transformation service {} ({}) failed in {}", service.name(), jar.getFileName(), verb);
-				throw t;
+		for (Path jar : REGISTRATION_ORDER) {
+			List<ITransformationService> services = TRANSFORMATION_SERVICES.get(jar);
+			if (services == null) continue;
+			for (ITransformationService service : services) {
+				try {
+					action.run(service);
+				} catch (Throwable t) {
+					LOGGER.error("[AutoModpack] In-place transformation service {} ({}) failed in {}", service.name(), jar.getFileName(), verb);
+					throw t;
+				}
+				LOGGER.debug("[AutoModpack] Ran in-place transformation-service {} for {} ({})", verb, service.getClass().getName(), jar.getFileName());
 			}
-			LOGGER.debug("[AutoModpack] Ran in-place transformation-service {} for {} ({})", verb, service.getClass().getName(), jar.getFileName());
-		}));
+		}
 	}
 
 	/**
@@ -230,7 +236,11 @@ public final class ModLauncherEarlyServiceBridge {
 	 */
 	public static void onLoad(IEnvironment environment, Set<String> nativeServices) {
 		Set<String> services = new HashSet<>(nativeServices);
-		TRANSFORMATION_SERVICES.values().forEach(inPlace -> inPlace.forEach(service -> services.add(service.name())));
+		for (Path jar : REGISTRATION_ORDER) {
+			List<ITransformationService> inPlace = TRANSFORMATION_SERVICES.get(jar);
+			if (inPlace == null) continue;
+			for (ITransformationService service : inPlace) services.add(service.name());
+		}
 		Set<String> allServices = Collections.unmodifiableSet(services);
 		// As TransformationServiceDecorator.onLoad and TransformationServicesHandler.validateTransformationServices: an
 		// incompatible environment marks the service invalid, and any invalid service fails the launch by name.

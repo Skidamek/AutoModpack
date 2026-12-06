@@ -179,11 +179,14 @@ public class MessageScreen extends VersionedScreen {
 	}
 
 	public static MessageScreen originChange(String name, String approvedOrigins, String newOrigin, Runnable allowed, Runnable refused) {
+		Once once = new Once();
+		Runnable allow = once.wrap(allowed);
+		Runnable refuse = once.wrap(refused);
 		return new Login(heading("automodpack.originChange.title"), TextColors.WHITE, List.of(),
 				paragraphs(VersionedText.str("automodpack.originChange.installed", name, approvedOrigins), VersionedText.str("automodpack.originChange.nowServed", newOrigin),
 						VersionedText.str("automodpack.originChange.explain"), VersionedText.str("automodpack.originChange.remember")),
-				() -> List.of(footer(button("automodpack.originChange.refuse", refused, ActionAreaLayout.Role.SECONDARY), button("automodpack.originChange.allow", allowed, ActionAreaLayout.Role.PRIMARY))),
-				refused);
+				() -> List.of(footer(button("automodpack.originChange.refuse", refuse, ActionAreaLayout.Role.SECONDARY), button("automodpack.originChange.allow", allow, ActionAreaLayout.Role.PRIMARY))),
+				refuse);
 	}
 
 	public static MessageScreen detachedJoin(Screen parent, String modpackName, boolean headMatchesActive, Runnable continueJoin, Runnable syncNow) {
@@ -272,7 +275,7 @@ public class MessageScreen extends VersionedScreen {
 			List<Row> rows = new ArrayList<>();
 			if (hasChangelogs) rows.add(auxiliary(button("automodpack.changelog.view", () -> ScreenManager.changelog(changelogs), ActionAreaLayout.Role.OPTIONAL)));
 			if (hasChangelogs && summary.preservedFiles() > 0)
-				rows.add(auxiliary(button("automodpack.management.preservedFilesCount", this::openStateHistory, ActionAreaLayout.Role.OPTIONAL)));
+				rows.add(auxiliary(new Button(VersionedText.text("automodpack.management.preservedFilesCount", summary.preservedFiles()), this::openStateHistory, ActionAreaLayout.Role.OPTIONAL)));
 			if (!stalePacks.isEmpty()) rows.add(auxiliary(button("automodpack.restart.removeStale", () -> controller.offerStalePackRemoval(() -> ScreenImpl.setScreen(this)), ActionAreaLayout.Role.OPTIONAL)));
 			rows.add(footer(button("automodpack.restart.cancel", ScreenImpl::multiplayer, ActionAreaLayout.Role.SECONDARY),
 					new Button(VersionedText.text("automodpack.restart.confirm").withStyle(ChatFormatting.BOLD), () -> Minecraft.getInstance().stop(), ActionAreaLayout.Role.PRIMARY)));

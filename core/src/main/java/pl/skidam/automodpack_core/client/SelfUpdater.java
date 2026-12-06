@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 import org.apache.logging.log4j.LogManager;
@@ -48,11 +49,17 @@ public class SelfUpdater {
 	}
 
 	public static boolean update(ModpackJsons.ModpackContentFields serverModpackContent) {
-		if (Environment.current().development()) return false;
+		Optional<ModrinthAPI> update = findUpdate(serverModpackContent);
+		update.ifPresent(SelfUpdater::installModVersion);
+		return update.isPresent();
+	}
+
+	public static Optional<ModrinthAPI> findUpdate(ModpackJsons.ModpackContentFields serverModpackContent) {
+		if (Environment.current().development()) return Optional.empty();
 
 		if (Environment.current().isServer() && !ServerConfigStore.current().selfUpdater) {
 			LOGGER.info("AutoModpack self-updater is disabled in server config.");
-			return false;
+			return Optional.empty();
 		}
 
 		boolean gettingServerVersion = serverModpackContent != null && serverModpackContent.automodpackVersion != null
@@ -61,7 +68,7 @@ public class SelfUpdater {
 		ClientConfigJsons.ClientConfigFieldsV3 clientConfig = Environment.current().isClient() ? ClientStorage.current().clientConfig().current() : null;
 		if (!gettingServerVersion && clientConfig != null && !clientConfig.selfUpdater) {
 			LOGGER.info("AutoModpack self-updater is disabled in client config.");
-			return false;
+			return Optional.empty();
 		}
 
 		SemanticVersion currentVersion;
@@ -69,7 +76,7 @@ public class SelfUpdater {
 			currentVersion = SemanticVersion.parse(Environment.current().modVersion());
 		} catch (IllegalArgumentException e) {
 			LOGGER.error("Current installed AutoModpack version is corrupt/invalid: " + Environment.current().modVersion());
-			return false;
+			return Optional.empty();
 		}
 
 		List<ModrinthAPI> modrinthAPIList = new ArrayList<>();
@@ -77,12 +84,12 @@ public class SelfUpdater {
 		if (gettingServerVersion) {
 			if (serverModpackContent.automodpackVersion.equals(Environment.current().modVersion())) {
 				LOGGER.debug("AutoModpack is up-to-date with server version: {}", serverModpackContent.automodpackVersion);
-				return false;
+				return Optional.empty();
 			}
 
-			if (!clientConfig.syncAutoModpackVersion) {
+			if (clientConfig != null && !clientConfig.syncAutoModpackVersion) {
 				LOGGER.warn("Version syncing disabled. Cannot sync to server version: {}", serverModpackContent.automodpackVersion);
-				return false;
+				return Optional.empty();
 			}
 
 			LOGGER.info("Updating AutoModpack to {}", serverModpackContent.automodpackVersion);
@@ -91,7 +98,7 @@ public class SelfUpdater {
 			if (lookup == null) {
 				LOGGER.warn("Modrinth has no AutoModpack {} build for Minecraft {}, so the client stays on {}", serverModpackContent.automodpackVersion,
 						mcVersion, Environment.current().modVersion());
-				return false;
+				return Optional.empty();
 			}
 			modrinthAPIList.add(lookup);
 		} else {
@@ -101,7 +108,7 @@ public class SelfUpdater {
 
 		if (modrinthAPIList == null || modrinthAPIList.isEmpty()) {
 			LOGGER.warn("Couldn't get version info from Modrinth API.");
-			return false;
+			return Optional.empty();
 		}
 
 		// The jar's identity cannot change while this loop runs, so it is hashed once, not per candidate.
@@ -121,7 +128,7 @@ public class SelfUpdater {
 			// Exact Hash Match (Fastest check)
 			if (automodpack.SHA1Hash().equals(localJarHash)) {
 				LOGGER.debug("Already on the target version (Hash match): {}", Environment.current().modVersion());
-				return false;
+				return Optional.empty();
 			}
 
 			int comparison = remoteVersion.compareTo(currentVersion);
@@ -134,7 +141,7 @@ public class SelfUpdater {
 					LOGGER.debug("Development check: Installed version {} is newer/different than release {}.", Environment.current().modVersion(), rawRemoteVersion);
 				}
 				// Since Modrinth lists are usually sorted latest-first, if the first is older, no newer exists.
-				return false;
+				return Optional.empty();
 			}
 
 			// Stable -> Beta Protection
@@ -148,17 +155,16 @@ public class SelfUpdater {
 			if (!validUpdate(remoteVersion, currentVersion)) {
 				// If the specific version requested by server is unsafe, we abort.
 				// If we are just scanning the list, we skip this invalid entry.
-				if (gettingServerVersion) return false;
+				if (gettingServerVersion) return Optional.empty();
 				continue;
 			}
 
 			LOGGER.info("Updating AutoModpack to {}", rawRemoteVersion);
-			installModVersion(automodpack);
-			return true;
+			return Optional.of(automodpack);
 		}
 
 		if (!gettingServerVersion) LOGGER.debug("No suitable updates found.");
-		return false;
+		return Optional.empty();
 	}
 
 	/**

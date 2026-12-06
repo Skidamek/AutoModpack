@@ -13,6 +13,12 @@ import joptsimple.OptionSpecBuilder;
  * services: the universal outer jar carries both generations' providers, and ServiceLoader instantiates the other
  * generation's service on this loader too, so {@link #active()} gates every call. Every type in these signatures is
  * erasure-identical across modlauncher 9/10/11; generation-specific work stays in the subclass's {@code onLoad}.
+ *
+ * <p>
+ * Every lifecycle call below therefore fires at ModLauncher's own native time, batched with every other real
+ * transformation service: all {@code onLoad}, then all {@code initialize}, then scanning. That ordering is what
+ * modpack-folder services need, for example Sinytra Connector's {@code initialize()} must run after NeoForge assigns
+ * the window provider.
  */
 public abstract class GenerationTransformationService implements ITransformationService {
 	protected abstract boolean active();

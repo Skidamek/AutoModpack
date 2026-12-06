@@ -50,7 +50,8 @@ public final class UpdateLoopDetector {
 
 	/**
 	 * One same-fingerprint event: restarts is the 1-based count or the reached cap when suppressing, suppressed counts
-	 * this event too, and a null or blank fingerprint counts as the first restart.
+	 * this event too, and a null or blank fingerprint counts as the first restart. A guard state that cannot be
+	 * recorded throws instead of allowing a restart the next boot could not remember.
 	 */
 	public Outcome evaluateAndRecord(String fingerprint) throws IOException {
 		if (fingerprint == null || fingerprint.isBlank()) return new Outcome(Decision.RESTART, 1, maxAllowedRestarts, 0);
@@ -95,15 +96,11 @@ public final class UpdateLoopDetector {
 		return fields;
 	}
 
-	private void write(ClientStorageJsons.LoopGuardFields state) {
-		try {
-			stateFiles.updateRuntime(runtime -> {
-				if (slot == Slot.RESTART) runtime.restartLoop = state;
-				else runtime.stuckTransactionLoop = state;
-			});
-		} catch (Exception e) {
-			LOGGER.warn("Failed to save restart-loop state; allowing restart", e);
-		}
+	private void write(ClientStorageJsons.LoopGuardFields state) throws IOException {
+		stateFiles.updateRuntime(runtime -> {
+			if (slot == Slot.RESTART) runtime.restartLoop = state;
+			else runtime.stuckTransactionLoop = state;
+		});
 	}
 
 	private static ClientStorageJsons.LoopGuardFields guard(String fingerprint, int allowedRestarts, long lastAllowedRestartMillis) {

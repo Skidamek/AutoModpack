@@ -171,6 +171,33 @@ class ClientGenerationDiffTest {
 	}
 
 	@Test
+	void noActiveStateIsAnUpdateForEveryVerdictScope() throws Exception {
+		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
+		byte[] mod = "no active mod".getBytes(StandardCharsets.UTF_8);
+		String modHash = UpdateTestFixtures.store(storage, mod);
+		ModpackJsons.ModpackContentFields flat = new ModpackJsons.ModpackContentFields(Set.of(
+				new ModpackJsons.ModpackContentFields.ModpackContentItem(MOD, mod.length, false, modHash, "0")));
+		flat.modpackId = "noactiv";
+		flat.contentToken = "3".repeat(40);
+		SelectedModpackTarget target = target(storage, flat);
+		try (FileCache cache = FileCache.open(storage.fileCacheFile())) {
+			for (ClientGenerationDiff.Scope scope : List.of(ClientGenerationDiff.Scope.VERDICT, ClientGenerationDiff.Scope.JOIN)) {
+				ClientGenerationDiff.Result withoutProjection = ClientGenerationDiff.read(storage,
+						new ClientGenerationDiff.Request(target, new ClientConfigJsons.ClientConfigFieldsV3(), scope), cache, null, request -> {});
+				assertNull(withoutProjection.active());
+				assertEquals(ClientGenerationDiff.Verdict.UPDATE, withoutProjection.verdict());
+			}
+			Files.createDirectories(storage.activeDirectory());
+			for (ClientGenerationDiff.Scope scope : List.of(ClientGenerationDiff.Scope.VERDICT, ClientGenerationDiff.Scope.JOIN)) {
+				ClientGenerationDiff.Result withProjectionDirectory = ClientGenerationDiff.read(storage,
+						new ClientGenerationDiff.Request(target, new ClientConfigJsons.ClientConfigFieldsV3(), scope), cache, null, request -> {});
+				assertNull(withProjectionDirectory.active());
+				assertEquals(ClientGenerationDiff.Verdict.UPDATE, withProjectionDirectory.verdict());
+			}
+		}
+	}
+
+	@Test
 	void aPendingJournalIsObservedWithoutChangingTheVerdict() throws Exception {
 		Fixture fixture = install();
 		UpdatePlan plan = UpdateTestFixtures.plan(fixture.target(), List.of(

@@ -29,6 +29,10 @@ import pl.skidam.automodpack_core.utils.JarUtils;
 public final class UpdateHelperMain {
 	private static final DateTimeFormatter TIMESTAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withLocale(Locale.ROOT);
 
+	/** Machine-readable footer on the last line of a run, mirrored into the game log on the next boot. */
+	static final String RESULT_OK = "RESULT: OK";
+	static final String RESULT_FAILED = "RESULT: FAILED";
+
 	private UpdateHelperMain() {}
 
 	public static void main(String[] arguments) {
@@ -41,13 +45,12 @@ public final class UpdateHelperMain {
 	static int run(String[] arguments) {
 		long start = System.nanoTime();
 		try {
-			return runOnce(arguments) ? 1 : 0;
+			return runOnce(arguments, start) ? 1 : 0;
 		} catch (Exception failure) {
 			log("Fatal helper failure: " + failure);
 			failure.printStackTrace();
+			endRun(start, RESULT_FAILED + " " + summary(failure));
 			return 1;
-		} finally {
-			log("Update helper run ended after " + seconds(System.nanoTime() - start));
 		}
 	}
 
@@ -55,7 +58,21 @@ public final class UpdateHelperMain {
 		return String.format(Locale.ROOT, "%.1fs", nanos / 1_000_000_000.0);
 	}
 
-	private static boolean runOnce(String[] arguments) throws IOException, InterruptedException {
+	/** The run footer goes out while the work lease is still held, so a boot that waited the lease out always sees the final line. */
+	private static void endRun(long start, String result) {
+		log("Update helper run ended after " + seconds(System.nanoTime() - start));
+		System.out.println(result);
+		System.out.flush();
+	}
+
+	/** One-line failure summary for the footer; the stack trace already carries the detail. */
+	private static String summary(Throwable failure) {
+		String message = failure.getMessage();
+		String detail = message == null || message.isBlank() ? failure.getClass().getSimpleName() : failure.getClass().getSimpleName() + ": " + message;
+		return detail.replace('\r', ' ').replace('\n', ' ').strip();
+	}
+
+	private static boolean runOnce(String[] arguments, long start) throws IOException, InterruptedException {
 		if (arguments.length < 1 || arguments.length > 3) throw new IOException("Expected parent PID, optional environment, and optional parent start epoch milli");
 		long parentPid = Long.parseLong(arguments[0]);
 		if (parentPid <= 0 || parentPid == ProcessHandle.current().pid()) throw new IOException("Invalid parent PID");
@@ -86,10 +103,13 @@ public final class UpdateHelperMain {
 					}
 					try (lease) {
 						try {
-							return recoverPending(gameDirectory, dataLocation);
+							boolean failed = recoverPending(gameDirectory, dataLocation);
+							endRun(start, failed ? RESULT_FAILED + " the pending update is still not recovered; the next launch retries it" : RESULT_OK);
+							return failed;
 						} catch (Exception failure) {
 							log("Fatal helper failure: " + failure);
 							failure.printStackTrace();
+							endRun(start, RESULT_FAILED + " " + summary(failure));
 							return true;
 						}
 					}

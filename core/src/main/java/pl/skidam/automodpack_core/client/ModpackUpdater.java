@@ -4,8 +4,6 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
-import java.nio.file.Path;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -55,7 +53,6 @@ import pl.skidam.automodpack_core.update.UpdateLoopDetector;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.update.UpdatePreview;
 import pl.skidam.automodpack_core.update.UpdateReviewPolicy;
-import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.Throwables;
 import pl.skidam.automodpack_core.utils.WorkStatus;
 
@@ -95,8 +92,13 @@ public class ModpackUpdater implements AutoCloseable {
 
 	record Outcome(Result result, ModpackApply.Applied applied) {}
 
-	/** The restart the flow should execute; {@code suppressed} is the loop guard's verdict for a preload relaunch. */
-	record RestartPlan(RestartDemand demand, UpdateType type, boolean suppressed) {}
+	/** The restart the flow should execute; {@code guard} is the loop guard's verdict for a preload relaunch. */
+	record RestartPlan(RestartDemand demand, UpdateType type, RestartGuard guard) {}
+
+	/** What the restart-loop guard decided; a guard that cannot record its state refuses the restart instead of looping. */
+	enum RestartGuard {
+		ALLOW, SUPPRESSED, FAILED
+	}
 
 	/** How the flow will use the restart plan; the mode is the flow's only restart choice. */
 	enum RestartMode {
@@ -233,13 +235,25 @@ public class ModpackUpdater implements AutoCloseable {
 		try {
 			apply.requireLiveConnection();
 			resetForNewPreview();
-			if (isCancelledByPlayer()) return UpdateOutcome.INCOMPLETE;
+			if (isCancelledByPlayer()) {
+				close();
+				return UpdateOutcome.INCOMPLETE;
+			}
 			apply.sources().startSourceFetch();
-			if (isCancelledByPlayer()) return UpdateOutcome.INCOMPLETE;
+			if (isCancelledByPlayer()) {
+				close();
+				return UpdateOutcome.INCOMPLETE;
+			}
 			ModpackApply.Prepared prepared = apply.planUpdate(installKind, installKind == InstallKind.FIRST_INSTALL ? existingMods : ExistingMods.NONE, true, false);
-			if (isCancelledByPlayer()) return UpdateOutcome.INCOMPLETE;
+			if (isCancelledByPlayer()) {
+				close();
+				return UpdateOutcome.INCOMPLETE;
+			}
 			if (installKind == InstallKind.FIRST_INSTALL || !needsReview(prepared)) {
-				if (!start()) return UpdateOutcome.INCOMPLETE;
+				if (!start()) {
+					close();
+					return UpdateOutcome.INCOMPLETE;
+				}
 				return applyApproved(apply.consent(prepared, new ModpackApply.Consent(false, launchConsent)));
 			}
 			Runnable continueAction = () -> {
@@ -247,8 +261,10 @@ public class ModpackUpdater implements AutoCloseable {
 				try {
 					ModpackApply.Prepared approved = apply.consent(prepared, new ModpackApply.Consent(archiveLocalMods, launchConsent));
 					if (start()) applyApproved(approved);
+					else close();
 				} catch (Exception e) {
-					if (!isCancelledByPlayer()) failed(e);
+					if (isCancelledByPlayer()) close();
+					else failed(e);
 				}
 			};
 			Runnable cancelAction = () -> {
@@ -352,7 +368,7 @@ public class ModpackUpdater implements AutoCloseable {
 			restartAfterLaunchApply(applied, restart);
 		} else if (decision.action() == LaunchAction.REUSE_ACTIVE) {
 			if (applyFirstInstall) rememberLaunchConsent();
-			if (decision.prepared() != null) recordStandardModsFingerprint(storage);
+			if (decision.prepared() != null) LaunchApplyState.recordStandardModsFingerprint(storage);
 		}
 		apply.reconcileStaging();
 	}
@@ -400,10 +416,16 @@ public class ModpackUpdater implements AutoCloseable {
 			LOGGER.info("Launch apply needs no restart at preload; hot-loading the fresh pack in this boot");
 			return;
 		}
-		if (restart.suppressed()) {
+		if (restart.guard() == RestartGuard.SUPPRESSED) {
 			PreloadErrors.error(LOGGER, "Automatic restart loop detected. AutoModpack already requested two rapid restarts for the same correction state.");
 			LOGGER.error("Corrections were applied but still require a restart: {}", applied.restartReasons());
 			LOGGER.error("Another automatic restart was suppressed. The modpack may not be fully active; inspect the surrounding logs and report recurring issues at https://github.com/Skidamek/AutoModpack/issues");
+			if (!applied.changelogs().changedOrRemovedPaths().isEmpty()) SessionUpdateState.markAppliedContentNotLoaded();
+			return;
+		}
+		if (restart.guard() == RestartGuard.FAILED) {
+			PreloadErrors.error(LOGGER, "Refusing the automatic restart because the restart-loop state could not be read or written; the modpack may not be fully active until the state files are writable again.");
+			LOGGER.error("Corrections were applied but still require a restart: {}", applied.restartReasons());
 			if (!applied.changelogs().changedOrRemovedPaths().isEmpty()) SessionUpdateState.markAppliedContentNotLoaded();
 			return;
 		}
@@ -609,35 +631,13 @@ public class ModpackUpdater implements AutoCloseable {
 		else showUpdateFailure(e);
 	}
 
-	static void recordStandardModsFingerprint(ClientStorage storage) {
-		try {
-			storage.writeStandardModsFingerprint(standardModsFingerprint(storage));
-		} catch (IOException e) {
-			LOGGER.debug("Could not persist standard mods fingerprint", e);
-		}
-	}
-
 	private boolean standardModsUnchanged() {
 		try {
 			String recorded = storage.standardModsFingerprint();
-			return !recorded.isEmpty() && recorded.equals(standardModsFingerprint(storage));
+			return !recorded.isEmpty() && recorded.equals(LaunchApplyState.standardModsFingerprint(storage));
 		} catch (IOException | RuntimeException e) {
 			return false;
 		}
-	}
-
-	private static String standardModsFingerprint(ClientStorage storage) throws IOException {
-		Path modsDir = storage.modsDirectory();
-		if (!Files.isDirectory(modsDir, LinkOption.NOFOLLOW_LINKS)) return HashUtils.sha1("empty");
-		StringBuilder sb = new StringBuilder();
-		try (var stream = Files.list(modsDir)) {
-			for (Path path : stream.sorted().toList()) {
-				if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue;
-				var attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-				sb.append(path.getFileName()).append('\0').append(attrs.size()).append('\0').append(attrs.lastModifiedTime().toMillis()).append('\n');
-			}
-		}
-		return HashUtils.sha1(sb.toString());
 	}
 
 	boolean launchWritesUnverified() {
@@ -659,16 +659,16 @@ public class ModpackUpdater implements AutoCloseable {
 		Set<String> changedPaths = applied.changelogs().changedOrRemovedPaths();
 		if (mode == RestartMode.LAUNCH) {
 			RestartDemand demand = RestartPolicy.atPreload(applied.restartReasons(), canAbsorbStandardModsMutations(applied));
-			return new RestartPlan(demand, launchRestartType(applied.installKind(), applied.restartReasons()), demand == RestartDemand.REQUIRED && suppressRestart(applied));
+			return new RestartPlan(demand, launchRestartType(applied.installKind(), applied.restartReasons()), demand == RestartDemand.REQUIRED ? restartGuard(applied) : RestartGuard.ALLOW);
 		}
 		RestartPlan inGame = inGameRestart(applied, changedPaths);
-		return mode == RestartMode.IN_GAME || inGame.demand() == RestartDemand.REQUIRED ? inGame : new RestartPlan(RestartDemand.NONE, inGame.type(), false);
+		return mode == RestartMode.IN_GAME || inGame.demand() == RestartDemand.REQUIRED ? inGame : new RestartPlan(RestartDemand.NONE, inGame.type(), RestartGuard.ALLOW);
 	}
 
 	private RestartPlan inGameRestart(ModpackApply.Applied applied, Set<String> changedPaths) {
 		RestartDemand demand = RestartPolicy.inGame(applied.restartReasons(), changedPaths);
 		if (demand == RestartDemand.NONE) updateLoopDetector.clear();
-		return new RestartPlan(demand, inGameRestartType(applied.installKind(), applied.restartReasons()), false);
+		return new RestartPlan(demand, inGameRestartType(applied.installKind(), applied.restartReasons()), RestartGuard.ALLOW);
 	}
 
 	/**
@@ -692,15 +692,16 @@ public class ModpackUpdater implements AutoCloseable {
 		return Environment.isPrelaunching() && environment != null && environment.runsBeforeModsDiscovery() && !applied.touchedStandardEarlyServiceMod();
 	}
 
-	/** Records the restart and answers whether the loop guard suppresses this one; a read failure restarts once without suppression. */
-	private boolean suppressRestart(ModpackApply.Applied applied) {
+	/**
+	 * Records the restart and reports the loop guard's verdict; a guard state that cannot be read or written fails
+	 * closed, because the next boot would have no record of this restart and could loop forever.
+	 */
+	private RestartGuard restartGuard(ModpackApply.Applied applied) {
 		try {
-			return updateLoopDetector.evaluateAndRecord(stateFingerprint(applied)).decision() == UpdateLoopDetector.Decision.SUPPRESS;
+			return updateLoopDetector.evaluateAndRecord(stateFingerprint(applied)).decision() == UpdateLoopDetector.Decision.SUPPRESS ? RestartGuard.SUPPRESSED : RestartGuard.ALLOW;
 		} catch (IOException e) {
-			// Past the commit boundary a failed read cannot unapply the correction; the loud log is the receipt and the
-			// restart proceeds, this once without loop suppression.
-			PreloadErrors.error(LOGGER, "Cannot track rapid modpack restarts because the correction or loop state is unreadable; restarting without loop suppression", e);
-			return false;
+			PreloadErrors.error(LOGGER, "Cannot record the restart-loop state; refusing the automatic restart rather than restarting unguarded", e);
+			return RestartGuard.FAILED;
 		}
 	}
 

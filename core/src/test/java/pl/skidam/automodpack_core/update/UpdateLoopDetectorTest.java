@@ -2,6 +2,7 @@ package pl.skidam.automodpack_core.update;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -96,6 +97,16 @@ class UpdateLoopDetectorTest {
 		UpdateLoopDetector.Outcome afterWindow = detector(now).evaluateAndRecord("same-state");
 		assertEquals(UpdateLoopDetector.Decision.RESTART, afterWindow.decision());
 		assertEquals(0, afterWindow.suppressed());
+	}
+
+	@Test
+	void propagatesFailureWhenTheGuardStateCannotBeWritten() throws IOException {
+		Path unwritableRuntime = tempDir.resolve("runtime-directory");
+		Files.createDirectory(unwritableRuntime);
+		ClientStateFiles stateFiles = new ClientStateFiles(tempDir.resolve("state.json"), unwritableRuntime, tempDir.resolve("mutation.lock"));
+		UpdateLoopDetector detector = new UpdateLoopDetector(stateFiles, UpdateLoopDetector.Slot.RESTART, () -> 1_000L, 2, Duration.ofMinutes(3));
+
+		assertThrows(IOException.class, () -> detector.evaluateAndRecord("same-state"));
 	}
 
 	private UpdateLoopDetector detector(AtomicLong now) {

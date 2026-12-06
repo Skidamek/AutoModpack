@@ -6,6 +6,7 @@ import java.lang.reflect.Modifier;
 import java.lang.reflect.Type;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -131,6 +132,9 @@ public final class ConfigTools {
 		}
 		try {
 			return Optional.of(fromFields.apply(readDocument(path, type, description)));
+		} catch (CharacterCodingException e) {
+			// Invalid UTF-8 is unusable content, not IO trouble: Files.readString throws it as an IOException, outside the runtime failures below.
+			return discardUnusable(path, description, e, fate);
 		} catch (RuntimeException e) {
 			return discardUnusable(path, description, e, fate);
 		}

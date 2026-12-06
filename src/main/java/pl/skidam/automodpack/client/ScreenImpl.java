@@ -205,7 +205,7 @@ public class ScreenImpl implements ScreenService {
 	}
 
 	public static void multiplayer() {
-		setScreen(multiplayerScreen());
+		executeOnClient(() -> setScreen(multiplayerScreen()));
 	}
 
 	public static void repairSelection(GenerationJsons.HeadDocumentFields fields, SelectionIntent savedSelection, Consumer<SelectionIntent> selectionAction, Runnable cancelAction) {

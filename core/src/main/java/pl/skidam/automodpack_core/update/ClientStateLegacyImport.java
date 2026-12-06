@@ -41,11 +41,7 @@ final class ClientStateLegacyImport {
 		if (!hasLegacy) return;
 
 		Rc7ClientSelectionMigration.PolicyLookup policies = storage.rc7Policies();
-		try {
-			Rc7ClientSelectionMigration.migrateActiveState(legacyActive, policies);
-		} catch (ConfigTools.ConfigException | IllegalArgumentException unusable) {
-			DurableFiles.setAside(legacyActive, "Legacy rc.7 client active state", unusable);
-		}
+		Rc7ClientSelectionMigration.migrateActiveState(legacyActive, policies);
 		try {
 			Rc7ClientSelectionMigration.migrateClientSelections(legacySelections, policies);
 		} catch (ConfigTools.ConfigException | IllegalArgumentException unusable) {

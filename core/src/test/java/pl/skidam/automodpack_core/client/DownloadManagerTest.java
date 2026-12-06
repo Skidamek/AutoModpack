@@ -9,9 +9,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.lang.reflect.Field;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -489,6 +491,39 @@ class DownloadManagerTest {
 	}
 
 	@Test
+	void aFailedFlushDoesNotReleaseTheJoinPermitTwice() throws Exception {
+		DataRootResolver.Layout layout = layout();
+		PlatformCache cache = PlatformCache.open(temporaryDirectory.resolve("platform-cache-" + layouts));
+		FileCache fileCache = FileCache.open(layout.fileCacheFile());
+		byte[] content = CONTENTS.get("one-byte.txt");
+		DownloadManager manager = new DownloadManager(content.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
+		manager.attachTransport(new FakeTransport(null));
+		List<DownloadSource> sources = List.of(new DownloadSource("http://127.0.0.1:" + server.getAddress().getPort() + "/good/one-byte.txt", DownloadSource.Provider.MODRINTH));
+		String sha1 = HashUtils.getHash(writeExpected("flush-fails.bin", content));
+		manager.download("flush-fails.bin", sha1, null, "mods", sources, content.length, () -> {}, category -> {});
+
+		awaitPermits(manager, 1);
+		int before = manager.availablePermits();
+		List<Path> held = PartialResume.heldFiles(PartialResume.directory(layout.stagingDirectory(), sha1));
+		assertFalse(held.isEmpty(), "the verified object must be held for the batch before the join");
+		for (Path file : held) Files.delete(file);
+
+		manager.joinAll();
+
+		assertEquals(1L, manager.failed(), "the lost held object must fail at the flush");
+		assertEquals(before, manager.availablePermits(), "a failed flush must not release a second join permit");
+		manager.finish();
+		cache.close();
+		fileCache.close();
+	}
+
+	private static void awaitPermits(DownloadManager manager, int permits) throws InterruptedException {
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+		while (manager.availablePermits() < permits && System.nanoTime() < deadline) Thread.sleep(10);
+		assertEquals(permits, manager.availablePermits(), "the run must settle before the join");
+	}
+
+	@Test
 	void dispatchesTheLargestQueuedFileFirstRegardlessOfEnqueueOrder() throws Exception {
 		DataRootResolver.Layout layout = layout();
 		PlatformCache cache = PlatformCache.open(temporaryDirectory.resolve("platform-cache-" + layouts));
@@ -668,6 +703,37 @@ class DownloadManagerTest {
 		IOException thrown = assertThrows(IOException.class, () -> new HttpFileDownloader().download(source, destination, full.length, 0, null, 0, null));
 		assertTrue(thrown.getMessage().contains("ended at"), thrown.getMessage());
 		assertFalse(PartialResume.complete(destination, full.length), "the short body must not look complete");
+	}
+
+	@Test
+	void cancellingTheRunAbortsAnInFlightPlatformBody() throws Exception {
+		DataRootResolver.Layout layout = layout();
+		PlatformCache cache = PlatformCache.open(temporaryDirectory.resolve("platform-cache-" + layouts));
+		FileCache fileCache = FileCache.open(layout.fileCacheFile());
+		DownloadManager manager = new DownloadManager(CRAWLING.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
+		try {
+			String path = "/slow/65536/cancel-run";
+			List<DownloadSource> sources = List.of(new DownloadSource("http://127.0.0.1:" + server.getAddress().getPort() + path, DownloadSource.Provider.MODRINTH));
+			manager.download("cancel-run.jar", HashUtils.sha1(CRAWLING), null, "mods", sources, CRAWLING.length, () -> {}, category -> {});
+			awaitPlatformServed(path);
+
+			manager.cancelAllAndShutdown();
+
+			// The body trickles at 64 KiB/s over 8 MiB, so only closing it can settle the attempt this fast.
+			long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(NetUtils.NETWORK_TIMEOUT_MILLIS / 3L);
+			while (manager.failed() == 0 && System.nanoTime() < deadline) Thread.sleep(10);
+			assertTrue(manager.failed() >= 1, "cancel must close the in-flight platform body, not leave it running to its request timeout");
+		} finally {
+			manager.finish();
+			cache.close();
+			fileCache.close();
+		}
+	}
+
+	private static void awaitPlatformServed(String path) throws InterruptedException {
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+		while (!PLATFORM_SERVED.contains(path) && System.nanoTime() < deadline) Thread.sleep(10);
+		assertTrue(PLATFORM_SERVED.contains(path), "the platform request must be in flight before the cancel, served were " + PLATFORM_SERVED);
 	}
 
 	@Test
@@ -853,6 +919,33 @@ class DownloadManagerTest {
 		assertEquals(DownloadManager.FailureCategory.UNKNOWN, lostTask.lastFailureCategory);
 		assertFalse(Files.exists(layout.objectFile(HashUtils.sha1(lost))));
 		assertEquals(List.of(), staged(layout));
+	}
+
+	@Test
+	void anInterruptedJoinFanOutDoesNotForceAFinishedObjectAgain() throws Exception {
+		assumeTrue(Runtime.getRuntime().availableProcessors() > 1, "the join fan-out needs a second worker to deliver the interrupt");
+		DataRootResolver.Layout layout = layout();
+		Thread testThread = Thread.currentThread();
+		Map<Path, Integer> attempts = new ConcurrentHashMap<>();
+		ObjectBatch batch = new ObjectBatch(layout, layout.stagingDirectory(), (step, path) -> {
+			if (step == ObjectBatch.Step.BEFORE_FORCE) attempts.merge(path, 1, Integer::sum);
+			if (step == ObjectBatch.Step.FORCED && Thread.currentThread() != testThread) testThread.interrupt();
+		}, true);
+		Field overlap = ObjectBatch.class.getDeclaredField("overlapForces");
+		overlap.setAccessible(true);
+		overlap.set(batch, Boolean.TRUE);
+		batch.close();
+		List<byte[]> objects = List.of(bytes(70_000, 31), bytes(80_000, 32), bytes(90_000, 33), bytes(100_000, 34), bytes(110_000, 35), bytes(120_000, 36));
+		for (byte[] data : objects) stage(batch, data);
+
+		try {
+			batch.flush();
+		} finally {
+			Thread.interrupted();
+		}
+
+		assertEquals(objects.size(), attempts.size(), "every held object reaches the join force");
+		for (Map.Entry<Path, Integer> attempt : attempts.entrySet()) assertEquals(1, attempt.getValue(), "an interrupted fan-out forced " + attempt.getKey() + " again");
 	}
 
 	@Test

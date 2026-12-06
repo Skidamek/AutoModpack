@@ -219,7 +219,6 @@ public final class GroupSelectionResolver {
 			while (!queue.isEmpty()) {
 				String parent = queue.removeFirst();
 				if (!expanded.add(parent)) continue;
-				boolean parentFromCore = requiredGroups.contains(parent);
 				for (String dep : groups.get(parent).requires()) {
 					GroupManifest.Group depGroup = groups.get(dep);
 					if (depGroup == null) {
@@ -233,10 +232,26 @@ public final class GroupSelectionResolver {
 					}
 					selected.add(dep);
 					dependencyGroups.add(dep);
-					if (parentFromCore) requiredGroups.add(dep);
 					reasons.get(dep).add(GroupResolution.Reason.DEPENDENCY);
 					related.get(dep).add(parent);
 					queue.addLast(dep);
+				}
+			}
+			lockCoreDependencies();
+		}
+
+		/** Locks every selected group reachable from the core roots, even those a non-core group reached first. */
+		private void lockCoreDependencies() {
+			Map<String, GroupManifest.Group> groups = manifest.groups();
+			ArrayDeque<String> queue = new ArrayDeque<>(coreRoots);
+			Set<String> visited = new HashSet<>();
+			while (!queue.isEmpty()) {
+				String coreId = queue.removeFirst();
+				if (!visited.add(coreId)) continue;
+				GroupManifest.Group coreGroup = groups.get(coreId);
+				if (coreGroup == null) continue;
+				for (String dep : coreGroup.requires()) {
+					if (selected.contains(dep) && requiredGroups.add(dep)) queue.addLast(dep);
 				}
 			}
 		}

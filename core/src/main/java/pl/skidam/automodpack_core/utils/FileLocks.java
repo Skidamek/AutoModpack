@@ -7,9 +7,18 @@ import java.nio.file.Files;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 
-/** The one way to hold a cross-process lock: a lock file opened CREATE+WRITE and locked for the whole operation. */
+/**
+ * The one way to hold a cross-process lock: a lock file opened CREATE+WRITE and locked for the whole operation.
+ * The file lock belongs to the whole JVM, so callers in this process must also take a JVM lock first or a second
+ * thread would get an OverlappingFileLockException instead of waiting.
+ */
 public final class FileLocks {
+	/** Never pruned: the set of lock files is small and fixed. */
+	private static final ConcurrentHashMap<Path, ReentrantLock> JVM_LOCKS = new ConcurrentHashMap<>();
+
 	private FileLocks() {}
 
 	@FunctionalInterface
@@ -18,17 +27,25 @@ public final class FileLocks {
 	}
 
 	public static <T> T withLock(Path lockPath, LockedOperation<T> operation) throws IOException {
-		Files.createDirectories(lockPath.getParent());
-		try (FileChannel channel = FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE); FileLock ignored = channel.lock()) {
-			return operation.run();
-		}
+		return withLockInternal(lockPath, null, operation);
 	}
 
 	/** Same, with one extra open option for lock files that must not follow symbolic links. */
 	public static <T> T withLock(Path lockPath, OpenOption option, LockedOperation<T> operation) throws IOException {
-		Files.createDirectories(lockPath.getParent());
-		try (FileChannel channel = FileChannel.open(lockPath, StandardOpenOption.CREATE, StandardOpenOption.WRITE, option); FileLock ignored = channel.lock()) {
-			return operation.run();
+		return withLockInternal(lockPath, option, operation);
+	}
+
+	private static <T> T withLockInternal(Path lockPath, OpenOption option, LockedOperation<T> operation) throws IOException {
+		ReentrantLock jvmLock = JVM_LOCKS.computeIfAbsent(lockPath.toAbsolutePath().normalize(), ignored -> new ReentrantLock());
+		jvmLock.lock();
+		try {
+			Files.createDirectories(lockPath.getParent());
+			OpenOption[] openOptions = option == null ? new OpenOption[]{StandardOpenOption.CREATE, StandardOpenOption.WRITE} : new OpenOption[]{StandardOpenOption.CREATE, StandardOpenOption.WRITE, option};
+			try (FileChannel channel = FileChannel.open(lockPath, openOptions); FileLock ignored = channel.lock()) {
+				return operation.run();
+			}
+		} finally {
+			jvmLock.unlock();
 		}
 	}
 }

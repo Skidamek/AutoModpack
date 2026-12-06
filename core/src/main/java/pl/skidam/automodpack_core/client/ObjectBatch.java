@@ -110,7 +110,7 @@ final class ObjectBatch {
 		this(layout, layout.stagingDirectory(), probe, false);
 	}
 
-	private ObjectBatch(DataRootResolver.Layout layout, Path stagingDirectory, Probe probe, boolean asynchronous) {
+	ObjectBatch(DataRootResolver.Layout layout, Path stagingDirectory, Probe probe, boolean asynchronous) {
 		this.dataLayout = Objects.requireNonNull(layout, "layout");
 		this.stagingDirectory = Objects.requireNonNull(stagingDirectory, "stagingDirectory");
 		this.probe = Objects.requireNonNull(probe, "probe");
@@ -283,6 +283,7 @@ final class ObjectBatch {
 	 * clears the read-only policy its failed attempt may have applied.
 	 */
 	private void forceAtJoin(Held held) {
+		if (held.forced || terminal(held.failure)) return;
 		if (held.failure != null) try {
 			ImmutableFiles.unprotect(held.file);
 		} catch (IOException failure) {
@@ -430,9 +431,10 @@ final class ObjectBatch {
 			for (Held next : unforced) forceAtJoin(next);
 			return;
 		}
-		// Seed enforcementWorks on this thread before workers read it so each worker sees the same verdict without racing.
-		if (enforcementWorks == null) forceAtJoin(unforced.get(0));
 		List<Held> remaining = unforced.stream().filter(held -> !held.forced && !terminal(held.failure)).toList();
+		if (remaining.isEmpty()) return;
+		// Seed enforcementWorks on this thread before workers read it so each worker sees the same verdict without racing.
+		if (enforcementWorks == null) forceAtJoin(remaining.get(0));
 		fanOut("AutoModpackJoinForce", remaining, this::forceAtJoin);
 	}
 

@@ -521,6 +521,20 @@ class GroupRulesTest {
 	}
 
 	@Test
+	void coreLockedDependencyStaysLockedWhenAnOptionalGroupReachesItFirst() {
+		GroupManifest manifest = manifest(Map.of(),
+				Map.of("z-core", group(GroupSelectionMode.REQUIRED, Set.of("y-bridge")), "y-bridge", group(GroupSelectionMode.OPTIONAL, Set.of("b-mid")), "b-mid",
+						group(GroupSelectionMode.OPTIONAL, Set.of("leaf")), "leaf", group(GroupSelectionMode.OPTIONAL, Set.of()), "a-opt", group(GroupSelectionMode.OPTIONAL, Set.of("b-mid"))));
+		SelectionIntent intent = SelectionIntent.ofEnabled(Set.of("a-opt"));
+		ResolvedSelection resolved = GroupSelectionResolver.resolve(manifest, intent, ClientPlatform.LINUX);
+		assertEquals(Set.of("z-core", "y-bridge", "b-mid", "leaf"), resolved.requiredGroups());
+		for (String locked : List.of("y-bridge", "b-mid", "leaf")) {
+			GroupSelectionResolver.SelectionUpdate refused = GroupSelectionResolver.toggleGroup(manifest, intent, locked, ClientPlatform.LINUX);
+			assertTrue(refused.error().contains("Required by core modpack"), locked + ": " + refused.error());
+		}
+	}
+
+	@Test
 	void exclusiveCategoriesEnforceAtMostOneAndExactlyOne() {
 		GroupManifest manifest = manifest(Map.of("shaders", new GroupManifest.Category("Shaders", "", CategoryPickMode.AT_MOST_ONE),
 				"minimap", new GroupManifest.Category("Minimap", "", CategoryPickMode.EXACTLY_ONE)),

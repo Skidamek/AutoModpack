@@ -90,9 +90,9 @@ public final class EarlyServiceLayer {
 				}
 			}
 		} catch (Throwable t) {
-			// The internal constant moved/renamed on this loader version: fall back to the services we
-			// know NeoForge handles (the ones we host in place, plus the two we deliberately copy).
-			LOGGER.warn("[AutoModpack] Could not read the loader's early-service list; using the built-in fallback", t);
+			// Optional probe: the internal constant may be absent or renamed on a loader version, so the
+			// fallback below is the intended path there, not a degraded boot.
+			LOGGER.warn("[AutoModpack] Could not read the loader's early-service list (the internal constant may be absent on this version); using the built-in fallback", t);
 			handled.addAll(HANDLEABLE_SERVICES);
 			handled.add(MOD_FILE_READER_SERVICE);
 			handled.add(LoaderServicePaths.NEOFORGE_IMMEDIATE_WINDOW_PROVIDER);
@@ -146,7 +146,8 @@ public final class EarlyServiceLayer {
 			try {
 				readers.add(Class.forName(impl, true, cl).getDeclaredConstructor().newInstance());
 			} catch (Throwable t) {
-				LOGGER.error("[AutoModpack] Failed to instantiate IModFileReader {} from {}", impl, jar.getFileName(), t);
+				throw new IllegalStateException("[AutoModpack] Failed to instantiate IModFileReader " + impl + " from " + jar.getFileName()
+						+ "; refusing to continue with the mod silently missing", t);
 			}
 		}
 		EarlyServiceReplay.forwardModFileReaders(readers, jar.getFileName().toString(), pipeline);
@@ -196,7 +197,8 @@ public final class EarlyServiceLayer {
 					ModLauncherEarlyServiceBridge.addTransformationService(jar, service);
 					LOGGER.debug("[AutoModpack] Instantiated in-place transformation service {} ({})", impl, jar.getFileName());
 				} catch (Throwable t) {
-					LOGGER.error("[AutoModpack] Failed to instantiate in-place transformation service {} from {}", impl, jar.getFileName(), t);
+					throw new IllegalStateException("[AutoModpack] Failed to instantiate in-place transformation service " + impl + " from " + jar.getFileName()
+							+ "; refusing to continue with the mod silently missing", t);
 				}
 			}
 		});
@@ -234,7 +236,8 @@ public final class EarlyServiceLayer {
 					LOGGER.debug("[AutoModpack] Forwarding {} transformer(s) from in-place coremod {} ({})", transformers.size() - before, impl,
 							jar.getFileName());
 				} catch (Throwable t) {
-					LOGGER.error("[AutoModpack] Failed to run in-place coremod {} from {}", impl, jar.getFileName(), t);
+					throw new IllegalStateException("[AutoModpack] Failed to run in-place coremod " + impl + " from " + jar.getFileName()
+							+ "; refusing to continue with the mod silently missing", t);
 				}
 			}
 			// A transformation service's transformers are forwarded separately, by
@@ -304,7 +307,8 @@ public final class EarlyServiceLayer {
 					LOGGER.debug("[AutoModpack] Invoking in-place GraphicsBootstrapper {} ({}) from {}", impl, bootstrapper.name(), jar.getFileName());
 					bootstrapper.bootstrap(arguments);
 				} catch (Throwable t) {
-					LOGGER.error("[AutoModpack] In-place GraphicsBootstrapper {} from {} failed", impl, jar.getFileName(), t);
+					throw new IllegalStateException(
+							"[AutoModpack] In-place GraphicsBootstrapper " + impl + " from " + jar.getFileName() + " failed; refusing to continue", t);
 				}
 			}
 		}

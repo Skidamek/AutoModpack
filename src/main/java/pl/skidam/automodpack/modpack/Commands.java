@@ -492,7 +492,6 @@ public class Commands {
 	}
 
 	private static int startModpackHost(CommandContext<CommandSourceStack> context) {
-		if (refusedHostStart(context)) return 0;
 		runAsync(context, "Host start", () -> {
 			// Re-reading the host role opens files, so it runs here rather than on the server thread.
 			Common.syncClientHostRole();
@@ -527,7 +526,6 @@ public class Commands {
 	}
 
 	private static int restartModpackHost(CommandContext<CommandSourceStack> context) {
-		if (refusedHostStart(context)) return 0;
 		runAsync(context, "Host restart", () -> {
 			Common.syncClientHostRole();
 			if (refusedHostStart(context)) return;

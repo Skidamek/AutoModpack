@@ -397,21 +397,6 @@ class TransactionTest {
 	// ---- plan seal ----
 
 	@Test
-	void anOldSchemaJournalWithoutADigestReplaysAsBefore() throws Exception {
-		SealFixture fixture = sealFixture();
-		UpdateTransaction transaction = UpdateTestFixtures.createTransaction(fixture.storage, fixture.plan, fixture.target);
-		transaction.schemaVersion = 3;
-		transaction.planDigest = null;
-		Files.writeString(fixture.storage.transactionFile(), ConfigTools.COMPACT.toJson(transaction) + "\n", StandardCharsets.UTF_8);
-		UpdateJournal.Cursor cursor = new UpdateJournal(fixture.storage).read();
-		assertNotNull(cursor);
-		assertEquals(UpdateTransaction.planDigest(cursor.transaction().plan), cursor.transaction().planDigest);
-		UpdateCommit.Outcome outcome = UpdateTestFixtures.commits(fixture.storage).run(new UpdateCommit.Recover(null));
-		assertInstanceOf(UpdateCommit.Applied.class, outcome, String.valueOf(outcome));
-		assertArrayEquals(SEALED_BYTES, Files.readAllBytes(fixture.storage.activePath(SEALED_MOD)));
-	}
-
-	@Test
 	void aCurrentSchemaJournalWithAWrongDigestIsSetAside() throws Exception {
 		SealFixture fixture = sealFixture();
 		new UpdateJournal(fixture.storage).write(UpdateTestFixtures.createTransaction(fixture.storage, fixture.plan, fixture.target));

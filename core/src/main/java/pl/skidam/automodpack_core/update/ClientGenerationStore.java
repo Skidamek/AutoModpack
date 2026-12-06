@@ -64,12 +64,14 @@ public final class ClientGenerationStore {
 	private static final Logger LOGGER = LogManager.getLogger(ClientGenerationStore.class);
 	/*
 	 * A journal mirror is replaced whole by an atomic rename, so parsed entries stay valid while the file's
-	 * (mtime, size) is unchanged. Joins and sweeps parse the same mirror several times per pass; the memo turns every
-	 * repeat into a stat. An asided copy is never memoized - the aside changes the file underneath.
+	 * (fileKey, mtime, size) is unchanged. The file key is part of the key because a replacement can keep the byte
+	 * length and a preserved modification time, and a coarse filesystem clock can hide a rewrite behind the same
+	 * timestamp. Joins and sweeps parse the same mirror several times per pass; the memo turns every repeat into a
+	 * stat. An asided copy is never memoized - the aside changes the file underneath.
 	 */
 	private static final Map<Path, VerifiedMirror> VERIFIED_MIRRORS = new ConcurrentHashMap<>();
 
-	private record VerifiedMirror(FileTime modified, long size, List<JournalEntry> entries) {}
+	private record VerifiedMirror(FileTime modified, long size, Object fileKey, List<JournalEntry> entries) {}
 
 	private final ClientStorage storage;
 
@@ -118,10 +120,11 @@ public final class ClientGenerationStore {
 		if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Client journal mirror is not a regular file: " + file);
 		BasicFileAttributes attributes = Files.getFileAttributeView(file, BasicFileAttributeView.class, LinkOption.NOFOLLOW_LINKS).readAttributes();
 		VerifiedMirror memo = VERIFIED_MIRRORS.get(file);
-		if (memo != null && memo.modified().equals(attributes.lastModifiedTime()) && memo.size() == attributes.size()) return memo.entries();
+		if (memo != null && memo.modified().equals(attributes.lastModifiedTime()) && memo.size() == attributes.size() && Objects.equals(memo.fileKey(), attributes.fileKey()))
+			return memo.entries();
 		try {
 			List<JournalEntry> entries = Journal.openComplete(file).entries();
-			VERIFIED_MIRRORS.put(file, new VerifiedMirror(attributes.lastModifiedTime(), attributes.size(), entries));
+			VERIFIED_MIRRORS.put(file, new VerifiedMirror(attributes.lastModifiedTime(), attributes.size(), attributes.fileKey(), entries));
 			return entries;
 		} catch (Journal.UnusableContentException e) {
 			DurableFiles.setAside(file, "Client journal mirror", e);
@@ -147,7 +150,7 @@ public final class ClientGenerationStore {
 			Files.createDirectories(mirror.getParent());
 			DurableFiles.replace(fetchedFile, mirror);
 			BasicFileAttributes attributes = Files.getFileAttributeView(mirror, BasicFileAttributeView.class, LinkOption.NOFOLLOW_LINKS).readAttributes();
-			VERIFIED_MIRRORS.put(mirror, new VerifiedMirror(attributes.lastModifiedTime(), attributes.size(), entries));
+			VERIFIED_MIRRORS.put(mirror, new VerifiedMirror(attributes.lastModifiedTime(), attributes.size(), attributes.fileKey(), entries));
 			return null;
 		});
 	}

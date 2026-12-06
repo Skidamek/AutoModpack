@@ -76,6 +76,7 @@ public final class JsonLines {
 
 	private static <T> void read(Path file, String description, Function<String, T> parser, boolean tolerateTornTail, boolean repair, LineConsumer<T> consumer) throws IOException {
 		if (!Files.exists(file)) return;
+		long sizeAtStart = Files.size(file);
 		boolean endsWithNewline = endsWithNewline(file);
 		int accepted = 0;
 		try (BufferedReader reader = new BufferedReader(new InputStreamReader(Files.newInputStream(file),
@@ -83,7 +84,6 @@ public final class JsonLines {
 			String line = reader.readLine();
 			while (line != null) {
 				String next = reader.readLine();
-				boolean finalLine = next == null && !endsWithNewline;
 				if (!line.isBlank()) {
 					try {
 						consumer.accept(parser.apply(line));
@@ -92,6 +92,7 @@ public final class JsonLines {
 						// A line that parses as JSON but breaks the entry contract is real corruption, never a torn write - even at the tail.
 						throw new UnusableContentException(accepted + 1, "Corrupt " + description + " line " + (accepted + 1) + " in " + file, e);
 					} catch (JsonParseException e) {
+						boolean finalLine = next == null && (!endsWithNewline || Files.size(file) != sizeAtStart);
 						if (!finalLine || !tolerateTornTail) throw new UnusableContentException(accepted + 1, "Malformed " + description + " line " + (accepted + 1) + " in " + file, e);
 						if (!repair) return;
 						LOGGER.warn("{} {} ends in a torn line after {} intact entries; dropping the last bytes and keeping the intact prefix", description, file, accepted);

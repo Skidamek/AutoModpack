@@ -105,7 +105,7 @@ public final class BootRecovery {
 			try {
 				owed = ProjectionMarker.owed(storage);
 			} catch (IOException physical) {
-				// The writer's read records it and, once it has persisted across a boot, repairs it (P8).
+				// An unreadable marker must count as owed so a half-written projection is never allowed to boot.
 				owed = true;
 			}
 			if (!owed) return;

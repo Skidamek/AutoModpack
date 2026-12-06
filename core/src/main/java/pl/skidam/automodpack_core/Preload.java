@@ -8,6 +8,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.client.BootRecovery;
+import pl.skidam.automodpack_core.client.DetachedUpdateHelper;
 import pl.skidam.automodpack_core.client.ModpackSync;
 import pl.skidam.automodpack_core.client.RuntimeJar;
 import pl.skidam.automodpack_core.client.SelfUpdater;
@@ -56,6 +57,7 @@ public class Preload {
 			if (Environment.current().isClient()) {
 				storage = ClientStorage.open(GameDirectory.current());
 				BootRecovery.BootDecision decision = new BootRecovery(storage, modpackLoader).recover();
+				DetachedUpdateHelper.mirrorRecentRuns(GameDirectory.current());
 				trustedBootstrapApply = decision.trustedBootstrapApply();
 				bootAsIs = decision.bootAsIs();
 			} else {

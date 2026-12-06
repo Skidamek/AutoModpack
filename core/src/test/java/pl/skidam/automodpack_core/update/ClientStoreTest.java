@@ -7,8 +7,11 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributeView;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -1020,6 +1023,22 @@ class ClientStoreTest {
 	}
 
 	@Test
+	void damagedEvidenceBytesDoNotAbortCollectionAndStillPinTheirHashes() throws Exception {
+		ClientStorage storage = storage();
+		String hash = store(storage, "only-in-damaged-evidence");
+		Path evidence = storage.stateHistoryJournalFile().getParent().resolve("journal.jsonl" + DurableFiles.CORRUPT_ASIDE_MARKER + "invalid-utf8");
+		Files.createDirectories(evidence.getParent());
+		byte[] bytes = new byte[2 + hash.length()];
+		bytes[0] = (byte) 0xC3;
+		bytes[1] = 0x28;
+		System.arraycopy(hash.getBytes(StandardCharsets.US_ASCII), 0, bytes, 2, hash.length());
+		Files.write(evidence, bytes);
+		ClientObjectStore.PruneResult result = ClientObjectStore.pruneUnreachableObjects(storage);
+		assertEquals(0, result.deletedObjectCount());
+		assertTrue(Files.exists(storage.objectFile(hash)));
+	}
+
+	@Test
 	void timelineSizeConflictStillFailsTheSweep() throws Exception {
 		ClientStorage storage = storage();
 		String hash = store(storage, "timeline-object");
@@ -1363,6 +1382,28 @@ class ClientStoreTest {
 		assertThrows(IOException.class, () -> mirror.replaceJournalFrom(FIRST_PACK, garbage));
 		assertFalse(Files.exists(storage.historyJournalFile(FIRST_PACK)));
 		assertTrue(mirror.journalEntries(FIRST_PACK).isEmpty());
+	}
+
+	@Test
+	void journalMemoDetectsAReplacementThatKeepsTheSizeAndModificationTime() throws Exception {
+		ClientStorage storage = storage();
+		ClientGenerationStore mirror = new ClientGenerationStore(storage);
+		String firstHead = sha1("head-first");
+		String secondHead = sha1("head-second");
+		String older = sha1("older-content");
+		mirror.replaceJournalFrom(FIRST_PACK, fetchedJournal(storage, firstHead, older));
+		Path journal = storage.historyJournalFile(FIRST_PACK);
+		BasicFileAttributes before = Files.getFileAttributeView(journal, BasicFileAttributeView.class, LinkOption.NOFOLLOW_LINKS).readAttributes();
+		Assumptions.assumeTrue(before.fileKey() != null, "This filesystem reports no file key; the Windows fallback keys on size and modification time");
+		assertEquals(firstHead, mirror.lastJournalToken(FIRST_PACK).orElseThrow());
+
+		Path replacement = fetchedJournal(storage, secondHead, older);
+		assertEquals(before.size(), Files.size(replacement), "the replacement must keep the exact byte length");
+		Files.setLastModifiedTime(replacement, before.lastModifiedTime());
+		Files.move(replacement, journal, StandardCopyOption.REPLACE_EXISTING);
+		assertEquals(before.lastModifiedTime(), Files.getLastModifiedTime(journal));
+
+		assertEquals(secondHead, mirror.lastJournalToken(FIRST_PACK).orElseThrow(), "a replaced mirror with the old size and modification time must be parsed again");
 	}
 
 	// ---- helpers ----

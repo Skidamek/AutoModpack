@@ -162,7 +162,7 @@ public final class ModpackApply implements AutoCloseable {
 		this.transport = transport;
 		this.storedModpackId = storedModpackId;
 		this.storedMayAskUser = storedMayAskUser;
-		this.updateSession = new UpdateSession(this.storage, () -> selectedTarget, this::requireTransferTransport, this.cancelled, this::modpackName, this::cancelFromPlayer,
+		this.updateSession = new UpdateSession(this.storage, this::targetOrNull, this::requireTransferTransport, this.cancelled, this::modpackName, this::cancelFromPlayer,
 				selectedTarget == null ? "" : selectedTarget.document().waitingMusicSha1(), Objects.requireNonNull(modpackLoader, "modpackLoader"));
 		this.plans = new ApplyPlan(this.storage, modpackLoader, Environment.current().loader(), this.updateSession);
 	}
@@ -381,7 +381,7 @@ public final class ModpackApply implements AutoCloseable {
 		Boolean allowed = plan.launchWritesUnverified;
 		plan.launchWritesUnverified = null;
 		if (allowed != null) LaunchApplyState.setAllowsUnverifiedLaunchWrites(storage, modpackId, allowed);
-		ModpackUpdater.recordStandardModsFingerprint(storage);
+		LaunchApplyState.recordStandardModsFingerprint(storage);
 		reconcileStaging();
 		return new Applied(plan.changelogs, plan.installKind, committed.restartReasons(), plan.touchedStandardEarlyServiceMod);
 	}
@@ -404,7 +404,7 @@ public final class ModpackApply implements AutoCloseable {
 		plan.complete();
 		prune("The modpack was " + (remove ? "removed" : "deactivated") + ", but automatic storage pruning failed");
 		plan.changelogs.replaceWith(appliedPreview);
-		ModpackUpdater.recordStandardModsFingerprint(storage);
+		LaunchApplyState.recordStandardModsFingerprint(storage);
 		return new Applied(plan.changelogs, InstallKind.INSTALLED, plan.removal.plan().restartReasons(), false);
 	}
 

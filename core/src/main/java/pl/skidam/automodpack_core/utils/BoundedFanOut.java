@@ -10,9 +10,27 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 /** Runs one task per input on a few short-lived daemon threads and hands the results back in input order. */
 public final class BoundedFanOut {
+	private static final Logger LOGGER = LogManager.getLogger(BoundedFanOut.class);
+	// Receipt, an interrupted ObjectBatch join force over six objects drained its longest worker in 235 ms across three
+	// runs; 60 s is a tripwire for a worker that ignores interrupts, not an expected drain budget.
+	private static final long DEFAULT_DRAIN_TIMEOUT_NANOS = TimeUnit.SECONDS.toNanos(60);
+	private static volatile long drainTimeoutNanos = DEFAULT_DRAIN_TIMEOUT_NANOS;
+
 	private BoundedFanOut() {}
+
+	/** Test hook: bounds how long an interrupted caller waits for the tasks that already started. */
+	static void drainTimeout(long timeout, TimeUnit unit) {
+		drainTimeoutNanos = unit.toNanos(timeout);
+	}
+
+	static void resetDrainTimeout() {
+		drainTimeoutNanos = DEFAULT_DRAIN_TIMEOUT_NANOS;
+	}
 
 	@FunctionalInterface
 	public interface Task<I, O, E extends Exception> {
@@ -23,8 +41,9 @@ public final class BoundedFanOut {
 	 * Applies {@code task} to every input on at most {@code workers} threads, inline when fewer than two threads would run.
 	 * A started task always runs to its end, so no worker is interrupted mid-write. After the first failure the tasks not
 	 * yet started are skipped, and the first failure in input order is rethrown as thrown. An interrupted caller starts
-	 * no further tasks, waits for the already started tasks to finish, and gets {@link InterruptedIOException} with its
-	 * interrupt flag restored.
+	 * no further tasks, waits up to 60 seconds for the already started tasks to finish, and gets
+	 * {@link InterruptedIOException} with its interrupt flag restored. A worker that keeps writing past that bound fails
+	 * the wait instead of hanging the caller forever.
 	 */
 	public static <I, O, E extends Exception> List<O> map(String threadName, int workers, List<I> inputs, Task<I, O, E> task) throws E, InterruptedIOException {
 		int threads = Math.min(workers, inputs.size());
@@ -67,8 +86,11 @@ public final class BoundedFanOut {
 		} catch (InterruptedException e) {
 			failed.set(true);
 			pool.shutdown();
-			awaitTermination(pool);
-			Thread.currentThread().interrupt();
+			try {
+				awaitTermination(pool, threadName, e);
+			} finally {
+				Thread.currentThread().interrupt();
+			}
 			InterruptedIOException interrupted = new InterruptedIOException("Interrupted while waiting for " + threadName);
 			interrupted.initCause(e);
 			throw interrupted;
@@ -77,11 +99,22 @@ public final class BoundedFanOut {
 		}
 	}
 
-	private static void awaitTermination(ExecutorService pool) {
+	private static void awaitTermination(ExecutorService pool, String threadName, InterruptedException interrupt) throws InterruptedIOException {
+		long timeoutNanos = drainTimeoutNanos;
+		long deadline = System.nanoTime() + timeoutNanos;
 		while (true) {
 			try {
-				if (pool.awaitTermination(Long.MAX_VALUE, TimeUnit.NANOSECONDS)) return;
+				long remaining = Math.max(deadline - System.nanoTime(), 0);
+				if (pool.awaitTermination(remaining, TimeUnit.NANOSECONDS)) return;
 			} catch (InterruptedException ignored) {
+				// Durability outranks the interrupt: keep waiting for the writes already in flight.
+			}
+			if (System.nanoTime() >= deadline) {
+				long timeoutMillis = TimeUnit.NANOSECONDS.toMillis(timeoutNanos);
+				LOGGER.error("The {} pool still has running workers {} ms after its caller was interrupted; a blocked write is not being hidden", threadName, timeoutMillis);
+				InterruptedIOException timedOut = new InterruptedIOException("Interrupted while waiting for " + threadName + " and its workers did not finish within " + timeoutMillis + " ms");
+				timedOut.initCause(interrupt);
+				throw timedOut;
 			}
 		}
 	}

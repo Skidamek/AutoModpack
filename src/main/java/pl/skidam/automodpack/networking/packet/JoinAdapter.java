@@ -318,7 +318,10 @@ public final class JoinAdapter {
 		if (verdict.silentCorrection()) {
 			LOGGER.info("Projection files changed outside AutoModpack; writing them back without an update screen");
 			boolean applied = updater.processSilentUpdate();
-			if (applied) return alreadyDisconnected ? LoginUpdateResponse.UPDATE_REQUIRED : LoginUpdateResponse.CONTINUE;
+			if (applied) {
+				if (alreadyDisconnected) ScreenImpl.multiplayer();
+				return alreadyDisconnected ? LoginUpdateResponse.UPDATE_REQUIRED : LoginUpdateResponse.CONTINUE;
+			}
 			if (!alreadyDisconnected) disconnectImmediately(handler);
 			return LoginUpdateResponse.UPDATE_REQUIRED;
 		}

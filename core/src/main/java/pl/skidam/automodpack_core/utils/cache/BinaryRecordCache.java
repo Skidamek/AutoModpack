@@ -56,7 +56,6 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 	protected final Path cacheFile;
 	private final String description;
 	private final Store<T> store;
-	private final Object[] locks = new Object[64];
 	private boolean closed;
 
 	@SuppressWarnings("unchecked")
@@ -67,7 +66,6 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 		synchronized (store.ioLock) {
 			store.references++;
 		}
-		for (int i = 0; i < locks.length; i++) locks[i] = new Object();
 	}
 
 	/** Opens a cache at {@code path}, creating its directory and loading the warm store from disk. */
@@ -81,7 +79,7 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 	}
 
 	protected Object lock(String key) {
-		return locks[Math.floorMod(key.hashCode(), locks.length)];
+		return store.locks[Math.floorMod(key.hashCode(), store.locks.length)];
 	}
 
 	/** Loads or refreshes the warm in-memory store when the on-disk file changed externally. */
@@ -133,8 +131,10 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 	/** Remembers the day {@code key} was used; a new day makes the next flush persist it even with no other change. */
 	private void touch(String key) {
 		int today = today();
-		Integer previous = store.usedDays.put(key, today);
-		if (previous == null || previous != today) store.touched = true;
+		Integer previous = store.usedDays.get(key);
+		if (previous != null && previous == today) return;
+		store.usedDays.put(key, today);
+		store.touched = true;
 	}
 
 	private static int today() {
@@ -412,6 +412,7 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 	private static final class Store<T> {
 		final Path lockFile;
 		final Object ioLock = new Object();
+		final Object[] locks = new Object[64];
 		final ConcurrentHashMap<String, T> records = new ConcurrentHashMap<>();
 		final ConcurrentHashMap<String, Integer> usedDays = new ConcurrentHashMap<>();
 		final Map<String, T> dirtyPuts = new HashMap<>();
@@ -424,6 +425,7 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 
 		Store(Path cacheFile) {
 			this.lockFile = cacheFile.resolveSibling(cacheFile.getFileName() + ".lock");
+			for (int i = 0; i < locks.length; i++) locks[i] = new Object();
 		}
 	}
 

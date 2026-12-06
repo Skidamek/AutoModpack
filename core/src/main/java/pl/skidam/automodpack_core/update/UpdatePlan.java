@@ -293,6 +293,11 @@ public final class UpdatePlan {
 			if (!(object instanceof Content other)) return false;
 			return (size < 0 || other.size < 0 || size == other.size) && Objects.equals(sha1, other.sha1);
 		}
+
+		@Override
+		public int hashCode() {
+			return Objects.hashCode(sha1);
+		}
 	}
 
 	/** One relation between the player's standard-directory file and the pack's copy of it. */

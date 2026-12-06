@@ -187,6 +187,7 @@ public class FetchManager {
 		Map<String, PlatformCache.Record> cached = platformCache.getAll(sha1s);
 		List<String> missing = new ArrayList<>();
 		for (String sha1 : sha1s) {
+			if (!entries.containsKey(sha1)) continue; // untracked, nothing to apply an answer to
 			PlatformCache.Record record = cached.get(sha1);
 			PlatformCache.ModrinthEntry hit = record == null ? null : record.modrinth();
 			if (hit == null) missing.add(sha1);
@@ -202,6 +203,7 @@ public class FetchManager {
 		Map<String, PlatformCache.Record> cached = platformCache.getAll(hashes.keySet());
 		Map<String, String> missing = new LinkedHashMap<>();
 		for (Map.Entry<String, String> hash : hashes.entrySet()) {
+			if (!entries.containsKey(hash.getKey())) continue; // untracked, nothing to apply an answer to
 			PlatformCache.Record record = cached.get(hash.getKey());
 			PlatformCache.CurseForgeEntry hit = record == null ? null : record.curseforge();
 			if (hit == null) missing.put(hash.getKey(), hash.getValue());
@@ -212,7 +214,7 @@ public class FetchManager {
 	}
 
 	private void apply(String sha1, String downloadUrl, String mainPageUrl, DownloadSource.Provider provider) {
-		Entry entry = entries.get(sha1);
+		Entry entry = entryFor(sha1);
 		if (entry != null) entry.apply(downloadUrl, mainPageUrl, provider);
 	}
 
@@ -287,10 +289,13 @@ public class FetchManager {
 
 	/** Both platforms are asked in parallel through the first-lookup path; one API's failure stays one API's missing sources. */
 	private void refetchPlatformMetadata(Map<String, DeadLink> batch) {
-		joinRefetchLeg(CompletableFuture.runAsync(() -> fetchBySha1(new ArrayList<>(batch.keySet())), DownloadClient.NET_EXECUTOR));
 		Map<String, String> murmurs = new HashMap<>();
 		for (Map.Entry<String, DeadLink> entry : batch.entrySet()) if (entry.getValue().murmur() != null && !entry.getValue().murmur().isBlank()) murmurs.put(entry.getKey(), entry.getValue().murmur());
-		if (!murmurs.isEmpty()) joinRefetchLeg(CompletableFuture.runAsync(() -> fetchByMurmur(murmurs), DownloadClient.NET_EXECUTOR));
+		CompletableFuture<Void> modrinth = CompletableFuture.runAsync(() -> fetchBySha1(new ArrayList<>(batch.keySet())), DownloadClient.NET_EXECUTOR);
+		CompletableFuture<Void> curseForge = murmurs.isEmpty()
+				? CompletableFuture.completedFuture(null)
+				: CompletableFuture.runAsync(() -> fetchByMurmur(murmurs), DownloadClient.NET_EXECUTOR);
+		joinRefetchLeg(CompletableFuture.allOf(modrinth, curseForge));
 	}
 
 	/** A failed leg is that platform's empty result, never the other's loss; cancellation still restores the interrupt. */

@@ -1,6 +1,7 @@
 package pl.skidam.automodpack.networking.packet;
 
 import java.net.InetSocketAddress;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
 import org.apache.logging.log4j.LogManager;
@@ -25,6 +26,7 @@ import pl.skidam.automodpack_core.client.SelfUpdater;
 import pl.skidam.automodpack_core.config.ConnectionJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.config.WireJsons;
+import pl.skidam.automodpack_core.platforms.ModrinthAPI;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
@@ -135,8 +137,11 @@ public class ConnectC2SPacket {
 		ModpackJsons.ModpackContentFields advertised = new ModpackJsons.ModpackContentFields();
 		advertised.automodpackVersion = serverAMVersion;
 		advertised.mcVersion = serverMCVersion;
-		if (!SelfUpdater.update(advertised)) return false;
+		Optional<ModrinthAPI> update = SelfUpdater.findUpdate(advertised);
+		if (update.isEmpty()) return false;
+		ScreenManager.waiting();
 		ClientLoginDisconnect.disconnect(handler);
+		SelfUpdater.installModVersion(update.get());
 		return true;
 	}
 

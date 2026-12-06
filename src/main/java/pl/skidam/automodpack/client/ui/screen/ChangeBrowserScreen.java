@@ -15,6 +15,9 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -46,6 +49,8 @@ import pl.skidam.automodpack_core.utils.UriOpener;
 
 /** Shared vanilla-style file browser used for catalogues, generation diffs, previews, and the instance timeline. */
 public class ChangeBrowserScreen extends VersionedScreen {
+	private static final Logger LOGGER = LogManager.getLogger(ChangeBrowserScreen.class);
+
 	private static final int PANEL_WIDTH = 600;
 	private static final int GAP = 6;
 	private static final int LINE_STEP = 10;
@@ -164,8 +169,7 @@ public class ChangeBrowserScreen extends VersionedScreen {
 			rebuildBrowser();
 		});
 		List<ActionRow> actionRows = buildActionRows();
-		List<AbstractWidget> actionButtons = this.addActionArea(ActionAreaLayout.FOOTER_RAIL, this.height - 28, actionRows.toArray(ActionRow[]::new));
-		if (auxiliaryAction != null) actionButtons.get(actionButtons.size() - (allChanges == null ? 1 : 2)).active = auxiliaryAction.active();
+		this.addActionArea(ActionAreaLayout.FOOTER_RAIL, this.height - 28, actionRows.toArray(ActionRow[]::new));
 		int footerTop = actionAreaTop(ActionAreaLayout.FOOTER_RAIL, this.height - 28, actionRows.toArray(ActionRow[]::new));
 		int summaryY = footerTop - this.font.lineHeight - 5;
 		// The pane reserves path, facts, and action rail so selection never moves the layout.
@@ -185,7 +189,7 @@ public class ChangeBrowserScreen extends VersionedScreen {
 	private List<ActionRow> buildActionRows() {
 		List<ActionDefinition> footer = new ArrayList<>();
 		footer.add(secondaryAction(VersionedText.text("automodpack.back"), button -> back()));
-		if (auxiliaryAction != null) footer.add(optionalAction(auxiliaryAction.label(), button -> auxiliaryAction.action().accept(this)));
+		if (auxiliaryAction != null) footer.add(auxiliaryAction.active() ? optionalAction(auxiliaryAction.label(), button -> auxiliaryAction.action().accept(this)) : disabledAction(auxiliaryAction.label()));
 		if (allChanges != null) footer.add(optionalAction(VersionedText.text(showingAll ? "automodpack.browser.showChanges" : "automodpack.browser.showAllFiles"), button -> toggleAllFiles()));
 		footer.add(optionalAction(VersionedText.text(folderView ? "automodpack.browser.showFlatList" : "automodpack.browser.showFolders"), button -> toggleFolderView()));
 		return List.of(actionRow(ActionAreaLayout.RowKind.FOOTER, footer.toArray(ActionDefinition[]::new)));
@@ -290,8 +294,11 @@ public class ChangeBrowserScreen extends VersionedScreen {
 		ChangeBrowserProjection.FileRow selected = selectedFile();
 		if (selected == null || fileActionBusy || !action.enabled().test(selected.path())) return;
 		fileActionBusy = true;
-		action.action().accept(selected.path());
-		rebuild();
+		try {
+			action.action().accept(selected.path());
+		} finally {
+			rebuild();
+		}
 	}
 
 	private ChangeBrowserProjection.FileRow selectedFile() {
@@ -395,6 +402,7 @@ public class ChangeBrowserScreen extends VersionedScreen {
 					addPaneActions(this.paneActionsY);
 				});
 			} catch (Exception e) {
+				LOGGER.warn("Failed to resolve change references; showing the browser without them", e);
 				this.minecraft.execute(() -> {
 					if (!closed) {
 						referencesResolved = true;

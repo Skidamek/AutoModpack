@@ -271,10 +271,11 @@ public final class ClientStateFiles {
 	/** Sets the detachment flag; a no-op for packs without the pointer, since the flag lives there. */
 	void setDetached(String modpackId, boolean detached) throws IOException {
 		String normalizedModpackId = ModpackId.requireValid(modpackId);
-		ClientStorageJsons.ClientGenerationStateFields state = readActive();
-		if (state == null || !state.modpackId.equals(normalizedModpackId) || state.detached == detached) return;
-		state.detached = detached;
-		update(fields -> fields.active = state);
+		update(fields -> {
+			ClientStorageJsons.ClientGenerationStateFields state = fields.active;
+			if (state == null || !state.modpackId.equals(normalizedModpackId) || state.detached == detached) return;
+			state.detached = detached;
+		});
 	}
 
 	private ClientStorageJsons.ClientGenerationStateFields activeBase(PackDocument document) throws IOException {

@@ -104,7 +104,14 @@ tasks.named<Test>("test") {
 }
 
 val benchSystemProperties =
-	listOf("automodpack.bench.dir", "automodpack.bench.runs", "automodpack.bench.scale", "automodpack.bench.out", "automodpack.bench.sequential")
+	listOf(
+		"automodpack.bench.dir",
+		"automodpack.bench.runs",
+		"automodpack.bench.scale",
+		"automodpack.bench.out",
+		"automodpack.bench.sequential",
+		"automodpack.bench.workloads",
+	)
 
 tasks.withType<Test> {
 	benchSystemProperties.forEach { name -> providers.systemProperty(name).orNull?.let { systemProperty(name, it) } }

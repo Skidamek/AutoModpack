@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -26,6 +27,13 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -526,6 +534,62 @@ class CacheInternalsTest {
 	}
 
 	@Test
+	void aSameDayReadDoesNotReplaceOrDirtyTheStoredDay() throws Exception {
+		Path cacheFile = temporaryDirectory.resolve("touch-cache.bin");
+		try (TestCache cache = TestCache.open(cacheFile)) {
+			cache.writeRecord("alpha", "alpha");
+			cache.flush();
+			assertFalse(touched(cache), "the flush must clear the touched flag");
+			Integer recordedDay = usedDays(cache).get("alpha");
+			assertNotNull(recordedDay);
+			assertEquals("alpha", cache.readRecord("alpha"));
+			// A day number is far outside Integer's small-value cache, so a redundant put would store a fresh instance.
+			assertSame(recordedDay, usedDays(cache).get("alpha"), "a same-day read must not rewrite the stored day");
+			assertFalse(touched(cache), "a same-day read must not mark the store for a rewrite");
+			usedDays(cache).put("alpha", 0);
+			assertEquals("alpha", cache.readRecord("alpha"));
+			assertTrue(touched(cache), "a read on a new day must persist the new day");
+		}
+	}
+
+	@Test
+	void twoHandlesOnOneStoreComputeOnce() throws Exception {
+		Path cacheFile = temporaryDirectory.resolve("two-handle-cache.bin");
+		try (TestCache first = TestCache.open(cacheFile); TestCache second = TestCache.open(cacheFile)) {
+			AtomicInteger computations = new AtomicInteger();
+			CountDownLatch bothComputing = new CountDownLatch(2);
+			Supplier<String> compute = () -> {
+				computations.incrementAndGet();
+				bothComputing.countDown();
+				try {
+					bothComputing.await(1, TimeUnit.SECONDS);
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+				}
+				return "shared-key";
+			};
+			ExecutorService threads = Executors.newFixedThreadPool(2);
+			try {
+				CountDownLatch start = new CountDownLatch(1);
+				Future<String> one = threads.submit(() -> {
+					start.await();
+					return first.getOrCompute("shared-key", compute);
+				});
+				Future<String> two = threads.submit(() -> {
+					start.await();
+					return second.getOrCompute("shared-key", compute);
+				});
+				start.countDown();
+				assertEquals("shared-key", one.get(10, TimeUnit.SECONDS));
+				assertEquals("shared-key", two.get(10, TimeUnit.SECONDS));
+			} finally {
+				threads.shutdownNow();
+			}
+			assertEquals(1, computations.get(), "two handles on one store must compute a key once");
+		}
+	}
+
+	@Test
 	void walkRegularFilesPopulatesFullSnapshotsAndMatchesCachedImmutableEntries() throws Exception {
 		Path root = Files.createDirectories(temporaryDirectory.resolve("tree"));
 		Path nested = Files.createDirectories(root.resolve("mods"));
@@ -583,6 +647,15 @@ class CacheInternalsTest {
 		return (Map<String, Integer>) usedDaysField.get(store);
 	}
 
+	private static boolean touched(BinaryRecordCache<?> cache) throws ReflectiveOperationException {
+		Field storeField = BinaryRecordCache.class.getDeclaredField("store");
+		storeField.setAccessible(true);
+		Object store = storeField.get(cache);
+		Field touchedField = store.getClass().getDeclaredField("touched");
+		touchedField.setAccessible(true);
+		return touchedField.getBoolean(store);
+	}
+
 	private static final class TestCache extends BinaryRecordCache<String> {
 
 		private final Runnable afterRead;
@@ -599,6 +672,16 @@ class CacheInternalsTest {
 			TestCache cache = new TestCache(cacheFile, afterRead);
 			cache.syncFromDisk();
 			return cache;
+		}
+
+		String getOrCompute(String key, Supplier<String> compute) {
+			synchronized (lock(key)) {
+				String existing = readRecord(key);
+				if (existing != null) return existing;
+				String value = compute.get();
+				writeRecord(key, value);
+				return value;
+			}
 		}
 
 		@Override

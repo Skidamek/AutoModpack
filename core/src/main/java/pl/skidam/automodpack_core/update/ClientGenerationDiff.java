@@ -76,7 +76,7 @@ public final class ClientGenerationDiff {
 	}
 
 	public enum Verdict {
-		CURRENT, UPDATE, NO_ACTIVE_STATE
+		CURRENT, UPDATE
 	}
 
 	public record Request(SelectedModpackTarget target, ClientConfigJsons.ClientConfigFieldsV3 currentConfig, Scope scope) {
@@ -490,7 +490,7 @@ public final class ClientGenerationDiff {
 	private static Verdict verdict(Scope scope, ClientStorageJsons.ClientGenerationStateFields active, ModpackJsons.ModpackContentFields target, Map<FileKey, FileState> files,
 			Map<String, FileState> projection) {
 		if (scope != Scope.VERDICT && scope != Scope.JOIN) return Verdict.CURRENT;
-		if (active == null) return Verdict.NO_ACTIVE_STATE;
+		if (active == null) return Verdict.UPDATE;
 		if (target == null || target.list == null) return Verdict.UPDATE;
 		if (!target.contentToken.isBlank() && !target.contentToken.equals(active.contentToken)) return Verdict.UPDATE;
 		for (var item : target.list) {

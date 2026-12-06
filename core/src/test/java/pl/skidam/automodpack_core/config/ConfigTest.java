@@ -239,6 +239,21 @@ class ConfigTest {
 	}
 
 	@Test
+	void readStateSetsInvalidUtf8AsideWhileReadUniqueFailsInPlace() throws Exception {
+		byte[] invalid = {(byte) 0xC3, 0x28};
+		Path state = Files.write(dir.resolve("state.json"), invalid);
+		assertTrue(ConfigTools.readState(state, StateDocument.class, "Test state", StateDocument::validated).isEmpty());
+		assertFalse(Files.exists(state));
+		List<Path> aside = leftovers("state.json.corrupt-");
+		assertEquals(1, aside.size());
+		assertArrayEquals(invalid, Files.readAllBytes(aside.get(0)));
+		Path history = Files.write(dir.resolve("history.json"), invalid);
+		assertThrows(IOException.class, () -> ConfigTools.readUnique(history, StateDocument.class, "Test history", StateDocument::validated));
+		assertArrayEquals(invalid, Files.readAllBytes(history));
+		assertTrue(leftovers("history.json.corrupt-").isEmpty());
+	}
+
+	@Test
 	void deserializesTypedTrustEntriesInKnownHostsState() {
 		String fingerprint = "ab".repeat(32);
 		ConnectionJsons.KnownHostsFields trust = ConfigTools.GSON.fromJson("{\"hosts\":{\"play.example.com\":\"" + fingerprint + "\"}}", ConnectionJsons.KnownHostsFields.class);

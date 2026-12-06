@@ -18,7 +18,7 @@ import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 
-/** What this instance hosts when its player opens a world, read and generated from the menu while no world runs. */
+/** What this instance hosts when its player opens a world: read from the menu, generated through the running host while the world is open. */
 public final class HostingDesk {
 	private static final int HISTORY_LIMIT = 5;
 

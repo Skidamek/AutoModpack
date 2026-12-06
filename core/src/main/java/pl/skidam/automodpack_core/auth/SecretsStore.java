@@ -10,6 +10,8 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
@@ -21,7 +23,6 @@ import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.utils.FileLocks;
-import pl.skidam.automodpack_core.utils.TimedSet;
 
 public class SecretsStore {
 	private static final Logger LOGGER = LogManager.getLogger(SecretsStore.class);
@@ -30,34 +31,58 @@ public class SecretsStore {
 		private static final Pattern KEY_SHAPE = Pattern.compile("[0-9a-f]{64}");
 		private static final String DESCRIPTION = "Host secrets";
 
+		private static final long RELOAD_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(1);
+		private static final long NEVER_RELOADED = Long.MIN_VALUE;
+
 		private volatile ConcurrentMap<String, IssuedSecret> cache = new ConcurrentHashMap<>();
-		// Recently failed lookups, so bogus secrets cannot become a flood of locked file reads.
-		private final TimedSet<String> knownAbsent = new TimedSet<>(3500);
+		// A miss reloads the shared document at most once a second, so a bogus token flood costs one locked read per
+		// second instead of one per request on the Netty event loop.
+		private volatile long lastReloadNanos = NEVER_RELOADED;
+		private final Object reloadGate = new Object();
+		private final AtomicLong documentReads = new AtomicLong();
 		private final Path file;
 
 		SecretsCache(Path file) {
 			this.file = file;
 		}
 
-		/** The issued secret presented by a client, or null when no key was ever issued it. The folder may be shared by several server processes, so a cache miss reloads the document once before giving up. */
+		/** How many times this cache read the secrets document, a direct measure of the reload traffic it causes. */
+		long documentReads() {
+			return documentReads.get();
+		}
+
+		/**
+		 * The issued secret presented by a client, or null when no key was ever issued it. The folder may be shared by
+		 * several server processes, so a cache miss reloads the document, but only once a second. DownloadManager retries
+		 * a failed task immediately (no scheduled delay, MAX_DOWNLOAD_ATTEMPTS = 2), so a secret another process saved
+		 * becomes valid on the client's next attempt instead of costing every bogus token a locked file read.
+		 */
 		public IssuedSecret bySecret(String secret) {
 			if (secret == null) return null;
 			String key = hash(secret);
 			IssuedSecret issued = cache.get(key);
 			if (issued != null) return issued;
-			if (knownAbsent.contains(secret)) return null;
+			if (!reloadIfDue()) return null;
+			return cache.get(key);
+		}
+
+		/** The first miss always reloads; later misses share one reload per second, and only the winner reads the file. */
+		private boolean reloadIfDue() {
+			long now = System.nanoTime();
+			synchronized (reloadGate) {
+				if (lastReloadNanos != NEVER_RELOADED && now - lastReloadNanos < RELOAD_INTERVAL_NANOS) return false;
+				lastReloadNanos = now;
+			}
 			try {
 				FileLocks.withLock(lockFile(), () -> {
 					cache = new ConcurrentHashMap<>(readSecrets());
 					return null;
 				});
+				return true;
 			} catch (IOException | ConfigTools.ConfigException e) {
 				LOGGER.error("Failed to read the shared host secrets, rejecting the presented secret", e);
-				return null;
+				return false;
 			}
-			issued = cache.get(key);
-			if (issued == null) knownAbsent.add(secret);
-			return issued;
 		}
 
 		public synchronized void save(String playerId, Secrets.Secret secret, String playerName) throws IllegalArgumentException {
@@ -77,7 +102,6 @@ public class SecretsStore {
 			} catch (IOException e) {
 				throw new ConfigTools.ConfigException("Failed to save the host secrets", e);
 			}
-			knownAbsent.remove(secret.secret());
 		}
 
 		public synchronized void removeByPlayer(String playerId) {
@@ -101,6 +125,7 @@ public class SecretsStore {
 		}
 
 		private Map<String, IssuedSecret> readSecrets() {
+			documentReads.incrementAndGet();
 			try {
 				return new ConcurrentHashMap<>(ConfigTools.readState(file, AuthJsons.SecretsFields.class, DESCRIPTION, SecretsCache::validated).orElseGet(Map::of));
 			} catch (IOException e) {

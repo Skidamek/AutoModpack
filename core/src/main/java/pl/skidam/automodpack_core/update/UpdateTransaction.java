@@ -28,8 +28,6 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 /** The single write-ahead record: the reviewed plan, the context it was planned against, and the execution result. */
 public final class UpdateTransaction {
 	public static final int CURRENT_SCHEMA_VERSION = 5;
-	/** Schema 3 journals carry no plan digest and still replay exactly as they did before the seal. */
-	public static final int MIN_SUPPORTED_SCHEMA_VERSION = 3;
 	public int schemaVersion;
 	public String transactionId;
 	public Purpose purpose;
@@ -53,17 +51,11 @@ public final class UpdateTransaction {
 	public UpdateTransaction() {}
 
 	static UpdateTransaction validated(UpdateTransaction transaction) {
-		if (transaction.schemaVersion < MIN_SUPPORTED_SCHEMA_VERSION || transaction.schemaVersion > CURRENT_SCHEMA_VERSION || transaction.plan == null || transaction.purpose == null)
+		if (transaction.schemaVersion != CURRENT_SCHEMA_VERSION || transaction.plan == null || transaction.purpose == null)
 			throw new IllegalArgumentException("Persisted update transaction fields are incomplete");
-		int persistedSchema = transaction.schemaVersion;
 		transaction.plan = transaction.plan.validated();
-		if (persistedSchema >= 4) {
-			if (!HashUtils.isSha1(transaction.planDigest)) throw new IllegalArgumentException("Persisted update transaction carries no plan digest");
-			if (!transaction.planDigest.equalsIgnoreCase(planDigest(transaction.plan))) throw new IllegalArgumentException("Persisted update transaction plan digest does not match its plan");
-		} else {
-			transaction.planDigest = planDigest(transaction.plan);
-		}
-		transaction.schemaVersion = CURRENT_SCHEMA_VERSION;
+		if (!HashUtils.isSha1(transaction.planDigest)) throw new IllegalArgumentException("Persisted update transaction carries no plan digest");
+		if (!transaction.planDigest.equalsIgnoreCase(planDigest(transaction.plan))) throw new IllegalArgumentException("Persisted update transaction plan digest does not match its plan");
 		if (transaction.purpose == Purpose.TIMELINE_RESTORE) {
 			if (!HashUtils.isSha1(transaction.restoreTreeSha1) || transaction.restoreSeq == null || transaction.restoreSeq < 1)
 				throw new IllegalArgumentException("Timeline restore transaction is incomplete");

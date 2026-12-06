@@ -124,13 +124,20 @@ def materialize_server(dest: Path, target: Target, settings: dict, timeout: floa
     """Materialize a launchable, pre-warmed server tree into ``dest`` using hardlinks for immutable jars/libs."""
     cache = server_cache_dir(target)
     cache.parent.mkdir(parents=True, exist_ok=True)
+    props = (settings.get("server") or {}).get("properties") or {}
+    world_identity = json.dumps({key: props.get(key) for key in ("level-type", "generator-settings")}, sort_keys=True) + "\n"
+    marker = cache / _SEED_MARKER
     with FileLock(str(cache) + ".lock"):
-        if not (cache / _SEED_MARKER).is_file():
+        if not marker.is_file():
             cache.mkdir(parents=True, exist_ok=True)
             java_exe = java_bin(settings, target.java)
             _install_server(cache, target, java_exe)
             _prewarm_flat_world(cache, target, settings, java_exe, timeout=timeout)
-            (cache / _SEED_MARKER).write_text("1\n", encoding="utf-8")
+            marker.write_text(world_identity, encoding="utf-8")
+        elif marker.read_text(encoding="utf-8") != world_identity:
+            shutil.rmtree(cache / "world", ignore_errors=True)
+            _prewarm_flat_world(cache, target, settings, java_bin(settings, target.java), timeout=timeout)
+            marker.write_text(world_identity, encoding="utf-8")
         materialize_tree(
             cache,
             dest,

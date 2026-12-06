@@ -21,6 +21,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
 import java.util.stream.Stream;
@@ -38,6 +40,7 @@ import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.config.ConnectionJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.loader.LoaderServices;
+import pl.skidam.automodpack_core.loader.ModpackLoadRequest;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
@@ -62,6 +65,7 @@ import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
+import pl.skidam.automodpack_core.update.RestartDemand;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.ImmutableFiles;
@@ -194,6 +198,20 @@ class LaunchSyncTest {
 				ModpackApply.Applied applied = new ModpackApply.Applied(new Changelogs(), decision.prepared().installKind(), decision.prepared().plan().restartReasons(), false);
 				assertEquals(expectedType, updater.restartPlan(applied, ModpackUpdater.RestartMode.LAUNCH).type(), "restart type");
 			}
+		}
+	}
+
+	@Test
+	void launchRestartFailsClosedWhenTheLoopGuardCannotRecordState() throws Exception {
+		World world = world();
+		Path runtimeFile = world.storage().runtimeFile();
+		Files.deleteIfExists(runtimeFile);
+		Files.createDirectory(runtimeFile);
+		try (ModpackUpdater updater = new ModpackUpdater(world.storage(), world.loader(), null, ModpackUpdater.Source.offline())) {
+			ModpackApply.Applied applied = new ModpackApply.Applied(new Changelogs(), InstallKind.INSTALLED, Set.of(UpdatePlan.RestartReason.CHANGED_GAME_VERSION), false);
+			ModpackUpdater.RestartPlan restart = updater.restartPlan(applied, ModpackUpdater.RestartMode.LAUNCH);
+			assertEquals(RestartDemand.REQUIRED, restart.demand());
+			assertEquals(ModpackUpdater.RestartGuard.FAILED, restart.guard());
 		}
 	}
 
@@ -509,6 +527,26 @@ class LaunchSyncTest {
 	}
 
 	@Test
+	void cancellingAnApprovedReviewBeforeTheCommitStartsRestoresTheScreenAndClosesTheTransport() throws Exception {
+		ClientStorage storage = TestDataRoot.openWithMods(temporaryDirectory.resolve("approved-cancel-game"), temporaryDirectory.resolve("approved-cancel-data"));
+		SelectedModpackTarget target = TestPacks.generation(storage, PACK, Map.of(CONFIG, "base"), Set.of(), null, TestPacks.CREATED);
+		PlanningGateLoader loader = new PlanningGateLoader();
+		NoopTransport transport = new NoopTransport();
+		ModpackUpdater updater = new ModpackUpdater(storage, loader, target, ModpackUpdater.Source.live(connection(), transport));
+
+		updater.beginFirstInstallReview();
+		updater.startConfirmedUpdate();
+		assertTrue(loader.planning.await(30, TimeUnit.SECONDS), "the approved review blocks inside planning before start()");
+
+		updater.cancelFromPlayer();
+		loader.release.countDown();
+
+		awaitTrue(() -> screens.last == RecordingScreens.Kind.RESTORE);
+		assertFalse(screens.waitOpen, "the cancelled flow leaves the waiting screen");
+		assertTrue(transport.closed, "the cancelled flow releases its transport");
+	}
+
+	@Test
 	void closingTheEngineSettlesAnOpenWait() throws Exception {
 		Harness harness = harness(false);
 		harness.updater().beginFirstInstallReview();
@@ -789,6 +827,8 @@ class LaunchSyncTest {
 
 	/** Never reached: every object the launch plans need is already in the local store. */
 	private static final class NoopTransport implements PackTransport {
+		private volatile boolean closed;
+
 		@Override
 		public CompletableFuture<Path> downloadObject(byte[] sha1Hex, Path destination, long fileSize, IntConsumer progress) {
 			return CompletableFuture.failedFuture(new IOException("No wire in the launch decision test"));
@@ -818,6 +858,28 @@ class LaunchSyncTest {
 		public void abortTransfers() {}
 
 		@Override
-		public void close() {}
+		public void close() {
+			closed = true;
+		}
+	}
+
+	/** Holds the approved plan inside observation so a test can cancel between approval and the commit gate. */
+	private static final class PlanningGateLoader implements ModpackLoaderService {
+		final CountDownLatch planning = new CountDownLatch(1);
+		final CountDownLatch release = new CountDownLatch(1);
+
+		@Override
+		public void loadModpack(ModpackLoadRequest request) {}
+
+		@Override
+		public Set<String> forceCopyServices() {
+			planning.countDown();
+			try {
+				release.await();
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+			}
+			return Set.of();
+		}
 	}
 }

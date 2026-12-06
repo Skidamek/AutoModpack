@@ -13,7 +13,8 @@
     "core.ServerLoginNetworkHandlerAccessor",
     "core.ServerLoginNetworkHandlerMixin",
     "core.ServerNetworkIoMixin",
-    "fabric.CommandsMixin"
+    "fabric.CommandsMixin",
+    "dev.DataFixersMixin"
   ],
   "client": [
     "core.DisconnectedScreenMixin",

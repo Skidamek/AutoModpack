@@ -1,6 +1,10 @@
 package pl.skidam.automodpack_core.client;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -9,6 +13,7 @@ import pl.skidam.automodpack_core.auth.ConnectionStore;
 import pl.skidam.automodpack_core.config.ConnectionJsons;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
  * The durable per-pack launch-apply state: whether an automatic launch apply may write jars the platform lookup did not
@@ -73,5 +78,28 @@ public final class LaunchApplyState {
 		if (fields.unseenLaunchApply != Boolean.TRUE) return false;
 		ConnectionStore.update(storage, modpackId, record -> record.unseenLaunchApply = null);
 		return true;
+	}
+
+	/** Persists the standard mods fingerprint an apply left behind, so a later launch can tell it is unchanged. */
+	static void recordStandardModsFingerprint(ClientStorage storage) {
+		try {
+			storage.writeStandardModsFingerprint(standardModsFingerprint(storage));
+		} catch (IOException e) {
+			LOGGER.debug("Could not persist standard mods fingerprint", e);
+		}
+	}
+
+	static String standardModsFingerprint(ClientStorage storage) throws IOException {
+		Path modsDir = storage.modsDirectory();
+		if (!Files.isDirectory(modsDir, LinkOption.NOFOLLOW_LINKS)) return HashUtils.sha1("empty");
+		StringBuilder sb = new StringBuilder();
+		try (var stream = Files.list(modsDir)) {
+			for (Path path : stream.sorted().toList()) {
+				if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue;
+				var attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+				sb.append(path.getFileName()).append('\0').append(attrs.size()).append('\0').append(attrs.lastModifiedTime().toMillis()).append('\n');
+			}
+		}
+		return HashUtils.sha1(sb.toString());
 	}
 }

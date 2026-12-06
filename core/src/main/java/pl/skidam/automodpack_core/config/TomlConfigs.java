@@ -229,8 +229,9 @@ public final class TomlConfigs {
 		try {
 			// The document is authoritative: a table it does not declare stays at the field defaults, and groups it does not declare do not exist.
 			T config = kind.readDefaults().get();
-			readFields(config, document.reader(), kind.rows());
-			warnUnknownKeys(document.reader(), path);
+			TableReader reader = document.reader();
+			readFields(config, reader, kind.rows());
+			warnUnknownKeys(reader, path);
 			return config;
 		} catch (TomlException e) {
 			throw new ConfigTools.ConfigParseException("Invalid configuration " + path.getFileName() + ": " + e.getMessage(), e);

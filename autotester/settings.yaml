@@ -38,7 +38,8 @@ server:
     spawn-monsters: "false"
     spawn-npcs: "false"
     generate-structures: "false"
-    level-type: "minecraft:flat"
+    # Plain "flat": 1.18.2 ignores the namespaced spelling and silently generates noise terrain.
+    level-type: "flat"
     generator-settings: '{"lakes":false,"layers":[{"block":"minecraft:stone","height":1}],"biome":"minecraft:plains","structures":{"structures":{}}}'
     spawn-protection: "0"
     view-distance: "4"

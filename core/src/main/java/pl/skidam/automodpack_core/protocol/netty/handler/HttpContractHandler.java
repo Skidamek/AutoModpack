@@ -20,6 +20,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -359,7 +360,9 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	}
 
 	private boolean finishBodyless(ChannelHandlerContext ctx, ActivityTracker.Span span, String status, long contentLength, String etag, String contentRange, boolean keepAlive) {
-		tracker.complete(span, statusNumber(status), contentLength);
+		// A bodyless response sends no body: Content-Length still states what a 200 would have sent (RFC 9110), but no
+		// bytes were served, so the tracker records 0.
+		tracker.complete(span, statusNumber(status), 0);
 		ChannelFuture written = ctx.writeAndFlush(responseHead(status, contentLength, etag, contentRange, null, false, !keepAlive));
 		if (!keepAlive) written.addListener(ChannelFutureListener.CLOSE);
 		return keepAlive;
@@ -431,19 +434,13 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		void start() {
 			armFuse();
 			diskReads.execute(() -> {
+				FileChannel opened;
 				try {
-					file = openVerified();
-					ctx.executor().execute(() -> {
-						boolean chunked = codec != null;
-						ctx.writeAndFlush(responseHead(status, chunked ? null : length, etag, contentRange, chunked ? codec.wireName() : null, chunked, !keepAlive))
-								.addListener(future -> {
-									if (future.isSuccess()) pump();
-									else fail(causeOf(future));
-								});
-					});
+					opened = openVerified();
 				} catch (GenerationSwapped swapped) {
 					// A publish swapped the file between the stat and the open; serving would mix generations, so die loudly and let the client retry into the new one.
 					ctx.executor().execute(() -> fail(swapped));
+					return;
 				} catch (Throwable openFailure) {
 					ctx.executor().execute(() -> {
 						stop();
@@ -451,8 +448,30 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 						activeStream = null;
 						if (keepAlive && ctx.channel().isActive()) serveLoop(ctx);
 					});
+					return;
+				}
+				file = opened;
+				try {
+					ctx.executor().execute(() -> install(opened));
+				} catch (RejectedExecutionException rejected) {
+					// The loop is gone, so nothing can drive the stream; close the open instead of leaking it.
+					closeQuietly(opened);
 				}
 			});
+		}
+
+		private void install(FileChannel opened) {
+			if (done || file != opened || !ctx.channel().isActive()) {
+				// A disconnect raced the open: the channel went away before the stream was installed.
+				closeQuietly(opened);
+				return;
+			}
+			boolean chunked = codec != null;
+			ctx.writeAndFlush(responseHead(status, chunked ? null : length, etag, contentRange, chunked ? codec.wireName() : null, chunked, !keepAlive))
+					.addListener(future -> {
+						if (future.isSuccess()) pump();
+						else fail(causeOf(future));
+					});
 		}
 
 		private FileChannel openVerified() throws IOException {

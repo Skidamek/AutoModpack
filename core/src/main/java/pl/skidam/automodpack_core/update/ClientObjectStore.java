@@ -379,7 +379,8 @@ public final class ClientObjectStore {
 
 	/** Evidence may be unparseable, which is why it is evidence, so the pin comes from a raw scan of every SHA-1 token it still names. */
 	private static void collectEvidenceHashes(Path file, ExpectedSizes retained) throws IOException {
-		try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+		// ISO_8859_1 maps every byte, so damaged evidence still yields its hex tokens.
+		try (BufferedReader reader = Files.newBufferedReader(file, StandardCharsets.ISO_8859_1)) {
 			String line;
 			while ((line = reader.readLine()) != null) {
 				Matcher matcher = EVIDENCE_SHA1.matcher(line);

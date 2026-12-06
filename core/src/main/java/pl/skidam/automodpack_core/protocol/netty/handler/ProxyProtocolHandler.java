@@ -40,6 +40,7 @@ public class ProxyProtocolHandler extends ByteToMessageDecoder {
 		EmbeddedChannel decoder = new EmbeddedChannel(new HAProxyMessageDecoder());
 		HAProxyMessage message = null;
 		int consumedBytes = 0;
+		boolean malformed = false;
 		try {
 			ByteBuf slice = in.slice(in.readerIndex(), in.readableBytes());
 			if (decoder.writeInbound(slice.retain())) {
@@ -47,13 +48,15 @@ public class ProxyProtocolHandler extends ByteToMessageDecoder {
 				consumedBytes = slice.readerIndex();
 			}
 		} catch (Exception ignored) {
+			malformed = true;
 		} finally {
 			decoder.finishAndReleaseAll();
 		}
-		if (message == null) {
+		if (malformed) {
 			ctx.close();
 			return;
 		}
+		if (message == null) return;
 
 		try {
 			in.skipBytes(consumedBytes);

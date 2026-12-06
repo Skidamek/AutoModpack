@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicLong;
 public class Speedometer {
 
 	private final AtomicLong totalBytesReceived = new AtomicLong(0);
+	private final AtomicLong silentBytes = new AtomicLong(0);
 	private final AtomicLong totalBytesExpected = new AtomicLong(0);
 
 	private final Deque<Snapshot> history = new ArrayDeque<>();
@@ -35,6 +36,7 @@ public class Speedometer {
 	/** Bytes credited to the run without passing through the rate window: a store hit or an adopted held object. */
 	public void addSilentBytes(long bytes) {
 		totalBytesReceived.addAndGet(bytes);
+		silentBytes.addAndGet(bytes);
 	}
 
 	public double getPrecisePercentage() {
@@ -44,23 +46,27 @@ public class Speedometer {
 		return Math.max(0.0, Math.min(100.0, percentage));
 	}
 
+	/** The bytes that actually crossed the wire: progress counts store hits, but the rate must not. */
+	private long rateBytes() {
+		return totalBytesReceived.get() - silentBytes.get();
+	}
+
 	private synchronized void update() {
 		long now = System.currentTimeMillis();
-		long currentBytes = totalBytesReceived.get();
 
-		history.addLast(new Snapshot(now, currentBytes));
+		history.addLast(new Snapshot(now, rateBytes()));
 
 		while (!history.isEmpty() && (now - history.getFirst().time > WINDOW_MS)) {
 			history.removeFirst();
 		}
 	}
 
-	private double windowSpeed(long now, long currentBytes) {
+	private double windowSpeed(long now) {
 		if (history.isEmpty()) return 0.0;
 
 		Snapshot oldest = history.getFirst();
 		long timeDelta = now - oldest.time;
-		long bytesDelta = currentBytes - oldest.bytes;
+		long bytesDelta = rateBytes() - oldest.bytes;
 
 		if (timeDelta <= 0) return 0.0;
 
@@ -70,7 +76,7 @@ public class Speedometer {
 	public synchronized long getSpeed() {
 		// A rate only reads as zero once nothing has arrived for a while; inside the window the last rate is still true.
 		if (history.isEmpty() || System.currentTimeMillis() - history.getLast().time > STALE_MS) return 0;
-		return (long) windowSpeed(System.currentTimeMillis(), totalBytesReceived.get());
+		return (long) windowSpeed(System.currentTimeMillis());
 	}
 
 	public synchronized long getETA() {
@@ -79,7 +85,7 @@ public class Speedometer {
 		long remainingBytes = Math.max(0, totalBytesExpected.get() - receievedBytes);
 		if (remainingBytes == 0) return 0;
 
-		double realSpeed = windowSpeed(System.currentTimeMillis(), receievedBytes);
+		double realSpeed = windowSpeed(System.currentTimeMillis());
 		if (realSpeed < MIN_PREDICTABLE_BYTES_PER_SECOND) return -1;
 
 		return (long) (remainingBytes / realSpeed) + 1;

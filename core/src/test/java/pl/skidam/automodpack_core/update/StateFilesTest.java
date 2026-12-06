@@ -150,23 +150,34 @@ class StateFilesTest {
 	void aWrongShapeRc7SelectionKeepsItsSidecarAsEvidenceInsteadOfFailingTheBoot() throws Exception {
 		Path game = Files.createDirectories(temporaryDirectory.resolve("game"));
 		Files.createDirectories(game.resolve(StoragePaths.CLIENT_DIR));
-		Path active = game.resolve(StoragePaths.LEGACY_CLIENT_ACTIVE_STATE_FILE);
 		Path selections = game.resolve(StoragePaths.LEGACY_CLIENT_SELECTION_FILE);
-		Files.writeString(active, """
-				{"modpackId":"abc1234","contentToken":"b2f90cbc7787346c7ab724cc916237c306bf5cb5","selectedPlatform": 7}
-				""", StandardCharsets.UTF_8);
 		Files.writeString(selections, """
 				{"DO_NOT_CHANGE_IT":1,"selections":{"abc1234":{"requestedGroups":[7],"requestedCategories":[],"excludedGroups":[],"platform":"linux"}}}
 				""", StandardCharsets.UTF_8);
 		ClientStorage storage = TestDataRoot.open(game, temporaryDirectory.resolve("data"));
 		assertEquals("", storage.activeModpackId());
-		assertFalse(Files.exists(active));
 		assertFalse(Files.exists(selections));
-		assertEquals(1, evidence(active).size());
 		assertEquals(1, evidence(selections).size());
 		ClientStorage.forget(game);
 		assertEquals("", TestDataRoot.open(game, temporaryDirectory.resolve("data")).activeModpackId());
-		assertEquals(1, evidence(active).size());
+		assertEquals(1, evidence(selections).size());
+	}
+
+	@Test
+	void legacyActiveStateThatCannotMigrateFailsAndStaysInPlace() throws Exception {
+		Path game = Files.createDirectories(temporaryDirectory.resolve("game"));
+		Files.createDirectories(game.resolve(StoragePaths.CLIENT_DIR));
+		Path active = game.resolve(StoragePaths.LEGACY_CLIENT_ACTIVE_STATE_FILE);
+		Files.writeString(active, """
+				{"modpackId":"abc1234","contentToken":"b2f90cbc7787346c7ab724cc916237c306bf5cb5","selectedPlatform": 7}
+				""", StandardCharsets.UTF_8);
+		byte[] before = Files.readAllBytes(active);
+
+		assertThrows(ConfigTools.ConfigException.class, () -> TestDataRoot.open(game, temporaryDirectory.resolve("data")));
+
+		assertTrue(Files.exists(active));
+		assertArrayEquals(before, Files.readAllBytes(active));
+		assertEquals(0, evidence(active).size());
 	}
 
 	@Test

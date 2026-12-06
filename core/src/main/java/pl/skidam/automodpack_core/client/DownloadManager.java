@@ -10,6 +10,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -105,6 +107,9 @@ public class DownloadManager implements DownloadView {
 
 	/** An in-flight platform attempt the rescue wants moved off its domain. */
 	private record Rerouted(String task, String domain, HttpFileDownloader.AttemptControl control) {}
+
+	/** Every platform body that holds a worker, so cancelling the run closes all of them instead of waiting out each request timeout. */
+	private final Set<HttpFileDownloader.AttemptControl> liveAttempts = ConcurrentHashMap.newKeySet();
 
 	public DownloadManager(long bytesToDownload, DataRootResolver.Layout dataLayout, Path stagingDirectory, FetchManager metadataFetcher, FileCache fileCache) {
 		speedometer.setExpectedBytes(bytesToDownload);
@@ -355,13 +360,17 @@ public class DownloadManager implements DownloadView {
 
 	/** One blocking platform pull behind the stored partial; the host transport is not involved. */
 	private AttemptOutcome runPlatform(QueuedDownload task, DownloadSource source, Path partial, TransferSampler sampler) throws IOException, InterruptedException {
-		task.attemptControl = new HttpFileDownloader.AttemptControl();
+		HttpFileDownloader.AttemptControl control = new HttpFileDownloader.AttemptControl();
+		task.attemptControl = control;
+		liveAttempts.add(control);
+		// A cancel that lands between the executor's check and this registration is latched here, so the body cannot open unclosed.
+		if (cancelled) control.cancel();
 		try {
 			// A request stops at a tile the other side already filled, so one attempt can be several requests.
 			while (true) {
 				long offset = PartialResume.nextByte(partial, task.fileSize);
 				if (offset >= task.fileSize || PartialResume.complete(partial, task.fileSize)) return AttemptOutcome.COMPLETED;
-				httpDownloader.download(source, partial, task.fileSize, offset, sampler.progressHook(), sampler.rateFuseFloor, task.attemptControl);
+				httpDownloader.download(source, partial, task.fileSize, offset, sampler.progressHook(), sampler.rateFuseFloor, control);
 			}
 		} catch (HttpFileDownloader.ReroutedAttemptException rerouted) {
 			// A slow domain is not a broken one: this cancel was the rescue's own verdict, charged to nobody.
@@ -386,6 +395,7 @@ public class DownloadManager implements DownloadView {
 			}
 			return AttemptOutcome.FAILED;
 		} finally {
+			liveAttempts.remove(control);
 			task.attemptControl = null;
 			// Every byte that arrived is real bandwidth data for the path it actually travelled, whatever happened.
 			sampler.flush();
@@ -504,14 +514,19 @@ public class DownloadManager implements DownloadView {
 	}
 
 	private void giveUp(QueuedDownload task) {
-		failedFiles.incrementAndGet();
-		LOGGER.error("Permanently failed to download {} ({})", task.name, task.lastFailureCategory);
-		ObjectBatch.deletePartial(task);
 		try {
-			task.failureCallback.accept(task.lastFailureCategory);
+			recordGiveUp(task);
 		} finally {
 			semaphore.release();
 		}
+	}
+
+	/** Charges the task as failed without touching the join permit: a flush failure already holds the permit it would release. */
+	private void recordGiveUp(QueuedDownload task) {
+		failedFiles.incrementAndGet();
+		LOGGER.error("Permanently failed to download {} ({})", task.name, task.lastFailureCategory);
+		ObjectBatch.deletePartial(task);
+		task.failureCallback.accept(task.lastFailureCategory);
 	}
 
 	/**
@@ -536,7 +551,7 @@ public class DownloadManager implements DownloadView {
 		for (QueuedDownload task : batch.flush()) {
 			acquiredFiles.updateAndGet(count -> Math.max(0, count - 1));
 			downloadedCount.updateAndGet(count -> Math.max(0, count - 1));
-			giveUp(task);
+			recordGiveUp(task);
 		}
 	}
 
@@ -568,17 +583,22 @@ public class DownloadManager implements DownloadView {
 
 	public void cancelAllAndShutdown() {
 		cancelled = true;
+		for (HttpFileDownloader.AttemptControl control : liveAttempts) control.cancel();
 		batch.close();
 		if (transport != null) transport.abortTransfers();
 		synchronized (this) {
 			LOGGER.info("Cancelling the download run: {} queued, {} in-flight", queue.queuedCount(), queue.inFlightCount());
 			queue.clearQueued();
 		}
-		// Slice directories outlive the run on purpose, so the next click resumes; a task winds down at its own request timeout.
+		// Slice directories outlive the run on purpose, so the next click resumes; live platform bodies were closed above.
 		semaphore.release(totalFilesAdded);
 		downloadedCount.set(0);
 		downloadExecutor.shutdown();
 		hostExecutor.shutdown();
+	}
+
+	int availablePermits() {
+		return semaphore.availablePermits();
 	}
 
 	@Override

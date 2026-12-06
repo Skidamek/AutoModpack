@@ -1,10 +1,14 @@
 package pl.skidam.automodpack_core.storage;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.DirectoryStream;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -104,21 +108,31 @@ public final class StorageLeftovers {
 	}
 
 	private static long sizeOf(Path entry) {
-		try (var paths = Files.walk(entry)) {
-			return paths.filter(Files::isRegularFile).mapToLong(path -> {
-				try {
-					return Files.size(path);
-				} catch (IOException e) {
-					return 0;
-				}
-			}).sum();
-		} catch (IOException e) {
+		SizeCounter counter = new SizeCounter();
+		try {
+			Files.walkFileTree(entry, counter);
+		} catch (IOException | UncheckedIOException e) {
 			// the name in the warning still carries the point
-			return 0;
 		}
+		return counter.bytes;
 	}
 
 	private static String name(Path entry) {
 		return entry.getFileName().toString();
+	}
+
+	private static final class SizeCounter extends SimpleFileVisitor<Path> {
+		long bytes;
+
+		@Override
+		public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+			bytes += attributes.size();
+			return FileVisitResult.CONTINUE;
+		}
+
+		@Override
+		public FileVisitResult visitFileFailed(Path file, IOException e) {
+			return FileVisitResult.CONTINUE;
+		}
 	}
 }

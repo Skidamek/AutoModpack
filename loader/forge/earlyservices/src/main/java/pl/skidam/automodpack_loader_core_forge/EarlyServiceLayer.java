@@ -91,7 +91,10 @@ public final class EarlyServiceLayer {
 				}
 			}
 		} catch (Throwable t) {
-			LOGGER.warn("[AutoModpack] Could not read the loader's early-service list; using the built-in fallback ({}: {})", t.getClass().getName(), t.getMessage());
+			// Optional probe: the SERVICES field exists on 1.20.1+ only, so its absence on an older
+			// loader is expected and the built-in list is a correct fallback, not a degraded boot.
+			LOGGER.warn("[AutoModpack] Could not read the loader's early-service list (not present on this version); using the built-in fallback ({}: {})", t.getClass().getName(),
+					t.getMessage());
 			excluded.add(CANDIDATE_LOCATOR_SERVICE);
 			excluded.add(TRANSFORMATION_SERVICE);
 		}
@@ -163,7 +166,8 @@ public final class EarlyServiceLayer {
 						ModLauncherEarlyServiceBridge.addTransformationService(jar, service);
 						LOGGER.debug("[AutoModpack] Instantiated in-place transformation service {} ({})", impl, jar.getFileName());
 					} catch (Throwable t) {
-						LOGGER.error("[AutoModpack] Failed to instantiate in-place transformation service {} from {}", impl, jar.getFileName(), t);
+						throw new IllegalStateException("[AutoModpack] Failed to instantiate in-place transformation service " + impl + " from " + jar.getFileName()
+								+ "; refusing to continue with the mod silently missing", t);
 					}
 				}
 			}
@@ -296,7 +300,10 @@ public final class EarlyServiceLayer {
 				try {
 					scanMods = locator.getClass().getMethod("scanMods", Iterable.class);
 				} catch (NoSuchMethodException e) {
-					continue; // candidate-only IModLocator: nothing to run in the dependency pass
+					// Optional hook: a candidate-only IModLocator has no scanMods(Iterable), so FML runs
+					// nothing for it in the dependency pass either; skipping it is correct, not a failure.
+					LOGGER.debug("[AutoModpack] Candidate locator {} from {} declares no scanMods(Iterable), nothing to run in the dependency pass", impl, jar.getFileName());
+					continue;
 				} catch (Throwable t) {
 					throw new IllegalStateException("[AutoModpack] Dependency locator " + impl + " from " + jar.getFileName() + " failed; refusing to continue with the mod silently missing", t);
 				}

@@ -47,7 +47,7 @@ public class HolepunchSocket extends Socket {
 		bind(connection, true);
 	}
 
-	private void bind(HolepunchConnection connection, boolean throwWhenClosed) {
+	private synchronized void bind(HolepunchConnection connection, boolean throwWhenClosed) {
 		Objects.requireNonNull(connection, "connection");
 		if (closed) {
 			connection.close();

@@ -60,7 +60,7 @@ final class UpdateSession {
 	private final Set<String> reservedObjectHashes = new TreeSet<>();
 	private final Map<ModpackJsons.ModpackContentFields.ModpackContentItem, DownloadManager.FailureCategory> failed = new ConcurrentHashMap<>();
 	private volatile FetchManager sourceFetchManager;
-	private DownloadManager downloadManager;
+	private volatile DownloadManager downloadManager;
 
 	UpdateSession(ClientStorage storage, Supplier<SelectedModpackTarget> selectedTarget, TransferSession transferSession, AtomicBoolean playerCancelled, Supplier<String> modpackName,
 			Runnable onPlayerCancel, String waitingMusicSha1, ModpackLoaderService loader) {
@@ -92,7 +92,7 @@ final class UpdateSession {
 		platformCache.close();
 	}
 
-	void release() {
+	synchronized void release() {
 		if (reservedObjectHashes.isEmpty()) return;
 		reservedObjectHashes.clear();
 		try {
@@ -157,7 +157,7 @@ final class UpdateSession {
 		WorkStatus.phase(WorkStatus.Phase.PREPARING);
 	}
 
-	private void reserveObjects(Set<String> hashes) throws IOException {
+	private synchronized void reserveObjects(Set<String> hashes) throws IOException {
 		reservedObjectHashes.addAll(hashes.stream().map(hash -> hash.toLowerCase(Locale.ROOT)).toList());
 		ClientObjectStore.publishOwnership(storage, Set.copyOf(reservedObjectHashes));
 	}

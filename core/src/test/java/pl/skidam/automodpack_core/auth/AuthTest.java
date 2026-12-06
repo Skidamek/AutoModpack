@@ -249,6 +249,19 @@ class AuthTest {
 	}
 
 	@Test
+	void unknownSecretsShareOneDocumentReloadAndFreshSavesStayImmediate(@TempDir Path directory) {
+		SecretsStore.SecretsCache store = new SecretsStore.SecretsCache(directory.resolve("secrets.json"));
+		for (int i = 0; i < 1000; i++) assertNull(store.bySecret("bogus-" + i));
+		assertTrue(store.documentReads() <= 2, "1000 unknown secrets caused " + store.documentReads() + " document reads");
+		String secret = Secrets.generateSecret().secret();
+		String player = UUID.randomUUID().toString();
+		store.save(player, new Secrets.Secret(secret, now()), "alice");
+		IssuedSecret issued = store.bySecret(secret);
+		assertNotNull(issued, "a secret saved by this process is visible without waiting for the reload window");
+		assertEquals(player, issued.playerId());
+	}
+
+	@Test
 	void provisioningSecretBypassesPlayerLookupAndRevokesWhenItsFileIsDeleted() throws Exception {
 		ServerConfigStore.current().validateSecrets = true;
 		Secrets.Secret seeded = Secrets.generateSecret();

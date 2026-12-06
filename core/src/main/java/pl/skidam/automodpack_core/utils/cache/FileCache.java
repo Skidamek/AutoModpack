@@ -278,10 +278,11 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 
 	public String getOrComputeMurmur(Path file) throws IOException {
 		Path absPath = file.toAbsolutePath().normalize();
-		resolve(absPath, statSnapshot(absPath), Policy.WORKTREE);
+		StatSnapshot snapshot = statSnapshot(absPath);
+		resolve(absPath, snapshot, Policy.WORKTREE);
 		String pathKey = absPath.toString();
 		synchronized (lock(pathKey)) {
-			FileFingerprint fingerprint = statSnapshot(absPath).fingerprint();
+			FileFingerprint fingerprint = snapshot.fingerprint();
 			CachedFile cached = readRecord(pathKey);
 			if (!statsMatch(cached, fingerprint)) throw new IOException("Cannot obtain a stable hash record for murmur: " + absPath);
 			if (cached.murmur() != null) return cached.murmur();
