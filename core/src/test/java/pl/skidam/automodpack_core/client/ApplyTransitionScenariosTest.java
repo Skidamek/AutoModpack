@@ -18,7 +18,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
-import pl.skidam.automodpack_core.Environment;
+import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 
 /**

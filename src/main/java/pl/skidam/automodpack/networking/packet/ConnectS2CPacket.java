@@ -25,17 +25,17 @@ import pl.skidam.automodpack.networking.LoginChannel;
 import pl.skidam.automodpack.networking.content.HandshakePacket;
 import pl.skidam.automodpack.networking.content.LoginUpdateResponse;
 import pl.skidam.automodpack.networking.server.ServerLoginNetworkAddon;
-import pl.skidam.automodpack_core.Environment;
-import pl.skidam.automodpack_core.Hosting;
 import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.auth.SecretsStore;
 import pl.skidam.automodpack_core.config.ConfigUtils;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
-import pl.skidam.automodpack_core.config.WireJsons;
-import pl.skidam.automodpack_core.loader.LoaderManagerService;
+import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.env.ModPlatform;
+import pl.skidam.automodpack_core.host.Hosting;
 import pl.skidam.automodpack_core.modpack.PackAbsence;
-import pl.skidam.automodpack_core.protocol.ModpackConnectionMode;
+import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.ServerHolepunchBridge;
+import pl.skidam.automodpack_core.protocol.WireJsons;
 import pl.skidam.automodpack_core.protocol.netty.NettyServer;
 
 public class ConnectS2CPacket {
@@ -221,7 +221,7 @@ public class ConnectS2CPacket {
 	}
 
 	private static boolean knownLoader(String loader) {
-		for (LoaderManagerService.ModPlatform type : LoaderManagerService.ModPlatform.values())
+		for (ModPlatform type : ModPlatform.values())
 			if (type.name().toLowerCase(Locale.ROOT).equals(loader.toLowerCase(Locale.ROOT))) return true;
 		return Environment.current().loader() != null && Environment.current().loader().equalsIgnoreCase(loader);
 	}

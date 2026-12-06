@@ -13,8 +13,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 
-import pl.skidam.automodpack_core.utils.FetchCache;
-
 /**
  * Whether a CA-vouched leaf was revoked, from the CRL its http distribution point names. {@link FetchCache} races http
  * and https and stops waiting at {@link #DEADLINE}; a revocation that lands after a good verdict ends the session

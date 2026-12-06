@@ -8,16 +8,16 @@ import java.util.List;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.auth.ConnectionStore;
-import pl.skidam.automodpack_core.config.ClientStorageJsons;
-import pl.skidam.automodpack_core.config.ConnectionJsons;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.group.ClientSelectionStore;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
+import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.update.ClientStorageJsons;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
-import pl.skidam.automodpack_core.utils.AddressHelpers;
 
 /**
  * The installed packs this client can see, and why it cannot read them when it cannot. A pack is listed when the

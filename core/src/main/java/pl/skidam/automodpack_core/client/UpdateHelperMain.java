@@ -15,9 +15,10 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 
+import pl.skidam.automodpack_core.env.EnvironmentType;
+import pl.skidam.automodpack_core.fs.JarUtils;
 import pl.skidam.automodpack_core.identity.Identity;
 import pl.skidam.automodpack_core.loader.JarFacts;
-import pl.skidam.automodpack_core.loader.LoaderManagerService;
 import pl.skidam.automodpack_core.protocol.Trust;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.GameDirectory;
@@ -25,7 +26,6 @@ import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.SelfUpdateSwap;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
-import pl.skidam.automodpack_core.utils.JarUtils;
 
 public final class UpdateHelperMain {
 	private static final DateTimeFormatter TIMESTAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withLocale(Locale.ROOT);
@@ -77,12 +77,12 @@ public final class UpdateHelperMain {
 		if (arguments.length < 1 || arguments.length > 3) throw new IOException("Expected parent PID, optional environment, and optional parent start epoch milli");
 		long parentPid = Long.parseLong(arguments[0]);
 		if (parentPid <= 0 || parentPid == ProcessHandle.current().pid()) throw new IOException("Invalid parent PID");
-		LoaderManagerService.EnvironmentType environment = environment(arguments);
+		EnvironmentType environment = environment(arguments);
 		Long parentStartEpochMilli = parentStartEpochMilli(arguments);
 
 		Trust.start();
 		Path gameDirectory = GameDirectory.current();
-		DataRootResolver.Location dataLocation = DataRootResolver.resolve(gameDirectory, environment == LoaderManagerService.EnvironmentType.SERVER);
+		DataRootResolver.Location dataLocation = DataRootResolver.resolve(gameDirectory, environment == EnvironmentType.SERVER);
 		logStart(parentPid, environment, gameDirectory, dataLocation);
 		Path helperDirectory = gameDirectory.resolve(HELPER_PRESENCE_FILE).toAbsolutePath().normalize().getParent();
 		Files.createDirectories(helperDirectory);
@@ -193,10 +193,10 @@ public final class UpdateHelperMain {
 	 * same root the planner planned into. Blank when the launcher did not know its role either; those processes share
 	 * the roleless client selection anyway.
 	 */
-	private static LoaderManagerService.EnvironmentType environment(String[] arguments) throws IOException {
+	private static EnvironmentType environment(String[] arguments) throws IOException {
 		if (arguments.length < 2 || arguments[1].isBlank()) return null;
 		try {
-			return LoaderManagerService.EnvironmentType.valueOf(arguments[1]);
+			return EnvironmentType.valueOf(arguments[1]);
 		} catch (IllegalArgumentException e) {
 			throw new IOException("Unknown launcher environment: " + arguments[1]);
 		}
@@ -211,7 +211,7 @@ public final class UpdateHelperMain {
 	}
 
 	/** One receipt line so the helper log identifies its run: version, parent, role, and the roots it recovers through. */
-	private static void logStart(long parentPid, LoaderManagerService.EnvironmentType environment, Path gameDirectory, DataRootResolver.Location dataLocation) {
+	private static void logStart(long parentPid, EnvironmentType environment, Path gameDirectory, DataRootResolver.Location dataLocation) {
 		String version = "unknown";
 		Path helperJar = null;
 		try {

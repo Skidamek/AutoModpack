@@ -23,9 +23,10 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.CheckboxWidget;
 import pl.skidam.automodpack.client.ui.widget.ListControlButton;
 import pl.skidam.automodpack_core.change.ChangeSet;
-import pl.skidam.automodpack_core.client.Changelogs;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
+import pl.skidam.automodpack_core.screen.ActionAreaLayout;
+import pl.skidam.automodpack_core.screen.Changelogs;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
@@ -34,7 +35,6 @@ import pl.skidam.automodpack_core.screen.PreviewPayload;
 import pl.skidam.automodpack_core.screen.ReviewConsent;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.update.UpdatePreview;
-import pl.skidam.automodpack_core.utils.ActionAreaLayout;
 
 /** A concise confirmation screen. Detailed file changes open in the shared browser. */
 public final class UpdatePreviewScreen extends VersionedScreen {

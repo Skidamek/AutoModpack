@@ -21,13 +21,13 @@ import java.util.function.IntConsumer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import pl.skidam.automodpack_core.net.DownloadSource;
+import pl.skidam.automodpack_core.net.RateFuse;
+import pl.skidam.automodpack_core.protocol.HttpClientPool;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.protocol.StaleRangeException;
 import pl.skidam.automodpack_core.protocol.WireCodec;
-import pl.skidam.automodpack_core.utils.DownloadSource;
-import pl.skidam.automodpack_core.utils.HttpClientPool;
-import pl.skidam.automodpack_core.utils.RateFuse;
 import pl.skidam.automodpack_core.utils.Threads;
 
 public class HttpFileDownloader {

@@ -9,7 +9,7 @@ import io.netty.channel.Channel;
 
 import pl.skidam.automodpack.init.Common;
 import pl.skidam.automodpack_core.AutoModpack;
-import pl.skidam.automodpack_core.Hosting;
+import pl.skidam.automodpack_core.host.Hosting;
 import pl.skidam.automodpack_core.protocol.ServerHolepunchBridge;
 import pl.skidam.automodpack_core.protocol.netty.NettyServer;
 import pl.skidam.automodpack_core.protocol.netty.handler.AmmhGateHandler;

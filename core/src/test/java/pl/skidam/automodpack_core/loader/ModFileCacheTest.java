@@ -23,7 +23,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.utils.cache.FileCache;
+import pl.skidam.automodpack_core.fs.cache.FileCache;
 
 /** How the mod file cache remembers a previous verdict by content instead of by path. */
 class ModFileCacheTest {

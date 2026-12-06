@@ -15,7 +15,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import pl.skidam.automodpack_core.loader.NestedConflicts.Candidate;
 import pl.skidam.automodpack_core.loader.NestedConflicts.Collider;
 import pl.skidam.automodpack_core.loader.NestedConflicts.StandardRoot;
-import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
+import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 
 /** What nested mods conflict: which nested jars a pack root copies, drags or suppresses, and which id is reserved. */
 class NestedConflictsTest {

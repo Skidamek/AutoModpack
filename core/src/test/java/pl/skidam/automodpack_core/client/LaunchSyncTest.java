@@ -35,13 +35,15 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
-import pl.skidam.automodpack_core.Environment;
 import pl.skidam.automodpack_core.TestEnvironment;
-import pl.skidam.automodpack_core.config.ConnectionJsons;
-import pl.skidam.automodpack_core.config.ModpackJsons;
+import pl.skidam.automodpack_core.auth.ConnectionJsons;
+import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.fs.ImmutableFiles;
+import pl.skidam.automodpack_core.fs.cache.FileCache;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.loader.ModpackLoadRequest;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
+import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
@@ -50,9 +52,10 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
+import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.DocumentFetch;
-import pl.skidam.automodpack_core.protocol.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.PackTransport;
+import pl.skidam.automodpack_core.screen.Changelogs;
 import pl.skidam.automodpack_core.screen.DownloadView;
 import pl.skidam.automodpack_core.screen.PreviewPayload;
 import pl.skidam.automodpack_core.screen.Prompt;
@@ -60,6 +63,7 @@ import pl.skidam.automodpack_core.screen.ReviewConsent;
 import pl.skidam.automodpack_core.screen.ReviewPayload;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.screen.ScreenService;
+import pl.skidam.automodpack_core.screen.UpdateType;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
@@ -68,8 +72,6 @@ import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.update.RestartDemand;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.utils.HashUtils;
-import pl.skidam.automodpack_core.utils.ImmutableFiles;
-import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /**
  * The launch and join decision tables plus the in-game review surface: the real engine decides every input, the plan

@@ -24,18 +24,17 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.config.ClientStorageJsons;
-import pl.skidam.automodpack_core.config.ConfigTools;
-import pl.skidam.automodpack_core.config.ModpackJsons;
-import pl.skidam.automodpack_core.config.Rc7ClientSelectionMigration;
+import pl.skidam.automodpack_core.fs.DurableFiles;
+import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.json.Durable;
+import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.group.CategoryPickMode;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
+import pl.skidam.automodpack_core.modpack.group.LegacyGroupSelectionMigration;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
-import pl.skidam.automodpack_core.utils.Durable;
-import pl.skidam.automodpack_core.utils.DurableFiles;
 
 /** {@code state.json} and {@code runtime.json} own every unique client section; sidecars migrate once and never overwrite newer state. */
 class StateFilesTest {
@@ -203,7 +202,7 @@ class StateFilesTest {
 	void readsTheActiveStateV5Rc7LeftBehind() throws Exception {
 		Path stateFile = temporaryDirectory.resolve("active-state.json");
 		Files.writeString(stateFile, RC7_ACTIVE_STATE, StandardCharsets.UTF_8);
-		Rc7ClientSelectionMigration.migrateActiveState(stateFile, new Rc7ClientSelectionMigration.PolicyLookup() {
+		LegacyGroupSelectionMigration.migrateActiveState(stateFile, new LegacyGroupSelectionMigration.PolicyLookup() {
 			@Override
 			public GroupManifest generation(String modpackId, String contentToken) {
 				throw new AssertionError("The pointer embeds its catalogue");

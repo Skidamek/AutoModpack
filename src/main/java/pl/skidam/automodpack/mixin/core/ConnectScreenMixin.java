@@ -15,8 +15,8 @@ import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 
 import pl.skidam.automodpack.networking.ModPackets;
-import pl.skidam.automodpack_core.auth.ServerAddressPin;
-import pl.skidam.automodpack_core.utils.AddressHelpers;
+import pl.skidam.automodpack_core.protocol.ServerAddressPin;
+import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.client.CertificateTrustStore;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;

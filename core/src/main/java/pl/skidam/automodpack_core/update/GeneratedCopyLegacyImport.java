@@ -8,14 +8,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 
-import pl.skidam.automodpack_core.config.ClientStorageJsons;
+import pl.skidam.automodpack_core.fs.FileTrees;
+import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.modpack.ModpackId;
-import pl.skidam.automodpack_core.modpack.group.LogicalPath;
-import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
+import pl.skidam.automodpack_core.storage.LogicalPath;
+import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.storage.StoragePaths;
-import pl.skidam.automodpack_core.utils.Durable;
-import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**

@@ -18,7 +18,7 @@ import java.util.zip.ZipOutputStream;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
-import pl.skidam.automodpack_core.config.ConfigTools;
+import pl.skidam.automodpack_core.json.ConfigTools;
 
 /**
  * Writes the single generated dependency bundle jar: one loader-visible root carrying the selected jars as nested

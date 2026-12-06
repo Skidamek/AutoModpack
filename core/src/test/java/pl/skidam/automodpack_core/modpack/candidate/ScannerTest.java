@@ -37,9 +37,11 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 
-import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
+import pl.skidam.automodpack_core.fs.cache.FileCache;
+import pl.skidam.automodpack_core.host.ModpackCandidateScanner;
 import pl.skidam.automodpack_core.identity.Identity;
+import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.generation.ContentTree;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
@@ -53,7 +55,6 @@ import pl.skidam.automodpack_core.platforms.PlatformCache;
 import pl.skidam.automodpack_core.platforms.PlatformSideVerdicts;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.utils.HashUtils;
-import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /** Candidate scanning rules, glob path rules, content-tree tokens, and the canonical digest encoder. */
 

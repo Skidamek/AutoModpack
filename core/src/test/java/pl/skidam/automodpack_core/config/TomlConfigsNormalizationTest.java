@@ -11,6 +11,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 import pl.skidam.automodpack_core.config.ServerConfigJsons.ServerConfigFieldsV3;
+import pl.skidam.automodpack_core.json.ConfigTools;
 
 /** Server config rule normalization: posted path prefixes, own-group stripping, and null declarations. */
 

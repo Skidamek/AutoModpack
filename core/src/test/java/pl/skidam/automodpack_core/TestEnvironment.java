@@ -2,8 +2,9 @@ package pl.skidam.automodpack_core;
 
 import java.nio.file.Path;
 
-import pl.skidam.automodpack_core.loader.LoaderManagerService.EnvironmentType;
-import pl.skidam.automodpack_core.loader.LoaderManagerService.ModPlatform;
+import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.env.EnvironmentType;
+import pl.skidam.automodpack_core.env.ModPlatform;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 
 /** Installs a process environment for a test; no loader exists there, so the side stays unknown unless the test asks for one. */

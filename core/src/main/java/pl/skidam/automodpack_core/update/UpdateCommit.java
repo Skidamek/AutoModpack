@@ -27,26 +27,26 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
-import pl.skidam.automodpack_core.config.ConfigTools;
-import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.config.TomlConfigs;
+import pl.skidam.automodpack_core.fs.FileIntegrity;
+import pl.skidam.automodpack_core.fs.FileTrees;
+import pl.skidam.automodpack_core.fs.ForceProfile;
+import pl.skidam.automodpack_core.fs.ValidatedSources;
+import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
+import pl.skidam.automodpack_core.fs.WindowsLockProbe;
+import pl.skidam.automodpack_core.fs.cache.FileCache;
+import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
-import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
+import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
+import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.update.UpdateTransactionValidator.MutableInputDrift;
 import pl.skidam.automodpack_core.utils.BoundedFanOut;
-import pl.skidam.automodpack_core.utils.FileIntegrity;
-import pl.skidam.automodpack_core.utils.FileTrees;
-import pl.skidam.automodpack_core.utils.ForceProfile;
 import pl.skidam.automodpack_core.utils.HashUtils;
-import pl.skidam.automodpack_core.utils.ValidatedSources;
-import pl.skidam.automodpack_core.utils.VerifiedFileTransfer;
-import pl.skidam.automodpack_core.utils.WindowsLockProbe;
 import pl.skidam.automodpack_core.utils.WorkStatus;
-import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /**
  * The one durable client commit module: applies a reviewed plan or replays the persisted journal. Every apply persists

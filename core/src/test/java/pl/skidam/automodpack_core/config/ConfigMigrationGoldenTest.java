@@ -19,7 +19,7 @@ import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
 import pl.skidam.automodpack_core.config.ServerConfigJsons.ServerConfigFieldsV3;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.ServerSideModExclusion;
-import pl.skidam.automodpack_core.protocol.ModpackConnectionMode;
+import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 
 /**
  * Pins every shipped legacy config shape to the exact canonical TOML it migrates into and to the normalized model that

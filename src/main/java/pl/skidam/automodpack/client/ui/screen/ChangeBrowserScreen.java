@@ -37,14 +37,14 @@ import pl.skidam.automodpack.client.ui.widget.DropdownWidget;
 import pl.skidam.automodpack_core.change.ChangeBrowserProjection;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.change.PlatformReferences;
+import pl.skidam.automodpack_core.fs.JarUtils;
 import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.ModFileCache;
+import pl.skidam.automodpack_core.net.UriOpener;
 import pl.skidam.automodpack_core.platforms.PlatformCache;
+import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.update.ClientStorage;
-import pl.skidam.automodpack_core.utils.ActionAreaLayout;
-import pl.skidam.automodpack_core.utils.JarUtils;
-import pl.skidam.automodpack_core.utils.UriOpener;
 
 /** Shared vanilla-style file browser used for catalogues, generation diffs, previews, and the instance timeline. */
 public class ChangeBrowserScreen extends VersionedScreen {

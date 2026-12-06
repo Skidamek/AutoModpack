@@ -20,18 +20,17 @@ import java.util.stream.Stream;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
-import pl.skidam.automodpack_core.config.ClientStorageJsons;
 import pl.skidam.automodpack_core.config.TomlConfigs;
+import pl.skidam.automodpack_core.fs.FileIntegrity;
+import pl.skidam.automodpack_core.fs.FileTrees;
+import pl.skidam.automodpack_core.fs.cache.FileCache;
 import pl.skidam.automodpack_core.modpack.generation.ContentRef;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
-import pl.skidam.automodpack_core.modpack.group.LogicalPath;
-import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
+import pl.skidam.automodpack_core.storage.LogicalPath;
+import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
-import pl.skidam.automodpack_core.utils.FileIntegrity;
-import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.HashUtils;
-import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /**
  * Offline integrity inspection and repair for the active, locally installed generation.

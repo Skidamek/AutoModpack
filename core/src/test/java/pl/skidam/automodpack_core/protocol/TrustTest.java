@@ -75,7 +75,6 @@ import org.junit.jupiter.api.io.TempDir;
 import com.sun.net.httpserver.HttpServer;
 
 import pl.skidam.automodpack_core.protocol.LeafRevocation.Status;
-import pl.skidam.automodpack_core.utils.FetchCache;
 
 /** OneCRL, the leaf CRL check, revocation over the trust ladder, the wire codecs, and TLS record camouflage. */
 class TrustTest {

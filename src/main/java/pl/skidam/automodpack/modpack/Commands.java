@@ -14,7 +14,7 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.util.Util;
 
 import pl.skidam.automodpack.init.Common;
-import pl.skidam.automodpack_core.modpack.host.HostCommands;
+import pl.skidam.automodpack_core.host.HostCommands;
 
 import static net.minecraft.commands.Commands.argument;
 import static net.minecraft.commands.Commands.literal;

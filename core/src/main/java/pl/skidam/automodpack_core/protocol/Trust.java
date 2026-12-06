@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.net.ssl.X509ExtendedTrustManager;
 
-import pl.skidam.automodpack_core.utils.JarUtils;
+import pl.skidam.automodpack_core.fs.JarUtils;
 
 /**
  * The handle on the trust boundary, loaded from this jar under the platform loader: no game, loader or mod class

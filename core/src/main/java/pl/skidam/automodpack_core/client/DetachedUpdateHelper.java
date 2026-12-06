@@ -26,10 +26,10 @@ import org.apache.logging.log4j.core.LoggerContext;
 
 import com.google.gson.Gson;
 
-import pl.skidam.automodpack_core.Environment;
+import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.fs.WindowsLockProbe;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.GameDirectory;
-import pl.skidam.automodpack_core.utils.WindowsLockProbe;
 
 public final class DetachedUpdateHelper {
 	private static final Logger LOGGER = LogManager.getLogger(DetachedUpdateHelper.class);

@@ -28,17 +28,19 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
-import pl.skidam.automodpack_core.config.ConfigTools;
-import pl.skidam.automodpack_core.config.ModpackJsons;
-import pl.skidam.automodpack_core.config.Rc7ClientSelectionMigration;
-import pl.skidam.automodpack_core.config.SelectionJsons;
-import pl.skidam.automodpack_core.loader.LoaderManagerService.EnvironmentType;
+import pl.skidam.automodpack_core.env.EnvironmentType;
+import pl.skidam.automodpack_core.host.HostRole;
+import pl.skidam.automodpack_core.host.HostSource;
+import pl.skidam.automodpack_core.host.HostSourcePolicy;
+import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.PackAbsence;
+import pl.skidam.automodpack_core.modpack.SelectionJsons;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
-import pl.skidam.automodpack_core.modpack.host.HostRole;
-import pl.skidam.automodpack_core.modpack.host.HostSource;
-import pl.skidam.automodpack_core.modpack.host.HostSourcePolicy;
+import pl.skidam.automodpack_core.storage.LogicalPath;
+import pl.skidam.automodpack_core.storage.ModpackContentType;
+import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 
 /** Group catalogue rules: validation, selection resolution, composition, path policy, persistence, and host-source choice. */
 
@@ -863,7 +865,7 @@ class GroupRulesTest {
 		Files.writeString(temporaryDirectory.resolve("active-state.json"), """
 				{"modpackId": "abc1234", "selection": {"enabled": ["old-applied"], "disabled": ["applied-off"], "platform": "linux"}}
 				""", StandardCharsets.UTF_8);
-		Rc7ClientSelectionMigration.migrateClientSelections(path, policyLookup());
+		LegacyGroupSelectionMigration.migrateClientSelections(path, policyLookup());
 		ClientSelectionStore store = new ClientSelectionStore(path);
 		SelectionIntent intent = store.get("abc1234").orElseThrow();
 		assertEquals(Set.of("alpha", "zeta", "category-member"), intent.enabled());
@@ -891,10 +893,10 @@ class GroupRulesTest {
 		}
 	}
 
-	private static Rc7ClientSelectionMigration.PolicyLookup policyLookup() {
+	private static LegacyGroupSelectionMigration.PolicyLookup policyLookup() {
 		GroupManifest manifest = new GroupManifest("abc1234", "Test Pack", "", "fabric", "", "1.21.1", Map.of("visuals", new GroupManifest.Category("Visuals", "", CategoryPickMode.ANY)),
 				Map.of("category-member", new GroupManifest.Group("Member", "", "visuals", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of())));
-		return new Rc7ClientSelectionMigration.PolicyLookup() {
+		return new LegacyGroupSelectionMigration.PolicyLookup() {
 			@Override
 			public GroupManifest generation(String modpackId, String contentToken) {
 				return manifest;

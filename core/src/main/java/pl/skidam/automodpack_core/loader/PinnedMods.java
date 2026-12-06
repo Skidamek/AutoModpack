@@ -7,7 +7,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.TreeSet;
 
-import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
+import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 
 /**
  * Instance-wide client pins: listed mod ids that are present in live {@code mods/} stay there,

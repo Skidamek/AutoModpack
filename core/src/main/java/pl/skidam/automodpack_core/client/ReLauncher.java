@@ -1,14 +1,16 @@
 package pl.skidam.automodpack_core.client;
 
 import java.awt.*;
+import java.awt.GraphicsEnvironment;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.Environment;
 import pl.skidam.automodpack_core.client.compat.crashassistant.ProcessSignalIO;
-import pl.skidam.automodpack_core.screen.RestartWindowText;
+import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.screen.Changelogs;
 import pl.skidam.automodpack_core.screen.ScreenManager;
+import pl.skidam.automodpack_core.screen.UpdateType;
 
 public class ReLauncher {
 	private static final Logger LOGGER = LogManager.getLogger(ReLauncher.class);
@@ -51,7 +53,7 @@ public class ReLauncher {
 		} else if (Environment.isPrelaunching()) {
 			ProcessSignalIO.post("normal_stop"); // let crash assistant know
 			if (isHeadless) LOGGER.info("Please restart the game to apply updates!");
-			else ScreenManager.preloadRestart(PreloadText.withErrors(text != null ? text : PreloadText.restart(updateType), PreloadErrors.recorded()));
+			else if (!GraphicsEnvironment.isHeadless()) new Gui().open(PreloadText.withErrors(text != null ? text : PreloadText.restart(updateType), PreloadErrors.recorded()));
 			System.exit(0);
 		}
 	}

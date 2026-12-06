@@ -26,9 +26,9 @@ import org.junit.jupiter.api.io.TempDir;
 import com.google.gson.JsonObject;
 import com.sun.net.httpserver.HttpServer;
 
+import pl.skidam.automodpack_core.net.DownloadSource;
 import pl.skidam.automodpack_core.platforms.CurseForgeAPI.TrustedEndpoint;
 import pl.skidam.automodpack_core.protocol.NetUtils;
-import pl.skidam.automodpack_core.utils.DownloadSource;
 
 /** Both platform APIs over one scripted HTTP fixture, the platform cache, and the fetch manager's fan-out. */
 class PlatformTest {

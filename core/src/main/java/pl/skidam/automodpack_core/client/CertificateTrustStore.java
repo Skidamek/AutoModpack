@@ -4,13 +4,13 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.util.Objects;
 
+import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.auth.OriginTrustStore;
-import pl.skidam.automodpack_core.config.ConfigTools;
-import pl.skidam.automodpack_core.config.ConnectionJsons;
+import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.update.ClientStorage;
-import pl.skidam.automodpack_core.utils.AddressHelpers;
 
 /** Exact certificate pins owned by the original Minecraft server identity. */
 public final class CertificateTrustStore {

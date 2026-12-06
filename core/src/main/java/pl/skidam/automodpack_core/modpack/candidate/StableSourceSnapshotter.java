@@ -7,19 +7,19 @@ import java.util.Objects;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import pl.skidam.automodpack_core.fs.FileIntegrity;
+import pl.skidam.automodpack_core.fs.FileTrees;
+import pl.skidam.automodpack_core.fs.JarUtils;
+import pl.skidam.automodpack_core.fs.OsPaths;
+import pl.skidam.automodpack_core.fs.cache.FileCache;
 import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.ModEnvironment;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
-import pl.skidam.automodpack_core.modpack.group.ModpackContentType;
-import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
-import pl.skidam.automodpack_core.utils.FileIntegrity;
-import pl.skidam.automodpack_core.utils.FileTrees;
+import pl.skidam.automodpack_core.storage.ModpackContentType;
+import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.utils.HashUtils;
-import pl.skidam.automodpack_core.utils.JarUtils;
-import pl.skidam.automodpack_core.utils.OsPaths;
-import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 public final class StableSourceSnapshotter {
 	private static final Logger LOGGER = LogManager.getLogger(StableSourceSnapshotter.class);

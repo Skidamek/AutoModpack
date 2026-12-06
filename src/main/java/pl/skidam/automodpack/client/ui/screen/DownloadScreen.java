@@ -20,9 +20,9 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.init.Common;
 import pl.skidam.automodpack_core.client.WaitingMusic;
+import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 import pl.skidam.automodpack_core.screen.DownloadView;
 import pl.skidam.automodpack_core.update.ClientStorage;
-import pl.skidam.automodpack_core.utils.ActionAreaLayout;
 import pl.skidam.automodpack_core.utils.ByteFormat;
 import pl.skidam.automodpack_core.utils.WorkStatus;
 

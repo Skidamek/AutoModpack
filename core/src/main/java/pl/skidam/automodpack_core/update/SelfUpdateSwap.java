@@ -15,17 +15,17 @@ import java.nio.file.StandardOpenOption;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.config.StorageJsons;
-import pl.skidam.automodpack_core.modpack.group.LogicalPath;
-import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
+import pl.skidam.automodpack_core.fs.DurableFiles;
+import pl.skidam.automodpack_core.fs.FileIntegrity;
+import pl.skidam.automodpack_core.fs.FileTrees;
+import pl.skidam.automodpack_core.fs.JarUtils;
+import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
+import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
-import pl.skidam.automodpack_core.utils.Durable;
-import pl.skidam.automodpack_core.utils.DurableFiles;
-import pl.skidam.automodpack_core.utils.FileIntegrity;
-import pl.skidam.automodpack_core.utils.FileTrees;
+import pl.skidam.automodpack_core.storage.LogicalPath;
+import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
+import pl.skidam.automodpack_core.storage.StorageJsons;
 import pl.skidam.automodpack_core.utils.HashUtils;
-import pl.skidam.automodpack_core.utils.JarUtils;
-import pl.skidam.automodpack_core.utils.VerifiedFileTransfer;
 
 /**
  * The durable swap of AutoModpack's own jar in the instance's {@code mods/} directory. Instance-level state: both a

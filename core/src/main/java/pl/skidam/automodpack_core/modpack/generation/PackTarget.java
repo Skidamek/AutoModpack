@@ -1,7 +1,7 @@
 package pl.skidam.automodpack_core.modpack.generation;
 
-import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.ModpackId;
+import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** The identity of a selected pack state, carried by client plans and transactions. */

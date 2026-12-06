@@ -19,25 +19,26 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
-import pl.skidam.automodpack_core.config.ModpackJsons;
+import pl.skidam.automodpack_core.fs.JarUtils;
+import pl.skidam.automodpack_core.fs.cache.FileCache;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
-import pl.skidam.automodpack_core.modpack.group.ModpackContentType;
+import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
+import pl.skidam.automodpack_core.net.DownloadSource;
 import pl.skidam.automodpack_core.platforms.FetchManager;
 import pl.skidam.automodpack_core.platforms.PlatformCache;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.screen.ScreenManager;
+import pl.skidam.automodpack_core.screen.SourceAvailability;
 import pl.skidam.automodpack_core.screen.SourceCounts;
+import pl.skidam.automodpack_core.storage.ModpackContentType;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.utils.ByteFormat;
-import pl.skidam.automodpack_core.utils.DownloadSource;
-import pl.skidam.automodpack_core.utils.JarUtils;
 import pl.skidam.automodpack_core.utils.WorkStatus;
-import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /** The update session's acquisition: owns the platform source lookup, copies the diff's verified local sources, then downloads only the objects it names missing. */
 final class UpdateSession {

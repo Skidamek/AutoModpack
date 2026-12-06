@@ -22,7 +22,7 @@ import org.junit.jupiter.api.io.TempDir;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
-import pl.skidam.automodpack_core.config.ConfigTools;
+import pl.skidam.automodpack_core.json.ConfigTools;
 
 /** How the generated bundle is written: identical bytes, sorted stored entries and an escaped manifest. */
 class GeneratedBundleTest {

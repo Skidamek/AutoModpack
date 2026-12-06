@@ -21,21 +21,20 @@ import org.apache.logging.log4j.Logger;
 
 import com.google.gson.JsonParseException;
 
-import pl.skidam.automodpack_core.config.ClientStorageJsons;
-import pl.skidam.automodpack_core.config.ConfigTools;
-import pl.skidam.automodpack_core.config.SelectionJsons;
+import pl.skidam.automodpack_core.fs.DurableFiles;
+import pl.skidam.automodpack_core.fs.cache.FileCache;
+import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.modpack.ModpackId;
+import pl.skidam.automodpack_core.modpack.SelectionJsons;
 import pl.skidam.automodpack_core.modpack.generation.ContentTree;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
-import pl.skidam.automodpack_core.modpack.group.LogicalPath;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
+import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.StoragePaths;
-import pl.skidam.automodpack_core.utils.Durable;
-import pl.skidam.automodpack_core.utils.DurableFiles;
 import pl.skidam.automodpack_core.utils.HashUtils;
-import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /**
  * Owns the two durable client documents and the one lock both are written under:

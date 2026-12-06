@@ -15,11 +15,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Stream;
 
-import pl.skidam.automodpack_core.config.ConfigTools;
-import pl.skidam.automodpack_core.config.StorageJsons;
-import pl.skidam.automodpack_core.utils.DurableFiles;
-import pl.skidam.automodpack_core.utils.FileLocks;
-import pl.skidam.automodpack_core.utils.FileTrees;
+import pl.skidam.automodpack_core.fs.DurableFiles;
+import pl.skidam.automodpack_core.fs.FileLocks;
+import pl.skidam.automodpack_core.fs.FileTrees;
+import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** Durable, per-instance reachability receipts for the shared content-addressed store. */

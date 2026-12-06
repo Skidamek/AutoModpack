@@ -11,7 +11,7 @@ import java.util.zip.ZipFile;
 
 import com.google.gson.JsonParser;
 
-import pl.skidam.automodpack_core.utils.JarUtils;
+import pl.skidam.automodpack_core.fs.JarUtils;
 
 /**
  * Vanilla protocol numbers for the shipped versions, packed from stonecutter.properties.toml; a tilde key answers its

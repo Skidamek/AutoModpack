@@ -33,23 +33,23 @@ import io.netty.handler.timeout.IdleStateHandler;
 import io.netty.handler.traffic.GlobalTrafficShapingHandler;
 import io.netty.util.AttributeKey;
 
-import pl.skidam.automodpack_core.AutoModpack;
 import pl.skidam.automodpack_core.auth.SecretsStore;
-import pl.skidam.automodpack_core.config.GenerationJsons;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
+import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.fs.FileLocks;
+import pl.skidam.automodpack_core.modpack.ModpackContentTools;
 import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
-import pl.skidam.automodpack_core.modpack.host.HostAdvertisement;
-import pl.skidam.automodpack_core.protocol.ModpackConnectionMode;
+import pl.skidam.automodpack_core.modpack.generation.GenerationJsons;
+import pl.skidam.automodpack_core.net.ModpackConnectionMode;
+import pl.skidam.automodpack_core.protocol.HostAdvertisement;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.ServerHolepunchBridge;
 import pl.skidam.automodpack_core.protocol.netty.handler.AmmhGateHandler;
 import pl.skidam.automodpack_core.protocol.netty.handler.HttpContractHandler;
 import pl.skidam.automodpack_core.protocol.netty.handler.ProxyProtocolHandler;
-import pl.skidam.automodpack_core.utils.FileLocks;
 import pl.skidam.automodpack_core.utils.HashUtils;
-import pl.skidam.automodpack_core.utils.ModpackContentTools;
 import pl.skidam.automodpack_core.utils.Threads;
 
 public class NettyServer {
@@ -267,7 +267,7 @@ public class NettyServer {
 						ch.pipeline().addLast(IdleStateHandler.class.getSimpleName(), new IdleStateHandler(0, 0, NetUtils.HTTP_IDLE_REAP_SECONDS));
 						ch.pipeline().addLast("traffic-shaper", NettyServer.this.trafficHandler());
 						if (connectionMode == ModpackConnectionMode.MAGIC) {
-							ch.pipeline().addLast(AutoModpack.ID + "-magic-gate", new AmmhGateHandler(NettyServer.this, false));
+							ch.pipeline().addLast(Environment.MOD_ID + "-magic-gate", new AmmhGateHandler(NettyServer.this, false));
 							return;
 						}
 						installContractHandlers(ch.pipeline(), false);
@@ -294,7 +294,7 @@ public class NettyServer {
 		pipeline.channel().config().setWriteBufferWaterMark(new WriteBufferWaterMark(NetUtils.WRITE_BUFFER_LOW_WATER, NetUtils.WRITE_BUFFER_HIGH_WATER));
 		if (sslCtx != null) pipeline.addLast("tls", sslCtx.newHandler(pipeline.channel().alloc()));
 		else LOGGER.debug("TLS termination handled externally: {}", pipeline.channel().remoteAddress());
-		pipeline.addLast(AutoModpack.ID, new HttpContractHandler(this, diskReads, advertiseOnly));
+		pipeline.addLast(Environment.MOD_ID, new HttpContractHandler(this, diskReads, advertiseOnly));
 	}
 
 	private void prepareTls() throws Exception {

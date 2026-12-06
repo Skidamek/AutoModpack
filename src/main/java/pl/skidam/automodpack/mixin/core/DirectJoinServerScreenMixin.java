@@ -7,7 +7,7 @@ import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 
 import net.minecraft.client.gui.screens.DirectJoinServerScreen;
 
-import pl.skidam.automodpack_core.auth.ServerAddressPin;
+import pl.skidam.automodpack_core.protocol.ServerAddressPin;
 
 @Mixin(DirectJoinServerScreen.class)
 public abstract class DirectJoinServerScreenMixin {

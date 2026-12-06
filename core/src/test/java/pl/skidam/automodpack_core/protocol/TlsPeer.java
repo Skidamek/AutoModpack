@@ -60,7 +60,8 @@ import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 
 import io.airlift.compress.zstd.ZstdOutputStream;
 
-import pl.skidam.automodpack_core.config.ConnectionJsons;
+import pl.skidam.automodpack_core.auth.ConnectionJsons;
+import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**

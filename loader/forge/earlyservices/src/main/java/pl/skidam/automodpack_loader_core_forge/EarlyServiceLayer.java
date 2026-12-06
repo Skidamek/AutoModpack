@@ -17,7 +17,7 @@ import net.minecraftforge.forgespi.locating.IDependencyLocator;
 import net.minecraftforge.forgespi.locating.IModFile;
 import net.minecraftforge.forgespi.locating.IModLocator;
 
-import pl.skidam.automodpack_core.Environment;
+import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_loader_core_forge.mods.ModpackLoader;
 import pl.skidam.automodpack_loader_core_modlauncher.EarlyServiceBridgePlugin;
 import pl.skidam.automodpack_loader_core_modlauncher.ModLauncherEarlyServiceBridge;

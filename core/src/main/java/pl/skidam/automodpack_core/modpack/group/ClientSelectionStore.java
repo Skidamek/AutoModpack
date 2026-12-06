@@ -4,10 +4,10 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.*;
 
-import pl.skidam.automodpack_core.config.ConfigTools;
-import pl.skidam.automodpack_core.config.SelectionJsons;
+import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.modpack.ModpackId;
-import pl.skidam.automodpack_core.utils.Durable;
+import pl.skidam.automodpack_core.modpack.SelectionJsons;
 
 /** The player's sparse per-modpack group selection, written at every consent. */
 public final class ClientSelectionStore {

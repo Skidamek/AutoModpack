@@ -11,13 +11,12 @@ import java.util.function.Consumer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.config.ConnectionJsons;
+import pl.skidam.automodpack_core.fs.FileLocks;
+import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.modpack.ModpackId;
+import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
-import pl.skidam.automodpack_core.utils.AddressHelpers;
-import pl.skidam.automodpack_core.utils.Durable;
-import pl.skidam.automodpack_core.utils.FileLocks;
 
 /** Shared per-user route and client-secret state keyed by modpack identity. */
 public final class ConnectionStore {

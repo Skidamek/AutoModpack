@@ -3,7 +3,7 @@ package pl.skidam.automodpack_core.modpack.candidate;
 import java.util.*;
 import java.util.regex.Pattern;
 
-import pl.skidam.automodpack_core.modpack.group.LogicalPath;
+import pl.skidam.automodpack_core.storage.LogicalPath;
 
 /**
  * A set of glob path rules. A path is matched when a positive rule matches it and no '!'-negated rule does - one

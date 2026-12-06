@@ -21,6 +21,7 @@ import io.netty.handler.ssl.SslHandler;
 import io.netty.handler.timeout.IdleStateHandler;
 
 import pl.skidam.automodpack_core.config.ServerConfigStore;
+import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.netty.NettyServer;
 import pl.skidam.mcholepunch.HolepunchConnection;
 import pl.skidam.mcholepunch.server.netty.NettyChannelRegistry;

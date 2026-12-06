@@ -23,6 +23,8 @@ import java.util.function.Consumer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import pl.skidam.automodpack_core.fs.cache.FileCache;
+import pl.skidam.automodpack_core.net.DownloadSource;
 import pl.skidam.automodpack_core.platforms.FetchManager;
 import pl.skidam.automodpack_core.protocol.CertificateRejectedException;
 import pl.skidam.automodpack_core.protocol.HostTiles;
@@ -34,10 +36,8 @@ import pl.skidam.automodpack_core.protocol.StaleRangeException;
 import pl.skidam.automodpack_core.screen.DownloadView;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
-import pl.skidam.automodpack_core.utils.DownloadSource;
 import pl.skidam.automodpack_core.utils.Threads;
 import pl.skidam.automodpack_core.utils.Throwables;
-import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /**
  * The pack acquisition queue: which file goes out next and on which route, the retry ladder that closes a file out, and

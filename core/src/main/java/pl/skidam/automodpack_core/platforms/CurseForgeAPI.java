@@ -21,7 +21,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
-import pl.skidam.automodpack_core.utils.HttpClientPool;
+import pl.skidam.automodpack_core.protocol.HttpClientPool;
 
 @SuppressWarnings("deprecation")
 public record CurseForgeAPI(String downloadUrl, String fileVersion, String fileName, String fileSize, String sha1Hash, int modId, String projectPageUrl) {

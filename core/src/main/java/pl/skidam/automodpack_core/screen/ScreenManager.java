@@ -1,6 +1,5 @@
 package pl.skidam.automodpack_core.screen;
 
-import java.awt.GraphicsEnvironment;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -9,8 +8,6 @@ import java.util.concurrent.Future;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.client.Changelogs;
-import pl.skidam.automodpack_core.client.UpdateType;
 import pl.skidam.automodpack_core.protocol.CertificateTrustCancelledException;
 import pl.skidam.automodpack_core.utils.Throwables;
 
@@ -40,12 +37,6 @@ public final class ScreenManager {
 
 	public static void restart(UpdateType updateType, Changelogs changelogs) {
 		instance.restart(updateType, changelogs);
-	}
-
-	/** Preload restart UI: Minecraft screens are not installed yet, so this is the AWT adapter. Returns as soon as the window process is spawned. */
-	public static void preloadRestart(RestartWindowText text) {
-		if (GraphicsEnvironment.isHeadless()) return;
-		new Gui().open(text);
 	}
 
 	public static void completeWithoutRestart() {

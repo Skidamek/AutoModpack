@@ -12,8 +12,8 @@ import org.apache.logging.log4j.Logger;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
+import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper.Axis;
-import pl.skidam.automodpack_core.utils.Durable;
 
 // Pandora launcher: the instance's info_v1.json is the full version record (crates/schema/src/instance.rs in Pandora's sources).
 final class PandoraMeta implements LauncherAdapter {

@@ -32,8 +32,8 @@ import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
-import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.loader.NestedConflicts;
+import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.update.UpdatePlan.*;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 

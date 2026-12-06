@@ -4,7 +4,9 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.fml.loading.FMLLoader;
 import net.neoforged.fml.loading.moddiscovery.ModInfo;
 
-import pl.skidam.automodpack_core.Environment;
+import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.env.EnvironmentType;
+import pl.skidam.automodpack_core.env.ModPlatform;
 import pl.skidam.automodpack_core.loader.EarlyLaunchEnvironment;
 import pl.skidam.automodpack_core.loader.LoaderManagerService;
 

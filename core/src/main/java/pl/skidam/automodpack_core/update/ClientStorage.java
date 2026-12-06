@@ -20,24 +20,23 @@ import java.util.TreeSet;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.Environment;
 import pl.skidam.automodpack_core.config.ClientConfigStore;
-import pl.skidam.automodpack_core.config.ClientStorageJsons;
-import pl.skidam.automodpack_core.config.Rc7ClientSelectionMigration;
+import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.identity.Identity;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.group.ClientSelectionStore;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
-import pl.skidam.automodpack_core.modpack.group.LogicalPath;
-import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
+import pl.skidam.automodpack_core.modpack.group.LegacyGroupSelectionMigration;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.GameDirectory;
+import pl.skidam.automodpack_core.storage.LogicalPath;
+import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.storage.StorageLeftovers;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
-import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
@@ -535,9 +534,9 @@ public final class ClientStorage {
 	 * The generation catalogues the rc.7 read migrations answer from: the generation a document names, else the pack's
 	 * newest. One definition, because the active pointer and every legacy instance tree ask the same question.
 	 */
-	Rc7ClientSelectionMigration.PolicyLookup rc7Policies() {
+	LegacyGroupSelectionMigration.PolicyLookup rc7Policies() {
 		ClientGenerationStore generations = new ClientGenerationStore(this);
-		return new Rc7ClientSelectionMigration.PolicyLookup() {
+		return new LegacyGroupSelectionMigration.PolicyLookup() {
 			@Override
 			public GroupManifest generation(String modpackId, String contentToken) throws IOException {
 				return generations.manifestForGeneration(modpackId, contentToken);

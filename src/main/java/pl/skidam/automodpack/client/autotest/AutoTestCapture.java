@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import javax.imageio.ImageIO;
 
-import pl.skidam.automodpack_core.utils.ScreenshotSettler;
+import pl.skidam.automodpack_core.screen.ScreenshotSettler;
 
 /** Captures state dumps and screenshots of the running client. */
 final class AutoTestCapture {

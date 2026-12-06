@@ -7,7 +7,7 @@ import java.util.Set;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
-import pl.skidam.automodpack_core.utils.DownloadSource;
+import pl.skidam.automodpack_core.net.DownloadSource;
 
 /**
  * The first-install welcome snapshot: everything the confirm screen renders, settled before the screen opens, plus the

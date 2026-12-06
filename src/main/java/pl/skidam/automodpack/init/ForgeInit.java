@@ -5,7 +5,7 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.AutoModpack;
 
-import pl.skidam.automodpack_core.Environment;
+import pl.skidam.automodpack_core.env.Environment;
 
 /*? if forge {*/
 /*import pl.skidam.automodpack.client.ForgeClientConfig;

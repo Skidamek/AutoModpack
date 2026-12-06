@@ -6,7 +6,7 @@ import java.util.Map;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.utils.HttpClientPool;
+import pl.skidam.automodpack_core.protocol.HttpClientPool;
 
 // Prism and MultiMC forks resolve components from this meta server; a switched version missing here stalls or breaks the next launch.
 public class PrismMeta {

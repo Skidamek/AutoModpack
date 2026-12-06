@@ -20,7 +20,7 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.ListChrome;
 import pl.skidam.automodpack_core.client.InstalledPacks;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
-import pl.skidam.automodpack_core.utils.ActionAreaLayout;
+import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 
 /** A single, calm entry point for all actions on one installed modpack. */
 public final class ModpackSettingsScreen extends VersionedScreen {

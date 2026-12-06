@@ -17,6 +17,8 @@ import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import pl.skidam.automodpack_core.fs.JarUtils;
+
 /** Nested-jar traversal and the streamed validation that rejects corrupt entries. */
 
 class JarUtilsTest {

@@ -18,11 +18,13 @@ import net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen;
 import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import pl.skidam.automodpack.client.ScreenImpl;
+import pl.skidam.automodpack.client.ui.screen.MessageScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.widget.CheckboxWidget;
 import pl.skidam.automodpack.client.ui.widget.GroupSelectionList;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
 import pl.skidam.automodpack.client.ui.widget.RowViewport;
+import pl.skidam.automodpack_core.screen.Prompt;
 import pl.skidam.automodpack_core.text.L10n;
 /*? if >= 1.21.9 {*/
 import net.minecraft.client.input.KeyEvent;
@@ -63,6 +65,10 @@ final class AutoTestUiDriver {
 		/*? if >=1.21.6 {*/
 		if (screen instanceof GenericMessageScreen) return "GenericMessageScreen";
 		/*?}*/
+		if (screen instanceof MessageScreen message) {
+			if (message.promptKind() == Prompt.Kind.VALIDATION) return "FingerprintVerificationScreen";
+			return "MessageScreen";
+		}
 		return screen.getClass().getSimpleName();
 	}
 

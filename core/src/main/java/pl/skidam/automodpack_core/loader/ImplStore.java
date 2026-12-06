@@ -19,15 +19,15 @@ import org.apache.logging.log4j.Logger;
 
 import io.airlift.compress.zstd.ZstdInputStream;
 
-import pl.skidam.automodpack_core.config.ConfigTools;
+import pl.skidam.automodpack_core.fs.DurableFiles;
+import pl.skidam.automodpack_core.fs.FileLocks;
+import pl.skidam.automodpack_core.fs.FileTrees;
+import pl.skidam.automodpack_core.fs.JarUtils;
+import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.storage.StoragePaths;
-import pl.skidam.automodpack_core.utils.Durable;
-import pl.skidam.automodpack_core.utils.DurableFiles;
-import pl.skidam.automodpack_core.utils.FileLocks;
-import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.HashUtils;
-import pl.skidam.automodpack_core.utils.JarUtils;
 
 /**
  * Selects this launch's game impl out of the one jar's solid blob ({@code impl/all.zst} + {@code

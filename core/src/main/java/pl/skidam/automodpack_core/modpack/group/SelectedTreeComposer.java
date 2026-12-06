@@ -2,7 +2,7 @@ package pl.skidam.automodpack_core.modpack.group;
 
 import java.util.*;
 
-import pl.skidam.automodpack_core.config.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.generation.PackTarget;
 
 final class SelectedTreeComposer {

@@ -28,13 +28,13 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
-import pl.skidam.automodpack_core.client.Changelogs;
-import pl.skidam.automodpack_core.client.UpdateType;
+import pl.skidam.automodpack_core.screen.Changelogs;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
 import pl.skidam.automodpack_core.screen.Prompt;
 import pl.skidam.automodpack_core.screen.Prompts;
+import pl.skidam.automodpack_core.screen.UpdateType;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 
 /**

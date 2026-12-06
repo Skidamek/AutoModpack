@@ -21,8 +21,8 @@ import java.util.stream.Collectors;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import pl.skidam.automodpack_core.net.DownloadSource;
 import pl.skidam.automodpack_core.protocol.DownloadClient;
-import pl.skidam.automodpack_core.utils.DownloadSource;
 
 public class FetchManager {
 	private static final Logger LOGGER = LogManager.getLogger(FetchManager.class);

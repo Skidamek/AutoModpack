@@ -35,8 +35,8 @@ import javax.security.auth.x500.X500Principal;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.Environment;
-import pl.skidam.automodpack_core.utils.DurableFiles;
+import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.fs.DurableFiles;
 
 public class NetUtils {
 	private static final Logger LOGGER = LogManager.getLogger(NetUtils.class);

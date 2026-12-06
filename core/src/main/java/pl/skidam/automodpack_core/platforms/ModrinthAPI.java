@@ -22,8 +22,8 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
-import pl.skidam.automodpack_core.Environment;
-import pl.skidam.automodpack_core.utils.HttpClientPool;
+import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.protocol.HttpClientPool;
 
 public record ModrinthAPI(String modrinthID, String downloadUrl, String fileVersion, String fileName, long fileSize, String SHA1Hash, String environment) {
 	private static final Logger LOGGER = LogManager.getLogger(ModrinthAPI.class);

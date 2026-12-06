@@ -17,7 +17,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.Environment;
+import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 
 /** What a client's own generation must leave out: the pack's exact bytes are never the player's, though anything else is. */

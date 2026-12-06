@@ -17,19 +17,18 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
-import pl.skidam.automodpack_core.config.ClientStorageJsons;
-import pl.skidam.automodpack_core.config.ConfigTools;
-import pl.skidam.automodpack_core.config.Rc7ClientSelectionMigration;
-import pl.skidam.automodpack_core.config.SelectionJsons;
+import pl.skidam.automodpack_core.fs.DurableFiles;
+import pl.skidam.automodpack_core.fs.FileIntegrity;
+import pl.skidam.automodpack_core.fs.FileTrees;
+import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
+import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.modpack.ModpackId;
-import pl.skidam.automodpack_core.modpack.group.LogicalPath;
+import pl.skidam.automodpack_core.modpack.SelectionJsons;
+import pl.skidam.automodpack_core.modpack.group.LegacyGroupSelectionMigration;
+import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.StoragePaths;
-import pl.skidam.automodpack_core.utils.Durable;
-import pl.skidam.automodpack_core.utils.DurableFiles;
-import pl.skidam.automodpack_core.utils.FileIntegrity;
-import pl.skidam.automodpack_core.utils.FileTrees;
 import pl.skidam.automodpack_core.utils.HashUtils;
-import pl.skidam.automodpack_core.utils.VerifiedFileTransfer;
 
 /** The one-shot rc.1-rc.7 imports of {@code state.json} and {@code runtime.json}, kept apart from their ownership. */
 final class ClientStateLegacyImport {
@@ -53,10 +52,10 @@ final class ClientStateLegacyImport {
 				|| !overlayFiles.isEmpty() || !overlayTrees.isEmpty() || !compactionFiles.isEmpty();
 		if (!hasLegacy) return;
 
-		Rc7ClientSelectionMigration.PolicyLookup policies = storage.rc7Policies();
-		Rc7ClientSelectionMigration.migrateActiveState(legacyActive, policies);
+		LegacyGroupSelectionMigration.PolicyLookup policies = storage.rc7Policies();
+		LegacyGroupSelectionMigration.migrateActiveState(legacyActive, policies);
 		try {
-			Rc7ClientSelectionMigration.migrateClientSelections(legacySelections, policies);
+			LegacyGroupSelectionMigration.migrateClientSelections(legacySelections, policies);
 		} catch (ConfigTools.ConfigException | IllegalArgumentException unusable) {
 			DurableFiles.setAside(legacySelections, "Legacy rc.7 client group selections", unusable);
 		}

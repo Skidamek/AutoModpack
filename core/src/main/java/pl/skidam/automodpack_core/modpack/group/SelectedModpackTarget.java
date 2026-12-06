@@ -2,8 +2,8 @@ package pl.skidam.automodpack_core.modpack.group;
 
 import java.util.*;
 
-import pl.skidam.automodpack_core.config.GenerationJsons;
-import pl.skidam.automodpack_core.config.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.generation.GenerationJsons;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.PackTarget;
 

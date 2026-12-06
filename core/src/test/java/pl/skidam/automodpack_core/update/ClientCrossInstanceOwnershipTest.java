@@ -15,8 +15,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.config.ConfigTools;
-import pl.skidam.automodpack_core.config.StorageJsons;
+import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.storage.StorageJsons;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
 
 /**

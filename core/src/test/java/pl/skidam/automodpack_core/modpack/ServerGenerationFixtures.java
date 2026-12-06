@@ -13,14 +13,13 @@ import java.util.TreeSet;
 
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.Environment;
-import pl.skidam.automodpack_core.Hosting;
 import pl.skidam.automodpack_core.TestEnvironment;
-import pl.skidam.automodpack_core.config.ConfigTools;
-import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
-import pl.skidam.automodpack_core.loader.LoaderManagerService.ModPlatform;
+import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.env.ModPlatform;
+import pl.skidam.automodpack_core.host.Hosting;
+import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.modpack.candidate.ModpackCandidate;
 import pl.skidam.automodpack_core.modpack.candidate.StagedObject;
 import pl.skidam.automodpack_core.modpack.generation.ContentRef;

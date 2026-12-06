@@ -8,8 +8,8 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 
-import pl.skidam.automodpack_core.config.ConfigTools;
-import pl.skidam.automodpack_core.utils.DurableFiles;
+import pl.skidam.automodpack_core.fs.DurableFiles;
+import pl.skidam.automodpack_core.json.ConfigTools;
 
 /** Operator provisioning secret. Lives in credentials/, not server.conf. */
 public final class ProvisioningSecretStore {

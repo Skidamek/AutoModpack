@@ -1,5 +1,7 @@
 package pl.skidam.automodpack.init;
 
+import pl.skidam.automodpack_core.env.EnvironmentType;
+
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
@@ -10,15 +12,15 @@ import net.minecraft.server.MinecraftServer;
 import pl.skidam.automodpack.loader.GameCall;
 import pl.skidam.automodpack_core.AutoModpack;
 import pl.skidam.automodpack_core.Deferred;
-import pl.skidam.automodpack_core.Environment;
-import pl.skidam.automodpack_core.Hosting;
+import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.host.Hosting;
 import pl.skidam.automodpack_core.auth.ProvisioningSecretStore;
 import pl.skidam.automodpack_core.client.SessionNotices;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.loader.LoaderManagerService;
 import pl.skidam.automodpack_core.loader.LoaderServices;
-import pl.skidam.automodpack_core.modpack.ModpackExecutor;
-import pl.skidam.automodpack_core.modpack.host.HostRole;
+import pl.skidam.automodpack_core.host.ModpackExecutor;
+import pl.skidam.automodpack_core.host.HostRole;
 import pl.skidam.automodpack_core.protocol.netty.NettyServer;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.storage.StorageLeftovers;
@@ -41,7 +43,7 @@ public class Common {
 		if (serverRuntimePrepared) return;
 		prepareRuntime();
 		try {
-			HostRole role = HostRole.open(LoaderManagerService.EnvironmentType.SERVER, GameDirectory.current(), Hosting.executor());
+			HostRole role = HostRole.open(EnvironmentType.SERVER, GameDirectory.current(), Hosting.executor());
 			role.bind(Hosting.server());
 			Hosting.installRole(role);
 		} catch (IOException e) {
@@ -58,7 +60,7 @@ public class Common {
 		ProvisioningSecretStore.ensure();
 
 		Hosting.installServer(new NettyServer());
-		LoaderManagerService.EnvironmentType environment = Environment.sideOrNull();
+		EnvironmentType environment = Environment.sideOrNull();
 		Hosting.installExecutor(new ModpackExecutor(GameDirectory.current(), HostRole.ownedElsewhere(environment, GameDirectory.current())));
 		serverRuntimePrepared = true;
 	}
@@ -115,7 +117,7 @@ public class Common {
 	private static synchronized void rebindClientHost(boolean startIfBound) {
 		try {
 			prepareRuntime();
-			HostRole role = HostRole.open(LoaderManagerService.EnvironmentType.CLIENT, GameDirectory.current(), Hosting.executor());
+			HostRole role = HostRole.open(EnvironmentType.CLIENT, GameDirectory.current(), Hosting.executor());
 			role.bind(Hosting.server());
 			Hosting.installRole(role);
 			if (role.absence() != null) {

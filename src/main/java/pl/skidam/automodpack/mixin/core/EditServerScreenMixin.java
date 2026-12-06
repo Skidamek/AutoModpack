@@ -20,9 +20,9 @@ import net.minecraft.network.chat.Component;
 
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
-import pl.skidam.automodpack_core.auth.ServerAddressPin;
-import pl.skidam.automodpack_core.config.ConnectionJsons;
-import pl.skidam.automodpack_core.utils.AddressHelpers;
+import pl.skidam.automodpack_core.protocol.ServerAddressPin;
+import pl.skidam.automodpack_core.auth.ConnectionJsons;
+import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.client.CertificateTrustStore;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;

@@ -20,7 +20,9 @@ import org.junit.jupiter.api.Test;
 
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
-import pl.skidam.automodpack_core.modpack.candidate.ModpackCandidateScanner;
+import pl.skidam.automodpack_core.host.HttpExporter;
+import pl.skidam.automodpack_core.host.ModpackCandidateScanner;
+import pl.skidam.automodpack_core.host.ModpackExecutor;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
 import pl.skidam.automodpack_core.modpack.generation.GenerationStore;
 import pl.skidam.automodpack_core.platforms.PlatformSourceLookup;

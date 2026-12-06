@@ -2,7 +2,7 @@ package pl.skidam.automodpack.networking.content;
 
 import java.util.Set;
 
-import pl.skidam.automodpack_core.config.ConfigTools;
+import pl.skidam.automodpack_core.json.ConfigTools;
 
 public class HandshakePacket {
 	public Set<String> loaders;

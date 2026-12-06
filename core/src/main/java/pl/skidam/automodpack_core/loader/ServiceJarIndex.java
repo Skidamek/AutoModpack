@@ -13,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.utils.JarUtils;
+import pl.skidam.automodpack_core.fs.JarUtils;
 
 /**
  * Per-jar early-service facts, derived once per jar from a single zip mount and cached for the JVM's

@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.utils.DownloadSource;
+import pl.skidam.automodpack_core.net.DownloadSource;
 
 /** The dead-link refetch path's edge cases: untracked objects, hash case, and the two platform legs. */
 class FetchManagerRefetchTest {

@@ -15,9 +15,13 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 
+import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.group.CategoryIds;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
+import pl.skidam.automodpack_core.modpack.group.LegacyPolicyMigration;
 import pl.skidam.automodpack_core.modpack.group.ServerSideModExclusion;
-import pl.skidam.automodpack_core.protocol.ModpackConnectionMode;
+import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 
 /** Imports v4 JSON and rc {@code .conf} configs when the {@code .toml} is missing. */
 public final class HumanConfigMigration {
@@ -179,7 +183,7 @@ public final class HumanConfigMigration {
 		String description = string(json.get("description"));
 		if (description != null) group.description = description;
 		if (json.has("selection")) group.selection = enumValue(json.get("selection"), GroupSelectionMode.class, "Group selection");
-		else if (json.has("required") || json.has("defaultSelected") || json.has("default-selected")) group.selection = GroupSelectionMigration.fromLegacyPair(json, "Group '" + groupId + "'");
+		else if (json.has("required") || json.has("defaultSelected") || json.has("default-selected")) group.selection = LegacyPolicyMigration.fromLegacyPair(json, "Group '" + groupId + "'");
 		JsonElement exclusion = first(json, "auto-exclude-server-side-mods", "autoExcludeServerSideMods");
 		if (exclusion != null) group.autoExcludeServerSideMods = enumValue(exclusion, ServerSideModExclusion.class, "auto-exclude-server-side-mods");
 		List<String> conflicts = stringList(first(json, "breaksWith", "breaks-with"));

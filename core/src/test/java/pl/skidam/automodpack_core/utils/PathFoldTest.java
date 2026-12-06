@@ -11,6 +11,8 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import pl.skidam.automodpack_core.fs.PathFold;
+
 /** Case and Unicode folding of paths and the name identity it deliberately does not claim. */
 
 class PathFoldTest {

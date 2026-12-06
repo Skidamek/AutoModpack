@@ -23,7 +23,7 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack_core.change.ChangeBrowserProjection;
 import pl.skidam.automodpack_core.change.ChangeSet;
-import pl.skidam.automodpack_core.utils.JarUtils;
+import pl.skidam.automodpack_core.fs.JarUtils;
 
 /*? if >= 1.21.9 {*/
 import net.minecraft.client.input.MouseButtonEvent;

@@ -5,8 +5,8 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-import pl.skidam.automodpack_core.Environment;
 import pl.skidam.automodpack_core.TestEnvironment;
+import pl.skidam.automodpack_core.env.Environment;
 
 /** The fixtures every split apply-scenario test needs; helpers here must stay behavior-identical for every user. */
 final class ApplyScenariosFixtures {

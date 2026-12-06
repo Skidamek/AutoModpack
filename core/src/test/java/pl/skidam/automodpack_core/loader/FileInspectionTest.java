@@ -26,7 +26,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
-import pl.skidam.automodpack_core.utils.FileTrees;
+import pl.skidam.automodpack_core.fs.FileTrees;
 
 /** What a jar is: its metadata, its dependencies, its environment and which loader may load it. */
 class FileInspectionTest {

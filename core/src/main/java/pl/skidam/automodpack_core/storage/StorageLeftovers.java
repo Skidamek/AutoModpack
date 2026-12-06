@@ -17,8 +17,8 @@ import java.util.TreeSet;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.utils.ByteFormat;
-import pl.skidam.automodpack_core.utils.DurableFiles;
 
 /** Names the top-level entries of the automodpack folder that this layout does not own, so an updated install says what it left behind. */
 public final class StorageLeftovers {

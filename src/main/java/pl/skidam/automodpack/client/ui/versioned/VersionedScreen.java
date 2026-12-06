@@ -63,8 +63,8 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 
 import pl.skidam.automodpack.client.ClientTextures;
 import pl.skidam.automodpack.client.ui.TextColors;
-import pl.skidam.automodpack_core.utils.ActionAreaLayout;
-import pl.skidam.automodpack_core.utils.UriOpener;
+import pl.skidam.automodpack_core.screen.ActionAreaLayout;
+import pl.skidam.automodpack_core.net.UriOpener;
 
 public class VersionedScreen extends Screen {
 	private static final Logger LOGGER = LogManager.getLogger(VersionedScreen.class);

@@ -2,13 +2,13 @@ package pl.skidam.automodpack_core.client;
 
 import java.util.function.BiPredicate;
 
+import pl.skidam.automodpack_core.fs.cache.FileCache;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
-import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /** Test seam over the production plan pipeline; the production observe/plan/transaction path stays the only copy. */
 final class TestApplyPath {

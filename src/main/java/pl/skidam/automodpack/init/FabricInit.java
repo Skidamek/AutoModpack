@@ -3,7 +3,7 @@ package pl.skidam.automodpack.init;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.Environment;
+import pl.skidam.automodpack_core.env.Environment;
 
 /*? if fabric {*/
 import pl.skidam.automodpack.client.ScreenImpl;

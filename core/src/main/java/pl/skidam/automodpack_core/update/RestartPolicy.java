@@ -3,7 +3,7 @@ package pl.skidam.automodpack_core.update;
 import java.util.Collection;
 import java.util.Set;
 
-import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
+import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.UpdatePlan.RestartReason;
 
 /**

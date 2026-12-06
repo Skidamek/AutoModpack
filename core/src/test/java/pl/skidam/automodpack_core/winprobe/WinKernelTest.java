@@ -16,9 +16,9 @@ import java.nio.file.StandardOpenOption;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import pl.skidam.automodpack_core.fs.WindowsLockProbe;
+import pl.skidam.automodpack_core.fs.WindowsNatives;
 import pl.skidam.automodpack_core.utils.PlatformUtils;
-import pl.skidam.automodpack_core.utils.WindowsLockProbe;
-import pl.skidam.automodpack_core.utils.WindowsNatives;
 
 class WinKernelTest {
 

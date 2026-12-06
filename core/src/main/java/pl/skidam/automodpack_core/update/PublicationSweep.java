@@ -5,7 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 
-import pl.skidam.automodpack_core.utils.FileTrees;
+import pl.skidam.automodpack_core.fs.FileTrees;
 
 /**
  * The working state no journal owns any more. Every apply rolls forward, so the only tree worth keeping is the one the

@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.function.UnaryOperator;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons.ClientConfigFieldsV3;
+import pl.skidam.automodpack_core.json.ConfigTools;
 
 /**
  * One instance's client config document: the current copy, the lock that serializes its read-modify-write, and the

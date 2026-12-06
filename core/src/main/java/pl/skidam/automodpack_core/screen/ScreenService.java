@@ -4,9 +4,6 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Future;
 
-import pl.skidam.automodpack_core.client.Changelogs;
-import pl.skidam.automodpack_core.client.UpdateType;
-
 public interface ScreenService {
 
 	default void download(DownloadView download, String modpackName, Runnable onCancel) {}

@@ -5,8 +5,6 @@ import java.util.List;
 import java.util.Set;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
-import pl.skidam.automodpack_core.client.Changelogs;
-import pl.skidam.automodpack_core.client.UpdateType;
 import pl.skidam.automodpack_core.protocol.CertificatePinMismatchException;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.screen.Prompt.Action;

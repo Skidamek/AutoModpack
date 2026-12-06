@@ -22,9 +22,9 @@ import java.util.function.IntSupplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import pl.skidam.automodpack_core.net.RateFuse;
 import pl.skidam.automodpack_core.protocol.Connection.ObjectTake;
 import pl.skidam.automodpack_core.utils.ByteFormat;
-import pl.skidam.automodpack_core.utils.RateFuse;
 import pl.skidam.automodpack_core.utils.Throwables;
 
 /**

@@ -4,8 +4,8 @@ import java.util.List;
 import java.util.Set;
 
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
+import pl.skidam.automodpack_core.net.DownloadSource;
 import pl.skidam.automodpack_core.update.UpdatePreview;
-import pl.skidam.automodpack_core.utils.DownloadSource;
 
 /**
  * One reviewable plan crossing the screen seam, built through its two roles: {@link #review} for a plan with a live

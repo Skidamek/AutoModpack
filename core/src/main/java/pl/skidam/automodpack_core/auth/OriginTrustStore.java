@@ -6,11 +6,10 @@ import java.util.HashMap;
 import java.util.Objects;
 import java.util.function.Function;
 
-import pl.skidam.automodpack_core.config.ConnectionJsons;
+import pl.skidam.automodpack_core.fs.FileLocks;
+import pl.skidam.automodpack_core.json.Durable;
+import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.update.ClientStorage;
-import pl.skidam.automodpack_core.utils.AddressHelpers;
-import pl.skidam.automodpack_core.utils.Durable;
-import pl.skidam.automodpack_core.utils.FileLocks;
 
 /** Shared exact certificate trust keyed by the original Minecraft server address. */
 public final class OriginTrustStore {

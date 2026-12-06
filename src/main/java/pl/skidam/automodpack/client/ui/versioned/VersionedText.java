@@ -1,6 +1,6 @@
 package pl.skidam.automodpack.client.ui.versioned;
 
-import pl.skidam.automodpack_core.Environment;
+import pl.skidam.automodpack_core.env.Environment;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;

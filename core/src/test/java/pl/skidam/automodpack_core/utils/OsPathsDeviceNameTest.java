@@ -7,6 +7,8 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
+import pl.skidam.automodpack_core.fs.OsPaths;
+
 /** Windows reserved device names, matched case-insensitively before any extension. */
 
 class OsPathsDeviceNameTest {

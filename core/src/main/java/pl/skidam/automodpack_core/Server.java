@@ -7,18 +7,19 @@ import java.io.IOException;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.config.ConfigTools;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.config.TomlConfigs;
-import pl.skidam.automodpack_core.modpack.ModpackExecutor;
+import pl.skidam.automodpack_core.host.Hosting;
+import pl.skidam.automodpack_core.host.ModpackExecutor;
+import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.protocol.FetchCache;
 import pl.skidam.automodpack_core.protocol.Trust;
 import pl.skidam.automodpack_core.protocol.netty.NettyServer;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.storage.StorageLeftovers;
 import pl.skidam.automodpack_core.storage.StoragePaths;
-import pl.skidam.automodpack_core.utils.FetchCache;
 
 public class Server {
 	private static final Logger LOGGER = LogManager.getLogger(Server.class);

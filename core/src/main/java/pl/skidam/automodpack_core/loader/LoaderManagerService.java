@@ -1,13 +1,10 @@
 package pl.skidam.automodpack_core.loader;
 
+import pl.skidam.automodpack_core.env.EnvironmentType;
+import pl.skidam.automodpack_core.env.ModPlatform;
+
 public interface LoaderManagerService {
-	enum ModPlatform {
-		FABRIC, FORGE, NEOFORGE
-	}
 	/** The side this JVM runs as; a mod's own declared side is {@code ModEnvironment}. */
-	enum EnvironmentType {
-		CLIENT, SERVER, UNIVERSAL
-	}
 
 	ModPlatform getPlatformType();
 

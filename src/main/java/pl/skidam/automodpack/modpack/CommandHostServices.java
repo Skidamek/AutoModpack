@@ -2,10 +2,10 @@ package pl.skidam.automodpack.modpack;
 
 import java.nio.file.Path;
 
-import pl.skidam.automodpack_core.auth.DnsPinResolver;
 import pl.skidam.automodpack_core.auth.ProvisioningSecretStore;
-import pl.skidam.automodpack_core.auth.ServerAddressPin;
-import pl.skidam.automodpack_core.modpack.host.HostPinServices;
+import pl.skidam.automodpack_core.host.HostPinServices;
+import pl.skidam.automodpack_core.protocol.DnsPinResolver;
+import pl.skidam.automodpack_core.protocol.ServerAddressPin;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 
 /** The process boundary's auth implementation for the host command wording. */

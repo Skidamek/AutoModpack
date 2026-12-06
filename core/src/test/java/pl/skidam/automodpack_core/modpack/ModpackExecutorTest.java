@@ -22,11 +22,12 @@ import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 
-import pl.skidam.automodpack_core.Hosting;
-import pl.skidam.automodpack_core.config.ModpackJsons;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
+import pl.skidam.automodpack_core.host.Hosting;
+import pl.skidam.automodpack_core.host.ModpackCandidateScanner;
+import pl.skidam.automodpack_core.host.ModpackExecutor;
+import pl.skidam.automodpack_core.host.OperationLocks;
 import pl.skidam.automodpack_core.modpack.candidate.CandidateBuildException;
-import pl.skidam.automodpack_core.modpack.candidate.ModpackCandidateScanner;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
 import pl.skidam.automodpack_core.modpack.generation.GenerationStore;
 import pl.skidam.automodpack_core.modpack.group.CategoryPickMode;

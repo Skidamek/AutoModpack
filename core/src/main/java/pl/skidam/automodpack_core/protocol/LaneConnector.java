@@ -24,10 +24,11 @@ import java.util.function.Function;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocket;
 
-import pl.skidam.automodpack_core.Environment;
-import pl.skidam.automodpack_core.config.ConnectionJsons;
-import pl.skidam.automodpack_core.loader.LoaderManagerService;
-import pl.skidam.automodpack_core.utils.AddressHelpers;
+import pl.skidam.automodpack_core.auth.ConnectionJsons;
+import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.env.ModPlatform;
+import pl.skidam.automodpack_core.net.AddressHelpers;
+import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.mcholepunch.HolepunchClient;
 import pl.skidam.mcholepunch.HolepunchConnection;
 import pl.skidam.mcholepunch.HolepunchOptions;
@@ -184,7 +185,7 @@ final class LaneConnector {
 				.connectTimeout(NETWORK_TIMEOUT)
 				.negotiationTimeout(NETWORK_TIMEOUT)
 				.markerConstant(NetUtils.holepunchMarkerConstant());
-		if (Environment.current().platform() == LoaderManagerService.ModPlatform.FORGE) {
+		if (Environment.current().platform() == ModPlatform.FORGE) {
 			builder.handshakeHostSuffix(HolepunchOptions.FORGE_FML3_HANDSHAKE_HOST_SUFFIX);
 		}
 		return builder.build();

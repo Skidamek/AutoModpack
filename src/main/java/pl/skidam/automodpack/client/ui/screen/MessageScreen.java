@@ -19,9 +19,11 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.versioned.VersionedToasts;
 import pl.skidam.automodpack.client.ui.widget.Countdown;
-import pl.skidam.automodpack_core.client.Changelogs;
 import pl.skidam.automodpack_core.client.InstalledPacks;
+import pl.skidam.automodpack_core.net.UriOpener;
 import pl.skidam.automodpack_core.protocol.NetUtils;
+import pl.skidam.automodpack_core.screen.ActionAreaLayout;
+import pl.skidam.automodpack_core.screen.Changelogs;
 import pl.skidam.automodpack_core.screen.Prompt;
 import pl.skidam.automodpack_core.screen.Prompt.Header;
 import pl.skidam.automodpack_core.screen.Prompt.Line;
@@ -36,8 +38,6 @@ import pl.skidam.automodpack_core.screen.Prompts;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.text.L10n;
-import pl.skidam.automodpack_core.utils.ActionAreaLayout;
-import pl.skidam.automodpack_core.utils.UriOpener;
 
 /**
  * One data-driven prompt: a title, optional header lines, wrapped paragraphs and the shared action rail.
@@ -77,6 +77,10 @@ public class MessageScreen extends VersionedScreen {
 	/** Builds the one generic prompt screen; login gates keep their marker so restore never lands on them. */
 	public static MessageScreen forPrompt(Prompt prompt, Consumer<String> onAnswer) {
 		return prompt.holdsLogin() ? new Login(prompt, onAnswer) : new MessageScreen(prompt, onAnswer);
+	}
+
+	public Prompt.Kind promptKind() {
+		return prompt.kind();
 	}
 
 	@Override

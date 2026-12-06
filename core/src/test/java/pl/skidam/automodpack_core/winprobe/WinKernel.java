@@ -5,8 +5,8 @@ import java.nio.file.FileStore;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import pl.skidam.automodpack_core.fs.WindowsNatives;
 import pl.skidam.automodpack_core.utils.PlatformUtils;
-import pl.skidam.automodpack_core.utils.WindowsNatives;
 
 /**
  * Boots only on a Windows x86-64 kernel with the bundled native loaded and a fixed NTFS volume.

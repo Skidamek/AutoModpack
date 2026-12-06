@@ -4,8 +4,8 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Objects;
 
+import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.utils.HashUtils;
-import pl.skidam.automodpack_core.utils.ImmutableFiles;
 
 /** A verified temporary snapshot that is owned by a {@link ModpackCandidate} until promotion. */
 public record StagedObject(String sha1, long size, Path stagedPath) {

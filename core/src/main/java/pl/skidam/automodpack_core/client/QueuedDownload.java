@@ -11,7 +11,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
-import pl.skidam.automodpack_core.utils.DownloadSource;
+import pl.skidam.automodpack_core.net.DownloadSource;
 
 /** One object from enqueue to publication: what it is, where it can come from, the route this attempt took, and what the attempts so far cost it. */
 public class QueuedDownload {

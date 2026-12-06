@@ -13,9 +13,9 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
-import pl.skidam.automodpack_core.Environment;
+import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper.Axis;
-import pl.skidam.automodpack_core.utils.Durable;
 
 // MultiMC and forks like Prism and forks of forks like Fjord etc.
 final class MultiMCMeta implements LauncherAdapter {

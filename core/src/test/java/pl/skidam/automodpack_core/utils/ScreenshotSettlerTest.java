@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import org.junit.jupiter.api.Test;
 
+import pl.skidam.automodpack_core.screen.ScreenshotSettler;
+
 /** Two-clean-frame settling and target-gone detection for screenshots. */
 
 class ScreenshotSettlerTest {

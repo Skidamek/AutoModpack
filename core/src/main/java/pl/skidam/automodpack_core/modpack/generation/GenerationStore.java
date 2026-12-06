@@ -22,23 +22,22 @@ import java.util.concurrent.locks.ReentrantLock;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.config.ConfigTools;
-import pl.skidam.automodpack_core.config.GenerationJsons;
-import pl.skidam.automodpack_core.config.ModpackJsons;
-import pl.skidam.automodpack_core.config.Rc7PolicyMigration;
+import pl.skidam.automodpack_core.fs.DurableFiles;
+import pl.skidam.automodpack_core.fs.FileIntegrity;
+import pl.skidam.automodpack_core.fs.FileLocks;
+import pl.skidam.automodpack_core.fs.cache.FileCache;
+import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.json.Durable;
+import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.candidate.ModpackCandidate;
 import pl.skidam.automodpack_core.modpack.candidate.ServerObjectStore;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
+import pl.skidam.automodpack_core.modpack.group.LegacyPolicyMigration;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance;
 import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
-import pl.skidam.automodpack_core.utils.Durable;
-import pl.skidam.automodpack_core.utils.DurableFiles;
-import pl.skidam.automodpack_core.utils.FileIntegrity;
-import pl.skidam.automodpack_core.utils.FileLocks;
 import pl.skidam.automodpack_core.utils.HashUtils;
-import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /**
  * The server-side modpack state: a content-addressed object store plus an append-only journal of
@@ -186,7 +185,7 @@ public final class GenerationStore {
 		if (!projectionMigrated) {
 			projectionMigrated = true;
 			// The projection is the served head document, so this convergence also updates what clients fetch.
-			Rc7PolicyMigration.migrateProjection(projectionFile);
+			LegacyPolicyMigration.migrateProjection(projectionFile);
 		}
 		// A cold read fails in place on unusable bytes and escalates to the locked repair below; the repair path sets
 		// the same projection aside as evidence and rebuilds it from the journal.
@@ -470,7 +469,7 @@ public final class GenerationStore {
 			// nowhere else, so bytes that no longer hash to their name would otherwise replay into hosting truth.
 			byte[] bytes = Files.readAllBytes(object);
 			if (!HashUtils.sha1(bytes).equalsIgnoreCase(policySha1)) throw new Journal.UnusableContentException("Policy document content does not match its address: " + policySha1);
-			return GroupManifestValidator.validate(ConfigTools.parse(new String(bytes, StandardCharsets.UTF_8), ModpackJsons.CompleteModpackContentFields.class, Rc7PolicyMigration::policyDocument));
+			return GroupManifestValidator.validate(ConfigTools.parse(new String(bytes, StandardCharsets.UTF_8), ModpackJsons.CompleteModpackContentFields.class, LegacyPolicyMigration::policyDocument));
 		} catch (RuntimeException e) {
 			throw new Journal.UnusableContentException("Policy document is unusable: " + policySha1, e);
 		}

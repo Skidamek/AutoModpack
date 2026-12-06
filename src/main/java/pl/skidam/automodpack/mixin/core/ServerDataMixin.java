@@ -7,7 +7,7 @@ import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 
 import net.minecraft.client.multiplayer.ServerData;
 
-import pl.skidam.automodpack_core.auth.ServerAddressPin;
+import pl.skidam.automodpack_core.protocol.ServerAddressPin;
 
 @Mixin(ServerData.class)
 public abstract class ServerDataMixin {

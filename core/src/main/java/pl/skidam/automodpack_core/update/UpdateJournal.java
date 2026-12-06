@@ -13,11 +13,11 @@ import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Function;
 
-import pl.skidam.automodpack_core.config.ConfigTools;
-import pl.skidam.automodpack_core.utils.Durable;
-import pl.skidam.automodpack_core.utils.DurableFiles;
+import pl.skidam.automodpack_core.fs.DurableFiles;
+import pl.skidam.automodpack_core.fs.JsonLines;
+import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.utils.HashUtils;
-import pl.skidam.automodpack_core.utils.JsonLines;
 
 /**
  * The one file of a pending client update: line 1 is the compact transaction document, every later line is one phase

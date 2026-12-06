@@ -6,11 +6,13 @@ import java.text.Normalizer;
 import java.util.*;
 import java.util.regex.Pattern;
 
-import pl.skidam.automodpack_core.config.ModpackJsons;
+import pl.skidam.automodpack_core.fs.OsPaths;
+import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.modpack.ModpackId;
+import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.storage.LogicalPath;
+import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.utils.HashUtils;
-import pl.skidam.automodpack_core.utils.OsPaths;
-import pl.skidam.automodpack_core.utils.PathFold;
 
 public final class GroupManifestValidator {
 	private static final Pattern ID = Pattern.compile("[a-z0-9][a-z0-9_-]{0,63}");

@@ -8,8 +8,6 @@ import java.util.function.LongSupplier;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.config.ClientStorageJsons;
-
 /** Counts repeated same-fingerprint events; after {@code maxAllowedRestarts} matches, further events are suppressed. */
 public final class UpdateLoopDetector {
 	private static final Logger LOGGER = LogManager.getLogger(UpdateLoopDetector.class);

@@ -18,8 +18,8 @@ import org.apache.logging.log4j.Logger;
 
 import com.google.gson.JsonObject;
 
-import pl.skidam.automodpack_core.config.ConfigTools;
-import pl.skidam.automodpack_core.config.ModpackJsons;
+import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.modpack.ModpackJsons;
 
 /**
  * The launcher-metadata half of a modpack switch: which launcher instance this game directory belongs to, which

@@ -7,7 +7,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
-import pl.skidam.automodpack_core.utils.DownloadSource;
+import pl.skidam.automodpack_core.net.DownloadSource;
 
 /** The queue's host order and main order: what each hands out and what it leaves behind. */
 class DownloadQueueTest extends DownloadManagerFixtures {

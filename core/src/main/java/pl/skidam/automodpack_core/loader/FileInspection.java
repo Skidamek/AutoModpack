@@ -17,12 +17,12 @@ import org.apache.logging.log4j.Logger;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
-import pl.skidam.automodpack_core.Environment;
-import pl.skidam.automodpack_core.config.ConfigTools;
-import pl.skidam.automodpack_core.utils.FileIntegrity;
+import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.fs.FileIntegrity;
+import pl.skidam.automodpack_core.fs.JarUtils;
+import pl.skidam.automodpack_core.fs.cache.FileCache;
+import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.utils.HashUtils;
-import pl.skidam.automodpack_core.utils.JarUtils;
-import pl.skidam.automodpack_core.utils.cache.FileCache;
 import pl.skidam.tomledit.ParseResult;
 import pl.skidam.tomledit.TomlEdit;
 import pl.skidam.tomledit.TomlValue;

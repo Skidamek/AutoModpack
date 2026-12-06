@@ -31,19 +31,18 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 
-import pl.skidam.automodpack_core.Environment;
-import pl.skidam.automodpack_core.config.ClientStorageJsons;
-import pl.skidam.automodpack_core.config.ConfigTools;
-import pl.skidam.automodpack_core.config.Rc7ClientSelectionMigration;
-import pl.skidam.automodpack_core.config.SelectionJsons;
+import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.fs.FileIntegrity;
+import pl.skidam.automodpack_core.fs.cache.FileCache;
+import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
 import pl.skidam.automodpack_core.modpack.ModpackId;
-import pl.skidam.automodpack_core.modpack.group.LogicalPath;
+import pl.skidam.automodpack_core.modpack.SelectionJsons;
+import pl.skidam.automodpack_core.modpack.group.LegacyGroupSelectionMigration;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
+import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
-import pl.skidam.automodpack_core.utils.FileIntegrity;
 import pl.skidam.automodpack_core.utils.HashUtils;
-import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /** One instance tree: live identity plus every tracked file. {@link ClientStateJournal} records them; file bytes stay in shared CAS. */
 public final class InstanceTree {
@@ -217,7 +216,7 @@ public final class InstanceTree {
 			JsonObject document = parsed.getAsJsonObject();
 			if (!HashUtils.sha1(ConfigTools.COMPACT.toJson(document).getBytes(StandardCharsets.UTF_8)).equals(name))
 				throw new IllegalArgumentException("Instance tree does not match its file name");
-			Rc7ClientSelectionMigration.instanceTree(document, storage.rc7Policies());
+			LegacyGroupSelectionMigration.instanceTree(document, storage.rc7Policies());
 			ClientStorageJsons.InstanceTreeFields fields = ConfigTools.parse(document, ClientStorageJsons.InstanceTreeFields.class);
 			if (fields.files == null || fields.tombstones == null) throw new IllegalArgumentException("Instance tree is incomplete");
 			List<TrackedFile> files = new ArrayList<>();

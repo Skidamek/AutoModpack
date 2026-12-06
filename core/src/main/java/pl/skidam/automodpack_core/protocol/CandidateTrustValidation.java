@@ -37,7 +37,6 @@ import javax.net.ssl.TrustManager;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.auth.DnsPinResolver;
 import pl.skidam.automodpack_core.utils.Throwables;
 
 /**

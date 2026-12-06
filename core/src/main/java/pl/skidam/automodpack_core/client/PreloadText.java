@@ -2,9 +2,9 @@ package pl.skidam.automodpack_core.client;
 
 import java.util.List;
 
-import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
-import pl.skidam.automodpack_core.screen.RestartWindowText;
+import pl.skidam.automodpack_core.screen.UpdateType;
 import pl.skidam.automodpack_core.storage.GameDirectory;
+import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.text.L10n;
 
 /**

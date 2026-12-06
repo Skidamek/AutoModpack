@@ -13,8 +13,8 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 
-import pl.skidam.automodpack_core.modpack.group.LogicalPath;
-import pl.skidam.automodpack_core.utils.JarUtils;
+import pl.skidam.automodpack_core.fs.JarUtils;
+import pl.skidam.automodpack_core.storage.LogicalPath;
 
 /**
  * Pure projections of a canonical {@link ChangeSet} for file browsers. A tree folder counts its descendant logical

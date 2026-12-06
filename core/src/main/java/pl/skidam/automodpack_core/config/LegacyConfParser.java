@@ -10,6 +10,8 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 
+import pl.skidam.automodpack_core.json.ConfigTools;
+
 /**
  * Read-only parser for the legacy v5-rc {@code .conf} HOCON-subset format (matching pre-rewrite
  * {@code reconf} {@code Syntax}/{@code Parser} rules), used exclusively for one-shot migration of

@@ -1,0 +1,731 @@
+package pl.skidam.automodpack_core.host;
+
+import static pl.skidam.automodpack_core.storage.StoragePaths.HOST_MODPACK_DIR;
+import static pl.skidam.automodpack_core.storage.StoragePaths.PATCH_NOTES_FILE;
+import static pl.skidam.automodpack_core.storage.StoragePaths.SERVER_DIR;
+import static pl.skidam.automodpack_core.storage.StoragePaths.SERVER_STAGING_DIR;
+import static pl.skidam.automodpack_core.storage.StoragePaths.WAITING_MUSIC_FILE;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
+
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
+import pl.skidam.automodpack_core.change.GenerationDiff;
+import pl.skidam.automodpack_core.config.ServerConfigJsons;
+import pl.skidam.automodpack_core.config.ServerConfigStore;
+import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.fs.FileTrees;
+import pl.skidam.automodpack_core.fs.cache.FileCache;
+import pl.skidam.automodpack_core.identity.Identity;
+import pl.skidam.automodpack_core.modpack.CommittedOutcome;
+import pl.skidam.automodpack_core.modpack.ModpackId;
+import pl.skidam.automodpack_core.modpack.PackAbsence;
+import pl.skidam.automodpack_core.modpack.PackAbsence.Kind;
+import pl.skidam.automodpack_core.modpack.Refusal;
+import pl.skidam.automodpack_core.modpack.candidate.CandidateBuildException;
+import pl.skidam.automodpack_core.modpack.candidate.ExcludedCandidate;
+import pl.skidam.automodpack_core.modpack.candidate.ModpackCandidate;
+import pl.skidam.automodpack_core.modpack.candidate.PackOwnedFiles;
+import pl.skidam.automodpack_core.modpack.generation.ContentTree;
+import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
+import pl.skidam.automodpack_core.modpack.generation.GenerationPatchNotes;
+import pl.skidam.automodpack_core.modpack.generation.GenerationStore;
+import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
+import pl.skidam.automodpack_core.modpack.generation.PackDocument;
+import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
+import pl.skidam.automodpack_core.modpack.group.GroupManifest;
+import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
+import pl.skidam.automodpack_core.modpack.group.SelectionResolutionException;
+import pl.skidam.automodpack_core.platforms.PlatformSideVerdicts;
+import pl.skidam.automodpack_core.platforms.PlatformSourceLookup;
+import pl.skidam.automodpack_core.protocol.netty.NettyServer;
+import pl.skidam.automodpack_core.storage.DataRootResolver;
+import pl.skidam.automodpack_core.storage.GameDirectory;
+import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
+import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.Threads;
+import pl.skidam.automodpack_core.utils.Throwables;
+
+public class ModpackExecutor {
+	private static final Logger LOGGER = LogManager.getLogger(ModpackExecutor.class);
+
+	private final ThreadPoolExecutor creationExecutor;
+	private final OperationLocks locks = new OperationLocks();
+	private final Path serverRoot;
+	private final Path groupRoot;
+	private final Path generationRoot;
+	private final Path patchNotesFile;
+	private final GenerationStore generationStore;
+	private final DataRootResolver.Layout dataLayout;
+	private final CandidateScan candidateScan;
+	private final HostingBinder hostingBinder;
+	private final Supplier<ServerConfigJsons.ServerConfigFieldsV3> config;
+	private final HttpExporter httpExporter;
+	private final OwnedFiles ownedElsewhere;
+	private volatile PackAbsence packAbsence;
+
+	public ModpackExecutor() {
+		this(GameDirectory.current(), () -> PackOwnedFiles.NONE);
+	}
+
+	/** An instance's executor whose scans leave out every file {@code ownedElsewhere} owns. */
+	public ModpackExecutor(Path gameDirectory, OwnedFiles ownedElsewhere) {
+		this(gameDirectory, gameDirectory.resolve(HOST_MODPACK_DIR), gameDirectory.resolve(SERVER_DIR),
+				productionDeps(gameDirectory, gameDirectory.resolve(SERVER_DIR), PlatformSourceLookup.resolving(), ownedElsewhere));
+	}
+
+	public ModpackExecutor(Path serverRoot, Path groupRoot, Path generationRoot) {
+		this(serverRoot, groupRoot, generationRoot, PlatformSourceLookup.none());
+	}
+
+	public ModpackExecutor(Path serverRoot, Path groupRoot, Path generationRoot, PlatformSourceLookup platformSourceLookup) {
+		this(serverRoot, groupRoot, generationRoot, productionDeps(serverRoot, generationRoot, platformSourceLookup, () -> PackOwnedFiles.NONE));
+	}
+
+	private static Deps productionDeps(Path serverRoot, Path generationRoot, PlatformSourceLookup platformSourceLookup, OwnedFiles ownedElsewhere) {
+		DataRootResolver.Location location = DataRootResolver.resolve(serverRoot);
+		DataRootResolver.Layout layout = location.layout();
+		return new Deps(new GenerationStore(generationRoot, layout.objectsDirectory(), location, serverRoot.resolve(HOST_MODPACK_DIR).resolve(WAITING_MUSIC_FILE)),
+				new ModpackCandidateScanner(new PlatformSideVerdicts(Identity.of(layout.root()).platforms))::scan,
+				(ThreadPoolExecutor) Executors.newFixedThreadPool(Math.max(1, Runtime.getRuntime().availableProcessors() * 2),
+						Threads.factory("AutoModpackCreation-%d", false)),
+				hosting -> {
+					NettyServer runningHost = Hosting.serverOrNull();
+					if (runningHost != null) runningHost.replacePaths(hosting);
+				}, ServerConfigStore::installed, platformSourceLookup, ownedElsewhere);
+	}
+
+	public ModpackExecutor(Path serverRoot, Path groupRoot, Path generationRoot, Deps deps) {
+		this.serverRoot = serverRoot.toAbsolutePath().normalize();
+		this.groupRoot = groupRoot.toAbsolutePath().normalize();
+		this.generationRoot = generationRoot.toAbsolutePath().normalize();
+		this.patchNotesFile = this.groupRoot.resolve(PATCH_NOTES_FILE).normalize();
+		this.generationStore = Objects.requireNonNull(deps.generationStore());
+		this.dataLayout = new DataRootResolver.Layout(this.generationStore.objectRoot().getParent());
+		this.candidateScan = Objects.requireNonNull(deps.candidateScan());
+		this.creationExecutor = Objects.requireNonNull(deps.creationExecutor());
+		this.hostingBinder = Objects.requireNonNull(deps.hostingBinder());
+		this.config = Objects.requireNonNull(deps.config());
+		this.httpExporter = new HttpExporter(this.serverRoot, Objects.requireNonNull(deps.platformSourceLookup()));
+		this.ownedElsewhere = Objects.requireNonNull(deps.ownedElsewhere());
+	}
+
+	/** The files another manager owns on this instance, read fresh for every scan. */
+	@FunctionalInterface
+	public interface OwnedFiles {
+		PackOwnedFiles read() throws IOException;
+	}
+
+	/** One executor's collaborators; production fills them from the roots, tests swap any of them. */
+	public record Deps(GenerationStore generationStore, CandidateScan candidateScan, ThreadPoolExecutor creationExecutor, HostingBinder hostingBinder,
+			Supplier<ServerConfigJsons.ServerConfigFieldsV3> config, PlatformSourceLookup platformSourceLookup, OwnedFiles ownedElsewhere) {
+		public Deps(GenerationStore generationStore, CandidateScan candidateScan, ThreadPoolExecutor creationExecutor, HostingBinder hostingBinder,
+				Supplier<ServerConfigJsons.ServerConfigFieldsV3> config, PlatformSourceLookup platformSourceLookup) {
+			this(generationStore, candidateScan, creationExecutor, hostingBinder, config, platformSourceLookup, () -> PackOwnedFiles.NONE);
+		}
+
+		public Deps(GenerationStore generationStore, CandidateScan candidateScan, ThreadPoolExecutor creationExecutor) {
+			this(generationStore, candidateScan, creationExecutor, hosting -> {
+				NettyServer runningHost = Hosting.serverOrNull();
+				if (runningHost != null) runningHost.replacePaths(hosting);
+			}, ServerConfigStore::installed, PlatformSourceLookup.none());
+		}
+	}
+
+	@FunctionalInterface
+	public interface CandidateScan {
+		ModpackCandidate scan(ModpackCandidateScanner.Request request) throws CandidateBuildException;
+	}
+
+	@FunctionalInterface
+	public interface HostingBinder {
+		void bind(GenerationHosting hosting) throws Exception;
+	}
+
+	public PreviewResult preview() {
+		return preview(null);
+	}
+
+	public PreviewResult preview(String inlineNotes) {
+		ServerConfigJsons.ServerConfigFieldsV3 serverConfig = config.get();
+		return under(OperationLocks.Operation.SCAN, "Failed to preview modpack generation", lease -> {
+			GenerationStore.Current current = generationStore.loadCurrent().orElse(null);
+			try (ModpackCandidate candidate = buildCandidate(serverConfig, current, false)) {
+				warnUnusableSelectedGroups(candidate.manifest());
+				PackAbsence absence = refuse(candidate);
+				GenerationDiff diff = GenerationDiff.between(current == null ? null : current.manifest(), candidate.manifest());
+				String token = ContentTree.tokenOf(candidate.manifest());
+				GenerationPatchNotes.Resolution notes = GenerationPatchNotes.resolve(inlineNotes, patchNotesFile);
+				return new PreviewReady(candidateState(current, candidate, token, diff, Optional.of(notes.source())), Optional.ofNullable(absence));
+			}
+		}, e -> new PreviewResult.Rejected(new Refusal(Throwables.detail(e), e)));
+	}
+
+	public PublishResult publish() {
+		return publish(null);
+	}
+
+	public PublishResult publish(String inlineNotes) {
+		return publishInternal(null, inlineNotes);
+	}
+
+	public PublishResult publishIfContent(String expectedContentToken, String inlineNotes) {
+		if (!HashUtils.isCanonicalSha1(expectedContentToken)) return new PublishResult.Rejected(new Refusal("Guard token must be a canonical 40-character lowercase SHA-1", null));
+		return publishInternal(expectedContentToken, inlineNotes);
+	}
+
+	public RevertResult revert(long targetSeq, String inlineNotes) {
+		if (targetSeq < 1) return new RevertResult.Rejected(new Refusal("Rollback target must be a positive journal sequence", null));
+		ServerConfigJsons.ServerConfigFieldsV3 serverConfig = config.get();
+		try (OperationLocks.Lease operation = locks.acquire(OperationLocks.Operation.PUBLICATION)) {
+			return bindHosting(revertLocked(targetSeq, inlineNotes), serverConfig);
+		} catch (IllegalArgumentException e) {
+			return new RevertResult.Rejected(new Refusal(e.getMessage() == null ? "Invalid rollback target" : e.getMessage(), e));
+		} catch (OperationLocks.BusyException busy) {
+			return new RevertResult.Rejected(new Refusal(OperationLocks.BUSY, busy));
+		} catch (Exception e) {
+			LOGGER.error("Failed to publish modpack revert", e);
+			return new RevertResult.Rejected(new Refusal(Throwables.detail(e), e));
+		}
+	}
+
+	private RevertResult revertLocked(long targetSeq, String inlineNotes) throws Exception {
+		GenerationStore.Publication publication = null;
+		try {
+			GenerationPatchNotes.Resolution notes = GenerationPatchNotes.resolve(inlineNotes, patchNotesFile);
+			publication = generationStore.publishRestore(targetSeq, notes.text());
+			consumePatchNotes(notes);
+			PackDocument document = new PackDocument(publication.manifest(), publication.entry().contentToken(), publication.entry().policySha1(),
+					publication.entry().createdAt(), publication.ledger(), "");
+			return new Reverted(document, targetSeq, List.of(), publication.hostingPaths());
+		} catch (Exception e) {
+			if (publication == null) throw e;
+			LOGGER.error("Modpack revert committed, but post-publication cleanup was incomplete", e);
+			return new Reverted(currentDocument(publication), targetSeq, List.of("Revert published, but post-publication cleanup was incomplete"), publication.hostingPaths());
+		}
+	}
+
+	public List<JournalEntry> technicalHistory(int limit) throws IOException {
+		return generationStore.history(limit);
+	}
+
+	/** The revert preview: the target entry and exactly the changes a revert would publish. */
+	public GenerationStore.RevertPreview revertPreview(long targetSeq) throws IOException {
+		return generationStore.revertPreview(targetSeq);
+	}
+
+	public ReplaceNotesResult replaceNotes(String inlineNotes) {
+		ServerConfigJsons.ServerConfigFieldsV3 serverConfig = config.get();
+		return under(OperationLocks.Operation.PUBLICATION, "Failed to replace patch notes", lease -> bindHosting(replaceNotesLocked(inlineNotes), serverConfig),
+				e -> new ReplaceNotesResult.Rejected(new Refusal(Throwables.detail(e), e)));
+	}
+
+	private ReplaceNotesResult replaceNotesLocked(String inlineNotes) throws Exception {
+		GenerationStore.Current current = generationStore.loadCurrent().orElse(null);
+		if (current == null)
+			return new ReplaceNotesResult.Rejected(new Refusal("No modpack has been published yet. Run /automodpack generate, or leave generate-modpack-on-start enabled to publish one at startup.", null));
+		GenerationPatchNotes.Resolution notes = GenerationPatchNotes.resolve(inlineNotes, patchNotesFile);
+		if (notes.text().isBlank()) return new ReplaceNotesResult.Rejected(new Refusal("Patch notes are empty", null));
+		JournalEntry entry = generationStore.replaceHeadNotes(notes.text());
+		consumePatchNotes(notes);
+		return new NotesReplaced(entry, currentDocument(current), List.of(), generationStore.hosting());
+	}
+
+	public HttpExporter.Result exportHttp(Path targetDirectory, boolean includeAll) throws IOException {
+		ServerConfigJsons.ServerConfigFieldsV3 serverConfig = config.get();
+		try (OperationLocks.Lease operation = locks.acquire(OperationLocks.Operation.SCAN)) {
+			return httpExporter.export(targetDirectory, includeAll, serverConfig, generationStore.hosting());
+		} catch (OperationLocks.BusyException busy) {
+			return new HttpExporter.Result.Refused(new Refusal(OperationLocks.BUSY, busy));
+		}
+	}
+
+	public GenerationStore.StorageReport storageReport() throws IOException {
+		return generationStore.measureStorage();
+	}
+
+	public GenerationStore.CollectionSummary collectUnreachableObjects() throws IOException {
+		try (OperationLocks.Lease operation = locks.acquire(OperationLocks.Operation.PUBLICATION)) {
+			return generationStore.collectUnreachable();
+		} catch (OperationLocks.BusyException busy) {
+			throw new IOException(OperationLocks.BUSY, busy);
+		}
+	}
+
+	private PublishResult publishInternal(String expectedContentToken, String inlineNotes) {
+		ServerConfigJsons.ServerConfigFieldsV3 serverConfig = config.get();
+		PublishResult result = under(OperationLocks.Operation.PUBLICATION, "Failed to publish modpack generation",
+				lease -> bindHosting(publishLocked(serverConfig, expectedContentToken, inlineNotes), serverConfig),
+				e -> new PublishResult.Rejected(new Refusal(Throwables.detail(e), e)));
+		if (result instanceof PublishResult.NothingToPublish nothing) packAbsence = nothing.absence();
+		return result;
+	}
+
+	private void checkpointIdentity() {
+		try {
+			Identity.of(dataLayout.root()).checkpoint();
+		} catch (Exception ignored) {
+		}
+	}
+
+	private PublishResult publishLocked(ServerConfigJsons.ServerConfigFieldsV3 serverConfig, String expectedContentToken, String inlineNotes) throws Exception {
+		GenerationStore.Publication publication = null;
+		CandidateState committedState = null;
+		try {
+			GenerationStore.Current current = generationStore.loadCurrent().orElse(null);
+			if (expectedContentToken != null && current == null) return new PublishResult.Rejected(new Refusal("A state guard is unavailable before the root generation is published", null));
+			FileCache fileCache = Identity.of(dataLayout.root()).files;
+			try (ModpackCandidate candidate = buildCandidate(serverConfig, current, true, fileCache)) {
+				warnUnusableSelectedGroups(candidate.manifest());
+				PackAbsence absence = refuse(candidate);
+				if (absence != null) return new PublishResult.NothingToPublish(absence);
+				GenerationDiff diff = GenerationDiff.between(current == null ? null : current.manifest(), candidate.manifest());
+				String token = ContentTree.tokenOf(candidate.manifest());
+				CandidateState candidateState = candidateState(current, candidate, token, diff, Optional.empty());
+				if (expectedContentToken != null && !expectedContentToken.equals(token)) return new PublishResult.Rejected(new Refusal("Fresh candidate content does not match the requested guard", null));
+
+				GenerationPatchNotes.Resolution notes = GenerationPatchNotes.resolve(inlineNotes, patchNotesFile);
+				publication = generationStore.publish(candidate, notes.text(), fileCache);
+				if (current != null && publication.entry().seq() == current.seq())
+					return new NoChanges(candidateState.withoutPatchNotesSource(), currentDocument(publication), List.of(), publication.hostingPaths());
+
+				candidateState = candidateState.withPatchNotesSource(notes.source());
+				committedState = candidateState;
+				consumePatchNotes(notes);
+				return new Published(candidateState, currentDocument(publication), List.of(), publication.hostingPaths());
+			}
+		} catch (Exception e) {
+			if (publication == null || committedState == null) throw e;
+			LOGGER.error("Modpack publication committed, but candidate staging cleanup was incomplete", e);
+			return new Published(committedState, currentDocument(publication), List.of("Publication committed, but candidate staging cleanup was incomplete"), publication.hostingPaths());
+		}
+	}
+
+	public LoadResult loadLast() {
+		ServerConfigJsons.ServerConfigFieldsV3 serverConfig = config.get();
+		return under(OperationLocks.Operation.SCAN, "Failed to load the current modpack generation", lease -> {
+			GenerationStore.Current current = generationStore.loadPinned().orElse(null);
+			if (current == null) {
+				PackAbsence absence = new PackAbsence(Kind.NEVER_PUBLISHED, "No modpack has been published yet. Run /automodpack generate, or leave generate-modpack-on-start enabled to publish one at startup.");
+				packAbsence = absence;
+				return new LoadResult.NothingPublished(absence);
+			}
+			PackDocument document = currentDocument(current);
+			warnUnusableSelectedGroups(document.manifest());
+			LoadResult loaded = bindHosting(new Loaded(document, generationStore.hosting()), serverConfig);
+			// The bind clears the absence; the loaded generation's own emptiness sets it right back when it serves nobody.
+			packAbsence = absenceOf(document.manifest());
+			return loaded;
+		}, e -> new LoadResult.Rejected(new Refusal(Throwables.detail(e), e)));
+	}
+
+	public Optional<PackDocument> currentDocument() throws IOException {
+		return generationStore.loadCurrent().map(this::currentDocument);
+	}
+
+	/**
+	 * Why this server hosts no modpack, or null when it hosts one: the verdict of the last attempt, shared by boot, the
+	 * handshake and the commands. Binding a commit clears it; a rejected attempt leaves the previous verdict standing.
+	 */
+	public PackAbsence packAbsence() {
+		return packAbsence;
+	}
+
+	private PackDocument currentDocument(GenerationStore.Current current) {
+		return new PackDocument(current.manifest(), current.contentToken(), current.policySha1(), current.createdAt(), current.ledger(), "");
+	}
+
+	private PackDocument currentDocument(GenerationStore.Publication publication) {
+		return new PackDocument(publication.manifest(), publication.entry().contentToken(), publication.entry().policySha1(), publication.entry().createdAt(), publication.ledger(), "");
+	}
+
+	private CandidateState candidateState(GenerationStore.Current current, ModpackCandidate candidate, String token, GenerationDiff diff, Optional<GenerationPatchNotes.Source> source) {
+		return new CandidateState(Optional.ofNullable(current).map(this::currentDocument), token, diff, CandidateSummary.from(candidate), source);
+	}
+
+	private ModpackCandidate buildCandidate(ServerConfigJsons.ServerConfigFieldsV3 serverConfig, GenerationStore.Current previous, boolean materializeMissingObjects) throws IOException,
+			CandidateBuildException {
+		return buildCandidate(serverConfig, previous, materializeMissingObjects, Identity.of(dataLayout.root()).files);
+	}
+
+	private ModpackCandidate buildCandidate(ServerConfigJsons.ServerConfigFieldsV3 serverConfig, GenerationStore.Current previous, boolean materializeMissingObjects, FileCache fileCache)
+			throws IOException, CandidateBuildException {
+		validateConfiguration(serverConfig);
+		prepareDirectories(serverConfig);
+		warnUndeclaredGroupFolders(serverConfig);
+		String modpackId = previous == null ? ModpackId.generate() : ModpackId.requireValid(previous.manifest().modpackId());
+		// Unadvertised versions leave the manifest fields empty, so clients see a files-only pack instead of a
+		// pack whose versions they must switch to.
+		boolean advertiseVersions = serverConfig.advertiseVersionsToSync;
+		// A preview reports the files a publish would drop; only a publish takes them out of the manifest.
+		ModpackCandidateScanner.Request request = new ModpackCandidateScanner.Request(modpackId, serverConfig.modpack.name, Environment.current().modVersion(),
+				advertiseVersions ? Environment.current().loader() : null, advertiseVersions ? Environment.current().loaderVersion() : null, advertiseVersions ? Environment.current().mcVersion() : null, serverRoot,
+				groupRoot,
+				serverConfig.modpack, materializeMissingObjects, generationRoot.resolve(SERVER_STAGING_DIR.getFileName()),
+				creationExecutor, generationStore.objectRoot(), fileCache, Identity.of(dataLayout.root()).mods, materializeMissingObjects, ownedElsewhere.read());
+		ModpackCandidate candidate = candidateScan.scan(request);
+		for (var entry : candidate.manifest().groups().entrySet()) {
+			if (entry.getValue().files().isEmpty()) {
+				String groupId = entry.getKey();
+				LOGGER.warn("Group '{}' has no files (host-modpack/{}/ is empty and no from-server rules matched). Add files to host-modpack/{}/ or remove [groups.{}] from server.toml to delete it.",
+						groupId, groupId, groupId, groupId);
+			}
+		}
+		for (ExcludedCandidate exclusion : candidate.exclusions())
+			LOGGER.info("Excluded from the modpack: {}/{} - {} ({})", exclusion.source().groupId(), exclusion.source().logicalPath(),
+					exclusion.reason().name().toLowerCase(Locale.ROOT), exclusion.message());
+		checkpointIdentity();
+		return candidate;
+	}
+
+	/**
+	 * Why this candidate must never be published, or null when it may. Scanning whatever is on disk is the scanner's
+	 * whole job and a zero-file manifest is a truthful answer to it; refusing to publish one is a separate policy, and
+	 * it lives here so a caller that only wants to look at the candidate is never refused one.
+	 */
+	private static PackAbsence refuse(ModpackCandidate candidate) {
+		GroupManifest manifest = candidate.manifest();
+		if (manifest.groups().values().stream().allMatch(group -> group.files().isEmpty()))
+			return candidate.exclusions().isEmpty()
+					? new PackAbsence(Kind.NOTHING_FOUND, "Nothing to sync: the scan found no publishable file for any of the " + manifest.groups().size()
+							+ " configured groups (" + String.join(", ", manifest.groups().keySet()) + "). Install mods on the server, or check the from-server rules and the group directories under host-modpack/.")
+					: new PackAbsence(Kind.ALL_EXCLUDED, "Nothing to sync: all " + candidate.exclusions().size()
+							+ " files the scan found were excluded from the modpack. Check the exclude rules; the AutoModpack jar and server-side-only mods are never published.");
+		return absenceOf(manifest);
+	}
+
+	/**
+	 * Why a generation would hand no default client any file, or null when it serves one. The selection story is the
+	 * same for a refused publication and a loaded journal, so both verdicts come from here: the flags decide who
+	 * receives the pack, and only the files decide whether that reception is empty - an empty group holding the flags
+	 * satisfies nobody.
+	 */
+	public static PackAbsence absenceOf(GroupManifest manifest) {
+		if (manifest.groups().values().stream().allMatch(group -> group.files().isEmpty()))
+			return new PackAbsence(Kind.NOTHING_FOUND, "Nothing to sync: the published generation holds no files for any of the " + manifest.groups().size()
+					+ " configured groups (" + String.join(", ", manifest.groups().keySet()) + ").");
+		Set<String> defaultActive = defaultSelectedGroups(manifest);
+		boolean anyDefaultHasFiles = defaultActive.stream().anyMatch(id -> !manifest.groups().get(id).files().isEmpty());
+		if (!anyDefaultHasFiles)
+			return new PackAbsence(Kind.NOTHING_SELECTED, "Nothing to sync: the modpack holds " + fileCount(manifest)
+					+ " files, but no group selected by default carries any of them. Mark a group that carries files REQUIRED or RECOMMENDED.");
+		return null;
+	}
+
+	private static Set<String> defaultSelectedGroups(GroupManifest manifest) {
+		Set<String> active = new HashSet<>();
+		for (ClientPlatform platform : manifest.coveredPlatforms()) {
+			try {
+				active.addAll(SelectedModpackTarget.resolveDefault(manifest, platform).selectedGroups());
+			} catch (SelectionResolutionException invalidDefaults) {
+				LOGGER.warn("Default group selection is invalid on {}; it contributes nothing to the absence check: {}", platform.id(), invalidDefaults.errors());
+			}
+		}
+		return active;
+	}
+
+	private static void warnUnusableSelectedGroups(GroupManifest manifest) {
+		Set<String> reachableFromSelectable = new HashSet<>();
+		for (var entry : manifest.groups().entrySet()) {
+			if (entry.getValue().selection().automatic()) continue;
+			reachableFromSelectable.addAll(manifest.activationClosure(entry.getKey()));
+		}
+		for (var entry : manifest.groups().entrySet()) {
+			GroupManifest.Group group = entry.getValue();
+			if (group.selection().automatic() && !reachableFromSelectable.contains(entry.getKey())) {
+				LOGGER.warn("Group '{}' is AUTOMATIC but no other group requires it; it will never be installed", entry.getKey());
+			} else if (group.arrivesSelected() && group.files().isEmpty()) {
+				LOGGER.warn("Group '{}' is {} but carries no files; a default client receives nothing through it", entry.getKey(),
+						group.selection().name().toLowerCase(Locale.ROOT));
+			}
+		}
+	}
+
+	private static int fileCount(GroupManifest manifest) {
+		return manifest.groups().values().stream().mapToInt(group -> group.files().size()).sum();
+	}
+
+	@FunctionalInterface
+	private interface OperationBody<R> {
+		R run(OperationLocks.Lease lease) throws Exception;
+	}
+
+	private <R> R under(OperationLocks.Operation operation, String failureLog, OperationBody<R> body, Function<Exception, R> rejected) {
+		try (OperationLocks.Lease lease = locks.acquire(operation)) {
+			return body.run(lease);
+		} catch (OperationLocks.BusyException busy) {
+			return rejected.apply(busy);
+		} catch (Exception e) {
+			LOGGER.error(failureLog, e);
+			return rejected.apply(e);
+		}
+	}
+
+	/**
+	 * Binds the committed generation inside the caller's lease. A failed swap is reported on the commit, never as a
+	 * rejection of durable state; binding also clears the pack absence.
+	 */
+	private <R> R bindHosting(R result, ServerConfigJsons.ServerConfigFieldsV3 serverConfig) {
+		if (!(result instanceof CommittedOutcome committed)) return result;
+		packAbsence = null;
+		R bound = result;
+		try {
+			hostingBinder.bind(committed.hosting());
+		} catch (Exception e) {
+			LOGGER.error("The generation committed, but the hosting swap failed", e);
+			@SuppressWarnings("unchecked")
+			R failed = (R) committed.withHostingFailure(e);
+			bound = failed;
+		}
+		autoExportHttp(committed.hosting(), serverConfig);
+		return bound;
+	}
+
+	/** Copies the committed snapshot to the static mirror; failures are logged, never fail the publication. */
+	private void autoExportHttp(GenerationHosting hosting, ServerConfigJsons.ServerConfigFieldsV3 serverConfig) {
+		String directory = serverConfig == null || serverConfig.exportHttpDirectory == null ? "" : serverConfig.exportHttpDirectory.trim();
+		if (directory.isEmpty()) return;
+		try {
+			HttpExporter.Result result = httpExporter.export(Path.of(directory), false, serverConfig, hosting);
+			if (result instanceof HttpExporter.Result.Exported exported) LOGGER.info(exported.receipt(directory));
+			else if (result instanceof HttpExporter.Result.Refused refused) LOGGER.warn("Refused to export the HTTP contract tree to {}: {}", directory, refused.refusal().detail());
+		} catch (Exception e) {
+			LOGGER.error("Failed to export the HTTP contract tree to {}", directory, e);
+		}
+	}
+
+	private void consumePatchNotes(GenerationPatchNotes.Resolution notes) {
+		String warning = notes.consumeIfUnchanged();
+		if (!warning.isEmpty()) LOGGER.warn("Patch notes cleanup: {}", warning);
+		try {
+			GenerationPatchNotes.ensurePresent(patchNotesFile);
+		} catch (IOException e) {
+			LOGGER.warn("Patch notes file could not be kept present", e);
+		}
+	}
+
+	private void validateConfiguration(ServerConfigJsons.ServerConfigFieldsV3 serverConfig) throws CandidateBuildException {
+		if (serverConfig == null) throw new CandidateBuildException("Server configuration is missing");
+		ModpackCandidateScanner.validateDeclarations(serverConfig.modpack);
+	}
+
+	private void prepareDirectories(ServerConfigJsons.ServerConfigFieldsV3 serverConfig) throws IOException, CandidateBuildException {
+		Map<String, Path> groupDirectories = new TreeMap<>();
+		for (String groupId : serverConfig.modpack.groups.keySet()) {
+			Path groupDirectory = groupRoot.resolve(groupId).normalize();
+			if (!groupDirectory.startsWith(groupRoot)) throw new CandidateBuildException("Group directory escapes host-modpack: " + groupId);
+			if (groupDirectory.startsWith(generationRoot) || generationRoot.startsWith(groupDirectory))
+				throw new CandidateBuildException("Group directory overlaps managed generation store: " + groupId);
+			groupDirectories.put(groupId, groupDirectory);
+		}
+		Files.createDirectories(groupRoot);
+		GenerationPatchNotes.ensurePresent(patchNotesFile);
+		for (Path groupDirectory : groupDirectories.values()) Files.createDirectories(groupDirectory);
+		Path main = groupDirectories.get("main");
+		if (main == null) return;
+		for (String root : List.of(ModpackPathPolicy.MODS_ROOT, ModpackPathPolicy.CONFIG_ROOT, ModpackPathPolicy.SHADERPACKS_ROOT, ModpackPathPolicy.RESOURCEPACKS_ROOT))
+			Files.createDirectories(main.resolve(root));
+	}
+
+	private void warnUndeclaredGroupFolders(ServerConfigJsons.ServerConfigFieldsV3 serverConfig) {
+		if (!Files.isDirectory(groupRoot)) return;
+		try (Stream<Path> children = Files.list(groupRoot)) {
+			for (Path child : children.toList()) {
+				if (!Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) continue;
+				String folder = child.getFileName().toString();
+				if (serverConfig.modpack.groups.containsKey(folder)) continue;
+				if (!FileTrees.containsNoFiles(child)) {
+					LOGGER.warn("Folder '{}' under host-modpack/ has files but is not declared in server.toml; run '/automodpack groups import {}' or add [groups.{}] to include it",
+							folder, folder, folder);
+				}
+			}
+		} catch (IOException e) {
+			LOGGER.warn("Failed to check for undeclared group folders under {}", groupRoot, e);
+		}
+	}
+
+	public boolean isGenerating() {
+		return locks.isPublishing();
+	}
+
+	public void stop() {
+		creationExecutor.shutdown();
+	}
+
+	public record CandidateSummary(int files, List<ExcludedCandidate> excluded) {
+		public CandidateSummary {
+			if (files < 0) throw new IllegalArgumentException("Negative generation summary count");
+			excluded = List.copyOf(excluded);
+		}
+
+		public int exclusions() {
+			return excluded.size();
+		}
+
+		static CandidateSummary from(ModpackCandidate candidate) {
+			return new CandidateSummary(fileCount(candidate.manifest()), candidate.exclusions());
+		}
+	}
+
+	public record CandidateState(Optional<PackDocument> parent, String contentToken, GenerationDiff diff, CandidateSummary summary,
+			Optional<GenerationPatchNotes.Source> patchNotesSource) {
+		public CandidateState {
+			if (!HashUtils.isCanonicalSha1(contentToken)) throw new IllegalArgumentException("Invalid candidate content token");
+		}
+
+		CandidateState withPatchNotesSource(GenerationPatchNotes.Source source) {
+			return new CandidateState(parent, contentToken, diff, summary, Optional.of(source));
+		}
+
+		CandidateState withoutPatchNotesSource() {
+			return new CandidateState(parent, contentToken, diff, summary, Optional.empty());
+		}
+	}
+
+	/** The refusal every outcome shares; each result family stays disjoint so a publication result cannot pass for a preview. */
+	public interface Rejected {
+		Refusal refusal();
+
+		default String detail() {
+			return refusal().detail();
+		}
+
+		default Throwable cause() {
+			return refusal().cause();
+		}
+	}
+
+	public sealed interface PreviewResult permits PreviewReady, PreviewResult.Rejected {
+		record Rejected(Refusal refusal) implements PreviewResult, ModpackExecutor.Rejected {}
+	}
+
+	/** A ready preview carrying the absence that would refuse its publication; an unpublishable candidate previews truthfully. */
+	public record PreviewReady(CandidateState state, Optional<PackAbsence> absence) implements PreviewResult {
+		public PreviewReady {
+			if (state.patchNotesSource().isEmpty()) throw new IllegalArgumentException("Preview result requires a resolved patch-note source");
+		}
+	}
+
+	public sealed interface RevertResult permits Reverted, RevertResult.Rejected {
+		record Rejected(Refusal refusal) implements RevertResult, ModpackExecutor.Rejected {}
+	}
+
+	public record Reverted(PackDocument current, long targetSeq, List<String> warnings, GenerationHosting hosting, Throwable hostingSwapFailure) implements RevertResult, CommittedOutcome {
+		public Reverted {
+			if (targetSeq < 1) throw new IllegalArgumentException("Invalid rollback target sequence");
+			warnings = warnings == null ? List.of() : List.copyOf(warnings);
+		}
+
+		public Reverted(PackDocument current, long targetSeq, List<String> warnings, GenerationHosting hosting) {
+			this(current, targetSeq, warnings, hosting, null);
+		}
+
+		@Override
+		public Reverted withHostingFailure(Throwable failure) {
+			return new Reverted(current, targetSeq, warnings, hosting, failure);
+		}
+	}
+
+	public sealed interface PublishResult permits Published, NoChanges, PublishResult.NothingToPublish, PublishResult.Rejected {
+
+		/** A truthful scan that must not be published; a state, not a failure, so boot logs it and keeps running. */
+		record NothingToPublish(PackAbsence absence) implements PublishResult {}
+
+		record Rejected(Refusal refusal) implements PublishResult, ModpackExecutor.Rejected {}
+	}
+
+	public record Published(CandidateState state, PackDocument current, List<String> warnings, GenerationHosting hosting, Throwable hostingSwapFailure) implements PublishResult, CommittedOutcome {
+		public Published {
+			warnings = warnings == null ? List.of() : List.copyOf(warnings);
+			if (!current.contentToken().equals(state.contentToken()))
+				throw new IllegalArgumentException("Published generation content does not match the candidate");
+			if (state.patchNotesSource().isEmpty()) throw new IllegalArgumentException("Published generation requires a resolved patch-note source");
+		}
+
+		public Published(CandidateState state, PackDocument current, List<String> warnings, GenerationHosting hosting) {
+			this(state, current, warnings, hosting, null);
+		}
+
+		@Override
+		public Published withHostingFailure(Throwable failure) {
+			return new Published(state, current, warnings, hosting, failure);
+		}
+	}
+
+	public record NoChanges(CandidateState state, PackDocument current, List<String> warnings, GenerationHosting hosting, Throwable hostingSwapFailure) implements PublishResult, CommittedOutcome {
+		public NoChanges {
+			warnings = warnings == null ? List.of() : List.copyOf(warnings);
+			if (!current.contentToken().equals(state.contentToken()))
+				throw new IllegalArgumentException("Current generation content does not match the unchanged candidate");
+			if (state.patchNotesSource().isPresent()) throw new IllegalArgumentException("No-change result cannot resolve patch notes");
+		}
+
+		public NoChanges(CandidateState state, PackDocument current, List<String> warnings, GenerationHosting hosting) {
+			this(state, current, warnings, hosting, null);
+		}
+
+		@Override
+		public NoChanges withHostingFailure(Throwable failure) {
+			return new NoChanges(state, current, warnings, hosting, failure);
+		}
+	}
+
+	public sealed interface LoadResult permits Loaded, LoadResult.NothingPublished, LoadResult.Rejected {
+
+		/** No generation was ever published, which is the same state a refused publication leaves behind. */
+		record NothingPublished(PackAbsence absence) implements LoadResult {}
+
+		record Rejected(Refusal refusal) implements LoadResult, ModpackExecutor.Rejected {}
+	}
+
+	public record Loaded(PackDocument current, GenerationHosting hosting, Throwable hostingSwapFailure) implements LoadResult, CommittedOutcome {
+		public Loaded {
+		}
+
+		public Loaded(PackDocument current, GenerationHosting hosting) {
+			this(current, hosting, null);
+		}
+
+		@Override
+		public Loaded withHostingFailure(Throwable failure) {
+			return new Loaded(current, hosting, failure);
+		}
+	}
+
+	public sealed interface ReplaceNotesResult permits NotesReplaced, ReplaceNotesResult.Rejected {
+		record Rejected(Refusal refusal) implements ReplaceNotesResult, ModpackExecutor.Rejected {}
+	}
+
+	public record NotesReplaced(JournalEntry entry, PackDocument current, List<String> warnings, GenerationHosting hosting, Throwable hostingSwapFailure) implements ReplaceNotesResult, CommittedOutcome {
+		public NotesReplaced {
+			warnings = warnings == null ? List.of() : List.copyOf(warnings);
+			if (entry.notes().isBlank()) throw new IllegalArgumentException("Replaced patch notes are empty");
+		}
+
+		public NotesReplaced(JournalEntry entry, PackDocument current, List<String> warnings, GenerationHosting hosting) {
+			this(entry, current, warnings, hosting, null);
+		}
+
+		@Override
+		public NotesReplaced withHostingFailure(Throwable failure) {
+			return new NotesReplaced(entry, current, warnings, hosting, failure);
+		}
+	}
+}

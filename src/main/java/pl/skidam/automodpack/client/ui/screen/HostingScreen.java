@@ -14,9 +14,10 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.init.Common;
+import pl.skidam.automodpack_core.host.HostCommands;
+import pl.skidam.automodpack_core.host.HostSource;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
-import pl.skidam.automodpack_core.modpack.host.HostCommands;
-import pl.skidam.automodpack_core.modpack.host.HostSource;
+import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
@@ -24,7 +25,6 @@ import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.RelayConsent;
-import pl.skidam.automodpack_core.utils.ActionAreaLayout;
 
 /** What this instance hosts to players joining its worlds; never an installed pack, so it lives on its own card. */
 public final class HostingScreen extends VersionedScreen {

@@ -15,7 +15,7 @@ import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ui.versioned.VersionedCommandSource;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
-import pl.skidam.automodpack_core.modpack.host.ReplySink;
+import pl.skidam.automodpack_core.host.ReplySink;
 
 /** Renders semantic host-command replies as Minecraft components on the server thread. */
 final class BrigadierReplySink implements ReplySink {

@@ -3,7 +3,7 @@ package pl.skidam.automodpack_core.update;
 import java.util.Objects;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
-import pl.skidam.automodpack_core.config.GenerationJsons;
+import pl.skidam.automodpack_core.modpack.generation.GenerationJsons;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 
 public record PlannedAgainst(ClientConfigJsons.ClientConfigFieldsV3 clientConfig, GenerationJsons.OwnershipLedgerFields installedLedger) {

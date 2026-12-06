@@ -4,7 +4,6 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
-import pl.skidam.automodpack_core.client.SourceAvailability;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 
 /**

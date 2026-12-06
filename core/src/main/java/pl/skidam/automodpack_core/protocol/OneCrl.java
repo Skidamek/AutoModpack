@@ -20,8 +20,6 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
-import pl.skidam.automodpack_core.utils.FetchCache;
-
 /**
  * Mozilla OneCRL's data: the bundled snapshot is the MITM-resistant floor, and the cached feed overlays it. The
  * blocklist lives in {@link Trust}. Refresh with core/src/main/onecrl/update.py.

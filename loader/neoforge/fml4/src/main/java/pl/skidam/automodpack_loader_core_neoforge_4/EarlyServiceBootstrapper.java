@@ -10,8 +10,8 @@ import net.neoforged.fml.loading.progress.ProgressMeter;
 import net.neoforged.fml.loading.progress.StartupNotificationManager;
 import net.neoforged.neoforgespi.earlywindow.GraphicsBootstrapper;
 
-import pl.skidam.automodpack_core.Environment;
 import pl.skidam.automodpack_core.Preload;
+import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.loader.EarlyLaunchEnvironment;
 import pl.skidam.automodpack_core.loader.GenerationProbes;
 import pl.skidam.automodpack_core.loader.TargetId;

@@ -2,7 +2,7 @@ package pl.skidam.automodpack_core.modpack.group;
 
 import java.util.*;
 
-import pl.skidam.automodpack_core.config.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.ModpackJsons;
 
 /** The groups of one generation, with optional categories they reference by id. Insertion order is the declared order. */
 public record GroupManifest(
