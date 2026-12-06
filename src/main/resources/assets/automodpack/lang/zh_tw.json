@@ -30,6 +30,7 @@
   "automodpack.confirm.matchedModrinth": "在 Modrinth 上找到的模組檔案：%s 個",
   "automodpack.confirm.matchedCurseforge": "在 CurseForge 上找到的模組檔案：%s 個",
   "automodpack.confirm.matchedCurseforgeJoined": "CurseForge：%s",
+  "automodpack.confirm.matchedServerOnly": "僅來自伺服器，未驗證：%s",
   "automodpack.confirm.unverifiedExplain": "它們可能是無害的自製模組、被改過的模組，也可能是惡意模組。AutoModpack 無法分辨。",
   "automodpack.confirm.unreachablePlatforms": "無法連線 %s 來驗證模組來源。這些檔案可能仍有一部分或全部未經驗證。",
   "automodpack.confirm.launchWrites": "今後信任此模組包",

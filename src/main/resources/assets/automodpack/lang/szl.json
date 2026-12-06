@@ -30,6 +30,7 @@
   "automodpack.confirm.matchedModrinth": "Pliki modōw znŏlezione na Modrinth: %s",
   "automodpack.confirm.matchedCurseforge": "Pliki modōw znŏlezione na CurseForge: %s",
   "automodpack.confirm.matchedCurseforgeJoined": "CurseForge: %s",
+  "automodpack.confirm.matchedServerOnly": "Ino ze serwera, niyzweryfikowane: %s",
   "automodpack.confirm.unverifiedExplain": "Mogōm to być niyszkodliwe własne mody, zmiyniōne mody abo złośliwe mody. AutoModpack niy umie ich rozrōżnić.",
   "automodpack.confirm.unreachablePlatforms": "Niy udało sie połōnczyć ze %s, coby sprawdzić zdrzōdła modōw. Niykere abo wszyjske z tych plikōw mogōm ôstać niysprŏwdzōne.",
   "automodpack.confirm.launchWrites": "Zaufej tymu modpakowi na stołe",

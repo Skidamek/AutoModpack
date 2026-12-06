@@ -498,8 +498,13 @@ public class DownloadManager implements DownloadView {
 			semaphore.release();
 			return;
 		}
-		if (task.lastFailureCategory != FailureCategory.LOCAL_STORAGE && task.lastFailureCategory != FailureCategory.TRUST_REJECTED
-				&& task.attempts < (task.sources.size() + 1) * MAX_DOWNLOAD_ATTEMPTS && routable(task)) {
+		boolean finalVerdict = task.lastFailureCategory == FailureCategory.LOCAL_STORAGE || task.lastFailureCategory == FailureCategory.TRUST_REJECTED;
+		if (!finalVerdict && !retryable(task)) {
+			// A dead link can burn the last routable domain, so refetch before condemning the task: the fresh sources are
+			// what a retry would use. The refetch is one per object, so this cannot loop.
+			refreshDeadLinkSources(metadataFetcher, task.sha1, task);
+		}
+		if (!finalVerdict && retryable(task)) {
 			LOGGER.debug("Retrying download: {}", task.name);
 			task.attempts++;
 			refreshDeadLinkSources(metadataFetcher, task.sha1, task);
@@ -507,6 +512,10 @@ public class DownloadManager implements DownloadView {
 			return;
 		}
 		giveUp(task);
+	}
+
+	private boolean retryable(QueuedDownload task) {
+		return task.attempts < (task.sources.size() + 1) * MAX_DOWNLOAD_ATTEMPTS && routable(task);
 	}
 
 	private synchronized void requeue(QueuedDownload task) {

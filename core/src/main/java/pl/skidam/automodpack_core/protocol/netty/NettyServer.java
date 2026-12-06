@@ -34,6 +34,7 @@ import io.netty.handler.traffic.GlobalTrafficShapingHandler;
 import io.netty.util.AttributeKey;
 
 import pl.skidam.automodpack_core.AutoModpack;
+import pl.skidam.automodpack_core.auth.SecretsStore;
 import pl.skidam.automodpack_core.config.GenerationJsons;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
@@ -201,6 +202,8 @@ public class NettyServer {
 		}
 		// The first client after a restart must not pay the document hashes on the event loop either.
 		refreshDocumentEtags();
+		// The event loop validates secrets against an in-memory snapshot; this keeps it current off the event loop.
+		SecretsStore.start();
 
 		ModpackConnectionMode connectionMode = config.connectionMode;
 		if (config.disableInternalTLS)
@@ -367,6 +370,7 @@ public class NettyServer {
 		if (diskReads != null) diskReads.shutdownNow();
 		diskReads = null;
 
+		SecretsStore.stop();
 		sslCtx = null;
 		certificateFingerprint = null;
 		return stopped;

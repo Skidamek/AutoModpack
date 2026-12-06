@@ -4,9 +4,12 @@ import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.ByteArrayOutputStream;
 import java.net.InetSocketAddress;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -16,6 +19,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -231,34 +235,99 @@ class AuthTest {
 		Path file = directory.resolve("secrets.json");
 		SecretsStore.SecretsCache nodeA = new SecretsStore.SecretsCache(file);
 		SecretsStore.SecretsCache nodeB = new SecretsStore.SecretsCache(file);
-		nodeA.save(UUID.randomUUID().toString(), new Secrets.Secret("alice-secret", now()), "alice");
-		assertEquals("alice", nodeB.bySecret("alice-secret").name());
-		nodeB.save(UUID.randomUUID().toString(), new Secrets.Secret("bob-secret", now()), "bob");
-		assertEquals("bob", nodeA.bySecret("bob-secret").name());
-		assertNotNull(nodeA.bySecret("alice-secret"));
+		try {
+			nodeA.save(UUID.randomUUID().toString(), new Secrets.Secret("alice-secret", now()), "alice");
+			awaitSecret(nodeB, "alice-secret", "alice");
+			nodeB.save(UUID.randomUUID().toString(), new Secrets.Secret("bob-secret", now()), "bob");
+			awaitSecret(nodeA, "bob-secret", "bob");
+			assertNotNull(nodeA.bySecret("alice-secret"));
+		} finally {
+			nodeA.stopRefresher();
+			nodeB.stopRefresher();
+		}
 		ServerConfigStore.current().secretLifetime = 336;
 		SecretsStore.SecretsCache store = new SecretsStore.SecretsCache(directory.resolve("expiring.json"));
-		long now = now();
-		store.save(UUID.randomUUID().toString(), new Secrets.Secret("stale-secret", now - 2 * 3600), "ghost");
-		assertEquals(1, persistedSecrets(Files.readString(directory.resolve("expiring.json"))).size());
-		ServerConfigStore.current().secretLifetime = 1;
-		store.save(UUID.randomUUID().toString(), new Secrets.Secret("fresh-secret", now), "alice");
-		assertNull(store.bySecret("stale-secret"));
-		assertNotNull(store.bySecret("fresh-secret"));
-		assertEquals(1, persistedSecrets(Files.readString(directory.resolve("expiring.json"))).size());
+		try {
+			long now = now();
+			store.save(UUID.randomUUID().toString(), new Secrets.Secret("stale-secret", now - 2 * 3600), "ghost");
+			assertEquals(1, persistedSecrets(Files.readString(directory.resolve("expiring.json"))).size());
+			ServerConfigStore.current().secretLifetime = 1;
+			store.save(UUID.randomUUID().toString(), new Secrets.Secret("fresh-secret", now), "alice");
+			assertNull(store.bySecret("stale-secret"));
+			assertNotNull(store.bySecret("fresh-secret"));
+			assertEquals(1, persistedSecrets(Files.readString(directory.resolve("expiring.json"))).size());
+		} finally {
+			store.stopRefresher();
+		}
 	}
 
 	@Test
-	void unknownSecretsShareOneDocumentReloadAndFreshSavesStayImmediate(@TempDir Path directory) {
+	void aSecretAnotherProcessIssuesOrRevokesAppliesWithinTheRefreshWindow(@TempDir Path directory) throws Exception {
+		Path file = directory.resolve("secrets.json");
+		SecretsStore.SecretsCache issuing = new SecretsStore.SecretsCache(file);
+		SecretsStore.SecretsCache reading = new SecretsStore.SecretsCache(file);
+		try {
+			String player = UUID.randomUUID().toString();
+			issuing.save(player, new Secrets.Secret("shared-secret", now()), "alice");
+			awaitSecret(reading, "shared-secret", "alice");
+			issuing.removeByPlayer(player);
+			awaitRevoked(reading, "shared-secret");
+		} finally {
+			issuing.stopRefresher();
+			reading.stopRefresher();
+		}
+	}
+
+	@Test
+	void unknownSecretsNeverTouchTheDocumentAndFreshSavesStayImmediate(@TempDir Path directory) {
 		SecretsStore.SecretsCache store = new SecretsStore.SecretsCache(directory.resolve("secrets.json"));
-		for (int i = 0; i < 1000; i++) assertNull(store.bySecret("bogus-" + i));
-		assertTrue(store.documentReads() <= 2, "1000 unknown secrets caused " + store.documentReads() + " document reads");
-		String secret = Secrets.generateSecret().secret();
-		String player = UUID.randomUUID().toString();
-		store.save(player, new Secrets.Secret(secret, now()), "alice");
-		IssuedSecret issued = store.bySecret(secret);
-		assertNotNull(issued, "a secret saved by this process is visible without waiting for the reload window");
-		assertEquals(player, issued.playerId());
+		try {
+			long reads = store.documentReads();
+			for (int i = 0; i < 1000; i++) assertNull(store.bySecret("bogus-" + i));
+			assertEquals(reads, store.documentReads(), "1000 unknown secrets must not read the document");
+			String secret = Secrets.generateSecret().secret();
+			String player = UUID.randomUUID().toString();
+			store.save(player, new Secrets.Secret(secret, now()), "alice");
+			IssuedSecret issued = store.bySecret(secret);
+			assertNotNull(issued, "a secret saved by this process is visible without waiting for the reload window");
+			assertEquals(player, issued.playerId());
+		} finally {
+			store.stopRefresher();
+		}
+	}
+
+	@Test
+	void bySecretReadsOnlyTheSnapshotWithoutTouchingTheDocumentOrItsLock(@TempDir Path directory) throws Exception {
+		Path file = directory.resolve("secrets.json");
+		SecretsStore.SecretsCache store = new SecretsStore.SecretsCache(file);
+		try {
+			String secret = Secrets.generateSecret().secret();
+			store.save(UUID.randomUUID().toString(), new Secrets.Secret(secret, now()), "alice");
+			store.stopRefresher();
+			long reads = store.documentReads();
+			Path lockFile = file.resolveSibling(file.getFileName() + ".lock");
+			try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE); FileLock ignored = channel.lock()) {
+				for (int i = 0; i < 1000; i++) assertNull(store.bySecret("unknown-" + i));
+				assertNotNull(store.bySecret(secret), "the snapshot still serves an issued secret while the document lock is held");
+				assertEquals(reads, store.documentReads(), "bySecret must not read the document or take its lock on the caller's thread");
+			}
+		} finally {
+			store.stopRefresher();
+		}
+	}
+
+	@Test
+	void theRefresherRunsOnItsOwnDaemonThreadRatherThanAnEventLoop(@TempDir Path directory) throws Exception {
+		SecretsStore.SecretsCache store = new SecretsStore.SecretsCache(directory.resolve("secrets.json"));
+		try {
+			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+			while (store.refreshThreadName() == null && System.nanoTime() < deadline) Thread.sleep(25);
+			assertNotNull(store.refreshThreadName(), "the refresher never ran");
+			assertTrue(store.refreshThreadName().startsWith("AutoModpack Secrets Refresher"), store.refreshThreadName());
+			assertFalse(store.refreshThreadName().contains("nioEventLoop"), store.refreshThreadName());
+		} finally {
+			store.stopRefresher();
+		}
 	}
 
 	@Test
@@ -393,6 +462,28 @@ class AuthTest {
 
 	private static long now() {
 		return System.currentTimeMillis() / 1000;
+	}
+
+	private static void awaitSecret(SecretsStore.SecretsCache store, String secret, String name) throws InterruptedException {
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+		while (System.nanoTime() < deadline) {
+			IssuedSecret issued = store.bySecret(secret);
+			if (issued != null) {
+				assertEquals(name, issued.name());
+				return;
+			}
+			Thread.sleep(25);
+		}
+		fail("the shared document refresh never published " + secret);
+	}
+
+	private static void awaitRevoked(SecretsStore.SecretsCache store, String secret) throws InterruptedException {
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+		while (System.nanoTime() < deadline) {
+			if (store.bySecret(secret) == null) return;
+			Thread.sleep(25);
+		}
+		fail("the shared document refresh never revoked " + secret);
 	}
 
 	private static DnsPinResolver.Attempt pin(String fingerprint, long ttlSeconds) {

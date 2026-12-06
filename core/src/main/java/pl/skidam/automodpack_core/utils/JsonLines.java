@@ -2,6 +2,7 @@ package pl.skidam.automodpack_core.utils;
 
 import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -77,9 +78,9 @@ public final class JsonLines {
 	private static <T> void read(Path file, String description, Function<String, T> parser, boolean tolerateTornTail, boolean repair, LineConsumer<T> consumer) throws IOException {
 		if (!Files.exists(file)) return;
 		long sizeAtStart = Files.size(file);
-		boolean endsWithNewline = endsWithNewline(file);
+		boolean endsWithNewline = endsWithNewline(file, sizeAtStart);
 		int accepted = 0;
-		try (BufferedReader reader = new BufferedReader(new InputStreamReader(Files.newInputStream(file),
+		try (BufferedReader reader = new BufferedReader(new InputStreamReader(boundedPrefix(Files.newInputStream(file), sizeAtStart),
 				StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPLACE).onUnmappableCharacter(CodingErrorAction.REPLACE)))) {
 			String line = reader.readLine();
 			while (line != null) {
@@ -92,7 +93,7 @@ public final class JsonLines {
 						// A line that parses as JSON but breaks the entry contract is real corruption, never a torn write - even at the tail.
 						throw new UnusableContentException(accepted + 1, "Corrupt " + description + " line " + (accepted + 1) + " in " + file, e);
 					} catch (JsonParseException e) {
-						boolean finalLine = next == null && (!endsWithNewline || Files.size(file) != sizeAtStart);
+						boolean finalLine = next == null && !endsWithNewline;
 						if (!finalLine || !tolerateTornTail) throw new UnusableContentException(accepted + 1, "Malformed " + description + " line " + (accepted + 1) + " in " + file, e);
 						if (!repair) return;
 						LOGGER.warn("{} {} ends in a torn line after {} intact entries; dropping the last bytes and keeping the intact prefix", description, file, accepted);
@@ -103,16 +104,44 @@ public final class JsonLines {
 				line = next;
 			}
 		}
-		if (repair && Files.size(file) > 0 && !endsWithNewline(file)) {
+		if (repair && Files.size(file) > 0 && !endsWithNewline(file, Files.size(file))) {
 			// A crash can land after the entry's bytes but before its newline; the entry parsed fine, so restore the newline before the next append fuses two entries into one line.
 			Files.writeString(file, "\n", StandardCharsets.UTF_8, StandardOpenOption.WRITE, StandardOpenOption.APPEND);
 		}
 	}
 
-	private static boolean endsWithNewline(Path file) throws IOException {
+	/** Caps the stream to the byte prefix present when the read began, so a concurrent multi-write append cannot split one line across two readLine calls. */
+	private static InputStream boundedPrefix(InputStream delegate, long limit) {
+		return new InputStream() {
+			private long remaining = limit;
+
+			@Override
+			public int read() throws IOException {
+				if (remaining <= 0) return -1;
+				int value = delegate.read();
+				if (value >= 0) remaining--;
+				return value;
+			}
+
+			@Override
+			public int read(byte[] buffer, int offset, int length) throws IOException {
+				if (remaining <= 0) return -1;
+				int allowed = (int) Math.min(length, remaining);
+				int read = delegate.read(buffer, offset, allowed);
+				if (read > 0) remaining -= read;
+				return read;
+			}
+
+			@Override
+			public void close() throws IOException {
+				delegate.close();
+			}
+		};
+	}
+
+	private static boolean endsWithNewline(Path file, long size) throws IOException {
+		if (size <= 0) return false;
 		try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
-			long size = channel.size();
-			if (size == 0) return false;
 			ByteBuffer last = ByteBuffer.allocate(1);
 			while (last.hasRemaining()) {
 				int read = channel.read(last, size - 1);

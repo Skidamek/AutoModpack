@@ -30,6 +30,7 @@
   "automodpack.confirm.matchedModrinth": "mod filez found on Modrinth: %s",
   "automodpack.confirm.matchedCurseforge": "mod filez found on CurseForge: %s",
   "automodpack.confirm.matchedCurseforgeJoined": "CurseForge: %s",
+  "automodpack.confirm.matchedServerOnly": "only on da servr, not verifyed: %s",
   "automodpack.confirm.unverifiedExplain": "dey can be harmless custom modz, editd modz, or nasti modz. AutoModpack cant tell wich.",
   "automodpack.confirm.unreachablePlatforms": "couldnt reach %s 2 check da mod sourcez. sum or all of deez filez may still be uncheckd. oh noes.",
   "automodpack.confirm.launchWrites": "Trust dis modpak frum now on",

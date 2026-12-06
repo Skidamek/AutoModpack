@@ -583,7 +583,7 @@ class LaunchSyncTest {
 	}
 
 	@Test
-	void firstInstallKeepExistingAndLaunchConsentSurviveReselect() throws Exception {
+	void firstInstallKeepExistingAndLaunchConsentSurviveReselectAndCancel() throws Exception {
 		Harness harness = harness(true);
 		harness.updater().beginFirstInstallReview();
 		assertFalse(screens.lastWelcome.keepExistingMods());
@@ -598,6 +598,15 @@ class LaunchSyncTest {
 		assertTrue(screens.lastWelcome.launchWritesUnverified());
 		assertTrue(harness.updater().existingMods().keepExisting());
 		assertTrue(harness.updater().existingMods().archived().isEmpty());
+
+		harness.actions().cancelConfirmation().run();
+
+		assertTrue(harness.actions().reviewClosed().getAsBoolean());
+		assertEquals(RecordingScreens.Kind.RESTORE, screens.last);
+		assertTrue(harness.updater().existingMods().keepExisting());
+		assertTrue(harness.updater().existingMods().archived().isEmpty());
+		assertEquals(Boolean.TRUE, harness.updater().stagedLaunchConsent());
+		assertFalse(LaunchApplyState.allowsUnverifiedLaunchWrites(harness.storage(), harness.modpackId()), "a cancelled review never writes its staged consent");
 	}
 
 	@Test
@@ -632,7 +641,7 @@ class LaunchSyncTest {
 	}
 
 	private static PreviewPayload payload(boolean writesUnverifiedJar, boolean launchWritesUnverified) {
-		return new PreviewPayload(null, "", "", writesUnverifiedJar ? 1 : 0, null, List.of(), launchWritesUnverified, Set.of(), null, () -> {}, () -> {});
+		return new PreviewPayload(null, "", "", writesUnverifiedJar ? 1 : 0, null, List.of(), null, launchWritesUnverified, Set.of(), null, () -> {}, () -> {});
 	}
 
 	private record Harness(ModpackUpdater updater, ReviewConsent actions, ClientStorage storage, String modpackId) {}

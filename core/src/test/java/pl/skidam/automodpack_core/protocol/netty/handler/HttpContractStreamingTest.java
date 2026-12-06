@@ -1,0 +1,163 @@
+package pl.skidam.automodpack_core.protocol.netty.handler;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import java.lang.reflect.Field;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+import org.junit.jupiter.api.Test;
+
+import io.netty.buffer.Unpooled;
+import io.netty.channel.ChannelHandler;
+import io.netty.channel.embedded.EmbeddedChannel;
+
+import pl.skidam.automodpack_core.protocol.NetUtils;
+import pl.skidam.automodpack_core.protocol.netty.NettyServer;
+import pl.skidam.automodpack_core.utils.HashUtils;
+
+/** Streaming identity bodies, held pipelines and dropped clients. */
+class HttpContractStreamingTest extends HttpContractFixtures {
+	@Test
+	void aPipelinedRequestWaitsForTheStreamingIdentityBodyToFinish() throws Exception {
+		byte[] body = new byte[NetUtils.STREAM_WRITE_BYTES * 3];
+		Path object = tempDir.resolve("pipeline.bin");
+		Files.write(object, body);
+		String hash = HashUtils.sha1(body);
+		NettyServer pipelineServer = serverWithObject(hash, object, body.length);
+		HoldableChannel channel = holdableChannel(pipelineServer, "/objects/" + hash);
+		channel.writeInbound(Unpooled.wrappedBuffer(request("/journal").getBytes(StandardCharsets.UTF_8)));
+		channel.runPendingTasks();
+		assertEquals(1, channel.outboundMessages().size(), "a pipelined request must be held while a body streams");
+		channel.resume();
+		settle(channel);
+		byte[] wire = drained(channel);
+		String firstHead = headOf(wire);
+		assertTrue(firstHead.startsWith("HTTP/1.1 200 OK\r\n"), firstHead);
+		assertArrayEquals(body, Arrays.copyOfRange(wire, firstHead.length(), firstHead.length() + body.length));
+		int secondHeadStart = firstHead.length() + body.length;
+		String secondHead = new String(wire, secondHeadStart, Math.min(40, wire.length - secondHeadStart), StandardCharsets.US_ASCII);
+		assertTrue(secondHead.startsWith("HTTP/1.1 404 Not Found\r\n"), secondHead);
+		assertEquals(wire.length, secondHeadStart + headOf(Arrays.copyOfRange(wire, secondHeadStart, wire.length)).length());
+	}
+
+	@Test
+	void twoThousandFortyEightPipelinedHeadsAreHeldWhileABodyStreams() throws Exception {
+		byte[] body = new byte[NetUtils.STREAM_WRITE_BYTES * 3];
+		Path object = tempDir.resolve("held.bin");
+		Files.write(object, body);
+		String hash = HashUtils.sha1(body);
+		HoldableChannel channel = holdableChannel(serverWithObject(hash, object, body.length), "/objects/" + hash);
+		byte[] heads = request("/journal").repeat(NetUtils.PIPELINE_MAX_REQUESTS).getBytes(StandardCharsets.UTF_8);
+		channel.writeInbound(Unpooled.wrappedBuffer(heads));
+		channel.runPendingTasks();
+		assertTrue(channel.isOpen(), "a deep pipeline of held heads must not close the connection");
+		assertEquals(1, channel.outboundMessages().size(), "every held head waits behind the streaming body");
+		channel.resume();
+		settle(channel);
+		byte[] wire = drained(channel);
+		assertTrue(headOf(wire).startsWith("HTTP/1.1 200 OK\r\n"), headOf(wire));
+		assertEquals(NetUtils.PIPELINE_MAX_REQUESTS, countOccurrences(wire, "HTTP/1.1 404 Not Found\r\n"), "every held head is answered once the body finishes");
+		assertTrue(channel.isOpen(), "serving the held pipeline keeps the connection alive");
+	}
+
+	@Test
+	void junkPastTheHeldCapWhileABodyStreamsClosesTheConnection() throws Exception {
+		byte[] body = new byte[NetUtils.STREAM_WRITE_BYTES * 3];
+		Path object = tempDir.resolve("junk.bin");
+		Files.write(object, body);
+		String hash = HashUtils.sha1(body);
+		HoldableChannel channel = holdableChannel(serverWithObject(hash, object, body.length), "/objects/" + hash);
+		byte[] junk = new byte[512 * 1024 + 1];
+		Arrays.fill(junk, (byte) 'a');
+		channel.writeInbound(Unpooled.wrappedBuffer(junk));
+		channel.runPendingTasks();
+		assertFalse(channel.isOpen(), "junk past the held cap must close the connection");
+	}
+
+	@Test
+	void aDroppedIdentityBodyCompletesItsTrackerSpan() throws Exception {
+		byte[] body = new byte[NetUtils.STREAM_WRITE_BYTES * 3];
+		Path object = tempDir.resolve("drop.bin");
+		Files.write(object, body);
+		String hash = HashUtils.sha1(body);
+		NettyServer dropServer = serverWithObject(hash, object, body.length);
+		HoldableChannel channel = holdableChannel(dropServer, "/objects/" + hash);
+		assertEquals(1, dropServer.activityTracker().snapshot(Map.of()).inFlight().size(), "the identity body's span is the one in-flight row");
+		channel.finishAndReleaseAll();
+		assertTrue(dropServer.activityTracker().snapshot(Map.of()).inFlight().isEmpty(), "the dropped identity body must complete its span");
+	}
+
+	@Test
+	void aDisconnectWhileOpeningTheObjectClosesTheOpenedFile() throws Exception {
+		byte[] body = new byte[NetUtils.STREAM_WRITE_BYTES * 3];
+		Path object = tempDir.resolve("opening.bin");
+		Files.write(object, body);
+		String hash = HashUtils.sha1(body);
+		NettyServer openServer = serverWithObject(hash, object, body.length);
+		AtomicReference<Runnable> open = new AtomicReference<>();
+		HttpContractHandler handler = new HttpContractHandler(openServer, open::set, false);
+		EmbeddedChannel channel = new EmbeddedChannel(handler);
+		channels.add(channel);
+		channel.writeInbound(Unpooled.wrappedBuffer(request("/objects/" + hash).getBytes(StandardCharsets.UTF_8)));
+		assertNotNull(open.get(), "the object open is queued off the loop");
+		channel.close();
+		channel.runPendingTasks();
+		open.get().run();
+		channel.runPendingTasks();
+		FileChannel file = openedFile(handler);
+		assertNotNull(file, "the object open ran");
+		assertFalse(file.isOpen(), "a disconnect during the open must close the opened file channel");
+	}
+
+	private static FileChannel openedFile(HttpContractHandler handler) throws ReflectiveOperationException {
+		Field activeStream = HttpContractHandler.class.getDeclaredField("activeStream");
+		activeStream.setAccessible(true);
+		Object stream = activeStream.get(handler);
+		if (stream == null) return null;
+		Field file = stream.getClass().getDeclaredField("file");
+		file.setAccessible(true);
+		return (FileChannel) file.get(stream);
+	}
+
+	@Test
+	void aStoppedDrainerIsClosedByTheStallFuse() throws Exception {
+		byte[] body = new byte[NetUtils.WIRE_CHUNK_BYTES * 2 + 1024];
+		Path object = tempDir.resolve("stall.bin");
+		Files.write(object, body);
+		ExecutorService readers = Executors.newFixedThreadPool(2);
+		class SlowChannel extends EmbeddedChannel {
+			SlowChannel(ChannelHandler handler) {
+				super(handler);
+			}
+
+			@Override
+			public boolean isWritable() {
+				return outboundMessages().size() < 2;
+			}
+		}
+		NettyServer stallServer = serverWithObject(HashUtils.sha1(body), object, body.length);
+		SlowChannel channel = new SlowChannel(new HttpContractHandler(stallServer, readers, 1, 3, false));
+		channels.add(channel);
+		channel.writeInbound(Unpooled.wrappedBuffer(request("/objects/" + HashUtils.sha1(body)).getBytes(StandardCharsets.UTF_8)));
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+		while (channel.outboundMessages().size() < 2 && System.nanoTime() < deadline) channel.runPendingTasks();
+		assertTrue(channel.outboundMessages().size() >= 2, "the head and the first chunk must stream before the stall");
+		long realDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+		while (channel.isActive() && System.nanoTime() < realDeadline) {
+			channel.runScheduledPendingTasks();
+			channel.runPendingTasks();
+			Thread.sleep(100);
+		}
+		assertFalse(channel.isActive(), "the stall fuse must close the connection");
+		readers.shutdownNow();
+	}
+}

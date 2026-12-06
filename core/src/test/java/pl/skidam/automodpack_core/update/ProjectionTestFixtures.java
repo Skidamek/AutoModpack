@@ -22,6 +22,10 @@ import pl.skidam.automodpack_core.utils.cache.FileCache;
 final class ProjectionTestFixtures {
 	private ProjectionTestFixtures() {}
 
+	static ClientStorage storage(Path temporaryDirectory) throws Exception {
+		return UpdateTestFixtures.storage(temporaryDirectory);
+	}
+
 	static ProjectionConvergence.Result converge(ClientStorage storage, FileCache cache, Map<String, String> files, ProjectionConvergence.Writes writes) throws Exception {
 		return converge(storage, cache, files, Map.of(), writes);
 	}

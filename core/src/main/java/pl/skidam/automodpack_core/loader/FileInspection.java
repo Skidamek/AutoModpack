@@ -144,11 +144,14 @@ public class FileInspection {
 		try (FileSystem fs = JarUtils.openJar(file)) {
 			ModMetadata meta = getModMetadata(fs);
 			Set<String> services = getServices(fs, LoaderServicePaths.ALL_SERVICES);
+			Mod metadata = meta == null ? null : completeMod(fs, meta, hash, file);
+			if (metadata != null) {
+				Set<String> loaders = compatibleLoaders(fs, !services.isEmpty(), isLoaderArtifact(fs), hasJarJarMod(fs));
+				return new Inspection(true, metadata, services, loaders);
+			}
 			List<Mod> jarJarMods = scanJarJarMods(fs);
 			boolean loaderArtifact = isLoaderArtifact(fs);
 			Set<String> loaders = compatibleLoaders(fs, !services.isEmpty(), loaderArtifact, !jarJarMods.isEmpty());
-			Mod metadata = meta == null ? null : completeMod(fs, meta, hash, file);
-			if (metadata != null) return new Inspection(true, metadata, services, loaders);
 			metadata = singleCompleteJarJarMod(jarJarMods, hash, file);
 			return new Inspection(metadata != null || !services.isEmpty() || loaderArtifact || !jarJarMods.isEmpty(), metadata, services, loaders);
 		} catch (IOException e) {
@@ -197,7 +200,20 @@ public class FileInspection {
 	}
 
 	private static boolean hasJarJarMod(FileSystem fs) {
-		return !scanJarJarMods(fs).isEmpty();
+		Path jarJarDirectory = fs.getPath("META-INF", "jarjar");
+		if (Files.notExists(jarJarDirectory)) return false;
+		try (DirectoryStream<Path> stream = Files.newDirectoryStream(jarJarDirectory, "*.jar")) {
+			for (Path nestedJar : stream) {
+				try (InputStream is = Files.newInputStream(nestedJar)) {
+					if (readModFromStream(nestedJar, is) != null) return true;
+				} catch (IOException e) {
+					LOGGER.debug("Skipping unreadable JarJar nested jar: {}", nestedJar, e);
+				}
+			}
+		} catch (IOException e) {
+			LOGGER.error("Error examining JarJar directory in {}", fs, e);
+		}
+		return false;
 	}
 
 	private static List<Mod> scanJarJarMods(FileSystem fs) {
@@ -244,7 +260,10 @@ public class FileInspection {
 	public static boolean isModCompatible(Path file, String loader) {
 		if (loader == null || isJarInvalid(file)) return false;
 		try (FileSystem fs = JarUtils.openJar(file)) {
-			return compatibleLoaders(fs, hasSpecificServices(fs), isLoaderArtifact(fs), hasJarJarMod(fs)).contains(loader);
+			String entryPath = metadataPathForLoader(loader);
+			if (entryPath != null && Files.exists(fs.getPath(entryPath))) return true;
+			if (!"forge".equals(loader) && !"neoforge".equals(loader)) return false;
+			return hasSpecificServices(fs) || isLoaderArtifact(fs) || hasJarJarMod(fs);
 		} catch (IOException e) {
 			LOGGER.error("Error examining JarJar in {}", file, e);
 			return false;

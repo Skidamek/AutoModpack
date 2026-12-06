@@ -33,6 +33,7 @@ import pl.skidam.automodpack_core.screen.PreviewPayload;
 import pl.skidam.automodpack_core.screen.ReviewConsent;
 import pl.skidam.automodpack_core.screen.ReviewPayload;
 import pl.skidam.automodpack_core.screen.ScreenManager;
+import pl.skidam.automodpack_core.screen.SourceCounts;
 import pl.skidam.automodpack_core.update.UpdatePreview;
 import pl.skidam.automodpack_core.utils.ActionAreaLayout;
 import pl.skidam.automodpack_core.utils.DownloadSource;
@@ -107,6 +108,10 @@ public final class PackConfirmScreen extends VersionedScreen {
 	private Set<DownloadSource.Provider> unreachableProviders() {
 		Set<DownloadSource.Provider> unreachable = firstInstall ? welcome.unreachableProviders() : later.unreachableProviders();
 		return unreachable == null ? Set.of() : unreachable;
+	}
+
+	private SourceCounts sourceCounts() {
+		return firstInstall ? welcome.sourceCounts() : later.sourceCounts();
 	}
 
 	@Override
@@ -237,6 +242,7 @@ public final class PackConfirmScreen extends VersionedScreen {
 			List<MutableComponent> lines = new ArrayList<>();
 			appendGroupLines(lines, wrapWidth);
 			appendExistingModsLine(lines, wrapWidth);
+			appendVerificationLines(lines, wrapWidth);
 			if (!lines.isEmpty()) lines.add(blankLine());
 			lines.addAll(wrapParagraph(this.font, VersionedText.str("automodpack.confirm.matchedHonesty"), wrapWidth, ChatFormatting.WHITE));
 			lines.add(blankLine());
@@ -267,6 +273,7 @@ public final class PackConfirmScreen extends VersionedScreen {
 		List<MutableComponent> metaLines = new ArrayList<>();
 		appendGroupLines(metaLines, wrapWidth);
 		appendExistingModsLine(metaLines, wrapWidth);
+		appendVerificationLines(metaLines, wrapWidth);
 		if (!metaLines.isEmpty()) {
 			warningLines.add(blankLine());
 			warningLines.addAll(metaLines);
@@ -299,6 +306,14 @@ public final class PackConfirmScreen extends VersionedScreen {
 		if (!firstInstall) return;
 		String existing = PackConfirmCopy.existingMods(keepExistingMods, welcome.firstInstallLocalModPaths().size());
 		if (!existing.isEmpty()) lines.addAll(wrapParagraph(this.font, existing, wrapWidth, keepExistingMods ? ChatFormatting.YELLOW : ChatFormatting.GRAY));
+	}
+
+	private void appendVerificationLines(List<MutableComponent> lines, int wrapWidth) {
+		SourceCounts counts = sourceCounts();
+		if (counts == null) return;
+		if (counts.modrinth() > 0) lines.addAll(wrapParagraph(this.font, VersionedText.str("automodpack.confirm.matchedModrinth", counts.modrinth()), wrapWidth, ChatFormatting.GREEN));
+		if (counts.curseforge() > 0) lines.addAll(wrapParagraph(this.font, VersionedText.str("automodpack.confirm.matchedCurseforge", counts.curseforge()), wrapWidth, ChatFormatting.GREEN));
+		if (counts.serverOnly() > 0) lines.addAll(wrapParagraph(this.font, VersionedText.str("automodpack.confirm.matchedServerOnly", counts.serverOnly()), wrapWidth, ChatFormatting.YELLOW));
 	}
 
 	private void confirm() {

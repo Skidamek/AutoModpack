@@ -30,6 +30,7 @@
   "automodpack.confirm.matchedModrinth": "Archivos de mods encontrados en Modrinth: %s",
   "automodpack.confirm.matchedCurseforge": "Archivos de mods encontrados en CurseForge: %s",
   "automodpack.confirm.matchedCurseforgeJoined": "CurseForge: %s",
+  "automodpack.confirm.matchedServerOnly": "Solo en el servidor, sin verificar: %s",
   "automodpack.confirm.unverifiedExplain": "Pueden ser mods propios inofensivos, mods editados o mods maliciosos. AutoModpack no puede distinguirlos.",
   "automodpack.confirm.unreachablePlatforms": "No se pudo contactar con %s para verificar las fuentes de los mods. Puede que algunos o todos estos archivos sigan sin verificar.",
   "automodpack.confirm.launchWrites": "Confiar en este modpack de ahora en adelante",

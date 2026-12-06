@@ -287,7 +287,7 @@ public class ModpackUpdater implements AutoCloseable {
 	}
 
 	/** Whether the plan needs a player review: a missing projection or any plan impact. */
-	private boolean needsReview(ModpackApply.Prepared plan) {
+	boolean needsReview(ModpackApply.Prepared plan) {
 		if (plan.installKind() == InstallKind.FIRST_INSTALL) return true;
 		boolean planImpact = plan.plan().hasWork() || !plan.plan().conflicts().isEmpty() || !plan.plan().restartReasons().isEmpty()
 				|| !Objects.equals(plan.plan().plannedClientConfig(), plan.update() == null ? null : plan.update().logicalConfig());
@@ -517,7 +517,7 @@ public class ModpackUpdater implements AutoCloseable {
 	}
 
 	/** A switch previews only for a jar it would write without the launch consent, or for a local mod it would leave behind. */
-	private boolean switchNeedsPreview(ModpackApply.Prepared plan) {
+	boolean switchNeedsPreview(ModpackApply.Prepared plan) {
 		if (plan.update() == null) return false;
 		try {
 			UpdatePreview preview = apply.preview(plan);
@@ -594,8 +594,8 @@ public class ModpackUpdater implements AutoCloseable {
 		if (plan.update() == null) return PreviewPayload.storageRemoval(preview, modpackName, apply.joinOrigin(), actions, continueAction, cancelAction);
 		boolean updateOrRollback = preview.mode() == UpdatePreview.Mode.UPDATE || preview.mode() == UpdatePreview.Mode.ROLLBACK;
 		int unverifiedPlanJarCount = updateOrRollback ? apply.sources().planUnverifiedJarCount(preview.plan()) : 0;
-		return PreviewPayload.review(preview, modpackName, apply.joinOrigin(), unverifiedPlanJarCount, plan.target(), apply.sources().unverifiedSelectedJarPaths(), launchWritesUnverified(),
-				apply.sources().unreachableProviders(), actions, continueAction, cancelAction);
+		return PreviewPayload.review(preview, modpackName, apply.joinOrigin(), unverifiedPlanJarCount, plan.target(), apply.sources().unverifiedSelectedJarPaths(),
+				apply.sources().selectedJarSourceCounts(), launchWritesUnverified(), apply.sources().unreachableProviders(), actions, continueAction, cancelAction);
 	}
 
 	boolean confirm(ModpackApply.Prepared prepared, String modpackName, Runnable onConfirm, Runnable onCancel) throws IOException {
@@ -683,7 +683,7 @@ public class ModpackUpdater implements AutoCloseable {
 	 * In-game restart type: an explicit stable pack selection outranks a full download because the player chose it; that
 	 * is the opposite priority of {@link #launchRestartType}, and both orderings are load-bearing.
 	 */
-	private static UpdateType inGameRestartType(InstallKind installKind, Set<UpdatePlan.RestartReason> reasons) {
+	static UpdateType inGameRestartType(InstallKind installKind, Set<UpdatePlan.RestartReason> reasons) {
 		return reasons.contains(UpdatePlan.RestartReason.SELECTED_MODPACK) ? UpdateType.SELECT : installKind == InstallKind.FIRST_INSTALL ? UpdateType.FULL : UpdateType.UPDATE;
 	}
 
@@ -830,9 +830,9 @@ public class ModpackUpdater implements AutoCloseable {
 			uncached = -1;
 		}
 		SelectedModpackTarget target = apply.target();
-		return new ReviewPayload(target, catalogue(target), patchNotes(target), apply.joinOrigin(), apply.sources().unverifiedSelectedJarPaths(), List.copyOf(firstInstallLocalModPaths),
-				uncached < 0 ? OptionalLong.empty() : OptionalLong.of(uncached), existingMods.keepExisting(), launchConsent != null ? launchConsent : launchWritesUnverified(),
-				apply.sources().unreachableProviders(), reviewConsent());
+		return new ReviewPayload(target, catalogue(target), patchNotes(target), apply.joinOrigin(), apply.sources().unverifiedSelectedJarPaths(),
+				apply.sources().selectedJarSourceCounts(), List.copyOf(firstInstallLocalModPaths), uncached < 0 ? OptionalLong.empty() : OptionalLong.of(uncached), existingMods.keepExisting(),
+				launchConsent != null ? launchConsent : launchWritesUnverified(), apply.sources().unreachableProviders(), reviewConsent());
 	}
 
 	private ChangeSet catalogue(SelectedModpackTarget target) {

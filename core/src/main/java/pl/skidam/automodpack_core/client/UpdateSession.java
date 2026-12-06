@@ -28,6 +28,7 @@ import pl.skidam.automodpack_core.platforms.PlatformCache;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.screen.ScreenManager;
+import pl.skidam.automodpack_core.screen.SourceCounts;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
@@ -263,6 +264,35 @@ final class UpdateSession {
 			if (!firstPartyHit(item.sha1)) unverified.add(item.file);
 		}
 		return List.copyOf(unverified);
+	}
+
+	/** Jar counts by lookup source over the target's selected files; the server-only count equals the unverified set. */
+	SourceCounts selectedJarSourceCounts() {
+		SelectedModpackTarget target = selectedTarget.get();
+		FetchManager manager = sourceFetchManager;
+		if (target == null || target.flatTarget().list == null || manager != null && (!manager.isComplete() || manager.isCancelled())) return new SourceCounts(0, 0, 0);
+		Set<String> hashes = new LinkedHashSet<>();
+		for (var item : target.flatTarget().list) if (JarUtils.hasJarExtension(item.file) && item.sha1 != null && !item.sha1.isBlank()) hashes.add(item.sha1);
+		Map<String, PlatformCache.Record> records = hashes.isEmpty() ? Map.of() : platformCache.getAll(hashes);
+		int modrinth = 0, curseforge = 0, serverOnly = 0;
+		for (var item : target.flatTarget().list) {
+			if (!JarUtils.hasJarExtension(item.file)) continue;
+			boolean modrinthHit = platformHit(item.sha1, records, DownloadSource.Provider.MODRINTH);
+			boolean curseforgeHit = platformHit(item.sha1, records, DownloadSource.Provider.CURSEFORGE);
+			if (modrinthHit) modrinth++;
+			if (curseforgeHit) curseforge++;
+			if (!modrinthHit && !curseforgeHit) serverOnly++;
+		}
+		return new SourceCounts(modrinth, curseforge, serverOnly);
+	}
+
+	/** Same hit semantics as {@link #firstPartyHit}, narrowed to one platform: the running lookup or a persisted cache record. */
+	private boolean platformHit(String sha1, Map<String, PlatformCache.Record> records, DownloadSource.Provider provider) {
+		if (sha1 == null || sha1.isBlank()) return false;
+		FetchManager manager = sourceFetchManager;
+		if (manager != null && manager.listedOn(sha1, provider)) return true;
+		PlatformCache.Record record = records.get(sha1.toLowerCase(Locale.ROOT));
+		return record != null && (provider == DownloadSource.Provider.MODRINTH ? record.modrinth() != null : record.curseforge() != null);
 	}
 
 	int planUnverifiedJarCount(UpdatePlan plan) {

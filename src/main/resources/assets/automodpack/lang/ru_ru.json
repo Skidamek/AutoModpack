@@ -30,6 +30,7 @@
   "automodpack.confirm.matchedModrinth": "Файлов модов найдено на Modrinth: %s",
   "automodpack.confirm.matchedCurseforge": "Файлов модов найдено на CurseForge: %s",
   "automodpack.confirm.matchedCurseforgeJoined": "CurseForge: %s",
+  "automodpack.confirm.matchedServerOnly": "Только с сервера, не проверено: %s",
   "automodpack.confirm.unverifiedExplain": "Это могут быть безобидные самописные моды, изменённые моды или вредоносные моды. AutoModpack не умеет их различать.",
   "automodpack.confirm.unreachablePlatforms": "Не удалось связаться с %s для проверки источников модов. Некоторые или все эти файлы могут остаться непроверенными.",
   "automodpack.confirm.launchWrites": "Доверять этому модпаку в дальнейшем",

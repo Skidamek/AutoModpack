@@ -30,6 +30,7 @@
   "automodpack.confirm.matchedModrinth": "Modrinth에서 찾은 모드 파일: %s개",
   "automodpack.confirm.matchedCurseforge": "CurseForge에서 찾은 모드 파일: %s개",
   "automodpack.confirm.matchedCurseforgeJoined": "CurseForge: %s",
+  "automodpack.confirm.matchedServerOnly": "서버에만 있음, 확인되지 않음: %s",
   "automodpack.confirm.unverifiedExplain": "무해한 직접 만든 모드, 수정된 모드, 악성 모드일 수 있습니다. AutoModpack은 어느 쪽인지 알 수 없습니다.",
   "automodpack.confirm.unreachablePlatforms": "%s에 연결할 수 없어 모드 출처를 확인하지 못했습니다. 이 파일 중 일부 또는 전부가 확인되지 않은 상태로 남을 수 있습니다.",
   "automodpack.confirm.launchWrites": "앞으로 이 모드팩을 신뢰",

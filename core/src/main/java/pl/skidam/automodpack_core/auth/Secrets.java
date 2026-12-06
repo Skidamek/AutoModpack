@@ -11,7 +11,6 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.loader.LoaderServices;
-import pl.skidam.automodpack_core.utils.TimedSet;
 
 public class Secrets {
 	private static final Logger LOGGER = LogManager.getLogger(Secrets.class);
@@ -74,17 +73,16 @@ public class Secrets {
 		}
 	}
 
-	// Cache of recently validated secrets to avoid repeated lookups for performance
-	private static final TimedSet<String> cachedValidSecrets = new TimedSet<>(3500);
-
+	/**
+	 * No positive cache sits in front of the snapshot any more: a revoked or expired secret must stop working on the
+	 * next request, and the snapshot lookup itself is an in-memory hash with no disk IO or lock. The provisioning file
+	 * is only consulted when no issued secret matches, so the common path never stats it.
+	 */
 	public static boolean isSecretValid(String secretStr, SocketAddress address) {
-		if (!ServerConfigStore.current().validateSecrets || cachedValidSecrets.contains(secretStr)) return true;
-		if (isProvisioningSecret(secretStr)) {
-			cachedValidSecrets.add(secretStr);
-			return true;
-		}
+		if (!ServerConfigStore.current().validateSecrets) return true;
 		IssuedSecret issued = SecretsStore.getHostSecret(secretStr);
 		if (issued == null) {
+			if (isProvisioningSecret(secretStr)) return true;
 			LOGGER.warn("Rejecting an unknown secret from {}", address);
 			return false;
 		}
@@ -96,7 +94,6 @@ public class Secrets {
 			LOGGER.warn("Rejecting an expired secret from {}", address);
 			return false;
 		}
-		cachedValidSecrets.add(secretStr);
 		return true;
 	}
 }

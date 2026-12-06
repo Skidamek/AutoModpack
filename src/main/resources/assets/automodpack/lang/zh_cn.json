@@ -30,6 +30,7 @@
   "automodpack.confirm.matchedModrinth": "在 Modrinth 上找到的模组文件：%s 个",
   "automodpack.confirm.matchedCurseforge": "在 CurseForge 上找到的模组文件：%s 个",
   "automodpack.confirm.matchedCurseforgeJoined": "CurseForge：%s",
+  "automodpack.confirm.matchedServerOnly": "仅来自服务器，未验证：%s",
   "automodpack.confirm.unverifiedExplain": "它们可能无害的自制模组、被修改过的模组，也可能是恶意模组。AutoModpack 无法分辨。",
   "automodpack.confirm.unreachablePlatforms": "无法连接 %s 来验证模组来源。这些文件可能仍有一部分或全部未经验证。",
   "automodpack.confirm.launchWrites": "今后信任此整合包",

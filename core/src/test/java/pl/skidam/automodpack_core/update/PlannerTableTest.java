@@ -4,66 +4,62 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.O;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.PACK;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.T;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.X;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.assertDelete;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.caseFoldPlan;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.change;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.config;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.files;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.gameOps;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.input;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.install;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.item;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.ledger;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.mod;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.modVersion;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.op;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.pack;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.packManifest;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.planWithGeneratedCopies;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.present;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.rows;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.state;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.target;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.tombstone;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.with;
+import static pl.skidam.automodpack_core.update.PlannerTableFixtures.withNoItems;
 
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.NavigableSet;
-import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Stream;
 
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
-import pl.skidam.automodpack_core.config.GenerationJsons;
 import pl.skidam.automodpack_core.config.ModpackJsons;
-import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.NestedConflicts;
-import pl.skidam.automodpack_core.modpack.generation.ContentRef;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
-import pl.skidam.automodpack_core.modpack.generation.PackDocument;
-import pl.skidam.automodpack_core.modpack.generation.TestPacks;
-import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
-import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
-import pl.skidam.automodpack_core.modpack.group.LogicalPath;
 import pl.skidam.automodpack_core.modpack.group.ModpackPathPolicy;
-import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
-import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.update.UpdatePlan.*;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
-import pl.skidam.automodpack_core.utils.HashUtils;
-import pl.skidam.automodpack_core.utils.cache.FileCache;
 
 /**
  * The planner is one pure decision table: every row is an input and the exact plan it must produce. The fixture builders
  * keep the manifests, ledgers and observations small enough that a row reads as the rule it pins.
  */
 class PlannerTableTest {
-	static final String T = "1111111111111111111111111111111111111111";
-	static final String O = "2222222222222222222222222222222222222222";
-	static final String X = "3333333333333333333333333333333333333333";
-	static final String PACK = "abc1234";
-
-	@TempDir
-	Path temporaryDirectory;
-
 	@FunctionalInterface
 	interface Action {
 		UpdatePlan run() throws Exception;
@@ -806,445 +802,5 @@ class PlannerTableTest {
 					assertEquals(RestartDemand.OFFERED, RestartPolicy.inGame(Set.of(), List.of("config/a.toml")));
 					assertEquals(RestartDemand.OFFERED, RestartPolicy.inGame(Set.of(RestartReason.CHANGED_GROUP_SELECTION), List.of("resourcepacks/pack.zip")));
 				}));
-	}
-
-	// ---- multi-plan and process-level cases the one-row shape cannot express ----
-
-	@Test
-	void existingModsRejectsKeepingAndArchivingAtOnce() {
-		assertThrows(IllegalArgumentException.class, () -> new ExistingMods(true, Set.of("mods/local.jar")));
-		assertTrue(ExistingMods.NONE.archived().isEmpty());
-		assertTrue(ExistingMods.keep().keepExisting());
-	}
-
-	@Test
-	void consentForTheInstalledPacksOwnUpdateIsRejected() {
-		ModpackJsons.ModpackContentFields installed = packManifest(PACK, Map.of());
-		ModpackJsons.ModpackContentFields target = packManifest(PACK, Map.of());
-		assertThrows(IllegalArgumentException.class, () -> new UpdatePlanner.Input(installed, target,
-				files(Map.of(new FileKey(Root.GAME_DIR, "mods/local.jar"), state(O, 8))), Set.of(), List.of(), List.of(), List.of(), List.of(), null, config(),
-				ExistingMods.archive(Set.of("mods/local.jar"))));
-	}
-
-	@Test
-	void switchingAtoBtoARetainsOnlyTheActivePackAndLocalMods() {
-		String sharedA = "4".repeat(40), sharedB = "5".repeat(40), aOnly = "6".repeat(40), bOnly = "7".repeat(40), baseA = "8".repeat(40), baseB = "9".repeat(40);
-		String editedA = "a".repeat(40), local = "b".repeat(40);
-		ModpackJsons.ModpackContentFields a = packManifest("packaa1", Map.of("mods/shared.jar", item("mods/shared.jar", sharedA, 1, false), "mods/a.jar", item("mods/a.jar", aOnly, 1, false),
-				"config/shared.json", item("config/shared.json", baseA, 1, true)), present("mods/shared.jar", sharedA, 1), present("mods/a.jar", aOnly, 1), present("config/shared.json", baseA, 1));
-		ModpackJsons.ModpackContentFields b = packManifest("packbb1", Map.of("mods/shared.jar", item("mods/shared.jar", sharedB, 1, false), "mods/b.jar", item("mods/b.jar", bOnly, 1, false),
-				"config/shared.json", item("config/shared.json", baseB, 1, true)), present("mods/shared.jar", sharedB, 1), present("mods/b.jar", bOnly, 1), present("config/shared.json", baseB, 1));
-		Map<FileKey, FileState> initial = files(Map.of(new FileKey(Root.GAME_DIR, "mods/local.jar"), state(local, 1)));
-		Map<String, FileState> aOverlay = Map.of("config/shared.json", state(editedA, 1));
-		UpdatePlan first = UpdatePlanner.plan(new UpdatePlanner.Input(null, a, initial, Set.of(), List.of(mod("mods/shared.jar", sharedA, "shared"), mod("mods/a.jar", aOnly, "a")),
-				List.of(mod("mods/local.jar", local, "local")), List.of(), List.of(), null, config()));
-		Map<FileKey, FileState> afterA = projectedFiles(first);
-		UpdatePlan second = UpdatePlanner.plan(new UpdatePlanner.Input(a, b, withoutOverlays(afterA), Set.of(), List.of(mod("mods/shared.jar", sharedB, "shared"), mod("mods/b.jar", bOnly, "b")),
-				List.of(mod("mods/local.jar", local, "local")), List.of(), List.of(), new UpdatePlanner.SelectionContext("packaa1", a, aOverlay), config()));
-		UpdatePlan third = UpdatePlanner.plan(new UpdatePlanner.Input(b, a, withoutOverlays(projectedFiles(second)), Set.of(),
-				List.of(mod("mods/shared.jar", sharedA, "shared"), mod("mods/a.jar", aOnly, "a")), List.of(mod("mods/local.jar", local, "local")), List.of(), List.of(),
-				new UpdatePlanner.SelectionContext("packbb1", b, Map.of()), config()));
-
-		assertTrue(second.files().stream().anyMatch(op -> op.root() == Root.PROJECTION && op.relativePath().equals("mods/a.jar") && op.operation() == OperationType.DELETE));
-		assertFalse(second.operations().stream().anyMatch(op -> op.root() == Root.GAME_DIR && op.relativePath().equals("mods/local.jar")));
-		assertTrue(second.files().stream().anyMatch(file -> file.root() == Root.PROJECTION && file.relativePath().equals("mods/b.jar") && file.after() != null));
-		assertFalse(third.files().stream().anyMatch(file -> file.root() == Root.PROJECTION && file.relativePath().equals("mods/b.jar") && file.after() != null));
-		assertTrue(third.operations().stream().noneMatch(op -> op.root() == Root.OVERLAY));
-		assertTrue(third.files().stream().anyMatch(file -> file.root() == Root.GAME_DIR && file.relativePath().equals("mods/local.jar") && file.after() != null));
-	}
-
-	@Test
-	void cleanupPreservesMismatchesUnsafeTypesAndReservedPaths() {
-		String localHash = "4".repeat(40);
-		ModpackJsons.ModpackContentFields target = withNoItems(tombstone("config/changed.json", O, 8), tombstone("config/size.json", O, 8),
-				tombstone("config/link.json", O, 8), tombstone("saves/world.dat", localHash, 8));
-		UpdatePlan plan = UpdatePlanner.plan(input(target, files(Map.of(new FileKey(Root.GAME_DIR, "config/changed.json"), state(X, 8),
-				new FileKey(Root.GAME_DIR, "config/size.json"), state(O, 9), new FileKey(Root.GAME_DIR, "config/link.json"), new FileState(O, 8, false),
-				new FileKey(Root.GAME_DIR, "saves/world.dat"), state(localHash, 8)))));
-		assertTrue(plan.operations().stream().noneMatch(op -> op.operation() == OperationType.DELETE));
-		assertTrue(UpdatePlanner.managedCleanupKey("config/changed.json").isPresent());
-		assertTrue(UpdatePlanner.managedCleanupKey("config/size.json").isPresent());
-		assertTrue(UpdatePlanner.managedCleanupKey("saves/world.dat").isEmpty());
-		assertEquals(Optional.of(new FileKey(Root.GAME_DIR, "mods")), UpdatePlanner.managedCleanupKey("mods"));
-		assertEquals(Optional.of(new FileKey(Root.GAME_DIR, "mods/nested/old.jar")), UpdatePlanner.managedCleanupKey("mods/nested/old.jar"));
-	}
-
-	@Test
-	void dependencyDrivenCopyLivesAndDiesWithTheDependentRoot() {
-		ModpackJsons.ModpackContentFields targetWithDuplicate = with("mods/server.jar", item("mods/server.jar", T, 9, false), present("mods/server.jar", T, 9));
-		ModpackJsons.ModpackContentFields targetWithoutDuplicate = with("mods/other.jar", item("mods/other.jar", X, 9, false), present("mods/other.jar", X, 9));
-		Map<FileKey, FileState> files = files(Map.of(new FileKey(Root.PROJECTION, "mods/server.jar"), state(T, 9), new FileKey(Root.PROJECTION, "mods/other.jar"), state(X, 9),
-				new FileKey(Root.GAME_DIR, "mods/local.jar"), state(O, 8)));
-		UpdatePlanner.NestedCandidate candidate = new UpdatePlanner.NestedCandidate(new NestedCopy("mods/provider.jar", T, 9),
-				Set.of(new NestedConflicts.Collider("mods/local.jar", O)));
-
-		UpdatePlan dropped = UpdatePlanner.plan(new UpdatePlanner.Input(null, targetWithDuplicate, files, Set.of(),
-				List.of(mod("mods/server.jar", T, "r")), List.of(mod("mods/local.jar", O, "r")), List.of(), List.of(candidate), null, config()));
-		assertTrue(dropped.conflicts().stream().anyMatch(conflict -> conflict.sourcePath().equals("mods/local.jar")));
-		assertTrue(dropped.operations().stream().noneMatch(op -> op.relativePath().equals("mods/provider.jar")));
-		assertTrue(dropped.generatedCopies().isEmpty());
-
-		UpdatePlan kept = UpdatePlanner.plan(new UpdatePlanner.Input(null, targetWithoutDuplicate, files, Set.of(),
-				List.of(mod("mods/other.jar", X, "unrelated")), List.of(mod("mods/local.jar", O, "r")), List.of(), List.of(candidate), null, config()));
-		FileEdit install = kept.operations().stream().filter(value -> value.relativePath().equals("mods/provider.jar")).findFirst().orElseThrow();
-		assertEquals(OperationType.INSTALL_OBJECT, install.operation());
-		assertEquals(T, install.expectedHash());
-		assertEquals(1, kept.generatedCopies().size());
-	}
-
-	@Test
-	void aSpentTombstoneNeverPlansABaselineFreeDelete() {
-		String removed = "config/example-client.toml", demoted = "config/demoted.toml", kept = "config/kept.toml";
-		ModpackJsons.ModpackContentFields installed = with(removed, item(removed, O, 4, true), demoted, item(demoted, O, 4, true), kept, item(kept, O, 4, true));
-		installed.ownershipLedger = ledger();
-		ModpackJsons.ModpackContentFields target = with(demoted, item(demoted, T, 4, false), kept, item(kept, O, 4, true));
-		target.ownershipLedger = ledger();
-		Map<FileKey, FileState> files = new LinkedHashMap<>();
-		for (String path : List.of(removed, demoted, kept)) {
-			files.put(new FileKey(Root.PROJECTION, path), state(O, 4));
-			files.put(new FileKey(Root.OVERLAY, path), new FileState(null, -1, false));
-		}
-		UpdatePlan plan = UpdatePlanner.plan(new UpdatePlanner.Input(installed, target, files, Set.of(), List.of(), List.of(), List.of(), List.of(),
-				new UpdatePlanner.SelectionContext(installed.modpackId, installed), config(), ExistingMods.NONE));
-		assertTrue(plan.operations().stream().noneMatch(op -> op.root() == Root.OVERLAY));
-		assertTrue(plan.operations().stream().noneMatch(op -> op.operation() == OperationType.DELETE && op.root() != Root.PROJECTION && op.expectedExistingHash() == null));
-		assertEquals(Set.of(kept), UpdatePlanner.retainedTombstones(List.of(removed, demoted, kept), target));
-		assertTrue(plan.operations().stream().anyMatch(op -> op.root() == Root.GAME_DIR && op.relativePath().equals(demoted)));
-		assertTrue(plan.operations().stream().noneMatch(op -> op.root() == Root.GAME_DIR && op.relativePath().equals(kept)));
-	}
-
-	@Test
-	void onlyAPathAbsentBeforeThePlanLosesItsBaselineFreeDelete() {
-		FileKey tombstone = new FileKey(Root.OVERLAY, "config/a.toml");
-		FileKey missing = new FileKey(Root.GAME_DIR, "config/b.toml");
-		FileKey unhashed = new FileKey(Root.GAME_DIR, "config/c.toml");
-		UpdatePlanner.PlanningSession session = new UpdatePlanner.PlanningSession(Map.of(tombstone, new FileState(null, -1, false), unhashed, new FileState(null, 4, true)), Map.of());
-		for (FileKey key : List.of(tombstone, missing, unhashed)) session.delete(key, null);
-		assertEquals(List.of(PlanRows.operation(Root.GAME_DIR, "config/c.toml", OperationType.DELETE, null, -1, null)), session.work());
-	}
-
-	@Test
-	void everyPlanOnTopOfAnOwedOneInheritsTheDeletesOnlyItsJournalStillNames() {
-		String kept = "config/kept.toml", duplicate = "mods/duplicate.jar", foreignOverlay = "config/other-pack.toml";
-		ModpackJsons.ModpackContentFields previous = with(kept, item(kept, T, 4, false), present(kept, T, 4));
-		ModpackJsons.ModpackContentFields target = with(kept, item(kept, T, 4, false), present(kept, T, 4));
-		UpdatePlanner.Owed owed = new UpdatePlanner.Owed(target.modpackId, List.of(PlanRows.operation(Root.GAME_DIR, duplicate, OperationType.DELETE, null, -1, X)));
-		UpdatePlanner.Owed foreign = new UpdatePlanner.Owed("other99", List.of(PlanRows.operation(Root.OVERLAY, foreignOverlay, OperationType.DELETE, null, -1, X)));
-		Map<FileKey, FileState> files = new LinkedHashMap<>(Map.of(new FileKey(Root.PROJECTION, kept), state(T, 4), new FileKey(Root.GAME_DIR, kept), state(T, 4),
-				new FileKey(Root.OVERLAY, foreignOverlay), state(X, 4)));
-		files.put(new FileKey(Root.GAME_DIR, duplicate), state(X, 4));
-		UpdatePlan update = UpdatePlanner.plan(stackedInput(previous, target, files, owed));
-		UpdatePlan removal = UpdatePlanner.planRemoval(new UpdatePlanner.RemovalInput(previous, Map.of(), files, Set.of(), config(), owed, Map.of()));
-		UpdatePlan otherPack = UpdatePlanner.plan(stackedInput(previous, target, files, foreign));
-		files.put(new FileKey(Root.GAME_DIR, duplicate), state(T, 4));
-		UpdatePlan playerReplacedIt = UpdatePlanner.plan(stackedInput(previous, target, files, owed));
-		for (UpdatePlan plan : List.of(update, removal))
-			assertTrue(plan.operations().stream().anyMatch(op -> op.root() == Root.GAME_DIR && op.relativePath().equals(duplicate) && op.operation() == OperationType.DELETE
-					&& X.equals(op.expectedExistingHash())));
-		assertTrue(otherPack.operations().stream().noneMatch(op -> op.relativePath().equals(foreignOverlay)), "an overlay path means nothing to another pack");
-		assertTrue(playerReplacedIt.operations().stream().noneMatch(op -> op.relativePath().equals(duplicate)));
-	}
-
-	@Test
-	void aChangedGenerationPlansExactlyTheChangedAndRemovedPaths() throws Exception {
-		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		SelectedModpackTarget first = target(storage, Map.of("config/keep.toml", "keep", "config/change.toml", "one", "config/drop.toml", "drop", "mods/model.jar", "mod-one"), null);
-		install(storage, first);
-		SelectedModpackTarget next = target(storage, Map.of("config/keep.toml", "keep", "config/change.toml", "two", "config/add.toml", "add", "mods/model.jar", "mod-two"), first);
-
-		UpdatePlan plan;
-		ClientGenerationDiff.Result observed;
-		try (FileCache cache = FileCache.open(storage.fileCacheFile()); ModFileCache mods = ModFileCache.open(storage.modCacheFile())) {
-			observed = read(storage, next, cache, mods);
-			plan = UpdatePlanner.plan(observed.plannerInput(observed.plannedConfig(), ExistingMods.NONE));
-		}
-		assertTrue(plan.files().stream().filter(FileEdit::hasWork).anyMatch(op -> op.root() == Root.PROJECTION && op.relativePath().equals("config/change.toml")
-				&& op.operation() == OperationType.INSTALL_OBJECT && op.expectedHash().equals(hashOf("two"))));
-		assertTrue(plan.files().stream().filter(FileEdit::hasWork).anyMatch(op -> op.root() == Root.PROJECTION && op.relativePath().equals("config/add.toml")
-				&& op.operation() == OperationType.INSTALL_OBJECT));
-		assertTrue(plan.files().stream().filter(FileEdit::hasWork).anyMatch(op -> op.root() == Root.PROJECTION && op.relativePath().equals("config/drop.toml")
-				&& op.operation() == OperationType.DELETE));
-		assertTrue(plan.files().stream().filter(FileEdit::hasWork).anyMatch(op -> op.root() == Root.PROJECTION && op.relativePath().equals("mods/model.jar")
-				&& op.operation() == OperationType.INSTALL_OBJECT));
-		assertFalse(plan.files().stream().anyMatch(op -> op.relativePath().equals("config/keep.toml") && op.hasWork()));
-		assertFalse(plan.operations().stream().anyMatch(op -> op.root() == Root.GAME_DIR && op.relativePath().equals("mods/model.jar")));
-
-		UpdateCommit.Outcome outcome = new UpdateCommit(storage).run(new UpdateCommit.Fresh(() -> new UpdateCommit.Built(UpdateTransaction.create(plan, next,
-				observed.overlay().digest(), new PlannedAgainst(observed.expectedConfig(), observed.installed() == null ? null : observed.installed().ownershipLedger)), next), null));
-		assertEquals(UpdateCommit.Applied.class, outcome.getClass(), String.valueOf(outcome));
-		assertEquals("two", Files.readString(storage.gamePath("config/change.toml"), StandardCharsets.UTF_8));
-		assertEquals("keep", Files.readString(storage.gamePath("config/keep.toml"), StandardCharsets.UTF_8));
-		assertFalse(Files.exists(storage.gamePath("config/drop.toml")));
-		assertEquals("add", Files.readString(storage.gamePath("config/add.toml"), StandardCharsets.UTF_8));
-		assertEquals("mod-two", Files.readString(storage.activePath("mods/model.jar"), StandardCharsets.UTF_8));
-
-		try (FileCache cache = FileCache.open(storage.fileCacheFile()); ModFileCache mods = ModFileCache.open(storage.modCacheFile())) {
-			ClientGenerationDiff.Result current = read(storage, next, cache, mods);
-			assertTrue(UpdatePlanner.plan(current.plannerInput(current.plannedConfig(), ExistingMods.NONE)).operations().isEmpty());
-		}
-	}
-
-	@Test
-	void anUnchangedRejoinPlansNothing() throws Exception {
-		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		SelectedModpackTarget target = target(storage, Map.of("config/keep.toml", "keep", "config/change.toml", "one"), null);
-		install(storage, target);
-		try (FileCache cache = FileCache.open(storage.fileCacheFile()); ModFileCache mods = ModFileCache.open(storage.modCacheFile())) {
-			read(storage, target, cache, mods);
-			FileCache.resetComputedHashCount();
-			ClientGenerationDiff.Result observed = read(storage, target, cache, mods);
-			assertTrue(UpdatePlanner.plan(observed.plannerInput(observed.plannedConfig(), ExistingMods.NONE)).operations().isEmpty());
-			assertEquals(0, FileCache.computedHashCount());
-		}
-	}
-
-	// ---- builders ----
-
-	static ModpackJsons.ModpackContentFields withNoItems(OwnershipLedger.Entry... entries) {
-		return with(Map.of(), entries);
-	}
-
-	static ModpackJsons.ModpackContentFields with(String path, ModpackJsons.ModpackContentFields.ModpackContentItem item, OwnershipLedger.Entry... entries) {
-		return with(Map.of(path, item), entries);
-	}
-
-	static ModpackJsons.ModpackContentFields with(String pathA, ModpackJsons.ModpackContentFields.ModpackContentItem a, String pathB, ModpackJsons.ModpackContentFields.ModpackContentItem b,
-			OwnershipLedger.Entry... entries) {
-		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> items = new LinkedHashMap<>();
-		items.put(pathA, a);
-		items.put(pathB, b);
-		return with(items, entries);
-	}
-
-	static ModpackJsons.ModpackContentFields withNoItems(OwnershipLedger.Entry e1, OwnershipLedger.Entry e2) {
-		return with(Map.of(), e1, e2);
-	}
-
-	static ModpackJsons.ModpackContentFields with(String path, ModpackJsons.ModpackContentFields.ModpackContentItem item, OwnershipLedger.Entry e1, OwnershipLedger.Entry e2) {
-		return with(Map.of(path, item), e1, e2);
-	}
-
-	static ModpackJsons.ModpackContentFields with(String pathA, ModpackJsons.ModpackContentFields.ModpackContentItem a, String pathB,
-			ModpackJsons.ModpackContentFields.ModpackContentItem b, String pathC, ModpackJsons.ModpackContentFields.ModpackContentItem c, OwnershipLedger.Entry... entries) {
-		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> items = new LinkedHashMap<>();
-		items.put(pathA, a);
-		items.put(pathB, b);
-		items.put(pathC, c);
-		return with(items, entries);
-	}
-
-	static ModpackJsons.ModpackContentFields with(String pathA, ModpackJsons.ModpackContentFields.ModpackContentItem a, OwnershipLedger.Entry entryA, String pathB,
-			ModpackJsons.ModpackContentFields.ModpackContentItem b, OwnershipLedger.Entry entryB) {
-		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> items = new LinkedHashMap<>();
-		items.put(pathA, a);
-		items.put(pathB, b);
-		return with(items, entryA, entryB);
-	}
-
-	static ModpackJsons.ModpackContentFields with(String pathA, ModpackJsons.ModpackContentFields.ModpackContentItem a, OwnershipLedger.Entry entryA, String pathB,
-			ModpackJsons.ModpackContentFields.ModpackContentItem b, OwnershipLedger.Entry entryB, String pathC, ModpackJsons.ModpackContentFields.ModpackContentItem c, OwnershipLedger.Entry entryC) {
-		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> items = new LinkedHashMap<>();
-		items.put(pathA, a);
-		items.put(pathB, b);
-		items.put(pathC, c);
-		return with(items, entryA, entryB, entryC);
-	}
-
-	static ModpackJsons.ModpackContentFields with(Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> items, OwnershipLedger.Entry... entries) {
-		ModpackJsons.ModpackContentFields manifest = new ModpackJsons.ModpackContentFields(new LinkedHashSet<>(items.values()));
-		manifest.modpackId = PACK;
-		manifest.contentToken = "1".repeat(40);
-		manifest.policySha1 = "2".repeat(40);
-		manifest.ownershipLedger = ledger(entries);
-		return manifest;
-	}
-
-	static ModpackJsons.ModpackContentFields pack(String modpackId, OwnershipLedger.Entry... entries) {
-		ModpackJsons.ModpackContentFields pack = withNoItems();
-		pack.modpackId = modpackId;
-		Map<String, OwnershipLedger.Entry> values = new TreeMap<>();
-		for (OwnershipLedger.Entry entry : entries) values.put(entry.logicalPath(), entry);
-		pack.ownershipLedger = new OwnershipLedger(modpackId, values).toFields();
-		return pack;
-	}
-
-	static ModpackJsons.ModpackContentFields packManifest(String modpackId, Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> items, OwnershipLedger.Entry... entries) {
-		ModpackJsons.ModpackContentFields manifest = new ModpackJsons.ModpackContentFields(new LinkedHashSet<>(items.values()));
-		manifest.modpackId = modpackId;
-		manifest.contentToken = "1".repeat(40);
-		manifest.policySha1 = "2".repeat(40);
-		Map<String, OwnershipLedger.Entry> values = new TreeMap<>();
-		for (OwnershipLedger.Entry entry : entries) values.put(entry.logicalPath(), entry);
-		manifest.ownershipLedger = new OwnershipLedger(modpackId, values).toFields();
-		return manifest;
-	}
-
-	static ModpackJsons.ModpackContentFields.ModpackContentItem item(String path, String hash, long size, boolean editable) {
-		return new ModpackJsons.ModpackContentFields.ModpackContentItem(path, size, editable, hash, "0");
-	}
-
-	static ModInfo mod(String path, String hash, String id) {
-		return new ModInfo(path, hash, 1, "1.0.0", Set.of(id), Set.of());
-	}
-
-	static ModInfo mod(String path, String hash, String id, String... dependencies) {
-		return new ModInfo(path, hash, 1, "1.0.0", Set.of(id), Set.of(dependencies));
-	}
-
-	static ModInfo modVersion(String path, String hash, String id, String version) {
-		return new ModInfo(path, hash, 1, version, Set.of(id), Set.of());
-	}
-
-	static FileState state(String hash, long size) {
-		return new FileState(hash, size, true);
-	}
-
-	static Map<FileKey, FileState> files(Map<FileKey, FileState> values) {
-		return new LinkedHashMap<>(values);
-	}
-
-	static ClientConfigJsons.ClientConfigFieldsV3 config() {
-		return new ClientConfigJsons.ClientConfigFieldsV3();
-	}
-
-	static UpdatePlanner.Input input(ModpackJsons.ModpackContentFields target, Map<FileKey, FileState> files) {
-		return input(null, target, files);
-	}
-
-	static UpdatePlanner.Input input(ModpackJsons.ModpackContentFields installed, ModpackJsons.ModpackContentFields target, Map<FileKey, FileState> files) {
-		return new UpdatePlanner.Input(installed, target, files, Set.of(), List.of(), List.of(), List.of(), List.of(), null, config());
-	}
-
-	static UpdatePlan planWithGeneratedCopies(ModpackJsons.ModpackContentFields target, Map<FileKey, FileState> files, List<NestedCopy> previous, List<NestedCopy> generated) {
-		return UpdatePlanner.plan(new UpdatePlanner.Input(null, target, files, Set.of(), List.of(), List.of(), previous, generated.stream().map(UpdatePlanner.NestedCandidate::previous).toList(),
-				null, config()));
-	}
-
-	static UpdatePlanner.Input stackedInput(ModpackJsons.ModpackContentFields previous, ModpackJsons.ModpackContentFields target, Map<FileKey, FileState> files, UpdatePlanner.Owed owed) {
-		return new UpdatePlanner.Input(previous, target, files, Set.of(), List.of(), List.of(), List.of(), List.of(), new UpdatePlanner.SelectionContext(target.modpackId, previous),
-				config(), ExistingMods.NONE, owed);
-	}
-
-	static UpdatePlan caseFoldPlan(String targetHash, boolean oneFile) {
-		return caseFoldPlan("config/Foo.toml", "config/foo.toml", targetHash, oneFile);
-	}
-
-	static UpdatePlan caseFoldPlan(String before, String after, String targetHash, boolean oneFile) {
-		ModpackJsons.ModpackContentFields installed = with(before, item(before, O, 9, false), present(before, O, 9));
-		ModpackJsons.ModpackContentFields target = with(after, item(after, targetHash, 9, false), tombstone(before, O, 9), present(after, targetHash, 9));
-		Map<FileKey, FileState> files = new TreeMap<>(FileKey.ORDER);
-		files.put(new FileKey(Root.PROJECTION, before), state(O, 9));
-		files.put(new FileKey(Root.GAME_DIR, before), state(O, 9));
-		if (oneFile) files.put(new FileKey(Root.GAME_DIR, after), state(O, 9));
-		Map<FileKey, FileKey> sameFiles = oneFile ? Map.of(new FileKey(Root.GAME_DIR, after), new FileKey(Root.GAME_DIR, before)) : Map.of();
-		return UpdatePlanner.plan(new UpdatePlanner.Input(installed, target, files, Set.of(), List.of(), List.of(), List.of(), List.of(), null, config(), ExistingMods.NONE,
-				UpdatePlanner.Owed.NOTHING, sameFiles));
-	}
-
-	static List<FileEdit> gameOps(UpdatePlan plan) {
-		return plan.operations().stream().filter(operation -> operation.root() == Root.GAME_DIR).toList();
-	}
-
-	static List<FileEdit> rows(UpdatePlan plan, Root root) {
-		return plan.files().stream().filter(file -> file.root() == root).toList();
-	}
-
-	static Optional<FileEdit> op(UpdatePlan plan, String path) {
-		return plan.operations().stream().filter(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals(path)).findFirst();
-	}
-
-	static void assertDelete(UpdatePlan plan, String path) {
-		assertEquals(OperationType.DELETE, op(plan, path).orElseThrow(() -> new AssertionError("no operation for " + path)).operation());
-	}
-
-	static GenerationJsons.OwnershipLedgerFields ledger(OwnershipLedger.Entry... entries) {
-		Map<String, OwnershipLedger.Entry> values = new TreeMap<>();
-		for (OwnershipLedger.Entry entry : entries) values.put(entry.logicalPath(), entry);
-		return new OwnershipLedger(PACK, values).toFields();
-	}
-
-	static OwnershipLedger.Entry present(String path, String hash, long size) {
-		return entry(path, hash, size, OwnershipLedger.Status.PRESENT);
-	}
-
-	static OwnershipLedger.Entry tombstone(String path, String hash, long size, String... historical) {
-		NavigableSet<ContentRef> hashes = new TreeSet<>();
-		for (String value : historical) hashes.add(new ContentRef(value, size));
-		hashes.add(new ContentRef(hash, size));
-		return new OwnershipLedger.Entry(path, hashes, new TreeSet<>(Set.of("main")), OwnershipLedger.Status.TOMBSTONE);
-	}
-
-	static OwnershipLedger.Entry entry(String path, String hash, long size, OwnershipLedger.Status status) {
-		NavigableSet<ContentRef> hashes = new TreeSet<>();
-		hashes.add(new ContentRef(hash, size));
-		return new OwnershipLedger.Entry(path, hashes, new TreeSet<>(Set.of("main")), status);
-	}
-
-	static ChangeSet.Change change(UpdatePreview preview, String path) {
-		return preview.changeSet().changes().stream().filter(change -> change.logicalPath().equals(path)).findFirst().orElseThrow();
-	}
-
-	static Map<FileKey, FileState> projectedFiles(UpdatePlan plan) {
-		Map<FileKey, FileState> files = new LinkedHashMap<>();
-		for (FileEdit file : plan.files())
-			if (file.after() != null) files.put(new FileKey(file.root(), file.relativePath()), new FileState(file.expectedHash(), file.expectedSize(), true));
-		return files;
-	}
-
-	static Map<FileKey, FileState> withoutOverlays(Map<FileKey, FileState> files) {
-		Map<FileKey, FileState> filtered = new LinkedHashMap<>();
-		files.forEach((key, value) -> {
-			if (key.root() != Root.OVERLAY) filtered.put(key, value);
-		});
-		return filtered;
-	}
-
-	static SelectedModpackTarget target(ClientStorage storage, Map<String, String> files, SelectedModpackTarget parent) throws Exception {
-		Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> groupFiles = new LinkedHashMap<>();
-		for (var entry : files.entrySet()) {
-			byte[] content = entry.getValue().getBytes(StandardCharsets.UTF_8);
-			String hash = HashUtils.sha1(content);
-			ClientObjectStore.storeObject(storage, hash, content);
-			groupFiles.put(entry.getKey(), new ModpackJsons.CompleteModpackContentFields.GroupFileFields(String.valueOf(content.length), false, hash, "0"));
-		}
-		ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
-		fields.modpackId = "model01";
-		fields.modpackName = "model01";
-		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
-		group.selection = GroupSelectionMode.REQUIRED;
-		group.files = groupFiles;
-		fields.groups = Map.of("main", group);
-		PackDocument document = parent == null
-				? TestPacks.document(GroupManifestValidator.validate(fields))
-				: TestPacks.document(GroupManifestValidator.validate(fields), parent.document().ownershipLedger(), TestPacks.CREATED.plusSeconds(1));
-		TestPacks.stageGeneration(storage, document);
-		return SelectedModpackTarget.prepare(document, parent == null ? null : parent.selection().intent(), SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
-	}
-
-	static void install(ClientStorage storage, SelectedModpackTarget target) throws Exception {
-		List<FileEdit> operations = new ArrayList<>();
-		List<FileEdit> projected = new ArrayList<>();
-		for (var item : target.flatTarget().list) {
-			String relative = LogicalPath.normalize(item.file);
-			operations.add(PlanRows.operation(Root.PROJECTION, relative, OperationType.INSTALL_OBJECT, item.sha1, item.size, null));
-			projected.add(PlanRows.projected(Root.PROJECTION, relative, true, item.sha1, item.size));
-			if (ModpackPathPolicy.isActiveCanonicalMod(relative)) continue;
-			operations.add(PlanRows.operation(Root.GAME_DIR, relative, OperationType.INSTALL_OBJECT, item.sha1, item.size, null));
-			projected.add(PlanRows.projected(Root.GAME_DIR, relative, true, item.sha1, item.size));
-		}
-		operations.sort(FileEdit.ORDER);
-		projected.sort(Comparator.comparing((FileEdit file) -> file.root().ordinal()).thenComparing(FileEdit::relativePath));
-		assertTrue(UpdateTestFixtures.commit(storage, UpdateTestFixtures.plan(target, operations, projected), target) instanceof UpdateCommit.Applied);
-	}
-
-	static ClientGenerationDiff.Result read(ClientStorage storage, SelectedModpackTarget target, FileCache cache, ModFileCache mods) throws Exception {
-		ClientGenerationDiff.Result observed = ClientGenerationDiff.read(storage,
-				new ClientGenerationDiff.Request(target, new ClientConfigJsons.ClientConfigFieldsV3(), ClientGenerationDiff.Scope.PLAN), cache, mods, request -> {});
-		observed = ClientGenerationDiff.reconcile(storage, observed, cache);
-		return ClientGenerationDiff.afterAcquisition(storage, observed, cache, mods, request -> {});
-	}
-
-	static String hashOf(String content) {
-		return HashUtils.sha1(content.getBytes(StandardCharsets.UTF_8));
 	}
 }

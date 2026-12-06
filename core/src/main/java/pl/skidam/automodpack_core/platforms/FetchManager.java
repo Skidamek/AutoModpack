@@ -322,6 +322,12 @@ public class FetchManager {
 		return entry != null && !entry.listingSnapshot().isEmpty();
 	}
 
+	/** Whether this sha1 is confirmed on the given platform, downloadable from it or not. */
+	public boolean listedOn(String sha1, DownloadSource.Provider provider) {
+		Entry entry = entryFor(sha1);
+		return entry != null && entry.listingSnapshot().contains(provider);
+	}
+
 	/** Platforms whose lookup returned no answer at all, as opposed to an answer that matched nothing. */
 	public Set<DownloadSource.Provider> unreachableProviders() {
 		return Set.copyOf(unreachableProviders);

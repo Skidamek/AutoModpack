@@ -30,6 +30,7 @@
   "automodpack.confirm.matchedModrinth": "Modrinthon megtalált modfájlok: %s",
   "automodpack.confirm.matchedCurseforge": "CurseForge-on megtalált modfájlok: %s",
   "automodpack.confirm.matchedCurseforgeJoined": "CurseForge: %s",
+  "automodpack.confirm.matchedServerOnly": "Csak szerverről, ellenőrizetlen: %s",
   "automodpack.confirm.unverifiedExplain": "Lehetnek ártalmatlan saját modok, módosított modok vagy rosszindulatú modok. Az AutoModpack nem tudja megkülönböztetni őket.",
   "automodpack.confirm.unreachablePlatforms": "Nem sikerült elérni a következőt: %s, ezért a modforrások ellenőrzése nem fejeződött be. Lehet, hogy néhány vagy az összes ilyen fájl ellenőrizetlen marad.",
   "automodpack.confirm.launchWrites": "Megbízom ebben a modpackben ezentúl",
