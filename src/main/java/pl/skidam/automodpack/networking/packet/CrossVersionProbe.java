@@ -188,7 +188,7 @@ public final class CrossVersionProbe {
 			}
 			ClientStorage storage = ClientStorage.open(GameDirectory.current());
 			Secrets.Secret storedSecret = ModpackId.isValid(ad.pack.id) ? ConnectionStore.getClientSecret(storage, ad.pack.id, attempt.origin()) : null;
-			JoinAdapter.reconcile(null, connectionInfo, storedSecret, storage, ad.require).whenComplete((response, error) -> {
+			JoinAdapter.reconcile(null, connectionInfo, storedSecret, storage, ad.require, null).whenComplete((response, error) -> {
 				if (error != null) {
 					Throwable cause = Throwables.unwrap(error);
 					HttpStatusException refused = Throwables.findCause(cause, HttpStatusException.class);

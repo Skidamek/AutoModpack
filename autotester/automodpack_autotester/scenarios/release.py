@@ -1,10 +1,12 @@
 """Release-gate scenarios ported from legacy YAMLs: pinned connect, packless server, restart deletion, and real 10s countdown."""
 from __future__ import annotations
 
+import re
 import time
 
 from ..bridge import Selector
 from ..harness import TestCase
+from ..mods import resolve_mod
 from . import accept_certificate_and_confirm, scenario, wait_for_client_file, wait_for_tls_fingerprint
 
 
@@ -175,4 +177,62 @@ def unverified_countdown(case: TestCase) -> None:
         )
         elapsed = time.monotonic() - t0
         assert elapsed >= 7.0, f"Countdown unlocked too quickly ({elapsed:.1f}s)"
+        client.stop(force=False)
+
+
+_RC7 = {
+    "url": "https://cdn.modrinth.com/data/k68glP2e/versions/s49Ma0rZ/automodpack-5.0.0-rc.7.jar",
+    "sha512": "29aeedfac5b4dec1f62d4ccba574c34aaccbe0f5b7be81c4a046c8c59b77eff9207c99d4dda372df753bb19fe1bc5479d8cc9186f6737b83c97cae92445f9ff1",
+}
+_REQUIRE = re.compile(r'(require-modpack"?\s*[:=]\s*)(true|false)')
+
+
+def _set_require(case: TestCase, value: bool) -> None:
+    conf = case.server.server_dir / "automodpack" / "server.conf"
+    assert conf.is_file(), f"rc.7 did not write {conf}"
+    text, count = _REQUIRE.subn(lambda m: m.group(1) + ("true" if value else "false"), conf.read_text(encoding="utf-8"))
+    assert count == 1, f"expected exactly one require-modpack key in {conf}, found {count}"
+    conf.write_text(text, encoding="utf-8")
+
+
+@scenario(
+    "legacy-optional-server",
+    description="A current client joins an optional rc.7 server without syncing anything, and a required rc.7 server still refuses it",
+    groups=("release",),
+    targets=("1.21.1-fabric", "1.20.1-forge"),
+)
+def legacy_optional_server(case: TestCase) -> None:
+    case.use_server_artifact(resolve_mod(_RC7))
+    timeouts = case.settings["timeouts"]
+
+    with case.step("generate the rc.7 config and make the pack optional"):
+        case.stage_server_mod("amp-legacy-mod.jar", {"modId": "amp_legacy_mod", "version": "1.0.0", "marker": "legacy"})
+        case.server.start()
+        case.server.wait_ready(timeout=float(timeouts["serverStartSeconds"]))
+        case.server.stop(force=False)
+        _set_require(case, False)
+
+    client = case.client("default")
+    with case.step("join the optional rc.7 server without syncing"):
+        case.server.start()
+        client.start(fast_timers=case.fast_timers)
+        case.server.wait_ready(timeout=float(timeouts["serverStartSeconds"]))
+        bridge = client.wait_ready(timeout=float(timeouts["clientStartSeconds"]))
+        bridge.connect(f"{case.server.host}:{case.server.game_port}")
+        bridge.wait_in_world(timeout=90.0)
+        case.server.wait_for_log(r"has not installed AutoModpack", timeout=30.0)
+        assert "answering like a client without AutoModpack" in client.game_log(), "client did not decline the legacy handshake"
+        assert not list(client.game_dir.rglob("amp-legacy-mod*.jar")), "a pack file reached the client across a contract mismatch"
+        client.stop(force=False)
+
+    with case.step("a required rc.7 server still refuses"):
+        case.server.stop(force=False)
+        _set_require(case, True)
+        case.server.start()
+        case.server.wait_ready(timeout=float(timeouts["serverStartSeconds"]))
+        client.start(fast_timers=case.fast_timers)
+        bridge = client.wait_ready(timeout=float(timeouts["clientStartSeconds"]))
+        bridge.connect(f"{case.server.host}:{case.server.game_port}")
+        bridge.wait_screen("DisconnectedScreen", timeout=60.0)
+        assert not list(client.game_dir.rglob("amp-legacy-mod*.jar")), "a pack file reached the client across a contract mismatch"
         client.stop(force=False)

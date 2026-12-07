@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -94,8 +95,8 @@ public final class JoinSession {
 	 * it wants the pack at all. The self-check path runs the same ladder: quiet while it is only checking, loud the
 	 * moment it finds work for the player.
 	 */
-	public CompletableFuture<JoinOutcome> reconcile(ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret, boolean requireModpack) {
-		return reconcile(connectionInfo, secret, requireModpack, false, prompts);
+	public CompletableFuture<JoinOutcome> reconcile(ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret, boolean requireModpack, Supplier<Boolean> versionSync) {
+		return reconcile(connectionInfo, secret, requireModpack, false, prompts, versionSync);
 	}
 
 	/** Join-time fallback for AutoModpack server queries a proxy swallowed: the client self-checks against its stored connection to this origin. */
@@ -105,7 +106,7 @@ public final class JoinSession {
 			ConnectionStore.OriginConnection originConnection = ConnectionStore.connectionForOrigin(storage, origin);
 			if (originConnection == null) return CompletableFuture.completedFuture(JoinOutcome.CONTINUE);
 			String modpackId = originConnection.modpackId();
-			if (new ClientGenerationStore(storage).isDetached(modpackId)) {
+			if (storage.isDetached(modpackId)) {
 				LOGGER.info("Modpack {} is detached; the self-check leaves it alone", modpackId);
 				return CompletableFuture.completedFuture(JoinOutcome.CONTINUE);
 			}
@@ -113,7 +114,7 @@ public final class JoinSession {
 			ConnectionJsons.ConnectionInfo connectionInfo = new ConnectionJsons.ConnectionInfo(origin, stored.endpoint, stored.connectionMode, expectedFingerprint);
 			Secrets.Secret secret = ConnectionStore.getClientSecret(storage, modpackId, origin);
 			LOGGER.info("AutoModpack server queries did not arrive this join; self-checking modpack {} against the stored connection", modpackId);
-			return reconcile(connectionInfo, secret, false, true, quiet).whenComplete((outcome, error) -> {
+			return reconcile(connectionInfo, secret, false, true, quiet, null).whenComplete((outcome, error) -> {
 				if (error != null) LOGGER.warn("AutoModpack self-check for modpack {} failed", modpackId, error);
 				else LOGGER.info("AutoModpack self-check for modpack {} finished: {}", modpackId, outcome);
 			});
@@ -124,20 +125,10 @@ public final class JoinSession {
 	}
 
 	private CompletableFuture<JoinOutcome> reconcile(ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret, boolean requireModpack, boolean selfCheck,
-			JoinPrompts activePrompts) {
+			JoinPrompts activePrompts, Supplier<Boolean> versionSync) {
 		Attempt attempt = new Attempt(new ModpackSync(storage, loader), activePrompts, selfCheck);
-		if (!selfCheck && !requireModpack && !syncedFromOrigin(connectionInfo.origin)) return offerModpack(attempt, connectionInfo, secret);
+		if (!selfCheck && !requireModpack && !JoinVersionPolicy.syncedFromOrigin(storage, connectionInfo.origin)) return offerModpack(attempt, connectionInfo, secret, versionSync);
 		return fetchAndReconcile(attempt, connectionInfo, secret, Resumed.LIVE);
-	}
-
-	/** Whether any installed pack's connection record names this joining origin; unreadable storage reads as never synced here, so the offer still shows. */
-	private boolean syncedFromOrigin(InetSocketAddress origin) {
-		try {
-			return ConnectionStore.connectionForOrigin(storage, origin) != null;
-		} catch (IOException | RuntimeException e) {
-			LOGGER.warn("Cannot read the installed packs to compare connection origins; offering the modpack", e);
-			return false;
-		}
 	}
 
 	/**
@@ -145,7 +136,7 @@ public final class JoinSession {
 	 * persisted yet. Sync chains into the standard flow unchanged; joining without it resumes the login in-session and
 	 * persists no connection record, trust entry or secret; backing out drops the join at the multiplayer hub.
 	 */
-	private CompletableFuture<JoinOutcome> offerModpack(Attempt attempt, ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret) {
+	private CompletableFuture<JoinOutcome> offerModpack(Attempt attempt, ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret, Supplier<Boolean> versionSync) {
 		if (!attempt.prompts.hasScreen()) {
 			LOGGER.info("No screen available, treating the offered modpack as required");
 			return fetchAndReconcile(attempt, connectionInfo, secret, Resumed.LIVE);
@@ -155,10 +146,16 @@ public final class JoinSession {
 		AtomicBoolean claimed = new AtomicBoolean();
 		Runnable syncModpack = () -> {
 			if (!claimed.compareAndSet(false, true)) return;
-			PackSession.executor().execute(() -> fetchAndReconcile(attempt, connectionInfo, secret, Resumed.LIVE).whenComplete((outcome, error) -> {
-				if (error == null) answered.complete(outcome);
-				else answered.completeExceptionally(error);
-			}));
+			PackSession.executor().execute(() -> {
+				if (versionSync != null && versionSync.get()) {
+					answered.complete(JoinOutcome.UPDATE_REQUIRED);
+					return;
+				}
+				fetchAndReconcile(attempt, connectionInfo, secret, Resumed.LIVE).whenComplete((outcome, error) -> {
+					if (error == null) answered.complete(outcome);
+					else answered.completeExceptionally(error);
+				});
+			});
 		};
 		Runnable joinWithout = () -> {
 			if (!claimed.compareAndSet(false, true)) return;
@@ -336,7 +333,7 @@ public final class JoinSession {
 
 		try {
 			ClientGenerationStore generations = new ClientGenerationStore(storage);
-			if (generations.isDetached(serverModpackContent.modpackId)) {
+			if (storage.isDetached(serverModpackContent.modpackId)) {
 				boolean headMatchesActive = generations.headMatchesActive(serverModpackContent.modpackId, serverModpackContent.contentToken);
 				LOGGER.info("Modpack {} runs detached from the server head; asking the player before any sync", serverModpackContent.modpackId);
 				return detachedJoin(attempt, fetched, selectedTarget, resumed.alreadyDisconnected, headMatchesActive);

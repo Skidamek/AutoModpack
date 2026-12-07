@@ -17,6 +17,18 @@ import pl.skidam.automodpack_core.update.UpdateReviewPolicy;
  * the facts in. The launch and in-game restart type orderings are deliberately opposite, and both are load-bearing.
  */
 final class ApplyPolicy {
+	enum LaunchAction {
+		APPLY, REUSE_ACTIVE, WAIT_FOR_REVIEW, SKIP_NO_TARGET, SKIP_MANUAL_VERSION, SKIP_UNVERIFIED_JARS
+	}
+
+	/** What the restart-loop guard decided; a guard that cannot record its state refuses the restart instead of looping. */
+	enum RestartGuard {
+		ALLOW, SUPPRESSED, FAILED
+	}
+
+	/** The restart the flow should execute; {@code guard} is the loop guard's verdict for a preload relaunch. */
+	record RestartPlan(RestartDemand demand, UpdateType type, RestartGuard guard) {}
+
 	private ApplyPolicy() {}
 
 	/** Whether the plan needs a player review: a missing projection or any plan impact. */
@@ -51,12 +63,12 @@ final class ApplyPolicy {
 	 * stored launch consent or a trusted bootstrap, an installed pack whose plan needs no review reuses the active
 	 * projection, and everything else applies.
 	 */
-	static PackSession.LaunchAction launchDecision(InstallKind installKind, boolean manualVersionSwitch, boolean writesUnverifiedJar, boolean trustedBootstrap,
-			boolean launchWritesUnverified, boolean needsReview) {
-		if (manualVersionSwitch) return PackSession.LaunchAction.SKIP_MANUAL_VERSION;
-		if (writesUnverifiedJar && !trustedBootstrap && !launchWritesUnverified) return PackSession.LaunchAction.SKIP_UNVERIFIED_JARS;
-		if (installKind == InstallKind.INSTALLED && !needsReview) return PackSession.LaunchAction.REUSE_ACTIVE;
-		return PackSession.LaunchAction.APPLY;
+	static LaunchAction launchDecision(InstallKind installKind, boolean manualVersionSwitch, boolean writesUnverifiedJar, boolean trustedBootstrap, boolean launchWritesUnverified,
+			boolean needsReview) {
+		if (manualVersionSwitch) return LaunchAction.SKIP_MANUAL_VERSION;
+		if (writesUnverifiedJar && !trustedBootstrap && !launchWritesUnverified) return LaunchAction.SKIP_UNVERIFIED_JARS;
+		if (installKind == InstallKind.INSTALLED && !needsReview) return LaunchAction.REUSE_ACTIVE;
+		return LaunchAction.APPLY;
 	}
 
 	/** The preload restart demand; standard mods mutations are absorbed only when preload can hot-load them. */
@@ -64,19 +76,18 @@ final class ApplyPolicy {
 		return RestartPolicy.atPreload(reasons, absorbStandardModsMutations);
 	}
 
-	static PackSession.RestartPlan launchRestartPlan(InstallKind installKind, Set<UpdatePlan.RestartReason> reasons, RestartDemand demand,
-			PackSession.RestartGuard guard) {
-		return new PackSession.RestartPlan(demand, launchRestartType(installKind, reasons), demand == RestartDemand.REQUIRED ? guard : PackSession.RestartGuard.ALLOW);
+	static RestartPlan launchRestartPlan(InstallKind installKind, Set<UpdatePlan.RestartReason> reasons, RestartDemand demand, RestartGuard guard) {
+		return new RestartPlan(demand, launchRestartType(installKind, reasons), demand == RestartDemand.REQUIRED ? guard : RestartGuard.ALLOW);
 	}
 
 	/** The in-game restart demand and type; a silent correction may downgrade it afterwards. */
-	static PackSession.RestartPlan inGameRestartPlan(InstallKind installKind, Set<UpdatePlan.RestartReason> reasons, Set<String> changedPaths) {
-		return new PackSession.RestartPlan(RestartPolicy.inGame(reasons, changedPaths), inGameRestartType(installKind, reasons), PackSession.RestartGuard.ALLOW);
+	static RestartPlan inGameRestartPlan(InstallKind installKind, Set<UpdatePlan.RestartReason> reasons, Set<String> changedPaths) {
+		return new RestartPlan(RestartPolicy.inGame(reasons, changedPaths), inGameRestartType(installKind, reasons), RestartGuard.ALLOW);
 	}
 
 	/** A silent correction keeps only a required restart; an offered or absent one disappears with the join write-back. */
-	static PackSession.RestartPlan silentCorrectionRestart(PackSession.RestartPlan inGame) {
-		return inGame.demand() == RestartDemand.REQUIRED ? inGame : new PackSession.RestartPlan(RestartDemand.NONE, inGame.type(), PackSession.RestartGuard.ALLOW);
+	static RestartPlan silentCorrectionRestart(RestartPlan inGame) {
+		return inGame.demand() == RestartDemand.REQUIRED ? inGame : new RestartPlan(RestartDemand.NONE, inGame.type(), RestartGuard.ALLOW);
 	}
 
 	/**

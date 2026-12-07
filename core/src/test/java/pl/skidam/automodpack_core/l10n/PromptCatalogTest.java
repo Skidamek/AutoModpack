@@ -163,6 +163,8 @@ class PromptCatalogTest {
 		Changelogs changelogs = sampleChangelogs();
 		List<Prompt> prompts = new ArrayList<>();
 		prompts.add(Prompts.offer());
+		prompts.add(Prompts.versionOffer("5.0.1", "5.0.0", true));
+		prompts.add(Prompts.versionOffer("5.0.1", "5.0.0", false));
 		prompts.add(Prompts.originChange("pack", "old.example:25565", "new.example:25565"));
 		prompts.add(Prompts.detachedJoin("pack", true));
 		prompts.add(Prompts.detachedJoin("pack", false));

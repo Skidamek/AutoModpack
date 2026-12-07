@@ -48,18 +48,14 @@ public class ClientLoginNetworkAddon {
 
 	private boolean handlePacket(int queryId, Identifier channelName, FriendlyByteBuf payload) {
 		LoginChannel channel = LoginChannel.byId(channelName);
-
-		if (channel == null) {
+		if (channel == null) return false;
+		if (channel == LoginChannel.HANDSHAKE) {
+			ConnectC2SPacket.declineLegacyHandshake(new FriendlyByteBuf(payload.slice()));
 			return false;
 		}
-
 		FriendlyByteBuf buf = new FriendlyByteBuf(payload.slice());
-
 		try {
-			CompletableFuture<FriendlyByteBuf> future = switch (channel) {
-				case CONNECT -> ConnectC2SPacket.receive(this.client, this.handler, buf);
-				case HANDSHAKE -> ConnectC2SPacket.receiveLegacyHandshake(this.client, this.handler, buf);
-			};
+			CompletableFuture<FriendlyByteBuf> future = ConnectC2SPacket.receive(this.client, this.handler, buf);
 			future.whenComplete((resultBuf, throwable) -> {
 				if (throwable != null) LOGGER.error("Failed to handle login query in channel \"{}\"", channel, throwable);
 				sendResponse(queryId, channel, resultBuf == null || throwable != null ? new FriendlyByteBuf(Unpooled.buffer()) : resultBuf);

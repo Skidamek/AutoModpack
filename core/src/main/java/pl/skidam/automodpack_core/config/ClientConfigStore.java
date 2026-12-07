@@ -78,7 +78,7 @@ public final class ClientConfigStore {
 
 	private void write(ClientConfigFieldsV3 document) {
 		try {
-			TomlConfigs.save(file, document, ClientConfigFieldsV3.class, ClientConfigFieldsV3::new);
+			TomlConfigs.save(file, document, ClientConfigFieldsV3.class);
 		} catch (IOException e) {
 			throw new ConfigTools.ConfigException("Failed to save client configuration", e);
 		}

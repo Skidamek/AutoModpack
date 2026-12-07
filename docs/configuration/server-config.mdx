@@ -89,3 +89,5 @@ When `require-modpack` is `false`, players without AutoModpack can join and see 
 | `nag.message` | `Install the AutoModpack mod to get this server's modpack!` | Prompt text. |
 | `nag.clickable-message` | `Click here to get the AutoModpack!` | Clickable link label. |
 | `nag.clickable-link` | AutoModpack on Modrinth | URL opened on click. |
+
+Players on a different AutoModpack version are asked whether to update when the modpack is optional. On a server that requires the modpack, they are updated automatically when their `sync-automodpack-version` setting allows it. When no matching build exists, an optional server lets them join without the modpack, and a required server tells them which version to install. Servers older than 5.0.0-rc.8 let these players join without the modpack when it is optional.

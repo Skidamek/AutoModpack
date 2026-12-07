@@ -361,7 +361,7 @@ class StateFilesTest {
 	void forgettingAPackWithdrawsItsSharing() throws Exception {
 		ClientStorage storage = storage();
 		RelayConsent.setRelayed(storage, "pack111", true);
-		new ClientGenerationStore(storage).forgetModpack("pack111");
+		new PackLifecycle(storage).forgetModpack("pack111");
 		assertFalse(RelayConsent.isRelayed(storage, "pack111"));
 	}
 
@@ -420,7 +420,7 @@ class StateFilesTest {
 		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
 		storage.writeActiveState(new ActivePointer(document, selection));
 		ActivePointer next = ActivePointer.committed(document, selection, List.of());
-		new ClientGenerationStore(storage).declareDetached(document.manifest().modpackId());
+		new ProjectionOwnership(storage).declareDetached(document.manifest().modpackId());
 		storage.writeActiveState(next);
 		assertTrue(storage.readActiveState().detached);
 		ModpackJsons.CompleteModpackContentFields otherFields = new ModpackJsons.CompleteModpackContentFields();

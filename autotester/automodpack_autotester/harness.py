@@ -78,6 +78,7 @@ class TestCase:
         self.case_dir.mkdir(parents=True, exist_ok=True)
         self.steps: list[StepRecord] = []
         self._server: ServerProcess | None = None
+        self._server_artifact: Path | None = None
         self._clients: dict[str, ClientProcess] = {}
         self._proxies: list[FaultProxy] = []
         self._static_hosts: list[StaticHttpsHost] = []
@@ -93,10 +94,16 @@ class TestCase:
         else:
             self.steps.append(StepRecord(name=name, duration=time.monotonic() - t0, ok=True))
 
+    def use_server_artifact(self, artifact: Path) -> None:
+        """Runs this case's server with another AutoModpack jar (an older release); call before anything touches case.server."""
+        if self._server is not None:
+            raise RuntimeError("use_server_artifact must run before the server is created")
+        self._server_artifact = artifact
+
     @property
     def server(self) -> ServerProcess:
         if self._server is None:
-            self._server = self.provider.create_server(self.target, self.settings, self.case_dir / "server", self.artifact)
+            self._server = self.provider.create_server(self.target, self.settings, self.case_dir / "server", self._server_artifact or self.artifact)
         return self._server
 
     def client(self, name: str = "default") -> ClientProcess:

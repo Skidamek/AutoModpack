@@ -1,5 +1,5 @@
 plugins {
-	kotlin("jvm")
+	java
 }
 
 // Compile-time stubs of Kilt's Knit API (https://github.com/KiltMC/KnitLoader).
@@ -15,6 +15,6 @@ repositories {
 	mavenCentral()
 }
 
-kotlin {
-	jvmToolchain(17)
+java {
+	toolchain.languageVersion.set(JavaLanguageVersion.of(17))
 }

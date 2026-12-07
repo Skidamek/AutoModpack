@@ -160,7 +160,7 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 	}
 
 	public String getOrComputeHash(Path file, StatSnapshot snapshot) throws IOException {
-		return resolve(file, snapshot, Policy.WORKTREE);
+		return requireStable(file, resolve(file, snapshot, Policy.WORKTREE));
 	}
 
 	/**
@@ -173,7 +173,7 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 	}
 
 	public String getOrComputeHashEditable(Path file, StatSnapshot snapshot) throws IOException {
-		return resolve(file, snapshot, Policy.EDITABLE);
+		return requireStable(file, resolve(file, snapshot, Policy.EDITABLE));
 	}
 
 	/** Full-read identity for explicit fsck. Hot paths use {@link #getOrComputeHash(Path)}. */
@@ -193,12 +193,15 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		Path absPath = file.toAbsolutePath().normalize();
 		StatSnapshot snapshot = statSnapshot(absPath);
 		if (!snapshot.isTrackedRegularFile()) throw new IOException("Cannot hash a non-regular file without following links: " + absPath);
-		String hash = resolve(absPath, snapshot, Policy.IMMUTABLE);
-		if (hash == null) throw new IOException("Cannot obtain a stable hash for file: " + absPath);
+		return requireStable(absPath, resolve(absPath, snapshot, Policy.IMMUTABLE));
+	}
+
+	private static String requireStable(Path file, String hash) throws IOException {
+		if (hash == null) throw new IOException("Cannot obtain a stable hash for file: " + file.toAbsolutePath().normalize());
 		return hash;
 	}
 
-	public enum Policy {
+	private enum Policy {
 		WORKTREE(false, false), EDITABLE(true, false), IMMUTABLE(false, true);
 
 		private final boolean editable;
@@ -301,8 +304,8 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		return matchesImmutable(file, expectedSize, expectedSha1, statSnapshot(file));
 	}
 
-	public String getWorktreeHashCachedOnly(Path file, StatSnapshot snapshot, boolean editable) {
-		return cachedOnly(file, snapshot, editable ? Policy.EDITABLE : Policy.WORKTREE);
+	public String getEditableHashCachedOnly(Path file, StatSnapshot snapshot) {
+		return cachedOnly(file, snapshot, Policy.EDITABLE);
 	}
 
 	public String getImmutableHashCachedOnly(Path file, StatSnapshot snapshot) {
@@ -340,7 +343,7 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		void visit(Path file, StatSnapshot snapshot) throws IOException;
 	}
 
-	public interface TreeVisitor {
+	private interface TreeVisitor {
 		default void directory(Path directory) throws IOException {}
 
 		void regularFile(Path file, StatSnapshot snapshot) throws IOException;
@@ -357,7 +360,7 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 	}
 
 	/** Walks {@code root} delivering subdirectories, tracked regular files (with full {@link StatSnapshot}), and non-regular entries. */
-	public static void walkTree(Path root, TreeVisitor visitor) throws IOException {
+	private static void walkTree(Path root, TreeVisitor visitor) throws IOException {
 		if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) return;
 		ArrayDeque<Path> directories = new ArrayDeque<>();
 		directories.push(root);
@@ -646,16 +649,12 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 
 	// Use only if you are SURE of the file state!
 	public void overwriteCache(Path file, String hash) throws IOException {
-		overwriteCache(file, hash, null);
-	}
-
-	public void overwriteCache(Path file, String hash, String murmur) throws IOException {
 		Path absPath = file.toAbsolutePath().normalize();
 		FileFingerprint fingerprint = statSnapshot(absPath).fingerprint();
 		String pathKey = absPath.toString();
 		synchronized (lock(pathKey)) {
 			CachedFile previous = readRecord(pathKey);
-			String storedMurmur = murmur != null ? murmur : previous != null && Objects.equals(previous.contentHash(), hash) ? previous.murmur() : null;
+			String storedMurmur = previous != null && Objects.equals(previous.contentHash(), hash) ? previous.murmur() : null;
 			writeRecord(pathKey, record(pathKey, hash, fingerprint, fingerprint.lastModifiedNanos(), storedMurmur));
 		}
 	}

@@ -67,7 +67,7 @@ class ClientObjectStoreTest {
 		head.waitingMusicSha1 = track;
 		Files.createDirectories(storage.modsDirectory());
 		Path fetched = Files.writeString(storage.modsDirectory().resolve("fetched-head.json"), ConfigTools.GSON.toJson(head), StandardCharsets.UTF_8);
-		new ClientGenerationStore(storage).replaceHeadFrom(fetched);
+		new PackMirror(storage).replaceHeadFrom(fetched);
 		ClientObjectStore.PruneResult result = ClientObjectStore.pruneUnreachableObjects(storage);
 		assertTrue(Files.exists(storage.objectFile(track)));
 		assertFalse(Files.exists(storage.objectFile(orphan)));
@@ -402,6 +402,6 @@ class ClientObjectStoreTest {
 		Journal journal = Journal.open(fetched);
 		journal.append(new JournalEntry(1, HashUtils.sha1("test-token".getBytes(StandardCharsets.UTF_8)), HashUtils.sha1("test-policy".getBytes(StandardCharsets.UTF_8)), TestPacks.CREATED, "Crafted",
 				JournalEntry.NO_RESTORE, List.of(changes)));
-		new ClientGenerationStore(storage).replaceJournalFrom(FIRST_PACK, fetched);
+		new PackMirror(storage).replaceJournalFrom(FIRST_PACK, fetched);
 	}
 }

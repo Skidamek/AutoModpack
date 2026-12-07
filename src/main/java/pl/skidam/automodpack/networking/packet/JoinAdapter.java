@@ -2,6 +2,7 @@ package pl.skidam.automodpack.networking.packet;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -30,8 +31,8 @@ public final class JoinAdapter {
 	private JoinAdapter() {}
 
 	static CompletableFuture<LoginUpdateResponse> reconcile(ClientHandshakePacketListenerImpl handler, ConnectionJsons.ConnectionInfo connectionInfo,
-			Secrets.Secret secret, ClientStorage storage, boolean requireModpack) {
-		return new JoinSession(storage, LoaderServices.modpackLoader(), new McPrompts(handler)).reconcile(connectionInfo, secret, requireModpack)
+			Secrets.Secret secret, ClientStorage storage, boolean requireModpack, Supplier<Boolean> versionSync) {
+		return new JoinSession(storage, LoaderServices.modpackLoader(), new McPrompts(handler)).reconcile(connectionInfo, secret, requireModpack, versionSync)
 				.thenApply(LoginUpdateResponse::fromOutcome);
 	}
 

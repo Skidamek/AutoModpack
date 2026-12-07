@@ -7,8 +7,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import com.google.gson.annotations.SerializedName;
-
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.ServerSideModExclusion;
@@ -17,50 +15,28 @@ import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 public class ServerConfigJsons {
 
 	public static class ServerConfigFieldsV3 {
-		@SerializedName("modpack-host")
 		public boolean modpackHost = true;
-		@SerializedName("generate-modpack-on-start")
 		public boolean generateModpackOnStart = true;
 		public ModpackFields modpack = ModpackFields.withMainGroup();
-		@SerializedName("require-modpack")
 		public boolean requireModpack = true;
-		@SerializedName("nag-un-modded-clients")
 		public boolean nagUnModdedClients = true;
-		@SerializedName("nag-message")
 		public String nagMessage = "Install the AutoModpack mod to get this server's modpack!";
-		@SerializedName("nag-clickable-message")
 		public String nagClickableMessage = "Click here to get the AutoModpack!";
-		@SerializedName("nag-clickable-link")
 		public String nagClickableLink = "https://modrinth.com/project/automodpack";
-		@SerializedName("bind-address")
 		public String bindAddress = "";
-		@SerializedName("bind-port")
 		public int bindPort = -1;
-		@SerializedName("advertised-endpoint-host")
 		public String advertisedEndpointHost = "";
-		@SerializedName("advertised-endpoint-port")
 		public int advertisedEndpointPort = -1;
-		@SerializedName("disable-internal-tls")
 		public boolean disableInternalTLS = false;
-		@SerializedName("accept-proxy-protocol")
 		public boolean acceptProxyProtocol = false;
-		@SerializedName("connection-mode")
 		public ModpackConnectionMode connectionMode = ModpackConnectionMode.HOLEPUNCH;
-		@SerializedName("bandwidth-limit")
 		public int bandwidthLimit = 0;
-		@SerializedName("validate-secrets")
 		public boolean validateSecrets = true;
-		@SerializedName("secret-lifetime")
 		public long secretLifetime = 336;
-		@SerializedName("export-http-directory")
 		public String exportHttpDirectory = "";
-		@SerializedName("export-http-include-all")
 		public boolean exportHttpIncludeAll = false;
-		@SerializedName("self-updater")
 		public boolean selfUpdater = false;
-		@SerializedName("accepted-loaders")
 		public Set<String> acceptedLoaders = new HashSet<>();
-		@SerializedName("advertise-versions-to-sync")
 		public boolean advertiseVersionsToSync = true;
 	}
 
@@ -93,7 +69,6 @@ public class ServerConfigJsons {
 	 */
 	public static class ModpackFields {
 		public String name = "";
-		@SerializedName("auto-exclude-server-side-mods")
 		public ServerSideModExclusion autoExcludeServerSideMods = ServerSideModExclusion.METADATA;
 		public Set<String> exclude = new LinkedHashSet<>(FACTORY_EXCLUDE);
 		public Set<String> editable = new LinkedHashSet<>(FACTORY_EDITABLE);
@@ -119,13 +94,10 @@ public class ServerConfigJsons {
 		public String description = "";
 		public String category = "";
 		public GroupSelectionMode selection = GroupSelectionMode.OPTIONAL;
-		@SerializedName("auto-exclude-server-side-mods")
 		public ServerSideModExclusion autoExcludeServerSideMods;
 		public Set<String> requires = Set.of();
 		public Set<String> conflicts = Set.of();
-		@SerializedName("compatible-platforms")
 		public Set<String> compatiblePlatforms = Set.of();
-		@SerializedName("from-server")
 		public Set<String> fromServer = Set.of();
 		public Set<String> exclude = Set.of();
 		public Set<String> editable = Set.of();

@@ -13,6 +13,7 @@ import java.util.function.Consumer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -684,7 +685,7 @@ public class VersionedScreen extends Screen {
 	}
 
 	protected final boolean isEnterKey(int keyCode) {
-		return keyCode == 257 || keyCode == 335;
+		return keyCode == InputConstants.KEY_RETURN || keyCode == InputConstants.KEY_NUMPADENTER;
 	}
 
 	/** One icon button for every version: our texture through the TextureManager, never the pack-resolvable gui atlas. */

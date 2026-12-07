@@ -17,6 +17,7 @@ import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ClientStorageJsons;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
+import pl.skidam.automodpack_core.update.PackMirror;
 
 /**
  * The installed packs this client can see, and why it cannot read them when it cannot. A pack is listed when the
@@ -69,7 +70,7 @@ public final class InstalledPacks {
 		try {
 			ClientSelectionStore selections = storage.selections();
 			ClientGenerationStore generations = new ClientGenerationStore(storage);
-			List<String> packIds = failure[0] != null ? generations.mirroredPackIds() : generations.installedPackIds(activeState, selections);
+			List<String> packIds = failure[0] != null ? new PackMirror(storage).mirroredPackIds() : generations.installedPackIds(activeState, selections);
 			List<Pack> pending = new ArrayList<>();
 			for (String modpackId : packIds) {
 				PackDocument record;

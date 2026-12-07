@@ -105,7 +105,7 @@ class ConfigToolsTest {
 
 	@Test
 	void durableEnumsAreExactWhileHumanMigrationForgivesCase() {
-		assertThrows(ConfigTools.ConfigException.class, () -> ConfigTools.parse("{\"connection-mode\": \"holepunch\"}", ServerConfigFieldsV3.class));
+		assertThrows(ConfigTools.ConfigException.class, () -> ConfigTools.parse("{\"connectionMode\": \"holepunch\"}", ServerConfigFieldsV3.class));
 		assertThrows(ConfigTools.ConfigException.class, () -> ConfigTools.parse("{\"selection\": \"Recommended\"}", ServerConfigJsons.GroupDeclaration.class));
 		assertEquals(ModpackConnectionMode.HOLEPUNCH, ConfigTools.enumConstant(ModpackConnectionMode.class, "holepunch"));
 		assertEquals(ModpackConnectionMode.HOLEPUNCH, ConfigTools.enumConstant(ModpackConnectionMode.class, "Holepunch"));
@@ -134,9 +134,9 @@ class ConfigToolsTest {
 
 	@Test
 	void wrongTypedValueFailsLoudlyWithoutTouchingTheFile() throws Exception {
-		Path config = Files.writeString(dir.resolve("server-config.json"), "{\"bind-port\": \"x\"}", StandardCharsets.UTF_8);
+		Path config = Files.writeString(dir.resolve("server-config.json"), "{\"bindPort\": \"x\"}", StandardCharsets.UTF_8);
 		assertThrows(ConfigTools.ConfigException.class, () -> ConfigTools.read(config, ServerConfigFieldsV3.class));
-		assertEquals("{\"bind-port\": \"x\"}", Files.readString(config, StandardCharsets.UTF_8));
+		assertEquals("{\"bindPort\": \"x\"}", Files.readString(config, StandardCharsets.UTF_8));
 	}
 
 	@ParameterizedTest(name = "reject {0}")

@@ -365,7 +365,7 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 		UpdateTransaction pending = UpdateTestFixtures.createTransaction(storage, projectionPlan(target, "mods/refused.jar", bytes), target);
 		ClientConfigJsons.ClientConfigFieldsV3 newer = new ClientConfigJsons.ClientConfigFieldsV3(pending.expectedClientConfig);
 		newer.playMusic = false;
-		TomlConfigs.save(storage.clientConfigFile(), newer, ClientConfigJsons.ClientConfigFieldsV3.class, ClientConfigJsons.ClientConfigFieldsV3::new);
+		TomlConfigs.save(storage.clientConfigFile(), newer, ClientConfigJsons.ClientConfigFieldsV3.class);
 		new UpdateJournal(storage).write(pending);
 		AtomicInteger rebuilds = new AtomicInteger();
 
@@ -397,7 +397,7 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 		UpdateTransaction pending = UpdateTestFixtures.createTransaction(storage, pendingPlan, target);
 		ClientConfigJsons.ClientConfigFieldsV3 newer = new ClientConfigJsons.ClientConfigFieldsV3(pending.expectedClientConfig);
 		newer.playMusic = false;
-		TomlConfigs.save(storage.clientConfigFile(), newer, ClientConfigJsons.ClientConfigFieldsV3.class, ClientConfigJsons.ClientConfigFieldsV3::new);
+		TomlConfigs.save(storage.clientConfigFile(), newer, ClientConfigJsons.ClientConfigFieldsV3.class);
 		new UpdateJournal(storage).write(pending);
 		AtomicInteger rebuilds = new AtomicInteger();
 

@@ -361,7 +361,7 @@ public final class InstanceTree {
 				if (diskKey.equals(canonicalKey)) return normalized;
 			}
 		}
-		return cache.getWorktreeHashCachedOnly(disk, snapshot, true);
+		return cache.getEditableHashCachedOnly(disk, snapshot);
 	}
 
 	private static String projectionHash(ClientStorage storage, FileCache cache, Path disk) throws IOException {

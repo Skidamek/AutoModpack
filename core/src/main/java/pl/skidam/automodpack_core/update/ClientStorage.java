@@ -535,7 +535,7 @@ public final class ClientStorage {
 		return new LegacyGroupSelectionMigration.PolicyLookup() {
 			@Override
 			public GroupManifest generation(String modpackId, String contentToken) throws IOException {
-				return generations.manifestForGeneration(modpackId, contentToken);
+				return new PackMirror(ClientStorage.this).manifestForGeneration(modpackId, contentToken);
 			}
 
 			@Override

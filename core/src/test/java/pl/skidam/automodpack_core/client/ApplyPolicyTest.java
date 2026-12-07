@@ -151,7 +151,7 @@ class ApplyPolicyTest {
 		};
 
 		try (ModpackUpdater updater = new ModpackUpdater(world.storage(), world.loader(), target, ModpackUpdater.Source.offline())) {
-			ModpackApply.Prepared prepared = updater.launchDecision(true, true, () -> true).prepared();
+			ModpackApply.Prepared prepared = updater.launch.decide(true, true, () -> true).prepared();
 			assertNotNull(prepared, row.name());
 			assertEquals(row.expected(), ApplyPolicy.needsReview(prepared), row.name());
 		}
@@ -210,7 +210,7 @@ class ApplyPolicyTest {
 		};
 
 		try (ModpackUpdater updater = new ModpackUpdater(world.storage(), world.loader(), target, ModpackUpdater.Source.offline())) {
-			ModpackApply.Prepared prepared = updater.launchDecision(true, true, () -> true).prepared();
+			ModpackApply.Prepared prepared = updater.launch.decide(true, true, () -> true).prepared();
 			assertNotNull(prepared, row.name());
 			assertEquals(row.expected(), updater.switchNeedsPreview(prepared), row.name());
 		}
@@ -254,26 +254,26 @@ class ApplyPolicyTest {
 	}
 
 	private record LaunchRow(String name, boolean installed, boolean trusted, boolean launchConsent, TargetKind target, Mutation mutation,
-			ModpackUpdater.LaunchAction expectedAction, boolean expectedPlanned) {}
+			ApplyPolicy.LaunchAction expectedAction, boolean expectedPlanned) {}
 
 	static Stream<LaunchRow> launchRows() {
 		return Stream.of(new LaunchRow("first install waits for the welcome review", false, false, false, TargetKind.SAME, Mutation.NONE,
-				ModpackUpdater.LaunchAction.WAIT_FOR_REVIEW, false),
-				new LaunchRow("a trusted bootstrap applies a first install", false, true, false, TargetKind.SAME, Mutation.NONE, ModpackUpdater.LaunchAction.APPLY, true),
-				new LaunchRow("an unchanged installed pack reuses its projection", true, false, false, TargetKind.SAME, Mutation.NONE, ModpackUpdater.LaunchAction.REUSE_ACTIVE, false),
+				ApplyPolicy.LaunchAction.WAIT_FOR_REVIEW, false),
+				new LaunchRow("a trusted bootstrap applies a first install", false, true, false, TargetKind.SAME, Mutation.NONE, ApplyPolicy.LaunchAction.APPLY, true),
+				new LaunchRow("an unchanged installed pack reuses its projection", true, false, false, TargetKind.SAME, Mutation.NONE, ApplyPolicy.LaunchAction.REUSE_ACTIVE, false),
 				new LaunchRow("changed standard mods force a plan and then reuse", true, false, false, TargetKind.SAME, Mutation.STANDARD_MODS_CHANGED,
-						ModpackUpdater.LaunchAction.REUSE_ACTIVE, true),
+						ApplyPolicy.LaunchAction.REUSE_ACTIVE, true),
 				new LaunchRow("pending projection work forces a plan and then reuses", true, false, false, TargetKind.SAME, Mutation.PENDING_PROJECTION,
-						ModpackUpdater.LaunchAction.REUSE_ACTIVE, true),
-				new LaunchRow("a detached pack forces a plan and then reuses", true, false, false, TargetKind.SAME, Mutation.DETACHED, ModpackUpdater.LaunchAction.REUSE_ACTIVE, true),
-				new LaunchRow("an installed advance applies as an update", true, false, false, TargetKind.NEW_CONTENT, Mutation.NONE, ModpackUpdater.LaunchAction.APPLY, true),
-				new LaunchRow("an offline installed advance applies as an update", true, false, false, TargetKind.NEW_CONTENT, Mutation.OFFLINE, ModpackUpdater.LaunchAction.APPLY, true),
+						ApplyPolicy.LaunchAction.REUSE_ACTIVE, true),
+				new LaunchRow("a detached pack forces a plan and then reuses", true, false, false, TargetKind.SAME, Mutation.DETACHED, ApplyPolicy.LaunchAction.REUSE_ACTIVE, true),
+				new LaunchRow("an installed advance applies as an update", true, false, false, TargetKind.NEW_CONTENT, Mutation.NONE, ApplyPolicy.LaunchAction.APPLY, true),
+				new LaunchRow("an offline installed advance applies as an update", true, false, false, TargetKind.NEW_CONTENT, Mutation.OFFLINE, ApplyPolicy.LaunchAction.APPLY, true),
 				new LaunchRow("a manual version switch is skipped at launch", true, false, false, TargetKind.MANUAL_VERSION, Mutation.NONE,
-						ModpackUpdater.LaunchAction.SKIP_MANUAL_VERSION, true),
+						ApplyPolicy.LaunchAction.SKIP_MANUAL_VERSION, true),
 				new LaunchRow("unverified jars without launch consent are skipped", true, false, false, TargetKind.UNVERIFIED_JAR, Mutation.NONE,
-						ModpackUpdater.LaunchAction.SKIP_UNVERIFIED_JARS, true),
-				new LaunchRow("unverified jars with stored launch consent apply", true, false, true, TargetKind.UNVERIFIED_JAR, Mutation.NONE, ModpackUpdater.LaunchAction.APPLY, true),
-				new LaunchRow("unverified jars with a trusted bootstrap apply", false, true, false, TargetKind.UNVERIFIED_JAR, Mutation.NONE, ModpackUpdater.LaunchAction.APPLY, true));
+						ApplyPolicy.LaunchAction.SKIP_UNVERIFIED_JARS, true),
+				new LaunchRow("unverified jars with stored launch consent apply", true, false, true, TargetKind.UNVERIFIED_JAR, Mutation.NONE, ApplyPolicy.LaunchAction.APPLY, true),
+				new LaunchRow("unverified jars with a trusted bootstrap apply", false, true, false, TargetKind.UNVERIFIED_JAR, Mutation.NONE, ApplyPolicy.LaunchAction.APPLY, true));
 	}
 
 	@ParameterizedTest(name = "{0}")
@@ -288,7 +288,7 @@ class ApplyPolicyTest {
 		ModpackSync sync = new ModpackSync(world.storage(), world.loader());
 
 		try (ModpackUpdater updater = open(world, target, offline)) {
-			ModpackUpdater.LaunchDecision decision = updater.launchDecision(row.trusted(), offline, () -> sync.verdict(target, offline ? null : connection()).needsWork());
+			LaunchApply.Decision decision = updater.launch.decide(row.trusted(), offline, () -> sync.verdict(target, offline ? null : connection()).needsWork());
 			assertEquals(row.expectedAction(), decision.action(), row.name());
 			assertEquals(row.expectedPlanned(), decision.prepared() != null, row.name() + ": whether a plan was built");
 		}
@@ -309,53 +309,57 @@ class ApplyPolicyTest {
 	void noResolvedTargetSkipsTheLaunchApply() throws Exception {
 		World world = world();
 		try (ModpackUpdater updater = new ModpackUpdater(world.storage(), world.loader(), null, ModpackUpdater.Source.offline())) {
-			assertEquals(ModpackUpdater.LaunchAction.SKIP_NO_TARGET, updater.launchDecision(false, true, () -> false).action());
+			assertEquals(ApplyPolicy.LaunchAction.SKIP_NO_TARGET, updater.launch.decide(false, true, () -> false).action());
 		}
 	}
 
 	// --- restartPlan: launch, in-game and silent correction ---
 
-	private record RestartRow(String name, ModpackUpdater.RestartMode mode, InstallKind installKind, Set<UpdatePlan.RestartReason> reasons, Set<String> changedPaths,
-			boolean touchedStandardEarlyServiceMod, RestartDemand expectedDemand, UpdateType expectedType, ModpackUpdater.RestartGuard expectedGuard) {}
+	private enum Mode {
+		LAUNCH, IN_GAME, SILENT_CORRECTION
+	}
+
+	private record RestartRow(String name, Mode mode, InstallKind installKind, Set<UpdatePlan.RestartReason> reasons, Set<String> changedPaths,
+			boolean touchedStandardEarlyServiceMod, RestartDemand expectedDemand, UpdateType expectedType, ApplyPolicy.RestartGuard expectedGuard) {}
 
 	static Stream<RestartRow> restartRows() {
 		return Stream.of(
 				// A first install that also selects its pack is the load-bearing disagreement: launch names it FULL because
 				// the fresh pack is a full download, while in-game names it SELECT because the player chose that pack.
-				new RestartRow("a launch selection change needs no restart but names the selection", ModpackUpdater.RestartMode.LAUNCH, InstallKind.INSTALLED,
-						Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), Set.of(), false, RestartDemand.NONE, UpdateType.SELECT, ModpackUpdater.RestartGuard.ALLOW),
-				new RestartRow("a launch first install that selects its pack names the full download", ModpackUpdater.RestartMode.LAUNCH, InstallKind.FIRST_INSTALL,
-						Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), Set.of(), false, RestartDemand.NONE, UpdateType.FULL, ModpackUpdater.RestartGuard.ALLOW),
-				new RestartRow("a launch loader switch requires the restart", ModpackUpdater.RestartMode.LAUNCH, InstallKind.INSTALLED,
-						Set.of(UpdatePlan.RestartReason.CHANGED_LOADER_VERSION), Set.of(), false, RestartDemand.REQUIRED, UpdateType.UPDATE, ModpackUpdater.RestartGuard.ALLOW),
-				new RestartRow("a launch first install with a loader switch is a full restart", ModpackUpdater.RestartMode.LAUNCH, InstallKind.FIRST_INSTALL,
-						Set.of(UpdatePlan.RestartReason.CHANGED_LOADER_VERSION), Set.of(), false, RestartDemand.REQUIRED, UpdateType.FULL, ModpackUpdater.RestartGuard.ALLOW),
-				new RestartRow("a launch standard mods mutation cannot be absorbed outside preload", ModpackUpdater.RestartMode.LAUNCH, InstallKind.INSTALLED,
-						Set.of(UpdatePlan.RestartReason.REMOVED_STANDARD_MODS), Set.of(), false, RestartDemand.REQUIRED, UpdateType.UPDATE, ModpackUpdater.RestartGuard.ALLOW),
-				new RestartRow("a launch standard mods mutation with a touched early service jar cannot be absorbed", ModpackUpdater.RestartMode.LAUNCH, InstallKind.INSTALLED,
-						Set.of(UpdatePlan.RestartReason.REMOVED_STANDARD_MODS), Set.of(), true, RestartDemand.REQUIRED, UpdateType.UPDATE, ModpackUpdater.RestartGuard.ALLOW),
-				new RestartRow("a launch config change needs no restart", ModpackUpdater.RestartMode.LAUNCH, InstallKind.INSTALLED, Set.of(), Set.of(CONFIG), false, RestartDemand.NONE,
-						UpdateType.UPDATE, ModpackUpdater.RestartGuard.ALLOW),
-				new RestartRow("an in-game first install that selects its pack names the selection", ModpackUpdater.RestartMode.IN_GAME, InstallKind.FIRST_INSTALL,
-						Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), Set.of(), false, RestartDemand.NONE, UpdateType.SELECT, ModpackUpdater.RestartGuard.ALLOW),
-				new RestartRow("an in-game selection change needs no restart but names the selection", ModpackUpdater.RestartMode.IN_GAME, InstallKind.INSTALLED,
-						Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), Set.of(), false, RestartDemand.NONE, UpdateType.SELECT, ModpackUpdater.RestartGuard.ALLOW),
-				new RestartRow("an in-game mod change requires the restart", ModpackUpdater.RestartMode.IN_GAME, InstallKind.INSTALLED, Set.of(), Set.of(MOD_JAR), false,
-						RestartDemand.REQUIRED, UpdateType.UPDATE, ModpackUpdater.RestartGuard.ALLOW),
-				new RestartRow("an in-game config change offers the restart", ModpackUpdater.RestartMode.IN_GAME, InstallKind.INSTALLED, Set.of(), Set.of(CONFIG), false,
-						RestartDemand.OFFERED, UpdateType.UPDATE, ModpackUpdater.RestartGuard.ALLOW),
-				new RestartRow("an in-game no-op needs no restart", ModpackUpdater.RestartMode.IN_GAME, InstallKind.INSTALLED, Set.of(), Set.of(), false, RestartDemand.NONE,
-						UpdateType.UPDATE, ModpackUpdater.RestartGuard.ALLOW),
-				new RestartRow("an in-game selection change with a config change offers the restart", ModpackUpdater.RestartMode.IN_GAME, InstallKind.INSTALLED,
-						Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), Set.of(CONFIG), false, RestartDemand.OFFERED, UpdateType.SELECT, ModpackUpdater.RestartGuard.ALLOW),
-				new RestartRow("an in-game first install loader switch is a full restart", ModpackUpdater.RestartMode.IN_GAME, InstallKind.FIRST_INSTALL,
-						Set.of(UpdatePlan.RestartReason.CHANGED_LOADER_VERSION), Set.of(), false, RestartDemand.REQUIRED, UpdateType.FULL, ModpackUpdater.RestartGuard.ALLOW),
-				new RestartRow("a silent correction downgrades an offered config restart", ModpackUpdater.RestartMode.IN_GAME_SILENT_CORRECTION, InstallKind.INSTALLED, Set.of(),
-						Set.of(CONFIG), false, RestartDemand.NONE, UpdateType.UPDATE, ModpackUpdater.RestartGuard.ALLOW),
-				new RestartRow("a silent correction keeps a required mod restart", ModpackUpdater.RestartMode.IN_GAME_SILENT_CORRECTION, InstallKind.INSTALLED, Set.of(), Set.of(MOD_JAR),
-						false, RestartDemand.REQUIRED, UpdateType.UPDATE, ModpackUpdater.RestartGuard.ALLOW),
-				new RestartRow("a silent correction with no changes needs no restart", ModpackUpdater.RestartMode.IN_GAME_SILENT_CORRECTION, InstallKind.INSTALLED, Set.of(), Set.of(),
-						false, RestartDemand.NONE, UpdateType.UPDATE, ModpackUpdater.RestartGuard.ALLOW));
+				new RestartRow("a launch selection change needs no restart but names the selection", Mode.LAUNCH, InstallKind.INSTALLED,
+						Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), Set.of(), false, RestartDemand.NONE, UpdateType.SELECT, ApplyPolicy.RestartGuard.ALLOW),
+				new RestartRow("a launch first install that selects its pack names the full download", Mode.LAUNCH, InstallKind.FIRST_INSTALL,
+						Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), Set.of(), false, RestartDemand.NONE, UpdateType.FULL, ApplyPolicy.RestartGuard.ALLOW),
+				new RestartRow("a launch loader switch requires the restart", Mode.LAUNCH, InstallKind.INSTALLED,
+						Set.of(UpdatePlan.RestartReason.CHANGED_LOADER_VERSION), Set.of(), false, RestartDemand.REQUIRED, UpdateType.UPDATE, ApplyPolicy.RestartGuard.ALLOW),
+				new RestartRow("a launch first install with a loader switch is a full restart", Mode.LAUNCH, InstallKind.FIRST_INSTALL,
+						Set.of(UpdatePlan.RestartReason.CHANGED_LOADER_VERSION), Set.of(), false, RestartDemand.REQUIRED, UpdateType.FULL, ApplyPolicy.RestartGuard.ALLOW),
+				new RestartRow("a launch standard mods mutation cannot be absorbed outside preload", Mode.LAUNCH, InstallKind.INSTALLED,
+						Set.of(UpdatePlan.RestartReason.REMOVED_STANDARD_MODS), Set.of(), false, RestartDemand.REQUIRED, UpdateType.UPDATE, ApplyPolicy.RestartGuard.ALLOW),
+				new RestartRow("a launch standard mods mutation with a touched early service jar cannot be absorbed", Mode.LAUNCH, InstallKind.INSTALLED,
+						Set.of(UpdatePlan.RestartReason.REMOVED_STANDARD_MODS), Set.of(), true, RestartDemand.REQUIRED, UpdateType.UPDATE, ApplyPolicy.RestartGuard.ALLOW),
+				new RestartRow("a launch config change needs no restart", Mode.LAUNCH, InstallKind.INSTALLED, Set.of(), Set.of(CONFIG), false, RestartDemand.NONE,
+						UpdateType.UPDATE, ApplyPolicy.RestartGuard.ALLOW),
+				new RestartRow("an in-game first install that selects its pack names the selection", Mode.IN_GAME, InstallKind.FIRST_INSTALL,
+						Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), Set.of(), false, RestartDemand.NONE, UpdateType.SELECT, ApplyPolicy.RestartGuard.ALLOW),
+				new RestartRow("an in-game selection change needs no restart but names the selection", Mode.IN_GAME, InstallKind.INSTALLED,
+						Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), Set.of(), false, RestartDemand.NONE, UpdateType.SELECT, ApplyPolicy.RestartGuard.ALLOW),
+				new RestartRow("an in-game mod change requires the restart", Mode.IN_GAME, InstallKind.INSTALLED, Set.of(), Set.of(MOD_JAR), false,
+						RestartDemand.REQUIRED, UpdateType.UPDATE, ApplyPolicy.RestartGuard.ALLOW),
+				new RestartRow("an in-game config change offers the restart", Mode.IN_GAME, InstallKind.INSTALLED, Set.of(), Set.of(CONFIG), false,
+						RestartDemand.OFFERED, UpdateType.UPDATE, ApplyPolicy.RestartGuard.ALLOW),
+				new RestartRow("an in-game no-op needs no restart", Mode.IN_GAME, InstallKind.INSTALLED, Set.of(), Set.of(), false, RestartDemand.NONE,
+						UpdateType.UPDATE, ApplyPolicy.RestartGuard.ALLOW),
+				new RestartRow("an in-game selection change with a config change offers the restart", Mode.IN_GAME, InstallKind.INSTALLED,
+						Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), Set.of(CONFIG), false, RestartDemand.OFFERED, UpdateType.SELECT, ApplyPolicy.RestartGuard.ALLOW),
+				new RestartRow("an in-game first install loader switch is a full restart", Mode.IN_GAME, InstallKind.FIRST_INSTALL,
+						Set.of(UpdatePlan.RestartReason.CHANGED_LOADER_VERSION), Set.of(), false, RestartDemand.REQUIRED, UpdateType.FULL, ApplyPolicy.RestartGuard.ALLOW),
+				new RestartRow("a silent correction downgrades an offered config restart", Mode.SILENT_CORRECTION, InstallKind.INSTALLED, Set.of(),
+						Set.of(CONFIG), false, RestartDemand.NONE, UpdateType.UPDATE, ApplyPolicy.RestartGuard.ALLOW),
+				new RestartRow("a silent correction keeps a required mod restart", Mode.SILENT_CORRECTION, InstallKind.INSTALLED, Set.of(), Set.of(MOD_JAR),
+						false, RestartDemand.REQUIRED, UpdateType.UPDATE, ApplyPolicy.RestartGuard.ALLOW),
+				new RestartRow("a silent correction with no changes needs no restart", Mode.SILENT_CORRECTION, InstallKind.INSTALLED, Set.of(), Set.of(),
+						false, RestartDemand.NONE, UpdateType.UPDATE, ApplyPolicy.RestartGuard.ALLOW));
 	}
 
 	@ParameterizedTest(name = "{0}")
@@ -364,7 +368,7 @@ class ApplyPolicyTest {
 		World world = world();
 		ModpackApply.Applied applied = applied(row.installKind(), row.reasons(), row.changedPaths(), row.touchedStandardEarlyServiceMod());
 		try (ModpackUpdater updater = new ModpackUpdater(world.storage(), world.loader(), null, ModpackUpdater.Source.offline())) {
-			ModpackUpdater.RestartPlan plan = updater.restartPlan(applied, row.mode());
+			ApplyPolicy.RestartPlan plan = row.mode() == Mode.LAUNCH ? updater.launch.restartPlan(applied) : updater.restartPlan(applied, row.mode() == Mode.SILENT_CORRECTION);
 			assertEquals(row.expectedDemand(), plan.demand(), row.name());
 			assertEquals(row.expectedType(), plan.type(), row.name());
 			assertEquals(row.expectedGuard(), plan.guard(), row.name());
@@ -392,11 +396,11 @@ class ApplyPolicyTest {
 		World world = world();
 		ModpackApply.Applied applied = applied(InstallKind.INSTALLED, Set.of(UpdatePlan.RestartReason.CHANGED_LOADER_VERSION), Set.of(), false);
 		try (ModpackUpdater updater = new ModpackUpdater(world.storage(), world.loader(), null, ModpackUpdater.Source.offline())) {
-			assertEquals(ModpackUpdater.RestartGuard.ALLOW, updater.restartPlan(applied, ModpackUpdater.RestartMode.LAUNCH).guard());
-			assertEquals(ModpackUpdater.RestartGuard.ALLOW, updater.restartPlan(applied, ModpackUpdater.RestartMode.LAUNCH).guard());
-			ModpackUpdater.RestartPlan suppressed = updater.restartPlan(applied, ModpackUpdater.RestartMode.LAUNCH);
+			assertEquals(ApplyPolicy.RestartGuard.ALLOW, updater.launch.restartPlan(applied).guard());
+			assertEquals(ApplyPolicy.RestartGuard.ALLOW, updater.launch.restartPlan(applied).guard());
+			ApplyPolicy.RestartPlan suppressed = updater.launch.restartPlan(applied);
 			assertEquals(RestartDemand.REQUIRED, suppressed.demand());
-			assertEquals(ModpackUpdater.RestartGuard.SUPPRESSED, suppressed.guard(), "the third identical restart is suppressed");
+			assertEquals(ApplyPolicy.RestartGuard.SUPPRESSED, suppressed.guard(), "the third identical restart is suppressed");
 		}
 	}
 
@@ -407,9 +411,9 @@ class ApplyPolicyTest {
 		Files.createDirectory(world.storage().runtimeFile());
 		ModpackApply.Applied applied = applied(InstallKind.INSTALLED, Set.of(UpdatePlan.RestartReason.CHANGED_LOADER_VERSION), Set.of(), false);
 		try (ModpackUpdater updater = new ModpackUpdater(world.storage(), world.loader(), null, ModpackUpdater.Source.offline())) {
-			ModpackUpdater.RestartPlan plan = updater.restartPlan(applied, ModpackUpdater.RestartMode.LAUNCH);
+			ApplyPolicy.RestartPlan plan = updater.launch.restartPlan(applied);
 			assertEquals(RestartDemand.REQUIRED, plan.demand());
-			assertEquals(ModpackUpdater.RestartGuard.FAILED, plan.guard());
+			assertEquals(ApplyPolicy.RestartGuard.FAILED, plan.guard());
 		}
 	}
 

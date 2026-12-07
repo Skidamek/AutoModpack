@@ -3,6 +3,8 @@ package pl.skidam.automodpack.networking.packet;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -37,12 +39,15 @@ import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.protocol.ServerHolepunchBridge;
 import pl.skidam.automodpack_core.protocol.WireJsons;
 import pl.skidam.automodpack_core.protocol.netty.NettyServer;
+import pl.skidam.automodpack_core.utils.Threads;
 
 public class ConnectS2CPacket {
 	private static final Logger LOGGER = LogManager.getLogger(ConnectS2CPacket.class);
+	// One thread: SecretsCache.save is synchronized and file-locked anyway, so more threads would only queue on it.
+	private static final ExecutorService LOGIN_WORK = Executors.newSingleThreadExecutor(Threads.daemon("AutoModpack Login #%d"));
 
 	public static void sendOnReady(ServerLoginPacketListenerImpl handler, MinecraftServer server, ServerLoginNetworkAddon addon) {
-		addon.waitFor(server.submit(() -> {
+		addon.waitFor(LOGIN_WORK.submit(() -> {
 			try {
 				Connection connection = ((ServerLoginNetworkHandlerAccessor) handler).getConnection();
 				GameProfile profile = resolveProfile(handler);
@@ -98,7 +103,7 @@ public class ConnectS2CPacket {
 
 	public static void receiveLegacyHandshake(MinecraftServer server, ServerLoginPacketListenerImpl handler, boolean understood, FriendlyByteBuf buf,
 			ServerLoginNetworkAddon addon) {
-		addon.waitFor(server.submit(() -> handleLegacyHandshakeResponse(handler, understood)));
+		addon.waitFor(LOGIN_WORK.submit(() -> handleLegacyHandshakeResponse(handler, understood)));
 	}
 
 	private static void handleConnectResponse(ServerLoginPacketListenerImpl handler, boolean understood, FriendlyByteBuf buf, ServerLoginNetworkAddon addon) {
@@ -120,7 +125,7 @@ public class ConnectS2CPacket {
 			if (buf.readableBytes() == 0) {
 				markModded(handler, false);
 				LOGGER.warn("{} never answered the modpack verification query.", playerName);
-				if (ServerConfigStore.current().requireModpack && !nothingToServeHere()) disconnect(handler, VersionedText.literal("[AutoModpack] Install/Update modpack to join"));
+				if (modpackRequired()) disconnect(handler, VersionedText.literal("[AutoModpack] Install/Update modpack to join"));
 				return;
 			}
 
@@ -147,7 +152,10 @@ public class ConnectS2CPacket {
 					LOGGER.info("{} cancelled the join during the optional modpack offer", playerName);
 					disconnect(handler, VersionedText.literal("[AutoModpack] Join cancelled."));
 				}
-				case CONTRACT_MISMATCH -> disconnect(handler, versionMismatchReason());
+				case CONTRACT_MISMATCH -> {
+					if (modpackRequired()) disconnect(handler, versionMismatchReason());
+					else LOGGER.info("{} runs an AutoModpack version that cannot sync with this server; joining without the modpack", playerName);
+				}
 				case LOADER_MISMATCH -> disconnect(handler, VersionedText.literal("This server does not accept your mod loader. Join with " + Environment.current().loader() + "."));
 				case GENERATING -> disconnect(handler, VersionedText.literal("AutoModpack is generating modpack. Please wait a moment and try again."));
 				default -> {
@@ -177,12 +185,13 @@ public class ConnectS2CPacket {
 					SecretsStore.removeHostSecret(GameHelpers.getPlayerUUID(profile).toString());
 				}
 				LOGGER.warn("{} has not installed AutoModpack.", playerName);
-				if (ServerConfigStore.current().requireModpack && !nothingToServeHere()) disconnect(handler, VersionedText.literal(ServerConfigStore.current().nagMessage));
+				if (modpackRequired()) disconnect(handler, VersionedText.literal(ServerConfigStore.current().nagMessage));
 				return;
 			}
 
 			markModded(handler, true);
-			disconnect(handler, versionMismatchReason());
+			if (modpackRequired()) disconnect(handler, versionMismatchReason());
+			else LOGGER.info("{} runs an older AutoModpack that cannot sync with this server; joining without the modpack", playerName);
 		} catch (Exception e) {
 			LOGGER.error("Error while handling legacy AutoModpack handshake", e);
 			disconnect(handler, VersionedText.literal("[AutoModpack] The server failed to process your handshake. Ask the server administrator to check the server log."));
@@ -205,6 +214,10 @@ public class ConnectS2CPacket {
 			return new GameProfile(offlineUUID, playerName);
 		}
 		return profile;
+	}
+
+	private static boolean modpackRequired() {
+		return ServerConfigStore.current().requireModpack && !nothingToServeHere();
 	}
 
 	private static boolean nothingToServeHere() {

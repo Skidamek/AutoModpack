@@ -381,7 +381,7 @@ public final class UpdateCommit {
 		journal.retire();
 		if (transaction.purpose == UpdateTransaction.Purpose.MODPACK_REMOVAL) {
 			try {
-				new ClientGenerationStore(storage).forgetModpack(transaction.plan().modpackId());
+				new PackLifecycle(storage).forgetModpack(transaction.plan().modpackId());
 			} catch (IOException e) {
 				LOGGER.warn("Modpack removal committed, but retained client state cleanup was deferred and can be retried", e);
 			}
@@ -761,8 +761,8 @@ public final class UpdateCommit {
 		if (transaction.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE) {
 			applyLauncherSwitch(transaction, null);
 			InstanceTree target = ClientStateJournal.open(storage).tree(HashUtils.normalizeSha1(transaction.restoreTreeSha1));
-			ClientGenerationStore generations = new ClientGenerationStore(storage);
-			if (generations.reconcileActiveClaim(target)) generations.reconcileProjectionOwnership();
+			ProjectionOwnership ownership = new ProjectionOwnership(storage);
+			if (ownership.reconcileActiveClaim(target)) ownership.reconcile();
 			return;
 		}
 		SelectedModpackTarget resolved = knownTarget != null ? knownTarget : validator.resolvedTarget(transaction, validator.targetDocument(transaction));
@@ -771,7 +771,7 @@ public final class UpdateCommit {
 				ClientConfigJsons.ClientConfigFieldsV3 stored = TomlConfigs.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
 						.orElseGet(ClientConfigJsons.ClientConfigFieldsV3::new);
 				TomlConfigs.save(storage.clientConfigFile(), stored.rebase(transaction.expectedClientConfig, transaction.plan().plannedClientConfig()),
-						ClientConfigJsons.ClientConfigFieldsV3.class, ClientConfigJsons.ClientConfigFieldsV3::new);
+						ClientConfigJsons.ClientConfigFieldsV3.class);
 			} catch (IOException e) {
 				throw new ConfigTools.ConfigException("Failed to save client configuration", e);
 			}

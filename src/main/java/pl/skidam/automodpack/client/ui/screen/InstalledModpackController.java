@@ -77,6 +77,9 @@ import pl.skidam.automodpack_core.update.ClientStateJournal;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ClientStorageJsons;
 import pl.skidam.automodpack_core.update.OfflineRepair;
+import pl.skidam.automodpack_core.update.PackLifecycle;
+import pl.skidam.automodpack_core.update.PackMirror;
+import pl.skidam.automodpack_core.update.ProjectionOwnership;
 import pl.skidam.automodpack_core.update.RelayConsent;
 import pl.skidam.automodpack_core.update.RestartDemand;
 import pl.skidam.automodpack_core.update.StateHistory;
@@ -170,8 +173,8 @@ final class InstalledModpackController {
 		return ClientObjectStore.measure(storage());
 	}
 
-	ClientGenerationStore.CompactionResult compactStorage() throws IOException {
-		return new ClientGenerationStore(storage()).compact();
+	PackLifecycle.CompactionResult compactStorage() throws IOException {
+		return new PackLifecycle(storage()).compact();
 	}
 
 	/** Installed packs whose saved origin now serves the active pack instead: the leftovers of a republished server. */
@@ -219,7 +222,7 @@ final class InstalledModpackController {
 		boolean shown = ScreenManager.preview(PreviewPayload.storageRemoval(preview, pack.name(), origin, null,
 				(Runnable) () -> VersionedScreen.backgroundTask(() -> {
 					try {
-						new ClientGenerationStore(storage()).forgetModpack(pack.modpackId());
+						new PackLifecycle(storage()).forgetModpack(pack.modpackId());
 						releaseOnClient(() -> previewStaleRemoval(stale, index + 1, completed));
 					} catch (Exception e) {
 						releaseOnClient(completed);
@@ -364,7 +367,7 @@ final class InstalledModpackController {
 	void stopSyncing(InstalledPacks.Pack pack, Runnable completed) {
 		VersionedScreen.backgroundTask(() -> {
 			try {
-				new ClientGenerationStore(storage()).declareDetached(pack.modpackId());
+				new ProjectionOwnership(storage()).declareDetached(pack.modpackId());
 				releaseOnClient(completed);
 			} catch (Exception e) {
 				releaseOnClient(completed);
@@ -469,17 +472,17 @@ final class InstalledModpackController {
 		VersionedScreen.backgroundTask(() -> {
 			try {
 				if (!Files.exists(storage().historyJournalFile(modpackId), LinkOption.NOFOLLOW_LINKS)) throw new IOException("Installed modpack journal is missing: " + modpackId);
-				List<JournalEntry> journal = new ClientGenerationStore(storage()).journalEntries(modpackId);
+				List<JournalEntry> journal = new PackMirror(storage()).journalEntries(modpackId);
 				ClientStorageJsons.ClientGenerationStateFields active = storage().readActiveState();
 				boolean activePack = active != null && active.modpackId.equals(modpackId);
 				long currentSeq = -1;
 				Set<Long> restorableSeqs = new TreeSet<>();
 				if (activePack) {
-					ClientGenerationStore generations = new ClientGenerationStore(storage());
-					long boundarySeq = generations.compactionReceipt(modpackId).map(ClientGenerationStore.CompactionReceipt::boundarySeq).orElse(0L);
+					long boundarySeq = new PackLifecycle(storage()).compactionReceipt(modpackId).map(PackLifecycle.CompactionReceipt::boundarySeq).orElse(0L);
+					PackMirror mirror = new PackMirror(storage());
 					for (JournalEntry entry : journal) {
 						if (entry.contentToken().equals(active.contentToken)) currentSeq = entry.seq();
-						else if (entry.seq() >= boundarySeq && generations.locallyRestorable(modpackId, entry)) restorableSeqs.add(entry.seq());
+						else if (entry.seq() >= boundarySeq && mirror.locallyRestorable(modpackId, entry)) restorableSeqs.add(entry.seq());
 					}
 				}
 				Consumer<JournalEntry> restore = activePack
@@ -513,7 +516,7 @@ final class InstalledModpackController {
 	/** The generation's complete file set when its policy document is still kept; null when it was cleaned away. */
 	ChangeSet generationContents(JournalEntry entry) {
 		try {
-			GroupManifest manifest = new ClientGenerationStore(storage()).policyDocument(entry.policySha1());
+			GroupManifest manifest = new PackMirror(storage()).policyDocument(entry.policySha1());
 			List<ChangeSet.Change> changes = new ArrayList<>();
 			ContentTree.fromManifest(manifest).files().forEach((path, files) -> {
 				List<ChangeSet.Occurrence> occurrences = new ArrayList<>();
@@ -675,7 +678,7 @@ final class InstalledModpackController {
 
 	private void forget(InstalledPacks.Pack pack, Runnable released, Runnable removed) {
 		try {
-			new ClientGenerationStore(storage()).forgetModpack(pack.modpackId());
+			new PackLifecycle(storage()).forgetModpack(pack.modpackId());
 			releaseOnClient(() -> {
 				released.run();
 				removed.run();

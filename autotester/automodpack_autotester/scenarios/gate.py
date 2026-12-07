@@ -42,7 +42,7 @@ def release_gate(case: TestCase) -> None:
         wait_for_client_file(client, marker_rel, expected_text="gen-v2\n", timeout=120.0)
 
     with case.step("run server object GC via RCON"):
-        gc = case.server.rcon("automodpack gc")
+        gc = case.server.rcon("automodpack generate storage collect confirm")
         assert gc.returncode == 0, f"RCON gc failed: {gc.output}"
 
     with case.step("quit cleanly"):

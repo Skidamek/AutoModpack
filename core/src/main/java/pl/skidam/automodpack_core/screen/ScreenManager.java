@@ -120,6 +120,16 @@ public final class ScreenManager {
 		});
 	}
 
+	public static void versionOffer(String serverAmVersion, String ourAmVersion, boolean canUpdate, Runnable update, Runnable joinWithout, Runnable cancel) {
+		instance.show(Prompts.versionOffer(serverAmVersion, ourAmVersion, canUpdate)).thenAccept(answer -> {
+			switch (answer) {
+				case Prompts.JOIN_WITHOUT -> joinWithout.run();
+				case Prompts.UPDATE -> update.run();
+				default -> cancel.run();
+			}
+		});
+	}
+
 	public static void waiting() {
 		instance.waiting(null);
 	}

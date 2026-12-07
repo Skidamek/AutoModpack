@@ -80,7 +80,7 @@ class PinnedModRepairTest {
 		Path stale = write(storage.gamePath("mods/oldlib.jar"), staleDeleted);
 		Path unpinned = write(storage.gamePath("mods/other.jar"), jar("other"));
 		ClientConfigJsons.ClientConfigFieldsV3 config = new ClientConfigJsons.ClientConfigFieldsV3().withPinnedModIds(List.of("sodium", "journeymap"));
-		TomlConfigs.save(storage.clientConfigFile(), config, ClientConfigJsons.ClientConfigFieldsV3.class, ClientConfigJsons.ClientConfigFieldsV3::new);
+		TomlConfigs.save(storage.clientConfigFile(), config, ClientConfigJsons.ClientConfigFieldsV3.class);
 		ClientOfflineRepair repair = new ClientOfflineRepair(storage, request -> {}, temporaryDirectory.resolve("automodpack.jar"));
 
 		OfflineRepair.Prepared before = repair.inspect();

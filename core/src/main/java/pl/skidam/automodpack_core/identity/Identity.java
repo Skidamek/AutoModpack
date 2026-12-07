@@ -42,14 +42,6 @@ public final class Identity {
 		});
 	}
 
-	public String sha1(Path path, FileCache.Policy trust) throws IOException {
-		return switch (trust) {
-			case WORKTREE -> files.getOrComputeHash(path);
-			case EDITABLE -> files.getOrComputeHashEditable(path);
-			case IMMUTABLE -> files.getOrComputeHashImmutable(path);
-		};
-	}
-
 	public JarFacts jarFacts(Path path, String sha1) throws IOException {
 		return mods.inspect(path, sha1, files);
 	}

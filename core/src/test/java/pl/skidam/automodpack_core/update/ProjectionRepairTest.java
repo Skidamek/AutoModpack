@@ -41,10 +41,10 @@ class ProjectionRepairTest {
 		Path object = storage.objectFile(hash);
 		assertTrue(FileIntegrity.sameInode(file, object));
 		String modpackId = storage.readActiveState().modpackId;
-		new ClientGenerationStore(storage).declareDetached(modpackId);
+		new ProjectionOwnership(storage).declareDetached(modpackId);
 		assertFalse(FileIntegrity.sameInode(file, object));
 		storage.setDetached(modpackId, false);
-		new ClientGenerationStore(storage).reconcileProjectionOwnership();
+		new ProjectionOwnership(storage).reconcile();
 		assertTrue(FileIntegrity.sameInode(file, object));
 		assertEquals("committed", Files.readString(file, StandardCharsets.UTF_8));
 	}

@@ -18,7 +18,7 @@ public final class TestEnvironment {
 	/** Returns the environment that was installed before, so the test can put it back in a finally. */
 	public static Environment swap(EnvironmentType side, ModPlatform platform, String loader, String mcVersion, String loaderVersion, String modVersion, Path thisModJar) {
 		Environment previous = Environment.installed();
-		Environment.install(side, platform, loader, mcVersion, loaderVersion, modVersion, false, thisModJar);
+		Environment.install(side, platform, loader, mcVersion, loaderVersion, modVersion, false, thisModJar, false);
 		return previous;
 	}
 

@@ -42,9 +42,9 @@ import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.protocol.PackTransport.DocumentConditional;
 import pl.skidam.automodpack_core.screen.ScreenManager;
-import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.update.PackMirror;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.Throwables;
 
@@ -174,7 +174,7 @@ public final class ManifestFetcher {
 			String head = null;
 			String journal = null;
 			try {
-				head = new ClientGenerationStore(storage).installedHeadSha1(selectedModpackId);
+				head = new PackMirror(storage).installedHeadSha1(selectedModpackId);
 				Path journalMirror = storage.historyJournalFile(selectedModpackId);
 				journal = Files.exists(journalMirror, LinkOption.NOFOLLOW_LINKS) ? HashUtils.getHash(journalMirror) : null;
 			} catch (IOException | RuntimeException e) {
@@ -300,7 +300,7 @@ public final class ManifestFetcher {
 			if (content != null) {
 				try {
 					// Write-through before the caller's temp deletion; the swap moves the temp into the mirror.
-					new ClientGenerationStore(storage).replaceHeadFrom(storage.modpackContentTempFile());
+					new PackMirror(storage).replaceHeadFrom(storage.modpackContentTempFile());
 					// The mirror now holds the served bytes, so the served etag stands for them and may be replayed.
 					validators.put(endpoint, GenerationHosting.HEAD_DOCUMENT_KEY, fetch.etag());
 				} catch (IOException e) {
@@ -338,7 +338,7 @@ public final class ManifestFetcher {
 			CompletableFuture<DocumentFetch> journalFetched, HostValidatorCache validators) {
 		if (content == null) return CompletableFuture.completedFuture(false);
 		String modpackId;
-		ClientGenerationStore mirror = new ClientGenerationStore(storage);
+		PackMirror mirror = new PackMirror(storage);
 		try {
 			modpackId = ModpackId.requireValid(content.policy.modpackId);
 			byte[] policyBytes = ConfigTools.GSON.toJson(content.policy).getBytes(StandardCharsets.UTF_8);

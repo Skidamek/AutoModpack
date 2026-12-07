@@ -97,7 +97,7 @@ class PendingUpdateViewTest {
 		transaction.plan().plannedClientConfig().syncVersions = false;
 		transaction.expectedClientConfig = new ClientConfigJsons.ClientConfigFieldsV3(current);
 		current.playMusic = false;
-		TomlConfigs.save(storage.clientConfigFile(), current, ClientConfigJsons.ClientConfigFieldsV3.class, ClientConfigJsons.ClientConfigFieldsV3::new);
+		TomlConfigs.save(storage.clientConfigFile(), current, ClientConfigJsons.ClientConfigFieldsV3.class);
 		new UpdateJournal(storage).write(transaction);
 
 		ClientConfigJsons.ClientConfigFieldsV3 logical = PendingUpdateView.observe(storage).logicalConfig(current, current);

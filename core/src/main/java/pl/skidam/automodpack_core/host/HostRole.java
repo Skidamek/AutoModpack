@@ -17,6 +17,7 @@ import pl.skidam.automodpack_core.protocol.netty.NettyServer;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.RelayConsent;
+import pl.skidam.automodpack_core.update.RelayHosting;
 
 /**
  * The publisher half of a process, fixed for one world session. Startup, commands, the handshake and bootstrap ask
@@ -69,7 +70,7 @@ public final class HostRole {
 	/** Binds what this role serves onto the host. A relay serves exactly the pack the decision named, or nothing. */
 	public void bind(NettyServer host) throws IOException {
 		if (source instanceof HostSource.Relay relay) {
-			host.replacePaths(new ClientGenerationStore(clientStorage).hosting(relay.modpackId()));
+			host.replacePaths(RelayHosting.of(clientStorage, relay.modpackId()));
 			LOGGER.info("Hosting this client's shared modpack {} to joining players", relay.modpackId());
 		} else if (source instanceof HostSource.None none) {
 			host.updateAbsenceAdvertisement(none.absence());

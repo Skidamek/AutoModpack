@@ -170,10 +170,11 @@ public final class StateHistory {
 	private static Map<String, Set<String>> packVersions(ClientStorage storage) throws IOException {
 		Map<String, Set<String>> versions = new HashMap<>();
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
+		PackMirror mirror = new PackMirror(storage);
 		for (String modpackId : generations.installedPackIds()) {
-			for (JournalEntry entry : generations.journalEntries(modpackId)) {
+			for (JournalEntry entry : mirror.journalEntries(modpackId)) {
 				try {
-					ContentTree.fromManifest(generations.policyDocument(entry.policySha1()))
+					ContentTree.fromManifest(mirror.policyDocument(entry.policySha1()))
 							.forEach((path, file) -> versions.computeIfAbsent(LogicalPath.normalize(path), ignored -> new HashSet<>()).add(HashUtils.normalizeSha1(file.sha1())));
 				} catch (IOException unavailable) {
 					// A generation whose policy is unavailable contributes no labels; the timeline itself does not depend on it.
@@ -416,7 +417,7 @@ public final class StateHistory {
 				if (!modpackId.isEmpty()) forgottenPacks.add(modpackId);
 			}
 		journal.replaceAll(remaining);
-		new ClientGenerationStore(storage).pruneUnreferencedMirrorsLocked(forgottenPacks);
+		new PackLifecycle(storage).pruneUnreferencedMirrorsLocked(forgottenPacks);
 		return pruned;
 	}
 

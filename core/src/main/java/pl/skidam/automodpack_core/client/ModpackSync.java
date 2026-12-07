@@ -246,7 +246,7 @@ public final class ModpackSync {
 				bootLocalOrSelfUpdate(route);
 				return;
 			}
-			if (new ClientGenerationStore(storage).isDetached(followId)) {
+			if (storage.isDetached(followId)) {
 				LOGGER.info("Selected modpack is detached; booting the local pack without server sync");
 				bootLocalOrSelfUpdate(route);
 				return;

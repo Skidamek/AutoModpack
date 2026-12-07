@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
@@ -49,7 +50,6 @@ import pl.skidam.automodpack_core.protocol.DocumentFetch;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
-import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 
 /** The join ladder's policy: prompts, persistence, wire outcomes, transport ownership, detachment and self-check silence. */
@@ -103,7 +103,7 @@ class JoinSessionTest {
 	@Test
 	void joinWithoutThePackPersistsNoConnectionRecordTrustEntryOrSecret() throws Exception {
 		ConnectionJsons.ConnectionInfo connection = connection("origin.example", "endpoint.example");
-		CompletableFuture<JoinOutcome> result = session.reconcile(connection, secret(), false);
+		CompletableFuture<JoinOutcome> result = session.reconcile(connection, secret(), false, null);
 
 		assertEquals(1, prompts.offers, "an unsynced origin asks the optional-pack question");
 		assertEquals(0, fetcher.calls, "nothing is fetched before the answer");
@@ -119,6 +119,37 @@ class JoinSessionTest {
 	}
 
 	@Test
+	void acceptingTheOfferSyncsTheVersionBeforeThePack() throws Exception {
+		ConnectionJsons.ConnectionInfo connection = connection("origin.example", "endpoint.example");
+		AtomicBoolean versionSync = new AtomicBoolean();
+		CompletableFuture<JoinOutcome> result = session.reconcile(connection, secret(), false, () -> {
+			versionSync.set(true);
+			return true;
+		});
+
+		await(() -> prompts.offers == 1);
+		prompts.offerSync.run();
+
+		assertEquals(JoinOutcome.UPDATE_REQUIRED, result.get(AWAIT_SECONDS, TimeUnit.SECONDS));
+		assertTrue(versionSync.get(), "the accepted offer runs the version sync");
+		assertEquals(0, fetcher.calls, "a version sync answers before any pack fetch");
+	}
+
+	@Test
+	void acceptingTheOfferFetchesThePackWhenTheVersionSyncFindsNothing() throws Exception {
+		SelectedModpackTarget target = installed("base");
+		ConnectionJsons.ConnectionInfo connection = connection("origin.example", "endpoint.example");
+		fetcher.reply(fetched(target, connection, secret(), new CountingTransport()));
+		CompletableFuture<JoinOutcome> result = session.reconcile(connection, secret(), false, () -> false);
+
+		await(() -> prompts.offers == 1);
+		prompts.offerSync.run();
+
+		assertEquals(JoinOutcome.CONTINUE, result.get(AWAIT_SECONDS, TimeUnit.SECONDS));
+		assertEquals(1, fetcher.calls, "no version sync means the pack fetch runs as before");
+	}
+
+	@Test
 	void onlyTheApprovedOriginsSetSkipsTheOriginPrompt() throws Exception {
 		SelectedModpackTarget target = installed("base");
 		ConnectionJsons.ConnectionInfo storedOrigin = connection("stored.example", "stored-endpoint.example");
@@ -126,7 +157,7 @@ class JoinSessionTest {
 		ConnectionJsons.ConnectionInfo newOrigin = connection("new.example", "new-endpoint.example");
 
 		fetcher.reply(fetched(target, newOrigin, secret(), new CountingTransport()));
-		JoinOutcome first = session.reconcile(newOrigin, secret(), true).get(AWAIT_SECONDS, TimeUnit.SECONDS);
+		JoinOutcome first = session.reconcile(newOrigin, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
 
 		assertEquals(JoinOutcome.UPDATE_REQUIRED, first);
 		assertEquals(1, prompts.originChanges, "an origin outside the approved set asks the player");
@@ -138,7 +169,7 @@ class JoinSessionTest {
 		prompts.reset();
 
 		fetcher.reply(fetched(target, newOrigin, secret(), new CountingTransport()));
-		JoinOutcome second = session.reconcile(newOrigin, secret(), true).get(AWAIT_SECONDS, TimeUnit.SECONDS);
+		JoinOutcome second = session.reconcile(newOrigin, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
 
 		assertEquals(JoinOutcome.CONTINUE, second);
 		assertEquals(0, prompts.originChanges, "the approved-origins set alone skips the prompt");
@@ -149,7 +180,7 @@ class JoinSessionTest {
 		ConnectionJsons.ConnectionInfo connection = connection("origin.example", "endpoint.example");
 
 		fetcher.fail(new CertificatePinMismatchException("origin.example:25565", "expected", "presented"));
-		JoinOutcome mismatch = session.reconcile(connection, secret(), true).get(AWAIT_SECONDS, TimeUnit.SECONDS);
+		JoinOutcome mismatch = session.reconcile(connection, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
 
 		assertEquals(JoinOutcome.CLIENT_REJECTED, mismatch);
 		assertEquals(1, prompts.failures);
@@ -158,7 +189,7 @@ class JoinSessionTest {
 
 		prompts.reset();
 		fetcher.fail(new CertificateTrustCancelledException());
-		JoinOutcome dismissed = session.reconcile(connection, secret(), true).get(AWAIT_SECONDS, TimeUnit.SECONDS);
+		JoinOutcome dismissed = session.reconcile(connection, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
 
 		assertEquals(JoinOutcome.CLIENT_DECLINED, dismissed);
 		assertEquals(0, prompts.failures, "a dismissed certificate is not a second failure screen");
@@ -172,7 +203,7 @@ class JoinSessionTest {
 		CountingTransport noWorkTransport = new CountingTransport();
 		fetcher.reply(fetched(current, connection, secret(), noWorkTransport));
 
-		JoinOutcome noWork = session.reconcile(connection, secret(), true).get(AWAIT_SECONDS, TimeUnit.SECONDS);
+		JoinOutcome noWork = session.reconcile(connection, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
 
 		assertEquals(JoinOutcome.CONTINUE, noWork);
 		assertEquals(1, noWorkTransport.closes, "the flow closes an unused transport once");
@@ -182,7 +213,7 @@ class JoinSessionTest {
 		CountingTransport updateTransport = new CountingTransport();
 		fetcher.reply(fetched(next, connection, secret(), updateTransport));
 
-		JoinOutcome update = session.reconcile(connection, secret(), true).get(AWAIT_SECONDS, TimeUnit.SECONDS);
+		JoinOutcome update = session.reconcile(connection, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
 
 		assertEquals(JoinOutcome.UPDATE_REQUIRED, update);
 		assertEquals(1, updaters.created.size());
@@ -200,7 +231,7 @@ class JoinSessionTest {
 		CountingTransport transport = new CountingTransport();
 		fetcher.reply(fetched(client.next(current, Map.of(FILE, "next")), connection, secret(), transport));
 
-		JoinOutcome outcome = session.reconcile(connection, secret(), true).get(AWAIT_SECONDS, TimeUnit.SECONDS);
+		JoinOutcome outcome = session.reconcile(connection, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
 
 		assertEquals(JoinOutcome.UPDATE_REQUIRED, outcome);
 		assertEquals(1, transport.closes, "the flow closes the transport when the updater cannot take it");
@@ -216,7 +247,7 @@ class JoinSessionTest {
 		CountingTransport transport = new CountingTransport();
 		fetcher.reply(fetched(target, connection, secret(), transport));
 
-		CompletableFuture<JoinOutcome> result = session.reconcile(connection, secret(), true);
+		CompletableFuture<JoinOutcome> result = session.reconcile(connection, secret(), true, null);
 		await(() -> prompts.detachedJoins == 1);
 		prompts.detachedSync.run();
 
@@ -235,7 +266,7 @@ class JoinSessionTest {
 		updaters.silentResult = false;
 
 		fetcher.reply(fetched(target, connection, secret(), new CountingTransport()));
-		JoinOutcome refused = session.reconcile(connection, secret(), true).get(AWAIT_SECONDS, TimeUnit.SECONDS);
+		JoinOutcome refused = session.reconcile(connection, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
 
 		assertEquals(JoinOutcome.UPDATE_REQUIRED, refused);
 		assertEquals(1, updaters.only().silent, "silent correction always goes through the gated update path");
@@ -245,7 +276,7 @@ class JoinSessionTest {
 		prompts.reset();
 		updaters.silentResult = true;
 		fetcher.reply(fetched(target, connection, secret(), new CountingTransport()));
-		JoinOutcome applied = session.reconcile(connection, secret(), true).get(AWAIT_SECONDS, TimeUnit.SECONDS);
+		JoinOutcome applied = session.reconcile(connection, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
 
 		assertEquals(JoinOutcome.CONTINUE, applied);
 		assertEquals(2, updaters.created.size());
@@ -255,7 +286,7 @@ class JoinSessionTest {
 		prompts.reset();
 		int updatersBefore = updaters.created.size();
 		fetcher.fail(new CertificatePinMismatchException("origin.example:25565", "expected", "presented"));
-		JoinOutcome trustFailure = session.reconcile(connection, secret(), true).get(AWAIT_SECONDS, TimeUnit.SECONDS);
+		JoinOutcome trustFailure = session.reconcile(connection, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
 
 		assertEquals(JoinOutcome.CLIENT_REJECTED, trustFailure);
 		assertEquals(updatersBefore, updaters.created.size(), "a trust failure never reaches the updater");
@@ -265,12 +296,12 @@ class JoinSessionTest {
 	void detachedPromptShowsOnEveryDetachedJoin() throws Exception {
 		SelectedModpackTarget target = installed("base");
 		storage.setDetached(PACK, true);
-		assertTrue(new ClientGenerationStore(storage).isDetached(PACK), "the fixture marks the active pack detached");
+		assertTrue(storage.isDetached(PACK), "the fixture marks the active pack detached");
 		ConnectionJsons.ConnectionInfo connection = connection("origin.example", "endpoint.example");
 
 		CountingTransport firstTransport = new CountingTransport();
 		fetcher.reply(fetched(target, connection, secret(), firstTransport));
-		CompletableFuture<JoinOutcome> first = session.reconcile(connection, secret(), true);
+		CompletableFuture<JoinOutcome> first = session.reconcile(connection, secret(), true, null);
 
 		await(() -> prompts.detachedJoins == 1);
 		assertEquals(1, prompts.detachedJoins, "a detached join always warns");
@@ -281,7 +312,7 @@ class JoinSessionTest {
 
 		CountingTransport secondTransport = new CountingTransport();
 		fetcher.reply(fetched(target, connection, secret(), secondTransport));
-		CompletableFuture<JoinOutcome> second = session.reconcile(connection, secret(), true);
+		CompletableFuture<JoinOutcome> second = session.reconcile(connection, secret(), true, null);
 
 		await(() -> prompts.detachedJoins == 2);
 		assertEquals(2, prompts.detachedJoins, "the next detached join warns again");
@@ -299,7 +330,7 @@ class JoinSessionTest {
 
 		CountingTransport successTransport = new CountingTransport();
 		fetcher.reply(fetched(target, newOrigin, secret(), successTransport));
-		JoinOutcome success = session.reconcile(newOrigin, secret(), true).get(AWAIT_SECONDS, TimeUnit.SECONDS);
+		JoinOutcome success = session.reconcile(newOrigin, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
 
 		assertEquals(JoinOutcome.UPDATE_REQUIRED, success);
 		assertEquals(1, prompts.disconnects);
@@ -323,7 +354,7 @@ class JoinSessionTest {
 		CountingTransport failureTransport = new CountingTransport();
 		failingFetcher.reply(fetched(failingTarget, failingOrigin, new Secrets.Secret("", 1L), failureTransport));
 
-		JoinOutcome failure = failingSession.reconcile(failingOrigin, secret(), true).get(AWAIT_SECONDS, TimeUnit.SECONDS);
+		JoinOutcome failure = failingSession.reconcile(failingOrigin, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
 		assertEquals(JoinOutcome.UPDATE_REQUIRED, failure);
 		assertEquals(1, failingPrompts.disconnects);
 

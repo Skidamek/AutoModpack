@@ -45,8 +45,7 @@ public final class StableSourceSnapshotter {
 			Exclusion exclusion = expectedPathExclusion(source);
 			if (exclusion != null) return new Snapshot(null, exclusion, null, null, true, false);
 
-			String sha1 = fileCache != null ? fileCache.getOrComputeHash(source.sourcePath()) : HashUtils.getHash(source.sourcePath());
-			if (sha1 == null) throw new IOException("SHA-1 calculation returned null");
+			String sha1 = fileCache != null ? fileCache.getOrComputeHash(source.sourcePath()) : HashUtils.hashFile(source.sourcePath());
 			if (!beforeFingerprint.equals(FileCache.fingerprint(source.sourcePath())))
 				throw new CandidateBuildException("Source changed while being snapshotted: " + source.sourcePath());
 

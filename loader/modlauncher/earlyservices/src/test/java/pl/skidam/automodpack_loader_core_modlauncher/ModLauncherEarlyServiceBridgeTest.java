@@ -37,12 +37,12 @@ import joptsimple.OptionSpecBuilder;
  * The in-place services ModLauncher never discovered see the lifecycle it gives the ones it did, as Connector's
  * MixinTransmog and mixin-booster in one pack need: booster stands down when {@code connector_loader} is among the
  * services, and reads its {@code config} option values even when none were given.
+ * Lives in the loader module because it needs ModLauncher's API types; everything loader-independent is tested in core.
  */
 class ModLauncherEarlyServiceBridgeTest {
 
 	private static final String FORWARDER = "automodpack_early_services";
 	private static final String CANDIDATE = "META-INF/services/test.Candidate";
-	private static final String OTHER = "META-INF/services/test.Other";
 
 	@TempDir
 	Path temporaryDirectory;
@@ -108,23 +108,6 @@ class ModLauncherEarlyServiceBridgeTest {
 		ModLauncherEarlyServiceBridge.addTransformationService(Path.of("broken.jar"), new Service("broken", null, broken));
 
 		assertSame(broken, assertThrows(IllegalStateException.class, () -> ModLauncherEarlyServiceBridge.onLoad(null, Set.of(FORWARDER))));
-	}
-
-	@Test
-	void factsAndEligibilityUseTheProfileSets() throws IOException {
-		Path jar = jar(Map.of(CANDIDATE, LocatorOne.class.getName() + "\n" + LocatorTwo.class.getName() + "\n"));
-		EarlyServiceProfile profile = profile(Set.of(CANDIDATE), Set.of(CANDIDATE));
-
-		assertEquals(List.of(LocatorOne.class.getName(), LocatorTwo.class.getName()), ModLauncherEarlyServiceBridge.serviceImpls(jar, CANDIDATE, profile));
-		assertTrue(ModLauncherEarlyServiceBridge.eligibleForInPlace(jar, profile));
-	}
-
-	@Test
-	void aServiceOutsideTheHandleableSetMakesTheJarIneligible() throws IOException {
-		Path jar = jar(Map.of(CANDIDATE, LocatorOne.class.getName() + "\n", OTHER, "test.OtherImpl\n"));
-		EarlyServiceProfile profile = profile(Set.of(CANDIDATE, OTHER), Set.of(CANDIDATE));
-
-		assertFalse(ModLauncherEarlyServiceBridge.eligibleForInPlace(jar, profile));
 	}
 
 	@Test

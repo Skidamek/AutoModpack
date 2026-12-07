@@ -33,6 +33,8 @@ import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ClientStorageJsons;
 import pl.skidam.automodpack_core.update.ExistingMods;
+import pl.skidam.automodpack_core.update.PackMirror;
+import pl.skidam.automodpack_core.update.ProjectionOwnership;
 import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdatePlan;
@@ -195,7 +197,7 @@ public final class ModpackApply implements AutoCloseable {
 	/** The one attach exit: clears the pack's detach flag and re-links its projection files. */
 	public static void attach(ClientStorage storage, String modpackId) throws IOException {
 		storage.setDetached(modpackId, false);
-		new ClientGenerationStore(storage).reconcileProjectionOwnership();
+		new ProjectionOwnership(storage).reconcile();
 		LOGGER.info("Modpack {} is attached again: syncing to the server's current generation", modpackId);
 	}
 
@@ -300,7 +302,7 @@ public final class ModpackApply implements AutoCloseable {
 	private Applied applyUpdate(Prepared plan) throws Exception {
 		SelectedModpackTarget target = plan.target;
 		String modpackId = target.manifest().modpackId();
-		if (plan.mode == UpdatePreview.Mode.ROLLBACK) new ClientGenerationStore(storage).declareDetached(modpackId);
+		if (plan.mode == UpdatePreview.Mode.ROLLBACK) new ProjectionOwnership(storage).declareDetached(modpackId);
 		recordChangelogs(plan, plan.update);
 		storage.selections().put(modpackId, target.selection().intent());
 		UpdatePlan committed = storage.clientConfig().critical(writer -> {
@@ -364,7 +366,7 @@ public final class ModpackApply implements AutoCloseable {
 	private UpdatePreview previewFor(Prepared plan, boolean mirrorHeadFallback) throws IOException {
 		SelectedModpackTarget target = plan.target;
 		String modpackId = target.manifest().modpackId();
-		List<JournalEntry> journal = new ClientGenerationStore(storage).journalEntries(modpackId);
+		List<JournalEntry> journal = new PackMirror(storage).journalEntries(modpackId);
 		// Acquisition's completion check has already thrown unless every target object is locally present.
 		return UpdatePreview.forUpdate(plan.update.plan(), target.selection(), journal, installedToken(modpackId, mirrorHeadFallback))
 				.withFeatureManifest(target.manifest()).withNewGroups(newlyAddedChoosableGroups(target))
@@ -375,7 +377,7 @@ public final class ModpackApply implements AutoCloseable {
 	private String installedToken(String modpackId, boolean mirrorHeadFallback) throws IOException {
 		ClientStorageJsons.ClientGenerationStateFields state = storage.readActiveState();
 		if (state != null && modpackId.equals(state.modpackId)) return state.contentToken;
-		return mirrorHeadFallback ? new ClientGenerationStore(storage).lastJournalToken(modpackId).orElse("") : "";
+		return mirrorHeadFallback ? new PackMirror(storage).lastJournalToken(modpackId).orElse("") : "";
 	}
 
 	private Set<String> newlyAddedChoosableGroups(SelectedModpackTarget target) throws IOException {
@@ -426,7 +428,7 @@ public final class ModpackApply implements AutoCloseable {
 	}
 
 	private UpdatePreview removalPreview(Prepared plan) throws IOException {
-		return UpdatePreview.create(plan.removal.plan(), plan.removal.selection(), plan.mode).withFeatureManifest(new ClientGenerationStore(storage).policyDocument(plan.removal.installed().policySha1));
+		return UpdatePreview.create(plan.removal.plan(), plan.removal.selection(), plan.mode).withFeatureManifest(new PackMirror(storage).policyDocument(plan.removal.installed().policySha1));
 	}
 
 	/** The selected target's remaining wire cost: missing objects minus finished staging slices. */

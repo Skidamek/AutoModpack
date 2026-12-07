@@ -55,6 +55,11 @@ public class SelfUpdater {
 	}
 
 	public static Optional<ModrinthAPI> findUpdate(ModpackJsons.ModpackContentFields serverModpackContent) {
+		return findUpdate(serverModpackContent, false);
+	}
+
+	/** When explicitOptIn is true, the player is choosing the update from a prompt, so sync-automodpack-version = false does not suppress the lookup. */
+	public static Optional<ModrinthAPI> findUpdate(ModpackJsons.ModpackContentFields serverModpackContent, boolean explicitOptIn) {
 		if (Environment.current().development()) return Optional.empty();
 
 		if (Environment.current().isServer() && !ServerConfigStore.current().selfUpdater) {
@@ -87,7 +92,7 @@ public class SelfUpdater {
 				return Optional.empty();
 			}
 
-			if (clientConfig != null && !clientConfig.syncAutoModpackVersion) {
+			if (!explicitOptIn && clientConfig != null && !clientConfig.syncAutoModpackVersion) {
 				LOGGER.warn("Version syncing disabled. Cannot sync to server version: {}", serverModpackContent.automodpackVersion);
 				return Optional.empty();
 			}

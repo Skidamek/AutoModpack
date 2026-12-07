@@ -23,6 +23,7 @@ import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.host.HttpExporter;
 import pl.skidam.automodpack_core.host.ModpackCandidateScanner;
 import pl.skidam.automodpack_core.host.ModpackExecutor;
+import pl.skidam.automodpack_core.host.TestExecutors;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
 import pl.skidam.automodpack_core.modpack.generation.GenerationStore;
 import pl.skidam.automodpack_core.platforms.PlatformSourceLookup;
@@ -43,7 +44,7 @@ class HttpExporterTest extends ServerGenerationFixtures {
 			Files.createDirectories(source.getParent());
 			Files.writeString(source, "exported-object", StandardCharsets.UTF_8);
 			ServerConfigStore.current().exportHttpDirectory = tempDir.resolve("auto-export").toString();
-			ModpackExecutor executor = new ModpackExecutor(server, groups, generationRoot);
+			ModpackExecutor executor = TestExecutors.at(server, groups, generationRoot);
 			try {
 				assertEquals("", new ServerConfigJsons.ServerConfigFieldsV3().exportHttpDirectory);
 				assertInstanceOf(ModpackExecutor.Published.class, executor.publish());
@@ -98,7 +99,7 @@ class HttpExporterTest extends ServerGenerationFixtures {
 			Map<String, Long> platformServed = new HashMap<>();
 			ThreadPoolExecutor creation = (ThreadPoolExecutor) Executors.newFixedThreadPool(1);
 			ModpackExecutor executor = new ModpackExecutor(server, groups, generationRoot,
-					new ModpackExecutor.Deps(new GenerationStore(generationRoot, tempDir.resolve("objects")), new ModpackCandidateScanner()::scan, creation, hosting -> {}, () -> fixture,
+					TestExecutors.deps(new GenerationStore(generationRoot, tempDir.resolve("objects")), new ModpackCandidateScanner()::scan, creation, hosting -> {}, () -> fixture,
 							queries -> {
 								Map<String, Long> hits = new HashMap<>();
 								for (PlatformSourceLookup.Query query : queries) if (platformServed.containsKey(query.sha1())) hits.put(query.sha1(), platformServed.get(query.sha1()));
@@ -148,7 +149,7 @@ class HttpExporterTest extends ServerGenerationFixtures {
 			ServerConfigStore.install(privateConfig);
 			ThreadPoolExecutor privateCreation = (ThreadPoolExecutor) Executors.newFixedThreadPool(1);
 			ModpackExecutor privateExecutor = new ModpackExecutor(server, groups, tempDir.resolve("private-generations"),
-					new ModpackExecutor.Deps(new GenerationStore(tempDir.resolve("private-generations"), tempDir.resolve("private-objects")), new ModpackCandidateScanner()::scan, privateCreation,
+					TestExecutors.deps(new GenerationStore(tempDir.resolve("private-generations"), tempDir.resolve("private-objects")), new ModpackCandidateScanner()::scan, privateCreation,
 							hosting -> {}, () -> privateConfig, PlatformSourceLookup.none()));
 			try {
 				assertInstanceOf(ModpackExecutor.Published.class, privateExecutor.publish());
@@ -175,7 +176,7 @@ class HttpExporterTest extends ServerGenerationFixtures {
 			ThreadPoolExecutor creation = (ThreadPoolExecutor) Executors.newFixedThreadPool(1);
 			String objectSha = HashUtils.sha1("platform-served".getBytes(StandardCharsets.UTF_8));
 			ModpackExecutor executor = new ModpackExecutor(server, groups, generationRoot,
-					new ModpackExecutor.Deps(new GenerationStore(generationRoot, tempDir.resolve("objects")), new ModpackCandidateScanner()::scan, creation, hosting -> {}, () -> fixture,
+					TestExecutors.deps(new GenerationStore(generationRoot, tempDir.resolve("objects")), new ModpackCandidateScanner()::scan, creation, hosting -> {}, () -> fixture,
 							queries -> queries.stream().collect(Collectors.toMap(PlatformSourceLookup.Query::sha1, PlatformSourceLookup.Query::size))));
 			try {
 				assertInstanceOf(ModpackExecutor.Published.class, executor.publish());

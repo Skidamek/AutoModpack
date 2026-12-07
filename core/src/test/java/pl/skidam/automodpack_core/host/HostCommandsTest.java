@@ -87,11 +87,10 @@ class HostCommandsTest {
 		ServerConfigJsons.ServerConfigFieldsV3 config = new ServerConfigJsons.ServerConfigFieldsV3();
 		config.validateSecrets = false;
 		Files.createDirectories(gameDirectory.resolve(StoragePaths.AUTOMODPACK_DIR));
-		TomlConfigs.save(gameDirectory.resolve(StoragePaths.SERVER_CONFIG_FILE), config, ServerConfigJsons.ServerConfigFieldsV3.class, ServerConfigJsons.ServerConfigFieldsV3::new);
+		TomlConfigs.save(gameDirectory.resolve(StoragePaths.SERVER_CONFIG_FILE), config, ServerConfigJsons.ServerConfigFieldsV3.class);
 		ServerConfigStore.install(config);
 
-		executor = new ModpackExecutor(gameDirectory.resolve(StoragePaths.SERVER_DIR), gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR),
-				gameDirectory.resolve("host-generations"));
+		executor = TestExecutors.at(gameDirectory.resolve(StoragePaths.SERVER_DIR), gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR), gameDirectory.resolve("host-generations"));
 		server = new StubServer(FINGERPRINT);
 		Hosting.installServer(server);
 		Hosting.installExecutor(executor);

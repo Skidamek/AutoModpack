@@ -229,10 +229,10 @@ class StateJournalTest {
 		InstanceTree removed = InstanceTree.of(LiveIdentity.empty(), List.of());
 		journal.append(removed, Kind.REMOVAL, document.manifest().modpackId(), "remove");
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
-		generations.forgetModpack(document.manifest().modpackId());
+		new PackLifecycle(storage).forgetModpack(document.manifest().modpackId());
 		assertTrue(Files.exists(storage.historyJournalFile(document.manifest().modpackId())));
 		assertTrue(generations.installedPackIds().isEmpty());
-		generations.compact();
+		new PackLifecycle(storage).compact();
 		assertTrue(Files.exists(storage.objectFile(document.policySha1())));
 		assertTrue(Files.exists(storage.objectFile(hash)));
 		assertEquals(StateHistory.Restorability.READY, StateHistory.views(storage).get(0).restorability());
@@ -244,7 +244,7 @@ class StateJournalTest {
 		ImmutableFiles.deleteIfExists(projected);
 		journal = ClientStateJournal.open(storage);
 		journal.append(removed, Kind.REMOVAL, document.manifest().modpackId(), "remove-again");
-		generations.forgetModpack(document.manifest().modpackId());
+		new PackLifecycle(storage).forgetModpack(document.manifest().modpackId());
 		StateHistory.forgetOlderThan(storage, ClientStateJournal.open(storage).head().seq());
 		assertFalse(Files.exists(storage.historyJournalFile(document.manifest().modpackId())));
 		assertFalse(Files.exists(storage.objectFile(hash)));

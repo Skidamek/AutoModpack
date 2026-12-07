@@ -39,6 +39,7 @@ public final class Prompts {
 	public static final String SYNC_NOW = "syncNow";
 	public static final String SYNC_MODPACK = "syncModpack";
 	public static final String JOIN_WITHOUT = "joinWithout";
+	public static final String UPDATE = "update";
 	public static final String VERIFY = "verify";
 	public static final String SKIP = "skip";
 	public static final String CONFIRM_SKIP = "confirmSkip";
@@ -55,6 +56,24 @@ public final class Prompts {
 				.rows(List.of(ActionRow.footer(Action.answer(Text.of("automodpack.back"), Role.SECONDARY, CANCEL),
 						Action.answer(Text.of("automodpack.offer.joinWithout"), Role.OPTIONAL, JOIN_WITHOUT),
 						Action.answer(Text.of("automodpack.offer.syncModpack"), Role.PRIMARY, SYNC_MODPACK))))
+				.holdsLogin(true).closeAnswer(CANCEL).parentAnswers(Set.of(JOIN_WITHOUT)).returnTarget(ReturnTarget.LOGIN).build();
+	}
+
+	public static Prompt versionOffer(String serverAmVersion, String ourAmVersion, boolean canUpdate) {
+		String serverVersion = serverAmVersion == null ? "" : serverAmVersion;
+		String ourVersion = ourAmVersion == null ? "" : ourAmVersion;
+		List<Paragraph> body = new ArrayList<>();
+		body.add(Paragraph.block(Text.of("automodpack.versionOffer.needs", serverVersion, ourVersion), Tone.NORMAL));
+		if (canUpdate) {
+			body.add(Paragraph.block(Text.of("automodpack.versionOffer.update"), Tone.NORMAL));
+		} else {
+			body.add(Paragraph.block(Text.of("automodpack.versionOffer.cannotUpdate", serverVersion), Tone.NORMAL));
+		}
+		List<Action> footer = new ArrayList<>();
+		footer.add(Action.answer(Text.of("automodpack.back"), Role.SECONDARY, CANCEL));
+		footer.add(Action.answer(Text.of("automodpack.offer.joinWithout"), Role.OPTIONAL, JOIN_WITHOUT));
+		if (canUpdate) footer.add(Action.answer(Text.of("automodpack.versionOffer.updateButton"), Role.PRIMARY, UPDATE));
+		return base(Kind.OFFER, Text.of("automodpack.versionOffer.title"), Tone.NORMAL).body(body).rows(List.of(ActionRow.footer(footer.toArray(Action[]::new))))
 				.holdsLogin(true).closeAnswer(CANCEL).parentAnswers(Set.of(JOIN_WITHOUT)).returnTarget(ReturnTarget.LOGIN).build();
 	}
 

@@ -199,15 +199,16 @@ public final class ClientObjectStore {
 	 * to fail a parse (the mirror asides unusable content) but never the sweep.
 	 */
 	static Map<String, Long> collectMirrorClaims(ClientStorage storage) throws IOException {
-		return collectMirrorClaims(storage, Set.copyOf(new ClientGenerationStore(storage).mirroredPackIds()));
+		return collectMirrorClaims(storage, Set.copyOf(new PackMirror(storage).mirroredPackIds()));
 	}
 
 	static Map<String, Long> collectMirrorClaims(ClientStorage storage, Set<String> modpackIds) throws IOException {
 		TreeMap<String, Long> claims = new TreeMap<>();
 		Set<String> distrusted = new HashSet<>();
 		ObjectPresence presence = new ObjectPresence(storage);
+		PackMirror mirror = new PackMirror(storage);
 		for (String modpackId : modpackIds) {
-			for (JournalEntry entry : new ClientGenerationStore(storage).journalEntries(modpackId)) {
+			for (JournalEntry entry : mirror.journalEntries(modpackId)) {
 				claim(presence, claims, distrusted, entry.policySha1(), -1);
 				for (JournalEntry.Change change : entry.changes()) {
 					claim(presence, claims, distrusted, change.toSha1(), change.toSize());

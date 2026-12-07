@@ -2,6 +2,10 @@ package pl.skidam.automodpack_core.protocol;
 
 import java.util.Set;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+
 import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.json.ConfigTools;
@@ -63,11 +67,51 @@ public final class WireJsons {
 		}
 	}
 
+	/** How a connect packet's contract relates to this build's. */
+	public enum Contract {
+		MATCH, MISMATCH_OPTIONAL, MISMATCH_REQUIRED
+	}
+
+	/**
+	 * The part of a connect packet every contract keeps: {@code v}, {@code require}, {@code amVersion} and {@code mcVersion}
+	 * never change name or type, so a client can decide what to do with a packet it cannot otherwise read.
+	 * Read by hand, never through Gson, so it survives any change to the rest of the packet.
+	 */
+	public record ConnectHeader(int v, boolean require, String amVersion, String mcVersion) {
+		/** Throws when {@code json} is not a JSON object; a missing or mistyped {@code require} counts as required. */
+		public static ConnectHeader read(String json) {
+			JsonObject object = JsonParser.parseString(json).getAsJsonObject();
+			return new ConnectHeader(intOr(object, "v", -1), booleanOr(object, "require", true), stringOr(object, "amVersion"), stringOr(object, "mcVersion"));
+		}
+
+		public Contract contract() {
+			if (v == WIRE_CONTRACT_VERSION) return Contract.MATCH;
+			return require ? Contract.MISMATCH_REQUIRED : Contract.MISMATCH_OPTIONAL;
+		}
+
+		private static int intOr(JsonObject object, String key, int fallback) {
+			JsonElement value = object.get(key);
+			return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber() ? value.getAsInt() : fallback;
+		}
+
+		private static boolean booleanOr(JsonObject object, String key, boolean fallback) {
+			JsonElement value = object.get(key);
+			return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isBoolean() ? value.getAsBoolean() : fallback;
+		}
+
+		private static String stringOr(JsonObject object, String key) {
+			JsonElement value = object.get(key);
+			return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString() ? value.getAsString() : null;
+		}
+	}
+
 	public static class ConnectDataFields {
+		/** Frozen across contracts, see {@link ConnectHeader}. */
 		public int v = WIRE_CONTRACT_VERSION;
 		public String amVersion;
 		public String mcVersion;
 		public Set<String> accepts;
+		/** Frozen across contracts, see {@link ConnectHeader}. */
 		public boolean require;
 		public boolean generating;
 		public RouteFields route;

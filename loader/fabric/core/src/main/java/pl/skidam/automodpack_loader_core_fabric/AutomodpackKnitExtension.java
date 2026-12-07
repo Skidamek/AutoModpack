@@ -1,9 +1,12 @@
-package pl.skidam.automodpack_loader_core_fabric
+package pl.skidam.automodpack_loader_core_fabric;
 
-import net.fabricmc.loader.api.FabricLoader
-import pl.skidam.automodpack_core.update.ProjectionAvailability
-import xyz.bluspring.knit.loader.api.KnitModScanSetupApi
-import xyz.bluspring.knit.loader.api.KnitNativeModCompatExtension
+import java.nio.file.Path;
+
+import net.fabricmc.loader.api.FabricLoader;
+import xyz.bluspring.knit.loader.api.KnitModScanSetupApi;
+import xyz.bluspring.knit.loader.api.KnitNativeModCompatExtension;
+
+import pl.skidam.automodpack_core.update.ProjectionAvailability;
 
 /**
  * Hands the active projection's mods directory to Kilt's mod scan, so (Neo)Forge mods
@@ -24,10 +27,10 @@ import xyz.bluspring.knit.loader.api.KnitNativeModCompatExtension
  * Discovered through META-INF/services; runs inside Kilt's scan setup, before any
  * directory is walked. Without Kilt this class is never loaded.
  */
-class AutomodpackKnitExtension : KnitNativeModCompatExtension {
-	override fun setupModScanning(api: KnitModScanSetupApi) {
-		val gameDir = FabricLoader.getInstance().gameDir
-		val modsDir = ProjectionAvailability.loadableModsDirectory(gameDir) ?: return
-		api.addModDirectory(modsDir)
+public class AutomodpackKnitExtension implements KnitNativeModCompatExtension {
+	@Override
+	public void setupModScanning(KnitModScanSetupApi api) {
+		Path modsDir = ProjectionAvailability.loadableModsDirectory(FabricLoader.getInstance().getGameDir());
+		if (modsDir != null) api.addModDirectory(modsDir);
 	}
 }

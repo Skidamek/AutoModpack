@@ -37,7 +37,7 @@ class ClientHeadAndJournalMirrorTest {
 	@Test
 	void firstSwapCreatesTheHistoryPackDirectoryAndConsumesTheFetchedFile() throws Exception {
 		ClientStorage storage = storage();
-		ClientGenerationStore mirror = new ClientGenerationStore(storage);
+		PackMirror mirror = new PackMirror(storage);
 		Path fetched = fetchedHead(storage, "first-pack");
 		assertFalse(Files.exists(storage.historyHeadFile(FIRST_PACK).getParent()));
 		mirror.replaceHeadFrom(fetched);
@@ -48,7 +48,7 @@ class ClientHeadAndJournalMirrorTest {
 	@Test
 	void installedSha1VouchesForTheMirrorBytesWhileTheUpdateIsStillPending() throws Exception {
 		ClientStorage storage = storage();
-		ClientGenerationStore mirror = new ClientGenerationStore(storage);
+		PackMirror mirror = new PackMirror(storage);
 		assertNull(mirror.installedHeadSha1(FIRST_PACK));
 		Path fetched = fetchedHead(storage, "not-yet-applied");
 		mirror.replaceHeadFrom(fetched);
@@ -59,7 +59,7 @@ class ClientHeadAndJournalMirrorTest {
 	@Test
 	void unreadableMirrorReadsAsAbsentAndIsSetAside() throws Exception {
 		ClientStorage storage = storage();
-		ClientGenerationStore mirror = new ClientGenerationStore(storage);
+		PackMirror mirror = new PackMirror(storage);
 		mirror.replaceHeadFrom(fetchedHead(storage, "soon-corrupt"));
 		Files.writeString(storage.historyHeadFile(FIRST_PACK), "{not a head document", StandardCharsets.UTF_8);
 		assertNull(mirror.headDocument(FIRST_PACK));
@@ -69,7 +69,7 @@ class ClientHeadAndJournalMirrorTest {
 	@Test
 	void missingMirrorReadsEmptyAndReplaceFromInstallsTheFetchedReplica() throws Exception {
 		ClientStorage storage = storage();
-		ClientGenerationStore mirror = new ClientGenerationStore(storage);
+		PackMirror mirror = new PackMirror(storage);
 		String headToken = sha1("head-content");
 		Path fetched = fetchedJournal(storage, headToken, sha1("older-content"));
 		assertTrue(mirror.lastJournalToken(FIRST_PACK).isEmpty());
@@ -83,7 +83,7 @@ class ClientHeadAndJournalMirrorTest {
 	@Test
 	void unreadableJournalMirrorIsSetAsideAndReadsEmpty() throws Exception {
 		ClientStorage storage = storage();
-		ClientGenerationStore mirror = new ClientGenerationStore(storage);
+		PackMirror mirror = new PackMirror(storage);
 		Path fetched = fetchedJournal(storage, sha1("new-head"), sha1("older-content"));
 		mirror.replaceJournalFrom(FIRST_PACK, fetched);
 		Files.writeString(storage.historyJournalFile(FIRST_PACK), "{not a journal", StandardCharsets.UTF_8);
@@ -98,7 +98,7 @@ class ClientHeadAndJournalMirrorTest {
 	@Test
 	void replaceFromRefusesAFetchedFileThatIsNotAJournal() throws Exception {
 		ClientStorage storage = storage();
-		ClientGenerationStore mirror = new ClientGenerationStore(storage);
+		PackMirror mirror = new PackMirror(storage);
 		Path garbage = Files.createTempFile(storage.gameDirectory(), "journal-", ".temp");
 		Files.writeString(garbage, "definitely not jsonl", StandardCharsets.UTF_8);
 		assertThrows(IOException.class, () -> mirror.replaceJournalFrom(FIRST_PACK, garbage));
@@ -109,7 +109,7 @@ class ClientHeadAndJournalMirrorTest {
 	@Test
 	void journalMemoDetectsAReplacementThatKeepsTheSizeAndModificationTime() throws Exception {
 		ClientStorage storage = storage();
-		ClientGenerationStore mirror = new ClientGenerationStore(storage);
+		PackMirror mirror = new PackMirror(storage);
 		String firstHead = sha1("head-first");
 		String secondHead = sha1("head-second");
 		String older = sha1("older-content");

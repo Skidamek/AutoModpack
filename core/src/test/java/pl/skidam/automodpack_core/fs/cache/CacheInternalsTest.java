@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -195,6 +196,15 @@ class CacheInternalsTest {
 			assertEquals(HashUtils.sha1("persisted".getBytes(StandardCharsets.UTF_8)), cache.getOrComputeHash(file));
 		}
 		assertArrayEquals(newer, Files.readAllBytes(newerCache));
+	}
+
+	@Test
+	void anUnstableWorktreeFileFailsInsteadOfHashingToNull() throws Exception {
+		Path file = Files.createDirectory(temporaryDirectory.resolve("unstable.bin"));
+		try (FileCache cache = new FileCache(temporaryDirectory.resolve("unstable-file-cache"))) {
+			assertThrows(IOException.class, () -> cache.getOrComputeHash(file));
+			assertNull(cache.getHashOrNull(file));
+		}
 	}
 
 	@Test

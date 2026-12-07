@@ -193,13 +193,13 @@ class StagedProjectionTest {
 			Map<String, String> tree = ProjectionTestFixtures.tree(storage);
 			String modpackId = target.manifest().modpackId();
 
-			new ClientGenerationStore(storage).declareDetached(modpackId);
+			new ProjectionOwnership(storage).declareDetached(modpackId);
 			assertFalse(StagedProjection.hasPending(storage.gameDirectory()));
 			assertEquals(directories, ProjectionTestFixtures.names(storage.clientDirectory()));
 			assertEquals(tree, ProjectionTestFixtures.tree(storage));
 
 			storage.setDetached(modpackId, false);
-			new ClientGenerationStore(storage).reconcileProjectionOwnership();
+			new ProjectionOwnership(storage).reconcile();
 			assertFalse(StagedProjection.hasPending(storage.gameDirectory()));
 			assertEquals(directories, ProjectionTestFixtures.names(storage.clientDirectory()));
 			assertEquals(tree, ProjectionTestFixtures.tree(storage));

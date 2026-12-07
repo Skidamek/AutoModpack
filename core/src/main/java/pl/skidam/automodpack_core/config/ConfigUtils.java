@@ -38,10 +38,11 @@ public class ConfigUtils {
 
 	public static ServerConfigJsons.ServerConfigFieldsV3 loadOrCreateServerConfig() {
 		ServerConfigJsons.ServerConfigFieldsV3 config = TomlConfigs.readOrCreate(SERVER_CONFIG_FILE, ServerConfigJsons.ServerConfigFieldsV3.class, ServerConfigJsons.ServerConfigFieldsV3::new);
-		String before = ConfigTools.GSON.toJson(config);
 		// Seeded on first load only. Handshake still accepts this server's loader if the file later omits it.
-		if (config.acceptedLoaders == null || config.acceptedLoaders.isEmpty()) config.acceptedLoaders = new HashSet<>(Set.of(Environment.current().loader()));
-		if (!before.equals(ConfigTools.GSON.toJson(config))) saveServerConfig(config);
+		if (config.acceptedLoaders == null || config.acceptedLoaders.isEmpty()) {
+			config.acceptedLoaders = new HashSet<>(Set.of(Environment.current().loader()));
+			saveServerConfig(config);
+		}
 		return config;
 	}
 
@@ -52,7 +53,7 @@ public class ConfigUtils {
 
 	private static void saveServerConfig(Path serverConfigFile, ServerConfigJsons.ServerConfigFieldsV3 config) {
 		try {
-			TomlConfigs.save(serverConfigFile, config, ServerConfigJsons.ServerConfigFieldsV3.class, ServerConfigJsons.ServerConfigFieldsV3::new);
+			TomlConfigs.save(serverConfigFile, config, ServerConfigJsons.ServerConfigFieldsV3.class);
 		} catch (IOException e) {
 			throw new ConfigTools.ConfigException("Failed to save server configuration", e);
 		}

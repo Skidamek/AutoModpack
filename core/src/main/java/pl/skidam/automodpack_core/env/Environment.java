@@ -33,10 +33,6 @@ public record Environment(EnvironmentType side, ModPlatform platform, String loa
 	 * The composition root's one install. The side is nullable: a detached helper or a test runs without a loader and must
 	 * keep resolving data roots the way a loaderless process always has.
 	 */
-	public static void install(EnvironmentType side, ModPlatform platform, String loader, String mcVersion, String loaderVersion, String modVersion, boolean development, Path thisModJar) {
-		install(side, platform, loader, mcVersion, loaderVersion, modVersion, development, thisModJar, false);
-	}
-
 	public static void install(EnvironmentType side, ModPlatform platform, String loader, String mcVersion, String loaderVersion, String modVersion, boolean development, Path thisModJar,
 			boolean runsBeforeModsDiscovery) {
 		current = new Environment(side, platform, loader, mcVersion, loaderVersion, modVersion, development, thisModJar, runsBeforeModsDiscovery, System.currentTimeMillis());

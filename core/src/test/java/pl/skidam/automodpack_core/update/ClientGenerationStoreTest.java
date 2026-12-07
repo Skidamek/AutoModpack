@@ -172,7 +172,7 @@ class ClientGenerationStoreTest {
 		assertTrue(ImmutableFiles.isProtected(kept));
 		Files.createDirectories(storage.activeDirectory());
 		assertEquals(0, mklinkJunction(storage.activeDirectory().resolve("escape"), outside));
-		new ClientGenerationStore(storage).declareDetached(FIRST_PACK);
+		new ProjectionOwnership(storage).declareDetached(FIRST_PACK);
 		assertTrue(ImmutableFiles.isProtected(kept));
 	}
 
@@ -191,7 +191,7 @@ class ClientGenerationStoreTest {
 				VerifiedFileTransfer.Protection.IMMUTABLE));
 		assertTrue(ImmutableFiles.isProtected(object));
 		assertTrue(ImmutableFiles.isProtected(activeFile));
-		new ClientGenerationStore(storage).declareDetached(FIRST_PACK);
+		new ProjectionOwnership(storage).declareDetached(FIRST_PACK);
 		assertTrue(storage.isDetached(FIRST_PACK));
 		assertTrue(ImmutableFiles.isProtected(object));
 		assertFalse(ImmutableFiles.isProtected(activeFile));
@@ -226,7 +226,8 @@ class ClientGenerationStoreTest {
 		TestPacks.stageGeneration(storage, second);
 		storage.writeActiveState(new ActivePointer(second, null));
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
-		List<JournalEntry> entries = generations.journalEntries(FIRST_PACK);
+		PackMirror mirror = new PackMirror(storage);
+		List<JournalEntry> entries = mirror.journalEntries(FIRST_PACK);
 		PackDocument rollback = generations.document(FIRST_PACK, entries.get(0));
 		PackDocument active = generations.document(FIRST_PACK, entries.get(1));
 		assertEquals(first.contentToken(), rollback.contentToken());
@@ -367,7 +368,8 @@ class ClientGenerationStoreTest {
 		head.waitingMusicSha1 = trackSha1;
 		Durable.unique(storage.historyHeadFile(FIRST_PACK), GenerationJsons.HeadDocumentFields.class, "Server generation projection").write(head);
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
-		List<JournalEntry> entries = generations.journalEntries(FIRST_PACK);
+		PackMirror mirror = new PackMirror(storage);
+		List<JournalEntry> entries = mirror.journalEntries(FIRST_PACK);
 		assertEquals("", generations.document(FIRST_PACK, entries.get(0)).waitingMusicSha1());
 		assertEquals(trackSha1, generations.document(FIRST_PACK, entries.get(1)).waitingMusicSha1());
 	}
@@ -382,17 +384,17 @@ class ClientGenerationStoreTest {
 		TestPacks.stageGeneration(storage, first);
 		TestPacks.stageGeneration(storage, second);
 		storage.writeActiveState(new ActivePointer(second, null));
-		ClientGenerationStore generations = new ClientGenerationStore(storage);
-		List<JournalEntry> entries = generations.journalEntries(FIRST_PACK);
-		assertTrue(generations.locallyRestorable(FIRST_PACK, entries.get(0)));
-		assertTrue(generations.locallyRestorable(FIRST_PACK, entries.get(1)));
+		PackMirror mirror = new PackMirror(storage);
+		List<JournalEntry> entries = mirror.journalEntries(FIRST_PACK);
+		assertTrue(mirror.locallyRestorable(FIRST_PACK, entries.get(0)));
+		assertTrue(mirror.locallyRestorable(FIRST_PACK, entries.get(1)));
 		Files.delete(storage.objectFile(firstHash));
-		assertFalse(generations.locallyRestorable(FIRST_PACK, entries.get(0)));
+		assertFalse(mirror.locallyRestorable(FIRST_PACK, entries.get(0)));
 		Files.createDirectories(storage.gamePath("mods/test.jar").getParent());
 		Files.writeString(storage.gamePath("mods/test.jar"), "first-object", StandardCharsets.UTF_8);
-		assertTrue(generations.locallyRestorable(FIRST_PACK, entries.get(0)));
+		assertTrue(mirror.locallyRestorable(FIRST_PACK, entries.get(0)));
 		Files.delete(storage.objectFile(first.policySha1()));
-		assertFalse(generations.locallyRestorable(FIRST_PACK, entries.get(0)));
+		assertFalse(mirror.locallyRestorable(FIRST_PACK, entries.get(0)));
 	}
 
 	@Test
@@ -473,6 +475,7 @@ class ClientGenerationStoreTest {
 		PackDocument first = document(FIRST_PACK, firstHash, Files.size(storage.objectFile(firstHash)), TestPacks.CREATED);
 		PackDocument second = document(SECOND_PACK, secondHash, Files.size(storage.objectFile(secondHash)), TestPacks.CREATED);
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
+		PackLifecycle lifecycle = new PackLifecycle(storage);
 		TestPacks.stageGeneration(storage, first);
 		TestPacks.stageGeneration(storage, second);
 		storage.selections().put(FIRST_PACK, SelectionIntent.ofEnabled(Set.of("main")));
@@ -481,7 +484,7 @@ class ClientGenerationStoreTest {
 		storage.writeOverlayFile(FIRST_PACK, "config/options.txt", overlayHash, "edit".getBytes(StandardCharsets.UTF_8).length);
 		Files.createDirectories(storage.connectionFile(FIRST_PACK).getParent());
 		Files.writeString(storage.connectionFile(FIRST_PACK).getParent().resolve("connection.json"), "{}", StandardCharsets.UTF_8);
-		generations.forgetModpack(FIRST_PACK);
+		lifecycle.forgetModpack(FIRST_PACK);
 		assertEquals(List.of(SECOND_PACK), generations.installedPackIds());
 		assertTrue(storage.readOverlayFiles(FIRST_PACK).isEmpty());
 		assertFalse(Files.exists(storage.connectionFile(FIRST_PACK).getParent()));
@@ -490,7 +493,7 @@ class ClientGenerationStoreTest {
 		assertTrue(Files.exists(storage.objectFile(secondHash)));
 		assertNotNull(generations.newestDocument(SECOND_PACK));
 		assertEquals(second.contentToken(), storage.readActiveState().contentToken);
-		assertThrows(IOException.class, () -> generations.forgetModpack(SECOND_PACK));
+		assertThrows(IOException.class, () -> lifecycle.forgetModpack(SECOND_PACK));
 	}
 
 	@Test
@@ -568,7 +571,7 @@ class ClientGenerationStoreTest {
 		TestPacks.stageGeneration(storage, fetched);
 		storage.writeActiveState(new ActivePointer(kept, null));
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
-		ClientGenerationStore.CompactionResult result = generations.compact();
+		PackLifecycle.CompactionResult result = new PackLifecycle(storage).compact();
 		assertEquals(List.of(FIRST_PACK), generations.installedPackIds());
 		assertFalse(Files.exists(storage.historyPackDirectory(SECOND_PACK)));
 		assertTrue(Files.exists(storage.objectFile(keptHash)));
@@ -586,15 +589,16 @@ class ClientGenerationStoreTest {
 		TestPacks.stageGeneration(storage, active);
 		storage.writeActiveState(new ActivePointer(active, null));
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
-		generations.detachOnDeclinedAdvance(FIRST_PACK, active.contentToken());
-		assertFalse(generations.isDetached(FIRST_PACK));
-		generations.detachOnDeclinedAdvance(FIRST_PACK, newerHash);
-		assertTrue(generations.isDetached(FIRST_PACK));
+		ProjectionOwnership ownership = new ProjectionOwnership(storage);
+		ownership.detachOnDeclinedAdvance(FIRST_PACK, active.contentToken());
+		assertFalse(storage.isDetached(FIRST_PACK));
+		ownership.detachOnDeclinedAdvance(FIRST_PACK, newerHash);
+		assertTrue(storage.isDetached(FIRST_PACK));
 		assertTrue(generations.headMatchesActive(FIRST_PACK, active.contentToken()));
-		assertTrue(generations.isDetached(FIRST_PACK));
+		assertTrue(storage.isDetached(FIRST_PACK));
 		assertFalse(generations.headMatchesActive(FIRST_PACK, newerHash));
 		storage.setDetached(FIRST_PACK, false);
-		assertFalse(generations.isDetached(FIRST_PACK));
+		assertFalse(storage.isDetached(FIRST_PACK));
 	}
 
 	@Test
@@ -604,20 +608,20 @@ class ClientGenerationStoreTest {
 		String secondHash = store(storage, "second-object");
 		PackDocument first = document(FIRST_PACK, firstHash, Files.size(storage.objectFile(firstHash)), TestPacks.CREATED);
 		PackDocument second = document(SECOND_PACK, secondHash, Files.size(storage.objectFile(secondHash)), TestPacks.CREATED);
-		ClientGenerationStore generations = new ClientGenerationStore(storage);
-		generations.detachOnDeclinedAdvance(FIRST_PACK, firstHash);
-		assertFalse(generations.isDetached(FIRST_PACK));
+		ProjectionOwnership ownership = new ProjectionOwnership(storage);
+		ownership.detachOnDeclinedAdvance(FIRST_PACK, firstHash);
+		assertFalse(storage.isDetached(FIRST_PACK));
 		TestPacks.stageGeneration(storage, first);
 		storage.writeActiveState(new ActivePointer(first, null));
-		generations.detachOnDeclinedAdvance(FIRST_PACK, secondHash);
-		assertTrue(generations.isDetached(FIRST_PACK));
+		ownership.detachOnDeclinedAdvance(FIRST_PACK, secondHash);
+		assertTrue(storage.isDetached(FIRST_PACK));
 		storage.writeActiveState(new ActivePointer(first, null));
-		assertTrue(generations.isDetached(FIRST_PACK));
-		generations.detachOnDeclinedAdvance(SECOND_PACK, firstHash);
-		assertFalse(generations.isDetached(SECOND_PACK));
+		assertTrue(storage.isDetached(FIRST_PACK));
+		ownership.detachOnDeclinedAdvance(SECOND_PACK, firstHash);
+		assertFalse(storage.isDetached(SECOND_PACK));
 		storage.writeActiveState(new ActivePointer(second, null));
-		assertFalse(generations.isDetached(FIRST_PACK));
-		assertFalse(generations.isDetached(SECOND_PACK));
+		assertFalse(storage.isDetached(FIRST_PACK));
+		assertFalse(storage.isDetached(SECOND_PACK));
 	}
 
 	@Test
@@ -636,11 +640,12 @@ class ClientGenerationStoreTest {
 		storage.writeActiveState(new ActivePointer(first, null));
 		String overlayHash = store(storage, "overlay-object");
 		storage.writeOverlayFile(FIRST_PACK, "config/options.txt", overlayHash, "overlay-object".getBytes(StandardCharsets.UTF_8).length);
-		ClientGenerationStore generations = new ClientGenerationStore(storage);
-		List<JournalEntry> entries = generations.journalEntries(FIRST_PACK);
+		PackLifecycle lifecycle = new PackLifecycle(storage);
+		PackMirror mirror = new PackMirror(storage);
+		List<JournalEntry> entries = mirror.journalEntries(FIRST_PACK);
 		byte[] mirrorBefore = Files.readAllBytes(storage.historyJournalFile(FIRST_PACK));
-		for (JournalEntry entry : entries) assertTrue(generations.locallyRestorable(FIRST_PACK, entry));
-		ClientGenerationStore.CompactionResult result = generations.compact();
+		for (JournalEntry entry : entries) assertTrue(mirror.locallyRestorable(FIRST_PACK, entry));
+		PackLifecycle.CompactionResult result = lifecycle.compact();
 		assertTrue(Files.exists(storage.objectFile(firstHash)));
 		assertTrue(Files.exists(storage.objectFile(thirdHash)));
 		assertTrue(Files.exists(storage.objectFile(first.policySha1())) && Files.exists(storage.objectFile(second.policySha1())) && Files.exists(storage.objectFile(third.policySha1())));
@@ -652,10 +657,10 @@ class ClientGenerationStoreTest {
 		assertArrayEquals(mirrorBefore, Files.readAllBytes(storage.historyJournalFile(FIRST_PACK)));
 		assertEquals(first.contentToken(), storage.readActiveState().contentToken);
 		assertEquals(overlayHash, storage.readOverlayFiles(FIRST_PACK).get("config/options.txt").sha1);
-		assertTrue(generations.locallyRestorable(FIRST_PACK, entries.get(0)));
-		assertFalse(generations.locallyRestorable(FIRST_PACK, entries.get(1)));
-		assertTrue(generations.locallyRestorable(FIRST_PACK, entries.get(2)));
-		ClientGenerationStore.CompactionReceipt receipt = generations.compactionReceipt(FIRST_PACK).orElseThrow();
+		assertTrue(mirror.locallyRestorable(FIRST_PACK, entries.get(0)));
+		assertFalse(mirror.locallyRestorable(FIRST_PACK, entries.get(1)));
+		assertTrue(mirror.locallyRestorable(FIRST_PACK, entries.get(2)));
+		PackLifecycle.CompactionReceipt receipt = lifecycle.compactionReceipt(FIRST_PACK).orElseThrow();
 		assertEquals(FIRST_PACK, receipt.modpackId());
 		assertEquals(entries.get(2).seq(), receipt.boundarySeq());
 		assertEquals(2, receipt.reclaimedObjectCount());
@@ -673,7 +678,7 @@ class ClientGenerationStoreTest {
 		TestPacks.stageGeneration(storage, second);
 		storage.writeActiveState(new ActivePointer(second, null));
 		Files.delete(storage.objectFile(first.policySha1()));
-		new ClientGenerationStore(storage).compact();
+		new PackLifecycle(storage).compact();
 		assertEquals(0, ClientObjectStore.measure(storage).missingReferencedObjectCount());
 		assertTrue(Files.exists(storage.objectFile(second.policySha1())));
 		assertFalse(Files.exists(storage.objectFile(first.policySha1())));
@@ -690,9 +695,9 @@ class ClientGenerationStoreTest {
 		TestPacks.stageGeneration(storage, second);
 		storage.writeActiveState(new ActivePointer(second, null));
 		Files.writeString(storage.transactionFile(), "{}", StandardCharsets.UTF_8);
-		assertThrows(IOException.class, () -> new ClientGenerationStore(storage).compact());
+		assertThrows(IOException.class, () -> new PackLifecycle(storage).compact());
 		assertTrue(Files.exists(storage.objectFile(hash)));
-		assertTrue(new ClientGenerationStore(storage).compactionReceipt(FIRST_PACK).isEmpty());
+		assertTrue(new PackLifecycle(storage).compactionReceipt(FIRST_PACK).isEmpty());
 	}
 
 	@Test
@@ -705,17 +710,17 @@ class ClientGenerationStoreTest {
 		TestPacks.stageGeneration(storage, first);
 		TestPacks.stageGeneration(storage, second);
 		storage.writeActiveState(new ActivePointer(second, null));
-		ClientGenerationStore generations = new ClientGenerationStore(storage);
-		ClientGenerationStore.CompactionReceipt receipt = generations.compact().receipts().get(0);
+		PackLifecycle lifecycle = new PackLifecycle(storage);
+		PackLifecycle.CompactionReceipt receipt = lifecycle.compact().receipts().get(0);
 		assertEquals(1, receipt.reclaimedObjectCount());
-		assertEquals(receipt, generations.compactionReceipt(FIRST_PACK).orElseThrow());
-		ClientGenerationStore.CompactionReceipt overwritten = generations.compact().receipts().get(0);
+		assertEquals(receipt, lifecycle.compactionReceipt(FIRST_PACK).orElseThrow());
+		PackLifecycle.CompactionReceipt overwritten = lifecycle.compact().receipts().get(0);
 		assertEquals(0, overwritten.reclaimedObjectCount());
 		assertEquals(receipt.boundarySeq(), overwritten.boundarySeq());
-		assertEquals(overwritten, generations.compactionReceipt(FIRST_PACK).orElseThrow());
+		assertEquals(overwritten, lifecycle.compactionReceipt(FIRST_PACK).orElseThrow());
 		storage.clearActiveState();
-		generations.forgetModpack(FIRST_PACK);
-		assertTrue(generations.compactionReceipt(FIRST_PACK).isEmpty());
+		lifecycle.forgetModpack(FIRST_PACK);
+		assertTrue(lifecycle.compactionReceipt(FIRST_PACK).isEmpty());
 	}
 
 	@Test
@@ -727,7 +732,7 @@ class ClientGenerationStoreTest {
 		writeHead(storage, FIRST_PACK, installed);
 		storage.writeActiveState(new ActivePointer(installed, SelectionIntent.ofEnabled(Set.of("main"))));
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
-		assertNotNull(generations.hosting(FIRST_PACK));
+		assertNotNull(RelayHosting.of(storage, FIRST_PACK));
 		FileTrees.delete(storage.historyPackDirectory(FIRST_PACK));
 		String newLineageHash = store(storage, "new-lineage-object");
 		PackDocument newLineage = document(FIRST_PACK, newLineageHash, Files.size(storage.objectFile(newLineageHash)), Instant.parse("2026-02-01T00:00:00Z"));
@@ -738,12 +743,12 @@ class ClientGenerationStoreTest {
 		SelectedModpackTarget target = generations.readActiveTarget().orElseThrow();
 		assertEquals(installed.manifest(), target.document().manifest());
 		assertEquals(installed.policySha1(), target.document().policySha1());
-		IOException refused = assertThrows(IOException.class, () -> generations.hosting(FIRST_PACK));
+		IOException refused = assertThrows(IOException.class, () -> RelayHosting.of(storage, FIRST_PACK));
 		assertTrue(refused.getMessage().contains("different generation"));
 		ClientObjectStore.pruneUnreachableObjects(storage);
 		assertTrue(Files.exists(storage.objectFile(installed.policySha1())));
 		assertTrue(Files.exists(storage.objectFile(installedHash)));
-		generations.compact();
+		new PackLifecycle(storage).compact();
 		assertTrue(Files.exists(storage.objectFile(installed.policySha1())));
 		assertTrue(Files.exists(storage.objectFile(installedHash)));
 		assertTrue(Files.exists(storage.objectFile(newLineageHash)));
@@ -759,7 +764,7 @@ class ClientGenerationStoreTest {
 		TestPacks.stageGeneration(storage, document);
 		writeHead(storage, FIRST_PACK, document);
 		storage.writeActiveState(new ActivePointer(document, null));
-		GenerationHosting hosting = new ClientGenerationStore(storage).hosting(FIRST_PACK);
+		GenerationHosting hosting = RelayHosting.of(storage, FIRST_PACK);
 		assertEquals(storage.historyHeadFile(FIRST_PACK), hosting.get(GenerationHosting.HEAD_DOCUMENT_KEY));
 		assertEquals(storage.historyJournalFile(FIRST_PACK), hosting.get(GenerationHosting.JOURNAL_KEY));
 		assertEquals(storage.objectFile(document.policySha1()), hosting.get(document.policySha1()));
@@ -774,7 +779,7 @@ class ClientGenerationStoreTest {
 		TestPacks.stageGeneration(storage, document);
 		writeHead(storage, FIRST_PACK, document);
 		storage.writeActiveState(new ActivePointer(document, null));
-		IOException refused = assertThrows(IOException.class, () -> new ClientGenerationStore(storage).hosting(SECOND_PACK));
+		IOException refused = assertThrows(IOException.class, () -> RelayHosting.of(storage, SECOND_PACK));
 		assertTrue(refused.getMessage().contains(SECOND_PACK));
 		IOException refusedDocument = assertThrows(IOException.class, () -> new ClientGenerationStore(storage).activeDocument(SECOND_PACK));
 		assertTrue(refusedDocument.getMessage().contains(SECOND_PACK));
@@ -790,12 +795,12 @@ class ClientGenerationStoreTest {
 		writeHead(storage, FIRST_PACK, document);
 		storage.writeActiveState(new ActivePointer(document, null));
 		Files.delete(storage.objectFile(hash));
-		assertThrows(IOException.class, () -> new ClientGenerationStore(storage).hosting(FIRST_PACK));
+		assertThrows(IOException.class, () -> RelayHosting.of(storage, FIRST_PACK));
 	}
 
 	@Test
 	void hostingWithoutAnActivePackFails() throws Exception {
-		assertThrows(IOException.class, () -> new ClientGenerationStore(storage()).hosting(FIRST_PACK));
+		assertThrows(IOException.class, () -> RelayHosting.of(storage(), FIRST_PACK));
 	}
 
 	private ClientStorage storage() throws Exception {

@@ -189,7 +189,7 @@ public final class TomlConfigs {
 	 * {@link ReconcilePolicy#SYNC}, missing declared fields are materialized with their defaults and
 	 * comments, and the result is written atomically. A corrupt existing file fails loudly.
 	 */
-	public static <T> void save(Path path, T model, Class<T> type, Supplier<T> defaults) throws IOException {
+	public static <T> void save(Path path, T model, Class<T> type) throws IOException {
 		byte[] bytes = prepareSaveBytes(path, model, type);
 		OsPaths.requirePublishableConfig(path);
 		DurableFiles.writeAtomic(path, bytes);
