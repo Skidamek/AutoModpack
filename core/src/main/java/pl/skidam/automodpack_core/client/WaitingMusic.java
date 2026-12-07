@@ -15,6 +15,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.BooleanSupplier;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -22,7 +23,7 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.protocol.DownloadClient;
-import pl.skidam.automodpack_core.protocol.MissingObjectException;
+import pl.skidam.automodpack_core.protocol.HttpStatusException;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
@@ -96,9 +97,13 @@ public final class WaitingMusic {
 			this.advertisedSha1 = advertisedSha1;
 		}
 
-		/** Blocks until the play decision exists: LOOP plays {@code loopFile()} (null = bundled asset), STREAM plays {@code audio()}. */
-		public Kind kind() throws InterruptedException {
-			while (true) {
+		/**
+		 * Blocks until the play decision exists: LOOP plays {@code loopFile()} (null = bundled asset), STREAM plays {@code audio()}.
+		 * Null once {@code stopped} turns true. The player stops by flag, never by interrupt: an interrupt during a Forge class or
+		 * resource read closes the jar's channel for the rest of the session.
+		 */
+		public Kind kind(BooleanSupplier stopped) throws InterruptedException {
+			while (!stopped.getAsBoolean()) {
 				try {
 					Kind decided = kind.get(100, TimeUnit.MILLISECONDS);
 					// A finished fetch promotes the object; later plays must loop that file. STREAM is one-shot:
@@ -110,10 +115,11 @@ public final class WaitingMusic {
 					return loopFile != null ? Kind.LOOP : Kind.BUNDLED;
 				}
 			}
+			return null;
 		}
 
-		/** The live stream of a STREAM session; blocks while the server is slow, ends at EOF, fails when the fetch did. */
-		public InputStream audio() {
+		/** The live stream of a STREAM session; blocks while the server is slow, ends at EOF or once {@code stopped} turns true, fails when the fetch did. */
+		public InputStream audio(BooleanSupplier stopped) {
 			return new InputStream() {
 				@Override
 				public int read() throws IOException {
@@ -126,6 +132,7 @@ public final class WaitingMusic {
 				public int read(byte[] buffer, int offset, int length) throws IOException {
 					byte[] chunk = residual;
 					while (chunk == null) {
+						if (stopped.getAsBoolean()) return -1;
 						if (!fetchAlive) {
 							if (chunks.isEmpty()) {
 								Throwable cause = fetchError;
@@ -212,7 +219,7 @@ public final class WaitingMusic {
 			} catch (Exception e) {
 				fetchAlive = false;
 				Throwable cause = Throwables.unwrap(e);
-				if (cause instanceof MissingObjectException) {
+				if (HttpStatusException.verdictOf(cause) == HttpStatusException.Verdict.MISSING) {
 					completeKind(Kind.BUNDLED);
 					deleteQuietly(temp);
 					return;

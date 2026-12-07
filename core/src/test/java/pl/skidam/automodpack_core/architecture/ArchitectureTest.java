@@ -38,8 +38,6 @@ class ArchitectureTest {
 
 	private static final String PACKAGE_EDGES = "/architecture/package-edges.txt";
 
-	private static final String CYCLE_BUDGET = "/architecture/cycle-budget.txt";
-
 	private static final String SEAM_READS = "/architecture/seam-reads.txt";
 
 	private static final Pattern PACKAGE = Pattern.compile("^package\\s+([\\w.]+)\\s*;", Pattern.MULTILINE);
@@ -57,37 +55,17 @@ class ArchitectureTest {
 					+ String.join("\n", added));
 	}
 
-	/** A pair of domains that import each other; the number may only go down, so a new cycle needs a deliberate budget change. */
-
 	@Test
-	void crossDomainCyclesDoNotGrow() throws IOException {
-		Set<String> edges = currentEdges();
-		int cycles = 0;
-		for (String edge : edges) {
-			String[] ends = edge.split(" -> ");
-			if (edges.contains(ends[1] + " -> " + ends[0])) cycles++;
-		}
-		cycles /= 2;
-		int budget = Integer.parseInt(lines(CYCLE_BUDGET).iterator().next());
-		if (cycles <= budget) return;
-		fail("core main has " + cycles + " mutually importing domain pairs, the budget is " + budget + ". Remove an edge instead of raising the budget: " + String.join(", ", cycles(edges)));
-	}
-
-	@Test
-	void packageStronglyConnectedComponentsDoNotGrow() throws IOException {
+	void corePackagesHaveNoCycles() throws IOException {
 		Map<String, List<String>> graph = new TreeMap<>();
 		for (String edge : currentEdges()) {
 			String[] ends = edge.split(" -> ");
 			graph.computeIfAbsent(ends[0], key -> new ArrayList<>()).add(ends[1]);
 			graph.computeIfAbsent(ends[1], key -> new ArrayList<>());
 		}
-		List<Set<String>> components = stronglyConnected(graph);
-		Set<String> found = components.stream().filter(component -> component.size() > 1).map(component -> String.join(", ", component))
-				.collect(Collectors.toCollection(TreeSet::new));
-		String expected = "auth, change, identity, launchers, platforms, protocol, update";
-		if (found.equals(Set.of(expected))) return;
-		fail("core main package strongly connected components changed. Found " + found + " among all components " + components + ", expected exactly one component with more than one package: "
-				+ expected + ". Break an edge instead of changing this test.");
+		List<String> cycles = stronglyConnected(graph).stream().filter(component -> component.size() > 1).map(component -> String.join(", ", component)).sorted().toList();
+		if (cycles.isEmpty()) return;
+		fail("core main has package cycles: " + cycles + ". Break an edge; never allow a cycle here.");
 	}
 
 	private static List<Set<String>> stronglyConnected(Map<String, List<String>> graph) {
@@ -124,15 +102,6 @@ class ArchitectureTest {
 			component.add(member);
 		} while (!member.equals(node));
 		components.add(component);
-	}
-
-	private static List<String> cycles(Set<String> edges) {
-		List<String> cycles = new ArrayList<>();
-		for (String edge : edges) {
-			String[] ends = edge.split(" -> ");
-			if (ends[0].compareTo(ends[1]) < 0 && edges.contains(ends[1] + " -> " + ends[0])) cycles.add(edge + " and " + ends[1] + " -> " + ends[0]);
-		}
-		return cycles;
 	}
 
 	@Test

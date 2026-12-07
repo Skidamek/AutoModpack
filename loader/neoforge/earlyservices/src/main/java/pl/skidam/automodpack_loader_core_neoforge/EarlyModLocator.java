@@ -6,13 +6,13 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Consumer;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import net.neoforged.fml.jarcontents.JarContents;
 import net.neoforged.neoforgespi.ILaunchContext;
-import net.neoforged.neoforgespi.earlywindow.GraphicsBootstrapper;
 import net.neoforged.neoforgespi.locating.IDiscoveryPipeline;
 import net.neoforged.neoforgespi.locating.IModFile;
 import net.neoforged.neoforgespi.locating.IModFileCandidateLocator;
@@ -21,12 +21,12 @@ import net.neoforged.neoforgespi.locating.ModFileDiscoveryAttributes;
 
 import pl.skidam.automodpack_core.loader.ConnectorFallback;
 import pl.skidam.automodpack_core.loader.GenerationProbes;
-import pl.skidam.automodpack_loader_core_neoforge.mods.ModpackLoader;
+import pl.skidam.automodpack_core.loader.LoaderServices;
 
 /**
  * Generation guard and linkage: see {@link GenerationProbes}. The fml.jarcontents types in the body sit behind
  * the guard, and the per-generation ILaunchContext/IDiscoveryPipeline descriptors are never resolved by loading
- * this class. Preload runs before mod discovery, so {@code ModpackLoader.modsToLoad} is already populated here.
+ * this class. Preload runs before mod discovery, so the load plan is already published here.
  */
 public class EarlyModLocator implements IModFileCandidateLocator {
 	private static final Logger LOGGER = LogManager.getLogger(EarlyModLocator.class);
@@ -47,7 +47,7 @@ public class EarlyModLocator implements IModFileCandidateLocator {
 	/** Adds this launch's projected mods to discovery; hosted early-service shims are skipped (their locators contribute the real mod). */
 	private static void addCandidates(ILaunchContext context, IDiscoveryPipeline pipeline) {
 		List<Path> unclaimablePaths = new ArrayList<>();
-		for (Path path : ModpackLoader.modsToLoad) {
+		for (Path path : LoaderServices.loadPlan().mods()) {
 			// A standalone early-service jar is a regular mod file. A split service shim is not:
 			// FML enumerates its candidate/dependency locator after we append at bootstrap.
 			if (EarlyServiceLayer.isEarlyServiceJar(path)) {
@@ -73,67 +73,26 @@ public class EarlyModLocator implements IModFileCandidateLocator {
 	}
 
 	/**
-	 * Appends the hosted jars to FMLLoader's classloader chain (see {@link #appendToFmlClassLoaderChain}),
-	 * registers them for the service locators, and fires the jars' own early bootstrappers in place.
+	 * Appends the hosted jars to FMLLoader's classloader chain (see {@link #appendToFmlClassLoaderChain})
+	 * and registers them for the service locators; returns the loader that sees them.
 	 */
-	static void hostInPlace(List<Path> earlyServiceJars, String[] arguments) {
+	static ClassLoader host(List<Path> earlyServiceJars) {
 		ClassLoader childLoader = appendToFmlClassLoaderChain(earlyServiceJars);
-		if (childLoader == null) {
-			// Batched append failed - e.g. one unreadable jar poisoning the whole list. Retry
-			// each jar individually so only the jars that actually fail stay out.
-			List<Path> appended = new ArrayList<>();
-			for (Path jar : earlyServiceJars) {
-				ClassLoader loader = appendToFmlClassLoaderChain(List.of(jar));
-				if (loader != null) {
-					childLoader = loader;
-					appended.add(jar);
-				}
-			}
-			if (appended.size() != earlyServiceJars.size()) {
-				List<Path> rejected = new ArrayList<>(earlyServiceJars);
-				rejected.removeAll(appended);
-				throw new RuntimeException("[AutoModpack] Cannot host early-service jars " + rejected + " on FML's classloader chain");
-			}
-			earlyServiceJars = appended;
-		}
-
 		EarlyServiceLayer.register(earlyServiceJars);
+		return childLoader;
+	}
 
-		for (Path jar : earlyServiceJars) {
-			invokeEarlyBootstrappers(jar, childLoader, arguments);
-			for (String impl : EarlyServiceLayer.serviceImpls(jar, EarlyServiceLayer.GRAPHICS_BOOTSTRAPPER_SERVICE)) {
+	/** Instantiates every {@code service} implementation the hosted jars declare, in service-file order, and hands each to {@code call}. */
+	static <T> void invokeHosted(List<Path> jars, ClassLoader loader, String service, Class<T> type, Consumer<T> call) {
+		for (Path jar : jars) {
+			for (String impl : EarlyServiceLayer.serviceImpls(jar, service)) {
 				try {
-					GraphicsBootstrapper bootstrapper = (GraphicsBootstrapper) Class.forName(impl, true, childLoader).getDeclaredConstructor()
-							.newInstance();
-					LOGGER.debug("[AutoModpack] Invoking in-place GraphicsBootstrapper {} ({}) from {}", impl, bootstrapper.name(),
-							jar.getFileName());
-					bootstrapper.bootstrap(arguments);
+					T hosted = type.cast(Class.forName(impl, true, loader).getDeclaredConstructor().newInstance());
+					LOGGER.debug("[AutoModpack] Invoking in-place {} {} from {}", type.getSimpleName(), impl, jar.getFileName());
+					call.accept(hosted);
 				} catch (Throwable t) {
-					LOGGER.error("[AutoModpack] In-place GraphicsBootstrapper {} from {} failed", impl, jar.getFileName(), t);
+					throw new IllegalStateException("Hosted early service " + impl + " from " + jar + " failed", t);
 				}
-			}
-		}
-	}
-
-	private static Class<?> earlyBootstrapperType() {
-		try {
-			return Class.forName("net.neoforged.neoforgespi.EarlyBootstrapper");
-		} catch (ClassNotFoundException e) {
-			return null;
-		}
-	}
-
-	private static void invokeEarlyBootstrappers(Path jar, ClassLoader childLoader, String[] arguments) {
-		Class<?> type = earlyBootstrapperType();
-		if (type == null) return;
-		for (String impl : EarlyServiceLayer.serviceImpls(jar, EarlyServiceLayer.EARLY_BOOTSTRAPPER_SERVICE)) {
-			try {
-				Object bootstrapper = Class.forName(impl, true, childLoader).getDeclaredConstructor().newInstance();
-				Object args = Class.forName("net.neoforged.fml.loading.ProgramArgs").getMethod("from", String[].class).invoke(null, (Object) arguments);
-				LOGGER.debug("[AutoModpack] Invoking in-place EarlyBootstrapper {} from {}", impl, jar.getFileName());
-				type.getMethod("bootstrap", args.getClass()).invoke(bootstrapper, args);
-			} catch (Throwable t) {
-				LOGGER.error("[AutoModpack] In-place EarlyBootstrapper {} from {} failed", impl, jar.getFileName(), t);
 			}
 		}
 	}
@@ -182,9 +141,7 @@ public class EarlyModLocator implements IModFileCandidateLocator {
 			Method getCurrentClassLoader = fmlLoaderClass.getMethod("getCurrentClassLoader");
 			return (ClassLoader) getCurrentClassLoader.invoke(current);
 		} catch (Throwable t) {
-			LOGGER.error("[AutoModpack] Could not append early-service jar(s) {} to FMLLoader's classloader chain",
-					jars.stream().map(Path::getFileName).toList(), t);
-			return null;
+			throw new IllegalStateException("[AutoModpack] Cannot host early-service jars " + jars.stream().map(Path::getFileName).toList() + " on FML's classloader chain", t);
 		}
 	}
 

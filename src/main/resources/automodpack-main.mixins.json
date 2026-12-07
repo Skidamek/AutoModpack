@@ -5,6 +5,7 @@
   "package": "pl.skidam.automodpack.mixin",
   "compatibilityLevel": "JAVA_17",
   "mixins": [
+    "core.ConnectionMixin",
     "core.FabricLoginMixin",
     "core.LoginQueryRequestS2CPacketMixin",
     "core.LoginQueryResponseC2SPacketMixin",

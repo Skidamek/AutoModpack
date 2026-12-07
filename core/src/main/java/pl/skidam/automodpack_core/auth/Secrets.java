@@ -79,6 +79,15 @@ public class Secrets {
 	 * is only consulted when no issued secret matches, so the common path never stats it.
 	 */
 	public static boolean isSecretValid(String secretStr, SocketAddress address) {
+		return validate(secretStr, address, true);
+	}
+
+	/** For a connection that already passed the player check with this secret: existence and expiry still apply on every request. */
+	public static boolean isSecretValidForAuthorizedPlayer(String secretStr, SocketAddress address) {
+		return validate(secretStr, address, false);
+	}
+
+	private static boolean validate(String secretStr, SocketAddress address, boolean checkPlayer) {
 		if (!ServerConfigStore.current().validateSecrets) return true;
 		IssuedSecret issued = SecretsStore.getHostSecret(secretStr);
 		if (issued == null) {
@@ -86,7 +95,7 @@ public class Secrets {
 			LOGGER.warn("Rejecting an unknown secret from {}", address);
 			return false;
 		}
-		if (!LoaderServices.gameCall().isPlayerAuthorized(address, issued.playerId(), issued.name())) {
+		if (checkPlayer && !LoaderServices.gameCall().isPlayerAuthorized(address, issued.playerId(), issued.name())) {
 			LOGGER.warn("Rejecting a secret from {}: {} is no longer authorized - make sure they are whitelisted", address, issued.name());
 			return false;
 		}

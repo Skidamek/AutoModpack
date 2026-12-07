@@ -4,9 +4,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -36,15 +34,9 @@ import pl.skidam.automodpack.client.ui.widget.ChangeBrowserWidget;
 import pl.skidam.automodpack.client.ui.widget.DropdownWidget;
 import pl.skidam.automodpack_core.change.ChangeBrowserProjection;
 import pl.skidam.automodpack_core.change.ChangeSet;
-import pl.skidam.automodpack_core.change.PlatformReferences;
 import pl.skidam.automodpack_core.fs.JarUtils;
-import pl.skidam.automodpack_core.loader.JarFacts;
-import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.net.UriOpener;
-import pl.skidam.automodpack_core.platforms.PlatformCache;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
-import pl.skidam.automodpack_core.storage.GameDirectory;
-import pl.skidam.automodpack_core.update.ClientStorage;
 
 /** Shared vanilla-style file browser used for catalogues, generation diffs, previews, and the instance timeline. */
 public class ChangeBrowserScreen extends VersionedScreen {
@@ -54,6 +46,7 @@ public class ChangeBrowserScreen extends VersionedScreen {
 	private static final int GAP = 6;
 	private static final int LINE_STEP = 10;
 	private final Screen parent;
+	private final InstalledModpackController controller = new InstalledModpackController();
 	private final Component heading;
 	private final Component description;
 	private final List<MutableComponent> preamble;
@@ -377,16 +370,7 @@ public class ChangeBrowserScreen extends VersionedScreen {
 			referencesResolved = true;
 			return;
 		}
-		task(() -> {
-			ClientStorage storage = ClientStorage.open(GameDirectory.current());
-			try (PlatformCache platform = new PlatformCache(storage.platformCacheFile());
-					ModFileCache mods = new ModFileCache(storage.modCacheFile())) {
-				ChangeSet referenced = PlatformReferences.withCachedReferences(changes, platform);
-				ChangeSet referencedAll = allChanges == null ? null : PlatformReferences.withCachedReferences(allChanges, platform);
-				Map<String, String> labels = resolveFileLabels(writtenHashes, storage, mods, platform);
-				return new ResolvedReferences(referenced, referencedAll, labels);
-			}
-		}, resolved -> {
+		task(() -> new ResolvedReferences(controller.withCachedReferences(changes), controller.withCachedReferences(allChanges), controller.fileLabels(writtenHashes)), resolved -> {
 			referencesResolved = true;
 			this.changes = resolved.changes();
 			this.allChanges = resolved.allChanges();
@@ -423,45 +407,12 @@ public class ChangeBrowserScreen extends VersionedScreen {
 		}
 	}
 
-	private static Map<String, String> resolveFileLabels(Map<String, String> writtenHashes, ClientStorage storage, ModFileCache mods, PlatformCache platform) {
-		Map<String, PlatformCache.Record> records = platform.getAll(new HashSet<>(writtenHashes.values()));
-		Map<String, String> labels = new HashMap<>();
-		for (Map.Entry<String, String> entry : writtenHashes.entrySet()) {
-			if (!JarUtils.hasJarExtension(entry.getKey())) continue;
-			String label = modLabel(mods.getCachedFactsOrNull(entry.getValue(), storage.gamePath(entry.getKey())));
-			if (label == null) label = storefrontLabel(records.get(entry.getValue()));
-			if (label != null) labels.putIfAbsent(entry.getKey(), label);
-		}
-		return Map.copyOf(labels);
-	}
-
 	private static String writtenHash(ChangeSet.Change change) {
 		for (ChangeSet.Occurrence occurrence : change.occurrences())
 			if (occurrence.afterHash() != null) return occurrence.afterHash();
 		for (ChangeSet.Occurrence occurrence : change.occurrences())
 			if (occurrence.beforeHash() != null) return occurrence.beforeHash();
 		return null;
-	}
-
-	private static String modLabel(JarFacts inspection) {
-		if (inspection == null || !inspection.hasMetadata()) return null;
-		String name = inspection.id();
-		if (name == null || name.isBlank()) name = inspection.ids().stream().filter(id -> id != null && !id.isBlank()).findFirst().orElse(null);
-		String version = inspection.version();
-		if (name == null || name.isBlank()) return version == null || version.isBlank() ? null : version;
-		return version == null || version.isBlank() ? name : name + " " + version;
-	}
-
-	private static String storefrontLabel(PlatformCache.Record record) {
-		if (record == null) return null;
-		String fileName = record.modrinth() != null ? record.modrinth().fileName() : record.curseforge() != null ? record.curseforge().fileName() : null;
-		if (fileName != null && !fileName.isBlank()) return stripJar(fileName);
-		String version = record.modrinth() != null ? record.modrinth().fileVersion() : record.curseforge() != null ? record.curseforge().fileVersion() : null;
-		return version == null || version.isBlank() ? null : version;
-	}
-
-	private static String stripJar(String fileName) {
-		return fileName.toLowerCase(Locale.ROOT).endsWith(".jar") ? fileName.substring(0, fileName.length() - 4) : fileName;
 	}
 
 	/** A jar whose every occurrence lacks a platform reference: no Modrinth or CurseForge page is recorded for it. */

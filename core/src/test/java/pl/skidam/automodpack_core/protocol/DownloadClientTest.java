@@ -73,8 +73,8 @@ class DownloadClientTest {
 
 	@Test
 	void throttledRetryDelayHonorsRetryAfterAndJittersTheFallback() {
-		assertEquals(1000, ObjectTransfer.retryDelayMillis(new HostThrottleException(503, 1000)));
-		long fallback = ObjectTransfer.retryDelayMillis(new HostThrottleException(429, -1));
+		assertEquals(1000, ObjectTransfer.retryDelayMillis(HttpStatusException.of(503, false, 1000)));
+		long fallback = ObjectTransfer.retryDelayMillis(HttpStatusException.of(429, false, -1));
 		assertTrue(fallback >= 1000 && fallback < 2000, "the jittered default must stay in its bounded band: " + fallback);
 		assertEquals(0, ObjectTransfer.retryDelayMillis(new IOException("a lane death retries at once")));
 	}

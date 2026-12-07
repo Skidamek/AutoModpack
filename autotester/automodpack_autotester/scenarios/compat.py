@@ -132,3 +132,51 @@ def neoforge_preload_mods_no_restart(case: TestCase) -> None:
         bridge.connect(f"{case.server.host}:{case.server.game_port}")
         bridge.wait_in_world(timeout=60.0)
         client.stop(force=False)
+
+
+_FIXTURE_JAR = "neoforge-bootstrap-fixture.jar"
+
+
+@scenario(
+    "neoforge-hosted-bootstrappers",
+    description="NeoForge 21.10+: a synced early-service jar's bootstrappers run exactly once, and 12.0.10+ hands them FML's real ProgramArgs",
+    groups=("compat",),
+    loaders=("neoforge",),
+    targets=("26.3-neoforge", "26.1-neoforge", "1.21.10-neoforge"),
+)
+def neoforge_hosted_bootstrappers(case: TestCase) -> None:
+    marker_rel = "config/amp-bootstrap-fixture.txt"
+    fixture = case.artifact.parent / "autotest-fixtures" / _FIXTURE_JAR
+    assert fixture.is_file(), f"Missing {fixture}: build with -Pautomodpack.autotest"
+    early_pass = case.target.minecraft.startswith("26.3")
+
+    with case.step("stage the bootstrapper fixture"):
+        case.configure_server(connection_mode="HOLEPUNCH")
+        case.stage_server_file(marker_rel, "v1\n")
+        case.stage_server_file(f"mods/{_FIXTURE_JAR}", fixture.read_bytes())
+
+    client = case.client("default")
+    with case.step("install the pack"):
+        case.server.start()
+        client.start(fast_timers=case.fast_timers)
+        case.server.wait_ready(timeout=float(case.settings["timeouts"]["serverStartSeconds"]))
+        bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+        bridge.connect(f"{case.server.host}:{case.server.game_port}")
+        accept_certificate_and_confirm(case, bridge, check_layout=False)
+        wait_for_client_file(client, marker_rel, expected_text="v1\n", timeout=120.0)
+        client.stop(force=False)
+
+    with case.step("relaunch and count hosted bootstrapper calls"):
+        client.start(fast_timers=case.fast_timers)
+        client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+        log = client.game_log()
+        assert "Bootstrapping 1 early-service mod(s) from the active projection in place" in log, "Fixture was not hosted in place"
+        early = log.count("AMP_FIXTURE_EARLY_BOOTSTRAP\n") + log.count("AMP_FIXTURE_EARLY_BOOTSTRAP\r\n")
+        graphics_real = log.count("AMP_FIXTURE_GRAPHICS_BOOTSTRAP marker=early")
+        graphics_lost = log.count("AMP_FIXTURE_GRAPHICS_BOOTSTRAP marker=null")
+        graphics_array = log.count("AMP_FIXTURE_GRAPHICS_BOOTSTRAP_ARRAY")
+        if early_pass:
+            assert (early, graphics_real, graphics_lost, graphics_array) == (1, 1, 0, 0), f"early={early} real={graphics_real} lost={graphics_lost} array={graphics_array}"
+        else:
+            assert (early, graphics_real, graphics_lost, graphics_array) == (0, 0, 0, 1), f"early={early} real={graphics_real} lost={graphics_lost} array={graphics_array}"
+        client.stop(force=False)

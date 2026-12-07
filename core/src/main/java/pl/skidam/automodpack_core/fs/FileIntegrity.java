@@ -6,6 +6,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.Objects;
 import java.util.Set;
 
 import pl.skidam.automodpack_core.fs.cache.FileCache;
@@ -82,12 +83,22 @@ public final class FileIntegrity {
 		return identityHash(file, cache, snapshot);
 	}
 
+	public static boolean matchesSize(Path path, long size) {
+		try {
+			FileCache.StatSnapshot snapshot = FileCache.statSnapshot(path);
+			return snapshot.isTrackedRegularFile() && snapshot.size() == size;
+		} catch (IOException e) {
+			return false;
+		}
+	}
+
 	/**
 	 * Whether a named immutable object is still the advertised bytes. With a cache this is the named
-	 * tripwire (size, mtime, inode), rehashing only when that fingerprint is disturbed. Without a cache, a
-	 * regular file of the advertised size.
+	 * tripwire (size, mtime, inode), rehashing only when that fingerprint is disturbed. Use
+	 * {@link #matchesSize} when no cache is available.
 	 */
 	public static boolean matchesNamed(Path file, long expectedSize, String expectedSha1, FileCache cache) {
+		Objects.requireNonNull(cache, "cache");
 		if (!HashUtils.isSha1(expectedSha1)) return false;
 		try {
 			return matchesNamed(file, expectedSize, expectedSha1, cache, FileCache.statSnapshot(file));

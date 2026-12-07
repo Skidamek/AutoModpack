@@ -133,7 +133,8 @@ public final class InstalledModpacksScreen extends VersionedScreen {
 	}
 
 	private void open(InstalledPacks.Pack entry) {
-		ScreenImpl.setScreen(new ModpackSettingsScreen(this, controller, entry));
+		if (taskBusy()) return;
+		task(() -> controller.packFacts(entry), facts -> ScreenImpl.setScreen(new ModpackSettingsScreen(this, controller, entry, facts)), this::fail);
 	}
 
 	@Override

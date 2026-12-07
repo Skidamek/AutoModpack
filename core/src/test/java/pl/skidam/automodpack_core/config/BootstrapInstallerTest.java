@@ -13,11 +13,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
-import pl.skidam.automodpack_core.auth.ConnectionStore;
-import pl.skidam.automodpack_core.auth.OriginTrustStore;
 import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.client.BootstrapConfig;
 import pl.skidam.automodpack_core.client.BootstrapInstaller;
+import pl.skidam.automodpack_core.client.ConnectionStore;
+import pl.skidam.automodpack_core.client.OriginTrustStore;
 import pl.skidam.automodpack_core.client.ServerListFile;
 import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.net.AddressHelpers;

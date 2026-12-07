@@ -61,7 +61,7 @@ public final class ServerObjectStore {
 	private void promote(StagedObject object, Path destination, FileCache cache, Set<Path> touchedDirectories) throws IOException {
 		if (Files.exists(destination, LinkOption.NOFOLLOW_LINKS)) {
 			ImmutableFiles.protect(destination);
-			if (FileIntegrity.matchesNamed(destination, object.size(), object.sha1(), cache)) {
+			if (cache == null ? FileIntegrity.matchesSize(destination, object.size()) : FileIntegrity.matchesNamed(destination, object.size(), object.sha1(), cache)) {
 				object.delete();
 				if (cache != null) cache.overwriteCache(destination, object.sha1());
 				return;

@@ -88,7 +88,9 @@ class ContractFetchTest {
 			try (DownloadClient client = peer.client(null)) {
 				var future = client.downloadDocument("head".getBytes(StandardCharsets.UTF_8), directory.resolve("head"), null, (IntConsumer) null);
 				var thrown = assertThrows(ExecutionException.class, () -> future.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
-				assertInstanceOf(UnauthorizedException.class, thrown.getCause());
+				Throwable cause = TlsPeer.rootCause(thrown);
+				assertInstanceOf(HttpStatusException.class, cause);
+				assertEquals(HttpStatusException.Verdict.UNAUTHORIZED, ((HttpStatusException) cause).verdict());
 			}
 			assertEquals(1, peer.requests.size());
 		}
@@ -289,7 +291,9 @@ class ContractFetchTest {
 			try (DownloadClient client = peer.client("test-secret")) {
 				var future = client.downloadObject(sha1.getBytes(StandardCharsets.UTF_8), destination, 64, null);
 				assertThrows(ExecutionException.class, () -> future.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
-				assertInstanceOf(StaleRangeException.class, TlsPeer.rootCause(future));
+				Throwable cause = TlsPeer.rootCause(future);
+				assertInstanceOf(HttpStatusException.class, cause);
+				assertEquals(HttpStatusException.Verdict.STALE_RANGE, ((HttpStatusException) cause).verdict());
 			}
 			assertEquals(32, Files.size(PartialResume.sliceTemp(destination, 0)), "a failure with only an append-at-end write keeps the valid resume prefix");
 		}
@@ -309,7 +313,9 @@ class ContractFetchTest {
 			try (DownloadClient client = peer.client("test-secret")) {
 				var future = client.downloadObject(sha1.getBytes(StandardCharsets.UTF_8), partial, object.length, null);
 				assertThrows(ExecutionException.class, () -> future.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
-				assertInstanceOf(StaleRangeException.class, TlsPeer.rootCause(future));
+				Throwable cause = TlsPeer.rootCause(future);
+				assertInstanceOf(HttpStatusException.class, cause);
+				assertEquals(HttpStatusException.Verdict.STALE_RANGE, ((HttpStatusException) cause).verdict());
 			}
 		}
 	}

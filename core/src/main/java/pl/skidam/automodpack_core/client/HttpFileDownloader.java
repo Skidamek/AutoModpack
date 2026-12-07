@@ -24,9 +24,9 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.net.DownloadSource;
 import pl.skidam.automodpack_core.net.RateFuse;
 import pl.skidam.automodpack_core.protocol.HttpClientPool;
+import pl.skidam.automodpack_core.protocol.HttpStatusException;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.PartialResume;
-import pl.skidam.automodpack_core.protocol.StaleRangeException;
 import pl.skidam.automodpack_core.protocol.WireCodec;
 import pl.skidam.automodpack_core.utils.Threads;
 
@@ -59,12 +59,13 @@ public class HttpFileDownloader {
 	 * @param rateFuseFloorBytesPerSecond
 	 *            The trickle fuse floor over pre-decode body bytes; 0 keeps it off. Arm it only when a reroute exists
 	 *            behind the burned attempt.
-	 * @throws StaleRangeException
-	 *             If the stored partial cannot serve as the resume prefix (the server cannot answer from the offset).
+	 * @throws HttpStatusException
+	 *             If the stored partial cannot serve as the resume prefix (the server cannot answer from the offset), with verdict
+	 *             {@code STALE_RANGE}.
 	 * @throws ReroutedAttemptException
 	 *             If somebody cancelled the attempt: the rescue's own verdict, not a failure of the source.
 	 */
-	public void download(DownloadSource source, Path target, long fileSize, long offset, IntConsumer progressAction, long rateFuseFloorBytesPerSecond, AttemptControl control)
+	public void download(DownloadSource source, Path target, long fileSize, long offset, long stopAt, IntConsumer progressAction, long rateFuseFloorBytesPerSecond, AttemptControl control)
 			throws IOException, InterruptedException {
 		URI uri;
 		try {
@@ -76,7 +77,6 @@ public class HttpFileDownloader {
 		boolean authenticate = isAuthenticatedCurseForgeTarget(source, uri);
 		// The key-carrying request must never follow a redirect (DIRECT), so the explicit dance below re-sends it
 		// without the key; every other source follows redirects in the pool like it always has.
-		long stopAt = PartialResume.stopBefore(target, offset, fileSize);
 		HttpResponse<InputStream> response = send(source, uri, authenticate, offset, stopAt, fileSize, authenticate ? HttpClientPool.direct() : HttpClientPool.redirects(), target);
 
 		if (authenticate && response.statusCode() >= 300 && response.statusCode() < 400) {
@@ -94,16 +94,15 @@ public class HttpFileDownloader {
 		int statusCode = response.statusCode();
 		if (statusCode == 416) {
 			try (InputStream ignored = response.body()) {
-				PartialResume.delete(target);
-				throw new StaleRangeException();
+				throw HttpStatusException.of(416, offset > 0 || stopAt < fileSize, -1);
 			}
 		}
 		long writeOffset = offset;
 		if (statusCode == 206) {
-			writeOffset = PartialResume.requireResumeStart(response.headers().firstValue("Content-Range").orElse(null), offset);
+			writeOffset = PartialResume.requireResumeStart(statusCode, response.headers().firstValue("Content-Range").orElse(null), offset);
 		} else if (statusCode != 200) {
 			try (InputStream ignored = response.body()) {
-				throw new HttpStatusException(statusCode);
+				throw HttpStatusException.of(statusCode, offset > 0 || stopAt < fileSize, -1);
 			}
 		} else if (offset > 0) {
 			LOGGER.debug("Server ignored the Range header for {}; pulling the whole object from zero", target.getFileName());
@@ -161,10 +160,11 @@ public class HttpFileDownloader {
 	}
 
 	private HttpResponse<InputStream> send(DownloadSource source, URI uri, boolean authenticate, long offset, long stopAt, long fileSize, HttpClient client, Path target) throws IOException, InterruptedException {
-		HttpRequest.Builder request = HttpRequest.newBuilder().uri(uri).header("User-Agent", NetUtils.userAgent())
-				.header("Accept-Encoding", WireCodec.offeredEncodings()).timeout(NetUtils.NETWORK_TIMEOUT).GET();
+		boolean ranged = offset > 0 || stopAt < fileSize;
+		HttpRequest.Builder request = HttpRequest.newBuilder().uri(uri).header("User-Agent", NetUtils.userAgent()).timeout(NetUtils.NETWORK_TIMEOUT).GET();
+		if (!ranged) request.header("Accept-Encoding", WireCodec.offeredEncodings());
 		if (authenticate) request.header("x-api-key", summonKey());
-		if (offset > 0 || stopAt < fileSize) request.header("Range", "bytes=" + offset + "-" + (stopAt < fileSize ? stopAt - 1 : ""));
+		if (ranged) request.header("Range", "bytes=" + offset + "-" + (stopAt < fileSize ? stopAt - 1 : ""));
 
 		try {
 			HttpResponse<InputStream> response = client.send(request.build(), HttpResponse.BodyHandlers.ofInputStream());
@@ -235,19 +235,6 @@ public class HttpFileDownloader {
 	public static class ReroutedAttemptException extends IOException {
 		public ReroutedAttemptException(String url) {
 			super("Platform download of " + url + " was cancelled for a faster route");
-		}
-	}
-
-	public static class HttpStatusException extends IOException {
-		private final int statusCode;
-
-		HttpStatusException(int statusCode) {
-			super("HTTP request failed with status " + statusCode);
-			this.statusCode = statusCode;
-		}
-
-		public int statusCode() {
-			return statusCode;
 		}
 	}
 }

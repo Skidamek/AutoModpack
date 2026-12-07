@@ -20,7 +20,7 @@ import pl.skidam.automodpack_loader_core_modlauncher.ModuleClassLoaderAccess;
 /**
  * Forge's real, {@code META-INF/services}-shipped {@link cpw.mods.modlauncher.api.ITransformationService}: the base
  * forwards every ordinary lifecycle call to the in-place services, while {@code onLoad} - the earliest hook Forge
- * gives any mod, before {@link EarlyModLocator#scanCandidates} - detects the target id, runs the update/reconcile
+ * gives any mod, before {@link AutoModpackModLocator#scanCandidates} - detects the target id, runs the update/reconcile
  * step and builds the early-service child layer, so a mod-list change is already reflected in this boot's later
  * folder discovery.
  */

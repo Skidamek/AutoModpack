@@ -5,8 +5,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.OptionalInt;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -18,10 +16,11 @@ import net.minecraft.client.gui.screens.Screen;
 import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.networking.ModPackets;
+import pl.skidam.automodpack.networking.content.LoginUpdateResponse;
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
-import pl.skidam.automodpack_core.auth.ConnectionStore;
 import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.client.AdvertiseFetcher;
+import pl.skidam.automodpack_core.client.ConnectionStore;
 import pl.skidam.automodpack_core.client.ModpackUpdater;
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.env.Environment;
@@ -31,8 +30,8 @@ import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.protocol.CertificatePinMismatchException;
 import pl.skidam.automodpack_core.protocol.CertificateTrustCancelledException;
+import pl.skidam.automodpack_core.protocol.HttpStatusException;
 import pl.skidam.automodpack_core.protocol.StatusPinger;
-import pl.skidam.automodpack_core.protocol.UnauthorizedException;
 import pl.skidam.automodpack_core.protocol.WireJsons;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
@@ -47,8 +46,6 @@ import pl.skidam.automodpack_core.utils.Throwables;
 
 public final class CrossVersionProbe {
 	private static final Logger LOGGER = LogManager.getLogger(CrossVersionProbe.class);
-	private static final long NEGATIVE_CACHE_TTL_NANOS = TimeUnit.SECONDS.toNanos(60);
-	private static final ConcurrentHashMap<String, Long> NEGATIVE_ORIGINS = new ConcurrentHashMap<>();
 
 	private CrossVersionProbe() {}
 
@@ -65,8 +62,6 @@ public final class CrossVersionProbe {
 		}
 
 		String originKey = AddressHelpers.formatAddress(attempt.origin());
-		if (isNegativelyCached(originKey)) return;
-
 		String screenText = disconnectScreen.getNarrationMessage().getString().toLowerCase(Locale.ROOT);
 		ModpackUpdater.executor().execute(() -> checkAndProbe(attempt, originKey, screenText, disconnectScreen));
 	}
@@ -80,7 +75,6 @@ public final class CrossVersionProbe {
 		boolean swallowedAutoModpackKick = serverProtocol.isPresent() && serverProtocol.getAsInt() == clientProtocol && screenText.contains("automodpack");
 
 		if (!protocolMismatch && !decodeFailure && !swallowedAutoModpackKick) {
-			if (serverProtocol.isPresent()) cacheNegative(originKey);
 			return;
 		}
 
@@ -115,24 +109,11 @@ public final class CrossVersionProbe {
 					return;
 				}
 				LOGGER.debug("Advertisement probe for {} returned no AutoModpack host: {}", originKey, cause == null ? "null" : cause.getMessage());
-				cacheNegative(originKey);
 				ScreenManager.clientThread(() -> ScreenImpl.setScreen(originalDisconnectScreen));
 				return;
 			}
 			presentOffer(attempt, ad, originalDisconnectScreen);
 		});
-	}
-
-	private static boolean isNegativelyCached(String originKey) {
-		Long expiresAt = NEGATIVE_ORIGINS.get(originKey);
-		if (expiresAt == null) return false;
-		if (System.nanoTime() - expiresAt < 0L) return true;
-		NEGATIVE_ORIGINS.remove(originKey, expiresAt);
-		return false;
-	}
-
-	private static void cacheNegative(String originKey) {
-		NEGATIVE_ORIGINS.put(originKey, System.nanoTime() + NEGATIVE_CACHE_TTL_NANOS);
 	}
 
 	private static void presentOffer(ModPackets.ConnectionAttempt attempt, WireJsons.AdvertiseFields ad, Screen originalDisconnectScreen) {
@@ -210,11 +191,15 @@ public final class CrossVersionProbe {
 			JoinAdapter.reconcile(null, connectionInfo, storedSecret, storage, ad.require).whenComplete((response, error) -> {
 				if (error != null) {
 					Throwable cause = Throwables.unwrap(error);
-					if (Throwables.findCause(cause, UnauthorizedException.class) != null) {
+					HttpStatusException refused = Throwables.findCause(cause, HttpStatusException.class);
+					if (refused != null && refused.verdict() == HttpStatusException.Verdict.UNAUTHORIZED) {
 						failure(cause, "automodpack.error.proxySwallowedQueries", FailureCategory.CONNECTION);
 					} else {
 						failure(cause, "automodpack.error.connection", FailureCategory.CONNECTION);
 					}
+				} else if (response == LoginUpdateResponse.CONTINUE) {
+					ScreenManager.clientThread(() -> failure(new IOException("The pack is current but the server's AutoModpack login query never arrived"),
+							"automodpack.error.proxySwallowedQueries", FailureCategory.CONNECTION));
 				}
 			});
 		} catch (Exception e) {

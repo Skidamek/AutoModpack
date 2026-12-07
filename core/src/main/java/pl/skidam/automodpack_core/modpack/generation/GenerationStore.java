@@ -514,7 +514,7 @@ public final class GenerationStore {
 	private String storedWaitingMusicObject() throws IOException {
 		if (waitingMusicSource == null || !Files.isRegularFile(waitingMusicSource) || Files.size(waitingMusicSource) > WAITING_MUSIC_MAX_BYTES) return "";
 		String sha1 = HashUtils.normalizeSha1(HashUtils.getHash(waitingMusicSource));
-		return FileIntegrity.matchesNamed(DataRootResolver.objectFile(objectsDirectory, sha1), Files.size(waitingMusicSource), sha1, null) ? sha1 : "";
+		return FileIntegrity.matchesSize(DataRootResolver.objectFile(objectsDirectory, sha1), Files.size(waitingMusicSource)) ? sha1 : "";
 	}
 
 	/** Publishes the convention track through the object store's discipline when present; empty means this generation serves none, and a changed file lands at the next publish. */
@@ -527,7 +527,8 @@ public final class GenerationStore {
 		}
 		String sha1 = HashUtils.normalizeSha1(fileCache == null ? HashUtils.getHash(waitingMusicSource) : fileCache.getOrComputeHash(waitingMusicSource));
 		long size = Files.size(waitingMusicSource);
-		if (!FileIntegrity.matchesNamed(DataRootResolver.objectFile(objectsDirectory, sha1), size, sha1, fileCache)) objectStore.promoteCopy(waitingMusicSource, sha1);
+		Path object = DataRootResolver.objectFile(objectsDirectory, sha1);
+		if (fileCache == null ? !FileIntegrity.matchesSize(object, size) : !FileIntegrity.matchesNamed(object, size, sha1, fileCache)) objectStore.promoteCopy(waitingMusicSource, sha1);
 		return sha1;
 	}
 

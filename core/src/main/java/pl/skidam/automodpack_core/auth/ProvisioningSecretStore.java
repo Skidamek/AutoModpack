@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 
 import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.json.ConfigTools;
@@ -16,6 +17,8 @@ public final class ProvisioningSecretStore {
 	private static String cached;
 	private static boolean loaded;
 	private static boolean fileBacked;
+	private static FileTime lastModified;
+	private static long size;
 
 	private ProvisioningSecretStore() {}
 
@@ -25,8 +28,15 @@ public final class ProvisioningSecretStore {
 			cached = readFile();
 			loaded = true;
 			fileBacked = cached != null;
-		} else if (fileBacked && !Files.exists(PROVISIONING_SECRET_FILE, LinkOption.NOFOLLOW_LINKS)) {
-			return null;
+			rememberFileStamp();
+		} else if (fileBacked) {
+			try {
+				if (Files.getLastModifiedTime(PROVISIONING_SECRET_FILE, LinkOption.NOFOLLOW_LINKS).equals(lastModified) && Files.size(PROVISIONING_SECRET_FILE) == size) return cached;
+			} catch (IOException e) {
+				return null;
+			}
+			cached = readFile();
+			rememberFileStamp();
 		}
 		return cached;
 	}
@@ -37,6 +47,7 @@ public final class ProvisioningSecretStore {
 		cached = Secrets.generateSecret().secret();
 		loaded = fileBacked = true;
 		writeFile(PROVISIONING_SECRET_FILE, cached);
+		rememberFileStamp();
 		return cached;
 	}
 
@@ -60,6 +71,16 @@ public final class ProvisioningSecretStore {
 	static synchronized void reset() {
 		cached = null;
 		loaded = fileBacked = false;
+	}
+
+	private static void rememberFileStamp() {
+		try {
+			lastModified = Files.getLastModifiedTime(PROVISIONING_SECRET_FILE, LinkOption.NOFOLLOW_LINKS);
+			size = Files.size(PROVISIONING_SECRET_FILE);
+		} catch (IOException e) {
+			lastModified = null;
+			size = -1;
+		}
 	}
 
 	private static String readFile() {

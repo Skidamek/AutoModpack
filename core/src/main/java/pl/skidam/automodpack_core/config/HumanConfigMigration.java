@@ -53,8 +53,8 @@ public final class HumanConfigMigration {
 	public static ClientConfigJsons.ClientConfigFieldsV3 mapClient(JsonObject json) {
 		ClientConfigJsons.ClientConfigFieldsV3 config = new ClientConfigJsons.ClientConfigFieldsV3();
 		TomlConfigs.copyLegacyClient(json, config);
-		JsonElement syncLoaderVersion = first(json, "syncLoaderVersion", "sync-loader-version");
-		if (syncLoaderVersion != null && syncLoaderVersion.isJsonPrimitive()) config.syncVersions = syncLoaderVersion.getAsBoolean();
+		if (json.has("syncLoaderVersion")) config.syncVersions = bool(json, "syncLoaderVersion", config.syncVersions);
+		else if (json.has("sync-loader-version")) config.syncVersions = bool(json, "sync-loader-version", config.syncVersions);
 		for (String key : DROPPED_CLIENT) if (json.has(key)) LOGGER.info("Dropping obsolete client config key {}", key);
 		return config;
 	}
@@ -67,10 +67,10 @@ public final class HumanConfigMigration {
 	private static ServerConfigJsons.ServerConfigFieldsV3 mapV4Server(JsonObject json, ServerConfigJsons.ServerConfigFieldsV3 config) {
 		String name = string(json.get("modpackName"));
 		if (name != null) config.modpack.name = name;
-		if (json.has("requireAutoModpackOnClient")) config.requireModpack = json.get("requireAutoModpackOnClient").getAsBoolean();
+		config.requireModpack = bool(json, "requireAutoModpackOnClient", config.requireModpack);
 		String address = string(json.get("addressToSend"));
 		if (address != null) config.advertisedEndpointHost = address;
-		if (json.has("portToSend") && json.get("portToSend").isJsonPrimitive()) config.advertisedEndpointPort = json.get("portToSend").getAsInt();
+		config.advertisedEndpointPort = integer(json, "portToSend", config.advertisedEndpointPort);
 		config.connectionMode = mapV4ConnectionMode(json, config.bindPort);
 		ServerConfigJsons.GroupDeclaration main = config.modpack.groups.computeIfAbsent("main", ignored -> new ServerConfigJsons.GroupDeclaration());
 		main.selection = GroupSelectionMode.REQUIRED;
@@ -78,7 +78,7 @@ public final class HumanConfigMigration {
 		if (synced != null) main.fromServer = stripLeadingSlashes(synced);
 		List<String> editable = stringList(json.get("allowEditsInFiles"));
 		if (editable != null) config.modpack.editable = stripLeadingSlashes(editable);
-		boolean skipJunk = json.has("autoExcludeUnnecessaryFiles") && !json.get("autoExcludeUnnecessaryFiles").getAsBoolean();
+		boolean skipJunk = !bool(json, "autoExcludeUnnecessaryFiles", true);
 		config.modpack.exclude = skipJunk ? new LinkedHashSet<>() : new LinkedHashSet<>(ServerConfigJsons.FACTORY_JUNK_EXCLUDE);
 		logDropped(json, DROPPED_SERVER);
 		return config;
@@ -89,14 +89,14 @@ public final class HumanConfigMigration {
 			ModpackConnectionMode existing = connectionMode(json);
 			return existing == null ? ModpackConnectionMode.HOLEPUNCH : existing;
 		}
-		boolean requireMagic = json.get("requireMagicPackets").getAsBoolean();
+		boolean requireMagic = bool(json, "requireMagicPackets", false);
 		if (!requireMagic && bindPort != -1) return ModpackConnectionMode.HTTP;
 		return ModpackConnectionMode.HOLEPUNCH;
 	}
 
 	private static ServerConfigJsons.ServerConfigFieldsV3 mapV5Server(JsonObject json, ServerConfigJsons.ServerConfigFieldsV3 config) {
 		if (json.has("syncLoaderVersion") && !json.has("advertiseVersionsToSync") && !json.has("advertise-versions-to-sync"))
-			config.advertiseVersionsToSync = json.get("syncLoaderVersion").getAsBoolean();
+			config.advertiseVersionsToSync = bool(json, "syncLoaderVersion", config.advertiseVersionsToSync);
 		if (json.has("modpackName") && (config.modpack.name == null || config.modpack.name.isEmpty())) {
 			String leftover = string(json.get("modpackName"));
 			if (leftover != null) config.modpack.name = leftover;
@@ -205,6 +205,20 @@ public final class HumanConfigMigration {
 	private static <E extends Enum<E>> E enumValue(JsonElement element, Class<E> type, String what) {
 		if (!element.isJsonPrimitive()) throw new ConfigTools.ConfigParseException(what + " must be a string value, got " + element);
 		return ConfigTools.enumConstant(type, element.getAsString());
+	}
+
+	private static boolean bool(JsonObject json, String key, boolean fallback) throws ConfigTools.ConfigParseException {
+		JsonElement element = json.get(key);
+		if (element == null || element.isJsonNull()) return fallback;
+		if (element.isJsonPrimitive() && element.getAsJsonPrimitive().isBoolean()) return element.getAsBoolean();
+		throw new ConfigTools.ConfigParseException(key + " must be a boolean, got " + element);
+	}
+
+	private static int integer(JsonObject json, String key, int fallback) throws ConfigTools.ConfigParseException {
+		JsonElement element = json.get(key);
+		if (element == null || element.isJsonNull()) return fallback;
+		if (element.isJsonPrimitive() && element.getAsJsonPrimitive().isNumber()) return element.getAsInt();
+		throw new ConfigTools.ConfigParseException(key + " must be an integer, got " + element);
 	}
 
 	private static Set<String> stripLeadingSlashes(List<String> rules) {

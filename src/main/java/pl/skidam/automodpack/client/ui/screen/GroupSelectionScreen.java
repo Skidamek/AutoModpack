@@ -149,12 +149,12 @@ public class GroupSelectionScreen extends VersionedScreen {
 		return new GroupSelectionScreen(parent, manifest, session);
 	}
 
-	static GroupSelectionScreen forInstalled(Screen parent, InstalledModpackController controller, PackDocument record) {
+	static GroupSelectionScreen forInstalled(Screen parent, InstalledModpackController controller, PackDocument record, SelectionIntent savedSelection, String origin) {
 		Objects.requireNonNull(controller, "controller");
 		Objects.requireNonNull(record, "record");
 		GroupManifest manifest = record.manifest();
-		Session session = new SessionData("automodpack.selection.save", false, "automodpack.selection.noChanges", controller.savedSelection(manifest.modpackId()),
-				controller.originFor(manifest.modpackId()), () -> false, () -> null, (intent, release) -> controller.switchSelection(record, intent, manifest.modpackName(), release), null);
+		Session session = new SessionData("automodpack.selection.save", false, "automodpack.selection.noChanges", savedSelection, origin, () -> false, () -> null,
+				(intent, release) -> controller.switchSelection(record, intent, manifest.modpackName(), release), null);
 		return new GroupSelectionScreen(parent, manifest, session);
 	}
 

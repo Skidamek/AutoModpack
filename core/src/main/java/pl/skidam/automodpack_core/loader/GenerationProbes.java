@@ -18,7 +18,7 @@ public final class GenerationProbes {
 	public static final boolean MODLAUNCHER_PRESENT = present("cpw.mods.modlauncher.api.ITransformationService");
 	public static final boolean FORGE_PRESENT = present("net.minecraftforge.fml.loading.FMLLoader");
 	public static final boolean NEOFORGE_PRESENT = present("net.neoforged.fml.loading.FMLLoader");
-	/** Legacy Forge 1.19+ (fml47); 1.18.2 (fml40) predates the IDependencyLocator SPI. */
+	/** Legacy Forge 1.19+; 1.18.2 (fml40) predates the IDependencyLocator SPI. */
 	public static final boolean FORGE_FML47 = FORGE_PRESENT && present("net.minecraftforge.forgespi.locating.IDependencyLocator");
 	public static final boolean FORGE_FML40 = FORGE_PRESENT && !FORGE_FML47;
 	/** NeoForge 1.21.x (fml4), the last ModLauncher-era generation. */

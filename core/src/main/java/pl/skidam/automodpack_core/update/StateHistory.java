@@ -533,7 +533,11 @@ public final class StateHistory {
 			throw new IOException("A modpack update is still pending; finish it or restart the game before changing the instance timeline");
 	}
 
+	/** Pins the tree's hashes in this instance's ownership receipt first, so another instance's collection cannot delete a blob between its copy and the timeline append. */
 	private static void acquireTreeBlobs(ClientStorage storage, InstanceTree tree, FileCache cache) throws IOException {
+		Set<String> hashes = new HashSet<>();
+		for (TrackedFile file : tree.files()) hashes.add(file.sha1());
+		ClientObjectStore.publishOwnership(storage, hashes);
 		for (TrackedFile file : tree.files()) {
 			Path object = storage.objectFile(file.sha1());
 			if (FileIntegrity.matchesNamed(object, file.size(), file.sha1(), cache)) continue;

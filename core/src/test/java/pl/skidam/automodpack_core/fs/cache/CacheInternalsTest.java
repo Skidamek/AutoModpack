@@ -507,6 +507,30 @@ class CacheInternalsTest {
 	}
 
 	@Test
+	void aFailedFlushKeepsPendingRemoves() throws Exception {
+		Path cacheFile = temporaryDirectory.resolve("failed-flush-cache.bin");
+		try (TestCache cache = TestCache.open(cacheFile)) {
+			cache.writeRecord("alpha", "alpha");
+			cache.writeRecord("beta", "beta");
+			cache.flush();
+			cache.removeRecord("alpha");
+			Files.delete(cacheFile);
+			Files.createDirectory(cacheFile);
+			cache.flush();
+			assertTrue(Files.isDirectory(cacheFile), "a directory target must refuse the cache write");
+			Files.delete(cacheFile);
+			cache.flush();
+		}
+		assertTrue(Files.isRegularFile(cacheFile), "the restored pending remove must be flushed once the target is writable");
+		Path restarted = temporaryDirectory.resolve("failed-flush-restarted.bin");
+		Files.copy(cacheFile, restarted);
+		try (TestCache cache = TestCache.open(restarted)) {
+			assertNull(cache.readRecord("alpha"), "the pending remove must survive the failed flush");
+			assertEquals("beta", cache.readRecord("beta"));
+		}
+	}
+
+	@Test
 	void binaryRecordCachePrunesUsedDaysAndKeepsThePendingDayWhenFlushMerges() throws Exception {
 		Path cacheFile = temporaryDirectory.resolve("cache.bin");
 		try (TestCache cache = TestCache.open(cacheFile)) {

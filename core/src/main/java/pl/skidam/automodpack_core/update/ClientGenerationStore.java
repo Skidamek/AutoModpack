@@ -539,7 +539,6 @@ public final class ClientGenerationStore {
 		if (Files.exists(storage.transactionFile(), LinkOption.NOFOLLOW_LINKS)) throw new IOException("Cannot forget a modpack while an update transaction is active");
 		ClientStorageJsons.ClientGenerationStateFields activeState = storage.readActiveState();
 		if (activeState != null && normalizedModpackId.equals(activeState.modpackId)) throw new IOException("Cannot forget the active modpack");
-		storage.selections().remove(normalizedModpackId);
 		RelayConsent.setRelayed(storage, normalizedModpackId, false);
 		if (storage.stateFiles().read().compactionReceipts.containsKey(normalizedModpackId)) {
 			storage.stateFiles().update(state -> state.compactionReceipts.remove(normalizedModpackId));
@@ -547,6 +546,7 @@ public final class ClientGenerationStore {
 		storage.clearOverlay(normalizedModpackId);
 		if (!StateHistory.referencedModpackIdsLocked(storage).contains(normalizedModpackId)) FileTrees.delete(storage.historyPackDirectory(normalizedModpackId));
 		FileTrees.delete(storage.connectionFile(normalizedModpackId).getParent());
+		storage.selections().remove(normalizedModpackId);
 		ClientObjectStore.pruneUnreachableObjects(storage);
 	}
 
@@ -878,8 +878,9 @@ public final class ClientGenerationStore {
 		} catch (IOException failed) {
 			try {
 				Files.deleteIfExists(temporary);
-			} catch (IOException ignored) {
+			} catch (IOException deleteFailure) {
 				// The temporary of a failed replace stays as evidence; the file itself is untouched.
+				LOGGER.warn("Could not delete the failed replace temporary {}", temporary, deleteFailure);
 			}
 			return failed;
 		}

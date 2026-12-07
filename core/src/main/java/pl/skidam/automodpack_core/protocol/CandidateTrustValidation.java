@@ -108,7 +108,10 @@ public final class CandidateTrustValidation {
 			return CompletableFuture.completedFuture(null);
 		}
 
-		if (trustManager.isPinMatched(candidate.socket())) return CompletableFuture.completedFuture(null);
+		if (trustManager.isPinMatched(candidate.socket())) {
+			trustManager.forget(candidate.socket());
+			return CompletableFuture.completedFuture(null);
+		}
 
 		X509Certificate certificate = trustManager.getDeferredCertificate(candidate.socket());
 

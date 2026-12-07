@@ -37,11 +37,10 @@ import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.protocol.CertificateTrustCancelledException;
 import pl.skidam.automodpack_core.protocol.DocumentFetch;
 import pl.skidam.automodpack_core.protocol.DownloadClient;
-import pl.skidam.automodpack_core.protocol.MissingObjectException;
+import pl.skidam.automodpack_core.protocol.HttpStatusException;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.protocol.PackTransport.DocumentConditional;
-import pl.skidam.automodpack_core.protocol.UnauthorizedException;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
@@ -247,7 +246,8 @@ public final class ManifestFetcher {
 			}
 		}
 		boolean laneLoss = cause instanceof IOException && !(cause instanceof ConnectException) && !(cause instanceof UnknownHostException)
-				&& !(cause instanceof NoRouteToHostException) && !(cause instanceof UnauthorizedException) && !(cause instanceof MissingObjectException);
+				&& !(cause instanceof NoRouteToHostException) && HttpStatusException.verdictOf(cause) != HttpStatusException.Verdict.UNAUTHORIZED
+				&& HttpStatusException.verdictOf(cause) != HttpStatusException.Verdict.MISSING;
 		return new Failure(unreachable, laneLoss);
 	}
 

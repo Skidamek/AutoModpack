@@ -104,7 +104,7 @@ public class AudioManager {
 			stopped = true;
 			Thread thread = this.thread;
 			if (thread != null && thread != Thread.currentThread()) {
-				thread.interrupt();
+				// No interrupt: see WaitingMusic.Session#kind. Every wait in this loop polls the flag within 100 ms.
 				try {
 					thread.join(1000);
 				} catch (InterruptedException e) {
@@ -129,16 +129,16 @@ public class AudioManager {
 			WaitingMusic.Session session = WaitingMusic.current();
 			WaitingMusic.Kind kind;
 			try {
-				kind = session == null ? WaitingMusic.Kind.BUNDLED : session.kind();
+				kind = session == null ? WaitingMusic.Kind.BUNDLED : session.kind(() -> stopped);
 			} catch (InterruptedException e) {
 				Thread.currentThread().interrupt();
 				return;
 			}
-			if (stopped) return;
+			if (kind == null || stopped) return;
 			Path custom = kind == WaitingMusic.Kind.LOOP ? session.loopFile() : null;
 			boolean playedCustom = false;
 			if (kind == WaitingMusic.Kind.STREAM) {
-				try (AudioStream stream = openStream(session.audio())) {
+				try (AudioStream stream = openStream(session.audio(() -> stopped))) {
 					byte[] preroll = readPreroll(stream);
 					if (preroll.length == 0) throw new IOException("The custom waiting music decoded to no audio");
 					playedCustom = true;

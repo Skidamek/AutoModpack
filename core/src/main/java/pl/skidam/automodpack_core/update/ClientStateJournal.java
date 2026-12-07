@@ -343,14 +343,16 @@ public final class ClientStateJournal {
 		public void close() {
 			try {
 				closeWriter();
-			} catch (IOException ignored) {
+			} catch (IOException closeFailure) {
 				// The caller's failure is the one worth reporting; an unclosed temporary is deleted below.
+				LOGGER.warn("Could not close the rc.7 timeline rewrite temporary", closeFailure);
 			}
 			if (temporary == null) return;
 			try {
 				Files.deleteIfExists(temporary);
-			} catch (IOException ignored) {
+			} catch (IOException deleteFailure) {
 				// A leftover temporary carries the swept suffix; it must not hide the rewrite failure.
+				LOGGER.warn("Could not delete the rc.7 timeline rewrite temporary {}", temporary, deleteFailure);
 			}
 			temporary = null;
 		}

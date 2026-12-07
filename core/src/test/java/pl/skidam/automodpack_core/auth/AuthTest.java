@@ -3,6 +3,7 @@ package pl.skidam.automodpack_core.auth;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
@@ -31,6 +32,8 @@ import org.junit.jupiter.api.io.TempDir;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
+import pl.skidam.automodpack_core.client.ConnectionStore;
+import pl.skidam.automodpack_core.client.OriginTrustStore;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
@@ -408,15 +411,28 @@ class AuthTest {
 	}
 
 	@Test
-	void aPersistedRemovedConnectionModeIsSetAsideAndReadsAsAbsent(@TempDir Path temporaryDirectory) throws Exception {
+	void aCorruptKnownHostsFileRefusesInsteadOfReadingEmpty(@TempDir Path temporaryDirectory) throws Exception {
+		ClientStorage storage = storage(temporaryDirectory);
+		Path knownHosts = storage.knownHostsFile();
+		Files.createDirectories(knownHosts.getParent());
+		byte[] garbage = "{not json".getBytes(StandardCharsets.UTF_8);
+		Files.write(knownHosts, garbage);
+		assertThrows(IOException.class, () -> OriginTrustStore.get(storage, AddressHelpers.parseOrigin("play.example.com")));
+		assertArrayEquals(garbage, Files.readAllBytes(knownHosts));
+	}
+
+	@Test
+	void aPersistedRemovedConnectionModeRefusesInsteadOfReadingAsAbsent(@TempDir Path temporaryDirectory) throws Exception {
 		ClientStorage storage = storage(temporaryDirectory);
 		Path record = storage.connectionFile("pack111");
 		Files.createDirectories(record.getParent());
-		Files.writeString(record, "{\"connection\": {\"origin\": \"creative.example.com\", \"endpoint\": \"downloads.example.com:25564\", \"connectionMode\": \"DIRECT\"}}\n", StandardCharsets.UTF_8);
-		assertNull(ConnectionStore.getConnection(storage, "pack111"));
-		assertFalse(Files.exists(record));
+		byte[] original = "{\"connection\": {\"origin\": \"creative.example.com\", \"endpoint\": \"downloads.example.com:25564\", \"connectionMode\": \"DIRECT\"}}\n"
+				.getBytes(StandardCharsets.UTF_8);
+		Files.write(record, original);
+		assertThrows(IOException.class, () -> ConnectionStore.getConnection(storage, "pack111"));
+		assertArrayEquals(original, Files.readAllBytes(record));
 		try (var evidence = Files.list(record.getParent())) {
-			assertTrue(evidence.anyMatch(file -> file.getFileName().toString().startsWith("connection.json.corrupt-")));
+			assertFalse(evidence.anyMatch(file -> file.getFileName().toString().startsWith("connection.json.corrupt-")));
 		}
 	}
 

@@ -20,8 +20,10 @@ import pl.skidam.automodpack_core.loader.ServiceJarIndex;
  * chained onto one flat {@code URLClassLoader} lineage that {@code FMLLoader} owns and grows via
  * {@code appendLoader}. Hosting happens in {@link EarlyServiceBootstrapper}, before
  * {@code ModDiscoverer} enumerates locators and readers, so those implementations load natively.
- * Bootstrappers of hosted jars are invoked from the bootstrapper because FML's own
- * bootstrapper pass has already started (or, for EarlyBootstrapper, already finished) when we append. {@code FMLLoader.buildTransformingLoader()}
+ * FML enumerates each bootstrapper kind once. Hosted EarlyBootstrappers are always run by us, because
+ * that pass is already enumerated. Hosted GraphicsBootstrappers are replayed only when hosting ran inside
+ * the graphics pass (before FML 12.0.10); from 12.0.10 FML's later graphics pass finds them itself.
+ * {@code FMLLoader.buildTransformingLoader()}
  * later does {@code gameLoader.setFallbackClassLoader(currentClassLoader)}, so game code resolves
  * these jars through that fallback with no {@code addReads} bridge.
  */

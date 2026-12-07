@@ -23,8 +23,6 @@ import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.storage.GameDirectory;
-import pl.skidam.automodpack_core.update.ClientStorage;
-import pl.skidam.automodpack_core.update.RelayConsent;
 
 /** What this instance hosts to players joining its worlds; never an installed pack, so it lives on its own card. */
 public final class HostingScreen extends VersionedScreen {
@@ -32,6 +30,7 @@ public final class HostingScreen extends VersionedScreen {
 	private static final int SHORT_TOKEN = 12;
 
 	private final Screen parent;
+	private final InstalledModpackController controller = new InstalledModpackController();
 	private HostCommands.Overview overview;
 	/** The active pack and whether this instance relays it, read with the overview; empty until it loads. */
 	private String activeModpackId = "";
@@ -86,7 +85,7 @@ public final class HostingScreen extends VersionedScreen {
 		loading = true;
 		rebuild();
 		task(() -> {
-			RelayConsent.setRelayed(ClientStorage.current(), modpackId, allow);
+			controller.setRelayed(modpackId, allow);
 			Common.refreshClientHost();
 			return read();
 		}, this::loaded, this::fail);
@@ -139,11 +138,8 @@ public final class HostingScreen extends VersionedScreen {
 
 	private HostingState read() throws Exception {
 		HostCommands.Overview loaded = HostCommands.readOverview(GameDirectory.current());
-		ClientStorage storage = ClientStorage.current();
-		var active = storage.readActiveState();
-		String modpackId = active == null || active.modpackId == null ? "" : active.modpackId;
-		boolean relaying = !modpackId.isEmpty() && RelayConsent.isRelayed(storage, modpackId);
-		return new HostingState(loaded, modpackId, relaying);
+		InstalledModpackController.RelayState relay = controller.relayState();
+		return new HostingState(loaded, relay.modpackId(), relay.relayed());
 	}
 
 	private void loaded(HostingState state) {

@@ -22,7 +22,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.protocol.DocumentFetch;
 import pl.skidam.automodpack_core.protocol.DownloadClient;
-import pl.skidam.automodpack_core.protocol.MissingObjectException;
+import pl.skidam.automodpack_core.protocol.HttpStatusException;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
@@ -71,19 +71,19 @@ class WaitingMusicTest {
 		FakeTransport transport = new FakeTransport(TRACK);
 		transport.hold();
 		WaitingMusic.Session session = WaitingMusic.start(transport, storage, TRACK_SHA1);
-		assertEquals(WaitingMusic.Kind.STREAM, session.kind());
+		assertEquals(WaitingMusic.Kind.STREAM, session.kind(() -> false));
 		transport.release();
-		assertArrayEquals(TRACK, session.audio().readAllBytes());
+		assertArrayEquals(TRACK, session.audio(() -> false).readAllBytes());
 		transport.awaitDone();
 		awaitObject(storage, TRACK_SHA1, true);
 		assertEquals(object(storage, TRACK_SHA1), session.loopFile(), "a finished stream loops the stored object");
-		assertEquals(WaitingMusic.Kind.LOOP, session.kind(), "once the object is stored the same session must loop it, not reopen the consumed stream");
+		assertEquals(WaitingMusic.Kind.LOOP, session.kind(() -> false), "once the object is stored the same session must loop it, not reopen the consumed stream");
 		assertEquals(StoragePaths.WAITING_MUSIC_MAX_BYTES, transport.lastLimit, "the fetch carries the waiting-track guardrail");
 		WaitingMusic.endRun();
 
 		FakeTransport quiet = new FakeTransport(TRACK);
 		WaitingMusic.Session again = WaitingMusic.start(quiet, storage, TRACK_SHA1);
-		assertEquals(WaitingMusic.Kind.LOOP, again.kind());
+		assertEquals(WaitingMusic.Kind.LOOP, again.kind(() -> false));
 		assertEquals(object(storage, TRACK_SHA1), again.loopFile());
 		quiet.awaitIdle();
 		assertEquals(0, quiet.fetches.get(), "a hash hit must not touch the wire");
@@ -101,7 +101,7 @@ class WaitingMusicTest {
 
 		FakeTransport withdrawn = new FakeTransport(TRACK);
 		WaitingMusic.Session session = WaitingMusic.start(withdrawn, storage, "");
-		assertEquals(WaitingMusic.Kind.BUNDLED, session.kind());
+		assertEquals(WaitingMusic.Kind.BUNDLED, session.kind(() -> false));
 		withdrawn.awaitIdle();
 		assertEquals(0, withdrawn.fetches.get());
 		awaitObject(storage, TRACK_SHA1, true);
@@ -119,9 +119,9 @@ class WaitingMusicTest {
 		FakeTransport changed = new FakeTransport(NEW_TRACK);
 		changed.hold();
 		WaitingMusic.Session session = WaitingMusic.start(changed, storage, NEW_TRACK_SHA1);
-		assertEquals(WaitingMusic.Kind.STREAM, session.kind());
+		assertEquals(WaitingMusic.Kind.STREAM, session.kind(() -> false));
 		changed.release();
-		assertArrayEquals(NEW_TRACK, session.audio().readAllBytes());
+		assertArrayEquals(NEW_TRACK, session.audio(() -> false).readAllBytes());
 		changed.awaitDone();
 		awaitObject(storage, NEW_TRACK_SHA1, true);
 		assertTrue(Files.exists(object(storage, TRACK_SHA1)), "the previous pack's object stays in CAS");
@@ -141,7 +141,7 @@ class WaitingMusicTest {
 		missing.serverHasTrack = false;
 		WaitingMusic.Session session = WaitingMusic.start(missing, storage, NEW_TRACK_SHA1);
 		missing.awaitDone();
-		assertEquals(WaitingMusic.Kind.BUNDLED, session.kind());
+		assertEquals(WaitingMusic.Kind.BUNDLED, session.kind(() -> false));
 		awaitObject(storage, TRACK_SHA1, true);
 		awaitObject(storage, NEW_TRACK_SHA1, false);
 		WaitingMusic.endRun();
@@ -169,12 +169,12 @@ class WaitingMusicTest {
 		WaitingMusic.endRun();
 
 		WaitingMusic.Session cached = WaitingMusic.bundled(storage, TRACK_SHA1);
-		assertEquals(WaitingMusic.Kind.LOOP, cached.kind());
+		assertEquals(WaitingMusic.Kind.LOOP, cached.kind(() -> false));
 		assertEquals(object(storage, TRACK_SHA1), cached.loopFile());
 		WaitingMusic.endRun();
 
 		WaitingMusic.Session missing = WaitingMusic.bundled(storage, NEW_TRACK_SHA1);
-		assertEquals(WaitingMusic.Kind.BUNDLED, missing.kind());
+		assertEquals(WaitingMusic.Kind.BUNDLED, missing.kind(() -> false));
 		assertNull(missing.loopFile());
 	}
 
@@ -232,7 +232,7 @@ class WaitingMusicTest {
 			fetches.incrementAndGet();
 			if (!serverHasTrack) {
 				done = true;
-				return CompletableFuture.failedFuture(new MissingObjectException());
+				return CompletableFuture.failedFuture(HttpStatusException.of(404, false, -1));
 			}
 			byte[] served = corrupt ? "not-the-advertised-bytes".getBytes(StandardCharsets.UTF_8) : track;
 			return CompletableFuture.runAsync(() -> {

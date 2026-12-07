@@ -18,7 +18,7 @@ import net.minecraftforge.forgespi.locating.IModFile;
 import net.minecraftforge.forgespi.locating.IModLocator;
 
 import pl.skidam.automodpack_core.env.Environment;
-import pl.skidam.automodpack_loader_core_forge.mods.ModpackLoader;
+import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_loader_core_modlauncher.EarlyServiceBridgePlugin;
 import pl.skidam.automodpack_loader_core_modlauncher.ModLauncherEarlyServiceBridge;
 
@@ -70,8 +70,8 @@ public final class EarlyServiceLayer {
 	 * Builds one shared child SERVICE layer for every eligible modpack-folder early-service jar,
 	 * registers it, instantiates each jar's declared {@code ITransformationService}(s) (forwarded
 	 * lazily by {@link AutoModpackTransformationService}), and replays each jar's candidate/dependency
-	 * locators so their real (inner) mods are discovered. Idempotent - safe to call from every
-	 * {@link EarlyModLocator} invocation.
+	 * locators so their real (inner) mods are discovered. Runs once, from
+	 * AutoModpackTransformationService#onLoad.
 	 */
 	public static void bootstrap() {
 		if (!BOOTSTRAPPED.compareAndSet(false, true)) return;
@@ -83,7 +83,7 @@ public final class EarlyServiceLayer {
 			// Preload owns what this launch loads; host early services only for jars on that list, so a
 			// projection that was skipped (no active state, pinned conflicts, standard-mods duplicates)
 			// is never half-bootstrapped.
-			List<Path> earlyServiceJars = ModpackLoader.modsToLoad.stream()
+			List<Path> earlyServiceJars = LoaderServices.loadPlan().mods().stream()
 					.filter(jar -> ModLauncherEarlyServiceBridge.eligibleForInPlace(jar, ForgeEarlyServiceGeneration.PROFILE)).toList();
 			if (earlyServiceJars.isEmpty()) return;
 
@@ -91,8 +91,7 @@ public final class EarlyServiceLayer {
 
 			ModuleLayer serviceLayer = EarlyServiceLayer.class.getModule().getLayer();
 			if (serviceLayer == null) {
-				LOGGER.warn("[AutoModpack] Not running on a module layer, cannot bootstrap early services in place");
-				return;
+				throw new IllegalStateException("[AutoModpack] Not running on a module layer, cannot bootstrap early services in place");
 			}
 
 			ModLauncherEarlyServiceBridge.buildChildLayers(earlyServiceJars, serviceLayer, ForgeEarlyServiceGeneration.PROFILE.childLoaderName());
@@ -249,7 +248,7 @@ public final class EarlyServiceLayer {
 		boolean hostedDependencyPass = ModLauncherEarlyServiceBridge.registeredJars().stream()
 				.anyMatch(jar -> !ModLauncherEarlyServiceBridge.serviceImpls(jar, ForgeEarlyServiceGeneration.DEPENDENCY_LOCATOR_SERVICE,
 						ForgeEarlyServiceGeneration.PROFILE).isEmpty());
-		List<IDependencyLocator> locators = pinFirstLocator("dependencyLocatorList", DependencyLocatorDispatcher.class, "dependency locator",
+		List<IDependencyLocator> locators = pinFirstLocator("dependencyLocatorList", AutoModpackDependencyLocator.class, "dependency locator",
 				"[AutoModpack] Could not order FML's dependency locators; refusing to launch with the embedded impl or hosted locators in an unproven position");
 
 		if (hostedDependencyPass && locators.stream().noneMatch(HostedDependencyLocator.class::isInstance)) locators.add(new HostedDependencyLocator());
@@ -265,7 +264,7 @@ public final class EarlyServiceLayer {
 	 * already visited, so no candidate locator is skipped.
 	 */
 	public static void pinLegacyModLocatorFirst() {
-		List<IModLocator> locators = pinFirstLocator("modLocatorList", ModLocatorDispatcher.class, "mod locator",
+		List<IModLocator> locators = pinFirstLocator("modLocatorList", AutoModpackModLocator.class, "mod locator",
 				"[AutoModpack] Could not move the embedded impl mod locator ahead of JarInJar; refusing to launch with its nested MixinExtras unexpanded");
 		LOGGER.debug("[AutoModpack] Embedded impl mod locator pinned first ({} locator(s))", locators.size());
 	}
@@ -290,17 +289,6 @@ public final class EarlyServiceLayer {
 		} catch (Throwable t) {
 			throw new IllegalStateException(failureMessage, t);
 		}
-	}
-
-	/**
-	 * Points the GAME classloader at each in-place early-service jar's child SERVICE layer, wiring
-	 * {@code cpw.mods.cl} parentLoaders/resolvedRoots and JPMS module reads so GAME-layer code (e.g.
-	 * Mixin) can see and load the early-service jar's outer classes/resources.
-	 */
-	public static void bridgeEarlyServicesToGameLayer() {
-		// Every registered jar is one native Forge would exclude from mod discovery (see
-		// eligibleForInPlace), so none of them has a GAME-layer twin to shadow - bridge them all.
-		ModLauncherEarlyServiceBridge.bridgeEarlyServicesToGameLayer(ForgeEarlyServiceGeneration.PROFILE.skipGameBridge());
 	}
 
 	public static boolean isEarlyServiceJar(Path jar) {

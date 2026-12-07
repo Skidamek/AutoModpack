@@ -269,7 +269,7 @@ public final class VerifiedFileTransfer {
 			}
 			// A hard link is the verified source inode, whose size the source check already proved; a post-link size
 			// stat would only tell the same inode about itself.
-			DurableFiles.replace(temporary, target);
+			replaceMaybeProtected(temporary, target, source);
 			published = true;
 			if (immutable) ImmutableFiles.protect(target);
 			finish(request, target, parent, expectedSha1);

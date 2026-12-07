@@ -42,22 +42,16 @@ final class ForgeEarlyServiceGeneration {
 
 	private static final Logger LOGGER = LogManager.getLogger(ForgeEarlyServiceGeneration.class);
 
-	// Volatile, not a static final: computing these reflects into the running loader, so they stay
-	// deferred until the host actually asks, and load this class harmlessly on NeoForge if a shared
-	// service file ever instantiates a class that names only ARGUMENT_PREFIX.
-	private static volatile Set<String> cachedNativeExclusionServices;
-	private static volatile Set<String> cachedHandledServices;
+	// The services the running Forge's ModDirTransformerDiscoverer claims for the SERVICE layer, read from its SERVICES
+	// field (1.19.2+; 1.18.2 hardcodes the check, hence the fallback in computeNativeExclusionServices).
+	private static final Set<String> NATIVE_EXCLUSION_SERVICES = computeNativeExclusionServices();
 
-	// Services the running Forge's own ModDirTransformerDiscoverer scans for - a mods/-dir jar
-	// shipping any of these is claimed for the SERVICE layer and excluded from mod discovery by
-	// ModsFolderLocator, even with a root mods.toml. Read from the loader's own SERVICES field
-	// (1.20.1+; 1.18.2 hardcodes the check instead, hence the fallback) so it's exact per version.
-	private static Set<String> nativeExclusionServices() {
-		Set<String> services = cachedNativeExclusionServices;
-		if (services != null) return services;
-		services = computeNativeExclusionServices();
-		cachedNativeExclusionServices = services;
-		return services;
+	// Every service this Forge version handles: the natively excluded set, plus IDependencyLocator (run post-discovery) and language providers.
+	private static Set<String> handledServices() {
+		Set<String> services = new HashSet<>(NATIVE_EXCLUSION_SERVICES);
+		services.add(DEPENDENCY_LOCATOR_SERVICE);
+		services.add(LANGUAGE_LOADER_SERVICE);
+		return Set.copyOf(services);
 	}
 
 	private static Set<String> computeNativeExclusionServices() {
@@ -74,9 +68,9 @@ final class ForgeEarlyServiceGeneration {
 				}
 			}
 		} catch (Throwable t) {
-			// Optional probe: the SERVICES field exists on 1.20.1+ only, so its absence on an older
+			// Optional probe: the SERVICES field exists on 1.19.2+ only, so its absence on an older
 			// loader is expected and the built-in list is a correct fallback, not a degraded boot.
-			LOGGER.warn("[AutoModpack] Could not read the loader's early-service list (not present on this version); using the built-in fallback ({}: {})", t.getClass().getName(),
+			LOGGER.warn("[AutoModpack] Could not read the loader's early-service list (not present before 1.19.2); using the built-in fallback ({}: {})", t.getClass().getName(),
 					t.getMessage());
 			excluded.add(CANDIDATE_LOCATOR_SERVICE);
 			excluded.add(TRANSFORMATION_SERVICE);
@@ -84,25 +78,12 @@ final class ForgeEarlyServiceGeneration {
 		return Set.copyOf(excluded);
 	}
 
-	// Every service this Forge version actually handles: the natively-excluded set above, plus
-	// IDependencyLocator (run post-discovery) and language providers.
-	private static Set<String> resolvedHandledServices() {
-		Set<String> services = cachedHandledServices;
-		if (services != null) return services;
-		Set<String> computed = new HashSet<>(nativeExclusionServices());
-		computed.add(DEPENDENCY_LOCATOR_SERVICE);
-		computed.add(LANGUAGE_LOADER_SERVICE);
-		services = Set.copyOf(computed);
-		cachedHandledServices = services;
-		return services;
-	}
-
-	static final EarlyServiceProfile PROFILE = new EarlyServiceProfile(TRANSFORMATION_SERVICE, resolvedHandledServices(), ACTIVELY_RUN_SERVICES, HANDLEABLE_SERVICES,
+	static final EarlyServiceProfile PROFILE = new EarlyServiceProfile(TRANSFORMATION_SERVICE, handledServices(), ACTIVELY_RUN_SERVICES, HANDLEABLE_SERVICES,
 			"AutoModpack Early Services", null, ForgeEarlyServiceGeneration::nativelyServiceClaimed, jar -> false);
 
 	private static boolean nativelyServiceClaimed(ServiceJarIndex.Facts<?> facts) {
 		for (String service : facts.serviceImpls().keySet()) {
-			if (nativeExclusionServices().contains(service)) return true;
+			if (NATIVE_EXCLUSION_SERVICES.contains(service)) return true;
 		}
 		return false;
 	}

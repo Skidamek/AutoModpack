@@ -18,12 +18,12 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerLoginPacketListenerImpl;
 
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
-import pl.skidam.automodpack.init.Common;
 import pl.skidam.automodpack.mixin.core.ServerLoginNetworkHandlerAccessor;
 import pl.skidam.automodpack.modpack.GameHelpers;
 import pl.skidam.automodpack.networking.LoginChannel;
 import pl.skidam.automodpack.networking.content.HandshakePacket;
 import pl.skidam.automodpack.networking.content.LoginUpdateResponse;
+import pl.skidam.automodpack.networking.server.ModdedClientFlag;
 import pl.skidam.automodpack.networking.server.ServerLoginNetworkAddon;
 import pl.skidam.automodpack_core.auth.Secrets;
 import pl.skidam.automodpack_core.auth.SecretsStore;
@@ -115,10 +115,10 @@ public class ConnectS2CPacket {
 				return;
 			}
 
-			Common.players.put(playerName, true);
+			markModded(handler, true);
 
 			if (buf.readableBytes() == 0) {
-				Common.players.put(playerName, false);
+				markModded(handler, false);
 				LOGGER.warn("{} never answered the modpack verification query.", playerName);
 				if (ServerConfigStore.current().requireModpack && !nothingToServeHere()) disconnect(handler, VersionedText.literal("[AutoModpack] Install/Update modpack to join"));
 				return;
@@ -172,7 +172,7 @@ public class ConnectS2CPacket {
 			String playerName = GameHelpers.getPlayerName(profile);
 
 			if (!understood) {
-				Common.players.put(playerName, false);
+				markModded(handler, false);
 				if (ServerConfigStore.current().validateSecrets) {
 					SecretsStore.removeHostSecret(GameHelpers.getPlayerUUID(profile).toString());
 				}
@@ -181,7 +181,7 @@ public class ConnectS2CPacket {
 				return;
 			}
 
-			Common.players.put(playerName, true);
+			markModded(handler, true);
 			disconnect(handler, versionMismatchReason());
 		} catch (Exception e) {
 			LOGGER.error("Error while handling legacy AutoModpack handshake", e);
@@ -224,6 +224,10 @@ public class ConnectS2CPacket {
 		for (ModPlatform type : ModPlatform.values())
 			if (type.name().toLowerCase(Locale.ROOT).equals(loader.toLowerCase(Locale.ROOT))) return true;
 		return Environment.current().loader() != null && Environment.current().loader().equalsIgnoreCase(loader);
+	}
+
+	private static void markModded(ServerLoginPacketListenerImpl handler, boolean hasAutoModpack) {
+		((ModdedClientFlag) ((ServerLoginNetworkHandlerAccessor) handler).getConnection()).automodpack$setHasAutoModpack(hasAutoModpack);
 	}
 
 	private static void disconnect(ServerLoginPacketListenerImpl handler, Component reason) {

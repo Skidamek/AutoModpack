@@ -1,21 +1,14 @@
 package pl.skidam.automodpack_loader_core_neoforge_4.mods;
 
-import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Set;
 
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
-
+import pl.skidam.automodpack_core.loader.LoadPlan;
 import pl.skidam.automodpack_core.loader.LoaderServicePaths;
+import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.loader.ModpackLoadRequest;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 
 public class ModpackLoader implements ModpackLoaderService {
-	private static final Logger LOGGER = LogManager.getLogger(ModpackLoader.class);
-
-	public static final List<Path> modsToLoad = new ArrayList<>();
 
 	@Override
 	public Set<String> forceCopyServices() {
@@ -27,10 +20,6 @@ public class ModpackLoader implements ModpackLoaderService {
 
 	@Override
 	public void loadModpack(ModpackLoadRequest request) {
-		try {
-			modsToLoad.addAll(request.modpackMods().stream().map(Path::toAbsolutePath).map(Path::normalize).distinct().sorted().filter(request::isMod).toList());
-		} catch (Exception e) {
-			LOGGER.error("Error while loading modpack", e);
-		}
+		LoaderServices.publishLoadPlan(LoadPlan.select(request, request::isMod));
 	}
 }

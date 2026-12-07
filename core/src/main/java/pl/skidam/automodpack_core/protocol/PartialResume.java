@@ -5,8 +5,12 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HexFormat;
@@ -42,11 +46,11 @@ public final class PartialResume {
 	private PartialResume() {}
 
 	/**
-	 * The Content-Range start of a 206 answer, which must equal the requested offset; a missing header or a start past it
+	 * The Content-Range start of a 2xx answer, which must equal the requested offset; a missing header or a start past it
 	 * means the stored partial is stale and the retry starts from zero, while an unparseable header is a broken peer.
 	 */
-	public static long requireResumeStart(String contentRange, long offset) throws IOException {
-		if (contentRange == null) throw new StaleRangeException();
+	public static long requireResumeStart(int status, String contentRange, long offset) throws IOException {
+		if (contentRange == null) throw HttpStatusException.staleResume(status);
 		String spec = contentRange.trim();
 		int dash = spec.indexOf('-');
 		long start;
@@ -56,7 +60,7 @@ public final class PartialResume {
 		} catch (NumberFormatException e) {
 			throw new IOException("Unparseable Content-Range: " + contentRange);
 		}
-		if (start != offset) throw new StaleRangeException();
+		if (start != offset) throw HttpStatusException.staleResume(status);
 		return start;
 	}
 
@@ -85,12 +89,118 @@ public final class PartialResume {
 		return Math.min(NetUtils.WIRE_CHUNK_BYTES, fileSize - sliceStart);
 	}
 
+	/**
+	 * One listing of an object's slice directory. A tile is whole only at its final name and exact size; its own temp counts
+	 * up to one byte short of whole, so only the rename makes a tile whole. Host temps and held objects never count.
+	 */
+	public static final class Tiles {
+		private final long fileSize;
+		private final long[] present; // by tile index: the bytes on disk under the rule above
+
+		private Tiles(long fileSize, long[] present) {
+			this.fileSize = fileSize;
+			this.present = present;
+		}
+
+		public long present(long tileStart) {
+			return present[(int) (tileStart / NetUtils.WIRE_CHUNK_BYTES)];
+		}
+
+		public boolean whole(long tileStart) {
+			return present(tileStart) == sliceLength(tileStart, fileSize);
+		}
+
+		public long nextByte() {
+			for (int i = 0; i < present.length; i++) {
+				long start = i * (long) NetUtils.WIRE_CHUNK_BYTES;
+				if (present[i] < sliceLength(start, fileSize)) return start + present[i];
+			}
+			return fileSize;
+		}
+
+		public boolean complete() {
+			return nextByte() == fileSize;
+		}
+
+		public List<long[]> remaining() {
+			List<long[]> work = new ArrayList<>();
+			for (int i = 0; i < present.length; i++) {
+				long start = i * (long) NetUtils.WIRE_CHUNK_BYTES;
+				long expected = sliceLength(start, fileSize);
+				if (present[i] < expected) work.add(new long[]{start + present[i], start + expected - 1});
+			}
+			return work;
+		}
+
+		public long presentBytes() {
+			long bytes = 0;
+			for (long tile : present) bytes += tile;
+			return bytes;
+		}
+
+		public long stopBefore(long offset) {
+			for (long start = sliceStart(offset) + NetUtils.WIRE_CHUNK_BYTES; start < fileSize; start += NetUtils.WIRE_CHUNK_BYTES) {
+				if (whole(start)) return start;
+			}
+			return fileSize;
+		}
+	}
+
+	/** Reads the slice directory once; a missing directory is an empty object. Never creates the directory. */
+	public static Tiles scan(Path directory, long fileSize) throws IOException {
+		int count = fileSize <= 0 ? 0 : Math.toIntExact((fileSize - 1) / NetUtils.WIRE_CHUNK_BYTES + 1);
+		long[] present = new long[count];
+		if (count == 0 || !Files.isDirectory(directory)) return new Tiles(fileSize, present);
+		try {
+			Files.walkFileTree(directory, Set.of(), 1, new SimpleFileVisitor<>() {
+				@Override
+				public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
+					if (!attributes.isRegularFile()) return FileVisitResult.CONTINUE;
+					String name = file.getFileName().toString();
+					boolean temp = name.endsWith(DurableFiles.TEMPORARY_SUFFIX);
+					long start = tileStartOf(temp ? name.substring(0, name.length() - DurableFiles.TEMPORARY_SUFFIX.length()) : name, fileSize);
+					if (start < 0) return FileVisitResult.CONTINUE;
+					int index = (int) (start / NetUtils.WIRE_CHUNK_BYTES);
+					long expected = sliceLength(start, fileSize);
+					if (temp) present[index] = Math.max(present[index], Math.min(attributes.size(), expected - 1));
+					else if (attributes.size() == expected) present[index] = expected;
+					else discardWrongTile(file, expected);
+					return FileVisitResult.CONTINUE;
+				}
+
+				@Override
+				public FileVisitResult visitFileFailed(Path file, IOException failure) throws IOException {
+					// A temp renamed or a tile deleted between the listing and its attributes: an undercount, which is safe.
+					if (failure instanceof NoSuchFileException) return FileVisitResult.CONTINUE;
+					throw failure;
+				}
+			});
+		} catch (NoSuchFileException gone) {
+			return new Tiles(fileSize, new long[count]);
+		}
+		return new Tiles(fileSize, present);
+	}
+
+	/** The tile start a slice name stands for, or -1 for any other name (a host temp, a held object, a stray file). */
+	private static long tileStartOf(String name, long fileSize) {
+		if (name.isEmpty() || name.length() > 18) return -1;
+		for (int i = 0; i < name.length(); i++) if (name.charAt(i) < '0' || name.charAt(i) > '9') return -1;
+		long start = Long.parseLong(name);
+		if (!Long.toString(start).equals(name) || start % NetUtils.WIRE_CHUNK_BYTES != 0 || start >= fileSize) return -1;
+		return start;
+	}
+
+	/** A final name of the wrong size is never progress: it is removed so the tile is fetched again. */
+	private static void discardWrongTile(Path tile, long expected) throws IOException {
+		LOGGER.warn("Stored slice {} is not a whole {} byte tile; discarding it", tile.getFileName(), expected);
+		Files.deleteIfExists(tile);
+	}
+
 	/** The whole length when the tile is whole and nothing when it is not; a wrong-sized final name is discarded, never read as progress. */
 	public static long presentLength(Path slice, long expected) throws IOException {
 		if (!Files.isRegularFile(slice)) return 0;
 		if (Files.size(slice) == expected) return expected;
-		LOGGER.warn("Stored slice {} is not a whole {} byte tile; discarding it", slice.getFileName(), expected);
-		Files.deleteIfExists(slice);
+		discardWrongTile(slice, expected);
 		return 0;
 	}
 
@@ -115,40 +225,13 @@ public final class PartialResume {
 		return false;
 	}
 
-	private static void discard(Path temp) {
-		try {
-			Files.deleteIfExists(temp);
-		} catch (IOException ignored) {
-		}
-	}
-
-	/** The bytes of one tile already on disk, whole or still filling. */
-	private static long present(Path directory, long start, long fileSize) throws IOException {
-		long expected = sliceLength(start, fileSize);
-		Path temp = sliceTemp(directory, start);
-		long filling = Files.isRegularFile(temp) ? Math.min(Files.size(temp), expected) : 0;
-		return Math.max(presentLength(sliceFile(directory, start), expected), filling);
-	}
-
 	/** Remaining wire ranges as {@code [absStart, absEnd]} inclusive, lowest tile first, skipping tiles somebody else filled. */
 	public static List<long[]> remaining(Path directory, long fileSize) throws IOException {
-		List<long[]> work = new ArrayList<>();
-		if (fileSize <= 0) return work;
-		Files.createDirectories(directory);
-		for (long start = 0; start < fileSize; start += NetUtils.WIRE_CHUNK_BYTES) {
-			long expected = sliceLength(start, fileSize);
-			long from = present(directory, start, fileSize);
-			if (from < expected) work.add(new long[]{start + from, start + expected - 1});
-		}
-		return work;
+		return scan(directory, fileSize).remaining();
 	}
 
 	public static long presentBytes(Path directory, long fileSize) throws IOException {
-		if (fileSize <= 0 || !Files.isDirectory(directory)) return 0;
-		long bytes = 0;
-		for (long start = 0; start < fileSize; start += NetUtils.WIRE_CHUNK_BYTES)
-			bytes += presentLength(sliceFile(directory, start), sliceLength(start, fileSize));
-		return bytes;
+		return scan(directory, fileSize).presentBytes();
 	}
 
 	public static long remainingBytes(Path stagingRoot, String sha1, long fileSize) throws IOException {
@@ -156,28 +239,12 @@ public final class PartialResume {
 	}
 
 	public static boolean complete(Path directory, long fileSize) throws IOException {
-		return nextByte(directory, fileSize) == fileSize;
-	}
-
-	/** Where a downloader writing from {@code offset} stops: the next whole tile ahead, or the end of the object. */
-	public static long stopBefore(Path directory, long offset, long fileSize) throws IOException {
-		for (long start = sliceStart(offset) + NetUtils.WIRE_CHUNK_BYTES; start < fileSize; start += NetUtils.WIRE_CHUNK_BYTES) {
-			long expected = sliceLength(start, fileSize);
-			if (presentLength(sliceFile(directory, start), expected) >= expected) return start;
-		}
-		return fileSize;
+		return scan(directory, fileSize).complete();
 	}
 
 	/** The first missing object byte, or {@code fileSize} when every tile is present; walks in place instead of building the range list. */
 	public static long nextByte(Path directory, long fileSize) throws IOException {
-		if (fileSize <= 0) return fileSize;
-		Files.createDirectories(directory);
-		for (long start = 0; start < fileSize; start += NetUtils.WIRE_CHUNK_BYTES) {
-			long expected = sliceLength(start, fileSize);
-			long from = present(directory, start, fileSize);
-			if (from < expected) return start + from;
-		}
-		return fileSize;
+		return scan(directory, fileSize).nextByte();
 	}
 
 	/** Stitches the tiles and returns the SHA-1 of exactly the bytes written. */

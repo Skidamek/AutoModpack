@@ -28,11 +28,11 @@ import pl.skidam.automodpack_core.net.DownloadSource;
 import pl.skidam.automodpack_core.platforms.FetchManager;
 import pl.skidam.automodpack_core.protocol.CertificateRejectedException;
 import pl.skidam.automodpack_core.protocol.HostTiles;
+import pl.skidam.automodpack_core.protocol.HttpStatusException;
 import pl.skidam.automodpack_core.protocol.LocalStorageException;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.protocol.PartialResume;
-import pl.skidam.automodpack_core.protocol.StaleRangeException;
 import pl.skidam.automodpack_core.screen.DownloadView;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
@@ -67,10 +67,6 @@ public class DownloadManager implements DownloadView {
 	// Host-routed setup and promotion are local disk/hash work; a small fixed pool saturates it without spawning hundreds
 	// of OS threads on large config/asset waves.
 	private static final int HOST_WORKERS = Math.max(4, Math.min(Runtime.getRuntime().availableProcessors() * 2, 16));
-
-	private static final int HTTP_UNAUTHORIZED = 401;
-	private static final int HTTP_NOT_FOUND = 404;
-	private static final int HTTP_GONE = 410;
 
 	private final ExecutorService downloadExecutor;
 	private final ExecutorService hostExecutor;
@@ -368,28 +364,28 @@ public class DownloadManager implements DownloadView {
 		try {
 			// A request stops at a tile the other side already filled, so one attempt can be several requests.
 			while (true) {
-				long offset = PartialResume.nextByte(partial, task.fileSize);
-				if (offset >= task.fileSize || PartialResume.complete(partial, task.fileSize)) return AttemptOutcome.COMPLETED;
-				httpDownloader.download(source, partial, task.fileSize, offset, sampler.progressHook(), sampler.rateFuseFloor, control);
+				PartialResume.Tiles tiles = PartialResume.scan(partial, task.fileSize);
+				long offset = tiles.nextByte();
+				if (offset >= task.fileSize) return AttemptOutcome.COMPLETED;
+				httpDownloader.download(source, partial, task.fileSize, offset, tiles.stopBefore(offset), sampler.progressHook(), sampler.rateFuseFloor, control);
 			}
 		} catch (HttpFileDownloader.ReroutedAttemptException rerouted) {
 			// A slow domain is not a broken one: this cancel was the rescue's own verdict, charged to nobody.
 			return AttemptOutcome.REROUTED;
 		} catch (IOException e) {
-			task.lastFailureCategory = e instanceof LocalStorageException ? FailureCategory.LOCAL_STORAGE : FailureCategory.REMOTE_SOURCE;
+			task.lastFailureCategory = categoryFor(e);
+			HttpStatusException.Verdict verdict = HttpStatusException.verdictOf(e);
 			if (e instanceof LocalStorageException) {
 				LOGGER.warn("Failed to write temporary CAS object {}", task.sha1, e);
 				ObjectBatch.deletePartial(task);
-			} else if (e instanceof StaleRangeException) {
-				// The partial cannot serve as the resume prefix: worthless, so the next attempt starts clean.
+			} else if (verdict == HttpStatusException.Verdict.STALE_RANGE) {
 				LOGGER.warn("Stored partial for CAS object {} is stale for resume; restarting from zero", task.sha1);
 				ObjectBatch.deletePartial(task);
-			} else if (e instanceof HttpFileDownloader.HttpStatusException status) {
-				if (isDeadLink(status.statusCode())) markDeadLink(task);
-				else if (source.provider() == DownloadSource.Provider.CURSEFORGE && status.statusCode() == HTTP_UNAUTHORIZED) {
-					LOGGER.warn("CurseForge rejected the download API key with HTTP 401; trying the next source");
-					task.domainFailures.merge(task.activeDomain, MAX_DOWNLOAD_ATTEMPTS, Integer::sum);
-				}
+			} else if (verdict == HttpStatusException.Verdict.MISSING) {
+				markDeadLink(task);
+			} else if (verdict == HttpStatusException.Verdict.UNAUTHORIZED && source.provider() == DownloadSource.Provider.CURSEFORGE) {
+				LOGGER.warn("CurseForge rejected the download API key with HTTP 401; trying the next source");
+				task.domainFailures.merge(task.activeDomain, MAX_DOWNLOAD_ATTEMPTS, Integer::sum);
 			} else {
 				LOGGER.debug("Remote source failed for CAS object {}", task.sha1, e);
 			}
@@ -400,10 +396,6 @@ public class DownloadManager implements DownloadView {
 			// Every byte that arrived is real bandwidth data for the path it actually travelled, whatever happened.
 			sampler.flush();
 		}
-	}
-
-	private static boolean isDeadLink(int statusCode) {
-		return statusCode == HTTP_NOT_FOUND || statusCode == HTTP_GONE;
 	}
 
 	private void markDeadLink(QueuedDownload task) {
@@ -450,7 +442,7 @@ public class DownloadManager implements DownloadView {
 				return;
 			}
 			task.lastFailureCategory = categoryFor(failure);
-			if (failure instanceof StaleRangeException || failure instanceof LocalStorageException) {
+			if (HttpStatusException.verdictOf(failure) == HttpStatusException.Verdict.STALE_RANGE || failure instanceof LocalStorageException) {
 				ObjectBatch.deletePartial(task);
 			} else if (task.lastFailureCategory == FailureCategory.REMOTE_SOURCE) {
 				LOGGER.debug("Remote source failed for CAS object {}", sha1, failure);

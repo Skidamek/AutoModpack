@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
@@ -320,6 +321,8 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		assertEquals(2, RESUME_REQUESTS.size());
 		assertNull(RESUME_REQUESTS.get(0).range(), "the first attempt has no partial, so no Range header");
 		assertResumesBehindThePartial(RESUME_REQUESTS.get(1).range(), expected.length * 8 / 10);
+		assertNotNull(RESUME_REQUESTS.get(0).acceptEncoding(), "a whole-object request still offers compression");
+		assertNull(RESUME_REQUESTS.get(1).acceptEncoding(), "a ranged request must not offer compression: the range would cut the encoded body");
 		for (ServedRequest served : RESUME_REQUESTS) assertEquals(NetUtils.userAgent(), served.userAgent(), "downloads carry the User-Agent too");
 	}
 
@@ -361,7 +364,7 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		DownloadSource source = new DownloadSource("http://127.0.0.1:" + server.getAddress().getPort() + "/endless", DownloadSource.Provider.MODRINTH);
 		byte[] full = "the-advertised-object-bytes".getBytes(StandardCharsets.UTF_8);
 		IOException thrown = assertTimeoutPreemptively(Duration.ofSeconds(10),
-				() -> assertThrows(IOException.class, () -> new HttpFileDownloader().download(source, temporaryDirectory.resolve("object-past"), full.length, 0, null, 0, null)));
+				() -> assertThrows(IOException.class, () -> new HttpFileDownloader().download(source, temporaryDirectory.resolve("object-past"), full.length, 0, full.length, null, 0, null)));
 		assertTrue(thrown.getMessage().contains("ran past"), thrown.getMessage());
 	}
 
@@ -370,7 +373,7 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		Path destination = temporaryDirectory.resolve("object-short");
 		DownloadSource source = new DownloadSource("http://127.0.0.1:" + server.getAddress().getPort() + "/short", DownloadSource.Provider.MODRINTH);
 		byte[] full = "the-advertised-object-bytes".getBytes(StandardCharsets.UTF_8);
-		IOException thrown = assertThrows(IOException.class, () -> new HttpFileDownloader().download(source, destination, full.length, 0, null, 0, null));
+		IOException thrown = assertThrows(IOException.class, () -> new HttpFileDownloader().download(source, destination, full.length, 0, full.length, null, 0, null));
 		assertTrue(thrown.getMessage().contains("ended at"), thrown.getMessage());
 		assertFalse(PartialResume.complete(destination, full.length), "the short body must not look complete");
 	}

@@ -14,7 +14,7 @@ import net.neoforged.neoforgespi.locating.ModFileDiscoveryAttributes;
 
 import pl.skidam.automodpack_core.loader.ConnectorFallback;
 import pl.skidam.automodpack_core.loader.GenerationProbes;
-import pl.skidam.automodpack_loader_core_neoforge_4.mods.ModpackLoader;
+import pl.skidam.automodpack_core.loader.LoaderServices;
 
 /**
  * Generation guard and linkage: see {@link GenerationProbes}. ILaunchContext/IDiscoveryPipeline descriptors
@@ -30,10 +30,10 @@ public class EarlyModLocator implements IModFileCandidateLocator {
 		if (!GenerationProbes.NEOFORGE_FML4) return;
 
 		// Preload runs from EarlyServiceBootstrapper's GraphicsBootstrapper phase, before mod
-		// discovery, so ModpackLoader.modsToLoad is already populated by the time we get here.
+		// discovery, so the load plan is already published by the time we get here.
 		List<Path> earlyServiceJars = new ArrayList<>();
 		List<Path> candidatePaths = new ArrayList<>();
-		for (Path path : ModpackLoader.modsToLoad) {
+		for (Path path : LoaderServices.loadPlan().mods()) {
 			// Early-service jars (e.g. Sodium) sit on a child SERVICE layer; their real mod lives
 			// in an inner jar loaded by their own candidate locator, so the outer jar must NOT be
 			// added as a mod here - mirroring how the loader skips SERVICE-layer jars normally.

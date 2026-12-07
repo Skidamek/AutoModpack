@@ -342,24 +342,17 @@ class Connection implements AutoCloseable {
 			request.future.completeExceptionally(new IOException("Object exceeds the " + take.limitBytes() + " byte limit for " + request.originPath));
 			return;
 		}
-		if (head.status() == 503 || head.status() == 429) {
-			// A throttled host's frame is discarded, so only this take fails; Retry-After drives the ladder's wait.
-			discardBody(head);
-			long retryAfterMillis = head.retryAfterSeconds() == null
-					? -1
-					: Math.min(Math.max(head.retryAfterSeconds(), 0), NETWORK_TIMEOUT.toSeconds()) * 1000L;
-			request.future.completeExceptionally(new HostThrottleException(head.status(), retryAfterMillis));
-			return;
-		}
 		if (head.status() != 200 && head.status() != 206) {
 			discardBody(head);
-			throw statusFailure(head, take.offset() > 0 || take.endInclusive() >= 0);
+			boolean rangeSent = take.offset() > 0 || take.endInclusive() >= 0;
+			request.future.completeExceptionally(HttpStatusException.of(head.status(), rangeSent, retryAfterMillis(head)));
+			return;
 		}
 		long sliceBytes = take.endInclusive() >= 0 ? take.endInclusive() - take.offset() + 1 : -1;
 		if (head.status() == 206) {
 			// A 206 must resume exactly at the requested offset; a chunked encoded body has no length by design.
 			if (head.contentLength() == null && !head.chunked()) throw new IOException("HTTP 206 without Content-Length");
-			PartialResume.requireResumeStart(head.contentRange(), take.offset());
+			PartialResume.requireResumeStart(head.status(), head.contentRange(), take.offset());
 		} else if (sliceBytes >= 0) {
 			// A 200 ignoring Range: equal length is acceptable, shorter is broken, longer is the range-ignored
 			// verdict and is drained.
@@ -380,7 +373,7 @@ class Connection implements AutoCloseable {
 			request.future.completeExceptionally(new ObjectSizeMismatchException(head.contentLength(), take.expectedSize(), request.originPath));
 			return;
 		}
-		if (head.status() == 200 && take.offset() > 0 && head.contentRange() != null) PartialResume.requireResumeStart(head.contentRange(), take.offset());
+		if (head.status() == 200 && take.offset() > 0 && head.contentRange() != null) PartialResume.requireResumeStart(head.status(), head.contentRange(), take.offset());
 		long bound = -1;
 		if (take.limitBytes() < 0) {
 			if (take.endInclusive() >= 0) bound = take.endInclusive() - take.offset() + 1;
@@ -395,6 +388,12 @@ class Connection implements AutoCloseable {
 			request.future.completeExceptionally(new IOException("Object exceeds the " + take.limitBytes() + " byte limit for " + request.originPath));
 		else
 			request.future.complete(request.destination);
+	}
+
+	private static long retryAfterMillis(ResponseHead head) {
+		return head.retryAfterSeconds() == null
+				? -1
+				: Math.min(Math.max(head.retryAfterSeconds(), 0), NETWORK_TIMEOUT.toSeconds()) * 1000L;
 	}
 
 	private static String documentHeaders(DocumentConditional conditional) {
@@ -417,7 +416,7 @@ class Connection implements AutoCloseable {
 			return;
 		}
 		discardBody(head);
-		request.future.completeExceptionally(statusFailure(head, false));
+		request.future.completeExceptionally(HttpStatusException.of(head.status(), false, retryAfterMillis(head)));
 	}
 
 	private static boolean isRedirect(ResponseHead head) {
@@ -439,15 +438,6 @@ class Connection implements AutoCloseable {
 		if (target.indexOf('\r') >= 0 || target.indexOf('\n') >= 0 || target.indexOf(' ') >= 0)
 			throw new IOException("Redirect Location carries a CR, LF, or space: " + head.location());
 		return target;
-	}
-
-	private IOException statusFailure(ResponseHead head, boolean ranged) {
-		return switch (head.status()) {
-			case 401 -> new UnauthorizedException();
-			case 404, 410 -> new MissingObjectException();
-			case 416 -> ranged ? new StaleRangeException() : new IOException("HTTP 416 without a sent Range");
-			default -> new IOException("HTTP " + head.status());
-		};
 	}
 
 	private ResponseHead parseResponseHead() throws IOException {

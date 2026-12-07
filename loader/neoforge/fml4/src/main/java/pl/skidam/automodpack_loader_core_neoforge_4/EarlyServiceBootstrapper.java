@@ -14,6 +14,7 @@ import pl.skidam.automodpack_core.Preload;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.loader.EarlyLaunchEnvironment;
 import pl.skidam.automodpack_core.loader.GenerationProbes;
+import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.loader.TargetId;
 import pl.skidam.automodpack_loader_core_modlauncher.EarlyServiceBridgePlugin;
 import pl.skidam.automodpack_loader_core_neoforge_4.loader.LoaderManager;
@@ -38,7 +39,7 @@ public class EarlyServiceBootstrapper implements GraphicsBootstrapper {
 		if (!GenerationProbes.NEOFORGE_FML4) return;
 
 		// FMLLoader.getDist() is unreliable this early, so the dist comes from --launchTarget instead;
-		// an incorrect dist here makes Preload.updateAll() skip populating ModpackLoader.modsToLoad.
+		// an incorrect dist here makes Preload.updateAll() skip publishing the load plan.
 		EarlyLaunchEnvironment.captureFromArguments(arguments, "--fml.neoForgeVersion");
 
 		// TargetId throws when the id cannot be resolved: a launch without a target id must crash,
@@ -59,15 +60,14 @@ public class EarlyServiceBootstrapper implements GraphicsBootstrapper {
 			// Preload owns what this launch loads; host early services only for jars on that list, so a
 			// projection that was skipped (no active state, pinned conflicts, standard-mods duplicates)
 			// is never half-bootstrapped.
-			List<Path> earlyServiceJars = ModpackLoader.modsToLoad.stream().filter(EarlyServiceLayer::eligibleForInPlace).toList();
+			List<Path> earlyServiceJars = LoaderServices.loadPlan().mods().stream().filter(EarlyServiceLayer::eligibleForInPlace).toList();
 			if (earlyServiceJars.isEmpty()) return;
 
 			LOGGER.info("[AutoModpack] Bootstrapping {} early-service mod(s) from the active projection in place", earlyServiceJars.size());
 
 			ModuleLayer serviceLayer = getClass().getModule().getLayer();
 			if (serviceLayer == null) {
-				LOGGER.warn("[AutoModpack] Not running on a module layer, cannot bootstrap early services in place");
-				return;
+				throw new IllegalStateException("[AutoModpack] Not running on a module layer, cannot bootstrap early services in place");
 			}
 
 			EarlyServiceLayer.bootstrapJars(earlyServiceJars, serviceLayer, arguments);

@@ -11,6 +11,7 @@
 - `generate history` - Prints the newest hundred journal entries with sequence number, date, change summary, and patch notes.
 - `generate revert <seq>` - Previews a rollback to journal sequence `<seq>`.
 - `generate revert <seq> confirm [notes <text...>]` - Publishes the selected old state as a new generation.
+- `generate replace-notes [<text...>]` - Replaces the patch notes of the current generation without publishing a new one. Without `<text...>` it reads and clears the same `patch-notes.md` file. Empty notes are refused.
 - `generate storage` - Reports how many bytes the journal and the object store hold.
 - `generate export-http [--all] <directory>` - Writes the URL-contract tree (`head`, `journal`, `objects/<sha1>`) as byte-for-byte copies of the hosted files, ready for any static HTTPS host. Objects Modrinth or CurseForge still serve themselves are left out; `--all` keeps every object in the tree. The command reports what was exported, omitted, and unresolvable. Works in every connection mode and never deletes anything from the directory.
 - `generate storage collect confirm` - Deletes every object the current generation does not serve. Older generations stay listed in the journal but can no longer be restored.

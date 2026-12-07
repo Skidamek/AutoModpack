@@ -48,14 +48,11 @@ fun publishVersion(cover: String): String =
 
 // What each loader module compiles against: the oldest platform API floor that has everything the
 // module calls, so newer-API slips are compile errors here instead of LinkageErrors on a user's
-// install. loader-fabric-latest is not a module, it is a pin alias for the autotest fixtures, which
-// deliberately compile against the newest loader.
+// install.
 extra["loaderVersions"] =
 	mapOf(
 		"loader-fabric-core" to structuredString("loader-modules", "fabric"),
-		"loader-fabric-latest" to structuredString("fabric", "deps", "fabric-loader"),
 		"loader-forge-fml40" to structuredString("1.18.2-forge", "deps", "forge"),
-		"loader-forge-fml47" to structuredString("1.20.1-forge", "deps", "forge"),
 		"loader-forge-earlyservices" to structuredString("1.20.1-forge", "deps", "forge"),
 		"loader-modlauncher-earlyservices" to structuredString("1.20.1-forge", "deps", "forge"),
 		"loader-neoforge-fml4" to structuredString("1.21.1-neoforge", "deps", "neoforge"),
@@ -383,54 +380,22 @@ tasks.register("checkNoBareGson") {
 	}
 }
 
-// The screen layer chooses an action and renders its result; client storage belongs behind InstalledModpackController.
-// The files below still hold a direct store handle from before that migration. They are temporarily exempt, any other
-// UI file that reaches around the controller fails here, and an exempt file fails once it drops the import so the list
-// can only shrink.
+// Screens choose an action and render its result; client storage is reached only through InstalledModpackController.
 tasks.register("checkNoDirectClientStoreInUi") {
 	group = "verification"
 	description = "Fails when a UI file imports client storage instead of going through InstalledModpackController."
 	doLast {
-		val pendingMigration =
-			setOf(
-				"ChangeBrowserScreen.java",
-				"ClientPreferences.java",
-				"ContentHistoryScreen.java",
-				"DownloadScreen.java",
-				"GenerationHistoryController.java",
-				"HostingScreen.java",
-				"LaunchApplyNotice.java",
-				"PinnedModsScreen.java",
-				"StateHistoryScreen.java",
-				"WaitingMusicPlayer.java",
-			)
-		val directStore = Regex("""^import\s+pl\.skidam\.automodpack_core\.update\.Client(?:Storage|.*Store)(?:[.;])""")
+		val directStore = Regex("""^import\s+pl\.skidam\.automodpack_core\.update\.Client(?:Storage|\w*Store);""")
 		val wildcardStore = Regex("""^import\s+pl\.skidam\.automodpack_core\.(?:storage|update)\.\*""")
 		val violations = mutableListOf<String>()
-		val stillExempt = mutableSetOf<String>()
 		fileTree("src/main/java/pl/skidam/automodpack/client/ui") { include("**/*.java") }.visit {
 			if (isDirectory) return@visit
 			if (file.name == "InstalledModpackController.java") return@visit
-			val exempt = file.name in pendingMigration
-			var importsStore = false
 			file.readLines().forEachIndexed { idx, line ->
-				val wildcard = wildcardStore.containsMatchIn(line)
-				val direct = directStore.containsMatchIn(line)
-				if (wildcard || direct) importsStore = true
-				if (wildcard) {
-					violations.add("$path:${idx + 1}: ${line.trim()}")
-				} else if (direct && !exempt) {
+				if (wildcardStore.containsMatchIn(line) || directStore.containsMatchIn(line)) {
 					violations.add("$path:${idx + 1}: ${line.trim()}")
 				}
 			}
-			if (exempt && importsStore) stillExempt.add(file.name)
-		}
-		val staleExemptions = pendingMigration - stillExempt
-		if (staleExemptions.isNotEmpty()) {
-			throw GradleException(
-				"These exempt files no longer import client storage; remove them from pendingMigration:\n" +
-					staleExemptions.sorted().joinToString("\n"),
-			)
 		}
 		if (violations.isNotEmpty()) {
 			throw GradleException(

@@ -66,7 +66,7 @@ final class FileInspection {
 		}
 	}
 
-	private static String getLoader() {
+	static String getLoader() {
 		Environment environment = Environment.installed();
 		return environment == null ? null : environment.loader();
 	}
@@ -312,7 +312,9 @@ final class FileInspection {
 		// ZipInputStream must NOT close the underlying stream if it's a child stream
 		ZipInputStream zis = new ZipInputStream(is);
 		ZipEntry entry;
-		ModMetadata metadata = null;
+		byte[] metadataBytes = null;
+		String metadataName = null;
+		String manifestVersion = null;
 		Map<String, JarFacts> nestedChildren = new HashMap<>();
 
 		try {
@@ -320,16 +322,10 @@ final class FileInspection {
 				String name = entry.getName();
 
 				if (isMetadataFilename(name)) {
-					if (name.endsWith(".toml")) {
-						metadata = parseTomlMetadata(zis.readAllBytes(), name.endsWith("neoforge.mods.toml"));
-					} else {
-						// Prevent reader from closing the ZipInputStream
-						BufferedReader reader = new BufferedReader(new InputStreamReader(new FilterInputStream(zis) {
-							@Override
-							public void close() {}
-						}, StandardCharsets.UTF_8));
-						metadata = parseJsonMetadata(reader);
-					}
+					metadataName = name;
+					metadataBytes = zis.readAllBytes();
+				} else if ("META-INF/MANIFEST.MF".equals(name)) {
+					manifestVersion = new Manifest(new ByteArrayInputStream(zis.readAllBytes())).getMainAttributes().getValue("Implementation-Version");
 				} else if (JarUtils.hasJarExtension(name)) {
 					// Wrap ZIS to protect current stream position
 					JarFacts child = readModFromStream(virtualPath.resolve(name), new FilterInputStream(zis) {
@@ -341,6 +337,15 @@ final class FileInspection {
 			}
 		} catch (IOException e) {
 			LOGGER.debug("Error processing stream for {}", virtualPath);
+		}
+
+		ModMetadata metadata = null;
+		if (metadataBytes != null) {
+			if (metadataName.endsWith(".toml")) {
+				metadata = parseTomlMetadata(metadataBytes, metadataName.endsWith("neoforge.mods.toml"), manifestVersion);
+			} else {
+				metadata = parseJsonMetadata(new BufferedReader(new StringReader(new String(metadataBytes, StandardCharsets.UTF_8))));
+			}
 		}
 
 		if (metadata != null && metadata.modId() != null) {
@@ -361,7 +366,7 @@ final class FileInspection {
 
 		try {
 			if (metaPath.toString().endsWith(".toml")) {
-				return parseTomlMetadata(Files.readAllBytes(metaPath), metaPath.getFileName().toString().equals("neoforge.mods.toml"));
+				return parseTomlMetadata(Files.readAllBytes(metaPath), metaPath.getFileName().toString().equals("neoforge.mods.toml"), manifestVersion(fs));
 			}
 			try (BufferedReader reader = Files.newBufferedReader(metaPath)) {
 				return parseJsonMetadata(reader);
@@ -372,7 +377,18 @@ final class FileInspection {
 		return null;
 	}
 
-	private static ModMetadata parseTomlMetadata(byte[] bytes, boolean neoforgeSemantics) {
+	private static String manifestVersion(FileSystem fs) {
+		Path manifestPath = fs.getPath("META-INF", "MANIFEST.MF");
+		if (Files.notExists(manifestPath)) return null;
+		try (InputStream in = Files.newInputStream(manifestPath)) {
+			return new Manifest(in).getMainAttributes().getValue("Implementation-Version");
+		} catch (IOException e) {
+			LOGGER.debug("Could not read Implementation-Version from {}", fs, e);
+			return null;
+		}
+	}
+
+	private static ModMetadata parseTomlMetadata(byte[] bytes, boolean neoforgeSemantics, String jarVersion) {
 		try {
 			ParseResult parsed = TomlEdit.parse(bytes);
 			if (!parsed.isOk()) {
@@ -393,7 +409,13 @@ final class FileInspection {
 				if (modId == null) modId = modTable.getString("modId").orElse(null);
 
 				String v = modTable.getString("version").orElse(null);
-				if (v != null && !v.equals("${file.jarVersion}")) version = v;
+				if (v != null) {
+					if (v.equals("${file.jarVersion}")) {
+						if (jarVersion != null && !jarVersion.isBlank()) version = jarVersion;
+					} else {
+						version = v;
+					}
+				}
 
 				TomlValue.Array prov = modTable.getArray("provides").orElse(null);
 				if (prov != null) for (TomlValue p : prov.elements()) if (p instanceof TomlValue.Str s) provides.add(s.value());
@@ -535,7 +557,12 @@ final class FileInspection {
 	}
 
 	private static boolean isMetadataFilename(String name) {
-		return name.endsWith("mods.toml") || name.endsWith("mod.json");
+		if (name == null) return false;
+		String path = name.startsWith("/") ? name.substring(1) : name;
+		for (LoaderMetadata location : METADATA_LOCATIONS) {
+			if (location.path().equals(path)) return true;
+		}
+		return false;
 	}
 
 	/**

@@ -281,7 +281,8 @@ public class ModpackExecutor {
 	private void checkpointIdentity() {
 		try {
 			Identity.of(dataLayout.root()).checkpoint();
-		} catch (Exception ignored) {
+		} catch (IOException | RuntimeException e) {
+			LOGGER.warn("Could not checkpoint the host file identity cache; the next start rehashes", e);
 		}
 	}
 

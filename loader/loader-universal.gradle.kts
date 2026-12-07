@@ -24,7 +24,6 @@ val bundledModules =
 		":loader-modlauncher-earlyservices",
 		":loader-forge-earlyservices",
 		":loader-forge-fml40",
-		":loader-forge-fml47",
 		":loader-neoforge-earlyservices",
 		":loader-neoforge-fml4",
 	)

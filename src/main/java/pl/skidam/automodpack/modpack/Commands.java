@@ -116,7 +116,7 @@ public class Commands {
 																				.then(literal("name")
 																						.then(argument("server-name", StringArgumentType.greedyString())
 																								.executes(context -> host(context).bootstrapInstall(arg(context, "origin"),
-																										arg(context, "endpoint"), arg(context, "connection-mode"), arg(context, "server-name")))))))))))
+																										arg(context, "endpoint"), arg(context, "connection-mode"), arg(context, "server-name"))))))))))))
 						.then(literal("config")
 								.requires(OPERATOR)
 								.then(literal("reload")
@@ -130,7 +130,7 @@ public class Commands {
 										.then(argument("folder", StringArgumentType.word())
 												.executes(context -> host(context).groupsImport(arg(context, "folder")))))
 								.then(argument("group-id", StringArgumentType.word())
-										.executes(context -> host(context).groupDetail(arg(context, "group-id")))))));
+										.executes(context -> host(context).groupDetail(arg(context, "group-id"))))));
 
 		dispatcher.register(
 				literal("amp")

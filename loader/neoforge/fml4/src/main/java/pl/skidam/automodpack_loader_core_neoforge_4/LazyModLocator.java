@@ -8,8 +8,8 @@ import net.neoforged.neoforgespi.locating.*;
 
 import pl.skidam.automodpack_core.loader.GenerationProbes;
 import pl.skidam.automodpack_core.loader.ImplStore;
+import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_loader_core_neoforge_4.mods.ImplMount;
-import pl.skidam.automodpack_loader_core_neoforge_4.mods.ModpackLoader;
 
 /**
  * Generation guard and linkage: see {@link GenerationProbes}. The securejarhandler types live in {@link ImplMount},
@@ -35,7 +35,7 @@ public class LazyModLocator implements IDependencyLocator {
 		// (inner) mod loads in place, from the active projection, without being copied to the
 		// standard mods directory.
 		List<Path> earlyServiceJars = new ArrayList<>();
-		for (Path path : ModpackLoader.modsToLoad) {
+		for (Path path : LoaderServices.loadPlan().mods()) {
 			if (EarlyServiceLayer.isEarlyServiceJar(path)) earlyServiceJars.add(path);
 		}
 		EarlyServiceLayer.runDependencyLocators(earlyServiceJars, loadedMods, pipeline);

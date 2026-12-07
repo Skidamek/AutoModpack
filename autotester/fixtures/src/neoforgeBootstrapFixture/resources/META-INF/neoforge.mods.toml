@@ -1,0 +1,8 @@
+modLoader = "lowcodefml"
+loaderVersion = "[1,)"
+license = "MIT"
+
+[[mods]]
+modId = "amp_bootstrap_fixture"
+version = "1.0.0"
+displayName = "AutoModpack bootstrapper fixture"

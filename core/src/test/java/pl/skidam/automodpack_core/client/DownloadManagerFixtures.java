@@ -67,7 +67,7 @@ class DownloadManagerFixtures {
 	static final List<String> PLATFORM_SERVED = new CopyOnWriteArrayList<>();
 	static final AtomicInteger DEAD_ON_SECOND_REQUESTS = new AtomicInteger();
 
-	record ServedRequest(String scenario, String range, String userAgent) {}
+	record ServedRequest(String scenario, String range, String userAgent, String acceptEncoding) {}
 
 	@BeforeAll
 	static void startServer() throws IOException {
@@ -194,7 +194,7 @@ class DownloadManagerFixtures {
 		byte[] body = CONTENTS.get("resume.bin");
 		String range = exchange.getRequestHeaders().getFirst("Range");
 		String scenario = exchange.getRequestURI().getPath().substring("/resume-lab/".length());
-		RESUME_REQUESTS.add(new ServedRequest(scenario, range, exchange.getRequestHeaders().getFirst("User-Agent")));
+		RESUME_REQUESTS.add(new ServedRequest(scenario, range, exchange.getRequestHeaders().getFirst("User-Agent"), exchange.getRequestHeaders().getFirst("Accept-Encoding")));
 		if (range == null) {
 			int prefix = "resumable".equals(scenario) ? body.length * 8 / 10 : body.length * 4 / 10;
 			exchange.sendResponseHeaders(200, body.length);

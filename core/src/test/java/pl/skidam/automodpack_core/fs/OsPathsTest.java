@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
@@ -46,6 +47,14 @@ class OsPathsTest {
 	void componentRuleRejectsANamePastTheVerifiedTempOverhead() {
 		Path path = tempDir.resolve("a".repeat(OsPaths.MAX_COMPONENT - OsPaths.VERIFIED_TEMP_OVERHEAD + 1));
 		IOException thrown = assertThrows(IOException.class, () -> OsPaths.requirePublishable(path, PlatformUtils.OperatingSystem.LINUX, OsPaths.VERIFIED_TEMP_OVERHEAD, false));
+		assertTrue(thrown.getMessage().contains("component"));
+	}
+
+	@Test
+	void aLongMultibyteNameIsRejectedByByteLength() {
+		assumeFalse(PlatformUtils.operatingSystem() == PlatformUtils.OperatingSystem.WINDOWS, "Windows measures component length in UTF-16 units");
+		Path path = tempDir.resolve("漢".repeat(100));
+		IOException thrown = assertThrows(IOException.class, () -> OsPaths.requirePublishable(path, PlatformUtils.OperatingSystem.LINUX, 0, false));
 		assertTrue(thrown.getMessage().contains("component"));
 	}
 

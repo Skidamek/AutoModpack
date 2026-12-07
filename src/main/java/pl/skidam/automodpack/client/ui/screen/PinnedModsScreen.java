@@ -1,20 +1,12 @@
 package pl.skidam.automodpack.client.ui.screen;
 
-import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Stream;
-
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.components.EditBox;
@@ -29,29 +21,22 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.CheckboxWidget;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
 import pl.skidam.automodpack_core.change.PlatformReferences;
-import pl.skidam.automodpack_core.config.ClientConfigJsons;
-import pl.skidam.automodpack_core.fs.cache.FileCache;
-import pl.skidam.automodpack_core.loader.JarFacts;
-import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.loader.PinnedMods;
 import pl.skidam.automodpack_core.net.UriOpener;
-import pl.skidam.automodpack_core.platforms.PlatformCache;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
-import pl.skidam.automodpack_core.storage.GameDirectory;
-import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
-import pl.skidam.automodpack_core.update.ClientStorage;
 
 /** Instance-wide list of live mods/ ids that stay loaded instead of the pack copy. */
 public final class PinnedModsScreen extends VersionedScreen {
-	private static final Logger LOGGER = LogManager.getLogger(PinnedModsScreen.class);
-
 	private static final int PANEL_WIDTH = 500;
 	private static final int FOOTER_WIDTH = ActionAreaLayout.FOOTER_RAIL;
 	private static final int ROW_HEIGHT = 22;
 	private static final int LIST_TOP = 90;
 
 	private final Screen parent;
-	private final List<LiveMod> liveMods;
+	private final InstalledModpackController controller = new InstalledModpackController();
+	private List<InstalledModpackController.LiveMod> liveMods = List.of();
+	private List<String> pins = List.of();
+	private boolean loading = true;
 	private final Map<String, List<PlatformReferences.Page>> platformPagesByRowKey = new HashMap<>();
 	private EditBox idField;
 	private String typedId = "";
@@ -60,12 +45,17 @@ public final class PinnedModsScreen extends VersionedScreen {
 	public PinnedModsScreen(Screen parent) {
 		super(VersionedText.text("automodpack.pinnedMods.title"));
 		this.parent = parent;
-		this.liveMods = scanLiveMods();
 	}
 
 	@Override
 	protected void init() {
 		super.init();
+		if (loading && !taskBusy()) task(() -> Map.entry(controller.liveMods(), controller.preferences().pinnedModIds()), loaded -> {
+			liveMods = loaded.getKey();
+			pins = loaded.getValue();
+			loading = false;
+			rebuild();
+		});
 		int width = panelWidth(PANEL_WIDTH);
 		int x = panelLeft(PANEL_WIDTH);
 		int fieldY = 64;
@@ -101,7 +91,7 @@ public final class PinnedModsScreen extends VersionedScreen {
 		Set<String> listed = new LinkedHashSet<>(pins);
 		List<Row> rows = new ArrayList<>();
 		Set<String> covered = new LinkedHashSet<>();
-		for (LiveMod mod : liveMods) {
+		for (InstalledModpackController.LiveMod mod : liveMods) {
 			boolean pinned = PinnedMods.matches(listed, mod.ids());
 			rows.add(new Row(mod.modId(), mod.fileName(), true, pinned, mod.ids(), mod.path()));
 			if (pinned) covered.addAll(mod.ids());
@@ -120,10 +110,11 @@ public final class PinnedModsScreen extends VersionedScreen {
 	private void toggle(Row row) {
 		selectedKey = key(row);
 		resolvePlatformPages(row);
-		List<String> pins = currentPins();
-		if (row.pinned) pins.removeIf(pin -> PinnedMods.matches(Set.of(pin), row.ids));
-		else if (!pins.contains(row.id)) pins.add(row.id);
-		ClientPreferences.setPinnedModIds(pins);
+		List<String> updated = currentPins();
+		if (row.pinned) updated.removeIf(pin -> PinnedMods.matches(Set.of(pin), row.ids));
+		else if (!updated.contains(row.id)) updated.add(row.id);
+		pins = List.copyOf(updated);
+		controller.setPinnedModIds(updated);
 		rebuild();
 	}
 
@@ -139,7 +130,7 @@ public final class PinnedModsScreen extends VersionedScreen {
 	/** Cache-only Modrinth/CurseForge page lookup for the selected live mod file; no buttons when nothing was cached. */
 	private void resolvePlatformPages(Row row) {
 		if (row.path == null || platformPagesByRowKey.containsKey(key(row))) return;
-		task(() -> cachedPlatformPages(row.path), pages -> {
+		task(() -> controller.cachedPlatformPages(row.path), pages -> {
 			platformPagesByRowKey.put(key(row), pages);
 			rebuild();
 		});
@@ -151,31 +142,19 @@ public final class PinnedModsScreen extends VersionedScreen {
 		return actionRow(ActionAreaLayout.RowKind.AUXILIARY, definitions.toArray(ActionDefinition[]::new));
 	}
 
-	private static List<PlatformReferences.Page> cachedPlatformPages(Path file) {
-		try {
-			ClientStorage storage = ClientStorage.open(GameDirectory.current());
-			try (FileCache hashes = new FileCache(storage.fileCacheFile()); PlatformCache cache = new PlatformCache(storage.platformCacheFile())) {
-				String sha1 = hashes.getHashOrNull(file);
-				return sha1 == null ? List.of() : PlatformReferences.cachedPages(cache, sha1);
-			}
-		} catch (IOException | RuntimeException e) {
-			return List.of();
-		}
-	}
-
 	private void addTypedId() {
 		List<String> added = PinnedMods.normalize(List.of(typedId));
 		if (added.isEmpty()) return;
-		List<String> pins = currentPins();
-		for (String id : added) if (!pins.contains(id)) pins.add(id);
-		ClientPreferences.setPinnedModIds(pins);
+		List<String> updated = currentPins();
+		for (String id : added) if (!updated.contains(id)) updated.add(id);
+		pins = List.copyOf(updated);
+		controller.setPinnedModIds(updated);
 		typedId = "";
 		rebuild();
 	}
 
 	private List<String> currentPins() {
-		ClientConfigJsons.ClientConfigFieldsV3 currentConfig = ClientStorage.current().clientConfig().current();
-		return new ArrayList<>(PinnedMods.normalize(currentConfig == null ? List.of() : currentConfig.pinnedModIds));
+		return new ArrayList<>(pins);
 	}
 
 	@Override
@@ -188,7 +167,7 @@ public final class PinnedModsScreen extends VersionedScreen {
 			drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(line).withStyle(ChatFormatting.YELLOW), this.width / 2, y, TextColors.WHITE);
 			y += 11;
 		}
-		if (rows().isEmpty()) {
+		if (!loading && rows().isEmpty()) {
 			drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.pinnedMods.empty").withStyle(ChatFormatting.GRAY), this.width / 2, 94, TextColors.WHITE);
 		}
 	}
@@ -206,30 +185,6 @@ public final class PinnedModsScreen extends VersionedScreen {
 	public void onClose() {
 		ScreenImpl.setScreen(parent);
 	}
-
-	private static List<LiveMod> scanLiveMods() {
-		List<LiveMod> mods = new ArrayList<>();
-		try {
-			ClientStorage storage = ClientStorage.open(GameDirectory.current());
-			Path modsDirectory = storage.modsDirectory();
-			if (!Files.isDirectory(modsDirectory, LinkOption.NOFOLLOW_LINKS)) return List.of();
-			try (var cache = new FileCache(storage.fileCacheFile()); var modCache = new ModFileCache(storage.modCacheFile()); Stream<Path> stream = Files.list(modsDirectory)) {
-				for (Path path : stream.sorted().toList()) {
-					if (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue;
-					JarFacts mod = modCache.getModOrNull(path, cache);
-					if (mod == null || mod.ids().isEmpty() || mod.id() == null || mod.id().isBlank()) continue;
-					if (ModpackPathPolicy.isSelfMod(mod.ids())) continue;
-					String canonical = mod.id().strip().toLowerCase(Locale.ROOT);
-					mods.add(new LiveMod(canonical, PinnedMods.ids(mod.ids()), path.getFileName().toString(), path));
-				}
-			}
-		} catch (IOException e) {
-			LOGGER.warn("Failed to list live mods for pinned-mod settings", e);
-		}
-		return List.copyOf(mods);
-	}
-
-	private record LiveMod(String modId, Set<String> ids, String fileName, Path path) {}
 
 	private record Row(String id, String fileName, boolean present, boolean pinned, Set<String> ids, Path path) {}
 }

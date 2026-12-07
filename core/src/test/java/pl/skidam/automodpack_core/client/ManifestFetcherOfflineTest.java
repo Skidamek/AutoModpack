@@ -18,11 +18,9 @@ import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.TestEnvironment;
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
-import pl.skidam.automodpack_core.auth.ConnectionStore;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
-import pl.skidam.automodpack_core.protocol.MissingObjectException;
-import pl.skidam.automodpack_core.protocol.UnauthorizedException;
+import pl.skidam.automodpack_core.protocol.HttpStatusException;
 import pl.skidam.automodpack_core.update.ClientStorage;
 
 class ManifestFetcherOfflineTest {
@@ -49,8 +47,8 @@ class ManifestFetcherOfflineTest {
 		assertTrue(ManifestFetcher.classify(new CompletionException(new IOException("wrapped", new ConnectException("refused")))).serverUnreachable());
 		assertTrue(ManifestFetcher.classify(new IOException("lane lost")).retryableLaneLoss());
 
-		assertFalse(ManifestFetcher.classify(new UnauthorizedException()).retryableLaneLoss());
-		assertFalse(ManifestFetcher.classify(new MissingObjectException()).retryableLaneLoss());
+		assertFalse(ManifestFetcher.classify(HttpStatusException.of(401, false, -1)).retryableLaneLoss());
+		assertFalse(ManifestFetcher.classify(HttpStatusException.of(404, false, -1)).retryableLaneLoss());
 		assertFalse(ManifestFetcher.classify(new IllegalStateException("corrupt")).serverUnreachable());
 		assertFalse(ManifestFetcher.classify(new IllegalStateException("corrupt")).retryableLaneLoss());
 		assertFalse(ManifestFetcher.classify(null).serverUnreachable());

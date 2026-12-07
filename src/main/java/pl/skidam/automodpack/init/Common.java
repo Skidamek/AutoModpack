@@ -3,8 +3,6 @@ package pl.skidam.automodpack.init;
 import pl.skidam.automodpack_core.env.EnvironmentType;
 
 import java.io.IOException;
-import java.util.HashMap;
-import java.util.Map;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import net.minecraft.resources.Identifier;
@@ -31,7 +29,6 @@ public class Common {
 	private static final Logger LOGGER = LogManager.getLogger(Common.class);
 
 
-	public static Map<String, Boolean> players = new HashMap<>();
 	public static MinecraftServer server = null;
 	private static boolean serverRuntimePrepared;
 

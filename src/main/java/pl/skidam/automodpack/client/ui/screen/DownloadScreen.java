@@ -22,7 +22,6 @@ import pl.skidam.automodpack.init.Common;
 import pl.skidam.automodpack_core.client.WaitingMusic;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 import pl.skidam.automodpack_core.screen.DownloadView;
-import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.utils.ByteFormat;
 import pl.skidam.automodpack_core.utils.WorkStatus;
 
@@ -34,6 +33,7 @@ public class DownloadScreen extends VersionedScreen {
 	private static final int PROGRESS_BAR_WIDTH = 182;
 	private static final int PROGRESS_BAR_HEIGHT = 5;
 
+	private final InstalledModpackController controller = new InstalledModpackController();
 	private DownloadView download;
 	private String header;
 	private Runnable onCancel;
@@ -93,10 +93,10 @@ public class DownloadScreen extends VersionedScreen {
 	private void toggleMusic() {
 		if (AudioManager.isMusicPlaying()) {
 			AudioManager.stopMusic();
-			ClientPreferences.setMusicEnabled(false);
+			controller.setMusicEnabled(false);
 		} else {
 			AudioManager.playMusic();
-			ClientPreferences.setMusicEnabled(true);
+			controller.setMusicEnabled(true);
 		}
 	}
 
@@ -250,8 +250,10 @@ public class DownloadScreen extends VersionedScreen {
 		// The pre-transfer wait screen and the transfer screen are the same class; only the screen that owns a
 		// running download starts the track, so handing over between them never tears the audio device down.
 		if (musicStarted || download == null) return;
-		if (ClientStorage.current().clientConfig().current().playMusic) AudioManager.playMusic();
 		musicStarted = true;
+		task(controller::preferences, preferences -> {
+			if (preferences.playMusic()) AudioManager.playMusic();
+		});
 	}
 
 	@Override

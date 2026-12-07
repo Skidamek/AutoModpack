@@ -382,8 +382,7 @@ public final class ModLauncherEarlyServiceBridge {
 		Map<String, Object> gamePackageLookup = ModuleClassLoaderAccess.packageLookup(gameClassLoader);
 		Map<String, Object> gameResolvedRoots = ModuleClassLoaderAccess.resolvedRoots(gameClassLoader);
 		// The GAME module layer, needed to wire JPMS read edges (see linkModuleReads). Resolved from
-		// ModLauncher's layer manager, not FMLLoader.getGameLayer() - see gameLayerOrNull; null only
-		// if the layer manager is unreachable, in which case reads-linking is skipped.
+		// ModLauncher's layer manager, not FMLLoader.getGameLayer() - see gameLayerOrNull.
 		ModuleLayer gameLayer = gameLayerOrNull();
 
 		for (Map.Entry<Path, JarService> entry : JAR_SERVICES.entrySet()) {
@@ -452,7 +451,7 @@ public final class ModLauncherEarlyServiceBridge {
 				// readability at access time, so wire the read edges a real ancestor layer would give.
 				linkModuleReads(gameLayer, entry.getValue().layer(), jar);
 			} catch (Throwable t) {
-				LOGGER.error("[AutoModpack] Failed to bridge {} to the GAME layer", jar.getFileName(), t);
+				throw new IllegalStateException("[AutoModpack] Failed to bridge " + jar.getFileName() + " to the GAME layer", t);
 			}
 		}
 	}
@@ -514,17 +513,25 @@ public final class ModLauncherEarlyServiceBridge {
 	 * ModLauncher's {@code IModuleLayerManager} by plain reflection.
 	 */
 	private static ModuleLayer gameLayerOrNull() {
+		boolean hosted = !registeredJars().isEmpty();
+		IModuleLayerManager manager;
 		try {
 			Object launcher = ModuleClassLoaderAccess.launcherInstance();
 			Object managerOpt = launcher.getClass().getMethod("findLayerManager").invoke(launcher);
 			@SuppressWarnings("unchecked")
-			IModuleLayerManager manager = ((Optional<IModuleLayerManager>) managerOpt).orElse(null);
-			if (manager == null) return null;
-			return manager.getLayer(IModuleLayerManager.Layer.GAME).orElse(null);
-		} catch (Throwable ignored) {
-			// If the layer manager is not reachable, reads-linking is simply skipped.
-			return null;
+			IModuleLayerManager resolved = ((Optional<IModuleLayerManager>) managerOpt).orElse(null);
+			manager = resolved;
+		} catch (Throwable t) {
+			if (!hosted) return null;
+			throw new IllegalStateException("[AutoModpack] Could not resolve ModLauncher's module layer manager; in-place early-service jars cannot be wired to the GAME layer", t);
 		}
+		if (manager == null) {
+			if (!hosted) return null;
+			throw new IllegalStateException("[AutoModpack] ModLauncher has no module layer manager; in-place early-service jars cannot be wired to the GAME layer");
+		}
+		ModuleLayer layer = manager.getLayer(IModuleLayerManager.Layer.GAME).orElse(null);
+		if (layer == null && hosted) throw new IllegalStateException("[AutoModpack] ModLauncher's GAME layer is missing; in-place early-service jars cannot be wired to it");
+		return layer;
 	}
 
 	/**

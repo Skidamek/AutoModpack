@@ -315,6 +315,38 @@ def ui_gallery(case: TestCase) -> None:
             time.sleep(0.25)
             bridge.screenshot("modpack_settings")
 
+        bridge.click(Selector(role="button", key="automodpack.management.groups", enabled=True), timeout=15.0)
+        bridge.wait_screen("GroupSelectionScreen", timeout=30.0)
+        bridge.assert_layout_clean()
+        if render:
+            time.sleep(0.25)
+            bridge.screenshot("settings_groups")
+        bridge.click(Selector(role="button", key="automodpack.back", enabled=True), timeout=15.0)
+        bridge.wait_screen("ModpackSettingsScreen", timeout=30.0)
+
+        bridge.click(Selector(role="button", key="automodpack.management.history", enabled=True), timeout=15.0)
+        bridge.wait_screen("ContentHistoryScreen", timeout=30.0)
+        bridge.assert_layout_clean()
+        if render:
+            time.sleep(0.25)
+            bridge.screenshot("content_history")
+        bridge.key(256)
+        bridge.wait_screen("ModpackSettingsScreen", timeout=30.0)
+
+        bridge.click(Selector(role="button", key="automodpack.back", enabled=True), timeout=15.0)
+        bridge.wait_screen("InstalledModpacksScreen", timeout=30.0)
+        bridge.click(Selector(role="button", key="automodpack.pinnedMods.button", enabled=True), timeout=15.0)
+        bridge.wait_screen("PinnedModsScreen", timeout=30.0)
+        bridge.wait_until(lambda g: len(_row_texts(g)) > 0, timeout=20.0, desc="pinned mods loaded")
+        bridge.assert_layout_clean()
+        if render:
+            time.sleep(0.25)
+            bridge.screenshot("pinned_mods")
+        bridge.click(Selector(role="button", key="automodpack.back", enabled=True), timeout=15.0)
+        bridge.wait_screen("InstalledModpacksScreen", timeout=30.0)
+        bridge.click(Selector(role="other", text="Skyward SMP"), timeout=15.0)
+        bridge.wait_screen("ModpackSettingsScreen", timeout=30.0)
+
     with case.step("publish v2 and screenshot UpdatePreviewScreen"):
         _stage_group_file(case.server.server_dir, "main", "main-content-v2\n")
         assert case.server.rcon("automodpack generate").returncode == 0

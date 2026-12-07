@@ -12,6 +12,7 @@ import java.nio.ByteBuffer;
 import java.nio.channels.ClosedChannelException;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Instant;
@@ -82,6 +83,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	private static final String STATUS_404 = "404 Not Found";
 	private static final String STATUS_405 = "405 Method Not Allowed";
 	private static final String STATUS_416 = "416 Range Not Satisfiable";
+	private static final String STATUS_503 = "503 Service Unavailable";
 
 	private static final String CONTENT_TYPE = "application/octet-stream";
 
@@ -94,6 +96,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	private ByteBuf cumulation;
 	private ActivityTracker.Span inFlightSpan;
 	private StreamedBody activeStream;
+	private String playerCheckedSecret;
 
 	public HttpContractHandler(NettyServer server, Executor diskReads, boolean advertiseOnly) {
 		this(server, diskReads, FUSE_TICK_SECONDS, TRANSFER_WRITE_STALL_TIMEOUT.toSeconds(), advertiseOnly);
@@ -430,7 +433,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 			this.status = status;
 		}
 
-		/** Opens the file off the loop, then writes the head and streams; an unopenable object still answers 404. */
+		/** Opens the file off the loop, then writes the head and streams; a missing object answers 404, any other open failure 503. */
 		void start() {
 			armFuse();
 			diskReads.execute(() -> {
@@ -442,9 +445,11 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 					ctx.executor().execute(() -> fail(swapped));
 					return;
 				} catch (Throwable openFailure) {
+					if (!(openFailure instanceof NoSuchFileException)) LOGGER.warn("Cannot open a hosted file for streaming; answering 503 so the client retries", openFailure);
+					String openFailureStatus = openFailure instanceof NoSuchFileException ? STATUS_404 : STATUS_503;
 					ctx.executor().execute(() -> {
 						stop();
-						finishBodyless(ctx, span, STATUS_404, 0, null, null, keepAlive);
+						finishBodyless(ctx, span, openFailureStatus, 0, null, null, keepAlive);
 						activeStream = null;
 						if (keepAlive && ctx.channel().isActive()) serveLoop(ctx);
 					});
@@ -651,19 +656,22 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		return fresh;
 	}
 
-	/** The bearer secret rides every request, so revocation and expiry apply to the next one. */
+	/** The bearer secret rides every request, so revocation and expiry apply to the next one; the whitelist and ban check runs once per connection and secret because it needs the server thread. */
 	private boolean authorized(ChannelHandlerContext ctx, String authorization, ActivityTracker.Span span) {
 		SocketAddress address = addressOf(ctx.channel());
 		if (authorization == null || !authorization.startsWith(BEARER_PREFIX) || authorization.length() == BEARER_PREFIX.length()) {
+			playerCheckedSecret = null;
 			LOGGER.warn("Rejecting a modpack download request from {} without a bearer secret", address);
 			rejectUnauthorized(ctx, span);
 			return false;
 		}
 		String secret = authorization.substring(BEARER_PREFIX.length());
-		if (!Secrets.isSecretValid(secret, address)) {
+		if (!(secret.equals(playerCheckedSecret) ? Secrets.isSecretValidForAuthorizedPlayer(secret, address) : Secrets.isSecretValid(secret, address))) {
+			playerCheckedSecret = null;
 			rejectUnauthorized(ctx, span);
 			return false;
 		}
+		playerCheckedSecret = secret;
 		var issued = SecretsStore.getHostSecret(secret);
 		span.actor = issued == null ? null : issued.name();
 		return true;

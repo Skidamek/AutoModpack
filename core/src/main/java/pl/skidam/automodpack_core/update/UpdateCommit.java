@@ -222,7 +222,7 @@ public final class UpdateCommit {
 	}
 
 	public Outcome run(Recover recover) throws IOException {
-		UpdateJournal.Cursor pending = journal.read();
+		UpdateJournal.Cursor pending = journal.observe();
 		if (pending == null) return new Idle();
 		return withFileCache(() -> recoverPending(pending, recover.rebuild()));
 	}
@@ -575,12 +575,15 @@ public final class UpdateCommit {
 				try {
 					fileCache.overwriteCacheBatch(installedCache);
 				} catch (IOException batchFailure) {
+					int failures = 0;
 					for (Map.Entry<Path, String> entry : installedCache.entrySet()) {
 						try {
 							fileCache.overwriteCache(entry.getKey(), entry.getValue());
-						} catch (IOException ignored) {
+						} catch (IOException failure) {
+							failures++;
 						}
 					}
+					if (failures > 0) LOGGER.warn("Could not record {} installed file hashes in the file cache; they will be rehashed", failures, batchFailure);
 				}
 			}
 			for (Path directory : touchedDirectories) {

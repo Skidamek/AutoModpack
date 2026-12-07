@@ -16,10 +16,8 @@ auth -> config
 auth -> fs
 auth -> json
 auth -> loader
-auth -> modpack
 auth -> net
 auth -> storage
-auth -> update
 auth -> utils
 change -> fs
 change -> modpack

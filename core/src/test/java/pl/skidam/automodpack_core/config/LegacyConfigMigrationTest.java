@@ -76,6 +76,12 @@ class LegacyConfigMigrationTest {
 	}
 
 	@Test
+	void aWrongTypedLegacyFieldFailsAsAConfigError() {
+		JsonObject json = JsonParser.parseString("{\"requireAutoModpackOnClient\": \"yes\"}").getAsJsonObject();
+		assertThrows(ConfigTools.ConfigParseException.class, () -> HumanConfigMigration.mapServer(json));
+	}
+
+	@Test
 	void migratesV5RcServerConfToTomlAndBacksUpConf() throws Exception {
 		Path toml = server();
 		Path conf = dir.resolve("server.conf");

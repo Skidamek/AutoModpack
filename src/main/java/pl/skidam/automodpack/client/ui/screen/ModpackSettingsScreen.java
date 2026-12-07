@@ -11,6 +11,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ScreenImpl;
+import pl.skidam.automodpack.client.audio.WaitingMusicPlayer;
 import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.UiFormat;
 import pl.skidam.automodpack.client.ui.versioned.VersionedIconButton;
@@ -31,6 +32,7 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 	private final Screen parent;
 	private final InstalledModpackController controller;
 	private final InstalledPacks.Pack pack;
+	private InstalledModpackController.PackFacts facts;
 	private final List<AbstractWidget> actionButtons = new ArrayList<>();
 	private boolean upToDate;
 	private MutableComponent nameLine;
@@ -42,13 +44,14 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 	private final WaitingMusicPlayer music;
 	private boolean launchWrites;
 
-	public ModpackSettingsScreen(Screen parent, InstalledModpackController controller, InstalledPacks.Pack pack) {
+	public ModpackSettingsScreen(Screen parent, InstalledModpackController controller, InstalledPacks.Pack pack, InstalledModpackController.PackFacts facts) {
 		super(VersionedText.text("automodpack.packDetails.title"));
 		this.parent = parent;
 		this.controller = controller;
 		this.pack = pack;
+		this.facts = facts;
 		this.music = controller.waitingMusicPlayer();
-		this.launchWrites = controller.launchWritesUnverified(pack);
+		this.launchWrites = facts.launchWritesUnverified();
 	}
 
 	@Override
@@ -100,11 +103,13 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		}
 		updateActions();
 		updateMusicButton();
+		refreshFacts();
 	}
 
 	private void toggleTrust() {
 		if (isBusy()) return;
 		launchWrites = !launchWrites;
+		facts = new InstalledModpackController.PackFacts(launchWrites, facts.pendingGroupChanges(), facts.savedSelection(), facts.origin());
 		controller.setLaunchWritesUnverified(pack, launchWrites);
 		rebuild();
 	}
@@ -148,7 +153,7 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 
 	private void openGroups() {
 		if (isBusy()) return;
-		ScreenImpl.setScreen(GroupSelectionScreen.forInstalled(this, controller, pack.record()));
+		ScreenImpl.setScreen(GroupSelectionScreen.forInstalled(this, controller, pack.record(), facts.savedSelection(), facts.origin()));
 	}
 
 	private void openHistory() {
@@ -198,17 +203,24 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 	}
 
 	private void reopenOrList() {
-		InstalledPacks.Pack next = controller.installedPack(pack.modpackId());
-		ScreenImpl.setScreen(next == null ? parent : new ModpackSettingsScreen(parent, controller, next));
+		controller.reopen(pack.modpackId(), next -> ScreenImpl.setScreen(next == null ? parent : new ModpackSettingsScreen(parent, controller, next.pack(), next.facts())));
 	}
 
 	private void released() {
 		endBusy();
 		updateActions();
+		refreshFacts();
+	}
+
+	private void refreshFacts() {
+		task(() -> controller.packFacts(pack), loaded -> {
+			facts = loaded;
+			updateActions();
+		});
 	}
 
 	private void updateActions() {
-		boolean pending = pack.active() && controller.pendingGroupChanges(pack);
+		boolean pending = pack.active() && facts.pendingGroupChanges();
 		for (int index = 0; index < actionButtons.size(); index++) {
 			boolean primary = index == 0;
 			actionButtons.get(index).active = !isBusyVisible() && (!primary || !pack.active() || pack.connectionAvailable() && (!upToDate || pending));

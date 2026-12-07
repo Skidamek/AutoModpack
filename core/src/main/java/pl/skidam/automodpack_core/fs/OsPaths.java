@@ -1,6 +1,7 @@
 package pl.skidam.automodpack_core.fs;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
@@ -25,9 +26,8 @@ import pl.skidam.automodpack_core.utils.PlatformUtils;
  *
  * <p>
  * Publication temps sit next to the target: {@link VerifiedFileTransfer} uses
- * {@code "." + filename + "." + Long.toString + ".tmp"} (max 19-digit long → +25 on the file name);
- * {@link pl.skidam.automodpack_core.config.ConfigTools} uses {@code "." + filename + "." + UUID + ".tmp"} (+42). The
- * tripwire budgets that overhead so the temporary, not only the final path, stays inside the OS limit.
+ * {@code "." + filename + "." + Long.toString + ".tmp"} (max 19-digit long → +25 on the file name).
+ * The tripwire budgets that overhead so the temporary, not only the final path, stays inside the OS limit.
  * </p>
  */
 public final class OsPaths {
@@ -115,9 +115,10 @@ public final class OsPaths {
 		int count = absolute.getNameCount();
 		for (int index = 0; index < count; index++) {
 			String component = absolute.getName(index).toString();
+			int componentLength = os == PlatformUtils.OperatingSystem.WINDOWS ? component.length() : component.getBytes(StandardCharsets.UTF_8).length;
 			int extra = index == count - 1 ? tempFilenameOverhead : 0;
-			if (component.length() + extra > MAX_COMPONENT)
-				throw new IOException("Path component exceeds the " + MAX_COMPONENT + " character limit (component is " + component.length() + ", publication temp adds " + extra + "): "
+			if (componentLength + extra > MAX_COMPONENT)
+				throw new IOException("Path component exceeds the " + MAX_COMPONENT + " character limit (component is " + componentLength + ", publication temp adds " + extra + "): "
 						+ absolute);
 		}
 	}

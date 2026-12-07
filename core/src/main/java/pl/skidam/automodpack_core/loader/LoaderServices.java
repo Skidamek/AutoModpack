@@ -1,9 +1,12 @@
 package pl.skidam.automodpack_core.loader;
 
-/** The services the platform side hands to core: loading a modpack at runtime, and asking the game about a player. */
+import java.util.Objects;
+
+/** The services the platform side hands to core, and this launch's load plan: loading a modpack at runtime, asking the game about a player, and the projection jars the locators load. */
 public final class LoaderServices {
 	private static volatile ModpackLoaderService modpackLoader;
 	private static volatile GameCallService gameCall = new NullGameCall();
+	private static volatile LoadPlan loadPlan;
 
 	private LoaderServices() {}
 
@@ -30,5 +33,17 @@ public final class LoaderServices {
 	/** The game's authorization answers; a process without a game side answers through the null implementation. */
 	public static GameCallService gameCall() {
 		return gameCall;
+	}
+
+	/** Publishes this launch's plan. The projection loads once per launch, so a second publish is a bug and crashes. */
+	public static synchronized void publishLoadPlan(LoadPlan plan) {
+		if (loadPlan != null) throw new IllegalStateException("The modpack load plan was already published for this launch");
+		loadPlan = Objects.requireNonNull(plan, "plan");
+	}
+
+	/** This launch's plan, or {@link LoadPlan#EMPTY} when the launch loads no projection. */
+	public static LoadPlan loadPlan() {
+		LoadPlan plan = loadPlan;
+		return plan == null ? LoadPlan.EMPTY : plan;
 	}
 }

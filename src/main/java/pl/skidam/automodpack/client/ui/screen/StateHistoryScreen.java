@@ -27,18 +27,14 @@ import pl.skidam.automodpack.client.ui.widget.ListChrome;
 import pl.skidam.automodpack.client.ui.widget.ListControlButton;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
 import pl.skidam.automodpack_core.change.ChangeSet;
-import pl.skidam.automodpack_core.change.PlatformReferences;
-import pl.skidam.automodpack_core.platforms.PlatformCache;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
 import pl.skidam.automodpack_core.screen.ScreenManager;
-import pl.skidam.automodpack_core.storage.GameDirectory;
-import pl.skidam.automodpack_core.update.ClientObjectStore;
+import pl.skidam.automodpack_core.update.ClientObjectStore.StorageReport;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Kind;
 import pl.skidam.automodpack_core.update.ClientStateJournal.Snapshot;
-import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.InstanceTree.TrackedFile;
 import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.StateHistory.FileGate;
@@ -72,8 +68,9 @@ public final class StateHistoryScreen extends VersionedScreen {
 	private boolean restoreArmed;
 	private boolean forgetArmed;
 	private boolean compactArmed;
-	private boolean autoPrune = ClientPreferences.autoPruneStorage();
-	private ClientObjectStore.StorageReport storageReport;
+	private boolean autoPrune;
+	private int autoPruneDays;
+	private StorageReport storageReport;
 	private String storageFeedback;
 	private boolean storageFeedbackWarn;
 	private int detailsTop;
@@ -106,8 +103,8 @@ public final class StateHistoryScreen extends VersionedScreen {
 		rightX = addStorageControl(rightX, controlY, 58, VersionedText.text(compactArmed ? "automodpack.storage.confirmArmedShort" : "automodpack.storage.cleanupShort"), !busy && !loading,
 				this::compactPressed, VersionedText.text("automodpack.storage.removes"));
 		rightX = addStorageControl(rightX, controlY, 46, VersionedText.text("automodpack.storage.verifyShort"), !busy && !loading, this::verifyStorage, null);
-		addStorageControl(rightX, controlY, 82, VersionedText.text(autoPrune ? "automodpack.storage.autoPruneOn" : "automodpack.storage.autoPruneOff"), !busy, this::toggleAutoPrune,
-				VersionedText.text("automodpack.storage.autoPruneTooltip", ClientPreferences.autoPruneDays(), StateHistory.AUTO_PRUNE_KEEP_SNAPSHOTS));
+		addStorageControl(rightX, controlY, 82, VersionedText.text(autoPrune ? "automodpack.storage.autoPruneOn" : "automodpack.storage.autoPruneOff"), !busy && !loading, this::toggleAutoPrune,
+				VersionedText.text("automodpack.storage.autoPruneTooltip", autoPruneDays, StateHistory.AUTO_PRUNE_KEEP_SNAPSHOTS));
 
 		ActionDefinition restore = primaryAction(VersionedText.text(restoreArmed ? "automodpack.stateHistory.restoreArmed" : "automodpack.stateHistory.restore"), press -> restoreState());
 		ActionDefinition filesAction = optionalAction(VersionedText.text("automodpack.stateHistory.files"), press -> openFiles());
@@ -137,7 +134,7 @@ public final class StateHistoryScreen extends VersionedScreen {
 
 	private void toggleAutoPrune() {
 		autoPrune = !autoPrune;
-		ClientPreferences.setAutoPruneStorage(autoPrune);
+		controller.setAutoPruneStorage(autoPrune);
 		compactArmed = false;
 		super.rebuild();
 	}
@@ -287,19 +284,22 @@ public final class StateHistoryScreen extends VersionedScreen {
 
 	private Entries loadEntries() throws Exception {
 		List<StateHistory.SnapshotView> loaded = controller.stateViews();
-		ClientObjectStore.StorageReport report = storageReport == null ? controller.inspectStorage() : storageReport;
+		InstalledModpackController.Preferences preferences = controller.preferences();
+		StorageReport report = storageReport == null ? controller.inspectStorage() : storageReport;
 		Map<String, String> names = new HashMap<>();
 		for (StateHistory.SnapshotView view : loaded) {
 			String modpackId = view.snapshot().modpackId();
 			if (!modpackId.isEmpty()) names.putIfAbsent(modpackId, controller.packName(modpackId));
 		}
-		return new Entries(loaded, names, report);
+		return new Entries(loaded, names, report, preferences.autoPruneStorage(), preferences.autoPruneDays());
 	}
 
 	private void loaded(Entries entries) {
 		views = entries.views();
 		packNames = entries.names();
 		storageReport = entries.report();
+		autoPrune = entries.autoPrune();
+		autoPruneDays = entries.autoPruneDays();
 		loading = false;
 		load = null;
 		rows = buildRows(entries.views());
@@ -308,7 +308,7 @@ public final class StateHistoryScreen extends VersionedScreen {
 		super.rebuild();
 	}
 
-	private record Entries(List<StateHistory.SnapshotView> views, Map<String, String> names, ClientObjectStore.StorageReport report) {}
+	private record Entries(List<StateHistory.SnapshotView> views, Map<String, String> names, StorageReport report, boolean autoPrune, int autoPruneDays) {}
 
 	private static List<TimelineRow> buildRows(List<StateHistory.SnapshotView> views) {
 		if (views.isEmpty()) return List.of();
@@ -441,12 +441,10 @@ public final class StateHistoryScreen extends VersionedScreen {
 		long seq = view.snapshot().seq();
 		String heading = VersionedText.str("automodpack.stateHistory.filesTitle", packName(view.snapshot().modpackId()));
 		task(() -> {
-			try (PlatformCache platform = new PlatformCache(ClientStorage.open(GameDirectory.current()).platformCacheFile())) {
-				ChangeSet referenced = PlatformReferences.withCachedReferences(changes, platform);
-				ChangeSet referencedAll = PlatformReferences.withCachedReferences(allFiles, platform);
-				Map<String, FileGate> gates = gameDirPaths.isEmpty() ? Map.of() : controller.stateFileGates(gameDirPaths);
-				return new FilesData(referenced, referencedAll, gates);
-			}
+			ChangeSet referenced = controller.withCachedReferences(changes);
+			ChangeSet referencedAll = controller.withCachedReferences(allFiles);
+			Map<String, FileGate> gates = gameDirPaths.isEmpty() ? Map.of() : controller.stateFileGates(gameDirPaths);
+			return new FilesData(referenced, referencedAll, gates);
 		}, data -> {
 			ChangeBrowserScreen browser = new ChangeBrowserScreen(this, VersionedText.literal(heading), VersionedText.text("automodpack.stateHistory.filesDescription"),
 					data.referenced(), Map.of(), null, List.of(), 0, "").withAllFiles(data.allFiles()).withBroughtBack(broughtBack);

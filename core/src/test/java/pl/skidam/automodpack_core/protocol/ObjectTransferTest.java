@@ -137,10 +137,35 @@ class ObjectTransferTest {
 			peer.expectPipeline(3);
 			try (DownloadClient client = peer.client("test-secret")) {
 				var thrown = assertThrows(ExecutionException.class, () -> client.downloadObject(sha1, directory.resolve("object"), fileSize, null).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
-				assertInstanceOf(MissingObjectException.class, TlsPeer.rootCause(thrown));
+				Throwable cause = TlsPeer.rootCause(thrown);
+				assertInstanceOf(HttpStatusException.class, cause);
+				assertEquals(HttpStatusException.Verdict.MISSING, ((HttpStatusException) cause).verdict());
 				assertTrue(peer.pipelineArrived(), "all three takes reached the socket before the first answer");
 			}
 			assertEquals(3, peer.requests.size(), "each take asked exactly once - a 404 range is never retried");
+		}
+	}
+
+	@Test
+	void aMissingObjectFailsOnlyItsOwnRequestOnASharedLane(@TempDir Path directory) throws Exception {
+		try (TlsPeer peer = new TlsPeer()) {
+			byte[] object = new byte[256 * 1024];
+			new SecureRandom().nextBytes(object);
+			String sha1 = HashUtils.sha1(object);
+			peer.store().put(sha1, object);
+			String missing = HashUtils.sha1("a-missing-object-on-a-shared-lane".getBytes(StandardCharsets.UTF_8));
+			peer.expectPipeline(2);
+			try (Connection connection = peer.rawConnection("test-secret", () -> {})) {
+				CompletableFuture<Path> absent = connection.sendDownloadFile(missing.getBytes(StandardCharsets.UTF_8), Connection.ObjectTake.wholeObject(directory.resolve("absent"), null, -1L));
+				CompletableFuture<Path> present = connection.sendDownloadFile(sha1.getBytes(StandardCharsets.UTF_8), Connection.ObjectTake.wholeObject(directory.resolve("present"), null, -1L));
+				ExecutionException failed = assertThrows(ExecutionException.class, () -> absent.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+				Throwable cause = TlsPeer.rootCause(failed);
+				assertInstanceOf(HttpStatusException.class, cause);
+				assertEquals(HttpStatusException.Verdict.MISSING, ((HttpStatusException) cause).verdict());
+				assertEquals(directory.resolve("present"), present.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+				assertArrayEquals(object, Files.readAllBytes(directory.resolve("present")));
+				assertTrue(peer.pipelineArrived(), "both requests reached the socket before the first answer");
+			}
 		}
 	}
 
@@ -285,9 +310,19 @@ class ObjectTransferTest {
 		assertEquals(NetUtils.WIRE_CHUNK_BYTES * 2L - 1, remaining.get(0)[1]);
 		assertEquals(NetUtils.WIRE_CHUNK_BYTES * 2L, remaining.get(1)[0]);
 		assertEquals(size - 1, remaining.get(1)[1]);
-		assertEquals(NetUtils.WIRE_CHUNK_BYTES, PartialResume.presentBytes(dir, size));
-		assertEquals(size - NetUtils.WIRE_CHUNK_BYTES, PartialResume.remainingBytes(directory, sha1, size));
+		assertEquals(NetUtils.WIRE_CHUNK_BYTES + 50, PartialResume.presentBytes(dir, size));
+		assertEquals(size - NetUtils.WIRE_CHUNK_BYTES - 50, PartialResume.remainingBytes(directory, sha1, size));
 		assertEquals(size, PartialResume.remainingBytes(directory, HashUtils.sha1("absent"), size));
+	}
+
+	@Test
+	void aFullSizeTempTileIsNotCountedAsWhole(@TempDir Path directory) throws Exception {
+		long size = 100;
+		Path dir = PartialResume.directory(directory, HashUtils.sha1("full-temp"));
+		Files.createDirectories(dir);
+		Files.write(PartialResume.sliceTemp(dir, 0), new byte[(int) size]);
+		assertFalse(PartialResume.complete(dir, size));
+		assertEquals(size - 1, PartialResume.nextByte(dir, size));
 	}
 
 	@ParameterizedTest(name = "{0} temp")
@@ -448,7 +483,7 @@ class ObjectTransferTest {
 	}
 
 	@Test
-	void aFailingResponseFailsEveryPendingRequestBehindIt(@TempDir Path directory) throws Exception {
+	void aMissingObjectFailsOnlyItsOwnRequestBehindIt(@TempDir Path directory) throws Exception {
 		try (TlsPeer peer = new TlsPeer()) {
 			List<String> hashes = TlsPeer.storeObjects(peer, WINDOW_TAKES);
 			String missing = hashes.set(WINDOW_TAKES / 2, "ffffffffffffffffffffffffffffffffffffffff");
@@ -458,9 +493,13 @@ class ObjectTransferTest {
 				List<CompletableFuture<Path>> futures = new ArrayList<>();
 				for (int i = 0; i < WINDOW_TAKES; i++) futures.add(client.downloadSmallObject(hashes.get(i).getBytes(StandardCharsets.UTF_8), directory.resolve("object-" + i), -1L, null));
 				for (int i = 0; i < WINDOW_TAKES / 2; i++) futures.get(i).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
-				for (int i = WINDOW_TAKES / 2; i < WINDOW_TAKES; i++) {
-					final int index = i;
-					assertThrows(Exception.class, () -> futures.get(index).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS), "request " + i + " was queued behind the failing one");
+				ExecutionException failed = assertThrows(ExecutionException.class, () -> futures.get(WINDOW_TAKES / 2).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+				Throwable cause = TlsPeer.rootCause(failed);
+				assertInstanceOf(HttpStatusException.class, cause);
+				assertEquals(HttpStatusException.Verdict.MISSING, ((HttpStatusException) cause).verdict());
+				for (int i = WINDOW_TAKES / 2 + 1; i < WINDOW_TAKES; i++) {
+					Path path = futures.get(i).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+					assertArrayEquals(peer.store().get(hashes.get(i)), Files.readAllBytes(path));
 				}
 				assertEquals(WINDOW_TAKES, peer.requests.size());
 			}

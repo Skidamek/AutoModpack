@@ -172,7 +172,7 @@ final class ClientStateLegacyImport {
 			long size = Files.size(file);
 			String hash = HashUtils.normalizeSha1(HashUtils.hashFile(file));
 			Path object = storage.objectFile(hash);
-			if (!FileIntegrity.matchesNamed(object, size, hash, null))
+			if (!FileIntegrity.matchesSize(object, size))
 				VerifiedFileTransfer.publish(VerifiedFileTransfer.Request.of(file, object, size, hash, VerifiedFileTransfer.How.COPY, VerifiedFileTransfer.Collision.REPLACE,
 						VerifiedFileTransfer.Protection.IMMUTABLE));
 			ClientStorageJsons.ClientFileRefFields ref = new ClientStorageJsons.ClientFileRefFields();

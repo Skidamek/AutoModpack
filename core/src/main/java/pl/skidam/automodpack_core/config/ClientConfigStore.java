@@ -39,7 +39,8 @@ public final class ClientConfigStore {
 	 * storage starts from what the file says instead of carrying a copy that no longer exists.
 	 */
 	public void adoptFromDisk() {
-		current = TomlConfigs.read(file, ClientConfigFieldsV3.class).orElse(null);
+		ClientConfigFieldsV3 previous = current;
+		current = TomlConfigs.read(file, ClientConfigFieldsV3.class).orElse(previous != null ? previous : new ClientConfigFieldsV3());
 	}
 
 	/** A preference change: derive from the document, write it, land it, one critical section. */

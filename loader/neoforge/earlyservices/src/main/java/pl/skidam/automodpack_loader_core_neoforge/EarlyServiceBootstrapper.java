@@ -3,10 +3,12 @@ package pl.skidam.automodpack_loader_core_neoforge;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -25,6 +27,7 @@ import pl.skidam.automodpack_core.Preload;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.loader.EarlyLaunchEnvironment;
 import pl.skidam.automodpack_core.loader.GenerationProbes;
+import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.loader.TargetId;
 import pl.skidam.automodpack_loader_core_neoforge.loader.LoaderManager;
 import pl.skidam.automodpack_loader_core_neoforge.mods.ModpackLoader;
@@ -33,7 +36,8 @@ import pl.skidam.automodpack_loader_core_neoforge.mods.ModpackLoader;
  * Generation guard and linkage: see {@link GenerationProbes}; generation-specific work lives in
  * {@link EarlyServiceLayer}, which only this generation executes into and therefore ever links.
  * {@link EarlyBootstrap} (EarlyBootstrapper, FML 12.0.10+ / NeoForge 26.3.0.66+) covers every env, while
- * GraphicsBootstrapper is client-only from that FML on; both call {@link #run(String[])}, which executes once.
+ * GraphicsBootstrapper is client-only from that FML on; both call {@link #run}, which executes once;
+ * only the pass that wins hosts, and it decides which hosted bootstrappers we invoke.
  *
  * <p>
  * FML 10/11 strips {@code --fml.mcVersion} into {@link VersionInfo} before this callback, so the bootstrap
@@ -44,6 +48,7 @@ public class EarlyServiceBootstrapper implements GraphicsBootstrapper {
 	private static final Logger LOGGER = LogManager.getLogger(EarlyServiceBootstrapper.class);
 
 	private static final AtomicBoolean RAN = new AtomicBoolean();
+	private static final boolean GRAPHICS_TAKES_PROGRAM_ARGS = declaresProgramArgsOverload();
 
 	@Override
 	public String name() {
@@ -52,10 +57,13 @@ public class EarlyServiceBootstrapper implements GraphicsBootstrapper {
 
 	@Override
 	public void bootstrap(String[] arguments) {
-		run(arguments);
+		// Before FML 12.0.10 this graphics pass is the earliest hook. FML enumerated GraphicsBootstrappers before we append, so the hosted ones are replayed here.
+		run(jars -> EarlyModLocator.invokeHosted(jars, EarlyModLocator.host(jars), EarlyServiceLayer.GRAPHICS_BOOTSTRAPPER_SERVICE, GraphicsBootstrapper.class,
+				hosted -> replayGraphics(hosted, arguments)));
 	}
 
-	static void run(String[] arguments) {
+	/** Preloads once per launch, then hands the client's eligible projection jars to {@code hostJars}. */
+	static void run(Consumer<List<Path>> hostJars) {
 		if (!GenerationProbes.NEOFORGE_EARLYSERVICES) return;
 		if (!RAN.compareAndSet(false, true)) return;
 
@@ -81,14 +89,28 @@ public class EarlyServiceBootstrapper implements GraphicsBootstrapper {
 
 		try {
 			if (!Environment.current().isClient()) return;
-			List<Path> earlyServiceJars = ModpackLoader.modsToLoad.stream().filter(EarlyServiceLayer::eligibleForInPlace).toList();
+			List<Path> earlyServiceJars = LoaderServices.loadPlan().mods().stream().filter(EarlyServiceLayer::eligibleForInPlace).toList();
 			if (earlyServiceJars.isEmpty()) return;
 			LOGGER.info("[AutoModpack] Bootstrapping {} early-service mod(s) from the active projection in place", earlyServiceJars.size());
-			EarlyModLocator.hostInPlace(earlyServiceJars, arguments);
+			hostJars.accept(earlyServiceJars);
 		} catch (Throwable t) {
 			LOGGER.error("[AutoModpack] Early-service bootstrap failed", t);
 			throw new RuntimeException("AutoModpack early-service bootstrap failed", t);
 		}
+	}
+
+	private static void replayGraphics(GraphicsBootstrapper hosted, String[] arguments) {
+		// The call site below links only when taken, and it is taken only where the overload exists.
+		if (GRAPHICS_TAKES_PROGRAM_ARGS) hosted.bootstrap(FMLLoader.getCurrent().getProgramArgs());
+		else hosted.bootstrap(arguments);
+	}
+
+	/** By name: naming ProgramArgs.class here would fail class init before FML 12.0.10, which lacks it. */
+	private static boolean declaresProgramArgsOverload() {
+		for (Method method : GraphicsBootstrapper.class.getMethods()) {
+			if (method.getName().equals("bootstrap") && method.getParameterCount() == 1 && method.getParameterTypes()[0].getName().equals("net.neoforged.fml.loading.ProgramArgs")) return true;
+		}
+		return false;
 	}
 
 	private static String classpathMinecraftVersion() {

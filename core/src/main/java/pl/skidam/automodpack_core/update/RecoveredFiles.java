@@ -2,7 +2,6 @@ package pl.skidam.automodpack_core.update;
 
 import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Objects;
@@ -56,7 +55,7 @@ public final class RecoveredFiles {
 	/** Keeps one deleted file under {@code recovered/} for the player, whether or not the store also holds its bytes. */
 	public static Path keepFile(ClientStorage storage, Path source, String logicalPath, String sha1, long size) throws IOException {
 		Path kept = destination(storage, logicalPath, sha1);
-		if (Files.isRegularFile(kept, LinkOption.NOFOLLOW_LINKS) && Files.size(kept) == size && FileIntegrity.matchesNamed(kept, size, sha1, null)) return kept;
+		if (FileIntegrity.matchesSize(kept, size)) return kept;
 		copy(source, kept);
 		LOGGER.warn("Archived {} as {}", source, kept);
 		return kept;

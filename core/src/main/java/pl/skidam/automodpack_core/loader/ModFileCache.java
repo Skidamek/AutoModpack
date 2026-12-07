@@ -22,7 +22,7 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 /** A shared content-keyed mod inspection cache backed by a single binary index file ({@code mod-cache.bin}). */
 public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 	private static final Logger LOGGER = LogManager.getLogger(ModFileCache.class);
-	private static final int FORMAT_VERSION = 4;
+	private static final int FORMAT_VERSION = 5;
 
 	public ModFileCache(Path cacheFile) throws IOException {
 		super(cacheFile, "mod metadata");
@@ -44,8 +44,9 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 	public JarFacts getCachedFactsOrNull(String knownSha1, Path path) {
 		if (knownSha1 == null || !HashUtils.isSha1(knownSha1)) return null;
 		String hash = HashUtils.normalizeSha1(knownSha1);
-		synchronized (lock(hash)) {
-			ModRecord cached = readRecord(hash);
+		String key = loaderKey() + "/" + hash;
+		synchronized (lock(key)) {
+			ModRecord cached = readRecord(key);
 			return cached == null ? null : cached.at(path.toAbsolutePath().normalize());
 		}
 	}
@@ -60,15 +61,22 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 		String hash = contentHash(absPath, knownSha1, cache);
 		if (hash == null) return JarFacts.absent();
 
-		synchronized (lock(hash)) {
-			ModRecord cached = readRecord(hash);
+		String loader = loaderKey();
+		String key = loader + "/" + hash;
+		synchronized (lock(key)) {
+			ModRecord cached = readRecord(key);
 			if (cached != null) return cached.at(absPath);
 
 			// A service-only jar is a verdict too, so it is recorded like any other: without it every scan reopened it.
-			ModRecord record = new ModRecord(hash, FileInspection.inspect(absPath, hash, cache));
-			writeRecord(hash, record);
+			ModRecord record = new ModRecord(loader, hash, FileInspection.inspect(absPath, hash, cache));
+			writeRecord(key, record);
 			return record.at(absPath);
 		}
+	}
+
+	private static String loaderKey() {
+		String loader = FileInspection.getLoader();
+		return loader == null ? "none" : loader;
 	}
 
 	private static String contentHash(Path file, String knownSha1, FileCache cache) throws IOException {
@@ -82,7 +90,7 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 
 	@Override
 	protected boolean belongsTo(ModRecord record, String key) {
-		return record != null && key.equalsIgnoreCase(record.hash);
+		return record != null && key.equalsIgnoreCase(record.loader + "/" + record.hash);
 	}
 
 	/** Incomplete metadata records and records without cached nested entry paths are rebuilt rather than answered. */
@@ -123,6 +131,7 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 		out.writeBoolean(record.isMod);
 		writeStringSet(out, record.ids);
 		writeString(out, record.hash);
+		writeString(out, record.loader);
 		writeString(out, record.version);
 		writeStringSet(out, record.deps);
 		if (record.nestedMods == null) {
@@ -145,6 +154,7 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 		record.isMod = in.readBoolean();
 		record.ids = readStringSet(in);
 		record.hash = readString(in);
+		record.loader = readString(in);
 		record.version = readString(in);
 		record.deps = readStringSet(in);
 		int nestedCount = readCount(in);
@@ -167,6 +177,7 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 		private boolean isMod;
 		private Set<String> ids;
 		private String hash;
+		private String loader;
 		private String version;
 		private Set<String> deps;
 		private Set<ModRecord> nestedMods;
@@ -181,12 +192,17 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 
 		private ModRecord() {}
 
-		private ModRecord(String contentHash, JarFacts facts) {
-			this(contentHash, facts, null);
+		private ModRecord(String loader, String contentHash, JarFacts facts) {
+			this(loader, contentHash, facts, null);
 		}
 
 		private ModRecord(String contentHash, JarFacts facts, String entryPath) {
+			this(null, contentHash, facts, entryPath);
+		}
+
+		private ModRecord(String loader, String contentHash, JarFacts facts, String entryPath) {
 			hash = contentHash;
+			this.loader = loader;
 			this.entryPath = entryPath;
 			isMod = facts.mod();
 			services = facts.services();

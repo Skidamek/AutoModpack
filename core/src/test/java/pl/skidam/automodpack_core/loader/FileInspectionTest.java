@@ -12,12 +12,15 @@ import static pl.skidam.automodpack_core.loader.LoaderTestFixtures.onlyNested;
 import static pl.skidam.automodpack_core.loader.LoaderTestFixtures.toml;
 import static pl.skidam.automodpack_core.loader.LoaderTestFixtures.write;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.jar.Attributes;
+import java.util.jar.Manifest;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
@@ -182,6 +185,24 @@ class FileInspectionTest {
 				Arguments.of("two-jarjar-mods", Map.of("META-INF/jarjar/one.jar", jar(Map.of("META-INF/neoforge.mods.toml", bytes(nestedToml))), "META-INF/jarjar/two.jar",
 						jar(Map.of("META-INF/neoforge.mods.toml", bytes("modLoader = \"javafml\"\n[[mods]]\nmodId = \"two\"\nversion = \"1.0.0\"\n")))), true, true, null,
 						ModEnvironment.UNKNOWN, Set.of()));
+	}
+
+	@Test
+	void aJarVersionPlaceholderReadsTheManifestVersion() throws IOException {
+		String toml = "modLoader = \"javafml\"\n[[mods]]\nmodId = \"versioned\"\nversion = \"${file.jarVersion}\"\n";
+		Path jar = write(temporaryDirectory, "versioned.jar",
+				jar(Map.of("META-INF/neoforge.mods.toml", bytes(toml), "META-INF/MANIFEST.MF", manifestWithVersion("2.3.4"))));
+
+		assertEquals("2.3.4", inspect(jar).version());
+	}
+
+	private static byte[] manifestWithVersion(String version) throws IOException {
+		Manifest manifest = new Manifest();
+		manifest.getMainAttributes().put(Attributes.Name.MANIFEST_VERSION, "1.0");
+		manifest.getMainAttributes().putValue("Implementation-Version", version);
+		ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+		manifest.write(bytes);
+		return bytes.toByteArray();
 	}
 
 	@Test

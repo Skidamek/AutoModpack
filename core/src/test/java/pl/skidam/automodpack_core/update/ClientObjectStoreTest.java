@@ -30,6 +30,7 @@ import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance.ExpectedSizes;
+import pl.skidam.automodpack_core.storage.StorageJsons;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
@@ -297,6 +298,20 @@ class ClientObjectStoreTest {
 	}
 
 	@Test
+	void aTimelineSnapshotPinsItsBlobsBeforeCopying() throws Exception {
+		ClientStorage storage = storage();
+		ClientObjectStore.publishOwnership(storage);
+		byte[] bytes = "player-edit".getBytes(StandardCharsets.UTF_8);
+		String hash = HashUtils.sha1(bytes);
+		Path live = storage.gamePath("config/player-edit.toml");
+		Files.createDirectories(live.getParent());
+		Files.write(live, bytes);
+		StateHistory.snapshotIfDirty(storage, Set.of(new InstanceTree.Key(UpdatePlan.Root.GAME_DIR, "", "config/player-edit.toml")), ClientStateJournal.Kind.LIVE, "", "dirty");
+		assertTrue(Files.exists(storage.objectFile(hash)));
+		assertTrue(publishedReceiptHashes(storage).contains(hash));
+	}
+
+	@Test
 	void aCorruptOwnerRefusesCollectionAndDeletesNothing() throws Exception {
 		assertCorruptOwnerRefusesCollection("state", storage -> Files.writeString(storage.stateFile(), "{not state", StandardCharsets.UTF_8));
 		assertCorruptOwnerRefusesCollection("timeline", storage -> {
@@ -349,6 +364,11 @@ class ClientObjectStoreTest {
 
 	private ClientStorage storage() throws Exception {
 		return ClientStoreFixtures.storage(temporaryDirectory);
+	}
+
+	private static Set<String> publishedReceiptHashes(ClientStorage storage) throws Exception {
+		Path receipt = storage.dataLocation().layout().objectOwnersDirectory().resolve(storage.dataLocation().ownerId() + ".client.json");
+		return Set.copyOf(ConfigTools.read(receipt, StorageJsons.ObjectOwnershipFields.class).orElseThrow().objectHashes);
 	}
 
 	private void assertCorruptOwnerRefusesCollection(String name, CorruptOwner corrupt) throws Exception {

@@ -1,7 +1,7 @@
 // Forces these to configure before us: their sourceSets are referenced lazily below, which -
 // unlike the dependencies{} block - configuration-on-demand does not always reach in time
 // otherwise (surfaces when this project is built standalone, e.g.
-// `gradlew :loader-forge-fml47:build`, rather than as part of a full build).
+// `gradlew :loader-forge-fml40:build`, rather than as part of a full build).
 evaluationDependsOn(":core")
 evaluationDependsOn(":loader-forge-earlyservices")
 evaluationDependsOn(":loader-modlauncher-earlyservices")

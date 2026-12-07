@@ -157,7 +157,7 @@ public final class BootRecovery {
 				long bytes = size.longValue();
 				Path live = storage.gamePath(logicalPath);
 				Path object = storage.objectFile(hash);
-				if (!FileIntegrity.matchesNamed(object, bytes, hash, null)) continue;
+				if (!FileIntegrity.matchesSize(object, bytes)) continue;
 				boolean liveStillHoldsIt = editable ? FileIntegrity.matches(live, bytes, hash, null) : Files.exists(live, LinkOption.NOFOLLOW_LINKS);
 				if (liveStillHoldsIt) continue;
 				RecoveredFiles.keepFile(storage, object, logicalPath, hash, bytes);

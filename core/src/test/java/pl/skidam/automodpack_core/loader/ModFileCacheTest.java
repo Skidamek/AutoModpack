@@ -13,6 +13,7 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -23,6 +24,8 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import pl.skidam.automodpack_core.TestEnvironment;
+import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.cache.FileCache;
 
 /** How the mod file cache remembers a previous verdict by content instead of by path. */
@@ -46,6 +49,49 @@ class ModFileCacheTest {
 			assertEquals(firstMod.hash(), secondMod.hash());
 			assertEquals(second.toAbsolutePath().normalize(), secondMod.path());
 			assertEquals("example", secondMod.ids().iterator().next());
+		}
+	}
+
+	@Test
+	void aMultiLoaderJarKeepsEachLoadersFactsInOneSharedCache() throws Exception {
+		Path jar = temporaryDirectory.resolve("multi-loader.jar");
+		try (OutputStream output = Files.newOutputStream(jar); JarOutputStream zip = new JarOutputStream(output)) {
+			zip.putNextEntry(new JarEntry("fabric.mod.json"));
+			zip.write(bytes("{\"id\":\"fab_id\",\"version\":\"1.0.0\"}"));
+			zip.closeEntry();
+			zip.putNextEntry(new JarEntry("META-INF/neoforge.mods.toml"));
+			zip.write(bytes("modLoader = \"javafml\"\n[[mods]]\nmodId = \"neo_id\"\nversion = \"1.0.0\"\n"));
+			zip.closeEntry();
+		}
+
+		Environment previous = TestEnvironment.swap("fabric", "1.21.1", "1.0.0", "0.16.0");
+		try (FileCache hashCache = new FileCache(cacheDirectory(temporaryDirectory)); ModFileCache modCache = new ModFileCache(temporaryDirectory.resolve("mod-cache"))) {
+			assertEquals(Set.of("fab_id"), modCache.inspect(jar, hashCache).ids());
+			TestEnvironment.swap("neoforge", "1.21.1", "1.0.0", "21.1.0");
+			assertEquals(Set.of("neo_id"), modCache.inspect(jar, hashCache).ids());
+		} finally {
+			TestEnvironment.restore(previous);
+		}
+	}
+
+	@Test
+	void aStrayModJsonDoesNotOverwriteNestedMetadata() throws Exception {
+		Map<String, byte[]> nestedEntries = new LinkedHashMap<>();
+		nestedEntries.put("fabric.mod.json", bytes("{\"id\":\"real_id\",\"version\":\"1.0.0\"}"));
+		nestedEntries.put("assets/x/mod.json", bytes("{\"id\":\"stray_id\",\"version\":\"9.9.9\"}"));
+		Path jar = temporaryDirectory.resolve("stray-metadata.jar");
+		try (OutputStream output = Files.newOutputStream(jar); JarOutputStream zip = new JarOutputStream(output)) {
+			zip.putNextEntry(new JarEntry("fabric.mod.json"));
+			zip.write(bytes("{\"id\":\"pack_id\",\"version\":\"1.0.0\",\"jars\":[{\"file\":\"META-INF/jars/nested.jar\"}]}"));
+			zip.closeEntry();
+			zip.putNextEntry(new JarEntry("META-INF/jars/nested.jar"));
+			zip.write(LoaderTestFixtures.jar(nestedEntries));
+			zip.closeEntry();
+		}
+
+		try (FileCache hashCache = new FileCache(cacheDirectory(temporaryDirectory)); ModFileCache modCache = new ModFileCache(temporaryDirectory.resolve("mod-cache"))) {
+			JarFacts pack = modCache.inspect(jar, hashCache);
+			assertEquals("real_id", pack.nestedMods().iterator().next().id());
 		}
 	}
 

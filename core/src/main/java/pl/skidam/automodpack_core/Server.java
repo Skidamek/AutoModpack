@@ -34,14 +34,14 @@ public class Server {
 			ServerConfigStore.install(TomlConfigs.readOrCreate(SERVER_CONFIG_FILE, ServerConfigJsons.ServerConfigFieldsV3.class, ServerConfigJsons::standalone));
 		} catch (ConfigTools.ConfigException e) {
 			LOGGER.error("Failed to load standalone host configuration: {}", e.getMessage());
-			return;
+			System.exit(1);
 		}
 
 		StorageLeftovers.warnAbout(GameDirectory.current().resolve(StoragePaths.AUTOMODPACK_DIR));
 
 		if (ServerConfigStore.current().bindPort == -1) {
 			LOGGER.error("Host port not set in config!");
-			return;
+			System.exit(1);
 		}
 
 		FetchCache.useDirectory(DataRootResolver.resolve(GameDirectory.current(), true).layout().fetchCacheDirectory());
@@ -58,6 +58,7 @@ public class Server {
 			System.exit(1);
 		} else if (generation instanceof ModpackExecutor.Rejected rejected) {
 			LOGGER.error("Failed to generate modpack: {}", rejected.detail(), rejected.cause());
+			System.exit(1);
 		}
 
 		LOGGER.info("Starting server on port {}", ServerConfigStore.current().bindPort);

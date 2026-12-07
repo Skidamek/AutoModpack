@@ -94,9 +94,9 @@ public final class ClientObjectStore {
 		if (!HashUtils.sha1(bytes).equals(hash)) throw new IOException("Object bytes do not match their content hash: " + hash);
 		Path object = storage.objectFile(hash);
 		// The bytes were hash-proven above and the write is atomic, so both checks here are the CAS named tripwire, not content reads.
-		if (FileIntegrity.matchesNamed(object, bytes.length, hash, null)) return;
+		if (FileIntegrity.matchesSize(object, bytes.length)) return;
 		DurableFiles.writeAtomic(object, bytes);
-		if (!FileIntegrity.matchesNamed(object, bytes.length, hash, null)) throw new IOException("Stored client object failed verification: " + hash);
+		if (!FileIntegrity.matchesSize(object, bytes.length)) throw new IOException("Stored client object failed verification: " + hash);
 	}
 
 	/** A deterministic receipt for client CAS health; the counts are the storage screen's verify line. */

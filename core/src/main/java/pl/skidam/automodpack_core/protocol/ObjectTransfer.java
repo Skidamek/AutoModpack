@@ -148,9 +148,14 @@ final class ObjectTransfer {
 
 	/** The provider's Retry-After, else a jittered 1-2 s default so a stampede does not retry in lockstep. */
 	static long retryDelayMillis(Throwable takeError) {
-		if (!(takeError instanceof HostThrottleException throttled)) return 0;
-		if (throttled.retryAfterMillis() > 0) return throttled.retryAfterMillis();
+		if (!(takeError instanceof HttpStatusException status) || status.verdict() != HttpStatusException.Verdict.THROTTLED) return 0;
+		if (status.retryAfterMillis() > 0) return status.retryAfterMillis();
 		return 1000 + ThreadLocalRandom.current().nextLong(1000);
+	}
+
+	static boolean permanent(Throwable takeError) {
+		if (takeError instanceof HttpStatusException status) return status.verdict().finalForSource();
+		return takeError instanceof LocalStorageException || takeError instanceof RangeIgnoredException || takeError instanceof CertificateRejectedException || takeError instanceof ObjectSizeMismatchException;
 	}
 
 	/** A 4 MiB slice gets ~1024 s at the 4 KiB/s floor, never below the 90 s stall window. */
@@ -174,9 +179,7 @@ final class ObjectTransfer {
 		}
 		if (takeError instanceof RangeIgnoredException) client.markRangeIgnoredHost();
 		// Pack-hygiene verdicts and the player's no are final; a lost lane or timeout is worth another attempt.
-		boolean permanent = takeError instanceof MissingObjectException || takeError instanceof UnauthorizedException || takeError instanceof StaleRangeException || takeError instanceof LocalStorageException
-				|| takeError instanceof RangeIgnoredException || takeError instanceof CertificateRejectedException || takeError instanceof ObjectSizeMismatchException;
-		boolean retried = takeError != null && !permanent && take.attempt() < MAX_TAKE_ATTEMPTS && submittedEpoch == epoch.getAsInt();
+		boolean retried = takeError != null && !permanent(takeError) && take.attempt() < MAX_TAKE_ATTEMPTS && submittedEpoch == epoch.getAsInt();
 		if (retried) {
 			client.takeRetries.incrementAndGet();
 			synchronized (lock) {
@@ -188,7 +191,7 @@ final class ObjectTransfer {
 			}
 			// The retried range stays charged. A throttle waits on the retry clock, never parking a lane's reader.
 			long delayMillis = retryDelayMillis(takeError);
-			boolean keepLane = takeError instanceof HostThrottleException;
+			boolean keepLane = HttpStatusException.verdictOf(takeError) == HttpStatusException.Verdict.THROTTLED;
 			Runnable retry = () -> {
 				if (submittedEpoch != epoch.getAsInt()) {
 					onTakeSettled(take, takeBytes, new IOException("Download aborted"));

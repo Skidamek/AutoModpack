@@ -162,6 +162,8 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 
 	/** Persists pending mutations with read-merge-write under a short lock. */
 	public void flush() {
+		Map<String, T> attemptedPuts = new HashMap<>();
+		Set<String> attemptedRemoves = new HashSet<>();
 		synchronized (store.ioLock) {
 			if (!store.dirty && !store.touched) return;
 			try {
@@ -176,17 +178,17 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 						if (fromDisk != null) replaceFromDisk(fromDisk);
 					}
 					if (store.newerFormatOnDisk) return null;
-					Map<String, T> puts = new HashMap<>(store.dirtyPuts);
-					Set<String> removes = new HashSet<>(store.dirtyRemoves);
+					attemptedPuts.putAll(store.dirtyPuts);
+					attemptedRemoves.addAll(store.dirtyRemoves);
 					store.dirtyPuts.clear();
 					store.dirtyRemoves.clear();
 					store.dirty = false;
 					store.touched = false;
-					for (String removed : removes) {
+					for (String removed : attemptedRemoves) {
 						store.records.remove(removed);
 						store.usedDays.remove(removed);
 					}
-					store.records.putAll(puts);
+					store.records.putAll(attemptedPuts);
 					trimToCap(store.records);
 					byte[] encoded = encodeFile(store.records);
 					DurableFiles.writeVolatile(cacheFile, encoded);
@@ -194,6 +196,11 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 					return null;
 				});
 			} catch (IOException e) {
+				attemptedRemoves.forEach(removed -> {
+					if (!store.dirtyPuts.containsKey(removed)) store.dirtyRemoves.add(removed);
+				});
+				attemptedPuts.forEach(store.dirtyPuts::putIfAbsent);
+				store.dirty = true;
 				LOGGER.warn("Could not persist the {} cache {}; this session's entries are rebuilt next launch", description, cacheFile, e);
 			}
 		}

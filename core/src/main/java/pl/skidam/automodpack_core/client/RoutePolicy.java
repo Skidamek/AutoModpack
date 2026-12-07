@@ -247,9 +247,10 @@ public final class RoutePolicy {
 	/** The last tile the platform has not reached and nobody has filled, or -1 when there is none. */
 	public static long takeableTile(Path sliceDirectory, long fileSize) throws IOException {
 		if (fileSize <= NetUtils.WIRE_CHUNK_BYTES) return -1;
-		long frontier = PartialResume.nextByte(sliceDirectory, fileSize);
+		PartialResume.Tiles tiles = PartialResume.scan(sliceDirectory, fileSize);
+		long frontier = tiles.nextByte();
 		for (long start = (fileSize - 1) / NetUtils.WIRE_CHUNK_BYTES * (long) NetUtils.WIRE_CHUNK_BYTES; start >= frontier; start -= NetUtils.WIRE_CHUNK_BYTES) {
-			if (PartialResume.presentLength(PartialResume.sliceFile(sliceDirectory, start), PartialResume.sliceLength(start, fileSize)) > 0) continue;
+			if (tiles.whole(start)) continue;
 			return start;
 		}
 		return -1;
