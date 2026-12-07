@@ -122,23 +122,13 @@ public final class GenerationStore {
 		}
 	}
 
-	/** The cold load of a locked write path, repairing a torn tail, archiving unusable state, and rewriting a stale projection. */
+	/** The cold load of a locked write path, repairing a torn tail, keeping the intact prefix of a corrupt journal, and rewriting a stale projection. */
 	private Optional<Current> head() throws IOException {
 		if (current != null) return Optional.of(current);
-		journal = openJournal();
+		journal = Journal.open(journalFile);
 		if (journal.isEmpty()) return Optional.empty();
 		current = loadCurrentSetAsideOnFailure();
 		return Optional.ofNullable(current);
-	}
-
-	/** Journal.open with the store-level heal: unusable *content* is archived aside and reopened empty. Physical IO of a readable journal propagates. */
-	private Journal openJournal() throws IOException {
-		try {
-			return Journal.open(journalFile);
-		} catch (Journal.UnusableContentException e) {
-			archiveUnusableState(e);
-			return Journal.open(journalFile);
-		}
 	}
 
 	/**

@@ -269,9 +269,9 @@ class TransactionTest {
 	@Test
 	void anObserverReadsTheSamePhasesButNeverSetsACorruptJournalAside() throws Exception {
 		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.COMMITTED);
-		assertEquals(UpdateTransaction.Phase.COMMITTED, new UpdateJournal(fixture.storage()).readWithoutRepair().phase());
+		assertEquals(UpdateTransaction.Phase.COMMITTED, new UpdateJournal(fixture.storage()).observe().phase());
 		Files.writeString(fixture.journal(), "{not json", StandardCharsets.UTF_8);
-		assertThrows(IOException.class, () -> new UpdateJournal(fixture.storage()).readWithoutRepair());
+		assertThrows(IOException.class, () -> new UpdateJournal(fixture.storage()).observe());
 		assertTrue(Files.exists(fixture.journal()));
 	}
 

@@ -333,7 +333,7 @@ class ClientGenerationStoreTest {
 		new UpdateJournal(journal).write(UpdateTestFixtures.createTransaction(storage, UpdateTestFixtures.plan(target, List.of(PlanRows.operation(UpdatePlan.Root.PROJECTION,
 				"mods/old.jar", UpdatePlan.OperationType.INSTALL_OBJECT, old, 7, null)), List.of(PlanRows.projected(UpdatePlan.Root.PROJECTION, "mods/old.jar", true, old, 7))), target));
 		byte[] pending = Files.readAllBytes(journal);
-		assertNotNull(new UpdateJournal(journal).readWithoutRepair());
+		assertNotNull(new UpdateJournal(journal).observe());
 		for (int attempt = 0; attempt < 500; attempt++) {
 			Files.write(journal, pending);
 			Thread retire = new Thread(() -> {
@@ -344,10 +344,10 @@ class ClientGenerationStoreTest {
 				}
 			});
 			retire.start();
-			new UpdateJournal(journal).readWithoutRepair();
+			new UpdateJournal(journal).observe();
 			retire.join();
 		}
-		assertNull(new UpdateJournal(journal).readWithoutRepair());
+		assertNull(new UpdateJournal(journal).observe());
 	}
 
 	@Test

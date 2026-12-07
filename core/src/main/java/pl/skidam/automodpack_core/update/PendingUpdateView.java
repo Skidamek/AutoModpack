@@ -38,7 +38,7 @@ public final class PendingUpdateView {
 
 	/** Observes the journal once; every answer this instance gives is that observation. */
 	public static PendingUpdateView observe(ClientStorage storage) throws IOException {
-		return new PendingUpdateView(Objects.requireNonNull(storage, "storage"), new UpdateJournal(storage).observe());
+		return new PendingUpdateView(Objects.requireNonNull(storage, "storage"), new UpdateJournal(storage).read());
 	}
 
 	public UpdateJournal.Cursor journal() {

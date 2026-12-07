@@ -76,7 +76,7 @@ public final class UpdateRecovery {
 			// Only a journal that never wrote anything replans, and no restart can re-approve it - only the next sync's
 			// fresh review can - so it retires at once instead of being deferred-restart counted.
 			UpdateJournal journal = new UpdateJournal(storage);
-			UpdateJournal.Cursor pending = journal.readWithoutRepair();
+			UpdateJournal.Cursor pending = journal.observe();
 			if (pending != null && pending.started())
 				throw new IllegalStateException("Transaction " + deferred.transactionId + " replanned after it already wrote (" + pending.phase() + " in " + journal.file()
 						+ "); a started journal is only ever rolled forward, so retiring it would lose the half-applied update");

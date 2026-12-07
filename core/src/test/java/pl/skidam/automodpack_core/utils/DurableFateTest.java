@@ -16,9 +16,6 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -27,7 +24,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 import pl.skidam.automodpack_core.fs.DurableFiles;
-import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.json.Durable;
 
 /** The fate each durable document kind gives missing, unusable, and torn content, plus byte-identical golden output. */
@@ -159,92 +155,6 @@ class DurableFateTest {
 		}
 	}
 
-	@ParameterizedTest(name = "{0}")
-	@EnumSource(Scenario.class)
-	void journalSnapshotsTheIntactPrefixAndSetsAsideRealCorruption(Scenario scenario) throws Exception {
-		Path path = temporaryDirectory.resolve("journal.jsonl");
-		Durable.Journal<Document> journal = Durable.journal(path, Document.class, "Test journal", Document::valid);
-		switch (scenario) {
-			case MISSING -> {
-				assertTrue(journal.snapshot().isEmpty());
-				assertFalse(Files.exists(path, LinkOption.NOFOLLOW_LINKS));
-			}
-			case EMPTY -> {
-				Files.createFile(path);
-				assertTrue(journal.snapshot().isEmpty());
-				assertTrue(asides(path).isEmpty());
-				assertEquals(0, Files.size(path));
-			}
-			case GARBAGE -> {
-				byte[] original = "{\"value\":\n".getBytes(StandardCharsets.UTF_8);
-				Files.write(path, original);
-				assertJournalSetAside(journal, path);
-				assertArrayEquals(original, Files.readAllBytes(asides(path).get(0)));
-			}
-			case INVALID_UTF8 -> {
-				byte[] original = {(byte) 0xC3, 0x28, '\n'};
-				Files.write(path, original);
-				assertJournalSetAside(journal, path);
-				assertArrayEquals(original, Files.readAllBytes(asides(path).get(0)));
-			}
-			case VALIDATION -> {
-				byte[] original = "{\"value\":-1}\n".getBytes(StandardCharsets.UTF_8);
-				Files.write(path, original);
-				assertJournalSetAside(journal, path);
-				assertArrayEquals(original, Files.readAllBytes(asides(path).get(0)));
-			}
-			case DIRECTORY -> {
-				Files.createDirectory(path);
-				assertJournalSetAside(journal, path);
-				assertTrue(Files.isDirectory(asides(path).get(0)));
-			}
-			case SYMLINK -> {
-				symlink(path, temporaryDirectory.resolve("journal-target.json"));
-				assertJournalSetAside(journal, path);
-				assertTrue(Files.isSymbolicLink(asides(path).get(0)));
-			}
-			case TORN_TAIL -> {
-				byte[] original = "{\"value\":1,\"note\":\"a\"}\n{\"value\":2".getBytes(StandardCharsets.UTF_8);
-				Files.write(path, original);
-				List<Document> snapshot = journal.snapshot();
-				assertEquals(1, snapshot.size());
-				assertEquals(1, snapshot.get(0).value);
-				assertTrue(asides(path).isEmpty());
-				journal.repairTail();
-				assertEquals("{\"value\":1,\"note\":\"a\"}\n", Files.readString(path, StandardCharsets.UTF_8));
-				assertEquals(1, journal.snapshot().size());
-				assertTrue(asides(path).isEmpty());
-			}
-		}
-	}
-
-	@Test
-	void journalSnapshotRacesAppendsWithoutTornLineFailures() throws Exception {
-		Path path = temporaryDirectory.resolve("journal-race.jsonl");
-		Durable.Journal<Document> journal = Durable.journal(path, Document.class, "Test journal", Document::valid);
-		int total = 300;
-		AtomicReference<Throwable> writerFailure = new AtomicReference<>();
-		CountDownLatch start = new CountDownLatch(1);
-		Thread writer = new Thread(() -> {
-			try {
-				start.await();
-				for (int index = 0; index < total; index++) journal.append(Document.of(index));
-			} catch (Throwable failure) {
-				writerFailure.set(failure);
-			}
-		}, "durable-journal-writer");
-		writer.start();
-		start.countDown();
-		while (writer.isAlive()) {
-			List<Document> snapshot = journal.snapshot();
-			for (int index = 0; index < snapshot.size(); index++) assertEquals(index, snapshot.get(index).value, "snapshot is a prefix of the journal");
-		}
-		writer.join(TimeUnit.SECONDS.toMillis(30));
-		assertFalse(writer.isAlive(), "the writer completes");
-		if (writerFailure.get() != null) throw new AssertionError("the writer failed", writerFailure.get());
-		assertEquals(total, journal.snapshot().size());
-	}
-
 	@Test
 	void uniqueUpdateCreatesTheDefaultThenFoldsTheCurrentValue() throws Exception {
 		Path path = temporaryDirectory.resolve("update.json");
@@ -295,26 +205,8 @@ class DurableFateTest {
 		assertEquals("{\"value\":8,\"note\":\"compact\"}", Files.readString(durable, StandardCharsets.UTF_8));
 	}
 
-	@Test
-	void journalLinesMatchCompactAppendOutput() throws Exception {
-		Path path = temporaryDirectory.resolve("journal-golden.jsonl");
-		Durable.Journal<Document> journal = Durable.journal(path, Document.class, "Test journal", Document::valid);
-		Document first = Document.of(9);
-		first.note = "first";
-		Document second = Document.of(10);
-		journal.append(first);
-		journal.append(second);
-		assertEquals(ConfigTools.COMPACT.toJson(first) + "\n" + ConfigTools.COMPACT.toJson(second) + "\n", Files.readString(path, StandardCharsets.UTF_8));
-	}
-
 	private void assertSetAside(Read read, Path path) throws IOException {
 		assertTrue(read.run().isEmpty());
-		assertFalse(Files.exists(path, LinkOption.NOFOLLOW_LINKS));
-		assertEquals(1, asides(path).size());
-	}
-
-	private void assertJournalSetAside(Durable.Journal<Document> journal, Path path) throws IOException {
-		assertTrue(journal.snapshot().isEmpty());
 		assertFalse(Files.exists(path, LinkOption.NOFOLLOW_LINKS));
 		assertEquals(1, asides(path).size());
 	}

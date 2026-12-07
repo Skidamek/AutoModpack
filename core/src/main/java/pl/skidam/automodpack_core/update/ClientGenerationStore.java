@@ -282,7 +282,7 @@ public final class ClientGenerationStore {
 	private void addPendingPaths(PackOwnedFiles.Builder owned, ClientStorageJsons.ClientGenerationStateFields activeState) throws IOException {
 		Set<String> planned = new TreeSet<>();
 		try {
-			UpdateJournal.Cursor cursor = new UpdateJournal(storage).readWithoutRepair();
+			UpdateJournal.Cursor cursor = new UpdateJournal(storage).observe();
 			if (cursor == null) return;
 			UpdateTransaction pending = cursor.transaction();
 			Set<String> ships = pending.ownershipLedger == null ? Set.of() : shippedPaths(OwnershipLedger.fromFields(pending.ownershipLedger));

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+import zipfile
 from pathlib import Path
 
 from ..bridge import BridgeClient, Selector, select_elements
@@ -251,7 +252,6 @@ def ui_gallery(case: TestCase) -> None:
         )
         for gid in ("main", "complementary", "bsl", "minimap", "zoom", "audio"):
             _stage_group_file(case.server.server_dir, gid, f"{gid}-content\n")
-        import zipfile
         pack_jar = case.server.server_dir / "automodpack" / "host-modpack" / "main" / "mods" / "skyward-example-1.0.0.jar"
         pack_jar.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(pack_jar, "w") as zf:
@@ -337,7 +337,11 @@ def ui_gallery(case: TestCase) -> None:
         bridge.wait_screen("InstalledModpacksScreen", timeout=30.0)
         bridge.click(Selector(role="button", key="automodpack.pinnedMods.button", enabled=True), timeout=15.0)
         bridge.wait_screen("PinnedModsScreen", timeout=30.0)
-        bridge.wait_until(lambda g: len(_row_texts(g)) > 0, timeout=20.0, desc="pinned mods loaded")
+        # Pinned Mods lists the player's own mods/ jars. Forge loads the pack from AutoModpack's storage, so its list is legitimately empty.
+        if case.target.loader == "forge":
+            time.sleep(1.0)
+        else:
+            bridge.wait_until(lambda g: len(_row_texts(g)) > 0, timeout=20.0, desc="pinned mods loaded")
         bridge.assert_layout_clean()
         if render:
             time.sleep(0.25)
@@ -424,7 +428,6 @@ def ui_gallery(case: TestCase) -> None:
         client.stop(force=False)
 
     with case.step("stage 8 unverified mods + 2 local client mods and screenshot PackConfirmScreen (unverified rich)"):
-        import zipfile
         for idx in range(1, 9):
             jar_path = case.server.server_dir / "automodpack" / "host-modpack" / "main" / "mods" / f"custom-pack-mod-{idx:02d}.jar"
             jar_path.parent.mkdir(parents=True, exist_ok=True)

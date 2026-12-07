@@ -10,6 +10,7 @@ public class GenerationJsons {
 
 	/** One persisted journal line: the content change a publish made and the policy it served. */
 	public static class JournalEntryFields {
+		public int schemaVersion = 1;
 		public long seq;
 		public String contentToken = "";
 		public String policySha1 = "";

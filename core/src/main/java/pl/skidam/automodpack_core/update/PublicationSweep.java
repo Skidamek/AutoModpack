@@ -42,7 +42,7 @@ public final class PublicationSweep {
 	public static Path retireJournal(ClientStorage storage) throws IOException {
 		return ClientStorageMutation.run(storage, () -> {
 			UpdateJournal journal = new UpdateJournal(storage);
-			UpdateJournal.Cursor pending = journal.observe();
+			UpdateJournal.Cursor pending = journal.read();
 			Path stuckJournal = journal.quarantine();
 			// Only a started journal could have staged active.next/; an unstarted one leaves any earlier committed stage intact.
 			if (pending != null && pending.started()) {

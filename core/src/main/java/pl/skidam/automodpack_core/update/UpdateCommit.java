@@ -222,7 +222,7 @@ public final class UpdateCommit {
 	}
 
 	public Outcome run(Recover recover) throws IOException {
-		UpdateJournal.Cursor pending = journal.observe();
+		UpdateJournal.Cursor pending = journal.read();
 		if (pending == null) return new Idle();
 		return withFileCache(() -> recoverPending(pending, recover.rebuild()));
 	}

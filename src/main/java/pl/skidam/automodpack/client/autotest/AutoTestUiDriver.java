@@ -67,6 +67,7 @@ final class AutoTestUiDriver {
 		/*?}*/
 		if (screen instanceof MessageScreen message) {
 			if (message.promptKind() == Prompt.Kind.VALIDATION) return "FingerprintVerificationScreen";
+			if (message.promptKind() == Prompt.Kind.RESTART) return "Restart";
 			return "MessageScreen";
 		}
 		return screen.getClass().getSimpleName();

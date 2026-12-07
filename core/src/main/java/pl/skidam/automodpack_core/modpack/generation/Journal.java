@@ -1,16 +1,13 @@
 package pl.skidam.automodpack_core.modpack.generation;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-import pl.skidam.automodpack_core.fs.DurableFiles;
-import pl.skidam.automodpack_core.fs.JsonLines;
+import pl.skidam.automodpack_core.json.AppendLog;
 import pl.skidam.automodpack_core.json.ConfigTools;
-import pl.skidam.automodpack_core.json.Durable;
 
 /** The append-only history of one modpack lineage: one entry per content change. The live head's notes may be replaced in place. */
 public final class Journal {
@@ -26,38 +23,37 @@ public final class Journal {
 	}
 
 	private final Path file;
-	private final Durable.Journal<GenerationJsons.JournalEntryFields> document;
+	private final AppendLog log;
 	private List<JournalEntry> entries;
 
-	private Journal(Path file, List<JournalEntry> entries) {
+	private Journal(Path file, AppendLog log, List<JournalEntry> entries) {
 		this.file = file;
+		this.log = log;
 		this.entries = entries;
-		this.document = Durable.journal(file, GenerationJsons.JournalEntryFields.class, "Server generation journal");
 	}
 
 	/** Opens the local durable journal, repairing away a torn final line left by a crash or power cut mid-append. */
 	public static Journal open(Path file) throws IOException {
-		return new Journal(file, parse(file, true));
+		AppendLog log = new AppendLog(file, "Server generation journal", AppendLog.Fate.UNIQUE);
+		return new Journal(file, log, log.read(Journal::parseLine));
 	}
 
 	/** Opens the journal exactly as it is on disk: a torn final line is ignored, never repaired, so a reader cannot cut another process's append. */
 	public static Journal openWithoutRepair(Path file) throws IOException {
 		try {
-			return new Journal(file, JsonLines.readIgnoringTornTail(file, "journal", Journal::parseLine));
-		} catch (JsonLines.UnusableContentException e) {
+			AppendLog log = new AppendLog(file, "Server generation journal", AppendLog.Fate.UNIQUE);
+			return new Journal(file, log, log.observe(Journal::parseLine));
+		} catch (AppendLog.UnusableContentException e) {
 			throw new UnusableContentException(e.getMessage(), e);
 		}
 	}
 
 	/** Parses every line; verifying fetched journal artifacts, where a torn tail means a bad transfer instead of a crash. */
 	public static Journal openComplete(Path file) throws IOException {
-		return new Journal(file, parse(file, false));
-	}
-
-	private static List<JournalEntry> parse(Path file, boolean tolerateTornTail) throws IOException {
 		try {
-			return JsonLines.read(file, "journal", Journal::parseLine, tolerateTornTail);
-		} catch (JsonLines.UnusableContentException e) {
+			AppendLog log = new AppendLog(file, "Server generation journal", AppendLog.Fate.UNIQUE);
+			return new Journal(file, log, AppendLog.parseComplete(file, "journal", Journal::parseLine));
+		} catch (AppendLog.UnusableContentException e) {
 			throw new UnusableContentException(e.getMessage(), e);
 		}
 	}
@@ -94,8 +90,8 @@ public final class Journal {
 		if (entry.seq() != expected) throw new IOException("Journal entry " + entry.seq() + " does not follow " + (expected - 1));
 		// The publication order is journal first, projection second: the appended entry must reach stable storage
 		// before the projection that names it is forced, or a power cut rolls the published head back one generation.
-		// Durable repairs a torn tail under its append lock first, so a new entry never fuses onto a crashed one.
-		document.append(entry.toFields());
+		// AppendLog repairs a torn tail under its append lock first, so a new entry never fuses onto a crashed one.
+		log.append(entry.toFields());
 		List<JournalEntry> updated = new ArrayList<>(entries);
 		updated.add(entry);
 		entries = List.copyOf(updated);
@@ -109,9 +105,9 @@ public final class Journal {
 		if (updated.notes().equals(head.notes())) return updated;
 		List<JournalEntry> rewritten = new ArrayList<>(entries);
 		rewritten.set(rewritten.size() - 1, updated);
-		StringBuilder text = new StringBuilder();
-		for (JournalEntry entry : rewritten) text.append(ConfigTools.COMPACT.toJson(entry.toFields())).append('\n');
-		DurableFiles.writeAtomic(file, text.toString().getBytes(StandardCharsets.UTF_8));
+		List<GenerationJsons.JournalEntryFields> lines = new ArrayList<>();
+		for (JournalEntry entry : rewritten) lines.add(entry.toFields());
+		log.rewrite(lines);
 		entries = List.copyOf(rewritten);
 		return updated;
 	}

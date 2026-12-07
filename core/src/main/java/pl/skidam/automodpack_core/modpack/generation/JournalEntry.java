@@ -12,6 +12,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
+import pl.skidam.automodpack_core.json.AppendLog;
+
 /** One immutable journal record: the content change a publish made and the policy it served. */
 public record JournalEntry(long seq, String contentToken, String policySha1, Instant createdAt, String notes, long restoreOf,
 		List<Change> changes) {
@@ -50,6 +52,7 @@ public record JournalEntry(long seq, String contentToken, String policySha1, Ins
 
 	public GenerationJsons.JournalEntryFields toFields() {
 		GenerationJsons.JournalEntryFields fields = new GenerationJsons.JournalEntryFields();
+		fields.schemaVersion = 1;
 		fields.seq = seq;
 		fields.contentToken = contentToken;
 		fields.policySha1 = policySha1;
@@ -64,6 +67,8 @@ public record JournalEntry(long seq, String contentToken, String policySha1, Ins
 
 	public static JournalEntry fromFields(GenerationJsons.JournalEntryFields fields) {
 		if (fields == null) throw new IllegalArgumentException("Journal entry is missing");
+		if (fields.schemaVersion > 1)
+			throw new AppendLog.SchemaAheadException("Server generation journal entry schema " + fields.schemaVersion + " is newer than 1");
 		if (fields.seq < 1) throw new IllegalArgumentException("Journal sequence must be positive");
 		if (!isCanonicalSha1(fields.contentToken)) throw new IllegalArgumentException("Invalid content token in journal entry " + fields.seq);
 		if (!isCanonicalSha1(fields.policySha1)) throw new IllegalArgumentException("Invalid policy document hash in journal entry " + fields.seq);

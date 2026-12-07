@@ -1,22 +1,18 @@
 package pl.skidam.automodpack_core.update;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Function;
 
 import pl.skidam.automodpack_core.fs.DurableFiles;
-import pl.skidam.automodpack_core.fs.JsonLines;
+import pl.skidam.automodpack_core.json.AppendLog;
 import pl.skidam.automodpack_core.json.ConfigTools;
-import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
@@ -29,14 +25,14 @@ public final class UpdateJournal {
 	private static final int PHASE_RECORD_SCHEMA_VERSION = 1;
 	private static final String QUARANTINE_PREFIX = "update-transaction.stuck-";
 	private final Path file;
-	private final Durable.Journal<PhaseRecord> journal;
+	private final AppendLog log;
 	public UpdateJournal(ClientStorage storage) {
 		this(storage.transactionFile());
 	}
 
 	public UpdateJournal(Path file) {
 		this.file = Objects.requireNonNull(file, "file");
-		this.journal = Durable.journal(file, PhaseRecord.class, DESCRIPTION);
+		this.log = new AppendLog(file, DESCRIPTION, AppendLog.Fate.REBUILDABLE);
 	}
 
 	public Path file() {
@@ -61,25 +57,9 @@ public final class UpdateJournal {
 	/** The canonical reader: unusable content is set aside as evidence and reads as no pending update, while physical IO propagates. */
 	public Cursor read() throws IOException {
 		try {
-			requireRegularOrAbsent();
-			return observed(journal.read(parser()));
-		} catch (JsonLines.UnusableContentException unusable) {
-			DurableFiles.setAside(file, DESCRIPTION, unusable);
-			return null;
-		} catch (NoSuchFileException retired) {
-			return null;
-		}
-	}
-
-	/** Reads for a planning observer: corrupt content is set aside, while a torn final line is ignored in memory and never repaired, because an observer may race a helper's locked append. */
-	public Cursor observe() throws IOException {
-		try {
-			requireRegularOrAbsent();
-			return observed(journal.observe(parser()));
-		} catch (JsonLines.UnusableContentException unusable) {
-			DurableFiles.setAside(file, DESCRIPTION, unusable);
-			return null;
-		} catch (NoSuchFileException retired) {
+			return observed(log.read(parser()));
+		} catch (AppendLog.UnusableContentException semantic) {
+			DurableFiles.setAside(file, DESCRIPTION, semantic);
 			return null;
 		}
 	}
@@ -88,7 +68,7 @@ public final class UpdateJournal {
 	static GcRoot root(ClientStorage storage) {
 		UpdateJournal journal = new UpdateJournal(storage);
 		return retained -> {
-			Cursor pending = journal.readForCollection();
+			Cursor pending = journal.observe();
 			if (pending == null) return;
 			for (UpdatePlan.FileEdit file : pending.transaction().plan().files()) {
 				if (file.after() != null) retained.optional(file.after().sha1(), file.after().size(), "in-flight transaction destination");
@@ -97,24 +77,9 @@ public final class UpdateJournal {
 		};
 	}
 
-	/** GC's journal reader: it never sets a damaged journal aside, because a sweep that cannot read the pending plan must refuse. */
-	private Cursor readForCollection() throws IOException {
-		requireRegularOrAbsent();
-		try {
-			return observed(journal.readWithoutAside(parser()));
-		} catch (NoSuchFileException retired) {
-			return null;
-		}
-	}
-
 	/** Reads without repairing or asiding: a journal retired during the read is no pending update, and unusable content stays where recovery will find it. */
-	public Cursor readWithoutRepair() throws IOException {
-		try {
-			requireRegularOrAbsent();
-			return observed(journal.observeWithoutAside(parser()));
-		} catch (NoSuchFileException retired) {
-			return null;
-		}
+	public Cursor observe() throws IOException {
+		return observed(log.observe(parser()));
 	}
 
 	private static void requireSealed(UpdateTransaction transaction) {
@@ -127,18 +92,17 @@ public final class UpdateJournal {
 	 */
 	public void write(UpdateTransaction transaction) throws IOException {
 		requireSealed(transaction);
-		DurableFiles.writeAtomic(file, (ConfigTools.COMPACT.toJson(transaction) + "\n").getBytes(StandardCharsets.UTF_8));
+		log.rewrite(List.of(transaction));
 	}
 
 	public void advance(UpdateTransaction transaction, UpdateTransaction.Phase phase) throws IOException {
-		journal.append(new PhaseRecord(transaction.transactionId, phase));
+		log.append(new PhaseRecord(transaction.transactionId, phase));
 	}
 
 	/** Rewrites the journal as its document plus the terminal phase record in one atomic replace, so a crash can never keep one without the other. */
 	public void writeResult(UpdateTransaction transaction, UpdateTransaction.Phase phase) throws IOException {
 		requireSealed(transaction);
-		DurableFiles.writeAtomic(file, (ConfigTools.COMPACT.toJson(transaction) + "\n" + ConfigTools.COMPACT.toJson(new PhaseRecord(transaction.transactionId, phase)) + "\n")
-				.getBytes(StandardCharsets.UTF_8));
+		log.rewrite(List.of(transaction, new PhaseRecord(transaction.transactionId, phase)));
 	}
 
 	public void retire() throws IOException {
@@ -152,41 +116,29 @@ public final class UpdateJournal {
 		return quarantined;
 	}
 
-	/** One attribute read answers both questions, so a journal retired between two calls reads as absent, not unusable. */
-	private void requireRegularOrAbsent() throws JsonLines.UnusableContentException {
-		BasicFileAttributes attributes;
-		try {
-			attributes = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-		} catch (NoSuchFileException retired) {
-			return;
-		} catch (IOException unreadable) {
-			throw new JsonLines.UnusableContentException(0, DESCRIPTION + " cannot be inspected: " + file, unreadable);
-		}
-		if (!attributes.isRegularFile()) throw new JsonLines.UnusableContentException(0, DESCRIPTION + " is not a regular file: " + file, null);
-	}
-
-	private Cursor observed(List<Object> lines) throws JsonLines.UnusableContentException {
+	private Cursor observed(List<Object> lines) throws AppendLog.UnusableContentException {
 		if (lines.isEmpty()) {
 			if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return null;
-			throw new JsonLines.UnusableContentException(1, DESCRIPTION + " has no document: " + file, null);
+			// The value is a line number, not a byte offset: it is only shown in the message.
+			throw new AppendLog.UnusableContentException(1, DESCRIPTION + " has no document: " + file, null);
 		}
 		UpdateTransaction transaction = (UpdateTransaction) lines.get(0);
 		UpdateTransaction.Phase phase = UpdateTransaction.Phase.PLANNED;
 		for (int index = 1; index < lines.size(); index++) {
 			PhaseRecord record = (PhaseRecord) lines.get(index);
 			if (!Objects.equals(record.transactionId, transaction.transactionId))
-				throw new JsonLines.UnusableContentException(index + 1, "Phase record " + (index + 1) + " names transaction " + record.transactionId + " but the document is " + transaction.transactionId, null);
+				throw new AppendLog.UnusableContentException(index + 1, "Phase record " + (index + 1) + " names transaction " + record.transactionId + " but the document is " + transaction.transactionId, null);
 			phase = phaseOf(record, index + 1);
 		}
 		return new Cursor(transaction, phase);
 	}
 
 	/** A phase this build does not know is unusable content, never a record to skip: skipping it would read the phase from an earlier record. */
-	private static UpdateTransaction.Phase phaseOf(PhaseRecord record, int lineNumber) throws JsonLines.UnusableContentException {
+	private static UpdateTransaction.Phase phaseOf(PhaseRecord record, int lineNumber) throws AppendLog.UnusableContentException {
 		try {
 			return UpdateTransaction.Phase.valueOf(record.phase);
 		} catch (IllegalArgumentException | NullPointerException unknown) {
-			throw new JsonLines.UnusableContentException(lineNumber, "Phase record " + lineNumber + " names an unknown phase '" + record.phase + "'", unknown);
+			throw new AppendLog.UnusableContentException(lineNumber, "Phase record " + lineNumber + " names an unknown phase '" + record.phase + "'", unknown);
 		}
 	}
 
@@ -206,7 +158,7 @@ public final class UpdateJournal {
 
 	/**
 	 * An unknown schema or a missing transaction name is corrupt anywhere. Malformed JSON deliberately stays a
-	 * {@link com.google.gson.JsonParseException} so the torn-tail rule still applies to the final line.
+	 * {@link com.google.gson.JsonParseException} so the AppendLog rule treats an unterminated final line as torn.
 	 */
 	private static PhaseRecord phaseRecord(String line) {
 		PhaseRecord record = ConfigTools.COMPACT.fromJson(line, PhaseRecord.class);

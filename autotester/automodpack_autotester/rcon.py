@@ -60,4 +60,6 @@ def rcon_command(host: str, port: int, password: str, command: str, timeout: flo
             pieces.append(_read_packet(sock)[2])
             readable, _, _ = select.select([sock], [], [], _RESPONSE_GAP_SECONDS)
             if not readable or sock.recv(1, socket.MSG_PEEK) == b"":
-                return RconResult(0, "".join(pieces))
+                output = "".join(pieces)
+                # Vanilla answers a command it cannot parse with this text and nothing else, so it is the only failure RCON can report.
+                return RconResult(1 if output.startswith(("Unknown or incomplete command", "Incorrect argument for command")) else 0, output)

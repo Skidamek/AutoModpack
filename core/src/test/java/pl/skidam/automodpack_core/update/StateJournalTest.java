@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -32,8 +33,8 @@ import pl.skidam.automodpack_core.env.EnvironmentType;
 import pl.skidam.automodpack_core.env.ModPlatform;
 import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
-import pl.skidam.automodpack_core.fs.JsonLines;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
+import pl.skidam.automodpack_core.json.AppendLog;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
@@ -659,7 +660,7 @@ class StateJournalTest {
 	}
 
 	@Test
-	void aLineThatFoldsToADifferentTreeSetsTheTimelineAside() throws Exception {
+	void aLineThatFoldsToADifferentTreeKeepsTheIntactPrefix() throws Exception {
 		ClientStorage storage = storage();
 		TrackedFile file = new TrackedFile(Root.GAME_DIR, "", "options.txt", hash("options-1"), 9);
 		ClientStateJournal journal = ClientStateJournal.open(storage);
@@ -667,11 +668,64 @@ class StateJournalTest {
 		journal.append(InstanceTree.of(LiveIdentity.empty(), List.of(new TrackedFile(Root.GAME_DIR, "", "options.txt", hash("options-2"), 9))), Kind.LIVE, "", "txn-2");
 		Path journalFile = storage.stateHistoryJournalFile();
 		Files.writeString(journalFile, Files.readString(journalFile, StandardCharsets.UTF_8).replace(hash("options-2"), hash("options-3")), StandardCharsets.UTF_8);
-		assertTrue(ClientStateJournal.open(storage).entries().isEmpty());
-		assertFalse(Files.exists(journalFile));
+		byte[] original = Files.readAllBytes(journalFile);
+		List<Snapshot> entries = ClientStateJournal.open(storage).entries();
+		assertEquals(1, entries.size());
+		assertEquals(1, entries.get(0).seq());
+		assertTrue(Files.exists(journalFile));
+		int firstNewline = 0;
+		while (original[firstNewline] != '\n') firstNewline++;
+		assertArrayEquals(Arrays.copyOf(original, firstNewline + 1), Files.readAllBytes(journalFile));
+		List<Path> evidence;
 		try (var listing = Files.list(journalFile.getParent())) {
-			assertEquals(1, listing.filter(path -> path.getFileName().toString().startsWith(journalFile.getFileName() + ".corrupt-")).count());
+			evidence = listing.filter(path -> path.getFileName().toString().startsWith(journalFile.getFileName() + ".corrupt-")).toList();
 		}
+		assertEquals(1, evidence.size());
+		assertArrayEquals(original, Files.readAllBytes(evidence.get(0)));
+	}
+
+	@Test
+	void aNewerTimelineSchemaFailsInPlaceAndRefusesWrites() throws Exception {
+		ClientStorage storage = storage();
+		TrackedFile file = new TrackedFile(Root.GAME_DIR, "", "options.txt", hash("options-1"), 9);
+		ClientStateJournal.open(storage).append(InstanceTree.of(LiveIdentity.empty(), List.of(file)), Kind.LIVE, "", "txn-1");
+		Path journalFile = storage.stateHistoryJournalFile();
+		Files.writeString(journalFile, Files.readString(journalFile, StandardCharsets.UTF_8) + "{\"schemaVersion\":4,\"seq\":2,\"parentSeq\":1}\n",
+				StandardCharsets.UTF_8);
+		byte[] original = Files.readAllBytes(journalFile);
+		ClientStorageMutation.keep(storage, ClientStateJournal.class, null);
+		IOException failure = assertThrows(IOException.class, () -> ClientStateJournal.open(storage));
+		assertTrue(failure.getMessage().contains("newer AutoModpack"));
+		assertArrayEquals(original, Files.readAllBytes(journalFile));
+		try (var listing = Files.list(journalFile.getParent())) {
+			assertEquals(0, listing.filter(path -> path.getFileName().toString().contains(".corrupt-")).count());
+		}
+	}
+
+	@Test
+	void aCorruptCurrentLineSurvivesTheBootMigrationWithItsPrefix() throws Exception {
+		Path game = Files.createDirectories(temporaryDirectory.resolve("boot-game"));
+		Path data = temporaryDirectory.resolve("boot-data");
+		ClientStorage storage = TestDataRoot.open(game, data);
+		InstanceTree first = InstanceTree.of(LiveIdentity.empty(), List.of(new TrackedFile(Root.GAME_DIR, "", "options.txt", hash("options-1"), 9)));
+		InstanceTree second = InstanceTree.of(LiveIdentity.empty(), List.of(new TrackedFile(Root.GAME_DIR, "", "options.txt", hash("options-2"), 9)));
+		ClientStateJournal journal = ClientStateJournal.open(storage);
+		journal.append(first, Kind.LIVE, "", "txn-1");
+		journal.append(second, Kind.LIVE, "", "txn-2");
+		Path journalFile = storage.stateHistoryJournalFile();
+		Files.writeString(journalFile, Files.readString(journalFile, StandardCharsets.UTF_8).replace("\"parentSeq\":1", "\"parentSeq\":9"), StandardCharsets.UTF_8);
+		byte[] original = Files.readAllBytes(journalFile);
+		ClientStorage.forget(game);
+		ClientStorage reopened = TestDataRoot.open(game, data);
+		List<Snapshot> entries = ClientStateJournal.open(reopened).entries();
+		assertEquals(1, entries.size());
+		assertEquals(1, entries.get(0).seq());
+		List<Path> evidence;
+		try (var listing = Files.list(journalFile.getParent())) {
+			evidence = listing.filter(path -> path.getFileName().toString().startsWith(journalFile.getFileName() + ".corrupt-")).toList();
+		}
+		assertEquals(1, evidence.size());
+		assertArrayEquals(original, Files.readAllBytes(evidence.get(0)));
 	}
 
 	@Test
@@ -764,11 +818,11 @@ class StateJournalTest {
 	}
 
 	private static Path writesTheOldFullRewrite(ClientStorage storage, Path referenceRoot) throws Exception {
-		List<ClientStorageJsons.SnapshotFields> lines = JsonLines.read(storage.stateHistoryJournalFile(), "instance timeline", line -> {
+		List<ClientStorageJsons.SnapshotFields> lines = new AppendLog(storage.stateHistoryJournalFile(), "test", AppendLog.Fate.REBUILDABLE).observe(line -> {
 			ClientStorageJsons.SnapshotFields fields = ConfigTools.COMPACT.fromJson(line, ClientStorageJsons.SnapshotFields.class);
 			if (fields == null) throw new IllegalArgumentException("Snapshot is missing");
 			return fields;
-		}, true);
+		});
 		List<Snapshot> migrated = new ArrayList<>(lines.size());
 		for (ClientStorageJsons.SnapshotFields fields : lines) {
 			InstanceTree tree = InstanceTree.readRc7(storage, fields.treeSha1);

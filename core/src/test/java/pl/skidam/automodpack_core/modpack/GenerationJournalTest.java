@@ -1,13 +1,19 @@
 package pl.skidam.automodpack_core.modpack;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
@@ -22,7 +28,7 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 class GenerationJournalTest extends ServerGenerationFixtures {
 
 	@Test
-	void journalTornTailsAreDroppedOrRepairedAndMalformedLinesAreCorruption() throws Exception {
+	void journalTornTailsAreDroppedOrRepaired() throws Exception {
 		Path file = tempDir.resolve("journal.jsonl");
 		Journal journal = Journal.open(file);
 		journal.append(entry(1, "one"));
@@ -43,16 +49,75 @@ class GenerationJournalTest extends ServerGenerationFixtures {
 		assertEquals(1, repaired.length());
 		repaired.append(entry(2, "two"));
 		assertEquals(2, Journal.open(newline).head().seq());
-		Path malformed = tempDir.resolve("malformed.jsonl");
-		Journal malformedJournal = Journal.open(malformed);
-		malformedJournal.append(entry(1, "one"));
-		malformedJournal.append(entry(2, "two"));
-		String[] lines = Files.readString(malformed, StandardCharsets.UTF_8).split("\n");
-		Files.writeString(malformed, lines[0] + "\nthis is not json\n" + lines[1] + "\n", StandardCharsets.UTF_8);
-		IOException failure = assertThrows(IOException.class, () -> Journal.open(malformed));
-		assertTrue(failure.getMessage().contains("Malformed journal line 2"));
-		Files.writeString(malformed, lines[0].replace("\"seq\":1", "\"seq\":0").stripTrailing(), StandardCharsets.UTF_8);
-		assertThrows(Journal.UnusableContentException.class, () -> Journal.open(malformed));
+	}
+
+	@Test
+	void aMalformedLaterLineKeepsTheIntactPrefix() throws Exception {
+		byte[] original = malformedTwoLineJournal();
+		Path path = tempDir.resolve("malformed-prefix.jsonl");
+		Files.write(path, original);
+		Journal journal = Journal.open(path);
+		assertEquals(1, journal.length());
+		assertEquals(1, journal.head().seq());
+		int firstNewline = 0;
+		while (original[firstNewline] != '\n') firstNewline++;
+		assertArrayEquals(Arrays.copyOf(original, firstNewline + 1), Files.readAllBytes(path));
+		List<Path> asides = asides(path);
+		assertEquals(1, asides.size());
+		assertArrayEquals(original, Files.readAllBytes(asides.get(0)));
+
+		Path observed = tempDir.resolve("malformed-observe.jsonl");
+		Files.write(observed, original);
+		assertThrows(Journal.UnusableContentException.class, () -> Journal.openWithoutRepair(observed));
+		assertArrayEquals(original, Files.readAllBytes(observed));
+
+		Path invalidEntry = tempDir.resolve("invalid-entry.jsonl");
+		String firstLine = new String(original, 0, firstNewline, StandardCharsets.UTF_8);
+		byte[] invalid = firstLine.replace("\"seq\":1", "\"seq\":0").stripTrailing().getBytes(StandardCharsets.UTF_8);
+		Files.write(invalidEntry, invalid);
+		assertThrows(Journal.UnusableContentException.class, () -> Journal.openWithoutRepair(invalidEntry));
+		assertArrayEquals(invalid, Files.readAllBytes(invalidEntry));
+	}
+
+	private byte[] malformedTwoLineJournal() throws Exception {
+		Path path = tempDir.resolve("malformed-source.jsonl");
+		Journal journal = Journal.open(path);
+		journal.append(entry(1, "one"));
+		journal.append(entry(2, "two"));
+		String[] lines = Files.readString(path, StandardCharsets.UTF_8).split("\n");
+		Files.writeString(path, lines[0] + "\nthis is not json\n" + lines[1] + "\n", StandardCharsets.UTF_8);
+		return Files.readAllBytes(path);
+	}
+
+	private List<Path> asides(Path path) throws IOException {
+		String prefix = path.getFileName() + ".corrupt-";
+		try (var entries = Files.list(path.getParent())) {
+			return entries.filter(candidate -> candidate.getFileName().toString().startsWith(prefix)).toList();
+		}
+	}
+
+	@Test
+	void anRc7JournalLineReadsAsSchemaOne() throws Exception {
+		Path file = tempDir.resolve("rc7-journal.jsonl");
+		try (InputStream fixture = GenerationJournalTest.class.getResourceAsStream("/pl/skidam/automodpack_core/modpack/generation/rc.7-journal.jsonl")) {
+			assertNotNull(fixture, "rc.7 journal fixture");
+			Files.copy(fixture, file);
+		}
+		Journal journal = Journal.open(file);
+		assertEquals(1, journal.length());
+		assertEquals(HASH_A, journal.head().contentToken());
+	}
+
+	@Test
+	void aNewerJournalSchemaFailsInPlace() throws Exception {
+		Path file = tempDir.resolve("newer-schema.jsonl");
+		Journal.open(file).append(entry(1, "one"));
+		Files.writeString(file, Files.readString(file, StandardCharsets.UTF_8) + "{\"schemaVersion\":2}\n", StandardCharsets.UTF_8);
+		byte[] original = Files.readAllBytes(file);
+		IOException failure = assertThrows(IOException.class, () -> Journal.open(file));
+		assertTrue(failure.getMessage().contains("newer AutoModpack"));
+		assertArrayEquals(original, Files.readAllBytes(file));
+		assertFalse(leftovers(tempDir, "newer-schema.jsonl.corrupt-"));
 	}
 
 	@Test

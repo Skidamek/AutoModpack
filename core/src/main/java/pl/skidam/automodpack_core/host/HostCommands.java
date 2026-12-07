@@ -492,17 +492,15 @@ public final class HostCommands {
 		return slash < 0 ? name : name.substring(slash + 1);
 	}
 
+	/** Inline, unlike the other commands: a command issued right after it (generate) must see the new config. */
 	public int reload() {
-		async("Config reload", () -> {
-			var reloaded = ConfigUtils.reloadServerConfig(gameDirectory.resolve(StoragePaths.SERVER_CONFIG_FILE));
-			if (reloaded.isEmpty()) {
-				line("Error while reloading config file!", ReplySink.Tone.RED, true);
-				return;
-			}
-			line("AutoModpack server config reloaded!", ReplySink.Tone.GREEN, true);
-			if (reloaded.get().connectionSettingsChanged())
-				line("Connection settings changed. Run /automodpack host restart to apply them.", ReplySink.Tone.YELLOW, false);
-		});
+		var reloaded = ConfigUtils.reloadServerConfig(gameDirectory.resolve(StoragePaths.SERVER_CONFIG_FILE));
+		if (reloaded.isEmpty()) {
+			line("Error while reloading config file!", ReplySink.Tone.RED, true);
+			return FAILURE;
+		}
+		line("AutoModpack server config reloaded!", ReplySink.Tone.GREEN, true);
+		if (reloaded.get().connectionSettingsChanged()) line("Connection settings changed. Run /automodpack host restart to apply them.", ReplySink.Tone.YELLOW, false);
 		return SUCCESS;
 	}
 

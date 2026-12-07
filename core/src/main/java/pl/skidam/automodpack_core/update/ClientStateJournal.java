@@ -31,9 +31,8 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.fs.FileTrees;
-import pl.skidam.automodpack_core.fs.JsonLines;
+import pl.skidam.automodpack_core.json.AppendLog;
 import pl.skidam.automodpack_core.json.ConfigTools;
-import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance.ExpectedSizes;
 import pl.skidam.automodpack_core.update.InstanceTree.Key;
@@ -92,14 +91,14 @@ public final class ClientStateJournal {
 	}
 
 	private final Path file;
-	private final Durable.Journal<ClientStorageJsons.SnapshotFields> journal;
+	private final AppendLog log;
 	private List<Snapshot> entries;
 	/** A write that failed may have reached the disk anyway, so this instance no longer knows the file and is never shared again. */
 	private boolean writeFailed;
 
-	private ClientStateJournal(Path file, Durable.Journal<ClientStorageJsons.SnapshotFields> journal, List<Snapshot> entries) {
+	private ClientStateJournal(Path file, AppendLog log, List<Snapshot> entries) {
 		this.file = file;
-		this.journal = journal;
+		this.log = log;
 		this.entries = entries;
 	}
 
@@ -117,13 +116,13 @@ public final class ClientStateJournal {
 	}
 
 	private static ClientStateJournal open(Path file) throws IOException {
-		Durable.Journal<ClientStorageJsons.SnapshotFields> journal = journal(file);
-		// A corrupt line is set aside whole: the timeline is the only record of the trees the CAS sweeper must keep.
-		return new ClientStateJournal(file, journal, journal.read(new Fold()::next));
+		AppendLog log = log(file);
+		// A corrupt line keeps the intact prefix and copies the whole file aside; a newer schema fails in place: the timeline is UNIQUE.
+		return new ClientStateJournal(file, log, log.read(new Fold()::next));
 	}
 
-	private static Durable.Journal<ClientStorageJsons.SnapshotFields> journal(Path file) {
-		return Durable.journal(file, ClientStorageJsons.SnapshotFields.class, "Instance timeline");
+	private static AppendLog log(Path file) {
+		return new AppendLog(file, "Instance timeline", AppendLog.Fate.UNIQUE);
 	}
 
 	/** Folds the lines in file order: each line's tree is the previous tree with that line's rows applied, proven against its recorded hash. */
@@ -138,10 +137,12 @@ public final class ClientStateJournal {
 		Snapshot next(String line) {
 			ClientStorageJsons.SnapshotFields fields = ConfigTools.COMPACT.fromJson(line, ClientStorageJsons.SnapshotFields.class);
 			if (fields == null) throw new IllegalArgumentException("Snapshot is missing");
-			if (fields.schemaVersion != SCHEMA_VERSION)
-				throw fields.schemaVersion == 0
-						? new LegacyLineException("The instance timeline still holds rc.1-rc.7 lines; it migrates when client storage opens")
-						: new IllegalArgumentException("Unsupported snapshot schema " + fields.schemaVersion);
+			if (fields.schemaVersion != SCHEMA_VERSION) {
+				if (fields.schemaVersion == 0) throw new LegacyLineException("The instance timeline still holds rc.1-rc.7 lines; it migrates when client storage opens");
+				if (fields.schemaVersion > SCHEMA_VERSION)
+					throw new AppendLog.SchemaAheadException("Instance timeline snapshot schema " + fields.schemaVersion + " is newer than " + SCHEMA_VERSION);
+				throw new IllegalArgumentException("Unsupported snapshot schema " + fields.schemaVersion);
+			}
 			long expectedParent = previous == null ? NO_PARENT : previous.seq();
 			if (fields.parentSeq != expectedParent) throw new IllegalArgumentException("Snapshot " + fields.seq + " does not follow snapshot " + expectedParent);
 			if (fields.tree == null) throw new IllegalArgumentException("Snapshot " + fields.seq + " carries no tree");
@@ -224,12 +225,14 @@ public final class ClientStateJournal {
 		Rc7Migration migration = new Rc7Migration(storage, journalFile);
 		try {
 			try {
-				JsonLines.readEach(journalFile, "instance timeline", line -> {
+				log(journalFile).observeEach(line -> {
 					ClientStorageJsons.SnapshotFields fields = ConfigTools.COMPACT.fromJson(line, ClientStorageJsons.SnapshotFields.class);
 					if (fields == null) throw new IllegalArgumentException("Snapshot is missing");
 					return fields;
-				}, true, migration::add);
-			} catch (JsonLines.UnusableContentException e) {
+				}, migration::add);
+			} catch (AppendLog.UnusableContentException e) {
+				// A current timeline is UNIQUE: its own open keeps the intact prefix. Only an rc.7 file is evidence as a whole.
+				if (!migration.sawRc7) return;
 				setAsideWithTrees(journalFile, treesDirectory, e);
 				return;
 			}
@@ -392,8 +395,8 @@ public final class ClientStateJournal {
 	/** GC's timeline reader: a damaged timeline throws, because a sweep that cannot see every snapshot must refuse to run. */
 	private static List<Snapshot> readForCollection(Path file) throws IOException {
 		try {
-			return journal(file).readWithoutAside(new Fold()::next);
-		} catch (JsonLines.UnusableContentException e) {
+			return log(file).observe(new Fold()::next);
+		} catch (AppendLog.UnusableContentException e) {
 			throw new IOException("Client instance timeline is unreadable; refusing to collect: " + file, e);
 		}
 	}
@@ -463,7 +466,7 @@ public final class ClientStateJournal {
 		Objects.requireNonNull(entry, "entry");
 		long expected = entries.isEmpty() ? 1 : head().seq() + 1;
 		if (entry.seq() != expected) throw new IOException("Snapshot " + entry.seq() + " does not follow " + (expected - 1));
-		writing(() -> journal.append(encode(entry, entries.isEmpty() ? null : head())));
+		writing(() -> log.append(encode(entry, entries.isEmpty() ? null : head())));
 		List<Snapshot> updated = new ArrayList<>(entries);
 		updated.add(entry);
 		entries = List.copyOf(updated);
@@ -474,16 +477,13 @@ public final class ClientStateJournal {
 	public synchronized void replaceAll(List<Snapshot> remaining) throws IOException {
 		if (remaining.isEmpty()) throw new IOException("The instance timeline cannot be empty after forget");
 		List<Snapshot> rewritten = new ArrayList<>();
-		StringBuilder text = new StringBuilder();
+		List<ClientStorageJsons.SnapshotFields> lines = new ArrayList<>();
 		for (Snapshot entry : remaining) {
 			Snapshot previous = rewritten.isEmpty() ? null : rewritten.get(rewritten.size() - 1);
 			rewritten.add(entry);
-			text.append(ConfigTools.COMPACT.toJson(encode(entry, previous))).append('\n');
+			lines.add(encode(entry, previous));
 		}
-		writing(() -> {
-			Files.createDirectories(file.getParent());
-			DurableFiles.writeAtomic(file, text.toString().getBytes(StandardCharsets.UTF_8));
-		});
+		writing(() -> log.rewrite(lines));
 		entries = List.copyOf(rewritten);
 	}
 
