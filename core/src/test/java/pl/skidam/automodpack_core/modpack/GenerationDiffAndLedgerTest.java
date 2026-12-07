@@ -14,7 +14,6 @@ import java.util.TreeMap;
 import org.junit.jupiter.api.Test;
 
 import pl.skidam.automodpack_core.change.GenerationDiff;
-import pl.skidam.automodpack_core.modpack.generation.GenerationJsons;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 

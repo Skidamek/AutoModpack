@@ -11,7 +11,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-import pl.skidam.automodpack_core.fs.cache.BinaryRecordCache;
+import pl.skidam.automodpack_core.fs.BinaryRecordCache;
 
 /** A shared sha1-keyed cache of resolved Modrinth and CurseForge lookups backed by a single binary index file ({@code platform-cache.bin}). */
 public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {

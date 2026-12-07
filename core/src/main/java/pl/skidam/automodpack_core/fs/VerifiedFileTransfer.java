@@ -16,7 +16,6 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 
-import pl.skidam.automodpack_core.fs.cache.FileCache;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**

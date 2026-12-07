@@ -8,8 +8,8 @@ import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.modpack.generation.GenerationHosting;
+import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
-import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 
 /** Builds the pre-serialized host advertisement served by GET /advertise. */
 public final class HostAdvertisement {

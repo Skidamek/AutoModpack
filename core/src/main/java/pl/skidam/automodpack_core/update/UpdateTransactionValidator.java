@@ -12,14 +12,14 @@ import java.util.UUID;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.TomlConfigs;
+import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.fs.ValidatedSources;
-import pl.skidam.automodpack_core.fs.cache.FileCache;
 import pl.skidam.automodpack_core.modpack.ModpackId;
+import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
-import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
-import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
+import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;

@@ -9,7 +9,6 @@ import pl.skidam.automodpack_core.screen.UpdateType;
 import pl.skidam.automodpack_core.update.RestartDemand;
 import pl.skidam.automodpack_core.update.RestartPolicy;
 import pl.skidam.automodpack_core.update.UpdatePlan;
-import pl.skidam.automodpack_core.update.UpdateReviewPolicy;
 
 /**
  * The client apply decision table: the review gate, the switch preview gate, the launch gate, the restart demand and
@@ -39,7 +38,13 @@ final class ApplyPolicy {
 		ModpackJsons.ModpackContentFields installed = plan.installed();
 		if (installed != null && !planImpact) return false;
 		var installedTarget = installed == null ? null : PackTarget.fromFlat(installed);
-		return UpdateReviewPolicy.requiresPlayerReview(false, installedTarget, plan.plan().packTarget(), planImpact);
+		return requiresPlayerReview(false, installedTarget, plan.plan().packTarget(), planImpact);
+	}
+
+	/** A generation identity change is reviewable even with an empty file plan so the player can inspect metadata and patch notes. */
+	private static boolean requiresPlayerReview(boolean firstInstall, PackTarget installedTarget, PackTarget advertisedTarget, boolean planImpact) {
+		Objects.requireNonNull(advertisedTarget, "advertised target");
+		return firstInstall || installedTarget == null || !installedTarget.equals(advertisedTarget) || planImpact;
 	}
 
 	/** A switch previews only for a jar it would write without the launch consent, or for a local mod it would leave behind. */

@@ -14,9 +14,9 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.TomlConfigs;
-import pl.skidam.automodpack_core.fs.cache.FileCache;
+import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
-import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
+import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileKey;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileState;

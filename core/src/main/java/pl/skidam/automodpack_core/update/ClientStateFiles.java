@@ -22,16 +22,16 @@ import org.apache.logging.log4j.Logger;
 import com.google.gson.JsonParseException;
 
 import pl.skidam.automodpack_core.fs.DurableFiles;
-import pl.skidam.automodpack_core.fs.cache.FileCache;
+import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.modpack.ModpackId;
+import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.SelectionJsons;
 import pl.skidam.automodpack_core.modpack.generation.ContentTree;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
-import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.utils.HashUtils;

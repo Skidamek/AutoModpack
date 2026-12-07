@@ -9,9 +9,9 @@ import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack_core.fs.JarUtils;
-import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
+import pl.skidam.automodpack_core.modpack.ClientPlatform;
+import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
-import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.net.DownloadSource;
 
 /** Shared copy and catalogue helpers for the pack confirm screen. */

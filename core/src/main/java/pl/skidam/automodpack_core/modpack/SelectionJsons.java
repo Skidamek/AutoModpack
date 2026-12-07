@@ -7,9 +7,6 @@ import java.util.Map;
 
 import com.google.gson.annotations.SerializedName;
 
-import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
-import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
-
 public class SelectionJsons {
 
 	public static class ClientSelectionStoreFields {

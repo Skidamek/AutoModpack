@@ -9,6 +9,7 @@ import java.io.OutputStream;
 import java.math.BigInteger;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -33,6 +34,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -80,8 +82,15 @@ import pl.skidam.automodpack_core.protocol.LeafRevocation.Status;
 class TrustTest {
 
 	@BeforeAll
-	static void startTrust() {
+	static void startTrust() throws Exception {
 		Trust.start();
+		caKeys = NetUtils.generateKeyPair();
+		leafKeys = NetUtils.generateKeyPair();
+		JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(CA_NAME, BigInteger.ONE, Date.from(Instant.now().minusSeconds(3600)), Date.from(Instant.now().plusSeconds(86_400)), CA_NAME,
+				caKeys.getPublic());
+		builder.addExtension(Extension.basicConstraints, true, new BasicConstraints(true));
+		builder.addExtension(Extension.keyUsage, true, new KeyUsage(KeyUsage.keyCertSign | KeyUsage.cRLSign));
+		ca = new JcaX509CertificateConverter().getCertificate(builder.build(new JcaContentSignerBuilder("SHA256withRSA").build(caKeys.getPrivate())));
 	}
 
 	// Atos TrustedRoot Server-CA 2011, revoked in OneCRL by bug 1312150: https://crt.sh/?id=705899
@@ -417,11 +426,14 @@ class TrustTest {
 
 	private static Blocked blockedEntry() {
 		HexFormat hex = HexFormat.of();
-		String blocked = OneCrl.loadBundledSnapshot().issuerSerial().stream().filter(key -> {
+		Set<String> entries = OneCrl.loadBundledSnapshot().issuerSerial();
+		return entries.stream().filter(key -> {
+			String issuerHex = key.substring(0, key.indexOf('|'));
 			BigInteger serial = new BigInteger(hex.parseHex(key.substring(key.indexOf('|') + 1)));
-			return serial.compareTo(BigInteger.ONE) > 0 && !serial.equals(BigInteger.TWO) && !serial.equals(BigInteger.TEN);
-		}).findFirst().orElseThrow();
-		return new Blocked(X500Name.getInstance(hex.parseHex(blocked.substring(0, blocked.indexOf('|')))), new BigInteger(hex.parseHex(blocked.substring(blocked.indexOf('|') + 1))));
+			// The tests build clean certificates with serial 1 under this issuer, so it must not be blocked too.
+			return serial.compareTo(BigInteger.ONE) > 0 && !serial.equals(BigInteger.TWO) && !serial.equals(BigInteger.TEN) && !entries.contains(issuerHex + "|01");
+		}).map(key -> new Blocked(X500Name.getInstance(hex.parseHex(key.substring(0, key.indexOf('|')))), new BigInteger(hex.parseHex(key.substring(key.indexOf('|') + 1)))))
+				.findFirst().orElseThrow();
 	}
 
 	private static X509Certificate certificate(X500Name issuer, BigInteger serial, X500Name subject, KeyPair subjectKeys, KeyPair issuerKeys, boolean ca) throws Exception {
@@ -458,9 +470,9 @@ class TrustTest {
 
 	private final Map<String, Served> served = new ConcurrentHashMap<>();
 	private HttpServer revocationServer;
-	private KeyPair caKeys;
-	private X509Certificate ca;
-	private KeyPair leafKeys;
+	private static KeyPair caKeys;
+	private static X509Certificate ca;
+	private static KeyPair leafKeys;
 	private final AtomicLong serials = new AtomicLong(100);
 
 	@BeforeEach
@@ -486,13 +498,6 @@ class TrustTest {
 			exchange.close();
 		});
 		revocationServer.start();
-		caKeys = NetUtils.generateKeyPair();
-		JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(CA_NAME, BigInteger.ONE, Date.from(Instant.now().minusSeconds(3600)), Date.from(Instant.now().plusSeconds(86_400)), CA_NAME,
-				caKeys.getPublic());
-		builder.addExtension(Extension.basicConstraints, true, new BasicConstraints(true));
-		builder.addExtension(Extension.keyUsage, true, new KeyUsage(KeyUsage.keyCertSign | KeyUsage.cRLSign));
-		ca = new JcaX509CertificateConverter().getCertificate(builder.build(new JcaContentSignerBuilder("SHA256withRSA").build(caKeys.getPrivate())));
-		leafKeys = NetUtils.generateKeyPair();
 	}
 
 	@AfterEach
@@ -576,7 +581,7 @@ class TrustTest {
 		for (Served fast : bad) {
 			for (String[] sides : new String[][]{{HTTP, TLS}, {TLS, HTTP}}) {
 				served.put(sides[0], fast);
-				served.put(sides[1], new Served(revoking, 300, null));
+				served.put(sides[1], new Served(revoking, 100, null));
 				assertEquals(Status.REVOKED, check(leaf, new FetchCache(null)), "a bad answer on " + sides[0] + " lost to the valid one");
 			}
 		}
@@ -670,7 +675,7 @@ class TrustTest {
 
 	@Test
 	void anIssuerMissingFromThePresentedChainIsUnknown() throws Exception {
-		X509Certificate leaf = leaf(HTTP);
+		X509Certificate leaf = leafWithCrlUrl(closedPortCrlUrl());
 		assertEquals(Status.UNKNOWN, LeafRevocation.check(leaf, new X509Certificate[]{leaf}, new FetchCache(null), DEADLINE).get(10, TimeUnit.SECONDS));
 	}
 
@@ -691,8 +696,7 @@ class TrustTest {
 		AtomicBoolean asked = new AtomicBoolean();
 		ladder(leaf, asked);
 		assertFalse(asked.get(), "a good leaf trusts silently");
-		served.clear();
-		ladder(leaf, asked);
+		ladder(leafWithCrlUrl(closedPortCrlUrl()), asked);
 		assertTrue(asked.get(), "an unreachable CRL never trusts silently; the record step finds no policy for an IP origin and the player decides");
 	}
 
@@ -774,6 +778,22 @@ class TrustTest {
 			builder.addExtension(Extension.cRLDistributionPoints, false, new CRLDistPoint(new DistributionPoint[]{new DistributionPoint(new DistributionPointName(location), null, null)}));
 		}
 		return signedByCa(builder);
+	}
+
+	/** A leaf whose CRL lives at this exact URL, so a test can point it at a closed port. */
+	private X509Certificate leafWithCrlUrl(String crlUrl) throws Exception {
+		JcaX509v3CertificateBuilder builder = leafBuilder();
+		builder.addExtension(Extension.subjectAlternativeName, false, new GeneralNames(new GeneralName(GeneralName.iPAddress, "127.0.0.1")));
+		GeneralNames location = new GeneralNames(new GeneralName(GeneralName.uniformResourceIdentifier, crlUrl));
+		builder.addExtension(Extension.cRLDistributionPoints, false, new CRLDistPoint(new DistributionPoint[]{new DistributionPoint(new DistributionPointName(location), null, null)}));
+		return signedByCa(builder);
+	}
+
+	/** An http URL on a port that refuses at once, so both the http and https sources fail rather than hang in TLS. */
+	private static String closedPortCrlUrl() throws IOException {
+		try (ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+			return "http://127.0.0.1:" + socket.getLocalPort() + HTTP;
+		}
 	}
 
 	private X509Certificate leafWithDistributionPoints(ASN1Encodable value) throws Exception {

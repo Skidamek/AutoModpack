@@ -20,12 +20,12 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.modpack.GenerationJsons;
+import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.SelectionJsons;
-import pl.skidam.automodpack_core.modpack.generation.GenerationJsons;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
-import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.LegacyGroupSelectionMigration;
 import pl.skidam.automodpack_core.modpack.group.LegacyPolicyMigration;
 import pl.skidam.automodpack_core.storage.StoragePaths;

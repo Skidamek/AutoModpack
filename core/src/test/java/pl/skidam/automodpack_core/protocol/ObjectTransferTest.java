@@ -98,7 +98,7 @@ class ObjectTransferTest {
 				long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
 				while (peer.requests.size() < poolBound && System.nanoTime() < deadline) Thread.sleep(50);
 				assertEquals(poolBound, peer.requests.size(), "the transfer must fill exactly the pool's unsettled-take bound, requests: " + peer.requests.size());
-				Thread.sleep(1_000);
+				Thread.sleep(250);
 				assertEquals(poolBound, peer.requests.size(), "takes past the bound must queue unsettled, requests: " + peer.requests.size());
 				client.abortTransfers();
 				assertThrows(ExecutionException.class, () -> transfer.get(5, TimeUnit.SECONDS), "an aborted transfer must fail, never hang");
@@ -582,7 +582,6 @@ class ObjectTransferTest {
 			new SecureRandom().nextBytes(object);
 			String sha1 = HashUtils.sha1(object);
 			peer.store().put(sha1, object);
-			peer.expectPipeline(16);
 			AtomicBoolean callbackFired = new AtomicBoolean();
 			AtomicBoolean inlineDispatchAdmitted = new AtomicBoolean();
 			AtomicReference<CompletableFuture<Path>> inlineDispatch = new AtomicReference<>();

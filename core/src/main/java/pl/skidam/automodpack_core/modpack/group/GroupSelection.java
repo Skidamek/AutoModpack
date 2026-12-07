@@ -7,6 +7,8 @@ import java.util.NavigableSet;
 import java.util.Objects;
 import java.util.Set;
 
+import pl.skidam.automodpack_core.modpack.SelectionIntent;
+
 /**
  * The read-only outcome of resolving one {@link SelectionIntent} against a catalogue: which groups install, which
  * arrive through a dependency, and why a group stayed out. Resolution and composition stay package-private; callers

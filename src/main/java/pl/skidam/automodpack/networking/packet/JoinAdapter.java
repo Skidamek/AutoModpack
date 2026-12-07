@@ -19,8 +19,8 @@ import pl.skidam.automodpack_core.client.JoinPrompts;
 import pl.skidam.automodpack_core.client.JoinSession;
 import pl.skidam.automodpack_core.client.ModpackUpdater;
 import pl.skidam.automodpack_core.loader.LoaderServices;
-import pl.skidam.automodpack_core.modpack.generation.GenerationJsons;
-import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
+import pl.skidam.automodpack_core.modpack.GenerationJsons;
+import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.update.ClientStorage;
 

@@ -5,7 +5,6 @@ import java.nio.file.Path;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
-import pl.skidam.automodpack_core.fs.cache.FileCache;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**

@@ -21,12 +21,12 @@ import java.util.function.Consumer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.fs.ForceProfile;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
-import pl.skidam.automodpack_core.fs.cache.FileCache;
 import pl.skidam.automodpack_core.identity.Identity;
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.storage.DataRootResolver;

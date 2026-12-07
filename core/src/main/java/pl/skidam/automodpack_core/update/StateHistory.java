@@ -21,11 +21,11 @@ import java.util.TreeSet;
 import java.util.function.Predicate;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
+import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
-import pl.skidam.automodpack_core.fs.cache.FileCache;
 import pl.skidam.automodpack_core.launchers.LauncherAdapter;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
 import pl.skidam.automodpack_core.modpack.candidate.PackOwnedFiles;

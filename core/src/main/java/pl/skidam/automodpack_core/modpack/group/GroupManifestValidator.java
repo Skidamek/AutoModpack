@@ -8,14 +8,15 @@ import java.util.regex.Pattern;
 
 import pl.skidam.automodpack_core.fs.OsPaths;
 import pl.skidam.automodpack_core.fs.PathFold;
+import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 public final class GroupManifestValidator {
-	private static final Pattern ID = Pattern.compile("[a-z0-9][a-z0-9_-]{0,63}");
 	private static final Pattern ILLEGAL_WINDOWS_COMPONENT = Pattern.compile(".*[<>:\"|?*\\\\\\p{Cntrl}].*");
 	private static final Pattern CONTROL_CHARACTER = Pattern.compile("\\p{Cntrl}");
 	private static final int CATEGORY_NAME_MAX = 64;
@@ -439,12 +440,11 @@ public final class GroupManifestValidator {
 	}
 
 	public static String requireIdentifier(String id) {
-		if (!isValidIdentifier(id)) throw new IllegalArgumentException("Invalid identifier: " + id);
-		return id;
+		return SelectionIntent.requireIdentifier(id);
 	}
 
 	public static boolean isValidIdentifier(String id) {
-		return id != null && ID.matcher(id).matches() && !OsPaths.isReservedWindowsDeviceName(id);
+		return SelectionIntent.isValidIdentifier(id);
 	}
 
 	private static void validateId(String description, String id, List<String> errors) {

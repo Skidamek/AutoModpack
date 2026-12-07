@@ -11,7 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.Objects;
 
-import pl.skidam.automodpack_core.fs.cache.FileCache;
+import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** Resolves the optional notes input for a generation operation and proves file reads were stable. */

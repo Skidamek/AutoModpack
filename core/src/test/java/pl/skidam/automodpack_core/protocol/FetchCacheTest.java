@@ -79,7 +79,7 @@ class FetchCacheTest {
 				while (true) {
 					out.write('o');
 					out.flush();
-					Thread.sleep(200);
+					Thread.sleep(50);
 				}
 			} catch (IOException | InterruptedException closedByTheClient) {
 			}
@@ -150,13 +150,13 @@ class FetchCacheTest {
 	/** A body that drips forever ends at the exchange deadline as a refusal, never as the cut body it looks like, unretried, and the next request for the URL starts a fetch of its own. */
 	@Test
 	void aTricklingBodyEndsAtTheDeadlineAndFreesTheSharedFetch() throws Exception {
-		FetchCache cache = new FetchCache(null);
+		FetchCache cache = new FetchCache(null, Duration.ofMillis(400));
 		List<String> trickle = List.of("http://127.0.0.1:" + server.getAddress().getPort() + "/trickle");
 		long start = System.nanoTime();
 		assertNull(cache.get(trickle, TEXT, Duration.ofMillis(200)).get(10, TimeUnit.SECONDS));
 		trickling.set(false);
 		String answer = null;
-		while (answer == null && System.nanoTime() - start < HttpClientPool.EXCHANGE_DEADLINE.plusSeconds(10).toNanos())
+		while (answer == null && System.nanoTime() - start < Duration.ofSeconds(5).toNanos())
 			answer = cache.get(trickle, TEXT, Duration.ofSeconds(1)).get(10, TimeUnit.SECONDS);
 		assertEquals("ok:whole", answer);
 		assertEquals(2, trickled.get(), "the dripping body is a verdict, not a retry");

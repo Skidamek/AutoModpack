@@ -8,7 +8,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.env.Environment;
-import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
+import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.screen.Changelogs;
 import pl.skidam.automodpack_core.screen.UpdateType;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;

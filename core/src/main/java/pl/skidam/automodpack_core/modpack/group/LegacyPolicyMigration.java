@@ -15,6 +15,8 @@ import com.google.gson.JsonObject;
 
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.json.Durable;
+import pl.skidam.automodpack_core.modpack.CategoryPickMode;
+import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 
 public final class LegacyPolicyMigration {
 	private static final Logger LOGGER = LogManager.getLogger(LegacyPolicyMigration.class);

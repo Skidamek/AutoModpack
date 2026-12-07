@@ -2,7 +2,9 @@ package pl.skidam.automodpack_core.modpack.group;
 
 import java.util.*;
 
-record ResolvedSelection(
+import pl.skidam.automodpack_core.modpack.SelectionIntent;
+
+public record ResolvedSelection(
 		SelectionIntent intent,
 		NavigableSet<String> selectedGroups,
 		NavigableSet<String> staleGroups,
@@ -11,12 +13,12 @@ record ResolvedSelection(
 		NavigableSet<String> unavailableGroups,
 		NavigableSet<String> requestedUnavailableGroups,
 		NavigableMap<String, GroupResolution> groupResolutions) implements GroupSelection {
-	ResolvedSelection(SelectionIntent intent, Collection<String> selectedGroups, Collection<String> staleGroups) {
+	public ResolvedSelection(SelectionIntent intent, Collection<String> selectedGroups, Collection<String> staleGroups) {
 		this(intent, immutableSet(selectedGroups), immutableSet(staleGroups), immutableSet(Set.of()), immutableSet(Set.of()), immutableSet(Set.of()),
 				immutableSet(Set.of()), immutableMap(Map.of()));
 	}
 
-	ResolvedSelection {
+	public ResolvedSelection {
 		intent = Objects.requireNonNull(intent);
 		selectedGroups = immutableSet(selectedGroups);
 		staleGroups = immutableSet(staleGroups);

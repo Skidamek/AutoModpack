@@ -28,7 +28,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
-import pl.skidam.automodpack_core.fs.cache.FileCache;
+import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.net.DownloadSource;
 import pl.skidam.automodpack_core.platforms.FetchManager;
 import pl.skidam.automodpack_core.platforms.PlatformCache;

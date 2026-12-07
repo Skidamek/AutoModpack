@@ -10,9 +10,9 @@ import io.netty.channel.Channel;
 import pl.skidam.automodpack.init.Common;
 import pl.skidam.automodpack_core.AutoModpack;
 import pl.skidam.automodpack_core.host.Hosting;
-import pl.skidam.automodpack_core.protocol.ServerHolepunchBridge;
+import pl.skidam.automodpack_core.protocol.netty.AmmhGateHandler;
 import pl.skidam.automodpack_core.protocol.netty.NettyServer;
-import pl.skidam.automodpack_core.protocol.netty.handler.AmmhGateHandler;
+import pl.skidam.automodpack_core.protocol.netty.ServerHolepunchBridge;
 import pl.skidam.mcholepunch.server.netty.NettyLoginClaimHandler;
 
 @Mixin(targets = "net/minecraft/server/network/ServerConnectionListener$1", priority = 2137)

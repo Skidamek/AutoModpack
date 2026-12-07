@@ -38,7 +38,6 @@ import net.minecraft.client.gui.components.Renderable;
 import pl.skidam.automodpack.client.ui.widget.DropdownWidget;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
 import pl.skidam.automodpack.client.ui.widget.TextScrollWidget;
-import pl.skidam.automodpack_core.screen.ScreenManager;
 
 /*? if >= 1.21.9 {*/
 import net.minecraft.client.input.KeyEvent;
@@ -70,13 +69,12 @@ import pl.skidam.automodpack_core.net.UriOpener;
 public class VersionedScreen extends Screen {
 	private static final Logger LOGGER = LogManager.getLogger(VersionedScreen.class);
 
-	/** True from {@code removed()} until the next {@code init()}; task deliveries are dropped while it is set. */
-	private boolean closed;
-	private int tasksInFlight;
+	/** One instance owns this screen's task counter, closed flag and busy indicator. */
+	private final ScreenTasks tasks = new ScreenTasks();
 
 	/** True while the screen has been removed and not reopened yet; subclasses read it but never change it. */
 	protected final boolean isScreenClosed() {
-		return closed;
+		return tasks.isClosed();
 	}
 
 	protected VersionedScreen(Component title) {
@@ -93,28 +91,12 @@ public class VersionedScreen extends Screen {
 
 	/** The error path is only delivered while the screen is open too; a close drops the screen's reaction, not the work. */
 	protected final <T> Future<?> task(Callable<T> work, Consumer<T> onResult, Consumer<Throwable> onError) {
-		tasksInFlight++;
-		try {
-			return ScreenManager.background(() -> {
-				T result;
-				try {
-					result = work.call();
-				} catch (Throwable failure) {
-					deliverTask(() -> onError.accept(failure));
-					return;
-				}
-				deliverTask(() -> onResult.accept(result));
-			});
-		} catch (RuntimeException rejected) {
-			// The executor refused the work, so nothing will ever deliver and clear the counter.
-			tasksInFlight--;
-			throw rejected;
-		}
+		return tasks.task(work, onResult, onError);
 	}
 
 	/** True while at least one task started by {@link #task} has not delivered yet; screens use it to stop re-entry. */
 	protected final boolean taskBusy() {
-		return tasksInFlight > 0;
+		return tasks.busy();
 	}
 
 	/**
@@ -123,21 +105,7 @@ public class VersionedScreen extends Screen {
 	 * failure is logged instead of disappearing into the executor.
 	 */
 	public static Future<?> backgroundTask(Runnable work) {
-		return ScreenManager.background(() -> {
-			try {
-				work.run();
-			} catch (Throwable failure) {
-				LOGGER.error("A screen background task failed", failure);
-			}
-		});
-	}
-
-	private void deliverTask(Runnable delivery) {
-		ScreenManager.clientThread(() -> {
-			if (tasksInFlight > 0) tasksInFlight--;
-			if (closed) return;
-			delivery.run();
-		});
+		return ScreenTasks.background(work, failure -> LOGGER.error("A screen background task failed", failure));
 	}
 
 	// Vanilla keeps its render list private on every version, so the screen mirrors it to control when widgets draw.
@@ -493,7 +461,7 @@ public class VersionedScreen extends Screen {
 	protected void init() {
 		super.init();
 		// A screen can come back after a temporary replacement, so init reopens a lifecycle removed() had closed.
-		closed = false;
+		tasks.reopen();
 		// Cleared on re-init so replaced widgets cannot answer for their successors.
 		widgetTooltips.clear();
 		dropdowns.clear();
@@ -501,7 +469,7 @@ public class VersionedScreen extends Screen {
 
 	@Override
 	public void removed() {
-		closed = true;
+		tasks.close();
 		super.removed();
 	}
 
@@ -612,76 +580,19 @@ public class VersionedScreen extends Screen {
 	}
 
 	public static List<MutableComponent> wrapParagraph(Font font, String text, int maxWidth, ChatFormatting... styles) {
-		List<MutableComponent> lines = new ArrayList<>();
-		for (String line : wrapToWidth(font, text, maxWidth)) {
-			MutableComponent component = VersionedText.literal(line);
-			if (styles.length > 0) component = component.withStyle(styles);
-			lines.add(component);
-		}
-		return lines;
+		return UiText.wrapParagraph(font, text, maxWidth, styles);
 	}
 
 	public static String truncateToWidth(Font font, String text, int maxWidth) {
-		if (text == null || text.isEmpty() || maxWidth <= 0) return "";
-		if (font.width(text) <= maxWidth) return text;
-		String ellipsis = "…";
-		if (font.width(ellipsis) >= maxWidth) return fitPrefix(font, text, maxWidth);
-		return fitPrefix(font, text, maxWidth - font.width(ellipsis)).stripTrailing() + ellipsis;
+		return UiText.truncateToWidth(font, text, maxWidth);
 	}
 
 	protected static List<String> wrapToWidth(Font font, String text, int maxWidth) {
-		if (text == null || text.isBlank() || maxWidth <= 0) return new ArrayList<>();
-		List<String> lines = new ArrayList<>();
-		wrapLines(font, text, maxWidth, Integer.MAX_VALUE, lines);
-		return lines;
+		return UiText.wrapToWidth(font, text, maxWidth);
 	}
 
 	protected static List<String> wrapToWidth(Font font, String text, int maxWidth, int maxLines) {
-		if (maxLines <= 0 || text == null || text.isBlank() || maxWidth <= 0) return new ArrayList<>();
-		List<String> lines = new ArrayList<>();
-		boolean overflow = wrapLines(font, text, maxWidth, maxLines, lines);
-		if (!overflow) return lines;
-		List<String> truncated = new ArrayList<>(lines.subList(0, maxLines));
-		int last = truncated.size() - 1;
-		truncated.set(last, truncateToWidth(font, truncated.get(last) + "…", maxWidth));
-		return truncated;
-	}
-
-	/** Fills lines with wrapped lines; stops once limit is reached and reports whether content remained past it. */
-	private static boolean wrapLines(Font font, String text, int maxWidth, int limit, List<String> lines) {
-		for (String rawLine : text.split("\\R", -1)) {
-			String remaining = rawLine.strip();
-			if (remaining.isEmpty()) {
-				if (lines.size() >= limit) return true;
-				lines.add("");
-				continue;
-			}
-			while (!remaining.isEmpty()) {
-				if (lines.size() >= limit) return true;
-				String fitting = fitPrefix(font, remaining, maxWidth);
-				int end = fitting.length();
-				if (end < remaining.length()) {
-					int wordEnd = remaining.lastIndexOf(' ', end - 1);
-					if (wordEnd > 0) end = wordEnd;
-				}
-				if (end == 0) end = 1;
-				lines.add(remaining.substring(0, end).strip());
-				remaining = remaining.substring(Math.min(end, remaining.length())).strip();
-			}
-		}
-		return false;
-	}
-
-	/** Largest prefix fitting maxWidth; width grows monotonically with length, so the fit binary searches in O(n log n). */
-	private static String fitPrefix(Font font, String text, int maxWidth) {
-		int lo = 0;
-		int hi = text.length();
-		while (lo < hi) {
-			int mid = (lo + hi + 1) / 2;
-			if (font.width(text.substring(0, mid)) <= maxWidth) lo = mid;
-			else hi = mid - 1;
-		}
-		return text.substring(0, lo);
+		return UiText.wrapToWidth(font, text, maxWidth, maxLines);
 	}
 
 	protected final boolean isEnterKey(int keyCode) {
@@ -741,45 +652,31 @@ public class VersionedScreen extends Screen {
 	}
 	/*?}*/
 
-	// Shared deferred-busy state so every async screen button uses one consistent, non-flashing, non-layout-shifting indicator.
-	private static final long BUSY_DEFER_MILLIS = 500L;
-	private boolean busyPending;
-	private boolean busyShown;
-	private long busyStartedAt;
-
+	// One consistent, non-flashing, non-layout-shifting busy indicator shared by every async screen button.
 	protected final void beginBusy() {
-		busyPending = true;
-		busyShown = false;
-		busyStartedAt = System.currentTimeMillis();
+		tasks.beginBusy();
 	}
 
 	protected final void endBusy() {
-		busyPending = false;
-		busyShown = false;
+		tasks.endBusy();
 	}
 
 	protected final boolean isBusy() {
-		return busyPending;
+		return tasks.isBusy();
 	}
 
 	protected final boolean isBusyVisible() {
-		return busyShown;
+		return tasks.isBusyVisible();
 	}
 
 	/** Advances the deferred busy timer; calls {@code onVisible} once when the indicator crosses 500ms. */
 	protected final void tickBusy(Runnable onVisible) {
-		if (!busyPending || busyShown || System.currentTimeMillis() - busyStartedAt < BUSY_DEFER_MILLIS) return;
-		busyShown = true;
-		if (onVisible != null) onVisible.run();
+		tasks.tickBusy(onVisible);
 	}
 
 	/** Draws a calm, fixed-position animated busy indicator without shifting any widgets or scroll content. */
 	protected final void drawBusyStatus(VersionedMatrices matrices, int y) {
-		if (!busyShown) return;
-		int dots = (int) (((System.currentTimeMillis() - busyStartedAt) / 350L) % 3L) + 1;
-		String base = VersionedText.str("automodpack.packDetails.working").replaceAll("\\.+$", "");
-		String text = base + ".".repeat(dots);
-		drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(text).withStyle(ChatFormatting.YELLOW), this.width / 2, y, TextColors.WHITE);
+		tasks.drawBusyStatus(matrices, this.font, this.width, y);
 	}
 
 	/*? if >= 1.21.9 {*/

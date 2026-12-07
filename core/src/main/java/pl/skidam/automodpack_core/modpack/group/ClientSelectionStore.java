@@ -7,6 +7,7 @@ import java.util.*;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.modpack.ModpackId;
+import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.SelectionJsons;
 
 /** The player's sparse per-modpack group selection, written at every consent. */

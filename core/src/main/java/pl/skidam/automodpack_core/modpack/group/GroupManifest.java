@@ -2,6 +2,9 @@ package pl.skidam.automodpack_core.modpack.group;
 
 import java.util.*;
 
+import pl.skidam.automodpack_core.modpack.CategoryPickMode;
+import pl.skidam.automodpack_core.modpack.ClientPlatform;
+import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 
 /** The groups of one generation, with optional categories they reference by id. Insertion order is the declared order. */

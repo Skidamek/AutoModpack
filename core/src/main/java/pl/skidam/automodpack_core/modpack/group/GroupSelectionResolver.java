@@ -2,7 +2,12 @@ package pl.skidam.automodpack_core.modpack.group;
 
 import java.util.*;
 
-final class GroupSelectionResolver {
+import pl.skidam.automodpack_core.modpack.CategoryPickMode;
+import pl.skidam.automodpack_core.modpack.ClientPlatform;
+import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
+import pl.skidam.automodpack_core.modpack.SelectionIntent;
+
+public final class GroupSelectionResolver {
 	private GroupSelectionResolver() {}
 
 	public record SelectionUpdate(SelectionIntent intent, ResolvedSelection resolution, NavigableSet<String> turnedOff, String error, boolean turnedOffByConflict) {

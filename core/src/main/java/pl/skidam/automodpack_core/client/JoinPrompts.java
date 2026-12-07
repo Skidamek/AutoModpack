@@ -2,8 +2,8 @@ package pl.skidam.automodpack_core.client;
 
 import java.util.function.Consumer;
 
-import pl.skidam.automodpack_core.modpack.generation.GenerationJsons;
-import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
+import pl.skidam.automodpack_core.modpack.GenerationJsons;
+import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.screen.FailureRequest;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 

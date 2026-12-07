@@ -2,6 +2,7 @@ package pl.skidam.automodpack_core.auth;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -25,6 +26,11 @@ import pl.skidam.automodpack_core.utils.Threads;
 public class SecretsStore {
 	private static final Logger LOGGER = LogManager.getLogger(SecretsStore.class);
 
+	/** The secrets document shape; Gson 2.8.9 needs its no-arg constructor and non-final fields. */
+	static class SecretsFields {
+		public Map<String, IssuedSecret> secrets = new HashMap<>();
+	}
+
 	static class SecretsCache {
 		private static final Pattern KEY_SHAPE = Pattern.compile("[0-9a-f]{64}");
 		private static final String DESCRIPTION = "Host secrets";
@@ -36,11 +42,11 @@ public class SecretsStore {
 		private final AtomicLong documentReads = new AtomicLong();
 		private volatile String refreshThreadName;
 		private final Path file;
-		private final Durable.Rebuildable<AuthJsons.SecretsFields> document;
+		private final Durable.Rebuildable<SecretsFields> document;
 
 		SecretsCache(Path file) {
 			this.file = file;
-			this.document = Durable.rebuildable(file, AuthJsons.SecretsFields.class, DESCRIPTION, SecretsCache::validated);
+			this.document = Durable.rebuildable(file, SecretsFields.class, DESCRIPTION, SecretsCache::validated);
 			this.snapshot = HostSecrets.empty(DocumentStamp.ABSENT);
 			loadInitial();
 			startRefresher();
@@ -169,14 +175,14 @@ public class SecretsStore {
 		}
 
 		private void write(Map<String, IssuedSecret> secrets) throws IOException {
-			AuthJsons.SecretsFields fields = new AuthJsons.SecretsFields();
+			SecretsFields fields = new SecretsFields();
 			fields.secrets = new ConcurrentHashMap<>(secrets);
 			// The issuing side trusts its caller and writes without the read validator; the validating fate boundary is the read. Same bytes as Durable's pretty serializer.
 			document.writeUnlockedUnvalidated(fields);
 		}
 
-		private static AuthJsons.SecretsFields validated(AuthJsons.SecretsFields fields) {
-			if (fields == null) fields = new AuthJsons.SecretsFields();
+		private static SecretsFields validated(SecretsFields fields) {
+			if (fields == null) fields = new SecretsFields();
 			if (fields.secrets == null) fields.secrets = new ConcurrentHashMap<>();
 			for (var entry : fields.secrets.entrySet()) {
 				if (!KEY_SHAPE.matcher(entry.getKey()).matches()) throw new ConfigTools.ConfigParseException(DESCRIPTION + " key is not a lowercase SHA-256 hex digest: " + entry.getKey());

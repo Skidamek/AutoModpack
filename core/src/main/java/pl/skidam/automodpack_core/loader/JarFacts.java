@@ -4,7 +4,7 @@ import java.nio.file.FileSystem;
 import java.nio.file.Path;
 import java.util.Set;
 
-import pl.skidam.automodpack_core.fs.cache.FileCache;
+import pl.skidam.automodpack_core.fs.FileCache;
 
 /**
  * Everything one jar answered in a single mount: whether it is a mod at all, the ids, dependencies, environment and

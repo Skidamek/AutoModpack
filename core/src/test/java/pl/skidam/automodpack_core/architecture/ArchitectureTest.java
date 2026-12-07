@@ -57,15 +57,24 @@ class ArchitectureTest {
 
 	@Test
 	void corePackagesHaveNoCycles() throws IOException {
+		assertNoCycles(currentEdges(false), "core main has domain package cycles");
+	}
+
+	@Test
+	void coreSubpackagesHaveNoCycles() throws IOException {
+		assertNoCycles(currentEdges(true), "core main has subpackage cycles");
+	}
+
+	private static void assertNoCycles(Set<String> edges, String message) {
 		Map<String, List<String>> graph = new TreeMap<>();
-		for (String edge : currentEdges()) {
+		for (String edge : edges) {
 			String[] ends = edge.split(" -> ");
 			graph.computeIfAbsent(ends[0], key -> new ArrayList<>()).add(ends[1]);
 			graph.computeIfAbsent(ends[1], key -> new ArrayList<>());
 		}
 		List<String> cycles = stronglyConnected(graph).stream().filter(component -> component.size() > 1).map(component -> String.join(", ", component)).sorted().toList();
 		if (cycles.isEmpty()) return;
-		fail("core main has package cycles: " + cycles + ". Break an edge; never allow a cycle here.");
+		fail(message + ": " + cycles + ". Break an edge; never allow a cycle here.");
 	}
 
 	private static List<Set<String>> stronglyConnected(Map<String, List<String>> graph) {
@@ -133,31 +142,48 @@ class ArchitectureTest {
 	}
 
 	private static Set<String> currentEdges() throws IOException {
+		return currentEdges(false);
+	}
+
+	private static Set<String> currentEdges(boolean fullSubpackages) throws IOException {
 		List<String> texts = new ArrayList<>();
 		for (Path source : CoreSources.javaFiles()) texts.add(Files.readString(source, StandardCharsets.UTF_8));
-		Set<String> domains = new HashSet<>();
+		Set<String> knownPackages = new HashSet<>();
 		for (String text : texts) {
 			Matcher matcher = PACKAGE.matcher(text);
-			if (matcher.find()) domains.add(domain(matcher.group(1)));
+			if (matcher.find()) knownPackages.add(packageKey(matcher.group(1), fullSubpackages));
 		}
 		Set<String> edges = new TreeSet<>();
 		for (String text : texts) {
 			Matcher own = PACKAGE.matcher(text);
 			if (!own.find()) continue;
-			String from = domain(own.group(1));
+			String from = packageKey(own.group(1), fullSubpackages);
 			Matcher imported = IMPORT.matcher(text);
 			while (imported.find()) {
-				String first = imported.group(1).split("\\.")[0];
-				String to = domains.contains(first) ? first : ROOT_DOMAIN;
+				String to = targetPackage(imported.group(1), knownPackages, fullSubpackages);
 				if (!from.equals(to)) edges.add(from + " -> " + to);
 			}
 		}
 		return edges;
 	}
 
-	private static String domain(String pkg) {
+	private static String packageKey(String pkg, boolean fullSubpackages) {
 		String rest = pkg.equals(CORE) ? "" : pkg.startsWith(CORE + ".") ? pkg.substring(CORE.length() + 1) : pkg;
-		return rest.isEmpty() ? ROOT_DOMAIN : rest.split("\\.")[0];
+		if (rest.isEmpty()) return ROOT_DOMAIN;
+		return fullSubpackages ? rest : rest.split("\\.")[0];
+	}
+
+	private static String targetPackage(String importedRest, Set<String> knownPackages, boolean fullSubpackages) {
+		String[] parts = importedRest.split("\\.");
+		if (!fullSubpackages) return knownPackages.contains(parts[0]) ? parts[0] : ROOT_DOMAIN;
+		StringBuilder pkg = new StringBuilder();
+		for (String part : parts) {
+			if (part.isEmpty() || !Character.isLowerCase(part.charAt(0))) break;
+			if (!pkg.isEmpty()) pkg.append('.');
+			pkg.append(part);
+		}
+		String candidate = pkg.toString();
+		return knownPackages.contains(candidate) ? candidate : ROOT_DOMAIN;
 	}
 
 	private static Set<String> lines(String resource) throws IOException {

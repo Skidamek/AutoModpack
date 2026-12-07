@@ -39,12 +39,25 @@ public final class HostRole {
 	}
 
 	public static HostRole open(EnvironmentType environment, Path gameDirectory, ModpackExecutor executor) throws IOException {
-		if (environment != EnvironmentType.CLIENT) return new HostRole(HostSourcePolicy.select(environment, null, false), executor, null, false);
+		if (environment != EnvironmentType.CLIENT) return new HostRole(select(environment, null, false), executor, null, false);
 		ClientStorage storage = ClientStorage.open(gameDirectory);
 		var activeState = storage.readActiveState();
 		String active = activeState != null && activeState.modpackId != null && !activeState.modpackId.isBlank() ? activeState.modpackId : null;
 		boolean shared = active != null && RelayConsent.isRelayed(storage, active);
-		return new HostRole(HostSourcePolicy.select(environment, active, shared), executor, storage, true);
+		return new HostRole(select(environment, active, shared), executor, storage, true);
+	}
+
+	/**
+	 * The one decision of what a process hosts. A server always serves its own generation. A client that runs an
+	 * installed pack serves it only after its player shared it, and otherwise serves nothing: generating from a tree
+	 * another pack manages would publish that pack's files as someone else's. A client without one generates.
+	 */
+	public static HostSource select(EnvironmentType environment, String activeModpackId, boolean activePackShared) {
+		if (environment != EnvironmentType.CLIENT) return new HostSource.Generated();
+		if (activeModpackId == null || activeModpackId.isBlank()) return new HostSource.Generated();
+		if (activePackShared) return new HostSource.Relay(activeModpackId);
+		return new HostSource.None(new PackAbsence(PackAbsence.Kind.NOT_SHARED, "This instance runs modpack " + activeModpackId
+				+ ", which is not shared; turn on LAN sharing on its page to host it to joining players"));
 	}
 
 	/** What an executor on this instance must leave out of its scans: nothing on a server, every installed pack's files on a client. */

@@ -3,8 +3,7 @@ from __future__ import annotations
 
 import re
 import time
-from dataclasses import dataclass, field
-from pathlib import Path
+from dataclasses import dataclass
 from typing import Callable
 
 from ..bridge import BridgeClient, Selector
@@ -161,3 +160,38 @@ def wait_for_client_file(client, rel_path: str, *, expected_text: str | None = N
                 return
         time.sleep(0.1)
     raise TimeoutError(f"Client file {rel_path!r} did not appear with expected content within {timeout}s")
+
+
+def start_through_restart(case: TestCase, client, *, attempts: int = 3) -> tuple[BridgeClient, list[str]]:
+    """Boot the client, retrying when AutoModpack's auto-restart exits the JVM early.
+
+    Returns the ready bridge plus the log of every boot that ended in an early exit.
+    """
+    completed_logs: list[str] = []
+    for attempt in range(attempts):
+        client.start(fast_timers=case.fast_timers)
+        try:
+            return client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"])), completed_logs
+        except RuntimeError as error:
+            if "exited early" not in str(error) or attempt == attempts - 1:
+                raise
+            completed_logs.append(client.game_log())
+    raise AssertionError("unreachable")
+
+
+UPDATE_JOURNAL_REL = "automodpack/client/update-transaction.json"
+
+
+def wait_for_update_journal_settled(client, *, timeout: float = 120.0, stable_seconds: float = 0.0) -> None:
+    """Wait until AutoModpack's update journal is gone, optionally for a stable window."""
+    deadline = time.monotonic() + timeout
+    absent_since: float | None = None
+    while time.monotonic() < deadline:
+        if client.game_file_exists(UPDATE_JOURNAL_REL):
+            absent_since = None
+        else:
+            absent_since = absent_since if absent_since is not None else time.monotonic()
+            if time.monotonic() - absent_since >= stable_seconds:
+                return
+        time.sleep(0.05)
+    raise TimeoutError(f"the update journal {UPDATE_JOURNAL_REL!r} did not settle within {timeout}s")

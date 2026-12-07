@@ -8,6 +8,7 @@ import java.util.Objects;
 
 import pl.skidam.automodpack_core.json.AppendLog;
 import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.modpack.GenerationJsons;
 
 /** The append-only history of one modpack lineage: one entry per content change. The live head's notes may be replaced in place. */
 public final class Journal {

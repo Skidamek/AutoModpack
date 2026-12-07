@@ -6,7 +6,6 @@ import java.awt.GraphicsEnvironment;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.client.compat.crashassistant.ProcessSignalIO;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.screen.Changelogs;
 import pl.skidam.automodpack_core.screen.ScreenManager;

@@ -42,10 +42,16 @@ public final class FetchCache {
 	private static volatile FetchCache shared = new FetchCache(null);
 
 	private final Path directory;
+	private final Duration exchangeDeadline;
 	private final Map<String, CompletableFuture<byte[]>> inFlight = new ConcurrentHashMap<>();
 
 	public FetchCache(Path directory) {
+		this(directory, HttpClientPool.EXCHANGE_DEADLINE);
+	}
+
+	FetchCache(Path directory, Duration exchangeDeadline) {
 		this.directory = directory;
+		this.exchangeDeadline = exchangeDeadline;
 	}
 
 	/** The process-wide cache; memory-less until the loader entrypoint names its directory under the data root. */
@@ -120,10 +126,10 @@ public final class FetchCache {
 	}
 
 	/** One URL's answer: completes {@code winner} with an accepted body, otherwise names the failure. */
-	private static <T> String attempt(String url, Function<byte[], T> parse, CompletableFuture<byte[]> winner) {
+	private <T> String attempt(String url, Function<byte[], T> parse, CompletableFuture<byte[]> winner) {
 		try {
 			// Revocation data repairs itself: the blocklist must never be able to block the fetch that updates it.
-			HttpClientPool.Response response = HttpClientPool.requestForRevocationData(url, Map.of(), null);
+			HttpClientPool.Response response = HttpClientPool.requestForRevocationData(url, Map.of(), null, exchangeDeadline);
 			if (response.statusCode() < 200 || response.statusCode() >= 300) return "HTTP " + response.statusCode();
 			if (parseQuietly(response.body(), parse) == null) return "an unusable body";
 			winner.complete(response.body());

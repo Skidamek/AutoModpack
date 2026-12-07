@@ -33,6 +33,7 @@ import static pl.skidam.automodpack_core.update.PlannerTableFixtures.tombstone;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.with;
 import static pl.skidam.automodpack_core.update.PlannerTableFixtures.withNoItems;
 
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,16 +42,17 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.loader.NestedConflicts;
+import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
-import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.UpdatePlan.*;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
@@ -76,6 +78,22 @@ class PlannerTableTest {
 	@MethodSource("cases")
 	void plans(Case row) throws Exception {
 		row.check().verify(row.action().run());
+	}
+
+	@Test
+	void contentIdentityIsTheHashEvenWhenOneSideHasAnUnknownSize() {
+		String sha1 = "0123456789abcdef0123456789abcdef01234567";
+		Content sized = new Content(sha1, 42);
+		Content unknownSize = new Content(sha1, -1);
+
+		assertEquals(sized, unknownSize);
+		assertEquals(sized.hashCode(), unknownSize.hashCode());
+
+		Set<Content> contents = new HashSet<>();
+		contents.add(sized);
+		contents.add(unknownSize);
+		assertTrue(contents.contains(new Content(sha1, 42)));
+		assertEquals(1, contents.size());
 	}
 
 	static Stream<Case> cases() {

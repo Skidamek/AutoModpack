@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Objects;
 
 import pl.skidam.automodpack_core.json.AppendLog;
+import pl.skidam.automodpack_core.modpack.GenerationJsons;
 
 /** One immutable journal record: the content change a publish made and the policy it served. */
 public record JournalEntry(long seq, String contentToken, String policySha1, Instant createdAt, String notes, long restoreOf,

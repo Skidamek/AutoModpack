@@ -6,9 +6,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 
+import pl.skidam.automodpack_core.modpack.GenerationJsons;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.SelectionJsons;
-import pl.skidam.automodpack_core.modpack.generation.GenerationJsons;
 
 public class ClientStorageJsons {
 	/** Unified durable client instance state ({@code automodpack/client/state.json}). */

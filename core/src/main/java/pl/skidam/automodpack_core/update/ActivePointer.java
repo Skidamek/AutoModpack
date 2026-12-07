@@ -3,8 +3,8 @@ package pl.skidam.automodpack_core.update;
 import java.util.List;
 import java.util.Objects;
 
+import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
-import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 
 /** What the active pointer will name: the generation, the selection it was committed under, its generated bundle, and how its detachment moves. */
 public record ActivePointer(PackDocument document, SelectionIntent applied, UpdatePlan.NestedCopy bundle, Detachment detachment) {

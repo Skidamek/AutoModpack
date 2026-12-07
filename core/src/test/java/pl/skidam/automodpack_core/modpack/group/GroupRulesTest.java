@@ -31,12 +31,17 @@ import org.junit.jupiter.params.provider.MethodSource;
 import pl.skidam.automodpack_core.env.EnvironmentType;
 import pl.skidam.automodpack_core.host.HostRole;
 import pl.skidam.automodpack_core.host.HostSource;
-import pl.skidam.automodpack_core.host.HostSourcePolicy;
 import pl.skidam.automodpack_core.json.ConfigTools;
+import pl.skidam.automodpack_core.modpack.CategoryPickMode;
+import pl.skidam.automodpack_core.modpack.ClientPlatform;
+import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.PackAbsence;
+import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.SelectionJsons;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
+import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
+import pl.skidam.automodpack_core.modpack.generation.SelectedTreeComposer;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackContentType;
@@ -911,14 +916,14 @@ class GroupRulesTest {
 
 	@Test
 	void hostSourcePolicyServesOnlyTheOwnersGenerationOrASharedRelay() {
-		assertEquals(new HostSource.Generated(), HostSourcePolicy.select(EnvironmentType.SERVER, null, false));
-		assertEquals(new HostSource.Generated(), HostSourcePolicy.select(EnvironmentType.SERVER, "pack111", true));
-		assertEquals(new HostSource.Generated(), HostSourcePolicy.select(EnvironmentType.UNIVERSAL, "pack111", false));
-		assertEquals(new HostSource.Generated(), HostSourcePolicy.select(null, "pack111", false));
-		assertEquals(new HostSource.Generated(), HostSourcePolicy.select(EnvironmentType.CLIENT, null, false));
-		assertEquals(new HostSource.Generated(), HostSourcePolicy.select(EnvironmentType.CLIENT, " ", true));
-		assertEquals(new HostSource.Relay("pack111"), HostSourcePolicy.select(EnvironmentType.CLIENT, "pack111", true));
-		PackAbsence absence = assertInstanceOf(HostSource.None.class, HostSourcePolicy.select(EnvironmentType.CLIENT, "pack111", false)).absence();
+		assertEquals(new HostSource.Generated(), HostRole.select(EnvironmentType.SERVER, null, false));
+		assertEquals(new HostSource.Generated(), HostRole.select(EnvironmentType.SERVER, "pack111", true));
+		assertEquals(new HostSource.Generated(), HostRole.select(EnvironmentType.UNIVERSAL, "pack111", false));
+		assertEquals(new HostSource.Generated(), HostRole.select(null, "pack111", false));
+		assertEquals(new HostSource.Generated(), HostRole.select(EnvironmentType.CLIENT, null, false));
+		assertEquals(new HostSource.Generated(), HostRole.select(EnvironmentType.CLIENT, " ", true));
+		assertEquals(new HostSource.Relay("pack111"), HostRole.select(EnvironmentType.CLIENT, "pack111", true));
+		PackAbsence absence = assertInstanceOf(HostSource.None.class, HostRole.select(EnvironmentType.CLIENT, "pack111", false)).absence();
 		assertEquals(PackAbsence.Kind.NOT_SHARED, absence.kind());
 		assertTrue(absence.detail().contains("pack111"));
 		HostRole unavailable = HostRole.unavailable("disk full");

@@ -9,7 +9,14 @@ import time
 
 from ..harness import TestCase
 from ..mod_fixtures import valid_mod_jar_bytes
-from . import accept_certificate_and_confirm, scenario, wait_for_client_file
+from . import (
+    UPDATE_JOURNAL_REL,
+    accept_certificate_and_confirm,
+    scenario,
+    start_through_restart,
+    wait_for_client_file,
+    wait_for_update_journal_settled,
+)
 
 
 @scenario("fault-mid-transfer-drop", description="Drop TCP stream mid-transfer via FaultProxy and verify client recovery", groups=("faults",))
@@ -200,18 +207,6 @@ def windows_ntfs_locks(case: TestCase) -> None:
         client.stop(force=False)
 
 
-_JOURNAL_REL = "automodpack/client/update-transaction.json"
-
-
-def _wait_for_journal_settled(client, timeout: float = 120.0) -> None:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if not client.game_file_exists(_JOURNAL_REL):
-            return
-        time.sleep(0.05)
-    raise TimeoutError(f"the update journal {_JOURNAL_REL!r} did not settle within {timeout}s")
-
-
 def _wait_for_log(client, pattern: str, timeout: float) -> str:
     deadline = time.monotonic() + timeout
     log = ""
@@ -221,17 +216,6 @@ def _wait_for_log(client, pattern: str, timeout: float) -> str:
             return log
         time.sleep(1.0)
     raise TimeoutError(f"the client log never matched {pattern!r}; log tail:\n{log[-4000:]}")
-
-
-def _start_through_restart(case: TestCase, client, attempts: int = 3):
-    for attempt in range(attempts):
-        client.start(fast_timers=case.fast_timers)
-        try:
-            return client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
-        except RuntimeError as error:
-            if "exited early" not in str(error) or attempt == attempts - 1:
-                raise
-    raise AssertionError("unreachable")
 
 
 @scenario(
@@ -262,7 +246,7 @@ def windows_held_boot_replay(case: TestCase) -> None:
         bridge.connect(f"{case.server.host}:{case.server.game_port}")
         accept_certificate_and_confirm(case, bridge, check_layout=False)
         wait_for_client_file(client, marker_rel, expected_text=v1_marker, timeout=150.0)
-        _wait_for_journal_settled(client)
+        wait_for_update_journal_settled(client)
         assert client.game_file_exists(f"mods/{mod_filename}"), "the editable pack jar must live in the game mods directory"
         client.stop(force=False)
 
@@ -281,21 +265,21 @@ def windows_held_boot_replay(case: TestCase) -> None:
         accept_certificate_and_confirm(case, bridge, check_layout=False)
         log = _wait_for_log(client, "waiting for the detached update helper to finish", timeout=150.0)
         assert mod_filename in log, f"the deferral did not name the held jar; log tail:\n{log[-4000:]}"
-        assert client.game_file_exists(_JOURNAL_REL), "the deferred update must keep its journal for replay"
+        assert client.game_file_exists(UPDATE_JOURNAL_REL), "the deferred update must keep its journal for replay"
         client.stop(force=True)
 
     with case.step("relaunch while still held: preload defers again and keeps the journal"):
         client.start(fast_timers=case.fast_timers)
         log = _wait_for_log(client, "deferred restart|booting as installed", timeout=240.0)
-        assert client.game_file_exists(_JOURNAL_REL), f"a held boot must not drop the journal; log tail:\n{log[-4000:]}"
+        assert client.game_file_exists(UPDATE_JOURNAL_REL), f"a held boot must not drop the journal; log tail:\n{log[-4000:]}"
         client.stop(force=True)
 
     with case.step("release the hold and relaunch to apply v2"):
         client.kill_reader(reader)
-        bridge = _start_through_restart(case, client)
+        bridge, _ = start_through_restart(case, client)
         bridge.connect(f"{case.server.host}:{case.server.game_port}")
         accept_certificate_and_confirm(case, bridge, check_layout=False)
         wait_for_client_file(client, marker_rel, expected_text=v2_marker, timeout=150.0)
-        _wait_for_journal_settled(client)
-        assert not client.game_file_exists(_JOURNAL_REL), "the applied update must retire its journal"
+        wait_for_update_journal_settled(client)
+        assert not client.game_file_exists(UPDATE_JOURNAL_REL), "the applied update must retire its journal"
         client.stop(force=False)

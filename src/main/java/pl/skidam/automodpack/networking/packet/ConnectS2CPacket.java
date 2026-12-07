@@ -36,9 +36,9 @@ import pl.skidam.automodpack_core.env.ModPlatform;
 import pl.skidam.automodpack_core.host.Hosting;
 import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
-import pl.skidam.automodpack_core.protocol.ServerHolepunchBridge;
 import pl.skidam.automodpack_core.protocol.WireJsons;
 import pl.skidam.automodpack_core.protocol.netty.NettyServer;
+import pl.skidam.automodpack_core.protocol.netty.ServerHolepunchBridge;
 import pl.skidam.automodpack_core.utils.Threads;
 
 public class ConnectS2CPacket {

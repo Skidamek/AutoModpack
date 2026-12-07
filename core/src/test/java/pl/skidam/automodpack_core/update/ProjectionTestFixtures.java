@@ -11,7 +11,7 @@ import java.util.Map;
 import java.util.TreeMap;
 import java.util.stream.Stream;
 
-import pl.skidam.automodpack_core.fs.cache.FileCache;
+import pl.skidam.automodpack_core.fs.FileCache;
 
 /** The projection suites' harness: one tree as CAS rows, one staged swap, and directory snapshots. */
 final class ProjectionTestFixtures {

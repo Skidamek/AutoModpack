@@ -28,12 +28,12 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
+import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.fs.JarUtils;
 import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
-import pl.skidam.automodpack_core.fs.cache.FileCache;
 import pl.skidam.automodpack_core.loader.GeneratedBundle;
 import pl.skidam.automodpack_core.loader.JarFacts;
 import pl.skidam.automodpack_core.loader.ModFileCache;
@@ -61,6 +61,8 @@ public final class ClientGenerationDiff {
 	// 4 workers 280-320 ms, 8 workers 270-280 ms, 12 workers ~330 ms; Windows 11 NTFS 6 cpus 1 worker 2.2-3.5 s, 4 workers
 	// 0.66-0.69 s, 8 workers 0.65-0.73 s. Past eight only contention grows.
 	private static final int MAX_INSPECT_WORKERS = 8;
+	// OS and file-browser litter that is never pack content unless the pack ships that exact path; removed best effort.
+	private static final Set<String> JUNK_NAMES = Set.of(".ds_store", "thumbs.db", "ehthumbs.db", "ehthumbs_vista.db", "desktop.ini", ".directory");
 
 	private ClientGenerationDiff() {}
 
@@ -303,6 +305,12 @@ public final class ClientGenerationDiff {
 				observed.baseline(), observed.projectionChanged());
 	}
 
+	/** A projection path that is OS or file-browser litter rather than pack content. */
+	private static boolean isJunk(String relativePath) {
+		String name = relativePath.substring(relativePath.lastIndexOf('/') + 1);
+		return JUNK_NAMES.contains(name.toLowerCase(Locale.ROOT)) || name.startsWith("._") || name.startsWith(".nfs");
+	}
+
 	static Map<String, FileState> readProjection(ClientStorage storage, ClientStorageJsons.ClientGenerationStateFields active, ModpackJsons.ModpackContentFields installed,
 			PendingUpdateView pending) throws IOException {
 		FileCache cache = storage.identity().files;
@@ -316,7 +324,7 @@ public final class ClientGenerationDiff {
 			String relative = LogicalPath.normalize(activeDirectory.relativize(path).toString());
 			var item = published.get(relative);
 			// Finder, Explorer and NFS litter is no drift: a staged swap drops it, and it never makes an update.
-			if (item == null && ProjectionJunk.isJunk(relative)) return;
+			if (item == null && isJunk(relative)) return;
 			long size = snapshot.size();
 			if (item != null && item.sha1 != null && item.size == size && FileIntegrity.matchesObject(path, snapshot, storage.objectFile(item.sha1), item.size, item.sha1, cache))
 				files.put(relative, new FileState(HashUtils.normalizeSha1(item.sha1), size, true));

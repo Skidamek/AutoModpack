@@ -5,10 +5,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
-import pl.skidam.automodpack_core.modpack.generation.GenerationJsons;
-import pl.skidam.automodpack_core.modpack.group.CategoryPickMode;
-import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
-
 public class ModpackJsons {
 
 	/** The immutable policy document of one generation. */

@@ -25,7 +25,8 @@ import pl.skidam.automodpack.networking.LoginChannel;
 import pl.skidam.automodpack.networking.packet.ConnectS2CPacket;
 
 /*? if >=1.20.2 {*/
-import pl.skidam.automodpack.networking.client.LoginResponsePayload;
+import pl.skidam.automodpack.networking.content.LoginRequestPayload;
+import pl.skidam.automodpack.networking.content.LoginResponsePayload;
 /*?}*/
 
 

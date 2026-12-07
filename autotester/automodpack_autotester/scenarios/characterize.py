@@ -9,9 +9,16 @@ from pathlib import Path
 
 from ..bridge import BridgeClient
 from ..harness import TestCase
-from . import accept_certificate_and_confirm, scenario, wait_for_client_file, wait_for_tls_fingerprint
+from . import (
+    UPDATE_JOURNAL_REL,
+    accept_certificate_and_confirm,
+    scenario,
+    start_through_restart,
+    wait_for_client_file,
+    wait_for_tls_fingerprint,
+    wait_for_update_journal_settled,
+)
 
-_TRANSACTION_REL = "automodpack/client/update-transaction.json"
 _ACTIVE_DIR = "automodpack/client/active"
 _VOLATILE_PREFIXES = (
     "logs",
@@ -70,34 +77,6 @@ def _replace_game_file(client, relative: str, content: str) -> None:
     client.write_game_file(relative, content.encode("utf-8"))
 
 
-def _wait_apply_settled(client, *, timeout: float = 120.0, stable_seconds: float = 0.5) -> None:
-    transaction = client.game_dir / _TRANSACTION_REL
-    absent_since: float | None = None
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if transaction.exists():
-            absent_since = None
-        else:
-            absent_since = absent_since if absent_since is not None else time.monotonic()
-            if time.monotonic() - absent_since >= stable_seconds:
-                return
-        time.sleep(0.05)
-    raise TimeoutError(f"update transaction did not settle within {timeout}s")
-
-
-def _wait_ready_through_restart(case: TestCase, client) -> tuple[BridgeClient, list[str]]:
-    completed_logs: list[str] = []
-    for attempt in range(3):
-        try:
-            return client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"])), completed_logs
-        except RuntimeError as error:
-            if "exited early" not in str(error) or attempt == 2:
-                raise
-            completed_logs.append(client.game_log())
-            client.start(fast_timers=case.fast_timers)
-    raise AssertionError("unreachable")
-
-
 def _wait_in_world_without(bridge: BridgeClient, forbidden: tuple[str, ...], *, timeout: float = 90.0) -> None:
     deadline = time.monotonic() + timeout
     last_screen = None
@@ -111,15 +90,6 @@ def _wait_in_world_without(bridge: BridgeClient, forbidden: tuple[str, ...], *, 
     raise TimeoutError(f"client did not reach the world within {timeout}s; last screen={last_screen!r}")
 
 
-def _wait_for_game_content(client, relative: str, expected: str, *, timeout: float = 120.0) -> None:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if client.read_game_file(relative) == expected:
-            return
-        time.sleep(0.1)
-    raise TimeoutError(f"game file {relative!r} did not return to the pack version within {timeout}s")
-
-
 def _install_via_join(case: TestCase, client, marker_rel: str, marker_value: str) -> BridgeClient:
     case.server.start()
     client.start(fast_timers=case.fast_timers)
@@ -128,7 +98,7 @@ def _install_via_join(case: TestCase, client, marker_rel: str, marker_value: str
     bridge.connect(f"{case.server.host}:{case.server.game_port}")
     accept_certificate_and_confirm(case, bridge, check_layout=False)
     wait_for_client_file(client, marker_rel, expected_text=marker_value, timeout=150.0)
-    _wait_apply_settled(client)
+    wait_for_update_journal_settled(client, stable_seconds=0.5)
     return bridge
 
 
@@ -201,7 +171,7 @@ def drift_repair(case: TestCase) -> None:
         _replace_game_file(client, config_rel, "drifted-config\n")
         client.start(fast_timers=case.fast_timers)
         bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
-        _wait_for_game_content(client, config_rel, pack_value)
+        wait_for_client_file(client, config_rel, expected_text=pack_value)
         assert bridge.state().get("screenName") == "TitleScreen", "config drift opened a screen at launch"
         launch_log = client.game_log()
         assert "Launch apply reused the active projection" in launch_log or "Launch apply completed" in launch_log, "config drift was not repaired by the launch apply"
@@ -212,7 +182,7 @@ def drift_repair(case: TestCase) -> None:
         _replace_game_file(client, active_rel, "drifted-active-launch\n")
         client.start(fast_timers=case.fast_timers)
         bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
-        _wait_for_game_content(client, active_rel, pack_value)
+        wait_for_client_file(client, active_rel, expected_text=pack_value)
         assert bridge.state().get("screenName") == "TitleScreen", "active/ drift opened a screen at launch"
         assert "Launch apply completed" in client.game_log(), "active/ drift was not repaired at launch"
         assert "Restart required because:" not in client.game_log(), "active/ drift demanded a restart at launch"
@@ -221,7 +191,7 @@ def drift_repair(case: TestCase) -> None:
         _replace_game_file(client, active_rel, "drifted-active-join\n")
         bridge.connect(f"{case.server.host}:{case.server.game_port}")
         bridge.wait_in_world(timeout=120.0)
-        _wait_for_game_content(client, active_rel, pack_value)
+        wait_for_client_file(client, active_rel, expected_text=pack_value)
         assert "Active projection requires update!" not in client.game_log(), "join-time active/ drift went through the update review"
         client.stop(force=False)
 
@@ -260,8 +230,7 @@ def preload_first_install(case: TestCase) -> None:
         client.write_game_file("automodpack/automodpack-bootstrap.json", (json.dumps(bootstrap) + "\n").encode("utf-8"))
 
     with case.step("launch a fresh client so the bootstrap installs before mods load"):
-        client.start(fast_timers=case.fast_timers)
-        bridge, completed_logs = _wait_ready_through_restart(case, client)
+        bridge, completed_logs = start_through_restart(case, client)
         first_launch_log = completed_logs[0] if completed_logs else client.game_log()
         assert "Launch apply completed" in first_launch_log, "the bootstrap did not install during the first launch"
         assert "Launch apply is waiting for first-install review" not in first_launch_log, "a trusted bootstrap waited for review"
@@ -322,7 +291,7 @@ def fault_sigkill_mid_apply(case: TestCase) -> None:
 
         driver = threading.Thread(target=drive_apply, daemon=True)
         driver.start()
-        transaction = client.game_dir / _TRANSACTION_REL
+        transaction = client.game_dir / UPDATE_JOURNAL_REL
         deadline = time.monotonic() + 120.0
         while time.monotonic() < deadline:
             if transaction.is_file():
@@ -337,12 +306,11 @@ def fault_sigkill_mid_apply(case: TestCase) -> None:
         client.stop(force=True)
 
     with case.step("relaunch and verify a complete old or complete new generation"):
-        client.start(fast_timers=case.fast_timers)
-        bridge, completed_logs = _wait_ready_through_restart(case, client)
-        _wait_apply_settled(client)
+        bridge, completed_logs = start_through_restart(case, client)
+        wait_for_update_journal_settled(client, stable_seconds=0.5)
         boot_log = "\n".join([*completed_logs, client.game_log()])
         assert "Recovering pending update transaction" in boot_log, "the interrupted apply was not recovered at boot"
-        assert not (client.game_dir / _TRANSACTION_REL).exists(), "the recovered update transaction was left behind"
+        assert not (client.game_dir / UPDATE_JOURNAL_REL).exists(), "the recovered update transaction was left behind"
 
         marker = client.read_game_file(marker_rel)
         assert marker in ("v1\n", "v2\n"), f"marker is neither complete generation: {marker!r}"

@@ -75,13 +75,18 @@ public final class HttpClientPool {
 	 * OneCRL feed and the CA CRLs go through the platform trust manager instead of {@link #HTTPS_CONTEXT}.
 	 */
 	public static Response requestForRevocationData(String url, Map<String, String> headers, byte[] body) throws IOException {
-		return requestWithRetry(url, headers, body, REVOCATION_CLIENT);
+		return requestForRevocationData(url, headers, body, EXCHANGE_DEADLINE);
+	}
+
+	/** The same exchange with a caller-chosen deadline, so a test can prove the cutoff without waiting the production one out. */
+	static Response requestForRevocationData(String url, Map<String, String> headers, byte[] body, Duration exchangeDeadline) throws IOException {
+		return requestWithRetry(url, headers, body, REVOCATION_CLIENT, exchangeDeadline);
 	}
 
 	/** One pooled API exchange; the body is fully read and decoded so the connection is reused. See the class doc for the retry discipline. */
 	public static Response request(String url, Map<String, String> headers, byte[] body, boolean followRedirects) throws IOException {
 		try {
-			return requestWithRetry(url, headers, body, followRedirects ? REDIRECT_CLIENT : DIRECT_CLIENT);
+			return requestWithRetry(url, headers, body, followRedirects ? REDIRECT_CLIENT : DIRECT_CLIENT, EXCHANGE_DEADLINE);
 		} catch (BodyRefusedException refused) {
 			LOGGER.warn("{}: past AutoModpack's {} MiB / {} s cap, so this answer is unavailable; a CA CRL refused here leaves the server certificate's revocation undecided", refused.getMessage(),
 					MAX_BODY_BYTES / (1024 * 1024), EXCHANGE_DEADLINE.toSeconds());
@@ -89,19 +94,19 @@ public final class HttpClientPool {
 		}
 	}
 
-	private static Response requestWithRetry(String url, Map<String, String> headers, byte[] body, HttpClient client) throws IOException {
+	private static Response requestWithRetry(String url, Map<String, String> headers, byte[] body, HttpClient client, Duration exchangeDeadline) throws IOException {
 		Response response;
 		try {
-			response = exchange(url, headers, body, client);
+			response = exchange(url, headers, body, client, exchangeDeadline);
 		} catch (IOException transportFailure) {
 			if (Thread.currentThread().isInterrupted() || transportFailure instanceof BodyRefusedException) throw transportFailure;
 			LOGGER.warn("HTTP request to {} failed: {}, retrying once", url, transportFailure.toString());
-			return decode(exchange(url, headers, body, client));
+			return decode(exchange(url, headers, body, client, exchangeDeadline));
 		}
 		if (!retryable(response.statusCode())) return decode(response);
 		LOGGER.warn("HTTP {} from {}, retrying once", response.statusCode(), url);
 		if (response.statusCode() == 429) sleepOutRetryAfter(response.headers().firstValue("Retry-After").orElse(null));
-		return decode(exchange(url, headers, body, client));
+		return decode(exchange(url, headers, body, client, exchangeDeadline));
 	}
 
 	/** At most {@link #MAX_BODY_BYTES} from the stream; a longer body is a verdict, never retried. */
@@ -134,7 +139,7 @@ public final class HttpClientPool {
 		}
 	}
 
-	private static Response exchange(String url, Map<String, String> headers, byte[] body, HttpClient client) throws IOException {
+	private static Response exchange(String url, Map<String, String> headers, byte[] body, HttpClient client, Duration exchangeDeadline) throws IOException {
 		HttpRequest.Builder request;
 		try {
 			request = HttpRequest.newBuilder(URI.create(url));
@@ -145,8 +150,8 @@ public final class HttpClientPool {
 		headers.forEach(request::setHeader);
 		if (body != null) request.POST(HttpRequest.BodyPublishers.ofByteArray(body));
 		else request.GET();
-		ExchangeDeadline deadline = new ExchangeDeadline();
-		ScheduledFuture<?> timer = EXCHANGE_DEADLINES.schedule(deadline::expire, EXCHANGE_DEADLINE.toMillis(), TimeUnit.MILLISECONDS);
+		ExchangeDeadline deadline = new ExchangeDeadline(exchangeDeadline);
+		ScheduledFuture<?> timer = EXCHANGE_DEADLINES.schedule(deadline::expire, exchangeDeadline.toMillis(), TimeUnit.MILLISECONDS);
 		try {
 			HttpResponse<InputStream> response;
 			try {
@@ -173,8 +178,13 @@ public final class HttpClientPool {
 
 	/** Whether the exchange deadline fired, and the body it closes when it does, whichever comes first. */
 	private static final class ExchangeDeadline {
+		private final Duration exchangeDeadline;
 		private volatile boolean expired;
 		private volatile InputStream body;
+
+		ExchangeDeadline(Duration exchangeDeadline) {
+			this.exchangeDeadline = exchangeDeadline;
+		}
 
 		InputStream watch(InputStream in) {
 			body = in;
@@ -193,7 +203,7 @@ public final class HttpClientPool {
 		}
 
 		BodyRefusedException refusal(URI uri) {
-			return new BodyRefusedException("HTTP exchange with " + uri + " did not finish within " + EXCHANGE_DEADLINE.toSeconds() + " s");
+			return new BodyRefusedException("HTTP exchange with " + uri + " did not finish within " + exchangeDeadline.toSeconds() + " s");
 		}
 	}
 

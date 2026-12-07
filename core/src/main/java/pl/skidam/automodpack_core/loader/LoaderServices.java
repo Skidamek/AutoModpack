@@ -1,5 +1,6 @@
 package pl.skidam.automodpack_core.loader;
 
+import java.net.SocketAddress;
 import java.util.Objects;
 
 /** The services the platform side hands to core, and this launch's load plan: loading a modpack at runtime, asking the game about a player, and the projection jars the locators load. */
@@ -9,6 +10,13 @@ public final class LoaderServices {
 	private static volatile LoadPlan loadPlan;
 
 	private LoaderServices() {}
+
+	private static final class NullGameCall implements GameCallService {
+		@Override
+		public boolean isPlayerAuthorized(SocketAddress address, String id, String playerName) {
+			return false;
+		}
+	}
 
 	public static void installModpackLoader(ModpackLoaderService loader) {
 		modpackLoader = loader;

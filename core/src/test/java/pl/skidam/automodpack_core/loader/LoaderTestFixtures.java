@@ -15,8 +15,8 @@ import java.util.jar.Manifest;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
+import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileTrees;
-import pl.skidam.automodpack_core.fs.cache.FileCache;
 import pl.skidam.automodpack_core.loader.NestedConflicts.Candidate;
 
 /** The jar and cache fixtures shared by the loader suites; helpers here must stay behavior-identical for every user. */

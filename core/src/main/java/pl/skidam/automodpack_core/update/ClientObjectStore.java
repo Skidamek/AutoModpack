@@ -15,10 +15,10 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.fs.DurableFiles;
+import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
-import pl.skidam.automodpack_core.fs.cache.FileCache;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
@@ -289,7 +289,7 @@ public final class ClientObjectStore {
 
 	/** Adds every durable client pin outside the mirror's history by walking the one fixed list of owners. */
 	static void collectNonHistoryReferences(ClientStorage storage, ExpectedSizes retained) throws IOException {
-		for (GcRoot root : ClientGcRoots.of(storage)) root.pin(retained);
+		for (GcRoot root : GcRoot.of(storage)) root.pin(retained);
 	}
 
 	private static ReferenceValidity referencedValidity(ClientStorage storage, ExpectedSizes references) throws IOException {

@@ -31,10 +31,10 @@ import pl.skidam.automodpack_core.change.GenerationDiff;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileTrees;
-import pl.skidam.automodpack_core.fs.cache.FileCache;
 import pl.skidam.automodpack_core.identity.Identity;
-import pl.skidam.automodpack_core.modpack.CommittedOutcome;
+import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.modpack.PackAbsence.Kind;
@@ -49,9 +49,8 @@ import pl.skidam.automodpack_core.modpack.generation.GenerationPatchNotes;
 import pl.skidam.automodpack_core.modpack.generation.GenerationStore;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
-import pl.skidam.automodpack_core.modpack.group.ClientPlatform;
+import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
-import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionResolutionException;
 import pl.skidam.automodpack_core.platforms.PlatformSideVerdicts;
 import pl.skidam.automodpack_core.platforms.PlatformSourceLookup;
@@ -589,6 +588,24 @@ public class ModpackExecutor {
 		public Throwable cause() {
 			return refusal.cause();
 		}
+	}
+
+	/**
+	 * An outcome that committed a generation: the host must serve its hosting view, and a failed live swap of that view
+	 * is reported on the commit itself instead of failing the durable commit.
+	 */
+	public interface CommittedOutcome {
+
+		GenerationHosting hosting();
+
+		Throwable hostingSwapFailure();
+
+		default Optional<Throwable> hostingFailure() {
+			return Optional.ofNullable(hostingSwapFailure());
+		}
+
+		/** The same commit carrying its failed hosting swap; the swap failure never changes what was committed. */
+		CommittedOutcome withHostingFailure(Throwable failure);
 	}
 
 	public sealed interface PreviewResult permits PreviewReady, Rejected {}

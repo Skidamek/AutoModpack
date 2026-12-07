@@ -13,7 +13,7 @@ import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import pl.skidam.automodpack.networking.LoginChannel;
 import pl.skidam.automodpack.networking.PayloadHelper;
-import pl.skidam.automodpack.networking.client.LoginResponsePayload;
+import pl.skidam.automodpack.networking.content.LoginResponsePayload;
 /*?}*/
 
 // Below 1.20.2 the stonecutter replacement rewrites the target to its old name

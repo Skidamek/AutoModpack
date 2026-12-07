@@ -72,6 +72,20 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 final class TlsPeer implements AutoCloseable {
 	static final int AWAIT_SECONDS = 20;
 
+	/**
+	 * The default peers share one RSA key: 2048 bit key generation dominates every test that only needs a TLS server.
+	 * Each peer still mints its own self-signed certificate with a random serial, so fingerprints stay independent.
+	 */
+	private static final KeyPair DEFAULT_KEY_PAIR = defaultKeyPair();
+
+	private static KeyPair defaultKeyPair() {
+		try {
+			return NetUtils.generateKeyPair();
+		} catch (Exception e) {
+			throw new ExceptionInInitializerError(e);
+		}
+	}
+
 	interface Handler {
 		Response handle(Request request) throws Exception;
 	}
@@ -156,11 +170,11 @@ final class TlsPeer implements AutoCloseable {
 	volatile String extraTransferEncoding;
 
 	TlsPeer() throws Exception {
-		this(null, NetUtils.generateKeyPair(), null);
+		this(null, DEFAULT_KEY_PAIR, null);
 	}
 
 	TlsPeer(Handler handler) throws Exception {
-		this(handler, NetUtils.generateKeyPair(), null);
+		this(handler, DEFAULT_KEY_PAIR, null);
 	}
 
 	TlsPeer(KeyPair keyPair, X509Certificate certificate) throws Exception {
@@ -396,7 +410,8 @@ final class TlsPeer implements AutoCloseable {
 		int previous = 0;
 		try {
 			previous = socket.getSoTimeout();
-			socket.setSoTimeout(2000);
+			// A pipelined follow-up is already buffered, so this only bounds an idle connection.
+			socket.setSoTimeout(200);
 			while (true) {
 				Request extra;
 				try {
@@ -646,7 +661,8 @@ final class TlsPeer implements AutoCloseable {
 
 	private static X509Certificate selfSigned(KeyPair keyPair) throws Exception {
 		X500Name subject = new X500Name("CN=AutoModpack TlsPeer");
-		var builder = new JcaX509v3CertificateBuilder(subject, BigInteger.ONE, Date.from(Instant.now().minusSeconds(60)), Date.from(Instant.now().plusSeconds(3600)), subject, keyPair.getPublic());
+		var builder = new JcaX509v3CertificateBuilder(subject, new BigInteger(64, new SecureRandom()), Date.from(Instant.now().minusSeconds(60)), Date.from(Instant.now().plusSeconds(3600)), subject,
+				keyPair.getPublic());
 		return new JcaX509CertificateConverter().getCertificate(builder.build(new JcaContentSignerBuilder("SHA256WithRSA").build(keyPair.getPrivate())));
 	}
 

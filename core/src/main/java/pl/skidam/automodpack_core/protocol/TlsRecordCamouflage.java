@@ -20,10 +20,10 @@ import javax.net.ssl.SSLKeyException;
  * share the ordered stream and implicit counter (TLS 1.3's own AEAD nonce model). TLS stays the sole
  * confidentiality and authentication boundary; the wire adds zero framing bytes.
  */
-final class TlsRecordCamouflage {
+public final class TlsRecordCamouflage {
 	static final int TLS_HEADER_LENGTH = 5;
 	private static final int AES_BLOCK_LENGTH = 16;
-	static final int MAX_RECORD_LENGTH = 16 * 1024 + 2048;
+	public static final int MAX_RECORD_LENGTH = 16 * 1024 + 2048;
 	private static final byte[] CLIENT_TO_SERVER = "AUTOMODPACK-TLS-HEADER-CTR/CLIENT-TO-SERVER".getBytes(StandardCharsets.UTF_8);
 	private static final byte[] SERVER_TO_CLIENT = "AUTOMODPACK-TLS-HEADER-CTR/SERVER-TO-CLIENT".getBytes(StandardCharsets.UTF_8);
 
@@ -40,7 +40,7 @@ final class TlsRecordCamouflage {
 		maskCipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(Objects.requireNonNull(maskKey, "maskKey"), "AES"));
 	}
 
-	static Pair create(byte[] transportSecret, boolean client) throws SSLKeyException {
+	public static Pair create(byte[] transportSecret, boolean client) throws SSLKeyException {
 		Objects.requireNonNull(transportSecret, "transportSecret");
 		try {
 			byte[] outboundKey = key(transportSecret, client ? CLIENT_TO_SERVER : SERVER_TO_CLIENT);
@@ -60,11 +60,11 @@ final class TlsRecordCamouflage {
 	}
 
 	/** Number of partial header bytes buffered across calls (0..4), bounding output expansion on the next call. */
-	int pendingHeaderBytes() {
+	public int pendingHeaderBytes() {
 		return headerBytes;
 	}
 
-	synchronized void transform(ByteBuffer input, ByteBuffer output, boolean encode) throws IOException {
+	public synchronized void transform(ByteBuffer input, ByteBuffer output, boolean encode) throws IOException {
 		while (input.hasRemaining()) {
 			if (payloadRemaining > 0) {
 				int copy = Math.min(input.remaining(), payloadRemaining);
@@ -137,5 +137,5 @@ final class TlsRecordCamouflage {
 		return ((header[3] & 0xff) << 8) | (header[4] & 0xff);
 	}
 
-	record Pair(TlsRecordCamouflage outbound, TlsRecordCamouflage inbound) {}
+	public record Pair(TlsRecordCamouflage outbound, TlsRecordCamouflage inbound) {}
 }
