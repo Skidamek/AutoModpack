@@ -10,6 +10,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -32,6 +33,15 @@ public final class ClientObjectStore {
 	private static final Logger LOGGER = LogManager.getLogger(ClientObjectStore.class);
 	/** Test seam: runs inside the mutation lock after the state scan, where the old publish used to race this write. */
 	static volatile Runnable beforePublish;
+	/**
+	 * Additive planning pins that outlive one CAS write but not the receipt that names the planned objects. Keyed by
+	 * owner: the lease file is what another process's collector reads while this one is still planning.
+	 */
+	private static final Map<String, PlanLease> PLAN_LEASES = new ConcurrentHashMap<>();
+
+	private static final class PlanLease {
+		private SharedObjectOwnership.Lease lease;
+	}
 
 	private ClientObjectStore() {}
 
@@ -93,10 +103,22 @@ public final class ClientObjectStore {
 		String hash = HashUtils.normalizeSha1(sha1);
 		if (!HashUtils.sha1(bytes).equals(hash)) throw new IOException("Object bytes do not match their content hash: " + hash);
 		Path object = storage.objectFile(hash);
-		// The bytes were hash-proven above and the write is atomic, so both checks here are the CAS named tripwire, not content reads.
-		if (FileIntegrity.matchesSize(object, bytes.length)) return;
-		DurableFiles.writeAtomic(object, bytes);
-		if (!FileIntegrity.matchesSize(object, bytes.length)) throw new IOException("Stored client object failed verification: " + hash);
+		FileCache cache = storage.identity().files;
+		// The bytes were hash-proven above, so the named tripwire proves the object on disk is those same bytes; a size-only
+		// check would keep a same-size bit flip and serve corrupt bytes as this content address.
+		if (FileIntegrity.matchesNamed(object, bytes.length, hash, cache)) return;
+		Path parent = object.getParent();
+		if (parent == null) throw new IOException("Client object path has no parent: " + object);
+		Files.createDirectories(parent);
+		Path temporary = Files.createTempFile(parent, ".object-", DurableFiles.TEMPORARY_SUFFIX);
+		try {
+			Files.write(temporary, bytes);
+			// The caller took the SHA-1 over exactly these bytes, so the publication copies without a second read.
+			VerifiedFileTransfer.publish(VerifiedFileTransfer.Request.of(temporary, object, bytes.length, hash, VerifiedFileTransfer.How.COPY,
+					VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE).cache(cache).callerSha1(hash));
+		} finally {
+			Files.deleteIfExists(temporary);
+		}
 	}
 
 	/** A deterministic receipt for client CAS health; the counts are the storage screen's verify line. */
@@ -131,21 +153,67 @@ public final class ClientObjectStore {
 	 * this; there is no automatic prune.
 	 */
 	public static void publishOwnership(ClientStorage storage) throws IOException {
-		publishOwnership(storage, Set.of());
-	}
-
-	/** Publishes durable state plus temporary objects that an in-flight operation is acquiring. */
-	public static void publishOwnership(ClientStorage storage, Set<String> temporaryObjectHashes) throws IOException {
 		Objects.requireNonNull(storage, "storage");
-		Objects.requireNonNull(temporaryObjectHashes, "temporary object hashes");
 		ClientStorageMutation.run(storage, () -> {
-			ExpectedSizes references = collectReferences(storage);
-			for (String hash : ObjectStoreMaintenance.canonicalPins(temporaryObjectHashes, "temporary object")) references.optional(hash, -1, "in-flight acquisition");
+			ExpectedSizes references = collectReferences(storage, true);
 			Runnable hook = beforePublish;
 			if (hook != null) hook.run();
 			SharedObjectOwnership.publish(storage.dataLocation(), "client", references.hashes());
+			// The receipt now names everything durable; a planning lease only covered the gap until this point.
+			releasePlanLeases(storage);
 			return null;
 		});
+	}
+
+	/**
+	 * Keeps a planning-written object pinned until the next ownership receipt names it. Unlike a scoped lease this one
+	 * stays open across the gap between planning and commit, where the pending journal is the first durable state that
+	 * references the bytes. The same mechanism covers timeline blobs between their copy and the journal append naming
+	 * them.
+	 */
+	public static void leaseForPlan(ClientStorage storage, Set<String> objectHashes) throws IOException {
+		Objects.requireNonNull(storage, "storage");
+		Set<String> additions = ObjectStoreMaintenance.canonicalPins(objectHashes, "planned object");
+		if (additions.isEmpty()) return;
+		PlanLease held = PLAN_LEASES.computeIfAbsent(leaseKey(storage), ignored -> new PlanLease());
+		synchronized (held) {
+			if (held.lease == null) held.lease = SharedObjectOwnership.acquireLease(storage.dataLocation(), additions);
+			else held.lease.add(additions);
+		}
+	}
+
+	private static void releasePlanLeases(ClientStorage storage) {
+		PlanLease held = PLAN_LEASES.get(leaseKey(storage));
+		if (held == null) return;
+		synchronized (held) {
+			SharedObjectOwnership.Lease lease = held.lease;
+			held.lease = null;
+			closeLease(lease, "planning lease");
+		}
+	}
+
+	/** One planning lease per game instance and data root: two stores for one game directory never share a lease file. */
+	private static String leaseKey(ClientStorage storage) {
+		return storage.dataLocation().ownerId() + "|" + storage.dataLocation().root();
+	}
+
+	private static void closeLease(SharedObjectOwnership.Lease lease, String description) {
+		if (lease == null) return;
+		try {
+			lease.close();
+		} catch (IOException e) {
+			LOGGER.warn("Could not release the {}; its objects stay pinned until the next receipt refresh", description, e);
+		}
+	}
+
+	/**
+	 * Pins objects an in-flight operation is still acquiring without rewriting this instance's durable receipt, so a
+	 * concurrent publish or another subsystem's pins can only add. Close the lease once the operation stops needing it.
+	 */
+	public static SharedObjectOwnership.Lease acquireLease(ClientStorage storage, Set<String> objectHashes) throws IOException {
+		Objects.requireNonNull(storage, "storage");
+		Objects.requireNonNull(objectHashes, "object hashes");
+		return SharedObjectOwnership.acquireLease(storage.dataLocation(), objectHashes);
 	}
 
 	/**
@@ -181,9 +249,14 @@ public final class ClientObjectStore {
 	}
 
 	private static ExpectedSizes collectReferences(ClientStorage storage) throws IOException {
+		return collectReferences(storage, false);
+	}
+
+	/** A receipt publish tolerates an unreadable pending transaction; collection must not, because it would drop its pins. */
+	private static ExpectedSizes collectReferences(ClientStorage storage, boolean tolerantJournal) throws IOException {
 		// Client-owned receipts first: the sweep's strict half, where a size conflict is local corruption and throws.
 		ExpectedSizes retained = new ExpectedSizes();
-		collectNonHistoryReferences(storage, retained);
+		collectNonHistoryReferences(storage, retained, tolerantJournal);
 		mergeHistoryClaims(retained, collectMirrorClaims(storage));
 		return retained;
 	}
@@ -289,7 +362,18 @@ public final class ClientObjectStore {
 
 	/** Adds every durable client pin outside the mirror's history by walking the one fixed list of owners. */
 	static void collectNonHistoryReferences(ClientStorage storage, ExpectedSizes retained) throws IOException {
-		for (GcRoot root : GcRoot.of(storage)) root.pin(retained);
+		collectNonHistoryReferences(storage, retained, false);
+	}
+
+	static void collectNonHistoryReferences(ClientStorage storage, ExpectedSizes retained, boolean tolerantJournal) throws IOException {
+		for (GcRoot root : GcRoot.of(storage)) {
+			try {
+				root.pin(retained);
+			} catch (UpdateJournal.UnusablePendingTransactionException unusable) {
+				if (!tolerantJournal) throw unusable;
+				LOGGER.warn("Leaving every object unpinned by the unusable pending update transaction until recovery sets it aside");
+			}
+		}
 	}
 
 	private static ReferenceValidity referencedValidity(ClientStorage storage, ExpectedSizes references) throws IOException {

@@ -63,6 +63,8 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	private static final int COMPRESS_INPUT_CHUNK = 256 * 1024;
 	private static final ThreadLocal<byte[]> COMPRESS_INPUT_BUFFERS = ThreadLocal.withInitial(() -> new byte[COMPRESS_INPUT_CHUNK]);
 	private static final long FUSE_TICK_SECONDS = 15;
+	// A keep-alive lane can outlive a ban or whitelist change; re-running the server-thread player check every 30 s bounds that window without a hop per request.
+	private static final long PLAYER_RECHECK_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(30);
 	private static final byte[] CRLF = {'\r', '\n'};
 	private static final byte[] FINAL_CHUNK = {'0', '\r', '\n', '\r', '\n'};
 
@@ -82,6 +84,8 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	private static final String STATUS_405 = "405 Method Not Allowed";
 	private static final String STATUS_416 = "416 Range Not Satisfiable";
 	private static final String STATUS_503 = "503 Service Unavailable";
+	// A lagging server tick thread is transient; the contract's client maps 503 with Retry-After to a throttled retry.
+	private static final String AUTH_RETRY_AFTER_SECONDS = "2";
 
 	private static final String CONTENT_TYPE = "application/octet-stream";
 
@@ -95,6 +99,9 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	private ActivityTracker.Span inFlightSpan;
 	private StreamedBody activeStream;
 	private String playerCheckedSecret;
+	private long playerCheckedAtNanos;
+	private boolean authPending;
+	private long authSequence;
 
 	public HttpContractHandler(NettyServer server, Executor diskReads, boolean advertiseOnly) {
 		this(server, diskReads, FUSE_TICK_SECONDS, TRANSFER_WRITE_STALL_TIMEOUT.toSeconds(), advertiseOnly);
@@ -117,13 +124,12 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		}
 
 		try {
-			if (activeStream != null) {
-				accumulate(input);
-				if (cumulation.readableBytes() > MAX_HELD_REQUEST_BYTES) rejectUnparseable(ctx, MAX_HELD_REQUEST_BYTES);
+			// Refused before the write, so the bytes we are about to reject are never buffered.
+			if (!accumulate(input)) {
+				rejectUnparseable(ctx, MAX_HELD_REQUEST_BYTES);
 				return;
 			}
-			accumulate(input);
-			serveLoop(ctx);
+			if (activeStream == null && !authPending) serveLoop(ctx);
 		} finally {
 			input.release();
 		}
@@ -145,6 +151,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	public void channelInactive(ChannelHandlerContext ctx) {
 		LOGGER.debug("HTTP contract connection closed: streaming={} pendingHeaders={}B", activeStream != null, cumulation == null ? 0 : cumulation.readableBytes());
 		if (inFlightSpan != null) tracker.complete(inFlightSpan, ActivityTracker.STATUS_DROPPED, inFlightSpan.bytes());
+		inFlightSpan = null;
 		cleanup();
 	}
 
@@ -154,6 +161,9 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	}
 
 	private void cleanup() {
+		// A queued or running player check owns nothing after this: its continuation is ignored by sequence.
+		authPending = false;
+		authSequence++;
 		if (activeStream != null) activeStream.stop();
 		if (cumulation != null) {
 			cumulation.release();
@@ -193,27 +203,27 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		super.userEventTriggered(ctx, evt);
 	}
 
-	private void releaseCumulation() {
-		if (cumulation != null) {
-			cumulation.release();
-			cumulation = null;
-		}
-	}
+	/** Buffers one read, or answers false when it would overrun the held cap; the cap is checked before any growth. */
+	private boolean accumulate(ByteBuf input) {
+		int held = cumulation == null ? 0 : cumulation.readableBytes();
+		int required = held + input.readableBytes();
+		if (required > MAX_HELD_REQUEST_BYTES) return false;
 
-	private void accumulate(ByteBuf input) {
 		if (cumulation == null) {
-			cumulation = Unpooled.buffer(Math.min(input.readableBytes() + 64, MAX_HEADER_BLOCK_BYTES + 1));
+			cumulation = Unpooled.buffer(Math.min(required + 64, MAX_HEADER_BLOCK_BYTES + 1));
 		} else if (cumulation.writableBytes() < input.readableBytes()) {
-			ByteBuf grown = Unpooled.buffer(Math.max(cumulation.readableBytes() * 2, cumulation.readableBytes() + input.readableBytes()));
+			// Clamped so a doubling growth spurt never allocates past the cap it is about to enforce.
+			ByteBuf grown = Unpooled.buffer(Math.min(Math.max(held * 2, required), MAX_HELD_REQUEST_BYTES));
 			grown.writeBytes(cumulation);
 			cumulation.release();
 			cumulation = grown;
 		}
 		cumulation.writeBytes(input);
+		return true;
 	}
 
 	private void serveLoop(ChannelHandlerContext ctx) {
-		while (ctx.channel().isActive() && activeStream == null && cumulation != null) {
+		while (ctx.channel().isActive() && activeStream == null && !authPending && cumulation != null) {
 			int headerEnd = headerEnd(cumulation);
 			// The cap binds the block whether or not a terminator arrived: junk followed by a terminator must find no
 			// richer welcome than an unterminated trickle.
@@ -250,7 +260,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		RequestHead head = parseHead(lines, requestLine);
 		if (head == null) return finishBodyless(ctx, span, STATUS_400, 0, null, null, false);
 
-		if (!head.method().equals("GET")) return finishBodyless(ctx, span, STATUS_405, 0, null, null, head.keepAlive());
+		if (!head.method().equals("GET") && !head.method().equals("HEAD")) return finishBodyless(ctx, span, STATUS_405, 0, null, null, head.keepAlive());
 
 		// The contract paths carry no encoding, so a percent-encoded target cannot name a route.
 		if (head.target().indexOf('%') >= 0) return finishBodyless(ctx, span, STATUS_400, 0, null, null, false);
@@ -261,6 +271,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		if (ContractRoutes.ADVERTISE_KEY.equals(key)) {
 			byte[] payload = server.advertisePayload();
 			if (payload == null) return finishBodyless(ctx, span, STATUS_404, 0, null, null, head.keepAlive());
+			if (head.method().equals("HEAD")) return finishHead(ctx, span, STATUS_200, (long) payload.length, null, null, null, head.keepAlive());
 			tracker.complete(span, 200, payload.length);
 			ByteBuf headBuf = responseHead(STATUS_200, (long) payload.length, null, null, null, false, !head.keepAlive());
 			ByteBuf bodyBuf = Unpooled.wrappedBuffer(payload);
@@ -275,18 +286,25 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 
 		if (advertiseOnly) return finishBodyless(ctx, span, STATUS_404, 0, null, null, head.keepAlive());
 
-		if (ServerConfigStore.current().validateSecrets && !authorized(ctx, head.authorization(), span)) return false;
+		if (ServerConfigStore.current().validateSecrets) {
+			AuthState auth = authorize(ctx, head, key, span);
+			if (auth != AuthState.ALLOWED) return false;
+		}
+
+		return serveRequest(ctx, head, key, span);
+	}
+
+	/** The two request paths after routing: the reserved documents from the generation snapshot, objects streamed from disk. */
+	private boolean serveRequest(ChannelHandlerContext ctx, RequestHead head, String key, ActivityTracker.Span span) {
+		if (GenerationHosting.HEAD_DOCUMENT_KEY.equals(key) || GenerationHosting.JOURNAL_KEY.equals(key)) return serveDocument(ctx, head, key, span);
+
 		// Hosting validated every key at publication; the streamed open re-checks the size on the reader pool.
 		Optional<GenerationHosting.HostedObject> hosted = key == null ? Optional.<GenerationHosting.HostedObject>empty() : server.hosted(key);
 		if (hosted.isEmpty()) return finishBodyless(ctx, span, STATUS_404, 0, null, null, head.keepAlive());
 
 		Path file = hosted.get().file();
 		long total = hosted.get().size();
-
-		// Objects are their hash; document etags come from the server's swap-time hash, so no conditional fetch hashes here.
-		boolean document = key.equals(GenerationHosting.HEAD_DOCUMENT_KEY) || key.equals(GenerationHosting.JOURNAL_KEY);
-		String etag = document ? (head.ifNoneMatch() == null ? null : server.documentEtag(key)) : key;
-		if (document && head.ifNoneMatch() != null && etag == null) return finishBodyless(ctx, span, STATUS_404, 0, null, null, head.keepAlive());
+		String etag = key;
 
 		if (head.ifNoneMatch() != null && ifNoneMatchMatches(head.ifNoneMatch(), etag)) {
 			// The 304 head states the length a 200 would have sent (RFC 9110); nothing is served.
@@ -309,10 +327,67 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		// identity. The resume contract stays in Content-Range. Receipt: zstd -3 over 183 real jars (188 MiB) gives
 		// 1.16x (gzip 1.13x), worth ~14% of served bytes, while compression CPU (~500 MB/s) far outruns any drain.
 		WireCodec codec = head.http11() && head.acceptEncoding() != null ? WireCodec.negotiate(head.acceptEncoding()) : null;
+		if (head.method().equals("HEAD")) return finishHead(ctx, span, status, codec == null ? length : null, etag, contentRange, codec == null ? null : codec.wireName(), head.keepAlive());
+
 		inFlightSpan = span;
 		activeStream = new StreamedBody(ctx, file, codec, offset, length, total, head.keepAlive(), span, status, etag, contentRange);
 		activeStream.start();
 		return false;
+	}
+
+	/** The reserved documents are already in memory in every coding, so this route never opens a file or compresses per request. */
+	private boolean serveDocument(ChannelHandlerContext ctx, RequestHead head, String key, ActivityTracker.Span span) {
+		CachedDocument document = server.document(key);
+		if (document == null) return finishBodyless(ctx, span, STATUS_404, 0, null, null, head.keepAlive());
+
+		long total = document.length();
+		// The validator rides only a conditional answer, exactly as the object route does: an unconditional 200 stays lean.
+		String etag = head.ifNoneMatch() == null ? null : document.etag();
+		if (head.ifNoneMatch() != null && ifNoneMatchMatches(head.ifNoneMatch(), document.etag())) {
+			return finishBodyless(ctx, span, STATUS_304, total, etag, null, head.keepAlive());
+		}
+
+		ByteRange byteRange = head.range() == null ? null : parseRange(head.range(), total);
+		if (byteRange != null && !byteRange.satisfiable) {
+			return finishBodyless(ctx, span, STATUS_416, 0, etag, "bytes */" + total, head.keepAlive());
+		}
+
+		long offset = byteRange == null ? 0 : byteRange.start;
+		long length = byteRange == null ? total : byteRange.endInclusive - byteRange.start + 1;
+		String status = byteRange == null ? STATUS_200 : STATUS_206;
+		String contentRange = byteRange == null ? null : "bytes " + byteRange.start + "-" + byteRange.endInclusive + "/" + total;
+
+		if (length == 0) return finishBodyless(ctx, span, status, 0, etag, contentRange, head.keepAlive());
+
+		// A range selects raw bytes, and only full documents are cached coded; a partial body is served identity so a
+		// document request never runs a compressor.
+		WireCodec codec = byteRange == null && head.http11() && head.acceptEncoding() != null ? WireCodec.negotiate(head.acceptEncoding()) : null;
+		if (head.method().equals("HEAD")) return finishHead(ctx, span, status, codec == null ? length : null, etag, contentRange, codec == null ? null : codec.wireName(), head.keepAlive());
+
+		ByteBuf body;
+		if (codec == null) {
+			body = Unpooled.wrappedBuffer(document.raw(), (int) offset, (int) length);
+		} else {
+			body = chunkedFrame(ctx, document.encoded(codec));
+		}
+		tracker.complete(span, statusNumber(status), body.readableBytes());
+		ByteBuf headBuf = responseHead(status, codec == null ? length : null, etag, contentRange, codec == null ? null : codec.wireName(), codec != null, !head.keepAlive());
+		CompositeByteBuf response = ctx.alloc().compositeBuffer(2).addComponents(true, headBuf, body);
+		ChannelFuture written = ctx.writeAndFlush(response);
+		if (head.keepAlive()) return true;
+		written.addListener(ChannelFutureListener.CLOSE);
+		return false;
+	}
+
+	/** One cached compressed body as a single chunk, so an encoded document response needs no compressor state. */
+	private static ByteBuf chunkedFrame(ChannelHandlerContext ctx, byte[] encoded) {
+		byte[] sizeLine = (Integer.toHexString(encoded.length) + "\r\n").getBytes(StandardCharsets.US_ASCII);
+		ByteBuf frame = ctx.alloc().buffer(sizeLine.length + encoded.length + CRLF.length + FINAL_CHUNK.length);
+		frame.writeBytes(sizeLine);
+		frame.writeBytes(encoded);
+		frame.writeBytes(CRLF);
+		frame.writeBytes(FINAL_CHUNK);
+		return frame;
 	}
 
 	record RequestHead(String method, String target, boolean http11, boolean keepAlive, String ifNoneMatch, String range, String authorization, String acceptEncoding) {}
@@ -361,10 +436,23 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 	}
 
 	private boolean finishBodyless(ChannelHandlerContext ctx, ActivityTracker.Span span, String status, long contentLength, String etag, String contentRange, boolean keepAlive) {
+		return finishBodyless(ctx, span, status, contentLength, etag, contentRange, keepAlive, null);
+	}
+
+	private boolean finishBodyless(ChannelHandlerContext ctx, ActivityTracker.Span span, String status, long contentLength, String etag, String contentRange, boolean keepAlive, String retryAfter) {
 		// A bodyless response sends no body: Content-Length still states what a 200 would have sent (RFC 9110), but no
 		// bytes were served, so the tracker records 0.
 		tracker.complete(span, statusNumber(status), 0);
-		ChannelFuture written = ctx.writeAndFlush(responseHead(status, contentLength, etag, contentRange, null, false, !keepAlive));
+		ChannelFuture written = ctx.writeAndFlush(responseHead(status, contentLength, etag, contentRange, null, false, !keepAlive, retryAfter));
+		if (!keepAlive) written.addListener(ChannelFutureListener.CLOSE);
+		return keepAlive;
+	}
+
+	/** HEAD sends the same head a GET would and no body, so it also records no served bytes. */
+	private boolean finishHead(ChannelHandlerContext ctx, ActivityTracker.Span span, String status, Long contentLength, String etag, String contentRange, String contentEncoding, boolean keepAlive) {
+		tracker.complete(span, statusNumber(status), 0);
+		boolean chunked = contentEncoding != null;
+		ChannelFuture written = ctx.writeAndFlush(responseHead(status, contentLength, etag, contentRange, contentEncoding, chunked, !keepAlive));
 		if (!keepAlive) written.addListener(ChannelFutureListener.CLOSE);
 		return keepAlive;
 	}
@@ -402,8 +490,9 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		private final ActivityTracker.Span span;
 		private final String status;
 
-		private FileChannel file; // opened off the loop before the head is promised
-		private OutputStream compressor; // the codec's continuous stream; read tasks only
+		// Both cross threads: the open and the close run off the loop, and the loop aborts a stream a read task drives.
+		private volatile FileChannel file; // opened off the loop before the head is promised
+		private volatile OutputStream compressor; // the codec's stream: read tasks write it while reading, the loop closes it when idle
 		private ExposedByteArrayOutputStream frames; // its sink, drained on every emitted frame; read tasks only
 		private long flushed; // compressed wire bytes emitted so far; read tasks only
 		private long fileRemaining; // loop mirror of the file bytes left
@@ -434,33 +523,50 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		/** Opens the file off the loop, then writes the head and streams; a missing object answers 404, any other open failure 503. */
 		void start() {
 			armFuse();
-			diskReads.execute(() -> {
-				FileChannel opened;
-				try {
-					opened = openVerified();
-				} catch (GenerationSwapped swapped) {
-					// A publish swapped the file between the stat and the open; serving would mix generations, so die loudly and let the client retry into the new one.
-					ctx.executor().execute(() -> fail(swapped));
-					return;
-				} catch (Throwable openFailure) {
-					if (!(openFailure instanceof NoSuchFileException)) LOGGER.warn("Cannot open a hosted file for streaming; answering 503 so the client retries", openFailure);
-					String openFailureStatus = openFailure instanceof NoSuchFileException ? STATUS_404 : STATUS_503;
-					ctx.executor().execute(() -> {
-						stop();
-						finishBodyless(ctx, span, openFailureStatus, 0, null, null, keepAlive);
-						activeStream = null;
-						if (keepAlive && ctx.channel().isActive()) serveLoop(ctx);
-					});
-					return;
-				}
-				file = opened;
-				try {
-					ctx.executor().execute(() -> install(opened));
-				} catch (RejectedExecutionException rejected) {
-					// The loop is gone, so nothing can drive the stream; close the open instead of leaking it.
-					closeQuietly(opened);
-				}
-			});
+			try {
+				diskReads.execute(this::open);
+			} catch (RejectedExecutionException rejected) {
+				// The read pool is gone, so no body can open: end the response here instead of leaving its span in flight.
+				fail(rejected);
+			}
+		}
+
+		private void open() {
+			FileChannel opened;
+			try {
+				opened = openVerified();
+			} catch (GenerationSwapped swapped) {
+				// A publish swapped the file between the stat and the open; serving would mix generations, so die loudly and let the client retry into the new one.
+				submit(() -> fail(swapped, statusNumber(STATUS_404)));
+				return;
+			} catch (Throwable openFailure) {
+				if (!(openFailure instanceof NoSuchFileException)) LOGGER.warn("Cannot open a hosted file for streaming; answering 503 so the client retries", openFailure);
+				String openFailureStatus = openFailure instanceof NoSuchFileException ? STATUS_404 : STATUS_503;
+				submit(() -> {
+					if (done) return;
+					stop();
+					finishBodyless(ctx, span, openFailureStatus, 0, null, null, keepAlive);
+					activeStream = null;
+					inFlightSpan = null;
+					if (keepAlive && ctx.channel().isActive()) serveLoop(ctx);
+				});
+				return;
+			}
+			file = opened;
+			try {
+				ctx.executor().execute(() -> install(opened));
+			} catch (RejectedExecutionException rejected) {
+				// The loop is gone, so nothing can drive the stream; close the open instead of leaking it.
+				closeQuietly(opened);
+			}
+		}
+
+		private void submit(Runnable task) {
+			try {
+				ctx.executor().execute(task);
+			} catch (RejectedExecutionException rejected) {
+				// The loop is gone; the channel owns the span's end and there is nothing left to drive.
+			}
 		}
 
 		private void install(FileChannel opened) {
@@ -480,10 +586,8 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		private FileChannel openVerified() throws IOException {
 			FileChannel channel = FileChannel.open(path, StandardOpenOption.READ);
 			try {
-				if (channel.size() != expectedTotal) {
-					tracker.complete(span, 404, 0);
-					throw new GenerationSwapped("The file changed size between the stat and the open: expected " + expectedTotal + " bytes");
-				}
+				// The swap is reported once by the loop's fail path, which records the 404 and completes the span.
+				if (channel.size() != expectedTotal) throw new GenerationSwapped("The file changed size between the stat and the open: expected " + expectedTotal + " bytes");
 				channel.position(offset);
 				return channel;
 			} catch (IOException e) {
@@ -502,10 +606,22 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 			reading = true;
 			long position = offset + (length - fileRemaining);
 			long remaining = fileRemaining;
-			diskReads.execute(() -> read(position, remaining));
+			try {
+				diskReads.execute(() -> read(position, remaining));
+			} catch (RejectedExecutionException rejected) {
+				// The read pool is gone, so no chunk can follow: end the response here instead of leaving it half-done.
+				reading = false;
+				complete(rejected);
+			}
 		}
 
 		private void read(long position, long remaining) {
+			FileChannel channel = file;
+			if (done || channel == null) {
+				// The response died before this task ran, so no chunk will follow: the encoder is the only state left.
+				closeEncoder();
+				return;
+			}
 			ByteBuf out = null;
 			try {
 				long consumed;
@@ -517,7 +633,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 					ByteBuffer target = out.nioBuffer(0, chunk);
 					int read = 0;
 					while (target.hasRemaining()) {
-						int n = file.read(target);
+						int n = channel.read(target);
 						if (n < 0) break;
 						read += n;
 					}
@@ -539,7 +655,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 					do {
 						int chunk = (int) Math.min((long) COMPRESS_INPUT_CHUNK, remaining - consumed);
 						ByteBuffer input = ByteBuffer.wrap(inputChunk, 0, chunk);
-						int read = file.read(input, position + consumed);
+						int read = channel.read(input, position + consumed);
 						if (read < 0) throw new IOException("File ended before the response was fully streamed");
 						compressor.write(inputChunk, 0, read);
 						consumed += read;
@@ -547,7 +663,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 							last = true;
 							compressor.close(); // flushes the encoder's tail into the frame buffer
 						}
-						tracker.progress(span, flushed);
+						tracker.progress(span, flushed + frames.size());
 					} while (!last && frames.size() < STREAM_WRITE_BYTES);
 					int frameLength = frames.size();
 					flushed += frameLength;
@@ -568,7 +684,12 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 				ctx.executor().execute(() -> deliver(finalOut, finalConsumed, finalLast, finalWire));
 			} catch (Throwable readFailure) {
 				if (out != null) out.release();
-				ctx.executor().execute(() -> fail(readFailure));
+				closeEncoder(); // a failed read never reaches its last chunk, so its zlib Deflater would wait for the GC
+				try {
+					ctx.executor().execute(() -> fail(readFailure));
+				} catch (RejectedExecutionException rejected) {
+					// The loop is gone, so there is no one left to report to; the buffer and encoder are already free.
+				}
 			}
 		}
 
@@ -576,6 +697,7 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		private void deliver(ByteBuf out, long consumed, boolean last, long wireBytes) {
 			if (done) {
 				out.release();
+				closeEncoder(); // the response died while this read ran, so no later read will close the encoder
 				return;
 			}
 			fileRemaining -= consumed;
@@ -600,20 +722,31 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		}
 
 		private void checkFuse() {
-			if (!done && System.nanoTime() >= stallDeadlineNanos) fail(new IOException("Write stalled: the peer stopped draining the connection"));
+			// Signed subtraction keeps an arm across the nanoTime wrap and still reads as elapsed time.
+			if (!done && System.nanoTime() - stallDeadlineNanos >= 0) fail(new IOException("Write stalled: the peer stopped draining the connection"));
 		}
 
 		private void fail(Throwable failure) {
+			fail(failure, statusNumber(status));
+		}
+
+		private void fail(Throwable failure, int completedStatus) {
 			if (done) return;
 			if (benignDisconnect(failure)) LOGGER.debug("The streamed response to {} ended mid-body ({} bytes sent): {}", span.routeKey, sent, failure.toString());
 			else LOGGER.error("The streamed response to {} died mid-body ({} bytes sent)", span.routeKey, sent, failure);
-			complete(failure);
+			complete(failure, completedStatus);
 		}
 
 		private void complete(Throwable failure) {
+			complete(failure, statusNumber(status));
+		}
+
+		private void complete(Throwable failure, int completedStatus) {
 			stop();
-			tracker.complete(span, statusNumber(status), sent);
+			tracker.complete(span, completedStatus, sent);
 			activeStream = null;
+			// An idle keep-alive handler must not hold the finished span; the next request installs its own.
+			inFlightSpan = null;
 			if (failure == null && keepAlive && ctx.channel().isActive()) serveLoop(ctx);
 			else ctx.channel().close();
 		}
@@ -624,15 +757,31 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 			if (fuse != null) fuse.cancel(false);
 			closeQuietly(file);
 			file = null;
+			// A queued or running read owns the encoder and frees it once the abort reaches it; otherwise close it here,
+			// because a live zlib Deflater must never outlive its response.
+			if (!reading) closeEncoder();
+		}
+
+		/** Releases the codec's continuous stream; only the last chunk and the abort paths ever end it. */
+		private void closeEncoder() {
+			OutputStream encoder = compressor;
+			compressor = null;
+			closeQuietly(encoder);
 		}
 	}
 
 	/** The one response head: exact length for identity, chunked framing for an encoded body that has none yet. */
 	private static ByteBuf responseHead(String status, Long contentLength, String etag, String contentRange, String contentEncoding, boolean chunked, boolean connectionClose) {
+		return responseHead(status, contentLength, etag, contentRange, contentEncoding, chunked, connectionClose, null);
+	}
+
+	private static ByteBuf responseHead(String status, Long contentLength, String etag, String contentRange, String contentEncoding, boolean chunked, boolean connectionClose,
+			String retryAfter) {
 		StringBuilder head = new StringBuilder(192);
 		head.append("HTTP/1.1 ").append(status).append("\r\n");
 		head.append("Date: ").append(httpDate()).append("\r\n");
 		if (STATUS_405.equals(status)) head.append("Allow: GET\r\n");
+		if (retryAfter != null) head.append("Retry-After: ").append(retryAfter).append("\r\n");
 		if (connectionClose) head.append("Connection: close\r\n");
 		if (!chunked) head.append("Content-Length: ").append(contentLength).append("\r\n");
 		head.append("Content-Type: ").append(CONTENT_TYPE).append("\r\n");
@@ -654,25 +803,115 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		return fresh;
 	}
 
-	/** The bearer secret rides every request, so revocation and expiry apply to the next one; the whitelist and ban check runs once per connection and secret because it needs the server thread. */
-	private boolean authorized(ChannelHandlerContext ctx, String authorization, ActivityTracker.Span span) {
+	private enum AuthState {
+		ALLOWED, REJECTED, PENDING
+	}
+
+	/** One player check's verdict, keeping a transient unavailability apart from a denial. */
+	private enum PlayerCheck {
+		ALLOWED, DENIED, UNAVAILABLE
+	}
+
+	/**
+	 * The bearer secret rides every request, so revocation and expiry apply to the next one. The in-memory snapshot
+	 * answers existence and expiry on the loop; the whitelist and ban check needs the server thread, so a fresh answer
+	 * runs off the loop and every later request waits for it in order. A lane reuses the accepted answer for at most
+	 * 30 s, so a ban or whitelist removal lands on the next request after that window.
+	 */
+	private AuthState authorize(ChannelHandlerContext ctx, RequestHead head, String key, ActivityTracker.Span span) {
 		SocketAddress address = addressOf(ctx.channel());
+		String authorization = head.authorization();
 		if (authorization == null || !authorization.startsWith(BEARER_PREFIX) || authorization.length() == BEARER_PREFIX.length()) {
-			playerCheckedSecret = null;
+			resetPlayerCheck();
 			LOGGER.warn("Rejecting a modpack download request from {} without a bearer secret", address);
 			rejectUnauthorized(ctx, span);
-			return false;
+			return AuthState.REJECTED;
 		}
 		String secret = authorization.substring(BEARER_PREFIX.length());
-		if (!(secret.equals(playerCheckedSecret) ? Secrets.isSecretValidForAuthorizedPlayer(secret, address) : Secrets.isSecretValid(secret, address))) {
-			playerCheckedSecret = null;
+		long now = System.nanoTime();
+		boolean playerChecked = secret.equals(playerCheckedSecret) && now - playerCheckedAtNanos < PLAYER_RECHECK_INTERVAL_NANOS;
+		// Existence and expiry are the in-memory snapshot's verdict; the player check is the only part that can block.
+		if (!Secrets.isSecretValidForAuthorizedPlayer(secret, address)) {
+			resetPlayerCheck();
 			rejectUnauthorized(ctx, span);
-			return false;
+			return AuthState.REJECTED;
+		}
+		if (playerChecked) {
+			span.actor = actorOf(secret);
+			return AuthState.ALLOWED;
+		}
+		return beginPlayerCheck(ctx, head, key, secret, address, span);
+	}
+
+	private AuthState beginPlayerCheck(ChannelHandlerContext ctx, RequestHead head, String key, String secret, SocketAddress address, ActivityTracker.Span span) {
+		authPending = true;
+		inFlightSpan = span;
+		long sequence = ++authSequence;
+		try {
+			diskReads.execute(() -> checkPlayer(ctx, sequence, head, key, secret, address, span));
+			return AuthState.PENDING;
+		} catch (RuntimeException rejected) {
+			// The executor cannot run the check, so the request is denied rather than served unchecked.
+			authPending = false;
+			inFlightSpan = null;
+			resetPlayerCheck();
+			LOGGER.warn("Rejecting a modpack download request because the authorization executor is unavailable", rejected);
+			rejectUnauthorized(ctx, span);
+			return AuthState.REJECTED;
+		}
+	}
+
+	private void checkPlayer(ChannelHandlerContext ctx, long sequence, RequestHead head, String key, String secret, SocketAddress address, ActivityTracker.Span span) {
+		PlayerCheck verdict;
+		try {
+			verdict = Secrets.isSecretValid(secret, address) ? PlayerCheck.ALLOWED : PlayerCheck.DENIED;
+		} catch (Secrets.AuthorizationUnavailableException unavailable) {
+			verdict = PlayerCheck.UNAVAILABLE;
+			LOGGER.warn("The player authorization check is temporarily unavailable; answering 503 so the client retries", unavailable);
+		} catch (Throwable failure) {
+			verdict = PlayerCheck.DENIED;
+			LOGGER.error("The player authorization check failed; rejecting the request", failure);
+		}
+		PlayerCheck answer = verdict;
+		try {
+			ctx.executor().execute(() -> finishPlayerCheck(ctx, sequence, head, key, secret, answer, span));
+		} catch (RejectedExecutionException gone) {
+			// The channel's loop is gone, so the channel already owns the span's end.
+		}
+	}
+
+	private void finishPlayerCheck(ChannelHandlerContext ctx, long sequence, RequestHead head, String key, String secret, PlayerCheck verdict, ActivityTracker.Span span) {
+		if (!authPending || sequence != authSequence) return;
+		authPending = false;
+		inFlightSpan = null;
+		if (!ctx.channel().isActive()) {
+			tracker.complete(span, ActivityTracker.STATUS_DROPPED, 0);
+			return;
+		}
+		if (verdict == PlayerCheck.UNAVAILABLE) {
+			resetPlayerCheck();
+			rejectUnavailable(ctx, span);
+			return;
+		}
+		if (verdict == PlayerCheck.DENIED) {
+			resetPlayerCheck();
+			rejectUnauthorized(ctx, span);
+			return;
 		}
 		playerCheckedSecret = secret;
+		playerCheckedAtNanos = System.nanoTime();
+		span.actor = actorOf(secret);
+		if (serveRequest(ctx, head, key, span)) serveLoop(ctx);
+	}
+
+	private void resetPlayerCheck() {
+		playerCheckedSecret = null;
+		playerCheckedAtNanos = 0;
+	}
+
+	private static String actorOf(String secret) {
 		var issued = SecretsStore.getHostSecret(secret);
-		span.actor = issued == null ? null : issued.name();
-		return true;
+		return issued == null ? null : issued.name();
 	}
 
 	private static SocketAddress addressOf(Channel channel) {
@@ -682,6 +921,11 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 
 	private void rejectUnauthorized(ChannelHandlerContext ctx, ActivityTracker.Span span) {
 		finishBodyless(ctx, span, STATUS_401, 0, null, null, false);
+	}
+
+	/** A lagging server tick thread is transient: 503 with a short Retry-After keeps a still-authorized player retrying. */
+	private void rejectUnavailable(ChannelHandlerContext ctx, ActivityTracker.Span span) {
+		finishBodyless(ctx, span, STATUS_503, 0, null, null, false, AUTH_RETRY_AFTER_SECONDS);
 	}
 
 	/** Single-range only: multi-part, suffix and malformed specs serve full; a start past the file is a 416. */

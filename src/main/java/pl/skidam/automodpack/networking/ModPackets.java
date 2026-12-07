@@ -6,7 +6,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class ModPackets {
 	public record ConnectionAttempt(InetSocketAddress origin, String expectedFingerprint) {}
 
-	private static ConnectionAttempt connectionAttempt;
+	private static volatile ConnectionAttempt connectionAttempt;
 	private static final AtomicBoolean loginQueryArrived = new AtomicBoolean();
 
 	public static void setConnectionAttempt(ConnectionAttempt attempt) {

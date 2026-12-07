@@ -20,6 +20,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
@@ -35,13 +36,15 @@ import cpw.mods.modlauncher.api.ITransformationService;
 import cpw.mods.modlauncher.api.IncompatibleEnvironmentException;
 import joptsimple.OptionSpecBuilder;
 
+import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.loader.ServiceJarIndex;
 
 /**
- * The ModLauncher-family half of both loaders' {@code EarlyServiceLayer}: the child-layer build, the GAME-classloader
- * bridge, the in-place {@code ITransformationService} forwarding and the child-layer registry are identical across
- * legacy Forge and NeoForge fml4 and live here once; each loader's {@code EarlyServiceLayer} keeps only its
- * SPI-specific constants, eligibility rules and locator replay.
+ * The ModLauncher-family half of both loaders' {@code EarlyServiceLayer}: the shared bootstrap, the child-layer build,
+ * the GAME-classloader bridge, the in-place {@code ITransformationService} forwarding and the child-layer registry are
+ * identical across legacy Forge and NeoForge fml4 and live here once; each loader's {@code EarlyServiceLayer} keeps only
+ * its SPI-specific constants, eligibility rules and locator replay.
  *
  * <p>
  * Compiled against legacy Forge's republished ModLauncher and relocated into both jars: every {@code cpw.mods.*} type
@@ -71,9 +74,6 @@ public final class ModLauncherEarlyServiceBridge {
 	// completeScan at the native, post-discovery time - when its returned resources still reach the
 	// GAME/PLUGIN layers.
 	private static final Map<Path, List<ITransformationService>> TRANSFORMATION_SERVICES = new ConcurrentHashMap<>();
-
-	/** The failure of the most recent layer-build attempt, for the refusal when a jar resolves on no layer at all. */
-	private static volatile Throwable lastLayerBuildFailure;
 
 	// The GAME-layer bridge must run exactly once, from the injected launch plugin's
 	// initializeLaunch (see EarlyServiceBridgePlugin), before Mixin loads any outer class.
@@ -142,6 +142,37 @@ public final class ModLauncherEarlyServiceBridge {
 	}
 
 	/**
+	 * The client-side bootstrap every ModLauncher-family generation shares: selects the active projection's eligible
+	 * jars, builds one shared child SERVICE layer, hands the registered jars to the generation's own replay, then
+	 * instantiates its transformation services and schedules the GAME-layer bridge. A dedicated server has no active
+	 * projection, so it hosts nothing.
+	 *
+	 * <p>
+	 * {@code replayHosted} is the generation's only extra step (fml4 fires the jars' own {@code GraphicsBootstrapper}s
+	 * once the layer exists); everything else is identical across legacy Forge and fml4, so it lives here once.
+	 */
+	public static void bootstrap(EarlyServiceProfile profile, Consumer<List<Path>> replayHosted) {
+		// Early-service hosting serves the client's active projection; a dedicated server has none.
+		if (!Environment.current().isClient()) return;
+
+		// Preload owns what this launch loads; host early services only for jars on that list, so a
+		// projection that was skipped (no active state, pinned conflicts, standard-mods duplicates)
+		// is never half-bootstrapped.
+		List<Path> earlyServiceJars = LoaderServices.loadPlan().mods().stream().filter(jar -> eligibleForInPlace(jar, profile)).toList();
+		if (earlyServiceJars.isEmpty()) return;
+
+		LOGGER.info("[AutoModpack] Bootstrapping {} early-service mod(s) from the active projection in place", earlyServiceJars.size());
+
+		ModuleLayer serviceLayer = ModLauncherEarlyServiceBridge.class.getModule().getLayer();
+		if (serviceLayer == null) throw new IllegalStateException("[AutoModpack] Not running on a module layer, cannot bootstrap early services in place");
+
+		List<Path> registered = buildChildLayers(earlyServiceJars, serviceLayer, profile.childLoaderName());
+		replayHosted.accept(registered);
+		instantiateTransformationServices(profile);
+		EarlyServiceBridgePlugin.registerFirst(() -> bridgeEarlyServicesToGameLayer(profile.skipGameBridge()));
+	}
+
+	/**
 	 * Resolves the jars into ONE shared child configuration/layer/classloader, mirroring the loader's own SERVICE-layer
 	 * {@code Configuration.resolveAndBind}, so a split or dependent early-service jar resolves as it would natively. If
 	 * the batch fails (e.g. duplicate automatic module names), each jar is retried alone; cross-jar {@code requires}
@@ -150,28 +181,29 @@ public final class ModLauncherEarlyServiceBridge {
 	 */
 	public static List<Path> buildChildLayers(List<Path> jars, ModuleLayer serviceLayer, String loaderName) {
 		if (jars.isEmpty()) return List.of();
-		List<Path> registered = new ArrayList<>(jars);
-		if (!buildAndRegister(jars, serviceLayer, loaderName, false)) {
-			registered.clear();
-			List<String> unresolvable = new ArrayList<>();
-			Throwable cause = null;
-			for (Path jar : jars) {
-				if (buildAndRegister(List.of(jar), serviceLayer, loaderName, true)) {
-					registered.add(jar);
-				} else {
-					unresolvable.add(jar.getFileName().toString());
-					cause = lastLayerBuildFailure;
-				}
+		if (buildAndRegister(jars, serviceLayer, loaderName) == null) return List.copyOf(jars);
+
+		List<Path> registered = new ArrayList<>();
+		List<String> unresolvable = new ArrayList<>();
+		Throwable cause = null;
+		for (Path jar : jars) {
+			Throwable failure = buildAndRegister(List.of(jar), serviceLayer, loaderName);
+			if (failure == null) {
+				registered.add(jar);
+			} else {
+				unresolvable.add(jar.getFileName().toString());
+				cause = failure;
 			}
-			// A jar that cannot resolve on any layer would load silently absent from the game otherwise.
-			if (!unresolvable.isEmpty())
-				throw new IllegalStateException("[AutoModpack] Could not build a service layer for early-service jar(s) " + unresolvable
-						+ "; fix or remove them from the modpack", cause);
 		}
+		// A jar that cannot resolve on any layer would load silently absent from the game otherwise.
+		if (!unresolvable.isEmpty())
+			throw new IllegalStateException("[AutoModpack] Could not build a service layer for early-service jar(s) " + unresolvable
+					+ "; fix or remove them from the modpack", cause);
 		return List.copyOf(registered);
 	}
 
-	private static boolean buildAndRegister(List<Path> jars, ModuleLayer serviceLayer, String loaderName, boolean captureFailure) {
+	/** Builds and registers one child layer; returns the failure that prevented it, or {@code null} on success. */
+	private static Throwable buildAndRegister(List<Path> jars, ModuleLayer serviceLayer, String loaderName) {
 		try {
 			SecureJar[] secureJars = new SecureJar[jars.size()];
 			List<String> moduleNames = new ArrayList<>(jars.size());
@@ -192,11 +224,10 @@ public final class ModLauncherEarlyServiceBridge {
 			for (int i = 0; i < jars.size(); i++) {
 				register(jars.get(i), classLoader, childLayer, moduleNames.get(i));
 			}
-			return true;
+			return null;
 		} catch (Throwable t) {
 			LOGGER.error("[AutoModpack] Could not build a service layer for early-service jar(s) {}", jars.stream().map(Path::getFileName).toList(), t);
-			if (captureFailure) lastLayerBuildFailure = t;
-			return false;
+			return t;
 		}
 	}
 
@@ -220,7 +251,15 @@ public final class ModLauncherEarlyServiceBridge {
 		if (!REGISTRATION_ORDER.contains(key)) REGISTRATION_ORDER.add(key);
 	}
 
-	/** Instantiates every registered jar's declared transformation services for forwarding. */
+	/**
+	 * Instantiates every registered jar's declared transformation services for forwarding. Does NOT call any lifecycle
+	 * method on them: {@code AutoModpackTransformationService}, a real natively ServiceLoader-discovered
+	 * {@code ITransformationService}, drives {@code onLoad}/{@code initialize}/{@code beginScanning}/{@code completeScan}/
+	 * {@code transformers} itself, forwarding each call at the exact moment ModLauncher's own
+	 * {@code TransformationServicesHandler} makes it - which is always correctly ordered relative to everything else
+	 * (window-provider assignment, other services' onLoad/initialize) because that ordering is ModLauncher's own native
+	 * invariant, not something we reconstruct by picking a hook point ourselves.
+	 */
 	public static void instantiateTransformationServices(EarlyServiceProfile profile) {
 		forEachRegistered((jar, classLoader) -> {
 			for (String impl : serviceImpls(jar, profile.transformationService(), profile)) {

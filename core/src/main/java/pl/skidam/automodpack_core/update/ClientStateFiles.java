@@ -7,7 +7,9 @@ import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -25,7 +27,9 @@ import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.json.Durable;
+import pl.skidam.automodpack_core.modpack.GenerationJsons;
 import pl.skidam.automodpack_core.modpack.ModpackId;
+import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.SelectionJsons;
 import pl.skidam.automodpack_core.modpack.generation.ContentTree;
@@ -261,7 +265,8 @@ public final class ClientStateFiles {
 	}
 
 	ClientStorageJsons.ClientGenerationStateFields readActive() throws IOException {
-		return copyActive(read().active);
+		// The active pointer is copied field by field, nested documents included, so the cached state is never handed out.
+		return copyActive(readInternal().active);
 	}
 
 	static ClientStorageJsons.ClientGenerationStateFields validatedActive(ClientStorageJsons.ClientGenerationStateFields state) {
@@ -354,14 +359,84 @@ public final class ClientStateFiles {
 		copy.modpackId = state.modpackId;
 		copy.contentToken = state.contentToken;
 		copy.status = state.status;
-		copy.ownershipLedger = state.ownershipLedger;
-		copy.manifest = state.manifest;
+		// These two documents are deep mutable graphs aliased into the cached state; a structural copy keeps every
+		// reader's edits out of what the next read serves without a JSON round trip on the read path.
+		copy.ownershipLedger = copyLedger(state.ownershipLedger);
+		copy.manifest = copyManifest(state.manifest);
 		copy.manifestSha1 = state.manifestSha1;
 		copy.createdAt = state.createdAt;
 		copy.selection = state.selection == null ? null : state.selection.copy();
 		copy.bundleSha1 = state.bundleSha1 == null ? "" : state.bundleSha1;
 		copy.bundleSize = state.bundleSize;
 		copy.detached = state.detached;
+		return copy;
+	}
+
+	private static GenerationJsons.OwnershipLedgerFields copyLedger(GenerationJsons.OwnershipLedgerFields ledger) {
+		if (ledger == null) return null;
+		GenerationJsons.OwnershipLedgerFields copy = new GenerationJsons.OwnershipLedgerFields();
+		copy.modpackId = ledger.modpackId;
+		copy.digest = ledger.digest;
+		List<GenerationJsons.OwnershipLedgerFields.EntryFields> entries = new ArrayList<>(ledger.entries == null ? 0 : ledger.entries.size());
+		if (ledger.entries != null) for (GenerationJsons.OwnershipLedgerFields.EntryFields entry : ledger.entries) {
+			if (entry == null) continue;
+			GenerationJsons.OwnershipLedgerFields.EntryFields entryCopy = new GenerationJsons.OwnershipLedgerFields.EntryFields();
+			entryCopy.logicalPath = entry.logicalPath;
+			entryCopy.currentStatus = entry.currentStatus;
+			List<GenerationJsons.OwnershipLedgerFields.ContentFields> hashes = new ArrayList<>(entry.historicalHashes == null ? 0 : entry.historicalHashes.size());
+			if (entry.historicalHashes != null)
+				for (GenerationJsons.OwnershipLedgerFields.ContentFields content : entry.historicalHashes)
+					hashes.add(content == null ? null : new GenerationJsons.OwnershipLedgerFields.ContentFields(content.sha1, content.size));
+			entryCopy.historicalHashes = hashes;
+			entryCopy.historicalGroupIds = entry.historicalGroupIds == null ? new LinkedHashSet<>() : new LinkedHashSet<>(entry.historicalGroupIds);
+			entries.add(entryCopy);
+		}
+		copy.entries = entries;
+		return copy;
+	}
+
+	private static ModpackJsons.CompleteModpackContentFields copyManifest(ModpackJsons.CompleteModpackContentFields manifest) {
+		if (manifest == null) return null;
+		ModpackJsons.CompleteModpackContentFields copy = new ModpackJsons.CompleteModpackContentFields();
+		copy.modpackId = manifest.modpackId;
+		copy.modpackName = manifest.modpackName;
+		copy.automodpackVersion = manifest.automodpackVersion;
+		copy.loader = manifest.loader;
+		copy.loaderVersion = manifest.loaderVersion;
+		copy.mcVersion = manifest.mcVersion;
+		Map<String, ModpackJsons.CompleteModpackContentFields.CategoryFields> categories = new LinkedHashMap<>();
+		if (manifest.categories != null) for (var entry : manifest.categories.entrySet()) {
+			ModpackJsons.CompleteModpackContentFields.CategoryFields category = entry.getValue();
+			if (category == null) continue;
+			ModpackJsons.CompleteModpackContentFields.CategoryFields categoryCopy = new ModpackJsons.CompleteModpackContentFields.CategoryFields();
+			categoryCopy.name = category.name;
+			categoryCopy.description = category.description;
+			categoryCopy.pick = category.pick;
+			categories.put(entry.getKey(), categoryCopy);
+		}
+		copy.categories = categories;
+		Map<String, ModpackJsons.CompleteModpackContentFields.ModpackGroupFields> groups = new LinkedHashMap<>();
+		if (manifest.groups != null) for (var entry : manifest.groups.entrySet()) {
+			ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = entry.getValue();
+			if (group == null) continue;
+			ModpackJsons.CompleteModpackContentFields.ModpackGroupFields groupCopy = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
+			groupCopy.name = group.name;
+			groupCopy.description = group.description;
+			groupCopy.category = group.category;
+			groupCopy.selection = group.selection;
+			groupCopy.requires = group.requires == null ? new LinkedHashSet<>() : new LinkedHashSet<>(group.requires);
+			groupCopy.conflicts = group.conflicts == null ? new LinkedHashSet<>() : new LinkedHashSet<>(group.conflicts);
+			groupCopy.compatiblePlatforms = group.compatiblePlatforms == null ? new LinkedHashSet<>() : new LinkedHashSet<>(group.compatiblePlatforms);
+			Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> files = new LinkedHashMap<>();
+			if (group.files != null) for (var file : group.files.entrySet()) {
+				ModpackJsons.CompleteModpackContentFields.GroupFileFields value = file.getValue();
+				if (value == null) continue;
+				files.put(file.getKey(), new ModpackJsons.CompleteModpackContentFields.GroupFileFields(value.size, value.editable, value.sha1, value.murmur));
+			}
+			groupCopy.files = files;
+			groups.put(entry.getKey(), groupCopy);
+		}
+		copy.groups = groups;
 		return copy;
 	}
 

@@ -1,8 +1,5 @@
 package pl.skidam.automodpack_loader_core_neoforge_4;
 
-import java.nio.file.Path;
-import java.util.List;
-
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -11,12 +8,9 @@ import net.neoforged.fml.loading.progress.StartupNotificationManager;
 import net.neoforged.neoforgespi.earlywindow.GraphicsBootstrapper;
 
 import pl.skidam.automodpack_core.Preload;
-import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.loader.EarlyLaunchEnvironment;
 import pl.skidam.automodpack_core.loader.GenerationProbes;
-import pl.skidam.automodpack_core.loader.LoaderServices;
 import pl.skidam.automodpack_core.loader.TargetId;
-import pl.skidam.automodpack_loader_core_modlauncher.EarlyServiceBridgePlugin;
 import pl.skidam.automodpack_loader_core_neoforge_4.loader.LoaderManager;
 import pl.skidam.automodpack_loader_core_neoforge_4.mods.ModpackLoader;
 
@@ -54,26 +48,7 @@ public class EarlyServiceBootstrapper implements GraphicsBootstrapper {
 		progress.complete();
 
 		try {
-			// Early-service hosting serves the client's active projection; a dedicated server has none.
-			if (!Environment.current().isClient()) return;
-
-			// Preload owns what this launch loads; host early services only for jars on that list, so a
-			// projection that was skipped (no active state, pinned conflicts, standard-mods duplicates)
-			// is never half-bootstrapped.
-			List<Path> earlyServiceJars = LoaderServices.loadPlan().mods().stream().filter(EarlyServiceLayer::eligibleForInPlace).toList();
-			if (earlyServiceJars.isEmpty()) return;
-
-			LOGGER.info("[AutoModpack] Bootstrapping {} early-service mod(s) from the active projection in place", earlyServiceJars.size());
-
-			ModuleLayer serviceLayer = getClass().getModule().getLayer();
-			if (serviceLayer == null) {
-				throw new IllegalStateException("[AutoModpack] Not running on a module layer, cannot bootstrap early services in place");
-			}
-
-			EarlyServiceLayer.bootstrapJars(earlyServiceJars, serviceLayer, arguments);
-
-			EarlyServiceLayer.instantiateTransformationServices();
-			EarlyServiceBridgePlugin.registerFirst(EarlyServiceLayer::bridgeEarlyServicesToGameLayer);
+			EarlyServiceLayer.bootstrap(arguments);
 		} catch (Throwable t) {
 			LOGGER.error("[AutoModpack] Early-service bootstrap failed", t);
 			throw new RuntimeException("AutoModpack early-service bootstrap failed", t);

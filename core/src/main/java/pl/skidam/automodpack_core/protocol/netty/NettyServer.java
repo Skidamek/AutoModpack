@@ -55,6 +55,7 @@ public class NettyServer {
 	private volatile GlobalTrafficShapingHandler trafficHandler;
 	private ScheduledExecutorService trafficExecutor;
 	private volatile GenerationHosting hosting = new GenerationHosting(Map.of());
+	private volatile CachedDocuments documents = CachedDocuments.EMPTY;
 	private volatile byte[] advertisePayload;
 	private MultithreadEventLoopGroup eventLoopGroup;
 	private ExecutorService diskReads;
@@ -104,10 +105,15 @@ public class NettyServer {
 		return certificateFingerprint;
 	}
 
-	public void replacePaths(GenerationHosting hosting) {
+	public synchronized void replacePaths(GenerationHosting hosting) {
+		// Both documents and the advertisement are built before the swap, so a request can never see a half-swapped
+		// generation nor pay for a disk read or a compressor. A hosted document that cannot be read throws here while
+		// the previous generation still serves, instead of degrading the new one to 404.
+		CachedDocuments cached = CachedDocuments.load(hosting);
+		byte[] advertisement = HostAdvertisement.buildBytes(hosting, null);
 		this.hosting = hosting;
-		refreshDocumentEtags();
-		this.advertisePayload = HostAdvertisement.buildBytes(hosting, null);
+		this.documents = cached;
+		this.advertisePayload = advertisement;
 	}
 
 	public void updateAbsenceAdvertisement(PackAbsence absence) {
@@ -118,17 +124,42 @@ public class NettyServer {
 		return advertisePayload;
 	}
 
-	private volatile String headEtag;
-	private volatile String journalEtag;
-
-	/** The reserved documents' sha1 for conditional fetches, hashed once at the hosting swap; null when unreadable. */
-	public String documentEtag(String key) {
-		return GenerationHosting.HEAD_DOCUMENT_KEY.equals(key) ? headEtag : GenerationHosting.JOURNAL_KEY.equals(key) ? journalEtag : null;
+	/** The reserved document as cached for this hosting snapshot; null when the generation does not serve it. */
+	CachedDocument document(String key) {
+		return documents.get(key);
 	}
 
-	private void refreshDocumentEtags() {
-		headEtag = getPath(GenerationHosting.HEAD_DOCUMENT_KEY).map(HashUtils::getHash).orElse(null);
-		journalEtag = getPath(GenerationHosting.JOURNAL_KEY).map(HashUtils::getHash).orElse(null);
+	/** The cached document's validator for conditional fetches; null when the generation does not serve it. */
+	public String documentEtag(String key) {
+		CachedDocument document = document(key);
+		return document == null ? null : document.etag();
+	}
+
+	/** The pair swapped together so one request can never mix generations. */
+	private record CachedDocuments(CachedDocument head, CachedDocument journal) {
+		static final CachedDocuments EMPTY = new CachedDocuments(null, null);
+
+		static CachedDocuments load(GenerationHosting hosting) {
+			return new CachedDocuments(read(hosting, GenerationHosting.HEAD_DOCUMENT_KEY), read(hosting, GenerationHosting.JOURNAL_KEY));
+		}
+
+		/**
+		 * A generation that hosts the document must serve it. A read or compression failure fails the swap before the
+		 * previous generation is replaced, so a broken publish is loud instead of leaving an up host that answers 404.
+		 */
+		private static CachedDocument read(GenerationHosting hosting, String key) {
+			Optional<GenerationHosting.HostedObject> object = hosting.hosted(key);
+			if (object.isEmpty()) return null;
+			try {
+				return CachedDocument.read(object.get().file());
+			} catch (IOException | RuntimeException failed) {
+				throw new IllegalStateException("Cannot cache the hosted " + key + " document " + object.get().file(), failed);
+			}
+		}
+
+		CachedDocument get(String key) {
+			return GenerationHosting.HEAD_DOCUMENT_KEY.equals(key) ? head : GenerationHosting.JOURNAL_KEY.equals(key) ? journal : null;
+		}
 	}
 
 	public Optional<Path> getPath(String requestKey) {
@@ -192,12 +223,10 @@ public class NettyServer {
 			return Optional.empty();
 		}
 
-		if (getPath(GenerationHosting.HEAD_DOCUMENT_KEY).isEmpty()) {
+		if (document(GenerationHosting.HEAD_DOCUMENT_KEY) == null) {
 			LOGGER.warn("No current generation record is prepared. Can't start modpack hosting.");
 			return Optional.empty();
 		}
-		// The first client after a restart must not pay the document hashes on the event loop either.
-		refreshDocumentEtags();
 		// The event loop validates secrets against an in-memory snapshot; this keeps it current off the event loop.
 		SecretsStore.start();
 

@@ -1,9 +1,18 @@
 package pl.skidam.automodpack_core.auth;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -26,29 +35,90 @@ import pl.skidam.automodpack_core.utils.Threads;
 public class SecretsStore {
 	private static final Logger LOGGER = LogManager.getLogger(SecretsStore.class);
 
+	/** A host secret bound to the player identity it was issued to. A class, not a record: the gson shipped in 1.18 mc cannot read records. */
+	public static class IssuedSecret {
+		private String playerId;
+		private Long timestamp;
+		private String name;
+
+		/** Gson 2.8.9 needs the no-arg constructor; fields stay non-final. */
+		public IssuedSecret() {}
+
+		public IssuedSecret(String playerId, long timestamp, String name) {
+			this.playerId = playerId;
+			this.timestamp = timestamp;
+			this.name = name;
+		}
+
+		public String playerId() {
+			return playerId;
+		}
+
+		public Long timestamp() {
+			return timestamp;
+		}
+
+		public String name() {
+			return name;
+		}
+	}
+
 	/** The secrets document shape; Gson 2.8.9 needs its no-arg constructor and non-final fields. */
 	static class SecretsFields {
 		public Map<String, IssuedSecret> secrets = new HashMap<>();
 	}
 
+	/** The identity of the secrets document as the refresher last saw it, so an unchanged file is never read again. */
+	private record DocumentStamp(FileTime lastModified, long size, Object fileKey) {
+		static final DocumentStamp ABSENT = new DocumentStamp(null, -1L, null);
+
+		static DocumentStamp read(Path file) throws IOException {
+			try {
+				BasicFileAttributes attributes = Files.readAttributes(file, BasicFileAttributes.class);
+				return new DocumentStamp(attributes.lastModifiedTime(), attributes.size(), attributes.fileKey());
+			} catch (NoSuchFileException e) {
+				return ABSENT;
+			}
+		}
+
+		boolean matches(DocumentStamp other) {
+			return other != null && size == other.size && Objects.equals(lastModified, other.lastModified) && Objects.equals(fileKey, other.fileKey);
+		}
+	}
+
+	static String hash(String secret) {
+		try {
+			return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(secret.getBytes(StandardCharsets.UTF_8)));
+		} catch (NoSuchAlgorithmException e) {
+			throw new IllegalStateException("SHA-256 is unavailable", e);
+		}
+	}
+
 	static class SecretsCache {
 		private static final Pattern KEY_SHAPE = Pattern.compile("[0-9a-f]{64}");
 		private static final String DESCRIPTION = "Host secrets";
-
 		private static final long REFRESH_INTERVAL_MILLIS = TimeUnit.SECONDS.toMillis(1);
 
-		private volatile HostSecrets snapshot;
+		private volatile Map<String, IssuedSecret> secrets = Map.of();
+		private volatile DocumentStamp stamp = DocumentStamp.ABSENT;
 		private volatile ScheduledExecutorService refresher;
-		private final AtomicLong documentReads = new AtomicLong();
+		private volatile boolean stopped;
 		private volatile String refreshThreadName;
+		private final AtomicLong documentReads = new AtomicLong();
 		private final Path file;
 		private final Durable.Rebuildable<SecretsFields> document;
 
 		SecretsCache(Path file) {
 			this.file = file;
 			this.document = Durable.rebuildable(file, SecretsFields.class, DESCRIPTION, SecretsCache::validated);
-			this.snapshot = HostSecrets.empty(DocumentStamp.ABSENT);
-			loadInitial();
+			try {
+				FileLocks.withLock(document.lockPath(), () -> {
+					reload(DocumentStamp.read(file));
+					return null;
+				});
+			} catch (IOException | ConfigTools.ConfigException e) {
+				LOGGER.error("Failed to read the shared host secrets, every host secret stays rejected until the document is readable", e);
+			}
 			startRefresher();
 		}
 
@@ -68,13 +138,13 @@ public class SecretsStore {
 		 * This call only reads that snapshot: no file IO, no file lock, and no blocking on the caller's thread.
 		 */
 		public IssuedSecret bySecret(String secret) {
-			return snapshot.bySecret(secret);
+			return secret == null ? null : secrets.get(hash(secret));
 		}
 
 		public synchronized void save(String playerId, Secrets.Secret secret, String playerName) throws IllegalArgumentException {
 			if (playerId == null || playerId.isBlank() || secret == null || secret.secret().isBlank() || playerName == null || playerName.isBlank())
 				throw new IllegalArgumentException("Player id, secret and player name cannot be null or blank");
-			String key = HostSecrets.hash(secret.secret());
+			String key = hash(secret.secret());
 			IssuedSecret issued = new IssuedSecret(playerId, secret.timestamp(), playerName);
 			try {
 				mutate(fresh -> {
@@ -88,7 +158,7 @@ public class SecretsStore {
 			} catch (IOException e) {
 				throw new ConfigTools.ConfigException("Failed to save the host secrets", e);
 			}
-			startRefresher();
+			resumeRefresher();
 		}
 
 		public synchronized void removeByPlayer(String playerId) {
@@ -98,45 +168,46 @@ public class SecretsStore {
 			} catch (IOException e) {
 				LOGGER.warn("Failed to revoke unused host secret for {}", playerId, e);
 			}
-			startRefresher();
+			resumeRefresher();
 		}
 
 		/** Starts the one daemon that keeps the snapshot current; hosting starts it before any listener answers. */
 		public synchronized void startRefresher() {
+			stopped = false;
 			if (refresher != null) return;
 			ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(Threads.daemon("AutoModpack Secrets Refresher #%d"));
 			refresher = executor;
 			executor.scheduleWithFixedDelay(this::refresh, REFRESH_INTERVAL_MILLIS, REFRESH_INTERVAL_MILLIS, TimeUnit.MILLISECONDS);
 		}
 
-		/** Stops the daemon on server stop; a later save or hosting start brings it back. */
+		/** A save or revoke keeps the daemon alive, but never revives it after the hosting it served stopped. */
+		private synchronized void resumeRefresher() {
+			if (stopped) return;
+			startRefresher();
+		}
+
+		/** Stops the daemon on server stop; only an explicit hosting start brings it back. */
 		public synchronized void stopRefresher() {
+			stopped = true;
 			ScheduledExecutorService executor = refresher;
 			refresher = null;
 			if (executor != null) executor.shutdownNow();
 		}
 
-		private void loadInitial() {
-			try {
-				FileLocks.withLock(document.lockPath(), () -> {
-					snapshot = readSnapshot();
-					return null;
-				});
-			} catch (IOException | ConfigTools.ConfigException e) {
-				LOGGER.error("Failed to read the shared host secrets, every host secret stays rejected until the document is readable", e);
-			}
+		/** Whether the refresher daemon is currently running, so a test can prove a stopped store stays stopped. */
+		boolean isRefresherRunning() {
+			return refresher != null;
 		}
 
 		/** One refresh pass: stat first, and only take the lock and read when the document actually changed. */
 		private void refresh() {
 			refreshThreadName = Thread.currentThread().getName();
 			try {
-				if (snapshot.stamp().matches(DocumentStamp.read(file))) return;
+				if (stamp.matches(DocumentStamp.read(file))) return;
 				synchronized (this) {
-					if (snapshot.stamp().matches(DocumentStamp.read(file))) return;
+					if (stamp.matches(DocumentStamp.read(file))) return;
 					FileLocks.withLock(document.lockPath(), () -> {
-						DocumentStamp stamp = DocumentStamp.read(file);
-						if (!snapshot.stamp().matches(stamp)) snapshot = readSnapshot(stamp);
+						reload(DocumentStamp.read(file));
 						return null;
 					});
 				}
@@ -145,24 +216,21 @@ public class SecretsStore {
 			}
 		}
 
-		/** Applies one change under the file lock and republishes the snapshot; false leaves the file untouched. */
+		/** Applies one change under the file lock and republishes the secrets; false leaves the file untouched. */
 		private void mutate(Function<Map<String, IssuedSecret>, Boolean> change) throws IOException {
 			FileLocks.withLock(document.lockPath(), () -> {
 				Map<String, IssuedSecret> fresh = readSecrets();
 				if (!change.apply(fresh)) return null;
 				write(fresh);
-				snapshot = HostSecrets.of(fresh, DocumentStamp.read(file));
+				secrets = Map.copyOf(fresh);
+				stamp = DocumentStamp.read(file);
 				return null;
 			});
 		}
 
-		private HostSecrets readSnapshot() throws IOException {
-			return readSnapshot(DocumentStamp.read(file));
-		}
-
-		private HostSecrets readSnapshot(DocumentStamp stamp) {
-			if (stamp.equals(DocumentStamp.ABSENT)) return HostSecrets.empty(stamp);
-			return HostSecrets.of(readSecrets(), stamp);
+		private void reload(DocumentStamp current) {
+			secrets = current.equals(DocumentStamp.ABSENT) ? Map.of() : Map.copyOf(readSecrets());
+			stamp = current;
 		}
 
 		private Map<String, IssuedSecret> readSecrets() {

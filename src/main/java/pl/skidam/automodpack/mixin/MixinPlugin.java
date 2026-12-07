@@ -58,9 +58,20 @@ public class MixinPlugin implements IMixinConfigPlugin {
 		return true;
 	}
 
+	/**
+	 * Sinytra Connector puts FabricLoader on Forge and NeoForge, so its presence alone would register the Fabric-only
+	 * mixins on those loaders too and double-register the /automodpack and /amp commands. A real Fabric runtime has
+	 * FabricLoader without either FML loader.
+	 */
 	private static boolean isFabricLoader() {
+		return classPresent("net.fabricmc.loader.api.FabricLoader")
+				&& !classPresent("net.minecraftforge.fml.loading.FMLLoader")
+				&& !classPresent("net.neoforged.fml.loading.FMLLoader");
+	}
+
+	private static boolean classPresent(String name) {
 		try {
-			Class.forName("net.fabricmc.loader.api.FabricLoader", false, MixinPlugin.class.getClassLoader());
+			Class.forName(name, false, MixinPlugin.class.getClassLoader());
 			return true;
 		} catch (ClassNotFoundException e) {
 			return false;

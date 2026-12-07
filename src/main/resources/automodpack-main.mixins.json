@@ -15,7 +15,8 @@
     "core.ServerLoginNetworkHandlerMixin",
     "core.ServerNetworkIoMixin",
     "fabric.CommandsMixin",
-    "dev.DataFixersMixin"
+    "dev.DataFixersMixin",
+    "dev.ServerLoginNetworkAddonMixin"
   ],
   "client": [
     "core.DisconnectedScreenMixin",

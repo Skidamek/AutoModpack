@@ -17,19 +17,17 @@ import pl.skidam.automodpack.client.ui.ChangeSummary;
 import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.UiFormat;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
-import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
-import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 import pl.skidam.automodpack_core.screen.HistoryViewRequest;
 
 /**
  * The one journal timeline of one installed pack. Every entry shows its own patch notes inline, so
  * history and patch notes are one screen; opening an entry reveals its recorded content diff.
  */
-public final class ContentHistoryScreen extends VersionedScreen {
+public final class ContentHistoryScreen extends WorkspaceScreen {
 	private static final int PANEL_WIDTH = 600;
 	private static final int ROW_HEIGHT = 56;
 	private static final int TEXT_MARGIN = 6;
@@ -38,26 +36,21 @@ public final class ContentHistoryScreen extends VersionedScreen {
 	private static final int DETAIL_NOTES_LINES = 12;
 	private static final int LIST_TOP = 44;
 
-	private final Screen parent;
+	private final InstalledModpackController controller = new InstalledModpackController();
 	private final List<JournalEntry> entries;
 	private final long currentSeq;
 	private final String modpackName;
-	private final Runnable closedCallback;
 	private final Set<Long> restorableSeqs;
 	private final Consumer<JournalEntry> restore;
-	private RowListWidget historyList;
 	private boolean restoreInFlight;
-	private boolean callbackRan;
 
 	public ContentHistoryScreen(Screen parent, HistoryViewRequest request) {
-		super(VersionedText.text("automodpack.history.title"));
-		this.parent = parent;
+		super(parent, request.closed(), VersionedText.text("automodpack.history.title"), PANEL_WIDTH);
 		List<JournalEntry> newestFirst = new ArrayList<>(request.journal());
 		Collections.reverse(newestFirst);
 		this.entries = List.copyOf(newestFirst);
 		this.currentSeq = request.currentSeq();
 		this.modpackName = request.modpackName();
-		this.closedCallback = request.closed();
 		this.restorableSeqs = request.restorableSeqs();
 		this.restore = request.restore();
 	}
@@ -65,23 +58,17 @@ public final class ContentHistoryScreen extends VersionedScreen {
 	@Override
 	protected void init() {
 		super.init();
-		ActionRow[] rowArray = {actionRow(ActionAreaLayout.RowKind.FOOTER, secondaryAction(VersionedText.text("automodpack.back"), button -> back()))};
-		int width = panelWidth(PANEL_WIDTH);
+		int width = contentWidth() - TEXT_MARGIN * 2;
 		int currentIndex = -1;
 		List<RowListWidget.Row> rows = new ArrayList<>(entries.size());
 		for (int index = 0; index < entries.size(); index++) {
-			rows.add(row(entries.get(index), width - TEXT_MARGIN * 2));
+			rows.add(row(entries.get(index), width));
 			if (isCurrent(entries.get(index))) currentIndex = index;
 		}
+		ActionRow[] rail = {backRow()};
 		// The list fills the space between the header and the pinned actions; only a real overflow scrolls.
-		int listBottom = actionAreaTop(ActionAreaLayout.FOOTER_RAIL, this.height - 28, rowArray) - 6;
-		this.historyList = this.addRenderableWidget(new RowListWidget(this.minecraft, this.width, this.height, width, 0, LIST_TOP, listBottom, ROW_HEIGHT, rows, this::openEntry));
-		// The installed generation is the entry the player came here for, so it starts selected and scrolled into view.
-		if (currentIndex >= 0) {
-			this.historyList.setSelected(this.historyList.children().get(currentIndex));
-			this.historyList.revealRow(currentIndex);
-		}
-		this.addActionArea(ActionAreaLayout.FOOTER_RAIL, this.height - 28, rowArray);
+		buildList(ROW_HEIGHT, LIST_TOP, railTop(rail) - 6, rows, this::openEntry, currentIndex);
+		rail(rail);
 	}
 
 	/** One journal entry as a self-contained row: date, first note lines, and the diff summary. */
@@ -123,7 +110,7 @@ public final class ContentHistoryScreen extends VersionedScreen {
 		JournalEntry entry = entries.get(index);
 		Component heading = VersionedText.text("automodpack.history.detailsTitle", UiFormat.formatInstant(entry.createdAt()));
 		List<MutableComponent> notes = new ArrayList<>();
-		for (String line : wrapToWidth(this.font, entry.notes(), panelWidth(PANEL_WIDTH) - TEXT_MARGIN * 2, DETAIL_NOTES_LINES))
+		for (String line : wrapToWidth(this.font, entry.notes(), contentWidth() - TEXT_MARGIN * 2, DETAIL_NOTES_LINES))
 			notes.add(VersionedText.literal(line).withStyle(ChatFormatting.WHITE));
 		ChangeBrowserScreen.BrowserAction restoreAction = restorableSeqs.contains(entry.seq()) && restore != null
 				? new ChangeBrowserScreen.BrowserAction(VersionedText.text("automodpack.history.restore"), screen -> {
@@ -155,10 +142,7 @@ public final class ContentHistoryScreen extends VersionedScreen {
 
 	/** Resolves the cached Modrinth/CurseForge page references off the render thread, then opens the shared browser. */
 	private void openBrowserScreen(Component heading, Component description, List<MutableComponent> notes, ChangeSet changes, ChangeBrowserScreen.BrowserAction restoreAction, JournalEntry entry) {
-		task(() -> {
-			InstalledModpackController store = new InstalledModpackController();
-			return new BrowserData(store.withCachedReferences(changes), store.generationContents(entry));
-		}, data -> {
+		task(() -> new BrowserData(controller.workspace().withCachedReferences(changes), controller.workspace().generationContents(entry)), data -> {
 			ChangeBrowserScreen browser = new ChangeBrowserScreen(this, heading, description, data.referenced(), Map.of(), restoreAction, notes, 0, "");
 			if (data.allFiles() != null) browser.withAllFiles(data.allFiles());
 			ScreenImpl.setScreen(browser);
@@ -167,24 +151,11 @@ public final class ContentHistoryScreen extends VersionedScreen {
 
 	private record BrowserData(ChangeSet referenced, ChangeSet allFiles) {}
 
-	private void back() {
-		if (isScreenClosed() || callbackRan) return;
-		callbackRan = true;
-		closedCallback.run();
-		ScreenImpl.setScreen(parent);
-	}
-
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
 		String title = VersionedText.str(modpackName.isBlank() ? "automodpack.history.title" : "automodpack.history.titleNamed", modpackName);
-		drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, title, panelWidth(PANEL_WIDTH))).withStyle(ChatFormatting.BOLD), this.width / 2, 10, TextColors.WHITE);
-		drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.history.description").withStyle(ChatFormatting.GRAY), this.width / 2, 25, TextColors.WHITE);
+		header(matrices, VersionedText.literal(title), 10, VersionedText.text("automodpack.history.description"), 25);
 		if (entries.isEmpty())
 			drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.history.empty").withStyle(ChatFormatting.GRAY), this.width / 2, LIST_TOP + 24, TextColors.WHITE);
-	}
-
-	@Override
-	public void onClose() {
-		back();
 	}
 }

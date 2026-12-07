@@ -55,6 +55,11 @@ class StackedInGameUpdateTest {
 	@BeforeAll
 	static void installEnvironment() {
 		previousEnvironment = ApplyScenariosFixtures.installEnvironment();
+		// These are in-game actions on a game that has been running, so preload is older than the launcher's 5.5 s
+		// save-debounce window; otherwise the first launcher switch would wait it out for a launcher that is not there.
+		Environment installed = Environment.current();
+		Environment.restore(new Environment(installed.side(), installed.platform(), installed.loader(), installed.mcVersion(), installed.loaderVersion(), installed.modVersion(), installed.development(),
+				installed.thisModJar(), installed.runsBeforeModsDiscovery(), System.currentTimeMillis() - 6_000));
 	}
 
 	@AfterAll

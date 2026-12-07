@@ -190,6 +190,10 @@ public class ConnectC2SPacket {
 			if (!claimed.compareAndSet(false, true)) return;
 			ModpackUpdater.executor().execute(() -> {
 				try {
+					if (build.isEmpty()) {
+						answered.complete(buildResponse(LoginUpdateResponse.CONTRACT_MISMATCH));
+						return;
+					}
 					installServerBuild(handler, build.get());
 					answered.complete(buildResponse(LoginUpdateResponse.UPDATE_REQUIRED));
 				} catch (Throwable t) {

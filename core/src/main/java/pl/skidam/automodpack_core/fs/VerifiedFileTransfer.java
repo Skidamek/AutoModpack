@@ -13,8 +13,10 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.Objects;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Function;
 
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -111,11 +113,11 @@ public final class VerifiedFileTransfer {
 	 * directory force and cache record by default because a link carries no new bytes and its journal replays it.
 	 */
 	public record Request(Path source, Path target, long expectedSize, String expectedSha1, How how, Collision collision, Protection protection, FileCache cache,
-			ValidatedSources sources, Durability durability, boolean targetKnownAbsent, SourceProof proof) {
+			ValidatedSources sources, Durability durability, boolean targetKnownAbsent, SourceProof proof, Function<String, Path> objectPath) {
 
 		public static Request of(Path source, Path target, long expectedSize, String expectedSha1, How how, Collision collision, Protection protection) {
 			return new Request(source, target, expectedSize, expectedSha1, how, collision, protection, null, null, how == How.LINK ? Durability.DEFER : Durability.INLINE,
-					false, SourceProof.VERIFY);
+					false, SourceProof.VERIFY, null);
 		}
 
 		public Request {
@@ -130,24 +132,24 @@ public final class VerifiedFileTransfer {
 		}
 
 		public Request cache(FileCache value) {
-			return new Request(source, target, expectedSize, expectedSha1, how, collision, protection, value, sources, durability, targetKnownAbsent, proof);
+			return new Request(source, target, expectedSize, expectedSha1, how, collision, protection, value, sources, durability, targetKnownAbsent, proof, objectPath);
 		}
 
 		public Request sources(ValidatedSources value) {
-			return new Request(source, target, expectedSize, expectedSha1, how, collision, protection, cache, value, durability, targetKnownAbsent, proof);
+			return new Request(source, target, expectedSize, expectedSha1, how, collision, protection, cache, value, durability, targetKnownAbsent, proof, objectPath);
 		}
 
 		public Request deferred() {
-			return new Request(source, target, expectedSize, expectedSha1, how, collision, protection, cache, sources, Durability.DEFER, targetKnownAbsent, proof);
+			return new Request(source, target, expectedSize, expectedSha1, how, collision, protection, cache, sources, Durability.DEFER, targetKnownAbsent, proof, objectPath);
 		}
 
 		public Request targetKnownAbsent(boolean value) {
-			return new Request(source, target, expectedSize, expectedSha1, how, collision, protection, cache, sources, durability, value, proof);
+			return new Request(source, target, expectedSize, expectedSha1, how, collision, protection, cache, sources, durability, value, proof, objectPath);
 		}
 
 		public Request proof(SourceProof value) {
 			return new Request(source, target, expectedSize, expectedSha1, how, collision, protection, cache, sources, durability, targetKnownAbsent,
-					value == null ? SourceProof.VERIFY : value);
+					value == null ? SourceProof.VERIFY : value, objectPath);
 		}
 
 		public Request callerSha1(String value) {
@@ -156,6 +158,11 @@ public final class VerifiedFileTransfer {
 
 		public Request sealedSource() {
 			return proof(SourceProof.SEALED);
+		}
+
+		/** Resolves a CAS hash to its canonical store path, so a replaced read-only target's shared inode can be sealed again. */
+		public Request objectPath(Function<String, Path> value) {
+			return new Request(source, target, expectedSize, expectedSha1, how, collision, protection, cache, sources, durability, targetKnownAbsent, proof, value);
 		}
 	}
 
@@ -211,7 +218,7 @@ public final class VerifiedFileTransfer {
 				}
 			} else {
 				if (immutable) ImmutableFiles.protect(temporary);
-				replaceMaybeProtected(temporary, target, source);
+				replaceMaybeProtected(request, temporary, target, source);
 			}
 			if (immutable) ImmutableFiles.protect(target);
 			finish(request, target, parent, expectedSha1);
@@ -256,8 +263,7 @@ public final class VerifiedFileTransfer {
 			return new Publication(true, proven, parent);
 		}
 
-		Path temporary = parent.resolve("." + target.getFileName() + DurableFiles.TEMPORARY_SUFFIX);
-		deleteProtectedTemp(temporary, source);
+		Path temporary = parent.resolve("." + target.getFileName() + "." + UUID.randomUUID() + DurableFiles.TEMPORARY_SUFFIX);
 		boolean published = false;
 		try {
 			boolean linked = tryLink(temporary, source) == LinkOutcome.LINKED;
@@ -268,7 +274,7 @@ public final class VerifiedFileTransfer {
 			}
 			// A hard link is the verified source inode, whose size the source check already proved; a post-link size
 			// stat would only tell the same inode about itself.
-			replaceMaybeProtected(temporary, target, source);
+			replaceMaybeProtected(request, temporary, target, source);
 			published = true;
 			if (immutable) ImmutableFiles.protect(target);
 			finish(request, target, parent, expectedSha1);
@@ -467,20 +473,47 @@ public final class VerifiedFileTransfer {
 	/**
 	 * Replaces a destination that may be read-only or share the source inode with a private copy. Protection is
 	 * per-inode, so unprotecting a hard-linked projection would otherwise make the content-addressed object writable;
-	 * the source's policy is restored after the retry.
+	 * the target's shared object and the source's policy are restored after the retry.
 	 */
-	private static void replaceMaybeProtected(Path temporary, Path target, Path source) throws IOException {
+	private static void replaceMaybeProtected(Request request, Path temporary, Path target, Path source) throws IOException {
 		try {
 			DurableFiles.replace(temporary, target);
 		} catch (AccessDeniedException denied) {
 			if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) throw denied;
+			// The target is usually another generation's sealed hard link. Resolve the object it shares before the
+			// target name disappears, because after the replace no path to that inode remains besides the store's own.
+			Path targetObject = sharedObjectPath(request, target);
 			boolean sourceProtected = ImmutableFiles.isProtected(source);
+			boolean targetSharedSource = FileIntegrity.sameInode(target, source);
 			ImmutableFiles.unprotect(target);
 			try {
 				DurableFiles.replace(temporary, target);
 			} finally {
-				if (sourceProtected) ImmutableFiles.protect(source);
+				if (targetObject != null) ImmutableFiles.protect(targetObject);
+				else if (sourceProtected && targetSharedSource) ImmutableFiles.protect(source);
 			}
+		}
+	}
+
+	/**
+	 * The sealed store object a target shares its inode with, or null when this publication names no store or the target
+	 * is not an immutable link. The path-keyed immutable record answers from a stat; the rare missing record falls back
+	 * to one hashing read of the one file being replaced.
+	 */
+	private static Path sharedObjectPath(Request request, Path target) {
+		Function<String, Path> locator = request.objectPath();
+		if (locator == null) return null;
+		try {
+			if (!ImmutableFiles.isProtected(target)) return null;
+			FileCache.StatSnapshot snapshot = FileCache.statSnapshot(target);
+			if (!snapshot.isTrackedRegularFile()) return null;
+			String hash = request.cache() == null ? null : request.cache().getImmutableHashCachedOnly(target, snapshot);
+			if (hash == null) hash = HashUtils.hashFile(target);
+			if (!HashUtils.isSha1(hash)) return null;
+			Path object = locator.apply(HashUtils.normalizeSha1(hash));
+			return object != null && !object.equals(target) && FileIntegrity.sameInode(target, object) ? object : null;
+		} catch (IOException e) {
+			return null;
 		}
 	}
 

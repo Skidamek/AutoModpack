@@ -71,11 +71,6 @@ class Connection implements AutoCloseable {
 		return traceId;
 	}
 
-	private static String shortPath(String path) {
-		int slash = path.lastIndexOf('/');
-		return slash >= 0 && path.length() - slash > 24 ? path.substring(path.length() - 24) : path;
-	}
-
 	Connection(SSLSocket socket, Socket transport, String secret, String hostHeader, Executor executor, Runnable onSlotFreed) throws IOException {
 		if (socket == null || socket.isClosed()) throw new IOException("Server connection is closed");
 		if (transport != null && transport.isClosed()) throw new IOException("Server connection is closed");
@@ -143,41 +138,65 @@ class Connection implements AutoCloseable {
 
 	/** Registers one request and queues its head for the writer; the pool only hands out room, so an over-submit is a tripwire, not a flow-control path. */
 	private <T> CompletableFuture<T> submit(Pending<T> request) {
+		boolean startWriter = false;
+		boolean startReader = false;
+		String rejection = null;
 		synchronized (gate) {
-			if (unhealthy) return reject(request, "unhealthy", "Server connection is closed");
-			if (unsettledBytes + request.debit > PIPELINE_WINDOW_BYTES)
-				return reject(request, "window", "Connection pipeline window exceeded its " + PIPELINE_WINDOW_BYTES + " byte budget");
-			if (pending.size() >= PIPELINE_MAX_REQUESTS)
-				return reject(request, "requests", "Connection pipeline exceeded its " + PIPELINE_MAX_REQUESTS + " request bound");
-			pending.addLast(request);
-			writeQueue.addLast(request);
-			unsettledBytes += request.debit;
-			kickWriter();
-			if (!readerRunning) {
-				readerRunning = true;
-				try {
-					executor.execute(this::readLoop);
-				} catch (RuntimeException rejected) {
-					failPending(rejected);
+			if (unhealthy) rejection = "Server connection is closed";
+			else if (unsettledBytes + request.debit > PIPELINE_WINDOW_BYTES) rejection = "Connection pipeline window exceeded its " + PIPELINE_WINDOW_BYTES + " byte budget";
+			else if (pending.size() >= PIPELINE_MAX_REQUESTS) rejection = "Connection pipeline exceeded its " + PIPELINE_MAX_REQUESTS + " request bound";
+			else {
+				pending.addLast(request);
+				writeQueue.addLast(request);
+				unsettledBytes += request.debit;
+				startWriter = !writerRunning;
+				if (startWriter) writerRunning = true;
+				startReader = !readerRunning;
+				if (startReader) readerRunning = true;
+			}
+		}
+		if (rejection != null) return reject(request, rejection);
+		// Both loops start outside the gate: a rejected execute fails every pending request, and completing a future
+		// inline runs caller callbacks that may re-enter submit or the pool's slot callback.
+		if (startWriter) {
+			RuntimeException rejected = launchWriter();
+			if (rejected != null) {
+				// A head nobody writes is never answered, so the reader must not be handed this pipeline either.
+				if (startReader) synchronized (gate) {
+					readerRunning = false;
 				}
+				failPending(rejected);
+				return request.future;
+			}
+		}
+		if (startReader) {
+			try {
+				executor.execute(this::readLoop);
+			} catch (RuntimeException rejected) {
+				synchronized (gate) {
+					readerRunning = false;
+				}
+				failPending(rejected);
 			}
 		}
 		return request.future;
 	}
 
-	private <T> CompletableFuture<T> reject(Pending<T> request, String why, String message) {
+	private <T> CompletableFuture<T> reject(Pending<T> request, String message) {
 		request.future.completeExceptionally(new IOException(message));
 		return request.future;
 	}
 
-	private void kickWriter() {
-		if (writerRunning) return;
-		writerRunning = true;
+	/** Starts the one writer; null on success, the refusal otherwise, with the writer flag put back so a retry can start it. */
+	private RuntimeException launchWriter() {
 		try {
 			executor.execute(this::writeLoop);
+			return null;
 		} catch (RuntimeException rejected) {
-			writerRunning = false;
-			failPending(rejected);
+			synchronized (gate) {
+				writerRunning = false;
+			}
+			return rejected;
 		}
 	}
 
@@ -235,7 +254,7 @@ class Connection implements AutoCloseable {
 				}
 				LOGGER.debug("The modpack wire lane died: conn={} pending={} request={} failure={}", traceId, waiting, request.originPath, failure.toString());
 				// Dead before any failure is announced, so an inline re-issue lands on a fresh lane.
-				failPending(failure);
+				failRequestAndPending(request, failure);
 				return;
 			}
 			if (settled) {
@@ -260,23 +279,41 @@ class Connection implements AutoCloseable {
 		ResponseHead head = parseResponseHead();
 		if (isRedirect(head)) {
 			discardBody(head);
+			if (unhealthy || head.connectionClose()) {
+				// The re-issued GET would land on a socket the response just spent.
+				unhealthy = true;
+				throw new IOException("Redirect ended the connection for " + request.originPath);
+			}
 			if (request.redirects >= MAX_REDIRECTS) throw new IOException("More than " + MAX_REDIRECTS + " redirects for " + request.originPath);
 			request.redirects++;
 			reissue(request, redirectTarget(request.path, head));
 			return false;
 		}
 		request.deliver(head);
+		if (head.connectionClose() && (head.status() == 204 || head.status() == 304)) unhealthy = true;
 		return true;
 	}
 
 	/** A redirect re-issues at the queue's back, so responses keep arriving in queue order and the reader stays aligned. */
-	private void reissue(Pending<?> request, String target) {
+	private void reissue(Pending<?> request, String target) throws IOException {
+		boolean startWriter;
 		synchronized (gate) {
 			pending.pollFirst();
 			request.path = target;
 			pending.addLast(request);
 			writeQueue.addLast(request);
-			kickWriter();
+			startWriter = !writerRunning;
+			if (startWriter) writerRunning = true;
+		}
+		if (!startWriter) return;
+		try {
+			executor.execute(this::writeLoop);
+		} catch (RuntimeException rejected) {
+			synchronized (gate) {
+				writerRunning = false;
+			}
+			// The reader's own failure path fails this request and every sibling, outside the gate.
+			throw new IOException("Could not start the connection writer for a redirect", rejected);
 		}
 	}
 
@@ -295,6 +332,28 @@ class Connection implements AutoCloseable {
 		for (Pending<?> request : failed) request.future.completeExceptionally(cause);
 		onSlotFreed.run();
 	}
+
+	/**
+	 * A failed head keeps its own verdict, while its pipelined siblings only learn that the lane is lost: a stale-range
+	 * or range-ignored verdict must never delete their unrelated partials.
+	 */
+	private void failRequestAndPending(Pending<?> failed, Throwable cause) {
+		unhealthy = true;
+		List<Pending<?>> siblings;
+		synchronized (gate) {
+			pending.remove(failed);
+			siblings = new ArrayList<>(pending);
+			pending.clear();
+			writeQueue.clear();
+			unsettledBytes = 0;
+		}
+		closeQuietly(socket);
+		failed.future.completeExceptionally(cause);
+		IOException laneLost = new IOException("Lane lost while sibling request failed", cause);
+		for (Pending<?> request : siblings) request.future.completeExceptionally(laneLost);
+		onSlotFreed.run();
+	}
+
 	@FunctionalInterface
 	private interface Deliver<T> {
 		void deliver(Pending<T> request, ResponseHead head) throws IOException;
@@ -432,11 +491,18 @@ class Connection implements AutoCloseable {
 		URI resolved = URI.create("https://" + PINNED_AUTHORITY + requestPath).resolve(URI.create(head.location()));
 		if (resolved.getHost() != null && !PINNED_AUTHORITY.equals(resolved.getHost()))
 			throw new IOException("Cross-host redirect to " + resolved.getHost() + " is unsupported on a pinned connection: " + head.location());
-		String target = resolved.getPath();
-		if (target == null || target.isEmpty()) throw new IOException("Redirect Location without a path: " + head.location());
-		// getPath decodes percent-escapes, so a Location carrying %0d%0a would otherwise be written raw into the request stream.
-		if (target.indexOf('\r') >= 0 || target.indexOf('\n') >= 0 || target.indexOf(' ') >= 0)
-			throw new IOException("Redirect Location carries a CR, LF, or space: " + head.location());
+		// The raw path and query ride through untouched: a presigned CDN URL carries its signature and expiry there, and
+		// getPath would decode %20 into a space (and then this request would be refused as malformed).
+		String path = resolved.getRawPath();
+		if (path == null || path.isEmpty()) throw new IOException("Redirect Location without a path: " + head.location());
+		String query = resolved.getRawQuery();
+		String target = query == null ? path : path + "?" + query;
+		// A resolved URI never carries a raw CR, LF, or space, and a percent-encoded CR or LF is refused too so a
+		// decoding proxy can never be handed an injected header line. An encoded space is a legal path character.
+		String decoded = resolved.getPath();
+		boolean injected = target.indexOf('\r') >= 0 || target.indexOf('\n') >= 0 || target.indexOf(' ') >= 0;
+		if (!injected && decoded != null) injected = decoded.indexOf('\r') >= 0 || decoded.indexOf('\n') >= 0;
+		if (injected) throw new IOException("Redirect Location carries a CR, LF, or space: " + head.location());
 		return target;
 	}
 
@@ -500,7 +566,10 @@ class Connection implements AutoCloseable {
 	 */
 	private boolean consumeBody(ResponseHead head, Path destination, long writeOffset, IntConsumer chunkCallback, MessageDigest hash, OutputStream tap, boolean truncate, long limitBytes, long failPastBytes)
 			throws IOException {
-		if (head.status() == 204 || head.status() == 304) return false;
+		if (head.status() == 204 || head.status() == 304) {
+			if (head.connectionClose()) unhealthy = true;
+			return false;
+		}
 		InputStream framed;
 		boolean closeFramed = false;
 		if (head.chunked()) {
@@ -508,22 +577,43 @@ class Connection implements AutoCloseable {
 		} else if (head.contentLength() != null) {
 			framed = new BoundedBody(head.contentLength());
 		} else {
-			if (head.status() != 200) return false;
+			if (head.status() != 200) {
+				// A close-delimited non-200 has no framing to trust: nothing behind it can be read.
+				unhealthy = true;
+				return false;
+			}
 			framed = in;
 			closeFramed = true;
 		}
-		String encoding = head.contentEncoding();
-		WireCodec codec = WireCodec.responseCoding(encoding);
-		InputStream source = codec == null ? framed : codec.unwrap(framed);
-		LimitedBody limited = limitBytes >= 0 ? new LimitedBody(source, limitBytes, false) : null;
-		if (limited != null) source = limited;
-		else if (failPastBytes >= 0) source = new LimitedBody(source, failPastBytes, true);
-		if (closeFramed) unhealthy = true;
-		transfer(source, destination, writeOffset, chunkCallback, hash, head.contentLength(), tap, truncate);
-		if (framed instanceof ChunkedBody chunked) chunked.drainToFrameEnd();
-		if (framed instanceof BoundedBody bounded && bounded.remaining() > 0) throw new IOException("Response body ended before the promised Content-Length");
-		if (head.connectionClose()) unhealthy = true;
-		return limited != null && limited.exceeded();
+		WireCodec codec = WireCodec.responseCoding(head.contentEncoding());
+		InputStream decoded = null;
+		try {
+			InputStream source = framed;
+			boolean emptyFramed = !head.chunked() && head.contentLength() != null && head.contentLength() == 0;
+			if (codec != null && !emptyFramed) {
+				decoded = codec.unwrap(framed);
+				source = decoded;
+			}
+			LimitedBody limited = limitBytes >= 0 ? new LimitedBody(source, limitBytes, false) : null;
+			if (limited != null) source = limited;
+			else if (failPastBytes >= 0) source = new LimitedBody(source, failPastBytes, true);
+			if (closeFramed) unhealthy = true;
+			transfer(source, destination, writeOffset, chunkCallback, hash, head.contentLength(), tap, truncate);
+			if (framed instanceof ChunkedBody chunked) chunked.drainToFrameEnd();
+			if (framed instanceof BoundedBody bounded && bounded.remaining() > 0) {
+				if (limited != null && limited.exceeded()) {
+					// The limit is already the verdict; consume the rest so the next head starts aligned on a live lane.
+					bounded.drainToEnd();
+				} else {
+					throw new IOException("Response body ended before the promised Content-Length");
+				}
+			}
+			if (head.connectionClose()) unhealthy = true;
+			return limited != null && limited.exceeded();
+		} finally {
+			// Closing the decoded stream returns pooled zstd decoders and frees gzip inflaters; the framed stream's close is a no-op.
+			if (decoded != null) closeQuietly(decoded);
+		}
 	}
 
 	// One reused read buffer per reader thread; five lanes pin 2.5 MiB instead of allocating half a MiB per response.
@@ -532,7 +622,8 @@ class Connection implements AutoCloseable {
 	private void transfer(InputStream source, Path destination, long writeOffset, IntConsumer chunkCallback, MessageDigest hash, Long compressedLength, OutputStream tap, boolean truncate) throws IOException {
 		byte[] buffer = READ_BUFFERS.get();
 		int bufferLength = READ_BUFFER_BYTES;
-		if (compressedLength != null && compressedLength < bufferLength) bufferLength = compressedLength.intValue();
+		// A declared length only sizes the read; zero (or a compressed length) must never shrink it to a zero-length read.
+		if (compressedLength != null && compressedLength > 0 && compressedLength < bufferLength) bufferLength = compressedLength.intValue();
 		try (OutputStream fos = destination == null ? null : truncate && writeOffset == 0 ? LocalFileWriter.open(destination) : LocalFileWriter.openAt(destination, writeOffset)) {
 			int read;
 			while ((read = source.read(buffer, 0, bufferLength)) >= 0) {
@@ -604,6 +695,14 @@ class Connection implements AutoCloseable {
 
 		long remaining() {
 			return remaining;
+		}
+
+		/** Consumes the rest of the declared frame so the next pipelined head starts exactly behind it. */
+		void drainToEnd() throws IOException {
+			byte[] buffer = READ_BUFFERS.get();
+			while (remaining > 0) {
+				if (read(buffer, 0, buffer.length) < 0) throw new IOException("Response body ended before the promised Content-Length");
+			}
 		}
 
 		@Override

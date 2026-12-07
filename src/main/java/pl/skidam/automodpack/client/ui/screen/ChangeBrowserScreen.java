@@ -24,11 +24,9 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
-import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.UiFormat;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
-import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.ChangeBrowserWidget;
 import pl.skidam.automodpack.client.ui.widget.DropdownWidget;
@@ -39,13 +37,12 @@ import pl.skidam.automodpack_core.net.UriOpener;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 
 /** Shared vanilla-style file browser used for catalogues, generation diffs, previews, and the instance timeline. */
-public class ChangeBrowserScreen extends VersionedScreen {
+public class ChangeBrowserScreen extends WorkspaceScreen {
 	private static final Logger LOGGER = LogManager.getLogger(ChangeBrowserScreen.class);
 
 	private static final int PANEL_WIDTH = 600;
 	private static final int GAP = 6;
 	private static final int LINE_STEP = 10;
-	private final Screen parent;
 	private final InstalledModpackController controller = new InstalledModpackController();
 	private final Component heading;
 	private final Component description;
@@ -92,8 +89,7 @@ public class ChangeBrowserScreen extends VersionedScreen {
 	/** The preamble is a pre-wrapped text block (for example an entry's full patch notes) drawn between the description and the browser. */
 	public ChangeBrowserScreen(Screen parent, Component heading, Component description, ChangeSet changes, Map<String, String> groupNames, BrowserAction auxiliaryAction, List<? extends MutableComponent> preamble,
 			long downloadBytes, String initialGroup) {
-		super(heading);
-		this.parent = parent;
+		super(parent, null, heading, PANEL_WIDTH);
 		this.heading = Objects.requireNonNull(heading, "browser heading");
 		this.description = Objects.requireNonNull(description, "browser description");
 		this.preamble = preamble == null ? List.of() : List.copyOf(preamble);
@@ -159,9 +155,9 @@ public class ChangeBrowserScreen extends VersionedScreen {
 			searchField.setSuggestion(value.isEmpty() ? searchHint : "");
 			rebuildBrowser();
 		});
-		List<ActionRow> actionRows = buildActionRows();
-		this.addActionArea(ActionAreaLayout.FOOTER_RAIL, this.height - 28, actionRows.toArray(ActionRow[]::new));
-		int footerTop = actionAreaTop(ActionAreaLayout.FOOTER_RAIL, this.height - 28, actionRows.toArray(ActionRow[]::new));
+		ActionRow[] rail = buildActionRows();
+		this.rail(rail);
+		int footerTop = railTop(rail);
 		int summaryY = footerTop - this.font.lineHeight - 5;
 		// The pane reserves path, facts, and action rail so selection never moves the layout.
 		int paneTop = summaryY - 3 - (2 * this.font.lineHeight + 2 + ActionAreaLayout.BUTTON_HEIGHT);
@@ -177,13 +173,13 @@ public class ChangeBrowserScreen extends VersionedScreen {
 		addPaneActions(this.paneActionsY);
 	}
 
-	private List<ActionRow> buildActionRows() {
+	private ActionRow[] buildActionRows() {
 		List<ActionDefinition> footer = new ArrayList<>();
 		footer.add(secondaryAction(VersionedText.text("automodpack.back"), button -> back()));
 		if (auxiliaryAction != null) footer.add(auxiliaryAction.active() ? optionalAction(auxiliaryAction.label(), button -> auxiliaryAction.action().accept(this)) : disabledAction(auxiliaryAction.label()));
 		if (allChanges != null) footer.add(optionalAction(VersionedText.text(showingAll ? "automodpack.browser.showChanges" : "automodpack.browser.showAllFiles"), button -> toggleAllFiles()));
 		footer.add(optionalAction(VersionedText.text(folderView ? "automodpack.browser.showFlatList" : "automodpack.browser.showFolders"), button -> toggleFolderView()));
-		return List.of(actionRow(ActionAreaLayout.RowKind.FOOTER, footer.toArray(ActionDefinition[]::new)));
+		return new ActionRow[]{actionRow(ActionAreaLayout.RowKind.FOOTER, footer.toArray(ActionDefinition[]::new))};
 	}
 
 	private void toggleAllFiles() {
@@ -370,24 +366,26 @@ public class ChangeBrowserScreen extends VersionedScreen {
 			referencesResolved = true;
 			return;
 		}
-		task(() -> new ResolvedReferences(controller.withCachedReferences(changes), controller.withCachedReferences(allChanges), controller.fileLabels(writtenHashes)), resolved -> {
-			referencesResolved = true;
-			this.changes = resolved.changes();
-			this.allChanges = resolved.allChanges();
-			this.fileLabels = resolved.labels();
-			// In-place refresh instead of a full screen rebuild, so the search field keeps its content and focus.
-			double scrollAmount = this.browser == null ? 0 : this.browser.preservedScrollAmount();
-			rebuildBrowser();
-			if (this.browser == null) return;
-			// Both vanilla setters clamp, so a stale scroll from the smaller old list is safe.
-			this.browser.restoreScrollAmount(scrollAmount);
-			if (this.currentProjection != null && !menuOpen()) this.browser.selectPath(selectedPath);
-			addPaneActions(this.paneActionsY);
-		}, error -> {
-			LOGGER.warn("Failed to resolve change references; showing the browser without them", error);
-			referencesResolved = true;
-			rebuildBrowser();
-		});
+		task(() -> new ResolvedReferences(controller.workspace().withCachedReferences(changes), controller.workspace().withCachedReferences(allChanges),
+				controller.workspace().fileLabels(writtenHashes)),
+				resolved -> {
+					referencesResolved = true;
+					this.changes = resolved.changes();
+					this.allChanges = resolved.allChanges();
+					this.fileLabels = resolved.labels();
+					// In-place refresh instead of a full screen rebuild, so the search field keeps its content and focus.
+					double scrollAmount = this.browser == null ? 0 : this.browser.preservedScrollAmount();
+					rebuildBrowser();
+					if (this.browser == null) return;
+					// Both vanilla setters clamp, so a stale scroll from the smaller old list is safe.
+					this.browser.restoreScrollAmount(scrollAmount);
+					if (this.currentProjection != null && !menuOpen()) this.browser.selectPath(selectedPath);
+					addPaneActions(this.paneActionsY);
+				}, error -> {
+					LOGGER.warn("Failed to resolve change references; showing the browser without them", error);
+					referencesResolved = true;
+					rebuildBrowser();
+				});
 	}
 
 	private record ResolvedReferences(ChangeSet changes, ChangeSet allChanges, Map<String, String> labels) {}
@@ -437,13 +435,9 @@ public class ChangeBrowserScreen extends VersionedScreen {
 		if (hash != null) Minecraft.getInstance().keyboardHandler.setClipboard(hash);
 	}
 
-	private void back() {
-		ScreenImpl.setScreen(parent);
-	}
-
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		int contentWidth = panelWidth(PANEL_WIDTH);
+		int contentWidth = contentWidth();
 		drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, heading.getString(), contentWidth)).withStyle(ChatFormatting.BOLD), this.width / 2, 8, TextColors.WHITE);
 		drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, description.getString(), contentWidth)).withStyle(ChatFormatting.GRAY), this.width / 2, 21, TextColors.WHITE);
 		int preambleY = 34;

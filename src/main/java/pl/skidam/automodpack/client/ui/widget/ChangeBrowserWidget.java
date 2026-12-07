@@ -3,7 +3,6 @@ package pl.skidam.automodpack.client.ui.widget;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -11,10 +10,11 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 
+import org.jetbrains.annotations.NotNull;
+
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
-import org.jetbrains.annotations.NotNull;
 
 import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.UiFormat;
@@ -24,10 +24,6 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack_core.change.ChangeBrowserProjection;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.fs.JarUtils;
-
-/*? if >= 1.21.9 {*/
-import net.minecraft.client.input.MouseButtonEvent;
-/*?}*/
 
 /** A native selection list for the shared grouped change projection. */
 public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.Entry> implements RowViewport {
@@ -68,19 +64,6 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 		return selected == null || !(selected.row instanceof ChangeBrowserProjection.FileRow file) ? null : file;
 	}
 
-	/** The list's current scroll, so an in-place rebuild can put it back; the vanilla accessor is renamed across versions. */
-	public double preservedScrollAmount() {
-		/*? if >=1.21.4 {*/
-		return this.scrollAmount();
-		/*?} else {*/
-		/*return this.getScrollAmount();
-		*//*?}*/
-	}
-
-	public void restoreScrollAmount(double amount) {
-		this.setScrollAmount(amount);
-	}
-
 	/** The selected row's fact line, or null when nothing is selected. */
 	public String facts() {
 		Entry selected = this.getSelected();
@@ -95,11 +78,7 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 		for (Entry entry : this.children()) {
 			if (entry.row instanceof ChangeBrowserProjection.FileRow file && file.path().equals(path)) {
 				this.setSelected(entry);
-				/*? if >=1.21.9 {*/
-				this.scrollToEntry(entry);
-				/*?} else {*/
-				/*this.ensureVisible(entry);
-				*//*?}*/
+				this.revealRow(this.children().indexOf(entry));
 				return;
 			}
 		}
@@ -157,7 +136,8 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 			badgeWidth = Math.max(0, badgeWidth - BADGE_SPACING);
 			String marker = marker();
 			String label = label();
-			ChatFormatting color = row instanceof ChangeBrowserProjection.FileRow file ? kindColor(file.kind())
+			ChatFormatting color = row instanceof ChangeBrowserProjection.FileRow file
+					? kindColor(file.kind())
 					: row instanceof ChangeBrowserProjection.EffectRow effect ? kindColor(effectKind(effect.effect())) : ChatFormatting.WHITE;
 			VersionedScreen.drawTextWithShadow(matrices, minecraft.font,
 					VersionedText.literal(VersionedScreen.truncateToWidth(minecraft.font, marker + label, Math.max(1, width - indent - 12 - badgeWidth))).withStyle(color), x + indent + 6, y + 4,
@@ -295,28 +275,12 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 			return UiFormat.plural(count, "automodpack.browser.sectionCount").getString();
 		}
 
-		/*? if >= 1.21.9 {*/
 		@Override
-		public boolean mouseClicked(MouseButtonEvent mouseButtonEvent, boolean bl) {
-			if (mouseButtonEvent.button() != 0) return false;
+		protected boolean onRowClicked(boolean primaryButton) {
+			if (!primaryButton) return false;
 			activate(this);
 			return true;
 		}
-		/*?} else {*/
-		/*@Override
-		public boolean mouseClicked(double mouseX, double mouseY, int button) {
-			if (button != 0) return false;
-			activate(this);
-			return true;
-		}
-		*//*?}*/
-
-		/*? if < 1.21.9 {*/
-		/*@Override
-		public boolean mouseReleased(double mouseX, double mouseY, int button) {
-			return false;
-		}
-		*//*?}*/
 	}
 
 	private static ChatFormatting kindColor(ChangeSet.Kind kind) {

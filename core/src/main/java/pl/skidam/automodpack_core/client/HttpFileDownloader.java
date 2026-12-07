@@ -5,7 +5,6 @@ import static pl.skidam.automodpack_core.platforms.CurseForgeAPI.summonKey;
 
 import java.io.*;
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
@@ -75,9 +74,9 @@ public class HttpFileDownloader {
 		}
 
 		boolean authenticate = isAuthenticatedCurseForgeTarget(source, uri);
-		// The key-carrying request must never follow a redirect (DIRECT), so the explicit dance below re-sends it
-		// without the key; every other source follows redirects in the pool like it always has.
-		HttpResponse<InputStream> response = send(source, uri, authenticate, offset, stopAt, fileSize, authenticate ? HttpClientPool.direct() : HttpClientPool.redirects(), target);
+		// The key-carrying request never follows a redirect, so the explicit dance below re-sends it without the key;
+		// every other source follows redirects in the pool like it always has.
+		HttpResponse<InputStream> response = send(source, uri, authenticate, offset, stopAt, fileSize, target);
 
 		if (authenticate && response.statusCode() >= 300 && response.statusCode() < 400) {
 			try (InputStream ignored = response.body()) {
@@ -89,30 +88,23 @@ public class HttpFileDownloader {
 				}
 				if (!"https".equalsIgnoreCase(uri.getScheme())) throw new IOException("Refusing CurseForge HTTPS downgrade redirect");
 			}
-			response = send(source, uri, false, offset, stopAt, fileSize, HttpClientPool.redirects(), target);
+			response = send(source, uri, false, offset, stopAt, fileSize, target);
 		}
 		int statusCode = response.statusCode();
-		if (statusCode == 416) {
-			try (InputStream ignored = response.body()) {
-				throw HttpStatusException.of(416, offset > 0 || stopAt < fileSize, -1);
-			}
-		}
-		long writeOffset = offset;
-		if (statusCode == 206) {
-			writeOffset = PartialResume.requireResumeStart(statusCode, response.headers().firstValue("Content-Range").orElse(null), offset);
-		} else if (statusCode != 200) {
-			try (InputStream ignored = response.body()) {
-				throw HttpStatusException.of(statusCode, offset > 0 || stopAt < fileSize, -1);
-			}
-		} else if (offset > 0) {
-			LOGGER.debug("Server ignored the Range header for {}; pulling the whole object from zero", target.getFileName());
-			PartialResume.delete(target);
-			writeOffset = 0;
-		}
-
-		WireCodec codec = WireCodec.responseCoding(response.headers().firstValue("Content-Encoding").orElse(null));
-
+		// The body opens before any header rule can refuse it, so a stale range or an unknown coding closes the JDK stream instead of leaking it.
 		try (InputStream rawIn = response.body()) {
+			long writeOffset = offset;
+			if (statusCode == 206) {
+				writeOffset = PartialResume.requireResumeStart(statusCode, response.headers().firstValue("Content-Range").orElse(null), offset);
+			} else if (statusCode != 200) {
+				throw HttpStatusException.of(statusCode, offset > 0 || stopAt < fileSize, -1);
+			} else if (offset > 0) {
+				LOGGER.debug("Server ignored the Range header for {}; pulling the whole object from zero", target.getFileName());
+				PartialResume.delete(target);
+				writeOffset = 0;
+			}
+			WireCodec codec = WireCodec.responseCoding(response.headers().firstValue("Content-Encoding").orElse(null));
+
 			AtomicLong lastProgressNanos = new AtomicLong(System.nanoTime());
 			RateFuse trickleFuse = new RateFuse(rateFuseFloorBytesPerSecond, TimeUnit.SECONDS.toNanos(STALL_FUSE_TICK_SECONDS), CORROBORATING_WINDOWS, System::nanoTime, () -> {
 				LOGGER.warn("The platform download body of {} stayed under the {} B/s trickle floor across two windows; closing it for the retry ladder", target.getFileName(), rateFuseFloorBytesPerSecond);
@@ -159,23 +151,16 @@ public class HttpFileDownloader {
 		}, STALL_FUSE_TICK_SECONDS, STALL_FUSE_TICK_SECONDS, TimeUnit.SECONDS);
 	}
 
-	private HttpResponse<InputStream> send(DownloadSource source, URI uri, boolean authenticate, long offset, long stopAt, long fileSize, HttpClient client, Path target) throws IOException, InterruptedException {
+	private HttpResponse<InputStream> send(DownloadSource source, URI uri, boolean authenticate, long offset, long stopAt, long fileSize, Path target) throws IOException, InterruptedException {
 		boolean ranged = offset > 0 || stopAt < fileSize;
 		HttpRequest.Builder request = HttpRequest.newBuilder().uri(uri).header("User-Agent", NetUtils.userAgent()).timeout(NetUtils.NETWORK_TIMEOUT).GET();
 		if (!ranged) request.header("Accept-Encoding", WireCodec.offeredEncodings());
 		if (authenticate) request.header("x-api-key", summonKey());
 		if (ranged) request.header("Range", "bytes=" + offset + "-" + (stopAt < fileSize ? stopAt - 1 : ""));
 
-		try {
-			HttpResponse<InputStream> response = client.send(request.build(), HttpResponse.BodyHandlers.ofInputStream());
-			LOGGER.debug("HTTPS Download {}: Provider={} Host={} Protocol={} Status={}", target.getFileName(), source.provider(), uri.getHost(),
-					response.version(), response.statusCode());
-			return response;
-		} catch (InterruptedException | IOException e) {
-			throw e;
-		} catch (Exception e) {
-			throw new IOException("HTTP Client Protocol Error", e);
-		}
+		HttpResponse<InputStream> response = HttpClientPool.stream(request.build(), !authenticate);
+		LOGGER.debug("HTTPS Download {}: Provider={} Host={} Protocol={} Status={}", target.getFileName(), source.provider(), uri.getHost(), response.version(), response.statusCode());
+		return response;
 	}
 
 	private static boolean isAuthenticatedCurseForgeTarget(DownloadSource source, URI uri) {

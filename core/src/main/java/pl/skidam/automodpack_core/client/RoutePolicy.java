@@ -1,9 +1,5 @@
 package pl.skidam.automodpack_core.client;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -12,22 +8,19 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
-import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
-import pl.skidam.automodpack_core.protocol.HostTiles;
 import pl.skidam.automodpack_core.protocol.NetUtils;
-import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.utils.ByteFormat;
 
 /**
  * The one policy that picks where a queued file's bytes come from: the source-domain choice from measured speeds, the
- * rescue that lets the attached host wire take traffic away from the platform CDNs, and the one probe that gives the
- * host its first fact.
+ * rescue that lets the attached host wire take traffic away from the platform CDNs, and the decision that the host is
+ * worth measuring at all. Pure and deterministic: it records numbers handed to it and answers from them, never touching
+ * a file, a socket or a transport, so every verdict is reproducible from the samples alone.
  *
  * <p>
  * The engage test is a ratio, never a byte rate, so the client's link, the CDN's and the attempts sharing them cancel
@@ -234,44 +227,5 @@ public final class RoutePolicy {
 
 	private static String ratio(double host, double platform) {
 		return String.format(Locale.ROOT, "%.1f", host / platform);
-	}
-
-	/** What one probe established. */
-	public enum Outcome {
-		MEASURED,
-		TOO_LITTLE,
-		OBJECT_FINISHED,
-		UNREACHABLE
-	}
-
-	/** The last tile the platform has not reached and nobody has filled, or -1 when there is none. */
-	public static long takeableTile(Path sliceDirectory, long fileSize) throws IOException {
-		if (fileSize <= NetUtils.WIRE_CHUNK_BYTES) return -1;
-		PartialResume.Tiles tiles = PartialResume.scan(sliceDirectory, fileSize);
-		long frontier = tiles.nextByte();
-		for (long start = (fileSize - 1) / NetUtils.WIRE_CHUNK_BYTES * (long) NetUtils.WIRE_CHUNK_BYTES; start >= frontier; start -= NetUtils.WIRE_CHUNK_BYTES) {
-			if (tiles.whole(start)) continue;
-			return start;
-		}
-		return -1;
-	}
-
-	/** Takes one far tile and reports its rate as the host's speed. Nothing here cancels, requeues or charges. */
-	public void probe(HostTiles tiles, Path sliceDirectory, QueuedDownload task, long tileStart, Consumer<Outcome> settled) {
-		AtomicLong bytes = new AtomicLong();
-		AtomicLong firstByteNanos = new AtomicLong();
-		tiles.downloadTile(task.sha1.getBytes(StandardCharsets.UTF_8), sliceDirectory, task.fileSize, tileStart, chunk -> {
-			// Anchored at the first byte like every other sample: reaching the bytes is the transport's cost, not their rate.
-			firstByteNanos.compareAndSet(0, System.nanoTime());
-			bytes.addAndGet(chunk);
-		}).whenComplete((result, error) -> {
-			long received = bytes.get();
-			long elapsed = System.nanoTime() - firstByteNanos.get();
-			if (error != null || received <= 0 || elapsed <= 0) {
-				settled.accept(Files.isDirectory(sliceDirectory) ? Outcome.UNREACHABLE : Outcome.OBJECT_FINISHED);
-				return;
-			}
-			settled.accept(report(HOST_DOMAIN, received, elapsed) ? Outcome.MEASURED : Outcome.TOO_LITTLE);
-		});
 	}
 }

@@ -17,9 +17,6 @@ import net.minecraftforge.forgespi.locating.IDependencyLocator;
 import net.minecraftforge.forgespi.locating.IModFile;
 import net.minecraftforge.forgespi.locating.IModLocator;
 
-import pl.skidam.automodpack_core.env.Environment;
-import pl.skidam.automodpack_core.loader.LoaderServices;
-import pl.skidam.automodpack_loader_core_modlauncher.EarlyServiceBridgePlugin;
 import pl.skidam.automodpack_loader_core_modlauncher.ModLauncherEarlyServiceBridge;
 
 /**
@@ -37,10 +34,10 @@ import pl.skidam.automodpack_loader_core_modlauncher.ModLauncherEarlyServiceBrid
  * let a mod shipping only these load straight from the active projection with no copy.
  *
  * <p>
- * The ModLauncher-family machinery this shares with NeoForge fml4 - facts, eligibility, the
- * child-layer build, the {@code ITransformationService} forwarding engine and the GAME-classloader
- * bridge - lives in {@link ModLauncherEarlyServiceBridge}. What stays here is Forge-only: its
- * forgespi locator replay and the legacy hosted-dependency pass.
+ * The ModLauncher-family machinery this shares with NeoForge fml4 - the shared bootstrap, facts,
+ * eligibility, the child-layer build, the {@code ITransformationService} forwarding engine and the
+ * GAME-classloader bridge - lives in {@link ModLauncherEarlyServiceBridge}. What stays here is
+ * Forge-only: its forgespi locator replay and the legacy hosted-dependency pass.
  */
 public final class EarlyServiceLayer {
 	private static final Logger LOGGER = LogManager.getLogger(EarlyServiceLayer.class);
@@ -76,27 +73,9 @@ public final class EarlyServiceLayer {
 	public static void bootstrap() {
 		if (!BOOTSTRAPPED.compareAndSet(false, true)) return;
 
-		// Early-service hosting serves the client's active projection; a dedicated server has none.
-		if (!Environment.current().isClient()) return;
-
 		try {
-			// Preload owns what this launch loads; host early services only for jars on that list, so a
-			// projection that was skipped (no active state, pinned conflicts, standard-mods duplicates)
-			// is never half-bootstrapped.
-			List<Path> earlyServiceJars = LoaderServices.loadPlan().mods().stream()
-					.filter(jar -> ModLauncherEarlyServiceBridge.eligibleForInPlace(jar, ForgeEarlyServiceGeneration.PROFILE)).toList();
-			if (earlyServiceJars.isEmpty()) return;
-
-			LOGGER.info("[AutoModpack] Bootstrapping {} early-service mod(s) from the active projection in place", earlyServiceJars.size());
-
-			ModuleLayer serviceLayer = EarlyServiceLayer.class.getModule().getLayer();
-			if (serviceLayer == null) {
-				throw new IllegalStateException("[AutoModpack] Not running on a module layer, cannot bootstrap early services in place");
-			}
-
-			ModLauncherEarlyServiceBridge.buildChildLayers(earlyServiceJars, serviceLayer, ForgeEarlyServiceGeneration.PROFILE.childLoaderName());
-			ModLauncherEarlyServiceBridge.instantiateTransformationServices(ForgeEarlyServiceGeneration.PROFILE);
-			EarlyServiceBridgePlugin.registerFirst(() -> ModLauncherEarlyServiceBridge.bridgeEarlyServicesToGameLayer(ForgeEarlyServiceGeneration.PROFILE.skipGameBridge()));
+			// Forge replays its locators later from FML's own discovery hooks; nothing to fire here.
+			ModLauncherEarlyServiceBridge.bootstrap(ForgeEarlyServiceGeneration.PROFILE, registered -> {});
 		} catch (Throwable t) {
 			LOGGER.error("[AutoModpack] Early-service bootstrap failed", t);
 			// Bootstrap failures must crash the launch; swallowing them would boot without the pack (see the NeoForge twins).

@@ -4,6 +4,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 import net.minecraft.ChatFormatting;
@@ -46,6 +47,9 @@ import pl.skidam.automodpack_core.text.L10n;
 public class MessageScreen extends VersionedScreen {
 	private static final int BODY = 420;
 	private static final String ENGLISH_SKIP_PHRASE = "I accept the risk";
+	private static final int FIELD_MAX_LENGTH = 128;
+	// A colon-separated fingerprint is 95 characters; Ctrl+V of a whole chat line around it must not cut it off.
+	private static final int FINGERPRINT_FIELD_MAX_LENGTH = 512;
 
 	private record Button(Component label, Runnable onPress, ActionAreaLayout.Role role) {}
 
@@ -55,11 +59,14 @@ public class MessageScreen extends VersionedScreen {
 	private final Consumer<String> onAnswer;
 	private final Countdown countdown;
 	private final List<ActionDefinition> gated = new ArrayList<>();
+	private final AtomicBoolean answered = new AtomicBoolean();
 	private boolean copied;
-	private boolean answered;
+	private Component titleComponent;
+	private List<Component> headerComponents = List.of();
 	private int titleTop;
 	private EditBox field;
 	private String fieldValue = "";
+	private Component fingerprintFeedback;
 	private Runnable primaryPress;
 	private ActionDefinition primaryDefinition;
 	private List<MutableComponent> stackLines = List.of();
@@ -89,6 +96,9 @@ public class MessageScreen extends VersionedScreen {
 		gated.clear();
 		primaryPress = null;
 		primaryDefinition = null;
+		// Resolved once per init: the render loop must not rebuild text or header lists at frame rate.
+		titleComponent = VersionedText.literal(resolve(prompt.title())).withStyle(ChatFormatting.BOLD);
+		headerComponents = headers();
 		int headerLines = 1 + prompt.headers().size() + (copied ? 1 : 0);
 		int wrapWidth = prompt.fullWidth() ? Math.max(1, this.width - 30) : Math.max(1, panelWidth(BODY) - 8);
 		List<MutableComponent> bodyLines = paragraphLines(prompt.body(), wrapWidth);
@@ -96,7 +106,8 @@ public class MessageScreen extends VersionedScreen {
 		hintLines = paragraphLines(prompt.fieldHint(), wrapWidth);
 		int stackHeight = 0;
 		if (prompt.field() != null) {
-			int hintHeight = prompt.enabledAfterSeconds() > 0 && hintLines.isEmpty() ? LINE_HEIGHT : hintLines.size() * LINE_HEIGHT;
+			// The countdown and the fingerprint feedback each draw one line in the hint slot, so the slot never shrinks below it.
+			int hintHeight = Math.max(hintLines.size(), prompt.enabledAfterSeconds() > 0 || fingerprintField() ? 1 : 0) * LINE_HEIGHT;
 			stackHeight = stackLines.size() * LINE_HEIGHT + ActionAreaLayout.SEAM + ActionAreaLayout.BUTTON_HEIGHT + ActionAreaLayout.SEAM + hintHeight;
 		}
 		List<Row> builtRows = rows();
@@ -110,7 +121,18 @@ public class MessageScreen extends VersionedScreen {
 			addCenteredScrollBody(BODY, layout.column().bodyTop(), layout.column().bodyBottom(), bodyLines);
 			stackTop = layout.column().stackTop();
 			fieldY = stackTop + stackLines.size() * LINE_HEIGHT + ActionAreaLayout.SEAM;
-			field = fieldWidget(panelLeft(BODY), fieldY, panelWidth(BODY), VersionedText.literal(resolve(prompt.field().label())), VersionedText.literal(resolve(prompt.field().helpHint())), 128);
+			Component pasteLabel = VersionedText.text("automodpack.validation.fingerprint.paste");
+			int pasteWidth = fingerprintField() ? this.font.width(pasteLabel) + 16 : 0;
+			int fieldRail = Math.max(1, panelWidth(BODY) - (pasteWidth > 0 ? pasteWidth + ActionAreaLayout.SEAM : 0));
+			field = fieldWidget(panelLeft(BODY), fieldY, fieldRail, VersionedText.literal(resolve(prompt.field().label())), VersionedText.literal(resolve(prompt.field().helpHint())),
+					fingerprintField() ? FINGERPRINT_FIELD_MAX_LENGTH : FIELD_MAX_LENGTH);
+			if (pasteWidth > 0)
+				addRenderableWidget(buttonWidget(panelLeft(BODY) + panelWidth(BODY) - pasteWidth, fieldY, pasteWidth, ActionAreaLayout.BUTTON_HEIGHT, pasteLabel, button -> pasteFingerprint()));
+			// The responder keeps fieldValue live typed text, so a resize (init runs again) restores it instead of "".
+			field.setResponder(value -> {
+				fieldValue = value;
+				fingerprintFeedback = fingerprintFeedback(value);
+			});
 			field.setValue(fieldValue);
 			setInitialFocus(field);
 		} else if (prompt.fullWidth()) {
@@ -192,9 +214,9 @@ public class MessageScreen extends VersionedScreen {
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(resolve(prompt.title())).withStyle(ChatFormatting.BOLD), this.width / 2, titleTop, titleColor(prompt.titleTone()));
+		drawCenteredTextWithShadow(matrices, this.font, titleComponent, this.width / 2, titleTop, titleColor(prompt.titleTone()));
 		int y = titleTop;
-		for (Component header : headers()) {
+		for (Component header : headerComponents) {
 			y += LINE_HEIGHT;
 			drawCenteredTextWithShadow(matrices, this.font, header, this.width / 2, y, TextColors.WHITE);
 		}
@@ -202,6 +224,7 @@ public class MessageScreen extends VersionedScreen {
 		drawCenteredLines(matrices, stackLines, stackTop);
 		int hintY = fieldY + ActionAreaLayout.BUTTON_HEIGHT + ActionAreaLayout.SEAM;
 		if (countdown != null && countdown.running()) drawCountdown(matrices, VersionedText.text("automodpack.validation.skip.countdown", countdown.secondsRemaining()), hintY);
+		else if (fingerprintFeedback != null) drawCenteredTextWithShadow(matrices, this.font, fingerprintFeedback, this.width / 2, hintY, TextColors.WHITE);
 		else drawCenteredLines(matrices, hintLines, hintY);
 	}
 
@@ -221,9 +244,13 @@ public class MessageScreen extends VersionedScreen {
 
 	/** The one place a prompt answer leaves the screen; subclasses may intercept answers that own richer behavior. */
 	protected void answer(String value) {
-		if (answered) return;
-		answered = true;
+		if (!claimAnswer()) return;
 		onAnswer.accept(value);
+	}
+
+	/** Claims the screen's single terminal answer; a second click or key must never fire the same action again. */
+	protected boolean claimAnswer() {
+		return answered.compareAndSet(false, true);
 	}
 
 	/** Checks the typed gate before accepting the primary answer; a mismatch shows the prompt's failure toast and stays. */
@@ -242,6 +269,30 @@ public class MessageScreen extends VersionedScreen {
 		}
 		VersionedToasts.add(VersionedText.text(prompt.field().failure().key(), resolvedArgs(prompt.field().failure())), VersionedText.text("automodpack.retry"));
 		return false;
+	}
+
+	private boolean fingerprintField() {
+		return prompt.field() != null && prompt.field().match() == Prompt.Match.FINGERPRINT;
+	}
+
+	/** Pulls the one fingerprint out of whatever the player copied; text without one lands as-is so they can see what was pasted. */
+	private void pasteFingerprint() {
+		if (field == null) return;
+		String clipboard = Minecraft.getInstance().keyboardHandler.getClipboard();
+		String fingerprint = NetUtils.extractFingerprint(clipboard);
+		field.setValue(fingerprint != null ? fingerprint : clipboard == null ? "" : clipboard.strip());
+		setInitialFocus(field);
+	}
+
+	/**
+	 * One quiet line once the field holds exactly one complete fingerprint: green when it is the server's, red when it is
+	 * not. It never shows the expected value, and Verify still runs the same check before anything is trusted.
+	 */
+	private Component fingerprintFeedback(String value) {
+		if (!fingerprintField() || NetUtils.extractFingerprint(value) == null) return null;
+		boolean matches = NetUtils.matchesFingerprint(value, resolve(prompt.field().expected()));
+		String text = VersionedText.str(matches ? "automodpack.validation.fingerprint.matches" : "automodpack.validation.fingerprint.mismatch");
+		return VersionedText.literal(truncateToWidth(this.font, text, panelWidth(BODY))).withStyle(matches ? ChatFormatting.GREEN : ChatFormatting.RED);
 	}
 
 	private List<Component> headers() {
@@ -288,9 +339,10 @@ public class MessageScreen extends VersionedScreen {
 		};
 	}
 
+	/** DANGER stays a clear opaque red, distinct from the lighter CRITICAL; alpha 0xFF is required or the title vanishes. */
 	private static int titleColor(Tone tone) {
 		return switch (tone) {
-			case DANGER -> 0xFF0000;
+			case DANGER -> 0xFFFF0000;
 			case CRITICAL -> TextColors.LIGHT_RED;
 			default -> TextColors.WHITE;
 		};
@@ -358,7 +410,7 @@ public class MessageScreen extends VersionedScreen {
 		private void loadStalePacks() {
 			if (stalePacksLoaded || stalePacksRequested) return;
 			stalePacksRequested = true;
-			task(controller::stalePacks, loaded -> {
+			task(controller.workspace()::stalePacks, loaded -> {
 				stalePacksLoaded = true;
 				stalePacks = loaded;
 				rebuild();
@@ -369,7 +421,16 @@ public class MessageScreen extends VersionedScreen {
 		protected List<Row> extraAuxiliaryRows() {
 			if (stalePacks.isEmpty()) return List.of();
 			return List.of(new Row(ActionAreaLayout.RowKind.AUXILIARY,
-					List.of(new Button(VersionedText.text("automodpack.restart.removeStale"), () -> controller.offerStalePackRemoval(() -> ScreenImpl.setScreen(this)), ActionAreaLayout.Role.OPTIONAL))));
+					List.of(new Button(VersionedText.text("automodpack.restart.removeStale"), () -> controller.offerStalePackRemoval(this::reloadAfterStaleRemoval),
+							ActionAreaLayout.Role.OPTIONAL))));
+		}
+
+		/** The removal flow forgets packs one by one; rescan on return so the row reflects what is actually left. */
+		private void reloadAfterStaleRemoval() {
+			stalePacksLoaded = false;
+			stalePacksRequested = false;
+			stalePacks = List.of();
+			ScreenImpl.setScreen(this);
 		}
 
 		@Override
@@ -377,8 +438,12 @@ public class MessageScreen extends VersionedScreen {
 			switch (value) {
 				case Prompts.CHANGELOG -> ScreenManager.changelog(changelogs);
 				case Prompts.TIMELINE -> controller.openStateHistory(this, this::rebuild);
-				case Prompts.CONFIRM -> Minecraft.getInstance().stop();
-				default -> ScreenImpl.multiplayer();
+				// Navigation answers keep the screen reachable; only the answers that leave it claim the single activation.
+				default -> {
+					if (!claimAnswer()) return;
+					if (Prompts.CONFIRM.equals(value)) Minecraft.getInstance().stop();
+					else ScreenImpl.multiplayer();
+				}
 			}
 		}
 	}

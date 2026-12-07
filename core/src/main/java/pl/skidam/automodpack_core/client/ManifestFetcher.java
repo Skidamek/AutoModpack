@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.X509Certificate;
 import java.time.Duration;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -28,6 +29,7 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.auth.Secrets;
+import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.modpack.GenerationJsons;
 import pl.skidam.automodpack_core.modpack.ModpackId;
@@ -88,6 +90,8 @@ public final class ManifestFetcher {
 			if (onTimeout != null) onTimeout.run();
 			throw e;
 		} catch (InterruptedException e) {
+			// The caller may be gone, but whatever the chain already opened must still be closed.
+			if (onTimeout != null) onTimeout.run();
 			Thread.currentThread().interrupt();
 			throw e;
 		} catch (ExecutionException e) {
@@ -251,9 +255,19 @@ public final class ManifestFetcher {
 		return new Failure(unreachable, laneLoss);
 	}
 
-	/** One full journal fetch into the temp file; callers delete the temp only after their last consumer of the fetch has run. */
+	/** One full journal fetch into a temp of its own; the winner's caller deletes it after its last consumer has run. */
 	private static CompletableFuture<DocumentFetch> fetchJournal(PackTransport transport, ClientStorage storage, DocumentConditional journalConditional) {
-		return transport.downloadDocument(GenerationHosting.JOURNAL_KEY.getBytes(StandardCharsets.UTF_8), storage.journalTempFile(), journalConditional, (IntConsumer) null);
+		Path temp = newJournalTemp(storage);
+		return transport.downloadDocument(GenerationHosting.JOURNAL_KEY.getBytes(StandardCharsets.UTF_8), temp, journalConditional, (IntConsumer) null).whenComplete((fetch, error) -> {
+			// A success is consumed and deleted by its caller; a failure has no consumer, so it cleans up after itself.
+			if (error != null) deleteJournalTemp(temp);
+		});
+	}
+
+	/** A fresh journal temp per attempt: a retried pipelined fetch never shares bytes with the attempt it replaced. */
+	private static Path newJournalTemp(ClientStorage storage) {
+		Path base = storage.journalTempFile();
+		return base.resolveSibling(base.getFileName() + "." + UUID.randomUUID() + DurableFiles.TEMPORARY_SUFFIX);
 	}
 
 	/**
@@ -270,9 +284,10 @@ public final class ManifestFetcher {
 		});
 	}
 
-	private static void deleteJournalTemp(ClientStorage storage) {
+	private static void deleteJournalTemp(Path file) {
+		if (file == null) return;
 		try {
-			Files.deleteIfExists(storage.journalTempFile());
+			Files.deleteIfExists(file);
 		} catch (IOException e) {
 			LOGGER.warn("Failed to remove the temporary journal download", e);
 		}
@@ -310,7 +325,7 @@ public final class ManifestFetcher {
 		}
 		if (content == null) {
 			// The pipelined journal fetch, if any, lands with nobody to consume it: sweep its temp once it settles.
-			if (journalFetched != null) journalFetched.whenComplete((ignored, error) -> deleteJournalTemp(storage));
+			if (journalFetched != null) journalFetched.whenComplete((journal, error) -> deleteJournalTemp(journal == null ? null : journal.path()));
 			return CompletableFuture.completedFuture(null);
 		}
 		CompletableFuture<Boolean> journalSync = syncJournalMirror(storage, connectionInfo, transport, content, journalExpected, journalFetched, validators);
@@ -344,7 +359,7 @@ public final class ManifestFetcher {
 			byte[] policyBytes = ConfigTools.GSON.toJson(content.policy).getBytes(StandardCharsets.UTF_8);
 			ClientObjectStore.storeObject(storage, content.policySha1, policyBytes);
 		} catch (RuntimeException | IOException e) {
-			if (journalFetched != null) journalFetched.whenComplete((ignored, error) -> deleteJournalTemp(storage));
+			if (journalFetched != null) journalFetched.whenComplete((journal, error) -> deleteJournalTemp(journal == null ? null : journal.path()));
 			return CompletableFuture.failedFuture(e);
 		}
 		if (journalFetched == null) {
@@ -365,8 +380,11 @@ public final class ManifestFetcher {
 				return CompletableFuture.completedFuture(!fetch.unchanged());
 			} catch (IOException e) {
 				return CompletableFuture.failedFuture(e);
+			} finally {
+				// A conditional match wrote nothing; a fresh journal was moved into the mirror, so this is already gone.
+				deleteJournalTemp(fetch.path());
 			}
-		}, DownloadClient.NET_EXECUTOR).whenComplete((ignored, error) -> deleteJournalTemp(storage));
+		}, DownloadClient.NET_EXECUTOR);
 	}
 
 	static Function<X509Certificate, CompletableFuture<Boolean>> manualValidationCallbackAsync(ConnectionJsons.ConnectionInfo connectionInfo, boolean allowAskingUser) {

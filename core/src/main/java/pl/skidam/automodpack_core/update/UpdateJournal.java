@@ -64,17 +64,29 @@ public final class UpdateJournal {
 		}
 	}
 
-	/** The root of an in-flight transaction's sources and destinations; a journal it cannot read throws. */
+	/** The root of an in-flight transaction's sources and destinations; physical IO throws, unusable content throws a type a receipt publish can tolerate. */
 	static GcRoot root(ClientStorage storage) {
 		UpdateJournal journal = new UpdateJournal(storage);
 		return retained -> {
-			Cursor pending = journal.observe();
+			Cursor pending;
+			try {
+				pending = journal.observe();
+			} catch (AppendLog.UnusableContentException unusable) {
+				throw new UnusablePendingTransactionException(unusable);
+			}
 			if (pending == null) return;
 			for (UpdatePlan.FileEdit file : pending.transaction().plan().files()) {
 				if (file.after() != null) retained.optional(file.after().sha1(), file.after().size(), "in-flight transaction destination");
 				if (file.before() != null && file.beforeKnown()) retained.optional(file.before().sha1(), file.before().size(), "in-flight transaction source");
 			}
 		};
+	}
+
+	/** A pending transaction no build can read: collection refuses, but a receipt publish can leave it for recovery to set aside. */
+	static final class UnusablePendingTransactionException extends IOException {
+		UnusablePendingTransactionException(AppendLog.UnusableContentException cause) {
+			super("The pending update transaction is unusable: " + cause.getMessage(), cause);
+		}
 	}
 
 	/** Reads without repairing or asiding: a journal retired during the read is no pending update, and unusable content stays where recovery will find it. */

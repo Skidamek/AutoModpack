@@ -21,7 +21,7 @@ import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
 
-/** The source policy and its probe: when a platform source is worth measuring, and what the host may take. */
+/** The pure source policy and the host probe that feeds it: when a platform source is worth measuring, and what the host may take. */
 class RoutePolicyTest extends DownloadManagerFixtures {
 
 	private RoutePolicy policy() {
@@ -60,57 +60,61 @@ class RoutePolicyTest extends DownloadManagerFixtures {
 	void hostBytesAreBookedAgainstTheHostAfterTheAttemptStartFlip() {
 		QueuedDownload task = task("mod.jar", 5 * MiB, List.of("cdn.example.com"));
 		task.activeDomain = "cdn.example.com";
-		assertEquals("cdn.example.com", task.bookedDomain(), "a platform attempt books against the platform");
+		assertEquals("cdn.example.com", DownloadManager.bookedDomain(task), "a platform attempt books against the platform");
 		task.route = QueuedDownload.Route.HOST;
-		assertEquals(RoutePolicy.HOST_DOMAIN, task.bookedDomain(),
+		assertEquals(RoutePolicy.HOST_DOMAIN, DownloadManager.bookedDomain(task),
 				"an attempt the burned-budget fallback moved to the host must book its bytes against the host, or the platform it stopped using reads as faster than it is");
 	}
 
 	@Test
 	void aProbeFillsTheFarEndAndLeavesThePrefixAlone() throws Exception {
 		RoutePolicy policy = policy();
+		DownloadManager.HostProbe probe = new DownloadManager.HostProbe(policy);
 		DataRootResolver.Layout layout = layout();
 		QueuedDownload task = task("mod.jar", 8 * MiB, List.of("cdn.example.com"));
 		Path directory = PartialResume.directory(layout.stagingDirectory(), task.sha1);
 		byte[] served = new byte[(int) NetUtils.WIRE_CHUNK_BYTES];
 		AtomicLong requested = new AtomicLong();
-		long tileStart = RoutePolicy.takeableTile(directory, task.fileSize);
+		long tileStart = DownloadManager.HostProbe.takeableTile(directory, task.fileSize);
 		assertEquals(4 * MiB, tileStart, "the far end is where the platform has not reached, so neither side sends the same bytes");
 		assertEquals(0, PartialResume.nextByte(directory, task.fileSize), "the platform is still at the front of the file");
-		var settled = new ArrayBlockingQueue<RoutePolicy.Outcome>(1);
-		policy.probe(new StubTransport(served, requested), directory, task, tileStart, settled::offer);
-		assertEquals(RoutePolicy.Outcome.MEASURED, settled.poll(5, TimeUnit.SECONDS));
+		var settled = new ArrayBlockingQueue<DownloadManager.HostProbe.Outcome>(1);
+		probe.probe(new StubTransport(served, requested), directory, task, tileStart, settled::offer);
+		assertEquals(DownloadManager.HostProbe.Outcome.MEASURED, settled.poll(5, TimeUnit.SECONDS));
 		assertEquals(4 * MiB, requested.get(), "the probe asks for one tile, never the whole file");
 
 		assertEquals(0, PartialResume.nextByte(directory, task.fileSize), "the far end is not a prefix, so the platform still resumes from zero and never sees the probe's bytes");
-		assertEquals(served.length, Files.size(PartialResume.sliceFile(directory, tileStart)), "a filled tile takes its real name");
+		assertTrue(PartialResume.scan(directory, task.fileSize).whole(tileStart), "a filled tile is committed by its marker");
+		assertEquals(tileStart + served.length, Files.size(PartialResume.dataFile(directory)), "the probe wrote its tile at its absolute offset in the one data file");
 		assertEquals(1, countTiles(directory, task.fileSize), "one tile is whole, the rest are untouched");
-		assertEquals(0, RoutePolicy.takeableTile(directory, task.fileSize),
+		assertEquals(0, DownloadManager.HostProbe.takeableTile(directory, task.fileSize),
 				"the far end is now whole, so the only thing left to take is the last tile the platform has not reached, and it is not in reach of the same probe");
 	}
 
 	@Test
 	void aHostThatWillNotAnswerEndsProbingWithoutBurningAPlatformAttempt() throws Exception {
 		RoutePolicy policy = policy();
+		DownloadManager.HostProbe probe = new DownloadManager.HostProbe(policy);
 		QueuedDownload task = task("mod.jar", 5 * MiB, List.of("cdn.example.com"));
 		Path directory = PartialResume.directory(layout().stagingDirectory(), task.sha1);
 		Files.createDirectories(directory);
-		var settled = new ArrayBlockingQueue<RoutePolicy.Outcome>(1);
-		policy.probe(new StubTransport(null, new AtomicLong()), directory, task, RoutePolicy.takeableTile(directory, task.fileSize), settled::offer);
-		assertEquals(RoutePolicy.Outcome.UNREACHABLE, settled.poll(5, TimeUnit.SECONDS));
+		var settled = new ArrayBlockingQueue<DownloadManager.HostProbe.Outcome>(1);
+		probe.probe(new StubTransport(null, new AtomicLong()), directory, task, DownloadManager.HostProbe.takeableTile(directory, task.fileSize), settled::offer);
+		assertEquals(DownloadManager.HostProbe.Outcome.UNREACHABLE, settled.poll(5, TimeUnit.SECONDS));
 		assertEquals(task.fileSize, task.remainingBytes.get(), "a probe is not a download attempt, so the object's own progress never moves and the platform is not charged for host bytes");
 	}
 
 	@Test
 	void aProbeThatOutranItsObjectIsNotAFaultOfTheHost() throws Exception {
 		RoutePolicy policy = policy();
+		DownloadManager.HostProbe probe = new DownloadManager.HostProbe(policy);
 		QueuedDownload task = task("mod.jar", 5 * MiB, List.of("cdn.example.com"));
 		Path directory = PartialResume.directory(layout().stagingDirectory(), task.sha1);
 		Files.createDirectories(directory);
 		Files.delete(directory);
-		var settled = new ArrayBlockingQueue<RoutePolicy.Outcome>(1);
-		policy.probe(new StubTransport(null, new AtomicLong()), directory, task, 4 * MiB, settled::offer);
-		assertEquals(RoutePolicy.Outcome.OBJECT_FINISHED, settled.poll(5, TimeUnit.SECONDS), "a take the object finished under is not the host failing, so probing must continue");
+		var settled = new ArrayBlockingQueue<DownloadManager.HostProbe.Outcome>(1);
+		probe.probe(new StubTransport(null, new AtomicLong()), directory, task, 4 * MiB, settled::offer);
+		assertEquals(DownloadManager.HostProbe.Outcome.OBJECT_FINISHED, settled.poll(5, TimeUnit.SECONDS), "a take the object finished under is not the host failing, so probing must continue");
 	}
 
 	private record RescueCase(String name, double hostMiB, List<String> domains, List<Double> speeds, List<String> offered, Map<String, Boolean> farFaster) {}

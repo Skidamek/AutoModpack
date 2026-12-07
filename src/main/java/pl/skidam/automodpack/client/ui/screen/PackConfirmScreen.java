@@ -22,6 +22,7 @@ import pl.skidam.automodpack.client.ui.widget.CheckboxWidget;
 import pl.skidam.automodpack.client.ui.widget.Countdown;
 import pl.skidam.automodpack.client.ui.widget.ListControlButton;
 import pl.skidam.automodpack.client.ui.widget.UnverifiedJarList;
+import pl.skidam.automodpack_core.client.PackWorkspace;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.net.DownloadSource;
@@ -350,7 +351,7 @@ public final class PackConfirmScreen extends VersionedScreen {
 	private void openFiles() {
 		if (firstInstall) {
 			ScreenImpl.setScreen(new ChangeBrowserScreen(this, VersionedText.text("automodpack.browser.previewTitle"), VersionedText.text("automodpack.firstConnect.description"),
-					welcome.catalogue(), InstalledModpackController.groupNames(target().manifest()), null, List.of(), PackConfirmCopy.selectedBytes(target()), ""));
+					welcome.catalogue(), PackWorkspace.groupNames(target().manifest()), null, List.of(), PackConfirmCopy.selectedBytes(target()), ""));
 			return;
 		}
 		ScreenImpl.setScreen(new ChangeBrowserScreen(this, VersionedText.text("automodpack.browser.previewTitle"), VersionedText.text(UpdatePreviewScreen.reviewKey(laterPreview.mode())),

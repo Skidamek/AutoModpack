@@ -30,59 +30,37 @@ final class ApplyPolicy {
 
 	private ApplyPolicy() {}
 
-	/** Whether the plan needs a player review: a missing projection or any plan impact. */
+	/** Whether the plan needs a player review: a missing projection, a changed generation identity, or any plan impact. */
 	static boolean needsReview(ModpackApply.Prepared plan) {
 		if (plan.installKind() == InstallKind.FIRST_INSTALL) return true;
-		boolean planImpact = plan.plan().hasWork() || !plan.plan().conflicts().isEmpty() || !plan.plan().restartReasons().isEmpty()
+		boolean impact = plan.plan().hasWork() || !plan.plan().conflicts().isEmpty() || !plan.plan().restartReasons().isEmpty()
 				|| !Objects.equals(plan.plan().plannedClientConfig(), plan.update() == null ? null : plan.update().logicalConfig());
 		ModpackJsons.ModpackContentFields installed = plan.installed();
-		if (installed != null && !planImpact) return false;
-		var installedTarget = installed == null ? null : PackTarget.fromFlat(installed);
-		return requiresPlayerReview(false, installedTarget, plan.plan().packTarget(), planImpact);
-	}
-
-	/** A generation identity change is reviewable even with an empty file plan so the player can inspect metadata and patch notes. */
-	private static boolean requiresPlayerReview(boolean firstInstall, PackTarget installedTarget, PackTarget advertisedTarget, boolean planImpact) {
-		Objects.requireNonNull(advertisedTarget, "advertised target");
-		return firstInstall || installedTarget == null || !installedTarget.equals(advertisedTarget) || planImpact;
+		if (installed != null && !impact) return false;
+		return installed == null || !PackTarget.fromFlat(installed).equals(plan.plan().packTarget()) || impact;
 	}
 
 	/** A switch previews only for a jar it would write without the launch consent, or for a local mod it would leave behind. */
 	static boolean switchNeedsPreview(boolean updatePresent, int unverifiedJarCount, boolean launchWritesUnverified, boolean unownedLocalMods) {
-		if (!updatePresent) return false;
-		return unverifiedJarCount > 0 && !launchWritesUnverified || unownedLocalMods;
-	}
-
-	/** The pre-plan launch gate: a first install waits for the welcome review unless a trusted bootstrap may apply it. */
-	static boolean waitsForFirstInstallReview(boolean firstInstall, boolean trustedBootstrap) {
-		return firstInstall && !trustedBootstrap;
-	}
-
-	/** The pre-plan launch gate: an installed pack whose projection needs no work reuses it without planning. */
-	static boolean reusesBeforePlanning(boolean firstInstall, boolean canReuse) {
-		return !firstInstall && canReuse;
+		return updatePresent && (unownedLocalMods || unverifiedJarCount > 0 && !launchWritesUnverified);
 	}
 
 	/**
 	 * The planned launch gate: a manual version switch cannot be applied here, an unverified jar is written only with
 	 * stored launch consent or a trusted bootstrap, an installed pack whose plan needs no review reuses the active
-	 * projection, and everything else applies.
+	 * projection, and everything else applies. A first install whose plan needs review waits for the welcome screen
+	 * through the caller, never here.
 	 */
 	static LaunchAction launchDecision(InstallKind installKind, boolean manualVersionSwitch, boolean writesUnverifiedJar, boolean trustedBootstrap, boolean launchWritesUnverified,
 			boolean needsReview) {
 		if (manualVersionSwitch) return LaunchAction.SKIP_MANUAL_VERSION;
 		if (writesUnverifiedJar && !trustedBootstrap && !launchWritesUnverified) return LaunchAction.SKIP_UNVERIFIED_JARS;
-		if (installKind == InstallKind.INSTALLED && !needsReview) return LaunchAction.REUSE_ACTIVE;
-		return LaunchAction.APPLY;
+		return installKind == InstallKind.INSTALLED && !needsReview ? LaunchAction.REUSE_ACTIVE : LaunchAction.APPLY;
 	}
 
 	/** The preload restart demand; standard mods mutations are absorbed only when preload can hot-load them. */
-	static RestartDemand launchRestartDemand(Set<UpdatePlan.RestartReason> reasons, boolean absorbStandardModsMutations) {
-		return RestartPolicy.atPreload(reasons, absorbStandardModsMutations);
-	}
-
-	static RestartPlan launchRestartPlan(InstallKind installKind, Set<UpdatePlan.RestartReason> reasons, RestartDemand demand, RestartGuard guard) {
-		return new RestartPlan(demand, launchRestartType(installKind, reasons), demand == RestartDemand.REQUIRED ? guard : RestartGuard.ALLOW);
+	static RestartPlan launchRestartPlan(InstallKind installKind, Set<UpdatePlan.RestartReason> reasons, boolean absorbStandardModsMutations) {
+		return new RestartPlan(RestartPolicy.atPreload(reasons, absorbStandardModsMutations), launchRestartType(installKind, reasons), RestartGuard.ALLOW);
 	}
 
 	/** The in-game restart demand and type; a silent correction may downgrade it afterwards. */

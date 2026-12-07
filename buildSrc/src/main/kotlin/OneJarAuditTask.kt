@@ -10,6 +10,7 @@ import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import com.fasterxml.jackson.core.type.TypeReference
+import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import java.util.jar.JarFile
 import java.util.zip.ZipEntry
@@ -20,7 +21,9 @@ import java.util.zip.ZipEntry
  * build never goes, not a target. The waiting music is checked on the outer `assets/automodpack/`
  * tree - the only place assets may live (the one jar strips them from every impl, so an outer asset
  * entry is by construction the only copy). The manifest is parsed with the build-side implementation
- * while the runtime parses with core's, so a format drift fails here instead of surviving both.
+ * while the runtime parses with core's, so a format drift fails here instead of surviving both. The
+ * tiny `impl/header.json` warm-boot index is parsed here too and must agree with the manifest entry
+ * for entry, or a warm boot would resolve an impl the full manifest does not describe.
  */
 abstract class OneJarAuditTask : DefaultTask() {
     @get:InputFile
@@ -62,7 +65,7 @@ abstract class OneJarAuditTask : DefaultTask() {
             }
             val manifestEntry = jar.getEntry(ImplManifestFormat.MANIFEST_ENTRY)
                 ?: throw GradleException("${ImplManifestFormat.MANIFEST_ENTRY} is missing from ${jarFile.name}")
-            if (manifestEntry.method != ZipEntry.STORED) throw GradleException("${ImplManifestFormat.MANIFEST_ENTRY} must be STORE, not method ${manifestEntry.method}")
+            if (manifestEntry.method != ZipEntry.DEFLATED) throw GradleException("${ImplManifestFormat.MANIFEST_ENTRY} must be DEFLATE, not method ${manifestEntry.method}")
             val solidEntry = jar.getEntry(ImplManifestFormat.SOLID_ENTRY)
                 ?: throw GradleException("${ImplManifestFormat.SOLID_ENTRY} is missing from ${jarFile.name}")
             if (solidEntry.method != ZipEntry.STORED) throw GradleException("${ImplManifestFormat.SOLID_ENTRY} must be STORE, not method ${solidEntry.method}")
@@ -77,6 +80,15 @@ abstract class OneJarAuditTask : DefaultTask() {
             if (actual != expected) {
                 throw GradleException("${ImplManifestFormat.MANIFEST_ENTRY} carries ${actual.joinToString()} but the build selected ${expected.joinToString()}")
             }
+
+            val headerEntry = jar.getEntry(IMPL_HEADER_ENTRY)
+                ?: throw GradleException("$IMPL_HEADER_ENTRY is missing from ${jarFile.name}")
+            val header = try {
+                jar.getInputStream(headerEntry).use { ObjectMapper().readTree(it) }
+            } catch (e: Exception) {
+                throw GradleException("$IMPL_HEADER_ENTRY in ${jarFile.name} does not parse: ${e.message}")
+            }
+            validateHeader(header, manifest, jarFile.name)
 
             val protocolsEntry = jar.getEntry(PROTOCOLS_ENTRY)
                 ?: throw GradleException("$PROTOCOLS_ENTRY is missing from ${jarFile.name}")
@@ -106,6 +118,43 @@ abstract class OneJarAuditTask : DefaultTask() {
 
         val largestGroups = groupedSizes.entries.sortedByDescending { it.value }.take(8).joinToString { "${it.key}=${it.value}" }
         println("Audited ${jarFile.name}: ${jarFile.length()} bytes; largest groups: $largestGroups")
+    }
+
+    /** The warm-boot index must describe exactly the same impls as the manifest; a drift would resolve a different target on warm boots than on restages. */
+    private fun validateHeader(header: JsonNode?, manifest: ImplManifestFormat.ParsedManifest, jarName: String) {
+        if (header == null || !header.isObject) throw GradleException("$IMPL_HEADER_ENTRY in $jarName is not a JSON object")
+        val format = header.get("format")
+        if (format == null || !format.isIntegralNumber || format.intValue() != manifest.format) {
+            throw GradleException("$IMPL_HEADER_ENTRY format ${format?.asText()} disagrees with the manifest format ${manifest.format}")
+        }
+        val digest = header.get("digest")
+        if (digest == null || !digest.isTextual || digest.textValue() != manifest.digest) {
+            throw GradleException("$IMPL_HEADER_ENTRY digest ${digest?.asText()} disagrees with the manifest digest ${manifest.digest}")
+        }
+        val impls = header.get("impls")
+        if (impls == null || !impls.isArray) throw GradleException("$IMPL_HEADER_ENTRY carries no impls array")
+        val byId = linkedMapOf<String, JsonNode>()
+        for (node in impls) {
+            if (!node.isObject) throw GradleException("$IMPL_HEADER_ENTRY carries a non-object impl")
+            val id = node.get("id")
+            if (id == null || !id.isTextual || id.textValue().isEmpty()) throw GradleException("$IMPL_HEADER_ENTRY carries no usable impl id")
+            if (byId.put(id.textValue(), node) != null) throw GradleException("$IMPL_HEADER_ENTRY carries duplicate impl id ${id.textValue()}")
+        }
+        val expected = manifest.entries.map { it.id }.sorted()
+        if (byId.keys.sorted() != expected) {
+            throw GradleException("$IMPL_HEADER_ENTRY carries ${byId.keys.sorted()} but the manifest carries $expected")
+        }
+        for (entry in manifest.entries) {
+            val node = byId.getValue(entry.id)
+            val covers = node.get("covers")
+            if (covers == null || !covers.isArray || covers.map { cover -> if (cover.isTextual) cover.textValue() else null } != entry.covers) {
+                throw GradleException("$IMPL_HEADER_ENTRY covers of ${entry.id} disagree with the manifest")
+            }
+            val sha1 = node.get("sha1")
+            if (sha1 == null || !sha1.isTextual || sha1.textValue() != entry.sha1) throw GradleException("$IMPL_HEADER_ENTRY sha1 of ${entry.id} disagrees with the manifest")
+            val length = node.get("length")
+            if (length == null || !length.isIntegralNumber || length.longValue() != entry.length) throw GradleException("$IMPL_HEADER_ENTRY length of ${entry.id} disagrees with the manifest")
+        }
     }
 
     private fun groupName(path: String): String {

@@ -4,7 +4,7 @@ import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.gradle.language.jvm.tasks.ProcessResources
 
 plugins {
-	kotlin("jvm")
+	java
 	id("com.gradleup.shadow")
 }
 

@@ -9,8 +9,9 @@ import java.security.KeyStoreException;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
-import java.util.HashMap;
+import java.util.Collections;
 import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -91,8 +92,9 @@ public class CustomizableTrustManager extends X509ExtendedTrustManager {
 	private final SessionTrust sessionTrust;
 	private final Consumer<X509Certificate[]> onValidating;
 	// Keyed per peer (Socket, SSLEngine, or null for the bare check), so concurrent lanes defer into their own slots;
-	// CandidateTrustValidation spends an entry once the ladder has judged its socket.
-	private final Map<Object, Deferred> deferred = new HashMap<>();
+	// CandidateTrustValidation spends an entry once the ladder has judged its socket. Weak keys free the entry of a
+	// socket whose handshake failed before the ladder ran, so an abandoned peer is collected instead of pinned here.
+	private final Map<Object, Deferred> deferred = Collections.synchronizedMap(new WeakHashMap<>());
 
 	public CustomizableTrustManager(SessionTrust sessionTrust, Consumer<X509Certificate[]> onValidating) throws KeyStoreException {
 		this(sessionTrust, onValidating, null);

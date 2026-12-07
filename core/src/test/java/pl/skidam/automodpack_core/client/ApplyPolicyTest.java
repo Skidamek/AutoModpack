@@ -151,7 +151,7 @@ class ApplyPolicyTest {
 		};
 
 		try (ModpackUpdater updater = new ModpackUpdater(world.storage(), world.loader(), target, ModpackUpdater.Source.offline())) {
-			ModpackApply.Prepared prepared = updater.launch.decide(true, true, () -> true).prepared();
+			ModpackApply.Prepared prepared = updater.decideLaunch(true, true, () -> true).prepared();
 			assertNotNull(prepared, row.name());
 			assertEquals(row.expected(), ApplyPolicy.needsReview(prepared), row.name());
 		}
@@ -210,7 +210,7 @@ class ApplyPolicyTest {
 		};
 
 		try (ModpackUpdater updater = new ModpackUpdater(world.storage(), world.loader(), target, ModpackUpdater.Source.offline())) {
-			ModpackApply.Prepared prepared = updater.launch.decide(true, true, () -> true).prepared();
+			ModpackApply.Prepared prepared = updater.decideLaunch(true, true, () -> true).prepared();
 			assertNotNull(prepared, row.name());
 			assertEquals(row.expected(), updater.switchNeedsPreview(prepared), row.name());
 		}
@@ -288,7 +288,7 @@ class ApplyPolicyTest {
 		ModpackSync sync = new ModpackSync(world.storage(), world.loader());
 
 		try (ModpackUpdater updater = open(world, target, offline)) {
-			LaunchApply.Decision decision = updater.launch.decide(row.trusted(), offline, () -> sync.verdict(target, offline ? null : connection()).needsWork());
+			PackSession.LaunchDecision decision = updater.decideLaunch(row.trusted(), offline, () -> sync.verdict(target, offline ? null : connection()).needsWork());
 			assertEquals(row.expectedAction(), decision.action(), row.name());
 			assertEquals(row.expectedPlanned(), decision.prepared() != null, row.name() + ": whether a plan was built");
 		}
@@ -309,7 +309,7 @@ class ApplyPolicyTest {
 	void noResolvedTargetSkipsTheLaunchApply() throws Exception {
 		World world = world();
 		try (ModpackUpdater updater = new ModpackUpdater(world.storage(), world.loader(), null, ModpackUpdater.Source.offline())) {
-			assertEquals(ApplyPolicy.LaunchAction.SKIP_NO_TARGET, updater.launch.decide(false, true, () -> false).action());
+			assertEquals(ApplyPolicy.LaunchAction.SKIP_NO_TARGET, updater.decideLaunch(false, true, () -> false).action());
 		}
 	}
 
@@ -368,7 +368,7 @@ class ApplyPolicyTest {
 		World world = world();
 		ModpackApply.Applied applied = applied(row.installKind(), row.reasons(), row.changedPaths(), row.touchedStandardEarlyServiceMod());
 		try (ModpackUpdater updater = new ModpackUpdater(world.storage(), world.loader(), null, ModpackUpdater.Source.offline())) {
-			ApplyPolicy.RestartPlan plan = row.mode() == Mode.LAUNCH ? updater.launch.restartPlan(applied) : updater.restartPlan(applied, row.mode() == Mode.SILENT_CORRECTION);
+			ApplyPolicy.RestartPlan plan = row.mode() == Mode.LAUNCH ? updater.launchRestartPlan(applied) : updater.restartPlan(applied, row.mode() == Mode.SILENT_CORRECTION);
 			assertEquals(row.expectedDemand(), plan.demand(), row.name());
 			assertEquals(row.expectedType(), plan.type(), row.name());
 			assertEquals(row.expectedGuard(), plan.guard(), row.name());
@@ -396,9 +396,9 @@ class ApplyPolicyTest {
 		World world = world();
 		ModpackApply.Applied applied = applied(InstallKind.INSTALLED, Set.of(UpdatePlan.RestartReason.CHANGED_LOADER_VERSION), Set.of(), false);
 		try (ModpackUpdater updater = new ModpackUpdater(world.storage(), world.loader(), null, ModpackUpdater.Source.offline())) {
-			assertEquals(ApplyPolicy.RestartGuard.ALLOW, updater.launch.restartPlan(applied).guard());
-			assertEquals(ApplyPolicy.RestartGuard.ALLOW, updater.launch.restartPlan(applied).guard());
-			ApplyPolicy.RestartPlan suppressed = updater.launch.restartPlan(applied);
+			assertEquals(ApplyPolicy.RestartGuard.ALLOW, updater.launchRestartPlan(applied).guard());
+			assertEquals(ApplyPolicy.RestartGuard.ALLOW, updater.launchRestartPlan(applied).guard());
+			ApplyPolicy.RestartPlan suppressed = updater.launchRestartPlan(applied);
 			assertEquals(RestartDemand.REQUIRED, suppressed.demand());
 			assertEquals(ApplyPolicy.RestartGuard.SUPPRESSED, suppressed.guard(), "the third identical restart is suppressed");
 		}
@@ -411,7 +411,7 @@ class ApplyPolicyTest {
 		Files.createDirectory(world.storage().runtimeFile());
 		ModpackApply.Applied applied = applied(InstallKind.INSTALLED, Set.of(UpdatePlan.RestartReason.CHANGED_LOADER_VERSION), Set.of(), false);
 		try (ModpackUpdater updater = new ModpackUpdater(world.storage(), world.loader(), null, ModpackUpdater.Source.offline())) {
-			ApplyPolicy.RestartPlan plan = updater.launch.restartPlan(applied);
+			ApplyPolicy.RestartPlan plan = updater.launchRestartPlan(applied);
 			assertEquals(RestartDemand.REQUIRED, plan.demand());
 			assertEquals(ApplyPolicy.RestartGuard.FAILED, plan.guard());
 		}

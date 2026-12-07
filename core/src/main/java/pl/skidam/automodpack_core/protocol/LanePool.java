@@ -31,10 +31,12 @@ final class LanePool {
 	private final String hostHeader;
 	// Lanes in creation order: big files spread over distinct lanes, small files fill one lane's byte window.
 	private final List<Connection> lanes = new ArrayList<>();
+	private final List<Connection> pendingCloses = new ArrayList<>();
 	private final Deque<SlotWaiter<?>> slotWaiters = new ArrayDeque<>();
 	private final Object lock = new Object();
 	private int openingConnections;
 	private int failedLaneOpens;
+	private boolean cooldownArmed;
 	private long laneOpenCooldownUntilNanos;
 	private boolean laneCooldownRePumpArmed;
 	/** The sticky trust verdict, kept as the exception itself. */
@@ -75,6 +77,7 @@ final class LanePool {
 			slotWaiters.add(new SlotWaiter<>(lane, debit, operation, future, epoch));
 			pump();
 		}
+		closeReapedLanes();
 		return future;
 	}
 
@@ -92,29 +95,32 @@ final class LanePool {
 				if (lanes.isEmpty()) failQueuedWaiters(trustRejection);
 				break;
 			}
-			long cooldownRemainingNanos = laneOpenCooldownUntilNanos - System.nanoTime();
-			if (cooldownRemainingNanos > 0) {
+			long cooldownNanos = cooldownRemainingNanos(cooldownArmed, laneOpenCooldownUntilNanos, System.nanoTime());
+			if (cooldownNanos > 0) {
 				// Backed off: waiters stay queued (they burn nothing) and one re-pump is armed for the remaining delay.
-				armLaneCooldownRePump(cooldownRemainingNanos);
+				armLaneCooldownRePump(cooldownNanos);
 				break;
 			}
+			cooldownArmed = false;
 			SlotWaiter<?> waiter = slotWaiters.remove();
 			openingConnections++;
 			connector.open(secret, hostHeader, this::slotFreed).whenComplete((connection, error) -> {
 				synchronized (lock) {
 					openingConnections--;
 					if (closed || waiter.epoch() != transferEpoch) {
-						if (connection != null) closeQuietly(connection);
+						if (connection != null) pendingCloses.add(connection);
 						waiter.future().completeExceptionally(deadClientError());
 					} else if (error != null) {
 						onLaneOpenFailed(waiter, Throwables.unwrap(error));
 					} else {
 						failedLaneOpens = 0;
+						cooldownArmed = false;
 						addLane(connection);
 						waiter.dispatch(connection);
 					}
 					pump();
 				}
+				closeReapedLanes();
 			});
 		}
 	}
@@ -134,17 +140,30 @@ final class LanePool {
 			return;
 		}
 		// The streak counts time-separated failures: siblings of one blip land inside the cooldown it bought.
-		if (laneOpenCooldownUntilNanos <= System.nanoTime()) failedLaneOpens++;
+		long now = System.nanoTime();
+		if (cooldownRemainingNanos(cooldownArmed, laneOpenCooldownUntilNanos, now) <= 0) failedLaneOpens++;
 		long delayMillis = laneOpenCooldownMillis();
-		laneOpenCooldownUntilNanos = Math.max(laneOpenCooldownUntilNanos, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delayMillis));
+		long untilNanos = now + TimeUnit.MILLISECONDS.toNanos(delayMillis);
+		if (!cooldownArmed || untilNanos - laneOpenCooldownUntilNanos > 0) laneOpenCooldownUntilNanos = untilNanos;
+		cooldownArmed = true;
 		waiter.future().completeExceptionally(failure);
 		// The rest of the queue keeps waiting: the cooldown is the ladder, and a queued waiter burns nothing.
 	}
 
 	/** Exponential in consecutive failures, jittered in [0.5, 1.5)x so refused endpoints are not probed in lockstep. */
 	private long laneOpenCooldownMillis() {
-		long delay = LANE_OPEN_COOLDOWN_BASE_MILLIS << Math.min(failedLaneOpens - 1, 30);
+		long delay = LANE_OPEN_COOLDOWN_BASE_MILLIS << cooldownShift(failedLaneOpens);
 		return Math.min(LANE_OPEN_COOLDOWN_CAP_MILLIS, (long) (delay * ThreadLocalRandom.current().nextDouble(0.5, 1.5)));
+	}
+
+	/** The shift never goes negative, so an unarmed or zero streak still yields the base delay. */
+	static int cooldownShift(int failedLaneOpens) {
+		return Math.min(Math.max(0, failedLaneOpens - 1), 30);
+	}
+
+	/** Remaining cooldown nanos; an unarmed cooldown has none regardless of the nanoTime origin (it may start negative). */
+	static long cooldownRemainingNanos(boolean armed, long untilNanos, long nowNanos) {
+		return armed ? untilNanos - nowNanos : 0L;
 	}
 
 	/** Schedules the one pending pump for the cooldown's expiry. */
@@ -156,6 +175,7 @@ final class LanePool {
 				laneCooldownRePumpArmed = false;
 				if (!closed) pump();
 			}
+			closeReapedLanes();
 		}, Math.max(1, TimeUnit.NANOSECONDS.toMillis(remainingNanos)), TimeUnit.MILLISECONDS);
 	}
 
@@ -174,23 +194,42 @@ final class LanePool {
 	private Connection pick(int lane, long debit) {
 		if (lanes.isEmpty()) return null;
 		if (lane < lanes.size() && lanes.get(lane).hasRoom(debit)) return lanes.get(lane);
-		if (lane >= lanes.size() && lanes.size() + openingConnections < LANES && trustRejection == null && laneOpenCooldownUntilNanos <= System.nanoTime()
-				&& lanes.stream().allMatch(connection -> connection.unsettledBytes() >= NetUtils.WIRE_CHUNK_BYTES))
+		if (lane >= lanes.size() && lanes.size() + openingConnections < LANES && trustRejection == null
+				&& cooldownRemainingNanos(cooldownArmed, laneOpenCooldownUntilNanos, System.nanoTime()) <= 0 && allLanesCarryOneTile())
 			return null;
-		for (Connection connection : lanes) {
+		for (int i = 0; i < lanes.size(); i++) {
+			Connection connection = lanes.get(i);
 			if (connection.hasRoom(debit)) return connection;
 		}
 		return null;
 	}
 
-	private void reapLanes() {
-		List<Connection> dead = lanes.stream().filter(connection -> !connection.isActive()).toList();
-		if (dead.isEmpty()) return;
-		// Removed before closing: a close fails takes synchronously and re-enters the pool on this thread.
-		lanes.removeAll(dead);
-		for (Connection connection : dead) {
-			closeQuietly(connection);
+	private boolean allLanesCarryOneTile() {
+		for (int i = 0; i < lanes.size(); i++) {
+			if (lanes.get(i).unsettledBytes() < NetUtils.WIRE_CHUNK_BYTES) return false;
 		}
+		return true;
+	}
+
+	private void reapLanes() {
+		for (int i = lanes.size() - 1; i >= 0; i--) {
+			Connection connection = lanes.get(i);
+			if (!connection.isActive()) {
+				lanes.remove(i);
+				pendingCloses.add(connection);
+			}
+		}
+	}
+
+	/** Closes reaped lanes outside the pool lock: Connection.close re-enters the pool and takes its own gate. */
+	private void closeReapedLanes() {
+		List<Connection> dead;
+		synchronized (lock) {
+			if (pendingCloses.isEmpty()) return;
+			dead = new ArrayList<>(pendingCloses);
+			pendingCloses.clear();
+		}
+		for (Connection connection : dead) closeQuietly(connection);
 	}
 
 	/** A response completed; queued waiters get their chance. */
@@ -198,6 +237,7 @@ final class LanePool {
 		synchronized (lock) {
 			if (!closed) pump();
 		}
+		closeReapedLanes();
 	}
 
 	/** A stale epoch names the abort, every other death reads as closed. */
@@ -224,13 +264,15 @@ final class LanePool {
 			if (forGood) closed = true;
 			else transferEpoch++;
 			connections = new ArrayList<>(lanes);
+			connections.addAll(pendingCloses);
+			pendingCloses.clear();
 			waiters = new ArrayList<>(slotWaiters);
 			lanes.clear();
 			slotWaiters.clear();
 		}
-		connections.forEach(NetUtils::closeQuietly);
+		for (Connection connection : connections) closeQuietly(connection);
 		// Queued waiters never reach a lane; later submits carry the new epoch and may reopen lanes.
-		waiters.forEach(waiter -> waiter.future().completeExceptionally(error));
+		for (SlotWaiter<?> waiter : waiters) waiter.future().completeExceptionally(error);
 	}
 
 	private record SlotWaiter<T>(int lane, long debit, Function<Connection, CompletableFuture<T>> operation, CompletableFuture<T> future, int epoch) {

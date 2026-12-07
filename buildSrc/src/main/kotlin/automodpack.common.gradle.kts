@@ -1,4 +1,6 @@
 import dev.luna5ama.jaroptimizer.OptimizeJarTask
+import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
 import org.gradle.api.plugins.BasePluginExtension
 import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.tasks.compile.JavaCompile
@@ -65,7 +67,13 @@ tasks.named("processResources").configure {
 					.get()
 					.asFile
 			if (cfg.exists()) {
-				cfg.writeText(cfg.readText().replace(Regex(",\\s*\"dev\\.[^\"]*\""), ""))
+				@Suppress("UNCHECKED_CAST")
+				val parsed = JsonSlurper().parseText(cfg.readText()) as MutableMap<String, Any?>
+				for (key in listOf("mixins", "client", "server")) {
+					val entries = parsed[key] as? MutableList<*> ?: continue
+					entries.removeAll { it is String && it.startsWith("dev.") }
+				}
+				cfg.writeText(JsonOutput.prettyPrint(JsonOutput.toJson(parsed)) + "\n")
 			}
 		}
 	}

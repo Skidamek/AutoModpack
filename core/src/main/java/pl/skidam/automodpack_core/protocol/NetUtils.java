@@ -23,11 +23,14 @@ import java.security.spec.RSAPublicKeySpec;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 import javax.security.auth.x500.X500Principal;
@@ -135,6 +138,7 @@ public class NetUtils {
 
 	private static final Pattern FINGERPRINT_SEPARATORS = Pattern.compile("[\\s:-]");
 	private static final Pattern SHA256_HEX = Pattern.compile("[0-9a-f]{64}");
+	private static final Pattern HEX_WORD = Pattern.compile("[0-9a-f]+");
 
 	public static String normalizeFingerprint(String fingerprint) {
 		String normalized = fingerprint == null ? "" : fingerprint.replace(":", "").trim().toLowerCase(Locale.ROOT);
@@ -143,10 +147,63 @@ public class NetUtils {
 	}
 
 	public static boolean matchesFingerprint(String input, String expectedFingerprint) {
-		if (input == null || expectedFingerprint == null) return false;
-		String normalizedInput = FINGERPRINT_SEPARATORS.matcher(input).replaceAll("").toLowerCase(Locale.ROOT);
-		String normalizedExpected = FINGERPRINT_SEPARATORS.matcher(expectedFingerprint).replaceAll("").toLowerCase(Locale.ROOT);
-		return SHA256_HEX.matcher(normalizedInput).matches() && SHA256_HEX.matcher(normalizedExpected).matches() && normalizedInput.equals(normalizedExpected);
+		String normalizedInput = extractFingerprint(input);
+		return normalizedInput != null && normalizedInput.equals(extractFingerprint(expectedFingerprint));
+	}
+
+	/**
+	 * The one SHA-256 fingerprint in pasted text, as 64 lowercase hex characters, or null when there is none or more
+	 * than one. Text that is nothing but hex and separators counts whole; otherwise a candidate is a run of equal-length
+	 * hex words joined by one repeated separator (colon, dash or space) and fenced by non-word characters, so a word
+	 * touching the run or a 63/65-character run never yields a partial fingerprint.
+	 */
+	public static String extractFingerprint(String raw) {
+		if (raw == null) return null;
+		String whole = FINGERPRINT_SEPARATORS.matcher(raw).replaceAll("").toLowerCase(Locale.ROOT);
+		if (SHA256_HEX.matcher(whole).matches()) return whole;
+		// Words are maximal letter/digit/underscore spans; only all-hex words can join a run, any other word fences it.
+		List<String> words = new ArrayList<>();
+		List<Integer> ends = new ArrayList<>();
+		for (int index = 0; index < raw.length();) {
+			if (!isWordChar(raw.charAt(index))) {
+				index++;
+				continue;
+			}
+			int start = index;
+			while (index < raw.length() && isWordChar(raw.charAt(index))) index++;
+			String word = raw.substring(start, index).toLowerCase(Locale.ROOT);
+			words.add(HEX_WORD.matcher(word).matches() ? word : null);
+			ends.add(index);
+		}
+		Set<String> found = new HashSet<>();
+		for (char separator : new char[]{':', '-', ' '}) {
+			for (int first = 0; first < words.size(); first++) {
+				if (words.get(first) == null) continue;
+				int last = first;
+				while (last + 1 < words.size() && words.get(last + 1) != null && joinedBy(raw, ends.get(last), separator)) last++;
+				String candidate = uniformRun(words.subList(first, last + 1));
+				if (candidate != null) found.add(candidate);
+				first = last;
+			}
+		}
+		return found.size() == 1 ? found.iterator().next() : null;
+	}
+
+	private static boolean isWordChar(char character) {
+		return Character.isLetterOrDigit(character) || character == '_';
+	}
+
+	/** Whether exactly one separator character sits between the word ending at {@code end} and the next word. */
+	private static boolean joinedBy(String raw, int end, char separator) {
+		return end + 1 < raw.length() && raw.charAt(end) == separator && isWordChar(raw.charAt(end + 1));
+	}
+
+	/** 64 hex characters split into equal groups, or null; equal groups keep a stray hex word like "a" or "be" from padding a run. */
+	private static String uniformRun(List<String> run) {
+		int groupLength = run.get(0).length();
+		if (groupLength * run.size() != 64) return null;
+		for (String word : run) if (word.length() != groupLength) return null;
+		return String.join("", run);
 	}
 
 	public static String shortenFingerprint(String fingerprint) {

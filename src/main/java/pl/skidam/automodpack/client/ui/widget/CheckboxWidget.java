@@ -4,7 +4,6 @@ import java.util.List;
 import java.util.function.Consumer;
 
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.components.AbstractButton;
 import net.minecraft.client.gui.narration.NarratedElementType;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.network.chat.Component;
@@ -12,30 +11,22 @@ import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
 
 import pl.skidam.automodpack.client.ui.TextColors;
+import pl.skidam.automodpack.client.ui.versioned.VersionedControl;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.init.Common;
 
-/*? if >=1.21.10 {*/
-import net.minecraft.client.input.InputWithModifiers;
-/*?}*/
-/*? if >=26.1 {*/
-import net.minecraft.client.gui.GuiGraphicsExtractor;
-/*?} elif >=1.20 {*/
-/*import net.minecraft.client.gui.GuiGraphics;
-*//*?} else {*/
-/*import com.mojang.blaze3d.vertex.PoseStack;
-*//*?}*/
-
 /** The vanilla 26.1 checkbox look on every version: the 17px sprite box, a label wrapped to two rows, press toggles. */
-public class CheckboxWidget extends AbstractButton {
+public class CheckboxWidget extends VersionedControl {
 	private static final Identifier TEXTURE = Common.id("textures/gui/sprites/checkbox.png");
 	protected static final int BOX_SIZE = 17;
 	protected static final int TEXT_SPACING = 4;
 	private static final int MAX_ROWS = 2;
 
 	/** Checked, unchecked, and the indeterminate dash for "some of it is in". */
-	public enum State { UNCHECKED, CHECKED, PARTIAL }
+	public enum State {
+		UNCHECKED, CHECKED, PARTIAL
+	}
 
 	private final Font font;
 	private final Consumer<Boolean> onValueChange;
@@ -61,6 +52,7 @@ public class CheckboxWidget extends AbstractButton {
 		this.state = state;
 		this.rightReserve = rightReserve;
 		this.label = message;
+		setPressAction(button -> toggle());
 		relayout(maxWidth);
 	}
 
@@ -96,29 +88,10 @@ public class CheckboxWidget extends AbstractButton {
 				.<MutableComponent>map(line -> line.withStyle(message.getStyle())).toList();
 	}
 
-	/*? if >=1.21.10 {*/
 	@Override
-	public void onPress(InputWithModifiers input) {
-		toggle();
-	}
-	/*?} else {*/
-	/*@Override
-	public void onPress() {
-		toggle();
-	}
-	*//*?}*/
-
-	/*? if <1.19.4 {*/
-/*@Override
-	public void updateNarration(NarrationElementOutput output) {
+	protected void narrate(NarrationElementOutput output) {
 		output.add(NarratedElementType.TITLE, getMessage());
 	}
-*//*?} else {*/
-	@Override
-	public void updateWidgetNarration(NarrationElementOutput output) {
-		output.add(NarratedElementType.TITLE, getMessage());
-	}
-/*?}*/
 
 	private void toggle() {
 		// An indeterminate box resolves to checked on click, like every tri-state checkbox players already know.
@@ -126,31 +99,10 @@ public class CheckboxWidget extends AbstractButton {
 		onValueChange.accept(selected());
 	}
 
-	/*? if >=26.1 {*/
 	@Override
-	protected void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-		versionedRender(new VersionedMatrices(graphics));
-	}
-	/*?} elif >=1.21.11 {*/
-	/*@Override
-	public void renderContents(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
-		versionedRender(new VersionedMatrices(graphics));
-	}
-	*//*?} elif >=1.20 {*/
-	/*@Override
-	protected void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
-		versionedRender(new VersionedMatrices(graphics));
-	}
-	*//*?} else {*/
-	/*@Override
-	public void renderButton(PoseStack matrices, int mouseX, int mouseY, float delta) {
-		versionedRender(new VersionedMatrices());
-	}
-	*//*?}*/
-
-	protected void versionedRender(VersionedMatrices matrices) {
-		int left = VersionedScreen.widgetX(this);
-		int top = VersionedScreen.widgetY(this);
+	protected void renderControl(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
+		int left = controlX();
+		int top = controlY();
 		drawBox(matrices, left, top, state);
 		int textX = left + BOX_SIZE + TEXT_SPACING;
 		int textY = top + BOX_SIZE / 2 - labelLines.size() * font.lineHeight / 2;

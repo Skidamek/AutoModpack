@@ -46,13 +46,13 @@ public final class RateFuse {
 		roll(nanoClock.getAsLong());
 	}
 
-	/** The one window roll: one read of the counter, so bytes arriving between the read and the reset count in this window exactly once. */
+	/** The one window roll: the CAS decides the single roller, so a concurrent onBytes and tick can never both drain and record a spurious empty window. */
 	private void roll(long now) {
 		if (floorBytesPerSecond <= 0) return;
 		long start = windowStartNanos.get();
 		if (start == 0 || now - start < windowNanos) return;
+		if (!windowStartNanos.compareAndSet(start, now)) return;
 		long bytes = windowBytes.getAndSet(0);
-		windowStartNanos.set(now);
 		long rate = (long) (bytes / ((now - start) / 1_000_000_000.0));
 		if (bytes <= 0 || rate >= floorBytesPerSecond) {
 			subFloorWindows.set(0);

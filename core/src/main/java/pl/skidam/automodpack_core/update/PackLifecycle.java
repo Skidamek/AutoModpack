@@ -6,6 +6,7 @@ import java.nio.file.LinkOption;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -43,14 +44,16 @@ public final class PackLifecycle {
 		UpdateCommit.requireNoTransactionPending(storage, "Cannot forget a modpack while an update transaction is active");
 		ClientStorageJsons.ClientGenerationStateFields activeState = storage.readActiveState();
 		if (activeState != null && normalizedModpackId.equals(activeState.modpackId)) throw new IOException("Cannot forget the active modpack");
-		RelayConsent.setRelayed(storage, normalizedModpackId, false);
-		if (storage.stateFiles().read().compactionReceipts.containsKey(normalizedModpackId)) {
-			storage.stateFiles().update(state -> state.compactionReceipts.remove(normalizedModpackId));
-		}
-		storage.clearOverlay(normalizedModpackId);
+		// Every removed section lives in the one state document: one locked write drops them together instead of four.
+		storage.stateFiles().update(state -> {
+			state.relayedPacks.remove(normalizedModpackId);
+			state.compactionReceipts.remove(normalizedModpackId);
+			state.overlayFiles.remove(normalizedModpackId);
+			state.overlayTombstones.remove(normalizedModpackId);
+			state.selections.remove(normalizedModpackId);
+		});
 		if (!StateHistory.referencedModpackIdsLocked(storage).contains(normalizedModpackId)) FileTrees.delete(storage.historyPackDirectory(normalizedModpackId));
 		FileTrees.delete(storage.connectionFile(normalizedModpackId).getParent());
-		storage.selections().remove(normalizedModpackId);
 		ClientObjectStore.pruneUnreachableObjects(storage);
 	}
 
@@ -116,9 +119,11 @@ public final class PackLifecycle {
 				retainGenerationContent(mirror.policyDocument(mirror.mirrorEntry(modpackId, activeState.contentToken).policySha1()), kept);
 			}
 		}
-		for (var claim : ClientObjectStore.collectMirrorClaims(storage, archivedMirrors).entrySet())
-			kept.optional(claim.getKey(), claim.getValue(), "timeline-restorable pack history");
+		// Local receipts are the strict half and win: server-authored archive claims are folded forgivingly, so a
+		// contradictory mirror size can never fail the compaction.
+		Map<String, Long> archiveClaims = ClientObjectStore.collectMirrorClaims(storage, archivedMirrors);
 		ClientObjectStore.collectNonHistoryReferences(storage, kept);
+		ClientObjectStore.mergeHistoryClaims(kept, archiveClaims);
 		ClientObjectStore.PruneResult collection = ClientObjectStore.collectUnreachableObjects(storage, kept);
 		List<CompactionReceipt> receipts = new ArrayList<>();
 		for (KeptPack pack : keptPacks) receipts.add(writeCompactionReceipt(pack.modpackId(), pack.boundarySeq(), collection));

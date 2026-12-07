@@ -2,6 +2,7 @@ package pl.skidam.automodpack_core.protocol;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -12,6 +13,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -144,6 +146,34 @@ class FetchCacheTest {
 		gate.get().countDown();
 		assertEquals("ok:first", first.get(10, TimeUnit.SECONDS));
 		assertEquals("ok:first", second.get(10, TimeUnit.SECONDS));
+		assertEquals(1, requests.get());
+	}
+
+	@Test
+	void concurrentColdCallersParseTheFetchedBodyOnce() throws Exception {
+		FetchCache cache = new FetchCache(null);
+		AtomicInteger parses = new AtomicInteger();
+		CountDownLatch parsing = new CountDownLatch(1);
+		CountDownLatch release = new CountDownLatch(1);
+		Function<byte[], String> counting = body -> {
+			parses.incrementAndGet();
+			parsing.countDown();
+			try {
+				release.await(10, TimeUnit.SECONDS);
+			} catch (InterruptedException interrupted) {
+				Thread.currentThread().interrupt();
+				return null;
+			}
+			return TEXT.apply(body);
+		};
+		CompletableFuture<String> first = cache.get(urls(), counting, WAIT);
+		assertTrue(parsing.await(10, TimeUnit.SECONDS), "the one fetch must be the caller that parses");
+		List<CompletableFuture<String>> waiters = new ArrayList<>();
+		for (int i = 0; i < 7; i++) waiters.add(cache.get(urls(), counting, WAIT));
+		release.countDown();
+		assertEquals("ok:first", first.get(10, TimeUnit.SECONDS));
+		for (CompletableFuture<String> waiter : waiters) assertEquals("ok:first", waiter.get(10, TimeUnit.SECONDS));
+		assertEquals(1, parses.get(), "waiters return the winner's parsed value instead of parsing the same bytes again");
 		assertEquals(1, requests.get());
 	}
 

@@ -30,6 +30,7 @@ import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance.ExpectedSizes;
+import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.storage.StorageJsons;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -112,7 +113,7 @@ class ClientObjectStoreTest {
 		ClientStorage first = ClientStoreFixtures.storage(temporaryDirectory, "first-game", sharedData);
 		ClientStorage removed = ClientStoreFixtures.storage(temporaryDirectory, "removed-game", sharedData);
 		String hash = store(removed, "removed-instance-object");
-		ClientObjectStore.publishOwnership(removed, Set.of(hash));
+		SharedObjectOwnership.publish(removed.dataLocation(), "client", Set.of(hash));
 		FileTrees.delete(removed.gameDirectory());
 		ClientObjectStore.PruneResult result = ClientObjectStore.pruneUnreachableObjects(first);
 		assertEquals(0, result.deletedObjectCount());
@@ -126,7 +127,7 @@ class ClientObjectStoreTest {
 		ClientStorage second = ClientStoreFixtures.storage(temporaryDirectory, "second-game", sharedData);
 		String referenced = store(second, "second-instance-object");
 		String orphan = store(first, "shared-orphan");
-		ClientObjectStore.publishOwnership(second, Set.of(referenced));
+		SharedObjectOwnership.publish(second.dataLocation(), "client", Set.of(referenced));
 		Path receipt = sharedData.resolve("object-owners").resolve(second.dataLocation().ownerId() + ".client.json");
 		Files.writeString(receipt, "{not a receipt", StandardCharsets.UTF_8);
 		assertThrows(IOException.class, () -> ClientObjectStore.pruneUnreachableObjects(first));
@@ -136,7 +137,7 @@ class ClientObjectStoreTest {
 		try (var receipts = Files.list(receipt.getParent())) {
 			assertTrue(receipts.anyMatch(path -> path.getFileName().toString().startsWith(receipt.getFileName() + ".corrupt-")));
 		}
-		ClientObjectStore.publishOwnership(second, Set.of(referenced));
+		SharedObjectOwnership.publish(second.dataLocation(), "client", Set.of(referenced));
 		ClientObjectStore.PruneResult result = ClientObjectStore.pruneUnreachableObjects(first);
 		assertEquals(1, result.deletedObjectCount());
 		assertTrue(Files.exists(first.objectFile(referenced)));
@@ -294,11 +295,11 @@ class ClientObjectStoreTest {
 		assertEquals("0123456789abcdef0123456789abcdef01234567", ClientObjectStore.normalizeHash("0123456789ABCDEF0123456789ABCDEF01234567"));
 		assertThrows(IllegalArgumentException.class, () -> ClientObjectStore.normalizeHash("not-a-sha1"));
 		ClientStorage storage = storage();
-		assertThrows(IOException.class, () -> ClientObjectStore.publishOwnership(storage, Set.of("not-a-sha1")));
+		assertThrows(IOException.class, () -> ClientObjectStore.acquireLease(storage, Set.of("not-a-sha1")));
 	}
 
 	@Test
-	void aTimelineSnapshotPinsItsBlobsBeforeCopying() throws Exception {
+	void aTimelineSnapshotLeasesItsBlobsBeforeCopyingUntilTheNextReceiptNamesThem() throws Exception {
 		ClientStorage storage = storage();
 		ClientObjectStore.publishOwnership(storage);
 		byte[] bytes = "player-edit".getBytes(StandardCharsets.UTF_8);
@@ -308,7 +309,11 @@ class ClientObjectStoreTest {
 		Files.write(live, bytes);
 		StateHistory.snapshotIfDirty(storage, Set.of(new InstanceTree.Key(UpdatePlan.Root.GAME_DIR, "", "config/player-edit.toml")), ClientStateJournal.Kind.LIVE, "", "dirty");
 		assertTrue(Files.exists(storage.objectFile(hash)));
-		assertTrue(publishedReceiptHashes(storage).contains(hash));
+		assertTrue(leasedHashes(storage).contains(hash), "the new timeline blob must be leased before the append names it");
+		assertEquals(0, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(), "an active lease keeps the blob through a same-instance collection");
+		ClientObjectStore.publishOwnership(storage);
+		assertTrue(publishedReceiptHashes(storage).contains(hash), "the receipt that names the appended timeline takes the lease over");
+		assertEquals(Set.of(), leasedHashes(storage), "a receipt releases the planning lease it superseded");
 	}
 
 	@Test
@@ -330,6 +335,45 @@ class ClientObjectStoreTest {
 		});
 		assertCorruptOwnerRefusesCollection("overlay", storage -> Files.writeString(storage.stateFile(),
 				"{\"schemaVersion\":1,\"overlayFiles\":{\"abc1234\":{\"config/linked.txt\":{\"sha1\":\"not-a-sha1\",\"size\":1}}}}", StandardCharsets.UTF_8));
+	}
+
+	@Test
+	void aPlanningLeasePinsAPlannedObjectUntilTheNextReceiptNamesIt() throws Exception {
+		ClientStorage storage = storage();
+		String planned = store(storage, "planned-object");
+		ClientObjectStore.leaseForPlan(storage, Set.of(planned));
+
+		assertEquals(0, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(), "a planning lease is a collection pin");
+		assertTrue(Files.exists(storage.objectFile(planned)));
+
+		ClientObjectStore.publishOwnership(storage);
+		long leases;
+		try (var entries = Files.list(storage.dataLocation().layout().objectOwnersDirectory())) {
+			leases = entries.filter(path -> path.getFileName().toString().endsWith(".lease")).count();
+		}
+		assertEquals(0, leases, "the receipt closes the planning lease it superseded");
+		assertEquals(1, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(), "once released, an unreferenced planned object is collectable");
+	}
+
+	@Test
+	void compactionFoldsContradictoryArchivedMirrorClaimsForgivingly() throws Exception {
+		ClientStorage storage = storage();
+		byte[] bytes = "overlay-owned-object".getBytes(StandardCharsets.UTF_8);
+		String hash = store(storage, bytes);
+		storage.writeOverlayFile(FIRST_PACK, "config/options.txt", hash, bytes.length);
+		writeMirror(storage, new JournalEntry.Change("mods/archived.jar", null, 0, hash, bytes.length + 3));
+		// A timeline snapshot keeps the mirror as an archived, restorable pack without making it an installed one.
+		ClientStateJournal.open(storage).append(InstanceTree.of(new InstanceTree.LiveIdentity(FIRST_PACK, "1".repeat(40), false, null, List.of()),
+				List.of(new InstanceTree.TrackedFile(UpdatePlan.Root.PROJECTION, "", "mods/archived.jar", hash, bytes.length))), ClientStateJournal.Kind.UPDATE, FIRST_PACK,
+				"txn-archive");
+
+		PackLifecycle.CompactionResult result = new PackLifecycle(storage).compact();
+
+		assertEquals(0, result.collection().deletedObjectCount(), "a contradictory server mirror size must not fail compaction");
+		assertTrue(Files.exists(storage.objectFile(hash)), "the locally verified receipt still pins the object");
+		ClientObjectStore.StorageReport report = ClientObjectStore.measure(storage);
+		assertEquals(0, report.invalidReferencedObjectCount());
+		assertEquals(0, report.missingReferencedObjectCount());
 	}
 
 	@Test
@@ -369,6 +413,15 @@ class ClientObjectStoreTest {
 	private static Set<String> publishedReceiptHashes(ClientStorage storage) throws Exception {
 		Path receipt = storage.dataLocation().layout().objectOwnersDirectory().resolve(storage.dataLocation().ownerId() + ".client.json");
 		return Set.copyOf(ConfigTools.read(receipt, StorageJsons.ObjectOwnershipFields.class).orElseThrow().objectHashes);
+	}
+
+	private static Set<String> leasedHashes(ClientStorage storage) throws Exception {
+		Path owners = storage.dataLocation().layout().objectOwnersDirectory();
+		Set<String> hashes = new TreeSet<>();
+		try (var entries = Files.list(owners)) {
+			for (Path lease : entries.filter(path -> path.getFileName().toString().endsWith(".lease")).toList()) hashes.addAll(Files.readAllLines(lease, StandardCharsets.UTF_8));
+		}
+		return hashes;
 	}
 
 	private void assertCorruptOwnerRefusesCollection(String name, CorruptOwner corrupt) throws Exception {

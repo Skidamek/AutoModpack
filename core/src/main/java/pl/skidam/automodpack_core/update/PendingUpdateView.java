@@ -10,7 +10,11 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
+import pl.skidam.automodpack_core.json.AppendLog;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
@@ -25,6 +29,7 @@ import pl.skidam.automodpack_core.utils.HashUtils;
  * generation diff's job.
  */
 public final class PendingUpdateView {
+	private static final Logger LOGGER = LogManager.getLogger(PendingUpdateView.class);
 	private final ClientStorage storage;
 	private final UpdateJournal.Cursor observation;
 	private boolean stagedTargetResolved;
@@ -36,9 +41,17 @@ public final class PendingUpdateView {
 		this.observation = observation;
 	}
 
-	/** Observes the journal once; every answer this instance gives is that observation. */
+	/** Observes the journal once, read-only; every answer this instance gives is that observation. */
 	public static PendingUpdateView observe(ClientStorage storage) throws IOException {
-		return new PendingUpdateView(Objects.requireNonNull(storage, "storage"), new UpdateJournal(storage).read());
+		Objects.requireNonNull(storage, "storage");
+		try {
+			return new PendingUpdateView(storage, new UpdateJournal(storage).observe());
+		} catch (AppendLog.UnusableContentException unusable) {
+			// A planning read must never repair or move another process's journal: observe no pending transaction and leave
+			// the unusable content where the boot's recovery will find and set it aside.
+			LOGGER.warn("A pending update transaction is unusable and stays in place for recovery: {}", unusable.getMessage());
+			return new PendingUpdateView(storage, null);
+		}
 	}
 
 	public UpdateJournal.Cursor journal() {

@@ -20,6 +20,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.CRC32;
+import java.util.zip.CheckedOutputStream;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -126,30 +127,32 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 	}
 
 	protected void writeRecord(String key, T record) {
-		store.records.put(key, record);
-		touch(key);
+		// The record and its dirty marker move under the IO lock: a concurrent flush snapshots and re-applies dirty puts,
+		// so publishing to the reader map first would let that flush overwrite the newer value with the older snapshot.
 		synchronized (store.ioLock) {
+			store.records.put(key, record);
 			store.dirtyPuts.put(key, record);
 			store.dirtyRemoves.remove(key);
 			store.dirty = true;
+			touch(key);
 		}
 	}
 
 	protected void writeRecords(Map<String, T> records) {
 		if (records.isEmpty()) return;
-		store.records.putAll(records);
-		for (String key : records.keySet()) touch(key);
 		synchronized (store.ioLock) {
+			store.records.putAll(records);
 			store.dirtyPuts.putAll(records);
 			store.dirtyRemoves.removeAll(records.keySet());
 			store.dirty = true;
+			for (String key : records.keySet()) touch(key);
 		}
 	}
 
 	protected void removeRecord(String key) {
-		store.records.remove(key);
-		store.usedDays.remove(key);
 		synchronized (store.ioLock) {
+			store.records.remove(key);
+			store.usedDays.remove(key);
 			store.dirtyPuts.remove(key);
 			store.dirtyRemoves.add(key);
 			store.dirty = true;
@@ -207,16 +210,21 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 		target.putAll(store.dirtyPuts);
 	}
 
-	/** Swaps in what the disk holds, keeping the later of the two used days for every key. */
+	/**
+	 * Swaps in what the disk holds, keeping the later of the two used days for every key. Readers access the map without
+	 * the IO lock, so the new content is merged in and only genuinely vanished keys are retained away: a clear would show
+	 * every concurrent reader an empty cache.
+	 */
 	private void replaceFromDisk(Loaded<T> loaded) {
-		store.records.clear();
-		if (loaded != null) {
-			store.records.putAll(loaded.records());
-			loaded.usedDays().forEach((key, day) -> store.usedDays.merge(key, day, Math::max));
-		}
-		Set<String> keep = new HashSet<>(store.records.keySet());
+		Map<String, T> fromDisk = loaded == null ? Map.of() : loaded.records();
+		store.records.putAll(fromDisk);
+		// A pending write is newer than what the disk holds; restoring it here keeps readers on the live value throughout.
+		store.dirtyPuts.forEach(store.records::put);
+		Set<String> keep = new HashSet<>(fromDisk.keySet());
 		keep.addAll(store.dirtyPuts.keySet());
 		keep.removeAll(store.dirtyRemoves);
+		store.records.keySet().retainAll(keep);
+		if (loaded != null) loaded.usedDays().forEach((key, day) -> store.usedDays.merge(key, day, Math::max));
 		store.usedDays.keySet().retainAll(keep);
 		int today = today();
 		for (String pending : store.dirtyPuts.keySet()) store.usedDays.putIfAbsent(pending, today);
@@ -233,8 +241,11 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 	}
 
 	private byte[] encodeFile(Map<String, T> records) throws IOException {
-		ByteArrayOutputStream payloadBuffer = new ByteArrayOutputStream(Math.max(256, records.size() * 96));
-		try (DataOutputStream out = new DataOutputStream(payloadBuffer)) {
+		ByteArrayOutputStream buffer = new ByteArrayOutputStream(Math.max(256, records.size() * 96));
+		CRC32 crc = new CRC32();
+		// The body streams through the checksum as it is serialized, and the trailer lands in the same buffer, so the
+		// finished file costs one full-size copy instead of two.
+		try (DataOutputStream out = new DataOutputStream(new CheckedOutputStream(buffer, crc))) {
 			out.writeInt(MAGIC);
 			out.writeInt(formatVersion());
 			List<Map.Entry<String, T>> entries = records.entrySet().stream().filter(entry -> entry.getValue() != null && belongsTo(entry.getValue(), entry.getKey()) && isCurrent(entry.getValue()))
@@ -246,15 +257,10 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 				writeValue(out, entry.getValue());
 			}
 		}
-		byte[] payload = payloadBuffer.toByteArray();
-		CRC32 crc = new CRC32();
-		crc.update(payload);
-		ByteArrayOutputStream full = new ByteArrayOutputStream(payload.length + 8);
-		try (DataOutputStream out = new DataOutputStream(full)) {
-			out.write(payload);
-			out.writeLong(crc.getValue());
+		try (DataOutputStream trailer = new DataOutputStream(buffer)) {
+			trailer.writeLong(crc.getValue());
 		}
-		return full.toByteArray();
+		return buffer.toByteArray();
 	}
 
 	private record Loaded<T>(Map<String, T> records, Map<String, Integer> usedDays) {}

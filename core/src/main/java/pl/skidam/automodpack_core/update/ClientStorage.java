@@ -126,6 +126,9 @@ public final class ClientStorage {
 			LOGGER.error("Could not publish the client object ownership receipt for {}; content collection stays refused until one publishes: {}", storage.gameDirectory, e.getMessage(), e);
 		}
 		OPEN_STORAGE.put(canonicalGameDirectory, new WeakReference<>(storage));
+		// The boot gate may need to finish a deferred projection swap before this instance opens; register the shared
+		// store now so a deletion restores the seal on the CAS inodes its files were hard-linked to.
+		StagedProjection.registerStore(storage.gameDirectory(), storage.objectsDirectory(), storage.identity().files);
 		StorageLeftovers.warnAbout(storage.automodpackDirectory(), storage.dataLocation().root());
 		return storage;
 	}
@@ -403,30 +406,50 @@ public final class ClientStorage {
 
 	/** Records one overlay ref and clears the matching tombstone, in one state.json write. */
 	public void writeOverlayFile(String modpackId, String logicalPath, String sha1, long size) throws IOException {
-		String pack = ModpackId.requireValid(modpackId);
-		String path = requireLogicalPath(logicalPath);
-		String hash = HashUtils.normalizeSha1(sha1);
-		if (size < 0) throw new IllegalArgumentException("Overlay file size is invalid");
-		stateFiles.update(fields -> {
-			ClientStorageJsons.ClientFileRefFields ref = new ClientStorageJsons.ClientFileRefFields();
-			ref.sha1 = hash;
-			ref.size = size;
-			fields.overlayFiles.computeIfAbsent(pack, ignored -> new LinkedHashMap<>()).put(path, ref);
-			removeTombstone(fields, pack, path);
-		});
+		ClientStorageJsons.ClientFileRefFields ref = new ClientStorageJsons.ClientFileRefFields();
+		ref.sha1 = sha1;
+		ref.size = size;
+		applyOverlayChanges(modpackId, Map.of(logicalPath, ref), Set.of());
 	}
 
 	/** Forgets one overlay ref and its tombstone; a no-op when neither exists. */
 	public void removeOverlayFile(String modpackId, String logicalPath) throws IOException {
+		applyOverlayChanges(modpackId, Map.of(), Set.of(logicalPath));
+	}
+
+	/**
+	 * Applies a whole batch of overlay rows in one state.json mutation: every ref of the batch is recorded and every
+	 * tombstone cleared together, so a commit that changes many editable paths pays one durable write instead of one per
+	 * file.
+	 */
+	public void applyOverlayChanges(String modpackId, Map<String, ClientStorageJsons.ClientFileRefFields> writes, Set<String> removals) throws IOException {
 		String pack = ModpackId.requireValid(modpackId);
-		String path = requireLogicalPath(logicalPath);
+		Map<String, ClientStorageJsons.ClientFileRefFields> refs = new LinkedHashMap<>();
+		for (var entry : writes.entrySet()) {
+			String path = requireLogicalPath(entry.getKey());
+			ClientStorageJsons.ClientFileRefFields ref = entry.getValue();
+			if (ref == null || !HashUtils.isSha1(ref.sha1) || ref.size < 0) throw new IllegalArgumentException("Overlay file reference is invalid: " + path);
+			ClientStorageJsons.ClientFileRefFields copy = new ClientStorageJsons.ClientFileRefFields();
+			copy.sha1 = HashUtils.normalizeSha1(ref.sha1);
+			copy.size = ref.size;
+			refs.put(path, copy);
+		}
+		TreeSet<String> canonicalRemovals = new TreeSet<>();
+		for (String path : removals) canonicalRemovals.add(requireLogicalPath(path));
+		if (refs.isEmpty() && canonicalRemovals.isEmpty()) return;
 		stateFiles.update(fields -> {
-			Map<String, ClientStorageJsons.ClientFileRefFields> files = fields.overlayFiles.get(pack);
-			if (files != null) {
-				files.remove(path);
-				if (files.isEmpty()) fields.overlayFiles.remove(pack);
+			if (!canonicalRemovals.isEmpty()) {
+				Map<String, ClientStorageJsons.ClientFileRefFields> files = fields.overlayFiles.get(pack);
+				if (files != null) {
+					files.keySet().removeAll(canonicalRemovals);
+					if (files.isEmpty()) fields.overlayFiles.remove(pack);
+				}
+				for (String path : canonicalRemovals) removeTombstone(fields, pack, path);
 			}
-			removeTombstone(fields, pack, path);
+			if (!refs.isEmpty()) {
+				fields.overlayFiles.computeIfAbsent(pack, ignored -> new LinkedHashMap<>()).putAll(refs);
+				for (String path : refs.keySet()) removeTombstone(fields, pack, path);
+			}
 		});
 	}
 

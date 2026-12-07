@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import base64
-import itertools
 import json
 import secrets
 import threading
@@ -16,9 +15,7 @@ from .hmc import offline_account_files, profile_args
 from .windows_agent_client import AgentRpcClient, VmBridgeClient
 from .windows_session import SharedVmSession
 
-_GUEST_PORT_COUNTER = itertools.count(19550)
 _GUEST_PREP_LOCK = threading.Lock()
-_GUEST_PREPARED_TARGETS: set[str] = set()
 
 
 class WindowsVmClient:
@@ -41,7 +38,6 @@ class WindowsVmClient:
         self._guest_appdata = rf"{self._guest_case_dir}\appdata"
         self._guest_hmc_cache = rf"C:\amp\hmc-cache\{target.id}"
         self._guest_java_home = rf"C:\jdk{target.java}"
-        self._guest_bridge_port = next(_GUEST_PORT_COUNTER)
 
     def _agent(self) -> AgentRpcClient:
         return self._session.agent()
@@ -122,11 +118,11 @@ class WindowsVmClient:
 
     def _ensure_guest_profile(self, agent: AgentRpcClient) -> None:
         with _GUEST_PREP_LOCK:
-            if self.target.id in _GUEST_PREPARED_TARGETS:
+            if self._session.target_prepared(self.target.id):
                 return
             receipt = rf"{self._guest_hmc_cache}\prepared-{self.target.id}.ok"
             if agent.call("file_exists", path=receipt).get("exists"):
-                _GUEST_PREPARED_TARGETS.add(self.target.id)
+                self._session.mark_target_prepared(self.target.id)
                 return
             prep_id = f"prep-{self.target.id}"
             argv = [r"C:\amp\hmc.exe", "version", "install", *profile_args(self.target)]
@@ -138,12 +134,20 @@ class WindowsVmClient:
                     if int(st.get("returncode") or 0) != 0:
                         raise RuntimeError(f"Windows HMC install failed for {self.target.id} (code={st.get('returncode')})")
                     self._write_win_text(agent, receipt, "ok\n")
-                    _GUEST_PREPARED_TARGETS.add(self.target.id)
+                    self._session.mark_target_prepared(self.target.id)
                     return
                 time.sleep(0.5)
             raise TimeoutError(f"Windows HMC install for {self.target.id} timed out")
 
-    def start(self, *, fast_timers: bool = True, render: bool = False, extra_jvm_args: list[str] | None = None) -> None:
+    def start(
+        self,
+        *,
+        fast_timers: bool = True,
+        render: bool = False,
+        extra_jvm_args: list[str] | None = None,
+        resolution: tuple[int, int] | None = None,
+    ) -> None:
+        width, height = resolution or ((1280, 720) if render else (854, 480))
         agent = self._agent()
         self._write_guest_hmc_config(agent)
         self._ensure_guest_profile(agent)
@@ -161,7 +165,7 @@ class WindowsVmClient:
             f"-Dautomodpack.autotest.token={self.token}",
             "-Dautomodpack.autotest.port=0",
             f"-Dautomodpack.autotest.fastTimers={'true' if fast_timers else 'false'}",
-            "-Dautomodpack.autotest.render=false",
+            f"-Dautomodpack.autotest.render={'true' if render else 'false'}",
             "-Dcom.mojang.text2speech=false",
             "-Djava.awt.headless=true",
             "-Dmcholepunch.debug=true",
@@ -171,13 +175,12 @@ class WindowsVmClient:
             r"C:\amp\hmc.exe",
             "launch",
             *profile_args(self.target),
-            "-lwjgl",
+            *([] if render else ["-lwjgl"]),
             "--jvm",
             " ".join(jvm_args),
             "--game",
-            "--width 854 --height 480",
             "--resolution",
-            "854x480",
+            f"{width}x{height}",
         ]
         agent.call("spawn", id=self._proc_id, argv=argv, cwd=self._guest_game_dir, env=self._guest_env())
 
@@ -194,8 +197,7 @@ class WindowsVmClient:
                 try:
                     data = json.loads(raw)
                     if data.get("status") == "ready" and data.get("port"):
-                        self._guest_bridge_port = int(data["port"])
-                        bridge = VmBridgeClient(agent, self._guest_bridge_port, self.token)
+                        bridge = VmBridgeClient(agent, int(data["port"]), self.token)
                         bridge.call("ping", timeout=5.0)
                         self.bridge = bridge
                         return bridge

@@ -10,8 +10,12 @@ import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.nio.file.Path;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -53,6 +57,28 @@ class ManifestFetcherOfflineTest {
 		assertFalse(ManifestFetcher.classify(new IllegalStateException("corrupt")).retryableLaneLoss());
 		assertFalse(ManifestFetcher.classify(null).serverUnreachable());
 		assertFalse(ManifestFetcher.classify(null).retryableLaneLoss());
+	}
+
+	@Test
+	void anInterruptedWaitAbandonsTheTransport() throws Exception {
+		AtomicBoolean abandoned = new AtomicBoolean();
+		AtomicReference<Throwable> failure = new AtomicReference<>();
+		CompletableFuture<Void> never = new CompletableFuture<>();
+		Thread waiter = new Thread(() -> {
+			try {
+				ManifestFetcher.await(never, () -> abandoned.set(true), null);
+			} catch (Throwable thrown) {
+				failure.set(thrown);
+			}
+		}, "manifest-await-interrupt");
+		waiter.start();
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+		while (waiter.getState() != Thread.State.WAITING && System.nanoTime() < deadline) Thread.sleep(5);
+		assertEquals(Thread.State.WAITING, waiter.getState(), "the wait must be parked on the future before the interrupt");
+		waiter.interrupt();
+		waiter.join(5000);
+		assertInstanceOf(InterruptedException.class, failure.get());
+		assertTrue(abandoned.get(), "an interrupted wait must close whatever the chain already opened");
 	}
 
 	@Test

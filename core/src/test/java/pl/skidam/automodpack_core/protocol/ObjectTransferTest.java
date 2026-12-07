@@ -73,14 +73,14 @@ class ObjectTransferTest {
 			try (DownloadClient client = peer.client("test-secret")) {
 				Path destination = directory.resolve("object");
 				Files.createDirectories(destination);
-				Files.write(PartialResume.sliceTemp(destination, 0), Arrays.copyOf(object, 100_000));
+				Files.write(PartialResume.dataFile(destination), Arrays.copyOf(object, 100_000));
 				client.downloadObject(sha1.getBytes(StandardCharsets.UTF_8), destination, object.length, null).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
-				assertArrayEquals(object, TlsPeer.assembledBytes(destination, object.length));
 				assertEquals(1, peer.ranges.size());
 				assertEquals(100_000, peer.ranges.get(0)[0], "the resumed transfer requests exactly behind the stored prefix");
 				peer.requests.clear();
 				assertEquals(destination, client.downloadObject(sha1.getBytes(StandardCharsets.UTF_8), destination, object.length, null).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
 				assertEquals(0, peer.requests.size(), "a complete-sized destination must not touch the wire");
+				assertArrayEquals(object, TlsPeer.assembledBytes(destination, object.length));
 			}
 		}
 	}
@@ -302,8 +302,10 @@ class ObjectTransferTest {
 		Path dir = PartialResume.directory(directory, sha1);
 		long size = NetUtils.WIRE_CHUNK_BYTES * 2L + 100;
 		Files.createDirectories(dir);
-		Files.write(PartialResume.sliceFile(dir, 0), new byte[NetUtils.WIRE_CHUNK_BYTES]);
-		Files.write(PartialResume.sliceTemp(dir, NetUtils.WIRE_CHUNK_BYTES), new byte[50]);
+		// The data file carries tile 0 whole plus the first 50 bytes of tile 1; the markers are what make that progress.
+		Files.write(PartialResume.dataFile(dir), new byte[(int) (NetUtils.WIRE_CHUNK_BYTES + 50)]);
+		Files.createFile(PartialResume.doneFile(dir, 0));
+		Files.writeString(PartialResume.progressFile(dir, NetUtils.WIRE_CHUNK_BYTES), "50");
 		List<long[]> remaining = PartialResume.remaining(dir, size);
 		assertEquals(2, remaining.size());
 		assertEquals(NetUtils.WIRE_CHUNK_BYTES + 50, remaining.get(0)[0]);
@@ -316,59 +318,80 @@ class ObjectTransferTest {
 	}
 
 	@Test
-	void aFullSizeTempTileIsNotCountedAsWhole(@TempDir Path directory) throws Exception {
-		long size = 100;
-		Path dir = PartialResume.directory(directory, HashUtils.sha1("full-temp"));
+	void aDataFilePastItsFirstTileIsNotProgressForIt(@TempDir Path directory) throws Exception {
+		long size = NetUtils.WIRE_CHUNK_BYTES * 2L;
+		Path dir = PartialResume.directory(directory, HashUtils.sha1("hole"));
 		Files.createDirectories(dir);
-		Files.write(PartialResume.sliceTemp(dir, 0), new byte[(int) size]);
+		// A later tile's positional write extends the file across tile 0 without ever writing tile 0's bytes.
+		Files.write(PartialResume.dataFile(dir), new byte[(int) (NetUtils.WIRE_CHUNK_BYTES + 10)]);
 		assertFalse(PartialResume.complete(dir, size));
-		assertEquals(size - 1, PartialResume.nextByte(dir, size));
-	}
-
-	@ParameterizedTest(name = "{0} temp")
-	@ValueSource(strings = {"platform", "host"})
-	void aTileTakesItsRealNameOnlyOnceItIsWholeWhicheverTempFilledIt(String who, @TempDir Path directory) throws Exception {
-		long tile = NetUtils.WIRE_CHUNK_BYTES;
-		byte[] whole = new byte[(int) tile];
-		Arrays.fill(whole, (byte) 7);
-		byte[] half = Arrays.copyOf(whole, (int) tile - 1);
-		Path dir = PartialResume.directory(directory, HashUtils.sha1(who));
-		Files.createDirectories(dir);
-		Path filling = who.equals("host") ? PartialResume.sliceHostTemp(dir, 0) : PartialResume.sliceTemp(dir, 0);
-		Path named = PartialResume.sliceFile(dir, 0);
-		Files.write(filling, half);
-		assertFalse(PartialResume.promoteSlice(dir, 0, tile), "a short tile never takes its real name, or a reader counts a partial tile as progress: " + who);
-		assertFalse(Files.exists(named), "nothing is named while the tile is still filling: " + who);
-		Files.write(filling, whole);
-		assertTrue(PartialResume.promoteSlice(dir, 0, tile), "a whole tile is named whichever temp filled it: " + who);
-		assertArrayEquals(whole, Files.readAllBytes(named), "the named tile holds every byte of its range: " + who);
-		assertFalse(Files.exists(filling), "a named tile leaves no temp behind for a reader to mistake for progress: " + who);
+		assertEquals(0, PartialResume.nextByte(dir, size), "a file length past tile 0 never proves tile 0's bytes are there");
 	}
 
 	@Test
-	void assembleConcatenatesTilesInOffsetOrder(@TempDir Path directory) throws Exception {
-		String sha1 = HashUtils.sha1("assemble");
-		Path dir = PartialResume.directory(directory, sha1);
+	void aTileIsCommittedOnlyOnceItsBytesCoverIt(@TempDir Path directory) throws Exception {
+		long tile = NetUtils.WIRE_CHUNK_BYTES;
+		byte[] whole = new byte[(int) tile];
+		Arrays.fill(whole, (byte) 7);
+		Path dir = PartialResume.directory(directory, HashUtils.sha1("commit"));
+		Files.createDirectories(dir);
+		Path data = PartialResume.dataFile(dir);
+		Files.write(data, Arrays.copyOf(whole, (int) tile - 1));
+		assertFalse(PartialResume.commit(dir, 0, tile), "a short tile never commits, or a reader counts a partial tile as progress");
+		assertFalse(Files.exists(PartialResume.doneFile(dir, 0)), "nothing claims a tile whose bytes are not all there");
+		assertEquals(tile - 1, PartialResume.nextByte(dir, tile));
+		Files.write(data, whole);
+		assertTrue(PartialResume.commit(dir, 0, tile), "a tile whose range the data file covers commits");
+		assertTrue(Files.exists(PartialResume.doneFile(dir, 0)));
+		assertTrue(PartialResume.complete(dir, tile));
+	}
+
+	@Test
+	void assembleMovesTheDataFileInsteadOfKeepingASecondWritableName(@TempDir Path directory) throws Exception {
 		byte[] object = new byte[NetUtils.WIRE_CHUNK_BYTES + 1234];
 		for (int i = 0; i < object.length; i++) object[i] = (byte) i;
+		Path dir = PartialResume.directory(directory, HashUtils.sha1(object));
 		Files.createDirectories(dir);
-		Files.write(PartialResume.sliceFile(dir, 0), Arrays.copyOf(object, NetUtils.WIRE_CHUNK_BYTES));
-		Files.write(PartialResume.sliceFile(dir, NetUtils.WIRE_CHUNK_BYTES), Arrays.copyOfRange(object, NetUtils.WIRE_CHUNK_BYTES, object.length));
+		Files.write(PartialResume.dataFile(dir), object);
+		Files.createFile(PartialResume.doneFile(dir, 0));
+		Files.createFile(PartialResume.doneFile(dir, NetUtils.WIRE_CHUNK_BYTES));
 		Path assembled = directory.resolve("out");
-		PartialResume.assembleHashing(dir, assembled, object.length);
+		assertEquals(HashUtils.sha1(object), PartialResume.assembleHashing(dir, assembled, object.length));
 		assertArrayEquals(object, Files.readAllBytes(assembled));
+		assertFalse(Files.exists(PartialResume.dataFile(dir)), "assembly moves the one data file out of staging");
+	}
+
+	@Test
+	void aRangeIgnoringStreamSkipsAnAlreadyWholeTileWithoutShiftingTheNextOne(@TempDir Path directory) throws Exception {
+		// Three tiles: tile 1 is already whole when a range-ignoring host replays the object from byte zero. The writer
+		// must consume tile 1's input slice while skipping its bytes, or every later byte lands one tile early.
+		byte[] object = new byte[NetUtils.WIRE_CHUNK_BYTES * 2 + 50];
+		for (int i = 0; i < object.length; i++) object[i] = (byte) (i * 31 + 7);
+		String sha1 = HashUtils.sha1(object);
+		Path dir = PartialResume.directory(directory, sha1);
+		Files.createDirectories(dir);
+		Files.write(PartialResume.dataFile(dir), object);
+		Files.createFile(PartialResume.doneFile(dir, NetUtils.WIRE_CHUNK_BYTES));
+		assertTrue(PartialResume.scan(dir, object.length).whole(NetUtils.WIRE_CHUNK_BYTES), "the middle tile starts whole");
+		try (var out = PartialResume.writer(dir, object.length, 0)) {
+			out.write(object);
+		}
+		assertTrue(PartialResume.complete(dir, object.length));
+		Path assembled = directory.resolve("out");
+		assertEquals(sha1, PartialResume.assembleHashing(dir, assembled, object.length));
+		assertArrayEquals(object, Files.readAllBytes(assembled), "the tile after the skipped one must hold its own bytes");
 	}
 
 	@ParameterizedTest(name = "leading={0}")
 	@ValueSource(booleans = {false, true})
-	void aWriterDiscardsBytesOfATileSomebodyElseAlreadyNamed(boolean leading, @TempDir Path directory) throws Exception {
-		String sha1 = HashUtils.sha1("skip-" + leading);
-		Path dir = PartialResume.directory(directory, sha1);
+	void aWriterConsumesTheInputSliceOfATileSomebodyElseAlreadyFilled(boolean leading, @TempDir Path directory) throws Exception {
 		byte[] object = new byte[NetUtils.WIRE_CHUNK_BYTES + 50];
 		for (int i = 0; i < object.length; i++) object[i] = (byte) i;
+		Path dir = PartialResume.directory(directory, HashUtils.sha1(object));
 		Files.createDirectories(dir);
-		int namedOffset = leading ? 0 : NetUtils.WIRE_CHUNK_BYTES;
-		Files.write(PartialResume.sliceFile(dir, namedOffset), Arrays.copyOfRange(object, namedOffset, Math.min(object.length, namedOffset + NetUtils.WIRE_CHUNK_BYTES)));
+		long filler = leading ? 0 : NetUtils.WIRE_CHUNK_BYTES;
+		Files.write(PartialResume.dataFile(dir), object);
+		Files.createFile(PartialResume.doneFile(dir, filler));
 		try (var out = PartialResume.writer(dir, object.length, 0)) {
 			out.write(object);
 		}
@@ -380,11 +403,10 @@ class ObjectTransferTest {
 
 	@Test
 	void sequentialWriterFillsTilesFromAShortPrefix(@TempDir Path directory) throws Exception {
-		String sha1 = HashUtils.sha1("seq");
-		Path dir = PartialResume.directory(directory, sha1);
 		byte[] object = "hello-world-partial-resume-slices".getBytes(StandardCharsets.UTF_8);
+		Path dir = PartialResume.directory(directory, HashUtils.sha1(object));
 		Files.createDirectories(dir);
-		Files.write(PartialResume.sliceTemp(dir, 0), Arrays.copyOf(object, 5));
+		Files.write(PartialResume.dataFile(dir), Arrays.copyOf(object, 5));
 		try (var out = PartialResume.writer(dir, object.length, 5)) {
 			out.write(object, 5, object.length - 5);
 		}

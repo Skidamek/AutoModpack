@@ -293,6 +293,22 @@ class JoinSessionTest {
 	}
 
 	@Test
+	void aWaitingScreenFailureClosesTheUpdaterThatOwnsTheTransport() throws Exception {
+		SelectedModpackTarget current = installed("base");
+		SelectedModpackTarget next = client.next(current, Map.of(FILE, "next"));
+		ConnectionJsons.ConnectionInfo connection = connection("origin.example", "endpoint.example");
+		CountingTransport transport = new CountingTransport();
+		fetcher.reply(fetched(next, connection, secret(), transport));
+		prompts.throwOnWait = true;
+
+		JoinOutcome outcome = session.reconcile(connection, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
+
+		assertEquals(JoinOutcome.UPDATE_REQUIRED, outcome);
+		assertEquals(1, updaters.only().closes, "the updater is closed when the connecting screen cannot be left");
+		assertEquals(1, transport.closes, "closing the updater releases the taken transport");
+	}
+
+	@Test
 	void detachedPromptShowsOnEveryDetachedJoin() throws Exception {
 		SelectedModpackTarget target = installed("base");
 		storage.setDetached(PACK, true);
@@ -511,6 +527,7 @@ class JoinSessionTest {
 		@Override
 		public void close() {
 			closes++;
+			if (transport != null) transport.close();
 		}
 	}
 
@@ -534,6 +551,7 @@ class JoinSessionTest {
 		Runnable originRefused;
 		Runnable detachedContinue;
 		Runnable detachedSync;
+		boolean throwOnWait;
 		CountDownLatch multiplayerLatch = new CountDownLatch(1);
 		CountDownLatch failureLatch = new CountDownLatch(1);
 
@@ -555,6 +573,7 @@ class JoinSessionTest {
 			originRefused = null;
 			detachedContinue = null;
 			detachedSync = null;
+			throwOnWait = false;
 			multiplayerLatch = new CountDownLatch(1);
 			failureLatch = new CountDownLatch(1);
 		}
@@ -596,6 +615,7 @@ class JoinSessionTest {
 		@Override
 		public void waiting(Runnable onCancel) {
 			waits++;
+			if (throwOnWait) throw new IllegalStateException("waiting screen unavailable");
 		}
 
 		@Override

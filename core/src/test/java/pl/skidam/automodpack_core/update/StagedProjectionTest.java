@@ -7,10 +7,14 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -19,7 +23,10 @@ import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
+import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
+import pl.skidam.automodpack_core.storage.StoragePaths;
+import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
  * The staged swap: a complete tree is built beside the live one, two sibling renames adopt it, and every crash point
@@ -58,6 +65,90 @@ class StagedProjectionTest {
 			assertTrue(stage(storage, cache, NEW).flipped());
 			assertEquals(NEW, ProjectionTestFixtures.tree(storage));
 			assertFalse(StagedProjection.hasPending(storage.gameDirectory()));
+		}
+	}
+
+	@Test
+	void sharedStoreObjectsNamesEveryCasObjectTheTreeHardLinks() throws Exception {
+		ClientStorage storage = storage("shared-store-links");
+		Map<String, String> tree = Map.of("mods/alpha.jar", "alpha", "config/alpha.toml", "a = 1");
+		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
+			List<StagedProjection.Row> rows = ProjectionTestFixtures.rows(storage, tree);
+			assertTrue(new StagedProjection(storage, cache, null).stage(rows, StagedProjection.Hooks.NONE).flipped());
+			for (StagedProjection.Row row : rows) cache.overwriteCache(storage.activePath(row.path()), row.sha1());
+
+			List<Path> shared = StagedProjection.sharedStoreObjects(storage.activeDirectory(), new StagedProjection.StoreLinks(storage.objectsDirectory(), cache));
+
+			assertEquals(rows.stream().map(row -> storage.objectFile(row.sha1())).sorted().toList(), shared.stream().sorted().toList(),
+					"every projection row resolves to the store object it shares an inode with");
+		}
+	}
+
+	@Test
+	void recoveryWithoutARegisteredStoreDerivesTheStoreAndResealsSharedCasObjects() throws Exception {
+		ClientStorage storage = storage("boot-gate-seal");
+		Path game = storage.gameDirectory();
+		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
+			assertTrue(stage(storage, cache, OLD).flipped());
+			List<StagedProjection.Row> rows = ProjectionTestFixtures.rows(storage, OLD);
+			Path previous = storage.activePrevDirectory();
+			try (Stream<Path> live = Files.walk(storage.activeDirectory())) {
+				for (Path file : live.filter(Files::isRegularFile).toList()) {
+					Path link = previous.resolve(storage.activeDirectory().relativize(file).toString());
+					Files.createDirectories(link.getParent());
+					Files.createLink(link, file);
+				}
+			}
+			// Deleting a read-only name on NTFS clears the flag on the inode every CAS object shares with it.
+			for (StagedProjection.Row row : rows) ImmutableFiles.unprotect(storage.objectFile(row.sha1()));
+			StagedProjection.forgetStore(game);
+
+			boolean previousPolicy = StagedProjection.resealSharedObjectsOnDelete;
+			StagedProjection.resealSharedObjectsOnDelete = true;
+			try {
+				resolvingDataRoot(storage, () -> {
+					StagedProjection.StoreLinks store = StagedProjection.storeLinks(game);
+					assertNotNull(store, "the boot gate must derive the store before ClientStorage.open registers it");
+					assertEquals(storage.objectsDirectory(), store.objectsDirectory());
+					assertEquals(rows.stream().map(row -> storage.objectFile(row.sha1())).sorted().toList(),
+							StagedProjection.sharedStoreObjects(previous, store).stream().sorted().toList(), "the derived store names every shared CAS object");
+					assertTrue(StagedProjection.recover(game));
+					return null;
+				});
+			} finally {
+				StagedProjection.resealSharedObjectsOnDelete = previousPolicy;
+			}
+			assertFalse(Files.exists(previous));
+			for (StagedProjection.Row row : rows) assertTrue(ImmutableFiles.isProtected(storage.objectFile(row.sha1())), "the boot gate resealed " + row.path());
+		}
+	}
+
+	private static <T> T resolvingDataRoot(ClientStorage storage, Callable<T> action) throws Exception {
+		String previous = System.getProperty(StoragePaths.DATA_ROOT_PROPERTY);
+		System.setProperty(StoragePaths.DATA_ROOT_PROPERTY, storage.dataLocation().root().toString());
+		try {
+			return action.call();
+		} finally {
+			if (previous == null) System.clearProperty(StoragePaths.DATA_ROOT_PROPERTY);
+			else System.setProperty(StoragePaths.DATA_ROOT_PROPERTY, previous);
+		}
+	}
+
+	@Test
+	void matchesActiveRejectsStrayRedirectsInsideTheLiveTree() throws Exception {
+		ClientStorage storage = storage("matches-stray");
+		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
+			assertTrue(stage(storage, cache, OLD).flipped());
+			List<StagedProjection.Row> rows = ProjectionTestFixtures.rows(storage, OLD);
+			assertTrue(StagedProjection.matchesActive(storage, rows, cache));
+			Path outside = Files.writeString(temporaryDirectory.resolve("outside.jar"), "outside", StandardCharsets.UTF_8);
+			Path strayLink = storage.activeDirectory().resolve("mods/stray.jar");
+			Files.createSymbolicLink(strayLink, outside);
+			assertFalse(StagedProjection.matchesActive(storage, rows, cache), "a stray symlink is not the target tree");
+			Files.delete(strayLink);
+			Path outsideDirectory = Files.createDirectories(temporaryDirectory.resolve("outside-directory"));
+			Files.createSymbolicLink(storage.activeDirectory().resolve("mods/stray-directory"), outsideDirectory);
+			assertFalse(StagedProjection.matchesActive(storage, rows, cache), "a stray directory link is not the target tree");
 		}
 	}
 
@@ -245,8 +336,101 @@ class StagedProjectionTest {
 		}
 	}
 
+	// ---- cross-volume reuse and parallel placement ----
+
+	@Test
+	void anUnchangedFileIsReusedByHardLinkFromTheLiveTreeWhenCasCannotLink() throws Exception {
+		ClientStorage storage = storage("reuse-live");
+		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
+			Map<String, String> first = Map.of("mods/keep.jar", "keep", "mods/change.jar", "one");
+			Map<String, String> second = Map.of("mods/keep.jar", "keep", "mods/change.jar", "two");
+			byte[] keepBytes = "keep".getBytes(StandardCharsets.UTF_8);
+			assertTrue(stage(storage, cache, first).flipped());
+			// Give the live file its own inode, as a cross-volume store does: the CAS object is not its source.
+			Path keep = storage.activePath("mods/keep.jar");
+			ImmutableFiles.unprotect(keep);
+			Files.delete(keep);
+			Files.write(keep, keepBytes);
+			ImmutableFiles.protect(keep);
+			FileCache.StatSnapshot live = FileCache.statSnapshot(keep);
+			assertNotNull(live.fileKey(), "this filesystem reports no file key");
+			assertFalse(FileIntegrity.sameInode(keep, storage.objectFile(HashUtils.sha1(keepBytes))), "the live file must be a distinct inode");
+			String changedKey = FileCache.statSnapshot(storage.activePath("mods/change.jar")).fileKey();
+
+			assertTrue(stageAcrossVolumes(storage, cache, second).flipped());
+
+			Path stagedKeep = storage.activePath("mods/keep.jar");
+			Path stagedChange = storage.activePath("mods/change.jar");
+			assertEquals("keep", Files.readString(stagedKeep));
+			assertEquals("two", Files.readString(stagedChange));
+			assertEquals(live.fileKey(), FileCache.statSnapshot(stagedKeep).fileKey(), "the unchanged file reuses the live inode");
+			assertFalse(FileIntegrity.sameInode(stagedKeep, storage.objectFile(HashUtils.sha1(keepBytes))), "the live file, not the CAS object, is the linked source");
+			assertNotEquals(changedKey, FileCache.statSnapshot(stagedChange).fileKey(), "the changed file comes from CAS, not the live tree");
+		}
+	}
+
+	@Test
+	void aCorruptLiveFileIsNeverReusedWhenCasCannotLink() throws Exception {
+		ClientStorage storage = storage("reuse-corrupt");
+		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
+			Map<String, String> first = Map.of("mods/keep.jar", "keep", "mods/change.jar", "one");
+			Map<String, String> second = Map.of("mods/keep.jar", "keep", "mods/change.jar", "two");
+			assertTrue(stage(storage, cache, first).flipped());
+			Path keep = storage.activePath("mods/keep.jar");
+			// Same size and same path, different file: size and the name alone must never prove the content.
+			ImmutableFiles.unprotect(keep);
+			Files.delete(keep);
+			Files.write(keep, "KEEP".getBytes(StandardCharsets.UTF_8));
+			String corruptKey = FileCache.statSnapshot(keep).fileKey();
+
+			assertTrue(stageAcrossVolumes(storage, cache, second).flipped());
+
+			Path stagedKeep = storage.activePath("mods/keep.jar");
+			assertEquals("keep", Files.readString(stagedKeep));
+			assertNotEquals(corruptKey, FileCache.statSnapshot(stagedKeep).fileKey(), "a corrupt live file is replaced from CAS, never reused");
+		}
+	}
+
+	@Test
+	void stagingManyRowsPlacesEveryRowOnceAndConverges() throws Exception {
+		ClientStorage storage = storage("parallel");
+		Map<String, String> files = new LinkedHashMap<>();
+		for (int index = 0; index < 12; index++) files.put("mods/part-" + index + ".jar", "payload-" + index);
+		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
+			AtomicInteger writes = new AtomicInteger();
+			StagedProjection.StageResult result = new StagedProjection(storage, cache, null).stage(ProjectionTestFixtures.rows(storage, files),
+					new StagedProjection.Hooks() {
+						@Override
+						public void beforeWrite(Path target) {
+							writes.incrementAndGet();
+						}
+					}, (source, destination) -> Files.move(source, destination, StandardCopyOption.ATOMIC_MOVE), withoutCasLinks(storage));
+			assertTrue(result.flipped());
+			assertEquals(files.size(), writes.get());
+			assertEquals(files, ProjectionTestFixtures.tree(storage));
+		}
+	}
+
 	private static StagedProjection.StageResult stage(ClientStorage storage, FileCache cache, Map<String, String> files) throws Exception {
 		return new StagedProjection(storage, cache, null).stage(ProjectionTestFixtures.rows(storage, files), StagedProjection.Hooks.NONE);
+	}
+
+	private static StagedProjection.StageResult stageAcrossVolumes(ClientStorage storage, FileCache cache, Map<String, String> files) throws Exception {
+		return new StagedProjection(storage, cache, null).stage(ProjectionTestFixtures.rows(storage, files), StagedProjection.Hooks.NONE,
+				(source, destination) -> Files.move(source, destination, StandardCopyOption.ATOMIC_MOVE), withoutCasLinks(storage));
+	}
+
+	/** A CAS on another volume: every hard link out of the object store is refused, exactly as a cross-device link is. */
+	private static StagedProjection.Linker withoutCasLinks(ClientStorage storage) {
+		return (link, source) -> {
+			if (source.startsWith(storage.objectsDirectory())) return false;
+			try {
+				Files.createLink(link, source);
+				return true;
+			} catch (FileSystemException | UnsupportedOperationException refused) {
+				return false;
+			}
+		};
 	}
 
 	/** Stages the tree completely but refuses the swap, leaving {@code active.next/} for the next boot. */

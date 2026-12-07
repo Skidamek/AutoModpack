@@ -11,6 +11,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -31,14 +32,26 @@ public final class OneCrl {
 	static final String SOURCE_URL = "https://firefox.settings.services.mozilla.com/v1/buckets/security-state/collections/onecrl/records?_limit=" + FETCH_PAGE_LIMIT;
 	private static final String SNAPSHOT_RESOURCE = "/onecrl.json.zst";
 	private static final AtomicBoolean WARNED = new AtomicBoolean();
+	private static final AtomicLong GENERATION = new AtomicLong();
 
 	private OneCrl() {}
 
 	/** Overlays the cached Mozilla feed on the snapshot, refetching it when it is stale. The snapshot already blocks without it. */
 	public static void startRefresh() {
 		FetchCache.shared().get(List.of(SOURCE_URL), OneCrl::parseMozilla, Duration.ofMinutes(2)).thenAccept(feed -> {
-			if (feed != null) Trust.feed(feed.issuerSerial(), feed.spkiHex());
+			if (feed != null) applyFeed(feed.issuerSerial(), feed.spkiHex());
 		});
+	}
+
+	/** Applies one blocked-set overlay and advances {@link #generation()}; the trust boundary advances with every overlay. */
+	public static void applyFeed(Set<String> issuerSerial, Set<String> spkiHex) {
+		Trust.feed(issuerSerial, spkiHex);
+		GENERATION.incrementAndGet();
+	}
+
+	/** Monotonic counter of blocked-set updates since launch; a zero value is the bundled floor before any overlay. */
+	public static long generation() {
+		return GENERATION.get();
 	}
 
 	/** The enabled records of a Mozilla feed; null for a feed that is empty or fills the page limit, which may be truncated. */

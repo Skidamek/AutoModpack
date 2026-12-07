@@ -147,14 +147,18 @@ public final class JoinSession {
 		Runnable syncModpack = () -> {
 			if (!claimed.compareAndSet(false, true)) return;
 			PackSession.executor().execute(() -> {
-				if (versionSync != null && versionSync.get()) {
-					answered.complete(JoinOutcome.UPDATE_REQUIRED);
-					return;
+				try {
+					if (versionSync != null && versionSync.get()) {
+						answered.complete(JoinOutcome.UPDATE_REQUIRED);
+						return;
+					}
+					fetchAndReconcile(attempt, connectionInfo, secret, Resumed.LIVE).whenComplete((outcome, error) -> {
+						if (error == null) answered.complete(outcome);
+						else answered.completeExceptionally(error);
+					});
+				} catch (Throwable error) {
+					answered.completeExceptionally(error);
 				}
-				fetchAndReconcile(attempt, connectionInfo, secret, Resumed.LIVE).whenComplete((outcome, error) -> {
-					if (error == null) answered.complete(outcome);
-					else answered.completeExceptionally(error);
-				});
 			});
 		};
 		Runnable joinWithout = () -> {
@@ -380,7 +384,13 @@ public final class JoinSession {
 		}
 		if (!alreadyDisconnected) {
 			LOGGER.info("Modpack update required; leaving the connecting screen");
-			leaveConnecting(attempt, updater);
+			try {
+				leaveConnecting(attempt, updater);
+			} catch (RuntimeException | Error e) {
+				// The updater already owns the taken transport, so failing to leave the screen must not leak it.
+				updater.close();
+				throw e;
+			}
 		}
 		updater.processModpackUpdate(true);
 		return JoinOutcome.UPDATE_REQUIRED;
@@ -408,9 +418,9 @@ public final class JoinSession {
 			if (!claimed.compareAndSet(false, true)) return;
 			PackSession.executor().execute(() -> {
 				LOGGER.info("Attaching the detached modpack {} to the server head", selectedTarget.manifest().modpackId());
+				JoinUpdater updater = null;
 				try {
 					PackTransport transport = fetched.takeTransport();
-					JoinUpdater updater;
 					try {
 						updater = updaters.create(selectedTarget, fetched.connection(), transport);
 					} catch (RuntimeException | Error e) {
@@ -421,6 +431,8 @@ public final class JoinSession {
 					updater.attachAndSync();
 					answered.complete(JoinOutcome.UPDATE_REQUIRED);
 				} catch (Exception e) {
+					// Both the updater and the fetched route are closed: once the transport was taken, fetched.close cannot release it.
+					if (updater != null) updater.close();
 					fetched.close();
 					presentFailure(attempt, e, "automodpack.error.update", FailureCategory.UPDATE);
 					answered.complete(JoinOutcome.UPDATE_REQUIRED);

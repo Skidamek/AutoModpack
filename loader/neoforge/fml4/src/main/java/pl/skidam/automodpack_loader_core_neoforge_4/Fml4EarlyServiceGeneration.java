@@ -1,6 +1,5 @@
 package pl.skidam.automodpack_loader_core_neoforge_4;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
@@ -88,7 +87,7 @@ final class Fml4EarlyServiceGeneration {
 	}
 
 	static final EarlyServiceProfile PROFILE = new EarlyServiceProfile(TRANSFORMATION_SERVICE, resolvedHandledServices(), ACTIVELY_RUN_SERVICES, HANDLEABLE_SERVICES,
-			"FML Early Services", fs -> Files.exists(fs.getPath("META-INF/neoforge.mods.toml")), facts -> true, Fml4EarlyServiceGeneration::skipGameBridge);
+			"FML Early Services", zip -> zip.getEntry("META-INF/neoforge.mods.toml") != null, facts -> true, Fml4EarlyServiceGeneration::skipGameBridge);
 
 	private static boolean skipGameBridge(Path jar) {
 		// A standalone coremod that is itself a mod (root neoforge.mods.toml) was added to the

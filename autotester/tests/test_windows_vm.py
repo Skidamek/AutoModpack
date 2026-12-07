@@ -9,6 +9,7 @@ from pathlib import Path
 
 from automodpack_autotester.windows_agent import GuestAgentState
 from automodpack_autotester.windows_qemu import WindowsVmConfig, build_qemu_argv
+from automodpack_autotester.windows_session import SharedVmSession
 from automodpack_autotester.windows_vm import WindowsVmProvider
 
 
@@ -83,3 +84,26 @@ def test_qemu_argv_uses_kvm_snapshot_and_ephemeral_overlay(tmp_path: Path):
     assert provider.capabilities.native_windows_ntfs is True
     assert provider.capabilities.os_family == "windows"
     assert provider.capabilities.rendered_ui is False
+
+
+def test_prepared_targets_belong_to_one_vm_session(tmp_path: Path):
+    cfg = WindowsVmConfig(
+        vm_dir=tmp_path,
+        golden_disk=tmp_path / "windows-golden.qcow2",
+        memory="6G",
+        cpus=6,
+        machine="pc",
+        disk_interface="ide",
+        nic="e1000e",
+        tpm=True,
+        snapshot_name="ready",
+        guest_agent_port=19450,
+    )
+    first = SharedVmSession(cfg)
+    second = SharedVmSession(cfg)
+
+    assert first.target_prepared("26.1-fabric") is False
+    first.mark_target_prepared("26.1-fabric")
+
+    assert first.target_prepared("26.1-fabric") is True
+    assert second.target_prepared("26.1-fabric") is False

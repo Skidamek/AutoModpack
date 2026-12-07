@@ -14,6 +14,7 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.init.Common;
+import pl.skidam.automodpack_core.client.PackWorkspace;
 import pl.skidam.automodpack_core.host.HostCommands;
 import pl.skidam.automodpack_core.host.HostSource;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
@@ -85,7 +86,7 @@ public final class HostingScreen extends VersionedScreen {
 		loading = true;
 		rebuild();
 		task(() -> {
-			controller.setRelayed(modpackId, allow);
+			controller.workspace().setRelayed(modpackId, allow);
 			Common.refreshClientHost();
 			return read();
 		}, this::loaded, this::fail);
@@ -138,7 +139,7 @@ public final class HostingScreen extends VersionedScreen {
 
 	private HostingState read() throws Exception {
 		HostCommands.Overview loaded = HostCommands.readOverview(GameDirectory.current());
-		InstalledModpackController.RelayState relay = controller.relayState();
+		PackWorkspace.RelayState relay = controller.workspace().relayState();
 		return new HostingState(loaded, relay.modpackId(), relay.relayed());
 	}
 

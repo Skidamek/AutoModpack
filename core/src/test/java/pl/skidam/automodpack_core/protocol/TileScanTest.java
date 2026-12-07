@@ -18,59 +18,74 @@ import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.fs.DurableFiles;
 
-/** Pin the one-listing tile scan against the per-tile coverage rule. */
+/** Pin the one-listing tile scan against the data-file, commit-marker, and frontier rules, and its read-only contract. */
 class TileScanTest {
 
 	@Test
-	void scanAgreesWithThePerTileRuleOnRandomLayouts(@TempDir Path root) throws Exception {
+	void scanAgreesWithTheCommitRulesOnRandomLayouts(@TempDir Path root) throws Exception {
 		for (int seed = 0; seed < 40; seed++) {
 			Random random = new Random(seed);
 			int tileCount = 1 + random.nextInt(5);
 			long fileSize = (tileCount - 1) * (long) NetUtils.WIRE_CHUNK_BYTES + 1 + random.nextInt(NetUtils.WIRE_CHUNK_BYTES);
 			Path directory = root.resolve("seed-" + seed);
 			Files.createDirectories(directory);
+			long tileZero = Math.min(NetUtils.WIRE_CHUNK_BYTES, fileSize);
+			// The one data file: absent, filling tile 0, exactly tile 0, or grown past it by a higher tile's bytes.
+			long dataLength = switch (random.nextInt(5)) {
+				case 0 -> -1;
+				case 1 -> random.nextInt((int) tileZero + 1);
+				case 2 -> tileZero;
+				case 3 -> fileSize;
+				default -> fileSize + random.nextInt(5 * (int) NetUtils.WIRE_CHUNK_BYTES);
+			};
+			if (dataLength >= 0) setLength(PartialResume.dataFile(directory), dataLength);
+			// Nothing a writer emits lands past the object, so scan reports the excess as absent without touching the file.
+			long observedData = dataLength > fileSize ? fileSize : dataLength;
 			long[] present = new long[tileCount];
-			List<Path> discarded = new ArrayList<>();
+			List<Path> markers = new ArrayList<>();
 			List<Path> ignored = new ArrayList<>();
 			for (int index = 0; index < tileCount; index++) {
 				long start = index * (long) NetUtils.WIRE_CHUNK_BYTES;
 				long expected = Math.min(NetUtils.WIRE_CHUNK_BYTES, fileSize - start);
-				switch (random.nextInt(7)) {
+				long available = observedData < 0 ? 0 : Math.max(0, observedData - start);
+				boolean committed = false;
+				long frontier = 0;
+				switch (random.nextInt(index == 0 ? 4 : 5)) {
 					case 0 -> {
 					}
 					case 1 -> {
-						setLength(PartialResume.sliceFile(directory, start), expected);
-						present[index] = expected;
+						Path marker = PartialResume.doneFile(directory, start);
+						Files.createFile(marker);
+						markers.add(marker);
+						committed = true;
 					}
 					case 2 -> {
-						Path wrong = PartialResume.sliceFile(directory, start);
-						setLength(wrong, expected - 1);
-						discarded.add(wrong);
+						frontier = 1 + random.nextInt((int) expected);
+						Path marker = PartialResume.progressFile(directory, start);
+						Files.writeString(marker, Long.toString(frontier));
+						markers.add(marker);
 					}
 					case 3 -> {
-						long size = random.nextInt((int) expected + 1);
-						setLength(PartialResume.sliceTemp(directory, start), size);
-						present[index] = Math.min(size, expected - 1);
-					}
-					case 4 -> {
-						setLength(PartialResume.sliceFile(directory, start), expected);
-						setLength(PartialResume.sliceTemp(directory, start), random.nextInt((int) expected + 1));
-						present[index] = expected;
-					}
-					case 5 -> {
-						Path hostTemp = PartialResume.sliceHostTemp(directory, start);
-						setLength(hostTemp, expected);
-						ignored.add(hostTemp);
-					}
-					default -> {
 						Path held = directory.resolve(".held." + UUID.randomUUID() + ".obj");
 						setLength(held, expected);
 						ignored.add(held);
 					}
+					default -> {
+						Path stray = directory.resolve("stray" + index);
+						setLength(stray, 12);
+						ignored.add(stray);
+					}
 				}
+				long expectedPresent = present[index];
+				if (committed && observedData >= start + expected) expectedPresent = expected;
+				// A marker without bytes behind it, or a frontier past the data file, claims nothing.
+				if (expectedPresent < expected && frontier > 0) expectedPresent = Math.max(expectedPresent, Math.min(frontier, Math.min(available, expected - 1)));
+				// Below one tile the data file is tile 0's own slice file, so its length is exactly how many bytes it holds.
+				if (index == 0 && observedData >= 0 && observedData <= expected) expectedPresent = Math.max(expectedPresent, observedData);
+				present[index] = expectedPresent;
 			}
 			setLength(directory.resolve("0007"), 12);
-			setLength(directory.resolve("5" + DurableFiles.TEMPORARY_SUFFIX), 7);
+			setLength(directory.resolve(".held." + UUID.randomUUID() + ".obj"), 7);
 
 			PartialResume.Tiles tiles = PartialResume.scan(directory, fileSize);
 			long firstMissing = fileSize;
@@ -112,9 +127,36 @@ class TileScanTest {
 				}
 				assertEquals(expectedStop, tiles.stopBefore(start), "stop before tile " + index + " in seed " + seed);
 			}
-			for (Path path : discarded) assertFalse(Files.exists(path), "a wrong-size final name is discarded: " + path);
-			for (Path path : ignored) assertTrue(Files.exists(path), "a name that is not a tile is left alone: " + path);
+			// A scan is read-only: it never deletes, truncates, or trims a single byte of the directory.
+			if (dataLength >= 0) assertEquals(dataLength, Files.size(PartialResume.dataFile(directory)), "scan must not touch the data file in seed " + seed);
+			for (Path marker : markers) assertTrue(Files.exists(marker), "scan must not remove a marker in seed " + seed + ": " + marker);
+			for (Path path : ignored) assertTrue(Files.exists(path), "scan must not touch a name that is not a tile: " + path);
 		}
+	}
+
+	@Test
+	void aLegacyPerTileLayoutIsSetAsideInsteadOfMutated(@TempDir Path root) throws Exception {
+		Path tempDirectory = PartialResume.directory(root, "a".repeat(40));
+		Files.createDirectories(tempDirectory);
+		Path temp = tempDirectory.resolve("0" + DurableFiles.TEMPORARY_SUFFIX);
+		Files.write(temp, new byte[125]);
+
+		PartialResume.Tiles tiles = PartialResume.scan(tempDirectory, 100);
+		assertEquals(0, tiles.nextByte(), "a legacy artifact is never progress");
+		assertFalse(Files.exists(tempDirectory), "the legacy directory is moved aside, not truncated in place");
+		List<Path> asides = new ArrayList<>();
+		try (var entries = Files.newDirectoryStream(root, "a".repeat(40) + DurableFiles.CORRUPT_ASIDE_MARKER + "*")) {
+			for (Path entry : entries) asides.add(entry);
+		}
+		assertEquals(1, asides.size(), "the legacy directory survives as one evidence entry");
+		assertEquals(125, Files.size(asides.get(0).resolve("0" + DurableFiles.TEMPORARY_SUFFIX)), "the aside keeps the old bytes untouched");
+
+		Path legacySlice = PartialResume.directory(root, "b".repeat(40));
+		Files.createDirectories(legacySlice);
+		Path slice = PartialResume.sliceFile(legacySlice, NetUtils.WIRE_CHUNK_BYTES);
+		Files.write(slice, new byte[16]);
+		assertEquals(0, PartialResume.scan(legacySlice, 2L * NetUtils.WIRE_CHUNK_BYTES).nextByte(), "an old per-tile slice is not read either");
+		assertFalse(Files.exists(legacySlice), "the old slice directory is set aside too");
 	}
 
 	@Test

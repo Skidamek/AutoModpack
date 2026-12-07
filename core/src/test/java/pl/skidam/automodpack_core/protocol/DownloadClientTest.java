@@ -60,6 +60,18 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 /** The TLS download client, its trust ladder, the deferred-decision handoff, and the lane pool bounds. */
 class DownloadClientTest {
 
+	// RSA key generation dominates every trust test that only needs a certificate, so the class mints its keys once.
+	private static final KeyPair SHARED_KEY_PAIR = generateKeyPair();
+	private static final KeyPair SHARED_CA_KEY_PAIR = generateKeyPair();
+
+	private static KeyPair generateKeyPair() {
+		try {
+			return NetUtils.generateKeyPair();
+		} catch (Exception e) {
+			throw new ExceptionInInitializerError(e);
+		}
+	}
+
 	@BeforeAll
 	static void startTrust() {
 		Trust.start();
@@ -94,8 +106,8 @@ class DownloadClientTest {
 
 	@Test
 	void pinsPassDeferAndNothingRecovers() throws Exception {
-		X509Certificate accepted = NetUtils.selfSign(NetUtils.generateKeyPair());
-		X509Certificate changed = NetUtils.selfSign(NetUtils.generateKeyPair());
+		X509Certificate accepted = NetUtils.selfSign(SHARED_KEY_PAIR);
+		X509Certificate changed = NetUtils.selfSign(SHARED_KEY_PAIR);
 		String fingerprint = NetUtils.getFingerprint(accepted);
 		var configuredTrust = new CustomizableTrustManager.SessionTrust("origin.example:25565", fingerprint);
 		var configuredManager = new CustomizableTrustManager(configuredTrust, null);
@@ -120,10 +132,10 @@ class DownloadClientTest {
 
 	@Test
 	void theOriginCaStepAsksTheTypedNameOfTheLeaf() throws Exception {
-		KeyPair caKeys = NetUtils.generateKeyPair();
+		KeyPair caKeys = SHARED_CA_KEY_PAIR;
 		X500Principal caName = new X500Principal("CN=Origin CA");
 		X509Certificate ca = mint(caName, caKeys.getPublic(), caName, caKeys.getPrivate(), true, List.of());
-		KeyPair leafKeys = NetUtils.generateKeyPair();
+		KeyPair leafKeys = SHARED_KEY_PAIR;
 		X500Principal leafName = new X500Principal("CN=pack.example.com");
 		X509Certificate covering = mint(leafName, leafKeys.getPublic(), caName, caKeys.getPrivate(), false, List.<Object[]>of(new Object[]{GeneralName.dNSName, "pack.example.com"}));
 		X509Certificate wildcard = mint(leafName, leafKeys.getPublic(), caName, caKeys.getPrivate(), false, List.<Object[]>of(new Object[]{GeneralName.dNSName, "*.example.com"}));
@@ -149,10 +161,10 @@ class DownloadClientTest {
 
 	@Test
 	void aCaChainDefersCleanlyAndASelfSignedOneCarriesItsFailure() throws Exception {
-		KeyPair caKeys = NetUtils.generateKeyPair();
+		KeyPair caKeys = SHARED_CA_KEY_PAIR;
 		X500Principal caName = new X500Principal("CN=Origin CA");
 		X509Certificate ca = mint(caName, caKeys.getPublic(), caName, caKeys.getPrivate(), true, List.of());
-		KeyPair leafKeys = NetUtils.generateKeyPair();
+		KeyPair leafKeys = SHARED_KEY_PAIR;
 		X509Certificate leaf = mint(new X500Principal("CN=pack.example.com"), leafKeys.getPublic(), caName, caKeys.getPrivate(), false,
 				List.<Object[]>of(new Object[]{GeneralName.dNSName, "pack.example.com"}));
 		KeyStore store = KeyStore.getInstance(KeyStore.getDefaultType());
@@ -163,7 +175,7 @@ class DownloadClientTest {
 		manager.checkServerTrusted(new X509Certificate[]{leaf, ca}, "RSA");
 		assertNull(manager.getDeferredFailure(null));
 		assertSame(leaf, manager.getDeferredCertificate(null));
-		X509Certificate selfSigned = NetUtils.selfSign(NetUtils.generateKeyPair());
+		X509Certificate selfSigned = NetUtils.selfSign(SHARED_KEY_PAIR);
 		manager.checkServerTrusted(new X509Certificate[]{selfSigned}, "RSA");
 		assertNotNull(manager.getDeferredFailure(null));
 	}
@@ -202,7 +214,7 @@ class DownloadClientTest {
 
 	@Test
 	void expiredSelfSignedCertificateCanStillBeAcceptedByThePlayer(@TempDir Path directory) throws Exception {
-		KeyPair keyPair = NetUtils.generateKeyPair();
+		KeyPair keyPair = SHARED_KEY_PAIR;
 		X500Name name = new X500Name("CN=Expired AutoModpack Certificate");
 		X509Certificate expired = issueCertificate(name, name, null, keyPair, keyPair, Instant.now().minusSeconds(7200), Instant.now().minusSeconds(3600));
 		CompletableFuture<Boolean> decision = new CompletableFuture<>();
@@ -231,11 +243,14 @@ class DownloadClientTest {
 	@Test
 	void trustWaitStaysSilentAndTheParkedLaneSurvivesConfiguration(@TempDir Path directory) throws Exception {
 		CompletableFuture<Boolean> decision = new CompletableFuture<>();
+		CountDownLatch parked = new CountDownLatch(1);
 		try (TlsPeer peer = new TlsPeer(request -> TlsPeer.Response.ok(new byte[0]))) {
 			peer.probeFirstApplicationByte();
-			CompletableFuture<DownloadClient> clientFuture = DownloadClient.createAsync(peer.connectionInfo(), null, ignored -> decision);
-			long deadline = System.currentTimeMillis() + 500;
-			while (System.currentTimeMillis() < deadline) Thread.sleep(20);
+			CompletableFuture<DownloadClient> clientFuture = DownloadClient.createAsync(peer.connectionInfo(), null, ignored -> {
+				parked.countDown();
+				return decision;
+			});
+			assertTrue(parked.await(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS), "the candidate must park on the player's decision");
 			// The parked candidate asks the peer nothing: its certificate is the one still being judged.
 			assertEquals(0, peer.requests.stream().filter(path -> path.equals("/head")).count(), "the parked candidate must stay silent while the player decides");
 			assertTrue(peer.requests.isEmpty(), "the parked candidate must send no request while the player decides");

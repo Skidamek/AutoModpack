@@ -1,7 +1,5 @@
 package pl.skidam.automodpack_core.client;
 
-import static pl.skidam.automodpack_core.client.RoutePolicy.HOST_DOMAIN;
-
 import java.net.URI;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -21,6 +19,8 @@ public class QueuedDownload {
 		PLATFORM, HOST
 	}
 
+	// attempts, sources, domainFailures and partialFile are owned by the one worker processing the task, then published to the queue under the manager monitor.
+	// route, activeDomain, activeSource and attemptControl are volatile because the monitor reads them while that worker runs.
 	public final String sha1;
 	public final String name;
 	public final List<DownloadSource> sources;
@@ -58,30 +58,12 @@ public class QueuedDownload {
 	}
 
 	/** The host a source URL names, or the whole URL when it names none - two such sources stay two domains instead of one silent bucket. */
-	public static String hostOf(String url) {
+	static String hostOf(String url) {
 		try {
 			String host = URI.create(url).getHost();
 			return host != null ? host : url;
 		} catch (IllegalArgumentException unparseable) {
 			return url;
 		}
-	}
-
-	/** The domain this attempt's bytes and backlog belong to: dispatch fixes it, and the burned-budget fallback moves it to the host. */
-	public String bookedDomain() {
-		return route == Route.HOST ? HOST_DOMAIN : activeDomain;
-	}
-
-	/** Whether the host wire can still serve this task; the caller still owns the transport check. */
-	boolean hostRouteAvailable() {
-		if (domainFailures.getOrDefault(HOST_DOMAIN, 0) >= DownloadManager.MAX_DOWNLOAD_ATTEMPTS) return false;
-		// A task with no explicit host source falls back to the host wire once every platform domain has burned its budget.
-		return sources.isEmpty() || domains.contains(HOST_DOMAIN) || !platformRouteAvailable();
-	}
-
-	/** Whether any platform source still has attempt budget. */
-	boolean platformRouteAvailable() {
-		for (String domain : domains) if (!HOST_DOMAIN.equals(domain) && domainFailures.getOrDefault(domain, 0) < DownloadManager.MAX_DOWNLOAD_ATTEMPTS) return true;
-		return false;
 	}
 }

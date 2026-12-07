@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -435,11 +434,8 @@ public final class OfflineRepair {
 	}
 
 	private static Object fileKey(Path file) throws IOException {
-		try {
-			return Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).fileKey();
-		} catch (UnsupportedOperationException e) {
-			return null;
-		}
+		// The same stat the cache trusts: on Windows the native read supplies the file key that hardlink twins share.
+		return FileCache.statSnapshot(file).fileKey();
 	}
 
 	private void assertPinned(Request request) throws IOException {

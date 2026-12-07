@@ -50,6 +50,13 @@ import pl.skidam.automodpack_core.utils.WorkStatus;
 
 /** The one observation-to-plan pipeline and transaction build shared by update, switch, rollback, replan, and boot recovery. */
 final class ApplyPlan {
+	/** The engine's acquisition seam; boot recovery plans without one because it never acquires. */
+	interface Acquisition {
+		void acquire(ClientGenerationDiff.ObjectCensus objects, FileCache cache, boolean playerFacing) throws Exception;
+
+		void awaitSourceLookup() throws InterruptedException;
+	}
+
 	/** The built plan plus the observed state and ownership proofs the commit needs; {@code installed}/{@code logicalConfig} are the review's inputs. */
 	record PreparedPlan(UpdatePlan plan, Map<FileKey, FileState> originalFiles, Map<String, FileState> unownedLocalMods, String overlayDigest, PlannedAgainst plannedAgainst,
 			ModpackJsons.ModpackContentFields installed, ClientConfigJsons.ClientConfigFieldsV3 logicalConfig) {
@@ -74,13 +81,13 @@ final class ApplyPlan {
 	private final ClientStorage storage;
 	final ModpackLoaderService loader;
 	private final String loaderType;
-	private final UpdateSession session;
+	private final Acquisition acquisition;
 
-	ApplyPlan(ClientStorage storage, ModpackLoaderService loader, String loaderType, UpdateSession session) {
+	ApplyPlan(ClientStorage storage, ModpackLoaderService loader, String loaderType, Acquisition acquisition) {
 		this.storage = Objects.requireNonNull(storage, "storage");
 		this.loader = Objects.requireNonNull(loader, "loader");
 		this.loaderType = Objects.requireNonNull(loaderType, "loaderType");
-		this.session = session;
+		this.acquisition = acquisition;
 	}
 
 	PreparedPlan observe(SelectedModpackTarget target, ExistingMods localMods, boolean acquire, boolean playerFacing, BiPredicate<String, String> launcherVersionKnown)
@@ -88,9 +95,9 @@ final class ApplyPlan {
 		FileCache cache = storage.identity().files;
 		ClientGenerationDiff.Result observed = ClientGenerationInventory.plan(storage, target, storage.clientConfig().current());
 		if (acquire) {
-			session.acquire(observed.objects(), cache, playerFacing);
+			Objects.requireNonNull(acquisition, "acquisition").acquire(observed.objects(), cache, playerFacing);
 			// A review presented to the player must not have its unverified verdict flipped by a late platform lookup; the preload path never waits on platform APIs.
-			if (playerFacing) session.awaitSourceLookup();
+			if (playerFacing) acquisition.awaitSourceLookup();
 		}
 		observed = ClientGenerationDiff.reconcile(storage, observed);
 		observed = ClientGenerationDiff.afterAcquisition(storage, observed, loader);

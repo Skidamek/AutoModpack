@@ -19,8 +19,6 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
-/*? if >=1.20.4 {*/
-/*?}*/
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.components.events.GuiEventListener;
@@ -228,7 +226,7 @@ public class VersionedScreen extends Screen {
 		/*// Pending screen text must rasterize before the menu panel fills, or the later batch flush paints the panel under it.
 		Minecraft.getInstance().renderBuffers().bufferSource().endBatch();
 		*//*?}*/
-		for (DropdownWidget dropdown : dropdowns) dropdown.renderMenu(matrices.getContext(), mouseX, mouseY, delta);
+		for (DropdownWidget dropdown : dropdowns) dropdown.renderMenu(matrices, mouseX, mouseY, delta);
 	}
 
 	/*? if >= 1.21.9 {*/

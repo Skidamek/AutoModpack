@@ -34,6 +34,9 @@ import pl.skidam.automodpack.networking.content.LoginResponsePayload;
 public class ServerLoginNetworkAddon {
 	private static final Logger LOGGER = LogManager.getLogger(ServerLoginNetworkAddon.class);
 
+	// Tripwire, not a UX limit: 10 minutes at 20 TPS is far past any real human reading an
+	// offer/fingerprint/group prompt, but caps dead or malicious clients holding a login slot.
+	private static final int QUERY_TIMEOUT_TICKS = 12_000;
 
 	private final ServerLoginPacketListenerImpl handler;
 	private final Connection connection;
@@ -42,6 +45,10 @@ public class ServerLoginNetworkAddon {
 	private final Map<Integer, LoginChannel> channels = new ConcurrentHashMap<>();
 	private final AtomicInteger processingCount = new AtomicInteger(0);
 	private boolean firstTick = true;
+	private int waitingTicks;
+	private boolean timedOut;
+	// Fail closed: once a failed check or the tripwire disconnects this login, no later tick may finalize it.
+	private volatile boolean disconnected;
 
 	public ServerLoginNetworkAddon(ServerLoginPacketListenerImpl serverLoginNetworkHandler) {
 		this.handler = serverLoginNetworkHandler;
@@ -51,6 +58,9 @@ public class ServerLoginNetworkAddon {
 
 	// Returns true if we should move to another login stage
 	public boolean queryTick() {
+		// A disconnected login never advances, even after the failed future has left the queue below.
+		if (this.disconnected) return false;
+
 		// Don't send automodpack packets on singleplayer world connect.
 		if (this.connection.isMemoryConnection()) return true;
 
@@ -73,15 +83,31 @@ public class ServerLoginNetworkAddon {
 				// Fail closed: a failed synchronizer means the modpack check never produced its verdict,
 				// so this login must not finalize without it.
 				LOGGER.error("A login synchronizer failed; disconnecting instead of proceeding without its result", e);
-				Component reason = VersionedText.literal("[AutoModpack] The modpack login check failed on the server. Ask the administrator to check the server log.");
-				this.connection.send(new ClientboundLoginDisconnectPacket(reason));
-				this.connection.disconnect(reason);
+				disconnect(VersionedText.literal("[AutoModpack] The modpack login check failed on the server. Ask the administrator to check the server log."));
 			}
 
 			return true;
 		});
 
-		return this.processingCount.get() == 0 && this.channels.isEmpty() && this.synchronizers.isEmpty();
+		if (this.disconnected) return false;
+
+		boolean waiting = this.processingCount.get() != 0 || !this.channels.isEmpty() || !this.synchronizers.isEmpty();
+		if (!waiting) return true;
+
+		if (!this.timedOut && ++this.waitingTicks >= QUERY_TIMEOUT_TICKS) {
+			this.timedOut = true;
+			LOGGER.warn("A client left AutoModpack login queries unanswered for {} ticks; disconnecting it to free the login slot", QUERY_TIMEOUT_TICKS);
+			disconnect(VersionedText.translatable("multiplayer.disconnect.slow_login"));
+		}
+
+		return false;
+	}
+
+	/** The one disconnect path: the flag lands first so the same tick cannot fall through to the login finalizer. */
+	private void disconnect(Component reason) {
+		this.disconnected = true;
+		this.connection.send(new ClientboundLoginDisconnectPacket(reason));
+		this.connection.disconnect(reason);
 	}
 
 	public void waitFor(Future<?> future) {
@@ -95,6 +121,7 @@ public class ServerLoginNetworkAddon {
 	 * @return true if the packet was handled
 	 */
 	public boolean handle(ServerboundCustomQueryAnswerPacket packet) {
+		if (this.disconnected) return true;
 		this.processingCount.incrementAndGet();
 		try {
 			/*? if <1.20.2 {*/
@@ -117,7 +144,16 @@ public class ServerLoginNetworkAddon {
 		}
 
 		boolean understood = originalBuf != null;
-		FriendlyByteBuf buf = understood ? new FriendlyByteBuf(originalBuf.slice()) : new FriendlyByteBuf(Unpooled.EMPTY_BUFFER);
+		// Copy on the Netty IO thread: the packet releases its buffer when this handler returns, but the connect
+		// response is decoded later on the server thread and must not touch freed pooled memory.
+		FriendlyByteBuf buf;
+		if (understood) {
+			byte[] data = new byte[originalBuf.readableBytes()];
+			originalBuf.readBytes(data);
+			buf = new FriendlyByteBuf(Unpooled.wrappedBuffer(data));
+		} else {
+			buf = new FriendlyByteBuf(Unpooled.EMPTY_BUFFER);
+		}
 
 		try {
 			switch (channel) {

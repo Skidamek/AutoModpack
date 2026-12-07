@@ -4,7 +4,7 @@ import pl.skidam.automodpack.buildlogic.FabricPlugin.FabricExtension
 import java.util.Locale
 
 plugins {
-	kotlin("jvm")
+	java
 	id("automodpack.common")
 	id("automodpack.utils")
 	id("net.fabricmc.fabric-loom-remap") apply false

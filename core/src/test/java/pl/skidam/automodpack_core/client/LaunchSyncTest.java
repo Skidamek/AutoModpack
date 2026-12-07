@@ -194,12 +194,12 @@ class LaunchSyncTest {
 
 		try (ModpackUpdater updater = open(world, target, offline)) {
 			ModpackSync sync = new ModpackSync(world.storage(), world.loader());
-			LaunchApply.Decision decision = updater.launch.decide(trusted, offline, () -> sync.verdict(target, offline ? null : connection()).needsWork());
+			PackSession.LaunchDecision decision = updater.decideLaunch(trusted, offline, () -> sync.verdict(target, offline ? null : connection()).needsWork());
 			assertEquals(expectedAction, decision.action(), name);
 			assertEquals(expectedPlanned, decision.prepared() != null, "whether a plan was built");
 			if (expectedType != null) {
 				ModpackApply.Applied applied = new ModpackApply.Applied(new Changelogs(), decision.prepared().installKind(), decision.prepared().plan().restartReasons(), false);
-				assertEquals(expectedType, updater.launch.restartPlan(applied).type(), "restart type");
+				assertEquals(expectedType, updater.launchRestartPlan(applied).type(), "restart type");
 			}
 		}
 	}
@@ -212,7 +212,7 @@ class LaunchSyncTest {
 		Files.createDirectory(runtimeFile);
 		try (ModpackUpdater updater = new ModpackUpdater(world.storage(), world.loader(), null, ModpackUpdater.Source.offline())) {
 			ModpackApply.Applied applied = new ModpackApply.Applied(new Changelogs(), InstallKind.INSTALLED, Set.of(UpdatePlan.RestartReason.CHANGED_GAME_VERSION), false);
-			ApplyPolicy.RestartPlan restart = updater.launch.restartPlan(applied);
+			ApplyPolicy.RestartPlan restart = updater.launchRestartPlan(applied);
 			assertEquals(RestartDemand.REQUIRED, restart.demand());
 			assertEquals(ApplyPolicy.RestartGuard.FAILED, restart.guard());
 		}
@@ -222,7 +222,7 @@ class LaunchSyncTest {
 	void noResolvedTargetSkipsTheLaunchApply() throws Exception {
 		World world = world();
 		try (ModpackUpdater updater = new ModpackUpdater(world.storage(), world.loader(), null, ModpackUpdater.Source.offline())) {
-			LaunchApply.Decision decision = updater.launch.decide(false, true, () -> false);
+			PackSession.LaunchDecision decision = updater.decideLaunch(false, true, () -> false);
 			assertEquals(ApplyPolicy.LaunchAction.SKIP_NO_TARGET, decision.action());
 			assertNull(decision.prepared());
 		}
@@ -312,9 +312,9 @@ class LaunchSyncTest {
 		install(world, target);
 		ModpackSync sync = new ModpackSync(world.storage(), world.loader());
 		try (ModpackUpdater updater = new ModpackUpdater(world.storage(), world.loader(), target, ModpackUpdater.Source.offline())) {
-			updater.launch.decide(false, true, () -> sync.verdict(target, connection()).needsWork());
+			updater.decideLaunch(false, true, () -> sync.verdict(target, connection()).needsWork());
 			FileCache.resetComputedHashCount();
-			LaunchApply.Decision decision = updater.launch.decide(false, true, () -> sync.verdict(target, connection()).needsWork());
+			PackSession.LaunchDecision decision = updater.decideLaunch(false, true, () -> sync.verdict(target, connection()).needsWork());
 			assertEquals(ApplyPolicy.LaunchAction.REUSE_ACTIVE, decision.action());
 			assertEquals(0, FileCache.computedHashCount(), "a warm no-op launch reads no unchanged file bytes");
 		}

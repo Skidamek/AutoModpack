@@ -32,6 +32,7 @@ import org.junit.jupiter.api.io.TempDir;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
+import pl.skidam.automodpack_core.auth.SecretsStore.IssuedSecret;
 import pl.skidam.automodpack_core.client.ConnectionStore;
 import pl.skidam.automodpack_core.client.OriginTrustStore;
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
@@ -345,10 +346,38 @@ class AuthTest {
 		try {
 			String secret = ProvisioningSecretStore.ensure();
 			Files.deleteIfExists(StoragePaths.PROVISIONING_SECRET_FILE);
-			assertFalse(Secrets.isSecretValid(secret, InetSocketAddress.createUnresolved("127.0.0.1", 25565)), "the deleted file revokes the capability");
+			awaitProvisioningValidity(secret, false);
 		} finally {
 			ProvisioningSecretStore.reset();
 		}
+	}
+
+	@Test
+	void provisioningSecretIsDetectedWhenItsFileAppearsAfterBoot() throws Exception {
+		ServerConfigStore.current().validateSecrets = true;
+		Path file = StoragePaths.PROVISIONING_SECRET_FILE;
+		Files.deleteIfExists(file);
+		ProvisioningSecretStore.reset();
+		try {
+			assertNull(ProvisioningSecretStore.get(), "no provisioning secret exists at boot");
+			String secret = Secrets.generateSecret().secret();
+			Files.createDirectories(file.getParent());
+			Files.writeString(file, secret + "\n", StandardCharsets.UTF_8);
+			awaitProvisioningValidity(secret, true);
+		} finally {
+			ProvisioningSecretStore.reset();
+			Files.deleteIfExists(file);
+		}
+	}
+
+	private static void awaitProvisioningValidity(String secret, boolean expected) throws InterruptedException {
+		InetSocketAddress address = InetSocketAddress.createUnresolved("127.0.0.1", 25565);
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+		while (System.nanoTime() < deadline) {
+			if (Secrets.isSecretValid(secret, address) == expected) return;
+			Thread.sleep(25);
+		}
+		fail("the provisioning secret never became " + (expected ? "valid" : "invalid"));
 	}
 
 	@Test

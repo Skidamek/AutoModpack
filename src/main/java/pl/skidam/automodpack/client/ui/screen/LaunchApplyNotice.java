@@ -34,7 +34,7 @@ public final class LaunchApplyNotice {
 			synchronized (LaunchApplyNotice.class) {
 				if (!read) {
 					try {
-						noticeModpackId = new InstalledModpackController().unseenLaunchApplyModpackId();
+						noticeModpackId = new InstalledModpackController().workspace().unseenLaunchApplyModpackId();
 					} catch (Exception e) {
 						LOGGER.debug("Launch-apply notice is unavailable", e);
 					}

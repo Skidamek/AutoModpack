@@ -94,15 +94,19 @@ public final class DnsPinResolver {
 			LookupResult cached = getCached(host);
 			if (cached != null) return CompletableFuture.completedFuture(cached);
 
-			CompletableFuture<LookupResult> existing = inFlight.get(host);
-			if (existing != null) return existing;
+			// One placeholder per host: concurrent cold lookups join the single DoH fan-out instead of each starting
+			// its own. The mapping function only allocates, so a resolver answering synchronously cannot re-enter the map.
+			CompletableFuture<LookupResult> owner = new CompletableFuture<>();
+			CompletableFuture<LookupResult> shared = inFlight.computeIfAbsent(host, ignored -> owner);
+			if (shared != owner) return shared;
 
-			CompletableFuture<LookupResult> created = queryResolvers(host);
-			CompletableFuture<LookupResult> raced = inFlight.putIfAbsent(host, created);
-			if (raced != null) return raced;
-
-			created.whenComplete((result, error) -> inFlight.remove(host, created));
-			return created;
+			// Registered before the query runs, so a synchronously completed query cannot leave the entry behind.
+			owner.whenComplete((result, error) -> inFlight.remove(host, owner));
+			queryResolvers(host).whenComplete((result, error) -> {
+				if (error != null) owner.completeExceptionally(error);
+				else owner.complete(result);
+			});
+			return owner;
 		}
 
 		private CompletableFuture<LookupResult> queryResolvers(String host) {
@@ -160,16 +164,21 @@ public final class DnsPinResolver {
 		boolean allAuthoritative = true;
 		boolean allAbsent = true;
 		for (Attempt attempt : results) {
-			if (attempt.result() instanceof Misconfigured misconfigured) {
+			LookupResult result = attempt.result();
+			if (result instanceof Misconfigured misconfigured) {
 				LOGGER.error("DNSSEC AutoModpack fingerprint for {} is invalid: {}", host, misconfigured.reason());
 				return new Attempt(misconfigured, 0);
 			}
-			if (attempt.result() instanceof Authoritative authoritative) {
+			if (result instanceof Authoritative authoritative) {
 				if (!pins.contains(authoritative.fingerprint())) pins.add(authoritative.fingerprint());
 				allAbsent = false;
-			} else {
+			} else if (result instanceof NoPolicy noPolicy) {
 				allAuthoritative = false;
-				if (((NoPolicy) attempt.result()).reason() != NoPolicyReason.ABSENT) allAbsent = false;
+				if (noPolicy.reason() != NoPolicyReason.ABSENT) allAbsent = false;
+			} else {
+				// No lookup result is a policy statement here: a future variant fails closed instead of reading as absent.
+				allAuthoritative = false;
+				allAbsent = false;
 			}
 		}
 

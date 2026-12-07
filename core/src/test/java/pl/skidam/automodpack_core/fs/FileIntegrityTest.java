@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -67,6 +68,21 @@ class FileIntegrityTest {
 			assertTrue(FileIntegrity.sameInode(alias, object));
 			assertTrue(FileIntegrity.matchesObject(alias, object, objectSize, objectHash, cache));
 			assertTrue(FileIntegrity.matchesNamed(object, objectSize, objectHash, cache));
+		}
+	}
+
+	@Test
+	void observeNamedReadsASameSizeMismatchOnlyOnce() throws Exception {
+		Path file = Files.writeString(temporaryDirectory.resolve("named.bin"), "actual-bytes", StandardCharsets.UTF_8);
+		// A timestamp safely older than the cache clock keeps the named tripwire non-racy, so the second ask can reuse the
+		// record the first read published.
+		Files.setLastModifiedTime(file, FileTime.fromMillis(1_600_000_000_000L));
+		long size = Files.size(file);
+		String expected = HashUtils.sha1("expected-xxx".getBytes(StandardCharsets.UTF_8));
+		try (FileCache cache = new FileCache(temporaryDirectory.resolve("file-cache"))) {
+			FileCache.resetComputedHashCount();
+			assertFalse(FileIntegrity.observeNamed(file, size, expected, cache));
+			assertEquals(1, FileCache.computedHashCount(), "the named tripwire's one read already proves the same-size mismatch");
 		}
 	}
 

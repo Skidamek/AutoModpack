@@ -141,9 +141,9 @@ class ApplyGroupSelectionTest {
 		Map<String, GroupSpec> groups = Map.of("main", group(true, Set.of(), files(G, "g")), "extra", group(false, Set.of(), files("mods/extra.jar", "jar")));
 		SelectedModpackTarget mainOnly = grouped(client.storage, null, groups, 0, Set.of("main"));
 		try (ModpackApply apply = ModpackApply.open(mainOnly, client.storage, null, null, null, false, TestEnvironment.noopLoader())) {
-			assertEquals(List.of(), apply.sources().unverifiedSelectedJarPaths());
+			assertEquals(List.of(), apply.unverifiedSelectedJarPaths());
 			apply.reselectTarget(SelectionIntent.ofEnabled(Set.of("main", "extra")));
-			assertEquals(List.of("mods/extra.jar"), apply.sources().unverifiedSelectedJarPaths());
+			assertEquals(List.of("mods/extra.jar"), apply.unverifiedSelectedJarPaths());
 		}
 	}
 

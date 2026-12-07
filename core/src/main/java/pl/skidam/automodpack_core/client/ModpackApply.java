@@ -3,13 +3,21 @@ package pl.skidam.automodpack_core.client;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -17,6 +25,8 @@ import org.apache.logging.log4j.Logger;
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.fs.FileCache;
+import pl.skidam.automodpack_core.fs.JarUtils;
 import pl.skidam.automodpack_core.launchers.PrismMeta;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
@@ -24,12 +34,21 @@ import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
+import pl.skidam.automodpack_core.net.DownloadSource;
+import pl.skidam.automodpack_core.platforms.FetchManager;
+import pl.skidam.automodpack_core.platforms.PlatformCache;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.screen.Changelogs;
+import pl.skidam.automodpack_core.screen.ScreenManager;
+import pl.skidam.automodpack_core.screen.SourceAvailability;
+import pl.skidam.automodpack_core.screen.SourceCounts;
+import pl.skidam.automodpack_core.storage.ModpackContentType;
+import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationInventory;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
+import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ClientStorageJsons;
 import pl.skidam.automodpack_core.update.ExistingMods;
@@ -40,12 +59,16 @@ import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.update.UpdatePreview;
 import pl.skidam.automodpack_core.update.UpdateReplanRequiredException;
+import pl.skidam.automodpack_core.utils.ByteFormat;
 import pl.skidam.automodpack_core.utils.HashUtils;
+import pl.skidam.automodpack_core.utils.WorkStatus;
 
 /**
- * The client apply engine: plan, one decision, preview, consent, commit, and the restart plan for an update, switch,
- * rollback, or removal. It owns no screen and no process; every flow turns its data into a screen, a relaunch, or an
- * exit. One prepared plan carries the consent it was approved under, so a review can never apply another plan's work.
+ * The client apply engine: acquire, plan, one decision, preview, consent, commit, and the restart plan for an update,
+ * switch, rollback, or removal. It owns no screen and no process; every flow turns its data into a screen, a relaunch,
+ * or an exit. One prepared plan carries the consent it was approved under, so a review can never apply another plan's
+ * work. It also owns acquisition: the platform source lookup, the verified local copies, and the missing-object
+ * downloads, so no second object wires the same callbacks.
  */
 public final class ModpackApply implements AutoCloseable {
 	private static final Logger LOGGER = LogManager.getLogger(ModpackApply.class);
@@ -115,16 +138,21 @@ public final class ModpackApply implements AutoCloseable {
 	}
 
 	private final ClientStorage storage;
-	private final UpdateSession updateSession;
 	private final ApplyPlan plans;
 	private final String storedModpackId;
 	private final boolean storedMayAskUser;
+	private final String waitingMusicSha1;
+	private final PlatformCache platformCache;
 	private final AtomicBoolean cancelled = new AtomicBoolean();
 	private final AtomicBoolean closed = new AtomicBoolean();
+	private final Map<ModpackJsons.ModpackContentFields.ModpackContentItem, DownloadManager.FailureCategory> failed = new ConcurrentHashMap<>();
+	private volatile FetchManager sourceFetchManager;
+	private volatile DownloadManager downloadManager;
 	private volatile Prepared last;
-	private SelectedModpackTarget selectedTarget;
+	private volatile SelectedModpackTarget selectedTarget;
 	private ConnectionJsons.ConnectionInfo connectionInfo;
 	private PackTransport transport;
+	private SharedObjectOwnership.Lease reservedObjectLease;
 	private boolean attaching;
 
 	private ModpackApply(SelectedModpackTarget selectedTarget, ConnectionJsons.ConnectionInfo connectionInfo, ClientStorage storage, PackTransport transport, String storedModpackId,
@@ -135,9 +163,19 @@ public final class ModpackApply implements AutoCloseable {
 		this.transport = transport;
 		this.storedModpackId = storedModpackId;
 		this.storedMayAskUser = storedMayAskUser;
-		this.updateSession = new UpdateSession(this.storage, this::targetOrNull, this::requireTransferTransport, this.cancelled, this::modpackName, this::cancelFromPlayer,
-				selectedTarget == null ? "" : selectedTarget.document().waitingMusicSha1(), Objects.requireNonNull(modpackLoader, "modpackLoader"));
-		this.plans = new ApplyPlan(this.storage, modpackLoader, Environment.current().loader(), this.updateSession);
+		this.waitingMusicSha1 = selectedTarget == null ? "" : selectedTarget.document().waitingMusicSha1();
+		this.platformCache = storage.identity().platforms;
+		this.plans = new ApplyPlan(this.storage, Objects.requireNonNull(modpackLoader, "modpackLoader"), Environment.current().loader(), new ApplyPlan.Acquisition() {
+			@Override
+			public void acquire(ClientGenerationDiff.ObjectCensus objects, FileCache cache, boolean playerFacing) throws Exception {
+				ModpackApply.this.acquire(objects, cache, playerFacing);
+			}
+
+			@Override
+			public void awaitSourceLookup() throws InterruptedException {
+				ModpackApply.this.awaitSourceLookup();
+			}
+		});
 	}
 
 	static ModpackApply open(SelectedModpackTarget target, ClientStorage storage, ConnectionJsons.ConnectionInfo connectionInfo, PackTransport transport, String storedModpackId,
@@ -173,10 +211,6 @@ public final class ModpackApply implements AutoCloseable {
 		selectedTarget = SelectedModpackTarget.prepare(current.document(), current.expectedPriorIntent(), Objects.requireNonNull(intent, "intent"), ClientPlatform.effective(intent));
 	}
 
-	UpdateSession sources() {
-		return updateSession;
-	}
-
 	boolean isCancelled() {
 		return cancelled.get();
 	}
@@ -184,8 +218,8 @@ public final class ModpackApply implements AutoCloseable {
 	/** Sets the player's cancellation once; the flow has already refused a cancel past the commit gate. */
 	boolean cancelFromPlayer() {
 		if (!cancelled.compareAndSet(false, true)) return false;
-		updateSession.cancelIfRunning();
-		updateSession.interrupt();
+		cancelSourceFetch();
+		drainDownload();
 		return true;
 	}
 
@@ -233,7 +267,7 @@ public final class ModpackApply implements AutoCloseable {
 	Optional<Prepared> planSwitch() throws Exception {
 		SelectedModpackTarget target = requireTarget();
 		if (switchAlreadyApplied(target)) return Optional.empty();
-		updateSession.startSourceFetch();
+		startSourceFetch();
 		return Optional.of(track(prepare(target, ExistingMods.NONE, true, true, UpdatePreview.Mode.UPDATE, true, InstallKind.INSTALLED, target.flatTarget().modpackName)));
 	}
 
@@ -246,7 +280,7 @@ public final class ModpackApply implements AutoCloseable {
 		if (switchAlreadyApplied(target)) return Optional.empty();
 		ClientGenerationDiff.Result observed = ClientGenerationInventory.objects(storage, target, storage.clientConfig().current());
 		if (!observed.objects().fetchItems().isEmpty()) throw new IOException("This version's files are no longer kept on this computer, so it cannot be restored");
-		updateSession.startSourceFetch();
+		startSourceFetch();
 		return Optional.of(track(prepare(target, ExistingMods.NONE, true, true, UpdatePreview.Mode.ROLLBACK, true, InstallKind.INSTALLED, target.flatTarget().modpackName)));
 	}
 
@@ -359,7 +393,7 @@ public final class ModpackApply implements AutoCloseable {
 
 	UpdatePreview preview(Prepared plan) throws IOException {
 		if (plan.removal != null) return removalPreview(plan);
-		UpdatePreview preview = previewFor(plan, plan.mirrorHeadFallback).withReferences(updateSession.resolveMainPageReferences(plan.update));
+		UpdatePreview preview = previewFor(plan, plan.mirrorHeadFallback).withReferences(resolveMainPageReferences(plan.update));
 		return plan.mode == UpdatePreview.Mode.ROLLBACK ? preview.withMode(UpdatePreview.Mode.ROLLBACK) : preview;
 	}
 
@@ -392,7 +426,7 @@ public final class ModpackApply implements AutoCloseable {
 	}
 
 	private void recordChangelogs(Prepared plan, ApplyPlan.PreparedPlan update) throws IOException {
-		UpdatePreview applied = previewFor(plan, false).withReferences(updateSession.resolveMainPageReferences(update));
+		UpdatePreview applied = previewFor(plan, false).withReferences(resolveMainPageReferences(update));
 		plan.changelogs.replaceWith(applied);
 		if (update.plan().restartReasons().contains(UpdatePlan.RestartReason.MANUAL_VERSION_SWITCH)) {
 			ModpackJsons.ModpackContentFields pack = plan.target.flatTarget();
@@ -436,14 +470,334 @@ public final class ModpackApply implements AutoCloseable {
 		SelectedModpackTarget target = requireTarget();
 		if (target.flatTarget() == null) throw new IOException("Selected modpack target is unavailable");
 		ClientGenerationDiff.Result observed = ClientGenerationInventory.objects(storage, target, storage.clientConfig().current());
-		return updateSession.remainingBytes(observed.objects().fetchItems());
+		return remainingBytes(observed.objects().fetchItems());
 	}
 
 	/** Acquires the first install's target objects before the welcome, so the review does not move under the player. */
 	void preacquire() throws Exception {
 		SelectedModpackTarget target = requireTarget();
 		ClientGenerationDiff.Result observed = ClientGenerationInventory.objects(storage, target, storage.clientConfig().current());
-		updateSession.acquire(observed.objects(), storage.identity().files, false);
+		acquire(observed.objects(), storage.identity().files, false);
+	}
+
+	// --- acquisition: verified local copies, platform lookup, and the missing-object downloads ---
+
+	/** Remaining wire cost of the diff's missing objects, counting finished staging slices as already fetched. */
+	long remainingBytes(Collection<ModpackJsons.ModpackContentFields.ModpackContentItem> items) throws IOException {
+		long bytes = 0;
+		for (var item : items) bytes += PartialResume.remainingBytes(storage.stagingDirectory(), item.sha1, item.size);
+		return bytes;
+	}
+
+	void acquire(ClientGenerationDiff.ObjectCensus objects, FileCache cache, boolean playerFacing) throws Exception {
+		WorkStatus.phase(WorkStatus.Phase.CHECKING);
+		failed.clear();
+		reserveObjects(objects.targetHashes());
+		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> itemsByHash = objects.items();
+		Set<ModpackJsons.ModpackContentFields.ModpackContentItem> missing = new LinkedHashSet<>();
+		for (String hash : objects.unresolved()) {
+			ModpackJsons.ModpackContentFields.ModpackContentItem item = itemsByHash.get(hash);
+			if (item == null) continue;
+			ClientObjectStore.Acquisition acquisition = ClientObjectStore.acquireVerified(storage.objectFile(hash), hash, item.size,
+					objects.sources().getOrDefault(hash, List.of()), cache, ClientObjectStore.CorruptObjectPolicy.EVICT_AND_REPORT);
+			if (acquisition.outcome() == ClientObjectStore.Acquisition.Outcome.EVICTION_FAILED)
+				LOGGER.error("Failed to evict corrupt store object {}", hash, acquisition.evictionFailure());
+			if (acquisition.missing()) missing.add(item);
+		}
+		if (missing.isEmpty()) {
+			LOGGER.info("All {} selected modpack objects are already acquired locally", objects.targetHashes().size());
+			WorkStatus.phase(WorkStatus.Phase.PREPARING);
+			return;
+		}
+
+		PackTransport transport = requireTransferTransport();
+		long start = System.currentTimeMillis();
+		long totalBytes = remainingBytes(missing);
+		if (playerFacing) WaitingMusic.start(transport, storage, waitingMusicSha1);
+		FetchManager fetchManager = sourceFetch(missing);
+		try {
+			if (!downloadModpack(missing, transport, start, totalBytes, fetchManager, playerFacing, cache))
+				throw new IOException("One or more selected modpack objects could not be acquired");
+		} catch (Exception | Error e) {
+			if (downloadManager != null) {
+				if (downloadManager.isCancelled()) cancelled.compareAndSet(false, true);
+				else downloadManager.cancelAllAndShutdown();
+			}
+			throw e;
+		}
+		WorkStatus.phase(WorkStatus.Phase.PREPARING);
+	}
+
+	/**
+	 * Pins every target object the acquisition may touch for the whole apply session. The additive lease outlives a
+	 * collection's receipt rewrite, so the same instance's own prune cannot unpin a download in flight.
+	 */
+	private synchronized void reserveObjects(Set<String> hashes) throws IOException {
+		if (hashes.isEmpty()) return;
+		if (reservedObjectLease == null) reservedObjectLease = ClientObjectStore.acquireLease(storage, hashes);
+		else reservedObjectLease.add(hashes);
+	}
+
+	private boolean downloadModpack(Set<ModpackJsons.ModpackContentFields.ModpackContentItem> files, PackTransport transport, long startFetching, long totalBytes, FetchManager fetchManager,
+			boolean playerFacing, FileCache cache) throws InterruptedException {
+		if (files.isEmpty()) {
+			LOGGER.info("No files to download.");
+			return true;
+		}
+
+		LOGGER.info("In queue left {} files to download ({})", files.size(), ByteFormat.formatSize(totalBytes));
+		if (fetchManager.totalFiles() > 0) {
+			if (fetchManager.isComplete()) LOGGER.info("Third-party sources ready ({} of {} files matched)", fetchManager.resolvedFiles(), fetchManager.totalFiles());
+			else LOGGER.info("Downloading from the AutoModpack host without waiting for CurseForge/Modrinth lookup");
+		}
+
+		DownloadManager manager = new DownloadManager(totalBytes, storage.dataLocation(), storage.stagingDirectory(), fetchManager, cache);
+		if (!beginDownload(manager)) {
+			// The player cancelled while the waiting track or the lookup was starting, so this run must never pump a body.
+			fetchManager.cancel();
+			manager.finish();
+			LOGGER.info("Download canceled");
+			return false;
+		}
+		try {
+			WorkStatus.phase(WorkStatus.Phase.DOWNLOADING);
+			if (playerFacing && !cancelled.get()) ScreenManager.download(manager, modpackName(), this::cancelFromPlayer);
+			manager.attachTransport(transport);
+			for (var serverItem : files) {
+				List<DownloadSource> sources = fetchManager.sourcesFor(serverItem.sha1);
+				Consumer<DownloadManager.FailureCategory> failureCallback = category -> failed.put(serverItem, category);
+				manager.enqueueOnly(serverItem.file, serverItem.sha1, serverItem.murmur, ModpackContentType.platformProjectKind(serverItem.file), sources, serverItem.size, () -> {}, failureCallback);
+			}
+			manager.startQueued();
+
+			manager.joinAll();
+			LOGGER.info("Finished downloading files in {}ms", System.currentTimeMillis() - startFetching);
+			if (manager.isCancelled()) {
+				LOGGER.info("Download canceled");
+				return false;
+			}
+			if (failed.isEmpty()) return true;
+			if (failed.values().stream().anyMatch(category -> category != DownloadManager.FailureCategory.REMOTE_SOURCE)) {
+				LOGGER.error("Object acquisition failed locally; regeneration is not allowed: {}", failed);
+				return false;
+			}
+			LOGGER.error("Remote object acquisition failed for {}; the advertised generation remains unchanged", failed.keySet());
+			return false;
+		} finally {
+			manager.finish();
+		}
+	}
+
+	/** Claims the download slot only while the player has not cancelled, so a cancel that raced the waiting music or lookup cannot be followed by a fresh run. */
+	private synchronized boolean beginDownload(DownloadManager manager) {
+		if (cancelled.get() || closed.get()) return false;
+		downloadManager = manager;
+		return true;
+	}
+
+	SourceAvailability sourceAvailability() {
+		FetchManager manager = sourceFetchManager;
+		if (manager == null) return new SourceAvailability(0, 0, true, false);
+		return new SourceAvailability(manager.totalFiles(), manager.resolvedFiles(), manager.isComplete(), manager.isCancelled());
+	}
+
+	List<String> mainPageUrlsForCatalogue(String location, String path) {
+		FetchManager manager = sourceFetchManager;
+		SelectedModpackTarget target = selectedTarget;
+		if (manager == null || target == null || path == null || path.isBlank()) return List.of();
+		var items = target.completeTarget().list;
+		if (items == null) return List.of();
+		for (var item : items) if (path.equals(item.file)) return item.sha1 == null || item.sha1.isBlank() ? List.of() : manager.mainPageUrlsFor(item.sha1);
+		return List.of();
+	}
+
+	void startSourceFetch() throws IOException, InterruptedException {
+		if (sourceFetchManager != null && sourceFetchManager.isCancelled()) sourceFetchManager = null;
+		if (sourceFetchManager == null) {
+			SelectedModpackTarget target = selectedTarget;
+			ModpackJsons.ModpackContentFields catalogue = target == null ? null : target.completeTarget();
+			List<FetchManager.FetchData> fetchData = catalogue == null || catalogue.list == null ? List.of() : fetchData(catalogue.list);
+			if (!fetchData.isEmpty()) beginSourceFetch(fetchData);
+		}
+		if (sourceFetchManager != null) sourceFetchManager.fetch();
+	}
+
+	/**
+	 * Joins an in-flight Modrinth/CurseForge lookup, so a review presented afterwards carries the final unverified
+	 * verdict instead of a late arrival flipping it. Bounded by the platform APIs' own HTTP timeouts. A cancelled
+	 * lookup aborts; it is not a settled miss.
+	 */
+	void awaitSourceLookup() throws InterruptedException {
+		FetchManager manager = sourceFetchManager;
+		if (manager == null || (manager.isComplete() && !manager.isCancelled())) return;
+		if (manager.isCancelled()) throw new InterruptedException("Third-party source lookup was cancelled");
+		manager.fetch();
+	}
+
+	/** A sha1 counts as first-party when the running lookup confirmed it on a platform, downloadable or not, or the batch-read cache holds a resolution. */
+	private boolean firstPartyHit(String sha1, Map<String, PlatformCache.Record> records) {
+		if (sha1 == null || sha1.isBlank()) return false;
+		FetchManager manager = sourceFetchManager;
+		if (manager != null && manager.hasListing(sha1)) return true;
+		PlatformCache.Record record = records.get(sha1.toLowerCase(Locale.ROOT));
+		return record != null && (record.modrinth() != null || record.curseforge() != null);
+	}
+
+	List<String> unverifiedSelectedJarPaths() {
+		SelectedModpackTarget target = selectedTarget;
+		FetchManager manager = sourceFetchManager;
+		if (target == null || target.flatTarget().list == null || manager != null && (!manager.isComplete() || manager.isCancelled())) return List.of();
+		Set<String> hashes = new LinkedHashSet<>();
+		for (var item : target.flatTarget().list) {
+			if (!JarUtils.hasJarExtension(item.file) || item.sha1 == null || item.sha1.isBlank()) continue;
+			hashes.add(item.sha1);
+		}
+		Map<String, PlatformCache.Record> records = hashes.isEmpty() ? Map.of() : platformCache.getAll(hashes);
+		List<String> unverified = new ArrayList<>();
+		for (var item : target.flatTarget().list) {
+			if (!JarUtils.hasJarExtension(item.file)) continue;
+			if (!firstPartyHit(item.sha1, records)) unverified.add(item.file);
+		}
+		return List.copyOf(unverified);
+	}
+
+	/** Jar counts by lookup source over the target's selected files; the server-only count equals the unverified set. */
+	SourceCounts selectedJarSourceCounts() {
+		SelectedModpackTarget target = selectedTarget;
+		FetchManager manager = sourceFetchManager;
+		if (target == null || target.flatTarget().list == null || manager != null && (!manager.isComplete() || manager.isCancelled())) return new SourceCounts(0, 0, 0);
+		Set<String> hashes = new LinkedHashSet<>();
+		for (var item : target.flatTarget().list) if (JarUtils.hasJarExtension(item.file) && item.sha1 != null && !item.sha1.isBlank()) hashes.add(item.sha1);
+		Map<String, PlatformCache.Record> records = hashes.isEmpty() ? Map.of() : platformCache.getAll(hashes);
+		int modrinth = 0, curseforge = 0, serverOnly = 0;
+		for (var item : target.flatTarget().list) {
+			if (!JarUtils.hasJarExtension(item.file)) continue;
+			boolean modrinthHit = platformHit(item.sha1, records, DownloadSource.Provider.MODRINTH);
+			boolean curseforgeHit = platformHit(item.sha1, records, DownloadSource.Provider.CURSEFORGE);
+			if (modrinthHit) modrinth++;
+			if (curseforgeHit) curseforge++;
+			if (!modrinthHit && !curseforgeHit) serverOnly++;
+		}
+		return new SourceCounts(modrinth, curseforge, serverOnly);
+	}
+
+	/** Same hit semantics as {@link #firstPartyHit}, narrowed to one platform: the running lookup or a persisted cache record. */
+	private boolean platformHit(String sha1, Map<String, PlatformCache.Record> records, DownloadSource.Provider provider) {
+		if (sha1 == null || sha1.isBlank()) return false;
+		FetchManager manager = sourceFetchManager;
+		if (manager != null && manager.listedOn(sha1, provider)) return true;
+		PlatformCache.Record record = records.get(sha1.toLowerCase(Locale.ROOT));
+		return record != null && (provider == DownloadSource.Provider.MODRINTH ? record.modrinth() != null : record.curseforge() != null);
+	}
+
+	int planUnverifiedJarCount(UpdatePlan plan) {
+		if (plan == null) return 0;
+		List<UpdatePlan.FileEdit> jarEdits = new ArrayList<>();
+		Set<String> hashes = new LinkedHashSet<>();
+		for (UpdatePlan.FileEdit operation : plan.files()) {
+			if (operation.after() == null || !operation.hasWork() || operation.landed()) continue;
+			if (!JarUtils.hasJarExtension(operation.relativePath())) continue;
+			jarEdits.add(operation);
+			if (operation.expectedHash() != null && !operation.expectedHash().isBlank()) hashes.add(operation.expectedHash());
+		}
+		Map<String, PlatformCache.Record> records = hashes.isEmpty() ? Map.of() : platformCache.getAll(hashes);
+		int count = 0;
+		for (UpdatePlan.FileEdit operation : jarEdits) if (!firstPartyHit(operation.expectedHash(), records)) count++;
+		return count;
+	}
+
+	boolean planWritesUnverifiedJar(UpdatePlan plan) {
+		return planUnverifiedJarCount(plan) > 0;
+	}
+
+	/** Platforms the running lookup could not reach; empty when no lookup ran or both answered. */
+	Set<DownloadSource.Provider> unreachableProviders() {
+		FetchManager manager = sourceFetchManager;
+		return manager == null ? Set.of() : manager.unreachableProviders();
+	}
+
+	FetchManager sourceFetch(Collection<ModpackJsons.ModpackContentFields.ModpackContentItem> items) {
+		List<FetchManager.FetchData> fetchData = fetchData(items);
+		FetchManager current = sourceFetchManager;
+		if (current != null && !current.isCancelled() && fetchData.stream().allMatch(item -> current.tracks(item.sha1()))) return current;
+		if (current != null) current.cancel();
+		return beginSourceFetch(fetchData);
+	}
+
+	private static List<FetchManager.FetchData> fetchData(Collection<ModpackJsons.ModpackContentFields.ModpackContentItem> items) {
+		Map<String, FetchManager.FetchData> unique = new LinkedHashMap<>();
+		for (var item : items) addSourceFetchData(unique, item.file, item.sha1, item.murmur);
+		return new ArrayList<>(unique.values());
+	}
+
+	private FetchManager beginSourceFetch(List<FetchManager.FetchData> fetchData) {
+		sourceFetchManager = new FetchManager(fetchData, platformCache);
+		sourceFetchManager.fetchAsync();
+		return sourceFetchManager;
+	}
+
+	private static void addSourceFetchData(Map<String, FetchManager.FetchData> unique, String file, String sha1, String murmur) {
+		if (!ModpackContentType.needsPlatformLookup(file) || sha1 == null || sha1.isBlank()) return;
+		unique.putIfAbsent(sha1, new FetchManager.FetchData(file, sha1, murmur, ModpackContentType.platformProjectKind(file)));
+	}
+
+	ChangeSet.ReferenceProvider resolveMainPageReferences(ApplyPlan.PreparedPlan prepared) {
+		FetchManager manager = sourceFetchManager;
+		if (manager == null) return (location, path) -> List.of();
+		Map<UpdatePlan.FileKey, String> hashes = new LinkedHashMap<>();
+		for (UpdatePlan.FileEdit operation : prepared.plan().files()) {
+			if (!operation.hasWork() || operation.landed()) continue;
+			UpdatePlan.FileKey file = new UpdatePlan.FileKey(operation.root(), operation.relativePath());
+			if (operation.after() != null) hashes.put(file, operation.expectedHash());
+			else {
+				UpdatePlan.FileState original = prepared.originalFiles().get(file);
+				if (original != null && original.sha1() != null) hashes.put(file, original.sha1());
+			}
+		}
+		Map<UpdatePlan.FileKey, List<String>> resolved = new LinkedHashMap<>();
+		for (var entry : hashes.entrySet()) {
+			List<String> mainPageUrls = manager.mainPageUrlsFor(entry.getValue());
+			if (mainPageUrls.isEmpty()) continue;
+			resolved.put(entry.getKey(), mainPageUrls);
+		}
+		Map<UpdatePlan.FileKey, List<String>> references = Map.copyOf(resolved);
+		return (location, path) -> {
+			try {
+				return references.getOrDefault(new UpdatePlan.FileKey(UpdatePlan.Root.valueOf(location), path), List.of());
+			} catch (IllegalArgumentException e) {
+				return List.of();
+			}
+		};
+	}
+
+	/** Stops an incomplete lookup so a cancelled or closing session leaves no network work behind. */
+	private void cancelSourceFetch() {
+		FetchManager sourceFetch = sourceFetchManager;
+		if (sourceFetch != null && !sourceFetch.isComplete()) sourceFetch.cancel();
+	}
+
+	private synchronized void drainDownload() {
+		DownloadManager manager = downloadManager;
+		if (manager != null && manager.isRunning()) manager.cancelAllAndShutdown();
+	}
+
+	private synchronized void releaseReservations() {
+		SharedObjectOwnership.Lease lease = reservedObjectLease;
+		reservedObjectLease = null;
+		if (lease == null) return;
+		try {
+			lease.close();
+		} catch (IOException e) {
+			LOGGER.warn("Could not release in-flight CAS ownership; its objects stay pinned until the process exits or the next receipt refresh", e);
+		}
+	}
+
+	private void checkpointCaches() {
+		try {
+			storage.identity().checkpoint();
+		} catch (IOException e) {
+			LOGGER.warn("Could not persist the identity caches for {}; they are rebuilt next launch", storage.gameDirectory(), e);
+		}
 	}
 
 	/** Drops slice directories whose sha1 is not in the selected target; acquired objects already deleted theirs on promote. */
@@ -464,7 +818,7 @@ public final class ModpackApply implements AutoCloseable {
 
 	void requireLiveConnection() throws IOException {
 		if (connectionInfo == null || !connectionInfo.isComplete()) throw new IOException("Modpack connection is unavailable");
-		updateSession.requireTransferSession();
+		requireTransferTransport();
 	}
 
 	/** The stored route's transfer session, opened on first need; a switch never resolves a head to get one. */
@@ -504,16 +858,16 @@ public final class ModpackApply implements AutoCloseable {
 	@Override
 	public void close() {
 		last = null;
-		updateSession.cancelIfRunning();
-		updateSession.interrupt();
-		updateSession.release();
+		cancelSourceFetch();
+		drainDownload();
+		releaseReservations();
 		synchronized (this) {
 			if (closed.compareAndSet(false, true)) {
 				if (transport != null) {
 					transport.close();
 					transport = null;
 				}
-				updateSession.close();
+				checkpointCaches();
 			}
 		}
 	}

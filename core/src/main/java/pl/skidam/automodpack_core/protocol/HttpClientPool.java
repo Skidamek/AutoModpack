@@ -71,11 +71,30 @@ public final class HttpClientPool {
 	}
 
 	/**
+	 * One streaming exchange on a pooled client, for a caller whose body is too large to buffer. {@code followRedirects}
+	 * picks the client, so a credential-bearing request stays on the never-following one; the request carries its own
+	 * head timeout, and the caller owns the returned body and must close it on every path.
+	 */
+	public static HttpResponse<InputStream> stream(HttpRequest request, boolean followRedirects) throws IOException, InterruptedException {
+		try {
+			return (followRedirects ? REDIRECT_CLIENT : DIRECT_CLIENT).send(request, HttpResponse.BodyHandlers.ofInputStream());
+		} catch (RuntimeException e) {
+			throw new IOException("HTTP client protocol error for " + request.uri(), e);
+		}
+	}
+
+	/**
 	 * The revocation data's own exchange. A blocklist must never be able to block the fetch that repairs it, so the
 	 * OneCRL feed and the CA CRLs go through the platform trust manager instead of {@link #HTTPS_CONTEXT}.
 	 */
 	public static Response requestForRevocationData(String url, Map<String, String> headers, byte[] body) throws IOException {
-		return requestForRevocationData(url, headers, body, EXCHANGE_DEADLINE);
+		try {
+			return requestForRevocationData(url, headers, body, EXCHANGE_DEADLINE);
+		} catch (BodyRefusedException refused) {
+			LOGGER.warn("{}: past AutoModpack's {} MiB / {} s cap, so this answer is unavailable; a CA CRL refused here leaves the server certificate's revocation undecided", refused.getMessage(),
+					MAX_BODY_BYTES / (1024 * 1024), EXCHANGE_DEADLINE.toSeconds());
+			throw refused;
+		}
 	}
 
 	/** The same exchange with a caller-chosen deadline, so a test can prove the cutoff without waiting the production one out. */
@@ -85,13 +104,7 @@ public final class HttpClientPool {
 
 	/** One pooled API exchange; the body is fully read and decoded so the connection is reused. See the class doc for the retry discipline. */
 	public static Response request(String url, Map<String, String> headers, byte[] body, boolean followRedirects) throws IOException {
-		try {
-			return requestWithRetry(url, headers, body, followRedirects ? REDIRECT_CLIENT : DIRECT_CLIENT, EXCHANGE_DEADLINE);
-		} catch (BodyRefusedException refused) {
-			LOGGER.warn("{}: past AutoModpack's {} MiB / {} s cap, so this answer is unavailable; a CA CRL refused here leaves the server certificate's revocation undecided", refused.getMessage(),
-					MAX_BODY_BYTES / (1024 * 1024), EXCHANGE_DEADLINE.toSeconds());
-			throw refused;
-		}
+		return requestWithRetry(url, headers, body, followRedirects ? REDIRECT_CLIENT : DIRECT_CLIENT, EXCHANGE_DEADLINE);
 	}
 
 	private static Response requestWithRetry(String url, Map<String, String> headers, byte[] body, HttpClient client, Duration exchangeDeadline) throws IOException {

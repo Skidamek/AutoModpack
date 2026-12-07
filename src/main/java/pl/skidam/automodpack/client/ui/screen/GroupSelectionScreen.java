@@ -24,6 +24,7 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.DropdownWidget;
 import pl.skidam.automodpack.client.ui.widget.GroupSelectionList;
 import pl.skidam.automodpack_core.change.ChangeSet;
+import pl.skidam.automodpack_core.client.PackWorkspace;
 import pl.skidam.automodpack_core.modpack.CategoryPickMode;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
@@ -451,7 +452,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 	private void inspect(String groupId) {
 		if (!groups.containsKey(groupId)) return;
 		ScreenImpl.setScreen(new ChangeBrowserScreen(this, VersionedText.literal(manifest.displayName(groupId)),
-				VersionedText.text("automodpack.browser.groupDescription"), ChangeSet.catalogue(manifest), InstalledModpackController.groupNames(manifest), null, List.of(), 0, groupId));
+				VersionedText.text("automodpack.browser.groupDescription"), ChangeSet.catalogue(manifest), PackWorkspace.groupNames(manifest), null, List.of(), 0, groupId));
 	}
 
 	@Override

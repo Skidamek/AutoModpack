@@ -123,7 +123,9 @@ public final class FileIntegrity {
 		try (var ignored = Files.newByteChannel(file, Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS))) {
 			if (matchesNamed(file, expectedSize, expectedSha1, cache, snapshot)) return true;
 			if (snapshot.size() != expectedSize) return false;
-			String hashed = cache != null ? cache.hash(file) : HashUtils.hashFile(file);
+			// The named tripwire just read the bytes and published their hash; asking the immutable cache again serves
+			// that proof instead of hashing the same unchanged file a second time.
+			String hashed = cache != null ? cache.getOrComputeHashImmutable(file) : HashUtils.hashFile(file);
 			return expectedSha1.equalsIgnoreCase(hashed);
 		}
 	}

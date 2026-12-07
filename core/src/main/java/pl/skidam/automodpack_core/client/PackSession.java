@@ -11,8 +11,6 @@ import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 
 import org.apache.logging.log4j.LogManager;
@@ -20,6 +18,7 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.change.ChangeSet;
+import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
@@ -27,6 +26,7 @@ import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.protocol.CertificateTrustCancelledException;
 import pl.skidam.automodpack_core.protocol.PackTransport;
+import pl.skidam.automodpack_core.screen.Changelogs;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
 import pl.skidam.automodpack_core.screen.FailureRequest;
@@ -37,26 +37,30 @@ import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.screen.UpdateType;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.update.ClientStorageJsons;
 import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
 import pl.skidam.automodpack_core.update.PackMirror;
 import pl.skidam.automodpack_core.update.PendingUpdateView;
+import pl.skidam.automodpack_core.update.ProjectionAvailability;
 import pl.skidam.automodpack_core.update.ProjectionOwnership;
 import pl.skidam.automodpack_core.update.RestartDemand;
+import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateDeferredException;
 import pl.skidam.automodpack_core.update.UpdateLoopDetector;
+import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.update.UpdatePreview;
 import pl.skidam.automodpack_core.utils.Throwables;
 import pl.skidam.automodpack_core.utils.WorkStatus;
 
 /**
- * The one client update session over {@link ModpackApply}: every entry point plans, previews, and commits through the
- * single review gate, the launch path lives in {@link LaunchApply}. A review awaits the player, a claim rejects a
- * second confirm click, and the started sentinel refuses a late cancel.
+ * The one client update session over {@link ModpackApply}: every in-game entry point and the preload launch apply plan,
+ * preview, and commit through the single review gate. A review awaits the player, a claim rejects a second confirm
+ * click, and the started sentinel refuses a late cancel. Has no screen of its own on the launch path.
  */
 class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 	private static final Logger LOGGER = LogManager.getLogger(PackSession.class);
-	private static final Object STARTED = new Object();
+	private static final String LAUNCH_FAILURE = "Failed to apply the selected modpack; no projection changes were made outside the existing transaction guarantees";
 	private static final ExecutorService APP_EXECUTOR = Executors.newCachedThreadPool(r -> {
 		Thread t = new Thread(r, "automodpack-update");
 		t.setDaemon(true);
@@ -92,12 +96,43 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		INCOMPLETE
 	}
 
+	/** The player's explicit answer to the unverified jar gate. */
+	enum Confirmation {
+		ACCEPT, ACCEPT_UNVERIFIED
+	}
+
+	enum CancelOutcome {
+		CANCELLED_REVIEW, CANCELLED_IDLE, IGNORED
+	}
+
+	/** One launch resolution: wait for the welcome, reuse the installed projection, or plan and decide. */
+	record LaunchDecision(ApplyPolicy.LaunchAction action, ModpackApply.Prepared prepared) {}
+
+	/** One review the player may confirm; its plan is absent until a first-install confirmed flow plans it. */
+	static final class Review {
+		private volatile ModpackApply.Prepared plan;
+		private boolean confirmed;
+		private boolean started;
+
+		private Review(ModpackApply.Prepared plan) {
+			this.plan = plan;
+		}
+
+		ModpackApply.Prepared plan() {
+			return plan;
+		}
+	}
+
+	@FunctionalInterface
+	interface CommitAction<T> {
+		T run(ModpackApply.Prepared approved) throws Exception;
+	}
+
 	private interface Body {
 		void run() throws Exception;
 	}
 
 	final ModpackApply apply;
-	final LaunchApply launch;
 	private final ClientStorage storage;
 	private final ProjectionLoader projectionLoader;
 	private final UpdateLoopDetector updateLoopDetector;
@@ -106,6 +141,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 	private ExistingMods existingMods = ExistingMods.NONE;
 	private boolean archiveLocalMods;
 	private Boolean launchConsent;
+	private Review current;
 
 	PackSession(ClientStorage storage, ModpackLoaderService modpackLoader, SelectedModpackTarget target, ConnectionJsons.ConnectionInfo connection, PackTransport transport,
 			String storedModpackId, boolean storedMayAskUser) {
@@ -122,20 +158,19 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		this.storage = storage;
 		this.projectionLoader = storage == null ? null : new ProjectionLoader(storage, this::storedTarget, modpackLoader);
 		this.updateLoopDetector = storage == null ? null : UpdateLoopDetector.forRestart(storage);
-		this.launch = storage == null ? null : new LaunchApply(apply, storage, projectionLoader, updateLoopDetector);
 	}
 
 	/** The actions and live polls a review-backed screen may drive; the seam type, backed by this session. */
 	ReviewConsent reviewConsent() {
 		return new ReviewConsent(this::setFirstInstallLocalModCleanup, this::setLocalModCleanup, this::localModArchive, this::startConfirmedUpdate, this::reselectAndPreview,
-				this::setLaunchWritesUnverified, this::cancelConfirmation, this::cancelFromPlayer, this::reviewActive, this::reviewClosed, apply.sources()::sourceAvailability);
+				this::setLaunchWritesUnverified, this::cancelConfirmation, this::cancelFromPlayer, this::reviewActive, this::reviewClosed, apply::sourceAvailability);
 	}
 
 	public void cancelFromPlayer() {
-		PackSession.CancelOutcome outcome = cancel();
-		if (outcome == PackSession.CancelOutcome.IGNORED) return;
+		CancelOutcome outcome = cancel();
+		if (outcome == CancelOutcome.IGNORED) return;
 		LOGGER.info("Modpack update cancelled by the player");
-		if (outcome == PackSession.CancelOutcome.CANCELLED_REVIEW) close();
+		if (outcome == CancelOutcome.CANCELLED_REVIEW) close();
 	}
 
 	public void attachAndSync() {
@@ -178,13 +213,12 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 
 	/** The player pressed continue on a first-install welcome; the plan is built and committed under the same review. */
 	void startConfirmedUpdate() {
-		PackSession.Review review = currentReview();
+		Review review = currentReview();
 		if (review == null) return;
 		ScreenManager.waiting(this::cancelFromPlayer);
 		executor().execute(() -> {
 			try {
-				commit(review, this::prepareUpdatePlan, new ModpackApply.Consent(archiveLocalMods, launchConsent), PackSession.Confirmation.ACCEPT_UNVERIFIED,
-						this::applyApproved);
+				commit(review, this::prepareUpdatePlan, new ModpackApply.Consent(archiveLocalMods, launchConsent), Confirmation.ACCEPT_UNVERIFIED, this::applyApproved);
 			} catch (Exception e) {
 				if (isCancelledByPlayer()) close();
 				else failed(e);
@@ -208,7 +242,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		apply.requireLiveConnection();
 		resetForNewPreview();
 		if (isCancelledByPlayer()) throw new InterruptedException("Modpack update cancelled by the player");
-		apply.sources().startSourceFetch();
+		apply.startSourceFetch();
 		if (isCancelledByPlayer()) throw new InterruptedException("Modpack update cancelled by the player");
 		return apply.planUpdate(installKind, installKind == InstallKind.FIRST_INSTALL ? existingMods : ExistingMods.NONE, true, false);
 	}
@@ -216,21 +250,21 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 	private UpdateOutcome startUpdate() {
 		WorkStatus.phase(WorkStatus.Phase.CHECKING);
 		try {
-			PackSession.Review review = review();
+			Review review = review();
 			ModpackApply.Prepared prepared = prepareUpdatePlan();
 			if (isCancelledByPlayer()) {
 				close();
 				return UpdateOutcome.INCOMPLETE;
 			}
 			if (installKind == InstallKind.FIRST_INSTALL || !ApplyPolicy.needsReview(prepared)) {
-				PackSession.Confirmation confirmation = installKind == InstallKind.FIRST_INSTALL ? PackSession.Confirmation.ACCEPT_UNVERIFIED : PackSession.Confirmation.ACCEPT;
+				Confirmation confirmation = installKind == InstallKind.FIRST_INSTALL ? Confirmation.ACCEPT_UNVERIFIED : Confirmation.ACCEPT;
 				UpdateOutcome outcome = commit(review, () -> prepared, new ModpackApply.Consent(false, launchConsent), confirmation, this::applyApproved);
 				return outcome == null ? UpdateOutcome.INCOMPLETE : outcome;
 			}
-			PackSession.Review previewReview = review(prepared);
+			Review previewReview = review(prepared);
 			Runnable continueAction = () -> {
 				try {
-					commit(previewReview, null, new ModpackApply.Consent(archiveLocalMods, launchConsent), PackSession.Confirmation.ACCEPT_UNVERIFIED, this::applyApproved);
+					commit(previewReview, null, new ModpackApply.Consent(archiveLocalMods, launchConsent), Confirmation.ACCEPT_UNVERIFIED, this::applyApproved);
 				} catch (Exception e) {
 					if (isCancelledByPlayer()) close();
 					else failed(e);
@@ -300,14 +334,189 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		}
 	}
 
-	/** Applies the selected pack during launch; see LaunchApply. Closes the session afterwards, as every launch exit did. */
+	// --- the preload launch apply: decide, apply, and own the restart tail ---
+
+	/** Applies the selected pack during launch, then closes the session, as every launch exit did. */
 	void applyLaunch(boolean applyFirstInstall, boolean offline, Callable<Boolean> needsWork) {
 		try {
-			launch.run(applyFirstInstall, offline, needsWork);
+			launch(applyFirstInstall, offline, needsWork);
 		} finally {
 			close();
 		}
 	}
+
+	private void launch(boolean applyFirstInstall, boolean offline, Callable<Boolean> needsWork) {
+		try {
+			LaunchDecision decision = decideLaunch(applyFirstInstall, offline, needsWork);
+			if (decision.action() == ApplyPolicy.LaunchAction.APPLY) {
+				long start = System.currentTimeMillis();
+				ModpackApply.Applied applied = apply.apply(apply.consent(decision.prepared(), ModpackApply.Consent.APPROVE));
+				if (applyFirstInstall) rememberLaunchConsent();
+				recordLaunchApplyReceipt(applied.changelogs());
+				ApplyPolicy.RestartPlan restart = launchRestartPlan(applied);
+				LOGGER.info("Launch apply completed; restart demand: {} Took: {}ms", restart.demand(), System.currentTimeMillis() - start);
+				restartAfterLaunchApply(applied, restart);
+			} else if (decision.action() == ApplyPolicy.LaunchAction.REUSE_ACTIVE) {
+				if (applyFirstInstall) rememberLaunchConsent();
+				if (decision.prepared() != null) LaunchApplyState.recordStandardModsFingerprint(storage);
+			}
+			apply.reconcileStaging();
+		} catch (UpdateDeferredException e) {
+			UpdateRecovery.handoffToHelper(e);
+			new ReLauncher(UpdateType.UPDATE, apply.lastChangelogs()).restart(true);
+		} catch (MissingGenerationContentException e) {
+			try {
+				BootRecovery.forgetUnresolvableModpack(storage, e);
+			} catch (IOException recoveryFailure) {
+				recoveryFailure.addSuppressed(e);
+				PreloadErrors.error(LOGGER, LAUNCH_FAILURE, recoveryFailure);
+			}
+		} catch (Exception e) {
+			PreloadErrors.error(LOGGER, LAUNCH_FAILURE, e);
+		} finally {
+			try {
+				projectionLoader.loadSelectedActiveProjection();
+			} catch (Exception e) {
+				PreloadErrors.error(LOGGER, "Failed to load the active modpack projection after launch apply", e);
+			}
+		}
+	}
+
+	/**
+	 * One launch resolution: wait for the welcome, reuse the installed projection, or plan and decide. First install
+	 * waits for in-game review unless {@code trustedBootstrap} is set. Offline skips the live-connection guard because
+	 * the target was resolved from local storage; acquisition still fails loudly when content is missing locally.
+	 */
+	LaunchDecision decideLaunch(boolean trustedBootstrap, boolean offline, Callable<Boolean> needsWork) throws Exception {
+		SelectedModpackTarget target = apply.targetOrNull();
+		if (target == null) {
+			LOGGER.info("Skipping launch apply because no resolved target is available");
+			return new LaunchDecision(ApplyPolicy.LaunchAction.SKIP_NO_TARGET, null);
+		}
+		if (!offline) apply.requireLiveConnection();
+		boolean firstInstall = !new ClientGenerationStore(storage).hasLocalState(target.manifest().modpackId());
+		if (firstInstall && !trustedBootstrap) {
+			apply.preacquire();
+			LOGGER.info("Launch apply is waiting for first-install review");
+			return new LaunchDecision(ApplyPolicy.LaunchAction.WAIT_FOR_REVIEW, null);
+		}
+		if (!firstInstall && launchCanReuse(needsWork)) {
+			LOGGER.info("Launch apply reused the active projection");
+			return new LaunchDecision(ApplyPolicy.LaunchAction.REUSE_ACTIVE, null);
+		}
+		apply.startSourceFetch();
+		ModpackApply.Prepared prepared = apply.planUpdate(null, ExistingMods.NONE, false, false);
+		ApplyPolicy.LaunchAction action = ApplyPolicy.launchDecision(prepared.installKind(),
+				prepared.plan().restartReasons().contains(UpdatePlan.RestartReason.MANUAL_VERSION_SWITCH), apply.planWritesUnverifiedJar(prepared.plan()),
+				trustedBootstrap, launchWritesUnverified(), ApplyPolicy.needsReview(prepared));
+		if (action == ApplyPolicy.LaunchAction.SKIP_MANUAL_VERSION) {
+			LOGGER.warn(
+					"Launch apply skipped: the selected pack needs Minecraft {} ({}) and this launcher cannot switch versions automatically - join the server in-game to sync it, then set the instance's version manually",
+					target.flatTarget().mcVersion, target.flatTarget().loader);
+		} else if (action == ApplyPolicy.LaunchAction.SKIP_UNVERIFIED_JARS) {
+			LOGGER.warn("Launch apply aborted: unverified jars will not be written during preload; leaving the live pack unchanged");
+		} else if (action == ApplyPolicy.LaunchAction.REUSE_ACTIVE) {
+			LOGGER.info("Launch apply reused the active projection");
+		}
+		return new LaunchDecision(action, prepared);
+	}
+
+	/** One launch restart tail: relaunch at preload when the applied plan needs it, with the loop guard. */
+	private void restartAfterLaunchApply(ModpackApply.Applied applied, ApplyPolicy.RestartPlan restart) {
+		if (restart.demand() != RestartDemand.REQUIRED) {
+			LOGGER.info("Launch apply needs no restart at preload; hot-loading the fresh pack in this boot");
+			return;
+		}
+		if (restart.guard() == ApplyPolicy.RestartGuard.SUPPRESSED) {
+			PreloadErrors.error(LOGGER, "Automatic restart loop detected. AutoModpack already requested two rapid restarts for the same correction state.");
+			LOGGER.error("Corrections were applied but still require a restart: {}", applied.restartReasons());
+			LOGGER.error("Another automatic restart was suppressed. The modpack may not be fully active; inspect the surrounding logs and report recurring issues at https://github.com/Skidamek/AutoModpack/issues");
+			markNotLoaded(applied);
+			return;
+		}
+		if (restart.guard() == ApplyPolicy.RestartGuard.FAILED) {
+			PreloadErrors.error(LOGGER, "Refusing the automatic restart because the restart-loop state could not be read or written; the modpack may not be fully active until the state files are writable again.");
+			LOGGER.error("Corrections were applied but still require a restart: {}", applied.restartReasons());
+			markNotLoaded(applied);
+			return;
+		}
+		LOGGER.info("Restart required because: {}", applied.restartReasons());
+		new ReLauncher(restart.type(), applied.changelogs()).restart(true);
+	}
+
+	ApplyPolicy.RestartPlan launchRestartPlan(ModpackApply.Applied applied) {
+		boolean absorbStandardModsMutations = Environment.isPrelaunching() && Environment.installed() != null && Environment.installed().runsBeforeModsDiscovery()
+				&& !applied.touchedStandardEarlyServiceMod();
+		ApplyPolicy.RestartPlan plan = ApplyPolicy.launchRestartPlan(applied.installKind(), applied.restartReasons(), absorbStandardModsMutations);
+		return plan.demand() == RestartDemand.REQUIRED ? new ApplyPolicy.RestartPlan(plan.demand(), plan.type(), restartGuard(applied)) : plan;
+	}
+
+	private boolean launchCanReuse(Callable<Boolean> needsWork) throws Exception {
+		return !hasPendingProjectionWork() && !isDetachedActive() && standardModsUnchanged() && !needsWork.call();
+	}
+
+	private boolean standardModsUnchanged() {
+		try {
+			String recorded = storage.standardModsFingerprint();
+			return !recorded.isEmpty() && recorded.equals(LaunchApplyState.standardModsFingerprint(storage));
+		} catch (IOException | RuntimeException e) {
+			return false;
+		}
+	}
+
+	private boolean isDetachedActive() {
+		try {
+			var active = storage.readActiveState();
+			return active == null || active.detached;
+		} catch (IOException e) {
+			return true;
+		}
+	}
+
+	private boolean hasPendingProjectionWork() {
+		return UpdateCommit.transactionPending(storage)
+				|| ProjectionAvailability.hasPendingSwap(storage.gameDirectory())
+				|| !ProjectionAvailability.stateStanding(storage.gameDirectory()).none();
+	}
+
+	private boolean launchWritesUnverified() {
+		SelectedModpackTarget target = apply.targetOrNull();
+		return target != null && LaunchApplyState.allowsUnverifiedLaunchWrites(storage, target.manifest().modpackId());
+	}
+
+	private void rememberLaunchConsent() {
+		SelectedModpackTarget target = apply.targetOrNull();
+		if (target != null) LaunchApplyState.setAllowsUnverifiedLaunchWrites(storage, target.manifest().modpackId(), true);
+	}
+
+	private void recordLaunchApplyReceipt(Changelogs changelogs) {
+		SelectedModpackTarget target = apply.targetOrNull();
+		if (target != null && !changelogs.changedOrRemovedPaths().isEmpty()) LaunchApplyState.recordUnseenApply(storage, target.manifest().modpackId());
+	}
+
+	/**
+	 * Records the restart and reports the loop guard's verdict; a guard state that cannot be read or written fails
+	 * closed, because the next boot would have no record of this restart and could loop forever.
+	 */
+	private ApplyPolicy.RestartGuard restartGuard(ModpackApply.Applied applied) {
+		try {
+			return updateLoopDetector.evaluateAndRecord(stateFingerprint(applied)).decision() == UpdateLoopDetector.Decision.SUPPRESS
+					? ApplyPolicy.RestartGuard.SUPPRESSED
+					: ApplyPolicy.RestartGuard.ALLOW;
+		} catch (IOException e) {
+			PreloadErrors.error(LOGGER, "Cannot record the restart-loop state; refusing the automatic restart rather than restarting unguarded", e);
+			return ApplyPolicy.RestartGuard.FAILED;
+		}
+	}
+
+	private String stateFingerprint(ModpackApply.Applied applied) throws IOException {
+		ClientStorageJsons.ClientGenerationStateFields state = storage.readActiveState();
+		String contentToken = state == null ? "none" : state.contentToken;
+		List<String> reasonIds = applied.restartReasons().stream().map(Enum::name).toList();
+		return String.join("\n", storage.activeDirectory().toAbsolutePath().normalize().toString(), contentToken, String.join(",", reasonIds));
+	}
+
+	// --- the in-game flows ---
 
 	void loadModpack() throws Exception {
 		projectionLoader.loadModpack();
@@ -319,7 +528,9 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 
 	@Override
 	public void close() {
-		gate.set(null);
+		synchronized (this) {
+			current = null;
+		}
 		apply.close();
 		ScreenManager.restore();
 	}
@@ -334,7 +545,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			return false;
 		}
 		ModpackApply.Prepared prepared = planned.get();
-		PackSession.Review review = review(prepared);
+		Review review = review(prepared);
 		if (!alwaysPreview && !switchNeedsPreview(prepared)) {
 			applySwitch(review, prepared, false, released);
 			return false;
@@ -349,15 +560,15 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		if (plan.update() == null) return ApplyPolicy.switchNeedsPreview(false, 0, false, false);
 		try {
 			UpdatePreview preview = apply.preview(plan);
-			return ApplyPolicy.switchNeedsPreview(true, apply.sources().planUnverifiedJarCount(preview.plan()), launchWritesUnverified(), !preview.unownedLocalMods().isEmpty());
+			return ApplyPolicy.switchNeedsPreview(true, apply.planUnverifiedJarCount(preview.plan()), launchWritesUnverified(), !preview.unownedLocalMods().isEmpty());
 		} catch (IOException e) {
 			throw new UncheckedIOException(e);
 		}
 	}
 
-	private void applySwitch(PackSession.Review review, ModpackApply.Prepared prepared, boolean reviewed, Runnable released) throws Exception {
+	private void applySwitch(Review review, ModpackApply.Prepared prepared, boolean reviewed, Runnable released) throws Exception {
 		Outcome outcome = commit(review, null, new ModpackApply.Consent(reviewed && archiveLocalMods, reviewed ? launchConsent : null),
-				reviewed ? PackSession.Confirmation.ACCEPT_UNVERIFIED : PackSession.Confirmation.ACCEPT,
+				reviewed ? Confirmation.ACCEPT_UNVERIFIED : Confirmation.ACCEPT,
 				approved -> commitApproved(approved, UpdateType.SELECT, e -> apply.isCancelled()));
 		if (outcome == null) return;
 		if (outcome.result() == Result.NO_RESTART) completeWithoutRestart(outcome.applied());
@@ -367,9 +578,9 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 
 	private void remove(ModpackApply.RemovalKind kind, String modpackName, Runnable released, Runnable removed) throws Exception {
 		ModpackApply.Prepared prepared = apply.planRemoval(kind, modpackName);
-		PackSession.Review review = review(prepared);
+		Review review = review(prepared);
 		boolean shown = confirm(prepared, modpackName, () -> inGame(released, () -> {
-			Outcome outcome = commit(review, null, ModpackApply.Consent.APPROVE, PackSession.Confirmation.ACCEPT,
+			Outcome outcome = commit(review, null, ModpackApply.Consent.APPROVE, Confirmation.ACCEPT,
 					approved -> commitApproved(approved, UpdateType.UPDATE, e -> false));
 			if (outcome == null) return;
 			close();
@@ -430,9 +641,9 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		UpdatePreview preview = apply.preview(plan);
 		if (plan.update() == null) return PreviewPayload.storageRemoval(preview, modpackName, apply.joinOrigin(), actions, continueAction, cancelAction);
 		boolean updateOrRollback = preview.mode() == UpdatePreview.Mode.UPDATE || preview.mode() == UpdatePreview.Mode.ROLLBACK;
-		int unverifiedPlanJarCount = updateOrRollback ? apply.sources().planUnverifiedJarCount(preview.plan()) : 0;
-		return PreviewPayload.review(preview, modpackName, apply.joinOrigin(), unverifiedPlanJarCount, plan.target(), apply.sources().unverifiedSelectedJarPaths(),
-				apply.sources().selectedJarSourceCounts(), launchWritesUnverified(), apply.sources().unreachableProviders(), actions, continueAction, cancelAction);
+		int unverifiedPlanJarCount = updateOrRollback ? apply.planUnverifiedJarCount(preview.plan()) : 0;
+		return PreviewPayload.review(preview, modpackName, apply.joinOrigin(), unverifiedPlanJarCount, plan.target(), apply.unverifiedSelectedJarPaths(),
+				apply.selectedJarSourceCounts(), launchWritesUnverified(), apply.unreachableProviders(), actions, continueAction, cancelAction);
 	}
 
 	boolean confirm(ModpackApply.Prepared prepared, String modpackName, Runnable onConfirm, Runnable onCancel) throws IOException {
@@ -459,11 +670,6 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 	private void fail(Exception e, Predicate<Throwable> quiet) {
 		if (quiet.test(e)) LOGGER.info("Modpack apply was aborted by the player");
 		else showUpdateFailure(e);
-	}
-
-	boolean launchWritesUnverified() {
-		SelectedModpackTarget target = apply.targetOrNull();
-		return target != null && LaunchApplyState.allowsUnverifiedLaunchWrites(storage, target.manifest().modpackId());
 	}
 
 	/** The in-game restart plan; a silent correction keeps only a required restart. */
@@ -529,13 +735,13 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			uncached = -1;
 		}
 		SelectedModpackTarget target = apply.target();
-		return new ReviewPayload(target, catalogue(target), patchNotes(target), apply.joinOrigin(), apply.sources().unverifiedSelectedJarPaths(),
-				apply.sources().selectedJarSourceCounts(), List.copyOf(firstInstallLocalModPaths), uncached < 0 ? OptionalLong.empty() : OptionalLong.of(uncached), existingMods.keepExisting(),
-				launchConsent != null ? launchConsent : launchWritesUnverified(), apply.sources().unreachableProviders(), reviewConsent());
+		return new ReviewPayload(target, catalogue(target), patchNotes(target), apply.joinOrigin(), apply.unverifiedSelectedJarPaths(), apply.selectedJarSourceCounts(),
+				List.copyOf(firstInstallLocalModPaths), uncached < 0 ? OptionalLong.empty() : OptionalLong.of(uncached), existingMods.keepExisting(),
+				launchConsent != null ? launchConsent : launchWritesUnverified(), apply.unreachableProviders(), reviewConsent());
 	}
 
 	private ChangeSet catalogue(SelectedModpackTarget target) {
-		return ChangeSet.catalogue(target.manifest(), ChangeSet.Kind.ADDED, target.selection().selectedGroups()).withReferences(apply.sources()::mainPageUrlsForCatalogue);
+		return ChangeSet.catalogue(target.manifest(), ChangeSet.Kind.ADDED, target.selection().selectedGroups()).withReferences(apply::mainPageUrlsForCatalogue);
 	}
 
 	private List<JournalEntry> patchNotes(SelectedModpackTarget target) {
@@ -555,7 +761,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		WorkStatus.phase(WorkStatus.Phase.CHECKING);
 		installKind = InstallKind.FIRST_INSTALL;
 		LOGGER.info("First-time install; scanning existing mods before the review screen");
-		apply.sources().startSourceFetch();
+		apply.startSourceFetch();
 		if (apply.isCancelled()) throw new InterruptedException("Modpack update cancelled by the player");
 		firstInstallLocalModPaths = ExistingMods.scan(storage);
 		existingMods = ExistingMods.archive(firstInstallLocalModPaths);
@@ -565,67 +771,35 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		ScreenManager.welcome(payload());
 	}
 
-	/** The player's explicit answer to the unverified jar gate. */
-	enum Confirmation {
-		ACCEPT, ACCEPT_UNVERIFIED
-	}
+	// --- the review gate ---
 
-	enum CancelOutcome {
-		CANCELLED_REVIEW, CANCELLED_IDLE, IGNORED
-	}
-
-	/** One review the player may confirm; its plan is absent until a first-install confirmed flow plans it. */
-	static final class Review {
-		private volatile ModpackApply.Prepared plan;
-		private final AtomicBoolean confirmed = new AtomicBoolean();
-
-		private Review(ModpackApply.Prepared plan) {
-			this.plan = plan;
-		}
-
-		ModpackApply.Prepared plan() {
-			return plan;
-		}
-	}
-
-	@FunctionalInterface
-	interface CommitAction<T> {
-		T run(ModpackApply.Prepared approved) throws Exception;
-	}
-
-	private final AtomicReference<Object> gate = new AtomicReference<>();
-
-	Review review() {
+	synchronized Review review() {
 		return install(null);
 	}
 
-	Review review(ModpackApply.Prepared plan) {
+	synchronized Review review(ModpackApply.Prepared plan) {
 		return install(plan);
 	}
 
 	private Review install(ModpackApply.Prepared plan) {
-		Review next = new Review(plan);
-		while (true) {
-			Object current = gate.get();
-			if (current == STARTED) throw new IllegalStateException("The modpack commit already began");
-			if (gate.compareAndSet(current, next)) return next;
-		}
+		if (current != null && current.started) throw new IllegalStateException("The modpack commit already began");
+		return current = new Review(plan);
 	}
 
-	Review currentReview() {
-		return gate.get() instanceof Review review ? review : null;
+	synchronized Review currentReview() {
+		return current;
 	}
 
-	boolean reviewActive() {
-		return gate.get() instanceof Review review && !review.confirmed.get();
+	synchronized boolean reviewActive() {
+		return current != null && !current.confirmed;
 	}
 
-	boolean reviewClosed() {
-		return gate.get() == null;
+	synchronized boolean reviewClosed() {
+		return current == null;
 	}
 
-	boolean isStarted() {
-		return gate.get() == STARTED;
+	synchronized boolean isStarted() {
+		return current != null && current.started;
 	}
 
 	/**
@@ -634,13 +808,19 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 	 * acknowledgement; the action never runs in those cases.
 	 */
 	<T> T commit(Review review, Callable<ModpackApply.Prepared> preparation, ModpackApply.Consent consent, Confirmation confirmation, CommitAction<T> action) throws Exception {
-		ModpackApply.Prepared plan = preparation == null ? review.plan() : null;
+		ModpackApply.Prepared plan = preparation == null ? review.plan : null;
 		if (preparation == null) {
 			if (!stillCurrent(review)) return null;
 			if (!allowsUnverified(plan, consent, confirmation)) return refuseUnverified();
-		}
-		if (!claim(review)) return null;
-		if (preparation != null) {
+			synchronized (this) {
+				if (current != review || review.confirmed) return null;
+				review.confirmed = true;
+			}
+		} else {
+			synchronized (this) {
+				if (!stillCurrent(review) || review.confirmed) return null;
+				review.confirmed = true;
+			}
 			plan = preparation.call();
 			if (plan == null) throw new IllegalStateException("The modpack review has no plan to commit");
 			review.plan = plan;
@@ -650,21 +830,19 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		ModpackApply.Prepared approved = apply.consent(plan, consent);
 		review.plan = approved;
 		if (!stillCurrent(review)) return null;
-		if (!gate.compareAndSet(review, STARTED)) return null;
+		synchronized (this) {
+			if (current != review || review.started) return null;
+			review.started = true;
+		}
 		return action.run(approved);
 	}
 
-	private boolean claim(Review review) {
-		if (gate.get() != review) return false;
-		return review.confirmed.compareAndSet(false, true);
-	}
-
-	private boolean stillCurrent(Review review) {
-		return gate.get() == review && !apply.isCancelled();
+	private synchronized boolean stillCurrent(Review review) {
+		return current == review && !apply.isCancelled();
 	}
 
 	private boolean allowsUnverified(ModpackApply.Prepared plan, ModpackApply.Consent consent, Confirmation confirmation) {
-		if (plan == null || !apply.sources().planWritesUnverifiedJar(plan.plan())) return true;
+		if (plan == null || !apply.planWritesUnverifiedJar(plan.plan())) return true;
 		if (confirmation == Confirmation.ACCEPT_UNVERIFIED) return true;
 		return consent != null && Boolean.TRUE.equals(consent.launchWritesUnverified());
 	}
@@ -675,27 +853,22 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 	}
 
 	/** Cancels the current review or the idle session; a started commit is a durable fact and refuses the cancel. */
-	CancelOutcome cancel() {
-		while (true) {
-			Object current = gate.get();
-			if (current == STARTED) {
-				LOGGER.info("Ignoring modpack update cancellation because the commit already began");
-				return CancelOutcome.IGNORED;
-			}
-			if (gate.compareAndSet(current, null)) {
-				if (!apply.cancelFromPlayer()) return CancelOutcome.IGNORED;
-				return current instanceof Review ? CancelOutcome.CANCELLED_REVIEW : CancelOutcome.CANCELLED_IDLE;
-			}
+	synchronized CancelOutcome cancel() {
+		Review review = current;
+		if (review != null && review.started) {
+			LOGGER.info("Ignoring modpack update cancellation because the commit already began");
+			return CancelOutcome.IGNORED;
 		}
+		current = null;
+		if (!apply.cancelFromPlayer()) return CancelOutcome.IGNORED;
+		return review != null ? CancelOutcome.CANCELLED_REVIEW : CancelOutcome.CANCELLED_IDLE;
 	}
 
 	/** Drops an open review without cancelling the engine; an executing review refuses. */
-	boolean cancelReview() {
-		while (true) {
-			Object current = gate.get();
-			if (current == STARTED || !(current instanceof Review)) return false;
-			if (gate.compareAndSet(current, null)) return true;
-		}
+	synchronized boolean cancelReview() {
+		if (current == null || current.started) return false;
+		current = null;
+		return true;
 	}
 
 	static void showUpdateFailure(Exception e) {
@@ -705,5 +878,9 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 	static void completeWithoutRestart(ModpackApply.Applied applied) {
 		if (!applied.changelogs().changedOrRemovedPaths().isEmpty()) SessionUpdateState.markAppliedContentNotLoaded();
 		ScreenManager.completeWithoutRestart();
+	}
+
+	private static void markNotLoaded(ModpackApply.Applied applied) {
+		if (!applied.changelogs().changedOrRemovedPaths().isEmpty()) SessionUpdateState.markAppliedContentNotLoaded();
 	}
 }

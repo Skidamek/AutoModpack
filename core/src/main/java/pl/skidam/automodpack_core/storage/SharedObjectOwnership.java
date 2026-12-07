@@ -4,15 +4,22 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import pl.skidam.automodpack_core.fs.DurableFiles;
@@ -21,9 +28,16 @@ import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
-/** Durable, per-instance reachability receipts for the shared content-addressed store. */
+/** Durable, per-instance reachability receipts plus additive in-flight leases for the shared content-addressed store. */
 public final class SharedObjectOwnership {
-	private static final ConcurrentHashMap<Path, ReentrantLock> JVM_LOCKS = new ConcurrentHashMap<>();
+	private static final Pattern LEASE_NAME = Pattern.compile("([0-9a-f]{40})\\.(\\d{1,19})-(\\d{1,19})\\.lease");
+	private static final String LEASE_SUFFIX = ".lease";
+	private static final AtomicLong LEASE_SEQUENCE = new AtomicLong();
+	/**
+	 * Filesystem timestamps can lag the process start clock, so a reused PID is only judged stale when its lease clearly
+	 * predates this process; the few seconds of grace keep a live lease, never hold a genuinely dead one for long.
+	 */
+	private static final long PID_REUSE_TOLERANCE_SECONDS = 5;
 
 	private SharedObjectOwnership() {}
 
@@ -32,12 +46,102 @@ public final class SharedObjectOwnership {
 		T run(Set<String> globallyReferencedHashes) throws IOException;
 	}
 
+	/**
+	 * An in-flight pin owned by one process: additive to the durable receipts, never a replacement for them, so a
+	 * concurrent publish or another lease can only add hashes. A lease can grow while its operation acquires more
+	 * objects; the rewrite is ordered with collection by the ownership lock and published atomically. Closing removes
+	 * just this lease.
+	 */
+	public static final class Lease implements AutoCloseable {
+		private final Path file;
+		private final Path lockFile;
+		/** Guarded by the ownership lock: a collection reads the file, never this field. */
+		private final Set<String> hashes;
+		private final AtomicBoolean closed = new AtomicBoolean();
+
+		private Lease(Path file, Path lockFile, Set<String> hashes) {
+			this.file = file;
+			this.lockFile = lockFile;
+			this.hashes = new TreeSet<>(hashes);
+		}
+
+		/** The lease file, for diagnostics and tests. */
+		public Path file() {
+			return file;
+		}
+
+		/** Adds pins without replacing this lease's earlier hashes or any receipt's; a no-op when every hash is already held. */
+		public void add(Collection<String> additional) throws IOException {
+			Set<String> pins = canonicalPins(additional);
+			if (pins.isEmpty()) return;
+			withLeaseLock(() -> {
+				Set<String> union = new TreeSet<>(hashes);
+				union.addAll(pins);
+				if (union.size() == hashes.size()) return null;
+				DurableFiles.writeVolatile(file, encode(union));
+				hashes.clear();
+				hashes.addAll(union);
+				return null;
+			});
+		}
+
+		@Override
+		public void close() throws IOException {
+			if (!closed.compareAndSet(false, true)) return;
+			// Closing under the ownership lock is what makes a concurrent add either fully land before the delete or
+			// see the closed flag instead of recreating the file after collection already read it.
+			FileLocks.withLock(lockFile, LinkOption.NOFOLLOW_LINKS, () -> {
+				Files.deleteIfExists(file);
+				return null;
+			});
+		}
+
+		private <T> T withLeaseLock(FileLocks.LockedOperation<T> operation) throws IOException {
+			if (closed.get()) throw new IOException("Shared object ownership lease is closed: " + file);
+			return FileLocks.withLock(lockFile, LinkOption.NOFOLLOW_LINKS, () -> {
+				if (closed.get()) throw new IOException("Shared object ownership lease is closed: " + file);
+				return operation.run();
+			});
+		}
+	}
+
 	/** Publishes the owner's complete current receipt before state starts depending on it. */
 	public static void publish(DataRootResolver.Location location, String component, Set<String> referencedHashes) throws IOException {
 		withLock(location, () -> {
 			writeOwner(location, component, canonical(referencedHashes));
 			return null;
 		});
+	}
+
+	/**
+	 * Adds a lease file for objects an operation is still acquiring. The write is ordered with collection decisions by
+	 * the ownership lock and published atomically without forcing, so it costs well under the full receipt write.
+	 */
+	public static Lease acquireLease(Path ownershipDirectory, String ownerId, Collection<String> hashes) throws IOException {
+		Path owners = Objects.requireNonNull(ownershipDirectory, "ownership directory").toAbsolutePath().normalize();
+		String owner = requireOwnerId(HashUtils.normalizeSha1(ownerId));
+		Set<String> pins = canonicalPins(hashes);
+		Path parent = owners.getParent();
+		if (parent != null) FileTrees.createManagedDirectory(parent, "shared data directory");
+		Path lockFile = lockFileFor(owners);
+		return FileLocks.withLock(lockFile, LinkOption.NOFOLLOW_LINKS, () -> {
+			FileTrees.createManagedDirectory(owners, "shared object ownership directory");
+			Path lease = owners.resolve(owner + "." + ProcessHandle.current().pid() + "-" + LEASE_SEQUENCE.incrementAndGet() + LEASE_SUFFIX);
+			DurableFiles.writeVolatile(lease, encode(pins));
+			return new Lease(lease, lockFile, pins);
+		});
+	}
+
+	/** Adds a lease owned by one instance's location. */
+	public static Lease acquireLease(DataRootResolver.Location location, Collection<String> hashes) throws IOException {
+		Objects.requireNonNull(location, "location");
+		return acquireLease(location.layout().objectOwnersDirectory(), location.ownerId(), hashes);
+	}
+
+	private static byte[] encode(Set<String> pins) {
+		StringBuilder content = new StringBuilder();
+		for (String pin : pins) content.append(pin).append('\n');
+		return content.toString().getBytes(StandardCharsets.UTF_8);
 	}
 
 	/** Deletes another owner's receipt that {@code location}'s owner has superseded. */
@@ -73,7 +177,7 @@ public final class SharedObjectOwnership {
 		DurableFiles.writeAtomic(target, serialized);
 	}
 
-	/** Collects every trusted pin. An unreadable receipt is set aside and blocks deletion until its owner republishes a valid receipt. */
+	/** Collects every trusted pin from durable receipts and live leases. An unreadable receipt is set aside and blocks deletion until its owner republishes a valid receipt. */
 	private static Set<String> readAllOwners(DataRootResolver.Layout layout) throws IOException {
 		Path owners = layout.objectOwnersDirectory();
 		if (!Files.exists(owners, LinkOption.NOFOLLOW_LINKS)) return Set.of();
@@ -91,11 +195,15 @@ public final class SharedObjectOwnership {
 			}
 			for (Path path : entries) {
 				if (path.getFileName().toString().endsWith(DurableFiles.TEMPORARY_SUFFIX)) {
-					// A crash during a receipt write leaves a transient ConfigTools temporary; it is never a receipt.
+					// A crash during a receipt or lease write leaves a transient ConfigTools temporary; it is never a receipt.
 					Files.deleteIfExists(path);
 					continue;
 				}
 				if (path.getFileName().toString().contains(DurableFiles.CORRUPT_ASIDE_MARKER)) continue;
+				if (path.getFileName().toString().endsWith(LEASE_SUFFIX)) {
+					readLease(path, result);
+					continue;
+				}
 				try {
 					result.addAll(readOwner(path));
 				} catch (IOException | RuntimeException unusable) {
@@ -105,6 +213,59 @@ public final class SharedObjectOwnership {
 			}
 		}
 		return Collections.unmodifiableSet(result);
+	}
+
+	/** Adds a live lease's pins; a lease whose process is gone is reaped so a crash cannot pin bytes forever. */
+	private static void readLease(Path path, Set<String> result) throws IOException {
+		String name = path.getFileName().toString();
+		Matcher lease = LEASE_NAME.matcher(name);
+		if (!lease.matches()) throw new IOException("Shared object ownership root contains an unsupported entry: " + path);
+		if (Files.isSymbolicLink(path)) throw new IOException("Shared object ownership lease is not a regular file: " + path);
+		if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
+			if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return;
+			throw new IOException("Shared object ownership lease is not a regular file: " + path);
+		}
+		long pid = parseLeaseNumber(lease.group(2), path);
+		if (!leaseOwnerAlive(path, pid)) {
+			Files.deleteIfExists(path);
+			return;
+		}
+		List<String> lines;
+		try {
+			lines = Files.readAllLines(path, StandardCharsets.UTF_8);
+		} catch (NoSuchFileException gone) {
+			// The owner closed the lease while this decision listed the directory; its pins are no longer needed.
+			return;
+		}
+		for (String line : lines) {
+			String hash = line.strip();
+			if (hash.isEmpty()) continue;
+			if (!HashUtils.isCanonicalSha1(hash)) throw new IOException("Shared object ownership lease is not canonical: " + path);
+			result.add(hash);
+		}
+	}
+
+	private static long parseLeaseNumber(String value, Path path) throws IOException {
+		try {
+			return Long.parseLong(value);
+		} catch (NumberFormatException e) {
+			throw new IOException("Shared object ownership lease has an unreadable identity: " + path, e);
+		}
+	}
+
+	/** Whether the lease's PID still names the process that wrote it, not a later process that reused the PID. */
+	private static boolean leaseOwnerAlive(Path path, long pid) throws IOException {
+		Optional<ProcessHandle> process = ProcessHandle.of(pid).filter(ProcessHandle::isAlive);
+		if (process.isEmpty()) return false;
+		Optional<Instant> started = process.orElseThrow().info().startInstant();
+		if (started.isEmpty()) return true;
+		Instant written;
+		try {
+			written = Files.getLastModifiedTime(path, LinkOption.NOFOLLOW_LINKS).toInstant();
+		} catch (NoSuchFileException gone) {
+			return false;
+		}
+		return !written.isBefore(started.orElseThrow().minusSeconds(PID_REUSE_TOLERANCE_SECONDS));
 	}
 
 	private static Set<String> readOwner(Path path) throws IOException {
@@ -131,6 +292,10 @@ public final class SharedObjectOwnership {
 		return ObjectStoreMaintenance.canonicalPins(hashes, "shared object ownership");
 	}
 
+	private static Set<String> canonicalPins(Collection<String> hashes) throws IOException {
+		return ObjectStoreMaintenance.canonicalPins(new HashSet<>(Objects.requireNonNull(hashes, "hashes")), "shared object ownership lease");
+	}
+
 	private static String requireComponent(String component) throws IOException {
 		if (component == null || component.isBlank() || !component.chars().allMatch(value -> value >= 'a' && value <= 'z'))
 			throw new IOException("Invalid shared object ownership component: " + component);
@@ -140,12 +305,12 @@ public final class SharedObjectOwnership {
 	private static <T> T withLock(DataRootResolver.Location location, FileLocks.LockedOperation<T> operation) throws IOException {
 		Path lockPath = location.layout().objectOwnershipLockFile();
 		FileTrees.createManagedDirectory(location.root(), "shared data directory");
-		ReentrantLock jvmLock = JVM_LOCKS.computeIfAbsent(lockPath, ignored -> new ReentrantLock());
-		jvmLock.lock();
-		try {
-			return FileLocks.withLock(lockPath, LinkOption.NOFOLLOW_LINKS, operation);
-		} finally {
-			jvmLock.unlock();
-		}
+		return FileLocks.withLock(lockPath, LinkOption.NOFOLLOW_LINKS, operation);
+	}
+
+	/** The ownership lock lives beside the receipts directory, matching {@link DataRootResolver.Layout#objectOwnershipLockFile()}. */
+	private static Path lockFileFor(Path owners) {
+		Path parent = owners.getParent();
+		return (parent == null ? owners : parent).resolve("object-owners.lock");
 	}
 }

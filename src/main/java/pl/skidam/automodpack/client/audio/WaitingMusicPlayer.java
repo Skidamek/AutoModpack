@@ -48,22 +48,45 @@ public final class WaitingMusicPlayer {
 		fetching = true;
 		int started = ++generation;
 		VersionedScreen.backgroundTask(() -> {
-			ClientStorage opened = storage.get();
-			WaitingMusicListen listen = openWaitingMusic(opened, pack);
-			Minecraft.getInstance().execute(() -> {
-				if (started != generation) {
-					listen.close();
-					return;
-				}
-				this.listen = listen;
-				refreshFailed = listen instanceof WaitingMusicListen.NotYetStored;
-				if (listen instanceof WaitingMusicListen.Refreshed refreshed) WaitingMusic.start(refreshed.transport(), opened, refreshed.sha1());
-				else WaitingMusic.bundled(opened, ((WaitingMusicListen.NotYetStored) listen).sha1());
-				AudioManager.playMusic();
+			try {
+				ClientStorage opened = storage.get();
+				WaitingMusicListen listen = openWaitingMusic(opened, pack);
+				Minecraft.getInstance().execute(() -> startOnClient(started, listen, opened));
+			} catch (Throwable failure) {
+				LOGGER.warn("Could not start waiting music; the screen keeps its state", failure);
+				Minecraft.getInstance().execute(() -> {
+					if (started != generation) return;
+					busy = false;
+					fetching = false;
+					refreshFailed = true;
+				});
+			}
+		});
+	}
+
+	/** Takes the opened route on the client thread; a failure still clears the busy state instead of freezing the button. */
+	private void startOnClient(int started, WaitingMusicListen listen, ClientStorage opened) {
+		try {
+			if (started != generation) {
+				closeOffThread(listen);
+				return;
+			}
+			this.listen = listen;
+			refreshFailed = listen instanceof WaitingMusicListen.NotYetStored;
+			if (listen instanceof WaitingMusicListen.Refreshed refreshed) WaitingMusic.start(refreshed.transport(), opened, refreshed.sha1());
+			else WaitingMusic.bundled(opened, ((WaitingMusicListen.NotYetStored) listen).sha1());
+			AudioManager.playMusic();
+		} catch (Throwable failure) {
+			LOGGER.warn("Could not start waiting music; the screen keeps its state", failure);
+			if (this.listen == listen) this.listen = null;
+			closeOffThread(listen);
+			refreshFailed = true;
+		} finally {
+			if (started == generation) {
 				busy = false;
 				fetching = false;
-			});
-		});
+			}
+		}
 	}
 
 	/** The preview's stop: playback ends and stays a preview, so the remembered preference is untouched. */
@@ -80,13 +103,18 @@ public final class WaitingMusicPlayer {
 		generation++;
 		AudioManager.stopMusic();
 		WaitingMusic.endRun();
-		if (listen != null) {
-			listen.close();
-			listen = null;
-		}
+		WaitingMusicListen released = listen;
+		listen = null;
+		closeOffThread(released);
 		busy = false;
 		fetching = false;
 		refreshFailed = false;
+	}
+
+	/** Closing a route can touch the network, so it never runs on the Minecraft render thread. */
+	private static void closeOffThread(WaitingMusicListen listen) {
+		if (listen == null) return;
+		VersionedScreen.backgroundTask(listen::close);
 	}
 
 	private WaitingMusicListen openWaitingMusic(ClientStorage storage, InstalledPacks.Pack pack) {

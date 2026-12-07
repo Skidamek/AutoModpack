@@ -4,15 +4,12 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.attribute.BasicFileAttributeView;
-import java.nio.file.attribute.BasicFileAttributes;
-import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 
 import pl.skidam.automodpack_core.fs.DurableFiles;
@@ -42,11 +39,18 @@ public final class PackMirror {
 	 * (fileKey, mtime, size) is unchanged. The file key is part of the key because a replacement can keep the byte
 	 * length and a preserved modification time, and a coarse filesystem clock can hide a rewrite behind the same
 	 * timestamp. Joins and sweeps parse the same mirror several times per pass; the memo turns every repeat into a
-	 * stat. An asided copy is never memoized - the aside changes the file underneath.
+	 * stat. An asided copy is never memoized - the aside changes the file underneath - and the map is capped so a
+	 * long-lived process cannot keep every game instance's mirror entries in heap forever.
 	 */
-	private static final Map<Path, VerifiedMirror> VERIFIED_MIRRORS = new ConcurrentHashMap<>();
+	private static final int MAX_VERIFIED_MIRRORS = 64;
+	private static final Map<Path, VerifiedMirror> VERIFIED_MIRRORS = new LinkedHashMap<>(16, 0.75f, true) {
+		@Override
+		protected boolean removeEldestEntry(Map.Entry<Path, VerifiedMirror> eldest) {
+			return size() > MAX_VERIFIED_MIRRORS;
+		}
+	};
 
-	private record VerifiedMirror(FileTime modified, long size, Object fileKey, List<JournalEntry> entries) {}
+	private record VerifiedMirror(long modifiedNanos, long size, String fileKey, List<JournalEntry> entries) {}
 
 	private final ClientStorage storage;
 
@@ -105,15 +109,25 @@ public final class PackMirror {
 		Path file = storage.historyJournalFile(modpackId);
 		if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return List.of();
 		if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Client journal mirror is not a regular file: " + file);
-		BasicFileAttributes attributes = Files.getFileAttributeView(file, BasicFileAttributeView.class, LinkOption.NOFOLLOW_LINKS).readAttributes();
-		VerifiedMirror memo = VERIFIED_MIRRORS.get(file);
-		if (memo != null && memo.modified().equals(attributes.lastModifiedTime()) && memo.size() == attributes.size() && Objects.equals(memo.fileKey(), attributes.fileKey()))
+		// One native stat on Windows instead of a Java attribute call, and the same fields the memo compares.
+		FileCache.StatSnapshot snapshot = FileCache.statSnapshot(file);
+		FileCache.FileFingerprint fingerprint = snapshot.fingerprint();
+		VerifiedMirror memo;
+		synchronized (VERIFIED_MIRRORS) {
+			memo = VERIFIED_MIRRORS.get(file);
+		}
+		if (memo != null && memo.modifiedNanos() == fingerprint.lastModifiedNanos() && memo.size() == fingerprint.size() && Objects.equals(memo.fileKey(), fingerprint.fileKey()))
 			return memo.entries();
 		try {
 			List<JournalEntry> entries = Journal.openComplete(file).entries();
-			VERIFIED_MIRRORS.put(file, new VerifiedMirror(attributes.lastModifiedTime(), attributes.size(), attributes.fileKey(), entries));
+			synchronized (VERIFIED_MIRRORS) {
+				VERIFIED_MIRRORS.put(file, new VerifiedMirror(fingerprint.lastModifiedNanos(), fingerprint.size(), fingerprint.fileKey(), entries));
+			}
 			return entries;
 		} catch (Journal.UnusableContentException e) {
+			synchronized (VERIFIED_MIRRORS) {
+				VERIFIED_MIRRORS.remove(file);
+			}
 			DurableFiles.setAside(file, "Client journal mirror", e);
 			return List.of();
 		}
@@ -136,8 +150,10 @@ public final class PackMirror {
 			Path mirror = storage.historyJournalFile(modpackId);
 			Files.createDirectories(mirror.getParent());
 			DurableFiles.replace(fetchedFile, mirror);
-			BasicFileAttributes attributes = Files.getFileAttributeView(mirror, BasicFileAttributeView.class, LinkOption.NOFOLLOW_LINKS).readAttributes();
-			VERIFIED_MIRRORS.put(mirror, new VerifiedMirror(attributes.lastModifiedTime(), attributes.size(), attributes.fileKey(), entries));
+			FileCache.FileFingerprint fingerprint = FileCache.statSnapshot(mirror).fingerprint();
+			synchronized (VERIFIED_MIRRORS) {
+				VERIFIED_MIRRORS.put(mirror, new VerifiedMirror(fingerprint.lastModifiedNanos(), fingerprint.size(), fingerprint.fileKey(), entries));
+			}
 			return null;
 		});
 	}

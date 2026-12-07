@@ -110,14 +110,15 @@ public class DownloadClient implements PackTransport, HostTiles {
 		long length = PartialResume.sliceLength(tileStart, fileSize);
 		if (length <= 0) return CompletableFuture.completedFuture(sliceDirectory);
 		if (!Files.isDirectory(sliceDirectory)) return CompletableFuture.failedFuture(new IOException("The object finished before the host tile could be taken"));
+		// The probe writes the same object bytes at the tile's absolute offset as every other lane, so taking a tile a
+		// transfer is filling races only on identical bytes, and the commit marker decides who claims it.
+		Path data = PartialResume.dataFile(sliceDirectory);
 		// The take is never cancelled by the caller: it is a measurement, and it finishes on its own or fails on its own. It
 		// never recreates a staging directory the promotion already removed.
-		return lanes
-				.withSlot(0, length,
-						connection -> connection.sendDownloadFile(sha1Hex, ObjectTake.rangedSlice(PartialResume.sliceHostTemp(sliceDirectory, tileStart), progress, tileStart, tileStart + length - 1, fileSize, 0)))
+		return lanes.withSlot(0, length, connection -> connection.sendDownloadFile(sha1Hex, ObjectTake.rangedSlice(data, progress, tileStart, tileStart + length - 1, fileSize, tileStart)))
 				.thenApply(directory -> {
 					try {
-						PartialResume.promoteSlice(sliceDirectory, tileStart, fileSize);
+						PartialResume.commit(sliceDirectory, tileStart, fileSize);
 					} catch (IOException e) {
 						throw new CompletionException(e);
 					}

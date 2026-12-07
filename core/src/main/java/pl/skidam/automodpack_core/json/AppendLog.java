@@ -30,6 +30,7 @@ import com.google.gson.JsonParser;
 
 import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.fs.FileLocks;
+import pl.skidam.automodpack_core.fs.FileTrees;
 
 /** An append-only file of compact JSON lines: one decoder, one torn-tail rule, and a fate fixed by the document. */
 public final class AppendLog {
@@ -231,13 +232,22 @@ public final class AppendLog {
 			byte[] buffer = new byte[CHUNK];
 			int count;
 			while ((count = stream.read(buffer)) >= 0) {
-				for (int index = 0; index < count; index++) {
-					byte value = buffer[index];
-					if (value != '\n') {
-						current.write(value);
-						position++;
-						continue;
+				int offset = 0;
+				while (offset < count) {
+					int newline = -1;
+					for (int index = offset; index < count; index++) {
+						if (buffer[index] == '\n') {
+							newline = index;
+							break;
+						}
 					}
+					if (newline < 0) {
+						// No line ends in this chunk: carry the bytes and keep the exact absolute offset for a torn tail.
+						current.write(buffer, offset, count - offset);
+						position += count - offset;
+						break;
+					}
+					current.write(buffer, offset, newline - offset);
 					String line = decode(current.toByteArray());
 					if (line == null) return new Scan(intactEnd, lineStart, Kind.CORRUPT, null, false);
 					if (!line.isBlank()) {
@@ -250,7 +260,8 @@ public final class AppendLog {
 						}
 					}
 					current.reset();
-					position++;
+					position += newline - offset + 1;
+					offset = newline + 1;
 					lineStart = position;
 					intactEnd = position;
 				}
@@ -377,8 +388,11 @@ public final class AppendLog {
 	}
 
 	private static byte[] readRange(Path file, long start, long end) throws IOException {
+		long length = end - start;
+		// The tail of a log is bounded by one line, but a corrupt offset must fail loudly instead of allocating a huge array.
+		if (length < 0 || length > Integer.MAX_VALUE) throw new IOException("Unreasonable byte range " + start + ".." + end + " in " + file);
 		try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
-			ByteBuffer buffer = ByteBuffer.allocate((int) (end - start));
+			ByteBuffer buffer = ByteBuffer.allocate((int) length);
 			long position = start;
 			while (buffer.hasRemaining()) {
 				int read = channel.read(buffer, position);
@@ -405,8 +419,16 @@ public final class AppendLog {
 	/** Appends one line durably: the bytes reach stable storage before the call returns, so a crash never corrupts the journal head. */
 	private static void appendLine(Path file, String line) throws IOException {
 		Files.createDirectories(file.getParent());
-		Files.writeString(file, line + "\n", StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
-		force(file);
+		boolean existedBefore = Files.exists(file, LinkOption.NOFOLLOW_LINKS);
+		ByteBuffer buffer = ByteBuffer.wrap((line + "\n").getBytes(StandardCharsets.UTF_8));
+		// One open serves the whole append; a separate Files.writeString plus force() opened the file twice and could
+		// interleave with another writer between the write and the force.
+		try (FileChannel channel = FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
+			while (buffer.hasRemaining()) channel.write(buffer);
+			channel.force(false);
+		}
+		// A newly created log's name lives in its directory entry, so that entry needs its own barrier.
+		if (!existedBefore) FileTrees.forceDirectory(file.getParent());
 	}
 
 	private static void force(Path file) throws IOException {

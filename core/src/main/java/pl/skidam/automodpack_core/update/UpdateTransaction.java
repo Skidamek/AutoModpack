@@ -1,18 +1,24 @@
 package pl.skidam.automodpack_core.update;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.OutputStreamWriter;
+import java.io.UncheckedIOException;
+import java.io.Writer;
 import java.nio.charset.StandardCharsets;
+import java.security.DigestOutputStream;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
-import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
-import com.google.gson.JsonNull;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+import com.google.gson.JsonPrimitive;
+import com.google.gson.stream.JsonWriter;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.json.ConfigTools;
@@ -125,23 +131,50 @@ public final class UpdateTransaction {
 		return transaction;
 	}
 
-	/** The one canonical seal of a durable plan: its persisted shape with object members sorted. */
+	/** The one canonical seal of a durable plan: its persisted shape with object members sorted, hashed as it is written. */
 	public static String planDigest(UpdatePlan plan) {
 		Objects.requireNonNull(plan, "plan");
-		return HashUtils.sha1(canonical(JsonParser.parseString(ConfigTools.COMPACT.toJson(plan))).toString());
+		MessageDigest digest = HashUtils.newSha1Digest();
+		Writer sink = new OutputStreamWriter(new DigestOutputStream(OutputStream.nullOutputStream(), digest), StandardCharsets.UTF_8);
+		try (JsonWriter writer = new JsonWriter(sink)) {
+			// JsonElement.toString() settings, so the bytes stay identical to the historical reserialization.
+			writer.setLenient(true);
+			writer.setHtmlSafe(false);
+			writer.setSerializeNulls(true);
+			writeCanonical(writer, ConfigTools.COMPACT.toJsonTree(plan));
+		} catch (IOException impossible) {
+			throw new UncheckedIOException(impossible);
+		}
+		return HexFormat.of().formatHex(digest.digest());
 	}
 
-	private static JsonElement canonical(JsonElement element) {
-		if (element == null || element.isJsonNull()) return JsonNull.INSTANCE;
-		if (element.isJsonArray()) {
-			JsonArray out = new JsonArray();
-			for (JsonElement item : element.getAsJsonArray()) out.add(canonical(item));
-			return out;
+	/** Writes {@code element} like {@link JsonElement#toString()}, with object members visited in sorted key order. */
+	private static void writeCanonical(JsonWriter out, JsonElement element) throws IOException {
+		if (element == null || element.isJsonNull()) {
+			out.nullValue();
+			return;
 		}
-		if (!element.isJsonObject()) return element;
-		JsonObject out = new JsonObject();
-		element.getAsJsonObject().entrySet().stream().sorted(Map.Entry.comparingByKey()).forEach(entry -> out.add(entry.getKey(), canonical(entry.getValue())));
-		return out;
+		if (element.isJsonPrimitive()) {
+			JsonPrimitive primitive = element.getAsJsonPrimitive();
+			if (primitive.isNumber()) out.value(primitive.getAsNumber());
+			else if (primitive.isBoolean()) out.value(primitive.getAsBoolean());
+			else out.value(primitive.getAsString());
+			return;
+		}
+		if (element.isJsonArray()) {
+			out.beginArray();
+			for (JsonElement item : element.getAsJsonArray()) writeCanonical(out, item);
+			out.endArray();
+			return;
+		}
+		out.beginObject();
+		List<Map.Entry<String, JsonElement>> members = new ArrayList<>(element.getAsJsonObject().entrySet());
+		members.sort(Map.Entry.comparingByKey());
+		for (Map.Entry<String, JsonElement> member : members) {
+			out.name(member.getKey());
+			writeCanonical(out, member.getValue());
+		}
+		out.endObject();
 	}
 
 	/** The pending work must be able to rebuild its target generation offline, so every transaction carries its target's exact ledger. */

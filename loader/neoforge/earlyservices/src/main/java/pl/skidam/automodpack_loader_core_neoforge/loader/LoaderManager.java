@@ -20,43 +20,32 @@ public class LoaderManager implements LoaderManagerService {
 
 	@Override
 	public String getLoaderVersion() {
-		// getVersionInfo() is only reachable through the loader instance once it is current.
-		// Preload uses the value captured in EarlyServiceBootstrapper; after preload, VersionInfo is populated.
+		// getVersionInfo() is only reachable through the loader instance once it is current; preload uses the
+		// value captured in EarlyServiceBootstrapper.
 		if (Environment.isPrelaunching() && EarlyLaunchEnvironment.LOADER_VERSION != null) return EarlyLaunchEnvironment.LOADER_VERSION;
 		return FMLLoader.getCurrent().getVersionInfo().neoForgeVersion();
 	}
 
 	@Override
 	public EnvironmentType getEnvironmentType() {
-		// At mod-construction time the loader-native dist is authoritative. Preload uses the capture
-		// from EarlyServiceBootstrapper. Trusting that capture past preload let a stale launchTarget
-		// report CLIENT on a real dedicated server and crash mod construction.
+		// At mod-construction time the loader-native dist is authoritative. Preload uses the capture from
+		// EarlyServiceBootstrapper; trusting that capture past preload let a stale launchTarget report CLIENT on a real
+		// dedicated server and crash mod construction.
 		if (Environment.isPrelaunching() && EarlyLaunchEnvironment.IS_CLIENT != null) {
 			return EarlyLaunchEnvironment.IS_CLIENT ? EnvironmentType.CLIENT : EnvironmentType.SERVER;
 		}
-		if (FMLLoader.getCurrent().getDist() == Dist.CLIENT) {
-			return EnvironmentType.CLIENT;
-		} else {
-			return EnvironmentType.SERVER;
-		}
+		return FMLLoader.getCurrent().getDist() == Dist.CLIENT ? EnvironmentType.CLIENT : EnvironmentType.SERVER;
 	}
 
 	@Override
 	public String getModVersion(String modId) {
-		if (Environment.isPrelaunching()) {
-			if (modId.equals("minecraft")) {
-				if (EarlyLaunchEnvironment.MC_VERSION != null) return EarlyLaunchEnvironment.MC_VERSION;
-				return FMLLoader.getCurrent().getVersionInfo().mcVersion();
-			}
-
-			return null;
+		if (!Environment.isPrelaunching()) {
+			ModInfo modInfo = FMLLoader.getCurrent().getLoadingModList().getMods().stream().filter(mod -> mod.getModId().equals(modId)).findFirst().orElse(null);
+			return modInfo == null ? null : modInfo.getVersion().toString();
 		}
-
-		ModInfo modInfo = FMLLoader.getCurrent().getLoadingModList().getMods().stream().filter(mod -> mod.getModId().equals(modId)).findFirst().orElse(null);
-
-		if (modInfo == null) return null;
-
-		return modInfo.getVersion().toString();
+		if (!"minecraft".equals(modId)) return null;
+		if (EarlyLaunchEnvironment.MC_VERSION != null) return EarlyLaunchEnvironment.MC_VERSION;
+		return FMLLoader.getCurrent().getVersionInfo().mcVersion();
 	}
 
 	@Override

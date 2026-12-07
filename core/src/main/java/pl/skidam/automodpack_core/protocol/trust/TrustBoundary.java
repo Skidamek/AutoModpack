@@ -9,6 +9,7 @@ import java.security.cert.X509Certificate;
 import java.util.HexFormat;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 import javax.net.ssl.X509ExtendedTrustManager;
 
@@ -24,8 +25,14 @@ public final class TrustBoundary {
 	private static volatile Set<String> baseSpki = Set.of();
 	private static volatile Set<String> feedIssuer = Set.of();
 	private static volatile Set<String> feedSpki = Set.of();
+	private static final AtomicLong GENERATION = new AtomicLong();
 
 	private TrustBoundary() {}
+
+	/** Monotonic counter of blocked-set updates; the trust manager keys its filtered anchors on it. */
+	static long generation() {
+		return GENERATION.get();
+	}
 
 	/** The bundled floor. Loading it is what marks the boundary ready to decide; an empty floor is a broken launch. */
 	public static void snapshot(Set<String> issuerSerial, Set<String> spkiHex) {
@@ -34,12 +41,14 @@ public final class TrustBoundary {
 		baseIssuer = issuers;
 		baseSpki = Set.copyOf(spkiHex);
 		started = true;
+		GENERATION.incrementAndGet();
 	}
 
 	/** The live Mozilla feed, overlaid on the floor; an empty feed leaves the floor in place. */
 	public static void feed(Set<String> issuerSerial, Set<String> spkiHex) {
 		feedIssuer = Set.copyOf(issuerSerial);
 		feedSpki = Set.copyOf(spkiHex);
+		GENERATION.incrementAndGet();
 	}
 
 	/** True when the certificate is on the floor or the feed. A certificate that cannot be keyed fails closed, once. */

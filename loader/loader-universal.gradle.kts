@@ -8,7 +8,7 @@ import org.gradle.api.file.DuplicatesStrategy
 // solid impl/manifest.json + impl/all.zst pair - no nested jarjar discovery anywhere.
 
 plugins {
-	kotlin("jvm")
+	java
 	id("automodpack.utils")
 	id("automodpack.loader")
 	id("com.gradleup.shadow")
@@ -75,7 +75,7 @@ tasks.named<ShadowJar>("shadowJar") {
 	dependsOn(tasks.named("processResources"))
 	archiveClassifier.set("")
 	duplicatesStrategy = DuplicatesStrategy.INCLUDE
-	filesNotMatching(listOf("META-INF/services/**", "META-INF/*.kotlin_module")) {
+	filesNotMatching(listOf("META-INF/services/**")) {
 		duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 	}
 
@@ -105,9 +105,9 @@ tasks.named<ShadowJar>("shadowJar") {
 
 	// Cleanup
 
-	exclude("kotlin/**", "log4j2.xml")
+	exclude("log4j2.xml")
 	exclude("META-INF/maven/**", "META-INF/native-image/**", "META-INF/io.netty.versions.properties")
-	exclude("META-INF/*.kotlin_module", "META-INF/DEPENDENCIES*", "META-INF/LICENSE*", "META-INF/NOTICE*")
+	exclude("META-INF/DEPENDENCIES*", "META-INF/LICENSE*", "META-INF/NOTICE*")
 	exclude("META-INF/versions/**/OSGI-INF/**")
 
 	mergeServiceFiles()

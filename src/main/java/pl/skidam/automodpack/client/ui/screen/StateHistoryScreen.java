@@ -21,12 +21,12 @@ import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.UiFormat;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
-import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.ListChrome;
 import pl.skidam.automodpack.client.ui.widget.ListControlButton;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
 import pl.skidam.automodpack_core.change.ChangeSet;
+import pl.skidam.automodpack_core.client.PackWorkspace;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
@@ -44,7 +44,7 @@ import pl.skidam.automodpack_core.update.UpdatePlan.Root;
  * Instance timeline: the states this computer lived. Rows name the pack and the change, fold identical neighbours, and
  * open the shared file browser. Restore checkouts the whole tree. Forget drops older snapshots.
  */
-public final class StateHistoryScreen extends VersionedScreen {
+public final class StateHistoryScreen extends WorkspaceScreen {
 	private static final int PANEL_WIDTH = 500;
 	private static final int STORAGE_BAR_TOP = 38;
 	private static final int STORAGE_BAR_HEIGHT = 28;
@@ -52,22 +52,20 @@ public final class StateHistoryScreen extends VersionedScreen {
 	private static final int ROW_HEIGHT = 38;
 	private static final int DETAILS_HEIGHT = 36;
 
+	/** The destructive actions this screen puts behind the shared two-click confirmation. */
+	private enum Step {
+		RESTORE, FORGET, COMPACT
+	}
+
 	/** One visible row: a snapshot, how many identical neighbours it folds, and what its title says. */
 	private record TimelineRow(StateHistory.SnapshotView view, int copies, StateHistory.SnapshotView returnedTo, Pairing pairing) {}
 
-	private final Screen parent;
 	private final InstalledModpackController controller;
-	private final Runnable closedCallback;
 	private List<StateHistory.SnapshotView> views;
 	private List<TimelineRow> rows = List.of();
 	private Long selectedSeq;
-	private RowListWidget timeline;
 	private List<AbstractWidget> timelineButtons;
 	private boolean loading = true;
-	private boolean busy;
-	private boolean restoreArmed;
-	private boolean forgetArmed;
-	private boolean compactArmed;
 	private boolean autoPrune;
 	private int autoPruneDays;
 	private StorageReport storageReport;
@@ -77,13 +75,10 @@ public final class StateHistoryScreen extends VersionedScreen {
 	private String resultKey;
 	private Map<String, String> packNames = Map.of();
 	private Future<?> load;
-	private boolean callbackRan;
 
 	public StateHistoryScreen(Screen parent, InstalledModpackController controller, Runnable closedCallback) {
-		super(VersionedText.text("automodpack.stateHistory.title"));
-		this.parent = parent;
+		super(parent, closedCallback, VersionedText.text("automodpack.stateHistory.title"), PANEL_WIDTH);
 		this.controller = controller;
-		this.closedCallback = closedCallback;
 	}
 
 	@Override
@@ -95,30 +90,31 @@ public final class StateHistoryScreen extends VersionedScreen {
 
 	private void initTimeline() {
 		int panelLeft = panelLeft(PANEL_WIDTH);
-		int panelWidth = panelWidth(PANEL_WIDTH);
+		int width = contentWidth();
 
 		// Compact storage controls on the right side of the storage header card.
 		int controlY = STORAGE_BAR_TOP + (STORAGE_BAR_HEIGHT - 16) / 2;
-		int rightX = panelLeft + panelWidth - 6;
-		rightX = addStorageControl(rightX, controlY, 58, VersionedText.text(compactArmed ? "automodpack.storage.confirmArmedShort" : "automodpack.storage.cleanupShort"), !busy && !loading,
-				this::compactPressed, VersionedText.text("automodpack.storage.removes"));
-		rightX = addStorageControl(rightX, controlY, 46, VersionedText.text("automodpack.storage.verifyShort"), !busy && !loading, this::verifyStorage, null);
-		addStorageControl(rightX, controlY, 82, VersionedText.text(autoPrune ? "automodpack.storage.autoPruneOn" : "automodpack.storage.autoPruneOff"), !busy && !loading, this::toggleAutoPrune,
-				VersionedText.text("automodpack.storage.autoPruneTooltip", autoPruneDays, StateHistory.AUTO_PRUNE_KEEP_SNAPSHOTS));
+		int rightX = panelLeft + width - 6;
+		rightX = addStorageControl(rightX, controlY, 58, VersionedText.text(isArmed(Step.COMPACT) ? "automodpack.storage.confirmArmedShort" : "automodpack.storage.cleanupShort"),
+				!isBusy() && !loading, this::compactPressed, VersionedText.text("automodpack.storage.removes"));
+		rightX = addStorageControl(rightX, controlY, 46, VersionedText.text("automodpack.storage.verifyShort"), !isBusy() && !loading, this::verifyStorage, null);
+		addStorageControl(rightX, controlY, 82, VersionedText.text(autoPrune ? "automodpack.storage.autoPruneOn" : "automodpack.storage.autoPruneOff"), !isBusy() && !loading,
+				this::toggleAutoPrune, VersionedText.text("automodpack.storage.autoPruneTooltip", autoPruneDays, StateHistory.AUTO_PRUNE_KEEP_SNAPSHOTS));
 
-		ActionDefinition restore = primaryAction(VersionedText.text(restoreArmed ? "automodpack.stateHistory.restoreArmed" : "automodpack.stateHistory.restore"), press -> restoreState());
+		ActionDefinition restore = primaryAction(VersionedText.text(isArmed(Step.RESTORE) ? "automodpack.stateHistory.restoreArmed" : "automodpack.stateHistory.restore"), press -> restoreState());
 		ActionDefinition filesAction = optionalAction(VersionedText.text("automodpack.stateHistory.files"), press -> openFiles());
-		ActionDefinition forget = optionalAction(VersionedText.text(forgetArmed ? "automodpack.stateHistory.forgetArmed" : "automodpack.stateHistory.forgetOlder"), press -> forgetOlder());
-		ActionRow[] rows = {actionRow(ActionAreaLayout.RowKind.AUXILIARY, restore, filesAction, forget),
-				actionRow(ActionAreaLayout.RowKind.FOOTER, secondaryAction(VersionedText.text("automodpack.back"), press -> back()))};
-		int footerTop = actionAreaTop(ActionAreaLayout.FOOTER_RAIL, this.height - 28, rows);
-		this.detailsTop = footerTop - DETAILS_HEIGHT - 4;
-		int listBottom = detailsTop - 6;
-		List<RowListWidget.Row> listRows = new ArrayList<>();
-		for (TimelineRow row : this.rows) listRows.add(entryRow(row));
-		this.timeline = this.addRenderableWidget(new RowListWidget(this.minecraft, this.width, this.height, panelWidth, 0, TIMELINE_TOP, listBottom, ROW_HEIGHT, listRows, this::select));
-		selectRow(this.rows, selectedSnapshot());
-		this.timelineButtons = this.addActionArea(ActionAreaLayout.FOOTER_RAIL, this.height - 28, rows);
+		ActionDefinition forget = optionalAction(VersionedText.text(isArmed(Step.FORGET) ? "automodpack.stateHistory.forgetArmed" : "automodpack.stateHistory.forgetOlder"), press -> forgetOlder());
+		ActionRow[] rail = {actionRow(ActionAreaLayout.RowKind.AUXILIARY, restore, filesAction, forget), backRow()};
+		this.detailsTop = railTop(rail) - DETAILS_HEIGHT - 4;
+		List<RowListWidget.Row> listRows = new ArrayList<>(rows.size());
+		int selectedIndex = -1;
+		StateHistory.SnapshotView selected = selectedView();
+		for (int index = 0; index < rows.size(); index++) {
+			listRows.add(entryRow(rows.get(index)));
+			if (selected != null && rows.get(index).view().snapshot().seq() == selected.snapshot().seq()) selectedIndex = index;
+		}
+		buildList(ROW_HEIGHT, TIMELINE_TOP, detailsTop - 6, listRows, this::select, selectedIndex);
+		this.timelineButtons = rail(rail);
 		updateTimelineButtons();
 	}
 
@@ -134,13 +130,13 @@ public final class StateHistoryScreen extends VersionedScreen {
 
 	private void toggleAutoPrune() {
 		autoPrune = !autoPrune;
-		controller.setAutoPruneStorage(autoPrune);
-		compactArmed = false;
+		controller.workspace().setAutoPruneStorage(autoPrune);
+		disarm();
 		super.rebuild();
 	}
 
 	private void verifyStorage() {
-		runStorageWork(controller::inspectStorage, report -> {
+		runStorageWork(controller.workspace()::inspectStorage, report -> {
 			storageReport = report;
 			boolean issues = report.missingReferencedObjectCount() > 0 || report.invalidReferencedObjectCount() > 0;
 			storageFeedbackWarn = issues;
@@ -150,15 +146,12 @@ public final class StateHistoryScreen extends VersionedScreen {
 	}
 
 	private void compactPressed() {
-		if (busy || isScreenClosed()) return;
-		if (!compactArmed) {
-			compactArmed = true;
-			restoreArmed = false;
-			forgetArmed = false;
-			super.rebuild();
+		if (isBusy() || isScreenClosed()) return;
+		if (!confirm(Step.COMPACT)) {
+			rebuild();
 			return;
 		}
-		runStorageWork(() -> Map.entry(controller.compactStorage(), controller.inspectStorage()), compacted -> {
+		runStorageWork(() -> Map.entry(controller.workspace().compactStorage(), controller.workspace().inspectStorage()), compacted -> {
 			long freed = compacted.getKey().collection().deletedObjectBytes() + compacted.getKey().collection().deletedStagingBytes();
 			storageReport = compacted.getValue();
 			storageFeedbackWarn = false;
@@ -169,14 +162,12 @@ public final class StateHistoryScreen extends VersionedScreen {
 	}
 
 	private <T> void runStorageWork(Callable<T> work, Consumer<T> done) {
-		if (busy || isScreenClosed()) return;
-		busy = true;
+		if (isBusy() || isScreenClosed()) return;
 		beginBusy();
-		compactArmed = false;
+		disarm();
 		storageFeedback = null;
 		super.rebuild();
 		task(work, result -> {
-			busy = false;
 			endBusy();
 			done.accept(result);
 			super.rebuild();
@@ -189,9 +180,9 @@ public final class StateHistoryScreen extends VersionedScreen {
 		StateHistory.SnapshotView selected = selectedView();
 		StateHistory.Restorability restorability = selected == null ? null : selected.restorability();
 		boolean timelineLocked = restorability == StateHistory.Restorability.UPDATE_PENDING;
-		timelineButtons.get(0).active = selected != null && restorability == StateHistory.Restorability.READY && !busy;
-		timelineButtons.get(1).active = selected != null && !busy && !timelineLocked;
-		timelineButtons.get(2).active = selected != null && !busy && !timelineLocked && newestSeq() != selected.snapshot().seq();
+		timelineButtons.get(0).active = selected != null && restorability == StateHistory.Restorability.READY && !isBusy();
+		timelineButtons.get(1).active = selected != null && !isBusy() && !timelineLocked;
+		timelineButtons.get(2).active = selected != null && !isBusy() && !timelineLocked && newestSeq() != selected.snapshot().seq();
 		setTooltip(timelineButtons.get(0), selected == null
 				? VersionedText.text("automodpack.stateHistory.restorePickFirst")
 				: restorability == null ? VersionedText.text("automodpack.stateHistory.checking") : restorabilityPresentation(selected).restoreTooltip());
@@ -253,7 +244,7 @@ public final class StateHistoryScreen extends VersionedScreen {
 			summary = file == null ? VersionedText.str("automodpack.stateHistory.noFiles") : UiFormat.leafName(file.path());
 		} else if (diffs.isEmpty()) {
 			summary = VersionedText.str(view.tree().files().isEmpty() ? "automodpack.stateHistory.emptyInstance" : "automodpack.stateHistory.noFiles");
-		} else if (view.snapshot().kind() == Kind.REPAIR && !diffs.isEmpty() && diffs.stream().allMatch(StateHistory.FileDiff::broughtBackToPack)) {
+		} else if (view.snapshot().kind() == Kind.REPAIR && diffs.stream().allMatch(StateHistory.FileDiff::broughtBackToPack)) {
 			summary = UiFormat.plural(diffs.size(), "automodpack.stateHistory.putBack").getString();
 		} else {
 			summary = UiFormat.plural(diffs.size(), "automodpack.stateHistory.fileChanges").getString();
@@ -283,13 +274,13 @@ public final class StateHistoryScreen extends VersionedScreen {
 	}
 
 	private Entries loadEntries() throws Exception {
-		List<StateHistory.SnapshotView> loaded = controller.stateViews();
-		InstalledModpackController.Preferences preferences = controller.preferences();
-		StorageReport report = storageReport == null ? controller.inspectStorage() : storageReport;
+		List<StateHistory.SnapshotView> loaded = controller.workspace().stateViews();
+		PackWorkspace.Preferences preferences = controller.workspace().preferences();
+		StorageReport report = storageReport == null ? controller.workspace().inspectStorage() : storageReport;
 		Map<String, String> names = new HashMap<>();
 		for (StateHistory.SnapshotView view : loaded) {
 			String modpackId = view.snapshot().modpackId();
-			if (!modpackId.isEmpty()) names.putIfAbsent(modpackId, controller.packName(modpackId));
+			if (!modpackId.isEmpty()) names.putIfAbsent(modpackId, controller.workspace().packName(modpackId));
 		}
 		return new Entries(loaded, names, report, preferences.autoPruneStorage(), preferences.autoPruneDays());
 	}
@@ -383,9 +374,8 @@ public final class StateHistoryScreen extends VersionedScreen {
 
 	/** Starts a mutation: the working line replaces any stale result line, so the two never draw over each other. */
 	private void beginWork() {
-		busy = true;
-		restoreArmed = false;
-		forgetArmed = false;
+		beginBusy();
+		disarm();
 		resultKey = null;
 		super.rebuild();
 	}
@@ -393,11 +383,9 @@ public final class StateHistoryScreen extends VersionedScreen {
 	/** The destructive commands fire on the second press only; changing the selection or starting other work disarms them. */
 	private void restoreState() {
 		StateHistory.SnapshotView entry = selectedView();
-		if (entry == null || entry.restorability() != StateHistory.Restorability.READY || busy) return;
-		if (!restoreArmed) {
-			restoreArmed = true;
-			forgetArmed = false;
-			super.rebuild();
+		if (entry == null || entry.restorability() != StateHistory.Restorability.READY || isBusy()) return;
+		if (!confirm(Step.RESTORE)) {
+			rebuild();
 			return;
 		}
 		beginWork();
@@ -406,12 +394,10 @@ public final class StateHistoryScreen extends VersionedScreen {
 
 	private void forgetOlder() {
 		StateHistory.SnapshotView entry = selectedView();
-		if (entry == null || busy || views == null || newestSeq() == entry.snapshot().seq()) return;
+		if (entry == null || isBusy() || views == null || newestSeq() == entry.snapshot().seq()) return;
 		if (entry.restorability() == StateHistory.Restorability.UPDATE_PENDING) return;
-		if (!forgetArmed) {
-			forgetArmed = true;
-			restoreArmed = false;
-			super.rebuild();
+		if (!confirm(Step.FORGET)) {
+			rebuild();
 			return;
 		}
 		beginWork();
@@ -441,9 +427,9 @@ public final class StateHistoryScreen extends VersionedScreen {
 		long seq = view.snapshot().seq();
 		String heading = VersionedText.str("automodpack.stateHistory.filesTitle", packName(view.snapshot().modpackId()));
 		task(() -> {
-			ChangeSet referenced = controller.withCachedReferences(changes);
-			ChangeSet referencedAll = controller.withCachedReferences(allFiles);
-			Map<String, FileGate> gates = gameDirPaths.isEmpty() ? Map.of() : controller.stateFileGates(gameDirPaths);
+			ChangeSet referenced = controller.workspace().withCachedReferences(changes);
+			ChangeSet referencedAll = controller.workspace().withCachedReferences(allFiles);
+			Map<String, FileGate> gates = gameDirPaths.isEmpty() ? Map.of() : controller.workspace().stateFileGates(gameDirPaths);
 			return new FilesData(referenced, referencedAll, gates);
 		}, data -> {
 			ChangeBrowserScreen browser = new ChangeBrowserScreen(this, VersionedText.literal(heading), VersionedText.text("automodpack.stateHistory.filesDescription"),
@@ -482,9 +468,9 @@ public final class StateHistoryScreen extends VersionedScreen {
 	}
 
 	private void restoreFileFromBrowser(long seq, String path) {
-		if (busy || isScreenClosed()) return;
+		if (isBusy() || isScreenClosed()) return;
 		task(() -> {
-			controller.restoreStateFile(seq, Root.GAME_DIR, path);
+			controller.workspace().restoreStateFile(seq, Root.GAME_DIR, path);
 			return null;
 		}, ignored -> {
 			resultKey = "automodpack.stateHistory.restoredTo";
@@ -496,7 +482,7 @@ public final class StateHistoryScreen extends VersionedScreen {
 	private void saveFileFromBrowser(ChangeBrowserScreen browser, long seq, TrackedFile file) {
 		if (file == null || isScreenClosed()) return;
 		task(() -> {
-			controller.saveStateFileCopy(seq, file.root(), file.overlayPackId(), file.path());
+			controller.workspace().saveStateFileCopy(seq, file.root(), file.overlayPackId(), file.path());
 			return null;
 		}, ignored -> {
 			resultKey = "automodpack.stateHistory.savedTo";
@@ -506,25 +492,23 @@ public final class StateHistoryScreen extends VersionedScreen {
 
 	private void refreshAfterMutation() {
 		if (isScreenClosed()) return;
-		busy = false;
+		endBusy();
 		loading = true;
 		load = task(this::loadEntries, this::loaded, this::fail);
 		super.rebuild();
 	}
 
 	private void fail(Throwable exception) {
-		if (isScreenClosed() || callbackRan) return;
-		callbackRan = true;
-		closedCallback.run();
+		if (isScreenClosed()) return;
+		runClosed();
 		ScreenManager.failure(FailureRequest.of(exception, "automodpack.error.storage", FailureCategory.STORAGE, FailureDestination.CURRENT_SCREEN, null));
 	}
 
 	private void select(int index) {
 		if (index < 0 || index >= rows.size()) return;
 		selectedSeq = rows.get(index).view().snapshot().seq();
-		if (restoreArmed || forgetArmed) {
-			restoreArmed = false;
-			forgetArmed = false;
+		if (isArmed(Step.RESTORE) || isArmed(Step.FORGET)) {
+			disarm();
 			super.rebuild();
 			return;
 		}
@@ -537,35 +521,13 @@ public final class StateHistoryScreen extends VersionedScreen {
 		return null;
 	}
 
-	private Snapshot selectedSnapshot() {
-		StateHistory.SnapshotView view = selectedView();
-		return view == null ? null : view.snapshot();
-	}
-
 	private long newestSeq() {
 		return rows.isEmpty() ? -1 : rows.get(0).view().snapshot().seq();
-	}
-
-	private void selectRow(List<TimelineRow> rows, Snapshot selected) {
-		if (selected == null || rows.isEmpty()) return;
-		for (int index = 0; index < rows.size(); index++) {
-			if (rows.get(index).view().snapshot().seq() == selected.seq()) {
-				timeline.setSelected(timeline.children().get(index));
-				return;
-			}
-		}
 	}
 
 	private String packName(String modpackId) {
 		if (modpackId == null || modpackId.isEmpty()) return VersionedText.str("automodpack.stateHistory.noPack");
 		return packNames.getOrDefault(modpackId, modpackId);
-	}
-
-	private void back() {
-		if (isScreenClosed() || callbackRan) return;
-		callbackRan = true;
-		closedCallback.run();
-		ScreenImpl.setScreen(parent);
 	}
 
 	@Override
@@ -577,10 +539,9 @@ public final class StateHistoryScreen extends VersionedScreen {
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
 		int left = panelLeft(PANEL_WIDTH);
-		int width = panelWidth(PANEL_WIDTH);
-		drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.management.timelineAndStorage").withStyle(ChatFormatting.BOLD), this.width / 2, 10, TextColors.WHITE);
-		String subtitle = loading ? VersionedText.str("automodpack.stateHistory.loading") : VersionedText.str("automodpack.stateHistory.shortDescription");
-		drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, subtitle, width)).withStyle(ChatFormatting.GRAY), this.width / 2, 23, TextColors.WHITE);
+		int width = contentWidth();
+		header(matrices, VersionedText.text("automodpack.management.timelineAndStorage"), 10,
+				VersionedText.text(loading ? "automodpack.stateHistory.loading" : "automodpack.stateHistory.shortDescription"), 23);
 
 		ListChrome.drawPanel(matrices, left, STORAGE_BAR_TOP, left + width, STORAGE_BAR_TOP + STORAGE_BAR_HEIGHT, 0);
 		String barText;
@@ -660,10 +621,5 @@ public final class StateHistoryScreen extends VersionedScreen {
 		String count = UiFormat.plural(diffs.size(), "automodpack.stateHistory.fileCount").getString();
 		String breakdown = breakdown(diffs);
 		return breakdown.isEmpty() ? count : count + " (" + breakdown + ")";
-	}
-
-	@Override
-	public void onClose() {
-		back();
 	}
 }

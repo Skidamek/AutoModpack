@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 import time
 
-from ..bridge import Selector
+from ..bridge import Selector, select_elements
 from ..harness import TestCase
 from ..mods import resolve_mod
 from . import accept_certificate_and_confirm, scenario, wait_for_client_file, wait_for_tls_fingerprint
@@ -235,4 +235,63 @@ def legacy_optional_server(case: TestCase) -> None:
         bridge.connect(f"{case.server.host}:{case.server.game_port}")
         bridge.wait_screen("DisconnectedScreen", timeout=60.0)
         assert not list(client.game_dir.rglob("amp-legacy-mod*.jar")), "a pack file reached the client across a contract mismatch"
+        client.stop(force=False)
+
+
+_FUTURE_SERVER = ["-Dautomodpack.autotest.wireContract=999", "-Dautomodpack.autotest.amVersion=99.0.0"]
+
+
+@scenario(
+    "future-contract-server",
+    description="An optional server on a newer wire contract shows the short version offer (Join without, Back), and a required one refuses",
+    groups=("release", "ui"),
+)
+def future_contract_server(case: TestCase) -> None:
+    timeouts = case.settings["timeouts"]
+    case.configure_server(overrides={"require-modpack": False})
+    case.stage_server_mod("amp-future-mod.jar", {"modId": "amp_future_mod", "version": "1.0.0", "marker": "future"})
+    render = case.provider.capabilities.rendered_ui
+    client = case.client("default")
+
+    def open_offer() -> object:
+        bridge.connect(f"{case.server.host}:{case.server.game_port}")
+        bridge.wait_screen("MessageScreen", timeout=60.0)
+        bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.offer.joinWithout")), timeout=15.0, desc="short version offer")
+        return bridge.gui()
+
+    with case.step("an optional future server shows the short offer without an update button"):
+        case.server.start(extra_jvm_args=_FUTURE_SERVER)
+        client.start(fast_timers=case.fast_timers, render=render)
+        case.server.wait_ready(timeout=float(timeouts["serverStartSeconds"]))
+        bridge = client.wait_ready(timeout=float(timeouts["clientStartSeconds"]))
+        gui = open_offer()
+        assert not select_elements(gui, Selector(role="button", key="automodpack.versionOffer.updateButton")), "no AutoModpack 99.0.0 exists, so Update must not show"
+        assert "Action: SHORT_OFFER" in client.game_log(), "client did not take the short-offer cell"
+        bridge.assert_layout_clean()
+        if render:
+            time.sleep(0.25)
+            bridge.screenshot("version_offer")
+
+    with case.step("Back returns to the server list"):
+        bridge.click(Selector(role="button", key="automodpack.back", enabled=True), timeout=15.0)
+        bridge.wait_screen("JoinMultiplayerScreen", timeout=30.0)
+
+    with case.step("Join without enters the world with nothing synced"):
+        open_offer()
+        bridge.click(Selector(role="button", key="automodpack.offer.joinWithout", enabled=True), timeout=15.0)
+        bridge.wait_in_world(timeout=90.0)
+        assert not list(client.game_dir.rglob("amp-future-mod*.jar")), "a pack file reached the client across a contract mismatch"
+        client.stop(force=False)
+
+    with case.step("a required future server refuses"):
+        case.server.stop(force=False)
+        case.configure_server(overrides={"require-modpack": True})
+        case.server.start(extra_jvm_args=_FUTURE_SERVER)
+        case.server.wait_ready(timeout=float(timeouts["serverStartSeconds"]))
+        client.start(fast_timers=case.fast_timers)
+        bridge = client.wait_ready(timeout=float(timeouts["clientStartSeconds"]))
+        bridge.connect(f"{case.server.host}:{case.server.game_port}")
+        bridge.wait_screen("DisconnectedScreen", timeout=60.0)
+        assert "Action: SYNC_VERSION_OR_REFUSE" in client.game_log(), "client did not take the required-mismatch cell"
+        assert not list(client.game_dir.rglob("amp-future-mod*.jar")), "a pack file reached the client across a contract mismatch"
         client.stop(force=False)

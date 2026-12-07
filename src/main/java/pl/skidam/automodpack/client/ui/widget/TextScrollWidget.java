@@ -3,19 +3,16 @@ package pl.skidam.automodpack.client.ui.widget;
 import java.util.List;
 import java.util.Objects;
 
+import org.jetbrains.annotations.NotNull;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
-import org.jetbrains.annotations.NotNull;
 
 import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
-
-/*? if >= 1.21.9 {*/
-import net.minecraft.client.input.MouseButtonEvent;
-/*?}*/
 
 /** One ObjectSelectionList of already-wrapped text lines for a pinned-title / pinned-footer dialog body. */
 public final class TextScrollWidget extends UniformList<TextScrollWidget.Entry> implements RowViewport {
@@ -76,17 +73,5 @@ public final class TextScrollWidget extends UniformList<TextScrollWidget.Entry> 
 			if (minecraft.font.width(line) > maxWidth) drawn = VersionedText.literal(VersionedScreen.truncateToWidth(minecraft.font, line.getString(), maxWidth));
 			VersionedScreen.drawTextWithShadow(matrices, minecraft.font, drawn, x + 2, y, TextColors.WHITE);
 		}
-
-		/*? if >= 1.21.9 {*/
-		@Override
-		public boolean mouseClicked(MouseButtonEvent mouseButtonEvent, boolean bl) {
-			return false;
-		}
-		/*?} else {*/
-		/*@Override
-		public boolean mouseClicked(double mouseX, double mouseY, int button) {
-			return false;
-		}
-		*//*?}*/
 	}
 }

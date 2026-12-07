@@ -527,11 +527,14 @@ public final class StateHistory {
 		if (!FileIntegrity.matchesNamed(destination, size, hash, cache)) throw new IOException("Restored file failed verification: " + destination);
 	}
 
-	/** Pins the tree's hashes in this instance's ownership receipt first, so another instance's collection cannot delete a blob between its copy and the timeline append. */
+	/**
+	 * Leases the tree's hashes before any copy, so a collection in this or another instance cannot delete a blob
+	 * between its copy and the timeline append. The lease outlives the append until the next receipt names the tree.
+	 */
 	private static void acquireTreeBlobs(ClientStorage storage, InstanceTree tree, FileCache cache) throws IOException {
 		Set<String> hashes = new HashSet<>();
 		for (TrackedFile file : tree.files()) hashes.add(file.sha1());
-		ClientObjectStore.publishOwnership(storage, hashes);
+		ClientObjectStore.leaseForPlan(storage, hashes);
 		for (TrackedFile file : tree.files()) {
 			Path object = storage.objectFile(file.sha1());
 			if (FileIntegrity.matchesNamed(object, file.size(), file.sha1(), cache)) continue;

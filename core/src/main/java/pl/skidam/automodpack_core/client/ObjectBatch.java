@@ -7,6 +7,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,6 +31,7 @@ import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.identity.Identity;
 import pl.skidam.automodpack_core.protocol.PartialResume;
 import pl.skidam.automodpack_core.storage.DataRootResolver;
+import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.utils.BoundedFanOut;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.Threads;
@@ -82,6 +84,7 @@ final class ObjectBatch {
 
 	private final Probe probe;
 	private final DataRootResolver.Layout dataLayout;
+	private final DataRootResolver.Location owner;
 	private final Path stagingDirectory;
 	private final boolean asynchronous;
 	// Guards the held ledger, the closed flag, and pump submission, so closing admission cannot race a producer's hold.
@@ -92,30 +95,42 @@ final class ObjectBatch {
 	private final Set<Path> owned = ConcurrentHashMap.newKeySet();
 	// Serializes whole flushes, so only one publisher owns the cache file and one drain wins the ledger.
 	private final Object flushLock = new Object();
-	private Boolean enforcementWorks;
+	private volatile Boolean enforcementWorks;
 	private Boolean overlapForces;
 	private boolean closed;
 	private ExecutorService forcePool;
 	private boolean forcePoolClosed;
 	private boolean forcePoolFailed;
+	// One additive lease per batch: every held object is pinned before it can reach the CAS, and a growing download
+	// never replaces another in-flight pin the way a receipt rewrite did.
+	private SharedObjectOwnership.Lease objectLease;
 
 	static ObjectBatch asynchronous(DataRootResolver.Layout layout, Path stagingDirectory) {
-		return new ObjectBatch(layout, stagingDirectory, (step, path) -> {}, true);
+		return new ObjectBatch(layout, stagingDirectory, (step, path) -> {}, true, null);
+	}
+
+	static ObjectBatch asynchronous(DataRootResolver.Layout layout, Path stagingDirectory, DataRootResolver.Location owner) {
+		return new ObjectBatch(layout, stagingDirectory, (step, path) -> {}, true, owner);
 	}
 
 	ObjectBatch(DataRootResolver.Layout layout) {
-		this(layout, layout.stagingDirectory(), (step, path) -> {}, false);
+		this(layout, layout.stagingDirectory(), (step, path) -> {}, false, null);
 	}
 
 	ObjectBatch(DataRootResolver.Layout layout, Probe probe) {
-		this(layout, layout.stagingDirectory(), probe, false);
+		this(layout, layout.stagingDirectory(), probe, false, null);
 	}
 
 	ObjectBatch(DataRootResolver.Layout layout, Path stagingDirectory, Probe probe, boolean asynchronous) {
+		this(layout, stagingDirectory, probe, asynchronous, null);
+	}
+
+	ObjectBatch(DataRootResolver.Layout layout, Path stagingDirectory, Probe probe, boolean asynchronous, DataRootResolver.Location owner) {
 		this.dataLayout = Objects.requireNonNull(layout, "layout");
 		this.stagingDirectory = Objects.requireNonNull(stagingDirectory, "stagingDirectory");
 		this.probe = Objects.requireNonNull(probe, "probe");
 		this.asynchronous = asynchronous;
+		this.owner = owner;
 	}
 
 	void hold(Held object) {
@@ -124,6 +139,27 @@ final class ObjectBatch {
 			owned.add(object.file);
 			held.add(object);
 			if (!closed && overlap) submitForce(object);
+		}
+	}
+
+	/** Pins a whole flush batch before any of its bytes can enter the CAS, one lease write instead of one per object. */
+	private synchronized void pin(List<Held> pending) throws IOException {
+		if (owner == null) return;
+		Set<String> hashes = new HashSet<>();
+		for (Held object : pending) hashes.add(object.sha1);
+		if (hashes.isEmpty()) return;
+		if (objectLease == null) objectLease = SharedObjectOwnership.acquireLease(owner, hashes);
+		else objectLease.add(hashes);
+	}
+
+	private synchronized void releaseLease() {
+		SharedObjectOwnership.Lease lease = objectLease;
+		objectLease = null;
+		if (lease == null) return;
+		try {
+			lease.close();
+		} catch (IOException e) {
+			LOGGER.warn("Could not release the object lease for {}", dataLayout.root(), e);
 		}
 	}
 
@@ -165,8 +201,8 @@ final class ObjectBatch {
 
 	/**
 	 * Verifies the finished slices and swaps them into the CAS store; false with the failure recorded means the download is
-	 * retried. A one-tile object is moved to a private name and published as is, a larger one is hashed while it is stitched,
-	 * so either way the bytes are written once more at most and read exactly once before they are published.
+	 * retried. A one-tile object is moved to a private name and published as is; a larger one is hashed in one pass and
+	 * published without stitching, so the payload is written once by its transfer and read once by its hash.
 	 */
 	boolean promote(QueuedDownload task, Path partial) {
 		Path assembled = PartialResume.newHeldFile(partial);
@@ -200,7 +236,6 @@ final class ObjectBatch {
 			} catch (IOException ignored) {
 			}
 		}
-		deletePartial(task);
 		task.lastFailureCategory = DownloadManager.FailureCategory.UNKNOWN;
 		return true;
 	}
@@ -237,10 +272,13 @@ final class ObjectBatch {
 		task.partialFile = null;
 	}
 
-	/** Closes async admission without interrupting native force IO; the pump still attempts everything it already accepted. */
+	/** Closes async admission without interrupting native force IO; a flush already publishing finishes before the lease goes. */
 	void close() {
-		synchronized (admission) {
-			closed = true;
+		synchronized (flushLock) {
+			synchronized (admission) {
+				closed = true;
+				releaseLease();
+			}
 		}
 		closeForceAdmission();
 	}
@@ -370,6 +408,15 @@ final class ObjectBatch {
 
 	private List<QueuedDownload> publish(List<Held> pending) {
 		List<QueuedDownload> failed = new ArrayList<>();
+		try {
+			pin(pending);
+		} catch (IOException e) {
+			for (Held object : pending) {
+				fail(object, failed, e);
+				discard(object);
+			}
+			return failed;
+		}
 		List<Held> forced = new ArrayList<>(pending.size());
 		List<Held> unforced = new ArrayList<>();
 		for (Held next : pending) {

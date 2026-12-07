@@ -11,6 +11,7 @@ import java.util.Arrays;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -115,6 +116,41 @@ class HttpContractStreamingTest extends HttpContractFixtures {
 		FileChannel file = openedFile(handler);
 		assertNotNull(file, "the object open ran");
 		assertFalse(file.isOpen(), "a disconnect during the open must close the opened file channel");
+	}
+
+	@Test
+	void aRejectedObjectOpenCompletesTheSpanAndClosesTheLane() throws Exception {
+		byte[] body = new byte[NetUtils.STREAM_WRITE_BYTES * 2];
+		Path object = tempDir.resolve("rejected.bin");
+		Files.write(object, body);
+		NettyServer rejectedServer = serverWithObject(HashUtils.sha1(body), object, body.length);
+		HttpContractHandler handler = new HttpContractHandler(rejectedServer, command -> {
+			throw new RejectedExecutionException("read pool gone");
+		}, false);
+		EmbeddedChannel channel = new EmbeddedChannel(handler);
+		channels.add(channel);
+		channel.writeInbound(Unpooled.wrappedBuffer(request("/objects/" + HashUtils.sha1(body)).getBytes(StandardCharsets.UTF_8)));
+		channel.runPendingTasks();
+		ActivityTracker.Snapshot snapshot = rejectedServer.activityTracker().snapshot(Map.of());
+		assertTrue(snapshot.inFlight().isEmpty(), "a rejected open must not leave the response span in flight");
+		assertEquals(1, snapshot.totalRequests());
+		assertFalse(channel.isActive(), "a response that cannot open a body closes its lane");
+	}
+
+	@Test
+	void aSizeSwapFromAPublishCompletesOne404Span() throws Exception {
+		byte[] body = new byte[NetUtils.STREAM_WRITE_BYTES * 2];
+		Path object = tempDir.resolve("swapped.bin");
+		Files.write(object, body);
+		NettyServer swappedServer = serverWithObject(HashUtils.sha1(body), object, body.length + 1);
+		EmbeddedChannel channel = new EmbeddedChannel(new HttpContractHandler(swappedServer, Runnable::run, false));
+		channels.add(channel);
+		channel.writeInbound(Unpooled.wrappedBuffer(request("/objects/" + HashUtils.sha1(body)).getBytes(StandardCharsets.UTF_8)));
+		settle(channel);
+		ActivityTracker.Snapshot snapshot = swappedServer.activityTracker().snapshot(Map.of());
+		assertTrue(snapshot.inFlight().isEmpty(), "a generation swap must complete its span exactly once");
+		assertEquals(1, snapshot.totalRequests());
+		assertEquals(404, snapshot.recent().get(0).status(), "the swapped generation answers as missing so the client retries");
 	}
 
 	private static FileChannel openedFile(HttpContractHandler handler) throws ReflectiveOperationException {

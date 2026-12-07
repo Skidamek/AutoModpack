@@ -47,53 +47,72 @@ public class ConnectS2CPacket {
 	private static final ExecutorService LOGIN_WORK = Executors.newSingleThreadExecutor(Threads.daemon("AutoModpack Login #%d"));
 
 	public static void sendOnReady(ServerLoginPacketListenerImpl handler, MinecraftServer server, ServerLoginNetworkAddon addon) {
-		addon.waitFor(LOGIN_WORK.submit(() -> {
-			try {
-				Connection connection = ((ServerLoginNetworkHandlerAccessor) handler).getConnection();
-				GameProfile profile = resolveProfile(handler);
-				String playerName = GameHelpers.getPlayerName(profile);
+		Connection connection;
+		GameProfile profile;
+		String playerName;
+		try {
+			connection = ((ServerLoginNetworkHandlerAccessor) handler).getConnection();
+			profile = resolveProfile(handler);
+			playerName = GameHelpers.getPlayerName(profile);
+		} catch (RuntimeException e) {
+			LOGGER.error("Failed to resolve the joining player", e);
+			disconnect(handler, VersionedText.literal("[AutoModpack] The server failed to process your handshake. Ask the server administrator to check the server log."));
+			return;
+		}
 
-				if (!GameHelpers.isPlayerAuthorized(connection.getRemoteAddress(), GameHelpers.getPlayerUUID(profile), playerName)) {
+		try {
+			// Chain the player-list check without blocking a login worker: a lagging server delays the login until the
+			// tripwire, instead of timing out after five seconds and falsely calling the player unauthorized.
+			addon.waitFor(GameHelpers.isPlayerAuthorizedAsync(connection.getRemoteAddress(), GameHelpers.getPlayerUUID(profile), playerName).thenAcceptAsync(authorized -> {
+				if (!authorized) {
 					disconnect(handler, VersionedText.literal("You are not authorized to join this server!"));
 					return;
 				}
-
-				warnUnknownAcceptedLoaders();
-				boolean generating = Hosting.executor().isGenerating();
-				boolean nothingToServeHere = nothingToServeHere();
-
-				WireJsons.RouteFields route = null;
-				Secrets.Secret secret = null;
-				if (!generating && !nothingToServeHere) {
-					if (ServerConfigStore.current().connectionMode == ModpackConnectionMode.HOLEPUNCH && !ServerHolepunchBridge.isRegistered()) {
-						LOGGER.error("Modpack hosting is unavailable; rejecting {} instead of advertising an unreachable endpoint", playerName);
-						disconnect(handler, VersionedText.literal("AutoModpack modpack hosting is unavailable on the server. Ask the admin to check the server log and try again later."));
-						return;
-					}
-					if (ServerConfigStore.current().validateSecrets) {
-						secret = Secrets.generateSecret();
-						SecretsStore.saveHostSecret(GameHelpers.getPlayerUUID(profile).toString(), secret, playerName);
-					}
-					route = WireJsons.RouteFields.fromServerConfig(ServerConfigStore.current());
+				try {
+					sendConnect(handler, server, addon, profile, playerName);
+				} catch (Exception e) {
+					LOGGER.error("Failed to build AutoModpack connect packet", e);
+					disconnect(handler, VersionedText.literal("[AutoModpack] The server failed to process your handshake. Ask the server administrator to check the server log."));
 				}
+			}, LOGIN_WORK));
+		} catch (RuntimeException e) {
+			LOGGER.error("Could not schedule the AutoModpack login check", e);
+			disconnect(handler, VersionedText.literal("[AutoModpack] The server failed to process your handshake. Ask the server administrator to check the server log."));
+		}
+	}
 
-				WireJsons.ConnectDataFields connectData = new WireJsons.ConnectDataFields(
-						Environment.current().modVersion(),
-						Environment.current().mcVersion(),
-						ConfigUtils.advertisedLoaders(ServerConfigStore.current()),
-						ServerConfigStore.current().requireModpack,
-						generating,
-						route,
-						secret);
+	private static void sendConnect(ServerLoginPacketListenerImpl handler, MinecraftServer server, ServerLoginNetworkAddon addon, GameProfile profile, String playerName) {
+		warnUnknownAcceptedLoaders();
+		boolean generating = Hosting.executor().isGenerating();
+		boolean nothingToServeHere = nothingToServeHere();
 
-				FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
-				buf.writeUtf(connectData.toJson(), Short.MAX_VALUE);
-				addon.sendQuery(LoginChannel.CONNECT, buf);
-			} catch (Exception e) {
-				LOGGER.error("Failed to build AutoModpack connect packet", e);
-				disconnect(handler, VersionedText.literal("[AutoModpack] The server failed to process your handshake. Ask the server administrator to check the server log."));
+		WireJsons.RouteFields route = null;
+		Secrets.Secret secret = null;
+		if (!generating && !nothingToServeHere) {
+			if (ServerConfigStore.current().connectionMode == ModpackConnectionMode.HOLEPUNCH && !ServerHolepunchBridge.isRegistered()) {
+				LOGGER.error("Modpack hosting is unavailable; rejecting {} instead of advertising an unreachable endpoint", playerName);
+				disconnect(handler, VersionedText.literal("AutoModpack modpack hosting is unavailable on the server. Ask the admin to check the server log and try again later."));
+				return;
 			}
-		}));
+			if (ServerConfigStore.current().validateSecrets) {
+				secret = Secrets.generateSecret();
+				SecretsStore.saveHostSecret(GameHelpers.getPlayerUUID(profile).toString(), secret, playerName);
+			}
+			route = WireJsons.RouteFields.fromServerConfig(ServerConfigStore.current());
+		}
+
+		WireJsons.ConnectDataFields connectData = new WireJsons.ConnectDataFields(
+				Environment.current().modVersion(),
+				Environment.current().mcVersion(),
+				ConfigUtils.advertisedLoaders(ServerConfigStore.current()),
+				ServerConfigStore.current().requireModpack,
+				generating,
+				route,
+				secret);
+
+		FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
+		buf.writeUtf(connectData.toJson(), Short.MAX_VALUE);
+		addon.sendQuery(LoginChannel.CONNECT, buf);
 	}
 
 	public static void receive(MinecraftServer server, ServerLoginPacketListenerImpl handler, boolean understood, FriendlyByteBuf buf,

@@ -119,7 +119,11 @@ final class ScreenTasks {
 	void drawBusyStatus(VersionedMatrices matrices, Font font, int width, int y) {
 		if (!busyShown) return;
 		int dots = (int) (((System.currentTimeMillis() - busyStartedAt) / 350L) % 3L) + 1;
-		String base = VersionedText.str("automodpack.packDetails.working").replaceAll("\\.+$", "");
+		// Frame-rate path: strip the catalog's trailing dots without compiling a regex every frame.
+		String base = VersionedText.str("automodpack.packDetails.working");
+		int end = base.length();
+		while (end > 0 && base.charAt(end - 1) == '.') end--;
+		if (end != base.length()) base = base.substring(0, end);
 		String text = base + ".".repeat(dots);
 		VersionedScreen.drawCenteredTextWithShadow(matrices, font, VersionedText.literal(text).withStyle(ChatFormatting.YELLOW), width / 2, y,
 				TextColors.WHITE);

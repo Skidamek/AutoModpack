@@ -219,7 +219,6 @@ public final class Prompts {
 					body.add(diff(first, "!" + unsafe + " ", Text.of("automodpack.summary.kind.unsafe"), Tone.DANGER));
 					first = false;
 				}
-				if (first) body.add(Paragraph.block(Text.of("automodpack.summary.noChanges"), Tone.MUTED));
 			}
 			List<String> reasons = changelogs.restartReasons();
 			if (!reasons.isEmpty()) {
@@ -237,7 +236,7 @@ public final class Prompts {
 			}
 			boolean hasChangelogs = added > 0 || modified > 0 || removed > 0 || !notes.isBlank();
 			if (hasChangelogs) auxiliary.add(Action.answer(Text.of("automodpack.changelog.view"), Role.OPTIONAL, CHANGELOG));
-			if (hasChangelogs && preserved > 0) auxiliary.add(Action.answer(Text.of("automodpack.management.preservedFilesCount", preserved), Role.OPTIONAL, TIMELINE));
+			if (preserved > 0) auxiliary.add(Action.answer(Text.of("automodpack.management.preservedFilesCount", preserved), Role.OPTIONAL, TIMELINE));
 		}
 		List<ActionRow> rows = new ArrayList<>();
 		if (!auxiliary.isEmpty()) rows.add(ActionRow.auxiliary(auxiliary.toArray(Action[]::new)));

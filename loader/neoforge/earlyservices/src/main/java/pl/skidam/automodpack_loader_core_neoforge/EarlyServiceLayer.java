@@ -1,7 +1,6 @@
 package pl.skidam.automodpack_loader_core_neoforge;
 
 import java.lang.reflect.Field;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
@@ -96,7 +95,7 @@ public final class EarlyServiceLayer {
 
 	private static ServiceJarIndex.Facts<Boolean> facts(Path jar) {
 		return ServiceJarIndex.facts(jar, HANDLED_SERVICES, INVOKED_SERVICES,
-				fs -> Files.exists(fs.getPath("META-INF/neoforge.mods.toml")) && !JarFacts.hasNestedModWithSameId(fs));
+				zip -> zip.getEntry("META-INF/neoforge.mods.toml") != null && !JarFacts.hasNestedModWithSameId(zip));
 	}
 
 	public static List<String> serviceImpls(Path jar, String serviceFile) {

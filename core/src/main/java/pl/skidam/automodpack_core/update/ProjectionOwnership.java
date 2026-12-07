@@ -278,6 +278,6 @@ public final class ProjectionOwnership {
 		Path object = storage.objectFile(hash);
 		if (!Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS) || !FileIntegrity.sameInode(file, object)) return;
 		VerifiedFileTransfer.publish(VerifiedFileTransfer.Request.of(object, file, Files.size(file), hash, VerifiedFileTransfer.How.COPY,
-				VerifiedFileTransfer.Collision.ALWAYS_REPLACE, VerifiedFileTransfer.Protection.MUTABLE).cache(cache));
+				VerifiedFileTransfer.Collision.ALWAYS_REPLACE, VerifiedFileTransfer.Protection.MUTABLE).cache(cache).objectPath(storage::objectFile));
 	}
 }

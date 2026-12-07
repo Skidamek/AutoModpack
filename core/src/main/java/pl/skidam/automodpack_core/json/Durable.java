@@ -68,49 +68,38 @@ public final class Durable {
 		}
 	}
 
-	/** An irreplaceable document: missing is empty, and unusable content fails in place with its cause instead of moving anything. */
-	public static final class Unique<T> extends Settable<T> {
-		Unique(Path file, Class<T> type, String description, UnaryOperator<T> validator, Options options) {
-			super(file, type, description, validator, options);
-		}
+	/** How unusable content is answered: fail in place, or set aside and read as missing. */
+	private enum Fate {
+		UNIQUE,
+		REBUILDABLE
+	}
 
-		@Override
-		public Optional<T> readUnlocked() throws IOException {
-			try {
-				return readDocument();
-			} catch (Unusable unusable) {
-				throw new IOException(description + " is unusable at " + file + "; it fails in place until a human moves, fixes, or deletes it", unusable);
-			}
+	/** An irreplaceable document: missing is empty, and unusable content fails in place with its cause instead of moving anything. */
+	public static final class Unique<T> extends Document<T> {
+		Unique(Path file, Class<T> type, String description, UnaryOperator<T> validator, Options options) {
+			super(Fate.UNIQUE, file, type, description, validator, options);
 		}
 	}
 
 	/** Regenerable state: missing is empty, and unusable content is set aside with a loud log and read as empty. */
-	public static final class Rebuildable<T> extends Settable<T> {
+	public static final class Rebuildable<T> extends Document<T> {
 		Rebuildable(Path file, Class<T> type, String description, UnaryOperator<T> validator, Options options) {
-			super(file, type, description, validator, options);
-		}
-
-		@Override
-		public Optional<T> readUnlocked() throws IOException {
-			try {
-				return readDocument();
-			} catch (Unusable unusable) {
-				DurableFiles.setAside(file, description, unusable);
-				return Optional.empty();
-			}
+			super(Fate.REBUILDABLE, file, type, description, validator, options);
 		}
 	}
 
-	/** The shared declaration and locked-operation surface of every fate. */
-	private abstract static class Document<T> {
-		protected final Path file;
-		protected final Class<T> type;
-		protected final String description;
-		protected final UnaryOperator<T> validator;
-		protected final Format format;
-		protected final Path lockPath;
+	/** The one locked read, write, and read-modify-write surface; {@link Fate} is the only difference between documents. */
+	private static class Document<T> {
+		private final Fate fate;
+		private final Path file;
+		private final Class<T> type;
+		private final String description;
+		private final UnaryOperator<T> validator;
+		private final Format format;
+		private final Path lockPath;
 
-		Document(Path file, Class<T> type, String description, UnaryOperator<T> validator, Options options) {
+		private Document(Fate fate, Path file, Class<T> type, String description, UnaryOperator<T> validator, Options options) {
+			this.fate = Objects.requireNonNull(fate, "fate");
 			this.file = Objects.requireNonNull(file, "file");
 			this.type = Objects.requireNonNull(type, "type");
 			this.description = Objects.requireNonNull(description, "description");
@@ -128,7 +117,28 @@ public final class Durable {
 			return lockPath;
 		}
 
-		/** Writes while the caller already holds {@link #lockPath()}, the symmetric partner of {@link Settable#readUnlocked()}. */
+		/** Reads under the cross-process lock. */
+		public Optional<T> read() throws IOException {
+			return FileLocks.withLock(lockPath, this::readUnlocked);
+		}
+
+		/**
+		 * Reads while the caller already holds {@link #lockPath()}, or when a single process is the only writer. Missing
+		 * is empty; unusable content follows the document's fate: irreplaceable bytes fail in place, rebuildable bytes
+		 * are set aside as evidence and read as missing.
+		 */
+		public Optional<T> readUnlocked() throws IOException {
+			try {
+				return readDocument();
+			} catch (Unusable unusable) {
+				if (fate == Fate.UNIQUE)
+					throw new IOException(description + " is unusable at " + file + "; it fails in place until a human moves, fixes, or deletes it", unusable);
+				DurableFiles.setAside(file, description, unusable);
+				return Optional.empty();
+			}
+		}
+
+		/** Writes while the caller already holds {@link #lockPath()}, the symmetric partner of {@link #readUnlocked()}. */
 		public void writeUnlocked(T value) throws IOException {
 			writeBytes(validate(value));
 		}
@@ -141,58 +151,6 @@ public final class Durable {
 		public void writeUnlockedUnvalidated(T value) throws IOException {
 			writeBytes(Objects.requireNonNull(value, "value"));
 		}
-
-		private void writeBytes(T value) throws IOException {
-			OsPaths.requirePublishableConfig(file);
-			byte[] bytes = format.gson().toJson(value).getBytes(StandardCharsets.UTF_8);
-			DurableFiles.writeAtomic(file, bytes);
-		}
-
-		protected T validate(T value) {
-			T validated = validator.apply(Objects.requireNonNull(value, "value"));
-			if (validated == null) throw new IllegalArgumentException(description + " validated to null");
-			return validated;
-		}
-
-		/** Missing is empty; unusable content and a non-regular path raise {@link Unusable} so each fate decides its response. */
-		protected Optional<T> readDocument() throws IOException, Unusable {
-			BasicFileAttributes attributes;
-			try {
-				attributes = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-			} catch (NoSuchFileException missing) {
-				return Optional.empty();
-			}
-			if (!attributes.isRegularFile()) throw new Unusable(description + " is not a regular file: " + file, null);
-			String json;
-			try {
-				json = Files.readString(file, StandardCharsets.UTF_8);
-			} catch (CharacterCodingException invalidText) {
-				throw new Unusable(description + " is not valid UTF-8: " + file, invalidText);
-			} catch (NoSuchFileException missing) {
-				return Optional.empty();
-			}
-			try {
-				if (json.isBlank()) throw new IllegalArgumentException(description + " is empty: " + file);
-				return Optional.of(validate(ConfigTools.parse(json, type)));
-			} catch (RuntimeException unusable) {
-				throw new Unusable(description + " is unusable: " + file, unusable);
-			}
-		}
-	}
-
-	/** A document that can be replaced whole: the locked read, write, and read-modify-write surface. */
-	private abstract static class Settable<T> extends Document<T> {
-		Settable(Path file, Class<T> type, String description, UnaryOperator<T> validator, Options options) {
-			super(file, type, description, validator, options);
-		}
-
-		/** Reads under the cross-process lock. */
-		public Optional<T> read() throws IOException {
-			return FileLocks.withLock(lockPath, this::readUnlocked);
-		}
-
-		/** Reads while the caller already holds {@link #lockPath()}, or when a single process is the only writer. */
-		public abstract Optional<T> readUnlocked() throws IOException;
 
 		/** Writes under the cross-process lock, replacing the document atomically and durably. */
 		public void write(T value) throws IOException {
@@ -219,6 +177,43 @@ public final class Durable {
 			return update(() -> {
 				throw new IllegalStateException(description + " is missing: " + file);
 			}, transform);
+		}
+
+		private void writeBytes(T value) throws IOException {
+			OsPaths.requirePublishableConfig(file);
+			byte[] bytes = format.gson().toJson(value).getBytes(StandardCharsets.UTF_8);
+			DurableFiles.writeAtomic(file, bytes);
+		}
+
+		private T validate(T value) {
+			T validated = validator.apply(Objects.requireNonNull(value, "value"));
+			if (validated == null) throw new IllegalArgumentException(description + " validated to null");
+			return validated;
+		}
+
+		/** Missing is empty; unusable content and a non-regular path raise {@link Unusable} so the document's fate decides its response. */
+		private Optional<T> readDocument() throws IOException, Unusable {
+			BasicFileAttributes attributes;
+			try {
+				attributes = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+			} catch (NoSuchFileException missing) {
+				return Optional.empty();
+			}
+			if (!attributes.isRegularFile()) throw new Unusable(description + " is not a regular file: " + file, null);
+			String json;
+			try {
+				json = Files.readString(file, StandardCharsets.UTF_8);
+			} catch (CharacterCodingException invalidText) {
+				throw new Unusable(description + " is not valid UTF-8: " + file, invalidText);
+			} catch (NoSuchFileException missing) {
+				return Optional.empty();
+			}
+			try {
+				if (json.isBlank()) throw new IllegalArgumentException(description + " is empty: " + file);
+				return Optional.of(validate(ConfigTools.parse(json, type)));
+			} catch (RuntimeException unusable) {
+				throw new Unusable(description + " is unusable: " + file, unusable);
+			}
 		}
 	}
 

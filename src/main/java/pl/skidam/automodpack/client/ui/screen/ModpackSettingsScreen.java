@@ -20,6 +20,7 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.ListChrome;
 import pl.skidam.automodpack_core.client.InstalledPacks;
+import pl.skidam.automodpack_core.client.PackWorkspace;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 
@@ -32,7 +33,7 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 	private final Screen parent;
 	private final InstalledModpackController controller;
 	private final InstalledPacks.Pack pack;
-	private InstalledModpackController.PackFacts facts;
+	private PackWorkspace.PackFacts facts;
 	private final List<AbstractWidget> actionButtons = new ArrayList<>();
 	private boolean upToDate;
 	private MutableComponent nameLine;
@@ -44,7 +45,7 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 	private final WaitingMusicPlayer music;
 	private boolean launchWrites;
 
-	public ModpackSettingsScreen(Screen parent, InstalledModpackController controller, InstalledPacks.Pack pack, InstalledModpackController.PackFacts facts) {
+	public ModpackSettingsScreen(Screen parent, InstalledModpackController controller, InstalledPacks.Pack pack, PackWorkspace.PackFacts facts) {
 		super(VersionedText.text("automodpack.packDetails.title"));
 		this.parent = parent;
 		this.controller = controller;
@@ -109,8 +110,8 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 	private void toggleTrust() {
 		if (isBusy()) return;
 		launchWrites = !launchWrites;
-		facts = new InstalledModpackController.PackFacts(launchWrites, facts.pendingGroupChanges(), facts.savedSelection(), facts.origin());
-		controller.setLaunchWritesUnverified(pack, launchWrites);
+		facts = new PackWorkspace.PackFacts(launchWrites, facts.pendingGroupChanges(), facts.savedSelection(), facts.origin());
+		controller.workspace().setLaunchWritesUnverified(pack, launchWrites);
 		rebuild();
 	}
 
@@ -213,7 +214,7 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 	}
 
 	private void refreshFacts() {
-		task(() -> controller.packFacts(pack), loaded -> {
+		task(() -> controller.workspace().packFacts(pack), loaded -> {
 			facts = loaded;
 			updateActions();
 		});

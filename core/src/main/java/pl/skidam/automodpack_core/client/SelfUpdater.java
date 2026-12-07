@@ -221,7 +221,7 @@ public class SelfUpdater {
 			Path targetJar = plannedTarget(modsDirectory, currentJar, automodpack.fileName(), automodpack.SHA1Hash());
 
 			Identity identity = Identity.of(dataLocation.root());
-			DownloadManager downloadManager = new DownloadManager(0, dataLocation.layout(), dataLocation.stagingDirectory(), new FetchManager(List.of(), identity.platforms),
+			DownloadManager downloadManager = new DownloadManager(automodpack.fileSize(), dataLocation, dataLocation.stagingDirectory(), new FetchManager(List.of(), identity.platforms),
 					identity.files);
 			try {
 				// No transport owns a self-update download: end any session a previous in-process pack download

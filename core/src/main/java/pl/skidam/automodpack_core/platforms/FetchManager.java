@@ -27,8 +27,8 @@ import pl.skidam.automodpack_core.protocol.DownloadClient;
 public class FetchManager {
 	private static final Logger LOGGER = LogManager.getLogger(FetchManager.class);
 
-	/** The third-party lookups, injectable so tests can serve the platform APIs locally; production calls the real APIs. */
-	record Lookups(Function<List<String>, List<ModrinthAPI>> modrinthBySha1s, Function<Collection<String>, Map<String, String>> slugsByProjectIds,
+	/** The third-party lookups, injectable so tests can serve the platform APIs locally; production calls the real APIs. Null from any lookup means the platform could not be asked. */
+	public record Lookups(Function<List<String>, List<ModrinthAPI>> modrinthBySha1s, Function<Collection<String>, Map<String, String>> slugsByProjectIds,
 			Function<Map<String, String>, List<CurseForgeAPI>> curseForgeByMurmurs) {
 		static Lookups production() {
 			return new Lookups(ModrinthAPI::getModsInfosFromListOfSHA1, ModrinthAPI::getProjectSlugs, CurseForgeAPI::getModInfosFromFingerPrints);
@@ -81,6 +81,11 @@ public class FetchManager {
 			synchronized (sources) {
 				sources.clear();
 			}
+			// A refetch re-answers every provider: the old listings must go with the old sources or the entry
+			// would end up with each provider listed twice.
+			synchronized (listings) {
+				listings.clear();
+			}
 		}
 	}
 
@@ -90,7 +95,7 @@ public class FetchManager {
 	private final Set<DownloadSource.Provider> unreachableProviders = ConcurrentHashMap.newKeySet();
 
 	private final Object metadataRefetchLock = new Object();
-	private CompletableFuture<Void> inFlightRefetch;
+	private final Map<String, CompletableFuture<Void>> inFlightBySha1 = new HashMap<>();
 	private final Map<String, DeadLink> pendingMetadataRefetch = new HashMap<>();
 	private final Set<String> refetchedSha1s = new HashSet<>();
 
@@ -101,10 +106,11 @@ public class FetchManager {
 		this(fetchDatas, platformCache, Lookups.production());
 	}
 
-	FetchManager(List<FetchData> fetchDatas, PlatformCache platformCache, Lookups lookups) {
+	/** Serves injected lookups to tests from any package; production uses {@link #FetchManager(List, PlatformCache)}. */
+	public FetchManager(List<FetchData> fetchDatas, PlatformCache platformCache, Lookups lookups) {
 		this.platformCache = platformCache;
 		this.lookups = lookups;
-		for (FetchData fetchData : fetchDatas) entries.put(fetchData.sha1, new Entry(fetchData));
+		for (FetchData fetchData : fetchDatas) entries.put(fetchData.sha1.toLowerCase(Locale.ROOT), new Entry(fetchData));
 	}
 
 	public void cancel() {
@@ -187,15 +193,16 @@ public class FetchManager {
 		Map<String, PlatformCache.Record> cached = platformCache.getAll(sha1s);
 		List<String> missing = new ArrayList<>();
 		for (String sha1 : sha1s) {
-			if (!entries.containsKey(sha1)) continue; // untracked, nothing to apply an answer to
-			PlatformCache.Record record = cached.get(sha1);
+			String normalized = sha1.toLowerCase(Locale.ROOT);
+			if (entryFor(normalized) == null) continue; // untracked, nothing to apply an answer to
+			PlatformCache.Record record = cached.get(normalized);
 			PlatformCache.ModrinthEntry hit = record == null ? null : record.modrinth();
-			if (hit == null) missing.add(sha1);
-			else apply(sha1, hit.downloadUrl(), hit.mainPageUrl(), DownloadSource.Provider.MODRINTH);
+			if (hit == null) missing.add(normalized);
+			else apply(normalized, hit.downloadUrl(), hit.mainPageUrl(), DownloadSource.Provider.MODRINTH);
 		}
 		if (missing.isEmpty()) return;
 		Map<String, String> fileTypes = new HashMap<>();
-		for (String sha1 : missing) fileTypes.put(sha1.toLowerCase(Locale.ROOT), entries.get(sha1).data.fileType);
+		for (String sha1 : missing) fileTypes.put(sha1, entryFor(sha1).data.fileType);
 		modrinthMatches(missing, fileTypes);
 	}
 
@@ -203,11 +210,12 @@ public class FetchManager {
 		Map<String, PlatformCache.Record> cached = platformCache.getAll(hashes.keySet());
 		Map<String, String> missing = new LinkedHashMap<>();
 		for (Map.Entry<String, String> hash : hashes.entrySet()) {
-			if (!entries.containsKey(hash.getKey())) continue; // untracked, nothing to apply an answer to
-			PlatformCache.Record record = cached.get(hash.getKey());
+			String normalized = hash.getKey().toLowerCase(Locale.ROOT);
+			if (entryFor(normalized) == null) continue; // untracked, nothing to apply an answer to
+			PlatformCache.Record record = cached.get(normalized);
 			PlatformCache.CurseForgeEntry hit = record == null ? null : record.curseforge();
-			if (hit == null) missing.put(hash.getKey(), hash.getValue());
-			else apply(hash.getKey(), hit.downloadUrl(), hit.projectPageUrl(), DownloadSource.Provider.CURSEFORGE);
+			if (hit == null) missing.put(normalized, hash.getValue());
+			else apply(normalized, hit.downloadUrl(), hit.projectPageUrl(), DownloadSource.Provider.CURSEFORGE);
 		}
 		if (missing.isEmpty()) return;
 		curseForgeMatches(missing);
@@ -226,6 +234,12 @@ public class FetchManager {
 			return;
 		}
 		Map<String, String> slugs = lookups.slugsByProjectIds().apply(results.stream().map(ModrinthAPI::modrinthID).collect(Collectors.toSet()));
+		if (slugs == null) {
+			// A slug lookup that could not run is not an answer that the files are absent: flag the platform instead of
+			// letting every Modrinth file look unverified.
+			unreachableProviders.add(DownloadSource.Provider.MODRINTH);
+			return;
+		}
 		for (ModrinthAPI info : results) {
 			String slug = slugs.get(info.modrinthID());
 			String sha1 = info.SHA1Hash().toLowerCase(Locale.ROOT);
@@ -263,25 +277,38 @@ public class FetchManager {
 	/**
 	 * Waits for one batched refetch covering every sha1 whose platform link died, so concurrent dead links share the
 	 * bulk calls. The batch's HTTP round trips run outside the lock, so one worker's refetch never serializes another's
-	 * behind it, and workers joining a batch already being fetched wait for it instead of asking again.
+	 * behind it, and a worker whose sha1 the running batch already took out of the pending map joins that batch instead
+	 * of reading the half-refreshed entry and returning.
 	 */
 	public List<DownloadSource> awaitMetadataRefetch(String sha1) {
 		String normalizedSha1 = sha1.toLowerCase(Locale.ROOT);
 		while (true) {
 			CompletableFuture<Void> inFlight;
 			synchronized (metadataRefetchLock) {
-				if (!pendingMetadataRefetch.containsKey(normalizedSha1)) return sourcesFor(normalizedSha1);
-				if (inFlightRefetch != null && inFlightRefetch.isDone()) inFlightRefetch = null;
-				if (inFlightRefetch == null) {
+				inFlight = inFlightBySha1.get(normalizedSha1);
+				if (inFlight != null && inFlight.isDone()) {
+					inFlightBySha1.remove(normalizedSha1, inFlight);
+					inFlight = null;
+				}
+				if (inFlight == null) {
+					if (!pendingMetadataRefetch.containsKey(normalizedSha1)) return sourcesFor(normalizedSha1);
 					Map<String, DeadLink> batch = new LinkedHashMap<>(pendingMetadataRefetch);
 					pendingMetadataRefetch.clear();
 					for (String dead : batch.keySet()) {
-						Entry entry = entries.get(dead);
+						Entry entry = entryFor(dead);
 						if (entry != null) entry.clearSources();
 					}
-					inFlightRefetch = CompletableFuture.runAsync(() -> refetchPlatformMetadata(batch), DownloadClient.NET_EXECUTOR);
+					CompletableFuture<Void> batchRefetch = CompletableFuture.runAsync(() -> refetchPlatformMetadata(batch), DownloadClient.NET_EXECUTOR);
+					// Every sha1 keeps its own in-flight future: a later batch for other dead links can neither replace
+					// this one in the waiters' view nor make them read the sources this batch just cleared.
+					batch.keySet().forEach(dead -> inFlightBySha1.put(dead, batchRefetch));
+					batchRefetch.whenComplete((ignored, failure) -> {
+						synchronized (metadataRefetchLock) {
+							batch.keySet().forEach(dead -> inFlightBySha1.remove(dead, batchRefetch));
+						}
+					});
+					inFlight = batchRefetch;
 				}
-				inFlight = inFlightRefetch;
 			}
 			inFlight.join();
 		}

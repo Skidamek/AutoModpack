@@ -81,19 +81,21 @@ class PlannerTableTest {
 	}
 
 	@Test
-	void contentIdentityIsTheHashEvenWhenOneSideHasAnUnknownSize() {
+	void contentIdentityIsStrictAndTheUnknownSizeWildcardIsExplicit() {
 		String sha1 = "0123456789abcdef0123456789abcdef01234567";
 		Content sized = new Content(sha1, 42);
 		Content unknownSize = new Content(sha1, -1);
 
-		assertEquals(sized, unknownSize);
-		assertEquals(sized.hashCode(), unknownSize.hashCode());
+		assertFalse(sized.equals(unknownSize));
+		assertTrue(sized.matches(unknownSize));
+		assertTrue(unknownSize.matches(sized));
+		assertTrue(sized.hashCode() != unknownSize.hashCode());
 
 		Set<Content> contents = new HashSet<>();
 		contents.add(sized);
 		contents.add(unknownSize);
 		assertTrue(contents.contains(new Content(sha1, 42)));
-		assertEquals(1, contents.size());
+		assertEquals(2, contents.size());
 	}
 
 	static Stream<Case> cases() {

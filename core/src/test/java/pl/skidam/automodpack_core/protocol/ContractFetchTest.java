@@ -206,6 +206,9 @@ class ContractFetchTest {
 				assertTrue(peer.sawAcceptEncoding.get(), "the client offered what it could decode");
 				assertEquals(encoding.zstd(), peer.lastResponseZstd.get());
 				if (encoding.secondDocument()) {
+					// The late terminator was proven on the head; the journal only proves the lane stays aligned, so it
+					// need not pay the artificial delay a second time.
+					peer.delayFinalChunk = false;
 					// The second body rides the same connection: exact framing left the pipeline aligned behind it.
 					Path journalDestination = directory.resolve("journal");
 					TlsPeer.downloadDocument(client, "journal", journalDestination);
@@ -241,7 +244,7 @@ class ContractFetchTest {
 			peer.store.put(sha1, object);
 			Path partial = directory.resolve("partial");
 			Files.createDirectories(partial);
-			Files.write(PartialResume.sliceTemp(partial, 0), Arrays.copyOf(object, 100_000));
+			Files.write(PartialResume.dataFile(partial), Arrays.copyOf(object, 100_000));
 			try (DownloadClient client = peer.client("test-secret")) {
 				client.downloadObject(sha1.getBytes(StandardCharsets.UTF_8), partial, object.length, null).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
 			}
@@ -288,7 +291,7 @@ class ContractFetchTest {
 			peer.store.put(sha1, object);
 			Path destination = directory.resolve("partial");
 			Files.createDirectories(destination);
-			Files.write(PartialResume.sliceTemp(destination, 0), new byte[32]);
+			Files.write(PartialResume.dataFile(destination), new byte[32]);
 			try (DownloadClient client = peer.client("test-secret")) {
 				var future = client.downloadObject(sha1.getBytes(StandardCharsets.UTF_8), destination, 64, null);
 				assertThrows(ExecutionException.class, () -> future.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
@@ -296,7 +299,7 @@ class ContractFetchTest {
 				assertInstanceOf(HttpStatusException.class, cause);
 				assertEquals(HttpStatusException.Verdict.STALE_RANGE, ((HttpStatusException) cause).verdict());
 			}
-			assertEquals(32, Files.size(PartialResume.sliceTemp(destination, 0)), "a failure with only an append-at-end write keeps the valid resume prefix");
+			assertEquals(32, Files.size(PartialResume.dataFile(destination)), "a read-only scan and a failed range keep the valid resume prefix");
 		}
 	}
 
@@ -309,7 +312,7 @@ class ContractFetchTest {
 			peer.store.put(sha1, object);
 			Path partial = directory.resolve("partial");
 			Files.createDirectories(partial);
-			Files.write(PartialResume.sliceTemp(partial, 0), Arrays.copyOf(object, 100_000));
+			Files.write(PartialResume.dataFile(partial), Arrays.copyOf(object, 100_000));
 			peer.lieAboutResumeStart = true;
 			try (DownloadClient client = peer.client("test-secret")) {
 				var future = client.downloadObject(sha1.getBytes(StandardCharsets.UTF_8), partial, object.length, null);
@@ -333,6 +336,27 @@ class ContractFetchTest {
 				var fetch = client.downloadDocument("journal".getBytes(StandardCharsets.UTF_8), destination, null, (IntConsumer) null).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
 				assertEquals(destination, fetch.path());
 				assertFalse(fetch.unchanged());
+				assertArrayEquals(object, Files.readAllBytes(destination));
+			}
+		}
+	}
+
+	@Test
+	void redirectPreservesTheRawPathAndQuery(@TempDir Path directory) throws Exception {
+		byte[] object = "presigned-object-bytes".getBytes(StandardCharsets.UTF_8);
+		String sha1 = HashUtils.sha1(object);
+		String tokenized = "/cdn/" + sha1 + "/a%20b.jar?X-Amz-Signature=abc%2Fdef&Expires=1700000000";
+		try (TlsPeer peer = new TlsPeer(request -> {
+			if (request.path().equals("/objects/" + sha1)) return TlsPeer.Response.status("302 Found", "Location: " + tokenized);
+			if (request.path().equals(tokenized)) return TlsPeer.Response.ok(object);
+			return TlsPeer.Response.status("404 Not Found");
+		})) {
+			try (DownloadClient client = peer.client("test-secret")) {
+				Path destination = directory.resolve("object");
+				var future = client.downloadSmallObject(sha1.getBytes(StandardCharsets.UTF_8), destination, -1L, null);
+				assertEquals(destination, future.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+				assertEquals(List.of("/objects/" + sha1, tokenized), peer.requests,
+						"the redirect target keeps its raw path, its percent-escape, and its signature query");
 				assertArrayEquals(object, Files.readAllBytes(destination));
 			}
 		}

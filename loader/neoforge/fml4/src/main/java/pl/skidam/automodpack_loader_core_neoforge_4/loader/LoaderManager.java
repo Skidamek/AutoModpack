@@ -26,36 +26,24 @@ public class LoaderManager implements LoaderManagerService {
 
 	@Override
 	public EnvironmentType getEnvironmentType() {
-		// At mod-construction time the loader-native dist is authoritative: the --launchTarget
-		// heuristic exists only for preload, where FMLLoader's dist isn't populated yet (see
-		// EarlyServiceBootstrapper). Trusting the heuristic past preload let a stale or misparsed
+		// At mod-construction time the loader-native dist is authoritative: the --launchTarget heuristic exists only
+		// for preload, where FMLLoader's dist is not populated yet. Trusting it past preload let a stale or misparsed
 		// launchTarget report CLIENT on a real dedicated server and crash mod construction.
 		if (Environment.isPrelaunching() && EarlyLaunchEnvironment.IS_CLIENT != null) {
 			return EarlyLaunchEnvironment.IS_CLIENT ? EnvironmentType.CLIENT : EnvironmentType.SERVER;
 		}
-		if (FMLLoader.getDist() == Dist.CLIENT) {
-			return EnvironmentType.CLIENT;
-		} else {
-			return EnvironmentType.SERVER;
-		}
+		return FMLLoader.getDist() == Dist.CLIENT ? EnvironmentType.CLIENT : EnvironmentType.SERVER;
 	}
 
 	@Override
 	public String getModVersion(String modId) {
 		if (Environment.isPrelaunching()) {
-			if (modId.equals("minecraft")) {
-				if (EarlyLaunchEnvironment.MC_VERSION != null) return EarlyLaunchEnvironment.MC_VERSION;
-				return FMLLoader.versionInfo().mcVersion();
-			}
-
-			return null;
+			if (!"minecraft".equals(modId)) return null;
+			if (EarlyLaunchEnvironment.MC_VERSION != null) return EarlyLaunchEnvironment.MC_VERSION;
+			return FMLLoader.versionInfo().mcVersion();
 		}
-
 		ModInfo modInfo = FMLLoader.getLoadingModList().getMods().stream().filter(mod -> mod.getModId().equals(modId)).findFirst().orElse(null);
-
-		if (modInfo == null) return null;
-
-		return modInfo.getVersion().toString();
+		return modInfo == null ? null : modInfo.getVersion().toString();
 	}
 
 	@Override

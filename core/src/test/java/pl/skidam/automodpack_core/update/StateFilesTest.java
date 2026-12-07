@@ -55,6 +55,32 @@ class StateFilesTest {
 	// ---- one state file, concurrent sections ----
 
 	@Test
+	void oneReadCannotMutateTheCachedActiveDocumentsThroughNestedGraphs() throws Exception {
+		ClientStorage storage = storage();
+		GroupManifest manifest = TestPacks.manifest("nested documents", "mods/pack.jar", "pack body");
+		PackDocument document = TestPacks.document(manifest);
+		storage.writeActiveState(new ActivePointer(document, null));
+
+		ClientStorageJsons.ClientGenerationStateFields first = storage.readActiveState();
+		String originalFileHash = first.manifest.groups.get("main").files.get("mods/pack.jar").sha1;
+		first.manifest.modpackName = "mutated";
+		first.manifest.groups.get("main").description = "mutated";
+		first.manifest.groups.get("main").files.get("mods/pack.jar").sha1 = "0".repeat(40);
+		first.manifest.groups.get("main").requires.add("mutated-group");
+		first.ownershipLedger.entries.get(0).historicalGroupIds.add("mutated-group");
+		first.ownershipLedger.entries.get(0).historicalHashes.get(0).sha1 = "1".repeat(40);
+
+		ClientStorageJsons.ClientGenerationStateFields second = storage.readActiveState();
+		assertEquals(document.manifest().modpackName(), second.manifest.modpackName);
+		assertNotEquals("mutated", second.manifest.groups.get("main").description);
+		assertEquals(originalFileHash, second.manifest.groups.get("main").files.get("mods/pack.jar").sha1);
+		assertTrue(second.manifest.groups.get("main").requires.isEmpty());
+		assertFalse(second.ownershipLedger.entries.get(0).historicalGroupIds.contains("mutated-group"));
+		assertEquals(document.ownershipLedger().entries().get("mods/pack.jar").historicalHashes().first().sha1(),
+				second.ownershipLedger.entries.get(0).historicalHashes.get(0).sha1);
+	}
+
+	@Test
 	void concurrentWritersOfDifferentSectionsKeepEveryWrite() throws Exception {
 		ClientStorage storage = storage();
 		int writes = 60;

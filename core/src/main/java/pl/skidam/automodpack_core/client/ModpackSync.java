@@ -303,9 +303,10 @@ public final class ModpackSync {
 				return;
 			}
 			if (SelfUpdater.update(selectedTarget.flatTarget())) return;
-			ModpackUpdater updater = new ModpackUpdater(storage, modpackLoader, selectedTarget,
-					ModpackUpdater.Source.live(fetched.connection(), fetched.takeTransport()));
-			updater.applyLaunch(trustedBootstrapApply, false, () -> verdict(selectedTarget, fetched.connection()).needsWork());
+			try (ModpackUpdater updater = new ModpackUpdater(storage, modpackLoader, selectedTarget,
+					ModpackUpdater.Source.live(fetched.connection(), fetched.takeTransport()))) {
+				updater.applyLaunch(trustedBootstrapApply, false, () -> verdict(selectedTarget, fetched.connection()).needsWork());
+			}
 		}
 	}
 
@@ -320,8 +321,8 @@ public final class ModpackSync {
 		ModpackUpdater.Source source = route == null
 				? ModpackUpdater.Source.offline()
 				: ModpackUpdater.Source.live(route.connection(), null);
-		try {
-			new ModpackUpdater(storage, modpackLoader, null, source).loadModpack();
+		try (ModpackUpdater updater = new ModpackUpdater(storage, modpackLoader, null, source)) {
+			updater.loadModpack();
 		} catch (MissingGenerationContentException e) {
 			BootRecovery.forgetUnresolvableModpack(storage, e);
 		}
@@ -342,8 +343,9 @@ public final class ModpackSync {
 				loadLocalModpack(route);
 				return;
 			}
-			new ModpackUpdater(storage, modpackLoader, target, ModpackUpdater.Source.live(route.connection(), null))
-					.applyLaunch(false, true, () -> verdict(target, route.connection()).needsWork());
+			try (ModpackUpdater updater = new ModpackUpdater(storage, modpackLoader, target, ModpackUpdater.Source.live(route.connection(), null))) {
+				updater.applyLaunch(false, true, () -> verdict(target, route.connection()).needsWork());
+			}
 		}
 	}
 

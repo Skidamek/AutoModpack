@@ -40,6 +40,9 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 /** Downloads over a real platform HTTP server: fallback, resume, cancellation and the body-length guard. */
 class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 
+	// The crawling platform still measures 64 KiB/s; a shorter window just reports that real rate before the production ten seconds.
+	private static final long FAST_SPEED_SAMPLE_WINDOW_NANOS = TimeUnit.MILLISECONDS.toNanos(200);
+
 	@ParameterizedTest
 	@MethodSource("platformServedFiles")
 	void platformServesAndTheTransportStaysIdle(String name) throws Exception {
@@ -415,7 +418,7 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache-" + layouts));
 		FileCache fileCache = new FileCache(layout.fileCacheFile());
 		try {
-			DownloadManager manager = new DownloadManager(CRAWLING.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
+			DownloadManager manager = new DownloadManager(CRAWLING.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache, FAST_SPEED_SAMPLE_WINDOW_NANOS);
 			HostTransport host = new HostTransport();
 			manager.attachTransport(host);
 			List<DownloadSource> sources = List.of(new DownloadSource("http://127.0.0.1:" + server.getAddress().getPort() + "/slow/65536/mod-a", DownloadSource.Provider.MODRINTH));

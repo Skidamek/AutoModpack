@@ -1,5 +1,5 @@
 plugins {
-	kotlin("jvm")
+	java
 	id("automodpack.loader")
 	id("net.neoforged.moddev.legacyforge")
 }

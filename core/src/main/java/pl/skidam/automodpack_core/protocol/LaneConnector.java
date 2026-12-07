@@ -42,8 +42,6 @@ final class LaneConnector {
 	private final ConnectionJsons.ConnectionInfo connectionInfo;
 	private final HolepunchRoute route;
 	private final Function<X509Certificate, CompletableFuture<Boolean>> trustCallback;
-	// True once the ladder asks the player; only a parked decision justifies the handoff liveness probe.
-	private final AtomicBoolean parkedWhileDeciding = new AtomicBoolean();
 	private final CustomizableTrustManager.SessionTrust sessionTrust;
 	private final CustomizableTrustManager trustManager;
 	private final SSLContext sslContext;
@@ -55,10 +53,7 @@ final class LaneConnector {
 	LaneConnector(ConnectionJsons.ConnectionInfo connectionInfo, Function<X509Certificate, CompletableFuture<Boolean>> trustCallback, HolepunchRoute route) {
 		this.connectionInfo = connectionInfo;
 		this.route = route;
-		this.trustCallback = trustCallback == null ? null : certificate -> {
-			parkedWhileDeciding.set(true);
-			return trustCallback.apply(certificate);
-		};
+		this.trustCallback = trustCallback;
 		this.sessionTrust = new CustomizableTrustManager.SessionTrust(AddressHelpers.formatAddress(connectionInfo.origin), connectionInfo.expectedFingerprint);
 		CustomizableTrustManager manager;
 		try {
@@ -108,7 +103,12 @@ final class LaneConnector {
 
 	/** The handoff replacement happens once per open, never as a loop: a peer that keeps closing parked lanes gets the fresh handshake and then its ordinary failure. */
 	private CompletableFuture<Connection> open(String secret, String hostHeader, Runnable slotFreed, boolean retryHandoff) {
-		parkedWhileDeciding.set(false);
+		// Per attempt, never shared: a concurrent open that never asked the player must not be probed as if it had.
+		AtomicBoolean parkedWhileDeciding = new AtomicBoolean();
+		Function<X509Certificate, CompletableFuture<Boolean>> attemptTrust = trustCallback == null ? null : certificate -> {
+			parkedWhileDeciding.set(true);
+			return trustCallback.apply(certificate);
+		};
 		return CompletableFuture.supplyAsync(() -> {
 			Socket plainSocket;
 			try {
@@ -152,7 +152,7 @@ final class LaneConnector {
 				throw new CompletionException(e);
 			}
 		}, DownloadClient.NET_EXECUTOR).thenCompose(candidate -> CandidateTrustValidation.validate(new CandidateTrustValidation.Candidate(candidate.socket(), trustManager, sessionTrust,
-				connectionInfo.origin.getHostString(), route.handshakeHost(), trustCallback)).thenApply(ignored -> candidate)).thenComposeAsync(candidate -> {
+				connectionInfo.origin.getHostString(), route.handshakeHost(), attemptTrust)).thenApply(ignored -> candidate)).thenComposeAsync(candidate -> {
 					if (retryHandoff && parkedWhileDeciding.get() && peerClosed(candidate.socket())) {
 						closeQuietly(candidate.socket());
 						return open(secret, hostHeader, slotFreed, false);

@@ -1,0 +1,482 @@
+package pl.skidam.automodpack_core.client;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import java.util.stream.Stream;
+
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
+import pl.skidam.automodpack_core.auth.ConnectionJsons;
+import pl.skidam.automodpack_core.change.ChangeSet;
+import pl.skidam.automodpack_core.change.PlatformReferences;
+import pl.skidam.automodpack_core.fs.FileCache;
+import pl.skidam.automodpack_core.fs.JarUtils;
+import pl.skidam.automodpack_core.loader.JarFacts;
+import pl.skidam.automodpack_core.loader.ModFileCache;
+import pl.skidam.automodpack_core.loader.PinnedMods;
+import pl.skidam.automodpack_core.modpack.ClientPlatform;
+import pl.skidam.automodpack_core.modpack.SelectionIntent;
+import pl.skidam.automodpack_core.modpack.generation.ContentRef;
+import pl.skidam.automodpack_core.modpack.generation.ContentTree;
+import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
+import pl.skidam.automodpack_core.modpack.generation.PackDocument;
+import pl.skidam.automodpack_core.modpack.generation.PackTarget;
+import pl.skidam.automodpack_core.modpack.group.GroupManifest;
+import pl.skidam.automodpack_core.net.AddressHelpers;
+import pl.skidam.automodpack_core.platforms.PlatformCache;
+import pl.skidam.automodpack_core.screen.Changelogs;
+import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
+import pl.skidam.automodpack_core.update.ClientGenerationStore;
+import pl.skidam.automodpack_core.update.ClientObjectStore;
+import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.update.ClientStorageJsons;
+import pl.skidam.automodpack_core.update.PackLifecycle;
+import pl.skidam.automodpack_core.update.PackMirror;
+import pl.skidam.automodpack_core.update.ProjectionOwnership;
+import pl.skidam.automodpack_core.update.RelayConsent;
+import pl.skidam.automodpack_core.update.StateHistory;
+import pl.skidam.automodpack_core.update.UpdatePlan;
+import pl.skidam.automodpack_core.update.UpdatePreview;
+
+/**
+ * The client's pack workspace: the installed catalogue, saved and applied selections, the client TOML, the instance
+ * timeline and its storage, relay consent, launch-apply state, and the display projections the pack screens read.
+ * Every read and write happens here on core storage; the screens supply only the background runner, the server-name
+ * lookup, the client-thread delivery, and the failure surface. Ordered preference writes run through one
+ * {@link SerialExecutor}, so click order survives without a dedicated writer thread.
+ */
+public final class PackWorkspace {
+	private static final Logger LOGGER = LogManager.getLogger(PackWorkspace.class);
+
+	private final Supplier<ClientStorage> storage;
+	private final InstalledPacks.ServerNames serverNames;
+	private final SerialExecutor writes;
+	private volatile Throwable discoveryFailure;
+
+	public PackWorkspace(Supplier<ClientStorage> storage, InstalledPacks.ServerNames serverNames, Consumer<Runnable> background, Consumer<Throwable> writeFailure) {
+		this.storage = Objects.requireNonNull(storage, "client storage supplier");
+		this.serverNames = Objects.requireNonNull(serverNames, "server names");
+		this.writes = new SerialExecutor(Objects.requireNonNull(background, "background runner"), Objects.requireNonNull(writeFailure, "write failure sink"));
+	}
+
+	/** The client TOML as the screens read it; an absent config reports the shipped defaults. */
+	public record Preferences(boolean playMusic, boolean autoPruneStorage, int autoPruneDays, List<String> pinnedModIds) {}
+
+	/** One live mod file in the mods folder, with every id its metadata declares. */
+	public record LiveMod(String modId, Set<String> ids, String fileName, Path path) {}
+
+	/** The settings facts one pack screen needs, read together off the render thread. */
+	public record PackFacts(boolean launchWritesUnverified, boolean pendingGroupChanges, SelectionIntent savedSelection, String origin) {}
+
+	/** The active pack's relay consent for the hosting screen. */
+	public record RelayState(String modpackId, boolean relayed) {}
+
+	/** The journal projection one pack history screen renders, already narrowed to the restorable generations. */
+	public record HistoryView(List<JournalEntry> journal, long currentSeq, Set<Long> restorableSeqs, boolean activePack) {}
+
+	/** One restored timeline snapshot with the changelog the restart screen shows. */
+	public record RestoredState(StateHistory.CheckoutResult result, Changelogs changelogs) {}
+
+	/** The latest read failure that hid part of the catalogue, or null; the list screens report it once. */
+	public Throwable discoveryFailure() {
+		return discoveryFailure;
+	}
+
+	// ---- client preferences ----
+
+	public Preferences preferences() {
+		var current = storage().clientConfig().current();
+		return current == null
+				? new Preferences(true, true, 30, List.of())
+				: new Preferences(current.playMusic, current.autoPruneStorage, Math.max(0, current.autoPruneDays), List.copyOf(PinnedMods.normalize(current.pinnedModIds)));
+	}
+
+	public void setMusicEnabled(boolean enabled) {
+		writes.execute(() -> storage().clientConfig().commit(current -> current.withPlayMusic(enabled)));
+	}
+
+	public void setPinnedModIds(List<String> ids) {
+		List<String> copy = List.copyOf(ids);
+		writes.execute(() -> storage().clientConfig().commit(current -> current.withPinnedModIds(copy)));
+	}
+
+	/**
+	 * Adds pins to whatever the saved list already holds, inside the write lane: a screen that has not finished loading
+	 * its copy yet can add a pin without erasing the persisted ones it never saw.
+	 */
+	public void addPinnedModIds(List<String> ids) {
+		List<String> added = List.copyOf(PinnedMods.normalize(ids));
+		if (added.isEmpty()) return;
+		writes.execute(() -> storage().clientConfig().commit(current -> {
+			List<String> merged = new ArrayList<>(PinnedMods.normalize(current.pinnedModIds));
+			for (String id : added) if (!merged.contains(id)) merged.add(id);
+			return current.withPinnedModIds(merged);
+		}));
+	}
+
+	public void setAutoPruneStorage(boolean enabled) {
+		writes.execute(() -> storage().clientConfig().commit(current -> current.withAutoPruneStorage(enabled)));
+	}
+
+	// ---- pack facts ----
+
+	/** Whether the saved desire composes a different pack than the applied one: pending work the update button must still offer. */
+	public boolean pendingGroupChanges(InstalledPacks.Pack pack) {
+		try {
+			SelectionIntent desired = storage().selections().get(pack.modpackId()).orElse(null);
+			if (desired == null) return false;
+			SelectionIntent applied = appliedSelection(pack.modpackId());
+			return !desired.equals(applied) || !Objects.equals(ClientPlatform.effective(desired), ClientPlatform.effective(applied));
+		} catch (IOException | RuntimeException e) {
+			return false;
+		}
+	}
+
+	public boolean launchWritesUnverified(InstalledPacks.Pack pack) {
+		return LaunchApplyState.allowsUnverifiedLaunchWrites(storage(), pack.modpackId());
+	}
+
+	public void setLaunchWritesUnverified(InstalledPacks.Pack pack, boolean allowed) {
+		writes.execute(() -> LaunchApplyState.setAllowsUnverifiedLaunchWrites(storage(), pack.modpackId(), allowed));
+	}
+
+	public PackFacts packFacts(InstalledPacks.Pack pack) {
+		return new PackFacts(launchWritesUnverified(pack), pack.active() && pendingGroupChanges(pack), savedSelection(pack.modpackId()), originFor(pack.modpackId()));
+	}
+
+	// ---- installed catalogue and selections ----
+
+	/** The selection the player saved for this pack, or null when the pack has none yet. */
+	public SelectionIntent savedSelection(String modpackId) {
+		try {
+			return storage().selections().get(modpackId).orElse(null);
+		} catch (RuntimeException e) {
+			recordDiscoveryFailure(e);
+			return null;
+		}
+	}
+
+	/** The saved desire with its read failure left to the caller, for lifecycle flows that must not guess. */
+	public SelectionIntent selection(String modpackId) {
+		return storage().selections().get(modpackId).orElse(null);
+	}
+
+	/** The selection the active pointer committed under; the prior every switch, activation, and update plans against. */
+	public SelectionIntent appliedSelection(String modpackId) throws IOException {
+		return new ClientGenerationStore(storage()).appliedSelection(modpackId).orElse(null);
+	}
+
+	/** The desire lands before the preview: backing out of the review still keeps the intent. */
+	public void saveSelection(String modpackId, SelectionIntent target) throws IOException {
+		storage().selections().put(modpackId, target);
+	}
+
+	public PackDocument activeRecord(String modpackId) {
+		try {
+			ClientStorageJsons.ClientGenerationStateFields state = storage().readActiveState();
+			if (state == null || !modpackId.equals(state.modpackId)) return null;
+			return new ClientGenerationStore(storage()).activeDocument().orElse(null);
+		} catch (IOException | RuntimeException e) {
+			recordDiscoveryFailure(e);
+			return null;
+		}
+	}
+
+	public InstalledPacks.Pack installedPack(String modpackId) {
+		for (InstalledPacks.Pack pack : installed()) if (pack.modpackId().equals(modpackId)) return pack;
+		return null;
+	}
+
+	/** The newest installed document for a pack, or null when the pack has no generation on this machine. */
+	public PackDocument newestRecord(String modpackId) throws IOException {
+		return new ClientGenerationStore(storage()).newestDocument(modpackId);
+	}
+
+	/** The whole catalogue, with the first read failure that hid any of it recorded for the screens. */
+	public List<InstalledPacks.Pack> installed() {
+		InstalledPacks.Catalogue catalogue = InstalledPacks.read(storage(), serverNames);
+		if (catalogue.failure() != null) recordDiscoveryFailure(catalogue.failure());
+		return catalogue.packs();
+	}
+
+	/** The light name lookup: one document read, no catalogue projection. For labels; never for pack actions. */
+	public String packName(String modpackId) {
+		return InstalledPacks.nameOf(storage(), modpackId, serverNames);
+	}
+
+	public String activeModpackId() {
+		try {
+			ClientStorageJsons.ClientGenerationStateFields state = storage().readActiveState();
+			return state == null || state.modpackId == null ? "" : state.modpackId;
+		} catch (IOException | RuntimeException e) {
+			recordDiscoveryFailure(e);
+			return "";
+		}
+	}
+
+	/** The display origin recorded for this pack, or "" when the pack has none (for example a locally imported record). */
+	public String originFor(String modpackId) {
+		ConnectionJsons.ConnectionInfo connection = connection(modpackId);
+		return connection == null ? "" : InstalledPacks.displayOrigin(AddressHelpers.formatAddress(connection.origin));
+	}
+
+	/** Installed packs whose saved origin now serves the active pack instead: the leftovers of a republished server. */
+	public List<InstalledPacks.Stale> stalePacks() {
+		try {
+			return InstalledPacks.stale(storage(), serverNames);
+		} catch (IOException | RuntimeException e) {
+			recordDiscoveryFailure(e);
+			return List.of();
+		}
+	}
+
+	// ---- detach, forget, relay ----
+
+	/** Declares local sovereignty for the active pack: a pure local statement that stops every sync until the player explicitly syncs again. */
+	public void stopSyncing(String modpackId) throws IOException {
+		new ProjectionOwnership(storage()).declareDetached(modpackId);
+	}
+
+	public void forget(String modpackId) throws IOException {
+		new PackLifecycle(storage()).forgetModpack(modpackId);
+	}
+
+	public RelayState relayState() throws IOException {
+		var active = storage().readActiveState();
+		String modpackId = active == null || active.modpackId == null ? "" : active.modpackId;
+		boolean relaying = !modpackId.isEmpty() && RelayConsent.isRelayed(storage(), modpackId);
+		return new RelayState(modpackId, relaying);
+	}
+
+	public void setRelayed(String modpackId, boolean relayed) throws IOException {
+		RelayConsent.setRelayed(storage(), modpackId, relayed);
+	}
+
+	// ---- instance timeline and storage ----
+
+	public List<StateHistory.SnapshotView> stateViews() throws IOException {
+		return StateHistory.views(storage());
+	}
+
+	public Map<String, StateHistory.FileGate> stateFileGates(Collection<String> paths) throws IOException {
+		return StateHistory.fileRestoreGates(storage(), paths);
+	}
+
+	public Path restoreStateFile(long seq, UpdatePlan.Root root, String path) throws IOException {
+		return StateHistory.restoreFile(storage(), seq, root, path);
+	}
+
+	public Path saveStateFileCopy(long seq, UpdatePlan.Root root, String overlayPackId, String path) throws IOException {
+		return StateHistory.saveFileCopy(storage(), seq, root, overlayPackId, path);
+	}
+
+	/** Checkouts one snapshot and builds the changelog the restart screen shows; the UI owns the screen decision. */
+	public RestoredState restoreState(long seq) throws IOException {
+		StateHistory.CheckoutResult result = StateHistory.checkout(storage(), seq);
+		Changelogs changelogs = new Changelogs();
+		changelogs.replaceWith(result.changes());
+		if (!result.changes().changes().isEmpty()) SessionUpdateState.markAppliedContentNotLoaded();
+		return new RestoredState(result, changelogs);
+	}
+
+	public void forgetOlderThan(long seq) throws IOException {
+		StateHistory.forgetOlderThan(storage(), seq);
+	}
+
+	public ClientObjectStore.StorageReport inspectStorage() throws IOException {
+		return ClientObjectStore.measure(storage());
+	}
+
+	public PackLifecycle.CompactionResult compactStorage() throws IOException {
+		return new PackLifecycle(storage()).compact();
+	}
+
+	/**
+	 * Builds the history projection from the pack's journal mirror, the client's replica of the server journal. The
+	 * locally active generation is the current one, and only its older locally restorable generations at or after the
+	 * last compaction boundary offer a restore - the cleanup retired everything older on this computer.
+	 */
+	public HistoryView history(String modpackId) throws IOException {
+		Objects.requireNonNull(modpackId, "modpack id");
+		if (!Files.exists(storage().historyJournalFile(modpackId), LinkOption.NOFOLLOW_LINKS)) throw new IOException("Installed modpack journal is missing: " + modpackId);
+		PackMirror mirror = new PackMirror(storage());
+		List<JournalEntry> journal = mirror.journalEntries(modpackId);
+		ClientStorageJsons.ClientGenerationStateFields active = storage().readActiveState();
+		boolean activePack = active != null && active.modpackId.equals(modpackId);
+		long currentSeq = -1;
+		Set<Long> restorableSeqs = new TreeSet<>();
+		if (activePack) {
+			long boundarySeq = new PackLifecycle(storage()).compactionReceipt(modpackId).map(PackLifecycle.CompactionReceipt::boundarySeq).orElse(0L);
+			for (JournalEntry entry : journal) {
+				if (entry.contentToken().equals(active.contentToken)) currentSeq = entry.seq();
+				else if (entry.seq() >= boundarySeq && mirror.locallyRestorable(modpackId, entry)) restorableSeqs.add(entry.seq());
+			}
+		}
+		return new HistoryView(journal, currentSeq, Set.copyOf(restorableSeqs), activePack);
+	}
+
+	// ---- launch-apply notice ----
+
+	public String unseenLaunchApplyModpackId() {
+		return LaunchApplyState.unseenNoticeModpackId(storage());
+	}
+
+	public boolean takeUnseenApply(String modpackId) throws IOException {
+		return LaunchApplyState.takeUnseenApply(storage(), modpackId);
+	}
+
+	// ---- display projections ----
+
+	/** Display names for the active pack's groups, for browsers that only see group ids, like the changelog. */
+	public Map<String, String> activeGroupNames() {
+		PackDocument record = activeRecord(activeModpackId());
+		return record == null ? Map.of() : groupNames(record.manifest());
+	}
+
+	/** A group id to display-name map for a manifest; unnamed groups fall back to their id. */
+	public static Map<String, String> groupNames(GroupManifest manifest) {
+		Map<String, String> names = new TreeMap<>();
+		manifest.groups().forEach((groupId, group) -> names.put(groupId, manifest.displayName(groupId)));
+		return Map.copyOf(names);
+	}
+
+	public List<LiveMod> liveMods() {
+		List<LiveMod> mods = new ArrayList<>();
+		try {
+			ClientStorage client = storage();
+			Path modsDirectory = client.modsDirectory();
+			if (!Files.isDirectory(modsDirectory, LinkOption.NOFOLLOW_LINKS)) return List.of();
+			try (FileCache cache = new FileCache(client.fileCacheFile()); ModFileCache modCache = new ModFileCache(client.modCacheFile()); Stream<Path> stream = Files.list(modsDirectory)) {
+				for (Path path : stream.sorted().toList()) {
+					if (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue;
+					JarFacts mod = modCache.getModOrNull(path, cache);
+					if (mod == null || mod.ids().isEmpty() || mod.id() == null || mod.id().isBlank()) continue;
+					if (ModpackPathPolicy.isSelfMod(mod.ids())) continue;
+					String canonical = mod.id().strip().toLowerCase(Locale.ROOT);
+					mods.add(new LiveMod(canonical, PinnedMods.ids(mod.ids()), path.getFileName().toString(), path));
+				}
+			}
+		} catch (IOException e) {
+			LOGGER.warn("Failed to list live mods for pinned-mod settings", e);
+		}
+		return List.copyOf(mods);
+	}
+
+	public List<PlatformReferences.Page> cachedPlatformPages(Path file) {
+		try {
+			ClientStorage client = storage();
+			try (FileCache hashes = new FileCache(client.fileCacheFile()); PlatformCache cache = new PlatformCache(client.platformCacheFile())) {
+				String sha1 = hashes.getHashOrNull(file);
+				return sha1 == null ? List.of() : PlatformReferences.cachedPages(cache, sha1);
+			}
+		} catch (IOException | RuntimeException e) {
+			return List.of();
+		}
+	}
+
+	public Map<String, String> fileLabels(Map<String, String> writtenHashes) throws IOException {
+		ClientStorage client = storage();
+		try (PlatformCache platform = new PlatformCache(client.platformCacheFile()); ModFileCache mods = new ModFileCache(client.modCacheFile())) {
+			return resolveFileLabels(writtenHashes, client, mods, platform);
+		}
+	}
+
+	/** The generation's complete file set when its policy document is still kept; null when it was cleaned away. */
+	public ChangeSet generationContents(JournalEntry entry) {
+		try {
+			GroupManifest manifest = new PackMirror(storage()).policyDocument(entry.policySha1());
+			List<ChangeSet.Change> changes = new ArrayList<>();
+			ContentTree.fromManifest(manifest).files().forEach((path, files) -> {
+				List<ChangeSet.Occurrence> occurrences = new ArrayList<>();
+				for (ContentRef file : files) occurrences.add(new ChangeSet.Occurrence("generation", path, file.size(), null, null, file.sha1(), null, List.of(), List.of()));
+				changes.add(new ChangeSet.Change(path, ChangeSet.Kind.PRESERVED, occurrences));
+			});
+			return ChangeSet.of(changes);
+		} catch (Exception unavailable) {
+			return null;
+		}
+	}
+
+	/** Resolves storefront names cached for the references in a change set; the same label path the file browser uses. */
+	public ChangeSet withCachedReferences(ChangeSet changes) throws IOException {
+		if (changes == null) return null;
+		try (PlatformCache platform = new PlatformCache(storage().platformCacheFile())) {
+			return PlatformReferences.withCachedReferences(changes, platform);
+		}
+	}
+
+	/** The forget-this-pack preview: a removal plan over the installed record with no operations of its own. */
+	public static UpdatePreview removalPreview(String modpackId, PackDocument record, ChangeSet changes) {
+		UpdatePlan plan = new UpdatePlan(modpackId, PackTarget.from(record), List.of(), null, Set.of(), List.of(), changes);
+		return UpdatePreview.create(plan, null, UpdatePreview.Mode.REMOVAL).withFeatureManifest(record.manifest());
+	}
+
+	// ---- internals ----
+
+	private ClientStorage storage() {
+		return Objects.requireNonNull(storage.get(), "client storage");
+	}
+
+	private void recordDiscoveryFailure(Throwable failure) {
+		discoveryFailure = failure;
+	}
+
+	private ConnectionJsons.ConnectionInfo connection(String modpackId) {
+		try {
+			ConnectionJsons.ConnectionRecordFields fields = ConnectionStore.read(storage(), modpackId);
+			return fields.connection != null && fields.connection.isComplete() ? fields.connection : null;
+		} catch (IOException | RuntimeException e) {
+			recordDiscoveryFailure(e);
+			return null;
+		}
+	}
+
+	private static Map<String, String> resolveFileLabels(Map<String, String> writtenHashes, ClientStorage storage, ModFileCache mods, PlatformCache platform) {
+		Map<String, PlatformCache.Record> records = platform.getAll(new HashSet<>(writtenHashes.values()));
+		Map<String, String> labels = new HashMap<>();
+		for (Map.Entry<String, String> entry : writtenHashes.entrySet()) {
+			if (!JarUtils.hasJarExtension(entry.getKey())) continue;
+			String label = modLabel(mods.getCachedFactsOrNull(entry.getValue(), storage.gamePath(entry.getKey())));
+			if (label == null) label = storefrontLabel(records.get(entry.getValue()));
+			if (label != null) labels.putIfAbsent(entry.getKey(), label);
+		}
+		return Map.copyOf(labels);
+	}
+
+	private static String modLabel(JarFacts inspection) {
+		if (inspection == null || !inspection.hasMetadata()) return null;
+		String name = inspection.id();
+		if (name == null || name.isBlank()) name = inspection.ids().stream().filter(id -> id != null && !id.isBlank()).findFirst().orElse(null);
+		String version = inspection.version();
+		if (name == null || name.isBlank()) return version == null || version.isBlank() ? null : version;
+		return version == null || version.isBlank() ? name : name + " " + version;
+	}
+
+	private static String storefrontLabel(PlatformCache.Record record) {
+		if (record == null) return null;
+		String fileName = record.modrinth() != null ? record.modrinth().fileName() : record.curseforge() != null ? record.curseforge().fileName() : null;
+		if (fileName != null && !fileName.isBlank()) return stripJar(fileName);
+		String version = record.modrinth() != null ? record.modrinth().fileVersion() : record.curseforge() != null ? record.curseforge().fileVersion() : null;
+		return version == null || version.isBlank() ? null : version;
+	}
+
+	private static String stripJar(String fileName) {
+		return fileName.toLowerCase(Locale.ROOT).endsWith(".jar") ? fileName.substring(0, fileName.length() - 4) : fileName;
+	}
+}

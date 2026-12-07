@@ -25,9 +25,20 @@ class SharedVmSession:
         self._vm_proc: subprocess.Popen | None = None
         self._tpm_proc: subprocess.Popen | None = None
         self._tmp_dir: Path | None = None
+        self._prepared_targets: set[str] = set()
+        self._prepared_lock = threading.Lock()
 
     def is_connected(self) -> bool:
         return self._agent is not None
+
+    def target_prepared(self, target_id: str) -> bool:
+        """Whether this VM session already installed the target's profile; a fresh session starts empty."""
+        with self._prepared_lock:
+            return target_id in self._prepared_targets
+
+    def mark_target_prepared(self, target_id: str) -> None:
+        with self._prepared_lock:
+            self._prepared_targets.add(target_id)
 
     def agent(self) -> AgentRpcClient:
         with self._lock:

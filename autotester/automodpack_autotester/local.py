@@ -54,11 +54,11 @@ class LocalServer:
             bind_ip=self.bind_ip,
         )
 
-    def start(self) -> None:
+    def start(self, *, extra_jvm_args: list[str] | None = None) -> None:
         self._prepare_dir()
         java_exe = java_bin(self.settings, self.target.java)
         memory = str((self.settings.get("jvm") or {}).get("serverMemory", "1G"))
-        argv = [java_exe, *fast_jvm_flags(self.settings, memory), "-Dmcholepunch.debug=true", *launch_argv(self.server_dir, self.target)]
+        argv = [java_exe, *fast_jvm_flags(self.settings, memory), "-Dmcholepunch.debug=true", *(extra_jvm_args or []), *launch_argv(self.server_dir, self.target)]
         env = dict(os.environ)
         env.pop("JAVA_TOOL_OPTIONS", None)
         self._ports.release()

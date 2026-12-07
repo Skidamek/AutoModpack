@@ -36,6 +36,7 @@ final class RevokingTrustManager extends X509ExtendedTrustManager {
 
 	private final X509ExtendedTrustManager delegate;
 	private final Set<TrustAnchor> anchors;
+	private volatile AllowedAnchors cachedAllowedAnchors;
 
 	private RevokingTrustManager(X509ExtendedTrustManager delegate) {
 		this.delegate = delegate;
@@ -100,7 +101,7 @@ final class RevokingTrustManager extends X509ExtendedTrustManager {
 	 */
 	private void rejectBlocked(X509Certificate[] chain) throws CertificateException {
 		List<X509Certificate> presented = Arrays.stream(chain).filter(certificate -> !TrustBoundary.blocks(certificate)).toList();
-		Set<TrustAnchor> clean = anchors.stream().filter(anchor -> !TrustBoundary.blocks(anchor.getTrustedCert())).collect(Collectors.toUnmodifiableSet());
+		Set<TrustAnchor> clean = allowedAnchors();
 		if (presented.size() == chain.length && clean.size() == anchors.size()) return;
 		if (presented.isEmpty() || presented.get(0) != chain[0]) throw blocked();
 		if (builds(chain[0], presented, clean)) return;
@@ -108,6 +109,20 @@ final class RevokingTrustManager extends X509ExtendedTrustManager {
 		// Judge the issuer chains the accepted path can have been, never a presented certificate none of them uses.
 		if (!cleanIssuerChain(chain[0], List.of(chain))) throw blocked();
 	}
+
+	/** The anchors OneCRL leaves, rebuilt only when its blocked set generation changes; handshakes reuse the filtered set. */
+	private Set<TrustAnchor> allowedAnchors() {
+		// The boundary owns the counter because this class loads isolated and cannot reach protocol.OneCrl.
+		long generation = TrustBoundary.generation();
+		AllowedAnchors cached = cachedAllowedAnchors;
+		if (cached != null && cached.generation() == generation) return cached.anchors();
+		Set<TrustAnchor> clean = anchors.stream().filter(anchor -> !TrustBoundary.blocks(anchor.getTrustedCert())).collect(Collectors.toUnmodifiableSet());
+		AllowedAnchors fresh = new AllowedAnchors(generation, clean);
+		cachedAllowedAnchors = fresh;
+		return clean;
+	}
+
+	private record AllowedAnchors(long generation, Set<TrustAnchor> anchors) {}
 
 	/** Whether the leaf reaches an anchor through name-and-signature issuers with no blocked certificate on the way. */
 	private boolean cleanIssuerChain(X509Certificate leaf, List<X509Certificate> presented) {

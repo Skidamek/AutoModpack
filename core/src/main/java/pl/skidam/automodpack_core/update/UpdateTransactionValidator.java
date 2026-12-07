@@ -28,10 +28,6 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 /** The persisted-file gate of one update transaction: the document parses, every required CAS object is present, the mutable inputs hold, and every path stays confined. */
 final class UpdateTransactionValidator {
 	private final ClientStorage storage;
-	// One commit asks for the same target document again at every gate; rebuilding it rehashes the tree and recomputes the ledger digest.
-	private UpdateTransaction memoTransaction;
-	private PackDocument memoDocument;
-	private SelectedModpackTarget memoResolved;
 	private final Map<Path, FileTrees.Confinement> pathPass = new HashMap<>();
 	UpdateTransactionValidator(ClientStorage storage) {
 		this.storage = Objects.requireNonNull(storage, "storage");
@@ -126,29 +122,19 @@ final class UpdateTransactionValidator {
 	}
 
 	PackDocument targetDocument(UpdateTransaction transaction) throws IOException {
-		if (transaction != memoTransaction) {
-			memoTransaction = transaction;
-			memoDocument = null;
-			memoResolved = null;
-		}
-		if (memoDocument != null) return memoDocument;
 		try {
-			memoDocument = new ClientGenerationStore(storage).document(transaction);
-			return memoDocument;
+			return new ClientGenerationStore(storage).document(transaction);
 		} catch (RuntimeException e) {
 			throw new IOException("Pending transaction target generation is invalid", e);
 		}
 	}
 
 	SelectedModpackTarget resolvedTarget(UpdateTransaction transaction, PackDocument record) throws IOException {
-		if (transaction == memoTransaction && memoResolved != null && memoResolved.document() == record) return memoResolved;
 		try {
 			SelectionIntent expected = transaction.expectedPriorIntent();
-			SelectedModpackTarget target = transaction.purpose != UpdateTransaction.Purpose.MODPACK_UPDATE && expected == null
+			return transaction.purpose != UpdateTransaction.Purpose.MODPACK_UPDATE && expected == null
 					? SelectedModpackTarget.prepareDefault(record, transaction.platform())
 					: SelectedModpackTarget.prepare(record, expected, transaction.targetIntent(), transaction.platform());
-			if (transaction == memoTransaction && record == memoDocument) memoResolved = target;
-			return target;
 		} catch (RuntimeException e) {
 			throw new IOException("Client generation selection is invalid", e);
 		}

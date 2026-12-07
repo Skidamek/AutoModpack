@@ -144,6 +144,15 @@ class PlatformTest {
 	}
 
 	@Test
+	void malformedCurseForgePayloadsAreAnUnavailableAnswer() {
+		for (String malformed : List.of("{not json", "{\"data\":{\"exactMatches\":{}}}")) {
+			http.clear();
+			http.body("/v1/fingerprints", malformed);
+			assertNull(CurseForgeAPI.getModInfosFromFingerPrints(http.base() + "/v1", http.endpoint(), Map.of(SHA1, MURMUR)), "a malformed payload must not crash the lookup: " + malformed);
+		}
+	}
+
+	@Test
 	void downloadableVersionsAndProjectsAreListedArchivedOrUnlisted() {
 		for (String status : List.of("listed", "archived", "unlisted")) assertTrue(ModrinthAPI.isDownloadableVersion(status(status)), status);
 		for (String status : List.of("draft", "scheduled", "unknown")) assertFalse(ModrinthAPI.isDownloadableVersion(status(status)), status);

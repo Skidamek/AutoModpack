@@ -4,7 +4,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Future;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -32,14 +31,14 @@ import pl.skidam.automodpack_core.screen.Prompt;
 import pl.skidam.automodpack_core.screen.Prompts;
 import pl.skidam.automodpack_core.screen.ReviewPayload;
 import pl.skidam.automodpack_core.screen.ScreenService;
+import pl.skidam.automodpack_core.screen.TransientAttention;
 
 public class ScreenImpl implements ScreenService {
 	private static final Logger LOGGER = LogManager.getLogger(ScreenImpl.class);
 	private static Screen interactiveParent;
 	// A Preparing/Download screen owns the player's attention from the moment one is asked for until a real screen shows again; the loading transition delays that swap, so this flag and not the live screen says when a flow is transient.
 	private static boolean transientAttention;
-	private static final AtomicLong WAIT_GENERATION = new AtomicLong();
-	private static volatile boolean waitSuccessorCommitted;
+	private static final TransientAttention ATTENTION = new TransientAttention();
 	private static final LoadingTransition LOADING_TRANSITION = new LoadingTransition(ScreenImpl::executeOnClient);
 
 	private static void executeOnClient(Runnable task) {
@@ -182,25 +181,23 @@ public class ScreenImpl implements ScreenService {
 	}
 
 	private static long beginWait() {
-		waitSuccessorCommitted = false;
-		return WAIT_GENERATION.incrementAndGet();
+		return ATTENTION.beginEpisode();
 	}
 
 	private static boolean waitIsCurrent(long token) {
-		return WAIT_GENERATION.get() == token;
+		return ATTENTION.isCurrent(token);
 	}
 
 	private static void supersedeWait() {
-		WAIT_GENERATION.incrementAndGet();
+		ATTENTION.supersede();
 	}
 
 	private static void commitSuccessor() {
-		supersedeWait();
-		waitSuccessorCommitted = true;
+		ATTENTION.commitSuccessor();
 	}
 
 	private static boolean successorCommitted() {
-		return waitSuccessorCommitted;
+		return ATTENTION.successorCommitted();
 	}
 
 	private static Screen getScreen() {

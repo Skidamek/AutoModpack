@@ -7,7 +7,9 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.apache.logging.log4j.LogManager;
@@ -24,6 +26,14 @@ public final class DataRootResolver {
 	private static final Logger LOGGER = LogManager.getLogger(DataRootResolver.class);
 
 	private static final AtomicReference<Path> loggedRoot = new AtomicReference<>();
+	/**
+	 * Tripwire against a process that resolves unbounded distinct instance roots (test harnesses). A real instance
+	 * resolves one root, and a hand-edited config can add another, so 64 is far past healthy operation; passing it
+	 * only forgets earlier answers.
+	 */
+	private static final int MAX_MEMO_ENTRIES = 64;
+	private static final Map<CacheKey, Location> RESOLVED = new ConcurrentHashMap<>();
+
 	public record Layout(Path root) {
 		public Layout {
 			root = Objects.requireNonNull(root, "data root").toAbsolutePath().normalize();
@@ -119,20 +129,49 @@ public final class DataRootResolver {
 	 * downloaded bytes at hard-link speed, while an instance on another volume gets its own instance-local root,
 	 * because nothing can be hard-linked across volumes anyway. An explicit {@code AUTOMODPACK_DATA_ROOT} always
 	 * wins. The instance's own answer to "what is installed here" never lives here.
+	 * <p>
+	 * A boot asks the same instance several times in a row, and every uncached answer costs write probes and a link
+	 * probe, so an answer is memoized per resolution key and handed back while its root and game installation still
+	 * exist under the same identity. Anything that can change the selection (the property, the environment, the
+	 * platform data root) is part of the key, so a test or an operator that changes one re-resolves instead of
+	 * trusting a stale answer.
 	 */
 	public static Location resolve(Path gameDirectory, boolean server) {
 		Path requestedRoot = Objects.requireNonNull(gameDirectory, "game directory").toAbsolutePath().normalize();
+		CacheKey key = new CacheKey(requestedRoot, server, System.getProperty(StoragePaths.DATA_ROOT_PROPERTY), System.getenv(StoragePaths.DATA_ROOT_ENV), platformDataRoot());
+		if (RESOLVED.size() >= MAX_MEMO_ENTRIES) RESOLVED.clear();
+		return RESOLVED.compute(key, (ignored, cached) -> cached != null && stillValid(cached) ? cached : resolveUncached(requestedRoot, server));
+	}
+
+	private static Location resolveUncached(Path requestedRoot, boolean server) {
 		try {
 			Path gameRoot = canonicalGameRoot(requestedRoot);
 			Path automodpackDirectory = gameRoot.resolve(StoragePaths.AUTOMODPACK_DIR).normalize();
 			createLocalDataDirectory(gameRoot, automodpackDirectory);
 			Path root = selectRoot(gameRoot, automodpackDirectory, server);
-			String localFailure = probe(root);
-			if (localFailure != null) throw new IOException("AutoModpack data storage is not writable: " + localFailure);
 			sweepLegacyCacheDirectories(new Layout(root));
 			return new Location(root, computeOwnerIdentity(gameRoot), gameRoot);
 		} catch (IOException e) {
 			throw new IllegalStateException("Cannot resolve AutoModpack data storage for " + requestedRoot, e);
+		}
+	}
+
+	/** Everything that can change the selection, plus the instance asking for it. */
+	private record CacheKey(Path requestedRoot, boolean server, String dataRootProperty, String dataRootEnv, Path platformDataRoot) {}
+
+	/**
+	 * A cached answer survives only while the instance's local data directory is still a regular directory inside its
+	 * game root, the resolved root still exists, and the game root still names the same owner. A deleted, redirected or
+	 * recreated directory therefore re-resolves instead of trusting a stale answer.
+	 */
+	private static boolean stillValid(Location location) {
+		try {
+			Path gameRoot = location.ownerPath();
+			createLocalDataDirectory(gameRoot, gameRoot.resolve(StoragePaths.AUTOMODPACK_DIR).normalize());
+			if (!Files.isDirectory(location.root(), LinkOption.NOFOLLOW_LINKS)) return false;
+			return location.ownerId().equals(computeOwnerIdentity(gameRoot));
+		} catch (IOException | RuntimeException e) {
+			return false;
 		}
 	}
 
@@ -178,6 +217,7 @@ public final class DataRootResolver {
 		if (!gameRoot.equals(realDirectory.getParent())) throw new IOException("AutoModpack data directory resolves outside the game directory: " + directory);
 	}
 
+	/** Returns the root selected for this run, already proven writable, so callers probe no directory twice. */
 	private static Path selectRoot(Path gameRoot, Path automodpackDirectory, boolean server) throws IOException {
 		Path configured = configuredRoot(gameRoot);
 		if (configured != null) {
@@ -188,6 +228,7 @@ public final class DataRootResolver {
 		}
 		if (server) {
 			Path serverRoot = gameRoot.resolve(StoragePaths.SERVER_DATA_DIR).normalize();
+			requireWritableRoot(serverRoot);
 			logRootOnce("AutoModpack server data root: {}", serverRoot);
 			return serverRoot;
 		}
@@ -200,7 +241,13 @@ public final class DataRootResolver {
 		Path clientRoot = gameRoot.resolve(StoragePaths.CLIENT_DATA_DIR).normalize();
 		if (sharedFailure != null) LOGGER.warn("Shared AutoModpack data root {} is unusable ({}); falling back to instance-local {}", sharedRoot, sharedFailure, clientRoot);
 		else logRootOnce("Shared AutoModpack data root " + sharedRoot + " is on another volume than the instance; using the instance-local data root {} so installs can hard-link", clientRoot);
+		requireWritableRoot(clientRoot);
 		return clientRoot;
+	}
+
+	private static void requireWritableRoot(Path root) throws IOException {
+		String failure = probe(root);
+		if (failure != null) throw new IOException("AutoModpack data storage is not writable: " + failure);
 	}
 
 	private static void logRootOnce(String message, Path root) {

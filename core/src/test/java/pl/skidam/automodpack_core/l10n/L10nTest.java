@@ -2,6 +2,7 @@ package pl.skidam.automodpack_core.l10n;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -16,6 +17,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -93,12 +96,75 @@ class L10nTest {
 		assertFalse(L10n.matchesPhrase("I accept the risk", null));
 	}
 
+	private static final Path LANG_DIRECTORY = Path.of("src/main/resources/assets/automodpack/lang");
+	private static final Set<String> SLAVIC_PLURAL_LANGUAGES = Set.of("pl_pl", "ru_ru", "szl", "uk_ua");
+	/** A java-format placeholder and its optional positional index; '%%' is a literal percent, not an argument. */
+	private static final Pattern PLACEHOLDER = Pattern.compile("%(?:(\\d+)\\$)?[-#+ 0,(]*\\d*(?:\\.\\d+)?([a-zA-Z%])");
+
 	private static final Pattern KEY_IN_SOURCE = Pattern.compile("\"(automodpack\\.[A-Za-z0-9_.]+)\"");
 
 	private static final Pattern OUR_KEY_TO_VANILLA_TRANSLATION = Pattern.compile("VersionedText\\.translatable\\([^)\"]*\"(automodpack\\.[A-Za-z0-9_.]+)\"");
 
-	private static final Set<String> NOT_LANG_KEYS = Set.of("automodpack.autotest.fastTimers", "automodpack.autotest.gamedir", "automodpack.autotest.port", "automodpack.autotest.render",
-			"automodpack.autotest.token", "automodpack.data.root");
+	private static final Set<String> NOT_LANG_KEYS = Set.of("automodpack.autotest.amVersion", "automodpack.autotest.fastTimers", "automodpack.autotest.gamedir", "automodpack.autotest.port",
+			"automodpack.autotest.render", "automodpack.autotest.token", "automodpack.autotest.wireContract", "automodpack.data.root");
+
+	@Test
+	void everyBundledLocaleMirrorsTheEnglishKeysAndPlaceholderArity() throws IOException {
+		Path root = repoRoot();
+		Assumptions.assumeTrue(root != null, "run from the checkout root");
+		Map<String, Map<String, String>> locales = new TreeMap<>();
+		try (Stream<Path> files = Files.list(root.resolve(LANG_DIRECTORY))) {
+			for (Path file : files.filter(path -> path.getFileName().toString().endsWith(".json")).toList()) {
+				String fileName = file.getFileName().toString();
+				locales.put(fileName.substring(0, fileName.length() - ".json".length()), langEntries(file));
+			}
+		}
+		Map<String, String> english = locales.get("en_us");
+		assertNotNull(english, "en_us.json is the bundled fallback locale");
+		Set<String> pluralBases = pluralBases(english);
+
+		for (Map.Entry<String, Map<String, String>> locale : locales.entrySet()) {
+			String language = locale.getKey();
+			Map<String, String> values = locale.getValue();
+
+			Set<String> missing = new TreeSet<>(english.keySet());
+			missing.removeAll(values.keySet());
+			assertTrue(missing.isEmpty(), () -> language + " is missing en_us keys: " + missing);
+
+			Set<String> allowed = new TreeSet<>(english.keySet());
+			if (SLAVIC_PLURAL_LANGUAGES.contains(language)) {
+				for (String base : pluralBases) {
+					allowed.add(base + ".few");
+					allowed.add(base + ".many");
+					assertTrue(values.containsKey(base + ".few"), () -> language + " is missing the few form of " + base);
+					assertTrue(values.containsKey(base + ".many"), () -> language + " is missing the many form of " + base);
+				}
+			}
+			Set<String> unexpected = new TreeSet<>(values.keySet());
+			unexpected.removeAll(allowed);
+			assertTrue(unexpected.isEmpty(), () -> language + " has keys with no en_us counterpart: " + unexpected);
+
+			for (Map.Entry<String, String> entry : values.entrySet()) {
+				String key = entry.getKey();
+				String englishValue = english.getOrDefault(key, english.get(pluralBase(key) + ".other"));
+				assertNotNull(englishValue, () -> language + " key " + key + " has no en_us arity source");
+				int used = placeholderIndex(entry.getValue());
+				int allowedArguments = placeholderIndex(englishValue);
+				assertTrue(used <= allowedArguments,
+						() -> language + " key " + key + " uses argument " + used + " but en_us supplies " + allowedArguments + ": " + entry.getValue());
+			}
+		}
+
+		for (Map.Entry<String, Map<String, String>> locale : locales.entrySet()) {
+			for (Map.Entry<String, String> entry : locale.getValue().entrySet()) {
+				String key = entry.getKey();
+				if (!key.startsWith("automodpack.selection.conflictTurnedOff.") && !key.startsWith("automodpack.selection.cascadeTurnedOff.")) continue;
+				String value = entry.getValue();
+				assertTrue(value.contains("%2$s"), () -> locale.getKey() + " " + key + " must reference the group names with %2$s: " + value);
+				assertFalse(value.contains("%s"), () -> locale.getKey() + " " + key + " still renders the count with a bare %s: " + value);
+			}
+		}
+	}
 
 	@Test
 	void everyKeyInCodeResolvesFromTheBundledLangTable() throws IOException {
@@ -130,17 +196,53 @@ class L10nTest {
 
 	private static Path repoRoot() {
 		Path root = Path.of("").toAbsolutePath();
-		while (root != null && !Files.isDirectory(root.resolve("versions"))) root = root.getParent();
+		while (root != null && !Files.isRegularFile(root.resolve(LANG_DIRECTORY).resolve("en_us.json"))) root = root.getParent();
 		return root;
 	}
 
 	private static Map<String, String> englishKeys(Path root) throws IOException {
-		try (InputStream input = Files.newInputStream(root.resolve("src/main/resources/assets/automodpack/lang/en_us.json"))) {
+		return langEntries(root.resolve(LANG_DIRECTORY).resolve("en_us.json"));
+	}
+
+	private static Map<String, String> langEntries(Path file) throws IOException {
+		try (InputStream input = Files.newInputStream(file)) {
 			JsonObject json = JsonParser.parseReader(new InputStreamReader(input, StandardCharsets.UTF_8)).getAsJsonObject();
 			Map<String, String> keys = new HashMap<>();
 			for (var entry : json.entrySet()) keys.put(entry.getKey(), entry.getValue().getAsString());
 			return keys;
 		}
+	}
+
+	/** Keys translated through {@code UiFormat.plural}: an English one/other pair at the same base. */
+	private static Set<String> pluralBases(Map<String, String> english) {
+		Set<String> bases = new TreeSet<>();
+		for (String key : english.keySet()) {
+			if (!key.endsWith(".one")) continue;
+			String base = key.substring(0, key.length() - ".one".length());
+			if (english.containsKey(base + ".other")) bases.add(base);
+		}
+		return bases;
+	}
+
+	private static String pluralBase(String key) {
+		int separator = key.lastIndexOf('.');
+		if (separator < 0) return key;
+		String suffix = key.substring(separator + 1);
+		return "few".equals(suffix) || "many".equals(suffix) ? key.substring(0, separator) : key;
+	}
+
+	/** The highest java-format argument index a value reaches, explicit or implicit. */
+	private static int placeholderIndex(String template) {
+		int explicit = 0;
+		int implicit = 0;
+		Matcher matcher = PLACEHOLDER.matcher(template);
+		while (matcher.find()) {
+			if ("%".equals(matcher.group(2))) continue;
+			String index = matcher.group(1);
+			if (index == null) implicit++;
+			else explicit = Math.max(explicit, Integer.parseInt(index));
+		}
+		return Math.max(explicit, implicit);
 	}
 
 	private static List<String> keysInSources(Path root) throws IOException {

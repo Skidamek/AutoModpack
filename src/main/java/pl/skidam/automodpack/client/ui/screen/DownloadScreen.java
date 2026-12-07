@@ -93,10 +93,10 @@ public class DownloadScreen extends VersionedScreen {
 	private void toggleMusic() {
 		if (AudioManager.isMusicPlaying()) {
 			AudioManager.stopMusic();
-			controller.setMusicEnabled(false);
+			controller.workspace().setMusicEnabled(false);
 		} else {
 			AudioManager.playMusic();
-			controller.setMusicEnabled(true);
+			controller.workspace().setMusicEnabled(true);
 		}
 	}
 
@@ -251,7 +251,7 @@ public class DownloadScreen extends VersionedScreen {
 		// running download starts the track, so handing over between them never tears the audio device down.
 		if (musicStarted || download == null) return;
 		musicStarted = true;
-		task(controller::preferences, preferences -> {
+		task(controller.workspace()::preferences, preferences -> {
 			if (preferences.playMusic()) AudioManager.playMusic();
 		});
 	}

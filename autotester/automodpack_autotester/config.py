@@ -108,9 +108,7 @@ def load_targets() -> dict[str, Target]:
 
 @lru_cache(maxsize=16)
 def _verify_autotest_jar_cached(path_str: str, mtime_ns: int, size: int) -> bool:
-    """Memoized check that an artifact jar contains AutoTestBridge (decompresses zstd solid once per build)."""
-    import zstandard
-
+    """Memoized check that an artifact jar contains AutoTestBridge."""
     with zipfile.ZipFile(path_str) as jar:
         names = set(jar.namelist())
         if any(n.startswith("pl/skidam/automodpack/client/autotest/") and n.endswith(".class") for n in names):
@@ -118,6 +116,11 @@ def _verify_autotest_jar_cached(path_str: str, mtime_ns: int, size: int) -> bool
         if "impl/manifest.json" not in names or "impl/all.zst" not in names:
             return False
         manifest = json.loads(jar.read("impl/manifest.json"))
+        paths = manifest.get("paths")
+        if isinstance(paths, list):
+            return any(p.startswith("pl/skidam/automodpack/client/autotest/") and p.endswith(".class") for p in paths)
+        import zstandard
+
         solid = zstandard.decompress(jar.read("impl/all.zst"))
     for entry in manifest["impls"]:
         chunk = solid[entry["offset"] : entry["offset"] + entry["length"]]

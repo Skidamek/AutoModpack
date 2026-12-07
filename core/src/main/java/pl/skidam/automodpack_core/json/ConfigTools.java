@@ -41,7 +41,7 @@ public final class ConfigTools {
 	public static final Gson GSON = buildGson();
 
 	/** Strict-enums Gson without pretty printing, for JSON-lines documents where one line is one record. */
-	public static final Gson COMPACT = strictEnums(new GsonBuilder().disableHtmlEscaping()).create();
+	public static final Gson COMPACT = strictIntegral(strictEnums(new GsonBuilder().disableHtmlEscaping())).create();
 
 	private ConfigTools() {}
 
@@ -49,6 +49,12 @@ public final class ConfigTools {
 		GsonBuilder builder = new GsonBuilder().disableHtmlEscaping().setPrettyPrinting();
 		STRICT_INTEGRAL_DESERIALIZERS.forEach(builder::registerTypeAdapter);
 		return strictEnums(builder).create();
+	}
+
+	/** Registers the strict integral adapters every durable-state Gson must carry, so 1.5 or an out-of-range literal never truncates. */
+	private static GsonBuilder strictIntegral(GsonBuilder builder) {
+		STRICT_INTEGRAL_DESERIALIZERS.forEach(builder::registerTypeAdapter);
+		return builder;
 	}
 
 	/** Registers the strict enum adapter every durable-state Gson must carry, so unknown enum names fail loudly instead of deserializing to null. */

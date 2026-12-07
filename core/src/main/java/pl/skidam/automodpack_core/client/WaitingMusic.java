@@ -25,6 +25,7 @@ import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.protocol.DownloadClient;
 import pl.skidam.automodpack_core.protocol.HttpStatusException;
 import pl.skidam.automodpack_core.protocol.PackTransport;
+import pl.skidam.automodpack_core.storage.SharedObjectOwnership;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
@@ -55,7 +56,9 @@ public final class WaitingMusic {
 
 	/** Ends the run's session; a later download starts a fresh one. */
 	public static void endRun() {
+		Session session = current;
 		current = null;
+		if (session != null) session.releaseLease();
 	}
 
 	/** Starts the run's session over a live route: a CAS hit plays at once, a fresh track streams in. */
@@ -72,6 +75,7 @@ public final class WaitingMusic {
 		String sha1 = advertisedSha1 == null ? "" : advertisedSha1.trim().toLowerCase(Locale.ROOT);
 		Session existing = current;
 		if (existing != null && existing.advertisedSha1.equals(sha1)) return existing;
+		if (existing != null) existing.releaseLease();
 		Session session = new Session(storage, sha1);
 		current = session;
 		session.begin(transport);
@@ -91,6 +95,7 @@ public final class WaitingMusic {
 		private volatile IOException fetchError;
 		private volatile byte[] residual;
 		private volatile Path loopFile;
+		private volatile SharedObjectOwnership.Lease musicLease;
 
 		private Session(ClientStorage storage, String advertisedSha1) {
 			this.storage = storage;
@@ -186,7 +191,9 @@ public final class WaitingMusic {
 				return;
 			}
 			try {
-				ClientObjectStore.publishOwnership(storage, Set.of(advertisedSha1));
+				// A lease adds this in-flight pin beside the instance's durable receipt; publishing the receipt here would drop
+				// download pins another subsystem reserved for the same run.
+				musicLease = ClientObjectStore.acquireLease(storage, Set.of(advertisedSha1));
 			} catch (IOException e) {
 				LOGGER.warn("Could not pin the waiting music object during fetch", e);
 			}
@@ -246,6 +253,17 @@ public final class WaitingMusic {
 			try {
 				Files.deleteIfExists(path);
 			} catch (IOException ignored) {
+			}
+		}
+
+		private void releaseLease() {
+			SharedObjectOwnership.Lease lease = musicLease;
+			musicLease = null;
+			if (lease == null) return;
+			try {
+				lease.close();
+			} catch (IOException e) {
+				LOGGER.warn("Could not release the waiting music object pin", e);
 			}
 		}
 	}

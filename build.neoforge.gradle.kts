@@ -1,7 +1,7 @@
 import java.util.Locale
 
 plugins {
-	kotlin("jvm")
+	java
 	id("automodpack.common")
 	id("automodpack.utils")
 	id("net.neoforged.moddev")

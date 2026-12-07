@@ -124,10 +124,9 @@ public final class UpdatePlan {
 	UpdatePlan withOperations(List<FileEdit> remaining) {
 		Set<FileKey> owed = remaining.stream().map(FileEdit::key).collect(Collectors.toSet());
 		List<FileEdit> kept = new ArrayList<>(files.size());
-		for (FileEdit file : files) {
-			if (owed.contains(file.key()) || file.preservation() == PreservationProof.PLAYER_CONSENT || file.root() == Root.PROJECTION) kept.add(file);
-			else kept.add(file.done());
-		}
+		// Every row this apply did not leave owed is landed, including a consented game-dir file and the projection rows:
+		// a replay must never write its own before-state back over a player's edit or restage a finished projection.
+		for (FileEdit file : files) kept.add(owed.contains(file.key()) ? file : file.done());
 		if (!hasPackTarget()) return new UpdatePlan(modpackId, kept, restartReasons, consequences);
 		Set<String> owedGamePaths = remaining.stream().filter(file -> file.root() == Root.GAME_DIR).map(file -> LogicalPath.normalize(file.relativePath()))
 				.collect(Collectors.toSet());
@@ -287,16 +286,22 @@ public final class UpdatePlan {
 			return size;
 		}
 
-		@Override
-		public boolean equals(Object object) {
-			if (this == object) return true;
-			if (!(object instanceof Content other)) return false;
+		/** Whether this content is the same bytes, treating a negative size on either side as unknown rather than unequal. */
+		public boolean matches(Content other) {
+			if (other == null) return false;
 			return (size < 0 || other.size < 0 || size == other.size) && Objects.equals(sha1, other.sha1);
 		}
 
 		@Override
+		public boolean equals(Object object) {
+			if (this == object) return true;
+			if (!(object instanceof Content other)) return false;
+			return size == other.size && Objects.equals(sha1, other.sha1);
+		}
+
+		@Override
 		public int hashCode() {
-			return Objects.hashCode(sha1);
+			return Objects.hash(sha1, size);
 		}
 	}
 
@@ -425,13 +430,13 @@ public final class UpdatePlan {
 		}
 
 		public FileKey key() {
-			return new FileKey(root, relativePath);
+			return new FileKey(root, overlayPackId(), relativePath);
 		}
 
 		public boolean hasWork() {
 			if (!beforeKnown()) return true;
 			if (after == null) return before != null;
-			return before == null || !after.equals(before);
+			return before == null || !after.matches(before);
 		}
 
 		public String expectedHash() {
@@ -450,9 +455,13 @@ public final class UpdatePlan {
 			return after != null ? OperationType.INSTALL_OBJECT : OperationType.DELETE;
 		}
 
+		/**
+		 * Marks a row as landed without dropping its preservation proof: a replay reads that proof to clear the player's
+		 * consent tombstones and to keep the durable metadata describing why the bytes survived.
+		 */
 		public FileEdit done() {
 			if (!hasWork() || landed()) return this;
-			return new FileEdit(root, overlayPackId, relativePath, before, after, beforeKnown, null, generatedCopy, Boolean.TRUE);
+			return new FileEdit(root, overlayPackId, relativePath, before, after, beforeKnown, preservation, generatedCopy, Boolean.TRUE);
 		}
 
 		public FileEdit generated() {
@@ -465,10 +474,24 @@ public final class UpdatePlan {
 			if (!(object instanceof FileEdit other)) return false;
 			return root == other.root && Objects.equals(overlayPackId(), other.overlayPackId()) && Objects.equals(relativePath, other.relativePath) && Objects.equals(after, other.after);
 		}
+
+		@Override
+		public int hashCode() {
+			return Objects.hash(root, overlayPackId(), relativePath, after);
+		}
 	}
 
-	public record FileKey(Root root, String relativePath) {
-		public static final Comparator<FileKey> ORDER = Comparator.comparing((FileKey key) -> key.root().ordinal()).thenComparing(FileKey::relativePath);
+	public record FileKey(Root root, String overlayPackId, String relativePath) {
+		public static final Comparator<FileKey> ORDER = Comparator.comparing((FileKey key) -> key.root().ordinal()).thenComparing(FileKey::overlayPackId)
+				.thenComparing(FileKey::relativePath);
+
+		public FileKey {
+			overlayPackId = overlayPackId == null ? "" : overlayPackId;
+		}
+
+		public FileKey(Root root, String relativePath) {
+			this(root, "", relativePath);
+		}
 	}
 
 	public record FileState(String sha1, long size, boolean regularFile) {}

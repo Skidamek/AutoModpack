@@ -193,6 +193,21 @@ class ClientGenerationDiffTest {
 	}
 
 	@Test
+	void aRelocatedSymlinkedModsDirectoryIsScannedDuringPlanning() throws Exception {
+		Fixture fixture = install();
+		Path relocated = Files.createDirectories(temporaryDirectory.resolve("relocated-mods"));
+		Files.writeString(relocated.resolve("player.jar"), "player mod", StandardCharsets.UTF_8);
+		Path mods = fixture.storage().modsDirectory();
+		Files.delete(mods);
+		Files.createSymbolicLink(mods, relocated);
+		try (FileCache cache = new FileCache(fixture.storage().fileCacheFile()); var modCache = new ModFileCache(fixture.storage().modCacheFile())) {
+			ClientGenerationDiff.Result observed = ClientGenerationInventory.plan(fixture.storage(), fixture.target(), new ClientConfigJsons.ClientConfigFieldsV3());
+			assertNotNull(observed.files().get(new FileKey(Root.GAME_DIR, "mods/player.jar")),
+					"a mods/ directory relocated through a symbolic link is still the loader-visible mod directory");
+		}
+	}
+
+	@Test
 	void aDeletedAdvertisedProjectionFileIsStillAnUpdate() throws Exception {
 		Fixture fixture = install();
 		Files.delete(fixture.storage().activePath(MOD));

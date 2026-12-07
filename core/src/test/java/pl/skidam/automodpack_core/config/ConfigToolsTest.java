@@ -17,6 +17,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import com.google.gson.JsonSyntaxException;
+
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.config.ServerConfigJsons.ServerConfigFieldsV3;
 import pl.skidam.automodpack_core.json.ConfigTools;
@@ -149,6 +151,14 @@ class ConfigToolsTest {
 		return Stream.of(Arguments.of("{\"value\": 1.5}", IntHolder.class), Arguments.of("{\"value\": 2147483648}", IntHolder.class),
 				Arguments.of("{\"value\": 99999999999}", IntHolder.class), Arguments.of("{\"value\": NaN}", IntHolder.class), Arguments.of("{\"value\": 1.5}", LongHolder.class),
 				Arguments.of("{\"value\": true}", IntHolder.class));
+	}
+
+	@Test
+	void compactGsonRejectsLiteralsTheStreamReaderRejects() {
+		assertThrows(JsonSyntaxException.class, () -> ConfigTools.COMPACT.fromJson("{\"value\": 1.5}", IntHolder.class));
+		assertThrows(JsonSyntaxException.class, () -> ConfigTools.COMPACT.fromJson("{\"value\": 2147483648}", IntHolder.class));
+		assertThrows(JsonSyntaxException.class, () -> ConfigTools.COMPACT.fromJson("{\"value\": true}", IntHolder.class));
+		assertEquals(3, ConfigTools.COMPACT.fromJson("{\"value\": 3}", IntHolder.class).value);
 	}
 
 	@Test

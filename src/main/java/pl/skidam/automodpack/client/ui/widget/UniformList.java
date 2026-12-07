@@ -1,12 +1,26 @@
 package pl.skidam.automodpack.client.ui.widget;
 
+import java.util.List;
+
 import com.mojang.blaze3d.vertex.PoseStack;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.components.ObjectSelectionList;
+import net.minecraft.client.gui.components.ContainerObjectSelectionList;
+import net.minecraft.client.gui.components.events.GuiEventListener;
+import net.minecraft.client.gui.narration.NarratableEntry;
+import net.minecraft.client.gui.narration.NarratedElementType;
+import net.minecraft.client.gui.narration.NarrationElementOutput;
+import net.minecraft.network.chat.Component;
 
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScissor;
 
+/*? if >=1.20 {*/
+import net.minecraft.client.gui.ComponentPath;
+import net.minecraft.client.gui.navigation.FocusNavigationEvent;
+/*?}*/
+/*? if >= 1.21.9 {*/
+import net.minecraft.client.input.MouseButtonEvent;
+/*?}*/
 /*? if >=26.1 {*/
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 /*?} elif >=1.20 {*/
@@ -20,8 +34,11 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
  * is stripped, and the scrollbar is anchored right of the rows in absolute coordinates so clicks inside a menu
  * panel cannot land on a phantom scrollbar. Rows occupy the exact [top, bottom] window given, so a list whose
  * content fits never scrolls and never shows one. Entries extend {@link Row}, the only per-version entry fork.
+ *
+ * <p>It is a container list so a row may own controls (card buttons, folder controls) and keep click, hover and
+ * keyboard routing per version. Lists whose rows hold no controls keep plain row-by-row keyboard navigation.
  */
-public abstract class UniformList<T extends ObjectSelectionList.Entry<T>> extends ObjectSelectionList<T> {
+public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T>> extends ContainerObjectSelectionList<T> {
 	private final int contentWidth;
 	private final int rowHeight;
 
@@ -53,6 +70,39 @@ public abstract class UniformList<T extends ObjectSelectionList.Entry<T>> extend
 
 	/*?}*/
 
+	/*? if >=1.20 {*/
+	/**
+	 * Vanilla container lists only route arrow keys into rows that hold child controls, which strands childless
+	 * lists: arrows would do nothing. Rows with controls keep that child-first routing; every other list steps
+	 * through rows exactly like a plain selection list.
+	 */
+	@Override
+	public ComponentPath nextFocusPath(FocusNavigationEvent event) {
+		if (this.rowsHoldControls() || !(event instanceof FocusNavigationEvent.ArrowNavigation arrow) || this.rowCount() == 0) return super.nextFocusPath(event);
+		if (this.isFocused()) {
+			T entry = this.nextEntry(arrow.direction());
+			return entry == null ? null : ComponentPath.path(this, ComponentPath.leaf(entry));
+		}
+		T entry = this.getSelected();
+		if (entry == null) entry = this.nextEntry(event.getVerticalDirectionForInitialFocus());
+		return entry == null ? null : ComponentPath.path(this, ComponentPath.leaf(entry));
+	}
+
+	/** Container lists drop the selection when focus moves to another widget; a picker keeps its row picked beside the controls it feeds. */
+	@Override
+	public void setFocused(GuiEventListener focused) {
+		T selected = this.getSelected();
+		super.setFocused(focused);
+		if (focused == null) this.setSelected(selected);
+	}
+
+	/*?}*/
+
+	/** Whether arrow keys step into the controls inside a row before the list moves to the next row. */
+	protected boolean rowsHoldControls() {
+		return false;
+	}
+
 	/** Binds every row to this list, so the shared entry chrome can find the selection. */
 	@Override
 	protected int addEntry(T entry) {
@@ -70,6 +120,12 @@ public abstract class UniformList<T extends ObjectSelectionList.Entry<T>> extend
 		/*this.ensureVisible(entry);
 		*//*?}*/
 		pinEntry(entry, index);
+	}
+
+	/** Pins every row and its controls to the list's live geometry, so tooling can click rows before they render. */
+	public final void syncLayout() {
+		List<T> entries = this.children();
+		for (int i = 0; i < entries.size(); i++) this.pinEntry(entries.get(i), i);
 	}
 
 	/** Pins a row's hit-test rectangle to its live position; only lists the tooling clicks into need this. */
@@ -95,6 +151,36 @@ public abstract class UniformList<T extends ObjectSelectionList.Entry<T>> extend
 		return this.rowHeight;
 	}
 
+	public final int viewportTop() {
+		/*? if <1.20.3 {*/
+		/*return this.y0;
+		*//*?} else {*/
+		return this.getY();
+		/*?}*/
+	}
+
+	public final int viewportBottom() {
+		/*? if <1.20.3 {*/
+		/*return this.y1;
+		*//*?} else {*/
+		return this.getY() + this.getHeight();
+		/*?}*/
+	}
+
+	/** The list's scroll, so an in-place rebuild can put it back; the vanilla accessor is renamed across versions. */
+	public final double preservedScrollAmount() {
+		/*? if >=1.21.4 {*/
+		return this.scrollAmount();
+		/*?} else {*/
+		/*return this.getScrollAmount();
+		*//*?}*/
+	}
+
+	public final void restoreScrollAmount(double amount) {
+		this.setScrollAmount(amount);
+		this.syncLayout();
+	}
+
 	public int getRowWidth() {
 		return this.contentWidth;
 	}
@@ -107,6 +193,11 @@ public abstract class UniformList<T extends ObjectSelectionList.Entry<T>> extend
 	/** Card-styled lists draw a bordered box around every row; dense tree/file lists override this to false. */
 	protected boolean cardRows() {
 		return rowHeight >= 20;
+	}
+
+	/** Row chrome (selection and hover) draws behind the row; lists whose controls paint their own card return false. */
+	protected boolean rowChrome() {
+		return true;
 	}
 
 	/** Prose lists override this to true so text breathes directly on the blurred screen background without a box or bevel bars. */
@@ -181,12 +272,7 @@ public abstract class UniformList<T extends ObjectSelectionList.Entry<T>> extend
 	protected void extractListSeparators(GuiGraphicsExtractor guiGraphics) {
 		drawListBorders(new VersionedMatrices(guiGraphics), this.getX(), this.getY(), this.getRight(), this.getBottom());
 	}
-
-	@Override
-	protected boolean entriesCanBeSelected() {
-		return false;
-	}
-	/*?} elif >=1.21.10 {*/
+	/*?} elif >=1.21.1 {*/
 	/*@Override
 	protected void renderListBackground(GuiGraphics guiGraphics) {
 		drawListSurface(new VersionedMatrices(guiGraphics), this.getX(), this.getY(), this.getRight(), this.getBottom());
@@ -196,27 +282,6 @@ public abstract class UniformList<T extends ObjectSelectionList.Entry<T>> extend
 	protected void renderListSeparators(GuiGraphics guiGraphics) {
 		drawListBorders(new VersionedMatrices(guiGraphics), this.getX(), this.getY(), this.getRight(), this.getBottom());
 	}
-
-	@Override
-	protected boolean entriesCanBeSelected() {
-		return false;
-	}
-	*//*?} elif >=1.21.1 {*/
-	/*@Override
-	protected void renderListBackground(GuiGraphics guiGraphics) {
-		drawListSurface(new VersionedMatrices(guiGraphics), this.getX(), this.getY(), this.getRight(), this.getBottom());
-	}
-
-	@Override
-	protected void renderListSeparators(GuiGraphics guiGraphics) {
-		drawListBorders(new VersionedMatrices(guiGraphics), this.getX(), this.getY(), this.getRight(), this.getBottom());
-	}
-
-	@Override
-	protected void renderSelection(GuiGraphics guiGraphics, int y, int entryWidth, int entryHeight, int outlineColor, int innerColor) {}
-	*//*?} elif >=1.20.4 {*/
-	/*@Override
-	protected void renderSelection(GuiGraphics guiGraphics, int y, int entryWidth, int entryHeight, int outlineColor, int innerColor) {}
 	*//*?}*/
 
 	/**
@@ -224,8 +289,11 @@ public abstract class UniformList<T extends ObjectSelectionList.Entry<T>> extend
 	 * callbacks all funnel into {@link #versionedRender} with the row's raw rectangle. Vanilla's content
 	 * accessors add 2px padding for taller rows; these rows are their content, and that padding would draw
 	 * every row low and let the list scissor cut the last row's descenders.
+	 *
+	 * <p>Rows are container entries so a row may own controls: clicks and focus route into {@link #children()},
+	 * and a plain row answers through {@link #onRowClicked}.
 	 */
-	public abstract static class Row<E extends Row<E>> extends ObjectSelectionList.Entry<E> {
+	public abstract static class Row<E extends Row<E>> extends ContainerObjectSelectionList.Entry<E> {
 		/** Bound by addEntry; javac cannot resolve the row/list type cycle through an enclosing instance. */
 		UniformList<?> owner;
 		/*? if >=26.1 {*/
@@ -256,6 +324,66 @@ public abstract class UniformList<T extends ObjectSelectionList.Entry<T>> extend
 		}
 		*//*?}*/
 
+		/**
+		 * Handles a click that no child control consumed; {@code primaryButton} is the left mouse button only, so a
+		 * row can keep activating on any button or reserve itself for the primary one.
+		 */
+		protected boolean onRowClicked(boolean primaryButton) {
+			return false;
+		}
+
+		/** Pins this row's hit-test rectangle; before 1.21.9 vanilla positions entries from the list's scroll instead. */
+		protected final void setBounds(int x, int y, int width, int height) {
+			/*? if >=1.21.9 {*/
+			this.setX(x);
+			this.setY(y);
+			this.setWidth(width);
+			this.setHeight(height);
+			/*?}*/
+		}
+
+		/*? if >=1.21.9 {*/
+		@Override
+		public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+			if (super.mouseClicked(event, doubleClick)) return true;
+			/*? if >=26.3 {*/
+			return onRowClicked(event.button() == 1);
+			/*?} else {*/
+			/*return onRowClicked(event.button() == 0);
+			*//*?}*/
+		}
+		/*?} else {*/
+		/*@Override
+		public boolean mouseClicked(double mouseX, double mouseY, int button) {
+			if (super.mouseClicked(mouseX, mouseY, button)) return true;
+			return onRowClicked(button == 0);
+		}
+		*//*?}*/
+
+		@Override
+		public List<? extends GuiEventListener> children() {
+			return List.of();
+		}
+
+		private final NarratableEntry rowNarratable = new NarratableEntry() {
+			@Override
+			public NarratableEntry.NarrationPriority narrationPriority() {
+				return NarratableEntry.NarrationPriority.NONE;
+			}
+
+			@Override
+			public void updateNarration(NarrationElementOutput output) {
+				output.add(NarratedElementType.TITLE, getNarration());
+			}
+		};
+
+		@Override
+		public List<? extends NarratableEntry> narratables() {
+			return List.of(rowNarratable);
+		}
+
+		public abstract Component getNarration();
+
 		/** Whether the list holds this row as its selection; the one spelling of the predicate the chrome and the rows share. */
 		public final boolean isSelected() {
 			return owner.getSelected() == this;
@@ -263,7 +391,7 @@ public abstract class UniformList<T extends ObjectSelectionList.Entry<T>> extend
 
 		/** Draws the shared row chrome under the row's own content; read-only lists stay completely quiet on hover. */
 		private void drawEntryChrome(VersionedMatrices matrices, int x, int y, int width, boolean hovered) {
-			if (!owner.interactiveRows()) return;
+			if (!owner.rowChrome() || !owner.interactiveRows()) return;
 			int height = owner.rowHeight();
 			if (owner.cardRows()) ListChrome.drawRow(matrices, x, y + 1, width, height - 2, isSelected(), hovered, true);
 			else if (isSelected()) ListChrome.drawSelection(matrices, x, y, width, height, owner.isFocused());

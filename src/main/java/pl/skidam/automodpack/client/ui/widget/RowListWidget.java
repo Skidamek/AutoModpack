@@ -4,19 +4,16 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.IntConsumer;
 
+import org.jetbrains.annotations.NotNull;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
-import org.jetbrains.annotations.NotNull;
 
 import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
-
-/*? if >= 1.21.9 {*/
-import net.minecraft.client.input.MouseButtonEvent;
-/*?}*/
 
 /** One scrollable vanilla list of pre-styled text rows; screens own the content, this owns scrolling, hit-testing and row picks. */
 public final class RowListWidget extends UniformList<RowListWidget.RowEntry> implements RowViewport {
@@ -68,12 +65,7 @@ public final class RowListWidget extends UniformList<RowListWidget.RowEntry> imp
 
 		/** Pins the row's hit-test rectangle to its live position, so tooling can click a row that has not rendered yet. */
 		private void layoutEntry(int x, int y, int width) {
-			/*? if >=1.21.9 {*/
-			this.setX(x);
-			this.setY(y);
-			this.setWidth(width);
-			this.setHeight(rowHeight());
-			/*?}*/
+			setBounds(x, y, width, rowHeight());
 		}
 
 		@Override
@@ -105,19 +97,11 @@ public final class RowListWidget extends UniformList<RowListWidget.RowEntry> imp
 			if (hovered && row.tooltip() != null) VersionedScreen.showComponentTooltip(row.tooltip(), mouseX, mouseY);
 		}
 
-		/*? if >= 1.21.9 {*/
 		@Override
-		public boolean mouseClicked(MouseButtonEvent mouseButtonEvent, boolean bl) {
+		protected boolean onRowClicked(boolean primaryButton) {
 			activate(this);
 			return true;
 		}
-		/*?} else {*/
-		/*@Override
-		public boolean mouseClicked(double mouseX, double mouseY, int button) {
-			activate(this);
-			return true;
-		}
-		*//*?}*/
 	}
 
 	private void activate(RowEntry entry) {

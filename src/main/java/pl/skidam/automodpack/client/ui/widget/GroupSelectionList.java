@@ -6,38 +6,25 @@ import java.util.function.Consumer;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.components.AbstractButton;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.ContainerObjectSelectionList;
 import net.minecraft.client.gui.components.events.GuiEventListener;
-import net.minecraft.client.gui.narration.NarratedElementType;
 import net.minecraft.client.gui.narration.NarratableEntry;
+import net.minecraft.client.gui.narration.NarratedElementType;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ui.TextColors;
-import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
-import pl.skidam.automodpack.client.ui.versioned.VersionedScissor;
+import pl.skidam.automodpack.client.ui.versioned.VersionedControl;
 import pl.skidam.automodpack.client.ui.versioned.VersionedIconButton;
+import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 
-/*? if >=1.21.10 {*/
-import net.minecraft.client.input.InputWithModifiers;
-/*?}*/
-/*? if >=26.1 {*/
-import net.minecraft.client.gui.GuiGraphicsExtractor;
-/*?} elif >=1.20 {*/
-/*import net.minecraft.client.gui.GuiGraphics;
-*//*?} else {*/
-/*import com.mojang.blaze3d.vertex.PoseStack;
-*//*?}*/
-
 /** Scrolling list of group cards and section headers. */
-public final class GroupSelectionList extends ContainerObjectSelectionList<GroupSelectionList.Entry> implements RowViewport {
+public final class GroupSelectionList extends UniformList<GroupSelectionList.Entry> implements RowViewport {
 	private static final int ROW_HEIGHT = 34;
 	private static final int CARD_HEIGHT = 32;
 	private static final int CHILD_INDENT = 8;
@@ -61,172 +48,29 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 		return VersionedText.text("automodpack.selection.groupFiles");
 	}
 
-	@Override
-	public int getRowWidth() {
-		return this.contentWidth;
-	}
-
-	/*? if <1.21.4 {*/
-	/*@Override
-	protected int getScrollbarPosition() {
-		return ListChrome.scrollbarPosition(this.getRowLeft(), this.getRowWidth());
-	}
-	*//*?}*/
-
 	public static int cardTextWidth(int rowWidth) {
 		int cardWidth = Math.max(1, rowWidth - CHILD_INDENT - FILES_BUTTON_WIDTH - ActionAreaLayout.SEAM);
 		return Math.max(1, cardWidth - 32);
 	}
 
-	private final int contentWidth;
-
 	public GroupSelectionList(Minecraft client, int width, int height, int contentWidth, int top, int bottom, List<Item> items, Consumer<Item> onToggle, Consumer<Item> onInspect) {
-		/*? if <1.20.3 {*/
-		/*super(client, width, height, ListChrome.windowTop(top), bottom, ROW_HEIGHT);
-		this.setLeftPos(0);
-		*//*?} else {*/
-		super(client, width, ListChrome.listHeight(ROW_HEIGHT, top, bottom), ListChrome.windowTop(top), ROW_HEIGHT);
-		/*?}*/
-		this.contentWidth = Math.max(1, contentWidth);
-		this.centerListVertically = false;
-		/*? if <1.21.1 {*/
-		/*this.setRenderBackground(false);
-		this.setRenderTopAndBottom(false);
-		*//*?}*/
-		/*? if <1.20.4 {*/
-		/*this.setRenderSelection(false);
-		*//*?}*/
+		super(client, width, height, 0, top, bottom, contentWidth, ROW_HEIGHT);
 		Consumer<Item> toggle = Objects.requireNonNull(onToggle, "onToggle");
 		Consumer<Item> inspect = Objects.requireNonNull(onInspect, "onInspect");
 		for (Item item : Objects.requireNonNull(items, "items")) this.addEntry(new Entry(item, toggle, inspect));
 		this.syncLayout();
 	}
 
-	/*? if >=1.21.10 {*/
+	/** Arrow keys step into the card and folder controls before the list moves to the next row. */
 	@Override
-	public int maxScrollAmount() {
-		return ListChrome.scrollRange(this.contentHeight(), this.height);
+	protected boolean rowsHoldControls() {
+		return true;
 	}
 
-	/*?}*/
-	/*? if >=26.1 {*/
+	/** The card buttons paint their own chrome, so the list must not draw a row box behind them. */
 	@Override
-	protected void extractListBackground(GuiGraphicsExtractor guiGraphics) {
-		ListChrome.drawBackdrop(new VersionedMatrices(guiGraphics), this.getX(), this.getY(), this.getRight(), this.getBottom());
-	}
-
-	@Override
-	protected void extractListSeparators(GuiGraphicsExtractor guiGraphics) {
-		ListChrome.drawSeparators(new VersionedMatrices(guiGraphics), this.getX(), this.getY(), this.getRight(), this.getBottom());
-	}
-
-	@Override
-	protected boolean entriesCanBeSelected() {
+	protected boolean rowChrome() {
 		return false;
-	}
-	/*?} elif >=1.21.10 {*/
-	/*@Override
-	protected void renderListBackground(GuiGraphics guiGraphics) {
-		ListChrome.drawBackdrop(new VersionedMatrices(guiGraphics), this.getX(), this.getY(), this.getRight(), this.getBottom());
-	}
-
-	@Override
-	protected void renderListSeparators(GuiGraphics guiGraphics) {
-		ListChrome.drawSeparators(new VersionedMatrices(guiGraphics), this.getX(), this.getY(), this.getRight(), this.getBottom());
-	}
-
-	@Override
-	protected boolean entriesCanBeSelected() {
-		return false;
-	}
-	*//*?} elif >=1.21.1 {*/
-	/*@Override
-	protected void renderListBackground(GuiGraphics guiGraphics) {
-		ListChrome.drawBackdrop(new VersionedMatrices(guiGraphics), this.getX(), this.getY(), this.getRight(), this.getBottom());
-	}
-
-	@Override
-	protected void renderListSeparators(GuiGraphics guiGraphics) {
-		ListChrome.drawSeparators(new VersionedMatrices(guiGraphics), this.getX(), this.getY(), this.getRight(), this.getBottom());
-	}
-
-	@Override
-	protected void renderSelection(GuiGraphics guiGraphics, int y, int entryWidth, int entryHeight, int outlineColor, int innerColor) {}
-	*//*?} elif >=1.20.4 {*/
-	/*@Override
-	protected void renderSelection(GuiGraphics guiGraphics, int y, int entryWidth, int entryHeight, int outlineColor, int innerColor) {}
-	*//*?}*/
-
-	/*? if <1.19.4 {*/
-	/*@Override
-	public void render(PoseStack matrices, int mouseX, int mouseY, float delta) {
-		VersionedMatrices chrome = new VersionedMatrices();
-		ListChrome.drawBackdrop(chrome, x0, y0, x1, y1);
-		ListChrome.drawSeparators(chrome, x0, y0, x1, y1);
-		VersionedScissor.enable(minecraft, x0, y0, x1, y1);
-		super.render(matrices, mouseX, mouseY, delta);
-		VersionedScissor.disable();
-	}
-	*//*?} elif <1.20.3 {*/
-	/*@Override
-	public void render(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
-		VersionedMatrices chrome = new VersionedMatrices(graphics);
-		ListChrome.drawBackdrop(chrome, x0, y0, x1, y1);
-		ListChrome.drawSeparators(chrome, x0, y0, x1, y1);
-		VersionedScissor.enable(minecraft, x0, y0, x1, y1);
-		super.render(graphics, mouseX, mouseY, delta);
-		VersionedScissor.disable();
-	}
-	*//*?}*/
-
-	@Override
-	public void revealRow(int index) {
-		Entry entry = this.children().get(index);
-		/*? if >=1.21.9 {*/
-		this.scrollToEntry(entry);
-		/*?} else {*/
-		/*this.ensureVisible(entry);
-		*//*?}*/
-		entry.layoutRow(this.getRowLeft(), this.getRowTop(index), this.getRowWidth());
-	}
-
-	@Override
-	public void syncLayout() {
-		int left = this.getRowLeft();
-		int width = this.getRowWidth();
-		List<Entry> entries = this.children();
-		for (int i = 0; i < entries.size(); i++) entries.get(i).layoutRow(left, this.getRowTop(i), width);
-	}
-
-	@Override
-	public int viewportTop() {
-		/*? if <1.20.3 {*/
-		/*return this.y0;
-		*//*?} else {*/
-		return this.getY();
-		/*?}*/
-	}
-
-	@Override
-	public int viewportBottom() {
-		/*? if <1.20.3 {*/
-		/*return this.y1;
-		*//*?} else {*/
-		return this.getY() + this.getHeight();
-		/*?}*/
-	}
-
-	public double preservedScrollAmount() {
-		/*? if >=1.21.4 {*/
-		return this.scrollAmount();
-		/*?} else {*/
-		/*return this.getScrollAmount();
-		*//*?}*/
-	}
-
-	public void restoreScrollAmount(double amount) {
-		this.setScrollAmount(amount);
-		this.syncLayout();
 	}
 
 	@Override
@@ -242,24 +86,9 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 		return new RowView(text.toString(), item.canToggle(), item.selected(), false);
 	}
 
-	public int rowCount() {
-		return this.children().size();
-	}
-
-	public int rowLeft() {
-		return this.getRowLeft();
-	}
-
-	public int rowTop(int index) {
-		return this.getRowTop(index);
-	}
-
-	public int rowWidth() {
-		return this.contentWidth;
-	}
-
-	public int rowHeight() {
-		return ROW_HEIGHT;
+	@Override
+	protected void pinEntry(Entry entry, int index) {
+		entry.layoutRow(this.getRowLeft(), this.getRowTop(index), this.getRowWidth());
 	}
 
 	public record Item(
@@ -311,7 +140,7 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 		INCLUDED_GROUP
 	}
 
-	public final class Entry extends ContainerObjectSelectionList.Entry<Entry> {
+	public final class Entry extends Row<Entry> {
 		private final Item item;
 		private final AbstractWidget primaryControl;
 		private final AbstractWidget actionButton;
@@ -369,68 +198,35 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 			return children;
 		}
 
-		/*? if >= 26.1 {*/
 		@Override
-		public void extractContent(GuiGraphicsExtractor guiGraphics, int mouseX, int mouseY, boolean hovered, float tickDelta) {
-			layoutRow(this.getX(), this.getY(), GroupSelectionList.this.getRowWidth());
-			versionedRender(new VersionedMatrices(guiGraphics), this.getX(), this.getY(), GroupSelectionList.this.getRowWidth(), mouseX, mouseY, tickDelta);
-		}
-		/*?} elif >= 1.21.9 {*/
-		/*@Override
-		public void renderContent(GuiGraphics guiGraphics, int mouseX, int mouseY, boolean hovered, float tickDelta) {
-			layoutRow(this.getX(), this.getY(), GroupSelectionList.this.getRowWidth());
-			versionedRender(new VersionedMatrices(guiGraphics), this.getX(), this.getY(), GroupSelectionList.this.getRowWidth(), mouseX, mouseY, tickDelta);
-		}
-		*//*?} else {*/
-		/*@Override
-		/^? if <1.20 {^/
-		/^public void render(PoseStack matrices, int index, int y, int x, int entryWidth, int entryHeight, int mouseX, int mouseY, boolean hovered, float tickDelta) {
-			VersionedMatrices versionedMatrices = new VersionedMatrices();
-		^//^?} else {^/
-		public void render(GuiGraphics guiGraphics, int index, int y, int x, int entryWidth, int entryHeight, int mouseX, int mouseY, boolean hovered, float tickDelta) {
-			VersionedMatrices versionedMatrices = new VersionedMatrices(guiGraphics);
-		/^?}^/
-			layoutRow(x, y, entryWidth);
-			versionedRender(versionedMatrices, x, y, entryWidth, mouseX, mouseY, tickDelta);
-		}
-		*//*?}*/
-
-		private void versionedRender(VersionedMatrices matrices, int x, int y, int entryWidth, int mouseX, int mouseY, float tickDelta) {
-			if (item.kind() == Kind.HEADER) renderHeader(matrices, x, y, entryWidth);
-			for (AbstractWidget widget : children) renderWidget(widget, matrices, mouseX, mouseY, tickDelta);
+		public Component getNarration() {
+			return item.title();
 		}
 
-		private void renderHeader(VersionedMatrices matrices, int x, int y, int entryWidth) {
+		@Override
+		protected void versionedRender(VersionedMatrices matrices, int x, int y, int width, int mouseX, int mouseY, boolean hovered, float tickDelta) {
+			layoutRow(x, y, width);
+			if (item.kind() == Kind.HEADER) renderHeader(matrices, x, y, width);
+			for (AbstractWidget widget : children) VersionedControl.renderChild(widget, matrices, mouseX, mouseY, tickDelta);
+		}
+
+		private void renderHeader(VersionedMatrices matrices, int x, int y, int width) {
 			int rightReserve = actionButton == null ? 0 : actionButton.getWidth() + ActionAreaLayout.SEAM;
-			int maxTextWidth = Math.max(1, entryWidth - rightReserve - 4);
+			int maxTextWidth = Math.max(1, width - rightReserve - 4);
 			boolean hasSubtitle = !item.subtitle().getString().isBlank();
 			int titleY = hasSubtitle ? y + 6 : y + ROW_HEIGHT - minecraft.font.lineHeight - 7;
 			drawStyled(matrices, minecraft.font, item.title(), x + 2, titleY, maxTextWidth, TextColors.WHITE);
 			if (hasSubtitle) drawStyled(matrices, minecraft.font, item.subtitle(), x + 2, y + 18, maxTextWidth, TextColors.LIGHT_GRAY);
-			matrices.fill(x, y + ROW_HEIGHT - 2, x + entryWidth, y + ROW_HEIGHT - 1, HEADER_DIVIDER);
-		}
-
-		private void renderWidget(AbstractWidget widget, VersionedMatrices matrices, int mouseX, int mouseY, float tickDelta) {
-			/*? if >=26.1 {*/
-			widget.extractRenderState(matrices.getContext(), mouseX, mouseY, tickDelta);
-			/*?} else {*/
-			/*widget.render(matrices.getContext(), mouseX, mouseY, tickDelta);
-			*//*?}*/
+			matrices.fill(x, y + ROW_HEIGHT - 2, x + width, y + ROW_HEIGHT - 1, HEADER_DIVIDER);
 		}
 
 		/** Places the row and its controls at the given origin; also used at reveal time so a just-scrolled row is clickable before the next render. */
-		private void layoutRow(int x, int y, int entryWidth) {
-			/*? if >=1.21.9 {*/
-			this.setX(x);
-			this.setY(y);
-			this.setWidth(entryWidth);
-			this.setHeight(ROW_HEIGHT);
-			/*?}*/
-			if (actionButton != null) VersionedScreen.positionWidget(actionButton, x + entryWidth - actionButton.getWidth(), y + (ROW_HEIGHT - actionButton.getHeight()) / 2);
+		private void layoutRow(int x, int y, int width) {
+			setBounds(x, y, width, ROW_HEIGHT);
+			if (actionButton != null) VersionedScreen.positionWidget(actionButton, x + width - actionButton.getWidth(), y + (ROW_HEIGHT - actionButton.getHeight()) / 2);
 			if (primaryControl != null) VersionedScreen.positionWidget(primaryControl, x + CHILD_INDENT, y);
-			if (filesButton != null) VersionedScreen.positionWidget(filesButton, x + entryWidth - filesButton.getWidth(), y);
+			if (filesButton != null) VersionedScreen.positionWidget(filesButton, x + width - filesButton.getWidth(), y);
 		}
-
 	}
 
 	/** Compact {@code Select all} / {@code Clear} control. */
@@ -463,67 +259,26 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 		}
 	}
 
-	private static final class GroupCardButton extends AbstractButton implements RowPrimaryControl {
+	private static final class GroupCardButton extends VersionedControl implements RowPrimaryControl {
 		private final Font font;
 		private final Item item;
-		private final Runnable onPressAction;
 
 		private GroupCardButton(Font font, int x, int y, int width, int height, Item item, Runnable onPressAction) {
 			super(x, y, Math.max(1, width), Math.max(1, height), item.title());
 			this.font = font;
 			this.item = item;
-			this.onPressAction = onPressAction;
+			setPressAction(button -> onPressAction.run());
 		}
 
-		/*? if >=1.21.10 {*/
 		@Override
-		public void onPress(InputWithModifiers input) {
-			onPressAction.run();
-		}
-		/*?} else {*/
-		/*@Override
-		public void onPress() {
-			onPressAction.run();
-		}
-		*//*?}*/
-
-		/*? if <1.19.4 {*/
-		/*@Override
-		public void updateNarration(NarrationElementOutput output) {
+		protected void narrate(NarrationElementOutput output) {
 			output.add(NarratedElementType.TITLE, getMessage());
 		}
-		*//*?} else {*/
-		@Override
-		public void updateWidgetNarration(NarrationElementOutput output) {
-			output.add(NarratedElementType.TITLE, getMessage());
-		}
-		/*?}*/
 
-		/*? if >=26.1 {*/
 		@Override
-		protected void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-			renderCard(new VersionedMatrices(graphics), mouseX, mouseY);
-		}
-		/*?} elif >=1.21.11 {*/
-		/*@Override
-		public void renderContents(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
-			renderCard(new VersionedMatrices(graphics), mouseX, mouseY);
-		}
-		*//*?} elif >=1.20 {*/
-		/*@Override
-		protected void renderWidget(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
-			renderCard(new VersionedMatrices(graphics), mouseX, mouseY);
-		}
-		*//*?} else {*/
-		/*@Override
-		public void renderButton(PoseStack matrices, int mouseX, int mouseY, float delta) {
-			renderCard(new VersionedMatrices(), mouseX, mouseY);
-		}
-		*//*?}*/
-
-		private void renderCard(VersionedMatrices matrices, int mouseX, int mouseY) {
-			int left = VersionedScreen.widgetX(this);
-			int top = VersionedScreen.widgetY(this);
+		protected void renderControl(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
+			int left = controlX();
+			int top = controlY();
 			int width = getWidth();
 			int height = getHeight();
 			boolean hovered = mouseX >= left && mouseX < left + width && mouseY >= top && mouseY < top + height;
@@ -568,11 +323,10 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 			if (hasSubtitle) drawStyled(matrices, font, item.subtitle(), textLeft, top + 18, Math.max(1, textRight - textLeft), subtitleColor);
 		}
 
-
 		private static void drawRadioCircle(VersionedMatrices matrices, int x, int y, boolean selected, boolean active, boolean hovered) {
 			int border = !active ? RADIO_BORDER_DISABLED : selected || hovered ? RADIO_BORDER_ACTIVE : RADIO_BORDER;
 			// 13x13 crisp circular outline via row spans
-			int[] insets = { 4, 2, 1, 1, 0, 0, 0, 0, 0, 1, 1, 2, 4 };
+			int[] insets = {4, 2, 1, 1, 0, 0, 0, 0, 0, 1, 1, 2, 4};
 			for (int row = 0; row < RADIO_SIZE; row++) {
 				int inset = insets[row];
 				matrices.fill(x + inset, y + row, x + RADIO_SIZE - inset, y + row + 1, border);
@@ -587,8 +341,8 @@ public final class GroupSelectionList extends ContainerObjectSelectionList<Group
 				matrices.fill(x + 3, y + 4, x + 10, y + 9, dotColor);
 			}
 		}
-
 	}
+
 	private static void drawStyled(VersionedMatrices matrices, Font font, Component original, int x, int y, int maxWidth, int color) {
 		VersionedScreen.drawTextWithShadow(matrices, font, styledCopy(original, VersionedScreen.truncateToWidth(font, original.getString(), maxWidth)), x, y, color);
 	}

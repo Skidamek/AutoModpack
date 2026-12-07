@@ -19,6 +19,7 @@ import org.apache.logging.log4j.Logger;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
 
 import pl.skidam.automodpack_core.protocol.HttpClientPool;
@@ -77,7 +78,8 @@ public record CurseForgeAPI(String downloadUrl, String fileVersion, String fileN
 			hits.removeIf(info -> !listedPages.containsKey(info.modId()));
 			hits.replaceAll(info -> info.withProjectPageUrl(listedPages.get(info.modId())));
 			return hits;
-		} catch (IOException e) {
+		} catch (IOException | JsonParseException | IllegalStateException e) {
+			// A malformed payload is an unavailable answer, never a crash that strands the lookup future.
 			LOGGER.error("Failed to fetch data from CurseForge API", e);
 			return null;
 		}

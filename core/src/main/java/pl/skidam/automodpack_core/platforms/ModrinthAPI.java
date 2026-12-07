@@ -101,7 +101,7 @@ public record ModrinthAPI(String modrinthID, String downloadUrl, String fileVers
 				JsonArray files = version.getAsJsonArray("files");
 				if (files.isEmpty()) {
 					LOGGER.warn("Can't find mod for your client, tried link " + requestUrl);
-					return result;
+					continue;
 				}
 				JsonObject file = files.get(0).getAsJsonObject();
 				result.add(new ModrinthAPI(modrinthID, file.get("url").getAsString(), version.get("version_number").getAsString(), file.get("filename").getAsString(),
@@ -131,15 +131,16 @@ public record ModrinthAPI(String modrinthID, String downloadUrl, String fileVers
 			return null;
 		}
 		List<ModrinthAPI> hits = new LinkedList<>();
-		Set<String> wantedSha1s = Set.copyOf(listOfSha1);
-		for (String key : versions.keySet()) {
-			ModrinthAPI modrinthAPI = parseJsonObject(versions.getAsJsonObject(key), wantedSha1s);
+		for (Map.Entry<String, JsonElement> requested : versions.entrySet()) {
+			if (!requested.getValue().isJsonObject()) continue;
+			// The map key names the exact requested hash, so a version carrying several files resolves each hash to its own file.
+			ModrinthAPI modrinthAPI = parseJsonObject(requested.getValue().getAsJsonObject(), requested.getKey());
 			if (modrinthAPI != null) hits.add(modrinthAPI);
 		}
 		return hits;
 	}
 
-	private static ModrinthAPI parseJsonObject(JsonObject version, Set<String> wantedSha1s) {
+	private static ModrinthAPI parseJsonObject(JsonObject version, String requestedSha1) {
 		if (version == null || !isDownloadableVersion(version)) return null;
 		String modrinthID = version.get("project_id").getAsString();
 		String fileVersion = version.get("version_number").getAsString();
@@ -147,7 +148,7 @@ public record ModrinthAPI(String modrinthID, String downloadUrl, String fileVers
 		for (JsonElement fileElement : version.getAsJsonArray("files")) {
 			JsonObject file = fileElement.getAsJsonObject();
 			String sha1 = file.getAsJsonObject("hashes").get("sha1").getAsString();
-			if (!wantedSha1s.contains(sha1)) continue;
+			if (requestedSha1 == null || !sha1.equalsIgnoreCase(requestedSha1)) continue;
 			return new ModrinthAPI(modrinthID, file.get("url").getAsString(), fileVersion, file.get("filename").getAsString(), file.get("size").getAsLong(), sha1,
 					versionEnvironment(version));
 		}
@@ -159,7 +160,7 @@ public record ModrinthAPI(String modrinthID, String downloadUrl, String fileVers
 		return version.get("environment").getAsString();
 	}
 
-	/** The human project slug of every given project id that is publicly downloadable; ids without a slug or a downloadable status are absent. */
+	/** The human project slug of every given project id that is publicly downloadable; ids without a slug or a downloadable status are absent, and null means the platform could not be asked. */
 	public static Map<String, String> getProjectSlugs(Collection<String> projectIds) {
 		if (projectIds == null || projectIds.isEmpty()) return Map.of();
 		List<String> unique = projectIds.stream().filter(id -> id != null && !id.isBlank()).distinct().toList();
@@ -169,19 +170,21 @@ public record ModrinthAPI(String modrinthID, String downloadUrl, String fileVers
 			List<String> batch = unique.subList(start, Math.min(unique.size(), start + 100));
 			String requestUrl = BASE_URL + "/projects?ids=" + batch.stream().map(id -> "\"" + id + "\"").collect(Collectors.joining(",", "[", "]"));
 			requestUrl = requestUrl.replaceAll("\"", "%22");
-			slugs.putAll(getProjectSlugs(requestUrl, batch));
+			Map<String, String> batchSlugs = getProjectSlugs(requestUrl, batch);
+			if (batchSlugs == null) return null;
+			slugs.putAll(batchSlugs);
 		}
 		return slugs;
 	}
 
-	/** The request url is injectable so tests can serve the endpoint locally. */
+	/** The request url is injectable so tests can serve the endpoint locally; null means a transport or HTTP failure, as opposed to an answer listing fewer projects. */
 	public static Map<String, String> getProjectSlugs(String requestUrl, Collection<String> projectIds) {
 		if (projectIds == null || projectIds.isEmpty()) return Map.of();
 
 		Map<String, String> slugs = new LinkedHashMap<>();
 		try {
 			JsonArray projects = fromUrlAsArray(requestUrl);
-			if (projects == null) return Map.of();
+			if (projects == null) return null;
 			for (JsonElement element : projects) {
 				JsonObject project = element.getAsJsonObject();
 				if (!isDownloadableProject(project) || !project.has("id") || !project.has("slug") || project.get("slug").isJsonNull()) continue;
@@ -191,6 +194,7 @@ public record ModrinthAPI(String modrinthID, String downloadUrl, String fileVers
 			}
 		} catch (Exception e) {
 			LOGGER.error("Failed to fetch project slugs from Modrinth API", e);
+			return null;
 		}
 		return slugs;
 	}

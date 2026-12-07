@@ -7,35 +7,19 @@ import java.util.function.IntConsumer;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.network.chat.Component;
 
+import pl.skidam.automodpack.client.ui.versioned.VersionedControl;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedPanels;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 
-/*? if >=1.21.10 {*/
-import net.minecraft.client.input.InputWithModifiers;
-/*?}*/
-/*? if >= 1.21.9 {*/
-import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.input.MouseButtonInfo;
-/*?}*/
-
-/*? if >=26.1 {*/
-import net.minecraft.client.gui.GuiGraphicsExtractor;
-/*?} elif >=1.20 {*/
-/*import net.minecraft.client.gui.GuiGraphics;
-*//*?} else {*/
-/*import com.mojang.blaze3d.vertex.PoseStack;
-*//*?}*/
-
 /**
  * The one dropdown on every version: a vanilla button that opens a menu panel under it. The menu is not a screen
  * child; the screen forwards clicks, scrolling and the test bridge to it and renders it in the overlay pass.
  */
-public final class DropdownWidget extends Button {
+public final class DropdownWidget extends VersionedControl {
 	/** Row height of the menu panel; the panel spans exactly the button's width, like a vanilla menu. */
 	public static final int MENU_ROW_HEIGHT = 14;
 	/** The menu opens this far below the button. */
@@ -54,13 +38,10 @@ public final class DropdownWidget extends Button {
 	private int panelBottom;
 
 	public DropdownWidget(Minecraft minecraft, Font font, int x, int y, int width, int height, Component message) {
-		/*? if <1.20 {*/
-		/*super(x, y, width, height, message, button -> {});
-		*//*?} else {*/
-		super(x, y, width, height, message, button -> {}, Button.DEFAULT_NARRATION);
-		/*?}*/
+		super(x, y, width, height, message);
 		this.minecraft = minecraft;
 		this.font = font;
+		setPressAction(button -> toggleMenu());
 	}
 
 	/** The options the menu lists when opened, which one is highlighted, and what a pick does; re-set whenever they change. */
@@ -83,18 +64,6 @@ public final class DropdownWidget extends Button {
 	public RowListWidget menu() {
 		return menu;
 	}
-
-	@Override
-	/*? if >=1.21.10 {*/
-	public void onPress(InputWithModifiers input) {
-		toggleMenu();
-	}
-	/*?} else {*/
-	/*
-	public void onPress() {
-		toggleMenu();
-	}
-	*//*?}*/
 
 	private void toggleMenu() {
 		if (menu != null) {
@@ -128,7 +97,7 @@ public final class DropdownWidget extends Button {
 	public boolean consumeMenuClick(double mouseX, double mouseY, int button) {
 		if (menu == null) return false;
 		if (menu.isMouseOver(mouseX, mouseY)) {
-			menuClicked(mouseX, mouseY, button);
+			clickChild(menu, mouseX, mouseY, button);
 			return true;
 		}
 		if (isMouseOver(mouseX, mouseY)) return false;
@@ -139,54 +108,17 @@ public final class DropdownWidget extends Button {
 	/** Routes the pointer wheel to the open menu while the pointer is over it. */
 	public boolean consumeMenuScroll(double mouseX, double mouseY, double amount) {
 		if (menu == null || !menu.isMouseOver(mouseX, mouseY)) return false;
-		menuScrolled(mouseX, mouseY, amount);
+		scrollChild(menu, mouseX, mouseY, amount);
 		return true;
 	}
 
-	private void menuScrolled(double mouseX, double mouseY, double amount) {
-		/*? if <1.20.2 {*/
-		/*menu.mouseScrolled(mouseX, mouseY, amount);
-		*//*?} else {*/
-		menu.mouseScrolled(mouseX, mouseY, 0.0, amount);
-		/*?}*/
-	}
-
 	/** Renders the open menu panel; the screen calls this in its overlay pass, above content and widgets. */
-	/*? if >=26.1 {*/
-	public void renderMenu(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+	public void renderMenu(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
 		if (menu == null) return;
-		VersionedMatrices matrices = new VersionedMatrices(graphics);
 		VersionedPanels.beginOverlay(matrices);
 		drawPanel(matrices);
-		menu.extractRenderState(graphics, mouseX, mouseY, delta);
+		renderChild(menu, matrices, mouseX, mouseY, delta);
 		VersionedPanels.endOverlay(matrices);
-	}
-	/*?} elif >=1.20 {*/
-	/*public void renderMenu(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
-		if (menu == null) return;
-		VersionedMatrices matrices = new VersionedMatrices(graphics);
-		VersionedPanels.beginOverlay(matrices);
-		drawPanel(matrices);
-		menu.render(graphics, mouseX, mouseY, delta);
-		VersionedPanels.endOverlay(matrices);
-	}
-	*//*?} else {*/
-	/*public void renderMenu(PoseStack matrices, int mouseX, int mouseY, float delta) {
-		if (menu == null) return;
-		VersionedMatrices versionedMatrices = new VersionedMatrices();
-		VersionedPanels.beginOverlay(versionedMatrices);
-		drawPanel(versionedMatrices);
-		menu.render(matrices, mouseX, mouseY, delta);
-		VersionedPanels.endOverlay(versionedMatrices);
-	}
-	*//*?}*/
-
-	private void menuClicked(double mouseX, double mouseY, int button) {
-		/*? if >= 1.21.9 {*/
-		menu.mouseClicked(new MouseButtonEvent(mouseX, mouseY, new MouseButtonInfo(button, 0)), true);
-		/*?} else {*/
-		/*menu.mouseClicked(mouseX, mouseY, button);
-		*//*?}*/
 	}
 
 	/** The same vanilla 26.1 tooltip panel the tooltips use, drawn around the menu rows. */
@@ -194,19 +126,10 @@ public final class DropdownWidget extends Button {
 		VersionedPanels.drawTooltipPanel(matrices, VersionedScreen.widgetX(this) - SPRITE_MARGIN, panelTop - SPRITE_MARGIN, getWidth() + 2 * SPRITE_MARGIN, (panelBottom - panelTop) + 2 * SPRITE_MARGIN);
 	}
 
-	/*? if >=26.1 {*/
 	@Override
-	protected void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-		// Button is abstract here and leaves its look to subclasses, so the vanilla sprite and label are extracted by hand.
-		extractDefaultSprite(graphics);
-		extractDefaultLabel(graphics.textRendererForWidget(this, GuiGraphicsExtractor.HoveredTextEffects.NONE));
+	protected void renderControl(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
+		// Button leaves its look to subclasses on the newest versions, so the vanilla sprite and label are drawn here on all of them.
+		drawDefaultSprite(matrices, mouseX, mouseY, delta);
+		drawDefaultLabel(matrices);
 	}
-	/*?} elif >=1.21.11 {*/
-	/*@Override
-	public void renderContents(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
-		// Button is abstract here and leaves its look to subclasses, so the vanilla sprite and label are drawn by hand.
-		renderDefaultSprite(graphics);
-		renderDefaultLabel(graphics.textRendererForWidget(this, GuiGraphics.HoveredTextEffects.NONE));
-	}
-	*//*?}*/
 }

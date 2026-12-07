@@ -3,19 +3,16 @@ package pl.skidam.automodpack.client.ui.widget;
 import java.util.List;
 import java.util.Objects;
 
+import org.jetbrains.annotations.NotNull;
+
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
-import org.jetbrains.annotations.NotNull;
 
 import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.UiFormat;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
-
-/*? if >= 1.21.9 {*/
-import net.minecraft.client.input.MouseButtonEvent;
-/*?}*/
 
 /** Nested list of unverified jar paths with their sizes for the unverified confirm screen. */
 public final class UnverifiedJarList extends UniformList<UnverifiedJarList.Entry> {
@@ -71,16 +68,9 @@ public final class UnverifiedJarList extends UniformList<UnverifiedJarList.Entry
 			if (!sizeText.isEmpty()) VersionedScreen.drawTextWithShadow(matrices, minecraft.font, VersionedText.literal(sizeText), x + width - sizeWidth - 4, textY, TextColors.GRAY);
 		}
 
-		/*? if >= 1.21.9 {*/
 		@Override
-		public boolean mouseClicked(MouseButtonEvent mouseButtonEvent, boolean bl) {
+		protected boolean onRowClicked(boolean primaryButton) {
 			return true;
 		}
-		/*?} else {*/
-		/*@Override
-		public boolean mouseClicked(double mouseX, double mouseY, int button) {
-			return true;
-		}
-		*//*?}*/
 	}
 }

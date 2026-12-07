@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
@@ -17,6 +18,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 
 import org.apache.logging.log4j.LogManager;
@@ -65,6 +67,8 @@ public final class GenerationStore {
 	private Journal journal;
 	private Current current;
 	private boolean projectionMigrated;
+	/** The journal stamp the loaded view was built from, so an append by another writer invalidates the cached head. */
+	private FileStamp journalStamp = FileStamp.ABSENT;
 
 	public GenerationStore(Path root, Path objectsDirectory) {
 		this(root, objectsDirectory, new DataRootResolver.Location(objectsDirectory.getParent(), legacyOwnerId(objectsDirectory),
@@ -111,9 +115,17 @@ public final class GenerationStore {
 	 * store's lock, where the repair cannot cut another process's append.
 	 */
 	private Optional<Current> peek() throws IOException {
-		if (current != null) return Optional.of(current);
+		FileStamp observed = FileStamp.of(journalFile);
+		if (current != null && journalStamp.equals(observed)) return Optional.of(current);
+		if (current != null) {
+			// Another process appended to the journal under this view; read it again instead of serving a stale head.
+			current = null;
+			journal = null;
+		}
 		try {
 			journal = Journal.openWithoutRepair(journalFile);
+			// The stamp is the one taken before the read: an append that lands during it must invalidate this view again.
+			journalStamp = observed;
 			if (journal.isEmpty()) return Optional.empty();
 			Current projected = loadFromProjection(false);
 			current = projected != null ? projected : rebuild(storedWaitingMusicObject());
@@ -127,6 +139,7 @@ public final class GenerationStore {
 	private Optional<Current> head() throws IOException {
 		if (current != null) return Optional.of(current);
 		journal = Journal.open(journalFile);
+		journalStamp = FileStamp.of(journalFile);
 		if (journal.isEmpty()) return Optional.empty();
 		current = loadCurrentSetAsideOnFailure();
 		return Optional.ofNullable(current);
@@ -164,6 +177,7 @@ public final class GenerationStore {
 		DurableFiles.setAside(journalFile, "Server generation journal", cause);
 		DurableFiles.setAside(projectionFile, "Server generation projection", cause);
 		journal = Journal.open(journalFile);
+		journalStamp = FileStamp.of(journalFile);
 	}
 
 	/**
@@ -214,7 +228,6 @@ public final class GenerationStore {
 
 		byte[] policyBytes = ConfigTools.GSON.toJson(manifest.toFields()).getBytes(StandardCharsets.UTF_8);
 		String policySha1 = HashUtils.sha1(policyBytes);
-		writePolicyObject(policySha1, policyBytes);
 
 		OwnershipLedger ledger = OwnershipLedger.materialize(current == null ? OwnershipLedger.empty(manifest.modpackId()) : current.ledger(), manifest);
 		List<JournalEntry.Change> changes = (current == null ? ContentTree.empty() : current.tree()).diff(tree);
@@ -226,7 +239,10 @@ public final class GenerationStore {
 		pinned.addAll(tree.objectHashes());
 		if (waitingMusicSource != null && Files.isRegularFile(waitingMusicSource))
 			pinned.add(HashUtils.normalizeSha1(fileCache == null ? HashUtils.getHash(waitingMusicSource) : fileCache.getOrComputeHash(waitingMusicSource)));
+		// The receipt must name the policy object before its bytes land: a collection racing this publish only deletes
+		// against published pins, so a pinned-then-written object is never a victim of its own publish.
 		publishReceipt(pinned);
+		writePolicyObject(policySha1, policyBytes);
 		objectStore.promoteAll(candidate.objects(), fileCache);
 
 		if (current != null && current.contentToken().equals(token) && current.policySha1().equals(policySha1)) {
@@ -243,6 +259,7 @@ public final class GenerationStore {
 
 		JournalEntry entry = new JournalEntry(current == null ? 1 : current.seq() + 1, token, policySha1, Instant.now(), notes, JournalEntry.NO_RESTORE, changes);
 		journal.append(entry);
+		journalStamp = FileStamp.of(journalFile);
 		Current updated = new Current(entry.seq(), token, policySha1, entry.createdAt(), manifest, ledger, tree, publishWaitingMusicObject(fileCache));
 		this.current = updated;
 		writeProjection(updated);
@@ -253,7 +270,9 @@ public final class GenerationStore {
 	public JournalEntry replaceHeadNotes(String notes) throws IOException {
 		return locked(() -> {
 			if (head().isEmpty()) throw new IOException("No modpack generation is published");
-			return journal.replaceHeadNotes(notes);
+			JournalEntry replaced = journal.replaceHeadNotes(notes);
+			journalStamp = FileStamp.of(journalFile);
+			return replaced;
 		});
 	}
 
@@ -294,6 +313,7 @@ public final class GenerationStore {
 		pinned.addAll(preview.tree().objectHashes());
 		publishReceipt(pinned);
 		journal.append(entry);
+		journalStamp = FileStamp.of(journalFile);
 
 		Current updated = new Current(entry.seq(), target.contentToken(), target.policySha1(), entry.createdAt(), manifest, ledger, preview.tree(), publishWaitingMusicObject(null));
 		this.current = updated;
@@ -413,6 +433,21 @@ public final class GenerationStore {
 
 	public record CollectionSummary(long objectsBefore, long bytesBefore, long deletedObjects, long deletedBytes) {}
 
+	/** Size and modification instant of one file: an append grows the journal, and any rewrite bumps its mtime. */
+	private record FileStamp(long size, long mtimeNanos) {
+		private static final FileStamp ABSENT = new FileStamp(-1L, Long.MIN_VALUE);
+
+		private static FileStamp of(Path file) {
+			try {
+				BasicFileAttributes attributes = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+				if (!attributes.isRegularFile()) return ABSENT;
+				return new FileStamp(attributes.size(), attributes.lastModifiedTime().to(TimeUnit.NANOSECONDS));
+			} catch (IOException absent) {
+				return ABSENT;
+			}
+		}
+	}
+
 	public StorageReport measureStorage() throws IOException {
 		return reading(this::measureStorageLocked);
 	}
@@ -422,10 +457,13 @@ public final class GenerationStore {
 		long journalBytes = Files.exists(journalFile) ? Files.size(journalFile) : 0;
 		long objectCount = 0;
 		long objectBytes = 0;
-		try (var stream = Files.walk(objectsDirectory)) {
-			for (Path file : stream.filter(Files::isRegularFile).toList()) {
-				objectCount++;
-				objectBytes += Files.size(file);
+		// A store that never promoted an object has no objects directory yet; the storage screen reads zero instead of failing.
+		if (Files.isDirectory(objectsDirectory)) {
+			try (var stream = Files.walk(objectsDirectory)) {
+				for (Path file : stream.filter(Files::isRegularFile).toList()) {
+					objectCount++;
+					objectBytes += Files.size(file);
+				}
 			}
 		}
 		return new StorageReport(journal.length(), journalBytes, objectCount, objectBytes);
@@ -468,7 +506,12 @@ public final class GenerationStore {
 
 	private void writePolicyObject(String policySha1, byte[] bytes) throws IOException {
 		Path object = DataRootResolver.objectFile(objectsDirectory, policySha1);
-		if (Files.exists(object)) return;
+		if (Files.isRegularFile(object)) {
+			// The address is the only verification these bytes ever get back, so a same-size corrupted document must be
+			// replaced here rather than served as the generation's policy.
+			byte[] existing = Files.readAllBytes(object);
+			if (existing.length == bytes.length && HashUtils.sha1(existing).equalsIgnoreCase(policySha1)) return;
+		}
 		DurableFiles.writeAtomic(object, bytes);
 	}
 

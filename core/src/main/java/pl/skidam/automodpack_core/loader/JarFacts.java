@@ -1,8 +1,8 @@
 package pl.skidam.automodpack_core.loader;
 
-import java.nio.file.FileSystem;
 import java.nio.file.Path;
 import java.util.Set;
+import java.util.zip.ZipFile;
 
 import pl.skidam.automodpack_core.fs.FileCache;
 
@@ -44,11 +44,7 @@ public record JarFacts(
 
 	/** A declared jar without the outer jar's incoming facts; used for nested trees and synthetic values. */
 	public JarFacts(Set<String> ids, String hash, String version, Path path, Set<String> deps, Set<JarFacts> nestedMods) {
-		this(true, ids, hash, version, path, deps, nestedMods, null);
-	}
-
-	public JarFacts(boolean mod, Set<String> ids, String hash, String version, Path path, Set<String> deps, Set<JarFacts> nestedMods, String id) {
-		this(mod, ids, hash, version, path, deps, nestedMods, id, null, null, Set.of(), Set.of());
+		this(true, ids, hash, version, path, deps, nestedMods, null, null, null, Set.of(), Set.of());
 	}
 
 	/** A jar with no readable metadata: a mod when its services, artifact type or nested jar say so, never described. */
@@ -80,8 +76,8 @@ public record JarFacts(
 		return FileInspection.getModVersion(file);
 	}
 
-	/** Whether this jar nests a mod sharing one of its own ids; early-service hosting asks this from an open mount. */
-	public static boolean hasNestedModWithSameId(FileSystem jar) {
+	/** Whether this jar nests a mod sharing one of its own ids; early-service hosting asks this from an open archive. */
+	public static boolean hasNestedModWithSameId(ZipFile jar) {
 		return FileInspection.hasNestedModWithSameId(jar);
 	}
 

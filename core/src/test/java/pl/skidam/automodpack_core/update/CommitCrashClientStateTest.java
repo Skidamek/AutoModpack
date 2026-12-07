@@ -377,6 +377,62 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 	}
 
 	@Test
+	void aCommittedRemovalTailRunsBeforeTheNextFreshApply() throws Exception {
+		ClientStorage storage = storage();
+		byte[] removedBytes = bytes("committed-removal");
+		String removedHash = store(storage, removedBytes);
+		SelectedModpackTarget removed = UpdateTestFixtures.target(storage, "mods/committed-removal.jar", "mod", false, removedHash, removedBytes.length);
+		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, projectionPlan(removed, "mods/committed-removal.jar", removedBytes), removed));
+		Path live = storage.gameDirectory().resolve("mods/committed-removal.jar");
+		Files.createDirectories(live.getParent());
+		Files.write(live, removedBytes);
+		String removedId = removed.manifest().modpackId();
+		SelectionIntent expected = removed.selection().intent();
+		Map<UpdatePlan.FileKey, UpdatePlan.FileState> files = Map.of(
+				new UpdatePlan.FileKey(Root.PROJECTION, "mods/committed-removal.jar"), new UpdatePlan.FileState(removedHash, removedBytes.length, true),
+				new UpdatePlan.FileKey(Root.GAME_DIR, "mods/committed-removal.jar"), new UpdatePlan.FileState(removedHash, removedBytes.length, true));
+		UpdatePlan removal = UpdatePlanner.planRemoval(new UpdatePlanner.RemovalInput(removed.flatTarget(), Map.of(), files, Set.of(), clientConfig()));
+		storage.selections().put(removedId, expected);
+		storage.writeOverlayFile(removedId, "config/removed-state.txt", removedHash, removedBytes.length);
+		UpdateTransaction transaction = UpdateTransaction.createRemoval(removal, ClientPlatform.LINUX, expected, storage.overlayDigest(removedId),
+				new PlannedAgainst(clientConfig(), removed.flatTarget().ownershipLedger));
+		Path connection = storage.connectionFile(removedId);
+		Files.createDirectories(connection.getParent());
+		Files.writeString(connection, "{}", StandardCharsets.UTF_8);
+
+		try {
+			new UpdateCommit(storage, new UpdateCommit.Probe() {
+				@Override
+				public void reached(UpdateCommit.Step step) {
+					if (step == UpdateCommit.Step.COMMITTED) throw new Crash();
+				}
+			}).run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null));
+			fail("the removal must stop at COMMITTED");
+		} catch (Crash expectedCrash) {
+			// the committed tail has not run
+		}
+		assertEquals(UpdateTransaction.Phase.COMMITTED, new UpdateJournal(storage).read().phase());
+		assertFalse(storage.readOverlayFiles(removedId).isEmpty(), "the removed pack's state is still there for the tail");
+		assertEquals(expected, storage.selections().get(removedId).orElseThrow());
+		assertTrue(Files.exists(connection));
+
+		byte[] nextBytes = bytes("after-committed-removal");
+		String nextHash = store(storage, nextBytes);
+		ModpackJsons.CompleteModpackContentFields fields = UpdateTestFixtures.fields("mods/after-committed-removal.jar", "mod", false, nextHash, nextBytes.length);
+		fields.modpackId = "def5678";
+		PackDocument document = TestPacks.document(GroupManifestValidator.validate(fields));
+		TestPacks.stageGeneration(storage, document);
+		SelectedModpackTarget next = SelectedModpackTarget.prepare(document, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
+		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, projectionPlan(next, "mods/after-committed-removal.jar", nextBytes), next));
+
+		assertTrue(storage.readOverlayFiles(removedId).isEmpty(), "the committed removal forgot the pack's overlay state");
+		assertTrue(storage.selections().get(removedId).isEmpty(), "the committed removal forgot the pack's selection");
+		assertFalse(Files.exists(connection.getParent()), "the committed removal forgot the pack's connection state");
+	}
+
+	private static final class Crash extends Error {}
+
+	@Test
 	void deactivationRestoresTheClientAndKeepsPackState() throws Exception {
 		ClientStorage storage = storage();
 		byte[] bytes = bytes("deactivated-object");

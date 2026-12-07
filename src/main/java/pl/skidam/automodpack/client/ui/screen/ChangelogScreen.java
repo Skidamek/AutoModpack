@@ -29,7 +29,7 @@ public final class ChangelogScreen extends ChangeBrowserScreen {
 		super.init();
 		if (groupNamesLoaded || groupNamesRequested) return;
 		groupNamesRequested = true;
-		task(() -> new InstalledModpackController().activeGroupNames(), loaded -> {
+		task(() -> new InstalledModpackController().workspace().activeGroupNames(), loaded -> {
 			groupNamesLoaded = true;
 			setGroupNames(loaded);
 			rebuild();

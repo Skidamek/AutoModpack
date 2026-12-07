@@ -22,6 +22,8 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.util.HexFormat
 import java.util.Locale
 import java.util.TreeMap
 import java.util.zip.CRC32
@@ -29,18 +31,22 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 
 /**
- * Packs the ONE published jar: the optimized universal outer plus every target's optimized impl
- * jar as a solid zstd blob. Each impl jar (and any nested jarjar inside it) is STORE-normalized
- * (re-zipped with method 0 so the solid compresses) and its `assets/` entries are stripped - assets
- * ship once on the outer, taken from the impls while stripping (byte-identical across targets, which
- * is checked, not assumed). `impl/all.zst` is one-shot zstd level 20 over the whole solid,
- * compressed by the pinned zstd-jni natives (single-threaded by nature, one version everywhere, no
- * CLI on PATH) with its window capped at 8 MiB, the widest the runtime's aircompressor stream
- * decodes, and a frame header carrying the uncompressed size that decode relies on.
- * `impl/manifest.json` indexes the solid. Outer deflated entries use pure-Java Zopfli
- * and [TightZipWriter] (DOS-epoch timestamps, no 0x5455 extra fields, no bit-3 data descriptors).
- * `mc-protocols.json` mirrors the covers verbatim (one key per cover, a tilde key's number
- * answering the whole patch line) for the holepunch handshake.
+ * Packs the ONE published jar: the optimized universal outer plus every target's optimized impl jar
+ * as one content-addressed solid zstd blob. Every non-`assets/` entry (and any nested jarjar inside
+ * it, STORE-normalized so the solid sees uncompressed bytecode) is deduplicated by content, ordered
+ * path-major then by descending target id so all targets' variants of one class sit adjacent inside
+ * the compressor window while byte-identical entries cost one blob. `assets/` ship once on the
+ * outer, taken from the impls while stripping (byte-identical across targets, which is checked, not
+ * assumed). `impl/all.zst` is one-shot zstd level 20 over the solid, compressed by the pinned
+ * zstd-jni natives (single-threaded by nature, one version everywhere, no CLI on PATH) with its
+ * window capped at 8 MiB, the widest the runtime's aircompressor stream decodes, and a frame header
+ * carrying the uncompressed size that decode relies on. `impl/manifest.json` indexes the blob pool
+ * with a blob-length table and a deduplicated path table, so it stays small and is deflated with the
+ * rest of the outer jar; `impl/header.json` repeats only the per-impl resolution facts (id, covers,
+ * jar SHA-1 and length), so a warm boot never parses the full manifest. Outer deflated entries use
+ * pure-Java Zopfli and [TightZipWriter] (DOS-epoch timestamps, no 0x5455 extra fields, no bit-3 data
+ * descriptors). `mc-protocols.json` mirrors the covers verbatim (one key per cover, a tilde key's
+ * number answering the whole patch line) for the holepunch handshake.
  */
 /** One-shot level 20: the measured sweet spot on the shipped solid (-19 gave up 4.9 KB more, -21/-22 under 100 bytes each, --max 905 bytes for 12 s) and single-threaded by nature, so the bytes cannot drift with core count. */
 internal const val ZSTD_LEVEL = 20
@@ -58,6 +64,9 @@ internal const val ZOPFLI_ITERATIONS = 5
 
 /** The packed vanilla protocol table (covered Minecraft version to number), read by core's MinecraftProtocols for the holepunch handshake. */
 const val PROTOCOLS_ENTRY = "mc-protocols.json"
+
+/** The tiny resolution index (id, covers, jar SHA-1 and length per impl) that lets a warm boot skip parsing the full manifest. */
+internal const val IMPL_HEADER_ENTRY = "impl/header.json"
 
 abstract class OneJarTask : DefaultTask() {
     /** Target id (e.g. "1.20.1-fabric") to its optimized impl jar path; explicit paths so a convention drift fails loudly instead of packing stale bytes. */
@@ -116,43 +125,71 @@ abstract class OneJarTask : DefaultTask() {
         val uncovered = implJarsById.keys - versionsById.keys
         if (uncovered.isNotEmpty()) throw GradleException("No covered Minecraft versions registered for ${uncovered.sorted()}; the manifest could not say who mounts them")
 
-        val solid = ByteArrayOutputStream()
-        val manifestEntries = mutableListOf<ImplManifestFormat.Entry>()
         // assets/ entries stripped from the impls, repacked once on the outer; CRC-identical across targets is asserted.
         val outerAssets = linkedMapOf<String, ByteArray>()
         val outerAssetsCrcs = hashMapOf<String, Long>()
+        val entriesById = linkedMapOf<String, Map<String, ByteArray>>()
 
         for (id in implJarsById.keys.sorted()) {
-            val normalized = ByteArrayOutputStream()
-            TightZipWriter(normalized).use { output ->
-                ZipInputStream(FileInputStream(implJarsById.getValue(id))).use { input ->
-                    val entries = generateSequence { input.nextEntry }.mapNotNull { entry ->
-                        if (entry.isDirectory) return@mapNotNull null
-                        val bytes = input.readBytes()
-                        if (entry.name.startsWith("assets/")) {
-                            val crc = CRC32().apply { update(bytes) }.value
-                            outerAssetsCrcs[entry.name]?.let { known ->
-                                if (known != crc) throw GradleException("Asset ${entry.name} differs between impl jars - assets must be byte-identical across targets")
-                            }
-                            outerAssetsCrcs[entry.name] = crc
-                            outerAssets.putIfAbsent(entry.name, bytes)
-                            return@mapNotNull null
+            val entries = TreeMap<String, ByteArray>()
+            ZipInputStream(FileInputStream(implJarsById.getValue(id))).use { input ->
+                generateSequence { input.nextEntry }.forEach { entry ->
+                    if (entry.isDirectory) return@forEach
+                    val bytes = input.readBytes()
+                    if (entry.name.startsWith("assets/")) {
+                        val crc = CRC32().apply { update(bytes) }.value
+                        outerAssetsCrcs[entry.name]?.let { known ->
+                            if (known != crc) throw GradleException("Asset ${entry.name} differs between impl jars - assets must be byte-identical across targets")
                         }
-                        // STORE-normalize nested jars (e.g. Forge's mixinextras jarjar) so zstd sees uncompressed bytecode instead of deflate noise.
-                        val normalizedBytes = if (entry.name.endsWith(".jar")) storeNormalizeJar(bytes) else bytes
-                        entry.name to normalizedBytes
-                    }.toMap()
-                    // Sorted names and DOS-epoch timestamps so the solid - and everything hashed from it - is a pure function of the impl contents.
-                    for ((name, bytes) in entries.toSortedMap()) {
-                        output.writeStored(name, bytes)
+                        outerAssetsCrcs[entry.name] = crc
+                        outerAssets.putIfAbsent(entry.name, bytes)
+                        return@forEach
                     }
+                    // STORE-normalize nested jars (e.g. Forge's mixinextras jarjar) so zstd sees uncompressed bytecode instead of deflate noise.
+                    entries[entry.name] = if (entry.name.endsWith(".jar")) storeNormalizeJar(bytes) else bytes
                 }
             }
-            val bytes = normalized.toByteArray()
-            manifestEntries.add(ImplManifestFormat.Entry(id, versionsById.getValue(id), solid.size().toLong(), bytes.size.toLong(), ImplManifestFormat.sha1Hex(bytes)))
-            solid.write(bytes)
+            entriesById[id] = entries
         }
         if (outerAssets.isEmpty()) throw GradleException("No impl jar carried assets/ - the outer would ship without lang, textures or sounds")
+
+        // Content-addressed solid: every unique entry payload is stored once, ordered path-major then
+        // by descending target id. That puts every target's variant of one class adjacent inside
+        // zstd's 8 MiB window while byte-identical classes/resources/nested jars cost one blob instead
+        // of 24. A reconstructed target jar keeps the path-sorted, STORE-only shape TightZipWriter
+        // gives the optimized impls, so its SHA-1 is a pure function of the manifest.
+        val paths = entriesById.values.flatMap { it.keys }.toSortedSet().toList()
+        val pathIndexes = HashMap<String, Int>(paths.size * 2)
+        for ((index, path) in paths.withIndex()) pathIndexes[path] = index
+
+        val targetsDescending = implJarsById.keys.sortedDescending()
+        val blobs = mutableListOf<ByteArray>()
+        val blobIndexes = hashMapOf<String, Int>()
+        val refsById = targetsDescending.associateWith { mutableListOf<ImplManifestFormat.Ref>() }
+        for (path in paths) {
+            for (id in targetsDescending) {
+                val bytes = entriesById.getValue(id)[path] ?: continue
+                val blobIndex = blobIndexes.getOrPut(sha256Hex(bytes)) {
+                    blobs.add(bytes)
+                    blobs.size - 1
+                }
+                refsById.getValue(id).add(ImplManifestFormat.Ref(pathIndexes.getValue(path), blobIndex))
+            }
+        }
+
+        val solid = ByteArrayOutputStream()
+        for (blob in blobs) solid.write(blob)
+        val solidBytes = solid.toByteArray()
+
+        val manifestEntries = implJarsById.keys.sorted().map { id ->
+            val refs = refsById.getValue(id)
+            val jar = ByteArrayOutputStream()
+            TightZipWriter(jar).use { output ->
+                for (ref in refs) output.writeStored(paths[ref.pathIndex], blobs[ref.blobIndex])
+            }
+            val jarBytes = jar.toByteArray()
+            ImplManifestFormat.Entry(id, versionsById.getValue(id), ImplManifestFormat.sha1Hex(jarBytes), jarBytes.size.toLong(), refs)
+        }
 
         // The manifest's covers are the runtime's ONLY version-to-target resolution, so two targets whose
         // match sets intersect would make that resolution order-dependent: a launch could mount either impl
@@ -189,20 +226,21 @@ abstract class OneJarTask : DefaultTask() {
             throw GradleException("The [protocols] table must mirror the covers 1:1 - no protocol for ${protocolDiff.sorted()}, protocol for uncovered ${protocolExtra.sorted()}")
         }
 
-        val solidBytes = solid.toByteArray()
         val zstdBinary = ZstdCompressCtx().use { it.setLevel(ZSTD_LEVEL).setWindowLog(ZSTD_WINDOW_LOG).compress(solidBytes) }
         verifyRuntimeDecodable(zstdBinary, solidBytes)
         // The digest is the UNCOMPRESSED solid's hash: it changes only when the impls change, so
         // bumping zstd-jni or the level repacks the jar without wiping every install's impl cache.
         val digest = ImplManifestFormat.sha1Hex(solidBytes)
-        val manifest = ImplManifestFormat.write(digest, manifestEntries)
+        val manifest = ImplManifestFormat.write(digest, blobs.map { it.size }, paths, manifestEntries)
+        val header = implHeader(digest, manifestEntries)
 
         val pending = mutableListOf<PendingEntry>()
         collectOuter(pending)
         for ((name, bytes) in outerAssets.entries.sortedBy { it.key }) {
             pending.add(PendingEntry(name, bytes, forceStore = false))
         }
-        pending.add(PendingEntry(ImplManifestFormat.MANIFEST_ENTRY, manifest, forceStore = true))
+        pending.add(PendingEntry(ImplManifestFormat.MANIFEST_ENTRY, manifest, forceStore = false))
+        pending.add(PendingEntry(IMPL_HEADER_ENTRY, header, forceStore = false))
         pending.add(PendingEntry(ImplManifestFormat.SOLID_ENTRY, zstdBinary, forceStore = true))
         pending.add(PendingEntry(PROTOCOLS_ENTRY, ObjectMapper().writeValueAsString(TreeMap(protocols.get())).toByteArray(StandardCharsets.UTF_8), forceStore = true))
 
@@ -221,8 +259,8 @@ abstract class OneJarTask : DefaultTask() {
         }
         val percentSmaller = "%.1f%%".format(Locale.ROOT, (1 - zstdBinary.size.toDouble() / solidBytes.size) * 100)
         println(
-            "Packed ${outputFile.parentFile.name}/${outputFile.name}: ${outputFile.length()} bytes, ${manifestEntries.size} impls, solid ${solidBytes.size} bytes -> zstd ${zstdBinary.size} bytes ($percentSmaller smaller, zstd-jni ${zstdVersion.get()}, level $ZSTD_LEVEL)" +
-                " (${manifestEntries.sumOf { it.length }} impl bytes), took ${System.currentTimeMillis() - startTime}ms",
+            "Packed ${outputFile.parentFile.name}/${outputFile.name}: ${outputFile.length()} bytes, ${manifestEntries.size} impls, solid ${solidBytes.size} bytes from ${blobs.size} unique entries across ${paths.size} paths" +
+                " -> zstd ${zstdBinary.size} bytes ($percentSmaller smaller, zstd-jni ${zstdVersion.get()}, level $ZSTD_LEVEL) (${manifestEntries.sumOf { it.length }} impl bytes), took ${System.currentTimeMillis() - startTime}ms",
         )
     }
 
@@ -262,6 +300,28 @@ abstract class OneJarTask : DefaultTask() {
         Zopfli_lib.ZopfliCompress(options, ZopfliH.ZopfliFormat.ZOPFLI_FORMAT_DEFLATE, raw, raw.size, out, outSize)
         return out[0]!!.copyOf(outSize[0])
     }
+
+    /**
+     * The warm-boot index: the manifest's format, solid digest and per-impl resolution facts, with none of the blob or
+     * entry tables. [OneJarAuditTask] proves it agrees with the full manifest entry for entry.
+     */
+    private fun implHeader(digest: String, entries: List<ImplManifestFormat.Entry>): ByteArray =
+        ObjectMapper().writeValueAsBytes(
+            linkedMapOf(
+                "format" to ImplManifestFormat.FORMAT,
+                "digest" to digest,
+                "impls" to entries.map { entry ->
+                    linkedMapOf(
+                        "id" to entry.id,
+                        "covers" to entry.covers,
+                        "sha1" to entry.sha1,
+                        "length" to entry.length,
+                    )
+                },
+            ),
+        )
+
+    private fun sha256Hex(bytes: ByteArray): String = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 
     private fun storeNormalizeJar(jarBytes: ByteArray): ByteArray {
         val entries = TreeMap<String, ByteArray>()

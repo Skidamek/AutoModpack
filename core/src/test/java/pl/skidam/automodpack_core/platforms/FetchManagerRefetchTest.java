@@ -6,8 +6,11 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -67,6 +70,61 @@ class FetchManagerRefetchTest {
 			manager.markDeadPlatformLink(SHA1, MURMUR, "mods");
 			manager.awaitMetadataRefetch(SHA1);
 			assertTrue(overlapped.get(), "the Modrinth and CurseForge refetches must run in parallel");
+		}
+	}
+
+	@Test
+	void aSecondBatchNeverStrandsAWaitersFirstBatch(@TempDir Path directory) throws Exception {
+		String shaA = "a".repeat(40);
+		String shaB = "b".repeat(40);
+		CountDownLatch firstLookupEntered = new CountDownLatch(1);
+		CountDownLatch releaseFirstLookup = new CountDownLatch(1);
+		AtomicInteger lookups = new AtomicInteger();
+		ModrinthAPI answerA = new ModrinthAPI("proj-a", "http://cdn.example/a.jar", "1.0", "a.jar", 123, shaA);
+		FetchManager.Lookups lookupsByHash = new FetchManager.Lookups(sha1s -> {
+			if (lookups.incrementAndGet() == 1) {
+				firstLookupEntered.countDown();
+				awaitLatch(releaseFirstLookup);
+				return List.of(answerA);
+			}
+			return List.of();
+		}, ids -> ids.contains("proj-a") ? Map.of("proj-a", "a-mod") : Map.of(), hashes -> List.of());
+		try (PlatformCache cache = new PlatformCache(directory)) {
+			FetchManager manager = new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", shaA, "", "mod"), new FetchManager.FetchData("mods/b.jar", shaB, "", "mod")), cache,
+					lookupsByHash);
+
+			manager.markDeadPlatformLink(shaA, "", "mods");
+			CompletableFuture<List<DownloadSource>> firstBatch = CompletableFuture.supplyAsync(() -> manager.awaitMetadataRefetch(shaA));
+			assertTrue(firstLookupEntered.await(5, TimeUnit.SECONDS), "the first batch must reach its platform lookup");
+
+			manager.markDeadPlatformLink(shaB, "", "mods");
+			CompletableFuture<List<DownloadSource>> secondBatch = CompletableFuture.supplyAsync(() -> manager.awaitMetadataRefetch(shaB));
+			secondBatch.get(5, TimeUnit.SECONDS);
+
+			// This waiter arrives after the second batch replaced the first in a single-batch tracker, but the first
+			// batch is still running. It must join that batch, not read the sources the batch already cleared.
+			CountDownLatch lateWaiterStarted = new CountDownLatch(1);
+			CompletableFuture<List<DownloadSource>> lateFirstWaiter = CompletableFuture.supplyAsync(() -> {
+				lateWaiterStarted.countDown();
+				return manager.awaitMetadataRefetch(shaA);
+			});
+			assertTrue(lateWaiterStarted.await(5, TimeUnit.SECONDS), "the late first-batch waiter must start");
+			assertThrows(TimeoutException.class, () -> lateFirstWaiter.get(200, TimeUnit.MILLISECONDS), "the late waiter must still wait for its own batch");
+			releaseFirstLookup.countDown();
+
+			List<DownloadSource> expected = List.of(new DownloadSource("http://cdn.example/a.jar", DownloadSource.Provider.MODRINTH));
+			assertEquals(expected, firstBatch.get(5, TimeUnit.SECONDS));
+			assertEquals(expected, lateFirstWaiter.get(5, TimeUnit.SECONDS), "the late waiter must receive the first batch's sources");
+		} finally {
+			releaseFirstLookup.countDown();
+		}
+	}
+
+	private static void awaitLatch(CountDownLatch latch) {
+		try {
+			latch.await(10, TimeUnit.SECONDS);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
 		}
 	}
 

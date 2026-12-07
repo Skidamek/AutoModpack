@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -39,6 +41,7 @@ import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.net.DownloadSource;
 import pl.skidam.automodpack_core.protocol.DocumentFetch;
 import pl.skidam.automodpack_core.protocol.HostTiles;
+import pl.skidam.automodpack_core.protocol.LocalFileWriter;
 import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.protocol.PackTransport;
 import pl.skidam.automodpack_core.protocol.PartialResume;
@@ -311,7 +314,7 @@ class DownloadManagerFixtures {
 	static long countTiles(Path directory, long fileSize) throws IOException {
 		long tiles = 0;
 		for (long start = 0; start < fileSize; start += NetUtils.WIRE_CHUNK_BYTES)
-			if (Files.isRegularFile(PartialResume.sliceFile(directory, start))) tiles++;
+			if (Files.isRegularFile(PartialResume.doneFile(directory, start))) tiles++;
 		return tiles;
 	}
 
@@ -332,10 +335,11 @@ class DownloadManagerFixtures {
 			requested.set(length);
 			try {
 				Files.createDirectories(sliceDirectory);
-				try (OutputStream out = Files.newOutputStream(PartialResume.sliceHostTemp(sliceDirectory, tileStart))) {
-					out.write(served, 0, (int) length);
+				try (FileChannel channel = LocalFileWriter.channelAt(PartialResume.dataFile(sliceDirectory), tileStart)) {
+					ByteBuffer buffer = ByteBuffer.wrap(served, 0, (int) length);
+					while (buffer.hasRemaining()) channel.write(buffer);
 				}
-				PartialResume.promoteSlice(sliceDirectory, tileStart, fileSize);
+				PartialResume.commit(sliceDirectory, tileStart, fileSize);
 				progress.accept((int) length);
 				return CompletableFuture.completedFuture(sliceDirectory);
 			} catch (IOException e) {
@@ -433,11 +437,13 @@ class DownloadManagerFixtures {
 				Files.createDirectories(sliceDirectory);
 				long total = Math.min(fileSize, CRAWLING.length);
 				if (tileStart >= total) return CompletableFuture.completedFuture(sliceDirectory);
-				try (OutputStream out = Files.newOutputStream(PartialResume.sliceHostTemp(sliceDirectory, tileStart))) {
-					out.write(CRAWLING, (int) tileStart, (int) Math.min(length, total - tileStart));
+				long present = Math.min(length, total - tileStart);
+				try (FileChannel channel = LocalFileWriter.channelAt(PartialResume.dataFile(sliceDirectory), tileStart)) {
+					ByteBuffer buffer = ByteBuffer.wrap(CRAWLING, (int) tileStart, (int) present);
+					while (buffer.hasRemaining()) channel.write(buffer);
 				}
-				progress.accept((int) Math.min(length, total - tileStart));
-				PartialResume.promoteSlice(sliceDirectory, tileStart, fileSize);
+				progress.accept((int) present);
+				PartialResume.commit(sliceDirectory, tileStart, fileSize);
 				return CompletableFuture.completedFuture(sliceDirectory);
 			} catch (IOException e) {
 				return CompletableFuture.failedFuture(e);

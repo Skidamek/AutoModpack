@@ -11,6 +11,7 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.config.ServerConfigJsons;
 import pl.skidam.automodpack_core.fs.FileCache;
+import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.loader.ModEnvironment;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
@@ -28,10 +29,12 @@ import pl.skidam.automodpack_core.modpack.group.ServerSideModExclusion;
 import pl.skidam.automodpack_core.platforms.PlatformSideVerdicts;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
+import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 public final class ModpackCandidateScanner {
 	private static final Logger LOGGER = LogManager.getLogger(ModpackCandidateScanner.class);
+	private static final String SERVER_DATA_DIRECTORY = StoragePaths.AUTOMODPACK_DIR.toString();
 
 	private final StableSourceSnapshotter sourceSnapshotter = new StableSourceSnapshotter();
 	private final PlatformSideVerdicts sideVerdicts;
@@ -89,7 +92,7 @@ public final class ModpackCandidateScanner {
 			Path groupDirectory = request.groupRoot().resolve(groupId).normalize();
 			if (!groupDirectory.startsWith(request.groupRoot().toAbsolutePath().normalize()))
 				throw new CandidateBuildException("Group directory escapes host-modpack: " + groupId);
-			for (var file : walk(groupDirectory).entrySet()) {
+			for (var file : walk(groupDirectory, logicalDirectory -> recordGroupTreeExclusion(groupRules, groupId, groupDirectory, logicalDirectory, ruleExclusions)).entrySet()) {
 				// The group directory is included in full; exclude is the only way to leave content out of it.
 				PathRuleSet.Decision excluded = groupRules.excluded(file.getKey());
 				if (excluded.matched()) {
@@ -111,7 +114,9 @@ public final class ModpackCandidateScanner {
 			for (String scanRoot : minimalRoots) {
 				Path root = (scanRoot.isEmpty() ? request.serverRoot() : request.serverRoot().resolve(scanRoot)).normalize();
 				if (!root.startsWith(request.serverRoot())) throw new CandidateBuildException("Synchronized scan root escapes server root: " + scanRoot);
-				for (var file : walk(root, request.serverRoot()).entrySet()) {
+				List<GroupRules> rootGroups = groupsByScanRoot.get(scanRoot).stream().map(rulesByGroup::get).toList();
+				Path serverRoot = request.serverRoot();
+				for (var file : walk(root, serverRoot, logicalDirectory -> prunesSynced(logicalDirectory, rootGroups, serverRoot, ruleExclusions)).entrySet()) {
 					for (String groupId : groupsByScanRoot.get(scanRoot)) {
 						GroupRules groupRules = rulesByGroup.get(groupId);
 						PathRuleSet.Decision included = groupRules.synced(file.getKey());
@@ -300,9 +305,12 @@ public final class ModpackCandidateScanner {
 	}
 
 	private static GroupRules compileRules(String groupId, ServerConfigJsons.ModpackFields modpack, ServerConfigJsons.GroupDeclaration declaration) throws CandidateBuildException {
-		return new GroupRules(compileRuleSet(declaration.fromServer, groupId, "from-server"),
-				compileRuleSet(mergeRules(modpack.exclude, declaration.exclude), groupId, "exclude"),
-				compileRuleSet(mergeRules(modpack.editable, declaration.editable), groupId, "editable"));
+		List<String> fromServer = declaration.fromServer == null ? List.of() : List.copyOf(declaration.fromServer);
+		List<String> exclude = mergeRules(modpack.exclude, declaration.exclude);
+		PathRuleSet fromServerRules = compileRuleSet(fromServer, groupId, "from-server");
+		PathRuleSet excludeRules = compileRuleSet(exclude, groupId, "exclude");
+		PathRuleSet editableRules = compileRuleSet(mergeRules(modpack.editable, declaration.editable), groupId, "editable");
+		return new GroupRules(groupId, fromServerRules, excludeRules, editableRules, RulePaths.of(fromServer), RulePaths.of(exclude));
 	}
 
 	private static List<String> mergeRules(Set<String> packRules, Set<String> groupRules) {
@@ -403,11 +411,47 @@ public final class ModpackCandidateScanner {
 		return Map.copyOf(result);
 	}
 
-	private static NavigableMap<String, Path> walk(Path root) throws CandidateBuildException {
-		return walk(root, root);
+	/**
+	 * Decides whether every file beneath a logical directory is certainly dropped, so visiting it cannot change the
+	 * candidate.
+	 */
+	@FunctionalInterface
+	private interface SubtreePruner {
+		boolean prunes(String logicalDirectory);
 	}
 
-	private static NavigableMap<String, Path> walk(Path root, Path logicalRoot) throws CandidateBuildException {
+	/**
+	 * A synced walk visits a directory only while some group listening to this scan root could still take a file from
+	 * beneath it. AutoModpack's own server tree is never pack content, and the group folders inside it are reached by the
+	 * group directory walk instead, so the sync walk skips that whole tree outright. A tree the exclude rules cover is
+	 * reported once, in place of the per-file reports enumerating it would have produced.
+	 */
+	private static boolean prunesSynced(String logicalDirectory, List<GroupRules> groups, Path serverRoot, List<ExcludedCandidate> exclusions) {
+		if (logicalDirectory.equals(SERVER_DATA_DIRECTORY)) return true;
+		for (GroupRules rules : groups) if (rules.couldIncludeBelow(logicalDirectory)) return false;
+		for (GroupRules rules : groups) {
+			String rule = rules.syncedExcludedTreeRule(logicalDirectory);
+			if (rule == null) continue;
+			exclusions.add(new ExcludedCandidate(new CandidateSource(rules.groupId(), logicalDirectory, CandidateSource.SourceKind.SYNCED_ROOT, serverRoot.resolve(logicalDirectory), rule),
+					ExcludedCandidate.Reason.EXCLUDED_BY_RULE, "excluded by " + rule));
+		}
+		return true;
+	}
+
+	/** Records one exclusion for a whole pruned group directory and reports whether the walk should skip it. */
+	private static boolean recordGroupTreeExclusion(GroupRules rules, String groupId, Path groupDirectory, String logicalDirectory, List<ExcludedCandidate> exclusions) {
+		String rule = rules.excludedTreeRule(logicalDirectory);
+		if (rule == null) return false;
+		exclusions.add(new ExcludedCandidate(new CandidateSource(groupId, logicalDirectory, CandidateSource.SourceKind.GROUP_DIRECTORY, groupDirectory.resolve(logicalDirectory), rule),
+				ExcludedCandidate.Reason.EXCLUDED_BY_RULE, "excluded by " + rule));
+		return true;
+	}
+
+	private static NavigableMap<String, Path> walk(Path root, SubtreePruner pruner) throws CandidateBuildException {
+		return walk(root, root, pruner);
+	}
+
+	private static NavigableMap<String, Path> walk(Path root, Path logicalRoot, SubtreePruner pruner) throws CandidateBuildException {
 		TreeMap<String, Path> files = new TreeMap<>();
 		if (root == null || !Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return files;
 		Path normalizedRoot = root.toAbsolutePath().normalize();
@@ -416,7 +460,22 @@ public final class ModpackCandidateScanner {
 		try {
 			Files.walkFileTree(normalizedRoot, EnumSet.noneOf(FileVisitOption.class), Integer.MAX_VALUE, new SimpleFileVisitor<>() {
 				@Override
+				public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) {
+					Path normalizedDirectory = directory.toAbsolutePath().normalize();
+					if (normalizedDirectory.equals(normalizedRoot)) return FileVisitResult.CONTINUE;
+					// A junction is reported as an ordinary directory while opening it still follows the target, so the walk
+					// must never descend into one. A symbolic link to a directory arrives here as a file on some providers
+					// and as a directory on others, so both callbacks check.
+					if (attributes.isSymbolicLink() || FileTrees.isRedirectingLink(directory)) return FileVisitResult.SKIP_SUBTREE;
+					String logicalDirectory = LogicalPath.normalize(normalizedLogicalRoot.relativize(normalizedDirectory).toString());
+					return pruner.prunes(logicalDirectory) ? FileVisitResult.SKIP_SUBTREE : FileVisitResult.CONTINUE;
+				}
+
+				@Override
 				public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+					// Without FOLLOW_LINKS a symbolic link arrives as a file; reading it would take bytes from outside
+					// the source root, so it is never a candidate.
+					if (attributes.isSymbolicLink()) return FileVisitResult.CONTINUE;
 					String logicalPath = LogicalPath.normalize(normalizedLogicalRoot.relativize(file.toAbsolutePath().normalize()).toString());
 					files.put(logicalPath, file);
 					return FileVisitResult.CONTINUE;
@@ -437,7 +496,7 @@ public final class ModpackCandidateScanner {
 		return values == null ? Set.of() : new LinkedHashSet<>(new TreeSet<>(values));
 	}
 
-	private record GroupRules(PathRuleSet fromServer, PathRuleSet exclude, PathRuleSet editableRules) {
+	private record GroupRules(String groupId, PathRuleSet fromServer, PathRuleSet exclude, PathRuleSet editableRules, RulePaths fromServerPaths, RulePaths excludePaths) {
 		private PathRuleSet.Decision synced(String path) {
 			return fromServer.evaluate(path);
 		}
@@ -449,6 +508,116 @@ public final class ModpackCandidateScanner {
 		private PathRuleSet.Decision editable(String path) {
 			return editableRules.evaluate(path);
 		}
+
+		/** The exclude rule that closes a whole tree, or null when some descendant survives the negated rules. */
+		private String excludedTreeRule(String logicalDirectory) {
+			return excludePaths.coversEveryPathBelow(logicalDirectory) ? excludePaths.coveringRule(logicalDirectory) : null;
+		}
+
+		/** The rule reporting a whole synced tree as excluded, or null when the group would have reported nothing there. */
+		private String syncedExcludedTreeRule(String logicalDirectory) {
+			if (!fromServerPaths.couldMatchBelow(logicalDirectory) || fromServerPaths.vetoesEveryPathBelow(logicalDirectory)) return null;
+			return excludedTreeRule(logicalDirectory);
+		}
+
+		/** Whether the synced walk might still find a file for this group beneath the logical directory. */
+		private boolean couldIncludeBelow(String logicalDirectory) {
+			return fromServerPaths.couldMatchBelow(logicalDirectory) && !fromServerPaths.vetoesEveryPathBelow(logicalDirectory) && !excludePaths.coversEveryPathBelow(logicalDirectory);
+		}
+	}
+
+	/**
+	 * A rule set reduced to the two questions a subtree decision needs: can a positive rule still match below a
+	 * directory, and do the negated rules leave any descendant unmatched. Every answer errs toward "a rule may still
+	 * match", because skipping a directory that holds a shipped file would silently change the pack, while a wrong
+	 * answer in the other direction only costs a deeper walk.
+	 */
+	private record RulePaths(List<String> positive, List<String> negative) {
+		private static RulePaths of(Collection<String> rules) {
+			Set<String> positive = new TreeSet<>();
+			Set<String> negative = new TreeSet<>();
+			if (rules != null) for (String raw : rules) {
+				boolean negated = raw.startsWith("!");
+				(negated ? negative : positive).add(canonical(negated ? raw.substring(1) : raw));
+			}
+			return new RulePaths(List.copyOf(positive), List.copyOf(negative));
+		}
+
+		/** The same canonical shape {@link PathRuleSet} compiles, so both speak about the same globs. */
+		private static String canonical(String pattern) {
+			String normalized = pattern.replace('\\', '/');
+			while (normalized.startsWith("/")) normalized = normalized.substring(1);
+			while (normalized.contains("**/**")) normalized = normalized.replace("**/**", "**");
+			return normalized;
+		}
+
+		private boolean couldMatchBelow(String logicalDirectory) {
+			String[] directory = components(logicalDirectory);
+			return positive.stream().anyMatch(pattern -> globCouldMatchBelow(pattern, directory));
+		}
+
+		private boolean vetoesEveryPathBelow(String logicalDirectory) {
+			String[] directory = components(logicalDirectory);
+			return negative.stream().anyMatch(pattern -> globCoversEveryPathBelow(pattern, directory));
+		}
+
+		/** The first positive rule that matches every path beneath the directory, or null when none does. */
+		private String coveringRule(String logicalDirectory) {
+			String[] directory = components(logicalDirectory);
+			for (String pattern : positive) if (globCoversEveryPathBelow(pattern, directory)) return pattern;
+			return null;
+		}
+
+		/** Whether every descendant path is matched by a positive rule and no negated rule spares one of them. */
+		private boolean coversEveryPathBelow(String logicalDirectory) {
+			if (coveringRule(logicalDirectory) == null) return false;
+			String[] directory = components(logicalDirectory);
+			return negative.stream().noneMatch(pattern -> globCouldMatchBelow(pattern, directory));
+		}
+	}
+
+	private static String[] components(String logicalDirectory) {
+		return logicalDirectory.split("/", -1);
+	}
+
+	/**
+	 * Whether this glob can match any path strictly beneath {@code directory}. It over-approximates: any glob syntax
+	 * that does not fit the segment model (braces and character classes, which may contain a separator) answers yes, and
+	 * any {@code **} may span as many segments as it likes.
+	 */
+	private static boolean globCouldMatchBelow(String pattern, String[] directory) {
+		if (pattern.indexOf('{') >= 0 || pattern.indexOf('[') >= 0) return true;
+		String[] segments = pattern.split("/", -1);
+		int literal = 0;
+		while (literal < segments.length && !segments[literal].isEmpty() && !hasGlob(segments[literal])) literal++;
+		if (literal > 0) {
+			int shared = 0;
+			while (shared < literal && shared < directory.length && segments[shared].equals(directory[shared])) shared++;
+			if (shared < literal && shared < directory.length) return false;
+			// A rule that lives deeper than the directory can match inside it; one that merely starts here is decided below.
+			if (shared < literal) return true;
+		}
+		if (String.join("/", Arrays.copyOfRange(segments, literal, segments.length)).contains("**")) return true;
+		// Each remaining segment consumes exactly one path component, so a deeper path needs more segments than the directory has.
+		return segments.length >= directory.length + 1;
+	}
+
+	/** Whether this glob matches every path strictly beneath {@code directory}; only a whole-subtree wildcard promises that. */
+	private static boolean globCoversEveryPathBelow(String pattern, String[] directory) {
+		if (pattern.equals("**")) return true;
+		if (!pattern.endsWith("/**")) return false;
+		String root = pattern.substring(0, pattern.length() - 3);
+		if (root.isEmpty() || hasGlob(root)) return false;
+		String[] rootSegments = root.split("/", -1);
+		if (rootSegments.length > directory.length) return false;
+		for (int index = 0; index < rootSegments.length; index++) {
+			if (rootSegments[index].isEmpty() || !rootSegments[index].equals(directory[index])) return false;
+		}
+		return true;
+	}
+
+	private static boolean hasGlob(String component) {
+		return component.indexOf('*') >= 0 || component.indexOf('?') >= 0 || component.indexOf('[') >= 0 || component.indexOf('{') >= 0;
 	}
 
 	private static String sourceKey(String groupId, String logicalPath) {

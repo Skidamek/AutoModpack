@@ -5,7 +5,7 @@
 evaluationDependsOn(":core")
 
 plugins {
-	kotlin("jvm")
+	java
 	id("automodpack.loader")
 	id("automodpack.neoforge-toolchain")
 	id("net.neoforged.moddev")

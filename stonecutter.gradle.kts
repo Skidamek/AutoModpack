@@ -4,7 +4,6 @@ import java.util.Locale
 
 plugins {
 	id("dev.kikugie.stonecutter")
-	kotlin("jvm") apply false
 	id("net.fabricmc.fabric-loom-remap") apply false
 	id("net.fabricmc.fabric-loom") apply false
 	id("net.neoforged.moddev") apply false
@@ -380,17 +379,19 @@ tasks.register("checkNoBareGson") {
 	}
 }
 
-// Screens choose an action and render its result; client storage is reached only through InstalledModpackController.
+// Screens choose an action and render its result; client storage is reached only through InstalledModpackController,
+// TimelineController, or ClientPreferences, and those three are named one by one: every other UI file stays guarded.
 tasks.register("checkNoDirectClientStoreInUi") {
 	group = "verification"
-	description = "Fails when a UI file imports client storage instead of going through InstalledModpackController."
+	description = "Fails when a UI file imports client storage instead of going through the pack controller."
 	doLast {
 		val directStore = Regex("""^import\s+pl\.skidam\.automodpack_core\.update\.Client(?:Storage|\w*Store);""")
 		val wildcardStore = Regex("""^import\s+pl\.skidam\.automodpack_core\.(?:storage|update)\.\*""")
+		val storeOwners = setOf("InstalledModpackController.java", "TimelineController.java", "ClientPreferences.java")
 		val violations = mutableListOf<String>()
 		fileTree("src/main/java/pl/skidam/automodpack/client/ui") { include("**/*.java") }.visit {
 			if (isDirectory) return@visit
-			if (file.name == "InstalledModpackController.java") return@visit
+			if (file.name in storeOwners) return@visit
 			file.readLines().forEachIndexed { idx, line ->
 				if (wildcardStore.containsMatchIn(line) || directStore.containsMatchIn(line)) {
 					violations.add("$path:${idx + 1}: ${line.trim()}")

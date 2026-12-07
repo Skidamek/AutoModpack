@@ -43,7 +43,11 @@ public final class FetchCache {
 
 	private final Path directory;
 	private final Duration exchangeDeadline;
-	private final Map<String, CompletableFuture<byte[]>> inFlight = new ConcurrentHashMap<>();
+	// One in-flight fetch per URL carries the body and the value its winner already parsed, so waiters never re-parse it.
+	private final Map<String, CompletableFuture<Fetched>> inFlight = new ConcurrentHashMap<>();
+
+	/** A fetch winner: the bytes the cache keeps on disk and the parsed value every waiter shares. */
+	private record Fetched(byte[] body, Object parsed) {}
 
 	public FetchCache(Path directory) {
 		this(directory, HttpClientPool.EXCHANGE_DEADLINE);
@@ -67,8 +71,10 @@ public final class FetchCache {
 	 * The parsed body kept under the first URL: the disk copy while it is younger than {@link #MAX_AGE}, otherwise a
 	 * fetch that races every URL and stores the first body {@code parse} accepts, cancelling the rest. A fetch that
 	 * fails, or is still running after {@code wait}, resolves to the old copy, or null when there is none.
-	 * {@code parse} returns null, or throws, for a body it cannot use; the future never fails.
+	 * {@code parse} returns null, or throws, for a body it cannot use; the future never fails. Every waiter for a URL
+	 * shares the winner's parsed value, so a large feed is parsed once per fetch rather than once per caller.
 	 */
+	@SuppressWarnings("unchecked")
 	public <T> CompletableFuture<T> get(List<String> urls, Function<byte[], T> parse, Duration wait) {
 		Path file = file(urls.get(0));
 		if (file != null && isFresh(file)) {
@@ -76,21 +82,24 @@ public final class FetchCache {
 			if (stored != null) return CompletableFuture.completedFuture(stored);
 		}
 		String key = urls.get(0);
-		CompletableFuture<byte[]> created = new CompletableFuture<>();
-		CompletableFuture<byte[]> fetch = inFlight.putIfAbsent(key, created);
+		CompletableFuture<Fetched> created = new CompletableFuture<>();
+		CompletableFuture<Fetched> fetch = inFlight.putIfAbsent(key, created);
 		if (fetch == null) {
 			fetch = created;
 			FETCHES.execute(() -> {
-				byte[] body = null;
+				Fetched fetched = null;
 				try {
-					body = fetch(urls, parse, file);
+					fetched = fetch(urls, parse, file);
 				} finally {
 					inFlight.remove(key, created);
-					created.complete(body);
+					created.complete(fetched);
 				}
 			});
 		}
-		return fetch.copy().completeOnTimeout(null, wait.toMillis(), TimeUnit.MILLISECONDS).thenApplyAsync(body -> parseQuietly(body != null ? body : file == null ? null : read(file), parse), FETCHES);
+		return fetch.copy().completeOnTimeout(null, wait.toMillis(), TimeUnit.MILLISECONDS).thenApplyAsync(fetched -> {
+			if (fetched != null) return (T) fetched.parsed();
+			return parseQuietly(file == null ? null : read(file), parse);
+		}, FETCHES);
 	}
 
 	/** The body kept under {@code url} whatever its age, or null; a caller judges a fetched body against it. */
@@ -100,8 +109,8 @@ public final class FetchCache {
 	}
 
 	/** Races every URL and keeps the first body {@code parse} accepts; a rejected or failed answer never ends the race. */
-	private <T> byte[] fetch(List<String> urls, Function<byte[], T> parse, Path file) {
-		CompletableFuture<byte[]> winner = new CompletableFuture<>();
+	private <T> Fetched fetch(List<String> urls, Function<byte[], T> parse, Path file) {
+		CompletableFuture<Fetched> winner = new CompletableFuture<>();
 		List<String> failures = Collections.synchronizedList(new ArrayList<>());
 		AtomicInteger pending = new AtomicInteger(urls.size());
 		List<Future<?>> attempts = new ArrayList<>();
@@ -115,24 +124,25 @@ public final class FetchCache {
 				}
 			}));
 		}
-		byte[] body = winner.join();
+		Fetched fetched = winner.join();
 		attempts.forEach(attempt -> attempt.cancel(true));
-		if (body != null) {
-			store(file, body);
-			return body;
+		if (fetched != null) {
+			store(file, fetched.body());
+			return fetched;
 		}
 		LOGGER.warn("Could not refresh {}: {}; {}", urls.get(0), String.join(", ", failures), file != null && Files.isRegularFile(file) ? "keeping the cached copy" : "no cached copy");
 		return null;
 	}
 
-	/** One URL's answer: completes {@code winner} with an accepted body, otherwise names the failure. */
-	private <T> String attempt(String url, Function<byte[], T> parse, CompletableFuture<byte[]> winner) {
+	/** One URL's answer: completes {@code winner} with an accepted body and its parsed value, otherwise names the failure. */
+	private <T> String attempt(String url, Function<byte[], T> parse, CompletableFuture<Fetched> winner) {
 		try {
 			// Revocation data repairs itself: the blocklist must never be able to block the fetch that updates it.
 			HttpClientPool.Response response = HttpClientPool.requestForRevocationData(url, Map.of(), null, exchangeDeadline);
 			if (response.statusCode() < 200 || response.statusCode() >= 300) return "HTTP " + response.statusCode();
-			if (parseQuietly(response.body(), parse) == null) return "an unusable body";
-			winner.complete(response.body());
+			T parsed = parseQuietly(response.body(), parse);
+			if (parsed == null) return "an unusable body";
+			winner.complete(new Fetched(response.body(), parsed));
 			return null;
 		} catch (IOException | RuntimeException e) {
 			return e.toString();

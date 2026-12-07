@@ -9,6 +9,7 @@ import java.util.Base64;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import pl.skidam.automodpack_core.auth.SecretsStore.IssuedSecret;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.loader.LoaderServices;
 
@@ -17,9 +18,26 @@ public class Secrets {
 
 	public static final int BYTE_LENGTH = 32;
 
+	/**
+	 * The game side could not answer whether a player is authorized: a lagging tick thread, a stopping server, or a
+	 * rejected check. HTTP callers answer 503 so the client retries; treating it as a denial would make the failure
+	 * permanent for a player who is still whitelisted.
+	 */
+	public static final class AuthorizationUnavailableException extends RuntimeException {
+		public AuthorizationUnavailableException(String message, Throwable cause) {
+			super(message, cause);
+		}
+	}
+
+	// Shared: SecureRandom is thread-safe and self-seeding, so one instance serves every login instead of re-seeding per call.
+	private static final SecureRandom RANDOM = new SecureRandom();
+
 	public static class Secret { // unfortunately has to be a class instead of record because of older gson version in 1.18 mc
 		private String secret; // and these also can't be final
 		private Long timestamp;
+
+		/** Gson 2.8.9 needs the no-arg constructor; fields stay non-final. */
+		public Secret() {}
 
 		public Secret(String secret, Long timestamp) {
 			this.secret = secret;
@@ -43,7 +61,7 @@ public class Secrets {
 
 	public static Secret generateSecret() {
 		byte[] bytes = new byte[BYTE_LENGTH];
-		new SecureRandom().nextBytes(bytes);
+		RANDOM.nextBytes(bytes);
 		return new Secret(Base64.getUrlEncoder().withoutPadding().encodeToString(bytes), System.currentTimeMillis() / 1000);
 	}
 
@@ -67,17 +85,17 @@ public class Secrets {
 		String expected = ProvisioningSecretStore.get();
 		if (expected == null || expected.isBlank() || secretStr == null || secretStr.isBlank()) return false;
 		try {
-			return MessageDigest.isEqual(Base64.getUrlDecoder().decode(secretStr), Base64.getUrlDecoder().decode(expected));
+			byte[] presented = Base64.getUrlDecoder().decode(secretStr);
+			byte[] configured = Base64.getUrlDecoder().decode(expected);
+			// The length is stated, not implied: a short secret must not be compared byte-wise against a configured one.
+			if (presented.length != BYTE_LENGTH || configured.length != BYTE_LENGTH) return false;
+			return MessageDigest.isEqual(presented, configured);
 		} catch (IllegalArgumentException e) {
 			return false;
 		}
 	}
 
-	/**
-	 * No positive cache sits in front of the snapshot any more: a revoked or expired secret must stop working on the
-	 * next request, and the snapshot lookup itself is an in-memory hash with no disk IO or lock. The provisioning file
-	 * is only consulted when no issued secret matches, so the common path never stats it.
-	 */
+	/** No positive cache in front of the snapshot: a revoked or expired secret stops working on the next request. */
 	public static boolean isSecretValid(String secretStr, SocketAddress address) {
 		return validate(secretStr, address, true);
 	}

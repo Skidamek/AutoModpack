@@ -30,10 +30,10 @@ import pl.skidam.automodpack_loader_core_modlauncher.ModLauncherEarlyServiceBrid
  * {@code IDependencyLocator}s, loading whatever inner mods they provide.
  *
  * <p>
- * The ModLauncher-family machinery this shares with legacy Forge - facts, eligibility, the
- * child-layer build, the {@code ITransformationService} forwarding engine and the GAME-classloader
- * bridge - lives in {@link ModLauncherEarlyServiceBridge}. What stays here is fml4-only: its
- * neoforgespi replay, coremod forwarding and mod-file-reader splicing.
+ * The ModLauncher-family machinery this shares with legacy Forge - the shared bootstrap, facts,
+ * eligibility, the child-layer build, the {@code ITransformationService} forwarding engine and the
+ * GAME-classloader bridge - lives in {@link ModLauncherEarlyServiceBridge}. What stays here is
+ * fml4-only: its neoforgespi replay, coremod forwarding and mod-file-reader splicing.
  */
 public final class EarlyServiceLayer {
 	private static final Logger LOGGER = LogManager.getLogger(EarlyServiceLayer.class);
@@ -85,17 +85,6 @@ public final class EarlyServiceLayer {
 	}
 
 	/**
-	 * Whether this jar's early services can all be run from the active projection. It must declare at
-	 * its root at least one service we actively run in place (a {@code GraphicsBootstrapper}, a
-	 * candidate/dependency locator, an {@code IModFileReader}, or a coremod's {@code ICoreMod}) AND
-	 * ship no service outside {@link Fml4EarlyServiceGeneration#HANDLEABLE_SERVICES}. Anything else is
-	 * left for the copy-to-standard path rather than being half-loaded in place.
-	 */
-	public static boolean eligibleForInPlace(Path jar) {
-		return ModLauncherEarlyServiceBridge.eligibleForInPlace(jar, Fml4EarlyServiceGeneration.PROFILE);
-	}
-
-	/**
 	 * Whether the jar is itself a loadable mod - it declares a root {@code neoforge.mods.toml} - as
 	 * opposed to a thin outer jar whose real mod is nested or absent (e.g. Sodium's split jar, or
 	 * Sinytra Connector's locator jar). A coremod jar that IS a standalone mod is added to the GAME
@@ -104,22 +93,6 @@ public final class EarlyServiceLayer {
 	 */
 	public static boolean isStandaloneModFile(Path jar) {
 		return Boolean.TRUE.equals(ModLauncherEarlyServiceBridge.facts(jar, Fml4EarlyServiceGeneration.PROFILE).extra());
-	}
-
-	/**
-	 * Instantiates each in-place jar's declared {@code ITransformationService}(s), from the earlywindow
-	 * bootstrap phase (itself a {@code GraphicsBootstrapper.bootstrap()} callback). Does NOT call any
-	 * lifecycle method on them - {@link AutoModpackTransformationService}, a real, natively
-	 * ServiceLoader-discovered {@code ITransformationService} (see its class javadoc), drives
-	 * {@code onLoad}/{@code initialize}/{@code beginScanning}/{@code completeScan}/{@code transformers}
-	 * on these instances itself, forwarding each call at the exact moment ModLauncher's own {@code
-	 * TransformationServicesHandler} makes it - which is always correctly ordered relative to
-	 * everything else (window-provider assignment, other services' onLoad/initialize) because that
-	 * ordering is ModLauncher's own native invariant, not something we have to reconstruct by picking a
-	 * hook point ourselves.
-	 */
-	public static void instantiateTransformationServices() {
-		ModLauncherEarlyServiceBridge.instantiateTransformationServices(Fml4EarlyServiceGeneration.PROFILE);
 	}
 
 	/**
@@ -168,21 +141,12 @@ public final class EarlyServiceLayer {
 	}
 
 	/**
-	 * Points the GAME classloader at each in-place early-service jar's child SERVICE layer. The
-	 * mechanics and the per-jar skip decision live on {@link ModLauncherEarlyServiceBridge} and
-	 * {@link Fml4EarlyServiceGeneration#skipGameBridge(Path)}.
-	 */
-	public static void bridgeEarlyServicesToGameLayer() {
-		ModLauncherEarlyServiceBridge.bridgeEarlyServicesToGameLayer(Fml4EarlyServiceGeneration.PROFILE.skipGameBridge());
-	}
-
-	/**
 	 * Whether this jar ships a coremod ({@code ICoreMod}). Such a jar (e.g. Sinytra Connector)
 	 * runs its own mod discovery and its coremod transformers are collected by FML's
 	 * {@code transformers()} pass before the GAME layer exists, so they are forwarded from the
 	 * child SERVICE layer by {@link AutoModpackCoreMod}. A non-standalone coremod's outer classes
 	 * (which its own mixins live in) reach the GAME layer through {@link
-	 * #bridgeEarlyServicesToGameLayer()}, not a copy.
+	 * ModLauncherEarlyServiceBridge#bridgeEarlyServicesToGameLayer}, not a copy.
 	 */
 	public static boolean isCoremodJar(Path jar) {
 		return !ModLauncherEarlyServiceBridge.serviceImpls(jar, Fml4EarlyServiceGeneration.COREMOD_SERVICE, Fml4EarlyServiceGeneration.PROFILE).isEmpty();
@@ -198,9 +162,9 @@ public final class EarlyServiceLayer {
 	}
 
 	/**
-	 * Resolves every eligible jar into ONE shared child configuration/layer/classloader (via {@link
-	 * ModLauncherEarlyServiceBridge#buildChildLayers}), then fires the jars' own {@code
-	 * GraphicsBootstrapper}s on it.
+	 * The client-side bootstrap shared with legacy Forge (see {@link
+	 * ModLauncherEarlyServiceBridge#bootstrap}). This generation's extra step is firing the hosted
+	 * jars' own {@code GraphicsBootstrapper}s once their child SERVICE layer exists.
 	 *
 	 * <p>
 	 * Lives here rather than on {@link EarlyServiceBootstrapper} so the bootstrapper stays free of
@@ -209,9 +173,11 @@ public final class EarlyServiceLayer {
 	 * those classes do not exist on the flat-classloader generation - linking them there would crash
 	 * the launch. Only the fml4 generation ever executes into this class, so only it ever links it.
 	 */
-	static void bootstrapJars(List<Path> jars, ModuleLayer serviceLayer, String[] arguments) {
-		List<Path> registered = ModLauncherEarlyServiceBridge.buildChildLayers(jars, serviceLayer, Fml4EarlyServiceGeneration.PROFILE.childLoaderName());
+	static void bootstrap(String[] arguments) {
+		ModLauncherEarlyServiceBridge.bootstrap(Fml4EarlyServiceGeneration.PROFILE, registered -> fireGraphicsBootstrappers(registered, arguments));
+	}
 
+	private static void fireGraphicsBootstrappers(List<Path> registered, String[] arguments) {
 		for (Path jar : registered) {
 			for (String impl : serviceImpls(jar, Fml4EarlyServiceGeneration.GRAPHICS_BOOTSTRAPPER_SERVICE)) {
 				try {
