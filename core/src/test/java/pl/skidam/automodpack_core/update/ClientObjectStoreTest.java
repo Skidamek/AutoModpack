@@ -82,7 +82,7 @@ class ClientObjectStoreTest {
 		String orphan = store(storage, "orphan");
 		PackDocument record = TestPacks.document(manifest(referenced, bytes.length));
 		TestPacks.stageGeneration(storage, record);
-		storage.writeActiveState(record);
+		storage.writeActiveState(new ActivePointer(record, null));
 		ClientObjectStore.PruneResult result = ClientObjectStore.pruneUnreachableObjects(storage);
 		assertEquals(1, result.deletedObjectCount());
 		assertEquals("orphan".getBytes(StandardCharsets.UTF_8).length, result.deletedObjectBytes());
@@ -171,7 +171,7 @@ class ClientObjectStoreTest {
 		PackDocument active = TestPacks.document(manifest(FIRST_PACK, activeHash, activeBytes.length), historical.ownershipLedger(), TestPacks.CREATED.plusSeconds(1));
 		TestPacks.stageGeneration(storage, historical);
 		TestPacks.stageGeneration(storage, active);
-		storage.writeActiveState(active);
+		storage.writeActiveState(new ActivePointer(active, null));
 		ClientObjectStore.PruneResult result = ClientObjectStore.pruneUnreachableObjects(storage);
 		assertEquals(1, result.deletedObjectCount());
 		assertTrue(Files.exists(storage.objectFile(activeHash)));

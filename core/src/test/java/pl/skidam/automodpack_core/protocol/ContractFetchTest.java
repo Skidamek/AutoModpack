@@ -38,6 +38,7 @@ import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
+import pl.skidam.automodpack_core.update.ActivePointer;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -452,7 +453,7 @@ class ContractFetchTest {
 		assertTrue(first.successful(), () -> "first fetch failed: " + first.failure());
 		assertTrue(Files.exists(storage.historyHeadFile(MODPACK_ID)), "The fetched head document must land in the installed mirror");
 		assertEquals(new String(headBytes, StandardCharsets.UTF_8), Files.readString(storage.historyHeadFile(MODPACK_ID), StandardCharsets.UTF_8));
-		storage.writeActiveState(PackDocument.fromFields(head));
+		storage.writeActiveState(new ActivePointer(PackDocument.fromFields(head), null));
 		var second = ManifestFetcher.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID).get(20, TimeUnit.SECONDS);
 		assertTrue(second.successful(), () -> "second fetch failed: " + second.failure());
 		assertEquals(head.contentToken, second.content().contentToken);
@@ -475,7 +476,7 @@ class ContractFetchTest {
 			assertNotNull(first.transport(), "the fetched head keeps the transfer session that serves its objects");
 		}
 		assertTrue(Files.exists(storage.historyHeadFile(MODPACK_ID)));
-		storage.writeActiveState(PackDocument.fromFields(head));
+		storage.writeActiveState(new ActivePointer(PackDocument.fromFields(head), null));
 		int afterFirst = server.requests.size();
 		try (ModpackSync.Fetched second = sync.fetch(seeded, MODPACK_ID, false)) {
 			assertEquals(head.contentToken, second.fields().contentToken);
@@ -495,7 +496,7 @@ class ContractFetchTest {
 		ClientStorage storage = storage();
 		var first = ManifestFetcher.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID).get(20, TimeUnit.SECONDS);
 		assertTrue(first.successful(), () -> "first fetch failed: " + first.failure());
-		storage.writeActiveState(PackDocument.fromFields(head));
+		storage.writeActiveState(new ActivePointer(PackDocument.fromFields(head), null));
 		assertEquals("First", Journal.openComplete(storage.historyJournalFile(MODPACK_ID)).head().notes());
 		server.store.put("journal", journalBytes(head.contentToken, manifest, "Captioned later"));
 		var second = ManifestFetcher.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID).get(20, TimeUnit.SECONDS);
@@ -517,7 +518,7 @@ class ContractFetchTest {
 		var first = ManifestFetcher.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID).get(20, TimeUnit.SECONDS);
 		assertTrue(first.successful(), () -> "first fetch failed: " + first.failure());
 		assertTrue(Files.exists(storage.historyHeadFile(MODPACK_ID)), "the first fetch must install the vouching head mirror");
-		storage.writeActiveState(PackDocument.fromFields(head));
+		storage.writeActiveState(new ActivePointer(PackDocument.fromFields(head), null));
 		// The re-check vouches and pipelines the journal behind the head; the host close-frames every document, so the
 		// head's body ends at EOF and spends the lane - the pipelined journal response never parses. One fresh-lane
 		// retry must recover the re-check instead of failing the whole manifest fetch forever.
@@ -541,7 +542,7 @@ class ContractFetchTest {
 		ClientStorage storage = storage();
 		var first = ManifestFetcher.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID).get(20, TimeUnit.SECONDS);
 		assertTrue(first.successful(), () -> "first fetch failed: " + first.failure());
-		storage.writeActiveState(PackDocument.fromFields(head));
+		storage.writeActiveState(new ActivePointer(PackDocument.fromFields(head), null));
 		int afterFirst = server.requests.size();
 		var second = ManifestFetcher.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID).get(20, TimeUnit.SECONDS);
 		assertTrue(second.successful(), () -> "second fetch failed: " + second.failure());
@@ -561,7 +562,7 @@ class ContractFetchTest {
 		assertTrue(third.successful(), () -> "third fetch failed: " + third.failure());
 		assertEquals(new String(newHeadBytes, StandardCharsets.UTF_8), Files.readString(storage.historyHeadFile(MODPACK_ID)));
 		assertEquals(afterSecond + 2, server.requests.size(), "a changed generation must be served, not 304'd");
-		storage.writeActiveState(PackDocument.fromFields(newHead));
+		storage.writeActiveState(new ActivePointer(PackDocument.fromFields(newHead), null));
 		int afterThird = server.requests.size();
 		var fourth = ManifestFetcher.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID).get(20, TimeUnit.SECONDS);
 		assertTrue(fourth.successful(), () -> "fourth fetch failed: " + fourth.failure());

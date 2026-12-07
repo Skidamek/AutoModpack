@@ -536,7 +536,7 @@ public final class ClientGenerationStore {
 
 	private void forgetModpackLocked(String modpackId) throws IOException {
 		String normalizedModpackId = ModpackId.requireValid(modpackId);
-		if (Files.exists(storage.transactionFile(), LinkOption.NOFOLLOW_LINKS)) throw new IOException("Cannot forget a modpack while an update transaction is active");
+		UpdateCommit.requireNoTransactionPending(storage, "Cannot forget a modpack while an update transaction is active");
 		ClientStorageJsons.ClientGenerationStateFields activeState = storage.readActiveState();
 		if (activeState != null && normalizedModpackId.equals(activeState.modpackId)) throw new IOException("Cannot forget the active modpack");
 		RelayConsent.setRelayed(storage, normalizedModpackId, false);
@@ -592,7 +592,7 @@ public final class ClientGenerationStore {
 	}
 
 	private CompactionResult compactLocked() throws IOException {
-		if (Files.exists(storage.transactionFile(), LinkOption.NOFOLLOW_LINKS)) throw new IOException("Cannot compact client history while an update transaction is active: " + storage.transactionFile());
+		UpdateCommit.requireNoTransactionPending(storage, "Cannot compact client history while an update transaction is active: " + storage.transactionFile());
 		// Fetch caches can go, but a removed pack's mirror is the identity record its retained instance snapshots restore.
 		Set<String> archivedMirrors = pruneUnreferencedMirrorsLocked(Set.copyOf(mirroredPackIds()));
 		ExpectedSizes kept = new ExpectedSizes();
@@ -694,8 +694,8 @@ public final class ClientGenerationStore {
 			return false;
 		unprotectProjection();
 		InstanceTree.TrackedFile bundle = target.file(UpdatePlan.Root.GAME_DIR, "", ModpackPathPolicy.generatedBundlePath());
-		storage.writeActiveState(document, applied, true,
-				bundle == null ? null : new UpdatePlan.NestedCopy(ModpackPathPolicy.generatedBundlePath(), bundle.sha1(), bundle.size()));
+		storage.writeActiveState(new ActivePointer(document, applied, bundle == null ? null : new UpdatePlan.NestedCopy(ModpackPathPolicy.generatedBundlePath(), bundle.sha1(), bundle.size()),
+				ActivePointer.Detachment.DETACHED));
 		return true;
 	}
 

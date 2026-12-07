@@ -174,11 +174,7 @@ public final class OfflineRepair {
 		PlannedAgainst plannedAgainst = new PlannedAgainst(config, target.document().ownershipLedger().toFields());
 		String overlayDigest = storage.overlayDigest(target.manifest().modpackId());
 		UpdateTransaction transaction = UpdateTransaction.createRepair(plan, target, overlayDigest, plannedAgainst);
-		UpdateCommit.Outcome outcome = new UpdateCommit(storage, probe).run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null));
-		if (outcome instanceof UpdateCommit.Deferred deferred)
-			throw new UpdateDeferredException(deferred.transaction().transactionId, deferred.blockedPath(), deferred.message());
-		if (outcome instanceof UpdateCommit.ReplanRequired replan) throw new UpdateReplanRequiredException(replan.blockedPath(), replan.message());
-		if (!(outcome instanceof UpdateCommit.Applied)) throw new IOException("Repair transaction did not apply: " + outcome);
+		new UpdateCommit(storage, probe).run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null)).requireApplied();
 	}
 
 	private RepairWork buildRepair(Analysis current, Set<String> editableResetPaths, Set<String> unownedModPaths) throws IOException {
@@ -447,7 +443,7 @@ public final class OfflineRepair {
 	}
 
 	private void assertPinned(Request request) throws IOException {
-		if (Files.exists(storage.transactionFile(), LinkOption.NOFOLLOW_LINKS)) throw new IOException("Cannot repair while an update transaction is active");
+		UpdateCommit.requireNoTransactionPending(storage, "Cannot repair while an update transaction is active");
 		String modpackId = request.activeTarget().manifest().modpackId();
 		String contentToken = request.activeTarget().packTarget().contentToken();
 		ClientStorageJsons.ClientGenerationStateFields state = storage.readActiveState();

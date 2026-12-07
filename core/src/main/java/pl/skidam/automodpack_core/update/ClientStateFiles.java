@@ -284,45 +284,20 @@ public final class ClientStateFiles {
 		return state;
 	}
 
-	/** Publishes the pointer for what the client now runs, keeping the pack's current detachment. */
-	void writeActive(PackDocument document, SelectionIntent applied) throws IOException {
-		writeActive(document, applied, List.of());
-	}
-
-	/** Publishes the pointer with the generated bundle this generation runs, keeping the pack's current detachment. */
-	void writeActive(PackDocument document, SelectionIntent applied, List<UpdatePlan.NestedCopy> generatedCopies) throws IOException {
-		ClientStorageJsons.ClientGenerationStateFields state = activeBase(document);
-		state.selection = SelectionJsons.SelectionFields.from(Objects.requireNonNull(applied, "applied selection"));
-		setBundle(state, generatedCopies);
-		update(fields -> fields.active = state);
-	}
-
-	/** Publishes a generation with the detachment chosen by an explicit state transition. */
-	void writeActive(PackDocument document, SelectionIntent applied, boolean detached) throws IOException {
-		ClientStorageJsons.ClientGenerationStateFields state = activeBase(document);
-		state.detached = detached;
-		state.selection = SelectionJsons.SelectionFields.from(Objects.requireNonNull(applied, "applied selection"));
-		update(fields -> fields.active = state);
-	}
-
-	/** Publishes a restored generation with its detachment and the bundle its tree ran. */
-	void writeActive(PackDocument document, SelectionIntent applied, boolean detached, UpdatePlan.NestedCopy bundle) throws IOException {
-		ClientStorageJsons.ClientGenerationStateFields state = activeBase(document);
-		state.detached = detached;
-		state.selection = SelectionJsons.SelectionFields.from(Objects.requireNonNull(applied, "applied selection"));
-		setBundle(state, bundle == null ? List.of() : List.of(bundle));
-		update(fields -> fields.active = state);
-	}
-
-	private static void setBundle(ClientStorageJsons.ClientGenerationStateFields state, List<UpdatePlan.NestedCopy> copies) {
-		if (copies.size() > 1) throw new IllegalArgumentException("A generation holds at most one generated bundle");
-		if (copies.isEmpty()) {
-			state.bundleSha1 = "";
-			state.bundleSize = -1;
-			return;
+	/** Publishes the pointer. A KEEP detachment is read from the pointer being replaced inside the locked update, so a concurrent detach can never be lost. */
+	void writeActive(ActivePointer pointer) throws IOException {
+		ClientStorageJsons.ClientGenerationStateFields state = activeBase(pointer.document());
+		state.selection = pointer.applied() == null ? null : SelectionJsons.SelectionFields.from(pointer.applied());
+		if (pointer.bundle() != null) {
+			state.bundleSha1 = pointer.bundle().sha1();
+			state.bundleSize = pointer.bundle().size();
 		}
-		state.bundleSha1 = copies.get(0).sha1();
-		state.bundleSize = copies.get(0).size();
+		update(fields -> {
+			ClientStorageJsons.ClientGenerationStateFields replaced = fields.active;
+			state.detached = pointer.detachment() == ActivePointer.Detachment.DETACHED
+					|| replaced != null && replaced.modpackId.equals(state.modpackId) && replaced.detached;
+			fields.active = state;
+		});
 	}
 
 	/** Attaches a bundle a legacy record named to the pointer that already names the same generation. */
@@ -338,12 +313,6 @@ public final class ClientStateFiles {
 			active.bundleSha1 = hash;
 			active.bundleSize = bundleSize;
 		});
-	}
-
-	/** Stages a pointer with no recorded selection: the pre-split shape, whose applied answer falls back to the store. */
-	void writeActive(PackDocument document) throws IOException {
-		ClientStorageJsons.ClientGenerationStateFields state = activeBase(document);
-		update(fields -> fields.active = state);
 	}
 
 	void clearActive() throws IOException {
@@ -366,7 +335,7 @@ public final class ClientStateFiles {
 		});
 	}
 
-	private ClientStorageJsons.ClientGenerationStateFields activeBase(PackDocument document) throws IOException {
+	private static ClientStorageJsons.ClientGenerationStateFields activeBase(PackDocument document) {
 		Objects.requireNonNull(document, "installed document");
 		ClientStorageJsons.ClientGenerationStateFields state = new ClientStorageJsons.ClientGenerationStateFields();
 		state.modpackId = ModpackId.requireValid(document.manifest().modpackId());
@@ -375,7 +344,6 @@ public final class ClientStateFiles {
 		state.manifest = document.manifest().toFields();
 		state.manifestSha1 = document.policySha1();
 		state.createdAt = document.createdAt().toString();
-		state.detached = currentDetachmentFor(state.modpackId);
 		return state;
 	}
 
@@ -395,15 +363,6 @@ public final class ClientStateFiles {
 		copy.bundleSize = state.bundleSize;
 		copy.detached = state.detached;
 		return copy;
-	}
-
-	/**
-	 * The persistent detachment flag of the active pack: commits republish the same pack's sovereignty, so only an
-	 * explicit attach or a cleared state may end it. An unreadable pointer fails the write instead of clearing the flag.
-	 */
-	private boolean currentDetachmentFor(String modpackId) throws IOException {
-		ClientStorageJsons.ClientGenerationStateFields current = readActive();
-		return current != null && current.modpackId.equals(modpackId) && current.detached;
 	}
 
 	/** Lenient read for rebuildable guards/indexes: missing or corrupt content reads as empty. */

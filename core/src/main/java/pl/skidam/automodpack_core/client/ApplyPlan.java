@@ -105,7 +105,8 @@ final class ApplyPlan {
 				launcherVersionKnown);
 		return new PreparedPlan(plan, observed.files(),
 				UnownedLocalMods.of(storage, observed.installed(), observed.files(), plan, observed.mods().standardMods(), storage.clientConfig().current()), observed.overlay().digest(),
-				new PlannedAgainst(observed.expectedConfig(), observed.installed() == null ? null : observed.installed().ownershipLedger), observed.installed(), observed.logicalConfig());
+				new PlannedAgainst(observed.expectedConfig(), observed.installed() == null ? null : observed.installed().ownershipLedger, observed.pending().transactionId()), observed.installed(),
+				observed.logicalConfig());
 	}
 
 	Removal prepareRemoval() throws Exception {
@@ -116,8 +117,8 @@ final class ApplyPlan {
 		requireFileSlots(plan);
 		plan = withSwitchConsequences(plan, null, reconciled.pending(), reconciled.installed(), reconciled.logicalConfig().syncVersions, PrismMeta::isVersionResolvable);
 		SelectionIntent prior = new ClientGenerationStore(storage).appliedSelection(reconciled.installed().modpackId).orElse(null);
-		return new Removal(plan, reconciled.installed(), prior, reconciled.plannedConfig(), new PlannedAgainst(reconciled.expectedConfig(), reconciled.installed().ownershipLedger),
-				removalSelection(reconciled.installed(), prior));
+		return new Removal(plan, reconciled.installed(), prior, reconciled.plannedConfig(),
+				new PlannedAgainst(reconciled.expectedConfig(), reconciled.installed().ownershipLedger, reconciled.pending().transactionId()), removalSelection(reconciled.installed(), prior));
 	}
 
 	/**

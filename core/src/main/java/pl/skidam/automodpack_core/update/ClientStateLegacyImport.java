@@ -1,6 +1,7 @@
 package pl.skidam.automodpack_core.update;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
@@ -35,6 +36,58 @@ final class ClientStateLegacyImport {
 	private static final Logger LOGGER = LogManager.getLogger(ClientStateLegacyImport.class);
 
 	private ClientStateLegacyImport() {}
+
+	/**
+	 * rc.1-rc.7 kept a second repair journal at client/repair.json. Repair is idempotent from analysis now, so the file is
+	 * only stale intent: recover the bytes it archived, say so loudly, and remove it. Runs before the open publishes this
+	 * instance's ownership receipt, because that receipt no longer pins the bytes the rc receipt pinned.
+	 */
+	static void repairJournal(ClientStorage storage) throws IOException {
+		Path legacy = storage.gameDirectory().resolve(StoragePaths.CLIENT_REPAIR_FILE).normalize();
+		if (!Files.exists(legacy, LinkOption.NOFOLLOW_LINKS)) return;
+		LOGGER.warn("Discarding the legacy offline repair journal {}; repair is now a normal update transaction and can be re-run from the installed-pack screen", legacy);
+		keepLegacyArchivedBytes(storage, legacy);
+		Files.deleteIfExists(legacy);
+	}
+
+	/**
+	 * rc.7 could crash after deleting a source file but before deleting its journal, and its GC root is gone now. Recover
+	 * any journaled bytes the live tree no longer holds and the store still matches, so deleting the journal loses
+	 * nothing the player could have kept.
+	 */
+	private static void keepLegacyArchivedBytes(ClientStorage storage, Path legacy) {
+		Map<?, ?> journal;
+		try {
+			journal = ConfigTools.GSON.fromJson(Files.readString(legacy, StandardCharsets.UTF_8), Map.class);
+		} catch (IOException | RuntimeException e) {
+			LOGGER.warn("Cannot read the legacy repair journal; its archived bytes stay where the store keeps them", e);
+			return;
+		}
+		if (journal == null) return;
+		keepLegacyRows(storage, journal.get("unownedMods"), "objectHash", "size", false);
+		keepLegacyRows(storage, journal.get("editableResets"), "currentHash", "currentSize", true);
+	}
+
+	private static void keepLegacyRows(ClientStorage storage, Object rows, String hashKey, String sizeKey, boolean editable) {
+		if (!(rows instanceof List<?> list)) return;
+		for (Object row : list) {
+			if (!(row instanceof Map<?, ?> fields)) continue;
+			try {
+				if (editable && Boolean.TRUE.equals(fields.get("absent"))) continue;
+				if (!(fields.get("logicalPath") instanceof String logicalPath) || !(fields.get(hashKey) instanceof String hash) || !(fields.get(sizeKey) instanceof Number size))
+					continue;
+				long bytes = size.longValue();
+				Path live = storage.gamePath(logicalPath);
+				Path object = storage.objectFile(hash);
+				if (!FileIntegrity.matchesSize(object, bytes)) continue;
+				boolean liveStillHoldsIt = editable ? FileIntegrity.matches(live, bytes, hash, null) : Files.exists(live, LinkOption.NOFOLLOW_LINKS);
+				if (liveStillHoldsIt) continue;
+				RecoveredFiles.keepFile(storage, object, logicalPath, hash, bytes);
+			} catch (IOException | RuntimeException e) {
+				LOGGER.warn("Cannot recover a file the legacy repair journal archived", e);
+			}
+		}
+	}
 
 	static void state(ClientStateFiles files, ClientStorage storage) throws IOException {
 		Path gameDir = storage.gameDirectory();

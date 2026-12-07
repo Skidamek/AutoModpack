@@ -153,7 +153,8 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		for (int action = 1; action <= actions; action++) {
 			ServerGeneration next = generation(storage, current, action, action == 1 ? action : 1);
 			UpdatePlan plan = stackedPlan(storage, current, next);
-			UpdateCommit.Outcome outcome = inGame.run(new UpdateCommit.Fresh(() -> built(storage, plan, next.target), null));
+			String supersedes = UpdateTestFixtures.pendingId(storage);
+			UpdateCommit.Outcome outcome = inGame.run(new UpdateCommit.Fresh(() -> built(storage, plan, next.target), supersedes, null));
 			assertInstanceOf(UpdateCommit.Deferred.class, outcome, String.valueOf(outcome));
 			assertArrayEquals(bytes(MANAGED, 0), Files.readAllBytes(storage.gamePath(MANAGED)));
 			assertArrayEquals(bytes(MOD, 0), Files.readAllBytes(storage.activePath(MOD)));
@@ -207,8 +208,9 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 				.run(new UpdateCommit.Fresh(() -> built(storage, firstPlan, first.target), null)));
 		ServerGeneration second = generation(storage, first, 2, 2);
 		UpdatePlan secondPlan = stackedPlan(storage, first, second);
+		String supersedes = UpdateTestFixtures.pendingId(storage);
 		assertInstanceOf(UpdateCommit.Deferred.class, HeldFiles.inGame(storage, path -> path.equals(storage.gamePath(MANAGED)))
-				.run(new UpdateCommit.Fresh(() -> built(storage, secondPlan, second.target), null)));
+				.run(new UpdateCommit.Fresh(() -> built(storage, secondPlan, second.target), supersedes, null)));
 		assertArrayEquals(bytes(MOD, 0), Files.readAllBytes(storage.activePath(MOD)));
 		assertInstanceOf(UpdateCommit.Applied.class, commits(storage).run(new UpdateCommit.Recover(null)));
 		assertArrayEquals(bytes(MOD, 2), Files.readAllBytes(storage.activePath(MOD)));
@@ -216,6 +218,27 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		assertArrayEquals(bytes(MANAGED, 2), Files.readAllBytes(storage.gamePath(MANAGED)));
 		assertEquals(second.target.packTarget().contentToken(), storage.readActiveState().contentToken);
 		assertNull(ProjectionAvailability.stateStanding(storage.gameDirectory()).reason());
+	}
+
+	@Test
+	void aFreshCommitThatDoesNotNameThePendingTransactionLeavesItsJournalAlone() throws Exception {
+		ClientStorage storage = storage();
+		ServerGeneration installed = install(storage, 0);
+		ServerGeneration first = generation(storage, installed, 1, 1);
+		UpdatePlan firstPlan = stackedPlan(storage, installed, first);
+		assertInstanceOf(UpdateCommit.Deferred.class, HeldFiles.inGame(storage, path -> path.equals(storage.gamePath(MANAGED)))
+				.run(new UpdateCommit.Fresh(() -> built(storage, firstPlan, first.target), null)));
+		byte[] journalBefore = Files.readAllBytes(storage.transactionFile());
+		ServerGeneration second = generation(storage, first, 2, 2);
+		UpdatePlan secondPlan = stackedPlan(storage, first, second);
+		UpdateCommit.Outcome stale = commits(storage).run(new UpdateCommit.Fresh(() -> built(storage, secondPlan, second.target), null, cause -> {
+			throw new AssertionError("a pending refusal never rebuilds");
+		}));
+		assertInstanceOf(UpdateCommit.ReplanRequired.class, stale);
+		assertEquals(UpdateCommit.PENDING_TRANSACTION, ((UpdateCommit.ReplanRequired) stale).operation());
+		assertArrayEquals(journalBefore, Files.readAllBytes(storage.transactionFile()));
+		assertInstanceOf(UpdateCommit.Applied.class, commits(storage).run(new UpdateCommit.Recover(null)));
+		assertArrayEquals(bytes(MANAGED, 1), Files.readAllBytes(storage.gamePath(MANAGED)));
 	}
 
 	@Test

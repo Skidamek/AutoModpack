@@ -35,7 +35,6 @@ import pl.skidam.automodpack_core.update.ClientStorageJsons;
 import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.UpdateCommit;
-import pl.skidam.automodpack_core.update.UpdateDeferredException;
 import pl.skidam.automodpack_core.update.UpdatePlan;
 import pl.skidam.automodpack_core.update.UpdatePreview;
 import pl.skidam.automodpack_core.update.UpdateReplanRequiredException;
@@ -305,7 +304,10 @@ public final class ModpackApply implements AutoCloseable {
 		recordChangelogs(plan, plan.update);
 		storage.selections().put(modpackId, target.selection().intent());
 		UpdatePlan committed = storage.clientConfig().critical(writer -> {
-			UpdatePlan applied = new UpdateCommit(storage).commit(() -> commitPlanObjects(plan, plan.update), cause -> commitPlanObjects(plan, replan(plan, cause)));
+			UpdatePlan applied = new UpdateCommit(storage)
+					.run(new UpdateCommit.Fresh(() -> commitPlanObjects(plan, plan.update), plan.update.plannedAgainst().supersedes(),
+							cause -> commitPlanObjects(plan, replan(plan, cause))))
+					.requireApplied().transaction().plan();
 			writer.land(applied.plannedClientConfig());
 			return applied;
 		});
@@ -341,13 +343,12 @@ public final class ModpackApply implements AutoCloseable {
 		UpdatePreview appliedPreview = removalPreview(plan);
 		UpdateCommit.Outcome outcome = storage.clientConfig().critical(writer -> {
 			UpdateCommit.Outcome result = new UpdateCommit(storage)
-					.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(ApplyPlan.transactionOf(plan.removal, remove, storage.overlayDigest(modpackId))), null));
+					.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(ApplyPlan.transactionOf(plan.removal, remove, storage.overlayDigest(modpackId))),
+							plan.removal.plannedAgainst().supersedes(), null));
 			writer.land(plan.removal.plannedConfig());
 			return result;
 		});
-		if (outcome instanceof UpdateCommit.ReplanRequired replan) throw new UpdateReplanRequiredException(replan.blockedPath(), replan.message());
-		if (outcome instanceof UpdateCommit.Deferred deferred) throw new UpdateDeferredException(deferred.transaction().transactionId, deferred.blockedPath(), deferred.message());
-		if (!(outcome instanceof UpdateCommit.Applied)) throw new IOException(remove ? "Modpack removal did not complete" : "Modpack deactivation did not complete");
+		outcome.requireApplied();
 		prune("The modpack was " + (remove ? "removed" : "deactivated") + ", but automatic storage pruning failed");
 		plan.changelogs.replaceWith(appliedPreview);
 		LaunchApplyState.recordStandardModsFingerprint(storage);

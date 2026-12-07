@@ -66,7 +66,6 @@ public final class ClientGenerationInventory {
 
 		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
 		PendingUpdateView pending = PendingUpdateView.observe(storage);
-		boolean repairPending = Files.exists(storage.repairJournalFile(), LinkOption.NOFOLLOW_LINKS);
 		ModpackJsons.ModpackContentFields committed = null;
 		if (active != null) {
 			try {
@@ -87,7 +86,7 @@ public final class ClientGenerationInventory {
 		ClientGenerationDiff.ObjectCensus objects = census(storage, targetItems, installedItems, ClientGenerationDiff.Baseline.EMPTY, drift, pending);
 		return new ClientGenerationDiff.Result(ClientGenerationDiff.Verdict.CURRENT, targetFields, installed, active, expectedConfig, logicalConfig, plannedConfig, pending,
 				new LinkedHashMap<>(), Map.of(), targetItems, installedItems, drift, objects, ClientGenerationDiff.ModCensus.EMPTY, null, null, null, null,
-				ClientGenerationDiff.Baseline.EMPTY, repairPending, false);
+				ClientGenerationDiff.Baseline.EMPTY, false);
 	}
 
 	private static ClientGenerationDiff.Result observe(ClientStorage storage, SelectedModpackTarget selectedTarget, ClientConfigJsons.ClientConfigFieldsV3 currentConfig) throws IOException {
@@ -99,7 +98,6 @@ public final class ClientGenerationInventory {
 
 		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
 		PendingUpdateView pending = PendingUpdateView.observe(storage);
-		boolean repairPending = Files.exists(storage.repairJournalFile(), LinkOption.NOFOLLOW_LINKS);
 		ModpackJsons.ModpackContentFields committed = active == null ? null : committed(storage, active);
 		ModpackJsons.ModpackContentFields target = selectedTarget == null ? null : selectedTarget.flatTarget();
 		ModpackJsons.ModpackContentFields installed = pending.installed(committed);
@@ -182,7 +180,7 @@ public final class ClientGenerationInventory {
 		}
 
 		return new ClientGenerationDiff.Result(ClientGenerationDiff.Verdict.CURRENT, target, installed, active, expectedConfig, logicalConfig, plannedConfig, pending, files,
-				Map.of(), targetItems, installedItems, drift, objects, mods, overlay, installedOverlay, previousCopies, selection, baseline, repairPending, false);
+				Map.of(), targetItems, installedItems, drift, objects, mods, overlay, installedOverlay, previousCopies, selection, baseline, false);
 	}
 
 	private static ModpackJsons.ModpackContentFields committed(ClientStorage storage, ClientStorageJsons.ClientGenerationStateFields active) throws IOException {

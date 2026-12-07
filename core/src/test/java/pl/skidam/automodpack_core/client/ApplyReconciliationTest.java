@@ -31,6 +31,7 @@ import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
+import pl.skidam.automodpack_core.update.ActivePointer;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationInventory;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
@@ -139,7 +140,7 @@ class ApplyReconciliationTest {
 		TestPacks.stageGeneration(storage, document);
 		SelectedModpackTarget target = SelectedModpackTarget.prepare(document, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
 		storage.selections().put(document.manifest().modpackId(), target.selection().intent());
-		storage.writeActiveState(document);
+		storage.writeActiveState(new ActivePointer(document, null));
 		return target;
 	}
 

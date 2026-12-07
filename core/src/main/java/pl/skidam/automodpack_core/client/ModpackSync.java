@@ -370,7 +370,7 @@ public final class ModpackSync {
 		boolean configChanged = !Objects.equals(observed.plannedConfig(), observed.logicalConfig());
 		boolean projectionChanged = observed.verdict() == ClientGenerationDiff.Verdict.UPDATE && observed.projectionChanged();
 		boolean needsWork = projectionChanged || identityChanged || configChanged;
-		boolean silent = ApplyPolicy.silentCorrection(needsWork, projectionChanged, contentChanged, configChanged, observed.pending().pending() != null, observed.repairPending());
+		boolean silent = ApplyPolicy.silentCorrection(needsWork, projectionChanged, contentChanged, configChanged, observed.pending().pending() != null);
 		return new Verdict(needsWork, false, false, silent);
 	}
 }

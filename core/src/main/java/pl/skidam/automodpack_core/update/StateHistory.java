@@ -116,7 +116,7 @@ public final class StateHistory {
 			for (Snapshot snapshot : entries) extra.addAll(snapshot.tree().keys());
 			InstanceTree live = InstanceTree.observe(storage, extra);
 			Map<String, Set<String>> packVersions = packVersions(storage);
-			boolean updatePending = Files.exists(storage.transactionFile(), LinkOption.NOFOLLOW_LINKS);
+			boolean updatePending = UpdateCommit.transactionPending(storage);
 			ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
 			// Exactly one entry is Current: the newest one whose tree still matches the running instance.
 			int current = -1;
@@ -315,10 +315,10 @@ public final class StateHistory {
 	}
 
 	public static CheckoutResult checkout(ClientStorage storage, long seq) throws IOException {
-		requireNoPendingUpdate(storage);
-		UpdatePlan committed = new UpdateCommit(storage).commit(
-				() -> UpdateCommit.Built.of(buildRestoreTransaction(storage, seq)),
-				cause -> UpdateCommit.Built.of(buildRestoreTransaction(storage, seq)));
+		UpdatePlan committed = new UpdateCommit(storage)
+				.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(buildRestoreTransaction(storage, seq)),
+						cause -> UpdateCommit.Built.of(buildRestoreTransaction(storage, seq))))
+				.requireApplied().transaction().plan();
 		Set<String> changedPaths = new HashSet<>();
 		for (ChangeSet.Change change : committed.consequences().changes()) changedPaths.add(change.logicalPath());
 		return new CheckoutResult(committed.consequences(), RestartPolicy.inGame(committed.restartReasons(), changedPaths));
@@ -326,8 +326,6 @@ public final class StateHistory {
 
 	public static UpdateTransaction buildRestoreTransaction(ClientStorage storage, long seq) throws IOException {
 		return ClientStorageMutation.run(storage, () -> {
-			if (Files.exists(storage.repairJournalFile(), LinkOption.NOFOLLOW_LINKS))
-				throw new IOException("An offline repair is pending; finish or discard it before restoring a timeline snapshot");
 			FileCache cache = storage.identity().files;
 			Snapshot snapshot = ClientStateJournal.open(storage).require(seq);
 			InstanceTree target = snapshot.tree();
@@ -364,7 +362,7 @@ public final class StateHistory {
 
 	public static void forgetOlderThan(ClientStorage storage, long seq) throws IOException {
 		ClientStorageMutation.run(storage, () -> {
-			requireNoPendingUpdate(storage);
+			UpdateCommit.requireNoTransactionPending(storage, "A modpack update is still pending; finish it or restart the game before changing the instance timeline");
 			ClientStateJournal journal = ClientStateJournal.open(storage);
 			forgetOlderThanLocked(storage, journal, journal.entries(), seq);
 			ClientObjectStore.pruneUnreachableObjects(storage);
@@ -387,7 +385,7 @@ public final class StateHistory {
 		Objects.requireNonNull(maxAge, "maxAge");
 		Objects.requireNonNull(now, "now");
 		return ClientStorageMutation.run(storage, () -> {
-			if (Files.exists(storage.transactionFile(), LinkOption.NOFOLLOW_LINKS))
+			if (UpdateCommit.transactionPending(storage))
 				return new AutoPruneResult(0, null);
 			ClientStateJournal journal = ClientStateJournal.open(storage);
 			List<Snapshot> entries = journal.entries();
@@ -424,7 +422,7 @@ public final class StateHistory {
 
 	public static Path restoreFile(ClientStorage storage, long seq, Root root, String path) throws IOException {
 		return ClientStorageMutation.run(storage, () -> {
-			requireNoPendingUpdate(storage);
+			UpdateCommit.requireNoTransactionPending(storage, "A modpack update is still pending; finish it or restart the game before changing the instance timeline");
 			FileCache cache = storage.identity().files;
 			Snapshot snapshot = ClientStateJournal.open(storage).require(seq);
 			InstanceTree tree = snapshot.tree();
@@ -526,11 +524,6 @@ public final class StateHistory {
 				VerifiedFileTransfer.Protection.MUTABLE).cache(cache));
 		FileTrees.requireNoSymbolicLinkDescendants(constrainedRoot, destination, "restore destination", FileTrees.RootTrust.PLAYER_CONFIGURED, trustedRedirects);
 		if (!FileIntegrity.matchesNamed(destination, size, hash, cache)) throw new IOException("Restored file failed verification: " + destination);
-	}
-
-	private static void requireNoPendingUpdate(ClientStorage storage) throws IOException {
-		if (Files.exists(storage.transactionFile(), LinkOption.NOFOLLOW_LINKS))
-			throw new IOException("A modpack update is still pending; finish it or restart the game before changing the instance timeline");
 	}
 
 	/** Pins the tree's hashes in this instance's ownership receipt first, so another instance's collection cannot delete a blob between its copy and the timeline append. */

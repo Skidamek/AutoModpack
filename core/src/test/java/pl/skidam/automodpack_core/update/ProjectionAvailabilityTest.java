@@ -44,7 +44,7 @@ class ProjectionAvailabilityTest {
 		Path mods = storage.activePath("mods");
 		Files.createDirectories(mods);
 		Files.writeString(mods.resolve("restored.jar"), "jar", StandardCharsets.UTF_8);
-		storage.writeActiveState(TestPacks.document(TestPacks.manifest("pack", "config/pack.txt", "pack-file")));
+		storage.writeActiveState(new ActivePointer(TestPacks.document(TestPacks.manifest("pack", "config/pack.txt", "pack-file")), null));
 		assertEquals(mods.toAbsolutePath().normalize(), ProjectionAvailability.loadableModsDirectory(storage.gameDirectory()).toAbsolutePath().normalize());
 		assertNull(ProjectionAvailability.loadRefusal(storage).reason());
 	}
@@ -55,7 +55,7 @@ class ProjectionAvailabilityTest {
 		byte[] oldBytes = "old".getBytes(StandardCharsets.UTF_8);
 		String oldHash = UpdateTestFixtures.store(storage, oldBytes);
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/old.jar", "mod", false, oldHash, oldBytes.length);
-		storage.writeActiveState(target.document(), target.selection().intent());
+		storage.writeActiveState(new ActivePointer(target.document(), target.selection().intent()));
 		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
 			assertTrue(new StagedProjection(storage, cache, null).stage(ProjectionTestFixtures.rows(storage, Map.of("mods/old.jar", "old")), StagedProjection.Hooks.NONE).flipped());
 			assertFalse(new StagedProjection(storage, cache, null).stage(ProjectionTestFixtures.rows(storage, Map.of("mods/new.jar", "new bytes")), new StagedProjection.Hooks() {
@@ -76,7 +76,7 @@ class ProjectionAvailabilityTest {
 	@Test
 	void theScanDecisionLivesForTheProcessUntilForget() throws Exception {
 		ClientStorage storage = gateStorage();
-		storage.writeActiveState(TestPacks.document(TestPacks.manifest("pack", "config/pack.txt", "pack-file")));
+		storage.writeActiveState(new ActivePointer(TestPacks.document(TestPacks.manifest("pack", "config/pack.txt", "pack-file")), null));
 		Files.createDirectories(storage.activePath("mods"));
 		assertNotNull(ProjectionAvailability.loadableModsDirectory(storage.gameDirectory()));
 		ProjectionAvailability.Scan scan = ProjectionAvailability.scan(storage.gameDirectory());
@@ -92,7 +92,7 @@ class ProjectionAvailabilityTest {
 		byte[] oldBytes = "old".getBytes(StandardCharsets.UTF_8);
 		String oldHash = UpdateTestFixtures.store(storage, oldBytes);
 		SelectedModpackTarget installed = UpdateTestFixtures.target(storage, "mods/old.jar", "mod", false, oldHash, oldBytes.length);
-		storage.writeActiveState(installed.document(), installed.selection().intent());
+		storage.writeActiveState(new ActivePointer(installed.document(), installed.selection().intent()));
 		Files.createDirectories(storage.activePath("mods"));
 		Files.writeString(storage.activePath("mods/old.jar"), "old", StandardCharsets.UTF_8);
 		assertNotNull(ProjectionAvailability.loadableModsDirectory(storage.gameDirectory()));
@@ -100,7 +100,7 @@ class ProjectionAvailabilityTest {
 		byte[] newBytes = "new".getBytes(StandardCharsets.UTF_8);
 		String newHash = UpdateTestFixtures.store(storage, newBytes);
 		SelectedModpackTarget next = CommitCrashFixtures.nextTarget(storage, installed, "mods/new.jar", newHash, newBytes.length, Instant.parse("2026-01-02T00:00:00Z"));
-		storage.writeActiveState(next.document(), next.selection().intent());
+		storage.writeActiveState(new ActivePointer(next.document(), next.selection().intent()));
 		assertTrue(ProjectionAvailability.mustRelaunch(storage));
 		ProjectionAvailability.forget(storage.gameDirectory());
 		assertFalse(ProjectionAvailability.mustRelaunch(storage));
@@ -114,7 +114,7 @@ class ProjectionAvailabilityTest {
 		Files.writeString(mods.resolve("restored.jar"), "jar", StandardCharsets.UTF_8);
 		assertNull(ProjectionAvailability.loadableModsDirectory(storage.gameDirectory()));
 		ProjectionAvailability.Scan refused = ProjectionAvailability.scan(storage.gameDirectory());
-		storage.writeActiveState(TestPacks.document(TestPacks.manifest("pack", "config/pack.txt", "pack-file")));
+		storage.writeActiveState(new ActivePointer(TestPacks.document(TestPacks.manifest("pack", "config/pack.txt", "pack-file")), null));
 		assertTrue(ProjectionAvailability.mustRelaunch(storage, refused));
 		// The decision is per boot: once this boot relaunches, the next boot decides from the adopted tree instead.
 		ProjectionAvailability.forget(storage.gameDirectory());

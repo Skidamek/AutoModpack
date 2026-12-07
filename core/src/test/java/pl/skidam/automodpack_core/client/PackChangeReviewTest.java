@@ -25,6 +25,7 @@ import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
+import pl.skidam.automodpack_core.update.ActivePointer;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
@@ -57,7 +58,7 @@ class PackChangeReviewTest {
 		PackDocument installed = TestPacks.document(TestPacks.manifest("installed", "config/installed.txt", "installed"));
 		storeContent(client.storage, "installed");
 		TestPacks.stageGeneration(client.storage, installed);
-		client.storage.writeActiveState(installed);
+		client.storage.writeActiveState(new ActivePointer(installed, null));
 		client.storage.selections().put(installed.manifest().modpackId(), SelectionIntent.ofEnabled(Set.of("main")));
 
 		GroupManifest replacementManifest = pack("def5678", "config/replacement.txt", "replacement");

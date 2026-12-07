@@ -124,7 +124,7 @@ public final class ClientObjectStore {
 
 	/**
 	 * Publishes a conservative durable receipt before or after client state changes. One call sweeps every
-	 * journal-mirror entry, overlay, generated copy, instance timeline tree, pending transaction, and repair state.
+	 * journal-mirror entry, overlay, generated copy, instance timeline tree, pending transaction.
 	 * Measured ~100ms warm for a 200-generation mirror plus a 200-snapshot timeline of a 50-file pack
 	 * (649 hashes; {@code ClientObjectStoreTest.referenceSweepStaysCheapOnATwoHundredEntryJournal}). Callers
 	 * publish at phase transitions, not per file. Timeline pins grow until the player uses Forget older than

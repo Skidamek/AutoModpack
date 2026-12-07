@@ -16,16 +16,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
-import org.apache.logging.log4j.Level;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.core.LogEvent;
-import org.apache.logging.log4j.core.Logger;
-import org.apache.logging.log4j.core.LoggerContext;
-import org.apache.logging.log4j.core.appender.AbstractAppender;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -53,7 +46,6 @@ import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
 import pl.skidam.automodpack_core.update.PlanRows;
 import pl.skidam.automodpack_core.update.PlannedAgainst;
-import pl.skidam.automodpack_core.update.RecoveredFiles;
 import pl.skidam.automodpack_core.update.SelfUpdateSwap;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateJournal;
@@ -88,44 +80,6 @@ class BootSelfUpdateTest {
 		assertFalse(decision.trustedBootstrapApply());
 		assertFalse(decision.bootAsIs());
 		assertFalse(Files.exists(guardFile));
-	}
-
-	@Test
-	void legacyRc7RepairJournalIsDiscardedLoudlyOnBoot() throws Exception {
-		ClientStorage storage = TestDataRoot.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
-		Path legacy = storage.repairJournalFile();
-		Files.createDirectories(legacy.getParent());
-		Files.writeString(legacy, "{\"schemaVersion\":1,\"modpackId\":\"abc1234\",\"contentToken\":\"" + HashUtils.sha1("rc7".getBytes(StandardCharsets.UTF_8))
-				+ "\",\"selectionDigest\":\"" + HashUtils.sha1("selection".getBytes(StandardCharsets.UTF_8))
-				+ "\",\"editableResets\":[],\"unownedMods\":[]}", StandardCharsets.UTF_8);
-		try (LogCapture capture = LogCapture.attach(BootRecovery.class)) {
-			new BootRecovery(storage, TestEnvironment.noopLoader()).recover();
-			assertFalse(Files.exists(legacy), "the second repair journal is stale intent now");
-			assertTrue(capture.messages().stream().anyMatch(message -> message.contains("legacy offline repair journal")),
-					() -> "boot did not say why it deleted the rc.7 journal: " + capture.messages());
-		}
-	}
-
-	@Test
-	void legacyRc7RepairJournalRecoversArchivedBytesBeforeItIsDiscarded() throws Exception {
-		ClientStorage storage = TestDataRoot.open(temporaryDirectory.resolve("recover-game"), temporaryDirectory.resolve("recover-data"));
-		byte[] bytes = "archived player mod".getBytes(StandardCharsets.UTF_8);
-		String hash = HashUtils.sha1(bytes);
-		Path object = storage.objectFile(hash);
-		Files.createDirectories(object.getParent());
-		Files.write(object, bytes);
-		Path legacy = storage.repairJournalFile();
-		Files.createDirectories(legacy.getParent());
-		Files.writeString(legacy, "{\"schemaVersion\":1,\"modpackId\":\"abc1234\",\"contentToken\":\"" + HashUtils.sha1("rc7".getBytes(StandardCharsets.UTF_8))
-				+ "\",\"selectionDigest\":\"" + HashUtils.sha1("selection".getBytes(StandardCharsets.UTF_8))
-				+ "\",\"editableResets\":[],\"unownedMods\":[{\"logicalPath\":\"mods/player-archived.jar\",\"objectHash\":\"" + hash + "\",\"size\":" + bytes.length + "}]}",
-				StandardCharsets.UTF_8);
-
-		new BootRecovery(storage, TestEnvironment.noopLoader()).recover();
-
-		Path recovered = RecoveredFiles.path(storage, "mods/player-archived.jar", hash);
-		assertFalse(Files.exists(legacy), "the legacy journal is gone");
-		assertArrayEquals(bytes, Files.readAllBytes(recovered), "the bytes the legacy journal archived survive");
 	}
 
 	@Test
@@ -509,39 +463,5 @@ class BootSelfUpdateTest {
 			}
 		}
 		return false;
-	}
-
-	private static final class LogCapture extends AbstractAppender implements AutoCloseable {
-		private final List<String> messages = new CopyOnWriteArrayList<>();
-		private final Logger logger;
-
-		private LogCapture(Logger logger) {
-			super("legacy-repair-capture", null, null, true, null);
-			this.logger = logger;
-		}
-
-		static LogCapture attach(Class<?> type) {
-			LoggerContext context = (LoggerContext) LogManager.getContext(false);
-			Logger logger = context.getLogger(type.getName());
-			LogCapture capture = new LogCapture(logger);
-			capture.start();
-			logger.addAppender(capture);
-			return capture;
-		}
-
-		@Override
-		public void append(LogEvent event) {
-			if (event.getLevel().intLevel() <= Level.WARN.intLevel()) messages.add(event.getMessage().getFormattedMessage());
-		}
-
-		List<String> messages() {
-			return List.copyOf(messages);
-		}
-
-		@Override
-		public void close() {
-			logger.removeAppender(this);
-			stop();
-		}
 	}
 }

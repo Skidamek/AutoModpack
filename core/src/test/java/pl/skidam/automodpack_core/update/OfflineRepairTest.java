@@ -479,7 +479,7 @@ class OfflineRepairTest {
 		TestPacks.stageGeneration(storage, document);
 		SelectedModpackTarget target = SelectedModpackTarget.prepare(document, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
 		storage.selections().put(document.manifest().modpackId(), target.selection().intent());
-		storage.writeActiveState(document);
+		storage.writeActiveState(new ActivePointer(document, null));
 		return target;
 	}
 

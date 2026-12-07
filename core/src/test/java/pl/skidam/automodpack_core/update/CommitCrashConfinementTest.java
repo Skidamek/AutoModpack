@@ -135,7 +135,8 @@ class CommitCrashConfinementTest extends CommitCrashFixtures {
 	void aPublicationStartedPendingGenerationProvesTheReplacementPlansLedgerCleanup() throws Exception {
 		ClientStorage storage = storage();
 		StagedReplacement replacement = stagedReplacement(storage);
-		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, replacement.plan(), replacement.target()));
+		String supersedes = UpdateTestFixtures.pendingId(storage);
+		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, replacement.plan(), replacement.target(), supersedes));
 		assertLedgerCleanupApplied(storage, replacement);
 	}
 

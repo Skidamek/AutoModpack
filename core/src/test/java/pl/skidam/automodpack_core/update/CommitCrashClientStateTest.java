@@ -100,7 +100,8 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		byte[] latestBytes = bytes("mailbox-latest");
 		String latestHash = store(storage, latestBytes);
 		SelectedModpackTarget latestTarget = nextTarget(storage, deferredTarget, "mods/mailbox-latest.jar", latestHash, latestBytes.length, Instant.parse("2026-01-03T00:00:00Z"));
-		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, projectionPlan(latestTarget, "mods/mailbox-latest.jar", latestBytes), latestTarget));
+		String supersedes = UpdateTestFixtures.pendingId(storage);
+		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, projectionPlan(latestTarget, "mods/mailbox-latest.jar", latestBytes), latestTarget, supersedes));
 		assertTrue(FileIntegrity.matches(storage.activePath("mods/mailbox-latest.jar"), latestBytes.length, latestHash));
 		assertFalse(Files.exists(storage.activePath("mods/mailbox-deferred.jar")));
 		assertFalse(Files.exists(storage.legacyIncomingDirectory()));

@@ -69,6 +69,12 @@ final class UpdateTestFixtures {
 		return new UpdateCommit(storage, UpdateCommit.Probe.NONE, forceProfile);
 	}
 
+	/** The id of the journal a stacked test commit replaces, or null when none is pending. */
+	static String pendingId(ClientStorage storage) throws IOException {
+		UpdateJournal.Cursor pending = new UpdateJournal(storage).observe();
+		return pending == null ? null : pending.transaction().transactionId;
+	}
+
 	static UpdateCommit.Outcome commit(ClientStorage storage, UpdatePlan plan, SelectedModpackTarget target) throws IOException {
 		return commits(storage).run(new UpdateCommit.Fresh(() -> new UpdateCommit.Built(createTransaction(storage, plan, target), target), null));
 	}

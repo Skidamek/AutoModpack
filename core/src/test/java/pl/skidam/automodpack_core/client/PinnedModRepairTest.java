@@ -35,6 +35,7 @@ import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
+import pl.skidam.automodpack_core.update.ActivePointer;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.OfflineRepair;
 import pl.skidam.automodpack_core.utils.HashUtils;
@@ -71,7 +72,7 @@ class PinnedModRepairTest {
 		TestPacks.stageGeneration(storage, document);
 		SelectedModpackTarget target = SelectedModpackTarget.prepare(document, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.current());
 		storage.selections().put(document.manifest().modpackId(), target.selection().intent());
-		storage.writeActiveState(document);
+		storage.writeActiveState(new ActivePointer(document, null));
 		write(storage.activePath("config/kept.toml"), kept);
 		write(storage.gamePath("config/kept.toml"), kept);
 		Path pinnedTombstoned = write(storage.gamePath("mods/sodium.jar"), pinnedDeleted);

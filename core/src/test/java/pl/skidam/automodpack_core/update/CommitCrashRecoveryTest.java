@@ -302,7 +302,8 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 		assertArrayEquals(playerBytes, Files.readAllBytes(drifted));
 
 		UpdatePlan rebuiltPlan = retryPlan(target, earlyHash, earlyBytes, expectedHash, expectedBytes, playerHash);
-		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, rebuiltPlan, target));
+		String supersedes = UpdateTestFixtures.pendingId(storage);
+		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, rebuiltPlan, target, supersedes));
 		assertArrayEquals(earlyBytes, Files.readAllBytes(storage.gameDirectory().resolve("config/early.txt")));
 		assertArrayEquals(expectedBytes, Files.readAllBytes(drifted));
 		assertFalse(Files.exists(storage.transactionFile()));
@@ -325,8 +326,10 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 		UpdatePlan interruptedPlan = retryPlan(target, earlyHash, earlyBytes, expectedHash, expectedBytes, null);
 		UpdatePlan rebuiltPlan = retryPlan(target, earlyHash, earlyBytes, expectedHash, expectedBytes, playerHash);
 
-		UpdatePlan applied = commits(storage).commit(() -> UpdateCommit.Built.of(UpdateTestFixtures.createTransaction(storage, interruptedPlan, target)),
-				cause -> UpdateCommit.Built.of(UpdateTestFixtures.createTransaction(storage, rebuiltPlan, target)));
+		UpdatePlan applied = commits(storage)
+				.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(UpdateTestFixtures.createTransaction(storage, interruptedPlan, target)),
+						cause -> UpdateCommit.Built.of(UpdateTestFixtures.createTransaction(storage, rebuiltPlan, target))))
+				.requireApplied().transaction().plan();
 		assertEquals(rebuiltPlan, applied);
 		assertArrayEquals(expectedBytes, Files.readAllBytes(drifted));
 		assertFalse(Files.exists(storage.transactionFile()));
@@ -345,9 +348,10 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 		Files.write(drifted, bytes("newer-player-file"));
 		UpdatePlan interruptedPlan = retryPlan(target, earlyHash, earlyBytes, expectedHash, expectedBytes, null);
 
-		assertThrows(UpdateReplanRequiredException.class, () -> commits(storage).commit(
-				() -> UpdateCommit.Built.of(UpdateTestFixtures.createTransaction(storage, interruptedPlan, target)),
-				cause -> UpdateCommit.Built.of(UpdateTestFixtures.createTransaction(storage, interruptedPlan, target))));
+		assertThrows(UpdateReplanRequiredException.class, () -> commits(storage)
+				.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(UpdateTestFixtures.createTransaction(storage, interruptedPlan, target)),
+						cause -> UpdateCommit.Built.of(UpdateTestFixtures.createTransaction(storage, interruptedPlan, target))))
+				.requireApplied());
 		assertEquals(UpdateTransaction.Status.REPLAN_REQUIRED, persistedTransaction(storage).resultStatus);
 		assertTrue(Files.exists(storage.transactionFile()));
 	}

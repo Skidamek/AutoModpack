@@ -41,6 +41,7 @@ import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
+import pl.skidam.automodpack_core.modpack.group.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
@@ -154,7 +155,7 @@ class StateJournalTest {
 		assertThrows(Exception.class, () -> StateHistory.restoreFile(storage, 1, Root.PROJECTION, "mods/player.jar"));
 		PackDocument document = TestPacks.document(TestPacks.manifest("pack", "config/pack.txt", "pack-file"));
 		TestPacks.stageGeneration(storage, document);
-		storage.writeActiveState(document, SelectionIntent.ofEnabled(Set.of("main")));
+		storage.writeActiveState(new ActivePointer(document, SelectionIntent.ofEnabled(Set.of("main"))));
 		Path restored = StateHistory.restoreFile(storage, 1, Root.GAME_DIR, "oldmods/player.jar");
 		assertEquals("player-mod", Files.readString(restored, StandardCharsets.UTF_8));
 		List<Snapshot> restoredEntries = ClientStateJournal.open(storage).entries();
@@ -213,7 +214,7 @@ class StateJournalTest {
 		PackDocument document = TestPacks.document(TestPacks.manifest("pack", "config/pack.txt", "restored pack file"));
 		TestPacks.stageGeneration(storage, document);
 		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
-		storage.writeActiveState(document, selection);
+		storage.writeActiveState(new ActivePointer(document, selection));
 		storage.selections().put(document.manifest().modpackId(), selection);
 		InstanceTree installed = InstanceTree.of(new LiveIdentity(document.manifest().modpackId(), document.contentToken(), false, selection, List.of()),
 				List.of(new TrackedFile(Root.PROJECTION, "", "config/pack.txt", hash, bytes.length)));
@@ -286,7 +287,7 @@ class StateJournalTest {
 		PackDocument document = PackDocument.create(manifest, TestPacks.policySha1(manifest), TestPacks.CREATED, null);
 		TestPacks.stageGeneration(storage, document);
 		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
-		storage.writeActiveState(document, selection);
+		storage.writeActiveState(new ActivePointer(document, selection));
 		storage.selections().put("abc1234", selection);
 		Path projected = storage.activePath("mods/test.jar");
 		Files.createDirectories(projected.getParent());
@@ -321,7 +322,7 @@ class StateJournalTest {
 		PackDocument document = PackDocument.create(manifest, TestPacks.policySha1(manifest), TestPacks.CREATED, null);
 		TestPacks.stageGeneration(storage, document);
 		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
-		storage.writeActiveState(document, selection);
+		storage.writeActiveState(new ActivePointer(document, selection));
 		InstanceTree installed = InstanceTree.of(new LiveIdentity("abc1234", document.contentToken(), false, selection, List.of()),
 				List.of(new TrackedFile(Root.PROJECTION, "", "mods/test.jar", hash, bytes.length)));
 		ClientStateJournal.open(storage).append(installed, Kind.INSTALL, "abc1234", "install");
@@ -358,7 +359,7 @@ class StateJournalTest {
 		PackDocument document = PackDocument.create(manifest, TestPacks.policySha1(manifest), TestPacks.CREATED, null);
 		TestPacks.stageGeneration(storage, document);
 		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
-		storage.writeActiveState(document, selection);
+		storage.writeActiveState(new ActivePointer(document, selection));
 		Path projected = storage.activePath("mods/test.jar");
 		Files.createDirectories(projected.getParent());
 		VerifiedFileTransfer.publish(VerifiedFileTransfer.Request.of(object, projected, bytes.length, hash, VerifiedFileTransfer.How.LINK, VerifiedFileTransfer.Collision.REPLACE,
@@ -395,7 +396,7 @@ class StateJournalTest {
 		SelectionIntent bSelection = SelectionIntent.ofEnabled(Set.of("main"));
 		storage.selections().put("abc1234", aSelection);
 		storage.selections().put("def5678", bSelection);
-		storage.writeActiveState(bDocument, bSelection);
+		storage.writeActiveState(new ActivePointer(bDocument, bSelection));
 		InstanceTree aTree = InstanceTree.of(new LiveIdentity("abc1234", aDocument.contentToken(), false, aSelection, List.of()),
 				List.of(new TrackedFile(Root.PROJECTION, "", "mods/a.jar", aHash, aBytes.length)));
 		InstanceTree bTree = InstanceTree.of(new LiveIdentity("def5678", bDocument.contentToken(), false, bSelection, List.of()),
@@ -432,7 +433,7 @@ class StateJournalTest {
 		TestPacks.stageGeneration(storage, v2);
 		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
 		storage.selections().put("abc1234", selection);
-		storage.writeActiveState(v2, selection);
+		storage.writeActiveState(new ActivePointer(v2, selection));
 		Path projected = storage.activePath("mods/test.jar");
 		Files.createDirectories(projected.getParent());
 		Files.write(projected, two);
@@ -482,7 +483,7 @@ class StateJournalTest {
 		storage.selections().put(manifest.modpackId(), selection);
 		storage.writeOverlayState(manifest.modpackId(), Set.of("config/deleted.txt"));
 		StateHistory.snapshotIfDirty(storage, Set.of(), Kind.LIVE, "", "pre-install");
-		storage.writeActiveState(doc, selection);
+		storage.writeActiveState(new ActivePointer(doc, selection));
 		storage.writeOverlayState(manifest.modpackId(), Set.of("config/other.txt"));
 		Files.writeString(mmcPack, """
 				{"formatVersion":1,"components":[{"uid":"net.minecraft","version":"1.21.4"},{"uid":"net.neoforged","version":"21.4.2"}]}
@@ -516,11 +517,13 @@ class StateJournalTest {
 		ClientObjectStore.storeObject(storage, hash, bytes);
 		InstanceTree tree = InstanceTree.of(LiveIdentity.empty(), List.of(new TrackedFile(Root.GAME_DIR, "", "config/pack.txt", hash, bytes.length)));
 		ClientStateJournal.open(storage).append(tree, Kind.LIVE, "", "txn-1");
-		Files.createDirectories(storage.transactionFile().getParent());
-		Files.writeString(storage.transactionFile(), "{}", StandardCharsets.UTF_8);
+		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/pending.jar", "mod", false, hash, bytes.length);
+		new UpdateJournal(storage).write(UpdateTestFixtures.createTransaction(storage, UpdateTestFixtures.plan(target, List.of(), List.of()), target));
+		byte[] journalBefore = Files.readAllBytes(storage.transactionFile());
 		assertEquals(StateHistory.Restorability.UPDATE_PENDING, StateHistory.views(storage).get(0).restorability());
 		IOException error = assertThrows(IOException.class, () -> StateHistory.checkout(storage, 1));
 		assertTrue(error.getMessage().contains("pending"));
+		assertArrayEquals(journalBefore, Files.readAllBytes(storage.transactionFile()));
 		error = assertThrows(IOException.class, () -> StateHistory.forgetOlderThan(storage, 1));
 		assertTrue(error.getMessage().contains("pending"));
 	}

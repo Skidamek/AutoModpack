@@ -25,7 +25,6 @@ import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.identity.Identity;
 import pl.skidam.automodpack_core.modpack.ModpackId;
-import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.group.ClientSelectionStore;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
@@ -260,10 +259,6 @@ public final class ClientStorage {
 	/** The rebuildable runtime guards and generated-copy index; the projection has no marker any more. */
 	public Path runtimeFile() {
 		return gameDirectory.resolve(CLIENT_RUNTIME_FILE).normalize();
-	}
-
-	public Path repairJournalFile() {
-		return gameDirectory.resolve(CLIENT_REPAIR_FILE).normalize();
 	}
 
 	public Path mutationLockFile() {
@@ -520,6 +515,7 @@ public final class ClientStorage {
 		FileTrees.createManagedDirectory(historyDirectory(), "client journal mirrors");
 		FileTrees.createManagedDirectory(gameDirectory.resolve(CLIENT_STATE_HISTORY_DIR).normalize(), "client state history");
 		ClientStorageMutation.run(this, () -> {
+			ClientStateLegacyImport.repairJournal(this);
 			ClientStateLegacyImport.state(stateFiles, this);
 			ClientStateLegacyImport.runtime(stateFiles, this);
 			ClientStateJournal.migrateRc7(this);
@@ -556,22 +552,8 @@ public final class ClientStorage {
 		return stateFiles.readActive();
 	}
 
-	public void writeActiveState(PackDocument document, SelectionIntent applied) throws IOException {
-		stateFiles.writeActive(document, applied);
-	}
-
-	/** Publishes a committed generation together with the generated bundle the plan produced. */
-	public void writeActiveState(PackDocument document, SelectionIntent applied, List<UpdatePlan.NestedCopy> generatedCopies) throws IOException {
-		stateFiles.writeActive(document, applied, generatedCopies);
-	}
-
-	public void writeActiveState(PackDocument document, SelectionIntent applied, boolean detached) throws IOException {
-		stateFiles.writeActive(document, applied, detached);
-	}
-
-	/** Publishes a restored generation with the bundle its snapshot ran. */
-	public void writeActiveState(PackDocument document, SelectionIntent applied, boolean detached, UpdatePlan.NestedCopy bundle) throws IOException {
-		stateFiles.writeActive(document, applied, detached, bundle);
+	public void writeActiveState(ActivePointer pointer) throws IOException {
+		stateFiles.writeActive(pointer);
 	}
 
 	/** The generated bundle the active pointer runs, or null when it runs none. */
@@ -579,11 +561,6 @@ public final class ClientStorage {
 		ClientStorageJsons.ClientGenerationStateFields active = readActiveState();
 		if (active == null || !HashUtils.isSha1(active.bundleSha1)) return null;
 		return new UpdatePlan.NestedCopy(ModpackPathPolicy.generatedBundlePath(), active.bundleSha1, active.bundleSize);
-	}
-
-	/** Stages a pointer with no recorded selection: the pre-split shape, whose applied answer falls back to the store. */
-	public void writeActiveState(PackDocument document) throws IOException {
-		stateFiles.writeActive(document);
 	}
 
 	public void clearActiveState() throws IOException {
@@ -602,7 +579,7 @@ public final class ClientStorage {
 		validateWithin(gameDirectory, automodpackDirectory());
 		validateWithin(automodpackDirectory(), clientDirectory, clientConfigFile(), bootstrapFile(), gameDirectory.resolve(RECOVERED_DIR));
 		validateWithin(clientDirectory, activeDirectory, activeNextDirectory(), activePrevDirectory(), activeNextMarkerFile(), legacyIncomingDirectory(), legacyBackupDirectory(),
-				historyDirectory(), gameDirectory.resolve(CLIENT_STATE_HISTORY_DIR).normalize(), stateFile(), runtimeFile(), transactionFile(), repairJournalFile(), mutationLockFile());
+				historyDirectory(), gameDirectory.resolve(CLIENT_STATE_HISTORY_DIR).normalize(), stateFile(), runtimeFile(), transactionFile(), mutationLockFile());
 		validateWithin(dataLocation.root(), objectsDirectory, fileCacheFile, modCacheFile, platformCacheFile, packsDirectory(), stagingDirectory(), modpackContentTempFile(), journalTempFile(),
 				knownHostsFile(), knownHostsLockFile());
 	}

@@ -230,7 +230,7 @@ class StackedInGameUpdateTest {
 	@ValueSource(booleans = {true, false})
 	void aSwitchWhoseLauncherIsUnusableBeforeTheFirstWriteTouchesNothing(boolean deleted) throws Exception {
 		HeldInstance instance = install(temporaryDirectory).unheld();
-		UpdateTransaction switching = instance.plan(generation(instance.storage(), instance.installed(), 1, "0.16.5"));
+		UpdateTransaction switching = instance.plan(generation(instance.storage(), instance.installed(), 1, "0.16.5")).transaction();
 		if (deleted) Files.delete(mmcPack(instance.storage()));
 		else Files.writeString(mmcPack(instance.storage()), "{");
 
@@ -252,16 +252,18 @@ class StackedInGameUpdateTest {
 			return scenario.storage;
 		}
 
+		private record Planned(UpdateTransaction transaction, String supersedes) {}
+
 		UpdateCommit.Outcome update(SelectedModpackTarget target) throws Exception {
-			UpdateTransaction transaction = plan(target);
-			return inGame.run(new UpdateCommit.Fresh(() -> new UpdateCommit.Built(transaction, target), null));
+			Planned planned = plan(target);
+			return inGame.run(new UpdateCommit.Fresh(() -> new UpdateCommit.Built(planned.transaction(), target), planned.supersedes(), null));
 		}
 
-		UpdateTransaction plan(SelectedModpackTarget target) throws Exception {
+		Planned plan(SelectedModpackTarget target) throws Exception {
 			storage().selections().put(PACK, target.selection().intent());
 			try (FileCache cache = new FileCache(storage().fileCacheFile()); ModFileCache mods = new ModFileCache(storage().modCacheFile())) {
 				ApplyPlan.PreparedPlan prepared = TestApplyPath.plan(storage(), target, ExistingMods.NONE, scenario.loader, "fabric", cache, mods, true, launcherVersionKnown);
-				return UpdateTransaction.create(prepared.plan(), target, prepared.overlayDigest(), prepared.plannedAgainst());
+				return new Planned(UpdateTransaction.create(prepared.plan(), target, prepared.overlayDigest(), prepared.plannedAgainst()), prepared.plannedAgainst().supersedes());
 			}
 		}
 
@@ -271,12 +273,14 @@ class StackedInGameUpdateTest {
 
 		UpdateCommit.Outcome remove() throws Exception {
 			UpdateTransaction transaction;
+			String supersedes;
 			try (FileCache cache = new FileCache(storage().fileCacheFile())) {
 				ApplyPlan.Removal prepared = TestApplyPath.removal(storage(), scenario.loader, "fabric", cache);
 				storage().selections().remove(PACK);
 				transaction = UpdateTransaction.createRemoval(prepared.plan(), ClientPlatform.current(), prepared.expectedPriorIntent(), storage().overlayDigest(PACK), prepared.plannedAgainst());
+				supersedes = prepared.plannedAgainst().supersedes();
 			}
-			return inGame.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null));
+			return inGame.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), supersedes, null));
 		}
 
 		UpdateCommit.Applied restart() throws Exception {

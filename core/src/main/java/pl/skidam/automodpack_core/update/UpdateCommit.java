@@ -62,6 +62,8 @@ import pl.skidam.automodpack_core.utils.WorkStatus;
  */
 public final class UpdateCommit {
 	private static final Logger LOGGER = LogManager.getLogger(UpdateCommit.class);
+	/** The operation name of a refusal caused by another pending transaction; such a refusal is returned to the caller and never rebuilt in place. */
+	public static final String PENDING_TRANSACTION = "pending-transaction";
 	// Receipt, 482 ATM10 jars (1.4 GB) through the deferred publish path: Windows 11 NTFS 1 worker 6.6-11.9 s, 2 workers 5.1-7.1 s,
 	// 4 workers 6.7-8.1 s; Linux btrfs NVMe (reflinks) 1 worker 220-246 ms, 2 workers 158-165 ms, 4 workers 81-86 ms. Windows
 	// copies real bytes and gets slower past two; the reflink gain past two is under 100 ms.
@@ -103,7 +105,11 @@ public final class UpdateCommit {
 		Built rebuild(Cause cause) throws IOException;
 	}
 
-	public record Fresh(TransactionSource source, Replan rebuild) {}
+	public record Fresh(TransactionSource source, String supersedes, Replan rebuild) {
+		public Fresh(TransactionSource source, Replan rebuild) {
+			this(source, null, rebuild);
+		}
+	}
 
 	public record Recover(Replan rebuild) {}
 
@@ -157,6 +163,14 @@ public final class UpdateCommit {
 		default boolean settled() {
 			return this instanceof Applied || this instanceof Idle;
 		}
+
+		/** The applied outcome, or the exception a caller without an outcome switch reports. A fresh commit is never idle. */
+		default Applied requireApplied() throws IOException {
+			if (this instanceof Applied applied) return applied;
+			if (this instanceof ReplanRequired replan) throw new UpdateReplanRequiredException(replan.blockedPath(), replan.message());
+			if (this instanceof Deferred deferred) throw new UpdateDeferredException(deferred.transaction().transactionId, deferred.blockedPath(), deferred.message());
+			throw new IllegalStateException("A fresh commit cannot be idle");
+		}
 	}
 	enum Step {
 		JOURNALED, LIVE_APPLIED, PROJECTION_STAGED, FINALIZED, COMMITTED
@@ -185,6 +199,16 @@ public final class UpdateCommit {
 	}
 
 	private record Lock(FileEdit operation, Path path, IOException cause) {}
+	/** Whether an update transaction journal exists; the one existence check every non-commit guard asks. */
+	public static boolean transactionPending(ClientStorage storage) {
+		return Files.exists(storage.transactionFile(), LinkOption.NOFOLLOW_LINKS);
+	}
+
+	/** Refuses an operation that must not run beside a pending update transaction. */
+	public static void requireNoTransactionPending(ClientStorage storage, String refusal) throws IOException {
+		if (transactionPending(storage)) throw new IOException(refusal);
+	}
+
 	public UpdateCommit(ClientStorage storage) {
 		this(storage, Probe.NONE, ForceProfile.MEASURED);
 	}
@@ -205,17 +229,9 @@ public final class UpdateCommit {
 		this.forceProfile = Objects.requireNonNull(forceProfile, "forceProfile");
 	}
 
-	public UpdatePlan commit(TransactionSource source, Replan rebuild) throws IOException {
-		Outcome outcome = run(new Fresh(source, rebuild));
-		if (outcome instanceof Applied applied) return applied.transaction().plan();
-		if (outcome instanceof ReplanRequired replan) throw new UpdateReplanRequiredException(replan.blockedPath(), replan.message());
-		if (outcome instanceof Deferred deferred) throw new UpdateDeferredException(deferred.transaction().transactionId, deferred.blockedPath(), deferred.message());
-		throw new IllegalStateException("A fresh commit cannot be idle");
-	}
-
 	public Outcome run(Fresh fresh) throws IOException {
-		Outcome outcome = apply(fresh.source().build());
-		if (!(outcome instanceof ReplanRequired replan) || fresh.rebuild() == null) return outcome;
+		Outcome outcome = apply(fresh.source().build(), fresh.supersedes());
+		if (!(outcome instanceof ReplanRequired replan) || fresh.rebuild() == null || PENDING_TRANSACTION.equals(replan.operation())) return outcome;
 		LOGGER.warn("The update apply needs a replan: {}; rebuilding the plan from mutable inputs", replan.message());
 		// The first attempt's reason is the receipt for why a replan is happening at all; never let the retry swallow it.
 		return rebuildOrRefuse(fresh.rebuild(), new Cause(replan.transaction(), replan.blockedPath(), replan.message())).outcome();
@@ -240,20 +256,21 @@ public final class UpdateCommit {
 
 	private Rebuilt rebuildOrRefuse(Replan rebuild, Cause cause) throws IOException {
 		try {
-			return new Rebuilt(apply(rebuild.rebuild(cause)), false);
+			return new Rebuilt(apply(rebuild.rebuild(cause), cause.transaction().transactionId), false);
 		} catch (UpdateReplanRequiredException refused) {
 			return new Rebuilt(new ReplanRequired(cause.transaction(), null, refused.changedPath(), refused.getMessage()), true);
 		}
 	}
 
-	private Outcome apply(Built built) throws IOException {
+	private Outcome apply(Built built, String supersedes) throws IOException {
 		UpdateTransaction transaction = built.transaction();
 		return ClientStorageMutation.run(storage, () -> withFileCache(() -> {
+			ReplanRequired refused = replacePending(transaction, supersedes);
+			if (refused != null) return refused;
 			UpdateJournal.Cursor fresh = new UpdateJournal.Cursor(transaction, UpdateTransaction.Phase.PLANNED);
 			MutableInputDrift drift = validator.mutableInputDrift(transaction, fresh, fileCache);
 			validator.validate(transaction, drift, fileCache, validatedSources);
 			if (drift.selection()) throw new IOException("Group selection changed after planning for modpack " + transaction.plan().modpackId());
-			replacePending();
 			journal.write(transaction);
 			// Receipt before the first mutation: other processes sharing the store see this instance only through
 			// its ownership receipt, so the journaled plan's objects must be pinned by name before apply runs.
@@ -275,16 +292,21 @@ public final class UpdateCommit {
 		});
 	}
 
-	private void replacePending() throws IOException {
-		if (Files.exists(storage.repairJournalFile(), LinkOption.NOFOLLOW_LINKS)) throw new IOException("An offline repair must finish before an update can start");
+	/** Under the mutation lock: finishes a committed journal's tail, then refuses unless the pending transaction is the one this plan supersedes. */
+	private ReplanRequired replacePending(UpdateTransaction transaction, String supersedes) throws IOException {
 		UpdateJournal.Cursor pending = journal.read();
 		if (pending != null && pending.phase() == UpdateTransaction.Phase.COMMITTED) {
 			// A crash can land after COMMITTED persisted but before this checkpoint; replaying the tail here records the
 			// entry before the record that produced it retires.
 			recordStateHistory(pending.transaction());
 			journal.retire();
+			pending = null;
 		}
+		if (pending != null && !pending.transaction().transactionId.equals(supersedes))
+			return new ReplanRequired(transaction, PENDING_TRANSACTION, null,
+					"Update transaction " + pending.transaction().transactionId + " is still pending; finish it or restart the game before starting another");
 		PublicationSweep.sweepUnpinnedDirectories(storage);
+		return null;
 	}
 
 	private Outcome executeTransaction(PhaseTrack track, SelectedModpackTarget knownTarget, MutableInputDrift drift) throws IOException {
@@ -755,7 +777,7 @@ public final class UpdateCommit {
 			}
 		applyLauncherSwitch(transaction, resolved);
 		if (transaction.purpose == UpdateTransaction.Purpose.MODPACK_UPDATE) {
-			storage.writeActiveState(resolved.document(), resolved.selection().intent(), transaction.plan().generatedCopies());
+			storage.writeActiveState(ActivePointer.committed(resolved.document(), resolved.selection().intent(), transaction.plan().generatedCopies()));
 		} else {
 			storage.clearActiveState();
 		}

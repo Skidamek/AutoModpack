@@ -65,6 +65,7 @@ import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.screen.ScreenService;
 import pl.skidam.automodpack_core.screen.UpdateType;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
+import pl.skidam.automodpack_core.update.ActivePointer;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
@@ -694,7 +695,7 @@ class LaunchSyncTest {
 		ClientStorage storage = reviewStorage("notice");
 		var doc = TestPacks.document(TestPacks.manifest("pack", "config/a.txt", "a"));
 		String id = doc.manifest().modpackId();
-		storage.writeActiveState(doc);
+		storage.writeActiveState(new ActivePointer(doc, null));
 		assertNull(LaunchApplyState.unseenNoticeModpackId(storage));
 
 		LaunchApplyState.recordUnseenApply(storage, id);

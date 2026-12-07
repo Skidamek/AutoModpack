@@ -71,7 +71,11 @@ abstract class CommitCrashFixtures {
 	}
 
 	static UpdateCommit.Outcome commit(ClientStorage storage, UpdatePlan plan, SelectedModpackTarget target) throws IOException {
-		return commits(storage).run(new UpdateCommit.Fresh(() -> new UpdateCommit.Built(UpdateTestFixtures.createTransaction(storage, plan, target), target), null));
+		return commit(storage, plan, target, null);
+	}
+
+	static UpdateCommit.Outcome commit(ClientStorage storage, UpdatePlan plan, SelectedModpackTarget target, String supersedes) throws IOException {
+		return commits(storage).run(new UpdateCommit.Fresh(() -> new UpdateCommit.Built(UpdateTestFixtures.createTransaction(storage, plan, target), target), supersedes, null));
 	}
 
 	static UpdateCommit.Outcome commit(ClientStorage storage, UpdateTransaction transaction, SelectedModpackTarget target) throws IOException {

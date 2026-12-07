@@ -36,7 +36,7 @@ class ProjectionRepairTest {
 			assertTrue(new StagedProjection(storage, cache, null).stage(ProjectionTestFixtures.rows(storage, Map.of("mods/committed.jar", "committed")),
 					StagedProjection.Hooks.NONE).flipped());
 		}
-		storage.writeActiveState(target.document(), target.selection().intent());
+		storage.writeActiveState(new ActivePointer(target.document(), target.selection().intent()));
 		Path file = storage.activePath("mods/committed.jar");
 		Path object = storage.objectFile(hash);
 		assertTrue(FileIntegrity.sameInode(file, object));

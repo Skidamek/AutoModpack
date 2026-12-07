@@ -45,6 +45,7 @@ import pl.skidam.automodpack_core.update.MissingGenerationContentException;
 import pl.skidam.automodpack_core.update.PendingUpdateView;
 import pl.skidam.automodpack_core.update.ProjectionAvailability;
 import pl.skidam.automodpack_core.update.RestartDemand;
+import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateDeferredException;
 import pl.skidam.automodpack_core.update.UpdateLoopDetector;
 import pl.skidam.automodpack_core.update.UpdatePlan;
@@ -639,8 +640,7 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 	}
 
 	private boolean hasPendingProjectionWork() {
-		return Files.exists(storage.transactionFile(), LinkOption.NOFOLLOW_LINKS)
-				|| Files.exists(storage.repairJournalFile(), LinkOption.NOFOLLOW_LINKS)
+		return UpdateCommit.transactionPending(storage)
 				|| ProjectionAvailability.hasPendingSwap(storage.gameDirectory())
 				|| !ProjectionAvailability.stateStanding(storage.gameDirectory()).none();
 	}

@@ -1,13 +1,7 @@
 package pl.skidam.automodpack_core.client;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
-import java.nio.file.Path;
 import java.util.Comparator;
-import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
 import org.apache.logging.log4j.LogManager;
@@ -17,7 +11,6 @@ import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.TomlConfigs;
 import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.DurableFiles;
-import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.launchers.PrismMeta;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
@@ -33,7 +26,6 @@ import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
 import pl.skidam.automodpack_core.update.ProjectionAvailability;
 import pl.skidam.automodpack_core.update.PublicationSweep;
-import pl.skidam.automodpack_core.update.RecoveredFiles;
 import pl.skidam.automodpack_core.update.StateHistory;
 import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateDeferredException;
@@ -69,7 +61,6 @@ public final class BootRecovery {
 		storage.clientConfig().adopt(config);
 		LOGGER.info("Loaded config! took {}ms", System.currentTimeMillis() - startTime);
 
-		discardLegacyRepairJournal();
 		recoverPendingTransaction();
 		settleProjection();
 		relaunchIfScannedProjectionMoved();
@@ -113,58 +104,6 @@ public final class BootRecovery {
 	 */
 	private void relaunchIfScannedProjectionMoved() {
 		if (ProjectionAvailability.mustRelaunch(storage)) new ReLauncher(UpdateType.UPDATE).restart(true);
-	}
-
-	/**
-	 * rc.1-rc.7 kept a second repair journal at {@code client/repair.json}. Repair is idempotent from analysis now, so
-	 * the file is only stale intent: recover the bytes it archived, say so loudly, and remove it instead of replaying a
-	 * second transaction engine.
-	 */
-	private void discardLegacyRepairJournal() throws IOException {
-		Path legacy = storage.repairJournalFile();
-		if (!Files.exists(legacy, LinkOption.NOFOLLOW_LINKS)) return;
-		LOGGER.warn("Discarding the legacy offline repair journal {}; repair is now a normal update transaction and can be re-run from the installed-pack screen", legacy);
-		keepLegacyArchivedBytes(legacy);
-		Files.deleteIfExists(legacy);
-	}
-
-	/**
-	 * rc.7 could crash after deleting a source file but before deleting its journal, and its GC root is gone now. Recover
-	 * any journaled bytes the live tree no longer holds and the store still matches, so deleting the journal loses
-	 * nothing the player could have kept.
-	 */
-	private void keepLegacyArchivedBytes(Path legacy) {
-		Map<?, ?> journal;
-		try {
-			journal = ConfigTools.GSON.fromJson(Files.readString(legacy, StandardCharsets.UTF_8), Map.class);
-		} catch (IOException | RuntimeException e) {
-			LOGGER.warn("Cannot read the legacy repair journal; its archived bytes stay where the store keeps them", e);
-			return;
-		}
-		if (journal == null) return;
-		keepLegacyRows(journal.get("unownedMods"), "objectHash", "size", false);
-		keepLegacyRows(journal.get("editableResets"), "currentHash", "currentSize", true);
-	}
-
-	private void keepLegacyRows(Object rows, String hashKey, String sizeKey, boolean editable) {
-		if (!(rows instanceof List<?> list)) return;
-		for (Object row : list) {
-			if (!(row instanceof Map<?, ?> fields)) continue;
-			try {
-				if (editable && Boolean.TRUE.equals(fields.get("absent"))) continue;
-				if (!(fields.get("logicalPath") instanceof String logicalPath) || !(fields.get(hashKey) instanceof String hash) || !(fields.get(sizeKey) instanceof Number size))
-					continue;
-				long bytes = size.longValue();
-				Path live = storage.gamePath(logicalPath);
-				Path object = storage.objectFile(hash);
-				if (!FileIntegrity.matchesSize(object, bytes)) continue;
-				boolean liveStillHoldsIt = editable ? FileIntegrity.matches(live, bytes, hash, null) : Files.exists(live, LinkOption.NOFOLLOW_LINKS);
-				if (liveStillHoldsIt) continue;
-				RecoveredFiles.keepFile(storage, object, logicalPath, hash, bytes);
-			} catch (IOException | RuntimeException e) {
-				LOGGER.warn("Cannot recover a file the legacy repair journal archived", e);
-			}
-		}
 	}
 
 	private void recoverPendingTransaction() throws IOException {

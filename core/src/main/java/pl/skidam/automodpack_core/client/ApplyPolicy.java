@@ -96,7 +96,7 @@ final class ApplyPolicy {
 	}
 
 	/** Only a drifted projection of an unchanged generation corrects silently; any new content or config needs a screen. */
-	static boolean silentCorrection(boolean needsWork, boolean projectionChanged, boolean contentChanged, boolean configChanged, boolean pending, boolean repairPending) {
-		return needsWork && projectionChanged && !contentChanged && !configChanged && !pending && !repairPending;
+	static boolean silentCorrection(boolean needsWork, boolean projectionChanged, boolean contentChanged, boolean configChanged, boolean pending) {
+		return needsWork && projectionChanged && !contentChanged && !configChanged && !pending;
 	}
 }

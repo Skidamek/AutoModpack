@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -21,6 +22,12 @@ import java.util.concurrent.Future;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.LoggerContext;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -28,13 +35,17 @@ import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.json.Durable;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
+import pl.skidam.automodpack_core.modpack.generation.PackDocument;
+import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.CategoryPickMode;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
+import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.modpack.group.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.group.LegacyGroupSelectionMigration;
 import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
+import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** {@code state.json} and {@code runtime.json} own every unique client section; sidecars migrate once and never overwrite newer state. */
 class StateFilesTest {
@@ -362,6 +373,68 @@ class StateFilesTest {
 		assertThrows(Exception.class, () -> RelayConsent.isRelayed(storage, "pack111"));
 	}
 
+	@Test
+	void legacyRc7RepairJournalIsDiscardedLoudlyWhenStorageOpens() throws Exception {
+		Path game = Files.createDirectories(temporaryDirectory.resolve("game"));
+		Path legacy = game.resolve(StoragePaths.CLIENT_REPAIR_FILE);
+		Files.createDirectories(legacy.getParent());
+		Files.writeString(legacy, "{\"schemaVersion\":1,\"modpackId\":\"abc1234\",\"contentToken\":\"" + HashUtils.sha1("rc7".getBytes(StandardCharsets.UTF_8))
+				+ "\",\"selectionDigest\":\"" + HashUtils.sha1("selection".getBytes(StandardCharsets.UTF_8))
+				+ "\",\"editableResets\":[],\"unownedMods\":[]}", StandardCharsets.UTF_8);
+		try (LogCapture capture = LogCapture.attach(ClientStateLegacyImport.class)) {
+			TestDataRoot.open(game, temporaryDirectory.resolve("data"));
+			assertFalse(Files.exists(legacy), "the second repair journal is stale intent now");
+			assertTrue(capture.messages().stream().anyMatch(message -> message.contains("legacy offline repair journal")),
+					() -> "storage open did not say why it deleted the rc.7 journal: " + capture.messages());
+		}
+	}
+
+	@Test
+	void legacyRc7RepairJournalRecoversArchivedBytesBeforeTheReceiptDropsThem() throws Exception {
+		Path game = Files.createDirectories(temporaryDirectory.resolve("recover-game"));
+		Path data = temporaryDirectory.resolve("recover-data");
+		ClientStorage storage = TestDataRoot.open(game, data);
+		byte[] bytes = "archived player mod".getBytes(StandardCharsets.UTF_8);
+		String hash = HashUtils.sha1(bytes);
+		Path object = storage.objectFile(hash);
+		Files.createDirectories(object.getParent());
+		Files.write(object, bytes);
+		ClientStorage.forget(game);
+		Path legacy = game.resolve(StoragePaths.CLIENT_REPAIR_FILE);
+		Files.createDirectories(legacy.getParent());
+		Files.writeString(legacy, "{\"schemaVersion\":1,\"modpackId\":\"abc1234\",\"contentToken\":\"" + HashUtils.sha1("rc7".getBytes(StandardCharsets.UTF_8))
+				+ "\",\"selectionDigest\":\"" + HashUtils.sha1("selection".getBytes(StandardCharsets.UTF_8))
+				+ "\",\"editableResets\":[],\"unownedMods\":[{\"logicalPath\":\"mods/player-archived.jar\",\"objectHash\":\"" + hash + "\",\"size\":" + bytes.length + "}]}",
+				StandardCharsets.UTF_8);
+		ClientStorage reopened = TestDataRoot.open(game, data);
+		Path recovered = RecoveredFiles.path(reopened, "mods/player-archived.jar", hash);
+		assertFalse(Files.exists(legacy), "the legacy journal is gone");
+		assertArrayEquals(bytes, Files.readAllBytes(recovered), "the bytes the legacy journal archived survive");
+	}
+
+	@Test
+	void aCommittedPointerKeepsADetachmentDeclaredAfterItWasBuilt() throws Exception {
+		ClientStorage storage = storage();
+		PackDocument document = TestPacks.document(TestPacks.manifest("pack", "config/pack.txt", "pack-file"));
+		TestPacks.stageGeneration(storage, document);
+		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
+		storage.writeActiveState(new ActivePointer(document, selection));
+		ActivePointer next = ActivePointer.committed(document, selection, List.of());
+		new ClientGenerationStore(storage).declareDetached(document.manifest().modpackId());
+		storage.writeActiveState(next);
+		assertTrue(storage.readActiveState().detached);
+		ModpackJsons.CompleteModpackContentFields otherFields = new ModpackJsons.CompleteModpackContentFields();
+		otherFields.modpackId = "def5678";
+		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields otherGroup = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
+		otherGroup.selection = GroupSelectionMode.OPTIONAL;
+		otherGroup.files = Map.of("config/pack.txt", new ModpackJsons.CompleteModpackContentFields.GroupFileFields("9", false, HashUtils.sha1("pack-file".getBytes(StandardCharsets.UTF_8)), null));
+		otherFields.groups = Map.of("main", otherGroup);
+		PackDocument other = TestPacks.document(GroupManifestValidator.validate(otherFields));
+		TestPacks.stageGeneration(storage, other);
+		storage.writeActiveState(ActivePointer.committed(other, selection, List.of()));
+		assertFalse(storage.readActiveState().detached);
+	}
+
 	// ---- helpers ----
 
 	private ClientStorage storage() throws Exception {
@@ -469,4 +542,38 @@ class StateFilesTest {
 			  "detached": false
 			}
 			""";
+
+	private static final class LogCapture extends AbstractAppender implements AutoCloseable {
+		private final List<String> messages = new CopyOnWriteArrayList<>();
+		private final Logger logger;
+
+		private LogCapture(Logger logger) {
+			super("legacy-repair-capture", null, null, true, null);
+			this.logger = logger;
+		}
+
+		static LogCapture attach(Class<?> type) {
+			LoggerContext context = (LoggerContext) LogManager.getContext(false);
+			Logger logger = context.getLogger(type.getName());
+			LogCapture capture = new LogCapture(logger);
+			capture.start();
+			logger.addAppender(capture);
+			return capture;
+		}
+
+		@Override
+		public void append(LogEvent event) {
+			if (event.getLevel().intLevel() <= Level.WARN.intLevel()) messages.add(event.getMessage().getFormattedMessage());
+		}
+
+		List<String> messages() {
+			return List.copyOf(messages);
+		}
+
+		@Override
+		public void close() {
+			logger.removeAppender(this);
+			stop();
+		}
+	}
 }

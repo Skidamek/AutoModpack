@@ -28,7 +28,7 @@ class ClientGeneratedBundlePointerTest {
 	void aPointerWithoutABundleReadsAsBundleless() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/managed.jar", "mod", false, HashUtils.sha1("managed"), 1);
-		storage.writeActiveState(target.document(), target.selection().intent());
+		storage.writeActiveState(new ActivePointer(target.document(), target.selection().intent()));
 		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
 		assertEquals("", active.bundleSha1);
 		assertEquals(-1, active.bundleSize);
@@ -41,7 +41,7 @@ class ClientGeneratedBundlePointerTest {
 		Path data = temporaryDirectory.resolve("data");
 		ClientStorage storage = TestDataRoot.open(game, data);
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/managed.jar", "mod", false, HashUtils.sha1("managed"), 1);
-		storage.writeActiveState(target.document(), target.selection().intent());
+		storage.writeActiveState(new ActivePointer(target.document(), target.selection().intent()));
 		String activeBundle = HashUtils.sha1("active-bundle");
 		String otherBundle = HashUtils.sha1("other-bundle");
 		Path sidecar = game.resolve(StoragePaths.LEGACY_CLIENT_GENERATED_COPIES_FILE);
@@ -64,7 +64,7 @@ class ClientGeneratedBundlePointerTest {
 		Path data = temporaryDirectory.resolve("data");
 		ClientStorage storage = TestDataRoot.open(game, data);
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/managed.jar", "mod", false, HashUtils.sha1("managed"), 1);
-		storage.writeActiveState(target.document(), target.selection().intent());
+		storage.writeActiveState(new ActivePointer(target.document(), target.selection().intent()));
 		String bundle = HashUtils.sha1("tree-bundle");
 		Path activeTree = game.resolve(StoragePaths.LEGACY_CLIENT_GENERATED_COPIES_DIR).resolve(target.manifest().modpackId()).resolve(target.packTarget().contentToken());
 		Path otherTree = game.resolve(StoragePaths.LEGACY_CLIENT_GENERATED_COPIES_DIR).resolve(SECOND_PACK).resolve(HashUtils.sha1("other-generation"));
@@ -89,7 +89,7 @@ class ClientGeneratedBundlePointerTest {
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/managed.jar", "mod", false, HashUtils.sha1("managed"), 1);
 		byte[] bytes = "generated-bundle".getBytes(StandardCharsets.UTF_8);
 		String bundle = UpdateTestFixtures.store(storage, bytes);
-		storage.writeActiveState(target.document(), target.selection().intent(), List.of(new UpdatePlan.NestedCopy("mods/automodpack-generated.jar", bundle, bytes.length)));
+		storage.writeActiveState(ActivePointer.committed(target.document(), target.selection().intent(), List.of(new UpdatePlan.NestedCopy("mods/automodpack-generated.jar", bundle, bytes.length))));
 		String orphan = UpdateTestFixtures.store(storage, "orphan".getBytes(StandardCharsets.UTF_8));
 
 		ClientObjectStore.PruneResult result = ClientObjectStore.pruneUnreachableObjects(storage);

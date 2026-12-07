@@ -17,7 +17,7 @@ public final class PublicationSweep {
 	public static void sweepUnpinnedDirectories(ClientStorage storage) throws IOException {
 		ClientStorageMutation.run(storage, () -> {
 			settleLegacyDirectories(storage);
-			if (Files.exists(storage.transactionFile(), LinkOption.NOFOLLOW_LINKS)) return null;
+			if (UpdateCommit.transactionPending(storage)) return null;
 			StagedProjection.recover(storage.gameDirectory());
 			return null;
 		});

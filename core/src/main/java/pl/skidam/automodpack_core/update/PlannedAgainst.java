@@ -6,9 +6,13 @@ import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.modpack.generation.GenerationJsons;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 
-public record PlannedAgainst(ClientConfigJsons.ClientConfigFieldsV3 clientConfig, GenerationJsons.OwnershipLedgerFields installedLedger) {
+public record PlannedAgainst(ClientConfigJsons.ClientConfigFieldsV3 clientConfig, GenerationJsons.OwnershipLedgerFields installedLedger, String supersedes) {
 	public PlannedAgainst {
 		clientConfig = new ClientConfigJsons.ClientConfigFieldsV3(Objects.requireNonNull(clientConfig, "expectedClientConfig"));
 		installedLedger = installedLedger == null ? null : OwnershipLedger.fromFields(installedLedger).toFields();
+	}
+
+	public PlannedAgainst(ClientConfigJsons.ClientConfigFieldsV3 clientConfig, GenerationJsons.OwnershipLedgerFields installedLedger) {
+		this(clientConfig, installedLedger, null);
 	}
 }

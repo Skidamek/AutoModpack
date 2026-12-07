@@ -187,7 +187,7 @@ class StagedProjectionTest {
 		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
 			String hash = UpdateTestFixtures.store(storage, bytes);
 			SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/pack.jar", "mod", false, hash, bytes.length);
-			storage.writeActiveState(target.document(), target.selection().intent());
+			storage.writeActiveState(new ActivePointer(target.document(), target.selection().intent()));
 			assertTrue(stage(storage, cache, Map.of("mods/pack.jar", "pack bytes")).flipped());
 			List<String> directories = ProjectionTestFixtures.names(storage.clientDirectory());
 			Map<String, String> tree = ProjectionTestFixtures.tree(storage);

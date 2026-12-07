@@ -22,6 +22,7 @@ import pl.skidam.automodpack_core.modpack.group.SelectionIntent;
 import pl.skidam.automodpack_core.net.AddressHelpers;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
+import pl.skidam.automodpack_core.update.ActivePointer;
 import pl.skidam.automodpack_core.update.ClientStorage;
 
 class InstalledPacksTest {
@@ -81,7 +82,7 @@ class InstalledPacksTest {
 		GroupManifest manifest = TestPacks.manifest("pack", "config/a.toml", "hello");
 		PackDocument document = TestPacks.document(manifest);
 		TestPacks.stageGeneration(storage, document);
-		storage.writeActiveState(document);
+		storage.writeActiveState(new ActivePointer(document, null));
 		storage.selections().put(manifest.modpackId(), SelectionIntent.ofEnabled(Set.of("main")));
 		return manifest;
 	}

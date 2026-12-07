@@ -34,7 +34,7 @@ class ProjectionObservationTest {
 		byte[] bytes = "pack bytes".getBytes(StandardCharsets.UTF_8);
 		String hash = UpdateTestFixtures.store(storage, bytes);
 		var target = UpdateTestFixtures.target(storage, "mods/pack.jar", "mod", false, hash, bytes.length);
-		storage.writeActiveState(target.document(), target.selection().intent(), true);
+		storage.writeActiveState(new ActivePointer(target.document(), target.selection().intent(), null, ActivePointer.Detachment.DETACHED));
 	}
 
 	@Test
@@ -81,7 +81,7 @@ class ProjectionObservationTest {
 		byte[] bytes = "pack bytes".getBytes(StandardCharsets.UTF_8);
 		String hash = UpdateTestFixtures.store(storage, bytes);
 		var target = UpdateTestFixtures.target(storage, "mods/pack.jar", "mod", false, hash, bytes.length);
-		storage.writeActiveState(target.document(), target.selection().intent());
+		storage.writeActiveState(new ActivePointer(target.document(), target.selection().intent()));
 		Path file = storage.activePath("config/pack.toml");
 		Files.createDirectories(file.getParent());
 		Files.writeString(file, "one", StandardCharsets.UTF_8);

@@ -42,7 +42,6 @@ public final class ClientGenerationVerdict {
 
 		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
 		PendingUpdateView pending = PendingUpdateView.observe(storage);
-		boolean repairPending = Files.exists(storage.repairJournalFile(), LinkOption.NOFOLLOW_LINKS);
 		ModpackJsons.ModpackContentFields committed = null;
 		if (active != null) {
 			try {
@@ -75,7 +74,7 @@ public final class ClientGenerationVerdict {
 		boolean projectionChanged = verdict == ClientGenerationDiff.Verdict.UPDATE && ClientGenerationDiff.tokenMatches(installed, targetFields);
 		return new ClientGenerationDiff.Result(verdict, targetFields, installed, active, expectedConfig, logicalConfig, plannedConfig, pending, files, Map.of(), targetItems,
 				installedItems, ClientGenerationDiff.drift(installedItems, files), ClientGenerationDiff.ObjectCensus.EMPTY, ClientGenerationDiff.ModCensus.EMPTY, null, null, null,
-				null, ClientGenerationDiff.Baseline.EMPTY, repairPending, projectionChanged);
+				null, ClientGenerationDiff.Baseline.EMPTY, projectionChanged);
 	}
 
 	/** Pure: the pointer the target token names holds, every advertised projection name is present and matching, and none is extra. */

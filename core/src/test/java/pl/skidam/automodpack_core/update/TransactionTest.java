@@ -414,6 +414,22 @@ class TransactionTest {
 	}
 
 	@Test
+	void anRc7InFlightJournalDoesNotBlockAFreshApply() throws Exception {
+		SealFixture fixture = sealFixture();
+		Path journal = fixture.storage.transactionFile();
+		try (InputStream fixtureFile = TransactionTest.class.getResourceAsStream("journals/rc.7-in-flight-update-transaction.json")) {
+			assertNotNull(fixtureFile);
+			Files.write(journal, fixtureFile.readAllBytes());
+		}
+		assertInstanceOf(UpdateCommit.Applied.class, UpdateTestFixtures.commit(fixture.storage, fixture.plan, fixture.target));
+		assertArrayEquals(SEALED_BYTES, Files.readAllBytes(fixture.storage.activePath(SEALED_MOD)));
+		try (var siblings = Files.list(journal.getParent())) {
+			Path aside = siblings.filter(path -> path.getFileName().toString().startsWith(journal.getFileName() + ".corrupt-")).findFirst().orElseThrow();
+			assertTrue(Files.readString(aside).contains("\"schemaVersion\":1"));
+		}
+	}
+
+	@Test
 	void anRc7InFlightJournalIsSetAsideAsBeforeAndTheNextApplyReplans() throws Exception {
 		SealFixture fixture = sealFixture();
 		Path journal = fixture.storage.transactionFile();

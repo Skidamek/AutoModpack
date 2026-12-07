@@ -49,6 +49,10 @@ public final class PendingUpdateView {
 		return observation == null ? null : observation.transaction();
 	}
 
+	public String transactionId() {
+		return observation == null ? null : observation.transaction().transactionId;
+	}
+
 	/** Whether the pending transaction may already have written something. */
 	public boolean started() {
 		return observation != null && observation.started();

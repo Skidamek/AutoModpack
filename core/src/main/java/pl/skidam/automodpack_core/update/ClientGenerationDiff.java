@@ -143,7 +143,7 @@ public final class ClientGenerationDiff {
 			Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> targetItems, Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> installedItems,
 			Set<FileKey> drift, ObjectCensus objects, ModCensus mods,
 			ClientOverlaySnapshot overlay, ClientOverlaySnapshot installedOverlay, List<UpdatePlan.NestedCopy> previousCopies, UpdatePlanner.SelectionContext selection, Baseline baseline,
-			boolean repairPending, boolean projectionChanged) {
+			boolean projectionChanged) {
 
 		public Result {
 			files = Collections.unmodifiableMap(new LinkedHashMap<>(files == null ? Map.of() : files));
@@ -275,7 +275,7 @@ public final class ClientGenerationDiff {
 		return new Result(observed.verdict(), observed.target(), observed.installed(), observed.active(),
 				observed.expectedConfig(), observed.logicalConfig(), observed.plannedConfig(), observed.pending(), files, sameFiles, observed.targetItems(),
 				observed.installedItems(), observed.drift(), observed.objects(), observed.mods(), plannedOverlay, patchedOverlay, observed.previousCopies(), selection,
-				observed.baseline(), observed.repairPending(), observed.projectionChanged());
+				observed.baseline(), observed.projectionChanged());
 	}
 
 	public static Result afterAcquisition(ClientStorage storage, Result observed, ModpackLoaderService loader) throws IOException {
@@ -300,7 +300,7 @@ public final class ClientGenerationDiff {
 		return new Result(observed.verdict(), observed.target(), observed.installed(), observed.active(),
 				observed.expectedConfig(), observed.logicalConfig(), observed.plannedConfig(), observed.pending(), observed.files(), observed.sameFiles(), observed.targetItems(),
 				observed.installedItems(), observed.drift(), objects, mods, observed.overlay(), observed.installedOverlay(), observed.previousCopies(), observed.selection(),
-				observed.baseline(), observed.repairPending(), observed.projectionChanged());
+				observed.baseline(), observed.projectionChanged());
 	}
 
 	static Map<String, FileState> readProjection(ClientStorage storage, ClientStorageJsons.ClientGenerationStateFields active, ModpackJsons.ModpackContentFields installed,
