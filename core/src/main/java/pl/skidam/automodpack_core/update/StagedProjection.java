@@ -68,6 +68,9 @@ import pl.skidam.automodpack_core.utils.PlatformUtils;
  * <li><b>S4 (idempotent recovery).</b> An incomplete {@code active.next/} is discarded; a complete one is promoted; a
  * leftover {@code active.prev/} is deleted, or restored when the swap left no live tree at all.</li>
  * </ul>
+ * One fixed {@code active/} directory beats per-digest {@code projections/<digest>/} trees: digest paths eat into the
+ * Windows {@code MAX_PATH} budget, keep dead copies on volumes without hard links, and give players no stable folder to
+ * inspect their installed mods.
  */
 final class StagedProjection {
 	private static final Logger LOGGER = LogManager.getLogger(StagedProjection.class);

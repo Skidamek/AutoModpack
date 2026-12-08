@@ -50,6 +50,10 @@ import pl.skidam.automodpack_core.loader.ServiceJarIndex;
  * Compiled against legacy Forge's republished ModLauncher and relocated into both jars: every {@code cpw.mods.*} type
  * here is erasure-identical in modlauncher 9/10 (Forge) and 11 (NeoForge fml4). The flat-classloader NeoForge
  * generation never links this class.
+ *
+ * <p>
+ * Hosting the jars in place instead of copying them into {@code mods/} is deliberate: a copy breaks the promise that
+ * {@code mods/} stays clean and needs stale-copy and Windows-lock recovery for jars the loader holds open.
  */
 public final class ModLauncherEarlyServiceBridge {
 	private static final Logger LOGGER = LogManager.getLogger(ModLauncherEarlyServiceBridge.class);
