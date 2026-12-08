@@ -87,7 +87,7 @@ def dependency_driven_copy(case: TestCase) -> None:
     description="NeoForge 21.10+/26.x: deleting a ledger-owned mod in standard mods/ during preload boots in one JVM without locking or loading it",
     groups=("compat",),
     loaders=("neoforge",),
-    targets=("26.3-neoforge", "26.2-neoforge", "26.1-neoforge", "1.21.11-neoforge", "1.21.10-neoforge"),
+    targets=("26.4-neoforge", "26.3-neoforge", "26.2-neoforge", "26.1-neoforge", "1.21.11-neoforge", "1.21.10-neoforge"),
 )
 def neoforge_preload_mods_no_restart(case: TestCase) -> None:
     marker_rel = "config/amp-nf-preload-marker.txt"
@@ -142,13 +142,13 @@ _FIXTURE_JAR = "neoforge-bootstrap-fixture.jar"
     description="NeoForge 21.10+: a synced early-service jar's bootstrappers run exactly once, and 12.0.10+ hands them FML's real ProgramArgs",
     groups=("compat",),
     loaders=("neoforge",),
-    targets=("26.3-neoforge", "26.1-neoforge", "1.21.10-neoforge"),
+    targets=("26.4-neoforge", "26.3-neoforge", "26.1-neoforge", "1.21.10-neoforge"),
 )
 def neoforge_hosted_bootstrappers(case: TestCase) -> None:
     marker_rel = "config/amp-bootstrap-fixture.txt"
     fixture = case.artifact.parent / "autotest-fixtures" / _FIXTURE_JAR
     assert fixture.is_file(), f"Missing {fixture}: build with -Pautomodpack.autotest"
-    early_pass = case.target.minecraft.startswith("26.3")
+    early_pass = tuple(int(part) for part in case.target.minecraft.split(".")[:2]) >= (26, 3)
 
     with case.step("stage the bootstrapper fixture"):
         case.configure_server(connection_mode="HOLEPUNCH")
