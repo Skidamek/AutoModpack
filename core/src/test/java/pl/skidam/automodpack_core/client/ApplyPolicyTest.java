@@ -669,7 +669,7 @@ class ApplyPolicyTest {
 
 	private static void deleteTree(Path directory) throws IOException {
 		try (Stream<Path> walk = Files.walk(directory)) {
-			for (Path path : walk.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
+			for (Path path : walk.sorted(Comparator.reverseOrder()).toList()) ImmutableFiles.deleteIfExists(path);
 		}
 	}
 

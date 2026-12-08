@@ -264,7 +264,7 @@ class ClientGenerationDiffTest {
 	@Test
 	void aDeletedAdvertisedProjectionFileIsStillAnUpdate() throws Exception {
 		Fixture fixture = install();
-		Files.delete(fixture.storage().activePath(MOD));
+		assertTrue(ImmutableFiles.deleteIfExists(fixture.storage().activePath(MOD)));
 		try (FileCache cache = new FileCache(fixture.storage().fileCacheFile())) {
 			ClientGenerationDiff.Result observed = ClientGenerationVerdict
 					.read(fixture.storage(), fixture.target(), new ClientConfigJsons.ClientConfigFieldsV3());

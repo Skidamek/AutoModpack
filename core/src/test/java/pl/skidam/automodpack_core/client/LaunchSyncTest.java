@@ -310,7 +310,7 @@ class LaunchSyncTest {
 			@Override
 			void apply(World world, SelectedModpackTarget target) throws IOException {
 				Path file = world.storage().activeDirectory().resolve(CONFIG);
-				Files.delete(file);
+				assertTrue(ImmutableFiles.deleteIfExists(file));
 				Files.writeString(file, "damaged");
 			}
 		},
@@ -318,7 +318,9 @@ class LaunchSyncTest {
 			@Override
 			void apply(World world, SelectedModpackTarget target) throws IOException {
 				try (var stream = Files.walk(world.storage().activeDirectory())) {
-					for (Path path : stream.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
+					for (Path path : stream.sorted(Comparator.reverseOrder()).toList()) {
+						ImmutableFiles.deleteIfExists(path);
+					}
 				}
 			}
 		},

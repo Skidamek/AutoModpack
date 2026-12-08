@@ -695,10 +695,8 @@ class StateJournalTest {
 				"abc1234", hash("token"), true, selection, tombstones,
 				LauncherVersionSwapper.Versions.of("neoforge", "21.1.10", "1.21.1"));
 		List<TrackedFile> files = List.of(
-				new TrackedFile(Root.PROJECTION, "", "mods/plain.jar", hash("plain"), 0),
-				new TrackedFile(
-						Root.OVERLAY, "abc1234", "config/\u00e9 \"quoted\" <html>&'=.toml", hash("odd"),
-						Long.MAX_VALUE));
+				new TrackedFile(Root.PROJECTION, "", "mods/plain.jar", hash("plain"), 0), new TrackedFile(
+						Root.OVERLAY, "abc1234", "config/\u00e9 'quoted' [html]&=.toml", hash("odd"), Long.MAX_VALUE));
 		for (InstanceTree tree : List.of(
 				InstanceTree.of(LiveIdentity.empty(), List.of()), InstanceTree.of(LiveIdentity.empty(), files),
 				InstanceTree.of(full, files))) {

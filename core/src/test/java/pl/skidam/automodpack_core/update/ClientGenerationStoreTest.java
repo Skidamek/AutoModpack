@@ -376,7 +376,7 @@ class ClientGenerationStoreTest {
 		PackDocument fetched = republished(
 				SECOND_PACK, "mods/fetched.jar", store(storage, "fetched-only"), 12, TestPacks.CREATED);
 		TestPacks.stageGeneration(storage, fetched);
-		Files.delete(storage.objectFile(fetched.policySha1()));
+		assertTrue(ImmutableFiles.deleteIfExists(storage.objectFile(fetched.policySha1())));
 		Files.writeString(storage.transactionFile(), "{", StandardCharsets.UTF_8);
 		var owned = new ClientGenerationStore(storage).packOwnedFiles();
 		assertTrue(owned.owns("mods/test.jar", sha1("the player's own")));
@@ -470,7 +470,7 @@ class ClientGenerationStoreTest {
 		Files.createDirectories(storage.gamePath("mods/test.jar").getParent());
 		Files.writeString(storage.gamePath("mods/test.jar"), "first-object", StandardCharsets.UTF_8);
 		assertTrue(mirror.locallyRestorable(FIRST_PACK, entries.get(0)));
-		Files.delete(storage.objectFile(first.policySha1()));
+		assertTrue(ImmutableFiles.deleteIfExists(storage.objectFile(first.policySha1())));
 		assertFalse(mirror.locallyRestorable(FIRST_PACK, entries.get(0)));
 	}
 
@@ -481,7 +481,7 @@ class ClientGenerationStoreTest {
 		PackDocument document = document(FIRST_PACK, hash, Files.size(storage.objectFile(hash)), TestPacks.CREATED);
 		TestPacks.stageGeneration(storage, document);
 		storage.writeActiveState(new ActivePointer(document, null));
-		Files.delete(storage.objectFile(document.policySha1()));
+		assertTrue(ImmutableFiles.deleteIfExists(storage.objectFile(document.policySha1())));
 		SelectedModpackTarget target = new ClientGenerationStore(storage).readActiveTarget(ClientPlatform.LINUX)
 				.orElseThrow();
 		assertEquals(document.manifest(), target.document().manifest());
@@ -602,7 +602,7 @@ class ClientGenerationStoreTest {
 		TestPacks.stageGeneration(storage, second);
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
 		assertTrue(generations.installedPackIds().isEmpty());
-		Files.delete(storage.objectFile(first.policySha1()));
+		assertTrue(ImmutableFiles.deleteIfExists(storage.objectFile(first.policySha1())));
 		assertThrows(IOException.class, () -> generations.newestDocument(FIRST_PACK));
 		storage.selections().put(SECOND_PACK, SelectionIntent.ofEnabled(Set.of("main")));
 		assertEquals(List.of(SECOND_PACK), new ClientGenerationStore(storage).installedPackIds());
@@ -615,7 +615,7 @@ class ClientGenerationStoreTest {
 		String hash = store(storage, "projection-object");
 		PackDocument document = document(FIRST_PACK, hash, Files.size(storage.objectFile(hash)), TestPacks.CREATED);
 		TestPacks.stageGeneration(storage, document);
-		Files.delete(storage.objectFile(document.policySha1()));
+		assertTrue(ImmutableFiles.deleteIfExists(storage.objectFile(document.policySha1())));
 		MissingGenerationContentException failure = assertThrows(
 				MissingGenerationContentException.class,
 				() -> new ClientGenerationStore(storage).newestDocument(FIRST_PACK));
@@ -641,7 +641,7 @@ class ClientGenerationStoreTest {
 		TestPacks.stageGeneration(storage, first);
 		TestPacks.stageGeneration(storage, second);
 		TestPacks.stageGeneration(storage, third);
-		Files.delete(storage.objectFile(second.policySha1()));
+		assertTrue(ImmutableFiles.deleteIfExists(storage.objectFile(second.policySha1())));
 		PackDocument newest = new ClientGenerationStore(storage).newestDocument(FIRST_PACK);
 		assertEquals(third.contentToken(), newest.contentToken());
 		assertEquals(third.policySha1(), newest.policySha1());
@@ -801,7 +801,7 @@ class ClientGenerationStoreTest {
 		TestPacks.stageGeneration(storage, first);
 		TestPacks.stageGeneration(storage, second);
 		storage.writeActiveState(new ActivePointer(second, null));
-		Files.delete(storage.objectFile(first.policySha1()));
+		assertTrue(ImmutableFiles.deleteIfExists(storage.objectFile(first.policySha1())));
 		new PackLifecycle(storage).compact();
 		assertEquals(0, ClientObjectStore.measure(storage).missingReferencedObjectCount());
 		assertTrue(Files.exists(storage.objectFile(second.policySha1())));
