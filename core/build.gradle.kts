@@ -6,6 +6,7 @@ import org.gradle.language.jvm.tasks.ProcessResources
 plugins {
 	java
 	id("com.gradleup.shadow")
+	id("info.solidsoft.pitest")
 }
 
 base {
@@ -132,6 +133,23 @@ tasks.register<Test>("benchTest") {
 		exceptionFormat = TestExceptionFormat.FULL
 		showStandardStreams = true
 	}
+}
+
+// Opt-in mutation audit, never part of build: ./gradlew :core:pitest -Ppit.target=pl.skidam.automodpack_core.update
+// Receipt: storage alone took 6 minutes on 12 cores against every core test, so a target package is required.
+val pitTarget = providers.gradleProperty("pit.target")
+pitest {
+	pitestVersion = versionProperty("versionPitest")
+	junit5PluginVersion = versionProperty("versionPitestJunit5")
+	targetClasses = pitTarget.map { listOf("$it.*") }
+	targetTests = listOf("pl.skidam.automodpack_core.*")
+	excludedGroups = listOf("bench", "live")
+	threads = Runtime.getRuntime().availableProcessors()
+	outputFormats = listOf("HTML", "CSV")
+	timestampedReports = false
+}
+tasks.named("pitest") {
+	doFirst { if (!pitTarget.isPresent) throw GradleException("Pass -Ppit.target=<package>, for example pl.skidam.automodpack_core.update") }
 }
 
 // Configure the ShadowJar task

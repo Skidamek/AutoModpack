@@ -17,6 +17,7 @@ pluginManagement {
 		val pluginSpotlessVersion = providers.gradleProperty("pluginSpotlessVersion").get()
 		val pluginFoojayVersion = providers.gradleProperty("pluginFoojayVersion").get()
 		val pluginStonecutterVersion = providers.gradleProperty("pluginStonecutterVersion").get()
+		val pluginPitestVersion = providers.gradleProperty("pluginPitestVersion").get()
 
 		id("org.jetbrains.kotlin.jvm") version pluginKotlinVersion
 		id("net.fabricmc.fabric-loom-remap") version pluginLoomVersion
@@ -27,6 +28,7 @@ pluginManagement {
 		id("com.diffplug.spotless") version pluginSpotlessVersion
 		id("org.gradle.toolchains.foojay-resolver-convention") version pluginFoojayVersion
 		id("dev.kikugie.stonecutter") version pluginStonecutterVersion
+		id("info.solidsoft.pitest") version pluginPitestVersion
 	}
 }
 
