@@ -201,4 +201,18 @@ class FileTreesTest {
 				Files.exists(kept),
 				"deleting the managed tree must remove the junction entry, not its target's contents");
 	}
+
+	@Test
+	void withoutTheNativeAJunctionStillReadsAsARedirect() throws Exception {
+		assumeTrue(
+				PlatformUtils.operatingSystem() == PlatformUtils.OperatingSystem.WINDOWS,
+				"junctions are a Windows reparse-point feature");
+		Path outside = Files.createDirectories(temporaryDirectory.resolve("outside"));
+		Path plain = Files.createDirectories(temporaryDirectory.resolve("plain"));
+		Path junction = temporaryDirectory.resolve("linked");
+		assertEquals(0, TestDataRoot.mklinkJunction(junction, outside), "mklink /J should succeed without elevation");
+		// splitSnapshot is the path taken when the DLL cannot load (ARM64, a blocked temp folder, a stale build).
+		assertTrue(FileCache.splitSnapshot(junction).isRedirectingLink(), "an untagged junction must fail closed");
+		assertFalse(FileCache.splitSnapshot(plain).isRedirectingLink(), "a plain directory is not a redirect");
+	}
 }

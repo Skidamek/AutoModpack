@@ -515,7 +515,17 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 				attributes.lastModifiedTime(), attributes.creationTime(),
 				nativeStat != null ? nativeStat.changeTimeNanos() : unixChangeTimeNanos(path), attributes.size(),
 				nativeStat != null ? nativeStat.fileKey() : keyString(attributes), attributes.isRegularFile(),
-				attributes.isSymbolicLink(), false);
+				attributes.isSymbolicLink(), isUntaggedWindowsRedirect(attributes));
+	}
+
+	/**
+	 * Without the native's reparse tag, a Windows directory that is also a reparse point is treated as a junction: Java
+	 * reports a junction as a directory that {@link BasicFileAttributes#isOther()} also flags, and following an unknown
+	 * redirect is the unsafe default. This can refuse a benign reparse directory, but only where the native cannot load.
+	 */
+	private static boolean isUntaggedWindowsRedirect(BasicFileAttributes attributes) {
+		return PlatformUtils.operatingSystem() == PlatformUtils.OperatingSystem.WINDOWS && attributes.isDirectory()
+				&& attributes.isOther();
 	}
 
 	/** A single-stat {@link StatSnapshot}, never following symbolic links; Windows uses one native read and Unix one fused read. */
