@@ -33,8 +33,8 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *reserved) {
 	return JNI_VERSION_1_8;
 }
 
-/* JNI encodes '_' in automodpack_core as _1. javac -h emits Java_pl_skidam_automodpack_1core_utils_cache_WindowsFileStat_read0. */
-JNIEXPORT jboolean JNICALL Java_pl_skidam_automodpack_1core_utils_cache_WindowsFileStat_read0(JNIEnv *env, jclass cls, jstring jpath, jlongArray out) {
+/* JNI encodes '_' in automodpack_core as _1. javac -h emits Java_pl_skidam_automodpack_1core_fs_WindowsFileStat_read0. */
+JNIEXPORT jboolean JNICALL Java_pl_skidam_automodpack_1core_fs_WindowsFileStat_read0(JNIEnv *env, jclass cls, jstring jpath, jlongArray out) {
 	WCHAR stack[WIN32_JNI_STACK_PATH_CHARS];
 	WCHAR *wpath;
 	int heap;
@@ -96,7 +96,7 @@ static int is_dot_dir(const WCHAR *name, DWORD chars) {
  * Returns Object[2] = { String[] names, long[] stats } (7 longs per entry), or NULL on any failure
  * so Java can fall back to Files.walkFileTree. Entries with FILE_ATTRIBUTE_REPARSE_POINT need a
  * follow-up read0() in Java for their reparse tag. */
-JNIEXPORT jobjectArray JNICALL Java_pl_skidam_automodpack_1core_utils_cache_WindowsFileStat_listDirectory0(JNIEnv *env, jclass cls, jstring jpath) {
+JNIEXPORT jobjectArray JNICALL Java_pl_skidam_automodpack_1core_fs_WindowsFileStat_listDirectory0(JNIEnv *env, jclass cls, jstring jpath) {
 	WCHAR stack[WIN32_JNI_STACK_PATH_CHARS];
 	WCHAR *wpath = NULL;
 	int heap = 0;

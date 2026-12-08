@@ -16,7 +16,7 @@ import pl.skidam.automodpack_core.utils.PlatformUtils;
 public final class WindowsNatives {
 	private static final Logger LOGGER = LogManager.getLogger(WindowsNatives.class);
 
-	private static final String RESOURCE = "/natives/windows-x86_64/win_natives.dll";
+	static final String RESOURCE = "/natives/windows-x86_64/win_natives.dll";
 	private static final Object LOCK = new Object();
 	private static volatile boolean attempted;
 	private static volatile boolean loaded;

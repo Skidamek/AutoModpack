@@ -50,8 +50,8 @@ static void free_win32_path(WCHAR *wpath, int heap) {
 	if (heap) HeapFree(GetProcessHeap(), 0, wpath);
 }
 
-/* JNI encodes '_' in automodpack_core as _1. javac -h emits Java_pl_skidam_automodpack_1core_utils_WindowsLockProbe_describe0. */
-JNIEXPORT jstring JNICALL Java_pl_skidam_automodpack_1core_utils_WindowsLockProbe_describe0(JNIEnv *env, jclass cls, jstring jpath) {
+/* JNI encodes '_' in automodpack_core as _1. javac -h emits Java_pl_skidam_automodpack_1core_fs_WindowsLockProbe_describe0. */
+JNIEXPORT jstring JNICALL Java_pl_skidam_automodpack_1core_fs_WindowsLockProbe_describe0(JNIEnv *env, jclass cls, jstring jpath) {
 	HMODULE module;
 	RmStartSessionFn rm_start;
 	RmRegisterResourcesFn rm_register;
@@ -142,7 +142,7 @@ JNIEXPORT jstring JNICALL Java_pl_skidam_automodpack_1core_utils_WindowsLockProb
  * File Explorer case). Other failures (missing path, access denied, bad name) are not evidence of a
  * holder. This is not equivalent to "ATOMIC_MOVE will fail": MoveFileEx can also succeed via
  * DELETE_CHILD on the parent. */
-JNIEXPORT jboolean JNICALL Java_pl_skidam_automodpack_1core_utils_WindowsLockProbe_held0(JNIEnv *env, jclass cls, jstring jpath) {
+JNIEXPORT jboolean JNICALL Java_pl_skidam_automodpack_1core_fs_WindowsLockProbe_held0(JNIEnv *env, jclass cls, jstring jpath) {
 	WCHAR stack[WIN32_JNI_STACK_PATH_CHARS];
 	WCHAR *wpath;
 	int heap;
