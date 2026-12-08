@@ -75,9 +75,12 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 	private RowListWidget.Row row(JournalEntry entry, int width) {
 		List<MutableComponent> lines = new ArrayList<>();
 		String updated = VersionedText.str("automodpack.history.updated", UiFormat.formatInstant(entry.createdAt()));
-		String badgeKey = isCurrent(entry) ? "automodpack.history.current"
-				: restore != null && restorableSeqs.contains(entry.seq()) ? "automodpack.history.hadThis"
-				: null;
+		String badgeKey = null;
+		if (isCurrent(entry)) {
+			badgeKey = "automodpack.history.current";
+		} else if (restore != null && restorableSeqs.contains(entry.seq())) {
+			badgeKey = "automodpack.history.hadThis";
+		}
 		MutableComponent header;
 		if (badgeKey != null) {
 			MutableComponent badge = VersionedText.literal(VersionedText.str(badgeKey) + " · ")

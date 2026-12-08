@@ -315,7 +315,13 @@ public class MessageScreen extends VersionedScreen {
 		if (field == null) return;
 		String clipboard = Minecraft.getInstance().keyboardHandler.getClipboard();
 		String fingerprint = NetUtils.extractFingerprint(clipboard);
-		field.setValue(fingerprint != null ? fingerprint : clipboard == null ? "" : clipboard.strip());
+		String value;
+		if (fingerprint != null) {
+			value = fingerprint;
+		} else {
+			value = clipboard == null ? "" : clipboard.strip();
+		}
+		field.setValue(value);
 		setInitialFocus(field);
 	}
 

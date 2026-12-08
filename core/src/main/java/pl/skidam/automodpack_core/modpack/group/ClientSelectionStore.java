@@ -2,7 +2,10 @@ package pl.skidam.automodpack_core.modpack.group;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.*;
+import java.util.LinkedHashMap;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.TreeMap;
 
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.json.Durable;

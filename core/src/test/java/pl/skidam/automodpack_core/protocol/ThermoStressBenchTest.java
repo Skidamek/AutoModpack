@@ -424,11 +424,13 @@ class ThermoStressBenchTest {
 				Thread.sleep(200);
 			}
 		} catch (Exception ignored) {
+			// The client hung up, which is how this response ends.
 		} finally {
 			if (socket != null) {
 				try {
 					socket.close();
 				} catch (IOException ignored) {
+					// Teardown: the socket may already be closed.
 				}
 			}
 		}
@@ -484,6 +486,7 @@ class ThermoStressBenchTest {
 				try {
 					socket.close();
 				} catch (IOException ignored) {
+					// Teardown: the socket may already be closed.
 				}
 			}
 		}
@@ -599,6 +602,7 @@ class ThermoStressBenchTest {
 							clientSide.close();
 							serverSideRef.close();
 						} catch (Exception ignored) {
+							// Teardown: the sockets may already be closed.
 						}
 					});
 				}
@@ -607,6 +611,7 @@ class ThermoStressBenchTest {
 				other.start();
 				shuffle(clientSide, serverSide);
 			} catch (Exception ignored) {
+				// A peer hung up, which is how this relay ends.
 			} finally {
 				open.remove(clientSide);
 			}
@@ -622,10 +627,12 @@ class ThermoStressBenchTest {
 					Thread.sleep(PACE_MILLIS);
 				}
 			} catch (Exception ignored) {
+				// A peer hung up, which is how this relay ends.
 			} finally {
 				try {
 					to.close();
 				} catch (IOException ignored) {
+					// Teardown: the socket may already be closed.
 				}
 			}
 		}
@@ -638,6 +645,7 @@ class ThermoStressBenchTest {
 				try {
 					socket.close();
 				} catch (IOException ignored) {
+					// Teardown: the socket may already be closed.
 				}
 			}
 			pool.shutdownNow();
@@ -672,6 +680,7 @@ class ThermoStressBenchTest {
 				try {
 					Files.deleteIfExists(p);
 				} catch (IOException ignored) {
+					// Teardown: best-effort cleanup.
 				}
 			});
 		}

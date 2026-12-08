@@ -329,6 +329,7 @@ class CommitCrashRecoveryTest extends CommitCrashFixtures {
 			try (var ignored = Files.newByteChannel(live, Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS))) {
 				Assumptions.assumeTrue(false, "this uid can still read a mode-000 file");
 			} catch (AccessDeniedException expected) {
+				// Expected: this uid cannot read a mode-000 file.
 			}
 			try {
 				UpdateCommit.Outcome execution = commits(storage).run(new UpdateCommit.Recover(null));

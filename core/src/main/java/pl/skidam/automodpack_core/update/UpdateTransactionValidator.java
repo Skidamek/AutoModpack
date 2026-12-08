@@ -23,6 +23,7 @@ import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
+import pl.skidam.automodpack_core.update.UpdateTransaction.Purpose;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** The persisted-file gate of one update transaction: the document parses, every required CAS object is present, the mutable inputs hold, and every path stays confined. */
@@ -137,10 +138,14 @@ final class UpdateTransactionValidator {
 	private boolean selectionChanged(UpdateTransaction transaction) throws IOException {
 		SelectionIntent current = storage.selections().get(transaction.plan().modpackId()).orElse(null);
 		SelectionIntent expected = transaction.expectedPriorIntent();
-		boolean alreadyCommitted = transaction.purpose == UpdateTransaction.Purpose.MODPACK_UPDATE ? Objects
-				.equals(current, transaction.targetIntent())
-				: transaction.purpose == UpdateTransaction.Purpose.MODPACK_REMOVAL ? current == null
-				: Objects.equals(current, expected);
+		boolean alreadyCommitted;
+		if (transaction.purpose == Purpose.MODPACK_UPDATE) {
+			alreadyCommitted = Objects.equals(current, transaction.targetIntent());
+		} else if (transaction.purpose == Purpose.MODPACK_REMOVAL) {
+			alreadyCommitted = current == null;
+		} else {
+			alreadyCommitted = Objects.equals(current, expected);
+		}
 		return !Objects.equals(current, expected) && !alreadyCommitted;
 	}
 

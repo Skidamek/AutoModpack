@@ -230,9 +230,10 @@ public final class UpdatePlan {
 				recorded = LauncherVersionSwapper.Versions.decode(effect.value());
 			}
 		}
-		LauncherVersionSwapper.Versions versions = recorded != null ? recorded
-				: target == null ? null
-				: LauncherVersionSwapper.Versions.advertisedBy(target);
+		LauncherVersionSwapper.Versions versions = recorded;
+		if (versions == null && target != null) {
+			versions = LauncherVersionSwapper.Versions.advertisedBy(target);
+		}
 		return versions == null ? null : new LauncherVersionSwapper.Switch(axes, versions);
 	}
 

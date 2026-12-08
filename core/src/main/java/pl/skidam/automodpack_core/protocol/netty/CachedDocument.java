@@ -38,7 +38,9 @@ final class CachedDocument {
 
 	/** The full document in the negotiated coding; the raw bytes are identity. */
 	byte[] encoded(WireCodec codec) {
-		return codec == WireCodec.ZSTD ? zstd : codec == WireCodec.GZIP ? gzip : raw;
+		if (codec == WireCodec.ZSTD) return zstd;
+		if (codec == WireCodec.GZIP) return gzip;
+		return raw;
 	}
 
 	int length() {

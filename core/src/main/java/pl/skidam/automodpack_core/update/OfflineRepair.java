@@ -502,9 +502,14 @@ public final class OfflineRepair {
 		for (Expected value : expected.values()) {
 			Observation observation = observations.get(value.path());
 			if (matches(observation, value.content())) continue;
-			Condition condition = observation == null ? Condition.MISSING
-					: observation.unsupported() ? Condition.UNSUPPORTED_PATH
-					: Condition.DAMAGED;
+			Condition condition;
+			if (observation == null) {
+				condition = Condition.MISSING;
+			} else if (observation.unsupported()) {
+				condition = Condition.UNSUPPORTED_PATH;
+			} else {
+				condition = Condition.DAMAGED;
+			}
 			boolean repairable = condition != Condition.UNSUPPORTED_PATH
 					&& sources.getOrDefault(value.content(), List.of())
 							.stream()

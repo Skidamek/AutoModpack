@@ -374,11 +374,15 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		musicButton.setSprite(state.playing() ? "mute-music-note" : "music-note");
 		musicButton.setNarration(action);
 		musicButton.active = !state.busy();
-		setTooltip(
-				musicButton,
-				state.fetching() ? VersionedText.text("automodpack.waitingMusic.fetching")
-						: state.refreshFailed() ? VersionedText.text("automodpack.waitingMusic.refreshFailed")
-						: action);
+		Component tooltip;
+		if (state.fetching()) {
+			tooltip = VersionedText.text("automodpack.waitingMusic.fetching");
+		} else if (state.refreshFailed()) {
+			tooltip = VersionedText.text("automodpack.waitingMusic.refreshFailed");
+		} else {
+			tooltip = action;
+		}
+		setTooltip(musicButton, tooltip);
 	}
 
 	@Override

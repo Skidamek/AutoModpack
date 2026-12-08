@@ -132,9 +132,14 @@ public final class InstalledModpacksScreen extends WorkspaceScreen {
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		String description = loading ? "automodpack.packManager.loading"
-				: entries.isEmpty() ? "automodpack.packManager.empty"
-				: "automodpack.packManager.description";
+		String description;
+		if (loading) {
+			description = "automodpack.packManager.loading";
+		} else if (entries.isEmpty()) {
+			description = "automodpack.packManager.empty";
+		} else {
+			description = "automodpack.packManager.description";
+		}
 		header(matrices, VersionedText.text("automodpack.packManager.title"), 14, VersionedText.text(description), 28);
 	}
 }

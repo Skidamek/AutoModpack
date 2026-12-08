@@ -365,10 +365,12 @@ public class GroupSelectionScreen extends VersionedScreen {
 	}
 
 	private static String headerSubtitle(GroupManifest.Category cat) {
-		String pickHint = cat.pick() == CategoryPickMode.EXACTLY_ONE ? VersionedText
-				.str("automodpack.selection.pickOne")
-				: cat.pick() == CategoryPickMode.AT_MOST_ONE ? VersionedText.str("automodpack.selection.pickAtMostOne")
-				: "";
+		String pickHint = "";
+		if (cat.pick() == CategoryPickMode.EXACTLY_ONE) {
+			pickHint = VersionedText.str("automodpack.selection.pickOne");
+		} else if (cat.pick() == CategoryPickMode.AT_MOST_ONE) {
+			pickHint = VersionedText.str("automodpack.selection.pickAtMostOne");
+		}
 		if (cat.description().isBlank()) return pickHint;
 		if (pickHint.isBlank()) return cat.description();
 		return pickHint + " · " + cat.description();
@@ -747,11 +749,16 @@ public class GroupSelectionScreen extends VersionedScreen {
 		} else {
 			SourceAvailability availability = session.sourceAvailability();
 			if (availability != null && availability.totalFiles() > 0) {
-				String sourceStatus = VersionedText.str(
-						availability.cancelled() ? "automodpack.selection.sourcesCancelled"
-								: !availability.complete() ? "automodpack.selection.sourcesResolving"
-								: "automodpack.selection.sourcesResolved",
-						availability.resolvedFiles(), availability.totalFiles());
+				String sourceKey;
+				if (availability.cancelled()) {
+					sourceKey = "automodpack.selection.sourcesCancelled";
+				} else if (!availability.complete()) {
+					sourceKey = "automodpack.selection.sourcesResolving";
+				} else {
+					sourceKey = "automodpack.selection.sourcesResolved";
+				}
+				String sourceStatus = VersionedText
+						.str(sourceKey, availability.resolvedFiles(), availability.totalFiles());
 				drawWrappedStatus(matrices, VersionedText.literal(sourceStatus).withStyle(ChatFormatting.GRAY));
 			}
 		}

@@ -19,8 +19,9 @@ import org.junit.jupiter.api.io.TempDir;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.loader.ModFileCache;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
-import pl.skidam.automodpack_core.update.UpdatePlan.*;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
+import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
+import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 
 /** Process-level planning over a real committed generation: one changed generation and an unchanged rejoin. */
 class PlannerGenerationTest {

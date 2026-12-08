@@ -109,6 +109,7 @@ public final class HashUtils {
 		try {
 			return hashFile(path);
 		} catch (IOException ignored) {
+			// Missing or unreadable files return null, as documented above.
 		} catch (Exception e) {
 			LOGGER.error("Failed to get hash for path: {}", path, e);
 		}

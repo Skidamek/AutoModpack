@@ -397,6 +397,7 @@ final class TlsPeer implements AutoCloseable {
 				responder.execute(() -> answer(socket, out, request, pipeline, answering));
 			}
 		} catch (Exception ignored) {
+			// The client hung up, which ends this connection.
 		} finally {
 			openConnections.remove(socket);
 			responder.shutdownNow();
@@ -439,10 +440,12 @@ final class TlsPeer implements AutoCloseable {
 				if (extra.ifNoneMatch != null) ifNoneMatchLog.add(extra.ifNoneMatch);
 			}
 		} catch (IOException ignored) {
+			// The client hung up, which ends this connection.
 		} finally {
 			try {
 				socket.setSoTimeout(previous);
 			} catch (IOException ignored) {
+				// Teardown: the socket may already be closed.
 			}
 		}
 	}
@@ -473,6 +476,7 @@ final class TlsPeer implements AutoCloseable {
 			if (response == null) response = Response.status("404 Not Found");
 			write(out, response);
 		} catch (Exception ignored) {
+			// The client hung up, which ends this exchange.
 		}
 	}
 
@@ -692,7 +696,11 @@ final class TlsPeer implements AutoCloseable {
 			int read = in.read();
 			if (read < 0) throw new EOFException("Connection ended inside a request head");
 			head.write(read);
-			matched = read == terminator[matched] ? matched + 1 : read == terminator[0] ? 1 : 0;
+			if (read == terminator[matched]) {
+				matched++;
+			} else {
+				matched = read == terminator[0] ? 1 : 0;
+			}
 		}
 		return head.toString(StandardCharsets.UTF_8);
 	}
@@ -805,6 +813,7 @@ final class TlsPeer implements AutoCloseable {
 		try {
 			socket.close();
 		} catch (IOException ignored) {
+			// Closing quietly is this method's contract.
 		}
 	}
 

@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -987,7 +988,7 @@ class GroupRulesTest {
 						fileGroup(Map.of("mods/own.jar", own, "mods/shared.jar", shared))));
 		assertEquals(new GroupSelectionSummary(18), GroupSelectionSummary.of(byPath, Set.of("main", "visuals")));
 		GroupManifest.GroupFile first = new GroupManifest.GroupFile(9, false, HASH_A, null);
-		GroupManifest.GroupFile second = new GroupManifest.GroupFile(9, false, HASH_A.toUpperCase(), null);
+		GroupManifest.GroupFile second = new GroupManifest.GroupFile(9, false, HASH_A.toUpperCase(Locale.ROOT), null);
 		GroupManifest byContent = manifest(
 				Map.of(
 						"main", fileGroup(Map.of("mods/first.jar", first)), "visuals",

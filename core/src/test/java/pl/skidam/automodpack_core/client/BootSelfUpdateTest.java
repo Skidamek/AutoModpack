@@ -439,6 +439,7 @@ class BootSelfUpdateTest {
 					if (!text.isEmpty()) return text;
 				}
 			} catch (IOException ignored) {
+				// The writer may still hold the file; poll again.
 			}
 			Thread.sleep(50);
 		}

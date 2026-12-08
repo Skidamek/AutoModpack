@@ -1,12 +1,32 @@
 package pl.skidam.automodpack_core.loader;
 
-import java.io.*;
+import java.io.BufferedInputStream;
+import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.*;
-import java.util.*;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.jar.Manifest;
 import java.util.stream.Collectors;
-import java.util.zip.*;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import java.util.zip.ZipInputStream;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -300,11 +320,13 @@ final class FileInspection {
 			LOGGER.debug("Error processing stream for {}", virtualPath);
 		}
 
-		ModMetadata metadata = metadataBytes == null ? null
-				: metadataName.endsWith(".toml")
-						? parseTomlMetadata(metadataBytes, metadataName.endsWith("neoforge.mods.toml"), manifestVersion)
-				: parseJsonMetadata(
-						new BufferedReader(new StringReader(new String(metadataBytes, StandardCharsets.UTF_8))));
+		ModMetadata metadata = null;
+		if (metadataBytes != null && metadataName.endsWith(".toml")) {
+			metadata = parseTomlMetadata(metadataBytes, metadataName.endsWith("neoforge.mods.toml"), manifestVersion);
+		} else if (metadataBytes != null) {
+			metadata = parseJsonMetadata(
+					new BufferedReader(new StringReader(new String(metadataBytes, StandardCharsets.UTF_8))));
+		}
 		if (metadata == null || metadata.modId() == null) return null;
 
 		Set<String> ids = new HashSet<>(metadata.provides());

@@ -103,9 +103,9 @@ final class ApplyPolicy {
 	 * {@code SELECTED_MODPACK}; only a later changed selection counts as a select.
 	 */
 	static UpdateType launchRestartType(InstallKind installKind, Set<UpdatePlan.RestartReason> reasons) {
-		return installKind == InstallKind.FIRST_INSTALL ? UpdateType.FULL
-				: reasons.contains(UpdatePlan.RestartReason.SELECTED_MODPACK) ? UpdateType.SELECT
-				: UpdateType.UPDATE;
+		if (installKind == InstallKind.FIRST_INSTALL) return UpdateType.FULL;
+		if (reasons.contains(UpdatePlan.RestartReason.SELECTED_MODPACK)) return UpdateType.SELECT;
+		return UpdateType.UPDATE;
 	}
 
 	/**
@@ -113,9 +113,9 @@ final class ApplyPolicy {
 	 * is the opposite priority of {@link #launchRestartType}, and both orderings are load-bearing.
 	 */
 	static UpdateType inGameRestartType(InstallKind installKind, Set<UpdatePlan.RestartReason> reasons) {
-		return reasons.contains(UpdatePlan.RestartReason.SELECTED_MODPACK) ? UpdateType.SELECT
-				: installKind == InstallKind.FIRST_INSTALL ? UpdateType.FULL
-				: UpdateType.UPDATE;
+		if (reasons.contains(UpdatePlan.RestartReason.SELECTED_MODPACK)) return UpdateType.SELECT;
+		if (installKind == InstallKind.FIRST_INSTALL) return UpdateType.FULL;
+		return UpdateType.UPDATE;
 	}
 
 	/** Only a drifted projection of an unchanged generation corrects silently; any new content or config needs a screen. */

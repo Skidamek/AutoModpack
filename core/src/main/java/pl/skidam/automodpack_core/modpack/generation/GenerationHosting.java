@@ -95,6 +95,7 @@ public final class GenerationHosting {
 					if (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue;
 					hosted.put(key, new HostedObject(path, Files.size(path)));
 				} catch (IOException unreadable) {
+					// An unreadable entry stays unhosted and answers 404.
 				}
 			}
 		}

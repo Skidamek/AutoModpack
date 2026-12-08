@@ -742,9 +742,7 @@ class Connection implements AutoCloseable {
 		if (compressedLength != null && compressedLength > 0 && compressedLength < bufferLength) {
 			bufferLength = compressedLength.intValue();
 		}
-		try (OutputStream fos = destination == null ? null
-				: truncate && writeOffset == 0 ? LocalFileWriter.open(destination)
-				: LocalFileWriter.openAt(destination, writeOffset)) {
+		try (OutputStream fos = openDestination(destination, writeOffset, truncate)) {
 			int read;
 			while ((read = source.read(buffer, 0, bufferLength)) >= 0) {
 				if (fos != null) fos.write(buffer, 0, read);
@@ -753,6 +751,13 @@ class Connection implements AutoCloseable {
 				if (chunkCallback != null) chunkCallback.accept(read);
 			}
 		}
+	}
+
+	private static OutputStream openDestination(Path destination, long writeOffset, boolean truncate)
+			throws IOException {
+		if (destination == null) return null;
+		if (truncate && writeOffset == 0) return LocalFileWriter.open(destination);
+		return LocalFileWriter.openAt(destination, writeOffset);
 	}
 
 	private void discardBody(ResponseHead head) throws IOException {

@@ -33,8 +33,13 @@ import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
-import pl.skidam.automodpack_core.update.UpdatePlan.*;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileKey;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileState;
+import pl.skidam.automodpack_core.update.UpdatePlan.ModInfo;
+import pl.skidam.automodpack_core.update.UpdatePlan.NestedCopy;
+import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
+import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** Shared planner fixtures: manifests, ledgers, observations and the process-level harness. */

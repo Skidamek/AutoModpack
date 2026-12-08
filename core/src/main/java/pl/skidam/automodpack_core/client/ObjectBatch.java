@@ -241,6 +241,7 @@ final class ObjectBatch {
 				try {
 					ImmutableFiles.deleteIfExists(assembled);
 				} catch (IOException ignored) {
+					// Best-effort cleanup in a finally block; it must not mask the outcome above.
 				}
 			}
 		}
@@ -559,6 +560,7 @@ final class ObjectBatch {
 		try {
 			ImmutableFiles.deleteIfExists(object.file);
 		} catch (IOException ignored) {
+			// Best-effort cleanup of a discarded object.
 		}
 		PartialResume.delete(object.file.getParent());
 	}

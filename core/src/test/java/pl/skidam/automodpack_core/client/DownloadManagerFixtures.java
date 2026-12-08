@@ -180,6 +180,7 @@ class DownloadManagerFixtures {
 				out.write(full);
 				while (true) out.write(new byte[8192]);
 			} catch (IOException closedByTheClient) {
+				// The client hung up, which is how this endless response ends.
 			}
 			exchange.close();
 		});

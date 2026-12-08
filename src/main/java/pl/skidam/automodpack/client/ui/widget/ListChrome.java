@@ -80,8 +80,8 @@ public final class ListChrome {
 
 	/** One row; brighter when selected or hovered, dimmer when inactive. */
 	public static void drawRow(VersionedMatrices matrices, int x, int y, int width, int height, boolean selected, boolean highlighted, boolean active) {
-		int fill = !active ? ROW_FILL_DISABLED : highlighted ? ROW_FILL_HOVER : selected ? ROW_FILL_SELECTED : ROW_FILL;
-		int border = !active ? ROW_BORDER_DISABLED : selected ? ROW_BORDER_SELECTED : highlighted ? ROW_BORDER_HOVER : ROW_BORDER;
+		int fill = rowFill(selected, highlighted, active);
+		int border = rowBorder(selected, highlighted, active);
 		matrices.fill(x, y, x + width, y + height, fill);
 		drawOutline(matrices, x, y, width, height, border);
 	}
@@ -94,8 +94,8 @@ public final class ListChrome {
 
 	/** A control beside a row, in the same neutral glass. */
 	public static void drawControl(VersionedMatrices matrices, int x, int y, int width, int height, boolean highlighted, boolean active) {
-		int fill = !active ? ROW_FILL_DISABLED : highlighted ? ROW_FILL_HOVER : ROW_FILL;
-		int border = !active ? ROW_BORDER_DISABLED : highlighted ? ROW_BORDER_HOVER : ROW_BORDER;
+		int fill = controlFill(highlighted, active);
+		int border = controlBorder(highlighted, active);
 		matrices.fill(x, y, x + width, y + height, fill);
 		drawOutline(matrices, x, y, width, height, border);
 	}
@@ -121,6 +121,30 @@ public final class ListChrome {
 		matrices.fill(x + 6, y + 1, x + 7, y + 4, color);
 		matrices.fill(x, y + 4, x + 8, y + 10, color);
 		matrices.fill(x + 3, y + 6, x + 5, y + 8, keyholeColor);
+	}
+
+	private static int rowFill(boolean selected, boolean highlighted, boolean active) {
+		if (!active) return ROW_FILL_DISABLED;
+		if (highlighted) return ROW_FILL_HOVER;
+		if (selected) return ROW_FILL_SELECTED;
+		return ROW_FILL;
+	}
+
+	private static int rowBorder(boolean selected, boolean highlighted, boolean active) {
+		if (!active) return ROW_BORDER_DISABLED;
+		if (selected) return ROW_BORDER_SELECTED;
+		if (highlighted) return ROW_BORDER_HOVER;
+		return ROW_BORDER;
+	}
+
+	private static int controlFill(boolean highlighted, boolean active) {
+		if (!active) return ROW_FILL_DISABLED;
+		return highlighted ? ROW_FILL_HOVER : ROW_FILL;
+	}
+
+	private static int controlBorder(boolean highlighted, boolean active) {
+		if (!active) return ROW_BORDER_DISABLED;
+		return highlighted ? ROW_BORDER_HOVER : ROW_BORDER;
 	}
 
 	private static void drawOutline(VersionedMatrices matrices, int x, int y, int width, int height, int border) {

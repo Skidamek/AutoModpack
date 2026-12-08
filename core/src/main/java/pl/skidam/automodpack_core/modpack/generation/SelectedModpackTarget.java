@@ -1,6 +1,10 @@
 package pl.skidam.automodpack_core.modpack.generation;
 
-import java.util.*;
+import java.util.Collections;
+import java.util.List;
+import java.util.NavigableSet;
+import java.util.Objects;
+import java.util.TreeSet;
 
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.GenerationJsons;

@@ -247,12 +247,15 @@ final class ObjectTransfer {
 					long sliceStart = PartialResume.sliceStart(take.start());
 					long expected = PartialResume.sliceLength(sliceStart, fileSize);
 					long present = PartialResume.present(directory, sliceStart, fileSize);
-					Take next = present >= expected
-							? new Take(take.end() + 1, take.end(), take.lane(), take.attempt() + 1, takeBytes.get())
-							: new Take(
-									sliceStart + present, sliceStart + expected - 1,
-									keepLane ? take.lane() : Math.floorMod(client.nextLane.getAndIncrement(), LANES),
-									take.attempt() + 1, takeBytes.get());
+					Take next;
+					if (present >= expected) {
+						next = new Take(take.end() + 1, take.end(), take.lane(), take.attempt() + 1, takeBytes.get());
+					} else {
+						int lane = keepLane ? take.lane() : Math.floorMod(client.nextLane.getAndIncrement(), LANES);
+						next = new Take(
+								sliceStart + present, sliceStart + expected - 1, lane, take.attempt() + 1,
+								takeBytes.get());
+					}
 					if (next.start() > next.end()) onTakeSettled(take, takeBytes, null);
 					else submitTake(next, takeBytes);
 				} catch (IOException e) {
@@ -307,6 +310,7 @@ final class ObjectTransfer {
 					try {
 						writer.close();
 					} catch (IOException ignored) {
+						// Closing quietly; onTakeSettled reports the take's real outcome.
 					}
 					onTakeSettled(take, takeBytes, takeError);
 				});

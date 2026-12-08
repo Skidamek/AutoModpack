@@ -1,6 +1,14 @@
 package pl.skidam.automodpack_core.modpack.group;
 
-import java.util.*;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Map;
+import java.util.NavigableMap;
+import java.util.NavigableSet;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
 

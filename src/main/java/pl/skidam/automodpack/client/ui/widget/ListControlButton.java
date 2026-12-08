@@ -33,9 +33,14 @@ public abstract class ListControlButton extends VersionedControl {
 					int width,
 					int height,
 					boolean highlighted) {
-				int color = !this.active ? ListChrome.TEXT_MUTED
-						: highlighted ? TextColors.WHITE
-						: ListChrome.TEXT_READONLY_TITLE;
+				int color;
+				if (!this.active) {
+					color = ListChrome.TEXT_MUTED;
+				} else if (highlighted) {
+					color = TextColors.WHITE;
+				} else {
+					color = ListChrome.TEXT_READONLY_TITLE;
+				}
 				int textY = top + (height - font.lineHeight) / 2;
 				VersionedScreen.drawCenteredTextWithShadow(
 						matrices, font, getMessage().copy(), left + width / 2, textY, color);

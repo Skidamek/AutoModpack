@@ -268,6 +268,7 @@ public final class WaitingMusic {
 			try {
 				Files.deleteIfExists(path);
 			} catch (IOException ignored) {
+				// Best-effort cleanup; callers do not depend on the file being gone.
 			}
 		}
 

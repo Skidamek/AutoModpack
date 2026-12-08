@@ -58,6 +58,7 @@ public final class AutoTestBridge {
 						return;
 					}
 				} catch (Exception ignored) {
+					// Keep polling until the client is ready.
 				}
 			}
 		}, "AutoModpackReadyWaiter");

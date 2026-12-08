@@ -234,10 +234,12 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 			if (id == null) return JarFacts.absent(isMod, shipped, loaders);
 			Set<String> modIds = ids == null ? Set.of() : ids;
 			Set<String> modDeps = deps == null ? Set.of() : deps;
-			Set<JarFacts> nested = nestedMods == null ? Set.of()
-					: nestedMods.stream()
-							.map(record -> record.at(record.entryPath == null ? null : Path.of(record.entryPath)))
-							.collect(Collectors.toSet());
+			Set<JarFacts> nested = Set.of();
+			if (nestedMods != null) {
+				nested = nestedMods.stream()
+						.map(record -> record.at(record.entryPath == null ? null : Path.of(record.entryPath)))
+						.collect(Collectors.toSet());
+			}
 			return new JarFacts(
 					true, modIds, hash, version, path, modDeps, nested, id, environmentOf(environment),
 					clientPresenceOf(clientPresence), shipped, loaders);

@@ -102,6 +102,7 @@ final class AutoTestTransport {
 				out.flush();
 			}
 		} catch (IOException ignored) {
+			// The client disconnected; the next connection gets a fresh loop.
 		}
 	}
 

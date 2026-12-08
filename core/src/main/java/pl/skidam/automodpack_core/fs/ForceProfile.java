@@ -89,6 +89,7 @@ public final class ForceProfile {
 				try {
 					Files.deleteIfExists(probe);
 				} catch (IOException ignored) {
+					// Best-effort cleanup of the probe file.
 				}
 			}
 		}

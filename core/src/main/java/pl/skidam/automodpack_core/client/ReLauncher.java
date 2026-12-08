@@ -1,6 +1,5 @@
 package pl.skidam.automodpack_core.client;
 
-import java.awt.*;
 import java.awt.GraphicsEnvironment;
 
 import org.apache.logging.log4j.LogManager;

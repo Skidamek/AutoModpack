@@ -1,6 +1,10 @@
 package pl.skidam.automodpack_core.modpack.candidate;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Pattern;
 
 import pl.skidam.automodpack_core.storage.LogicalPath;

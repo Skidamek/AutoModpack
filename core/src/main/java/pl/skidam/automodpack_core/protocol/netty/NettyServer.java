@@ -10,7 +10,10 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
 import java.security.cert.X509Certificate;
-import java.util.*;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -19,7 +22,13 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import io.netty.bootstrap.ServerBootstrap;
-import io.netty.channel.*;
+import io.netty.channel.ChannelFuture;
+import io.netty.channel.ChannelInitializer;
+import io.netty.channel.ChannelOption;
+import io.netty.channel.ChannelPipeline;
+import io.netty.channel.MultithreadEventLoopGroup;
+import io.netty.channel.ServerChannel;
+import io.netty.channel.WriteBufferWaterMark;
 import io.netty.channel.epoll.Epoll;
 import io.netty.channel.epoll.EpollEventLoopGroup;
 import io.netty.channel.epoll.EpollServerSocketChannel;
@@ -165,9 +174,9 @@ public class NettyServer {
 		}
 
 		CachedDocument get(String key) {
-			return GenerationHosting.HEAD_DOCUMENT_KEY.equals(key) ? head
-					: GenerationHosting.JOURNAL_KEY.equals(key) ? journal
-					: null;
+			if (GenerationHosting.HEAD_DOCUMENT_KEY.equals(key)) return head;
+			if (GenerationHosting.JOURNAL_KEY.equals(key)) return journal;
+			return null;
 		}
 	}
 
@@ -179,11 +188,12 @@ public class NettyServer {
 	/** The request-serving lookup: validated and sized at the hosting swap, so the event loop touches no filesystem. */
 	public Optional<GenerationHosting.HostedObject> hosted(String requestKey) {
 		if (requestKey == null) return Optional.empty();
-		String key = requestKey.equals(GenerationHosting.HEAD_DOCUMENT_KEY)
-				|| requestKey.equals(GenerationHosting.JOURNAL_KEY) ? requestKey
-				: HashUtils.isSha1(requestKey) ? HashUtils.normalizeSha1(requestKey)
-				: null;
-		return key == null ? Optional.empty() : hosting.hosted(key);
+		if (requestKey.equals(GenerationHosting.HEAD_DOCUMENT_KEY)
+				|| requestKey.equals(GenerationHosting.JOURNAL_KEY)) {
+			return hosting.hosted(requestKey);
+		}
+		if (HashUtils.isSha1(requestKey)) return hosting.hosted(HashUtils.normalizeSha1(requestKey));
+		return Optional.empty();
 	}
 
 	private final ActivityTracker activityTracker = new ActivityTracker();

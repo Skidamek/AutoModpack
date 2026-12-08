@@ -1,7 +1,9 @@
 package pl.skidam.automodpack_core.modpack.candidate;
 
 import java.io.IOException;
-import java.nio.file.*;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.util.Objects;
 
 import org.apache.logging.log4j.LogManager;

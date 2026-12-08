@@ -130,6 +130,7 @@ public final class UpdateHelperMain {
 				try {
 					Identity.of(dataLocation.root()).checkpoint();
 				} catch (IOException ignored) {
+					// Best effort in a finally block; it must not mask the outcome above.
 				}
 			}
 		}
@@ -243,6 +244,7 @@ public final class UpdateHelperMain {
 			String found = JarFacts.getModVersion(helperJar);
 			if (found != null && !found.isBlank()) version = found;
 		} catch (RuntimeException ignored) {
+			// The version only labels the log line, so "unknown" is fine.
 		}
 		log(
 				"Update helper " + version + " starting; parent game process " + parentPid + ", environment "

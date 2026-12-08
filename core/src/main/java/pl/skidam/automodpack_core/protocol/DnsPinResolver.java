@@ -143,10 +143,14 @@ public final class DnsPinResolver {
 		}
 
 		private void cache(String host, Attempt combined) {
-			long maxMillis = combined.result() instanceof Authoritative ? MAX_PIN_CACHE_TIME.toMillis()
-					: combined.result() instanceof NoPolicy noPolicy && noPolicy.reason() == NoPolicyReason.ABSENT
-							? MAX_ABSENCE_CACHE_TIME.toMillis()
-					: 0;
+			long maxMillis;
+			if (combined.result() instanceof Authoritative) {
+				maxMillis = MAX_PIN_CACHE_TIME.toMillis();
+			} else if (combined.result() instanceof NoPolicy noPolicy && noPolicy.reason() == NoPolicyReason.ABSENT) {
+				maxMillis = MAX_ABSENCE_CACHE_TIME.toMillis();
+			} else {
+				maxMillis = 0;
+			}
 			if (maxMillis == 0 || combined.ttlSeconds() <= 0) return;
 
 			long ttlMillis = Math.min(combined.ttlSeconds(), maxMillis / 1000) * 1000;
@@ -322,7 +326,14 @@ public final class DnsPinResolver {
 			reader.skip(16); // serial, refresh, retry, expire
 			long soaMinimum = reader.readUnsignedInt();
 			if (reader.offset != end) throw new IllegalArgumentException("soa record length mismatch");
-			long ttl = recordTtl == 0 ? soaMinimum : soaMinimum == 0 ? recordTtl : Math.min(recordTtl, soaMinimum);
+			long ttl;
+			if (recordTtl == 0) {
+				ttl = soaMinimum;
+			} else if (soaMinimum == 0) {
+				ttl = recordTtl;
+			} else {
+				ttl = Math.min(recordTtl, soaMinimum);
+			}
 			if (ttl > 0) minimum = Math.min(minimum, ttl);
 		}
 		return minimum == Long.MAX_VALUE ? 0 : minimum;

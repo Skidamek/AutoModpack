@@ -158,9 +158,12 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 			badgeWidth = Math.max(0, badgeWidth - BADGE_SPACING);
 			String marker = marker();
 			String label = label();
-			ChatFormatting color = row instanceof ChangeBrowserProjection.FileRow file ? kindColor(file.kind())
-					: row instanceof ChangeBrowserProjection.EffectRow effect ? kindColor(effectKind(effect.effect()))
-					: ChatFormatting.WHITE;
+			ChatFormatting color = ChatFormatting.WHITE;
+			if (row instanceof ChangeBrowserProjection.FileRow file) {
+				color = kindColor(file.kind());
+			} else if (row instanceof ChangeBrowserProjection.EffectRow effect) {
+				color = kindColor(effectKind(effect.effect()));
+			}
 			VersionedScreen.drawTextWithShadow(
 					matrices, minecraft.font,
 					VersionedText.literal(

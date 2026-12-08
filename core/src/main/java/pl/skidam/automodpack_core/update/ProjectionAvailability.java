@@ -103,9 +103,8 @@ public final class ProjectionAvailability {
 
 	public static Refusal loadRefusal(ClientStorage storage) throws IOException {
 		Refusal standing = stateStanding(storage.gameDirectory());
-		return standing.none()
-				? new Refusal(storage.readActiveState() == null ? "the active state is missing" : null, null)
-				: standing;
+		if (!standing.none()) return standing;
+		return new Refusal(storage.readActiveState() == null ? "the active state is missing" : null, null);
 	}
 
 	/** What the scan-time gate withheld from a load through the loader API, or none. */

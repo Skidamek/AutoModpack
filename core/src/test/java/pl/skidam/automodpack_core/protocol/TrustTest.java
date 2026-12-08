@@ -933,6 +933,7 @@ class TrustTest {
 					accepted.startHandshake();
 					accepted.getInputStream().read();
 				} catch (IOException ignored) {
+					// The handshake or read fails on purpose; the test asserts on the client side.
 				}
 			});
 			var trust = new CustomizableTrustManager.SessionTrust("127.0.0.1:25565", null);

@@ -3,7 +3,17 @@ package pl.skidam.automodpack_core.modpack.group;
 import static pl.skidam.automodpack_core.storage.StoragePaths.MODPACK_CONTENT_FILE;
 
 import java.text.Normalizer;
-import java.util.*;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Pattern;
 
 import pl.skidam.automodpack_core.fs.OsPaths;
@@ -475,6 +485,7 @@ public final class GroupManifestValidator {
 								return true;
 							}
 						} catch (SelectionResolutionException ignored) {
+							// This trigger pair cannot co-select the groups; try the next pair.
 						}
 					}
 				}

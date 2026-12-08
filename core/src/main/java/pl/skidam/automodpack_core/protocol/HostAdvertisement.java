@@ -32,9 +32,13 @@ public final class HostAdvertisement {
 		if (catalogue == null) {
 			ad.pack = null;
 			ad.route = null;
-			ad.absence = absence != null ? absence.kind()
-					: hosting == null ? PackAbsence.Kind.NEVER_PUBLISHED
-					: PackAbsence.Kind.HOST_UNAVAILABLE;
+			if (absence != null) {
+				ad.absence = absence.kind();
+			} else if (hosting == null) {
+				ad.absence = PackAbsence.Kind.NEVER_PUBLISHED;
+			} else {
+				ad.absence = PackAbsence.Kind.HOST_UNAVAILABLE;
+			}
 			ad.target = currentServerTarget();
 			return ad;
 		}

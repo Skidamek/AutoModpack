@@ -433,8 +433,12 @@ class StackedInGameUpdateTest {
 		if (version == 0) paths.add(DROPPED);
 		Map<String, String> files = new LinkedHashMap<>();
 		for (String path : paths) files.put(path, new String(bytes(path, version), StandardCharsets.UTF_8));
-		String[] parts = versions == null ? new String[]{"", ""}
-				: (versions.contains("@") ? versions : versions + "@1.21.1").split("@", -1);
+		String[] parts;
+		if (versions == null) {
+			parts = new String[]{"", ""};
+		} else {
+			parts = (versions.contains("@") ? versions : versions + "@1.21.1").split("@", -1);
+		}
 		return TestPacks.generation(
 				storage, PACK, versions == null ? "" : "fabric", parts[0], parts[1], files, Set.of(), parent,
 				TestPacks.CREATED.plusSeconds(version));

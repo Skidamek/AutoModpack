@@ -115,6 +115,7 @@ public final class DetachedProcesses {
 			Object ign = handler.getField("SIG_IGN").get(null);
 			signal.getMethod("handle", signal, handler).invoke(null, hup, ign);
 		} catch (Throwable ignored) {
+			// Best effort: a JVM without sun.misc.Signal keeps the default SIGHUP handling.
 		}
 	}
 

@@ -2,7 +2,10 @@ package pl.skidam.automodpack_core.client;
 
 import static pl.skidam.automodpack_core.storage.StoragePaths.GUI_LOG_FILE;
 
-import java.awt.*;
+import java.awt.Color;
+import java.awt.Dimension;
+import java.awt.Font;
+import java.awt.Toolkit;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.awt.image.BufferedImage;
@@ -17,9 +20,15 @@ import java.util.Objects;
 import java.util.concurrent.Semaphore;
 
 import javax.imageio.ImageIO;
-import javax.swing.*;
+import javax.swing.JButton;
+import javax.swing.JFrame;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JTextPane;
+import javax.swing.ScrollPaneConstants;
 import javax.swing.plaf.ColorUIResource;
 import javax.swing.text.AbstractDocument;
+import javax.swing.text.Element;
 import javax.swing.text.LabelView;
 import javax.swing.text.SimpleAttributeSet;
 import javax.swing.text.StyleConstants;
@@ -214,12 +223,19 @@ public class Gui {
 		@Override
 		public ViewFactory getViewFactory() {
 			ViewFactory styled = super.getViewFactory();
-			return element -> AbstractDocument.ContentElementName.equals(element.getName()) ? new LabelView(element) {
-				@Override
-				public float getMinimumSpan(int axis) {
-					return axis == View.X_AXIS ? 0 : super.getMinimumSpan(axis);
-				}
-			} : styled.create(element);
+			return element -> createView(styled, element);
+		}
+
+		private static View createView(ViewFactory styled, Element element) {
+			if (AbstractDocument.ContentElementName.equals(element.getName())) {
+				return new LabelView(element) {
+					@Override
+					public float getMinimumSpan(int axis) {
+						return axis == View.X_AXIS ? 0 : super.getMinimumSpan(axis);
+					}
+				};
+			}
+			return styled.create(element);
 		}
 	}
 

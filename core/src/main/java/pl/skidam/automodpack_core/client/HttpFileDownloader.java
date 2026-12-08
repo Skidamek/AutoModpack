@@ -3,7 +3,10 @@ package pl.skidam.automodpack_core.client;
 import static pl.skidam.automodpack_core.platforms.CurseForgeAPI.CDN_HOST;
 import static pl.skidam.automodpack_core.platforms.CurseForgeAPI.summonKey;
 
-import java.io.*;
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;

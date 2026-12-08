@@ -517,13 +517,19 @@ public final class PackWorkspace {
 
 	private static String storefrontLabel(PlatformCache.Record record) {
 		if (record == null) return null;
-		String fileName = record.modrinth() != null ? record.modrinth().fileName()
-				: record.curseforge() != null ? record.curseforge().fileName()
-				: null;
+		String fileName = null;
+		if (record.modrinth() != null) {
+			fileName = record.modrinth().fileName();
+		} else if (record.curseforge() != null) {
+			fileName = record.curseforge().fileName();
+		}
 		if (fileName != null && !fileName.isBlank()) return stripJar(fileName);
-		String version = record.modrinth() != null ? record.modrinth().fileVersion()
-				: record.curseforge() != null ? record.curseforge().fileVersion()
-				: null;
+		String version = null;
+		if (record.modrinth() != null) {
+			version = record.modrinth().fileVersion();
+		} else if (record.curseforge() != null) {
+			version = record.curseforge().fileVersion();
+		}
 		return version == null || version.isBlank() ? null : version;
 	}
 

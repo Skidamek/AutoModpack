@@ -37,7 +37,16 @@ import pl.skidam.automodpack_core.modpack.generation.PackTarget;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackContentType;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
-import pl.skidam.automodpack_core.update.UpdatePlan.*;
+import pl.skidam.automodpack_core.update.UpdatePlan.Conflict;
+import pl.skidam.automodpack_core.update.UpdatePlan.Content;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileKey;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileState;
+import pl.skidam.automodpack_core.update.UpdatePlan.ModInfo;
+import pl.skidam.automodpack_core.update.UpdatePlan.NestedCopy;
+import pl.skidam.automodpack_core.update.UpdatePlan.PreservationProof;
+import pl.skidam.automodpack_core.update.UpdatePlan.RestartReason;
+import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 import pl.skidam.automodpack_core.utils.HashUtils;
 import pl.skidam.automodpack_core.utils.SemanticVersion;
 
@@ -275,9 +284,14 @@ public final class UpdatePlanner {
 		if (target.list == null) throw new IllegalArgumentException("Target manifest list is missing");
 		Map<String, ModpackContentItem> targetItems = input.targetItems() == null ? sortedItems(target.list)
 				: input.targetItems();
-		Map<String, ModpackContentItem> installedItems = input.installedItems() != null ? input.installedItems()
-				: input.installedManifest() == null || input.installedManifest().list == null ? Map.of()
-				: sortedItems(input.installedManifest().list);
+		Map<String, ModpackContentItem> installedItems;
+		if (input.installedItems() != null) {
+			installedItems = input.installedItems();
+		} else if (input.installedManifest() == null || input.installedManifest().list == null) {
+			installedItems = Map.of();
+		} else {
+			installedItems = sortedItems(input.installedManifest().list);
+		}
 		OwnershipLedger installedLedger = input.installedManifest() == null ? null
 				: OwnershipLedger.fromFields(input.installedManifest().ownershipLedger);
 		PlanningSession session = new PlanningSession(input.files(), input.sameFiles());
@@ -538,16 +552,26 @@ public final class UpdatePlanner {
 			ModpackContentItem after = targetFiles.get(operation.relativePath());
 			OwnershipLedger.Entry ownership = ledger.entries().get(operation.relativePath());
 			boolean deleted = operation.after() == null;
-			ChangeSet.Kind kind = deleted ? ChangeSet.Kind.REMOVED
-					: before == null || !before.regularFile() ? ChangeSet.Kind.ADDED
-					: ChangeSet.Kind.MODIFIED;
+			ChangeSet.Kind kind;
+			if (deleted) {
+				kind = ChangeSet.Kind.REMOVED;
+			} else if (before == null || !before.regularFile()) {
+				kind = ChangeSet.Kind.ADDED;
+			} else {
+				kind = ChangeSet.Kind.MODIFIED;
+			}
 			String beforeHash = before == null || !HashUtils.isSha1(before.sha1()) ? null : before.sha1();
 			String afterHash = deleted ? null : operation.expectedHash();
 			String contentKind = after == null ? null : ModpackContentType.kindForPath(after.file);
 			List<String> featureIds = ownership == null ? List.of() : List.copyOf(ownership.historicalGroupIds());
-			long size = deleted ? before == null ? 0 : Math.max(0, before.size()) : operation.expectedSize();
-			Long beforeSize = kind == ChangeSet.Kind.REMOVED ? null
-					: before != null && before.regularFile() ? Math.max(0, before.size())
+			long size;
+			if (deleted) {
+				size = before == null ? 0 : Math.max(0, before.size());
+			} else {
+				size = operation.expectedSize();
+			}
+			Long beforeSize = kind != ChangeSet.Kind.REMOVED && before != null && before.regularFile()
+					? Math.max(0, before.size())
 					: null;
 			changes.add(
 					new ChangeSet.Change(
@@ -571,10 +595,10 @@ public final class UpdatePlanner {
 				kind = ChangeSet.Kind.UNSAFE;
 			} else if (!HashUtils.isSha1(current.sha1()) || current.size() < 0) {
 				kind = ChangeSet.Kind.PRESERVED_UNAVAILABLE;
+			} else if (!owned(ledgerEntry, current.sha1(), current.size())) {
+				kind = ChangeSet.Kind.PRESERVED_CHANGED;
 			} else {
-				kind = owned(ledgerEntry, current.sha1(), current.size())
-						? removal ? ChangeSet.Kind.PRESERVED_UNAVAILABLE : ChangeSet.Kind.PRESERVED_OUTSIDE
-						: ChangeSet.Kind.PRESERVED_CHANGED;
+				kind = removal ? ChangeSet.Kind.PRESERVED_UNAVAILABLE : ChangeSet.Kind.PRESERVED_OUTSIDE;
 			}
 			String beforeHash = HashUtils.isSha1(current.sha1()) ? current.sha1() : null;
 			changes.add(

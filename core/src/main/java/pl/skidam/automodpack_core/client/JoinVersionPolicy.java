@@ -37,9 +37,11 @@ public final class JoinVersionPolicy {
 		return switch (contract) {
 			case LEGACY -> Action.JOIN_WITHOUT;
 			case MATCH -> !versionDiffers || (!required && !syncedHere) ? Action.JOIN : Action.SYNC_VERSION_OR_JOIN;
-			case MISMATCH -> required ? Action.SYNC_VERSION_OR_REFUSE
-					: syncedHere ? Action.SYNC_VERSION_OR_JOIN_WITHOUT
-					: Action.SHORT_OFFER;
+			case MISMATCH -> {
+				if (required) yield Action.SYNC_VERSION_OR_REFUSE;
+				if (syncedHere) yield Action.SYNC_VERSION_OR_JOIN_WITHOUT;
+				yield Action.SHORT_OFFER;
+			}
 		};
 	}
 

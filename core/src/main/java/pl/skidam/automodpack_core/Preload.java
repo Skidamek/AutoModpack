@@ -1,7 +1,7 @@
 package pl.skidam.automodpack_core;
 
 import java.io.IOException;
-import java.nio.file.*;
+import java.nio.file.Path;
 import java.util.Locale;
 
 import org.apache.logging.log4j.LogManager;
@@ -28,7 +28,6 @@ import pl.skidam.automodpack_core.storage.DataRootResolver;
 import pl.skidam.automodpack_core.storage.GameDirectory;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.SelfUpdateSwap;
-import pl.skidam.automodpack_core.utils.*;
 
 /**
  * The loader-side prelaunch: seed the process constants, recover the instance-level self-update, then hand the

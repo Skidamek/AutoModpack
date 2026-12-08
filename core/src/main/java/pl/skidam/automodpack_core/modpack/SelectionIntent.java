@@ -1,6 +1,11 @@
 package pl.skidam.automodpack_core.modpack;
 
-import java.util.*;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.NavigableSet;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.regex.Pattern;
 
 import pl.skidam.automodpack_core.fs.OsPaths;

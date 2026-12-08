@@ -28,7 +28,14 @@ public final class ConnectorFallback {
 	public static void offer(List<Path> paths) {
 		String configured = paths.stream().map(Path::toString).collect(Collectors.joining(","));
 		String existing = System.getProperty(PROPERTY, "");
-		String merged = configured.isEmpty() ? existing : existing.isEmpty() ? configured : configured + "," + existing;
+		String merged;
+		if (configured.isEmpty()) {
+			merged = existing;
+		} else if (existing.isEmpty()) {
+			merged = configured;
+		} else {
+			merged = configured + "," + existing;
+		}
 		if (!merged.isEmpty()) System.setProperty(PROPERTY, merged);
 	}
 }

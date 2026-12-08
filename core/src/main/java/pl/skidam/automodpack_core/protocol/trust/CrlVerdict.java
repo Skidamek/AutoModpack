@@ -51,6 +51,7 @@ final class CrlVerdict {
 				leaf.verify(candidate.getPublicKey());
 				return candidate;
 			} catch (GeneralSecurityException notThisKey) {
+				// Not signed by this candidate; try the next one.
 			}
 		}
 		return null;

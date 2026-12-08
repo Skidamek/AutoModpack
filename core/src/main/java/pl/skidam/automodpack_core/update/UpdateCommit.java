@@ -365,9 +365,14 @@ public final class UpdateCommit {
 			transaction.resultOperation = null;
 			transaction.resultPath = null;
 			transaction.resultMessage = null;
-			SelectedModpackTarget resolved = transaction.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE ? null
-					: knownTarget != null ? knownTarget
-					: validator.resolvedTarget(transaction, validator.targetDocument(transaction));
+			SelectedModpackTarget resolved;
+			if (transaction.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE) {
+				resolved = null;
+			} else if (knownTarget != null) {
+				resolved = knownTarget;
+			} else {
+				resolved = validator.resolvedTarget(transaction, validator.targetDocument(transaction));
+			}
 			locks = applyModpackTransaction(transaction, current, track, preserveNewerSelection, resolved, drift);
 			if (locks.isEmpty()) {
 				transaction.plan = reviewed;

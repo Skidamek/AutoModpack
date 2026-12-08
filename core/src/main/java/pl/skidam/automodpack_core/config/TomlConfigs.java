@@ -840,12 +840,16 @@ public final class TomlConfigs {
 
 	private static Path firstJsonSource(Path canonical) {
 		String name = canonical.getFileName().toString();
-		List<String> sources = name.equals("server.toml") ? List
-				.of(V4_SERVER_CONFIG_FILE.getFileName().toString(), V4_SERVER_CONFIG_ALT_FILE.getFileName().toString())
-				: name.equals("client.toml") ? List.of(
-						V4_CLIENT_CONFIG_FILE.getFileName().toString(),
-						V4_CLIENT_CONFIG_ALT_FILE.getFileName().toString())
-				: List.of();
+		List<String> sources;
+		if (name.equals("server.toml")) {
+			sources = List.of(
+					V4_SERVER_CONFIG_FILE.getFileName().toString(), V4_SERVER_CONFIG_ALT_FILE.getFileName().toString());
+		} else if (name.equals("client.toml")) {
+			sources = List.of(
+					V4_CLIENT_CONFIG_FILE.getFileName().toString(), V4_CLIENT_CONFIG_ALT_FILE.getFileName().toString());
+		} else {
+			sources = List.of();
+		}
 		for (String source : sources) {
 			Path candidate = canonical.resolveSibling(source);
 			if (Files.isRegularFile(candidate)) return candidate;

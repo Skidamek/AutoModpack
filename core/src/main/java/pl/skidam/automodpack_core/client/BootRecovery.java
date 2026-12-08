@@ -212,12 +212,19 @@ public final class BootRecovery {
 		PackDocument newest = ModpackId.isValid(pending.plan().modpackId())
 				? generations.newestDocument(pending.plan().modpackId())
 				: null;
-		PackDocument record = pendingDocument == null ? newest
-				: newest == null ? pendingDocument
-				: Comparator.comparing(PackDocument::createdAt)
-						.thenComparing(PackDocument::contentToken)
-						.compare(pendingDocument, newest) >= 0 ? pendingDocument
-				: newest;
+		PackDocument record;
+		if (pendingDocument == null) {
+			record = newest;
+		} else if (newest == null) {
+			record = pendingDocument;
+		} else
+			if (Comparator.comparing(PackDocument::createdAt)
+					.thenComparing(PackDocument::contentToken)
+					.compare(pendingDocument, newest) >= 0) {
+						record = pendingDocument;
+					} else {
+						record = newest;
+					}
 		SelectionIntent desired = storage.selections().get(record.manifest().modpackId()).orElse(null);
 		SelectionIntent applied = generations.appliedSelection(record.manifest().modpackId()).orElse(null);
 		ClientPlatform effective = desired != null && desired.platform() != null ? desired.platform()

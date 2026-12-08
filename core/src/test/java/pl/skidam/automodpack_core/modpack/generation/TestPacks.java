@@ -133,10 +133,13 @@ public final class TestPacks {
 		group.files = groupFiles;
 		fields.groups = Map.of("main", group);
 		GroupManifest manifest = GroupManifestValidator.validate(fields);
-		PackDocument document = parent == null ? document(manifest)
-				: document(
-						manifest, parent.document().ownershipLedger(),
-						created == null ? CREATED.plusSeconds(1) : created);
+		PackDocument document;
+		if (parent == null) {
+			document = document(manifest);
+		} else {
+			document = document(
+					manifest, parent.document().ownershipLedger(), created == null ? CREATED.plusSeconds(1) : created);
+		}
 		stageGeneration(storage, document);
 		if (parent != null && parent.document().contentToken().equals(document.contentToken())
 				&& !parent.document().policySha1().equals(document.policySha1())) {

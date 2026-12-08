@@ -410,6 +410,7 @@ public final class PartialResume {
 		try {
 			if (directory != null) FileTrees.delete(directory);
 		} catch (IOException ignored) {
+			// Best-effort cleanup of resume state.
 		}
 	}
 

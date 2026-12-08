@@ -262,15 +262,14 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 				VersionedText.text(
 						"automodpack.browser.sourceFilter",
 						selectedSource == null ? VersionedText.str("automodpack.browser.all")
-								: VersionedText.str(
-										selectedSource.booleanValue() ? "automodpack.browser.source.published"
-												: "automodpack.browser.source.custom")),
-				sources,
-				source -> source == null ? VersionedText.text("automodpack.browser.all")
-						: VersionedText.text(
-								source.booleanValue() ? "automodpack.browser.source.published"
-										: "automodpack.browser.source.custom"),
+								: VersionedText.str(sourceLabelKey(selectedSource))),
+				sources, source -> source == null ? VersionedText.text("automodpack.browser.all")
+						: VersionedText.text(sourceLabelKey(source)),
 				selectedSource, this::pickSource);
+	}
+
+	private static String sourceLabelKey(boolean published) {
+		return published ? "automodpack.browser.source.published" : "automodpack.browser.source.custom";
 	}
 
 	private <T> void fillFilter(
@@ -549,7 +548,12 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 			drawCenteredTextWithShadow(matrices, this.font, line, this.width / 2, preambleY, TextColors.WHITE);
 			preambleY += LINE_STEP;
 		}
-		String summary = feedback != null ? feedback.getString() : summaryText == null ? "" : summaryText;
+		String summary;
+		if (feedback != null) {
+			summary = feedback.getString();
+		} else {
+			summary = summaryText == null ? "" : summaryText;
+		}
 		drawCenteredTextWithShadow(
 				matrices, this.font,
 				VersionedText.literal(truncateToWidth(this.font, summary, contentWidth))

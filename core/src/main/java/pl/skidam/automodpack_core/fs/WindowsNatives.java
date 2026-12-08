@@ -103,6 +103,7 @@ public final class WindowsNatives {
 				}
 			}
 		} catch (Throwable ignored) {
+			// Best effort: an unreadable directory only leaves old DLLs behind.
 		}
 	}
 }

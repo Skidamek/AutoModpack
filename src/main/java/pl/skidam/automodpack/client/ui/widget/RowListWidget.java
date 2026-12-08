@@ -92,8 +92,12 @@ public final class RowListWidget extends UniformList<RowListWidget.RowEntry> imp
 			boolean checkboxRow = row.state() != null;
 			if (row.accentColor() != 0) matrices.fill(x + 1, y + 2, x + 3, y + rowHeight() - 2, row.accentColor());
 			int badgeWidth = row.badge() == null ? 0 : minecraft.font.width(row.badge()) + 10;
-			int leftPad = checkboxRow ? CheckboxWidget.BOX_SIZE + CheckboxWidget.TEXT_SPACING + 4
-					: TEXT_MARGIN + (row.accentColor() != 0 ? 4 : 2);
+			int leftPad;
+			if (checkboxRow) {
+				leftPad = CheckboxWidget.BOX_SIZE + CheckboxWidget.TEXT_SPACING + 4;
+			} else {
+				leftPad = TEXT_MARGIN + (row.accentColor() != 0 ? 4 : 2);
+			}
 			int lineWidth = Math.max(1, width - leftPad - TEXT_MARGIN - badgeWidth);
 			int lines = row.lines().size();
 			int textY = y + Math.max(0, (rowHeight() - lines * LINE_STEP) / 2) + 1;

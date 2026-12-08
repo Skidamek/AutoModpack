@@ -1,6 +1,11 @@
 package pl.skidam.automodpack_core.modpack.group;
 
-import java.util.*;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.NavigableSet;
+import java.util.Objects;
+import java.util.TreeSet;
 
 record GroupResolution(
 		String groupId,

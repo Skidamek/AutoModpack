@@ -296,7 +296,14 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 				int height,
 				boolean highlighted) {
 			String label = VersionedScreen.truncateToWidth(font, getMessage().getString(), Math.max(1, width - 6));
-			int color = highlighted ? TextColors.WHITE : active ? TextColors.LIGHT_GRAY : ListChrome.TEXT_MUTED;
+			int color;
+			if (highlighted) {
+				color = TextColors.WHITE;
+			} else if (active) {
+				color = TextColors.LIGHT_GRAY;
+			} else {
+				color = ListChrome.TEXT_MUTED;
+			}
 			VersionedScreen.drawTextWithShadow(
 					matrices, font, VersionedText.literal(label), left + (width - font.width(label)) / 2,
 					top + (height - font.lineHeight + 1) / 2, color);
@@ -418,7 +425,14 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 				boolean selected,
 				boolean active,
 				boolean hovered) {
-			int border = !active ? RADIO_BORDER_DISABLED : selected || hovered ? RADIO_BORDER_ACTIVE : RADIO_BORDER;
+			int border;
+			if (!active) {
+				border = RADIO_BORDER_DISABLED;
+			} else if (selected || hovered) {
+				border = RADIO_BORDER_ACTIVE;
+			} else {
+				border = RADIO_BORDER;
+			}
 			// 13x13 crisp circular outline via row spans
 			int[] insets = {4, 2, 1, 1, 0, 0, 0, 0, 0, 1, 1, 2, 4};
 			for (int row = 0; row < RADIO_SIZE; row++) {

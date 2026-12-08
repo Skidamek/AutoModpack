@@ -7,7 +7,16 @@ import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.*;
+import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.security.SecureRandom;
+import java.security.Signature;
 import java.security.cert.CertificateEncodingException;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
@@ -299,6 +308,7 @@ public class NetUtils {
 		try {
 			closeable.close();
 		} catch (Exception ignored) {
+			// Closing quietly is this method's contract.
 		}
 	}
 
@@ -314,6 +324,7 @@ public class NetUtils {
 			try {
 				return KeyFactory.getInstance(algorithm).generatePrivate(new PKCS8EncodedKeySpec(der));
 			} catch (InvalidKeySpecException notThisKeyType) {
+				// Not this key type; try the next algorithm.
 			}
 		}
 		throw new GeneralSecurityException("Unsupported private key format in " + path);

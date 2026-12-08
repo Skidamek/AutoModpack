@@ -223,11 +223,15 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		timelineButtons.get(1).active = selected != null && !isBusy() && !timelineLocked;
 		timelineButtons.get(2).active = selected != null && !isBusy() && !timelineLocked
 				&& newestSeq() != selected.snapshot().seq();
-		setTooltip(
-				timelineButtons.get(0),
-				selected == null ? VersionedText.text("automodpack.stateHistory.restorePickFirst")
-						: restorability == null ? VersionedText.text("automodpack.stateHistory.checking")
-						: restorabilityPresentation(selected).restoreTooltip());
+		MutableComponent restoreTooltip;
+		if (selected == null) {
+			restoreTooltip = VersionedText.text("automodpack.stateHistory.restorePickFirst");
+		} else if (restorability == null) {
+			restoreTooltip = VersionedText.text("automodpack.stateHistory.checking");
+		} else {
+			restoreTooltip = restorabilityPresentation(selected).restoreTooltip();
+		}
+		setTooltip(timelineButtons.get(0), restoreTooltip);
 	}
 
 	private RowListWidget.Row entryRow(TimelineRow row) {

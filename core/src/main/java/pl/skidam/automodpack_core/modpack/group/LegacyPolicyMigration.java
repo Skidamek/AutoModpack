@@ -122,9 +122,14 @@ public final class LegacyPolicyMigration {
 				break;
 			}
 		}
-		GroupSelectionMode mode = required ? GroupSelectionMode.REQUIRED
-				: defaultSelected ? GroupSelectionMode.RECOMMENDED
-				: GroupSelectionMode.OPTIONAL;
+		GroupSelectionMode mode;
+		if (required) {
+			mode = GroupSelectionMode.REQUIRED;
+		} else if (defaultSelected) {
+			mode = GroupSelectionMode.RECOMMENDED;
+		} else {
+			mode = GroupSelectionMode.OPTIONAL;
+		}
 		if (required && !defaultSelected) {
 			LOGGER.info(
 					"{} wrote required with default-selected false, which the selection modes cannot express; it became {}",

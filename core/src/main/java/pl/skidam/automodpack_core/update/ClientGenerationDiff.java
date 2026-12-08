@@ -897,9 +897,14 @@ public final class ClientGenerationDiff {
 			baseline = new Baseline(baseline.priorGameDir(), available);
 		}
 		if (target != null && installed != null) {
-			Map<String, FileState> previousEditableOverlays = previousOverlay != null ? previousOverlay.files()
-					: overlay == null ? Map.of()
-					: overlay.files();
+			Map<String, FileState> previousEditableOverlays;
+			if (previousOverlay != null) {
+				previousEditableOverlays = previousOverlay.files();
+			} else if (overlay != null) {
+				previousEditableOverlays = overlay.files();
+			} else {
+				previousEditableOverlays = Map.of();
+			}
 			selection = new UpdatePlanner.SelectionContext(
 					installed.modpackId, installed, previousEditableOverlays, baseline.priorGameDir(),
 					baseline.availableObjectHashes(), deselected);

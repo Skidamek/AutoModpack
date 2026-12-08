@@ -285,7 +285,12 @@ public final class DataRootResolver {
 	private static Path configuredRoot(Path gameRoot) {
 		String property = System.getProperty(StoragePaths.DATA_ROOT_PROPERTY);
 		String env = System.getenv(StoragePaths.DATA_ROOT_ENV);
-		String value = property != null && !property.isBlank() ? property : env != null && !env.isBlank() ? env : null;
+		String value = null;
+		if (property != null && !property.isBlank()) {
+			value = property;
+		} else if (env != null && !env.isBlank()) {
+			value = env;
+		}
 		if (value == null) return null;
 		Path configured = Path.of(value);
 		return (configured.isAbsolute() ? configured : gameRoot.resolve(configured)).toAbsolutePath().normalize();

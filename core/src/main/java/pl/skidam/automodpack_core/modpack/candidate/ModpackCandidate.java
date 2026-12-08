@@ -1,7 +1,12 @@
 package pl.skidam.automodpack_core.modpack.candidate;
 
 import java.io.IOException;
-import java.util.*;
+import java.util.Collections;
+import java.util.List;
+import java.util.Locale;
+import java.util.NavigableMap;
+import java.util.Objects;
+import java.util.TreeMap;
 
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 

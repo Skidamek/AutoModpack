@@ -272,10 +272,12 @@ public final class ModpackApply implements AutoCloseable {
 		ApplyPlan.PreparedPlan observed = plans
 				.observe(target, localMods, true, playerFacing, PrismMeta::isVersionResolvable);
 		if (prepareObjects) plans.preparePlanObjects(observed.plan(), target.flatTarget());
-		InstallKind kind = installKind != null ? installKind
-				: new ClientGenerationStore(storage).hasLocalState(target.manifest().modpackId())
-						? InstallKind.INSTALLED
-				: InstallKind.FIRST_INSTALL;
+		InstallKind kind = installKind;
+		if (kind == null) {
+			kind = new ClientGenerationStore(storage).hasLocalState(target.manifest().modpackId())
+					? InstallKind.INSTALLED
+					: InstallKind.FIRST_INSTALL;
+		}
 		return new Prepared(
 				target, observed, null, prepareObjects, mode, mirrorHeadFallback, kind, localMods, modpackName);
 	}

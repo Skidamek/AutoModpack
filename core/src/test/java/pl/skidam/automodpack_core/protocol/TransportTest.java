@@ -385,6 +385,7 @@ class TransportTest {
 					out.write(framed.toByteArray());
 					out.flush();
 				} catch (Exception ignored) {
+					// The client may hang up before the reply lands; the test asserts on the client side.
 				}
 			});
 			responder.start();

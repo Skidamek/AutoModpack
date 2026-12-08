@@ -193,7 +193,14 @@ class ArchitectureTest {
 	}
 
 	private static String packageKey(String pkg, boolean fullSubpackages) {
-		String rest = pkg.equals(CORE) ? "" : pkg.startsWith(CORE + ".") ? pkg.substring(CORE.length() + 1) : pkg;
+		String rest;
+		if (pkg.equals(CORE)) {
+			rest = "";
+		} else if (pkg.startsWith(CORE + ".")) {
+			rest = pkg.substring(CORE.length() + 1);
+		} else {
+			rest = pkg;
+		}
 		if (rest.isEmpty()) return ROOT_DOMAIN;
 		return fullSubpackages ? rest : rest.split("\\.")[0];
 	}

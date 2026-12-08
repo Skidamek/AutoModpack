@@ -150,10 +150,7 @@ public final class StateHistory {
 						missingObjects++;
 					}
 				}
-				Restorability restorability = index == current ? Restorability.CURRENT
-						: updatePending ? Restorability.UPDATE_PENDING
-						: missingObjects == 0 ? Restorability.READY
-						: Restorability.NOT_KEPT;
+				Restorability restorability = restorabilityOf(index, current, updatePending, missingObjects);
 				boolean syncOff = restorability == Restorability.CURRENT && active != null && active.detached
 						&& Objects.equals(active.modpackId, snapshot.modpackId());
 				views.add(
@@ -165,6 +162,13 @@ public final class StateHistory {
 			}
 			return List.copyOf(views);
 		});
+	}
+
+	private static Restorability restorabilityOf(int index, int current, boolean updatePending, long missingObjects) {
+		if (index == current) return Restorability.CURRENT;
+		if (updatePending) return Restorability.UPDATE_PENDING;
+		if (missingObjects == 0) return Restorability.READY;
+		return Restorability.NOT_KEPT;
 	}
 
 	/**

@@ -86,6 +86,7 @@ class FetchCacheTest {
 					Thread.sleep(50);
 				}
 			} catch (IOException | InterruptedException closedByTheClient) {
+				// The client hung up, which is how this response ends.
 			}
 		});
 		server.setExecutor(Executors.newCachedThreadPool());

@@ -1,6 +1,13 @@
 package pl.skidam.automodpack_core.change;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.BiPredicate;
 
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;

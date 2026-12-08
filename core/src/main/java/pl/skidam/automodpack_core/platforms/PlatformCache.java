@@ -45,9 +45,14 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 		String normalizedHash = sha1.toLowerCase(Locale.ROOT);
 		synchronized (lock(normalizedHash)) {
 			Record record = readOrCreateRecord(normalizedHash);
-			String page = mainPageUrl != null ? mainPageUrl
-					: record.modrinth == null ? null
-					: record.modrinth.mainPageUrl;
+			String page;
+			if (mainPageUrl != null) {
+				page = mainPageUrl;
+			} else if (record.modrinth != null) {
+				page = record.modrinth.mainPageUrl;
+			} else {
+				page = null;
+			}
 			record.modrinth = new ModrinthEntry(info, page);
 			record.modrinthChecked = true;
 			writeRecord(normalizedHash, record);
