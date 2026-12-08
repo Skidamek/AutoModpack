@@ -14,8 +14,8 @@ plugins {
 
 val fabric = the<FabricExtension>()
 val targetName = sc.current.project
-val minecraftVersion = property("deps.minecraft") as String
-val fabricLoaderVersion = property("deps.fabric-loader") as String
+val minecraftVersion = sc.properties["deps.minecraft"]
+val fabricLoaderVersion = sc.properties["deps.fabric-loader"]
 val mcholepunchVersion = versionProperty("versionMcholepunch")
 
 version = "${property("mod_version")}"
@@ -43,7 +43,7 @@ dependencies {
 	}
 
 	modImplementation("net.fabricmc:fabric-loader:$fabricLoaderVersion")
-	modCompileOnly("com.terraformersmc:modmenu:${property("deps.modmenu")}") { isTransitive = false }
+	modCompileOnly("com.terraformersmc:modmenu:${sc.properties["deps.modmenu"]}") { isTransitive = false }
 }
 
 java {

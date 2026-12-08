@@ -8,8 +8,8 @@ plugins {
 }
 
 val targetName = sc.current.project
-val minecraftVersion = property("deps.minecraft") as String
-val neoForgeVersion = property("deps.neoforge") as String
+val minecraftVersion = sc.properties["deps.minecraft"]
+val neoForgeVersion = sc.properties["deps.neoforge"]
 val mcholepunchVersion = versionProperty("versionMcholepunch")
 
 version = "${property("mod_version")}"

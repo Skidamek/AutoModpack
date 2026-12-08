@@ -11,8 +11,8 @@ plugins {
 }
 
 val targetName = sc.current.project
-val minecraftVersion = property("deps.minecraft") as String
-val selectedForgeVersion = property("deps.forge") as String
+val minecraftVersion = sc.properties["deps.minecraft"]
+val selectedForgeVersion = sc.properties["deps.forge"]
 val mixinExtrasVersion = versionProperty("versionMixinExtras")
 val mixinVersion = versionProperty("versionMixin")
 val mcholepunchVersion = versionProperty("versionMcholepunch")
