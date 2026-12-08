@@ -120,9 +120,9 @@ public final class BootRecovery {
 		LOGGER.info("Recovering pending update transaction {} (purpose {}, phase {})", transaction.transactionId, transaction.purpose, pending.phase());
 
 		UpdateCommit commits = new UpdateCommit(storage);
+		Settled settled;
 		try {
-			UpdateCommit.Outcome outcome = commits.run(new UpdateCommit.Recover(failure -> rebuildPending(failure.transaction())));
-			finishPendingRecovery(outcome, transaction, commits);
+			settled = settlePending(commits.run(new UpdateCommit.Recover(failure -> rebuildPending(failure.transaction()))), transaction, commits);
 		} catch (UpdateDeferredException e) {
 			// The deferred restart owns this transaction now: ReLauncher exits the process in every preload path, so
 			// reaching this arm means that contract broke. Rethrow rather than let the quarantine below undo a
@@ -140,8 +140,13 @@ public final class BootRecovery {
 			// A detached helper from a deferred restart may still be retrying; the aside makes its next attempt see nothing pending, so the race converges.
 			DurableFiles.setAside(storage.transactionFile(), "Persisted update transaction", e);
 			PublicationSweep.sweepUnpinnedDirectories(storage);
+			return;
 		}
+		// The replay settled and retired its journal, so a failure from here on has nothing to quarantine: it crashes with its cause.
+		if (settled != null) completeRecovery(settled);
 	}
+
+	private record Settled(UpdateCommit.Outcome outcome, UpdateTransaction transaction) {}
 
 	/** The boot rebuild policy: a pending transaction is rebuilt from what the player now wants; a rebuild failure is terminal, never a crash. */
 	private UpdateCommit.Built rebuildPending(UpdateTransaction pending) throws IOException {
@@ -193,24 +198,26 @@ public final class BootRecovery {
 		return SelectedModpackTarget.resolve(record, desired, applied, effective);
 	}
 
-	private void finishPendingRecovery(UpdateCommit.Outcome outcome, UpdateTransaction original, UpdateCommit commits) throws IOException {
+	/** Retries a blocked replay until it settles; null when the boot goes on as installed. */
+	private Settled settlePending(UpdateCommit.Outcome outcome, UpdateTransaction original, UpdateCommit commits) throws IOException {
+		if (outcome.settled()) return new Settled(outcome, original);
 		UpdateTransaction deferred = outcome instanceof UpdateCommit.Blocked blocked ? blocked.transaction() : original;
-		boolean done = outcome.settled();
-		if (!done) {
-			UpdateRecovery.RecoveryAttempt attempt = UpdateRecovery.blockedRecovery(storage, deferred, outcome, () -> commits.run(new UpdateCommit.Recover(null)));
-			outcome = attempt.outcome();
-			deferred = attempt.deferred();
-			done = outcome.settled();
-			if (attempt.bootAsIs()) {
-				bootAsIs = true;
-				nameUnscannedChanges(commits);
-				return;
-			}
-			if (!done && outcome instanceof UpdateCommit.Blocked blocked) {
-				new ReLauncher(UpdateType.UPDATE, null, PreloadText.deferred(blocked.held())).restart(true);
-				throw new UpdateDeferredException(deferred.transactionId, blocked.blockedPath(), blocked.message());
-			}
+		UpdateRecovery.RecoveryAttempt attempt = UpdateRecovery.blockedRecovery(storage, deferred, outcome, () -> commits.run(new UpdateCommit.Recover(null)));
+		if (attempt.bootAsIs()) {
+			bootAsIs = true;
+			nameUnscannedChanges(commits);
+			return null;
 		}
+		if (!attempt.outcome().settled() && attempt.outcome() instanceof UpdateCommit.Blocked blocked) {
+			new ReLauncher(UpdateType.UPDATE, null, PreloadText.deferred(blocked.held())).restart(true);
+			throw new UpdateDeferredException(attempt.deferred().transactionId, blocked.blockedPath(), blocked.message());
+		}
+		return new Settled(attempt.outcome(), attempt.deferred());
+	}
+
+	private void completeRecovery(Settled settled) throws IOException {
+		UpdateCommit.Outcome outcome = settled.outcome();
+		UpdateTransaction deferred = settled.transaction();
 		UpdateRecovery.clearDeferredGuard(storage);
 		if (deferred.purpose == UpdateTransaction.Purpose.MODPACK_UPDATE) {
 			storage.clientConfig().adopt(TomlConfigs.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
