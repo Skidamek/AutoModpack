@@ -1,6 +1,6 @@
 """Direct native Minecraft server seeder with cached clean flat world and hardlink materialization.
 
-Downloads Fabric, NeoForge, or Forge server jars directly into the shared cache — zero Docker needed.
+Downloads Fabric, NeoForge, or Forge server jars directly into the shared cache. No Docker needed.
 """
 from __future__ import annotations
 

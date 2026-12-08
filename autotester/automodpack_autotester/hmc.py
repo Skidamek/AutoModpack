@@ -1,6 +1,6 @@
 """Native HeadlessMC 3 binary manager, profile cache, and client launcher helpers.
 
-Runs natively on Linux, macOS, and Windows — zero Docker required for local runs.
+Runs natively on Linux, macOS, and Windows. Local runs need no Docker.
 """
 from __future__ import annotations
 

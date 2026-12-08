@@ -1,4 +1,4 @@
-"""In-process HTTPS static file server (with cached self-signed TLS cert) — zero Docker required."""
+"""In-process HTTPS static file server (with cached self-signed TLS cert). No Docker required."""
 from __future__ import annotations
 
 import functools

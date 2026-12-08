@@ -132,7 +132,7 @@ public final class StableSourceSnapshotter {
 
 	/**
 	 * Best-effort drop of jars a joining client must not run: Fabric {@code environment: server}, or Forge
-	 * {@code IGNORE_SERVER_VERSION}. A minecraft/forge/neoforge dependency {@code side} is not a signal — those jars still
+	 * {@code IGNORE_SERVER_VERSION}. A minecraft/forge/neoforge dependency {@code side} is not a signal, because those jars still
 	 * load on the client. A Forge jar on MATCH_VERSION stays even when another signal looks server-only.
 	 */
 	private static Exclusion expectedContentExclusion(boolean autoExcludeServerMods, JarFacts inspection) {

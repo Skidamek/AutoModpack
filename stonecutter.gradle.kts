@@ -10,6 +10,7 @@ plugins {
 	id("com.gradleup.shadow") apply false
 	id("org.moddedmc.wiki.toolkit")
 	id("com.diffplug.spotless") apply false
+	id("automodpack.guards")
 }
 
 repositories {
@@ -319,112 +320,11 @@ tasks.register("formatApply") {
 	dependsOn("spotlessApply")
 }
 
-// Fully qualified names (e.g. `pl.skidam.automodpack_core.config.ConfigTools` or `java.util.ArrayList` used inline) bypass the import order and rot silently when packages move, so they are banned: use a proper import instead. Spotless has no built-in "FQN to import" step, so formatApply rewrites the roots that are identical on every Minecraft target (own code plus stdlib) and formatCheck fails on anything left. Loader and Minecraft packages (net.*, com.mojang, ...) and stonecutter template files (`/*?` markers) are intentionally out of scope for the rewrite: an unconditional import can break another target, so those need a human and a stonecutter-guarded import. The masking lexer and rewrite rules live in buildSrc (FqnImports.kt) so they stay unit-testable.
-tasks.register("fixFullyQualifiedNames") {
-	group = "formatting"
-	description = "Rewrites fully qualified names (own code plus stdlib) to imports; runs before spotlessApply."
-	doLast {
-		var fixed = 0
-		for (root in listOf("src/main/java", "core/src", "loader")) {
-			fileTree(root) { include("**/*.java") }.visit {
-				if (isDirectory) return@visit
-				if (path.contains("/versions/")) return@visit
-				val text = file.readText()
-				if (text.contains("/*?")) return@visit // Stonecutter template: needs a human and a guarded import.
-				val rewritten = fixFullyQualifiedNames(text)
-				if (rewritten != text) {
-					file.writeText(rewritten)
-					fixed++
-					logger.lifecycle("Replaced fully qualified names in $path")
-				}
-			}
-		}
-		if (fixed > 0) logger.lifecycle("Replaced fully qualified names in $fixed files")
-	}
-}
-
 tasks.register("formatCheck") {
 	group = "verification"
 	description = "Checks formatting without changing files."
 	dependsOn("spotlessCheck")
-	dependsOn("checkNoFullyQualifiedNames")
-	dependsOn("checkNoBareGson")
-	dependsOn("checkNoDirectClientStoreInUi")
-}
-
-tasks.register("checkNoBareGson") {
-	group = "verification"
-	description = "Fails on bare new Gson()/new GsonBuilder() outside ConfigTools; use ConfigTools.GSON or ConfigTools.COMPACT so strict enums apply everywhere."
-	doLast {
-		val bareGson = Regex("""\bnew\s+Gson(?:Builder)?\s*\(""")
-		val violations = mutableListOf<String>()
-		for (root in listOf("src/main/java", "core/src", "loader")) {
-			fileTree(root) { include("**/*.java") }.visit {
-				if (isDirectory) return@visit
-				if (path.contains("/versions/") || path.endsWith("/ConfigTools.java")) return@visit
-				file.readLines().forEachIndexed { idx, line ->
-					val code = line.substringBefore("//")
-					if (!code.trimStart().startsWith("*") && bareGson.containsMatchIn(code)) {
-						violations.add("$path:${idx + 1}: ${line.trim()}")
-					}
-				}
-			}
-		}
-		if (violations.isNotEmpty()) {
-			throw GradleException(
-				"Bare Gson/GsonBuilder construction is forbidden outside ConfigTools (use ConfigTools.GSON or ConfigTools.COMPACT):\n" +
-					violations.sorted().joinToString("\n"),
-			)
-		}
-	}
-}
-
-// Screens choose an action and render its result; client storage is reached only through InstalledModpackController,
-// TimelineController, or ClientPreferences, and those three are named one by one: every other UI file stays guarded.
-tasks.register("checkNoDirectClientStoreInUi") {
-	group = "verification"
-	description = "Fails when a UI file imports client storage instead of going through the pack controller."
-	doLast {
-		val directStore = Regex("""^import\s+pl\.skidam\.automodpack_core\.update\.Client(?:Storage|\w*Store);""")
-		val wildcardStore = Regex("""^import\s+pl\.skidam\.automodpack_core\.(?:storage|update)\.\*""")
-		val storeOwners = setOf("InstalledModpackController.java", "TimelineController.java", "ClientPreferences.java")
-		val violations = mutableListOf<String>()
-		fileTree("src/main/java/pl/skidam/automodpack/client/ui") { include("**/*.java") }.visit {
-			if (isDirectory) return@visit
-			if (file.name in storeOwners) return@visit
-			file.readLines().forEachIndexed { idx, line ->
-				if (wildcardStore.containsMatchIn(line) || directStore.containsMatchIn(line)) {
-					violations.add("$path:${idx + 1}: ${line.trim()}")
-				}
-			}
-		}
-		if (violations.isNotEmpty()) {
-			throw GradleException(
-				"UI code must reach client storage through InstalledModpackController, not import it directly:\n" +
-					violations.sorted().joinToString("\n"),
-			)
-		}
-	}
-}
-
-tasks.register("checkNoFullyQualifiedNames") {
-	group = "verification"
-	description = "Fails on fully qualified names in Java sources; use imports instead."
-	doLast {
-		val violations = mutableListOf<String>()
-		for (root in listOf("src/main/java", "core/src", "loader")) {
-			fileTree(root) { include("**/*.java") }.visit {
-				if (isDirectory) return@visit
-				if (path.contains("/versions/")) return@visit
-				for (hit in findFullyQualifiedNames(file.readText())) violations.add("$path:$hit")
-			}
-		}
-		if (violations.isNotEmpty()) {
-			throw GradleException(
-				"Fully qualified names must be replaced with imports (loader/Minecraft ones need a stonecutter-guarded import):\n" + violations.sorted().joinToString("\n"),
-			)
-		}
-	}
+	dependsOn("checkGuards")
 }
 
 // The Windows native ships as a committed binary plus a receipt (core/src/main/c/natives-receipt.txt) naming the exact sources and DLL it was built from. Cross-toolchain builds are not byte-identical, so this check validates the receipt with no mingw needed; CI additionally compiles the C with mingw to prove the sources build.

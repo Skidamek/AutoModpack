@@ -1,6 +1,6 @@
 // Rewrites banned fully qualified names in Java sources into imports and finds the remaining
-// ones. Consumed by the fixFullyQualifiedNames / checkNoFullyQualifiedNames tasks in the
-// stonecutter controller script; lives here so the masking lexer and rewrite rules are unit-testable.
+// ones. Consumed by the fixFullyQualifiedNames / checkNoFullyQualifiedNames tasks in
+// automodpack.guards.gradle.kts; lives here so the masking lexer and rewrite rules are unit-testable.
 
 internal val fqnFixPattern = Regex("""(?<![\w$."])(pl|java|javax)(?:\.[a-z][\w]*)*\.([A-Z][\w]*)\b""")
 internal val fqnAnyPattern = Regex("""(?<![\w$."])(?:[a-z][\w]*\.){2,}[A-Z][\w]*\b""")
