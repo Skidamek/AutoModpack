@@ -234,6 +234,35 @@ class OfflineRepairTest {
 	}
 
 	@Test
+	void aRepairCrashAfterItsLiveWritesNeverRewritesThemOnReplay() throws Exception {
+		ClientStorage storage = storage();
+		byte[] expectedBytes = "server-default".getBytes(StandardCharsets.UTF_8);
+		String hash = HashUtils.sha1(expectedBytes);
+		SelectedModpackTarget target = install(storage, new FileSpec("config/settings.json", true, hash, expectedBytes.length));
+		write(storage.objectFile(hash), expectedBytes);
+		write(storage.activePath("config/settings.json"), expectedBytes);
+		Path live = write(storage.gamePath("config/settings.json"), "my-local-edit".getBytes(StandardCharsets.UTF_8));
+		OfflineRepair.Prepared prepared = new OfflineRepair(storage).inspect(new OfflineRepair.Request(target, Set.of(), null, Set.of()));
+		OfflineRepair repair = new OfflineRepair(storage, new UpdateCommit.Probe() {
+			@Override
+			public void reached(UpdateCommit.Step step) {
+				if (step == UpdateCommit.Step.FINALIZED) throw new IllegalStateException("simulated power loss");
+			}
+		});
+
+		assertThrows(IllegalStateException.class, () -> repair.apply(prepared, Set.of("config/settings.json"), Set.of()));
+		assertTrue(FileIntegrity.matches(live, expectedBytes.length, hash), "the live reset landed before the crash");
+		assertEquals(UpdateTransaction.Phase.LIVE_APPLIED, new UpdateJournal(storage).read().phase());
+
+		byte[] editedAfterCrash = "edited-after-the-crash".getBytes(StandardCharsets.UTF_8);
+		Files.write(live, editedAfterCrash);
+		assertInstanceOf(UpdateCommit.Applied.class, new UpdateCommit(storage).run(new UpdateCommit.Recover(null)));
+
+		assertEquals("edited-after-the-crash", Files.readString(live, StandardCharsets.UTF_8), "a replay past LIVE_APPLIED never writes a landed file again");
+		assertFalse(Files.exists(storage.transactionFile()));
+	}
+
+	@Test
 	void reportsUnownedModsButProtectsOnlyTheExactLoadedJar() throws Exception {
 		ClientStorage storage = storage();
 		byte[] expectedBytes = "server-mod".getBytes(StandardCharsets.UTF_8);

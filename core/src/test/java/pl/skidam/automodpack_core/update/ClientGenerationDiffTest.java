@@ -29,8 +29,10 @@ import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileKey;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileState;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
+import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** One committed-generation observation: stat-first drift, unknown-name scope, object census, and the full-mode doubts. */
 class ClientGenerationDiffTest {
@@ -168,6 +170,25 @@ class ClientGenerationDiffTest {
 			ClientGenerationDiff.Result observed = ClientGenerationVerdict.read(fixture.storage(), fixture.target(), new ClientConfigJsons.ClientConfigFieldsV3());
 			assertEquals(ClientGenerationDiff.Verdict.CURRENT, observed.verdict());
 		}
+	}
+
+	@Test
+	void aNewGenerationTokenOverIdenticalFilesIsStillAnUpdate() {
+		byte[] mod = "same mod".getBytes(StandardCharsets.UTF_8);
+		String modHash = HashUtils.sha1(mod);
+		ModpackJsons.ModpackContentFields target = new ModpackJsons.ModpackContentFields(Set.of(
+				new ModpackJsons.ModpackContentFields.ModpackContentItem(MOD, mod.length, false, modHash, "0")));
+		target.contentToken = "2".repeat(40);
+		FileState observed = new FileState(modHash, mod.length, true);
+		Map<FileKey, FileState> files = Map.of(new FileKey(Root.PROJECTION, MOD), observed);
+		Map<String, FileState> projection = Map.of(MOD, observed);
+		ClientStorageJsons.ClientGenerationStateFields active = new ClientStorageJsons.ClientGenerationStateFields();
+
+		active.contentToken = target.contentToken;
+		assertEquals(ClientGenerationDiff.Verdict.CURRENT, ClientGenerationDiff.evaluate(active, target, files, projection));
+		active.contentToken = "1".repeat(40);
+		assertEquals(ClientGenerationDiff.Verdict.UPDATE, ClientGenerationDiff.evaluate(active, target, files, projection),
+				"the pointer must move to the new generation even when every file already matches");
 	}
 
 	@Test

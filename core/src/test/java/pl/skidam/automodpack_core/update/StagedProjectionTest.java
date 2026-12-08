@@ -2,6 +2,7 @@ package pl.skidam.automodpack_core.update;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileSystemException;
@@ -268,6 +269,46 @@ class StagedProjectionTest {
 			assertTrue(StagedProjection.recover(game));
 			assertEquals(NEW, ProjectionTestFixtures.tree(storage));
 			assertFalse(StagedProjection.hasPending(game));
+		}
+	}
+
+	@Test
+	void aFailedSecondRenameRestoresTheSwappedOutLiveTree() throws Exception {
+		ClientStorage storage = storage("half-flip");
+		Path game = storage.gameDirectory();
+		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
+			assertTrue(stage(storage, cache, OLD).flipped());
+			assertFalse(new StagedProjection(storage, cache, null).stage(ProjectionTestFixtures.rows(storage, NEW), new StagedProjection.Hooks() {
+				@Override
+				public void beforeFlip(Path activeDirectory) throws FileSystemException {
+					throw new FileSystemException(activeDirectory.toString(), null, "The process cannot access the file because it is being used by another process");
+				}
+			}).flipped());
+			Path next = storage.activeNextDirectory();
+
+			assertThrows(IOException.class, () -> StagedProjection.recover(game, StagedProjection.Hooks.NONE, (source, destination) -> {
+				if (source.equals(next)) throw new IOException("No space left on device");
+				Files.move(source, destination, StandardCopyOption.ATOMIC_MOVE);
+			}));
+
+			assertEquals(OLD, ProjectionTestFixtures.tree(storage), "the swapped-out tree is renamed back when the stage cannot land");
+			assertFalse(Files.exists(storage.activePrevDirectory()));
+			assertTrue(StagedProjection.recover(game));
+			assertEquals(NEW, ProjectionTestFixtures.tree(storage));
+		}
+	}
+
+	@Test
+	void aStrayFileWhereTheStageBelongsIsRemoved() throws Exception {
+		ClientStorage storage = storage("stray");
+		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
+			assertTrue(stage(storage, cache, OLD).flipped());
+			Files.writeString(storage.activeNextDirectory(), "not a directory");
+
+			StagedProjection.recover(storage.gameDirectory());
+
+			assertFalse(Files.exists(storage.activeNextDirectory()));
+			assertEquals(OLD, ProjectionTestFixtures.tree(storage));
 		}
 	}
 

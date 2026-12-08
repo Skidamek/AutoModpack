@@ -42,6 +42,7 @@ import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ExistingMods;
 import pl.skidam.automodpack_core.update.HeldFiles;
 import pl.skidam.automodpack_core.update.UpdateCommit;
+import pl.skidam.automodpack_core.update.UpdateJournal;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
@@ -207,6 +208,21 @@ class StackedInGameUpdateTest {
 		assertFalse(Files.exists(instance.storage().gamePath(DROPPED)));
 		assertFalse(Files.exists(instance.storage().transactionFile()));
 		assertEquals(second.packTarget().contentToken(), instance.storage().readActiveState().contentToken);
+	}
+
+	@Test
+	void aBootReplayThatFinishesClearsTheDeferredRestartGuard() throws Exception {
+		HeldInstance instance = install(temporaryDirectory);
+		SelectedModpackTarget first = generation(instance.storage(), instance.installed(), 1, INSTALLED_LOADER);
+		assertHeld(instance, instance.update(first));
+		String transactionId = new UpdateJournal(instance.storage()).read().transaction().transactionId;
+		assertEquals(1, UpdateRecovery.deferredGuard(instance.storage()).evaluateAndRecord(transactionId).restarts(), "one deferred restart is on record");
+
+		assertFalse(new BootRecovery(instance.storage(), TestEnvironment.noopLoader()).recover().bootAsIs());
+
+		assertFalse(Files.exists(instance.storage().transactionFile()));
+		assertEquals(first.packTarget().contentToken(), instance.storage().readActiveState().contentToken);
+		assertEquals(1, UpdateRecovery.deferredGuard(instance.storage()).evaluateAndRecord(transactionId).restarts(), "a finished replay forgets its deferred restarts");
 	}
 
 	@Test
