@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Stream;
 
@@ -124,6 +125,77 @@ class LauncherTest {
 			assertEquals(c.manual(), plan.manual(), c.name());
 			assertEquals(!c.axes().isEmpty(), plan.required(), c.name());
 		}
+	}
+
+	// --- disabled version syncing behaves like a launcher without metadata ---
+
+	private enum SupportedLauncher {
+		PRISM, PANDORA
+	}
+
+	private record DisabledSyncCase(
+			String name,
+			SupportedLauncher launcher,
+			String loader,
+			String loaderVersion,
+			String mcVersion,
+			String currentLoader,
+			String currentLoaderVersion,
+			String currentMc,
+			Set<Axis> axes,
+			boolean manual) {}
+
+	static Stream<DisabledSyncCase> disabledSyncCases() {
+		List<DisabledSyncCase> cases = new ArrayList<>();
+		for (SupportedLauncher launcher : SupportedLauncher.values()) {
+			String prefix = launcher.name().toLowerCase(Locale.ROOT);
+			cases.add(
+					new DisabledSyncCase(
+							prefix + " goes manual on a game version change without version syncing", launcher,
+							"fabric", "0.16.14", "1.21.1", "fabric", "0.16.14", "1.20.1", Set.of(Axis.GAME_VERSION),
+							true));
+			cases.add(
+					new DisabledSyncCase(
+							prefix + " goes manual on a loader type change without version syncing", launcher,
+							"neoforge", "21.1.215", "1.20.1", "fabric", "0.16.14", "1.20.1", Set.of(Axis.LOADER_TYPE),
+							true));
+			cases.add(
+					new DisabledSyncCase(
+							prefix + " ignores a loader version bump without version syncing", launcher, "fabric",
+							"0.17.0", "1.20.1", "fabric", "0.16.14", "1.20.1", Set.of(), false));
+		}
+		return cases.stream();
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@MethodSource("disabledSyncCases")
+	void disabledVersionSyncGoesManualOnlyOnFatalAxes(DisabledSyncCase c) throws IOException {
+		Path instance = Files.createTempDirectory(dir, "disabled-sync");
+		LauncherAdapter adapter;
+		if (c.launcher() == SupportedLauncher.PRISM) {
+			Path mmcPack = instance.resolve("mmc-pack.json");
+			Files.writeString(
+					mmcPack,
+					mmcPack(
+							c.currentMc(), LauncherVersionSwapper.LOADER_UIDS.get(c.currentLoader()),
+							c.currentLoaderVersion()));
+			adapter = new MultiMCMeta(mmcPack);
+		} else {
+			Path info = instance.resolve("info_v1.json");
+			Files.writeString(
+					info, "{\"minecraft_version\":\"" + c.currentMc() + "\",\"loader\":\"" + c.currentLoader()
+							+ "\",\"preferred_loader_version\":\"" + c.currentLoaderVersion() + "\"}");
+			adapter = new PandoraMeta(info);
+		}
+
+		LauncherVersionSwapper.SwitchPlan plan = LauncherVersionSwapper.planSwitch(
+				c.loader(), c.loaderVersion(), c.mcVersion(), false, c.currentLoader(), c.currentMc(), adapter,
+				(uid, version) -> true);
+
+		assertFalse(plan.refused(), c.name());
+		assertEquals(c.axes(), plan.axes(), c.name());
+		assertEquals(c.manual(), plan.manual(), c.name());
+		assertEquals(!c.axes().isEmpty(), plan.required(), c.name());
 	}
 
 	// --- MultiMC and Prism ---

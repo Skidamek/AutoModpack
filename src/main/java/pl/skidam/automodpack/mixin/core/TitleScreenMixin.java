@@ -10,11 +10,15 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.network.chat.Component;
 
+import pl.skidam.automodpack.client.SessionNoticeToasts;
 import pl.skidam.automodpack.client.ui.screen.LaunchApplyNotice;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 
-/** A one-shot title-screen door to the changelog of a launch apply the player has not been shown yet. */
+/**
+ * A one-shot title-screen door to the changelog of a launch apply the player has not been shown yet, and the first
+ * place preload notices (such as a skipped pack built for another game version) reach the player as toasts.
+ */
 @Mixin(TitleScreen.class)
 public abstract class TitleScreenMixin extends Screen {
 
@@ -25,6 +29,7 @@ public abstract class TitleScreenMixin extends Screen {
 	@WrapMethod(method = "init")
 	private void automodpack$addLaunchApplyNotice(Operation<Void> original) {
 		original.call();
+		SessionNoticeToasts.announcePending();
 		if (!LaunchApplyNotice.pending()) return;
 		int buttonWidth = Math.min(220, Math.max(64, width / 3));
 		int buttonX = width - buttonWidth - 4;

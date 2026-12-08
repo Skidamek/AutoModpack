@@ -127,9 +127,10 @@ public class LauncherVersionSwapper {
 
 	/**
 	 * Decides what launcher-metadata work the target pack demands of this client. The axes come from the detected
-	 * launcher's own records; without launcher metadata (vanilla launcher and other unmanaged clients) only the
-	 * fatal axes are compared, and the pack goes manual: the player sets the versions in the launcher by hand.
-	 * A pack that publishes no version metadata at all is files-only: no switch and no refusal.
+	 * launcher's own records; without launcher metadata (vanilla launcher and other unmanaged clients), or with
+	 * version syncing disabled, only the fatal axes are compared, and the pack goes manual: the player sets the
+	 * versions in the launcher by hand. A pack that publishes no version metadata at all is files-only: no switch
+	 * and no refusal.
 	 */
 	public static SwitchPlan planSwitch(
 			String serverLoader,
@@ -166,12 +167,13 @@ public class LauncherVersionSwapper {
 		}
 		if (axes.isEmpty()) return new SwitchPlan(EnumSet.noneOf(Axis.class), false, null);
 		if (!syncVersions) {
-			if (axes.contains(Axis.GAME_VERSION)) {
-				return new SwitchPlan(
-						axes, false,
-						"Version syncing is disabled in the AutoModpack settings, and this pack needs the game version switched to run");
-			}
-			return new SwitchPlan(EnumSet.noneOf(Axis.class), false, null);
+			// Disabled version syncing behaves like a launcher without metadata: a loader-version bump is the
+			// launcher's own business, while a game version or loader type change cannot be applied here and goes
+			// manual so the player sets it by hand instead of running the pack on the wrong versions.
+			EnumSet<Axis> fatalAxes = EnumSet.copyOf(axes);
+			fatalAxes.retainAll(EnumSet.of(Axis.GAME_VERSION, Axis.LOADER_TYPE));
+			if (fatalAxes.isEmpty()) return new SwitchPlan(EnumSet.noneOf(Axis.class), false, null);
+			return new SwitchPlan(fatalAxes, true, null);
 		}
 		if (serverLoaderVersion == null || serverLoaderVersion.isBlank()) {
 			axes.remove(Axis.LOADER_TYPE);

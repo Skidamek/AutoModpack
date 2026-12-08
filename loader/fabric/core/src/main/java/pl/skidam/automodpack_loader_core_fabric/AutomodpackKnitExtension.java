@@ -30,7 +30,11 @@ import pl.skidam.automodpack_core.update.ProjectionAvailability;
 public class AutomodpackKnitExtension implements KnitNativeModCompatExtension {
 	@Override
 	public void setupModScanning(KnitModScanSetupApi api) {
-		Path modsDir = ProjectionAvailability.loadableModsDirectory(FabricLoader.getInstance().getGameDir());
+		FabricLoader loader = FabricLoader.getInstance();
+		String mcVersion = loader.getModContainer("minecraft")
+				.map(container -> container.getMetadata().getVersion().getFriendlyString())
+				.orElse(null);
+		Path modsDir = ProjectionAvailability.loadableModsDirectory(loader.getGameDir(), mcVersion, "fabric");
 		if (modsDir != null) api.addModDirectory(modsDir);
 	}
 }

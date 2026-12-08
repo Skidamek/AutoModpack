@@ -44,6 +44,7 @@ public final class Prompts {
 	public static final String SKIP = "skip";
 	public static final String CONFIRM_SKIP = "confirmSkip";
 	public static final String SWITCH = "switch";
+	public static final String INSTALL_ANYWAY = "install_anyway";
 	public static final String CHANGELOG = "changelog";
 	public static final String TIMELINE = "timeline";
 	public static final String CONFIRM = "confirm";
@@ -299,10 +300,26 @@ public final class Prompts {
 	}
 
 	public static Prompt crossVersion(String titleKey, List<String> paragraphs, boolean canSwitch) {
+		return crossVersion(titleKey, paragraphs, canSwitch, false);
+	}
+
+	/** A host built for other versions: switch the launcher and relaunch, or install the pack now and switch by hand. */
+	public static Prompt crossVersion(
+			String titleKey,
+			List<String> paragraphs,
+			boolean canSwitch,
+			boolean canInstallAnyway) {
 		List<Paragraph> body = new ArrayList<>();
 		for (String paragraph : paragraphs) body.add(Paragraph.block(new Prompt.Literal(paragraph), Tone.NORMAL));
 		List<Action> footer = new ArrayList<>();
-		footer.add(Action.answer(Text.of("automodpack.back"), canSwitch ? Role.SECONDARY : Role.PRIMARY, BACK));
+		boolean offers = canSwitch || canInstallAnyway;
+		footer.add(Action.answer(Text.of("automodpack.back"), offers ? Role.SECONDARY : Role.PRIMARY, BACK));
+		if (canInstallAnyway) {
+			footer.add(
+					Action.answer(
+							Text.of("automodpack.crossVersion.installAnyway"),
+							canSwitch ? Role.SECONDARY : Role.PRIMARY, INSTALL_ANYWAY));
+		}
 		if (canSwitch) footer.add(Action.answer(Text.of("automodpack.crossVersion.switch"), Role.PRIMARY, SWITCH));
 		return base(Kind.CROSS_VERSION, Text.of(titleKey), Tone.NORMAL).body(body)
 				.rows(List.of(ActionRow.footer(footer.toArray(Action[]::new))))

@@ -37,6 +37,7 @@ import pl.skidam.automodpack_core.screen.ReviewConsent;
 import pl.skidam.automodpack_core.screen.ReviewPayload;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.screen.SourceCounts;
+import pl.skidam.automodpack_core.screen.VersionSwitchNotice;
 import pl.skidam.automodpack_core.update.UpdatePreview;
 
 /** Confirm before an update starts; unverified jars show a red-accented list and gate the primary button behind a read countdown. */
@@ -261,6 +262,7 @@ public final class PackConfirmScreen extends VersionedScreen {
 
 		if (!unverified) {
 			List<MutableComponent> lines = new ArrayList<>();
+			appendVersionSwitchLines(lines, wrapWidth);
 			appendGroupLines(lines, wrapWidth);
 			appendExistingModsLine(lines, wrapWidth);
 			appendVerificationLines(lines, wrapWidth);
@@ -286,6 +288,7 @@ public final class PackConfirmScreen extends VersionedScreen {
 		}
 
 		List<MutableComponent> warningLines = new ArrayList<>();
+		appendVersionSwitchLines(warningLines, wrapWidth);
 		int jars = PackConfirmCopy.selectedJarCount(target());
 		warningLines.addAll(
 				wrapParagraph(
@@ -337,6 +340,15 @@ public final class PackConfirmScreen extends VersionedScreen {
 				new UnverifiedJarList(
 						this.minecraft, this.width, this.height, bodyWidth, top, top + jarListHeight, unverifiedFiles));
 		this.addScrollBody(BODY, top + jarListHeight + gap, top + totalHeight, warningLines, false);
+	}
+
+	private void appendVersionSwitchLines(List<MutableComponent> lines, int wrapWidth) {
+		VersionSwitchNotice notice = firstInstall ? welcome.versionSwitch()
+				: VersionSwitchNotice.of(laterPreview.restartReasons());
+		String text = PackConfirmCopy.versionSwitch(notice, target());
+		if (text.isEmpty()) return;
+		lines.addAll(wrapParagraph(this.font, text, wrapWidth, ChatFormatting.YELLOW));
+		lines.add(blankLine());
 	}
 
 	private void appendGroupLines(List<MutableComponent> lines, int wrapWidth) {

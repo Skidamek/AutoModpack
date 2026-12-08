@@ -8,11 +8,14 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
+import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.JarUtils;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
+import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.net.DownloadSource;
+import pl.skidam.automodpack_core.screen.VersionSwitchNotice;
 
 /** Shared copy and catalogue helpers for the pack confirm screen. */
 final class PackConfirmCopy {
@@ -29,6 +32,24 @@ final class PackConfirmCopy {
 		if (modrinth) return VersionedText.str("automodpack.confirm.unreachablePlatforms", "Modrinth");
 		if (curseforge) return VersionedText.str("automodpack.confirm.unreachablePlatforms", "CurseForge");
 		return "";
+	}
+
+	/**
+	 * The one-line warning a review shows when confirming switches the game or loader: the instance switches itself and
+	 * restarts, or the player must switch it in the launcher. Empty when nothing switches or the target names no versions.
+	 */
+	static String versionSwitch(VersionSwitchNotice notice, SelectedModpackTarget target) {
+		if (notice == VersionSwitchNotice.NONE || target == null) return "";
+		ModpackJsons.ModpackContentFields flat = target.flatTarget();
+		String required = VersionSwitchNotice.describe(flat.mcVersion, flat.loader, flat.loaderVersion);
+		if (required.isBlank()) return "";
+		Environment environment = Environment.current();
+		String current = VersionSwitchNotice
+				.describe(environment.mcVersion(), environment.loader(), environment.loaderVersion());
+		return VersionedText.str(
+				notice == VersionSwitchNotice.MANUAL ? "automodpack.versionSwitch.manual"
+						: "automodpack.versionSwitch.automatic",
+				required, current);
 	}
 
 	static String displayOrigin(String originFull) {

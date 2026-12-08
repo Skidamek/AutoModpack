@@ -12,7 +12,8 @@ import pl.skidam.automodpack_core.net.DownloadSource;
 /**
  * The first-install welcome snapshot: everything the confirm screen renders, settled before the screen opens, plus the
  * {@link ReviewConsent} it may drive. An empty {@code uncachedTargetBytes} means the download cost could not be
- * measured; the screen hides the stat instead of failing the review over it.
+ * measured; the screen hides the stat instead of failing the review over it. {@code versionSwitch} names the game or
+ * loader switch installing the pack brings, so the one confirm screen warns about it.
  */
 public record ReviewPayload(
 		SelectedModpackTarget target,
@@ -26,9 +27,11 @@ public record ReviewPayload(
 		boolean keepExistingMods,
 		boolean launchWritesUnverified,
 		Set<DownloadSource.Provider> unreachableProviders,
+		VersionSwitchNotice versionSwitch,
 		ReviewConsent actions) {
 
 	public ReviewPayload {
 		unreachableProviders = unreachableProviders == null ? Set.of() : Set.copyOf(unreachableProviders);
+		versionSwitch = versionSwitch == null ? VersionSwitchNotice.NONE : versionSwitch;
 	}
 }

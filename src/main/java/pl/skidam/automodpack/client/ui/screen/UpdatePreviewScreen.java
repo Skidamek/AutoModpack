@@ -34,6 +34,7 @@ import pl.skidam.automodpack_core.screen.HistoryViewRequest;
 import pl.skidam.automodpack_core.screen.PreviewPayload;
 import pl.skidam.automodpack_core.screen.ReviewConsent;
 import pl.skidam.automodpack_core.screen.ScreenManager;
+import pl.skidam.automodpack_core.screen.VersionSwitchNotice;
 import pl.skidam.automodpack_core.update.UpdatePreview;
 
 /** A concise confirmation screen. Detailed file changes open in the shared browser. */
@@ -162,6 +163,11 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 	private List<MutableComponent> buildBodyLines() {
 		int wrapWidth = Math.max(1, panelWidth(PANEL_WIDTH) - 20);
 		List<MutableComponent> lines = new ArrayList<>();
+		String versionSwitch = PackConfirmCopy.versionSwitch(VersionSwitchNotice.of(preview.restartReasons()), target);
+		if (!versionSwitch.isEmpty()) {
+			lines.addAll(wrapParagraph(this.font, versionSwitch, wrapWidth, ChatFormatting.YELLOW));
+			lines.add(blankLine());
+		}
 		if (mode == UpdatePreview.Mode.ROLLBACK) {
 			lines.add(VersionedText.text("automodpack.update.rollbackDetaches").withStyle(ChatFormatting.YELLOW));
 			lines.add(blankLine());

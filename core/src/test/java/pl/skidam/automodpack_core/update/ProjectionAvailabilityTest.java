@@ -8,11 +8,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.fs.FileCache;
+import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
 import pl.skidam.automodpack_core.storage.TestDataRoot;
@@ -141,5 +143,64 @@ class ProjectionAvailabilityTest {
 		// The decision is per boot: once this boot relaunches, the next boot decides from the adopted tree instead.
 		ProjectionAvailability.forget(storage.gameDirectory());
 		assertFalse(ProjectionAvailability.mustRelaunch(storage));
+	}
+
+	@Test
+	void theVersionGateOnlyComparesTheFatalAxes() {
+		ModpackJsons.CompleteModpackContentFields manifest = versionManifest("1.21.1", "fabric", "0.16.0");
+		assertTrue(ProjectionAvailability.isVersionCompatible(manifest, "1.21.1", "fabric"));
+		assertTrue(ProjectionAvailability.isVersionCompatible(manifest, "1.21.1", "Fabric"));
+		assertFalse(ProjectionAvailability.isVersionCompatible(manifest, "1.21.2", "fabric"));
+		assertFalse(ProjectionAvailability.isVersionCompatible(manifest, "1.21.1", "neoforge"));
+
+		// The loader build never gates: a different loaderVersion still loads.
+		ModpackJsons.CompleteModpackContentFields newerLoaderBuild = versionManifest("1.21.1", "fabric", "9.9.9");
+		assertTrue(ProjectionAvailability.isVersionCompatible(newerLoaderBuild, "1.21.1", "fabric"));
+
+		// A version-agnostic pack (files-only, both axes blank) loads anywhere.
+		assertTrue(ProjectionAvailability.isVersionCompatible(null, "1.21.1", "fabric"));
+		assertTrue(ProjectionAvailability.isVersionCompatible(versionManifest("", "", ""), "1.21.1", "fabric"));
+		assertTrue(ProjectionAvailability.isVersionCompatible(versionManifest(" ", null, ""), "1.21.1", "neoforge"));
+
+		// Only the named axis is checked.
+		assertTrue(ProjectionAvailability.isVersionCompatible(versionManifest("1.21.1", "", ""), "1.21.1", "neoforge"));
+		assertFalse(ProjectionAvailability.isVersionCompatible(versionManifest("1.21.1", "", ""), "1.21.2", "fabric"));
+		assertTrue(ProjectionAvailability.isVersionCompatible(versionManifest("", "fabric", ""), "1.20.1", "FABRIC"));
+		assertFalse(
+				ProjectionAvailability.isVersionCompatible(versionManifest("", "fabric", ""), "1.20.1", "neoforge"));
+	}
+
+	@Test
+	void aVersionIncompatibleActiveStateIsNotExposedAndDoesNotRelaunch() throws Exception {
+		ClientStorage storage = gateStorage();
+		SelectedModpackTarget target = TestPacks.generation(
+				storage, "gatepk1", "fabric", "0.16.0", "1.21.1", Map.of("config/pack.txt", "pack-file"), Set.of(),
+				null, TestPacks.CREATED);
+		Path mods = storage.activePath("mods");
+		Files.createDirectories(mods);
+		storage.writeActiveState(new ActivePointer(target.document(), target.selection().intent()));
+
+		assertNull(ProjectionAvailability.loadableModsDirectory(storage.gameDirectory(), "1.20.1", "fabric"));
+		assertFalse(ProjectionAvailability.mustRelaunch(storage), "a skipped load never needs a relaunch");
+		assertTrue(ProjectionAvailability.loaderApiWithholding(storage.gameDirectory()).none());
+		assertNotNull(storage.readActiveState(), "the active pointer stays untouched for a later matching launch");
+
+		ProjectionAvailability.forget(storage.gameDirectory());
+		assertEquals(
+				mods.toAbsolutePath().normalize(),
+				ProjectionAvailability.loadableModsDirectory(storage.gameDirectory(), "1.21.1", "FABRIC")
+						.toAbsolutePath()
+						.normalize());
+	}
+
+	private static ModpackJsons.CompleteModpackContentFields versionManifest(
+			String mcVersion,
+			String loader,
+			String loaderVersion) {
+		ModpackJsons.CompleteModpackContentFields manifest = new ModpackJsons.CompleteModpackContentFields();
+		manifest.mcVersion = mcVersion;
+		manifest.loader = loader;
+		manifest.loaderVersion = loaderVersion;
+		return manifest;
 	}
 }

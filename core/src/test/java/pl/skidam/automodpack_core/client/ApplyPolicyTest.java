@@ -1,6 +1,7 @@
 package pl.skidam.automodpack_core.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import java.io.IOException;
@@ -195,10 +196,10 @@ class ApplyPolicyTest {
 		return installed;
 	}
 
-	// --- switchNeedsPreview: only an unconsented jar write or an unowned local mod previews ---
+	// --- switchNeedsPreview: a fatal version switch, an unconsented jar write or an unowned local mod previews ---
 
 	private enum SwitchScenario {
-		UNVERIFIED_WITHOUT_CONSENT, UNVERIFIED_WITH_CONSENT, UNOWNED_LOCAL_MOD, CLEAN_CHANGE, REMOVAL
+		UNVERIFIED_WITHOUT_CONSENT, UNVERIFIED_WITH_CONSENT, UNOWNED_LOCAL_MOD, MANUAL_VERSION, CLEAN_CHANGE, REMOVAL
 	}
 
 	private record SwitchRow(String name, SwitchScenario scenario, boolean expected) {}
@@ -213,6 +214,7 @@ class ApplyPolicyTest {
 						SwitchScenario.UNVERIFIED_WITH_CONSENT, false),
 				new SwitchRow(
 						"a local mod the switch would leave behind previews", SwitchScenario.UNOWNED_LOCAL_MOD, true),
+				new SwitchRow("a manual version switch previews", SwitchScenario.MANUAL_VERSION, true),
 				new SwitchRow("a clean file change previews nothing", SwitchScenario.CLEAN_CHANGE, false),
 				new SwitchRow("a removal plan never previews a switch", SwitchScenario.REMOVAL, false));
 	}
@@ -247,6 +249,7 @@ class ApplyPolicyTest {
 				Files.writeString(world.storage().gamePath(LOCAL_JAR), "local");
 				yield target(world, OTHER_PACK, null, files(CONFIG, "base", ADDED, "added"), "1.20.1");
 			}
+			case MANUAL_VERSION -> target(world, installed, files(CONFIG, "base"), "1.20.2");
 			case CLEAN_CHANGE -> target(world, installed, files(CONFIG, "base", ADDED, "added"), "1.20.1");
 			case REMOVAL -> throw new AssertionError("removal handled above");
 		};
@@ -257,6 +260,41 @@ class ApplyPolicyTest {
 			assertNotNull(prepared, row.name());
 			assertEquals(row.expected(), updater.switchNeedsPreview(prepared), row.name());
 		}
+	}
+
+	// --- fatal version switches preview even without unverified jars or local mods ---
+
+	private record VersionSwitchRow(String name, Set<UpdatePlan.RestartReason> reasons, boolean expected) {}
+
+	static Stream<VersionSwitchRow> versionSwitchRows() {
+		return Stream.of(
+				new VersionSwitchRow(
+						"a game version switch previews", Set.of(UpdatePlan.RestartReason.CHANGED_GAME_VERSION), true),
+				new VersionSwitchRow(
+						"a loader type switch previews", Set.of(UpdatePlan.RestartReason.CHANGED_LOADER_TYPE), true),
+				new VersionSwitchRow(
+						"a manual version switch previews", Set.of(UpdatePlan.RestartReason.MANUAL_VERSION_SWITCH),
+						true),
+				new VersionSwitchRow(
+						"a loader version bump alone previews nothing",
+						Set.of(UpdatePlan.RestartReason.CHANGED_LOADER_VERSION), false),
+				new VersionSwitchRow(
+						"a loader version bump beside a non-version reason previews nothing",
+						Set.of(
+								UpdatePlan.RestartReason.CHANGED_LOADER_VERSION,
+								UpdatePlan.RestartReason.SELECTED_MODPACK),
+						false));
+	}
+
+	@ParameterizedTest(name = "{0}")
+	@MethodSource("versionSwitchRows")
+	void fatalVersionSwitchesPreview(VersionSwitchRow row) {
+		boolean fatal = ApplyPolicy.hasFatalVersionSwitch(row.reasons());
+		assertEquals(row.expected(), fatal, row.name());
+		assertEquals(row.expected(), ApplyPolicy.switchNeedsPreview(true, fatal, 0, false, false), row.name());
+		assertFalse(
+				ApplyPolicy.switchNeedsPreview(false, fatal, 0, false, false),
+				row.name() + ": an absent update never previews");
 	}
 
 	// --- launchDecision: wait, reuse, skip and apply ---

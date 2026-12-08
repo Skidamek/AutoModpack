@@ -30,11 +30,14 @@ import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.update.ClientStorageJsons;
 import pl.skidam.automodpack_core.update.ProjectionAvailability;
 
 /** Loads an installed modpack projection into the running game without contacting the server. */
 final class ProjectionLoader {
 	private static final Logger LOGGER = LogManager.getLogger(ProjectionLoader.class);
+	private static final String VERSION_MISMATCH_TITLE = "automodpack.preload.versionMismatch.toast.title";
+	private static final String VERSION_MISMATCH_DESCRIPTION = "automodpack.preload.versionMismatch.toast.description";
 
 	/**
 	 * The installed projection view of the owning updater; reading it may observe the pending transaction. It must be
@@ -68,15 +71,18 @@ final class ProjectionLoader {
 			PreloadErrors.error(LOGGER, "Not loading the modpack projection because {}", refusal.reason());
 			return;
 		}
+		if (refuseIncompatibleActive(storage.readActiveState())) return;
 		loadModpackMods();
 	}
 
 	void loadSelectedActiveProjection() throws Exception {
 		if (!Files.isDirectory(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS)) return;
-		if (storage.readActiveState() == null) {
+		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
+		if (active == null) {
 			LOGGER.warn("Skipping active modpack load after preload because the active state is missing");
 			return;
 		}
+		if (refuseIncompatibleActive(active)) return;
 		// The scan-time gate could not decide, or refused by its state and this boot did not relaunch, so the loaders
 		// that discover mods by directory never received the projection; loading only through the loader API would hide
 		// that half-loaded state, so this boot refuses the projection and runs without it.
@@ -87,6 +93,45 @@ final class ProjectionLoader {
 			return;
 		}
 		loadModpack();
+	}
+
+	/** True when the active pack names a game this process cannot run, after telling the player once. */
+	private static boolean refuseIncompatibleActive(ClientStorageJsons.ClientGenerationStateFields active) {
+		if (active == null || active.manifest == null) return false;
+		Environment installed = Environment.installed();
+		if (installed == null) return false;
+		if (ProjectionAvailability.isVersionCompatible(active.manifest, installed.mcVersion(), installed.loader())) {
+			return false;
+		}
+		LOGGER.warn(
+				"Active modpack {} requires {} ({}); running {} ({}) - skipping modpack load for this boot",
+				packName(active.manifest), active.manifest.mcVersion, active.manifest.loader, installed.mcVersion(),
+				installed.loader());
+		postVersionMismatchNotice(active.manifest);
+		return true;
+	}
+
+	/** Posts the one translated mismatch notice this boot shows; {@link SessionNotices#postKey} dedupes it per boot. */
+	static void postVersionMismatchNotice(ModpackJsons.CompleteModpackContentFields manifest) {
+		if (manifest == null) return;
+		SessionNotices.postKey(
+				VERSION_MISMATCH_TITLE, VERSION_MISMATCH_DESCRIPTION, packName(manifest),
+				formatRequiredVersion(manifest));
+	}
+
+	/** The fatal axes as a player-facing phrase: {@code "Minecraft 1.21.1 (fabric)"}, {@code "Minecraft 1.21.1"}, or {@code "fabric"}. */
+	static String formatRequiredVersion(ModpackJsons.CompleteModpackContentFields manifest) {
+		String mcVersion = manifest == null || manifest.mcVersion == null ? "" : manifest.mcVersion.trim();
+		String loader = manifest == null || manifest.loader == null ? "" : manifest.loader.trim();
+		if (mcVersion.isEmpty()) return loader;
+		if (loader.isEmpty()) return "Minecraft " + mcVersion;
+		return "Minecraft " + mcVersion + " (" + loader + ")";
+	}
+
+	static String packName(ModpackJsons.CompleteModpackContentFields manifest) {
+		if (manifest == null) return "";
+		if (manifest.modpackName != null && !manifest.modpackName.isBlank()) return manifest.modpackName.trim();
+		return manifest.modpackId == null ? "" : manifest.modpackId;
 	}
 
 	// Load the modpack mods that aren't already present in the standard mods

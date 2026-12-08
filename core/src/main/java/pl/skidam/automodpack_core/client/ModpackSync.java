@@ -11,6 +11,7 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.auth.Secrets;
+import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.GenerationJsons;
@@ -26,6 +27,7 @@ import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientGenerationVerdict;
 import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.update.ClientStorageJsons;
 import pl.skidam.automodpack_core.update.MissingGenerationContentException;
 import pl.skidam.automodpack_core.update.ProjectionAvailability;
 import pl.skidam.automodpack_core.utils.Throwables;
@@ -268,6 +270,7 @@ public final class ModpackSync {
 		}
 
 		boolean pendingInstall = !storage.pendingInstallId().isBlank();
+		if (!pendingInstall && !trustedBootstrapApply && refuseIncompatibleActive()) return;
 		String followId = followId();
 		Seeded route = resolveStoredRoute(followId, pendingInstall);
 		if (route == null) {
@@ -293,6 +296,25 @@ public final class ModpackSync {
 	private String followId() {
 		String pending = storage.pendingInstallId();
 		return pending.isBlank() ? storage.activeModpackId() : pending;
+	}
+
+	/**
+	 * The active pack names a game this process cannot run, so neither the server sync nor the local load may run.
+	 * A pending install is never held back: a launcher switch must be able to install the pack it was switched to.
+	 */
+	private boolean refuseIncompatibleActive() throws IOException {
+		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
+		if (active == null || active.manifest == null || Environment.installed() == null) return false;
+		Environment environment = Environment.current();
+		if (ProjectionAvailability
+				.isVersionCompatible(active.manifest, environment.mcVersion(), environment.loader())) {
+			return false;
+		}
+		LOGGER.warn(
+				"Active modpack {} requires {} ({}); skipping launch sync and modpack load for this boot",
+				ProjectionLoader.packName(active.manifest), active.manifest.mcVersion, active.manifest.loader);
+		ProjectionLoader.postVersionMismatchNotice(active.manifest);
+		return true;
 	}
 
 	private Seeded resolveStoredRoute(String followId, boolean pendingInstall) {

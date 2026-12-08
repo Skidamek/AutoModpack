@@ -184,10 +184,17 @@ public final class CrossVersionProbe {
 		}
 
 		Runnable onSwitch = null;
+		Runnable onInstall = null;
 		if (plan.refused()) {
 			paragraphs.add(plan.refusedReason());
 		} else if (plan.manual()) {
-			paragraphs.add(VersionedText.str("automodpack.crossVersion.manual", targetDesc));
+			Secrets.Secret storedSecret = installableAdvertisedPack(ad) ? storedSecret(ad.pack.id, attempt) : null;
+			if (installableAdvertisedPack(ad) && (!ad.authRequired || storedSecret != null)) {
+				paragraphs.add(VersionedText.str("automodpack.crossVersion.manualInstall", targetDesc));
+				onInstall = () -> installAdvertised(attempt, ad, storedSecret);
+			} else {
+				paragraphs.add(VersionedText.str("automodpack.crossVersion.manual", targetDesc));
+			}
 		} else if (plan.required()) {
 			LauncherVersionSwapper.Versions versions = new LauncherVersionSwapper.Versions(
 					serverLoader, serverLoaderVersion, serverMc);
@@ -196,11 +203,161 @@ public final class CrossVersionProbe {
 		}
 
 		Runnable switchAction = onSwitch;
-		ScreenManager.show(Prompts.crossVersion("automodpack.crossVersion.title", paragraphs, switchAction != null))
+		Runnable installAction = onInstall;
+		ScreenManager
+				.show(
+						Prompts.crossVersion(
+								"automodpack.crossVersion.title", paragraphs, switchAction != null,
+								installAction != null))
 				.thenAccept(answer -> {
-					if (Prompts.SWITCH.equals(answer) && switchAction != null) switchAction.run();
-					else ScreenImpl.setScreen(originalDisconnectScreen);
+					if (Prompts.SWITCH.equals(answer) && switchAction != null) {
+						switchAction.run();
+					} else if (Prompts.INSTALL_ANYWAY.equals(answer) && installAction != null) {
+						installAction.run();
+					} else {
+						ScreenImpl.setScreen(originalDisconnectScreen);
+					}
 				});
+	}
+
+	/**
+	 * A required pack this client's loader cannot run on the same Minecraft version: switch the launcher's loader and
+	 * relaunch where the launcher allows it, or install the pack now with the secret this login already issued and let
+	 * the player switch the loader by hand.
+	 */
+	static void presentLoaderMismatchOffer(
+			ModPackets.ConnectionAttempt attempt,
+			WireJsons.ConnectDataFields connect,
+			ConnectionJsons.ConnectionInfo connectionInfo) {
+		String serverMc = connect.mcVersion;
+		String serverLoader = connect.loader;
+		if ((serverLoader == null || serverLoader.isBlank()) && connect.accepts != null
+				&& connect.accepts.size() == 1) {
+			serverLoader = connect.accepts.iterator().next();
+		}
+		String serverLoaderVersion = connect.loaderVersion;
+		String currentMc = Environment.current().mcVersion();
+		String currentLoader = Environment.current().loader();
+
+		ClientConfigJsons.ClientConfigFieldsV3 clientConfig = ClientStorage.current().clientConfig().current();
+		boolean syncVersions = clientConfig == null || clientConfig.syncVersions;
+		LauncherVersionSwapper.SwitchPlan plan = LauncherVersionSwapper.planSwitch(
+				serverLoader, serverLoaderVersion, serverMc, syncVersions, currentLoader, currentMc,
+				LauncherVersionSwapper.detect(GameDirectory.current()), PrismMeta::isVersionResolvable);
+
+		List<String> paragraphs = new ArrayList<>();
+		paragraphs.add(VersionedText.str("automodpack.crossVersion.loaderMismatch"));
+		String targetDesc = formatTarget(serverMc, serverLoader, serverLoaderVersion);
+		String currentDesc = formatTarget(currentMc, currentLoader, Environment.current().loaderVersion());
+		paragraphs.add(VersionedText.str("automodpack.crossVersion.versions", targetDesc, currentDesc));
+
+		Runnable onSwitch = null;
+		Runnable onInstall = null;
+		if (plan.refused()) {
+			paragraphs.add(plan.refusedReason());
+		} else if (plan.manual()) {
+			if (connectionInfo != null && connectionInfo.isComplete()) {
+				paragraphs.add(VersionedText.str("automodpack.crossVersion.manualInstall", targetDesc));
+				onInstall = () -> install(connectionInfo, connect.secret, connect.require);
+			} else {
+				paragraphs.add(VersionedText.str("automodpack.crossVersion.manual", targetDesc));
+			}
+		} else if (plan.required()) {
+			if (!ClientStorage.current().activeModpackId().isBlank()) {
+				paragraphs.add(VersionedText.str("automodpack.crossVersion.instanceWarning"));
+			}
+			LauncherVersionSwapper.Switch launcherSwitch = new LauncherVersionSwapper.Switch(
+					plan.axes(), new LauncherVersionSwapper.Versions(serverLoader, serverLoaderVersion, serverMc));
+			onSwitch = () -> applyLoaderSwitch(launcherSwitch);
+		}
+
+		Runnable switchAction = onSwitch;
+		Runnable installAction = onInstall;
+		ScreenManager
+				.show(
+						Prompts.crossVersion(
+								"automodpack.crossVersion.loaderTitle", paragraphs, switchAction != null,
+								installAction != null))
+				.thenAccept(answer -> {
+					if (Prompts.SWITCH.equals(answer) && switchAction != null) {
+						switchAction.run();
+					} else if (Prompts.INSTALL_ANYWAY.equals(answer) && installAction != null) {
+						installAction.run();
+					} else {
+						ScreenImpl.multiplayer();
+					}
+				});
+	}
+
+	private static boolean installableAdvertisedPack(WireJsons.AdvertiseFields ad) {
+		return ad.route != null && ad.pack != null && ad.absence == null && ModpackId.isValid(ad.pack.id);
+	}
+
+	private static Secrets.Secret storedSecret(String modpackId, ModPackets.ConnectionAttempt attempt) {
+		try {
+			return ConnectionStore
+					.getClientSecret(ClientStorage.open(GameDirectory.current()), modpackId, attempt.origin());
+		} catch (Exception e) {
+			LOGGER.warn("Cannot read the stored login secret for {}", modpackId, e);
+			return null;
+		}
+	}
+
+	private static void installAdvertised(
+			ModPackets.ConnectionAttempt attempt,
+			WireJsons.AdvertiseFields ad,
+			Secrets.Secret storedSecret) {
+		ScreenManager.waiting();
+		ModpackUpdater.executor().execute(() -> {
+			try {
+				ConnectionJsons.ConnectionInfo connectionInfo = AdvertiseFetcher.resolveAdvertisedConnection(
+						attempt.origin(), attempt.origin(), attempt.expectedFingerprint(), ad.route);
+				if (connectionInfo == null || !connectionInfo.isComplete()) {
+					failure(
+							new IOException("Server did not advertise a reachable endpoint"),
+							"automodpack.error.connection", FailureCategory.CONNECTION);
+					return;
+				}
+				install(connectionInfo, storedSecret, ad.require);
+			} catch (Exception e) {
+				failure(e, "automodpack.error.connection", FailureCategory.CONNECTION);
+			}
+		});
+	}
+
+	/** The ordinary join review for a pack this game cannot load yet; its restart screen names the manual switch. */
+	private static void install(ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret, boolean require) {
+		ScreenManager.waiting();
+		ModpackUpdater.executor().execute(() -> {
+			try {
+				ClientStorage storage = ClientStorage.open(GameDirectory.current());
+				JoinAdapter.reconcile(null, connectionInfo, secret, storage, require, null)
+						.whenComplete((response, error) -> {
+							if (error != null) {
+								failure(
+										Throwables.unwrap(error), "automodpack.error.connection",
+										FailureCategory.CONNECTION);
+							} else if (response == LoginUpdateResponse.CONTINUE) {
+								// Already installed and current: nothing to apply, and this game still cannot join.
+								ScreenManager.clientThread(ScreenImpl::multiplayer);
+							}
+						});
+			} catch (Exception e) {
+				failure(e, "automodpack.error.connection", FailureCategory.CONNECTION);
+			}
+		});
+	}
+
+	private static void applyLoaderSwitch(LauncherVersionSwapper.Switch launcherSwitch) {
+		ScreenManager.waiting();
+		ModpackUpdater.executor().execute(() -> {
+			try {
+				LauncherVersionSwapper.apply(launcherSwitch, GameDirectory.current());
+				ScreenManager.restart(UpdateType.SELECT, null);
+			} catch (Exception e) {
+				failure(e, "automodpack.error.storage", FailureCategory.STORAGE);
+			}
+		});
 	}
 
 	private static void trySameVersionInstall(ModPackets.ConnectionAttempt attempt, WireJsons.AdvertiseFields ad) {

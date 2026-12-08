@@ -43,13 +43,22 @@ final class ApplyPolicy {
 		return installed == null || !PackTarget.fromFlat(installed).equals(plan.plan().packTarget()) || impact;
 	}
 
-	/** A switch previews only for a jar it would write without the launch consent, or for a local mod it would leave behind. */
+	/** Whether the plan carries a version switch this client cannot apply without showing the player a preview. */
+	static boolean hasFatalVersionSwitch(Set<UpdatePlan.RestartReason> reasons) {
+		return reasons.contains(UpdatePlan.RestartReason.CHANGED_GAME_VERSION)
+				|| reasons.contains(UpdatePlan.RestartReason.CHANGED_LOADER_TYPE)
+				|| reasons.contains(UpdatePlan.RestartReason.MANUAL_VERSION_SWITCH);
+	}
+
+	/** A switch previews for a fatal version switch, a jar it would write without the launch consent, or a local mod it would leave behind. */
 	static boolean switchNeedsPreview(
 			boolean updatePresent,
+			boolean fatalVersionSwitch,
 			int unverifiedJarCount,
 			boolean launchWritesUnverified,
 			boolean unownedLocalMods) {
-		return updatePresent && (unownedLocalMods || unverifiedJarCount > 0 && !launchWritesUnverified);
+		return updatePresent
+				&& (unownedLocalMods || fatalVersionSwitch || unverifiedJarCount > 0 && !launchWritesUnverified);
 	}
 
 	/**

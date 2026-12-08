@@ -217,6 +217,9 @@ class PromptCatalogTest {
 		prompts.add(
 				Prompts.crossVersion(
 						"automodpack.crossVersion.contractMismatchTitle", List.of("contract paragraph"), false));
+		prompts.add(Prompts.crossVersion("automodpack.crossVersion.title", List.of("manual paragraph"), false, true));
+		prompts.add(
+				Prompts.crossVersion("automodpack.crossVersion.loaderTitle", List.of("loader paragraph"), true, true));
 		for (UpdateType type : UpdateType.values()) prompts.add(Prompts.restart(type, changelogs));
 		return prompts;
 	}

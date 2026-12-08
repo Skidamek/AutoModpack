@@ -18,7 +18,9 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.auth.ConnectionJsons;
 import pl.skidam.automodpack_core.change.ChangeSet;
+import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
 import pl.skidam.automodpack_core.loader.ModpackLoaderService;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.SelectionIntent;
@@ -35,6 +37,7 @@ import pl.skidam.automodpack_core.screen.ReviewConsent;
 import pl.skidam.automodpack_core.screen.ReviewPayload;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.screen.UpdateType;
+import pl.skidam.automodpack_core.screen.VersionSwitchNotice;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ClientStorageJsons;
@@ -620,13 +623,14 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		return false;
 	}
 
-	/** A switch previews only for a jar it would write without the launch consent, or for a local mod it would leave behind. */
+	/** A switch previews for a fatal version switch, a jar it would write without the launch consent, or a local mod it would leave behind. */
 	boolean switchNeedsPreview(ModpackApply.Prepared plan) {
-		if (plan.update() == null) return ApplyPolicy.switchNeedsPreview(false, 0, false, false);
+		if (plan.update() == null) return ApplyPolicy.switchNeedsPreview(false, false, 0, false, false);
 		try {
 			UpdatePreview preview = apply.preview(plan);
 			return ApplyPolicy.switchNeedsPreview(
-					true, apply.planUnverifiedJarCount(preview.plan()), launchWritesUnverified(),
+					true, ApplyPolicy.hasFatalVersionSwitch(plan.plan().restartReasons()),
+					apply.planUnverifiedJarCount(preview.plan()), launchWritesUnverified(),
 					!preview.unownedLocalMods().isEmpty());
 		} catch (IOException e) {
 			throw new UncheckedIOException(e);
@@ -840,7 +844,27 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 				apply.selectedJarSourceCounts(), List.copyOf(firstInstallLocalModPaths),
 				uncached < 0 ? OptionalLong.empty() : OptionalLong.of(uncached), existingMods.keepExisting(),
 				launchConsent != null ? launchConsent : launchWritesUnverified(), apply.unreachableProviders(),
-				reviewConsent());
+				firstInstallVersionSwitch(target), reviewConsent());
+	}
+
+	/**
+	 * The switch the first install brings, for the welcome banner only: it trusts every version name, because the plan
+	 * built on confirm still asks the launcher meta server and refuses loudly before writing an unknown version.
+	 */
+	private VersionSwitchNotice firstInstallVersionSwitch(SelectedModpackTarget target) {
+		LauncherVersionSwapper.Versions advertised = LauncherVersionSwapper.Versions.advertisedBy(target.flatTarget());
+		if (advertised == null) return VersionSwitchNotice.NONE;
+		ClientConfigJsons.ClientConfigFieldsV3 config = storage.clientConfig().current();
+		boolean syncVersions = config == null || config.syncVersions;
+		LauncherVersionSwapper.SwitchPlan plan = LauncherVersionSwapper.planSwitch(
+				advertised.loader(), advertised.loaderVersion(), advertised.mcVersion(), syncVersions,
+				Environment.current().loader(), Environment.current().mcVersion(),
+				LauncherVersionSwapper.detect(storage.gameDirectory()), (uid, version) -> true);
+		if (plan.refused() || !plan.required()) return VersionSwitchNotice.NONE;
+		if (plan.manual()) return VersionSwitchNotice.MANUAL;
+		boolean fatal = plan.axes().contains(LauncherVersionSwapper.Axis.GAME_VERSION)
+				|| plan.axes().contains(LauncherVersionSwapper.Axis.LOADER_TYPE);
+		return fatal ? VersionSwitchNotice.AUTOMATIC : VersionSwitchNotice.NONE;
 	}
 
 	private ChangeSet catalogue(SelectedModpackTarget target) {

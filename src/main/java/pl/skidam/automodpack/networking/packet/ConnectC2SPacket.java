@@ -117,7 +117,8 @@ public class ConnectC2SPacket {
 		String loader = Environment.current().loader();
 		if (connect.accepts != null && !connect.accepts.contains(loader)) {
 			LOGGER.warn("Loader mismatch. Server accepts: {}; Client: {}", connect.accepts, loader);
-			return respond(connect.require ? LoginUpdateResponse.LOADER_MISMATCH : LoginUpdateResponse.CONTINUE);
+			if (!connect.require) return respond(LoginUpdateResponse.CONTINUE);
+			return loaderMismatchOffer(handler, connect, attempt);
 		}
 
 		if (action == JoinVersionPolicy.Action.SYNC_VERSION_OR_JOIN && installIfFound(handler, header)) {
@@ -174,12 +175,7 @@ public class ConnectC2SPacket {
 
 		ConnectionJsons.ConnectionInfo connectionInfo;
 		try {
-			var remoteAddress = ((ClientLoginNetworkHandlerAccessor) handler).getConnection().getRemoteAddress();
-			InetSocketAddress connectedAddress = remoteAddress instanceof InetSocketAddress inetAddress ? inetAddress
-					: connectionAttempt.origin();
-			connectionInfo = AdvertiseFetcher.resolveAdvertisedConnection(
-					connectionAttempt.origin(), connectedAddress, connectionAttempt.expectedFingerprint(),
-					connect.route);
+			connectionInfo = resolveConnection(handler, connect.route, connectionAttempt);
 			LOGGER.debug(
 					"AutoModpack endpoint: {}:{}", connectionInfo.endpoint.getHostString(),
 					connectionInfo.endpoint.getPort());
@@ -190,6 +186,52 @@ public class ConnectC2SPacket {
 
 		return JoinAdapter.reconcile(handler, connectionInfo, connect.secret, storage, connect.require, versionSync)
 				.thenApply(ConnectC2SPacket::buildResponse);
+	}
+
+	private static ConnectionJsons.ConnectionInfo resolveConnection(
+			ClientHandshakePacketListenerImpl handler,
+			WireJsons.RouteFields route,
+			ModPackets.ConnectionAttempt connectionAttempt) throws Exception {
+		var remoteAddress = ((ClientLoginNetworkHandlerAccessor) handler).getConnection().getRemoteAddress();
+		InetSocketAddress connectedAddress = remoteAddress instanceof InetSocketAddress inetAddress ? inetAddress
+				: connectionAttempt.origin();
+		return AdvertiseFetcher.resolveAdvertisedConnection(
+				connectionAttempt.origin(), connectedAddress, connectionAttempt.expectedFingerprint(), route);
+	}
+
+	/**
+	 * A required pack built for another loader on this Minecraft version: the login is cancelled and the player is
+	 * offered the switch, or a manual install through the secret this login already issued.
+	 */
+	private static CompletableFuture<FriendlyByteBuf> loaderMismatchOffer(
+			ClientHandshakePacketListenerImpl handler,
+			WireJsons.ConnectDataFields connect,
+			ModPackets.ConnectionAttempt attempt) {
+		if (attempt == null || !ScreenManager.hasScreen()) return respond(LoginUpdateResponse.LOADER_MISMATCH);
+		ConnectionJsons.ConnectionInfo connectionInfo = offerConnection(handler, connect, attempt);
+		// The server kicks a cancelled join; its disconnect screen must not replace the offer.
+		ClientLoginDisconnect.expectServerDisconnect(handler);
+		ScreenManager.waiting();
+		ModpackUpdater.executor()
+				.execute(() -> CrossVersionProbe.presentLoaderMismatchOffer(attempt, connect, connectionInfo));
+		return respond(LoginUpdateResponse.JOIN_CANCELLED);
+	}
+
+	private static ConnectionJsons.ConnectionInfo offerConnection(
+			ClientHandshakePacketListenerImpl handler,
+			WireJsons.ConnectDataFields connect,
+			ModPackets.ConnectionAttempt attempt) {
+		if (connect.generating || connect.route == null || connect.route.mode == null) return null;
+		if (AdvertiseFetcher.isEssentialRelayHost(attempt.origin())
+				&& (connect.route.host == null || connect.route.host.isBlank())) {
+			return null;
+		}
+		try {
+			return resolveConnection(handler, connect.route, attempt);
+		} catch (Exception e) {
+			LOGGER.warn("Cannot resolve the AutoModpack endpoint for the loader mismatch offer", e);
+			return null;
+		}
 	}
 
 	private static Optional<ModrinthAPI> findServerBuild(
