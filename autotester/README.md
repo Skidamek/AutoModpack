@@ -1,4 +1,4 @@
-# AutoModpack Autotester v2
+# AutoModpack Autotester
 
 Fast, native-first in-game integration tests for AutoModpack.
 
