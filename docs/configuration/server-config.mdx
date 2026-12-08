@@ -11,8 +11,7 @@ Apply edits with `/automodpack config reload` or a restart. If you change `[netw
 | `modpack-host` | `true` | Runs the built-in download host. Set `false` to serve through a proxy or external host. |
 | `generate-modpack-on-start` | `true` | Publishes a new generation on startup when pack files changed. |
 | `require-modpack` | `true` | Kicks players without AutoModpack. Set `false` to make the pack optional. |
-| `accepted-loaders` | current loader | Extra modloaders allowed to join. The server's own loader is always accepted. |
-| `advertise-versions-to-sync` | `true` | Sends Minecraft and loader versions so supported launchers can switch automatically. |
+| `advertise-versions-to-sync` | `true` | Sends Minecraft and loader versions so supported launchers can switch automatically. A required pack asks players on another modloader to switch first. Set `false` to make the pack files only: players on any modloader can sync it, and no launcher switches versions. |
 | `self-updater` | `false` | Updates AutoModpack on the server from Modrinth. |
 
 ## Modpack, categories, and groups

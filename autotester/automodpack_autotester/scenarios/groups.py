@@ -1,6 +1,8 @@
 """Group selection UI and category/platform/dependency scenario."""
 from __future__ import annotations
 
+import hashlib
+import json
 import time
 import zipfile
 from pathlib import Path
@@ -450,3 +452,128 @@ def ui_gallery(case: TestCase) -> None:
             time.sleep(0.25)
             bridge2.screenshot("pack_confirm_unverified_rich")
         client2.stop(force=False)
+
+
+def _rewrite_installed_mc_version(game_dir: Path, target_mc: str, *, deactivate: bool = False) -> None:
+    client_dir = game_dir / "automodpack" / "client"
+    state_path = client_dir / "state.json"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    if state.get("active") and state["active"].get("manifest"):
+        state["active"]["manifest"]["mcVersion"] = target_mc
+    if deactivate:
+        state["active"] = None
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+
+    history_dir = client_dir / "history"
+    objects_dir = game_dir / "automodpack" / "objects"
+    if history_dir.is_dir():
+        for head_path in history_dir.glob("*/head.json"):
+            head = json.loads(head_path.read_text(encoding="utf-8"))
+            if head.get("policy"):
+                head["policy"]["mcVersion"] = target_mc
+                policy_bytes = json.dumps(head["policy"], separators=(",", ":")).encode("utf-8")
+                new_sha1 = hashlib.sha1(policy_bytes).hexdigest()
+                head["policySha1"] = new_sha1
+                obj_path = objects_dir / new_sha1[:2] / new_sha1
+                obj_path.parent.mkdir(parents=True, exist_ok=True)
+                obj_path.write_bytes(policy_bytes)
+                journal_path = head_path.parent / "journal.jsonl"
+                if journal_path.is_file():
+                    lines = []
+                    for line in journal_path.read_text(encoding="utf-8").splitlines():
+                        if not line.strip():
+                            continue
+                        entry = json.loads(line)
+                        entry["policySha1"] = new_sha1
+                        lines.append(json.dumps(entry, separators=(",", ":")))
+                    journal_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            head_path.write_text(json.dumps(head), encoding="utf-8")
+
+
+@scenario(
+    "version-mismatch-ui",
+    description="Capture preload version-mismatch toast and activation version-switch banners (manual and automatic)",
+    groups=("ui",),
+)
+def version_mismatch_ui(case: TestCase) -> None:
+    with case.step("install a verified files-only-content pack"):
+        case.configure_server(
+            connection_mode="HOLEPUNCH",
+            overrides={
+                "modpack": {"name": "Skyward SMP"},
+                "groups": {"main": {"name": "Core", "selection": "REQUIRED", "from-server": []}},
+            },
+        )
+        _stage_group_file(case.server.server_dir, "main", "hello-v1\n")
+        render = case.provider.capabilities.rendered_ui
+        client = case.client("default")
+        case.server.start()
+        client.start(fast_timers=case.fast_timers, render=render)
+        case.server.wait_ready(timeout=float(case.settings["timeouts"]["serverStartSeconds"]))
+        fp = wait_for_tls_fingerprint(case, timeout=60.0)
+        bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+        bridge.connect(f"{case.server.host}:{case.server.game_port}#amp1={fp}")
+        bridge.wait_screen("PackConfirmScreen", timeout=60.0)
+        bridge.click(Selector(role="button", key="automodpack.firstConnect.download", enabled=True), timeout=15.0)
+        bridge.wait_until(
+            lambda s: s.get("screenName") in ("Restart", "TitleScreen") or s.get("inWorld"),
+            timeout=120.0,
+            use_gui=False,
+            desc="initial pack install finishes",
+        )
+        client.stop(force=False)
+        case.server.stop(force=False)
+
+    with case.step("relaunch with mismatched active mcVersion and screenshot main-menu toast"):
+        _rewrite_installed_mc_version(client.game_dir, "1.20.1", deactivate=False)
+        client.start(fast_timers=case.fast_timers, render=render)
+        bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+        assert "skipping launch sync and modpack load" in client.game_log() or "skipping modpack load" in client.game_log(), (
+            "expected preload version gate to skip incompatible active pack"
+        )
+        if render:
+            time.sleep(0.35)
+            bridge.screenshot("preload_version_mismatch_toast")
+        client.stop(force=False)
+
+    with case.step("activate incompatible pack without launcher metadata and screenshot manual switch banner"):
+        _rewrite_installed_mc_version(client.game_dir, "1.20.1", deactivate=True)
+        client.start(fast_timers=case.fast_timers, render=render)
+        bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+        bridge.click(Selector(role="button", key="menu.multiplayer", enabled=True), timeout=15.0)
+        bridge.wait_screen("JoinMultiplayerScreen", timeout=30.0)
+        bridge.click(Selector(role="button", key="automodpack.packManager.button", enabled=True), timeout=15.0)
+        bridge.wait_screen("InstalledModpacksScreen", timeout=30.0)
+        bridge.wait_until(lambda g: any("Skyward SMP" in t for t in _row_texts(g)), timeout=20.0, desc="inactive pack listed")
+        bridge.click(Selector(role="other", text="Skyward SMP"), timeout=15.0)
+        bridge.wait_screen("ModpackSettingsScreen", timeout=30.0)
+        bridge.click(Selector(role="button", key="automodpack.management.activate", enabled=True), timeout=15.0)
+        bridge.wait_screen("UpdatePreviewScreen", timeout=30.0)
+        bridge.assert_layout_clean()
+        if render:
+            time.sleep(0.25)
+            bridge.screenshot("activate_manual_version_switch")
+        bridge.click(Selector(role="button", key="automodpack.back", enabled=True), timeout=15.0)
+        bridge.wait_screen("ModpackSettingsScreen", timeout=30.0)
+
+    with case.step("add Prism mmc-pack.json, activate again, and screenshot automatic switch banner"):
+        mmc_pack = client.game_dir.parent / "mmc-pack.json"
+        mmc_pack.write_text(
+            json.dumps(
+                {
+                    "formatVersion": 1,
+                    "components": [
+                        {"uid": "net.minecraft", "version": case.target.minecraft},
+                        {"uid": "net.fabricmc.fabric-loader", "version": "0.16.10"},
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        bridge.click(Selector(role="button", key="automodpack.management.activate", enabled=True), timeout=15.0)
+        bridge.wait_screen("UpdatePreviewScreen", timeout=30.0)
+        bridge.assert_layout_clean()
+        if render:
+            time.sleep(0.25)
+            bridge.screenshot("activate_auto_version_switch")
+        client.stop(force=False)

@@ -57,7 +57,7 @@ You do not convert the files by hand. On the first start, AutoModpack reads the 
 | `validateSecrets` | `secrets.validate` | Moved to `[secrets]` |
 | `secretLifetime` | `secrets.lifetime-hours` | Moved to `[secrets]` |
 | `selfUpdater` | `self-updater` | Renamed |
-| `acceptedLoaders` | `accepted-loaders` | Renamed. The loader of the server is always accepted |
+| `acceptedLoaders` | none | Removed. The server accepts its own loader while `advertise-versions-to-sync` is `true`, and any loader when it is `false` |
 | `forceCopyFilesToStandardLocation` | none | Removed |
 | `nonModpackFilesToDelete` | none | Removed. The server decides which files to delete |
 | `updateIpsOnEveryStart` | none | Removed |
