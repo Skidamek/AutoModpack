@@ -21,7 +21,10 @@ public final class PathFold {
 	 * which NTFS's upcase table joins; NTFS's other 1:1 upcase pairs fall inside it.
 	 */
 	public static String key(String path) {
-		return Normalizer.normalize(path, Normalizer.Form.NFD).toLowerCase(Locale.ROOT).toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT);
+		return Normalizer.normalize(path, Normalizer.Form.NFD)
+				.toLowerCase(Locale.ROOT)
+				.toUpperCase(Locale.ROOT)
+				.toLowerCase(Locale.ROOT);
 	}
 
 	/**

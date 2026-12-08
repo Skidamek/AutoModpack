@@ -53,7 +53,8 @@ public class ServerConfigJsons {
 
 	static final List<String> FACTORY_FROM_SERVER = List.of("mods/*.jar", "kubejs/**", "emotes/*");
 	static final List<String> FACTORY_JUNK_EXCLUDE = List.of("**/.*", "**/.*/**", "**/*.{tmp,disabled,bak}");
-	static final List<String> FACTORY_EXCLUDE = List.of("**/.*", "**/.*/**", "**/*.{tmp,disabled,bak}", "kubejs/server_scripts/**");
+	static final List<String> FACTORY_EXCLUDE = List
+			.of("**/.*", "**/.*/**", "**/*.{tmp,disabled,bak}", "kubejs/server_scripts/**");
 	static final List<String> FACTORY_EDITABLE = List.of("options.txt", "config/**");
 
 	private static GroupDeclaration mainGroupDeclaration() {

@@ -67,12 +67,19 @@ public final class ClientStateJournal {
 		}
 	}
 
-	public record Snapshot(long seq, Kind kind, String modpackId, String transactionId, Instant createdAt, InstanceTree tree) {
+	public record Snapshot(
+			long seq,
+			Kind kind,
+			String modpackId,
+			String transactionId,
+			Instant createdAt,
+			InstanceTree tree) {
 		public Snapshot {
 			if (seq < 1) throw new IllegalArgumentException("Snapshot sequence must be positive");
 			Objects.requireNonNull(kind, "kind");
 			modpackId = modpackId == null || modpackId.isBlank() ? "" : ModpackId.requireValid(modpackId);
-			if (transactionId == null || transactionId.isBlank()) throw new IllegalArgumentException("Snapshot is missing its transaction id");
+			if (transactionId == null || transactionId.isBlank())
+				throw new IllegalArgumentException("Snapshot is missing its transaction id");
 			createdAt = Objects.requireNonNull(createdAt, "createdAt");
 			Objects.requireNonNull(tree, "tree");
 		}
@@ -135,22 +142,33 @@ public final class ClientStateJournal {
 		private Snapshot previous;
 
 		Snapshot next(String line) {
-			ClientStorageJsons.SnapshotFields fields = ConfigTools.COMPACT.fromJson(line, ClientStorageJsons.SnapshotFields.class);
+			ClientStorageJsons.SnapshotFields fields = ConfigTools.COMPACT
+					.fromJson(line, ClientStorageJsons.SnapshotFields.class);
 			if (fields == null) throw new IllegalArgumentException("Snapshot is missing");
 			if (fields.schemaVersion != SCHEMA_VERSION) {
-				if (fields.schemaVersion == 0) throw new LegacyLineException("The instance timeline still holds rc.1-rc.7 lines; it migrates when client storage opens");
+				if (fields.schemaVersion == 0)
+					throw new LegacyLineException(
+							"The instance timeline still holds rc.1-rc.7 lines; it migrates when client storage opens");
 				if (fields.schemaVersion > SCHEMA_VERSION)
-					throw new AppendLog.SchemaAheadException("Instance timeline snapshot schema " + fields.schemaVersion + " is newer than " + SCHEMA_VERSION);
+					throw new AppendLog.SchemaAheadException(
+							"Instance timeline snapshot schema " + fields.schemaVersion + " is newer than "
+									+ SCHEMA_VERSION);
 				throw new IllegalArgumentException("Unsupported snapshot schema " + fields.schemaVersion);
 			}
 			long expectedParent = previous == null ? NO_PARENT : previous.seq();
-			if (fields.parentSeq != expectedParent) throw new IllegalArgumentException("Snapshot " + fields.seq + " does not follow snapshot " + expectedParent);
+			if (fields.parentSeq != expectedParent)
+				throw new IllegalArgumentException(
+						"Snapshot " + fields.seq + " does not follow snapshot " + expectedParent);
 			if (fields.tree == null) throw new IllegalArgumentException("Snapshot " + fields.seq + " carries no tree");
-			if (fields.delta && previous == null) throw new IllegalArgumentException("The first snapshot " + fields.seq + " carries only changes");
+			if (fields.delta && previous == null)
+				throw new IllegalArgumentException("The first snapshot " + fields.seq + " carries only changes");
 			String proof = (previous == null ? "" : previous.tree().sha1()) + ':' + HashUtils.sha1(line);
 			boolean proven = PROVEN.contains(proof);
-			Snapshot snapshot = new Snapshot(fields.seq, kind(fields.kind), fields.modpackId, fields.transactionId, instant(fields.createdAt),
-					InstanceTree.recorded(fields.tree, fields.delta ? previous.tree().files() : List.of(), fields.delta ? fields.removed : List.of(), fields.treeSha1, proven));
+			Snapshot snapshot = new Snapshot(
+					fields.seq, kind(fields.kind), fields.modpackId, fields.transactionId, instant(fields.createdAt),
+					InstanceTree.recorded(
+							fields.tree, fields.delta ? previous.tree().files() : List.of(),
+							fields.delta ? fields.removed : List.of(), fields.treeSha1, proven));
 			if (!proven) {
 				if (PROVEN.size() >= MAX_PROVEN) PROVEN.clear();
 				PROVEN.add(proof);
@@ -192,8 +210,7 @@ public final class ClientStateJournal {
 		Map<Key, TrackedFile> before = new HashMap<>();
 		for (TrackedFile file : parent.tree().files()) before.put(file.key(), file);
 		List<TrackedFile> changed = new ArrayList<>();
-		for (TrackedFile file : entry.tree().files())
-			if (!file.equals(before.remove(file.key()))) changed.add(file);
+		for (TrackedFile file : entry.tree().files()) if (!file.equals(before.remove(file.key()))) changed.add(file);
 		List<ClientStorageJsons.FileKeyFields> removed = new ArrayList<>();
 		for (TrackedFile gone : parent.tree().files()) {
 			if (!before.containsKey(gone.key())) continue;
@@ -226,7 +243,8 @@ public final class ClientStateJournal {
 		try {
 			try {
 				log(journalFile).observeEach(line -> {
-					ClientStorageJsons.SnapshotFields fields = ConfigTools.COMPACT.fromJson(line, ClientStorageJsons.SnapshotFields.class);
+					ClientStorageJsons.SnapshotFields fields = ConfigTools.COMPACT
+							.fromJson(line, ClientStorageJsons.SnapshotFields.class);
 					if (fields == null) throw new IllegalArgumentException("Snapshot is missing");
 					return fields;
 				}, migration::add);
@@ -237,20 +255,27 @@ public final class ClientStateJournal {
 				return;
 			}
 			if (migration.sawRc7 && migration.sawCurrent) {
-				setAsideWithTrees(journalFile, treesDirectory, new IOException("The instance timeline mixes rc.7 lines with current ones"));
+				setAsideWithTrees(
+						journalFile, treesDirectory,
+						new IOException("The instance timeline mixes rc.7 lines with current ones"));
 				return;
 			}
 			if (!migration.sawRc7) {
 				// Trees outliving rc.7 lines are what a crash between the rewrite and the cleanup below leaves; nothing reads them.
 				if (Files.exists(treesDirectory, LinkOption.NOFOLLOW_LINKS)) {
-					Path aside = moveAside(treesDirectory, treesDirectory.resolveSibling(treesDirectory.getFileName() + DurableFiles.CORRUPT_ASIDE_MARKER + UUID.randomUUID()));
+					Path aside = moveAside(
+							treesDirectory,
+							treesDirectory.resolveSibling(
+									treesDirectory.getFileName() + DurableFiles.CORRUPT_ASIDE_MARKER
+											+ UUID.randomUUID()));
 					LOGGER.warn("rc.7 instance trees no timeline line names were kept as {}", aside);
 				}
 				return;
 			}
 			Path evidence = null;
 			if (!migration.unusable.isEmpty()) {
-				evidence = journalFile.resolveSibling("rc7-timeline" + DurableFiles.CORRUPT_ASIDE_MARKER + UUID.randomUUID());
+				evidence = journalFile
+						.resolveSibling("rc7-timeline" + DurableFiles.CORRUPT_ASIDE_MARKER + UUID.randomUUID());
 				Files.createDirectories(evidence);
 				DurableFiles.copy(journalFile, evidence.resolve(journalFile.getFileName()));
 				FileTrees.forceDirectory(evidence.getParent());
@@ -262,8 +287,11 @@ public final class ClientStateJournal {
 				migration.publish();
 			}
 			if (evidence != null) {
-				if (Files.exists(treesDirectory, LinkOption.NOFOLLOW_LINKS)) moveAside(treesDirectory, evidence.resolve(treesDirectory.getFileName()));
-				LOGGER.error("rc.7 timeline snapshots {} could not be migrated and are no longer listed; the original timeline is kept in {}", migration.unusable, evidence);
+				if (Files.exists(treesDirectory, LinkOption.NOFOLLOW_LINKS))
+					moveAside(treesDirectory, evidence.resolve(treesDirectory.getFileName()));
+				LOGGER.error(
+						"rc.7 timeline snapshots {} could not be migrated and are no longer listed; the original timeline is kept in {}",
+						migration.unusable, evidence);
 			} else if (Files.exists(treesDirectory, LinkOption.NOFOLLOW_LINKS)) {
 				FileTrees.delete(treesDirectory);
 			}
@@ -299,7 +327,9 @@ public final class ClientStateJournal {
 			Snapshot snapshot;
 			try {
 				InstanceTree tree = InstanceTree.readRc7(storage, fields.treeSha1);
-				snapshot = new Snapshot(fields.seq, Fold.kind(fields.kind), fields.modpackId, fields.transactionId, Fold.instant(fields.createdAt), tree);
+				snapshot = new Snapshot(
+						fields.seq, Fold.kind(fields.kind), fields.modpackId, fields.transactionId,
+						Fold.instant(fields.createdAt), tree);
 			} catch (InstanceTree.UnusableTreeException | IllegalArgumentException e) {
 				unusable.add(fields.seq + " (" + e.getMessage() + ")");
 				return;
@@ -315,8 +345,12 @@ public final class ClientStateJournal {
 			Path parent = journalFile.toAbsolutePath().normalize().getParent();
 			if (parent == null) throw new IOException("Path has no parent: " + journalFile);
 			Files.createDirectories(parent);
-			temporary = parent.resolve("." + journalFile.getFileName() + "." + UUID.randomUUID() + DurableFiles.TEMPORARY_SUFFIX);
-			writer = new BufferedWriter(Files.newBufferedWriter(temporary, StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE), 1 << 16);
+			temporary = parent
+					.resolve("." + journalFile.getFileName() + "." + UUID.randomUUID() + DurableFiles.TEMPORARY_SUFFIX);
+			writer = new BufferedWriter(
+					Files.newBufferedWriter(
+							temporary, StandardCharsets.UTF_8, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE),
+					1 << 16);
 		}
 
 		void publish() throws IOException {
@@ -364,7 +398,9 @@ public final class ClientStateJournal {
 	private static void setAsideWithTrees(Path journalFile, Path treesDirectory, IOException cause) throws IOException {
 		DurableFiles.setAside(journalFile, "Instance timeline", cause);
 		if (Files.exists(treesDirectory, LinkOption.NOFOLLOW_LINKS))
-			moveAside(treesDirectory, treesDirectory.resolveSibling(treesDirectory.getFileName() + DurableFiles.CORRUPT_ASIDE_MARKER + UUID.randomUUID()));
+			moveAside(
+					treesDirectory, treesDirectory.resolveSibling(
+							treesDirectory.getFileName() + DurableFiles.CORRUPT_ASIDE_MARKER + UUID.randomUUID()));
 	}
 
 	private static Path moveAside(Path source, Path target) throws IOException {
@@ -408,7 +444,9 @@ public final class ClientStateJournal {
 			if (history == null || !Files.isDirectory(history, LinkOption.NOFOLLOW_LINKS)) return;
 			List<Path> evidence;
 			try (Stream<Path> paths = Files.list(history)) {
-				evidence = paths.filter(path -> path.getFileName().toString().contains(DurableFiles.CORRUPT_ASIDE_MARKER)).toList();
+				evidence = paths
+						.filter(path -> path.getFileName().toString().contains(DurableFiles.CORRUPT_ASIDE_MARKER))
+						.toList();
 			}
 			for (Path path : evidence) {
 				if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
@@ -417,7 +455,8 @@ public final class ClientStateJournal {
 					Files.walkFileTree(path, new SimpleFileVisitor<>() {
 						@Override
 						public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
-							if (!attributes.isRegularFile()) throw new IOException("State history evidence contains an unsupported entry: " + file);
+							if (!attributes.isRegularFile())
+								throw new IOException("State history evidence contains an unsupported entry: " + file);
 							collectEvidenceHashes(file, retained);
 							return FileVisitResult.CONTINUE;
 						}
@@ -447,7 +486,10 @@ public final class ClientStateJournal {
 	}
 
 	public Snapshot require(long seq) throws IOException {
-		return entries.stream().filter(entry -> entry.seq() == seq).findFirst().orElseThrow(() -> new IOException("No instance snapshot " + seq));
+		return entries.stream()
+				.filter(entry -> entry.seq() == seq)
+				.findFirst()
+				.orElseThrow(() -> new IOException("No instance snapshot " + seq));
 	}
 
 	/** The newest snapshot's tree recorded under {@code treeSha1}, the name a restore transaction keeps across a crash. */
@@ -457,7 +499,8 @@ public final class ClientStateJournal {
 		throw new IOException("No instance snapshot records tree " + treeSha1);
 	}
 
-	public synchronized Snapshot append(InstanceTree tree, Kind kind, String modpackId, String transactionId) throws IOException {
+	public synchronized Snapshot append(InstanceTree tree, Kind kind, String modpackId, String transactionId)
+			throws IOException {
 		long seq = entries.isEmpty() ? 1 : head().seq() + 1;
 		return append(new Snapshot(seq, kind, modpackId, transactionId, Instant.now(), tree));
 	}
@@ -465,7 +508,8 @@ public final class ClientStateJournal {
 	synchronized Snapshot append(Snapshot entry) throws IOException {
 		Objects.requireNonNull(entry, "entry");
 		long expected = entries.isEmpty() ? 1 : head().seq() + 1;
-		if (entry.seq() != expected) throw new IOException("Snapshot " + entry.seq() + " does not follow " + (expected - 1));
+		if (entry.seq() != expected)
+			throw new IOException("Snapshot " + entry.seq() + " does not follow " + (expected - 1));
 		writing(() -> log.append(encode(entry, entries.isEmpty() ? null : head())));
 		List<Snapshot> updated = new ArrayList<>(entries);
 		updated.add(entry);

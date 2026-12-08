@@ -28,7 +28,8 @@ final class CachedDocument {
 
 	static CachedDocument read(Path file) throws IOException {
 		byte[] raw = Files.readAllBytes(file);
-		return new CachedDocument(raw, compress(WireCodec.ZSTD, raw), compress(WireCodec.GZIP, raw), HashUtils.sha1(raw));
+		return new CachedDocument(
+				raw, compress(WireCodec.ZSTD, raw), compress(WireCodec.GZIP, raw), HashUtils.sha1(raw));
 	}
 
 	byte[] raw() {

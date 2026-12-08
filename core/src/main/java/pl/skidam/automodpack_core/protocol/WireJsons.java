@@ -31,7 +31,8 @@ public final class WireJsons {
 		}
 
 		public static RouteFields fromServerConfig(ServerConfigJsons.ServerConfigFieldsV3 config) {
-			String host = config.advertisedEndpointHost == null || config.advertisedEndpointHost.isBlank() ? null : config.advertisedEndpointHost;
+			String host = config.advertisedEndpointHost == null || config.advertisedEndpointHost.isBlank() ? null
+					: config.advertisedEndpointHost;
 			Integer port = config.advertisedEndpointPort < 1 ? null : config.advertisedEndpointPort;
 			return new RouteFields(config.connectionMode, host, port);
 		}
@@ -81,7 +82,9 @@ public final class WireJsons {
 		/** Throws when {@code json} is not a JSON object; a missing or mistyped {@code require} counts as required. */
 		public static ConnectHeader read(String json) {
 			JsonObject object = JsonParser.parseString(json).getAsJsonObject();
-			return new ConnectHeader(intOr(object, "v", -1), booleanOr(object, "require", true), stringOr(object, "amVersion"), stringOr(object, "mcVersion"));
+			return new ConnectHeader(
+					intOr(object, "v", -1), booleanOr(object, "require", true), stringOr(object, "amVersion"),
+					stringOr(object, "mcVersion"));
 		}
 
 		public Contract contract() {
@@ -91,17 +94,22 @@ public final class WireJsons {
 
 		private static int intOr(JsonObject object, String key, int fallback) {
 			JsonElement value = object.get(key);
-			return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber() ? value.getAsInt() : fallback;
+			return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isNumber() ? value.getAsInt()
+					: fallback;
 		}
 
 		private static boolean booleanOr(JsonObject object, String key, boolean fallback) {
 			JsonElement value = object.get(key);
-			return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isBoolean() ? value.getAsBoolean() : fallback;
+			return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isBoolean()
+					? value.getAsBoolean()
+					: fallback;
 		}
 
 		private static String stringOr(JsonObject object, String key) {
 			JsonElement value = object.get(key);
-			return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString() ? value.getAsString() : null;
+			return value != null && value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()
+					? value.getAsString()
+					: null;
 		}
 	}
 
@@ -119,7 +127,8 @@ public final class WireJsons {
 
 		public ConnectDataFields() {}
 
-		public ConnectDataFields(String amVersion, String mcVersion, Set<String> accepts, boolean require, boolean generating, RouteFields route, Secrets.Secret secret) {
+		public ConnectDataFields(String amVersion, String mcVersion, Set<String> accepts, boolean require,
+				boolean generating, RouteFields route, Secrets.Secret secret) {
 			this.v = WIRE_CONTRACT_VERSION;
 			this.amVersion = amVersion;
 			this.mcVersion = mcVersion;

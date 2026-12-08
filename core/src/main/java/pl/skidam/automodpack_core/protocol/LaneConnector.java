@@ -50,11 +50,13 @@ final class LaneConnector {
 		return sessionTrust;
 	}
 
-	LaneConnector(ConnectionJsons.ConnectionInfo connectionInfo, Function<X509Certificate, CompletableFuture<Boolean>> trustCallback, HolepunchRoute route) {
+	LaneConnector(ConnectionJsons.ConnectionInfo connectionInfo,
+			Function<X509Certificate, CompletableFuture<Boolean>> trustCallback, HolepunchRoute route) {
 		this.connectionInfo = connectionInfo;
 		this.route = route;
 		this.trustCallback = trustCallback;
-		this.sessionTrust = new CustomizableTrustManager.SessionTrust(AddressHelpers.formatAddress(connectionInfo.origin), connectionInfo.expectedFingerprint);
+		this.sessionTrust = new CustomizableTrustManager.SessionTrust(
+				AddressHelpers.formatAddress(connectionInfo.origin), connectionInfo.expectedFingerprint);
 		CustomizableTrustManager manager;
 		try {
 			manager = new CustomizableTrustManager(sessionTrust, null);
@@ -83,7 +85,8 @@ final class LaneConnector {
 						Thread.sleep(1500);
 					} catch (InterruptedException e) {
 						Thread.currentThread().interrupt();
-						throw new CompletionException(new IOException("Interrupted while resolving endpoint host: " + host));
+						throw new CompletionException(
+								new IOException("Interrupted while resolving endpoint host: " + host));
 					}
 				}
 				InetSocketAddress address = new InetSocketAddress(host, endpoint.getPort());
@@ -102,13 +105,18 @@ final class LaneConnector {
 	}
 
 	/** The handoff replacement happens once per open, never as a loop: a peer that keeps closing parked lanes gets the fresh handshake and then its ordinary failure. */
-	private CompletableFuture<Connection> open(String secret, String hostHeader, Runnable slotFreed, boolean retryHandoff) {
+	private CompletableFuture<Connection> open(
+			String secret,
+			String hostHeader,
+			Runnable slotFreed,
+			boolean retryHandoff) {
 		// Per attempt, never shared: a concurrent open that never asked the player must not be probed as if it had.
 		AtomicBoolean parkedWhileDeciding = new AtomicBoolean();
-		Function<X509Certificate, CompletableFuture<Boolean>> attemptTrust = trustCallback == null ? null : certificate -> {
-			parkedWhileDeciding.set(true);
-			return trustCallback.apply(certificate);
-		};
+		Function<X509Certificate, CompletableFuture<Boolean>> attemptTrust = trustCallback == null ? null
+				: certificate -> {
+					parkedWhileDeciding.set(true);
+					return trustCallback.apply(certificate);
+				};
 		return CompletableFuture.supplyAsync(() -> {
 			Socket plainSocket;
 			try {
@@ -120,22 +128,28 @@ final class LaneConnector {
 			try {
 				plainSocket.setSoTimeout(NETWORK_TIMEOUT_MILLIS);
 				if (connectionInfo.connectionMode == ModpackConnectionMode.MAGIC) {
-					DataOutputStream plainOut = new DataOutputStream(new BufferedOutputStream(plainSocket.getOutputStream()));
-					DataInputStream plainIn = new DataInputStream(new BufferedInputStream(plainSocket.getInputStream()));
+					DataOutputStream plainOut = new DataOutputStream(
+							new BufferedOutputStream(plainSocket.getOutputStream()));
+					DataInputStream plainIn = new DataInputStream(
+							new BufferedInputStream(plainSocket.getInputStream()));
 					byte[] hostBytes = route.handshakeHost().getBytes(StandardCharsets.UTF_8);
 					plainOut.writeInt(MAGIC_AMMH);
 					plainOut.writeShort(hostBytes.length);
 					plainOut.write(hostBytes);
 					plainOut.flush();
 					int handshakeResponse = plainIn.readInt();
-					if (handshakeResponse != MAGIC_AMOK) throw new IOException("Invalid response from server: " + handshakeResponse);
+					if (handshakeResponse != MAGIC_AMOK)
+						throw new IOException("Invalid response from server: " + handshakeResponse);
 				}
 				// TLS identity follows the endpoint, so tunnels present their own certificate; the origin stays the trust root.
-				tlsSocket = CandidateTrustValidation.wrapWithTls(plainSocket, sslContext, route.handshakeHost(), route.handshakePort());
+				tlsSocket = CandidateTrustValidation
+						.wrapWithTls(plainSocket, sslContext, route.handshakeHost(), route.handshakePort());
 				if (plainSocket instanceof HolepunchSocket holepunchSocket) {
 					try {
 						holepunchSocket.enableTlsTrafficCamouflage(true);
-						holepunchSocket.commitTransportUpgrade().toCompletableFuture().get(NETWORK_TIMEOUT.toSeconds(), TimeUnit.SECONDS);
+						holepunchSocket.commitTransportUpgrade()
+								.toCompletableFuture()
+								.get(NETWORK_TIMEOUT.toSeconds(), TimeUnit.SECONDS);
 					} catch (InterruptedException e) {
 						Thread.currentThread().interrupt();
 						throw new IOException("Holepunch transport upgrade interrupted", e);
@@ -151,15 +165,26 @@ final class LaneConnector {
 				closeQuietly(plainSocket);
 				throw new CompletionException(e);
 			}
-		}, DownloadClient.NET_EXECUTOR).thenCompose(candidate -> CandidateTrustValidation.validate(new CandidateTrustValidation.Candidate(candidate.socket(), trustManager, sessionTrust,
-				connectionInfo.origin.getHostString(), route.handshakeHost(), attemptTrust)).thenApply(ignored -> candidate)).thenComposeAsync(candidate -> {
+		}, DownloadClient.NET_EXECUTOR)
+				.thenCompose(
+						candidate -> CandidateTrustValidation
+								.validate(
+										new CandidateTrustValidation.Candidate(
+												candidate.socket(), trustManager, sessionTrust,
+												connectionInfo.origin.getHostString(), route.handshakeHost(),
+												attemptTrust))
+								.thenApply(ignored -> candidate))
+				.thenComposeAsync(candidate -> {
 					if (retryHandoff && parkedWhileDeciding.get() && peerClosed(candidate.socket())) {
 						closeQuietly(candidate.socket());
 						return open(secret, hostHeader, slotFreed, false);
 					}
 					try {
 						candidate.socket().setSoTimeout(TRANSFER_IDLE_TIMEOUT_MILLIS);
-						return CompletableFuture.completedFuture(new Connection(candidate.socket(), candidate.transport(), secret, hostHeader, DownloadClient.NET_EXECUTOR, slotFreed));
+						return CompletableFuture.completedFuture(
+								new Connection(
+										candidate.socket(), candidate.transport(), secret, hostHeader,
+										DownloadClient.NET_EXECUTOR, slotFreed));
 					} catch (IOException e) {
 						closeQuietly(candidate.socket());
 						throw new CompletionException(e);
@@ -197,7 +222,10 @@ final class LaneConnector {
 			try {
 				socket.connect(route.transportAddress(), NETWORK_TIMEOUT_MILLIS);
 			} catch (IOException e) {
-				throw new IOException("Failed to connect to modpack endpoint " + AddressHelpers.formatAddressLiteral(route.transportAddress()), e);
+				throw new IOException(
+						"Failed to connect to modpack endpoint "
+								+ AddressHelpers.formatAddressLiteral(route.transportAddress()),
+						e);
 			}
 			// Small request heads must not sit behind Nagle while the server waits for them.
 			socket.setTcpNoDelay(true);
@@ -211,8 +239,10 @@ final class LaneConnector {
 
 		HolepunchSocket socket = new HolepunchSocket();
 		try {
-			HolepunchConnection connection = HolepunchClient.connect(route, protocolVersion, socket.handler(), holepunchOptions())
-					.toCompletableFuture().get(NETWORK_TIMEOUT.plus(NETWORK_TIMEOUT).toSeconds(), TimeUnit.SECONDS);
+			HolepunchConnection connection = HolepunchClient
+					.connect(route, protocolVersion, socket.handler(), holepunchOptions())
+					.toCompletableFuture()
+					.get(NETWORK_TIMEOUT.plus(NETWORK_TIMEOUT).toSeconds(), TimeUnit.SECONDS);
 			socket.setConnection(connection);
 			return socket;
 		} catch (InterruptedException e) {

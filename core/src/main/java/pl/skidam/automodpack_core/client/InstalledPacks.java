@@ -35,7 +35,14 @@ public final class InstalledPacks {
 		ServerNames NONE = origin -> "";
 	}
 
-	public record Pack(PackDocument record, String name, boolean active, boolean detached, String connectionOrigin, int fileCount, long fileBytes) {
+	public record Pack(
+			PackDocument record,
+			String name,
+			boolean active,
+			boolean detached,
+			String connectionOrigin,
+			int fileCount,
+			long fileBytes) {
 		public boolean connectionAvailable() {
 			return connectionOrigin != null;
 		}
@@ -70,7 +77,8 @@ public final class InstalledPacks {
 		try {
 			ClientSelectionStore selections = storage.selections();
 			ClientGenerationStore generations = new ClientGenerationStore(storage);
-			List<String> packIds = failure[0] != null ? new PackMirror(storage).mirroredPackIds() : generations.installedPackIds(activeState, selections);
+			List<String> packIds = failure[0] != null ? new PackMirror(storage).mirroredPackIds()
+					: generations.installedPackIds(activeState, selections);
 			List<Pack> pending = new ArrayList<>();
 			for (String modpackId : packIds) {
 				PackDocument record;
@@ -79,13 +87,18 @@ public final class InstalledPacks {
 				} catch (MissingGenerationContentException e) {
 					// The generation's own documents are not on this machine yet. That is what a pack awaiting its
 					// first sync looks like, not broken storage, so the list keeps every pack it could read.
-					LOGGER.info("Installed modpack {} has no stored documents for its newest generation yet, so it is not listed until the next sync: {}", modpackId, e.getMessage());
+					LOGGER.info(
+							"Installed modpack {} has no stored documents for its newest generation yet, so it is not listed until the next sync: {}",
+							modpackId, e.getMessage());
 					continue;
 				} catch (IOException | RuntimeException e) {
 					failure[0] = e;
 					continue;
 				}
-				pending.add(pack(record, modpackId.equals(activeId(activeState)), detached(activeState, modpackId), connection(storage, modpackId, failure), serverNames));
+				pending.add(
+						pack(
+								record, modpackId.equals(activeId(activeState)), detached(activeState, modpackId),
+								connection(storage, modpackId, failure), serverNames));
 			}
 			pending.sort(Comparator.comparing(Pack::name, String.CASE_INSENSITIVE_ORDER));
 			return new Catalogue(List.copyOf(pending), failure[0]);
@@ -114,7 +127,8 @@ public final class InstalledPacks {
 		String activeId = activeId(storage.readActiveState());
 		if (activeId.isBlank()) return List.of();
 		List<Stale> stale = new ArrayList<>();
-		for (String modpackId : ConnectionStore.staleSameOriginPackIds(storage, activeId)) stale.add(new Stale(modpackId, nameOf(storage, modpackId, serverNames)));
+		for (String modpackId : ConnectionStore.staleSameOriginPackIds(storage, activeId))
+			stale.add(new Stale(modpackId, nameOf(storage, modpackId, serverNames)));
 		return List.copyOf(stale);
 	}
 
@@ -127,13 +141,17 @@ public final class InstalledPacks {
 	private static String originOf(ClientStorage storage, String modpackId) {
 		try {
 			ConnectionJsons.ConnectionRecordFields fields = ConnectionStore.read(storage, modpackId);
-			return fields.connection == null ? null : displayOrigin(AddressHelpers.formatAddress(fields.connection.origin));
+			return fields.connection == null ? null
+					: displayOrigin(AddressHelpers.formatAddress(fields.connection.origin));
 		} catch (IOException | RuntimeException ignored) {
 			return null;
 		}
 	}
 
-	private static ConnectionJsons.ConnectionInfo connection(ClientStorage storage, String modpackId, Throwable[] failure) {
+	private static ConnectionJsons.ConnectionInfo connection(
+			ClientStorage storage,
+			String modpackId,
+			Throwable[] failure) {
 		try {
 			ConnectionJsons.ConnectionRecordFields fields = ConnectionStore.read(storage, modpackId);
 			return fields.connection != null && fields.connection.isComplete() ? fields.connection : null;
@@ -143,7 +161,12 @@ public final class InstalledPacks {
 		}
 	}
 
-	private static Pack pack(PackDocument record, boolean active, boolean detached, ConnectionJsons.ConnectionInfo connection, ServerNames serverNames) {
+	private static Pack pack(
+			PackDocument record,
+			boolean active,
+			boolean detached,
+			ConnectionJsons.ConnectionInfo connection,
+			ServerNames serverNames) {
 		int fileCount = 0;
 		long byteCount = 0;
 		for (GroupManifest.Group group : record.manifest().groups().values())
@@ -152,7 +175,8 @@ public final class InstalledPacks {
 				byteCount += file.size();
 			}
 		String origin = connection == null ? null : displayOrigin(AddressHelpers.formatAddress(connection.origin));
-		return new Pack(record, displayName(record, origin, serverNames), active, detached, origin, fileCount, byteCount);
+		return new Pack(
+				record, displayName(record, origin, serverNames), active, detached, origin, fileCount, byteCount);
 	}
 
 	private static String displayName(PackDocument record, String connectionOrigin, ServerNames serverNames) {

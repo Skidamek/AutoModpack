@@ -24,7 +24,9 @@ public final class PreloadErrors {
 		if (!Environment.isPrelaunching()) return;
 		ParameterizedMessage formatted = new ParameterizedMessage(message, args);
 		Throwable cause = formatted.getThrowable();
-		ERRORS.add(cause == null ? formatted.getFormattedMessage() : formatted.getFormattedMessage() + ": " + Throwables.detail(Throwables.unwrap(cause)));
+		ERRORS.add(
+				cause == null ? formatted.getFormattedMessage()
+						: formatted.getFormattedMessage() + ": " + Throwables.detail(Throwables.unwrap(cause)));
 	}
 
 	static List<String> recorded() {

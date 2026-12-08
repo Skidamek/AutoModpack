@@ -76,7 +76,9 @@ public final class ClientStorage {
 		this.fileCacheFile = dataLayout.fileCacheFile();
 		this.modCacheFile = dataLayout.modCacheFile();
 		this.platformCacheFile = dataLayout.platformCacheFile();
-		this.stateFiles = new ClientStateFiles(gameDirectory.resolve(CLIENT_STATE_FILE).normalize(), gameDirectory.resolve(CLIENT_RUNTIME_FILE).normalize(),
+		this.stateFiles = new ClientStateFiles(
+				gameDirectory.resolve(CLIENT_STATE_FILE).normalize(),
+				gameDirectory.resolve(CLIENT_RUNTIME_FILE).normalize(),
 				gameDirectory.resolve(CLIENT_MUTATION_LOCK_FILE).normalize());
 		this.selectionStore = new ClientSelectionStore(new ClientSelectionStore.Backing() {
 			@Override
@@ -100,8 +102,10 @@ public final class ClientStorage {
 	public static synchronized ClientStorage open(Path gameDirectory) {
 		// The detached helper and unit tests run without a loader environment (null dist); there the check stays silent.
 		if (Environment.sideKnown() && !Environment.current().isClient())
-			throw new IllegalStateException("Client storage belongs to the client role, but this process does not run as a client");
-		DataRootResolver.Location dataLocation = DataRootResolver.resolve(requireDirectoryPath(gameDirectory, "game directory"));
+			throw new IllegalStateException(
+					"Client storage belongs to the client role, but this process does not run as a client");
+		DataRootResolver.Location dataLocation = DataRootResolver
+				.resolve(requireDirectoryPath(gameDirectory, "game directory"));
 		Path canonicalGameDirectory = dataLocation.ownerPath();
 		WeakReference<ClientStorage> reference = OPEN_STORAGE.get(canonicalGameDirectory);
 		ClientStorage existing = reference == null ? null : reference.get();
@@ -123,7 +127,9 @@ public final class ClientStorage {
 		} catch (IOException e) {
 			// The receipt is collection bookkeeping: every collection republishes it under the lock first, so a failed
 			// publish only makes the next collection refuse to run - it must never cost the game its boot.
-			LOGGER.error("Could not publish the client object ownership receipt for {}; content collection stays refused until one publishes: {}", storage.gameDirectory, e.getMessage(), e);
+			LOGGER.error(
+					"Could not publish the client object ownership receipt for {}; content collection stays refused until one publishes: {}",
+					storage.gameDirectory, e.getMessage(), e);
 		}
 		OPEN_STORAGE.put(canonicalGameDirectory, new WeakReference<>(storage));
 		// The boot gate may need to finish a deferred projection swap before this instance opens; register the shared
@@ -422,13 +428,17 @@ public final class ClientStorage {
 	 * tombstone cleared together, so a commit that changes many editable paths pays one durable write instead of one per
 	 * file.
 	 */
-	public void applyOverlayChanges(String modpackId, Map<String, ClientStorageJsons.ClientFileRefFields> writes, Set<String> removals) throws IOException {
+	public void applyOverlayChanges(
+			String modpackId,
+			Map<String, ClientStorageJsons.ClientFileRefFields> writes,
+			Set<String> removals) throws IOException {
 		String pack = ModpackId.requireValid(modpackId);
 		Map<String, ClientStorageJsons.ClientFileRefFields> refs = new LinkedHashMap<>();
 		for (var entry : writes.entrySet()) {
 			String path = requireLogicalPath(entry.getKey());
 			ClientStorageJsons.ClientFileRefFields ref = entry.getValue();
-			if (ref == null || !HashUtils.isSha1(ref.sha1) || ref.size < 0) throw new IllegalArgumentException("Overlay file reference is invalid: " + path);
+			if (ref == null || !HashUtils.isSha1(ref.sha1) || ref.size < 0)
+				throw new IllegalArgumentException("Overlay file reference is invalid: " + path);
 			ClientStorageJsons.ClientFileRefFields copy = new ClientStorageJsons.ClientFileRefFields();
 			copy.sha1 = HashUtils.normalizeSha1(ref.sha1);
 			copy.size = ref.size;
@@ -472,7 +482,9 @@ public final class ClientStorage {
 		});
 	}
 
-	private static boolean sameRefs(Map<String, ClientStorageJsons.ClientFileRefFields> left, Map<String, ClientStorageJsons.ClientFileRefFields> right) {
+	private static boolean sameRefs(
+			Map<String, ClientStorageJsons.ClientFileRefFields> left,
+			Map<String, ClientStorageJsons.ClientFileRefFields> right) {
 		if (!left.keySet().equals(right.keySet())) return false;
 		for (var entry : left.entrySet()) {
 			ClientStorageJsons.ClientFileRefFields a = entry.getValue();
@@ -514,7 +526,9 @@ public final class ClientStorage {
 
 	public void clearOverlay(String modpackId) throws IOException {
 		String normalizedModpackId = ModpackId.requireValid(modpackId);
-		if (!stateFiles.read().overlayFiles.containsKey(normalizedModpackId) && !stateFiles.read().overlayTombstones.containsKey(normalizedModpackId)) return;
+		if (!stateFiles.read().overlayFiles.containsKey(normalizedModpackId)
+				&& !stateFiles.read().overlayTombstones.containsKey(normalizedModpackId))
+			return;
 		stateFiles.update(fields -> {
 			fields.overlayFiles.remove(normalizedModpackId);
 			fields.overlayTombstones.remove(normalizedModpackId);
@@ -536,7 +550,8 @@ public final class ClientStorage {
 		FileTrees.createManagedDirectory(packsDirectory(), "shared pack state");
 		FileTrees.createManagedDirectory(stagingDirectory(), "client download staging");
 		FileTrees.createManagedDirectory(historyDirectory(), "client journal mirrors");
-		FileTrees.createManagedDirectory(gameDirectory.resolve(CLIENT_STATE_HISTORY_DIR).normalize(), "client state history");
+		FileTrees.createManagedDirectory(
+				gameDirectory.resolve(CLIENT_STATE_HISTORY_DIR).normalize(), "client state history");
 		ClientStorageMutation.run(this, () -> {
 			ClientStateLegacyImport.repairJournal(this);
 			ClientStateLegacyImport.state(stateFiles, this);
@@ -564,7 +579,8 @@ public final class ClientStorage {
 			@Override
 			public GroupManifest latest(String modpackId) throws IOException {
 				ClientStorageJsons.ClientGenerationStateFields active = readActiveState();
-				if (!Files.exists(historyJournalFile(modpackId), LinkOption.NOFOLLOW_LINKS) && active != null && modpackId.equals(active.modpackId) && active.manifest != null)
+				if (!Files.exists(historyJournalFile(modpackId), LinkOption.NOFOLLOW_LINKS) && active != null
+						&& modpackId.equals(active.modpackId) && active.manifest != null)
 					return GroupManifestValidator.validate(active.manifest);
 				return generations.newestDocument(modpackId, null).manifest();
 			}
@@ -600,15 +616,24 @@ public final class ClientStorage {
 
 	private void validateLayout() {
 		validateWithin(gameDirectory, automodpackDirectory());
-		validateWithin(automodpackDirectory(), clientDirectory, clientConfigFile(), bootstrapFile(), gameDirectory.resolve(RECOVERED_DIR));
-		validateWithin(clientDirectory, activeDirectory, activeNextDirectory(), activePrevDirectory(), activeNextMarkerFile(), legacyIncomingDirectory(), legacyBackupDirectory(),
-				historyDirectory(), gameDirectory.resolve(CLIENT_STATE_HISTORY_DIR).normalize(), stateFile(), runtimeFile(), transactionFile(), mutationLockFile());
-		validateWithin(dataLocation.root(), objectsDirectory, fileCacheFile, modCacheFile, platformCacheFile, packsDirectory(), stagingDirectory(), modpackContentTempFile(), journalTempFile(),
-				knownHostsFile(), knownHostsLockFile());
+		validateWithin(
+				automodpackDirectory(), clientDirectory, clientConfigFile(), bootstrapFile(),
+				gameDirectory.resolve(RECOVERED_DIR));
+		validateWithin(
+				clientDirectory, activeDirectory, activeNextDirectory(), activePrevDirectory(), activeNextMarkerFile(),
+				legacyIncomingDirectory(), legacyBackupDirectory(), historyDirectory(),
+				gameDirectory.resolve(CLIENT_STATE_HISTORY_DIR).normalize(), stateFile(), runtimeFile(),
+				transactionFile(), mutationLockFile());
+		validateWithin(
+				dataLocation.root(), objectsDirectory, fileCacheFile, modCacheFile, platformCacheFile, packsDirectory(),
+				stagingDirectory(), modpackContentTempFile(), journalTempFile(), knownHostsFile(),
+				knownHostsLockFile());
 	}
 
 	private static void validateWithin(Path parent, Path... children) {
-		for (Path child : children) if (!child.startsWith(parent)) throw new IllegalArgumentException("Client storage path escaped " + parent + ": " + child);
+		for (Path child : children)
+			if (!child.startsWith(parent))
+				throw new IllegalArgumentException("Client storage path escaped " + parent + ": " + child);
 	}
 
 	static Path requireDirectoryPath(Path path, String description) {

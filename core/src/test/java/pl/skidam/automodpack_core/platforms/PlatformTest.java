@@ -71,14 +71,25 @@ class PlatformTest {
 		assertFalse(CurseForgeAPI.isPlaceholderSlug("project-"));
 		assertFalse(CurseForgeAPI.isPlaceholderSlug("project-12a"));
 		assertFalse(CurseForgeAPI.isPlaceholderSlug(null));
-		assertTrue(CurseForgeAPI.isPlaceholderProjectPage("https://www.curseforge.com/minecraft/mc-mods/project-1318792"));
-		assertTrue(CurseForgeAPI.isPlaceholderProjectPage("https://www.curseforge.com/minecraft/mc-mods/project-1318792/"));
-		assertFalse(CurseForgeAPI.isPlaceholderProjectPage("https://www.curseforge.com/minecraft/mc-mods/explosive-enhancement"));
+		assertTrue(
+				CurseForgeAPI.isPlaceholderProjectPage("https://www.curseforge.com/minecraft/mc-mods/project-1318792"));
+		assertTrue(
+				CurseForgeAPI
+						.isPlaceholderProjectPage("https://www.curseforge.com/minecraft/mc-mods/project-1318792/"));
+		assertFalse(
+				CurseForgeAPI.isPlaceholderProjectPage(
+						"https://www.curseforge.com/minecraft/mc-mods/explosive-enhancement"));
 		assertFalse(CurseForgeAPI.isPlaceholderProjectPage(null));
 		assertFalse(CurseForgeAPI.isPlaceholderProjectPage(""));
-		assertEquals("https://www.curseforge.com/minecraft/mc-mods/sodium", CurseForgeAPI.publicProjectPageUrl("https://www.curseforge.com/minecraft/mc-mods/sodium", "project-394468"));
-		assertEquals("https://www.curseforge.com/minecraft/mc-mods/sodium", CurseForgeAPI.publicProjectPageUrl(null, "sodium"));
-		assertNull(CurseForgeAPI.publicProjectPageUrl("https://www.curseforge.com/minecraft/mc-mods/project-1318792", "project-1318792"));
+		assertEquals(
+				"https://www.curseforge.com/minecraft/mc-mods/sodium", CurseForgeAPI
+						.publicProjectPageUrl("https://www.curseforge.com/minecraft/mc-mods/sodium", "project-394468"));
+		assertEquals(
+				"https://www.curseforge.com/minecraft/mc-mods/sodium",
+				CurseForgeAPI.publicProjectPageUrl(null, "sodium"));
+		assertNull(
+				CurseForgeAPI.publicProjectPageUrl(
+						"https://www.curseforge.com/minecraft/mc-mods/project-1318792", "project-1318792"));
 	}
 
 	@Test
@@ -95,7 +106,8 @@ class PlatformTest {
 
 	@Test
 	void fingerprintsAndProjectPagesParseEndToEnd() {
-		List<CurseForgeAPI> infos = CurseForgeAPI.getModInfosFromFingerPrints(http.base() + "/v1", http.endpoint(), Map.of(SHA1, MURMUR));
+		List<CurseForgeAPI> infos = CurseForgeAPI
+				.getModInfosFromFingerPrints(http.base() + "/v1", http.endpoint(), Map.of(SHA1, MURMUR));
 		assertEquals(1, infos.size());
 		CurseForgeAPI info = infos.get(0);
 		assertEquals("http://cdn.example/a.jar", info.downloadUrl());
@@ -115,7 +127,8 @@ class PlatformTest {
 	@Test
 	void aListedFileWithoutADownloadUrlIsStillAnExactMatch() {
 		http.body("/v1/fingerprints", FINGERPRINTS_NO_DOWNLOAD);
-		List<CurseForgeAPI> infos = CurseForgeAPI.getModInfosFromFingerPrints(http.base() + "/v1", http.endpoint(), Map.of(SHA1, MURMUR));
+		List<CurseForgeAPI> infos = CurseForgeAPI
+				.getModInfosFromFingerPrints(http.base() + "/v1", http.endpoint(), Map.of(SHA1, MURMUR));
 		assertEquals(1, infos.size(), "an author-disabled download must not drop the confirmed file");
 		CurseForgeAPI info = infos.get(0);
 		assertNull(info.downloadUrl());
@@ -124,22 +137,32 @@ class PlatformTest {
 		assertEquals("123", info.fileSize());
 		assertEquals(SHA1, info.sha1Hash());
 		assertEquals(7, info.modId());
-		assertEquals("https://www.curseforge.com/minecraft/mc-mods/a-mod", info.projectPageUrl(), "the project page lookup still runs without a download url");
+		assertEquals(
+				"https://www.curseforge.com/minecraft/mc-mods/a-mod", info.projectPageUrl(),
+				"the project page lookup still runs without a download url");
 	}
 
 	@Test
 	void theKeyNeverLeavesItsPinnedEndpointAndRedirectsAreNotFollowed() {
-		assertNull(CurseForgeAPI.getModInfosFromFingerPrints(http.base() + "/v1", TrustedEndpoint.PRODUCTION, Map.of(SHA1, MURMUR)));
-		assertTrue(http.served("/v1/fingerprints").isEmpty(), "the pinned-endpoint refusal must happen before anything is sent");
+		assertNull(
+				CurseForgeAPI.getModInfosFromFingerPrints(
+						http.base() + "/v1", TrustedEndpoint.PRODUCTION, Map.of(SHA1, MURMUR)));
+		assertTrue(
+				http.served("/v1/fingerprints").isEmpty(),
+				"the pinned-endpoint refusal must happen before anything is sent");
 		http.script("/v1/fingerprints", 302);
-		assertNull(CurseForgeAPI.getModInfosFromFingerPrints(http.base() + "/v1", http.endpoint(), Map.of(SHA1, MURMUR)), "a redirect answer is not a lookup result");
+		assertNull(
+				CurseForgeAPI.getModInfosFromFingerPrints(http.base() + "/v1", http.endpoint(), Map.of(SHA1, MURMUR)),
+				"a redirect answer is not a lookup result");
 		assertEquals(1, http.served("/v1/fingerprints").size(), "the redirect must not be followed");
 	}
 
 	@Test
 	void anUnauthorizedKeyIsLoggedOnceWithoutARetry() {
 		http.script("/v1/fingerprints", 401, 200);
-		assertNull(CurseForgeAPI.getModInfosFromFingerPrints(http.base() + "/v1", http.endpoint(), Map.of(SHA1, MURMUR)), "a refused key must not read as an empty match set");
+		assertNull(
+				CurseForgeAPI.getModInfosFromFingerPrints(http.base() + "/v1", http.endpoint(), Map.of(SHA1, MURMUR)),
+				"a refused key must not read as an empty match set");
 		assertEquals(1, http.served("/v1/fingerprints").size(), "a 401 verdict must not retry");
 	}
 
@@ -148,18 +171,25 @@ class PlatformTest {
 		for (String malformed : List.of("{not json", "{\"data\":{\"exactMatches\":{}}}")) {
 			http.clear();
 			http.body("/v1/fingerprints", malformed);
-			assertNull(CurseForgeAPI.getModInfosFromFingerPrints(http.base() + "/v1", http.endpoint(), Map.of(SHA1, MURMUR)), "a malformed payload must not crash the lookup: " + malformed);
+			assertNull(
+					CurseForgeAPI
+							.getModInfosFromFingerPrints(http.base() + "/v1", http.endpoint(), Map.of(SHA1, MURMUR)),
+					"a malformed payload must not crash the lookup: " + malformed);
 		}
 	}
 
 	@Test
 	void downloadableVersionsAndProjectsAreListedArchivedOrUnlisted() {
-		for (String status : List.of("listed", "archived", "unlisted")) assertTrue(ModrinthAPI.isDownloadableVersion(status(status)), status);
-		for (String status : List.of("draft", "scheduled", "unknown")) assertFalse(ModrinthAPI.isDownloadableVersion(status(status)), status);
+		for (String status : List.of("listed", "archived", "unlisted"))
+			assertTrue(ModrinthAPI.isDownloadableVersion(status(status)), status);
+		for (String status : List.of("draft", "scheduled", "unknown"))
+			assertFalse(ModrinthAPI.isDownloadableVersion(status(status)), status);
 		assertFalse(ModrinthAPI.isDownloadableVersion(new JsonObject()));
 		assertFalse(ModrinthAPI.isDownloadableVersion(null));
-		for (String status : List.of("approved", "archived", "unlisted")) assertTrue(ModrinthAPI.isDownloadableProject(status(status)), status);
-		for (String status : List.of("draft", "private", "rejected", "withheld")) assertFalse(ModrinthAPI.isDownloadableProject(status(status)), status);
+		for (String status : List.of("approved", "archived", "unlisted"))
+			assertTrue(ModrinthAPI.isDownloadableProject(status(status)), status);
+		for (String status : List.of("draft", "private", "rejected", "withheld"))
+			assertFalse(ModrinthAPI.isDownloadableProject(status(status)), status);
 		assertFalse(ModrinthAPI.isDownloadableProject(new JsonObject()));
 		assertFalse(ModrinthAPI.isDownloadableProject(null));
 	}
@@ -172,7 +202,9 @@ class PlatformTest {
 
 	@Test
 	void onlyDedicatedServerOnlyKeepsTheJarOffClients(@TempDir Path temporaryDirectory) throws IOException {
-		assertEquals("modrinth environment dedicated_server_only", reason(temporaryDirectory, modrinth("Dedicated_Server_Only")));
+		assertEquals(
+				"modrinth environment dedicated_server_only",
+				reason(temporaryDirectory, modrinth("Dedicated_Server_Only")));
 		assertNull(reason(temporaryDirectory.resolve("server-only"), modrinth("server_only")));
 		assertNull(reason(temporaryDirectory.resolve("unknown"), modrinth("unknown")));
 		assertNull(reason(temporaryDirectory.resolve("both"), modrinth("client_and_server")));
@@ -184,7 +216,8 @@ class PlatformTest {
 		Path cacheFile = temporaryDirectory.resolve("platform-cache.bin");
 		try (PlatformCache cache = new PlatformCache(cacheFile)) {
 			cache.putModrinth(SHA1, modrinth("client_and_server"), "https://modrinth.com/mod/example");
-			cache.putCurseForge(SHA1, new CurseForgeAPI("https://example/a.jar", "1.0", "a.jar", "1", SHA1, 1, "https://example"));
+			cache.putCurseForge(
+					SHA1, new CurseForgeAPI("https://example/a.jar", "1.0", "a.jar", "1", SHA1, 1, "https://example"));
 		}
 		Path copied = temporaryDirectory.resolve("platform-cache-copy.bin");
 		Files.copy(cacheFile, copied);
@@ -196,7 +229,9 @@ class PlatformTest {
 		}
 		try (PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache"))) {
 			cache.putModrinth(SHA1, modrinth("dedicated_server_only"), null);
-			assertEquals("modrinth environment dedicated_server_only", cache.getAll(List.of(SHA1.toUpperCase(Locale.ROOT))).get(SHA1).clientExclusionReason());
+			assertEquals(
+					"modrinth environment dedicated_server_only",
+					cache.getAll(List.of(SHA1.toUpperCase(Locale.ROOT))).get(SHA1).clientExclusionReason());
 		}
 	}
 
@@ -215,7 +250,8 @@ class PlatformTest {
 	@Test
 	void cancelledLookupIsAnAbortNotACompletedMiss(@TempDir Path temporaryDirectory) throws Exception {
 		try (PlatformCache cache = new PlatformCache(temporaryDirectory)) {
-			FetchManager manager = new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", SHA1, null, "mod")), cache);
+			FetchManager manager = new FetchManager(
+					List.of(new FetchManager.FetchData("mods/a.jar", SHA1, null, "mod")), cache);
 			manager.fetchAsync();
 			manager.cancel();
 			InterruptedException abort = assertThrows(InterruptedException.class, manager::fetch);
@@ -226,28 +262,42 @@ class PlatformTest {
 	}
 
 	@Test
-	void aCurseForgeListingWithoutADownloadUrlVerifiesWithoutBecomingASource(@TempDir Path temporaryDirectory) throws Exception {
-		CurseForgeAPI listed = new CurseForgeAPI(null, "A 1.2.3", "a.jar", "123", SHA1, 7, "https://www.curseforge.com/minecraft/mc-mods/a-mod");
-		FetchManager.Lookups lookups = new FetchManager.Lookups(sha1s -> List.of(), ids -> Map.of(), hashes -> List.of(listed));
+	void aCurseForgeListingWithoutADownloadUrlVerifiesWithoutBecomingASource(@TempDir Path temporaryDirectory)
+			throws Exception {
+		CurseForgeAPI listed = new CurseForgeAPI(
+				null, "A 1.2.3", "a.jar", "123", SHA1, 7, "https://www.curseforge.com/minecraft/mc-mods/a-mod");
+		FetchManager.Lookups lookups = new FetchManager.Lookups(
+				sha1s -> List.of(), ids -> Map.of(), hashes -> List.of(listed));
 		try (PlatformCache cache = new PlatformCache(temporaryDirectory)) {
-			FetchManager manager = new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache, lookups);
+			FetchManager manager = new FetchManager(
+					List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache, lookups);
 			manager.fetchAsync().join();
 			assertTrue(manager.hasListing(SHA1), "the CurseForge hit must verify the file");
 			assertTrue(manager.sourcesFor(SHA1).isEmpty(), "a listing without a download url is not a download source");
-			assertEquals(1, manager.resolvedFiles(), "the file counts as matched even though only the host can serve it");
+			assertEquals(
+					1, manager.resolvedFiles(), "the file counts as matched even though only the host can serve it");
 			PlatformCache.Record record = cache.getAll(List.of(SHA1)).get(SHA1);
-			assertTrue(record != null && record.curseforge() != null && record.curseforge().downloadUrl() == null, "the listing must persist for the next lookup");
+			assertTrue(
+					record != null && record.curseforge() != null && record.curseforge().downloadUrl() == null,
+					"the listing must persist for the next lookup");
 		}
 	}
 
 	@Test
-	void aCachedListingVerifiesTheNextLookupWithoutAskingThePlatforms(@TempDir Path temporaryDirectory) throws Exception {
-		CurseForgeAPI listed = new CurseForgeAPI(null, "A 1.2.3", "a.jar", "123", SHA1, 7, "https://www.curseforge.com/minecraft/mc-mods/a-mod");
-		FetchManager.Lookups listing = new FetchManager.Lookups(sha1s -> List.of(), ids -> Map.of(), hashes -> List.of(listed));
+	void aCachedListingVerifiesTheNextLookupWithoutAskingThePlatforms(@TempDir Path temporaryDirectory)
+			throws Exception {
+		CurseForgeAPI listed = new CurseForgeAPI(
+				null, "A 1.2.3", "a.jar", "123", SHA1, 7, "https://www.curseforge.com/minecraft/mc-mods/a-mod");
+		FetchManager.Lookups listing = new FetchManager.Lookups(
+				sha1s -> List.of(), ids -> Map.of(), hashes -> List.of(listed));
 		try (PlatformCache cache = new PlatformCache(temporaryDirectory)) {
-			new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache, listing).fetchAsync().join();
-			FetchManager.Lookups silent = new FetchManager.Lookups(sha1s -> List.of(), ids -> Map.of(), hashes -> List.of());
-			FetchManager second = new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache, silent);
+			new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache, listing)
+					.fetchAsync()
+					.join();
+			FetchManager.Lookups silent = new FetchManager.Lookups(
+					sha1s -> List.of(), ids -> Map.of(), hashes -> List.of());
+			FetchManager second = new FetchManager(
+					List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache, silent);
 			second.fetchAsync().join();
 			assertTrue(second.hasListing(SHA1), "the persisted listing must verify the next lookup");
 			assertTrue(second.sourcesFor(SHA1).isEmpty());
@@ -258,11 +308,18 @@ class PlatformTest {
 
 	@Test
 	void anUnreachablePlatformIsRecordedWithoutVerifyingTheFile(@TempDir Path temporaryDirectory) throws Exception {
-		List<UnreachableCase> cases = List.of(new UnreachableCase("modrinth", new FetchManager.Lookups(sha1s -> null, ids -> Map.of(), hashes -> List.of()), DownloadSource.Provider.MODRINTH),
-				new UnreachableCase("curseforge", new FetchManager.Lookups(sha1s -> List.of(), ids -> Map.of(), hashes -> null), DownloadSource.Provider.CURSEFORGE));
+		List<UnreachableCase> cases = List.of(
+				new UnreachableCase(
+						"modrinth", new FetchManager.Lookups(sha1s -> null, ids -> Map.of(), hashes -> List.of()),
+						DownloadSource.Provider.MODRINTH),
+				new UnreachableCase(
+						"curseforge", new FetchManager.Lookups(sha1s -> List.of(), ids -> Map.of(), hashes -> null),
+						DownloadSource.Provider.CURSEFORGE));
 		for (UnreachableCase unreachable : cases) {
 			try (PlatformCache cache = new PlatformCache(temporaryDirectory.resolve(unreachable.name()))) {
-				FetchManager manager = new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache, unreachable.lookups());
+				FetchManager manager = new FetchManager(
+						List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache,
+						unreachable.lookups());
 				manager.fetchAsync().join();
 				assertEquals(Set.of(unreachable.provider()), manager.unreachableProviders(), unreachable.name());
 				assertFalse(manager.hasListing(SHA1), "an unreachable platform is not a verified listing");
@@ -270,7 +327,8 @@ class PlatformTest {
 			}
 		}
 		try (PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("empty"))) {
-			FetchManager manager = new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache,
+			FetchManager manager = new FetchManager(
+					List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache,
 					new FetchManager.Lookups(sha1s -> List.of(), ids -> Map.of(), hashes -> List.of()));
 			manager.fetchAsync().join();
 			assertTrue(manager.unreachableProviders().isEmpty());
@@ -281,12 +339,16 @@ class PlatformTest {
 	@Test
 	void aModrinthHitIsBothAListingAndASource(@TempDir Path temporaryDirectory) throws Exception {
 		ModrinthAPI hit = new ModrinthAPI("aaaa1111", "http://cdn.example/a.jar", "1.2.3", "a.jar", 123, SHA1);
-		FetchManager.Lookups lookups = new FetchManager.Lookups(sha1s -> List.of(hit), ids -> Map.of("aaaa1111", "a-mod"), hashes -> List.of());
+		FetchManager.Lookups lookups = new FetchManager.Lookups(
+				sha1s -> List.of(hit), ids -> Map.of("aaaa1111", "a-mod"), hashes -> List.of());
 		try (PlatformCache cache = new PlatformCache(temporaryDirectory)) {
-			FetchManager manager = new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache, lookups);
+			FetchManager manager = new FetchManager(
+					List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache, lookups);
 			manager.fetchAsync().join();
 			assertTrue(manager.hasListing(SHA1));
-			assertEquals(List.of(new DownloadSource("http://cdn.example/a.jar", DownloadSource.Provider.MODRINTH)), manager.sourcesFor(SHA1));
+			assertEquals(
+					List.of(new DownloadSource("http://cdn.example/a.jar", DownloadSource.Provider.MODRINTH)),
+					manager.sourcesFor(SHA1));
 		}
 	}
 
@@ -297,14 +359,25 @@ class PlatformTest {
 			http.fail("/modrinth/version_files", dead.equals("modrinth") ? 2 : 0);
 			http.fail("/v1/fingerprints", dead.equals("curseforge") ? 2 : 0);
 			try (PlatformCache cache = new PlatformCache(temporaryDirectory.resolve(dead))) {
-				FetchManager manager = new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mods")), cache, http.lookups());
+				FetchManager manager = new FetchManager(
+						List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mods")), cache, http.lookups());
 				assertTrue(manager.markDeadPlatformLink(SHA1, MURMUR, "mods"));
 				List<DownloadSource> sources = manager.awaitMetadataRefetch(SHA1);
-				assertEquals(1, sources.size(), "the dead " + dead + " endpoint must not take the other source down with it");
-				assertEquals(dead.equals("modrinth") ? DownloadSource.Provider.CURSEFORGE : DownloadSource.Provider.MODRINTH, sources.get(0).provider());
+				assertEquals(
+						1, sources.size(),
+						"the dead " + dead + " endpoint must not take the other source down with it");
+				assertEquals(
+						dead.equals("modrinth") ? DownloadSource.Provider.CURSEFORGE : DownloadSource.Provider.MODRINTH,
+						sources.get(0).provider());
 				assertEquals("http://cdn.example/a.jar", sources.get(0).url());
-				assertEquals(dead.equals("modrinth") ? 2 : 1, http.served("/modrinth/version_files").size(), dead.equals("modrinth") ? "the failing call retried exactly once" : "the healthy call must not retry");
-				assertEquals(dead.equals("curseforge") ? 2 : 1, http.served("/v1/fingerprints").size(), dead.equals("curseforge") ? "the failing call retried exactly once" : "the healthy call must not retry");
+				assertEquals(
+						dead.equals("modrinth") ? 2 : 1, http.served("/modrinth/version_files").size(),
+						dead.equals("modrinth") ? "the failing call retried exactly once"
+								: "the healthy call must not retry");
+				assertEquals(
+						dead.equals("curseforge") ? 2 : 1, http.served("/v1/fingerprints").size(),
+						dead.equals("curseforge") ? "the failing call retried exactly once"
+								: "the healthy call must not retry");
 			}
 		}
 	}
@@ -322,7 +395,10 @@ class PlatformTest {
 			server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
 			server.createContext("/", exchange -> {
 				String path = exchange.getRequestURI().getPath();
-				served.add(new Served(path, exchange.getRequestHeaders().getFirst("User-Agent"), exchange.getRequestHeaders().getFirst("x-api-key")));
+				served.add(
+						new Served(
+								path, exchange.getRequestHeaders().getFirst("User-Agent"),
+								exchange.getRequestHeaders().getFirst("x-api-key")));
 				if (failures.getOrDefault(path, new AtomicInteger()).getAndDecrement() > 0) {
 					exchange.sendResponseHeaders(500, -1);
 					exchange.close();
@@ -388,8 +464,10 @@ class PlatformTest {
 		}
 
 		FetchManager.Lookups lookups() {
-			return new FetchManager.Lookups(list -> ModrinthAPI.getModsInfosFromListOfSHA1(base() + "/modrinth/version_files", list),
-					ids -> ModrinthAPI.getProjectSlugs(base() + "/modrinth/projects", ids), hashes -> CurseForgeAPI.getModInfosFromFingerPrints(base() + "/v1", endpoint(), hashes));
+			return new FetchManager.Lookups(
+					list -> ModrinthAPI.getModsInfosFromListOfSHA1(base() + "/modrinth/version_files", list),
+					ids -> ModrinthAPI.getProjectSlugs(base() + "/modrinth/projects", ids),
+					hashes -> CurseForgeAPI.getModInfosFromFingerPrints(base() + "/v1", endpoint(), hashes));
 		}
 
 		@Override

@@ -19,7 +19,8 @@ public final class BenchPlanDriver {
 
 	public static UpdateTransaction plan(ClientStorage storage, SelectedModpackTarget target) throws Exception {
 		storage.selections().put(target.manifest().modpackId(), target.selection().intent());
-		try (FileCache cache = new FileCache(storage.fileCacheFile()); ModFileCache mods = new ModFileCache(storage.modCacheFile())) {
+		try (FileCache cache = new FileCache(storage.fileCacheFile());
+				ModFileCache mods = new ModFileCache(storage.modCacheFile())) {
 			return TestApplyPath.updateTransaction(storage, target, ExistingMods.NONE, LOADER, "fabric", cache, mods);
 		}
 	}

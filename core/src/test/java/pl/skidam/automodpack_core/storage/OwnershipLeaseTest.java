@@ -38,18 +38,23 @@ class OwnershipLeaseTest {
 
 	@Test
 	void aWaitingMusicLeaseKeepsDurablePinsAndAnotherLease(@TempDir Path temporaryDirectory) throws Exception {
-		ClientStorage storage = TestDataRoot.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
+		ClientStorage storage = TestDataRoot
+				.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
 		Path owners = storage.dataLocation().layout().objectOwnersDirectory();
-		Location observer = new Location(storage.dataLocation().root(), HashUtils.sha1("observer"), temporaryDirectory.resolve("observer"));
+		Location observer = new Location(
+				storage.dataLocation().root(), HashUtils.sha1("observer"), temporaryDirectory.resolve("observer"));
 		String music = hash("music");
 		String reserved = hash("reserved");
 		String other = hash("other");
 
 		try (SharedObjectOwnership.Lease musicLease = ClientObjectStore.acquireLease(storage, Set.of(music));
-				SharedObjectOwnership.Lease otherLease = SharedObjectOwnership.acquireLease(owners, observer.ownerId(), Set.of(other))) {
+				SharedObjectOwnership.Lease otherLease = SharedObjectOwnership
+						.acquireLease(owners, observer.ownerId(), Set.of(other))) {
 			SharedObjectOwnership.publish(storage.dataLocation(), "client", Set.of(reserved));
 			Set<String> seen = snapshotSeenBy(observer);
-			assertTrue(seen.containsAll(Set.of(music, reserved, other)), () -> "a lease and a durable publish are additive, never replacements: " + seen);
+			assertTrue(
+					seen.containsAll(Set.of(music, reserved, other)),
+					() -> "a lease and a durable publish are additive, never replacements: " + seen);
 		}
 	}
 
@@ -61,7 +66,8 @@ class OwnershipLeaseTest {
 		String durable = hash("durable");
 		Path leaseFile;
 
-		try (SharedObjectOwnership.Lease lease = SharedObjectOwnership.acquireLease(owner.layout().objectOwnersDirectory(), owner.ownerId(), Set.of(leased))) {
+		try (SharedObjectOwnership.Lease lease = SharedObjectOwnership
+				.acquireLease(owner.layout().objectOwnersDirectory(), owner.ownerId(), Set.of(leased))) {
 			leaseFile = lease.file();
 			assertTrue(Files.isRegularFile(leaseFile));
 			assertTrue(leaseFile.getFileName().toString().matches(owner.ownerId() + "\\.\\d+-\\d+\\.lease"));
@@ -102,19 +108,26 @@ class OwnershipLeaseTest {
 		X509ExtendedTrustManager manager = Trust.trustManager(anchors);
 		assertDoesNotThrow(() -> manager.checkServerTrusted(new X509Certificate[]{certificate}, "RSA"));
 
-		String spki = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(certificate.getPublicKey().getEncoded()));
+		String spki = HexFormat.of()
+				.formatHex(MessageDigest.getInstance("SHA-256").digest(certificate.getPublicKey().getEncoded()));
 		long before = OneCrl.generation();
 		try {
 			OneCrl.applyFeed(Set.of(), Set.of(spki));
 			assertTrue(OneCrl.generation() > before, "applying a blocked set advances the generation");
-			CertificateException rejected = assertThrows(CertificateException.class, () -> manager.checkServerTrusted(new X509Certificate[]{certificate}, "RSA"));
+			CertificateException rejected = assertThrows(
+					CertificateException.class,
+					() -> manager.checkServerTrusted(new X509Certificate[]{certificate}, "RSA"));
 			assertTrue(rejected.getMessage().contains("OneCRL"), rejected::toString);
-			assertThrows(CertificateException.class, () -> manager.checkServerTrusted(new X509Certificate[]{certificate}, "RSA"),
+			assertThrows(
+					CertificateException.class,
+					() -> manager.checkServerTrusted(new X509Certificate[]{certificate}, "RSA"),
 					"the same manager must reject on the cached handshake path too");
 		} finally {
 			OneCrl.applyFeed(Set.of(), Set.of());
 		}
-		assertDoesNotThrow(() -> manager.checkServerTrusted(new X509Certificate[]{certificate}, "RSA"), "the memoized anchors refresh when the blocked set changes");
+		assertDoesNotThrow(
+				() -> manager.checkServerTrusted(new X509Certificate[]{certificate}, "RSA"),
+				"the memoized anchors refresh when the blocked set changes");
 	}
 
 	private static Set<String> snapshotSeenBy(Location location) throws Exception {
@@ -129,7 +142,8 @@ class OwnershipLeaseTest {
 	private static Location location(Path temporaryDirectory, String instance) {
 		Path root = temporaryDirectory.resolve("data");
 		Path instancePath = temporaryDirectory.resolve(instance);
-		return new Location(root, HashUtils.sha1(instancePath.toString().getBytes(StandardCharsets.UTF_8)), instancePath);
+		return new Location(
+				root, HashUtils.sha1(instancePath.toString().getBytes(StandardCharsets.UTF_8)), instancePath);
 	}
 
 	private static String hash(String value) {

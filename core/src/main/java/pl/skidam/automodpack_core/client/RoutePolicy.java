@@ -173,12 +173,17 @@ public final class RoutePolicy {
 		Assessment assessment = assess(platformDomains);
 		if (!assessment.allMeasured() || assessment.host() == null) return platformDomains;
 		if (adequate(assessment.fastest())) {
-			LOGGER.debug("a platform domain measures at least {}; staying platform-first", ByteFormat.formatSpeed(ADEQUATE_PLATFORM_SPEED));
+			LOGGER.debug(
+					"a platform domain measures at least {}; staying platform-first",
+					ByteFormat.formatSpeed(ADEQUATE_PLATFORM_SPEED));
 			return platformDomains;
 		}
 		if (assessment.host() < ENGAGE_RATIO * assessment.fastest()) {
-			LOGGER.debug("the host measured {}, {}x the fastest platform domain at {}; staying platform-first", ByteFormat.formatSpeed(assessment.host().longValue()),
-					ratio(assessment.host(), assessment.fastest()), ByteFormat.formatSpeed((long) assessment.fastest()));
+			LOGGER.debug(
+					"the host measured {}, {}x the fastest platform domain at {}; staying platform-first",
+					ByteFormat.formatSpeed(assessment.host().longValue()),
+					ratio(assessment.host(), assessment.fastest()),
+					ByteFormat.formatSpeed((long) assessment.fastest()));
 			return platformDomains;
 		}
 		List<String> rerouted = new ArrayList<>(platformDomains.size() + 1);
@@ -209,8 +214,10 @@ public final class RoutePolicy {
 		Engagement engagement = engagement(domain);
 		if (engagement == null) return false;
 		if (engagedDomains.add(domain)) {
-			LOGGER.info("the AutoModpack host measured {}, {}x the platform domain {} at {}; the host wire takes its traffic", ByteFormat.formatSpeed((long) engagement.host()),
-					ratio(engagement.host(), engagement.platform()), domain, ByteFormat.formatSpeed((long) engagement.platform()));
+			LOGGER.info(
+					"the AutoModpack host measured {}, {}x the platform domain {} at {}; the host wire takes its traffic",
+					ByteFormat.formatSpeed((long) engagement.host()), ratio(engagement.host(), engagement.platform()),
+					domain, ByteFormat.formatSpeed((long) engagement.platform()));
 		}
 		return true;
 	}

@@ -47,7 +47,8 @@ public class AutoModpackTransformationService extends GenerationTransformationSe
 		// JVM's sun.java.command does not when Prism launches through ForgeWrapper by reflection.
 		// ModLauncher's stored args are authoritative; the JVM's view fills whatever they miss.
 		EarlyLaunchEnvironment.captureFromArguments(ModuleClassLoaderAccess.launchArguments(), "--fml.forgeVersion");
-		EarlyLaunchEnvironment.captureFromArguments(System.getProperty("sun.java.command", "").split("\\s+"), "--fml.forgeVersion");
+		EarlyLaunchEnvironment
+				.captureFromArguments(System.getProperty("sun.java.command", "").split("\\s+"), "--fml.forgeVersion");
 
 		TargetId.id("forge", EarlyLaunchEnvironment.MC_VERSION);
 
@@ -58,6 +59,9 @@ public class AutoModpackTransformationService extends GenerationTransformationSe
 
 	@Override
 	public List<ITransformer> transformers() {
-		return active() ? ModLauncherEarlyServiceBridge.collectFromTransformationServices("transformers", service -> new ArrayList<>(service.transformers())) : List.of();
+		return active()
+				? ModLauncherEarlyServiceBridge.collectFromTransformationServices(
+						"transformers", service -> new ArrayList<>(service.transformers()))
+				: List.of();
 	}
 }

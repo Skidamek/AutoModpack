@@ -37,7 +37,8 @@ public final class LegacyGroupSelectionMigration {
 	private static final List<String> LEGACY_SELECTED_GROUPS = List.of("selectedGroups", "requestedGroups");
 	private static final List<String> LEGACY_EXCLUDED_GROUPS = List.of("excludedGroups");
 	private static final List<String> LEGACY_SELECTED_CATEGORIES = List.of("selectedCategories", "requestedCategories");
-	private static final List<String> LEGACY_SELECTION_KEYS = List.of("selectedGroups", "requestedGroups", "excludedGroups", "selectedCategories", "requestedCategories");
+	private static final List<String> LEGACY_SELECTION_KEYS = List
+			.of("selectedGroups", "requestedGroups", "excludedGroups", "selectedCategories", "requestedCategories");
 	private static final String LEGACY_SELECTED_PLATFORM = "selectedPlatform";
 
 	private LegacyGroupSelectionMigration() {}
@@ -61,21 +62,27 @@ public final class LegacyGroupSelectionMigration {
 		SelectionJsons.ClientSelectionStoreFields migrated = new SelectionJsons.ClientSelectionStoreFields();
 		JsonElement selections = document.get("selections");
 		if (selections != null && !selections.isJsonNull()) {
-			if (!selections.isJsonObject()) throw new IOException("Legacy client group selection 'selections' must be an object");
+			if (!selections.isJsonObject())
+				throw new IOException("Legacy client group selection 'selections' must be an object");
 			for (var entry : selections.getAsJsonObject().entrySet()) {
 				String modpackId = ModpackId.requireValid(entry.getKey());
-				if (!entry.getValue().isJsonObject()) throw new IOException("Legacy client group selection for " + modpackId + " must be an object");
+				if (!entry.getValue().isJsonObject())
+					throw new IOException("Legacy client group selection for " + modpackId + " must be an object");
 				JsonObject legacy = entry.getValue().getAsJsonObject();
 				List<String> categories = values(strings(legacy, List.of("requestedCategories")));
 				ClientPlatform platform = platform(legacy, "platform");
 				GroupManifest manifest = categories.isEmpty() ? null : policies.latest(modpackId);
 				if (manifest != null) platform = effectivePlatform(platform, manifest, categories);
-				migrated.selections.put(modpackId, selection(values(strings(legacy, List.of("requestedGroups"))), values(strings(legacy, List.of("excludedGroups"))),
-						categories, platform, manifest));
+				migrated.selections.put(
+						modpackId,
+						selection(
+								values(strings(legacy, List.of("requestedGroups"))),
+								values(strings(legacy, List.of("excludedGroups"))), categories, platform, manifest));
 			}
 		}
 		migrated.selections = new LinkedHashMap<>(new TreeMap<>(migrated.selections));
-		Durable.rebuildable(file, SelectionJsons.ClientSelectionStoreFields.class, "rc.7 client group selections").writeUnlocked(migrated);
+		Durable.rebuildable(file, SelectionJsons.ClientSelectionStoreFields.class, "rc.7 client group selections")
+				.writeUnlocked(migrated);
 		LOGGER.info("Migrated legacy rc.7 client group selections: {}", file);
 	}
 
@@ -98,23 +105,30 @@ public final class LegacyGroupSelectionMigration {
 		String modpackId = document.get("activeModpackId").getAsString();
 		try {
 			List<String> categories = values(strings(document, LEGACY_SELECTED_CATEGORIES));
-			GroupManifest catalogue = categories.isEmpty() ? null : policies.generation(modpackId, string(document, "contentToken"));
+			GroupManifest catalogue = categories.isEmpty() ? null
+					: policies.generation(modpackId, string(document, "contentToken"));
 			activePointer(document, catalogue, null);
 		} catch (IOException unresolved) {
-			LOGGER.warn("The instance tree of {} records no applied selection, its rc.7 selection cannot be resolved: {}", modpackId, unresolved.getMessage());
+			LOGGER.warn(
+					"The instance tree of {} records no applied selection, its rc.7 selection cannot be resolved: {}",
+					modpackId, unresolved.getMessage());
 			removeLegacySelection(document);
 		}
 	}
 
 	private static boolean activeState(JsonObject document, PolicyLookup policies) throws IOException {
 		JsonElement manifestElement = document.get("manifest");
-		boolean converted = manifestElement != null && manifestElement.isJsonObject() && LegacyPolicyMigration.policyDocument(manifestElement.getAsJsonObject());
+		boolean converted = manifestElement != null && manifestElement.isJsonObject()
+				&& LegacyPolicyMigration.policyDocument(manifestElement.getAsJsonObject());
 		List<String> selectedCategories = strings(document, LEGACY_SELECTED_CATEGORIES);
 		if (selectedCategories != null && !selectedCategories.isEmpty()) {
 			GroupManifest catalogue;
-			if (manifestElement != null && manifestElement.isJsonObject()) catalogue = currentManifest(manifestElement.getAsJsonObject());
-			else catalogue = policies.generation(string(document, "modpackId"), string(document, "contentToken"));
-			ClientPlatform platform = effectivePlatform(platform(document, LEGACY_SELECTED_PLATFORM), catalogue, selectedCategories);
+			if (manifestElement != null && manifestElement.isJsonObject())
+				catalogue = currentManifest(manifestElement.getAsJsonObject());
+			else
+				catalogue = policies.generation(string(document, "modpackId"), string(document, "contentToken"));
+			ClientPlatform platform = effectivePlatform(
+					platform(document, LEGACY_SELECTED_PLATFORM), catalogue, selectedCategories);
 			converted |= activePointer(document, catalogue, platform);
 		} else {
 			converted |= activePointer(document, null, platform(document, LEGACY_SELECTED_PLATFORM));
@@ -133,24 +147,36 @@ public final class LegacyGroupSelectionMigration {
 	}
 
 	private static GroupManifest currentManifest(JsonObject manifest) {
-		return GroupManifestValidator.validate(ConfigTools.parse(manifest.toString(), ModpackJsons.CompleteModpackContentFields.class));
+		return GroupManifestValidator
+				.validate(ConfigTools.parse(manifest.toString(), ModpackJsons.CompleteModpackContentFields.class));
 	}
 
-	private static boolean activePointer(JsonObject document, GroupManifest catalogue, ClientPlatform platform) throws IOException {
+	private static boolean activePointer(JsonObject document, GroupManifest catalogue, ClientPlatform platform)
+			throws IOException {
 		if (document.has("selection")) return false;
 		List<String> selectedGroups = strings(document, LEGACY_SELECTED_GROUPS);
 		List<String> excludedGroups = strings(document, LEGACY_EXCLUDED_GROUPS);
 		List<String> selectedCategories = strings(document, LEGACY_SELECTED_CATEGORIES);
-		if (selectedGroups == null && excludedGroups == null && selectedCategories == null && !document.has(LEGACY_SELECTED_PLATFORM)) return false;
+		if (selectedGroups == null && excludedGroups == null && selectedCategories == null
+				&& !document.has(LEGACY_SELECTED_PLATFORM))
+			return false;
 
 		document.remove(LEGACY_SELECTED_PLATFORM);
 		removeLegacySelection(document);
-		document.add("selection", ConfigTools.GSON.toJsonTree(selection(selectedGroups, excludedGroups, selectedCategories, platform, catalogue)));
+		document.add(
+				"selection", ConfigTools.GSON.toJsonTree(
+						selection(selectedGroups, excludedGroups, selectedCategories, platform, catalogue)));
 		return true;
 	}
 
-	private static SelectionJsons.SelectionFields selection(List<String> groups, List<String> excluded, List<String> categories, ClientPlatform platform, GroupManifest catalogue) throws IOException {
-		if (categories != null && !categories.isEmpty()) groups = union(groups, categoryMembers(catalogue, categories, platform));
+	private static SelectionJsons.SelectionFields selection(
+			List<String> groups,
+			List<String> excluded,
+			List<String> categories,
+			ClientPlatform platform,
+			GroupManifest catalogue) throws IOException {
+		if (categories != null && !categories.isEmpty())
+			groups = union(groups, categoryMembers(catalogue, categories, platform));
 		List<String> enabled = sortedDistinct(groups);
 		List<String> disabled = sortedDistinct(excluded);
 		disabled.removeAll(enabled);
@@ -159,7 +185,8 @@ public final class LegacyGroupSelectionMigration {
 
 	private static boolean hasActivePack(JsonObject document) {
 		JsonElement active = document.get("activeModpackId");
-		return active != null && active.isJsonPrimitive() && active.getAsJsonPrimitive().isString() && !active.getAsString().isBlank();
+		return active != null && active.isJsonPrimitive() && active.getAsJsonPrimitive().isString()
+				&& !active.getAsString().isBlank();
 	}
 
 	private static boolean hasLegacySelection(JsonObject document) {
@@ -170,7 +197,10 @@ public final class LegacyGroupSelectionMigration {
 		LEGACY_SELECTION_KEYS.forEach(document::remove);
 	}
 
-	private static List<String> categoryMembers(GroupManifest manifest, List<String> selectedCategories, ClientPlatform platform) throws IOException {
+	private static List<String> categoryMembers(
+			GroupManifest manifest,
+			List<String> selectedCategories,
+			ClientPlatform platform) throws IOException {
 		List<String> members = new ArrayList<>();
 		for (String category : selectedCategories) {
 			for (String groupId : manifest.groupsOf(categoryId(manifest, category))) {
@@ -182,13 +212,22 @@ public final class LegacyGroupSelectionMigration {
 	}
 
 	private static String categoryId(GroupManifest manifest, String category) throws IOException {
-		return manifest.categories().entrySet().stream()
+		return manifest.categories()
+				.entrySet()
+				.stream()
 				.filter(entry -> entry.getKey().equals(category) || entry.getValue().name().equals(category))
-				.map(Map.Entry::getKey).findFirst()
-				.orElseThrow(() -> new IOException("Legacy category selection '" + category + "' cannot be mapped in modpack " + manifest.modpackId()));
+				.map(Map.Entry::getKey)
+				.findFirst()
+				.orElseThrow(
+						() -> new IOException(
+								"Legacy category selection '" + category + "' cannot be mapped in modpack "
+										+ manifest.modpackId()));
 	}
 
-	private static ClientPlatform effectivePlatform(ClientPlatform stored, GroupManifest manifest, List<String> categories) throws IOException {
+	private static ClientPlatform effectivePlatform(
+			ClientPlatform stored,
+			GroupManifest manifest,
+			List<String> categories) throws IOException {
 		if (stored != null) return stored;
 		ClientPlatform current = ClientPlatform.current();
 		if (current != null) return current;
@@ -196,7 +235,8 @@ public final class LegacyGroupSelectionMigration {
 			String categoryId = categoryId(manifest, category);
 			for (String groupId : manifest.groupsOf(categoryId)) {
 				if (!manifest.groups().get(groupId).compatiblePlatforms().isEmpty())
-					throw new IOException("Legacy category selection for " + manifest.modpackId() + " has no recorded platform");
+					throw new IOException(
+							"Legacy category selection for " + manifest.modpackId() + " has no recorded platform");
 			}
 		}
 		return null;
@@ -216,13 +256,16 @@ public final class LegacyGroupSelectionMigration {
 
 	private static String string(JsonObject document, String key) throws IOException {
 		JsonElement value = document.get(key);
-		if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString() || value.getAsString().isBlank())
+		if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()
+				|| value.getAsString().isBlank())
 			throw new IOException("Legacy active state is missing its " + key);
 		return value.getAsString();
 	}
 
 	private static List<String> union(List<String> first, List<String> second) {
-		return Stream.concat(first == null ? Stream.empty() : first.stream(), second == null ? Stream.empty() : second.stream()).toList();
+		return Stream.concat(
+				first == null ? Stream.empty() : first.stream(), second == null ? Stream.empty() : second.stream())
+				.toList();
 	}
 
 	private static List<String> values(List<String> values) {
@@ -233,11 +276,13 @@ public final class LegacyGroupSelectionMigration {
 		for (String key : keys) {
 			JsonElement element = document.get(key);
 			if (element == null || element.isJsonNull()) continue;
-			if (!element.isJsonArray()) throw new ConfigTools.ConfigParseException("A rc.7 selection has a non-array '" + key + "'");
+			if (!element.isJsonArray())
+				throw new ConfigTools.ConfigParseException("A rc.7 selection has a non-array '" + key + "'");
 			List<String> values = new ArrayList<>();
 			for (JsonElement item : element.getAsJsonArray()) {
 				if (!item.isJsonPrimitive() || !item.getAsJsonPrimitive().isString())
-					throw new ConfigTools.ConfigParseException("A rc.7 selection has a non-string entry in '" + key + "'");
+					throw new ConfigTools.ConfigParseException(
+							"A rc.7 selection has a non-string entry in '" + key + "'");
 				values.add(item.getAsString());
 			}
 			return values;

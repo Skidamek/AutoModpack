@@ -12,11 +12,20 @@ public final class TestEnvironment {
 	private TestEnvironment() {}
 
 	public static Environment swap(String loader, String mcVersion, String modVersion, String loaderVersion) {
-		return swap(null, ModPlatform.FABRIC, loader, mcVersion, loaderVersion, modVersion, Path.of("automodpack-test.jar"));
+		return swap(
+				null, ModPlatform.FABRIC, loader, mcVersion, loaderVersion, modVersion,
+				Path.of("automodpack-test.jar"));
 	}
 
 	/** Returns the environment that was installed before, so the test can put it back in a finally. */
-	public static Environment swap(EnvironmentType side, ModPlatform platform, String loader, String mcVersion, String loaderVersion, String modVersion, Path thisModJar) {
+	public static Environment swap(
+			EnvironmentType side,
+			ModPlatform platform,
+			String loader,
+			String mcVersion,
+			String loaderVersion,
+			String modVersion,
+			Path thisModJar) {
 		Environment previous = Environment.installed();
 		Environment.install(side, platform, loader, mcVersion, loaderVersion, modVersion, false, thisModJar, false);
 		return previous;

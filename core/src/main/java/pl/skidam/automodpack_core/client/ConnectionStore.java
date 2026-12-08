@@ -26,15 +26,22 @@ public final class ConnectionStore {
 
 	private ConnectionStore() {}
 
-	public static ConnectionJsons.ConnectionRecordFields read(ClientStorage storage, String modpackId) throws IOException {
+	public static ConnectionJsons.ConnectionRecordFields read(ClientStorage storage, String modpackId)
+			throws IOException {
 		Durable.Unique<ConnectionJsons.ConnectionRecordFields> document = document(storage, modpackId);
-		return FileLocks.withLock(document.lockPath(), () -> document.readUnlocked().orElseGet(ConnectionJsons.ConnectionRecordFields::new));
+		return FileLocks.withLock(
+				document.lockPath(),
+				() -> document.readUnlocked().orElseGet(ConnectionJsons.ConnectionRecordFields::new));
 	}
 
-	public static void update(ClientStorage storage, String modpackId, Consumer<ConnectionJsons.ConnectionRecordFields> update) throws IOException {
+	public static void update(
+			ClientStorage storage,
+			String modpackId,
+			Consumer<ConnectionJsons.ConnectionRecordFields> update) throws IOException {
 		Durable.Unique<ConnectionJsons.ConnectionRecordFields> document = document(storage, modpackId);
 		FileLocks.withLock(document.lockPath(), () -> {
-			ConnectionJsons.ConnectionRecordFields fields = document.readUnlocked().orElseGet(ConnectionJsons.ConnectionRecordFields::new);
+			ConnectionJsons.ConnectionRecordFields fields = document.readUnlocked()
+					.orElseGet(ConnectionJsons.ConnectionRecordFields::new);
 			if (fields.secrets == null) fields.secrets = new HashMap<>();
 			update.accept(fields);
 			document.writeUnlocked(fields);
@@ -42,13 +49,18 @@ public final class ConnectionStore {
 		});
 	}
 
-	public static ConnectionJsons.ConnectionInfo getConnection(ClientStorage storage, String modpackId) throws IOException {
+	public static ConnectionJsons.ConnectionInfo getConnection(ClientStorage storage, String modpackId)
+			throws IOException {
 		return read(storage, modpackId).connection;
 	}
 
-	public static void saveConnection(ClientStorage storage, String modpackId, ConnectionJsons.ConnectionInfo connection) throws IOException {
+	public static void saveConnection(
+			ClientStorage storage,
+			String modpackId,
+			ConnectionJsons.ConnectionInfo connection) throws IOException {
 		ModpackId.requireValid(modpackId);
-		if (connection == null || !connection.isComplete()) throw new IllegalArgumentException("Connection origin or endpoint is missing");
+		if (connection == null || !connection.isComplete())
+			throw new IllegalArgumentException("Connection origin or endpoint is missing");
 		update(storage, modpackId, fields -> {
 			if (fields.connection != null) fields.connection.approvedOrigins().forEach(connection::approveOrigin);
 			connection.approveOrigin(AddressHelpers.formatAddress(connection.origin));
@@ -56,13 +68,18 @@ public final class ConnectionStore {
 		});
 	}
 
-	public static Secrets.Secret getClientSecret(ClientStorage storage, String modpackId, InetSocketAddress origin) throws IOException {
+	public static Secrets.Secret getClientSecret(ClientStorage storage, String modpackId, InetSocketAddress origin)
+			throws IOException {
 		if (origin == null) return null;
 		return read(storage, modpackId).secrets.get(AddressHelpers.formatAddress(origin));
 	}
 
 	/** Persists the origin's client secret; a null secret removes the stored one, because absence is stored as absence. */
-	public static void saveClientSecret(ClientStorage storage, String modpackId, InetSocketAddress origin, Secrets.Secret secret) throws IOException {
+	public static void saveClientSecret(
+			ClientStorage storage,
+			String modpackId,
+			InetSocketAddress origin,
+			Secrets.Secret secret) throws IOException {
 		if (origin == null) throw new IllegalArgumentException("Origin is required");
 		if (secret != null && secret.secret().isBlank()) throw new IllegalArgumentException("Secret is blank");
 		update(storage, modpackId, fields -> {
@@ -73,17 +90,21 @@ public final class ConnectionStore {
 	}
 
 	/** Installed packs on the active pack's origin, excluding the active pack: leftovers that lost their identity. */
-	public static List<String> staleSameOriginPackIds(ClientStorage storage, String activeModpackId) throws IOException {
+	public static List<String> staleSameOriginPackIds(ClientStorage storage, String activeModpackId)
+			throws IOException {
 		ConnectionJsons.ConnectionInfo active = getConnection(storage, activeModpackId);
 		if (active == null || active.origin == null) return List.of();
 		String activeId = ModpackId.requireValid(activeModpackId);
-		return originConnections(storage, AddressHelpers.formatAddress(active.origin), activeId).stream().map(OriginConnection::modpackId).toList();
+		return originConnections(storage, AddressHelpers.formatAddress(active.origin), activeId).stream()
+				.map(OriginConnection::modpackId)
+				.toList();
 	}
 
 	/** The pack whose origin matches this join, active first: a synced client skips the optional-pack offer. */
 	public record OriginConnection(String modpackId, ConnectionJsons.ConnectionInfo connection) {}
 
-	public static OriginConnection connectionForOrigin(ClientStorage storage, InetSocketAddress origin) throws IOException {
+	public static OriginConnection connectionForOrigin(ClientStorage storage, InetSocketAddress origin)
+			throws IOException {
 		if (origin == null) return null;
 		String joiningOrigin = AddressHelpers.formatAddress(origin);
 		String active = storage.activeModpackId();
@@ -95,7 +116,8 @@ public final class ConnectionStore {
 		return connections.isEmpty() ? null : connections.get(0);
 	}
 
-	private static List<OriginConnection> originConnections(ClientStorage storage, String origin, String excludeId) throws IOException {
+	private static List<OriginConnection> originConnections(ClientStorage storage, String origin, String excludeId)
+			throws IOException {
 		List<OriginConnection> connections = new ArrayList<>();
 		for (String modpackId : new ClientGenerationStore(storage).installedPackIds()) {
 			if (modpackId.equals(excludeId)) continue;
@@ -108,9 +130,12 @@ public final class ConnectionStore {
 	private static OriginConnection originConnection(ClientStorage storage, String modpackId, String joiningOrigin) {
 		try {
 			ConnectionJsons.ConnectionInfo connection = getConnection(storage, modpackId);
-			if (connection != null && connection.origin != null && AddressHelpers.formatAddress(connection.origin).equals(joiningOrigin)) return new OriginConnection(modpackId, connection);
+			if (connection != null && connection.origin != null
+					&& AddressHelpers.formatAddress(connection.origin).equals(joiningOrigin))
+				return new OriginConnection(modpackId, connection);
 		} catch (IOException | RuntimeException e) {
-			LOGGER.warn("Cannot read the connection record of modpack {}; it does not count as synced here", modpackId, e);
+			LOGGER.warn(
+					"Cannot read the connection record of modpack {}; it does not count as synced here", modpackId, e);
 		}
 		return null;
 	}
@@ -119,9 +144,12 @@ public final class ConnectionStore {
 		return storage.connectionFile(ModpackId.requireValid(modpackId));
 	}
 
-	private static Durable.Unique<ConnectionJsons.ConnectionRecordFields> document(ClientStorage storage, String modpackId) {
+	private static Durable.Unique<ConnectionJsons.ConnectionRecordFields> document(
+			ClientStorage storage,
+			String modpackId) {
 		Path file = file(storage, modpackId);
-		return Durable.unique(file, ConnectionJsons.ConnectionRecordFields.class, "Connection record", ConnectionStore::normalized,
+		return Durable.unique(
+				file, ConnectionJsons.ConnectionRecordFields.class, "Connection record", ConnectionStore::normalized,
 				Durable.Options.defaults().withLockPath(storage.connectionLockFile(modpackId)));
 	}
 

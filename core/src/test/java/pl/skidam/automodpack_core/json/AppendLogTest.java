@@ -53,11 +53,13 @@ class AppendLogTest {
 
 	@Test
 	void invalidUtf8InsideAnEarlierLineIsCorruptForEveryReader() throws Exception {
-		byte[] original = concat("{\"value\":1}\n{\"value\":2,\"n\":\"".getBytes(StandardCharsets.UTF_8), new byte[]{(byte) 0xC3, 0x28},
+		byte[] original = concat(
+				"{\"value\":1}\n{\"value\":2,\"n\":\"".getBytes(StandardCharsets.UTF_8), new byte[]{(byte) 0xC3, 0x28},
 				"\"}\n{\"value\":3}\n".getBytes(StandardCharsets.UTF_8));
 		Path observed = file("observed.jsonl");
 		Files.write(observed, original);
-		AppendLog.UnusableContentException failure = assertThrows(AppendLog.UnusableContentException.class,
+		AppendLog.UnusableContentException failure = assertThrows(
+				AppendLog.UnusableContentException.class,
 				() -> new AppendLog(observed, "Test log", AppendLog.Fate.UNIQUE).observe(PARSER));
 		assertEquals(12, failure.offset());
 
@@ -94,7 +96,9 @@ class AppendLogTest {
 		assertArrayEquals("{\"value\":1}\n".getBytes(StandardCharsets.UTF_8), Files.readAllBytes(truncated));
 
 		Path cutCharacter = file("cut-character.jsonl");
-		Files.write(cutCharacter, concat("{\"value\":1}\n{\"value\":\"".getBytes(StandardCharsets.UTF_8), new byte[]{(byte) 0xC3}));
+		Files.write(
+				cutCharacter,
+				concat("{\"value\":1}\n{\"value\":\"".getBytes(StandardCharsets.UTF_8), new byte[]{(byte) 0xC3}));
 		assertEquals(List.of(1), log("cut-character.jsonl", AppendLog.Fate.UNIQUE).read(PARSER));
 		assertArrayEquals("{\"value\":1}\n".getBytes(StandardCharsets.UTF_8), Files.readAllBytes(cutCharacter));
 
@@ -147,7 +151,9 @@ class AppendLogTest {
 	@Test
 	void appendReadsOnlyTheTail() throws Exception {
 		Path path = file("append-tail-only.jsonl");
-		byte[] original = concat("{\"value\":1}\n".getBytes(StandardCharsets.UTF_8), new byte[]{(byte) 0xFF}, "\n{\"value\":2}\n".getBytes(StandardCharsets.UTF_8));
+		byte[] original = concat(
+				"{\"value\":1}\n".getBytes(StandardCharsets.UTF_8), new byte[]{(byte) 0xFF},
+				"\n{\"value\":2}\n".getBytes(StandardCharsets.UTF_8));
 		Files.write(path, original);
 		byte[] prefix = Arrays.copyOf(original, 16);
 		log("append-tail-only.jsonl", AppendLog.Fate.UNIQUE).append(Map.of("value", 3));
@@ -155,7 +161,9 @@ class AppendLogTest {
 		byte[] updated = Files.readAllBytes(path);
 		assertArrayEquals(prefix, Arrays.copyOf(updated, 16));
 		assertArrayEquals(original, Arrays.copyOf(updated, original.length));
-		assertEquals("{\"value\":3}\n", new String(updated, original.length, updated.length - original.length, StandardCharsets.UTF_8));
+		assertEquals(
+				"{\"value\":3}\n",
+				new String(updated, original.length, updated.length - original.length, StandardCharsets.UTF_8));
 	}
 
 	@Test
@@ -194,8 +202,12 @@ class AppendLogTest {
 	void nonRegularPathsAreUnusable() throws Exception {
 		Path directory = temporaryDirectory.resolve("directory.jsonl");
 		Files.createDirectory(directory);
-		assertThrows(AppendLog.UnusableContentException.class, () -> new AppendLog(directory, "Test log", AppendLog.Fate.UNIQUE).observe(PARSER));
-		assertThrows(AppendLog.UnusableContentException.class, () -> new AppendLog(directory, "Test log", AppendLog.Fate.UNIQUE).append(Map.of("value", 1)));
+		assertThrows(
+				AppendLog.UnusableContentException.class,
+				() -> new AppendLog(directory, "Test log", AppendLog.Fate.UNIQUE).observe(PARSER));
+		assertThrows(
+				AppendLog.UnusableContentException.class,
+				() -> new AppendLog(directory, "Test log", AppendLog.Fate.UNIQUE).append(Map.of("value", 1)));
 		assertTrue(new AppendLog(directory, "Test log", AppendLog.Fate.UNIQUE).read(PARSER).isEmpty());
 		assertFalse(Files.exists(directory, LinkOption.NOFOLLOW_LINKS));
 		assertEquals(1, asides(directory).size());
@@ -208,8 +220,12 @@ class AppendLogTest {
 
 		Path symlink = temporaryDirectory.resolve("symlink.jsonl");
 		symlink(symlink, temporaryDirectory.resolve("symlink-target.json"));
-		assertThrows(AppendLog.UnusableContentException.class, () -> new AppendLog(symlink, "Test log", AppendLog.Fate.UNIQUE).observe(PARSER));
-		assertThrows(AppendLog.UnusableContentException.class, () -> new AppendLog(symlink, "Test log", AppendLog.Fate.UNIQUE).append(Map.of("value", 1)));
+		assertThrows(
+				AppendLog.UnusableContentException.class,
+				() -> new AppendLog(symlink, "Test log", AppendLog.Fate.UNIQUE).observe(PARSER));
+		assertThrows(
+				AppendLog.UnusableContentException.class,
+				() -> new AppendLog(symlink, "Test log", AppendLog.Fate.UNIQUE).append(Map.of("value", 1)));
 		assertTrue(new AppendLog(symlink, "Test log", AppendLog.Fate.REBUILDABLE).read(PARSER).isEmpty());
 		assertFalse(Files.exists(symlink, LinkOption.NOFOLLOW_LINKS));
 		assertEquals(1, asides(symlink).size());
@@ -246,7 +262,8 @@ class AppendLogTest {
 		start.countDown();
 		while (writer.isAlive()) {
 			List<Integer> observed = log.observe(PARSER);
-			for (int index = 0; index < observed.size(); index++) assertEquals(index, observed.get(index), "the observation is a prefix of the log");
+			for (int index = 0; index < observed.size(); index++)
+				assertEquals(index, observed.get(index), "the observation is a prefix of the log");
 		}
 		writer.join(TimeUnit.SECONDS.toMillis(30));
 		assertFalse(writer.isAlive(), "the writer completes");
@@ -285,8 +302,10 @@ class AppendLogTest {
 		log.append(Map.of("value", 2));
 		log.rewrite(List.of(Map.of("value", 3), Map.of("value", 4), Map.of("value", 5)));
 		assertEquals(List.of(3, 4, 5), log.read(PARSER));
-		assertEquals(ConfigTools.COMPACT.toJson(Map.of("value", 3)) + "\n" + ConfigTools.COMPACT.toJson(Map.of("value", 4)) + "\n"
-				+ ConfigTools.COMPACT.toJson(Map.of("value", 5)) + "\n", Files.readString(path, StandardCharsets.UTF_8));
+		assertEquals(
+				ConfigTools.COMPACT.toJson(Map.of("value", 3)) + "\n" + ConfigTools.COMPACT.toJson(Map.of("value", 4))
+						+ "\n" + ConfigTools.COMPACT.toJson(Map.of("value", 5)) + "\n",
+				Files.readString(path, StandardCharsets.UTF_8));
 	}
 
 	@Test

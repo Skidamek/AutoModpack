@@ -14,7 +14,10 @@ public final class HeldFiles {
 		return new UpdateCommit(storage, new UpdateCommit.Probe() {
 			@Override
 			public void beforeWrite(Path target) throws IOException {
-				if (held.test(target)) throw new FileSystemException(target.toString(), null, "The process cannot access the file because it is being used by another process");
+				if (held.test(target))
+					throw new FileSystemException(
+							target.toString(), null,
+							"The process cannot access the file because it is being used by another process");
 			}
 		});
 	}

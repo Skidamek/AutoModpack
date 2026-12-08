@@ -38,14 +38,24 @@ public final class EarlyServiceReplay {
 	 * Runs the {@code IModFileCandidateLocator}s declared inside the hosted jars against AutoModpack's
 	 * discovery pipeline - how mods like Sodium load their real (inner) mod jar in place on fml4.
 	 */
-	public static void runCandidateLocators(List<Path> jars, Function<Path, List<String>> implsFor, Function<Path, ClassLoader> loaderFor, ILaunchContext context,
+	public static void runCandidateLocators(
+			List<Path> jars,
+			Function<Path, List<String>> implsFor,
+			Function<Path, ClassLoader> loaderFor,
+			ILaunchContext context,
 			IDiscoveryPipeline pipeline) {
-		for (IModFileCandidateLocator locator : instantiate(jars, "candidate locator", implsFor, loaderFor, IModFileCandidateLocator.class)) {
+		for (IModFileCandidateLocator locator : instantiate(
+				jars, "candidate locator", implsFor, loaderFor, IModFileCandidateLocator.class)) {
 			try {
-				LOGGER.debug("[AutoModpack] Running in-place candidate locator {} (priority {})", locator.getClass().getName(), priority(locator));
+				LOGGER.debug(
+						"[AutoModpack] Running in-place candidate locator {} (priority {})",
+						locator.getClass().getName(), priority(locator));
 				locator.findCandidates(context, pipeline);
 			} catch (Throwable t) {
-				throw new IllegalStateException("[AutoModpack] Candidate locator " + locator.getClass().getName() + " failed; refusing to continue with the mod silently missing", t);
+				throw new IllegalStateException(
+						"[AutoModpack] Candidate locator " + locator.getClass().getName()
+								+ " failed; refusing to continue with the mod silently missing",
+						t);
 			}
 		}
 	}
@@ -55,14 +65,24 @@ public final class EarlyServiceReplay {
 	 * dependency locator (CrashAssistant-style) contributes its
 	 * real (inner) mod jar in place.
 	 */
-	public static void runDependencyLocators(List<Path> jars, Function<Path, List<String>> implsFor, Function<Path, ClassLoader> loaderFor, List<IModFile> loadedMods,
+	public static void runDependencyLocators(
+			List<Path> jars,
+			Function<Path, List<String>> implsFor,
+			Function<Path, ClassLoader> loaderFor,
+			List<IModFile> loadedMods,
 			IDiscoveryPipeline pipeline) {
-		for (IDependencyLocator locator : instantiate(jars, "dependency locator", implsFor, loaderFor, IDependencyLocator.class)) {
+		for (IDependencyLocator locator : instantiate(
+				jars, "dependency locator", implsFor, loaderFor, IDependencyLocator.class)) {
 			try {
-				LOGGER.debug("[AutoModpack] Running in-place dependency locator {} (priority {})", locator.getClass().getName(), priority(locator));
+				LOGGER.debug(
+						"[AutoModpack] Running in-place dependency locator {} (priority {})",
+						locator.getClass().getName(), priority(locator));
 				locator.scanMods(loadedMods, pipeline);
 			} catch (Throwable t) {
-				throw new IllegalStateException("[AutoModpack] Dependency locator " + locator.getClass().getName() + " failed; refusing to continue with the mod silently missing", t);
+				throw new IllegalStateException(
+						"[AutoModpack] Dependency locator " + locator.getClass().getName()
+								+ " failed; refusing to continue with the mod silently missing",
+						t);
 			}
 		}
 	}
@@ -73,7 +93,12 @@ public final class EarlyServiceReplay {
 	 * is honoured relative to the others; raw staging (filesystem) order would silently drop it.
 	 * A failed instantiation throws: the mod would be silently absent otherwise.
 	 */
-	private static <T> List<T> instantiate(List<Path> jars, String kind, Function<Path, List<String>> implsFor, Function<Path, ClassLoader> loaderFor, Class<T> type) {
+	private static <T> List<T> instantiate(
+			List<Path> jars,
+			String kind,
+			Function<Path, List<String>> implsFor,
+			Function<Path, ClassLoader> loaderFor,
+			Class<T> type) {
 		List<T> providers = new ArrayList<>();
 		for (Path jar : jars) {
 			ClassLoader cl = loaderFor.apply(jar);
@@ -82,7 +107,10 @@ public final class EarlyServiceReplay {
 				try {
 					providers.add(type.cast(Class.forName(impl, true, cl).getDeclaredConstructor().newInstance()));
 				} catch (Throwable t) {
-					throw new IllegalStateException("[AutoModpack] Failed to load " + kind + " " + impl + " from " + jar.getFileName() + "; refusing to continue with the mod silently missing", t);
+					throw new IllegalStateException(
+							"[AutoModpack] Failed to load " + kind + " " + impl + " from " + jar.getFileName()
+									+ "; refusing to continue with the mod silently missing",
+							t);
 				}
 			}
 		}
@@ -120,9 +148,14 @@ public final class EarlyServiceReplay {
 			// ModDiscoverer sorts readers by IOrderedProvider.getPriority(), highest first.
 			merged.sort(Comparator.comparingInt(EarlyServiceReplay::priority).reversed());
 			readersField.set(modDiscoverer, List.copyOf(merged));
-			LOGGER.debug("[AutoModpack] Forwarded {} in-place IModFileReader(s) from {} into mod discovery", readers.size(), source);
+			LOGGER.debug(
+					"[AutoModpack] Forwarded {} in-place IModFileReader(s) from {} into mod discovery", readers.size(),
+					source);
 		} catch (Throwable t) {
-			throw new IllegalStateException("[AutoModpack] Could not forward IModFileReader(s) from " + source + " into mod discovery; refusing to continue with the mod silently missing", t);
+			throw new IllegalStateException(
+					"[AutoModpack] Could not forward IModFileReader(s) from " + source
+							+ " into mod discovery; refusing to continue with the mod silently missing",
+					t);
 		}
 	}
 

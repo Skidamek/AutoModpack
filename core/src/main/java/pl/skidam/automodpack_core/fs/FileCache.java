@@ -75,7 +75,8 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 
 		public CachedFile() {}
 
-		public CachedFile(String path, String contentHash, long lastModifiedNanos, long creationTimeNanos, long changeTimeNanos, long size, String fileKey, long validatedAtNanos, String murmur) {
+		public CachedFile(String path, String contentHash, long lastModifiedNanos, long creationTimeNanos,
+				long changeTimeNanos, long size, String fileKey, long validatedAtNanos, String murmur) {
 			this.path = path;
 			this.contentHash = contentHash;
 			this.murmur = murmur;
@@ -124,14 +125,27 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		}
 	}
 
-	public record FileFingerprint(long lastModifiedNanos, long creationTimeNanos, long changeTimeNanos, long size, String fileKey) {}
+	public record FileFingerprint(
+			long lastModifiedNanos,
+			long creationTimeNanos,
+			long changeTimeNanos,
+			long size,
+			String fileKey) {}
 
 	/**
 	 * One stat for an identity question: every {@link FileFingerprint} field plus the regular-file, symlink and junction
 	 * flags callers reject on. The junction flag exists because Java reports {@code isSymbolicLink} as false for a
 	 * junction while opening the path follows its target.
 	 */
-	public record StatSnapshot(FileTime lastModifiedTime, FileTime creationTime, long changeTimeNanos, long size, String fileKey, boolean regularFile, boolean symbolicLink, boolean junction) {
+	public record StatSnapshot(
+			FileTime lastModifiedTime,
+			FileTime creationTime,
+			long changeTimeNanos,
+			long size,
+			String fileKey,
+			boolean regularFile,
+			boolean symbolicLink,
+			boolean junction) {
 		public boolean isTrackedRegularFile() {
 			return regularFile && !symbolicLink;
 		}
@@ -141,7 +155,8 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		}
 
 		public FileFingerprint fingerprint() {
-			return new FileFingerprint(toNanos(lastModifiedTime), toNanos(creationTime), changeTimeNanos, size, fileKey);
+			return new FileFingerprint(
+					toNanos(lastModifiedTime), toNanos(creationTime), changeTimeNanos, size, fileKey);
 		}
 	}
 
@@ -180,7 +195,8 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 	public String hash(Path file) throws IOException {
 		Path absPath = file.toAbsolutePath().normalize();
 		StatSnapshot snapshot = statSnapshot(absPath);
-		if (!snapshot.isTrackedRegularFile()) throw new IOException("Cannot hash a non-regular file without following links: " + absPath);
+		if (!snapshot.isTrackedRegularFile())
+			throw new IOException("Cannot hash a non-regular file without following links: " + absPath);
 		String pathKey = absPath.toString();
 		synchronized (lock(pathKey)) {
 			ComputedHash computed = computeStableHash(absPath, snapshot.fingerprint());
@@ -192,12 +208,14 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 	public String getOrComputeHashImmutable(Path file) throws IOException {
 		Path absPath = file.toAbsolutePath().normalize();
 		StatSnapshot snapshot = statSnapshot(absPath);
-		if (!snapshot.isTrackedRegularFile()) throw new IOException("Cannot hash a non-regular file without following links: " + absPath);
+		if (!snapshot.isTrackedRegularFile())
+			throw new IOException("Cannot hash a non-regular file without following links: " + absPath);
 		return requireStable(absPath, resolve(absPath, snapshot, Policy.IMMUTABLE));
 	}
 
 	private static String requireStable(Path file, String hash) throws IOException {
-		if (hash == null) throw new IOException("Cannot obtain a stable hash for file: " + file.toAbsolutePath().normalize());
+		if (hash == null)
+			throw new IOException("Cannot obtain a stable hash for file: " + file.toAbsolutePath().normalize());
 		return hash;
 	}
 
@@ -240,12 +258,21 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 	}
 
 	private static CachedFile withMurmur(CachedFile cached, String murmur) {
-		return new CachedFile(cached.path(), cached.contentHash(), cached.lastModifiedNanos(), cached.creationTimeNanos(), cached.changeTimeNanos(), cached.size(), cached.fileKey(), cached.validatedAtNanos(), murmur);
+		return new CachedFile(
+				cached.path(), cached.contentHash(), cached.lastModifiedNanos(), cached.creationTimeNanos(),
+				cached.changeTimeNanos(), cached.size(), cached.fileKey(), cached.validatedAtNanos(), murmur);
 	}
 
-	private CachedFile record(String pathKey, String hash, FileFingerprint fingerprint, long racyReference, String murmur) {
-		return new CachedFile(pathKey, hash, fingerprint.lastModifiedNanos(), fingerprint.creationTimeNanos(), fingerprint.changeTimeNanos(), fingerprint.size(), fingerprint.fileKey(),
-				validatedAt(racyReference), murmur);
+	private CachedFile record(
+			String pathKey,
+			String hash,
+			FileFingerprint fingerprint,
+			long racyReference,
+			String murmur) {
+		return new CachedFile(
+				pathKey, hash, fingerprint.lastModifiedNanos(), fingerprint.creationTimeNanos(),
+				fingerprint.changeTimeNanos(), fingerprint.size(), fingerprint.fileKey(), validatedAt(racyReference),
+				murmur);
 	}
 
 	/**
@@ -257,9 +284,12 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		FileFingerprint stableFingerprint = computed.fingerprint();
 		CachedFile previous = hotRecord(pathKey);
 		boolean sameHash = previous != null && Objects.equals(previous.contentHash(), computed.hash());
-		long racyReference = policy.editable ? newestTimestampNanos(stableFingerprint) : stableFingerprint.lastModifiedNanos();
-		CachedFile record = record(pathKey, computed.hash(), stableFingerprint, racyReference, sameHash ? previous.murmur() : null);
-		if (sameHash && policy.matches(previous, stableFingerprint) && (!policy.racy(previous, stableFingerprint) || policy.racy(record, stableFingerprint)))
+		long racyReference = policy.editable ? newestTimestampNanos(stableFingerprint)
+				: stableFingerprint.lastModifiedNanos();
+		CachedFile record = record(
+				pathKey, computed.hash(), stableFingerprint, racyReference, sameHash ? previous.murmur() : null);
+		if (sameHash && policy.matches(previous, stableFingerprint)
+				&& (!policy.racy(previous, stableFingerprint) || policy.racy(record, stableFingerprint)))
 			putHotOnly(pathKey, record);
 		else
 			writeRecord(pathKey, record);
@@ -272,7 +302,8 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		String pathKey = absPath.toString();
 		synchronized (lock(pathKey)) {
 			CachedFile cached = readRecord(pathKey);
-			if (cached == null || !statsMatch(cached, statSnapshot(absPath).fingerprint())) throw new IOException("Cannot attach a computed murmur without a stable hash record: " + absPath);
+			if (cached == null || !statsMatch(cached, statSnapshot(absPath).fingerprint()))
+				throw new IOException("Cannot attach a computed murmur without a stable hash record: " + absPath);
 			if (cached.murmur() != null) return;
 			writeRecord(pathKey, withMurmur(cached, murmur));
 		}
@@ -286,7 +317,8 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		synchronized (lock(pathKey)) {
 			FileFingerprint fingerprint = snapshot.fingerprint();
 			CachedFile cached = readRecord(pathKey);
-			if (!statsMatch(cached, fingerprint)) throw new IOException("Cannot obtain a stable hash record for murmur: " + absPath);
+			if (!statsMatch(cached, fingerprint))
+				throw new IOException("Cannot obtain a stable hash record for murmur: " + absPath);
 			if (cached.murmur() != null) return cached.murmur();
 			String murmur = HashUtils.getCurseforgeMurmurHash(absPath);
 			if (murmur == null) throw new IOException("CurseForge murmur calculation returned null: " + absPath);
@@ -321,7 +353,11 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		}
 	}
 
-	public boolean matchesImmutableCachedOnly(Path file, long expectedSize, String expectedSha1, StatSnapshot snapshot) {
+	public boolean matchesImmutableCachedOnly(
+			Path file,
+			long expectedSize,
+			String expectedSha1,
+			StatSnapshot snapshot) {
 		if (!HashUtils.isSha1(expectedSha1)) return false;
 		if (snapshot == null || !snapshot.isTrackedRegularFile() || snapshot.size() != expectedSize) return false;
 		String cached = getImmutableHashCachedOnly(file, snapshot);
@@ -387,7 +423,8 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 	private static void walkTreeFallback(Path root, TreeVisitor visitor) throws IOException {
 		Files.walkFileTree(root, new SimpleFileVisitor<>() {
 			@Override
-			public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) throws IOException {
+			public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes)
+					throws IOException {
 				if (!directory.equals(root)) {
 					StatSnapshot snapshot = statSnapshot(directory);
 					if (snapshot.isRedirectingLink()) {
@@ -450,7 +487,9 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		long size = in.readLong();
 		String fileKey = readString(in);
 		long validatedAtNanos = in.readLong();
-		return new CachedFile(path, contentHash, lastModifiedNanos, creationTimeNanos, changeTimeNanos, size, fileKey, validatedAtNanos, murmur);
+		return new CachedFile(
+				path, contentHash, lastModifiedNanos, creationTimeNanos, changeTimeNanos, size, fileKey,
+				validatedAtNanos, murmur);
 	}
 
 	@Override
@@ -462,9 +501,15 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		return statSnapshot(path).fingerprint();
 	}
 
-	private static StatSnapshot snapshot(Path path, BasicFileAttributes attributes, WindowsFileStat.Snapshot nativeStat) {
-		return new StatSnapshot(attributes.lastModifiedTime(), attributes.creationTime(), nativeStat != null ? nativeStat.changeTimeNanos() : unixChangeTimeNanos(path), attributes.size(),
-				nativeStat != null ? nativeStat.fileKey() : keyString(attributes), attributes.isRegularFile(), attributes.isSymbolicLink(), false);
+	private static StatSnapshot snapshot(
+			Path path,
+			BasicFileAttributes attributes,
+			WindowsFileStat.Snapshot nativeStat) {
+		return new StatSnapshot(
+				attributes.lastModifiedTime(), attributes.creationTime(),
+				nativeStat != null ? nativeStat.changeTimeNanos() : unixChangeTimeNanos(path), attributes.size(),
+				nativeStat != null ? nativeStat.fileKey() : keyString(attributes), attributes.isRegularFile(),
+				attributes.isSymbolicLink(), false);
 	}
 
 	/** A single-stat {@link StatSnapshot}, never following symbolic links; Windows uses one native read and Unix one fused read. */
@@ -485,7 +530,9 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 	}
 
 	static StatSnapshot splitSnapshot(Path path) throws IOException {
-		return snapshot(path, Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS), WindowsFileStat.read(path));
+		return snapshot(
+				path, Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS),
+				WindowsFileStat.read(path));
 	}
 
 	/** A fingerprint and its read-only verdict from one stat. */
@@ -498,10 +545,12 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 	public static SealedSnapshot statSnapshotAndSealed(Path path) {
 		if (PlatformUtils.operatingSystem() == PlatformUtils.OperatingSystem.WINDOWS) return null;
 		try {
-			Map<String, Object> attributes = Files.readAttributes(path, FUSED_ATTRIBUTES_WITH_PERMISSIONS, LinkOption.NOFOLLOW_LINKS);
+			Map<String, Object> attributes = Files
+					.readAttributes(path, FUSED_ATTRIBUTES_WITH_PERMISSIONS, LinkOption.NOFOLLOW_LINKS);
 			StatSnapshot snapshot = fusedSnapshot(attributes);
 			if (snapshot == null || !(attributes.get("permissions") instanceof Set<?> permissions)) return null;
-			boolean writable = permissions.contains(PosixFilePermission.OWNER_WRITE) || permissions.contains(PosixFilePermission.GROUP_WRITE)
+			boolean writable = permissions.contains(PosixFilePermission.OWNER_WRITE)
+					|| permissions.contains(PosixFilePermission.GROUP_WRITE)
 					|| permissions.contains(PosixFilePermission.OTHERS_WRITE);
 			return new SealedSnapshot(snapshot, !writable);
 		} catch (UnsupportedOperationException | IllegalArgumentException e) {
@@ -517,11 +566,15 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		FileTime lastModifiedTime = fileTime(attributes, "lastModifiedTime");
 		FileTime creationTime = fileTime(attributes, "creationTime");
 		FileTime changeTime = fileTime(attributes, "ctime");
-		if (lastModifiedTime == null || creationTime == null || changeTime == null || !(attributes.get("size") instanceof Long size) || !(attributes.get("isRegularFile") instanceof Boolean regularFile)
+		if (lastModifiedTime == null || creationTime == null || changeTime == null
+				|| !(attributes.get("size") instanceof Long size)
+				|| !(attributes.get("isRegularFile") instanceof Boolean regularFile)
 				|| !(attributes.get("isSymbolicLink") instanceof Boolean symbolicLink))
 			return null;
 		Object key = attributes.get("fileKey");
-		return new StatSnapshot(lastModifiedTime, creationTime, toNanos(changeTime), size, key == null ? null : key.toString(), regularFile, symbolicLink, false);
+		return new StatSnapshot(
+				lastModifiedTime, creationTime, toNanos(changeTime), size, key == null ? null : key.toString(),
+				regularFile, symbolicLink, false);
 	}
 
 	private static FileTime fileTime(Map<String, Object> attributes, String name) {
@@ -559,7 +612,8 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 			// Overwritten in place, never truncated: ext4, XFS and btrfs flush a file closed after a truncate, which costs one
 			// physical write per reading.
 			Path clock = cacheFile.resolveSibling(CLOCK_FILE);
-			try (OutputStream out = Files.newOutputStream(clock, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+			try (OutputStream out = Files.newOutputStream(
+					clock, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
 				out.write('0');
 			}
 			stamp = toNanos(Files.getLastModifiedTime(clock, LinkOption.NOFOLLOW_LINKS));
@@ -605,14 +659,17 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 
 	/** Git {@code ce_match_stat}: size, mtime, ctime, creation time, and inode/file key. An unknown key (null) matches only another unknown. */
 	static boolean statsMatch(CachedFile cached, FileFingerprint fingerprint) {
-		return cached != null && cached.contentHash() != null && cached.size() == fingerprint.size() && cached.lastModifiedNanos() == fingerprint.lastModifiedNanos()
-				&& cached.creationTimeNanos() == fingerprint.creationTimeNanos() && cached.changeTimeNanos() == fingerprint.changeTimeNanos()
+		return cached != null && cached.contentHash() != null && cached.size() == fingerprint.size()
+				&& cached.lastModifiedNanos() == fingerprint.lastModifiedNanos()
+				&& cached.creationTimeNanos() == fingerprint.creationTimeNanos()
+				&& cached.changeTimeNanos() == fingerprint.changeTimeNanos()
 				&& Objects.equals(cached.fileKey(), fingerprint.fileKey());
 	}
 
 	/** Named-object tripwire: only what a content write changes; ctime moves on our own {@code link()} and {@code chmod()} publication. */
 	static boolean immutableStatsMatch(CachedFile cached, FileFingerprint fingerprint) {
-		return cached != null && cached.contentHash() != null && cached.size() == fingerprint.size() && cached.lastModifiedNanos() == fingerprint.lastModifiedNanos()
+		return cached != null && cached.contentHash() != null && cached.size() == fingerprint.size()
+				&& cached.lastModifiedNanos() == fingerprint.lastModifiedNanos()
 				&& Objects.equals(cached.fileKey(), fingerprint.fileKey());
 	}
 
@@ -654,7 +711,8 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		String pathKey = absPath.toString();
 		synchronized (lock(pathKey)) {
 			CachedFile previous = readRecord(pathKey);
-			String storedMurmur = previous != null && Objects.equals(previous.contentHash(), hash) ? previous.murmur() : null;
+			String storedMurmur = previous != null && Objects.equals(previous.contentHash(), hash) ? previous.murmur()
+					: null;
 			writeRecord(pathKey, record(pathKey, hash, fingerprint, fingerprint.lastModifiedNanos(), storedMurmur));
 		}
 	}
@@ -668,7 +726,10 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		overwriteCacheBatch(files, Map.of(), Set.of());
 	}
 
-	public void overwriteCacheBatch(Map<Path, String> files, Map<Path, FileFingerprint> knownFingerprints, Set<Path> noPreviousRecord) throws IOException {
+	public void overwriteCacheBatch(
+			Map<Path, String> files,
+			Map<Path, FileFingerprint> knownFingerprints,
+			Set<Path> noPreviousRecord) throws IOException {
 		if (files.isEmpty()) return;
 		Map<String, CachedFile> records = new LinkedHashMap<>(files.size());
 		for (Map.Entry<Path, String> entry : files.entrySet()) {
@@ -678,8 +739,12 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 			String pathKey = absPath.toString();
 			synchronized (lock(pathKey)) {
 				CachedFile previous = noPreviousRecord.contains(absPath) ? null : readRecord(pathKey);
-				String storedMurmur = previous != null && Objects.equals(previous.contentHash(), entry.getValue()) ? previous.murmur() : null;
-				records.put(pathKey, record(pathKey, entry.getValue(), fingerprint, fingerprint.lastModifiedNanos(), storedMurmur));
+				String storedMurmur = previous != null && Objects.equals(previous.contentHash(), entry.getValue())
+						? previous.murmur()
+						: null;
+				records.put(
+						pathKey,
+						record(pathKey, entry.getValue(), fingerprint, fingerprint.lastModifiedNanos(), storedMurmur));
 			}
 		}
 		writeRecords(records);

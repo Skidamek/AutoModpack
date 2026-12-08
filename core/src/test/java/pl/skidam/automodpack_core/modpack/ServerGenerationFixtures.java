@@ -68,7 +68,9 @@ class ServerGenerationFixtures {
 			Path stagedPath = Files.createTempFile(staging, "candidate-", ".staged");
 			Files.writeString(stagedPath, entry.getValue(), StandardCharsets.UTF_8);
 			String hash = sha1(entry.getValue());
-			entries.put(entry.getKey(), new ModpackJsons.CompleteModpackContentFields.GroupFileFields(String.valueOf(entry.getValue().length()), false, hash, null));
+			entries.put(
+					entry.getKey(), new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+							String.valueOf(entry.getValue().length()), false, hash, null));
 			staged.put(hash, new StagedObject(hash, entry.getValue().length(), stagedPath));
 		}
 		ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
@@ -91,9 +93,13 @@ class ServerGenerationFixtures {
 		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 		group.selection = GroupSelectionMode.REQUIRED;
 		group.description = "g";
-		group.files = Map.of("config/x.txt", new ModpackJsons.CompleteModpackContentFields.GroupFileFields(String.valueOf(content.length()), false, hash, null));
+		group.files = Map.of(
+				"config/x.txt", new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+						String.valueOf(content.length()), false, hash, null));
 		fields.groups = Map.of("main", group);
-		return new ModpackCandidate(GroupManifestValidator.validate(fields), new TreeMap<>(Map.of(hash, new StagedObject(hash, content.length(), staged))), List.of());
+		return new ModpackCandidate(
+				GroupManifestValidator.validate(fields),
+				new TreeMap<>(Map.of(hash, new StagedObject(hash, content.length(), staged))), List.of());
 	}
 
 	ModpackCandidate exclusiveCandidate(String performanceContent, String fantasyContent) throws IOException {
@@ -110,11 +116,15 @@ class ServerGenerationFixtures {
 		var performance = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 		performance.category = "variant";
 		performance.selection = GroupSelectionMode.OPTIONAL;
-		performance.files = Map.of("config/example.txt", new ModpackJsons.CompleteModpackContentFields.GroupFileFields(String.valueOf(performanceContent.length()), false, performanceHash, null));
+		performance.files = Map.of(
+				"config/example.txt", new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+						String.valueOf(performanceContent.length()), false, performanceHash, null));
 		var fantasy = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 		fantasy.category = "variant";
 		fantasy.selection = GroupSelectionMode.OPTIONAL;
-		fantasy.files = Map.of("config/example.txt", new ModpackJsons.CompleteModpackContentFields.GroupFileFields(String.valueOf(fantasyContent.length()), false, fantasyHash, null));
+		fantasy.files = Map.of(
+				"config/example.txt", new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+						String.valueOf(fantasyContent.length()), false, fantasyHash, null));
 		ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
 		fields.modpackId = "abc1234";
 		fields.categories = Map.of("variant", variant);
@@ -131,7 +141,9 @@ class ServerGenerationFixtures {
 		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 		group.selection = GroupSelectionMode.OPTIONAL;
 		group.description = description;
-		group.files = Map.of("config/example.txt", new ModpackJsons.CompleteModpackContentFields.GroupFileFields(String.valueOf(content.length()), false, sha1(content), null));
+		group.files = Map.of(
+				"config/example.txt", new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+						String.valueOf(content.length()), false, sha1(content), null));
 		fields.groups = Map.of("main", group);
 		return GroupManifestValidator.validate(fields);
 	}
@@ -147,7 +159,9 @@ class ServerGenerationFixtures {
 
 	static String receipt(Path objects) throws IOException {
 		try (var receipts = Files.list(objects.getParent().resolve("object-owners"))) {
-			Path receipt = receipts.filter(path -> path.getFileName().toString().endsWith(".server.json")).findFirst().orElseThrow();
+			Path receipt = receipts.filter(path -> path.getFileName().toString().endsWith(".server.json"))
+					.findFirst()
+					.orElseThrow();
 			return Files.readString(receipt);
 		}
 	}
@@ -157,7 +171,8 @@ class ServerGenerationFixtures {
 	}
 
 	DataRootResolver.Location location(Path objects) {
-		return new DataRootResolver.Location(objects.getParent(), HashUtils.sha1("test:" + objects), objects.getParent());
+		return new DataRootResolver.Location(
+				objects.getParent(), HashUtils.sha1("test:" + objects), objects.getParent());
 	}
 
 	static boolean leftovers(Path state, String prefix) throws IOException {
@@ -182,25 +197,38 @@ class ServerGenerationFixtures {
 
 	static JournalEntry entry(long seq, String content) {
 		String sha1 = sha1(content);
-		return new JournalEntry(seq, sha1, sha1("policy-" + seq), TestPacks.CREATED, "Entry " + seq, JournalEntry.NO_RESTORE,
+		return new JournalEntry(
+				seq, sha1, sha1("policy-" + seq), TestPacks.CREATED, "Entry " + seq, JournalEntry.NO_RESTORE,
 				List.of(new JournalEntry.Change("config/example.txt", null, 0, sha1, content.length())));
 	}
 
-	static GroupManifest manifestWithFiles(String id, Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> files, String description, String category, String deletion) {
+	static GroupManifest manifestWithFiles(
+			String id,
+			Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> files,
+			String description,
+			String category,
+			String deletion) {
 		return manifestWithGroups(id, Map.of("main", files), description, category, deletion);
 	}
 
-	static GroupManifest manifestWithGroups(String id, Map<String, Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields>> groups) {
+	static GroupManifest manifestWithGroups(
+			String id,
+			Map<String, Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields>> groups) {
 		return manifestWithGroups(id, groups, "", "", "");
 	}
 
-	static GroupManifest manifestWithGroups(String id, Map<String, Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields>> groups, String description, String category,
+	static GroupManifest manifestWithGroups(
+			String id,
+			Map<String, Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields>> groups,
+			String description,
+			String category,
 			String deletion) {
 		ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
 		fields.modpackId = "abc1234";
 		fields.modpackName = id;
 		Map<String, ModpackJsons.CompleteModpackContentFields.ModpackGroupFields> declarations = new LinkedHashMap<>();
-		if (!category.isEmpty()) fields.categories = Map.of(category, new ModpackJsons.CompleteModpackContentFields.CategoryFields());
+		if (!category.isEmpty())
+			fields.categories = Map.of(category, new ModpackJsons.CompleteModpackContentFields.CategoryFields());
 		for (var entry : groups.entrySet()) {
 			var group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 			group.selection = GroupSelectionMode.OPTIONAL;
@@ -262,7 +290,9 @@ class ServerGenerationFixtures {
 		return config;
 	}
 
-	static GroupManifest manifestOf(Map<String, GroupSelectionMode> groups, Map<String, Map<String, String>> filesByGroup) {
+	static GroupManifest manifestOf(
+			Map<String, GroupSelectionMode> groups,
+			Map<String, Map<String, String>> filesByGroup) {
 		ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
 		fields.modpackId = "abc1234";
 		Map<String, ModpackJsons.CompleteModpackContentFields.ModpackGroupFields> groupFields = new LinkedHashMap<>();
@@ -272,7 +302,9 @@ class ServerGenerationFixtures {
 			Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> files = new LinkedHashMap<>();
 			for (var file : filesByGroup.getOrDefault(entry.getKey(), Map.of()).entrySet()) {
 				String sha1 = HashUtils.sha1(file.getValue().getBytes(StandardCharsets.UTF_8));
-				files.put(file.getKey(), new ModpackJsons.CompleteModpackContentFields.GroupFileFields(String.valueOf(file.getValue().length()), false, sha1, null));
+				files.put(
+						file.getKey(), new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+								String.valueOf(file.getValue().length()), false, sha1, null));
 			}
 			group.files = files;
 			groupFields.put(entry.getKey(), group);
@@ -294,8 +326,10 @@ class ServerGenerationFixtures {
 		final String previousDataRoot = System.getProperty(StoragePaths.DATA_ROOT_PROPERTY);
 		Runtime(ServerConfigJsons.ServerConfigFieldsV3 config) {
 			ServerConfigStore.install(config);
-			TestEnvironment.swap(null, ModPlatform.FABRIC, "test", "test", "test", "test", Path.of("automodpack-test.jar"));
-			System.setProperty(StoragePaths.DATA_ROOT_PROPERTY, tempDir.resolve("data").toAbsolutePath().normalize().toString());
+			TestEnvironment
+					.swap(null, ModPlatform.FABRIC, "test", "test", "test", "test", Path.of("automodpack-test.jar"));
+			System.setProperty(
+					StoragePaths.DATA_ROOT_PROPERTY, tempDir.resolve("data").toAbsolutePath().normalize().toString());
 		}
 
 		@Override

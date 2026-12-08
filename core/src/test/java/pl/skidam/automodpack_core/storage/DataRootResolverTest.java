@@ -76,9 +76,15 @@ class DataRootResolverTest {
 		Path data = Files.createDirectory(temporaryDirectory.resolve("staging-data"));
 		ClientStorage original = TestDataRoot.open(temporaryDirectory.resolve("staging-game-a"), data);
 		ClientStorage clone = TestDataRoot.open(temporaryDirectory.resolve("staging-game-b"), data);
-		assertEquals(data.resolve("staging").resolve(original.dataLocation().ownerId()).normalize(), original.stagingDirectory());
-		assertNotEquals(original.stagingDirectory(), clone.stagingDirectory(), "two installations never clean each other's in-flight bytes");
-		assertTrue(Files.isDirectory(original.stagingDirectory()), "the instance staging area exists before the first download");
+		assertEquals(
+				data.resolve("staging").resolve(original.dataLocation().ownerId()).normalize(),
+				original.stagingDirectory());
+		assertNotEquals(
+				original.stagingDirectory(), clone.stagingDirectory(),
+				"two installations never clean each other's in-flight bytes");
+		assertTrue(
+				Files.isDirectory(original.stagingDirectory()),
+				"the instance staging area exists before the first download");
 	}
 
 	@Test
@@ -88,7 +94,8 @@ class DataRootResolverTest {
 		assertEquals(Path.of("objects/01/23456789abcdef0123456789abcdef01234567").toAbsolutePath().normalize(), file);
 		assertEquals("0123456789abcdef0123456789abcdef01234567", DataRootResolver.objectHash(objects, file));
 		assertTrue(DataRootResolver.isObjectFile(objects, file));
-		assertTrue(!DataRootResolver.isObjectFile(objects, objects.resolve("0123456789abcdef0123456789abcdef01234567")));
+		assertTrue(
+				!DataRootResolver.isObjectFile(objects, objects.resolve("0123456789abcdef0123456789abcdef01234567")));
 	}
 
 	@Test
@@ -96,7 +103,9 @@ class DataRootResolverTest {
 		Path game = Files.createDirectory(temporaryDirectory.resolve("server-game"));
 		DataRootResolver.Location location = DataRootResolver.resolve(game, true);
 		// The resolver canonicalizes the game root; on Windows the injected temp path may spell it as an 8.3 alias, so compare real paths.
-		assertEquals(game.resolve("automodpack").resolve("server").resolve("data").toRealPath(), location.root().toRealPath());
+		assertEquals(
+				game.resolve("automodpack").resolve("server").resolve("data").toRealPath(),
+				location.root().toRealPath());
 		assertTrue(location.root().toRealPath().startsWith(game.toRealPath()));
 	}
 
@@ -104,7 +113,8 @@ class DataRootResolverTest {
 	void configuredRootWinsForDedicatedServersToo() throws Exception {
 		Path game = Files.createDirectory(temporaryDirectory.resolve("server-configured-game"));
 		Path data = Files.createDirectory(temporaryDirectory.resolve("server-configured-data"));
-		String previous = System.setProperty(StoragePaths.DATA_ROOT_PROPERTY, data.toAbsolutePath().normalize().toString());
+		String previous = System
+				.setProperty(StoragePaths.DATA_ROOT_PROPERTY, data.toAbsolutePath().normalize().toString());
 		try {
 			assertEquals(data.toAbsolutePath().normalize(), DataRootResolver.resolve(game, true).root());
 		} finally {
@@ -117,7 +127,9 @@ class DataRootResolverTest {
 	void clientUnknownAndUniversalProcessesShareThePlatformRoot() throws Exception {
 		// The platform root is only predictable when neither environment variable pins it; otherwise the test would
 		// reach into a real user directory.
-		assumeTrue(System.getenv("XDG_DATA_HOME") == null && System.getenv("LOCALAPPDATA") == null, "The platform data root is pinned by the environment");
+		assumeTrue(
+				System.getenv("XDG_DATA_HOME") == null && System.getenv("LOCALAPPDATA") == null,
+				"The platform data root is pinned by the environment");
 		String previousHome = System.setProperty("user.home", temporaryDirectory.resolve("home").toString());
 		try {
 			Path game = Files.createDirectory(temporaryDirectory.resolve("client-game"));
@@ -125,7 +137,9 @@ class DataRootResolverTest {
 			assertEquals(DataRootResolver.resolve(game, false).root(), client.root());
 			assertEquals(DataRootResolver.resolve(game, false).root(), client.root());
 			assertFalse(client.root().startsWith(game));
-			assertNotEquals(game.resolve("automodpack").resolve("server").resolve("data").toAbsolutePath().normalize(), client.root());
+			assertNotEquals(
+					game.resolve("automodpack").resolve("server").resolve("data").toAbsolutePath().normalize(),
+					client.root());
 		} finally {
 			if (previousHome == null) System.clearProperty("user.home");
 			else System.setProperty("user.home", previousHome);

@@ -75,15 +75,21 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 	private RowListWidget.Row row(JournalEntry entry, int width) {
 		List<MutableComponent> lines = new ArrayList<>();
 		String updated = VersionedText.str("automodpack.history.updated", UiFormat.formatInstant(entry.createdAt()));
-		String badgeKey = isCurrent(entry) ? "automodpack.history.current" : restore != null && restorableSeqs.contains(entry.seq()) ? "automodpack.history.hadThis" : null;
+		String badgeKey = isCurrent(entry) ? "automodpack.history.current"
+				: restore != null && restorableSeqs.contains(entry.seq()) ? "automodpack.history.hadThis"
+				: null;
 		MutableComponent header;
 		if (badgeKey != null) {
-			MutableComponent badge = VersionedText.literal(VersionedText.str(badgeKey) + " · ").withStyle(isCurrent(entry) ? ChatFormatting.GREEN : ChatFormatting.YELLOW);
-			badge.append(VersionedText.literal(truncateToWidth(this.font, updated, width - this.font.width(badge))).withStyle(ChatFormatting.GRAY));
+			MutableComponent badge = VersionedText.literal(VersionedText.str(badgeKey) + " · ")
+					.withStyle(isCurrent(entry) ? ChatFormatting.GREEN : ChatFormatting.YELLOW);
+			badge.append(
+					VersionedText.literal(truncateToWidth(this.font, updated, width - this.font.width(badge)))
+							.withStyle(ChatFormatting.GRAY));
 			header = badge;
 		} else if (restore != null) {
 			String badge = " · " + VersionedText.str("automodpack.history.notRestorable");
-			header = VersionedText.literal(truncateToWidth(this.font, updated, width - this.font.width(badge))).withStyle(ChatFormatting.GRAY);
+			header = VersionedText.literal(truncateToWidth(this.font, updated, width - this.font.width(badge)))
+					.withStyle(ChatFormatting.GRAY);
 			header.append(VersionedText.literal(badge).withStyle(ChatFormatting.DARK_GRAY));
 		} else {
 			header = VersionedText.literal(truncateToWidth(this.font, updated, width)).withStyle(ChatFormatting.GRAY);
@@ -92,7 +98,8 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 		if (entry.notes().isBlank()) {
 			lines.add(VersionedText.text("automodpack.history.noPatchNotes").withStyle(ChatFormatting.GRAY));
 		} else {
-			for (String line : wrapToWidth(this.font, entry.notes(), width, ROW_NOTES_LINES)) lines.add(VersionedText.literal(line).withStyle(ChatFormatting.WHITE));
+			for (String line : wrapToWidth(this.font, entry.notes(), width, ROW_NOTES_LINES))
+				lines.add(VersionedText.literal(line).withStyle(ChatFormatting.WHITE));
 		}
 		JournalEntry.Summary summary = entry.summary();
 		String diff = ChangeSummary.diffLine(summary.added(), summary.changed(), summary.removed(), 0, 0);
@@ -108,7 +115,8 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 
 	private void openEntry(int index) {
 		JournalEntry entry = entries.get(index);
-		Component heading = VersionedText.text("automodpack.history.detailsTitle", UiFormat.formatInstant(entry.createdAt()));
+		Component heading = VersionedText
+				.text("automodpack.history.detailsTitle", UiFormat.formatInstant(entry.createdAt()));
 		List<MutableComponent> notes = new ArrayList<>();
 		for (String line : wrapToWidth(this.font, entry.notes(), contentWidth() - TEXT_MARGIN * 2, DETAIL_NOTES_LINES))
 			notes.add(VersionedText.literal(line).withStyle(ChatFormatting.WHITE));
@@ -119,7 +127,9 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 					restore.accept(entry);
 				}, true)
 				: null;
-		openBrowserScreen(heading, VersionedText.text("automodpack.history.detailsDescription"), notes, changeSet(entry), restoreAction, entry);
+		openBrowserScreen(
+				heading, VersionedText.text("automodpack.history.detailsDescription"), notes, changeSet(entry),
+				restoreAction, entry);
 	}
 
 	/** Turns one journal entry's recorded changes into the shared logical change model: a removal's size is the bytes it freed, a modification also carries its "was" size. */
@@ -129,33 +139,48 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 			JournalEntry.Change.Kind kind = change.kind();
 			long size = kind == JournalEntry.Change.Kind.REMOVED ? change.fromSize() : change.toSize();
 			Long beforeSize = kind == JournalEntry.Change.Kind.CHANGED ? change.fromSize() : null;
-			changes.add(new ChangeSet.Change(change.path(),
-					switch (kind) {
-						case ADDED -> ChangeSet.Kind.ADDED;
-						case CHANGED -> ChangeSet.Kind.MODIFIED;
-						case REMOVED -> ChangeSet.Kind.REMOVED;
-					},
-					List.of(new ChangeSet.Occurrence("journal", change.path(), size, beforeSize, change.fromSha1(), change.toSha1(), null, List.of(), List.of()))));
+			changes.add(new ChangeSet.Change(change.path(), switch (kind) {
+				case ADDED -> ChangeSet.Kind.ADDED;
+				case CHANGED -> ChangeSet.Kind.MODIFIED;
+				case REMOVED -> ChangeSet.Kind.REMOVED;
+			}, List.of(
+					new ChangeSet.Occurrence(
+							"journal", change.path(), size, beforeSize, change.fromSha1(), change.toSha1(), null,
+							List.of(), List.of()))));
 		}
 		return ChangeSet.of(changes);
 	}
 
 	/** Resolves the cached Modrinth/CurseForge page references off the render thread, then opens the shared browser. */
-	private void openBrowserScreen(Component heading, Component description, List<MutableComponent> notes, ChangeSet changes, ChangeBrowserScreen.BrowserAction restoreAction, JournalEntry entry) {
-		task(() -> new BrowserData(controller.workspace().withCachedReferences(changes), controller.workspace().generationContents(entry)), data -> {
-			ChangeBrowserScreen browser = new ChangeBrowserScreen(this, heading, description, data.referenced(), Map.of(), restoreAction, notes, 0, "");
-			if (data.allFiles() != null) browser.withAllFiles(data.allFiles());
-			ScreenImpl.setScreen(browser);
-		});
+	private void openBrowserScreen(
+			Component heading,
+			Component description,
+			List<MutableComponent> notes,
+			ChangeSet changes,
+			ChangeBrowserScreen.BrowserAction restoreAction,
+			JournalEntry entry) {
+		task(
+				() -> new BrowserData(
+						controller.workspace().withCachedReferences(changes),
+						controller.workspace().generationContents(entry)),
+				data -> {
+					ChangeBrowserScreen browser = new ChangeBrowserScreen(
+							this, heading, description, data.referenced(), Map.of(), restoreAction, notes, 0, "");
+					if (data.allFiles() != null) browser.withAllFiles(data.allFiles());
+					ScreenImpl.setScreen(browser);
+				});
 	}
 
 	private record BrowserData(ChangeSet referenced, ChangeSet allFiles) {}
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		String title = VersionedText.str(modpackName.isBlank() ? "automodpack.history.title" : "automodpack.history.titleNamed", modpackName);
+		String title = VersionedText.str(
+				modpackName.isBlank() ? "automodpack.history.title" : "automodpack.history.titleNamed", modpackName);
 		header(matrices, VersionedText.literal(title), 10, VersionedText.text("automodpack.history.description"), 25);
 		if (entries.isEmpty())
-			drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.history.empty").withStyle(ChatFormatting.GRAY), this.width / 2, LIST_TOP + 24, TextColors.WHITE);
+			drawCenteredTextWithShadow(
+					matrices, this.font, VersionedText.text("automodpack.history.empty").withStyle(ChatFormatting.GRAY),
+					this.width / 2, LIST_TOP + 24, TextColors.WHITE);
 	}
 }

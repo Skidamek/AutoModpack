@@ -164,9 +164,10 @@ class ThermoStressBenchTest {
 	private DownloadClient client(NettyServer target, int port) throws Exception {
 		ConnectionJsons.ConnectionInfo connectionInfo = new ConnectionJsons.ConnectionInfo(
 				InetSocketAddress.createUnresolved("127.0.0.1", 25565),
-				new InetSocketAddress(InetAddress.getLoopbackAddress(), port),
-				ModpackConnectionMode.HTTP, target.getCertificateFingerprint());
-		return DownloadClient.createAsync(connectionInfo, "ignored", ignored -> CompletableFuture.completedFuture(false))
+				new InetSocketAddress(InetAddress.getLoopbackAddress(), port), ModpackConnectionMode.HTTP,
+				target.getCertificateFingerprint());
+		return DownloadClient
+				.createAsync(connectionInfo, "ignored", ignored -> CompletableFuture.completedFuture(false))
 				.get(30, TimeUnit.SECONDS);
 	}
 
@@ -183,7 +184,9 @@ class ThermoStressBenchTest {
 		Path assembled = Files.createTempFile(downloaded.getParent(), "assembled-", ".bin");
 		try {
 			PartialResume.assembleHashing(downloaded, assembled, Files.size(source));
-			assertArrayEquals(Files.readAllBytes(source), Files.readAllBytes(assembled), "object " + downloaded.getFileName() + " must arrive byte-exact");
+			assertArrayEquals(
+					Files.readAllBytes(source), Files.readAllBytes(assembled),
+					"object " + downloaded.getFileName() + " must arrive byte-exact");
 		} finally {
 			Files.deleteIfExists(assembled);
 		}
@@ -198,8 +201,9 @@ class ThermoStressBenchTest {
 		while (!remaining.isEmpty() || !inFlight.isEmpty()) {
 			while (!remaining.isEmpty() && inFlight.size() < inFlightCap) {
 				String sha1 = remaining.remove(0);
-				CompletableFuture<Path> future = client.downloadObject(sha1.getBytes(StandardCharsets.UTF_8),
-						downloadDirectory.resolve(prefix + sha1), Files.size(universe.get(sha1)), null);
+				CompletableFuture<Path> future = client.downloadObject(
+						sha1.getBytes(StandardCharsets.UTF_8), downloadDirectory.resolve(prefix + sha1),
+						Files.size(universe.get(sha1)), null);
 				inFlight.add(new Item(sha1, universe.get(sha1), future));
 			}
 			Thread.sleep(2);
@@ -218,8 +222,9 @@ class ThermoStressBenchTest {
 			}
 		}
 		long millis = (System.nanoTime() - start) / 1_000_000;
-		System.out.printf("[bench] %s: objects=%d failed-attempts=%d wall=%dms%n",
-				prefix.isEmpty() ? "universe" : prefix, sha1s.size(), failedAttempts.get(), millis);
+		System.out.printf(
+				"[bench] %s: objects=%d failed-attempts=%d wall=%dms%n", prefix.isEmpty() ? "universe" : prefix,
+				sha1s.size(), failedAttempts.get(), millis);
 		return millis;
 	}
 
@@ -229,7 +234,9 @@ class ThermoStressBenchTest {
 			List<String> sha1s = new ArrayList<>(universe.keySet());
 			long millis = drive(client, sha1s, "", 40);
 			double mebibytes = sha1s.stream().mapToLong(this::sizeOf).sum() / 1024.0 / 1024.0;
-			System.out.printf("[bench] single client: %.1f MiB in %d ms -> %.1f MiB/s%n", mebibytes, millis, mebibytes / (millis / 1000.0));
+			System.out.printf(
+					"[bench] single client: %.1f MiB in %d ms -> %.1f MiB/s%n", mebibytes, millis,
+					mebibytes / (millis / 1000.0));
 			System.out.println("[bench] " + client.windowSummary());
 		}
 	}
@@ -268,14 +275,18 @@ class ThermoStressBenchTest {
 			List<CompletableFuture<Path>> futures = new ArrayList<>();
 			long start = System.nanoTime();
 			for (String sha1 : sha1s) {
-				futures.add(client.downloadObject(sha1.getBytes(StandardCharsets.UTF_8),
-						downloadDirectory.resolve("tiny-" + sha1), Files.size(tiny.get(sha1)), null));
+				futures.add(
+						client.downloadObject(
+								sha1.getBytes(StandardCharsets.UTF_8), downloadDirectory.resolve("tiny-" + sha1),
+								Files.size(tiny.get(sha1)), null));
 			}
 			CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).get(300, TimeUnit.SECONDS);
 			long millis = (System.nanoTime() - start) / 1_000_000;
 			for (int i = 0; i < sha1s.size(); i++) verify(futures.get(i).join(), tiny.get(sha1s.get(i)));
 			sampler.stop();
-			System.out.printf("[tiny] 2000 x 16 KiB all-at-once: verified=%d wall=%dms, max heap %.0f MiB%n", sha1s.size(), millis, sampler.maxUsedHeapMiB());
+			System.out.printf(
+					"[tiny] 2000 x 16 KiB all-at-once: verified=%d wall=%dms, max heap %.0f MiB%n", sha1s.size(),
+					millis, sampler.maxUsedHeapMiB());
 			System.out.println("[tiny] " + client.windowSummary());
 		} finally {
 			server.replacePaths(new GenerationHosting(pathsFor(universe, true)));
@@ -309,8 +320,9 @@ class ThermoStressBenchTest {
 			}
 			CompletableFuture.allOf(results.toArray(CompletableFuture[]::new)).get(300, TimeUnit.SECONDS);
 			long totalMillis = results.stream().mapToLong(CompletableFuture::join).sum();
-			System.out.printf("[stress] %d clients x 18 MiB: sum-of-walls=%dms, max heap during run: %.0f MiB%n",
-					clients, totalMillis, sampler.maxUsedHeapMiB());
+			System.out.printf(
+					"[stress] %d clients x 18 MiB: sum-of-walls=%dms, max heap during run: %.0f MiB%n", clients,
+					totalMillis, sampler.maxUsedHeapMiB());
 		} finally {
 			sampler.stop();
 			pool.shutdownNow();
@@ -320,12 +332,15 @@ class ThermoStressBenchTest {
 	/** A throttled TCP proxy that resets the first connection mid-transfer; the transfer must still land byte-exact. */
 	@Test
 	void chaosProxyResetsMidTransfer() throws Exception {
-		try (ThrottledChaosProxy proxy = new ThrottledChaosProxy(new InetSocketAddress(InetAddress.getLoopbackAddress(), serverPort), 1)) {
+		try (ThrottledChaosProxy proxy = new ThrottledChaosProxy(
+				new InetSocketAddress(InetAddress.getLoopbackAddress(), serverPort), 1)) {
 			try (DownloadClient client = client(server, proxy.port())) {
 				// 40 MiB through an ~8 MB/s relay stretched over seconds, so the reset lands mid-take
 				List<String> sha1s = new ArrayList<>(universe.keySet()).subList(0, 10);
 				long millis = drive(client, sha1s, "chaos-", 40);
-				assertTrue(proxy.resetsFired() >= 1, "the proxy must have reset at least one lane mid-transfer; accepted=" + proxy.accepted());
+				assertTrue(
+						proxy.resetsFired() >= 1,
+						"the proxy must have reset at least one lane mid-transfer; accepted=" + proxy.accepted());
 				System.out.printf("[chaos] survived %d lane resets in %d ms%n", proxy.resetsFired(), millis);
 			}
 		}
@@ -363,14 +378,17 @@ class ThermoStressBenchTest {
 					InetSocketAddress.createUnresolved("127.0.0.1", 25565),
 					new InetSocketAddress(InetAddress.getLoopbackAddress(), listener.getLocalPort()),
 					ModpackConnectionMode.HTTP, fingerprint);
-			try (DownloadClient client = DownloadClient.createAsync(connectionInfo, "ignored", ignored -> CompletableFuture.completedFuture(false))
+			try (DownloadClient client = DownloadClient
+					.createAsync(connectionInfo, "ignored", ignored -> CompletableFuture.completedFuture(false))
 					.get(30, TimeUnit.SECONDS)) {
 				String sha1 = new ArrayList<>(universe.keySet()).get(0);
-				CompletableFuture<Path> transfer = client.downloadObject(sha1.getBytes(StandardCharsets.UTF_8),
-						downloadDirectory.resolve("trickled"), BIG_BYTES, null);
+				CompletableFuture<Path> transfer = client.downloadObject(
+						sha1.getBytes(StandardCharsets.UTF_8), downloadDirectory.resolve("trickled"), BIG_BYTES, null);
 				Thread.sleep(5000);
-				assertFalse(transfer.isDone(), "a trickling take runs for its 256 s budget; it must not fail instantly");
-				System.out.println("[hostile] trickle: take alive at 5 s under a 5 KB/s drip, no premature fuse (budget is 256 s, unit-pinned)");
+				assertFalse(
+						transfer.isDone(), "a trickling take runs for its 256 s budget; it must not fail instantly");
+				System.out.println(
+						"[hostile] trickle: take alive at 5 s under a 5 KB/s drip, no premature fuse (budget is 256 s, unit-pinned)");
 			} finally {
 				stop.set(true);
 				listener.close();
@@ -393,7 +411,8 @@ class ThermoStressBenchTest {
 				socket.close();
 				return;
 			}
-			String head = "HTTP/1.1 206 Partial Content\r\nContent-Length: " + BIG_BYTES + "\r\nContent-Range: bytes 0-" + (BIG_BYTES - 1) + "/" + BIG_BYTES + "\r\n\r\n";
+			String head = "HTTP/1.1 206 Partial Content\r\nContent-Length: " + BIG_BYTES + "\r\nContent-Range: bytes 0-"
+					+ (BIG_BYTES - 1) + "/" + BIG_BYTES + "\r\n\r\n";
 			out.write(head.getBytes(StandardCharsets.US_ASCII));
 			out.flush();
 			byte[] kilobyte = new byte[1024];
@@ -439,7 +458,9 @@ class ThermoStressBenchTest {
 				Socket socket = new Socket(InetAddress.getLoopbackAddress(), plaintextPort);
 				socket.setTcpNoDelay(true);
 				OutputStream out = socket.getOutputStream();
-				out.write(("GET /objects/" + bigSha1 + " HTTP/1.1\r\nHost: probe\r\nAccept-Encoding: zstd, gzip\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+				out.write(
+						("GET /objects/" + bigSha1 + " HTTP/1.1\r\nHost: probe\r\nAccept-Encoding: zstd, gzip\r\n\r\n")
+								.getBytes(StandardCharsets.US_ASCII));
 				out.flush();
 				InputStream in = socket.getInputStream();
 				byte[] head = new byte[400];
@@ -452,7 +473,8 @@ class ThermoStressBenchTest {
 				sockets.add(socket); // now stop reading: the server's writes must hit the watermark
 			}
 			Thread.sleep(10_000);
-			System.out.printf("[memory] %d stalled readers, max heap during probe: %.0f MiB (512 KiB stream writes bound each reader to ~0.5 MiB + watermark)%n",
+			System.out.printf(
+					"[memory] %d stalled readers, max heap during probe: %.0f MiB (512 KiB stream writes bound each reader to ~0.5 MiB + watermark)%n",
 					readers, sampler.maxUsedHeapMiB());
 		} finally {
 			sampler.stop();
@@ -464,7 +486,8 @@ class ThermoStressBenchTest {
 		// the server must still answer promptly after the probe
 		Path destination = downloadDirectory.resolve("post-probe");
 		try (DownloadClient client = client(server, serverPort)) {
-			client.downloadObject(bigSha1.getBytes(StandardCharsets.UTF_8), destination, BIG_BYTES, null).get(60, TimeUnit.SECONDS);
+			client.downloadObject(bigSha1.getBytes(StandardCharsets.UTF_8), destination, BIG_BYTES, null)
+					.get(60, TimeUnit.SECONDS);
 			verify(destination, universe.get(bigSha1));
 		}
 	}
@@ -617,9 +640,11 @@ class ThermoStressBenchTest {
 
 	private static X509Certificate selfSigned(KeyPair keyPair) throws Exception {
 		X500Name subject = new X500Name("CN=ThermoStress");
-		var builder = new JcaX509v3CertificateBuilder(subject, BigInteger.ONE, Date.from(Instant.now().minusSeconds(60)),
+		var builder = new JcaX509v3CertificateBuilder(
+				subject, BigInteger.ONE, Date.from(Instant.now().minusSeconds(60)),
 				Date.from(Instant.now().plusSeconds(3600)), subject, keyPair.getPublic());
-		return new JcaX509CertificateConverter().getCertificate(builder.build(new JcaContentSignerBuilder("SHA256WithRSA").build(keyPair.getPrivate())));
+		return new JcaX509CertificateConverter().getCertificate(
+				builder.build(new JcaContentSignerBuilder("SHA256WithRSA").build(keyPair.getPrivate())));
 	}
 
 	private static SSLContext serverContext(KeyPair keyPair, X509Certificate certificate) throws Exception {

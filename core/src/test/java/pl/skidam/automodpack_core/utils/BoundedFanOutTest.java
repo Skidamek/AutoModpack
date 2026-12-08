@@ -47,7 +47,9 @@ class BoundedFanOutTest {
 		try {
 			assertTrue(entered.await(10, TimeUnit.SECONDS), "both workers entered their tasks");
 			caller.interrupt();
-			assertTrue(callerDone.await(2, TimeUnit.SECONDS), "an interrupted caller must not wait forever for a worker that ignores interrupts");
+			assertTrue(
+					callerDone.await(2, TimeUnit.SECONDS),
+					"an interrupted caller must not wait forever for a worker that ignores interrupts");
 		} finally {
 			release.countDown();
 			caller.join(TimeUnit.SECONDS.toMillis(10));

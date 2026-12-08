@@ -46,13 +46,26 @@ class L10nTest {
 	}
 
 	static Stream<Arguments> l10nCases() {
-		return Stream.of(Arguments.of("xx_yy", "test.shared", "shared xx_yy"), Arguments.of("xx_zz", "test.shared", "shared xx_yy"), Arguments.of("de_at", "test.shared", "shared de_de"),
-				Arguments.of("es_uy", "test.shared", "shared es_es"), Arguments.of("pl", "test.shared", "shared pl_pl"), Arguments.of("en_gb", "test.shared", "shared english"),
-				Arguments.of("en_au", "test.shared", "shared english"), Arguments.of("en", "test.shared", "shared english"), Arguments.of("en_pt", "test.shared", "shared pirate"),
-				Arguments.of("zh_tw", "test.shared", "shared zh_tw"), Arguments.of("zh_hk", "test.shared", "shared zh_tw"), Arguments.of("zh_mo", "test.shared", "shared zh_tw"),
-				Arguments.of("zh_hant", "test.shared", "shared zh_tw"), Arguments.of("zh_cn", "test.shared", "shared zh_cn"), Arguments.of("zh_sg", "test.shared", "shared zh_cn"),
-				Arguments.of("zh_hans", "test.shared", "shared zh_cn"), Arguments.of("zh", "test.shared", "shared zh_cn"), Arguments.of("xx_yy", "test.onlyEnglish", "only english"),
-				Arguments.of("xx_zz", "test.onlyEnglish", "only english"), Arguments.of("xx_zz", "test.neverTranslated", "test.neverTranslated"),
+		return Stream.of(
+				Arguments.of("xx_yy", "test.shared", "shared xx_yy"),
+				Arguments.of("xx_zz", "test.shared", "shared xx_yy"),
+				Arguments.of("de_at", "test.shared", "shared de_de"),
+				Arguments.of("es_uy", "test.shared", "shared es_es"), Arguments.of("pl", "test.shared", "shared pl_pl"),
+				Arguments.of("en_gb", "test.shared", "shared english"),
+				Arguments.of("en_au", "test.shared", "shared english"),
+				Arguments.of("en", "test.shared", "shared english"),
+				Arguments.of("en_pt", "test.shared", "shared pirate"),
+				Arguments.of("zh_tw", "test.shared", "shared zh_tw"),
+				Arguments.of("zh_hk", "test.shared", "shared zh_tw"),
+				Arguments.of("zh_mo", "test.shared", "shared zh_tw"),
+				Arguments.of("zh_hant", "test.shared", "shared zh_tw"),
+				Arguments.of("zh_cn", "test.shared", "shared zh_cn"),
+				Arguments.of("zh_sg", "test.shared", "shared zh_cn"),
+				Arguments.of("zh_hans", "test.shared", "shared zh_cn"),
+				Arguments.of("zh", "test.shared", "shared zh_cn"),
+				Arguments.of("xx_yy", "test.onlyEnglish", "only english"),
+				Arguments.of("xx_zz", "test.onlyEnglish", "only english"),
+				Arguments.of("xx_zz", "test.neverTranslated", "test.neverTranslated"),
 				Arguments.of("zz_zz", "test.onlyEnglish", "only english"));
 	}
 
@@ -103,10 +116,13 @@ class L10nTest {
 
 	private static final Pattern KEY_IN_SOURCE = Pattern.compile("\"(automodpack\\.[A-Za-z0-9_.]+)\"");
 
-	private static final Pattern OUR_KEY_TO_VANILLA_TRANSLATION = Pattern.compile("VersionedText\\.translatable\\([^)\"]*\"(automodpack\\.[A-Za-z0-9_.]+)\"");
+	private static final Pattern OUR_KEY_TO_VANILLA_TRANSLATION = Pattern
+			.compile("VersionedText\\.translatable\\([^)\"]*\"(automodpack\\.[A-Za-z0-9_.]+)\"");
 
-	private static final Set<String> NOT_LANG_KEYS = Set.of("automodpack.autotest.amVersion", "automodpack.autotest.fastTimers", "automodpack.autotest.gamedir", "automodpack.autotest.port",
-			"automodpack.autotest.render", "automodpack.autotest.token", "automodpack.autotest.wireContract", "automodpack.data.root");
+	private static final Set<String> NOT_LANG_KEYS = Set.of(
+			"automodpack.autotest.amVersion", "automodpack.autotest.fastTimers", "automodpack.autotest.gamedir",
+			"automodpack.autotest.port", "automodpack.autotest.render", "automodpack.autotest.token",
+			"automodpack.autotest.wireContract", "automodpack.data.root");
 
 	@Test
 	void everyBundledLocaleMirrorsTheEnglishKeysAndPlaceholderArity() throws IOException {
@@ -136,8 +152,11 @@ class L10nTest {
 				for (String base : pluralBases) {
 					allowed.add(base + ".few");
 					allowed.add(base + ".many");
-					assertTrue(values.containsKey(base + ".few"), () -> language + " is missing the few form of " + base);
-					assertTrue(values.containsKey(base + ".many"), () -> language + " is missing the many form of " + base);
+					assertTrue(
+							values.containsKey(base + ".few"), () -> language + " is missing the few form of " + base);
+					assertTrue(
+							values.containsKey(base + ".many"),
+							() -> language + " is missing the many form of " + base);
 				}
 			}
 			Set<String> unexpected = new TreeSet<>(values.keySet());
@@ -150,18 +169,25 @@ class L10nTest {
 				assertNotNull(englishValue, () -> language + " key " + key + " has no en_us arity source");
 				int used = placeholderIndex(entry.getValue());
 				int allowedArguments = placeholderIndex(englishValue);
-				assertTrue(used <= allowedArguments,
-						() -> language + " key " + key + " uses argument " + used + " but en_us supplies " + allowedArguments + ": " + entry.getValue());
+				assertTrue(
+						used <= allowedArguments, () -> language + " key " + key + " uses argument " + used
+								+ " but en_us supplies " + allowedArguments + ": " + entry.getValue());
 			}
 		}
 
 		for (Map.Entry<String, Map<String, String>> locale : locales.entrySet()) {
 			for (Map.Entry<String, String> entry : locale.getValue().entrySet()) {
 				String key = entry.getKey();
-				if (!key.startsWith("automodpack.selection.conflictTurnedOff.") && !key.startsWith("automodpack.selection.cascadeTurnedOff.")) continue;
+				if (!key.startsWith("automodpack.selection.conflictTurnedOff.")
+						&& !key.startsWith("automodpack.selection.cascadeTurnedOff."))
+					continue;
 				String value = entry.getValue();
-				assertTrue(value.contains("%2$s"), () -> locale.getKey() + " " + key + " must reference the group names with %2$s: " + value);
-				assertFalse(value.contains("%s"), () -> locale.getKey() + " " + key + " still renders the count with a bare %s: " + value);
+				assertTrue(
+						value.contains("%2$s"),
+						() -> locale.getKey() + " " + key + " must reference the group names with %2$s: " + value);
+				assertFalse(
+						value.contains("%s"),
+						() -> locale.getKey() + " " + key + " still renders the count with a bare %s: " + value);
 			}
 		}
 	}
@@ -171,9 +197,16 @@ class L10nTest {
 		Path root = repoRoot();
 		Assumptions.assumeTrue(root != null, "run from the checkout root");
 		Map<String, String> english = englishKeys(root);
-		List<String> unresolved = keysInSources(root).stream().filter(key -> !NOT_LANG_KEYS.contains(key))
-				.filter(key -> !english.containsKey(key) && english.keySet().stream().noneMatch(existing -> existing.startsWith(key.endsWith(".") ? key : key + "."))).toList();
-		assertTrue(unresolved.isEmpty(), () -> "Keys used in code but missing from en_us.json (every locale renders these raw): " + unresolved);
+		List<String> unresolved = keysInSources(root).stream()
+				.filter(key -> !NOT_LANG_KEYS.contains(key))
+				.filter(
+						key -> !english.containsKey(key) && english.keySet()
+								.stream()
+								.noneMatch(existing -> existing.startsWith(key.endsWith(".") ? key : key + ".")))
+				.toList();
+		assertTrue(
+				unresolved.isEmpty(),
+				() -> "Keys used in code but missing from en_us.json (every locale renders these raw): " + unresolved);
 	}
 
 	@Test
@@ -185,18 +218,25 @@ class L10nTest {
 			Path tree = root.resolve(module);
 			if (!Files.isDirectory(tree)) continue;
 			try (Stream<Path> files = Files.walk(tree)) {
-				for (Path path : files.filter(file -> file.getFileName().toString().endsWith(".java") && underSources(file)).toList()) {
-					Matcher matcher = OUR_KEY_TO_VANILLA_TRANSLATION.matcher(Files.readString(path, StandardCharsets.UTF_8));
+				for (Path path : files
+						.filter(file -> file.getFileName().toString().endsWith(".java") && underSources(file))
+						.toList()) {
+					Matcher matcher = OUR_KEY_TO_VANILLA_TRANSLATION
+							.matcher(Files.readString(path, StandardCharsets.UTF_8));
 					while (matcher.find()) sites.add(path.getFileName() + ": " + matcher.group(1));
 				}
 			}
 		}
-		assertTrue(sites.isEmpty(), () -> "Call sites passing automodpack.* keys to vanilla translatable (renders as the raw key): " + sites);
+		assertTrue(
+				sites.isEmpty(),
+				() -> "Call sites passing automodpack.* keys to vanilla translatable (renders as the raw key): "
+						+ sites);
 	}
 
 	private static Path repoRoot() {
 		Path root = Path.of("").toAbsolutePath();
-		while (root != null && !Files.isRegularFile(root.resolve(LANG_DIRECTORY).resolve("en_us.json"))) root = root.getParent();
+		while (root != null && !Files.isRegularFile(root.resolve(LANG_DIRECTORY).resolve("en_us.json")))
+			root = root.getParent();
 		return root;
 	}
 
@@ -206,7 +246,8 @@ class L10nTest {
 
 	private static Map<String, String> langEntries(Path file) throws IOException {
 		try (InputStream input = Files.newInputStream(file)) {
-			JsonObject json = JsonParser.parseReader(new InputStreamReader(input, StandardCharsets.UTF_8)).getAsJsonObject();
+			JsonObject json = JsonParser.parseReader(new InputStreamReader(input, StandardCharsets.UTF_8))
+					.getAsJsonObject();
 			Map<String, String> keys = new HashMap<>();
 			for (var entry : json.entrySet()) keys.put(entry.getKey(), entry.getValue().getAsString());
 			return keys;
@@ -251,7 +292,9 @@ class L10nTest {
 			Path tree = root.resolve(module);
 			if (!Files.isDirectory(tree)) continue;
 			try (Stream<Path> files = Files.walk(tree)) {
-				for (Path path : files.filter(file -> file.getFileName().toString().endsWith(".java") && underSources(file)).toList()) {
+				for (Path path : files
+						.filter(file -> file.getFileName().toString().endsWith(".java") && underSources(file))
+						.toList()) {
 					Matcher matcher = KEY_IN_SOURCE.matcher(Files.readString(path, StandardCharsets.UTF_8));
 					while (matcher.find()) if (!keys.contains(matcher.group(1))) keys.add(matcher.group(1));
 				}
@@ -262,6 +305,7 @@ class L10nTest {
 
 	private static boolean underSources(Path path) {
 		String normalized = path.toString().replace('\\', '/');
-		return normalized.contains("/src/main/java/") && !normalized.contains("/build/") && !normalized.contains("/versions/");
+		return normalized.contains("/src/main/java/") && !normalized.contains("/build/")
+				&& !normalized.contains("/versions/");
 	}
 }

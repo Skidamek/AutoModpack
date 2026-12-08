@@ -16,19 +16,41 @@ public abstract class ListControlButton extends VersionedControl {
 	}
 
 	/** Creates a compact neutral-glass pill button with centered label text. */
-	public static ListControlButton label(Font font, int x, int y, int width, int height, Component message, OnPress onPress) {
+	public static ListControlButton label(
+			Font font,
+			int x,
+			int y,
+			int width,
+			int height,
+			Component message,
+			OnPress onPress) {
 		return new ListControlButton(x, y, width, height, message, onPress) {
 			@Override
-			protected void drawContent(VersionedMatrices matrices, int left, int top, int width, int height, boolean highlighted) {
-				int color = !this.active ? ListChrome.TEXT_MUTED : highlighted ? TextColors.WHITE : ListChrome.TEXT_READONLY_TITLE;
+			protected void drawContent(
+					VersionedMatrices matrices,
+					int left,
+					int top,
+					int width,
+					int height,
+					boolean highlighted) {
+				int color = !this.active ? ListChrome.TEXT_MUTED
+						: highlighted ? TextColors.WHITE
+						: ListChrome.TEXT_READONLY_TITLE;
 				int textY = top + (height - font.lineHeight) / 2;
-				VersionedScreen.drawCenteredTextWithShadow(matrices, font, getMessage().copy(), left + width / 2, textY, color);
+				VersionedScreen.drawCenteredTextWithShadow(
+						matrices, font, getMessage().copy(), left + width / 2, textY, color);
 			}
 		};
 	}
 
 	/** Draws the control's content over the glass. */
-	protected abstract void drawContent(VersionedMatrices matrices, int left, int top, int width, int height, boolean highlighted);
+	protected abstract void drawContent(
+			VersionedMatrices matrices,
+			int left,
+			int top,
+			int width,
+			int height,
+			boolean highlighted);
 
 	@Override
 	protected void renderControl(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {

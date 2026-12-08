@@ -36,7 +36,9 @@ public class ModpackLoader implements ModpackLoaderService {
 		Path activeModsDirectory = request.activeModsDirectory();
 
 		try {
-			LOGGER.info("Discovering mods from {}", activeModsDirectory.getParent().getFileName() + "/" + activeModsDirectory.getFileName());
+			LOGGER.info(
+					"Discovering mods from {}",
+					activeModsDirectory.getParent().getFileName() + "/" + activeModsDirectory.getFileName());
 
 			List<ModCandidateImpl> discovered = (List<ModCandidateImpl>) discoverMods(activeModsDirectory);
 			Set<String> loadedIds = loadedModIds();
@@ -82,10 +84,14 @@ public class ModpackLoader implements ModpackLoaderService {
 		}
 	};
 
-	private Collection<ModCandidateImpl> discoverMods(Path modsDirectory) throws ModResolutionException, IllegalAccessException {
-		ModDiscoverer discoverer = new ModDiscoverer(new VersionOverrides(), new DependencyOverrides(FabricLoaderImpl.INSTANCE.getConfigDir()));
+	private Collection<ModCandidateImpl> discoverMods(Path modsDirectory)
+			throws ModResolutionException, IllegalAccessException {
+		ModDiscoverer discoverer = new ModDiscoverer(
+				new VersionOverrides(), new DependencyOverrides(FabricLoaderImpl.INSTANCE.getConfigDir()));
 
-		List<?> candidateFinders = List.of(new ModContainerModCandidateFinder((List<ModContainer>) FabricLoaderMods.getAllMods().stream().toList()),
+		List<?> candidateFinders = List.of(
+				new ModContainerModCandidateFinder(
+						(List<ModContainer>) FabricLoaderMods.getAllMods().stream().toList()),
 				new DirectoryModCandidateFinder(modsDirectory, FabricLoaderImpl.INSTANCE.isDevelopmentEnvironment()));
 
 		FIELD_CANDIDATE_FINDERS.set(discoverer, candidateFinders);
@@ -93,8 +99,10 @@ public class ModpackLoader implements ModpackLoaderService {
 		return discoverer.discoverMods(FabricLoaderImpl.INSTANCE, envDisabledMods);
 	}
 
-	private Collection<ModCandidateImpl> resolveMods(Collection<ModCandidateImpl> modCandidates, Set<String> loadedIds) throws ModResolutionException {
-		var candidates = ModResolver.resolve(modCandidates, FabricLoaderImpl.INSTANCE.getEnvironmentType(), envDisabledMods);
+	private Collection<ModCandidateImpl> resolveMods(Collection<ModCandidateImpl> modCandidates, Set<String> loadedIds)
+			throws ModResolutionException {
+		var candidates = ModResolver
+				.resolve(modCandidates, FabricLoaderImpl.INSTANCE.getEnvironmentType(), envDisabledMods);
 		candidates.removeIf(it -> loadedIds.contains(it.getId()));
 		// FabricLoaderImpl.dumpModList sizes its nest-depth array to candidates.size(), so every reachable nested child must remain in candidates.
 		Set<ModCandidateImpl> kept = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -123,7 +131,10 @@ public class ModpackLoader implements ModpackLoaderService {
 	 * instance already provides, so without this line a jar that the player's own copy displaced would look like it was
 	 * simply absent from the pack.
 	 */
-	private static void logLiveCopiesThatWon(Collection<ModCandidateImpl> discovered, Collection<ModCandidateImpl> kept, Set<String> loadedIds) {
+	private static void logLiveCopiesThatWon(
+			Collection<ModCandidateImpl> discovered,
+			Collection<ModCandidateImpl> kept,
+			Set<String> loadedIds) {
 		Set<ModCandidateImpl> candidates = Collections.newSetFromMap(new IdentityHashMap<>());
 		candidates.addAll(kept);
 		for (ModCandidateImpl candidate : discovered) {
@@ -131,8 +142,9 @@ public class ModpackLoader implements ModpackLoaderService {
 			Set<String> colliding = new TreeSet<>(ACCESSOR.ids(candidate));
 			colliding.retainAll(loadedIds);
 			if (colliding.isEmpty()) continue;
-			LOGGER.warn("Not loading {} ({}) from the active projection because the instance's own mods folder already provides {}; the live copy stays", candidate.getId(),
-					candidate.getLocalPath(), colliding);
+			LOGGER.warn(
+					"Not loading {} ({}) from the active projection because the instance's own mods folder already provides {}; the live copy stays",
+					candidate.getId(), candidate.getLocalPath(), colliding);
 		}
 	}
 
@@ -172,11 +184,13 @@ public class ModpackLoader implements ModpackLoaderService {
 			Path cacheDir = FabricLoaderImpl.INSTANCE.getGameDir().resolve(FabricLoaderImpl.CACHE_DIR_NAME);
 			Path processedModsDir = cacheDir.resolve("processedMods");
 
-			if (remap && FabricLoaderImpl.INSTANCE.isDevelopmentEnvironment() && System.getProperty(SystemProperties.REMAP_CLASSPATH_FILE) != null) {
+			if (remap && FabricLoaderImpl.INSTANCE.isDevelopmentEnvironment()
+					&& System.getProperty(SystemProperties.REMAP_CLASSPATH_FILE) != null) {
 				RuntimeModRemapper.remap(Collections.singleton(candidate), cacheDir.resolve("tmp"), processedModsDir);
 			}
 
-			if (!candidate.hasPath() && !candidate.isBuiltin()) candidate.setPaths(Collections.singletonList(candidate.copyToDir(processedModsDir, false)));
+			if (!candidate.hasPath() && !candidate.isBuiltin())
+				candidate.setPaths(Collections.singletonList(candidate.copyToDir(processedModsDir, false)));
 		} catch (Exception e) {
 			FabricGuiEntry.displayCriticalError(e, true);
 		}
@@ -194,16 +208,19 @@ public class ModpackLoader implements ModpackLoaderService {
 			for (var entry : definitions.entrySet()) {
 
 				if (!candidate.getId().equals(AutoModpack.ID) && adapterMap.containsKey(entry.getKey())) {
-					FabricGuiEntry.displayCriticalError(new IllegalArgumentException("Duplicate language adapter ID: " + entry.getKey()), true);
+					FabricGuiEntry.displayCriticalError(
+							new IllegalArgumentException("Duplicate language adapter ID: " + entry.getKey()), true);
 					continue;
 				}
 
 				try {
-					Class<?> adapterClass = Class.forName(entry.getValue(), true, FabricLauncherBase.getLauncher().getTargetClassLoader());
+					Class<?> adapterClass = Class
+							.forName(entry.getValue(), true, FabricLauncherBase.getLauncher().getTargetClassLoader());
 					LanguageAdapter adapter = (LanguageAdapter) adapterClass.getConstructor().newInstance();
 					adapterMap.put(entry.getKey(), adapter);
 				} catch (Exception e) {
-					FabricGuiEntry.displayCriticalError(new RuntimeException("Error setting up language adapter for " + entry.getKey(), e), true);
+					FabricGuiEntry.displayCriticalError(
+							new RuntimeException("Error setting up language adapter for " + entry.getKey(), e), true);
 				}
 			}
 		}

@@ -16,10 +16,13 @@ class HttpStatusExceptionTest {
 	private record StatusCase(int status, boolean rangeSent, Verdict verdict) {}
 
 	static Stream<StatusCase> statusRows() {
-		return Stream.of(new StatusCase(401, false, Verdict.UNAUTHORIZED), new StatusCase(401, true, Verdict.UNAUTHORIZED), new StatusCase(404, false, Verdict.MISSING),
-				new StatusCase(410, true, Verdict.MISSING), new StatusCase(416, true, Verdict.STALE_RANGE), new StatusCase(416, false, Verdict.TRANSIENT),
-				new StatusCase(429, false, Verdict.THROTTLED), new StatusCase(503, true, Verdict.THROTTLED), new StatusCase(500, false, Verdict.TRANSIENT),
-				new StatusCase(403, true, Verdict.TRANSIENT), new StatusCase(302, false, Verdict.TRANSIENT));
+		return Stream.of(
+				new StatusCase(401, false, Verdict.UNAUTHORIZED), new StatusCase(401, true, Verdict.UNAUTHORIZED),
+				new StatusCase(404, false, Verdict.MISSING), new StatusCase(410, true, Verdict.MISSING),
+				new StatusCase(416, true, Verdict.STALE_RANGE), new StatusCase(416, false, Verdict.TRANSIENT),
+				new StatusCase(429, false, Verdict.THROTTLED), new StatusCase(503, true, Verdict.THROTTLED),
+				new StatusCase(500, false, Verdict.TRANSIENT), new StatusCase(403, true, Verdict.TRANSIENT),
+				new StatusCase(302, false, Verdict.TRANSIENT));
 	}
 
 	@ParameterizedTest(name = "{0} ranged={1} is {2}")
@@ -37,7 +40,8 @@ class HttpStatusExceptionTest {
 	@Test
 	void finalVerdictsAreExactlyTheSourcesOwnAnswers() {
 		for (Verdict verdict : Verdict.values()) {
-			boolean expected = verdict == Verdict.MISSING || verdict == Verdict.UNAUTHORIZED || verdict == Verdict.STALE_RANGE;
+			boolean expected = verdict == Verdict.MISSING || verdict == Verdict.UNAUTHORIZED
+					|| verdict == Verdict.STALE_RANGE;
 			assertEquals(expected, verdict.finalForSource(), verdict.name());
 		}
 	}

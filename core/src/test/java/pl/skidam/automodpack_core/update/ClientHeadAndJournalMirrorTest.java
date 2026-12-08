@@ -41,7 +41,8 @@ class ClientHeadAndJournalMirrorTest {
 		Path fetched = fetchedHead(storage, "first-pack");
 		assertFalse(Files.exists(storage.historyHeadFile(FIRST_PACK).getParent()));
 		mirror.replaceHeadFrom(fetched);
-		assertEquals(headJson("first-pack"), Files.readString(storage.historyHeadFile(FIRST_PACK), StandardCharsets.UTF_8));
+		assertEquals(
+				headJson("first-pack"), Files.readString(storage.historyHeadFile(FIRST_PACK), StandardCharsets.UTF_8));
 		assertFalse(Files.exists(fetched));
 	}
 
@@ -91,7 +92,9 @@ class ClientHeadAndJournalMirrorTest {
 		Path journal = storage.historyJournalFile(FIRST_PACK);
 		assertFalse(Files.exists(journal));
 		try (var siblings = Files.list(journal.getParent())) {
-			assertTrue(siblings.anyMatch(path -> path.getFileName().toString().contains(DurableFiles.CORRUPT_ASIDE_MARKER)));
+			assertTrue(
+					siblings.anyMatch(
+							path -> path.getFileName().toString().contains(DurableFiles.CORRUPT_ASIDE_MARKER)));
 		}
 	}
 
@@ -115,8 +118,12 @@ class ClientHeadAndJournalMirrorTest {
 		String older = sha1("older-content");
 		mirror.replaceJournalFrom(FIRST_PACK, fetchedJournal(storage, firstHead, older));
 		Path journal = storage.historyJournalFile(FIRST_PACK);
-		BasicFileAttributes before = Files.getFileAttributeView(journal, BasicFileAttributeView.class, LinkOption.NOFOLLOW_LINKS).readAttributes();
-		Assumptions.assumeTrue(before.fileKey() != null, "This filesystem reports no file key; the Windows fallback keys on size and modification time");
+		BasicFileAttributes before = Files
+				.getFileAttributeView(journal, BasicFileAttributeView.class, LinkOption.NOFOLLOW_LINKS)
+				.readAttributes();
+		Assumptions.assumeTrue(
+				before.fileKey() != null,
+				"This filesystem reports no file key; the Windows fallback keys on size and modification time");
 		assertEquals(firstHead, mirror.lastJournalToken(FIRST_PACK).orElseThrow());
 
 		Path replacement = fetchedJournal(storage, secondHead, older);
@@ -125,7 +132,9 @@ class ClientHeadAndJournalMirrorTest {
 		Files.move(replacement, journal, StandardCopyOption.REPLACE_EXISTING);
 		assertEquals(before.lastModifiedTime(), Files.getLastModifiedTime(journal));
 
-		assertEquals(secondHead, mirror.lastJournalToken(FIRST_PACK).orElseThrow(), "a replaced mirror with the old size and modification time must be parsed again");
+		assertEquals(
+				secondHead, mirror.lastJournalToken(FIRST_PACK).orElseThrow(),
+				"a replaced mirror with the old size and modification time must be parsed again");
 	}
 
 	private ClientStorage storage() throws Exception {
@@ -134,7 +143,9 @@ class ClientHeadAndJournalMirrorTest {
 
 	private Path fetchedHead(ClientStorage storage, String contentTokenSeed) throws IOException {
 		Files.createDirectories(storage.modsDirectory());
-		return Files.writeString(storage.modsDirectory().resolve("fetched-head.json"), headJson(contentTokenSeed), StandardCharsets.UTF_8);
+		return Files.writeString(
+				storage.modsDirectory().resolve("fetched-head.json"), headJson(contentTokenSeed),
+				StandardCharsets.UTF_8);
 	}
 
 	private static String headJson(String contentTokenSeed) {
@@ -151,10 +162,14 @@ class ClientHeadAndJournalMirrorTest {
 	private static Path fetchedJournal(ClientStorage storage, String headToken, String olderToken) throws IOException {
 		Path file = Files.createTempFile(storage.gameDirectory(), "fetched-journal-", ".jsonl");
 		Journal journal = Journal.open(file);
-		journal.append(new JournalEntry(1, olderToken, sha1("policy-one"), TestPacks.CREATED, "First", JournalEntry.NO_RESTORE,
-				List.of(new JournalEntry.Change("mods/test.jar", null, 0, olderToken, 1))));
-		journal.append(new JournalEntry(2, headToken, sha1("policy-two"), TestPacks.CREATED, "Second", JournalEntry.NO_RESTORE,
-				List.of(new JournalEntry.Change("mods/test.jar", olderToken, 1, headToken, 1))));
+		journal.append(
+				new JournalEntry(
+						1, olderToken, sha1("policy-one"), TestPacks.CREATED, "First", JournalEntry.NO_RESTORE,
+						List.of(new JournalEntry.Change("mods/test.jar", null, 0, olderToken, 1))));
+		journal.append(
+				new JournalEntry(
+						2, headToken, sha1("policy-two"), TestPacks.CREATED, "Second", JournalEntry.NO_RESTORE,
+						List.of(new JournalEntry.Change("mods/test.jar", olderToken, 1, headToken, 1))));
 		return file;
 	}
 }

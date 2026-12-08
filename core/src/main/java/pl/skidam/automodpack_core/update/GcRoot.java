@@ -19,12 +19,8 @@ import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance.ExpectedSizes;
 interface GcRoot {
 	/** The one fixed list of durable owners that keep object store bytes reachable; a new durable document joins by adding one entry here. */
 	List<Function<ClientStorage, GcRoot>> OWNERS = List.of(
-			ClientGenerationStore::root,
-			ClientStateJournal::root,
-			ClientStateJournal::evidenceRoot,
-			ClientOverlaySnapshot::root,
-			UpdateJournal::root,
-			StagedProjection::root);
+			ClientGenerationStore::root, ClientStateJournal::root, ClientStateJournal::evidenceRoot,
+			ClientOverlaySnapshot::root, UpdateJournal::root, StagedProjection::root);
 
 	/** Instantiates every root against one store; the owner list above is the only place collection learns owners. */
 	static List<GcRoot> of(ClientStorage storage) {

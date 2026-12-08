@@ -46,13 +46,15 @@ class StorageSafetyTest {
 	@Test
 	void nestedSameThreadLockOnOneFileReentersInsteadOfOverlapping() throws IOException {
 		Path lockFile = temporaryDirectory.resolve("nested.lock");
-		String result = FileLocks.withLock(lockFile, () -> FileLocks.withLock(lockFile, LinkOption.NOFOLLOW_LINKS, () -> "inner"));
+		String result = FileLocks
+				.withLock(lockFile, () -> FileLocks.withLock(lockFile, LinkOption.NOFOLLOW_LINKS, () -> "inner"));
 		assertEquals("inner", result);
 	}
 
 	@Test
 	void storeObjectOverwritesASameSizeBitFlipAtTheContentAddress() throws Exception {
-		ClientStorage storage = TestDataRoot.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
+		ClientStorage storage = TestDataRoot
+				.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
 		byte[] bytes = "policy-document".getBytes(StandardCharsets.UTF_8);
 		String sha1 = HashUtils.sha1(bytes);
 		ClientObjectStore.storeObject(storage, sha1, bytes);
@@ -96,7 +98,9 @@ class StorageSafetyTest {
 		}, "storage-safety-reader");
 		observer.start();
 		try {
-			assertTrue(started.await(10, TimeUnit.SECONDS), "the observer must have read the cache before the reloads begin");
+			assertTrue(
+					started.await(10, TimeUnit.SECONDS),
+					"the observer must have read the cache before the reloads begin");
 			long baseMillis = System.currentTimeMillis() + 60_000L;
 			for (int round = 0; round < 20; round++) {
 				// An outside writer moved the file; the same-size-plus-new-mtime stamp is what the reload compares.
@@ -114,11 +118,12 @@ class StorageSafetyTest {
 
 	@Test
 	void mutatingOneReadActiveStateCannotCorruptTheCachedPointer() throws Exception {
-		ClientStorage storage = TestDataRoot.open(temporaryDirectory.resolve("copy-game"), temporaryDirectory.resolve("copy-data"));
+		ClientStorage storage = TestDataRoot
+				.open(temporaryDirectory.resolve("copy-game"), temporaryDirectory.resolve("copy-data"));
 		String modpackId = "abc1234";
 		byte[] content = "core-file".getBytes(StandardCharsets.UTF_8);
-		ModpackJsons.CompleteModpackContentFields.GroupFileFields file = new ModpackJsons.CompleteModpackContentFields.GroupFileFields(String.valueOf(content.length), false,
-				HashUtils.sha1(content), null);
+		ModpackJsons.CompleteModpackContentFields.GroupFileFields file = new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+				String.valueOf(content.length), false, HashUtils.sha1(content), null);
 		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 		group.name = "Core";
 		group.selection = GroupSelectionMode.REQUIRED;

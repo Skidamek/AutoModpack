@@ -36,20 +36,23 @@ public final class PlatformReferences {
 		Objects.requireNonNull(changes, "change set");
 		Objects.requireNonNull(cache, "platform cache");
 		Set<String> hashes = new LinkedHashSet<>();
-		for (ChangeSet.Change change : changes.changes())
-			for (ChangeSet.Occurrence occurrence : change.occurrences()) {
-				if (occurrence.beforeHash() != null) hashes.add(occurrence.beforeHash());
-				if (occurrence.afterHash() != null) hashes.add(occurrence.afterHash());
-			}
+		for (ChangeSet.Change change : changes.changes()) for (ChangeSet.Occurrence occurrence : change.occurrences()) {
+			if (occurrence.beforeHash() != null) hashes.add(occurrence.beforeHash());
+			if (occurrence.afterHash() != null) hashes.add(occurrence.afterHash());
+		}
 		if (hashes.isEmpty()) return changes;
 		Map<String, List<Page>> pagesBySha1 = cachedPagesBySha1(cache, hashes);
 		if (pagesBySha1.isEmpty()) return changes;
 		Map<String, List<String>> referencesByPath = new LinkedHashMap<>();
 		for (ChangeSet.Change change : changes.changes()) {
-			boolean writesAfterState = change.occurrences().stream().anyMatch(occurrence -> occurrence.afterHash() != null);
+			boolean writesAfterState = change.occurrences()
+					.stream()
+					.anyMatch(occurrence -> occurrence.afterHash() != null);
 			Set<String> references = new LinkedHashSet<>();
 			for (ChangeSet.Occurrence occurrence : change.occurrences()) {
-				addPages(references, pagesBySha1.get(writesAfterState ? occurrence.afterHash() : occurrence.beforeHash()));
+				addPages(
+						references,
+						pagesBySha1.get(writesAfterState ? occurrence.afterHash() : occurrence.beforeHash()));
 			}
 			if (!references.isEmpty()) referencesByPath.put(change.logicalPath(), List.copyOf(references));
 		}
@@ -75,8 +78,10 @@ public final class PlatformReferences {
 	private static List<Page> pagesOf(PlatformCache.Record record) {
 		if (record == null) return List.of();
 		List<Page> pages = new ArrayList<>();
-		if (record.modrinth() != null && isPresent(record.modrinth().mainPageUrl())) pages.add(new Page("modrinth", record.modrinth().mainPageUrl()));
-		if (record.curseforge() != null && isPresent(record.curseforge().projectPageUrl()) && !CurseForgeAPI.isPlaceholderProjectPage(record.curseforge().projectPageUrl()))
+		if (record.modrinth() != null && isPresent(record.modrinth().mainPageUrl()))
+			pages.add(new Page("modrinth", record.modrinth().mainPageUrl()));
+		if (record.curseforge() != null && isPresent(record.curseforge().projectPageUrl())
+				&& !CurseForgeAPI.isPlaceholderProjectPage(record.curseforge().projectPageUrl()))
 			pages.add(new Page("curseforge", record.curseforge().projectPageUrl()));
 		return List.copyOf(pages);
 	}

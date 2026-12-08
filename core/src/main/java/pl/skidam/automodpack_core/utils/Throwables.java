@@ -18,7 +18,8 @@ public final class Throwables {
 
 	public static Throwable unwrap(Throwable throwable) {
 		Throwable current = throwable;
-		while ((current instanceof CompletionException || current instanceof ExecutionException) && current.getCause() != null) {
+		while ((current instanceof CompletionException || current instanceof ExecutionException)
+				&& current.getCause() != null) {
 			current = current.getCause();
 		}
 		return current;
@@ -26,6 +27,7 @@ public final class Throwables {
 
 	/** The failure's own words when it has any; the class name is only the last resort. */
 	public static String detail(Throwable throwable) {
-		return throwable.getMessage() == null || throwable.getMessage().isBlank() ? throwable.getClass().getSimpleName() : throwable.getMessage();
+		return throwable.getMessage() == null || throwable.getMessage().isBlank() ? throwable.getClass().getSimpleName()
+				: throwable.getMessage();
 	}
 }

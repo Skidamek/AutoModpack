@@ -39,17 +39,21 @@ public class EarlyServiceBridgePlugin implements ILaunchPluginService {
 			Object launcher = ModuleClassLoaderAccess.launcherInstance();
 			if (launcher == null) {
 				if (!hosted) return;
-				throw new IllegalStateException("[AutoModpack] Could not inject the early-service bridge launch plugin; ModLauncher's launcher is unavailable");
+				throw new IllegalStateException(
+						"[AutoModpack] Could not inject the early-service bridge launch plugin; ModLauncher's launcher is unavailable");
 			}
 			Object pluginHandler = ModuleClassLoaderAccess.readField(launcher, "launchPlugins");
 			if (pluginHandler == null) {
 				if (!hosted) return;
-				throw new IllegalStateException("[AutoModpack] Could not inject the early-service bridge launch plugin; ModLauncher's launch plugin handler is unavailable");
+				throw new IllegalStateException(
+						"[AutoModpack] Could not inject the early-service bridge launch plugin; ModLauncher's launch plugin handler is unavailable");
 			}
-			Map<String, Object> plugins = (Map<String, Object>) ModuleClassLoaderAccess.readField(pluginHandler, "plugins");
+			Map<String, Object> plugins = (Map<String, Object>) ModuleClassLoaderAccess
+					.readField(pluginHandler, "plugins");
 			if (plugins == null) {
 				if (!hosted) return;
-				throw new IllegalStateException("[AutoModpack] Could not inject the early-service bridge launch plugin; ModLauncher's launch plugin map is unavailable");
+				throw new IllegalStateException(
+						"[AutoModpack] Could not inject the early-service bridge launch plugin; ModLauncher's launch plugin map is unavailable");
 			}
 			if (plugins instanceof PriorityPluginMap ordered) {
 				ordered.putIfAbsent(NAME, new EarlyServiceBridgePlugin());
@@ -63,10 +67,14 @@ public class EarlyServiceBridgePlugin implements ILaunchPluginService {
 					NAME);
 		} catch (Throwable t) {
 			if (!hosted) {
-				LOGGER.warn("[AutoModpack] Could not inject the early-service bridge launch plugin; in-place graphics-service mods may fail", t);
+				LOGGER.warn(
+						"[AutoModpack] Could not inject the early-service bridge launch plugin; in-place graphics-service mods may fail",
+						t);
 				return;
 			}
-			throw new IllegalStateException("[AutoModpack] Could not inject the early-service bridge launch plugin; in-place graphics-service mods may fail", t);
+			throw new IllegalStateException(
+					"[AutoModpack] Could not inject the early-service bridge launch plugin; in-place graphics-service mods may fail",
+					t);
 		}
 	}
 
@@ -109,7 +117,8 @@ public class EarlyServiceBridgePlugin implements ILaunchPluginService {
 			}
 			// Both bridge implementations guard themselves; an escape here must abort the launch
 			// instead of continuing with the bridge missing.
-			throw new IllegalStateException("[AutoModpack] GAME-layer bridge failed; in-place early-service mods may not resolve", t);
+			throw new IllegalStateException(
+					"[AutoModpack] GAME-layer bridge failed; in-place early-service mods may not resolve", t);
 		}
 	}
 }

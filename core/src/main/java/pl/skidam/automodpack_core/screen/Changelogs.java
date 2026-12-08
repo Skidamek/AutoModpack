@@ -21,7 +21,9 @@ public class Changelogs {
 	public Set<String> changedOrRemovedPaths() {
 		Set<String> paths = new LinkedHashSet<>();
 		for (ChangeSet.Change change : changeSet.changes())
-			if (change.kind() == ChangeSet.Kind.ADDED || change.kind() == ChangeSet.Kind.MODIFIED || change.kind() == ChangeSet.Kind.REMOVED) paths.add(change.logicalPath());
+			if (change.kind() == ChangeSet.Kind.ADDED || change.kind() == ChangeSet.Kind.MODIFIED
+					|| change.kind() == ChangeSet.Kind.REMOVED)
+				paths.add(change.logicalPath());
 		return paths;
 	}
 
@@ -68,7 +70,8 @@ public class Changelogs {
 
 	/** Args for one restart-reason lang key, empty when the key has no placeholders. */
 	public List<String> restartReasonArgs(String reason) {
-		if (!"MANUAL_VERSION_SWITCH".equals(reason) || requiredMcVersion.isBlank() || requiredLoader.isBlank()) return List.of();
+		if (!"MANUAL_VERSION_SWITCH".equals(reason) || requiredMcVersion.isBlank() || requiredLoader.isBlank())
+			return List.of();
 		return List.of(requiredMcVersion, requiredLoader);
 	}
 

@@ -8,8 +8,17 @@ import java.nio.file.Path;
  * Installed once by {@link Preload}; the facts never change afterwards, so a reader cannot observe a half-seeded
  * environment. Reading the facts before the install throws instead of returning null.
  */
-public record Environment(EnvironmentType side, ModPlatform platform, String loader, String mcVersion, String loaderVersion, String modVersion, boolean development, Path thisModJar,
-		boolean runsBeforeModsDiscovery, long preloadTime) {
+public record Environment(
+		EnvironmentType side,
+		ModPlatform platform,
+		String loader,
+		String mcVersion,
+		String loaderVersion,
+		String modVersion,
+		boolean development,
+		Path thisModJar,
+		boolean runsBeforeModsDiscovery,
+		long preloadTime) {
 	public static final String MOD_ID = "automodpack";
 
 	public enum Phase {
@@ -33,9 +42,19 @@ public record Environment(EnvironmentType side, ModPlatform platform, String loa
 	 * The composition root's one install. The side is nullable: a detached helper or a test runs without a loader and must
 	 * keep resolving data roots the way a loaderless process always has.
 	 */
-	public static void install(EnvironmentType side, ModPlatform platform, String loader, String mcVersion, String loaderVersion, String modVersion, boolean development, Path thisModJar,
+	public static void install(
+			EnvironmentType side,
+			ModPlatform platform,
+			String loader,
+			String mcVersion,
+			String loaderVersion,
+			String modVersion,
+			boolean development,
+			Path thisModJar,
 			boolean runsBeforeModsDiscovery) {
-		current = new Environment(side, platform, loader, mcVersion, loaderVersion, modVersion, development, thisModJar, runsBeforeModsDiscovery, System.currentTimeMillis());
+		current = new Environment(
+				side, platform, loader, mcVersion, loaderVersion, modVersion, development, thisModJar,
+				runsBeforeModsDiscovery, System.currentTimeMillis());
 	}
 
 	/** Test-only sibling of {@link #install}: restores the environment a test captured before it installed its own. */
@@ -55,7 +74,9 @@ public record Environment(EnvironmentType side, ModPlatform platform, String loa
 
 	public static Environment current() {
 		Environment environment = current;
-		if (environment == null) throw new IllegalStateException("The AutoModpack environment is not installed yet: Preload must run before anything reads the process environment");
+		if (environment == null)
+			throw new IllegalStateException(
+					"The AutoModpack environment is not installed yet: Preload must run before anything reads the process environment");
 		return environment;
 	}
 

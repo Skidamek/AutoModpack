@@ -37,7 +37,9 @@ class DurableFateTest {
 
 	@Test
 	void uniqueDeclarationHasNoSetAsideMethod() {
-		assertFalse(Arrays.stream(Durable.Unique.class.getDeclaredMethods()).anyMatch(method -> method.getName().equals("setAside")));
+		assertFalse(
+				Arrays.stream(Durable.Unique.class.getDeclaredMethods())
+						.anyMatch(method -> method.getName().equals("setAside")));
 		assertThrows(NoSuchMethodException.class, () -> Durable.Unique.class.getMethod("setAside"));
 	}
 
@@ -107,7 +109,8 @@ class DurableFateTest {
 	@EnumSource(Scenario.class)
 	void rebuildableSetsUnusableContentAsideAndReadsItAsEmpty(Scenario scenario) throws Exception {
 		Path path = temporaryDirectory.resolve("rebuildable.json");
-		Durable.Rebuildable<Document> document = Durable.rebuildable(path, Document.class, "Test rebuildable", Document::valid);
+		Durable.Rebuildable<Document> document = Durable
+				.rebuildable(path, Document.class, "Test rebuildable", Document::valid);
 		switch (scenario) {
 			case MISSING -> {
 				assertTrue(document.read().isEmpty());
@@ -172,8 +175,10 @@ class DurableFateTest {
 
 	@Test
 	void rebuildableUpdateReplacesCorruptContentWithTheDefault() throws Exception {
-		Path path = Files.writeString(temporaryDirectory.resolve("rebuild-update.json"), "{bad", StandardCharsets.UTF_8);
-		Durable.Rebuildable<Document> document = Durable.rebuildable(path, Document.class, "Test rebuild", Document::valid);
+		Path path = Files
+				.writeString(temporaryDirectory.resolve("rebuild-update.json"), "{bad", StandardCharsets.UTF_8);
+		Durable.Rebuildable<Document> document = Durable
+				.rebuildable(path, Document.class, "Test rebuild", Document::valid);
 		assertEquals(4, document.update(() -> Document.of(3), current -> {
 			current.value++;
 			return current;
@@ -187,7 +192,8 @@ class DurableFateTest {
 		Document value = Document.of(7);
 		value.note = "hello";
 		Path durable = temporaryDirectory.resolve("pretty-durable.json");
-		Durable.unique(durable, Document.class, "Test pretty", document -> document, Durable.Options.defaults()).write(value);
+		Durable.unique(durable, Document.class, "Test pretty", document -> document, Durable.Options.defaults())
+				.write(value);
 		String expected = """
 				{
 				  "value": 7,
@@ -201,7 +207,8 @@ class DurableFateTest {
 		Document value = Document.of(8);
 		value.note = "compact";
 		Path durable = temporaryDirectory.resolve("compact-durable.json");
-		Durable.rebuildable(durable, Document.class, "Test compact", document -> document, Durable.Options.compact()).write(value);
+		Durable.rebuildable(durable, Document.class, "Test compact", document -> document, Durable.Options.compact())
+				.write(value);
 		assertEquals("{\"value\":8,\"note\":\"compact\"}", Files.readString(durable, StandardCharsets.UTF_8));
 	}
 

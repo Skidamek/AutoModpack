@@ -44,7 +44,12 @@ import pl.skidam.automodpack_core.utils.Throwables;
 public final class CandidateTrustValidation {
 	private static final Logger LOGGER = LogManager.getLogger(CandidateTrustValidation.class);
 
-	public record Candidate(SSLSocket socket, CustomizableTrustManager trustManager, CustomizableTrustManager.SessionTrust sessionTrust, String originHost, String endpointHost,
+	public record Candidate(
+			SSLSocket socket,
+			CustomizableTrustManager trustManager,
+			CustomizableTrustManager.SessionTrust sessionTrust,
+			String originHost,
+			String endpointHost,
 			Function<X509Certificate, CompletableFuture<Boolean>> trustCallback) {}
 
 	private CandidateTrustValidation() {}
@@ -59,7 +64,8 @@ public final class CandidateTrustValidation {
 		}
 	}
 
-	public static SSLSocket wrapWithTls(Socket plainSocket, SSLContext context, String endpointHost, int endpointPort) throws IOException {
+	public static SSLSocket wrapWithTls(Socket plainSocket, SSLContext context, String endpointHost, int endpointPort)
+			throws IOException {
 		SSLSocketFactory factory = context.getSocketFactory();
 		SSLSocket sslSocket = (SSLSocket) factory.createSocket(plainSocket, endpointHost, endpointPort, true);
 		sslSocket.setEnabledProtocols(new String[]{TLS_PROTOCOL});
@@ -100,7 +106,8 @@ public final class CandidateTrustValidation {
 			if (!acceptable) {
 				candidate.socket().getSession().invalidate();
 				closeQuietly(candidate.socket());
-				return CompletableFuture.failedFuture(new IOException("Resumed a TLS session the trust ladder did not accept"));
+				return CompletableFuture
+						.failedFuture(new IOException("Resumed a TLS session the trust ladder did not accept"));
 			}
 			return CompletableFuture.completedFuture(null);
 		}
@@ -133,22 +140,28 @@ public final class CandidateTrustValidation {
 			if (current instanceof CertificateRevokedException) return reject(candidate, revokedByCa());
 		// No deferral failure means the CAs vouched; the SAN must cover the typed origin, and a CA revocation is final.
 		if (deferredFailure == null && leafCoversOrigin(certificate, candidate.originHost())) {
-			return LeafRevocation.check(certificate, peerChain(candidate), candidate.sessionTrust()::revoke).thenCompose(status -> switch (status) {
-				case GOOD -> {
-					try {
-						candidate.sessionTrust().accept(certificate);
-						LOGGER.info("Trusting the certificate from {} because its CA chain covers the origin {}", candidate.endpointHost(), candidate.originHost());
-						yield CompletableFuture.completedFuture(null);
-					} catch (CertificateException e) {
-						yield reject(candidate, new IOException("Cannot fingerprint the CA-signed certificate", e));
-					}
-				}
-				case REVOKED -> reject(candidate, revokedByCa());
-				case UNKNOWN -> {
-					LOGGER.warn("Cannot tell whether the CA revoked the certificate from {}; only a published record or the player can trust it", candidate.endpointHost());
-					yield recordOrPlayer(candidate, certificate);
-				}
-			});
+			return LeafRevocation.check(certificate, peerChain(candidate), candidate.sessionTrust()::revoke)
+					.thenCompose(status -> switch (status) {
+						case GOOD -> {
+							try {
+								candidate.sessionTrust().accept(certificate);
+								LOGGER.info(
+										"Trusting the certificate from {} because its CA chain covers the origin {}",
+										candidate.endpointHost(), candidate.originHost());
+								yield CompletableFuture.completedFuture(null);
+							} catch (CertificateException e) {
+								yield reject(
+										candidate, new IOException("Cannot fingerprint the CA-signed certificate", e));
+							}
+						}
+						case REVOKED -> reject(candidate, revokedByCa());
+						case UNKNOWN -> {
+							LOGGER.warn(
+									"Cannot tell whether the CA revoked the certificate from {}; only a published record or the player can trust it",
+									candidate.endpointHost());
+							yield recordOrPlayer(candidate, certificate);
+						}
+					});
 		}
 		return recordOrPlayer(candidate, certificate);
 	}
@@ -163,16 +176,23 @@ public final class CandidateTrustValidation {
 			if (result instanceof DnsPinResolver.Authoritative authoritative) {
 				try {
 					String fingerprint = getFingerprint(certificate);
-					if (!authoritative.fingerprint().equals(fingerprint)) return reject(candidate, candidate.sessionTrust().mismatch(certificate));
+					if (!authoritative.fingerprint().equals(fingerprint))
+						return reject(candidate, candidate.sessionTrust().mismatch(certificate));
 					candidate.sessionTrust().accept(certificate);
-					LOGGER.info("Trusting the certificate from {} because it matches the published DNSSEC fingerprint for {}", candidate.endpointHost(), candidate.originHost());
+					LOGGER.info(
+							"Trusting the certificate from {} because it matches the published DNSSEC fingerprint for {}",
+							candidate.endpointHost(), candidate.originHost());
 					return CompletableFuture.completedFuture(null);
 				} catch (CertificateException e) {
 					return reject(candidate, new IOException("Failed to validate the DNSSEC-pinned certificate", e));
 				}
 			}
 			if (result instanceof DnsPinResolver.Misconfigured misconfigured) {
-				return reject(candidate, new IOException("Invalid DNSSEC AutoModpack fingerprint for " + candidate.originHost() + ": " + misconfigured.reason()));
+				return reject(
+						candidate,
+						new IOException(
+								"Invalid DNSSEC AutoModpack fingerprint for " + candidate.originHost() + ": "
+										+ misconfigured.reason()));
 			}
 			return requestManualTrust(candidate, certificate);
 		});
@@ -191,7 +211,8 @@ public final class CandidateTrustValidation {
 			if (entry == null || entry.size() < 2 || !(entry.get(0) instanceof Integer nameType)) continue;
 			Object value = entry.get(1);
 			if (nameType == 2 && value instanceof String name && nameCoversOrigin(name, originHost)) return true;
-			if (nameType == 7 && value instanceof String address && addressCoversOrigin(address, originHost)) return true;
+			if (nameType == 7 && value instanceof String address && addressCoversOrigin(address, originHost))
+				return true;
 		}
 		return false;
 	}
@@ -250,7 +271,8 @@ public final class CandidateTrustValidation {
 			if (ipv4 == null) return null;
 			String beforeIpv4 = literal.substring(0, lastColon + 1);
 			boolean followsCompression = beforeIpv4.length() >= 2 && beforeIpv4.charAt(beforeIpv4.length() - 2) == ':';
-			if (!beforeIpv4.isEmpty() && beforeIpv4.endsWith(":") && !followsCompression) beforeIpv4 = beforeIpv4.substring(0, beforeIpv4.length() - 1);
+			if (!beforeIpv4.isEmpty() && beforeIpv4.endsWith(":") && !followsCompression)
+				beforeIpv4 = beforeIpv4.substring(0, beforeIpv4.length() - 1);
 			hexText = beforeIpv4;
 		}
 		if (hexText.isEmpty()) return null;
@@ -302,8 +324,7 @@ public final class CandidateTrustValidation {
 
 	private static boolean isHexGroup(String group) {
 		if (group.isEmpty() || group.length() > 4) return false;
-		for (int index = 0; index < group.length(); index++)
-			if (!isHexDigit(group.charAt(index))) return false;
+		for (int index = 0; index < group.length(); index++) if (!isHexDigit(group.charAt(index))) return false;
 		return true;
 	}
 
@@ -317,7 +338,8 @@ public final class CandidateTrustValidation {
 		String origin = originHost.toLowerCase(Locale.ROOT);
 		if (!san.startsWith("*.")) return san.equals(origin);
 		String remainder = san.substring(1); // ".example.com"
-		return origin.endsWith(remainder) && origin.indexOf('.') == origin.length() - remainder.length() && origin.length() > remainder.length();
+		return origin.endsWith(remainder) && origin.indexOf('.') == origin.length() - remainder.length()
+				&& origin.length() > remainder.length();
 	}
 
 	private static CompletableFuture<Void> requestManualTrust(Candidate candidate, X509Certificate certificate) {
@@ -337,13 +359,15 @@ public final class CandidateTrustValidation {
 			if (error != null) {
 				closeQuietly(candidate.socket());
 				Throwable cause = Throwables.unwrap(error);
-				if (cause instanceof CertificateTrustCancelledException cancelled) throw new CompletionException(cancelled);
+				if (cause instanceof CertificateTrustCancelledException cancelled)
+					throw new CompletionException(cancelled);
 				throw new CompletionException(new IOException("Certificate trust decision failed", cause));
 			}
 			if (!trusted) {
 				candidate.socket().getSession().invalidate();
 				closeQuietly(candidate.socket());
-				throw new CompletionException(new CertificateRejectedException(CertificateRejectedException.Reason.PLAYER));
+				throw new CompletionException(
+						new CertificateRejectedException(CertificateRejectedException.Reason.PLAYER));
 			}
 			try {
 				candidate.sessionTrust().accept(certificate);

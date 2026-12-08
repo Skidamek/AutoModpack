@@ -31,7 +31,12 @@ class JarUtilsTest {
 		byte[] inner = jar(Map.of("inner.txt", "one".getBytes(StandardCharsets.UTF_8)));
 		byte[] deepest = jar(Map.of("deep.txt", "two".getBytes(StandardCharsets.UTF_8)));
 		Path jar = temporaryDirectory.resolve("root.jar");
-		Files.write(jar, jar(Map.of("META-INF/jars/inner.jar", inner, "META-INF/jars/middle.jar", jar(Map.of("META-INF/jars/deep.jar", deepest)))));
+		Files.write(
+				jar,
+				jar(
+						Map.of(
+								"META-INF/jars/inner.jar", inner, "META-INF/jars/middle.jar",
+								jar(Map.of("META-INF/jars/deep.jar", deepest)))));
 		try (var in = JarUtils.openNestedJar(jar, List.of("META-INF/jars/inner.jar"))) {
 			assertArrayEquals(inner, in.readAllBytes());
 		}
@@ -39,14 +44,19 @@ class JarUtilsTest {
 			assertArrayEquals(deepest, in.readAllBytes());
 		}
 		assertThrows(IOException.class, () -> JarUtils.openNestedJar(jar, List.of("META-INF/jars/absent.jar")));
-		assertThrows(IOException.class, () -> JarUtils.openNestedJar(jar, List.of("META-INF/jars/inner.jar", "META-INF/jars/absent.jar")));
+		assertThrows(
+				IOException.class,
+				() -> JarUtils.openNestedJar(jar, List.of("META-INF/jars/inner.jar", "META-INF/jars/absent.jar")));
 	}
 
 	@Test
 	void aCleanJarStreamsButACorruptLaterEntryFailsValidation() throws IOException {
-		byte[] payload = jar(Map.of("a.txt", "a".getBytes(StandardCharsets.UTF_8), "b.txt", "b".getBytes(StandardCharsets.UTF_8)));
+		byte[] payload = jar(
+				Map.of("a.txt", "a".getBytes(StandardCharsets.UTF_8), "b.txt", "b".getBytes(StandardCharsets.UTF_8)));
 		JarUtils.validateStreamedJar(new ByteArrayInputStream(payload));
-		assertThrows(IOException.class, () -> JarUtils.validateStreamedJar(new ByteArrayInputStream(corruptSecondDataDescriptor(payload))));
+		assertThrows(
+				IOException.class,
+				() -> JarUtils.validateStreamedJar(new ByteArrayInputStream(corruptSecondDataDescriptor(payload))));
 	}
 
 	private static byte[] corruptSecondDataDescriptor(byte[] zip) {
@@ -54,7 +64,8 @@ class JarUtilsTest {
 		int occurrences = 0;
 		for (int index = 0; index <= zip.length - signature.length; index++) {
 			boolean match = true;
-			for (int offset = 0; offset < signature.length; offset++) if (zip[index + offset] != signature[offset]) match = false;
+			for (int offset = 0; offset < signature.length; offset++)
+				if (zip[index + offset] != signature[offset]) match = false;
 			if (!match) continue;
 			occurrences++;
 			if (occurrences == 2) {

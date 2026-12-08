@@ -26,15 +26,19 @@ final class Der {
 
 	static final byte[] NULL = new byte[]{TAG_NULL, 0x00};
 
-	private static final DateTimeFormatter UTC_TIME = DateTimeFormatter.ofPattern("yyMMddHHmmss'Z'", Locale.ROOT).withZone(ZoneOffset.UTC);
-	private static final DateTimeFormatter GENERALIZED_TIME = DateTimeFormatter.ofPattern("yyyyMMddHHmmss'Z'", Locale.ROOT).withZone(ZoneOffset.UTC);
+	private static final DateTimeFormatter UTC_TIME = DateTimeFormatter.ofPattern("yyMMddHHmmss'Z'", Locale.ROOT)
+			.withZone(ZoneOffset.UTC);
+	private static final DateTimeFormatter GENERALIZED_TIME = DateTimeFormatter
+			.ofPattern("yyyyMMddHHmmss'Z'", Locale.ROOT)
+			.withZone(ZoneOffset.UTC);
 
 	private Der() {}
 
 	record Element(int tag, byte[] content) {
 		BigInteger asInteger() throws IOException {
 			if (tag != TAG_INTEGER || content.length == 0) throw new IOException("Expected DER INTEGER");
-			if (content.length >= 2 && ((content[0] == 0 && (content[1] & 0x80) == 0) || (content[0] == -1 && (content[1] & 0x80) != 0))) {
+			if (content.length >= 2 && ((content[0] == 0 && (content[1] & 0x80) == 0)
+					|| (content[0] == -1 && (content[1] & 0x80) != 0))) {
 				throw new IOException("Non-minimal DER INTEGER");
 			}
 			return new BigInteger(content);
@@ -69,7 +73,8 @@ final class Der {
 		long root = arc(arcs[0], dotted);
 		long second = arc(arcs[1], dotted);
 		if (root > 2) throw new IllegalArgumentException("The first OID arc is at most 2: " + dotted);
-		if (root < 2 && second > 39) throw new IllegalArgumentException("The second OID arc is at most 39 when the first is 0 or 1: " + dotted);
+		if (root < 2 && second > 39)
+			throw new IllegalArgumentException("The second OID arc is at most 39 when the first is 0 or 1: " + dotted);
 		ByteArrayOutputStream content = new ByteArrayOutputStream();
 		writeArc(content, root * 40 + second);
 		for (int i = 2; i < arcs.length; i++) writeArc(content, arc(arcs[i], dotted));
@@ -129,7 +134,8 @@ final class Der {
 				length = lenByte;
 			} else {
 				int numBytes = lenByte & 0x7F;
-				if (numBytes == 0 || numBytes > 4 || pos + numBytes > der.length) throw new IOException("Invalid DER length");
+				if (numBytes == 0 || numBytes > 4 || pos + numBytes > der.length)
+					throw new IOException("Invalid DER length");
 				if ((der[pos] & 0xFF) == 0) throw new IOException("Non-canonical DER length");
 				length = 0;
 				for (int i = 0; i < numBytes; i++) {
@@ -148,8 +154,10 @@ final class Der {
 		if (length < 128) return new byte[]{(byte) length};
 		if (length <= 0xFF) return new byte[]{(byte) 0x81, (byte) length};
 		if (length <= 0xFFFF) return new byte[]{(byte) 0x82, (byte) (length >> 8), (byte) length};
-		if (length <= 0xFFFFFF) return new byte[]{(byte) 0x83, (byte) (length >> 16), (byte) (length >> 8), (byte) length};
-		return new byte[]{(byte) 0x84, (byte) (length >> 24), (byte) (length >> 16), (byte) (length >> 8), (byte) length};
+		if (length <= 0xFFFFFF)
+			return new byte[]{(byte) 0x83, (byte) (length >> 16), (byte) (length >> 8), (byte) length};
+		return new byte[]{(byte) 0x84, (byte) (length >> 24), (byte) (length >> 16), (byte) (length >> 8),
+				(byte) length};
 	}
 
 	private static byte[] concat(byte[]... parts) {

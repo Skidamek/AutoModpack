@@ -72,26 +72,35 @@ class CloudflaredTunnelLiveTest {
 			int originPort = ((InetSocketAddress) bound.get().channel().localAddress()).getPort();
 
 			Path cloudflaredLog = directory.resolve("cloudflared.log");
-			Process tunnel = new ProcessBuilder("cloudflared", "tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:" + originPort)
-					.redirectErrorStream(true).redirectOutput(cloudflaredLog.toFile()).start();
+			Process tunnel = new ProcessBuilder(
+					"cloudflared", "tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:" + originPort)
+					.redirectErrorStream(true)
+					.redirectOutput(cloudflaredLog.toFile())
+					.start();
 			try {
 				String publicUrl = awaitTunnelUrl(cloudflaredLog);
-				Assumptions.assumeTrue(publicUrl != null, "cloudflared did not cut a quick tunnel (offline or rate-limited); skipping");
+				Assumptions.assumeTrue(
+						publicUrl != null,
+						"cloudflared did not cut a quick tunnel (offline or rate-limited); skipping");
 				String host = publicUrl.substring("https://".length());
 				awaitDns(host);
 				InetSocketAddress endpoint = AddressHelpers.format(host, 443);
-				ConnectionJsons.ConnectionInfo connectionInfo = new ConnectionJsons.ConnectionInfo(endpoint, endpoint, ModpackConnectionMode.HTTP, null);
+				ConnectionJsons.ConnectionInfo connectionInfo = new ConnectionJsons.ConnectionInfo(
+						endpoint, endpoint, ModpackConnectionMode.HTTP, null);
 				// The edge certificate is publicly trusted, but a first contact always pins with the player's blessing.
-				DownloadClient client = DownloadClient.createAsync(connectionInfo, null, ignored -> CompletableFuture.completedFuture(true))
+				DownloadClient client = DownloadClient
+						.createAsync(connectionInfo, null, ignored -> CompletableFuture.completedFuture(true))
 						.get(AWAIT_SECONDS, TimeUnit.SECONDS);
 				try {
 					Path headDestination = directory.resolve("head-download");
-					client.downloadDocument(GenerationHosting.HEAD_DOCUMENT_KEY.getBytes(StandardCharsets.UTF_8), headDestination, null, (IntConsumer) null)
-							.get(AWAIT_SECONDS, TimeUnit.SECONDS);
+					client.downloadDocument(
+							GenerationHosting.HEAD_DOCUMENT_KEY.getBytes(StandardCharsets.UTF_8), headDestination, null,
+							(IntConsumer) null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
 					assertArrayEquals(head, Files.readAllBytes(headDestination));
 
 					Path objectDestination = directory.resolve("object-download");
-					client.downloadObject(objectHash.getBytes(StandardCharsets.UTF_8), objectDestination, object.length, null)
+					client.downloadObject(
+							objectHash.getBytes(StandardCharsets.UTF_8), objectDestination, object.length, null)
 							.get(AWAIT_SECONDS, TimeUnit.SECONDS);
 					Path assembled = directory.resolve("object-assembled");
 					PartialResume.assembleHashing(objectDestination, assembled, object.length);
@@ -102,7 +111,8 @@ class CloudflaredTunnelLiveTest {
 					long offset = 4096;
 					Files.createDirectories(rangedDestination);
 					Files.write(PartialResume.sliceFile(rangedDestination, 0), Arrays.copyOf(object, (int) offset));
-					client.downloadObject(objectHash.getBytes(StandardCharsets.UTF_8), rangedDestination, object.length, null)
+					client.downloadObject(
+							objectHash.getBytes(StandardCharsets.UTF_8), rangedDestination, object.length, null)
 							.get(AWAIT_SECONDS, TimeUnit.SECONDS);
 					Path rangedAssembled = directory.resolve("object-ranged-assembled");
 					PartialResume.assembleHashing(rangedDestination, rangedAssembled, object.length);
@@ -133,7 +143,8 @@ class CloudflaredTunnelLiveTest {
 		long deadline = System.currentTimeMillis() + Duration.ofSeconds(45).toMillis();
 		while (System.currentTimeMillis() < deadline) {
 			if (Files.exists(log)) {
-				try (BufferedReader reader = new BufferedReader(new InputStreamReader(Files.newInputStream(log), StandardCharsets.UTF_8))) {
+				try (BufferedReader reader = new BufferedReader(
+						new InputStreamReader(Files.newInputStream(log), StandardCharsets.UTF_8))) {
 					String line;
 					while ((line = reader.readLine()) != null) {
 						int index = line.indexOf("https://");

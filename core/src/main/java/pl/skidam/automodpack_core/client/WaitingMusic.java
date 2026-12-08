@@ -141,7 +141,8 @@ public final class WaitingMusic {
 						if (!fetchAlive) {
 							if (chunks.isEmpty()) {
 								Throwable cause = fetchError;
-								if (cause != null) throw new IOException("The custom waiting music stream failed", cause);
+								if (cause != null)
+									throw new IOException("The custom waiting music stream failed", cause);
 								return -1;
 							}
 							chunk = chunks.poll();
@@ -219,9 +220,17 @@ public final class WaitingMusic {
 						write(new byte[]{(byte) b}, 0, 1);
 					}
 				};
-				transport.downloadSmallObject(advertisedSha1.getBytes(StandardCharsets.UTF_8), temp, StoragePaths.WAITING_MUSIC_MAX_BYTES, tap).join();
-				if (Files.size(temp) > StoragePaths.WAITING_MUSIC_MAX_BYTES) throw new IOException("The served waiting music exceeds the " + StoragePaths.WAITING_MUSIC_MAX_BYTES + " byte guardrail");
-				if (!advertisedSha1.equals(HashUtils.getHash(temp))) throw new IOException("The served waiting music does not match the advertised hash");
+				transport
+						.downloadSmallObject(
+								advertisedSha1.getBytes(StandardCharsets.UTF_8), temp,
+								StoragePaths.WAITING_MUSIC_MAX_BYTES, tap)
+						.join();
+				if (Files.size(temp) > StoragePaths.WAITING_MUSIC_MAX_BYTES)
+					throw new IOException(
+							"The served waiting music exceeds the " + StoragePaths.WAITING_MUSIC_MAX_BYTES
+									+ " byte guardrail");
+				if (!advertisedSha1.equals(HashUtils.getHash(temp)))
+					throw new IOException("The served waiting music does not match the advertised hash");
 				publish(object, temp);
 			} catch (Exception e) {
 				fetchAlive = false;
@@ -243,8 +252,11 @@ public final class WaitingMusic {
 		private void publish(Path object, Path temp) throws IOException {
 			Path parent = object.getParent();
 			if (parent != null) Files.createDirectories(parent);
-			VerifiedFileTransfer.publish(VerifiedFileTransfer.Request.of(temp, object, Files.size(temp), advertisedSha1, VerifiedFileTransfer.How.MOVE,
-					VerifiedFileTransfer.Collision.ALWAYS_REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE).cache(storage.identity().files));
+			VerifiedFileTransfer.publish(
+					VerifiedFileTransfer.Request.of(
+							temp, object, Files.size(temp), advertisedSha1, VerifiedFileTransfer.How.MOVE,
+							VerifiedFileTransfer.Collision.ALWAYS_REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE)
+							.cache(storage.identity().files));
 			loopFile = object;
 			LOGGER.info("Stored the server's custom waiting music ({})", ByteFormat.formatSize(Files.size(object)));
 		}

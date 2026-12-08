@@ -24,9 +24,12 @@ public final class TargetId {
 
 	/** Builds and validates the id for a loader ({@code fabric}/{@code forge}/{@code neoforge}) and its Minecraft version. */
 	public static String id(String loader, String mcVersion) {
-		if (loader == null || !LOADERS.contains(loader)) throw new IllegalStateException("Cannot determine the AutoModpack loader id, got: " + loader);
+		if (loader == null || !LOADERS.contains(loader))
+			throw new IllegalStateException("Cannot determine the AutoModpack loader id, got: " + loader);
 		if (mcVersion == null || !MC_VERSION_SHAPE.matcher(mcVersion).matches())
-			throw new IllegalStateException("Cannot determine the AutoModpack target id: unusable Minecraft version " + mcVersion + " for loader " + loader);
+			throw new IllegalStateException(
+					"Cannot determine the AutoModpack target id: unusable Minecraft version " + mcVersion
+							+ " for loader " + loader);
 		String id = mcVersion.toLowerCase(Locale.ROOT) + "-" + loader;
 		if (ANNOUNCED.compareAndSet(false, true)) LOGGER.info("AutoModpack target: {}", id);
 		return id;

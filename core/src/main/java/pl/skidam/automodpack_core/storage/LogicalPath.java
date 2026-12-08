@@ -11,7 +11,8 @@ public final class LogicalPath {
 		while (normalized.startsWith("/")) normalized = normalized.substring(1);
 		if (hasDrivePrefix(normalized)) throw new IllegalArgumentException("Unsafe logical path: " + path);
 		Path value = Path.of(normalized).normalize();
-		if (value.isAbsolute() || normalized.isBlank() || value.startsWith("..")) throw new IllegalArgumentException("Unsafe logical path: " + path);
+		if (value.isAbsolute() || normalized.isBlank() || value.startsWith(".."))
+			throw new IllegalArgumentException("Unsafe logical path: " + path);
 		return value.toString().replace('\\', '/');
 	}
 
@@ -32,7 +33,8 @@ public final class LogicalPath {
 	public static Path resolve(Path root, String logicalPath) {
 		Path normalizedRoot = root.normalize();
 		Path resolved = normalizedRoot.resolve(requireCanonical(logicalPath)).normalize();
-		if (!resolved.startsWith(normalizedRoot)) throw new IllegalArgumentException("Logical path escapes its root: " + logicalPath);
+		if (!resolved.startsWith(normalizedRoot))
+			throw new IllegalArgumentException("Logical path escapes its root: " + logicalPath);
 		return resolved;
 	}
 }

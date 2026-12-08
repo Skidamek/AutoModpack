@@ -82,13 +82,15 @@ public class SecretsStore {
 		}
 
 		boolean matches(DocumentStamp other) {
-			return other != null && size == other.size && Objects.equals(lastModified, other.lastModified) && Objects.equals(fileKey, other.fileKey);
+			return other != null && size == other.size && Objects.equals(lastModified, other.lastModified)
+					&& Objects.equals(fileKey, other.fileKey);
 		}
 	}
 
 	static String hash(String secret) {
 		try {
-			return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(secret.getBytes(StandardCharsets.UTF_8)));
+			return HexFormat.of()
+					.formatHex(MessageDigest.getInstance("SHA-256").digest(secret.getBytes(StandardCharsets.UTF_8)));
 		} catch (NoSuchAlgorithmException e) {
 			throw new IllegalStateException("SHA-256 is unavailable", e);
 		}
@@ -117,7 +119,9 @@ public class SecretsStore {
 					return null;
 				});
 			} catch (IOException | ConfigTools.ConfigException e) {
-				LOGGER.error("Failed to read the shared host secrets, every host secret stays rejected until the document is readable", e);
+				LOGGER.error(
+						"Failed to read the shared host secrets, every host secret stays rejected until the document is readable",
+						e);
 			}
 			startRefresher();
 		}
@@ -141,8 +145,10 @@ public class SecretsStore {
 			return secret == null ? null : secrets.get(hash(secret));
 		}
 
-		public synchronized void save(String playerId, Secrets.Secret secret, String playerName) throws IllegalArgumentException {
-			if (playerId == null || playerId.isBlank() || secret == null || secret.secret().isBlank() || playerName == null || playerName.isBlank())
+		public synchronized void save(String playerId, Secrets.Secret secret, String playerName)
+				throws IllegalArgumentException {
+			if (playerId == null || playerId.isBlank() || secret == null || secret.secret().isBlank()
+					|| playerName == null || playerName.isBlank())
 				throw new IllegalArgumentException("Player id, secret and player name cannot be null or blank");
 			String key = hash(secret.secret());
 			IssuedSecret issued = new IssuedSecret(playerId, secret.timestamp(), playerName);
@@ -152,7 +158,10 @@ public class SecretsStore {
 					fresh.put(key, issued);
 					long lifetimeSeconds = ServerConfigStore.current().secretLifetime * 3600;
 					long now = System.currentTimeMillis() / 1000;
-					fresh.values().removeIf(existing -> existing == null || existing.timestamp() == null || existing.timestamp() + lifetimeSeconds <= now);
+					fresh.values()
+							.removeIf(
+									existing -> existing == null || existing.timestamp() == null
+											|| existing.timestamp() + lifetimeSeconds <= now);
 					return true;
 				});
 			} catch (IOException e) {
@@ -164,7 +173,9 @@ public class SecretsStore {
 		public synchronized void removeByPlayer(String playerId) {
 			if (playerId == null || playerId.isBlank()) return;
 			try {
-				mutate(fresh -> fresh.values().removeIf(existing -> existing != null && playerId.equals(existing.playerId())));
+				mutate(
+						fresh -> fresh.values()
+								.removeIf(existing -> existing != null && playerId.equals(existing.playerId())));
 			} catch (IOException e) {
 				LOGGER.warn("Failed to revoke unused host secret for {}", playerId, e);
 			}
@@ -175,9 +186,11 @@ public class SecretsStore {
 		public synchronized void startRefresher() {
 			stopped = false;
 			if (refresher != null) return;
-			ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(Threads.daemon("AutoModpack Secrets Refresher #%d"));
+			ScheduledExecutorService executor = Executors
+					.newSingleThreadScheduledExecutor(Threads.daemon("AutoModpack Secrets Refresher #%d"));
 			refresher = executor;
-			executor.scheduleWithFixedDelay(this::refresh, REFRESH_INTERVAL_MILLIS, REFRESH_INTERVAL_MILLIS, TimeUnit.MILLISECONDS);
+			executor.scheduleWithFixedDelay(
+					this::refresh, REFRESH_INTERVAL_MILLIS, REFRESH_INTERVAL_MILLIS, TimeUnit.MILLISECONDS);
 		}
 
 		/** A save or revoke keeps the daemon alive, but never revives it after the hosting it served stopped. */
@@ -236,7 +249,8 @@ public class SecretsStore {
 		private Map<String, IssuedSecret> readSecrets() {
 			documentReads.incrementAndGet();
 			try {
-				return new ConcurrentHashMap<>(document.readUnlocked().map(fields -> fields.secrets).orElseGet(Map::of));
+				return new ConcurrentHashMap<>(
+						document.readUnlocked().map(fields -> fields.secrets).orElseGet(Map::of));
 			} catch (IOException e) {
 				throw new ConfigTools.ConfigException("Failed to read " + DESCRIPTION, e);
 			}
@@ -253,16 +267,27 @@ public class SecretsStore {
 			if (fields == null) fields = new SecretsFields();
 			if (fields.secrets == null) fields.secrets = new ConcurrentHashMap<>();
 			for (var entry : fields.secrets.entrySet()) {
-				if (!KEY_SHAPE.matcher(entry.getKey()).matches()) throw new ConfigTools.ConfigParseException(DESCRIPTION + " key is not a lowercase SHA-256 hex digest: " + entry.getKey());
+				if (!KEY_SHAPE.matcher(entry.getKey()).matches())
+					throw new ConfigTools.ConfigParseException(
+							DESCRIPTION + " key is not a lowercase SHA-256 hex digest: " + entry.getKey());
 				IssuedSecret issued = entry.getValue();
-				if (issued == null || issued.playerId() == null || issued.playerId().isBlank()) throw new ConfigTools.ConfigParseException(DESCRIPTION + " entry " + entry.getKey() + " has no player id");
+				if (issued == null || issued.playerId() == null || issued.playerId().isBlank())
+					throw new ConfigTools.ConfigParseException(
+							DESCRIPTION + " entry " + entry.getKey() + " has no player id");
 				try {
 					UUID.fromString(issued.playerId());
 				} catch (IllegalArgumentException e) {
-					throw new ConfigTools.ConfigParseException(DESCRIPTION + " entry " + entry.getKey() + " has a player id that is not a UUID: " + issued.playerId(), e);
+					throw new ConfigTools.ConfigParseException(
+							DESCRIPTION + " entry " + entry.getKey() + " has a player id that is not a UUID: "
+									+ issued.playerId(),
+							e);
 				}
-				if (issued.name() == null || issued.name().isBlank()) throw new ConfigTools.ConfigParseException(DESCRIPTION + " entry " + entry.getKey() + " has no player name");
-				if (issued.timestamp() == null || issued.timestamp() <= 0) throw new ConfigTools.ConfigParseException(DESCRIPTION + " entry " + entry.getKey() + " has no issue timestamp");
+				if (issued.name() == null || issued.name().isBlank())
+					throw new ConfigTools.ConfigParseException(
+							DESCRIPTION + " entry " + entry.getKey() + " has no player name");
+				if (issued.timestamp() == null || issued.timestamp() <= 0)
+					throw new ConfigTools.ConfigParseException(
+							DESCRIPTION + " entry " + entry.getKey() + " has no issue timestamp");
 			}
 			return fields;
 		}

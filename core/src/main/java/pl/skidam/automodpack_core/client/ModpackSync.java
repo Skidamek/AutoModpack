@@ -51,7 +51,11 @@ public final class ModpackSync {
 	 * The cheap answer before any plan: whether the installed state needs work, the dispatch facts a flow needs, and
 	 * whether the only work is a silent projection write-back that must not open an update screen.
 	 */
-	public record Verdict(boolean needsWork, boolean firstInstall, boolean activeProjectionMissing, boolean silentCorrection) {}
+	public record Verdict(
+			boolean needsWork,
+			boolean firstInstall,
+			boolean activeProjectionMissing,
+			boolean silentCorrection) {}
 
 	/** A wire route that produced no document, with the fetch state that says whether the server was reachable at all. */
 	public static final class FetchFailure extends IOException {
@@ -87,7 +91,8 @@ public final class ModpackSync {
 		private PackDocument document;
 		private PackTransport transport;
 
-		private Fetched(GenerationJsons.HeadDocumentFields fields, ConnectionJsons.ConnectionInfo connection, Secrets.Secret secret, String expectedModpackId, PackTransport transport,
+		private Fetched(GenerationJsons.HeadDocumentFields fields, ConnectionJsons.ConnectionInfo connection,
+				Secrets.Secret secret, String expectedModpackId, PackTransport transport,
 				SelectedModpackTarget activeTarget) {
 			this.fields = fields;
 			this.connection = connection;
@@ -97,9 +102,15 @@ public final class ModpackSync {
 			this.activeTarget = activeTarget;
 		}
 
-		static Fetched wire(GenerationJsons.HeadDocumentFields fields, ConnectionJsons.ConnectionInfo connection, Secrets.Secret secret, String expectedModpackId,
+		static Fetched wire(
+				GenerationJsons.HeadDocumentFields fields,
+				ConnectionJsons.ConnectionInfo connection,
+				Secrets.Secret secret,
+				String expectedModpackId,
 				PackTransport transport) {
-			return new Fetched(Objects.requireNonNull(fields, "wire document"), connection, secret, expectedModpackId, transport, null);
+			return new Fetched(
+					Objects.requireNonNull(fields, "wire document"), connection, secret, expectedModpackId, transport,
+					null);
 		}
 
 		private static Fetched active(SelectedModpackTarget target) {
@@ -154,26 +165,37 @@ public final class ModpackSync {
 	/** Loads the stored connection and seeds its fingerprint-checked connection and secret; null when no complete connection is stored. */
 	public static Seeded seed(ClientStorage storage, String modpackId) throws IOException {
 		ConnectionJsons.ConnectionInfo stored = ConnectionStore.getConnection(storage, modpackId);
-		if (stored == null || stored.connectionMode == null || stored.origin == null || stored.endpoint == null) return null;
-		ConnectionJsons.ConnectionInfo connection = new ConnectionJsons.ConnectionInfo(stored.origin, stored.endpoint, stored.connectionMode,
+		if (stored == null || stored.connectionMode == null || stored.origin == null || stored.endpoint == null)
+			return null;
+		ConnectionJsons.ConnectionInfo connection = new ConnectionJsons.ConnectionInfo(
+				stored.origin, stored.endpoint, stored.connectionMode,
 				CertificateTrustStore.getFingerprint(stored.origin));
 		stored.approvedOrigins().forEach(connection::approveOrigin);
 		return new Seeded(connection, ConnectionStore.getClientSecret(storage, modpackId, stored.origin));
 	}
 
 	/** Opens only the stored route's transfer session. No head is fetched or resolved, so the caller's already-resolved target stays authoritative. */
-	public static PackTransport openTransport(ConnectionJsons.ConnectionInfo connection, Secrets.Secret secret, boolean allowAskingUser) throws Exception {
+	public static PackTransport openTransport(
+			ConnectionJsons.ConnectionInfo connection,
+			Secrets.Secret secret,
+			boolean allowAskingUser) throws Exception {
 		PackTransport opened;
 		try {
-			opened = ManifestFetcher.await(DownloadClient.createAsync(connection, secret == null ? null : secret.secret(), ManifestFetcher.manualValidationCallbackAsync(connection, allowAskingUser)),
-					null, null);
+			opened = ManifestFetcher
+					.await(
+							DownloadClient.createAsync(
+									connection, secret == null ? null : secret.secret(),
+									ManifestFetcher.manualValidationCallbackAsync(connection, allowAskingUser)),
+							null, null);
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			throw e;
 		} catch (Exception e) {
 			Throwable cause = Throwables.unwrap(e);
-			String message = cause.getMessage() == null ? "Could not open the modpack transfer session" : cause.getMessage();
-			if (ManifestFetcher.classify(cause).serverUnreachable()) throw new ServerUnreachableException(message, cause);
+			String message = cause.getMessage() == null ? "Could not open the modpack transfer session"
+					: cause.getMessage();
+			if (ManifestFetcher.classify(cause).serverUnreachable())
+				throw new ServerUnreachableException(message, cause);
 			if (cause instanceof RuntimeException runtime) throw runtime;
 			throw cause instanceof Exception exception ? exception : new IOException(message, cause);
 		}
@@ -182,20 +204,27 @@ public final class ModpackSync {
 
 	public Fetched fetchStored(String modpackId, boolean mayAskUser) throws Exception {
 		Seeded seeded = seed(storage, modpackId);
-		if (seeded == null || !seeded.connection().isComplete()) throw new IOException("Saved modpack connection is unavailable");
+		if (seeded == null || !seeded.connection().isComplete())
+			throw new IOException("Saved modpack connection is unavailable");
 		return fetch(seeded, modpackId, mayAskUser);
 	}
 
 	/** The login route's async fetch: the connecting screen and the player's prompt stay with the caller. */
-	public CompletableFuture<Fetched> fetchLive(ConnectionJsons.ConnectionInfo connection, Secrets.Secret secret, String validatorId) {
+	public CompletableFuture<Fetched> fetchLive(
+			ConnectionJsons.ConnectionInfo connection,
+			Secrets.Secret secret,
+			String validatorId) {
 		return ManifestFetcher.requestServerModpackContentAsync(storage, connection, secret, true, validatorId)
-				.thenCompose(result -> result.successful()
-						? CompletableFuture.completedFuture(Fetched.wire(result.content(), connection, secret, null, result.transport()))
-						: CompletableFuture.failedFuture(new FetchFailure(result.state(), result.failure())));
+				.thenCompose(
+						result -> result.successful()
+								? CompletableFuture.completedFuture(
+										Fetched.wire(result.content(), connection, secret, null, result.transport()))
+								: CompletableFuture.failedFuture(new FetchFailure(result.state(), result.failure())));
 	}
 
 	public Fetched fetch(Seeded seeded, String modpackId, boolean mayAskUser) throws Exception {
-		ManifestFetcher.ManifestFetchResult result = ManifestFetcher.requestServerModpackContent(storage, seeded.connection(), seeded.secret(), mayAskUser, modpackId);
+		ManifestFetcher.ManifestFetchResult result = ManifestFetcher
+				.requestServerModpackContent(storage, seeded.connection(), seeded.secret(), mayAskUser, modpackId);
 		if (!result.successful()) throw new FetchFailure(result.state(), result.failure());
 		return Fetched.wire(result.content(), seeded.connection(), seeded.secret(), modpackId, result.transport());
 	}
@@ -210,7 +239,8 @@ public final class ModpackSync {
 		String modpackId = ModpackId.requireValid(document.manifest().modpackId());
 		if (fetched.expectedModpackId != null && !fetched.expectedModpackId.equals(modpackId))
 			throw new IOException("Connected modpack identity does not match the installed pack");
-		SelectionIntent desired = repairedDesire != null ? repairedDesire : storage.selections().get(modpackId).orElse(null);
+		SelectionIntent desired = repairedDesire != null ? repairedDesire
+				: storage.selections().get(modpackId).orElse(null);
 		SelectionIntent applied = new ClientGenerationStore(storage).appliedSelection(modpackId).orElse(null);
 		return SelectedModpackTarget.resolve(document, desired, applied, ClientPlatform.effective(desired));
 	}
@@ -287,7 +317,9 @@ public final class ModpackSync {
 		try {
 			fetched = fetch(route, followId, false);
 		} catch (FetchFailure e) {
-			LOGGER.info("Modpack server {} is unreachable; continuing with the local state without a sync", AddressHelpers.formatAddress(route.connection().origin));
+			LOGGER.info(
+					"Modpack server {} is unreachable; continuing with the local state without a sync",
+					AddressHelpers.formatAddress(route.connection().origin));
 			LOGGER.debug("Manifest fetch did not succeed", e.failure());
 			reconcileStoredTarget(route);
 			return;
@@ -303,9 +335,11 @@ public final class ModpackSync {
 				return;
 			}
 			if (SelfUpdater.update(selectedTarget.flatTarget())) return;
-			try (ModpackUpdater updater = new ModpackUpdater(storage, modpackLoader, selectedTarget,
+			try (ModpackUpdater updater = new ModpackUpdater(
+					storage, modpackLoader, selectedTarget,
 					ModpackUpdater.Source.live(fetched.connection(), fetched.takeTransport()))) {
-				updater.applyLaunch(trustedBootstrapApply, false, () -> verdict(selectedTarget, fetched.connection()).needsWork());
+				updater.applyLaunch(
+						trustedBootstrapApply, false, () -> verdict(selectedTarget, fetched.connection()).needsWork());
 			}
 		}
 	}
@@ -318,8 +352,7 @@ public final class ModpackSync {
 
 	private void loadLocalModpack(Seeded route) throws Exception {
 		if (!hasActiveProjection()) return;
-		ModpackUpdater.Source source = route == null
-				? ModpackUpdater.Source.offline()
+		ModpackUpdater.Source source = route == null ? ModpackUpdater.Source.offline()
 				: ModpackUpdater.Source.live(route.connection(), null);
 		try (ModpackUpdater updater = new ModpackUpdater(storage, modpackLoader, null, source)) {
 			updater.loadModpack();
@@ -343,7 +376,8 @@ public final class ModpackSync {
 				loadLocalModpack(route);
 				return;
 			}
-			try (ModpackUpdater updater = new ModpackUpdater(storage, modpackLoader, target, ModpackUpdater.Source.live(route.connection(), null))) {
+			try (ModpackUpdater updater = new ModpackUpdater(
+					storage, modpackLoader, target, ModpackUpdater.Source.live(route.connection(), null))) {
 				updater.applyLaunch(false, true, () -> verdict(target, route.connection()).needsWork());
 			}
 		}
@@ -362,17 +396,24 @@ public final class ModpackSync {
 	public Verdict verdict(SelectedModpackTarget target, ConnectionJsons.ConnectionInfo connection) throws Exception {
 		String modpackId = target.manifest().modpackId();
 		boolean firstInstall = !new ClientGenerationStore(storage).hasLocalState(modpackId);
-		boolean activeProjectionMissing = storage.readActiveState() == null || !Files.isDirectory(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS);
-		if (firstInstall || activeProjectionMissing) return new Verdict(true, firstInstall, activeProjectionMissing, false);
-		ClientGenerationDiff.Result observed = ClientGenerationVerdict.read(storage, target, storage.clientConfig().current());
+		boolean activeProjectionMissing = storage.readActiveState() == null
+				|| !Files.isDirectory(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS);
+		if (firstInstall || activeProjectionMissing)
+			return new Verdict(true, firstInstall, activeProjectionMissing, false);
+		ClientGenerationDiff.Result observed = ClientGenerationVerdict
+				.read(storage, target, storage.clientConfig().current());
 		observed = ClientGenerationDiff.reconcile(storage, observed);
-		boolean identityChanged = observed.installed() == null || !PackTarget.fromFlat(observed.installed()).equals(PackTarget.fromFlat(target.flatTarget()));
-		boolean contentChanged = observed.installed() == null || !observed.installed().modpackId.equals(target.flatTarget().modpackId)
+		boolean identityChanged = observed.installed() == null
+				|| !PackTarget.fromFlat(observed.installed()).equals(PackTarget.fromFlat(target.flatTarget()));
+		boolean contentChanged = observed.installed() == null
+				|| !observed.installed().modpackId.equals(target.flatTarget().modpackId)
 				|| !observed.installed().contentToken.equals(target.flatTarget().contentToken);
 		boolean configChanged = !Objects.equals(observed.plannedConfig(), observed.logicalConfig());
-		boolean projectionChanged = observed.verdict() == ClientGenerationDiff.Verdict.UPDATE && observed.projectionChanged();
+		boolean projectionChanged = observed.verdict() == ClientGenerationDiff.Verdict.UPDATE
+				&& observed.projectionChanged();
 		boolean needsWork = projectionChanged || identityChanged || configChanged;
-		boolean silent = ApplyPolicy.silentCorrection(needsWork, projectionChanged, contentChanged, configChanged, observed.pending().pending() != null);
+		boolean silent = ApplyPolicy.silentCorrection(
+				needsWork, projectionChanged, contentChanged, configChanged, observed.pending().pending() != null);
 		return new Verdict(needsWork, false, false, silent);
 	}
 }

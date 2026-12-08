@@ -37,12 +37,20 @@ public final class JoinVersionPolicy {
 		return switch (contract) {
 			case LEGACY -> Action.JOIN_WITHOUT;
 			case MATCH -> !versionDiffers || (!required && !syncedHere) ? Action.JOIN : Action.SYNC_VERSION_OR_JOIN;
-			case MISMATCH -> required ? Action.SYNC_VERSION_OR_REFUSE : syncedHere ? Action.SYNC_VERSION_OR_JOIN_WITHOUT : Action.SHORT_OFFER;
+			case MISMATCH -> required ? Action.SYNC_VERSION_OR_REFUSE
+					: syncedHere ? Action.SYNC_VERSION_OR_JOIN_WITHOUT
+					: Action.SHORT_OFFER;
 		};
 	}
 
-	public static boolean versionDiffers(String serverAmVersion, String serverMcVersion, String ourAmVersion, String ourMcVersion) {
-		if (serverAmVersion == null || serverAmVersion.isBlank() || serverMcVersion == null || serverMcVersion.isBlank()) return false;
+	public static boolean versionDiffers(
+			String serverAmVersion,
+			String serverMcVersion,
+			String ourAmVersion,
+			String ourMcVersion) {
+		if (serverAmVersion == null || serverAmVersion.isBlank() || serverMcVersion == null
+				|| serverMcVersion.isBlank())
+			return false;
 		if (!serverMcVersion.equals(ourMcVersion)) return false;
 		return !serverAmVersion.equals(ourAmVersion);
 	}

@@ -40,7 +40,10 @@ import pl.skidam.automodpack_core.update.ClientStorage;
 public class ConnectC2SPacket {
 	private static final Logger LOGGER = LogManager.getLogger(ConnectC2SPacket.class);
 
-	public static CompletableFuture<FriendlyByteBuf> receive(Minecraft client, ClientHandshakePacketListenerImpl handler, FriendlyByteBuf buf) {
+	public static CompletableFuture<FriendlyByteBuf> receive(
+			Minecraft client,
+			ClientHandshakePacketListenerImpl handler,
+			FriendlyByteBuf buf) {
 		ModPackets.markLoginQueryArrived();
 		String json;
 		WireJsons.ConnectHeader header;
@@ -53,24 +56,36 @@ public class ConnectC2SPacket {
 		}
 
 		ModPackets.ConnectionAttempt attempt = ModPackets.getConnectionAttempt();
-		return CompletableFuture.supplyAsync(() -> handleConnect(handler, json, header, attempt), ModpackUpdater.executor())
+		return CompletableFuture
+				.supplyAsync(() -> handleConnect(handler, json, header, attempt), ModpackUpdater.executor())
 				.thenCompose(Function.identity());
 	}
 
-	private static CompletableFuture<FriendlyByteBuf> handleConnect(ClientHandshakePacketListenerImpl handler, String json, WireJsons.ConnectHeader header,
+	private static CompletableFuture<FriendlyByteBuf> handleConnect(
+			ClientHandshakePacketListenerImpl handler,
+			String json,
+			WireJsons.ConnectHeader header,
 			ModPackets.ConnectionAttempt attempt) {
 		ClientStorage storage = ClientStorage.open(GameDirectory.current());
-		JoinVersionPolicy.Contract contract = header.contract() == WireJsons.Contract.MATCH ? JoinVersionPolicy.Contract.MATCH : JoinVersionPolicy.Contract.MISMATCH;
+		JoinVersionPolicy.Contract contract = header.contract() == WireJsons.Contract.MATCH
+				? JoinVersionPolicy.Contract.MATCH
+				: JoinVersionPolicy.Contract.MISMATCH;
 		boolean required = header.require();
-		boolean syncedHere = attempt != null && attempt.origin() != null && JoinVersionPolicy.syncedFromOrigin(storage, attempt.origin());
-		boolean versionDiffers = JoinVersionPolicy.versionDiffers(header.amVersion(), header.mcVersion(), Environment.current().modVersion(), Environment.current().mcVersion());
+		boolean syncedHere = attempt != null && attempt.origin() != null
+				&& JoinVersionPolicy.syncedFromOrigin(storage, attempt.origin());
+		boolean versionDiffers = JoinVersionPolicy.versionDiffers(
+				header.amVersion(), header.mcVersion(), Environment.current().modVersion(),
+				Environment.current().mcVersion());
 		JoinVersionPolicy.Action action = JoinVersionPolicy.decide(contract, required, syncedHere, versionDiffers);
 
 		if (contract == JoinVersionPolicy.Contract.MISMATCH) {
 			if (required) {
-				LOGGER.warn("AutoModpack wire contract mismatch. Server: v{}, Client: v{}. Action: {}", header.v(), WireJsons.WIRE_CONTRACT_VERSION, action);
+				LOGGER.warn(
+						"AutoModpack wire contract mismatch. Server: v{}, Client: v{}. Action: {}", header.v(),
+						WireJsons.WIRE_CONTRACT_VERSION, action);
 			} else {
-				LOGGER.warn("This server runs AutoModpack {} (wire contract v{}), which cannot sync with this client (v{}). The modpack is optional there. Action: {}",
+				LOGGER.warn(
+						"This server runs AutoModpack {} (wire contract v{}), which cannot sync with this client (v{}). The modpack is optional there. Action: {}",
 						header.amVersion(), header.v(), WireJsons.WIRE_CONTRACT_VERSION, action);
 			}
 		}
@@ -80,7 +95,9 @@ public class ConnectC2SPacket {
 				return shortOffer(handler, header);
 			}
 			case SYNC_VERSION_OR_REFUSE, SYNC_VERSION_OR_JOIN_WITHOUT -> {
-				return respond(installIfFound(handler, header) ? LoginUpdateResponse.UPDATE_REQUIRED : LoginUpdateResponse.CONTRACT_MISMATCH);
+				return respond(
+						installIfFound(handler, header) ? LoginUpdateResponse.UPDATE_REQUIRED
+								: LoginUpdateResponse.CONTRACT_MISMATCH);
 			}
 			case JOIN_WITHOUT -> {
 				return respond(LoginUpdateResponse.CONTRACT_MISMATCH);
@@ -107,15 +124,20 @@ public class ConnectC2SPacket {
 			return respond(LoginUpdateResponse.UPDATE_REQUIRED);
 		}
 
-		return continueConnect(handler, connect, attempt, storage, versionDiffers ? () -> installIfFound(handler, header) : null);
+		return continueConnect(
+				handler, connect, attempt, storage, versionDiffers ? () -> installIfFound(handler, header) : null);
 	}
 
 	private static CompletableFuture<FriendlyByteBuf> respond(LoginUpdateResponse response) {
 		return CompletableFuture.completedFuture(buildResponse(response));
 	}
 
-	private static CompletableFuture<FriendlyByteBuf> continueConnect(ClientHandshakePacketListenerImpl handler, WireJsons.ConnectDataFields connect,
-			ModPackets.ConnectionAttempt connectionAttempt, ClientStorage storage, Supplier<Boolean> versionSync) {
+	private static CompletableFuture<FriendlyByteBuf> continueConnect(
+			ClientHandshakePacketListenerImpl handler,
+			WireJsons.ConnectDataFields connect,
+			ModPackets.ConnectionAttempt connectionAttempt,
+			ClientStorage storage,
+			Supplier<Boolean> versionSync) {
 		if (connect.generating) {
 			return respond(LoginUpdateResponse.GENERATING);
 		}
@@ -130,25 +152,37 @@ public class ConnectC2SPacket {
 		}
 
 		if (connectionAttempt == null) {
-			LOGGER.error("Server address is null! Something gone very wrong! Please report this issue! https://github.com/Skidamek/AutoModpack/issues");
+			LOGGER.error(
+					"Server address is null! Something gone very wrong! Please report this issue! https://github.com/Skidamek/AutoModpack/issues");
 			return respond(LoginUpdateResponse.HOST_ERROR);
 		}
 
-		if (AdvertiseFetcher.isEssentialRelayHost(connectionAttempt.origin()) && (connect.route.host == null || connect.route.host.isBlank())) {
-			LOGGER.warn("Essential world hosting relay ({}) does not expose a reachable AutoModpack endpoint; ask the host for an external endpoint or use e4mc/World Host",
+		if (AdvertiseFetcher.isEssentialRelayHost(connectionAttempt.origin())
+				&& (connect.route.host == null || connect.route.host.isBlank())) {
+			LOGGER.warn(
+					"Essential world hosting relay ({}) does not expose a reachable AutoModpack endpoint; ask the host for an external endpoint or use e4mc/World Host",
 					connectionAttempt.origin().getHostString());
 			ClientLoginDisconnect.disconnect(handler);
-			ScreenManager.failure(FailureRequest.of(new IllegalStateException("Essential world hosting relay does not expose a reachable AutoModpack endpoint"), "automodpack.error.essentialRelay",
-					FailureCategory.CONNECTION, FailureDestination.MULTIPLAYER, null));
+			ScreenManager.failure(
+					FailureRequest.of(
+							new IllegalStateException(
+									"Essential world hosting relay does not expose a reachable AutoModpack endpoint"),
+							"automodpack.error.essentialRelay", FailureCategory.CONNECTION,
+							FailureDestination.MULTIPLAYER, null));
 			return respond(LoginUpdateResponse.HOST_ERROR);
 		}
 
 		ConnectionJsons.ConnectionInfo connectionInfo;
 		try {
 			var remoteAddress = ((ClientLoginNetworkHandlerAccessor) handler).getConnection().getRemoteAddress();
-			InetSocketAddress connectedAddress = remoteAddress instanceof InetSocketAddress inetAddress ? inetAddress : connectionAttempt.origin();
-			connectionInfo = AdvertiseFetcher.resolveAdvertisedConnection(connectionAttempt.origin(), connectedAddress, connectionAttempt.expectedFingerprint(), connect.route);
-			LOGGER.debug("AutoModpack endpoint: {}:{}", connectionInfo.endpoint.getHostString(), connectionInfo.endpoint.getPort());
+			InetSocketAddress connectedAddress = remoteAddress instanceof InetSocketAddress inetAddress ? inetAddress
+					: connectionAttempt.origin();
+			connectionInfo = AdvertiseFetcher.resolveAdvertisedConnection(
+					connectionAttempt.origin(), connectedAddress, connectionAttempt.expectedFingerprint(),
+					connect.route);
+			LOGGER.debug(
+					"AutoModpack endpoint: {}:{}", connectionInfo.endpoint.getHostString(),
+					connectionInfo.endpoint.getPort());
 		} catch (Exception e) {
 			LOGGER.error("Error preparing AutoModpack endpoint from connect packet", e);
 			return respond(LoginUpdateResponse.HOST_ERROR);
@@ -158,8 +192,14 @@ public class ConnectC2SPacket {
 				.thenApply(ConnectC2SPacket::buildResponse);
 	}
 
-	private static Optional<ModrinthAPI> findServerBuild(String serverAMVersion, String serverMCVersion, boolean explicitOptIn) {
-		if (!JoinVersionPolicy.versionDiffers(serverAMVersion, serverMCVersion, Environment.current().modVersion(), Environment.current().mcVersion())) return Optional.empty();
+	private static Optional<ModrinthAPI> findServerBuild(
+			String serverAMVersion,
+			String serverMCVersion,
+			boolean explicitOptIn) {
+		if (!JoinVersionPolicy.versionDiffers(
+				serverAMVersion, serverMCVersion, Environment.current().modVersion(),
+				Environment.current().mcVersion()))
+			return Optional.empty();
 		ModpackJsons.ModpackContentFields advertised = new ModpackJsons.ModpackContentFields();
 		advertised.automodpackVersion = serverAMVersion;
 		advertised.mcVersion = serverMCVersion;
@@ -179,9 +219,13 @@ public class ConnectC2SPacket {
 		return true;
 	}
 
-	private static CompletableFuture<FriendlyByteBuf> shortOffer(ClientHandshakePacketListenerImpl handler, WireJsons.ConnectHeader header) {
+	private static CompletableFuture<FriendlyByteBuf> shortOffer(
+			ClientHandshakePacketListenerImpl handler,
+			WireJsons.ConnectHeader header) {
 		if (!ScreenManager.hasScreen()) {
-			return respond(installIfFound(handler, header) ? LoginUpdateResponse.UPDATE_REQUIRED : LoginUpdateResponse.CONTRACT_MISMATCH);
+			return respond(
+					installIfFound(handler, header) ? LoginUpdateResponse.UPDATE_REQUIRED
+							: LoginUpdateResponse.CONTRACT_MISMATCH);
 		}
 		Optional<ModrinthAPI> build = findServerBuild(header.amVersion(), header.mcVersion(), true);
 		CompletableFuture<FriendlyByteBuf> answered = new CompletableFuture<>();
@@ -217,7 +261,8 @@ public class ConnectC2SPacket {
 				ScreenImpl.multiplayer();
 			});
 		};
-		ScreenManager.versionOffer(header.amVersion(), Environment.current().modVersion(), build.isPresent(), update, joinWithout, cancel);
+		ScreenManager.versionOffer(
+				header.amVersion(), Environment.current().modVersion(), build.isPresent(), update, joinWithout, cancel);
 		return answered;
 	}
 
@@ -236,11 +281,13 @@ public class ConnectC2SPacket {
 		String serverVersion = null;
 		try {
 			HandshakePacket legacy = HandshakePacket.fromJson(buf.readUtf(Short.MAX_VALUE));
-			if (legacy != null && legacy.amVersion != null && !legacy.amVersion.isBlank()) serverVersion = legacy.amVersion;
+			if (legacy != null && legacy.amVersion != null && !legacy.amVersion.isBlank())
+				serverVersion = legacy.amVersion;
 		} catch (Exception e) {
 			LOGGER.debug("Unreadable legacy AutoModpack handshake", e);
 		}
-		LOGGER.warn("This server runs an older AutoModpack ({}) that cannot sync with this client; answering like a client without AutoModpack, so nothing is synced and the server decides whether you may join.",
+		LOGGER.warn(
+				"This server runs an older AutoModpack ({}) that cannot sync with this client; answering like a client without AutoModpack, so nothing is synced and the server decides whether you may join.",
 				serverVersion == null ? "unknown version" : serverVersion);
 	}
 }

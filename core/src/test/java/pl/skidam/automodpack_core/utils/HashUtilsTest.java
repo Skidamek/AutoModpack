@@ -25,7 +25,8 @@ class HashUtilsTest {
 
 	@Test
 	void fileAndByteSha1ShareCanonicalEncodingAndValidation() throws IOException {
-		Path file = Files.writeString(temporaryDirectory.resolve("test-hash.txt"), "test content 2137!", StandardCharsets.UTF_8);
+		Path file = Files
+				.writeString(temporaryDirectory.resolve("test-hash.txt"), "test content 2137!", StandardCharsets.UTF_8);
 		assertEquals("16883d77e42fcb574c70e31cda49b3f955a48be8", HashUtils.getHash(file));
 		byte[] bytes = "test content 2137!".getBytes(StandardCharsets.UTF_8);
 		assertEquals("16883d77e42fcb574c70e31cda49b3f955a48be8", HashUtils.sha1(bytes));
@@ -34,7 +35,9 @@ class HashUtilsTest {
 		assertTrue(HashUtils.isSha1("16883D77E42FCB574C70E31CDA49B3F955A48BE8"));
 		assertTrue(HashUtils.isCanonicalSha1("16883d77e42fcb574c70e31cda49b3f955a48be8"));
 		assertFalse(HashUtils.isCanonicalSha1("16883D77E42FCB574C70E31CDA49B3F955A48BE8"));
-		assertEquals("16883d77e42fcb574c70e31cda49b3f955a48be8", HashUtils.normalizeSha1("16883D77E42FCB574C70E31CDA49B3F955A48BE8"));
+		assertEquals(
+				"16883d77e42fcb574c70e31cda49b3f955a48be8",
+				HashUtils.normalizeSha1("16883D77E42FCB574C70E31CDA49B3F955A48BE8"));
 		assertThrows(IllegalArgumentException.class, () -> HashUtils.normalizeSha1("not-a-sha1"));
 		assertFalse(HashUtils.isSha1("not-a-sha1"));
 		assertNull(HashUtils.getHash(temporaryDirectory.resolve("does-not-exist.txt")));
@@ -46,10 +49,12 @@ class HashUtilsTest {
 		digest.update("test ".getBytes(StandardCharsets.UTF_8));
 		digest.update("content 2137!".getBytes(StandardCharsets.UTF_8));
 		assertEquals(HashUtils.sha1("test content 2137!"), HexFormat.of().formatHex(digest.digest()));
-		Path file = Files.writeString(temporaryDirectory.resolve("murmur-test.txt"), "test content 2137!", StandardCharsets.UTF_8);
+		Path file = Files.writeString(
+				temporaryDirectory.resolve("murmur-test.txt"), "test content 2137!", StandardCharsets.UTF_8);
 		assertEquals("3151456706", HashUtils.getCurseforgeMurmurHash(file));
 		Path cleanFile = Files.writeString(temporaryDirectory.resolve("clean.txt"), "test", StandardCharsets.UTF_8);
-		Path messyFile = Files.writeString(temporaryDirectory.resolve("messy.txt"), " t\te\ns\rt ", StandardCharsets.UTF_8);
+		Path messyFile = Files
+				.writeString(temporaryDirectory.resolve("messy.txt"), " t\te\ns\rt ", StandardCharsets.UTF_8);
 		assertEquals(HashUtils.getCurseforgeMurmurHash(cleanFile), HashUtils.getCurseforgeMurmurHash(messyFile));
 		assertEquals("2667173943", HashUtils.getCurseforgeMurmurHash(messyFile));
 		Path copy = temporaryDirectory.resolve("copy.bin");
@@ -73,7 +78,8 @@ class HashUtilsTest {
 		assertFalse(HashUtils.isCanonicalSha1("a".repeat(39)));
 		assertFalse(HashUtils.isCanonicalSha1("a".repeat(41)));
 		assertEquals("abcdef0123".repeat(4), HashUtils.requireDigest("ABCDEF0123".repeat(4), "test"));
-		IllegalArgumentException failure = assertThrows(IllegalArgumentException.class, () -> HashUtils.requireDigest("invalid", "test"));
+		IllegalArgumentException failure = assertThrows(
+				IllegalArgumentException.class, () -> HashUtils.requireDigest("invalid", "test"));
 		assertEquals("Invalid test", failure.getMessage());
 	}
 }

@@ -37,7 +37,10 @@ class SemanticVersionTest {
 		assertThrows(IllegalArgumentException.class, () -> SemanticVersion.parse("1.2"));
 		assertThrows(IllegalArgumentException.class, () -> SemanticVersion.parse("abc"));
 		assertEquals("1.2.3.rc.9", SemanticVersion.parse("1.2.3-rc.9").toString());
-		for (int digits = 19; digits <= 45; digits++) assertEquals(Long.MAX_VALUE, SemanticVersion.parseOrNull("1.0.0-" + "9".repeat(digits)).tail().get(0).number(), digits + " digits");
+		for (int digits = 19; digits <= 45; digits++)
+			assertEquals(
+					Long.MAX_VALUE, SemanticVersion.parseOrNull("1.0.0-" + "9".repeat(digits)).tail().get(0).number(),
+					digits + " digits");
 		assertOrder("4294967297.0.0", "8589934593.0.0", "12884901889.0.0");
 		assertTrue(compare("1.0.0-" + "9".repeat(40), "1.0.0") > 0);
 	}

@@ -67,7 +67,8 @@ class BootSelfUpdateTest {
 
 	@Test
 	void emptyStorageRecoversToDefaultsAndClearsAStaleGuard() throws Exception {
-		ClientStorage storage = TestDataRoot.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
+		ClientStorage storage = TestDataRoot
+				.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
 		UpdateRecovery.deferredGuard(storage).evaluateAndRecord("stale");
 		Path guardFile = storage.runtimeFile();
 		assertTrue(Files.exists(guardFile));
@@ -84,11 +85,15 @@ class BootSelfUpdateTest {
 
 	@Test
 	void installBootstrapWithoutSecretIsATrustedApply() throws Exception {
-		ClientStorage storage = TestDataRoot.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
-		ConnectionJsons.KnownHostsBootstrapFields fields = BootstrapConfig.install(AddressHelpers.parseOrigin("play.example.com"), null, "abc1234",
+		ClientStorage storage = TestDataRoot
+				.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
+		ConnectionJsons.KnownHostsBootstrapFields fields = BootstrapConfig.install(
+				AddressHelpers.parseOrigin("play.example.com"), null, "abc1234",
 				AddressHelpers.parseEndpoint("downloads.example.com:25564"), ModpackConnectionMode.HTTP, null);
 		Files.createDirectories(storage.bootstrapFile().getParent());
-		Durable.rebuildable(storage.bootstrapFile(), ConnectionJsons.KnownHostsBootstrapFields.class, "Bootstrap export").write(fields);
+		Durable.rebuildable(
+				storage.bootstrapFile(), ConnectionJsons.KnownHostsBootstrapFields.class, "Bootstrap export")
+				.write(fields);
 
 		BootRecovery.BootDecision decision = new BootRecovery(storage, TestEnvironment.noopLoader()).recover();
 
@@ -99,11 +104,14 @@ class BootSelfUpdateTest {
 
 	@Test
 	void pinOnlyBootstrapIsNotATrustedApply() throws Exception {
-		ClientStorage storage = TestDataRoot.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
+		ClientStorage storage = TestDataRoot
+				.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
 		ConnectionJsons.KnownHostsBootstrapFields fields = new ConnectionJsons.KnownHostsBootstrapFields();
 		fields.origin = "play.example.com";
 		Files.createDirectories(storage.bootstrapFile().getParent());
-		Durable.rebuildable(storage.bootstrapFile(), ConnectionJsons.KnownHostsBootstrapFields.class, "Bootstrap export").write(fields);
+		Durable.rebuildable(
+				storage.bootstrapFile(), ConnectionJsons.KnownHostsBootstrapFields.class, "Bootstrap export")
+				.write(fields);
 
 		BootRecovery.BootDecision decision = new BootRecovery(storage, TestEnvironment.noopLoader()).recover();
 
@@ -115,22 +123,33 @@ class BootSelfUpdateTest {
 	void aPendingUpdateWhoseReviewedGroupsChangedRevertsInsteadOfCrashingTheBoot() throws Exception {
 		ModpackLoaderService previousLoader = LoaderServices.modpackLoaderOrNull();
 		Environment previousEnvironment = TestEnvironment.swap("fabric", "test", "test", "test");
-		if (LoaderServices.modpackLoaderOrNull() == null) LoaderServices.installModpackLoader(TestEnvironment.noopLoader());
+		if (LoaderServices.modpackLoaderOrNull() == null)
+			LoaderServices.installModpackLoader(TestEnvironment.noopLoader());
 		try {
-			ClientStorage storage = TestDataRoot.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
+			ClientStorage storage = TestDataRoot
+					.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
 			GroupManifest manifest = TestPacks.manifest("test pack", "config/a.txt", "hello");
 			String modpackId = manifest.modpackId();
 			TestPacks.stageGeneration(storage, TestPacks.document(manifest));
 			SelectionIntent selected = SelectionIntent.ofEnabled(Set.of("main"));
 			storage.selections().put(modpackId, selected);
-			SelectedModpackTarget target = SelectedModpackTarget.prepare(TestPacks.document(manifest), selected, selected, ClientPlatform.LINUX);
+			SelectedModpackTarget target = SelectedModpackTarget
+					.prepare(TestPacks.document(manifest), selected, selected, ClientPlatform.LINUX);
 			String hash = HashUtils.sha1("hello".getBytes(StandardCharsets.UTF_8));
-			UpdatePlan plan = new UpdatePlan(modpackId, target.packTarget(),
-					List.of(PlanRows.operation(UpdatePlan.Root.PROJECTION, "config/a.txt", UpdatePlan.OperationType.INSTALL_OBJECT, hash, 5L, null)),
-					new ClientConfigJsons.ClientConfigFieldsV3(), Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), List.of(), ChangeSet.empty());
-			ClientConfigJsons.ClientConfigFieldsV3 expectedConfig = TomlConfigs.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
+			UpdatePlan plan = new UpdatePlan(
+					modpackId, target.packTarget(),
+					List.of(
+							PlanRows.operation(
+									UpdatePlan.Root.PROJECTION, "config/a.txt", UpdatePlan.OperationType.INSTALL_OBJECT,
+									hash, 5L, null)),
+					new ClientConfigJsons.ClientConfigFieldsV3(), Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK),
+					List.of(), ChangeSet.empty());
+			ClientConfigJsons.ClientConfigFieldsV3 expectedConfig = TomlConfigs
+					.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
 					.orElseGet(ClientConfigJsons.ClientConfigFieldsV3::new);
-			new UpdateJournal(storage).write(UpdateTransaction.create(plan, target, storage.overlayDigest(modpackId), new PlannedAgainst(expectedConfig, null)));
+			new UpdateJournal(storage).write(
+					UpdateTransaction.create(
+							plan, target, storage.overlayDigest(modpackId), new PlannedAgainst(expectedConfig, null)));
 
 			storage.selections().remove(modpackId);
 			BootRecovery.BootDecision decision = new BootRecovery(storage, TestEnvironment.noopLoader()).recover();
@@ -138,7 +157,8 @@ class BootSelfUpdateTest {
 			assertTrue(decision.bootAsIs());
 			assertFalse(Files.exists(storage.transactionFile()));
 			try (Stream<Path> files = Files.list(storage.clientDirectory())) {
-				assertTrue(files.anyMatch(path -> path.getFileName().toString().startsWith("update-transaction.stuck-")));
+				assertTrue(
+						files.anyMatch(path -> path.getFileName().toString().startsWith("update-transaction.stuck-")));
 			}
 		} finally {
 			LoaderServices.installModpackLoader(previousLoader);
@@ -148,7 +168,8 @@ class BootSelfUpdateTest {
 
 	@Test
 	void forgettingAnUnresolvableModpackTwiceLeavesExactlyOneAsideArtifactAndNoStateFile() throws Exception {
-		ClientStorage storage = TestDataRoot.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
+		ClientStorage storage = TestDataRoot
+				.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
 		Files.createDirectories(storage.stateFile().getParent());
 		Files.writeString(storage.stateFile(), "{}", StandardCharsets.UTF_8);
 		MissingGenerationContentException cause = new MissingGenerationContentException("test");
@@ -158,7 +179,9 @@ class BootSelfUpdateTest {
 
 		assertFalse(Files.exists(storage.stateFile()));
 		try (Stream<Path> files = Files.list(storage.stateFile().getParent())) {
-			assertEquals(1, files.filter(path -> path.getFileName().toString().contains(DurableFiles.CORRUPT_ASIDE_MARKER)).count());
+			assertEquals(
+					1, files.filter(path -> path.getFileName().toString().contains(DurableFiles.CORRUPT_ASIDE_MARKER))
+							.count());
 		}
 	}
 
@@ -166,7 +189,8 @@ class BootSelfUpdateTest {
 
 	@Test
 	void deferredGuardStopsRestartingOnTheThirdFailedRecover() throws Exception {
-		ClientStorage storage = TestDataRoot.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
+		ClientStorage storage = TestDataRoot
+				.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
 		UpdateLoopDetector guard = UpdateRecovery.deferredGuard(storage);
 		assertSame(UpdateLoopDetector.Decision.RESTART, guard.evaluateAndRecord("tx").decision());
 		assertSame(UpdateLoopDetector.Decision.RESTART, guard.evaluateAndRecord("tx").decision());
@@ -178,35 +202,44 @@ class BootSelfUpdateTest {
 
 	@Test
 	void pastItsRestartsAStillHeldUpdateBootsAsInstalledAndStaysOwed() throws Exception {
-		ClientStorage storage = TestDataRoot.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
+		ClientStorage storage = TestDataRoot
+				.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
 		UpdateTransaction owed = new UpdateTransaction();
 		owed.transactionId = "tx";
 		Files.createDirectories(storage.transactionFile().getParent());
 		Files.writeString(storage.transactionFile(), "{}");
 		UpdateRecovery.deferredGuard(storage).evaluateAndRecord("tx");
 		UpdateRecovery.deferredGuard(storage).evaluateAndRecord("tx");
-		UpdateCommit.Deferred held = new UpdateCommit.Deferred(owed, "INSTALL_OBJECT", storage.gamePath("config/held.toml"), "held", null);
+		UpdateCommit.Deferred held = new UpdateCommit.Deferred(
+				owed, "INSTALL_OBJECT", storage.gamePath("config/held.toml"), "held", null);
 
-		for (int launch = 0; launch < 2; launch++) assertTrue(UpdateRecovery.blockedRecovery(storage, owed, held, () -> held).bootAsIs());
+		for (int launch = 0; launch < 2; launch++)
+			assertTrue(UpdateRecovery.blockedRecovery(storage, owed, held, () -> held).bootAsIs());
 
 		assertTrue(Files.isRegularFile(storage.transactionFile()));
-		assertSame(UpdateLoopDetector.Decision.SUPPRESS, UpdateRecovery.deferredGuard(storage).evaluateAndRecord("tx").decision());
+		assertSame(
+				UpdateLoopDetector.Decision.SUPPRESS,
+				UpdateRecovery.deferredGuard(storage).evaluateAndRecord("tx").decision());
 	}
 
 	@Test
 	void thePlayerIsToldFromTheThirdLaunchThatBootsAsInstalled() throws Exception {
-		ClientStorage storage = TestDataRoot.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
+		ClientStorage storage = TestDataRoot
+				.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
 		UpdateTransaction owed = new UpdateTransaction();
 		owed.transactionId = "tx";
 		UpdateRecovery.deferredGuard(storage).evaluateAndRecord("tx");
 		UpdateRecovery.deferredGuard(storage).evaluateAndRecord("tx");
-		UpdateCommit.Deferred held = new UpdateCommit.Deferred(owed, "INSTALL_OBJECT", storage.gamePath("config/held.toml"), "held", null);
+		UpdateCommit.Deferred held = new UpdateCommit.Deferred(
+				owed, "INSTALL_OBJECT", storage.gamePath("config/held.toml"), "held", null);
 		SessionNotices.take();
 
 		for (int launch = 1; launch <= 4; launch++) {
 			assertTrue(UpdateRecovery.blockedRecovery(storage, owed, held, () -> held).bootAsIs());
 			List<SessionNotices.Notice> notices = SessionNotices.take();
-			assertEquals(launch >= UpdateRecovery.BOOTS_AS_INSTALLED_BEFORE_NOTICE ? 1 : 0, notices.size(), "launch " + launch);
+			assertEquals(
+					launch >= UpdateRecovery.BOOTS_AS_INSTALLED_BEFORE_NOTICE ? 1 : 0, notices.size(),
+					"launch " + launch);
 			if (!notices.isEmpty()) assertTrue(notices.get(0).message().contains(launch + " launches"));
 		}
 	}
@@ -215,13 +248,16 @@ class BootSelfUpdateTest {
 
 	@Test
 	void aPendingSwapInstallsTheTargetAndClearsItsRecord() throws Exception {
-		ClientStorage storage = TestDataRoot.openWithMods(temporaryDirectory.resolve("swap-game"), temporaryDirectory.resolve("swap-data"));
+		ClientStorage storage = TestDataRoot
+				.openWithMods(temporaryDirectory.resolve("swap-game"), temporaryDirectory.resolve("swap-data"));
 		byte[] target = "new jar".getBytes(StandardCharsets.UTF_8);
 		Path object = storage.objectFile(HashUtils.sha1(target));
 		Files.createDirectories(object.getParent());
 		Files.write(object, target);
 		Path current = Files.writeString(storage.modsDirectory().resolve("automodpack-4.0.0.jar"), "old jar");
-		SelfUpdateSwap.commit(storage.gameDirectory(), storage.dataLocation(), "mods/automodpack-4.0.0.jar", "mods/automodpack-5.0.0.jar", HashUtils.sha1(target), target.length,
+		SelfUpdateSwap.commit(
+				storage.gameDirectory(), storage.dataLocation(), "mods/automodpack-4.0.0.jar",
+				"mods/automodpack-5.0.0.jar", HashUtils.sha1(target), target.length,
 				HashUtils.sha1("old jar".getBytes(StandardCharsets.UTF_8)));
 
 		SelfUpdateSwap.Recovery recovery = SelfUpdateSwap.recover(storage.gameDirectory(), storage.dataLocation());
@@ -287,7 +323,9 @@ class BootSelfUpdateTest {
 		assertEquals(modsDirectory, target.getParent());
 		assertTrue(target.getFileName().toString().startsWith("automodpack-5.0.0-"));
 		assertTrue(target.getFileName().toString().endsWith(".jar"));
-		assertEquals(modsDirectory.resolve("automodpack-5.1.0.jar"), SelfUpdater.plannedTarget(modsDirectory, currentJar, "automodpack-5.1.0.jar", targetSha1));
+		assertEquals(
+				modsDirectory.resolve("automodpack-5.1.0.jar"),
+				SelfUpdater.plannedTarget(modsDirectory, currentJar, "automodpack-5.1.0.jar", targetSha1));
 	}
 
 	@Test
@@ -313,7 +351,8 @@ class BootSelfUpdateTest {
 	@Test
 	void floorStillBlocksLandingBelowStableWithoutProgress() {
 		assertFalse(SelfUpdater.validUpdate(SemanticVersion.parse("5.0.0-beta.9"), SemanticVersion.parse("5.0.0")));
-		assertFalse(SelfUpdater.validUpdate(SemanticVersion.parse("5.0.0-beta.1"), SemanticVersion.parse("5.0.0-rc.1")));
+		assertFalse(
+				SelfUpdater.validUpdate(SemanticVersion.parse("5.0.0-beta.1"), SemanticVersion.parse("5.0.0-rc.1")));
 		assertFalse(SelfUpdater.validUpdate(SemanticVersion.parse("5.0.0-rc.1"), SemanticVersion.parse("5.0.0-rc.1")));
 		assertFalse(SelfUpdater.validUpdate(SemanticVersion.parse("5.0.0-rc.1"), SemanticVersion.parse("5.0.0-rc.2")));
 	}
@@ -351,18 +390,30 @@ class BootSelfUpdateTest {
 		Process parent = null;
 		ProcessHandle child = null;
 		try {
-			parent = new ProcessBuilder(java.toString(), "-Xmx64M", "-cp", classpath, ParentExits.class.getName(), marker.toAbsolutePath().toString(), childPid.toAbsolutePath().toString(),
-					parentExited.toAbsolutePath().toString(), stopChild.toAbsolutePath().toString(), childLog.toAbsolutePath().toString(), temporaryDirectory.toAbsolutePath().toString(), classpath)
-					.directory(temporaryDirectory.toFile()).redirectErrorStream(true).redirectOutput(parentLog.toFile()).start();
+			parent = new ProcessBuilder(
+					java.toString(), "-Xmx64M", "-cp", classpath, ParentExits.class.getName(),
+					marker.toAbsolutePath().toString(), childPid.toAbsolutePath().toString(),
+					parentExited.toAbsolutePath().toString(), stopChild.toAbsolutePath().toString(),
+					childLog.toAbsolutePath().toString(), temporaryDirectory.toAbsolutePath().toString(), classpath)
+					.directory(temporaryDirectory.toFile())
+					.redirectErrorStream(true)
+					.redirectOutput(parentLog.toFile())
+					.start();
 			assertTrue(parent.waitFor(30, TimeUnit.SECONDS), "parent spawn timed out");
 			assertEquals(0, parent.exitValue(), () -> readIfPresent(parentLog) + readIfPresent(childLog));
 			String pidText = awaitNonEmpty(childPid, 10);
-			assertTrue(!pidText.isEmpty(), "detached child did not start; parent=" + readIfPresent(parentLog) + " child=" + readIfPresent(childLog));
+			assertTrue(
+					!pidText.isEmpty(), "detached child did not start; parent=" + readIfPresent(parentLog) + " child="
+							+ readIfPresent(childLog));
 			child = ProcessHandle.of(Long.parseLong(pidText)).orElseThrow();
 			assertTrue(child.isAlive(), "detached child exited before the parent");
 			Files.writeString(parentExited, "exit", StandardCharsets.UTF_8);
 			String alive = awaitNonEmpty(marker, 10);
-			assertEquals("alive", alive.isEmpty() ? "missing; parent=" + readIfPresent(parentLog) + " child=" + readIfPresent(childLog) : alive);
+			assertEquals(
+					"alive",
+					alive.isEmpty()
+							? "missing; parent=" + readIfPresent(parentLog) + " child=" + readIfPresent(childLog)
+							: alive);
 			Files.writeString(stopChild, "stop", StandardCharsets.UTF_8);
 			child.onExit().get(10, TimeUnit.SECONDS);
 		} finally {
@@ -412,7 +463,10 @@ class BootSelfUpdateTest {
 			Path stopChild = Path.of(args[3]);
 			Path log = Path.of(args[4]);
 			Path dir = Path.of(args[5]);
-			DetachedProcesses.start(ChildLives.class, List.of("-Xmx64M"), List.of(marker.toString(), childPid.toString(), parentExited.toString(), stopChild.toString()), dir, log, classpath(args[6]));
+			DetachedProcesses.start(
+					ChildLives.class, List.of("-Xmx64M"),
+					List.of(marker.toString(), childPid.toString(), parentExited.toString(), stopChild.toString()), dir,
+					log, classpath(args[6]));
 		}
 	}
 
@@ -447,7 +501,8 @@ class BootSelfUpdateTest {
 	}
 
 	private static String shownLine(List<String> errors) {
-		RestartWindowText text = PreloadText.withErrors(new RestartWindowText("title", "heading", "ok", "message"), errors);
+		RestartWindowText text = PreloadText
+				.withErrors(new RestartWindowText("title", "heading", "ok", "message"), errors);
 		String message = text.message();
 		return message.substring(message.indexOf("- ") + 2);
 	}

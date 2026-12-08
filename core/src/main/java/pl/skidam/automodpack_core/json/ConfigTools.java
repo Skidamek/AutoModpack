@@ -35,7 +35,8 @@ public final class ConfigTools {
 	 * instead of a string narrows every number through a double and silently truncates out-of-range or fractional
 	 * literals - a hand-edited or corrupt config must fail loudly at parse, never take a truncated port or size.
 	 */
-	private static final Map<Class<?>, Object> STRICT_INTEGRAL_DESERIALIZERS = Map.of(int.class, StrictIntegralDeserializer.INT, Integer.class, StrictIntegralDeserializer.INT, long.class,
+	private static final Map<Class<?>, Object> STRICT_INTEGRAL_DESERIALIZERS = Map.of(
+			int.class, StrictIntegralDeserializer.INT, Integer.class, StrictIntegralDeserializer.INT, long.class,
 			StrictIntegralDeserializer.LONG, Long.class, StrictIntegralDeserializer.LONG);
 
 	public static final Gson GSON = buildGson();
@@ -113,7 +114,8 @@ public final class ConfigTools {
 	private static <T> T deserialize(JsonElement tree, Class<T> type, Gson gson) {
 		try {
 			T value = gson.fromJson(tree, type);
-			if (value == null) throw new ConfigParseException("Configuration JSON produced null for " + type.getSimpleName());
+			if (value == null)
+				throw new ConfigParseException("Configuration JSON produced null for " + type.getSimpleName());
 			return value;
 		} catch (JsonParseException | ClassCastException e) {
 			throw new ConfigParseException("Invalid JSON for " + type.getSimpleName(), e);
@@ -137,7 +139,9 @@ public final class ConfigTools {
 	private static Set<String> declaredJsonNames(Class<?> type) {
 		Set<String> names = new HashSet<>();
 		for (Field field : type.getDeclaredFields()) {
-			if (Modifier.isStatic(field.getModifiers()) || Modifier.isTransient(field.getModifiers()) || field.isSynthetic()) continue;
+			if (Modifier.isStatic(field.getModifiers()) || Modifier.isTransient(field.getModifiers())
+					|| field.isSynthetic())
+				continue;
 			SerializedName name = field.getAnnotation(SerializedName.class);
 			if (name == null) names.add(field.getName());
 			else {
@@ -178,7 +182,8 @@ public final class ConfigTools {
 	 */
 	private static final class StrictIntegralDeserializer implements JsonDeserializer<Number> {
 		static final StrictIntegralDeserializer INT = new StrictIntegralDeserializer("an int", ConfigTools::streamInt);
-		static final StrictIntegralDeserializer LONG = new StrictIntegralDeserializer("a long", ConfigTools::streamLong);
+		static final StrictIntegralDeserializer LONG = new StrictIntegralDeserializer(
+				"a long", ConfigTools::streamLong);
 
 		private final String expected;
 		private final Function<String, Number> reader;
@@ -191,7 +196,8 @@ public final class ConfigTools {
 		@Override
 		public Number deserialize(JsonElement json, Type type, JsonDeserializationContext context) {
 			if (json.isJsonNull()) return null;
-			if (!json.isJsonPrimitive() || json.getAsJsonPrimitive().isBoolean()) throw new IllegalStateException("Expected " + expected + " but was " + token(json));
+			if (!json.isJsonPrimitive() || json.getAsJsonPrimitive().isBoolean())
+				throw new IllegalStateException("Expected " + expected + " but was " + token(json));
 			try {
 				return reader.apply(json.getAsString());
 			} catch (NumberFormatException e) {
@@ -216,7 +222,9 @@ public final class ConfigTools {
 			for (E constant : type.getEnumConstants()) {
 				if (constant.name().equalsIgnoreCase(name)) return constant;
 				SerializedName serializedName = serializedAnnotation(type, constant.name());
-				if (serializedName != null && (serializedName.value().equalsIgnoreCase(name) || containsIgnoreCase(serializedName.alternate(), name))) return constant;
+				if (serializedName != null && (serializedName.value().equalsIgnoreCase(name)
+						|| containsIgnoreCase(serializedName.alternate(), name)))
+					return constant;
 			}
 			throw new ConfigParseException("Unknown " + type.getSimpleName() + " value '" + name + "'");
 		}
@@ -231,13 +239,17 @@ public final class ConfigTools {
 	public static final class StrictEnumTypeAdapter implements JsonDeserializer<Enum<?>> {
 		@Override
 		@SuppressWarnings({"unchecked", "rawtypes"})
-		public Enum<?> deserialize(JsonElement json, Type type, JsonDeserializationContext context) throws JsonParseException {
-			if (!json.isJsonPrimitive()) throw new JsonParseException("Enum " + ((Class<?>) type).getSimpleName() + " value must be a string name");
+		public Enum<?> deserialize(JsonElement json, Type type, JsonDeserializationContext context)
+				throws JsonParseException {
+			if (!json.isJsonPrimitive())
+				throw new JsonParseException(
+						"Enum " + ((Class<?>) type).getSimpleName() + " value must be a string name");
 			String name = json.getAsString();
 			try {
 				return Enum.valueOf((Class<? extends Enum>) type, name);
 			} catch (IllegalArgumentException unknown) {
-				throw new JsonParseException("Unknown " + ((Class<?>) type).getSimpleName() + " value '" + name + "'", unknown);
+				throw new JsonParseException(
+						"Unknown " + ((Class<?>) type).getSimpleName() + " value '" + name + "'", unknown);
 			}
 		}
 	}
@@ -246,7 +258,8 @@ public final class ConfigTools {
 	public static boolean strictBoolean(JsonObject json, String key, String context) {
 		JsonElement element = json.get(key);
 		if (element == null) return false;
-		if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isBoolean()) throw new ConfigParseException(context + " must have a boolean '" + key + "', got " + element);
+		if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isBoolean())
+			throw new ConfigParseException(context + " must have a boolean '" + key + "', got " + element);
 		return element.getAsBoolean();
 	}
 

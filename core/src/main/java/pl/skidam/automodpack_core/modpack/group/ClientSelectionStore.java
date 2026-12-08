@@ -26,7 +26,9 @@ public final class ClientSelectionStore {
 
 	public ClientSelectionStore(Path path) {
 		this.path = Objects.requireNonNull(path);
-		this.document = Durable.rebuildable(path, SelectionJsons.ClientSelectionStoreFields.class, "Client group selection", ClientSelectionStore::validated);
+		this.document = Durable.rebuildable(
+				path, SelectionJsons.ClientSelectionStoreFields.class, "Client group selection",
+				ClientSelectionStore::validated);
 		this.backing = null;
 	}
 
@@ -79,17 +81,22 @@ public final class ClientSelectionStore {
 
 	private SelectionJsons.ClientSelectionStoreFields read() {
 		try {
-			SelectionJsons.ClientSelectionStoreFields fields = document.read().orElseGet(SelectionJsons.ClientSelectionStoreFields::new);
+			SelectionJsons.ClientSelectionStoreFields fields = document.read()
+					.orElseGet(SelectionJsons.ClientSelectionStoreFields::new);
 			if (fields.selections == null) fields.selections = new LinkedHashMap<>();
 			return fields;
 		} catch (IOException e) {
-			throw new ConfigTools.ConfigException("Failed to read configuration " + path.toAbsolutePath().normalize(), e);
+			throw new ConfigTools.ConfigException(
+					"Failed to read configuration " + path.toAbsolutePath().normalize(), e);
 		}
 	}
 
 	/** The document's completeness contract: unusable content is set aside as evidence and reads as no selection. */
-	private static SelectionJsons.ClientSelectionStoreFields validated(SelectionJsons.ClientSelectionStoreFields fields) {
-		if (fields.schemaVersion != 2) throw new IllegalArgumentException("Client group selection file version " + fields.schemaVersion + " is not supported");
+	private static SelectionJsons.ClientSelectionStoreFields validated(
+			SelectionJsons.ClientSelectionStoreFields fields) {
+		if (fields.schemaVersion != 2)
+			throw new IllegalArgumentException(
+					"Client group selection file version " + fields.schemaVersion + " is not supported");
 		if (fields.selections == null) fields.selections = new LinkedHashMap<>();
 		for (var entry : fields.selections.entrySet()) {
 			ModpackId.requireValid(entry.getKey());

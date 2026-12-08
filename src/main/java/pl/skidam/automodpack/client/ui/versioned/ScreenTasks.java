@@ -125,7 +125,8 @@ final class ScreenTasks {
 		while (end > 0 && base.charAt(end - 1) == '.') end--;
 		if (end != base.length()) base = base.substring(0, end);
 		String text = base + ".".repeat(dots);
-		VersionedScreen.drawCenteredTextWithShadow(matrices, font, VersionedText.literal(text).withStyle(ChatFormatting.YELLOW), width / 2, y,
+		VersionedScreen.drawCenteredTextWithShadow(
+				matrices, font, VersionedText.literal(text).withStyle(ChatFormatting.YELLOW), width / 2, y,
 				TextColors.WHITE);
 	}
 }

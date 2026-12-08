@@ -18,7 +18,8 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 public final class TextScrollWidget extends UniformList<TextScrollWidget.Entry> implements RowViewport {
 	private final boolean center;
 
-	public TextScrollWidget(Minecraft client, int width, int height, int contentWidth, int top, int bottom, List<? extends Component> lines, boolean center) {
+	public TextScrollWidget(Minecraft client, int width, int height, int contentWidth, int top, int bottom,
+			List<? extends Component> lines, boolean center) {
 		super(client, width, height, 0, top, bottom, contentWidth, VersionedScreen.LINE_HEIGHT);
 		this.center = center;
 		for (Component line : Objects.requireNonNull(lines, "lines")) this.addEntry(new Entry(mutableLine(line)));
@@ -63,14 +64,25 @@ public final class TextScrollWidget extends UniformList<TextScrollWidget.Entry> 
 		}
 
 		@Override
-		protected void versionedRender(VersionedMatrices matrices, int x, int y, int width, int mouseX, int mouseY, boolean hovered, float tickDelta) {
+		protected void versionedRender(
+				VersionedMatrices matrices,
+				int x,
+				int y,
+				int width,
+				int mouseX,
+				int mouseY,
+				boolean hovered,
+				float tickDelta) {
 			if (center) {
-				VersionedScreen.drawCenteredTextWithShadow(matrices, minecraft.font, line, TextScrollWidget.this.width / 2, y, TextColors.WHITE);
+				VersionedScreen.drawCenteredTextWithShadow(
+						matrices, minecraft.font, line, TextScrollWidget.this.width / 2, y, TextColors.WHITE);
 				return;
 			}
 			int maxWidth = Math.max(1, width - 4);
 			MutableComponent drawn = line;
-			if (minecraft.font.width(line) > maxWidth) drawn = VersionedText.literal(VersionedScreen.truncateToWidth(minecraft.font, line.getString(), maxWidth));
+			if (minecraft.font.width(line) > maxWidth)
+				drawn = VersionedText
+						.literal(VersionedScreen.truncateToWidth(minecraft.font, line.getString(), maxWidth));
 			VersionedScreen.drawTextWithShadow(matrices, minecraft.font, drawn, x + 2, y, TextColors.WHITE);
 		}
 	}

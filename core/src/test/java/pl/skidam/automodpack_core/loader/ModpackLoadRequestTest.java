@@ -28,14 +28,18 @@ class ModpackLoadRequestTest {
 		ModpackLoadRequest request = new ModpackLoadRequest(root, List.of(nested, direct, nested));
 
 		assertEquals(root.toAbsolutePath().normalize(), request.activeModsDirectory());
-		assertEquals(List.of(direct.toAbsolutePath().normalize(), nested.toAbsolutePath().normalize()), request.modpackMods());
+		assertEquals(
+				List.of(direct.toAbsolutePath().normalize(), nested.toAbsolutePath().normalize()),
+				request.modpackMods());
 	}
 
 	@Test
 	void rejectsPathsOutsideTheExplicitLoaderRoot() {
 		Path root = Path.of("build", "active", "mods");
 
-		assertThrows(IllegalArgumentException.class, () -> new ModpackLoadRequest(root, List.of(root.resolveSibling("escape.jar"))));
+		assertThrows(
+				IllegalArgumentException.class,
+				() -> new ModpackLoadRequest(root, List.of(root.resolveSibling("escape.jar"))));
 		assertThrows(IllegalArgumentException.class, () -> new ModpackLoadRequest(root, List.of(root)));
 	}
 
@@ -67,7 +71,9 @@ class ModpackLoadRequestTest {
 			return;
 		}
 
-		ModpackLoadRequest request = new ModpackLoadRequest(link.resolve("active").resolve("mods"), List.of(link.resolve("active").resolve("mods").resolve("requested.jar")));
+		ModpackLoadRequest request = new ModpackLoadRequest(
+				link.resolve("active").resolve("mods"),
+				List.of(link.resolve("active").resolve("mods").resolve("requested.jar")));
 
 		assertTrue(request.allowsProjectionJar(requested));
 		assertFalse(request.allowsProjectionJar(skipped));

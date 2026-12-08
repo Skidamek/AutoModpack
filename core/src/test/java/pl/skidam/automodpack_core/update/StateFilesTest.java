@@ -76,7 +76,8 @@ class StateFilesTest {
 		assertEquals(originalFileHash, second.manifest.groups.get("main").files.get("mods/pack.jar").sha1);
 		assertTrue(second.manifest.groups.get("main").requires.isEmpty());
 		assertFalse(second.ownershipLedger.entries.get(0).historicalGroupIds.contains("mutated-group"));
-		assertEquals(document.ownershipLedger().entries().get("mods/pack.jar").historicalHashes().first().sha1(),
+		assertEquals(
+				document.ownershipLedger().entries().get("mods/pack.jar").historicalHashes().first().sha1(),
 				second.ownershipLedger.entries.get(0).historicalHashes.get(0).sha1);
 	}
 
@@ -95,7 +96,8 @@ class StateFilesTest {
 			}));
 			futures.add(pool.submit(() -> {
 				start.await();
-				for (int i = 0; i < writes; i++) storage.selections().put(String.format("selec%02d", i), SelectionIntent.ofEnabled(Set.of("group")));
+				for (int i = 0; i < writes; i++)
+					storage.selections().put(String.format("selec%02d", i), SelectionIntent.ofEnabled(Set.of("group")));
 				return null;
 			}));
 			start.countDown();
@@ -114,7 +116,9 @@ class StateFilesTest {
 		ClientStorage first = TestDataRoot.open(game, temporaryDirectory.resolve("data"));
 		RelayConsent.setRelayed(first, "abc1234", true);
 		first.writePendingInstall("abc1234");
-		Files.writeString(game.resolve(StoragePaths.LEGACY_CLIENT_PENDING_INSTALL_FILE), "{\"modpackId\": \"def5678\"}", StandardCharsets.UTF_8);
+		Files.writeString(
+				game.resolve(StoragePaths.LEGACY_CLIENT_PENDING_INSTALL_FILE), "{\"modpackId\": \"def5678\"}",
+				StandardCharsets.UTF_8);
 		ClientStateLegacyImport.state(first.stateFiles(), first);
 		assertEquals("abc1234", first.pendingInstallId());
 		assertTrue(RelayConsent.isRelayed(first, "abc1234"));
@@ -135,10 +139,14 @@ class StateFilesTest {
 	void migratesEveryRc7SectionAndRemovesOnlyWhatItImported() throws Exception {
 		Path game = Files.createDirectories(temporaryDirectory.resolve("game"));
 		Path client = Files.createDirectories(game.resolve(StoragePaths.CLIENT_DIR));
-		Files.writeString(game.resolve(StoragePaths.LEGACY_CLIENT_ACTIVE_STATE_FILE), RC7_ACTIVE_STATE, StandardCharsets.UTF_8);
-		Files.writeString(game.resolve(StoragePaths.LEGACY_CLIENT_SELECTION_FILE), """
-				{"schemaVersion": 2, "selections": {"abc1234": {"enabled": ["shaders"], "disabled": ["lowspec"], "platform": "linux"}}}
-				""", StandardCharsets.UTF_8);
+		Files.writeString(
+				game.resolve(StoragePaths.LEGACY_CLIENT_ACTIVE_STATE_FILE), RC7_ACTIVE_STATE, StandardCharsets.UTF_8);
+		Files.writeString(
+				game.resolve(StoragePaths.LEGACY_CLIENT_SELECTION_FILE),
+				"""
+						{"schemaVersion": 2, "selections": {"abc1234": {"enabled": ["shaders"], "disabled": ["lowspec"], "platform": "linux"}}}
+						""",
+				StandardCharsets.UTF_8);
 		Files.writeString(game.resolve(StoragePaths.LEGACY_CLIENT_RELAY_FILE), """
 				{"schemaVersion": 1, "modpackIds": ["abc1234", "def5678"]}
 				""", StandardCharsets.UTF_8);
@@ -149,10 +157,14 @@ class StateFilesTest {
 		Files.writeString(overlays.resolve("abc1234.json"), """
 				{"modpackId": "abc1234", "deletedPaths": ["config/b.txt", "config/a.txt"]}
 				""", StandardCharsets.UTF_8);
-		Path compaction = Files.createDirectories(client.resolve("history").resolve("abc1234")).resolve("compaction.json");
-		Files.writeString(compaction, """
-				{"modpackId": "abc1234", "boundarySeq": 4, "compactedAt": "2026-11-01T00:00:00Z", "reclaimedObjectCount": 3}
-				""", StandardCharsets.UTF_8);
+		Path compaction = Files.createDirectories(client.resolve("history").resolve("abc1234"))
+				.resolve("compaction.json");
+		Files.writeString(
+				compaction,
+				"""
+						{"modpackId": "abc1234", "boundarySeq": 4, "compactedAt": "2026-11-01T00:00:00Z", "reclaimedObjectCount": 3}
+						""",
+				StandardCharsets.UTF_8);
 
 		ClientStorage storage = TestDataRoot.open(game, temporaryDirectory.resolve("data"));
 		ClientStorageJsons.ClientStateFields state = storage.stateFiles().read();
@@ -165,8 +177,12 @@ class StateFilesTest {
 		assertEquals("def5678", storage.pendingInstallId());
 		assertEquals(List.of("config/a.txt", "config/b.txt"), storage.readOverlayState("abc1234").deletedPaths);
 		assertEquals(4, state.compactionReceipts.get("abc1234").boundarySeq);
-		for (Path legacy : List.of(game.resolve(StoragePaths.LEGACY_CLIENT_ACTIVE_STATE_FILE), game.resolve(StoragePaths.LEGACY_CLIENT_SELECTION_FILE),
-				game.resolve(StoragePaths.LEGACY_CLIENT_RELAY_FILE), game.resolve(StoragePaths.LEGACY_CLIENT_PENDING_INSTALL_FILE), overlays.resolve("abc1234.json"), compaction))
+		for (Path legacy : List.of(
+				game.resolve(StoragePaths.LEGACY_CLIENT_ACTIVE_STATE_FILE),
+				game.resolve(StoragePaths.LEGACY_CLIENT_SELECTION_FILE),
+				game.resolve(StoragePaths.LEGACY_CLIENT_RELAY_FILE),
+				game.resolve(StoragePaths.LEGACY_CLIENT_PENDING_INSTALL_FILE), overlays.resolve("abc1234.json"),
+				compaction))
 			assertFalse(Files.exists(legacy));
 	}
 
@@ -175,9 +191,12 @@ class StateFilesTest {
 		Path game = Files.createDirectories(temporaryDirectory.resolve("game"));
 		Files.createDirectories(game.resolve(StoragePaths.CLIENT_DIR));
 		Path selections = game.resolve(StoragePaths.LEGACY_CLIENT_SELECTION_FILE);
-		Files.writeString(selections, """
-				{"DO_NOT_CHANGE_IT":1,"selections":{"abc1234":{"requestedGroups":[7],"requestedCategories":[],"excludedGroups":[],"platform":"linux"}}}
-				""", StandardCharsets.UTF_8);
+		Files.writeString(
+				selections,
+				"""
+						{"DO_NOT_CHANGE_IT":1,"selections":{"abc1234":{"requestedGroups":[7],"requestedCategories":[],"excludedGroups":[],"platform":"linux"}}}
+						""",
+				StandardCharsets.UTF_8);
 		ClientStorage storage = TestDataRoot.open(game, temporaryDirectory.resolve("data"));
 		assertEquals("", storage.activeModpackId());
 		assertFalse(Files.exists(selections));
@@ -197,7 +216,8 @@ class StateFilesTest {
 				""", StandardCharsets.UTF_8);
 		byte[] before = Files.readAllBytes(active);
 
-		assertThrows(ConfigTools.ConfigException.class, () -> TestDataRoot.open(game, temporaryDirectory.resolve("data")));
+		assertThrows(
+				ConfigTools.ConfigException.class, () -> TestDataRoot.open(game, temporaryDirectory.resolve("data")));
 
 		assertTrue(Files.exists(active));
 		assertArrayEquals(before, Files.readAllBytes(active));
@@ -209,7 +229,10 @@ class StateFilesTest {
 		Path game = Files.createDirectories(temporaryDirectory.resolve("game"));
 		Path client = Files.createDirectories(game.resolve(StoragePaths.CLIENT_DIR));
 		Path sidecar = client.resolve(StoragePaths.LEGACY_CLIENT_RESTART_LOOP_STATE_FILE.getFileName());
-		Files.writeString(sidecar, "{\"version\":1,\"fingerprint\":\"restart-fingerprint\",\"allowedRestarts\":1,\"lastAllowedRestartMillis\":123}", StandardCharsets.UTF_8);
+		Files.writeString(
+				sidecar,
+				"{\"version\":1,\"fingerprint\":\"restart-fingerprint\",\"allowedRestarts\":1,\"lastAllowedRestartMillis\":123}",
+				StandardCharsets.UTF_8);
 		Path interrupted = client.resolve(".runtime.json.interrupted" + DurableFiles.TEMPORARY_SUFFIX);
 		Files.writeString(interrupted, "{\"schemaVersion\":1,\"projection\":{\"dirty", StandardCharsets.UTF_8);
 		ClientStorage storage = TestDataRoot.open(game, temporaryDirectory.resolve("data"));
@@ -223,14 +246,22 @@ class StateFilesTest {
 	void aSidecarWhoseSectionIsAlreadyInTheRuntimeDocumentIsNotParsed() throws Exception {
 		Path game = Files.createDirectories(temporaryDirectory.resolve("game"));
 		Path client = Files.createDirectories(game.resolve(StoragePaths.CLIENT_DIR));
-		Files.writeString(client.resolve(StoragePaths.CLIENT_RUNTIME_FILE.getFileName()),
-				"{\"schemaVersion\":1,\"restartLoop\":{\"schemaVersion\":1,\"fingerprint\":\"kept\",\"allowedRestarts\":1,\"lastAllowedRestartMillis\":1}}", StandardCharsets.UTF_8);
+		Files.writeString(
+				client.resolve(StoragePaths.CLIENT_RUNTIME_FILE.getFileName()),
+				"{\"schemaVersion\":1,\"restartLoop\":{\"schemaVersion\":1,\"fingerprint\":\"kept\",\"allowedRestarts\":1,\"lastAllowedRestartMillis\":1}}",
+				StandardCharsets.UTF_8);
 		Path sidecar = client.resolve(StoragePaths.LEGACY_CLIENT_RESTART_LOOP_STATE_FILE.getFileName());
 		Files.writeString(sidecar, "{ not json", StandardCharsets.UTF_8);
 		ClientStorage storage = TestDataRoot.open(game, temporaryDirectory.resolve("data"));
 		assertFalse(Files.exists(sidecar));
 		try (var listing = Files.list(client)) {
-			assertEquals(0, listing.filter(path -> path.getFileName().toString().startsWith(sidecar.getFileName() + DurableFiles.CORRUPT_ASIDE_MARKER)).count());
+			assertEquals(
+					0, listing
+							.filter(
+									path -> path.getFileName()
+											.toString()
+											.startsWith(sidecar.getFileName() + DurableFiles.CORRUPT_ASIDE_MARKER))
+							.count());
 		}
 		assertEquals("kept", storage.stateFiles().readRuntimeLenient().restartLoop.fingerprint);
 	}
@@ -250,8 +281,12 @@ class StateFilesTest {
 				throw new AssertionError("Active state migration does not read the desire store");
 			}
 		});
-		ClientStorageJsons.ClientGenerationStateFields state = Durable.unique(stateFile, ClientStorageJsons.ClientGenerationStateFields.class, "Client active state",
-				ClientStateFiles::validatedActive).readUnlocked().orElse(null);
+		ClientStorageJsons.ClientGenerationStateFields state = Durable
+				.unique(
+						stateFile, ClientStorageJsons.ClientGenerationStateFields.class, "Client active state",
+						ClientStateFiles::validatedActive)
+				.readUnlocked()
+				.orElse(null);
 		assertNotNull(state);
 		assertEquals("abc1234", state.modpackId);
 		assertEquals("b2f90cbc7787346c7ab724cc916237c306bf5cb5", state.contentToken);
@@ -278,13 +313,20 @@ class StateFilesTest {
 	void theShippedRc7LoopSidecarsBecomeOneRuntimeDocument() throws Exception {
 		Path game = Files.createDirectories(temporaryDirectory.resolve("game"));
 		Path client = Files.createDirectories(game.resolve(StoragePaths.CLIENT_DIR));
-		Files.writeString(client.resolve(StoragePaths.LEGACY_CLIENT_RESTART_LOOP_STATE_FILE.getFileName()),
-				"{\"version\":1,\"fingerprint\":\"restart-fingerprint\",\"allowedRestarts\":1,\"lastAllowedRestartMillis\":123}", StandardCharsets.UTF_8);
-		Files.writeString(client.resolve(StoragePaths.LEGACY_CLIENT_STUCK_TRANSACTION_STATE_FILE.getFileName()),
-				"{\"version\":1,\"fingerprint\":\"stuck-fingerprint\",\"allowedRestarts\":1,\"lastAllowedRestartMillis\":456}", StandardCharsets.UTF_8);
-		Files.writeString(client.resolve(StoragePaths.LEGACY_CLIENT_GENERATED_COPIES_FILE.getFileName()),
-				"{\"schemaVersion\":1,\"states\":[{\"schemaVersion\":1,\"modpackId\":\"abc1234\",\"contentToken\":\"" + "a".repeat(40) + "\",\"selectionDigest\":\""
-						+ "b".repeat(40) + "\",\"entries\":[{\"logicalPath\":\"mods/generated-nested.jar\",\"sha1\":\"" + "c".repeat(40) + "\",\"size\":7}]}]}",
+		Files.writeString(
+				client.resolve(StoragePaths.LEGACY_CLIENT_RESTART_LOOP_STATE_FILE.getFileName()),
+				"{\"version\":1,\"fingerprint\":\"restart-fingerprint\",\"allowedRestarts\":1,\"lastAllowedRestartMillis\":123}",
+				StandardCharsets.UTF_8);
+		Files.writeString(
+				client.resolve(StoragePaths.LEGACY_CLIENT_STUCK_TRANSACTION_STATE_FILE.getFileName()),
+				"{\"version\":1,\"fingerprint\":\"stuck-fingerprint\",\"allowedRestarts\":1,\"lastAllowedRestartMillis\":456}",
+				StandardCharsets.UTF_8);
+		Files.writeString(
+				client.resolve(StoragePaths.LEGACY_CLIENT_GENERATED_COPIES_FILE.getFileName()),
+				"{\"schemaVersion\":1,\"states\":[{\"schemaVersion\":1,\"modpackId\":\"abc1234\",\"contentToken\":\""
+						+ "a".repeat(40) + "\",\"selectionDigest\":\"" + "b".repeat(40)
+						+ "\",\"entries\":[{\"logicalPath\":\"mods/generated-nested.jar\",\"sha1\":\"" + "c".repeat(40)
+						+ "\",\"size\":7}]}]}",
 				StandardCharsets.UTF_8);
 		ClientStorage storage = TestDataRoot.open(game, temporaryDirectory.resolve("data"));
 		assertEquals("restart-fingerprint", storage.stateFiles().readRuntimeLenient().restartLoop.fingerprint);
@@ -298,10 +340,17 @@ class StateFilesTest {
 	@Test
 	void anUnownedRc1GeneratedCopyTreeIsCleanedUpAfterOneImport() throws Exception {
 		Path game = Files.createDirectories(temporaryDirectory.resolve("game"));
-		Path generation = Files.createDirectories(game.resolve(StoragePaths.LEGACY_CLIENT_GENERATED_COPIES_DIR).resolve("abc1234").resolve("a".repeat(40)));
+		Path generation = Files.createDirectories(
+				game.resolve(StoragePaths.LEGACY_CLIENT_GENERATED_COPIES_DIR)
+						.resolve("abc1234")
+						.resolve("a".repeat(40)));
 		Path record = generation.resolve("b".repeat(40) + ".json");
-		Files.writeString(record, "{\"schemaVersion\":1,\"modpackId\":\"abc1234\",\"contentToken\":\"" + "a".repeat(40)
-				+ "\",\"selectionDigest\":\"" + "b".repeat(40) + "\",\"entries\":[{\"logicalPath\":\"mods/generated-nested.jar\",\"sha1\":\"" + "c".repeat(40) + "\",\"size\":7}]}",
+		Files.writeString(
+				record,
+				"{\"schemaVersion\":1,\"modpackId\":\"abc1234\",\"contentToken\":\"" + "a".repeat(40)
+						+ "\",\"selectionDigest\":\"" + "b".repeat(40)
+						+ "\",\"entries\":[{\"logicalPath\":\"mods/generated-nested.jar\",\"sha1\":\"" + "c".repeat(40)
+						+ "\",\"size\":7}]}",
 				StandardCharsets.UTF_8);
 		ClientStorage storage = TestDataRoot.open(game, temporaryDirectory.resolve("data"));
 		assertTrue(storage.readOverlayFiles("abc1234").isEmpty());
@@ -312,8 +361,10 @@ class StateFilesTest {
 	void theShippedRc1SidecarShapeImportsToo() throws Exception {
 		Path game = Files.createDirectories(temporaryDirectory.resolve("game"));
 		Path client = Files.createDirectories(game.resolve(StoragePaths.CLIENT_DIR));
-		Files.writeString(client.resolve(StoragePaths.LEGACY_CLIENT_RESTART_LOOP_STATE_FILE.getFileName()),
-				"{\"version\":1,\"fingerprint\":\"rc1-fingerprint\",\"allowedRestarts\":2,\"lastAllowedRestartMillis\":789}", StandardCharsets.UTF_8);
+		Files.writeString(
+				client.resolve(StoragePaths.LEGACY_CLIENT_RESTART_LOOP_STATE_FILE.getFileName()),
+				"{\"version\":1,\"fingerprint\":\"rc1-fingerprint\",\"allowedRestarts\":2,\"lastAllowedRestartMillis\":789}",
+				StandardCharsets.UTF_8);
 		ClientStorage storage = TestDataRoot.open(game, temporaryDirectory.resolve("data"));
 		assertEquals("rc1-fingerprint", storage.stateFiles().readRuntimeLenient().restartLoop.fingerprint);
 		assertEquals(2, storage.stateFiles().readRuntimeLenient().restartLoop.allowedRestarts);
@@ -338,7 +389,8 @@ class StateFilesTest {
 	void snapshotReadsCASRefsWithoutTouchingTheFileCache() throws Exception {
 		ClientStorage storage = storage();
 		String hash = ClientStoreFixtures.store(storage, "overlay");
-		storage.writeOverlayFile("abcdefg", "config/example.txt", hash, "overlay".getBytes(StandardCharsets.UTF_8).length);
+		storage.writeOverlayFile(
+				"abcdefg", "config/example.txt", hash, "overlay".getBytes(StandardCharsets.UTF_8).length);
 		storage.writeOverlayState("abcdefg", Set.of("config/deleted.txt"));
 		ClientOverlaySnapshot first = storage.overlaySnapshot("abcdefg");
 		ClientOverlaySnapshot second = storage.overlaySnapshot("abcdefg");
@@ -352,11 +404,16 @@ class StateFilesTest {
 	void digestIsOrderIndependent() throws Exception {
 		ClientStorage storage = storage();
 		String hash = ClientStoreFixtures.store(storage, "physical");
-		storage.writeOverlayFile("abcdefg", "config/physical.txt", hash, "physical".getBytes(StandardCharsets.UTF_8).length);
+		storage.writeOverlayFile(
+				"abcdefg", "config/physical.txt", hash, "physical".getBytes(StandardCharsets.UTF_8).length);
 		storage.writeOverlayState("abcdefg", Set.of("config/other.txt"));
 		ClientOverlaySnapshot snapshot = storage.overlaySnapshot("abcdefg");
 		LinkedHashMap<String, UpdatePlan.FileState> unsorted = new LinkedHashMap<>();
-		snapshot.files().entrySet().stream().sorted(Map.Entry.comparingByKey(Comparator.reverseOrder())).forEach(entry -> unsorted.put(entry.getKey(), entry.getValue()));
+		snapshot.files()
+				.entrySet()
+				.stream()
+				.sorted(Map.Entry.comparingByKey(Comparator.reverseOrder()))
+				.forEach(entry -> unsorted.put(entry.getKey(), entry.getValue()));
 		assertEquals(snapshot.digest(), ClientOverlaySnapshot.of(unsorted).digest());
 	}
 
@@ -364,7 +421,8 @@ class StateFilesTest {
 	void aTombstoneWinsOverARef() throws Exception {
 		ClientStorage storage = storage();
 		String hash = ClientStoreFixtures.store(storage, "still here");
-		storage.writeOverlayFile("abcdefg", "config/tombstoned.txt", hash, "still here".getBytes(StandardCharsets.UTF_8).length);
+		storage.writeOverlayFile(
+				"abcdefg", "config/tombstoned.txt", hash, "still here".getBytes(StandardCharsets.UTF_8).length);
 		storage.writeOverlayState("abcdefg", Set.of("config/tombstoned.txt"));
 		assertFalse(storage.overlaySnapshot("abcdefg").files().get("config/tombstoned.txt").regularFile());
 	}
@@ -404,13 +462,18 @@ class StateFilesTest {
 		Path game = Files.createDirectories(temporaryDirectory.resolve("game"));
 		Path legacy = game.resolve(StoragePaths.CLIENT_REPAIR_FILE);
 		Files.createDirectories(legacy.getParent());
-		Files.writeString(legacy, "{\"schemaVersion\":1,\"modpackId\":\"abc1234\",\"contentToken\":\"" + HashUtils.sha1("rc7".getBytes(StandardCharsets.UTF_8))
-				+ "\",\"selectionDigest\":\"" + HashUtils.sha1("selection".getBytes(StandardCharsets.UTF_8))
-				+ "\",\"editableResets\":[],\"unownedMods\":[]}", StandardCharsets.UTF_8);
+		Files.writeString(
+				legacy,
+				"{\"schemaVersion\":1,\"modpackId\":\"abc1234\",\"contentToken\":\""
+						+ HashUtils.sha1("rc7".getBytes(StandardCharsets.UTF_8)) + "\",\"selectionDigest\":\""
+						+ HashUtils.sha1("selection".getBytes(StandardCharsets.UTF_8))
+						+ "\",\"editableResets\":[],\"unownedMods\":[]}",
+				StandardCharsets.UTF_8);
 		try (LogCapture capture = LogCapture.attach(ClientStateLegacyImport.class)) {
 			TestDataRoot.open(game, temporaryDirectory.resolve("data"));
 			assertFalse(Files.exists(legacy), "the second repair journal is stale intent now");
-			assertTrue(capture.messages().stream().anyMatch(message -> message.contains("legacy offline repair journal")),
+			assertTrue(
+					capture.messages().stream().anyMatch(message -> message.contains("legacy offline repair journal")),
 					() -> "storage open did not say why it deleted the rc.7 journal: " + capture.messages());
 		}
 	}
@@ -428,9 +491,13 @@ class StateFilesTest {
 		ClientStorage.forget(game);
 		Path legacy = game.resolve(StoragePaths.CLIENT_REPAIR_FILE);
 		Files.createDirectories(legacy.getParent());
-		Files.writeString(legacy, "{\"schemaVersion\":1,\"modpackId\":\"abc1234\",\"contentToken\":\"" + HashUtils.sha1("rc7".getBytes(StandardCharsets.UTF_8))
-				+ "\",\"selectionDigest\":\"" + HashUtils.sha1("selection".getBytes(StandardCharsets.UTF_8))
-				+ "\",\"editableResets\":[],\"unownedMods\":[{\"logicalPath\":\"mods/player-archived.jar\",\"objectHash\":\"" + hash + "\",\"size\":" + bytes.length + "}]}",
+		Files.writeString(
+				legacy,
+				"{\"schemaVersion\":1,\"modpackId\":\"abc1234\",\"contentToken\":\""
+						+ HashUtils.sha1("rc7".getBytes(StandardCharsets.UTF_8)) + "\",\"selectionDigest\":\""
+						+ HashUtils.sha1("selection".getBytes(StandardCharsets.UTF_8))
+						+ "\",\"editableResets\":[],\"unownedMods\":[{\"logicalPath\":\"mods/player-archived.jar\",\"objectHash\":\""
+						+ hash + "\",\"size\":" + bytes.length + "}]}",
 				StandardCharsets.UTF_8);
 		ClientStorage reopened = TestDataRoot.open(game, data);
 		Path recovered = RecoveredFiles.path(reopened, "mods/player-archived.jar", hash);
@@ -453,7 +520,9 @@ class StateFilesTest {
 		otherFields.modpackId = "def5678";
 		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields otherGroup = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 		otherGroup.selection = GroupSelectionMode.OPTIONAL;
-		otherGroup.files = Map.of("config/pack.txt", new ModpackJsons.CompleteModpackContentFields.GroupFileFields("9", false, HashUtils.sha1("pack-file".getBytes(StandardCharsets.UTF_8)), null));
+		otherGroup.files = Map.of(
+				"config/pack.txt", new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+						"9", false, HashUtils.sha1("pack-file".getBytes(StandardCharsets.UTF_8)), null));
 		otherFields.groups = Map.of("main", otherGroup);
 		PackDocument other = TestPacks.document(GroupManifestValidator.validate(otherFields));
 		TestPacks.stageGeneration(storage, other);
@@ -464,12 +533,18 @@ class StateFilesTest {
 	// ---- helpers ----
 
 	private ClientStorage storage() throws Exception {
-		return TestDataRoot.open(Files.createDirectories(temporaryDirectory.resolve("game")), temporaryDirectory.resolve("data"));
+		return TestDataRoot
+				.open(Files.createDirectories(temporaryDirectory.resolve("game")), temporaryDirectory.resolve("data"));
 	}
 
 	private static List<Path> evidence(Path file) throws IOException {
 		try (Stream<Path> siblings = Files.list(file.getParent())) {
-			return siblings.filter(path -> path.getFileName().toString().startsWith(file.getFileName() + DurableFiles.CORRUPT_ASIDE_MARKER)).toList();
+			return siblings
+					.filter(
+							path -> path.getFileName()
+									.toString()
+									.startsWith(file.getFileName() + DurableFiles.CORRUPT_ASIDE_MARKER))
+					.toList();
 		}
 	}
 
@@ -483,7 +558,8 @@ class StateFilesTest {
 
 	private static Map<Path, BasicFileAttributes> metadataRecords(Path root) throws Exception {
 		try (var paths = Files.walk(root)) {
-			return paths.filter(path -> Files.isRegularFile(path)).collect(Collectors.toMap(path -> path, path -> readAttributes(path)));
+			return paths.filter(path -> Files.isRegularFile(path))
+					.collect(Collectors.toMap(path -> path, path -> readAttributes(path)));
 		}
 	}
 
@@ -589,7 +665,8 @@ class StateFilesTest {
 
 		@Override
 		public void append(LogEvent event) {
-			if (event.getLevel().intLevel() <= Level.WARN.intLevel()) messages.add(event.getMessage().getFormattedMessage());
+			if (event.getLevel().intLevel() <= Level.WARN.intLevel())
+				messages.add(event.getMessage().getFormattedMessage());
 		}
 
 		List<String> messages() {

@@ -27,7 +27,8 @@ class ClientGeneratedBundlePointerTest {
 	@Test
 	void aPointerWithoutABundleReadsAsBundleless() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/managed.jar", "mod", false, HashUtils.sha1("managed"), 1);
+		SelectedModpackTarget target = UpdateTestFixtures
+				.target(storage, "mods/managed.jar", "mod", false, HashUtils.sha1("managed"), 1);
 		storage.writeActiveState(new ActivePointer(target.document(), target.selection().intent()));
 		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
 		assertEquals("", active.bundleSha1);
@@ -40,14 +41,18 @@ class ClientGeneratedBundlePointerTest {
 		Path game = temporaryDirectory.resolve("game");
 		Path data = temporaryDirectory.resolve("data");
 		ClientStorage storage = TestDataRoot.open(game, data);
-		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/managed.jar", "mod", false, HashUtils.sha1("managed"), 1);
+		SelectedModpackTarget target = UpdateTestFixtures
+				.target(storage, "mods/managed.jar", "mod", false, HashUtils.sha1("managed"), 1);
 		storage.writeActiveState(new ActivePointer(target.document(), target.selection().intent()));
 		String activeBundle = HashUtils.sha1("active-bundle");
 		String otherBundle = HashUtils.sha1("other-bundle");
 		Path sidecar = game.resolve(StoragePaths.LEGACY_CLIENT_GENERATED_COPIES_FILE);
-		Files.writeString(sidecar, "{\"schemaVersion\":1,\"states\":["
-				+ entry(target.manifest().modpackId(), target.packTarget().contentToken(), activeBundle, 1) + ","
-				+ entry(SECOND_PACK, HashUtils.sha1("other-generation"), otherBundle, 2) + "]}", StandardCharsets.UTF_8);
+		Files.writeString(
+				sidecar,
+				"{\"schemaVersion\":1,\"states\":["
+						+ entry(target.manifest().modpackId(), target.packTarget().contentToken(), activeBundle, 1)
+						+ "," + entry(SECOND_PACK, HashUtils.sha1("other-generation"), otherBundle, 2) + "]}",
+				StandardCharsets.UTF_8);
 
 		ClientStorage.forget(game);
 		ClientStorage reopened = TestDataRoot.open(game, data);
@@ -63,15 +68,25 @@ class ClientGeneratedBundlePointerTest {
 		Path game = temporaryDirectory.resolve("game");
 		Path data = temporaryDirectory.resolve("data");
 		ClientStorage storage = TestDataRoot.open(game, data);
-		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/managed.jar", "mod", false, HashUtils.sha1("managed"), 1);
+		SelectedModpackTarget target = UpdateTestFixtures
+				.target(storage, "mods/managed.jar", "mod", false, HashUtils.sha1("managed"), 1);
 		storage.writeActiveState(new ActivePointer(target.document(), target.selection().intent()));
 		String bundle = HashUtils.sha1("tree-bundle");
-		Path activeTree = game.resolve(StoragePaths.LEGACY_CLIENT_GENERATED_COPIES_DIR).resolve(target.manifest().modpackId()).resolve(target.packTarget().contentToken());
-		Path otherTree = game.resolve(StoragePaths.LEGACY_CLIENT_GENERATED_COPIES_DIR).resolve(SECOND_PACK).resolve(HashUtils.sha1("other-generation"));
+		Path activeTree = game.resolve(StoragePaths.LEGACY_CLIENT_GENERATED_COPIES_DIR)
+				.resolve(target.manifest().modpackId())
+				.resolve(target.packTarget().contentToken());
+		Path otherTree = game.resolve(StoragePaths.LEGACY_CLIENT_GENERATED_COPIES_DIR)
+				.resolve(SECOND_PACK)
+				.resolve(HashUtils.sha1("other-generation"));
 		Files.createDirectories(activeTree);
 		Files.createDirectories(otherTree);
-		Files.writeString(activeTree.resolve(HashUtils.sha1("selection") + ".json"), entry(target.manifest().modpackId(), target.packTarget().contentToken(), bundle, 3), StandardCharsets.UTF_8);
-		Files.writeString(otherTree.resolve(HashUtils.sha1("other-selection") + ".json"), entry(SECOND_PACK, HashUtils.sha1("other-generation"), HashUtils.sha1("other-bundle"), 4),
+		Files.writeString(
+				activeTree.resolve(HashUtils.sha1("selection") + ".json"),
+				entry(target.manifest().modpackId(), target.packTarget().contentToken(), bundle, 3),
+				StandardCharsets.UTF_8);
+		Files.writeString(
+				otherTree.resolve(HashUtils.sha1("other-selection") + ".json"),
+				entry(SECOND_PACK, HashUtils.sha1("other-generation"), HashUtils.sha1("other-bundle"), 4),
 				StandardCharsets.UTF_8);
 
 		ClientStorage.forget(game);
@@ -86,10 +101,14 @@ class ClientGeneratedBundlePointerTest {
 	@Test
 	void collectionPinsTheActivePointersBundle() throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(temporaryDirectory);
-		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/managed.jar", "mod", false, HashUtils.sha1("managed"), 1);
+		SelectedModpackTarget target = UpdateTestFixtures
+				.target(storage, "mods/managed.jar", "mod", false, HashUtils.sha1("managed"), 1);
 		byte[] bytes = "generated-bundle".getBytes(StandardCharsets.UTF_8);
 		String bundle = UpdateTestFixtures.store(storage, bytes);
-		storage.writeActiveState(ActivePointer.committed(target.document(), target.selection().intent(), List.of(new UpdatePlan.NestedCopy("mods/automodpack-generated.jar", bundle, bytes.length))));
+		storage.writeActiveState(
+				ActivePointer.committed(
+						target.document(), target.selection().intent(),
+						List.of(new UpdatePlan.NestedCopy("mods/automodpack-generated.jar", bundle, bytes.length))));
 		String orphan = UpdateTestFixtures.store(storage, "orphan".getBytes(StandardCharsets.UTF_8));
 
 		ClientObjectStore.PruneResult result = ClientObjectStore.pruneUnreachableObjects(storage);
@@ -100,7 +119,9 @@ class ClientGeneratedBundlePointerTest {
 	}
 
 	private static String entry(String modpackId, String contentToken, String bundleSha1, long size) {
-		return "{\"schemaVersion\":1,\"modpackId\":\"" + modpackId + "\",\"contentToken\":\"" + contentToken + "\",\"selectionDigest\":\"" + HashUtils.sha1("selection")
-				+ "\",\"entries\":[{\"logicalPath\":\"mods/automodpack-generated.jar\",\"sha1\":\"" + bundleSha1 + "\",\"size\":" + size + "}]}";
+		return "{\"schemaVersion\":1,\"modpackId\":\"" + modpackId + "\",\"contentToken\":\"" + contentToken
+				+ "\",\"selectionDigest\":\"" + HashUtils.sha1("selection")
+				+ "\",\"entries\":[{\"logicalPath\":\"mods/automodpack-generated.jar\",\"sha1\":\"" + bundleSha1
+				+ "\",\"size\":" + size + "}]}";
 	}
 }

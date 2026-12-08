@@ -23,10 +23,12 @@ import pl.skidam.automodpack_core.utils.HashUtils;
  * occurrence, its group provenance, and the plan's effects.
  */
 public final class ChangeSet {
-	private static final Comparator<Change> CHANGE_ORDER = Comparator.comparingInt((Change change) -> change.kind().sortOrder())
+	private static final Comparator<Change> CHANGE_ORDER = Comparator
+			.comparingInt((Change change) -> change.kind().sortOrder())
 			.thenComparing(Change::logicalPath);
 	private static final Comparator<Occurrence> OCCURRENCE_ORDER = Comparator.comparing(Occurrence::location)
-			.thenComparing(Occurrence::logicalPath).thenComparingLong(Occurrence::size)
+			.thenComparing(Occurrence::logicalPath)
+			.thenComparingLong(Occurrence::size)
 			.thenComparing(occurrence -> Objects.toString(occurrence.beforeHash(), ""))
 			.thenComparing(occurrence -> Objects.toString(occurrence.afterHash(), ""))
 			.thenComparing(Occurrence::contentKind)
@@ -66,11 +68,14 @@ public final class ChangeSet {
 	/** Creates a set and folds repeated logical paths while retaining every occurrence. */
 	public static ChangeSet of(Collection<Change> changes, Collection<Effect> effects) {
 		Map<String, Change> grouped = new TreeMap<>();
-		for (Change change : changes) grouped.merge(Objects.requireNonNull(change, "change").logicalPath(), change, ChangeSet::merge);
+		for (Change change : changes)
+			grouped.merge(Objects.requireNonNull(change, "change").logicalPath(), change, ChangeSet::merge);
 		List<Change> normalized = new ArrayList<>(grouped.values());
 		normalized.sort(CHANGE_ORDER);
 		Map<String, Effect> unique = new LinkedHashMap<>();
-		if (effects != null) for (Effect effect : effects) if (effect != null) unique.putIfAbsent(effect.category() + "\u0000" + effect.value(), effect);
+		if (effects != null)
+			for (Effect effect : effects)
+				if (effect != null) unique.putIfAbsent(effect.category() + "\u0000" + effect.value(), effect);
 		List<Effect> normalizedEffects = new ArrayList<>(unique.values());
 		normalizedEffects.sort(Comparator.comparing(Effect::category).thenComparing(Effect::value));
 		return new ChangeSet(normalized, normalizedEffects);
@@ -105,8 +110,14 @@ public final class ChangeSet {
 			if (groupIds != null && !groupIds.contains(group.getKey())) continue;
 			for (var file : group.getValue().files().entrySet()) {
 				GroupManifest.GroupFile value = file.getValue();
-				changes.add(new Change(file.getKey(), kind,
-						List.of(new Occurrence("catalogue", file.getKey(), value.size(), null, null, value.sha1(), ModpackContentType.kindForPath(file.getKey()), List.of(group.getKey()), List.of()))));
+				changes.add(
+						new Change(
+								file.getKey(), kind,
+								List.of(
+										new Occurrence(
+												"catalogue", file.getKey(), value.size(), null, null, value.sha1(),
+												ModpackContentType.kindForPath(file.getKey()), List.of(group.getKey()),
+												List.of()))));
 			}
 		}
 		return of(changes);
@@ -121,7 +132,10 @@ public final class ChangeSet {
 			for (Occurrence occurrence : change.occurrences()) {
 				List<String> references = new ArrayList<>(occurrence.references());
 				List<String> supplied = provider.references(occurrence.location(), occurrence.logicalPath());
-				if (supplied != null) for (String reference : supplied) if (reference != null && !reference.isBlank() && !references.contains(reference)) references.add(reference);
+				if (supplied != null)
+					for (String reference : supplied)
+						if (reference != null && !reference.isBlank() && !references.contains(reference))
+							references.add(reference);
 				occurrences.add(occurrence.withReferences(references));
 			}
 			referenced.add(new Change(change.logicalPath(), change.kind(), occurrences));
@@ -139,9 +153,13 @@ public final class ChangeSet {
 		Map<Kind, Integer> counts = new EnumMap<>(Kind.class);
 		for (Change change : changes) counts.merge(change.kind(), 1, Integer::sum);
 		int preserved = 0;
-		for (Kind kind : List.of(Kind.PRESERVED, Kind.PRESERVED_CHANGED, Kind.PRESERVED_UNAVAILABLE, Kind.PRESERVED_OUTSIDE)) preserved += counts.getOrDefault(kind, 0);
-		return new Summary(counts.getOrDefault(Kind.ADDED, 0), counts.getOrDefault(Kind.MODIFIED, 0), counts.getOrDefault(Kind.REMOVED, 0), preserved,
-				counts.getOrDefault(Kind.UNSAFE, 0), counts.getOrDefault(Kind.METADATA_ONLY, 0), effects.size());
+		for (Kind kind : List
+				.of(Kind.PRESERVED, Kind.PRESERVED_CHANGED, Kind.PRESERVED_UNAVAILABLE, Kind.PRESERVED_OUTSIDE))
+			preserved += counts.getOrDefault(kind, 0);
+		return new Summary(
+				counts.getOrDefault(Kind.ADDED, 0), counts.getOrDefault(Kind.MODIFIED, 0),
+				counts.getOrDefault(Kind.REMOVED, 0), preserved, counts.getOrDefault(Kind.UNSAFE, 0),
+				counts.getOrDefault(Kind.METADATA_ONLY, 0), effects.size());
 	}
 
 	@FunctionalInterface
@@ -194,11 +212,13 @@ public final class ChangeSet {
 		public Change(String logicalPath, Kind kind, List<Occurrence> occurrences) {
 			this.logicalPath = LogicalPath.requireCanonical(logicalPath);
 			this.kind = Objects.requireNonNull(kind, "change kind");
-			if (occurrences == null || occurrences.isEmpty()) throw new IllegalArgumentException("Change has no physical occurrences");
+			if (occurrences == null || occurrences.isEmpty())
+				throw new IllegalArgumentException("Change has no physical occurrences");
 			List<Occurrence> normalized = new ArrayList<>(occurrences.size());
 			for (Occurrence occurrence : occurrences) {
 				Objects.requireNonNull(occurrence, "change occurrence");
-				if (!this.logicalPath.equals(occurrence.logicalPath())) throw new IllegalArgumentException("Change occurrence path does not match logical path");
+				if (!this.logicalPath.equals(occurrence.logicalPath()))
+					throw new IllegalArgumentException("Change occurrence path does not match logical path");
 				normalized.add(occurrence.validated());
 			}
 			normalized.sort(OCCURRENCE_ORDER);
@@ -235,14 +255,16 @@ public final class ChangeSet {
 
 		public Occurrence() {}
 
-		public Occurrence(String location, String logicalPath, long size, Long beforeSize, String beforeHash, String afterHash, String contentKind, List<String> featureIds,
-				List<String> references) {
-			if (location == null || location.isBlank()) throw new IllegalArgumentException("Change occurrence location is missing");
+		public Occurrence(String location, String logicalPath, long size, Long beforeSize, String beforeHash,
+				String afterHash, String contentKind, List<String> featureIds, List<String> references) {
+			if (location == null || location.isBlank())
+				throw new IllegalArgumentException("Change occurrence location is missing");
 			this.location = location.trim();
 			this.logicalPath = LogicalPath.requireCanonical(logicalPath);
 			if (size < 0) throw new IllegalArgumentException("Change occurrence size is negative");
 			this.size = size;
-			if (beforeSize != null && beforeSize < 0) throw new IllegalArgumentException("Change occurrence before size is negative");
+			if (beforeSize != null && beforeSize < 0)
+				throw new IllegalArgumentException("Change occurrence before size is negative");
 			this.beforeSize = beforeSize;
 			this.beforeHash = normalizeHash(beforeHash, "before hash");
 			this.afterHash = normalizeHash(afterHash, "after hash");
@@ -252,7 +274,9 @@ public final class ChangeSet {
 		}
 
 		public Occurrence validated() {
-			return new Occurrence(location, logicalPath, size, beforeSize, beforeHash, afterHash, contentKind, featureIds, references);
+			return new Occurrence(
+					location, logicalPath, size, beforeSize, beforeHash, afterHash, contentKind, featureIds,
+					references);
 		}
 
 		public String location() {
@@ -292,7 +316,9 @@ public final class ChangeSet {
 		}
 
 		public Occurrence withReferences(List<String> newReferences) {
-			return new Occurrence(location, logicalPath, size, beforeSize, beforeHash, afterHash, contentKind, featureIds, newReferences);
+			return new Occurrence(
+					location, logicalPath, size, beforeSize, beforeHash, afterHash, contentKind, featureIds,
+					newReferences);
 		}
 	}
 
@@ -303,7 +329,8 @@ public final class ChangeSet {
 		public Effect() {}
 
 		public Effect(String category, String value) {
-			if (category == null || category.isBlank()) throw new IllegalArgumentException("Change effect category is missing");
+			if (category == null || category.isBlank())
+				throw new IllegalArgumentException("Change effect category is missing");
 			if (value == null || value.isBlank()) throw new IllegalArgumentException("Change effect value is missing");
 			this.category = category.trim();
 			this.value = value.trim();
@@ -328,7 +355,8 @@ public final class ChangeSet {
 
 		@Override
 		public boolean equals(Object object) {
-			return object instanceof Effect other && Objects.equals(category, other.category) && Objects.equals(value, other.value);
+			return object instanceof Effect other && Objects.equals(category, other.category)
+					&& Objects.equals(value, other.value);
 		}
 
 		@Override
@@ -337,7 +365,14 @@ public final class ChangeSet {
 		}
 	}
 
-	public record Summary(int addedFiles, int modifiedFiles, int removedFiles, int preservedFiles, int unsafeFiles, int metadataOnlyFiles, int effectCount) {}
+	public record Summary(
+			int addedFiles,
+			int modifiedFiles,
+			int removedFiles,
+			int preservedFiles,
+			int unsafeFiles,
+			int metadataOnlyFiles,
+			int effectCount) {}
 
 	private static String normalizeHash(String value, String label) {
 		if (value == null || value.isBlank()) return null;
@@ -347,13 +382,18 @@ public final class ChangeSet {
 	}
 
 	private static String normalizeContentKind(String value, String logicalPath) {
-		if (value == null || value.isBlank()) return ModpackPathPolicy.isModPath(logicalPath) ? ModpackContentType.MOD : ModpackPathPolicy.typeForPath(logicalPath);
+		if (value == null || value.isBlank())
+			return ModpackPathPolicy.isModPath(logicalPath) ? ModpackContentType.MOD
+					: ModpackPathPolicy.typeForPath(logicalPath);
 		return value.trim().toLowerCase(Locale.ROOT);
 	}
 
 	private static List<String> normalizedValues(Collection<String> values, boolean sort) {
 		List<String> normalized = new ArrayList<>();
-		if (values != null) for (String value : values) if (value != null && !value.isBlank() && !normalized.contains(value.trim())) normalized.add(value.trim());
+		if (values != null)
+			for (String value : values)
+				if (value != null && !value.isBlank() && !normalized.contains(value.trim()))
+					normalized.add(value.trim());
 		if (sort) normalized.sort(String::compareTo);
 		return List.copyOf(normalized);
 	}

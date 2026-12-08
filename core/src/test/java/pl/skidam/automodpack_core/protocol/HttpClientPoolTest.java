@@ -63,7 +63,10 @@ class HttpClientPoolTest {
 			String path = exchange.getRequestURI().getPath();
 			ScriptedResponse scripted;
 			synchronized (SCRIPTED) {
-				SERVED.add(new Served(exchange.getRequestMethod(), path, exchange.getRequestHeaders().getFirst("User-Agent"), exchange.getRequestHeaders().getFirst("Accept-Encoding")));
+				SERVED.add(
+						new Served(
+								exchange.getRequestMethod(), path, exchange.getRequestHeaders().getFirst("User-Agent"),
+								exchange.getRequestHeaders().getFirst("Accept-Encoding")));
 				Deque<ScriptedResponse> script = SCRIPTED.get(path);
 				scripted = script == null || script.isEmpty() ? new ScriptedResponse(500, null) : script.poll();
 			}
@@ -112,8 +115,12 @@ class HttpClientPoolTest {
 		assertEquals(count, hits.size(), "unexpected request count at " + path);
 		for (Served served : hits) {
 			assertEquals(method, served.method());
-			assertEquals(NetUtils.userAgent(), served.userAgent(), "every outbound API request must carry the User-Agent");
-			assertTrue(served.acceptEncoding() != null && served.acceptEncoding().contains("zstd") && served.acceptEncoding().contains("gzip"), "every outbound API request must offer both content codings");
+			assertEquals(
+					NetUtils.userAgent(), served.userAgent(), "every outbound API request must carry the User-Agent");
+			assertTrue(
+					served.acceptEncoding() != null && served.acceptEncoding().contains("zstd")
+							&& served.acceptEncoding().contains("gzip"),
+					"every outbound API request must offer both content codings");
 		}
 	}
 
@@ -184,7 +191,8 @@ class HttpClientPoolTest {
 		String path = "/scripted/huge";
 		SCRIPTED.computeIfAbsent(path, ignored -> new ArrayDeque<>()).add(new ScriptedResponse(200, null));
 		BODIES.put(path, new byte[HttpClientPool.MAX_BODY_BYTES + 1]);
-		IOException thrown = assertThrows(IOException.class, () -> HttpClientPool.request(url(path), Map.of(), null, true));
+		IOException thrown = assertThrows(
+				IOException.class, () -> HttpClientPool.request(url(path), Map.of(), null, true));
 		assertTrue(thrown.getMessage().contains("exceeded"));
 		assertServed(path, "GET", 1);
 	}
@@ -200,7 +208,8 @@ class HttpClientPoolTest {
 		}
 		BODIES.put(path, encoded.toByteArray());
 		ENCODINGS.put(path, WireCodec.GZIP);
-		IOException thrown = assertThrows(IOException.class, () -> HttpClientPool.request(url(path), Map.of(), null, true));
+		IOException thrown = assertThrows(
+				IOException.class, () -> HttpClientPool.request(url(path), Map.of(), null, true));
 		assertTrue(thrown.getMessage().contains("exceeded"));
 		assertServed(path, "GET", 1);
 	}

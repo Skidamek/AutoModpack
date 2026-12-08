@@ -28,8 +28,9 @@ public final class UpdatePreview {
 	private final List<String> unownedLocalMods;
 	private final Long remainingWireBytes;
 
-	private UpdatePreview(UpdatePlan decision, GroupConsequences groupConsequences, String patchNotes, List<JournalEntry> journal, Mode mode, ChangeSet changeSet,
-			Map<String, String> featureNames, List<String> unownedLocalMods, Long remainingWireBytes) {
+	private UpdatePreview(UpdatePlan decision, GroupConsequences groupConsequences, String patchNotes,
+			List<JournalEntry> journal, Mode mode, ChangeSet changeSet, Map<String, String> featureNames,
+			List<String> unownedLocalMods, Long remainingWireBytes) {
 		this.decision = Objects.requireNonNull(decision, "reconciliation decision");
 		this.changeSet = Objects.requireNonNull(changeSet, "reconciliation consequences");
 		this.groupConsequences = Objects.requireNonNull(groupConsequences, "group consequences");
@@ -41,12 +42,17 @@ public final class UpdatePreview {
 		this.remainingWireBytes = remainingWireBytes;
 	}
 
-	public static UpdatePreview create(UpdatePlan decision, GroupSelection selection, Mode mode, String patchNotes, List<JournalEntry> journal) {
+	public static UpdatePreview create(
+			UpdatePlan decision,
+			GroupSelection selection,
+			Mode mode,
+			String patchNotes,
+			List<JournalEntry> journal) {
 		Objects.requireNonNull(decision, "reconciliation decision");
-		GroupConsequences consequences = selection == null
-				? new GroupConsequences(Set.of(), Set.of(), Set.of())
+		GroupConsequences consequences = selection == null ? new GroupConsequences(Set.of(), Set.of(), Set.of())
 				: new GroupConsequences(selection.selectedGroups(), uninstalledRequests(selection), Set.of());
-		return new UpdatePreview(decision, consequences, patchNotes, journal, mode, decision.consequences(), Map.of(), List.of(), null);
+		return new UpdatePreview(
+				decision, consequences, patchNotes, journal, mode, decision.consequences(), Map.of(), List.of(), null);
 	}
 
 	/** Picks this pack will not install: groups that vanished and groups this platform cannot install. */
@@ -61,7 +67,11 @@ public final class UpdatePreview {
 	}
 
 	/** Update preview of one target advance: the journal entries published after the installed state and its newest entry's patch notes. */
-	public static UpdatePreview forUpdate(UpdatePlan decision, GroupSelection selection, List<JournalEntry> journal, String installedToken) {
+	public static UpdatePreview forUpdate(
+			UpdatePlan decision,
+			GroupSelection selection,
+			List<JournalEntry> journal,
+			String installedToken) {
 		List<JournalEntry> tail = journalTail(journal, installedToken);
 		return create(decision, selection, Mode.UPDATE, tail.isEmpty() ? "" : tail.get(tail.size() - 1).notes(), tail);
 	}
@@ -69,7 +79,8 @@ public final class UpdatePreview {
 	/** The journal entries published after the installed state: after the installed token, or the whole journal when it is gone. */
 	public static List<JournalEntry> journalTail(List<JournalEntry> journal, String installedToken) {
 		for (int index = journal.size() - 1; index >= 0; index--)
-			if (journal.get(index).contentToken().equals(installedToken)) return journal.subList(index + 1, journal.size());
+			if (journal.get(index).contentToken().equals(installedToken))
+				return journal.subList(index + 1, journal.size());
 		return journal;
 	}
 
@@ -89,8 +100,13 @@ public final class UpdatePreview {
 		for (UpdatePlan.FileEdit file : decision.files()) {
 			if (file.after() == null) continue;
 			String location = file.root().name() + (file.overlayPackId().isEmpty() ? "" : ":" + file.overlayPackId());
-			changes.add(new ChangeSet.Change(file.relativePath(), ChangeSet.Kind.PRESERVED,
-					List.of(new ChangeSet.Occurrence(location, file.relativePath(), file.expectedSize(), null, null, file.expectedHash(), null, List.of(), List.of()))));
+			changes.add(
+					new ChangeSet.Change(
+							file.relativePath(), ChangeSet.Kind.PRESERVED,
+							List.of(
+									new ChangeSet.Occurrence(
+											location, file.relativePath(), file.expectedSize(), null, null,
+											file.expectedHash(), null, List.of(), List.of()))));
 		}
 		return ChangeSet.of(changes);
 	}
@@ -117,13 +133,17 @@ public final class UpdatePreview {
 	}
 
 	public UpdatePreview withUnownedLocalMods(List<String> paths) {
-		return new UpdatePreview(decision, groupConsequences, patchNotes, journal, mode, changeSet, featureNames,
+		return new UpdatePreview(
+				decision, groupConsequences, patchNotes, journal, mode, changeSet, featureNames,
 				paths == null ? List.of() : new ArrayList<>(new TreeSet<>(paths)), remainingWireBytes);
 	}
 
 	public UpdatePreview withNewGroups(Set<String> newGroups) {
-		GroupConsequences updated = new GroupConsequences(groupConsequences.resolvedGroups(), groupConsequences.staleGroups(), newGroups);
-		return new UpdatePreview(decision, updated, patchNotes, journal, mode, changeSet, featureNames, unownedLocalMods, remainingWireBytes);
+		GroupConsequences updated = new GroupConsequences(
+				groupConsequences.resolvedGroups(), groupConsequences.staleGroups(), newGroups);
+		return new UpdatePreview(
+				decision, updated, patchNotes, journal, mode, changeSet, featureNames, unownedLocalMods,
+				remainingWireBytes);
 	}
 
 	/** Adds presentation names (unnamed groups present their id) without reclassifying any planned disposition. */
@@ -133,7 +153,9 @@ public final class UpdatePreview {
 		Map<String, List<String>> ownersByPath = new TreeMap<>();
 		manifest.groups().forEach((groupId, group) -> {
 			names.put(groupId, manifest.displayName(groupId));
-			group.files().keySet().forEach(path -> ownersByPath.computeIfAbsent(path, ignored -> new ArrayList<>()).add(groupId));
+			group.files()
+					.keySet()
+					.forEach(path -> ownersByPath.computeIfAbsent(path, ignored -> new ArrayList<>()).add(groupId));
 		});
 		List<ChangeSet.Change> changes = new ArrayList<>(changeSet.changes().size());
 		for (ChangeSet.Change change : changeSet.changes()) {
@@ -142,27 +164,43 @@ public final class UpdatePreview {
 				changes.add(change);
 				continue;
 			}
-			changes.add(new ChangeSet.Change(change.logicalPath(), change.kind(), change.occurrences().stream()
-					.map(occurrence -> new ChangeSet.Occurrence(occurrence.location(), occurrence.logicalPath(), occurrence.size(), occurrence.beforeSize(), occurrence.beforeHash(),
-							occurrence.afterHash(), occurrence.contentKind(), owners, occurrence.references()))
-					.toList()));
+			changes.add(
+					new ChangeSet.Change(
+							change.logicalPath(), change.kind(),
+							change.occurrences()
+									.stream()
+									.map(
+											occurrence -> new ChangeSet.Occurrence(
+													occurrence.location(), occurrence.logicalPath(), occurrence.size(),
+													occurrence.beforeSize(), occurrence.beforeHash(),
+													occurrence.afterHash(), occurrence.contentKind(), owners,
+													occurrence.references()))
+									.toList()));
 		}
-		return new UpdatePreview(decision, groupConsequences, patchNotes, journal, mode, ChangeSet.of(changes, changeSet.effects()), names, unownedLocalMods, remainingWireBytes);
+		return new UpdatePreview(
+				decision, groupConsequences, patchNotes, journal, mode, ChangeSet.of(changes, changeSet.effects()),
+				names, unownedLocalMods, remainingWireBytes);
 	}
 
 	public UpdatePreview withReferences(ChangeSet.ReferenceProvider provider) {
-		return new UpdatePreview(decision, groupConsequences, patchNotes, journal, mode, changeSet.withReferences(provider), featureNames, unownedLocalMods, remainingWireBytes);
+		return new UpdatePreview(
+				decision, groupConsequences, patchNotes, journal, mode, changeSet.withReferences(provider),
+				featureNames, unownedLocalMods, remainingWireBytes);
 	}
 
 	/** Re-labels the presentation mode without changing any planned disposition. */
 	public UpdatePreview withMode(Mode mode) {
-		return new UpdatePreview(decision, groupConsequences, patchNotes, journal, mode, changeSet, featureNames, unownedLocalMods, remainingWireBytes);
+		return new UpdatePreview(
+				decision, groupConsequences, patchNotes, journal, mode, changeSet, featureNames, unownedLocalMods,
+				remainingWireBytes);
 	}
 
 	/** Remaining wire bytes for this preview, after CAS hits and finished staging slices. */
 	public UpdatePreview withRemainingWireBytes(long bytes) {
 		if (bytes < 0) throw new IllegalArgumentException("Remaining wire bytes cannot be negative");
-		return new UpdatePreview(decision, groupConsequences, patchNotes, journal, mode, changeSet, featureNames, unownedLocalMods, bytes);
+		return new UpdatePreview(
+				decision, groupConsequences, patchNotes, journal, mode, changeSet, featureNames, unownedLocalMods,
+				bytes);
 	}
 
 	public long addedBytes() {
@@ -175,8 +213,13 @@ public final class UpdatePreview {
 
 	public long uncachedAcquisitionBytes() {
 		if (remainingWireBytes != null) return remainingWireBytes;
-		return decision.files().stream().filter(file -> file.root() == Root.PROJECTION && file.after() != null && file.hasWork() && !file.landed())
-				.mapToLong(file -> file.after().size()).sum();
+		return decision.files()
+				.stream()
+				.filter(
+						file -> file.root() == Root.PROJECTION && file.after() != null && file.hasWork()
+								&& !file.landed())
+				.mapToLong(file -> file.after().size())
+				.sum();
 	}
 
 	public String latestPatchNotes() {
@@ -191,7 +234,9 @@ public final class UpdatePreview {
 	public RestartDemand restartDemand() {
 		List<String> paths = new ArrayList<>();
 		for (ChangeSet.Change change : changeSet.changes())
-			if (change.kind() == ChangeSet.Kind.ADDED || change.kind() == ChangeSet.Kind.MODIFIED || change.kind() == ChangeSet.Kind.REMOVED) paths.add(change.logicalPath());
+			if (change.kind() == ChangeSet.Kind.ADDED || change.kind() == ChangeSet.Kind.MODIFIED
+					|| change.kind() == ChangeSet.Kind.REMOVED)
+				paths.add(change.logicalPath());
 		return RestartPolicy.inGame(decision.restartReasons(), paths);
 	}
 
@@ -200,8 +245,12 @@ public final class UpdatePreview {
 	}
 
 	private long bytesOf(ChangeSet.Kind kind) {
-		return changeSet.changes().stream().filter(change -> change.kind() == kind)
-				.mapToLong(change -> change.occurrences().stream().mapToLong(ChangeSet.Occurrence::size).max().orElse(0)).sum();
+		return changeSet.changes()
+				.stream()
+				.filter(change -> change.kind() == kind)
+				.mapToLong(
+						change -> change.occurrences().stream().mapToLong(ChangeSet.Occurrence::size).max().orElse(0))
+				.sum();
 	}
 
 	public record GroupConsequences(Set<String> resolvedGroups, Set<String> staleGroups, Set<String> newGroups) {
@@ -217,9 +266,6 @@ public final class UpdatePreview {
 	}
 
 	public enum Mode {
-		UPDATE,
-		DEACTIVATION,
-		REMOVAL,
-		ROLLBACK
+		UPDATE, DEACTIVATION, REMOVAL, ROLLBACK
 	}
 }

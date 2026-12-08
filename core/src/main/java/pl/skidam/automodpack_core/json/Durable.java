@@ -32,8 +32,7 @@ public final class Durable {
 
 	/** The two serialized shapes this codebase writes: pretty user-facing documents and compact machine documents. */
 	public enum Format {
-		PRETTY(ConfigTools.GSON),
-		COMPACT(ConfigTools.COMPACT);
+		PRETTY(ConfigTools.GSON), COMPACT(ConfigTools.COMPACT);
 
 		private final Gson gson;
 
@@ -70,8 +69,7 @@ public final class Durable {
 
 	/** How unusable content is answered: fail in place, or set aside and read as missing. */
 	private enum Fate {
-		UNIQUE,
-		REBUILDABLE
+		UNIQUE, REBUILDABLE
 	}
 
 	/** An irreplaceable document: missing is empty, and unusable content fails in place with its cause instead of moving anything. */
@@ -98,7 +96,8 @@ public final class Durable {
 		private final Format format;
 		private final Path lockPath;
 
-		private Document(Fate fate, Path file, Class<T> type, String description, UnaryOperator<T> validator, Options options) {
+		private Document(Fate fate, Path file, Class<T> type, String description, UnaryOperator<T> validator,
+				Options options) {
 			this.fate = Objects.requireNonNull(fate, "fate");
 			this.file = Objects.requireNonNull(file, "file");
 			this.type = Objects.requireNonNull(type, "type");
@@ -106,7 +105,8 @@ public final class Durable {
 			this.validator = validator == null ? UnaryOperator.identity() : validator;
 			Options resolved = options == null ? Options.defaults() : options;
 			this.format = resolved.format();
-			this.lockPath = resolved.lockPath() == null ? file.resolveSibling(file.getFileName().toString() + ".lock") : resolved.lockPath();
+			this.lockPath = resolved.lockPath() == null ? file.resolveSibling(file.getFileName().toString() + ".lock")
+					: resolved.lockPath();
 		}
 
 		public Path file() {
@@ -132,7 +132,10 @@ public final class Durable {
 				return readDocument();
 			} catch (Unusable unusable) {
 				if (fate == Fate.UNIQUE)
-					throw new IOException(description + " is unusable at " + file + "; it fails in place until a human moves, fixes, or deletes it", unusable);
+					throw new IOException(
+							description + " is unusable at " + file
+									+ "; it fails in place until a human moves, fixes, or deletes it",
+							unusable);
 				DurableFiles.setAside(file, description, unusable);
 				return Optional.empty();
 			}
@@ -174,9 +177,7 @@ public final class Durable {
 
 		/** Updates a document that must already exist; a missing document is a contract break, never a silent default. */
 		public T update(UnaryOperator<T> transform) throws IOException {
-			return update(() -> {
-				throw new IllegalStateException(description + " is missing: " + file);
-			}, transform);
+			return update(() -> { throw new IllegalStateException(description + " is missing: " + file); }, transform);
 		}
 
 		private void writeBytes(T value) throws IOException {
@@ -232,7 +233,12 @@ public final class Durable {
 		return unique(file, type, description, validator, Options.defaults());
 	}
 
-	public static <T> Unique<T> unique(Path file, Class<T> type, String description, UnaryOperator<T> validator, Options options) {
+	public static <T> Unique<T> unique(
+			Path file,
+			Class<T> type,
+			String description,
+			UnaryOperator<T> validator,
+			Options options) {
 		return new Unique<>(file, type, description, validator, options);
 	}
 
@@ -240,11 +246,20 @@ public final class Durable {
 		return rebuildable(file, type, description, null, Options.defaults());
 	}
 
-	public static <T> Rebuildable<T> rebuildable(Path file, Class<T> type, String description, UnaryOperator<T> validator) {
+	public static <T> Rebuildable<T> rebuildable(
+			Path file,
+			Class<T> type,
+			String description,
+			UnaryOperator<T> validator) {
 		return rebuildable(file, type, description, validator, Options.defaults());
 	}
 
-	public static <T> Rebuildable<T> rebuildable(Path file, Class<T> type, String description, UnaryOperator<T> validator, Options options) {
+	public static <T> Rebuildable<T> rebuildable(
+			Path file,
+			Class<T> type,
+			String description,
+			UnaryOperator<T> validator,
+			Options options) {
 		return new Rebuildable<>(file, type, description, validator, options);
 	}
 }

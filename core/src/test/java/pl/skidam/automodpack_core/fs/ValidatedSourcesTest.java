@@ -92,7 +92,8 @@ class ValidatedSourcesTest {
 			Files.write(replacement, content);
 			ImmutableFiles.unprotect(source);
 			Files.move(replacement, source, StandardCopyOption.REPLACE_EXISTING);
-			assertTrue(sources.matches(source, content.length, hash), "a new inode with the right bytes is proved again");
+			assertTrue(
+					sources.matches(source, content.length, hash), "a new inode with the right bytes is proved again");
 		}
 	}
 
@@ -108,7 +109,9 @@ class ValidatedSourcesTest {
 			ValidatedSources sources = new ValidatedSources(cache);
 			assertEquals(first.toAbsolutePath().normalize(), sources.require(first, content.length, hash).path());
 			assertEquals(second.toAbsolutePath().normalize(), sources.require(second, content.length, hash).path());
-			assertTrue(sources.matches(second, content.length, hash), "a path is answered by its own record, not the first path's");
+			assertTrue(
+					sources.matches(second, content.length, hash),
+					"a path is answered by its own record, not the first path's");
 		}
 	}
 
@@ -150,7 +153,8 @@ class ValidatedSourcesTest {
 		assertTrue(sources.matches(source, content.length, hash));
 		ImmutableFiles.unprotect(source);
 		Files.write(source, bytes("not me!"));
-		assertFalse(sources.matches(source, content.length, hash), "same size alone never answers for a cacheless source");
+		assertFalse(
+				sources.matches(source, content.length, hash), "same size alone never answers for a cacheless source");
 		assertTrue(sources.matches(source, content.length, HashUtils.sha1(bytes("not me!"))));
 	}
 

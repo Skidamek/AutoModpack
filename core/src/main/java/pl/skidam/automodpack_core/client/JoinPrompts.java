@@ -22,7 +22,12 @@ public interface JoinPrompts {
 		ScreenManager.modpackOffer(syncModpack, joinWithout, cancel);
 	}
 
-	default void originChange(String modpackName, String approvedOrigins, String newOrigin, Runnable allowed, Runnable refused) {
+	default void originChange(
+			String modpackName,
+			String approvedOrigins,
+			String newOrigin,
+			Runnable allowed,
+			Runnable refused) {
 		ScreenManager.originChange(modpackName, approvedOrigins, newOrigin, allowed, refused);
 	}
 
@@ -30,7 +35,11 @@ public interface JoinPrompts {
 		ScreenManager.detachedJoin(modpackName, headMatchesActive, continueJoin, syncNow);
 	}
 
-	void repairSelection(GenerationJsons.HeadDocumentFields fields, SelectionIntent savedSelection, Consumer<SelectionIntent> selectionAction, Runnable cancelAction);
+	void repairSelection(
+			GenerationJsons.HeadDocumentFields fields,
+			SelectionIntent savedSelection,
+			Consumer<SelectionIntent> selectionAction,
+			Runnable cancelAction);
 
 	default void waiting(Runnable onCancel) {
 		ScreenManager.waiting(onCancel);
@@ -66,19 +75,32 @@ public interface JoinPrompts {
 			}
 
 			@Override
-			public void originChange(String modpackName, String approvedOrigins, String newOrigin, Runnable allowed, Runnable refused) {
+			public void originChange(
+					String modpackName,
+					String approvedOrigins,
+					String newOrigin,
+					Runnable allowed,
+					Runnable refused) {
 				work();
 				delegate.originChange(modpackName, approvedOrigins, newOrigin, allowed, refused);
 			}
 
 			@Override
-			public void detachedJoin(String modpackName, boolean headMatchesActive, Runnable continueJoin, Runnable syncNow) {
+			public void detachedJoin(
+					String modpackName,
+					boolean headMatchesActive,
+					Runnable continueJoin,
+					Runnable syncNow) {
 				work();
 				delegate.detachedJoin(modpackName, headMatchesActive, continueJoin, syncNow);
 			}
 
 			@Override
-			public void repairSelection(GenerationJsons.HeadDocumentFields fields, SelectionIntent savedSelection, Consumer<SelectionIntent> selectionAction, Runnable cancelAction) {
+			public void repairSelection(
+					GenerationJsons.HeadDocumentFields fields,
+					SelectionIntent savedSelection,
+					Consumer<SelectionIntent> selectionAction,
+					Runnable cancelAction) {
 				work();
 				delegate.repairSelection(fields, savedSelection, selectionAction, cancelAction);
 			}

@@ -50,11 +50,18 @@ final class PlannerTableFixtures {
 		return with(Map.of(), entries);
 	}
 
-	static ModpackJsons.ModpackContentFields with(String path, ModpackJsons.ModpackContentFields.ModpackContentItem item, OwnershipLedger.Entry... entries) {
+	static ModpackJsons.ModpackContentFields with(
+			String path,
+			ModpackJsons.ModpackContentFields.ModpackContentItem item,
+			OwnershipLedger.Entry... entries) {
 		return with(Map.of(path, item), entries);
 	}
 
-	static ModpackJsons.ModpackContentFields with(String pathA, ModpackJsons.ModpackContentFields.ModpackContentItem a, String pathB, ModpackJsons.ModpackContentFields.ModpackContentItem b,
+	static ModpackJsons.ModpackContentFields with(
+			String pathA,
+			ModpackJsons.ModpackContentFields.ModpackContentItem a,
+			String pathB,
+			ModpackJsons.ModpackContentFields.ModpackContentItem b,
 			OwnershipLedger.Entry... entries) {
 		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> items = new LinkedHashMap<>();
 		items.put(pathA, a);
@@ -66,12 +73,22 @@ final class PlannerTableFixtures {
 		return with(Map.of(), e1, e2);
 	}
 
-	static ModpackJsons.ModpackContentFields with(String path, ModpackJsons.ModpackContentFields.ModpackContentItem item, OwnershipLedger.Entry e1, OwnershipLedger.Entry e2) {
+	static ModpackJsons.ModpackContentFields with(
+			String path,
+			ModpackJsons.ModpackContentFields.ModpackContentItem item,
+			OwnershipLedger.Entry e1,
+			OwnershipLedger.Entry e2) {
 		return with(Map.of(path, item), e1, e2);
 	}
 
-	static ModpackJsons.ModpackContentFields with(String pathA, ModpackJsons.ModpackContentFields.ModpackContentItem a, String pathB,
-			ModpackJsons.ModpackContentFields.ModpackContentItem b, String pathC, ModpackJsons.ModpackContentFields.ModpackContentItem c, OwnershipLedger.Entry... entries) {
+	static ModpackJsons.ModpackContentFields with(
+			String pathA,
+			ModpackJsons.ModpackContentFields.ModpackContentItem a,
+			String pathB,
+			ModpackJsons.ModpackContentFields.ModpackContentItem b,
+			String pathC,
+			ModpackJsons.ModpackContentFields.ModpackContentItem c,
+			OwnershipLedger.Entry... entries) {
 		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> items = new LinkedHashMap<>();
 		items.put(pathA, a);
 		items.put(pathB, b);
@@ -79,16 +96,29 @@ final class PlannerTableFixtures {
 		return with(items, entries);
 	}
 
-	static ModpackJsons.ModpackContentFields with(String pathA, ModpackJsons.ModpackContentFields.ModpackContentItem a, OwnershipLedger.Entry entryA, String pathB,
-			ModpackJsons.ModpackContentFields.ModpackContentItem b, OwnershipLedger.Entry entryB) {
+	static ModpackJsons.ModpackContentFields with(
+			String pathA,
+			ModpackJsons.ModpackContentFields.ModpackContentItem a,
+			OwnershipLedger.Entry entryA,
+			String pathB,
+			ModpackJsons.ModpackContentFields.ModpackContentItem b,
+			OwnershipLedger.Entry entryB) {
 		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> items = new LinkedHashMap<>();
 		items.put(pathA, a);
 		items.put(pathB, b);
 		return with(items, entryA, entryB);
 	}
 
-	static ModpackJsons.ModpackContentFields with(String pathA, ModpackJsons.ModpackContentFields.ModpackContentItem a, OwnershipLedger.Entry entryA, String pathB,
-			ModpackJsons.ModpackContentFields.ModpackContentItem b, OwnershipLedger.Entry entryB, String pathC, ModpackJsons.ModpackContentFields.ModpackContentItem c, OwnershipLedger.Entry entryC) {
+	static ModpackJsons.ModpackContentFields with(
+			String pathA,
+			ModpackJsons.ModpackContentFields.ModpackContentItem a,
+			OwnershipLedger.Entry entryA,
+			String pathB,
+			ModpackJsons.ModpackContentFields.ModpackContentItem b,
+			OwnershipLedger.Entry entryB,
+			String pathC,
+			ModpackJsons.ModpackContentFields.ModpackContentItem c,
+			OwnershipLedger.Entry entryC) {
 		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> items = new LinkedHashMap<>();
 		items.put(pathA, a);
 		items.put(pathB, b);
@@ -96,8 +126,11 @@ final class PlannerTableFixtures {
 		return with(items, entryA, entryB, entryC);
 	}
 
-	static ModpackJsons.ModpackContentFields with(Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> items, OwnershipLedger.Entry... entries) {
-		ModpackJsons.ModpackContentFields manifest = new ModpackJsons.ModpackContentFields(new LinkedHashSet<>(items.values()));
+	static ModpackJsons.ModpackContentFields with(
+			Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> items,
+			OwnershipLedger.Entry... entries) {
+		ModpackJsons.ModpackContentFields manifest = new ModpackJsons.ModpackContentFields(
+				new LinkedHashSet<>(items.values()));
 		manifest.modpackId = PACK;
 		manifest.contentToken = "1".repeat(40);
 		manifest.policySha1 = "2".repeat(40);
@@ -114,8 +147,12 @@ final class PlannerTableFixtures {
 		return pack;
 	}
 
-	static ModpackJsons.ModpackContentFields packManifest(String modpackId, Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> items, OwnershipLedger.Entry... entries) {
-		ModpackJsons.ModpackContentFields manifest = new ModpackJsons.ModpackContentFields(new LinkedHashSet<>(items.values()));
+	static ModpackJsons.ModpackContentFields packManifest(
+			String modpackId,
+			Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> items,
+			OwnershipLedger.Entry... entries) {
+		ModpackJsons.ModpackContentFields manifest = new ModpackJsons.ModpackContentFields(
+				new LinkedHashSet<>(items.values()));
 		manifest.modpackId = modpackId;
 		manifest.contentToken = "1".repeat(40);
 		manifest.policySha1 = "2".repeat(40);
@@ -125,7 +162,11 @@ final class PlannerTableFixtures {
 		return manifest;
 	}
 
-	static ModpackJsons.ModpackContentFields.ModpackContentItem item(String path, String hash, long size, boolean editable) {
+	static ModpackJsons.ModpackContentFields.ModpackContentItem item(
+			String path,
+			String hash,
+			long size,
+			boolean editable) {
 		return new ModpackJsons.ModpackContentFields.ModpackContentItem(path, size, editable, hash, "0");
 	}
 
@@ -157,18 +198,33 @@ final class PlannerTableFixtures {
 		return input(null, target, files);
 	}
 
-	static UpdatePlanner.Input input(ModpackJsons.ModpackContentFields installed, ModpackJsons.ModpackContentFields target, Map<FileKey, FileState> files) {
-		return new UpdatePlanner.Input(installed, target, files, Set.of(), List.of(), List.of(), List.of(), List.of(), null, config());
+	static UpdatePlanner.Input input(
+			ModpackJsons.ModpackContentFields installed,
+			ModpackJsons.ModpackContentFields target,
+			Map<FileKey, FileState> files) {
+		return new UpdatePlanner.Input(
+				installed, target, files, Set.of(), List.of(), List.of(), List.of(), List.of(), null, config());
 	}
 
-	static UpdatePlan planWithGeneratedCopies(ModpackJsons.ModpackContentFields target, Map<FileKey, FileState> files, List<NestedCopy> previous, List<NestedCopy> generated) {
-		return UpdatePlanner.plan(new UpdatePlanner.Input(null, target, files, Set.of(), List.of(), List.of(), previous, generated.stream().map(UpdatePlanner.NestedCandidate::previous).toList(),
-				null, config()));
+	static UpdatePlan planWithGeneratedCopies(
+			ModpackJsons.ModpackContentFields target,
+			Map<FileKey, FileState> files,
+			List<NestedCopy> previous,
+			List<NestedCopy> generated) {
+		return UpdatePlanner.plan(
+				new UpdatePlanner.Input(
+						null, target, files, Set.of(), List.of(), List.of(), previous,
+						generated.stream().map(UpdatePlanner.NestedCandidate::previous).toList(), null, config()));
 	}
 
-	static UpdatePlanner.Input stackedInput(ModpackJsons.ModpackContentFields previous, ModpackJsons.ModpackContentFields target, Map<FileKey, FileState> files, UpdatePlanner.Owed owed) {
-		return new UpdatePlanner.Input(previous, target, files, Set.of(), List.of(), List.of(), List.of(), List.of(), new UpdatePlanner.SelectionContext(target.modpackId, previous),
-				config(), ExistingMods.NONE, owed);
+	static UpdatePlanner.Input stackedInput(
+			ModpackJsons.ModpackContentFields previous,
+			ModpackJsons.ModpackContentFields target,
+			Map<FileKey, FileState> files,
+			UpdatePlanner.Owed owed) {
+		return new UpdatePlanner.Input(
+				previous, target, files, Set.of(), List.of(), List.of(), List.of(), List.of(),
+				new UpdatePlanner.SelectionContext(target.modpackId, previous), config(), ExistingMods.NONE, owed);
 	}
 
 	static UpdatePlan caseFoldPlan(String targetHash, boolean oneFile) {
@@ -177,14 +233,19 @@ final class PlannerTableFixtures {
 
 	static UpdatePlan caseFoldPlan(String before, String after, String targetHash, boolean oneFile) {
 		ModpackJsons.ModpackContentFields installed = with(before, item(before, O, 9, false), present(before, O, 9));
-		ModpackJsons.ModpackContentFields target = with(after, item(after, targetHash, 9, false), tombstone(before, O, 9), present(after, targetHash, 9));
+		ModpackJsons.ModpackContentFields target = with(
+				after, item(after, targetHash, 9, false), tombstone(before, O, 9), present(after, targetHash, 9));
 		Map<FileKey, FileState> files = new TreeMap<>(FileKey.ORDER);
 		files.put(new FileKey(Root.PROJECTION, before), state(O, 9));
 		files.put(new FileKey(Root.GAME_DIR, before), state(O, 9));
 		if (oneFile) files.put(new FileKey(Root.GAME_DIR, after), state(O, 9));
-		Map<FileKey, FileKey> sameFiles = oneFile ? Map.of(new FileKey(Root.GAME_DIR, after), new FileKey(Root.GAME_DIR, before)) : Map.of();
-		return UpdatePlanner.plan(new UpdatePlanner.Input(installed, target, files, Set.of(), List.of(), List.of(), List.of(), List.of(), null, config(), ExistingMods.NONE,
-				UpdatePlanner.Owed.NOTHING, sameFiles));
+		Map<FileKey, FileKey> sameFiles = oneFile
+				? Map.of(new FileKey(Root.GAME_DIR, after), new FileKey(Root.GAME_DIR, before))
+				: Map.of();
+		return UpdatePlanner.plan(
+				new UpdatePlanner.Input(
+						installed, target, files, Set.of(), List.of(), List.of(), List.of(), List.of(), null, config(),
+						ExistingMods.NONE, UpdatePlanner.Owed.NOTHING, sameFiles));
 	}
 
 	static List<FileEdit> gameOps(UpdatePlan plan) {
@@ -196,11 +257,16 @@ final class PlannerTableFixtures {
 	}
 
 	static Optional<FileEdit> op(UpdatePlan plan, String path) {
-		return plan.operations().stream().filter(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals(path)).findFirst();
+		return plan.operations()
+				.stream()
+				.filter(operation -> operation.root() == Root.GAME_DIR && operation.relativePath().equals(path))
+				.findFirst();
 	}
 
 	static void assertDelete(UpdatePlan plan, String path) {
-		assertEquals(OperationType.DELETE, op(plan, path).orElseThrow(() -> new AssertionError("no operation for " + path)).operation());
+		assertEquals(
+				OperationType.DELETE,
+				op(plan, path).orElseThrow(() -> new AssertionError("no operation for " + path)).operation());
 	}
 
 	static GenerationJsons.OwnershipLedgerFields ledger(OwnershipLedger.Entry... entries) {
@@ -227,31 +293,40 @@ final class PlannerTableFixtures {
 	}
 
 	static ChangeSet.Change change(UpdatePreview preview, String path) {
-		return preview.changeSet().changes().stream().filter(change -> change.logicalPath().equals(path)).findFirst().orElseThrow();
+		return preview.changeSet()
+				.changes()
+				.stream()
+				.filter(change -> change.logicalPath().equals(path))
+				.findFirst()
+				.orElseThrow();
 	}
 
 	static Map<FileKey, FileState> projectedFiles(UpdatePlan plan) {
 		Map<FileKey, FileState> files = new LinkedHashMap<>();
 		for (FileEdit file : plan.files())
-			if (file.after() != null) files.put(new FileKey(file.root(), file.relativePath()), new FileState(file.expectedHash(), file.expectedSize(), true));
+			if (file.after() != null)
+				files.put(
+						new FileKey(file.root(), file.relativePath()),
+						new FileState(file.expectedHash(), file.expectedSize(), true));
 		return files;
 	}
 
 	static Map<FileKey, FileState> withoutOverlays(Map<FileKey, FileState> files) {
 		Map<FileKey, FileState> filtered = new LinkedHashMap<>();
-		files.forEach((key, value) -> {
-			if (key.root() != Root.OVERLAY) filtered.put(key, value);
-		});
+		files.forEach((key, value) -> { if (key.root() != Root.OVERLAY) filtered.put(key, value); });
 		return filtered;
 	}
 
-	static SelectedModpackTarget target(ClientStorage storage, Map<String, String> files, SelectedModpackTarget parent) throws Exception {
+	static SelectedModpackTarget target(ClientStorage storage, Map<String, String> files, SelectedModpackTarget parent)
+			throws Exception {
 		Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> groupFiles = new LinkedHashMap<>();
 		for (var entry : files.entrySet()) {
 			byte[] content = entry.getValue().getBytes(StandardCharsets.UTF_8);
 			String hash = HashUtils.sha1(content);
 			ClientObjectStore.storeObject(storage, hash, content);
-			groupFiles.put(entry.getKey(), new ModpackJsons.CompleteModpackContentFields.GroupFileFields(String.valueOf(content.length), false, hash, "0"));
+			groupFiles.put(
+					entry.getKey(), new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+							String.valueOf(content.length), false, hash, "0"));
 		}
 		ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
 		fields.modpackId = "model01";
@@ -260,11 +335,14 @@ final class PlannerTableFixtures {
 		group.selection = GroupSelectionMode.REQUIRED;
 		group.files = groupFiles;
 		fields.groups = Map.of("main", group);
-		PackDocument document = parent == null
-				? TestPacks.document(GroupManifestValidator.validate(fields))
-				: TestPacks.document(GroupManifestValidator.validate(fields), parent.document().ownershipLedger(), TestPacks.CREATED.plusSeconds(1));
+		PackDocument document = parent == null ? TestPacks.document(GroupManifestValidator.validate(fields))
+				: TestPacks.document(
+						GroupManifestValidator.validate(fields), parent.document().ownershipLedger(),
+						TestPacks.CREATED.plusSeconds(1));
 		TestPacks.stageGeneration(storage, document);
-		return SelectedModpackTarget.prepare(document, parent == null ? null : parent.selection().intent(), SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
+		return SelectedModpackTarget.prepare(
+				document, parent == null ? null : parent.selection().intent(),
+				SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
 	}
 
 	static void install(ClientStorage storage, SelectedModpackTarget target) throws Exception {
@@ -272,19 +350,32 @@ final class PlannerTableFixtures {
 		List<FileEdit> projected = new ArrayList<>();
 		for (var item : target.flatTarget().list) {
 			String relative = LogicalPath.normalize(item.file);
-			operations.add(PlanRows.operation(Root.PROJECTION, relative, OperationType.INSTALL_OBJECT, item.sha1, item.size, null));
+			operations.add(
+					PlanRows.operation(
+							Root.PROJECTION, relative, OperationType.INSTALL_OBJECT, item.sha1, item.size, null));
 			projected.add(PlanRows.projected(Root.PROJECTION, relative, true, item.sha1, item.size));
 			if (ModpackPathPolicy.isActiveCanonicalMod(relative)) continue;
-			operations.add(PlanRows.operation(Root.GAME_DIR, relative, OperationType.INSTALL_OBJECT, item.sha1, item.size, null));
+			operations.add(
+					PlanRows.operation(
+							Root.GAME_DIR, relative, OperationType.INSTALL_OBJECT, item.sha1, item.size, null));
 			projected.add(PlanRows.projected(Root.GAME_DIR, relative, true, item.sha1, item.size));
 		}
 		operations.sort(FileEdit.ORDER);
-		projected.sort(Comparator.comparing((FileEdit file) -> file.root().ordinal()).thenComparing(FileEdit::relativePath));
-		assertTrue(UpdateTestFixtures.commit(storage, UpdateTestFixtures.plan(target, operations, projected), target) instanceof UpdateCommit.Applied);
+		projected.sort(
+				Comparator.comparing((FileEdit file) -> file.root().ordinal()).thenComparing(FileEdit::relativePath));
+		assertTrue(
+				UpdateTestFixtures.commit(
+						storage, UpdateTestFixtures.plan(target, operations, projected),
+						target) instanceof UpdateCommit.Applied);
 	}
 
-	static ClientGenerationDiff.Result read(ClientStorage storage, SelectedModpackTarget target, FileCache cache, ModFileCache mods) throws Exception {
-		ClientGenerationDiff.Result observed = ClientGenerationInventory.plan(storage, target, new ClientConfigJsons.ClientConfigFieldsV3());
+	static ClientGenerationDiff.Result read(
+			ClientStorage storage,
+			SelectedModpackTarget target,
+			FileCache cache,
+			ModFileCache mods) throws Exception {
+		ClientGenerationDiff.Result observed = ClientGenerationInventory
+				.plan(storage, target, new ClientConfigJsons.ClientConfigFieldsV3());
 		observed = ClientGenerationDiff.reconcile(storage, observed);
 		return ClientGenerationDiff.afterAcquisition(storage, observed, request -> {});
 	}

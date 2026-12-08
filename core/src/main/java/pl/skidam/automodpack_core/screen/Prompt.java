@@ -16,9 +16,23 @@ import java.util.Set;
  * one, so pressing Esc can only take the safe path.
  * </p>
  */
-public record Prompt(Kind kind, Text title, Tone titleTone, List<Header> headers, List<Paragraph> body, List<Paragraph> stack, List<Paragraph> fieldHint,
-		List<ActionRow> rows, Field field, boolean holdsLogin, int enabledAfterSeconds, String closeAnswer, String copyText, boolean fullWidth,
-		Set<String> parentAnswers, ReturnTarget returnTarget) {
+public record Prompt(
+		Kind kind,
+		Text title,
+		Tone titleTone,
+		List<Header> headers,
+		List<Paragraph> body,
+		List<Paragraph> stack,
+		List<Paragraph> fieldHint,
+		List<ActionRow> rows,
+		Field field,
+		boolean holdsLogin,
+		int enabledAfterSeconds,
+		String closeAnswer,
+		String copyText,
+		boolean fullWidth,
+		Set<String> parentAnswers,
+		ReturnTarget returnTarget) {
 
 	public Prompt {
 		Objects.requireNonNull(kind, "kind");
@@ -29,14 +43,19 @@ public record Prompt(Kind kind, Text title, Tone titleTone, List<Header> headers
 		stack = List.copyOf(Objects.requireNonNull(stack, "stack"));
 		fieldHint = List.copyOf(Objects.requireNonNull(fieldHint, "field hint"));
 		rows = List.copyOf(Objects.requireNonNull(rows, "rows"));
-		if (Objects.requireNonNull(closeAnswer, "close answer").isBlank()) throw new IllegalArgumentException("Prompt close answer is blank");
+		if (Objects.requireNonNull(closeAnswer, "close answer").isBlank())
+			throw new IllegalArgumentException("Prompt close answer is blank");
 		if (enabledAfterSeconds < 0) throw new IllegalArgumentException("Prompt countdown is negative");
 		parentAnswers = Set.copyOf(Objects.requireNonNull(parentAnswers, "parent answers"));
 		Objects.requireNonNull(returnTarget, "return target");
 		Set<String> answerIds = new HashSet<>();
-		for (ActionRow row : rows) for (Action action : row.actions()) if (action.effect() == Effect.ANSWER) answerIds.add(action.answer());
-		if (!answerIds.contains(closeAnswer)) throw new IllegalArgumentException("Prompt close answer " + closeAnswer + " is not an answer action");
-		for (String parentAnswer : parentAnswers) if (!answerIds.contains(parentAnswer)) throw new IllegalArgumentException("Prompt parent answer " + parentAnswer + " is not an answer action");
+		for (ActionRow row : rows)
+			for (Action action : row.actions()) if (action.effect() == Effect.ANSWER) answerIds.add(action.answer());
+		if (!answerIds.contains(closeAnswer))
+			throw new IllegalArgumentException("Prompt close answer " + closeAnswer + " is not an answer action");
+		for (String parentAnswer : parentAnswers)
+			if (!answerIds.contains(parentAnswer))
+				throw new IllegalArgumentException("Prompt parent answer " + parentAnswer + " is not an answer action");
 	}
 
 	/** What the adapter is showing; a rich screen may specialise on this without reading the prompt text. */
@@ -75,7 +94,8 @@ public record Prompt(Kind kind, Text title, Tone titleTone, List<Header> headers
 	/** A language key with its format arguments; an argument may itself be a {@link Line} that resolves first. */
 	public record Text(String key, List<Object> args) implements Line {
 		public Text {
-			if (Objects.requireNonNull(key, "key").isBlank()) throw new IllegalArgumentException("Prompt text key is blank");
+			if (Objects.requireNonNull(key, "key").isBlank())
+				throw new IllegalArgumentException("Prompt text key is blank");
 			args = List.copyOf(Objects.requireNonNull(args, "args"));
 		}
 

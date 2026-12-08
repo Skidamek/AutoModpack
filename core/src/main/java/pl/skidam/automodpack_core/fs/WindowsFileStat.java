@@ -51,13 +51,17 @@ final class WindowsFileStat {
 		boolean symbolicLink = reparse && raw[7] == IO_REPARSE_TAG_SYMLINK;
 		boolean benignReparse = isBenignReparseTag(raw[7]);
 		boolean junction = reparse && !symbolicLink && !benignReparse;
-		boolean regularFile = !symbolicLink && !directory && (raw[6] & FILE_ATTRIBUTE_DEVICE) == 0 && (!reparse || benignReparse);
-		return new FileCache.StatSnapshot(lastModified, creation, changeTimeNanos, raw[3], raw[4] + ":" + raw[5], regularFile, symbolicLink, junction);
+		boolean regularFile = !symbolicLink && !directory && (raw[6] & FILE_ATTRIBUTE_DEVICE) == 0
+				&& (!reparse || benignReparse);
+		return new FileCache.StatSnapshot(
+				lastModified, creation, changeTimeNanos, raw[3], raw[4] + ":" + raw[5], regularFile, symbolicLink,
+				junction);
 	}
 
 	/** Compression or placeholder metadata without a redirect: dedup, WOF, and the cloud family; any other tag is treated as a redirect. */
 	static boolean isBenignReparseTag(long tag) {
-		return tag == IO_REPARSE_TAG_DEDUP || tag == IO_REPARSE_TAG_WOF || (tag & ~IO_REPARSE_TAG_CLOUD_MASK) == IO_REPARSE_TAG_CLOUD;
+		return tag == IO_REPARSE_TAG_DEDUP || tag == IO_REPARSE_TAG_WOF
+				|| (tag & ~IO_REPARSE_TAG_CLOUD_MASK) == IO_REPARSE_TAG_CLOUD;
 	}
 
 	private static long[] stat(Path path) {
@@ -80,7 +84,9 @@ final class WindowsFileStat {
 		} catch (Throwable t) {
 			return null;
 		}
-		if (pair == null || pair.length != 2 || !(pair[0] instanceof String[] names) || !(pair[1] instanceof long[] stats)) return null;
+		if (pair == null || pair.length != 2 || !(pair[0] instanceof String[] names)
+				|| !(pair[1] instanceof long[] stats))
+			return null;
 		if (stats.length < names.length * 7) return null;
 		List<DirectoryEntry> entries = new ArrayList<>(names.length);
 		for (int i = 0; i < names.length; i++) {
@@ -111,8 +117,12 @@ final class WindowsFileStat {
 			}
 			boolean regularFile = (attrs & FILE_ATTRIBUTE_DEVICE) == 0;
 			String fileKey = stats[base + 4] + ":" + stats[base + 5];
-			entries.add(new DirectoryEntry(child, false,
-					new FileCache.StatSnapshot(lastModified, creation, changeTimeNanos, stats[base + 3], fileKey, regularFile, false, false)));
+			entries.add(
+					new DirectoryEntry(
+							child, false,
+							new FileCache.StatSnapshot(
+									lastModified, creation, changeTimeNanos, stats[base + 3], fileKey, regularFile,
+									false, false)));
 		}
 		return entries;
 	}

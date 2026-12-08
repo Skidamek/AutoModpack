@@ -32,8 +32,9 @@ public class FabricLoaderMods {
 
 	/** Swaps FabricLoaderImpl's mod list for a proxy over ours, so mods added before loader discovery stick. Must run before Preload adds the modpack. */
 	public static void install() throws IllegalAccessException {
-		FabricLoaderImplAccessor.FIELD_MODS.set(FabricLoaderImpl.INSTANCE,
-				Proxy.newProxyInstance(mods.getClass().getClassLoader(), mods.getClass().getInterfaces(), new ListProxy()));
+		FabricLoaderImplAccessor.FIELD_MODS.set(
+				FabricLoaderImpl.INSTANCE, Proxy.newProxyInstance(
+						mods.getClass().getClassLoader(), mods.getClass().getInterfaces(), new ListProxy()));
 	}
 
 	public static Collection<ModContainer> getAllMods() {

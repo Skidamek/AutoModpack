@@ -48,7 +48,8 @@ class HttpContractTest extends HttpContractFixtures {
 		assertTrue(response.startsWith("HTTP/1.1 200 OK\r\n"), response);
 		assertTrue(response.contains("ETag: \"" + fixture.objectHash() + "\"\r\n"), response);
 		assertEquals(fixture.objectContent(), bodyOf(response));
-		for (String bad : List.of("/objects/zzzz", "/unknown", "/head/", "/head?v=2", "/waiting-music.ogg")) assertEquals("HTTP/1.1 404 Not Found", statusOf(exchange(channel, request(bad))), bad);
+		for (String bad : List.of("/objects/zzzz", "/unknown", "/head/", "/head?v=2", "/waiting-music.ogg"))
+			assertEquals("HTTP/1.1 404 Not Found", statusOf(exchange(channel, request(bad))), bad);
 		assertTrue(channel.isOpen());
 	}
 
@@ -56,16 +57,20 @@ class HttpContractTest extends HttpContractFixtures {
 	void nonGetPercentEncodingAndDeclaredBodiesAreRejected() throws Exception {
 		fixture();
 		EmbeddedChannel channel = channel();
-		assertTrue(exchange(channel, "POST /head HTTP/1.1\r\nHost: contract.test\r\n\r\n").startsWith("HTTP/1.1 405 Method Not Allowed\r\n"));
+		assertTrue(
+				exchange(channel, "POST /head HTTP/1.1\r\nHost: contract.test\r\n\r\n")
+						.startsWith("HTTP/1.1 405 Method Not Allowed\r\n"));
 		assertTrue(channel.isOpen());
 		assertTrue(exchange(channel, request("/head%2Fx")).startsWith("HTTP/1.1 400 Bad Request\r\n"));
 		assertFalse(channel.isOpen());
 		EmbeddedChannel smuggled = channel();
 		String inner = request("/head");
-		String body = "POST /head HTTP/1.1\r\nHost: contract.test\r\nContent-Length: " + inner.length() + "\r\n\r\n" + inner;
+		String body = "POST /head HTTP/1.1\r\nHost: contract.test\r\nContent-Length: " + inner.length() + "\r\n\r\n"
+				+ inner;
 		String response = exchange(smuggled, body);
 		assertTrue(response.startsWith("HTTP/1.1 400 Bad Request\r\n"), response);
-		assertEquals(1, response.split("HTTP/1.1 ", -1).length - 1, "exactly one response for the body-carrying request");
+		assertEquals(
+				1, response.split("HTTP/1.1 ", -1).length - 1, "exactly one response for the body-carrying request");
 		assertFalse(smuggled.isOpen(), "the rejected request closes the connection");
 	}
 
@@ -74,7 +79,8 @@ class HttpContractTest extends HttpContractFixtures {
 		Fixture fixture = fixture();
 		String etag = HashUtils.getHash(fixture.headPath());
 		EmbeddedChannel channel = channel();
-		for (String validator : List.of("\"" + etag + "\"", etag, "W/\"" + etag + "\"", "\"" + "0".repeat(40) + "\", \"" + etag + "\"", "*")) {
+		for (String validator : List.of(
+				"\"" + etag + "\"", etag, "W/\"" + etag + "\"", "\"" + "0".repeat(40) + "\", \"" + etag + "\"", "*")) {
 			String response = exchange(channel, request("/head", "If-None-Match: " + validator));
 			assertTrue(response.startsWith("HTTP/1.1 304 Not Modified\r\n"), validator + " -> " + response);
 			assertEquals("", bodyOf(response));
@@ -93,7 +99,10 @@ class HttpContractTest extends HttpContractFixtures {
 		EmbeddedChannel channel = channel();
 		String openEnded = exchange(channel, request("/head", "Range: bytes=7-"));
 		assertTrue(openEnded.startsWith("HTTP/1.1 206 Partial Content\r\n"), openEnded);
-		assertTrue(openEnded.contains("Content-Range: bytes 7-" + (headBytes.length - 1) + "/" + headBytes.length + "\r\n"), openEnded);
+		assertTrue(
+				openEnded
+						.contains("Content-Range: bytes 7-" + (headBytes.length - 1) + "/" + headBytes.length + "\r\n"),
+				openEnded);
 		assertTrue(openEnded.contains("Content-Length: " + (headBytes.length - 7) + "\r\n"), openEnded);
 		assertEquals(new String(headBytes, 7, headBytes.length - 7, StandardCharsets.UTF_8), bodyOf(openEnded));
 		String bounded = exchange(channel, request("/head", "Range: bytes=2-9"));
@@ -102,7 +111,9 @@ class HttpContractTest extends HttpContractFixtures {
 		assertEquals(new String(headBytes, 2, 8, StandardCharsets.UTF_8), bodyOf(bounded));
 		String clamped = exchange(channel, request("/head", "Range: bytes=2-999999"));
 		assertTrue(clamped.startsWith("HTTP/1.1 206 Partial Content\r\n"), clamped);
-		assertTrue(clamped.contains("Content-Range: bytes 2-" + (headBytes.length - 1) + "/" + headBytes.length + "\r\n"), clamped);
+		assertTrue(
+				clamped.contains("Content-Range: bytes 2-" + (headBytes.length - 1) + "/" + headBytes.length + "\r\n"),
+				clamped);
 		String unsatisfiable = exchange(channel, request("/head", "Range: bytes=" + headBytes.length + "-"));
 		assertTrue(unsatisfiable.startsWith("HTTP/1.1 416 Range Not Satisfiable\r\n"), unsatisfiable);
 		assertTrue(unsatisfiable.contains("Content-Range: bytes */" + headBytes.length + "\r\n"), unsatisfiable);
@@ -139,11 +150,14 @@ class HttpContractTest extends HttpContractFixtures {
 		byte[] object = exchangeBytes(channel, request("/objects/" + fixture.objectHash(), "Accept-Encoding: zstd"));
 		assertTrue(headOf(object).contains("Content-Encoding: zstd\r\n"), headOf(object));
 		assertArrayEquals(fixture.objectContent().getBytes(StandardCharsets.UTF_8), zstdDecode(deframe(object)));
-		byte[] ranged = exchangeBytes(channel, request("/objects/" + fixture.objectHash(), "Accept-Encoding: zstd", "Range: bytes=0-4"));
+		byte[] ranged = exchangeBytes(
+				channel, request("/objects/" + fixture.objectHash(), "Accept-Encoding: zstd", "Range: bytes=0-4"));
 		assertTrue(headOf(ranged).startsWith("HTTP/1.1 206 Partial Content\r\n"), headOf(ranged));
 		assertTrue(headOf(ranged).contains("Content-Encoding: zstd\r\n"), headOf(ranged));
 		assertTrue(headOf(ranged).contains("Transfer-Encoding: chunked\r\n"), headOf(ranged));
-		assertTrue(headOf(ranged).contains("Content-Range: bytes 0-4/" + fixture.objectContent().length() + "\r\n"), headOf(ranged));
+		assertTrue(
+				headOf(ranged).contains("Content-Range: bytes 0-4/" + fixture.objectContent().length() + "\r\n"),
+				headOf(ranged));
 		byte[] expectedRange = new byte[5];
 		System.arraycopy(fixture.objectContent().getBytes(StandardCharsets.UTF_8), 0, expectedRange, 0, 5);
 		assertArrayEquals(expectedRange, zstdDecode(deframe(ranged)));
@@ -158,7 +172,8 @@ class HttpContractTest extends HttpContractFixtures {
 		Fixture fixture = fixture();
 		String etag = HashUtils.getHash(fixture.headPath());
 		EmbeddedChannel channel = channel();
-		String response = exchange(channel, request("/head", "If-None-Match: \"" + etag + "\"", "Accept-Encoding: zstd"));
+		String response = exchange(
+				channel, request("/head", "If-None-Match: \"" + etag + "\"", "Accept-Encoding: zstd"));
 		assertTrue(response.startsWith("HTTP/1.1 304 Not Modified\r\n"), response);
 		assertFalse(response.contains("Content-Encoding"), response);
 		assertEquals("", bodyOf(response));
@@ -183,7 +198,8 @@ class HttpContractTest extends HttpContractFixtures {
 		assertTrue(closing.contains("Connection: close\r\n"), closing);
 		assertFalse(channel.isOpen());
 		EmbeddedChannel negotiated = channel();
-		byte[] compressedClose = exchangeBytes(negotiated, request("/head", "Accept-Encoding: zstd", "Connection: close"));
+		byte[] compressedClose = exchangeBytes(
+				negotiated, request("/head", "Accept-Encoding: zstd", "Connection: close"));
 		assertTrue(headOf(compressedClose).contains("Transfer-Encoding: chunked\r\n"), headOf(compressedClose));
 		assertTrue(headOf(compressedClose).contains("Connection: close\r\n"), headOf(compressedClose));
 		assertFalse(negotiated.isOpen(), "a close-announced body ends the connection");
@@ -192,8 +208,10 @@ class HttpContractTest extends HttpContractFixtures {
 	@Test
 	void malformedHeaderLinesMissingHostAndDuplicatesAreBadRequests() throws Exception {
 		fixture();
-		for (String bad : List.of("GET /head HTTP/1.1\r\nHost: contract.test\r\n X-Folded: continued\r\n\r\n", "GET /head HTTP/1.1\r\nHost : contract.test\r\n\r\n",
-				"GET /head HTTP/1.1\r\nAccept: nothing\r\n\r\n", "GET /head HTTP/1.1\r\nHost: contract.test\r\nHost: contract.test\r\n\r\n")) {
+		for (String bad : List.of(
+				"GET /head HTTP/1.1\r\nHost: contract.test\r\n X-Folded: continued\r\n\r\n",
+				"GET /head HTTP/1.1\r\nHost : contract.test\r\n\r\n", "GET /head HTTP/1.1\r\nAccept: nothing\r\n\r\n",
+				"GET /head HTTP/1.1\r\nHost: contract.test\r\nHost: contract.test\r\n\r\n")) {
 			EmbeddedChannel channel = channel();
 			assertTrue(exchange(channel, bad).startsWith("HTTP/1.1 400 Bad Request\r\n"), bad);
 			assertFalse(channel.isOpen());
@@ -207,7 +225,8 @@ class HttpContractTest extends HttpContractFixtures {
 	void http10GetsIdentityContentLengthWithoutTransferEncoding() throws Exception {
 		Fixture fixture = fixture();
 		EmbeddedChannel channel = channel();
-		String response = exchange(channel, "GET /head HTTP/1.0\r\nHost: contract.test\r\nAccept-Encoding: zstd\r\n\r\n");
+		String response = exchange(
+				channel, "GET /head HTTP/1.0\r\nHost: contract.test\r\nAccept-Encoding: zstd\r\n\r\n");
 		assertTrue(response.startsWith("HTTP/1.1 200 OK\r\n"), response);
 		assertTrue(response.contains("Content-Length: " + Files.size(fixture.headPath()) + "\r\n"), response);
 		assertFalse(response.contains("Transfer-Encoding"), response);
@@ -247,7 +266,9 @@ class HttpContractTest extends HttpContractFixtures {
 	void notModifiedResponsesDoNotCountAsServedBytes() throws Exception {
 		Fixture fixture = fixture();
 		EmbeddedChannel channel = channel();
-		String response = exchange(channel, request("/objects/" + fixture.objectHash(), "If-None-Match: \"" + fixture.objectHash() + "\""));
+		String response = exchange(
+				channel,
+				request("/objects/" + fixture.objectHash(), "If-None-Match: \"" + fixture.objectHash() + "\""));
 		assertTrue(response.startsWith("HTTP/1.1 304 Not Modified\r\n"), response);
 		assertTrue(response.contains("Content-Length: " + fixture.objectContent().length() + "\r\n"), response);
 		assertEquals("", bodyOf(response));
@@ -260,7 +281,10 @@ class HttpContractTest extends HttpContractFixtures {
 	void oversizedHeaderBlocksAndGarbageCloseTheConnection() throws Exception {
 		fixture();
 		EmbeddedChannel channel = channel();
-		channel.writeInbound(Unpooled.wrappedBuffer(("GET /head HTTP/1.1\r\nX-Pad: " + "a".repeat(9000) + "\r\n").getBytes(StandardCharsets.UTF_8)));
+		channel.writeInbound(
+				Unpooled.wrappedBuffer(
+						("GET /head HTTP/1.1\r\nX-Pad: " + "a".repeat(9000) + "\r\n")
+								.getBytes(StandardCharsets.UTF_8)));
 		channel.runPendingTasks();
 		assertFalse(channel.isOpen());
 		EmbeddedChannel garbage = channel();
@@ -273,10 +297,14 @@ class HttpContractTest extends HttpContractFixtures {
 	void bearerValidationIsOffByDefaultAndRejectsMissingMalformedAndUnknownSecrets() throws Exception {
 		fixture();
 		EmbeddedChannel open = channel();
-		assertTrue(exchange(open, request("/head", "Authorization: Bearer not-a-secret")).startsWith("HTTP/1.1 200 OK\r\n"));
+		assertTrue(
+				exchange(open, request("/head", "Authorization: Bearer not-a-secret"))
+						.startsWith("HTTP/1.1 200 OK\r\n"));
 		assertTrue(open.isOpen());
 		ServerConfigStore.current().validateSecrets = true;
-		List<String> rejected = List.of(request("/head"), request("/head", "Authorization: Basic dXNlcjpwYXNz"), request("/head", "Authorization: Bearer "),
+		List<String> rejected = List.of(
+				request("/head"), request("/head", "Authorization: Basic dXNlcjpwYXNz"),
+				request("/head", "Authorization: Bearer "),
 				request("/head", "Authorization: Bearer " + Secrets.generateSecret().secret()));
 		for (String bad : rejected) {
 			EmbeddedChannel channel = channel();
@@ -291,7 +319,9 @@ class HttpContractTest extends HttpContractFixtures {
 		SecretsStore.saveHostSecret("test-player", secret, "Test Player");
 		try {
 			EmbeddedChannel channel = channel();
-			assertTrue(exchange(channel, request("/head", "Authorization: Bearer " + secret.secret())).startsWith("HTTP/1.1 200 OK\r\n"));
+			assertTrue(
+					exchange(channel, request("/head", "Authorization: Bearer " + secret.secret()))
+							.startsWith("HTTP/1.1 200 OK\r\n"));
 			assertTrue(channel.isOpen());
 		} finally {
 			LoaderServices.installGameCall(previousGameCall);

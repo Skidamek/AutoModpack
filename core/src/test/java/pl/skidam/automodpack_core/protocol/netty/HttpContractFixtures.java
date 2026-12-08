@@ -146,14 +146,16 @@ abstract class HttpContractFixtures {
 
 	static String headOf(byte[] response) {
 		for (int i = 0; i < response.length - 3; i++) {
-			if (response[i] == '\r' && response[i + 1] == '\n' && response[i + 2] == '\r' && response[i + 3] == '\n') return new String(response, 0, i + 4, StandardCharsets.UTF_8);
+			if (response[i] == '\r' && response[i + 1] == '\n' && response[i + 2] == '\r' && response[i + 3] == '\n')
+				return new String(response, 0, i + 4, StandardCharsets.UTF_8);
 		}
 		return new String(response, StandardCharsets.UTF_8);
 	}
 
 	static byte[] bodyOf(byte[] response) {
 		for (int i = 0; i < response.length - 3; i++) {
-			if (response[i] == '\r' && response[i + 1] == '\n' && response[i + 2] == '\r' && response[i + 3] == '\n') return Arrays.copyOfRange(response, i + 4, response.length);
+			if (response[i] == '\r' && response[i + 1] == '\n' && response[i + 2] == '\r' && response[i + 3] == '\n')
+				return Arrays.copyOfRange(response, i + 4, response.length);
 		}
 		return new byte[0];
 	}
@@ -170,7 +172,8 @@ abstract class HttpContractFixtures {
 	static byte[] deframe(byte[] response) {
 		int body = 0;
 		for (int index = 0; index + 4 <= response.length; index++) {
-			if (response[index] == '\r' && response[index + 1] == '\n' && response[index + 2] == '\r' && response[index + 3] == '\n') {
+			if (response[index] == '\r' && response[index + 1] == '\n' && response[index + 2] == '\r'
+					&& response[index + 3] == '\n') {
 				body = index + 4;
 				break;
 			}
@@ -229,7 +232,10 @@ abstract class HttpContractFixtures {
 
 	static ByteBuf magicPacket(String hostname, String... tail) {
 		byte[] hostnameBytes = hostname.getBytes(StandardCharsets.UTF_8);
-		ByteBuf buffer = Unpooled.buffer(Integer.BYTES + Short.BYTES + hostnameBytes.length).writeInt(NetUtils.MAGIC_AMMH).writeShort(hostnameBytes.length).writeBytes(hostnameBytes);
+		ByteBuf buffer = Unpooled.buffer(Integer.BYTES + Short.BYTES + hostnameBytes.length)
+				.writeInt(NetUtils.MAGIC_AMMH)
+				.writeShort(hostnameBytes.length)
+				.writeBytes(hostnameBytes);
 		for (String part : tail) buffer.writeBytes(part.getBytes(StandardCharsets.UTF_8));
 		return buffer;
 	}
@@ -268,8 +274,11 @@ abstract class HttpContractFixtures {
 		channel.writable = false;
 		channel.writeInbound(Unpooled.wrappedBuffer(request(target).getBytes(StandardCharsets.UTF_8)));
 		channel.runPendingTasks();
-		assertEquals(1, channel.outboundMessages().size(), "only the response head may be out while the drain is stalled");
-		assertTrue(((ByteBuf) channel.outboundMessages().peek()).toString(StandardCharsets.UTF_8).startsWith("HTTP/1.1 200 OK\r\n"));
+		assertEquals(
+				1, channel.outboundMessages().size(), "only the response head may be out while the drain is stalled");
+		assertTrue(
+				((ByteBuf) channel.outboundMessages().peek()).toString(StandardCharsets.UTF_8)
+						.startsWith("HTTP/1.1 200 OK\r\n"));
 		return channel;
 	}
 
@@ -277,7 +286,8 @@ abstract class HttpContractFixtures {
 		NettyServer objectServer = new NettyServer() {
 			@Override
 			public Optional<GenerationHosting.HostedObject> hosted(String requestKey) {
-				return requestKey.equals(hash) ? Optional.of(new GenerationHosting.HostedObject(object, size)) : Optional.empty();
+				return requestKey.equals(hash) ? Optional.of(new GenerationHosting.HostedObject(object, size))
+						: Optional.empty();
 			}
 		};
 		return objectServer;
@@ -299,9 +309,14 @@ abstract class HttpContractFixtures {
 		return head;
 	}
 
-	static GenerationHosting hosting(Path headFile, ModpackJsons.CompleteModpackContentFields policy, String contentToken) {
+	static GenerationHosting hosting(
+			Path headFile,
+			ModpackJsons.CompleteModpackContentFields policy,
+			String contentToken) {
 		GroupManifest manifest = GroupManifestValidator.validate(policy);
-		return new GenerationHosting(Map.of(GenerationHosting.HEAD_DOCUMENT_KEY, headFile), new GenerationHosting.HostedCatalogue(manifest, contentToken));
+		return new GenerationHosting(
+				Map.of(GenerationHosting.HEAD_DOCUMENT_KEY, headFile),
+				new GenerationHosting.HostedCatalogue(manifest, contentToken));
 	}
 
 	record Fixture(String objectHash, String objectContent, Path headPath, Path journalPath) {}
@@ -319,13 +334,20 @@ abstract class HttpContractFixtures {
 		var group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 		group.selection = GroupSelectionMode.OPTIONAL;
 		group.description = "test";
-		group.files = Map.of("config/example.txt", new ModpackJsons.CompleteModpackContentFields.GroupFileFields(String.valueOf(bytes.length), false, hash, null));
+		group.files = Map.of(
+				"config/example.txt", new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+						String.valueOf(bytes.length), false, hash, null));
 		fields.groups = Map.of("main", group);
-		ModpackCandidate candidate = new ModpackCandidate(GroupManifestValidator.validate(fields), new TreeMap<>(Map.of(hash, new StagedObject(hash, bytes.length, staged))), List.of());
+		ModpackCandidate candidate = new ModpackCandidate(
+				GroupManifestValidator.validate(fields),
+				new TreeMap<>(Map.of(hash, new StagedObject(hash, bytes.length, staged))), List.of());
 		GenerationStore.Publication publication = store.publish(candidate, "", null);
 		server = new NettyServer();
 		server.replacePaths(publication.hostingPaths());
-		return new Fixture(hash, new String(bytes, StandardCharsets.UTF_8), tempDir.resolve("host-generations").resolve("current-projection.json"), tempDir.resolve("host-generations").resolve("journal.jsonl"));
+		return new Fixture(
+				hash, new String(bytes, StandardCharsets.UTF_8),
+				tempDir.resolve("host-generations").resolve("current-projection.json"),
+				tempDir.resolve("host-generations").resolve("journal.jsonl"));
 	}
 
 	GenerationStore store() {
@@ -356,9 +378,13 @@ abstract class HttpContractFixtures {
 		var group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 		group.selection = GroupSelectionMode.OPTIONAL;
 		group.description = description;
-		group.files = Map.of("config/example.txt", new ModpackJsons.CompleteModpackContentFields.GroupFileFields(String.valueOf(bytes.length), false, hash, null));
+		group.files = Map.of(
+				"config/example.txt", new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+						String.valueOf(bytes.length), false, hash, null));
 		fields.groups = Map.of("main", group);
-		return new ModpackCandidate(GroupManifestValidator.validate(fields), new TreeMap<>(Map.of(hash, new StagedObject(hash, bytes.length, staged))), List.of());
+		return new ModpackCandidate(
+				GroupManifestValidator.validate(fields),
+				new TreeMap<>(Map.of(hash, new StagedObject(hash, bytes.length, staged))), List.of());
 	}
 
 	static String hash(GenerationStore.Publication publication) {

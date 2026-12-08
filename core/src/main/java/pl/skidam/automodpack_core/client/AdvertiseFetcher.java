@@ -27,26 +27,43 @@ public final class AdvertiseFetcher {
 		return host != null && host.toLowerCase(Locale.ROOT).endsWith(ESSENTIAL_RELAY_SUFFIX);
 	}
 
-	public static ConnectionJsons.ConnectionInfo resolveAdvertisedConnection(InetSocketAddress origin, InetSocketAddress connectedAddress, String expectedFingerprint, WireJsons.RouteFields route) {
+	public static ConnectionJsons.ConnectionInfo resolveAdvertisedConnection(
+			InetSocketAddress origin,
+			InetSocketAddress connectedAddress,
+			String expectedFingerprint,
+			WireJsons.RouteFields route) {
 		if (route == null || route.mode == null) return null;
 		InetSocketAddress base = connectedAddress == null ? origin : connectedAddress;
-		String effectiveHost = route.host == null || route.host.isBlank() ? AddressHelpers.endpointHost(base, origin) : route.host;
+		String effectiveHost = route.host == null || route.host.isBlank() ? AddressHelpers.endpointHost(base, origin)
+				: route.host;
 		int effectivePort = route.port == null ? base.getPort() : route.port;
-		if (effectivePort < 1 || effectivePort > 65535) throw new IllegalArgumentException("Invalid modpack endpoint port: " + effectivePort);
+		if (effectivePort < 1 || effectivePort > 65535)
+			throw new IllegalArgumentException("Invalid modpack endpoint port: " + effectivePort);
 		InetSocketAddress endpoint = AddressHelpers.format(effectiveHost, effectivePort);
 		return new ConnectionJsons.ConnectionInfo(origin, endpoint, route.mode, expectedFingerprint);
 	}
 
-	public static CompletableFuture<WireJsons.AdvertiseFields> fetchAsync(InetSocketAddress origin, String expectedFingerprint) {
-		if (origin == null) return CompletableFuture.failedFuture(new IllegalArgumentException("Origin address is missing"));
-		if (isEssentialRelayHost(origin)) return CompletableFuture.failedFuture(new IOException("Essential world hosting relay does not expose a reachable AutoModpack endpoint"));
+	public static CompletableFuture<WireJsons.AdvertiseFields> fetchAsync(
+			InetSocketAddress origin,
+			String expectedFingerprint) {
+		if (origin == null)
+			return CompletableFuture.failedFuture(new IllegalArgumentException("Origin address is missing"));
+		if (isEssentialRelayHost(origin))
+			return CompletableFuture.failedFuture(
+					new IOException("Essential world hosting relay does not expose a reachable AutoModpack endpoint"));
 
-		ConnectionJsons.ConnectionInfo probeInfo = new ConnectionJsons.ConnectionInfo(origin, origin, ModpackConnectionMode.HOLEPUNCH, expectedFingerprint);
-		return DownloadClient.createAsync(probeInfo, null, ManifestFetcher.manualValidationCallbackAsync(probeInfo, true))
+		ConnectionJsons.ConnectionInfo probeInfo = new ConnectionJsons.ConnectionInfo(
+				origin, origin, ModpackConnectionMode.HOLEPUNCH, expectedFingerprint);
+		return DownloadClient
+				.createAsync(probeInfo, null, ManifestFetcher.manualValidationCallbackAsync(probeInfo, true))
 				.thenCompose(transport -> {
 					BoundedByteArrayOutputStream buffer = new BoundedByteArrayOutputStream(MAX_ADVERTISE_BYTES);
-					return transport.downloadDocument(ContractRoutes.ADVERTISE_KEY.getBytes(StandardCharsets.UTF_8), null, null, buffer)
-							.thenApply(fetch -> WireJsons.AdvertiseFields.fromJson(buffer.toString(StandardCharsets.UTF_8)))
+					return transport
+							.downloadDocument(
+									ContractRoutes.ADVERTISE_KEY.getBytes(StandardCharsets.UTF_8), null, null, buffer)
+							.thenApply(
+									fetch -> WireJsons.AdvertiseFields
+											.fromJson(buffer.toString(StandardCharsets.UTF_8)))
 							.whenComplete((ad, error) -> transport.close());
 				});
 	}

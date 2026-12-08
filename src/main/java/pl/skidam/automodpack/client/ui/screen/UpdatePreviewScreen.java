@@ -78,7 +78,10 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 		if (Changelogs.hasNotes(preview.journal())) {
 			Component historyText = VersionedText.text("automodpack.management.history");
 			int w = Math.max(54, this.font.width(historyText) + 14);
-			this.addRenderableWidget(ListControlButton.label(this.font, panelLeft(PANEL_WIDTH) + panelWidth(PANEL_WIDTH) - w, 12, w, 16, historyText, button -> openHistory()));
+			this.addRenderableWidget(
+					ListControlButton.label(
+							this.font, panelLeft(PANEL_WIDTH) + panelWidth(PANEL_WIDTH) - w, 12, w, 16, historyText,
+							button -> openHistory()));
 		}
 		List<ActionRow> rows = buildRows();
 		ActionRow[] rowArray = rows.toArray(ActionRow[]::new);
@@ -87,22 +90,28 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 		int bodyWidth = panelWidth(PANEL_WIDTH);
 		localModsCheckbox = null;
 		if (showsLocalModsCheckbox()) {
-			localModsCheckbox = new CheckboxWidget(this.font, bodyLeft, 0, bodyWidth, PackConfirmCopy.leftoverLabel(preview.unownedLocalMods().size()),
+			localModsCheckbox = new CheckboxWidget(
+					this.font, bodyLeft, 0, bodyWidth, PackConfirmCopy.leftoverLabel(preview.unownedLocalMods().size()),
 					!actions.localModArchive().getAsBoolean(), value -> actions.setLocalModCleanup().accept(!value));
-			String joined = String.join("\n", wrapToWidth(this.font, String.join(", ", preview.unownedLocalMods()), 240, 8));
-			VersionedScreen.setTooltip(localModsCheckbox, VersionedText.text("automodpack.confirm.leftoverTooltip", joined));
+			String joined = String
+					.join("\n", wrapToWidth(this.font, String.join(", ", preview.unownedLocalMods()), 240, 8));
+			VersionedScreen
+					.setTooltip(localModsCheckbox, VersionedText.text("automodpack.confirm.leftoverTooltip", joined));
 			this.addRenderableWidget(localModsCheckbox);
 		}
 		launchWritesCheckbox = null;
 		if (showsLaunchWritesCheckbox()) {
-			launchWritesCheckbox = new CheckboxWidget(this.font, bodyLeft, 0, bodyWidth, PackConfirmCopy.launchWritesLabel(), launchWrites, value -> actions.setLaunchWritesUnverified().accept(value));
+			launchWritesCheckbox = new CheckboxWidget(
+					this.font, bodyLeft, 0, bodyWidth, PackConfirmCopy.launchWritesLabel(), launchWrites,
+					value -> actions.setLaunchWritesUnverified().accept(value));
 			this.addRenderableWidget(launchWritesCheckbox);
 		}
 		int stack = 0;
 		if (launchWritesCheckbox != null) stack += ActionAreaLayout.SEAM + launchWritesCheckbox.boxHeight();
 		if (localModsCheckbox != null) stack += ActionAreaLayout.SEAM + localModsCheckbox.boxHeight();
 		int headerLines = origin.isBlank() ? 2 : 3;
-		DialogLayout layout = layoutDialogWithActions(28, headerLines * LINE_HEIGHT, body.size() * LINE_HEIGHT, stack, rowArray);
+		DialogLayout layout = layoutDialogWithActions(
+				28, headerLines * LINE_HEIGHT, body.size() * LINE_HEIGHT, stack, rowArray);
 		this.titleTop = layout.titleTop();
 		List<AbstractWidget> buttons = this.addActionArea(ActionAreaLayout.FOOTER_RAIL, this.height - 28, rowArray);
 		setTooltip(buttons.get(buttons.size() - 2), ChangeSummary.diffLegend());
@@ -128,7 +137,8 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 	}
 
 	private boolean showsLaunchWritesCheckbox() {
-		return (mode == UpdatePreview.Mode.UPDATE || mode == UpdatePreview.Mode.ROLLBACK) && actions != null && target != null && (unverifiedPlanJarCount > 0 || launchWrites);
+		return (mode == UpdatePreview.Mode.UPDATE || mode == UpdatePreview.Mode.ROLLBACK) && actions != null
+				&& target != null && (unverifiedPlanJarCount > 0 || launchWrites);
 	}
 
 	/** A pack change that would leave the player's own mod files in place asks about them once, here. */
@@ -139,7 +149,8 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 	private boolean canCustomize() {
 		// Customize re-enters the review flow, so it only exists when a live review stands behind this preview; a switch
 		// or removal preview has an idle confirmation and reselecting there would dead-end on the missing connection.
-		if (mode != UpdatePreview.Mode.UPDATE || actions == null || !actions.reviewActive().getAsBoolean()) return false;
+		if (mode != UpdatePreview.Mode.UPDATE || actions == null || !actions.reviewActive().getAsBoolean())
+			return false;
 		try {
 			return PackConfirmCopy.canCustomize(target.manifest());
 		} catch (RuntimeException ignored) {
@@ -161,27 +172,57 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 			lines.add(blankLine());
 		}
 		UpdatePreview.GroupConsequences groups = preview.groupConsequences();
-		if (!groups.staleGroups().isEmpty()) lines.add(VersionedText.text("automodpack.update.staleSelection").withStyle(ChatFormatting.RED));
-		else if (target == null || target.manifest().hasChoosableGroups()) lines.add(UiFormat.plural(groups.resolvedGroups().size(), "automodpack.update.groupsSelected").withStyle(ChatFormatting.GREEN));
+		if (!groups.staleGroups().isEmpty())
+			lines.add(VersionedText.text("automodpack.update.staleSelection").withStyle(ChatFormatting.RED));
+		else
+			if (target == null || target.manifest().hasChoosableGroups())
+				lines.add(
+						UiFormat.plural(groups.resolvedGroups().size(), "automodpack.update.groupsSelected")
+								.withStyle(ChatFormatting.GREEN));
 		if (!groups.newGroups().isEmpty()) {
-			String names = groups.newGroups().stream().map(id -> preview.featureNames().getOrDefault(id, id)).collect(Collectors.joining(", "));
-			lines.addAll(wrapParagraph(this.font, UiFormat.plural(groups.newGroups().size(), "automodpack.update.newGroups", names).getString(), wrapWidth, ChatFormatting.AQUA));
+			String names = groups.newGroups()
+					.stream()
+					.map(id -> preview.featureNames().getOrDefault(id, id))
+					.collect(Collectors.joining(", "));
+			lines.addAll(
+					wrapParagraph(
+							this.font, UiFormat.plural(groups.newGroups().size(), "automodpack.update.newGroups", names)
+									.getString(),
+							wrapWidth, ChatFormatting.AQUA));
 		}
 		if (!preview.conflicts().isEmpty())
-			lines.add(UiFormat.plural(preview.conflicts().size(), "automodpack.browser.conflicts").withStyle(ChatFormatting.RED));
-		if (unverifiedPlanJarCount > 0) lines.addAll(wrapParagraph(this.font, UiFormat.plural(unverifiedPlanJarCount, "automodpack.update.unverifiedTrusted").getString(), wrapWidth, ChatFormatting.YELLOW));
+			lines.add(
+					UiFormat.plural(preview.conflicts().size(), "automodpack.browser.conflicts")
+							.withStyle(ChatFormatting.RED));
+		if (unverifiedPlanJarCount > 0)
+			lines.addAll(
+					wrapParagraph(
+							this.font,
+							UiFormat.plural(unverifiedPlanJarCount, "automodpack.update.unverifiedTrusted").getString(),
+							wrapWidth, ChatFormatting.YELLOW));
 		ChangeSet.Summary summary = changes.summary();
-		lines.addAll(ChangeSummary.diffLines(summary.addedFiles(), summary.modifiedFiles(), summary.removedFiles(), summary.preservedFiles(), summary.unsafeFiles()));
+		lines.addAll(
+				ChangeSummary.diffLines(
+						summary.addedFiles(), summary.modifiedFiles(), summary.removedFiles(), summary.preservedFiles(),
+						summary.unsafeFiles()));
 		long changedContentBytes = preview.addedBytes() + preview.changedBytes();
 		long downloadBytes = preview.uncachedAcquisitionBytes();
-		if (mode == UpdatePreview.Mode.UPDATE && (summary.addedFiles() > 0 || summary.modifiedFiles() > 0 || downloadBytes > 0)) {
-			lines.add((downloadBytes > 0
-					? VersionedText.text("automodpack.browser.downloadSummary", UiFormat.formatSize(downloadBytes), UiFormat.formatSize(changedContentBytes))
-					: VersionedText.text("automodpack.browser.changedSummary", UiFormat.formatSize(changedContentBytes)))
-					.withStyle(ChatFormatting.GRAY));
+		if (mode == UpdatePreview.Mode.UPDATE
+				&& (summary.addedFiles() > 0 || summary.modifiedFiles() > 0 || downloadBytes > 0)) {
+			lines.add(
+					(downloadBytes > 0
+							? VersionedText.text(
+									"automodpack.browser.downloadSummary", UiFormat.formatSize(downloadBytes),
+									UiFormat.formatSize(changedContentBytes))
+							: VersionedText.text(
+									"automodpack.browser.changedSummary", UiFormat.formatSize(changedContentBytes)))
+							.withStyle(ChatFormatting.GRAY));
 		}
 		long otherEffects = changes.effects().stream().filter(effect -> !"restart".equals(effect.category())).count();
-		if (otherEffects > 0) lines.add(VersionedText.text("automodpack.summary.otherEffects", otherEffects).withStyle(ChatFormatting.YELLOW));
+		if (otherEffects > 0)
+			lines.add(
+					VersionedText.text("automodpack.summary.otherEffects", otherEffects)
+							.withStyle(ChatFormatting.YELLOW));
 		lines.add(blankLine());
 		lines.add(switch (preview.restartDemand()) {
 			case REQUIRED -> VersionedText.text("automodpack.summary.restartRequired").withStyle(ChatFormatting.YELLOW);
@@ -210,43 +251,67 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 			try {
 				actions.reselectAndPreview().accept(intent);
 			} catch (RuntimeException e) {
-				ScreenManager.failure(FailureRequest.of(e, "automodpack.error.update", FailureCategory.UPDATE, FailureDestination.MULTIPLAYER, null));
+				ScreenManager.failure(
+						FailureRequest.of(
+								e, "automodpack.error.update", FailureCategory.UPDATE, FailureDestination.MULTIPLAYER,
+								null));
 			}
 		};
 		ScreenImpl.setScreen(GroupSelectionScreen.forReview(this, target, origin, actions, action));
 	}
 
 	private void openFiles() {
-		ChangeBrowserScreen browser = new ChangeBrowserScreen(this,
-				VersionedText.text("automodpack.browser.previewTitle"), VersionedText.text(reviewKey(mode)), changes, preview.featureNames(), null, List.of(), preview.uncachedAcquisitionBytes(),
-				"");
-		if (mode == UpdatePreview.Mode.UPDATE || mode == UpdatePreview.Mode.ROLLBACK) browser.withAllFiles(preview.finalContents());
+		ChangeBrowserScreen browser = new ChangeBrowserScreen(
+				this, VersionedText.text("automodpack.browser.previewTitle"), VersionedText.text(reviewKey(mode)),
+				changes, preview.featureNames(), null, List.of(), preview.uncachedAcquisitionBytes(), "");
+		if (mode == UpdatePreview.Mode.UPDATE || mode == UpdatePreview.Mode.ROLLBACK)
+			browser.withAllFiles(preview.finalContents());
 		ScreenImpl.setScreen(browser);
 	}
 
 	private void openHistory() {
 		// The journal is the server's timeline, so no entry of a pending preview is installed yet.
-		ScreenImpl.setScreen(new ContentHistoryScreen(this, new HistoryViewRequest(preview.journal(), -1, modpackName, () -> {})));
+		ScreenImpl.setScreen(
+				new ContentHistoryScreen(this, new HistoryViewRequest(preview.journal(), -1, modpackName, () -> {})));
 	}
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
 		String title = VersionedText.str(modpackName.isBlank() ? titleKey(mode) : namedTitleKey(mode), modpackName);
-		drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, title, panelWidth(PANEL_WIDTH))).withStyle(ChatFormatting.BOLD), this.width / 2, titleTop,
-				TextColors.WHITE);
-		drawCenteredTextWithShadow(matrices, this.font, VersionedText.text(reviewKey(mode)).withStyle(ChatFormatting.GRAY), this.width / 2, titleTop + LINE_HEIGHT, TextColors.WHITE);
+		drawCenteredTextWithShadow(
+				matrices, this.font, VersionedText.literal(truncateToWidth(this.font, title, panelWidth(PANEL_WIDTH)))
+						.withStyle(ChatFormatting.BOLD),
+				this.width / 2, titleTop, TextColors.WHITE);
+		drawCenteredTextWithShadow(
+				matrices, this.font, VersionedText.text(reviewKey(mode)).withStyle(ChatFormatting.GRAY), this.width / 2,
+				titleTop + LINE_HEIGHT, TextColors.WHITE);
 		if (!origin.isBlank())
-			drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.packDetails.server", origin).withStyle(ChatFormatting.GRAY), this.width / 2, titleTop + 2 * LINE_HEIGHT,
-					TextColors.WHITE);
+			drawCenteredTextWithShadow(
+					matrices, this.font,
+					VersionedText.text("automodpack.packDetails.server", origin).withStyle(ChatFormatting.GRAY),
+					this.width / 2, titleTop + 2 * LINE_HEIGHT, TextColors.WHITE);
 	}
 
 	private record ModeText(String title, String namedTitle, String review, String action) {}
 
-	private static final Map<UpdatePreview.Mode, ModeText> MODE_TEXT = Map.of(
-			UpdatePreview.Mode.UPDATE, new ModeText("automodpack.update.title", "automodpack.update.updateNamed", "automodpack.update.reviewUpdate", "automodpack.update.apply"),
-			UpdatePreview.Mode.DEACTIVATION, new ModeText("automodpack.update.deactivationTitle", "automodpack.update.deactivateNamed", "automodpack.update.reviewDeactivation", "automodpack.update.deactivate"),
-			UpdatePreview.Mode.REMOVAL, new ModeText("automodpack.update.removalTitle", "automodpack.update.removeNamed", "automodpack.update.reviewRemoval", "automodpack.update.remove"),
-			UpdatePreview.Mode.ROLLBACK, new ModeText("automodpack.update.rollbackTitle", "automodpack.update.rollbackNamed", "automodpack.update.reviewRollback", "automodpack.update.rollbackApply"));
+	private static final Map<UpdatePreview.Mode, ModeText> MODE_TEXT = Map
+			.of(
+					UpdatePreview.Mode.UPDATE,
+					new ModeText(
+							"automodpack.update.title", "automodpack.update.updateNamed",
+							"automodpack.update.reviewUpdate", "automodpack.update.apply"),
+					UpdatePreview.Mode.DEACTIVATION,
+					new ModeText(
+							"automodpack.update.deactivationTitle", "automodpack.update.deactivateNamed",
+							"automodpack.update.reviewDeactivation", "automodpack.update.deactivate"),
+					UpdatePreview.Mode.REMOVAL,
+					new ModeText(
+							"automodpack.update.removalTitle", "automodpack.update.removeNamed",
+							"automodpack.update.reviewRemoval", "automodpack.update.remove"),
+					UpdatePreview.Mode.ROLLBACK,
+					new ModeText(
+							"automodpack.update.rollbackTitle", "automodpack.update.rollbackNamed",
+							"automodpack.update.reviewRollback", "automodpack.update.rollbackApply"));
 
 	private static ModeText text(UpdatePreview.Mode mode) {
 		return MODE_TEXT.get(mode);

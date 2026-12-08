@@ -41,9 +41,11 @@ public final class PackLifecycle {
 
 	private void forgetModpackLocked(String modpackId) throws IOException {
 		String normalizedModpackId = ModpackId.requireValid(modpackId);
-		UpdateCommit.requireNoTransactionPending(storage, "Cannot forget a modpack while an update transaction is active");
+		UpdateCommit
+				.requireNoTransactionPending(storage, "Cannot forget a modpack while an update transaction is active");
 		ClientStorageJsons.ClientGenerationStateFields activeState = storage.readActiveState();
-		if (activeState != null && normalizedModpackId.equals(activeState.modpackId)) throw new IOException("Cannot forget the active modpack");
+		if (activeState != null && normalizedModpackId.equals(activeState.modpackId))
+			throw new IOException("Cannot forget the active modpack");
 		// Every removed section lives in the one state document: one locked write drops them together instead of four.
 		storage.stateFiles().update(state -> {
 			state.relayedPacks.remove(normalizedModpackId);
@@ -52,7 +54,8 @@ public final class PackLifecycle {
 			state.overlayTombstones.remove(normalizedModpackId);
 			state.selections.remove(normalizedModpackId);
 		});
-		if (!StateHistory.referencedModpackIdsLocked(storage).contains(normalizedModpackId)) FileTrees.delete(storage.historyPackDirectory(normalizedModpackId));
+		if (!StateHistory.referencedModpackIdsLocked(storage).contains(normalizedModpackId))
+			FileTrees.delete(storage.historyPackDirectory(normalizedModpackId));
 		FileTrees.delete(storage.connectionFile(normalizedModpackId).getParent());
 		ClientObjectStore.pruneUnreachableObjects(storage);
 	}
@@ -70,11 +73,17 @@ public final class PackLifecycle {
 	}
 
 	/** The boundary marker of one pack's last manual compaction; purely informational state for the storage UI. */
-	public record CompactionReceipt(String modpackId, long boundarySeq, Instant compactedAt, long reclaimedObjectCount, long reclaimedObjectBytes) {
+	public record CompactionReceipt(
+			String modpackId,
+			long boundarySeq,
+			Instant compactedAt,
+			long reclaimedObjectCount,
+			long reclaimedObjectBytes) {
 		public CompactionReceipt {
 			modpackId = ModpackId.requireValid(modpackId);
 			compactedAt = Objects.requireNonNull(compactedAt, "compactedAt");
-			if (boundarySeq < 1 || reclaimedObjectCount < 0 || reclaimedObjectBytes < 0) throw new IllegalArgumentException("Client compaction receipt values are invalid");
+			if (boundarySeq < 1 || reclaimedObjectCount < 0 || reclaimedObjectBytes < 0)
+				throw new IllegalArgumentException("Client compaction receipt values are invalid");
 		}
 	}
 
@@ -99,7 +108,9 @@ public final class PackLifecycle {
 	}
 
 	private CompactionResult compactLocked() throws IOException {
-		UpdateCommit.requireNoTransactionPending(storage, "Cannot compact client history while an update transaction is active: " + storage.transactionFile());
+		UpdateCommit.requireNoTransactionPending(
+				storage,
+				"Cannot compact client history while an update transaction is active: " + storage.transactionFile());
 		// Fetch caches can go, but a removed pack's mirror is the identity record its retained instance snapshots restore.
 		Set<String> archivedMirrors = pruneUnreferencedMirrorsLocked(Set.copyOf(mirror.mirroredPackIds()));
 		ExpectedSizes kept = new ExpectedSizes();
@@ -107,7 +118,9 @@ public final class PackLifecycle {
 		ClientStorageJsons.ClientGenerationStateFields activeState = storage.readActiveState();
 		for (String modpackId : generations.installedPackIds()) {
 			List<JournalEntry> entries = mirror.journalEntries(modpackId);
-			for (JournalEntry entry : entries) if (ClientObjectStore.holdsObject(storage, entry.policySha1())) kept.optional(entry.policySha1(), -1, "kept policy document");
+			for (JournalEntry entry : entries)
+				if (ClientObjectStore.holdsObject(storage, entry.policySha1()))
+					kept.optional(entry.policySha1(), -1, "kept policy document");
 			if (!entries.isEmpty()) {
 				JournalEntry newest = entries.get(entries.size() - 1);
 				retainGenerationContent(mirror.policyDocument(newest.policySha1()), kept);
@@ -116,7 +129,9 @@ public final class PackLifecycle {
 			if (activeState != null && activeState.modpackId.equals(modpackId) && activeState.manifest == null) {
 				// The sweep pins the active generation from the pointer; only a pointer written before it carried its
 				// manifest still needs the mirror to say which objects those are.
-				retainGenerationContent(mirror.policyDocument(mirror.mirrorEntry(modpackId, activeState.contentToken).policySha1()), kept);
+				retainGenerationContent(
+						mirror.policyDocument(mirror.mirrorEntry(modpackId, activeState.contentToken).policySha1()),
+						kept);
 			}
 		}
 		// Local receipts are the strict half and win: server-authored archive claims are folded forgivingly, so a
@@ -126,7 +141,8 @@ public final class PackLifecycle {
 		ClientObjectStore.mergeHistoryClaims(kept, archiveClaims);
 		ClientObjectStore.PruneResult collection = ClientObjectStore.collectUnreachableObjects(storage, kept);
 		List<CompactionReceipt> receipts = new ArrayList<>();
-		for (KeptPack pack : keptPacks) receipts.add(writeCompactionReceipt(pack.modpackId(), pack.boundarySeq(), collection));
+		for (KeptPack pack : keptPacks)
+			receipts.add(writeCompactionReceipt(pack.modpackId(), pack.boundarySeq(), collection));
 		return new CompactionResult(collection, receipts);
 	}
 
@@ -135,8 +151,13 @@ public final class PackLifecycle {
 		ClientGenerationStore.retainGeneration(ContentTree.fromManifest(manifest), kept, "kept generation content");
 	}
 
-	private CompactionReceipt writeCompactionReceipt(String modpackId, long boundarySeq, ClientObjectStore.PruneResult collection) throws IOException {
-		CompactionReceipt receipt = new CompactionReceipt(modpackId, boundarySeq, Instant.now(), collection.deletedObjectCount(), collection.deletedObjectBytes());
+	private CompactionReceipt writeCompactionReceipt(
+			String modpackId,
+			long boundarySeq,
+			ClientObjectStore.PruneResult collection) throws IOException {
+		CompactionReceipt receipt = new CompactionReceipt(
+				modpackId, boundarySeq, Instant.now(), collection.deletedObjectCount(),
+				collection.deletedObjectBytes());
 		ClientStorageJsons.ClientCompactionReceiptFields fields = new ClientStorageJsons.ClientCompactionReceiptFields();
 		fields.modpackId = receipt.modpackId();
 		fields.boundarySeq = receipt.boundarySeq();
@@ -149,11 +170,16 @@ public final class PackLifecycle {
 
 	public Optional<CompactionReceipt> compactionReceipt(String modpackId) throws IOException {
 		String normalizedModpackId = ModpackId.requireValid(modpackId);
-		ClientStorageJsons.ClientCompactionReceiptFields fields = storage.stateFiles().read().compactionReceipts.get(normalizedModpackId);
+		ClientStorageJsons.ClientCompactionReceiptFields fields = storage.stateFiles().read().compactionReceipts
+				.get(normalizedModpackId);
 		if (fields == null) return Optional.empty();
-		if (!normalizedModpackId.equals(fields.modpackId)) throw new IOException("Client compaction receipt identity is invalid for " + normalizedModpackId);
+		if (!normalizedModpackId.equals(fields.modpackId))
+			throw new IOException("Client compaction receipt identity is invalid for " + normalizedModpackId);
 		try {
-			return Optional.of(new CompactionReceipt(normalizedModpackId, fields.boundarySeq, Instant.parse(fields.compactedAt), fields.reclaimedObjectCount, fields.reclaimedObjectBytes));
+			return Optional.of(
+					new CompactionReceipt(
+							normalizedModpackId, fields.boundarySeq, Instant.parse(fields.compactedAt),
+							fields.reclaimedObjectCount, fields.reclaimedObjectBytes));
 		} catch (RuntimeException e) {
 			throw new IOException("Client compaction receipt is invalid for " + normalizedModpackId, e);
 		}

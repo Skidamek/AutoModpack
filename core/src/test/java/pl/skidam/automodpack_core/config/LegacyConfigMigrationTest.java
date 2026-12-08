@@ -58,7 +58,9 @@ class LegacyConfigMigrationTest {
 		assertEquals("My Pack", config.modpack.name);
 		assertEquals("", config.modpack.groups.get("main").name);
 		assertEquals("", config.modpack.groups.get("main").description);
-		assertEquals(Set.of("mods/*.jar", "kubejs/**", "!kubejs/server_scripts/**"), config.modpack.groups.get("main").fromServer);
+		assertEquals(
+				Set.of("mods/*.jar", "kubejs/**", "!kubejs/server_scripts/**"),
+				config.modpack.groups.get("main").fromServer);
 		assertEquals(Set.of("options.txt", "config/**"), config.modpack.editable);
 		assertTrue(config.requireModpack);
 		assertEquals("play.example.com", config.advertisedEndpointHost);
@@ -144,7 +146,9 @@ class LegacyConfigMigrationTest {
 				  }
 				}
 				""").getAsJsonObject());
-		assertEquals("", migrated.modpack.groups.get("main").category, "all-REQUIRED legacy category flattens to uncategorized");
+		assertEquals(
+				"", migrated.modpack.groups.get("main").category,
+				"all-REQUIRED legacy category flattens to uncategorized");
 		assertFalse(migrated.modpack.categories.containsKey("core-mods"));
 		assertEquals("visual-extras", migrated.modpack.groups.get("shaders").category);
 		assertEquals("Visual Extras!", migrated.modpack.categories.get("visual-extras").name);
@@ -155,19 +159,22 @@ class LegacyConfigMigrationTest {
 	void migratesV5Rc7CategoriesAndConflictsIntoTheToml() throws Exception {
 		Path toml = server();
 		Path conf = dir.resolve("server.conf");
-		Files.writeString(conf, """
-				# v5-rc.7 server config
-				modpack {
-				  name: "RC7 Pack"
-				  "Core Mods" {
-				    main { required: true, default-selected: true, from-server: [mods/*.jar] }
-				  }
-				  "Visuals" {
-				    shaders { required: false, default-selected: true, breaks-with: [vanilla-shaders], from-server: [shaderpacks/**] }
-				    vanilla-shaders { required: false, default-selected: false }
-				  }
-				}
-				""", StandardCharsets.UTF_8);
+		Files.writeString(
+				conf,
+				"""
+						# v5-rc.7 server config
+						modpack {
+						  name: "RC7 Pack"
+						  "Core Mods" {
+						    main { required: true, default-selected: true, from-server: [mods/*.jar] }
+						  }
+						  "Visuals" {
+						    shaders { required: false, default-selected: true, breaks-with: [vanilla-shaders], from-server: [shaderpacks/**] }
+						    vanilla-shaders { required: false, default-selected: false }
+						  }
+						}
+						""",
+				StandardCharsets.UTF_8);
 		ServerConfigFieldsV3 config = TomlConfigs.read(toml, ServerConfigFieldsV3.class).orElseThrow();
 		assertEquals("RC7 Pack", config.modpack.name);
 		assertEquals(GroupSelectionMode.REQUIRED, config.modpack.groups.get("main").selection);
@@ -180,7 +187,10 @@ class LegacyConfigMigrationTest {
 		assertTrue(Files.isRegularFile(dir.resolve("server.conf.backup")));
 		assertFalse(Files.exists(conf));
 		assertTrue(Files.readString(toml, StandardCharsets.UTF_8).contains("conflicts = "));
-		assertEquals(Set.of("vanilla-shaders"), TomlConfigs.read(toml, ServerConfigFieldsV3.class).orElseThrow().modpack.groups.get("shaders").conflicts);
+		assertEquals(
+				Set.of("vanilla-shaders"),
+				TomlConfigs.read(toml, ServerConfigFieldsV3.class).orElseThrow().modpack.groups
+						.get("shaders").conflicts);
 	}
 
 	@Test
@@ -195,7 +205,9 @@ class LegacyConfigMigrationTest {
 				play-music: false
 				pinned-mod-ids: [sodium, iris]
 				""", StandardCharsets.UTF_8);
-		ClientConfigJsons.ClientConfigFieldsV3 config = TomlConfigs.read(toml, ClientConfigJsons.ClientConfigFieldsV3.class).orElseThrow();
+		ClientConfigJsons.ClientConfigFieldsV3 config = TomlConfigs
+				.read(toml, ClientConfigJsons.ClientConfigFieldsV3.class)
+				.orElseThrow();
 		assertFalse(config.updateSelectedModpackOnLaunch);
 		assertTrue(config.selfUpdater);
 		assertFalse(config.syncVersions);
@@ -222,7 +234,9 @@ class LegacyConfigMigrationTest {
 				  "playMusic": false
 				}
 				""", StandardCharsets.UTF_8);
-		ClientConfigJsons.ClientConfigFieldsV3 config = TomlConfigs.read(toml, ClientConfigJsons.ClientConfigFieldsV3.class).orElseThrow();
+		ClientConfigJsons.ClientConfigFieldsV3 config = TomlConfigs
+				.read(toml, ClientConfigJsons.ClientConfigFieldsV3.class)
+				.orElseThrow();
 		assertFalse(config.updateSelectedModpackOnLaunch);
 		assertTrue(config.selfUpdater);
 		assertFalse(config.syncAutoModpackVersion);
@@ -239,37 +253,52 @@ class LegacyConfigMigrationTest {
 	}
 
 	static Stream<Arguments> legacySelections() {
-		return Stream.of(Arguments.of("\"required\": true, \"default-selected\": true", GroupSelectionMode.REQUIRED),
-				Arguments.of("\"required\": true, \"default-selected\": false", GroupSelectionMode.REQUIRED), Arguments.of("\"required\": true", GroupSelectionMode.REQUIRED),
-				Arguments.of("\"defaultSelected\": true", GroupSelectionMode.RECOMMENDED), Arguments.of("\"required\": false, \"default-selected\": false", GroupSelectionMode.OPTIONAL),
-				Arguments.of("\"displayName\": \"Extra\"", GroupSelectionMode.OPTIONAL), Arguments.of("\"selection\": \"recommended\"", GroupSelectionMode.RECOMMENDED),
-				Arguments.of("\"selection\": \"OPTIONAL\", \"required\": true, \"default-selected\": true", GroupSelectionMode.OPTIONAL));
+		return Stream.of(
+				Arguments.of("\"required\": true, \"default-selected\": true", GroupSelectionMode.REQUIRED),
+				Arguments.of("\"required\": true, \"default-selected\": false", GroupSelectionMode.REQUIRED),
+				Arguments.of("\"required\": true", GroupSelectionMode.REQUIRED),
+				Arguments.of("\"defaultSelected\": true", GroupSelectionMode.RECOMMENDED),
+				Arguments.of("\"required\": false, \"default-selected\": false", GroupSelectionMode.OPTIONAL),
+				Arguments.of("\"displayName\": \"Extra\"", GroupSelectionMode.OPTIONAL),
+				Arguments.of("\"selection\": \"recommended\"", GroupSelectionMode.RECOMMENDED),
+				Arguments.of(
+						"\"selection\": \"OPTIONAL\", \"required\": true, \"default-selected\": true",
+						GroupSelectionMode.OPTIONAL));
 	}
 
 	@Test
 	void invalidLegacySelectionShapesFailLoudly() {
-		for (String members : List.of("\"selection\": \"recommnded\"", "\"selection\": null", "\"selection\": {}", "\"required\": \"yes\""))
+		for (String members : List.of(
+				"\"selection\": \"recommnded\"", "\"selection\": null", "\"selection\": {}", "\"required\": \"yes\""))
 			assertThrows(ConfigTools.ConfigParseException.class, () -> selectionOf(mappedGroup(members)), members);
 	}
 
 	@Test
 	void packLevelServerSideExclusionMapsOntoTheDefaultAndPreservesGroupOverride() {
 		ServerConfigFieldsV3 disabled = HumanConfigMigration.mapServer(
-				JsonParser.parseString("{\"autoExcludeServerSideMods\": false, \"modpack\": {\"General\": {\"main\": {}, \"kept\": {\"auto-exclude-server-side-mods\": \"PLATFORMS\"}}}}")
+				JsonParser.parseString(
+						"{\"autoExcludeServerSideMods\": false, \"modpack\": {\"General\": {\"main\": {}, \"kept\": {\"auto-exclude-server-side-mods\": \"PLATFORMS\"}}}}")
 						.getAsJsonObject());
 		assertEquals(ServerSideModExclusion.DISABLED, disabled.modpack.autoExcludeServerSideMods);
 		assertNull(disabled.modpack.groups.get("main").autoExcludeServerSideMods);
 		assertEquals(ServerSideModExclusion.PLATFORMS, disabled.modpack.groups.get("kept").autoExcludeServerSideMods);
-		ServerConfigFieldsV3 metadata = HumanConfigMigration
-				.mapServer(JsonParser.parseString("{\"auto-exclude-server-side-mods\": true, \"modpack\": {\"General\": {\"main\": {}}}}").getAsJsonObject());
+		ServerConfigFieldsV3 metadata = HumanConfigMigration.mapServer(
+				JsonParser
+						.parseString(
+								"{\"auto-exclude-server-side-mods\": true, \"modpack\": {\"General\": {\"main\": {}}}}")
+						.getAsJsonObject());
 		assertEquals(ServerSideModExclusion.METADATA, metadata.modpack.autoExcludeServerSideMods);
 		assertNull(metadata.modpack.groups.get("main").autoExcludeServerSideMods);
 	}
 
 	@Test
 	void requireMagicPacketsFalseWithDedicatedBindPortIsHttp() throws Exception {
-		Files.writeString(dir.resolve("automodpack-server.json"), "{\"modpackName\":\"Http Pack\",\"syncedFiles\":[\"/mods/*.jar\"],\"requireMagicPackets\":false,\"bindPort\":25590}", StandardCharsets.UTF_8);
-		ServerConfigFieldsV3 config = TomlConfigs.readOrCreate(server(), ServerConfigFieldsV3.class, ServerConfigFieldsV3::new);
+		Files.writeString(
+				dir.resolve("automodpack-server.json"),
+				"{\"modpackName\":\"Http Pack\",\"syncedFiles\":[\"/mods/*.jar\"],\"requireMagicPackets\":false,\"bindPort\":25590}",
+				StandardCharsets.UTF_8);
+		ServerConfigFieldsV3 config = TomlConfigs
+				.readOrCreate(server(), ServerConfigFieldsV3.class, ServerConfigFieldsV3::new);
 		assertEquals(ModpackConnectionMode.HTTP, config.connectionMode);
 		assertEquals(25590, config.bindPort);
 	}
@@ -277,9 +306,10 @@ class LegacyConfigMigrationTest {
 	@Test
 	void parsesBareUrlsGlobsTripleQuotesBomAndColonlessObjects() {
 		String conf = "\uFEFF# header comment\r\n" + "nag-clickable-link: https://modrinth.com/project/automodpack\r\n"
-				+ "note: \"\"\"multi\nline \"quoted\"\"\"\"\"\" # trailing\r\n" + "modpack {\r\n" + "  name: \"My Pack\"\r\n" + "  General {\r\n" + "    main {\r\n"
-				+ "      from-server: [mods/*.jar, !kubejs/server_scripts/**, \"**/*.{tmp,disabled,bak}\"]\r\n" + "      bind-port: -1\r\n" + "      enabled: true\r\n"
-				+ "    }\r\n" + "  }\r\n" + "}\r\n";
+				+ "note: \"\"\"multi\nline \"quoted\"\"\"\"\"\" # trailing\r\n" + "modpack {\r\n"
+				+ "  name: \"My Pack\"\r\n" + "  General {\r\n" + "    main {\r\n"
+				+ "      from-server: [mods/*.jar, !kubejs/server_scripts/**, \"**/*.{tmp,disabled,bak}\"]\r\n"
+				+ "      bind-port: -1\r\n" + "      enabled: true\r\n" + "    }\r\n" + "  }\r\n" + "}\r\n";
 		JsonObject root = LegacyConfParser.parse(conf.getBytes(StandardCharsets.UTF_8), "server.conf");
 		assertEquals("https://modrinth.com/project/automodpack", root.get("nag-clickable-link").getAsString());
 		assertEquals("multi\nline \"quoted\"\"\"", root.get("note").getAsString());
@@ -293,8 +323,12 @@ class LegacyConfigMigrationTest {
 
 	@Test
 	void rejectsDuplicateKeysAndAdjacentEntries() {
-		assertThrows(ConfigTools.ConfigParseException.class, () -> LegacyConfParser.parse("a: 1\na: 2\n".getBytes(StandardCharsets.UTF_8), "server.conf"));
-		assertThrows(ConfigTools.ConfigParseException.class, () -> LegacyConfParser.parse("a: 1 b: 2\n".getBytes(StandardCharsets.UTF_8), "server.conf"));
+		assertThrows(
+				ConfigTools.ConfigParseException.class,
+				() -> LegacyConfParser.parse("a: 1\na: 2\n".getBytes(StandardCharsets.UTF_8), "server.conf"));
+		assertThrows(
+				ConfigTools.ConfigParseException.class,
+				() -> LegacyConfParser.parse("a: 1 b: 2\n".getBytes(StandardCharsets.UTF_8), "server.conf"));
 	}
 
 	private Path server() {
@@ -302,7 +336,9 @@ class LegacyConfigMigrationTest {
 	}
 
 	private static ServerConfigFieldsV3 mappedGroup(String members) {
-		return HumanConfigMigration.mapServer(JsonParser.parseString("{\"modpack\": {\"General\": {\"main\": {" + members + "}}}}").getAsJsonObject());
+		return HumanConfigMigration.mapServer(
+				JsonParser.parseString("{\"modpack\": {\"General\": {\"main\": {" + members + "}}}}")
+						.getAsJsonObject());
 	}
 
 	private static GroupSelectionMode selectionOf(ServerConfigFieldsV3 config) {

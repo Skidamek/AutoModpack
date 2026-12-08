@@ -74,9 +74,11 @@ public final class ModuleClassLoaderAccess {
 			// IMPL_LOOKUP is a full-power (TRUSTED) lookup; java.lang.invoke is not open to us, so
 			// read the private static field through Unsafe rather than setAccessible.
 			Field impl = MethodHandles.Lookup.class.getDeclaredField("IMPL_LOOKUP");
-			MethodHandles.Lookup trusted = (MethodHandles.Lookup) UNSAFE.getObject(UNSAFE.staticFieldBase(impl), UNSAFE.staticFieldOffset(impl));
+			MethodHandles.Lookup trusted = (MethodHandles.Lookup) UNSAFE
+					.getObject(UNSAFE.staticFieldBase(impl), UNSAFE.staticFieldOffset(impl));
 			Class<?> modules = Class.forName("jdk.internal.module.Modules");
-			return trusted.findStatic(modules, "addReads", MethodType.methodType(void.class, Module.class, Module.class));
+			return trusted
+					.findStatic(modules, "addReads", MethodType.methodType(void.class, Module.class, Module.class));
 		} catch (Throwable t) {
 			// Not fatal, but addReads becomes a silent no-op afterward, resurrecting the
 			// IllegalAccessError this bridge exists to prevent with no log to explain why.
@@ -93,7 +95,8 @@ public final class ModuleClassLoaderAccess {
 	 * already reads {@code to}, or the internal API could not be resolved.
 	 */
 	public static void addReads(Module from, Module to) {
-		if (ADD_READS == null || from == null || to == null || from == to || !from.isNamed() || from.canRead(to)) return;
+		if (ADD_READS == null || from == null || to == null || from == to || !from.isNamed() || from.canRead(to))
+			return;
 		try {
 			ADD_READS.invoke(from, to);
 		} catch (Throwable ignored) {

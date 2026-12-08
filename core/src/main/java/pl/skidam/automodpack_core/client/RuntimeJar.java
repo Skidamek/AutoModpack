@@ -64,7 +64,8 @@ public final class RuntimeJar {
 		} catch (RuntimeException e) {
 			throw new IOException("Cannot locate runtime dependency " + type.getName(), e);
 		}
-		if (!Files.isRegularFile(path) && !Files.isDirectory(path)) throw new IOException("Runtime dependency is unavailable: " + path);
+		if (!Files.isRegularFile(path) && !Files.isDirectory(path))
+			throw new IOException("Runtime dependency is unavailable: " + path);
 		return path;
 	}
 
@@ -79,8 +80,12 @@ public final class RuntimeJar {
 		Files.createDirectories(absoluteDirectory);
 		Path runtimeJar = absoluteDirectory.resolve(PREFIX + hash + ".jar");
 		if (!FileIntegrity.matches(runtimeJar, size, hash, cache))
-			VerifiedFileTransfer.publish(VerifiedFileTransfer.Request.of(sourceJar, runtimeJar, size, hash, VerifiedFileTransfer.How.COPY,
-					VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.MUTABLE).cache(cache));
+			VerifiedFileTransfer.publish(
+					VerifiedFileTransfer.Request
+							.of(
+									sourceJar, runtimeJar, size, hash, VerifiedFileTransfer.How.COPY,
+									VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.MUTABLE)
+							.cache(cache));
 		return runtimeJar;
 	}
 
@@ -123,7 +128,8 @@ public final class RuntimeJar {
 	/** The game records its own jar on the environment during preload; a detached child finds its own jar. */
 	private static Path sourceJar() {
 		Path installedJar = Environment.installed() == null ? null : Environment.installed().thisModJar();
-		return (installedJar != null ? installedJar : JarUtils.getJarPath(RuntimeJar.class)).toAbsolutePath().normalize();
+		return (installedJar != null ? installedJar : JarUtils.getJarPath(RuntimeJar.class)).toAbsolutePath()
+				.normalize();
 	}
 
 	private static Path defaultDirectory() {

@@ -49,12 +49,13 @@ public final class ValidatedSources {
 		Path normalized = source.toAbsolutePath().normalize();
 		String key = HashUtils.normalizeSha1(expectedSha1);
 		FileCache.SealedSnapshot sealedSnapshot = FileCache.statSnapshotAndSealed(normalized);
-		FileCache.StatSnapshot snapshot = sealedSnapshot != null ? sealedSnapshot.snapshot() : FileCache.statSnapshot(normalized);
+		FileCache.StatSnapshot snapshot = sealedSnapshot != null ? sealedSnapshot.snapshot()
+				: FileCache.statSnapshot(normalized);
 		Source known = validated.get(key);
-		if (known != null && known.size() == expectedSize && known.path().equals(normalized) && known.fingerprint().equals(snapshot.fingerprint()) && snapshot.isTrackedRegularFile())
+		if (known != null && known.size() == expectedSize && known.path().equals(normalized)
+				&& known.fingerprint().equals(snapshot.fingerprint()) && snapshot.isTrackedRegularFile())
 			return known;
-		boolean matches = cache == null
-				? FileIntegrity.matches(normalized, expectedSize, expectedSha1, null, snapshot)
+		boolean matches = cache == null ? FileIntegrity.matches(normalized, expectedSize, expectedSha1, null, snapshot)
 				: FileIntegrity.matchesNamed(normalized, expectedSize, expectedSha1, cache, snapshot);
 		if (!snapshot.isTrackedRegularFile() || snapshot.size() != expectedSize || !matches)
 			throw new IOException("Source file failed size/SHA-1 verification: " + normalized);

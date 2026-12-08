@@ -81,16 +81,23 @@ class HostCommandsTest {
 		previousEnvironment = Environment.installed();
 		previousDataRoot = System.getProperty(StoragePaths.DATA_ROOT_PROPERTY);
 
-		System.setProperty(StoragePaths.DATA_ROOT_PROPERTY, gameDirectory.resolve("data").toAbsolutePath().normalize().toString());
-		TestEnvironment.swap(EnvironmentType.SERVER, ModPlatform.FABRIC, "test", "test", "test", "test", Path.of("automodpack-test.jar"));
+		System.setProperty(
+				StoragePaths.DATA_ROOT_PROPERTY, gameDirectory.resolve("data").toAbsolutePath().normalize().toString());
+		TestEnvironment.swap(
+				EnvironmentType.SERVER, ModPlatform.FABRIC, "test", "test", "test", "test",
+				Path.of("automodpack-test.jar"));
 
 		ServerConfigJsons.ServerConfigFieldsV3 config = new ServerConfigJsons.ServerConfigFieldsV3();
 		config.validateSecrets = false;
 		Files.createDirectories(gameDirectory.resolve(StoragePaths.AUTOMODPACK_DIR));
-		TomlConfigs.save(gameDirectory.resolve(StoragePaths.SERVER_CONFIG_FILE), config, ServerConfigJsons.ServerConfigFieldsV3.class);
+		TomlConfigs.save(
+				gameDirectory.resolve(StoragePaths.SERVER_CONFIG_FILE), config,
+				ServerConfigJsons.ServerConfigFieldsV3.class);
 		ServerConfigStore.install(config);
 
-		executor = TestExecutors.at(gameDirectory.resolve(StoragePaths.SERVER_DIR), gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR), gameDirectory.resolve("host-generations"));
+		executor = TestExecutors.at(
+				gameDirectory.resolve(StoragePaths.SERVER_DIR), gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR),
+				gameDirectory.resolve("host-generations"));
 		server = new StubServer(FINGERPRINT);
 		Hosting.installServer(server);
 		Hosting.installExecutor(executor);
@@ -163,7 +170,9 @@ class HostCommandsTest {
 
 		assertEquals(1, commands().bootstrapPin("play.example.com:25565", null));
 		assertTrue(sink.contains("Bootstrap file exported"), sink.text());
-		ConnectionJsons.KnownHostsBootstrapFields pin = ConfigTools.read(export, ConnectionJsons.KnownHostsBootstrapFields.class).orElseThrow();
+		ConnectionJsons.KnownHostsBootstrapFields pin = ConfigTools
+				.read(export, ConnectionJsons.KnownHostsBootstrapFields.class)
+				.orElseThrow();
 		assertEquals("play.example.com:25565", pin.origin);
 		assertEquals(FINGERPRINT, pin.fingerprint);
 		assertNull(pin.endpoint);
@@ -171,7 +180,9 @@ class HostCommandsTest {
 		sink.clear();
 		assertEquals(1, commands().bootstrapInstall("play.example.com:25565", null));
 		assertTrue(sink.contains("The file includes a provisioning secret. Treat it as a credential."), sink.text());
-		ConnectionJsons.KnownHostsBootstrapFields install = ConfigTools.read(export, ConnectionJsons.KnownHostsBootstrapFields.class).orElseThrow();
+		ConnectionJsons.KnownHostsBootstrapFields install = ConfigTools
+				.read(export, ConnectionJsons.KnownHostsBootstrapFields.class)
+				.orElseThrow();
 		assertEquals("play.example.com:25565", install.origin);
 		assertEquals(FINGERPRINT, install.fingerprint);
 		assertEquals("play.example.com:25565", install.endpoint);
@@ -196,7 +207,8 @@ class HostCommandsTest {
 
 		assertTrue(sink.contains("Imported group(s) into server.toml: shaders"), sink.text());
 		assertTrue(sink.contains("Run /automodpack generate to publish the updated group list."), sink.text());
-		ServerConfigJsons.ServerConfigFieldsV3 reloaded = TomlConfigs.read(gameDirectory.resolve(StoragePaths.SERVER_CONFIG_FILE), ServerConfigJsons.ServerConfigFieldsV3.class)
+		ServerConfigJsons.ServerConfigFieldsV3 reloaded = TomlConfigs.read(
+				gameDirectory.resolve(StoragePaths.SERVER_CONFIG_FILE), ServerConfigJsons.ServerConfigFieldsV3.class)
 				.orElseThrow();
 		assertTrue(reloaded.modpack.groups.containsKey("shaders"));
 		assertTrue(ServerConfigStore.current().modpack.groups.containsKey("shaders"));

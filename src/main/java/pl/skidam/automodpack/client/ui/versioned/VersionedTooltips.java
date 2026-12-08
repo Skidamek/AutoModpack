@@ -27,8 +27,16 @@ public final class VersionedTooltips {
 	/** Vanilla 26.1 wraps hover text at half the gui width, never under 200. */
 	private static final int MIN_WRAP_WIDTH = 200;
 
-	public static void draw(Font font, VersionedMatrices matrices, Component tooltip, int anchorX, int anchorY, int screenWidth, int screenHeight) {
-		List<MutableComponent> lines = VersionedScreen.wrapParagraph(font, tooltip.getString(), Math.max(MIN_WRAP_WIDTH, screenWidth / 2));
+	public static void draw(
+			Font font,
+			VersionedMatrices matrices,
+			Component tooltip,
+			int anchorX,
+			int anchorY,
+			int screenWidth,
+			int screenHeight) {
+		List<MutableComponent> lines = VersionedScreen
+				.wrapParagraph(font, tooltip.getString(), Math.max(MIN_WRAP_WIDTH, screenWidth / 2));
 		int textWidth = 0;
 		for (MutableComponent line : lines) textWidth = Math.max(textWidth, font.width(line));
 		// Vanilla 26.1 metrics: single-line boxes lose two pixels, multi-line ones gain a two pixel gap after the first line.
@@ -36,7 +44,9 @@ public final class VersionedTooltips {
 		int x = clamp(anchorX + MOUSE_OFFSET, textWidth, screenWidth);
 		int y = clamp(anchorY + MOUSE_OFFSET, textHeight, screenHeight);
 		VersionedPanels.beginOverlay(matrices);
-		VersionedPanels.drawTooltipPanel(matrices, x - SPRITE_MARGIN, y - SPRITE_MARGIN, textWidth + 2 * SPRITE_MARGIN, textHeight + 2 * SPRITE_MARGIN);
+		VersionedPanels.drawTooltipPanel(
+				matrices, x - SPRITE_MARGIN, y - SPRITE_MARGIN, textWidth + 2 * SPRITE_MARGIN,
+				textHeight + 2 * SPRITE_MARGIN);
 		int textY = y;
 		for (int index = 0; index < lines.size(); index++) {
 			VersionedScreen.drawTextWithShadow(matrices, font, lines.get(index), x, textY, TextColors.WHITE);

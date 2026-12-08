@@ -36,7 +36,8 @@ class ObjectStoreMaintenanceTest {
 		Path rottedOrphan = writeObject(objects, orphanHash, "bytes that never matched the orphan name");
 		long rottedBytes = Files.size(rottedOrphan);
 
-		ObjectStoreMaintenance.DeletionReceipt receipt = ObjectStoreMaintenance.deleteUnreachable(objects, Set.of(keptHash));
+		ObjectStoreMaintenance.DeletionReceipt receipt = ObjectStoreMaintenance
+				.deleteUnreachable(objects, Set.of(keptHash));
 
 		assertEquals(new ObjectStoreMaintenance.DeletionReceipt(1, rottedBytes), receipt);
 		assertTrue(Files.exists(kept));

@@ -35,7 +35,10 @@ public final class TestPacks {
 		group.selection = GroupSelectionMode.OPTIONAL;
 		group.description = description;
 		String sha1 = HashUtils.sha1(content.getBytes(StandardCharsets.UTF_8));
-		group.files = new TreeMap<>(Map.of(path, new ModpackJsons.CompleteModpackContentFields.GroupFileFields(String.valueOf(content.length()), false, sha1, null)));
+		group.files = new TreeMap<>(
+				Map.of(
+						path, new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+								String.valueOf(content.length()), false, sha1, null)));
 		fields.groups = Map.of("main", group);
 		return GroupManifestValidator.validate(fields);
 	}
@@ -68,19 +71,28 @@ public final class TestPacks {
 	 * the client CAS and a journal entry appended to the pack's mirror, with changes folded from the staged history.
 	 */
 	public static void stageGeneration(ClientStorage storage, PackDocument document) throws IOException {
-		ClientObjectStore.storeObject(storage, document.policySha1(), ConfigTools.GSON.toJson(document.manifest().toFields()).getBytes(StandardCharsets.UTF_8));
+		ClientObjectStore.storeObject(
+				storage, document.policySha1(),
+				ConfigTools.GSON.toJson(document.manifest().toFields()).getBytes(StandardCharsets.UTF_8));
 		Path mirror = storage.historyJournalFile(document.manifest().modpackId());
 		Journal journal = Journal.open(mirror);
 		for (JournalEntry entry : journal.entries()) if (entry.contentToken().equals(document.contentToken())) return;
 		ContentTree previous = journal.isEmpty() ? ContentTree.empty() : journal.treeAt(journal.head().seq());
 		ContentTree next = ContentTree.fromManifest(document.manifest());
-		journal.append(new JournalEntry(journal.isEmpty() ? 1 : journal.head().seq() + 1, document.contentToken(), document.policySha1(), document.createdAt(), "", JournalEntry.NO_RESTORE,
-				previous.diff(next)));
+		journal.append(
+				new JournalEntry(
+						journal.isEmpty() ? 1 : journal.head().seq() + 1, document.contentToken(),
+						document.policySha1(), document.createdAt(), "", JournalEntry.NO_RESTORE, previous.diff(next)));
 	}
 
 	/** One staged generation over one required {@code main} group, every object stored, ready to hand to the planner. */
-	public static SelectedModpackTarget generation(ClientStorage storage, String modpackId, Map<String, String> files, Set<String> editable, SelectedModpackTarget parent, Instant created)
-			throws Exception {
+	public static SelectedModpackTarget generation(
+			ClientStorage storage,
+			String modpackId,
+			Map<String, String> files,
+			Set<String> editable,
+			SelectedModpackTarget parent,
+			Instant created) throws Exception {
 		return generation(storage, modpackId, "", "", "", files, editable, parent, created);
 	}
 
@@ -88,14 +100,25 @@ public final class TestPacks {
 	 * One staged generation with the loader triple a launch decision reads. A parent makes it the next generation of
 	 * that pack and keeps its ledger; the policy-only publish appends the journal entry a real server would.
 	 */
-	public static SelectedModpackTarget generation(ClientStorage storage, String modpackId, String loader, String loaderVersion, String mcVersion, Map<String, String> files,
-			Set<String> editable, SelectedModpackTarget parent, Instant created) throws Exception {
+	public static SelectedModpackTarget generation(
+			ClientStorage storage,
+			String modpackId,
+			String loader,
+			String loaderVersion,
+			String mcVersion,
+			Map<String, String> files,
+			Set<String> editable,
+			SelectedModpackTarget parent,
+			Instant created) throws Exception {
 		Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> groupFiles = new LinkedHashMap<>();
 		for (var entry : files.entrySet()) {
 			byte[] content = entry.getValue().getBytes(StandardCharsets.UTF_8);
 			ClientObjectStore.storeObject(storage, HashUtils.sha1(content), content);
-			groupFiles.put(entry.getKey(), new ModpackJsons.CompleteModpackContentFields.GroupFileFields(String.valueOf(content.length), editable.contains(entry.getKey()),
-					HashUtils.sha1(content), "0"));
+			groupFiles.put(
+					entry.getKey(),
+					new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+							String.valueOf(content.length), editable.contains(entry.getKey()), HashUtils.sha1(content),
+							"0"));
 		}
 		ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
 		fields.modpackId = modpackId;
@@ -108,14 +131,22 @@ public final class TestPacks {
 		group.files = groupFiles;
 		fields.groups = Map.of("main", group);
 		GroupManifest manifest = GroupManifestValidator.validate(fields);
-		PackDocument document = parent == null ? document(manifest) : document(manifest, parent.document().ownershipLedger(), created == null ? CREATED.plusSeconds(1) : created);
+		PackDocument document = parent == null ? document(manifest)
+				: document(
+						manifest, parent.document().ownershipLedger(),
+						created == null ? CREATED.plusSeconds(1) : created);
 		stageGeneration(storage, document);
-		if (parent != null && parent.document().contentToken().equals(document.contentToken()) && !parent.document().policySha1().equals(document.policySha1())) {
+		if (parent != null && parent.document().contentToken().equals(document.contentToken())
+				&& !parent.document().policySha1().equals(document.policySha1())) {
 			Journal journal = Journal.open(storage.historyJournalFile(modpackId));
-			journal.append(new JournalEntry(journal.head().seq() + 1, document.contentToken(), document.policySha1(), document.createdAt(), "", JournalEntry.NO_RESTORE, List.of()));
+			journal.append(
+					new JournalEntry(
+							journal.head().seq() + 1, document.contentToken(), document.policySha1(),
+							document.createdAt(), "", JournalEntry.NO_RESTORE, List.of()));
 		}
 		SelectionIntent intent = SelectionIntent.ofEnabled(Set.of("main"));
-		SelectionIntent prior = parent == null || !parent.manifest().modpackId().equals(modpackId) ? null : parent.selection().intent();
+		SelectionIntent prior = parent == null || !parent.manifest().modpackId().equals(modpackId) ? null
+				: parent.selection().intent();
 		return SelectedModpackTarget.prepare(document, prior, intent, ClientPlatform.current());
 	}
 }

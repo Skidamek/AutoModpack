@@ -27,12 +27,16 @@ class WireJsonsTest {
 	@Test
 	void aMissingOrMistypedRequireCountsAsRequired() {
 		assertEquals(WireJsons.Contract.MISMATCH_REQUIRED, WireJsons.ConnectHeader.read("{\"v\":2}").contract());
-		assertEquals(WireJsons.Contract.MISMATCH_REQUIRED, WireJsons.ConnectHeader.read("{\"v\":2,\"require\":\"false\"}").contract());
+		assertEquals(
+				WireJsons.Contract.MISMATCH_REQUIRED,
+				WireJsons.ConnectHeader.read("{\"v\":2,\"require\":\"false\"}").contract());
 	}
 
 	@Test
 	void thisBuildsPacketMatches() {
-		WireJsons.ConnectHeader header = WireJsons.ConnectHeader.read(new WireJsons.ConnectDataFields("5.0.0", "1.21.1", Set.of("fabric"), false, false, null, null).toJson());
+		WireJsons.ConnectHeader header = WireJsons.ConnectHeader.read(
+				new WireJsons.ConnectDataFields("5.0.0", "1.21.1", Set.of("fabric"), false, false, null, null)
+						.toJson());
 		assertEquals(WireJsons.Contract.MATCH, header.contract());
 		assertFalse(header.require());
 		assertEquals("5.0.0", header.amVersion());

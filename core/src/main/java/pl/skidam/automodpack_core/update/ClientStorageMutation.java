@@ -29,7 +29,9 @@ public final class ClientStorageMutation {
 		jvmLock.lock();
 		try {
 			if (jvmLock.getHoldCount() > 1) return operation.run();
-			try (FileChannel channel = FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS); FileLock ignored = channel.lock()) {
+			try (FileChannel channel = FileChannel
+					.open(path, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+					FileLock ignored = channel.lock()) {
 				return operation.run();
 			} finally {
 				HELD_VALUES.remove(path);

@@ -26,7 +26,8 @@ class TileScanTest {
 		for (int seed = 0; seed < 40; seed++) {
 			Random random = new Random(seed);
 			int tileCount = 1 + random.nextInt(5);
-			long fileSize = (tileCount - 1) * (long) NetUtils.WIRE_CHUNK_BYTES + 1 + random.nextInt(NetUtils.WIRE_CHUNK_BYTES);
+			long fileSize = (tileCount - 1) * (long) NetUtils.WIRE_CHUNK_BYTES + 1
+					+ random.nextInt(NetUtils.WIRE_CHUNK_BYTES);
 			Path directory = root.resolve("seed-" + seed);
 			Files.createDirectories(directory);
 			long tileZero = Math.min(NetUtils.WIRE_CHUNK_BYTES, fileSize);
@@ -79,9 +80,11 @@ class TileScanTest {
 				long expectedPresent = present[index];
 				if (committed && observedData >= start + expected) expectedPresent = expected;
 				// A marker without bytes behind it, or a frontier past the data file, claims nothing.
-				if (expectedPresent < expected && frontier > 0) expectedPresent = Math.max(expectedPresent, Math.min(frontier, Math.min(available, expected - 1)));
+				if (expectedPresent < expected && frontier > 0)
+					expectedPresent = Math.max(expectedPresent, Math.min(frontier, Math.min(available, expected - 1)));
 				// Below one tile the data file is tile 0's own slice file, so its length is exactly how many bytes it holds.
-				if (index == 0 && observedData >= 0 && observedData <= expected) expectedPresent = Math.max(expectedPresent, observedData);
+				if (index == 0 && observedData >= 0 && observedData <= expected)
+					expectedPresent = Math.max(expectedPresent, observedData);
 				present[index] = expectedPresent;
 			}
 			setLength(directory.resolve("0007"), 12);
@@ -110,14 +113,18 @@ class TileScanTest {
 			List<long[]> scanned = tiles.remaining();
 			assertEquals(remaining.size(), scanned.size(), "remaining count in seed " + seed);
 			for (int index = 0; index < remaining.size(); index++) {
-				assertEquals(remaining.get(index)[0], scanned.get(index)[0], "remaining start " + index + " in seed " + seed);
-				assertEquals(remaining.get(index)[1], scanned.get(index)[1], "remaining end " + index + " in seed " + seed);
+				assertEquals(
+						remaining.get(index)[0], scanned.get(index)[0],
+						"remaining start " + index + " in seed " + seed);
+				assertEquals(
+						remaining.get(index)[1], scanned.get(index)[1], "remaining end " + index + " in seed " + seed);
 			}
 			assertEquals(total, tiles.presentBytes(), "present bytes in seed " + seed);
 			for (int index = 0; index < tileCount; index++) {
 				long start = index * (long) NetUtils.WIRE_CHUNK_BYTES;
 				long expectedStop = fileSize;
-				for (long next = start + NetUtils.WIRE_CHUNK_BYTES; next < fileSize; next += NetUtils.WIRE_CHUNK_BYTES) {
+				for (long next = start
+						+ NetUtils.WIRE_CHUNK_BYTES; next < fileSize; next += NetUtils.WIRE_CHUNK_BYTES) {
 					int nextIndex = (int) (next / NetUtils.WIRE_CHUNK_BYTES);
 					long nextExpected = Math.min(NetUtils.WIRE_CHUNK_BYTES, fileSize - next);
 					if (present[nextIndex] == nextExpected) {
@@ -128,9 +135,14 @@ class TileScanTest {
 				assertEquals(expectedStop, tiles.stopBefore(start), "stop before tile " + index + " in seed " + seed);
 			}
 			// A scan is read-only: it never deletes, truncates, or trims a single byte of the directory.
-			if (dataLength >= 0) assertEquals(dataLength, Files.size(PartialResume.dataFile(directory)), "scan must not touch the data file in seed " + seed);
-			for (Path marker : markers) assertTrue(Files.exists(marker), "scan must not remove a marker in seed " + seed + ": " + marker);
-			for (Path path : ignored) assertTrue(Files.exists(path), "scan must not touch a name that is not a tile: " + path);
+			if (dataLength >= 0)
+				assertEquals(
+						dataLength, Files.size(PartialResume.dataFile(directory)),
+						"scan must not touch the data file in seed " + seed);
+			for (Path marker : markers)
+				assertTrue(Files.exists(marker), "scan must not remove a marker in seed " + seed + ": " + marker);
+			for (Path path : ignored)
+				assertTrue(Files.exists(path), "scan must not touch a name that is not a tile: " + path);
 		}
 	}
 
@@ -149,13 +161,17 @@ class TileScanTest {
 			for (Path entry : entries) asides.add(entry);
 		}
 		assertEquals(1, asides.size(), "the legacy directory survives as one evidence entry");
-		assertEquals(125, Files.size(asides.get(0).resolve("0" + DurableFiles.TEMPORARY_SUFFIX)), "the aside keeps the old bytes untouched");
+		assertEquals(
+				125, Files.size(asides.get(0).resolve("0" + DurableFiles.TEMPORARY_SUFFIX)),
+				"the aside keeps the old bytes untouched");
 
 		Path legacySlice = PartialResume.directory(root, "b".repeat(40));
 		Files.createDirectories(legacySlice);
 		Path slice = PartialResume.sliceFile(legacySlice, NetUtils.WIRE_CHUNK_BYTES);
 		Files.write(slice, new byte[16]);
-		assertEquals(0, PartialResume.scan(legacySlice, 2L * NetUtils.WIRE_CHUNK_BYTES).nextByte(), "an old per-tile slice is not read either");
+		assertEquals(
+				0, PartialResume.scan(legacySlice, 2L * NetUtils.WIRE_CHUNK_BYTES).nextByte(),
+				"an old per-tile slice is not read either");
 		assertFalse(Files.exists(legacySlice), "the old slice directory is set aside too");
 	}
 

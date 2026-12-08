@@ -23,7 +23,8 @@ public record ClientOverlaySnapshot(Map<String, UpdatePlan.FileState> files, Str
 		Map<String, UpdatePlan.FileState> files = new TreeMap<>();
 		for (var entry : storage.readOverlayFiles(modpackId).entrySet())
 			files.put(entry.getKey(), new UpdatePlan.FileState(entry.getValue().sha1, entry.getValue().size, true));
-		for (String deletedPath : storage.readOverlayState(modpackId).deletedPaths) files.put(LogicalPath.normalize(deletedPath), new UpdatePlan.FileState(null, -1, false));
+		for (String deletedPath : storage.readOverlayState(modpackId).deletedPaths)
+			files.put(LogicalPath.normalize(deletedPath), new UpdatePlan.FileState(null, -1, false));
 		return of(files);
 	}
 
@@ -31,7 +32,8 @@ public record ClientOverlaySnapshot(Map<String, UpdatePlan.FileState> files, Str
 	static GcRoot root(ClientStorage storage) {
 		return retained -> {
 			for (var pack : storage.stateFiles().read().overlayFiles.entrySet())
-				for (ClientStorageJsons.ClientFileRefFields ref : pack.getValue().values()) retained.optional(ref.sha1, ref.size, "client overlay");
+				for (ClientStorageJsons.ClientFileRefFields ref : pack.getValue().values())
+					retained.optional(ref.sha1, ref.size, "client overlay");
 		};
 	}
 
@@ -49,7 +51,9 @@ public record ClientOverlaySnapshot(Map<String, UpdatePlan.FileState> files, Str
 			UpdatePlan.FileState state = entry.getValue();
 			if (state == null || !state.regularFile()) continue;
 			String relative = LogicalPath.normalize(entry.getKey());
-			digest.update((relative + "\0" + state.size() + "\0" + state.sha1().toLowerCase(Locale.ROOT) + "\n").getBytes(StandardCharsets.UTF_8));
+			digest.update(
+					(relative + "\0" + state.size() + "\0" + state.sha1().toLowerCase(Locale.ROOT) + "\n")
+							.getBytes(StandardCharsets.UTF_8));
 		}
 		return HexFormat.of().formatHex(digest.digest());
 	}

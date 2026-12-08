@@ -74,15 +74,21 @@ class CachedDocumentServingTest extends HttpContractFixtures {
 		byte[] head = Files.readAllBytes(fixture.headPath());
 		byte[] journal = Files.readAllBytes(fixture.journalPath());
 		GenerationHosting broken = new GenerationHosting(
-				Map.of(GenerationHosting.HEAD_DOCUMENT_KEY, fixture.headPath(), GenerationHosting.JOURNAL_KEY, fixture.journalPath()));
+				Map.of(
+						GenerationHosting.HEAD_DOCUMENT_KEY, fixture.headPath(), GenerationHosting.JOURNAL_KEY,
+						fixture.journalPath()));
 		Files.delete(fixture.journalPath());
 
 		IllegalStateException failure = assertThrows(IllegalStateException.class, () -> server.replacePaths(broken));
 		assertTrue(failure.getMessage().contains("journal"), failure.getMessage());
 
 		EmbeddedChannel channel = channel();
-		assertArrayEquals(head, bodyOf(exchangeBytes(channel, request("/head"))), "the previous generation still serves its head");
-		assertArrayEquals(journal, bodyOf(exchangeBytes(channel, request("/journal"))), "the previous generation still serves its journal");
+		assertArrayEquals(
+				head, bodyOf(exchangeBytes(channel, request("/head"))),
+				"the previous generation still serves its head");
+		assertArrayEquals(
+				journal, bodyOf(exchangeBytes(channel, request("/journal"))),
+				"the previous generation still serves its journal");
 	}
 
 	private static void assertDocument(EmbeddedChannel channel, String target, byte[] raw) throws Exception {
@@ -132,13 +138,15 @@ class CachedDocumentServingTest extends HttpContractFixtures {
 		assertTrue(head.contains("Content-Length: " + raw.length + "\r\n"), head);
 		assertEquals("", bodyOf(head));
 
-		byte[] compressedHead = exchangeBytes(channel, "HEAD " + target + " HTTP/1.1\r\nHost: contract.test\r\nAccept-Encoding: zstd\r\n\r\n");
+		byte[] compressedHead = exchangeBytes(
+				channel, "HEAD " + target + " HTTP/1.1\r\nHost: contract.test\r\nAccept-Encoding: zstd\r\n\r\n");
 		String compressedHeadText = headOf(compressedHead);
 		assertTrue(compressedHeadText.contains("Content-Encoding: zstd\r\n"), compressedHeadText);
 		assertTrue(compressedHeadText.contains("Transfer-Encoding: chunked\r\n"), compressedHeadText);
 		assertEquals(0, bodyOf(compressedHead).length);
 
-		String rangedHead = exchange(channel, "HEAD " + target + " HTTP/1.1\r\nHost: contract.test\r\nRange: bytes=2-9\r\n\r\n");
+		String rangedHead = exchange(
+				channel, "HEAD " + target + " HTTP/1.1\r\nHost: contract.test\r\nRange: bytes=2-9\r\n\r\n");
 		assertTrue(rangedHead.startsWith("HTTP/1.1 206 Partial Content\r\n"), rangedHead);
 		assertTrue(rangedHead.contains("Content-Range: bytes 2-9/" + raw.length + "\r\n"), rangedHead);
 		assertEquals("", bodyOf(rangedHead));

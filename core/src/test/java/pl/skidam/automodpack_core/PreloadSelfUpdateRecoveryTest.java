@@ -29,8 +29,10 @@ class PreloadSelfUpdateRecoveryTest {
 		Files.writeString(record, "pending");
 		AtomicInteger handoffs = new AtomicInteger();
 
-		assertDoesNotThrow(() -> Preload.recoverPendingSelfUpdate(gameDirectory, null, (directory, dataLocation) -> SelfUpdateSwap.Recovery.RETIRE_LOCKED,
-				handoffs::incrementAndGet));
+		assertDoesNotThrow(
+				() -> Preload.recoverPendingSelfUpdate(
+						gameDirectory, null, (directory, dataLocation) -> SelfUpdateSwap.Recovery.RETIRE_LOCKED,
+						handoffs::incrementAndGet));
 
 		assertEquals(1, handoffs.get());
 		assertTrue(Files.exists(record));
@@ -40,9 +42,11 @@ class PreloadSelfUpdateRecoveryTest {
 	void anyOtherRecoveryFailureStillFailsTheBoot() throws Exception {
 		IOException failure = new IOException("boom");
 
-		IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> Preload.recoverPendingSelfUpdate(gameDirectory, null, (directory, dataLocation) -> {
-			throw failure;
-		}, () -> fail("no helper handoff for a real failure")));
+		IllegalStateException thrown = assertThrows(
+				IllegalStateException.class,
+				() -> Preload.recoverPendingSelfUpdate(gameDirectory, null, (directory, dataLocation) -> {
+					throw failure;
+				}, () -> fail("no helper handoff for a real failure")));
 
 		assertSame(failure, thrown.getCause());
 	}

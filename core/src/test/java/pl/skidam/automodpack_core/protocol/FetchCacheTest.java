@@ -121,7 +121,9 @@ class FetchCacheTest {
 		assertEquals("ok:first", cache.get(urls(), TEXT, WAIT).get(10, TimeUnit.SECONDS));
 		answer.set(null);
 		assertEquals("ok:first", cache.get(urls(), TEXT, WAIT).get(10, TimeUnit.SECONDS));
-		assertNull(new FetchCache(null).get(urls(), TEXT, WAIT).get(10, TimeUnit.SECONDS), "with no copy at all a failure is null");
+		assertNull(
+				new FetchCache(null).get(urls(), TEXT, WAIT).get(10, TimeUnit.SECONDS),
+				"with no copy at all a failure is null");
 	}
 
 	@Test
@@ -134,7 +136,8 @@ class FetchCacheTest {
 		assertEquals("ok:first", cache.get(urls(), TEXT, Duration.ofMillis(200)).get(10, TimeUnit.SECONDS));
 		assertNull(new FetchCache(null).get(urls(), TEXT, Duration.ofMillis(200)).get(10, TimeUnit.SECONDS));
 		gate.get().countDown();
-		assertEquals("ok:second", cache.get(urls(), TEXT, WAIT).get(10, TimeUnit.SECONDS), "the late refetch still lands");
+		assertEquals(
+				"ok:second", cache.get(urls(), TEXT, WAIT).get(10, TimeUnit.SECONDS), "the late refetch still lands");
 	}
 
 	@Test
@@ -173,7 +176,8 @@ class FetchCacheTest {
 		release.countDown();
 		assertEquals("ok:first", first.get(10, TimeUnit.SECONDS));
 		for (CompletableFuture<String> waiter : waiters) assertEquals("ok:first", waiter.get(10, TimeUnit.SECONDS));
-		assertEquals(1, parses.get(), "waiters return the winner's parsed value instead of parsing the same bytes again");
+		assertEquals(
+				1, parses.get(), "waiters return the winner's parsed value instead of parsing the same bytes again");
 		assertEquals(1, requests.get());
 	}
 
@@ -194,7 +198,9 @@ class FetchCacheTest {
 
 	private static void age(Path directory) throws IOException {
 		try (var files = Files.list(directory)) {
-			for (Path file : files.toList()) Files.setLastModifiedTime(file, FileTime.from(Instant.now().minus(FetchCache.MAX_AGE).minusSeconds(60)));
+			for (Path file : files.toList())
+				Files.setLastModifiedTime(
+						file, FileTime.from(Instant.now().minus(FetchCache.MAX_AGE).minusSeconds(60)));
 		}
 	}
 }

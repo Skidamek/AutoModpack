@@ -90,7 +90,9 @@ public class ModpackJsons {
 
 			@Override
 			public String toString() {
-				return String.format(Locale.ROOT, "ModpackContentItems(file=%s, size=%s, editable=%s, sha1=%s, murmur=%s)", file, size, editable, sha1, murmur);
+				return String.format(
+						Locale.ROOT, "ModpackContentItems(file=%s, size=%s, editable=%s, sha1=%s, murmur=%s)", file,
+						size, editable, sha1, murmur);
 			}
 
 			@Override
@@ -98,8 +100,7 @@ public class ModpackJsons {
 				if (this == obj) return true;
 				if (obj == null || getClass() != obj.getClass()) return false;
 				ModpackContentItem that = (ModpackContentItem) obj;
-				return editable == that.editable && size == that.size
-						&& Objects.equals(file, that.file)
+				return editable == that.editable && size == that.size && Objects.equals(file, that.file)
 						&& Objects.equals(sha1, that.sha1) && Objects.equals(murmur, that.murmur);
 			}
 

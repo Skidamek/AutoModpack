@@ -83,7 +83,9 @@ class DownloadSchedulerTest {
 		Double blended = policy.measuredSpeed("a.example.com");
 		assertEquals(5.5 * MB, blended, "the half-factor blend of the sample over the previous estimate");
 		policy.report("a.example.com", MB, SECOND);
-		assertEquals(3.25 * MB, policy.measuredSpeed("a.example.com"), "repeated samples converge the estimate onto reality");
+		assertEquals(
+				3.25 * MB, policy.measuredSpeed("a.example.com"),
+				"repeated samples converge the estimate onto reality");
 	}
 
 	@Test
@@ -103,9 +105,12 @@ class DownloadSchedulerTest {
 		RoutePolicy policy = new RoutePolicy(nanos::get);
 		policy.report("a.example.com", 10 * MB, SECOND);
 		nanos.set(RoutePolicy.SAMPLE_STALE_NANOS);
-		assertNotNull(policy.measuredSpeed("a.example.com"), "exactly at the stale threshold the measurement is still fresh");
+		assertNotNull(
+				policy.measuredSpeed("a.example.com"), "exactly at the stale threshold the measurement is still fresh");
 		nanos.set(RoutePolicy.SAMPLE_STALE_NANOS + 1);
-		assertNull(policy.measuredSpeed("a.example.com"), "one nanosecond past the threshold the measurement is unmeasured");
+		assertNull(
+				policy.measuredSpeed("a.example.com"),
+				"one nanosecond past the threshold the measurement is unmeasured");
 		// Unmeasured everywhere: the fossil estimate must not win the choice against an unknown domain's optimistic seed.
 		QueuedFile file = new QueuedFile(MB, List.of("b.example.com", "a.example.com"));
 		assertEquals("b.example.com", policy.chooseDomain(file, Map.of()));

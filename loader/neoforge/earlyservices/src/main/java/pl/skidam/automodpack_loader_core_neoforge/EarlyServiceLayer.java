@@ -40,11 +40,14 @@ public final class EarlyServiceLayer {
 	public static final String CLASS_PROCESSOR_SERVICE = LoaderServicePaths.NEOFORGE_CLASS_PROCESSOR;
 	public static final String CLASS_PROCESSOR_PROVIDER_SERVICE = LoaderServicePaths.NEOFORGE_CLASS_PROCESSOR_PROVIDER;
 
-	public static final Set<String> HANDLEABLE_SERVICES = Set.of(GRAPHICS_BOOTSTRAPPER_SERVICE, EARLY_BOOTSTRAPPER_SERVICE, CANDIDATE_LOCATOR_SERVICE, DEPENDENCY_LOCATOR_SERVICE,
-			MOD_FILE_READER_SERVICE, LANGUAGE_LOADER_SERVICE, CLASS_PROCESSOR_SERVICE, CLASS_PROCESSOR_PROVIDER_SERVICE);
+	public static final Set<String> HANDLEABLE_SERVICES = Set.of(
+			GRAPHICS_BOOTSTRAPPER_SERVICE, EARLY_BOOTSTRAPPER_SERVICE, CANDIDATE_LOCATOR_SERVICE,
+			DEPENDENCY_LOCATOR_SERVICE, MOD_FILE_READER_SERVICE, LANGUAGE_LOADER_SERVICE, CLASS_PROCESSOR_SERVICE,
+			CLASS_PROCESSOR_PROVIDER_SERVICE);
 
 	private static final Set<String> HANDLED_SERVICES = computeHandledServices();
-	private static final List<String> INVOKED_SERVICES = List.of(GRAPHICS_BOOTSTRAPPER_SERVICE, EARLY_BOOTSTRAPPER_SERVICE);
+	private static final List<String> INVOKED_SERVICES = List
+			.of(GRAPHICS_BOOTSTRAPPER_SERVICE, EARLY_BOOTSTRAPPER_SERVICE);
 
 	private static Set<String> computeHandledServices() {
 		Set<String> handled = new HashSet<>();
@@ -66,7 +69,9 @@ public final class EarlyServiceLayer {
 		handled.add(LANGUAGE_LOADER_SERVICE);
 		addIfPresent(handled, "net.neoforged.neoforgespi.EarlyBootstrapper", EARLY_BOOTSTRAPPER_SERVICE);
 		addIfPresent(handled, "net.neoforged.neoforgespi.transformation.ClassProcessor", CLASS_PROCESSOR_SERVICE);
-		addIfPresent(handled, "net.neoforged.neoforgespi.transformation.ClassProcessorProvider", CLASS_PROCESSOR_PROVIDER_SERVICE);
+		addIfPresent(
+				handled, "net.neoforged.neoforgespi.transformation.ClassProcessorProvider",
+				CLASS_PROCESSOR_PROVIDER_SERVICE);
 		return Set.copyOf(handled);
 	}
 
@@ -94,7 +99,8 @@ public final class EarlyServiceLayer {
 	}
 
 	private static ServiceJarIndex.Facts<Boolean> facts(Path jar) {
-		return ServiceJarIndex.facts(jar, HANDLED_SERVICES, INVOKED_SERVICES,
+		return ServiceJarIndex.facts(
+				jar, HANDLED_SERVICES, INVOKED_SERVICES,
 				zip -> zip.getEntry("META-INF/neoforge.mods.toml") != null && !JarFacts.hasNestedModWithSameId(zip));
 	}
 

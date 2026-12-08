@@ -83,7 +83,11 @@ public final class ModpackApply implements AutoCloseable {
 		static final Consent APPROVE = new Consent(false, null);
 	}
 
-	record Applied(Changelogs changelogs, InstallKind installKind, Set<UpdatePlan.RestartReason> restartReasons, boolean touchedStandardEarlyServiceMod) {}
+	record Applied(
+			Changelogs changelogs,
+			InstallKind installKind,
+			Set<UpdatePlan.RestartReason> restartReasons,
+			boolean touchedStandardEarlyServiceMod) {}
 
 	static final class Prepared {
 		private final SelectedModpackTarget target;
@@ -99,8 +103,9 @@ public final class ModpackApply implements AutoCloseable {
 		private Boolean launchWritesUnverified;
 		private boolean touchedStandardEarlyServiceMod;
 
-		private Prepared(SelectedModpackTarget target, ApplyPlan.PreparedPlan update, ApplyPlan.Removal removal, boolean objectsPrepared, UpdatePreview.Mode mode, boolean mirrorHeadFallback,
-				InstallKind installKind, ExistingMods localMods, String modpackName) {
+		private Prepared(SelectedModpackTarget target, ApplyPlan.PreparedPlan update, ApplyPlan.Removal removal,
+				boolean objectsPrepared, UpdatePreview.Mode mode, boolean mirrorHeadFallback, InstallKind installKind,
+				ExistingMods localMods, String modpackName) {
 			this.target = target;
 			this.update = update;
 			this.removal = removal;
@@ -155,8 +160,9 @@ public final class ModpackApply implements AutoCloseable {
 	private SharedObjectOwnership.Lease reservedObjectLease;
 	private boolean attaching;
 
-	private ModpackApply(SelectedModpackTarget selectedTarget, ConnectionJsons.ConnectionInfo connectionInfo, ClientStorage storage, PackTransport transport, String storedModpackId,
-			boolean storedMayAskUser, ModpackLoaderService modpackLoader) {
+	private ModpackApply(SelectedModpackTarget selectedTarget, ConnectionJsons.ConnectionInfo connectionInfo,
+			ClientStorage storage, PackTransport transport, String storedModpackId, boolean storedMayAskUser,
+			ModpackLoaderService modpackLoader) {
 		this.selectedTarget = selectedTarget;
 		this.connectionInfo = connectionInfo;
 		this.storage = Objects.requireNonNull(storage, "storage");
@@ -165,22 +171,34 @@ public final class ModpackApply implements AutoCloseable {
 		this.storedMayAskUser = storedMayAskUser;
 		this.waitingMusicSha1 = selectedTarget == null ? "" : selectedTarget.document().waitingMusicSha1();
 		this.platformCache = storage.identity().platforms;
-		this.plans = new ApplyPlan(this.storage, Objects.requireNonNull(modpackLoader, "modpackLoader"), Environment.current().loader(), new ApplyPlan.Acquisition() {
-			@Override
-			public void acquire(ClientGenerationDiff.ObjectCensus objects, FileCache cache, boolean playerFacing) throws Exception {
-				ModpackApply.this.acquire(objects, cache, playerFacing);
-			}
+		this.plans = new ApplyPlan(
+				this.storage, Objects.requireNonNull(modpackLoader, "modpackLoader"), Environment.current().loader(),
+				new ApplyPlan.Acquisition() {
+					@Override
+					public void acquire(
+							ClientGenerationDiff.ObjectCensus objects,
+							FileCache cache,
+							boolean playerFacing) throws Exception {
+						ModpackApply.this.acquire(objects, cache, playerFacing);
+					}
 
-			@Override
-			public void awaitSourceLookup() throws InterruptedException {
-				ModpackApply.this.awaitSourceLookup();
-			}
-		});
+					@Override
+					public void awaitSourceLookup() throws InterruptedException {
+						ModpackApply.this.awaitSourceLookup();
+					}
+				});
 	}
 
-	static ModpackApply open(SelectedModpackTarget target, ClientStorage storage, ConnectionJsons.ConnectionInfo connectionInfo, PackTransport transport, String storedModpackId,
-			boolean storedMayAskUser, ModpackLoaderService modpackLoader) {
-		return new ModpackApply(target, connectionInfo, storage, transport, storedModpackId, storedMayAskUser, modpackLoader);
+	static ModpackApply open(
+			SelectedModpackTarget target,
+			ClientStorage storage,
+			ConnectionJsons.ConnectionInfo connectionInfo,
+			PackTransport transport,
+			String storedModpackId,
+			boolean storedMayAskUser,
+			ModpackLoaderService modpackLoader) {
+		return new ModpackApply(
+				target, connectionInfo, storage, transport, storedModpackId, storedMayAskUser, modpackLoader);
 	}
 
 	private SelectedModpackTarget requireTarget() {
@@ -208,7 +226,9 @@ public final class ModpackApply implements AutoCloseable {
 
 	void reselectTarget(SelectionIntent intent) {
 		SelectedModpackTarget current = requireTarget();
-		selectedTarget = SelectedModpackTarget.prepare(current.document(), current.expectedPriorIntent(), Objects.requireNonNull(intent, "intent"), ClientPlatform.effective(intent));
+		selectedTarget = SelectedModpackTarget.prepare(
+				current.document(), current.expectedPriorIntent(), Objects.requireNonNull(intent, "intent"),
+				ClientPlatform.effective(intent));
 	}
 
 	boolean isCancelled() {
@@ -240,12 +260,24 @@ public final class ModpackApply implements AutoCloseable {
 	 * plan. The switch flow prepares its plan objects up front and runs without a live connection; the flows that need
 	 * one call the connection guard themselves.
 	 */
-	private Prepared prepare(SelectedModpackTarget target, ExistingMods localMods, boolean playerFacing, boolean prepareObjects, UpdatePreview.Mode mode, boolean mirrorHeadFallback,
-			InstallKind installKind, String modpackName) throws Exception {
-		ApplyPlan.PreparedPlan observed = plans.observe(target, localMods, true, playerFacing, PrismMeta::isVersionResolvable);
+	private Prepared prepare(
+			SelectedModpackTarget target,
+			ExistingMods localMods,
+			boolean playerFacing,
+			boolean prepareObjects,
+			UpdatePreview.Mode mode,
+			boolean mirrorHeadFallback,
+			InstallKind installKind,
+			String modpackName) throws Exception {
+		ApplyPlan.PreparedPlan observed = plans
+				.observe(target, localMods, true, playerFacing, PrismMeta::isVersionResolvable);
 		if (prepareObjects) plans.preparePlanObjects(observed.plan(), target.flatTarget());
-		InstallKind kind = installKind != null ? installKind : new ClientGenerationStore(storage).hasLocalState(target.manifest().modpackId()) ? InstallKind.INSTALLED : InstallKind.FIRST_INSTALL;
-		return new Prepared(target, observed, null, prepareObjects, mode, mirrorHeadFallback, kind, localMods, modpackName);
+		InstallKind kind = installKind != null ? installKind
+				: new ClientGenerationStore(storage).hasLocalState(target.manifest().modpackId())
+						? InstallKind.INSTALLED
+				: InstallKind.FIRST_INSTALL;
+		return new Prepared(
+				target, observed, null, prepareObjects, mode, mirrorHeadFallback, kind, localMods, modpackName);
 	}
 
 	private Prepared track(Prepared next) {
@@ -253,9 +285,13 @@ public final class ModpackApply implements AutoCloseable {
 		return next;
 	}
 
-	Prepared planUpdate(InstallKind installKind, ExistingMods localMods, boolean playerFacing, boolean prepareObjects) throws Exception {
+	Prepared planUpdate(InstallKind installKind, ExistingMods localMods, boolean playerFacing, boolean prepareObjects)
+			throws Exception {
 		SelectedModpackTarget target = requireTarget();
-		return track(prepare(target, localMods, playerFacing, prepareObjects, UpdatePreview.Mode.UPDATE, false, installKind, target.flatTarget().modpackName));
+		return track(
+				prepare(
+						target, localMods, playerFacing, prepareObjects, UpdatePreview.Mode.UPDATE, false, installKind,
+						target.flatTarget().modpackName));
 	}
 
 	/**
@@ -268,7 +304,11 @@ public final class ModpackApply implements AutoCloseable {
 		SelectedModpackTarget target = requireTarget();
 		if (switchAlreadyApplied(target)) return Optional.empty();
 		startSourceFetch();
-		return Optional.of(track(prepare(target, ExistingMods.NONE, true, true, UpdatePreview.Mode.UPDATE, true, InstallKind.INSTALLED, target.flatTarget().modpackName)));
+		return Optional.of(
+				track(
+						prepare(
+								target, ExistingMods.NONE, true, true, UpdatePreview.Mode.UPDATE, true,
+								InstallKind.INSTALLED, target.flatTarget().modpackName)));
 	}
 
 	/**
@@ -278,22 +318,34 @@ public final class ModpackApply implements AutoCloseable {
 	Optional<Prepared> planRollback() throws Exception {
 		SelectedModpackTarget target = requireTarget();
 		if (switchAlreadyApplied(target)) return Optional.empty();
-		ClientGenerationDiff.Result observed = ClientGenerationInventory.objects(storage, target, storage.clientConfig().current());
-		if (!observed.objects().fetchItems().isEmpty()) throw new IOException("This version's files are no longer kept on this computer, so it cannot be restored");
+		ClientGenerationDiff.Result observed = ClientGenerationInventory
+				.objects(storage, target, storage.clientConfig().current());
+		if (!observed.objects().fetchItems().isEmpty())
+			throw new IOException("This version's files are no longer kept on this computer, so it cannot be restored");
 		startSourceFetch();
-		return Optional.of(track(prepare(target, ExistingMods.NONE, true, true, UpdatePreview.Mode.ROLLBACK, true, InstallKind.INSTALLED, target.flatTarget().modpackName)));
+		return Optional.of(
+				track(
+						prepare(
+								target, ExistingMods.NONE, true, true, UpdatePreview.Mode.ROLLBACK, true,
+								InstallKind.INSTALLED, target.flatTarget().modpackName)));
 	}
 
 	Prepared planRemoval(RemovalKind kind, String modpackName) throws Exception {
 		ApplyPlan.Removal removal = plans.prepareRemoval();
-		UpdatePreview.Mode mode = kind == RemovalKind.REMOVAL ? UpdatePreview.Mode.REMOVAL : UpdatePreview.Mode.DEACTIVATION;
-		return track(new Prepared(null, null, removal, true, mode, false, InstallKind.INSTALLED, ExistingMods.NONE, modpackName));
+		UpdatePreview.Mode mode = kind == RemovalKind.REMOVAL ? UpdatePreview.Mode.REMOVAL
+				: UpdatePreview.Mode.DEACTIVATION;
+		return track(
+				new Prepared(
+						null, null, removal, true, mode, false, InstallKind.INSTALLED, ExistingMods.NONE, modpackName));
 	}
 
 	private boolean switchAlreadyApplied(SelectedModpackTarget target) throws IOException {
 		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
-		boolean projectionPresent = active != null && Files.isDirectory(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS);
-		SelectionIntent applied = new ClientGenerationStore(storage).appliedSelection(active == null ? target.manifest().modpackId() : active.modpackId).orElse(null);
+		boolean projectionPresent = active != null
+				&& Files.isDirectory(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS);
+		SelectionIntent applied = new ClientGenerationStore(storage)
+				.appliedSelection(active == null ? target.manifest().modpackId() : active.modpackId)
+				.orElse(null);
 		return projectionPresent && target.manifest().modpackId().equals(active.modpackId)
 				&& target.document().contentToken().equals(active.contentToken)
 				&& Objects.equals(applied, target.selection().intent())
@@ -312,9 +364,13 @@ public final class ModpackApply implements AutoCloseable {
 	Prepared consent(Prepared plan, Consent consent) throws Exception {
 		Prepared approved = plan;
 		if (consent.archiveLocalMods() && plan.update != null && !plan.update.unownedLocalMods().isEmpty()
-				&& (plan.installed() == null || !plan.installed().modpackId.equals(plan.target.manifest().modpackId()))) {
+				&& (plan.installed() == null
+						|| !plan.installed().modpackId.equals(plan.target.manifest().modpackId()))) {
 			ExistingMods archived = ExistingMods.archive(plan.update.unownedLocalMods().keySet());
-			approved = track(prepare(plan.target, archived, true, plan.objectsPrepared, plan.mode, plan.mirrorHeadFallback, plan.installKind, plan.modpackName));
+			approved = track(
+					prepare(
+							plan.target, archived, true, plan.objectsPrepared, plan.mode, plan.mirrorHeadFallback,
+							plan.installKind, plan.modpackName));
 		}
 		approved.launchWritesUnverified = consent.launchWritesUnverified();
 		return approved;
@@ -341,9 +397,14 @@ public final class ModpackApply implements AutoCloseable {
 		storage.selections().put(modpackId, target.selection().intent());
 		UpdatePlan committed = storage.clientConfig().critical(writer -> {
 			UpdatePlan applied = new UpdateCommit(storage)
-					.run(new UpdateCommit.Fresh(() -> commitPlanObjects(plan, plan.update), plan.update.plannedAgainst().supersedes(),
-							cause -> commitPlanObjects(plan, replan(plan, cause))))
-					.requireApplied().transaction().plan();
+					.run(
+							new UpdateCommit.Fresh(
+									() -> commitPlanObjects(plan, plan.update),
+									plan.update.plannedAgainst().supersedes(),
+									cause -> commitPlanObjects(plan, replan(plan, cause))))
+					.requireApplied()
+					.transaction()
+					.plan();
 			writer.land(applied.plannedClientConfig());
 			return applied;
 		});
@@ -353,14 +414,18 @@ public final class ModpackApply implements AutoCloseable {
 			try {
 				ConnectionStore.saveConnection(storage, modpackId, connectionInfo);
 			} catch (IOException e) {
-				LOGGER.warn("Modpack generation committed, but the connection record could not be saved; the next sync rewrites it", e);
+				LOGGER.warn(
+						"Modpack generation committed, but the connection record could not be saved; the next sync rewrites it",
+						e);
 			}
 		}
 		if (attaching) {
 			try {
 				attach(storage, modpackId);
 			} catch (IOException e) {
-				LOGGER.warn("Modpack generation committed, but the pack could not be attached again; it still reads as detached until the next sync", e);
+				LOGGER.warn(
+						"Modpack generation committed, but the pack could not be attached again; it still reads as detached until the next sync",
+						e);
 			}
 		}
 		prune("Modpack generation committed, but automatic storage pruning failed");
@@ -369,7 +434,8 @@ public final class ModpackApply implements AutoCloseable {
 		if (allowed != null) LaunchApplyState.setAllowsUnverifiedLaunchWrites(storage, modpackId, allowed);
 		LaunchApplyState.recordStandardModsFingerprint(storage);
 		reconcileStaging();
-		return new Applied(plan.changelogs, plan.installKind, committed.restartReasons(), plan.touchedStandardEarlyServiceMod);
+		return new Applied(
+				plan.changelogs, plan.installKind, committed.restartReasons(), plan.touchedStandardEarlyServiceMod);
 	}
 
 	private Applied applyRemoval(Prepared plan) throws Exception {
@@ -378,8 +444,10 @@ public final class ModpackApply implements AutoCloseable {
 		if (remove) storage.selections().remove(modpackId);
 		UpdatePreview appliedPreview = removalPreview(plan);
 		UpdateCommit.Outcome outcome = storage.clientConfig().critical(writer -> {
-			UpdateCommit.Outcome result = new UpdateCommit(storage)
-					.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(ApplyPlan.transactionOf(plan.removal, remove, storage.overlayDigest(modpackId))),
+			UpdateCommit.Outcome result = new UpdateCommit(storage).run(
+					new UpdateCommit.Fresh(
+							() -> UpdateCommit.Built.of(
+									ApplyPlan.transactionOf(plan.removal, remove, storage.overlayDigest(modpackId))),
 							plan.removal.plannedAgainst().supersedes(), null));
 			writer.land(plan.removal.plannedConfig());
 			return result;
@@ -393,7 +461,8 @@ public final class ModpackApply implements AutoCloseable {
 
 	UpdatePreview preview(Prepared plan) throws IOException {
 		if (plan.removal != null) return removalPreview(plan);
-		UpdatePreview preview = previewFor(plan, plan.mirrorHeadFallback).withReferences(resolveMainPageReferences(plan.update));
+		UpdatePreview preview = previewFor(plan, plan.mirrorHeadFallback)
+				.withReferences(resolveMainPageReferences(plan.update));
 		return plan.mode == UpdatePreview.Mode.ROLLBACK ? preview.withMode(UpdatePreview.Mode.ROLLBACK) : preview;
 	}
 
@@ -402,9 +471,13 @@ public final class ModpackApply implements AutoCloseable {
 		String modpackId = target.manifest().modpackId();
 		List<JournalEntry> journal = new PackMirror(storage).journalEntries(modpackId);
 		// Acquisition's completion check has already thrown unless every target object is locally present.
-		return UpdatePreview.forUpdate(plan.update.plan(), target.selection(), journal, installedToken(modpackId, mirrorHeadFallback))
-				.withFeatureManifest(target.manifest()).withNewGroups(newlyAddedChoosableGroups(target))
-				.withUnownedLocalMods(plan.update.unownedLocalMods().keySet().stream().sorted().toList()).withRemainingWireBytes(0);
+		return UpdatePreview
+				.forUpdate(
+						plan.update.plan(), target.selection(), journal, installedToken(modpackId, mirrorHeadFallback))
+				.withFeatureManifest(target.manifest())
+				.withNewGroups(newlyAddedChoosableGroups(target))
+				.withUnownedLocalMods(plan.update.unownedLocalMods().keySet().stream().sorted().toList())
+				.withRemainingWireBytes(0);
 	}
 
 	/** The installed bookmark that cuts a preview's journal tail, or the mirror's last entry as the switch flow's fallback. */
@@ -433,7 +506,9 @@ public final class ModpackApply implements AutoCloseable {
 			plan.changelogs.setRequiredLauncherVersions(pack.mcVersion, pack.loader, pack.loaderVersion);
 		}
 		ChangeSet.Summary summary = plan.changelogs.changeSet().summary();
-		LOGGER.info("Prepared update changes: {} changed, {} removed", summary.addedFiles() + summary.modifiedFiles(), summary.removedFiles());
+		LOGGER.info(
+				"Prepared update changes: {} changed, {} removed", summary.addedFiles() + summary.modifiedFiles(),
+				summary.removedFiles());
 	}
 
 	private UpdateCommit.Built commitPlanObjects(Prepared plan, ApplyPlan.PreparedPlan update) throws IOException {
@@ -454,29 +529,35 @@ public final class ModpackApply implements AutoCloseable {
 			throw new IOException("Pending modpack update could not be replanned", e);
 		}
 		if (!plan.plan().sameOutcome(observed.plan())) {
-			LOGGER.error("The rebuilt update plan no longer matches the reviewed outcome; the first apply failed with: {}", cause.message());
-			throw new UpdateReplanRequiredException(cause.blockedPath(), "Mutable input changed the reviewed update consequences");
+			LOGGER.error(
+					"The rebuilt update plan no longer matches the reviewed outcome; the first apply failed with: {}",
+					cause.message());
+			throw new UpdateReplanRequiredException(
+					cause.blockedPath(), "Mutable input changed the reviewed update consequences");
 		}
 		recordChangelogs(plan, observed);
 		return observed;
 	}
 
 	private UpdatePreview removalPreview(Prepared plan) throws IOException {
-		return UpdatePreview.create(plan.removal.plan(), plan.removal.selection(), plan.mode).withFeatureManifest(new PackMirror(storage).policyDocument(plan.removal.installed().policySha1));
+		return UpdatePreview.create(plan.removal.plan(), plan.removal.selection(), plan.mode)
+				.withFeatureManifest(new PackMirror(storage).policyDocument(plan.removal.installed().policySha1));
 	}
 
 	/** The selected target's remaining wire cost: missing objects minus finished staging slices. */
 	long remainingSelectedBytes() throws IOException {
 		SelectedModpackTarget target = requireTarget();
 		if (target.flatTarget() == null) throw new IOException("Selected modpack target is unavailable");
-		ClientGenerationDiff.Result observed = ClientGenerationInventory.objects(storage, target, storage.clientConfig().current());
+		ClientGenerationDiff.Result observed = ClientGenerationInventory
+				.objects(storage, target, storage.clientConfig().current());
 		return remainingBytes(observed.objects().fetchItems());
 	}
 
 	/** Acquires the first install's target objects before the welcome, so the review does not move under the player. */
 	void preacquire() throws Exception {
 		SelectedModpackTarget target = requireTarget();
-		ClientGenerationDiff.Result observed = ClientGenerationInventory.objects(storage, target, storage.clientConfig().current());
+		ClientGenerationDiff.Result observed = ClientGenerationInventory
+				.objects(storage, target, storage.clientConfig().current());
 		acquire(observed.objects(), storage.identity().files, false);
 	}
 
@@ -498,8 +579,9 @@ public final class ModpackApply implements AutoCloseable {
 		for (String hash : objects.unresolved()) {
 			ModpackJsons.ModpackContentFields.ModpackContentItem item = itemsByHash.get(hash);
 			if (item == null) continue;
-			ClientObjectStore.Acquisition acquisition = ClientObjectStore.acquireVerified(storage.objectFile(hash), hash, item.size,
-					objects.sources().getOrDefault(hash, List.of()), cache, ClientObjectStore.CorruptObjectPolicy.EVICT_AND_REPORT);
+			ClientObjectStore.Acquisition acquisition = ClientObjectStore.acquireVerified(
+					storage.objectFile(hash), hash, item.size, objects.sources().getOrDefault(hash, List.of()), cache,
+					ClientObjectStore.CorruptObjectPolicy.EVICT_AND_REPORT);
 			if (acquisition.outcome() == ClientObjectStore.Acquisition.Outcome.EVICTION_FAILED)
 				LOGGER.error("Failed to evict corrupt store object {}", hash, acquisition.evictionFailure());
 			if (acquisition.missing()) missing.add(item);
@@ -538,8 +620,14 @@ public final class ModpackApply implements AutoCloseable {
 		else reservedObjectLease.add(hashes);
 	}
 
-	private boolean downloadModpack(Set<ModpackJsons.ModpackContentFields.ModpackContentItem> files, PackTransport transport, long startFetching, long totalBytes, FetchManager fetchManager,
-			boolean playerFacing, FileCache cache) throws InterruptedException {
+	private boolean downloadModpack(
+			Set<ModpackJsons.ModpackContentFields.ModpackContentItem> files,
+			PackTransport transport,
+			long startFetching,
+			long totalBytes,
+			FetchManager fetchManager,
+			boolean playerFacing,
+			FileCache cache) throws InterruptedException {
 		if (files.isEmpty()) {
 			LOGGER.info("No files to download.");
 			return true;
@@ -547,11 +635,16 @@ public final class ModpackApply implements AutoCloseable {
 
 		LOGGER.info("In queue left {} files to download ({})", files.size(), ByteFormat.formatSize(totalBytes));
 		if (fetchManager.totalFiles() > 0) {
-			if (fetchManager.isComplete()) LOGGER.info("Third-party sources ready ({} of {} files matched)", fetchManager.resolvedFiles(), fetchManager.totalFiles());
-			else LOGGER.info("Downloading from the AutoModpack host without waiting for CurseForge/Modrinth lookup");
+			if (fetchManager.isComplete())
+				LOGGER.info(
+						"Third-party sources ready ({} of {} files matched)", fetchManager.resolvedFiles(),
+						fetchManager.totalFiles());
+			else
+				LOGGER.info("Downloading from the AutoModpack host without waiting for CurseForge/Modrinth lookup");
 		}
 
-		DownloadManager manager = new DownloadManager(totalBytes, storage.dataLocation(), storage.stagingDirectory(), fetchManager, cache);
+		DownloadManager manager = new DownloadManager(
+				totalBytes, storage.dataLocation(), storage.stagingDirectory(), fetchManager, cache);
 		if (!beginDownload(manager)) {
 			// The player cancelled while the waiting track or the lookup was starting, so this run must never pump a body.
 			fetchManager.cancel();
@@ -561,12 +654,17 @@ public final class ModpackApply implements AutoCloseable {
 		}
 		try {
 			WorkStatus.phase(WorkStatus.Phase.DOWNLOADING);
-			if (playerFacing && !cancelled.get()) ScreenManager.download(manager, modpackName(), this::cancelFromPlayer);
+			if (playerFacing && !cancelled.get())
+				ScreenManager.download(manager, modpackName(), this::cancelFromPlayer);
 			manager.attachTransport(transport);
 			for (var serverItem : files) {
 				List<DownloadSource> sources = fetchManager.sourcesFor(serverItem.sha1);
-				Consumer<DownloadManager.FailureCategory> failureCallback = category -> failed.put(serverItem, category);
-				manager.enqueueOnly(serverItem.file, serverItem.sha1, serverItem.murmur, ModpackContentType.platformProjectKind(serverItem.file), sources, serverItem.size, () -> {}, failureCallback);
+				Consumer<DownloadManager.FailureCategory> failureCallback = category -> failed
+						.put(serverItem, category);
+				manager.enqueueOnly(
+						serverItem.file, serverItem.sha1, serverItem.murmur,
+						ModpackContentType.platformProjectKind(serverItem.file), sources, serverItem.size, () -> {},
+						failureCallback);
 			}
 			manager.startQueued();
 
@@ -577,11 +675,15 @@ public final class ModpackApply implements AutoCloseable {
 				return false;
 			}
 			if (failed.isEmpty()) return true;
-			if (failed.values().stream().anyMatch(category -> category != DownloadManager.FailureCategory.REMOTE_SOURCE)) {
+			if (failed.values()
+					.stream()
+					.anyMatch(category -> category != DownloadManager.FailureCategory.REMOTE_SOURCE)) {
 				LOGGER.error("Object acquisition failed locally; regeneration is not allowed: {}", failed);
 				return false;
 			}
-			LOGGER.error("Remote object acquisition failed for {}; the advertised generation remains unchanged", failed.keySet());
+			LOGGER.error(
+					"Remote object acquisition failed for {}; the advertised generation remains unchanged",
+					failed.keySet());
 			return false;
 		} finally {
 			manager.finish();
@@ -598,7 +700,8 @@ public final class ModpackApply implements AutoCloseable {
 	SourceAvailability sourceAvailability() {
 		FetchManager manager = sourceFetchManager;
 		if (manager == null) return new SourceAvailability(0, 0, true, false);
-		return new SourceAvailability(manager.totalFiles(), manager.resolvedFiles(), manager.isComplete(), manager.isCancelled());
+		return new SourceAvailability(
+				manager.totalFiles(), manager.resolvedFiles(), manager.isComplete(), manager.isCancelled());
 	}
 
 	List<String> mainPageUrlsForCatalogue(String location, String path) {
@@ -607,7 +710,9 @@ public final class ModpackApply implements AutoCloseable {
 		if (manager == null || target == null || path == null || path.isBlank()) return List.of();
 		var items = target.completeTarget().list;
 		if (items == null) return List.of();
-		for (var item : items) if (path.equals(item.file)) return item.sha1 == null || item.sha1.isBlank() ? List.of() : manager.mainPageUrlsFor(item.sha1);
+		for (var item : items)
+			if (path.equals(item.file))
+				return item.sha1 == null || item.sha1.isBlank() ? List.of() : manager.mainPageUrlsFor(item.sha1);
 		return List.of();
 	}
 
@@ -616,7 +721,8 @@ public final class ModpackApply implements AutoCloseable {
 		if (sourceFetchManager == null) {
 			SelectedModpackTarget target = selectedTarget;
 			ModpackJsons.ModpackContentFields catalogue = target == null ? null : target.completeTarget();
-			List<FetchManager.FetchData> fetchData = catalogue == null || catalogue.list == null ? List.of() : fetchData(catalogue.list);
+			List<FetchManager.FetchData> fetchData = catalogue == null || catalogue.list == null ? List.of()
+					: fetchData(catalogue.list);
 			if (!fetchData.isEmpty()) beginSourceFetch(fetchData);
 		}
 		if (sourceFetchManager != null) sourceFetchManager.fetch();
@@ -646,7 +752,9 @@ public final class ModpackApply implements AutoCloseable {
 	List<String> unverifiedSelectedJarPaths() {
 		SelectedModpackTarget target = selectedTarget;
 		FetchManager manager = sourceFetchManager;
-		if (target == null || target.flatTarget().list == null || manager != null && (!manager.isComplete() || manager.isCancelled())) return List.of();
+		if (target == null || target.flatTarget().list == null
+				|| manager != null && (!manager.isComplete() || manager.isCancelled()))
+			return List.of();
 		Set<String> hashes = new LinkedHashSet<>();
 		for (var item : target.flatTarget().list) {
 			if (!JarUtils.hasJarExtension(item.file) || item.sha1 == null || item.sha1.isBlank()) continue;
@@ -665,9 +773,12 @@ public final class ModpackApply implements AutoCloseable {
 	SourceCounts selectedJarSourceCounts() {
 		SelectedModpackTarget target = selectedTarget;
 		FetchManager manager = sourceFetchManager;
-		if (target == null || target.flatTarget().list == null || manager != null && (!manager.isComplete() || manager.isCancelled())) return new SourceCounts(0, 0, 0);
+		if (target == null || target.flatTarget().list == null
+				|| manager != null && (!manager.isComplete() || manager.isCancelled()))
+			return new SourceCounts(0, 0, 0);
 		Set<String> hashes = new LinkedHashSet<>();
-		for (var item : target.flatTarget().list) if (JarUtils.hasJarExtension(item.file) && item.sha1 != null && !item.sha1.isBlank()) hashes.add(item.sha1);
+		for (var item : target.flatTarget().list)
+			if (JarUtils.hasJarExtension(item.file) && item.sha1 != null && !item.sha1.isBlank()) hashes.add(item.sha1);
 		Map<String, PlatformCache.Record> records = hashes.isEmpty() ? Map.of() : platformCache.getAll(hashes);
 		int modrinth = 0, curseforge = 0, serverOnly = 0;
 		for (var item : target.flatTarget().list) {
@@ -682,12 +793,16 @@ public final class ModpackApply implements AutoCloseable {
 	}
 
 	/** Same hit semantics as {@link #firstPartyHit}, narrowed to one platform: the running lookup or a persisted cache record. */
-	private boolean platformHit(String sha1, Map<String, PlatformCache.Record> records, DownloadSource.Provider provider) {
+	private boolean platformHit(
+			String sha1,
+			Map<String, PlatformCache.Record> records,
+			DownloadSource.Provider provider) {
 		if (sha1 == null || sha1.isBlank()) return false;
 		FetchManager manager = sourceFetchManager;
 		if (manager != null && manager.listedOn(sha1, provider)) return true;
 		PlatformCache.Record record = records.get(sha1.toLowerCase(Locale.ROOT));
-		return record != null && (provider == DownloadSource.Provider.MODRINTH ? record.modrinth() != null : record.curseforge() != null);
+		return record != null && (provider == DownloadSource.Provider.MODRINTH ? record.modrinth() != null
+				: record.curseforge() != null);
 	}
 
 	int planUnverifiedJarCount(UpdatePlan plan) {
@@ -698,7 +813,8 @@ public final class ModpackApply implements AutoCloseable {
 			if (operation.after() == null || !operation.hasWork() || operation.landed()) continue;
 			if (!JarUtils.hasJarExtension(operation.relativePath())) continue;
 			jarEdits.add(operation);
-			if (operation.expectedHash() != null && !operation.expectedHash().isBlank()) hashes.add(operation.expectedHash());
+			if (operation.expectedHash() != null && !operation.expectedHash().isBlank())
+				hashes.add(operation.expectedHash());
 		}
 		Map<String, PlatformCache.Record> records = hashes.isEmpty() ? Map.of() : platformCache.getAll(hashes);
 		int count = 0;
@@ -719,12 +835,15 @@ public final class ModpackApply implements AutoCloseable {
 	FetchManager sourceFetch(Collection<ModpackJsons.ModpackContentFields.ModpackContentItem> items) {
 		List<FetchManager.FetchData> fetchData = fetchData(items);
 		FetchManager current = sourceFetchManager;
-		if (current != null && !current.isCancelled() && fetchData.stream().allMatch(item -> current.tracks(item.sha1()))) return current;
+		if (current != null && !current.isCancelled()
+				&& fetchData.stream().allMatch(item -> current.tracks(item.sha1())))
+			return current;
 		if (current != null) current.cancel();
 		return beginSourceFetch(fetchData);
 	}
 
-	private static List<FetchManager.FetchData> fetchData(Collection<ModpackJsons.ModpackContentFields.ModpackContentItem> items) {
+	private static List<FetchManager.FetchData> fetchData(
+			Collection<ModpackJsons.ModpackContentFields.ModpackContentItem> items) {
 		Map<String, FetchManager.FetchData> unique = new LinkedHashMap<>();
 		for (var item : items) addSourceFetchData(unique, item.file, item.sha1, item.murmur);
 		return new ArrayList<>(unique.values());
@@ -736,9 +855,14 @@ public final class ModpackApply implements AutoCloseable {
 		return sourceFetchManager;
 	}
 
-	private static void addSourceFetchData(Map<String, FetchManager.FetchData> unique, String file, String sha1, String murmur) {
+	private static void addSourceFetchData(
+			Map<String, FetchManager.FetchData> unique,
+			String file,
+			String sha1,
+			String murmur) {
 		if (!ModpackContentType.needsPlatformLookup(file) || sha1 == null || sha1.isBlank()) return;
-		unique.putIfAbsent(sha1, new FetchManager.FetchData(file, sha1, murmur, ModpackContentType.platformProjectKind(file)));
+		unique.putIfAbsent(
+				sha1, new FetchManager.FetchData(file, sha1, murmur, ModpackContentType.platformProjectKind(file)));
 	}
 
 	ChangeSet.ReferenceProvider resolveMainPageReferences(ApplyPlan.PreparedPlan prepared) {
@@ -763,7 +887,8 @@ public final class ModpackApply implements AutoCloseable {
 		Map<UpdatePlan.FileKey, List<String>> references = Map.copyOf(resolved);
 		return (location, path) -> {
 			try {
-				return references.getOrDefault(new UpdatePlan.FileKey(UpdatePlan.Root.valueOf(location), path), List.of());
+				return references
+						.getOrDefault(new UpdatePlan.FileKey(UpdatePlan.Root.valueOf(location), path), List.of());
 			} catch (IllegalArgumentException e) {
 				return List.of();
 			}
@@ -788,7 +913,9 @@ public final class ModpackApply implements AutoCloseable {
 		try {
 			lease.close();
 		} catch (IOException e) {
-			LOGGER.warn("Could not release in-flight CAS ownership; its objects stay pinned until the process exits or the next receipt refresh", e);
+			LOGGER.warn(
+					"Could not release in-flight CAS ownership; its objects stay pinned until the process exits or the next receipt refresh",
+					e);
 		}
 	}
 
@@ -796,7 +923,9 @@ public final class ModpackApply implements AutoCloseable {
 		try {
 			storage.identity().checkpoint();
 		} catch (IOException e) {
-			LOGGER.warn("Could not persist the identity caches for {}; they are rebuilt next launch", storage.gameDirectory(), e);
+			LOGGER.warn(
+					"Could not persist the identity caches for {}; they are rebuilt next launch",
+					storage.gameDirectory(), e);
 		}
 	}
 
@@ -817,7 +946,8 @@ public final class ModpackApply implements AutoCloseable {
 	}
 
 	void requireLiveConnection() throws IOException {
-		if (connectionInfo == null || !connectionInfo.isComplete()) throw new IOException("Modpack connection is unavailable");
+		if (connectionInfo == null || !connectionInfo.isComplete())
+			throw new IOException("Modpack connection is unavailable");
 		requireTransferTransport();
 	}
 

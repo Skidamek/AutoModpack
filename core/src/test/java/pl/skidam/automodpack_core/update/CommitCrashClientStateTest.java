@@ -50,17 +50,21 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		ClientStorage storage = storage();
 		byte[] bytes = bytes("config-drift");
 		String hash = store(storage, bytes);
-		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/config-drift.jar", "mod", false, hash, bytes.length);
+		SelectedModpackTarget target = UpdateTestFixtures
+				.target(storage, "mods/config-drift.jar", "mod", false, hash, bytes.length);
 		UpdatePlan plan = projectionPlan(target, "mods/config-drift.jar", bytes);
 		ClientConfigJsons.ClientConfigFieldsV3 expected = new ClientConfigJsons.ClientConfigFieldsV3();
 		TomlConfigs.save(storage.clientConfigFile(), expected, ClientConfigJsons.ClientConfigFieldsV3.class);
-		UpdateTransaction transaction = UpdateTransaction.create(plan, target, storage.overlayDigest(target.manifest().modpackId()), new PlannedAgainst(expected, null));
+		UpdateTransaction transaction = UpdateTransaction.create(
+				plan, target, storage.overlayDigest(target.manifest().modpackId()), new PlannedAgainst(expected, null));
 		ClientConfigJsons.ClientConfigFieldsV3 newer = new ClientConfigJsons.ClientConfigFieldsV3(expected);
 		newer.playMusic = false;
 		TomlConfigs.save(storage.clientConfigFile(), newer, ClientConfigJsons.ClientConfigFieldsV3.class);
 
 		assertInstanceOf(UpdateCommit.ReplanRequired.class, commit(storage, transaction, target));
-		assertFalse(TomlConfigs.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class).orElseThrow().playMusic);
+		assertFalse(
+				TomlConfigs.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
+						.orElseThrow().playMusic);
 		assertEquals(UpdateTransaction.Status.REPLAN_REQUIRED, persistedTransaction(storage).resultStatus);
 	}
 
@@ -69,29 +73,51 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		ClientStorage storage = storage();
 		byte[] oldBytes = bytes("mailbox-old");
 		String oldHash = store(storage, oldBytes);
-		SelectedModpackTarget installed = UpdateTestFixtures.target(storage, "mods/mailbox-old.jar", "mod", false, oldHash, oldBytes.length);
-		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, projectionPlan(installed, "mods/mailbox-old.jar", oldBytes), installed));
+		SelectedModpackTarget installed = UpdateTestFixtures
+				.target(storage, "mods/mailbox-old.jar", "mod", false, oldHash, oldBytes.length);
+		assertInstanceOf(
+				UpdateCommit.Applied.class,
+				commit(storage, projectionPlan(installed, "mods/mailbox-old.jar", oldBytes), installed));
 
 		byte[] deferredBytes = bytes("mailbox-deferred");
 		String deferredHash = store(storage, deferredBytes);
-		SelectedModpackTarget deferredTarget = nextTarget(storage, installed, "mods/mailbox-deferred.jar", deferredHash, deferredBytes.length, Instant.parse("2026-01-02T00:00:00Z"));
+		SelectedModpackTarget deferredTarget = nextTarget(
+				storage, installed, "mods/mailbox-deferred.jar", deferredHash, deferredBytes.length,
+				Instant.parse("2026-01-02T00:00:00Z"));
 		UpdatePlan deferredPlan = projectionPlan(deferredTarget, "mods/mailbox-deferred.jar", deferredBytes);
 		UpdateTransaction deferred = UpdateTestFixtures.createTransaction(storage, deferredPlan, deferredTarget);
 		deferred.resultStatus = UpdateTransaction.Status.DEFERRED_LOCKED;
 		new UpdateJournal(storage).write(deferred);
 		Files.createDirectories(storage.activePath("shaderpacks"));
-		Files.writeString(storage.activePath("shaderpacks/ComplementaryReimagined_r5.8.1.zip.txt"), "#Mon leftover\n", StandardCharsets.UTF_8);
+		Files.writeString(
+				storage.activePath("shaderpacks/ComplementaryReimagined_r5.8.1.zip.txt"), "#Mon leftover\n",
+				StandardCharsets.UTF_8);
 
 		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
 			PendingUpdateView pending = PendingUpdateView.observe(storage);
 			assertFalse(pending.published());
 			assertEquals(installed.flatTarget().contentToken, pending.installed(installed.flatTarget()).contentToken);
-			ClientGenerationDiff.Result view = ClientGenerationVerdict.read(storage, installed, new ClientConfigJsons.ClientConfigFieldsV3());
-			assertEquals(new UpdatePlan.FileState(oldHash, oldBytes.length, true), view.files().get(new UpdatePlan.FileKey(Root.PROJECTION, "mods/mailbox-old.jar")));
+			ClientGenerationDiff.Result view = ClientGenerationVerdict
+					.read(storage, installed, new ClientConfigJsons.ClientConfigFieldsV3());
+			assertEquals(
+					new UpdatePlan.FileState(oldHash, oldBytes.length, true),
+					view.files().get(new UpdatePlan.FileKey(Root.PROJECTION, "mods/mailbox-old.jar")));
 			assertNull(view.files().get(new UpdatePlan.FileKey(Root.PROJECTION, "mods/mailbox-deferred.jar")));
-			assertNotNull(view.files().get(new UpdatePlan.FileKey(Root.PROJECTION, "shaderpacks/ComplementaryReimagined_r5.8.1.zip.txt")));
-			assertTrue(ClientGenerationInventory.candidatePaths(storage, deferredTarget.flatTarget().list.stream().filter(item -> item.file.equals("mods/mailbox-deferred.jar")).findFirst().orElseThrow(),
-					pending).contains(storage.objectFile(deferredHash)));
+			assertNotNull(
+					view.files()
+							.get(
+									new UpdatePlan.FileKey(
+											Root.PROJECTION, "shaderpacks/ComplementaryReimagined_r5.8.1.zip.txt")));
+			assertTrue(
+					ClientGenerationInventory
+							.candidatePaths(
+									storage,
+									deferredTarget.flatTarget().list.stream()
+											.filter(item -> item.file.equals("mods/mailbox-deferred.jar"))
+											.findFirst()
+											.orElseThrow(),
+									pending)
+							.contains(storage.objectFile(deferredHash)));
 		}
 		assertTrue(FileIntegrity.matches(storage.activePath("mods/mailbox-old.jar"), oldBytes.length, oldHash));
 		Files.createDirectories(storage.legacyIncomingDirectory());
@@ -99,10 +125,17 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 
 		byte[] latestBytes = bytes("mailbox-latest");
 		String latestHash = store(storage, latestBytes);
-		SelectedModpackTarget latestTarget = nextTarget(storage, deferredTarget, "mods/mailbox-latest.jar", latestHash, latestBytes.length, Instant.parse("2026-01-03T00:00:00Z"));
+		SelectedModpackTarget latestTarget = nextTarget(
+				storage, deferredTarget, "mods/mailbox-latest.jar", latestHash, latestBytes.length,
+				Instant.parse("2026-01-03T00:00:00Z"));
 		String supersedes = UpdateTestFixtures.pendingId(storage);
-		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, projectionPlan(latestTarget, "mods/mailbox-latest.jar", latestBytes), latestTarget, supersedes));
-		assertTrue(FileIntegrity.matches(storage.activePath("mods/mailbox-latest.jar"), latestBytes.length, latestHash));
+		assertInstanceOf(
+				UpdateCommit.Applied.class,
+				commit(
+						storage, projectionPlan(latestTarget, "mods/mailbox-latest.jar", latestBytes), latestTarget,
+						supersedes));
+		assertTrue(
+				FileIntegrity.matches(storage.activePath("mods/mailbox-latest.jar"), latestBytes.length, latestHash));
 		assertFalse(Files.exists(storage.activePath("mods/mailbox-deferred.jar")));
 		assertFalse(Files.exists(storage.legacyIncomingDirectory()));
 		assertFalse(Files.exists(storage.legacyBackupDirectory()));
@@ -114,11 +147,13 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		ClientStorage storage = storage();
 		byte[] bytes = bytes("pending-selection");
 		String hash = store(storage, bytes);
-		ModpackJsons.CompleteModpackContentFields fields = UpdateTestFixtures.fields("mods/pending-selection.jar", "mod", false, hash, bytes.length);
+		ModpackJsons.CompleteModpackContentFields fields = UpdateTestFixtures
+				.fields("mods/pending-selection.jar", "mod", false, hash, bytes.length);
 		fields.modpackId = "def5678";
 		PackDocument record = TestPacks.document(GroupManifestValidator.validate(fields));
 		TestPacks.stageGeneration(storage, record);
-		SelectedModpackTarget target = SelectedModpackTarget.prepare(record, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
+		SelectedModpackTarget target = SelectedModpackTarget
+				.prepare(record, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
 		UpdatePlan plan = projectionPlan(target, "mods/pending-selection.jar", bytes);
 		plan.plannedClientConfig().syncVersions = false;
 		UpdateTransaction transaction = UpdateTestFixtures.createTransaction(storage, plan, target);
@@ -137,23 +172,34 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		ClientStorage storage = storage();
 		byte[] liveBytes = bytes("observed-projection");
 		String liveHash = store(storage, liveBytes);
-		SelectedModpackTarget liveTarget = UpdateTestFixtures.target(storage, "mods/observed.jar", "mod", false, liveHash, liveBytes.length);
-		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, projectionPlan(liveTarget, "mods/observed.jar", liveBytes), liveTarget));
+		SelectedModpackTarget liveTarget = UpdateTestFixtures
+				.target(storage, "mods/observed.jar", "mod", false, liveHash, liveBytes.length);
+		assertInstanceOf(
+				UpdateCommit.Applied.class,
+				commit(storage, projectionPlan(liveTarget, "mods/observed.jar", liveBytes), liveTarget));
 
 		byte[] stagedBytes = bytes("staged-after-observation");
 		String stagedHash = store(storage, stagedBytes);
-		SelectedModpackTarget stagedTarget = nextTarget(storage, liveTarget, "mods/staged.jar", stagedHash, stagedBytes.length, Instant.parse("2026-01-02T00:00:00Z"));
-		UpdateTransaction staged = UpdateTestFixtures.createTransaction(storage, projectionPlan(stagedTarget, "mods/staged.jar", stagedBytes), stagedTarget);
+		SelectedModpackTarget stagedTarget = nextTarget(
+				storage, liveTarget, "mods/staged.jar", stagedHash, stagedBytes.length,
+				Instant.parse("2026-01-02T00:00:00Z"));
+		UpdateTransaction staged = UpdateTestFixtures
+				.createTransaction(storage, projectionPlan(stagedTarget, "mods/staged.jar", stagedBytes), stagedTarget);
 		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
-			ClientGenerationDiff.Result observed = ClientGenerationVerdict.read(storage, liveTarget, new ClientConfigJsons.ClientConfigFieldsV3());
+			ClientGenerationDiff.Result observed = ClientGenerationVerdict
+					.read(storage, liveTarget, new ClientConfigJsons.ClientConfigFieldsV3());
 			assertEquals(liveTarget.packTarget().contentToken(), observed.installed().contentToken);
 			UpdateJournal journal = new UpdateJournal(storage);
 			journal.write(staged);
 			journal.advance(staged, UpdateTransaction.Phase.LIVE_APPLIED);
 			assertEquals(liveTarget.packTarget().contentToken(), observed.installed().contentToken);
-			assertEquals(new UpdatePlan.FileState(liveHash, liveBytes.length, true), observed.files().get(new UpdatePlan.FileKey(Root.PROJECTION, "mods/observed.jar")));
+			assertEquals(
+					new UpdatePlan.FileState(liveHash, liveBytes.length, true),
+					observed.files().get(new UpdatePlan.FileKey(Root.PROJECTION, "mods/observed.jar")));
 			assertNull(observed.files().get(new UpdatePlan.FileKey(Root.PROJECTION, "mods/staged.jar")));
-			assertEquals(stagedTarget.packTarget().contentToken(), PendingUpdateView.observe(storage).installed(liveTarget.flatTarget()).contentToken);
+			assertEquals(
+					stagedTarget.packTarget().contentToken(),
+					PendingUpdateView.observe(storage).installed(liveTarget.flatTarget()).contentToken);
 		}
 	}
 
@@ -166,11 +212,24 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		byte[] localBytes = bytes("local-sodium");
 		Files.write(local, localBytes);
 		String localHash = HashUtils.getHash(local);
-		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/server-sodium.jar", "mod", false, serverHash, serverBytes.length);
-		UpdatePlan plan = UpdatePlanner.plan(new UpdatePlanner.Input(null, target.flatTarget(),
-				Map.of(new UpdatePlan.FileKey(Root.GAME_DIR, "mods/local-sodium.jar"), new UpdatePlan.FileState(localHash, localBytes.length, true)), Set.of(),
-				List.of(new UpdatePlan.ModInfo("mods/server-sodium.jar", serverHash, serverBytes.length, "1.0.0", Set.of("sodium"), Set.of())),
-				List.of(new UpdatePlan.ModInfo("mods/local-sodium.jar", localHash, localBytes.length, "1.0.0", Set.of("sodium"), Set.of())), List.of(), List.of(), null, clientConfig()));
+		SelectedModpackTarget target = UpdateTestFixtures
+				.target(storage, "mods/server-sodium.jar", "mod", false, serverHash, serverBytes.length);
+		UpdatePlan plan = UpdatePlanner.plan(
+				new UpdatePlanner.Input(
+						null, target.flatTarget(),
+						Map.of(
+								new UpdatePlan.FileKey(Root.GAME_DIR, "mods/local-sodium.jar"),
+								new UpdatePlan.FileState(localHash, localBytes.length, true)),
+						Set.of(),
+						List.of(
+								new UpdatePlan.ModInfo(
+										"mods/server-sodium.jar", serverHash, serverBytes.length, "1.0.0",
+										Set.of("sodium"), Set.of())),
+						List.of(
+								new UpdatePlan.ModInfo(
+										"mods/local-sodium.jar", localHash, localBytes.length, "1.0.0",
+										Set.of("sodium"), Set.of())),
+						List.of(), List.of(), null, clientConfig()));
 
 		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, plan, target));
 		assertFalse(Files.exists(local));
@@ -187,10 +246,16 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		byte[] localBytes = bytes("locally-modified");
 		Files.write(local, localBytes);
 		String localHash = HashUtils.getHash(local);
-		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/shared.jar", "mod", false, serverHash, serverBytes.length);
-		UpdatePlan plan = UpdatePlanner.plan(new UpdatePlanner.Input(null, target.flatTarget(),
-				Map.of(new UpdatePlan.FileKey(Root.GAME_DIR, "mods/shared.jar"), new UpdatePlan.FileState(localHash, localBytes.length, true)), Set.of(), List.of(), List.of(), List.of(), List.of(), null,
-				clientConfig(), ExistingMods.archive(Set.of("mods/shared.jar"))));
+		SelectedModpackTarget target = UpdateTestFixtures
+				.target(storage, "mods/shared.jar", "mod", false, serverHash, serverBytes.length);
+		UpdatePlan plan = UpdatePlanner.plan(
+				new UpdatePlanner.Input(
+						null, target.flatTarget(),
+						Map.of(
+								new UpdatePlan.FileKey(Root.GAME_DIR, "mods/shared.jar"),
+								new UpdatePlan.FileState(localHash, localBytes.length, true)),
+						Set.of(), List.of(), List.of(), List.of(), List.of(), null, clientConfig(),
+						ExistingMods.archive(Set.of("mods/shared.jar"))));
 		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, plan, target));
 		assertFalse(Files.exists(local));
 		assertTrue(FileIntegrity.matches(storage.activePath("mods/shared.jar"), serverBytes.length, serverHash));
@@ -204,24 +269,45 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		String keepHash = store(storage, keepBytes);
 		byte[] goneBytes = bytes("removed-pack-file");
 		String goneHash = store(storage, goneBytes);
-		SelectedModpackTarget installed = twoFileTarget(storage, "mods/keep.jar", "mods/gone.jar", keepHash, keepBytes.length, goneHash, goneBytes.length);
-		UpdatePlan installedPlan = UpdateTestFixtures.plan(installed, clientConfig(), List.of(
-				PlanRows.operation(Root.PROJECTION, "mods/gone.jar", OperationType.INSTALL_OBJECT, goneHash, goneBytes.length, null),
-				PlanRows.operation(Root.PROJECTION, "mods/keep.jar", OperationType.INSTALL_OBJECT, keepHash, keepBytes.length, null)),
-				List.of(PlanRows.projected(Root.PROJECTION, "mods/gone.jar", true, goneHash, goneBytes.length),
+		SelectedModpackTarget installed = twoFileTarget(
+				storage, "mods/keep.jar", "mods/gone.jar", keepHash, keepBytes.length, goneHash, goneBytes.length);
+		UpdatePlan installedPlan = UpdateTestFixtures.plan(
+				installed, clientConfig(),
+				List.of(
+						PlanRows.operation(
+								Root.PROJECTION, "mods/gone.jar", OperationType.INSTALL_OBJECT, goneHash,
+								goneBytes.length, null),
+						PlanRows.operation(
+								Root.PROJECTION, "mods/keep.jar", OperationType.INSTALL_OBJECT, keepHash,
+								keepBytes.length, null)),
+				List.of(
+						PlanRows.projected(Root.PROJECTION, "mods/gone.jar", true, goneHash, goneBytes.length),
 						PlanRows.projected(Root.PROJECTION, "mods/keep.jar", true, keepHash, keepBytes.length)));
 		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, installedPlan, installed));
 
-		SelectedModpackTarget next = nextTarget(storage, installed, "mods/keep.jar", keepHash, keepBytes.length, Instant.now());
+		SelectedModpackTarget next = nextTarget(
+				storage, installed, "mods/keep.jar", keepHash, keepBytes.length, Instant.now());
 		UpdatePlan.FileState keepState = new UpdatePlan.FileState(keepHash, keepBytes.length, true);
 		UpdatePlan.FileState goneState = new UpdatePlan.FileState(goneHash, goneBytes.length, true);
-		UpdatePlan first = UpdatePlanner.plan(new UpdatePlanner.Input(installed.flatTarget(), next.flatTarget(),
-				Map.of(new UpdatePlan.FileKey(Root.PROJECTION, "mods/keep.jar"), keepState, new UpdatePlan.FileKey(Root.PROJECTION, "mods/gone.jar"), goneState),
-				Set.of(), List.of(), List.of(), List.of(), List.of(), null, clientConfig(), null));
-		assertTrue(first.files().stream().anyMatch(op -> op.operation() == OperationType.DELETE && op.relativePath().equals("mods/gone.jar")));
+		UpdatePlan first = UpdatePlanner.plan(
+				new UpdatePlanner.Input(
+						installed.flatTarget(), next.flatTarget(),
+						Map.of(
+								new UpdatePlan.FileKey(Root.PROJECTION, "mods/keep.jar"), keepState,
+								new UpdatePlan.FileKey(Root.PROJECTION, "mods/gone.jar"), goneState),
+						Set.of(), List.of(), List.of(), List.of(), List.of(), null, clientConfig(), null));
+		assertTrue(
+				first.files()
+						.stream()
+						.anyMatch(
+								op -> op.operation() == OperationType.DELETE
+										&& op.relativePath().equals("mods/gone.jar")));
 		ImmutableFiles.deleteIfExists(storage.activePath("mods/gone.jar"));
-		UpdatePlan rebuilt = UpdatePlanner.plan(new UpdatePlanner.Input(installed.flatTarget(), next.flatTarget(),
-				Map.of(new UpdatePlan.FileKey(Root.PROJECTION, "mods/keep.jar"), keepState), Set.of(), List.of(), List.of(), List.of(), List.of(), null, clientConfig(), null));
+		UpdatePlan rebuilt = UpdatePlanner.plan(
+				new UpdatePlanner.Input(
+						installed.flatTarget(), next.flatTarget(),
+						Map.of(new UpdatePlan.FileKey(Root.PROJECTION, "mods/keep.jar"), keepState), Set.of(),
+						List.of(), List.of(), List.of(), List.of(), null, clientConfig(), null));
 		assertTrue(first.sameOutcome(rebuilt));
 	}
 
@@ -232,20 +318,33 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		String keepHash = store(storage, keepBytes);
 		byte[] goneBytes = bytes("unlisted-projection");
 		String goneHash = store(storage, goneBytes);
-		SelectedModpackTarget installed = UpdateTestFixtures.target(storage, "mods/keep.jar", "mod", false, keepHash, keepBytes.length);
+		SelectedModpackTarget installed = UpdateTestFixtures
+				.target(storage, "mods/keep.jar", "mod", false, keepHash, keepBytes.length);
 		UpdatePlan installedPlan = projectionPlan(installed, "mods/keep.jar", keepBytes);
 		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, installedPlan, installed));
 
 		Files.write(storage.activePath("mods/gone.jar"), goneBytes);
 		UpdatePlan.FileState keepState = new UpdatePlan.FileState(keepHash, keepBytes.length, true);
 		UpdatePlan.FileState goneState = new UpdatePlan.FileState(goneHash, goneBytes.length, true);
-		UpdatePlan first = UpdatePlanner.plan(new UpdatePlanner.Input(installed.flatTarget(), installed.flatTarget(),
-				Map.of(new UpdatePlan.FileKey(Root.PROJECTION, "mods/keep.jar"), keepState, new UpdatePlan.FileKey(Root.PROJECTION, "mods/gone.jar"), goneState),
-				Set.of(), List.of(), List.of(), List.of(), List.of(), null, clientConfig(), null));
-		assertTrue(first.files().stream().anyMatch(op -> op.operation() == OperationType.DELETE && op.relativePath().equals("mods/gone.jar")));
+		UpdatePlan first = UpdatePlanner.plan(
+				new UpdatePlanner.Input(
+						installed.flatTarget(), installed.flatTarget(),
+						Map.of(
+								new UpdatePlan.FileKey(Root.PROJECTION, "mods/keep.jar"), keepState,
+								new UpdatePlan.FileKey(Root.PROJECTION, "mods/gone.jar"), goneState),
+						Set.of(), List.of(), List.of(), List.of(), List.of(), null, clientConfig(), null));
+		assertTrue(
+				first.files()
+						.stream()
+						.anyMatch(
+								op -> op.operation() == OperationType.DELETE
+										&& op.relativePath().equals("mods/gone.jar")));
 		Files.delete(storage.activePath("mods/gone.jar"));
-		UpdatePlan rebuilt = UpdatePlanner.plan(new UpdatePlanner.Input(installed.flatTarget(), installed.flatTarget(),
-				Map.of(new UpdatePlan.FileKey(Root.PROJECTION, "mods/keep.jar"), keepState), Set.of(), List.of(), List.of(), List.of(), List.of(), null, clientConfig(), null));
+		UpdatePlan rebuilt = UpdatePlanner.plan(
+				new UpdatePlanner.Input(
+						installed.flatTarget(), installed.flatTarget(),
+						Map.of(new UpdatePlan.FileKey(Root.PROJECTION, "mods/keep.jar"), keepState), Set.of(),
+						List.of(), List.of(), List.of(), List.of(), null, clientConfig(), null));
 		assertNotEquals(first.files(), rebuilt.files());
 		assertTrue(first.sameOutcome(rebuilt));
 	}
@@ -255,11 +354,15 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		ClientStorage storage = storage();
 		byte[] bytes = bytes("blocked-object");
 		String hash = store(storage, bytes);
-		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/blocked.jar", "mod", false, hash, bytes.length);
+		SelectedModpackTarget target = UpdateTestFixtures
+				.target(storage, "mods/blocked.jar", "mod", false, hash, bytes.length);
 		Files.writeString(storage.transactionFile(), "active", StandardCharsets.UTF_8);
-		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, projectionPlan(target, "mods/blocked.jar", bytes), target));
+		assertInstanceOf(
+				UpdateCommit.Applied.class, commit(storage, projectionPlan(target, "mods/blocked.jar", bytes), target));
 		try (var leftovers = Files.list(storage.transactionFile().getParent())) {
-			assertTrue(leftovers.anyMatch(path -> path.getFileName().toString().startsWith("update-transaction.json.corrupt-")));
+			assertTrue(
+					leftovers.anyMatch(
+							path -> path.getFileName().toString().startsWith("update-transaction.json.corrupt-")));
 		}
 	}
 
@@ -268,7 +371,8 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		ClientStorage storage = storage();
 		byte[] bytes = bytes("missing-object");
 		String hash = HashUtils.sha1(bytes);
-		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/missing.jar", "mod", false, hash, bytes.length);
+		SelectedModpackTarget target = UpdateTestFixtures
+				.target(storage, "mods/missing.jar", "mod", false, hash, bytes.length);
 		UpdatePlan plan = projectionPlan(target, "mods/missing.jar", bytes);
 		assertThrows(IOException.class, () -> commit(storage, plan, target));
 		assertFalse(Files.exists(storage.transactionFile()));
@@ -281,19 +385,29 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		String baseHash = store(storage, baseBytes);
 		byte[] editedBytes = bytes("player-edit");
 		String editedHash = store(storage, editedBytes);
-		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "config/settings.json", "config", true, baseHash, baseBytes.length);
+		SelectedModpackTarget target = UpdateTestFixtures
+				.target(storage, "config/settings.json", "config", true, baseHash, baseBytes.length);
 		List<FileEdit> operations = List.of(
-				PlanRows.operation(Root.PROJECTION, "config/settings.json", OperationType.INSTALL_OBJECT, baseHash, baseBytes.length, null),
-				PlanRows.operation(Root.OVERLAY, "config/settings.json", OperationType.INSTALL_OBJECT, editedHash, editedBytes.length, null),
-				PlanRows.operation(Root.GAME_DIR, "config/settings.json", OperationType.INSTALL_OBJECT, editedHash, editedBytes.length, null));
+				PlanRows.operation(
+						Root.PROJECTION, "config/settings.json", OperationType.INSTALL_OBJECT, baseHash,
+						baseBytes.length, null),
+				PlanRows.operation(
+						Root.OVERLAY, "config/settings.json", OperationType.INSTALL_OBJECT, editedHash,
+						editedBytes.length, null),
+				PlanRows.operation(
+						Root.GAME_DIR, "config/settings.json", OperationType.INSTALL_OBJECT, editedHash,
+						editedBytes.length, null));
 		List<FileEdit> finalState = List.of(
 				PlanRows.projected(Root.PROJECTION, "config/settings.json", true, baseHash, baseBytes.length),
 				PlanRows.projected(Root.OVERLAY, "config/settings.json", true, editedHash, editedBytes.length),
 				PlanRows.projected(Root.GAME_DIR, "config/settings.json", true, editedHash, editedBytes.length));
 
-		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, UpdateTestFixtures.plan(target, clientConfig(), operations, finalState), target));
+		assertInstanceOf(
+				UpdateCommit.Applied.class,
+				commit(storage, UpdateTestFixtures.plan(target, clientConfig(), operations, finalState), target));
 		Path live = storage.gameDirectory().resolve("config/settings.json");
-		assertEquals(editedHash, storage.readOverlayFiles(target.manifest().modpackId()).get("config/settings.json").sha1);
+		assertEquals(
+				editedHash, storage.readOverlayFiles(target.manifest().modpackId()).get("config/settings.json").sha1);
 		assertFalse(Files.isSameFile(storage.objectFile(editedHash), live));
 		assertArrayEquals(editedBytes, Files.readAllBytes(live));
 		assertTrue(FileIntegrity.matches(storage.activePath("config/settings.json"), baseBytes.length, baseHash));
@@ -309,29 +423,46 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		String baselineHash = store(storage, baselineBytes);
 		String targetHash = store(storage, targetBytes);
 		String restoredPath = "config/pack-a.json";
-		SelectedModpackTarget installed = UpdateTestFixtures.target(storage, restoredPath, "config", false, serverHash, serverBytes.length);
-		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, gamePlan(installed, restoredPath, serverBytes, null), installed));
+		SelectedModpackTarget installed = UpdateTestFixtures
+				.target(storage, restoredPath, "config", false, serverHash, serverBytes.length);
+		assertInstanceOf(
+				UpdateCommit.Applied.class,
+				commit(storage, gamePlan(installed, restoredPath, serverBytes, null), installed));
 		ImmutableFiles.deleteIfExists(storage.objectFile(serverHash));
 
-		Map<String, InstanceTree.TrackedFile> baseline = Map.of(restoredPath, new InstanceTree.TrackedFile(Root.GAME_DIR, "", restoredPath, baselineHash, baselineBytes.length));
-		ModpackJsons.CompleteModpackContentFields targetFields = UpdateTestFixtures.fields("config/pack-b.json", "config", false, targetHash, targetBytes.length);
+		Map<String, InstanceTree.TrackedFile> baseline = Map.of(
+				restoredPath,
+				new InstanceTree.TrackedFile(Root.GAME_DIR, "", restoredPath, baselineHash, baselineBytes.length));
+		ModpackJsons.CompleteModpackContentFields targetFields = UpdateTestFixtures
+				.fields("config/pack-b.json", "config", false, targetHash, targetBytes.length);
 		targetFields.modpackId = "def5678";
 		PackDocument switchedDocument = TestPacks.document(GroupManifestValidator.validate(targetFields));
 		TestPacks.stageGeneration(storage, switchedDocument);
-		SelectedModpackTarget target = SelectedModpackTarget.prepare(switchedDocument, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
+		SelectedModpackTarget target = SelectedModpackTarget
+				.prepare(switchedDocument, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
 		Map<UpdatePlan.FileKey, UpdatePlan.FileState> files = Map.of(
-				new UpdatePlan.FileKey(Root.PROJECTION, restoredPath), new UpdatePlan.FileState(serverHash, serverBytes.length, true),
-				new UpdatePlan.FileKey(Root.GAME_DIR, restoredPath), new UpdatePlan.FileState(serverHash, serverBytes.length, true));
-		UpdatePlanner.SelectionContext selection = new UpdatePlanner.SelectionContext(installed.manifest().modpackId(), installed.flatTarget(), Map.of(), baseline, Set.of(baselineHash), Set.of());
-		UpdatePlan switchPlan = UpdatePlanner.plan(new UpdatePlanner.Input(installed.flatTarget(), target.flatTarget(), files, Set.of(), List.of(), List.of(),
-				List.of(), List.of(), selection, clientConfig()));
+				new UpdatePlan.FileKey(Root.PROJECTION, restoredPath),
+				new UpdatePlan.FileState(serverHash, serverBytes.length, true),
+				new UpdatePlan.FileKey(Root.GAME_DIR, restoredPath),
+				new UpdatePlan.FileState(serverHash, serverBytes.length, true));
+		UpdatePlanner.SelectionContext selection = new UpdatePlanner.SelectionContext(
+				installed.manifest().modpackId(), installed.flatTarget(), Map.of(), baseline, Set.of(baselineHash),
+				Set.of());
+		UpdatePlan switchPlan = UpdatePlanner.plan(
+				new UpdatePlanner.Input(
+						installed.flatTarget(), target.flatTarget(), files, Set.of(), List.of(), List.of(), List.of(),
+						List.of(), selection, clientConfig()));
 
 		FileEdit preserved = PlanRows.preservations(switchPlan).get(0);
 		assertEquals(restoredPath, preserved.relativePath());
 		assertEquals(serverHash, preserved.expectedExistingHash());
 		assertEquals(UpdatePlan.PreservationProof.ACTIVE_LEDGER, preserved.preservation());
-		assertTrue(switchPlan.files().stream().anyMatch(file -> file.root() == Root.GAME_DIR && file.relativePath().equals(restoredPath)
-				&& file.after() != null && baselineHash.equals(file.expectedHash())));
+		assertTrue(
+				switchPlan.files()
+						.stream()
+						.anyMatch(
+								file -> file.root() == Root.GAME_DIR && file.relativePath().equals(restoredPath)
+										&& file.after() != null && baselineHash.equals(file.expectedHash())));
 		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, switchPlan, target));
 		assertArrayEquals(baselineBytes, Files.readAllBytes(storage.gameDirectory().resolve(restoredPath)));
 		assertTrue(FileIntegrity.matches(storage.objectFile(serverHash), serverBytes.length, serverHash));
@@ -342,7 +473,8 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		ClientStorage storage = storage();
 		byte[] bytes = bytes("removable-object");
 		String hash = store(storage, bytes);
-		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/remove.jar", "mod", false, hash, bytes.length);
+		SelectedModpackTarget target = UpdateTestFixtures
+				.target(storage, "mods/remove.jar", "mod", false, hash, bytes.length);
 		UpdatePlan install = projectionPlan(target, "mods/remove.jar", bytes);
 		UpdateCommit commits = commits(storage);
 		commit(storage, install, target);
@@ -356,17 +488,29 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		SelectionIntent expected = target.selection().intent();
 
 		Map<UpdatePlan.FileKey, UpdatePlan.FileState> files = Map.of(
-				new UpdatePlan.FileKey(Root.PROJECTION, "mods/remove.jar"), new UpdatePlan.FileState(hash, bytes.length, true),
-				new UpdatePlan.FileKey(Root.GAME_DIR, "mods/remove.jar"), new UpdatePlan.FileState(hash, bytes.length, true),
-				new UpdatePlan.FileKey(Root.GAME_DIR, ModpackPathPolicy.generatedBundlePath()), new UpdatePlan.FileState(generatedHash, generatedBytes.length, true));
-		UpdatePlan removal = UpdatePlanner.planRemoval(new UpdatePlanner.RemovalInput(target.flatTarget(), Map.of(), files, Set.of(), clientConfig()));
-		assertEquals(List.of(PlanRows.preservation(Root.GAME_DIR, "mods/remove.jar", hash, bytes.length, UpdatePlan.PreservationProof.ACTIVE_LEDGER)), PlanRows.preservations(removal));
-		UpdateTransaction transaction = UpdateTransaction.createRemoval(removal, ClientPlatform.LINUX, expected,
-				storage.overlayDigest(target.manifest().modpackId()), new PlannedAgainst(clientConfig(), target.flatTarget().ownershipLedger));
+				new UpdatePlan.FileKey(Root.PROJECTION, "mods/remove.jar"),
+				new UpdatePlan.FileState(hash, bytes.length, true),
+				new UpdatePlan.FileKey(Root.GAME_DIR, "mods/remove.jar"),
+				new UpdatePlan.FileState(hash, bytes.length, true),
+				new UpdatePlan.FileKey(Root.GAME_DIR, ModpackPathPolicy.generatedBundlePath()),
+				new UpdatePlan.FileState(generatedHash, generatedBytes.length, true));
+		UpdatePlan removal = UpdatePlanner.planRemoval(
+				new UpdatePlanner.RemovalInput(target.flatTarget(), Map.of(), files, Set.of(), clientConfig()));
+		assertEquals(
+				List.of(
+						PlanRows.preservation(
+								Root.GAME_DIR, "mods/remove.jar", hash, bytes.length,
+								UpdatePlan.PreservationProof.ACTIVE_LEDGER)),
+				PlanRows.preservations(removal));
+		UpdateTransaction transaction = UpdateTransaction.createRemoval(
+				removal, ClientPlatform.LINUX, expected, storage.overlayDigest(target.manifest().modpackId()),
+				new PlannedAgainst(clientConfig(), target.flatTarget().ownershipLedger));
 		storage.selections().remove(target.manifest().modpackId());
 		ImmutableFiles.deleteIfExists(storage.objectFile(hash));
 
-		assertInstanceOf(UpdateCommit.Applied.class, commits.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null)));
+		assertInstanceOf(
+				UpdateCommit.Applied.class,
+				commits.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null)));
 		assertFalse(Files.exists(live));
 		assertFalse(Files.exists(generatedLive));
 		assertTrue(FileIntegrity.matches(storage.objectFile(hash), bytes.length, hash));
@@ -381,20 +525,27 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		ClientStorage storage = storage();
 		byte[] removedBytes = bytes("committed-removal");
 		String removedHash = store(storage, removedBytes);
-		SelectedModpackTarget removed = UpdateTestFixtures.target(storage, "mods/committed-removal.jar", "mod", false, removedHash, removedBytes.length);
-		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, projectionPlan(removed, "mods/committed-removal.jar", removedBytes), removed));
+		SelectedModpackTarget removed = UpdateTestFixtures
+				.target(storage, "mods/committed-removal.jar", "mod", false, removedHash, removedBytes.length);
+		assertInstanceOf(
+				UpdateCommit.Applied.class,
+				commit(storage, projectionPlan(removed, "mods/committed-removal.jar", removedBytes), removed));
 		Path live = storage.gameDirectory().resolve("mods/committed-removal.jar");
 		Files.createDirectories(live.getParent());
 		Files.write(live, removedBytes);
 		String removedId = removed.manifest().modpackId();
 		SelectionIntent expected = removed.selection().intent();
 		Map<UpdatePlan.FileKey, UpdatePlan.FileState> files = Map.of(
-				new UpdatePlan.FileKey(Root.PROJECTION, "mods/committed-removal.jar"), new UpdatePlan.FileState(removedHash, removedBytes.length, true),
-				new UpdatePlan.FileKey(Root.GAME_DIR, "mods/committed-removal.jar"), new UpdatePlan.FileState(removedHash, removedBytes.length, true));
-		UpdatePlan removal = UpdatePlanner.planRemoval(new UpdatePlanner.RemovalInput(removed.flatTarget(), Map.of(), files, Set.of(), clientConfig()));
+				new UpdatePlan.FileKey(Root.PROJECTION, "mods/committed-removal.jar"),
+				new UpdatePlan.FileState(removedHash, removedBytes.length, true),
+				new UpdatePlan.FileKey(Root.GAME_DIR, "mods/committed-removal.jar"),
+				new UpdatePlan.FileState(removedHash, removedBytes.length, true));
+		UpdatePlan removal = UpdatePlanner.planRemoval(
+				new UpdatePlanner.RemovalInput(removed.flatTarget(), Map.of(), files, Set.of(), clientConfig()));
 		storage.selections().put(removedId, expected);
 		storage.writeOverlayFile(removedId, "config/removed-state.txt", removedHash, removedBytes.length);
-		UpdateTransaction transaction = UpdateTransaction.createRemoval(removal, ClientPlatform.LINUX, expected, storage.overlayDigest(removedId),
+		UpdateTransaction transaction = UpdateTransaction.createRemoval(
+				removal, ClientPlatform.LINUX, expected, storage.overlayDigest(removedId),
 				new PlannedAgainst(clientConfig(), removed.flatTarget().ownershipLedger));
 		Path connection = storage.connectionFile(removedId);
 		Files.createDirectories(connection.getParent());
@@ -412,20 +563,26 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 			// the committed tail has not run
 		}
 		assertEquals(UpdateTransaction.Phase.COMMITTED, new UpdateJournal(storage).read().phase());
-		assertFalse(storage.readOverlayFiles(removedId).isEmpty(), "the removed pack's state is still there for the tail");
+		assertFalse(
+				storage.readOverlayFiles(removedId).isEmpty(), "the removed pack's state is still there for the tail");
 		assertEquals(expected, storage.selections().get(removedId).orElseThrow());
 		assertTrue(Files.exists(connection));
 
 		byte[] nextBytes = bytes("after-committed-removal");
 		String nextHash = store(storage, nextBytes);
-		ModpackJsons.CompleteModpackContentFields fields = UpdateTestFixtures.fields("mods/after-committed-removal.jar", "mod", false, nextHash, nextBytes.length);
+		ModpackJsons.CompleteModpackContentFields fields = UpdateTestFixtures
+				.fields("mods/after-committed-removal.jar", "mod", false, nextHash, nextBytes.length);
 		fields.modpackId = "def5678";
 		PackDocument document = TestPacks.document(GroupManifestValidator.validate(fields));
 		TestPacks.stageGeneration(storage, document);
-		SelectedModpackTarget next = SelectedModpackTarget.prepare(document, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
-		assertInstanceOf(UpdateCommit.Applied.class, commit(storage, projectionPlan(next, "mods/after-committed-removal.jar", nextBytes), next));
+		SelectedModpackTarget next = SelectedModpackTarget
+				.prepare(document, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
+		assertInstanceOf(
+				UpdateCommit.Applied.class,
+				commit(storage, projectionPlan(next, "mods/after-committed-removal.jar", nextBytes), next));
 
-		assertTrue(storage.readOverlayFiles(removedId).isEmpty(), "the committed removal forgot the pack's overlay state");
+		assertTrue(
+				storage.readOverlayFiles(removedId).isEmpty(), "the committed removal forgot the pack's overlay state");
 		assertTrue(storage.selections().get(removedId).isEmpty(), "the committed removal forgot the pack's selection");
 		assertFalse(Files.exists(connection.getParent()), "the committed removal forgot the pack's connection state");
 	}
@@ -438,23 +595,37 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		byte[] bytes = bytes("deactivated-object");
 		String hash = store(storage, bytes);
 		String managedPath = "config/empty/deactivate.txt";
-		SelectedModpackTarget target = UpdateTestFixtures.target(storage, managedPath, "config", false, hash, bytes.length);
+		SelectedModpackTarget target = UpdateTestFixtures
+				.target(storage, managedPath, "config", false, hash, bytes.length);
 		UpdateCommit commits = commits(storage);
 		commit(storage, projectionPlan(target, managedPath, bytes), target);
 		Path live = storage.gameDirectory().resolve(managedPath);
 		Files.createDirectories(live.getParent());
 		Files.write(live, bytes);
-		Path userFile = Files.writeString(storage.gameDirectory().resolve("config/user.txt"), "user-owned", StandardCharsets.UTF_8);
+		Path userFile = Files
+				.writeString(storage.gameDirectory().resolve("config/user.txt"), "user-owned", StandardCharsets.UTF_8);
 		String overlayHash = store(storage, bytes("player-edit"));
-		storage.writeOverlayFile(target.manifest().modpackId(), "config/options.txt", overlayHash, bytes("player-edit").length);
+		storage.writeOverlayFile(
+				target.manifest().modpackId(), "config/options.txt", overlayHash, bytes("player-edit").length);
 		SelectionIntent expected = target.selection().intent();
 		Map<UpdatePlan.FileKey, UpdatePlan.FileState> files = Map.of(
-				new UpdatePlan.FileKey(Root.PROJECTION, managedPath), new UpdatePlan.FileState(hash, bytes.length, true),
-				new UpdatePlan.FileKey(Root.GAME_DIR, managedPath), new UpdatePlan.FileState(hash, bytes.length, true));
-		UpdatePlan deactivation = UpdatePlanner.planRemoval(new UpdatePlanner.RemovalInput(target.flatTarget(), Map.of(), files, Set.of(), clientConfig()));
+				new UpdatePlan.FileKey(Root.PROJECTION, managedPath),
+				new UpdatePlan.FileState(hash, bytes.length, true), new UpdatePlan.FileKey(Root.GAME_DIR, managedPath),
+				new UpdatePlan.FileState(hash, bytes.length, true));
+		UpdatePlan deactivation = UpdatePlanner.planRemoval(
+				new UpdatePlanner.RemovalInput(target.flatTarget(), Map.of(), files, Set.of(), clientConfig()));
 
-		assertInstanceOf(UpdateCommit.Applied.class, commits.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(UpdateTransaction.createDeactivation(deactivation, ClientPlatform.LINUX,
-				expected, storage.overlayDigest(target.manifest().modpackId()), new PlannedAgainst(clientConfig(), target.flatTarget().ownershipLedger))), null)));
+		assertInstanceOf(
+				UpdateCommit.Applied.class, commits
+						.run(
+								new UpdateCommit.Fresh(
+										() -> UpdateCommit.Built.of(
+												UpdateTransaction.createDeactivation(
+														deactivation, ClientPlatform.LINUX, expected,
+														storage.overlayDigest(target.manifest().modpackId()),
+														new PlannedAgainst(
+																clientConfig(), target.flatTarget().ownershipLedger))),
+										null)));
 		assertFalse(Files.exists(live));
 		assertFalse(Files.exists(live.getParent()));
 		assertTrue(Files.isDirectory(userFile.getParent()));
@@ -462,17 +633,21 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		assertNull(storage.readActiveState());
 		assertTrue(Files.exists(storage.historyJournalFile(target.manifest().modpackId())));
 		assertEquals(expected, storage.selections().get(target.manifest().modpackId()).orElseThrow());
-		assertEquals(overlayHash, storage.readOverlayFiles(target.manifest().modpackId()).get("config/options.txt").sha1);
+		assertEquals(
+				overlayHash, storage.readOverlayFiles(target.manifest().modpackId()).get("config/options.txt").sha1);
 	}
 
 	@Test
 	void treatsAccessDeniedAsARecoverableStorageLockOnlyWhereItMeansOne() {
 		assertTrue(StorageConditions.isLockFailure(new AccessDeniedException("active", "backup", null), true));
 		assertFalse(StorageConditions.isLockFailure(new AccessDeniedException("active", "backup", null), false));
-		FileSystemException german = new FileSystemException("active", null, "Der Prozess kann nicht auf die Datei zugreifen, da sie von einem anderen Prozess verwendet wird");
+		FileSystemException german = new FileSystemException(
+				"active", null,
+				"Der Prozess kann nicht auf die Datei zugreifen, da sie von einem anderen Prozess verwendet wird");
 		assertTrue(StorageConditions.isLockFailure(german, true));
 		assertTrue(StorageConditions.isLockFailure(german, false));
-		assertTrue(StorageConditions.isLockFailure(new FileSystemException("active", null, "プロセスはファイルにアクセスできません"), false));
+		assertTrue(
+				StorageConditions.isLockFailure(new FileSystemException("active", null, "プロセスはファイルにアクセスできません"), false));
 		assertFalse(StorageConditions.isLockFailure(new DirectoryNotEmptyException("dir"), true));
 		assertFalse(StorageConditions.isLockFailure(new NoSuchFileException("missing"), true));
 		assertFalse(StorageConditions.isLockFailure(new FileAlreadyExistsException("exists"), true));
@@ -487,17 +662,23 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		ClientStorage storage = storage();
 		String contentToken = HashUtils.sha1("generation");
 		String selectionDigest = HashUtils.sha1("selection");
-		Path legacy = storage.gameDirectory().resolve(StoragePaths.LEGACY_CLIENT_GENERATED_COPIES_DIR).resolve("abc1234").resolve(contentToken)
+		Path legacy = storage.gameDirectory()
+				.resolve(StoragePaths.LEGACY_CLIENT_GENERATED_COPIES_DIR)
+				.resolve("abc1234")
+				.resolve(contentToken)
 				.resolve(selectionDigest + ".json");
 		Files.createDirectories(legacy.getParent());
-		Files.writeString(legacy, legacyDocument(contentToken, selectionDigest, HashUtils.sha1("nested")), StandardCharsets.UTF_8);
+		Files.writeString(
+				legacy, legacyDocument(contentToken, selectionDigest, HashUtils.sha1("nested")),
+				StandardCharsets.UTF_8);
 		ClientObjectStore.measure(storage);
 		assertTrue(Files.exists(legacy));
 		assertNull(storage.activeBundle());
 	}
 
 	private static String legacyDocument(String contentToken, String selectionDigest, String nestedHash) {
-		return "{\"schemaVersion\":1,\"modpackId\":\"abc1234\",\"contentToken\":\"" + contentToken + "\",\"selectionDigest\":\"" + selectionDigest + "\",\"entries\":[{\"logicalPath\":\"mods/nested.jar\",\"sha1\":\""
-				+ nestedHash + "\",\"size\":1}]}";
+		return "{\"schemaVersion\":1,\"modpackId\":\"abc1234\",\"contentToken\":\"" + contentToken
+				+ "\",\"selectionDigest\":\"" + selectionDigest
+				+ "\",\"entries\":[{\"logicalPath\":\"mods/nested.jar\",\"sha1\":\"" + nestedHash + "\",\"size\":1}]}";
 	}
 }

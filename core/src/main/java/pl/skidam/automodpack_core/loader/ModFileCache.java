@@ -96,15 +96,18 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 	/** Incomplete metadata records and records without cached nested entry paths are rebuilt rather than answered. */
 	@Override
 	protected boolean isCurrent(ModRecord record) {
-		return record.services != null && clientPresenceOf(record.clientPresence) != null && record.environmentFromJarKnown
-				&& (record.id == null || (record.isMod && environmentOf(record.environment) != null && nestedPathsCurrent(record)));
+		return record.services != null && clientPresenceOf(record.clientPresence) != null
+				&& record.environmentFromJarKnown && (record.id == null
+						|| (record.isMod && environmentOf(record.environment) != null && nestedPathsCurrent(record)));
 	}
 
 	private static boolean nestedPathsCurrent(ModRecord record) {
 		if (record.nestedMods == null) return false;
 		for (ModRecord nested : record.nestedMods) {
 			try {
-				if (nested.entryPath == null || !LogicalPath.requireCanonical(nested.entryPath).equals(nested.entryPath) || !nestedPathsCurrent(nested)) return false;
+				if (nested.entryPath == null || !LogicalPath.requireCanonical(nested.entryPath).equals(nested.entryPath)
+						|| !nestedPathsCurrent(nested))
+					return false;
 			} catch (IllegalArgumentException e) {
 				return false;
 			}
@@ -214,8 +217,13 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 			ids = facts.ids();
 			version = facts.version();
 			deps = facts.deps();
-			nestedMods = facts.nestedMods().stream()
-					.map(nested -> new ModRecord(nested.hash(), nested, nested.path() == null ? null : LogicalPath.normalize(nested.path().toString()))).collect(Collectors.toSet());
+			nestedMods = facts.nestedMods()
+					.stream()
+					.map(
+							nested -> new ModRecord(
+									nested.hash(), nested,
+									nested.path() == null ? null : LogicalPath.normalize(nested.path().toString())))
+					.collect(Collectors.toSet());
 			environment = facts.environment().name();
 		}
 
@@ -225,15 +233,19 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 			if (id == null) return JarFacts.absent(isMod, shipped, loaders);
 			Set<String> modIds = ids == null ? Set.of() : ids;
 			Set<String> modDeps = deps == null ? Set.of() : deps;
-			Set<JarFacts> nested = nestedMods == null
-					? Set.of()
-					: nestedMods.stream().map(record -> record.at(record.entryPath == null ? null : Path.of(record.entryPath))).collect(Collectors.toSet());
-			return new JarFacts(true, modIds, hash, version, path, modDeps, nested, id, environmentOf(environment), clientPresenceOf(clientPresence), shipped, loaders);
+			Set<JarFacts> nested = nestedMods == null ? Set.of()
+					: nestedMods.stream()
+							.map(record -> record.at(record.entryPath == null ? null : Path.of(record.entryPath)))
+							.collect(Collectors.toSet());
+			return new JarFacts(
+					true, modIds, hash, version, path, modDeps, nested, id, environmentOf(environment),
+					clientPresenceOf(clientPresence), shipped, loaders);
 		}
 	}
 
 	private static ModEnvironment environmentOf(String name) {
-		for (ModEnvironment environment : ModEnvironment.values()) if (environment.name().equals(name)) return environment;
+		for (ModEnvironment environment : ModEnvironment.values())
+			if (environment.name().equals(name)) return environment;
 		return null;
 	}
 

@@ -86,11 +86,13 @@ class TrustTest {
 		Trust.start();
 		caKeys = NetUtils.generateKeyPair();
 		leafKeys = NetUtils.generateKeyPair();
-		JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(CA_NAME, BigInteger.ONE, Date.from(Instant.now().minusSeconds(3600)), Date.from(Instant.now().plusSeconds(86_400)), CA_NAME,
-				caKeys.getPublic());
+		JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(
+				CA_NAME, BigInteger.ONE, Date.from(Instant.now().minusSeconds(3600)),
+				Date.from(Instant.now().plusSeconds(86_400)), CA_NAME, caKeys.getPublic());
 		builder.addExtension(Extension.basicConstraints, true, new BasicConstraints(true));
 		builder.addExtension(Extension.keyUsage, true, new KeyUsage(KeyUsage.keyCertSign | KeyUsage.cRLSign));
-		ca = new JcaX509CertificateConverter().getCertificate(builder.build(new JcaContentSignerBuilder("SHA256withRSA").build(caKeys.getPrivate())));
+		ca = new JcaX509CertificateConverter()
+				.getCertificate(builder.build(new JcaContentSignerBuilder("SHA256withRSA").build(caKeys.getPrivate())));
 	}
 
 	// Atos TrustedRoot Server-CA 2011, revoked in OneCRL by bug 1312150: https://crt.sh/?id=705899
@@ -166,16 +168,23 @@ class TrustTest {
 		try (var in = new ByteArrayInputStream(ATOS_SERVER_CA_PEM.getBytes(StandardCharsets.US_ASCII))) {
 			certificate = (X509Certificate) CertificateFactory.getInstance("X.509").generateCertificate(in);
 		}
-		OneCrl.Blocklist list = OneCrl.parseMozilla(("{\"data\":[" + ATOS_RECORD + "]}").getBytes(StandardCharsets.UTF_8));
-		String certificateKey = Trust.key(certificate.getIssuerX500Principal().getEncoded(), certificate.getSerialNumber().toByteArray());
-		assertTrue(list.issuerSerial().contains(certificateKey), "the issuer DER and serial encodings must match Mozilla's bytes");
+		OneCrl.Blocklist list = OneCrl
+				.parseMozilla(("{\"data\":[" + ATOS_RECORD + "]}").getBytes(StandardCharsets.UTF_8));
+		String certificateKey = Trust
+				.key(certificate.getIssuerX500Principal().getEncoded(), certificate.getSerialNumber().toByteArray());
+		assertTrue(
+				list.issuerSerial().contains(certificateKey),
+				"the issuer DER and serial encodings must match Mozilla's bytes");
 		assertFalse(Trust.blocks(NetUtils.selfSign(NetUtils.generateKeyPair())));
 	}
 
 	@Test
 	void anEmptyFeedOrOneAtThePageLimitIsUnusable() {
 		String record = "{\"enabled\":true,\"issuerName\":\"QQ==\",\"serialNumber\":\"Qg==\"}";
-		assertNull(OneCrl.parseMozilla(("{\"data\":[" + (record + ",").repeat(9_999) + record + "]}").getBytes(StandardCharsets.UTF_8)));
+		assertNull(
+				OneCrl.parseMozilla(
+						("{\"data\":[" + (record + ",").repeat(9_999) + record + "]}")
+								.getBytes(StandardCharsets.UTF_8)));
 		assertNull(OneCrl.parseMozilla("{\"data\":[]}".getBytes(StandardCharsets.UTF_8)));
 	}
 
@@ -183,13 +192,18 @@ class TrustTest {
 	void theCachedFeedOutlivesTheNetworkAndTheBundledSnapshotLoads(@TempDir Path directory) throws Exception {
 		String record = "{\"enabled\":true,\"issuerName\":\"QQ==\",\"serialNumber\":\"Qg==\"}";
 		byte[] body = ("{\"data\":[" + record + "]}").getBytes(StandardCharsets.UTF_8);
-		String name = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(OneCrl.SOURCE_URL.getBytes(StandardCharsets.UTF_8)));
+		String name = HexFormat.of()
+				.formatHex(
+						MessageDigest.getInstance("SHA-256")
+								.digest(OneCrl.SOURCE_URL.getBytes(StandardCharsets.UTF_8)));
 		Files.write(directory.resolve(name), body);
 		OneCrl.Blocklist cached = OneCrl.cachedFeed(new FetchCache(directory));
 		assertNotNull(cached);
 		assertTrue(cached.issuerSerial().contains(Trust.key(b64("QQ=="), b64("Qg=="))));
 		assertNull(OneCrl.cachedFeed(new FetchCache(directory.resolve("empty"))));
-		assertFalse(OneCrl.loadBundledSnapshot().issuerSerial().isEmpty(), "refresh core/src/main/onecrl/onecrl.json with core/src/main/onecrl/update.py");
+		assertFalse(
+				OneCrl.loadBundledSnapshot().issuerSerial().isEmpty(),
+				"refresh core/src/main/onecrl/onecrl.json with core/src/main/onecrl/update.py");
 	}
 
 	@Test
@@ -199,7 +213,8 @@ class TrustTest {
 		for (WireCodec codec : WireCodec.values()) {
 			ByteArrayOutputStream sink = new ByteArrayOutputStream();
 			try (var out = codec.wrap(sink)) {
-				for (int offset = 0; offset < payload.length; offset += 65536) out.write(payload, offset, Math.min(65536, payload.length - offset));
+				for (int offset = 0; offset < payload.length; offset += 65536)
+					out.write(payload, offset, Math.min(65536, payload.length - offset));
 			}
 			try (var in = codec.unwrap(new ByteArrayInputStream(sink.toByteArray()))) {
 				assertArrayEquals(payload, in.readAllBytes(), codec.wireName() + " round trip");
@@ -252,11 +267,21 @@ class TrustTest {
 		client.outbound().transform(ByteBuffer.wrap(records, 3, records.length - 3), wire, true);
 		wire.flip();
 		assertEquals(records.length, wire.remaining(), "camouflage must add zero framing bytes");
-		assertFalse(Arrays.equals(Arrays.copyOfRange(wire.array(), 0, 5), Arrays.copyOfRange(records, 0, 5)), "the first record header must be masked");
-		assertFalse(Arrays.equals(Arrays.copyOfRange(wire.array(), 10, 15), Arrays.copyOfRange(records, 10, 15)), "the second record header must be masked");
-		assertFalse(Arrays.equals(Arrays.copyOfRange(wire.array(), 0, 5), Arrays.copyOfRange(wire.array(), 10, 15)), "counter masking must differ across consecutive records");
-		assertArrayEquals(Arrays.copyOfRange(records, 5, 10), Arrays.copyOfRange(wire.array(), 5, 10), "the first record payload must stay untouched");
-		assertArrayEquals(Arrays.copyOfRange(records, 15, 20), Arrays.copyOfRange(wire.array(), 15, 20), "the second record payload must stay untouched");
+		assertFalse(
+				Arrays.equals(Arrays.copyOfRange(wire.array(), 0, 5), Arrays.copyOfRange(records, 0, 5)),
+				"the first record header must be masked");
+		assertFalse(
+				Arrays.equals(Arrays.copyOfRange(wire.array(), 10, 15), Arrays.copyOfRange(records, 10, 15)),
+				"the second record header must be masked");
+		assertFalse(
+				Arrays.equals(Arrays.copyOfRange(wire.array(), 0, 5), Arrays.copyOfRange(wire.array(), 10, 15)),
+				"counter masking must differ across consecutive records");
+		assertArrayEquals(
+				Arrays.copyOfRange(records, 5, 10), Arrays.copyOfRange(wire.array(), 5, 10),
+				"the first record payload must stay untouched");
+		assertArrayEquals(
+				Arrays.copyOfRange(records, 15, 20), Arrays.copyOfRange(wire.array(), 15, 20),
+				"the second record payload must stay untouched");
 		byte[] wireBytes = Arrays.copyOfRange(wire.array(), 0, wire.limit());
 		ByteBuffer plain = ByteBuffer.allocate(records.length);
 		server.inbound().transform(ByteBuffer.wrap(wireBytes, 0, 4), plain, false);
@@ -271,24 +296,32 @@ class TrustTest {
 		corruptedWire.flip();
 		byte[] corrupted = Arrays.copyOfRange(corruptedWire.array(), 0, corruptedWire.limit());
 		corrupted[0] ^= 0x40;
-		assertThrows(IOException.class, () -> server.inbound().transform(ByteBuffer.wrap(corrupted), ByteBuffer.allocate(corrupted.length), false));
+		assertThrows(
+				IOException.class, () -> server.inbound()
+						.transform(ByteBuffer.wrap(corrupted), ByteBuffer.allocate(corrupted.length), false));
 		int tooLarge = TlsRecordCamouflage.MAX_RECORD_LENGTH + 1;
 		byte[] oversized = {0x17, 0x03, 0x03, (byte) (tooLarge >>> 8), (byte) tooLarge};
-		assertThrows(IOException.class, () -> client.outbound().transform(ByteBuffer.wrap(oversized), ByteBuffer.allocate(oversized.length), true));
+		assertThrows(
+				IOException.class, () -> client.outbound()
+						.transform(ByteBuffer.wrap(oversized), ByteBuffer.allocate(oversized.length), true));
 	}
 
 	@Test
 	void theEmudhraIntermediatePublicKeyIsDistrusted() throws Exception {
 		X509Certificate certificate = pem(EM_OV_TLS_CA_G3C_PEM);
 		var manager = Trust.trustManager(trusting(certificate));
-		CertificateException thrown = assertThrows(CertificateException.class, () -> manager.checkServerTrusted(new X509Certificate[]{certificate}, "ECDHE_ECDSA"));
+		CertificateException thrown = assertThrows(
+				CertificateException.class,
+				() -> manager.checkServerTrusted(new X509Certificate[]{certificate}, "ECDHE_ECDSA"));
 		assertTrue(thrown.getMessage().contains("OneCRL"));
 	}
 
 	@Test
 	void aGeneratedLeafIsNotDistrusted() throws Exception {
 		X509Certificate certificate = NetUtils.selfSign(NetUtils.generateKeyPair());
-		assertDoesNotThrow(() -> Trust.trustManager(trusting(certificate)).checkServerTrusted(new X509Certificate[]{certificate}, "RSA"));
+		assertDoesNotThrow(
+				() -> Trust.trustManager(trusting(certificate))
+						.checkServerTrusted(new X509Certificate[]{certificate}, "RSA"));
 	}
 
 	@Test
@@ -299,7 +332,9 @@ class TrustTest {
 		manager.checkServerTrusted(new X509Certificate[]{certificate}, "ECDHE_ECDSA");
 		CertificateException failure = manager.getDeferredFailure(null);
 		assertNotNull(failure, "the CA-covering-origin step must see a failure, not a clean vouch");
-		assertTrue(failure.getMessage().contains("OneCRL"), "the failure must be the OneCRL rejection, not an unrelated PKIX failure");
+		assertTrue(
+				failure.getMessage().contains("OneCRL"),
+				"the failure must be the OneCRL rejection, not an unrelated PKIX failure");
 	}
 
 	@Test
@@ -307,15 +342,22 @@ class TrustTest {
 		X509Certificate certificate = pem(EM_OV_TLS_CA_G3C_PEM);
 		var trust = new CustomizableTrustManager.SessionTrust("origin.example:25565", null);
 		var manager = new CustomizableTrustManager(trust, null, trusting(certificate));
-		try (SSLSocket socket = (SSLSocket) CandidateTrustValidation.newSslContext(manager).getSocketFactory().createSocket()) {
+		try (SSLSocket socket = (SSLSocket) CandidateTrustValidation.newSslContext(manager)
+				.getSocketFactory()
+				.createSocket()) {
 			manager.checkServerTrusted(new X509Certificate[]{certificate}, "ECDHE_ECDSA", socket);
 			AtomicBoolean prompted = new AtomicBoolean();
-			var candidate = new CandidateTrustValidation.Candidate(socket, manager, trust, "origin.example", "origin.example", cert -> {
-				prompted.set(true);
-				return CompletableFuture.completedFuture(true);
-			});
-			ExecutionException thrown = assertThrows(ExecutionException.class, () -> CandidateTrustValidation.validate(candidate).get(10, TimeUnit.SECONDS));
-			assertTrue(thrown.getCause() instanceof CertificateRejectedException rejected && rejected.reason() == CertificateRejectedException.Reason.CA_REVOCATION,
+			var candidate = new CandidateTrustValidation.Candidate(
+					socket, manager, trust, "origin.example", "origin.example", cert -> {
+						prompted.set(true);
+						return CompletableFuture.completedFuture(true);
+					});
+			ExecutionException thrown = assertThrows(
+					ExecutionException.class,
+					() -> CandidateTrustValidation.validate(candidate).get(10, TimeUnit.SECONDS));
+			assertTrue(
+					thrown.getCause() instanceof CertificateRejectedException rejected
+							&& rejected.reason() == CertificateRejectedException.Reason.CA_REVOCATION,
 					() -> "Expected CA_REVOCATION, got: " + thrown.getCause());
 			assertFalse(prompted.get(), "OneCRL block must be terminal and never ask the player");
 		}
@@ -330,14 +372,20 @@ class TrustTest {
 			X500Name rootName = listed ? blocked.issuer() : new X500Name("CN=Clean Root");
 			X509Certificate root = certificate(rootName, BigInteger.ONE, rootName, rootKeys, rootKeys, true);
 			X500Name intermediateName = new X500Name("CN=Trust Store Intermediate");
-			X509Certificate intermediate = certificate(rootName, listed ? blocked.serial() : BigInteger.TWO, intermediateName, intermediateKeys, rootKeys, true);
-			X509Certificate leaf = certificate(intermediateName, BigInteger.TEN, new X500Name("CN=leaf.example"), NetUtils.generateKeyPair(), intermediateKeys, false);
+			X509Certificate intermediate = certificate(
+					rootName, listed ? blocked.serial() : BigInteger.TWO, intermediateName, intermediateKeys, rootKeys,
+					true);
+			X509Certificate leaf = certificate(
+					intermediateName, BigInteger.TEN, new X500Name("CN=leaf.example"), NetUtils.generateKeyPair(),
+					intermediateKeys, false);
 			assertEquals(listed, Trust.blocks(intermediate));
 			KeyStore store = trusting(root);
 			store.setCertificateEntry("intermediate", intermediate);
 			var manager = Trust.trustManager(store);
 			if (listed) {
-				CertificateException thrown = assertThrows(CertificateException.class, () -> manager.checkServerTrusted(new X509Certificate[]{leaf}, "RSA"));
+				CertificateException thrown = assertThrows(
+						CertificateException.class,
+						() -> manager.checkServerTrusted(new X509Certificate[]{leaf}, "RSA"));
 				assertTrue(thrown.getMessage().contains("OneCRL"), thrown::toString);
 			} else {
 				assertDoesNotThrow(() -> manager.checkServerTrusted(new X509Certificate[]{leaf}, "RSA"));
@@ -353,19 +401,33 @@ class TrustTest {
 		KeyPair intermediateKeys = NetUtils.generateKeyPair();
 		X500Name cleanRootName = new X500Name("CN=Clean Root");
 		X500Name intermediateName = new X500Name("CN=Cross-Signed Intermediate");
-		X509Certificate cleanRoot = certificate(cleanRootName, BigInteger.ONE, cleanRootName, cleanRootKeys, cleanRootKeys, true);
-		X509Certificate blockedRoot = certificate(blocked.issuer(), BigInteger.ONE, blocked.issuer(), blockedRootKeys, blockedRootKeys, true);
-		X509Certificate cleanIntermediate = certificate(cleanRootName, BigInteger.TWO, intermediateName, intermediateKeys, cleanRootKeys, true);
-		X509Certificate crossCertificate = certificate(blocked.issuer(), blocked.serial(), intermediateName, intermediateKeys, blockedRootKeys, true);
-		X509Certificate leaf = certificate(intermediateName, BigInteger.TEN, new X500Name("CN=leaf.example"), NetUtils.generateKeyPair(), intermediateKeys, false);
+		X509Certificate cleanRoot = certificate(
+				cleanRootName, BigInteger.ONE, cleanRootName, cleanRootKeys, cleanRootKeys, true);
+		X509Certificate blockedRoot = certificate(
+				blocked.issuer(), BigInteger.ONE, blocked.issuer(), blockedRootKeys, blockedRootKeys, true);
+		X509Certificate cleanIntermediate = certificate(
+				cleanRootName, BigInteger.TWO, intermediateName, intermediateKeys, cleanRootKeys, true);
+		X509Certificate crossCertificate = certificate(
+				blocked.issuer(), blocked.serial(), intermediateName, intermediateKeys, blockedRootKeys, true);
+		X509Certificate leaf = certificate(
+				intermediateName, BigInteger.TEN, new X500Name("CN=leaf.example"), NetUtils.generateKeyPair(),
+				intermediateKeys, false);
 		assertTrue(Trust.blocks(crossCertificate));
-		for (X509Certificate clean : List.of(cleanRoot, blockedRoot, cleanIntermediate, leaf)) assertFalse(Trust.blocks(clean));
+		for (X509Certificate clean : List.of(cleanRoot, blockedRoot, cleanIntermediate, leaf))
+			assertFalse(Trust.blocks(clean));
 		KeyStore both = trusting(cleanRoot);
 		both.setCertificateEntry("blocked-root", blockedRoot);
-		assertDoesNotThrow(() -> Trust.trustManager(both).checkServerTrusted(new X509Certificate[]{leaf, crossCertificate, cleanIntermediate}, "RSA"), "a clean path exists");
-		assertDoesNotThrow(() -> Trust.trustManager(trusting(cleanRoot)).checkServerTrusted(new X509Certificate[]{leaf, cleanIntermediate, crossCertificate}, "RSA"),
+		assertDoesNotThrow(
+				() -> Trust.trustManager(both)
+						.checkServerTrusted(new X509Certificate[]{leaf, crossCertificate, cleanIntermediate}, "RSA"),
+				"a clean path exists");
+		assertDoesNotThrow(
+				() -> Trust.trustManager(trusting(cleanRoot))
+						.checkServerTrusted(new X509Certificate[]{leaf, cleanIntermediate, crossCertificate}, "RSA"),
 				"a presented certificate no path uses is not judged");
-		CertificateException thrown = assertThrows(CertificateException.class, () -> Trust.trustManager(trusting(blockedRoot)).checkServerTrusted(new X509Certificate[]{leaf, crossCertificate}, "RSA"));
+		CertificateException thrown = assertThrows(
+				CertificateException.class, () -> Trust.trustManager(trusting(blockedRoot))
+						.checkServerTrusted(new X509Certificate[]{leaf, crossCertificate}, "RSA"));
 		assertTrue(thrown.getMessage().contains("OneCRL"), thrown::toString);
 	}
 
@@ -375,20 +437,27 @@ class TrustTest {
 		KeyPair rootKeys = NetUtils.generateKeyPair();
 		X500Name rootName = new X500Name("CN=Clean Root");
 		X509Certificate root = certificate(rootName, BigInteger.ONE, rootName, rootKeys, rootKeys, true);
-		X509Certificate blockedRoot = certificate(blocked.issuer(), BigInteger.ONE, blocked.issuer(), rootKeys, rootKeys, true);
+		X509Certificate blockedRoot = certificate(
+				blocked.issuer(), BigInteger.ONE, blocked.issuer(), rootKeys, rootKeys, true);
 		DeepChain deep = deepChain(rootName, rootKeys);
 		List<X509Certificate> chain = deep.certificates();
-		X509Certificate unusedCrossRoot = certificate(blocked.issuer(), blocked.serial(), rootName, rootKeys, rootKeys, true);
-		X509Certificate blockedTop = certificate(blocked.issuer(), blocked.serial(), new X500Name("CN=Intermediate 1"), deep.topKeys(), rootKeys, true);
+		X509Certificate unusedCrossRoot = certificate(
+				blocked.issuer(), blocked.serial(), rootName, rootKeys, rootKeys, true);
+		X509Certificate blockedTop = certificate(
+				blocked.issuer(), blocked.serial(), new X500Name("CN=Intermediate 1"), deep.topKeys(), rootKeys, true);
 		assertTrue(Trust.blocks(unusedCrossRoot));
 		for (X509Certificate clean : chain) assertFalse(Trust.blocks(clean));
 		List<X509Certificate> withUnused = new ArrayList<>(chain);
 		withUnused.add(unusedCrossRoot);
-		assertDoesNotThrow(() -> Trust.trustManager(trusting(root)).checkServerTrusted(withUnused.toArray(X509Certificate[]::new), "RSA"), "the cross-root is never used");
+		assertDoesNotThrow(
+				() -> Trust.trustManager(trusting(root))
+						.checkServerTrusted(withUnused.toArray(X509Certificate[]::new), "RSA"),
+				"the cross-root is never used");
 		List<X509Certificate> throughBlocked = new ArrayList<>(chain);
 		throughBlocked.set(chain.size() - 1, blockedTop);
-		CertificateException thrown = assertThrows(CertificateException.class,
-				() -> Trust.trustManager(trusting(blockedRoot)).checkServerTrusted(throughBlocked.toArray(X509Certificate[]::new), "RSA"));
+		CertificateException thrown = assertThrows(
+				CertificateException.class, () -> Trust.trustManager(trusting(blockedRoot))
+						.checkServerTrusted(throughBlocked.toArray(X509Certificate[]::new), "RSA"));
 		assertTrue(thrown.getMessage().contains("OneCRL"), thrown::toString);
 	}
 
@@ -397,12 +466,17 @@ class TrustTest {
 		Blocked blocked = blockedEntry();
 		KeyPair padKeys = NetUtils.generateKeyPair();
 		X500Name padName = new X500Name("CN=Padding");
-		X509Certificate blockedAnchor = certificate(blocked.issuer(), blocked.serial(), padName, padKeys, NetUtils.generateKeyPair(), true);
+		X509Certificate blockedAnchor = certificate(
+				blocked.issuer(), blocked.serial(), padName, padKeys, NetUtils.generateKeyPair(), true);
 		List<X509Certificate> padded = new ArrayList<>(deepChain(padName, padKeys).certificates());
-		for (int pad = 0; pad < 12; pad++) padded.add(certificate(padName, BigInteger.valueOf(100 + pad), padName, padKeys, padKeys, true));
+		for (int pad = 0; pad < 12; pad++)
+			padded.add(certificate(padName, BigInteger.valueOf(100 + pad), padName, padKeys, padKeys, true));
 		assertTrue(Trust.blocks(blockedAnchor));
-		CertificateException thrown = assertTimeoutPreemptively(Duration.ofSeconds(20),
-				() -> assertThrows(CertificateException.class, () -> Trust.trustManager(trusting(blockedAnchor)).checkServerTrusted(padded.toArray(X509Certificate[]::new), "RSA")));
+		CertificateException thrown = assertTimeoutPreemptively(
+				Duration.ofSeconds(20),
+				() -> assertThrows(
+						CertificateException.class, () -> Trust.trustManager(trusting(blockedAnchor))
+								.checkServerTrusted(padded.toArray(X509Certificate[]::new), "RSA")));
 		assertTrue(thrown.getMessage().contains("OneCRL"), thrown::toString);
 	}
 
@@ -431,16 +505,30 @@ class TrustTest {
 			String issuerHex = key.substring(0, key.indexOf('|'));
 			BigInteger serial = new BigInteger(hex.parseHex(key.substring(key.indexOf('|') + 1)));
 			// The tests build clean certificates with serial 1 under this issuer, so it must not be blocked too.
-			return serial.compareTo(BigInteger.ONE) > 0 && !serial.equals(BigInteger.TWO) && !serial.equals(BigInteger.TEN) && !entries.contains(issuerHex + "|01");
-		}).map(key -> new Blocked(X500Name.getInstance(hex.parseHex(key.substring(0, key.indexOf('|')))), new BigInteger(hex.parseHex(key.substring(key.indexOf('|') + 1)))))
-				.findFirst().orElseThrow();
+			return serial.compareTo(BigInteger.ONE) > 0 && !serial.equals(BigInteger.TWO)
+					&& !serial.equals(BigInteger.TEN) && !entries.contains(issuerHex + "|01");
+		})
+				.map(
+						key -> new Blocked(
+								X500Name.getInstance(hex.parseHex(key.substring(0, key.indexOf('|')))),
+								new BigInteger(hex.parseHex(key.substring(key.indexOf('|') + 1)))))
+				.findFirst()
+				.orElseThrow();
 	}
 
-	private static X509Certificate certificate(X500Name issuer, BigInteger serial, X500Name subject, KeyPair subjectKeys, KeyPair issuerKeys, boolean ca) throws Exception {
-		JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(issuer, serial, Date.from(Instant.now().minusSeconds(3600)), Date.from(Instant.now().plusSeconds(86_400)), subject,
-				subjectKeys.getPublic());
+	private static X509Certificate certificate(
+			X500Name issuer,
+			BigInteger serial,
+			X500Name subject,
+			KeyPair subjectKeys,
+			KeyPair issuerKeys,
+			boolean ca) throws Exception {
+		JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(
+				issuer, serial, Date.from(Instant.now().minusSeconds(3600)),
+				Date.from(Instant.now().plusSeconds(86_400)), subject, subjectKeys.getPublic());
 		if (ca) builder.addExtension(Extension.basicConstraints, true, new BasicConstraints(true));
-		return new JcaX509CertificateConverter().getCertificate(builder.build(new JcaContentSignerBuilder("SHA256withRSA").build(issuerKeys.getPrivate())));
+		return new JcaX509CertificateConverter().getCertificate(
+				builder.build(new JcaContentSignerBuilder("SHA256withRSA").build(issuerKeys.getPrivate())));
 	}
 
 	private static KeyStore trusting(X509Certificate certificate) throws Exception {
@@ -489,7 +577,8 @@ class TrustTest {
 			if (answer == null || answer.body() == null) {
 				exchange.sendResponseHeaders(404, -1);
 			} else {
-				if (answer.encoding() != null) exchange.getResponseHeaders().set("Content-Encoding", answer.encoding().wireName());
+				if (answer.encoding() != null)
+					exchange.getResponseHeaders().set("Content-Encoding", answer.encoding().wireName());
 				exchange.sendResponseHeaders(200, answer.body().length);
 				try (OutputStream out = exchange.getResponseBody()) {
 					out.write(answer.body());
@@ -517,30 +606,49 @@ class TrustTest {
 	@Test
 	void aLeafWithoutAnHttpDistributionPointHasNothingToCheck() throws Exception {
 		X509Certificate leaf = leaf(null);
-		assertEquals(Status.GOOD, LeafRevocation.check(leaf, new X509Certificate[]{leaf, ca}, new FetchCache(null), DEADLINE).get(10, TimeUnit.SECONDS));
+		assertEquals(
+				Status.GOOD, LeafRevocation.check(leaf, new X509Certificate[]{leaf, ca}, new FetchCache(null), DEADLINE)
+						.get(10, TimeUnit.SECONDS));
 	}
 
 	@Test
 	void theHttpUriIsFoundPastOtherDistributionPointFieldsAndGeneralNames() throws Exception {
-		DistributionPoint noName = new DistributionPoint(null, null, new GeneralNames(new GeneralName(GeneralName.dNSName, "ca.example")));
-		GeneralNames names = new GeneralNames(new GeneralName[]{new GeneralName(GeneralName.dNSName, "crl.example"), new GeneralName(GeneralName.uniformResourceIdentifier, "HTTP://crl.example/ca.crl")});
-		DistributionPoint withFields = new DistributionPoint(new DistributionPointName(names), new ReasonFlags(ReasonFlags.keyCompromise), new GeneralNames(new GeneralName(GeneralName.dNSName, "ca.example")));
-		assertEquals("http://crl.example/ca.crl", LeafRevocation.httpCrlUrl(leafWithDistributionPoints(new CRLDistPoint(new DistributionPoint[]{noName, withFields}))));
+		DistributionPoint noName = new DistributionPoint(
+				null, null, new GeneralNames(new GeneralName(GeneralName.dNSName, "ca.example")));
+		GeneralNames names = new GeneralNames(
+				new GeneralName[]{new GeneralName(GeneralName.dNSName, "crl.example"),
+						new GeneralName(GeneralName.uniformResourceIdentifier, "HTTP://crl.example/ca.crl")});
+		DistributionPoint withFields = new DistributionPoint(
+				new DistributionPointName(names), new ReasonFlags(ReasonFlags.keyCompromise),
+				new GeneralNames(new GeneralName(GeneralName.dNSName, "ca.example")));
+		assertEquals(
+				"http://crl.example/ca.crl", LeafRevocation.httpCrlUrl(
+						leafWithDistributionPoints(new CRLDistPoint(new DistributionPoint[]{noName, withFields}))));
 	}
 
 	@Test
 	void aDistributionPointThatPublishesNoHttpCrlIsTrustedWithoutAFetch() throws Exception {
-		GeneralNames names = new GeneralNames(new GeneralName(GeneralName.uniformResourceIdentifier, "https://crl.example/ca.crl"));
-		X509Certificate leaf = leafWithDistributionPoints(new CRLDistPoint(new DistributionPoint[]{new DistributionPoint(new DistributionPointName(names), null, null)}));
+		GeneralNames names = new GeneralNames(
+				new GeneralName(GeneralName.uniformResourceIdentifier, "https://crl.example/ca.crl"));
+		X509Certificate leaf = leafWithDistributionPoints(
+				new CRLDistPoint(
+						new DistributionPoint[]{new DistributionPoint(new DistributionPointName(names), null, null)}));
 		assertNull(LeafRevocation.httpCrlUrl(leaf));
-		assertEquals(Status.GOOD, LeafRevocation.check(leaf, new X509Certificate[]{leaf, ca}, new FetchCache(null), DEADLINE).get(10, TimeUnit.SECONDS));
+		assertEquals(
+				Status.GOOD, LeafRevocation.check(leaf, new X509Certificate[]{leaf, ca}, new FetchCache(null), DEADLINE)
+						.get(10, TimeUnit.SECONDS));
 	}
 
 	@Test
 	void anUnreadableDistributionPointIsNeverAGoodVerdict() throws Exception {
 		X509Certificate leaf = leafWithDistributionPoints(new DEROctetString(new byte[]{1, 2, 3}));
-		assertThrows(IOException.class, () -> LeafRevocation.httpCrlUrl(leaf), "the extension is not the SEQUENCE a CRLDistPoint is");
-		assertEquals(Status.UNKNOWN, LeafRevocation.check(leaf, new X509Certificate[]{leaf, ca}, new FetchCache(null), DEADLINE).get(10, TimeUnit.SECONDS));
+		assertThrows(
+				IOException.class, () -> LeafRevocation.httpCrlUrl(leaf),
+				"the extension is not the SEQUENCE a CRLDistPoint is");
+		assertEquals(
+				Status.UNKNOWN,
+				LeafRevocation.check(leaf, new X509Certificate[]{leaf, ca}, new FetchCache(null), DEADLINE)
+						.get(10, TimeUnit.SECONDS));
 	}
 
 	@Test
@@ -569,20 +677,27 @@ class TrustTest {
 	void theRealHttpsVariantFailingLeavesHttpToDecide() throws Exception {
 		X509Certificate leaf = leaf(HTTP);
 		serve(HTTP, crl(caKeys, Instant.now().plusSeconds(3600), null));
-		assertFast(Status.GOOD, () -> LeafRevocation.check(leaf, new X509Certificate[]{leaf, ca}, new FetchCache(null), DEADLINE).get(10, TimeUnit.SECONDS));
+		assertFast(
+				Status.GOOD,
+				() -> LeafRevocation.check(leaf, new X509Certificate[]{leaf, ca}, new FetchCache(null), DEADLINE)
+						.get(10, TimeUnit.SECONDS));
 	}
 
 	@Test
 	void aFastBadAnswerNeverBeatsASlowerValidOne() throws Exception {
 		X509Certificate leaf = leaf(HTTP);
 		byte[] revoking = crl(caKeys, Instant.now().plusSeconds(3600), null, leaf.getSerialNumber());
-		List<Served> bad = List.of(new Served(crl(NetUtils.generateKeyPair(), Instant.now().plusSeconds(3600), null), 0, null), new Served("not a CRL".getBytes(StandardCharsets.UTF_8), 0, null),
+		List<Served> bad = List.of(
+				new Served(crl(NetUtils.generateKeyPair(), Instant.now().plusSeconds(3600), null), 0, null),
+				new Served("not a CRL".getBytes(StandardCharsets.UTF_8), 0, null),
 				new Served(bomb(), 0, WireCodec.GZIP));
 		for (Served fast : bad) {
 			for (String[] sides : new String[][]{{HTTP, TLS}, {TLS, HTTP}}) {
 				served.put(sides[0], fast);
 				served.put(sides[1], new Served(revoking, 100, null));
-				assertEquals(Status.REVOKED, check(leaf, new FetchCache(null)), "a bad answer on " + sides[0] + " lost to the valid one");
+				assertEquals(
+						Status.REVOKED, check(leaf, new FetchCache(null)),
+						"a bad answer on " + sides[0] + " lost to the valid one");
 			}
 		}
 	}
@@ -600,13 +715,16 @@ class TrustTest {
 		served.put(HTTP, new Served(null, 3_000, null));
 		served.put(TLS, new Served(null, 3_000, null));
 		assertEquals(Status.REVOKED, check(leaf, cache, Duration.ofMillis(500)), "both sources hang past the deadline");
-		assertEquals(Status.UNKNOWN, check(leaf, new FetchCache(null), Duration.ofMillis(500)), "no copy and no answer");
+		assertEquals(
+				Status.UNKNOWN, check(leaf, new FetchCache(null), Duration.ofMillis(500)), "no copy and no answer");
 		byte[] expired = crl(caKeys, Instant.now().minusSeconds(3600), null, leaf.getSerialNumber());
 		serve(HTTP, expired);
 		serve(TLS, expired);
 		assertEquals(Status.REVOKED, check(leaf, new FetchCache(null)), "a revocation outlives the CRL that lists it");
 		X509Certificate unlisted = leaf(HTTP);
-		assertEquals(Status.UNKNOWN, check(unlisted, new FetchCache(null)), "an expired CRL still decides nothing about a leaf it does not list");
+		assertEquals(
+				Status.UNKNOWN, check(unlisted, new FetchCache(null)),
+				"an expired CRL still decides nothing about a leaf it does not list");
 	}
 
 	@Test
@@ -647,7 +765,9 @@ class TrustTest {
 		age(directory);
 		serve(HTTP, crl(caKeys, issued.minusSeconds(3600), BigInteger.valueOf(6), next, null));
 		serve(TLS, crl(caKeys, issued, BigInteger.valueOf(4), next, null));
-		assertEquals(Status.REVOKED, check(leaf, cache), "an earlier thisUpdate and a lower CRL number both lose to the cached copy");
+		assertEquals(
+				Status.REVOKED, check(leaf, cache),
+				"an earlier thisUpdate and a lower CRL number both lose to the cached copy");
 		serve(TLS, crl(caKeys, issued.plusSeconds(300), BigInteger.valueOf(6), next, null));
 		assertEquals(Status.REVOKED, check(leaf, cache), "a newer CRL that omits the entry cannot un-revoke the leaf");
 		Path rollbackDirectory = directory.resolve("rollback");
@@ -657,9 +777,12 @@ class TrustTest {
 		serve(HTTP, crl(caKeys, Instant.now(), BigInteger.valueOf(9), next, null));
 		assertEquals(Status.GOOD, check(unlisted, rollback));
 		age(rollbackDirectory);
-		serve(HTTP, crl(caKeys, issued.minusSeconds(3600), BigInteger.valueOf(8), next, null, unlisted.getSerialNumber()));
+		serve(
+				HTTP,
+				crl(caKeys, issued.minusSeconds(3600), BigInteger.valueOf(8), next, null, unlisted.getSerialNumber()));
 		serve(TLS, crl(caKeys, issued, BigInteger.valueOf(7), next, null));
-		assertEquals(Status.GOOD, check(unlisted, rollback), "an older revoking CRL never wins over the cached newer one");
+		assertEquals(
+				Status.GOOD, check(unlisted, rollback), "an older revoking CRL never wins over the cached newer one");
 	}
 
 	@Test
@@ -676,7 +799,9 @@ class TrustTest {
 	@Test
 	void anIssuerMissingFromThePresentedChainIsUnknown() throws Exception {
 		X509Certificate leaf = leafWithCrlUrl(closedPortCrlUrl());
-		assertEquals(Status.UNKNOWN, LeafRevocation.check(leaf, new X509Certificate[]{leaf}, new FetchCache(null), DEADLINE).get(10, TimeUnit.SECONDS));
+		assertEquals(
+				Status.UNKNOWN, LeafRevocation.check(leaf, new X509Certificate[]{leaf}, new FetchCache(null), DEADLINE)
+						.get(10, TimeUnit.SECONDS));
 	}
 
 	@Test
@@ -697,7 +822,9 @@ class TrustTest {
 		ladder(leaf, asked);
 		assertFalse(asked.get(), "a good leaf trusts silently");
 		ladder(leafWithCrlUrl(closedPortCrlUrl()), asked);
-		assertTrue(asked.get(), "an unreachable CRL never trusts silently; the record step finds no policy for an IP origin and the player decides");
+		assertTrue(
+				asked.get(),
+				"an unreachable CRL never trusts silently; the record step finds no policy for an IP origin and the player decides");
 	}
 
 	@Test
@@ -705,8 +832,10 @@ class TrustTest {
 		X509Certificate ipv4 = withSans(new GeneralName(GeneralName.iPAddress, "1.2.3.4"));
 		X509Certificate ipv6 = withSans(new GeneralName(GeneralName.iPAddress, "2001:db8::1"));
 		for (String host : List.of("cafe.de", "dead.ee", "beef.ca", "facade.ac")) {
-			assertFalse(CandidateTrustValidation.leafCoversOrigin(ipv4, host), host + " must not parse as an IPv4 literal");
-			assertFalse(CandidateTrustValidation.leafCoversOrigin(ipv6, host), host + " must not parse as an IPv6 literal");
+			assertFalse(
+					CandidateTrustValidation.leafCoversOrigin(ipv4, host), host + " must not parse as an IPv4 literal");
+			assertFalse(
+					CandidateTrustValidation.leafCoversOrigin(ipv6, host), host + " must not parse as an IPv6 literal");
 		}
 	}
 
@@ -719,9 +848,13 @@ class TrustTest {
 		assertTrue(CandidateTrustValidation.leafCoversOrigin(compressed, "0:0:0:0:0:0:0:1"));
 		assertTrue(CandidateTrustValidation.leafCoversOrigin(compressed, "[::1]"));
 
-		X509Certificate expanded = withSans(new GeneralName(GeneralName.iPAddress, "2001:0db8:0000:0000:0000:0000:0000:0001"));
+		X509Certificate expanded = withSans(
+				new GeneralName(GeneralName.iPAddress, "2001:0db8:0000:0000:0000:0000:0000:0001"));
 		assertTrue(CandidateTrustValidation.leafCoversOrigin(expanded, "2001:db8::1"));
-		assertTrue(CandidateTrustValidation.leafCoversOrigin(withSans(new GeneralName(GeneralName.iPAddress, "2001:db8::1")), "2001:0db8:0000:0000:0000:0000:0000:0001"));
+		assertTrue(
+				CandidateTrustValidation.leafCoversOrigin(
+						withSans(new GeneralName(GeneralName.iPAddress, "2001:db8::1")),
+						"2001:0db8:0000:0000:0000:0000:0000:0001"));
 	}
 
 	@Test
@@ -742,8 +875,11 @@ class TrustTest {
 		return check(leaf, cache, deadline, () -> {});
 	}
 
-	private Status check(X509Certificate leaf, FetchCache cache, Duration deadline, Runnable onRevoked) throws Exception {
-		return LeafRevocation.check(leaf, new X509Certificate[]{leaf, ca}, List.of(url(HTTP), url(TLS)), cache, deadline, onRevoked).get(10, TimeUnit.SECONDS);
+	private Status check(X509Certificate leaf, FetchCache cache, Duration deadline, Runnable onRevoked)
+			throws Exception {
+		return LeafRevocation
+				.check(leaf, new X509Certificate[]{leaf, ca}, List.of(url(HTTP), url(TLS)), cache, deadline, onRevoked)
+				.get(10, TimeUnit.SECONDS);
 	}
 
 	private interface Check {
@@ -767,7 +903,9 @@ class TrustTest {
 
 	private static void age(Path directory) throws IOException {
 		try (var files = Files.list(directory)) {
-			for (Path file : files.toList()) Files.setLastModifiedTime(file, FileTime.from(Instant.now().minus(FetchCache.MAX_AGE).minusSeconds(60)));
+			for (Path file : files.toList())
+				Files.setLastModifiedTime(
+						file, FileTime.from(Instant.now().minus(FetchCache.MAX_AGE).minusSeconds(60)));
 		}
 	}
 
@@ -783,7 +921,8 @@ class TrustTest {
 		KeyStore anchors = KeyStore.getInstance(KeyStore.getDefaultType());
 		anchors.load(null, null);
 		anchors.setCertificateEntry("ca", ca);
-		try (SSLServerSocket listener = (SSLServerSocket) serverContext.getServerSocketFactory().createServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+		try (SSLServerSocket listener = (SSLServerSocket) serverContext.getServerSocketFactory()
+				.createServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
 			CompletableFuture.runAsync(() -> {
 				try (SSLSocket accepted = (SSLSocket) listener.accept()) {
 					accepted.startHandshake();
@@ -793,23 +932,34 @@ class TrustTest {
 			});
 			var trust = new CustomizableTrustManager.SessionTrust("127.0.0.1:25565", null);
 			var manager = new CustomizableTrustManager(trust, null, anchors);
-			SSLSocket socket = CandidateTrustValidation.wrapWithTls(new Socket(InetAddress.getLoopbackAddress(), listener.getLocalPort()), CandidateTrustValidation.newSslContext(manager), "127.0.0.1",
-					listener.getLocalPort());
+			SSLSocket socket = CandidateTrustValidation.wrapWithTls(
+					new Socket(InetAddress.getLoopbackAddress(), listener.getLocalPort()),
+					CandidateTrustValidation.newSslContext(manager), "127.0.0.1", listener.getLocalPort());
 			try (socket) {
-				CandidateTrustValidation.validate(new CandidateTrustValidation.Candidate(socket, manager, trust, "127.0.0.1", "127.0.0.1", certificate -> {
-					asked.set(true);
-					return CompletableFuture.completedFuture(true);
-				})).get(10, TimeUnit.SECONDS);
+				CandidateTrustValidation.validate(
+						new CandidateTrustValidation.Candidate(
+								socket, manager, trust, "127.0.0.1", "127.0.0.1", certificate -> {
+									asked.set(true);
+									return CompletableFuture.completedFuture(true);
+								}))
+						.get(10, TimeUnit.SECONDS);
 			}
 		}
 	}
 
 	private X509Certificate leaf(String crlPath) throws Exception {
 		JcaX509v3CertificateBuilder builder = leafBuilder();
-		builder.addExtension(Extension.subjectAlternativeName, false, new GeneralNames(new GeneralName(GeneralName.iPAddress, "127.0.0.1")));
+		builder.addExtension(
+				Extension.subjectAlternativeName, false,
+				new GeneralNames(new GeneralName(GeneralName.iPAddress, "127.0.0.1")));
 		if (crlPath != null) {
-			GeneralNames location = new GeneralNames(new GeneralName(GeneralName.uniformResourceIdentifier, url(crlPath)));
-			builder.addExtension(Extension.cRLDistributionPoints, false, new CRLDistPoint(new DistributionPoint[]{new DistributionPoint(new DistributionPointName(location), null, null)}));
+			GeneralNames location = new GeneralNames(
+					new GeneralName(GeneralName.uniformResourceIdentifier, url(crlPath)));
+			builder.addExtension(
+					Extension.cRLDistributionPoints, false,
+					new CRLDistPoint(
+							new DistributionPoint[]{
+									new DistributionPoint(new DistributionPointName(location), null, null)}));
 		}
 		return signedByCa(builder);
 	}
@@ -817,9 +967,15 @@ class TrustTest {
 	/** A leaf whose CRL lives at this exact URL, so a test can point it at a closed port. */
 	private X509Certificate leafWithCrlUrl(String crlUrl) throws Exception {
 		JcaX509v3CertificateBuilder builder = leafBuilder();
-		builder.addExtension(Extension.subjectAlternativeName, false, new GeneralNames(new GeneralName(GeneralName.iPAddress, "127.0.0.1")));
+		builder.addExtension(
+				Extension.subjectAlternativeName, false,
+				new GeneralNames(new GeneralName(GeneralName.iPAddress, "127.0.0.1")));
 		GeneralNames location = new GeneralNames(new GeneralName(GeneralName.uniformResourceIdentifier, crlUrl));
-		builder.addExtension(Extension.cRLDistributionPoints, false, new CRLDistPoint(new DistributionPoint[]{new DistributionPoint(new DistributionPointName(location), null, null)}));
+		builder.addExtension(
+				Extension.cRLDistributionPoints, false,
+				new CRLDistPoint(
+						new DistributionPoint[]{
+								new DistributionPoint(new DistributionPointName(location), null, null)}));
 		return signedByCa(builder);
 	}
 
@@ -843,28 +999,40 @@ class TrustTest {
 	}
 
 	private JcaX509v3CertificateBuilder leafBuilder() {
-		return new JcaX509v3CertificateBuilder(CA_NAME, BigInteger.valueOf(serials.incrementAndGet()), Date.from(Instant.now().minusSeconds(60)), Date.from(Instant.now().plusSeconds(3600)),
-				new X500Name("CN=127.0.0.1"), leafKeys.getPublic());
+		return new JcaX509v3CertificateBuilder(
+				CA_NAME, BigInteger.valueOf(serials.incrementAndGet()), Date.from(Instant.now().minusSeconds(60)),
+				Date.from(Instant.now().plusSeconds(3600)), new X500Name("CN=127.0.0.1"), leafKeys.getPublic());
 	}
 
 	private X509Certificate signedByCa(JcaX509v3CertificateBuilder builder) throws Exception {
-		return new JcaX509CertificateConverter().getCertificate(builder.build(new JcaContentSignerBuilder("SHA256withRSA").build(caKeys.getPrivate())));
+		return new JcaX509CertificateConverter()
+				.getCertificate(builder.build(new JcaContentSignerBuilder("SHA256withRSA").build(caKeys.getPrivate())));
 	}
 
 	private byte[] crl(KeyPair signer, Instant nextUpdate, String shard, BigInteger... revoked) throws Exception {
 		return crl(signer, Instant.now().minusSeconds(7200), null, nextUpdate, shard, revoked);
 	}
 
-	private byte[] crl(KeyPair signer, Instant thisUpdate, BigInteger number, Instant nextUpdate, String shard, BigInteger... revoked) throws Exception {
+	private byte[] crl(
+			KeyPair signer,
+			Instant thisUpdate,
+			BigInteger number,
+			Instant nextUpdate,
+			String shard,
+			BigInteger... revoked) throws Exception {
 		X509v2CRLBuilder builder = new X509v2CRLBuilder(CA_NAME, Date.from(thisUpdate));
 		builder.setNextUpdate(Date.from(nextUpdate));
 		if (number != null) builder.addExtension(Extension.cRLNumber, false, new CRLNumber(number));
-		for (BigInteger serial : revoked) builder.addCRLEntry(serial, Date.from(Instant.now().minusSeconds(600)), CRLReason.keyCompromise);
+		for (BigInteger serial : revoked)
+			builder.addCRLEntry(serial, Date.from(Instant.now().minusSeconds(600)), CRLReason.keyCompromise);
 		if (shard != null) {
-			DistributionPointName scope = new DistributionPointName(new GeneralNames(new GeneralName(GeneralName.uniformResourceIdentifier, shard)));
-			builder.addExtension(Extension.issuingDistributionPoint, true, new IssuingDistributionPoint(scope, false, false));
+			DistributionPointName scope = new DistributionPointName(
+					new GeneralNames(new GeneralName(GeneralName.uniformResourceIdentifier, shard)));
+			builder.addExtension(
+					Extension.issuingDistributionPoint, true, new IssuingDistributionPoint(scope, false, false));
 		}
-		X509CRL crl = new JcaX509CRLConverter().getCRL(builder.build(new JcaContentSignerBuilder("SHA256withRSA").build(signer.getPrivate())));
+		X509CRL crl = new JcaX509CRLConverter()
+				.getCRL(builder.build(new JcaContentSignerBuilder("SHA256withRSA").build(signer.getPrivate())));
 		return crl.getEncoded();
 	}
 

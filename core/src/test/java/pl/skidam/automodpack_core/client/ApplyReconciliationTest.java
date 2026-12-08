@@ -60,7 +60,8 @@ class ApplyReconciliationTest {
 
 	@Test
 	void removedEditableFileStaysDeletedUntilThePackReplacesIt() throws Exception {
-		ClientStorage storage = TestDataRoot.openWithMods(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
+		ClientStorage storage = TestDataRoot
+				.openWithMods(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
 		SelectedModpackTarget packTarget = install(storage, true);
 		reconcile(storage, packTarget);
 		assertEquals(List.of(EDITABLE_PATH), storage.readOverlayState(PACK_ID).deletedPaths);
@@ -74,7 +75,8 @@ class ApplyReconciliationTest {
 
 	@Test
 	void editedEditableFileIsCapturedAsOverlay() throws Exception {
-		ClientStorage storage = TestDataRoot.openWithMods(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
+		ClientStorage storage = TestDataRoot
+				.openWithMods(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
 		SelectedModpackTarget packTarget = install(storage, true);
 		byte[] edited = "player-edit".getBytes(StandardCharsets.UTF_8);
 		write(storage.gamePath(EDITABLE_PATH), edited);
@@ -89,7 +91,8 @@ class ApplyReconciliationTest {
 
 	@Test
 	void reconciliationDropsTombstonesThePackNoLongerShipsAsEditable() throws Exception {
-		ClientStorage storage = TestDataRoot.openWithMods(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
+		ClientStorage storage = TestDataRoot
+				.openWithMods(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
 		SelectedModpackTarget packTarget = install(storage, true);
 		storage.writeOverlayState(PACK_ID, Set.of(EDITABLE_PATH, "config/removed-long-ago.toml"));
 		reconcile(storage, packTarget);
@@ -98,15 +101,20 @@ class ApplyReconciliationTest {
 
 	@Test
 	void aPackOwnedFileAModRewroteAfterItsUpdateIsResetWhileAnEditableOneIsKept() throws Exception {
-		ClientStorage storage = TestDataRoot.openWithMods(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
+		ClientStorage storage = TestDataRoot
+				.openWithMods(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
 		SelectedModpackTarget packTarget = install(storage, false);
 		byte[] rewrite = "rewritten-by-mod".getBytes(StandardCharsets.UTF_8);
 		write(storage.gamePath(EDITABLE_PATH), rewrite);
 		reconcile(storage, packTarget);
-		assertArrayEquals("server-default".getBytes(StandardCharsets.UTF_8), Files.readAllBytes(storage.gamePath(EDITABLE_PATH)));
-		assertTrue(Files.isRegularFile(storage.objectFile(HashUtils.sha1(rewrite))), "the rewrite is kept in the object store for history");
+		assertArrayEquals(
+				"server-default".getBytes(StandardCharsets.UTF_8), Files.readAllBytes(storage.gamePath(EDITABLE_PATH)));
+		assertTrue(
+				Files.isRegularFile(storage.objectFile(HashUtils.sha1(rewrite))),
+				"the rewrite is kept in the object store for history");
 
-		ClientStorage editable = TestDataRoot.openWithMods(temporaryDirectory.resolve("editable-game"), temporaryDirectory.resolve("editable-data"));
+		ClientStorage editable = TestDataRoot
+				.openWithMods(temporaryDirectory.resolve("editable-game"), temporaryDirectory.resolve("editable-data"));
 		SelectedModpackTarget editableTarget = install(editable, true);
 		write(editable.gamePath(EDITABLE_PATH), rewrite);
 		reconcile(editable, editableTarget);
@@ -117,8 +125,10 @@ class ApplyReconciliationTest {
 	}
 
 	private static void reconcile(ClientStorage storage, SelectedModpackTarget target) throws Exception {
-		try (FileCache cache = new FileCache(storage.fileCacheFile()); ModFileCache mods = new ModFileCache(storage.modCacheFile())) {
-			ClientGenerationDiff.Result observed = ClientGenerationInventory.plan(storage, target, storage.clientConfig().current());
+		try (FileCache cache = new FileCache(storage.fileCacheFile());
+				ModFileCache mods = new ModFileCache(storage.modCacheFile())) {
+			ClientGenerationDiff.Result observed = ClientGenerationInventory
+					.plan(storage, target, storage.clientConfig().current());
 			ClientGenerationDiff.reconcile(storage, observed);
 		}
 	}
@@ -129,7 +139,8 @@ class ApplyReconciliationTest {
 		ModpackJsons.CompleteModpackContentFields fields = editableFields(replaced, true);
 		PackDocument document = TestPacks.document(GroupManifestValidator.validate(fields));
 		TestPacks.stageGeneration(storage, document);
-		return SelectedModpackTarget.prepare(document, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
+		return SelectedModpackTarget
+				.prepare(document, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
 	}
 
 	private static SelectedModpackTarget install(ClientStorage storage, boolean editable) throws Exception {
@@ -138,7 +149,8 @@ class ApplyReconciliationTest {
 		ModpackJsons.CompleteModpackContentFields fields = editableFields(packBytes, editable);
 		PackDocument document = TestPacks.document(GroupManifestValidator.validate(fields));
 		TestPacks.stageGeneration(storage, document);
-		SelectedModpackTarget target = SelectedModpackTarget.prepare(document, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
+		SelectedModpackTarget target = SelectedModpackTarget
+				.prepare(document, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
 		storage.selections().put(document.manifest().modpackId(), target.selection().intent());
 		storage.writeActiveState(new ActivePointer(document, null));
 		return target;
@@ -151,7 +163,9 @@ class ApplyReconciliationTest {
 		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 		group.selection = GroupSelectionMode.REQUIRED;
 		Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> files = new LinkedHashMap<>();
-		files.put(EDITABLE_PATH, new ModpackJsons.CompleteModpackContentFields.GroupFileFields(String.valueOf(content.length), editable, HashUtils.sha1(content), "0"));
+		files.put(
+				EDITABLE_PATH, new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+						String.valueOf(content.length), editable, HashUtils.sha1(content), "0"));
 		group.files = files;
 		fields.groups = Map.of("main", group);
 		return fields;

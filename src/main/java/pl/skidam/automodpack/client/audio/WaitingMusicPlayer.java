@@ -73,8 +73,10 @@ public final class WaitingMusicPlayer {
 			}
 			this.listen = listen;
 			refreshFailed = listen instanceof WaitingMusicListen.NotYetStored;
-			if (listen instanceof WaitingMusicListen.Refreshed refreshed) WaitingMusic.start(refreshed.transport(), opened, refreshed.sha1());
-			else WaitingMusic.bundled(opened, ((WaitingMusicListen.NotYetStored) listen).sha1());
+			if (listen instanceof WaitingMusicListen.Refreshed refreshed)
+				WaitingMusic.start(refreshed.transport(), opened, refreshed.sha1());
+			else
+				WaitingMusic.bundled(opened, ((WaitingMusicListen.NotYetStored) listen).sha1());
 			AudioManager.playMusic();
 		} catch (Throwable failure) {
 			LOGGER.warn("Could not start waiting music; the screen keeps its state", failure);
@@ -123,13 +125,17 @@ public final class WaitingMusicPlayer {
 			ModpackSync sync = new ModpackSync(storage, LoaderServices.modpackLoader());
 			fetched = sync.fetchStored(pack.modpackId(), false);
 		} catch (Exception e) {
-			LOGGER.warn("Could not refresh waiting music from the server; playing the stored track or the bundled track", e);
+			LOGGER.warn(
+					"Could not refresh waiting music from the server; playing the stored track or the bundled track",
+					e);
 			return new WaitingMusicListen.NotYetStored(pack.record().waitingMusicSha1());
 		}
 		PackTransport transport = fetched.transport();
 		if (transport == null) {
 			fetched.close();
-			LOGGER.warn("The connection to {} answered without a transfer route; playing the stored track or the bundled track", pack.modpackId());
+			LOGGER.warn(
+					"The connection to {} answered without a transfer route; playing the stored track or the bundled track",
+					pack.modpackId());
 			return new WaitingMusicListen.NotYetStored(pack.record().waitingMusicSha1());
 		}
 		return new WaitingMusicListen.Refreshed(fetched, transport, fetched.fields().waitingMusicSha1);
@@ -139,7 +145,8 @@ public final class WaitingMusicPlayer {
 		@Override
 		void close();
 
-		record Refreshed(ModpackSync.Fetched fetched, PackTransport transport, String sha1) implements WaitingMusicListen {
+		record Refreshed(ModpackSync.Fetched fetched, PackTransport transport, String sha1)
+				implements WaitingMusicListen {
 			@Override
 			public void close() {
 				fetched.close();

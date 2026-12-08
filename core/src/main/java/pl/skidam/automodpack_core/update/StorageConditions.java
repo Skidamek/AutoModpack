@@ -54,8 +54,7 @@ final class StorageConditions {
 	}
 	static volatile Stores stores = Stores.DEFAULT;
 	/** Exact C and English reasons for what the store cannot report. Hints only. */
-	private static final String[][] HINTS = {
-			{"disk quota exceeded", "the disk quota is exhausted"},
+	private static final String[][] HINTS = {{"disk quota exceeded", "the disk quota is exhausted"},
 			{"operation not supported", "the filesystem does not support a required operation"},
 			{"function not implemented", "the filesystem does not support a required operation"},
 			{"the request is not supported", "the filesystem does not support a required operation"},
@@ -64,12 +63,12 @@ final class StorageConditions {
 			{"no space left on device", "the disk is full"},
 			{"there is not enough space on the disk", "the disk is full"},
 			{"read-only file system", "the filesystem is read-only"},
-			{"the media is write protected", "the filesystem is read-only"},
-	};
+			{"the media is write protected", "the filesystem is read-only"},};
 	static String condition(Throwable failure, long requiredBytes) {
 		for (Throwable current = failure; current != null; current = current.getCause()) {
 			if (current instanceof ConditionException classified) return classified.condition();
-			if (current instanceof UnsupportedOperationException) return "the filesystem does not support a required operation";
+			if (current instanceof UnsupportedOperationException)
+				return "the filesystem does not support a required operation";
 			if (current instanceof ReadOnlyFileSystemException) return "the filesystem is read-only";
 			if (!(current instanceof FileSystemException fileSystem)) continue;
 			String store = storeCondition(fileSystem.getFile(), Math.max(0, requiredBytes));
@@ -88,7 +87,8 @@ final class StorageConditions {
 	}
 
 	static boolean isLockFailure(IOException exception, long requiredBytes) {
-		return isLockFailure(exception, PlatformUtils.operatingSystem() == PlatformUtils.OperatingSystem.WINDOWS, requiredBytes);
+		return isLockFailure(
+				exception, PlatformUtils.operatingSystem() == PlatformUtils.OperatingSystem.WINDOWS, requiredBytes);
 	}
 
 	/**
@@ -103,14 +103,17 @@ final class StorageConditions {
 		if (condition(exception, requiredBytes) != null) return false;
 		for (Throwable current = exception; current != null; current = current.getCause()) {
 			if (current instanceof AccessDeniedException) return windows;
-			if (current instanceof FileSystemException fileSystemException && !definiteNonLock(fileSystemException)) return true;
+			if (current instanceof FileSystemException fileSystemException && !definiteNonLock(fileSystemException))
+				return true;
 		}
 		return false;
 	}
 
 	private static boolean definiteNonLock(FileSystemException exception) {
-		return exception instanceof NoSuchFileException || exception instanceof DirectoryNotEmptyException || exception instanceof FileAlreadyExistsException || exception instanceof NotDirectoryException
-				|| exception instanceof AtomicMoveNotSupportedException || exception instanceof FileSystemLoopException || exception instanceof NotLinkException;
+		return exception instanceof NoSuchFileException || exception instanceof DirectoryNotEmptyException
+				|| exception instanceof FileAlreadyExistsException || exception instanceof NotDirectoryException
+				|| exception instanceof AtomicMoveNotSupportedException || exception instanceof FileSystemLoopException
+				|| exception instanceof NotLinkException;
 	}
 
 	private static String storeCondition(String file, long requiredBytes) {
@@ -122,7 +125,9 @@ final class StorageConditions {
 			Store store = stores.query(path);
 			if (store.readOnly()) return "the filesystem is read-only";
 			long usable = store.usableSpace();
-			if (usable < requiredBytes + MARGIN_BYTES) return "the disk is full (" + usable / 1024 + " KiB free, " + (requiredBytes + MARGIN_BYTES) / 1024 + " KiB needed)";
+			if (usable < requiredBytes + MARGIN_BYTES)
+				return "the disk is full (" + usable / 1024 + " KiB free, " + (requiredBytes + MARGIN_BYTES) / 1024
+						+ " KiB needed)";
 			return null;
 		} catch (IOException | RuntimeException e) {
 			return null;

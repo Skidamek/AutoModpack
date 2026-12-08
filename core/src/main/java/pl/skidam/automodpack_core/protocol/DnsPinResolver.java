@@ -29,11 +29,13 @@ public final class DnsPinResolver {
 	public static final String RECORD_PREFIX = "_automodpack.";
 	public static final String RECORD_VERSION = "amp1";
 
-	private static final List<String> DOH_RESOLVERS = List.of("https://cloudflare-dns.com/dns-query", "https://dns.quad9.net/dns-query");
+	private static final List<String> DOH_RESOLVERS = List
+			.of("https://cloudflare-dns.com/dns-query", "https://dns.quad9.net/dns-query");
 	private static final Duration MAX_PIN_CACHE_TIME = Duration.ofMinutes(5);
 	private static final Duration MAX_ABSENCE_CACHE_TIME = Duration.ofSeconds(30);
 	private static final int MAX_CACHE_ENTRIES = 128;
-	private static final Resolver RESOLVER = new Resolver(DOH_RESOLVERS, DnsPinResolver::queryResolverAsync, System::currentTimeMillis);
+	private static final Resolver RESOLVER = new Resolver(
+			DOH_RESOLVERS, DnsPinResolver::queryResolverAsync, System::currentTimeMillis);
 	private static final Base64.Encoder DOH_QUERY_ENCODING = Base64.getUrlEncoder().withoutPadding();
 	private static final int TYPE_SOA = 6, TYPE_TXT = 16, TYPE_OPT = 41;
 	private static final int CLASS_IN = 1;
@@ -88,7 +90,8 @@ public final class DnsPinResolver {
 
 		public CompletableFuture<LookupResult> resolvePinAsync(String minecraftHost) {
 			Optional<String> normalizedHost = AddressHelpers.normalizeDnsHost(minecraftHost);
-			if (normalizedHost.isEmpty()) return CompletableFuture.completedFuture(new NoPolicy(NoPolicyReason.IP_LITERAL));
+			if (normalizedHost.isEmpty())
+				return CompletableFuture.completedFuture(new NoPolicy(NoPolicyReason.IP_LITERAL));
 
 			String host = normalizedHost.get();
 			LookupResult cached = getCached(host);
@@ -139,9 +142,10 @@ public final class DnsPinResolver {
 		}
 
 		private void cache(String host, Attempt combined) {
-			long maxMillis = combined.result() instanceof Authoritative
-					? MAX_PIN_CACHE_TIME.toMillis()
-					: combined.result() instanceof NoPolicy noPolicy && noPolicy.reason() == NoPolicyReason.ABSENT ? MAX_ABSENCE_CACHE_TIME.toMillis() : 0;
+			long maxMillis = combined.result() instanceof Authoritative ? MAX_PIN_CACHE_TIME.toMillis()
+					: combined.result() instanceof NoPolicy noPolicy && noPolicy.reason() == NoPolicyReason.ABSENT
+							? MAX_ABSENCE_CACHE_TIME.toMillis()
+					: 0;
 			if (maxMillis == 0 || combined.ttlSeconds() <= 0) return;
 
 			long ttlMillis = Math.min(combined.ttlSeconds(), maxMillis / 1000) * 1000;
@@ -186,7 +190,8 @@ public final class DnsPinResolver {
 			LOGGER.error("DNS resolvers disagree on the AutoModpack fingerprint for {}", host);
 			return new Attempt(new Misconfigured("resolvers disagree on the fingerprint"), 0);
 		}
-		if (pins.size() == 1 && allAuthoritative) return new Attempt(new Authoritative(pins.get(0)), minimumTtl(results));
+		if (pins.size() == 1 && allAuthoritative)
+			return new Attempt(new Authoritative(pins.get(0)), minimumTtl(results));
 		if (allAbsent) return new Attempt(new NoPolicy(NoPolicyReason.ABSENT), minimumTtl(results));
 		return new Attempt(new NoPolicy(NoPolicyReason.UNAVAILABLE), 0);
 	}
@@ -208,9 +213,12 @@ public final class DnsPinResolver {
 		return CompletableFuture.supplyAsync(() -> {
 			try {
 				String url = resolver + "?dns=" + DOH_QUERY_ENCODING.encodeToString(buildTxtQuery(name));
-				HttpClientPool.Response response = HttpClientPool.request(url, Map.of("Accept", "application/dns-message"), null, false);
+				HttpClientPool.Response response = HttpClientPool
+						.request(url, Map.of("Accept", "application/dns-message"), null, false);
 				if (response.statusCode() < 200 || response.statusCode() >= 300) {
-					LOGGER.warn("DNS fingerprint resolver {} returned HTTP {} for {}", resolver, response.statusCode(), name);
+					LOGGER.warn(
+							"DNS fingerprint resolver {} returned HTTP {} for {}", resolver, response.statusCode(),
+							name);
 					return unavailable();
 				}
 				return parseDnsResponse(response.body());
@@ -227,10 +235,16 @@ public final class DnsPinResolver {
 	 */
 	private static byte[] buildTxtQuery(String name) {
 		ByteBuffer query = ByteBuffer.allocate(32 + name.length());
-		query.putShort((short) 0).putShort((short) 0x0100).putShort((short) 1).putShort((short) 0).putShort((short) 0).putShort((short) 1);
+		query.putShort((short) 0)
+				.putShort((short) 0x0100)
+				.putShort((short) 1)
+				.putShort((short) 0)
+				.putShort((short) 0)
+				.putShort((short) 1);
 		for (String label : name.split("\\.")) {
 			byte[] bytes = label.getBytes(StandardCharsets.US_ASCII);
-			if (label.isEmpty() || bytes.length > MAX_LABEL_LENGTH) throw new IllegalArgumentException("invalid dns label: " + label);
+			if (label.isEmpty() || bytes.length > MAX_LABEL_LENGTH)
+				throw new IllegalArgumentException("invalid dns label: " + label);
 			query.put((byte) bytes.length).put(bytes);
 		}
 		query.put((byte) 0).putShort((short) TYPE_TXT).putShort((short) CLASS_IN).put((byte) 0);
@@ -249,7 +263,9 @@ public final class DnsPinResolver {
 			int authorityCount = reader.readUnsignedShort();
 			reader.readUnsignedShort(); // additional count, resolvers echo the OPT record there
 
-			if ((flags & FLAGS_RESPONSE) == 0 || (flags & FLAGS_TRUNCATED) != 0 || (flags >>> OPCODE_SHIFT & 0xF) != OPCODE_QUERY) return unavailable();
+			if ((flags & FLAGS_RESPONSE) == 0 || (flags & FLAGS_TRUNCATED) != 0
+					|| (flags >>> OPCODE_SHIFT & 0xF) != OPCODE_QUERY)
+				return unavailable();
 			if ((flags & FLAGS_AUTHENTICATED_DATA) == 0) return unavailable();
 
 			for (int i = 0; i < questionCount; i++) {
@@ -274,7 +290,8 @@ public final class DnsPinResolver {
 			if (rcode != 0) return unavailable();
 
 			Attempt result = parseTxtRecordsWithTtl(txtRecords);
-			if (result.result() instanceof NoPolicy noPolicy && noPolicy.reason() == NoPolicyReason.ABSENT) return new Attempt(noPolicy, negativeTtl);
+			if (result.result() instanceof NoPolicy noPolicy && noPolicy.reason() == NoPolicyReason.ABSENT)
+				return new Attempt(noPolicy, negativeTtl);
 			return result;
 		} catch (Exception e) {
 			LOGGER.debug("Failed to parse DNS fingerprint response", e);
@@ -326,7 +343,8 @@ public final class DnsPinResolver {
 			}
 		}
 
-		return fingerprint == null ? new Attempt(new NoPolicy(NoPolicyReason.ABSENT), 0) : new Attempt(new Authoritative(fingerprint), ttl);
+		return fingerprint == null ? new Attempt(new NoPolicy(NoPolicyReason.ABSENT), 0)
+				: new Attempt(new Authoritative(fingerprint), ttl);
 	}
 
 	public static String parsePin(String txt) {
@@ -340,7 +358,8 @@ public final class DnsPinResolver {
 			String key = part.substring(0, separator).trim().toLowerCase(Locale.ROOT);
 			String value = part.substring(separator + 1).trim();
 			if (!key.equals("v") && !key.equals("fp")) throw new IllegalArgumentException("unknown amp1 field: " + key);
-			if (fields.putIfAbsent(key, value) != null) throw new IllegalArgumentException("duplicate amp1 field: " + key);
+			if (fields.putIfAbsent(key, value) != null)
+				throw new IllegalArgumentException("duplicate amp1 field: " + key);
 		}
 
 		if (!RECORD_VERSION.equals(fields.get("v"))) throw new IllegalArgumentException("unsupported amp1 version");
@@ -350,8 +369,10 @@ public final class DnsPinResolver {
 	}
 
 	public static String formatRecord(String minecraftHost, String fingerprint) {
-		String owner = AddressHelpers.normalizeDnsHost(minecraftHost).orElseThrow(() -> new IllegalArgumentException("Minecraft address must be a DNS hostname"));
-		return RECORD_PREFIX + owner + ". IN TXT \"v=" + RECORD_VERSION + ";fp=" + normalizeFingerprint(fingerprint) + "\"";
+		String owner = AddressHelpers.normalizeDnsHost(minecraftHost)
+				.orElseThrow(() -> new IllegalArgumentException("Minecraft address must be a DNS hostname"));
+		return RECORD_PREFIX + owner + ". IN TXT \"v=" + RECORD_VERSION + ";fp=" + normalizeFingerprint(fingerprint)
+				+ "\"";
 	}
 
 	private static final class Reader {
@@ -375,14 +396,16 @@ public final class DnsPinResolver {
 		}
 
 		private long read(int count) {
-			if (count < 1 || offset + count > message.length) throw new IllegalArgumentException("dns message truncated");
+			if (count < 1 || offset + count > message.length)
+				throw new IllegalArgumentException("dns message truncated");
 			long value = 0;
 			for (int i = 0; i < count; i++) value = value << 8 | (message[offset++] & 0xFF);
 			return value;
 		}
 
 		void skip(int count) {
-			if (count < 0 || offset + count > message.length) throw new IllegalArgumentException("dns message truncated");
+			if (count < 0 || offset + count > message.length)
+				throw new IllegalArgumentException("dns message truncated");
 			offset += count;
 		}
 
@@ -397,7 +420,8 @@ public final class DnsPinResolver {
 				if ((length & 0xC0) == 0xC0) {
 					if (walk >= message.length) throw new IllegalArgumentException("dns message truncated");
 					int pointer = (length & 0x3F) << 8 | (message[walk++] & 0xFF);
-					if (pointer >= walk - 2) throw new IllegalArgumentException("dns name pointer does not point backwards");
+					if (pointer >= walk - 2)
+						throw new IllegalArgumentException("dns name pointer does not point backwards");
 					if (resume < 0) resume = walk;
 					if (--jumpsLeft == 0) throw new IllegalArgumentException("too many dns name pointers");
 					walk = pointer;

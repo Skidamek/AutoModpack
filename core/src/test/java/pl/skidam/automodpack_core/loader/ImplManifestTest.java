@@ -25,12 +25,20 @@ class ImplManifestTest {
 		assertArrayEquals(new int[]{1024, 1, 512}, manifest.blobs());
 		assertEquals(List.of("shared/A.class", "z/B.class"), manifest.paths());
 		assertEquals(2, manifest.entries().size());
-		ImplManifest.Entry first = manifest.entries().stream().filter(entry -> entry.id().equals("1.20.1-fabric")).findFirst().orElseThrow();
+		ImplManifest.Entry first = manifest.entries()
+				.stream()
+				.filter(entry -> entry.id().equals("1.20.1-fabric"))
+				.findFirst()
+				.orElseThrow();
 		assertEquals(List.of("1.20", "1.20.1"), first.covers());
 		assertEquals(SLICE_A_SHA1, first.sha1());
 		assertEquals(2048, first.length());
 		assertEquals(List.of(new ImplManifest.EntryRef(0, 0), new ImplManifest.EntryRef(1, 1)), first.entries());
-		ImplManifest.Entry second = manifest.entries().stream().filter(entry -> entry.id().equals("26.1-fabric")).findFirst().orElseThrow();
+		ImplManifest.Entry second = manifest.entries()
+				.stream()
+				.filter(entry -> entry.id().equals("26.1-fabric"))
+				.findFirst()
+				.orElseThrow();
 		assertEquals(List.of("~26.1"), second.covers());
 		assertEquals(1024, second.length());
 		assertEquals(List.of(new ImplManifest.EntryRef(0, 2)), second.entries());
@@ -52,7 +60,8 @@ class ImplManifestTest {
 	void uncoveredVersionsCrashWithTheCoverage() {
 		ImplManifest manifest = parse(manifestJson());
 
-		IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> manifest.entryFor("neoforge", "1.20.1"));
+		IllegalStateException thrown = assertThrows(
+				IllegalStateException.class, () -> manifest.entryFor("neoforge", "1.20.1"));
 		assertTrue(thrown.getMessage().contains("1.20.1") && thrown.getMessage().contains("26.1-fabric [~26.1]"));
 		assertThrows(IllegalStateException.class, () -> manifest.entryFor("fabric", "26.2"));
 	}
@@ -61,8 +70,11 @@ class ImplManifestTest {
 	void ambiguousCoverageCrashes() {
 		ImplManifest manifest = parse(ambiguousManifestJson());
 
-		IllegalStateException thrown = assertThrows(IllegalStateException.class, () -> manifest.entryFor("fabric", "26.1.1"));
-		assertTrue(thrown.getMessage().contains("26.1-fabric") && thrown.getMessage().contains("26.1.1-fabric") && thrown.getMessage().contains("ambiguous"));
+		IllegalStateException thrown = assertThrows(
+				IllegalStateException.class, () -> manifest.entryFor("fabric", "26.1.1"));
+		assertTrue(
+				thrown.getMessage().contains("26.1-fabric") && thrown.getMessage().contains("26.1.1-fabric")
+						&& thrown.getMessage().contains("ambiguous"));
 		assertThrows(IllegalStateException.class, () -> manifest.entryFor("fabric", "26.1.1.5"));
 		assertEquals("26.1-fabric", manifest.entryFor("fabric", "26.1").id());
 	}
@@ -86,7 +98,11 @@ class ImplManifestTest {
 		assertEquals(2, header.format());
 		assertEquals(DIGEST, header.digest());
 		assertTrue(header.blobs().length == 0 && header.paths().isEmpty());
-		ImplManifest.Entry first = header.entries().stream().filter(entry -> entry.id().equals("1.20.1-fabric")).findFirst().orElseThrow();
+		ImplManifest.Entry first = header.entries()
+				.stream()
+				.filter(entry -> entry.id().equals("1.20.1-fabric"))
+				.findFirst()
+				.orElseThrow();
 		assertEquals(List.of("1.20", "1.20.1"), first.covers());
 		assertEquals(SLICE_A_SHA1, first.sha1());
 		assertEquals(2048, first.length());
@@ -98,11 +114,21 @@ class ImplManifestTest {
 	@Test
 	void rejectsMalformedHeaders() {
 		assertThrows(IllegalStateException.class, () -> parseHeader("not json"));
-		assertThrows(IllegalStateException.class, () -> parseHeader(headerJson().replace("\"format\":2", "\"format\":1")));
+		assertThrows(
+				IllegalStateException.class, () -> parseHeader(headerJson().replace("\"format\":2", "\"format\":1")));
 		assertThrows(IllegalStateException.class, () -> parseHeader(headerJson().replace(DIGEST, "zz")));
-		assertThrows(IllegalStateException.class, () -> parseHeader(headerJson().replace(headerImpl("26.1-fabric", "[\"~26.1\"]", SLICE_B_SHA1, 1024), headerImpl("1.20.1-fabric", "[\"~26.1\"]", SLICE_B_SHA1, 1024))));
-		assertThrows(IllegalStateException.class, () -> parseHeader(headerJson().replace("\"covers\":[\"~26.1\"]", "\"covers\":[\"26\"]")));
-		assertThrows(IllegalStateException.class, () -> parseHeader(headerJson().replace("\"length\":1024", "\"length\":-1")));
+		assertThrows(
+				IllegalStateException.class,
+				() -> parseHeader(
+						headerJson().replace(
+								headerImpl("26.1-fabric", "[\"~26.1\"]", SLICE_B_SHA1, 1024),
+								headerImpl("1.20.1-fabric", "[\"~26.1\"]", SLICE_B_SHA1, 1024))));
+		assertThrows(
+				IllegalStateException.class,
+				() -> parseHeader(headerJson().replace("\"covers\":[\"~26.1\"]", "\"covers\":[\"26\"]")));
+		assertThrows(
+				IllegalStateException.class,
+				() -> parseHeader(headerJson().replace("\"length\":1024", "\"length\":-1")));
 		assertThrows(IllegalStateException.class, () -> parseHeader(headerJson().replace(",\"length\":1024", "")));
 	}
 
@@ -115,7 +141,9 @@ class ImplManifestTest {
 		assertInvalid(manifestJson().replace(DIGEST, "zz"));
 		assertInvalid(manifestJson().replace("[1024,1,512]", "[-1,1,512]"));
 		assertInvalid(manifestJson().replace("[1024,1,512]", "[1.5,1,512]"));
-		assertInvalid(manifestJson().replace("[\"shared/A.class\",\"z/B.class\"]", "[\"shared/A.class\",\"shared/A.class\"]"));
+		assertInvalid(
+				manifestJson()
+						.replace("[\"shared/A.class\",\"z/B.class\"]", "[\"shared/A.class\",\"shared/A.class\"]"));
 		assertInvalid(manifestJson().replace("[\"shared/A.class\",\"z/B.class\"]", "[\"\",\"z/B.class\"]"));
 		assertInvalid(manifestJson().replace(SLICE_A_SHA1, "zz"));
 		assertInvalid(manifestJson().replace(",\"length\":2048", ""));
@@ -127,9 +155,18 @@ class ImplManifestTest {
 		assertInvalid(manifestJson().replace("[[0,0],[1,1]]", "[[0]]"));
 		assertInvalid(manifestJson().replace("\"covers\":[\"1.20\",\"1.20.1\"]", "\"covers\":[\"26\"]"));
 		assertInvalid(manifestJson().replace("\"covers\":[\"~26.1\"]", "\"covers\":[\"~\"]"));
-		assertInvalid(manifest("[1,2]", "[\"shared/A.class\",\"z/B.class\"]", impl("26.1-fabric", "[\"~26.1\"]", SLICE_A_SHA1, 1, "[[0,0]]")));
-		assertInvalid(manifest("[1]", "[\"shared/A.class\",\"z/B.class\"]", impl("26.1-fabric", "[\"~26.1\"]", SLICE_A_SHA1, 1, "[[0,0]]")));
-		assertInvalid(manifest("[1]", "[\"shared/A.class\"]", impl("26.1-fabric", "[\"~26.1\"]", SLICE_A_SHA1, 1, "[[0,0]]"), impl("26.1-fabric", "[\"~26.1.1\"]", SLICE_B_SHA1, 1, "[[0,0]]")));
+		assertInvalid(
+				manifest(
+						"[1,2]", "[\"shared/A.class\",\"z/B.class\"]",
+						impl("26.1-fabric", "[\"~26.1\"]", SLICE_A_SHA1, 1, "[[0,0]]")));
+		assertInvalid(
+				manifest(
+						"[1]", "[\"shared/A.class\",\"z/B.class\"]",
+						impl("26.1-fabric", "[\"~26.1\"]", SLICE_A_SHA1, 1, "[[0,0]]")));
+		assertInvalid(
+				manifest(
+						"[1]", "[\"shared/A.class\"]", impl("26.1-fabric", "[\"~26.1\"]", SLICE_A_SHA1, 1, "[[0,0]]"),
+						impl("26.1-fabric", "[\"~26.1.1\"]", SLICE_B_SHA1, 1, "[[0,0]]")));
 	}
 
 	private static void assertInvalid(String json) {
@@ -145,7 +182,8 @@ class ImplManifestTest {
 	}
 
 	private static String headerJson() {
-		return "{\"format\":2,\"digest\":\"" + DIGEST + "\",\"impls\":[" + headerImpl("1.20.1-fabric", "[\"1.20\",\"1.20.1\"]", SLICE_A_SHA1, 2048) + ","
+		return "{\"format\":2,\"digest\":\"" + DIGEST + "\",\"impls\":["
+				+ headerImpl("1.20.1-fabric", "[\"1.20\",\"1.20.1\"]", SLICE_A_SHA1, 2048) + ","
 				+ headerImpl("26.1-fabric", "[\"~26.1\"]", SLICE_B_SHA1, 1024) + "]}";
 	}
 
@@ -154,28 +192,31 @@ class ImplManifestTest {
 	}
 
 	private static String manifestJson() {
-		return manifest("[1024,1,512]", "[\"shared/A.class\",\"z/B.class\"]",
+		return manifest(
+				"[1024,1,512]", "[\"shared/A.class\",\"z/B.class\"]",
 				impl("1.20.1-fabric", "[\"1.20\",\"1.20.1\"]", SLICE_A_SHA1, 2048, "[[0,0],[1,1]]"),
 				impl("26.1-fabric", "[\"~26.1\"]", SLICE_B_SHA1, 1024, "[[0,2]]"));
 	}
 
 	private static String ambiguousManifestJson() {
-		return manifest("[1]", "[\"shared/A.class\"]",
-				impl("26.1-fabric", "[\"~26.1\"]", SLICE_A_SHA1, 1, "[[0,0]]"),
+		return manifest(
+				"[1]", "[\"shared/A.class\"]", impl("26.1-fabric", "[\"~26.1\"]", SLICE_A_SHA1, 1, "[[0,0]]"),
 				impl("26.1.1-fabric", "[\"~26.1.1\"]", SLICE_B_SHA1, 8191, "[[0,0]]"));
 	}
 
 	private static String splitManifestJson() {
-		return manifest("[1]", "[\"shared/A.class\"]",
-				impl("26.1-fabric", "[\"26.1\"]", SLICE_A_SHA1, 1, "[[0,0]]"),
+		return manifest(
+				"[1]", "[\"shared/A.class\"]", impl("26.1-fabric", "[\"26.1\"]", SLICE_A_SHA1, 1, "[[0,0]]"),
 				impl("26.1.1-fabric", "[\"~26.1.1\"]", SLICE_B_SHA1, 8191, "[[0,0]]"));
 	}
 
 	private static String manifest(String blobs, String paths, String... impls) {
-		return "{\"format\":2,\"digest\":\"" + DIGEST + "\",\"blobs\":" + blobs + ",\"paths\":" + paths + ",\"impls\":[" + String.join(",", impls) + "]}";
+		return "{\"format\":2,\"digest\":\"" + DIGEST + "\",\"blobs\":" + blobs + ",\"paths\":" + paths + ",\"impls\":["
+				+ String.join(",", impls) + "]}";
 	}
 
 	private static String impl(String id, String covers, String sha1, long length, String entries) {
-		return "{\"id\":\"" + id + "\",\"covers\":" + covers + ",\"sha1\":\"" + sha1 + "\",\"length\":" + length + ",\"entries\":" + entries + "}";
+		return "{\"id\":\"" + id + "\",\"covers\":" + covers + ",\"sha1\":\"" + sha1 + "\",\"length\":" + length
+				+ ",\"entries\":" + entries + "}";
 	}
 }

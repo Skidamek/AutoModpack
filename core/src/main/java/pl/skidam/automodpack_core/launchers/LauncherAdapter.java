@@ -13,7 +13,14 @@ public interface LauncherAdapter {
 
 	LauncherVersionSwapper.Versions currentVersions() throws IOException;
 
-	EnumSet<LauncherVersionSwapper.Axis> requiredAxes(String targetLoader, String targetLoaderVersion, String targetMcVersion) throws IOException;
+	EnumSet<LauncherVersionSwapper.Axis> requiredAxes(
+			String targetLoader,
+			String targetLoaderVersion,
+			String targetMcVersion) throws IOException;
 
-	boolean apply(EnumSet<LauncherVersionSwapper.Axis> axes, String targetLoader, String targetLoaderVersion, String targetMcVersion) throws IOException;
+	boolean apply(
+			EnumSet<LauncherVersionSwapper.Axis> axes,
+			String targetLoader,
+			String targetLoaderVersion,
+			String targetMcVersion) throws IOException;
 }

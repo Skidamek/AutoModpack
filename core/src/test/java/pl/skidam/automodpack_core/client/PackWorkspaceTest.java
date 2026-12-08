@@ -49,7 +49,8 @@ class PackWorkspaceTest {
 	@BeforeEach
 	void open() throws Exception {
 		storage = TestDataRoot.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
-		workspace = new PackWorkspace(() -> storage, InstalledPacks.ServerNames.NONE, background::add, writeFailures::add);
+		workspace = new PackWorkspace(
+				() -> storage, InstalledPacks.ServerNames.NONE, background::add, writeFailures::add);
 	}
 
 	@Test
@@ -116,7 +117,8 @@ class PackWorkspaceTest {
 		storage.selections().put("group01", SelectionIntent.ofEnabled(Set.of()));
 		assertTrue(workspace.pendingGroupChanges(pack), "a different saved selection is pending work");
 
-		ClientPlatform other = ClientPlatform.current() == ClientPlatform.WINDOWS ? ClientPlatform.LINUX : ClientPlatform.WINDOWS;
+		ClientPlatform other = ClientPlatform.current() == ClientPlatform.WINDOWS ? ClientPlatform.LINUX
+				: ClientPlatform.WINDOWS;
 		storage.selections().put("group01", target.selection().intent().withPlatform(other));
 		assertTrue(workspace.pendingGroupChanges(pack), "a platform override is pending work even when the sets match");
 	}
@@ -125,7 +127,8 @@ class PackWorkspaceTest {
 	void packFactsReadLaunchConsentOriginAndTheSavedSelection() throws Exception {
 		SelectedModpackTarget target = install("facts01", true);
 		InstalledPacks.Pack pack = workspace.installedPack("facts01");
-		ConnectionJsons.ConnectionInfo connection = new ConnectionJsons.ConnectionInfo(AddressHelpers.parseOrigin("play.example.com:25565"),
+		ConnectionJsons.ConnectionInfo connection = new ConnectionJsons.ConnectionInfo(
+				AddressHelpers.parseOrigin("play.example.com:25565"),
 				AddressHelpers.parseEndpoint("downloads.example.com:25564"), ModpackConnectionMode.HTTP, null);
 		ConnectionStore.saveConnection(storage, "facts01", connection);
 
@@ -202,7 +205,9 @@ class PackWorkspaceTest {
 		List<StateHistory.SnapshotView> views = workspace.stateViews();
 		assertEquals(2, views.size());
 		assertEquals(StateHistory.Restorability.CURRENT, views.get(1).restorability());
-		assertEquals(StateHistory.FileGate.AVAILABLE, workspace.stateFileGates(List.of("mods/live.jar")).get("mods/live.jar"));
+		assertEquals(
+				StateHistory.FileGate.AVAILABLE,
+				workspace.stateFileGates(List.of("mods/live.jar")).get("mods/live.jar"));
 
 		long newest = views.get(1).snapshot().seq();
 		workspace.forgetOlderThan(newest);
@@ -281,7 +286,9 @@ class PackWorkspaceTest {
 
 	/** One staged generation, saved under a selection; active also makes it the installed pointer. */
 	private SelectedModpackTarget install(String modpackId, boolean active) throws Exception {
-		SelectedModpackTarget target = TestPacks.generation(storage, modpackId, Map.of("config/" + modpackId + ".toml", "hello " + modpackId), Set.of(), null, TestPacks.CREATED);
+		SelectedModpackTarget target = TestPacks.generation(
+				storage, modpackId, Map.of("config/" + modpackId + ".toml", "hello " + modpackId), Set.of(), null,
+				TestPacks.CREATED);
 		storage.selections().put(modpackId, target.selection().intent());
 		if (active) storage.writeActiveState(new ActivePointer(target.document(), target.selection().intent()));
 		return target;
@@ -294,7 +301,8 @@ class PackWorkspaceTest {
 		Files.createDirectories(file.getParent());
 		Files.write(file, bytes);
 		ClientObjectStore.storeObject(storage, HashUtils.sha1(bytes), bytes);
-		StateHistory.snapshotIfDirty(storage, Set.of(new InstanceTree.Key(UpdatePlan.Root.GAME_DIR, "", "mods/live.jar")), ClientStateJournal.Kind.LIVE, "",
-				"txn-" + content);
+		StateHistory.snapshotIfDirty(
+				storage, Set.of(new InstanceTree.Key(UpdatePlan.Root.GAME_DIR, "", "mods/live.jar")),
+				ClientStateJournal.Kind.LIVE, "", "txn-" + content);
 	}
 }

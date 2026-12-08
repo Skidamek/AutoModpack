@@ -55,7 +55,8 @@ public final class OsPaths {
 	 * what gets compared, case-insensitively. Receipt: Microsoft's reserved-name list ("Naming Files, Paths, and Namespaces"),
 	 * which since the Windows 11 docs update includes COM0 and LPT0 alongside COM1-9 and LPT1-9.
 	 */
-	private static final Set<String> RESERVED_WINDOWS_DEVICE_NAMES = Set.of("con", "prn", "aux", "nul", "com0", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+	private static final Set<String> RESERVED_WINDOWS_DEVICE_NAMES = Set.of(
+			"con", "prn", "aux", "nul", "com0", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
 			"lpt0", "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9");
 
 	/** Whether one path component uses a name Windows reserves for devices, whatever its extension. */
@@ -94,12 +95,18 @@ public final class OsPaths {
 		requirePublishable(path, PlatformUtils.operatingSystem(), tempFilenameOverhead);
 	}
 
-	static void requirePublishable(Path path, PlatformUtils.OperatingSystem os, int tempFilenameOverhead) throws IOException {
-		boolean classicBudgetWouldOverflow = os == PlatformUtils.OperatingSystem.WINDOWS && nativeString(path, os).length() + tempFilenameOverhead > WINDOWS_USABLE_PATH;
+	static void requirePublishable(Path path, PlatformUtils.OperatingSystem os, int tempFilenameOverhead)
+			throws IOException {
+		boolean classicBudgetWouldOverflow = os == PlatformUtils.OperatingSystem.WINDOWS
+				&& nativeString(path, os).length() + tempFilenameOverhead > WINDOWS_USABLE_PATH;
 		requirePublishable(path, os, tempFilenameOverhead, classicBudgetWouldOverflow && WindowsLongPaths.areEnabled());
 	}
 
-	static void requirePublishable(Path path, PlatformUtils.OperatingSystem os, int tempFilenameOverhead, boolean longPathsEnabled) throws IOException {
+	static void requirePublishable(
+			Path path,
+			PlatformUtils.OperatingSystem os,
+			int tempFilenameOverhead,
+			boolean longPathsEnabled) throws IOException {
 		Objects.requireNonNull(path, "path");
 		Objects.requireNonNull(os, "operating system");
 		if (tempFilenameOverhead < 0) throw new IllegalArgumentException("Publication temp overhead is negative");
@@ -108,18 +115,24 @@ public final class OsPaths {
 		int maxPath = maxPath(os, longPathsEnabled);
 		int publishedLength = nativePath.length() + tempFilenameOverhead;
 		if (publishedLength > maxPath) {
-			String hint = os == PlatformUtils.OperatingSystem.WINDOWS && !longPathsEnabled ? ". Enable Win32 long paths (LongPathsEnabled) or use a shorter game path" : "";
-			throw new IOException("Path exceeds the " + os.name() + " publishable limit of " + maxPath + " characters (path is " + nativePath.length() + ", publication temp adds "
-					+ tempFilenameOverhead + ")" + hint + ": " + absolute);
+			String hint = os == PlatformUtils.OperatingSystem.WINDOWS && !longPathsEnabled
+					? ". Enable Win32 long paths (LongPathsEnabled) or use a shorter game path"
+					: "";
+			throw new IOException(
+					"Path exceeds the " + os.name() + " publishable limit of " + maxPath + " characters (path is "
+							+ nativePath.length() + ", publication temp adds " + tempFilenameOverhead + ")" + hint
+							+ ": " + absolute);
 		}
 		int count = absolute.getNameCount();
 		for (int index = 0; index < count; index++) {
 			String component = absolute.getName(index).toString();
-			int componentLength = os == PlatformUtils.OperatingSystem.WINDOWS ? component.length() : component.getBytes(StandardCharsets.UTF_8).length;
+			int componentLength = os == PlatformUtils.OperatingSystem.WINDOWS ? component.length()
+					: component.getBytes(StandardCharsets.UTF_8).length;
 			int extra = index == count - 1 ? tempFilenameOverhead : 0;
 			if (componentLength + extra > MAX_COMPONENT)
-				throw new IOException("Path component exceeds the " + MAX_COMPONENT + " character limit (component is " + componentLength + ", publication temp adds " + extra + "): "
-						+ absolute);
+				throw new IOException(
+						"Path component exceeds the " + MAX_COMPONENT + " character limit (component is "
+								+ componentLength + ", publication temp adds " + extra + "): " + absolute);
 		}
 	}
 

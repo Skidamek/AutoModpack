@@ -50,8 +50,8 @@ public final class HttpClientPool {
 	 * URL shares, forever; twice the network timeout still reads a full {@link #MAX_BODY_BYTES} body at about 2.2 Mbit/s.
 	 */
 	static final Duration EXCHANGE_DEADLINE = NetUtils.NETWORK_TIMEOUT.multipliedBy(2);
-	private static final ScheduledExecutorService EXCHANGE_DEADLINES = Executors.newSingleThreadScheduledExecutor(
-			Threads.daemon("AutoModpackHttpExchangeDeadline"));
+	private static final ScheduledExecutorService EXCHANGE_DEADLINES = Executors
+			.newSingleThreadScheduledExecutor(Threads.daemon("AutoModpackHttpExchangeDeadline"));
 	private static final SSLContext HTTPS_CONTEXT = httpsContext();
 	private static final SSLContext REVOCATION_CONTEXT = revocationContext();
 	private static final HttpClient DIRECT_CLIENT = client(HttpClient.Redirect.NEVER);
@@ -75,9 +75,11 @@ public final class HttpClientPool {
 	 * picks the client, so a credential-bearing request stays on the never-following one; the request carries its own
 	 * head timeout, and the caller owns the returned body and must close it on every path.
 	 */
-	public static HttpResponse<InputStream> stream(HttpRequest request, boolean followRedirects) throws IOException, InterruptedException {
+	public static HttpResponse<InputStream> stream(HttpRequest request, boolean followRedirects)
+			throws IOException, InterruptedException {
 		try {
-			return (followRedirects ? REDIRECT_CLIENT : DIRECT_CLIENT).send(request, HttpResponse.BodyHandlers.ofInputStream());
+			return (followRedirects ? REDIRECT_CLIENT : DIRECT_CLIENT)
+					.send(request, HttpResponse.BodyHandlers.ofInputStream());
 		} catch (RuntimeException e) {
 			throw new IOException("HTTP client protocol error for " + request.uri(), e);
 		}
@@ -87,32 +89,46 @@ public final class HttpClientPool {
 	 * The revocation data's own exchange. A blocklist must never be able to block the fetch that repairs it, so the
 	 * OneCRL feed and the CA CRLs go through the platform trust manager instead of {@link #HTTPS_CONTEXT}.
 	 */
-	public static Response requestForRevocationData(String url, Map<String, String> headers, byte[] body) throws IOException {
+	public static Response requestForRevocationData(String url, Map<String, String> headers, byte[] body)
+			throws IOException {
 		try {
 			return requestForRevocationData(url, headers, body, EXCHANGE_DEADLINE);
 		} catch (BodyRefusedException refused) {
-			LOGGER.warn("{}: past AutoModpack's {} MiB / {} s cap, so this answer is unavailable; a CA CRL refused here leaves the server certificate's revocation undecided", refused.getMessage(),
-					MAX_BODY_BYTES / (1024 * 1024), EXCHANGE_DEADLINE.toSeconds());
+			LOGGER.warn(
+					"{}: past AutoModpack's {} MiB / {} s cap, so this answer is unavailable; a CA CRL refused here leaves the server certificate's revocation undecided",
+					refused.getMessage(), MAX_BODY_BYTES / (1024 * 1024), EXCHANGE_DEADLINE.toSeconds());
 			throw refused;
 		}
 	}
 
 	/** The same exchange with a caller-chosen deadline, so a test can prove the cutoff without waiting the production one out. */
-	static Response requestForRevocationData(String url, Map<String, String> headers, byte[] body, Duration exchangeDeadline) throws IOException {
+	static Response requestForRevocationData(
+			String url,
+			Map<String, String> headers,
+			byte[] body,
+			Duration exchangeDeadline) throws IOException {
 		return requestWithRetry(url, headers, body, REVOCATION_CLIENT, exchangeDeadline);
 	}
 
 	/** One pooled API exchange; the body is fully read and decoded so the connection is reused. See the class doc for the retry discipline. */
-	public static Response request(String url, Map<String, String> headers, byte[] body, boolean followRedirects) throws IOException {
-		return requestWithRetry(url, headers, body, followRedirects ? REDIRECT_CLIENT : DIRECT_CLIENT, EXCHANGE_DEADLINE);
+	public static Response request(String url, Map<String, String> headers, byte[] body, boolean followRedirects)
+			throws IOException {
+		return requestWithRetry(
+				url, headers, body, followRedirects ? REDIRECT_CLIENT : DIRECT_CLIENT, EXCHANGE_DEADLINE);
 	}
 
-	private static Response requestWithRetry(String url, Map<String, String> headers, byte[] body, HttpClient client, Duration exchangeDeadline) throws IOException {
+	private static Response requestWithRetry(
+			String url,
+			Map<String, String> headers,
+			byte[] body,
+			HttpClient client,
+			Duration exchangeDeadline) throws IOException {
 		Response response;
 		try {
 			response = exchange(url, headers, body, client, exchangeDeadline);
 		} catch (IOException transportFailure) {
-			if (Thread.currentThread().isInterrupted() || transportFailure instanceof BodyRefusedException) throw transportFailure;
+			if (Thread.currentThread().isInterrupted() || transportFailure instanceof BodyRefusedException)
+				throw transportFailure;
 			LOGGER.warn("HTTP request to {} failed: {}, retrying once", url, transportFailure.toString());
 			return decode(exchange(url, headers, body, client, exchangeDeadline));
 		}
@@ -125,7 +141,8 @@ public final class HttpClientPool {
 	/** At most {@link #MAX_BODY_BYTES} from the stream; a longer body is a verdict, never retried. */
 	private static byte[] readCapped(InputStream in, URI uri) throws IOException {
 		byte[] bytes = in.readNBytes(MAX_BODY_BYTES + 1);
-		if (bytes.length > MAX_BODY_BYTES) throw new BodyRefusedException("HTTP body from " + uri + " exceeded " + MAX_BODY_BYTES + " bytes");
+		if (bytes.length > MAX_BODY_BYTES)
+			throw new BodyRefusedException("HTTP body from " + uri + " exceeded " + MAX_BODY_BYTES + " bytes");
 		return bytes;
 	}
 
@@ -152,19 +169,27 @@ public final class HttpClientPool {
 		}
 	}
 
-	private static Response exchange(String url, Map<String, String> headers, byte[] body, HttpClient client, Duration exchangeDeadline) throws IOException {
+	private static Response exchange(
+			String url,
+			Map<String, String> headers,
+			byte[] body,
+			HttpClient client,
+			Duration exchangeDeadline) throws IOException {
 		HttpRequest.Builder request;
 		try {
 			request = HttpRequest.newBuilder(URI.create(url));
 		} catch (IllegalArgumentException e) {
 			throw new IOException("Invalid request URI: " + url, e);
 		}
-		request.header("User-Agent", NetUtils.userAgent()).header("Accept-Encoding", WireCodec.offeredEncodings()).timeout(NetUtils.NETWORK_TIMEOUT);
+		request.header("User-Agent", NetUtils.userAgent())
+				.header("Accept-Encoding", WireCodec.offeredEncodings())
+				.timeout(NetUtils.NETWORK_TIMEOUT);
 		headers.forEach(request::setHeader);
 		if (body != null) request.POST(HttpRequest.BodyPublishers.ofByteArray(body));
 		else request.GET();
 		ExchangeDeadline deadline = new ExchangeDeadline(exchangeDeadline);
-		ScheduledFuture<?> timer = EXCHANGE_DEADLINES.schedule(deadline::expire, exchangeDeadline.toMillis(), TimeUnit.MILLISECONDS);
+		ScheduledFuture<?> timer = EXCHANGE_DEADLINES
+				.schedule(deadline::expire, exchangeDeadline.toMillis(), TimeUnit.MILLISECONDS);
 		try {
 			HttpResponse<InputStream> response;
 			try {
@@ -179,7 +204,8 @@ public final class HttpClientPool {
 			}
 			// The JDK body stream fails every read once closed, so a body the deadline cut never reads as a whole one.
 			try (InputStream in = deadline.watch(response.body())) {
-				return new Response(response.statusCode(), response.headers(), readCapped(in, response.uri()), response.uri());
+				return new Response(
+						response.statusCode(), response.headers(), readCapped(in, response.uri()), response.uri());
 			} catch (IOException e) {
 				if (deadline.expired() && !(e instanceof BodyRefusedException)) throw deadline.refusal(response.uri());
 				throw e;
@@ -216,7 +242,8 @@ public final class HttpClientPool {
 		}
 
 		BodyRefusedException refusal(URI uri) {
-			return new BodyRefusedException("HTTP exchange with " + uri + " did not finish within " + exchangeDeadline.toSeconds() + " s");
+			return new BodyRefusedException(
+					"HTTP exchange with " + uri + " did not finish within " + exchangeDeadline.toSeconds() + " s");
 		}
 	}
 
@@ -225,7 +252,8 @@ public final class HttpClientPool {
 		WireCodec codec = WireCodec.responseCoding(response.headers().firstValue("Content-Encoding").orElse(null));
 		if (codec == null) return response;
 		try (InputStream in = codec.unwrap(new ByteArrayInputStream(response.body()))) {
-			return new Response(response.statusCode(), response.headers(), readCapped(in, response.uri()), response.uri());
+			return new Response(
+					response.statusCode(), response.headers(), readCapped(in, response.uri()), response.uri());
 		}
 	}
 
@@ -245,8 +273,13 @@ public final class HttpClientPool {
 
 	private static HttpClient client(HttpClient.Redirect redirects, SSLContext context) {
 		// Daemon pool threads: a parked client must never hold the JVM open.
-		return HttpClient.newBuilder().version(HttpClient.Version.HTTP_2).followRedirects(redirects).connectTimeout(NetUtils.NETWORK_TIMEOUT).sslContext(context)
-				.executor(Executors.newCachedThreadPool(Threads.daemon("AutoModpackHttpClient-%d"))).build();
+		return HttpClient.newBuilder()
+				.version(HttpClient.Version.HTTP_2)
+				.followRedirects(redirects)
+				.connectTimeout(NetUtils.NETWORK_TIMEOUT)
+				.sslContext(context)
+				.executor(Executors.newCachedThreadPool(Threads.daemon("AutoModpackHttpClient-%d")))
+				.build();
 	}
 
 	private static SSLContext revocationContext() {

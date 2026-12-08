@@ -10,7 +10,8 @@ import org.junit.jupiter.api.Test;
 class HttpContractRequestHeadTest extends HttpContractFixtures {
 	@Test
 	void theRequestHeadParseRejectsTheFieldRulesAndKeepsTheHonestHeads() {
-		HttpContractHandler.RequestHead full = parse("GET /head HTTP/1.1\r\nhost: h\r\nif-none-match: \"a\"\r\nrange: bytes=1-2\r\nauthorization: Bearer s\r\naccept-encoding: zstd\r\n");
+		HttpContractHandler.RequestHead full = parse(
+				"GET /head HTTP/1.1\r\nhost: h\r\nif-none-match: \"a\"\r\nrange: bytes=1-2\r\nauthorization: Bearer s\r\naccept-encoding: zstd\r\n");
 		assertEquals("GET", full.method());
 		assertEquals("/head", full.target());
 		assertTrue(full.http11() && full.keepAlive(), "keep-alive defaults on for HTTP/1.1");
@@ -23,8 +24,9 @@ class HttpContractRequestHeadTest extends HttpContractFixtures {
 		assertFalse(http10.keepAlive(), "keep-alive defaults off for HTTP/1.0");
 		HttpContractHandler.RequestHead closed = parse("GET /head HTTP/1.1\r\nHost: h\r\nConnection: close\r\n");
 		assertTrue(closed.http11() && !closed.keepAlive(), "the close token turns keep-alive off");
-		for (String rejected : List.of("GET /head HTTP/1.1\r\nHost: h\r\n continued\r\n", "GET /head HTTP/1.1\r\nHost : h\r\n", "GET /head HTTP/1.1\r\nHost: a\r\nHost: b\r\n",
-				"GET /head HTTP/1.1\r\n"))
+		for (String rejected : List.of(
+				"GET /head HTTP/1.1\r\nHost: h\r\n continued\r\n", "GET /head HTTP/1.1\r\nHost : h\r\n",
+				"GET /head HTTP/1.1\r\nHost: a\r\nHost: b\r\n", "GET /head HTTP/1.1\r\n"))
 			assertNull(parse(rejected), rejected);
 	}
 }

@@ -25,7 +25,8 @@ import pl.skidam.automodpack_core.loader.LoaderServices;
 @SuppressWarnings("unused")
 public class AutoModpackModLocator extends AbstractJarFileModLocator {
 	// 1.18.2 only: its dependency pass runs on this same instance, and createMod's return type there is Optional.
-	private static final Function<Path, IModFile> LEGACY_IMPL_MOUNT = GenerationProbes.FORGE_FML40 ? legacyImplMount() : null;
+	private static final Function<Path, IModFile> LEGACY_IMPL_MOUNT = GenerationProbes.FORGE_FML40 ? legacyImplMount()
+			: null;
 
 	@Override
 	public String name() {
@@ -72,7 +73,12 @@ public class AutoModpackModLocator extends AbstractJarFileModLocator {
 	@SuppressWarnings("unchecked")
 	private static Function<Path, IModFile> legacyImplMount() {
 		try {
-			return (Function<Path, IModFile>) Class.forName("pl.skidam.automodpack_loader_core_forge_40.LegacyImplMount", true, AutoModpackModLocator.class.getClassLoader()).getDeclaredConstructor().newInstance();
+			return (Function<Path, IModFile>) Class
+					.forName(
+							"pl.skidam.automodpack_loader_core_forge_40.LegacyImplMount", true,
+							AutoModpackModLocator.class.getClassLoader())
+					.getDeclaredConstructor()
+					.newInstance();
 		} catch (ReflectiveOperationException e) {
 			throw new IllegalStateException("Failed to instantiate Forge 1.18.2's impl mount", e);
 		}

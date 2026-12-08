@@ -22,9 +22,9 @@ Gradle is the formatting authority:
 - `./gradlew formatApply` formats Java, Gradle Kotlin, and text files.
 - `./gradlew formatCheck` checks formatting without modifying files.
 
-The style uses tabs at four columns and a 160-column limit for Java and Kotlin. Stonecutter templates get tab and whitespace normalization only so version directives stay intact. Generated files under `versions/` are never formatted.
+The style uses tabs at four columns, a 120-column limit for Java, and a 160-column limit for Kotlin. Stonecutter templates get tab and whitespace normalization only so version directives stay intact. Generated files under `versions/` are never formatted.
 
-IntelliJ IDEA reads `.editorconfig` automatically. For matching Java formatting in the IDE, install the Eclipse Code Formatter plugin and import `config/format/eclipse-java.xml`. Run `./gradlew formatApply` before committing so the result matches CI.
+IntelliJ IDEA reads `.editorconfig` automatically. Run `./gradlew formatApply` before committing so the result matches CI.
 
 ## Documentation
 

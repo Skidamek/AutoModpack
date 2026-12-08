@@ -40,10 +40,18 @@ public final class HttpExporter {
 	}
 
 	/** One export, over one hosting snapshot and one config snapshot; the caller holds the operation lease so the journal cannot be torn by a concurrent publish. */
-	public Result export(Path targetDirectory, boolean includeAll, ServerConfigJsons.ServerConfigFieldsV3 config, GenerationHosting hosting) throws IOException {
-		if (config != null && config.validateSecrets) return new Result.Refused(new Refusal("The pack validates download secrets, which a public mirror cannot enforce", null));
+	public Result export(
+			Path targetDirectory,
+			boolean includeAll,
+			ServerConfigJsons.ServerConfigFieldsV3 config,
+			GenerationHosting hosting) throws IOException {
+		if (config != null && config.validateSecrets)
+			return new Result.Refused(
+					new Refusal("The pack validates download secrets, which a public mirror cannot enforce", null));
 		boolean exportEverything = includeAll || (config != null && config.exportHttpIncludeAll);
-		return exportCopied(resolveTarget(targetDirectory), exportEverything, hosting, resolvePlatformServed(hosting, exportEverything));
+		return exportCopied(
+				resolveTarget(targetDirectory), exportEverything, hosting,
+				resolvePlatformServed(hosting, exportEverything));
 	}
 
 	private Path resolveTarget(Path targetDirectory) {
@@ -54,7 +62,8 @@ public final class HttpExporter {
 	 * The platform's served sizes for the snapshot's objects, asked with {@code exportEverything} as the off switch;
 	 * a failed round-trip exports every object.
 	 */
-	private Map<String, Long> resolvePlatformServed(GenerationHosting hosting, boolean exportEverything) throws IOException {
+	private Map<String, Long> resolvePlatformServed(GenerationHosting hosting, boolean exportEverything)
+			throws IOException {
 		Map<String, Path> objects = new TreeMap<>();
 		for (String key : hosting.asMap().keySet()) {
 			if (isReservedDocument(key)) continue;
@@ -64,7 +73,8 @@ public final class HttpExporter {
 		if (exportEverything || objects.isEmpty()) return Map.of();
 		List<PlatformSourceLookup.Query> queries = new ArrayList<>();
 		for (Map.Entry<String, Path> object : objects.entrySet())
-			queries.add(new PlatformSourceLookup.Query(object.getKey(), Files.size(object.getValue()), object.getValue()));
+			queries.add(
+					new PlatformSourceLookup.Query(object.getKey(), Files.size(object.getValue()), object.getValue()));
 		try {
 			Map<String, Long> resolved = platformSourceLookup.platformSizes(queries);
 			return resolved != null ? resolved : Map.of();
@@ -75,7 +85,11 @@ public final class HttpExporter {
 	}
 
 	/** Copies the snapshot's tree into the target: objects first, then journal, then the head - the commit pointer lands last. */
-	private Result exportCopied(Path target, boolean exportEverything, GenerationHosting hosting, Map<String, Long> platformServed) throws IOException {
+	private Result exportCopied(
+			Path target,
+			boolean exportEverything,
+			GenerationHosting hosting,
+			Map<String, Long> platformServed) throws IOException {
 		Files.createDirectories(target);
 		int written = 0, omitted = 0, unresolvable = 0;
 		for (Map.Entry<String, Path> entry : hosting.asMap().entrySet()) {
@@ -97,7 +111,8 @@ public final class HttpExporter {
 			Files.createDirectories(destination.getParent());
 			// Objects are immutable and named by their hash, so an already-present file of any size is the same
 			// bytes and the copy is skipped.
-			if (Files.isRegularFile(destination, LinkOption.NOFOLLOW_LINKS) && Files.size(destination) == Files.size(entry.getValue())) {
+			if (Files.isRegularFile(destination, LinkOption.NOFOLLOW_LINKS)
+					&& Files.size(destination) == Files.size(entry.getValue())) {
 				written++;
 				continue;
 			}
@@ -142,13 +157,14 @@ public final class HttpExporter {
 
 		record Exported(int exportedCount, int omittedCount, int unresolvableCount) implements Result {
 			public Exported {
-				if (exportedCount < 0 || omittedCount < 0 || unresolvableCount < 0) throw new IllegalArgumentException("Negative export count");
+				if (exportedCount < 0 || omittedCount < 0 || unresolvableCount < 0)
+					throw new IllegalArgumentException("Negative export count");
 			}
 
 			public String receipt(String directory) {
-				String breakdown = omittedCount == 0 && unresolvableCount == 0
-						? ""
-						: " (" + omittedCount + " objects omitted: served by Modrinth/CurseForge; " + unresolvableCount + " unresolvable → included)";
+				String breakdown = omittedCount == 0 && unresolvableCount == 0 ? ""
+						: " (" + omittedCount + " objects omitted: served by Modrinth/CurseForge; " + unresolvableCount
+								+ " unresolvable → included)";
 				return "Exported " + exportedCount + " files to " + directory + breakdown;
 			}
 		}

@@ -39,7 +39,9 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 	void heldObjectsStayOutOfTheStoreUntilTheBatchSyncPublishesThem() throws Exception {
 		DataRootResolver.Layout layout = layout();
 		ObjectBatch batch = new ObjectBatch(layout);
-		List<byte[]> objects = List.of(bytes(10_000, 1), bytes(NetUtils.WIRE_CHUNK_BYTES, 2), bytes(NetUtils.WIRE_CHUNK_BYTES * 2 + 9, 3), new byte[0]);
+		List<byte[]> objects = List.of(
+				bytes(10_000, 1), bytes(NetUtils.WIRE_CHUNK_BYTES, 2), bytes(NetUtils.WIRE_CHUNK_BYTES * 2 + 9, 3),
+				new byte[0]);
 		for (byte[] data : objects) {
 			QueuedDownload task = stage(batch, data);
 			assertNull(task.partialFile, "the batch owns the slice directory once the object is held");
@@ -48,8 +50,12 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 		try (FileCache cache = new FileCache(layout.fileCacheFile())) {
 			for (byte[] data : objects) {
 				String sha1 = HashUtils.sha1(data);
-				assertFalse(Files.exists(layout.objectFile(sha1)), "nothing that reads the store can see an object before its sync");
-				assertNull(cache.getHashOrNull(layout.objectFile(sha1)), "no cache record names an object before its sync");
+				assertFalse(
+						Files.exists(layout.objectFile(sha1)),
+						"nothing that reads the store can see an object before its sync");
+				assertNull(
+						cache.getHashOrNull(layout.objectFile(sha1)),
+						"no cache record names an object before its sync");
 			}
 		}
 
@@ -74,18 +80,28 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 		ObjectBatch crashed = new ObjectBatch(layout);
 		stage(crashed, intact);
 		stage(crashed, torn);
-		Path tornHeld = PartialResume.heldFiles(PartialResume.directory(layout.stagingDirectory(), HashUtils.sha1(torn))).get(0);
+		Path tornHeld = PartialResume
+				.heldFiles(PartialResume.directory(layout.stagingDirectory(), HashUtils.sha1(torn)))
+				.get(0);
 		Files.write(tornHeld, new byte[torn.length]);
 
 		ObjectBatch next = new ObjectBatch(layout);
 		String tornSha1 = HashUtils.sha1(torn);
-		assertFalse(next.adoptHeld(objectTask(tornSha1, torn.length)), "torn held bytes fail their hash and are downloaded again");
+		assertFalse(
+				next.adoptHeld(objectTask(tornSha1, torn.length)),
+				"torn held bytes fail their hash and are downloaded again");
 		assertFalse(Files.exists(layout.objectFile(tornSha1)), "a torn object never reaches the store");
-		assertEquals(List.of(), PartialResume.heldFiles(PartialResume.directory(layout.stagingDirectory(), tornSha1)), "the torn copy is dropped");
+		assertEquals(
+				List.of(), PartialResume.heldFiles(PartialResume.directory(layout.stagingDirectory(), tornSha1)),
+				"the torn copy is dropped");
 
 		String intactSha1 = HashUtils.sha1(intact);
-		assertTrue(next.adoptHeld(objectTask(intactSha1, intact.length)), "intact held bytes still pass their hash and need no download");
-		assertFalse(Files.exists(layout.objectFile(intactSha1)), "adoption holds for this run's batch instead of publishing on its own");
+		assertTrue(
+				next.adoptHeld(objectTask(intactSha1, intact.length)),
+				"intact held bytes still pass their hash and need no download");
+		assertFalse(
+				Files.exists(layout.objectFile(intactSha1)),
+				"adoption holds for this run's batch instead of publishing on its own");
 		assertEquals(1, next.size());
 		assertEquals(List.of(), next.flush());
 		try (FileCache cache = new FileCache(layout.fileCacheFile())) {
@@ -117,7 +133,9 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 		stage(batch, won);
 		QueuedDownload lostTask = stage(batch, lost);
 		for (byte[] data : List.of(won, lost))
-			for (Path held : PartialResume.heldFiles(PartialResume.directory(layout.stagingDirectory(), HashUtils.sha1(data)))) Files.delete(held);
+			for (Path held : PartialResume.heldFiles(
+					PartialResume.directory(layout.stagingDirectory(), HashUtils.sha1(data))))
+				Files.delete(held);
 		Path wonObject = layout.objectFile(HashUtils.sha1(won));
 		Files.createDirectories(wonObject.getParent());
 		Files.write(wonObject, won);
@@ -132,7 +150,9 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 
 	@Test
 	void anInterruptedJoinFanOutDoesNotForceAFinishedObjectAgain() throws Exception {
-		assumeTrue(Runtime.getRuntime().availableProcessors() > 1, "the join fan-out needs a second worker to deliver the interrupt");
+		assumeTrue(
+				Runtime.getRuntime().availableProcessors() > 1,
+				"the join fan-out needs a second worker to deliver the interrupt");
 		DataRootResolver.Layout layout = layout();
 		Thread testThread = Thread.currentThread();
 		Map<Path, Integer> attempts = new ConcurrentHashMap<>();
@@ -144,7 +164,9 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 		overlap.setAccessible(true);
 		overlap.set(batch, Boolean.TRUE);
 		batch.close();
-		List<byte[]> objects = List.of(bytes(70_000, 31), bytes(80_000, 32), bytes(90_000, 33), bytes(100_000, 34), bytes(110_000, 35), bytes(120_000, 36));
+		List<byte[]> objects = List.of(
+				bytes(70_000, 31), bytes(80_000, 32), bytes(90_000, 33), bytes(100_000, 34), bytes(110_000, 35),
+				bytes(120_000, 36));
 		for (byte[] data : objects) stage(batch, data);
 
 		try {
@@ -154,7 +176,8 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 		}
 
 		assertEquals(objects.size(), attempts.size(), "every held object reaches the join force");
-		for (Map.Entry<Path, Integer> attempt : attempts.entrySet()) assertEquals(1, attempt.getValue(), "an interrupted fan-out forced " + attempt.getKey() + " again");
+		for (Map.Entry<Path, Integer> attempt : attempts.entrySet())
+			assertEquals(1, attempt.getValue(), "an interrupted fan-out forced " + attempt.getKey() + " again");
 	}
 
 	@Test
@@ -181,7 +204,8 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 	@Test
 	void failedForceOrPublicationNeverSeedsAHashRecord() throws Exception {
 		for (ObjectBatch.Step failAt : List.of(ObjectBatch.Step.BEFORE_FORCE, ObjectBatch.Step.BEFORE_PUBLISH)) {
-			DataRootResolver.Layout layout = new DataRootResolver.Layout(temporaryDirectory.resolve("object-fail-" + failAt.name()));
+			DataRootResolver.Layout layout = new DataRootResolver.Layout(
+					temporaryDirectory.resolve("object-fail-" + failAt.name()));
 			ObjectBatch batch = new ObjectBatch(layout, (step, path) -> {
 				if (step == failAt) {
 					try {
@@ -197,7 +221,9 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 			assertFalse(Files.exists(layout.objectFile(HashUtils.sha1(content))));
 			if (Files.exists(layout.fileCacheFile())) {
 				try (var files = Files.walk(layout.fileCacheFile())) {
-					assertTrue(files.noneMatch(file -> file.toString().endsWith(".json")), "failed objects have no trusted cache record");
+					assertTrue(
+							files.noneMatch(file -> file.toString().endsWith(".json")),
+							"failed objects have no trusted cache record");
 				}
 			}
 		}
@@ -205,7 +231,9 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 
 	@Test
 	void crashAtEveryBarrierCanOnlyExposeWholeObjects() throws Exception {
-		List<byte[]> contents = List.of("one verified object".getBytes(StandardCharsets.UTF_8), "another verified object".getBytes(StandardCharsets.UTF_8));
+		List<byte[]> contents = List.of(
+				"one verified object".getBytes(StandardCharsets.UTF_8),
+				"another verified object".getBytes(StandardCharsets.UTF_8));
 		List<ObjectBatch.Step> trace = new ArrayList<>();
 		DataRootResolver.Layout countLayout = new DataRootResolver.Layout(temporaryDirectory.resolve("object-count"));
 		ObjectBatch counted = new ObjectBatch(countLayout, (step, path) -> trace.add(step));
@@ -213,16 +241,20 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 		assertTrue(counted.flush().isEmpty());
 		assertFalse(trace.isEmpty());
 		for (int crashAt = 0; crashAt < trace.size(); crashAt++) {
-			DataRootResolver.Layout layout = new DataRootResolver.Layout(temporaryDirectory.resolve("object-crash-" + crashAt));
+			DataRootResolver.Layout layout = new DataRootResolver.Layout(
+					temporaryDirectory.resolve("object-crash-" + crashAt));
 			int stop = crashAt;
 			int[] position = {0};
 			Set<Path> forced = new HashSet<>();
 			Set<Path> directories = new HashSet<>();
 			ObjectBatch batch = new ObjectBatch(layout, (step, path) -> {
 				if (step == ObjectBatch.Step.FORCED) forced.add(path);
-				if (step == ObjectBatch.Step.BEFORE_PUBLISH) assertTrue(forced.contains(path), "no namespace publication before its content barrier");
+				if (step == ObjectBatch.Step.BEFORE_PUBLISH)
+					assertTrue(forced.contains(path), "no namespace publication before its content barrier");
 				if (step == ObjectBatch.Step.DIRECTORY_FORCED) directories.add(path);
-				if (step == ObjectBatch.Step.BEFORE_RECORD) assertTrue(directories.contains(path.getParent()), "no trusted record before the namespace barrier");
+				if (step == ObjectBatch.Step.BEFORE_RECORD)
+					assertTrue(
+							directories.contains(path.getParent()), "no trusted record before the namespace barrier");
 				if (position[0]++ == stop) throw new Crash();
 			});
 			for (byte[] bytes : contents) stage(batch, bytes);
@@ -240,11 +272,13 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 			ObjectBatch restarted = new ObjectBatch(layout);
 			try (FileCache cache = new FileCache(layout.fileCacheFile())) {
 				for (byte[] bytes : contents) {
-					assertFalse(restarted.adoptHeld(objectTask(bytes)), "torn held bytes cannot become a trusted object");
+					assertFalse(
+							restarted.adoptHeld(objectTask(bytes)), "torn held bytes cannot become a trusted object");
 					stage(restarted, bytes);
 				}
 				assertTrue(restarted.flush().isEmpty());
-				for (byte[] bytes : contents) assertArrayEquals(bytes, Files.readAllBytes(layout.objectFile(HashUtils.sha1(bytes))));
+				for (byte[] bytes : contents)
+					assertArrayEquals(bytes, Files.readAllBytes(layout.objectFile(HashUtils.sha1(bytes))));
 			}
 		}
 	}
@@ -265,7 +299,8 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 		assertFalse(Files.exists(layout.objectFile(sha1)), "sealing is not publication");
 		ObjectBatch restartedBatch = new ObjectBatch(layout);
 		try (FileCache cache = new FileCache(layout.fileCacheFile())) {
-			assertTrue(restartedBatch.adoptHeld(objectTask(sha1, data.length)), "durable held bytes need no redownload");
+			assertTrue(
+					restartedBatch.adoptHeld(objectTask(sha1, data.length)), "durable held bytes need no redownload");
 			assertEquals(List.of(), restartedBatch.flush(), "the adopted object reached the store");
 			assertPublished(layout, sha1, data, cache);
 		}
@@ -274,7 +309,9 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 	private record PromotionCase(int size, long seed, boolean movedTile) {}
 
 	static Stream<PromotionCase> promotionCases() {
-		return Stream.of(new PromotionCase(300_000, 1, true), new PromotionCase(NetUtils.WIRE_CHUNK_BYTES, 2, false), new PromotionCase(NetUtils.WIRE_CHUNK_BYTES * 2 + 12_345, 3, false));
+		return Stream.of(
+				new PromotionCase(300_000, 1, true), new PromotionCase(NetUtils.WIRE_CHUNK_BYTES, 2, false),
+				new PromotionCase(NetUtils.WIRE_CHUNK_BYTES * 2 + 12_345, 3, false));
 	}
 
 	@ParameterizedTest(name = "size {0}")
@@ -286,14 +323,19 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 		String sha1 = HashUtils.sha1(data);
 		QueuedDownload task = objectTask(sha1, data.length);
 		Path partial = stagePartial(batch, task, data);
-		Object tileKey = c.movedTile() ? Files.readAttributes(PartialResume.sliceFile(partial, 0), "basic:fileKey").get("fileKey") : null;
+		Object tileKey = c.movedTile()
+				? Files.readAttributes(PartialResume.sliceFile(partial, 0), "basic:fileKey").get("fileKey")
+				: null;
 
 		try (FileCache cache = new FileCache(layout.fileCacheFile())) {
 			assertTrue(batch.promote(task, partial));
 			assertEquals(List.of(), batch.flush(), "the held object reached the store");
 			assertPublished(layout, sha1, data, cache);
 		}
-		if (tileKey != null) assertEquals(tileKey, Files.readAttributes(layout.objectFile(sha1), "basic:fileKey").get("fileKey"), "the store object is the downloaded tile itself, not a second copy of its bytes");
+		if (tileKey != null)
+			assertEquals(
+					tileKey, Files.readAttributes(layout.objectFile(sha1), "basic:fileKey").get("fileKey"),
+					"the store object is the downloaded tile itself, not a second copy of its bytes");
 		if (c.movedTile()) assertNull(task.partialFile);
 	}
 
@@ -368,7 +410,9 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 	private record StoreCase(int size, long seed, StoreState state) {}
 
 	static Stream<StoreCase> storeCases() {
-		return Stream.of(new StoreCase(64_000, 20 + 64_000, StoreState.MATCHING), new StoreCase(NetUtils.WIRE_CHUNK_BYTES + 5, 20 + NetUtils.WIRE_CHUNK_BYTES + 5, StoreState.MATCHING),
+		return Stream.of(
+				new StoreCase(64_000, 20 + 64_000, StoreState.MATCHING),
+				new StoreCase(NetUtils.WIRE_CHUNK_BYTES + 5, 20 + NetUtils.WIRE_CHUNK_BYTES + 5, StoreState.MATCHING),
 				new StoreCase(70_000, 5, StoreState.CORRUPT));
 	}
 

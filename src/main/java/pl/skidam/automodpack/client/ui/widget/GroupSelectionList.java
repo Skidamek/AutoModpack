@@ -53,7 +53,8 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 		return Math.max(1, cardWidth - 32);
 	}
 
-	public GroupSelectionList(Minecraft client, int width, int height, int contentWidth, int top, int bottom, List<Item> items, Consumer<Item> onToggle, Consumer<Item> onInspect) {
+	public GroupSelectionList(Minecraft client, int width, int height, int contentWidth, int top, int bottom,
+			List<Item> items, Consumer<Item> onToggle, Consumer<Item> onInspect) {
 		super(client, width, height, 0, top, bottom, contentWidth, ROW_HEIGHT);
 		Consumer<Item> toggle = Objects.requireNonNull(onToggle, "onToggle");
 		Consumer<Item> inspect = Objects.requireNonNull(onInspect, "onInspect");
@@ -115,29 +116,56 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 
 		public static Item header(String categoryId, Component title, Component subtitle, String actionLabel) {
 			String label = actionLabel == null ? "" : actionLabel;
-			return new Item(Kind.HEADER, categoryId, categoryId, title, subtitle, VersionedText.literal(""), null, false, !label.isBlank(), label, 0);
+			return new Item(
+					Kind.HEADER, categoryId, categoryId, title, subtitle, VersionedText.literal(""), null, false,
+					!label.isBlank(), label, 0);
 		}
 
-		public static Item checkable(String id, String categoryId, Component title, Component subtitle, Component badge, Component tooltip, boolean selected, boolean canToggle, int accentColor) {
-			return new Item(Kind.CHECKBOX_GROUP, id, categoryId, title, subtitle, badge, tooltip, selected, canToggle, "", accentColor);
+		public static Item checkable(
+				String id,
+				String categoryId,
+				Component title,
+				Component subtitle,
+				Component badge,
+				Component tooltip,
+				boolean selected,
+				boolean canToggle,
+				int accentColor) {
+			return new Item(
+					Kind.CHECKBOX_GROUP, id, categoryId, title, subtitle, badge, tooltip, selected, canToggle, "",
+					accentColor);
 		}
 
 		/** The None option names no group, so it is the one radio row without a files control. */
-		public static Item radio(String id, String categoryId, Component title, Component subtitle, Component badge, Component tooltip, boolean selected, boolean canToggle, int accentColor) {
+		public static Item radio(
+				String id,
+				String categoryId,
+				Component title,
+				Component subtitle,
+				Component badge,
+				Component tooltip,
+				boolean selected,
+				boolean canToggle,
+				int accentColor) {
 			String rowId = id == null ? "" : id;
-			return new Item(Kind.RADIO_GROUP, rowId, categoryId, title, subtitle, badge, tooltip, selected, canToggle, "", accentColor);
+			return new Item(
+					Kind.RADIO_GROUP, rowId, categoryId, title, subtitle, badge, tooltip, selected, canToggle, "",
+					accentColor);
 		}
 
-		public static Item included(String id, String categoryId, Component title, Component subtitle, Component badge, Component tooltip) {
+		public static Item included(
+				String id,
+				String categoryId,
+				Component title,
+				Component subtitle,
+				Component badge,
+				Component tooltip) {
 			return new Item(Kind.INCLUDED_GROUP, id, categoryId, title, subtitle, badge, tooltip, true, false, "", 0);
 		}
 	}
 
 	public enum Kind {
-		HEADER,
-		CHECKBOX_GROUP,
-		RADIO_GROUP,
-		INCLUDED_GROUP
+		HEADER, CHECKBOX_GROUP, RADIO_GROUP, INCLUDED_GROUP
 	}
 
 	public final class Entry extends Row<Entry> {
@@ -155,7 +183,9 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 				this.filesButton = null;
 				if (!item.actionLabel().isBlank()) {
 					int buttonWidth = Math.max(48, minecraft.font.width(item.actionLabel()) + 18);
-					Button action = new GroupActionButton(minecraft.font, 0, 0, buttonWidth, ACTION_BUTTON_HEIGHT, VersionedText.literal(item.actionLabel()), button -> onToggle.accept(item));
+					Button action = new GroupActionButton(
+							minecraft.font, 0, 0, buttonWidth, ACTION_BUTTON_HEIGHT,
+							VersionedText.literal(item.actionLabel()), button -> onToggle.accept(item));
 					if (item.tooltip() != null) VersionedScreen.setTooltip(action, item.tooltip());
 					this.actionButton = action;
 					this.children = List.of(action);
@@ -168,13 +198,15 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 
 			int filesWidth = FILES_BUTTON_WIDTH;
 			int cardWidth = Math.max(1, rowWidth - CHILD_INDENT - filesWidth - ActionAreaLayout.SEAM);
-			GroupCardButton card = new GroupCardButton(minecraft.font, 0, 0, cardWidth, CARD_HEIGHT, item, () -> onToggle.accept(item));
+			GroupCardButton card = new GroupCardButton(
+					minecraft.font, 0, 0, cardWidth, CARD_HEIGHT, item, () -> onToggle.accept(item));
 			card.active = item.canToggle();
 			if (item.tooltip() != null) VersionedScreen.setTooltip(card, item.tooltip());
 			this.primaryControl = card;
 			this.actionButton = null;
 			if (item.kind() != Kind.RADIO_GROUP || !item.id().isEmpty()) {
-				Button files = new GroupFilesButton(0, 0, filesWidth, CARD_HEIGHT, filesLabel(), button -> onInspect.accept(item));
+				Button files = new GroupFilesButton(
+						0, 0, filesWidth, CARD_HEIGHT, filesLabel(), button -> onInspect.accept(item));
 				VersionedScreen.setTooltip(files, filesLabel());
 				this.filesButton = files;
 				this.children = List.of(card, files);
@@ -204,10 +236,19 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 		}
 
 		@Override
-		protected void versionedRender(VersionedMatrices matrices, int x, int y, int width, int mouseX, int mouseY, boolean hovered, float tickDelta) {
+		protected void versionedRender(
+				VersionedMatrices matrices,
+				int x,
+				int y,
+				int width,
+				int mouseX,
+				int mouseY,
+				boolean hovered,
+				float tickDelta) {
 			layoutRow(x, y, width);
 			if (item.kind() == Kind.HEADER) renderHeader(matrices, x, y, width);
-			for (AbstractWidget widget : children) VersionedControl.renderChild(widget, matrices, mouseX, mouseY, tickDelta);
+			for (AbstractWidget widget : children)
+				VersionedControl.renderChild(widget, matrices, mouseX, mouseY, tickDelta);
 		}
 
 		private void renderHeader(VersionedMatrices matrices, int x, int y, int width) {
@@ -216,14 +257,19 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 			boolean hasSubtitle = !item.subtitle().getString().isBlank();
 			int titleY = hasSubtitle ? y + 6 : y + ROW_HEIGHT - minecraft.font.lineHeight - 7;
 			drawStyled(matrices, minecraft.font, item.title(), x + 2, titleY, maxTextWidth, TextColors.WHITE);
-			if (hasSubtitle) drawStyled(matrices, minecraft.font, item.subtitle(), x + 2, y + 18, maxTextWidth, TextColors.LIGHT_GRAY);
+			if (hasSubtitle)
+				drawStyled(
+						matrices, minecraft.font, item.subtitle(), x + 2, y + 18, maxTextWidth, TextColors.LIGHT_GRAY);
 			matrices.fill(x, y + ROW_HEIGHT - 2, x + width, y + ROW_HEIGHT - 1, HEADER_DIVIDER);
 		}
 
 		/** Places the row and its controls at the given origin; also used at reveal time so a just-scrolled row is clickable before the next render. */
 		private void layoutRow(int x, int y, int width) {
 			setBounds(x, y, width, ROW_HEIGHT);
-			if (actionButton != null) VersionedScreen.positionWidget(actionButton, x + width - actionButton.getWidth(), y + (ROW_HEIGHT - actionButton.getHeight()) / 2);
+			if (actionButton != null)
+				VersionedScreen.positionWidget(
+						actionButton, x + width - actionButton.getWidth(),
+						y + (ROW_HEIGHT - actionButton.getHeight()) / 2);
 			if (primaryControl != null) VersionedScreen.positionWidget(primaryControl, x + CHILD_INDENT, y);
 			if (filesButton != null) VersionedScreen.positionWidget(filesButton, x + width - filesButton.getWidth(), y);
 		}
@@ -239,10 +285,18 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 		}
 
 		@Override
-		protected void drawContent(VersionedMatrices matrices, int left, int top, int width, int height, boolean highlighted) {
+		protected void drawContent(
+				VersionedMatrices matrices,
+				int left,
+				int top,
+				int width,
+				int height,
+				boolean highlighted) {
 			String label = VersionedScreen.truncateToWidth(font, getMessage().getString(), Math.max(1, width - 6));
 			int color = highlighted ? TextColors.WHITE : active ? TextColors.LIGHT_GRAY : ListChrome.TEXT_MUTED;
-			VersionedScreen.drawTextWithShadow(matrices, font, VersionedText.literal(label), left + (width - font.width(label)) / 2, top + (height - font.lineHeight + 1) / 2, color);
+			VersionedScreen.drawTextWithShadow(
+					matrices, font, VersionedText.literal(label), left + (width - font.width(label)) / 2,
+					top + (height - font.lineHeight + 1) / 2, color);
 		}
 	}
 
@@ -253,9 +307,16 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 		}
 
 		@Override
-		protected void drawContent(VersionedMatrices matrices, int left, int top, int width, int height, boolean highlighted) {
-			VersionedScreen.drawTexture(VersionedIconButton.spriteTexture("folder"), matrices, left + (width - ICON_SIZE) / 2, top + (height - ICON_SIZE) / 2, 0, 0, ICON_SIZE,
-					ICON_SIZE, ICON_SIZE, ICON_SIZE);
+		protected void drawContent(
+				VersionedMatrices matrices,
+				int left,
+				int top,
+				int width,
+				int height,
+				boolean highlighted) {
+			VersionedScreen.drawTexture(
+					VersionedIconButton.spriteTexture("folder"), matrices, left + (width - ICON_SIZE) / 2,
+					top + (height - ICON_SIZE) / 2, 0, 0, ICON_SIZE, ICON_SIZE, ICON_SIZE, ICON_SIZE);
 		}
 	}
 
@@ -288,28 +349,44 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 				return;
 			}
 
-			ListChrome.drawRow(matrices, left, top, width, height, item.selected(), this.active && (hovered || isFocused()), this.active);
+			ListChrome.drawRow(
+					matrices, left, top, width, height, item.selected(), this.active && (hovered || isFocused()),
+					this.active);
 			if (item.accentColor() != 0) matrices.fill(left, top, left + 2, top + height, item.accentColor());
 
 			if (item.kind() == Kind.RADIO_GROUP) {
-				drawRadioCircle(matrices, left + 6, top + (height - RADIO_SIZE) / 2, item.selected(), this.active, hovered);
+				drawRadioCircle(
+						matrices, left + 6, top + (height - RADIO_SIZE) / 2, item.selected(), this.active, hovered);
 			} else {
-				CheckboxWidget.drawBox(matrices, left + 4, top + (height - CheckboxWidget.BOX_SIZE) / 2,
+				CheckboxWidget.drawBox(
+						matrices, left + 4, top + (height - CheckboxWidget.BOX_SIZE) / 2,
 						item.selected() ? CheckboxWidget.State.CHECKED : CheckboxWidget.State.UNCHECKED);
 			}
 
-			drawRowText(matrices, left, top, width, height, TextColors.WHITE, TextColors.LIGHT_GRAY, TextColors.LIGHT_GRAY);
+			drawRowText(
+					matrices, left, top, width, height, TextColors.WHITE, TextColors.LIGHT_GRAY, TextColors.LIGHT_GRAY);
 		}
 
 		/** A locked group: framed row with a padlock and muted text. */
 		private void renderReadOnlyCard(VersionedMatrices matrices, int left, int top, int width, int height) {
 			ListChrome.drawReadOnlyRow(matrices, left, top, width, height);
-			ListChrome.drawPadlock(matrices, left + 8, top + (height - PADLOCK_HEIGHT) / 2, ListChrome.TEXT_MUTED, RADIO_INNER_BG);
-			drawRowText(matrices, left, top, width, height, ListChrome.TEXT_READONLY_TITLE, ListChrome.TEXT_MUTED, ListChrome.TEXT_READONLY_SUBTITLE);
+			ListChrome.drawPadlock(
+					matrices, left + 8, top + (height - PADLOCK_HEIGHT) / 2, ListChrome.TEXT_MUTED, RADIO_INNER_BG);
+			drawRowText(
+					matrices, left, top, width, height, ListChrome.TEXT_READONLY_TITLE, ListChrome.TEXT_MUTED,
+					ListChrome.TEXT_READONLY_SUBTITLE);
 		}
 
 		/** Title, badge and subtitle of one card, truncated into the column shared by every row kind. */
-		private void drawRowText(VersionedMatrices matrices, int left, int top, int width, int height, int titleColor, int badgeColor, int subtitleColor) {
+		private void drawRowText(
+				VersionedMatrices matrices,
+				int left,
+				int top,
+				int width,
+				int height,
+				int titleColor,
+				int badgeColor,
+				int subtitleColor) {
 			int textLeft = left + CARD_TEXT_INSET;
 			int textRight = left + width - 6;
 			String badgeText = item.badge().getString();
@@ -319,11 +396,23 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 			boolean hasSubtitle = !subtitleText.isBlank();
 			int titleY = hasSubtitle ? top + 6 : top + (height - font.lineHeight + 1) / 2;
 			drawStyled(matrices, font, item.title(), textLeft, titleY, titleMaxWidth, titleColor);
-			if (badgeWidth > 0) VersionedScreen.drawTextWithShadow(matrices, font, styledCopy(item.badge(), badgeText), textRight - badgeWidth, titleY, badgeColor);
-			if (hasSubtitle) drawStyled(matrices, font, item.subtitle(), textLeft, top + 18, Math.max(1, textRight - textLeft), subtitleColor);
+			if (badgeWidth > 0)
+				VersionedScreen.drawTextWithShadow(
+						matrices, font, styledCopy(item.badge(), badgeText), textRight - badgeWidth, titleY,
+						badgeColor);
+			if (hasSubtitle)
+				drawStyled(
+						matrices, font, item.subtitle(), textLeft, top + 18, Math.max(1, textRight - textLeft),
+						subtitleColor);
 		}
 
-		private static void drawRadioCircle(VersionedMatrices matrices, int x, int y, boolean selected, boolean active, boolean hovered) {
+		private static void drawRadioCircle(
+				VersionedMatrices matrices,
+				int x,
+				int y,
+				boolean selected,
+				boolean active,
+				boolean hovered) {
 			int border = !active ? RADIO_BORDER_DISABLED : selected || hovered ? RADIO_BORDER_ACTIVE : RADIO_BORDER;
 			// 13x13 crisp circular outline via row spans
 			int[] insets = {4, 2, 1, 1, 0, 0, 0, 0, 0, 1, 1, 2, 4};
@@ -343,8 +432,18 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 		}
 	}
 
-	private static void drawStyled(VersionedMatrices matrices, Font font, Component original, int x, int y, int maxWidth, int color) {
-		VersionedScreen.drawTextWithShadow(matrices, font, styledCopy(original, VersionedScreen.truncateToWidth(font, original.getString(), maxWidth)), x, y, color);
+	private static void drawStyled(
+			VersionedMatrices matrices,
+			Font font,
+			Component original,
+			int x,
+			int y,
+			int maxWidth,
+			int color) {
+		VersionedScreen.drawTextWithShadow(
+				matrices, font,
+				styledCopy(original, VersionedScreen.truncateToWidth(font, original.getString(), maxWidth)), x, y,
+				color);
 	}
 
 	private static MutableComponent styledCopy(Component original, String truncatedText) {

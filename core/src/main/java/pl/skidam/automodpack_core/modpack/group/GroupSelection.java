@@ -33,17 +33,15 @@ public interface GroupSelection {
 	Explanation explanation(String groupId);
 
 	/** A partial selection for previewing a removal, where only the installed and stale groups matter. */
-	static GroupSelection removal(SelectionIntent intent, Collection<String> selectedGroups, Collection<String> staleGroups) {
+	static GroupSelection removal(
+			SelectionIntent intent,
+			Collection<String> selectedGroups,
+			Collection<String> staleGroups) {
 		return new ResolvedSelection(intent, selectedGroups, staleGroups);
 	}
 
 	enum Status {
-		SELECTED,
-		AVAILABLE,
-		UNAVAILABLE,
-		BLOCKED,
-		EXCLUDED,
-		CONFLICT
+		SELECTED, AVAILABLE, UNAVAILABLE, BLOCKED, EXCLUDED, CONFLICT
 	}
 
 	enum Reason {

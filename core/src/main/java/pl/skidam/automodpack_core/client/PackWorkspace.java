@@ -69,26 +69,41 @@ public final class PackWorkspace {
 	private final SerialExecutor writes;
 	private volatile Throwable discoveryFailure;
 
-	public PackWorkspace(Supplier<ClientStorage> storage, InstalledPacks.ServerNames serverNames, Consumer<Runnable> background, Consumer<Throwable> writeFailure) {
+	public PackWorkspace(Supplier<ClientStorage> storage, InstalledPacks.ServerNames serverNames,
+			Consumer<Runnable> background, Consumer<Throwable> writeFailure) {
 		this.storage = Objects.requireNonNull(storage, "client storage supplier");
 		this.serverNames = Objects.requireNonNull(serverNames, "server names");
-		this.writes = new SerialExecutor(Objects.requireNonNull(background, "background runner"), Objects.requireNonNull(writeFailure, "write failure sink"));
+		this.writes = new SerialExecutor(
+				Objects.requireNonNull(background, "background runner"),
+				Objects.requireNonNull(writeFailure, "write failure sink"));
 	}
 
 	/** The client TOML as the screens read it; an absent config reports the shipped defaults. */
-	public record Preferences(boolean playMusic, boolean autoPruneStorage, int autoPruneDays, List<String> pinnedModIds) {}
+	public record Preferences(
+			boolean playMusic,
+			boolean autoPruneStorage,
+			int autoPruneDays,
+			List<String> pinnedModIds) {}
 
 	/** One live mod file in the mods folder, with every id its metadata declares. */
 	public record LiveMod(String modId, Set<String> ids, String fileName, Path path) {}
 
 	/** The settings facts one pack screen needs, read together off the render thread. */
-	public record PackFacts(boolean launchWritesUnverified, boolean pendingGroupChanges, SelectionIntent savedSelection, String origin) {}
+	public record PackFacts(
+			boolean launchWritesUnverified,
+			boolean pendingGroupChanges,
+			SelectionIntent savedSelection,
+			String origin) {}
 
 	/** The active pack's relay consent for the hosting screen. */
 	public record RelayState(String modpackId, boolean relayed) {}
 
 	/** The journal projection one pack history screen renders, already narrowed to the restorable generations. */
-	public record HistoryView(List<JournalEntry> journal, long currentSeq, Set<Long> restorableSeqs, boolean activePack) {}
+	public record HistoryView(
+			List<JournalEntry> journal,
+			long currentSeq,
+			Set<Long> restorableSeqs,
+			boolean activePack) {}
 
 	/** One restored timeline snapshot with the changelog the restart screen shows. */
 	public record RestoredState(StateHistory.CheckoutResult result, Changelogs changelogs) {}
@@ -102,9 +117,10 @@ public final class PackWorkspace {
 
 	public Preferences preferences() {
 		var current = storage().clientConfig().current();
-		return current == null
-				? new Preferences(true, true, 30, List.of())
-				: new Preferences(current.playMusic, current.autoPruneStorage, Math.max(0, current.autoPruneDays), List.copyOf(PinnedMods.normalize(current.pinnedModIds)));
+		return current == null ? new Preferences(true, true, 30, List.of())
+				: new Preferences(
+						current.playMusic, current.autoPruneStorage, Math.max(0, current.autoPruneDays),
+						List.copyOf(PinnedMods.normalize(current.pinnedModIds)));
 	}
 
 	public void setMusicEnabled(boolean enabled) {
@@ -142,7 +158,8 @@ public final class PackWorkspace {
 			SelectionIntent desired = storage().selections().get(pack.modpackId()).orElse(null);
 			if (desired == null) return false;
 			SelectionIntent applied = appliedSelection(pack.modpackId());
-			return !desired.equals(applied) || !Objects.equals(ClientPlatform.effective(desired), ClientPlatform.effective(applied));
+			return !desired.equals(applied)
+					|| !Objects.equals(ClientPlatform.effective(desired), ClientPlatform.effective(applied));
 		} catch (IOException | RuntimeException e) {
 			return false;
 		}
@@ -157,7 +174,9 @@ public final class PackWorkspace {
 	}
 
 	public PackFacts packFacts(InstalledPacks.Pack pack) {
-		return new PackFacts(launchWritesUnverified(pack), pack.active() && pendingGroupChanges(pack), savedSelection(pack.modpackId()), originFor(pack.modpackId()));
+		return new PackFacts(
+				launchWritesUnverified(pack), pack.active() && pendingGroupChanges(pack),
+				savedSelection(pack.modpackId()), originFor(pack.modpackId()));
 	}
 
 	// ---- installed catalogue and selections ----
@@ -282,7 +301,8 @@ public final class PackWorkspace {
 		return StateHistory.restoreFile(storage(), seq, root, path);
 	}
 
-	public Path saveStateFileCopy(long seq, UpdatePlan.Root root, String overlayPackId, String path) throws IOException {
+	public Path saveStateFileCopy(long seq, UpdatePlan.Root root, String overlayPackId, String path)
+			throws IOException {
 		return StateHistory.saveFileCopy(storage(), seq, root, overlayPackId, path);
 	}
 
@@ -314,7 +334,8 @@ public final class PackWorkspace {
 	 */
 	public HistoryView history(String modpackId) throws IOException {
 		Objects.requireNonNull(modpackId, "modpack id");
-		if (!Files.exists(storage().historyJournalFile(modpackId), LinkOption.NOFOLLOW_LINKS)) throw new IOException("Installed modpack journal is missing: " + modpackId);
+		if (!Files.exists(storage().historyJournalFile(modpackId), LinkOption.NOFOLLOW_LINKS))
+			throw new IOException("Installed modpack journal is missing: " + modpackId);
 		PackMirror mirror = new PackMirror(storage());
 		List<JournalEntry> journal = mirror.journalEntries(modpackId);
 		ClientStorageJsons.ClientGenerationStateFields active = storage().readActiveState();
@@ -322,10 +343,14 @@ public final class PackWorkspace {
 		long currentSeq = -1;
 		Set<Long> restorableSeqs = new TreeSet<>();
 		if (activePack) {
-			long boundarySeq = new PackLifecycle(storage()).compactionReceipt(modpackId).map(PackLifecycle.CompactionReceipt::boundarySeq).orElse(0L);
+			long boundarySeq = new PackLifecycle(storage()).compactionReceipt(modpackId)
+					.map(PackLifecycle.CompactionReceipt::boundarySeq)
+					.orElse(0L);
 			for (JournalEntry entry : journal) {
 				if (entry.contentToken().equals(active.contentToken)) currentSeq = entry.seq();
-				else if (entry.seq() >= boundarySeq && mirror.locallyRestorable(modpackId, entry)) restorableSeqs.add(entry.seq());
+				else
+					if (entry.seq() >= boundarySeq && mirror.locallyRestorable(modpackId, entry))
+						restorableSeqs.add(entry.seq());
 			}
 		}
 		return new HistoryView(journal, currentSeq, Set.copyOf(restorableSeqs), activePack);
@@ -362,7 +387,9 @@ public final class PackWorkspace {
 			ClientStorage client = storage();
 			Path modsDirectory = client.modsDirectory();
 			if (!Files.isDirectory(modsDirectory, LinkOption.NOFOLLOW_LINKS)) return List.of();
-			try (FileCache cache = new FileCache(client.fileCacheFile()); ModFileCache modCache = new ModFileCache(client.modCacheFile()); Stream<Path> stream = Files.list(modsDirectory)) {
+			try (FileCache cache = new FileCache(client.fileCacheFile());
+					ModFileCache modCache = new ModFileCache(client.modCacheFile());
+					Stream<Path> stream = Files.list(modsDirectory)) {
 				for (Path path : stream.sorted().toList()) {
 					if (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue;
 					JarFacts mod = modCache.getModOrNull(path, cache);
@@ -381,7 +408,8 @@ public final class PackWorkspace {
 	public List<PlatformReferences.Page> cachedPlatformPages(Path file) {
 		try {
 			ClientStorage client = storage();
-			try (FileCache hashes = new FileCache(client.fileCacheFile()); PlatformCache cache = new PlatformCache(client.platformCacheFile())) {
+			try (FileCache hashes = new FileCache(client.fileCacheFile());
+					PlatformCache cache = new PlatformCache(client.platformCacheFile())) {
 				String sha1 = hashes.getHashOrNull(file);
 				return sha1 == null ? List.of() : PlatformReferences.cachedPages(cache, sha1);
 			}
@@ -392,7 +420,8 @@ public final class PackWorkspace {
 
 	public Map<String, String> fileLabels(Map<String, String> writtenHashes) throws IOException {
 		ClientStorage client = storage();
-		try (PlatformCache platform = new PlatformCache(client.platformCacheFile()); ModFileCache mods = new ModFileCache(client.modCacheFile())) {
+		try (PlatformCache platform = new PlatformCache(client.platformCacheFile());
+				ModFileCache mods = new ModFileCache(client.modCacheFile())) {
 			return resolveFileLabels(writtenHashes, client, mods, platform);
 		}
 	}
@@ -404,7 +433,11 @@ public final class PackWorkspace {
 			List<ChangeSet.Change> changes = new ArrayList<>();
 			ContentTree.fromManifest(manifest).files().forEach((path, files) -> {
 				List<ChangeSet.Occurrence> occurrences = new ArrayList<>();
-				for (ContentRef file : files) occurrences.add(new ChangeSet.Occurrence("generation", path, file.size(), null, null, file.sha1(), null, List.of(), List.of()));
+				for (ContentRef file : files)
+					occurrences.add(
+							new ChangeSet.Occurrence(
+									"generation", path, file.size(), null, null, file.sha1(), null, List.of(),
+									List.of()));
 				changes.add(new ChangeSet.Change(path, ChangeSet.Kind.PRESERVED, occurrences));
 			});
 			return ChangeSet.of(changes);
@@ -423,7 +456,8 @@ public final class PackWorkspace {
 
 	/** The forget-this-pack preview: a removal plan over the installed record with no operations of its own. */
 	public static UpdatePreview removalPreview(String modpackId, PackDocument record, ChangeSet changes) {
-		UpdatePlan plan = new UpdatePlan(modpackId, PackTarget.from(record), List.of(), null, Set.of(), List.of(), changes);
+		UpdatePlan plan = new UpdatePlan(
+				modpackId, PackTarget.from(record), List.of(), null, Set.of(), List.of(), changes);
 		return UpdatePreview.create(plan, null, UpdatePreview.Mode.REMOVAL).withFeatureManifest(record.manifest());
 	}
 
@@ -447,7 +481,11 @@ public final class PackWorkspace {
 		}
 	}
 
-	private static Map<String, String> resolveFileLabels(Map<String, String> writtenHashes, ClientStorage storage, ModFileCache mods, PlatformCache platform) {
+	private static Map<String, String> resolveFileLabels(
+			Map<String, String> writtenHashes,
+			ClientStorage storage,
+			ModFileCache mods,
+			PlatformCache platform) {
 		Map<String, PlatformCache.Record> records = platform.getAll(new HashSet<>(writtenHashes.values()));
 		Map<String, String> labels = new HashMap<>();
 		for (Map.Entry<String, String> entry : writtenHashes.entrySet()) {
@@ -462,7 +500,8 @@ public final class PackWorkspace {
 	private static String modLabel(JarFacts inspection) {
 		if (inspection == null || !inspection.hasMetadata()) return null;
 		String name = inspection.id();
-		if (name == null || name.isBlank()) name = inspection.ids().stream().filter(id -> id != null && !id.isBlank()).findFirst().orElse(null);
+		if (name == null || name.isBlank())
+			name = inspection.ids().stream().filter(id -> id != null && !id.isBlank()).findFirst().orElse(null);
 		String version = inspection.version();
 		if (name == null || name.isBlank()) return version == null || version.isBlank() ? null : version;
 		return version == null || version.isBlank() ? name : name + " " + version;
@@ -470,13 +509,18 @@ public final class PackWorkspace {
 
 	private static String storefrontLabel(PlatformCache.Record record) {
 		if (record == null) return null;
-		String fileName = record.modrinth() != null ? record.modrinth().fileName() : record.curseforge() != null ? record.curseforge().fileName() : null;
+		String fileName = record.modrinth() != null ? record.modrinth().fileName()
+				: record.curseforge() != null ? record.curseforge().fileName()
+				: null;
 		if (fileName != null && !fileName.isBlank()) return stripJar(fileName);
-		String version = record.modrinth() != null ? record.modrinth().fileVersion() : record.curseforge() != null ? record.curseforge().fileVersion() : null;
+		String version = record.modrinth() != null ? record.modrinth().fileVersion()
+				: record.curseforge() != null ? record.curseforge().fileVersion()
+				: null;
 		return version == null || version.isBlank() ? null : version;
 	}
 
 	private static String stripJar(String fileName) {
-		return fileName.toLowerCase(Locale.ROOT).endsWith(".jar") ? fileName.substring(0, fileName.length() - 4) : fileName;
+		return fileName.toLowerCase(Locale.ROOT).endsWith(".jar") ? fileName.substring(0, fileName.length() - 4)
+				: fileName;
 	}
 }

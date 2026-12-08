@@ -50,7 +50,8 @@ class InstalledPacksTest {
 	void aSavedOriginSuppliesTheNameWhenThePackDeclaresNone() throws Exception {
 		ClientStorage storage = storage();
 		GroupManifest manifest = installed(storage);
-		ConnectionJsons.ConnectionInfo connection = new ConnectionJsons.ConnectionInfo(AddressHelpers.parseOrigin("play.example.com:25565"),
+		ConnectionJsons.ConnectionInfo connection = new ConnectionJsons.ConnectionInfo(
+				AddressHelpers.parseOrigin("play.example.com:25565"),
 				AddressHelpers.parseEndpoint("downloads.example.com:25564"), ModpackConnectionMode.HTTP, null);
 		connection.approveOrigin(AddressHelpers.formatAddress(connection.origin));
 		ConnectionStore.saveConnection(storage, manifest.modpackId(), connection);
@@ -60,7 +61,8 @@ class InstalledPacksTest {
 		assertTrue(named.connectionAvailable());
 		assertEquals("play.example.com", named.connectionOrigin(), "the default port is not shown");
 
-		InstalledPacks.Pack unnamed = InstalledPacks.read(storage, manifest.modpackId(), InstalledPacks.ServerNames.NONE);
+		InstalledPacks.Pack unnamed = InstalledPacks
+				.read(storage, manifest.modpackId(), InstalledPacks.ServerNames.NONE);
 		assertEquals("play.example.com", unnamed.name());
 	}
 

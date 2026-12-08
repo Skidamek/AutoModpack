@@ -45,7 +45,8 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 	private final WaitingMusicPlayer music;
 	private boolean launchWrites;
 
-	public ModpackSettingsScreen(Screen parent, InstalledModpackController controller, InstalledPacks.Pack pack, PackWorkspace.PackFacts facts) {
+	public ModpackSettingsScreen(Screen parent, InstalledModpackController controller, InstalledPacks.Pack pack,
+			PackWorkspace.PackFacts facts) {
 		super(VersionedText.text("automodpack.packDetails.title"));
 		this.parent = parent;
 		this.controller = controller;
@@ -62,20 +63,41 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		buildHeaderLines();
 
 		List<Action> actions = new ArrayList<>();
-		actions.add(new Action(pack.active() ? "automodpack.management.update" : "automodpack.management.activate", this::primaryAction));
-		if (pack.record().manifest().hasChoosableGroups()) actions.add(new Action("automodpack.management.groups", this::openGroups));
+		actions.add(
+				new Action(
+						pack.active() ? "automodpack.management.update" : "automodpack.management.activate",
+						this::primaryAction));
+		if (pack.record().manifest().hasChoosableGroups())
+			actions.add(new Action("automodpack.management.groups", this::openGroups));
 		actions.add(new Action("automodpack.management.packFiles", this::openFiles));
 		actions.add(new Action("automodpack.management.history", this::openHistory));
 		if (pack.active()) actions.add(new Action("automodpack.management.repair", this::repair));
 		if (pack.active())
-			actions.add(pack.detached()
-					? new Action("automodpack.management.resumeSyncing", this::resumeSyncing, VersionedText.text("automodpack.management.resumeSyncingTooltip"))
-					: new Action("automodpack.management.stopSyncing", this::stopSyncing, VersionedText.text("automodpack.management.stopSyncingTooltip")));
-		actions.add(launchWrites
-				? new Action("automodpack.management.untrustPack", this::toggleTrust, VersionedText.text("automodpack.management.untrustPackTooltip"))
-				: new Action("automodpack.management.trustPack", this::toggleTrust, PackConfirmCopy.launchWritesTooltip()));
-		if (pack.active()) actions.add(new Action("automodpack.management.deactivate", this::deactivate, VersionedText.text("automodpack.management.deactivateTooltip")));
-		actions.add(new Action("automodpack.management.remove", this::remove, VersionedText.text("automodpack.management.removeTooltip")));
+			actions.add(
+					pack.detached()
+							? new Action(
+									"automodpack.management.resumeSyncing", this::resumeSyncing,
+									VersionedText.text("automodpack.management.resumeSyncingTooltip"))
+							: new Action(
+									"automodpack.management.stopSyncing", this::stopSyncing,
+									VersionedText.text("automodpack.management.stopSyncingTooltip")));
+		actions.add(
+				launchWrites
+						? new Action(
+								"automodpack.management.untrustPack", this::toggleTrust,
+								VersionedText.text("automodpack.management.untrustPackTooltip"))
+						: new Action(
+								"automodpack.management.trustPack", this::toggleTrust,
+								PackConfirmCopy.launchWritesTooltip()));
+		if (pack.active())
+			actions.add(
+					new Action(
+							"automodpack.management.deactivate", this::deactivate,
+							VersionedText.text("automodpack.management.deactivateTooltip")));
+		actions.add(
+				new Action(
+						"automodpack.management.remove", this::remove,
+						VersionedText.text("automodpack.management.removeTooltip")));
 
 		int columns = actionColumns(actions.size());
 		List<ActionRow> rows = new ArrayList<>();
@@ -85,18 +107,30 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 			for (int rowIndex = index; rowIndex < end; rowIndex++) {
 				Action action = actions.get(rowIndex);
 				Component message = VersionedText.text(action.labelKey());
-				rowActions.add(rowIndex == 0 ? primaryAction(message, button -> action.action().run()) : optionalAction(message, button -> action.action().run()));
+				rowActions.add(
+						rowIndex == 0 ? primaryAction(message, button -> action.action().run())
+								: optionalAction(message, button -> action.action().run()));
 			}
 			rows.add(actionRow(ActionAreaLayout.RowKind.AUXILIARY, rowActions.toArray(ActionDefinition[]::new)));
 		}
 		int gridTop = HEADER_CARD_TOP + HEADER_CARD_HEIGHT + 16;
-		for (AbstractWidget button : addActionAreaAt(PANEL_WIDTH, gridTop, rows.toArray(ActionRow[]::new))) actionButtons.add(button);
+		for (AbstractWidget button : addActionAreaAt(PANEL_WIDTH, gridTop, rows.toArray(ActionRow[]::new)))
+			actionButtons.add(button);
 
-		AbstractWidget back = addActionArea(ActionAreaLayout.FOOTER_RAIL, this.height - 28,
-				actionRow(ActionAreaLayout.RowKind.FOOTER, secondaryAction(VersionedText.text("automodpack.back"), button -> ScreenImpl.setScreen(parent)))).get(0);
-		int iconX = panelLeft(ActionAreaLayout.FOOTER_RAIL) + panelWidth(ActionAreaLayout.FOOTER_RAIL) - ActionAreaLayout.BUTTON_HEIGHT;
+		AbstractWidget back = addActionArea(
+				ActionAreaLayout.FOOTER_RAIL, this.height - 28,
+				actionRow(
+						ActionAreaLayout.RowKind.FOOTER,
+						secondaryAction(
+								VersionedText.text("automodpack.back"), button -> ScreenImpl.setScreen(parent))))
+				.get(0);
+		int iconX = panelLeft(ActionAreaLayout.FOOTER_RAIL) + panelWidth(ActionAreaLayout.FOOTER_RAIL)
+				- ActionAreaLayout.BUTTON_HEIGHT;
 		int iconY = VersionedScreen.widgetY(back);
-		musicButton = addRenderableWidget(VersionedScreen.iconButtonWidget(iconX, iconY, ActionAreaLayout.BUTTON_HEIGHT, 16, button -> toggleMusic(), "music-note", VersionedText.literal("")));
+		musicButton = addRenderableWidget(
+				VersionedScreen.iconButtonWidget(
+						iconX, iconY, ActionAreaLayout.BUTTON_HEIGHT, 16, button -> toggleMusic(), "music-note",
+						VersionedText.literal("")));
 
 		for (int index = 0; index < actions.size() && index < actionButtons.size(); index++) {
 			Component tooltip = actions.get(index).tooltip();
@@ -110,7 +144,8 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 	private void toggleTrust() {
 		if (isBusy()) return;
 		launchWrites = !launchWrites;
-		facts = new PackWorkspace.PackFacts(launchWrites, facts.pendingGroupChanges(), facts.savedSelection(), facts.origin());
+		facts = new PackWorkspace.PackFacts(
+				launchWrites, facts.pendingGroupChanges(), facts.savedSelection(), facts.origin());
 		controller.workspace().setLaunchWritesUnverified(pack, launchWrites);
 		rebuild();
 	}
@@ -154,7 +189,9 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 
 	private void openGroups() {
 		if (isBusy()) return;
-		ScreenImpl.setScreen(GroupSelectionScreen.forInstalled(this, controller, pack.record(), facts.savedSelection(), facts.origin()));
+		ScreenImpl.setScreen(
+				GroupSelectionScreen
+						.forInstalled(this, controller, pack.record(), facts.savedSelection(), facts.origin()));
 	}
 
 	private void openHistory() {
@@ -204,7 +241,11 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 	}
 
 	private void reopenOrList() {
-		controller.reopen(pack.modpackId(), next -> ScreenImpl.setScreen(next == null ? parent : new ModpackSettingsScreen(parent, controller, next.pack(), next.facts())));
+		controller.reopen(
+				pack.modpackId(),
+				next -> ScreenImpl.setScreen(
+						next == null ? parent
+								: new ModpackSettingsScreen(parent, controller, next.pack(), next.facts())));
 	}
 
 	private void released() {
@@ -224,10 +265,15 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		boolean pending = pack.active() && facts.pendingGroupChanges();
 		for (int index = 0; index < actionButtons.size(); index++) {
 			boolean primary = index == 0;
-			actionButtons.get(index).active = !isBusyVisible() && (!primary || !pack.active() || pack.connectionAvailable() && (!upToDate || pending));
+			actionButtons.get(index).active = !isBusyVisible()
+					&& (!primary || !pack.active() || pack.connectionAvailable() && (!upToDate || pending));
 		}
 		if (actionButtons.isEmpty() || !pack.active()) return;
-		actionButtons.get(0).setMessage(VersionedText.text(upToDate && !pending ? "automodpack.management.upToDate" : "automodpack.management.update"));
+		actionButtons.get(0)
+				.setMessage(
+						VersionedText.text(
+								upToDate && !pending ? "automodpack.management.upToDate"
+										: "automodpack.management.update"));
 	}
 
 	private int actionColumns(int actionCount) {
@@ -245,7 +291,8 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		nameLine = VersionedText.literal(pack.name()).withStyle(ChatFormatting.BOLD);
 		if (pack.active()) {
 			if (pack.detached()) {
-				statusBadge = VersionedText.text("automodpack.packManager.badgeDetached").withStyle(ChatFormatting.YELLOW);
+				statusBadge = VersionedText.text("automodpack.packManager.badgeDetached")
+						.withStyle(ChatFormatting.YELLOW);
 				statusAccent = ListChrome.ACCENT_ATTENTION;
 			} else {
 				statusBadge = VersionedText.text("automodpack.packManager.badgeActive").withStyle(ChatFormatting.GREEN);
@@ -261,7 +308,9 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		if (!manifest.loader().isBlank() || !manifest.mcVersion().isBlank()) {
 			parts.add((manifest.loader() + " " + manifest.mcVersion()).trim());
 		}
-		parts.add(UiFormat.plural(pack.fileCount(), "automodpack.confirm.fileCount").getString() + " (" + UiFormat.formatSize(pack.fileBytes()) + ")");
+		parts.add(
+				UiFormat.plural(pack.fileCount(), "automodpack.confirm.fileCount").getString() + " ("
+						+ UiFormat.formatSize(pack.fileBytes()) + ")");
 		if (pack.connectionAvailable() && pack.connectionOrigin() != null && !pack.connectionOrigin().isBlank()) {
 			parts.add(PackConfirmCopy.displayOrigin(pack.connectionOrigin()));
 		}
@@ -269,10 +318,14 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 
 		String contentToken = pack.record().contentToken();
 		Instant createdAt = pack.record().createdAt();
-		String createdText = createdAt == null || createdAt.equals(Instant.EPOCH) ? "-" : UiFormat.formatInstant(createdAt);
+		String createdText = createdAt == null || createdAt.equals(Instant.EPOCH) ? "-"
+				: UiFormat.formatInstant(createdAt);
 		List<String> tip = new ArrayList<>();
 		tip.add(VersionedText.str("automodpack.packDetails.id", pack.modpackId()));
-		tip.add(VersionedText.str("automodpack.packDetails.generation", contentToken.substring(0, Math.min(contentToken.length(), 7)), createdText));
+		tip.add(
+				VersionedText.str(
+						"automodpack.packDetails.generation",
+						contentToken.substring(0, Math.min(contentToken.length(), 7)), createdText));
 		if (pack.connectionAvailable() && pack.connectionOrigin() != null && !pack.connectionOrigin().isBlank()) {
 			tip.add(VersionedText.str("automodpack.packDetails.server", pack.connectionOrigin()));
 		}
@@ -283,19 +336,28 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
 		int left = panelLeft(PANEL_WIDTH);
 		int width = panelWidth(PANEL_WIDTH);
-		ListChrome.drawPanel(matrices, left, HEADER_CARD_TOP, left + width, HEADER_CARD_TOP + HEADER_CARD_HEIGHT, statusAccent);
+		ListChrome.drawPanel(
+				matrices, left, HEADER_CARD_TOP, left + width, HEADER_CARD_TOP + HEADER_CARD_HEIGHT, statusAccent);
 
 		int badgeWidth = statusBadge == null ? 0 : this.font.width(statusBadge) + 12;
 		int textX = left + (statusAccent != 0 ? 12 : 10);
 		int maxNameWidth = Math.max(40, width - (textX - left) - badgeWidth - 8);
-		MutableComponent drawnName = VersionedText.literal(truncateToWidth(this.font, nameLine.getString(), maxNameWidth)).withStyle(ChatFormatting.BOLD);
+		MutableComponent drawnName = VersionedText
+				.literal(truncateToWidth(this.font, nameLine.getString(), maxNameWidth))
+				.withStyle(ChatFormatting.BOLD);
 		drawTextWithShadow(matrices, this.font, drawnName, textX, HEADER_CARD_TOP + 10, TextColors.WHITE);
 		if (statusBadge != null) {
-			drawTextWithShadow(matrices, this.font, statusBadge.copy(), left + width - 10 - this.font.width(statusBadge), HEADER_CARD_TOP + 10, TextColors.WHITE);
+			drawTextWithShadow(
+					matrices, this.font, statusBadge.copy(), left + width - 10 - this.font.width(statusBadge),
+					HEADER_CARD_TOP + 10, TextColors.WHITE);
 		}
-		drawTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, metaLine, width - 20)).withStyle(ChatFormatting.GRAY), textX, HEADER_CARD_TOP + 24, TextColors.WHITE);
+		drawTextWithShadow(
+				matrices, this.font,
+				VersionedText.literal(truncateToWidth(this.font, metaLine, width - 20)).withStyle(ChatFormatting.GRAY),
+				textX, HEADER_CARD_TOP + 24, TextColors.WHITE);
 
-		if (mouseX >= left && mouseX < left + width && mouseY >= HEADER_CARD_TOP && mouseY < HEADER_CARD_TOP + HEADER_CARD_HEIGHT) {
+		if (mouseX >= left && mouseX < left + width && mouseY >= HEADER_CARD_TOP
+				&& mouseY < HEADER_CARD_TOP + HEADER_CARD_HEIGHT) {
 			VersionedScreen.showComponentTooltip(headerTooltip, mouseX, mouseY);
 		}
 		drawBusyStatus(matrices, this.height - 44);
@@ -308,9 +370,11 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 		musicButton.setSprite(state.playing() ? "mute-music-note" : "music-note");
 		musicButton.setNarration(action);
 		musicButton.active = !state.busy();
-		setTooltip(musicButton, state.fetching()
-				? VersionedText.text("automodpack.waitingMusic.fetching")
-				: state.refreshFailed() ? VersionedText.text("automodpack.waitingMusic.refreshFailed") : action);
+		setTooltip(
+				musicButton,
+				state.fetching() ? VersionedText.text("automodpack.waitingMusic.fetching")
+						: state.refreshFailed() ? VersionedText.text("automodpack.waitingMusic.refreshFailed")
+						: action);
 	}
 
 	@Override

@@ -57,7 +57,8 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 class AuthTest {
 	private static final String FP_A = "a".repeat(64);
 	private static final String FP_B = "b".repeat(64);
-	private static final int FLAG_RESPONSE = 0x8000, FLAG_RECURSION = 0x0080, FLAG_AUTHENTICATED = 0x0020, FLAG_TRUNCATED = 0x0200;
+	private static final int FLAG_RESPONSE = 0x8000, FLAG_RECURSION = 0x0080, FLAG_AUTHENTICATED = 0x0020,
+			FLAG_TRUNCATED = 0x0200;
 	private static final int FLAG_SERVFAIL = 0x0002, FLAG_NXDOMAIN = 0x0003;
 
 	private ServerConfigJsons.ServerConfigFieldsV3 previousConfig;
@@ -79,76 +80,153 @@ class AuthTest {
 		assertEquals(FP_A, DnsPinResolver.parsePin("v=amp1;fp=" + FP_A));
 		String pretty = String.join(":", Collections.nCopies(32, "AB"));
 		assertEquals("ab".repeat(32), DnsPinResolver.parsePin("v=amp1;fp=" + pretty));
-		for (String invalid : List.of("fp=" + FP_A, "v=amp2;fp=" + FP_A, "v=amp1", "v=amp1;fp=" + "a".repeat(63), "v=amp1;fp=" + FP_A + ";host=downloads.example.com",
-				"v=amp1;v=amp1;fp=" + FP_A, "v=amp1;fp=" + FP_A + ";fp=" + FP_B))
+		for (String invalid : List.of(
+				"fp=" + FP_A, "v=amp2;fp=" + FP_A, "v=amp1", "v=amp1;fp=" + "a".repeat(63),
+				"v=amp1;fp=" + FP_A + ";host=downloads.example.com", "v=amp1;v=amp1;fp=" + FP_A,
+				"v=amp1;fp=" + FP_A + ";fp=" + FP_B))
 			assertThrows(IllegalArgumentException.class, () -> DnsPinResolver.parsePin(invalid), invalid);
 	}
 
 	@Test
 	void txtRecordsCombineIntoOneRecordAndIgnoreUnrelatedEntries() {
-		assertInstanceOf(DnsPinResolver.Misconfigured.class, DnsPinResolver.parseTxtRecords(List.of("v=amp1;fp=" + FP_A, "v=amp1;fp=" + FP_B)).result());
-		var pin = assertInstanceOf(DnsPinResolver.Authoritative.class, DnsPinResolver.parseTxtRecords(List.of("google-site-verification=example", "v=amp1;fp=" + FP_A)).result());
+		assertInstanceOf(
+				DnsPinResolver.Misconfigured.class,
+				DnsPinResolver.parseTxtRecords(List.of("v=amp1;fp=" + FP_A, "v=amp1;fp=" + FP_B)).result());
+		var pin = assertInstanceOf(
+				DnsPinResolver.Authoritative.class,
+				DnsPinResolver.parseTxtRecords(List.of("google-site-verification=example", "v=amp1;fp=" + FP_A))
+						.result());
 		assertEquals(FP_A, pin.fingerprint());
-		assertEquals("_automodpack.play.example.com. IN TXT \"v=amp1;fp=" + FP_A + "\"", DnsPinResolver.formatRecord("Play.Example.COM.", FP_A));
+		assertEquals(
+				"_automodpack.play.example.com. IN TXT \"v=amp1;fp=" + FP_A + "\"",
+				DnsPinResolver.formatRecord("Play.Example.COM.", FP_A));
 		assertThrows(IllegalArgumentException.class, () -> DnsPinResolver.formatRecord("192.0.2.1", FP_A));
 	}
 
 	@Test
 	void wireformatParsesTxtAnswersAndDerivesNegativeTtlFromSoa() {
-		byte[] direct = dnsResponse(FLAG_RESPONSE | FLAG_RECURSION | FLAG_AUTHENTICATED, List.of(txtRecord(nameBytes("_automodpack.play.example.com"), 600, "v=amp1;fp=" + FP_A)), List.of());
+		byte[] direct = dnsResponse(
+				FLAG_RESPONSE | FLAG_RECURSION | FLAG_AUTHENTICATED,
+				List.of(txtRecord(nameBytes("_automodpack.play.example.com"), 600, "v=amp1;fp=" + FP_A)), List.of());
 		DnsPinResolver.Attempt attempt = DnsPinResolver.parseDnsResponse(direct);
 		DnsPinResolver.Authoritative pin = assertInstanceOf(DnsPinResolver.Authoritative.class, attempt.result());
 		assertEquals(FP_A, pin.fingerprint());
 		assertEquals(600, attempt.ttlSeconds());
-		byte[] split = dnsResponse(FLAG_RESPONSE | FLAG_RECURSION | FLAG_AUTHENTICATED, List.of(txtRecord(nameBytes("_automodpack.play.example.com"), 600, "v=amp1;", "fp=" + FP_A)), List.of());
-		assertEquals(FP_A, assertInstanceOf(DnsPinResolver.Authoritative.class, DnsPinResolver.parseDnsResponse(split).result()).fingerprint());
-		byte[] soa = record(nameBytes("play.example.com"), 6, 120, soaRdata(nameBytes("ns.example.com"), nameBytes("hostmaster.example.com"), 90));
-		DnsPinResolver.Attempt absent = DnsPinResolver.parseDnsResponse(dnsResponse(FLAG_RESPONSE | FLAG_RECURSION | FLAG_AUTHENTICATED | FLAG_NXDOMAIN, List.of(), List.of(soa)));
+		byte[] split = dnsResponse(
+				FLAG_RESPONSE | FLAG_RECURSION | FLAG_AUTHENTICATED,
+				List.of(txtRecord(nameBytes("_automodpack.play.example.com"), 600, "v=amp1;", "fp=" + FP_A)),
+				List.of());
+		assertEquals(
+				FP_A,
+				assertInstanceOf(DnsPinResolver.Authoritative.class, DnsPinResolver.parseDnsResponse(split).result())
+						.fingerprint());
+		byte[] soa = record(
+				nameBytes("play.example.com"), 6, 120,
+				soaRdata(nameBytes("ns.example.com"), nameBytes("hostmaster.example.com"), 90));
+		DnsPinResolver.Attempt absent = DnsPinResolver.parseDnsResponse(
+				dnsResponse(
+						FLAG_RESPONSE | FLAG_RECURSION | FLAG_AUTHENTICATED | FLAG_NXDOMAIN, List.of(), List.of(soa)));
 		var noPolicy = assertInstanceOf(DnsPinResolver.NoPolicy.class, absent.result());
 		assertEquals(DnsPinResolver.NoPolicyReason.ABSENT, noPolicy.reason());
 		assertEquals(90, absent.ttlSeconds());
 		byte[] pointed = pointerBytes(12);
-		byte[] compressed = dnsResponse(FLAG_RESPONSE | FLAG_RECURSION | FLAG_AUTHENTICATED, List.of(txtRecord(pointed, 600, "v=amp1;fp=" + FP_A)),
+		byte[] compressed = dnsResponse(
+				FLAG_RESPONSE | FLAG_RECURSION | FLAG_AUTHENTICATED,
+				List.of(txtRecord(pointed, 600, "v=amp1;fp=" + FP_A)),
 				List.of(record(nameBytes("play.example.com"), 6, 120, soaRdata(pointed, pointed, 90))));
-		assertEquals(FP_A, assertInstanceOf(DnsPinResolver.Authoritative.class, DnsPinResolver.parseDnsResponse(compressed).result()).fingerprint());
+		assertEquals(
+				FP_A,
+				assertInstanceOf(
+						DnsPinResolver.Authoritative.class, DnsPinResolver.parseDnsResponse(compressed).result())
+						.fingerprint());
 	}
 
 	@Test
 	void wireformatRejectsUnauthenticatedErrorsTruncationAndMalformedMessages() {
 		List<byte[]> answer = List.of(txtRecord(nameBytes("_automodpack.play.example.com"), 600, "v=amp1;fp=" + FP_A));
-		assertUnavailable(DnsPinResolver.parseDnsResponse(dnsResponse(FLAG_RESPONSE | FLAG_RECURSION, answer, List.of())));
-		assertUnavailable(DnsPinResolver.parseDnsResponse(dnsResponse(FLAG_RESPONSE | FLAG_RECURSION | FLAG_AUTHENTICATED | FLAG_SERVFAIL, answer, List.of())));
-		assertUnavailable(DnsPinResolver.parseDnsResponse(dnsResponse(FLAG_RESPONSE | FLAG_RECURSION | FLAG_AUTHENTICATED | FLAG_TRUNCATED, answer, List.of())));
+		assertUnavailable(
+				DnsPinResolver.parseDnsResponse(dnsResponse(FLAG_RESPONSE | FLAG_RECURSION, answer, List.of())));
+		assertUnavailable(
+				DnsPinResolver.parseDnsResponse(
+						dnsResponse(
+								FLAG_RESPONSE | FLAG_RECURSION | FLAG_AUTHENTICATED | FLAG_SERVFAIL, answer,
+								List.of())));
+		assertUnavailable(
+				DnsPinResolver.parseDnsResponse(
+						dnsResponse(
+								FLAG_RESPONSE | FLAG_RECURSION | FLAG_AUTHENTICATED | FLAG_TRUNCATED, answer,
+								List.of())));
 		byte[] cyclicOwner = new byte[22];
 		cyclicOwner[0] = 19;
 		Arrays.fill(cyclicOwner, 1, 20, (byte) 'a');
 		cyclicOwner[20] = (byte) 0xC0;
 		cyclicOwner[21] = 47;
-		List<byte[]> malformed = List.of(new byte[]{0, 0, (byte) 0x81, (byte) 0xA0, 0, 1, 0, 1, 0, 0, 0, 0}, record(new byte[]{(byte) 0x80, 3}, 16, 600, new byte[]{4, 'a', 'b', 'c', 'd'}),
-				record(new byte[]{(byte) 0xC0, 47}, 16, 600, new byte[]{4, 'a', 'b', 'c', 'd'}), record(cyclicOwner, 16, 600, new byte[]{4, 'a', 'b', 'c', 'd'}),
-				record(nameBytes("play.example.com"), 16, 600, new byte[]{20, 'a', 'b'}), record(nameBytes("play.example.com"), 6, 120, new byte[]{9, 'n', 's', 2, 'n', 's', 0, 1, 2, 3}));
-		for (int i = 0; i < malformed.size(); i++) assertUnavailable(DnsPinResolver.parseDnsResponse(malformed.get(i)), "expected rejection at index " + i);
+		List<byte[]> malformed = List.of(
+				new byte[]{0, 0, (byte) 0x81, (byte) 0xA0, 0, 1, 0, 1, 0, 0, 0, 0},
+				record(new byte[]{(byte) 0x80, 3}, 16, 600, new byte[]{4, 'a', 'b', 'c', 'd'}),
+				record(new byte[]{(byte) 0xC0, 47}, 16, 600, new byte[]{4, 'a', 'b', 'c', 'd'}),
+				record(cyclicOwner, 16, 600, new byte[]{4, 'a', 'b', 'c', 'd'}),
+				record(nameBytes("play.example.com"), 16, 600, new byte[]{20, 'a', 'b'}),
+				record(nameBytes("play.example.com"), 6, 120, new byte[]{9, 'n', 's', 2, 'n', 's', 0, 1, 2, 3}));
+		for (int i = 0; i < malformed.size(); i++)
+			assertUnavailable(DnsPinResolver.parseDnsResponse(malformed.get(i)), "expected rejection at index " + i);
 	}
 
 	@Test
 	void combineResolverResultsFailsClosedOnDisagreementAndKeepsTheMinimumTtl() {
-		assertEquals("unknown amp1 field: host", assertInstanceOf(DnsPinResolver.Misconfigured.class, DnsPinResolver.combineResolverResults("play.example.com",
-				List.of(misconfigured("unknown amp1 field: host"), pin(FP_A, 300))).result()).reason());
-		assertEquals("resolvers disagree on the fingerprint", assertInstanceOf(DnsPinResolver.Misconfigured.class, DnsPinResolver.combineResolverResults("play.example.com",
-				List.of(pin(FP_A, 300), pin(FP_B, 300))).result()).reason());
-		var unanimous = DnsPinResolver.combineResolverResults("play.example.com", List.of(pin(FP_A, 300), pin(FP_A, 600)));
+		assertEquals(
+				"unknown amp1 field: host",
+				assertInstanceOf(
+						DnsPinResolver.Misconfigured.class,
+						DnsPinResolver.combineResolverResults(
+								"play.example.com", List.of(misconfigured("unknown amp1 field: host"), pin(FP_A, 300)))
+								.result())
+						.reason());
+		assertEquals(
+				"resolvers disagree on the fingerprint",
+				assertInstanceOf(
+						DnsPinResolver.Misconfigured.class,
+						DnsPinResolver
+								.combineResolverResults("play.example.com", List.of(pin(FP_A, 300), pin(FP_B, 300)))
+								.result())
+						.reason());
+		var unanimous = DnsPinResolver
+				.combineResolverResults("play.example.com", List.of(pin(FP_A, 300), pin(FP_A, 600)));
 		assertEquals(FP_A, assertInstanceOf(DnsPinResolver.Authoritative.class, unanimous.result()).fingerprint());
 		assertEquals(300, unanimous.ttlSeconds());
-		assertEquals(DnsPinResolver.NoPolicyReason.UNAVAILABLE,
-				assertInstanceOf(DnsPinResolver.NoPolicy.class, DnsPinResolver.combineResolverResults("play.example.com", List.of(pin(FP_A, 300), absent(120))).result()).reason());
-		assertEquals(DnsPinResolver.NoPolicyReason.UNAVAILABLE,
-				assertInstanceOf(DnsPinResolver.NoPolicy.class, DnsPinResolver.combineResolverResults("play.example.com", List.of(pin(FP_A, 300), unavailable())).result()).reason());
+		assertEquals(
+				DnsPinResolver.NoPolicyReason.UNAVAILABLE,
+				assertInstanceOf(
+						DnsPinResolver.NoPolicy.class,
+						DnsPinResolver.combineResolverResults("play.example.com", List.of(pin(FP_A, 300), absent(120)))
+								.result())
+						.reason());
+		assertEquals(
+				DnsPinResolver.NoPolicyReason.UNAVAILABLE,
+				assertInstanceOf(
+						DnsPinResolver.NoPolicy.class,
+						DnsPinResolver
+								.combineResolverResults("play.example.com", List.of(pin(FP_A, 300), unavailable()))
+								.result())
+						.reason());
 		var absent = DnsPinResolver.combineResolverResults("play.example.com", List.of(absent(120), absent(60)));
-		assertEquals(DnsPinResolver.NoPolicyReason.ABSENT, assertInstanceOf(DnsPinResolver.NoPolicy.class, absent.result()).reason());
+		assertEquals(
+				DnsPinResolver.NoPolicyReason.ABSENT,
+				assertInstanceOf(DnsPinResolver.NoPolicy.class, absent.result()).reason());
 		assertEquals(60, absent.ttlSeconds());
-		assertInstanceOf(DnsPinResolver.Misconfigured.class, DnsPinResolver.combineResolverResults("play.example.com", List.of(pin(FP_A, 300), misconfigured("unsupported amp1 version"))).result());
-		assertEquals(DnsPinResolver.NoPolicyReason.UNAVAILABLE,
-				assertInstanceOf(DnsPinResolver.NoPolicy.class, DnsPinResolver.combineResolverResults("play.example.com", List.of(unavailable(), absent(120))).result()).reason());
+		assertInstanceOf(
+				DnsPinResolver.Misconfigured.class,
+				DnsPinResolver
+						.combineResolverResults(
+								"play.example.com", List.of(pin(FP_A, 300), misconfigured("unsupported amp1 version")))
+						.result());
+		assertEquals(
+				DnsPinResolver.NoPolicyReason.UNAVAILABLE,
+				assertInstanceOf(
+						DnsPinResolver.NoPolicy.class,
+						DnsPinResolver.combineResolverResults("play.example.com", List.of(unavailable(), absent(120)))
+								.result())
+						.reason());
 	}
 
 	@Test
@@ -156,12 +234,13 @@ class AuthTest {
 		AtomicLong clock = new AtomicLong();
 		AtomicInteger calls = new AtomicInteger();
 		List<CompletableFuture<DnsPinResolver.Attempt>> pending = new ArrayList<>();
-		DnsPinResolver.Resolver resolver = new DnsPinResolver.Resolver(List.of("one", "two"), (ignoredResolver, ignoredName) -> {
-			calls.incrementAndGet();
-			CompletableFuture<DnsPinResolver.Attempt> future = new CompletableFuture<>();
-			pending.add(future);
-			return future;
-		}, clock::get);
+		DnsPinResolver.Resolver resolver = new DnsPinResolver.Resolver(
+				List.of("one", "two"), (ignoredResolver, ignoredName) -> {
+					calls.incrementAndGet();
+					CompletableFuture<DnsPinResolver.Attempt> future = new CompletableFuture<>();
+					pending.add(future);
+					return future;
+				}, clock::get);
 		CompletableFuture<DnsPinResolver.LookupResult> first = resolver.resolvePinAsync("play.example.com");
 		CompletableFuture<DnsPinResolver.LookupResult> second = resolver.resolvePinAsync("PLAY.EXAMPLE.COM.");
 		assertSame(first, second);
@@ -171,7 +250,11 @@ class AuthTest {
 		pending.get(1).complete(pin(FP_A, 3600));
 		assertEquals(FP_A, assertInstanceOf(DnsPinResolver.Authoritative.class, first.join()).fingerprint());
 		clock.set(299_999);
-		assertEquals(FP_A, assertInstanceOf(DnsPinResolver.Authoritative.class, resolver.resolvePinAsync("play.example.com").join()).fingerprint());
+		assertEquals(
+				FP_A,
+				assertInstanceOf(
+						DnsPinResolver.Authoritative.class, resolver.resolvePinAsync("play.example.com").join())
+						.fingerprint());
 		assertEquals(2, calls.get());
 		clock.set(300_001);
 		resolver.resolvePinAsync("play.example.com");
@@ -182,11 +265,16 @@ class AuthTest {
 	void brieflyCachesAuthoritativeAbsenceButNotUnavailableResults() {
 		AtomicLong clock = new AtomicLong();
 		AtomicInteger absentCalls = new AtomicInteger();
-		DnsPinResolver.Resolver absentResolver = new DnsPinResolver.Resolver(List.of("one", "two"), (ignoredResolver, ignoredName) -> {
-			absentCalls.incrementAndGet();
-			return CompletableFuture.completedFuture(absent(120));
-		}, clock::get);
-		assertEquals(DnsPinResolver.NoPolicyReason.ABSENT, assertInstanceOf(DnsPinResolver.NoPolicy.class, absentResolver.resolvePinAsync("play.example.com").join()).reason());
+		DnsPinResolver.Resolver absentResolver = new DnsPinResolver.Resolver(
+				List.of("one", "two"), (ignoredResolver, ignoredName) -> {
+					absentCalls.incrementAndGet();
+					return CompletableFuture.completedFuture(absent(120));
+				}, clock::get);
+		assertEquals(
+				DnsPinResolver.NoPolicyReason.ABSENT,
+				assertInstanceOf(
+						DnsPinResolver.NoPolicy.class, absentResolver.resolvePinAsync("play.example.com").join())
+						.reason());
 		clock.set(29_999);
 		absentResolver.resolvePinAsync("play.example.com").join();
 		assertEquals(2, absentCalls.get());
@@ -194,10 +282,11 @@ class AuthTest {
 		absentResolver.resolvePinAsync("play.example.com").join();
 		assertEquals(4, absentCalls.get());
 		AtomicInteger unavailableCalls = new AtomicInteger();
-		DnsPinResolver.Resolver unavailableResolver = new DnsPinResolver.Resolver(List.of("one", "two"), (ignoredResolver, ignoredName) -> {
-			unavailableCalls.incrementAndGet();
-			return CompletableFuture.completedFuture(unavailable());
-		}, clock::get);
+		DnsPinResolver.Resolver unavailableResolver = new DnsPinResolver.Resolver(
+				List.of("one", "two"), (ignoredResolver, ignoredName) -> {
+					unavailableCalls.incrementAndGet();
+					return CompletableFuture.completedFuture(unavailable());
+				}, clock::get);
 		unavailableResolver.resolvePinAsync("other.example.com").join();
 		unavailableResolver.resolvePinAsync("other.example.com").join();
 		assertEquals(4, unavailableCalls.get());
@@ -311,10 +400,15 @@ class AuthTest {
 			store.stopRefresher();
 			long reads = store.documentReads();
 			Path lockFile = file.resolveSibling(file.getFileName() + ".lock");
-			try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE); FileLock ignored = channel.lock()) {
+			try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+					FileLock ignored = channel.lock()) {
 				for (int i = 0; i < 1000; i++) assertNull(store.bySecret("unknown-" + i));
-				assertNotNull(store.bySecret(secret), "the snapshot still serves an issued secret while the document lock is held");
-				assertEquals(reads, store.documentReads(), "bySecret must not read the document or take its lock on the caller's thread");
+				assertNotNull(
+						store.bySecret(secret),
+						"the snapshot still serves an issued secret while the document lock is held");
+				assertEquals(
+						reads, store.documentReads(),
+						"bySecret must not read the document or take its lock on the caller's thread");
 			}
 		} finally {
 			store.stopRefresher();
@@ -328,7 +422,8 @@ class AuthTest {
 			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
 			while (store.refreshThreadName() == null && System.nanoTime() < deadline) Thread.sleep(25);
 			assertNotNull(store.refreshThreadName(), "the refresher never ran");
-			assertTrue(store.refreshThreadName().startsWith("AutoModpack Secrets Refresher"), store.refreshThreadName());
+			assertTrue(
+					store.refreshThreadName().startsWith("AutoModpack Secrets Refresher"), store.refreshThreadName());
 			assertFalse(store.refreshThreadName().contains("nioEventLoop"), store.refreshThreadName());
 		} finally {
 			store.stopRefresher();
@@ -393,10 +488,14 @@ class AuthTest {
 		var ipv6 = ServerAddressPin.parse("[2001:db8::1]:25565#amp1=" + pretty);
 		assertEquals("[2001:db8::1]:25565", ipv6.address());
 		assertEquals(fingerprint, ipv6.fingerprint());
-		assertEquals("[2001:db8::1]:25565", AddressHelpers.formatAddress(InetSocketAddress.createUnresolved("2001:DB8::1", 25565)));
+		assertEquals(
+				"[2001:db8::1]:25565",
+				AddressHelpers.formatAddress(InetSocketAddress.createUnresolved("2001:DB8::1", 25565)));
 		assertEquals("play.example.com", ServerAddressPin.parse("play.example.com").address());
 		assertFalse(ServerAddressPin.parse("play.example.com").hasPin());
-		assertEquals("play.example.com#othermod1=value", ServerAddressPin.lenientAddress("play.example.com#othermod1=value"));
+		assertEquals(
+				"play.example.com#othermod1=value",
+				ServerAddressPin.lenientAddress("play.example.com#othermod1=value"));
 	}
 
 	@Test
@@ -407,21 +506,27 @@ class AuthTest {
 		assertEquals("play.example.com:25565#othermod1=value", ServerAddressPin.lenientAddress(first));
 		assertEquals("play.example.com:25565#othermod1=value", ServerAddressPin.lenientAddress(last));
 		assertEquals(last, ServerAddressPin.format("play.example.com:25565#othermod1=value", fingerprint));
-		for (String malformed : List.of("#amp1=" + fingerprint, "play.example.com#amp1=abc", "play.example.com#amp1=" + fingerprint + "#amp1=" + fingerprint,
+		for (String malformed : List.of(
+				"#amp1=" + fingerprint, "play.example.com#amp1=abc",
+				"play.example.com#amp1=" + fingerprint + "#amp1=" + fingerprint,
 				"play.example.com#amp1=" + fingerprint + "&other=value"))
 			assertTrue(ServerAddressPin.parse(malformed).isMalformed(), malformed);
-		assertEquals("play.example.com#other=value", ServerAddressPin.parse("play.example.com#amp1=abc#other=value").address());
+		assertEquals(
+				"play.example.com#other=value",
+				ServerAddressPin.parse("play.example.com#amp1=abc#other=value").address());
 		assertEquals("play.example.com#amp1=abc", ServerAddressPin.lenientAddress("play.example.com#amp1=abc"));
 	}
 
 	@Test
 	void approvalsSurviveAReconnectToAnotherServer(@TempDir Path temporaryDirectory) throws Exception {
 		ClientStorage storage = storage(temporaryDirectory);
-		ConnectionJsons.ConnectionInfo creative = new ConnectionJsons.ConnectionInfo(AddressHelpers.parseOrigin("creative.example.com"), AddressHelpers.parseEndpoint("downloads.example.com:25564"),
-				ModpackConnectionMode.HTTP, null);
+		ConnectionJsons.ConnectionInfo creative = new ConnectionJsons.ConnectionInfo(
+				AddressHelpers.parseOrigin("creative.example.com"),
+				AddressHelpers.parseEndpoint("downloads.example.com:25564"), ModpackConnectionMode.HTTP, null);
 		ConnectionStore.saveConnection(storage, "pack111", creative);
-		ConnectionJsons.ConnectionInfo survival = new ConnectionJsons.ConnectionInfo(AddressHelpers.parseOrigin("survival.example.com"), AddressHelpers.parseEndpoint("downloads2.example.com:25564"),
-				ModpackConnectionMode.HTTP, null);
+		ConnectionJsons.ConnectionInfo survival = new ConnectionJsons.ConnectionInfo(
+				AddressHelpers.parseOrigin("survival.example.com"),
+				AddressHelpers.parseEndpoint("downloads2.example.com:25564"), ModpackConnectionMode.HTTP, null);
 		ConnectionStore.saveConnection(storage, "pack111", survival);
 		ConnectionJsons.ConnectionInfo reloaded = ConnectionStore.getConnection(storage, "pack111");
 		assertTrue(reloaded.isApprovedOrigin(AddressHelpers.parseOrigin("creative.example.com")));
@@ -433,7 +538,9 @@ class AuthTest {
 	void aRecordWithoutApprovalsTreatsEveryOriginAsUnapproved(@TempDir Path temporaryDirectory) throws Exception {
 		ClientStorage storage = storage(temporaryDirectory);
 		Files.createDirectories(storage.connectionFile("pack111").getParent());
-		Files.writeString(storage.connectionFile("pack111"), "{\"connection\": {\"origin\": \"creative.example.com\", \"endpoint\": \"downloads.example.com:25564\", \"connectionMode\": \"HTTP\"}}\n");
+		Files.writeString(
+				storage.connectionFile("pack111"),
+				"{\"connection\": {\"origin\": \"creative.example.com\", \"endpoint\": \"downloads.example.com:25564\", \"connectionMode\": \"HTTP\"}}\n");
 		ConnectionJsons.ConnectionInfo stored = ConnectionStore.getConnection(storage, "pack111");
 		assertEquals(List.of(), stored.approvedOrigins());
 		assertFalse(stored.isApprovedOrigin(AddressHelpers.parseOrigin("creative.example.com")));
@@ -446,12 +553,14 @@ class AuthTest {
 		Files.createDirectories(knownHosts.getParent());
 		byte[] garbage = "{not json".getBytes(StandardCharsets.UTF_8);
 		Files.write(knownHosts, garbage);
-		assertThrows(IOException.class, () -> OriginTrustStore.get(storage, AddressHelpers.parseOrigin("play.example.com")));
+		assertThrows(
+				IOException.class, () -> OriginTrustStore.get(storage, AddressHelpers.parseOrigin("play.example.com")));
 		assertArrayEquals(garbage, Files.readAllBytes(knownHosts));
 	}
 
 	@Test
-	void aPersistedRemovedConnectionModeRefusesInsteadOfReadingAsAbsent(@TempDir Path temporaryDirectory) throws Exception {
+	void aPersistedRemovedConnectionModeRefusesInsteadOfReadingAsAbsent(@TempDir Path temporaryDirectory)
+			throws Exception {
 		ClientStorage storage = storage(temporaryDirectory);
 		Path record = storage.connectionFile("pack111");
 		Files.createDirectories(record.getParent());
@@ -461,23 +570,27 @@ class AuthTest {
 		assertThrows(IOException.class, () -> ConnectionStore.getConnection(storage, "pack111"));
 		assertArrayEquals(original, Files.readAllBytes(record));
 		try (var evidence = Files.list(record.getParent())) {
-			assertFalse(evidence.anyMatch(file -> file.getFileName().toString().startsWith("connection.json.corrupt-")));
+			assertFalse(
+					evidence.anyMatch(file -> file.getFileName().toString().startsWith("connection.json.corrupt-")));
 		}
 	}
 
 	@Test
 	void stalePacksAreTheInstalledOnesThisOriginNoLongerServes(@TempDir Path temporaryDirectory) throws Exception {
 		ClientStorage storage = storage(temporaryDirectory);
-		ConnectionJsons.ConnectionInfo shared = new ConnectionJsons.ConnectionInfo(AddressHelpers.parseOrigin("shared.example.com"), AddressHelpers.parseEndpoint("downloads.example.com:25564"),
-				ModpackConnectionMode.HTTP, null);
-		ConnectionJsons.ConnectionInfo elsewhere = new ConnectionJsons.ConnectionInfo(AddressHelpers.parseOrigin("elsewhere.example.com"), AddressHelpers.parseEndpoint("other.example.com:25564"),
-				ModpackConnectionMode.HTTP, null);
+		ConnectionJsons.ConnectionInfo shared = new ConnectionJsons.ConnectionInfo(
+				AddressHelpers.parseOrigin("shared.example.com"),
+				AddressHelpers.parseEndpoint("downloads.example.com:25564"), ModpackConnectionMode.HTTP, null);
+		ConnectionJsons.ConnectionInfo elsewhere = new ConnectionJsons.ConnectionInfo(
+				AddressHelpers.parseOrigin("elsewhere.example.com"),
+				AddressHelpers.parseEndpoint("other.example.com:25564"), ModpackConnectionMode.HTTP, null);
 		ConnectionStore.saveConnection(storage, "abc1234", shared);
 		ConnectionStore.saveConnection(storage, "xyz9876", shared);
 		ConnectionStore.saveConnection(storage, "pqr5432", elsewhere);
 		TestPacks.stageGeneration(storage, TestPacks.document(manifestFor("abc1234", "active", "config/a.txt", "a")));
 		TestPacks.stageGeneration(storage, TestPacks.document(manifestFor("xyz9876", "stale", "config/b.txt", "b")));
-		TestPacks.stageGeneration(storage, TestPacks.document(manifestFor("pqr5432", "other origin", "config/c.txt", "c")));
+		TestPacks.stageGeneration(
+				storage, TestPacks.document(manifestFor("pqr5432", "other origin", "config/c.txt", "c")));
 		ClientSelectionStore selections = storage.selections();
 		selections.put("xyz9876", SelectionIntent.DEFAULTS);
 		selections.put("pqr5432", SelectionIntent.DEFAULTS);
@@ -487,7 +600,8 @@ class AuthTest {
 	}
 
 	private static ClientStorage storage(Path directory) throws Exception {
-		return TestDataRoot.open(Files.createDirectory(directory.resolve("game")), Files.createDirectory(directory.resolve("data")));
+		return TestDataRoot.open(
+				Files.createDirectory(directory.resolve("game")), Files.createDirectory(directory.resolve("data")));
 	}
 
 	private static GroupManifest manifestFor(String modpackId, String description, String path, String content) {
@@ -497,7 +611,10 @@ class AuthTest {
 		group.selection = GroupSelectionMode.OPTIONAL;
 		group.description = description;
 		String sha1 = HashUtils.sha1(content.getBytes(StandardCharsets.UTF_8));
-		group.files = new TreeMap<>(Map.of(path, new ModpackJsons.CompleteModpackContentFields.GroupFileFields(String.valueOf(content.length()), false, sha1, null)));
+		group.files = new TreeMap<>(
+				Map.of(
+						path, new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+								String.valueOf(content.length()), false, sha1, null)));
 		fields.groups = Map.of("main", group);
 		return GroupManifestValidator.validate(fields);
 	}
@@ -510,7 +627,8 @@ class AuthTest {
 		return System.currentTimeMillis() / 1000;
 	}
 
-	private static void awaitSecret(SecretsStore.SecretsCache store, String secret, String name) throws InterruptedException {
+	private static void awaitSecret(SecretsStore.SecretsCache store, String secret, String name)
+			throws InterruptedException {
 		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
 		while (System.nanoTime() < deadline) {
 			IssuedSecret issued = store.bySecret(secret);
@@ -537,7 +655,8 @@ class AuthTest {
 	}
 
 	private static DnsPinResolver.Attempt absent(long ttlSeconds) {
-		return new DnsPinResolver.Attempt(new DnsPinResolver.NoPolicy(DnsPinResolver.NoPolicyReason.ABSENT), ttlSeconds);
+		return new DnsPinResolver.Attempt(
+				new DnsPinResolver.NoPolicy(DnsPinResolver.NoPolicyReason.ABSENT), ttlSeconds);
 	}
 
 	private static DnsPinResolver.Attempt unavailable() {
@@ -549,11 +668,15 @@ class AuthTest {
 	}
 
 	private static void assertUnavailable(DnsPinResolver.Attempt attempt) {
-		assertEquals(DnsPinResolver.NoPolicyReason.UNAVAILABLE, assertInstanceOf(DnsPinResolver.NoPolicy.class, attempt.result()).reason());
+		assertEquals(
+				DnsPinResolver.NoPolicyReason.UNAVAILABLE,
+				assertInstanceOf(DnsPinResolver.NoPolicy.class, attempt.result()).reason());
 	}
 
 	private static void assertUnavailable(DnsPinResolver.Attempt attempt, String message) {
-		assertEquals(DnsPinResolver.NoPolicyReason.UNAVAILABLE, assertInstanceOf(DnsPinResolver.NoPolicy.class, attempt.result(), message).reason());
+		assertEquals(
+				DnsPinResolver.NoPolicyReason.UNAVAILABLE,
+				assertInstanceOf(DnsPinResolver.NoPolicy.class, attempt.result(), message).reason());
 	}
 
 	private static byte[] dnsResponse(int flags, List<byte[]> answers, List<byte[]> authority) {

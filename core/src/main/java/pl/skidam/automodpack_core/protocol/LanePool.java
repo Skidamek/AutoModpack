@@ -67,7 +67,11 @@ final class LanePool {
 		return withSlot(lane, debit, operation, transferEpoch);
 	}
 
-	<T> CompletableFuture<T> withSlot(int lane, long debit, Function<Connection, CompletableFuture<T>> operation, int epoch) {
+	<T> CompletableFuture<T> withSlot(
+			int lane,
+			long debit,
+			Function<Connection, CompletableFuture<T>> operation,
+			int epoch) {
 		CompletableFuture<T> future = new CompletableFuture<>();
 		synchronized (lock) {
 			if (closed || epoch != transferEpoch) {
@@ -130,7 +134,9 @@ final class LanePool {
 		if (failure instanceof CertificateRejectedException rejection) {
 			if (trustRejection == null) {
 				trustRejection = rejection;
-				LOGGER.error("Host {} failed to open a download connection because {}; this client will never connect to it again and every pending transfer on it fails", client.endpointHost,
+				LOGGER.error(
+						"Host {} failed to open a download connection because {}; this client will never connect to it again and every pending transfer on it fails",
+						client.endpointHost,
 						rejection.reason() == CertificateRejectedException.Reason.CA_REVOCATION
 								? "the CA revoked the server's certificate"
 								: "the certificate was rejected, and accepting the server's certificate is the only way back");
@@ -153,7 +159,8 @@ final class LanePool {
 	/** Exponential in consecutive failures, jittered in [0.5, 1.5)x so refused endpoints are not probed in lockstep. */
 	private long laneOpenCooldownMillis() {
 		long delay = LANE_OPEN_COOLDOWN_BASE_MILLIS << cooldownShift(failedLaneOpens);
-		return Math.min(LANE_OPEN_COOLDOWN_CAP_MILLIS, (long) (delay * ThreadLocalRandom.current().nextDouble(0.5, 1.5)));
+		return Math
+				.min(LANE_OPEN_COOLDOWN_CAP_MILLIS, (long) (delay * ThreadLocalRandom.current().nextDouble(0.5, 1.5)));
 	}
 
 	/** The shift never goes negative, so an unarmed or zero streak still yields the base delay. */
@@ -195,7 +202,8 @@ final class LanePool {
 		if (lanes.isEmpty()) return null;
 		if (lane < lanes.size() && lanes.get(lane).hasRoom(debit)) return lanes.get(lane);
 		if (lane >= lanes.size() && lanes.size() + openingConnections < LANES && trustRejection == null
-				&& cooldownRemainingNanos(cooldownArmed, laneOpenCooldownUntilNanos, System.nanoTime()) <= 0 && allLanesCarryOneTile())
+				&& cooldownRemainingNanos(cooldownArmed, laneOpenCooldownUntilNanos, System.nanoTime()) <= 0
+				&& allLanesCarryOneTile())
 			return null;
 		for (int i = 0; i < lanes.size(); i++) {
 			Connection connection = lanes.get(i);
@@ -275,7 +283,12 @@ final class LanePool {
 		for (SlotWaiter<?> waiter : waiters) waiter.future().completeExceptionally(error);
 	}
 
-	private record SlotWaiter<T>(int lane, long debit, Function<Connection, CompletableFuture<T>> operation, CompletableFuture<T> future, int epoch) {
+	private record SlotWaiter<T>(
+			int lane,
+			long debit,
+			Function<Connection, CompletableFuture<T>> operation,
+			CompletableFuture<T> future,
+			int epoch) {
 		void dispatch(Connection connection) {
 			CompletableFuture<T> result;
 			try {

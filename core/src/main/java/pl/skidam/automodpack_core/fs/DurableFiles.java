@@ -59,9 +59,11 @@ public final class DurableFiles {
 	}
 
 	/** The caller must have forced the temporary to stable storage; this publishes it and forces the directory entry. */
-	static void replaceWithoutAtomicRename(Path temporary, Path target, AtomicMoveNotSupportedException cause) throws IOException {
+	static void replaceWithoutAtomicRename(Path temporary, Path target, AtomicMoveNotSupportedException cause)
+			throws IOException {
 		if (NON_ATOMIC_RENAME_WARNED.compareAndSet(false, true))
-			LOGGER.warn("The filesystem hosting {} lacks atomic rename; falling back to plain moves for durable replacement, where a power cut can lose the newest file but never corrupts the previous one",
+			LOGGER.warn(
+					"The filesystem hosting {} lacks atomic rename; falling back to plain moves for durable replacement, where a power cut can lose the newest file but never corrupts the previous one",
 					target.toAbsolutePath().normalize(), cause);
 		Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
 		Path parent = target.toAbsolutePath().normalize().getParent();
@@ -139,9 +141,12 @@ public final class DurableFiles {
 
 		Path temporary = parent.resolve("." + target.getFileName() + "." + UUID.randomUUID() + TEMPORARY_SUFFIX);
 		boolean posix = Files.getFileAttributeView(parent, PosixFileAttributeView.class) != null;
-		FileAttribute<?>[] attributes = ownerOnly && posix ? new FileAttribute<?>[]{PosixFilePermissions.asFileAttribute(OWNER_ONLY)} : new FileAttribute<?>[0];
+		FileAttribute<?>[] attributes = ownerOnly && posix
+				? new FileAttribute<?>[]{PosixFilePermissions.asFileAttribute(OWNER_ONLY)}
+				: new FileAttribute<?>[0];
 		try {
-			try (FileChannel channel = FileChannel.open(temporary, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE), attributes)) {
+			try (FileChannel channel = FileChannel
+					.open(temporary, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE), attributes)) {
 				if (ownerOnly && !posix) restrictAclToOwner(temporary);
 				ByteBuffer buffer = ByteBuffer.wrap(bytes);
 				while (buffer.hasRemaining()) channel.write(buffer);
@@ -156,10 +161,15 @@ public final class DurableFiles {
 
 	/** Windows: a single owner-allow DACL. Where the filesystem has no ACL view or the ACL APIs fail, the file keeps what the filesystem gave it. */
 	private static void restrictAclToOwner(Path file) {
-		AclFileAttributeView acl = Files.getFileAttributeView(file, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+		AclFileAttributeView acl = Files
+				.getFileAttributeView(file, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
 		if (acl == null) return;
 		try {
-			AclEntry ownerAllow = AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(Files.getOwner(file, LinkOption.NOFOLLOW_LINKS)).setPermissions(EnumSet.allOf(AclEntryPermission.class)).build();
+			AclEntry ownerAllow = AclEntry.newBuilder()
+					.setType(AclEntryType.ALLOW)
+					.setPrincipal(Files.getOwner(file, LinkOption.NOFOLLOW_LINKS))
+					.setPermissions(EnumSet.allOf(AclEntryPermission.class))
+					.build();
 			acl.setAcl(List.of(ownerAllow));
 		} catch (UnsupportedOperationException | SecurityException | IOException e) {
 			LOGGER.warn("Could not restrict {} to the owner: {}", file, e.toString());

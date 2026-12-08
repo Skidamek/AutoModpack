@@ -31,7 +31,8 @@ final class PlatformBatches {
 		if (items == null || items.isEmpty()) return List.of();
 
 		List<List<E>> partitions = new ArrayList<>();
-		for (int start = 0; start < items.size(); start += MAX_HASHES_PER_REQUEST) partitions.add(List.copyOf(items.subList(start, Math.min(items.size(), start + MAX_HASHES_PER_REQUEST))));
+		for (int start = 0; start < items.size(); start += MAX_HASHES_PER_REQUEST)
+			partitions.add(List.copyOf(items.subList(start, Math.min(items.size(), start + MAX_HASHES_PER_REQUEST))));
 		if (partitions.size() == 1) {
 			List<T> answered = askOne(platform, partitions.get(0), round);
 			return answered == null ? notAsked(platform, 1, 1, items.size()) : answered;
@@ -39,7 +40,11 @@ final class PlatformBatches {
 
 		List<T> hits = new ArrayList<>();
 		int failed = 0;
-		for (CompletableFuture<List<T>> asked : partitions.stream().map(partition -> CompletableFuture.supplyAsync(() -> askOne(platform, partition, round), DownloadClient.NET_EXECUTOR)).toList())
+		for (CompletableFuture<List<T>> asked : partitions.stream()
+				.map(
+						partition -> CompletableFuture
+								.supplyAsync(() -> askOne(platform, partition, round), DownloadClient.NET_EXECUTOR))
+				.toList())
 			try {
 				List<T> answered = asked.join();
 				if (answered == null) failed++;
@@ -62,7 +67,9 @@ final class PlatformBatches {
 	}
 
 	private static <T> List<T> notAsked(String platform, int failed, int batches, int hashes) {
-		LOGGER.warn("{} could not answer {} of {} batches over {} hashes; the round counts as not asked", platform, failed, batches, hashes);
+		LOGGER.warn(
+				"{} could not answer {} of {} batches over {} hashes; the round counts as not asked", platform, failed,
+				batches, hashes);
 		return null;
 	}
 }

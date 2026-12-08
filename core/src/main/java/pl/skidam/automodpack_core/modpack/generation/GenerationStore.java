@@ -71,12 +71,15 @@ public final class GenerationStore {
 	private FileStamp journalStamp = FileStamp.ABSENT;
 
 	public GenerationStore(Path root, Path objectsDirectory) {
-		this(root, objectsDirectory, new DataRootResolver.Location(objectsDirectory.getParent(), legacyOwnerId(objectsDirectory),
-				objectsDirectory.getParent()), null);
+		this(root, objectsDirectory,
+				new DataRootResolver.Location(
+						objectsDirectory.getParent(), legacyOwnerId(objectsDirectory), objectsDirectory.getParent()),
+				null);
 	}
 
 	/** The production shape: {@code dataLocation} names this instance as the owner of the objects its generations pin. */
-	public GenerationStore(Path root, Path objectsDirectory, DataRootResolver.Location dataLocation, Path waitingMusicSource) {
+	public GenerationStore(Path root, Path objectsDirectory, DataRootResolver.Location dataLocation,
+			Path waitingMusicSource) {
 		this.root = root.toAbsolutePath().normalize();
 		this.journalFile = this.root.resolve(SERVER_JOURNAL_FILE.getFileName().toString());
 		this.projectionFile = this.root.resolve(SERVER_PROJECTION_FILE.getFileName().toString());
@@ -84,8 +87,12 @@ public final class GenerationStore {
 		// The store lock already serializes every projection write and the locked repair path, so the documents only
 		// declare its path and every caller uses the unlocked operations symmetric with that lock.
 		Durable.Options projectionOptions = Durable.Options.compact().withLockPath(lockFile);
-		this.uniqueProjection = Durable.unique(projectionFile, GenerationJsons.HeadDocumentFields.class, PROJECTION_DESCRIPTION, GenerationStore::complete, projectionOptions);
-		this.rebuildableProjection = Durable.rebuildable(projectionFile, GenerationJsons.HeadDocumentFields.class, PROJECTION_DESCRIPTION, GenerationStore::complete, projectionOptions);
+		this.uniqueProjection = Durable.unique(
+				projectionFile, GenerationJsons.HeadDocumentFields.class, PROJECTION_DESCRIPTION,
+				GenerationStore::complete, projectionOptions);
+		this.rebuildableProjection = Durable.rebuildable(
+				projectionFile, GenerationJsons.HeadDocumentFields.class, PROJECTION_DESCRIPTION,
+				GenerationStore::complete, projectionOptions);
 		this.objectsDirectory = objectsDirectory.toAbsolutePath().normalize();
 		this.waitingMusicSource = waitingMusicSource == null ? null : waitingMusicSource.toAbsolutePath().normalize();
 		this.objectStore = new ServerObjectStore(this.objectsDirectory, this.root.resolve("staging"));
@@ -166,14 +173,17 @@ public final class GenerationStore {
 
 	private Current rebuild(String waitingMusicSha1) throws IOException {
 		JournalEntry head = journal.head();
-		return new Current(head.seq(), head.contentToken(), head.policySha1(), head.createdAt(), verifiedPolicy(head), replayLedger(head.seq()), journal.treeAt(head.seq()),
-				waitingMusicSha1);
+		return new Current(
+				head.seq(), head.contentToken(), head.policySha1(), head.createdAt(), verifiedPolicy(head),
+				replayLedger(head.seq()), journal.treeAt(head.seq()), waitingMusicSha1);
 	}
 
 	/** Archives generation state that cannot be loaded, preserving the evidence next to where it lived. */
 	private void archiveUnusableState(Exception cause) throws IOException {
-		LOGGER.error("The modpack generation state in {} is unusable ({}); it was archived aside and the next publish recreates it from the server files as a fresh generation."
-				+ " Clients keep their content, only the generation history restarts.", root, cause, cause);
+		LOGGER.error(
+				"The modpack generation state in {} is unusable ({}); it was archived aside and the next publish recreates it from the server files as a fresh generation."
+						+ " Clients keep their content, only the generation history restarts.",
+				root, cause, cause);
 		DurableFiles.setAside(journalFile, "Server generation journal", cause);
 		DurableFiles.setAside(projectionFile, "Server generation projection", cause);
 		journal = Journal.open(journalFile);
@@ -194,10 +204,13 @@ public final class GenerationStore {
 		}
 		// A cold read fails in place on unusable bytes and escalates to the locked repair below; the repair path sets
 		// the same projection aside as evidence and rebuilds it from the journal.
-		GenerationJsons.HeadDocumentFields fields = (repairing ? rebuildableProjection.readUnlocked() : uniqueProjection.readUnlocked()).orElse(null);
+		GenerationJsons.HeadDocumentFields fields = (repairing ? rebuildableProjection.readUnlocked()
+				: uniqueProjection.readUnlocked()).orElse(null);
 		if (fields == null) return null;
 		JournalEntry head = journal.head();
-		if (fields.journalHead != head.seq() || !fields.contentToken.equals(head.contentToken()) || !fields.policySha1.equals(head.policySha1())) return null;
+		if (fields.journalHead != head.seq() || !fields.contentToken.equals(head.contentToken())
+				|| !fields.policySha1.equals(head.policySha1()))
+			return null;
 		GroupManifest manifest;
 		try {
 			manifest = GroupManifestValidator.validate(fields.policy);
@@ -207,7 +220,9 @@ public final class GenerationStore {
 		}
 		ContentTree tree = ContentTree.fromManifest(manifest);
 		if (!tree.token().equals(head.contentToken())) return null;
-		return new Current(head.seq(), head.contentToken(), head.policySha1(), head.createdAt(), manifest, OwnershipLedger.fromFields(fields.ownershipLedger), tree,
+		return new Current(
+				head.seq(), head.contentToken(), head.policySha1(), head.createdAt(), manifest,
+				OwnershipLedger.fromFields(fields.ownershipLedger), tree,
 				fields.waitingMusicSha1 == null ? "" : fields.waitingMusicSha1);
 	}
 
@@ -220,7 +235,8 @@ public final class GenerationStore {
 		return locked(() -> publishLocked(candidate, notes, fileCache));
 	}
 
-	private Publication publishLocked(ModpackCandidate candidate, String notes, FileCache fileCache) throws IOException {
+	private Publication publishLocked(ModpackCandidate candidate, String notes, FileCache fileCache)
+			throws IOException {
 		Current current = head().orElse(null);
 		GroupManifest manifest = candidate.manifest();
 		ContentTree tree = ContentTree.fromManifest(manifest);
@@ -229,7 +245,8 @@ public final class GenerationStore {
 		byte[] policyBytes = ConfigTools.GSON.toJson(manifest.toFields()).getBytes(StandardCharsets.UTF_8);
 		String policySha1 = HashUtils.sha1(policyBytes);
 
-		OwnershipLedger ledger = OwnershipLedger.materialize(current == null ? OwnershipLedger.empty(manifest.modpackId()) : current.ledger(), manifest);
+		OwnershipLedger ledger = OwnershipLedger.materialize(
+				current == null ? OwnershipLedger.empty(manifest.modpackId()) : current.ledger(), manifest);
 		List<JournalEntry.Change> changes = (current == null ? ContentTree.empty() : current.tree()).diff(tree);
 
 		// Promotion runs before the no-change check: a corrupted object the fresh snapshot repaired
@@ -238,7 +255,10 @@ public final class GenerationStore {
 		pinned.add(policySha1);
 		pinned.addAll(tree.objectHashes());
 		if (waitingMusicSource != null && Files.isRegularFile(waitingMusicSource))
-			pinned.add(HashUtils.normalizeSha1(fileCache == null ? HashUtils.getHash(waitingMusicSource) : fileCache.getOrComputeHash(waitingMusicSource)));
+			pinned.add(
+					HashUtils.normalizeSha1(
+							fileCache == null ? HashUtils.getHash(waitingMusicSource)
+									: fileCache.getOrComputeHash(waitingMusicSource)));
 		// The receipt must name the policy object before its bytes land: a collection racing this publish only deletes
 		// against published pins, so a pinned-then-written object is never a victim of its own publish.
 		publishReceipt(pinned);
@@ -257,10 +277,14 @@ public final class GenerationStore {
 			return new Publication(journal.head(), manifest, ledger, hosting(current));
 		}
 
-		JournalEntry entry = new JournalEntry(current == null ? 1 : current.seq() + 1, token, policySha1, Instant.now(), notes, JournalEntry.NO_RESTORE, changes);
+		JournalEntry entry = new JournalEntry(
+				current == null ? 1 : current.seq() + 1, token, policySha1, Instant.now(), notes,
+				JournalEntry.NO_RESTORE, changes);
 		journal.append(entry);
 		journalStamp = FileStamp.of(journalFile);
-		Current updated = new Current(entry.seq(), token, policySha1, entry.createdAt(), manifest, ledger, tree, publishWaitingMusicObject(fileCache));
+		Current updated = new Current(
+				entry.seq(), token, policySha1, entry.createdAt(), manifest, ledger, tree,
+				publishWaitingMusicObject(fileCache));
 		this.current = updated;
 		writeProjection(updated);
 		return new Publication(entry, manifest, ledger, hosting(updated));
@@ -288,7 +312,8 @@ public final class GenerationStore {
 	public RevertPreview revertPreview(long targetSeq) throws IOException {
 		return locked(() -> {
 			Current current = head().orElseThrow(() -> new IllegalArgumentException("No journal entry " + targetSeq));
-			if (current.seq() == targetSeq) throw new IllegalArgumentException("Generation " + targetSeq + " is already the current generation");
+			if (current.seq() == targetSeq)
+				throw new IllegalArgumentException("Generation " + targetSeq + " is already the current generation");
 			return preview(current, targetSeq);
 		});
 	}
@@ -300,22 +325,28 @@ public final class GenerationStore {
 	}
 
 	private Publication publishRestoreLocked(long targetSeq, String notes) throws IOException {
-		Current current = head().orElseThrow(() -> new IOException("Nothing to restore before the root generation is published"));
-		if (targetSeq == current.seq()) throw new IllegalArgumentException("Generation " + targetSeq + " is already the current generation");
+		Current current = head()
+				.orElseThrow(() -> new IOException("Nothing to restore before the root generation is published"));
+		if (targetSeq == current.seq())
+			throw new IllegalArgumentException("Generation " + targetSeq + " is already the current generation");
 		RevertPreview preview = preview(current, targetSeq);
 		JournalEntry target = preview.target();
 		requireStoredObjects(preview.tree());
 		GroupManifest manifest = verifiedPolicy(target);
 		OwnershipLedger ledger = OwnershipLedger.materialize(current.ledger(), manifest);
 
-		JournalEntry entry = new JournalEntry(current.seq() + 1, target.contentToken(), target.policySha1(), Instant.now(), notes, targetSeq, preview.changes());
+		JournalEntry entry = new JournalEntry(
+				current.seq() + 1, target.contentToken(), target.policySha1(), Instant.now(), notes, targetSeq,
+				preview.changes());
 		TreeSet<String> pinned = reachable(current);
 		pinned.addAll(preview.tree().objectHashes());
 		publishReceipt(pinned);
 		journal.append(entry);
 		journalStamp = FileStamp.of(journalFile);
 
-		Current updated = new Current(entry.seq(), target.contentToken(), target.policySha1(), entry.createdAt(), manifest, ledger, preview.tree(), publishWaitingMusicObject(null));
+		Current updated = new Current(
+				entry.seq(), target.contentToken(), target.policySha1(), entry.createdAt(), manifest, ledger,
+				preview.tree(), publishWaitingMusicObject(null));
 		this.current = updated;
 		writeProjection(updated);
 		return new Publication(entry, manifest, ledger, hosting(updated));
@@ -340,8 +371,10 @@ public final class GenerationStore {
 	}
 
 	private GenerationHosting hosting(Current current) {
-		return GenerationHosting.of(projectionFile, journalFile, current.policySha1(), current.tree(), current.waitingMusicSha1(),
-				sha1 -> DataRootResolver.objectFile(objectsDirectory, sha1), new GenerationHosting.HostedCatalogue(current.manifest(), current.contentToken()));
+		return GenerationHosting.of(
+				projectionFile, journalFile, current.policySha1(), current.tree(), current.waitingMusicSha1(),
+				sha1 -> DataRootResolver.objectFile(objectsDirectory, sha1),
+				new GenerationHosting.HostedCatalogue(current.manifest(), current.contentToken()));
 	}
 
 	/**
@@ -357,11 +390,15 @@ public final class GenerationStore {
 
 	private CollectionSummary collectUnreachableLocked() throws IOException {
 		Current current = head().orElse(null);
-		return SharedObjectOwnership.withGlobalReferences(dataLocation, OWNERSHIP_COMPONENT, reachable(current), globallyReferenced -> {
-			ObjectStoreMaintenance.FileTotals before = ObjectStoreMaintenance.fileTotals(ObjectStoreMaintenance.objectFiles(objectsDirectory));
-			ObjectStoreMaintenance.DeletionReceipt deletion = ObjectStoreMaintenance.deleteUnreachable(objectsDirectory, globallyReferenced);
-			return new CollectionSummary(before.count(), before.bytes(), deletion.deletedCount(), deletion.deletedBytes());
-		});
+		return SharedObjectOwnership
+				.withGlobalReferences(dataLocation, OWNERSHIP_COMPONENT, reachable(current), globallyReferenced -> {
+					ObjectStoreMaintenance.FileTotals before = ObjectStoreMaintenance
+							.fileTotals(ObjectStoreMaintenance.objectFiles(objectsDirectory));
+					ObjectStoreMaintenance.DeletionReceipt deletion = ObjectStoreMaintenance
+							.deleteUnreachable(objectsDirectory, globallyReferenced);
+					return new CollectionSummary(
+							before.count(), before.bytes(), deletion.deletedCount(), deletion.deletedBytes());
+				});
 	}
 
 	/**
@@ -410,7 +447,8 @@ public final class GenerationStore {
 		if (journal != null) for (JournalEntry entry : journal.entries()) reachable.add(entry.policySha1());
 		if (head != null) {
 			reachable.addAll(head.tree().objectHashes());
-			if (HashUtils.isSha1(head.waitingMusicSha1())) reachable.add(HashUtils.normalizeSha1(head.waitingMusicSha1()));
+			if (HashUtils.isSha1(head.waitingMusicSha1()))
+				reachable.add(HashUtils.normalizeSha1(head.waitingMusicSha1()));
 		}
 		return reachable;
 	}
@@ -439,7 +477,8 @@ public final class GenerationStore {
 
 		private static FileStamp of(Path file) {
 			try {
-				BasicFileAttributes attributes = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+				BasicFileAttributes attributes = Files
+						.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
 				if (!attributes.isRegularFile()) return ABSENT;
 				return new FileStamp(attributes.size(), attributes.lastModifiedTime().to(TimeUnit.NANOSECONDS));
 			} catch (IOException absent) {
@@ -476,7 +515,9 @@ public final class GenerationStore {
 		for (String sha1 : tree.objectHashes()) {
 			Path object = DataRootResolver.objectFile(objectsDirectory, sha1);
 			if (!Files.isRegularFile(object))
-				throw new IOException("Generation object " + sha1 + " is no longer stored; a collect removed it, so this generation cannot be restored");
+				throw new IOException(
+						"Generation object " + sha1
+								+ " is no longer stored; a collect removed it, so this generation cannot be restored");
 		}
 	}
 
@@ -486,19 +527,28 @@ public final class GenerationStore {
 	private GroupManifest verifiedPolicy(JournalEntry entry) throws IOException {
 		GroupManifest manifest = loadPolicy(entry.policySha1());
 		if (!ContentTree.fromManifest(manifest).token().equals(entry.contentToken()))
-			throw new Journal.UnusableContentException("Policy document of generation " + entry.seq() + " does not agree with the journal's content token: " + entry.policySha1());
+			throw new Journal.UnusableContentException(
+					"Policy document of generation " + entry.seq()
+							+ " does not agree with the journal's content token: " + entry.policySha1());
 		return manifest;
 	}
 
 	private GroupManifest loadPolicy(String policySha1) throws IOException {
 		Path object = DataRootResolver.objectFile(objectsDirectory, policySha1);
-		if (!Files.isRegularFile(object)) throw new Journal.UnusableContentException("Policy document is missing from the object store: " + policySha1);
+		if (!Files.isRegularFile(object))
+			throw new Journal.UnusableContentException(
+					"Policy document is missing from the object store: " + policySha1);
 		try {
 			// The content address is the only verification: unlike every tree object, a policy document is read back
 			// nowhere else, so bytes that no longer hash to their name would otherwise replay into hosting truth.
 			byte[] bytes = Files.readAllBytes(object);
-			if (!HashUtils.sha1(bytes).equalsIgnoreCase(policySha1)) throw new Journal.UnusableContentException("Policy document content does not match its address: " + policySha1);
-			return GroupManifestValidator.validate(ConfigTools.parse(new String(bytes, StandardCharsets.UTF_8), ModpackJsons.CompleteModpackContentFields.class, LegacyPolicyMigration::policyDocument));
+			if (!HashUtils.sha1(bytes).equalsIgnoreCase(policySha1))
+				throw new Journal.UnusableContentException(
+						"Policy document content does not match its address: " + policySha1);
+			return GroupManifestValidator.validate(
+					ConfigTools.parse(
+							new String(bytes, StandardCharsets.UTF_8), ModpackJsons.CompleteModpackContentFields.class,
+							LegacyPolicyMigration::policyDocument));
 		} catch (RuntimeException e) {
 			throw new Journal.UnusableContentException("Policy document is unusable: " + policySha1, e);
 		}
@@ -520,7 +570,8 @@ public final class GenerationStore {
 		OwnershipLedger ledger = null;
 		for (JournalEntry entry : journal.entries()) {
 			GroupManifest manifest = loadPolicy(entry.policySha1());
-			ledger = OwnershipLedger.materialize(ledger == null ? OwnershipLedger.empty(manifest.modpackId()) : ledger, manifest);
+			ledger = OwnershipLedger
+					.materialize(ledger == null ? OwnershipLedger.empty(manifest.modpackId()) : ledger, manifest);
 			if (entry.seq() == seq) break;
 		}
 		return ledger;
@@ -540,42 +591,63 @@ public final class GenerationStore {
 
 	/** The projection is the served head, so its declared completeness is also its write contract. */
 	private static GenerationJsons.HeadDocumentFields complete(GenerationJsons.HeadDocumentFields document) {
-		if (document.policy == null || document.ownershipLedger == null) throw new IllegalArgumentException("Projection document is missing its policy or ownership ledger");
+		if (document.policy == null || document.ownershipLedger == null)
+			throw new IllegalArgumentException("Projection document is missing its policy or ownership ledger");
 		return document;
 	}
 
 	/** The convention track's object when it is already stored, without promoting anything: what a read may advertise. */
 	private String storedWaitingMusicObject() throws IOException {
-		if (waitingMusicSource == null || !Files.isRegularFile(waitingMusicSource) || Files.size(waitingMusicSource) > WAITING_MUSIC_MAX_BYTES) return "";
+		if (waitingMusicSource == null || !Files.isRegularFile(waitingMusicSource)
+				|| Files.size(waitingMusicSource) > WAITING_MUSIC_MAX_BYTES)
+			return "";
 		String sha1 = HashUtils.normalizeSha1(HashUtils.getHash(waitingMusicSource));
-		return FileIntegrity.matchesSize(DataRootResolver.objectFile(objectsDirectory, sha1), Files.size(waitingMusicSource)) ? sha1 : "";
+		return FileIntegrity.matchesSize(
+				DataRootResolver.objectFile(objectsDirectory, sha1), Files.size(waitingMusicSource)) ? sha1 : "";
 	}
 
 	/** Publishes the convention track through the object store's discipline when present; empty means this generation serves none, and a changed file lands at the next publish. */
 	private String publishWaitingMusicObject(FileCache fileCache) throws IOException {
 		if (waitingMusicSource == null || !Files.isRegularFile(waitingMusicSource)) return "";
 		if (Files.size(waitingMusicSource) > WAITING_MUSIC_MAX_BYTES) {
-			LOGGER.error("The waiting track {} exceeds {} bytes; it was not published. Shrink the file and publish again.",
+			LOGGER.error(
+					"The waiting track {} exceeds {} bytes; it was not published. Shrink the file and publish again.",
 					waitingMusicSource, WAITING_MUSIC_MAX_BYTES);
 			return "";
 		}
-		String sha1 = HashUtils.normalizeSha1(fileCache == null ? HashUtils.getHash(waitingMusicSource) : fileCache.getOrComputeHash(waitingMusicSource));
+		String sha1 = HashUtils.normalizeSha1(
+				fileCache == null ? HashUtils.getHash(waitingMusicSource)
+						: fileCache.getOrComputeHash(waitingMusicSource));
 		long size = Files.size(waitingMusicSource);
 		Path object = DataRootResolver.objectFile(objectsDirectory, sha1);
-		if (fileCache == null ? !FileIntegrity.matchesSize(object, size) : !FileIntegrity.matchesNamed(object, size, sha1, fileCache)) objectStore.promoteCopy(waitingMusicSource, sha1);
+		if (fileCache == null ? !FileIntegrity.matchesSize(object, size)
+				: !FileIntegrity.matchesNamed(object, size, sha1, fileCache))
+			objectStore.promoteCopy(waitingMusicSource, sha1);
 		return sha1;
 	}
 
-	public record Current(long seq, String contentToken, String policySha1, Instant createdAt, GroupManifest manifest, OwnershipLedger ledger, ContentTree tree,
+	public record Current(
+			long seq,
+			String contentToken,
+			String policySha1,
+			Instant createdAt,
+			GroupManifest manifest,
+			OwnershipLedger ledger,
+			ContentTree tree,
 			String waitingMusicSha1) {
 
 		/** The same generation hosting a freshly published (or withdrawn) waiting track; the journal never records the track, so this never moves the head. */
 		Current withWaitingMusic(String sha1) {
-			return waitingMusicSha1.equals(sha1) ? this : new Current(seq, contentToken, policySha1, createdAt, manifest, ledger, tree, sha1);
+			return waitingMusicSha1.equals(sha1) ? this
+					: new Current(seq, contentToken, policySha1, createdAt, manifest, ledger, tree, sha1);
 		}
 	}
 
-	public record Publication(JournalEntry entry, GroupManifest manifest, OwnershipLedger ledger, GenerationHosting hostingPaths) {}
+	public record Publication(
+			JournalEntry entry,
+			GroupManifest manifest,
+			OwnershipLedger ledger,
+			GenerationHosting hostingPaths) {}
 
 	/** A revert's one answer: the entry to restore, the tree it served, and the exact changes publishing it records. */
 	public record RevertPreview(JournalEntry target, ContentTree tree, List<JournalEntry.Change> changes) {

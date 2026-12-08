@@ -42,7 +42,8 @@ class ArchitectureTest {
 
 	private static final Pattern PACKAGE = Pattern.compile("^package\\s+([\\w.]+)\\s*;", Pattern.MULTILINE);
 
-	private static final Pattern IMPORT = Pattern.compile("^import\\s+(?:static\\s+)?pl\\.skidam\\.automodpack_core\\.([\\w.]+?)(?:\\.\\*)?\\s*;", Pattern.MULTILINE);
+	private static final Pattern IMPORT = Pattern.compile(
+			"^import\\s+(?:static\\s+)?pl\\.skidam\\.automodpack_core\\.([\\w.]+?)(?:\\.\\*)?\\s*;", Pattern.MULTILINE);
 
 	private static final Map<String, Pattern> SEAMS = seams();
 
@@ -51,8 +52,10 @@ class ArchitectureTest {
 		Set<String> added = new TreeSet<>(currentEdges());
 		added.removeAll(lines(PACKAGE_EDGES));
 		if (!added.isEmpty())
-			fail("New cross-domain import edge(s) in core main: " + String.join(", ", added) + "\nIf deliberate, add them to core/src/test/resources" + PACKAGE_EDGES + ": "
-					+ String.join("\n", added));
+			fail(
+					"New cross-domain import edge(s) in core main: " + String.join(", ", added)
+							+ "\nIf deliberate, add them to core/src/test/resources" + PACKAGE_EDGES + ": "
+							+ String.join("\n", added));
 	}
 
 	@Test
@@ -72,7 +75,11 @@ class ArchitectureTest {
 			graph.computeIfAbsent(ends[0], key -> new ArrayList<>()).add(ends[1]);
 			graph.computeIfAbsent(ends[1], key -> new ArrayList<>());
 		}
-		List<String> cycles = stronglyConnected(graph).stream().filter(component -> component.size() > 1).map(component -> String.join(", ", component)).sorted().toList();
+		List<String> cycles = stronglyConnected(graph).stream()
+				.filter(component -> component.size() > 1)
+				.map(component -> String.join(", ", component))
+				.sorted()
+				.toList();
 		if (cycles.isEmpty()) return;
 		fail(message + ": " + cycles + ". Break an edge; never allow a cycle here.");
 	}
@@ -84,12 +91,21 @@ class ArchitectureTest {
 		Set<String> onStack = new HashSet<>();
 		List<Set<String>> components = new ArrayList<>();
 		int[] counter = {0};
-		for (String node : graph.keySet()) if (!index.containsKey(node)) stronglyConnected(node, graph, index, low, stack, onStack, components, counter);
+		for (String node : graph.keySet())
+			if (!index.containsKey(node))
+				stronglyConnected(node, graph, index, low, stack, onStack, components, counter);
 		return components;
 	}
 
-	private static void stronglyConnected(String node, Map<String, List<String>> graph, Map<String, Integer> index, Map<String, Integer> low, Deque<String> stack, Set<String> onStack,
-			List<Set<String>> components, int[] counter) {
+	private static void stronglyConnected(
+			String node,
+			Map<String, List<String>> graph,
+			Map<String, Integer> index,
+			Map<String, Integer> low,
+			Deque<String> stack,
+			Set<String> onStack,
+			List<Set<String>> components,
+			int[] counter) {
 		index.put(node, counter[0]);
 		low.put(node, counter[0]++);
 		stack.push(node);
@@ -118,8 +134,11 @@ class ArchitectureTest {
 		Set<String> added = new TreeSet<>(currentSeamReads());
 		added.removeAll(lines(SEAM_READS));
 		if (!added.isEmpty())
-			fail("New read of a process seam inside core main: " + String.join(", ", added) + "\nTake the collaborator as a parameter, or add the line to core/src/test/resources" + SEAM_READS
-					+ " when this is a composition root or a platform boundary: " + String.join("\n", added));
+			fail(
+					"New read of a process seam inside core main: " + String.join(", ", added)
+							+ "\nTake the collaborator as a parameter, or add the line to core/src/test/resources"
+							+ SEAM_READS + " when this is a composition root or a platform boundary: "
+							+ String.join("\n", added));
 	}
 
 	private static Map<String, Pattern> seams() {
@@ -136,7 +155,8 @@ class ArchitectureTest {
 		for (Path file : CoreSources.javaFiles()) {
 			String text = Files.readString(file, StandardCharsets.UTF_8);
 			String path = main.relativize(file).toString().replace('\\', '/');
-			for (Map.Entry<String, Pattern> seam : SEAMS.entrySet()) if (seam.getValue().matcher(text).find()) reads.add(seam.getKey() + " " + path);
+			for (Map.Entry<String, Pattern> seam : SEAMS.entrySet())
+				if (seam.getValue().matcher(text).find()) reads.add(seam.getKey() + " " + path);
 		}
 		return reads;
 	}
@@ -189,7 +209,9 @@ class ArchitectureTest {
 	private static Set<String> lines(String resource) throws IOException {
 		try (InputStream stream = ArchitectureTest.class.getResourceAsStream(resource)) {
 			if (stream == null) throw new IllegalStateException("Missing architecture resource " + resource);
-			return new String(stream.readAllBytes(), StandardCharsets.UTF_8).lines().map(String::strip).filter(line -> !line.isEmpty() && !line.startsWith("#"))
+			return new String(stream.readAllBytes(), StandardCharsets.UTF_8).lines()
+					.map(String::strip)
+					.filter(line -> !line.isEmpty() && !line.startsWith("#"))
 					.collect(Collectors.toCollection(TreeSet::new));
 		}
 	}

@@ -12,6 +12,15 @@ import pl.skidam.automodpack_core.modpack.SelectionIntent;
  * screen vocabulary (is the review open, is it closed, is the source lookup still running) rather than in engine
  * states.
  */
-public record ReviewConsent(Consumer<Boolean> setFirstInstallLocalModCleanup, Consumer<Boolean> setLocalModCleanup, BooleanSupplier localModArchive, Runnable startConfirmedUpdate,
-		Consumer<SelectionIntent> reselectAndPreview, Consumer<Boolean> setLaunchWritesUnverified, Runnable cancelConfirmation, Runnable cancelFromPlayer, BooleanSupplier reviewActive,
-		BooleanSupplier reviewClosed, Supplier<SourceAvailability> sourceAvailability) {}
+public record ReviewConsent(
+		Consumer<Boolean> setFirstInstallLocalModCleanup,
+		Consumer<Boolean> setLocalModCleanup,
+		BooleanSupplier localModArchive,
+		Runnable startConfirmedUpdate,
+		Consumer<SelectionIntent> reselectAndPreview,
+		Consumer<Boolean> setLaunchWritesUnverified,
+		Runnable cancelConfirmation,
+		Runnable cancelFromPlayer,
+		BooleanSupplier reviewActive,
+		BooleanSupplier reviewClosed,
+		Supplier<SourceAvailability> sourceAvailability) {}

@@ -55,7 +55,8 @@ public final class L10n {
 	private static final Pattern WHITESPACE = Pattern.compile("\\s+", Pattern.UNICODE_CHARACTER_CLASS);
 	private static final Set<String> NON_FALLBACK_LANGUAGES = Set.of("en_pt", "en_ud", "lol_us");
 	private static final Set<String> TRADITIONAL_CHINESE_CODES = Set.of("zh_tw", "zh_hk", "zh_mo", "zh_hant");
-	private static final Map<String, String> PREFERRED_VARIANT = Map.of("en", "en_us", "ko", "ko_kr", "uk", "uk_ua", "zh", "zh_cn");
+	private static final Map<String, String> PREFERRED_VARIANT = Map
+			.of("en", "en_us", "ko", "ko_kr", "uk", "uk_ua", "zh", "zh_cn");
 
 	private static final Set<String> SHIPPED = discoverShippedLanguages();
 	private static final Map<String, List<String>> CHAINS = new ConcurrentHashMap<>();
@@ -88,7 +89,9 @@ public final class L10n {
 	}
 
 	private static String normalizePhrase(String value) {
-		return WHITESPACE.matcher(Normalizer.normalize(value, Normalizer.Form.NFKC).strip()).replaceAll(" ").toLowerCase(Locale.ROOT);
+		return WHITESPACE.matcher(Normalizer.normalize(value, Normalizer.Form.NFKC).strip())
+				.replaceAll(" ")
+				.toLowerCase(Locale.ROOT);
 	}
 
 	/** The game's language code for a system locale, preserving Traditional Chinese script when no country is set. */
@@ -128,9 +131,20 @@ public final class L10n {
 	public static List<String> keysFor(String value) {
 		if (value == null || value.isEmpty()) return List.of();
 		Map<String, String> english = language(FALLBACK_LANGUAGE);
-		List<String> exact = english.entrySet().stream().filter(entry -> value.equals(entry.getValue())).map(Map.Entry::getKey).sorted().toList();
+		List<String> exact = english.entrySet()
+				.stream()
+				.filter(entry -> value.equals(entry.getValue()))
+				.map(Map.Entry::getKey)
+				.sorted()
+				.toList();
 		if (!exact.isEmpty()) return exact;
-		return english.entrySet().stream().filter(entry -> entry.getValue().indexOf('%') >= 0).filter(entry -> templateMatches(entry.getValue(), value)).map(Map.Entry::getKey).sorted().toList();
+		return english.entrySet()
+				.stream()
+				.filter(entry -> entry.getValue().indexOf('%') >= 0)
+				.filter(entry -> templateMatches(entry.getValue(), value))
+				.map(Map.Entry::getKey)
+				.sorted()
+				.toList();
 	}
 
 	/** Whether {@code value} is the rendered form of {@code template}: each format specifier stands for any non-empty text. */
@@ -189,7 +203,8 @@ public final class L10n {
 		InputStream stream = L10n.class.getResourceAsStream(String.format(Locale.ROOT, LANG_PATH, code));
 		if (stream == null) return Map.of();
 		try (stream) {
-			JsonObject json = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8)).getAsJsonObject();
+			JsonObject json = JsonParser.parseReader(new InputStreamReader(stream, StandardCharsets.UTF_8))
+					.getAsJsonObject();
 			Map<String, String> entries = new HashMap<>();
 			for (Map.Entry<String, JsonElement> entry : json.entrySet()) {
 				entries.put(entry.getKey(), entry.getValue().getAsString());

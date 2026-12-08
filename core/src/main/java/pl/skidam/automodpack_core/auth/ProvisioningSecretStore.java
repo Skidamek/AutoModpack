@@ -34,7 +34,8 @@ public final class ProvisioningSecretStore {
 
 		static FileStamp read(Path file) throws IOException {
 			try {
-				BasicFileAttributes attributes = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+				BasicFileAttributes attributes = Files
+						.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
 				return new FileStamp(attributes.lastModifiedTime(), attributes.size(), attributes.fileKey());
 			} catch (NoSuchFileException e) {
 				return ABSENT;
@@ -42,7 +43,8 @@ public final class ProvisioningSecretStore {
 		}
 
 		boolean matches(FileStamp other) {
-			return other != null && size == other.size && Objects.equals(lastModified, other.lastModified) && Objects.equals(fileKey, other.fileKey);
+			return other != null && size == other.size && Objects.equals(lastModified, other.lastModified)
+					&& Objects.equals(fileKey, other.fileKey);
 		}
 	}
 
@@ -135,9 +137,12 @@ public final class ProvisioningSecretStore {
 
 	private static void startRefresher() {
 		if (inMemory || refresher != null) return;
-		ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(Threads.daemon("AutoModpack Provisioning Secret Refresher #%d"));
+		ScheduledExecutorService executor = Executors
+				.newSingleThreadScheduledExecutor(Threads.daemon("AutoModpack Provisioning Secret Refresher #%d"));
 		refresher = executor;
-		executor.scheduleWithFixedDelay(ProvisioningSecretStore::refresh, REFRESH_INTERVAL_MILLIS, REFRESH_INTERVAL_MILLIS, TimeUnit.MILLISECONDS);
+		executor.scheduleWithFixedDelay(
+				ProvisioningSecretStore::refresh, REFRESH_INTERVAL_MILLIS, REFRESH_INTERVAL_MILLIS,
+				TimeUnit.MILLISECONDS);
 	}
 
 	private static void stopRefresher() {
@@ -161,7 +166,8 @@ public final class ProvisioningSecretStore {
 	private static String readFile(Path file) {
 		if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return null;
 		if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
-			throw new ConfigTools.ConfigException("Provisioning secret is not a regular file: " + file.toAbsolutePath().normalize());
+			throw new ConfigTools.ConfigException(
+					"Provisioning secret is not a regular file: " + file.toAbsolutePath().normalize());
 		try {
 			String value = Files.readString(file, StandardCharsets.UTF_8).trim();
 			if (value.isEmpty()) return null;

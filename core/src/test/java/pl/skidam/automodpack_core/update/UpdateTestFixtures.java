@@ -43,14 +43,17 @@ final class UpdateTestFixtures {
 	}
 
 	static ClientStorage storage(Path temporaryDirectory) throws Exception {
-		ClientStorage storage = TestDataRoot.open(gameDirectory(temporaryDirectory), temporaryDirectory.resolve("data"));
+		ClientStorage storage = TestDataRoot
+				.open(gameDirectory(temporaryDirectory), temporaryDirectory.resolve("data"));
 		Files.createDirectories(storage.modsDirectory());
 		return storage;
 	}
 
 	static ModpackJsons.ModpackContentFields installed(ClientStorage storage) throws IOException {
 		PendingUpdateView pending = PendingUpdateView.observe(storage);
-		ModpackJsons.ModpackContentFields committed = new ClientGenerationStore(storage).readActiveTarget().map(SelectedModpackTarget::flatTarget).orElse(null);
+		ModpackJsons.ModpackContentFields committed = new ClientGenerationStore(storage).readActiveTarget()
+				.map(SelectedModpackTarget::flatTarget)
+				.orElse(null);
 		return pending.installed(committed);
 	}
 
@@ -75,63 +78,123 @@ final class UpdateTestFixtures {
 		return pending == null ? null : pending.transaction().transactionId;
 	}
 
-	static UpdateCommit.Outcome commit(ClientStorage storage, UpdatePlan plan, SelectedModpackTarget target) throws IOException {
-		return commits(storage).run(new UpdateCommit.Fresh(() -> new UpdateCommit.Built(createTransaction(storage, plan, target), target), null));
+	static UpdateCommit.Outcome commit(ClientStorage storage, UpdatePlan plan, SelectedModpackTarget target)
+			throws IOException {
+		return commits(storage).run(
+				new UpdateCommit.Fresh(
+						() -> new UpdateCommit.Built(createTransaction(storage, plan, target), target), null));
 	}
 
-	static UpdatePlan plan(SelectedModpackTarget target, ClientConfigJsons.ClientConfigFieldsV3 config, List<? extends UpdatePlan.FileEdit> operations, List<? extends UpdatePlan.FileEdit> finalState) {
-		return plan(target.manifest().modpackId(), target.packTarget(), operations, finalState, config, Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), List.of(), List.of(),
-				List.of(), List.of(), ChangeSet.empty());
+	static UpdatePlan plan(
+			SelectedModpackTarget target,
+			ClientConfigJsons.ClientConfigFieldsV3 config,
+			List<? extends UpdatePlan.FileEdit> operations,
+			List<? extends UpdatePlan.FileEdit> finalState) {
+		return plan(
+				target.manifest().modpackId(), target.packTarget(), operations, finalState, config,
+				Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), List.of(), List.of(), List.of(), List.of(),
+				ChangeSet.empty());
 	}
 
-	static UpdatePlan plan(SelectedModpackTarget target, List<? extends UpdatePlan.FileEdit> operations, List<? extends UpdatePlan.FileEdit> finalState) {
+	static UpdatePlan plan(
+			SelectedModpackTarget target,
+			List<? extends UpdatePlan.FileEdit> operations,
+			List<? extends UpdatePlan.FileEdit> finalState) {
 		return plan(target, new ClientConfigJsons.ClientConfigFieldsV3(), operations, finalState);
 	}
 
-	static UpdatePlan plan(SelectedModpackTarget target, List<? extends UpdatePlan.FileEdit> operations, List<? extends UpdatePlan.FileEdit> finalState,
-			ClientConfigJsons.ClientConfigFieldsV3 config, Set<UpdatePlan.RestartReason> restartReasons, List<? extends UpdatePlan.FileEdit> preservations,
-			List<? extends UpdatePlan.FileEdit> baselineCaptures, List<UpdatePlan.Conflict> conflicts, List<UpdatePlan.NestedCopy> generatedCopies, ChangeSet consequences) {
-		return plan(target.manifest().modpackId(), target.packTarget(), operations, finalState, config, restartReasons, preservations, baselineCaptures, conflicts, generatedCopies, consequences);
+	static UpdatePlan plan(
+			SelectedModpackTarget target,
+			List<? extends UpdatePlan.FileEdit> operations,
+			List<? extends UpdatePlan.FileEdit> finalState,
+			ClientConfigJsons.ClientConfigFieldsV3 config,
+			Set<UpdatePlan.RestartReason> restartReasons,
+			List<? extends UpdatePlan.FileEdit> preservations,
+			List<? extends UpdatePlan.FileEdit> baselineCaptures,
+			List<UpdatePlan.Conflict> conflicts,
+			List<UpdatePlan.NestedCopy> generatedCopies,
+			ChangeSet consequences) {
+		return plan(
+				target.manifest().modpackId(), target.packTarget(), operations, finalState, config, restartReasons,
+				preservations, baselineCaptures, conflicts, generatedCopies, consequences);
 	}
 
-	static UpdatePlan plan(String modpackId, PackTarget packTarget, List<? extends UpdatePlan.FileEdit> operations, List<? extends UpdatePlan.FileEdit> finalState,
-			ClientConfigJsons.ClientConfigFieldsV3 config, Set<UpdatePlan.RestartReason> restartReasons, List<? extends UpdatePlan.FileEdit> preservations,
-			List<? extends UpdatePlan.FileEdit> baselineCaptures, List<UpdatePlan.Conflict> conflicts, List<UpdatePlan.NestedCopy> generatedCopies, ChangeSet consequences) {
+	static UpdatePlan plan(
+			String modpackId,
+			PackTarget packTarget,
+			List<? extends UpdatePlan.FileEdit> operations,
+			List<? extends UpdatePlan.FileEdit> finalState,
+			ClientConfigJsons.ClientConfigFieldsV3 config,
+			Set<UpdatePlan.RestartReason> restartReasons,
+			List<? extends UpdatePlan.FileEdit> preservations,
+			List<? extends UpdatePlan.FileEdit> baselineCaptures,
+			List<UpdatePlan.Conflict> conflicts,
+			List<UpdatePlan.NestedCopy> generatedCopies,
+			ChangeSet consequences) {
 		Map<UpdatePlan.FileKey, UpdatePlan.FileEdit> rows = new LinkedHashMap<>();
 		for (UpdatePlan.FileEdit row : finalState) rows.put(row.key(), row);
 		for (UpdatePlan.FileEdit operation : operations) {
 			UpdatePlan.FileEdit existing = rows.get(operation.key());
-			rows.put(operation.key(), new UpdatePlan.FileEdit(operation.root(), operation.overlayPackId(), operation.relativePath(), operation.before(), operation.after(),
-					operation.beforeKnown(), existing == null ? null : existing.preservation(), existing == null ? null : existing.generatedCopy(), null));
+			rows.put(
+					operation.key(),
+					new UpdatePlan.FileEdit(
+							operation.root(), operation.overlayPackId(), operation.relativePath(), operation.before(),
+							operation.after(), operation.beforeKnown(),
+							existing == null ? null : existing.preservation(),
+							existing == null ? null : existing.generatedCopy(), null));
 		}
 		for (UpdatePlan.FileEdit preservation : preservations) {
 			UpdatePlan.FileEdit existing = rows.get(preservation.key());
 			if (existing == null) rows.put(preservation.key(), preservation);
 			else
-				rows.put(preservation.key(), new UpdatePlan.FileEdit(existing.root(), existing.overlayPackId(), existing.relativePath(), existing.before(), existing.after(),
-						existing.beforeKnown(), preservation.preservation(), existing.generatedCopy(), null));
+				rows.put(
+						preservation.key(),
+						new UpdatePlan.FileEdit(
+								existing.root(), existing.overlayPackId(), existing.relativePath(), existing.before(),
+								existing.after(), existing.beforeKnown(), preservation.preservation(),
+								existing.generatedCopy(), null));
 		}
 		for (UpdatePlan.NestedCopy copy : generatedCopies) {
 			UpdatePlan.FileKey key = new UpdatePlan.FileKey(UpdatePlan.Root.GAME_DIR, copy.relativePath());
 			UpdatePlan.FileEdit existing = rows.get(key);
 			UpdatePlan.Content content = new UpdatePlan.Content(copy.sha1(), copy.size());
-			rows.put(key, new UpdatePlan.FileEdit(key.root(), "", key.relativePath(), existing == null ? content : existing.before(), content,
-					existing == null ? Boolean.TRUE : existing.beforeKnown(), existing == null ? null : existing.preservation(), Boolean.TRUE, null));
+			rows.put(
+					key,
+					new UpdatePlan.FileEdit(
+							key.root(), "", key.relativePath(), existing == null ? content : existing.before(), content,
+							existing == null ? Boolean.TRUE : existing.beforeKnown(),
+							existing == null ? null : existing.preservation(), Boolean.TRUE, null));
 		}
-		List<UpdatePlan.FileEdit> ordered = rows.values().stream()
-				.sorted(Comparator.comparingInt((UpdatePlan.FileEdit row) -> row.root().ordinal()).thenComparing(UpdatePlan.FileEdit::overlayPackId)
-						.thenComparing(UpdatePlan.FileEdit::relativePath))
+		List<UpdatePlan.FileEdit> ordered = rows.values()
+				.stream()
+				.sorted(
+						Comparator.comparingInt((UpdatePlan.FileEdit row) -> row.root().ordinal())
+								.thenComparing(UpdatePlan.FileEdit::overlayPackId)
+								.thenComparing(UpdatePlan.FileEdit::relativePath))
 				.toList();
 		return new UpdatePlan(modpackId, packTarget, ordered, config, restartReasons, conflicts, consequences);
 	}
 
-	static SelectedModpackTarget target(ClientStorage storage, String path, String type, boolean editable, String hash, long size) throws IOException {
-		PackDocument document = TestPacks.document(GroupManifestValidator.validate(fields(path, type, editable, hash, size)));
+	static SelectedModpackTarget target(
+			ClientStorage storage,
+			String path,
+			String type,
+			boolean editable,
+			String hash,
+			long size) throws IOException {
+		PackDocument document = TestPacks
+				.document(GroupManifestValidator.validate(fields(path, type, editable, hash, size)));
 		TestPacks.stageGeneration(storage, document);
-		return SelectedModpackTarget.prepare(document, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
+		return SelectedModpackTarget
+				.prepare(document, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
 	}
 
-	static ModpackJsons.CompleteModpackContentFields fields(String path, String type, boolean editable, String hash, long size) {
+	static ModpackJsons.CompleteModpackContentFields fields(
+			String path,
+			String type,
+			boolean editable,
+			String hash,
+			long size) {
 		ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
 		fields.modpackId = "abc1234";
 		fields.modpackName = "Test";
@@ -147,16 +210,24 @@ final class UpdateTestFixtures {
 		return fields;
 	}
 
-	static UpdateTransaction createTransaction(ClientStorage storage, UpdatePlan plan, SelectedModpackTarget target) throws IOException {
+	static UpdateTransaction createTransaction(ClientStorage storage, UpdatePlan plan, SelectedModpackTarget target)
+			throws IOException {
 		ModpackJsons.ModpackContentFields installed = installed(storage);
 		return createTransaction(storage, plan, target, installed == null ? null : installed.ownershipLedger);
 	}
 
-	static UpdateTransaction createTransaction(ClientStorage storage, UpdatePlan plan, SelectedModpackTarget target, GenerationJsons.OwnershipLedgerFields installedLedger) throws IOException {
-		ClientConfigJsons.ClientConfigFieldsV3 expected = TomlConfigs.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
+	static UpdateTransaction createTransaction(
+			ClientStorage storage,
+			UpdatePlan plan,
+			SelectedModpackTarget target,
+			GenerationJsons.OwnershipLedgerFields installedLedger) throws IOException {
+		ClientConfigJsons.ClientConfigFieldsV3 expected = TomlConfigs
+				.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
 				.orElseGet(ClientConfigJsons.ClientConfigFieldsV3::new);
 		// Every real commit is a consent moment: the fixture records the desire the same way before the transaction.
 		storage.selections().put(target.manifest().modpackId(), target.selection().intent());
-		return UpdateTransaction.create(plan, target, storage.overlayDigest(target.manifest().modpackId()), new PlannedAgainst(expected, installedLedger));
+		return UpdateTransaction.create(
+				plan, target, storage.overlayDigest(target.manifest().modpackId()),
+				new PlannedAgainst(expected, installedLedger));
 	}
 }

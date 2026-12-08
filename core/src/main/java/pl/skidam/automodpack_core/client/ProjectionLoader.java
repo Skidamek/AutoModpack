@@ -82,7 +82,8 @@ final class ProjectionLoader {
 		// that half-loaded state, so this boot refuses the projection and runs without it.
 		ProjectionAvailability.Refusal withheld = ProjectionAvailability.loaderApiWithholding(storage.gameDirectory());
 		if (!withheld.none()) {
-			PreloadErrors.error(LOGGER, "{}; not loading it through the loader API either", withheld.reason(), withheld.cause());
+			PreloadErrors.error(
+					LOGGER, "{}; not loading it through the loader API either", withheld.reason(), withheld.cause());
 			return;
 		}
 		loadModpack();
@@ -104,7 +105,8 @@ final class ProjectionLoader {
 		Path normalizedGameDir = storage.gameDirectory().toAbsolutePath().normalize();
 		try (Stream<Path> standardModsStream = Files.list(storage.modsDirectory())) {
 			for (Path path : standardModsStream.filter(JarUtils::isRegularJar).toList()) {
-				String relative = LogicalPath.normalize(normalizedGameDir.relativize(path.toAbsolutePath().normalize()).toString());
+				String relative = LogicalPath
+						.normalize(normalizedGameDir.relativize(path.toAbsolutePath().normalize()).toString());
 				liveModPaths.add(relative);
 				String hash = cache.getHashOrNull(path);
 				if (hash != null) liveHashes.add(hash);
@@ -128,7 +130,8 @@ final class ProjectionLoader {
 			if (ModpackPathPolicy.isActiveCanonicalMod(relative)) editableActiveModPaths.add(relative);
 		}
 		ClientConfigJsons.ClientConfigFieldsV3 currentConfig = storage.clientConfig().current();
-		List<String> pinnedModIds = currentConfig == null || currentConfig.pinnedModIds == null ? List.of() : currentConfig.pinnedModIds;
+		List<String> pinnedModIds = currentConfig == null || currentConfig.pinnedModIds == null ? List.of()
+				: currentConfig.pinnedModIds;
 		Path activeModsDirectory = storage.activePath(ModpackPathPolicy.MODS_ROOT).toAbsolutePath().normalize();
 		List<ModpackLoadSelection.Jar> projectionJars = new ArrayList<>();
 		Map<Path, JarFacts> inspections = new HashMap<>();
@@ -139,7 +142,8 @@ final class ProjectionLoader {
 					String relative = activeModLogicalPath(activeModsDirectory, path);
 					if (relative == null) return;
 					// Only probe disk for nested relative paths not covered by the top-level mods/ listing above.
-					if (relative.indexOf('/', ModpackPathPolicy.MODS_ROOT.length() + 1) >= 0 && Files.isRegularFile(storage.gamePath(relative), LinkOption.NOFOLLOW_LINKS))
+					if (relative.indexOf('/', ModpackPathPolicy.MODS_ROOT.length() + 1) >= 0
+							&& Files.isRegularFile(storage.gamePath(relative), LinkOption.NOFOLLOW_LINKS))
 						liveModPaths.add(relative);
 					Path jar = storage.activePath(relative);
 					String hash = cache.getImmutableHashCachedOnly(jar, snapshot);
@@ -156,20 +160,26 @@ final class ProjectionLoader {
 						inspections.put(jar, inspection);
 						ServiceJarIndex.seedKnownServices(jar, inspection.services());
 					}
-					projectionJars.add(new ModpackLoadSelection.Jar(jar, relative, hash, editableActiveModPaths.contains(relative), inspection == null ? Set.of() : inspection.ids()));
+					projectionJars.add(
+							new ModpackLoadSelection.Jar(
+									jar, relative, hash, editableActiveModPaths.contains(relative),
+									inspection == null ? Set.of() : inspection.ids()));
 				});
 			} catch (IOException e) {
 				LOGGER.error("Failed to list modpack mods directory", e);
 			}
 		}
 
-		ModpackLoadSelection.Selection selection = ModpackLoadSelection.select(projectionJars, liveModPaths, liveHashes, liveJarIds, pinnedModIds);
+		ModpackLoadSelection.Selection selection = ModpackLoadSelection
+				.select(projectionJars, liveModPaths, liveHashes, liveJarIds, pinnedModIds);
 		long editableMods = selection.excludedBy(ModpackLoadSelection.Reason.EDITABLE);
-		if (editableMods > 0) LOGGER.info("{} editable mod(s) of this modpack load from the standard mods folder", editableMods);
+		if (editableMods > 0)
+			LOGGER.info("{} editable mod(s) of this modpack load from the standard mods folder", editableMods);
 		for (ModpackLoadSelection.Excluded excluded : selection.excluded()) {
 			if (excluded.reason() != ModpackLoadSelection.Reason.PINNED) continue;
-			LOGGER.warn("Skipping load of projection mod {} ({}) because a pinned mod in the instance's mods folder already provides one of its ids", excluded.jar().path().getFileName(),
-					excluded.jar().ids());
+			LOGGER.warn(
+					"Skipping load of projection mod {} ({}) because a pinned mod in the instance's mods folder already provides one of its ids",
+					excluded.jar().path().getFileName(), excluded.jar().ids());
 		}
 
 		modpackLoader.loadModpack(new ModpackLoadRequest(activeModsDirectory, selection.paths(), inspections));
@@ -178,6 +188,7 @@ final class ProjectionLoader {
 	private static String activeModLogicalPath(Path activeModsDirectory, Path path) {
 		Path normalized = path.toAbsolutePath().normalize();
 		if (!normalized.startsWith(activeModsDirectory) || normalized.equals(activeModsDirectory)) return null;
-		return ModpackPathPolicy.MODS_ROOT + "/" + LogicalPath.normalize(activeModsDirectory.relativize(normalized).toString());
+		return ModpackPathPolicy.MODS_ROOT + "/"
+				+ LogicalPath.normalize(activeModsDirectory.relativize(normalized).toString());
 	}
 }

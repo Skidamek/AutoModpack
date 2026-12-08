@@ -91,7 +91,8 @@ public final class GeneratedBundle {
 		byte[] manifest = manifest(entryNames);
 		entries.put(MANIFEST_ENTRY, () -> new ByteArrayInputStream(manifest));
 		try (ZipOutputStream zip = new ZipOutputStream(out)) {
-			for (var entry : entries.entrySet()) write(zip, entry.getKey(), entry.getValue(), measure(entry.getValue()));
+			for (var entry : entries.entrySet())
+				write(zip, entry.getKey(), entry.getValue(), measure(entry.getValue()));
 		}
 	}
 
@@ -109,7 +110,8 @@ public final class GeneratedBundle {
 		return new Measurements(size, crc.getValue());
 	}
 
-	private static void write(ZipOutputStream zip, String name, Source source, Measurements measurements) throws IOException {
+	private static void write(ZipOutputStream zip, String name, Source source, Measurements measurements)
+			throws IOException {
 		ZipEntry entry = new ZipEntry(name);
 		entry.setMethod(ZipOutputStream.STORED);
 		entry.setTime(FIXED_TIMESTAMP);

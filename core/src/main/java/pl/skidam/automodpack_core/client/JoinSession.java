@@ -42,12 +42,18 @@ public final class JoinSession {
 
 	@FunctionalInterface
 	interface Fetcher {
-		CompletableFuture<ModpackSync.Fetched> fetch(ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret, String validatorId);
+		CompletableFuture<ModpackSync.Fetched> fetch(
+				ConnectionJsons.ConnectionInfo connectionInfo,
+				Secrets.Secret secret,
+				String validatorId);
 	}
 
 	@FunctionalInterface
 	interface UpdaterFactory {
-		JoinUpdater create(SelectedModpackTarget target, ConnectionJsons.ConnectionInfo connection, PackTransport transport);
+		JoinUpdater create(
+				SelectedModpackTarget target,
+				ConnectionJsons.ConnectionInfo connection,
+				PackTransport transport);
 	}
 
 	interface JoinUpdater extends AutoCloseable {
@@ -78,11 +84,15 @@ public final class JoinSession {
 	private final UpdaterFactory updaters;
 
 	public JoinSession(ClientStorage storage, ModpackLoaderService loader, JoinPrompts prompts) {
-		this(storage, loader, prompts, (connectionInfo, secret, validatorId) -> new ModpackSync(storage, loader).fetchLive(connectionInfo, secret, validatorId),
-				(target, connection, transport) -> new ModpackUpdater(storage, loader, target, PackSession.Source.live(connection, transport)));
+		this(storage, loader, prompts,
+				(connectionInfo, secret, validatorId) -> new ModpackSync(storage, loader)
+						.fetchLive(connectionInfo, secret, validatorId),
+				(target, connection, transport) -> new ModpackUpdater(
+						storage, loader, target, PackSession.Source.live(connection, transport)));
 	}
 
-	JoinSession(ClientStorage storage, ModpackLoaderService loader, JoinPrompts prompts, Fetcher fetcher, UpdaterFactory updaters) {
+	JoinSession(ClientStorage storage, ModpackLoaderService loader, JoinPrompts prompts, Fetcher fetcher,
+			UpdaterFactory updaters) {
 		this.storage = storage;
 		this.loader = loader;
 		this.prompts = prompts;
@@ -95,7 +105,11 @@ public final class JoinSession {
 	 * it wants the pack at all. The self-check path runs the same ladder: quiet while it is only checking, loud the
 	 * moment it finds work for the player.
 	 */
-	public CompletableFuture<JoinOutcome> reconcile(ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret, boolean requireModpack, Supplier<Boolean> versionSync) {
+	public CompletableFuture<JoinOutcome> reconcile(
+			ConnectionJsons.ConnectionInfo connectionInfo,
+			Secrets.Secret secret,
+			boolean requireModpack,
+			Supplier<Boolean> versionSync) {
 		return reconcile(connectionInfo, secret, requireModpack, false, prompts, versionSync);
 	}
 
@@ -111,9 +125,12 @@ public final class JoinSession {
 				return CompletableFuture.completedFuture(JoinOutcome.CONTINUE);
 			}
 			ConnectionJsons.ConnectionInfo stored = originConnection.connection();
-			ConnectionJsons.ConnectionInfo connectionInfo = new ConnectionJsons.ConnectionInfo(origin, stored.endpoint, stored.connectionMode, expectedFingerprint);
+			ConnectionJsons.ConnectionInfo connectionInfo = new ConnectionJsons.ConnectionInfo(
+					origin, stored.endpoint, stored.connectionMode, expectedFingerprint);
 			Secrets.Secret secret = ConnectionStore.getClientSecret(storage, modpackId, origin);
-			LOGGER.info("AutoModpack server queries did not arrive this join; self-checking modpack {} against the stored connection", modpackId);
+			LOGGER.info(
+					"AutoModpack server queries did not arrive this join; self-checking modpack {} against the stored connection",
+					modpackId);
 			return reconcile(connectionInfo, secret, false, true, quiet, null).whenComplete((outcome, error) -> {
 				if (error != null) LOGGER.warn("AutoModpack self-check for modpack {} failed", modpackId, error);
 				else LOGGER.info("AutoModpack self-check for modpack {} finished: {}", modpackId, outcome);
@@ -124,10 +141,16 @@ public final class JoinSession {
 		}
 	}
 
-	private CompletableFuture<JoinOutcome> reconcile(ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret, boolean requireModpack, boolean selfCheck,
-			JoinPrompts activePrompts, Supplier<Boolean> versionSync) {
+	private CompletableFuture<JoinOutcome> reconcile(
+			ConnectionJsons.ConnectionInfo connectionInfo,
+			Secrets.Secret secret,
+			boolean requireModpack,
+			boolean selfCheck,
+			JoinPrompts activePrompts,
+			Supplier<Boolean> versionSync) {
 		Attempt attempt = new Attempt(new ModpackSync(storage, loader), activePrompts, selfCheck);
-		if (!selfCheck && !requireModpack && !JoinVersionPolicy.syncedFromOrigin(storage, connectionInfo.origin)) return offerModpack(attempt, connectionInfo, secret, versionSync);
+		if (!selfCheck && !requireModpack && !JoinVersionPolicy.syncedFromOrigin(storage, connectionInfo.origin))
+			return offerModpack(attempt, connectionInfo, secret, versionSync);
 		return fetchAndReconcile(attempt, connectionInfo, secret, Resumed.LIVE);
 	}
 
@@ -136,7 +159,11 @@ public final class JoinSession {
 	 * persisted yet. Sync chains into the standard flow unchanged; joining without it resumes the login in-session and
 	 * persists no connection record, trust entry or secret; backing out drops the join at the multiplayer hub.
 	 */
-	private CompletableFuture<JoinOutcome> offerModpack(Attempt attempt, ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret, Supplier<Boolean> versionSync) {
+	private CompletableFuture<JoinOutcome> offerModpack(
+			Attempt attempt,
+			ConnectionJsons.ConnectionInfo connectionInfo,
+			Secrets.Secret secret,
+			Supplier<Boolean> versionSync) {
 		if (!attempt.prompts.hasScreen()) {
 			LOGGER.info("No screen available, treating the offered modpack as required");
 			return fetchAndReconcile(attempt, connectionInfo, secret, Resumed.LIVE);
@@ -181,7 +208,11 @@ public final class JoinSession {
 		return answered;
 	}
 
-	private CompletableFuture<JoinOutcome> fetchAndReconcile(Attempt attempt, ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret, Resumed resumed) {
+	private CompletableFuture<JoinOutcome> fetchAndReconcile(
+			Attempt attempt,
+			ConnectionJsons.ConnectionInfo connectionInfo,
+			Secrets.Secret secret,
+			Resumed resumed) {
 		return fetcher.fetch(connectionInfo, secret, storage.activeModpackId()).thenComposeAsync(fetched -> {
 			SelectionIntent savedSelection = null;
 			SelectedModpackTarget selectedTarget;
@@ -189,27 +220,33 @@ public final class JoinSession {
 				savedSelection = storage.selections().get(fetched.document().manifest().modpackId()).orElse(null);
 				selectedTarget = attempt.sync.resolve(fetched, null);
 			} catch (RuntimeException | IOException e) {
-				if (e instanceof SelectionResolutionException && savedSelection != null && attempt.sync.resolvesDefault(fetched, ClientPlatform.effective(savedSelection))) {
+				if (e instanceof SelectionResolutionException && savedSelection != null
+						&& attempt.sync.resolvesDefault(fetched, ClientPlatform.effective(savedSelection))) {
 					// Loud for the self-check too: the re-pick is a step of the update, and a swallowed-query proxy offers no later join to ask at.
 					attempt.prompts.disconnect();
-					openInteractiveRepair(attempt, fetched, savedSelection, repaired -> continueReconcile(attempt, fetched, repaired, Resumed.AFTER_PROMPT));
+					openInteractiveRepair(
+							attempt, fetched, savedSelection,
+							repaired -> continueReconcile(attempt, fetched, repaired, Resumed.AFTER_PROMPT));
 					return CompletableFuture.completedFuture(JoinOutcome.UPDATE_REQUIRED);
 				}
 				fetched.close();
-				if (attempt.selfCheck) return CompletableFuture.completedFuture(selfCheckStop("the fetched head does not resolve against local state", e));
+				if (attempt.selfCheck)
+					return CompletableFuture
+							.completedFuture(selfCheckStop("the fetched head does not resolve against local state", e));
 				presentFailure(attempt, e, "automodpack.error.corruptState", FailureCategory.CORRUPT_STATE);
 				attempt.prompts.disconnect();
 				return CompletableFuture.completedFuture(JoinOutcome.UPDATE_REQUIRED);
 			}
 
-			return suppliesNothing(selectedTarget)
-					? resolveWhatToInstall(attempt, fetched, savedSelection)
+			return suppliesNothing(selectedTarget) ? resolveWhatToInstall(attempt, fetched, savedSelection)
 					: continueReconcile(attempt, fetched, selectedTarget, resumed);
 		}, PackSession.executor()).exceptionally(e -> {
 			Throwable failure = Throwables.unwrap(e);
 			if (attempt.selfCheck) return selfCheckStop("the reconcile ladder failed", failure);
 			attempt.prompts.disconnect();
-			return presentReconcileFailure(attempt, failure, failure instanceof ModpackSync.FetchFailure fetch ? fetch.state() : null, connectionInfo);
+			return presentReconcileFailure(
+					attempt, failure, failure instanceof ModpackSync.FetchFailure fetch ? fetch.state() : null,
+					connectionInfo);
 		});
 	}
 
@@ -219,11 +256,18 @@ public final class JoinSession {
 	 * the player brought is theirs, and the group screen is the fix, so they get it with the multiplayer hub as the way
 	 * out. Picking still nothing means the pack holds nothing this client can use, which is the operator's again.
 	 */
-	private CompletableFuture<JoinOutcome> resolveWhatToInstall(Attempt attempt, ModpackSync.Fetched fetched, SelectionIntent savedSelection) {
+	private CompletableFuture<JoinOutcome> resolveWhatToInstall(
+			Attempt attempt,
+			ModpackSync.Fetched fetched,
+			SelectionIntent savedSelection) {
 		if (savedSelection == null) {
 			fetched.close();
-			if (attempt.selfCheck) return CompletableFuture.completedFuture(selfCheckStop("the modpack selects nothing for this client", null));
-			presentFailure(attempt, new IllegalStateException("The server's modpack selects no files for this client"), "automodpack.error.emptyModpack", FailureCategory.HOST);
+			if (attempt.selfCheck)
+				return CompletableFuture
+						.completedFuture(selfCheckStop("the modpack selects nothing for this client", null));
+			presentFailure(
+					attempt, new IllegalStateException("The server's modpack selects no files for this client"),
+					"automodpack.error.emptyModpack", FailureCategory.HOST);
 			attempt.prompts.disconnect();
 			return CompletableFuture.completedFuture(JoinOutcome.HOST_ERROR);
 		}
@@ -233,7 +277,9 @@ public final class JoinSession {
 		openInteractiveRepair(attempt, fetched, savedSelection, repaired -> {
 			if (suppliesNothing(repaired)) {
 				fetched.close();
-				presentFailure(attempt, new IllegalStateException("The server's modpack selects no files for this client"), "automodpack.error.emptyModpack", FailureCategory.HOST);
+				presentFailure(
+						attempt, new IllegalStateException("The server's modpack selects no files for this client"),
+						"automodpack.error.emptyModpack", FailureCategory.HOST);
 				return;
 			}
 			continueReconcile(attempt, fetched, repaired, Resumed.AFTER_PROMPT);
@@ -246,7 +292,11 @@ public final class JoinSession {
 	 * the corrupt-state failure tail; the transport closes exactly once, or the continuation hands it to the updater.
 	 * The picked repair is also the desire now, so it survives a failed apply instead of dying with the screen.
 	 */
-	private void openInteractiveRepair(Attempt attempt, ModpackSync.Fetched fetched, SelectionIntent savedSelection, Consumer<SelectedModpackTarget> continuation) {
+	private void openInteractiveRepair(
+			Attempt attempt,
+			ModpackSync.Fetched fetched,
+			SelectionIntent savedSelection,
+			Consumer<SelectedModpackTarget> continuation) {
 		AtomicBoolean abandoned = new AtomicBoolean();
 		AtomicBoolean answered = new AtomicBoolean();
 		attempt.prompts.repairSelection(fetched.fields(), savedSelection, intent -> {
@@ -264,7 +314,8 @@ public final class JoinSession {
 				} catch (RuntimeException | IOException repairError) {
 					if (abandoned.get()) return;
 					fetched.close();
-					presentFailure(attempt, repairError, "automodpack.error.corruptState", FailureCategory.CORRUPT_STATE);
+					presentFailure(
+							attempt, repairError, "automodpack.error.corruptState", FailureCategory.CORRUPT_STATE);
 				}
 			});
 		}, () -> {
@@ -283,12 +334,20 @@ public final class JoinSession {
 	 * truth and returns the response that tells the server the same story. A refused certificate or a dismissed
 	 * verification is named on the wire so the server stops blaming its own config; everything else stays a host error.
 	 */
-	private JoinOutcome presentReconcileFailure(Attempt attempt, Throwable failure, ManifestFetcher.ManifestFetchState state, ConnectionJsons.ConnectionInfo connectionInfo) {
-		if (Throwables.findCause(failure, CertificateTrustCancelledException.class) != null) return JoinOutcome.CLIENT_DECLINED;
+	private JoinOutcome presentReconcileFailure(
+			Attempt attempt,
+			Throwable failure,
+			ManifestFetcher.ManifestFetchState state,
+			ConnectionJsons.ConnectionInfo connectionInfo) {
+		if (Throwables.findCause(failure, CertificateTrustCancelledException.class) != null)
+			return JoinOutcome.CLIENT_DECLINED;
 		CertificatePinMismatchException mismatch = Throwables.findCause(failure, CertificatePinMismatchException.class);
 		if (mismatch != null) {
-			FailureRequest request = FailureRequest.of(failure, "automodpack.pin.mismatch", FailureCategory.SECURITY, FailureDestination.MULTIPLAYER, null)
-					.withDiagnosticDetails("Origin: " + mismatch.getOrigin(), "Expected fingerprint: " + mismatch.getExpectedFingerprint(),
+			FailureRequest request = FailureRequest.of(
+					failure, "automodpack.pin.mismatch", FailureCategory.SECURITY, FailureDestination.MULTIPLAYER, null)
+					.withDiagnosticDetails(
+							"Origin: " + mismatch.getOrigin(),
+							"Expected fingerprint: " + mismatch.getExpectedFingerprint(),
 							"Presented fingerprint: " + mismatch.getPresentedFingerprint());
 			attempt.prompts.failure(request);
 			return JoinOutcome.CLIENT_REJECTED;
@@ -305,12 +364,20 @@ public final class JoinSession {
 		attempt.prompts.failure(FailureRequest.of(failure, messageKey, category, FailureDestination.MULTIPLAYER, null));
 	}
 
-	private void presentConnectionFailure(Attempt attempt, Throwable failure, ConnectionJsons.ConnectionInfo connectionInfo) {
-		FailureRequest request = FailureRequest.of(failure, "automodpack.error.connection", FailureCategory.CONNECTION, FailureDestination.MULTIPLAYER, null);
+	private void presentConnectionFailure(
+			Attempt attempt,
+			Throwable failure,
+			ConnectionJsons.ConnectionInfo connectionInfo) {
+		FailureRequest request = FailureRequest.of(
+				failure, "automodpack.error.connection", FailureCategory.CONNECTION, FailureDestination.MULTIPLAYER,
+				null);
 		if (connectionInfo != null && connectionInfo.origin != null && connectionInfo.endpoint != null) {
-			request = request.withDiagnosticDetails("Origin: " + AddressHelpers.formatAddress(connectionInfo.origin),
-					"Endpoint: " + AddressHelpers.formatAddress(connectionInfo.endpoint), "Mode: " + connectionInfo.connectionMode);
-			if (AddressHelpers.isLoopbackLiteral(connectionInfo.endpoint.getHostString()) && connectionInfo.endpoint.getPort() != connectionInfo.origin.getPort()) {
+			request = request.withDiagnosticDetails(
+					"Origin: " + AddressHelpers.formatAddress(connectionInfo.origin),
+					"Endpoint: " + AddressHelpers.formatAddress(connectionInfo.endpoint),
+					"Mode: " + connectionInfo.connectionMode);
+			if (AddressHelpers.isLoopbackLiteral(connectionInfo.endpoint.getHostString())
+					&& connectionInfo.endpoint.getPort() != connectionInfo.origin.getPort()) {
 				request = request.withDiagnosticDetails(
 						"The modpack endpoint is local and on a different port than the join address. A single-port tunnel carries only the join port; use HOLEPUNCH or share the modpack port too.");
 			}
@@ -318,18 +385,26 @@ public final class JoinSession {
 		attempt.prompts.failure(request);
 	}
 
-	private CompletableFuture<JoinOutcome> continueReconcile(Attempt attempt, ModpackSync.Fetched fetched, SelectedModpackTarget selectedTarget, Resumed resumed) {
+	private CompletableFuture<JoinOutcome> continueReconcile(
+			Attempt attempt,
+			ModpackSync.Fetched fetched,
+			SelectedModpackTarget selectedTarget,
+			Resumed resumed) {
 		ModpackJsons.ModpackContentFields serverModpackContent = selectedTarget.flatTarget();
 		ConnectionJsons.ConnectionInfo stored = storedConnection(serverModpackContent.modpackId);
-		if (!resumed.originApproved && stored != null && stored.origin != null && !stored.isApprovedOrigin(fetched.connection().origin)) {
-			return CompletableFuture.completedFuture(offerOriginChange(attempt, fetched, selectedTarget, resumed, stored));
+		if (!resumed.originApproved && stored != null && stored.origin != null
+				&& !stored.isApprovedOrigin(fetched.connection().origin)) {
+			return CompletableFuture
+					.completedFuture(offerOriginChange(attempt, fetched, selectedTarget, resumed, stored));
 		}
 		try {
 			ConnectionStore.saveConnection(storage, serverModpackContent.modpackId, fetched.connection());
-			ConnectionStore.saveClientSecret(storage, serverModpackContent.modpackId, fetched.connection().origin, fetched.secret());
+			ConnectionStore.saveClientSecret(
+					storage, serverModpackContent.modpackId, fetched.connection().origin, fetched.secret());
 		} catch (Exception e) {
 			fetched.close();
-			if (attempt.selfCheck) return CompletableFuture.completedFuture(selfCheckStop("the connection state cannot be saved", e));
+			if (attempt.selfCheck)
+				return CompletableFuture.completedFuture(selfCheckStop("the connection state cannot be saved", e));
 			presentFailure(attempt, e, "automodpack.error.storage", FailureCategory.STORAGE);
 			if (!resumed.alreadyDisconnected) attempt.prompts.disconnect();
 			return CompletableFuture.completedFuture(JoinOutcome.UPDATE_REQUIRED);
@@ -338,15 +413,21 @@ public final class JoinSession {
 		try {
 			ClientGenerationStore generations = new ClientGenerationStore(storage);
 			if (storage.isDetached(serverModpackContent.modpackId)) {
-				boolean headMatchesActive = generations.headMatchesActive(serverModpackContent.modpackId, serverModpackContent.contentToken);
-				LOGGER.info("Modpack {} runs detached from the server head; asking the player before any sync", serverModpackContent.modpackId);
+				boolean headMatchesActive = generations
+						.headMatchesActive(serverModpackContent.modpackId, serverModpackContent.contentToken);
+				LOGGER.info(
+						"Modpack {} runs detached from the server head; asking the player before any sync",
+						serverModpackContent.modpackId);
 				return detachedJoin(attempt, fetched, selectedTarget, resumed.alreadyDisconnected, headMatchesActive);
 			}
 			ModpackSync.Verdict verdict = attempt.sync.verdict(selectedTarget, fetched.connection());
-			return CompletableFuture.completedFuture(syncDuringLogin(attempt, fetched, selectedTarget, resumed.alreadyDisconnected, verdict));
+			return CompletableFuture.completedFuture(
+					syncDuringLogin(attempt, fetched, selectedTarget, resumed.alreadyDisconnected, verdict));
 		} catch (Exception e) {
 			fetched.close();
-			if (attempt.selfCheck) return CompletableFuture.completedFuture(selfCheckStop("the modpack cannot be checked before login", e));
+			if (attempt.selfCheck)
+				return CompletableFuture
+						.completedFuture(selfCheckStop("the modpack cannot be checked before login", e));
 			presentFailure(attempt, e, "automodpack.error.update", FailureCategory.UPDATE);
 			if (!resumed.alreadyDisconnected) attempt.prompts.disconnect();
 			return CompletableFuture.completedFuture(JoinOutcome.UPDATE_REQUIRED);
@@ -358,7 +439,12 @@ public final class JoinSession {
 	 * the login proceed, and everything else runs the reviewed update through the engine after the connecting screen is
 	 * released.
 	 */
-	private JoinOutcome syncDuringLogin(Attempt attempt, ModpackSync.Fetched fetched, SelectedModpackTarget selectedTarget, boolean alreadyDisconnected, ModpackSync.Verdict verdict) {
+	private JoinOutcome syncDuringLogin(
+			Attempt attempt,
+			ModpackSync.Fetched fetched,
+			SelectedModpackTarget selectedTarget,
+			boolean alreadyDisconnected,
+			ModpackSync.Verdict verdict) {
 		if (!verdict.needsWork()) {
 			fetched.close();
 			if (alreadyDisconnected) attempt.prompts.multiplayer();
@@ -402,7 +488,11 @@ public final class JoinSession {
 	 * disconnects and runs the reviewed update whose commit attaches the pack. The prompt shows on every detached join;
 	 * {@code headMatchesActive} only picks the body, because equal tokens say nothing about locally changed files.
 	 */
-	private CompletableFuture<JoinOutcome> detachedJoin(Attempt attempt, ModpackSync.Fetched fetched, SelectedModpackTarget selectedTarget, boolean alreadyDisconnected,
+	private CompletableFuture<JoinOutcome> detachedJoin(
+			Attempt attempt,
+			ModpackSync.Fetched fetched,
+			SelectedModpackTarget selectedTarget,
+			boolean alreadyDisconnected,
 			boolean headMatchesActive) {
 		CompletableFuture<JoinOutcome> answered = new CompletableFuture<>();
 		AtomicBoolean claimed = new AtomicBoolean();
@@ -417,7 +507,8 @@ public final class JoinSession {
 		Runnable syncNow = () -> {
 			if (!claimed.compareAndSet(false, true)) return;
 			PackSession.executor().execute(() -> {
-				LOGGER.info("Attaching the detached modpack {} to the server head", selectedTarget.manifest().modpackId());
+				LOGGER.info(
+						"Attaching the detached modpack {} to the server head", selectedTarget.manifest().modpackId());
 				JoinUpdater updater = null;
 				try {
 					PackTransport transport = fetched.takeTransport();
@@ -474,11 +565,17 @@ public final class JoinSession {
 	 * once and the approval set makes it stick. Only the login query reaches this prompt: the self-check joins the very
 	 * origin the stored record names, and a record keeps its own origin approved, so its approval always holds.
 	 */
-	private JoinOutcome offerOriginChange(Attempt attempt, ModpackSync.Fetched fetched, SelectedModpackTarget selectedTarget, Resumed resumed,
+	private JoinOutcome offerOriginChange(
+			Attempt attempt,
+			ModpackSync.Fetched fetched,
+			SelectedModpackTarget selectedTarget,
+			Resumed resumed,
 			ConnectionJsons.ConnectionInfo stored) {
 		if (!resumed.alreadyDisconnected) attempt.prompts.disconnect();
 		if (!attempt.prompts.hasScreen()) {
-			LOGGER.warn("No screen available, refusing the changed origin for modpack {}", selectedTarget.flatTarget().modpackId);
+			LOGGER.warn(
+					"No screen available, refusing the changed origin for modpack {}",
+					selectedTarget.flatTarget().modpackId);
 			fetched.close();
 			return JoinOutcome.UPDATE_REQUIRED;
 		}
@@ -486,16 +583,22 @@ public final class JoinSession {
 		List<String> approved = new ArrayList<>(stored.approvedOrigins());
 		if (approved.isEmpty() && stored.origin != null) approved.add(AddressHelpers.formatAddress(stored.origin));
 		AtomicBoolean claimed = new AtomicBoolean();
-		attempt.prompts.originChange(modpackName, String.join(", ", approved), AddressHelpers.formatAddress(fetched.connection().origin), () -> {
-			if (!claimed.compareAndSet(false, true)) return;
-			PackSession.executor().execute(() -> continueReconcile(attempt, fetched, selectedTarget, Resumed.AFTER_ORIGIN).whenComplete((outcome, error) -> {
-				if (error != null) LOGGER.warn("The approved origin continuation failed", error);
-			}));
-		}, () -> {
-			if (!claimed.compareAndSet(false, true)) return;
-			fetched.close();
-			attempt.prompts.multiplayer();
-		});
+		attempt.prompts.originChange(
+				modpackName, String.join(", ", approved), AddressHelpers.formatAddress(fetched.connection().origin),
+				() -> {
+					if (!claimed.compareAndSet(false, true)) return;
+					PackSession.executor()
+							.execute(
+									() -> continueReconcile(attempt, fetched, selectedTarget, Resumed.AFTER_ORIGIN)
+											.whenComplete((outcome, error) -> {
+												if (error != null)
+													LOGGER.warn("The approved origin continuation failed", error);
+											}));
+				}, () -> {
+					if (!claimed.compareAndSet(false, true)) return;
+					fetched.close();
+					attempt.prompts.multiplayer();
+				});
 		return JoinOutcome.UPDATE_REQUIRED;
 	}
 }

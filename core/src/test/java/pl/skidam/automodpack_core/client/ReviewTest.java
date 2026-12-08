@@ -78,7 +78,11 @@ class ReviewTest {
 		TestEnvironment.restore(previousEnvironment);
 	}
 
-	private record World(ClientScenario client, SelectedModpackTarget target, ModpackApply apply, PackSession session) {}
+	private record World(
+			ClientScenario client,
+			SelectedModpackTarget target,
+			ModpackApply apply,
+			PackSession session) {}
 
 	private World world(Map<String, String> files) throws Exception {
 		ClientScenario client = ClientScenario.open(temporaryDirectory.resolve("world" + worlds++));
@@ -100,12 +104,18 @@ class ReviewTest {
 		PackSession.Review current = world.session().review(second);
 		AtomicInteger commits = new AtomicInteger();
 
-		Object refused = world.session().commit(stale, null, ModpackApply.Consent.APPROVE, PackSession.Confirmation.ACCEPT,
-				approved -> commits.incrementAndGet());
+		Object refused = world.session()
+				.commit(
+						stale, null, ModpackApply.Consent.APPROVE, PackSession.Confirmation.ACCEPT,
+						approved -> commits.incrementAndGet());
 
 		assertNull(refused, "a review replaced by another review never commits");
 		assertEquals(0, commits.get());
-		assertNotNull(world.session().commit(current, null, ModpackApply.Consent.APPROVE, PackSession.Confirmation.ACCEPT, approved -> commits.incrementAndGet()));
+		assertNotNull(
+				world.session()
+						.commit(
+								current, null, ModpackApply.Consent.APPROVE, PackSession.Confirmation.ACCEPT,
+								approved -> commits.incrementAndGet()));
 		assertEquals(1, commits.get());
 		world.session().close();
 	}
@@ -117,16 +127,22 @@ class ReviewTest {
 		AtomicBoolean cancelledInsideCommit = new AtomicBoolean();
 
 		try (LogCapture logs = LogCapture.attach(PackSession.class)) {
-			Boolean committed = world.session().commit(review, null, ModpackApply.Consent.APPROVE, PackSession.Confirmation.ACCEPT, approved -> {
-				assertEquals(PackSession.CancelOutcome.IGNORED, world.session().cancel());
-				cancelledInsideCommit.set(true);
-				return Boolean.TRUE;
-			});
+			Boolean committed = world.session()
+					.commit(review, null, ModpackApply.Consent.APPROVE, PackSession.Confirmation.ACCEPT, approved -> {
+						assertEquals(PackSession.CancelOutcome.IGNORED, world.session().cancel());
+						cancelledInsideCommit.set(true);
+						return Boolean.TRUE;
+					});
 
 			assertTrue(committed);
 			assertTrue(cancelledInsideCommit.get());
 			assertTrue(world.session().isStarted());
-			assertTrue(logs.messages().stream().anyMatch(message -> message.contains("Ignoring modpack update cancellation because the commit already began")),
+			assertTrue(
+					logs.messages()
+							.stream()
+							.anyMatch(
+									message -> message.contains(
+											"Ignoring modpack update cancellation because the commit already began")),
 					"the refused cancel is logged: " + logs.messages());
 		}
 		world.session().close();
@@ -138,8 +154,14 @@ class ReviewTest {
 		PackSession.Review review = world.session().review(plan(world));
 		AtomicInteger commits = new AtomicInteger();
 
-		Integer first = world.session().commit(review, null, ModpackApply.Consent.APPROVE, PackSession.Confirmation.ACCEPT, approved -> commits.incrementAndGet());
-		Integer second = world.session().commit(review, null, ModpackApply.Consent.APPROVE, PackSession.Confirmation.ACCEPT, approved -> commits.incrementAndGet());
+		Integer first = world.session()
+				.commit(
+						review, null, ModpackApply.Consent.APPROVE, PackSession.Confirmation.ACCEPT,
+						approved -> commits.incrementAndGet());
+		Integer second = world.session()
+				.commit(
+						review, null, ModpackApply.Consent.APPROVE, PackSession.Confirmation.ACCEPT,
+						approved -> commits.incrementAndGet());
 
 		assertNotNull(first);
 		assertNull(second, "a second confirm click is refused");
@@ -153,31 +175,41 @@ class ReviewTest {
 		PackSession.Review review = world.session().review(plan(world));
 		AtomicInteger commits = new AtomicInteger();
 
-		Object refused = world.session().commit(review, null, ModpackApply.Consent.APPROVE, PackSession.Confirmation.ACCEPT,
-				approved -> commits.incrementAndGet());
+		Object refused = world.session()
+				.commit(
+						review, null, ModpackApply.Consent.APPROVE, PackSession.Confirmation.ACCEPT,
+						approved -> commits.incrementAndGet());
 
 		assertNull(refused, "the session refuses an unverified jar without the explicit confirmation");
 		assertEquals(0, commits.get());
-		assertNotNull(world.session().commit(review, null, ModpackApply.Consent.APPROVE, PackSession.Confirmation.ACCEPT_UNVERIFIED,
-				approved -> commits.incrementAndGet()));
+		assertNotNull(
+				world.session()
+						.commit(
+								review, null, ModpackApply.Consent.APPROVE, PackSession.Confirmation.ACCEPT_UNVERIFIED,
+								approved -> commits.incrementAndGet()));
 		assertEquals(1, commits.get());
 		world.session().close();
 	}
 
 	@Test
 	void cancellingBeforeTheCommitGateRestoresTheScreenAndClosesTheTransport() throws Exception {
-		ClientStorage storage = TestDataRoot.openWithMods(temporaryDirectory.resolve("cancel-game"), temporaryDirectory.resolve("cancel-data"));
-		SelectedModpackTarget target = TestPacks.generation(storage, PACK, Map.of(CONFIG, "base"), Set.of(), null, TestPacks.CREATED);
+		ClientStorage storage = TestDataRoot
+				.openWithMods(temporaryDirectory.resolve("cancel-game"), temporaryDirectory.resolve("cancel-data"));
+		SelectedModpackTarget target = TestPacks
+				.generation(storage, PACK, Map.of(CONFIG, "base"), Set.of(), null, TestPacks.CREATED);
 		PlanningGateLoader loader = new PlanningGateLoader();
 		RecordingTransport transport = new RecordingTransport();
 		RecordingScreens screens = new RecordingScreens();
 		ScreenManager.install(screens);
 
 		try {
-			ModpackUpdater updater = new ModpackUpdater(storage, loader, target, ModpackUpdater.Source.live(connection(), transport));
+			ModpackUpdater updater = new ModpackUpdater(
+					storage, loader, target, ModpackUpdater.Source.live(connection(), transport));
 			updater.beginFirstInstallReview();
 			updater.startConfirmedUpdate();
-			assertTrue(loader.planning.await(30, TimeUnit.SECONDS), "the confirmed review blocks inside planning before the commit gate");
+			assertTrue(
+					loader.planning.await(30, TimeUnit.SECONDS),
+					"the confirmed review blocks inside planning before the commit gate");
 
 			updater.cancelFromPlayer();
 			loader.release.countDown();
@@ -258,22 +290,38 @@ class ReviewTest {
 		private volatile boolean closed;
 
 		@Override
-		public CompletableFuture<Path> downloadObject(byte[] sha1Hex, Path destination, long fileSize, IntConsumer progress) {
+		public CompletableFuture<Path> downloadObject(
+				byte[] sha1Hex,
+				Path destination,
+				long fileSize,
+				IntConsumer progress) {
 			return CompletableFuture.failedFuture(new IOException("No wire in the review test"));
 		}
 
 		@Override
-		public CompletableFuture<Path> downloadSmallObject(byte[] sha1Hex, Path destination, long maxBytes, OutputStream tap) {
+		public CompletableFuture<Path> downloadSmallObject(
+				byte[] sha1Hex,
+				Path destination,
+				long maxBytes,
+				OutputStream tap) {
 			return CompletableFuture.failedFuture(new IOException("No wire in the review test"));
 		}
 
 		@Override
-		public CompletableFuture<DocumentFetch> downloadDocument(byte[] key, Path destination, PackTransport.DocumentConditional conditional, IntConsumer progress) {
+		public CompletableFuture<DocumentFetch> downloadDocument(
+				byte[] key,
+				Path destination,
+				PackTransport.DocumentConditional conditional,
+				IntConsumer progress) {
 			return CompletableFuture.failedFuture(new IOException("No wire in the review test"));
 		}
 
 		@Override
-		public CompletableFuture<DocumentFetch> downloadDocument(byte[] key, Path destination, PackTransport.DocumentConditional conditional, OutputStream tap) {
+		public CompletableFuture<DocumentFetch> downloadDocument(
+				byte[] key,
+				Path destination,
+				PackTransport.DocumentConditional conditional,
+				OutputStream tap) {
 			return CompletableFuture.failedFuture(new IOException("No wire in the review test"));
 		}
 
@@ -312,7 +360,8 @@ class ReviewTest {
 
 		@Override
 		public void append(LogEvent event) {
-			if (event.getLevel().intLevel() <= Level.INFO.intLevel()) messages.add(event.getMessage().getFormattedMessage());
+			if (event.getLevel().intLevel() <= Level.INFO.intLevel())
+				messages.add(event.getMessage().getFormattedMessage());
 		}
 
 		List<String> messages() {

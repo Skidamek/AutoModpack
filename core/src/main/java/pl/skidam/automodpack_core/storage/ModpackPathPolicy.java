@@ -51,7 +51,9 @@ public final class ModpackPathPolicy {
 	public static boolean isSelfModId(String id) {
 		if (id == null || id.isBlank()) return false;
 		String canonical = id.strip().toLowerCase(Locale.ROOT);
-		return Environment.MOD_ID.equals(canonical) || (Environment.MOD_ID + "_bootstrap").equals(canonical) || (Environment.MOD_ID + "-bootstrap").equals(canonical) || (Environment.MOD_ID + "_mod").equals(canonical);
+		return Environment.MOD_ID.equals(canonical) || (Environment.MOD_ID + "_bootstrap").equals(canonical)
+				|| (Environment.MOD_ID + "-bootstrap").equals(canonical)
+				|| (Environment.MOD_ID + "_mod").equals(canonical);
 	}
 
 	/** Whether any of the jar's ids names AutoModpack itself. */

@@ -28,7 +28,8 @@ import pl.skidam.automodpack_core.utils.WorkStatus;
 public class DownloadScreen extends VersionedScreen {
 	private static final Logger LOGGER = LogManager.getLogger(DownloadScreen.class);
 
-	private static final Identifier PROGRESS_BAR_EMPTY_TEXTURE = Common.id("textures/gui/sprites/progress_background.png");
+	private static final Identifier PROGRESS_BAR_EMPTY_TEXTURE = Common
+			.id("textures/gui/sprites/progress_background.png");
 	private static final Identifier PROGRESS_BAR_FULL_TEXTURE = Common.id("textures/gui/sprites/green_progress.png");
 	private static final int PROGRESS_BAR_WIDTH = 182;
 	private static final int PROGRESS_BAR_HEIGHT = 5;
@@ -75,18 +76,26 @@ public class DownloadScreen extends VersionedScreen {
 	}
 
 	private void initWidgets() {
-		cancelButton = addActionArea(ActionAreaLayout.FOOTER_RAIL, this.height - 28, actionRow(ActionAreaLayout.RowKind.FOOTER,
-				secondaryAction(VersionedText.text("automodpack.cancel"), button -> {
-					cancelButton.active = false;
-					cancelDownload();
-					AudioManager.stopMusic();
-				}))).get(0);
+		cancelButton = addActionArea(
+				ActionAreaLayout.FOOTER_RAIL, this.height - 28,
+				actionRow(
+						ActionAreaLayout.RowKind.FOOTER,
+						secondaryAction(VersionedText.text("automodpack.cancel"), button -> {
+							cancelButton.active = false;
+							cancelDownload();
+							AudioManager.stopMusic();
+						})))
+				.get(0);
 
 		// The music toggle is one square icon button at the right end of the footer rail, the vanilla icon-button idiom.
 		// No label on the button: the icon speaks and the tooltip names it - a text label inside a 20px button scissor-clips mid-word.
-		int iconX = panelLeft(ActionAreaLayout.FOOTER_RAIL) + panelWidth(ActionAreaLayout.FOOTER_RAIL) - ActionAreaLayout.BUTTON_HEIGHT;
+		int iconX = panelLeft(ActionAreaLayout.FOOTER_RAIL) + panelWidth(ActionAreaLayout.FOOTER_RAIL)
+				- ActionAreaLayout.BUTTON_HEIGHT;
 		int iconY = VersionedScreen.widgetY(cancelButton);
-		musicButton = addRenderableWidget(VersionedScreen.iconButtonWidget(iconX, iconY, ActionAreaLayout.BUTTON_HEIGHT, 16, button -> toggleMusic(), "music-note", VersionedText.text("automodpack.music.play")));
+		musicButton = addRenderableWidget(
+				VersionedScreen.iconButtonWidget(
+						iconX, iconY, ActionAreaLayout.BUTTON_HEIGHT, 16, button -> toggleMusic(), "music-note",
+						VersionedText.text("automodpack.music.play")));
 	}
 
 	/** Unlike the details screen's preview, this choice is the player's real one and is remembered for the next download. */
@@ -120,18 +129,26 @@ public class DownloadScreen extends VersionedScreen {
 
 	private void drawDownloadingFiles(VersionedMatrices matrices) {
 		int y = this.height / 2 - 94;
-		drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.download.downloading").withStyle(ChatFormatting.BOLD), this.width / 2, y, TextColors.WHITE);
+		drawCenteredTextWithShadow(
+				matrices, this.font,
+				VersionedText.text("automodpack.download.downloading").withStyle(ChatFormatting.BOLD), this.width / 2,
+				y, TextColors.WHITE);
 		List<String> names = download.downloadingNames();
 		int shown = Math.min(3, names.size());
 		int currentY = y + 14;
 		for (int index = 0; index < shown; index++) {
-			drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, names.get(index), Math.max(1, panelWidth(310) - 20))), this.width / 2, currentY,
-					TextColors.WHITE);
+			drawCenteredTextWithShadow(
+					matrices, this.font,
+					VersionedText
+							.literal(truncateToWidth(this.font, names.get(index), Math.max(1, panelWidth(310) - 20))),
+					this.width / 2, currentY, TextColors.WHITE);
 			currentY += 10;
 		}
 		if (names.size() > shown)
-			drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.download.moreFiles", names.size() - shown).withStyle(ChatFormatting.GRAY), this.width / 2, currentY,
-					TextColors.WHITE);
+			drawCenteredTextWithShadow(
+					matrices, this.font, VersionedText.text("automodpack.download.moreFiles", names.size() - shown)
+							.withStyle(ChatFormatting.GRAY),
+					this.width / 2, currentY, TextColors.WHITE);
 	}
 
 	@Override
@@ -139,39 +156,64 @@ public class DownloadScreen extends VersionedScreen {
 		updateUIState();
 
 		if (download != null && download.isRunning()) {
-			drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, header, panelWidth(310))).withStyle(ChatFormatting.BOLD), this.width / 2, this.height / 2 - 110,
-					TextColors.WHITE);
+			drawCenteredTextWithShadow(
+					matrices, this.font, VersionedText.literal(truncateToWidth(this.font, header, panelWidth(310)))
+							.withStyle(ChatFormatting.BOLD),
+					this.width / 2, this.height / 2 - 110, TextColors.WHITE);
 			if (downloadsInProgress()) drawDownloadingFiles(matrices);
 			boolean complete = cachedPercentage >= 99.9;
 			if (complete) {
-				drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.download.saving").withStyle(ChatFormatting.GRAY), this.width / 2, this.height / 2 - 20, TextColors.WHITE);
-				drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.download.savingDetail").withStyle(ChatFormatting.DARK_GRAY), this.width / 2, this.height / 2 - 4, TextColors.WHITE);
+				drawCenteredTextWithShadow(
+						matrices, this.font,
+						VersionedText.text("automodpack.download.saving").withStyle(ChatFormatting.GRAY),
+						this.width / 2, this.height / 2 - 20, TextColors.WHITE);
+				drawCenteredTextWithShadow(
+						matrices, this.font,
+						VersionedText.text("automodpack.download.savingDetail").withStyle(ChatFormatting.DARK_GRAY),
+						this.width / 2, this.height / 2 - 4, TextColors.WHITE);
 			} else {
-				drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.download.files", cachedStage).append(" · " + (int) cachedPercentage + "%"), this.width / 2,
-						this.height / 2 - 20, TextColors.WHITE);
-				Component eta = "-1".equals(cachedETA) ? null : VersionedText.text("automodpack.download.eta", cachedETA);
-				if (eta != null) drawCenteredTextWithShadow(matrices, this.font, eta, this.width / 2, this.height / 2 - 4, TextColors.WHITE);
+				drawCenteredTextWithShadow(
+						matrices, this.font,
+						VersionedText.text("automodpack.download.files", cachedStage)
+								.append(" · " + (int) cachedPercentage + "%"),
+						this.width / 2, this.height / 2 - 20, TextColors.WHITE);
+				Component eta = "-1".equals(cachedETA) ? null
+						: VersionedText.text("automodpack.download.eta", cachedETA);
+				if (eta != null)
+					drawCenteredTextWithShadow(
+							matrices, this.font, eta, this.width / 2, this.height / 2 - 4, TextColors.WHITE);
 			}
 
 			float scaleBar = 1.35F;
-			int barFilledWidth = (int) (PROGRESS_BAR_WIDTH * (float) (Math.max(0.0, Math.min(100.0, cachedPercentage)) * 0.01));
+			int barFilledWidth = (int) (PROGRESS_BAR_WIDTH
+					* (float) (Math.max(0.0, Math.min(100.0, cachedPercentage)) * 0.01));
 			int barY = this.height / 2 + 8;
 			float barDrawX = (this.width - PROGRESS_BAR_WIDTH * scaleBar) / 2.0F / scaleBar;
 			float barDrawY = barY / scaleBar;
 
 			matrices.pushPose();
 			matrices.scale(scaleBar, scaleBar, scaleBar);
-			drawTexture(PROGRESS_BAR_EMPTY_TEXTURE, matrices, Math.round(barDrawX), Math.round(barDrawY), 0, 0, PROGRESS_BAR_WIDTH, PROGRESS_BAR_HEIGHT, PROGRESS_BAR_WIDTH,
-					PROGRESS_BAR_HEIGHT);
-			drawTexture(PROGRESS_BAR_FULL_TEXTURE, matrices, Math.round(barDrawX), Math.round(barDrawY), 0, 0, Math.min(barFilledWidth, PROGRESS_BAR_WIDTH), PROGRESS_BAR_HEIGHT, PROGRESS_BAR_WIDTH,
+			drawTexture(
+					PROGRESS_BAR_EMPTY_TEXTURE, matrices, Math.round(barDrawX), Math.round(barDrawY), 0, 0,
+					PROGRESS_BAR_WIDTH, PROGRESS_BAR_HEIGHT, PROGRESS_BAR_WIDTH, PROGRESS_BAR_HEIGHT);
+			drawTexture(
+					PROGRESS_BAR_FULL_TEXTURE, matrices, Math.round(barDrawX), Math.round(barDrawY), 0, 0,
+					Math.min(barFilledWidth, PROGRESS_BAR_WIDTH), PROGRESS_BAR_HEIGHT, PROGRESS_BAR_WIDTH,
 					PROGRESS_BAR_HEIGHT);
 			matrices.popPose();
 
 			if (!complete)
-				drawCenteredTextWithShadow(matrices, this.font,
-						"-1".equals(cachedSpeed) ? VersionedText.text("automodpack.download.calculating") : VersionedText.literal(cachedSpeed), this.width / 2, this.height / 2 + 24, TextColors.WHITE);
-			Component failed = download.failed() > 0 ? VersionedText.text("automodpack.download.failedCount", download.failed()) : null;
-			if (failed != null) drawCenteredTextWithShadow(matrices, this.font, failed, this.width / 2, this.height / 2 + 36, TextColors.GRAY);
+				drawCenteredTextWithShadow(
+						matrices, this.font,
+						"-1".equals(cachedSpeed) ? VersionedText.text("automodpack.download.calculating")
+								: VersionedText.literal(cachedSpeed),
+						this.width / 2, this.height / 2 + 24, TextColors.WHITE);
+			Component failed = download.failed() > 0
+					? VersionedText.text("automodpack.download.failedCount", download.failed())
+					: null;
+			if (failed != null)
+				drawCenteredTextWithShadow(
+						matrices, this.font, failed, this.width / 2, this.height / 2 + 36, TextColors.GRAY);
 			cancelButton.active = true;
 			cancelButton.visible = !complete;
 		} else {
@@ -189,22 +231,38 @@ public class DownloadScreen extends VersionedScreen {
 		int center = this.width / 2;
 		int titleY = this.height / 2 - 34;
 		if (!header.isBlank())
-			drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, header, panelWidth(310))).withStyle(ChatFormatting.BOLD), center, titleY - 14,
-					TextColors.WHITE);
-		drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.progress.title").withStyle(ChatFormatting.BOLD), center, titleY, TextColors.WHITE);
-		drawCenteredTextWithShadow(matrices, this.font, phaseLabel(visiblePhase).withStyle(ChatFormatting.GRAY), center, titleY + 16, TextColors.WHITE);
-		drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.progress.detail." + visiblePhase.name().toLowerCase(Locale.ROOT)).withStyle(ChatFormatting.GRAY), center, titleY + 27,
+			drawCenteredTextWithShadow(
+					matrices, this.font, VersionedText.literal(truncateToWidth(this.font, header, panelWidth(310)))
+							.withStyle(ChatFormatting.BOLD),
+					center, titleY - 14, TextColors.WHITE);
+		drawCenteredTextWithShadow(
+				matrices, this.font, VersionedText.text("automodpack.progress.title").withStyle(ChatFormatting.BOLD),
+				center, titleY, TextColors.WHITE);
+		drawCenteredTextWithShadow(
+				matrices, this.font, phaseLabel(visiblePhase).withStyle(ChatFormatting.GRAY), center, titleY + 16,
 				TextColors.WHITE);
+		drawCenteredTextWithShadow(
+				matrices, this.font,
+				VersionedText.text("automodpack.progress.detail." + visiblePhase.name().toLowerCase(Locale.ROOT))
+						.withStyle(ChatFormatting.GRAY),
+				center, titleY + 27, TextColors.WHITE);
 		long total = WorkStatus.total();
 		long completed = WorkStatus.completed();
 		int barX = center - PROGRESS_BAR_WIDTH / 2;
 		int barY = titleY + 54;
-		drawTexture(PROGRESS_BAR_EMPTY_TEXTURE, matrices, barX, barY, 0, 0, PROGRESS_BAR_WIDTH, PROGRESS_BAR_HEIGHT, PROGRESS_BAR_WIDTH, PROGRESS_BAR_HEIGHT);
+		drawTexture(
+				PROGRESS_BAR_EMPTY_TEXTURE, matrices, barX, barY, 0, 0, PROGRESS_BAR_WIDTH, PROGRESS_BAR_HEIGHT,
+				PROGRESS_BAR_WIDTH, PROGRESS_BAR_HEIGHT);
 		if (total > 0) {
-			drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.progress.count", Math.min(completed, total), total).withStyle(ChatFormatting.GRAY), center, titleY + 40,
-					TextColors.WHITE);
+			drawCenteredTextWithShadow(
+					matrices, this.font,
+					VersionedText.text("automodpack.progress.count", Math.min(completed, total), total)
+							.withStyle(ChatFormatting.GRAY),
+					center, titleY + 40, TextColors.WHITE);
 			int filled = (int) Math.min(PROGRESS_BAR_WIDTH, Math.max(0, PROGRESS_BAR_WIDTH * completed / total));
-			drawTexture(PROGRESS_BAR_FULL_TEXTURE, matrices, barX, barY, 0, 0, filled, PROGRESS_BAR_HEIGHT, PROGRESS_BAR_WIDTH, PROGRESS_BAR_HEIGHT);
+			drawTexture(
+					PROGRESS_BAR_FULL_TEXTURE, matrices, barX, barY, 0, 0, filled, PROGRESS_BAR_HEIGHT,
+					PROGRESS_BAR_WIDTH, PROGRESS_BAR_HEIGHT);
 		} else {
 			// Indeterminate work gets a slow moving segment, never a made-up percentage.
 			int segment = 46;
@@ -212,7 +270,9 @@ public class DownloadScreen extends VersionedScreen {
 			long cycle = Math.max(1, travel * 2L);
 			long position = (System.currentTimeMillis() / 8) % cycle;
 			int segmentX = barX + (int) (position <= travel ? position : cycle - position);
-			drawTexture(PROGRESS_BAR_FULL_TEXTURE, matrices, segmentX, barY, 0, 0, segment, PROGRESS_BAR_HEIGHT, PROGRESS_BAR_WIDTH, PROGRESS_BAR_HEIGHT);
+			drawTexture(
+					PROGRESS_BAR_FULL_TEXTURE, matrices, segmentX, barY, 0, 0, segment, PROGRESS_BAR_HEIGHT,
+					PROGRESS_BAR_WIDTH, PROGRESS_BAR_HEIGHT);
 		}
 	}
 
@@ -251,9 +311,9 @@ public class DownloadScreen extends VersionedScreen {
 		// running download starts the track, so handing over between them never tears the audio device down.
 		if (musicStarted || download == null) return;
 		musicStarted = true;
-		task(controller.workspace()::preferences, preferences -> {
-			if (preferences.playMusic()) AudioManager.playMusic();
-		});
+		task(
+				controller.workspace()::preferences,
+				preferences -> { if (preferences.playMusic()) AudioManager.playMusic(); });
 	}
 
 	@Override

@@ -45,7 +45,9 @@ final class ClientStateLegacyImport {
 	static void repairJournal(ClientStorage storage) throws IOException {
 		Path legacy = storage.gameDirectory().resolve(StoragePaths.CLIENT_REPAIR_FILE).normalize();
 		if (!Files.exists(legacy, LinkOption.NOFOLLOW_LINKS)) return;
-		LOGGER.warn("Discarding the legacy offline repair journal {}; repair is now a normal update transaction and can be re-run from the installed-pack screen", legacy);
+		LOGGER.warn(
+				"Discarding the legacy offline repair journal {}; repair is now a normal update transaction and can be re-run from the installed-pack screen",
+				legacy);
 		keepLegacyArchivedBytes(storage, legacy);
 		Files.deleteIfExists(legacy);
 	}
@@ -68,19 +70,27 @@ final class ClientStateLegacyImport {
 		keepLegacyRows(storage, journal.get("editableResets"), "currentHash", "currentSize", true);
 	}
 
-	private static void keepLegacyRows(ClientStorage storage, Object rows, String hashKey, String sizeKey, boolean editable) {
+	private static void keepLegacyRows(
+			ClientStorage storage,
+			Object rows,
+			String hashKey,
+			String sizeKey,
+			boolean editable) {
 		if (!(rows instanceof List<?> list)) return;
 		for (Object row : list) {
 			if (!(row instanceof Map<?, ?> fields)) continue;
 			try {
 				if (editable && Boolean.TRUE.equals(fields.get("absent"))) continue;
-				if (!(fields.get("logicalPath") instanceof String logicalPath) || !(fields.get(hashKey) instanceof String hash) || !(fields.get(sizeKey) instanceof Number size))
+				if (!(fields.get("logicalPath") instanceof String logicalPath)
+						|| !(fields.get(hashKey) instanceof String hash)
+						|| !(fields.get(sizeKey) instanceof Number size))
 					continue;
 				long bytes = size.longValue();
 				Path live = storage.gamePath(logicalPath);
 				Path object = storage.objectFile(hash);
 				if (!FileIntegrity.matchesSize(object, bytes)) continue;
-				boolean liveStillHoldsIt = editable ? FileIntegrity.matches(live, bytes, hash, null) : Files.exists(live, LinkOption.NOFOLLOW_LINKS);
+				boolean liveStillHoldsIt = editable ? FileIntegrity.matches(live, bytes, hash, null)
+						: Files.exists(live, LinkOption.NOFOLLOW_LINKS);
 				if (liveStillHoldsIt) continue;
 				RecoveredFiles.keepFile(storage, object, logicalPath, hash, bytes);
 			} catch (IOException | RuntimeException e) {
@@ -100,9 +110,11 @@ final class ClientStateLegacyImport {
 		List<Path> overlayTrees = legacyOverlayTrees(overlaysRoot);
 		List<Path> compactionFiles = legacyCompactionFiles(storage.historyDirectory());
 
-		boolean hasLegacy = Files.exists(legacyActive, LinkOption.NOFOLLOW_LINKS) || Files.exists(legacySelections, LinkOption.NOFOLLOW_LINKS)
-				|| Files.exists(legacyRelay, LinkOption.NOFOLLOW_LINKS) || Files.exists(legacyPending, LinkOption.NOFOLLOW_LINKS)
-				|| !overlayFiles.isEmpty() || !overlayTrees.isEmpty() || !compactionFiles.isEmpty();
+		boolean hasLegacy = Files.exists(legacyActive, LinkOption.NOFOLLOW_LINKS)
+				|| Files.exists(legacySelections, LinkOption.NOFOLLOW_LINKS)
+				|| Files.exists(legacyRelay, LinkOption.NOFOLLOW_LINKS)
+				|| Files.exists(legacyPending, LinkOption.NOFOLLOW_LINKS) || !overlayFiles.isEmpty()
+				|| !overlayTrees.isEmpty() || !compactionFiles.isEmpty();
 		if (!hasLegacy) return;
 
 		LegacyGroupSelectionMigration.PolicyLookup policies = storage.rc7Policies();
@@ -116,32 +128,46 @@ final class ClientStateLegacyImport {
 		ClientStorageJsons.ClientStateFields state = files.read();
 		boolean changed = false;
 
-		ClientStorageJsons.ClientGenerationStateFields active = Durable.unique(legacyActive, ClientStorageJsons.ClientGenerationStateFields.class, "Client active state",
-				ClientStateFiles::validatedActive).readUnlocked().orElse(null);
+		ClientStorageJsons.ClientGenerationStateFields active = Durable
+				.unique(
+						legacyActive, ClientStorageJsons.ClientGenerationStateFields.class, "Client active state",
+						ClientStateFiles::validatedActive)
+				.readUnlocked()
+				.orElse(null);
 		if (active != null && state.active == null) {
 			state.active = active;
 			changed = true;
 		}
-		SelectionJsons.ClientSelectionStoreFields selections = Durable.rebuildable(legacySelections, SelectionJsons.ClientSelectionStoreFields.class, "Client group selection", fields -> {
-			if (fields.schemaVersion != 2) throw new IllegalArgumentException("Unsupported legacy selection schema " + fields.schemaVersion);
-			return fields;
-		}).readUnlocked().orElse(null);
+		SelectionJsons.ClientSelectionStoreFields selections = Durable.rebuildable(
+				legacySelections, SelectionJsons.ClientSelectionStoreFields.class, "Client group selection", fields -> {
+					if (fields.schemaVersion != 2)
+						throw new IllegalArgumentException(
+								"Unsupported legacy selection schema " + fields.schemaVersion);
+					return fields;
+				}).readUnlocked().orElse(null);
 		if (selections != null && selections.selections != null) {
 			for (var entry : selections.selections.entrySet()) {
-				if (ModpackId.isValid(entry.getKey()) && entry.getValue() != null && !state.selections.containsKey(entry.getKey())) {
+				if (ModpackId.isValid(entry.getKey()) && entry.getValue() != null
+						&& !state.selections.containsKey(entry.getKey())) {
 					state.selections.put(entry.getKey(), entry.getValue());
 					changed = true;
 				}
 			}
 		}
-		ClientStorageJsons.RelayConsentFields relay = Durable.rebuildable(legacyRelay, ClientStorageJsons.RelayConsentFields.class, "Relay consent").readUnlocked().orElse(null);
+		ClientStorageJsons.RelayConsentFields relay = Durable
+				.rebuildable(legacyRelay, ClientStorageJsons.RelayConsentFields.class, "Relay consent")
+				.readUnlocked()
+				.orElse(null);
 		if (relay != null && relay.modpackIds != null) {
 			for (String id : relay.modpackIds) {
 				if (ModpackId.isValid(id) && state.relayedPacks.add(id)) changed = true;
 			}
 		}
-		ClientConfigJsons.PendingInstallFields pending = ConfigTools.read(legacyPending, ClientConfigJsons.PendingInstallFields.class).orElse(null);
-		if (pending != null && pending.modpackId != null && !pending.modpackId.isBlank() && state.pendingInstall.isBlank()) {
+		ClientConfigJsons.PendingInstallFields pending = ConfigTools
+				.read(legacyPending, ClientConfigJsons.PendingInstallFields.class)
+				.orElse(null);
+		if (pending != null && pending.modpackId != null && !pending.modpackId.isBlank()
+				&& state.pendingInstall.isBlank()) {
 			state.pendingInstall = pending.modpackId;
 			changed = true;
 		}
@@ -150,8 +176,12 @@ final class ClientStateLegacyImport {
 			String fileName = overlayJson.getFileName().toString();
 			String packId = fileName.substring(0, fileName.length() - ".json".length());
 			if (ModpackId.isValid(packId)) {
-				ClientStorageJsons.ClientOverlayFields overlay = Durable.unique(overlayJson, ClientStorageJsons.ClientOverlayFields.class, "Client overlay state").readUnlocked().orElse(null);
-				if (overlay != null && overlay.deletedPaths != null && !overlay.deletedPaths.isEmpty() && !state.overlayTombstones.containsKey(packId)) {
+				ClientStorageJsons.ClientOverlayFields overlay = Durable
+						.unique(overlayJson, ClientStorageJsons.ClientOverlayFields.class, "Client overlay state")
+						.readUnlocked()
+						.orElse(null);
+				if (overlay != null && overlay.deletedPaths != null && !overlay.deletedPaths.isEmpty()
+						&& !state.overlayTombstones.containsKey(packId)) {
 					state.overlayTombstones.put(packId, overlay.deletedPaths);
 					changed = true;
 				}
@@ -160,7 +190,10 @@ final class ClientStateLegacyImport {
 		for (Path compaction : compactionFiles) {
 			String packId = compaction.getParent().getFileName().toString();
 			if (!ModpackId.isValid(packId)) continue;
-			ClientStorageJsons.ClientCompactionReceiptFields receipt = Durable.rebuildable(compaction, ClientStorageJsons.ClientCompactionReceiptFields.class, "Compaction receipt").readUnlocked()
+			ClientStorageJsons.ClientCompactionReceiptFields receipt = Durable
+					.rebuildable(
+							compaction, ClientStorageJsons.ClientCompactionReceiptFields.class, "Compaction receipt")
+					.readUnlocked()
 					.orElse(null);
 			if (receipt != null && !state.compactionReceipts.containsKey(packId)) {
 				state.compactionReceipts.put(packId, receipt);
@@ -203,18 +236,23 @@ final class ClientStateLegacyImport {
 	 * Copies every file of one rc.7 overlay tree into CAS and returns its refs. The tree is only deleted after the refs
 	 * are durably in {@code state.json}, so an interrupted boot can repeat the import without losing an edit.
 	 */
-	private static Map<String, ClientStorageJsons.ClientFileRefFields> ingestOverlayTree(ClientStorage storage, Path root) throws IOException {
+	private static Map<String, ClientStorageJsons.ClientFileRefFields> ingestOverlayTree(
+			ClientStorage storage,
+			Path root) throws IOException {
 		List<Path> ordered = new ArrayList<>();
 		Files.walkFileTree(root, new SimpleFileVisitor<>() {
 			@Override
-			public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) throws IOException {
-				if (!directory.equals(root) && FileTrees.isRedirectingLink(directory)) throw new IOException("Client overlay contains a symbolic link: " + directory);
+			public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes)
+					throws IOException {
+				if (!directory.equals(root) && FileTrees.isRedirectingLink(directory))
+					throw new IOException("Client overlay contains a symbolic link: " + directory);
 				return FileVisitResult.CONTINUE;
 			}
 
 			@Override
 			public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
-				if (FileTrees.isRedirectingLink(file) || !attributes.isRegularFile()) throw new IOException("Client overlay contains an unsupported entry: " + file);
+				if (FileTrees.isRedirectingLink(file) || !attributes.isRegularFile())
+					throw new IOException("Client overlay contains an unsupported entry: " + file);
 				ordered.add(file);
 				return FileVisitResult.CONTINUE;
 			}
@@ -226,8 +264,10 @@ final class ClientStateLegacyImport {
 			String hash = HashUtils.normalizeSha1(HashUtils.hashFile(file));
 			Path object = storage.objectFile(hash);
 			if (!FileIntegrity.matchesSize(object, size))
-				VerifiedFileTransfer.publish(VerifiedFileTransfer.Request.of(file, object, size, hash, VerifiedFileTransfer.How.COPY, VerifiedFileTransfer.Collision.REPLACE,
-						VerifiedFileTransfer.Protection.IMMUTABLE));
+				VerifiedFileTransfer.publish(
+						VerifiedFileTransfer.Request.of(
+								file, object, size, hash, VerifiedFileTransfer.How.COPY,
+								VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE));
 			ClientStorageJsons.ClientFileRefFields ref = new ClientStorageJsons.ClientFileRefFields();
 			ref.sha1 = hash;
 			ref.size = size;
@@ -244,8 +284,12 @@ final class ClientStateLegacyImport {
 		ClientStorageJsons.ClientRuntimeFields current = files.readForUpdate();
 
 		// Unusable sidecar content is set aside as evidence by the rebuildable fate; real IO trouble propagates so the next boot retries.
-		ClientStorageJsons.LoopGuardFields restartLoop = current.restartLoop == null ? readLegacyLoop(legacyRestart, "rc.7 restart loop guard") : null;
-		ClientStorageJsons.LoopGuardFields stuckLoop = current.stuckTransactionLoop == null ? readLegacyLoop(legacyStuck, "rc.7 stuck transaction guard") : null;
+		ClientStorageJsons.LoopGuardFields restartLoop = current.restartLoop == null
+				? readLegacyLoop(legacyRestart, "rc.7 restart loop guard")
+				: null;
+		ClientStorageJsons.LoopGuardFields stuckLoop = current.stuckTransactionLoop == null
+				? readLegacyLoop(legacyStuck, "rc.7 stuck transaction guard")
+				: null;
 		if (restartLoop != null || stuckLoop != null) {
 			files.updateRuntime(runtime -> {
 				if (runtime.restartLoop == null) runtime.restartLoop = restartLoop;
@@ -262,11 +306,16 @@ final class ClientStateLegacyImport {
 
 	/** An exhausted or blank guard has nothing to carry over; an unknown schema is unusable content. */
 	private static ClientStorageJsons.LoopGuardFields readLegacyLoop(Path file, String description) throws IOException {
-		ClientStorageJsons.LoopGuardFields parsed = Durable.rebuildable(file, ClientStorageJsons.LoopGuardFields.class, description, fields -> {
-			if (fields.schemaVersion != 1) throw new IllegalArgumentException("Unsupported loop guard schema " + fields.schemaVersion);
-			return fields;
-		}).readUnlocked().orElse(null);
-		return parsed != null && parsed.fingerprint != null && !parsed.fingerprint.isBlank() && parsed.allowedRestarts > 0 ? parsed : null;
+		ClientStorageJsons.LoopGuardFields parsed = Durable
+				.rebuildable(file, ClientStorageJsons.LoopGuardFields.class, description, fields -> {
+					if (fields.schemaVersion != 1)
+						throw new IllegalArgumentException("Unsupported loop guard schema " + fields.schemaVersion);
+					return fields;
+				})
+				.readUnlocked()
+				.orElse(null);
+		return parsed != null && parsed.fingerprint != null && !parsed.fingerprint.isBlank()
+				&& parsed.allowedRestarts > 0 ? parsed : null;
 	}
 
 	private static List<Path> legacyOverlayFiles(Path overlaysDir) throws IOException {

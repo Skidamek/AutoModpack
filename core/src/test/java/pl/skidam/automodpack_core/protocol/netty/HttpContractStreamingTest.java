@@ -44,9 +44,11 @@ class HttpContractStreamingTest extends HttpContractFixtures {
 		assertTrue(firstHead.startsWith("HTTP/1.1 200 OK\r\n"), firstHead);
 		assertArrayEquals(body, Arrays.copyOfRange(wire, firstHead.length(), firstHead.length() + body.length));
 		int secondHeadStart = firstHead.length() + body.length;
-		String secondHead = new String(wire, secondHeadStart, Math.min(40, wire.length - secondHeadStart), StandardCharsets.US_ASCII);
+		String secondHead = new String(
+				wire, secondHeadStart, Math.min(40, wire.length - secondHeadStart), StandardCharsets.US_ASCII);
 		assertTrue(secondHead.startsWith("HTTP/1.1 404 Not Found\r\n"), secondHead);
-		assertEquals(wire.length, secondHeadStart + headOf(Arrays.copyOfRange(wire, secondHeadStart, wire.length)).length());
+		assertEquals(
+				wire.length, secondHeadStart + headOf(Arrays.copyOfRange(wire, secondHeadStart, wire.length)).length());
 	}
 
 	@Test
@@ -65,7 +67,9 @@ class HttpContractStreamingTest extends HttpContractFixtures {
 		settle(channel);
 		byte[] wire = drained(channel);
 		assertTrue(headOf(wire).startsWith("HTTP/1.1 200 OK\r\n"), headOf(wire));
-		assertEquals(NetUtils.PIPELINE_MAX_REQUESTS, countOccurrences(wire, "HTTP/1.1 404 Not Found\r\n"), "every held head is answered once the body finishes");
+		assertEquals(
+				NetUtils.PIPELINE_MAX_REQUESTS, countOccurrences(wire, "HTTP/1.1 404 Not Found\r\n"),
+				"every held head is answered once the body finishes");
 		assertTrue(channel.isOpen(), "serving the held pipeline keeps the connection alive");
 	}
 
@@ -91,9 +95,13 @@ class HttpContractStreamingTest extends HttpContractFixtures {
 		String hash = HashUtils.sha1(body);
 		NettyServer dropServer = serverWithObject(hash, object, body.length);
 		HoldableChannel channel = holdableChannel(dropServer, "/objects/" + hash);
-		assertEquals(1, dropServer.activityTracker().snapshot(Map.of()).inFlight().size(), "the identity body's span is the one in-flight row");
+		assertEquals(
+				1, dropServer.activityTracker().snapshot(Map.of()).inFlight().size(),
+				"the identity body's span is the one in-flight row");
 		channel.finishAndReleaseAll();
-		assertTrue(dropServer.activityTracker().snapshot(Map.of()).inFlight().isEmpty(), "the dropped identity body must complete its span");
+		assertTrue(
+				dropServer.activityTracker().snapshot(Map.of()).inFlight().isEmpty(),
+				"the dropped identity body must complete its span");
 	}
 
 	@Test
@@ -129,7 +137,8 @@ class HttpContractStreamingTest extends HttpContractFixtures {
 		}, false);
 		EmbeddedChannel channel = new EmbeddedChannel(handler);
 		channels.add(channel);
-		channel.writeInbound(Unpooled.wrappedBuffer(request("/objects/" + HashUtils.sha1(body)).getBytes(StandardCharsets.UTF_8)));
+		channel.writeInbound(
+				Unpooled.wrappedBuffer(request("/objects/" + HashUtils.sha1(body)).getBytes(StandardCharsets.UTF_8)));
 		channel.runPendingTasks();
 		ActivityTracker.Snapshot snapshot = rejectedServer.activityTracker().snapshot(Map.of());
 		assertTrue(snapshot.inFlight().isEmpty(), "a rejected open must not leave the response span in flight");
@@ -145,12 +154,15 @@ class HttpContractStreamingTest extends HttpContractFixtures {
 		NettyServer swappedServer = serverWithObject(HashUtils.sha1(body), object, body.length + 1);
 		EmbeddedChannel channel = new EmbeddedChannel(new HttpContractHandler(swappedServer, Runnable::run, false));
 		channels.add(channel);
-		channel.writeInbound(Unpooled.wrappedBuffer(request("/objects/" + HashUtils.sha1(body)).getBytes(StandardCharsets.UTF_8)));
+		channel.writeInbound(
+				Unpooled.wrappedBuffer(request("/objects/" + HashUtils.sha1(body)).getBytes(StandardCharsets.UTF_8)));
 		settle(channel);
 		ActivityTracker.Snapshot snapshot = swappedServer.activityTracker().snapshot(Map.of());
 		assertTrue(snapshot.inFlight().isEmpty(), "a generation swap must complete its span exactly once");
 		assertEquals(1, snapshot.totalRequests());
-		assertEquals(404, snapshot.recent().get(0).status(), "the swapped generation answers as missing so the client retries");
+		assertEquals(
+				404, snapshot.recent().get(0).status(),
+				"the swapped generation answers as missing so the client retries");
 	}
 
 	private static FileChannel openedFile(HttpContractHandler handler) throws ReflectiveOperationException {
@@ -182,7 +194,8 @@ class HttpContractStreamingTest extends HttpContractFixtures {
 		NettyServer stallServer = serverWithObject(HashUtils.sha1(body), object, body.length);
 		SlowChannel channel = new SlowChannel(new HttpContractHandler(stallServer, readers, 1, 3, false));
 		channels.add(channel);
-		channel.writeInbound(Unpooled.wrappedBuffer(request("/objects/" + HashUtils.sha1(body)).getBytes(StandardCharsets.UTF_8)));
+		channel.writeInbound(
+				Unpooled.wrappedBuffer(request("/objects/" + HashUtils.sha1(body)).getBytes(StandardCharsets.UTF_8)));
 		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
 		while (channel.outboundMessages().size() < 2 && System.nanoTime() < deadline) channel.runPendingTasks();
 		assertTrue(channel.outboundMessages().size() >= 2, "the head and the first chunk must stream before the stall");

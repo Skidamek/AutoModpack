@@ -32,7 +32,9 @@ public final class HostAdvertisement {
 		if (catalogue == null) {
 			ad.pack = null;
 			ad.route = null;
-			ad.absence = absence != null ? absence.kind() : hosting == null ? PackAbsence.Kind.NEVER_PUBLISHED : PackAbsence.Kind.HOST_UNAVAILABLE;
+			ad.absence = absence != null ? absence.kind()
+					: hosting == null ? PackAbsence.Kind.NEVER_PUBLISHED
+					: PackAbsence.Kind.HOST_UNAVAILABLE;
 			ad.target = currentServerTarget();
 			return ad;
 		}
@@ -44,11 +46,17 @@ public final class HostAdvertisement {
 			if (item != null) totalBytes += Math.max(0L, item.size);
 		}
 		ad.route = config != null && config.modpackHost ? WireJsons.RouteFields.fromServerConfig(config) : null;
-		ad.pack = new WireJsons.PackSummaryFields(manifest.modpackId(), manifest.modpackName(), composed.list.size(), totalBytes);
+		ad.pack = new WireJsons.PackSummaryFields(
+				manifest.modpackId(), manifest.modpackName(), composed.list.size(), totalBytes);
 		ad.absence = null;
 		ad.generation = catalogue.contentToken();
-		boolean hasTarget = !isBlank(manifest.mcVersion()) || !isBlank(manifest.loader()) || !isBlank(manifest.loaderVersion());
-		ad.target = hasTarget ? new WireJsons.TargetFields(nullIfBlank(manifest.mcVersion()), nullIfBlank(manifest.loader()), nullIfBlank(manifest.loaderVersion())) : null;
+		boolean hasTarget = !isBlank(manifest.mcVersion()) || !isBlank(manifest.loader())
+				|| !isBlank(manifest.loaderVersion());
+		ad.target = hasTarget
+				? new WireJsons.TargetFields(
+						nullIfBlank(manifest.mcVersion()), nullIfBlank(manifest.loader()),
+						nullIfBlank(manifest.loaderVersion()))
+				: null;
 		return ad;
 	}
 

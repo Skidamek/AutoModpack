@@ -106,7 +106,8 @@ public final class SharedObjectOwnership {
 	}
 
 	/** Publishes the owner's complete current receipt before state starts depending on it. */
-	public static void publish(DataRootResolver.Location location, String component, Set<String> referencedHashes) throws IOException {
+	public static void publish(DataRootResolver.Location location, String component, Set<String> referencedHashes)
+			throws IOException {
 		withLock(location, () -> {
 			writeOwner(location, component, canonical(referencedHashes));
 			return null;
@@ -117,7 +118,8 @@ public final class SharedObjectOwnership {
 	 * Adds a lease file for objects an operation is still acquiring. The write is ordered with collection decisions by
 	 * the ownership lock and published atomically without forcing, so it costs well under the full receipt write.
 	 */
-	public static Lease acquireLease(Path ownershipDirectory, String ownerId, Collection<String> hashes) throws IOException {
+	public static Lease acquireLease(Path ownershipDirectory, String ownerId, Collection<String> hashes)
+			throws IOException {
 		Path owners = Objects.requireNonNull(ownershipDirectory, "ownership directory").toAbsolutePath().normalize();
 		String owner = requireOwnerId(HashUtils.normalizeSha1(ownerId));
 		Set<String> pins = canonicalPins(hashes);
@@ -126,7 +128,9 @@ public final class SharedObjectOwnership {
 		Path lockFile = lockFileFor(owners);
 		return FileLocks.withLock(lockFile, LinkOption.NOFOLLOW_LINKS, () -> {
 			FileTrees.createManagedDirectory(owners, "shared object ownership directory");
-			Path lease = owners.resolve(owner + "." + ProcessHandle.current().pid() + "-" + LEASE_SEQUENCE.incrementAndGet() + LEASE_SUFFIX);
+			Path lease = owners.resolve(
+					owner + "." + ProcessHandle.current().pid() + "-" + LEASE_SEQUENCE.incrementAndGet()
+							+ LEASE_SUFFIX);
 			DurableFiles.writeVolatile(lease, encode(pins));
 			return new Lease(lease, lockFile, pins);
 		});
@@ -154,7 +158,11 @@ public final class SharedObjectOwnership {
 	}
 
 	/** Updates this owner and runs one collection decision against one locked global snapshot. */
-	public static <T> T withGlobalReferences(DataRootResolver.Location location, String component, Set<String> referencedHashes, ReferencedOperation<T> operation) throws IOException {
+	public static <T> T withGlobalReferences(
+			DataRootResolver.Location location,
+			String component,
+			Set<String> referencedHashes,
+			ReferencedOperation<T> operation) throws IOException {
 		Set<String> canonical = canonical(referencedHashes);
 		return withLock(location, () -> {
 			writeOwner(location, component, canonical);
@@ -162,7 +170,8 @@ public final class SharedObjectOwnership {
 		});
 	}
 
-	private static void writeOwner(DataRootResolver.Location location, String component, Set<String> hashes) throws IOException {
+	private static void writeOwner(DataRootResolver.Location location, String component, Set<String> hashes)
+			throws IOException {
 		String canonicalComponent = requireComponent(component);
 		Path owners = location.layout().objectOwnersDirectory();
 		FileTrees.createManagedDirectory(owners, "shared object ownership directory");
@@ -173,7 +182,9 @@ public final class SharedObjectOwnership {
 		fields.objectHashes = List.copyOf(hashes);
 		Path target = owners.resolve(location.ownerId() + "." + canonicalComponent + ".json");
 		byte[] serialized = ConfigTools.COMPACT.toJson(fields).getBytes(StandardCharsets.UTF_8);
-		if (Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) && Files.size(target) == serialized.length && Arrays.equals(Files.readAllBytes(target), serialized)) return;
+		if (Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) && Files.size(target) == serialized.length
+				&& Arrays.equals(Files.readAllBytes(target), serialized))
+			return;
 		DurableFiles.writeAtomic(target, serialized);
 	}
 
@@ -181,7 +192,8 @@ public final class SharedObjectOwnership {
 	private static Set<String> readAllOwners(DataRootResolver.Layout layout) throws IOException {
 		Path owners = layout.objectOwnersDirectory();
 		if (!Files.exists(owners, LinkOption.NOFOLLOW_LINKS)) return Set.of();
-		if (FileTrees.isRedirectingLink(owners) || !Files.isDirectory(owners, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Shared object ownership root is not a directory: " + owners);
+		if (FileTrees.isRedirectingLink(owners) || !Files.isDirectory(owners, LinkOption.NOFOLLOW_LINKS))
+			throw new IOException("Shared object ownership root is not a directory: " + owners);
 		TreeSet<String> result = new TreeSet<>();
 		try (Stream<Path> paths = Files.list(owners)) {
 			List<Path> entries = paths.toList();
@@ -191,7 +203,8 @@ public final class SharedObjectOwnership {
 				String name = path.getFileName().toString();
 				int corruptMarker = name.indexOf(DurableFiles.CORRUPT_ASIDE_MARKER);
 				if (corruptMarker >= 0 && !names.contains(name.substring(0, corruptMarker)))
-					throw new IOException("Cannot collect shared objects until the ownership receipt is refreshed: " + path);
+					throw new IOException(
+							"Cannot collect shared objects until the ownership receipt is refreshed: " + path);
 			}
 			for (Path path : entries) {
 				if (path.getFileName().toString().endsWith(DurableFiles.TEMPORARY_SUFFIX)) {
@@ -208,7 +221,10 @@ public final class SharedObjectOwnership {
 					result.addAll(readOwner(path));
 				} catch (IOException | RuntimeException unusable) {
 					DurableFiles.setAside(path, "Shared object ownership receipt " + path.getFileName(), unusable);
-					throw new IOException("Cannot collect shared objects until the ownership receipt is refreshed: " + path.getFileName(), unusable);
+					throw new IOException(
+							"Cannot collect shared objects until the ownership receipt is refreshed: "
+									+ path.getFileName(),
+							unusable);
 				}
 			}
 		}
@@ -219,8 +235,10 @@ public final class SharedObjectOwnership {
 	private static void readLease(Path path, Set<String> result) throws IOException {
 		String name = path.getFileName().toString();
 		Matcher lease = LEASE_NAME.matcher(name);
-		if (!lease.matches()) throw new IOException("Shared object ownership root contains an unsupported entry: " + path);
-		if (Files.isSymbolicLink(path)) throw new IOException("Shared object ownership lease is not a regular file: " + path);
+		if (!lease.matches())
+			throw new IOException("Shared object ownership root contains an unsupported entry: " + path);
+		if (Files.isSymbolicLink(path))
+			throw new IOException("Shared object ownership lease is not a regular file: " + path);
 		if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
 			if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return;
 			throw new IOException("Shared object ownership lease is not a regular file: " + path);
@@ -240,7 +258,8 @@ public final class SharedObjectOwnership {
 		for (String line : lines) {
 			String hash = line.strip();
 			if (hash.isEmpty()) continue;
-			if (!HashUtils.isCanonicalSha1(hash)) throw new IOException("Shared object ownership lease is not canonical: " + path);
+			if (!HashUtils.isCanonicalSha1(hash))
+				throw new IOException("Shared object ownership lease is not canonical: " + path);
 			result.add(hash);
 		}
 	}
@@ -269,22 +288,29 @@ public final class SharedObjectOwnership {
 	}
 
 	private static Set<String> readOwner(Path path) throws IOException {
-		if (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || !path.getFileName().toString().endsWith(".json"))
+		if (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
+				|| !path.getFileName().toString().endsWith(".json"))
 			throw new IOException("Shared object ownership root contains an unsupported entry: " + path);
 		StorageJsons.ObjectOwnershipFields fields = ConfigTools.read(path, StorageJsons.ObjectOwnershipFields.class)
 				.orElseThrow(() -> new IOException("Shared object ownership receipt is empty: " + path));
 		String ownerId = requireOwnerId(fields.ownerId);
-		if (fields.ownerPath == null || fields.ownerPath.isBlank()) throw new IOException("Shared object ownership receipt has no owner path: " + path);
-		String receiptId = path.getFileName().toString().substring(0, path.getFileName().toString().length() - ".json".length());
+		if (fields.ownerPath == null || fields.ownerPath.isBlank())
+			throw new IOException("Shared object ownership receipt has no owner path: " + path);
+		String receiptId = path.getFileName()
+				.toString()
+				.substring(0, path.getFileName().toString().length() - ".json".length());
 		String expectedReceiptId = ownerId + "." + requireComponent(fields.component);
-		if (!expectedReceiptId.equals(receiptId) || fields.objectHashes == null) throw new IOException("Shared object ownership identity is invalid: " + path);
+		if (!expectedReceiptId.equals(receiptId) || fields.objectHashes == null)
+			throw new IOException("Shared object ownership identity is invalid: " + path);
 		Set<String> hashes = canonical(Set.copyOf(fields.objectHashes));
-		if (!List.copyOf(hashes).equals(fields.objectHashes)) throw new IOException("Shared object ownership receipt is not canonical: " + path);
+		if (!List.copyOf(hashes).equals(fields.objectHashes))
+			throw new IOException("Shared object ownership receipt is not canonical: " + path);
 		return hashes;
 	}
 
 	private static String requireOwnerId(String ownerId) throws IOException {
-		if (!HashUtils.isCanonicalSha1(ownerId)) throw new IOException("Invalid shared object ownership owner ID: " + ownerId);
+		if (!HashUtils.isCanonicalSha1(ownerId))
+			throw new IOException("Invalid shared object ownership owner ID: " + ownerId);
 		return ownerId;
 	}
 
@@ -293,16 +319,19 @@ public final class SharedObjectOwnership {
 	}
 
 	private static Set<String> canonicalPins(Collection<String> hashes) throws IOException {
-		return ObjectStoreMaintenance.canonicalPins(new HashSet<>(Objects.requireNonNull(hashes, "hashes")), "shared object ownership lease");
+		return ObjectStoreMaintenance.canonicalPins(
+				new HashSet<>(Objects.requireNonNull(hashes, "hashes")), "shared object ownership lease");
 	}
 
 	private static String requireComponent(String component) throws IOException {
-		if (component == null || component.isBlank() || !component.chars().allMatch(value -> value >= 'a' && value <= 'z'))
+		if (component == null || component.isBlank()
+				|| !component.chars().allMatch(value -> value >= 'a' && value <= 'z'))
 			throw new IOException("Invalid shared object ownership component: " + component);
 		return component;
 	}
 
-	private static <T> T withLock(DataRootResolver.Location location, FileLocks.LockedOperation<T> operation) throws IOException {
+	private static <T> T withLock(DataRootResolver.Location location, FileLocks.LockedOperation<T> operation)
+			throws IOException {
 		Path lockPath = location.layout().objectOwnershipLockFile();
 		FileTrees.createManagedDirectory(location.root(), "shared data directory");
 		return FileLocks.withLock(lockPath, LinkOption.NOFOLLOW_LINKS, operation);

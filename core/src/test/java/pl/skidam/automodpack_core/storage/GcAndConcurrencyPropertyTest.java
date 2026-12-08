@@ -81,8 +81,12 @@ class GcAndConcurrencyPropertyTest {
 		Path dataRoot = temporaryDirectory.resolve("gc-data");
 		ClientStorage alpha = TestDataRoot.open(temporaryDirectory.resolve("gc-alpha-game"), dataRoot);
 		ClientStorage beta = TestDataRoot.open(temporaryDirectory.resolve("gc-beta-game"), dataRoot);
-		assertNotEquals(alpha.dataLocation().ownerId(), beta.dataLocation().ownerId(), "the two instances must be distinct owners of one data root");
-		assertEquals(alpha.objectsDirectory(), beta.objectsDirectory(), "the two instances must share one content-addressed store");
+		assertNotEquals(
+				alpha.dataLocation().ownerId(), beta.dataLocation().ownerId(),
+				"the two instances must be distinct owners of one data root");
+		assertEquals(
+				alpha.objectsDirectory(), beta.objectsDirectory(),
+				"the two instances must share one content-addressed store");
 
 		Map<String, byte[]> payloads = payloads(4);
 		assertCollectionActuallyBites(alpha, beta);
@@ -108,37 +112,49 @@ class GcAndConcurrencyPropertyTest {
 	 */
 	@Test
 	void twoLeasesOnOneInstanceNeverClobberEachOther() throws Exception {
-		ClientStorage storage = TestDataRoot.open(temporaryDirectory.resolve("two-lease-game"), temporaryDirectory.resolve("two-lease-data"));
+		ClientStorage storage = TestDataRoot
+				.open(temporaryDirectory.resolve("two-lease-game"), temporaryDirectory.resolve("two-lease-data"));
 		String first = storeObject(storage, "first-in-flight-object");
 		String second = storeObject(storage, "second-in-flight-object");
 
 		try (SharedObjectOwnership.Lease firstLease = ClientObjectStore.acquireLease(storage, Set.of(first));
 				SharedObjectOwnership.Lease secondLease = ClientObjectStore.acquireLease(storage, Set.of(second))) {
-			assertEquals(0, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(), "both leases must survive a collection from their own instance");
+			assertEquals(
+					0, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(),
+					"both leases must survive a collection from their own instance");
 			assertTrue(Files.isRegularFile(storage.objectFile(first), LinkOption.NOFOLLOW_LINKS));
 			assertTrue(Files.isRegularFile(storage.objectFile(second), LinkOption.NOFOLLOW_LINKS));
 
 			firstLease.close();
-			assertEquals(1, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(), "closing one lease reclaims only the object it pinned");
+			assertEquals(
+					1, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(),
+					"closing one lease reclaims only the object it pinned");
 			assertFalse(Files.exists(storage.objectFile(first), LinkOption.NOFOLLOW_LINKS));
-			assertTrue(Files.isRegularFile(storage.objectFile(second), LinkOption.NOFOLLOW_LINKS), "the other lease's pin must never be clobbered");
+			assertTrue(
+					Files.isRegularFile(storage.objectFile(second), LinkOption.NOFOLLOW_LINKS),
+					"the other lease's pin must never be clobbered");
 		}
 
-		assertEquals(1, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(), "after the last lease closes its unreferenced object is reclaimed");
+		assertEquals(
+				1, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(),
+				"after the last lease closes its unreferenced object is reclaimed");
 		assertFalse(Files.exists(storage.objectFile(second), LinkOption.NOFOLLOW_LINKS));
 	}
 
 	/** Growing one lease is additive, so an object held before the growth is still pinned after it. */
 	@Test
 	void aGrowingLeaseKeepsEveryAdditionUntilItCloses() throws Exception {
-		ClientStorage storage = TestDataRoot.open(temporaryDirectory.resolve("grow-lease-game"), temporaryDirectory.resolve("grow-lease-data"));
+		ClientStorage storage = TestDataRoot
+				.open(temporaryDirectory.resolve("grow-lease-game"), temporaryDirectory.resolve("grow-lease-data"));
 		String first = storeObject(storage, "first-growing-object");
 		String second = storeObject(storage, "second-growing-object");
 		String orphan = storeObject(storage, "growing-orphan");
 
 		try (SharedObjectOwnership.Lease lease = ClientObjectStore.acquireLease(storage, Set.of(first))) {
 			lease.add(Set.of(second));
-			assertEquals(1, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(), "only the unleased orphan is collectable");
+			assertEquals(
+					1, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(),
+					"only the unleased orphan is collectable");
 			assertTrue(Files.isRegularFile(storage.objectFile(first), LinkOption.NOFOLLOW_LINKS));
 			assertTrue(Files.isRegularFile(storage.objectFile(second), LinkOption.NOFOLLOW_LINKS));
 			assertFalse(Files.exists(storage.objectFile(orphan), LinkOption.NOFOLLOW_LINKS));
@@ -153,17 +169,24 @@ class GcAndConcurrencyPropertyTest {
 	 */
 	@Test
 	void aSameInstanceCollectionRewriteCannotDropItsOwnLease() throws Exception {
-		ClientStorage storage = TestDataRoot.open(temporaryDirectory.resolve("self-prune-game"), temporaryDirectory.resolve("self-prune-data"));
+		ClientStorage storage = TestDataRoot
+				.open(temporaryDirectory.resolve("self-prune-game"), temporaryDirectory.resolve("self-prune-data"));
 		String leased = storeObject(storage, "in-flight-acquisition");
 		assertFalse(receiptHashes(storage).contains(leased));
 
 		try (SharedObjectOwnership.Lease lease = ClientObjectStore.acquireLease(storage, Set.of(leased))) {
-			assertEquals(0, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(), "a same-instance collection must respect the lease it did not write into its receipt");
-			assertFalse(receiptHashes(storage).contains(leased), "the durable receipt stays a durable-state receipt, never a parking place for in-flight pins");
+			assertEquals(
+					0, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(),
+					"a same-instance collection must respect the lease it did not write into its receipt");
+			assertFalse(
+					receiptHashes(storage).contains(leased),
+					"the durable receipt stays a durable-state receipt, never a parking place for in-flight pins");
 			assertTrue(Files.isRegularFile(storage.objectFile(leased), LinkOption.NOFOLLOW_LINKS));
 		}
 
-		assertEquals(1, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(), "the object is reclaimed as soon as the lease closes");
+		assertEquals(
+				1, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(),
+				"the object is reclaimed as soon as the lease closes");
 		assertFalse(Files.exists(storage.objectFile(leased), LinkOption.NOFOLLOW_LINKS));
 	}
 
@@ -179,13 +202,17 @@ class GcAndConcurrencyPropertyTest {
 		byte[] orphan = "an-object-nobody-pins".getBytes(StandardCharsets.UTF_8);
 		String orphanHash = HashUtils.sha1(orphan);
 		ClientObjectStore.storeObject(alpha, orphanHash, orphan);
-		assertEquals(1, ClientObjectStore.pruneUnreachableObjects(alpha).deletedObjectCount(), "collection must remove an object no receipt and no lease names");
+		assertEquals(
+				1, ClientObjectStore.pruneUnreachableObjects(alpha).deletedObjectCount(),
+				"collection must remove an object no receipt and no lease names");
 
 		byte[] pinned = "an-object-alpha-pins".getBytes(StandardCharsets.UTF_8);
 		String pinnedHash = HashUtils.sha1(pinned);
 		ClientObjectStore.storeObject(alpha, pinnedHash, pinned);
 		SharedObjectOwnership.publish(alpha.dataLocation(), "client", Set.of(pinnedHash));
-		assertEquals(0, ClientObjectStore.pruneUnreachableObjects(beta).deletedObjectCount(), "collection must keep an object another instance's receipt names");
+		assertEquals(
+				0, ClientObjectStore.pruneUnreachableObjects(beta).deletedObjectCount(),
+				"collection must keep an object another instance's receipt names");
 		assertTrue(Files.isRegularFile(alpha.objectFile(pinnedHash), LinkOption.NOFOLLOW_LINKS));
 	}
 
@@ -194,31 +221,43 @@ class GcAndConcurrencyPropertyTest {
 	 * instance's collection keeps a live lease's bytes, a publish inside the lease makes them durable, and only a
 	 * receipt that stops naming them makes them collectable again.
 	 */
-	private static void assertLeaseAndReceiptHandoffKeepsItsBytes(ClientStorage alpha, ClientStorage beta, Map<String, byte[]> payloads) throws Exception {
+	private static void assertLeaseAndReceiptHandoffKeepsItsBytes(
+			ClientStorage alpha,
+			ClientStorage beta,
+			Map<String, byte[]> payloads) throws Exception {
 		List<Map.Entry<String, byte[]>> entries = new ArrayList<>(payloads.entrySet());
 		Map.Entry<String, byte[]> first = entries.get(0);
 		Map.Entry<String, byte[]> second = entries.get(1);
 		ClientObjectStore.storeObject(alpha, first.getKey(), first.getValue());
 
 		try (SharedObjectOwnership.Lease lease = ClientObjectStore.acquireLease(alpha, Set.of(first.getKey()))) {
-			assertTrue(Files.isRegularFile(lease.file(), LinkOption.NOFOLLOW_LINKS), "the lease must be on disk while it pins");
-			assertEquals(0, ClientObjectStore.pruneUnreachableObjects(beta).deletedObjectCount(), "another instance's collection must keep a live lease's bytes");
+			assertTrue(
+					Files.isRegularFile(lease.file(), LinkOption.NOFOLLOW_LINKS),
+					"the lease must be on disk while it pins");
+			assertEquals(
+					0, ClientObjectStore.pruneUnreachableObjects(beta).deletedObjectCount(),
+					"another instance's collection must keep a live lease's bytes");
 			assertTrue(Files.isRegularFile(alpha.objectFile(first.getKey()), LinkOption.NOFOLLOW_LINKS));
 			// Publishing before the lease closes is the handoff that turns an in-flight pin into a durable one.
 			ClientObjectStore.storeObject(alpha, second.getKey(), second.getValue());
 			SharedObjectOwnership.publish(alpha.dataLocation(), "client", Set.of(first.getKey(), second.getKey()));
 		}
 
-		assertEquals(0, ClientObjectStore.pruneUnreachableObjects(beta).deletedObjectCount(), "a closed lease whose bytes a receipt now names must still keep them");
+		assertEquals(
+				0, ClientObjectStore.pruneUnreachableObjects(beta).deletedObjectCount(),
+				"a closed lease whose bytes a receipt now names must still keep them");
 		assertTrue(Files.isRegularFile(alpha.objectFile(first.getKey()), LinkOption.NOFOLLOW_LINKS));
 		assertTrue(Files.isRegularFile(alpha.objectFile(second.getKey()), LinkOption.NOFOLLOW_LINKS));
 		SharedObjectOwnership.publish(alpha.dataLocation(), "client", Set.of());
-		assertEquals(2, ClientObjectStore.pruneUnreachableObjects(beta).deletedObjectCount(), "dropping the durable receipt must make exactly those bytes collectable again");
+		assertEquals(
+				2, ClientObjectStore.pruneUnreachableObjects(beta).deletedObjectCount(),
+				"dropping the durable receipt must make exactly those bytes collectable again");
 		assertFalse(Files.exists(alpha.objectFile(first.getKey()), LinkOption.NOFOLLOW_LINKS));
 		assertFalse(Files.exists(alpha.objectFile(second.getKey()), LinkOption.NOFOLLOW_LINKS));
 	}
 
-	private static void runGcSchedule(long seed, ClientStorage alpha, ClientStorage beta, Map<String, byte[]> payloads) throws Exception {
+	private static void runGcSchedule(long seed, ClientStorage alpha, ClientStorage beta, Map<String, byte[]> payloads)
+			throws Exception {
 		Random random = new Random(seed);
 		ClientStorage[] instances = {alpha, beta};
 		List<LeasePin> leases = new ArrayList<>();
@@ -230,7 +269,9 @@ class GcAndConcurrencyPropertyTest {
 			// Two payloads start present; the schedule's own stores add the rest, keeping the durable write count bounded.
 			List<Map.Entry<String, byte[]>> initial = new ArrayList<>(payloads.entrySet());
 			for (int index = 0; index < 2; index++)
-				ClientObjectStore.storeObject(instances[random.nextInt(instances.length)], initial.get(index).getKey(), initial.get(index).getValue());
+				ClientObjectStore.storeObject(
+						instances[random.nextInt(instances.length)], initial.get(index).getKey(),
+						initial.get(index).getValue());
 
 			int heals = 0;
 			for (int step = 0; step < GC_OPERATIONS; step++) {
@@ -261,8 +302,16 @@ class GcAndConcurrencyPropertyTest {
 	}
 
 	/** A same-size bit flip must be visible to the named tripwire and healed by the next store of those bytes. */
-	private static void healOneBitFlip(Random random, ClientStorage storage, Map<String, byte[]> payloads, long seed, int step) throws IOException {
-		List<Map.Entry<String, byte[]>> present = payloads.entrySet().stream().filter(payload -> Files.isRegularFile(storage.objectFile(payload.getKey()), LinkOption.NOFOLLOW_LINKS)).toList();
+	private static void healOneBitFlip(
+			Random random,
+			ClientStorage storage,
+			Map<String, byte[]> payloads,
+			long seed,
+			int step) throws IOException {
+		List<Map.Entry<String, byte[]>> present = payloads.entrySet()
+				.stream()
+				.filter(payload -> Files.isRegularFile(storage.objectFile(payload.getKey()), LinkOption.NOFOLLOW_LINKS))
+				.toList();
 		if (present.isEmpty()) return;
 		Map.Entry<String, byte[]> payload = present.get(random.nextInt(present.size()));
 		String hash = payload.getKey();
@@ -277,14 +326,21 @@ class GcAndConcurrencyPropertyTest {
 		Files.write(object, flipped);
 		// A later mtime makes the disturbance unambiguous on filesystems with coarse timestamps.
 		Files.setLastModifiedTime(object, FileTime.fromMillis(System.currentTimeMillis() + 5_000L));
-		assertFalse(FileIntegrity.matchesNamed(object, canonical.length, hash, storage.identity().files), () -> "seed " + seed + " step " + step + ": the named tripwire must see a same-size bit flip");
+		assertFalse(
+				FileIntegrity.matchesNamed(object, canonical.length, hash, storage.identity().files),
+				() -> "seed " + seed + " step " + step + ": the named tripwire must see a same-size bit flip");
 
 		ClientObjectStore.storeObject(storage, hash, canonical);
-		assertArrayEquals(canonical, Files.readAllBytes(object), () -> "seed " + seed + " step " + step + ": storing the canonical bytes must heal a bit-flipped object");
-		assertTrue(FileIntegrity.matchesNamed(object, canonical.length, hash, storage.identity().files), () -> "seed " + seed + " step " + step + ": the healed object must pass its named tripwire");
+		assertArrayEquals(
+				canonical, Files.readAllBytes(object), () -> "seed " + seed + " step " + step
+						+ ": storing the canonical bytes must heal a bit-flipped object");
+		assertTrue(
+				FileIntegrity.matchesNamed(object, canonical.length, hash, storage.identity().files),
+				() -> "seed " + seed + " step " + step + ": the healed object must pass its named tripwire");
 	}
 
-	private static LeasePin acquireLease(Random random, ClientStorage storage, Map<String, byte[]> payloads) throws IOException {
+	private static LeasePin acquireLease(Random random, ClientStorage storage, Map<String, byte[]> payloads)
+			throws IOException {
 		List<Map.Entry<String, byte[]>> shuffled = new ArrayList<>(presentPayloads(storage, payloads));
 		for (int index = shuffled.size() - 1; index > 0; index--) {
 			int swap = random.nextInt(index + 1);
@@ -307,7 +363,9 @@ class GcAndConcurrencyPropertyTest {
 		if (leases.isEmpty()) return;
 		LeasePin pin = leases.remove(random.nextInt(leases.size()));
 		pin.lease().close();
-		assertFalse(Files.exists(pin.lease().file(), LinkOption.NOFOLLOW_LINKS), () -> "seed " + seed + " step " + step + ": closing a lease must remove exactly its file");
+		assertFalse(
+				Files.exists(pin.lease().file(), LinkOption.NOFOLLOW_LINKS),
+				() -> "seed " + seed + " step " + step + ": closing a lease must remove exactly its file");
 	}
 
 	private static void publish(Random random, ClientStorage storage, Map<String, byte[]> payloads) throws IOException {
@@ -322,28 +380,44 @@ class GcAndConcurrencyPropertyTest {
 		SharedObjectOwnership.publish(storage.dataLocation(), "client", published);
 	}
 
-	private static void assertNothingPinnedWasUnlinked(long seed, int step, ClientStorage alpha, Map<String, Set<String>> receipts, List<LeasePin> leases) {
+	private static void assertNothingPinnedWasUnlinked(
+			long seed,
+			int step,
+			ClientStorage alpha,
+			Map<String, Set<String>> receipts,
+			List<LeasePin> leases) {
 		Set<String> pinned = new HashSet<>();
 		for (Set<String> receipt : receipts.values()) pinned.addAll(receipt);
 		for (LeasePin pin : leases) {
-			assertTrue(Files.isRegularFile(pin.lease().file(), LinkOption.NOFOLLOW_LINKS), () -> "seed " + seed + " step " + step + ": an open lease file vanished");
+			assertTrue(
+					Files.isRegularFile(pin.lease().file(), LinkOption.NOFOLLOW_LINKS),
+					() -> "seed " + seed + " step " + step + ": an open lease file vanished");
 			pinned.addAll(pin.hashes());
 		}
 		for (String hash : pinned)
-			assertTrue(Files.isRegularFile(alpha.objectFile(hash), LinkOption.NOFOLLOW_LINKS), () -> "seed " + seed + " step " + step + ": collection unlinked still-pinned object " + hash + " of " + pinned);
+			assertTrue(
+					Files.isRegularFile(alpha.objectFile(hash), LinkOption.NOFOLLOW_LINKS), () -> "seed " + seed
+							+ " step " + step + ": collection unlinked still-pinned object " + hash + " of " + pinned);
 	}
 
 	private static Set<String> receiptHashes(ClientStorage storage) throws IOException {
-		Path receipt = storage.dataLocation().layout().objectOwnersDirectory().resolve(storage.dataLocation().ownerId() + ".client.json");
+		Path receipt = storage.dataLocation()
+				.layout()
+				.objectOwnersDirectory()
+				.resolve(storage.dataLocation().ownerId() + ".client.json");
 		if (!Files.isRegularFile(receipt, LinkOption.NOFOLLOW_LINKS)) return Set.of();
-		StorageJsons.ObjectOwnershipFields fields = ConfigTools.read(receipt, StorageJsons.ObjectOwnershipFields.class).orElseThrow();
+		StorageJsons.ObjectOwnershipFields fields = ConfigTools.read(receipt, StorageJsons.ObjectOwnershipFields.class)
+				.orElseThrow();
 		return fields.objectHashes == null ? Set.of() : Set.copyOf(fields.objectHashes);
 	}
 
-	private static List<Map.Entry<String, byte[]>> presentPayloads(ClientStorage storage, Map<String, byte[]> payloads) {
+	private static List<Map.Entry<String, byte[]>> presentPayloads(
+			ClientStorage storage,
+			Map<String, byte[]> payloads) {
 		List<Map.Entry<String, byte[]>> present = new ArrayList<>();
 		for (Map.Entry<String, byte[]> payload : payloads.entrySet())
-			if (Files.isRegularFile(storage.objectFile(payload.getKey()), LinkOption.NOFOLLOW_LINKS)) present.add(payload);
+			if (Files.isRegularFile(storage.objectFile(payload.getKey()), LinkOption.NOFOLLOW_LINKS))
+				present.add(payload);
 		return present.isEmpty() ? new ArrayList<>(payloads.entrySet()) : present;
 	}
 
@@ -377,7 +451,9 @@ class GcAndConcurrencyPropertyTest {
 	@Test
 	void nestedFileLocksNeverOverlapAndKeepTheCriticalSectionExclusive() throws Exception {
 		Path directory = Files.createDirectories(temporaryDirectory.resolve("locks"));
-		List<Path> lockFiles = List.of(directory.resolve("alpha.lock"), directory.resolve("beta.lock"), directory.resolve("gamma.lock"), directory.resolve("global.lock"));
+		List<Path> lockFiles = List.of(
+				directory.resolve("alpha.lock"), directory.resolve("beta.lock"), directory.resolve("gamma.lock"),
+				directory.resolve("global.lock"));
 		int threads = 8;
 		int contendedIterations = 24;
 		int reentrantIterations = 8;
@@ -396,7 +472,9 @@ class GcAndConcurrencyPropertyTest {
 				int workerIndex = worker;
 				futures.add(pool.submit(() -> {
 					try {
-						worker(seed, workerIndex, start, lockFiles, contendedIterations, reentrantIterations, inside, violations, contendedCounter, reentrantCounters);
+						worker(
+								seed, workerIndex, start, lockFiles, contendedIterations, reentrantIterations, inside,
+								violations, contendedCounter, reentrantCounters);
 					} catch (Throwable failure) {
 						failures.add("worker " + workerIndex + " seed " + seed + ": " + failure);
 					}
@@ -415,13 +493,28 @@ class GcAndConcurrencyPropertyTest {
 
 		assertTrue(failures.isEmpty(), () -> "FileLocks failures: " + failures);
 		assertEquals(0, violations.get(), "two threads were inside the same lock file at once");
-		assertEquals(threads * contendedIterations, contendedCounter[0], "the innermost, globally ordered critical section lost an update");
-		assertEquals(threads * reentrantIterations, reentrantCounters[0] + reentrantCounters[1] + reentrantCounters[2], "a same-file re-entrant critical section lost an update");
-		assertTrue(Files.isRegularFile(lockFiles.get(0), LinkOption.NOFOLLOW_LINKS), "the workers must have opened the lock files they locked");
+		assertEquals(
+				threads * contendedIterations, contendedCounter[0],
+				"the innermost, globally ordered critical section lost an update");
+		assertEquals(
+				threads * reentrantIterations, reentrantCounters[0] + reentrantCounters[1] + reentrantCounters[2],
+				"a same-file re-entrant critical section lost an update");
+		assertTrue(
+				Files.isRegularFile(lockFiles.get(0), LinkOption.NOFOLLOW_LINKS),
+				"the workers must have opened the lock files they locked");
 	}
 
-	private static void worker(long seed, int worker, CountDownLatch start, List<Path> lockFiles, int contendedIterations, int reentrantIterations, AtomicIntegerArray inside, AtomicInteger violations,
-			int[] contendedCounter, int[] reentrantCounters) throws Exception {
+	private static void worker(
+			long seed,
+			int worker,
+			CountDownLatch start,
+			List<Path> lockFiles,
+			int contendedIterations,
+			int reentrantIterations,
+			AtomicIntegerArray inside,
+			AtomicInteger violations,
+			int[] contendedCounter,
+			int[] reentrantCounters) throws Exception {
 		Random random = new Random(seed);
 		start.await();
 		for (int iteration = 0; iteration < contendedIterations; iteration++) {
@@ -439,15 +532,25 @@ class GcAndConcurrencyPropertyTest {
 		int sharedIndex = worker % 3;
 		Path shared = lockFiles.get(sharedIndex);
 		for (int iteration = 0; iteration < reentrantIterations; iteration++) {
-			FileLocks.withLock(shared, () -> FileLocks.withLock(shared, LinkOption.NOFOLLOW_LINKS, () -> FileLocks.withLock(shared, () -> FileLocks.withLock(shared, () -> {
-				// Four same-thread acquisitions own one file lock; a fifth channel.lock() here would be the overlap.
-				reentrantCounters[sharedIndex]++;
-				return null;
-			}))));
+			FileLocks.withLock(
+					shared,
+					() -> FileLocks.withLock(
+							shared, LinkOption.NOFOLLOW_LINKS,
+							() -> FileLocks.withLock(shared, () -> FileLocks.withLock(shared, () -> {
+								// Four same-thread acquisitions own one file lock; a fifth channel.lock() here would be the overlap.
+								reentrantCounters[sharedIndex]++;
+								return null;
+							}))));
 		}
 	}
 
-	private static void nested(List<Path> lockFiles, List<Integer> nest, int level, AtomicIntegerArray inside, AtomicInteger violations, int[] contendedCounter) throws IOException {
+	private static void nested(
+			List<Path> lockFiles,
+			List<Integer> nest,
+			int level,
+			AtomicIntegerArray inside,
+			AtomicInteger violations,
+			int[] contendedCounter) throws IOException {
 		int index = nest.get(level);
 		Path lockFile = lockFiles.get(index);
 		FileLocks.LockedOperation<Void> body = () -> {
@@ -507,7 +610,9 @@ class GcAndConcurrencyPropertyTest {
 		}, "linear-cache-reader");
 		reader.start();
 		try {
-			assertTrue(observing.await(10, TimeUnit.SECONDS), "the reader must complete a full pass before the writer starts");
+			assertTrue(
+					observing.await(10, TimeUnit.SECONDS),
+					"the reader must complete a full pass before the writer starts");
 			long baseMillis = System.currentTimeMillis() + 300_000L;
 			int rounds = 50;
 			for (int round = 0; round < rounds; round++) {
@@ -518,10 +623,14 @@ class GcAndConcurrencyPropertyTest {
 
 				long stamp = baseMillis + round * 10_000L;
 				decodeInto(decoder, cacheFile, decodedFile, stamp + 1L);
-				assertEquals(dirtyKey, decoder.read(dirtyKey), () -> "round " + currentRound + ": a flushed dirty put is not in the file the flush encoded");
+				assertEquals(
+						dirtyKey, decoder.read(dirtyKey),
+						() -> "round " + currentRound + ": a flushed dirty put is not in the file the flush encoded");
 				for (int index = 0; index < survivors; index++) {
 					String key = "key-" + index;
-					assertEquals(key, decoder.read(key), () -> "round " + currentRound + ": the encoded file lost surviving key " + key);
+					assertEquals(
+							key, decoder.read(key),
+							() -> "round " + currentRound + ": the encoded file lost surviving key " + key);
 				}
 
 				// The outside instance publishes its own generation, which keeps every surviving key and adds one.
@@ -531,10 +640,14 @@ class GcAndConcurrencyPropertyTest {
 				Files.copy(replacementFile, cacheFile, StandardCopyOption.REPLACE_EXISTING);
 				Files.setLastModifiedTime(cacheFile, FileTime.fromMillis(stamp));
 				cache.reload();
-				assertNotNull(cache.read(externalKey), () -> "round " + currentRound + ": a reload must merge the key the outside generation added");
+				assertNotNull(
+						cache.read(externalKey),
+						() -> "round " + currentRound + ": a reload must merge the key the outside generation added");
 				for (int index = 0; index < survivors; index++) {
 					String key = "key-" + index;
-					assertNotNull(cache.read(key), () -> "round " + currentRound + ": a surviving key vanished during the reload");
+					assertNotNull(
+							cache.read(key),
+							() -> "round " + currentRound + ": a surviving key vanished during the reload");
 				}
 			}
 		} finally {
@@ -548,7 +661,8 @@ class GcAndConcurrencyPropertyTest {
 		assertEquals(0, misses.get(), () -> "a surviving key read as absent during a reload: " + firstMissing.get());
 	}
 
-	private static void decodeInto(StringRecords decoder, Path cacheFile, Path decodedFile, long stampMillis) throws IOException {
+	private static void decodeInto(StringRecords decoder, Path cacheFile, Path decodedFile, long stampMillis)
+			throws IOException {
 		Files.copy(cacheFile, decodedFile, StandardCopyOption.REPLACE_EXISTING);
 		Files.setLastModifiedTime(decodedFile, FileTime.fromMillis(stampMillis));
 		decoder.reload();

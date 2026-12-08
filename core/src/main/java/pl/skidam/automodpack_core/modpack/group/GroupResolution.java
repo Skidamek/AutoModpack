@@ -2,8 +2,13 @@ package pl.skidam.automodpack_core.modpack.group;
 
 import java.util.*;
 
-record GroupResolution(String groupId, GroupSelection.Status status, NavigableSet<GroupSelection.Reason> reasons, NavigableSet<String> relatedGroups) {
-	public GroupResolution(String groupId, GroupSelection.Status status, Collection<GroupSelection.Reason> reasons, Collection<String> relatedGroups) {
+record GroupResolution(
+		String groupId,
+		GroupSelection.Status status,
+		NavigableSet<GroupSelection.Reason> reasons,
+		NavigableSet<String> relatedGroups) {
+	public GroupResolution(String groupId, GroupSelection.Status status, Collection<GroupSelection.Reason> reasons,
+			Collection<String> relatedGroups) {
 		this(groupId, status, immutableReasons(reasons), immutableStrings(relatedGroups));
 	}
 

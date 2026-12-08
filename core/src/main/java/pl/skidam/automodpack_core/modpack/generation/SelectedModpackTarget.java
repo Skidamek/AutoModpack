@@ -48,37 +48,59 @@ public record SelectedModpackTarget(
 		return PackTarget.from(document);
 	}
 
-	public static SelectedModpackTarget prepare(GenerationJsons.HeadDocumentFields fields, ClientSelectionStore store, ClientPlatform platform) {
+	public static SelectedModpackTarget prepare(
+			GenerationJsons.HeadDocumentFields fields,
+			ClientSelectionStore store,
+			ClientPlatform platform) {
 		return prepare(PackDocument.fromFields(fields), store, platform);
 	}
 
-	public static SelectedModpackTarget prepare(PackDocument document, ClientSelectionStore store, ClientPlatform platform) {
+	public static SelectedModpackTarget prepare(
+			PackDocument document,
+			ClientSelectionStore store,
+			ClientPlatform platform) {
 		SelectionIntent existing = store.get(document.manifest().modpackId()).orElse(null);
-		if (existing == null) return prepareResolved(document, null, GroupSelectionResolver.resolveDefault(document.manifest(), platform), platform);
+		if (existing == null)
+			return prepareResolved(
+					document, null, GroupSelectionResolver.resolveDefault(document.manifest(), platform), platform);
 		return prepare(document, existing, existing, platform);
 	}
 
-	public static SelectedModpackTarget prepareDefault(GenerationJsons.HeadDocumentFields fields, ClientPlatform platform) {
+	public static SelectedModpackTarget prepareDefault(
+			GenerationJsons.HeadDocumentFields fields,
+			ClientPlatform platform) {
 		return prepareDefault(PackDocument.fromFields(fields), platform);
 	}
 
 	public static SelectedModpackTarget prepareDefault(PackDocument document, ClientPlatform platform) {
-		return prepareResolved(document, null, GroupSelectionResolver.resolveDefault(document.manifest(), platform), platform);
+		return prepareResolved(
+				document, null, GroupSelectionResolver.resolveDefault(document.manifest(), platform), platform);
 	}
 
-	public static SelectedModpackTarget prepare(GenerationJsons.HeadDocumentFields fields, SelectionIntent expectedPriorIntent, SelectionIntent intent,
+	public static SelectedModpackTarget prepare(
+			GenerationJsons.HeadDocumentFields fields,
+			SelectionIntent expectedPriorIntent,
+			SelectionIntent intent,
 			ClientPlatform platform) {
 		return prepare(PackDocument.fromFields(fields), expectedPriorIntent, intent, platform);
 	}
 
-	public static SelectedModpackTarget prepare(PackDocument document, SelectionIntent expectedPriorIntent, SelectionIntent intent, ClientPlatform platform) {
+	public static SelectedModpackTarget prepare(
+			PackDocument document,
+			SelectionIntent expectedPriorIntent,
+			SelectionIntent intent,
+			ClientPlatform platform) {
 		GroupManifest manifest = document.manifest();
 		ResolvedSelection resolved = GroupSelectionResolver.resolve(manifest, intent, platform);
 		return prepareResolved(document, expectedPriorIntent, resolved, platform);
 	}
 
 	/** Resolves one wire document against the saved desire and applied pointer; no desire keeps the document's own default selection. */
-	public static SelectedModpackTarget resolve(PackDocument document, SelectionIntent desired, SelectionIntent applied, ClientPlatform platform) {
+	public static SelectedModpackTarget resolve(
+			PackDocument document,
+			SelectionIntent desired,
+			SelectionIntent applied,
+			ClientPlatform platform) {
 		return desired == null ? prepareDefault(document, platform) : prepare(document, applied, desired, platform);
 	}
 
@@ -92,7 +114,10 @@ public record SelectedModpackTarget(
 	}
 
 	/** The policy document flattened for one explicit selection, without a wire generation to carry its identity. */
-	public static ModpackJsons.ModpackContentFields compose(GroupManifest manifest, SelectionIntent intent, ClientPlatform platform) {
+	public static ModpackJsons.ModpackContentFields compose(
+			GroupManifest manifest,
+			SelectionIntent intent,
+			ClientPlatform platform) {
 		return SelectedTreeComposer.compose(manifest, GroupSelectionResolver.resolve(manifest, intent, platform));
 	}
 
@@ -101,39 +126,69 @@ public record SelectedModpackTarget(
 		return SelectedTreeComposer.compose(manifest, GroupSelectionResolver.resolveDefault(manifest, platform));
 	}
 
-	public static List<String> bulkToggleTargets(GroupManifest manifest, GroupSelection selection, String categoryId, ClientPlatform platform) {
+	public static List<String> bulkToggleTargets(
+			GroupManifest manifest,
+			GroupSelection selection,
+			String categoryId,
+			ClientPlatform platform) {
 		return GroupSelectionResolver.bulkToggleTargets(manifest, selection, categoryId, platform);
 	}
 
-	public static SelectionUpdate toggleGroup(GroupManifest manifest, SelectionIntent current, String groupId, ClientPlatform platform) {
+	public static SelectionUpdate toggleGroup(
+			GroupManifest manifest,
+			SelectionIntent current,
+			String groupId,
+			ClientPlatform platform) {
 		return view(GroupSelectionResolver.toggleGroup(manifest, current, groupId, platform));
 	}
 
-	public static SelectionUpdate pickInCategory(GroupManifest manifest, SelectionIntent current, String categoryId, String chosenGroupId, ClientPlatform platform) {
+	public static SelectionUpdate pickInCategory(
+			GroupManifest manifest,
+			SelectionIntent current,
+			String categoryId,
+			String chosenGroupId,
+			ClientPlatform platform) {
 		return view(GroupSelectionResolver.pickInCategory(manifest, current, categoryId, chosenGroupId, platform));
 	}
 
-	public static SelectionUpdate setCategoryAll(GroupManifest manifest, SelectionIntent current, String categoryId, boolean selectAll, ClientPlatform platform) {
+	public static SelectionUpdate setCategoryAll(
+			GroupManifest manifest,
+			SelectionIntent current,
+			String categoryId,
+			boolean selectAll,
+			ClientPlatform platform) {
 		return view(GroupSelectionResolver.setCategoryAll(manifest, current, categoryId, selectAll, platform));
 	}
 
-	public static SelectionUpdate withPlatform(GroupManifest manifest, SelectionIntent current, ClientPlatform override, ClientPlatform effectivePlatform) {
+	public static SelectionUpdate withPlatform(
+			GroupManifest manifest,
+			SelectionIntent current,
+			ClientPlatform override,
+			ClientPlatform effectivePlatform) {
 		return view(GroupSelectionResolver.withPlatform(manifest, current, override, effectivePlatform));
 	}
 
 	private static SelectionUpdate view(GroupSelectionResolver.SelectionUpdate update) {
-		return new SelectionUpdate(update.intent(), update.resolution(), update.turnedOff(), update.error(), update.turnedOffByConflict());
+		return new SelectionUpdate(
+				update.intent(), update.resolution(), update.turnedOff(), update.error(), update.turnedOffByConflict());
 	}
 
 	/** One interactive edit: its new intent, the resolved view of that intent, and the groups the edit turned off. */
-	public record SelectionUpdate(SelectionIntent intent, GroupSelection resolution, NavigableSet<String> turnedOff, String error, boolean turnedOffByConflict) {
+	public record SelectionUpdate(
+			SelectionIntent intent,
+			GroupSelection resolution,
+			NavigableSet<String> turnedOff,
+			String error,
+			boolean turnedOffByConflict) {
 		public SelectionUpdate {
 			intent = Objects.requireNonNull(intent, "intent");
-			turnedOff = turnedOff == null ? Collections.emptyNavigableSet() : Collections.unmodifiableNavigableSet(new TreeSet<>(turnedOff));
+			turnedOff = turnedOff == null ? Collections.emptyNavigableSet()
+					: Collections.unmodifiableNavigableSet(new TreeSet<>(turnedOff));
 			error = error == null ? "" : error;
 		}
 
-		public SelectionUpdate(SelectionIntent intent, GroupSelection resolution, NavigableSet<String> turnedOff, String error) {
+		public SelectionUpdate(SelectionIntent intent, GroupSelection resolution, NavigableSet<String> turnedOff,
+				String error) {
 			this(intent, resolution, turnedOff, error, false);
 		}
 
@@ -142,9 +197,14 @@ public record SelectedModpackTarget(
 		}
 	}
 
-	private static SelectedModpackTarget prepareResolved(PackDocument document, SelectionIntent expectedPriorIntent, ResolvedSelection resolved, ClientPlatform platform) {
+	private static SelectedModpackTarget prepareResolved(
+			PackDocument document,
+			SelectionIntent expectedPriorIntent,
+			ResolvedSelection resolved,
+			ClientPlatform platform) {
 		GroupManifest manifest = document.manifest();
-		ModpackJsons.ModpackContentFields flatTarget = SelectedTreeComposer.compose(manifest, resolved, PackTarget.from(document));
+		ModpackJsons.ModpackContentFields flatTarget = SelectedTreeComposer
+				.compose(manifest, resolved, PackTarget.from(document));
 		flatTarget.ownershipLedger = document.ownershipLedger().toFields();
 		return new SelectedModpackTarget(document, expectedPriorIntent, resolved, platform, flatTarget);
 	}

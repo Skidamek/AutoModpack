@@ -83,14 +83,17 @@ public class HolepunchSocket extends Socket {
 				boolean localClose = closed;
 				closed = true;
 				in.feedEnd();
-				if (!localClose) LOGGER.debug("Holepunch transport closed: [{}] {}", failure.kind(), failure.getMessage());
+				if (!localClose)
+					LOGGER.debug("Holepunch transport closed: [{}] {}", failure.kind(), failure.getMessage());
 			}
 		};
 	}
 
 	CompletionStage<Void> commitTransportUpgrade() {
 		HolepunchConnection activeConnection = connection;
-		return activeConnection == null ? CompletableFuture.failedFuture(new IllegalStateException("HolepunchSocket is not connected")) : activeConnection.commitTransportUpgrade();
+		return activeConnection == null
+				? CompletableFuture.failedFuture(new IllegalStateException("HolepunchSocket is not connected"))
+				: activeConnection.commitTransportUpgrade();
 	}
 
 	void enableTlsTrafficCamouflage(boolean client) throws SSLKeyException {
@@ -236,7 +239,8 @@ public class HolepunchSocket extends Socket {
 				if (end && queue.isEmpty()) return -1;
 
 				try {
-					ByteBuffer next = readTimeoutMillis == 0 ? queue.take() : queue.poll(readTimeoutMillis, TimeUnit.MILLISECONDS);
+					ByteBuffer next = readTimeoutMillis == 0 ? queue.take()
+							: queue.poll(readTimeoutMillis, TimeUnit.MILLISECONDS);
 					if (next == null) throw new SocketTimeoutException("Holepunch read timed out");
 					// EOF is re-enqueued so any later read observes it immediately after draining.
 					if (next == EOF) {
@@ -295,14 +299,17 @@ public class HolepunchSocket extends Socket {
 			TlsRecordCamouflage.Pair camouflage = activeConnection.isRaw() ? trafficCamouflage : null;
 			ByteBuffer outbound = data.duplicate();
 			if (camouflage != null && outbound.hasRemaining()) {
-				ByteBuffer encoded = ByteBuffer.allocate(outbound.remaining() + camouflage.outbound().pendingHeaderBytes());
+				ByteBuffer encoded = ByteBuffer
+						.allocate(outbound.remaining() + camouflage.outbound().pendingHeaderBytes());
 				camouflage.outbound().transform(outbound, encoded, true);
 				encoded.flip();
 				outbound = encoded;
 			}
 			try {
 				// A write stalls only when the peer stops draining; surface it inside the protocol's network window.
-				activeConnection.write(outbound).toCompletableFuture().get(NETWORK_TIMEOUT.toSeconds(), TimeUnit.SECONDS);
+				activeConnection.write(outbound)
+						.toCompletableFuture()
+						.get(NETWORK_TIMEOUT.toSeconds(), TimeUnit.SECONDS);
 			} catch (InterruptedException e) {
 				Thread.currentThread().interrupt();
 				throw new IOException("write interrupted", e);

@@ -22,8 +22,10 @@ class DurableFilesTest {
 	@Test
 	void nonAtomicRenameFallbackPublishesTheTemporaryWhole() throws IOException {
 		Path target = Files.writeString(temporaryDirectory.resolve("target.json"), "old", StandardCharsets.UTF_8);
-		Path temporary = Files.writeString(temporaryDirectory.resolve(".target.json.tmp"), "new", StandardCharsets.UTF_8);
-		DurableFiles.replaceWithoutAtomicRename(temporary, target, new AtomicMoveNotSupportedException("source", "target", "simulated reason"));
+		Path temporary = Files
+				.writeString(temporaryDirectory.resolve(".target.json.tmp"), "new", StandardCharsets.UTF_8);
+		DurableFiles.replaceWithoutAtomicRename(
+				temporary, target, new AtomicMoveNotSupportedException("source", "target", "simulated reason"));
 		assertEquals("new", Files.readString(target, StandardCharsets.UTF_8));
 		assertFalse(Files.exists(temporary));
 	}

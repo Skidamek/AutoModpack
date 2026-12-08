@@ -102,15 +102,20 @@ public final class Trust {
 			Path source = JarUtils.getJarPath(Trust.class);
 			URL location = source.toUri().toURL();
 			ClassLoader parent = ClassLoader.getPlatformClassLoader();
-			Class<?> boundary = Class.forName(BOUNDARY, true, new URLClassLoader("AutoModpackTrust", new URL[]{location}, parent));
+			Class<?> boundary = Class
+					.forName(BOUNDARY, true, new URLClassLoader("AutoModpackTrust", new URL[]{location}, parent));
 			MethodHandles.Lookup lookup = MethodHandles.lookup();
 			return new Handle(
 					lookup.findStatic(boundary, "blocks", MethodType.methodType(boolean.class, X509Certificate.class)),
 					lookup.findStatic(boundary, "key", MethodType.methodType(String.class, byte[].class, byte[].class)),
 					lookup.findStatic(boundary, "feed", MethodType.methodType(void.class, Set.class, Set.class)),
 					lookup.findStatic(boundary, "snapshot", MethodType.methodType(void.class, Set.class, Set.class)),
-					lookup.findStatic(boundary, "trustManager", MethodType.methodType(X509ExtendedTrustManager.class, KeyStore.class)),
-					lookup.findStatic(boundary, "crlVerdict", MethodType.methodType(int.class, X509Certificate.class, X509Certificate[].class, X509CRL.class)));
+					lookup.findStatic(
+							boundary, "trustManager",
+							MethodType.methodType(X509ExtendedTrustManager.class, KeyStore.class)),
+					lookup.findStatic(
+							boundary, "crlVerdict", MethodType.methodType(
+									int.class, X509Certificate.class, X509Certificate[].class, X509CRL.class)));
 		} catch (Throwable failure) {
 			throw new IllegalStateException("Cannot build the AutoModpack trust boundary", failure);
 		}
@@ -122,5 +127,11 @@ public final class Trust {
 		return new IllegalStateException("The trust boundary call failed", failure);
 	}
 
-	private record Handle(MethodHandle blocksHandle, MethodHandle keyHandle, MethodHandle feedHandle, MethodHandle snapshotHandle, MethodHandle trustManagerHandle, MethodHandle crlVerdictHandle) {}
+	private record Handle(
+			MethodHandle blocksHandle,
+			MethodHandle keyHandle,
+			MethodHandle feedHandle,
+			MethodHandle snapshotHandle,
+			MethodHandle trustManagerHandle,
+			MethodHandle crlVerdictHandle) {}
 }

@@ -37,11 +37,14 @@ public final class AutoTestBridge {
 		}
 
 		int requestedPort = Integer.getInteger("automodpack.autotest.port", 0);
-		Thread socketThread = new Thread(() -> AutoTestTransport.runSocketServer(Path.of(gameDir), token, requestedPort), "AutoModpackBridgeSocket");
+		Thread socketThread = new Thread(
+				() -> AutoTestTransport.runSocketServer(Path.of(gameDir), token, requestedPort),
+				"AutoModpackBridgeSocket");
 		socketThread.setDaemon(true);
 		socketThread.start();
 
-		Thread fileThread = new Thread(() -> AutoTestTransport.runFileFallback(Path.of(gameDir), token), "AutoModpackBridge");
+		Thread fileThread = new Thread(
+				() -> AutoTestTransport.runFileFallback(Path.of(gameDir), token), "AutoModpackBridge");
 		fileThread.setDaemon(true);
 		fileThread.start();
 

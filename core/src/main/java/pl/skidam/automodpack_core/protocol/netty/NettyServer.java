@@ -85,8 +85,12 @@ public class NettyServer {
 	private static long bandwidthLimit() {
 		ServerConfigJsons.ServerConfigFieldsV3 config = ServerConfigStore.current();
 		long limit = config.bandwidthLimit * 1024L * 1024L / 8L;
-		if (limit < 0) LOGGER.warn("Invalid configured bandwidth limit ({} Mbps). Setting effective limit to 0 (unlimited).", config.bandwidthLimit);
-		else if (limit > 0) LOGGER.info("Setting bandwidth limit to {} Mbps.", config.bandwidthLimit);
+		if (limit < 0)
+			LOGGER.warn(
+					"Invalid configured bandwidth limit ({} Mbps). Setting effective limit to 0 (unlimited).",
+					config.bandwidthLimit);
+		else
+			if (limit > 0) LOGGER.info("Setting bandwidth limit to {} Mbps.", config.bandwidthLimit);
 		return Math.max(0, limit);
 	}
 
@@ -140,7 +144,8 @@ public class NettyServer {
 		static final CachedDocuments EMPTY = new CachedDocuments(null, null);
 
 		static CachedDocuments load(GenerationHosting hosting) {
-			return new CachedDocuments(read(hosting, GenerationHosting.HEAD_DOCUMENT_KEY), read(hosting, GenerationHosting.JOURNAL_KEY));
+			return new CachedDocuments(
+					read(hosting, GenerationHosting.HEAD_DOCUMENT_KEY), read(hosting, GenerationHosting.JOURNAL_KEY));
 		}
 
 		/**
@@ -153,12 +158,15 @@ public class NettyServer {
 			try {
 				return CachedDocument.read(object.get().file());
 			} catch (IOException | RuntimeException failed) {
-				throw new IllegalStateException("Cannot cache the hosted " + key + " document " + object.get().file(), failed);
+				throw new IllegalStateException(
+						"Cannot cache the hosted " + key + " document " + object.get().file(), failed);
 			}
 		}
 
 		CachedDocument get(String key) {
-			return GenerationHosting.HEAD_DOCUMENT_KEY.equals(key) ? head : GenerationHosting.JOURNAL_KEY.equals(key) ? journal : null;
+			return GenerationHosting.HEAD_DOCUMENT_KEY.equals(key) ? head
+					: GenerationHosting.JOURNAL_KEY.equals(key) ? journal
+					: null;
 		}
 	}
 
@@ -170,9 +178,10 @@ public class NettyServer {
 	/** The request-serving lookup: validated and sized at the hosting swap, so the event loop touches no filesystem. */
 	public Optional<GenerationHosting.HostedObject> hosted(String requestKey) {
 		if (requestKey == null) return Optional.empty();
-		String key = requestKey.equals(GenerationHosting.HEAD_DOCUMENT_KEY) || requestKey.equals(GenerationHosting.JOURNAL_KEY)
-				? requestKey
-				: HashUtils.isSha1(requestKey) ? HashUtils.normalizeSha1(requestKey) : null;
+		String key = requestKey.equals(GenerationHosting.HEAD_DOCUMENT_KEY)
+				|| requestKey.equals(GenerationHosting.JOURNAL_KEY) ? requestKey
+				: HashUtils.isSha1(requestKey) ? HashUtils.normalizeSha1(requestKey)
+				: null;
 		return key == null ? Optional.empty() : hosting.hosted(key);
 	}
 
@@ -188,7 +197,8 @@ public class NettyServer {
 		getPath(GenerationHosting.HEAD_DOCUMENT_KEY).ifPresent(head -> {
 			GenerationJsons.HeadDocumentFields document = ModpackContentTools.readHeadDocument(head);
 			if (document != null && document.policy.groups != null)
-				document.policy.groups.forEach((group, fields) -> fields.files.forEach((path, file) -> names.put(file.sha1, path)));
+				document.policy.groups
+						.forEach((group, fields) -> fields.files.forEach((path, file) -> names.put(file.sha1, path)));
 		});
 		long throughput = trafficHandler == null ? -1 : trafficHandler.trafficCounter().lastWriteThroughput();
 		if (throughput >= 0) activityTracker.writeThroughput(throughput);
@@ -203,7 +213,8 @@ public class NettyServer {
 	public EndpointOwner endpointOwner() {
 		ServerConfigJsons.ServerConfigFieldsV3 config = ServerConfigStore.current();
 		if (!config.modpackHost) return EndpointOwner.EXTERNAL;
-		return config.connectionMode == ModpackConnectionMode.HTTP && config.bindPort == -1 ? EndpointOwner.EXTERNAL : EndpointOwner.BUILT_IN;
+		return config.connectionMode == ModpackConnectionMode.HTTP && config.bindPort == -1 ? EndpointOwner.EXTERNAL
+				: EndpointOwner.BUILT_IN;
 	}
 
 	public synchronized Optional<ChannelFuture> start() {
@@ -232,7 +243,8 @@ public class NettyServer {
 
 		ModpackConnectionMode connectionMode = config.connectionMode;
 		if (config.disableInternalTLS)
-			LOGGER.info("Internal TLS termination is disabled; the listener serves plaintext and expects TLS to be terminated in front of it");
+			LOGGER.info(
+					"Internal TLS termination is disabled; the listener serves plaintext and expects TLS to be terminated in front of it");
 
 		try {
 			startReaders();
@@ -254,7 +266,8 @@ public class NettyServer {
 				if (sslCtx != null) ServerHolepunchBridge.register(this, true);
 			}
 			logAdvertisedEndpoint(connectionMode);
-			if (certificateFingerprint != null) LOGGER.info("AutoModpack host certificate fingerprint: {}", certificateFingerprint);
+			if (certificateFingerprint != null)
+				LOGGER.info("AutoModpack host certificate fingerprint: {}", certificateFingerprint);
 			return started;
 		} catch (Exception e) {
 			LOGGER.error("Failed to start modpack hosting", e);
@@ -267,7 +280,8 @@ public class NettyServer {
 		ServerConfigJsons.ServerConfigFieldsV3 config = ServerConfigStore.current();
 		String address = config.bindAddress;
 		int port = config.bindPort;
-		InetSocketAddress bindAddress = address == null || address.isBlank() ? new InetSocketAddress(port) : new InetSocketAddress(address, port);
+		InetSocketAddress bindAddress = address == null || address.isBlank() ? new InetSocketAddress(port)
+				: new InetSocketAddress(address, port);
 
 		LOGGER.info("Starting modpack host server on {}", bindAddress);
 
@@ -282,33 +296,48 @@ public class NettyServer {
 
 		startEventLoopTraffic();
 
-		serverChannel = new ServerBootstrap().channel(socketChannelClass).childOption(ChannelOption.TCP_NODELAY, true)
+		serverChannel = new ServerBootstrap().channel(socketChannelClass)
+				.childOption(ChannelOption.TCP_NODELAY, true)
 				.childHandler(new ChannelInitializer<SocketChannel>() {
 					@Override
 					protected void initChannel(SocketChannel ch) {
 						// A PROXY header claims a source address that feeds secret validation, so only an opted-in listener consumes it.
-						if (ServerConfigStore.current().acceptProxyProtocol) ch.pipeline().addLast("proxy-protocol", new ProxyProtocolHandler());
+						if (ServerConfigStore.current().acceptProxyProtocol)
+							ch.pipeline().addLast("proxy-protocol", new ProxyProtocolHandler());
 						// Silent connections are reaped far past the keep-alive window; a streamed body completes writes inside it.
-						ch.pipeline().addLast(IdleStateHandler.class.getSimpleName(), new IdleStateHandler(0, 0, NetUtils.HTTP_IDLE_REAP_SECONDS));
+						ch.pipeline()
+								.addLast(
+										IdleStateHandler.class.getSimpleName(),
+										new IdleStateHandler(0, 0, NetUtils.HTTP_IDLE_REAP_SECONDS));
 						ch.pipeline().addLast("traffic-shaper", NettyServer.this.trafficHandler());
 						if (connectionMode == ModpackConnectionMode.MAGIC) {
-							ch.pipeline().addLast(Environment.MOD_ID + "-magic-gate", new AmmhGateHandler(NettyServer.this, false));
+							ch.pipeline()
+									.addLast(
+											Environment.MOD_ID + "-magic-gate",
+											new AmmhGateHandler(NettyServer.this, false));
 							return;
 						}
 						installContractHandlers(ch.pipeline(), false);
 					}
-				}).group(eventLoopGroup).localAddress(bindAddress).bind().syncUninterruptibly();
+				})
+				.group(eventLoopGroup)
+				.localAddress(bindAddress)
+				.bind()
+				.syncUninterruptibly();
 		return Optional.of(serverChannel);
 	}
 
 	/** What clients will dial, so a report shows the advertised route without reproducing the login. */
 	private void logAdvertisedEndpoint(ModpackConnectionMode mode) {
 		ServerConfigJsons.ServerConfigFieldsV3 config = ServerConfigStore.current();
-		String host = config.advertisedEndpointHost == null || config.advertisedEndpointHost.isBlank() ? "<joined host>" : config.advertisedEndpointHost;
-		String port = config.advertisedEndpointPort == -1 ? "<joined port>" : Integer.toString(config.advertisedEndpointPort);
+		String host = config.advertisedEndpointHost == null || config.advertisedEndpointHost.isBlank() ? "<joined host>"
+				: config.advertisedEndpointHost;
+		String port = config.advertisedEndpointPort == -1 ? "<joined port>"
+				: Integer.toString(config.advertisedEndpointPort);
 		LOGGER.info("Modpack endpoint advertised to clients: {}:{} (mode {})", host, port, mode);
 		if (mode != ModpackConnectionMode.HOLEPUNCH && config.bindPort != -1 && config.advertisedEndpointPort == -1) {
-			LOGGER.warn("bind-port is {} but advertised-endpoint-port is -1: clients will use the port they joined on. Set advertised-endpoint-port if the modpack port is not the join port.",
+			LOGGER.warn(
+					"bind-port is {} but advertised-endpoint-port is -1: clients will use the port they joined on. Set advertised-endpoint-port if the modpack port is not the join port.",
 					config.bindPort);
 		}
 	}
@@ -316,7 +345,10 @@ public class NettyServer {
 	/** TLS (when internal termination is on) and the URL contract, appended after whatever wire-side stack is present. */
 	public void installContractHandlers(ChannelPipeline pipeline, boolean advertiseOnly) {
 		// The watermark bounds queued chunks and overlaps compression with the wire, for every hosting shape.
-		pipeline.channel().config().setWriteBufferWaterMark(new WriteBufferWaterMark(NetUtils.WRITE_BUFFER_LOW_WATER, NetUtils.WRITE_BUFFER_HIGH_WATER));
+		pipeline.channel()
+				.config()
+				.setWriteBufferWaterMark(
+						new WriteBufferWaterMark(NetUtils.WRITE_BUFFER_LOW_WATER, NetUtils.WRITE_BUFFER_HIGH_WATER));
 		if (sslCtx != null) pipeline.addLast("tls", sslCtx.newHandler(pipeline.channel().alloc()));
 		else LOGGER.debug("TLS termination handled externally: {}", pipeline.channel().remoteAddress());
 		pipeline.addLast(Environment.MOD_ID, new HttpContractHandler(this, diskReads, advertiseOnly));
@@ -327,7 +359,8 @@ public class NettyServer {
 		certificateFingerprint = null;
 
 		if (ServerConfigStore.current().disableInternalTLS) {
-			LOGGER.warn("Internal TLS termination is disabled. Clients still use TLS; traffic must be decrypted before it reaches AutoModpack.");
+			LOGGER.warn(
+					"Internal TLS termination is disabled. Clients still use TLS; traffic must be decrypted before it reaches AutoModpack.");
 			return;
 		}
 
@@ -343,8 +376,12 @@ public class NettyServer {
 		X509Certificate cert = NetUtils.loadCertificate(certFile);
 		if (cert == null) throw new IllegalStateException("Server certificate couldn't be loaded");
 
-		sslCtx = SslContextBuilder.forServer(certFile.toFile(), privateKeyFile.toFile()).sslProvider(SslProvider.JDK).protocols(NetUtils.TLS_PROTOCOL)
-				.ciphers(NetUtils.TLS_CIPHERS).sessionTimeout(1800).build();
+		sslCtx = SslContextBuilder.forServer(certFile.toFile(), privateKeyFile.toFile())
+				.sslProvider(SslProvider.JDK)
+				.protocols(NetUtils.TLS_PROTOCOL)
+				.ciphers(NetUtils.TLS_CIPHERS)
+				.sessionTimeout(1800)
+				.build();
 		certificateFingerprint = NetUtils.getFingerprint(cert);
 	}
 
@@ -356,8 +393,13 @@ public class NettyServer {
 		} catch (UnsupportedOperationException | IOException e) {
 			return;
 		}
-		if (permissions.stream().anyMatch(permission -> permission.name().startsWith("GROUP_") || permission.name().startsWith("OTHERS_")))
-			LOGGER.warn("{} is readable by group or others; chmod 600 so only the server user can read the private key", privateKeyFile);
+		if (permissions.stream()
+				.anyMatch(
+						permission -> permission.name().startsWith("GROUP_")
+								|| permission.name().startsWith("OTHERS_")))
+			LOGGER.warn(
+					"{} is readable by group or others; chmod 600 so only the server user can read the private key",
+					privateKeyFile);
 	}
 
 	public boolean isSharedMagicEnabled() {

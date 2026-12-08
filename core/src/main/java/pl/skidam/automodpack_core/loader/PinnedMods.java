@@ -49,7 +49,9 @@ public final class PinnedMods {
 	}
 
 	/** Union of ids from live jars that match a listed pin. Projection jars intersecting this set are not loaded. */
-	public static Set<String> protectedIds(Collection<String> listed, Collection<? extends Collection<String>> liveJarIds) {
+	public static Set<String> protectedIds(
+			Collection<String> listed,
+			Collection<? extends Collection<String>> liveJarIds) {
 		Set<String> pinned = index(listed);
 		if (pinned.isEmpty() || liveJarIds == null || liveJarIds.isEmpty()) return Set.of();
 		Set<String> protectedIds = new TreeSet<>();

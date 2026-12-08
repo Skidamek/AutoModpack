@@ -30,7 +30,8 @@ class WireJsonsTest {
 		assertEquals(ModpackConnectionMode.HOLEPUNCH, route.mode);
 		assertNull(route.host);
 		assertNull(route.port);
-		WireJsons.ConnectDataFields data = new WireJsons.ConnectDataFields("5.0.0-rc.8", "1.21.1", Set.of("fabric"), true, false, route, new Secrets.Secret("tok", 1234L));
+		WireJsons.ConnectDataFields data = new WireJsons.ConnectDataFields(
+				"5.0.0-rc.8", "1.21.1", Set.of("fabric"), true, false, route, new Secrets.Secret("tok", 1234L));
 		WireJsons.ConnectDataFields parsed = WireJsons.ConnectDataFields.fromJson(data.toJson());
 		assertEquals(WireJsons.WIRE_CONTRACT_VERSION, parsed.v);
 		assertEquals("5.0.0-rc.8", parsed.amVersion);
@@ -44,8 +45,12 @@ class WireJsonsTest {
 
 	@Test
 	void unknownModeOrAbsenceFailsStrictParsing() {
-		assertThrows(ConfigTools.ConfigParseException.class, () -> WireJsons.ConnectDataFields.fromJson("{\"v\":1,\"route\":{\"mode\":\"BOGUS\"}}"));
-		assertThrows(ConfigTools.ConfigParseException.class, () -> WireJsons.AdvertiseFields.fromJson("{\"v\":1,\"absence\":\"BOGUS\"}"));
+		assertThrows(
+				ConfigTools.ConfigParseException.class,
+				() -> WireJsons.ConnectDataFields.fromJson("{\"v\":1,\"route\":{\"mode\":\"BOGUS\"}}"));
+		assertThrows(
+				ConfigTools.ConfigParseException.class,
+				() -> WireJsons.AdvertiseFields.fromJson("{\"v\":1,\"absence\":\"BOGUS\"}"));
 	}
 
 	@Test

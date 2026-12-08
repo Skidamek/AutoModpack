@@ -36,8 +36,14 @@ public final class SelfUpdateSwap {
 	private static final Logger LOGGER = LogManager.getLogger(SelfUpdateSwap.class);
 	private SelfUpdateSwap() {}
 
-	public static void commit(Path gameDirectory, DataRootResolver.Location dataLocation, String currentPath, String targetPath, String targetSha1, long targetSize, String currentSha1)
-			throws IOException {
+	public static void commit(
+			Path gameDirectory,
+			DataRootResolver.Location dataLocation,
+			String currentPath,
+			String targetPath,
+			String targetSha1,
+			long targetSize,
+			String currentSha1) throws IOException {
 		StorageJsons.SelfUpdateFields swap = validated(currentPath, targetPath, targetSha1, targetSize, currentSha1);
 		record(gameDirectory).write(swap);
 		// Strict on purpose, and deliberately not recover's aside-and-continue: a swap failing moments after it was
@@ -48,9 +54,7 @@ public final class SelfUpdateSwap {
 	}
 
 	public enum Recovery {
-		COMPLETE,
-		BUSY,
-		RETIRE_LOCKED
+		COMPLETE, BUSY, RETIRE_LOCKED
 	}
 	@FunctionalInterface
 	interface Retire {
@@ -65,12 +69,14 @@ public final class SelfUpdateSwap {
 		return recover(gameDirectory, dataLocation, SelfUpdateSwap::retireSupersededJar);
 	}
 
-	static Recovery recover(Path gameDirectory, DataRootResolver.Location dataLocation, Retire retire) throws IOException {
+	static Recovery recover(Path gameDirectory, DataRootResolver.Location dataLocation, Retire retire)
+			throws IOException {
 		Path recordFile = gameDirectory.resolve(SELF_UPDATE_FILE).normalize();
 		if (!Files.exists(recordFile, LinkOption.NOFOLLOW_LINKS)) return Recovery.COMPLETE;
 		Path lockFile = gameDirectory.resolve(SELF_UPDATE_LOCK_FILE).normalize();
 		Files.createDirectories(lockFile.getParent());
-		try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+		try (FileChannel channel = FileChannel
+				.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
 			FileLock lock;
 			try {
 				lock = channel.tryLock();
@@ -85,7 +91,9 @@ public final class SelfUpdateSwap {
 					installTarget(gameDirectory, dataLocation, swap);
 				} catch (IOException | RuntimeException e) {
 					DurableFiles.setAside(recordFile, "Pending self-update record", e);
-					LOGGER.error("The pending self-update of {} could not be applied, so AutoModpack stays on its current jar; re-run the update to retry", swap.targetPath, e);
+					LOGGER.error(
+							"The pending self-update of {} could not be applied, so AutoModpack stays on its current jar; re-run the update to retry",
+							swap.targetPath, e);
 					return Recovery.COMPLETE;
 				}
 				try {
@@ -102,24 +110,35 @@ public final class SelfUpdateSwap {
 
 	/** The pending swap record: regenerable only by re-planning, so unusable bytes are set aside and the boot carries on. */
 	private static Durable.Rebuildable<StorageJsons.SelfUpdateFields> record(Path gameDirectory) {
-		return Durable.rebuildable(gameDirectory.resolve(SELF_UPDATE_FILE).normalize(), StorageJsons.SelfUpdateFields.class, "Pending self-update record", fields -> {
-			try {
-				return validated(fields.currentPath, fields.targetPath, fields.targetSha1, fields.targetSize, fields.currentSha1);
-			} catch (IOException e) {
-				throw new IllegalArgumentException("Pending self-update record is invalid", e);
-			}
-		}, Durable.Options.defaults().withLockPath(gameDirectory.resolve(SELF_UPDATE_LOCK_FILE).normalize()));
+		return Durable.rebuildable(
+				gameDirectory.resolve(SELF_UPDATE_FILE).normalize(), StorageJsons.SelfUpdateFields.class,
+				"Pending self-update record", fields -> {
+					try {
+						return validated(
+								fields.currentPath, fields.targetPath, fields.targetSha1, fields.targetSize,
+								fields.currentSha1);
+					} catch (IOException e) {
+						throw new IllegalArgumentException("Pending self-update record is invalid", e);
+					}
+				}, Durable.Options.defaults().withLockPath(gameDirectory.resolve(SELF_UPDATE_LOCK_FILE).normalize()));
 	}
 
-	private static void installTarget(Path gameDirectory, DataRootResolver.Location dataLocation, StorageJsons.SelfUpdateFields swap) throws IOException {
+	private static void installTarget(
+			Path gameDirectory,
+			DataRootResolver.Location dataLocation,
+			StorageJsons.SelfUpdateFields swap) throws IOException {
 		Path target = LogicalPath.resolve(gameDirectory, swap.targetPath);
 		if (FileIntegrity.matches(target, swap.targetSize, swap.targetSha1)) return;
-		if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Self-update target changed after planning: " + target);
+		if (Files.exists(target, LinkOption.NOFOLLOW_LINKS))
+			throw new IOException("Self-update target changed after planning: " + target);
 		Path source = dataLocation.layout().objectFile(swap.targetSha1);
-		if (!FileIntegrity.matches(source, swap.targetSize, swap.targetSha1)) throw new IOException("Self-update CAS object is missing or corrupt: " + source);
+		if (!FileIntegrity.matches(source, swap.targetSize, swap.targetSha1))
+			throw new IOException("Self-update CAS object is missing or corrupt: " + source);
 		Files.createDirectories(target.getParent());
-		VerifiedFileTransfer.publish(VerifiedFileTransfer.Request.of(source, target, swap.targetSize, swap.targetSha1, VerifiedFileTransfer.How.COPY,
-				VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.MUTABLE));
+		VerifiedFileTransfer.publish(
+				VerifiedFileTransfer.Request.of(
+						source, target, swap.targetSize, swap.targetSha1, VerifiedFileTransfer.How.COPY,
+						VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.MUTABLE));
 	}
 
 	private static void retireSupersededJar(Path gameDirectory, StorageJsons.SelfUpdateFields swap) throws IOException {
@@ -127,12 +146,18 @@ public final class SelfUpdateSwap {
 		Path current = LogicalPath.resolve(gameDirectory, swap.currentPath);
 		if (!Files.exists(current, LinkOption.NOFOLLOW_LINKS)) return;
 		String liveHash = FileIntegrity.identityHash(current, null);
-		if (liveHash == null || !liveHash.equalsIgnoreCase(swap.currentSha1)) throw new IOException("Superseded AutoModpack jar changed after planning: " + current);
+		if (liveHash == null || !liveHash.equalsIgnoreCase(swap.currentSha1))
+			throw new IOException("Superseded AutoModpack jar changed after planning: " + current);
 		Files.delete(current);
 		FileTrees.pruneEmptyAncestors(current, gameDirectory);
 	}
 
-	private static StorageJsons.SelfUpdateFields validated(String currentPath, String targetPath, String targetSha1, long targetSize, String currentSha1) throws IOException {
+	private static StorageJsons.SelfUpdateFields validated(
+			String currentPath,
+			String targetPath,
+			String targetSha1,
+			long targetSize,
+			String currentSha1) throws IOException {
 		StorageJsons.SelfUpdateFields record = new StorageJsons.SelfUpdateFields();
 		record.currentPath = requireModsJar(currentPath, "current");
 		record.targetPath = requireModsJar(targetPath, "target");
@@ -153,7 +178,9 @@ public final class SelfUpdateSwap {
 			throw new IOException("Invalid self-update " + role + " path: " + path, e);
 		}
 		Path relative = Path.of(normalized);
-		if (relative.getNameCount() != 2 || !relative.getName(0).toString().equalsIgnoreCase(ModpackPathPolicy.MODS_ROOT) || !JarUtils.hasJarExtension(relative))
+		if (relative.getNameCount() != 2
+				|| !relative.getName(0).toString().equalsIgnoreCase(ModpackPathPolicy.MODS_ROOT)
+				|| !JarUtils.hasJarExtension(relative))
 			throw new IOException("Self-update " + role + " must be a direct jar child of the mods directory: " + path);
 		return normalized;
 	}

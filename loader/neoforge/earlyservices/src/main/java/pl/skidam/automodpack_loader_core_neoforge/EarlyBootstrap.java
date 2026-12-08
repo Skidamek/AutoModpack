@@ -18,7 +18,9 @@ public class EarlyBootstrap implements EarlyBootstrapper {
 	public void bootstrap(ProgramArgs arguments) {
 		// FML materialized its EarlyBootstrapper list before this call, so hosted ones run here with the same ProgramArgs object it passes to natives.
 		// Its graphics pass is still ahead and finds the hosted GraphicsBootstrappers itself, so they are not replayed.
-		EarlyServiceBootstrapper.run(jars -> EarlyModLocator.invokeHosted(jars, EarlyModLocator.host(jars), EarlyServiceLayer.EARLY_BOOTSTRAPPER_SERVICE, EarlyBootstrapper.class,
-				hosted -> hosted.bootstrap(arguments)));
+		EarlyServiceBootstrapper.run(
+				jars -> EarlyModLocator.invokeHosted(
+						jars, EarlyModLocator.host(jars), EarlyServiceLayer.EARLY_BOOTSTRAPPER_SERVICE,
+						EarlyBootstrapper.class, hosted -> hosted.bootstrap(arguments)));
 	}
 }

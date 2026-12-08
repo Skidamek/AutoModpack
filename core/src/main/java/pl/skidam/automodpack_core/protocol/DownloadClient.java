@@ -64,25 +64,29 @@ public class DownloadClient implements PackTransport, HostTiles {
 	private final AtomicBoolean rangeIgnoredHost = new AtomicBoolean();
 	private final LanePool lanes;
 
-	private DownloadClient(ConnectionJsons.ConnectionInfo connectionInfo, String secret, Function<X509Certificate, CompletableFuture<Boolean>> trustCallback, HolepunchRoute route) {
+	private DownloadClient(ConnectionJsons.ConnectionInfo connectionInfo, String secret,
+			Function<X509Certificate, CompletableFuture<Boolean>> trustCallback, HolepunchRoute route) {
 		this.endpointHost = route.handshakeHost();
 		LaneConnector connector = new LaneConnector(connectionInfo, trustCallback, route);
-		this.lanes = new LanePool(this, connector, secret, AddressHelpers.formatAddress(AddressHelpers.format(route.handshakeHost(), route.handshakePort())));
+		this.lanes = new LanePool(
+				this, connector, secret,
+				AddressHelpers.formatAddress(AddressHelpers.format(route.handshakeHost(), route.handshakePort())));
 		// A revocation the session learns after the handshake is final: the live lanes stop with it.
 		connector.sessionTrust().onRevoked(this::abortTransfers);
 	}
 
-	public static CompletableFuture<DownloadClient> createAsync(ConnectionJsons.ConnectionInfo connectionInfo, String secret,
+	public static CompletableFuture<DownloadClient> createAsync(
+			ConnectionJsons.ConnectionInfo connectionInfo,
+			String secret,
 			Function<X509Certificate, CompletableFuture<Boolean>> trustCallback) {
 		if (connectionInfo == null || !connectionInfo.isComplete())
-			return CompletableFuture.failedFuture(new IllegalArgumentException("Connection origin or endpoint is missing"));
+			return CompletableFuture
+					.failedFuture(new IllegalArgumentException("Connection origin or endpoint is missing"));
 
 		return LaneConnector.resolveRouteAsync(connectionInfo).thenCompose(route -> {
 			DownloadClient client = new DownloadClient(connectionInfo, secret, trustCallback, route);
 			return client.lanes.withSlot(0, 0, CompletableFuture::completedFuture).thenApply(ignored -> client);
-		}).whenComplete((client, error) -> {
-			if (error != null && client != null) client.close();
-		});
+		}).whenComplete((client, error) -> { if (error != null && client != null) client.close(); });
 	}
 
 	/**
@@ -90,9 +94,14 @@ public class DownloadClient implements PackTransport, HostTiles {
 	 * every tile is present; the caller concatenates and hashes. Resume is the directory listing.
 	 */
 	@Override
-	public CompletableFuture<Path> downloadObject(byte[] sha1Hex, Path destination, long fileSize, IntConsumer progress) {
+	public CompletableFuture<Path> downloadObject(
+			byte[] sha1Hex,
+			Path destination,
+			long fileSize,
+			IntConsumer progress) {
 		try {
-			if (fileSize == 0 || PartialResume.complete(destination, fileSize)) return CompletableFuture.completedFuture(destination);
+			if (fileSize == 0 || PartialResume.complete(destination, fileSize))
+				return CompletableFuture.completedFuture(destination);
 			return new ObjectTransfer(sha1Hex, destination, fileSize, progress, lanes, lanes::epoch, this).start();
 		} catch (IOException e) {
 			return CompletableFuture.failedFuture(e);
@@ -101,21 +110,40 @@ public class DownloadClient implements PackTransport, HostTiles {
 
 	/** The waiting-track fetch: one identity whole-object take with no negotiation and no resume, aborted past maxBytes. */
 	@Override
-	public CompletableFuture<Path> downloadSmallObject(byte[] sha1Hex, Path destination, long maxBytes, OutputStream tap) {
-		return lanes.withSlot(0, WIRE_CHUNK_BYTES, connection -> connection.sendDownloadFile(sha1Hex, ObjectTake.wholeObject(destination, tap, maxBytes)));
+	public CompletableFuture<Path> downloadSmallObject(
+			byte[] sha1Hex,
+			Path destination,
+			long maxBytes,
+			OutputStream tap) {
+		return lanes.withSlot(
+				0, WIRE_CHUNK_BYTES,
+				connection -> connection.sendDownloadFile(sha1Hex, ObjectTake.wholeObject(destination, tap, maxBytes)));
 	}
 
 	@Override
-	public CompletableFuture<Path> downloadTile(byte[] sha1Hex, Path sliceDirectory, long fileSize, long tileStart, IntConsumer progress) {
+	public CompletableFuture<Path> downloadTile(
+			byte[] sha1Hex,
+			Path sliceDirectory,
+			long fileSize,
+			long tileStart,
+			IntConsumer progress) {
 		long length = PartialResume.sliceLength(tileStart, fileSize);
 		if (length <= 0) return CompletableFuture.completedFuture(sliceDirectory);
-		if (!Files.isDirectory(sliceDirectory)) return CompletableFuture.failedFuture(new IOException("The object finished before the host tile could be taken"));
+		if (!Files.isDirectory(sliceDirectory))
+			return CompletableFuture
+					.failedFuture(new IOException("The object finished before the host tile could be taken"));
 		// The probe writes the same object bytes at the tile's absolute offset as every other lane, so taking a tile a
 		// transfer is filling races only on identical bytes, and the commit marker decides who claims it.
 		Path data = PartialResume.dataFile(sliceDirectory);
 		// The take is never cancelled by the caller: it is a measurement, and it finishes on its own or fails on its own. It
 		// never recreates a staging directory the promotion already removed.
-		return lanes.withSlot(0, length, connection -> connection.sendDownloadFile(sha1Hex, ObjectTake.rangedSlice(data, progress, tileStart, tileStart + length - 1, fileSize, tileStart)))
+		return lanes
+				.withSlot(
+						0, length,
+						connection -> connection.sendDownloadFile(
+								sha1Hex,
+								ObjectTake.rangedSlice(
+										data, progress, tileStart, tileStart + length - 1, fileSize, tileStart)))
 				.thenApply(directory -> {
 					try {
 						PartialResume.commit(sliceDirectory, tileStart, fileSize);
@@ -128,14 +156,26 @@ public class DownloadClient implements PackTransport, HostTiles {
 
 	/** Document fetch (reserved keys) under the conditional, null for unconditional: a matching validator answers 304 and {@code destination} is not written. */
 	@Override
-	public CompletableFuture<DocumentFetch> downloadDocument(byte[] key, Path destination, DocumentConditional conditional, IntConsumer chunkCallback) {
-		return lanes.withSlot(0, WIRE_CHUNK_BYTES, connection -> connection.sendDownloadDocument(key, destination, conditional, chunkCallback, null));
+	public CompletableFuture<DocumentFetch> downloadDocument(
+			byte[] key,
+			Path destination,
+			DocumentConditional conditional,
+			IntConsumer chunkCallback) {
+		return lanes.withSlot(
+				0, WIRE_CHUNK_BYTES,
+				connection -> connection.sendDownloadDocument(key, destination, conditional, chunkCallback, null));
 	}
 
 	/** The same fetch with a tap: served body bytes reach the tap (decode-while-downloading) and the destination alike. */
 	@Override
-	public CompletableFuture<DocumentFetch> downloadDocument(byte[] key, Path destination, DocumentConditional conditional, OutputStream tap) {
-		return lanes.withSlot(0, WIRE_CHUNK_BYTES, connection -> connection.sendDownloadDocument(key, destination, conditional, null, tap));
+	public CompletableFuture<DocumentFetch> downloadDocument(
+			byte[] key,
+			Path destination,
+			DocumentConditional conditional,
+			OutputStream tap) {
+		return lanes.withSlot(
+				0, WIRE_CHUNK_BYTES,
+				connection -> connection.sendDownloadDocument(key, destination, conditional, null, tap));
 	}
 
 	/** Drops every pooled and in-flight transfer connection so a cancelled run cannot poison the next one. */
@@ -148,7 +188,8 @@ public class DownloadClient implements PackTransport, HostTiles {
 	@Override
 	public String windowSummary() {
 		int lanes = lanesHighWater.get();
-		return takesSubmitted.get() + " takes (" + takeRetries.get() + " retried), " + ByteFormat.formatSize(bytesDownloaded.get()) + " over " + lanes + (lanes == 1 ? " lane" : " lanes");
+		return takesSubmitted.get() + " takes (" + takeRetries.get() + " retried), "
+				+ ByteFormat.formatSize(bytesDownloaded.get()) + " over " + lanes + (lanes == 1 ? " lane" : " lanes");
 	}
 
 	boolean rangeIgnoredHost() {
@@ -158,7 +199,9 @@ public class DownloadClient implements PackTransport, HostTiles {
 	/** One loud line per client, naming the host every lane of it terminates on. */
 	void markRangeIgnoredHost() {
 		if (rangeIgnoredHost.compareAndSet(false, true))
-			LOGGER.warn("Host {} ignores HTTP Range requests; every object on this client now downloads in one open-ended take", endpointHost);
+			LOGGER.warn(
+					"Host {} ignores HTTP Range requests; every object on this client now downloads in one open-ended take",
+					endpointHost);
 	}
 
 	@Override

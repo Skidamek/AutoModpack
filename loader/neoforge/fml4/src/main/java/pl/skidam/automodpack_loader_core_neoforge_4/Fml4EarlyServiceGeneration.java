@@ -36,14 +36,16 @@ final class Fml4EarlyServiceGeneration {
 	// Services that require active work to run in place (fired/invoked/forwarded by EarlyServiceLayer).
 	// A jar must declare at least one of these at its root to be worth bootstrapping in place; these
 	// are also exactly the services whose impl class names we read.
-	static final List<String> ACTIVELY_RUN_SERVICES = List.of(GRAPHICS_BOOTSTRAPPER_SERVICE, CANDIDATE_LOCATOR_SERVICE, DEPENDENCY_LOCATOR_SERVICE,
+	static final List<String> ACTIVELY_RUN_SERVICES = List.of(
+			GRAPHICS_BOOTSTRAPPER_SERVICE, CANDIDATE_LOCATOR_SERVICE, DEPENDENCY_LOCATOR_SERVICE,
 			MOD_FILE_READER_SERVICE, COREMOD_SERVICE, TRANSFORMATION_SERVICE);
 
 	// Every service we can host from the active projection, so a mod shipping only these never needs
 	// copying: the actively-run ones above, plus language loaders (passive - picked up from the GAME
 	// layer). ImmediateWindowProvider is deliberately NOT here: NeoForge picks the provider and
 	// creates the window in one call, before anything we can do from the active projection.
-	static final Set<String> HANDLEABLE_SERVICES = Stream.concat(ACTIVELY_RUN_SERVICES.stream(), Stream.of(LANGUAGE_LOADER_SERVICE))
+	static final Set<String> HANDLEABLE_SERVICES = Stream
+			.concat(ACTIVELY_RUN_SERVICES.stream(), Stream.of(LANGUAGE_LOADER_SERVICE))
 			.collect(Collectors.toUnmodifiableSet());
 
 	private static final Logger LOGGER = LogManager.getLogger(Fml4EarlyServiceGeneration.class);
@@ -76,7 +78,9 @@ final class Fml4EarlyServiceGeneration {
 		} catch (Throwable t) {
 			// Optional probe: the internal constant may be absent or renamed on a loader version, so the
 			// fallback below is the intended path there, not a degraded boot.
-			LOGGER.warn("[AutoModpack] Could not read the loader's early-service list (the internal constant may be absent on this version); using the built-in fallback", t);
+			LOGGER.warn(
+					"[AutoModpack] Could not read the loader's early-service list (the internal constant may be absent on this version); using the built-in fallback",
+					t);
 			handled.addAll(HANDLEABLE_SERVICES);
 			handled.add(MOD_FILE_READER_SERVICE);
 			handled.add(LoaderServicePaths.NEOFORGE_IMMEDIATE_WINDOW_PROVIDER);
@@ -86,8 +90,10 @@ final class Fml4EarlyServiceGeneration {
 		return Set.copyOf(handled);
 	}
 
-	static final EarlyServiceProfile PROFILE = new EarlyServiceProfile(TRANSFORMATION_SERVICE, resolvedHandledServices(), ACTIVELY_RUN_SERVICES, HANDLEABLE_SERVICES,
-			"FML Early Services", zip -> zip.getEntry("META-INF/neoforge.mods.toml") != null, facts -> true, Fml4EarlyServiceGeneration::skipGameBridge);
+	static final EarlyServiceProfile PROFILE = new EarlyServiceProfile(
+			TRANSFORMATION_SERVICE, resolvedHandledServices(), ACTIVELY_RUN_SERVICES, HANDLEABLE_SERVICES,
+			"FML Early Services", zip -> zip.getEntry("META-INF/neoforge.mods.toml") != null, facts -> true,
+			Fml4EarlyServiceGeneration::skipGameBridge);
 
 	private static boolean skipGameBridge(Path jar) {
 		// A standalone coremod that is itself a mod (root neoforge.mods.toml) was added to the

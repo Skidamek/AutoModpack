@@ -20,7 +20,8 @@ public class LoaderManager implements LoaderManagerService {
 
 	@Override
 	public String getLoaderVersion() {
-		if (Environment.isPrelaunching() && EarlyLaunchEnvironment.LOADER_VERSION != null) return EarlyLaunchEnvironment.LOADER_VERSION;
+		if (Environment.isPrelaunching() && EarlyLaunchEnvironment.LOADER_VERSION != null)
+			return EarlyLaunchEnvironment.LOADER_VERSION;
 		return FMLLoader.versionInfo().neoForgeVersion();
 	}
 
@@ -42,7 +43,12 @@ public class LoaderManager implements LoaderManagerService {
 			if (EarlyLaunchEnvironment.MC_VERSION != null) return EarlyLaunchEnvironment.MC_VERSION;
 			return FMLLoader.versionInfo().mcVersion();
 		}
-		ModInfo modInfo = FMLLoader.getLoadingModList().getMods().stream().filter(mod -> mod.getModId().equals(modId)).findFirst().orElse(null);
+		ModInfo modInfo = FMLLoader.getLoadingModList()
+				.getMods()
+				.stream()
+				.filter(mod -> mod.getModId().equals(modId))
+				.findFirst()
+				.orElse(null);
 		return modInfo == null ? null : modInfo.getVersion().toString();
 	}
 

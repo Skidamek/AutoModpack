@@ -15,16 +15,25 @@ import pl.skidam.automodpack_core.update.ClientGenerationDiff.Result;
 public final class ClientGenerationInventory {
 	private ClientGenerationInventory() {}
 
-	public static Result plan(ClientStorage storage, SelectedModpackTarget target, ClientConfigJsons.ClientConfigFieldsV3 currentConfig) throws IOException {
-		return ClientGenerationDiff.observe(storage, Objects.requireNonNull(target, "target"), currentConfig, ClientGenerationDiff.Mode.PLAN);
+	public static Result plan(
+			ClientStorage storage,
+			SelectedModpackTarget target,
+			ClientConfigJsons.ClientConfigFieldsV3 currentConfig) throws IOException {
+		return ClientGenerationDiff.observe(
+				storage, Objects.requireNonNull(target, "target"), currentConfig, ClientGenerationDiff.Mode.PLAN);
 	}
 
-	public static Result removal(ClientStorage storage, ClientConfigJsons.ClientConfigFieldsV3 currentConfig) throws IOException {
+	public static Result removal(ClientStorage storage, ClientConfigJsons.ClientConfigFieldsV3 currentConfig)
+			throws IOException {
 		return ClientGenerationDiff.observe(storage, null, currentConfig, ClientGenerationDiff.Mode.REMOVAL);
 	}
 
-	public static Result objects(ClientStorage storage, SelectedModpackTarget target, ClientConfigJsons.ClientConfigFieldsV3 currentConfig) throws IOException {
-		return ClientGenerationDiff.observe(Objects.requireNonNull(storage, "storage"), Objects.requireNonNull(target, "target"), currentConfig,
+	public static Result objects(
+			ClientStorage storage,
+			SelectedModpackTarget target,
+			ClientConfigJsons.ClientConfigFieldsV3 currentConfig) throws IOException {
+		return ClientGenerationDiff.observe(
+				Objects.requireNonNull(storage, "storage"), Objects.requireNonNull(target, "target"), currentConfig,
 				ClientGenerationDiff.Mode.OBJECTS);
 	}
 
@@ -32,7 +41,10 @@ public final class ClientGenerationInventory {
 		return ClientGenerationDiff.standardRoots(storage);
 	}
 
-	static List<Path> candidatePaths(ClientStorage storage, ModpackJsons.ModpackContentFields.ModpackContentItem item, PendingUpdateView pending) {
+	static List<Path> candidatePaths(
+			ClientStorage storage,
+			ModpackJsons.ModpackContentFields.ModpackContentItem item,
+			PendingUpdateView pending) {
 		return ClientGenerationDiff.candidatePaths(storage, item, pending);
 	}
 }

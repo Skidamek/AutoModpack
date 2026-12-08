@@ -37,43 +37,70 @@ class VerifiedFileTransferTest {
 
 	@Test
 	void atomicAndCreateOnlyCopiesSkipCorrectTargetsAndNeverReplaceDifferentBytes() throws IOException {
-		Path source = Files.writeString(temporaryDirectory.resolve("store-object"), "verified content", StandardCharsets.UTF_8);
+		Path source = Files
+				.writeString(temporaryDirectory.resolve("store-object"), "verified content", StandardCharsets.UTF_8);
 		Path target = temporaryDirectory.resolve("mods/example.jar");
 		String hash = HashUtils.getHash(source);
 		long size = Files.size(source);
-		assertTrue(publish(source, target, size, hash, VerifiedFileTransfer.How.COPY, VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.MUTABLE).changed());
+		assertTrue(
+				publish(
+						source, target, size, hash, VerifiedFileTransfer.How.COPY,
+						VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.MUTABLE).changed());
 		assertFalse(Files.isSameFile(source, target));
-		assertFalse(publish(source, target, size, hash, VerifiedFileTransfer.How.COPY, VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.MUTABLE).changed());
+		assertFalse(
+				publish(
+						source, target, size, hash, VerifiedFileTransfer.How.COPY,
+						VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.MUTABLE).changed());
 		Files.writeString(target, "corrupt", StandardCharsets.UTF_8);
-		assertTrue(publish(source, target, size, hash, VerifiedFileTransfer.How.COPY, VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.MUTABLE).changed());
+		assertTrue(
+				publish(
+						source, target, size, hash, VerifiedFileTransfer.How.COPY,
+						VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.MUTABLE).changed());
 		assertTrue(FileIntegrity.matches(target, size, hash));
-		Path createSource = Files.writeString(temporaryDirectory.resolve("create-only-source"), "verified content", StandardCharsets.UTF_8);
+		Path createSource = Files.writeString(
+				temporaryDirectory.resolve("create-only-source"), "verified content", StandardCharsets.UTF_8);
 		Path createTarget = temporaryDirectory.resolve("mods/create-only.jar");
 		String createHash = HashUtils.getHash(createSource);
 		long createSize = Files.size(createSource);
-		assertTrue(publish(createSource, createTarget, createSize, createHash, VerifiedFileTransfer.How.COPY, VerifiedFileTransfer.Collision.KEEP_EXISTING,
-				VerifiedFileTransfer.Protection.MUTABLE).changed());
-		assertFalse(publish(createSource, createTarget, createSize, createHash, VerifiedFileTransfer.How.COPY, VerifiedFileTransfer.Collision.KEEP_EXISTING,
-				VerifiedFileTransfer.Protection.MUTABLE).changed());
+		assertTrue(
+				publish(
+						createSource, createTarget, createSize, createHash, VerifiedFileTransfer.How.COPY,
+						VerifiedFileTransfer.Collision.KEEP_EXISTING, VerifiedFileTransfer.Protection.MUTABLE)
+						.changed());
+		assertFalse(
+				publish(
+						createSource, createTarget, createSize, createHash, VerifiedFileTransfer.How.COPY,
+						VerifiedFileTransfer.Collision.KEEP_EXISTING, VerifiedFileTransfer.Protection.MUTABLE)
+						.changed());
 		Files.writeString(createTarget, "different", StandardCharsets.UTF_8);
-		assertThrows(IOException.class, () -> publish(createSource, createTarget, createSize, createHash, VerifiedFileTransfer.How.COPY,
-				VerifiedFileTransfer.Collision.KEEP_EXISTING, VerifiedFileTransfer.Protection.MUTABLE));
+		assertThrows(
+				IOException.class,
+				() -> publish(
+						createSource, createTarget, createSize, createHash, VerifiedFileTransfer.How.COPY,
+						VerifiedFileTransfer.Collision.KEEP_EXISTING, VerifiedFileTransfer.Protection.MUTABLE));
 		assertEquals("different", Files.readString(createTarget, StandardCharsets.UTF_8));
 	}
 
 	@Test
 	void immutableCopyProtectsNewAndReplacedTargets() throws IOException {
-		Path source = Files.writeString(temporaryDirectory.resolve("immutable-source"), "verified content", StandardCharsets.UTF_8);
+		Path source = Files.writeString(
+				temporaryDirectory.resolve("immutable-source"), "verified content", StandardCharsets.UTF_8);
 		Path target = temporaryDirectory.resolve("objects/example");
 		String hash = HashUtils.getHash(source);
 		long size = Files.size(source);
-		assertTrue(publish(source, target, size, hash, VerifiedFileTransfer.How.COPY, VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE).changed());
+		assertTrue(
+				publish(
+						source, target, size, hash, VerifiedFileTransfer.How.COPY,
+						VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE).changed());
 		assertTrue(ImmutableFiles.isProtected(target));
 		ImmutableFiles.protect(target);
 		assertTrue(ImmutableFiles.isProtected(target));
 		ImmutableFiles.allowOwnerWrite(target);
 		Files.writeString(target, "corrupt", StandardCharsets.UTF_8);
-		assertTrue(publish(source, target, size, hash, VerifiedFileTransfer.How.COPY, VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE).changed());
+		assertTrue(
+				publish(
+						source, target, size, hash, VerifiedFileTransfer.How.COPY,
+						VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE).changed());
 		assertTrue(FileIntegrity.matches(target, size, hash));
 		assertTrue(ImmutableFiles.isProtected(target));
 	}
@@ -88,7 +115,9 @@ class VerifiedFileTransferTest {
 			Path target = temporaryDirectory.resolve("objects/cross-filesystem");
 			String hash = HashUtils.getHash(source);
 			long size = Files.size(source);
-			publish(source, target, size, hash, VerifiedFileTransfer.How.MOVE, VerifiedFileTransfer.Collision.ALWAYS_REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE);
+			publish(
+					source, target, size, hash, VerifiedFileTransfer.How.MOVE,
+					VerifiedFileTransfer.Collision.ALWAYS_REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE);
 			assertFalse(Files.exists(source));
 			assertTrue(FileIntegrity.matches(target, size, hash));
 			Path hashed = sourceDirectory.resolve("hashed-download");
@@ -96,8 +125,10 @@ class VerifiedFileTransferTest {
 			Path hashedTarget = temporaryDirectory.resolve("objects/hashed-cross-filesystem");
 			String hashedHash = HashUtils.getHash(hashed);
 			long hashedSize = Files.size(hashed);
-			publish(hashed, hashedTarget, hashedSize, hashedHash, VerifiedFileTransfer.How.MOVE, VerifiedFileTransfer.Collision.ALWAYS_REPLACE,
-					VerifiedFileTransfer.Protection.IMMUTABLE, hashedHash);
+			publish(
+					hashed, hashedTarget, hashedSize, hashedHash, VerifiedFileTransfer.How.MOVE,
+					VerifiedFileTransfer.Collision.ALWAYS_REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE,
+					hashedHash);
 			assertFalse(Files.exists(hashed));
 			assertTrue(FileIntegrity.matches(hashedTarget, hashedSize, hashedHash));
 		} finally {
@@ -109,14 +140,20 @@ class VerifiedFileTransferTest {
 
 	@Test
 	void hashedPromotionRejectsWrongHashOrSizeAndPublishesOnlyMatchingBytes() throws IOException {
-		Path source = Files.writeString(temporaryDirectory.resolve("hashed-source"), "verified content", StandardCharsets.UTF_8);
+		Path source = Files
+				.writeString(temporaryDirectory.resolve("hashed-source"), "verified content", StandardCharsets.UTF_8);
 		Path target = temporaryDirectory.resolve("objects/hashed-target");
 		String hash = HashUtils.getHash(source);
 		long size = Files.size(source);
-		assertThrows(VerifiedFileTransfer.VerificationMismatchException.class,
+		assertThrows(
+				VerifiedFileTransfer.VerificationMismatchException.class,
 				() -> promote(source, target, size, hash, "0000000000000000000000000000000000000000", null));
-		assertThrows(VerifiedFileTransfer.VerificationMismatchException.class, () -> promote(source, target, size + 1, hash, hash, null));
-		assertThrows(VerifiedFileTransfer.VerificationMismatchException.class, () -> promote(source, target, size, hash, null, null));
+		assertThrows(
+				VerifiedFileTransfer.VerificationMismatchException.class,
+				() -> promote(source, target, size + 1, hash, hash, null));
+		assertThrows(
+				VerifiedFileTransfer.VerificationMismatchException.class,
+				() -> promote(source, target, size, hash, null, null));
 		assertFalse(Files.exists(target));
 		assertTrue(Files.exists(source));
 		try (FileCache cache = new FileCache(temporaryDirectory.resolve("file-cache"))) {
@@ -130,9 +167,11 @@ class VerifiedFileTransferTest {
 
 	@Test
 	void sealedPublicationRejectsAnUnsealedSourceAndConsumesASealedOne() throws IOException {
-		Path source = Files.writeString(temporaryDirectory.resolve("sealed-source"), "verified content", StandardCharsets.UTF_8);
+		Path source = Files
+				.writeString(temporaryDirectory.resolve("sealed-source"), "verified content", StandardCharsets.UTF_8);
 		Path target = temporaryDirectory.resolve("objects/sealed-target");
-		Path control = Files.writeString(temporaryDirectory.resolve("sealed-control"), "control", StandardCharsets.UTF_8);
+		Path control = Files
+				.writeString(temporaryDirectory.resolve("sealed-control"), "control", StandardCharsets.UTF_8);
 		ImmutableFiles.protect(control);
 		if (!ImmutableFiles.isProtected(control)) {
 			ImmutableFiles.unprotect(control);
@@ -141,15 +180,29 @@ class VerifiedFileTransferTest {
 		try {
 			String hash = HashUtils.getHash(source);
 			long size = Files.size(source);
-			assertThrows(IOException.class, () -> VerifiedFileTransfer.publish(VerifiedFileTransfer.Request.of(source, target, size, hash, VerifiedFileTransfer.How.MOVE,
-					VerifiedFileTransfer.Collision.ALWAYS_REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE).deferred().sealedSource()));
+			assertThrows(
+					IOException.class,
+					() -> VerifiedFileTransfer.publish(
+							VerifiedFileTransfer.Request
+									.of(
+											source, target, size, hash, VerifiedFileTransfer.How.MOVE,
+											VerifiedFileTransfer.Collision.ALWAYS_REPLACE,
+											VerifiedFileTransfer.Protection.IMMUTABLE)
+									.deferred()
+									.sealedSource()));
 			assertFalse(Files.exists(target));
 			assertTrue(Files.exists(source));
 			ImmutableFiles.protectAndForce(source);
 			assertTrue(ImmutableFiles.isSealed(source));
 			Path parent = VerifiedFileTransfer
-					.publish(VerifiedFileTransfer.Request.of(source, target, size, hash, VerifiedFileTransfer.How.MOVE, VerifiedFileTransfer.Collision.ALWAYS_REPLACE,
-							VerifiedFileTransfer.Protection.IMMUTABLE).deferred().sealedSource())
+					.publish(
+							VerifiedFileTransfer.Request
+									.of(
+											source, target, size, hash, VerifiedFileTransfer.How.MOVE,
+											VerifiedFileTransfer.Collision.ALWAYS_REPLACE,
+											VerifiedFileTransfer.Protection.IMMUTABLE)
+									.deferred()
+									.sealedSource())
 					.directory();
 			assertEquals(target.toAbsolutePath().normalize().getParent(), parent);
 			assertFalse(Files.exists(source));
@@ -168,16 +221,26 @@ class VerifiedFileTransferTest {
 		long size = Files.size(object);
 		try (FileCache cache = new FileCache(temporaryDirectory.resolve("file-cache"))) {
 			cache.overwriteCache(object, hash);
-			assertTrue(publish(object, projection, size, hash, VerifiedFileTransfer.How.LINK, VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE, cache)
-					.changed());
+			assertTrue(
+					publish(
+							object, projection, size, hash, VerifiedFileTransfer.How.LINK,
+							VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE, cache)
+							.changed());
 			assertTrue(Files.isSameFile(object, projection));
 			assertTrue(FileIntegrity.matchesNamed(object, size, hash, cache));
 			assertTrue(FileIntegrity.matchesObject(projection, object, size, hash, cache));
-			assertEquals(List.of("video.mp4"), names(projection.getParent()), "the direct publication creates no temporary to clean up");
-			assertFalse(publish(object, projection, size, hash, VerifiedFileTransfer.How.LINK, VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE, cache)
-					.changed(), "an already matching projection is left alone");
+			assertEquals(
+					List.of("video.mp4"), names(projection.getParent()),
+					"the direct publication creates no temporary to clean up");
+			assertFalse(
+					publish(
+							object, projection, size, hash, VerifiedFileTransfer.How.LINK,
+							VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE, cache)
+							.changed(),
+					"an already matching projection is left alone");
 		}
-		Path directObject = Files.writeString(temporaryDirectory.resolve("direct-object"), "direct-fingerprint", StandardCharsets.UTF_8);
+		Path directObject = Files
+				.writeString(temporaryDirectory.resolve("direct-object"), "direct-fingerprint", StandardCharsets.UTF_8);
 		Path mods = Files.createDirectories(temporaryDirectory.resolve("mods"));
 		Path directProjection = mods.resolve("file.jar");
 		String directHash = HashUtils.getHash(directObject);
@@ -186,45 +249,67 @@ class VerifiedFileTransferTest {
 		try (FileCache cache = new FileCache(temporaryDirectory.resolve("direct-cache"))) {
 			ValidatedSources sources = new ValidatedSources(cache);
 			FileCache.FileFingerprint before = FileCache.statSnapshot(directObject).fingerprint();
-			VerifiedFileTransfer.Publication publication = VerifiedFileTransfer
-					.publish(VerifiedFileTransfer.Request.of(directObject, directProjection, directSize, directHash, VerifiedFileTransfer.How.LINK,
-							VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE).cache(cache).sources(sources).targetKnownAbsent(true));
+			VerifiedFileTransfer.Publication publication = VerifiedFileTransfer.publish(
+					VerifiedFileTransfer.Request
+							.of(
+									directObject, directProjection, directSize, directHash,
+									VerifiedFileTransfer.How.LINK, VerifiedFileTransfer.Collision.REPLACE,
+									VerifiedFileTransfer.Protection.IMMUTABLE)
+							.cache(cache)
+							.sources(sources)
+							.targetKnownAbsent(true));
 			assertTrue(publication.changed());
 			assertNotNull(publication.fingerprint());
 			assertEquals(before.size(), publication.fingerprint().size());
 			assertEquals(before.lastModifiedNanos(), publication.fingerprint().lastModifiedNanos());
 			assertEquals(before.fileKey(), publication.fingerprint().fileKey());
-			cache.overwriteCacheBatch(Map.of(directProjection, directHash), Map.of(directProjection, publication.fingerprint()), Set.of(directProjection));
-			assertTrue(cache.matchesImmutable(directProjection, directSize, directHash), "a record seeded from the link's source fingerprint answers the published name");
+			cache.overwriteCacheBatch(
+					Map.of(directProjection, directHash), Map.of(directProjection, publication.fingerprint()),
+					Set.of(directProjection));
+			assertTrue(
+					cache.matchesImmutable(directProjection, directSize, directHash),
+					"a record seeded from the link's source fingerprint answers the published name");
 		}
 	}
 
 	@Test
 	void aTargetTheCallerBelievedAbsentAndAStaleTargetConvergeToTheObject() throws Exception {
-		Path object = Files.writeString(temporaryDirectory.resolve("object"), "published-bytes", StandardCharsets.UTF_8);
+		Path object = Files
+				.writeString(temporaryDirectory.resolve("object"), "published-bytes", StandardCharsets.UTF_8);
 		Path mods = Files.createDirectories(temporaryDirectory.resolve("mods"));
 		Path projection = Files.writeString(mods.resolve("file.jar"), "appeared-anyway", StandardCharsets.UTF_8);
 		String hash = HashUtils.getHash(object);
 		long size = Files.size(object);
 		try (FileCache cache = new FileCache(temporaryDirectory.resolve("file-cache"))) {
-			VerifiedFileTransfer.Publication publication = VerifiedFileTransfer
-					.publish(VerifiedFileTransfer.Request.of(object, projection, size, hash, VerifiedFileTransfer.How.LINK, VerifiedFileTransfer.Collision.REPLACE,
-							VerifiedFileTransfer.Protection.IMMUTABLE).cache(cache).sources(new ValidatedSources(cache)).targetKnownAbsent(true));
+			VerifiedFileTransfer.Publication publication = VerifiedFileTransfer.publish(
+					VerifiedFileTransfer.Request
+							.of(
+									object, projection, size, hash, VerifiedFileTransfer.How.LINK,
+									VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE)
+							.cache(cache)
+							.sources(new ValidatedSources(cache))
+							.targetKnownAbsent(true));
 			assertTrue(publication.changed());
 			assertTrue(Files.isSameFile(object, projection), "the unobserved target converges to the verified object");
 			assertEquals(List.of("file.jar"), names(mods));
 		}
-		Path staleObject = Files.writeString(temporaryDirectory.resolve("stale-object"), "replacement-bytes", StandardCharsets.UTF_8);
+		Path staleObject = Files
+				.writeString(temporaryDirectory.resolve("stale-object"), "replacement-bytes", StandardCharsets.UTF_8);
 		Path staleMods = Files.createDirectories(temporaryDirectory.resolve("stale-mods"));
 		Path stale = Files.writeString(staleMods.resolve("file.jar"), "stale-bytes", StandardCharsets.UTF_8);
 		String staleHash = HashUtils.getHash(staleObject);
 		long staleSize = Files.size(staleObject);
 		try (FileCache cache = new FileCache(temporaryDirectory.resolve("stale-cache"))) {
 			cache.overwriteCache(staleObject, staleHash);
-			assertTrue(publish(staleObject, stale, staleSize, staleHash, VerifiedFileTransfer.How.LINK, VerifiedFileTransfer.Collision.REPLACE,
-					VerifiedFileTransfer.Protection.IMMUTABLE, cache).changed());
+			assertTrue(
+					publish(
+							staleObject, stale, staleSize, staleHash, VerifiedFileTransfer.How.LINK,
+							VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE, cache)
+							.changed());
 			assertTrue(Files.isSameFile(staleObject, stale));
-			assertEquals(List.of("file.jar"), names(staleMods), "the replace path moves its temporary instead of probing it afterwards");
+			assertEquals(
+					List.of("file.jar"), names(staleMods),
+					"the replace path moves its temporary instead of probing it afterwards");
 		}
 	}
 
@@ -238,8 +323,11 @@ class VerifiedFileTransferTest {
 			Path projection = temporaryDirectory.resolve("mods/file.jar");
 			String hash = HashUtils.getHash(object);
 			long size = Files.size(object);
-			assertTrue(publish(object, projection, size, hash, VerifiedFileTransfer.How.LINK, VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE)
-					.changed());
+			assertTrue(
+					publish(
+							object, projection, size, hash, VerifiedFileTransfer.How.LINK,
+							VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE)
+							.changed());
 			assertTrue(FileIntegrity.matches(projection, size, hash));
 			assertTrue(Files.exists(object), "the content-addressed object survives an install that had to copy");
 		} finally {
@@ -261,64 +349,83 @@ class VerifiedFileTransferTest {
 				assumeTrue(false, "hardlinks unavailable");
 				return;
 			}
-			assertTrue(publish(object, target, size, hash, VerifiedFileTransfer.How.COPY, VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.MUTABLE, cache)
-					.changed());
+			assertTrue(
+					publish(
+							object, target, size, hash, VerifiedFileTransfer.How.COPY,
+							VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.MUTABLE, cache)
+							.changed());
 			assertTrue(FileIntegrity.matches(target, size, hash, cache));
 			assertTrue(FileIntegrity.matchesNamed(object, size, hash, cache));
 		}
-		Path protectedObject = Files.writeString(temporaryDirectory.resolve("protected-object"), "protected-bytes", StandardCharsets.UTF_8);
+		Path protectedObject = Files
+				.writeString(temporaryDirectory.resolve("protected-object"), "protected-bytes", StandardCharsets.UTF_8);
 		String protectedHash = HashUtils.getHash(protectedObject);
 		long protectedSize = Files.size(protectedObject);
 		ImmutableFiles.protect(protectedObject);
 		Path temporary = temporaryDirectory.resolve(".object.123.tmp");
 		try (FileCache cache = new FileCache(temporaryDirectory.resolve("protected-cache"))) {
 			cache.overwriteCache(protectedObject, protectedHash);
-			publish(protectedObject, temporary, protectedSize, protectedHash, VerifiedFileTransfer.How.COPY, VerifiedFileTransfer.Collision.REPLACE,
-					VerifiedFileTransfer.Protection.MUTABLE, cache);
-			assertTrue(Files.isWritable(temporary), "the link fallback's copy is reopened for the force sync, so it must come out writable");
+			publish(
+					protectedObject, temporary, protectedSize, protectedHash, VerifiedFileTransfer.How.COPY,
+					VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.MUTABLE, cache);
+			assertTrue(
+					Files.isWritable(temporary),
+					"the link fallback's copy is reopened for the force sync, so it must come out writable");
 			assertTrue(FileIntegrity.matches(temporary, protectedSize, protectedHash));
 		}
 	}
 
 	@Test
 	void failedPromotionLeavesTheSourceAndTypedMismatchPublishesOnlyMatchingBytes() throws IOException {
-		Path source = Files.writeString(temporaryDirectory.resolve("failed-promotion-source"), "verified content", StandardCharsets.UTF_8);
-		Path notADirectory = Files.writeString(temporaryDirectory.resolve("not-a-directory"), "not a directory", StandardCharsets.UTF_8);
+		Path source = Files.writeString(
+				temporaryDirectory.resolve("failed-promotion-source"), "verified content", StandardCharsets.UTF_8);
+		Path notADirectory = Files
+				.writeString(temporaryDirectory.resolve("not-a-directory"), "not a directory", StandardCharsets.UTF_8);
 		String hash = HashUtils.getHash(source);
 		long size = Files.size(source);
-		assertThrows(IOException.class, () -> publish(source, notADirectory.resolve("target"), size, hash, VerifiedFileTransfer.How.MOVE,
-				VerifiedFileTransfer.Collision.ALWAYS_REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE));
+		assertThrows(
+				IOException.class,
+				() -> publish(
+						source, notADirectory.resolve("target"), size, hash, VerifiedFileTransfer.How.MOVE,
+						VerifiedFileTransfer.Collision.ALWAYS_REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE));
 		assertTrue(Files.exists(source));
 		ImmutableFiles.deleteIfExists(source);
-		Path mismatchSource = Files.writeString(temporaryDirectory.resolve("mismatch-source"), "verified content", StandardCharsets.UTF_8);
+		Path mismatchSource = Files
+				.writeString(temporaryDirectory.resolve("mismatch-source"), "verified content", StandardCharsets.UTF_8);
 		Path target = temporaryDirectory.resolve("objects/promotion-target");
-		assertThrows(VerifiedFileTransfer.VerificationMismatchException.class,
-				() -> publish(mismatchSource, target, size, "0000000000000000000000000000000000000000", VerifiedFileTransfer.How.MOVE,
-						VerifiedFileTransfer.Collision.ALWAYS_REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE));
+		assertThrows(
+				VerifiedFileTransfer.VerificationMismatchException.class,
+				() -> publish(
+						mismatchSource, target, size, "0000000000000000000000000000000000000000",
+						VerifiedFileTransfer.How.MOVE, VerifiedFileTransfer.Collision.ALWAYS_REPLACE,
+						VerifiedFileTransfer.Protection.IMMUTABLE));
 		assertFalse(Files.exists(target));
 		assertTrue(Files.exists(mismatchSource));
-		publish(mismatchSource, target, size, hash, VerifiedFileTransfer.How.MOVE, VerifiedFileTransfer.Collision.ALWAYS_REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE);
+		publish(
+				mismatchSource, target, size, hash, VerifiedFileTransfer.How.MOVE,
+				VerifiedFileTransfer.Collision.ALWAYS_REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE);
 		assertTrue(FileIntegrity.matches(target, size, hash));
 	}
 
 	private enum TargetState {
-		ABSENT,
-		STALE,
-		CORRECT,
-		DIFFERENT
+		ABSENT, STALE, CORRECT, DIFFERENT
 	}
 
 	@ParameterizedTest(name = "{0} {1} {2} target {3}")
 	@MethodSource("publicationMatrix")
-	void publicationMatrixKeepsTheTargetAndCacheContract(VerifiedFileTransfer.How how, VerifiedFileTransfer.Collision collision,
-			VerifiedFileTransfer.Protection protection, TargetState state) throws IOException {
+	void publicationMatrixKeepsTheTargetAndCacheContract(
+			VerifiedFileTransfer.How how,
+			VerifiedFileTransfer.Collision collision,
+			VerifiedFileTransfer.Protection protection,
+			TargetState state) throws IOException {
 		String content = "verified content";
 		Path source = Files.writeString(temporaryDirectory.resolve("source"), content, StandardCharsets.UTF_8);
 		String hash = HashUtils.getHash(source);
 		long size = Files.size(source);
 		Path target = temporaryDirectory.resolve("targets/file.bin");
 		Files.createDirectories(target.getParent());
-		if (protection == VerifiedFileTransfer.Protection.IMMUTABLE) assumeTrue(readOnlyPolicyWorks(), "filesystem cannot enforce read-only files");
+		if (protection == VerifiedFileTransfer.Protection.IMMUTABLE)
+			assumeTrue(readOnlyPolicyWorks(), "filesystem cannot enforce read-only files");
 		switch (state) {
 			case ABSENT -> {
 			}
@@ -327,24 +434,33 @@ class VerifiedFileTransferTest {
 			case DIFFERENT -> Files.writeString(target, "different", StandardCharsets.UTF_8);
 		}
 
-		boolean refused = collision == VerifiedFileTransfer.Collision.KEEP_EXISTING && (state == TargetState.STALE || state == TargetState.DIFFERENT);
-		boolean expectedChanged = state != TargetState.CORRECT || collision == VerifiedFileTransfer.Collision.ALWAYS_REPLACE
+		boolean refused = collision == VerifiedFileTransfer.Collision.KEEP_EXISTING
+				&& (state == TargetState.STALE || state == TargetState.DIFFERENT);
+		boolean expectedChanged = state != TargetState.CORRECT
+				|| collision == VerifiedFileTransfer.Collision.ALWAYS_REPLACE
 				|| how == VerifiedFileTransfer.How.MOVE && collision != VerifiedFileTransfer.Collision.KEEP_EXISTING;
 		try (FileCache cache = new FileCache(temporaryDirectory.resolve("file-cache"))) {
 			if (refused) {
-				assertThrows(IOException.class, () -> publish(source, target, size, hash, how, collision, protection, cache));
+				assertThrows(
+						IOException.class,
+						() -> publish(source, target, size, hash, how, collision, protection, cache));
 				assertTrue(Files.exists(target));
 				assertTrue(Files.exists(source));
 				return;
 			}
-			VerifiedFileTransfer.Publication publication = publish(source, target, size, hash, how, collision, protection, cache);
+			VerifiedFileTransfer.Publication publication = publish(
+					source, target, size, hash, how, collision, protection, cache);
 			assertEquals(expectedChanged, publication.changed());
 			assertEquals(target.toAbsolutePath().normalize().getParent(), publication.directory());
 			assertTrue(Files.exists(target));
 			assertTrue(FileIntegrity.matches(target, size, hash), "the target holds the advertised bytes");
-			if (how == VerifiedFileTransfer.How.MOVE) assertEquals(!expectedChanged, Files.exists(source), "a move consumes its source only when it publishes");
-			else assertTrue(Files.exists(source), "a copy or link leaves its source in place");
-			if (how == VerifiedFileTransfer.How.LINK && expectedChanged) assertTrue(Files.isSameFile(source, target), "a link publishes the verified object inode");
+			if (how == VerifiedFileTransfer.How.MOVE)
+				assertEquals(
+						!expectedChanged, Files.exists(source), "a move consumes its source only when it publishes");
+			else
+				assertTrue(Files.exists(source), "a copy or link leaves its source in place");
+			if (how == VerifiedFileTransfer.How.LINK && expectedChanged)
+				assertTrue(Files.isSameFile(source, target), "a link publishes the verified object inode");
 			if (protection == VerifiedFileTransfer.Protection.IMMUTABLE) assertTrue(ImmutableFiles.isProtected(target));
 			else assertFalse(ImmutableFiles.isProtected(target));
 		}
@@ -361,31 +477,63 @@ class VerifiedFileTransferTest {
 	}
 
 	private boolean readOnlyPolicyWorks() throws IOException {
-		Path control = Files.writeString(temporaryDirectory.resolve("protection-control"), "control", StandardCharsets.UTF_8);
+		Path control = Files
+				.writeString(temporaryDirectory.resolve("protection-control"), "control", StandardCharsets.UTF_8);
 		ImmutableFiles.protect(control);
 		boolean enforced = ImmutableFiles.isProtected(control);
 		ImmutableFiles.unprotect(control);
 		return enforced;
 	}
 
-	private static VerifiedFileTransfer.Publication publish(Path source, Path target, long size, String hash, VerifiedFileTransfer.How how,
-			VerifiedFileTransfer.Collision collision, VerifiedFileTransfer.Protection protection) throws IOException {
-		return VerifiedFileTransfer.publish(VerifiedFileTransfer.Request.of(source, target, size, hash, how, collision, protection));
+	private static VerifiedFileTransfer.Publication publish(
+			Path source,
+			Path target,
+			long size,
+			String hash,
+			VerifiedFileTransfer.How how,
+			VerifiedFileTransfer.Collision collision,
+			VerifiedFileTransfer.Protection protection) throws IOException {
+		return VerifiedFileTransfer
+				.publish(VerifiedFileTransfer.Request.of(source, target, size, hash, how, collision, protection));
 	}
 
-	private static VerifiedFileTransfer.Publication publish(Path source, Path target, long size, String hash, VerifiedFileTransfer.How how,
-			VerifiedFileTransfer.Collision collision, VerifiedFileTransfer.Protection protection, FileCache cache) throws IOException {
-		return VerifiedFileTransfer.publish(VerifiedFileTransfer.Request.of(source, target, size, hash, how, collision, protection).cache(cache));
+	private static VerifiedFileTransfer.Publication publish(
+			Path source,
+			Path target,
+			long size,
+			String hash,
+			VerifiedFileTransfer.How how,
+			VerifiedFileTransfer.Collision collision,
+			VerifiedFileTransfer.Protection protection,
+			FileCache cache) throws IOException {
+		return VerifiedFileTransfer.publish(
+				VerifiedFileTransfer.Request.of(source, target, size, hash, how, collision, protection).cache(cache));
 	}
 
-	private static VerifiedFileTransfer.Publication publish(Path source, Path target, long size, String hash, VerifiedFileTransfer.How how,
-			VerifiedFileTransfer.Collision collision, VerifiedFileTransfer.Protection protection, String callerSha1) throws IOException {
-		return VerifiedFileTransfer.publish(VerifiedFileTransfer.Request.of(source, target, size, hash, how, collision, protection).callerSha1(callerSha1));
+	private static VerifiedFileTransfer.Publication publish(
+			Path source,
+			Path target,
+			long size,
+			String hash,
+			VerifiedFileTransfer.How how,
+			VerifiedFileTransfer.Collision collision,
+			VerifiedFileTransfer.Protection protection,
+			String callerSha1) throws IOException {
+		return VerifiedFileTransfer.publish(
+				VerifiedFileTransfer.Request.of(source, target, size, hash, how, collision, protection)
+						.callerSha1(callerSha1));
 	}
 
-	private static void promote(Path source, Path target, long size, String hash, String callerSha1, FileCache cache) throws IOException {
-		VerifiedFileTransfer.publish(VerifiedFileTransfer.Request.of(source, target, size, hash, VerifiedFileTransfer.How.MOVE,
-				VerifiedFileTransfer.Collision.ALWAYS_REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE).callerSha1(callerSha1).cache(cache));
+	private static void promote(Path source, Path target, long size, String hash, String callerSha1, FileCache cache)
+			throws IOException {
+		VerifiedFileTransfer.publish(
+				VerifiedFileTransfer.Request
+						.of(
+								source, target, size, hash, VerifiedFileTransfer.How.MOVE,
+								VerifiedFileTransfer.Collision.ALWAYS_REPLACE,
+								VerifiedFileTransfer.Protection.IMMUTABLE)
+						.callerSha1(callerSha1)
+						.cache(cache));
 	}
 
 	private static Path differentFileStoreDirectory(Path targetRoot) throws IOException {

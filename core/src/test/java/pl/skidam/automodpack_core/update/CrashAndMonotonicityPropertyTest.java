@@ -57,8 +57,8 @@ class CrashAndMonotonicityPropertyTest {
 	private static final long DAMAGE_MASTER_SEED = 0xDA7A_2026_0002L;
 	private static final long ALGEBRA_MASTER_SEED = 0xA19E_B4A0_0003L;
 
-	private static final String[] TREE_PATHS = {"mods/alpha.jar", "mods/beta.jar", "config/alpha.toml", "config/beta.toml", "resourcepacks/pack/assets/x.json",
-			"options.txt"};
+	private static final String[] TREE_PATHS = {"mods/alpha.jar", "mods/beta.jar", "config/alpha.toml",
+			"config/beta.toml", "resourcepacks/pack/assets/x.json", "options.txt"};
 
 	// ---- Property 1: staged projection crash atomicity ----
 
@@ -78,7 +78,9 @@ class CrashAndMonotonicityPropertyTest {
 		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
 			Tree current = randomTree(random);
 			String context = context(seed, schedule, -1, "initial");
-			assertTrue(ProjectionTestFixtures.stage(storage, cache, current.files()).flipped(), context + ": the initial tree stages");
+			assertTrue(
+					ProjectionTestFixtures.stage(storage, cache, current.files()).flipped(),
+					context + ": the initial tree stages");
 			assertTree(storage, current, context);
 			int steps = 2 + (random.nextInt(4) == 0 ? 1 : 0);
 			for (int step = 0; step < steps; step++) {
@@ -89,12 +91,20 @@ class CrashAndMonotonicityPropertyTest {
 	}
 
 	/** One random transition: stage {@code next} through a seeded crash point, recover, and demand one whole tree. */
-	private Tree runCrashStep(ClientStorage storage, FileCache cache, Path game, Tree current, Tree next, SplittableRandom random, String context)
-			throws Exception {
+	private Tree runCrashStep(
+			ClientStorage storage,
+			FileCache cache,
+			Path game,
+			Tree current,
+			Tree next,
+			SplittableRandom random,
+			String context) throws Exception {
 		Mode mode = Mode.values()[random.nextInt(Mode.values().length)];
 		context = context + " mode=" + mode;
 		if (mode == Mode.NONE) {
-			assertTrue(ProjectionTestFixtures.stage(storage, cache, next.files()).flipped(), context + ": an unobstructed stage swaps in");
+			assertTrue(
+					ProjectionTestFixtures.stage(storage, cache, next.files()).flipped(),
+					context + ": an unobstructed stage swaps in");
 			assertFalse(StagedProjection.recover(game), context + ": recovery has nothing to do after a clean swap");
 			assertFalse(StagedProjection.hasPending(game), context + ": a clean swap leaves no pending tree");
 			assertTree(storage, next, context + " after recovery");
@@ -108,17 +118,20 @@ class CrashAndMonotonicityPropertyTest {
 			AtomicInteger seen = new AtomicInteger();
 			boolean crashed = false;
 			try {
-				new StagedProjection(storage, cache, null).stage(ProjectionTestFixtures.rows(storage, next.files()), new StagedProjection.Hooks() {
-					@Override
-					public void beforeWrite(Path target) {
-						if (seen.getAndIncrement() == crashAt) throw new Crash();
-					}
-				});
+				new StagedProjection(storage, cache, null)
+						.stage(ProjectionTestFixtures.rows(storage, next.files()), new StagedProjection.Hooks() {
+							@Override
+							public void beforeWrite(Path target) {
+								if (seen.getAndIncrement() == crashAt) throw new Crash();
+							}
+						});
 			} catch (Crash expected) {
 				crashed = true;
 			}
 			assertTrue(crashed, context + ": the crash probe must stop staging");
-			assertFalse(Files.exists(storage.activeNextMarkerFile(), LinkOption.NOFOLLOW_LINKS), context + ": an unfinished stage has no completion marker");
+			assertFalse(
+					Files.exists(storage.activeNextMarkerFile(), LinkOption.NOFOLLOW_LINKS),
+					context + ": an unfinished stage has no completion marker");
 			assertTree(storage, current, context + " before recovery");
 			assertFalse(StagedProjection.recover(game), context + ": an unfinished stage moves nothing");
 			assertFalse(StagedProjection.hasPending(game), context + ": the unfinished stage is discarded");
@@ -145,50 +158,64 @@ class CrashAndMonotonicityPropertyTest {
 		// Every remaining mode leaves a complete stage beside the live tree before recovery runs.
 		boolean crashed = false;
 		try {
-			new StagedProjection(storage, cache, null).stage(ProjectionTestFixtures.rows(storage, next.files()), new StagedProjection.Hooks() {
-				@Override
-				public void staged(Path nextDirectory) {
-					if (mode == Mode.STAGED || mode == Mode.HALF_SWAP || mode == Mode.PARTIAL_PREVIOUS_WITH_STAGE || mode == Mode.TAMPERED_MARKER) throw new Crash();
-				}
+			new StagedProjection(storage, cache, null)
+					.stage(ProjectionTestFixtures.rows(storage, next.files()), new StagedProjection.Hooks() {
+						@Override
+						public void staged(Path nextDirectory) {
+							if (mode == Mode.STAGED || mode == Mode.HALF_SWAP
+									|| mode == Mode.PARTIAL_PREVIOUS_WITH_STAGE || mode == Mode.TAMPERED_MARKER)
+								throw new Crash();
+						}
 
-				@Override
-				public void beforeFlip(Path activeDirectory) {
-					if (mode == Mode.BEFORE_FLIP) throw new Crash();
-				}
-			});
+						@Override
+						public void beforeFlip(Path activeDirectory) {
+							if (mode == Mode.BEFORE_FLIP) throw new Crash();
+						}
+					});
 		} catch (Crash expected) {
 			crashed = true;
 		}
 		assertTrue(crashed, context + ": the crash probe must stop the swap");
-		assertEquals(next.files(), ProjectionTestFixtures.files(storage.activeNextDirectory()), context + ": the stage is complete without touching active/");
+		assertEquals(
+				next.files(), ProjectionTestFixtures.files(storage.activeNextDirectory()),
+				context + ": the stage is complete without touching active/");
 		assertTree(storage, current, context + " before recovery");
-		assertNotNull(StagedProjection.readManifest(storage.activeNextMarkerFile()), context + ": the complete stage has its manifest");
+		assertNotNull(
+				StagedProjection.readManifest(storage.activeNextMarkerFile()),
+				context + ": the complete stage has its manifest");
 
 		if (mode == Mode.PARTIAL_PREVIOUS_WITH_STAGE) {
 			Path stale = storage.activePrevDirectory().resolve("mods/deep/stale.jar");
 			Files.createDirectories(stale.getParent());
 			Files.writeString(stale, "stale", StandardCharsets.UTF_8);
-			assertTrue(StagedProjection.recover(game), context + ": a complete stage is promoted over a half-deleted predecessor");
+			assertTrue(
+					StagedProjection.recover(game),
+					context + ": a complete stage is promoted over a half-deleted predecessor");
 			assertFalse(StagedProjection.hasPending(game), context + ": the half-deleted predecessor is gone");
 			assertTree(storage, next, context + " after recovery");
 			return next;
 		}
 
 		if (mode == Mode.TAMPERED_MARKER) {
-			StagedProjection.ManifestFields fields = ConfigTools.COMPACT.fromJson(Files.readString(storage.activeNextMarkerFile(), StandardCharsets.UTF_8),
+			StagedProjection.ManifestFields fields = ConfigTools.COMPACT.fromJson(
+					Files.readString(storage.activeNextMarkerFile(), StandardCharsets.UTF_8),
 					StagedProjection.ManifestFields.class);
 			String tampered = randomSha1(random);
 			while (tampered.equals(fields.treeDigest)) tampered = randomSha1(random);
 			fields.treeDigest = tampered;
-			Files.writeString(storage.activeNextMarkerFile(), ConfigTools.COMPACT.toJson(fields), StandardCharsets.UTF_8);
-			assertNull(StagedProjection.readManifest(storage.activeNextMarkerFile()), context + ": a tampered tree digest is rejected");
+			Files.writeString(
+					storage.activeNextMarkerFile(), ConfigTools.COMPACT.toJson(fields), StandardCharsets.UTF_8);
+			assertNull(
+					StagedProjection.readManifest(storage.activeNextMarkerFile()),
+					context + ": a tampered tree digest is rejected");
 			assertFalse(StagedProjection.recover(game), context + ": an untrustworthy stage moves nothing");
 			assertFalse(StagedProjection.hasPending(game), context + ": the tampered stage is discarded");
 			assertTree(storage, current, context + " after recovery");
 			return current;
 		}
 
-		if (mode == Mode.HALF_SWAP) Files.move(storage.activeDirectory(), storage.activePrevDirectory(), StandardCopyOption.ATOMIC_MOVE);
+		if (mode == Mode.HALF_SWAP)
+			Files.move(storage.activeDirectory(), storage.activePrevDirectory(), StandardCopyOption.ATOMIC_MOVE);
 
 		assertTrue(StagedProjection.recover(game), context + ": the complete stage is promoted");
 		assertFalse(StagedProjection.hasPending(game), context + ": recovery leaves no pending tree");
@@ -217,16 +244,26 @@ class CrashAndMonotonicityPropertyTest {
 
 	private static Map<String, String> sha1s(Map<String, String> files) {
 		Map<String, String> hashes = new TreeMap<>();
-		for (Map.Entry<String, String> entry : files.entrySet()) hashes.put(entry.getKey(), HashUtils.sha1(entry.getValue()));
+		for (Map.Entry<String, String> entry : files.entrySet())
+			hashes.put(entry.getKey(), HashUtils.sha1(entry.getValue()));
 		return hashes;
 	}
 
 	private static String context(long seed, int schedule, int step, String detail) {
-		return "seed=" + seed + " schedule=" + schedule + (step < 0 ? "" : " step=" + step) + (detail.isEmpty() ? "" : " " + detail);
+		return "seed=" + seed + " schedule=" + schedule + (step < 0 ? "" : " step=" + step)
+				+ (detail.isEmpty() ? "" : " " + detail);
 	}
 
 	private enum Mode {
-		NONE, WRITE, STAGED, BEFORE_FLIP, HALF_SWAP, STALE_PREVIOUS, PARTIAL_NEXT, PARTIAL_PREVIOUS_WITH_STAGE, TAMPERED_MARKER
+		NONE,
+		WRITE,
+		STAGED,
+		BEFORE_FLIP,
+		HALF_SWAP,
+		STALE_PREVIOUS,
+		PARTIAL_NEXT,
+		PARTIAL_PREVIOUS_WITH_STAGE,
+		TAMPERED_MARKER
 	}
 
 	private record Tree(Map<String, String> files) {}
@@ -254,26 +291,38 @@ class CrashAndMonotonicityPropertyTest {
 		}
 	}
 
-	private static void assertDurableFate(Path file, Damage damage, Fate fate, Payload payload, String context) throws Exception {
+	private static void assertDurableFate(Path file, Damage damage, Fate fate, Payload payload, String context)
+			throws Exception {
 		byte[] valid = ConfigTools.COMPACT.toJson(payload).getBytes(StandardCharsets.UTF_8);
 		byte[] damaged = durableDamage(damage, valid);
 		Files.write(file, damaged);
 		if (fate == Fate.UNIQUE) {
-			Durable.Unique<Payload> document = Durable.unique(file, Payload.class, "Test unique", Payload::valid, Durable.Options.compact());
+			Durable.Unique<Payload> document = Durable
+					.unique(file, Payload.class, "Test unique", Payload::valid, Durable.Options.compact());
 			assertThrows(IOException.class, document::read, context + ": UNIQUE fails in place");
 			assertEquals(List.of(), asides(file), context + ": UNIQUE never moves the evidence aside");
-			assertArrayEquals(damaged, Files.readAllBytes(file), context + ": UNIQUE never deletes or shrinks the evidence");
+			assertArrayEquals(
+					damaged, Files.readAllBytes(file), context + ": UNIQUE never deletes or shrinks the evidence");
 			return;
 		}
-		Durable.Rebuildable<Payload> document = Durable.rebuildable(file, Payload.class, "Test rebuildable", Payload::valid, Durable.Options.compact());
+		Durable.Rebuildable<Payload> document = Durable
+				.rebuildable(file, Payload.class, "Test rebuildable", Payload::valid, Durable.Options.compact());
 		assertTrue(document.read().isEmpty(), context + ": REBUILDABLE reads unusable content as empty");
-		assertFalse(Files.exists(file, LinkOption.NOFOLLOW_LINKS), context + ": REBUILDABLE consumes the unusable file");
+		assertFalse(
+				Files.exists(file, LinkOption.NOFOLLOW_LINKS), context + ": REBUILDABLE consumes the unusable file");
 		List<Path> evidence = asides(file);
 		assertEquals(1, evidence.size(), context + ": REBUILDABLE sets the unusable bytes aside once");
-		assertArrayEquals(damaged, Files.readAllBytes(evidence.get(0)), context + ": the set-aside evidence is byte-identical");
+		assertArrayEquals(
+				damaged, Files.readAllBytes(evidence.get(0)), context + ": the set-aside evidence is byte-identical");
 	}
 
-	private static void assertAppendLogFate(Path file, Damage damage, Fate fate, Payload first, Payload second, String context) throws Exception {
+	private static void assertAppendLogFate(
+			Path file,
+			Damage damage,
+			Fate fate,
+			Payload first,
+			Payload second,
+			String context) throws Exception {
 		String firstLine = ConfigTools.COMPACT.toJson(first);
 		String secondLine = ConfigTools.COMPACT.toJson(second);
 		DamageShape shape = appendLogDamage(damage, firstLine, secondLine);
@@ -286,23 +335,33 @@ class CrashAndMonotonicityPropertyTest {
 			if (payload == null) throw new IllegalArgumentException("Missing payload");
 			return payload;
 		};
-		AppendLog log = new AppendLog(file, "Test journal", fate == Fate.UNIQUE ? AppendLog.Fate.UNIQUE : AppendLog.Fate.REBUILDABLE);
+		AppendLog log = new AppendLog(
+				file, "Test journal", fate == Fate.UNIQUE ? AppendLog.Fate.UNIQUE : AppendLog.Fate.REBUILDABLE);
 		List<Payload> entries = log.read(parser);
-		boolean corrupt = damage == Damage.CORRUPT_HEAD || damage == Damage.CORRUPT_MIDDLE || damage == Damage.INVALID_UTF8;
+		boolean corrupt = damage == Damage.CORRUPT_HEAD || damage == Damage.CORRUPT_MIDDLE
+				|| damage == Damage.INVALID_UTF8;
 		if (corrupt && (fate == Fate.REBUILDABLE || intact == 0)) {
 			assertEquals(List.of(), entries, context + ": unusable content is set aside whole");
 			assertFalse(Files.exists(file, LinkOption.NOFOLLOW_LINKS), context + ": the log is consumed");
 			List<Path> evidence = asides(file);
 			assertEquals(1, evidence.size(), context + ": the unusable log bytes are kept aside once");
-			assertArrayEquals(shape.damaged(), Files.readAllBytes(evidence.get(0)), context + ": the set-aside log is byte-identical");
+			assertArrayEquals(
+					shape.damaged(), Files.readAllBytes(evidence.get(0)),
+					context + ": the set-aside log is byte-identical");
 			return;
 		}
-		assertEquals(expected, entries.stream().map(ConfigTools.COMPACT::toJson).toList(), context + ": every intact entry survives in order");
+		assertEquals(
+				expected, entries.stream().map(ConfigTools.COMPACT::toJson).toList(),
+				context + ": every intact entry survives in order");
 		if (damage == Damage.CORRUPT_MIDDLE || damage == Damage.INVALID_UTF8) {
-			assertArrayEquals(shape.intactPrefix(), Files.readAllBytes(file), context + ": UNIQUE keeps the intact prefix and shrinks only the corrupt tail");
+			assertArrayEquals(
+					shape.intactPrefix(), Files.readAllBytes(file),
+					context + ": UNIQUE keeps the intact prefix and shrinks only the corrupt tail");
 			List<Path> evidence = asides(file);
 			assertEquals(1, evidence.size(), context + ": the whole corrupt log is also kept as evidence");
-			assertArrayEquals(shape.damaged(), Files.readAllBytes(evidence.get(0)), context + ": the evidence copy is byte-identical");
+			assertArrayEquals(
+					shape.damaged(), Files.readAllBytes(evidence.get(0)),
+					context + ": the evidence copy is byte-identical");
 			return;
 		}
 		assertEquals(List.of(), asides(file), context + ": no evidence is moved aside for a repairable tail");
@@ -320,7 +379,8 @@ class CrashAndMonotonicityPropertyTest {
 			}
 			case TORN_TAIL -> slice(valid, 0, valid.length - 3);
 			case UNTERMINATED_LINE -> concat(valid, utf8("\n{\"value\":"));
-			case INVALID_UTF8 -> concat(slice(valid, 0, half), new byte[]{(byte) 0xC3, 0x28}, slice(valid, half, valid.length));
+			case INVALID_UTF8 ->
+				concat(slice(valid, 0, half), new byte[]{(byte) 0xC3, 0x28}, slice(valid, half, valid.length));
 		};
 	}
 
@@ -329,10 +389,15 @@ class CrashAndMonotonicityPropertyTest {
 		byte[] secondLine = utf8(second + "\n");
 		return switch (damage) {
 			case CORRUPT_HEAD -> new DamageShape(concat(utf8("{\"value\":\n"), firstLine), new byte[0], new byte[0], 0);
-			case CORRUPT_MIDDLE -> new DamageShape(concat(firstLine, utf8("{\"note\":\n"), secondLine), firstLine, firstLine, 1);
-			case INVALID_UTF8 -> new DamageShape(concat(firstLine, new byte[]{(byte) 0xC3, 0x28, '\n'}, secondLine), firstLine, firstLine, 1);
-			case TORN_TAIL -> new DamageShape(concat(firstLine, secondLine, utf8("{\"value\":")), concat(firstLine, secondLine), concat(firstLine, secondLine), 2);
-			case UNTERMINATED_LINE -> new DamageShape(concat(firstLine, utf8(second)), concat(firstLine, utf8(second + "\n")),
+			case CORRUPT_MIDDLE ->
+				new DamageShape(concat(firstLine, utf8("{\"note\":\n"), secondLine), firstLine, firstLine, 1);
+			case INVALID_UTF8 -> new DamageShape(
+					concat(firstLine, new byte[]{(byte) 0xC3, 0x28, '\n'}, secondLine), firstLine, firstLine, 1);
+			case TORN_TAIL -> new DamageShape(
+					concat(firstLine, secondLine, utf8("{\"value\":")), concat(firstLine, secondLine),
+					concat(firstLine, secondLine), 2);
+			case UNTERMINATED_LINE -> new DamageShape(
+					concat(firstLine, utf8(second)), concat(firstLine, utf8(second + "\n")),
 					concat(firstLine, utf8(second + "\n")), 2);
 		};
 	}
@@ -393,8 +458,11 @@ class CrashAndMonotonicityPropertyTest {
 				}
 				default -> List.of(content, mutant(content, random), content);
 			};
-			assertEqualityLaws(contents.get(0), contents.get(1), contents.get(2), context + " Content triple " + triple);
-			assertEquals(contentModel(contents.get(0), contents.get(1)), contents.get(0).equals(contents.get(1)), context + " Content model " + triple);
+			assertEqualityLaws(
+					contents.get(0), contents.get(1), contents.get(2), context + " Content triple " + triple);
+			assertEquals(
+					contentModel(contents.get(0), contents.get(1)), contents.get(0).equals(contents.get(1)),
+					context + " Content model " + triple);
 
 			FileEdit edit = randomEdit(random);
 			FileEdit twinEdit = twin(edit, random);
@@ -408,7 +476,9 @@ class CrashAndMonotonicityPropertyTest {
 				default -> List.of(edit, mutant(edit, random), edit);
 			};
 			assertEqualityLaws(edits.get(0), edits.get(1), edits.get(2), context + " FileEdit triple " + triple);
-			assertEquals(editModel(edits.get(0), edits.get(1)), edits.get(0).equals(edits.get(1)), context + " FileEdit model " + triple);
+			assertEquals(
+					editModel(edits.get(0), edits.get(1)), edits.get(0).equals(edits.get(1)),
+					context + " FileEdit model " + triple);
 
 			String path = "config/triple-" + triple + ".toml";
 			FileKey packA = new FileKey(Root.OVERLAY, "pack-a", path);
@@ -428,11 +498,16 @@ class CrashAndMonotonicityPropertyTest {
 	private static <T> void assertEqualityLaws(T first, T second, T third, String context) {
 		assertEquals(first, first, context + ": reflexivity");
 		assertEquals(first.equals(second), second.equals(first), context + ": symmetry");
-		if (first.equals(second)) assertEquals(first.hashCode(), second.hashCode(), context + ": equal values share a hash");
-		if (second.equals(third)) assertEquals(second.hashCode(), third.hashCode(), context + ": equal values share a hash");
-		if (first.equals(third)) assertEquals(first.hashCode(), third.hashCode(), context + ": equal values share a hash");
-		if (first.equals(second) && second.equals(third)) assertTrue(first.equals(third), context + ": transitivity forward");
-		if (first.equals(third) && third.equals(second)) assertTrue(first.equals(second), context + ": transitivity backward");
+		if (first.equals(second))
+			assertEquals(first.hashCode(), second.hashCode(), context + ": equal values share a hash");
+		if (second.equals(third))
+			assertEquals(second.hashCode(), third.hashCode(), context + ": equal values share a hash");
+		if (first.equals(third))
+			assertEquals(first.hashCode(), third.hashCode(), context + ": equal values share a hash");
+		if (first.equals(second) && second.equals(third))
+			assertTrue(first.equals(third), context + ": transitivity forward");
+		if (first.equals(third) && third.equals(second))
+			assertTrue(first.equals(second), context + ": transitivity backward");
 	}
 
 	private static Content randomContent(SplittableRandom random) {
@@ -457,28 +532,39 @@ class CrashAndMonotonicityPropertyTest {
 	private static FileEdit randomEdit(SplittableRandom random) {
 		Root root = Root.values()[random.nextInt(Root.values().length)];
 		String packId = root == Root.OVERLAY ? "pack-" + random.nextInt(3) : "";
-		return new FileEdit(root, packId, randomPath(random), random.nextBoolean() ? randomContent(random) : null,
+		return new FileEdit(
+				root, packId, randomPath(random), random.nextBoolean() ? randomContent(random) : null,
 				random.nextBoolean() ? randomContent(random) : null, random.nextBoolean() ? Boolean.TRUE : null,
-				UpdatePlan.PreservationProof.values()[random.nextInt(UpdatePlan.PreservationProof.values().length)], random.nextBoolean() ? Boolean.TRUE : null,
-				random.nextBoolean() ? Boolean.TRUE : null);
+				UpdatePlan.PreservationProof.values()[random.nextInt(UpdatePlan.PreservationProof.values().length)],
+				random.nextBoolean() ? Boolean.TRUE : null, random.nextBoolean() ? Boolean.TRUE : null);
 	}
 
 	/** Same identity fields, different everything else: this row must equal its source. */
 	private static FileEdit twin(FileEdit edit, SplittableRandom random) {
-		return new FileEdit(edit.root(), edit.overlayPackId(), edit.relativePath(), random.nextBoolean() ? randomContent(random) : null,
-				edit.after() == null ? null : new Content(edit.after().sha1(), edit.after().size()), random.nextBoolean() ? Boolean.TRUE : Boolean.FALSE,
-				random.nextBoolean() ? UpdatePlan.PreservationProof.SERVER_LEDGER : null, random.nextBoolean() ? Boolean.TRUE : null,
-				random.nextBoolean() ? Boolean.TRUE : null);
+		return new FileEdit(
+				edit.root(), edit.overlayPackId(), edit.relativePath(),
+				random.nextBoolean() ? randomContent(random) : null,
+				edit.after() == null ? null : new Content(edit.after().sha1(), edit.after().size()),
+				random.nextBoolean() ? Boolean.TRUE : Boolean.FALSE,
+				random.nextBoolean() ? UpdatePlan.PreservationProof.SERVER_LEDGER : null,
+				random.nextBoolean() ? Boolean.TRUE : null, random.nextBoolean() ? Boolean.TRUE : null);
 	}
 
 	/** One identity field changes, so this row must never equal its source. */
 	private static FileEdit mutant(FileEdit edit, SplittableRandom random) {
 		return switch (random.nextInt(4)) {
-			case 0 -> new FileEdit(edit.root() == Root.GAME_DIR ? Root.OVERLAY : Root.GAME_DIR, edit.overlayPackId(), edit.relativePath(),
-					null, edit.after(), null, null, null, null);
-			case 1 -> new FileEdit(edit.root(), edit.overlayPackId() + "-other", edit.relativePath(), null, edit.after(), null, null, null, null);
-			case 2 -> new FileEdit(edit.root(), edit.overlayPackId(), edit.relativePath() + "-other", null, edit.after(), null, null, null, null);
-			default -> new FileEdit(edit.root(), edit.overlayPackId(), edit.relativePath(), null, differentContent(edit.after(), random), null, null, null, null);
+			case 0 -> new FileEdit(
+					edit.root() == Root.GAME_DIR ? Root.OVERLAY : Root.GAME_DIR, edit.overlayPackId(),
+					edit.relativePath(), null, edit.after(), null, null, null, null);
+			case 1 -> new FileEdit(
+					edit.root(), edit.overlayPackId() + "-other", edit.relativePath(), null, edit.after(), null, null,
+					null, null);
+			case 2 -> new FileEdit(
+					edit.root(), edit.overlayPackId(), edit.relativePath() + "-other", null, edit.after(), null, null,
+					null, null);
+			default -> new FileEdit(
+					edit.root(), edit.overlayPackId(), edit.relativePath(), null,
+					differentContent(edit.after(), random), null, null, null, null);
 		};
 	}
 
@@ -490,7 +576,8 @@ class CrashAndMonotonicityPropertyTest {
 	}
 
 	private static boolean editModel(FileEdit first, FileEdit second) {
-		return first.root() == second.root() && first.overlayPackId().equals(second.overlayPackId()) && Objects.equals(first.relativePath(), second.relativePath())
+		return first.root() == second.root() && first.overlayPackId().equals(second.overlayPackId())
+				&& Objects.equals(first.relativePath(), second.relativePath())
 				&& Objects.equals(first.after(), second.after());
 	}
 

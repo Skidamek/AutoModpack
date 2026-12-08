@@ -87,7 +87,8 @@ class DownloadClientTest {
 	void throttledRetryDelayHonorsRetryAfterAndJittersTheFallback() {
 		assertEquals(1000, ObjectTransfer.retryDelayMillis(HttpStatusException.of(503, false, 1000)));
 		long fallback = ObjectTransfer.retryDelayMillis(HttpStatusException.of(429, false, -1));
-		assertTrue(fallback >= 1000 && fallback < 2000, "the jittered default must stay in its bounded band: " + fallback);
+		assertTrue(
+				fallback >= 1000 && fallback < 2000, "the jittered default must stay in its bounded band: " + fallback);
 		assertEquals(0, ObjectTransfer.retryDelayMillis(new IOException("a lane death retries at once")));
 	}
 
@@ -113,7 +114,9 @@ class DownloadClientTest {
 		var configuredManager = new CustomizableTrustManager(configuredTrust, null);
 		assertDoesNotThrow(() -> configuredManager.checkServerTrusted(new X509Certificate[]{accepted}, "RSA"));
 		assertNull(configuredManager.getDeferredFailure(null));
-		assertTrue(configuredManager.isPinMatched(null), "the pin match is marked, so the ladder accepts it without judging");
+		assertTrue(
+				configuredManager.isPinMatched(null),
+				"the pin match is marked, so the ladder accepts it without judging");
 		assertDoesNotThrow(() -> configuredManager.checkServerTrusted(new X509Certificate[]{changed}, "RSA"));
 		assertSame(changed, configuredManager.getDeferredCertificate(null));
 		CertificatePinMismatchException mismatch = configuredTrust.mismatch(changed);
@@ -137,26 +140,60 @@ class DownloadClientTest {
 		X509Certificate ca = mint(caName, caKeys.getPublic(), caName, caKeys.getPrivate(), true, List.of());
 		KeyPair leafKeys = SHARED_KEY_PAIR;
 		X500Principal leafName = new X500Principal("CN=pack.example.com");
-		X509Certificate covering = mint(leafName, leafKeys.getPublic(), caName, caKeys.getPrivate(), false, List.<Object[]>of(new Object[]{GeneralName.dNSName, "pack.example.com"}));
-		X509Certificate wildcard = mint(leafName, leafKeys.getPublic(), caName, caKeys.getPrivate(), false, List.<Object[]>of(new Object[]{GeneralName.dNSName, "*.example.com"}));
-		X509Certificate elsewhere = mint(leafName, leafKeys.getPublic(), caName, caKeys.getPrivate(), false, List.<Object[]>of(new Object[]{GeneralName.dNSName, "other.example.com"}));
-		X509Certificate addressed = mint(leafName, leafKeys.getPublic(), caName, caKeys.getPrivate(), false, List.<Object[]>of(new Object[]{GeneralName.iPAddress, "127.0.0.1"}));
-		X509Certificate loopback6 = mint(leafName, leafKeys.getPublic(), caName, caKeys.getPrivate(), false, List.<Object[]>of(new Object[]{GeneralName.iPAddress, "0:0:0:0:0:0:0:1"}));
-		X509Certificate site6 = mint(leafName, leafKeys.getPublic(), caName, caKeys.getPrivate(), false, List.<Object[]>of(new Object[]{GeneralName.iPAddress, "2001:db8:0:0:0:0:0:1"}));
+		X509Certificate covering = mint(
+				leafName, leafKeys.getPublic(), caName, caKeys.getPrivate(), false,
+				List.<Object[]>of(new Object[]{GeneralName.dNSName, "pack.example.com"}));
+		X509Certificate wildcard = mint(
+				leafName, leafKeys.getPublic(), caName, caKeys.getPrivate(), false,
+				List.<Object[]>of(new Object[]{GeneralName.dNSName, "*.example.com"}));
+		X509Certificate elsewhere = mint(
+				leafName, leafKeys.getPublic(), caName, caKeys.getPrivate(), false,
+				List.<Object[]>of(new Object[]{GeneralName.dNSName, "other.example.com"}));
+		X509Certificate addressed = mint(
+				leafName, leafKeys.getPublic(), caName, caKeys.getPrivate(), false,
+				List.<Object[]>of(new Object[]{GeneralName.iPAddress, "127.0.0.1"}));
+		X509Certificate loopback6 = mint(
+				leafName, leafKeys.getPublic(), caName, caKeys.getPrivate(), false,
+				List.<Object[]>of(new Object[]{GeneralName.iPAddress, "0:0:0:0:0:0:0:1"}));
+		X509Certificate site6 = mint(
+				leafName, leafKeys.getPublic(), caName, caKeys.getPrivate(), false,
+				List.<Object[]>of(new Object[]{GeneralName.iPAddress, "2001:db8:0:0:0:0:0:1"}));
 
-		assertTrue(CandidateTrustValidation.leafCoversOrigin(covering, "pack.example.com"), "the exact origin name covers");
-		assertTrue(CandidateTrustValidation.leafCoversOrigin(wildcard, "a.example.com"), "a leftmost wildcard covers one label");
-		assertFalse(CandidateTrustValidation.leafCoversOrigin(wildcard, "a.b.example.com"), "a wildcard never covers two labels");
-		assertFalse(CandidateTrustValidation.leafCoversOrigin(wildcard, "example.com"), "a wildcard never covers the bare domain");
-		assertFalse(CandidateTrustValidation.leafCoversOrigin(elsewhere, "pack.example.com"), "another name does not cover");
-		assertTrue(CandidateTrustValidation.leafCoversOrigin(addressed, "127.0.0.1"), "an IP origin matches its iPAddress entry");
-		assertFalse(CandidateTrustValidation.leafCoversOrigin(addressed, "127.0.0.2"), "another address does not cover");
-		assertTrue(CandidateTrustValidation.leafCoversOrigin(loopback6, "::1"), "a typed IPv6 short form matches the SAN's uncompressed form");
+		assertTrue(
+				CandidateTrustValidation.leafCoversOrigin(covering, "pack.example.com"),
+				"the exact origin name covers");
+		assertTrue(
+				CandidateTrustValidation.leafCoversOrigin(wildcard, "a.example.com"),
+				"a leftmost wildcard covers one label");
+		assertFalse(
+				CandidateTrustValidation.leafCoversOrigin(wildcard, "a.b.example.com"),
+				"a wildcard never covers two labels");
+		assertFalse(
+				CandidateTrustValidation.leafCoversOrigin(wildcard, "example.com"),
+				"a wildcard never covers the bare domain");
+		assertFalse(
+				CandidateTrustValidation.leafCoversOrigin(elsewhere, "pack.example.com"),
+				"another name does not cover");
+		assertTrue(
+				CandidateTrustValidation.leafCoversOrigin(addressed, "127.0.0.1"),
+				"an IP origin matches its iPAddress entry");
+		assertFalse(
+				CandidateTrustValidation.leafCoversOrigin(addressed, "127.0.0.2"), "another address does not cover");
+		assertTrue(
+				CandidateTrustValidation.leafCoversOrigin(loopback6, "::1"),
+				"a typed IPv6 short form matches the SAN's uncompressed form");
 		assertFalse(CandidateTrustValidation.leafCoversOrigin(loopback6, "::2"), "another IPv6 address does not cover");
-		assertTrue(CandidateTrustValidation.leafCoversOrigin(site6, "2001:db8::1"), "a compressed IPv6 origin matches the SAN's uncompressed form");
-		assertFalse(CandidateTrustValidation.leafCoversOrigin(site6, "2001:db8::2"), "another IPv6 prefix does not cover");
-		assertFalse(CandidateTrustValidation.leafCoversOrigin(addressed, "localhost"), "a hostname origin never matches an iPAddress entry");
-		assertFalse(CandidateTrustValidation.leafCoversOrigin(addressed, "cafe"), "a hex-only hostname never parses as an address");
+		assertTrue(
+				CandidateTrustValidation.leafCoversOrigin(site6, "2001:db8::1"),
+				"a compressed IPv6 origin matches the SAN's uncompressed form");
+		assertFalse(
+				CandidateTrustValidation.leafCoversOrigin(site6, "2001:db8::2"), "another IPv6 prefix does not cover");
+		assertFalse(
+				CandidateTrustValidation.leafCoversOrigin(addressed, "localhost"),
+				"a hostname origin never matches an iPAddress entry");
+		assertFalse(
+				CandidateTrustValidation.leafCoversOrigin(addressed, "cafe"),
+				"a hex-only hostname never parses as an address");
 	}
 
 	@Test
@@ -165,7 +202,8 @@ class DownloadClientTest {
 		X500Principal caName = new X500Principal("CN=Origin CA");
 		X509Certificate ca = mint(caName, caKeys.getPublic(), caName, caKeys.getPrivate(), true, List.of());
 		KeyPair leafKeys = SHARED_KEY_PAIR;
-		X509Certificate leaf = mint(new X500Principal("CN=pack.example.com"), leafKeys.getPublic(), caName, caKeys.getPrivate(), false,
+		X509Certificate leaf = mint(
+				new X500Principal("CN=pack.example.com"), leafKeys.getPublic(), caName, caKeys.getPrivate(), false,
 				List.<Object[]>of(new Object[]{GeneralName.dNSName, "pack.example.com"}));
 		KeyStore store = KeyStore.getInstance(KeyStore.getDefaultType());
 		store.load(null, null);
@@ -181,12 +219,22 @@ class DownloadClientTest {
 	}
 
 	/** A minimal WebPKI stand-in: a self-styled CA, or a leaf it signs, with dNSName and iPAddress SAN entries. */
-	private static X509Certificate mint(X500Principal subject, PublicKey publicKey, X500Principal issuer, PrivateKey issuerKey, boolean certificateAuthority, List<Object[]> sans) throws Exception {
+	private static X509Certificate mint(
+			X500Principal subject,
+			PublicKey publicKey,
+			X500Principal issuer,
+			PrivateKey issuerKey,
+			boolean certificateAuthority,
+			List<Object[]> sans) throws Exception {
 		Date from = new Date();
-		JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(issuer, new BigInteger(159, new SecureRandom()), from, new Date(from.getTime() + 3600_000), subject, publicKey);
+		JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(
+				issuer, new BigInteger(159, new SecureRandom()), from, new Date(from.getTime() + 3600_000), subject,
+				publicKey);
 		if (certificateAuthority) builder.addExtension(Extension.basicConstraints, true, new BasicConstraints(true));
 		if (!sans.isEmpty()) {
-			GeneralName[] names = sans.stream().map(entry -> new GeneralName((Integer) entry[0], (String) entry[1])).toArray(GeneralName[]::new);
+			GeneralName[] names = sans.stream()
+					.map(entry -> new GeneralName((Integer) entry[0], (String) entry[1]))
+					.toArray(GeneralName[]::new);
 			builder.addExtension(Extension.subjectAlternativeName, false, new GeneralNames(names));
 		}
 		ContentSigner signer = new JcaContentSignerBuilder("SHA256withRSA").build(issuerKey);
@@ -200,12 +248,15 @@ class DownloadClientTest {
 		CompletableFuture<Boolean> decision = new CompletableFuture<>();
 		try (TlsPeer peer = new TlsPeer(request -> TlsPeer.Response.ok(new byte[0]))) {
 			peer.probeFirstApplicationByte();
-			CompletableFuture<DownloadClient> clientFuture = DownloadClient.createAsync(peer.connectionInfo(), null, ignored -> decision);
+			CompletableFuture<DownloadClient> clientFuture = DownloadClient
+					.createAsync(peer.connectionInfo(), null, ignored -> decision);
 			assertEquals(-1, peer.earlyApplicationByte().get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
 			assertFalse(clientFuture.isDone());
 			decision.complete(true);
 			try (DownloadClient client = clientFuture.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
-				client.downloadSmallObject("hash".getBytes(StandardCharsets.UTF_8), directory.resolve("first"), -1L, null).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+				client.downloadSmallObject(
+						"hash".getBytes(StandardCharsets.UTF_8), directory.resolve("first"), -1L, null)
+						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
 				assertEquals(List.of("/objects/hash"), peer.requests);
 				assertEquals(1, peer.connections.get());
 			}
@@ -216,13 +267,17 @@ class DownloadClientTest {
 	void expiredSelfSignedCertificateCanStillBeAcceptedByThePlayer(@TempDir Path directory) throws Exception {
 		KeyPair keyPair = SHARED_KEY_PAIR;
 		X500Name name = new X500Name("CN=Expired AutoModpack Certificate");
-		X509Certificate expired = issueCertificate(name, name, null, keyPair, keyPair, Instant.now().minusSeconds(7200), Instant.now().minusSeconds(3600));
+		X509Certificate expired = issueCertificate(
+				name, name, null, keyPair, keyPair, Instant.now().minusSeconds(7200), Instant.now().minusSeconds(3600));
 		CompletableFuture<Boolean> decision = new CompletableFuture<>();
 		try (TlsPeer peer = new TlsPeer(request -> TlsPeer.Response.ok(new byte[0]), keyPair, expired)) {
-			CompletableFuture<DownloadClient> clientFuture = DownloadClient.createAsync(peer.connectionInfo(), null, ignored -> decision);
+			CompletableFuture<DownloadClient> clientFuture = DownloadClient
+					.createAsync(peer.connectionInfo(), null, ignored -> decision);
 			decision.complete(true);
 			try (DownloadClient client = clientFuture.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
-				client.downloadSmallObject("hash".getBytes(StandardCharsets.UTF_8), directory.resolve("first"), -1L, null).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+				client.downloadSmallObject(
+						"hash".getBytes(StandardCharsets.UTF_8), directory.resolve("first"), -1L, null)
+						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
 			}
 		}
 	}
@@ -232,7 +287,8 @@ class DownloadClientTest {
 		CompletableFuture<Boolean> decision = new CompletableFuture<>();
 		try (TlsPeer peer = new TlsPeer(request -> TlsPeer.Response.ok(new byte[0]))) {
 			peer.probeFirstApplicationByte();
-			CompletableFuture<DownloadClient> clientFuture = DownloadClient.createAsync(peer.connectionInfo(), null, ignored -> decision);
+			CompletableFuture<DownloadClient> clientFuture = DownloadClient
+					.createAsync(peer.connectionInfo(), null, ignored -> decision);
 			assertEquals(-1, peer.earlyApplicationByte().get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
 			decision.complete(false);
 			assertThrows(Exception.class, () -> clientFuture.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
@@ -246,18 +302,25 @@ class DownloadClientTest {
 		CountDownLatch parked = new CountDownLatch(1);
 		try (TlsPeer peer = new TlsPeer(request -> TlsPeer.Response.ok(new byte[0]))) {
 			peer.probeFirstApplicationByte();
-			CompletableFuture<DownloadClient> clientFuture = DownloadClient.createAsync(peer.connectionInfo(), null, ignored -> {
-				parked.countDown();
-				return decision;
-			});
-			assertTrue(parked.await(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS), "the candidate must park on the player's decision");
+			CompletableFuture<DownloadClient> clientFuture = DownloadClient
+					.createAsync(peer.connectionInfo(), null, ignored -> {
+						parked.countDown();
+						return decision;
+					});
+			assertTrue(
+					parked.await(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS),
+					"the candidate must park on the player's decision");
 			// The parked candidate asks the peer nothing: its certificate is the one still being judged.
-			assertEquals(0, peer.requests.stream().filter(path -> path.equals("/head")).count(), "the parked candidate must stay silent while the player decides");
+			assertEquals(
+					0, peer.requests.stream().filter(path -> path.equals("/head")).count(),
+					"the parked candidate must stay silent while the player decides");
 			assertTrue(peer.requests.isEmpty(), "the parked candidate must send no request while the player decides");
 			assertFalse(clientFuture.isDone());
 			decision.complete(true);
 			try (DownloadClient client = clientFuture.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
-				client.downloadSmallObject("hash".getBytes(StandardCharsets.UTF_8), directory.resolve("first"), -1L, null).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+				client.downloadSmallObject(
+						"hash".getBytes(StandardCharsets.UTF_8), directory.resolve("first"), -1L, null)
+						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
 				assertEquals(List.of("/objects/hash"), peer.requests);
 			}
 			assertEquals(1, peer.connections.get(), "the live parked lane is handed over, not replaced");
@@ -269,18 +332,26 @@ class DownloadClientTest {
 		try (TlsPeer peer = new TlsPeer()) {
 			peer.answerEmpty = true;
 			peer.holdResponses();
-			try (DownloadClient client = DownloadClient.createAsync(peer.pinnedConnectionInfo(), null, ignored -> CompletableFuture.completedFuture(false)).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
-				CompletableFuture<Path> first = client.downloadSmallObject("hash".getBytes(StandardCharsets.UTF_8), directory.resolve("first"), -1L, null);
+			try (DownloadClient client = DownloadClient
+					.createAsync(peer.pinnedConnectionInfo(), null, ignored -> CompletableFuture.completedFuture(false))
+					.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
+				CompletableFuture<Path> first = client.downloadSmallObject(
+						"hash".getBytes(StandardCharsets.UTF_8), directory.resolve("first"), -1L, null);
 				peer.awaitRequests(1);
 				int connectionsAtAbort = peer.connections.get();
 				client.abortTransfers();
 				assertThrows(Exception.class, () -> first.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
-				assertEquals(connectionsAtAbort, peer.connections.get(), "aborting a run must not open a replacement lane for it");
-				CompletableFuture<Path> second = client.downloadSmallObject("hash".getBytes(StandardCharsets.UTF_8), directory.resolve("second"), -1L, null);
+				assertEquals(
+						connectionsAtAbort, peer.connections.get(),
+						"aborting a run must not open a replacement lane for it");
+				CompletableFuture<Path> second = client.downloadSmallObject(
+						"hash".getBytes(StandardCharsets.UTF_8), directory.resolve("second"), -1L, null);
 				peer.awaitRequests(2);
 				peer.allowResponses(2);
 				assertEquals(directory.resolve("second"), second.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
-				assertTrue(peer.connections.get() > connectionsAtAbort, "a later download on the same client must open a fresh lane");
+				assertTrue(
+						peer.connections.get() > connectionsAtAbort,
+						"a later download on the same client must open a fresh lane");
 			}
 		}
 	}
@@ -289,8 +360,12 @@ class DownloadClientTest {
 
 	static Stream<PoolCase> poolCases() {
 		int takesPerLane = (int) (NetUtils.PIPELINE_WINDOW_BYTES / NetUtils.WIRE_CHUNK_BYTES);
-		return Stream.of(new PoolCase("one lane window", takesPerLane - 1, takesPerLane - 1, 1), new PoolCase("the request past one window", takesPerLane + 1, takesPerLane + 1, 2),
-				new PoolCase("the pool cap", DownloadClient.LANES * takesPerLane + 1, DownloadClient.LANES * takesPerLane, DownloadClient.LANES));
+		return Stream.of(
+				new PoolCase("one lane window", takesPerLane - 1, takesPerLane - 1, 1),
+				new PoolCase("the request past one window", takesPerLane + 1, takesPerLane + 1, 2),
+				new PoolCase(
+						"the pool cap", DownloadClient.LANES * takesPerLane + 1, DownloadClient.LANES * takesPerLane,
+						DownloadClient.LANES));
 	}
 
 	@ParameterizedTest(name = "{0}")
@@ -299,13 +374,22 @@ class DownloadClientTest {
 		try (TlsPeer peer = new TlsPeer()) {
 			peer.answerEmpty = true;
 			peer.holdResponses();
-			try (DownloadClient client = DownloadClient.createAsync(peer.pinnedConnectionInfo(), null, ignored -> CompletableFuture.completedFuture(false)).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
+			try (DownloadClient client = DownloadClient
+					.createAsync(peer.pinnedConnectionInfo(), null, ignored -> CompletableFuture.completedFuture(false))
+					.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
 				List<CompletableFuture<Path>> downloads = new ArrayList<>();
-				for (int i = 0; i < pool.requests(); i++) downloads.add(client.downloadSmallObject("hash".getBytes(StandardCharsets.UTF_8), directory.resolve("download-" + i), -1L, null));
+				for (int i = 0; i < pool.requests(); i++)
+					downloads.add(
+							client.downloadSmallObject(
+									"hash".getBytes(StandardCharsets.UTF_8), directory.resolve("download-" + i), -1L,
+									null));
 				peer.awaitRequests(pool.admitted());
-				assertEquals(pool.lanes(), peer.connections.get(), pool.name() + ": the in-flight requests open exactly this many lanes");
+				assertEquals(
+						pool.lanes(), peer.connections.get(),
+						pool.name() + ": the in-flight requests open exactly this many lanes");
 				peer.allowResponses(pool.requests());
-				CompletableFuture.allOf(downloads.toArray(CompletableFuture[]::new)).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+				CompletableFuture.allOf(downloads.toArray(CompletableFuture[]::new))
+						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
 				assertEquals(pool.lanes(), peer.connections.get());
 			}
 		}
@@ -333,28 +417,46 @@ class DownloadClientTest {
 					bodies.add(body);
 				}
 				List<CompletableFuture<DocumentFetch>> downloads = new ArrayList<>();
-				try (DownloadClient client = DownloadClient.createAsync(peer.pinnedConnectionInfo(), null, ignored -> CompletableFuture.completedFuture(false)).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
+				try (DownloadClient client = DownloadClient
+						.createAsync(
+								peer.pinnedConnectionInfo(), null, ignored -> CompletableFuture.completedFuture(false))
+						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
 					for (int i = 0; i < documents; i++)
-						downloads.add(client.downloadDocument(keys.get(i).getBytes(StandardCharsets.UTF_8), directory.resolve("document-" + i), null, (IntConsumer) null));
+						downloads.add(
+								client.downloadDocument(
+										keys.get(i).getBytes(StandardCharsets.UTF_8),
+										directory.resolve("document-" + i), null, (IntConsumer) null));
 					peer.awaitAccepted(DownloadClient.LANES);
 					peer.awaitRequests(requestsPerLane);
-					assertEquals(DownloadClient.LANES, peer.connections.get(), "one lane opens per sixteen unsettled documents, up to the pool cap");
+					assertEquals(
+							DownloadClient.LANES, peer.connections.get(),
+							"one lane opens per sixteen unsettled documents, up to the pool cap");
 					peer.openResponses();
 					long deadline = System.currentTimeMillis() + 60_000;
-					while (settled(downloads) < requestsPerLane && System.currentTimeMillis() < deadline) Thread.sleep(20);
-					assertEquals(requestsPerLane, settled(downloads), "exactly the served lane's window completes while the wedges hold");
+					while (settled(downloads) < requestsPerLane && System.currentTimeMillis() < deadline)
+						Thread.sleep(20);
+					assertEquals(
+							requestsPerLane, settled(downloads),
+							"exactly the served lane's window completes while the wedges hold");
 					peer.killWedges();
 					long drained = System.currentTimeMillis() + 30_000;
-					while (downloads.stream().anyMatch(future -> !future.isDone()) && System.currentTimeMillis() < drained) Thread.sleep(20);
+					while (downloads.stream().anyMatch(future -> !future.isDone())
+							&& System.currentTimeMillis() < drained)
+						Thread.sleep(20);
 					for (int i = 0; i < documents; i++) {
 						if (downloads.get(i).isCompletedExceptionally()) {
 							final int index = i;
-							downloads.set(i, client.downloadDocument(keys.get(index).getBytes(StandardCharsets.UTF_8), directory.resolve("document-" + index), null, (IntConsumer) null));
+							downloads.set(
+									i,
+									client.downloadDocument(
+											keys.get(index).getBytes(StandardCharsets.UTF_8),
+											directory.resolve("document-" + index), null, (IntConsumer) null));
 						}
 					}
 					CompletableFuture.allOf(downloads.toArray(CompletableFuture[]::new)).get(120, TimeUnit.SECONDS);
 				}
-				for (int i = 0; i < documents; i++) assertArrayEquals(bodies.get(i), Files.readAllBytes(directory.resolve("document-" + i)));
+				for (int i = 0; i < documents; i++)
+					assertArrayEquals(bodies.get(i), Files.readAllBytes(directory.resolve("document-" + i)));
 			}
 		});
 	}
@@ -372,21 +474,37 @@ class DownloadClientTest {
 			SSLContext context = CandidateTrustValidation.newSslContext(manager);
 			List<X509Certificate> askedFor = new CopyOnWriteArrayList<>();
 			try (SSLSocket socketA = handshake(serverA, context); SSLSocket socketB = handshake(serverB, context)) {
-				assertEquals(serverA.fingerprint(), NetUtils.getFingerprint(manager.getDeferredCertificate(socketA)), "the first candidate deferred its own certificate");
-				assertEquals(serverB.fingerprint(), NetUtils.getFingerprint(manager.getDeferredCertificate(socketB)), "the second candidate deferred its own certificate");
-				assertNotEquals(serverA.fingerprint(), serverB.fingerprint(), "the two servers present independent certificates");
-				validate(new CandidateTrustValidation.Candidate(socketA, manager, sessionTrustA, "127.0.0.1", "127.0.0.1", certificate -> {
-					askedFor.add(certificate);
-					return CompletableFuture.completedFuture(true);
-				}));
-				assertEquals(serverA.fingerprint(), NetUtils.getFingerprint(askedFor.get(0)), "the ladder judged the first socket's certificate");
+				assertEquals(
+						serverA.fingerprint(), NetUtils.getFingerprint(manager.getDeferredCertificate(socketA)),
+						"the first candidate deferred its own certificate");
+				assertEquals(
+						serverB.fingerprint(), NetUtils.getFingerprint(manager.getDeferredCertificate(socketB)),
+						"the second candidate deferred its own certificate");
+				assertNotEquals(
+						serverA.fingerprint(), serverB.fingerprint(),
+						"the two servers present independent certificates");
+				validate(
+						new CandidateTrustValidation.Candidate(
+								socketA, manager, sessionTrustA, "127.0.0.1", "127.0.0.1", certificate -> {
+									askedFor.add(certificate);
+									return CompletableFuture.completedFuture(true);
+								}));
+				assertEquals(
+						serverA.fingerprint(), NetUtils.getFingerprint(askedFor.get(0)),
+						"the ladder judged the first socket's certificate");
 				assertNull(manager.getDeferredCertificate(socketA), "a judged candidate's deferral is spent");
-				assertEquals(serverB.fingerprint(), NetUtils.getFingerprint(manager.getDeferredCertificate(socketB)), "the first validation left the second deferral untouched");
-				validate(new CandidateTrustValidation.Candidate(socketB, manager, sessionTrustB, "127.0.0.1", "127.0.0.1", certificate -> {
-					askedFor.add(certificate);
-					return CompletableFuture.completedFuture(true);
-				}));
-				assertEquals(serverB.fingerprint(), NetUtils.getFingerprint(askedFor.get(1)), "the ladder judged the second socket's certificate");
+				assertEquals(
+						serverB.fingerprint(), NetUtils.getFingerprint(manager.getDeferredCertificate(socketB)),
+						"the first validation left the second deferral untouched");
+				validate(
+						new CandidateTrustValidation.Candidate(
+								socketB, manager, sessionTrustB, "127.0.0.1", "127.0.0.1", certificate -> {
+									askedFor.add(certificate);
+									return CompletableFuture.completedFuture(true);
+								}));
+				assertEquals(
+						serverB.fingerprint(), NetUtils.getFingerprint(askedFor.get(1)),
+						"the ladder judged the second socket's certificate");
 				assertNull(manager.getDeferredCertificate(socketB));
 			}
 		}
@@ -399,19 +517,29 @@ class DownloadClientTest {
 			String sha1 = HashUtils.sha1(object);
 			peer.store().put(sha1, object);
 			List<X509Certificate> deferred = new CopyOnWriteArrayList<>();
-			try (DownloadClient client = DownloadClient.createAsync(peer.connectionInfo(), "test-secret", certificate -> {
-				deferred.add(certificate);
-				return CompletableFuture.completedFuture(true);
-			}).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
+			try (DownloadClient client = DownloadClient
+					.createAsync(peer.connectionInfo(), "test-secret", certificate -> {
+						deferred.add(certificate);
+						return CompletableFuture.completedFuture(true);
+					})
+					.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
 				int takesPerLane = (int) (NetUtils.PIPELINE_WINDOW_BYTES / NetUtils.WIRE_CHUNK_BYTES);
 				peer.expectPipeline(takesPerLane + 1);
 				List<CompletableFuture<Path>> downloads = new ArrayList<>();
-				for (int i = 0; i < takesPerLane + 1; i++) downloads.add(client.downloadSmallObject(sha1.getBytes(StandardCharsets.UTF_8), directory.resolve("download-" + i), -1L, null));
-				CompletableFuture.allOf(downloads.toArray(CompletableFuture[]::new)).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
-				for (CompletableFuture<Path> download : downloads) assertArrayEquals(object, Files.readAllBytes(download.getNow(null)));
+				for (int i = 0; i < takesPerLane + 1; i++)
+					downloads.add(
+							client.downloadSmallObject(
+									sha1.getBytes(StandardCharsets.UTF_8), directory.resolve("download-" + i), -1L,
+									null));
+				CompletableFuture.allOf(downloads.toArray(CompletableFuture[]::new))
+						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+				for (CompletableFuture<Path> download : downloads)
+					assertArrayEquals(object, Files.readAllBytes(download.getNow(null)));
 				assertEquals(2, peer.connections.get(), "the request past one lane's window opened the second lane");
 			}
-			assertEquals(1, deferred.size(), () -> "the trust ladder defers exactly once per client, saw " + deferred.size());
+			assertEquals(
+					1, deferred.size(),
+					() -> "the trust ladder defers exactly once per client, saw " + deferred.size());
 		}
 	}
 
@@ -425,26 +553,39 @@ class DownloadClientTest {
 				assertNotNull(manager.getDeferredCertificate(socketA), "lane one deferred");
 				List<X509Certificate> prompted = new CopyOnWriteArrayList<>();
 				CompletableFuture<Boolean> decisionA = new CompletableFuture<>();
-				CompletableFuture<Void> judgedA = CandidateTrustValidation.validate(new CandidateTrustValidation.Candidate(socketA, manager, sessionTrust, "127.0.0.1", "127.0.0.1", certificate -> {
-					prompted.add(certificate);
-					return decisionA;
-				}));
+				CompletableFuture<Void> judgedA = CandidateTrustValidation.validate(
+						new CandidateTrustValidation.Candidate(
+								socketA, manager, sessionTrust, "127.0.0.1", "127.0.0.1", certificate -> {
+									prompted.add(certificate);
+									return decisionA;
+								}));
 				assertEquals(1, prompted.size(), "the first contact reaches the player");
 				var shadowManager = new CustomizableTrustManager(sessionTrust, null);
 				SSLContext shadowContext = CandidateTrustValidation.newSslContext(shadowManager);
 				try (SSLSocket socketB = handshake(peer, shadowContext)) {
-					assertNotNull(shadowManager.getDeferredCertificate(socketB), "the shadow manager caught lane two's deferral");
-					assertNull(manager.getDeferredCertificate(socketB), "to the client's manager, lane two arrives with no deferral: the resumed session's shape");
-					CompletableFuture<Void> judgedB = CandidateTrustValidation.validate(new CandidateTrustValidation.Candidate(socketB, manager, sessionTrust, "127.0.0.1", "127.0.0.1", certificate -> {
-						prompted.add(certificate);
-						return CompletableFuture.completedFuture(true);
-					}));
-					var failureB = assertThrows(ExecutionException.class, judgedB::get, "the deferral-less lane fails closed while the first contact is unjudged");
-					assertFalse(failureB.getCause() instanceof AssertionError, "the deferral-less lane must never reach the player");
+					assertNotNull(
+							shadowManager.getDeferredCertificate(socketB),
+							"the shadow manager caught lane two's deferral");
+					assertNull(
+							manager.getDeferredCertificate(socketB),
+							"to the client's manager, lane two arrives with no deferral: the resumed session's shape");
+					CompletableFuture<Void> judgedB = CandidateTrustValidation.validate(
+							new CandidateTrustValidation.Candidate(
+									socketB, manager, sessionTrust, "127.0.0.1", "127.0.0.1", certificate -> {
+										prompted.add(certificate);
+										return CompletableFuture.completedFuture(true);
+									}));
+					var failureB = assertThrows(
+							ExecutionException.class, judgedB::get,
+							"the deferral-less lane fails closed while the first contact is unjudged");
+					assertFalse(
+							failureB.getCause() instanceof AssertionError,
+							"the deferral-less lane must never reach the player");
 					assertEquals(1, prompted.size(), "only the fresh handshake's certificate reaches the player");
 				}
 				decisionA.complete(false);
-				var failureA = assertThrows(ExecutionException.class, judgedA::get, "the ladder surfaces the player's rejection");
+				var failureA = assertThrows(
+						ExecutionException.class, judgedA::get, "the ladder surfaces the player's rejection");
 				assertTrue(failureA.getCause() instanceof IOException, "the rejection reads as a connection failure");
 			}
 		}
@@ -458,11 +599,16 @@ class DownloadClientTest {
 			var manager = new CustomizableTrustManager(sessionTrust, null);
 			SSLContext context = CandidateTrustValidation.newSslContext(manager);
 			try (SSLSocket socket = handshake(peer, context)) {
-				CompletableFuture<Void> judged = CandidateTrustValidation.validate(new CandidateTrustValidation.Candidate(socket, manager, sessionTrust, "127.0.0.1", "127.0.0.1", certificate -> {
-					throw new AssertionError("a pinned mismatch must never reach the player");
-				}));
-				var failure = assertThrows(ExecutionException.class, judged::get, "the changed leaf fails the pinned origin");
-				assertTrue(failure.getCause() instanceof CertificatePinMismatchException, "the failure is the pin mismatch, not a prompt: " + failure.getCause());
+				CompletableFuture<Void> judged = CandidateTrustValidation.validate(
+						new CandidateTrustValidation.Candidate(
+								socket, manager, sessionTrust, "127.0.0.1", "127.0.0.1", certificate -> {
+									throw new AssertionError("a pinned mismatch must never reach the player");
+								}));
+				var failure = assertThrows(
+						ExecutionException.class, judged::get, "the changed leaf fails the pinned origin");
+				assertTrue(
+						failure.getCause() instanceof CertificatePinMismatchException,
+						"the failure is the pin mismatch, not a prompt: " + failure.getCause());
 				assertNull(manager.getDeferredCertificate(socket), "the deferral is spent by the verdict");
 			}
 		}
@@ -475,22 +621,28 @@ class DownloadClientTest {
 			peer.store().put("head", head);
 			CountDownLatch parked = new CountDownLatch(1);
 			CompletableFuture<Boolean> trust = new CompletableFuture<>();
-			CompletableFuture<DownloadClient> clientFuture = DownloadClient.createAsync(peer.connectionInfo(), "test-secret", ignored -> {
-				parked.countDown();
-				return trust;
-			});
-			assertTrue(parked.await(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS), "the candidate must park on the player's decision");
+			CompletableFuture<DownloadClient> clientFuture = DownloadClient
+					.createAsync(peer.connectionInfo(), "test-secret", ignored -> {
+						parked.countDown();
+						return trust;
+					});
+			assertTrue(
+					parked.await(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS),
+					"the candidate must park on the player's decision");
 			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TlsPeer.AWAIT_SECONDS);
 			while (peer.connections.get() < 1 && System.nanoTime() < deadline) Thread.sleep(10);
 			assertEquals(1, peer.connections.get(), "exactly the parked lane exists so far");
 			peer.closeOpenConnections();
 			trust.complete(true);
 			try (DownloadClient client = clientFuture.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
-				var fetch = client.downloadDocument("head".getBytes(StandardCharsets.UTF_8), directory.resolve("head"), null, (IntConsumer) null).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+				var fetch = client.downloadDocument(
+						"head".getBytes(StandardCharsets.UTF_8), directory.resolve("head"), null, (IntConsumer) null)
+						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
 				assertEquals(directory.resolve("head"), fetch.path());
 				assertArrayEquals(head, Files.readAllBytes(fetch.path()));
 			}
-			assertEquals(2, peer.connections.get(), "the acceptance reopened exactly one lane in place of the reaped one");
+			assertEquals(
+					2, peer.connections.get(), "the acceptance reopened exactly one lane in place of the reaped one");
 		}
 	}
 
@@ -516,9 +668,20 @@ class DownloadClientTest {
 		return tls;
 	}
 
-	private static X509Certificate issueCertificate(X500Name issuer, X500Name subject, String dnsName, KeyPair subjectKeyPair, KeyPair signingKeyPair, Instant notBefore, Instant notAfter) throws Exception {
-		var builder = new JcaX509v3CertificateBuilder(issuer, BigInteger.ONE, Date.from(notBefore), Date.from(notAfter), subject, subjectKeyPair.getPublic());
-		if (dnsName != null) builder.addExtension(Extension.subjectAlternativeName, false, new GeneralNames(new GeneralName(GeneralName.dNSName, dnsName)));
+	private static X509Certificate issueCertificate(
+			X500Name issuer,
+			X500Name subject,
+			String dnsName,
+			KeyPair subjectKeyPair,
+			KeyPair signingKeyPair,
+			Instant notBefore,
+			Instant notAfter) throws Exception {
+		var builder = new JcaX509v3CertificateBuilder(
+				issuer, BigInteger.ONE, Date.from(notBefore), Date.from(notAfter), subject, subjectKeyPair.getPublic());
+		if (dnsName != null)
+			builder.addExtension(
+					Extension.subjectAlternativeName, false,
+					new GeneralNames(new GeneralName(GeneralName.dNSName, dnsName)));
 		var signer = new JcaContentSignerBuilder("SHA256WithRSA").build(signingKeyPair.getPrivate());
 		return new JcaX509CertificateConverter().getCertificate(builder.build(signer));
 	}

@@ -56,20 +56,48 @@ class LauncherTest {
 		ALL, MINECRAFT, NOT_MINECRAFT
 	}
 
-	private record SwitchCase(String name, String loader, String loaderVersion, String mcVersion, String currentLoader, String currentMc, boolean prism, Known known, boolean refused,
-			Set<Axis> axes, boolean manual) {}
+	private record SwitchCase(
+			String name,
+			String loader,
+			String loaderVersion,
+			String mcVersion,
+			String currentLoader,
+			String currentMc,
+			boolean prism,
+			Known known,
+			boolean refused,
+			Set<Axis> axes,
+			boolean manual) {}
 
 	static Stream<SwitchCase> switchCases() {
 		return Stream.of(
-				new SwitchCase("no adapter goes manual on a game version change", "fabric", "0.16.14", "1.21.1", "fabric", "1.20.1", false, Known.ALL, false, Set.of(Axis.GAME_VERSION), true),
-				new SwitchCase("no adapter goes manual on a loader type change", "neoforge", "21.1.215", "1.20.1", "forge", "1.20.1", false, Known.ALL, false, Set.of(Axis.LOADER_TYPE), true),
-				new SwitchCase("no adapter ignores a loader version bump", "fabric", "0.17.0", "1.20.1", "fabric", "1.20.1", false, Known.ALL, false, Set.of(), false),
-				new SwitchCase("prism refuses an unknown Minecraft version", "fabric", "0.16.14", "1.21.1", "forge", "1.20.1", true, Known.NOT_MINECRAFT, true, Set.of(), false),
-				new SwitchCase("prism applies the pack without writing an unknown loader", "fabric", "0.16.14", "1.21.1", "forge", "1.21.1", true, Known.MINECRAFT, false, Set.of(), false),
-				new SwitchCase("prism keeps a known Minecraft switch", "fabric", "0.16.14", "1.21.1", "forge", "1.20.1", true, Known.MINECRAFT, false, Set.of(Axis.GAME_VERSION), false),
-				new SwitchCase("no advertised versions are files only", null, null, null, "forge", "1.20.1", true, Known.ALL, false, Set.of(), false),
-				new SwitchCase("blank advertised versions are files only too", "", "", "", "forge", "1.20.1", true, Known.ALL, false, Set.of(), false),
-				new SwitchCase("half advertised versions still refuse", "", "", "1.21.1", "forge", "1.20.1", true, Known.ALL, true, Set.of(), false));
+				new SwitchCase(
+						"no adapter goes manual on a game version change", "fabric", "0.16.14", "1.21.1", "fabric",
+						"1.20.1", false, Known.ALL, false, Set.of(Axis.GAME_VERSION), true),
+				new SwitchCase(
+						"no adapter goes manual on a loader type change", "neoforge", "21.1.215", "1.20.1", "forge",
+						"1.20.1", false, Known.ALL, false, Set.of(Axis.LOADER_TYPE), true),
+				new SwitchCase(
+						"no adapter ignores a loader version bump", "fabric", "0.17.0", "1.20.1", "fabric", "1.20.1",
+						false, Known.ALL, false, Set.of(), false),
+				new SwitchCase(
+						"prism refuses an unknown Minecraft version", "fabric", "0.16.14", "1.21.1", "forge", "1.20.1",
+						true, Known.NOT_MINECRAFT, true, Set.of(), false),
+				new SwitchCase(
+						"prism applies the pack without writing an unknown loader", "fabric", "0.16.14", "1.21.1",
+						"forge", "1.21.1", true, Known.MINECRAFT, false, Set.of(), false),
+				new SwitchCase(
+						"prism keeps a known Minecraft switch", "fabric", "0.16.14", "1.21.1", "forge", "1.20.1", true,
+						Known.MINECRAFT, false, Set.of(Axis.GAME_VERSION), false),
+				new SwitchCase(
+						"no advertised versions are files only", null, null, null, "forge", "1.20.1", true, Known.ALL,
+						false, Set.of(), false),
+				new SwitchCase(
+						"blank advertised versions are files only too", "", "", "", "forge", "1.20.1", true, Known.ALL,
+						false, Set.of(), false),
+				new SwitchCase(
+						"half advertised versions still refuse", "", "", "1.21.1", "forge", "1.20.1", true, Known.ALL,
+						true, Set.of(), false));
 	}
 
 	@ParameterizedTest(name = "{0}")
@@ -82,7 +110,8 @@ class LauncherTest {
 			meta = new MultiMCMeta(mmcPack);
 		}
 		MultiMCMeta launcher = meta;
-		LauncherVersionSwapper.SwitchPlan plan = LauncherVersionSwapper.planSwitch(c.loader(), c.loaderVersion(), c.mcVersion(), true, c.currentLoader(), c.currentMc(), launcher,
+		LauncherVersionSwapper.SwitchPlan plan = LauncherVersionSwapper.planSwitch(
+				c.loader(), c.loaderVersion(), c.mcVersion(), true, c.currentLoader(), c.currentMc(), launcher,
 				(uid, version) -> switch (c.known()) {
 					case ALL -> true;
 					case MINECRAFT -> "net.minecraft".equals(uid);
@@ -100,8 +129,9 @@ class LauncherTest {
 	// --- MultiMC and Prism ---
 
 	private static String mmcPack(String mcVersion, String loaderUid, String loaderVersion) {
-		return "{\"formatVersion\":1,\"components\":[{\"uid\":\"net.minecraft\",\"version\":\"" + mcVersion + "\"},{\"uid\":\"" + loaderUid
-				+ "\",\"version\":\"" + loaderVersion + "\",\"cachedVersion\":\"" + loaderVersion + "\"}]}";
+		return "{\"formatVersion\":1,\"components\":[{\"uid\":\"net.minecraft\",\"version\":\"" + mcVersion
+				+ "\"},{\"uid\":\"" + loaderUid + "\",\"version\":\"" + loaderVersion + "\",\"cachedVersion\":\""
+				+ loaderVersion + "\"}]}";
 	}
 
 	@Test
@@ -126,7 +156,8 @@ class LauncherTest {
 	@Test
 	void multiMcStripsDependencyOnlyComponentsOnVersionOrLoaderSwitch() throws IOException {
 		Path mmcPack = dir.resolve("mmc-pack.json");
-		Files.writeString(mmcPack,
+		Files.writeString(
+				mmcPack,
 				"{\"formatVersion\":1,\"components\":["
 						+ "{\"uid\":\"org.lwjgl3\",\"version\":\"3.3.3\",\"cachedVersion\":\"3.3.3\",\"dependencyOnly\":true,\"cachedVolatile\":true},"
 						+ "{\"uid\":\"net.fabricmc.intermediary\",\"version\":\"1.21.1\",\"dependencyOnly\":true},"
@@ -137,7 +168,8 @@ class LauncherTest {
 		meta.apply(EnumSet.of(Axis.GAME_VERSION, Axis.LOADER_VERSION), "neoforge", "26.1.2.130", "26.1.2");
 		JsonObject persisted = JsonParser.parseString(Files.readString(mmcPack)).getAsJsonObject();
 		List<String> uids = new ArrayList<>();
-		for (var element : persisted.getAsJsonArray("components")) uids.add(element.getAsJsonObject().get("uid").getAsString());
+		for (var element : persisted.getAsJsonArray("components"))
+			uids.add(element.getAsJsonObject().get("uid").getAsString());
 		assertFalse(uids.contains("org.lwjgl3"));
 		assertFalse(uids.contains("net.fabricmc.intermediary"));
 		assertTrue(uids.contains("com.example.manual"));
@@ -155,7 +187,8 @@ class LauncherTest {
 	@Test
 	void multiMcReplaceLoaderDoesNotDuplicateExistingUid() throws IOException {
 		Path mmcPack = dir.resolve("mmc-pack.json");
-		Files.writeString(mmcPack,
+		Files.writeString(
+				mmcPack,
 				"{\"formatVersion\":1,\"components\":[{\"uid\":\"net.minecraft\",\"version\":\"1.20.1\"},{\"uid\":\"net.fabricmc.fabric-loader\",\"version\":\"0.16.14\"},{\"uid\":\"net.minecraftforge\",\"version\":\"47.4.0\"}]}");
 		new MultiMCMeta(mmcPack).apply(EnumSet.of(Axis.LOADER_TYPE), "fabric", "0.17.0", "1.20.1");
 		JsonObject persisted = JsonParser.parseString(Files.readString(mmcPack)).getAsJsonObject();
@@ -189,17 +222,22 @@ class LauncherTest {
 	@Test
 	void pandoraDetectsAxesAndNormalizesForge() throws IOException {
 		Path info = dir.resolve("info_v1.json");
-		Files.writeString(info, "{\"minecraft_version\":\"1.20.1\",\"loader\":\"Fabric\",\"preferred_loader_version\":\"0.16.14\"}");
+		Files.writeString(
+				info,
+				"{\"minecraft_version\":\"1.20.1\",\"loader\":\"Fabric\",\"preferred_loader_version\":\"0.16.14\"}");
 		PandoraMeta meta = new PandoraMeta(info);
 		assertEquals(EnumSet.of(Axis.LOADER_TYPE), meta.requiredAxes("forge", "47.4.0", "1.20.1"));
-		assertEquals(EnumSet.of(Axis.GAME_VERSION, Axis.LOADER_VERSION), meta.requiredAxes("fabric", "0.17.0", "1.21.1"));
+		assertEquals(
+				EnumSet.of(Axis.GAME_VERSION, Axis.LOADER_VERSION), meta.requiredAxes("fabric", "0.17.0", "1.21.1"));
 		assertEquals(EnumSet.noneOf(Axis.class), meta.requiredAxes("fabric", "0.16.14", "1.20.1"));
 	}
 
 	@Test
 	void pandoraConvergesOnApplyWithForgePrefix() throws IOException {
 		Path info = dir.resolve("info_v1.json");
-		Files.writeString(info, "{\"minecraft_version\":\"1.20.1\",\"loader\":\"Fabric\",\"preferred_loader_version\":\"0.16.14\"}");
+		Files.writeString(
+				info,
+				"{\"minecraft_version\":\"1.20.1\",\"loader\":\"Fabric\",\"preferred_loader_version\":\"0.16.14\"}");
 		PandoraMeta meta = new PandoraMeta(info);
 		meta.apply(EnumSet.allOf(Axis.class), "forge", "47.4.0", "1.20.1");
 		JsonObject persisted = JsonParser.parseString(Files.readString(info)).getAsJsonObject();
@@ -214,24 +252,33 @@ class LauncherTest {
 	void versionsDecodeWhatTheyEncodeAndNothingFromAnEmptyOrMalformedValue() {
 		LauncherVersionSwapper.Versions versions = new LauncherVersionSwapper.Versions("fabric", "0.16.5", "");
 		assertEquals("loader=fabric loaderVersion=0.16.5", versions.encode());
-		assertEquals(new LauncherVersionSwapper.Versions("fabric", "0.16.5", null), LauncherVersionSwapper.Versions.decode(versions.encode()));
+		assertEquals(
+				new LauncherVersionSwapper.Versions("fabric", "0.16.5", null),
+				LauncherVersionSwapper.Versions.decode(versions.encode()));
 		assertNull(LauncherVersionSwapper.Versions.decode(""));
 		assertNull(LauncherVersionSwapper.Versions.decode("  junk =x  "));
-		assertEquals(new LauncherVersionSwapper.Versions(null, null, "1.21.1"), LauncherVersionSwapper.Versions.decode("junk mcVersion=1.21.1"));
+		assertEquals(
+				new LauncherVersionSwapper.Versions(null, null, "1.21.1"),
+				LauncherVersionSwapper.Versions.decode("junk mcVersion=1.21.1"));
 	}
 
 	@Test
 	void mergeFillsEachBlankPartAndALoaderVersionOnlyForItsOwnLoader() {
 		LauncherVersionSwapper.Versions owed = new LauncherVersionSwapper.Versions("fabric", "0.16.5", "1.21.1");
-		assertEquals(new LauncherVersionSwapper.Versions("Fabric", "0.16.5", "1.21.4"), LauncherVersionSwapper.Versions.merge(new LauncherVersionSwapper.Versions("Fabric", "", "1.21.4"), owed));
-		assertEquals(new LauncherVersionSwapper.Versions("neoforge", "", "1.21.1"), LauncherVersionSwapper.Versions.merge(new LauncherVersionSwapper.Versions("neoforge", "", ""), owed));
+		assertEquals(
+				new LauncherVersionSwapper.Versions("Fabric", "0.16.5", "1.21.4"), LauncherVersionSwapper.Versions
+						.merge(new LauncherVersionSwapper.Versions("Fabric", "", "1.21.4"), owed));
+		assertEquals(
+				new LauncherVersionSwapper.Versions("neoforge", "", "1.21.1"),
+				LauncherVersionSwapper.Versions.merge(new LauncherVersionSwapper.Versions("neoforge", "", ""), owed));
 		assertEquals(owed, LauncherVersionSwapper.Versions.merge(null, owed));
 		assertNull(LauncherVersionSwapper.Versions.merge(null, null));
 	}
 
 	@Test
 	void aPlannedSwitchVouchesOnlyForTheAxesItWrites() {
-		LauncherVersionSwapper.Switch loaderOnly = new LauncherVersionSwapper.Switch(EnumSet.of(Axis.LOADER_VERSION), new LauncherVersionSwapper.Versions("fabric", "0.16.5", "1.21.4"));
+		LauncherVersionSwapper.Switch loaderOnly = new LauncherVersionSwapper.Switch(
+				EnumSet.of(Axis.LOADER_VERSION), new LauncherVersionSwapper.Versions("fabric", "0.16.5", "1.21.4"));
 		assertTrue(loaderOnly.vouchesFor("net.fabricmc.fabric-loader", "0.16.5"));
 		assertFalse(loaderOnly.vouchesFor("net.minecraft", "1.21.4"), "the game version was never checked");
 		assertFalse(loaderOnly.vouchesFor("net.fabricmc.fabric-loader", "0.17.0"));

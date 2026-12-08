@@ -25,6 +25,7 @@ class SpeedometerTest {
 
 		assertTrue(speedometer.getSpeed() <= normalSpeed * 2, "a store hit must not show up as a burst");
 		double percentage = speedometer.getPrecisePercentage();
-		assertTrue(percentage >= 50.0 && percentage < 51.0, "the store hit must count toward progress, was " + percentage);
+		assertTrue(
+				percentage >= 50.0 && percentage < 51.0, "the store hit must count toward progress, was " + percentage);
 	}
 }

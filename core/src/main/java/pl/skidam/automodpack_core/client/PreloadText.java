@@ -20,16 +20,21 @@ final class PreloadText {
 	/** The window shown after an update applied before the game started. */
 	static RestartWindowText restart(UpdateType updateType) {
 		String language = language();
-		return new RestartWindowText(L10n.get(language, "automodpack.preload.windowTitle"), L10n.get(language, "automodpack.restart.description"),
-				L10n.get(language, "automodpack.preload.ok"), L10n.get(language, "automodpack.restart." + (updateType == null ? "update" : updateType)));
+		return new RestartWindowText(
+				L10n.get(language, "automodpack.preload.windowTitle"),
+				L10n.get(language, "automodpack.restart.description"), L10n.get(language, "automodpack.preload.ok"),
+				L10n.get(language, "automodpack.restart." + (updateType == null ? "update" : updateType)));
 	}
 
 	/** The window shown when a file stayed open and the update could not finish in this boot. */
 	static RestartWindowText deferred(String held) {
 		String language = language();
-		String message = held == null || held.isBlank() ? L10n.get(language, "automodpack.preload.deferred") : L10n.get(language, "automodpack.preload.deferredWithFile", held);
-		return new RestartWindowText(L10n.get(language, "automodpack.preload.windowTitle"), L10n.get(language, "automodpack.restart.description"),
-				L10n.get(language, "automodpack.preload.ok"), message);
+		String message = held == null || held.isBlank() ? L10n.get(language, "automodpack.preload.deferred")
+				: L10n.get(language, "automodpack.preload.deferredWithFile", held);
+		return new RestartWindowText(
+				L10n.get(language, "automodpack.preload.windowTitle"),
+				L10n.get(language, "automodpack.restart.description"), L10n.get(language, "automodpack.preload.ok"),
+				message);
 	}
 
 	/**
@@ -38,8 +43,10 @@ final class PreloadText {
 	 */
 	static RestartWindowText withErrors(RestartWindowText text, List<String> errors) {
 		if (errors.isEmpty()) return text;
-		StringBuilder message = new StringBuilder(text.message()).append("\n\n").append(L10n.get(language(), "automodpack.preload.errors"));
-		for (String error : errors.subList(0, Math.min(errors.size(), SHOWN_ERRORS))) message.append("\n- ").append(truncate(error));
+		StringBuilder message = new StringBuilder(text.message()).append("\n\n")
+				.append(L10n.get(language(), "automodpack.preload.errors"));
+		for (String error : errors.subList(0, Math.min(errors.size(), SHOWN_ERRORS)))
+			message.append("\n- ").append(truncate(error));
 		if (errors.size() > SHOWN_ERRORS) message.append("\n...");
 		return new RestartWindowText(text.title(), text.heading(), text.confirm(), message.toString());
 	}

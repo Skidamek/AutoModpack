@@ -3,7 +3,8 @@ package pl.skidam.automodpack_core.modpack.candidate;
 import java.nio.file.Path;
 import java.util.Objects;
 
-public record CandidateSource(String groupId, String logicalPath, SourceKind kind, Path sourcePath, String matchedRule) implements Comparable<CandidateSource> {
+public record CandidateSource(String groupId, String logicalPath, SourceKind kind, Path sourcePath, String matchedRule)
+		implements Comparable<CandidateSource> {
 	public CandidateSource {
 		Objects.requireNonNull(groupId);
 		Objects.requireNonNull(logicalPath);
@@ -23,7 +24,6 @@ public record CandidateSource(String groupId, String logicalPath, SourceKind kin
 	}
 
 	public enum SourceKind {
-		GROUP_DIRECTORY,
-		SYNCED_ROOT
+		GROUP_DIRECTORY, SYNCED_ROOT
 	}
 }

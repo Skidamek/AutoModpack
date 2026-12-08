@@ -11,14 +11,15 @@ public record ModpackCandidate(
 		List<ExcludedCandidate> exclusions) implements AutoCloseable {
 	public ModpackCandidate {
 		TreeMap<String, StagedObject> stagedObjects = new TreeMap<>();
-		if (objects != null)
-			for (var entry : objects.entrySet()) {
-				String sha1 = entry.getKey().toLowerCase(Locale.ROOT);
-				if (stagedObjects.containsKey(sha1)) throw new IllegalArgumentException("Duplicate staged object SHA-1: " + sha1);
-				StagedObject object = Objects.requireNonNull(entry.getValue());
-				if (!sha1.equals(object.sha1())) throw new IllegalArgumentException("Staged object key does not match SHA-1");
-				stagedObjects.put(sha1, object);
-			}
+		if (objects != null) for (var entry : objects.entrySet()) {
+			String sha1 = entry.getKey().toLowerCase(Locale.ROOT);
+			if (stagedObjects.containsKey(sha1))
+				throw new IllegalArgumentException("Duplicate staged object SHA-1: " + sha1);
+			StagedObject object = Objects.requireNonNull(entry.getValue());
+			if (!sha1.equals(object.sha1()))
+				throw new IllegalArgumentException("Staged object key does not match SHA-1");
+			stagedObjects.put(sha1, object);
+		}
 		objects = Collections.unmodifiableNavigableMap(stagedObjects);
 		exclusions = exclusions == null ? List.of() : exclusions.stream().sorted().toList();
 	}
@@ -26,13 +27,12 @@ public record ModpackCandidate(
 	@Override
 	public void close() throws IOException {
 		IOException failure = null;
-		for (StagedObject object : objects.values())
-			try {
-				object.delete();
-			} catch (IOException e) {
-				if (failure == null) failure = e;
-				else failure.addSuppressed(e);
-			}
+		for (StagedObject object : objects.values()) try {
+			object.delete();
+		} catch (IOException e) {
+			if (failure == null) failure = e;
+			else failure.addSuppressed(e);
+		}
 		if (failure != null) throw failure;
 	}
 }

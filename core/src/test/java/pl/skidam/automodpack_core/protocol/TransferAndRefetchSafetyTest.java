@@ -56,11 +56,14 @@ class TransferAndRefetchSafetyTest {
 		assertEquals(0, tiles.nextByte());
 		assertFalse(Files.exists(directory), "the legacy directory is moved aside, not silently rewritten");
 		List<Path> evidence = new ArrayList<>();
-		try (var asides = Files.newDirectoryStream(root, directory.getFileName() + DurableFiles.CORRUPT_ASIDE_MARKER + "*")) {
+		try (var asides = Files
+				.newDirectoryStream(root, directory.getFileName() + DurableFiles.CORRUPT_ASIDE_MARKER + "*")) {
 			for (Path aside : asides) evidence.add(aside);
 		}
 		assertEquals(1, evidence.size(), "the legacy directory survives as one aside entry");
-		assertEquals(125, Files.size(evidence.get(0).resolve("0" + DurableFiles.TEMPORARY_SUFFIX)), "the aside keeps the old bytes untouched");
+		assertEquals(
+				125, Files.size(evidence.get(0).resolve("0" + DurableFiles.TEMPORARY_SUFFIX)),
+				"the aside keeps the old bytes untouched");
 
 		Path fresh = PartialResume.directory(root, HashUtils.sha1("oversized-temp"));
 		Files.createDirectories(fresh);
@@ -101,7 +104,8 @@ class TransferAndRefetchSafetyTest {
 		assertTrue(PartialResume.complete(directory, fileSize), "every lane's commit makes its own tile whole");
 		Path assembled = root.resolve("assembled");
 		assertEquals(HashUtils.sha1(object), PartialResume.assembleHashing(directory, assembled, fileSize));
-		assertArrayEquals(object, Files.readAllBytes(assembled), "disjoint positional writes never overwrite each other");
+		assertArrayEquals(
+				object, Files.readAllBytes(assembled), "disjoint positional writes never overwrite each other");
 	}
 
 	@Test
@@ -115,7 +119,8 @@ class TransferAndRefetchSafetyTest {
 		Path data = PartialResume.dataFile(directory);
 		Path assembled = root.resolve("assembled");
 		assertEquals(HashUtils.sha1(object), PartialResume.assembleHashing(directory, assembled, object.length));
-		assertFalse(Files.exists(data), "the one data file is moved out of staging, never kept as a second writable name");
+		assertFalse(
+				Files.exists(data), "the one data file is moved out of staging, never kept as a second writable name");
 		assertArrayEquals(object, Files.readAllBytes(assembled));
 		// The staging name is what promotion drops; the published object stays whole.
 		PartialResume.deleteTiles(directory, object.length);
@@ -153,8 +158,9 @@ class TransferAndRefetchSafetyTest {
 					}
 					for (Future<?> future : work) future.get(5, TimeUnit.SECONDS);
 					// Every window is seeded at its start, so exactly one roll may count it and the streak must rise.
-					assertEquals(round, ((AtomicInteger) streakField.get(fuse)).get(),
-							"trial " + trial + " round " + round + ": a concurrent roll drained an empty window and reset the streak");
+					assertEquals(
+							round, ((AtomicInteger) streakField.get(fuse)).get(), "trial " + trial + " round " + round
+									+ ": a concurrent roll drained an empty window and reset the streak");
 					// Seed the next window at the rolled clock, so its roll always has a byte whichever thread wins it.
 					fuse.onBytes(1);
 				}
@@ -172,10 +178,12 @@ class TransferAndRefetchSafetyTest {
 		String version = """
 				"project_id":"pppp1111","version_number":"1.0.0","status":"listed","files":[
 				{"url":"http://cdn.example/b.jar","filename":"b.jar","size":2,"hashes":{"sha1":"%s"}},
-				{"url":"http://cdn.example/a.jar","filename":"a.jar","size":1,"hashes":{"sha1":"%s"}}]""".formatted(shaB, shaA);
+				{"url":"http://cdn.example/a.jar","filename":"a.jar","size":1,"hashes":{"sha1":"%s"}}]"""
+				.formatted(shaB, shaA);
 		String body = "{\"" + shaA + "\":{" + version + "},\"" + shaB + "\":{" + version + "}}";
 		try (StubServer server = new StubServer(body)) {
-			List<ModrinthAPI> results = ModrinthAPI.getModsInfosFromListOfSHA1(server.url("/version_files"), List.of(shaA, shaB));
+			List<ModrinthAPI> results = ModrinthAPI
+					.getModsInfosFromListOfSHA1(server.url("/version_files"), List.of(shaA, shaB));
 			assertEquals(2, results.size(), "one answer per requested hash, not one per version");
 			ModrinthAPI a = bySha1(results).get(shaA);
 			ModrinthAPI b = bySha1(results).get(shaB);
@@ -197,18 +205,28 @@ class TransferAndRefetchSafetyTest {
 		ModrinthAPI stale = new ModrinthAPI("pid", "http://cdn.example/stale.jar", "0.9", "stale.jar", 10, lowercase);
 		ModrinthAPI fresh = new ModrinthAPI("pid", "http://cdn.example/fresh.jar", "1.0", "fresh.jar", 20, lowercase);
 		AtomicInteger lookups = new AtomicInteger();
-		FetchManager.Lookups answers = new FetchManager.Lookups(sha1s -> lookups.getAndIncrement() == 0 ? List.of(stale) : List.of(fresh), ids -> Map.of("pid", "a-mod"),
-				hashes -> List.of());
+		FetchManager.Lookups answers = new FetchManager.Lookups(
+				sha1s -> lookups.getAndIncrement() == 0 ? List.of(stale) : List.of(fresh),
+				ids -> Map.of("pid", "a-mod"), hashes -> List.of());
 		try (PlatformCache cache = new PlatformCache(directory.resolve("platform-cache.bin"))) {
-			FetchManager manager = new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", uppercase, null, "mod")), cache, answers);
+			FetchManager manager = new FetchManager(
+					List.of(new FetchManager.FetchData("mods/a.jar", uppercase, null, "mod")), cache, answers);
 			manager.fetchAsync().join();
-			assertEquals(List.of(new DownloadSource(stale.downloadUrl(), DownloadSource.Provider.MODRINTH)), manager.sourcesFor(uppercase));
+			assertEquals(
+					List.of(new DownloadSource(stale.downloadUrl(), DownloadSource.Provider.MODRINTH)),
+					manager.sourcesFor(uppercase));
 
-			assertTrue(manager.markDeadPlatformLink(uppercase, null, "mod"), "the dead link joins the refetch batch under either hash case");
-			assertEquals(List.of(new DownloadSource(fresh.downloadUrl(), DownloadSource.Provider.MODRINTH)), manager.awaitMetadataRefetch(uppercase),
+			assertTrue(
+					manager.markDeadPlatformLink(uppercase, null, "mod"),
+					"the dead link joins the refetch batch under either hash case");
+			assertEquals(
+					List.of(new DownloadSource(fresh.downloadUrl(), DownloadSource.Provider.MODRINTH)),
+					manager.awaitMetadataRefetch(uppercase),
 					"an uppercase tracked sha1 must receive the refreshed source");
 			assertTrue(manager.listedOn(uppercase, DownloadSource.Provider.MODRINTH));
-			assertEquals(1, listingCount(manager, uppercase), "a refetch replaces the provider's listing instead of appending a duplicate");
+			assertEquals(
+					1, listingCount(manager, uppercase),
+					"a refetch replaces the provider's listing instead of appending a duplicate");
 		}
 	}
 
@@ -234,7 +252,11 @@ class TransferAndRefetchSafetyTest {
 			return List.of(freshA, freshB);
 		}, ids -> Map.of("pa", "a-mod", "pb", "b-mod"), hashes -> List.of());
 		try (PlatformCache cache = new PlatformCache(directory.resolve("platform-cache.bin"))) {
-			FetchManager manager = new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", shaA, null, "mod"), new FetchManager.FetchData("mods/b.jar", shaB, null, "mod")), cache, answers);
+			FetchManager manager = new FetchManager(
+					List.of(
+							new FetchManager.FetchData("mods/a.jar", shaA, null, "mod"),
+							new FetchManager.FetchData("mods/b.jar", shaB, null, "mod")),
+					cache, answers);
 			manager.fetchAsync().join();
 			manager.markDeadPlatformLink(shaA, null, "mods");
 			manager.markDeadPlatformLink(shaB, null, "mods");
@@ -245,8 +267,12 @@ class TransferAndRefetchSafetyTest {
 				Future<List<DownloadSource>> second = pool.submit(() -> manager.awaitMetadataRefetch(shaB));
 				Thread.sleep(200); // let the sibling reach the batch join before the answers land
 				releaseBatch.countDown();
-				assertEquals(List.of(new DownloadSource(freshA.downloadUrl(), DownloadSource.Provider.MODRINTH)), first.get(5, TimeUnit.SECONDS));
-				assertEquals(List.of(new DownloadSource(freshB.downloadUrl(), DownloadSource.Provider.MODRINTH)), second.get(5, TimeUnit.SECONDS),
+				assertEquals(
+						List.of(new DownloadSource(freshA.downloadUrl(), DownloadSource.Provider.MODRINTH)),
+						first.get(5, TimeUnit.SECONDS));
+				assertEquals(
+						List.of(new DownloadSource(freshB.downloadUrl(), DownloadSource.Provider.MODRINTH)),
+						second.get(5, TimeUnit.SECONDS),
 						"a waiter whose sha1 the running batch already took must wait for that batch instead of reading the cleared entry");
 			} finally {
 				pool.shutdownNow();

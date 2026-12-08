@@ -32,8 +32,10 @@ import pl.skidam.automodpack_core.utils.Throwables;
  */
 final class HostPresenter {
 	// Instants carry no clock fields, so the formatters need the zone to resolve them through; server-local matches the console's own clock.
-	private static final DateTimeFormatter ACTIVITY_CLOCK = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT).withZone(ZoneId.systemDefault());
-	private static final DateTimeFormatter ACTIVITY_PRECISE_CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT).withZone(ZoneId.systemDefault());
+	private static final DateTimeFormatter ACTIVITY_CLOCK = DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT)
+			.withZone(ZoneId.systemDefault());
+	private static final DateTimeFormatter ACTIVITY_PRECISE_CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT)
+			.withZone(ZoneId.systemDefault());
 	private static final int ACTIVITY_SHOWN_ENTRIES = 5;
 
 	private final ReplySink sink;
@@ -51,8 +53,12 @@ final class HostPresenter {
 		HostSource next = HostRole.open(EnvironmentType.CLIENT, gameDirectory, null).source();
 		GenerationStore store = generationStore(gameDirectory);
 		Optional<HostCommands.Generated> generated = store.loadCurrent()
-				.map(current -> new HostCommands.Generated(current.manifest().modpackId(), current.manifest().modpackName(), current.contentToken()));
-		return new HostCommands.Overview(next, generated, generated.isPresent() ? store.history(5) : List.of(), fingerprint(gameDirectory));
+				.map(
+						current -> new HostCommands.Generated(
+								current.manifest().modpackId(), current.manifest().modpackName(),
+								current.contentToken()));
+		return new HostCommands.Overview(
+				next, generated, generated.isPresent() ? store.history(5) : List.of(), fingerprint(gameDirectory));
 	}
 
 	/** Maps a screen-triggered generation to the semantic outcome the screen shows; the caller supplies the already-resolved role and executor. */
@@ -63,15 +69,20 @@ final class HostPresenter {
 		if (preview) {
 			ModpackExecutor.PreviewResult result = executor.preview();
 			if (result instanceof ModpackExecutor.PreviewReady ready)
-				return new HostCommands.Outcome(HostCommands.OutcomeKind.PREVIEW, ready.state().contentToken(), ready.state().summary().files(),
+				return new HostCommands.Outcome(
+						HostCommands.OutcomeKind.PREVIEW, ready.state().contentToken(), ready.state().summary().files(),
 						ready.absence().map(PackAbsence::detail).orElse(""));
 			return HostCommands.Outcome.refused(((ModpackExecutor.Rejected) result).detail());
 		}
 		ModpackExecutor.PublishResult result = executor.publish();
 		if (result instanceof ModpackExecutor.Published published)
-			return new HostCommands.Outcome(HostCommands.OutcomeKind.PUBLISHED, published.state().contentToken(), published.state().summary().files(), "");
+			return new HostCommands.Outcome(
+					HostCommands.OutcomeKind.PUBLISHED, published.state().contentToken(),
+					published.state().summary().files(), "");
 		if (result instanceof ModpackExecutor.NoChanges noChanges)
-			return new HostCommands.Outcome(HostCommands.OutcomeKind.NO_CHANGES, noChanges.state().contentToken(), noChanges.state().summary().files(), "");
+			return new HostCommands.Outcome(
+					HostCommands.OutcomeKind.NO_CHANGES, noChanges.state().contentToken(),
+					noChanges.state().summary().files(), "");
 		if (result instanceof ModpackExecutor.PublishResult.NothingToPublish nothing)
 			return new HostCommands.Outcome(HostCommands.OutcomeKind.NOTHING, null, 0, nothing.absence().detail());
 		return HostCommands.Outcome.refused(((ModpackExecutor.Rejected) result).detail());
@@ -79,7 +90,8 @@ final class HostPresenter {
 
 	private static GenerationStore generationStore(Path gameDirectory) {
 		DataRootResolver.Location location = DataRootResolver.resolve(gameDirectory, false);
-		return new GenerationStore(gameDirectory.resolve(StoragePaths.SERVER_DIR), location.layout().objectsDirectory(), location, null);
+		return new GenerationStore(
+				gameDirectory.resolve(StoragePaths.SERVER_DIR), location.layout().objectsDirectory(), location, null);
 	}
 
 	private static String fingerprint(Path gameDirectory) {
@@ -125,11 +137,24 @@ final class HostPresenter {
 	}
 
 	void detail(String label, ReplySink.Tone labelTone, String value, ReplySink.Tone valueTone, boolean broadcast) {
-		sink.send(List.of(ReplySink.Segment.text(label, labelTone), ReplySink.Segment.text(" - ", ReplySink.Tone.WHITE), ReplySink.Segment.text(value, valueTone)), broadcast);
+		sink.send(
+				List.of(
+						ReplySink.Segment.text(label, labelTone), ReplySink.Segment.text(" - ", ReplySink.Tone.WHITE),
+						ReplySink.Segment.text(value, valueTone)),
+				broadcast);
 	}
 
-	void copyable(String label, ReplySink.Tone labelTone, String display, String copyValue, ReplySink.Tone valueTone, boolean broadcast) {
-		sink.send(List.of(ReplySink.Segment.text(label, labelTone), ReplySink.Segment.text(" - ", ReplySink.Tone.WHITE), ReplySink.Segment.copyable(display, valueTone, copyValue)),
+	void copyable(
+			String label,
+			ReplySink.Tone labelTone,
+			String display,
+			String copyValue,
+			ReplySink.Tone valueTone,
+			boolean broadcast) {
+		sink.send(
+				List.of(
+						ReplySink.Segment.text(label, labelTone), ReplySink.Segment.text(" - ", ReplySink.Tone.WHITE),
+						ReplySink.Segment.copyable(display, valueTone, copyValue)),
 				broadcast);
 	}
 
@@ -137,17 +162,27 @@ final class HostPresenter {
 
 	void about(String version) {
 		detail("AutoModpack", ReplySink.Tone.GREEN, version, ReplySink.Tone.WHITE, false);
-		for (String usage : List.of("/automodpack generate [notes <text...>]", "/automodpack generate preview [notes <text...>]",
-				"/automodpack generate if-content <content-token> [notes <text...>]", "/automodpack generate revert <seq> confirm [notes <text...>]",
-				"/automodpack generate replace-notes [text...]", "/automodpack generate history/storage [collect confirm]/export-http [--all] <dir>",
-				"/automodpack host start/stop/restart/activity/fingerprint/bootstrap", "/automodpack invite <minecraft-address>", "/automodpack config reload",
+		for (String usage : List.of(
+				"/automodpack generate [notes <text...>]", "/automodpack generate preview [notes <text...>]",
+				"/automodpack generate if-content <content-token> [notes <text...>]",
+				"/automodpack generate revert <seq> confirm [notes <text...>]",
+				"/automodpack generate replace-notes [text...]",
+				"/automodpack generate history/storage [collect confirm]/export-http [--all] <dir>",
+				"/automodpack host start/stop/restart/activity/fingerprint/bootstrap",
+				"/automodpack invite <minecraft-address>", "/automodpack config reload",
 				"/automodpack groups [group-id]"))
 			line(usage, ReplySink.Tone.YELLOW, false);
 	}
 
 	void fingerprint(String fingerprint) {
-		if (fingerprint != null) copyable("Certificate fingerprint", ReplySink.Tone.WHITE, fingerprint, fingerprint, ReplySink.Tone.YELLOW, false);
-		else line("Certificate fingerprint is not available. Make sure the server is running with TLS enabled.", ReplySink.Tone.RED, false);
+		if (fingerprint != null)
+			copyable(
+					"Certificate fingerprint", ReplySink.Tone.WHITE, fingerprint, fingerprint, ReplySink.Tone.YELLOW,
+					false);
+		else
+			line(
+					"Certificate fingerprint is not available. Make sure the server is running with TLS enabled.",
+					ReplySink.Tone.RED, false);
 	}
 
 	void fingerprintDnsUsage() {
@@ -155,7 +190,9 @@ final class HostPresenter {
 	}
 
 	void dnsRecord(String record) {
-		copyable("Publish this record in the DNSSEC-signed zone for the Minecraft hostname players use.", ReplySink.Tone.WHITE, record, record, ReplySink.Tone.YELLOW, false);
+		copyable(
+				"Publish this record in the DNSSEC-signed zone for the Minecraft hostname players use.",
+				ReplySink.Tone.WHITE, record, record, ReplySink.Tone.YELLOW, false);
 	}
 
 	void inviteUsage() {
@@ -170,37 +207,59 @@ final class HostPresenter {
 
 	void invite(String pinned, String address) {
 		copyable("Pinned AutoModpack join address", ReplySink.Tone.WHITE, pinned, pinned, ReplySink.Tone.GREEN, false);
-		copyable("Plain Minecraft address (vanilla and older clients)", ReplySink.Tone.WHITE, address, address, ReplySink.Tone.YELLOW, false);
-		line("One-file setup for AutoModpack clients: /automodpack host bootstrap install " + quoting.apply(address), ReplySink.Tone.GRAY, false);
+		copyable(
+				"Plain Minecraft address (vanilla and older clients)", ReplySink.Tone.WHITE, address, address,
+				ReplySink.Tone.YELLOW, false);
+		line(
+				"One-file setup for AutoModpack clients: /automodpack host bootstrap install " + quoting.apply(address),
+				ReplySink.Tone.GRAY, false);
 	}
 
 	void bootstrapExported(String absolutePath, String serverName, boolean install) {
-		copyable("Bootstrap file exported", ReplySink.Tone.GREEN, absolutePath, absolutePath, ReplySink.Tone.YELLOW, false);
-		copyable("Copy it to clients as", ReplySink.Tone.WHITE, "automodpack/automodpack-bootstrap.json", "automodpack/automodpack-bootstrap.json", ReplySink.Tone.YELLOW,
+		copyable(
+				"Bootstrap file exported", ReplySink.Tone.GREEN, absolutePath, absolutePath, ReplySink.Tone.YELLOW,
 				false);
-		if (serverName != null && !serverName.isBlank()) line("Clients will also get '" + serverName + "' added to their server list", ReplySink.Tone.GRAY, false);
-		line("The exported file is not imported on this instance. Clients must already have AutoModpack installed.", ReplySink.Tone.GRAY, false);
-		if (install) line("The file includes a provisioning secret. Treat it as a credential.", ReplySink.Tone.YELLOW, false);
+		copyable(
+				"Copy it to clients as", ReplySink.Tone.WHITE, "automodpack/automodpack-bootstrap.json",
+				"automodpack/automodpack-bootstrap.json", ReplySink.Tone.YELLOW, false);
+		if (serverName != null && !serverName.isBlank())
+			line("Clients will also get '" + serverName + "' added to their server list", ReplySink.Tone.GRAY, false);
+		line(
+				"The exported file is not imported on this instance. Clients must already have AutoModpack installed.",
+				ReplySink.Tone.GRAY, false);
+		if (install)
+			line("The file includes a provisioning secret. Treat it as a credential.", ReplySink.Tone.YELLOW, false);
 	}
 
 	// ------------------------------------------------------------------ host control
 
 	void hostStatus(boolean running) {
 		String status = running ? "running" : "not running";
-		detail("Modpack hosting status", ReplySink.Tone.GREEN, status, running ? ReplySink.Tone.GREEN : ReplySink.Tone.RED, false);
+		detail(
+				"Modpack hosting status", ReplySink.Tone.GREEN, status,
+				running ? ReplySink.Tone.GREEN : ReplySink.Tone.RED, false);
 	}
 
 	/** The outcome of a start or restart, read from the config the server actually ended up on. */
-	void hostStartOutcome(String action, boolean running, boolean modpackHost, ModpackConnectionMode mode, int bindPort) {
+	void hostStartOutcome(
+			String action,
+			boolean running,
+			boolean modpackHost,
+			ModpackConnectionMode mode,
+			int bindPort) {
 		if (running) {
 			if (mode == ModpackConnectionMode.HTTP)
-				detail("Modpack hosting " + action + "!", ReplySink.Tone.GREEN, "HTTP contract over HTTPS on port " + bindPort, ReplySink.Tone.WHITE, true);
+				detail(
+						"Modpack hosting " + action + "!", ReplySink.Tone.GREEN,
+						"HTTP contract over HTTPS on port " + bindPort, ReplySink.Tone.WHITE, true);
 			else
 				line("Modpack hosting " + action + "!", ReplySink.Tone.GREEN, true);
 		} else if (!modpackHost) {
 			line("Built-in modpack hosting is disabled by modpackHost.", ReplySink.Tone.YELLOW, false);
 		} else if (mode == ModpackConnectionMode.HTTP && bindPort == -1) {
-			line("HTTP with bindPort -1 is only advertised; the URL contract must be served externally over HTTPS.", ReplySink.Tone.YELLOW, false);
+			line(
+					"HTTP with bindPort -1 is only advertised; the URL contract must be served externally over HTTPS.",
+					ReplySink.Tone.YELLOW, false);
 		} else {
 			line("Couldn't start server!", ReplySink.Tone.RED, true);
 		}
@@ -218,25 +277,34 @@ final class HostPresenter {
 	}
 
 	private static List<ReplySink.Segment> activitySegments(ActivityTracker.Snapshot snapshot) {
-		String summary = "Activity since " + ACTIVITY_CLOCK.format(Instant.ofEpochMilli(snapshot.startedMillis())) + ": " + snapshot.totalRequests() + " requests · "
-				+ ByteFormat.formatSize(snapshot.totalBytes()) + " from " + snapshot.players().size() + " players";
-		if (snapshot.writeThroughput() > 0) summary += " · " + ByteFormat.formatSpeed(snapshot.writeThroughput()) + " out";
-		summary += " · 401s: " + snapshot.unauthorized()
-				+ (snapshot.lastUnauthorizedMillis() == 0 ? "" : " (last " + ACTIVITY_CLOCK.format(Instant.ofEpochMilli(snapshot.lastUnauthorizedMillis())) + ")");
+		String summary = "Activity since " + ACTIVITY_CLOCK.format(Instant.ofEpochMilli(snapshot.startedMillis()))
+				+ ": " + snapshot.totalRequests() + " requests · " + ByteFormat.formatSize(snapshot.totalBytes())
+				+ " from " + snapshot.players().size() + " players";
+		if (snapshot.writeThroughput() > 0)
+			summary += " · " + ByteFormat.formatSpeed(snapshot.writeThroughput()) + " out";
+		summary += " · 401s: " + snapshot.unauthorized() + (snapshot.lastUnauthorizedMillis() == 0 ? ""
+				: " (last " + ACTIVITY_CLOCK.format(Instant.ofEpochMilli(snapshot.lastUnauthorizedMillis())) + ")");
 		summary += " · unchanged checks: " + snapshot.unchangedChecks();
 		List<String> playerLines = new ArrayList<>();
 		for (ActivityTracker.PlayerStats player : snapshot.players())
-			playerLines.add(player.name() + ": " + player.requests() + " requests · " + ByteFormat.formatSize(player.bytes()) + " · last "
-					+ ACTIVITY_PRECISE_CLOCK.format(Instant.ofEpochMilli(player.lastMillis())));
+			playerLines.add(
+					player.name() + ": " + player.requests() + " requests · " + ByteFormat.formatSize(player.bytes())
+							+ " · last " + ACTIVITY_PRECISE_CLOCK.format(Instant.ofEpochMilli(player.lastMillis())));
 
 		List<ReplySink.Segment> segments = new ArrayList<>();
-		segments.add(ReplySink.Segment.hover(summary, ReplySink.Tone.YELLOW, playerLines.isEmpty() ? null : String.join("\n", playerLines)));
+		segments.add(
+				ReplySink.Segment.hover(
+						summary, ReplySink.Tone.YELLOW, playerLines.isEmpty() ? null : String.join("\n", playerLines)));
 		appendEntries(segments, "Last: ", snapshot.recent(), false);
 		appendEntries(segments, "In flight (" + snapshot.inFlight().size() + "): ", snapshot.inFlight(), true);
 		return segments;
 	}
 
-	private static void appendEntries(List<ReplySink.Segment> segments, String label, List<ActivityTracker.Entry> entries, boolean inFlight) {
+	private static void appendEntries(
+			List<ReplySink.Segment> segments,
+			String label,
+			List<ActivityTracker.Entry> entries,
+			boolean inFlight) {
 		if (entries.isEmpty()) return;
 		segments.add(ReplySink.Segment.text("\n" + label, ReplySink.Tone.YELLOW));
 		for (int i = 0; i < Math.min(ACTIVITY_SHOWN_ENTRIES, entries.size()); i++) {
@@ -254,8 +322,9 @@ final class HostPresenter {
 		if (entry.routeKey() != null && entry.routeKey().length() == 40) hover.add("sha1 " + entry.routeKey());
 		hover.add("address " + entry.address());
 		String size = ByteFormat.formatSize(entry.bytes());
-		String visible = ACTIVITY_CLOCK.format(Instant.ofEpochMilli(entry.startMillis())) + " " + (entry.actor() != null ? entry.actor() : entry.address()) + " " + ByteFormat.formatETA(seconds)
-				+ " " + size + " " + condensedName(entry);
+		String visible = ACTIVITY_CLOCK.format(Instant.ofEpochMilli(entry.startMillis())) + " "
+				+ (entry.actor() != null ? entry.actor() : entry.address()) + " " + ByteFormat.formatETA(seconds) + " "
+				+ size + " " + condensedName(entry);
 		if (inFlight) {
 			hover.add("in flight");
 		} else {
@@ -282,8 +351,15 @@ final class HostPresenter {
 		if (result instanceof ModpackExecutor.PreviewReady ready) {
 			headline("PREVIEW READY", start, ready.state().contentToken(), ReplySink.Tone.GREEN, false);
 			generationDetails(ready.state(), true, false);
-			ready.absence().ifPresent(absence -> line("PUBLISHING THIS WOULD BE REFUSED: " + absence.detail(), ReplySink.Tone.YELLOW, false));
-			if (ready.state().parent().isEmpty()) line("Guarded publication is unavailable until an unguarded root publication exists", ReplySink.Tone.YELLOW, false);
+			ready.absence()
+					.ifPresent(
+							absence -> line(
+									"PUBLISHING THIS WOULD BE REFUSED: " + absence.detail(), ReplySink.Tone.YELLOW,
+									false));
+			if (ready.state().parent().isEmpty())
+				line(
+						"Guarded publication is unavailable until an unguarded root publication exists",
+						ReplySink.Tone.YELLOW, false);
 		} else if (result instanceof ModpackExecutor.Rejected rejected) {
 			line("PREVIEW FAILED: " + rejected.detail(), ReplySink.Tone.RED, false);
 		}
@@ -312,7 +388,9 @@ final class HostPresenter {
 	}
 
 	void reverted(long start, ModpackExecutor.Reverted reverted) {
-		headline("REVERTED to #" + reverted.targetSeq(), start, reverted.current().contentToken(), ReplySink.Tone.GREEN, true);
+		headline(
+				"REVERTED to #" + reverted.targetSeq(), start, reverted.current().contentToken(), ReplySink.Tone.GREEN,
+				true);
 		warnings(reverted.warnings(), true);
 		hostingFailure(reverted.hostingFailure());
 	}
@@ -327,11 +405,19 @@ final class HostPresenter {
 	/** The preview the operator confirms: the target entry and the exact diff the confirmed revert publishes. */
 	void revertTarget(GenerationStore.RevertPreview preview) {
 		JournalEntry target = preview.target();
-		detail("Revert target", ReplySink.Tone.YELLOW, "#" + target.seq() + " " + target.createdAt(), ReplySink.Tone.WHITE, true);
-		copyable("Target content", ReplySink.Tone.WHITE, target.contentToken(), target.contentToken(), ReplySink.Tone.YELLOW, false);
-		if (!target.notes().isBlank()) line("Target patch notes: " + firstLine(target.notes()), ReplySink.Tone.GRAY, false);
+		detail(
+				"Revert target", ReplySink.Tone.YELLOW, "#" + target.seq() + " " + target.createdAt(),
+				ReplySink.Tone.WHITE, true);
+		copyable(
+				"Target content", ReplySink.Tone.WHITE, target.contentToken(), target.contentToken(),
+				ReplySink.Tone.YELLOW, false);
+		if (!target.notes().isBlank())
+			line("Target patch notes: " + firstLine(target.notes()), ReplySink.Tone.GRAY, false);
 		JournalEntry.Summary changes = preview.summary();
-		line("Changes from current: +" + changes.added() + " added, " + changes.changed() + " changed, " + changes.removed() + " removed", ReplySink.Tone.YELLOW, false);
+		line(
+				"Changes from current: +" + changes.added() + " added, " + changes.changed() + " changed, "
+						+ changes.removed() + " removed",
+				ReplySink.Tone.YELLOW, false);
 	}
 
 	void history(List<JournalEntry> history) {
@@ -341,22 +427,36 @@ final class HostPresenter {
 		}
 		for (JournalEntry entry : history) {
 			line("ENTRY " + entry.seq() + " " + entry.createdAt(), ReplySink.Tone.WHITE, false);
-			copyable("Content token", ReplySink.Tone.WHITE, shortToken(entry.contentToken()), shortToken(entry.contentToken()), ReplySink.Tone.YELLOW, false);
+			copyable(
+					"Content token", ReplySink.Tone.WHITE, shortToken(entry.contentToken()),
+					shortToken(entry.contentToken()), ReplySink.Tone.YELLOW, false);
 			JournalEntry.Summary summary = entry.summary();
-			detail("Changes", ReplySink.Tone.WHITE, "+" + summary.added() + " ~" + summary.changed() + " -" + summary.removed(), ReplySink.Tone.YELLOW, false);
-			if (entry.restoreOf() >= 0) detail("Restores", ReplySink.Tone.WHITE, "#" + entry.restoreOf(), ReplySink.Tone.YELLOW, false);
+			detail(
+					"Changes", ReplySink.Tone.WHITE,
+					"+" + summary.added() + " ~" + summary.changed() + " -" + summary.removed(), ReplySink.Tone.YELLOW,
+					false);
+			if (entry.restoreOf() >= 0)
+				detail("Restores", ReplySink.Tone.WHITE, "#" + entry.restoreOf(), ReplySink.Tone.YELLOW, false);
 			if (!entry.notes().isBlank()) line("Patch notes: " + firstLine(entry.notes()), ReplySink.Tone.GRAY, false);
 		}
 	}
 
 	/** The generation is committed, but the live host may still serve the previous view; only an explicit restart rebinds it. */
 	void hostingFailure(Optional<Throwable> failure) {
-		failure.ifPresent(cause -> line("HOSTING SWAP FAILED: " + Throwables.detail(cause) + ". The generation is committed; run /automodpack host restart to rebind hosting.",
-				ReplySink.Tone.RED, true));
+		failure.ifPresent(
+				cause -> line(
+						"HOSTING SWAP FAILED: " + Throwables.detail(cause)
+								+ ". The generation is committed; run /automodpack host restart to rebind hosting.",
+						ReplySink.Tone.RED, true));
 	}
 
 	/** The one-line outcome of a generation: status, elapsed time and the short content token that click-copies the full one. */
-	private void headline(String status, long start, String contentToken, ReplySink.Tone statusTone, boolean broadcast) {
+	private void headline(
+			String status,
+			long start,
+			String contentToken,
+			ReplySink.Tone statusTone,
+			boolean broadcast) {
 		List<ReplySink.Segment> segments = new ArrayList<>();
 		segments.add(ReplySink.Segment.text(status + elapsed(start), statusTone));
 		segments.add(ReplySink.Segment.text(" - ", ReplySink.Tone.WHITE));
@@ -368,17 +468,28 @@ final class HostPresenter {
 	/** The diff line always; the per-file and exclusion detail only on explicit inspection (preview), which stays sender-only. */
 	private void generationDetails(ModpackExecutor.CandidateState state, boolean detail, boolean broadcast) {
 		var diff = state.diff().summary();
-		StringBuilder diffLine = new StringBuilder(String.format(Locale.ROOT, "Diff: +%d ~%d -%d", diff.addedFiles(), diff.modifiedFiles(), diff.removedFiles()));
+		StringBuilder diffLine = new StringBuilder(
+				String.format(
+						Locale.ROOT, "Diff: +%d ~%d -%d", diff.addedFiles(), diff.modifiedFiles(),
+						diff.removedFiles()));
 		int exclusions = state.summary().exclusions();
 		if (exclusions > 0) diffLine.append(String.format(Locale.ROOT, " (%d excluded)", exclusions));
-		if (diff.metadataChanges() > 0) diffLine.append(String.format(Locale.ROOT, " (%d metadata)", diff.metadataChanges()));
+		if (diff.metadataChanges() > 0)
+			diffLine.append(String.format(Locale.ROOT, " (%d metadata)", diff.metadataChanges()));
 		line(diffLine.toString(), ReplySink.Tone.WHITE, broadcast);
 		if (!detail) return;
 		for (String change : state.diff().humanReadableChanges()) line("Change: " + change, ReplySink.Tone.GRAY, false);
 		for (var exclusion : state.summary().excluded())
-			line(String.format(Locale.ROOT, "Excluded: %s/%s - %s (%s)", exclusion.source().groupId(), exclusion.source().logicalPath(),
-					exclusion.reason().name().toLowerCase(Locale.ROOT), exclusion.message()), ReplySink.Tone.GRAY, false);
-		state.patchNotesSource().ifPresent(source -> line("Patch notes: " + source.name().toLowerCase(Locale.ROOT), ReplySink.Tone.WHITE, false));
+			line(
+					String.format(
+							Locale.ROOT, "Excluded: %s/%s - %s (%s)", exclusion.source().groupId(),
+							exclusion.source().logicalPath(), exclusion.reason().name().toLowerCase(Locale.ROOT),
+							exclusion.message()),
+					ReplySink.Tone.GRAY, false);
+		state.patchNotesSource()
+				.ifPresent(
+						source -> line(
+								"Patch notes: " + source.name().toLowerCase(Locale.ROOT), ReplySink.Tone.WHITE, false));
 	}
 
 	// ------------------------------------------------------------------ groups and storage
@@ -393,10 +504,13 @@ final class HostPresenter {
 
 	void groupImport(GroupInspector.ImportResult result) {
 		if (!result.imported().isEmpty()) {
-			line("Imported group(s) into server.toml: " + String.join(", ", result.imported()), ReplySink.Tone.GREEN, false);
+			line(
+					"Imported group(s) into server.toml: " + String.join(", ", result.imported()), ReplySink.Tone.GREEN,
+					false);
 			line("Run /automodpack generate to publish the updated group list.", ReplySink.Tone.GRAY, false);
 		}
-		if (!result.skipped().isEmpty()) line("Skipped: " + String.join(", ", result.skipped()), ReplySink.Tone.YELLOW, false);
+		if (!result.skipped().isEmpty())
+			line("Skipped: " + String.join(", ", result.skipped()), ReplySink.Tone.YELLOW, false);
 		for (String warning : result.warnings()) line(warning, ReplySink.Tone.RED, false);
 		if (result.imported().isEmpty() && result.skipped().isEmpty() && result.warnings().isEmpty())
 			line("No undeclared non-empty group folders found under host-modpack/.", ReplySink.Tone.YELLOW, false);
@@ -404,15 +518,29 @@ final class HostPresenter {
 
 	void storage(GenerationStore.StorageReport report) {
 		line("Modpack storage", ReplySink.Tone.GREEN, false);
-		detail("Journal", ReplySink.Tone.WHITE, report.journalEntries() + " entries, " + report.journalBytes() + " bytes", ReplySink.Tone.YELLOW, false);
-		detail("Objects", ReplySink.Tone.WHITE, report.objectCount() + " files, " + report.objectBytes() + " bytes", ReplySink.Tone.YELLOW, false);
+		detail(
+				"Journal", ReplySink.Tone.WHITE,
+				report.journalEntries() + " entries, " + report.journalBytes() + " bytes", ReplySink.Tone.YELLOW,
+				false);
+		detail(
+				"Objects", ReplySink.Tone.WHITE, report.objectCount() + " files, " + report.objectBytes() + " bytes",
+				ReplySink.Tone.YELLOW, false);
 	}
 
 	void storageCollected(GenerationStore.CollectionSummary result) {
 		line("Modpack objects collected", ReplySink.Tone.GREEN, false);
-		detail("Objects", ReplySink.Tone.WHITE, result.objectsBefore() + " -> " + (result.objectsBefore() - result.deletedObjects()), ReplySink.Tone.YELLOW, false);
-		detail("Bytes", ReplySink.Tone.WHITE, result.bytesBefore() + " -> " + (result.bytesBefore() - result.deletedBytes()), ReplySink.Tone.YELLOW, false);
-		detail("Deleted", ReplySink.Tone.WHITE, result.deletedObjects() + " objects, " + result.deletedBytes() + " bytes", ReplySink.Tone.YELLOW, false);
+		detail(
+				"Objects", ReplySink.Tone.WHITE,
+				result.objectsBefore() + " -> " + (result.objectsBefore() - result.deletedObjects()),
+				ReplySink.Tone.YELLOW, false);
+		detail(
+				"Bytes", ReplySink.Tone.WHITE,
+				result.bytesBefore() + " -> " + (result.bytesBefore() - result.deletedBytes()), ReplySink.Tone.YELLOW,
+				false);
+		detail(
+				"Deleted", ReplySink.Tone.WHITE,
+				result.deletedObjects() + " objects, " + result.deletedBytes() + " bytes", ReplySink.Tone.YELLOW,
+				false);
 	}
 
 	// ------------------------------------------------------------------ shared wording

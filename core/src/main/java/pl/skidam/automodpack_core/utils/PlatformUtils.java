@@ -11,10 +11,7 @@ public final class PlatformUtils {
 	private static final boolean X86_64 = classifyArchitecture(System.getProperty("os.arch", ""));
 
 	public enum OperatingSystem {
-		WINDOWS,
-		MACOS,
-		LINUX,
-		OTHER
+		WINDOWS, MACOS, LINUX, OTHER
 	}
 
 	private PlatformUtils() {}
@@ -54,10 +51,12 @@ public final class PlatformUtils {
 		Path home = Path.of(System.getProperty("user.home", "."));
 		if (OPERATING_SYSTEM == OperatingSystem.WINDOWS) {
 			String localAppData = System.getenv("LOCALAPPDATA");
-			return localAppData == null || localAppData.isBlank() ? home.resolve("AppData").resolve("Local") : Path.of(localAppData);
+			return localAppData == null || localAppData.isBlank() ? home.resolve("AppData").resolve("Local")
+					: Path.of(localAppData);
 		}
 		if (OPERATING_SYSTEM == OperatingSystem.MACOS) return home.resolve("Library").resolve("Application Support");
 		String xdgDataHome = System.getenv("XDG_DATA_HOME");
-		return xdgDataHome == null || xdgDataHome.isBlank() ? home.resolve(".local").resolve("share") : Path.of(xdgDataHome);
+		return xdgDataHome == null || xdgDataHome.isBlank() ? home.resolve(".local").resolve("share")
+				: Path.of(xdgDataHome);
 	}
 }

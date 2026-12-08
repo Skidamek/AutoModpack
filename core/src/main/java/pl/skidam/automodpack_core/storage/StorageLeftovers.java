@@ -26,39 +26,18 @@ public final class StorageLeftovers {
 
 	// The v4 config predecessors and their migration .backup renames stay unowned on purpose: they are exactly what the warning is for.
 	private static final Set<String> OWNED_ENTRIES = Set.of(
-			name(StoragePaths.CLIENT_DIR),
-			name(StoragePaths.RECOVERED_DIR),
-			name(StoragePaths.HELPER_DIR),
-			name(StoragePaths.SERVER_DIR),
-			name(StoragePaths.CREDENTIALS_DIR),
-			name(StoragePaths.HOST_MODPACK_DIR),
-			name(StoragePaths.SELF_UPDATE_FILE),
-			name(StoragePaths.SELF_UPDATE_LOCK_FILE),
-			name(StoragePaths.SERVER_CONFIG_FILE),
-			name(StoragePaths.CLIENT_CONFIG_FILE),
-			name(StoragePaths.BOOTSTRAP_FILE),
-			name(StoragePaths.BOOTSTRAP_EXPORT_FILE));
+			name(StoragePaths.CLIENT_DIR), name(StoragePaths.RECOVERED_DIR), name(StoragePaths.HELPER_DIR),
+			name(StoragePaths.SERVER_DIR), name(StoragePaths.CREDENTIALS_DIR), name(StoragePaths.HOST_MODPACK_DIR),
+			name(StoragePaths.SELF_UPDATE_FILE), name(StoragePaths.SELF_UPDATE_LOCK_FILE),
+			name(StoragePaths.SERVER_CONFIG_FILE), name(StoragePaths.CLIENT_CONFIG_FILE),
+			name(StoragePaths.BOOTSTRAP_FILE), name(StoragePaths.BOOTSTRAP_EXPORT_FILE));
 
 	// Shared data-root entries are owned when the configured data root is co-located with the automodpack directory.
 	private static final Set<String> DATA_ROOT_ENTRIES = Set.of(
-			"objects",
-			"staging",
-			"file-cache.bin",
-			"file-cache.bin.lock",
-			"mod-cache.bin",
-			"mod-cache.bin.lock",
-			"platform-cache.bin",
-			"platform-cache.bin.lock",
-			"host-validators.json",
-			"host-validators.json.lock",
-			"packs",
-			"known-hosts.json",
-			"known-hosts.json.lock",
-			"fetch-cache",
-			"object-owners",
-			"object-owners.lock",
-			".clock",
-			"impl-cache");
+			"objects", "staging", "file-cache.bin", "file-cache.bin.lock", "mod-cache.bin", "mod-cache.bin.lock",
+			"platform-cache.bin", "platform-cache.bin.lock", "host-validators.json", "host-validators.json.lock",
+			"packs", "known-hosts.json", "known-hosts.json.lock", "fetch-cache", "object-owners", "object-owners.lock",
+			".clock", "impl-cache");
 
 	private StorageLeftovers() {}
 
@@ -66,9 +45,12 @@ public final class StorageLeftovers {
 	public static void warnAbout(Path automodpackDirectory) {
 		Path dataDirectory;
 		try {
-			dataDirectory = DataRootResolver.resolve(automodpackDirectory.toAbsolutePath().normalize().getParent()).root();
+			dataDirectory = DataRootResolver.resolve(automodpackDirectory.toAbsolutePath().normalize().getParent())
+					.root();
 		} catch (RuntimeException e) {
-			LOGGER.error("Could not resolve the AutoModpack data root while scanning {} for leftovers", automodpackDirectory, e);
+			LOGGER.error(
+					"Could not resolve the AutoModpack data root while scanning {} for leftovers", automodpackDirectory,
+					e);
 			return;
 		}
 		warnAbout(automodpackDirectory, dataDirectory);
@@ -86,7 +68,8 @@ public final class StorageLeftovers {
 				totalBytes += bytes;
 				descriptions.add(leftover + " (" + ByteFormat.formatSize(bytes) + ")");
 			}
-			LOGGER.warn("Leftovers from an older AutoModpack are still using {} in {}: {}. This version does not read them and deleting them is safe.",
+			LOGGER.warn(
+					"Leftovers from an older AutoModpack are still using {} in {}: {}. This version does not read them and deleting them is safe.",
 					ByteFormat.formatSize(totalBytes), automodpackDirectory, String.join(", ", descriptions));
 		} catch (IOException e) {
 			LOGGER.error("Could not scan {} for leftovers from older versions", automodpackDirectory, e);
@@ -96,12 +79,15 @@ public final class StorageLeftovers {
 	/** Top-level entry names the current layout does not own, sorted, accounting for a co-located data root. */
 	static List<String> leftovers(Path automodpackDirectory, Path dataDirectory) throws IOException {
 		if (!Files.isDirectory(automodpackDirectory, LinkOption.NOFOLLOW_LINKS)) return List.of();
-		boolean colocatedDataRoot = dataDirectory != null && dataDirectory.toAbsolutePath().normalize().equals(automodpackDirectory.toAbsolutePath().normalize());
+		boolean colocatedDataRoot = dataDirectory != null
+				&& dataDirectory.toAbsolutePath().normalize().equals(automodpackDirectory.toAbsolutePath().normalize());
 		Set<String> names = new TreeSet<>();
 		try (DirectoryStream<Path> entries = Files.newDirectoryStream(automodpackDirectory)) {
 			for (Path entry : entries) {
 				String name = entry.getFileName().toString();
-				if (OWNED_ENTRIES.contains(name) || colocatedDataRoot && DATA_ROOT_ENTRIES.contains(name) || name.contains(DurableFiles.CORRUPT_ASIDE_MARKER)) continue;
+				if (OWNED_ENTRIES.contains(name) || colocatedDataRoot && DATA_ROOT_ENTRIES.contains(name)
+						|| name.contains(DurableFiles.CORRUPT_ASIDE_MARKER))
+					continue;
 				names.add(name);
 			}
 		}

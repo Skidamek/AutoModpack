@@ -35,17 +35,25 @@ public abstract class GenerationTransformationService implements ITransformation
 
 	@Override
 	public void initialize(IEnvironment environment) {
-		if (active()) ModLauncherEarlyServiceBridge.forEachTransformationService("initialize", service -> service.initialize(environment));
+		if (active())
+			ModLauncherEarlyServiceBridge
+					.forEachTransformationService("initialize", service -> service.initialize(environment));
 	}
 
 	@Override
 	public List<Resource> beginScanning(IEnvironment environment) {
-		return active() ? ModLauncherEarlyServiceBridge.collectFromTransformationServices("beginScanning", service -> service.beginScanning(environment)) : List.of();
+		return active()
+				? ModLauncherEarlyServiceBridge.collectFromTransformationServices(
+						"beginScanning", service -> service.beginScanning(environment))
+				: List.of();
 	}
 
 	@Override
 	public List<ITransformationService.Resource> completeScan(IModuleLayerManager layerManager) {
-		return active() ? ModLauncherEarlyServiceBridge.collectFromTransformationServices("completeScan", service -> service.completeScan(layerManager)) : List.of();
+		return active()
+				? ModLauncherEarlyServiceBridge.collectFromTransformationServices(
+						"completeScan", service -> service.completeScan(layerManager))
+				: List.of();
 	}
 
 	// transformers() stays with each generation: ModLauncher 9/10 and 11 declare incompatible wildcard return types.

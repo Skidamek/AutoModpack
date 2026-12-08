@@ -84,8 +84,12 @@ class GroupRulesTest {
 			group.category = "shaders";
 			group.selection = GroupSelectionMode.AUTOMATIC;
 			fields.groups = groups("shader-a", group);
-		}, "cannot use selection AUTOMATIC"), new Rejection("different co-selectable variants", fields -> fields.groups = groups("main", group(file("a")), "visuals", group(file("b"))),
-				"differs between co-selectable groups"), new Rejection("conflicting recommended defaults", fields -> {
+		}, "cannot use selection AUTOMATIC"),
+				new Rejection(
+						"different co-selectable variants",
+						fields -> fields.groups = groups("main", group(file("a")), "visuals", group(file("b"))),
+						"differs between co-selectable groups"),
+				new Rejection("conflicting recommended defaults", fields -> {
 					fields.categories = categories("shaders", category("Shaders", CategoryPickMode.AT_MOST_ONE));
 					var first = group(file("a"));
 					first.category = "shaders";
@@ -100,7 +104,8 @@ class GroupRulesTest {
 					var consumer = group(file("b"));
 					consumer.requires = Set.of("auto");
 					fields.groups = groups("auto", auto, "consumer", consumer);
-				}, "differs between co-selectable groups"), new Rejection("required mutual conflict through exclusive category", fields -> {
+				}, "differs between co-selectable groups"),
+				new Rejection("required mutual conflict through exclusive category", fields -> {
 					fields.categories = categories("mode", category("Mode", CategoryPickMode.EXACTLY_ONE));
 					var main = group(file("a"));
 					main.selection = GroupSelectionMode.REQUIRED;
@@ -139,14 +144,24 @@ class GroupRulesTest {
 					var group = group(file("a"));
 					group.files = Map.of("../escape", file("a"));
 					fields.groups = groups("main", group);
-				}, "Unsafe logical path"), new Rejection("live basename collision", fields -> fields.groups = groups("main", groupAt("mods/main.jar", fileOfType("mod")),
-						"visuals", groupAt("mods/nested/main.jar", fileOfType("mod"))), "share a basename in the live mods directory"),
+				}, "Unsafe logical path"),
+				new Rejection(
+						"live basename collision",
+						fields -> fields.groups = groups(
+								"main", groupAt("mods/main.jar", fileOfType("mod")), "visuals",
+								groupAt("mods/nested/main.jar", fileOfType("mod"))),
+						"share a basename in the live mods directory"),
 				new Rejection("file-directory conflict in one group", fields -> {
 					var group = group(fileOfType("mod"));
 					group.files = Map.of("outside", fileOfType("mod"), "outside/nested.jar", fileOfType("mod"));
 					fields.groups = groups("main", group);
-				}, "cannot be an ancestor"), new Rejection("co-selectable file-directory conflict", fields -> fields.groups = groups("main", groupAt("outside", fileOfType("mod")),
-						"visuals", groupAt("outside/nested.jar", fileOfType("mod"))), "cannot be an ancestor"),
+				}, "cannot be an ancestor"),
+				new Rejection(
+						"co-selectable file-directory conflict",
+						fields -> fields.groups = groups(
+								"main", groupAt("outside", fileOfType("mod")), "visuals",
+								groupAt("outside/nested.jar", fileOfType("mod"))),
+						"cannot be an ancestor"),
 				new Rejection("windows illegal and reserved components", fields -> {
 					var group = group(file("a"));
 					group.compatiblePlatforms = Set.of("windows");
@@ -167,7 +182,8 @@ class GroupRulesTest {
 					var group = group(file("a"));
 					group.conflicts = Set.of("missing");
 					fields.groups = groups("main", group);
-				}, "conflicts with missing group 'missing'"), new Rejection("two conflicting recommended defaults", fields -> {
+				}, "conflicts with missing group 'missing'"),
+				new Rejection("two conflicting recommended defaults", fields -> {
 					var first = group(file("a"));
 					first.selection = GroupSelectionMode.RECOMMENDED;
 					first.conflicts = Set.of("second");
@@ -194,8 +210,10 @@ class GroupRulesTest {
 	void validatorRejects(Rejection rejection) {
 		ModpackJsons.CompleteModpackContentFields fields = catalogue();
 		rejection.mutate().accept(fields);
-		GroupValidationException failure = assertThrows(GroupValidationException.class, () -> GroupManifestValidator.validate(fields), rejection.name());
-		if (rejection.message() != null) assertTrue(failure.getMessage().contains(rejection.message()), failure.getMessage());
+		GroupValidationException failure = assertThrows(
+				GroupValidationException.class, () -> GroupManifestValidator.validate(fields), rejection.name());
+		if (rejection.message() != null)
+			assertTrue(failure.getMessage().contains(rejection.message()), failure.getMessage());
 	}
 
 	static Stream<String> badIdentifiers() {
@@ -223,7 +241,9 @@ class GroupRulesTest {
 			fields.groups = groups("main", groupAt(path, fileOfType("other")));
 			assertThrows(GroupValidationException.class, () -> GroupManifestValidator.validate(fields), path);
 		}
-		for (String path : List.of("mods", "config", "shaderpacks", "resourcepacks", "MODS/example.jar", "Config/example.jar", "ShaderPacks/example.jar", "ResourcePacks/example.jar")) {
+		for (String path : List.of(
+				"mods", "config", "shaderpacks", "resourcepacks", "MODS/example.jar", "Config/example.jar",
+				"ShaderPacks/example.jar", "ResourcePacks/example.jar")) {
 			ModpackJsons.CompleteModpackContentFields fields = catalogue();
 			fields.groups = groups("main", groupAt(path, fileOfType("mod")));
 			assertThrows(GroupValidationException.class, () -> GroupManifestValidator.validate(fields), path);
@@ -239,78 +259,111 @@ class GroupRulesTest {
 	}
 
 	static Stream<Arguments> acceptances() {
-		return Stream.of(Arguments.of("different exclusive variants", (Consumer<ModpackJsons.CompleteModpackContentFields>) fields -> {
-			fields.categories = categories("shaders", category("Shaders", CategoryPickMode.AT_MOST_ONE));
-			var first = group(file("a"));
-			first.category = "shaders";
-			var second = group(file("b"));
-			second.category = "shaders";
-			fields.groups = groups("first", first, "second", second);
-		}), Arguments.of("optional requiring a non-default exclusive member", (Consumer<ModpackJsons.CompleteModpackContentFields>) fields -> {
-			fields.categories = categories("shaders", category("Shaders", CategoryPickMode.EXACTLY_ONE));
-			var bsl = group(file("a"));
-			bsl.category = "shaders";
-			bsl.selection = GroupSelectionMode.RECOMMENDED;
-			var comp = group(file("b"));
-			comp.category = "shaders";
-			comp.selection = GroupSelectionMode.OPTIONAL;
-			var addon = group(file("b"));
-			addon.requires = Set.of("comp");
-			fields.groups = groups("bsl", bsl, "comp", comp, "addon", addon);
-		}), Arguments.of("optional blocked by an unavailable dependency", (Consumer<ModpackJsons.CompleteModpackContentFields>) fields -> {
-			var dependency = group(file("a"));
-			dependency.compatiblePlatforms = Set.of("windows");
-			var optional = group(file("a"));
-			optional.requires = Set.of("dependency");
-			fields.groups = groups("dependency", dependency, "optional", optional);
-		}), Arguments.of("same basename outside the live mods directory", (Consumer<ModpackJsons.CompleteModpackContentFields>) fields -> fields.groups = groups("main", groupAt("mods/main.jar", fileOfType("mod")),
-				"resourcepack", groupAt("resourcepacks/main.jar", fileOfType("mod")), "shaderpack", groupAt("shaderpacks/main.jar", fileOfType("mod")))),
-				Arguments.of("file-directory paths in exclusive groups", (Consumer<ModpackJsons.CompleteModpackContentFields>) fields -> {
-					fields.categories = categories("pair", category("Pair", CategoryPickMode.AT_MOST_ONE));
-					var first = groupAt("outside", fileOfType("mod"));
-					first.category = "pair";
-					var second = groupAt("outside/nested.jar", fileOfType("mod"));
-					second.category = "pair";
-					fields.groups = groups("first", first, "second", second);
-				}), Arguments.of("dependency crossing back into an exclusive category", (Consumer<ModpackJsons.CompleteModpackContentFields>) fields -> {
-					fields.categories = categories("mode", category("Mode", CategoryPickMode.EXACTLY_ONE));
-					var first = group(file("a"));
-					first.category = "mode";
-					first.selection = GroupSelectionMode.RECOMMENDED;
-					var second = group(file("a"));
-					second.category = "mode";
-					second.selection = GroupSelectionMode.OPTIONAL;
-					var wrapper = group(file("a"));
-					wrapper.requires = Set.of("second");
-					fields.groups = groups("first", first, "second", second, "wrapper", wrapper);
-				}), Arguments.of("overlapping files between conflicting groups", (Consumer<ModpackJsons.CompleteModpackContentFields>) fields -> {
-					var first = group(file("a"));
-					first.conflicts = Set.of("second");
-					fields.groups = groups("first", first, "second", group(file("b")));
-				}), Arguments.of("optional conflicting with a recommended default", (Consumer<ModpackJsons.CompleteModpackContentFields>) fields -> {
-					var recommended = group(file("a"));
-					recommended.selection = GroupSelectionMode.RECOMMENDED;
-					var optional = groupAt("mods/optional.jar", file("b"));
-					optional.conflicts = Set.of("recommended");
-					fields.groups = groups("recommended", recommended, "optional", optional);
-				}), Arguments.of("optional whose automatic dependency conflicts", (Consumer<ModpackJsons.CompleteModpackContentFields>) fields -> {
-					var core = groupAt("mods/core.jar", file("a"));
-					core.selection = GroupSelectionMode.REQUIRED;
-					var engine = groupAt("mods/engine.jar", file("a"));
-					engine.selection = GroupSelectionMode.AUTOMATIC;
-					var recommended = groupAt("mods/recommended.jar", file("a"));
-					recommended.selection = GroupSelectionMode.RECOMMENDED;
-					recommended.conflicts = Set.of("engine");
-					var optional = groupAt("mods/optional.jar", file("b"));
-					optional.selection = GroupSelectionMode.OPTIONAL;
-					optional.requires = Set.of("engine");
-					fields.groups = groups("main", core, "engine", engine, "recommended", recommended, "optional", optional);
-				}));
+		return Stream.of(
+				Arguments.of(
+						"different exclusive variants",
+						(Consumer<ModpackJsons.CompleteModpackContentFields>) fields -> {
+							fields.categories = categories(
+									"shaders", category("Shaders", CategoryPickMode.AT_MOST_ONE));
+							var first = group(file("a"));
+							first.category = "shaders";
+							var second = group(file("b"));
+							second.category = "shaders";
+							fields.groups = groups("first", first, "second", second);
+						}),
+				Arguments.of(
+						"optional requiring a non-default exclusive member",
+						(Consumer<ModpackJsons.CompleteModpackContentFields>) fields -> {
+							fields.categories = categories(
+									"shaders", category("Shaders", CategoryPickMode.EXACTLY_ONE));
+							var bsl = group(file("a"));
+							bsl.category = "shaders";
+							bsl.selection = GroupSelectionMode.RECOMMENDED;
+							var comp = group(file("b"));
+							comp.category = "shaders";
+							comp.selection = GroupSelectionMode.OPTIONAL;
+							var addon = group(file("b"));
+							addon.requires = Set.of("comp");
+							fields.groups = groups("bsl", bsl, "comp", comp, "addon", addon);
+						}),
+				Arguments.of(
+						"optional blocked by an unavailable dependency",
+						(Consumer<ModpackJsons.CompleteModpackContentFields>) fields -> {
+							var dependency = group(file("a"));
+							dependency.compatiblePlatforms = Set.of("windows");
+							var optional = group(file("a"));
+							optional.requires = Set.of("dependency");
+							fields.groups = groups("dependency", dependency, "optional", optional);
+						}),
+				Arguments.of(
+						"same basename outside the live mods directory",
+						(Consumer<ModpackJsons.CompleteModpackContentFields>) fields -> fields.groups = groups(
+								"main", groupAt("mods/main.jar", fileOfType("mod")), "resourcepack",
+								groupAt("resourcepacks/main.jar", fileOfType("mod")), "shaderpack",
+								groupAt("shaderpacks/main.jar", fileOfType("mod")))),
+				Arguments.of(
+						"file-directory paths in exclusive groups",
+						(Consumer<ModpackJsons.CompleteModpackContentFields>) fields -> {
+							fields.categories = categories("pair", category("Pair", CategoryPickMode.AT_MOST_ONE));
+							var first = groupAt("outside", fileOfType("mod"));
+							first.category = "pair";
+							var second = groupAt("outside/nested.jar", fileOfType("mod"));
+							second.category = "pair";
+							fields.groups = groups("first", first, "second", second);
+						}),
+				Arguments.of(
+						"dependency crossing back into an exclusive category",
+						(Consumer<ModpackJsons.CompleteModpackContentFields>) fields -> {
+							fields.categories = categories("mode", category("Mode", CategoryPickMode.EXACTLY_ONE));
+							var first = group(file("a"));
+							first.category = "mode";
+							first.selection = GroupSelectionMode.RECOMMENDED;
+							var second = group(file("a"));
+							second.category = "mode";
+							second.selection = GroupSelectionMode.OPTIONAL;
+							var wrapper = group(file("a"));
+							wrapper.requires = Set.of("second");
+							fields.groups = groups("first", first, "second", second, "wrapper", wrapper);
+						}),
+				Arguments.of(
+						"overlapping files between conflicting groups",
+						(Consumer<ModpackJsons.CompleteModpackContentFields>) fields -> {
+							var first = group(file("a"));
+							first.conflicts = Set.of("second");
+							fields.groups = groups("first", first, "second", group(file("b")));
+						}),
+				Arguments.of(
+						"optional conflicting with a recommended default",
+						(Consumer<ModpackJsons.CompleteModpackContentFields>) fields -> {
+							var recommended = group(file("a"));
+							recommended.selection = GroupSelectionMode.RECOMMENDED;
+							var optional = groupAt("mods/optional.jar", file("b"));
+							optional.conflicts = Set.of("recommended");
+							fields.groups = groups("recommended", recommended, "optional", optional);
+						}),
+				Arguments.of(
+						"optional whose automatic dependency conflicts",
+						(Consumer<ModpackJsons.CompleteModpackContentFields>) fields -> {
+							var core = groupAt("mods/core.jar", file("a"));
+							core.selection = GroupSelectionMode.REQUIRED;
+							var engine = groupAt("mods/engine.jar", file("a"));
+							engine.selection = GroupSelectionMode.AUTOMATIC;
+							var recommended = groupAt("mods/recommended.jar", file("a"));
+							recommended.selection = GroupSelectionMode.RECOMMENDED;
+							recommended.conflicts = Set.of("engine");
+							var optional = groupAt("mods/optional.jar", file("b"));
+							optional.selection = GroupSelectionMode.OPTIONAL;
+							optional.requires = Set.of("engine");
+							fields.groups = groups(
+									"main", core, "engine", engine, "recommended", recommended, "optional", optional);
+						}));
 	}
 
 	@Test
 	void validatorAcceptsOnlyModFilesAtNonReservedPathsAndGenericFilesInsideMods() {
-		for (String path : List.of("mods/example.jar", "resourcepacks/example.jar", "shaderpacks/example.jar", "config/example.jar", "outside/example.jar")) {
+		for (String path : List.of(
+				"mods/example.jar", "resourcepacks/example.jar", "shaderpacks/example.jar", "config/example.jar",
+				"outside/example.jar")) {
 			ModpackJsons.CompleteModpackContentFields fields = catalogue();
 			fields.groups = groups("main", groupAt(path, fileOfType("mod")));
 			assertDoesNotThrow(() -> GroupManifestValidator.validate(fields), path);
@@ -323,7 +376,9 @@ class GroupRulesTest {
 	@Test
 	void validatorKeepsDeclarationOrderThroughValidateSerializeAndParse() {
 		ModpackJsons.CompleteModpackContentFields fields = catalogue();
-		fields.categories = categories("visuals", category("Visuals", CategoryPickMode.ANY), "extras", category("Extras", CategoryPickMode.ANY));
+		fields.categories = categories(
+				"visuals", category("Visuals", CategoryPickMode.ANY), "extras",
+				category("Extras", CategoryPickMode.ANY));
 		var z = group(file("a"));
 		z.category = "visuals";
 		var a = group(file("a"));
@@ -337,7 +392,8 @@ class GroupRulesTest {
 		var roundTripped = GroupManifestValidator.validate(manifest.toFields()).toFields();
 		assertEquals(List.of("visuals", "extras"), new ArrayList<>(roundTripped.categories.keySet()));
 		assertEquals(List.of("z-shaders", "a-packs", "main"), new ArrayList<>(roundTripped.groups.keySet()));
-		var parsed = ConfigTools.parse(ConfigTools.GSON.toJson(fields), ModpackJsons.CompleteModpackContentFields.class);
+		var parsed = ConfigTools
+				.parse(ConfigTools.GSON.toJson(fields), ModpackJsons.CompleteModpackContentFields.class);
 		assertEquals(List.of("z-shaders", "a-packs", "main"), new ArrayList<>(parsed.groups.keySet()));
 	}
 
@@ -367,12 +423,15 @@ class GroupRulesTest {
 		fields.groups = groups("visuals", group(file("a")), "main", group(file("a")));
 		GroupManifest manifest = GroupManifestValidator.validate(fields);
 		assertEquals(List.of("visuals", "main"), new ArrayList<>(manifest.groups().keySet()));
-		assertEquals(ConfigTools.GSON.toJson(manifest.toFields()), ConfigTools.GSON.toJson(GroupManifestValidator.validate(manifest.toFields()).toFields()));
+		assertEquals(
+				ConfigTools.GSON.toJson(manifest.toFields()),
+				ConfigTools.GSON.toJson(GroupManifestValidator.validate(manifest.toFields()).toFields()));
 	}
 
 	@Test
 	void validatorAcceptsAGroupWithALeftoverTypeField() {
-		var file = ConfigTools.GSON.fromJson("{\"size\":\"1\",\"type\":\"other\",\"editable\":false,\"sha1\":\"" + HASH_A + "\"}",
+		var file = ConfigTools.GSON.fromJson(
+				"{\"size\":\"1\",\"type\":\"other\",\"editable\":false,\"sha1\":\"" + HASH_A + "\"}",
 				ModpackJsons.CompleteModpackContentFields.GroupFileFields.class);
 		ModpackJsons.CompleteModpackContentFields fields = catalogue();
 		fields.groups = groups("main", groupAt("mods/example.jar", file));
@@ -396,12 +455,17 @@ class GroupRulesTest {
 		ModpackJsons.CompleteModpackContentFields published = catalogue();
 		var publishGroup = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 		publishGroup.selection = GroupSelectionMode.REQUIRED;
-		publishGroup.files = Map.of("config/stra\u00DFe.toml", fileOfType("config"), "config/strasse.toml", fileOfType("config"));
+		publishGroup.files = Map
+				.of("config/stra\u00DFe.toml", fileOfType("config"), "config/strasse.toml", fileOfType("config"));
 		published.groups = groups("main", publishGroup);
 		GroupManifestValidator.validate(published);
-		GroupValidationException failure = assertThrows(GroupValidationException.class, () -> GroupManifestValidator.validateForPublish(published));
-		assertTrue(failure.getMessage().contains("config/stra\u00DFe.toml") && failure.getMessage().contains("config/strasse.toml")
-				&& failure.getMessage().contains("case-insensitive filesystems would make them one file"), failure.getMessage());
+		GroupValidationException failure = assertThrows(
+				GroupValidationException.class, () -> GroupManifestValidator.validateForPublish(published));
+		assertTrue(
+				failure.getMessage().contains("config/stra\u00DFe.toml")
+						&& failure.getMessage().contains("config/strasse.toml")
+						&& failure.getMessage().contains("case-insensitive filesystems would make them one file"),
+				failure.getMessage());
 	}
 
 	@Test
@@ -410,11 +474,21 @@ class GroupRulesTest {
 		fields.modpackId = "abc1234";
 		var group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 		group.selection = GroupSelectionMode.REQUIRED;
-		group.files = Map.of("crash-reports/old.txt", new ModpackJsons.CompleteModpackContentFields.GroupFileFields("4", false, "1".repeat(40), "0"));
+		group.files = Map.of(
+				"crash-reports/old.txt",
+				new ModpackJsons.CompleteModpackContentFields.GroupFileFields("4", false, "1".repeat(40), "0"));
 		fields.groups = Map.of("main", group);
-		GroupValidationException refused = assertThrows(GroupValidationException.class, () -> GroupManifestValidator.validateForPublish(fields));
+		GroupValidationException refused = assertThrows(
+				GroupValidationException.class, () -> GroupManifestValidator.validateForPublish(fields));
 		assertTrue(refused.getMessage().contains("crash-reports/old.txt"));
-		assertEquals(4L, GroupManifestValidator.validate(fields).groups().get("main").files().get("crash-reports/old.txt").size());
+		assertEquals(
+				4L,
+				GroupManifestValidator.validate(fields)
+						.groups()
+						.get("main")
+						.files()
+						.get("crash-reports/old.txt")
+						.size());
 	}
 
 	@Test
@@ -423,7 +497,9 @@ class GroupRulesTest {
 		fields.categories = categories("pair", category("Pair", CategoryPickMode.AT_MOST_ONE));
 		var trunk = group(fileOfType("mod"));
 		trunk.compatiblePlatforms = Set.of("linux");
-		trunk.files = Map.of("outside/t", fileOfType("mod"), "outside/t/u", fileOfType("mod"), "outside/t/u/v.jar", fileOfType("mod"));
+		trunk.files = Map.of(
+				"outside/t", fileOfType("mod"), "outside/t/u", fileOfType("mod"), "outside/t/u/v.jar",
+				fileOfType("mod"));
 		var fork1 = groupAt("outside/k", fileOfType("mod"));
 		fork1.compatiblePlatforms = Set.of("linux");
 		var fork2 = groupAt("outside/k", fileOfType("mod"));
@@ -436,13 +512,18 @@ class GroupRulesTest {
 		var leaf = groupAt("outside/e/f.jar", fileOfType("mod"));
 		leaf.category = "pair";
 		leaf.compatiblePlatforms = Set.of("linux");
-		fields.groups = groups("trunk", trunk, "fork1", fork1, "fork2", fork2, "fork3", fork3, "exclusive", exclusive, "leaf", leaf);
-		GroupValidationException failure = assertThrows(GroupValidationException.class, () -> GroupManifestValidator.validate(fields));
-		assertEquals(List.of("linux: file path 'outside/k' cannot be an ancestor of 'outside/k/z.jar' in co-selectable groups 'fork1' and 'fork3'",
-				"linux: file path 'outside/k' cannot be an ancestor of 'outside/k/z.jar' in co-selectable groups 'fork2' and 'fork3'",
-				"linux: file path 'outside/t' cannot be an ancestor of 'outside/t/u' in group 'trunk'",
-				"linux: file path 'outside/t' cannot be an ancestor of 'outside/t/u/v.jar' in group 'trunk'",
-				"linux: file path 'outside/t/u' cannot be an ancestor of 'outside/t/u/v.jar' in group 'trunk'"), failure.errors());
+		fields.groups = groups(
+				"trunk", trunk, "fork1", fork1, "fork2", fork2, "fork3", fork3, "exclusive", exclusive, "leaf", leaf);
+		GroupValidationException failure = assertThrows(
+				GroupValidationException.class, () -> GroupManifestValidator.validate(fields));
+		assertEquals(
+				List.of(
+						"linux: file path 'outside/k' cannot be an ancestor of 'outside/k/z.jar' in co-selectable groups 'fork1' and 'fork3'",
+						"linux: file path 'outside/k' cannot be an ancestor of 'outside/k/z.jar' in co-selectable groups 'fork2' and 'fork3'",
+						"linux: file path 'outside/t' cannot be an ancestor of 'outside/t/u' in group 'trunk'",
+						"linux: file path 'outside/t' cannot be an ancestor of 'outside/t/u/v.jar' in group 'trunk'",
+						"linux: file path 'outside/t/u' cannot be an ancestor of 'outside/t/u/v.jar' in group 'trunk'"),
+				failure.errors());
 	}
 
 	@Test
@@ -462,39 +543,68 @@ class GroupRulesTest {
 
 	@Test
 	void recommendedArrivesSelectedAndRespectsAnExplicitOptOutAcrossEvolution() {
-		GroupManifest manifest = manifest(Map.of(), Map.of("main", group(GroupSelectionMode.REQUIRED, Set.of()), "default", group(GroupSelectionMode.RECOMMENDED, Set.of()),
-				"optional", group(GroupSelectionMode.OPTIONAL, Set.of())));
+		GroupManifest manifest = manifest(
+				Map.of(),
+				Map.of(
+						"main", group(GroupSelectionMode.REQUIRED, Set.of()), "default",
+						group(GroupSelectionMode.RECOMMENDED, Set.of()), "optional",
+						group(GroupSelectionMode.OPTIONAL, Set.of())));
 		ResolvedSelection defaults = GroupSelectionResolver.resolveDefault(manifest, ClientPlatform.LINUX);
 		assertEquals(Set.of("main", "default"), defaults.selectedGroups());
-		assertEquals(Set.of("main", "default"), GroupSelectionResolver.resolve(manifest, SelectionIntent.DEFAULTS, ClientPlatform.LINUX).selectedGroups());
-		GroupSelectionResolver.SelectionUpdate optedOut = GroupSelectionResolver.toggleGroup(manifest, SelectionIntent.DEFAULTS, "default", ClientPlatform.LINUX);
+		assertEquals(
+				Set.of("main", "default"),
+				GroupSelectionResolver.resolve(manifest, SelectionIntent.DEFAULTS, ClientPlatform.LINUX)
+						.selectedGroups());
+		GroupSelectionResolver.SelectionUpdate optedOut = GroupSelectionResolver
+				.toggleGroup(manifest, SelectionIntent.DEFAULTS, "default", ClientPlatform.LINUX);
 		assertEquals("", optedOut.error());
 		assertEquals(Set.of("default"), optedOut.intent().disabled());
 		assertEquals(Set.of("main"), optedOut.resolution().selectedGroups());
-		GroupManifest evolved = manifest(Map.of(), Map.of("main", group(GroupSelectionMode.REQUIRED, Set.of()), "default", group(GroupSelectionMode.RECOMMENDED, Set.of()),
-				"new-rec", group(GroupSelectionMode.RECOMMENDED, Set.of())));
-		assertEquals(Set.of("main", "new-rec"), GroupSelectionResolver.resolve(evolved, optedOut.intent(), ClientPlatform.LINUX).selectedGroups());
+		GroupManifest evolved = manifest(
+				Map.of(),
+				Map.of(
+						"main", group(GroupSelectionMode.REQUIRED, Set.of()), "default",
+						group(GroupSelectionMode.RECOMMENDED, Set.of()), "new-rec",
+						group(GroupSelectionMode.RECOMMENDED, Set.of())));
+		assertEquals(
+				Set.of("main", "new-rec"),
+				GroupSelectionResolver.resolve(evolved, optedOut.intent(), ClientPlatform.LINUX).selectedGroups());
 	}
 
 	@Test
 	void unavailableSavedEnablesAreReportedBlocksClearableAndNeverFatal() {
-		GroupManifest.Group windows = new GroupManifest.Group("Windows", "", "", GroupSelectionMode.OPTIONAL, new TreeSet<>(), Set.of(ClientPlatform.WINDOWS), new TreeMap<>());
-		GroupManifest.Group dependency = new GroupManifest.Group("Dependency", "", "", GroupSelectionMode.OPTIONAL, new TreeSet<>(), Set.of(ClientPlatform.WINDOWS), new TreeMap<>());
-		GroupManifest.Group feature = new GroupManifest.Group("Feature", "", "", GroupSelectionMode.OPTIONAL, new TreeSet<>(Set.of("dependency")), Set.of(), new TreeMap<>());
-		GroupManifest manifest = manifest(Map.of(), Map.of("windows", windows, "dependency", dependency, "feature", feature));
-		ResolvedSelection platform = GroupSelectionResolver.resolve(manifest, SelectionIntent.ofEnabled(Set.of("windows")), ClientPlatform.LINUX);
-		assertEquals(Set.of(), platform.selectedGroups(), "the pick cannot install here, so the projection leaves it out");
+		GroupManifest.Group windows = new GroupManifest.Group(
+				"Windows", "", "", GroupSelectionMode.OPTIONAL, new TreeSet<>(), Set.of(ClientPlatform.WINDOWS),
+				new TreeMap<>());
+		GroupManifest.Group dependency = new GroupManifest.Group(
+				"Dependency", "", "", GroupSelectionMode.OPTIONAL, new TreeSet<>(), Set.of(ClientPlatform.WINDOWS),
+				new TreeMap<>());
+		GroupManifest.Group feature = new GroupManifest.Group(
+				"Feature", "", "", GroupSelectionMode.OPTIONAL, new TreeSet<>(Set.of("dependency")), Set.of(),
+				new TreeMap<>());
+		GroupManifest manifest = manifest(
+				Map.of(), Map.of("windows", windows, "dependency", dependency, "feature", feature));
+		ResolvedSelection platform = GroupSelectionResolver
+				.resolve(manifest, SelectionIntent.ofEnabled(Set.of("windows")), ClientPlatform.LINUX);
+		assertEquals(
+				Set.of(), platform.selectedGroups(), "the pick cannot install here, so the projection leaves it out");
 		assertEquals(Set.of("windows"), platform.requestedUnavailableGroups());
 		assertEquals(Set.of("windows", "dependency"), platform.unavailableGroups());
-		assertFalse(GroupSelectionResolver.toggleGroup(manifest, SelectionIntent.DEFAULTS, "windows", ClientPlatform.LINUX).error().isEmpty());
-		ResolvedSelection blocked = GroupSelectionResolver.resolve(manifest, SelectionIntent.ofEnabled(Set.of("feature")), ClientPlatform.LINUX);
+		assertFalse(
+				GroupSelectionResolver.toggleGroup(manifest, SelectionIntent.DEFAULTS, "windows", ClientPlatform.LINUX)
+						.error()
+						.isEmpty());
+		ResolvedSelection blocked = GroupSelectionResolver
+				.resolve(manifest, SelectionIntent.ofEnabled(Set.of("feature")), ClientPlatform.LINUX);
 		assertEquals(Set.of(), blocked.selectedGroups());
 		assertEquals(Set.of("feature"), blocked.requestedUnavailableGroups());
 		assertEquals(GroupSelection.Status.BLOCKED, blocked.resolution("feature").status());
 		assertEquals(Set.of("dependency"), blocked.resolution("feature").relatedGroups());
-		GroupSelectionResolver.SelectionUpdate refused = GroupSelectionResolver.toggleGroup(manifest, SelectionIntent.DEFAULTS, "feature", ClientPlatform.LINUX);
+		GroupSelectionResolver.SelectionUpdate refused = GroupSelectionResolver
+				.toggleGroup(manifest, SelectionIntent.DEFAULTS, "feature", ClientPlatform.LINUX);
 		assertTrue(refused.error().contains("feature") && refused.error().contains("dependency"), refused.error());
-		GroupSelectionResolver.SelectionUpdate cleared = GroupSelectionResolver.toggleGroup(manifest, SelectionIntent.ofEnabled(Set.of("feature")), "feature", ClientPlatform.LINUX);
+		GroupSelectionResolver.SelectionUpdate cleared = GroupSelectionResolver
+				.toggleGroup(manifest, SelectionIntent.ofEnabled(Set.of("feature")), "feature", ClientPlatform.LINUX);
 		assertEquals("", cleared.error());
 		assertEquals(Set.of(), cleared.intent().enabled());
 		assertEquals(Set.of(), cleared.resolution().selectedGroups());
@@ -507,72 +617,119 @@ class GroupRulesTest {
 
 	@Test
 	void dependenciesActivateAutomaticallyAndUncheckingCascadesWhileRequiredRefuses() {
-		GroupManifest manifest = manifest(Map.of(),
-				Map.of("shader-base", group(GroupSelectionMode.AUTOMATIC, Set.of()), "iris", group(GroupSelectionMode.OPTIONAL, Set.of("shader-base")), "main", group(GroupSelectionMode.REQUIRED, Set.of())));
-		assertEquals(Set.of("main"), GroupSelectionResolver.resolveDefault(manifest, ClientPlatform.LINUX).selectedGroups());
-		GroupSelectionResolver.SelectionUpdate enabled = GroupSelectionResolver.toggleGroup(manifest, SelectionIntent.DEFAULTS, "iris", ClientPlatform.LINUX);
+		GroupManifest manifest = manifest(
+				Map.of(),
+				Map.of(
+						"shader-base", group(GroupSelectionMode.AUTOMATIC, Set.of()), "iris",
+						group(GroupSelectionMode.OPTIONAL, Set.of("shader-base")), "main",
+						group(GroupSelectionMode.REQUIRED, Set.of())));
+		assertEquals(
+				Set.of("main"), GroupSelectionResolver.resolveDefault(manifest, ClientPlatform.LINUX).selectedGroups());
+		GroupSelectionResolver.SelectionUpdate enabled = GroupSelectionResolver
+				.toggleGroup(manifest, SelectionIntent.DEFAULTS, "iris", ClientPlatform.LINUX);
 		assertEquals(Set.of("main", "iris", "shader-base"), enabled.resolution().selectedGroups());
 		assertEquals(Set.of("shader-base"), enabled.resolution().dependencyGroups());
 		assertEquals(Set.of("iris"), enabled.resolution().resolution("shader-base").relatedGroups());
-		GroupSelectionResolver.SelectionUpdate disabled = GroupSelectionResolver.toggleGroup(manifest, enabled.intent(), "iris", ClientPlatform.LINUX);
+		GroupSelectionResolver.SelectionUpdate disabled = GroupSelectionResolver
+				.toggleGroup(manifest, enabled.intent(), "iris", ClientPlatform.LINUX);
 		assertEquals(Set.of("main"), disabled.resolution().selectedGroups());
-		GroupManifest cascade = manifest(Map.of(), Map.of("main", group(GroupSelectionMode.REQUIRED, Set.of()), "base", group(GroupSelectionMode.OPTIONAL, Set.of()),
-				"addon", group(GroupSelectionMode.OPTIONAL, Set.of("base"))));
-		GroupSelectionResolver.SelectionUpdate turnedOff = GroupSelectionResolver.toggleGroup(cascade, SelectionIntent.ofEnabled(Set.of("base", "addon")), "base", ClientPlatform.LINUX);
+		GroupManifest cascade = manifest(
+				Map.of(),
+				Map.of(
+						"main", group(GroupSelectionMode.REQUIRED, Set.of()), "base",
+						group(GroupSelectionMode.OPTIONAL, Set.of()), "addon",
+						group(GroupSelectionMode.OPTIONAL, Set.of("base"))));
+		GroupSelectionResolver.SelectionUpdate turnedOff = GroupSelectionResolver
+				.toggleGroup(cascade, SelectionIntent.ofEnabled(Set.of("base", "addon")), "base", ClientPlatform.LINUX);
 		assertEquals("", turnedOff.error());
 		assertEquals(Set.of("main"), turnedOff.resolution().selectedGroups());
 		assertEquals(Set.of("addon"), turnedOff.turnedOff());
-		GroupSelectionResolver.SelectionUpdate tryMain = GroupSelectionResolver.toggleGroup(cascade, SelectionIntent.DEFAULTS, "main", ClientPlatform.LINUX);
+		GroupSelectionResolver.SelectionUpdate tryMain = GroupSelectionResolver
+				.toggleGroup(cascade, SelectionIntent.DEFAULTS, "main", ClientPlatform.LINUX);
 		assertFalse(tryMain.error().isEmpty());
 		assertEquals(SelectionIntent.DEFAULTS, tryMain.intent());
 	}
 
 	@Test
 	void coreLockedDependencyStaysLockedWhenAnOptionalGroupReachesItFirst() {
-		GroupManifest manifest = manifest(Map.of(),
-				Map.of("z-core", group(GroupSelectionMode.REQUIRED, Set.of("y-bridge")), "y-bridge", group(GroupSelectionMode.OPTIONAL, Set.of("b-mid")), "b-mid",
-						group(GroupSelectionMode.OPTIONAL, Set.of("leaf")), "leaf", group(GroupSelectionMode.OPTIONAL, Set.of()), "a-opt", group(GroupSelectionMode.OPTIONAL, Set.of("b-mid"))));
+		GroupManifest manifest = manifest(
+				Map.of(),
+				Map.of(
+						"z-core", group(GroupSelectionMode.REQUIRED, Set.of("y-bridge")), "y-bridge",
+						group(GroupSelectionMode.OPTIONAL, Set.of("b-mid")), "b-mid",
+						group(GroupSelectionMode.OPTIONAL, Set.of("leaf")), "leaf",
+						group(GroupSelectionMode.OPTIONAL, Set.of()), "a-opt",
+						group(GroupSelectionMode.OPTIONAL, Set.of("b-mid"))));
 		SelectionIntent intent = SelectionIntent.ofEnabled(Set.of("a-opt"));
 		ResolvedSelection resolved = GroupSelectionResolver.resolve(manifest, intent, ClientPlatform.LINUX);
 		assertEquals(Set.of("z-core", "y-bridge", "b-mid", "leaf"), resolved.requiredGroups());
 		for (String locked : List.of("y-bridge", "b-mid", "leaf")) {
-			GroupSelectionResolver.SelectionUpdate refused = GroupSelectionResolver.toggleGroup(manifest, intent, locked, ClientPlatform.LINUX);
+			GroupSelectionResolver.SelectionUpdate refused = GroupSelectionResolver
+					.toggleGroup(manifest, intent, locked, ClientPlatform.LINUX);
 			assertTrue(refused.error().contains("Required by core modpack"), locked + ": " + refused.error());
 		}
 	}
 
 	@Test
 	void exclusiveCategoriesEnforceAtMostOneAndExactlyOne() {
-		GroupManifest manifest = manifest(Map.of("shaders", new GroupManifest.Category("Shaders", "", CategoryPickMode.AT_MOST_ONE),
-				"minimap", new GroupManifest.Category("Minimap", "", CategoryPickMode.EXACTLY_ONE)),
-				Map.of("bsl", categorized(GroupSelectionMode.RECOMMENDED, "shaders"), "complementary", categorized(GroupSelectionMode.OPTIONAL, "shaders"), "xaero",
-						categorized(GroupSelectionMode.RECOMMENDED, "minimap"), "journeymap", categorized(GroupSelectionMode.OPTIONAL, "minimap")));
-		assertEquals(Set.of("bsl", "xaero"), GroupSelectionResolver.resolveDefault(manifest, ClientPlatform.LINUX).selectedGroups());
-		GroupSelectionResolver.SelectionUpdate switchShader = GroupSelectionResolver.pickInCategory(manifest, SelectionIntent.DEFAULTS, "shaders", "complementary", ClientPlatform.LINUX);
+		GroupManifest manifest = manifest(
+				Map.of(
+						"shaders", new GroupManifest.Category("Shaders", "", CategoryPickMode.AT_MOST_ONE), "minimap",
+						new GroupManifest.Category("Minimap", "", CategoryPickMode.EXACTLY_ONE)),
+				Map.of(
+						"bsl", categorized(GroupSelectionMode.RECOMMENDED, "shaders"), "complementary",
+						categorized(GroupSelectionMode.OPTIONAL, "shaders"), "xaero",
+						categorized(GroupSelectionMode.RECOMMENDED, "minimap"), "journeymap",
+						categorized(GroupSelectionMode.OPTIONAL, "minimap")));
+		assertEquals(
+				Set.of("bsl", "xaero"),
+				GroupSelectionResolver.resolveDefault(manifest, ClientPlatform.LINUX).selectedGroups());
+		GroupSelectionResolver.SelectionUpdate switchShader = GroupSelectionResolver
+				.pickInCategory(manifest, SelectionIntent.DEFAULTS, "shaders", "complementary", ClientPlatform.LINUX);
 		assertEquals("", switchShader.error());
 		assertEquals(Set.of("complementary", "xaero"), switchShader.resolution().selectedGroups());
-		GroupSelectionResolver.SelectionUpdate clearShader = GroupSelectionResolver.pickInCategory(manifest, switchShader.intent(), "shaders", "", ClientPlatform.LINUX);
+		GroupSelectionResolver.SelectionUpdate clearShader = GroupSelectionResolver
+				.pickInCategory(manifest, switchShader.intent(), "shaders", "", ClientPlatform.LINUX);
 		assertEquals("", clearShader.error());
 		assertEquals(Set.of("xaero"), clearShader.resolution().selectedGroups());
-		GroupSelectionResolver.SelectionUpdate tryClearMinimap = GroupSelectionResolver.pickInCategory(manifest, clearShader.intent(), "minimap", "", ClientPlatform.LINUX);
+		GroupSelectionResolver.SelectionUpdate tryClearMinimap = GroupSelectionResolver
+				.pickInCategory(manifest, clearShader.intent(), "minimap", "", ClientPlatform.LINUX);
 		assertFalse(tryClearMinimap.error().isEmpty());
 		assertEquals(Set.of("xaero"), tryClearMinimap.resolution().selectedGroups());
-		assertFalse(GroupSelectionResolver.setCategoryAll(manifest, SelectionIntent.DEFAULTS, "shaders", true, ClientPlatform.LINUX).ok(), "bulk toggle is only for ANY categories");
+		assertFalse(
+				GroupSelectionResolver
+						.setCategoryAll(manifest, SelectionIntent.DEFAULTS, "shaders", true, ClientPlatform.LINUX)
+						.ok(),
+				"bulk toggle is only for ANY categories");
 	}
 
 	@Test
 	void setCategoryAllSelectsOrClearsOnlyCompatibleMembersAndSkipsBlockedDependencies() {
-		GroupManifest.Group dependency = new GroupManifest.Group("Dependency", "", "", GroupSelectionMode.OPTIONAL, new TreeSet<>(), Set.of(ClientPlatform.WINDOWS), new TreeMap<>());
-		GroupManifest.Group feature = new GroupManifest.Group("Feature", "", "visuals", GroupSelectionMode.OPTIONAL, new TreeSet<>(Set.of("dependency")), Set.of(), new TreeMap<>());
-		GroupManifest.Group plain = new GroupManifest.Group("Plain", "", "visuals", GroupSelectionMode.OPTIONAL, new TreeSet<>(), Set.of(), new TreeMap<>());
-		GroupManifest.Group recommended = new GroupManifest.Group("Two", "", "visuals", GroupSelectionMode.RECOMMENDED, Set.of(), Set.of(ClientPlatform.LINUX), Map.of());
-		GroupManifest.Group windows = new GroupManifest.Group("Win", "", "visuals", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(ClientPlatform.WINDOWS), Map.of());
-		GroupManifest manifest = manifest(Map.of("visuals", new GroupManifest.Category("Visuals", "", CategoryPickMode.ANY)),
-				Map.of("dependency", dependency, "feature", feature, "plain", plain, "two", recommended, "win", windows));
-		GroupSelectionResolver.SelectionUpdate selectedAll = GroupSelectionResolver.setCategoryAll(manifest, SelectionIntent.DEFAULTS, "visuals", true, ClientPlatform.LINUX);
+		GroupManifest.Group dependency = new GroupManifest.Group(
+				"Dependency", "", "", GroupSelectionMode.OPTIONAL, new TreeSet<>(), Set.of(ClientPlatform.WINDOWS),
+				new TreeMap<>());
+		GroupManifest.Group feature = new GroupManifest.Group(
+				"Feature", "", "visuals", GroupSelectionMode.OPTIONAL, new TreeSet<>(Set.of("dependency")), Set.of(),
+				new TreeMap<>());
+		GroupManifest.Group plain = new GroupManifest.Group(
+				"Plain", "", "visuals", GroupSelectionMode.OPTIONAL, new TreeSet<>(), Set.of(), new TreeMap<>());
+		GroupManifest.Group recommended = new GroupManifest.Group(
+				"Two", "", "visuals", GroupSelectionMode.RECOMMENDED, Set.of(), Set.of(ClientPlatform.LINUX), Map.of());
+		GroupManifest.Group windows = new GroupManifest.Group(
+				"Win", "", "visuals", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(ClientPlatform.WINDOWS), Map.of());
+		GroupManifest manifest = manifest(
+				Map.of("visuals", new GroupManifest.Category("Visuals", "", CategoryPickMode.ANY)),
+				Map.of(
+						"dependency", dependency, "feature", feature, "plain", plain, "two", recommended, "win",
+						windows));
+		GroupSelectionResolver.SelectionUpdate selectedAll = GroupSelectionResolver
+				.setCategoryAll(manifest, SelectionIntent.DEFAULTS, "visuals", true, ClientPlatform.LINUX);
 		assertEquals("", selectedAll.error());
-		assertEquals(Set.of("plain", "two"), selectedAll.resolution().selectedGroups(), "select-all leaves out a member this platform cannot install");
-		GroupSelectionResolver.SelectionUpdate clearedAll = GroupSelectionResolver.setCategoryAll(manifest, SelectionIntent.ofEnabled(Set.of("feature")), "visuals", false, ClientPlatform.LINUX);
+		assertEquals(
+				Set.of("plain", "two"), selectedAll.resolution().selectedGroups(),
+				"select-all leaves out a member this platform cannot install");
+		GroupSelectionResolver.SelectionUpdate clearedAll = GroupSelectionResolver.setCategoryAll(
+				manifest, SelectionIntent.ofEnabled(Set.of("feature")), "visuals", false, ClientPlatform.LINUX);
 		assertEquals("", clearedAll.error());
 		assertEquals(Set.of(), clearedAll.intent().enabled(), "clear-all forgets a saved ask it could not install");
 	}
@@ -580,16 +737,28 @@ class GroupRulesTest {
 	@Test
 	void declaredOnlyAndMissingPlatformsSelectOnlyWhatTheyCanInstall() {
 		ClientPlatform android = ClientPlatform.parse("android");
-		GroupManifest.Group mobile = new GroupManifest.Group("Mobile", "", "", GroupSelectionMode.OPTIONAL, new TreeSet<>(), Set.of(android), new TreeMap<>());
-		GroupManifest.Group desktop = new GroupManifest.Group("Desktop", "", "", GroupSelectionMode.RECOMMENDED, new TreeSet<>(), Set.of(ClientPlatform.LINUX), new TreeMap<>());
+		GroupManifest.Group mobile = new GroupManifest.Group(
+				"Mobile", "", "", GroupSelectionMode.OPTIONAL, new TreeSet<>(), Set.of(android), new TreeMap<>());
+		GroupManifest.Group desktop = new GroupManifest.Group(
+				"Desktop", "", "", GroupSelectionMode.RECOMMENDED, new TreeSet<>(), Set.of(ClientPlatform.LINUX),
+				new TreeMap<>());
 		GroupManifest manifest = manifest(Map.of(), Map.of("mobile", mobile, "desktop", desktop));
 		ResolvedSelection defaults = GroupSelectionResolver.resolveDefault(manifest, ClientPlatform.LINUX);
 		assertFalse(defaults.selectedGroups().contains("mobile"));
 		assertEquals(GroupSelection.Status.UNAVAILABLE, defaults.resolution("mobile").status());
 		assertEquals(Set.of("desktop"), defaults.selectedGroups());
-		assertTrue(GroupSelectionResolver.resolve(manifest, new SelectionIntent(Set.of("mobile"), Set.of(), android), android).selectedGroups().contains("mobile"));
-		GroupManifest any = manifest(Map.of(), Map.of("any", group(GroupSelectionMode.RECOMMENDED, Set.of()), "windows", new GroupManifest.Group("Windows", "", "",
-				GroupSelectionMode.RECOMMENDED, new TreeSet<>(), Set.of(ClientPlatform.WINDOWS), new TreeMap<>())));
+		assertTrue(
+				GroupSelectionResolver
+						.resolve(manifest, new SelectionIntent(Set.of("mobile"), Set.of(), android), android)
+						.selectedGroups()
+						.contains("mobile"));
+		GroupManifest any = manifest(
+				Map.of(),
+				Map.of(
+						"any", group(GroupSelectionMode.RECOMMENDED, Set.of()), "windows",
+						new GroupManifest.Group(
+								"Windows", "", "", GroupSelectionMode.RECOMMENDED, new TreeSet<>(),
+								Set.of(ClientPlatform.WINDOWS), new TreeMap<>())));
 		ResolvedSelection noPlatform = GroupSelectionResolver.resolveDefault(any, null);
 		assertEquals(Set.of("any"), noPlatform.selectedGroups());
 		assertEquals(GroupSelection.Status.UNAVAILABLE, noPlatform.resolution("windows").status());
@@ -597,8 +766,13 @@ class GroupRulesTest {
 
 	@Test
 	void osScopedRequiredGroupInstallsOnlyOnItsPlatformWithoutError() {
-		GroupManifest manifest = manifest(Map.of(), Map.of("main", group(GroupSelectionMode.REQUIRED, Set.of()), "win-core", new GroupManifest.Group("Windows Runtime", "", "",
-				GroupSelectionMode.REQUIRED, Set.of(), Set.of(ClientPlatform.WINDOWS), Map.of())));
+		GroupManifest manifest = manifest(
+				Map.of(),
+				Map.of(
+						"main", group(GroupSelectionMode.REQUIRED, Set.of()), "win-core",
+						new GroupManifest.Group(
+								"Windows Runtime", "", "", GroupSelectionMode.REQUIRED, Set.of(),
+								Set.of(ClientPlatform.WINDOWS), Map.of())));
 		ResolvedSelection windows = GroupSelectionResolver.resolveDefault(manifest, ClientPlatform.WINDOWS);
 		assertEquals(Set.of("main", "win-core"), windows.selectedGroups());
 		assertEquals(Set.of("main", "win-core"), windows.requiredGroups());
@@ -610,22 +784,29 @@ class GroupRulesTest {
 
 	@Test
 	void pairwiseConflictsAreSymmetricAndEnablingClearsTheChoosableOpponent() {
-		GroupManifest.Group audio = new GroupManifest.Group("", "", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of(), Set.of("zoom"));
-		GroupManifest.Group zoom = new GroupManifest.Group("Zoomify", "", "", GroupSelectionMode.RECOMMENDED, Set.of(), Set.of(), Map.of());
+		GroupManifest.Group audio = new GroupManifest.Group(
+				"", "", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of(), Set.of("zoom"));
+		GroupManifest.Group zoom = new GroupManifest.Group(
+				"Zoomify", "", "", GroupSelectionMode.RECOMMENDED, Set.of(), Set.of(), Map.of());
 		GroupManifest manifest = manifest(Map.of(), Map.of("audio", audio, "zoom", zoom));
 		assertEquals(Set.of("zoom"), manifest.conflictsOf("audio"));
 		assertEquals(Set.of("audio"), manifest.conflictsOf("zoom"));
-		SelectionResolutionException failure = assertThrows(SelectionResolutionException.class,
-				() -> GroupSelectionResolver.resolve(manifest, SelectionIntent.ofEnabled(Set.of("audio", "zoom")), ClientPlatform.LINUX));
-		assertTrue(failure.errors().contains("Groups 'audio' and 'zoom' conflict with each other"), failure.errors().toString());
+		SelectionResolutionException failure = assertThrows(
+				SelectionResolutionException.class, () -> GroupSelectionResolver
+						.resolve(manifest, SelectionIntent.ofEnabled(Set.of("audio", "zoom")), ClientPlatform.LINUX));
+		assertTrue(
+				failure.errors().contains("Groups 'audio' and 'zoom' conflict with each other"),
+				failure.errors().toString());
 		for (String id : List.of("audio", "zoom")) {
 			assertEquals(GroupSelection.Status.CONFLICT, failure.resolution().resolution(id).status());
 			assertTrue(failure.resolution().resolution(id).reasons().contains(GroupSelection.Reason.PAIRWISE_CONFLICT));
 		}
 		assertEquals(Set.of("zoom"), failure.resolution().resolution("audio").relatedGroups());
 		assertEquals(Set.of("audio"), failure.resolution().resolution("zoom").relatedGroups());
-		assertEquals(Set.of("zoom"), GroupSelectionResolver.resolveDefault(manifest, ClientPlatform.LINUX).selectedGroups());
-		GroupSelectionResolver.SelectionUpdate enabled = GroupSelectionResolver.toggleGroup(manifest, SelectionIntent.DEFAULTS, "audio", ClientPlatform.LINUX);
+		assertEquals(
+				Set.of("zoom"), GroupSelectionResolver.resolveDefault(manifest, ClientPlatform.LINUX).selectedGroups());
+		GroupSelectionResolver.SelectionUpdate enabled = GroupSelectionResolver
+				.toggleGroup(manifest, SelectionIntent.DEFAULTS, "audio", ClientPlatform.LINUX);
 		assertEquals("", enabled.error());
 		assertEquals(Set.of("audio"), enabled.resolution().selectedGroups());
 		assertEquals(Set.of("zoom"), enabled.intent().disabled());
@@ -634,26 +815,44 @@ class GroupRulesTest {
 
 	@Test
 	void conflictWithARequiredGroupRefusesAndDependentOfConflictingAutomaticIsTurnedOff() {
-		GroupManifest required = manifest(Map.of(), Map.of("main", group(GroupSelectionMode.REQUIRED, Set.of()), "audio", new GroupManifest.Group("Ambient Sounds", "", "",
-				GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of(), Set.of("main"))));
-		GroupSelectionResolver.SelectionUpdate refused = GroupSelectionResolver.toggleGroup(required, SelectionIntent.DEFAULTS, "audio", ClientPlatform.LINUX);
+		GroupManifest required = manifest(
+				Map.of(),
+				Map.of(
+						"main", group(GroupSelectionMode.REQUIRED, Set.of()), "audio",
+						new GroupManifest.Group(
+								"Ambient Sounds", "", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of(),
+								Set.of("main"))));
+		GroupSelectionResolver.SelectionUpdate refused = GroupSelectionResolver
+				.toggleGroup(required, SelectionIntent.DEFAULTS, "audio", ClientPlatform.LINUX);
 		assertFalse(refused.error().isEmpty());
 		assertTrue(refused.error().contains("Ambient Sounds") && refused.error().contains("required"), refused.error());
 		assertEquals(SelectionIntent.DEFAULTS, refused.intent());
 		assertEquals(Set.of("main"), refused.resolution().selectedGroups());
-		GroupManifest manifest = manifest(Map.of("extras", new GroupManifest.Category("Extras", "", CategoryPickMode.ANY)),
-				Map.of("main", new GroupManifest.Group("Core", "", "", GroupSelectionMode.REQUIRED, Set.of(), Set.of(), Map.of(), Set.of()), "engine", new GroupManifest.Group("Engine", "", "",
-						GroupSelectionMode.AUTOMATIC, Set.of(), Set.of(), Map.of(), Set.of()), "shaders",
-						new GroupManifest.Group("Shaders", "", "", GroupSelectionMode.RECOMMENDED,
-								Set.of("engine"), Set.of(), Map.of(), Set.of()),
-						"lite", new GroupManifest.Group("Lite Mode", "", "extras", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(),
-								Map.of(), Set.of("engine"))));
-		GroupSelectionResolver.SelectionUpdate toggled = GroupSelectionResolver.toggleGroup(manifest, SelectionIntent.DEFAULTS, "lite", ClientPlatform.LINUX);
+		GroupManifest manifest = manifest(
+				Map.of("extras", new GroupManifest.Category("Extras", "", CategoryPickMode.ANY)),
+				Map.of(
+						"main",
+						new GroupManifest.Group(
+								"Core", "", "", GroupSelectionMode.REQUIRED, Set.of(), Set.of(), Map.of(), Set.of()),
+						"engine",
+						new GroupManifest.Group(
+								"Engine", "", "", GroupSelectionMode.AUTOMATIC, Set.of(), Set.of(), Map.of(), Set.of()),
+						"shaders",
+						new GroupManifest.Group(
+								"Shaders", "", "", GroupSelectionMode.RECOMMENDED, Set.of("engine"), Set.of(), Map.of(),
+								Set.of()),
+						"lite",
+						new GroupManifest.Group(
+								"Lite Mode", "", "extras", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of(),
+								Set.of("engine"))));
+		GroupSelectionResolver.SelectionUpdate toggled = GroupSelectionResolver
+				.toggleGroup(manifest, SelectionIntent.DEFAULTS, "lite", ClientPlatform.LINUX);
 		assertTrue(toggled.ok(), toggled.error());
 		assertEquals(Set.of("main", "lite"), toggled.resolution().selectedGroups());
 		assertEquals(Set.of("shaders"), toggled.turnedOff());
 		assertTrue(toggled.turnedOffByConflict());
-		GroupSelectionResolver.SelectionUpdate bulk = GroupSelectionResolver.setCategoryAll(manifest, SelectionIntent.DEFAULTS, "extras", true, ClientPlatform.LINUX);
+		GroupSelectionResolver.SelectionUpdate bulk = GroupSelectionResolver
+				.setCategoryAll(manifest, SelectionIntent.DEFAULTS, "extras", true, ClientPlatform.LINUX);
 		assertTrue(bulk.ok(), bulk.error());
 		assertEquals(Set.of("main", "lite"), bulk.resolution().selectedGroups());
 		assertEquals(Set.of("shaders"), bulk.turnedOff());
@@ -662,18 +861,36 @@ class GroupRulesTest {
 
 	@Test
 	void togglingAnUnavailableSavedEnableClearsItIncludingInsideAnExclusiveCategory() {
-		GroupManifest manifest = manifest(Map.of("visuals", new GroupManifest.Category("Visuals", "", CategoryPickMode.AT_MOST_ONE)),
-				Map.of("linux", new GroupManifest.Group("Linux Runtime", "", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(ClientPlatform.LINUX), Map.of()), "windows", new GroupManifest.Group(
-						"Windows Runtime", "", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(ClientPlatform.WINDOWS), Map.of()), "shader",
-						new GroupManifest.Group("Windows Shaders", "",
-								"visuals", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(ClientPlatform.WINDOWS), Map.of())));
-		GroupSelectionResolver.SelectionUpdate cleared = GroupSelectionResolver.toggleGroup(manifest, SelectionIntent.ofEnabled(Set.of("windows")), "windows", ClientPlatform.LINUX);
+		GroupManifest manifest = manifest(
+				Map.of("visuals", new GroupManifest.Category("Visuals", "", CategoryPickMode.AT_MOST_ONE)),
+				Map.of(
+						"linux",
+						new GroupManifest.Group(
+								"Linux Runtime", "", "", GroupSelectionMode.OPTIONAL, Set.of(),
+								Set.of(ClientPlatform.LINUX), Map.of()),
+						"windows",
+						new GroupManifest.Group(
+								"Windows Runtime", "", "", GroupSelectionMode.OPTIONAL, Set.of(),
+								Set.of(ClientPlatform.WINDOWS), Map.of()),
+						"shader",
+						new GroupManifest.Group(
+								"Windows Shaders", "", "visuals", GroupSelectionMode.OPTIONAL, Set.of(),
+								Set.of(ClientPlatform.WINDOWS), Map.of())));
+		GroupSelectionResolver.SelectionUpdate cleared = GroupSelectionResolver
+				.toggleGroup(manifest, SelectionIntent.ofEnabled(Set.of("windows")), "windows", ClientPlatform.LINUX);
 		assertEquals("", cleared.error());
 		assertEquals(Set.of(), cleared.intent().enabled());
 		assertEquals(Set.of(), cleared.resolution().selectedGroups());
-		assertTrue(GroupSelectionResolver.resolve(manifest, cleared.intent(), ClientPlatform.LINUX).selectedGroups().isEmpty());
-		assertFalse(GroupSelectionResolver.toggleGroup(manifest, SelectionIntent.DEFAULTS, "windows", ClientPlatform.LINUX).error().isEmpty());
-		GroupSelectionResolver.SelectionUpdate exclusive = GroupSelectionResolver.toggleGroup(manifest, new SelectionIntent(Set.of("shader"), Set.of(), ClientPlatform.LINUX), "shader",
+		assertTrue(
+				GroupSelectionResolver.resolve(manifest, cleared.intent(), ClientPlatform.LINUX)
+						.selectedGroups()
+						.isEmpty());
+		assertFalse(
+				GroupSelectionResolver.toggleGroup(manifest, SelectionIntent.DEFAULTS, "windows", ClientPlatform.LINUX)
+						.error()
+						.isEmpty());
+		GroupSelectionResolver.SelectionUpdate exclusive = GroupSelectionResolver.toggleGroup(
+				manifest, new SelectionIntent(Set.of("shader"), Set.of(), ClientPlatform.LINUX), "shader",
 				ClientPlatform.LINUX);
 		assertEquals("", exclusive.error());
 		assertEquals(Set.of(), exclusive.intent().enabled());
@@ -682,13 +899,20 @@ class GroupRulesTest {
 
 	@Test
 	void switchingPlatformKeepsAPickThatOnlyAppliesToTheOtherOne() {
-		GroupManifest manifest = manifest(Map.of(), Map.of("windows", new GroupManifest.Group("Windows", "", "", GroupSelectionMode.OPTIONAL, new TreeSet<>(), Set.of(ClientPlatform.WINDOWS),
-				new TreeMap<>())));
-		GroupSelectionResolver.SelectionUpdate linux = GroupSelectionResolver.withPlatform(manifest, SelectionIntent.ofEnabled(Set.of("windows")), ClientPlatform.LINUX, ClientPlatform.LINUX);
+		GroupManifest manifest = manifest(
+				Map.of(),
+				Map.of(
+						"windows",
+						new GroupManifest.Group(
+								"Windows", "", "", GroupSelectionMode.OPTIONAL, new TreeSet<>(),
+								Set.of(ClientPlatform.WINDOWS), new TreeMap<>())));
+		GroupSelectionResolver.SelectionUpdate linux = GroupSelectionResolver.withPlatform(
+				manifest, SelectionIntent.ofEnabled(Set.of("windows")), ClientPlatform.LINUX, ClientPlatform.LINUX);
 		assertEquals("", linux.error());
 		assertEquals(Set.of("windows"), linux.intent().enabled(), "the pick stays saved");
 		assertEquals(Set.of(), linux.resolution().selectedGroups(), "but it cannot install here");
-		GroupSelectionResolver.SelectionUpdate back = GroupSelectionResolver.withPlatform(manifest, linux.intent(), ClientPlatform.WINDOWS, ClientPlatform.WINDOWS);
+		GroupSelectionResolver.SelectionUpdate back = GroupSelectionResolver
+				.withPlatform(manifest, linux.intent(), ClientPlatform.WINDOWS, ClientPlatform.WINDOWS);
 		assertEquals("", back.error());
 		assertEquals(Set.of("windows"), back.resolution().selectedGroups());
 	}
@@ -697,14 +921,20 @@ class GroupRulesTest {
 	void composerDeduplicatesSharedFileAndKeepsTargetIdentityWhenTheSelectionChanges() {
 		GroupManifest.GroupFile file = new GroupManifest.GroupFile(1, false, HASH_A, null);
 		GroupManifest manifest = manifest(Map.of("main", group(file), "visuals", group(file)));
-		var both = SelectedTreeComposer.compose(manifest, GroupSelectionResolver.resolve(manifest, SelectionIntent.ofEnabled(Set.of("main", "visuals")), ClientPlatform.LINUX));
-		var one = SelectedTreeComposer.compose(manifest, GroupSelectionResolver.resolve(manifest, SelectionIntent.ofEnabled(Set.of("visuals")), ClientPlatform.LINUX));
+		var both = SelectedTreeComposer.compose(
+				manifest, GroupSelectionResolver
+						.resolve(manifest, SelectionIntent.ofEnabled(Set.of("main", "visuals")), ClientPlatform.LINUX));
+		var one = SelectedTreeComposer.compose(
+				manifest, GroupSelectionResolver
+						.resolve(manifest, SelectionIntent.ofEnabled(Set.of("visuals")), ClientPlatform.LINUX));
 		assertEquals(1, both.list.size());
 		assertEquals(1, one.list.size());
 		assertEquals(Set.of("main", "visuals"), both.selectedGroups);
 		PackDocument document = TestPacks.document(manifest);
-		SelectedModpackTarget main = SelectedModpackTarget.prepare(TestPacks.head(manifest), null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
-		SelectedModpackTarget visuals = SelectedModpackTarget.prepare(TestPacks.head(manifest), null, SelectionIntent.ofEnabled(Set.of("visuals")), ClientPlatform.LINUX);
+		SelectedModpackTarget main = SelectedModpackTarget.prepare(
+				TestPacks.head(manifest), null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
+		SelectedModpackTarget visuals = SelectedModpackTarget.prepare(
+				TestPacks.head(manifest), null, SelectionIntent.ofEnabled(Set.of("visuals")), ClientPlatform.LINUX);
 		assertEquals(document.contentToken(), main.flatTarget().contentToken);
 		assertEquals(main.flatTarget().contentToken, visuals.flatTarget().contentToken);
 		assertEquals(document.policySha1(), main.flatTarget().policySha1);
@@ -716,7 +946,9 @@ class GroupRulesTest {
 		GroupManifest.GroupFile first = new GroupManifest.GroupFile(1, false, HASH_A, null);
 		GroupManifest.GroupFile second = new GroupManifest.GroupFile(1, false, HASH_B, null);
 		GroupManifest manifest = manifest(Map.of("first", group(first), "second", group(second)));
-		var target = SelectedTreeComposer.compose(manifest, GroupSelectionResolver.resolve(manifest, SelectionIntent.ofEnabled(Set.of("second")), ClientPlatform.LINUX));
+		var target = SelectedTreeComposer.compose(
+				manifest, GroupSelectionResolver
+						.resolve(manifest, SelectionIntent.ofEnabled(Set.of("second")), ClientPlatform.LINUX));
 		assertEquals(second.sha1(), target.list.iterator().next().sha1);
 		var all = SelectedTreeComposer.composeAll(manifest, null);
 		assertEquals(Set.of(HASH_A, HASH_B), all.list.stream().map(item -> item.sha1).collect(Collectors.toSet()));
@@ -726,10 +958,20 @@ class GroupRulesTest {
 	void composerPreloadKeepsTheCompleteCatalogueWithoutChangingSelection() {
 		GroupManifest.GroupFile first = new GroupManifest.GroupFile(1, false, HASH_A, null);
 		GroupManifest.GroupFile second = new GroupManifest.GroupFile(1, false, HASH_B, null);
-		GroupManifest manifest = new GroupManifest("abc1234", "", "", "", "", "", Map.of(),
-				new TreeMap<>(Map.of("main", new GroupManifest.Group("", "", "", GroupSelectionMode.REQUIRED, new TreeSet<>(), Set.of(), new TreeMap<>(Map.of("config/first.txt", first))),
-						"optional", new GroupManifest.Group("", "", "", GroupSelectionMode.OPTIONAL, new TreeSet<>(), Set.of(), new TreeMap<>(Map.of("config/second.txt", second))))));
-		SelectedModpackTarget target = SelectedModpackTarget.prepareDefault(TestPacks.head(manifest), ClientPlatform.LINUX);
+		GroupManifest manifest = new GroupManifest(
+				"abc1234", "", "", "", "", "", Map.of(),
+				new TreeMap<>(
+						Map.of(
+								"main",
+								new GroupManifest.Group(
+										"", "", "", GroupSelectionMode.REQUIRED, new TreeSet<>(), Set.of(),
+										new TreeMap<>(Map.of("config/first.txt", first))),
+								"optional",
+								new GroupManifest.Group(
+										"", "", "", GroupSelectionMode.OPTIONAL, new TreeSet<>(), Set.of(),
+										new TreeMap<>(Map.of("config/second.txt", second))))));
+		SelectedModpackTarget target = SelectedModpackTarget
+				.prepareDefault(TestPacks.head(manifest), ClientPlatform.LINUX);
 		assertEquals(2, target.completeTarget().list.size());
 		assertNotEquals(Set.of("main", "optional"), target.flatTarget().selectedGroups);
 	}
@@ -738,24 +980,36 @@ class GroupRulesTest {
 	void selectionSummaryCountsASharedPathAndSharedContentOnce() {
 		GroupManifest.GroupFile shared = new GroupManifest.GroupFile(7, false, HASH_A, null);
 		GroupManifest.GroupFile own = new GroupManifest.GroupFile(11, false, HASH_B, null);
-		GroupManifest byPath = manifest(Map.of("main", fileGroup(Map.of("mods/shared.jar", shared)), "visuals", fileGroup(Map.of("mods/own.jar", own, "mods/shared.jar", shared))));
+		GroupManifest byPath = manifest(
+				Map.of(
+						"main", fileGroup(Map.of("mods/shared.jar", shared)), "visuals",
+						fileGroup(Map.of("mods/own.jar", own, "mods/shared.jar", shared))));
 		assertEquals(new GroupSelectionSummary(18), GroupSelectionSummary.of(byPath, Set.of("main", "visuals")));
 		GroupManifest.GroupFile first = new GroupManifest.GroupFile(9, false, HASH_A, null);
 		GroupManifest.GroupFile second = new GroupManifest.GroupFile(9, false, HASH_A.toUpperCase(), null);
-		GroupManifest byContent = manifest(Map.of("main", fileGroup(Map.of("mods/first.jar", first)), "visuals", fileGroup(Map.of("mods/second.jar", second))));
+		GroupManifest byContent = manifest(
+				Map.of(
+						"main", fileGroup(Map.of("mods/first.jar", first)), "visuals",
+						fileGroup(Map.of("mods/second.jar", second))));
 		assertEquals(new GroupSelectionSummary(9), GroupSelectionSummary.of(byContent, Set.of("main", "visuals")));
 	}
 
 	@Test
 	void composerReportsAnInvalidPersistedIntentWithStructuredResolution() throws Exception {
 		GroupManifest.Category exclusive = new GroupManifest.Category("Shaders", "", CategoryPickMode.AT_MOST_ONE);
-		GroupManifest.Group first = new GroupManifest.Group("", "", "shaders", GroupSelectionMode.OPTIONAL, new TreeSet<>(), Set.of(), new TreeMap<>());
-		GroupManifest.Group second = new GroupManifest.Group("", "", "shaders", GroupSelectionMode.RECOMMENDED, new TreeSet<>(), Set.of(), new TreeMap<>());
-		GroupManifest manifest = new GroupManifest("abc1234", "", "", "", "", "", Map.of("shaders", exclusive), new TreeMap<>(Map.of("first", first, "second", second)));
+		GroupManifest.Group first = new GroupManifest.Group(
+				"", "", "shaders", GroupSelectionMode.OPTIONAL, new TreeSet<>(), Set.of(), new TreeMap<>());
+		GroupManifest.Group second = new GroupManifest.Group(
+				"", "", "shaders", GroupSelectionMode.RECOMMENDED, new TreeSet<>(), Set.of(), new TreeMap<>());
+		GroupManifest manifest = new GroupManifest(
+				"abc1234", "", "", "", "", "", Map.of("shaders", exclusive),
+				new TreeMap<>(Map.of("first", first, "second", second)));
 		ClientSelectionStore store = new ClientSelectionStore(temporaryDirectory.resolve("selection.json"));
 		SelectionIntent persisted = SelectionIntent.ofEnabled(Set.of("first", "second"));
 		store.put(manifest.modpackId(), persisted);
-		SelectionResolutionException failure = assertThrows(SelectionResolutionException.class, () -> SelectedModpackTarget.prepare(TestPacks.head(manifest), store, ClientPlatform.LINUX));
+		SelectionResolutionException failure = assertThrows(
+				SelectionResolutionException.class,
+				() -> SelectedModpackTarget.prepare(TestPacks.head(manifest), store, ClientPlatform.LINUX));
 		assertEquals(persisted, failure.resolution().intent());
 		assertTrue(failure.resolution().selectedGroups().isEmpty());
 		assertEquals(GroupSelection.Status.CONFLICT, failure.resolution().resolution("first").status());
@@ -771,7 +1025,9 @@ class GroupRulesTest {
 		assertFalse(ModpackPathPolicy.isActiveMod("mods/../config/main.jar"));
 		assertFalse(ModpackPathPolicy.isValidPublishedPath("automodpack-bootstrap.json"));
 		assertFalse(ModpackPathPolicy.isValidPublishedPath("automodpack/automodpack-bootstrap.json"));
-		for (String path : List.of("/mods/main.jar", "mods/../config/main.jar", "mods//main.jar", "mods/./main.jar", "mods\\main.jar", "../mods/main.jar", "")) {
+		for (String path : List.of(
+				"/mods/main.jar", "mods/../config/main.jar", "mods//main.jar", "mods/./main.jar", "mods\\main.jar",
+				"../mods/main.jar", "")) {
 			assertFalse(ModpackPathPolicy.isActiveMod(path), path);
 			assertFalse(ModpackPathPolicy.isValidPublishedPath(path), path);
 		}
@@ -781,19 +1037,23 @@ class GroupRulesTest {
 
 	@Test
 	void pathPolicyCanonicalAndRawEntryPointsAgree() {
-		for (String path : List.of("mods/main.jar", "mods/MAIN.JAR", "mods/nested/main.jar", "mods/notes.txt", "config/main.json", "Mods/main.jar", "automodpack/state.json", "saves/world.dat",
-				"options.txt", "mods/automodpack-generated.jar", "automodpack-bootstrap.json")) {
+		for (String path : List.of(
+				"mods/main.jar", "mods/MAIN.JAR", "mods/nested/main.jar", "mods/notes.txt", "config/main.json",
+				"Mods/main.jar", "automodpack/state.json", "saves/world.dat", "options.txt",
+				"mods/automodpack-generated.jar", "automodpack-bootstrap.json")) {
 			LogicalPath.requireCanonical(path);
 			assertEquals(ModpackPathPolicy.isActiveMod(path), ModpackPathPolicy.isActiveCanonicalMod(path));
-			assertEquals(ModpackPathPolicy.isValidPublishedPath(path), ModpackPathPolicy.isValidCanonicalPublishedPath(path));
+			assertEquals(
+					ModpackPathPolicy.isValidPublishedPath(path),
+					ModpackPathPolicy.isValidCanonicalPublishedPath(path));
 		}
 		assertEquals(LogicalPath.normalize("mods/automodpack-generated.jar"), ModpackPathPolicy.generatedBundlePath());
 	}
 
 	@Test
 	void logicalPathNormalizesLikeTheDrivePrefixRegexAndResolvesWithinRoot() {
-		String[] inputs = {null, "", "C", "C:", "C:/x", "c:/x", "z:/x", "1:/x", ":/x", "C:x", "/x", "//C:/x", "a\\b", "\u00C4:/x", "cc:/x", "cC:/x", "mods/x.jar", "a:/b/../c",
-				"..\\x", "x/..", "C:/x\\y"};
+		String[] inputs = {null, "", "C", "C:", "C:/x", "c:/x", "z:/x", "1:/x", ":/x", "C:x", "/x", "//C:/x", "a\\b",
+				"\u00C4:/x", "cc:/x", "cC:/x", "mods/x.jar", "a:/b/../c", "..\\x", "x/..", "C:/x\\y"};
 		for (String input : inputs) {
 			try {
 				assertEquals(oldNormalize(input), LogicalPath.normalize(input), String.valueOf(input));
@@ -829,7 +1089,8 @@ class GroupRulesTest {
 		while (normalized.startsWith("/")) normalized = normalized.substring(1);
 		if (normalized.matches("^[A-Za-z]:.*")) throw new IllegalArgumentException("Unsafe logical path: " + path);
 		Path value = Path.of(normalized).normalize();
-		if (value.isAbsolute() || normalized.isBlank() || value.startsWith("..")) throw new IllegalArgumentException("Unsafe logical path: " + path);
+		if (value.isAbsolute() || normalized.isBlank() || value.startsWith(".."))
+			throw new IllegalArgumentException("Unsafe logical path: " + path);
 		return value.toString().replace('\\', '/');
 	}
 
@@ -837,10 +1098,13 @@ class GroupRulesTest {
 	void selectionStoreRoundTripsEnabledDisabledAndPlatformVerbatim() throws Exception {
 		Path path = temporaryDirectory.resolve("selection.json");
 		ClientSelectionStore store = new ClientSelectionStore(path);
-		SelectionIntent intent = new SelectionIntent(Set.of("optional", "stale-group"), Set.of("variant"), ClientPlatform.LINUX);
+		SelectionIntent intent = new SelectionIntent(
+				Set.of("optional", "stale-group"), Set.of("variant"), ClientPlatform.LINUX);
 		store.put("abc1234", intent);
 		assertEquals(intent, store.get("abc1234").orElseThrow());
-		SelectionJsons.ClientSelectionStoreFields fields = ConfigTools.read(path, SelectionJsons.ClientSelectionStoreFields.class).orElseThrow();
+		SelectionJsons.ClientSelectionStoreFields fields = ConfigTools
+				.read(path, SelectionJsons.ClientSelectionStoreFields.class)
+				.orElseThrow();
 		SelectionJsons.SelectionFields selection = fields.selections.get("abc1234");
 		assertEquals(List.of("optional", "stale-group"), selection.enabled);
 		assertEquals(List.of("variant"), selection.disabled);
@@ -848,7 +1112,9 @@ class GroupRulesTest {
 		store.put("abc1234", new SelectionIntent(Set.of("optional"), Set.of(), ClientPlatform.WINDOWS));
 		assertEquals(ClientPlatform.WINDOWS, store.get("abc1234").orElseThrow().platform(), "the last consent wins");
 		store.put("abc1234", SelectionIntent.ofEnabled(Set.of("removed-group")));
-		assertEquals(Set.of("removed-group"), store.get("abc1234").orElseThrow().enabled(), "stale ids are the player's declaration and stay");
+		assertEquals(
+				Set.of("removed-group"), store.get("abc1234").orElseThrow().enabled(),
+				"stale ids are the player's declaration and stay");
 	}
 
 	@Test
@@ -867,9 +1133,12 @@ class GroupRulesTest {
 				  }
 				}
 				""", StandardCharsets.UTF_8);
-		Files.writeString(temporaryDirectory.resolve("active-state.json"), """
-				{"modpackId": "abc1234", "selection": {"enabled": ["old-applied"], "disabled": ["applied-off"], "platform": "linux"}}
-				""", StandardCharsets.UTF_8);
+		Files.writeString(
+				temporaryDirectory.resolve("active-state.json"),
+				"""
+						{"modpackId": "abc1234", "selection": {"enabled": ["old-applied"], "disabled": ["applied-off"], "platform": "linux"}}
+						""",
+				StandardCharsets.UTF_8);
 		LegacyGroupSelectionMigration.migrateClientSelections(path, policyLookup());
 		ClientSelectionStore store = new ClientSelectionStore(path);
 		SelectionIntent intent = store.get("abc1234").orElseThrow();
@@ -877,7 +1146,8 @@ class GroupRulesTest {
 		assertEquals(Set.of("beta"), intent.disabled(), "an excluded group that is also requested stays enabled");
 		assertEquals(ClientPlatform.LINUX, intent.platform());
 		String rewritten = Files.readString(path, StandardCharsets.UTF_8);
-		SelectionJsons.ClientSelectionStoreFields fields = ConfigTools.parse(rewritten, SelectionJsons.ClientSelectionStoreFields.class);
+		SelectionJsons.ClientSelectionStoreFields fields = ConfigTools
+				.parse(rewritten, SelectionJsons.ClientSelectionStoreFields.class);
 		assertEquals(2, fields.schemaVersion);
 		assertEquals(List.of("alpha", "category-member", "zeta"), fields.selections.get("abc1234").enabled);
 		assertEquals(List.of("beta"), fields.selections.get("abc1234").disabled);
@@ -894,13 +1164,18 @@ class GroupRulesTest {
 		assertTrue(store.get("abc1234").isEmpty());
 		assertFalse(Files.exists(path));
 		try (var leftovers = Files.list(temporaryDirectory)) {
-			assertTrue(leftovers.anyMatch(entry -> entry.getFileName().toString().startsWith("selection.json.corrupt-")));
+			assertTrue(
+					leftovers.anyMatch(entry -> entry.getFileName().toString().startsWith("selection.json.corrupt-")));
 		}
 	}
 
 	private static LegacyGroupSelectionMigration.PolicyLookup policyLookup() {
-		GroupManifest manifest = new GroupManifest("abc1234", "Test Pack", "", "fabric", "", "1.21.1", Map.of("visuals", new GroupManifest.Category("Visuals", "", CategoryPickMode.ANY)),
-				Map.of("category-member", new GroupManifest.Group("Member", "", "visuals", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of())));
+		GroupManifest manifest = new GroupManifest(
+				"abc1234", "Test Pack", "", "fabric", "", "1.21.1",
+				Map.of("visuals", new GroupManifest.Category("Visuals", "", CategoryPickMode.ANY)),
+				Map.of(
+						"category-member", new GroupManifest.Group(
+								"Member", "", "visuals", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of())));
 		return new LegacyGroupSelectionMigration.PolicyLookup() {
 			@Override
 			public GroupManifest generation(String modpackId, String contentToken) {
@@ -923,7 +1198,8 @@ class GroupRulesTest {
 		assertEquals(new HostSource.Generated(), HostRole.select(EnvironmentType.CLIENT, null, false));
 		assertEquals(new HostSource.Generated(), HostRole.select(EnvironmentType.CLIENT, " ", true));
 		assertEquals(new HostSource.Relay("pack111"), HostRole.select(EnvironmentType.CLIENT, "pack111", true));
-		PackAbsence absence = assertInstanceOf(HostSource.None.class, HostRole.select(EnvironmentType.CLIENT, "pack111", false)).absence();
+		PackAbsence absence = assertInstanceOf(
+				HostSource.None.class, HostRole.select(EnvironmentType.CLIENT, "pack111", false)).absence();
 		assertEquals(PackAbsence.Kind.NOT_SHARED, absence.kind());
 		assertTrue(absence.detail().contains("pack111"));
 		HostRole unavailable = HostRole.unavailable("disk full");
@@ -939,18 +1215,23 @@ class GroupRulesTest {
 		return fields;
 	}
 
-	private static ModpackJsons.CompleteModpackContentFields.CategoryFields category(String name, CategoryPickMode pick) {
+	private static ModpackJsons.CompleteModpackContentFields.CategoryFields category(
+			String name,
+			CategoryPickMode pick) {
 		var category = new ModpackJsons.CompleteModpackContentFields.CategoryFields();
 		category.name = name;
 		category.pick = pick;
 		return category;
 	}
 
-	private static ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group(ModpackJsons.CompleteModpackContentFields.GroupFileFields file) {
+	private static ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group(
+			ModpackJsons.CompleteModpackContentFields.GroupFileFields file) {
 		return groupAt("mods/example.jar", file);
 	}
 
-	private static ModpackJsons.CompleteModpackContentFields.ModpackGroupFields groupAt(String path, ModpackJsons.CompleteModpackContentFields.GroupFileFields file) {
+	private static ModpackJsons.CompleteModpackContentFields.ModpackGroupFields groupAt(
+			String path,
+			ModpackJsons.CompleteModpackContentFields.GroupFileFields file) {
 		var group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 		group.selection = GroupSelectionMode.OPTIONAL;
 		group.files = Map.of(path, file);
@@ -973,7 +1254,9 @@ class GroupRulesTest {
 
 	private static Map<String, ModpackJsons.CompleteModpackContentFields.ModpackGroupFields> groups(Object... values) {
 		Map<String, ModpackJsons.CompleteModpackContentFields.ModpackGroupFields> groups = new LinkedHashMap<>();
-		for (int i = 0; i < values.length; i += 2) groups.put((String) values[i], (ModpackJsons.CompleteModpackContentFields.ModpackGroupFields) values[i + 1]);
+		for (int i = 0; i < values.length; i += 2)
+			groups.put(
+					(String) values[i], (ModpackJsons.CompleteModpackContentFields.ModpackGroupFields) values[i + 1]);
 		return groups;
 	}
 
@@ -981,12 +1264,17 @@ class GroupRulesTest {
 
 	private static Map<String, ModpackJsons.CompleteModpackContentFields.CategoryFields> categories(Object... values) {
 		Map<String, ModpackJsons.CompleteModpackContentFields.CategoryFields> categories = new LinkedHashMap<>();
-		for (int i = 0; i < values.length; i += 2) categories.put((String) values[i], (ModpackJsons.CompleteModpackContentFields.CategoryFields) values[i + 1]);
+		for (int i = 0; i < values.length; i += 2)
+			categories
+					.put((String) values[i], (ModpackJsons.CompleteModpackContentFields.CategoryFields) values[i + 1]);
 		return categories;
 	}
 
-	private static GroupManifest manifest(Map<String, GroupManifest.Category> categories, Map<String, GroupManifest.Group> groups) {
-		return new GroupManifest("abc1234", "", "", "", "", "", new LinkedHashMap<>(categories), new LinkedHashMap<>(groups));
+	private static GroupManifest manifest(
+			Map<String, GroupManifest.Category> categories,
+			Map<String, GroupManifest.Group> groups) {
+		return new GroupManifest(
+				"abc1234", "", "", "", "", "", new LinkedHashMap<>(categories), new LinkedHashMap<>(groups));
 	}
 
 	private static GroupManifest manifest(Map<String, GroupManifest.Group> groups) {
@@ -1002,7 +1290,8 @@ class GroupRulesTest {
 	}
 
 	private static GroupManifest.Group fileGroup(Map<String, GroupManifest.GroupFile> files) {
-		return new GroupManifest.Group("", "", "", GroupSelectionMode.OPTIONAL, new TreeSet<>(), Set.of(), new TreeMap<>(files));
+		return new GroupManifest.Group(
+				"", "", "", GroupSelectionMode.OPTIONAL, new TreeSet<>(), Set.of(), new TreeMap<>(files));
 	}
 
 	private static GroupManifest.Group categorized(GroupSelectionMode selection, String category) {

@@ -19,8 +19,9 @@ class AmmhGateTest extends HttpContractFixtures {
 	private record GateCase(boolean shared, boolean magic, boolean closed, boolean forwarded, boolean served) {}
 
 	static List<GateCase> gateCases() {
-		return List.of(new GateCase(false, true, false, false, true), new GateCase(true, true, false, false, true), new GateCase(false, false, true, false, false),
-				new GateCase(true, false, false, true, false));
+		return List.of(
+				new GateCase(false, true, false, false, true), new GateCase(true, true, false, false, true),
+				new GateCase(false, false, true, false, false), new GateCase(true, false, false, true, false));
 	}
 
 	@Test
@@ -33,7 +34,8 @@ class AmmhGateTest extends HttpContractFixtures {
 			EmbeddedChannel channel = new EmbeddedChannel();
 			channel.pipeline().addFirst("automodpack-magic-gate", new AmmhGateHandler(server, gate.shared()));
 			if (gate.shared() && gate.magic()) channel.pipeline().addLast(vanilla);
-			ByteBuf inbound = gate.magic() ? magicPacket("automodpack.example", request("/head")) : Unpooled.wrappedBuffer("GET /head HTTP/1.1\r\n\r\n".getBytes(StandardCharsets.UTF_8));
+			ByteBuf inbound = gate.magic() ? magicPacket("automodpack.example", request("/head"))
+					: Unpooled.wrappedBuffer("GET /head HTTP/1.1\r\n\r\n".getBytes(StandardCharsets.UTF_8));
 			channel.writeInbound(inbound);
 			channel.runPendingTasks();
 			if (gate.closed()) assertFalse(channel.isActive(), "non-magic dedicated traffic closes");

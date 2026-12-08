@@ -127,7 +127,8 @@ public class Gui {
 		textScroll.setOpaque(false);
 		textScroll.getViewport().setOpaque(false);
 		textScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-		textScroll.setVerticalScrollBarPolicy(scrolls ? ScrollPaneConstants.VERTICAL_SCROLLBAR_ALWAYS : ScrollPaneConstants.VERTICAL_SCROLLBAR_NEVER);
+		textScroll.setVerticalScrollBarPolicy(
+				scrolls ? ScrollPaneConstants.VERTICAL_SCROLLBAR_ALWAYS : ScrollPaneConstants.VERTICAL_SCROLLBAR_NEVER);
 		textScroll.setBounds(10, textTop, textWidth, paneHeight);
 
 		JButton OKButton = new JButton(text.confirm());
@@ -148,8 +149,11 @@ public class Gui {
 
 	private void openForked() throws IOException {
 		Path log = GameDirectory.current().resolve(GUI_LOG_FILE).toAbsolutePath().normalize();
-		DetachedProcesses.start(Gui.class, List.of("-Xmx100M"),
-				List.of("--AM.title=" + encode(text.title()), "--AM.heading=" + encode(text.heading()), "--AM.confirm=" + encode(text.confirm()), "--AM.message=" + encode(text.message())),
+		DetachedProcesses.start(
+				Gui.class, List.of("-Xmx100M"),
+				List.of(
+						"--AM.title=" + encode(text.title()), "--AM.heading=" + encode(text.heading()),
+						"--AM.confirm=" + encode(text.confirm()), "--AM.message=" + encode(text.message())),
 				GameDirectory.current(), log, guiClasspath());
 	}
 
@@ -165,7 +169,9 @@ public class Gui {
 	public static void main(String[] args) throws Exception {
 		DetachedProcesses.ignoreHangup();
 		Gui gui = new Gui();
-		gui.text = new RestartWindowText(argument(args, "--AM.title="), argument(args, "--AM.heading="), argument(args, "--AM.confirm="), argument(args, "--AM.message="));
+		gui.text = new RestartWindowText(
+				argument(args, "--AM.title="), argument(args, "--AM.heading="), argument(args, "--AM.confirm="),
+				argument(args, "--AM.message="));
 		gui.window();
 		System.exit(0);
 	}
@@ -176,7 +182,10 @@ public class Gui {
 	}
 
 	private static String argument(String[] args, String prefix) throws IOException {
-		for (String arg : args) if (arg.startsWith(prefix)) return new String(Base64.getUrlDecoder().decode(arg.substring(prefix.length())), StandardCharsets.UTF_8);
+		for (String arg : args)
+			if (arg.startsWith(prefix))
+				return new String(
+						Base64.getUrlDecoder().decode(arg.substring(prefix.length())), StandardCharsets.UTF_8);
 		throw new IOException("The restart window was spawned without " + prefix);
 	}
 

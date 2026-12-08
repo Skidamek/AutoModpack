@@ -34,7 +34,9 @@ class ProjectionObservationTest {
 		byte[] bytes = "pack bytes".getBytes(StandardCharsets.UTF_8);
 		String hash = UpdateTestFixtures.store(storage, bytes);
 		var target = UpdateTestFixtures.target(storage, "mods/pack.jar", "mod", false, hash, bytes.length);
-		storage.writeActiveState(new ActivePointer(target.document(), target.selection().intent(), null, ActivePointer.Detachment.DETACHED));
+		storage.writeActiveState(
+				new ActivePointer(
+						target.document(), target.selection().intent(), null, ActivePointer.Detachment.DETACHED));
 	}
 
 	@Test
@@ -48,12 +50,16 @@ class ProjectionObservationTest {
 		String originalHash = HashUtils.getHash(file);
 		InstanceTree.Key key = new InstanceTree.Key(Root.PROJECTION, "", LogicalPath.normalize("config/pack.toml"));
 		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
-			assertEquals(originalHash, InstanceTree.observe(storage, Set.of(key)).file(Root.PROJECTION, "", "config/pack.toml").sha1());
+			assertEquals(
+					originalHash,
+					InstanceTree.observe(storage, Set.of(key)).file(Root.PROJECTION, "", "config/pack.toml").sha1());
 			Files.writeString(file, "two", StandardCharsets.UTF_8);
 			Files.setLastModifiedTime(file, ORIGINAL);
 			String editedHash = HashUtils.getHash(file);
 			assertNotEquals(originalHash, editedHash);
-			assertEquals(editedHash, InstanceTree.observe(storage, Set.of(key)).file(Root.PROJECTION, "", "config/pack.toml").sha1());
+			assertEquals(
+					editedHash,
+					InstanceTree.observe(storage, Set.of(key)).file(Root.PROJECTION, "", "config/pack.toml").sha1());
 		}
 	}
 
@@ -89,10 +95,14 @@ class ProjectionObservationTest {
 		String originalHash = HashUtils.getHash(file);
 		InstanceTree.Key key = new InstanceTree.Key(Root.PROJECTION, "", LogicalPath.normalize("config/pack.toml"));
 		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
-			assertEquals(originalHash, InstanceTree.observe(storage, Set.of(key)).file(Root.PROJECTION, "", "config/pack.toml").sha1());
+			assertEquals(
+					originalHash,
+					InstanceTree.observe(storage, Set.of(key)).file(Root.PROJECTION, "", "config/pack.toml").sha1());
 			Files.writeString(file, "two", StandardCharsets.UTF_8);
 			Files.setLastModifiedTime(file, ORIGINAL);
-			assertEquals(HashUtils.getHash(file), InstanceTree.observe(storage, Set.of(key)).file(Root.PROJECTION, "", "config/pack.toml").sha1());
+			assertEquals(
+					HashUtils.getHash(file),
+					InstanceTree.observe(storage, Set.of(key)).file(Root.PROJECTION, "", "config/pack.toml").sha1());
 		}
 	}
 
@@ -106,12 +116,16 @@ class ProjectionObservationTest {
 		String originalHash = HashUtils.getHash(file);
 		InstanceTree.Key key = new InstanceTree.Key(Root.GAME_DIR, "", LogicalPath.normalize("config/server.toml"));
 		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
-			assertEquals(originalHash, InstanceTree.observe(storage, Set.of(key)).file(Root.GAME_DIR, "", "config/server.toml").sha1());
+			assertEquals(
+					originalHash,
+					InstanceTree.observe(storage, Set.of(key)).file(Root.GAME_DIR, "", "config/server.toml").sha1());
 			Files.writeString(file, "two", StandardCharsets.UTF_8);
 			Files.setLastModifiedTime(file, ORIGINAL);
 			String editedHash = HashUtils.getHash(file);
 			assertNotEquals(originalHash, editedHash);
-			assertEquals(editedHash, InstanceTree.observe(storage, Set.of(key)).file(Root.GAME_DIR, "", "config/server.toml").sha1());
+			assertEquals(
+					editedHash,
+					InstanceTree.observe(storage, Set.of(key)).file(Root.GAME_DIR, "", "config/server.toml").sha1());
 		}
 	}
 }

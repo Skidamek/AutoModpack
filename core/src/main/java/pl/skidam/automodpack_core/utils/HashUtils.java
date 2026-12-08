@@ -32,7 +32,8 @@ public final class HashUtils {
 	private static final int MURMUR_SEED = 1;
 	private static final long BYTE_ONES = 0x0101010101010101L;
 	private static final long BYTE_HIGHS = 0x8080808080808080L;
-	private static final VarHandle LITTLE_ENDIAN_LONGS = MethodHandles.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
+	private static final VarHandle LITTLE_ENDIAN_LONGS = MethodHandles
+			.byteArrayViewVarHandle(long[].class, ByteOrder.LITTLE_ENDIAN);
 
 	private HashUtils() {}
 
@@ -64,7 +65,9 @@ public final class HashUtils {
 		if (value == null || value.length() != SHA1_HEX_LENGTH) return false;
 		for (int index = 0; index < value.length(); index++) {
 			char character = value.charAt(index);
-			if (!(character >= '0' && character <= '9') && !(character >= 'a' && character <= 'f') && !(character >= 'A' && character <= 'F')) return false;
+			if (!(character >= '0' && character <= '9') && !(character >= 'a' && character <= 'f')
+					&& !(character >= 'A' && character <= 'F'))
+				return false;
 		}
 		return true;
 	}
@@ -234,7 +237,8 @@ public final class HashUtils {
 	}
 
 	private static long whitespaceHighBits(long word) {
-		return repeatedByteHighBits(word, 0x09) | repeatedByteHighBits(word, 0x0A) | repeatedByteHighBits(word, 0x0D) | repeatedByteHighBits(word, 0x20);
+		return repeatedByteHighBits(word, 0x09) | repeatedByteHighBits(word, 0x0A) | repeatedByteHighBits(word, 0x0D)
+				| repeatedByteHighBits(word, 0x20);
 	}
 
 	private static long repeatedByteHighBits(long word, int value) {

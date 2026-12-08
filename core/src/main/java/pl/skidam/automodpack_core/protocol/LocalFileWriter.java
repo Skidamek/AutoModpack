@@ -12,8 +12,11 @@ public final class LocalFileWriter {
 		try {
 			Path parent = destination.getParent();
 			if (parent != null) Files.createDirectories(parent);
-			return new LocalOutputStream(new BufferedOutputStream(
-					Files.newOutputStream(destination, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)));
+			return new LocalOutputStream(
+					new BufferedOutputStream(
+							Files.newOutputStream(
+									destination, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
+									StandardOpenOption.WRITE)));
 		} catch (IOException e) {
 			throw new LocalStorageException("Failed to open local destination " + destination, e);
 		}
@@ -47,7 +50,8 @@ public final class LocalFileWriter {
 		try {
 			Path parent = destination.getParent();
 			if (parent != null) Files.createDirectories(parent);
-			try (FileChannel channel = FileChannel.open(destination, StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
+			try (FileChannel channel = FileChannel
+					.open(destination, StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
 				channel.truncate(size);
 			}
 		} catch (IOException e) {

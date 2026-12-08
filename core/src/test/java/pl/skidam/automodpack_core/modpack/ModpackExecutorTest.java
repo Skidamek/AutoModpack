@@ -52,35 +52,55 @@ class ModpackExecutorTest extends ServerGenerationFixtures {
 			Path notes = groups.resolve("patch-notes.md");
 			ModpackExecutor executor = TestExecutors.at(server, groups, generationRoot);
 			try {
-				assertEquals("A state guard is unavailable before the root generation is published",
-						assertInstanceOf(ModpackExecutor.Rejected.class, executor.publishIfContent("0".repeat(40), null)).detail());
-				ModpackExecutor.PreviewReady ready = assertInstanceOf(ModpackExecutor.PreviewReady.class, executor.preview());
-				assertTrue(Files.notExists(generationRoot.resolve(StoragePaths.SERVER_JOURNAL_FILE.getFileName().toString())));
-				assertTrue(Files.notExists(generationRoot.resolve(StoragePaths.SERVER_PROJECTION_FILE.getFileName().toString())));
-				assertTrue(Files.notExists(generationRoot.resolve(StoragePaths.SERVER_STAGING_DIR.getFileName().toString())));
+				assertEquals(
+						"A state guard is unavailable before the root generation is published",
+						assertInstanceOf(
+								ModpackExecutor.Rejected.class, executor.publishIfContent("0".repeat(40), null))
+								.detail());
+				ModpackExecutor.PreviewReady ready = assertInstanceOf(
+						ModpackExecutor.PreviewReady.class, executor.preview());
+				assertTrue(
+						Files.notExists(
+								generationRoot.resolve(StoragePaths.SERVER_JOURNAL_FILE.getFileName().toString())));
+				assertTrue(
+						Files.notExists(
+								generationRoot.resolve(StoragePaths.SERVER_PROJECTION_FILE.getFileName().toString())));
+				assertTrue(
+						Files.notExists(
+								generationRoot.resolve(StoragePaths.SERVER_STAGING_DIR.getFileName().toString())));
 				assertTrue(executor.currentDocument().isEmpty());
 				assertEquals("", Files.readString(notes, StandardCharsets.UTF_8));
-				ModpackExecutor.Published publishedRoot = assertInstanceOf(ModpackExecutor.Published.class, executor.publish());
+				ModpackExecutor.Published publishedRoot = assertInstanceOf(
+						ModpackExecutor.Published.class, executor.publish());
 				assertTrue(publishedRoot.state().parent().isEmpty());
 				String rootToken = publishedRoot.current().contentToken();
 				assertEquals(rootToken, ready.state().contentToken());
 				var rootDocument = executor.currentDocument().orElseThrow();
-				assertEquals(rootDocument, assertInstanceOf(ModpackExecutor.NoChanges.class, executor.publish()).current());
-				assertTrue(Files.exists(generationRoot.resolve(StoragePaths.SERVER_JOURNAL_FILE.getFileName().toString())));
-				assertTrue(Files.exists(generationRoot.resolve(StoragePaths.SERVER_PROJECTION_FILE.getFileName().toString())));
+				assertEquals(
+						rootDocument, assertInstanceOf(ModpackExecutor.NoChanges.class, executor.publish()).current());
+				assertTrue(
+						Files.exists(
+								generationRoot.resolve(StoragePaths.SERVER_JOURNAL_FILE.getFileName().toString())));
+				assertTrue(
+						Files.exists(
+								generationRoot.resolve(StoragePaths.SERVER_PROJECTION_FILE.getFileName().toString())));
 				Files.writeString(notes, "pending", StandardCharsets.UTF_8);
 				assertInstanceOf(ModpackExecutor.NoChanges.class, executor.publish());
 				Files.writeString(source, "two", StandardCharsets.UTF_8);
-				ModpackExecutor.Rejected mismatch = assertInstanceOf(ModpackExecutor.Rejected.class, executor.publishIfContent(rootToken, null));
+				ModpackExecutor.Rejected mismatch = assertInstanceOf(
+						ModpackExecutor.Rejected.class, executor.publishIfContent(rootToken, null));
 				assertEquals("Fresh candidate content does not match the requested guard", mismatch.detail());
 				assertNull(mismatch.cause());
-				String nextToken = assertInstanceOf(ModpackExecutor.PreviewReady.class, executor.preview()).state().contentToken();
-				ModpackExecutor.Published changed = assertInstanceOf(ModpackExecutor.Published.class, executor.publishIfContent(nextToken, null));
+				String nextToken = assertInstanceOf(ModpackExecutor.PreviewReady.class, executor.preview()).state()
+						.contentToken();
+				ModpackExecutor.Published changed = assertInstanceOf(
+						ModpackExecutor.Published.class, executor.publishIfContent(nextToken, null));
 				assertEquals(nextToken, changed.state().contentToken());
 				assertEquals(rootToken, changed.state().parent().orElseThrow().contentToken());
 				assertEquals(nextToken, executor.currentDocument().orElseThrow().contentToken());
 				assertEquals("", Files.readString(notes, StandardCharsets.UTF_8));
-				ModpackExecutor.Reverted reverted = assertInstanceOf(ModpackExecutor.Reverted.class, executor.revert(1, "back to first"));
+				ModpackExecutor.Reverted reverted = assertInstanceOf(
+						ModpackExecutor.Reverted.class, executor.revert(1, "back to first"));
 				assertEquals(rootToken, reverted.current().contentToken());
 				assertEquals(1, reverted.targetSeq());
 				assertEquals(3, executor.technicalHistory(10).size());
@@ -99,22 +119,29 @@ class ModpackExecutorTest extends ServerGenerationFixtures {
 			Files.createDirectories(groups.resolve("main/config"));
 			Files.writeString(groups.resolve("main/config/example.txt"), "one", StandardCharsets.UTF_8);
 			Path notes = groups.resolve("patch-notes.md");
-			ModpackExecutor executor = TestExecutors.at(tempDir.resolve("server"), groups, tempDir.resolve("host-generations"));
+			ModpackExecutor executor = TestExecutors
+					.at(tempDir.resolve("server"), groups, tempDir.resolve("host-generations"));
 			try {
-				assertEquals("No modpack has been published yet. Run /automodpack generate, or leave generate-modpack-on-start enabled to publish one at startup.",
+				assertEquals(
+						"No modpack has been published yet. Run /automodpack generate, or leave generate-modpack-on-start enabled to publish one at startup.",
 						assertInstanceOf(ModpackExecutor.Rejected.class, executor.replaceNotes("too early")).detail());
-				ModpackExecutor.Published published = assertInstanceOf(ModpackExecutor.Published.class, executor.publish());
+				ModpackExecutor.Published published = assertInstanceOf(
+						ModpackExecutor.Published.class, executor.publish());
 				assertEquals("", executor.technicalHistory(10).get(0).notes());
 				Files.writeString(notes, "   \n", StandardCharsets.UTF_8);
-				assertEquals("Patch notes are empty", assertInstanceOf(ModpackExecutor.Rejected.class, executor.replaceNotes(null)).detail());
+				assertEquals(
+						"Patch notes are empty",
+						assertInstanceOf(ModpackExecutor.Rejected.class, executor.replaceNotes(null)).detail());
 				assertEquals("", executor.technicalHistory(10).get(0).notes());
 				Files.writeString(notes, "pending for next gen", StandardCharsets.UTF_8);
 				assertInstanceOf(ModpackExecutor.NoChanges.class, executor.publish());
-				ModpackExecutor.NotesReplaced replaced = assertInstanceOf(ModpackExecutor.NotesReplaced.class, executor.replaceNotes(null));
+				ModpackExecutor.NotesReplaced replaced = assertInstanceOf(
+						ModpackExecutor.NotesReplaced.class, executor.replaceNotes(null));
 				assertEquals(published.current().contentToken(), replaced.current().contentToken());
 				assertEquals("pending for next gen", replaced.entry().notes());
 				assertEquals("", Files.readString(notes, StandardCharsets.UTF_8));
-				ModpackExecutor.NotesReplaced again = assertInstanceOf(ModpackExecutor.NotesReplaced.class, executor.replaceNotes("inline caption"));
+				ModpackExecutor.NotesReplaced again = assertInstanceOf(
+						ModpackExecutor.NotesReplaced.class, executor.replaceNotes("inline caption"));
 				assertEquals("inline caption", again.entry().notes());
 				assertEquals(1, executor.technicalHistory(10).size());
 			} finally {
@@ -143,13 +170,18 @@ class ModpackExecutorTest extends ServerGenerationFixtures {
 				return scanner.scan(request);
 			};
 			ThreadPoolExecutor creation = (ThreadPoolExecutor) Executors.newFixedThreadPool(1);
-			ModpackExecutor executor = new ModpackExecutor(tempDir.resolve("server"), groups, tempDir.resolve("host-generations"),
-					TestExecutors.deps(new GenerationStore(tempDir.resolve("host-generations"), tempDir.resolve("objects")), scan, creation));
+			ModpackExecutor executor = new ModpackExecutor(
+					tempDir.resolve("server"), groups, tempDir.resolve("host-generations"),
+					TestExecutors.deps(
+							new GenerationStore(tempDir.resolve("host-generations"), tempDir.resolve("objects")), scan,
+							creation));
 			ExecutorService operations = Executors.newSingleThreadExecutor();
 			try {
 				Future<ModpackExecutor.PublishResult> first = operations.submit(() -> executor.publish());
 				assertTrue(entered.await(5, TimeUnit.SECONDS));
-				assertEquals(OperationLocks.BUSY, assertInstanceOf(ModpackExecutor.Rejected.class, executor.preview()).detail());
+				assertEquals(
+						OperationLocks.BUSY,
+						assertInstanceOf(ModpackExecutor.Rejected.class, executor.preview()).detail());
 				release.countDown();
 				assertInstanceOf(ModpackExecutor.Published.class, first.get());
 			} finally {
@@ -168,8 +200,11 @@ class ModpackExecutorTest extends ServerGenerationFixtures {
 			Files.createDirectories(groups.resolve("main/config"));
 			Files.writeString(groups.resolve("main/config/example.txt"), "content", StandardCharsets.UTF_8);
 			ThreadPoolExecutor creation = (ThreadPoolExecutor) Executors.newFixedThreadPool(1);
-			ModpackExecutor executor = new ModpackExecutor(tempDir.resolve("server"), groups, tempDir.resolve("host-generations"),
-					TestExecutors.deps(new GenerationStore(tempDir.resolve("host-generations"), dataRoot.resolve("objects")), new ModpackCandidateScanner()::scan, creation));
+			ModpackExecutor executor = new ModpackExecutor(
+					tempDir.resolve("server"), groups, tempDir.resolve("host-generations"),
+					TestExecutors.deps(
+							new GenerationStore(tempDir.resolve("host-generations"), dataRoot.resolve("objects")),
+							new ModpackCandidateScanner()::scan, creation));
 			try {
 				assertInstanceOf(ModpackExecutor.PreviewReady.class, executor.preview());
 				assertInstanceOf(ModpackExecutor.PreviewReady.class, executor.preview());
@@ -208,18 +243,35 @@ class ModpackExecutorTest extends ServerGenerationFixtures {
 			}
 			ThreadPoolExecutor creation = (ThreadPoolExecutor) Executors.newFixedThreadPool(1);
 			Path failureRoot = tempDir.resolve("failure-generations");
-			ModpackExecutor failing = new ModpackExecutor(server, groups, failureRoot,
-					TestExecutors.deps(new GenerationStore(failureRoot, tempDir.resolve("fail-objects")), new ModpackCandidateScanner()::scan, creation, hosting -> {
-						throw new IllegalStateException("swap boom");
-					}, () -> ServerConfigStore.current(), PlatformSourceLookup.none()));
+			ModpackExecutor failing = new ModpackExecutor(
+					server, groups, failureRoot,
+					TestExecutors.deps(
+							new GenerationStore(failureRoot, tempDir.resolve("fail-objects")),
+							new ModpackCandidateScanner()::scan, creation, hosting -> {
+								throw new IllegalStateException("swap boom");
+							}, () -> ServerConfigStore.current(), PlatformSourceLookup.none()));
 			try {
-				ModpackExecutor.Published published = assertInstanceOf(ModpackExecutor.Published.class, failing.publish());
+				ModpackExecutor.Published published = assertInstanceOf(
+						ModpackExecutor.Published.class, failing.publish());
 				assertEquals("swap boom", published.hostingFailure().orElseThrow().getMessage());
-				assertEquals(published.current().contentToken(), failing.currentDocument().orElseThrow().contentToken());
+				assertEquals(
+						published.current().contentToken(), failing.currentDocument().orElseThrow().contentToken());
 				Files.writeString(source, "changed", StandardCharsets.UTF_8);
-				assertEquals("swap boom", assertInstanceOf(ModpackExecutor.Published.class, failing.publish()).hostingFailure().orElseThrow().getMessage());
-				assertEquals("swap boom", assertInstanceOf(ModpackExecutor.NoChanges.class, failing.publish()).hostingFailure().orElseThrow().getMessage());
-				assertEquals("swap boom", assertInstanceOf(ModpackExecutor.Reverted.class, failing.revert(1, null)).hostingFailure().orElseThrow().getMessage());
+				assertEquals(
+						"swap boom",
+						assertInstanceOf(ModpackExecutor.Published.class, failing.publish()).hostingFailure()
+								.orElseThrow()
+								.getMessage());
+				assertEquals(
+						"swap boom",
+						assertInstanceOf(ModpackExecutor.NoChanges.class, failing.publish()).hostingFailure()
+								.orElseThrow()
+								.getMessage());
+				assertEquals(
+						"swap boom",
+						assertInstanceOf(ModpackExecutor.Reverted.class, failing.revert(1, null)).hostingFailure()
+								.orElseThrow()
+								.getMessage());
 			} finally {
 				failing.stop();
 			}
@@ -237,20 +289,33 @@ class ModpackExecutorTest extends ServerGenerationFixtures {
 			Files.writeString(source, "content", StandardCharsets.UTF_8);
 			ThreadPoolExecutor creation = (ThreadPoolExecutor) Executors.newFixedThreadPool(1);
 			List<GenerationHosting> bound = new ArrayList<>();
-			ModpackExecutor clean = new ModpackExecutor(server, groups, generationRoot,
-					TestExecutors.deps(new GenerationStore(generationRoot, tempDir.resolve("objects-clean")), new ModpackCandidateScanner()::scan, creation, bound::add, () -> ServerConfigStore.current(),
-							PlatformSourceLookup.none()));
-			ModpackExecutor guarded = new ModpackExecutor(tempDir.resolve("server-guarded"), tempDir.resolve("guarded-groups"), tempDir.resolve("guarded-generations"),
-					TestExecutors.deps(new GenerationStore(tempDir.resolve("guarded-generations"), tempDir.resolve("guarded-objects")), request -> {
-						throw new CandidateBuildException("Candidate scan failed");
-					}, creation));
+			ModpackExecutor clean = new ModpackExecutor(
+					server, groups, generationRoot,
+					TestExecutors.deps(
+							new GenerationStore(generationRoot, tempDir.resolve("objects-clean")),
+							new ModpackCandidateScanner()::scan, creation, bound::add,
+							() -> ServerConfigStore.current(), PlatformSourceLookup.none()));
+			ModpackExecutor guarded = new ModpackExecutor(
+					tempDir.resolve("server-guarded"), tempDir.resolve("guarded-groups"),
+					tempDir.resolve("guarded-generations"),
+					TestExecutors.deps(
+							new GenerationStore(
+									tempDir.resolve("guarded-generations"), tempDir.resolve("guarded-objects")),
+							request -> {
+								throw new CandidateBuildException("Candidate scan failed");
+							}, creation));
 			try {
-				ModpackExecutor.Published published = assertInstanceOf(ModpackExecutor.Published.class, clean.publish());
+				ModpackExecutor.Published published = assertInstanceOf(
+						ModpackExecutor.Published.class, clean.publish());
 				assertTrue(published.hostingFailure().isEmpty());
 				assertEquals(1, bound.size());
-				assertEquals("Guard token must be a canonical 40-character lowercase SHA-1",
-						assertInstanceOf(ModpackExecutor.Rejected.class, clean.publishIfContent("nope", null)).detail());
-				assertEquals("Candidate scan failed", assertInstanceOf(ModpackExecutor.Rejected.class, guarded.publish()).detail());
+				assertEquals(
+						"Guard token must be a canonical 40-character lowercase SHA-1",
+						assertInstanceOf(ModpackExecutor.Rejected.class, clean.publishIfContent("nope", null))
+								.detail());
+				assertEquals(
+						"Candidate scan failed",
+						assertInstanceOf(ModpackExecutor.Rejected.class, guarded.publish()).detail());
 			} finally {
 				clean.stop();
 				guarded.stop();
@@ -267,20 +332,26 @@ class ModpackExecutorTest extends ServerGenerationFixtures {
 			Files.createDirectories(server);
 			ModpackExecutor executor = TestExecutors.at(server, groups, generationRoot);
 			try {
-				ModpackExecutor.PublishResult.NothingToPublish empty = assertInstanceOf(ModpackExecutor.PublishResult.NothingToPublish.class, executor.publish());
+				ModpackExecutor.PublishResult.NothingToPublish empty = assertInstanceOf(
+						ModpackExecutor.PublishResult.NothingToPublish.class, executor.publish());
 				assertEquals(PackAbsence.Kind.NOTHING_FOUND, empty.absence().kind());
 				assertEquals(empty.absence(), executor.packAbsence());
 				assertTrue(executor.currentDocument().isEmpty());
-				assertTrue(Files.notExists(generationRoot.resolve(StoragePaths.SERVER_JOURNAL_FILE.getFileName().toString())));
-				ModpackExecutor.LoadResult.NothingPublished never = assertInstanceOf(ModpackExecutor.LoadResult.NothingPublished.class, executor.loadLast());
+				assertTrue(
+						Files.notExists(
+								generationRoot.resolve(StoragePaths.SERVER_JOURNAL_FILE.getFileName().toString())));
+				ModpackExecutor.LoadResult.NothingPublished never = assertInstanceOf(
+						ModpackExecutor.LoadResult.NothingPublished.class, executor.loadLast());
 				assertEquals(PackAbsence.Kind.NEVER_PUBLISHED, never.absence().kind());
-				ModpackExecutor.PreviewReady previewed = assertInstanceOf(ModpackExecutor.PreviewReady.class, executor.preview());
+				ModpackExecutor.PreviewReady previewed = assertInstanceOf(
+						ModpackExecutor.PreviewReady.class, executor.preview());
 				assertEquals(0, previewed.state().summary().files());
 				assertEquals(PackAbsence.Kind.NOTHING_FOUND, previewed.absence().orElseThrow().kind());
 				ServerConfigStore.install(config(GroupSelectionMode.OPTIONAL));
 				Files.createDirectories(groups.resolve("main/config"));
 				Files.writeString(groups.resolve("main/config/example.txt"), "one", StandardCharsets.UTF_8);
-				ModpackExecutor.PublishResult.NothingToPublish unselected = assertInstanceOf(ModpackExecutor.PublishResult.NothingToPublish.class, executor.publish());
+				ModpackExecutor.PublishResult.NothingToPublish unselected = assertInstanceOf(
+						ModpackExecutor.PublishResult.NothingToPublish.class, executor.publish());
 				assertEquals(PackAbsence.Kind.NOTHING_SELECTED, unselected.absence().kind());
 				assertTrue(executor.currentDocument().isEmpty());
 				ServerConfigStore.install(config(GroupSelectionMode.RECOMMENDED));
@@ -290,7 +361,11 @@ class ModpackExecutorTest extends ServerGenerationFixtures {
 				Files.writeString(groups.resolve("main/config/example.txt"), "two", StandardCharsets.UTF_8);
 				assertInstanceOf(ModpackExecutor.Published.class, executor.publish());
 				ServerConfigStore.install(config(GroupSelectionMode.OPTIONAL));
-				assertEquals(PackAbsence.Kind.NOTHING_SELECTED, assertInstanceOf(ModpackExecutor.PublishResult.NothingToPublish.class, executor.publish()).absence().kind());
+				assertEquals(
+						PackAbsence.Kind.NOTHING_SELECTED,
+						assertInstanceOf(ModpackExecutor.PublishResult.NothingToPublish.class, executor.publish())
+								.absence()
+								.kind());
 				assertNotNull(executor.packAbsence());
 				assertInstanceOf(ModpackExecutor.Reverted.class, executor.revert(1, null));
 				assertNull(executor.packAbsence());
@@ -303,12 +378,23 @@ class ModpackExecutorTest extends ServerGenerationFixtures {
 
 	@Test
 	void theAbsenceVerdictIsAPropertyOfTheManifest() {
-		assertEquals(PackAbsence.Kind.NOTHING_FOUND, ModpackExecutor.absenceOf(manifestOf(Map.of("main", GroupSelectionMode.REQUIRED), Map.of())).kind());
-		PackAbsence unselected = ModpackExecutor.absenceOf(manifestOf(
-				Map.of("main", GroupSelectionMode.REQUIRED, "extra", GroupSelectionMode.OPTIONAL, "unused-auto", GroupSelectionMode.AUTOMATIC),
-				Map.of("main", Map.of(), "extra", Map.of("config/extra.txt", "extra"), "unused-auto", Map.of("config/auto.txt", "auto"))));
+		assertEquals(
+				PackAbsence.Kind.NOTHING_FOUND,
+				ModpackExecutor.absenceOf(manifestOf(Map.of("main", GroupSelectionMode.REQUIRED), Map.of())).kind());
+		PackAbsence unselected = ModpackExecutor.absenceOf(
+				manifestOf(
+						Map.of(
+								"main", GroupSelectionMode.REQUIRED, "extra", GroupSelectionMode.OPTIONAL,
+								"unused-auto", GroupSelectionMode.AUTOMATIC),
+						Map.of(
+								"main", Map.of(), "extra", Map.of("config/extra.txt", "extra"), "unused-auto",
+								Map.of("config/auto.txt", "auto"))));
 		assertEquals(PackAbsence.Kind.NOTHING_SELECTED, unselected.kind());
-		assertNull(ModpackExecutor.absenceOf(manifestOf(Map.of("main", GroupSelectionMode.RECOMMENDED), Map.of("main", Map.of("config/a.txt", "a")))));
+		assertNull(
+				ModpackExecutor.absenceOf(
+						manifestOf(
+								Map.of("main", GroupSelectionMode.RECOMMENDED),
+								Map.of("main", Map.of("config/a.txt", "a")))));
 		ModpackJsons.CompleteModpackContentFields exclusiveFields = new ModpackJsons.CompleteModpackContentFields();
 		exclusiveFields.modpackId = "abc1234";
 		var shaders = new ModpackJsons.CompleteModpackContentFields.CategoryFields();
@@ -317,7 +403,9 @@ class ModpackExecutorTest extends ServerGenerationFixtures {
 		var shaderA = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 		shaderA.category = "shaders";
 		shaderA.selection = GroupSelectionMode.OPTIONAL;
-		shaderA.files = Map.of("shaderpacks/a.zip", new ModpackJsons.CompleteModpackContentFields.GroupFileFields("1", false, sha1("s"), null));
+		shaderA.files = Map.of(
+				"shaderpacks/a.zip",
+				new ModpackJsons.CompleteModpackContentFields.GroupFileFields("1", false, sha1("s"), null));
 		exclusiveFields.groups = Map.of("shader-a", shaderA);
 		assertNull(ModpackExecutor.absenceOf(GroupManifestValidator.validate(exclusiveFields)));
 	}

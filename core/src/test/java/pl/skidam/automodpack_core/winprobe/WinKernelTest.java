@@ -34,7 +34,10 @@ class WinKernelTest {
 			return;
 		}
 		WinProbeFailed failed = assertThrows(WinProbeFailed.class, WinKernel::boot);
-		assertTrue(failed.getMessage().startsWith("not Windows") || failed.getMessage().startsWith("unsupported architecture"), failed.getMessage());
+		assertTrue(
+				failed.getMessage().startsWith("not Windows")
+						|| failed.getMessage().startsWith("unsupported architecture"),
+				failed.getMessage());
 	}
 
 	@Test
@@ -48,7 +51,10 @@ class WinKernelTest {
 			assertTrue(Files.isDirectory(kernel.root()));
 			return;
 		} catch (WinProbeFailed failed) {
-			assertTrue(failed.getMessage().startsWith("not Windows") || failed.getMessage().startsWith("unsupported architecture"), failed.getMessage());
+			assertTrue(
+					failed.getMessage().startsWith("not Windows")
+							|| failed.getMessage().startsWith("unsupported architecture"),
+					failed.getMessage());
 		}
 	}
 
@@ -64,7 +70,10 @@ class WinKernelTest {
 			assertFalse(WindowsLockProbe.held(file), "the hold must clear when ReplayClient closes");
 			return;
 		} catch (WinProbeFailed failed) {
-			assertTrue(failed.getMessage().startsWith("not Windows") || failed.getMessage().startsWith("unsupported architecture"), failed.getMessage());
+			assertTrue(
+					failed.getMessage().startsWith("not Windows")
+							|| failed.getMessage().startsWith("unsupported architecture"),
+					failed.getMessage());
 		}
 	}
 
@@ -81,12 +90,16 @@ class WinKernelTest {
 				assertTrue(receipt.contains("this game"), receipt);
 			}
 			assertNull(WindowsLockProbe.describeHeld(file), "the holder receipt should clear once the channel closes");
-			assertEquals("could not tell which", WindowsLockProbe.describeHeld(tempDirectory), WindowsNatives.loadError());
+			assertEquals(
+					"could not tell which", WindowsLockProbe.describeHeld(tempDirectory), WindowsNatives.loadError());
 			assertTrue(Files.isDirectory(kernel.root()));
 			return;
 		} catch (WinProbeFailed failed) {
 			assertNull(WindowsLockProbe.describeHeld(file));
-			assertTrue(failed.getMessage().startsWith("not Windows") || failed.getMessage().startsWith("unsupported architecture"), failed.getMessage());
+			assertTrue(
+					failed.getMessage().startsWith("not Windows")
+							|| failed.getMessage().startsWith("unsupported architecture"),
+					failed.getMessage());
 		}
 	}
 }

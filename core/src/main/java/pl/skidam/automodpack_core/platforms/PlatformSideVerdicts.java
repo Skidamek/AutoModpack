@@ -39,7 +39,9 @@ public final class PlatformSideVerdicts {
 			});
 			return reasons;
 		} catch (UncheckedIOException e) {
-			LOGGER.error("The platform cache could not be read, so no mod jar among {} carries a client-side verdict", modJars.size(), e);
+			LOGGER.error(
+					"The platform cache could not be read, so no mod jar among {} carries a client-side verdict",
+					modJars.size(), e);
 			return Map.of();
 		}
 	}
@@ -50,7 +52,9 @@ public final class PlatformSideVerdicts {
 		if (missing.isEmpty()) return;
 		List<ModrinthAPI> hits = ModrinthAPI.getModsInfosFromListOfSHA1(missing);
 		if (hits == null) {
-			LOGGER.warn("Modrinth could not be asked about {} mod hashes; those jars stay in the pack until a later scan answers", missing.size());
+			LOGGER.warn(
+					"Modrinth could not be asked about {} mod hashes; those jars stay in the pack until a later scan answers",
+					missing.size());
 			return;
 		}
 		Set<String> matched = new HashSet<>();

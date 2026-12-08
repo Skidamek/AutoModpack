@@ -69,7 +69,9 @@ public final class DataRootResolver {
 		}
 
 		public List<Path> legacyCacheDirectories() {
-			return List.of(root.resolve("file-cache").normalize(), root.resolve("mod-cache").normalize(), root.resolve("platform-cache").normalize());
+			return List.of(
+					root.resolve("file-cache").normalize(), root.resolve("mod-cache").normalize(),
+					root.resolve("platform-cache").normalize());
 		}
 
 		public Path packsDirectory() {
@@ -138,9 +140,13 @@ public final class DataRootResolver {
 	 */
 	public static Location resolve(Path gameDirectory, boolean server) {
 		Path requestedRoot = Objects.requireNonNull(gameDirectory, "game directory").toAbsolutePath().normalize();
-		CacheKey key = new CacheKey(requestedRoot, server, System.getProperty(StoragePaths.DATA_ROOT_PROPERTY), System.getenv(StoragePaths.DATA_ROOT_ENV), platformDataRoot());
+		CacheKey key = new CacheKey(
+				requestedRoot, server, System.getProperty(StoragePaths.DATA_ROOT_PROPERTY),
+				System.getenv(StoragePaths.DATA_ROOT_ENV), platformDataRoot());
 		if (RESOLVED.size() >= MAX_MEMO_ENTRIES) RESOLVED.clear();
-		return RESOLVED.compute(key, (ignored, cached) -> cached != null && stillValid(cached) ? cached : resolveUncached(requestedRoot, server));
+		return RESOLVED.compute(
+				key, (ignored, cached) -> cached != null && stillValid(cached) ? cached
+						: resolveUncached(requestedRoot, server));
 	}
 
 	private static Location resolveUncached(Path requestedRoot, boolean server) {
@@ -157,7 +163,12 @@ public final class DataRootResolver {
 	}
 
 	/** Everything that can change the selection, plus the instance asking for it. */
-	private record CacheKey(Path requestedRoot, boolean server, String dataRootProperty, String dataRootEnv, Path platformDataRoot) {}
+	private record CacheKey(
+			Path requestedRoot,
+			boolean server,
+			String dataRootProperty,
+			String dataRootEnv,
+			Path platformDataRoot) {}
 
 	/**
 	 * A cached answer survives only while the instance's local data directory is still a regular directory inside its
@@ -180,7 +191,8 @@ public final class DataRootResolver {
 		String hash = HashUtils.normalizeSha1(sha1);
 		Path root = Objects.requireNonNull(objectsDirectory, "objects directory").toAbsolutePath().normalize();
 		Path file = root.resolve(hash.substring(0, 2)).resolve(hash.substring(2)).normalize();
-		if (!file.startsWith(root) || !root.equals(file.getParent().getParent())) throw new IllegalArgumentException("Object path escaped the object store: " + sha1);
+		if (!file.startsWith(root) || !root.equals(file.getParent().getParent()))
+			throw new IllegalArgumentException("Object path escaped the object store: " + sha1);
 		return file;
 	}
 
@@ -206,15 +218,18 @@ public final class DataRootResolver {
 	private static Path canonicalGameRoot(Path requestedRoot) throws IOException {
 		Files.createDirectories(requestedRoot);
 		Path realRoot = requestedRoot.toRealPath();
-		if (!Files.isDirectory(realRoot, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Game directory is not a directory: " + requestedRoot);
+		if (!Files.isDirectory(realRoot, LinkOption.NOFOLLOW_LINKS))
+			throw new IOException("Game directory is not a directory: " + requestedRoot);
 		return realRoot;
 	}
 
 	private static void createLocalDataDirectory(Path gameRoot, Path directory) throws IOException {
 		Files.createDirectories(directory);
-		if (Files.isSymbolicLink(directory) || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) throw new IOException("AutoModpack data directory is not a regular directory: " + directory);
+		if (Files.isSymbolicLink(directory) || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS))
+			throw new IOException("AutoModpack data directory is not a regular directory: " + directory);
 		Path realDirectory = directory.toRealPath();
-		if (!gameRoot.equals(realDirectory.getParent())) throw new IOException("AutoModpack data directory resolves outside the game directory: " + directory);
+		if (!gameRoot.equals(realDirectory.getParent()))
+			throw new IOException("AutoModpack data directory resolves outside the game directory: " + directory);
 	}
 
 	/** Returns the root selected for this run, already proven writable, so callers probe no directory twice. */
@@ -239,8 +254,15 @@ public final class DataRootResolver {
 			return sharedRoot;
 		}
 		Path clientRoot = gameRoot.resolve(StoragePaths.CLIENT_DATA_DIR).normalize();
-		if (sharedFailure != null) LOGGER.warn("Shared AutoModpack data root {} is unusable ({}); falling back to instance-local {}", sharedRoot, sharedFailure, clientRoot);
-		else logRootOnce("Shared AutoModpack data root " + sharedRoot + " is on another volume than the instance; using the instance-local data root {} so installs can hard-link", clientRoot);
+		if (sharedFailure != null)
+			LOGGER.warn(
+					"Shared AutoModpack data root {} is unusable ({}); falling back to instance-local {}", sharedRoot,
+					sharedFailure, clientRoot);
+		else
+			logRootOnce(
+					"Shared AutoModpack data root " + sharedRoot
+							+ " is on another volume than the instance; using the instance-local data root {} so installs can hard-link",
+					clientRoot);
 		requireWritableRoot(clientRoot);
 		return clientRoot;
 	}
@@ -273,7 +295,8 @@ public final class DataRootResolver {
 	/** Returns null when the root is usable, otherwise a one-line reason it is not. */
 	private static String probe(Path root) {
 		Path normalized = root.toAbsolutePath().normalize();
-		if (Files.exists(normalized, LinkOption.NOFOLLOW_LINKS) && Files.isSymbolicLink(normalized)) return "symbolic link";
+		if (Files.exists(normalized, LinkOption.NOFOLLOW_LINKS) && Files.isSymbolicLink(normalized))
+			return "symbolic link";
 		try {
 			Files.createDirectories(normalized);
 			if (!Files.isDirectory(normalized, LinkOption.NOFOLLOW_LINKS)) return "not a directory";

@@ -24,7 +24,8 @@ class GroupInspectorTest extends ServerGenerationFixtures {
 	@Test
 	void importFoldersAddsNonEmptyValidFoldersAndInspectorFlagsMissingAndEmptyGroups() throws Exception {
 		Path serverToml = tempDir.resolve("server.toml");
-		ServerConfigJsons.ServerConfigFieldsV3 initial = TomlConfigs.readOrCreate(serverToml, ServerConfigJsons.ServerConfigFieldsV3.class, ServerConfigJsons.ServerConfigFieldsV3::new);
+		ServerConfigJsons.ServerConfigFieldsV3 initial = TomlConfigs.readOrCreate(
+				serverToml, ServerConfigJsons.ServerConfigFieldsV3.class, ServerConfigJsons.ServerConfigFieldsV3::new);
 		Path groupRoot = tempDir.resolve("host-modpack");
 		Files.createDirectories(groupRoot.resolve("main"));
 		Files.createDirectories(groupRoot.resolve("shaders"));
@@ -35,8 +36,12 @@ class GroupInspectorTest extends ServerGenerationFixtures {
 		GroupInspector.ImportResult result = GroupInspector.importFolders(serverToml, groupRoot, initial.modpack, null);
 		assertEquals(List.of("shaders"), result.imported());
 		assertEquals(List.of("empty-dir (empty folder)"), result.skipped());
-		assertTrue(result.warnings().stream().anyMatch(warning -> warning.contains("Invalid.Name")), result.warnings().toString());
-		assertTrue(TomlConfigs.read(serverToml, ServerConfigJsons.ServerConfigFieldsV3.class).orElseThrow().modpack.groups.containsKey("shaders"));
+		assertTrue(
+				result.warnings().stream().anyMatch(warning -> warning.contains("Invalid.Name")),
+				result.warnings().toString());
+		assertTrue(
+				TomlConfigs.read(serverToml, ServerConfigJsons.ServerConfigFieldsV3.class).orElseThrow().modpack.groups
+						.containsKey("shaders"));
 		ServerConfigJsons.ServerConfigFieldsV3 cfg = new ServerConfigJsons.ServerConfigFieldsV3();
 		ServerConfigJsons.GroupDeclaration main = new ServerConfigJsons.GroupDeclaration();
 		main.selection = GroupSelectionMode.REQUIRED;
@@ -51,15 +56,30 @@ class GroupInspectorTest extends ServerGenerationFixtures {
 		Path inspectRoot = tempDir.resolve("host-modpack-inspect");
 		Files.createDirectories(inspectRoot.resolve("main"));
 		Files.createDirectories(inspectRoot.resolve("empty"));
-		GroupManifest published = manifestOf(Map.of("main", GroupSelectionMode.REQUIRED, "shaders", GroupSelectionMode.OPTIONAL, "empty", GroupSelectionMode.OPTIONAL),
+		GroupManifest published = manifestOf(
+				Map.of(
+						"main", GroupSelectionMode.REQUIRED, "shaders", GroupSelectionMode.OPTIONAL, "empty",
+						GroupSelectionMode.OPTIONAL),
 				Map.of("main", Map.of("config/a.txt", "a")));
 		List<String> overview = GroupInspector.overview(cfg.modpack, published, inspectRoot);
-		assertTrue(overview.stream().anyMatch(line -> line.contains("shaders") && line.contains("[missing folder]")), overview.toString());
-		assertTrue(overview.stream().anyMatch(line -> line.contains("empty") && line.contains("[empty]")), overview.toString());
+		assertTrue(
+				overview.stream().anyMatch(line -> line.contains("shaders") && line.contains("[missing folder]")),
+				overview.toString());
+		assertTrue(
+				overview.stream().anyMatch(line -> line.contains("empty") && line.contains("[empty]")),
+				overview.toString());
 		assertTrue(overview.stream().anyMatch(line -> line.contains("server.toml")), overview.toString());
-		assertTrue(GroupInspector.detail(cfg.modpack, "shaders", published, inspectRoot).orElseThrow().stream()
-				.anyMatch(line -> line.contains("host-modpack/shaders/ does not exist") && line.contains("[groups.shaders]")));
-		assertTrue(GroupInspector.detail(cfg.modpack, "empty", published, inspectRoot).orElseThrow().stream()
-				.anyMatch(line -> line.contains("no published files") && line.contains("[groups.empty]")));
+		assertTrue(
+				GroupInspector.detail(cfg.modpack, "shaders", published, inspectRoot)
+						.orElseThrow()
+						.stream()
+						.anyMatch(
+								line -> line.contains("host-modpack/shaders/ does not exist")
+										&& line.contains("[groups.shaders]")));
+		assertTrue(
+				GroupInspector.detail(cfg.modpack, "empty", published, inspectRoot)
+						.orElseThrow()
+						.stream()
+						.anyMatch(line -> line.contains("no published files") && line.contains("[groups.empty]")));
 	}
 }

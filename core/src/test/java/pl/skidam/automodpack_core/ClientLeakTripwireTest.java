@@ -22,7 +22,8 @@ import org.junit.jupiter.api.condition.EnabledIf;
  * The scan only runs when compiled target classes exist (a full {@code gradlew build}); environments that compile core alone, like the Windows CI job, skip it.
  */
 public class ClientLeakTripwireTest {
-	private static final byte[] CLIENT_MINECRAFT_REF = "net/minecraft/client/Minecraft".getBytes(StandardCharsets.UTF_8);
+	private static final byte[] CLIENT_MINECRAFT_REF = "net/minecraft/client/Minecraft"
+			.getBytes(StandardCharsets.UTF_8);
 
 	private static List<Path> scannedClassFiles() throws IOException {
 		Path root = Path.of("").toAbsolutePath();
@@ -64,8 +65,11 @@ public class ClientLeakTripwireTest {
 			}
 			if (indexOf(bytes, CLIENT_MINECRAFT_REF) >= 0) violations.add(classFile.toString());
 		}
-		assertTrue(violations.isEmpty(), "Classes reachable from server init entrypoints reference " + "net/minecraft/client/Minecraft"
-				+ " - loading them on a dedicated server crashes (move the client references behind a lazily-classloaded holder): " + violations);
+		assertTrue(
+				violations.isEmpty(),
+				"Classes reachable from server init entrypoints reference " + "net/minecraft/client/Minecraft"
+						+ " - loading them on a dedicated server crashes (move the client references behind a lazily-classloaded holder): "
+						+ violations);
 	}
 
 	private static int indexOf(byte[] haystack, byte[] needle) {

@@ -25,7 +25,14 @@ import com.google.gson.JsonParser;
 import pl.skidam.automodpack_core.protocol.HttpClientPool;
 
 @SuppressWarnings("deprecation")
-public record CurseForgeAPI(String downloadUrl, String fileVersion, String fileName, String fileSize, String sha1Hash, int modId, String projectPageUrl) {
+public record CurseForgeAPI(
+		String downloadUrl,
+		String fileVersion,
+		String fileName,
+		String fileSize,
+		String sha1Hash,
+		int modId,
+		String projectPageUrl) {
 	private static final Logger LOGGER = LogManager.getLogger(CurseForgeAPI.class);
 
 	private static final String KEY = "JDJhJDEwJHNrbDRkNFkyTVI2Yy5uWmhWM3VWSy5HQmVLZDNNTDRSS3lNbnM4RFpxajkxSGpmL0hZcmNT";
@@ -39,8 +46,8 @@ public record CurseForgeAPI(String downloadUrl, String fileVersion, String fileN
 
 		public void refuseForeign(String requestUrl) throws IOException {
 			URL url = new URL(requestUrl);
-			if (!scheme.equalsIgnoreCase(url.getProtocol()) || !host.equalsIgnoreCase(url.getHost()) || url.getUserInfo() != null
-					|| (url.getPort() != -1 && url.getPort() != port))
+			if (!scheme.equalsIgnoreCase(url.getProtocol()) || !host.equalsIgnoreCase(url.getHost())
+					|| url.getUserInfo() != null || (url.getPort() != -1 && url.getPort() != port))
 				throw new IOException("Refusing to send the CurseForge API key to an untrusted endpoint");
 		}
 	}
@@ -52,7 +59,10 @@ public record CurseForgeAPI(String downloadUrl, String fileVersion, String fileN
 	}
 
 	/** The request base url and the endpoint the key is provisioned for travel together, so the pin always holds; tests point both at a local server. */
-	public static List<CurseForgeAPI> getModInfosFromFingerPrints(String baseUrl, TrustedEndpoint endpoint, Map<String, String> hashes) {
+	public static List<CurseForgeAPI> getModInfosFromFingerPrints(
+			String baseUrl,
+			TrustedEndpoint endpoint,
+			Map<String, String> hashes) {
 		if (hashes == null || hashes.isEmpty()) return List.of();
 		return PlatformBatches.ask("CurseForge", new ArrayList<>(hashes.entrySet()), batch -> {
 			Map<String, String> fingerprints = new LinkedHashMap<>();
@@ -61,11 +71,17 @@ public record CurseForgeAPI(String downloadUrl, String fileVersion, String fileN
 		});
 	}
 
-	private static List<CurseForgeAPI> exactMatches(String baseUrl, TrustedEndpoint endpoint, Map<String, String> hashes) {
+	private static List<CurseForgeAPI> exactMatches(
+			String baseUrl,
+			TrustedEndpoint endpoint,
+			Map<String, String> hashes) {
 		try {
-			JsonObject response = fromCurseForgeUrl(baseUrl + "/fingerprints", endpoint, murmurRequest(hashes.values().stream().toList()));
+			JsonObject response = fromCurseForgeUrl(
+					baseUrl + "/fingerprints", endpoint, murmurRequest(hashes.values().stream().toList()));
 			if (response == null || !response.has("data") || !response.get("data").isJsonObject()) {
-				LOGGER.warn("CurseForge could not be asked about {} fingerprints at {}", hashes.size(), baseUrl + "/fingerprints");
+				LOGGER.warn(
+						"CurseForge could not be asked about {} fingerprints at {}", hashes.size(),
+						baseUrl + "/fingerprints");
 				return null;
 			}
 			List<CurseForgeAPI> hits = new LinkedList<>();
@@ -110,7 +126,8 @@ public record CurseForgeAPI(String downloadUrl, String fileVersion, String fileN
 
 	public static String publicProjectPageUrl(String websiteUrl, String slug) {
 		if (websiteUrl != null && !websiteUrl.isBlank() && !isPlaceholderProjectPage(websiteUrl)) return websiteUrl;
-		if (slug != null && !slug.isBlank() && !isPlaceholderSlug(slug)) return "https://www.curseforge.com/minecraft/mc-mods/" + slug;
+		if (slug != null && !slug.isBlank() && !isPlaceholderSlug(slug))
+			return "https://www.curseforge.com/minecraft/mc-mods/" + slug;
 		return null;
 	}
 
@@ -142,9 +159,11 @@ public record CurseForgeAPI(String downloadUrl, String fileVersion, String fileN
 		}
 
 		// The download url may be null; the match itself already confirmed the exact file.
-		String downloadUrl = fileJson.get("downloadUrl").isJsonNull() ? null : fileJson.get("downloadUrl").getAsString();
+		String downloadUrl = fileJson.get("downloadUrl").isJsonNull() ? null
+				: fileJson.get("downloadUrl").getAsString();
 		String fileName = fileJson.get("fileName").getAsString();
-		String fileVersion = fileJson.get("displayName").isJsonNull() ? null : fileJson.get("displayName").getAsString();
+		String fileVersion = fileJson.get("displayName").isJsonNull() ? null
+				: fileJson.get("displayName").getAsString();
 		String fileSize = String.valueOf(fileJson.get("fileLength").getAsLong());
 		int modId = fileJson.has("modId") && !fileJson.get("modId").isJsonNull() ? fileJson.get("modId").getAsInt() : 0;
 
@@ -152,7 +171,10 @@ public record CurseForgeAPI(String downloadUrl, String fileVersion, String fileN
 	}
 
 	/** Listed projects keyed by mod id; the page url may be null. Null means the bulk lookup failed, which costs the pages but never the confirmed fingerprint hits. */
-	private static Map<Integer, String> getListedProjectPages(List<CurseForgeAPI> infos, String baseUrl, TrustedEndpoint endpoint) {
+	private static Map<Integer, String> getListedProjectPages(
+			List<CurseForgeAPI> infos,
+			String baseUrl,
+			TrustedEndpoint endpoint) {
 		List<Integer> modIds = infos.stream().map(CurseForgeAPI::modId).filter(id -> id > 0).distinct().toList();
 		if (modIds.isEmpty()) return new HashMap<>();
 		JsonObject response;
@@ -163,7 +185,9 @@ public record CurseForgeAPI(String downloadUrl, String fileVersion, String fileN
 			request.add("modIds", modIdArray);
 			response = fromCurseForgeUrl(baseUrl + "/mods", endpoint, request);
 		} catch (IOException e) {
-			LOGGER.warn("CurseForge would not list the projects of {} confirmed fingerprints; their page urls stay unset", infos.size(), e);
+			LOGGER.warn(
+					"CurseForge would not list the projects of {} confirmed fingerprints; their page urls stay unset",
+					infos.size(), e);
 			return null;
 		}
 		if (response == null || !response.has("data") || !response.get("data").isJsonArray()) return null;
@@ -174,9 +198,11 @@ public record CurseForgeAPI(String downloadUrl, String fileVersion, String fileN
 			String websiteUrl = null;
 			if (project.has("links") && project.get("links").isJsonObject()) {
 				JsonElement website = project.getAsJsonObject("links").get("websiteUrl");
-				if (website != null && !website.isJsonNull() && !website.getAsString().isBlank()) websiteUrl = website.getAsString();
+				if (website != null && !website.isJsonNull() && !website.getAsString().isBlank())
+					websiteUrl = website.getAsString();
 			}
-			String slug = project.has("slug") && !project.get("slug").isJsonNull() ? project.get("slug").getAsString() : null;
+			String slug = project.has("slug") && !project.get("slug").isJsonNull() ? project.get("slug").getAsString()
+					: null;
 			listed.put(project.get("id").getAsInt(), publicProjectPageUrl(websiteUrl, slug));
 		}
 		return listed;
@@ -195,9 +221,11 @@ public record CurseForgeAPI(String downloadUrl, String fileVersion, String fileN
 	}
 
 	/** The parsed body of an answered request; anything else is an IOException carrying the status, so a refusal can never read as an empty answer. */
-	private static JsonObject fromCurseForgeUrl(String requestUrl, TrustedEndpoint endpoint, JsonObject requestBody) throws IOException {
+	private static JsonObject fromCurseForgeUrl(String requestUrl, TrustedEndpoint endpoint, JsonObject requestBody)
+			throws IOException {
 		endpoint.refuseForeign(requestUrl);
-		Map<String, String> headers = Map.of("Content-Type", "application/json", "Accept", "application/json", "x-api-key", summonKey());
+		Map<String, String> headers = Map
+				.of("Content-Type", "application/json", "Accept", "application/json", "x-api-key", summonKey());
 		byte[] body = requestBody.toString().getBytes(StandardCharsets.UTF_8);
 		// The key must never see a redirect target, so this request never follows one.
 		HttpClientPool.Response response = HttpClientPool.request(requestUrl, headers, body, false);
@@ -209,7 +237,8 @@ public record CurseForgeAPI(String downloadUrl, String fileVersion, String fileN
 
 	/** The body parsed as a JSON object; an array body is not an answer. */
 	private static JsonObject parseObject(byte[] body) {
-		JsonElement element = new JsonParser().parse(new InputStreamReader(new ByteArrayInputStream(body), StandardCharsets.UTF_8)); // Needed to parse by deprecated method because of older minecraft versions (<1.17.1)
+		JsonElement element = new JsonParser()
+				.parse(new InputStreamReader(new ByteArrayInputStream(body), StandardCharsets.UTF_8)); // Needed to parse by deprecated method because of older minecraft versions (<1.17.1)
 		if (!element.isJsonArray()) return element.getAsJsonObject();
 		return null;
 	}

@@ -22,7 +22,8 @@ public class LoaderManager implements LoaderManagerService {
 	@Override
 	public String getLoaderVersion() {
 		// versionInfo() is still null when Preload runs from onLoad() (see AutoModpackTransformationService).
-		if (Environment.isPrelaunching() && EarlyLaunchEnvironment.LOADER_VERSION != null) return EarlyLaunchEnvironment.LOADER_VERSION;
+		if (Environment.isPrelaunching() && EarlyLaunchEnvironment.LOADER_VERSION != null)
+			return EarlyLaunchEnvironment.LOADER_VERSION;
 		VersionInfo versionInfo = FMLLoader.versionInfo();
 		if (versionInfo != null) return versionInfo.forgeVersion();
 		throw new IllegalStateException("Forge version is not available yet");
@@ -48,7 +49,12 @@ public class LoaderManager implements LoaderManagerService {
 			if (versionInfo != null) return versionInfo.mcVersion();
 			throw new IllegalStateException("Minecraft version is not available yet");
 		}
-		ModInfo modInfo = FMLLoader.getLoadingModList().getMods().stream().filter(mod -> mod.getModId().equals(modId)).findFirst().orElse(null);
+		ModInfo modInfo = FMLLoader.getLoadingModList()
+				.getMods()
+				.stream()
+				.filter(mod -> mod.getModId().equals(modId))
+				.findFirst()
+				.orElse(null);
 		return modInfo == null ? null : modInfo.getVersion().toString();
 	}
 

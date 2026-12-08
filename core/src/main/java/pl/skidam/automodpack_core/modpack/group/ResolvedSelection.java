@@ -13,9 +13,10 @@ public record ResolvedSelection(
 		NavigableSet<String> unavailableGroups,
 		NavigableSet<String> requestedUnavailableGroups,
 		NavigableMap<String, GroupResolution> groupResolutions) implements GroupSelection {
-	public ResolvedSelection(SelectionIntent intent, Collection<String> selectedGroups, Collection<String> staleGroups) {
-		this(intent, immutableSet(selectedGroups), immutableSet(staleGroups), immutableSet(Set.of()), immutableSet(Set.of()), immutableSet(Set.of()),
-				immutableSet(Set.of()), immutableMap(Map.of()));
+	public ResolvedSelection(SelectionIntent intent, Collection<String> selectedGroups,
+			Collection<String> staleGroups) {
+		this(intent, immutableSet(selectedGroups), immutableSet(staleGroups), immutableSet(Set.of()),
+				immutableSet(Set.of()), immutableSet(Set.of()), immutableSet(Set.of()), immutableMap(Map.of()));
 	}
 
 	public ResolvedSelection {

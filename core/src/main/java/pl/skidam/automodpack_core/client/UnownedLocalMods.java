@@ -28,16 +28,23 @@ import pl.skidam.automodpack_core.update.UpdatePlan;
 final class UnownedLocalMods {
 	private UnownedLocalMods() {}
 
-	static Map<String, UpdatePlan.FileState> of(ClientStorage storage, ModpackJsons.ModpackContentFields installed, Map<UpdatePlan.FileKey, UpdatePlan.FileState> files, UpdatePlan plan,
-			List<UpdatePlan.ModInfo> standardMods, ClientConfigJsons.ClientConfigFieldsV3 config) {
+	static Map<String, UpdatePlan.FileState> of(
+			ClientStorage storage,
+			ModpackJsons.ModpackContentFields installed,
+			Map<UpdatePlan.FileKey, UpdatePlan.FileState> files,
+			UpdatePlan plan,
+			List<UpdatePlan.ModInfo> standardMods,
+			ClientConfigJsons.ClientConfigFieldsV3 config) {
 		if (installed != null && plan.modpackId().equals(installed.modpackId)) return Map.of();
-		OwnershipLedger ledger = installed == null || installed.ownershipLedger == null ? null : OwnershipLedger.fromFields(installed.ownershipLedger);
+		OwnershipLedger ledger = installed == null || installed.ownershipLedger == null ? null
+				: OwnershipLedger.fromFields(installed.ownershipLedger);
 		Set<String> pinned = PinnedMods.index(config == null ? List.of() : config.pinnedModIds);
 		Map<String, UpdatePlan.ModInfo> modsByPath = new HashMap<>();
 		for (UpdatePlan.ModInfo mod : standardMods) modsByPath.put(mod.relativePath(), mod);
 		Map<UpdatePlan.FileKey, UpdatePlan.FileEdit> finalState = new HashMap<>();
 		for (UpdatePlan.FileEdit projected : plan.files())
-			if (projected != null) finalState.put(new UpdatePlan.FileKey(projected.root(), projected.relativePath()), projected);
+			if (projected != null)
+				finalState.put(new UpdatePlan.FileKey(projected.root(), projected.relativePath()), projected);
 		Environment environment = Environment.installed();
 		Path thisModJar = environment == null ? null : environment.thisModJar();
 		Path runningJar = thisModJar == null ? null : thisModJar.toAbsolutePath().normalize();
@@ -47,10 +54,13 @@ final class UnownedLocalMods {
 			if (key.root() != UpdatePlan.Root.GAME_DIR) continue;
 			String relative = key.relativePath();
 			if (!isDirectModChild(relative)) continue;
-			if (runningJar != null && storage.gamePath(relative).toAbsolutePath().normalize().equals(runningJar)) continue;
+			if (runningJar != null && storage.gamePath(relative).toAbsolutePath().normalize().equals(runningJar))
+				continue;
 			UpdatePlan.FileState observed = entry.getValue();
 			UpdatePlan.FileEdit projected = finalState.get(key);
-			if (projected == null || projected.after() == null || projected.expectedSize() != observed.size() || !projected.expectedHash().equalsIgnoreCase(observed.sha1())) continue;
+			if (projected == null || projected.after() == null || projected.expectedSize() != observed.size()
+					|| !projected.expectedHash().equalsIgnoreCase(observed.sha1()))
+				continue;
 			UpdatePlan.ModInfo mod = modsByPath.get(relative);
 			if (mod != null && PinnedMods.matches(pinned, mod.ids())) continue;
 			if (ownedBy(ledger, relative, observed)) continue;
@@ -62,12 +72,14 @@ final class UnownedLocalMods {
 	/** A logical path that is one file directly under the mods root, compared by its separators, never through a Path. */
 	private static boolean isDirectModChild(String logicalPath) {
 		String prefix = ModpackPathPolicy.MODS_ROOT + "/";
-		return logicalPath.startsWith(prefix) && logicalPath.length() > prefix.length() && logicalPath.indexOf('/', prefix.length()) < 0;
+		return logicalPath.startsWith(prefix) && logicalPath.length() > prefix.length()
+				&& logicalPath.indexOf('/', prefix.length()) < 0;
 	}
 
 	private static boolean ownedBy(OwnershipLedger ledger, String relative, UpdatePlan.FileState observed) {
 		if (ledger == null) return false;
 		OwnershipLedger.Entry entry = ledger.entries().get(relative);
-		return entry != null && entry.historicalHashes().contains(new ContentRef(observed.sha1().toLowerCase(Locale.ROOT), observed.size()));
+		return entry != null && entry.historicalHashes()
+				.contains(new ContentRef(observed.sha1().toLowerCase(Locale.ROOT), observed.size()));
 	}
 }

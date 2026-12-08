@@ -44,7 +44,13 @@ public final class DetachedProcesses {
 	}
 
 	/** Starts {@code main} on {@code classpath} so it survives this process exiting. */
-	public static void start(Class<?> main, List<String> jvmArgs, List<String> mainArgs, Path directory, Path log, List<Path> classpath) throws IOException {
+	public static void start(
+			Class<?> main,
+			List<String> jvmArgs,
+			List<String> mainArgs,
+			Path directory,
+			Path log,
+			List<Path> classpath) throws IOException {
 		Path java = javaExecutable();
 		String classpathString = joinClasspath(classpath);
 		List<String> command = new ArrayList<>();
@@ -66,7 +72,10 @@ public final class DetachedProcesses {
 		spawner.add(DetachedProcesses.class.getName());
 		spawner.add(logFile.toString());
 		spawner.addAll(command);
-		Process process = new ProcessBuilder(spawner).directory(directory.toFile()).redirectErrorStream(true).redirectOutput(Redirect.appendTo(logFile.toFile())).start();
+		Process process = new ProcessBuilder(spawner).directory(directory.toFile())
+				.redirectErrorStream(true)
+				.redirectOutput(Redirect.appendTo(logFile.toFile()))
+				.start();
 		try {
 			if (!process.waitFor(SPAWNER_WAIT_SECONDS, TimeUnit.SECONDS)) {
 				process.destroyForcibly();
@@ -88,8 +97,12 @@ public final class DetachedProcesses {
 		Path parent = log.getParent();
 		if (parent != null) Files.createDirectories(parent);
 		List<String> command = Arrays.asList(args).subList(1, args.length);
-		Path nullIn = PlatformUtils.operatingSystem() == PlatformUtils.OperatingSystem.WINDOWS ? Path.of("NUL") : Path.of("/dev/null");
-		new ProcessBuilder(command).redirectErrorStream(true).redirectOutput(Redirect.appendTo(log.toFile())).redirectInput(Redirect.from(nullIn.toFile())).start();
+		Path nullIn = PlatformUtils.operatingSystem() == PlatformUtils.OperatingSystem.WINDOWS ? Path.of("NUL")
+				: Path.of("/dev/null");
+		new ProcessBuilder(command).redirectErrorStream(true)
+				.redirectOutput(Redirect.appendTo(log.toFile()))
+				.redirectInput(Redirect.from(nullIn.toFile()))
+				.start();
 	}
 
 	/** Best-effort ignore of SIGHUP so a Unix work process survives the game session ending. */
@@ -110,7 +123,8 @@ public final class DetachedProcesses {
 		List<String> entries = new ArrayList<>();
 		for (Path entry : classpath) {
 			Path absolute = entry.toAbsolutePath().normalize();
-			if (!Files.isRegularFile(absolute) && !Files.isDirectory(absolute)) throw new IOException("Detached process classpath entry is unavailable: " + absolute);
+			if (!Files.isRegularFile(absolute) && !Files.isDirectory(absolute))
+				throw new IOException("Detached process classpath entry is unavailable: " + absolute);
 			entries.add(absolute.toString());
 		}
 		return String.join(File.pathSeparator, entries);

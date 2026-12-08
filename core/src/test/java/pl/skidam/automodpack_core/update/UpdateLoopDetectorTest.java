@@ -59,21 +59,26 @@ class UpdateLoopDetectorTest {
 
 	@Test
 	void invalidGuardFieldReadsAsAbsentAndClearSweepsTheSlot() throws IOException {
-		Files.writeString(runtimeFile(), "{\"schemaVersion\":1,\"restartLoop\":{\"schemaVersion\":1,\"fingerprint\":\"\",\"allowedRestarts\":0,\"lastAllowedRestartMillis\":-1}}");
+		Files.writeString(
+				runtimeFile(),
+				"{\"schemaVersion\":1,\"restartLoop\":{\"schemaVersion\":1,\"fingerprint\":\"\",\"allowedRestarts\":0,\"lastAllowedRestartMillis\":-1}}");
 
 		UpdateLoopDetector detector = detector(new AtomicLong(1_000));
 		assertEquals(UpdateLoopDetector.Decision.RESTART, detector.evaluateAndRecord("same-state").decision());
 		assertEquals(UpdateLoopDetector.Decision.RESTART, detector.evaluateAndRecord("same-state").decision());
 		detector.clear();
 		assertNull(stateFiles().readRuntimeLenient().restartLoop);
-		assertEquals(UpdateLoopDetector.Decision.RESTART, detector(new AtomicLong(1_000)).evaluateAndRecord("same-state").decision());
+		assertEquals(
+				UpdateLoopDetector.Decision.RESTART,
+				detector(new AtomicLong(1_000)).evaluateAndRecord("same-state").decision());
 	}
 
 	@Test
 	void customPolicyWithoutWindowDoesNotExpire() throws IOException {
 		AtomicLong now = new AtomicLong(1_000);
 
-		UpdateLoopDetector detector = new UpdateLoopDetector(stateFiles(), UpdateLoopDetector.Slot.STUCK_TRANSACTION, now::get, 3, null);
+		UpdateLoopDetector detector = new UpdateLoopDetector(
+				stateFiles(), UpdateLoopDetector.Slot.STUCK_TRANSACTION, now::get, 3, null);
 		assertEquals(UpdateLoopDetector.Decision.RESTART, detector.evaluateAndRecord("stuck-transaction").decision());
 		now.addAndGet(Duration.ofDays(30).toMillis());
 		assertEquals(UpdateLoopDetector.Decision.RESTART, detector.evaluateAndRecord("stuck-transaction").decision());
@@ -81,8 +86,11 @@ class UpdateLoopDetectorTest {
 		assertEquals(UpdateLoopDetector.Decision.RESTART, detector.evaluateAndRecord("stuck-transaction").decision());
 		now.addAndGet(Duration.ofDays(30).toMillis());
 		assertEquals(UpdateLoopDetector.Decision.SUPPRESS, detector.evaluateAndRecord("stuck-transaction").decision());
-		assertEquals(UpdateLoopDetector.Decision.SUPPRESS,
-				new UpdateLoopDetector(stateFiles(), UpdateLoopDetector.Slot.STUCK_TRANSACTION, now::get, 3, null).evaluateAndRecord("stuck-transaction").decision());
+		assertEquals(
+				UpdateLoopDetector.Decision.SUPPRESS,
+				new UpdateLoopDetector(stateFiles(), UpdateLoopDetector.Slot.STUCK_TRANSACTION, now::get, 3, null)
+						.evaluateAndRecord("stuck-transaction")
+						.decision());
 	}
 
 	@Test
@@ -103,14 +111,17 @@ class UpdateLoopDetectorTest {
 	void propagatesFailureWhenTheGuardStateCannotBeWritten() throws IOException {
 		Path unwritableRuntime = tempDir.resolve("runtime-directory");
 		Files.createDirectory(unwritableRuntime);
-		ClientStateFiles stateFiles = new ClientStateFiles(tempDir.resolve("state.json"), unwritableRuntime, tempDir.resolve("mutation.lock"));
-		UpdateLoopDetector detector = new UpdateLoopDetector(stateFiles, UpdateLoopDetector.Slot.RESTART, () -> 1_000L, 2, Duration.ofMinutes(3));
+		ClientStateFiles stateFiles = new ClientStateFiles(
+				tempDir.resolve("state.json"), unwritableRuntime, tempDir.resolve("mutation.lock"));
+		UpdateLoopDetector detector = new UpdateLoopDetector(
+				stateFiles, UpdateLoopDetector.Slot.RESTART, () -> 1_000L, 2, Duration.ofMinutes(3));
 
 		assertThrows(IOException.class, () -> detector.evaluateAndRecord("same-state"));
 	}
 
 	private UpdateLoopDetector detector(AtomicLong now) {
-		return new UpdateLoopDetector(stateFiles(), UpdateLoopDetector.Slot.RESTART, now::get, 2, Duration.ofMinutes(3));
+		return new UpdateLoopDetector(
+				stateFiles(), UpdateLoopDetector.Slot.RESTART, now::get, 2, Duration.ofMinutes(3));
 	}
 
 	private Path runtimeFile() {

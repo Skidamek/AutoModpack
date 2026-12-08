@@ -23,8 +23,9 @@ class TrustBoundaryIsolationTest {
 	private static final String OWN = "pl/skidam/automodpack_core/protocol/trust/";
 	private static final String OWN_DOTTED = "pl.skidam.automodpack_core.protocol.trust.";
 	private static final String MOD_PREFIX = "pl/skidam/";
-	private static final List<String> FORBIDDEN = List.of("net/minecraft", "net/fabricmc", "cpw/mods", "net/neoforged", "net/minecraftforge", "com/google/gson", "org/slf4j", "org/apache/logging", "amp_libs",
-			"org/bouncycastle");
+	private static final List<String> FORBIDDEN = List.of(
+			"net/minecraft", "net/fabricmc", "cpw/mods", "net/neoforged", "net/minecraftforge", "com/google/gson",
+			"org/slf4j", "org/apache/logging", "amp_libs", "org/bouncycastle");
 
 	@Test
 	void nothingOutsideTheBoundaryReferencesItsInternalClasses() throws Exception {
@@ -32,11 +33,13 @@ class TrustBoundaryIsolationTest {
 		Path boundary = root.resolve(Path.of("protocol", "trust"));
 		List<String> violations = new ArrayList<>();
 		try (var walk = Files.walk(root)) {
-			for (Path file : walk.filter(path -> path.toString().endsWith(".class") && !path.startsWith(boundary)).toList()) {
+			for (Path file : walk.filter(path -> path.toString().endsWith(".class") && !path.startsWith(boundary))
+					.toList()) {
 				// Trust is the one door: it names the boundary class to load it, and every other reference is a leak.
 				if (file.getFileName().toString().equals("Trust.class")) continue;
 				String text = new String(Files.readAllBytes(file), StandardCharsets.ISO_8859_1);
-				if (text.contains(OWN) || text.contains(OWN_DOTTED)) violations.add(file.getFileName() + " references " + OWN);
+				if (text.contains(OWN) || text.contains(OWN_DOTTED))
+					violations.add(file.getFileName() + " references " + OWN);
 			}
 		}
 		assertTrue(violations.isEmpty(), String.join("\n", violations));
@@ -63,15 +66,19 @@ class TrustBoundaryIsolationTest {
 		List<String> violations = new ArrayList<>();
 		for (Path file : files) {
 			String text = new String(Files.readAllBytes(file), StandardCharsets.ISO_8859_1);
-			for (String forbidden : FORBIDDEN) if (text.contains(forbidden)) violations.add(file.getFileName() + " references " + forbidden);
+			for (String forbidden : FORBIDDEN)
+				if (text.contains(forbidden)) violations.add(file.getFileName() + " references " + forbidden);
 			for (int at = text.indexOf(MOD_PREFIX); at >= 0; at = text.indexOf(MOD_PREFIX, at + 1)) {
-				if (!text.startsWith(OWN, at)) violations.add(file.getFileName() + " references " + text.substring(at, Math.min(text.length(), at + 80)));
+				if (!text.startsWith(OWN, at))
+					violations.add(
+							file.getFileName() + " references " + text.substring(at, Math.min(text.length(), at + 80)));
 			}
 		}
 		assertTrue(violations.isEmpty(), String.join("\n", violations));
 	}
 
 	private static Path classesRoot() throws Exception {
-		return Path.of(TrustBoundary.class.getProtectionDomain().getCodeSource().getLocation().toURI()).resolve(Path.of("pl", "skidam", "automodpack_core"));
+		return Path.of(TrustBoundary.class.getProtectionDomain().getCodeSource().getLocation().toURI())
+				.resolve(Path.of("pl", "skidam", "automodpack_core"));
 	}
 }

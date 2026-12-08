@@ -77,21 +77,32 @@ class HttpContractAuthorizationTest extends HttpContractFixtures {
 		Channel serverChannel = null;
 		try {
 			LocalAddress address = new LocalAddress("http-contract-" + UUID.randomUUID());
-			serverChannel = new ServerBootstrap().group(eventLoop).channel(LocalServerChannel.class).childHandler(new ChannelInitializer<LocalChannel>() {
-				@Override
-				protected void initChannel(LocalChannel channel) {
-					channel.pipeline().addLast(new HttpContractHandler(server, authExecutor, false));
-				}
-			}).bind(address).sync().channel();
+			serverChannel = new ServerBootstrap().group(eventLoop)
+					.channel(LocalServerChannel.class)
+					.childHandler(new ChannelInitializer<LocalChannel>() {
+						@Override
+						protected void initChannel(LocalChannel channel) {
+							channel.pipeline().addLast(new HttpContractHandler(server, authExecutor, false));
+						}
+					})
+					.bind(address)
+					.sync()
+					.channel();
 
 			CompletableFuture<byte[]> blocked = new CompletableFuture<>();
 			Channel blockedChannel = connect(eventLoop, address, blocked);
-			blockedChannel.writeAndFlush(Unpooled.copiedBuffer(request("/head", "Authorization: Bearer " + blockedSecret.secret(), "Connection: close"), StandardCharsets.UTF_8));
+			blockedChannel.writeAndFlush(
+					Unpooled.copiedBuffer(
+							request("/head", "Authorization: Bearer " + blockedSecret.secret(), "Connection: close"),
+							StandardCharsets.UTF_8));
 			assertTrue(entered.await(5, TimeUnit.SECONDS), "the blocked player check must reach the game call");
 
 			CompletableFuture<byte[]> fast = new CompletableFuture<>();
 			Channel fastChannel = connect(eventLoop, address, fast);
-			fastChannel.writeAndFlush(Unpooled.copiedBuffer(request("/head", "Authorization: Bearer " + fastSecret.secret(), "Connection: close"), StandardCharsets.UTF_8));
+			fastChannel.writeAndFlush(
+					Unpooled.copiedBuffer(
+							request("/head", "Authorization: Bearer " + fastSecret.secret(), "Connection: close"),
+							StandardCharsets.UTF_8));
 			byte[] fastResponse = fast.get(5, TimeUnit.SECONDS);
 			assertTrue(headOf(fastResponse).startsWith("HTTP/1.1 200 OK\r\n"), headOf(fastResponse));
 			assertEquals(1, release.getCount(), "the fast channel answered while the blocked check was still parked");
@@ -132,7 +143,9 @@ class HttpContractAuthorizationTest extends HttpContractFixtures {
 			String second = request("/journal", "Authorization: Bearer " + secret.secret());
 			channel.writeInbound(Unpooled.copiedBuffer(first + second, StandardCharsets.UTF_8));
 			channel.runPendingTasks();
-			assertEquals(0, channel.outboundMessages().size(), "a pipelined request must wait behind the fresh player check");
+			assertEquals(
+					0, channel.outboundMessages().size(),
+					"a pipelined request must wait behind the fresh player check");
 			assertEquals(1, authExecutor.size());
 
 			authExecutor.runAll();
@@ -145,9 +158,13 @@ class HttpContractAuthorizationTest extends HttpContractFixtures {
 			int firstLength = contentLength(new String(wire, 0, firstHeadEnd, StandardCharsets.US_ASCII));
 			int secondStart = firstHeadEnd + firstLength;
 			int secondHeadEnd = secondStart + headerEnd(Arrays.copyOfRange(wire, secondStart, wire.length));
-			assertArrayEquals(Files.readAllBytes(fixture.headPath()), Arrays.copyOfRange(wire, firstHeadEnd, secondStart));
-			assertTrue(new String(wire, secondStart, secondHeadEnd - secondStart, StandardCharsets.US_ASCII).startsWith("HTTP/1.1 200 OK\r\n"));
-			assertArrayEquals(Files.readAllBytes(fixture.journalPath()), Arrays.copyOfRange(wire, secondHeadEnd, wire.length));
+			assertArrayEquals(
+					Files.readAllBytes(fixture.headPath()), Arrays.copyOfRange(wire, firstHeadEnd, secondStart));
+			assertTrue(
+					new String(wire, secondStart, secondHeadEnd - secondStart, StandardCharsets.US_ASCII)
+							.startsWith("HTTP/1.1 200 OK\r\n"));
+			assertArrayEquals(
+					Files.readAllBytes(fixture.journalPath()), Arrays.copyOfRange(wire, secondHeadEnd, wire.length));
 		} finally {
 			LoaderServices.installGameCall(previous);
 			SecretsStore.removeHostSecret(playerId);
@@ -168,16 +185,22 @@ class HttpContractAuthorizationTest extends HttpContractFixtures {
 			HttpContractHandler handler = new HttpContractHandler(server, authExecutor, false);
 			EmbeddedChannel channel = new EmbeddedChannel(handler);
 			channels.add(channel);
-			channel.writeInbound(Unpooled.copiedBuffer(request("/head", "Authorization: Bearer " + secret.secret()), StandardCharsets.UTF_8));
+			channel.writeInbound(
+					Unpooled.copiedBuffer(
+							request("/head", "Authorization: Bearer " + secret.secret()), StandardCharsets.UTF_8));
 			channel.runPendingTasks();
 			assertEquals(1, server.activityTracker().snapshot(Map.of()).inFlight().size(), "the check is still queued");
 
 			channel.close();
 			channel.runPendingTasks();
-			assertTrue(server.activityTracker().snapshot(Map.of()).inFlight().isEmpty(), "a disconnect must complete the in-flight span");
+			assertTrue(
+					server.activityTracker().snapshot(Map.of()).inFlight().isEmpty(),
+					"a disconnect must complete the in-flight span");
 			authExecutor.runAll();
 			channel.runPendingTasks();
-			assertTrue(server.activityTracker().snapshot(Map.of()).inFlight().isEmpty(), "the late answer must not revive the dropped span");
+			assertTrue(
+					server.activityTracker().snapshot(Map.of()).inFlight().isEmpty(),
+					"the late answer must not revive the dropped span");
 		} finally {
 			LoaderServices.installGameCall(previous);
 			SecretsStore.removeHostSecret(playerId);
@@ -246,7 +269,8 @@ class HttpContractAuthorizationTest extends HttpContractFixtures {
 		SecretsStore.saveHostSecret(playerId, secret, "Player");
 		GameCallService previous = LoaderServices.gameCall();
 		LoaderServices.installGameCall((address, id, playerName) -> {
-			throw new Secrets.AuthorizationUnavailableException("the server tick thread timed out", new TimeoutException("5 s"));
+			throw new Secrets.AuthorizationUnavailableException(
+					"the server tick thread timed out", new TimeoutException("5 s"));
 		});
 		try {
 			HttpContractHandler handler = new HttpContractHandler(server, Runnable::run, false);
@@ -266,13 +290,18 @@ class HttpContractAuthorizationTest extends HttpContractFixtures {
 		}
 	}
 
-	private static Channel connect(DefaultEventLoopGroup eventLoop, LocalAddress address, CompletableFuture<byte[]> response) throws InterruptedException {
-		Bootstrap bootstrap = new Bootstrap().group(eventLoop).channel(LocalChannel.class).handler(new ChannelInitializer<LocalChannel>() {
-			@Override
-			protected void initChannel(LocalChannel channel) {
-				channel.pipeline().addLast(new Collector(response));
-			}
-		});
+	private static Channel connect(
+			DefaultEventLoopGroup eventLoop,
+			LocalAddress address,
+			CompletableFuture<byte[]> response) throws InterruptedException {
+		Bootstrap bootstrap = new Bootstrap().group(eventLoop)
+				.channel(LocalChannel.class)
+				.handler(new ChannelInitializer<LocalChannel>() {
+					@Override
+					protected void initChannel(LocalChannel channel) {
+						channel.pipeline().addLast(new Collector(response));
+					}
+				});
 		ChannelFuture connected = bootstrap.connect(address);
 		assertTrue(connected.await(5, TimeUnit.SECONDS), "a channel on the shared event loop must connect");
 		return connected.channel();
@@ -331,14 +360,16 @@ class HttpContractAuthorizationTest extends HttpContractFixtures {
 
 	private static int headerEnd(byte[] wire) {
 		for (int index = 0; index + 4 <= wire.length; index++) {
-			if (wire[index] == '\r' && wire[index + 1] == '\n' && wire[index + 2] == '\r' && wire[index + 3] == '\n') return index + 4;
+			if (wire[index] == '\r' && wire[index + 1] == '\n' && wire[index + 2] == '\r' && wire[index + 3] == '\n')
+				return index + 4;
 		}
 		throw new AssertionError("No response head terminator");
 	}
 
 	private static int contentLength(String head) {
 		for (String line : head.split("\r\n")) {
-			if (line.regionMatches(true, 0, "Content-Length: ", 0, "Content-Length: ".length())) return Integer.parseInt(line.substring("Content-Length: ".length()));
+			if (line.regionMatches(true, 0, "Content-Length: ", 0, "Content-Length: ".length()))
+				return Integer.parseInt(line.substring("Content-Length: ".length()));
 		}
 		throw new AssertionError("No Content-Length in " + head);
 	}

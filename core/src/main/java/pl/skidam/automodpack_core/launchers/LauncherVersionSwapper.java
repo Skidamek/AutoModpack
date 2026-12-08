@@ -71,7 +71,9 @@ public class LauncherVersionSwapper {
 			if (first == null || fallback == null) return first == null ? fallback : first;
 			String loader = blank(first.loader) ? fallback.loader : first.loader;
 			boolean sameLoader = loader != null && loader.equalsIgnoreCase(fallback.loader);
-			return of(loader, blank(first.loaderVersion) && sameLoader ? fallback.loaderVersion : first.loaderVersion, blank(first.mcVersion) ? fallback.mcVersion : first.mcVersion);
+			return of(
+					loader, blank(first.loaderVersion) && sameLoader ? fallback.loaderVersion : first.loaderVersion,
+					blank(first.mcVersion) ? fallback.mcVersion : first.mcVersion);
 		}
 
 		/** The {@code key=value} words {@link #decode} reads back; blank parts are left out. */
@@ -109,7 +111,8 @@ public class LauncherVersionSwapper {
 		public boolean vouchesFor(String uid, String version) {
 			if (MC_UID.equals(uid)) return axes.contains(Axis.GAME_VERSION) && version.equals(versions.mcVersion());
 			return (axes.contains(Axis.LOADER_TYPE) || axes.contains(Axis.LOADER_VERSION)) && !blank(versions.loader())
-					&& uid.equals(LOADER_UIDS.get(versions.loader().toLowerCase(Locale.ROOT))) && version.equals(versions.loaderVersion());
+					&& uid.equals(LOADER_UIDS.get(versions.loader().toLowerCase(Locale.ROOT)))
+					&& version.equals(versions.loaderVersion());
 		}
 	}
 
@@ -118,7 +121,8 @@ public class LauncherVersionSwapper {
 
 	/** The Prism meta uid of the Minecraft component, and the loader uids MultiMC reads for every loader it may run. */
 	static final String MC_UID = "net.minecraft";
-	static final Map<String, String> LOADER_UIDS = Map.of("fabric", "net.fabricmc.fabric-loader", "quilt", "org.quiltmc.quilt-loader", "forge", "net.minecraftforge",
+	static final Map<String, String> LOADER_UIDS = Map.of(
+			"fabric", "net.fabricmc.fabric-loader", "quilt", "org.quiltmc.quilt-loader", "forge", "net.minecraftforge",
 			"neoforge", "net.neoforged");
 
 	/**
@@ -127,8 +131,15 @@ public class LauncherVersionSwapper {
 	 * fatal axes are compared, and the pack goes manual: the player sets the versions in the launcher by hand.
 	 * A pack that publishes no version metadata at all is files-only: no switch and no refusal.
 	 */
-	public static SwitchPlan planSwitch(String serverLoader, String serverLoaderVersion, String serverMcVersion, boolean syncVersions, String clientLoader,
-			String clientMcVersion, LauncherAdapter adapter, BiPredicate<String, String> versionKnown) {
+	public static SwitchPlan planSwitch(
+			String serverLoader,
+			String serverLoaderVersion,
+			String serverMcVersion,
+			boolean syncVersions,
+			String clientLoader,
+			String clientMcVersion,
+			LauncherAdapter adapter,
+			BiPredicate<String, String> versionKnown) {
 		if (blank(serverLoader) && blank(serverLoaderVersion) && blank(serverMcVersion)) {
 			// The pack publishes no version metadata (advertise-versions-to-sync: false): the pack syncs as files and
 			// the launcher's own versions stand. The unsupported-loader refusal below needs a named loader to judge.
@@ -143,7 +154,9 @@ public class LauncherVersionSwapper {
 			return new SwitchPlan(axes, true, null);
 		}
 		if (serverLoader == null || !SWITCHABLE_LOADERS.contains(serverLoader.toLowerCase(Locale.ROOT)))
-			return new SwitchPlan(EnumSet.noneOf(Axis.class), false, "This pack uses the unsupported modloader '" + serverLoader + "'");
+			return new SwitchPlan(
+					EnumSet.noneOf(Axis.class), false,
+					"This pack uses the unsupported modloader '" + serverLoader + "'");
 		EnumSet<Axis> axes;
 		try {
 			axes = adapter.requiredAxes(serverLoader, serverLoaderVersion, serverMcVersion);
@@ -153,7 +166,9 @@ public class LauncherVersionSwapper {
 		if (axes.isEmpty()) return new SwitchPlan(EnumSet.noneOf(Axis.class), false, null);
 		if (!syncVersions) {
 			if (axes.contains(Axis.GAME_VERSION))
-				return new SwitchPlan(axes, false, "Version syncing is disabled in the AutoModpack settings, and this pack needs the game version switched to run");
+				return new SwitchPlan(
+						axes, false,
+						"Version syncing is disabled in the AutoModpack settings, and this pack needs the game version switched to run");
 			return new SwitchPlan(EnumSet.noneOf(Axis.class), false, null);
 		}
 		if (serverLoaderVersion == null || serverLoaderVersion.isBlank()) {
@@ -169,7 +184,9 @@ public class LauncherVersionSwapper {
 			String version = axis == Axis.GAME_VERSION ? serverMcVersion : serverLoaderVersion;
 			if (versionKnown.test(uid, version)) continue;
 			if (axis == Axis.GAME_VERSION)
-				return new SwitchPlan(axes, false, "meta.prismlauncher.org does not know " + uid + " " + version + ", so this switch refuses rather than write a Minecraft version that may not exist");
+				return new SwitchPlan(
+						axes, false, "meta.prismlauncher.org does not know " + uid + " " + version
+								+ ", so this switch refuses rather than write a Minecraft version that may not exist");
 			LOGGER.warn("Skipping launcher {} switch; meta.prismlauncher.org does not know {} {}", axis, uid, version);
 			iterator.remove();
 		}
@@ -183,7 +200,8 @@ public class LauncherVersionSwapper {
 	 */
 	public static boolean apply(Switch launcherSwitch, Path gameDirectory) throws IOException {
 		Versions target = launcherSwitch.versions();
-		return writableAdapter(gameDirectory).apply(launcherSwitch.axes(), target.loader(), target.loaderVersion(), target.mcVersion());
+		return writableAdapter(gameDirectory)
+				.apply(launcherSwitch.axes(), target.loader(), target.loaderVersion(), target.mcVersion());
 	}
 
 	/** Throws unless the instance around {@code gameDirectory} holds launcher metadata this switch can be written to and read back. */
@@ -212,7 +230,8 @@ public class LauncherVersionSwapper {
 	public static LauncherAdapter detect(Path gameDirectory) {
 		Path instance = gameDirectory.toAbsolutePath().normalize().getParent();
 		if (instance == null) return null;
-		List<LauncherAdapter> adapters = List.of(new MultiMCMeta(instance.resolve("mmc-pack.json")), new PandoraMeta(instance.resolve("info_v1.json")));
+		List<LauncherAdapter> adapters = List.of(
+				new MultiMCMeta(instance.resolve("mmc-pack.json")), new PandoraMeta(instance.resolve("info_v1.json")));
 		for (LauncherAdapter adapter : adapters) {
 			if (adapter.detected()) return adapter;
 		}
@@ -220,7 +239,11 @@ public class LauncherVersionSwapper {
 	}
 
 	/** The axes that leave the pack unbootable on the running game: a different Minecraft version or modloader type. */
-	static EnumSet<Axis> fatalAxes(String targetLoader, String targetMcVersion, String runningLoader, String runningMcVersion) {
+	static EnumSet<Axis> fatalAxes(
+			String targetLoader,
+			String targetMcVersion,
+			String runningLoader,
+			String runningMcVersion) {
 		EnumSet<Axis> axes = EnumSet.noneOf(Axis.class);
 		if (differs(targetMcVersion, runningMcVersion)) axes.add(Axis.GAME_VERSION);
 		if (differsIgnoreCase(targetLoader, runningLoader)) axes.add(Axis.LOADER_TYPE);

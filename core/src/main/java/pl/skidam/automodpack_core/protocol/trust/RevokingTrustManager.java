@@ -40,7 +40,9 @@ final class RevokingTrustManager extends X509ExtendedTrustManager {
 
 	private RevokingTrustManager(X509ExtendedTrustManager delegate) {
 		this.delegate = delegate;
-		this.anchors = Arrays.stream(delegate.getAcceptedIssuers()).map(certificate -> new TrustAnchor(certificate, null)).collect(Collectors.toUnmodifiableSet());
+		this.anchors = Arrays.stream(delegate.getAcceptedIssuers())
+				.map(certificate -> new TrustAnchor(certificate, null))
+				.collect(Collectors.toUnmodifiableSet());
 	}
 
 	/** The platform CA set when {@code trustStore} is null; tests inject a keystore. */
@@ -69,13 +71,15 @@ final class RevokingTrustManager extends X509ExtendedTrustManager {
 	}
 
 	@Override
-	public void checkServerTrusted(X509Certificate[] chain, String authType, Socket socket) throws CertificateException {
+	public void checkServerTrusted(X509Certificate[] chain, String authType, Socket socket)
+			throws CertificateException {
 		delegate.checkServerTrusted(chain, authType, socket);
 		rejectBlocked(chain);
 	}
 
 	@Override
-	public void checkServerTrusted(X509Certificate[] chain, String authType, SSLEngine engine) throws CertificateException {
+	public void checkServerTrusted(X509Certificate[] chain, String authType, SSLEngine engine)
+			throws CertificateException {
 		delegate.checkServerTrusted(chain, authType, engine);
 		rejectBlocked(chain);
 	}
@@ -86,12 +90,14 @@ final class RevokingTrustManager extends X509ExtendedTrustManager {
 	}
 
 	@Override
-	public void checkClientTrusted(X509Certificate[] chain, String authType, Socket socket) throws CertificateException {
+	public void checkClientTrusted(X509Certificate[] chain, String authType, Socket socket)
+			throws CertificateException {
 		delegate.checkClientTrusted(chain, authType, socket);
 	}
 
 	@Override
-	public void checkClientTrusted(X509Certificate[] chain, String authType, SSLEngine engine) throws CertificateException {
+	public void checkClientTrusted(X509Certificate[] chain, String authType, SSLEngine engine)
+			throws CertificateException {
 		delegate.checkClientTrusted(chain, authType, engine);
 	}
 
@@ -100,7 +106,9 @@ final class RevokingTrustManager extends X509ExtendedTrustManager {
 	 * runs through no blocked certificate. The builder is consulted only when a blocked certificate is on some path.
 	 */
 	private void rejectBlocked(X509Certificate[] chain) throws CertificateException {
-		List<X509Certificate> presented = Arrays.stream(chain).filter(certificate -> !TrustBoundary.blocks(certificate)).toList();
+		List<X509Certificate> presented = Arrays.stream(chain)
+				.filter(certificate -> !TrustBoundary.blocks(certificate))
+				.toList();
 		Set<TrustAnchor> clean = allowedAnchors();
 		if (presented.size() == chain.length && clean.size() == anchors.size()) return;
 		if (presented.isEmpty() || presented.get(0) != chain[0]) throw blocked();
@@ -116,7 +124,9 @@ final class RevokingTrustManager extends X509ExtendedTrustManager {
 		long generation = TrustBoundary.generation();
 		AllowedAnchors cached = cachedAllowedAnchors;
 		if (cached != null && cached.generation() == generation) return cached.anchors();
-		Set<TrustAnchor> clean = anchors.stream().filter(anchor -> !TrustBoundary.blocks(anchor.getTrustedCert())).collect(Collectors.toUnmodifiableSet());
+		Set<TrustAnchor> clean = anchors.stream()
+				.filter(anchor -> !TrustBoundary.blocks(anchor.getTrustedCert()))
+				.collect(Collectors.toUnmodifiableSet());
 		AllowedAnchors fresh = new AllowedAnchors(generation, clean);
 		cachedAllowedAnchors = fresh;
 		return clean;
@@ -132,12 +142,13 @@ final class RevokingTrustManager extends X509ExtendedTrustManager {
 			X509Certificate certificate = pending.pop();
 			if (TrustBoundary.blocks(certificate)) continue;
 			for (TrustAnchor anchor : anchors)
-				if (anchor.getTrustedCert().equals(certificate) || issued(anchor.getTrustedCert(), certificate) && !TrustBoundary.blocks(anchor.getTrustedCert())) return true;
-			for (X509Certificate issuer : presented)
-				if (!seen.contains(issuer) && issued(issuer, certificate)) {
-					seen.add(issuer);
-					pending.push(issuer);
-				}
+				if (anchor.getTrustedCert().equals(certificate) || issued(anchor.getTrustedCert(), certificate)
+						&& !TrustBoundary.blocks(anchor.getTrustedCert()))
+					return true;
+			for (X509Certificate issuer : presented) if (!seen.contains(issuer) && issued(issuer, certificate)) {
+				seen.add(issuer);
+				pending.push(issuer);
+			}
 		}
 		return false;
 	}
@@ -154,14 +165,14 @@ final class RevokingTrustManager extends X509ExtendedTrustManager {
 
 	/** Whether a PKIX path runs from the leaf through {@code certificates} to one of {@code trusted}; revocation stays off, the JDK and OneCRL own it. */
 	private static boolean builds(X509Certificate leaf, List<X509Certificate> certificates, Set<TrustAnchor> trusted) {
-		for (TrustAnchor anchor : trusted)
-			if (anchor.getTrustedCert().equals(leaf)) return true;
+		for (TrustAnchor anchor : trusted) if (anchor.getTrustedCert().equals(leaf)) return true;
 		try {
 			X509CertSelector target = new X509CertSelector();
 			target.setCertificate(leaf);
 			PKIXBuilderParameters parameters = new PKIXBuilderParameters(trusted, target);
 			parameters.setRevocationEnabled(false);
-			parameters.addCertStore(CertStore.getInstance("Collection", new CollectionCertStoreParameters(certificates)));
+			parameters
+					.addCertStore(CertStore.getInstance("Collection", new CollectionCertStoreParameters(certificates)));
 			CertPathBuilder.getInstance("PKIX").build(parameters);
 			return true;
 		} catch (GeneralSecurityException e) {
@@ -170,6 +181,8 @@ final class RevokingTrustManager extends X509ExtendedTrustManager {
 	}
 
 	private static CertificateException blocked() {
-		return new CertificateException("Certificate is blocked by OneCRL", new CertificateRevokedException(new Date(0), CRLReason.UNSPECIFIED, new X500Principal("CN=OneCRL"), Map.of()));
+		return new CertificateException(
+				"Certificate is blocked by OneCRL", new CertificateRevokedException(
+						new Date(0), CRLReason.UNSPECIFIED, new X500Principal("CN=OneCRL"), Map.of()));
 	}
 }

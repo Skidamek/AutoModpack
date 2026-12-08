@@ -15,12 +15,19 @@ import java.util.Objects;
  * detail for the error screen and the copy action. The stack trace stays in the copy action and log.
  * </p>
  */
-public record FailureRequest(Throwable cause, String messageKey, List<Object> messageArguments, FailureCategory category,
-		FailureDestination returnDestination, Runnable retryAction, List<String> diagnosticDetails) {
+public record FailureRequest(
+		Throwable cause,
+		String messageKey,
+		List<Object> messageArguments,
+		FailureCategory category,
+		FailureDestination returnDestination,
+		Runnable retryAction,
+		List<String> diagnosticDetails) {
 
 	public FailureRequest {
 		Objects.requireNonNull(cause, "cause");
-		if (Objects.requireNonNull(messageKey, "messageKey").isBlank()) throw new IllegalArgumentException("Failure message key is blank");
+		if (Objects.requireNonNull(messageKey, "messageKey").isBlank())
+			throw new IllegalArgumentException("Failure message key is blank");
 		Objects.requireNonNull(messageArguments, "messageArguments");
 		Objects.requireNonNull(category, "category");
 		Objects.requireNonNull(returnDestination, "returnDestination");
@@ -29,15 +36,23 @@ public record FailureRequest(Throwable cause, String messageKey, List<Object> me
 		diagnosticDetails = List.copyOf(diagnosticDetails);
 	}
 
-	public static FailureRequest of(Throwable cause, String messageKey, FailureCategory category, FailureDestination returnDestination,
-			Runnable retryAction, Object... messageArguments) {
-		return new FailureRequest(cause, messageKey, Arrays.asList(messageArguments.clone()), category, returnDestination, retryAction, causeLines(cause));
+	public static FailureRequest of(
+			Throwable cause,
+			String messageKey,
+			FailureCategory category,
+			FailureDestination returnDestination,
+			Runnable retryAction,
+			Object... messageArguments) {
+		return new FailureRequest(
+				cause, messageKey, Arrays.asList(messageArguments.clone()), category, returnDestination, retryAction,
+				causeLines(cause));
 	}
 
 	public FailureRequest withDiagnosticDetails(String... details) {
 		List<String> merged = new ArrayList<>(Arrays.asList(details.clone()));
 		for (String line : diagnosticDetails) if (!merged.contains(line)) merged.add(line);
-		return new FailureRequest(cause, messageKey, messageArguments, category, returnDestination, retryAction, merged);
+		return new FailureRequest(
+				cause, messageKey, messageArguments, category, returnDestination, retryAction, merged);
 	}
 
 	private static List<String> causeLines(Throwable cause) {
@@ -60,6 +75,7 @@ public record FailureRequest(Throwable cause, String messageKey, List<Object> me
 		StringWriter trace = new StringWriter();
 		cause.printStackTrace(new PrintWriter(trace));
 		String context = diagnosticDetails.isEmpty() ? "" : "\n" + String.join("\n", diagnosticDetails) + "\n";
-		return "AutoModpack failure\nCategory: " + category.key() + "\nMessage key: " + messageKey + context + "\n" + trace;
+		return "AutoModpack failure\nCategory: " + category.key() + "\nMessage key: " + messageKey + context + "\n"
+				+ trace;
 	}
 }

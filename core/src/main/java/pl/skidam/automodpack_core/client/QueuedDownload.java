@@ -42,7 +42,8 @@ public class QueuedDownload {
 	public final AtomicLong remainingBytes = new AtomicLong();
 	public volatile HttpFileDownloader.AttemptControl attemptControl;
 
-	public QueuedDownload(String sha1, String name, List<DownloadSource> sources, String murmur, String fileType, long fileSize, int seq, Runnable successCallback,
+	public QueuedDownload(String sha1, String name, List<DownloadSource> sources, String murmur, String fileType,
+			long fileSize, int seq, Runnable successCallback,
 			Consumer<DownloadManager.FailureCategory> failureCallback) {
 		this.sha1 = sha1;
 		this.name = name;

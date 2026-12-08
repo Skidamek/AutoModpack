@@ -18,14 +18,17 @@ public final class ReplayClient implements AutoCloseable {
 
 	public Handle hold(Path path, Open open) {
 		if (process != null) throw new WinProbeFailed("ReplayClient already holds a file");
-		String script = "$p = [System.IO.File]::Open('" + psLiteral(path.toAbsolutePath().normalize().toString()) + "', [System.IO.FileMode]::Open, [System.IO.FileAccess]::" + open.access + ", [System.IO.FileShare]::"
-				+ open.share + "); [Console]::Out.WriteLine('held'); [Console]::Out.Flush(); [Console]::In.ReadLine() | Out-Null; $p.Close()";
+		String script = "$p = [System.IO.File]::Open('" + psLiteral(path.toAbsolutePath().normalize().toString())
+				+ "', [System.IO.FileMode]::Open, [System.IO.FileAccess]::" + open.access + ", [System.IO.FileShare]::"
+				+ open.share
+				+ "); [Console]::Out.WriteLine('held'); [Console]::Out.Flush(); [Console]::In.ReadLine() | Out-Null; $p.Close()";
 		ProcessBuilder builder = new ProcessBuilder("powershell", "-NoProfile", "-Command", script);
 		builder.redirectErrorStream(true);
 		try {
 			process = builder.start();
 			stdin = new BufferedWriter(new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8));
-			BufferedReader stdout = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));
+			BufferedReader stdout = new BufferedReader(
+					new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));
 			String line = stdout.readLine();
 			if (!"held".equals(line)) {
 				process.destroyForcibly();

@@ -20,7 +20,8 @@ public final class CertificateTrustStore {
 		try {
 			return OriginTrustStore.get(storage(), origin);
 		} catch (IOException e) {
-			throw new ConfigTools.ConfigException("Failed to load certificate trust for " + AddressHelpers.formatAddress(origin), e);
+			throw new ConfigTools.ConfigException(
+					"Failed to load certificate trust for " + AddressHelpers.formatAddress(origin), e);
 		}
 	}
 
@@ -34,12 +35,16 @@ public final class CertificateTrustStore {
 	}
 
 	public static synchronized void save(InetSocketAddress origin, String fingerprint, ConnectionJsons.Reason reason) {
-		if (origin == null || reason == null) throw new IllegalArgumentException("Origin and trust reason are required");
+		if (origin == null || reason == null)
+			throw new IllegalArgumentException("Origin and trust reason are required");
 		String normalized = NetUtils.normalizeFingerprint(fingerprint);
 		ConnectionJsons.CertificateTrustEntry existing = get(origin);
-		if (existing != null && Objects.equals(existing.fingerprint, normalized) && Objects.equals(existing.reason, reason.name())) return;
+		if (existing != null && Objects.equals(existing.fingerprint, normalized)
+				&& Objects.equals(existing.reason, reason.name()))
+			return;
 		try {
-			OriginTrustStore.save(storage(), origin, new ConnectionJsons.CertificateTrustEntry(normalized, reason.name()));
+			OriginTrustStore
+					.save(storage(), origin, new ConnectionJsons.CertificateTrustEntry(normalized, reason.name()));
 		} catch (IOException e) {
 			throw new ConfigTools.ConfigException("Failed to save certificate trust", e);
 		}

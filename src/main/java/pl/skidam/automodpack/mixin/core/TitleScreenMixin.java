@@ -28,7 +28,9 @@ public abstract class TitleScreenMixin extends Screen {
 		if (!LaunchApplyNotice.pending()) return;
 		int buttonWidth = Math.min(220, Math.max(64, width / 3));
 		int buttonX = width - buttonWidth - 4;
-		Button button = VersionedScreen.buttonWidget(buttonX, 8, buttonWidth, 20, VersionedText.text("automodpack.launchNotice.button"), press -> LaunchApplyNotice.open(this));
+		Button button = VersionedScreen.buttonWidget(
+				buttonX, 8, buttonWidth, 20, VersionedText.text("automodpack.launchNotice.button"),
+				press -> LaunchApplyNotice.open(this));
 		addRenderableWidget(button);
 	}
 }

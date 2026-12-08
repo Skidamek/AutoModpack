@@ -38,11 +38,15 @@ public final class HostRole {
 		this.integrated = integrated;
 	}
 
-	public static HostRole open(EnvironmentType environment, Path gameDirectory, ModpackExecutor executor) throws IOException {
-		if (environment != EnvironmentType.CLIENT) return new HostRole(select(environment, null, false), executor, null, false);
+	public static HostRole open(EnvironmentType environment, Path gameDirectory, ModpackExecutor executor)
+			throws IOException {
+		if (environment != EnvironmentType.CLIENT)
+			return new HostRole(select(environment, null, false), executor, null, false);
 		ClientStorage storage = ClientStorage.open(gameDirectory);
 		var activeState = storage.readActiveState();
-		String active = activeState != null && activeState.modpackId != null && !activeState.modpackId.isBlank() ? activeState.modpackId : null;
+		String active = activeState != null && activeState.modpackId != null && !activeState.modpackId.isBlank()
+				? activeState.modpackId
+				: null;
 		boolean shared = active != null && RelayConsent.isRelayed(storage, active);
 		return new HostRole(select(environment, active, shared), executor, storage, true);
 	}
@@ -56,8 +60,10 @@ public final class HostRole {
 		if (environment != EnvironmentType.CLIENT) return new HostSource.Generated();
 		if (activeModpackId == null || activeModpackId.isBlank()) return new HostSource.Generated();
 		if (activePackShared) return new HostSource.Relay(activeModpackId);
-		return new HostSource.None(new PackAbsence(PackAbsence.Kind.NOT_SHARED, "This instance runs modpack " + activeModpackId
-				+ ", which is not shared; turn on LAN sharing on its page to host it to joining players"));
+		return new HostSource.None(
+				new PackAbsence(
+						PackAbsence.Kind.NOT_SHARED, "This instance runs modpack " + activeModpackId
+								+ ", which is not shared; turn on LAN sharing on its page to host it to joining players"));
 	}
 
 	/** What an executor on this instance must leave out of its scans: nothing on a server, every installed pack's files on a client. */
@@ -68,7 +74,12 @@ public final class HostRole {
 
 	/** A session whose role could not be settled hosts nothing and says why. */
 	public static HostRole unavailable(String reason) {
-		return new HostRole(new HostSource.None(new PackAbsence(PackAbsence.Kind.HOST_UNAVAILABLE, "AutoModpack hosting is unavailable this session: " + reason)), null, null, true);
+		return new HostRole(
+				new HostSource.None(
+						new PackAbsence(
+								PackAbsence.Kind.HOST_UNAVAILABLE,
+								"AutoModpack hosting is unavailable this session: " + reason)),
+				null, null, true);
 	}
 
 	public HostSource source() {
@@ -113,7 +124,9 @@ public final class HostRole {
 			LOGGER.info("Loading last modpack...");
 			var generation = executor.loadLast();
 			if (generation instanceof ModpackExecutor.Loaded loaded) {
-				LOGGER.info("Modpack loaded at content {}! took {}ms", loaded.current().contentToken(), System.currentTimeMillis() - start);
+				LOGGER.info(
+						"Modpack loaded at content {}! took {}ms", loaded.current().contentToken(),
+						System.currentTimeMillis() - start);
 			} else if (generation instanceof ModpackExecutor.LoadResult.NothingPublished nothing) {
 				LOGGER.warn("{}", nothing.absence().detail());
 			} else if (generation instanceof ModpackExecutor.Rejected rejected) {
@@ -130,18 +143,21 @@ public final class HostRole {
 
 	public Optional<PackDocument> currentDocument() throws IOException {
 		if (source instanceof HostSource.Generated) return executor.currentDocument();
-		if (source instanceof HostSource.Relay relay) return Optional.of(new ClientGenerationStore(clientStorage).activeDocument(relay.modpackId()));
+		if (source instanceof HostSource.Relay relay)
+			return Optional.of(new ClientGenerationStore(clientStorage).activeDocument(relay.modpackId()));
 		return Optional.empty();
 	}
 
 	/** Why this session may not generate or rewrite a pack, or empty when it may. */
 	public Optional<String> generationRefusal() {
 		if (source instanceof HostSource.Relay relay)
-			return Optional.of("This world shares installed modpack " + relay.modpackId()
-					+ "; generating here would replace it. Turn off its LAN sharing or deactivate it first.");
+			return Optional.of(
+					"This world shares installed modpack " + relay.modpackId()
+							+ "; generating here would replace it. Turn off its LAN sharing or deactivate it first.");
 		if (source instanceof HostSource.None none) {
 			if (none.absence().kind() == PackAbsence.Kind.NOT_SHARED)
-				return Optional.of("This instance runs an installed modpack, so a generated pack would mix its files in. Deactivate it first.");
+				return Optional.of(
+						"This instance runs an installed modpack, so a generated pack would mix its files in. Deactivate it first.");
 			return Optional.of(none.absence().detail());
 		}
 		return Optional.empty();

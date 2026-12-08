@@ -17,12 +17,14 @@ import java.util.regex.Pattern;
  * version here, and a four-component version ({@code 14.23.5.2859}) must outrank its three-component base.
  * Build metadata (+...) never affects ordering.
  */
-public record SemanticVersion(long major, long minor, long patch, List<Part> tail) implements Comparable<SemanticVersion> {
+public record SemanticVersion(long major, long minor, long patch, List<Part> tail)
+		implements Comparable<SemanticVersion> {
 
 	// Regex for basic X.Y.Z(-PRERELEASE)?
 	private static final Pattern VERSION_PATTERN = Pattern.compile("^(\\d+)\\.(\\d+)\\.(\\d+)(?:-(.+))?$");
 
-	private static final Map<String, Integer> PRE_RELEASE_RUNGS = Map.of("dev", 1, "snapshot", 2, "a", 3, "alpha", 3, "b", 4, "beta", 4, "pre", 5, "preview", 5, "rc", 6);
+	private static final Map<String, Integer> PRE_RELEASE_RUNGS = Map
+			.of("dev", 1, "snapshot", 2, "a", 3, "alpha", 3, "b", 4, "beta", 4, "pre", 5, "preview", 5, "rc", 6);
 	private static final int RELEASE_RUNG = 7;
 
 	/** One maximal run of the version: a number or a case-folded alphabetical run; exactly one of the two is present. */
@@ -38,7 +40,8 @@ public record SemanticVersion(long major, long minor, long patch, List<Part> tai
 
 	/** Parses the standard space (X.Y.Z with an optional -label); anything else is rejected. */
 	public static SemanticVersion parse(String versionString) {
-		if (versionString == null || versionString.isBlank()) throw new IllegalArgumentException("Version cannot be empty");
+		if (versionString == null || versionString.isBlank())
+			throw new IllegalArgumentException("Version cannot be empty");
 		Matcher matcher = VERSION_PATTERN.matcher(versionString.trim());
 		if (!matcher.matches()) throw new IllegalArgumentException("Invalid version format: " + versionString);
 		return parseOrNull(versionString);
@@ -51,7 +54,9 @@ public record SemanticVersion(long major, long minor, long patch, List<Part> tai
 	public static SemanticVersion parseOrNull(String versionString) {
 		if (versionString == null || versionString.isBlank()) return null;
 		String version = versionString.trim();
-		if (version.length() > 1 && (version.charAt(0) == 'v' || version.charAt(0) == 'V') && isAsciiDigit(version.charAt(1))) version = version.substring(1);
+		if (version.length() > 1 && (version.charAt(0) == 'v' || version.charAt(0) == 'V')
+				&& isAsciiDigit(version.charAt(1)))
+			version = version.substring(1);
 		int metadata = version.indexOf('+');
 		if (metadata >= 0) version = version.substring(0, metadata);
 		List<Part> parts = runs(version);
@@ -127,7 +132,11 @@ public record SemanticVersion(long major, long minor, long patch, List<Part> tai
 	 * duplicate disposition alike: the higher version wins, and an equal version breaks the tie on the
 	 * lexicographically smaller name, so the same candidates elect the same jar wherever they meet.
 	 */
-	public static boolean wins(String challengerVersion, String challengerName, String incumbentVersion, String incumbentName) {
+	public static boolean wins(
+			String challengerVersion,
+			String challengerName,
+			String incumbentVersion,
+			String incumbentName) {
 		int comparison = compareVersionStrings(challengerVersion, incumbentVersion);
 		if (comparison != 0) return comparison > 0;
 		return challengerName.compareTo(incumbentName) < 0;
@@ -149,7 +158,8 @@ public record SemanticVersion(long major, long minor, long patch, List<Part> tai
 		for (int index = 0; index < Math.min(tail.size(), other.tail.size()); index++) {
 			Part left = tail.get(index), right = other.tail.get(index);
 			if (left.numeric() != right.numeric()) return left.numeric() ? 1 : -1;
-			int comparison = left.numeric() ? Long.compare(left.number(), right.number()) : left.alpha().compareTo(right.alpha());
+			int comparison = left.numeric() ? Long.compare(left.number(), right.number())
+					: left.alpha().compareTo(right.alpha());
 			if (comparison != 0) return comparison;
 		}
 		return Integer.compare(tail.size(), other.tail.size());

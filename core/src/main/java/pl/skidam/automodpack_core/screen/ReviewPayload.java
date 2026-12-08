@@ -14,9 +14,19 @@ import pl.skidam.automodpack_core.net.DownloadSource;
  * {@link ReviewConsent} it may drive. An empty {@code uncachedTargetBytes} means the download cost could not be
  * measured; the screen hides the stat instead of failing the review over it.
  */
-public record ReviewPayload(SelectedModpackTarget target, ChangeSet catalogue, List<JournalEntry> patchNotes, String origin, List<String> unverifiedJarPaths,
-		SourceCounts sourceCounts, List<String> firstInstallLocalModPaths, OptionalLong uncachedTargetBytes, boolean keepExistingMods, boolean launchWritesUnverified,
-		Set<DownloadSource.Provider> unreachableProviders, ReviewConsent actions) {
+public record ReviewPayload(
+		SelectedModpackTarget target,
+		ChangeSet catalogue,
+		List<JournalEntry> patchNotes,
+		String origin,
+		List<String> unverifiedJarPaths,
+		SourceCounts sourceCounts,
+		List<String> firstInstallLocalModPaths,
+		OptionalLong uncachedTargetBytes,
+		boolean keepExistingMods,
+		boolean launchWritesUnverified,
+		Set<DownloadSource.Provider> unreachableProviders,
+		ReviewConsent actions) {
 
 	public ReviewPayload {
 		unreachableProviders = unreachableProviders == null ? Set.of() : Set.copyOf(unreachableProviders);

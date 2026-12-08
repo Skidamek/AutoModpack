@@ -73,22 +73,33 @@ class FileInspectionTest {
 		JarFacts mod = inspect(jar);
 
 		assertEquals(Set.of("required_default", "mandatory_explicit", "required_type", "minecraft"), mod.deps());
-		assertEquals(ModEnvironment.UNIVERSAL, mod.environment(), "a minecraft dependency side is not this jar's environment");
+		assertEquals(
+				ModEnvironment.UNIVERSAL, mod.environment(),
+				"a minecraft dependency side is not this jar's environment");
 	}
 
 	@Test
 	void tomlDependencySemanticsFollowTheMetadataFile() throws IOException {
 		String toml = "modLoader = \"javafml\"\n[[mods]]\nmodId = \"tomlmod\"\n[[dependencies.tomlmod]]\nmodId = \"legacy_optional\"\nmandatory = false\n";
 		Path forge = write(temporaryDirectory, "forgemod.jar", jar(Map.of("META-INF/mods.toml", bytes(toml))));
-		Path neoforge = write(temporaryDirectory, "neoforgemod.jar", jar(Map.of("META-INF/neoforge.mods.toml", bytes(toml))));
+		Path neoforge = write(
+				temporaryDirectory, "neoforgemod.jar", jar(Map.of("META-INF/neoforge.mods.toml", bytes(toml))));
 
 		assertEquals(Set.of(), inspect(forge).deps(), "Forge honors mandatory");
-		assertEquals(Set.of("legacy_optional"), inspect(neoforge).deps(), "NeoForge ignores it and an absent type is required");
+		assertEquals(
+				Set.of("legacy_optional"), inspect(neoforge).deps(),
+				"NeoForge ignores it and an absent type is required");
 	}
 
 	@ParameterizedTest(name = "{0}")
 	@MethodSource("displayTests")
-	void displayTestDecidesWhetherAClientMayLackTheJar(String name, String metadataFile, String displayTest, ClientPresence presence, boolean mayBeAbsent, boolean serverOnly) throws IOException {
+	void displayTestDecidesWhetherAClientMayLackTheJar(
+			String name,
+			String metadataFile,
+			String displayTest,
+			ClientPresence presence,
+			boolean mayBeAbsent,
+			boolean serverOnly) throws IOException {
 		Path jar = write(temporaryDirectory, name + ".jar", jar(Map.of(metadataFile, bytes(toml(displayTest)))));
 
 		JarFacts inspection = inspection(jar);
@@ -101,28 +112,49 @@ class FileInspectionTest {
 	static Stream<Arguments> displayTests() {
 		return Stream.of(
 				Arguments.of("forge-default", "META-INF/mods.toml", "", ClientPresence.REQUIRED, false, false),
-				Arguments.of("forge-server", "META-INF/mods.toml", "displayTest = \"IGNORE_SERVER_VERSION\"\n", ClientPresence.SERVER_ONLY, true, true),
-				Arguments.of("forge-optional", "META-INF/mods.toml", "displayTest = \"IGNORE_ALL_VERSION\"\n", ClientPresence.OPTIONAL, true, false),
-				Arguments.of("forge-none", "META-INF/mods.toml", "displayTest = \"NONE\"\n", ClientPresence.REQUIRED, false, false),
-				Arguments.of("neoforge-dropped-key", "META-INF/neoforge.mods.toml", "displayTest = \"IGNORE_SERVER_VERSION\"\n", ClientPresence.OPTIONAL, true, false));
+				Arguments.of(
+						"forge-server", "META-INF/mods.toml", "displayTest = \"IGNORE_SERVER_VERSION\"\n",
+						ClientPresence.SERVER_ONLY, true, true),
+				Arguments.of(
+						"forge-optional", "META-INF/mods.toml", "displayTest = \"IGNORE_ALL_VERSION\"\n",
+						ClientPresence.OPTIONAL, true, false),
+				Arguments.of(
+						"forge-none", "META-INF/mods.toml", "displayTest = \"NONE\"\n", ClientPresence.REQUIRED, false,
+						false),
+				Arguments.of(
+						"neoforge-dropped-key", "META-INF/neoforge.mods.toml",
+						"displayTest = \"IGNORE_SERVER_VERSION\"\n", ClientPresence.OPTIONAL, true, false));
 	}
 
 	@Test
 	void nestedJarJarsWithholdTheDisplayTestPromise() throws IOException {
-		Path jar = write(temporaryDirectory, "nesting.jar",
-				jar(Map.of("META-INF/mods.toml", bytes(toml("displayTest = \"IGNORE_SERVER_VERSION\"\n")), "META-INF/jarjar/nested.jar",
-						jar(Map.of("fabric.mod.json", bytes("{\"id\": \"nested\", \"version\": \"1.0.0\"}"))))));
+		Path jar = write(
+				temporaryDirectory, "nesting.jar",
+				jar(
+						Map.of(
+								"META-INF/mods.toml", bytes(toml("displayTest = \"IGNORE_SERVER_VERSION\"\n")),
+								"META-INF/jarjar/nested.jar",
+								jar(
+										Map.of(
+												"fabric.mod.json",
+												bytes("{\"id\": \"nested\", \"version\": \"1.0.0\"}"))))));
 
 		JarFacts inspection = inspection(jar);
 
-		assertEquals(ClientPresence.REQUIRED, inspection.clientPresence(), "the root entry cannot speak for nested jars");
+		assertEquals(
+				ClientPresence.REQUIRED, inspection.clientPresence(), "the root entry cannot speak for nested jars");
 		assertFalse(inspection.clientMayBeAbsent());
 		assertFalse(inspection.declaresServerOnly());
 	}
 
 	@Test
 	void fabricJsonEnvironmentMatchesMetadata() throws IOException {
-		Path jar = write(temporaryDirectory, "jsonmod.jar", jar(Map.of("fabric.mod.json", bytes("{\"id\": \"jsonmod\", \"version\": \"2.0.0\", \"environment\": \"client\", \"depends\": {\"fabric-api\": \"*\"}}"))));
+		Path jar = write(
+				temporaryDirectory, "jsonmod.jar",
+				jar(
+						Map.of(
+								"fabric.mod.json", bytes(
+										"{\"id\": \"jsonmod\", \"version\": \"2.0.0\", \"environment\": \"client\", \"depends\": {\"fabric-api\": \"*\"}}"))));
 
 		JarFacts mod = inspect(jar);
 
@@ -137,8 +169,15 @@ class FileInspectionTest {
 		String root = "{\"id\": \"depthmod\", \"version\": \"1.0.0\", \"jars\": [{\"file\": \"META-INF/jars/mid.jar\"}]}";
 		String mid = "{\"id\": \"depthmod\", \"version\": \"1.0.0\", \"jars\": [{\"file\": \"META-INF/jars/deep.jar\"}]}";
 		String deep = "{\"id\": \"depthmod\", \"version\": \"1.0.0\"}";
-		Path jar = write(temporaryDirectory, "rootmod.jar", jar(Map.of("fabric.mod.json", bytes(root), "META-INF/jars/mid.jar",
-				jar(Map.of("fabric.mod.json", bytes(mid), "META-INF/jars/deep.jar", jar(Map.of("fabric.mod.json", bytes(deep))))))));
+		Path jar = write(
+				temporaryDirectory, "rootmod.jar",
+				jar(
+						Map.of(
+								"fabric.mod.json", bytes(root), "META-INF/jars/mid.jar",
+								jar(
+										Map.of(
+												"fabric.mod.json", bytes(mid), "META-INF/jars/deep.jar",
+												jar(Map.of("fabric.mod.json", bytes(deep))))))));
 
 		JarFacts mod = inspect(jar);
 
@@ -147,16 +186,30 @@ class FileInspectionTest {
 
 	@Test
 	void undeclaredJarEntriesAreNotModNests() throws IOException {
-		Path jar = write(temporaryDirectory, "undeclared.jar", jar(Map.of("fabric.mod.json", bytes("{\"id\": \"rootmod\", \"version\": \"1.0.0\"}"), "META-INF/jars/stowaway.jar",
-				jar(Map.of("fabric.mod.json", bytes("{\"id\": \"stowaway\", \"version\": \"1.0.0\"}"))))));
+		Path jar = write(
+				temporaryDirectory, "undeclared.jar",
+				jar(
+						Map.of(
+								"fabric.mod.json", bytes("{\"id\": \"rootmod\", \"version\": \"1.0.0\"}"),
+								"META-INF/jars/stowaway.jar",
+								jar(
+										Map.of(
+												"fabric.mod.json",
+												bytes("{\"id\": \"stowaway\", \"version\": \"1.0.0\"}"))))));
 
 		assertEquals(Set.of(), inspect(jar).nestedMods());
 	}
 
 	@ParameterizedTest(name = "{0}")
 	@MethodSource("jarKinds")
-	void jarKindDecidesWhetherItIsAMod(String name, Map<String, byte[]> entries, boolean mod, boolean uncachedMod, String expectedId, ModEnvironment environment, Set<String> services)
-			throws IOException {
+	void jarKindDecidesWhetherItIsAMod(
+			String name,
+			Map<String, byte[]> entries,
+			boolean mod,
+			boolean uncachedMod,
+			String expectedId,
+			ModEnvironment environment,
+			Set<String> services) throws IOException {
 		Path jar = write(temporaryDirectory, name + ".jar", jar(entries));
 
 		JarFacts inspection = inspection(jar);
@@ -172,26 +225,55 @@ class FileInspectionTest {
 	static Stream<Arguments> jarKinds() throws IOException {
 		String nestedToml = "modLoader = \"javafml\"\n[[mods]]\nmodId = \"mezz_config\"\nversion = \"0.6.9\"\n";
 		return Stream.of(
-				Arguments.of("plain-archive", Map.of("data/x.txt", new byte[0]), false, false, null, ModEnvironment.UNKNOWN, Set.of()),
-				Arguments.of("incomplete-fabric", Map.of("fabric.mod.json", bytes("{\"version\": \"1.0.0\"}")), false, true, null, ModEnvironment.UNKNOWN, Set.of()),
-				Arguments.of("fml-mod-type-without-metadata", Map.of("META-INF/MANIFEST.MF", manifestWithFmlModType("MOD")), false, false, null, ModEnvironment.UNKNOWN, Set.of()),
-				Arguments.of("service-only", Map.of(LoaderServicePaths.FORGE_MOD_LOCATOR, new byte[0]), true, true, null, ModEnvironment.UNKNOWN, Set.of(LoaderServicePaths.FORGE_MOD_LOCATOR)),
-				Arguments.of("forge-window-service", Map.of(LoaderServicePaths.FORGE_IMMEDIATE_WINDOW_PROVIDER, new byte[0]), true, true, null, ModEnvironment.UNKNOWN,
+				Arguments.of(
+						"plain-archive", Map.of("data/x.txt", new byte[0]), false, false, null, ModEnvironment.UNKNOWN,
+						Set.of()),
+				Arguments.of(
+						"incomplete-fabric", Map.of("fabric.mod.json", bytes("{\"version\": \"1.0.0\"}")), false, true,
+						null, ModEnvironment.UNKNOWN, Set.of()),
+				Arguments.of(
+						"fml-mod-type-without-metadata", Map.of("META-INF/MANIFEST.MF", manifestWithFmlModType("MOD")),
+						false, false, null, ModEnvironment.UNKNOWN, Set.of()),
+				Arguments.of(
+						"service-only", Map.of(LoaderServicePaths.FORGE_MOD_LOCATOR, new byte[0]), true, true, null,
+						ModEnvironment.UNKNOWN, Set.of(LoaderServicePaths.FORGE_MOD_LOCATOR)),
+				Arguments.of(
+						"forge-window-service", Map.of(LoaderServicePaths.FORGE_IMMEDIATE_WINDOW_PROVIDER, new byte[0]),
+						true, true, null, ModEnvironment.UNKNOWN,
 						Set.of(LoaderServicePaths.FORGE_IMMEDIATE_WINDOW_PROVIDER)),
-				Arguments.of("gamelibrary-empty", Map.of("META-INF/MANIFEST.MF", manifestWithFmlModType("GAMELIBRARY")), true, true, null, ModEnvironment.UNKNOWN, Set.of()),
-				Arguments.of("gamelibrary-wrapper",
-						Map.of("META-INF/MANIFEST.MF", manifestWithFmlModType("GAMELIBRARY"), "META-INF/jarjar/mezz_config.jar", jar(Map.of("META-INF/neoforge.mods.toml", bytes(nestedToml)))),
+				Arguments.of(
+						"gamelibrary-empty", Map.of("META-INF/MANIFEST.MF", manifestWithFmlModType("GAMELIBRARY")),
+						true, true, null, ModEnvironment.UNKNOWN, Set.of()),
+				Arguments.of(
+						"gamelibrary-wrapper",
+						Map.of(
+								"META-INF/MANIFEST.MF", manifestWithFmlModType("GAMELIBRARY"),
+								"META-INF/jarjar/mezz_config.jar",
+								jar(Map.of("META-INF/neoforge.mods.toml", bytes(nestedToml)))),
 						true, true, "mezz_config", ModEnvironment.UNKNOWN, Set.of()),
-				Arguments.of("two-jarjar-mods", Map.of("META-INF/jarjar/one.jar", jar(Map.of("META-INF/neoforge.mods.toml", bytes(nestedToml))), "META-INF/jarjar/two.jar",
-						jar(Map.of("META-INF/neoforge.mods.toml", bytes("modLoader = \"javafml\"\n[[mods]]\nmodId = \"two\"\nversion = \"1.0.0\"\n")))), true, true, null,
-						ModEnvironment.UNKNOWN, Set.of()));
+				Arguments.of(
+						"two-jarjar-mods",
+						Map.of(
+								"META-INF/jarjar/one.jar",
+								jar(Map.of("META-INF/neoforge.mods.toml", bytes(nestedToml))),
+								"META-INF/jarjar/two.jar",
+								jar(
+										Map.of(
+												"META-INF/neoforge.mods.toml",
+												bytes(
+														"modLoader = \"javafml\"\n[[mods]]\nmodId = \"two\"\nversion = \"1.0.0\"\n")))),
+						true, true, null, ModEnvironment.UNKNOWN, Set.of()));
 	}
 
 	@Test
 	void aJarVersionPlaceholderReadsTheManifestVersion() throws IOException {
 		String toml = "modLoader = \"javafml\"\n[[mods]]\nmodId = \"versioned\"\nversion = \"${file.jarVersion}\"\n";
-		Path jar = write(temporaryDirectory, "versioned.jar",
-				jar(Map.of("META-INF/neoforge.mods.toml", bytes(toml), "META-INF/MANIFEST.MF", manifestWithVersion("2.3.4"))));
+		Path jar = write(
+				temporaryDirectory, "versioned.jar",
+				jar(
+						Map.of(
+								"META-INF/neoforge.mods.toml", bytes(toml), "META-INF/MANIFEST.MF",
+								manifestWithVersion("2.3.4"))));
 
 		assertEquals("2.3.4", inspect(jar).version());
 	}
@@ -222,15 +304,17 @@ class FileInspectionTest {
 		byte[] forgeToml = bytes(toml(""));
 		byte[] nestedForgeJar = jar(Map.of("META-INF/mods.toml", forgeToml));
 		Map<String, Map<String, byte[]>> fixtures = Map.of(
-				"fabric", Map.of("fabric.mod.json", fabricJson),
-				"forge", Map.of("META-INF/mods.toml", forgeToml),
-				"neoforge", Map.of("META-INF/neoforge.mods.toml", forgeToml),
-				"fabric-with-jarjar", Map.of("fabric.mod.json", fabricJson, "META-INF/jarjar/nested.jar", nestedForgeJar),
-				"neoforge-library", Map.of("META-INF/neoforge.mods.toml", forgeToml, "META-INF/MANIFEST.MF", manifestWithFmlModType("GAMELIBRARY")),
-				"forge-library", Map.of("META-INF/mods.toml", forgeToml, "META-INF/MANIFEST.MF", manifestWithFmlModType("GAMELIBRARY")),
-				"service-only", Map.of(LoaderServicePaths.FORGE_MOD_LOCATOR, new byte[0]),
-				"fabric-with-service", Map.of("fabric.mod.json", fabricJson, LoaderServicePaths.FORGE_MOD_LOCATOR, new byte[0]),
-				"plain", Map.of("readme.txt", new byte[]{1}));
+				"fabric", Map.of("fabric.mod.json", fabricJson), "forge", Map.of("META-INF/mods.toml", forgeToml),
+				"neoforge", Map.of("META-INF/neoforge.mods.toml", forgeToml), "fabric-with-jarjar",
+				Map.of("fabric.mod.json", fabricJson, "META-INF/jarjar/nested.jar", nestedForgeJar), "neoforge-library",
+				Map.of(
+						"META-INF/neoforge.mods.toml", forgeToml, "META-INF/MANIFEST.MF",
+						manifestWithFmlModType("GAMELIBRARY")),
+				"forge-library",
+				Map.of("META-INF/mods.toml", forgeToml, "META-INF/MANIFEST.MF", manifestWithFmlModType("GAMELIBRARY")),
+				"service-only", Map.of(LoaderServicePaths.FORGE_MOD_LOCATOR, new byte[0]), "fabric-with-service",
+				Map.of("fabric.mod.json", fabricJson, LoaderServicePaths.FORGE_MOD_LOCATOR, new byte[0]), "plain",
+				Map.of("readme.txt", new byte[]{1}));
 		Path directory = Files.createDirectories(temporaryDirectory.resolve("loader-parity"));
 		try {
 			for (Map.Entry<String, Map<String, byte[]>> fixture : fixtures.entrySet()) {
@@ -238,10 +322,16 @@ class FileInspectionTest {
 				Files.write(jar, jar(fixture.getValue()));
 				JarFacts inspection = inspection(jar);
 				for (String loader : List.of("fabric", "forge", "neoforge"))
-					assertEquals(JarFacts.inspect(jar).isCompatibleWith(loader), inspection.isCompatibleWith(loader), fixture.getKey() + " on " + loader);
+					assertEquals(
+							JarFacts.inspect(jar).isCompatibleWith(loader), inspection.isCompatibleWith(loader),
+							fixture.getKey() + " on " + loader);
 			}
-			assertTrue(JarFacts.inspect(directory.resolve("fabric-with-jarjar.jar")).isCompatibleWith("forge"), "Forge discovers a JarJar nested mod whatever the outer metadata");
-			assertTrue(JarFacts.inspect(directory.resolve("forge-library.jar")).isCompatibleWith("neoforge"), "a loader artifact is a Forge-family jar for both loaders");
+			assertTrue(
+					JarFacts.inspect(directory.resolve("fabric-with-jarjar.jar")).isCompatibleWith("forge"),
+					"Forge discovers a JarJar nested mod whatever the outer metadata");
+			assertTrue(
+					JarFacts.inspect(directory.resolve("forge-library.jar")).isCompatibleWith("neoforge"),
+					"a loader artifact is a Forge-family jar for both loaders");
 		} finally {
 			FileTrees.delete(directory);
 		}

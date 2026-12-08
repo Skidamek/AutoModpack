@@ -37,7 +37,8 @@ public final class ObjectStoreMaintenance {
 	/** The receipt of one deletion pass over unreachable objects. */
 	public record DeletionReceipt(long deletedCount, long deletedBytes) {
 		public DeletionReceipt {
-			if (deletedCount < 0 || deletedBytes < 0) throw new IllegalArgumentException("Deleted object values cannot be negative");
+			if (deletedCount < 0 || deletedBytes < 0)
+				throw new IllegalArgumentException("Deleted object values cannot be negative");
 		}
 	}
 
@@ -67,10 +68,12 @@ public final class ObjectStoreMaintenance {
 			} catch (RuntimeException e) {
 				throw new IOException("Invalid object reference from " + source + ": " + hash, e);
 			}
-			if (!HashUtils.isSha1(normalized)) throw new IOException("Invalid object reference from " + source + ": " + hash);
+			if (!HashUtils.isSha1(normalized))
+				throw new IOException("Invalid object reference from " + source + ": " + hash);
 			if (size < -1) throw new IOException("Invalid object size from " + source + ": " + size);
 			Long previous = sizes.putIfAbsent(normalized, size);
-			if (previous != null && size >= 0 && previous >= 0 && previous.longValue() != size) throw new IOException("Conflicting object sizes for " + normalized);
+			if (previous != null && size >= 0 && previous >= 0 && previous.longValue() != size)
+				throw new IOException("Conflicting object sizes for " + normalized);
 			if (previous != null && previous == -1 && size >= 0) sizes.put(normalized, size);
 		}
 
@@ -106,13 +109,17 @@ public final class ObjectStoreMaintenance {
 		try (Stream<Path> shards = Files.list(objectsDirectory)) {
 			List<Path> result = new ArrayList<>();
 			for (Path shard : shards.toList()) {
-				if (FileTrees.isRedirectingLink(shard)) throw new IOException("Immutable object store contains a symbolic link: " + shard);
+				if (FileTrees.isRedirectingLink(shard))
+					throw new IOException("Immutable object store contains a symbolic link: " + shard);
 				if (Files.isRegularFile(shard, LinkOption.NOFOLLOW_LINKS)) continue;
-				if (!Files.isDirectory(shard, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Immutable object store contains an unsupported entry: " + shard);
+				if (!Files.isDirectory(shard, LinkOption.NOFOLLOW_LINKS))
+					throw new IOException("Immutable object store contains an unsupported entry: " + shard);
 				try (Stream<Path> files = Files.list(shard)) {
 					for (Path file : files.toList()) {
-						if (FileTrees.isRedirectingLink(file)) throw new IOException("Immutable object store contains a symbolic link: " + file);
-						if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Immutable object store contains an unsupported entry: " + file);
+						if (FileTrees.isRedirectingLink(file))
+							throw new IOException("Immutable object store contains a symbolic link: " + file);
+						if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+							throw new IOException("Immutable object store contains an unsupported entry: " + file);
 						if (DataRootResolver.isObjectFile(objectsDirectory, file)) result.add(file);
 					}
 				}
@@ -137,7 +144,8 @@ public final class ObjectStoreMaintenance {
 	 * pass, so GC never re-reads bytes it is about to unlink. A concurrent collector removing an object between
 	 * listing and stat is benign and skipped. The store directory is fsynced when anything was deleted.
 	 */
-	public static DeletionReceipt deleteUnreachable(Path objectsDirectory, Set<String> reachableHashes) throws IOException {
+	public static DeletionReceipt deleteUnreachable(Path objectsDirectory, Set<String> reachableHashes)
+			throws IOException {
 		List<Path> objects = objectFiles(objectsDirectory);
 		long deletedCount = 0;
 		long deletedBytes = 0;

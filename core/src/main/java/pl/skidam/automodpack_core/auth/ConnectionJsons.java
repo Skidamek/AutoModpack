@@ -35,7 +35,8 @@ public class ConnectionJsons {
 
 		public ConnectionInfo() {}
 
-		public ConnectionInfo(InetSocketAddress origin, InetSocketAddress endpoint, ModpackConnectionMode connectionMode, String expectedFingerprint) {
+		public ConnectionInfo(InetSocketAddress origin, InetSocketAddress endpoint,
+				ModpackConnectionMode connectionMode, String expectedFingerprint) {
 			this.origin = origin;
 			this.endpoint = endpoint;
 			this.connectionMode = connectionMode;
@@ -43,7 +44,8 @@ public class ConnectionJsons {
 		}
 
 		public boolean isComplete() {
-			return origin != null && endpoint != null && connectionMode != null && !origin.getHostString().isBlank() && !endpoint.getHostString().isBlank();
+			return origin != null && endpoint != null && connectionMode != null && !origin.getHostString().isBlank()
+					&& !endpoint.getHostString().isBlank();
 		}
 
 		public List<String> approvedOrigins() {
@@ -64,7 +66,8 @@ public class ConnectionJsons {
 			public JsonElement serialize(ConnectionInfo source, Type type, JsonSerializationContext context) {
 				JsonObject object = new JsonObject();
 				if (source.origin != null) object.addProperty("origin", AddressHelpers.formatAddress(source.origin));
-				if (source.endpoint != null) object.addProperty("endpoint", AddressHelpers.formatAddress(source.endpoint));
+				if (source.endpoint != null)
+					object.addProperty("endpoint", AddressHelpers.formatAddress(source.endpoint));
 				object.add("connectionMode", context.serialize(source.connectionMode));
 				if (!source.approvedOrigins().isEmpty()) {
 					JsonArray approved = new JsonArray();
@@ -75,7 +78,8 @@ public class ConnectionJsons {
 			}
 
 			@Override
-			public ConnectionInfo deserialize(JsonElement json, Type type, JsonDeserializationContext context) throws JsonParseException {
+			public ConnectionInfo deserialize(JsonElement json, Type type, JsonDeserializationContext context)
+					throws JsonParseException {
 				if (!json.isJsonObject()) throw new JsonParseException("ConnectionInfo must be an object");
 				JsonObject object = json.getAsJsonObject();
 				try {
@@ -87,7 +91,9 @@ public class ConnectionJsons {
 							: context.deserialize(modeElement, ModpackConnectionMode.class);
 					ConnectionInfo connection = new ConnectionInfo(origin, endpoint, connectionMode, null);
 					JsonElement approved = object.get("approvedOrigins");
-					if (approved != null && approved.isJsonArray()) for (JsonElement element : approved.getAsJsonArray()) if (element.isJsonPrimitive()) connection.approveOrigin(element.getAsString());
+					if (approved != null && approved.isJsonArray())
+						for (JsonElement element : approved.getAsJsonArray())
+							if (element.isJsonPrimitive()) connection.approveOrigin(element.getAsString());
 					return connection;
 				} catch (IllegalArgumentException e) {
 					throw new JsonParseException("Invalid ConnectionInfo", e);
@@ -97,7 +103,8 @@ public class ConnectionJsons {
 			private InetSocketAddress parseAddress(JsonObject object, String name, String alternate, boolean origin) {
 				JsonElement value = object.has(name) ? object.get(name) : object.get(alternate);
 				if (value == null || value.isJsonNull()) return null;
-				return origin ? AddressHelpers.parseOrigin(value.getAsString()) : AddressHelpers.parseEndpoint(value.getAsString());
+				return origin ? AddressHelpers.parseOrigin(value.getAsString())
+						: AddressHelpers.parseEndpoint(value.getAsString());
 			}
 		}
 	}
@@ -127,7 +134,8 @@ public class ConnectionJsons {
 
 		public static final class Adapter implements JsonDeserializer<CertificateTrustEntry> {
 			@Override
-			public CertificateTrustEntry deserialize(JsonElement json, Type type, JsonDeserializationContext context) throws JsonParseException {
+			public CertificateTrustEntry deserialize(JsonElement json, Type type, JsonDeserializationContext context)
+					throws JsonParseException {
 				if (json.isJsonPrimitive()) return new CertificateTrustEntry(json.getAsString(), Reason.TOFU.name());
 				var object = json.getAsJsonObject();
 				String reason = object.has("reason") ? object.get("reason").getAsString() : Reason.TOFU.name();

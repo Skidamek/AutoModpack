@@ -64,13 +64,25 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		GenerationStore.Publication second = store.publish(candidate("two", "content-two"), "Second", null);
 		assertEquals(2, second.entry().seq());
 		assertEquals(1, second.entry().summary().added() + second.entry().summary().changed());
-		assertTrue(second.entry().changes().stream().anyMatch(change -> change.path().equals("config/example.txt") && change.toSha1().equals(sha1("content-two"))));
+		assertTrue(
+				second.entry()
+						.changes()
+						.stream()
+						.anyMatch(
+								change -> change.path().equals("config/example.txt")
+										&& change.toSha1().equals(sha1("content-two"))));
 		GenerationStore.Publication restored = store.publishRestore(1, "Back to first");
 		assertEquals(3, restored.entry().seq());
 		assertEquals(root.entry().contentToken(), restored.entry().contentToken());
 		assertEquals(1, restored.entry().restoreOf());
-		assertTrue(restored.entry().changes().stream().anyMatch(change -> change.path().equals("config/example.txt") && sha1("content-two").equals(change.fromSha1())
-				&& sha1("content-one").equals(change.toSha1())));
+		assertTrue(
+				restored.entry()
+						.changes()
+						.stream()
+						.anyMatch(
+								change -> change.path().equals("config/example.txt")
+										&& sha1("content-two").equals(change.fromSha1())
+										&& sha1("content-one").equals(change.toSha1())));
 		assertEquals(root.entry().contentToken(), store.loadCurrent().orElseThrow().contentToken());
 		Files.createDirectories(objects.resolve("ff"));
 		Path orphan = objects.resolve("ff").resolve(sha1("orphan").substring(2));
@@ -82,7 +94,11 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		assertTrue(Files.exists(DataRootResolver.objectFile(objects, sha1("content-one"))));
 		assertTrue(Files.exists(DataRootResolver.objectFile(objects, second.entry().policySha1())));
 		TreeMap<String, Path> hosted = new TreeMap<>(store.hosting().asMap());
-		assertEquals(Set.of(GenerationHosting.HEAD_DOCUMENT_KEY, GenerationHosting.JOURNAL_KEY, sha1("content-one"), current.policySha1()), hosted.keySet());
+		assertEquals(
+				Set.of(
+						GenerationHosting.HEAD_DOCUMENT_KEY, GenerationHosting.JOURNAL_KEY, sha1("content-one"),
+						current.policySha1()),
+				hosted.keySet());
 		for (Path hostedFile : hosted.values()) assertTrue(Files.isRegularFile(hostedFile));
 		assertEquals(3, Journal.open(tempDir.resolve("state").resolve("journal.jsonl")).length());
 	}
@@ -93,7 +109,8 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		GenerationStore store = new GenerationStore(tempDir.resolve("state"), objects);
 		String performanceText = "performance-rrls";
 		String fantasyText = "fantasy-rrls";
-		GenerationStore.Publication publication = store.publish(exclusiveCandidate(performanceText, fantasyText), "Exclusive variants", null);
+		GenerationStore.Publication publication = store
+				.publish(exclusiveCandidate(performanceText, fantasyText), "Exclusive variants", null);
 		String performanceHash = sha1(performanceText);
 		String fantasyHash = sha1(fantasyText);
 		assertTrue(publication.hostingPaths().asMap().containsKey(performanceHash));
@@ -101,17 +118,23 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		ContentTree tree = ContentTree.fromManifest(publication.manifest());
 		assertEquals(2, tree.size());
 		assertEquals(Set.of(performanceHash, fantasyHash), tree.objectHashes());
-		var performance = SelectedModpackTarget.compose(publication.manifest(), SelectionIntent.ofEnabled(Set.of("performance")), ClientPlatform.LINUX);
+		var performance = SelectedModpackTarget.compose(
+				publication.manifest(), SelectionIntent.ofEnabled(Set.of("performance")), ClientPlatform.LINUX);
 		assertEquals(performanceHash, performance.list.iterator().next().sha1);
-		assertNotEquals(ContentTree.tokenOf(TestPacks.manifest("only", "config/example.txt", performanceText)), publication.entry().contentToken());
-		ContentTree replayed = Journal.open(tempDir.resolve("state").resolve("journal.jsonl")).treeAt(publication.entry().seq());
+		assertNotEquals(
+				ContentTree.tokenOf(TestPacks.manifest("only", "config/example.txt", performanceText)),
+				publication.entry().contentToken());
+		ContentTree replayed = Journal.open(tempDir.resolve("state").resolve("journal.jsonl"))
+				.treeAt(publication.entry().seq());
 		assertEquals(publication.entry().contentToken(), replayed.token());
 		assertEquals(2, replayed.size());
 		GenerationStore.Publication root = store.publish(candidate("one", "content-one"), "First", null);
 		store.publish(exclusiveCandidate("content-one", "content-two"), "Add fantasy", null);
 		GenerationStore.RevertPreview preview = store.revertPreview(root.entry().seq());
 		assertEquals(root.entry().seq(), preview.target().seq());
-		assertEquals(List.of(JournalEntry.Change.removed("config/example.txt", sha1("content-two"), "content-two".length())), preview.changes());
+		assertEquals(
+				List.of(JournalEntry.Change.removed("config/example.txt", sha1("content-two"), "content-two".length())),
+				preview.changes());
 		assertEquals(0, preview.summary().added());
 		assertEquals(0, preview.summary().changed());
 		assertEquals(1, preview.summary().removed());
@@ -128,10 +151,17 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		Path objects = tempDir.resolve("objects");
 		GenerationStore store = new GenerationStore(tempDir.resolve("state"), objects);
 		store.publish(candidate("one", "content-one"), "First", null);
-		GenerationStore.Publication second = store.publish(exclusiveCandidate("content-one", "content-two"), "Add fantasy", null);
+		GenerationStore.Publication second = store
+				.publish(exclusiveCandidate("content-one", "content-two"), "Add fantasy", null);
 		assertEquals(1, second.entry().summary().added());
 		assertEquals(0, second.entry().summary().changed());
-		assertTrue(second.entry().changes().stream().anyMatch(change -> change.kind() == JournalEntry.Change.Kind.ADDED && sha1("content-two").equals(change.toSha1())));
+		assertTrue(
+				second.entry()
+						.changes()
+						.stream()
+						.anyMatch(
+								change -> change.kind() == JournalEntry.Change.Kind.ADDED
+										&& sha1("content-two").equals(change.toSha1())));
 	}
 
 	@Test
@@ -151,7 +181,9 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		assertEquals("First", store.history(10).get(0).notes());
 		assertEquals(token, store.loadCurrent().orElseThrow().contentToken());
 		assertTrue(Files.size(state.resolve("journal.jsonl")) > before);
-		assertEquals(Files.size(state.resolve("journal.jsonl")), store.hosting().hosted(GenerationHosting.JOURNAL_KEY).orElseThrow().size());
+		assertEquals(
+				Files.size(state.resolve("journal.jsonl")),
+				store.hosting().hosted(GenerationHosting.JOURNAL_KEY).orElseThrow().size());
 	}
 
 	@Test
@@ -198,7 +230,8 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 					for (ModpackCandidate candidate : batch) {
 						GenerationStore.Publication publication = store.publish(candidate, "", null);
 						String receipt = receipt(objects);
-						for (String sha1 : ContentTree.fromManifest(publication.manifest()).objectHashes()) assertTrue(receipt.contains(sha1), "the receipt pins the head a publish just promoted");
+						for (String sha1 : ContentTree.fromManifest(publication.manifest()).objectHashes())
+							assertTrue(receipt.contains(sha1), "the receipt pins the head a publish just promoted");
 					}
 				} finally {
 					done.set(true);
@@ -242,10 +275,12 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		assertEquals(List.of(1L, 2L), reader.history(10).stream().map(JournalEntry::seq).toList());
 		reader.hosting();
 		reader.measureStorage();
-		assertArrayEquals(torn, Files.readAllBytes(journal), "a read never truncates what may be another process's append");
+		assertArrayEquals(
+				torn, Files.readAllBytes(journal), "a read never truncates what may be another process's append");
 		assertFalse(leftovers(state, "journal.jsonl.corrupt-"), "a torn tail is ignored, not archived as corruption");
 		new GenerationStore(state, objects).publish(candidate("three", "content-three"), "Third", null);
-		assertEquals(List.of(1L, 2L, 3L), Journal.openComplete(journal).entries().stream().map(JournalEntry::seq).toList());
+		assertEquals(
+				List.of(1L, 2L, 3L), Journal.openComplete(journal).entries().stream().map(JournalEntry::seq).toList());
 		Path emptyState = tempDir.resolve("empty-state");
 		assertTrue(new GenerationStore(emptyState, tempDir.resolve("empty-objects")).loadCurrent().isEmpty());
 		assertFalse(Files.exists(emptyState));
@@ -255,10 +290,13 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		quiet.loadCurrent();
 		quiet.history(5);
 		quiet.hosting();
-		assertFalse(Files.exists(state.resolve("generation.lock")), "a read of intact state never takes the write path");
+		assertFalse(
+				Files.exists(state.resolve("generation.lock")), "a read of intact state never takes the write path");
 		Files.delete(state.resolve("current-projection.json"));
 		assertEquals(4, new GenerationStore(state, objects).loadCurrent().orElseThrow().seq());
-		assertFalse(Files.exists(state.resolve("current-projection.json")), "a read rebuilds a missing projection in memory only");
+		assertFalse(
+				Files.exists(state.resolve("current-projection.json")),
+				"a read rebuilds a missing projection in memory only");
 	}
 
 	@Test
@@ -294,11 +332,18 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		GenerationStore.Publication republished = store.publish(candidate("renamed", "content-one"), "Rename", null);
 		assertEquals(2, republished.entry().seq());
 		assertEquals(beforeToken, republished.entry().contentToken());
-		assertEquals(0, republished.entry().summary().added() + republished.entry().summary().changed() + republished.entry().summary().removed());
+		assertEquals(
+				0, republished.entry().summary().added() + republished.entry().summary().changed()
+						+ republished.entry().summary().removed());
 		GenerationStore.Current current = new GenerationStore(state, objects).loadCurrent().orElseThrow();
 		assertEquals(2, current.seq());
 		assertEquals("renamed", current.manifest().toFields().groups.get("main").description);
-		assertEquals(2, new GenerationStore(state, objects).publish(candidate("renamed", "content-one"), "Nothing", null).entry().seq(), "a true no-change leaves the head untouched");
+		assertEquals(
+				2,
+				new GenerationStore(state, objects).publish(candidate("renamed", "content-one"), "Nothing", null)
+						.entry()
+						.seq(),
+				"a true no-change leaves the head untouched");
 	}
 
 	@Test
@@ -314,10 +359,14 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		ImmutableFiles.unprotect(object);
 		Files.write(object, "truncated".getBytes(StandardCharsets.UTF_8));
 		store.publish(candidate("two", "content-two"), "Second", null);
-		assertEquals("track-bytes", Files.readString(object, StandardCharsets.UTF_8), "a corrupted object is judged against its hash and replaced");
+		assertEquals(
+				"track-bytes", Files.readString(object, StandardCharsets.UTF_8),
+				"a corrupted object is judged against its hash and replaced");
 		Files.write(track, "new-track-bytes".getBytes(StandardCharsets.UTF_8));
 		store.publish(candidate("three", "content-three"), "Third", null);
-		assertEquals("new-track-bytes", Files.readString(DataRootResolver.objectFile(objects, sha1("new-track-bytes")), StandardCharsets.UTF_8));
+		assertEquals(
+				"new-track-bytes", Files.readString(
+						DataRootResolver.objectFile(objects, sha1("new-track-bytes")), StandardCharsets.UTF_8));
 		Files.createDirectories(objects.resolve("ff"));
 		Path orphan = objects.resolve("ff").resolve(sha1("orphan").substring(2));
 		Files.write(orphan, "orphan".getBytes(StandardCharsets.UTF_8));
@@ -334,15 +383,28 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		String second = sha1("content-two");
 		GroupManifest manifestOne = manifest("one", "content-one");
 		GroupManifest manifestTwo = manifest("two", "content-two");
-		JournalEntry firstEntry = new JournalEntry(1, ContentTree.tokenOf(manifestOne), storePolicyObject(objects, manifestOne), TestPacks.CREATED, "First", JournalEntry.NO_RESTORE,
-				List.of(new JournalEntry.Change("config/example.txt", sha1("previous"), "previous".length(), first, "content-one".length())));
-		JournalEntry secondEntry = new JournalEntry(2, ContentTree.tokenOf(manifestTwo), storePolicyObject(objects, manifestTwo), TestPacks.CREATED, "Second", JournalEntry.NO_RESTORE,
-				List.of(new JournalEntry.Change("config/example.txt", first, "content-one".length(), second, "content-two".length())));
+		JournalEntry firstEntry = new JournalEntry(
+				1, ContentTree.tokenOf(manifestOne), storePolicyObject(objects, manifestOne), TestPacks.CREATED,
+				"First", JournalEntry.NO_RESTORE,
+				List.of(
+						new JournalEntry.Change(
+								"config/example.txt", sha1("previous"), "previous".length(), first,
+								"content-one".length())));
+		JournalEntry secondEntry = new JournalEntry(
+				2, ContentTree.tokenOf(manifestTwo), storePolicyObject(objects, manifestTwo), TestPacks.CREATED,
+				"Second", JournalEntry.NO_RESTORE,
+				List.of(
+						new JournalEntry.Change(
+								"config/example.txt", first, "content-one".length(), second, "content-two".length())));
 		Files.createDirectories(state);
-		Files.writeString(state.resolve("journal.jsonl"), ConfigTools.COMPACT.toJson(firstEntry.toFields()) + "\n" + ConfigTools.COMPACT.toJson(secondEntry.toFields()) + "\n",
+		Files.writeString(
+				state.resolve("journal.jsonl"), ConfigTools.COMPACT.toJson(firstEntry.toFields()) + "\n"
+						+ ConfigTools.COMPACT.toJson(secondEntry.toFields()) + "\n",
 				StandardCharsets.UTF_8);
 		Path journal = state.resolve("journal.jsonl");
-		Files.writeString(journal, Files.readString(journal, StandardCharsets.UTF_8).replace(second, sha1("tampered")), StandardCharsets.UTF_8);
+		Files.writeString(
+				journal, Files.readString(journal, StandardCharsets.UTF_8).replace(second, sha1("tampered")),
+				StandardCharsets.UTF_8);
 		GenerationStore reopened = new GenerationStore(state, objects);
 		assertTrue(reopened.loadCurrent().isEmpty());
 		assertFalse(Files.exists(journal));
@@ -356,23 +418,31 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		Files.delete(DataRootResolver.objectFile(missingObjects, root.entry().policySha1()));
 		GenerationStore healed = new GenerationStore(missingState, missingObjects);
 		assertTrue(healed.loadCurrent().isEmpty());
-		GenerationStore.Publication fresh = healed.publish(candidate(missingState, "one", "content-one"), "After heal", null);
+		GenerationStore.Publication fresh = healed
+				.publish(candidate(missingState, "one", "content-one"), "After heal", null);
 		assertEquals(1, fresh.entry().seq());
 		assertEquals(root.entry().contentToken(), fresh.entry().contentToken());
 		Path tamperedState = tempDir.resolve("tampered-state");
 		Path tamperedObjects = tempDir.resolve("tampered-objects");
 		GenerationStore tampered = new GenerationStore(tamperedState, tamperedObjects);
-		GenerationStore.Publication tamperedRoot = tampered.publish(candidate(tamperedState, "one", "content-one"), "First", null);
+		GenerationStore.Publication tamperedRoot = tampered
+				.publish(candidate(tamperedState, "one", "content-one"), "First", null);
 		tampered.publish(candidate(tamperedState, "two", "content-two"), "Second", null);
 		ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
 		fields.modpackId = "abc1234";
 		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 		group.selection = GroupSelectionMode.OPTIONAL;
 		group.description = "one";
-		group.files = Map.of("config/example.txt", new ModpackJsons.CompleteModpackContentFields.GroupFileFields("8", false, sha1("tampered"), null));
+		group.files = Map.of(
+				"config/example.txt",
+				new ModpackJsons.CompleteModpackContentFields.GroupFileFields("8", false, sha1("tampered"), null));
 		fields.groups = Map.of("main", group);
-		Files.write(DataRootResolver.objectFile(tamperedObjects, tamperedRoot.entry().policySha1()), ConfigTools.GSON.toJson(fields).getBytes(StandardCharsets.UTF_8));
-		assertThrows(IOException.class, () -> new GenerationStore(tamperedState, tamperedObjects).publishRestore(1, "Restore the tampered generation"));
+		Files.write(
+				DataRootResolver.objectFile(tamperedObjects, tamperedRoot.entry().policySha1()),
+				ConfigTools.GSON.toJson(fields).getBytes(StandardCharsets.UTF_8));
+		assertThrows(
+				IOException.class, () -> new GenerationStore(tamperedState, tamperedObjects)
+						.publishRestore(1, "Restore the tampered generation"));
 		Files.delete(tamperedState.resolve("current-projection.json"));
 		assertTrue(new GenerationStore(tamperedState, tamperedObjects).loadCurrent().isEmpty());
 		assertTrue(leftovers(tamperedState, "journal.jsonl.corrupt-"));
@@ -383,7 +453,9 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		GenerationStore store = new GenerationStore(tempDir.resolve("state"), tempDir.resolve("objects"));
 		store.publish(candidate("one", "content-one"), "First", null);
 		store.publish(candidate("two", "content-two"), "Second", null);
-		GenerationJsons.HeadDocumentFields fields = ConfigTools.read(tempDir.resolve("state").resolve("current-projection.json"), GenerationJsons.HeadDocumentFields.class).orElseThrow();
+		GenerationJsons.HeadDocumentFields fields = ConfigTools.read(
+				tempDir.resolve("state").resolve("current-projection.json"), GenerationJsons.HeadDocumentFields.class)
+				.orElseThrow();
 		assertEquals(2, fields.journalHead);
 		assertEquals(sha1("content-two"), fields.policy.groups.get("main").files.get("config/example.txt").sha1);
 		assertEquals("abc1234", fields.policy.modpackId);
@@ -405,11 +477,14 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		try (var receipts = Files.list(shared.resolve("object-owners"))) {
 			assertEquals(2, receipts.filter(path -> path.getFileName().toString().endsWith(".server.json")).count());
 		}
-		for (Path served : new GenerationStore(instanceB, objects, location(shared, "instB"), null).hosting().asMap().values())
+		for (Path served : new GenerationStore(instanceB, objects, location(shared, "instB"), null).hosting()
+				.asMap()
+				.values())
 			assertTrue(Files.isRegularFile(served), "B's served file survives A's collect: " + served);
 		Path hostState = tempDir.resolve("hostInst/automodpack/server");
 		GenerationStore host = new GenerationStore(hostState, objects, location(shared, "hostInst"), null);
-		GenerationStore.Publication publication = host.publish(sharedCandidate(hostState, "ccccccc", "hosted-bytes"), "root", null);
+		GenerationStore.Publication publication = host
+				.publish(sharedCandidate(hostState, "ccccccc", "hosted-bytes"), "root", null);
 		ClientStorage other = TestDataRoot.open(tempDir.resolve("otherInst"), shared);
 		ClientObjectStore.pruneUnreachableObjects(other);
 		assertTrue(Files.exists(DataRootResolver.objectFile(objects, sha1("hosted-bytes"))));
@@ -417,7 +492,9 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		host.publish(sharedCandidate(hostState, "ccccccc", "second-bytes"), "second", null);
 		new GenerationStore(hostState, objects, location(shared, "hostInst"), null).publishRestore(1, "back");
 		ClientObjectStore.pruneUnreachableObjects(TestDataRoot.open(tempDir.resolve("otherInst2"), shared));
-		assertTrue(Files.exists(DataRootResolver.objectFile(objects, sha1("hosted-bytes"))), "a restored generation is pinned before it becomes the head");
+		assertTrue(
+				Files.exists(DataRootResolver.objectFile(objects, sha1("hosted-bytes"))),
+				"a restored generation is pinned before it becomes the head");
 	}
 
 	@Test
@@ -435,9 +512,12 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		Path shared = tempDir.resolve("shared-data");
 		Path sharedObjects = shared.resolve("objects");
 		Path clientState = tempDir.resolve("client/automodpack/server");
-		new GenerationStore(clientState, sharedObjects).publish(sharedCandidate(clientState, "eeeeeee", "client-bytes"), "root", null);
+		new GenerationStore(clientState, sharedObjects)
+				.publish(sharedCandidate(clientState, "eeeeeee", "client-bytes"), "root", null);
 		new GenerationStore(clientState, sharedObjects).collectUnreachable();
 		new GenerationStore(clientState, sharedObjects, location(shared, "client"), null).loadPinned();
-		assertTrue(receipts(shared).contains(legacyReceipt(sharedObjects)), "a shared root keeps the receipt another instance may still rely on");
+		assertTrue(
+				receipts(shared).contains(legacyReceipt(sharedObjects)),
+				"a shared root keeps the receipt another instance may still rely on");
 	}
 }

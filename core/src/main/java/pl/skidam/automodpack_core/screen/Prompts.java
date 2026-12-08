@@ -52,11 +52,23 @@ public final class Prompts {
 
 	public static Prompt offer() {
 		return base(Kind.OFFER, Text.of("automodpack.offer.title"), Tone.NORMAL)
-				.body(List.of(Paragraph.block(Text.of("automodpack.offer.serverModpack"), Tone.NORMAL), Paragraph.block(Text.of("automodpack.offer.syncAnytime"), Tone.NORMAL)))
-				.rows(List.of(ActionRow.footer(Action.answer(Text.of("automodpack.back"), Role.SECONDARY, CANCEL),
-						Action.answer(Text.of("automodpack.offer.joinWithout"), Role.OPTIONAL, JOIN_WITHOUT),
-						Action.answer(Text.of("automodpack.offer.syncModpack"), Role.PRIMARY, SYNC_MODPACK))))
-				.holdsLogin(true).closeAnswer(CANCEL).parentAnswers(Set.of(JOIN_WITHOUT)).returnTarget(ReturnTarget.LOGIN).build();
+				.body(
+						List.of(
+								Paragraph.block(Text.of("automodpack.offer.serverModpack"), Tone.NORMAL),
+								Paragraph.block(Text.of("automodpack.offer.syncAnytime"), Tone.NORMAL)))
+				.rows(
+						List.of(
+								ActionRow.footer(
+										Action.answer(Text.of("automodpack.back"), Role.SECONDARY, CANCEL),
+										Action.answer(
+												Text.of("automodpack.offer.joinWithout"), Role.OPTIONAL, JOIN_WITHOUT),
+										Action.answer(
+												Text.of("automodpack.offer.syncModpack"), Role.PRIMARY, SYNC_MODPACK))))
+				.holdsLogin(true)
+				.closeAnswer(CANCEL)
+				.parentAnswers(Set.of(JOIN_WITHOUT))
+				.returnTarget(ReturnTarget.LOGIN)
+				.build();
 	}
 
 	public static Prompt versionOffer(String serverAmVersion, String ourAmVersion, boolean canUpdate) {
@@ -72,37 +84,73 @@ public final class Prompts {
 		List<Action> footer = new ArrayList<>();
 		footer.add(Action.answer(Text.of("automodpack.back"), Role.SECONDARY, CANCEL));
 		footer.add(Action.answer(Text.of("automodpack.offer.joinWithout"), Role.OPTIONAL, JOIN_WITHOUT));
-		if (canUpdate) footer.add(Action.answer(Text.of("automodpack.versionOffer.updateButton"), Role.PRIMARY, UPDATE));
-		return base(Kind.OFFER, Text.of("automodpack.versionOffer.title"), Tone.NORMAL).body(body).rows(List.of(ActionRow.footer(footer.toArray(Action[]::new))))
-				.holdsLogin(true).closeAnswer(CANCEL).parentAnswers(Set.of(JOIN_WITHOUT)).returnTarget(ReturnTarget.LOGIN).build();
+		if (canUpdate)
+			footer.add(Action.answer(Text.of("automodpack.versionOffer.updateButton"), Role.PRIMARY, UPDATE));
+		return base(Kind.OFFER, Text.of("automodpack.versionOffer.title"), Tone.NORMAL).body(body)
+				.rows(List.of(ActionRow.footer(footer.toArray(Action[]::new))))
+				.holdsLogin(true)
+				.closeAnswer(CANCEL)
+				.parentAnswers(Set.of(JOIN_WITHOUT))
+				.returnTarget(ReturnTarget.LOGIN)
+				.build();
 	}
 
 	public static Prompt originChange(String modpackName, String approvedOrigins, String newOrigin) {
 		return base(Kind.ORIGIN_CHANGE, Text.of("automodpack.originChange.title"), Tone.NORMAL)
-				.body(List.of(Paragraph.block(Text.of("automodpack.originChange.installed", modpackName, approvedOrigins), Tone.NORMAL),
-						Paragraph.block(Text.of("automodpack.originChange.nowServed", newOrigin), Tone.NORMAL), Paragraph.block(Text.of("automodpack.originChange.explain"), Tone.NORMAL),
-						Paragraph.block(Text.of("automodpack.originChange.remember"), Tone.NORMAL)))
-				.rows(List.of(ActionRow.footer(Action.answer(Text.of("automodpack.originChange.refuse"), Role.SECONDARY, REFUSE),
-						Action.answer(Text.of("automodpack.originChange.allow"), Role.PRIMARY, ALLOW))))
-				.holdsLogin(true).closeAnswer(REFUSE).build();
+				.body(
+						List.of(
+								Paragraph.block(
+										Text.of("automodpack.originChange.installed", modpackName, approvedOrigins),
+										Tone.NORMAL),
+								Paragraph.block(Text.of("automodpack.originChange.nowServed", newOrigin), Tone.NORMAL),
+								Paragraph.block(Text.of("automodpack.originChange.explain"), Tone.NORMAL),
+								Paragraph.block(Text.of("automodpack.originChange.remember"), Tone.NORMAL)))
+				.rows(
+						List.of(
+								ActionRow.footer(
+										Action.answer(
+												Text.of("automodpack.originChange.refuse"), Role.SECONDARY, REFUSE),
+										Action.answer(Text.of("automodpack.originChange.allow"), Role.PRIMARY, ALLOW))))
+				.holdsLogin(true)
+				.closeAnswer(REFUSE)
+				.build();
 	}
 
 	public static Prompt detachedJoin(String modpackName, boolean headMatchesActive) {
 		String name = modpackName == null ? "" : modpackName;
-		List<Header> headers = name.isBlank() ? List.of() : List.of(new Header(new Prompt.Literal(name), Tone.MUTED, false));
+		List<Header> headers = name.isBlank() ? List.of()
+				: List.of(new Header(new Prompt.Literal(name), Tone.MUTED, false));
 		return base(Kind.DETACHED_JOIN, Text.of("automodpack.detached.title"), Tone.NORMAL).headers(headers)
-				.body(List.of(Paragraph.block(Text.of("automodpack.detached.localState", name), Tone.NORMAL),
-						Paragraph.block(Text.of(headMatchesActive ? "automodpack.detached.sameGeneration" : "automodpack.detached.risk"), headMatchesActive ? Tone.NORMAL : Tone.DANGER),
-						Paragraph.block(Text.of("automodpack.detached.syncAnytime"), Tone.NORMAL)))
-				.rows(List.of(ActionRow.footer(Action.answer(Text.of("automodpack.detached.continueJoin"), Role.SECONDARY, CONTINUE),
-						Action.answer(Text.of("automodpack.detached.syncNow"), Role.PRIMARY, SYNC_NOW))))
-				.holdsLogin(true).closeAnswer(CONTINUE).parentAnswers(Set.of(CONTINUE)).returnTarget(ReturnTarget.LOGIN).build();
+				.body(
+						List.of(
+								Paragraph.block(Text.of("automodpack.detached.localState", name), Tone.NORMAL),
+								Paragraph.block(
+										Text.of(
+												headMatchesActive ? "automodpack.detached.sameGeneration"
+														: "automodpack.detached.risk"),
+										headMatchesActive ? Tone.NORMAL : Tone.DANGER),
+								Paragraph.block(Text.of("automodpack.detached.syncAnytime"), Tone.NORMAL)))
+				.rows(
+						List.of(
+								ActionRow.footer(
+										Action.answer(
+												Text.of("automodpack.detached.continueJoin"), Role.SECONDARY, CONTINUE),
+										Action.answer(
+												Text.of("automodpack.detached.syncNow"), Role.PRIMARY, SYNC_NOW))))
+				.holdsLogin(true)
+				.closeAnswer(CONTINUE)
+				.parentAnswers(Set.of(CONTINUE))
+				.returnTarget(ReturnTarget.LOGIN)
+				.build();
 	}
 
 	public static Prompt failure(FailureRequest request) {
-		CertificatePinMismatchException mismatch = Throwables.findCause(request.cause(), CertificatePinMismatchException.class);
+		CertificatePinMismatchException mismatch = Throwables
+				.findCause(request.cause(), CertificatePinMismatchException.class);
 		if (mismatch == null) return error(request);
-		return pinMismatch(mismatch.getOrigin(), mismatch.getExpectedFingerprint(), mismatch.getPresentedFingerprint(), request.returnDestination());
+		return pinMismatch(
+				mismatch.getOrigin(), mismatch.getExpectedFingerprint(), mismatch.getPresentedFingerprint(),
+				request.returnDestination());
 	}
 
 	public static Prompt error(FailureRequest request) {
@@ -119,60 +167,134 @@ public final class Prompts {
 			footer.add(Action.copy(Text.of("automodpack.error.copyDetails")));
 		}
 		return base(Kind.FAILURE, Text.of("automodpack.error.titleLine", Text.of("automodpack.error")), Tone.DANGER)
-				.headers(List.of(new Header(Text.of("automodpack.error.category", Text.of(request.category().translationKey())), Tone.MUTED, false)))
-				.body(List.of(Paragraph.block(Text.of(request.messageKey(), request.translationArguments()), Tone.MUTED), Paragraph.block(Text.of("automodpack.error.details"), Tone.MUTED)))
-				.rows(List.of(ActionRow.auxiliary(auxiliary.toArray(Action[]::new)), ActionRow.footer(footer.toArray(Action[]::new))))
-				.closeAnswer(BACK).copyText(request.diagnosticText()).fullWidth(true).parentAnswers(request.retryAction() == null ? Set.of(BACK) : Set.of(BACK, RETRY))
-				.returnTarget(returnTarget(request.returnDestination())).build();
+				.headers(
+						List.of(
+								new Header(
+										Text.of(
+												"automodpack.error.category",
+												Text.of(request.category().translationKey())),
+										Tone.MUTED, false)))
+				.body(
+						List.of(
+								Paragraph.block(
+										Text.of(request.messageKey(), request.translationArguments()), Tone.MUTED),
+								Paragraph.block(Text.of("automodpack.error.details"), Tone.MUTED)))
+				.rows(
+						List.of(
+								ActionRow.auxiliary(auxiliary.toArray(Action[]::new)),
+								ActionRow.footer(footer.toArray(Action[]::new))))
+				.closeAnswer(BACK)
+				.copyText(request.diagnosticText())
+				.fullWidth(true)
+				.parentAnswers(request.retryAction() == null ? Set.of(BACK) : Set.of(BACK, RETRY))
+				.returnTarget(returnTarget(request.returnDestination()))
+				.build();
 	}
 
 	public static Prompt pinMismatch(String origin, String expectedFingerprint, String presentedFingerprint) {
 		return pinMismatch(origin, expectedFingerprint, presentedFingerprint, FailureDestination.CURRENT_SCREEN);
 	}
 
-	public static Prompt pinMismatch(String origin, String expectedFingerprint, String presentedFingerprint, FailureDestination destination) {
+	public static Prompt pinMismatch(
+			String origin,
+			String expectedFingerprint,
+			String presentedFingerprint,
+			FailureDestination destination) {
 		String originText = origin == null ? "" : origin;
 		String expected = expectedFingerprint == null ? "" : expectedFingerprint;
 		String presented = presentedFingerprint == null ? "" : presentedFingerprint;
-		String copy = "Origin: " + originText + "\nExpected fingerprint: " + expected + "\nPresented fingerprint: " + presented;
+		String copy = "Origin: " + originText + "\nExpected fingerprint: " + expected + "\nPresented fingerprint: "
+				+ presented;
 		return base(Kind.PIN_MISMATCH, Text.of("automodpack.pinMismatch.title"), Tone.CRITICAL)
 				.headers(List.of(new Header(new Prompt.Literal(originText), Tone.WARNING, true)))
-				.body(List.of(Paragraph.block(Text.of("automodpack.pinMismatch.happened"), Tone.NORMAL),
-						Paragraph.block(Text.of("automodpack.pinMismatch.pinned"), Tone.MUTED), Paragraph.line(new Prompt.Literal(expected), Tone.MUTED),
-						Paragraph.line(Text.of("automodpack.pinMismatch.presented"), Tone.MUTED), Paragraph.line(new Prompt.Literal(presented), Tone.MUTED),
-						Paragraph.block(Text.of("automodpack.pinMismatch.meaning"), Tone.NORMAL), Paragraph.block(Text.of("automodpack.pinMismatch.do"), Tone.NORMAL),
-						Paragraph.block(Text.of("automodpack.pinMismatch.dont"), Tone.DANGER)))
-				.rows(List.of(ActionRow.auxiliary(Action.copy(Text.of("automodpack.error.copyDetails")),
-						Action.openUri(Text.of("automodpack.learnmore"), SECURITY_DOCS_URL + "#certificate-mismatch")), ActionRow.footer(Action.answer(Text.of("automodpack.back"), Role.SECONDARY, BACK))))
-				.closeAnswer(BACK).copyText(copy).parentAnswers(Set.of(BACK)).returnTarget(returnTarget(destination)).build();
+				.body(
+						List.of(
+								Paragraph.block(Text.of("automodpack.pinMismatch.happened"), Tone.NORMAL),
+								Paragraph.block(Text.of("automodpack.pinMismatch.pinned"), Tone.MUTED),
+								Paragraph.line(new Prompt.Literal(expected), Tone.MUTED),
+								Paragraph.line(Text.of("automodpack.pinMismatch.presented"), Tone.MUTED),
+								Paragraph.line(new Prompt.Literal(presented), Tone.MUTED),
+								Paragraph.block(Text.of("automodpack.pinMismatch.meaning"), Tone.NORMAL),
+								Paragraph.block(Text.of("automodpack.pinMismatch.do"), Tone.NORMAL),
+								Paragraph.block(Text.of("automodpack.pinMismatch.dont"), Tone.DANGER)))
+				.rows(
+						List.of(
+								ActionRow.auxiliary(
+										Action.copy(Text.of("automodpack.error.copyDetails")),
+										Action.openUri(
+												Text.of("automodpack.learnmore"),
+												SECURITY_DOCS_URL + "#certificate-mismatch")),
+								ActionRow.footer(Action.answer(Text.of("automodpack.back"), Role.SECONDARY, BACK))))
+				.closeAnswer(BACK)
+				.copyText(copy)
+				.parentAnswers(Set.of(BACK))
+				.returnTarget(returnTarget(destination))
+				.build();
 	}
 
 	public static Prompt fingerprintVerification(String fingerprint, String origin) {
 		String expected = fingerprint == null ? "" : fingerprint;
 		String originDisplay = displayOrigin(origin);
-		return base(Kind.VALIDATION, Text.of("automodpack.validation.title"), Tone.NORMAL).headers(List.of(new Header(new Prompt.Literal(originDisplay), Tone.WARNING, true)))
-				.body(List.of(Paragraph.block(Text.of("automodpack.validation.identity.purpose"), Tone.NORMAL), Paragraph.block(Text.of("automodpack.validation.identity.paste"), Tone.NORMAL),
-						Paragraph.block(Text.of("automodpack.validation.identity.notPack"), Tone.NORMAL)))
-				.stack(List.of(Paragraph.line(Text.of("automodpack.validation.confirm.text"), Tone.MUTED), Paragraph.line(Text.of("automodpack.validation.fingerprint.label"), Tone.MUTED),
-						Paragraph.line(new Prompt.Literal(NetUtils.shortenFingerprint(expected, 16)), Tone.MUTED)))
+		return base(Kind.VALIDATION, Text.of("automodpack.validation.title"), Tone.NORMAL)
+				.headers(List.of(new Header(new Prompt.Literal(originDisplay), Tone.WARNING, true)))
+				.body(
+						List.of(
+								Paragraph.block(Text.of("automodpack.validation.identity.purpose"), Tone.NORMAL),
+								Paragraph.block(Text.of("automodpack.validation.identity.paste"), Tone.NORMAL),
+								Paragraph.block(Text.of("automodpack.validation.identity.notPack"), Tone.NORMAL)))
+				.stack(
+						List.of(
+								Paragraph.line(Text.of("automodpack.validation.confirm.text"), Tone.MUTED),
+								Paragraph.line(Text.of("automodpack.validation.fingerprint.label"), Tone.MUTED),
+								Paragraph.line(
+										new Prompt.Literal(NetUtils.shortenFingerprint(expected, 16)), Tone.MUTED)))
 				.fieldHint(List.of(Paragraph.line(Text.of("automodpack.validation.identity.methodHint"), Tone.MUTED)))
-				.field(new Field(Text.of("automodpack.validation.fingerprint.field"), Text.of("automodpack.learnmore"), new Prompt.Literal(expected), Match.FINGERPRINT,
-						Text.of("automodpack.validation.failed")))
-				.rows(List.of(ActionRow.footer(Action.answer(Text.of("automodpack.back"), Role.SECONDARY, CANCEL), Action.answer(Text.of("automodpack.skip"), Role.OPTIONAL, SKIP),
-						Action.answer(Text.of("automodpack.validation.verify"), Role.PRIMARY, VERIFY))))
-				.holdsLogin(true).closeAnswer(CANCEL).parentAnswers(Set.of(CANCEL)).returnTarget(ReturnTarget.MULTIPLAYER).build();
+				.field(
+						new Field(
+								Text.of("automodpack.validation.fingerprint.field"), Text.of("automodpack.learnmore"),
+								new Prompt.Literal(expected), Match.FINGERPRINT,
+								Text.of("automodpack.validation.failed")))
+				.rows(
+						List.of(
+								ActionRow.footer(
+										Action.answer(Text.of("automodpack.back"), Role.SECONDARY, CANCEL),
+										Action.answer(Text.of("automodpack.skip"), Role.OPTIONAL, SKIP),
+										Action.answer(Text.of("automodpack.validation.verify"), Role.PRIMARY, VERIFY))))
+				.holdsLogin(true)
+				.closeAnswer(CANCEL)
+				.parentAnswers(Set.of(CANCEL))
+				.returnTarget(ReturnTarget.MULTIPLAYER)
+				.build();
 	}
 
 	public static Prompt skipVerification() {
 		Line phrase = Text.of("automodpack.validation.skip.requiredText");
 		return base(Kind.SKIP, Text.of("automodpack.validation.skip.title"), Tone.CRITICAL)
-				.body(List.of(Paragraph.block(Text.of("automodpack.validation.skip.warning1"), Tone.NORMAL), Paragraph.block(Text.of("automodpack.validation.skip.warning2"), Tone.DANGER),
-						Paragraph.block(Text.of("automodpack.validation.skip.instruction"), Tone.NORMAL)))
-				.stack(List.of(Paragraph.line(Text.of("automodpack.validation.skip.confirm.text"), Tone.MUTED),
-						Paragraph.line(new Segments(List.of(new Prompt.Literal("\""), phrase, new Prompt.Literal("\""))), Tone.MUTED)))
-				.field(new Field(phrase, Text.of("automodpack.learnmore"), phrase, Match.PHRASE, Text.of("automodpack.validation.skip.failed")))
-				.rows(List.of(ActionRow.footer(Action.answer(Text.of("automodpack.back"), Role.SECONDARY, BACK), Action.answer(Text.of("automodpack.skip"), Role.PRIMARY, CONFIRM_SKIP))))
-				.holdsLogin(true).enabledAfterSeconds(10).closeAnswer(BACK).build();
+				.body(
+						List.of(
+								Paragraph.block(Text.of("automodpack.validation.skip.warning1"), Tone.NORMAL),
+								Paragraph.block(Text.of("automodpack.validation.skip.warning2"), Tone.DANGER),
+								Paragraph.block(Text.of("automodpack.validation.skip.instruction"), Tone.NORMAL)))
+				.stack(
+						List.of(
+								Paragraph.line(Text.of("automodpack.validation.skip.confirm.text"), Tone.MUTED),
+								Paragraph.line(
+										new Segments(
+												List.of(new Prompt.Literal("\""), phrase, new Prompt.Literal("\""))),
+										Tone.MUTED)))
+				.field(
+						new Field(
+								phrase, Text.of("automodpack.learnmore"), phrase, Match.PHRASE,
+								Text.of("automodpack.validation.skip.failed")))
+				.rows(
+						List.of(
+								ActionRow.footer(
+										Action.answer(Text.of("automodpack.back"), Role.SECONDARY, BACK),
+										Action.answer(Text.of("automodpack.skip"), Role.PRIMARY, CONFIRM_SKIP))))
+				.holdsLogin(true)
+				.enabledAfterSeconds(10)
+				.closeAnswer(BACK)
+				.build();
 	}
 
 	public static Prompt crossVersion(String titleKey, List<String> paragraphs, boolean canSwitch) {
@@ -181,7 +303,10 @@ public final class Prompts {
 		List<Action> footer = new ArrayList<>();
 		footer.add(Action.answer(Text.of("automodpack.back"), canSwitch ? Role.SECONDARY : Role.PRIMARY, BACK));
 		if (canSwitch) footer.add(Action.answer(Text.of("automodpack.crossVersion.switch"), Role.PRIMARY, SWITCH));
-		return base(Kind.CROSS_VERSION, Text.of(titleKey), Tone.NORMAL).body(body).rows(List.of(ActionRow.footer(footer.toArray(Action[]::new)))).closeAnswer(BACK).build();
+		return base(Kind.CROSS_VERSION, Text.of(titleKey), Tone.NORMAL).body(body)
+				.rows(List.of(ActionRow.footer(footer.toArray(Action[]::new))))
+				.closeAnswer(BACK)
+				.build();
 	}
 
 	public static Prompt restart(UpdateType updateType, Changelogs changelogs) {
@@ -204,15 +329,21 @@ public final class Prompts {
 					first = false;
 				}
 				if (modified > 0) {
-					body.add(diff(first, "~" + modified + " ", Text.of("automodpack.summary.kind.modified"), Tone.WARNING));
+					body.add(
+							diff(
+									first, "~" + modified + " ", Text.of("automodpack.summary.kind.modified"),
+									Tone.WARNING));
 					first = false;
 				}
 				if (removed > 0) {
-					body.add(diff(first, "-" + removed + " ", Text.of("automodpack.summary.kind.removed"), Tone.DANGER));
+					body.add(
+							diff(first, "-" + removed + " ", Text.of("automodpack.summary.kind.removed"), Tone.DANGER));
 					first = false;
 				}
 				if (preserved > 0) {
-					body.add(first ? Paragraph.block(Text.of("automodpack.summary.kind.kept", preserved), Tone.MUTED) : Paragraph.line(Text.of("automodpack.summary.kind.kept", preserved), Tone.MUTED));
+					body.add(
+							first ? Paragraph.block(Text.of("automodpack.summary.kind.kept", preserved), Tone.MUTED)
+									: Paragraph.line(Text.of("automodpack.summary.kind.kept", preserved), Tone.MUTED));
 					first = false;
 				}
 				if (unsafe > 0) {
@@ -225,24 +356,39 @@ public final class Prompts {
 				body.add(Paragraph.block(Text.of("automodpack.restart.reasonsTitle"), Tone.WARNING));
 				for (String reason : reasons) {
 					List<String> args = changelogs.restartReasonArgs(reason);
-					body.add(Paragraph.line(args.isEmpty() ? Text.of("automodpack.restart.reason." + reason) : Text.of("automodpack.restart.reason." + reason, args.toArray()), Tone.MUTED));
+					body.add(
+							Paragraph.line(
+									args.isEmpty() ? Text.of("automodpack.restart.reason." + reason)
+											: Text.of("automodpack.restart.reason." + reason, args.toArray()),
+									Tone.MUTED));
 				}
 			}
-			if (preserved > 0) body.add(Paragraph.block(Text.of("automodpack.restart.preservedFiles", preserved), Tone.MUTED));
+			if (preserved > 0)
+				body.add(Paragraph.block(Text.of("automodpack.restart.preservedFiles", preserved), Tone.MUTED));
 			String notes = changelogs.latestPatchNotes();
 			if (!notes.isBlank()) {
 				body.add(Paragraph.block(Text.of("automodpack.patchNotes.latest"), Tone.WARNING));
 				body.add(Paragraph.line(new Prompt.Literal(notes), Tone.NORMAL));
 			}
 			boolean hasChangelogs = added > 0 || modified > 0 || removed > 0 || !notes.isBlank();
-			if (hasChangelogs) auxiliary.add(Action.answer(Text.of("automodpack.changelog.view"), Role.OPTIONAL, CHANGELOG));
-			if (preserved > 0) auxiliary.add(Action.answer(Text.of("automodpack.management.preservedFilesCount", preserved), Role.OPTIONAL, TIMELINE));
+			if (hasChangelogs)
+				auxiliary.add(Action.answer(Text.of("automodpack.changelog.view"), Role.OPTIONAL, CHANGELOG));
+			if (preserved > 0)
+				auxiliary.add(
+						Action.answer(
+								Text.of("automodpack.management.preservedFilesCount", preserved), Role.OPTIONAL,
+								TIMELINE));
 		}
 		List<ActionRow> rows = new ArrayList<>();
 		if (!auxiliary.isEmpty()) rows.add(ActionRow.auxiliary(auxiliary.toArray(Action[]::new)));
-		rows.add(ActionRow.footer(Action.answer(Text.of("automodpack.restart.cancel"), Role.SECONDARY, CANCEL),
-				Action.answer(Text.of("automodpack.restart.confirm"), Role.PRIMARY, CONFIRM).withBold()));
-		return base(Kind.RESTART, Text.of("automodpack.restart." + updateType), Tone.NORMAL).body(body).rows(rows).closeAnswer(CANCEL).build();
+		rows.add(
+				ActionRow.footer(
+						Action.answer(Text.of("automodpack.restart.cancel"), Role.SECONDARY, CANCEL),
+						Action.answer(Text.of("automodpack.restart.confirm"), Role.PRIMARY, CONFIRM).withBold()));
+		return base(Kind.RESTART, Text.of("automodpack.restart." + updateType), Tone.NORMAL).body(body)
+				.rows(rows)
+				.closeAnswer(CANCEL)
+				.build();
 	}
 
 	private static Paragraph diff(boolean first, String prefix, Line kind, Tone tone) {
@@ -352,8 +498,9 @@ public final class Prompts {
 		}
 
 		private Prompt build() {
-			return new Prompt(kind, title, titleTone, headers, body, stack, fieldHint, rows, field, holdsLogin, enabledAfterSeconds, closeAnswer, copyText, fullWidth,
-					parentAnswers, returnTarget);
+			return new Prompt(
+					kind, title, titleTone, headers, body, stack, fieldHint, rows, field, holdsLogin,
+					enabledAfterSeconds, closeAnswer, copyText, fullWidth, parentAnswers, returnTarget);
 		}
 	}
 }

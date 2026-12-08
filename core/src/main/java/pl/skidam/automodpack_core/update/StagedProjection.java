@@ -126,7 +126,8 @@ final class StagedProjection {
 		boolean link(Path link, Path source) throws IOException;
 	}
 
-	private static final Mover ATOMIC_MOVE = (source, destination) -> Files.move(source, destination, StandardCopyOption.ATOMIC_MOVE);
+	private static final Mover ATOMIC_MOVE = (source, destination) -> Files
+			.move(source, destination, StandardCopyOption.ATOMIC_MOVE);
 
 	private static final Linker HARD_LINK = (link, source) -> {
 		try {
@@ -148,7 +149,8 @@ final class StagedProjection {
 	 * Test seam: whether deleting a projection tree restores the seal on the inodes it shares with CAS. Only NTFS shares
 	 * the DOS read-only flag through a name, so a unit test forces this on POSIX to prove recovery wires the derived store.
 	 */
-	static volatile boolean resealSharedObjectsOnDelete = PlatformUtils.operatingSystem() == PlatformUtils.OperatingSystem.WINDOWS;
+	static volatile boolean resealSharedObjectsOnDelete = PlatformUtils
+			.operatingSystem() == PlatformUtils.OperatingSystem.WINDOWS;
 
 	static void registerStore(Path gameDirectory, Path objectsDirectory, FileCache cache) {
 		if (gameDirectory == null || objectsDirectory == null || cache == null) return;
@@ -233,8 +235,8 @@ final class StagedProjection {
 				}
 				String relative = LogicalPath.normalize(active.relativize(file).toString());
 				Row row = expected.get(relative);
-				if (row == null || snapshot.size() != row.size()
-						|| !FileIntegrity.matchesObject(file, snapshot, storage.objectFile(row.sha1()), row.size(), row.sha1(), cache)) {
+				if (row == null || snapshot.size() != row.size() || !FileIntegrity
+						.matchesObject(file, snapshot, storage.objectFile(row.sha1()), row.size(), row.sha1(), cache)) {
 					matched[0] = false;
 					return FileVisitResult.TERMINATE;
 				}
@@ -361,7 +363,8 @@ final class StagedProjection {
 		List<Placement> placements = new ArrayList<>(sorted.size());
 		for (Row row : sorted) {
 			Path destination = next.resolve(row.path()).normalize();
-			if (!destination.startsWith(next) || destination.equals(next)) throw new IOException("Projection path escapes the staged directory: " + row.path());
+			if (!destination.startsWith(next) || destination.equals(next))
+				throw new IOException("Projection path escapes the staged directory: " + row.path());
 			OsPaths.requirePublishableFile(destination);
 			if (!destinations.add(destination)) duplicateDestination = true;
 			Path parent = destination.getParent();
@@ -411,15 +414,22 @@ final class StagedProjection {
 			return;
 		}
 		Path existing = active.resolve(row.path()).normalize();
-		if (existing.startsWith(active) && !existing.equals(active) && FileIntegrity.matchesNamed(existing, row.size(), row.sha1(), cache)
+		if (existing.startsWith(active) && !existing.equals(active)
+				&& FileIntegrity.matchesNamed(existing, row.size(), row.sha1(), cache)
 				&& linker.link(destination, existing)) {
 			ImmutableFiles.protect(destination);
 			return;
 		}
-		VerifiedFileTransfer.publish(VerifiedFileTransfer.Request
-				.of(object, destination, row.size(), row.sha1(), VerifiedFileTransfer.How.COPY, VerifiedFileTransfer.Collision.REPLACE,
-						VerifiedFileTransfer.Protection.IMMUTABLE)
-				.cache(cache).sources(sources).callerSha1(row.sha1()).targetKnownAbsent(true).deferred());
+		VerifiedFileTransfer.publish(
+				VerifiedFileTransfer.Request
+						.of(
+								object, destination, row.size(), row.sha1(), VerifiedFileTransfer.How.COPY,
+								VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE)
+						.cache(cache)
+						.sources(sources)
+						.callerSha1(row.sha1())
+						.targetKnownAbsent(true)
+						.deferred());
 	}
 
 	/** Two workers join placements when the tree is big enough to amortize a pool and the store does not serialize IO. */
@@ -439,9 +449,14 @@ final class StagedProjection {
 		Path object = storage.objectFile(row.sha1());
 		if (FileIntegrity.matchesNamed(object, row.size(), row.sha1(), cache)) return;
 		Path source = storage.activePath(row.path());
-		if (Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS) && FileIntegrity.matches(source, row.size(), row.sha1(), cache)) {
-			VerifiedFileTransfer.publish(VerifiedFileTransfer.Request.of(source, object, row.size(), row.sha1(), VerifiedFileTransfer.How.COPY,
-					VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE).cache(cache));
+		if (Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)
+				&& FileIntegrity.matches(source, row.size(), row.sha1(), cache)) {
+			VerifiedFileTransfer.publish(
+					VerifiedFileTransfer.Request
+							.of(
+									source, object, row.size(), row.sha1(), VerifiedFileTransfer.How.COPY,
+									VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE)
+							.cache(cache));
 			if (FileIntegrity.matchesNamed(object, row.size(), row.sha1(), cache)) return;
 		}
 		throw new IOException("Required CAS object is missing or corrupt: " + row.sha1());
@@ -465,7 +480,8 @@ final class StagedProjection {
 	static GcRoot root(ClientStorage storage) {
 		return retained -> {
 			Path active = storage.activeDirectory();
-			if (Files.exists(active, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(active, LinkOption.NOFOLLOW_LINKS))
+			if (Files.exists(active, LinkOption.NOFOLLOW_LINKS)
+					&& !Files.isDirectory(active, LinkOption.NOFOLLOW_LINKS))
 				throw new IOException("Client active projection is not a directory");
 			if (!Files.isDirectory(storage.activeNextDirectory(), LinkOption.NOFOLLOW_LINKS)) return;
 			Manifest manifest = readManifest(storage.activeNextMarkerFile());
@@ -478,7 +494,8 @@ final class StagedProjection {
 		try {
 			MessageDigest sha1 = HashUtils.newSha1Digest();
 			for (Row row : rows.stream().sorted(Comparator.comparing(Row::path)).toList())
-				sha1.update((row.path() + "\0" + row.sha1() + "\0" + row.size() + "\n").getBytes(StandardCharsets.UTF_8));
+				sha1.update(
+						(row.path() + "\0" + row.sha1() + "\0" + row.size() + "\n").getBytes(StandardCharsets.UTF_8));
 			return HexFormat.of().formatHex(sha1.digest());
 		} catch (RuntimeException e) {
 			throw new IllegalStateException(e);
@@ -486,10 +503,18 @@ final class StagedProjection {
 	}
 
 	private static void collectDirectories(Path directory, Path root, Set<Path> directories) {
-		for (Path current = directory; current != null && current.startsWith(root); current = current.getParent()) directories.add(current);
+		for (Path current = directory; current != null && current.startsWith(root); current = current.getParent())
+			directories.add(current);
 	}
 
-	private static boolean flip(Path active, Path next, Path previous, Path marker, Hooks hooks, Mover mover, StoreLinks store) throws IOException {
+	private static boolean flip(
+			Path active,
+			Path next,
+			Path previous,
+			Path marker,
+			Hooks hooks,
+			Mover mover,
+			StoreLinks store) throws IOException {
 		Path client = active.getParent();
 		try {
 			if (Files.exists(active, LinkOption.NOFOLLOW_LINKS)) {
@@ -507,14 +532,17 @@ final class StagedProjection {
 				}
 			}
 			if (!StorageConditions.isLockFailure(e)) throw e;
-			LOGGER.warn("The live client projection is held open; leaving the completed stage for the next boot: {}", next);
+			LOGGER.warn(
+					"The live client projection is held open; leaving the completed stage for the next boot: {}", next);
 			return false;
 		}
 		Files.deleteIfExists(marker);
 		try {
 			discardTree(previous, store);
 		} catch (IOException e) {
-			LOGGER.warn("The swapped-out client projection {} could not be deleted yet; the next boot will clean it up", previous, e);
+			LOGGER.warn(
+					"The swapped-out client projection {} could not be deleted yet; the next boot will clean it up",
+					previous, e);
 		}
 		deleteIfEmpty(active);
 		if (client != null) FileTrees.forceDirectory(client);
@@ -550,7 +578,9 @@ final class StagedProjection {
 				try {
 					ImmutableFiles.protect(object);
 				} catch (IOException e) {
-					LOGGER.warn("Could not restore the read-only seal on store object {} after deleting {}", object, tree, e);
+					LOGGER.warn(
+							"Could not restore the read-only seal on store object {} after deleting {}", object, tree,
+							e);
 				}
 			}
 		}
@@ -562,7 +592,8 @@ final class StagedProjection {
 	 * read by planning unless the tree was written outside this client, so Windows falls back to one hashing read there.
 	 */
 	static List<Path> sharedStoreObjects(Path tree, StoreLinks store) throws IOException {
-		if (store == null || store.cache() == null || !Files.isDirectory(tree, LinkOption.NOFOLLOW_LINKS)) return List.of();
+		if (store == null || store.cache() == null || !Files.isDirectory(tree, LinkOption.NOFOLLOW_LINKS))
+			return List.of();
 		List<Path> objects = new ArrayList<>();
 		Set<Path> seen = new HashSet<>();
 		FileCache.walkRegularFiles(tree, (file, snapshot) -> {
@@ -603,7 +634,9 @@ final class StagedProjection {
 		}
 		try {
 			ManifestFields fields = ConfigTools.COMPACT.fromJson(text, ManifestFields.class);
-			if (fields == null || fields.schemaVersion != MANIFEST_SCHEMA_VERSION || !HashUtils.isSha1(fields.treeDigest) || fields.files == null) return null;
+			if (fields == null || fields.schemaVersion != MANIFEST_SCHEMA_VERSION
+					|| !HashUtils.isSha1(fields.treeDigest) || fields.files == null)
+				return null;
 			List<Row> rows = new ArrayList<>(fields.files.size());
 			for (ManifestFields.RowFields row : fields.files) {
 				if (row == null) return null;

@@ -11,7 +11,12 @@ import pl.skidam.automodpack_core.update.ClientGenerationDiff.Result;
 public final class ClientGenerationVerdict {
 	private ClientGenerationVerdict() {}
 
-	public static Result read(ClientStorage storage, SelectedModpackTarget target, ClientConfigJsons.ClientConfigFieldsV3 currentConfig) throws IOException {
-		return ClientGenerationDiff.observe(Objects.requireNonNull(storage, "storage"), Objects.requireNonNull(target, "target"), currentConfig, ClientGenerationDiff.Mode.VERDICT);
+	public static Result read(
+			ClientStorage storage,
+			SelectedModpackTarget target,
+			ClientConfigJsons.ClientConfigFieldsV3 currentConfig) throws IOException {
+		return ClientGenerationDiff.observe(
+				Objects.requireNonNull(storage, "storage"), Objects.requireNonNull(target, "target"), currentConfig,
+				ClientGenerationDiff.Mode.VERDICT);
 	}
 }

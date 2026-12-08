@@ -30,7 +30,8 @@ public class CustomizableTrustManager extends X509ExtendedTrustManager {
 
 		public SessionTrust(String origin, String configuredFingerprint) {
 			this.origin = origin;
-			this.configuredFingerprint = configuredFingerprint == null ? null : normalizeFingerprint(configuredFingerprint);
+			this.configuredFingerprint = configuredFingerprint == null ? null
+					: normalizeFingerprint(configuredFingerprint);
 		}
 
 		/** True when this leaf is exactly the pin this session trusts: the configured pin or one accepted earlier in the session. */
@@ -47,16 +48,19 @@ public class CustomizableTrustManager extends X509ExtendedTrustManager {
 
 		/** The mismatch a deferred certificate fails with; the ladder surfaces it, the handshake itself stays quiet. */
 		CertificatePinMismatchException mismatch(X509Certificate leaf) throws CertificateEncodingException {
-			return new CertificatePinMismatchException(origin, expectedFingerprint(), leaf == null ? null : getFingerprint(leaf));
+			return new CertificatePinMismatchException(
+					origin, expectedFingerprint(), leaf == null ? null : getFingerprint(leaf));
 		}
 
 		void accept(X509Certificate certificate) throws CertificateException {
 			String fingerprint = getFingerprint(certificate);
 			String expected = configuredFingerprint;
-			if (expected != null && !expected.equals(fingerprint)) throw new CertificatePinMismatchException(origin, expected, fingerprint);
+			if (expected != null && !expected.equals(fingerprint))
+				throw new CertificatePinMismatchException(origin, expected, fingerprint);
 
 			String previous = acceptedFingerprint.get();
-			if (previous != null && !previous.equals(fingerprint)) throw new CertificatePinMismatchException(origin, previous, fingerprint);
+			if (previous != null && !previous.equals(fingerprint))
+				throw new CertificatePinMismatchException(origin, previous, fingerprint);
 			// Two lanes can pass the guard together; a CAS loser must not walk away accepted while the pin holds the other certificate.
 			if (!acceptedFingerprint.compareAndSet(null, fingerprint) && !fingerprint.equals(acceptedFingerprint.get()))
 				throw new CertificatePinMismatchException(origin, acceptedFingerprint.get(), fingerprint);
@@ -96,12 +100,14 @@ public class CustomizableTrustManager extends X509ExtendedTrustManager {
 	// socket whose handshake failed before the ladder ran, so an abandoned peer is collected instead of pinned here.
 	private final Map<Object, Deferred> deferred = Collections.synchronizedMap(new WeakHashMap<>());
 
-	public CustomizableTrustManager(SessionTrust sessionTrust, Consumer<X509Certificate[]> onValidating) throws KeyStoreException {
+	public CustomizableTrustManager(SessionTrust sessionTrust, Consumer<X509Certificate[]> onValidating)
+			throws KeyStoreException {
 		this(sessionTrust, onValidating, null);
 	}
 
 	/** The production CA set is the JDK's; tests inject a keystore whose CA the deferral gate can judge as trusted. */
-	CustomizableTrustManager(SessionTrust sessionTrust, Consumer<X509Certificate[]> onValidating, KeyStore trustStore) throws KeyStoreException {
+	CustomizableTrustManager(SessionTrust sessionTrust, Consumer<X509Certificate[]> onValidating, KeyStore trustStore)
+			throws KeyStoreException {
 		this.defaultTrustManager = Trust.trustManager(trustStore);
 		this.sessionTrust = sessionTrust;
 		this.onValidating = onValidating;
@@ -141,16 +147,19 @@ public class CustomizableTrustManager extends X509ExtendedTrustManager {
 	}
 
 	@Override
-	public void checkServerTrusted(X509Certificate[] chain, String authType, Socket socket) throws CertificateException {
+	public void checkServerTrusted(X509Certificate[] chain, String authType, Socket socket)
+			throws CertificateException {
 		validateServer(socket, chain, () -> defaultTrustManager.checkServerTrusted(chain, authType, socket));
 	}
 
 	@Override
-	public void checkServerTrusted(X509Certificate[] chain, String authType, SSLEngine engine) throws CertificateException {
+	public void checkServerTrusted(X509Certificate[] chain, String authType, SSLEngine engine)
+			throws CertificateException {
 		validateServer(engine, chain, () -> defaultTrustManager.checkServerTrusted(chain, authType, engine));
 	}
 
-	private void validateServer(Object peer, X509Certificate[] chain, TrustCheck defaultCheck) throws CertificateException {
+	private void validateServer(Object peer, X509Certificate[] chain, TrustCheck defaultCheck)
+			throws CertificateException {
 		if (onValidating != null) onValidating.accept(chain);
 		if (chain == null || chain.length == 0) throw new CertificateException("Server did not present a certificate");
 		if (sessionTrust.pinMatches(chain)) {
@@ -182,12 +191,14 @@ public class CustomizableTrustManager extends X509ExtendedTrustManager {
 	}
 
 	@Override
-	public void checkClientTrusted(X509Certificate[] chain, String authType, Socket socket) throws CertificateException {
+	public void checkClientTrusted(X509Certificate[] chain, String authType, Socket socket)
+			throws CertificateException {
 		defaultTrustManager.checkClientTrusted(chain, authType, socket);
 	}
 
 	@Override
-	public void checkClientTrusted(X509Certificate[] chain, String authType, SSLEngine engine) throws CertificateException {
+	public void checkClientTrusted(X509Certificate[] chain, String authType, SSLEngine engine)
+			throws CertificateException {
 		defaultTrustManager.checkClientTrusted(chain, authType, engine);
 	}
 

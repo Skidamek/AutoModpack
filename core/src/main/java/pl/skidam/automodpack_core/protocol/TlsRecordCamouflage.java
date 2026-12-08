@@ -24,8 +24,10 @@ public final class TlsRecordCamouflage {
 	static final int TLS_HEADER_LENGTH = 5;
 	private static final int AES_BLOCK_LENGTH = 16;
 	public static final int MAX_RECORD_LENGTH = 16 * 1024 + 2048;
-	private static final byte[] CLIENT_TO_SERVER = "AUTOMODPACK-TLS-HEADER-CTR/CLIENT-TO-SERVER".getBytes(StandardCharsets.UTF_8);
-	private static final byte[] SERVER_TO_CLIENT = "AUTOMODPACK-TLS-HEADER-CTR/SERVER-TO-CLIENT".getBytes(StandardCharsets.UTF_8);
+	private static final byte[] CLIENT_TO_SERVER = "AUTOMODPACK-TLS-HEADER-CTR/CLIENT-TO-SERVER"
+			.getBytes(StandardCharsets.UTF_8);
+	private static final byte[] SERVER_TO_CLIENT = "AUTOMODPACK-TLS-HEADER-CTR/SERVER-TO-CLIENT"
+			.getBytes(StandardCharsets.UTF_8);
 
 	private final Cipher maskCipher;
 	private final byte[] header = new byte[TLS_HEADER_LENGTH];

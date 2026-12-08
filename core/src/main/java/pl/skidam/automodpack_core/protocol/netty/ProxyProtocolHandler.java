@@ -21,8 +21,8 @@ import io.netty.util.ReferenceCountUtil;
 public class ProxyProtocolHandler extends ByteToMessageDecoder {
 	private static final Logger LOGGER = LogManager.getLogger(ProxyProtocolHandler.class);
 	private static final byte[] V1_SIG = {'P', 'R', 'O', 'X', 'Y', ' '};
-	private static final byte[] V2_SIG = {(byte) 0x0D, (byte) 0x0A, (byte) 0x0D, (byte) 0x0A, (byte) 0x00, (byte) 0x0D, (byte) 0x0A, (byte) 0x51, (byte) 0x55,
-			(byte) 0x49, (byte) 0x54, (byte) 0x0A};
+	private static final byte[] V2_SIG = {(byte) 0x0D, (byte) 0x0A, (byte) 0x0D, (byte) 0x0A, (byte) 0x00, (byte) 0x0D,
+			(byte) 0x0A, (byte) 0x51, (byte) 0x55, (byte) 0x49, (byte) 0x54, (byte) 0x0A};
 
 	@Override
 	protected void decode(ChannelHandlerContext ctx, ByteBuf in, List<Object> out) {

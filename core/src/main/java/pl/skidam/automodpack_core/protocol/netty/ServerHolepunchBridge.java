@@ -44,9 +44,12 @@ public final class ServerHolepunchBridge {
 	/** Registers the takeover application; when {@code advertiseOnly} is true, the game-port channel serves only GET /advertise. */
 	public static synchronized boolean register(NettyServer server, boolean advertiseOnly) {
 		if (!ServerConfigStore.current().modpackHost || registration != null) return false;
-		if (!advertiseOnly && ServerConfigStore.current().connectionMode != ModpackConnectionMode.HOLEPUNCH) return false;
+		if (!advertiseOnly && ServerConfigStore.current().connectionMode != ModpackConnectionMode.HOLEPUNCH)
+			return false;
 		// One 512 KiB stream write plus a record's framing expansion fits inside this 4 MiB tripwire.
-		registration = NettyChannelRegistry.register(WIRE_CHUNK_BYTES + (long) TlsRecordCamouflage.MAX_RECORD_LENGTH, (channel, connection) -> install(server, channel, connection, advertiseOnly));
+		registration = NettyChannelRegistry.register(
+				WIRE_CHUNK_BYTES + (long) TlsRecordCamouflage.MAX_RECORD_LENGTH,
+				(channel, connection) -> install(server, channel, connection, advertiseOnly));
 		return true;
 	}
 
@@ -63,7 +66,11 @@ public final class ServerHolepunchBridge {
 		channels.clear();
 	}
 
-	private static void install(NettyServer server, Channel channel, HolepunchConnection connection, boolean advertiseOnly) throws Exception {
+	private static void install(
+			NettyServer server,
+			Channel channel,
+			HolepunchConnection connection,
+			boolean advertiseOnly) throws Exception {
 		SocketAddress remoteAddress = channel.remoteAddress();
 		channels.add(channel);
 		channel.closeFuture().addListener(future -> channels.remove(channel));
@@ -114,7 +121,12 @@ public final class ServerHolepunchBridge {
 	}
 
 	/** Passes the transport era through untouched and masks the TLS record headers of the raw era. */
-	private static ByteBuf transform(ChannelHandlerContext context, ByteBuf message, HolepunchConnection connection, TlsRecordCamouflage codec, boolean encode) throws IOException {
+	private static ByteBuf transform(
+			ChannelHandlerContext context,
+			ByteBuf message,
+			HolepunchConnection connection,
+			TlsRecordCamouflage codec,
+			boolean encode) throws IOException {
 		if (!connection.isRaw()) return encode ? message.retain() : message.readRetainedSlice(message.readableBytes());
 		ByteBuf out = context.alloc().ioBuffer(message.readableBytes() + codec.pendingHeaderBytes());
 		ByteBuffer view = out.nioBuffer(0, out.capacity());

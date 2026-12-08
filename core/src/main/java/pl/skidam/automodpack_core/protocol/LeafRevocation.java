@@ -35,11 +35,20 @@ final class LeafRevocation {
 		return check(leaf, presented, FetchCache.shared(), DEADLINE, onRevoked);
 	}
 
-	static CompletableFuture<Status> check(X509Certificate leaf, X509Certificate[] presented, FetchCache cache, Duration deadline) {
+	static CompletableFuture<Status> check(
+			X509Certificate leaf,
+			X509Certificate[] presented,
+			FetchCache cache,
+			Duration deadline) {
 		return check(leaf, presented, cache, deadline, () -> {});
 	}
 
-	private static CompletableFuture<Status> check(X509Certificate leaf, X509Certificate[] presented, FetchCache cache, Duration deadline, Runnable onRevoked) {
+	private static CompletableFuture<Status> check(
+			X509Certificate leaf,
+			X509Certificate[] presented,
+			FetchCache cache,
+			Duration deadline,
+			Runnable onRevoked) {
 		String url;
 		try {
 			url = httpCrlUrl(leaf);
@@ -47,25 +56,40 @@ final class LeafRevocation {
 			return CompletableFuture.completedFuture(Status.UNKNOWN);
 		}
 		if (url == null) return CompletableFuture.completedFuture(Status.GOOD);
-		return check(leaf, presented, List.of(url, "https://" + url.substring(HTTP.length())), cache, deadline, onRevoked);
+		return check(
+				leaf, presented, List.of(url, "https://" + url.substring(HTTP.length())), cache, deadline, onRevoked);
 	}
 
 	/**
 	 * Races one CRL's sources, cached under the first: only a body that settles the leaf and is no older than the
 	 * cached copy wins, so a fast bad answer or a replayed older CRL never beats a good one.
 	 */
-	static CompletableFuture<Status> check(X509Certificate leaf, X509Certificate[] presented, List<String> sources, FetchCache cache, Duration deadline, Runnable onRevoked) {
+	static CompletableFuture<Status> check(
+			X509Certificate leaf,
+			X509Certificate[] presented,
+			List<String> sources,
+			FetchCache cache,
+			Duration deadline,
+			Runnable onRevoked) {
 		byte[] stored = cache.stored(sources.get(0));
 		Status known = settled(leaf, presented, stored, null);
 		if (known != null) {
 			refresh(leaf, presented, sources, cache, stored, known, onRevoked);
 			return CompletableFuture.completedFuture(known);
 		}
-		return cache.get(sources, body -> settled(leaf, presented, body, stored), deadline).thenApply(status -> status == null ? Status.UNKNOWN : status);
+		return cache.get(sources, body -> settled(leaf, presented, body, stored), deadline)
+				.thenApply(status -> status == null ? Status.UNKNOWN : status);
 	}
 
 	/** A good verdict is refreshed behind the connection, and a revocation found there ends the accepted session. */
-	private static void refresh(X509Certificate leaf, X509Certificate[] presented, List<String> sources, FetchCache cache, byte[] stored, Status known, Runnable onRevoked) {
+	private static void refresh(
+			X509Certificate leaf,
+			X509Certificate[] presented,
+			List<String> sources,
+			FetchCache cache,
+			byte[] stored,
+			Status known,
+			Runnable onRevoked) {
 		if (known == Status.REVOKED) return;
 		cache.get(sources, body -> settled(leaf, presented, body, stored), REFRESH_DEADLINE).thenAccept(status -> {
 			if (status == Status.REVOKED) onRevoked.run();
@@ -119,7 +143,8 @@ final class LeafRevocation {
 	/** Unwraps the DER OCTET STRING that {@link X509Certificate#getExtensionValue(String)} wraps every extension value in. */
 	private static Der.Element extensionValue(byte[] value) throws IOException {
 		Der.Element outer = Der.readSingle(value);
-		if (outer.tag() != Der.TAG_OCTET_STRING) throw new IOException("Expected DER OCTET STRING for an extension value");
+		if (outer.tag() != Der.TAG_OCTET_STRING)
+			throw new IOException("Expected DER OCTET STRING for an extension value");
 		return Der.readSingle(outer.content());
 	}
 

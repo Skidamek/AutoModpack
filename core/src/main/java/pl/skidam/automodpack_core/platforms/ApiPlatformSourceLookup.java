@@ -25,7 +25,8 @@ public class ApiPlatformSourceLookup implements PlatformSourceLookup {
 		if (queries == null || queries.isEmpty()) return Map.of();
 		List<String> sha1s = queries.stream().map(Query::sha1).toList();
 		Set<String> wanted = Set.copyOf(sha1s);
-		CompletableFuture<List<ModrinthAPI>> modrinthFuture = CompletableFuture.supplyAsync(() -> ModrinthAPI.getModsInfosFromListOfSHA1(sha1s), DownloadClient.NET_EXECUTOR);
+		CompletableFuture<List<ModrinthAPI>> modrinthFuture = CompletableFuture
+				.supplyAsync(() -> ModrinthAPI.getModsInfosFromListOfSHA1(sha1s), DownloadClient.NET_EXECUTOR);
 		CompletableFuture<List<CurseForgeAPI>> curseForgeFuture = CompletableFuture.supplyAsync(() -> {
 			Map<String, String> murmurs = new LinkedHashMap<>();
 			for (Query query : queries) {
@@ -40,7 +41,8 @@ public class ApiPlatformSourceLookup implements PlatformSourceLookup {
 		}, DownloadClient.NET_EXECUTOR);
 		Map<String, Long> served = new HashMap<>();
 		List<ModrinthAPI> modrinthInfos = modrinthFuture.join();
-		if (modrinthInfos != null) for (ModrinthAPI info : modrinthInfos) putServed(served, wanted, info.SHA1Hash(), info.fileSize());
+		if (modrinthInfos != null)
+			for (ModrinthAPI info : modrinthInfos) putServed(served, wanted, info.SHA1Hash(), info.fileSize());
 		List<CurseForgeAPI> curseForgeInfos = curseForgeFuture.join();
 		if (curseForgeInfos != null) for (CurseForgeAPI info : curseForgeInfos) {
 			try {

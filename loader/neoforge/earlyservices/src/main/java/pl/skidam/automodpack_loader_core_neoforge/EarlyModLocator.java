@@ -53,7 +53,8 @@ public class EarlyModLocator implements IModFileCandidateLocator {
 			if (EarlyServiceLayer.isEarlyServiceJar(path)) {
 				if (!EarlyServiceLayer.isStandaloneModFile(path)) continue;
 				try {
-					IModFile modFile = pipeline.readModFile(JarContents.ofPath(path), ModFileDiscoveryAttributes.DEFAULT);
+					IModFile modFile = pipeline
+							.readModFile(JarContents.ofPath(path), ModFileDiscoveryAttributes.DEFAULT);
 					if (modFile != null) pipeline.addModFile(modFile);
 				} catch (Exception e) {
 					throw new RuntimeException(e);
@@ -62,14 +63,16 @@ public class EarlyModLocator implements IModFileCandidateLocator {
 			}
 
 			// Unclaimed Fabric jars plus Connector placeholders (FML-readable toml that Connector remaps).
-			Optional<IModFile> claimed = pipeline.addPath(path, ModFileDiscoveryAttributes.DEFAULT, IncompatibleFileReporting.WARN_ALWAYS);
+			Optional<IModFile> claimed = pipeline
+					.addPath(path, ModFileDiscoveryAttributes.DEFAULT, IncompatibleFileReporting.WARN_ALWAYS);
 			if (claimed.isEmpty() || isConnectorPlaceholder(claimed.get())) unclaimablePaths.add(path);
 		}
 		ConnectorFallback.offer(unclaimablePaths);
 	}
 
 	private static boolean isConnectorPlaceholder(IModFile modFile) {
-		return modFile.getModFileInfo() != null && ConnectorFallback.isPlaceholder(modFile.getModFileInfo().getFileProperties());
+		return modFile.getModFileInfo() != null
+				&& ConnectorFallback.isPlaceholder(modFile.getModFileInfo().getFileProperties());
 	}
 
 	/**
@@ -88,7 +91,9 @@ public class EarlyModLocator implements IModFileCandidateLocator {
 			for (String impl : EarlyServiceLayer.serviceImpls(jar, service)) {
 				try {
 					T hosted = type.cast(Class.forName(impl, true, loader).getDeclaredConstructor().newInstance());
-					LOGGER.debug("[AutoModpack] Invoking in-place {} {} from {}", type.getSimpleName(), impl, jar.getFileName());
+					LOGGER.debug(
+							"[AutoModpack] Invoking in-place {} {} from {}", type.getSimpleName(), impl,
+							jar.getFileName());
 					call.accept(hosted);
 				} catch (Throwable t) {
 					throw new IllegalStateException("Hosted early service " + impl + " from " + jar + " failed", t);
@@ -115,7 +120,8 @@ public class EarlyModLocator implements IModFileCandidateLocator {
 			Object current = fmlLoaderClass.getMethod("getCurrent").invoke(null);
 
 			Class<?> earlyServiceDiscovery = Class.forName("net.neoforged.fml.loading.EarlyServiceDiscovery");
-			Method createEarlyServiceModFile = earlyServiceDiscovery.getDeclaredMethod("createEarlyServiceModFile", Path.class);
+			Method createEarlyServiceModFile = earlyServiceDiscovery
+					.getDeclaredMethod("createEarlyServiceModFile", Path.class);
 			createEarlyServiceModFile.setAccessible(true);
 
 			Class<?> modFileClass = Class.forName("net.neoforged.fml.loading.moddiscovery.ModFile");
@@ -141,7 +147,10 @@ public class EarlyModLocator implements IModFileCandidateLocator {
 			Method getCurrentClassLoader = fmlLoaderClass.getMethod("getCurrentClassLoader");
 			return (ClassLoader) getCurrentClassLoader.invoke(current);
 		} catch (Throwable t) {
-			throw new IllegalStateException("[AutoModpack] Cannot host early-service jars " + jars.stream().map(Path::getFileName).toList() + " on FML's classloader chain", t);
+			throw new IllegalStateException(
+					"[AutoModpack] Cannot host early-service jars " + jars.stream().map(Path::getFileName).toList()
+							+ " on FML's classloader chain",
+					t);
 		}
 	}
 

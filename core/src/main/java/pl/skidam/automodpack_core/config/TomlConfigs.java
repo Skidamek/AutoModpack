@@ -76,74 +76,163 @@ public final class TomlConfigs {
 	private static final Logger LOGGER = LogManager.getLogger(TomlConfigs.class);
 	private static final String BANNER = "AutoModpack configuration. Docs: https://moddedmc.wiki/en/project/automodpack/docs";
 
-	private record Row<C>(String section, String key, TomlValue defaultValue, String comment, List<String> legacyNames, BiConsumer<C, TableReader> read,
-			BiFunction<C, TomlValue.Table, TomlValue> write, BiConsumer<C, JsonElement> legacyApply, Consumer<C> normalize) {}
+	private record Row<C>(
+			String section,
+			String key,
+			TomlValue defaultValue,
+			String comment,
+			List<String> legacyNames,
+			BiConsumer<C, TableReader> read,
+			BiFunction<C, TomlValue.Table, TomlValue> write,
+			BiConsumer<C, JsonElement> legacyApply,
+			Consumer<C> normalize) {}
 
 	private static final List<String> NO_LEGACY = List.of();
 	private static final ServerConfigFieldsV3 SERVER_DEFAULTS = new ServerConfigFieldsV3();
 	private static final ClientConfigFieldsV3 CLIENT_DEFAULTS = new ClientConfigFieldsV3();
 
 	private static final List<Row<ServerConfigFieldsV3>> SERVER_FIELDS = List.of(
-			boolField(SERVER_DEFAULTS, null, "modpack-host", camel("modpackHost"), null, (c, v) -> c.modpackHost = v, c -> c.modpackHost),
-			boolField(SERVER_DEFAULTS, null, "generate-modpack-on-start", camel("generateModpackOnStart"), null, (c, v) -> c.generateModpackOnStart = v, c -> c.generateModpackOnStart),
-			boolField(SERVER_DEFAULTS, null, "require-modpack", camel("requireModpack"), null, (c, v) -> c.requireModpack = v, c -> c.requireModpack),
-			boolField(SERVER_DEFAULTS, null, "self-updater", camel("selfUpdater"), null, (c, v) -> c.selfUpdater = v, c -> c.selfUpdater),
-			setField(SERVER_DEFAULTS, null, "accepted-loaders", camel("acceptedLoaders"), "extra loaders allowed to join; this server's loader is always accepted", (c, v) -> c.acceptedLoaders = v,
-					c -> c.acceptedLoaders, null),
-			boolField(SERVER_DEFAULTS, null, "advertise-versions-to-sync", camel("advertiseVersionsToSync"), "tell clients the pack Minecraft and loader versions", (c, v) -> c.advertiseVersionsToSync = v,
+			boolField(
+					SERVER_DEFAULTS, null, "modpack-host", camel("modpackHost"), null, (c, v) -> c.modpackHost = v,
+					c -> c.modpackHost),
+			boolField(
+					SERVER_DEFAULTS, null, "generate-modpack-on-start", camel("generateModpackOnStart"), null,
+					(c, v) -> c.generateModpackOnStart = v, c -> c.generateModpackOnStart),
+			boolField(
+					SERVER_DEFAULTS, null, "require-modpack", camel("requireModpack"), null,
+					(c, v) -> c.requireModpack = v, c -> c.requireModpack),
+			boolField(
+					SERVER_DEFAULTS, null, "self-updater", camel("selfUpdater"), null, (c, v) -> c.selfUpdater = v,
+					c -> c.selfUpdater),
+			setField(
+					SERVER_DEFAULTS, null, "accepted-loaders", camel("acceptedLoaders"),
+					"extra loaders allowed to join; this server's loader is always accepted",
+					(c, v) -> c.acceptedLoaders = v, c -> c.acceptedLoaders, null),
+			boolField(
+					SERVER_DEFAULTS, null, "advertise-versions-to-sync", camel("advertiseVersionsToSync"),
+					"tell clients the pack Minecraft and loader versions", (c, v) -> c.advertiseVersionsToSync = v,
 					c -> c.advertiseVersionsToSync),
-			new Row<>("modpack", null, null,
-					"host-modpack/<id>/ is included in full. from-server pulls extra files from the server root. exclude and editable apply to every group; groups can extend or negate (!) them.", NO_LEGACY, null,
-					null, null, null),
-			strField(SERVER_DEFAULTS, "modpack", "name", NO_LEGACY, null, (c, v) -> c.modpack.name = v, c -> c.modpack.name),
-			enumField(SERVER_DEFAULTS, "modpack", "auto-exclude-server-side-mods", NO_LEGACY,
-					"DISABLED ships every jar. METADATA and PLATFORMS drop dedicated-server jars on a best-effort basis.", (c, v) -> c.modpack.autoExcludeServerSideMods = v,
-					c -> c.modpack.autoExcludeServerSideMods),
-			setField(SERVER_DEFAULTS, "modpack", "exclude", NO_LEGACY, null, (c, v) -> c.modpack.exclude = v, c -> c.modpack.exclude,
-					rules -> normalizeRuleSet(rules, "modpack.exclude", "", null, false)),
-			setField(SERVER_DEFAULTS, "modpack", "editable", NO_LEGACY, null, (c, v) -> c.modpack.editable = v, c -> c.modpack.editable,
-					rules -> normalizeRuleSet(rules, "modpack.editable", "", null, false)),
-			new Row<>(null, "categories", null, null, NO_LEGACY,
-					(c, r) -> r.tableMap("categories").ifPresent(map -> map.forEach((id, reader) -> c.modpack.categories.put(id, readCategory(reader)))),
-					(c, existing) -> mapToTable("categories", c.modpack.categories, existing, TomlConfigs::categoryToTable), null, TomlConfigs::normalizeCategories),
-			new Row<>("groups", null, null, "Each group maps 1:1 to host-modpack/<id>/. selection: REQUIRED, RECOMMENDED, OPTIONAL, AUTOMATIC.", NO_LEGACY, null, null, null, null),
-			new Row<>(null, "groups", null, null, NO_LEGACY,
-					(c, r) -> r.tableMap("groups").ifPresent(map -> map.forEach((id, reader) -> c.modpack.groups.put(id, readGroup(reader)))),
-					(c, existing) -> mapToTable("groups", c.modpack.groups, existing, TomlConfigs::groupToTable), null, TomlConfigs::normalizeGroups),
-			enumField(SERVER_DEFAULTS, "network", "connection-mode", NO_LEGACY, "HOLEPUNCH uses the Minecraft port. MAGIC can share it or use bind-port. HTTP uses bind-port.",
+			new Row<>(
+					"modpack", null, null,
+					"host-modpack/<id>/ is included in full. from-server pulls extra files from the server root. exclude and editable apply to every group; groups can extend or negate (!) them.",
+					NO_LEGACY, null, null, null, null),
+			strField(
+					SERVER_DEFAULTS, "modpack", "name", NO_LEGACY, null, (c, v) -> c.modpack.name = v,
+					c -> c.modpack.name),
+			enumField(
+					SERVER_DEFAULTS, "modpack", "auto-exclude-server-side-mods", NO_LEGACY,
+					"DISABLED ships every jar. METADATA and PLATFORMS drop dedicated-server jars on a best-effort basis.",
+					(c, v) -> c.modpack.autoExcludeServerSideMods = v, c -> c.modpack.autoExcludeServerSideMods),
+			setField(
+					SERVER_DEFAULTS, "modpack", "exclude", NO_LEGACY, null, (c, v) -> c.modpack.exclude = v,
+					c -> c.modpack.exclude, rules -> normalizeRuleSet(rules, "modpack.exclude", "", null, false)),
+			setField(
+					SERVER_DEFAULTS, "modpack", "editable", NO_LEGACY, null, (c, v) -> c.modpack.editable = v,
+					c -> c.modpack.editable, rules -> normalizeRuleSet(rules, "modpack.editable", "", null, false)),
+			new Row<>(
+					null, "categories", null, null, NO_LEGACY,
+					(c, r) -> r.tableMap("categories")
+							.ifPresent(
+									map -> map.forEach(
+											(id, reader) -> c.modpack.categories.put(id, readCategory(reader)))),
+					(c, existing) -> mapToTable(
+							"categories", c.modpack.categories, existing, TomlConfigs::categoryToTable),
+					null, TomlConfigs::normalizeCategories),
+			new Row<>(
+					"groups", null, null,
+					"Each group maps 1:1 to host-modpack/<id>/. selection: REQUIRED, RECOMMENDED, OPTIONAL, AUTOMATIC.",
+					NO_LEGACY, null, null, null, null),
+			new Row<>(
+					null, "groups", null, null, NO_LEGACY,
+					(c, r) -> r.tableMap("groups")
+							.ifPresent(map -> map.forEach((id, reader) -> c.modpack.groups.put(id, readGroup(reader)))),
+					(c, existing) -> mapToTable("groups", c.modpack.groups, existing, TomlConfigs::groupToTable), null,
+					TomlConfigs::normalizeGroups),
+			enumField(
+					SERVER_DEFAULTS, "network", "connection-mode", NO_LEGACY,
+					"HOLEPUNCH uses the Minecraft port. MAGIC can share it or use bind-port. HTTP uses bind-port.",
 					(c, v) -> c.connectionMode = v, c -> c.connectionMode),
-			strField(SERVER_DEFAULTS, "network", "bind-address", camel("bindAddress"), null, (c, v) -> c.bindAddress = v, c -> c.bindAddress),
-			intField(SERVER_DEFAULTS, "network", "bind-port", camel("bindPort"), null, (c, v) -> c.bindPort = v, c -> c.bindPort),
-			strField(SERVER_DEFAULTS, "network", "advertised-host", camel("advertisedEndpointHost"), null, (c, v) -> c.advertisedEndpointHost = v, c -> c.advertisedEndpointHost),
-			intField(SERVER_DEFAULTS, "network", "advertised-port", camel("advertisedEndpointPort"), null, (c, v) -> c.advertisedEndpointPort = v, c -> c.advertisedEndpointPort),
-			boolField(SERVER_DEFAULTS, "network", "disable-internal-tls", camel("disableInternalTLS"), null, (c, v) -> c.disableInternalTLS = v, c -> c.disableInternalTLS),
-			boolField(SERVER_DEFAULTS, "network", "accept-proxy-protocol", camel("acceptProxyProtocol"), null, (c, v) -> c.acceptProxyProtocol = v, c -> c.acceptProxyProtocol),
-			intField(SERVER_DEFAULTS, "network", "bandwidth-limit", camel("bandwidthLimit"), null, (c, v) -> c.bandwidthLimit = v, c -> c.bandwidthLimit),
-			boolField(SERVER_DEFAULTS, "secrets", "validate", camel("validateSecrets"), "require a login-issued download secret", (c, v) -> c.validateSecrets = v, c -> c.validateSecrets),
-			longField(SERVER_DEFAULTS, "secrets", "lifetime-hours", camel("secretLifetime"), null, (c, v) -> c.secretLifetime = v, c -> c.secretLifetime),
-			boolField(SERVER_DEFAULTS, "nag", "enabled", camel("nagUnModdedClients"), null, (c, v) -> c.nagUnModdedClients = v, c -> c.nagUnModdedClients),
-			strField(SERVER_DEFAULTS, "nag", "message", camel("nagMessage"), null, (c, v) -> c.nagMessage = v, c -> c.nagMessage),
-			strField(SERVER_DEFAULTS, "nag", "clickable-message", camel("nagClickableMessage"), null, (c, v) -> c.nagClickableMessage = v, c -> c.nagClickableMessage),
-			strField(SERVER_DEFAULTS, "nag", "clickable-link", camel("nagClickableLink"), null, (c, v) -> c.nagClickableLink = v, c -> c.nagClickableLink),
-			strField(SERVER_DEFAULTS, "export-http", "directory", camel("exportHttpDirectory"), null, (c, v) -> c.exportHttpDirectory = v, c -> c.exportHttpDirectory),
-			boolField(SERVER_DEFAULTS, "export-http", "include-all", camel("exportHttpIncludeAll"), null, (c, v) -> c.exportHttpIncludeAll = v, c -> c.exportHttpIncludeAll));
+			strField(
+					SERVER_DEFAULTS, "network", "bind-address", camel("bindAddress"), null, (c, v) -> c.bindAddress = v,
+					c -> c.bindAddress),
+			intField(
+					SERVER_DEFAULTS, "network", "bind-port", camel("bindPort"), null, (c, v) -> c.bindPort = v,
+					c -> c.bindPort),
+			strField(
+					SERVER_DEFAULTS, "network", "advertised-host", camel("advertisedEndpointHost"), null,
+					(c, v) -> c.advertisedEndpointHost = v, c -> c.advertisedEndpointHost),
+			intField(
+					SERVER_DEFAULTS, "network", "advertised-port", camel("advertisedEndpointPort"), null,
+					(c, v) -> c.advertisedEndpointPort = v, c -> c.advertisedEndpointPort),
+			boolField(
+					SERVER_DEFAULTS, "network", "disable-internal-tls", camel("disableInternalTLS"), null,
+					(c, v) -> c.disableInternalTLS = v, c -> c.disableInternalTLS),
+			boolField(
+					SERVER_DEFAULTS, "network", "accept-proxy-protocol", camel("acceptProxyProtocol"), null,
+					(c, v) -> c.acceptProxyProtocol = v, c -> c.acceptProxyProtocol),
+			intField(
+					SERVER_DEFAULTS, "network", "bandwidth-limit", camel("bandwidthLimit"), null,
+					(c, v) -> c.bandwidthLimit = v, c -> c.bandwidthLimit),
+			boolField(
+					SERVER_DEFAULTS, "secrets", "validate", camel("validateSecrets"),
+					"require a login-issued download secret", (c, v) -> c.validateSecrets = v, c -> c.validateSecrets),
+			longField(
+					SERVER_DEFAULTS, "secrets", "lifetime-hours", camel("secretLifetime"), null,
+					(c, v) -> c.secretLifetime = v, c -> c.secretLifetime),
+			boolField(
+					SERVER_DEFAULTS, "nag", "enabled", camel("nagUnModdedClients"), null,
+					(c, v) -> c.nagUnModdedClients = v, c -> c.nagUnModdedClients),
+			strField(
+					SERVER_DEFAULTS, "nag", "message", camel("nagMessage"), null, (c, v) -> c.nagMessage = v,
+					c -> c.nagMessage),
+			strField(
+					SERVER_DEFAULTS, "nag", "clickable-message", camel("nagClickableMessage"), null,
+					(c, v) -> c.nagClickableMessage = v, c -> c.nagClickableMessage),
+			strField(
+					SERVER_DEFAULTS, "nag", "clickable-link", camel("nagClickableLink"), null,
+					(c, v) -> c.nagClickableLink = v, c -> c.nagClickableLink),
+			strField(
+					SERVER_DEFAULTS, "export-http", "directory", camel("exportHttpDirectory"), null,
+					(c, v) -> c.exportHttpDirectory = v, c -> c.exportHttpDirectory),
+			boolField(
+					SERVER_DEFAULTS, "export-http", "include-all", camel("exportHttpIncludeAll"), null,
+					(c, v) -> c.exportHttpIncludeAll = v, c -> c.exportHttpIncludeAll));
 
 	private static final List<Row<ClientConfigFieldsV3>> CLIENT_FIELDS = List.of(
-			boolField(CLIENT_DEFAULTS, null, "update-selected-modpack-on-launch", camel("updateSelectedModpackOnLaunch"), "fetch and apply the pack during launch",
-					(c, v) -> c.updateSelectedModpackOnLaunch = v, c -> c.updateSelectedModpackOnLaunch),
-			boolField(CLIENT_DEFAULTS, null, "self-updater", camel("selfUpdater"), null, (c, v) -> c.selfUpdater = v, c -> c.selfUpdater),
-			boolField(CLIENT_DEFAULTS, null, "sync-automodpack-version", List.of("syncAutoModpackVersion", "sync-automodpack-version"), null, (c, v) -> c.syncAutoModpackVersion = v,
-					c -> c.syncAutoModpackVersion),
-			boolField(CLIENT_DEFAULTS, null, "sync-versions", List.of("sync-versions"), null, (c, v) -> c.syncVersions = v, c -> c.syncVersions),
-			boolField(CLIENT_DEFAULTS, null, "play-music", camel("playMusic"), null, (c, v) -> c.playMusic = v, c -> c.playMusic),
-			boolField(CLIENT_DEFAULTS, null, "show-modpack-settings-button", camel("showModpackSettingsButton"), null, (c, v) -> c.showModpackSettingsButton = v, c -> c.showModpackSettingsButton),
-			boolField(CLIENT_DEFAULTS, null, "auto-prune-storage", NO_LEGACY, "automatically prune old timeline snapshots and unreachable cached files", (c, v) -> c.autoPruneStorage = v,
-					c -> c.autoPruneStorage),
-			new Row<>(null, "auto-prune-days", TomlValue.integer(CLIENT_DEFAULTS.autoPruneDays), "days to keep timeline snapshots before auto-pruning (always keeps at least 10)", NO_LEGACY,
-					(c, r) -> c.autoPruneDays = r.intVal("auto-prune-days", c.autoPruneDays), (c, existing) -> TomlValue.integer(Math.max(0, c.autoPruneDays)), null,
+			boolField(
+					CLIENT_DEFAULTS, null, "update-selected-modpack-on-launch", camel("updateSelectedModpackOnLaunch"),
+					"fetch and apply the pack during launch", (c, v) -> c.updateSelectedModpackOnLaunch = v,
+					c -> c.updateSelectedModpackOnLaunch),
+			boolField(
+					CLIENT_DEFAULTS, null, "self-updater", camel("selfUpdater"), null, (c, v) -> c.selfUpdater = v,
+					c -> c.selfUpdater),
+			boolField(
+					CLIENT_DEFAULTS, null, "sync-automodpack-version",
+					List.of("syncAutoModpackVersion", "sync-automodpack-version"), null,
+					(c, v) -> c.syncAutoModpackVersion = v, c -> c.syncAutoModpackVersion),
+			boolField(
+					CLIENT_DEFAULTS, null, "sync-versions", List.of("sync-versions"), null,
+					(c, v) -> c.syncVersions = v, c -> c.syncVersions),
+			boolField(
+					CLIENT_DEFAULTS, null, "play-music", camel("playMusic"), null, (c, v) -> c.playMusic = v,
+					c -> c.playMusic),
+			boolField(
+					CLIENT_DEFAULTS, null, "show-modpack-settings-button", camel("showModpackSettingsButton"), null,
+					(c, v) -> c.showModpackSettingsButton = v, c -> c.showModpackSettingsButton),
+			boolField(
+					CLIENT_DEFAULTS, null, "auto-prune-storage", NO_LEGACY,
+					"automatically prune old timeline snapshots and unreachable cached files",
+					(c, v) -> c.autoPruneStorage = v, c -> c.autoPruneStorage),
+			new Row<>(
+					null, "auto-prune-days", TomlValue.integer(CLIENT_DEFAULTS.autoPruneDays),
+					"days to keep timeline snapshots before auto-pruning (always keeps at least 10)", NO_LEGACY,
+					(c, r) -> c.autoPruneDays = r.intVal("auto-prune-days", c.autoPruneDays),
+					(c, existing) -> TomlValue.integer(Math.max(0, c.autoPruneDays)), null,
 					c -> c.autoPruneDays = Math.max(0, c.autoPruneDays)),
-			listField(CLIENT_DEFAULTS, null, "pinned-mod-ids", camel("pinnedModIds"), "mod ids that keep loading from this instance's own mods folder", (c, v) -> c.pinnedModIds = v, c -> c.pinnedModIds,
-					values -> new ArrayList<>(PinnedMods.normalize(values))));
+			listField(
+					CLIENT_DEFAULTS, null, "pinned-mod-ids", camel("pinnedModIds"),
+					"mod ids that keep loading from this instance's own mods folder", (c, v) -> c.pinnedModIds = v,
+					c -> c.pinnedModIds, values -> new ArrayList<>(PinnedMods.normalize(values))));
 
 	private static final TomlSchema SERVER_SCHEMA = schema(SERVER_FIELDS);
 	private static final TomlSchema CLIENT_SCHEMA = schema(CLIENT_FIELDS);
@@ -151,12 +240,17 @@ public final class TomlConfigs {
 		ServerConfigFieldsV3 config = new ServerConfigFieldsV3();
 		config.modpack = new ModpackFields();
 		return config;
-	}, config -> {
-		if (config.modpack == null) config.modpack = new ModpackFields();
-	}, HumanConfigMigration::mapServer);
-	private static final Kind<ClientConfigFieldsV3> CLIENT = new Kind<>(CLIENT_FIELDS, CLIENT_SCHEMA, ClientConfigFieldsV3::new, config -> {}, HumanConfigMigration::mapClient);
+	}, config -> { if (config.modpack == null) config.modpack = new ModpackFields(); },
+			HumanConfigMigration::mapServer);
+	private static final Kind<ClientConfigFieldsV3> CLIENT = new Kind<>(
+			CLIENT_FIELDS, CLIENT_SCHEMA, ClientConfigFieldsV3::new, config -> {}, HumanConfigMigration::mapClient);
 
-	private record Kind<C>(List<Row<C>> rows, TomlSchema schema, Supplier<C> readDefaults, Consumer<C> prepare, Function<JsonObject, C> fromLegacy) {}
+	private record Kind<C>(
+			List<Row<C>> rows,
+			TomlSchema schema,
+			Supplier<C> readDefaults,
+			Consumer<C> prepare,
+			Function<JsonObject, C> fromLegacy) {}
 
 	private TomlConfigs() {}
 
@@ -209,7 +303,8 @@ public final class TomlConfigs {
 					}
 				});
 			} catch (TomlException e) {
-				throw new ConfigTools.ConfigParseException("Cannot update " + path.getFileName() + ": " + e.getMessage(), e);
+				throw new ConfigTools.ConfigParseException(
+						"Cannot update " + path.getFileName() + ": " + e.getMessage(), e);
 			}
 			bytes = document.text();
 		} else {
@@ -222,7 +317,9 @@ public final class TomlConfigs {
 	}
 
 	private static Document parseExistingForEdit(Path path) throws IOException {
-		return parse(Files.readAllBytes(path), "Cannot save " + path.getFileName() + ": the file is corrupt at line ", "; fix or remove the file and retry");
+		return parse(
+				Files.readAllBytes(path), "Cannot save " + path.getFileName() + ": the file is corrupt at line ",
+				"; fix or remove the file and retry");
 	}
 
 	private static <T> byte[] prepareSaveBytes(Path path, T model, Class<T> type) throws IOException {
@@ -245,7 +342,8 @@ public final class TomlConfigs {
 		try {
 			bytes = Files.readAllBytes(path);
 		} catch (IOException e) {
-			throw new ConfigTools.ConfigException("Failed to read configuration " + path.toAbsolutePath().normalize(), e);
+			throw new ConfigTools.ConfigException(
+					"Failed to read configuration " + path.toAbsolutePath().normalize(), e);
 		}
 		Document document = parse(bytes, "Invalid configuration " + path.getFileName() + " at line ", "");
 		try {
@@ -257,7 +355,8 @@ public final class TomlConfigs {
 			warnUnknownKeys(reader, path);
 			return config;
 		} catch (TomlException e) {
-			throw new ConfigTools.ConfigParseException("Invalid configuration " + path.getFileName() + ": " + e.getMessage(), e);
+			throw new ConfigTools.ConfigParseException(
+					"Invalid configuration " + path.getFileName() + ": " + e.getMessage(), e);
 		}
 	}
 
@@ -275,7 +374,8 @@ public final class TomlConfigs {
 		g.description = r.string("description", g.description);
 		g.category = r.string("category", g.category);
 		g.selection = r.enumVal("selection", GroupSelectionMode.class, g.selection);
-		g.autoExcludeServerSideMods = r.enumVal("auto-exclude-server-side-mods", ServerSideModExclusion.class).orElse(null);
+		g.autoExcludeServerSideMods = r.enumVal("auto-exclude-server-side-mods", ServerSideModExclusion.class)
+				.orElse(null);
 		g.requires = r.stringSet("requires", g.requires);
 		g.conflicts = r.stringSet("conflicts", g.conflicts);
 		g.compatiblePlatforms = r.stringSet("compatible-platforms", g.compatiblePlatforms);
@@ -287,69 +387,135 @@ public final class TomlConfigs {
 
 	private static void warnUnknownKeys(TableReader root, Path path) {
 		List<ConfigPath> unknown = root.unknownKeys();
-		if (!unknown.isEmpty()) LOGGER.warn("{}: unknown keys ignored: {}", path.getFileName(), String.join(", ", unknown.stream().map(ConfigPath::toString).toList()));
+		if (!unknown.isEmpty())
+			LOGGER.warn(
+					"{}: unknown keys ignored: {}", path.getFileName(),
+					String.join(", ", unknown.stream().map(ConfigPath::toString).toList()));
 	}
 
-	private static <C> Row<C> boolField(C defaults, String section, String key, List<String> legacyNames, String comment, BiConsumer<C, Boolean> setter, Predicate<C> getter) {
+	private static <C> Row<C> boolField(
+			C defaults,
+			String section,
+			String key,
+			List<String> legacyNames,
+			String comment,
+			BiConsumer<C, Boolean> setter,
+			Predicate<C> getter) {
 		boolean defaultValue = getter.test(defaults);
-		return new Row<>(section, key, TomlValue.bool(defaultValue), comment, legacyNames, (c, r) -> setter.accept(c, r.bool(key, getter.test(c))),
+		return new Row<>(
+				section, key, TomlValue.bool(defaultValue), comment, legacyNames,
+				(c, r) -> setter.accept(c, r.bool(key, getter.test(c))),
 				(c, existing) -> TomlValue.bool(getter.test(c)), (c, element) -> {
 					if (element.isJsonPrimitive()) setter.accept(c, element.getAsBoolean());
 				}, null);
 	}
 
-	private static <C> Row<C> intField(C defaults, String section, String key, List<String> legacyNames, String comment, ObjIntConsumer<C> setter, ToIntFunction<C> getter) {
+	private static <C> Row<C> intField(
+			C defaults,
+			String section,
+			String key,
+			List<String> legacyNames,
+			String comment,
+			ObjIntConsumer<C> setter,
+			ToIntFunction<C> getter) {
 		int defaultValue = getter.applyAsInt(defaults);
-		return new Row<>(section, key, TomlValue.integer(defaultValue), comment, legacyNames, (c, r) -> setter.accept(c, r.intVal(key, getter.applyAsInt(c))),
+		return new Row<>(
+				section, key, TomlValue.integer(defaultValue), comment, legacyNames,
+				(c, r) -> setter.accept(c, r.intVal(key, getter.applyAsInt(c))),
 				(c, existing) -> TomlValue.integer(getter.applyAsInt(c)), (c, element) -> {
 					if (element.isJsonPrimitive()) setter.accept(c, element.getAsInt());
 				}, null);
 	}
 
-	private static <C> Row<C> longField(C defaults, String section, String key, List<String> legacyNames, String comment, ObjLongConsumer<C> setter, ToLongFunction<C> getter) {
+	private static <C> Row<C> longField(
+			C defaults,
+			String section,
+			String key,
+			List<String> legacyNames,
+			String comment,
+			ObjLongConsumer<C> setter,
+			ToLongFunction<C> getter) {
 		long defaultValue = getter.applyAsLong(defaults);
-		return new Row<>(section, key, TomlValue.integer(defaultValue), comment, legacyNames, (c, r) -> setter.accept(c, r.longVal(key, getter.applyAsLong(c))),
+		return new Row<>(
+				section, key, TomlValue.integer(defaultValue), comment, legacyNames,
+				(c, r) -> setter.accept(c, r.longVal(key, getter.applyAsLong(c))),
 				(c, existing) -> TomlValue.integer(getter.applyAsLong(c)), (c, element) -> {
 					if (element.isJsonPrimitive()) setter.accept(c, element.getAsLong());
 				}, null);
 	}
 
-	private static <C> Row<C> strField(C defaults, String section, String key, List<String> legacyNames, String comment, BiConsumer<C, String> setter, Function<C, String> getter) {
+	private static <C> Row<C> strField(
+			C defaults,
+			String section,
+			String key,
+			List<String> legacyNames,
+			String comment,
+			BiConsumer<C, String> setter,
+			Function<C, String> getter) {
 		String defaultValue = nonNull(getter.apply(defaults));
-		return new Row<>(section, key, TomlValue.str(defaultValue), comment, legacyNames, (c, r) -> setter.accept(c, r.string(key, getter.apply(c))),
+		return new Row<>(
+				section, key, TomlValue.str(defaultValue), comment, legacyNames,
+				(c, r) -> setter.accept(c, r.string(key, getter.apply(c))),
 				(c, existing) -> TomlValue.str(nonNull(getter.apply(c))), (c, element) -> {
 					if (element.isJsonPrimitive()) setter.accept(c, element.getAsString());
 				}, null);
 	}
 
-	private static <C, E extends Enum<E>> Row<C> enumField(C defaults, String section, String key, List<String> legacyNames, String comment, BiConsumer<C, E> setter, Function<C, E> getter) {
+	private static <C, E extends Enum<E>> Row<C> enumField(
+			C defaults,
+			String section,
+			String key,
+			List<String> legacyNames,
+			String comment,
+			BiConsumer<C, E> setter,
+			Function<C, E> getter) {
 		E defaultValue = getter.apply(defaults);
 		Class<E> type = defaultValue.getDeclaringClass();
-		return new Row<>(section, key, TomlValue.str(defaultValue.name()), comment, legacyNames, (c, r) -> setter.accept(c, r.enumVal(key, type, getter.apply(c))),
-				(c, existing) -> TomlValue.str(Objects.requireNonNullElse(getter.apply(c), defaultValue).name()), (c, element) -> {
-					if (element.isJsonPrimitive()) setter.accept(c, ConfigTools.enumConstant(type, element.getAsString()));
-				}, c -> {
-					if (getter.apply(c) == null) setter.accept(c, defaultValue);
-				});
+		return new Row<>(
+				section, key, TomlValue.str(defaultValue.name()), comment, legacyNames,
+				(c, r) -> setter.accept(c, r.enumVal(key, type, getter.apply(c))),
+				(c, existing) -> TomlValue.str(Objects.requireNonNullElse(getter.apply(c), defaultValue).name()),
+				(c, element) -> {
+					if (element.isJsonPrimitive())
+						setter.accept(c, ConfigTools.enumConstant(type, element.getAsString()));
+				}, c -> { if (getter.apply(c) == null) setter.accept(c, defaultValue); });
 	}
 
-	private static <C> Row<C> setField(C defaults, String section, String key, List<String> legacyNames, String comment, BiConsumer<C, Set<String>> setter, Function<C, Set<String>> getter,
+	private static <C> Row<C> setField(
+			C defaults,
+			String section,
+			String key,
+			List<String> legacyNames,
+			String comment,
+			BiConsumer<C, Set<String>> setter,
+			Function<C, Set<String>> getter,
 			UnaryOperator<Set<String>> normalize) {
 		Set<String> defaultValues = getter.apply(defaults);
 		Set<String> fallback = defaultValues == null ? Set.of() : new LinkedHashSet<>(defaultValues);
-		return new Row<>(section, key, stringArray(fallback), comment, legacyNames, (c, r) -> setter.accept(c, applyNormalizer(normalize, r.stringSet(key, fallback))),
+		return new Row<>(
+				section, key, stringArray(fallback), comment, legacyNames,
+				(c, r) -> setter.accept(c, applyNormalizer(normalize, r.stringSet(key, fallback))),
 				(c, existing) -> stringArray(getter.apply(c)), (c, element) -> {
 					List<String> values = stringList(element);
 					if (values != null) setter.accept(c, new LinkedHashSet<>(values));
 				}, normalize == null ? null : c -> setter.accept(c, normalize.apply(getter.apply(c))));
 	}
 
-	private static <C> Row<C> listField(C defaults, String section, String key, List<String> legacyNames, String comment, BiConsumer<C, List<String>> setter, Function<C, List<String>> getter,
+	private static <C> Row<C> listField(
+			C defaults,
+			String section,
+			String key,
+			List<String> legacyNames,
+			String comment,
+			BiConsumer<C, List<String>> setter,
+			Function<C, List<String>> getter,
 			UnaryOperator<List<String>> normalize) {
 		List<String> defaultValues = getter.apply(defaults);
 		List<String> fallback = defaultValues == null ? List.of() : new ArrayList<>(defaultValues);
-		return new Row<>(section, key, stringArray(fallback), comment, legacyNames,
-				(c, r) -> setter.accept(c, applyNormalizer(normalize, r.stringList(key, fallback))), (c, existing) -> stringArray(getter.apply(c)), (c, element) -> {
+		return new Row<>(
+				section, key, stringArray(fallback), comment, legacyNames,
+				(c, r) -> setter.accept(c, applyNormalizer(normalize, r.stringList(key, fallback))),
+				(c, existing) -> stringArray(getter.apply(c)), (c, element) -> {
 					List<String> values = stringList(element);
 					if (values != null) setter.accept(c, values);
 				}, normalize == null ? null : c -> setter.accept(c, normalize.apply(getter.apply(c))));
@@ -370,15 +536,20 @@ public final class TomlConfigs {
 
 	private static void normalizeCategories(ServerConfigFieldsV3 config) {
 		for (var entry : config.modpack.categories.entrySet()) {
-			if (entry.getValue() == null) throw new ConfigTools.ConfigParseException("Category '" + entry.getKey() + "' is null; declare it or remove the entry");
+			if (entry.getValue() == null)
+				throw new ConfigTools.ConfigParseException(
+						"Category '" + entry.getKey() + "' is null; declare it or remove the entry");
 		}
 	}
 
 	private static void normalizeGroups(ServerConfigFieldsV3 config) {
 		for (var entry : config.modpack.groups.entrySet()) {
 			GroupDeclaration group = entry.getValue();
-			if (group == null) throw new ConfigTools.ConfigParseException("Group '" + entry.getKey() + "' is null; declare it or remove the entry");
-			Pattern ownGroupPrefix = Pattern.compile("^/?automodpack/host-modpack/" + Pattern.quote(entry.getKey()) + "(?:/|$)");
+			if (group == null)
+				throw new ConfigTools.ConfigParseException(
+						"Group '" + entry.getKey() + "' is null; declare it or remove the entry");
+			Pattern ownGroupPrefix = Pattern
+					.compile("^/?automodpack/host-modpack/" + Pattern.quote(entry.getKey()) + "(?:/|$)");
 			group.fromServer = normalizeRuleSet(group.fromServer, "from-server", entry.getKey(), ownGroupPrefix, true);
 			group.exclude = normalizeRuleSet(group.exclude, "exclude", entry.getKey(), ownGroupPrefix, false);
 			group.editable = normalizeRuleSet(group.editable, "editable", entry.getKey(), ownGroupPrefix, false);
@@ -392,7 +563,12 @@ public final class TomlConfigs {
 	 * dropped
 	 * instead of stripped: the directory is included in full, so a synced rule there can only be redundant.
 	 */
-	private static Set<String> normalizeRuleSet(Set<String> ruleSet, String configKey, String groupId, Pattern ownGroupPrefix, boolean dropOwnGroupPaths) {
+	private static Set<String> normalizeRuleSet(
+			Set<String> ruleSet,
+			String configKey,
+			String groupId,
+			Pattern ownGroupPrefix,
+			boolean dropOwnGroupPaths) {
 		Set<String> normalized = new LinkedHashSet<>();
 		for (String rule : ruleSet == null ? Set.<String>of() : ruleSet) {
 			String path = clean(rule, configKey);
@@ -402,20 +578,26 @@ public final class TomlConfigs {
 			while (body.startsWith("/")) body = body.substring(1);
 			if (body.startsWith("automodpack/host-modpack/")) {
 				if (ownGroupPrefix != null && ownGroupPrefix.matcher(body).find()) {
-					if (dropOwnGroupPaths) LOGGER.info("Removed redundant {} entry '{}': the group directory under '/automodpack/host-modpack/' is included in full.", configKey, rule);
+					if (dropOwnGroupPaths)
+						LOGGER.info(
+								"Removed redundant {} entry '{}': the group directory under '/automodpack/host-modpack/' is included in full.",
+								configKey, rule);
 					else {
 						String remainder = ownGroupPrefix.matcher(body).replaceFirst("");
 						while (remainder.startsWith("/")) remainder = remainder.substring(1);
 						while (remainder.contains("**/**")) remainder = remainder.replace("**/**", "**");
 						if (remainder.isBlank() || remainder.equals("**") || remainder.equals("**/*"))
-							LOGGER.warn("Ignored {} entry '{}': a whole-directory host-modpack rule would also match every synced path.", configKey, rule);
+							LOGGER.warn(
+									"Ignored {} entry '{}': a whole-directory host-modpack rule would also match every synced path.",
+									configKey, rule);
 						else
 							normalized.add((negated ? "!" : "") + remainder);
 					}
 				} else {
 					// Another group's directory cannot be spelled in this group's relative space; stripping it would
 					// silently rebind the rule to this group's files. Keep it verbatim and tell the server owner.
-					String target = groupId.isEmpty() ? "pack-level rules must stay group-relative" : "host-modpack rules must name their own group '" + groupId + "'";
+					String target = groupId.isEmpty() ? "pack-level rules must stay group-relative"
+							: "host-modpack rules must name their own group '" + groupId + "'";
 					LOGGER.warn("Kept {} entry '{}' verbatim: {}.", configKey, rule, target);
 					normalized.add((negated ? "!" : "") + body);
 				}
@@ -447,7 +629,9 @@ public final class TomlConfigs {
 	}
 
 	private static String kebab(String camelCase) {
-		return camelCase.replaceAll("([a-z0-9])([A-Z])", "$1-$2").replaceAll("([A-Z]+)([A-Z][a-z])", "$1-$2").toLowerCase(Locale.ROOT);
+		return camelCase.replaceAll("([a-z0-9])([A-Z])", "$1-$2")
+				.replaceAll("([A-Z]+)([A-Z][a-z])", "$1-$2")
+				.toLowerCase(Locale.ROOT);
 	}
 
 	static void copyLegacyServer(JsonObject json, ServerConfigFieldsV3 config) {
@@ -487,7 +671,8 @@ public final class TomlConfigs {
 				builder.comment(ConfigPath.of(row.section()), row.comment());
 				continue;
 			}
-			ConfigPath path = row.section() == null ? ConfigPath.of(row.key()) : ConfigPath.of(row.section(), row.key());
+			ConfigPath path = row.section() == null ? ConfigPath.of(row.key())
+					: ConfigPath.of(row.section(), row.key());
 			if (row.defaultValue() == null) builder.dynamicTable(path);
 			else builder.field(path, row.defaultValue(), row.comment());
 		}
@@ -498,7 +683,8 @@ public final class TomlConfigs {
 		Map<String, TableReader> sections = new HashMap<>();
 		for (Row<C> row : rows) {
 			if (row.read() == null) continue;
-			TableReader reader = row.section() == null ? root : sections.computeIfAbsent(row.section(), root::tableOrEmpty);
+			TableReader reader = row.section() == null ? root
+					: sections.computeIfAbsent(row.section(), root::tableOrEmpty);
 			row.read().accept(config, reader);
 		}
 	}
@@ -520,7 +706,11 @@ public final class TomlConfigs {
 		return root;
 	}
 
-	private static <T> TomlValue.Table mapToTable(String key, Map<String, T> values, TomlValue.Table existingTree, BiFunction<T, TomlValue.Table, TomlValue.Table> toTable) {
+	private static <T> TomlValue.Table mapToTable(
+			String key,
+			Map<String, T> values,
+			TomlValue.Table existingTree,
+			BiFunction<T, TomlValue.Table, TomlValue.Table> toTable) {
 		if (values == null || values.isEmpty()) return null;
 		TomlValue.Table existing = childTable(existingTree, key);
 		TomlValue.Table table = TomlValue.table();
@@ -535,8 +725,10 @@ public final class TomlConfigs {
 		TomlValue.Table t = TomlValue.table();
 		CategoryPickMode pick = cat.pick != null ? cat.pick : CategoryPickMode.ANY;
 		if (hasKey(existing, "name") || !nonNull(cat.name).isEmpty()) t.put("name", TomlValue.str(nonNull(cat.name)));
-		if (hasKey(existing, "description") || !nonNull(cat.description).isEmpty()) t.put("description", TomlValue.str(nonNull(cat.description)));
-		if (hasKey(existing, "pick") || pick != CategoryPickMode.ANY || t.members().isEmpty()) t.put("pick", TomlValue.str(pick.name()));
+		if (hasKey(existing, "description") || !nonNull(cat.description).isEmpty())
+			t.put("description", TomlValue.str(nonNull(cat.description)));
+		if (hasKey(existing, "pick") || pick != CategoryPickMode.ANY || t.members().isEmpty())
+			t.put("pick", TomlValue.str(pick.name()));
 		return t;
 	}
 
@@ -544,16 +736,21 @@ public final class TomlConfigs {
 		TomlValue.Table t = TomlValue.table();
 		GroupSelectionMode selection = g.selection != null ? g.selection : GroupSelectionMode.OPTIONAL;
 		if (hasKey(existing, "name") || !nonNull(g.name).isEmpty()) t.put("name", TomlValue.str(nonNull(g.name)));
-		if (hasKey(existing, "description") || !nonNull(g.description).isEmpty()) t.put("description", TomlValue.str(nonNull(g.description)));
-		if (hasKey(existing, "category") || !nonNull(g.category).isEmpty()) t.put("category", TomlValue.str(nonNull(g.category)));
-		if (g.autoExcludeServerSideMods != null) t.put("auto-exclude-server-side-mods", TomlValue.str(g.autoExcludeServerSideMods.name()));
+		if (hasKey(existing, "description") || !nonNull(g.description).isEmpty())
+			t.put("description", TomlValue.str(nonNull(g.description)));
+		if (hasKey(existing, "category") || !nonNull(g.category).isEmpty())
+			t.put("category", TomlValue.str(nonNull(g.category)));
+		if (g.autoExcludeServerSideMods != null)
+			t.put("auto-exclude-server-side-mods", TomlValue.str(g.autoExcludeServerSideMods.name()));
 		if (hasKey(existing, "requires") || !isEmpty(g.requires)) t.put("requires", stringArray(g.requires));
 		if (hasKey(existing, "conflicts") || !isEmpty(g.conflicts)) t.put("conflicts", stringArray(g.conflicts));
-		if (hasKey(existing, "compatible-platforms") || !isEmpty(g.compatiblePlatforms)) t.put("compatible-platforms", stringArray(g.compatiblePlatforms));
+		if (hasKey(existing, "compatible-platforms") || !isEmpty(g.compatiblePlatforms))
+			t.put("compatible-platforms", stringArray(g.compatiblePlatforms));
 		if (hasKey(existing, "from-server") || !isEmpty(g.fromServer)) t.put("from-server", stringArray(g.fromServer));
 		if (hasKey(existing, "exclude") || !isEmpty(g.exclude)) t.put("exclude", stringArray(g.exclude));
 		if (hasKey(existing, "editable") || !isEmpty(g.editable)) t.put("editable", stringArray(g.editable));
-		if (hasKey(existing, "selection") || selection != GroupSelectionMode.OPTIONAL || t.members().isEmpty()) t.put("selection", TomlValue.str(selection.name()));
+		if (hasKey(existing, "selection") || selection != GroupSelectionMode.OPTIONAL || t.members().isEmpty())
+			t.put("selection", TomlValue.str(selection.name()));
 		return t;
 	}
 
@@ -590,7 +787,8 @@ public final class TomlConfigs {
 			OsPaths.requirePublishableConfig(path);
 			DurableFiles.writeAtomic(path, canonicalBytes(model, kind));
 		} catch (IOException e) {
-			throw new ConfigTools.ConfigException("Failed to create configuration " + path.toAbsolutePath().normalize(), e);
+			throw new ConfigTools.ConfigException(
+					"Failed to create configuration " + path.toAbsolutePath().normalize(), e);
 		}
 	}
 
@@ -605,7 +803,8 @@ public final class TomlConfigs {
 		ParseResult result = TomlEdit.parse(bytes);
 		if (result.isOk()) return result.document();
 		ParseError error = result.error();
-		throw new ConfigTools.ConfigParseException(prefix + error.line() + ":" + error.column() + " (" + error.kind() + "): " + error.message() + suffix);
+		throw new ConfigTools.ConfigParseException(
+				prefix + error.line() + ":" + error.column() + " (" + error.kind() + "): " + error.message() + suffix);
 	}
 
 	// ------------------------------------------------------------------ one-shot legacy migrations (.conf and .json -> .toml)
@@ -614,15 +813,20 @@ public final class TomlConfigs {
 		String name = canonical.getFileName().toString();
 		Path candidate = null;
 		if (name.equals("server.toml")) candidate = canonical.resolveSibling(V5_RC_SERVER_CONFIG_FILE.getFileName());
-		else if (name.equals("client.toml")) candidate = canonical.resolveSibling(V5_RC_CLIENT_CONFIG_FILE.getFileName());
+		else
+			if (name.equals("client.toml"))
+				candidate = canonical.resolveSibling(V5_RC_CLIENT_CONFIG_FILE.getFileName());
 		return candidate != null && Files.isRegularFile(candidate) ? candidate : null;
 	}
 
 	private static Path firstJsonSource(Path canonical) {
 		String name = canonical.getFileName().toString();
-		List<String> sources = name.equals("server.toml")
-				? List.of(V4_SERVER_CONFIG_FILE.getFileName().toString(), V4_SERVER_CONFIG_ALT_FILE.getFileName().toString())
-				: name.equals("client.toml") ? List.of(V4_CLIENT_CONFIG_FILE.getFileName().toString(), V4_CLIENT_CONFIG_ALT_FILE.getFileName().toString()) : List.of();
+		List<String> sources = name.equals("server.toml") ? List
+				.of(V4_SERVER_CONFIG_FILE.getFileName().toString(), V4_SERVER_CONFIG_ALT_FILE.getFileName().toString())
+				: name.equals("client.toml") ? List.of(
+						V4_CLIENT_CONFIG_FILE.getFileName().toString(),
+						V4_CLIENT_CONFIG_ALT_FILE.getFileName().toString())
+				: List.of();
 		for (String source : sources) {
 			Path candidate = canonical.resolveSibling(source);
 			if (Files.isRegularFile(candidate)) return candidate;
@@ -635,7 +839,8 @@ public final class TomlConfigs {
 		try {
 			bytes = Files.readAllBytes(confSource);
 		} catch (IOException e) {
-			throw new ConfigTools.ConfigException("Failed to read legacy configuration " + confSource.toAbsolutePath().normalize(), e);
+			throw new ConfigTools.ConfigException(
+					"Failed to read legacy configuration " + confSource.toAbsolutePath().normalize(), e);
 		}
 		return migrate(canonical, confSource, LegacyConfParser.parse(bytes, confSource.getFileName().toString()), kind);
 	}
@@ -657,7 +862,8 @@ public final class TomlConfigs {
 		try {
 			return ConfigTools.parse(Files.readString(path, StandardCharsets.UTF_8), JsonObject.class);
 		} catch (IOException e) {
-			throw new ConfigTools.ConfigException("Failed to read configuration " + path.toAbsolutePath().normalize(), e);
+			throw new ConfigTools.ConfigException(
+					"Failed to read configuration " + path.toAbsolutePath().normalize(), e);
 		}
 	}
 
@@ -666,7 +872,8 @@ public final class TomlConfigs {
 		try {
 			Files.move(legacySource, backup);
 		} catch (IOException e) {
-			throw new ConfigTools.ConfigException("Failed to rename " + legacySource.getFileName() + " to " + backup.getFileName(), e);
+			throw new ConfigTools.ConfigException(
+					"Failed to rename " + legacySource.getFileName() + " to " + backup.getFileName(), e);
 		}
 	}
 

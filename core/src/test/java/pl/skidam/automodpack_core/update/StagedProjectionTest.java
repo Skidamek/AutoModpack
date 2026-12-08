@@ -39,15 +39,11 @@ class StagedProjectionTest {
 
 	private static final class Crash extends Error {}
 
-	private static final Map<String, String> OLD = Map.of(
-			"mods/alpha.jar", "alpha",
-			"config/alpha.toml", "a = 1",
-			"resourcepacks/pack/assets/x.json", "{}");
+	private static final Map<String, String> OLD = Map
+			.of("mods/alpha.jar", "alpha", "config/alpha.toml", "a = 1", "resourcepacks/pack/assets/x.json", "{}");
 
-	private static final Map<String, String> NEW = Map.of(
-			"mods/beta.jar", "beta",
-			"config/alpha.toml", "a = 2",
-			"resourcepacks/pack", "now a zip");
+	private static final Map<String, String> NEW = Map
+			.of("mods/beta.jar", "beta", "config/alpha.toml", "a = 2", "resourcepacks/pack", "now a zip");
 
 	private ClientStorage storage(String name) throws Exception {
 		return ProjectionTestFixtures.storage(temporaryDirectory.resolve(name));
@@ -78,9 +74,12 @@ class StagedProjectionTest {
 			assertTrue(new StagedProjection(storage, cache, null).stage(rows, StagedProjection.Hooks.NONE).flipped());
 			for (StagedProjection.Row row : rows) cache.overwriteCache(storage.activePath(row.path()), row.sha1());
 
-			List<Path> shared = StagedProjection.sharedStoreObjects(storage.activeDirectory(), new StagedProjection.StoreLinks(storage.objectsDirectory(), cache));
+			List<Path> shared = StagedProjection.sharedStoreObjects(
+					storage.activeDirectory(), new StagedProjection.StoreLinks(storage.objectsDirectory(), cache));
 
-			assertEquals(rows.stream().map(row -> storage.objectFile(row.sha1())).sorted().toList(), shared.stream().sorted().toList(),
+			assertEquals(
+					rows.stream().map(row -> storage.objectFile(row.sha1())).sorted().toList(),
+					shared.stream().sorted().toList(),
 					"every projection row resolves to the store object it shares an inode with");
 		}
 	}
@@ -111,8 +110,10 @@ class StagedProjectionTest {
 					StagedProjection.StoreLinks store = StagedProjection.storeLinks(game);
 					assertNotNull(store, "the boot gate must derive the store before ClientStorage.open registers it");
 					assertEquals(storage.objectsDirectory(), store.objectsDirectory());
-					assertEquals(rows.stream().map(row -> storage.objectFile(row.sha1())).sorted().toList(),
-							StagedProjection.sharedStoreObjects(previous, store).stream().sorted().toList(), "the derived store names every shared CAS object");
+					assertEquals(
+							rows.stream().map(row -> storage.objectFile(row.sha1())).sorted().toList(),
+							StagedProjection.sharedStoreObjects(previous, store).stream().sorted().toList(),
+							"the derived store names every shared CAS object");
 					assertTrue(StagedProjection.recover(game));
 					return null;
 				});
@@ -120,7 +121,10 @@ class StagedProjectionTest {
 				StagedProjection.resealSharedObjectsOnDelete = previousPolicy;
 			}
 			assertFalse(Files.exists(previous));
-			for (StagedProjection.Row row : rows) assertTrue(ImmutableFiles.isProtected(storage.objectFile(row.sha1())), "the boot gate resealed " + row.path());
+			for (StagedProjection.Row row : rows)
+				assertTrue(
+						ImmutableFiles.isProtected(storage.objectFile(row.sha1())),
+						"the boot gate resealed " + row.path());
 		}
 	}
 
@@ -142,14 +146,17 @@ class StagedProjectionTest {
 			assertTrue(stage(storage, cache, OLD).flipped());
 			List<StagedProjection.Row> rows = ProjectionTestFixtures.rows(storage, OLD);
 			assertTrue(StagedProjection.matchesActive(storage, rows, cache));
-			Path outside = Files.writeString(temporaryDirectory.resolve("outside.jar"), "outside", StandardCharsets.UTF_8);
+			Path outside = Files
+					.writeString(temporaryDirectory.resolve("outside.jar"), "outside", StandardCharsets.UTF_8);
 			Path strayLink = storage.activeDirectory().resolve("mods/stray.jar");
 			Files.createSymbolicLink(strayLink, outside);
 			assertFalse(StagedProjection.matchesActive(storage, rows, cache), "a stray symlink is not the target tree");
 			Files.delete(strayLink);
 			Path outsideDirectory = Files.createDirectories(temporaryDirectory.resolve("outside-directory"));
 			Files.createSymbolicLink(storage.activeDirectory().resolve("mods/stray-directory"), outsideDirectory);
-			assertFalse(StagedProjection.matchesActive(storage, rows, cache), "a stray directory link is not the target tree");
+			assertFalse(
+					StagedProjection.matchesActive(storage, rows, cache),
+					"a stray directory link is not the target tree");
 		}
 	}
 
@@ -169,24 +176,29 @@ class StagedProjectionTest {
 				AtomicInteger seen = new AtomicInteger();
 				boolean crashed = false;
 				try {
-					new StagedProjection(storage, cache, null).stage(ProjectionTestFixtures.rows(storage, NEW), new StagedProjection.Hooks() {
-						@Override
-						public void beforeWrite(Path target) {
-							if (seen.getAndIncrement() == at) throw new Crash();
-						}
+					new StagedProjection(storage, cache, null)
+							.stage(ProjectionTestFixtures.rows(storage, NEW), new StagedProjection.Hooks() {
+								@Override
+								public void beforeWrite(Path target) {
+									if (seen.getAndIncrement() == at) throw new Crash();
+								}
 
-						@Override
-						public void staged(Path nextDirectory) {
-							if (at == rows) throw new Crash();
-						}
-					});
+								@Override
+								public void staged(Path nextDirectory) {
+									if (at == rows) throw new Crash();
+								}
+							});
 				} catch (Crash expected) {
 					crashed = true;
 				}
 				assertTrue(crashed || crashAt == rows, "the crash probe must stop staging at " + crashAt);
-				assertEquals(OLD, ProjectionTestFixtures.tree(storage), "active stays complete before recovery at " + crashAt);
+				assertEquals(
+						OLD, ProjectionTestFixtures.tree(storage),
+						"active stays complete before recovery at " + crashAt);
 				StagedProjection.recover(game);
-				assertEquals(crashAt == rows ? NEW : OLD, ProjectionTestFixtures.tree(storage), "recovery at crash " + crashAt);
+				assertEquals(
+						crashAt == rows ? NEW : OLD, ProjectionTestFixtures.tree(storage),
+						"recovery at crash " + crashAt);
 				assertTrue(stage(storage, cache, NEW).flipped());
 				assertEquals(NEW, ProjectionTestFixtures.tree(storage));
 				assertFalse(StagedProjection.hasPending(game));
@@ -218,7 +230,8 @@ class StagedProjectionTest {
 			// active.next incomplete: discard it and keep the live tree.
 			assertTrue(stage(storage, cache, OLD).flipped());
 			Files.createDirectories(storage.activeNextDirectory().resolve("mods"));
-			Files.writeString(storage.activeNextDirectory().resolve("mods/partial.jar"), "partial", StandardCharsets.UTF_8);
+			Files.writeString(
+					storage.activeNextDirectory().resolve("mods/partial.jar"), "partial", StandardCharsets.UTF_8);
 			assertFalse(StagedProjection.recover(game));
 			assertFalse(Files.exists(storage.activeNextDirectory()));
 			assertFalse(Files.exists(storage.activeNextMarkerFile()));
@@ -240,8 +253,8 @@ class StagedProjectionTest {
 			StagedProjection.Mover rejectsAtomic = (source, destination) -> {
 				throw new AtomicMoveNotSupportedException(source.toString(), destination.toString(), "test filesystem");
 			};
-			StagedProjection.StageResult result = new StagedProjection(storage, cache, null).stage(ProjectionTestFixtures.rows(storage, NEW),
-					StagedProjection.Hooks.NONE, rejectsAtomic);
+			StagedProjection.StageResult result = new StagedProjection(storage, cache, null)
+					.stage(ProjectionTestFixtures.rows(storage, NEW), StagedProjection.Hooks.NONE, rejectsAtomic);
 			assertTrue(result.flipped());
 			assertEquals(NEW, ProjectionTestFixtures.tree(storage));
 			assertFalse(StagedProjection.hasPending(storage.gameDirectory()));
@@ -254,12 +267,15 @@ class StagedProjectionTest {
 		Path game = storage.gameDirectory();
 		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
 			assertTrue(stage(storage, cache, OLD).flipped());
-			StagedProjection.StageResult result = new StagedProjection(storage, cache, null).stage(ProjectionTestFixtures.rows(storage, NEW), new StagedProjection.Hooks() {
-				@Override
-				public void beforeFlip(Path activeDirectory) throws FileSystemException {
-					throw new FileSystemException(activeDirectory.toString(), null, "The process cannot access the file because it is being used by another process");
-				}
-			});
+			StagedProjection.StageResult result = new StagedProjection(storage, cache, null)
+					.stage(ProjectionTestFixtures.rows(storage, NEW), new StagedProjection.Hooks() {
+						@Override
+						public void beforeFlip(Path activeDirectory) throws FileSystemException {
+							throw new FileSystemException(
+									activeDirectory.toString(), null,
+									"The process cannot access the file because it is being used by another process");
+						}
+					});
 			assertFalse(result.flipped());
 			assertEquals(OLD, ProjectionTestFixtures.tree(storage));
 			assertTrue(StagedProjection.hasPending(game));
@@ -278,20 +294,29 @@ class StagedProjectionTest {
 		Path game = storage.gameDirectory();
 		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
 			assertTrue(stage(storage, cache, OLD).flipped());
-			assertFalse(new StagedProjection(storage, cache, null).stage(ProjectionTestFixtures.rows(storage, NEW), new StagedProjection.Hooks() {
-				@Override
-				public void beforeFlip(Path activeDirectory) throws FileSystemException {
-					throw new FileSystemException(activeDirectory.toString(), null, "The process cannot access the file because it is being used by another process");
-				}
-			}).flipped());
+			assertFalse(
+					new StagedProjection(storage, cache, null)
+							.stage(ProjectionTestFixtures.rows(storage, NEW), new StagedProjection.Hooks() {
+								@Override
+								public void beforeFlip(Path activeDirectory) throws FileSystemException {
+									throw new FileSystemException(
+											activeDirectory.toString(), null,
+											"The process cannot access the file because it is being used by another process");
+								}
+							})
+							.flipped());
 			Path next = storage.activeNextDirectory();
 
-			assertThrows(IOException.class, () -> StagedProjection.recover(game, StagedProjection.Hooks.NONE, (source, destination) -> {
-				if (source.equals(next)) throw new IOException("No space left on device");
-				Files.move(source, destination, StandardCopyOption.ATOMIC_MOVE);
-			}));
+			assertThrows(
+					IOException.class,
+					() -> StagedProjection.recover(game, StagedProjection.Hooks.NONE, (source, destination) -> {
+						if (source.equals(next)) throw new IOException("No space left on device");
+						Files.move(source, destination, StandardCopyOption.ATOMIC_MOVE);
+					}));
 
-			assertEquals(OLD, ProjectionTestFixtures.tree(storage), "the swapped-out tree is renamed back when the stage cannot land");
+			assertEquals(
+					OLD, ProjectionTestFixtures.tree(storage),
+					"the swapped-out tree is renamed back when the stage cannot land");
 			assertFalse(Files.exists(storage.activePrevDirectory()));
 			assertTrue(StagedProjection.recover(game));
 			assertEquals(NEW, ProjectionTestFixtures.tree(storage));
@@ -318,7 +343,8 @@ class StagedProjectionTest {
 		byte[] bytes = "pack bytes".getBytes(StandardCharsets.UTF_8);
 		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
 			String hash = UpdateTestFixtures.store(storage, bytes);
-			SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/pack.jar", "mod", false, hash, bytes.length);
+			SelectedModpackTarget target = UpdateTestFixtures
+					.target(storage, "mods/pack.jar", "mod", false, hash, bytes.length);
 			storage.writeActiveState(new ActivePointer(target.document(), target.selection().intent()));
 			assertTrue(stage(storage, cache, Map.of("mods/pack.jar", "pack bytes")).flipped());
 			List<String> directories = ProjectionTestFixtures.names(storage.clientDirectory());
@@ -347,12 +373,16 @@ class StagedProjectionTest {
 			assertFalse(new StagedProjection(storage, cache, null).stage(staged, new StagedProjection.Hooks() {
 				@Override
 				public void beforeFlip(Path activeDirectory) throws FileSystemException {
-					throw new FileSystemException(activeDirectory.toString(), null, "The process cannot access the file because it is being used by another process");
+					throw new FileSystemException(
+							activeDirectory.toString(), null,
+							"The process cannot access the file because it is being used by another process");
 				}
 			}).flipped());
 			ClientObjectStore.pruneUnreachableObjects(storage);
 			for (StagedProjection.Row row : staged)
-				assertTrue(FileIntegrity.matchesNamed(storage.objectFile(row.sha1()), row.size(), row.sha1(), cache), row.path());
+				assertTrue(
+						FileIntegrity.matchesNamed(storage.objectFile(row.sha1()), row.size(), row.sha1(), cache),
+						row.path());
 			assertEquals(NEW, ProjectionTestFixtures.files(storage.activeNextDirectory()));
 		}
 	}
@@ -366,11 +396,16 @@ class StagedProjectionTest {
 			Map<String, UpdatePlan.FileState> staged = PendingUpdateView.observe(storage).stagedProjectionFiles();
 			assertEquals(NEW.keySet(), staged.keySet());
 			byte[] bytes = "planned".getBytes(StandardCharsets.UTF_8);
-			SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/planned.jar", "mod", false, UpdateTestFixtures.store(storage, bytes), bytes.length);
+			SelectedModpackTarget target = UpdateTestFixtures.target(
+					storage, "mods/planned.jar", "mod", false, UpdateTestFixtures.store(storage, bytes), bytes.length);
 			ClientConfigJsons.ClientConfigFieldsV3 config = new ClientConfigJsons.ClientConfigFieldsV3();
-			UpdatePlan plan = new UpdatePlan(target.manifest().modpackId(), target.packTarget(), List.of(), config, Set.of(), List.of(), ChangeSet.empty());
-			new UpdateJournal(storage).write(UpdateTransaction.create(plan, target, storage.overlayDigest(target.manifest().modpackId()),
-					new PlannedAgainst(config, target.document().ownershipLedger().toFields())));
+			UpdatePlan plan = new UpdatePlan(
+					target.manifest().modpackId(), target.packTarget(), List.of(), config, Set.of(), List.of(),
+					ChangeSet.empty());
+			new UpdateJournal(storage).write(
+					UpdateTransaction.create(
+							plan, target, storage.overlayDigest(target.manifest().modpackId()),
+							new PlannedAgainst(config, target.document().ownershipLedger().toFields())));
 			assertNotNull(PublicationSweep.retireJournal(storage));
 			assertEquals(NEW, ProjectionTestFixtures.tree(storage));
 			assertFalse(StagedProjection.hasPending(storage.gameDirectory()));
@@ -395,7 +430,9 @@ class StagedProjectionTest {
 			ImmutableFiles.protect(keep);
 			FileCache.StatSnapshot live = FileCache.statSnapshot(keep);
 			assertNotNull(live.fileKey(), "this filesystem reports no file key");
-			assertFalse(FileIntegrity.sameInode(keep, storage.objectFile(HashUtils.sha1(keepBytes))), "the live file must be a distinct inode");
+			assertFalse(
+					FileIntegrity.sameInode(keep, storage.objectFile(HashUtils.sha1(keepBytes))),
+					"the live file must be a distinct inode");
 			String changedKey = FileCache.statSnapshot(storage.activePath("mods/change.jar")).fileKey();
 
 			assertTrue(stageAcrossVolumes(storage, cache, second).flipped());
@@ -404,9 +441,15 @@ class StagedProjectionTest {
 			Path stagedChange = storage.activePath("mods/change.jar");
 			assertEquals("keep", Files.readString(stagedKeep));
 			assertEquals("two", Files.readString(stagedChange));
-			assertEquals(live.fileKey(), FileCache.statSnapshot(stagedKeep).fileKey(), "the unchanged file reuses the live inode");
-			assertFalse(FileIntegrity.sameInode(stagedKeep, storage.objectFile(HashUtils.sha1(keepBytes))), "the live file, not the CAS object, is the linked source");
-			assertNotEquals(changedKey, FileCache.statSnapshot(stagedChange).fileKey(), "the changed file comes from CAS, not the live tree");
+			assertEquals(
+					live.fileKey(), FileCache.statSnapshot(stagedKeep).fileKey(),
+					"the unchanged file reuses the live inode");
+			assertFalse(
+					FileIntegrity.sameInode(stagedKeep, storage.objectFile(HashUtils.sha1(keepBytes))),
+					"the live file, not the CAS object, is the linked source");
+			assertNotEquals(
+					changedKey, FileCache.statSnapshot(stagedChange).fileKey(),
+					"the changed file comes from CAS, not the live tree");
 		}
 	}
 
@@ -428,7 +471,9 @@ class StagedProjectionTest {
 
 			Path stagedKeep = storage.activePath("mods/keep.jar");
 			assertEquals("keep", Files.readString(stagedKeep));
-			assertNotEquals(corruptKey, FileCache.statSnapshot(stagedKeep).fileKey(), "a corrupt live file is replaced from CAS, never reused");
+			assertNotEquals(
+					corruptKey, FileCache.statSnapshot(stagedKeep).fileKey(),
+					"a corrupt live file is replaced from CAS, never reused");
 		}
 	}
 
@@ -439,26 +484,34 @@ class StagedProjectionTest {
 		for (int index = 0; index < 12; index++) files.put("mods/part-" + index + ".jar", "payload-" + index);
 		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
 			AtomicInteger writes = new AtomicInteger();
-			StagedProjection.StageResult result = new StagedProjection(storage, cache, null).stage(ProjectionTestFixtures.rows(storage, files),
-					new StagedProjection.Hooks() {
+			StagedProjection.StageResult result = new StagedProjection(storage, cache, null)
+					.stage(ProjectionTestFixtures.rows(storage, files), new StagedProjection.Hooks() {
 						@Override
 						public void beforeWrite(Path target) {
 							writes.incrementAndGet();
 						}
-					}, (source, destination) -> Files.move(source, destination, StandardCopyOption.ATOMIC_MOVE), withoutCasLinks(storage));
+					}, (source, destination) -> Files.move(source, destination, StandardCopyOption.ATOMIC_MOVE),
+							withoutCasLinks(storage));
 			assertTrue(result.flipped());
 			assertEquals(files.size(), writes.get());
 			assertEquals(files, ProjectionTestFixtures.tree(storage));
 		}
 	}
 
-	private static StagedProjection.StageResult stage(ClientStorage storage, FileCache cache, Map<String, String> files) throws Exception {
-		return new StagedProjection(storage, cache, null).stage(ProjectionTestFixtures.rows(storage, files), StagedProjection.Hooks.NONE);
+	private static StagedProjection.StageResult stage(ClientStorage storage, FileCache cache, Map<String, String> files)
+			throws Exception {
+		return new StagedProjection(storage, cache, null)
+				.stage(ProjectionTestFixtures.rows(storage, files), StagedProjection.Hooks.NONE);
 	}
 
-	private static StagedProjection.StageResult stageAcrossVolumes(ClientStorage storage, FileCache cache, Map<String, String> files) throws Exception {
-		return new StagedProjection(storage, cache, null).stage(ProjectionTestFixtures.rows(storage, files), StagedProjection.Hooks.NONE,
-				(source, destination) -> Files.move(source, destination, StandardCopyOption.ATOMIC_MOVE), withoutCasLinks(storage));
+	private static StagedProjection.StageResult stageAcrossVolumes(
+			ClientStorage storage,
+			FileCache cache,
+			Map<String, String> files) throws Exception {
+		return new StagedProjection(storage, cache, null).stage(
+				ProjectionTestFixtures.rows(storage, files), StagedProjection.Hooks.NONE,
+				(source, destination) -> Files.move(source, destination, StandardCopyOption.ATOMIC_MOVE),
+				withoutCasLinks(storage));
 	}
 
 	/** A CAS on another volume: every hard link out of the object store is refused, exactly as a cross-device link is. */
@@ -475,12 +528,17 @@ class StagedProjectionTest {
 	}
 
 	/** Stages the tree completely but refuses the swap, leaving {@code active.next/} for the next boot. */
-	private static boolean stageWithoutFlip(ClientStorage storage, FileCache cache, Map<String, String> files) throws Exception {
-		return new StagedProjection(storage, cache, null).stage(ProjectionTestFixtures.rows(storage, files), new StagedProjection.Hooks() {
-			@Override
-			public void beforeFlip(Path activeDirectory) throws FileSystemException {
-				throw new FileSystemException(activeDirectory.toString(), null, "The process cannot access the file because it is being used by another process");
-			}
-		}).flipped();
+	private static boolean stageWithoutFlip(ClientStorage storage, FileCache cache, Map<String, String> files)
+			throws Exception {
+		return new StagedProjection(storage, cache, null)
+				.stage(ProjectionTestFixtures.rows(storage, files), new StagedProjection.Hooks() {
+					@Override
+					public void beforeFlip(Path activeDirectory) throws FileSystemException {
+						throw new FileSystemException(
+								activeDirectory.toString(), null,
+								"The process cannot access the file because it is being used by another process");
+					}
+				})
+				.flipped();
 	}
 }

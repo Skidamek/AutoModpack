@@ -63,12 +63,15 @@ class ApplyPathSafetyTest {
 		ClientScenario client = ClientScenario.open(temporaryDirectory);
 		Files.createDirectories(client.storage.gamePath("config"));
 		Assumptions.assumeFalse(Files.exists(client.storage.gamePath("CONFIG")), "needs a case-sensitive filesystem");
-		SelectedModpackTarget first = linuxOnlyGeneration(client.storage, null, files("config/Dup.toml", "x", "config/dup.toml", "x"), 0);
+		SelectedModpackTarget first = linuxOnlyGeneration(
+				client.storage, null, files("config/Dup.toml", "x", "config/dup.toml", "x"), 0);
 		client.apply(first);
 		assertEquals("x", client.read("config/Dup.toml"));
 		assertEquals("x", client.read("config/dup.toml"));
 
-		client.apply(linuxOnlyGeneration(client.storage, first, files("config/Dup.toml", "x", "config/dup.toml", "x", G, "g"), 1));
+		client.apply(
+				linuxOnlyGeneration(
+						client.storage, first, files("config/Dup.toml", "x", "config/dup.toml", "x", G, "g"), 1));
 
 		assertEquals("x", client.read("config/Dup.toml"));
 		assertEquals("x", client.read("config/dup.toml"));
@@ -76,12 +79,18 @@ class ApplyPathSafetyTest {
 	}
 
 	/** The Linux-only shape the validator demands for two names that differ only in case. */
-	private static SelectedModpackTarget linuxOnlyGeneration(ClientStorage storage, SelectedModpackTarget parent, Map<String, String> fileContents, int version) throws Exception {
+	private static SelectedModpackTarget linuxOnlyGeneration(
+			ClientStorage storage,
+			SelectedModpackTarget parent,
+			Map<String, String> fileContents,
+			int version) throws Exception {
 		Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> groupFiles = new LinkedHashMap<>();
 		for (var entry : fileContents.entrySet()) {
 			byte[] content = entry.getValue().getBytes(StandardCharsets.UTF_8);
 			ClientObjectStore.storeObject(storage, HashUtils.sha1(content), content);
-			groupFiles.put(entry.getKey(), new ModpackJsons.CompleteModpackContentFields.GroupFileFields(String.valueOf(content.length), false, HashUtils.sha1(content), "0"));
+			groupFiles.put(
+					entry.getKey(), new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+							String.valueOf(content.length), false, HashUtils.sha1(content), "0"));
 		}
 		ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
 		fields.modpackId = "packaa1";
@@ -95,10 +104,13 @@ class ApplyPathSafetyTest {
 		linux.files = groupFiles;
 		fields.groups = Map.of("main", main, "linux", linux);
 		GroupManifest manifest = GroupManifestValidator.validate(fields);
-		PackDocument document = parent == null ? TestPacks.document(manifest) : TestPacks.document(manifest, parent.document().ownershipLedger(), TestPacks.CREATED.plusSeconds(version));
+		PackDocument document = parent == null ? TestPacks.document(manifest)
+				: TestPacks.document(
+						manifest, parent.document().ownershipLedger(), TestPacks.CREATED.plusSeconds(version));
 		TestPacks.stageGeneration(storage, document);
 		SelectionIntent intent = SelectionIntent.ofEnabled(Set.of("main", "linux"));
-		return SelectedModpackTarget.prepare(document, parent == null ? null : intent, intent, ClientPlatform.current());
+		return SelectedModpackTarget
+				.prepare(document, parent == null ? null : intent, intent, ClientPlatform.current());
 	}
 
 	@Test
@@ -106,9 +118,13 @@ class ApplyPathSafetyTest {
 		ClientScenario client = ClientScenario.open(temporaryDirectory);
 		Files.createDirectories(client.storage.gamePath(F).resolve("inside"));
 
-		IOException refused = assertThrows(IOException.class, () -> client.apply(client.pack("packaa1", files(F, "a", G, "g"))));
+		IOException refused = assertThrows(
+				IOException.class, () -> client.apply(client.pack("packaa1", files(F, "a", G, "g"))));
 
-		assertTrue(refused.getMessage().startsWith("Pack path is taken by a directory") && refused.getMessage().endsWith("shared.toml"), refused.getMessage());
+		assertTrue(
+				refused.getMessage().startsWith("Pack path is taken by a directory")
+						&& refused.getMessage().endsWith("shared.toml"),
+				refused.getMessage());
 		assertTrue(Files.isDirectory(client.storage.gamePath(F).resolve("inside")));
 		assertNull(client.read(G));
 		assertNull(client.storage.readActiveState());
@@ -121,7 +137,8 @@ class ApplyPathSafetyTest {
 		Files.createDirectories(client.storage.gamePath("config"));
 		Files.createSymbolicLink(client.storage.gamePath(F), elsewhere);
 
-		IOException refused = assertThrows(IOException.class, () -> client.apply(client.pack("packaa1", files(F, "a", G, "g"))));
+		IOException refused = assertThrows(
+				IOException.class, () -> client.apply(client.pack("packaa1", files(F, "a", G, "g"))));
 
 		assertTrue(refused.getMessage().startsWith("Pack path contains a symbolic link"), refused.getMessage());
 		assertTrue(Files.isSymbolicLink(client.storage.gamePath(F)));
@@ -135,7 +152,8 @@ class ApplyPathSafetyTest {
 		Path shared = Files.createDirectories(temporaryDirectory.resolve("shared-config"));
 		Files.createSymbolicLink(client.storage.gamePath("config"), shared);
 
-		IOException refused = assertThrows(IOException.class, () -> client.apply(client.pack("packaa1", files(F, "a"))));
+		IOException refused = assertThrows(
+				IOException.class, () -> client.apply(client.pack("packaa1", files(F, "a"))));
 
 		assertTrue(refused.getMessage().startsWith("Pack path contains a symbolic link"), refused.getMessage());
 		try (var left = Files.list(shared)) {
@@ -146,7 +164,8 @@ class ApplyPathSafetyTest {
 
 	@Test
 	void aSymbolicallyLinkedGameDirectorySyncs() throws Exception {
-		Files.createSymbolicLink(temporaryDirectory.resolve("game"), Files.createDirectories(temporaryDirectory.resolve("real-game")));
+		Files.createSymbolicLink(
+				temporaryDirectory.resolve("game"), Files.createDirectories(temporaryDirectory.resolve("real-game")));
 		ClientScenario client = ClientScenario.open(temporaryDirectory);
 
 		client.apply(client.pack("packaa1", files(F, "a")));
@@ -160,7 +179,8 @@ class ApplyPathSafetyTest {
 		ClientScenario client = ClientScenario.open(temporaryDirectory);
 		client.write(F, "player");
 		client.apply(client.pack("packaa1", files(F, "a")));
-		ImmutableFiles.deleteIfExists(client.storage.objectFile(HashUtils.sha1("player".getBytes(StandardCharsets.UTF_8))));
+		ImmutableFiles
+				.deleteIfExists(client.storage.objectFile(HashUtils.sha1("player".getBytes(StandardCharsets.UTF_8))));
 
 		client.remove();
 
@@ -170,10 +190,14 @@ class ApplyPathSafetyTest {
 	/** A relocated mods directory is the player's own root: a junction there must install like a real directory. */
 	@Test
 	void aJunctionedModsDirectoryIsATrustedPlayerRoot() throws Exception {
-		Assumptions.assumeTrue(PlatformUtils.operatingSystem() == PlatformUtils.OperatingSystem.WINDOWS, "junctions are a Windows reparse-point feature");
+		Assumptions.assumeTrue(
+				PlatformUtils.operatingSystem() == PlatformUtils.OperatingSystem.WINDOWS,
+				"junctions are a Windows reparse-point feature");
 		Path game = Files.createDirectories(temporaryDirectory.resolve("game"));
 		Path relocated = Files.createDirectories(temporaryDirectory.resolve("relocated-mods"));
-		assertEquals(0, TestDataRoot.mklinkJunction(game.resolve("mods"), relocated), "mklink /J should succeed without elevation");
+		assertEquals(
+				0, TestDataRoot.mklinkJunction(game.resolve("mods"), relocated),
+				"mklink /J should succeed without elevation");
 		ClientScenario client = ClientScenario.open(temporaryDirectory);
 
 		SelectedModpackTarget first = client.pack("packmo1", files("mods/alpha.jar", "alpha"), "mods/alpha.jar");
@@ -181,24 +205,36 @@ class ApplyPathSafetyTest {
 		assertEquals("alpha", Files.readString(relocated.resolve("alpha.jar")));
 
 		client.apply(client.next(first, files("mods/alpha.jar", "alpha two"), "mods/alpha.jar"));
-		assertEquals("alpha two", Files.readString(relocated.resolve("alpha.jar")), "an update through the relocated directory keeps working");
+		assertEquals(
+				"alpha two", Files.readString(relocated.resolve("alpha.jar")),
+				"an update through the relocated directory keeps working");
 	}
 
 	/** Trusting the mods root must not trust what is inside it: an inner junction is still refused. */
 	@Test
 	void anInnerJunctionInsideTheModsDirectoryIsRefused() throws Exception {
-		Assumptions.assumeTrue(PlatformUtils.operatingSystem() == PlatformUtils.OperatingSystem.WINDOWS, "junctions are a Windows reparse-point feature");
+		Assumptions.assumeTrue(
+				PlatformUtils.operatingSystem() == PlatformUtils.OperatingSystem.WINDOWS,
+				"junctions are a Windows reparse-point feature");
 		Path game = Files.createDirectories(temporaryDirectory.resolve("game"));
 		Path relocated = Files.createDirectories(temporaryDirectory.resolve("relocated-mods"));
-		assertEquals(0, TestDataRoot.mklinkJunction(game.resolve("mods"), relocated), "mklink /J should succeed without elevation");
+		assertEquals(
+				0, TestDataRoot.mklinkJunction(game.resolve("mods"), relocated),
+				"mklink /J should succeed without elevation");
 		Path outside = Files.createDirectories(temporaryDirectory.resolve("outside"));
 		Files.writeString(outside.resolve("nested.jar"), "outside");
-		assertEquals(0, TestDataRoot.mklinkJunction(relocated.resolve("nested"), outside), "mklink /J should succeed without elevation");
+		assertEquals(
+				0, TestDataRoot.mklinkJunction(relocated.resolve("nested"), outside),
+				"mklink /J should succeed without elevation");
 		ClientScenario client = ClientScenario.open(temporaryDirectory);
 
-		IOException refused = assertThrows(IOException.class, () -> client.apply(client.pack("packmo2", files("mods/nested/nested.jar", "nested"), "mods/nested/nested.jar")));
+		IOException refused = assertThrows(
+				IOException.class, () -> client.apply(
+						client.pack("packmo2", files("mods/nested/nested.jar", "nested"), "mods/nested/nested.jar")));
 
 		assertTrue(refused.getMessage().contains("symbolic link"), refused.getMessage());
-		assertEquals("outside", Files.readString(outside.resolve("nested.jar")), "the refused plan never writes through the inner junction");
+		assertEquals(
+				"outside", Files.readString(outside.resolve("nested.jar")),
+				"the refused plan never writes through the inner junction");
 	}
 }

@@ -14,7 +14,8 @@ public final class VersionedIconButton extends VersionedControl {
 	private Component narration;
 	private final int spriteWidth;
 
-	public VersionedIconButton(int x, int y, int size, int spriteWidth, OnPress onPress, String sprite, Component message) {
+	public VersionedIconButton(int x, int y, int size, int spriteWidth, OnPress onPress, String sprite,
+			Component message) {
 		super(x, y, size, size, message);
 		this.sprite = sprite;
 		this.narration = message;
@@ -40,7 +41,8 @@ public final class VersionedIconButton extends VersionedControl {
 	protected void renderControl(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
 		if (this.active) drawDefaultSprite(matrices, mouseX, mouseY, delta);
 		else ListChrome.drawControl(matrices, controlX(), controlY(), this.width, this.height, false, false);
-		VersionedScreen.drawTexture(texture(), matrices, iconLeft(), iconTop(), 0, 0, spriteWidth, spriteWidth, spriteWidth, spriteWidth);
+		VersionedScreen.drawTexture(
+				texture(), matrices, iconLeft(), iconTop(), 0, 0, spriteWidth, spriteWidth, spriteWidth, spriteWidth);
 	}
 
 	/** Icons come from the mod's own assets, never a sprite a server pack could replace. */

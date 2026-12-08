@@ -22,7 +22,8 @@ public class LoaderManager implements LoaderManagerService {
 	public String getLoaderVersion() {
 		// getVersionInfo() is only reachable through the loader instance once it is current; preload uses the
 		// value captured in EarlyServiceBootstrapper.
-		if (Environment.isPrelaunching() && EarlyLaunchEnvironment.LOADER_VERSION != null) return EarlyLaunchEnvironment.LOADER_VERSION;
+		if (Environment.isPrelaunching() && EarlyLaunchEnvironment.LOADER_VERSION != null)
+			return EarlyLaunchEnvironment.LOADER_VERSION;
 		return FMLLoader.getCurrent().getVersionInfo().neoForgeVersion();
 	}
 
@@ -40,7 +41,13 @@ public class LoaderManager implements LoaderManagerService {
 	@Override
 	public String getModVersion(String modId) {
 		if (!Environment.isPrelaunching()) {
-			ModInfo modInfo = FMLLoader.getCurrent().getLoadingModList().getMods().stream().filter(mod -> mod.getModId().equals(modId)).findFirst().orElse(null);
+			ModInfo modInfo = FMLLoader.getCurrent()
+					.getLoadingModList()
+					.getMods()
+					.stream()
+					.filter(mod -> mod.getModId().equals(modId))
+					.findFirst()
+					.orElse(null);
 			return modInfo == null ? null : modInfo.getVersion().toString();
 		}
 		if (!"minecraft".equals(modId)) return null;

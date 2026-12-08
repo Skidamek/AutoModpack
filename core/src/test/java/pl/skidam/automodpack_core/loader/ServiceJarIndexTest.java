@@ -27,7 +27,9 @@ class ServiceJarIndexTest {
 	void implementationsKeepServiceFileOrder() throws IOException {
 		Path jar = jar(Map.of(CANDIDATE, "test.Two\ntest.One\n"));
 
-		assertEquals(List.of("test.Two", "test.One"), ServiceJarIndex.facts(jar, Set.of(CANDIDATE), List.of(CANDIDATE)).implsOf(CANDIDATE));
+		assertEquals(
+				List.of("test.Two", "test.One"),
+				ServiceJarIndex.facts(jar, Set.of(CANDIDATE), List.of(CANDIDATE)).implsOf(CANDIDATE));
 	}
 
 	@Test

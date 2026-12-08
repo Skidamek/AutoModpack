@@ -37,24 +37,36 @@ class OsPathsTest {
 		Path path = tempDir.resolve("file.txt");
 		int nativeLength = OsPaths.nativeString(path, PlatformUtils.OperatingSystem.WINDOWS).length();
 		int overflow = OsPaths.WINDOWS_USABLE_PATH - nativeLength + 1;
-		IOException thrown = assertThrows(IOException.class, () -> OsPaths.requirePublishable(path, PlatformUtils.OperatingSystem.WINDOWS, overflow, false));
+		IOException thrown = assertThrows(
+				IOException.class,
+				() -> OsPaths.requirePublishable(path, PlatformUtils.OperatingSystem.WINDOWS, overflow, false));
 		assertTrue(thrown.getMessage().contains("publishable limit") && thrown.getMessage().contains("long paths"));
-		assertDoesNotThrow(() -> OsPaths.requirePublishable(path, PlatformUtils.OperatingSystem.WINDOWS, overflow, true));
-		assertDoesNotThrow(() -> OsPaths.requirePublishable(path, PlatformUtils.OperatingSystem.WINDOWS, OsPaths.WINDOWS_USABLE_PATH - nativeLength, false));
+		assertDoesNotThrow(
+				() -> OsPaths.requirePublishable(path, PlatformUtils.OperatingSystem.WINDOWS, overflow, true));
+		assertDoesNotThrow(
+				() -> OsPaths.requirePublishable(
+						path, PlatformUtils.OperatingSystem.WINDOWS, OsPaths.WINDOWS_USABLE_PATH - nativeLength,
+						false));
 	}
 
 	@Test
 	void componentRuleRejectsANamePastTheVerifiedTempOverhead() {
 		Path path = tempDir.resolve("a".repeat(OsPaths.MAX_COMPONENT - OsPaths.VERIFIED_TEMP_OVERHEAD + 1));
-		IOException thrown = assertThrows(IOException.class, () -> OsPaths.requirePublishable(path, PlatformUtils.OperatingSystem.LINUX, OsPaths.VERIFIED_TEMP_OVERHEAD, false));
+		IOException thrown = assertThrows(
+				IOException.class, () -> OsPaths.requirePublishable(
+						path, PlatformUtils.OperatingSystem.LINUX, OsPaths.VERIFIED_TEMP_OVERHEAD, false));
 		assertTrue(thrown.getMessage().contains("component"));
 	}
 
 	@Test
 	void aLongMultibyteNameIsRejectedByByteLength() {
-		assumeFalse(PlatformUtils.operatingSystem() == PlatformUtils.OperatingSystem.WINDOWS, "Windows measures component length in UTF-16 units");
+		assumeFalse(
+				PlatformUtils.operatingSystem() == PlatformUtils.OperatingSystem.WINDOWS,
+				"Windows measures component length in UTF-16 units");
 		Path path = tempDir.resolve("漢".repeat(100));
-		IOException thrown = assertThrows(IOException.class, () -> OsPaths.requirePublishable(path, PlatformUtils.OperatingSystem.LINUX, 0, false));
+		IOException thrown = assertThrows(
+				IOException.class,
+				() -> OsPaths.requirePublishable(path, PlatformUtils.OperatingSystem.LINUX, 0, false));
 		assertTrue(thrown.getMessage().contains("component"));
 	}
 
@@ -67,21 +79,22 @@ class OsPathsTest {
 	@Test
 	void automodpackOwnedInstanceSuffixesFitTheClassicWindowsBudget() throws ReflectiveOperationException {
 		String issuePrefix = "C:\\Users\\USER1\\AppData\\Roaming\\PrismLauncher\\instances\\My Modded Server Season 1\\minecraft";
-		String longPrefix = "C:\\Users\\" + "u".repeat(20) + "\\AppData\\Roaming\\PrismLauncher\\instances\\" + "i".repeat(40) + "\\minecraft";
+		String longPrefix = "C:\\Users\\" + "u".repeat(20) + "\\AppData\\Roaming\\PrismLauncher\\instances\\"
+				+ "i".repeat(40) + "\\minecraft";
 		assertEquals(120, longPrefix.length());
 		List<Path> suffixes = automodpackOwnedInstanceSuffixes();
 		assertTrue(suffixes.size() > 20, "The declared layout is what is measured, not the list someone remembered");
-		for (String prefix : List.of(issuePrefix, longPrefix))
-			for (Path suffix : suffixes) {
-				String nativePath = prefix + "\\" + suffix.toString().replace('/', '\\');
-				int published = nativePath.length() + OsPaths.CONFIG_TEMP_OVERHEAD;
-				assertTrue(published <= OsPaths.WINDOWS_USABLE_PATH, nativePath + " publishes at " + published);
-			}
+		for (String prefix : List.of(issuePrefix, longPrefix)) for (Path suffix : suffixes) {
+			String nativePath = prefix + "\\" + suffix.toString().replace('/', '\\');
+			int published = nativePath.length() + OsPaths.CONFIG_TEMP_OVERHEAD;
+			assertTrue(published <= OsPaths.WINDOWS_USABLE_PATH, nativePath + " publishes at " + published);
+		}
 	}
 
 	private static List<Path> automodpackOwnedInstanceSuffixes() throws ReflectiveOperationException {
 		List<Path> suffixes = new ArrayList<>();
-		for (Field field : StoragePaths.class.getFields()) if (field.getType() == Path.class) suffixes.add((Path) field.get(null));
+		for (Field field : StoragePaths.class.getFields())
+			if (field.getType() == Path.class) suffixes.add((Path) field.get(null));
 		String pack = "abcdefg";
 		suffixes.add(StoragePaths.CLIENT_HISTORY_DIR.resolve(pack).resolve("journal.jsonl"));
 		suffixes.add(StoragePaths.CLIENT_HISTORY_DIR.resolve(pack).resolve("head.json"));

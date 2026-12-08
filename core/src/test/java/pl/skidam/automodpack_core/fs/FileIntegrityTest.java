@@ -26,7 +26,8 @@ class FileIntegrityTest {
 
 	@Test
 	void cacheBackedMatchReusesTheIdentityHashAndTreatsDirectoriesAsMismatches() throws Exception {
-		Path file = Files.writeString(temporaryDirectory.resolve("object.bin"), "expected-bytes", StandardCharsets.UTF_8);
+		Path file = Files
+				.writeString(temporaryDirectory.resolve("object.bin"), "expected-bytes", StandardCharsets.UTF_8);
 		long size = Files.size(file);
 		String hash = HashUtils.getHash(file);
 		try (FileCache cache = new FileCache(temporaryDirectory.resolve("file-cache"))) {
@@ -54,7 +55,8 @@ class FileIntegrityTest {
 			assertEquals(hash, FileIntegrity.observedHash(file, size, hash, cache));
 			Files.writeString(file, "other-bytes", StandardCharsets.UTF_8);
 			assertNotEquals(hash, FileIntegrity.observedHash(file, size, hash, cache));
-			Path object = Files.writeString(temporaryDirectory.resolve("object.bin"), "named-bytes", StandardCharsets.UTF_8);
+			Path object = Files
+					.writeString(temporaryDirectory.resolve("object.bin"), "named-bytes", StandardCharsets.UTF_8);
 			Path alias = temporaryDirectory.resolve("projection.bin");
 			long objectSize = Files.size(object);
 			String objectHash = HashUtils.getHash(object);
@@ -82,17 +84,22 @@ class FileIntegrityTest {
 		try (FileCache cache = new FileCache(temporaryDirectory.resolve("file-cache"))) {
 			FileCache.resetComputedHashCount();
 			assertFalse(FileIntegrity.observeNamed(file, size, expected, cache));
-			assertEquals(1, FileCache.computedHashCount(), "the named tripwire's one read already proves the same-size mismatch");
+			assertEquals(
+					1, FileCache.computedHashCount(),
+					"the named tripwire's one read already proves the same-size mismatch");
 		}
 	}
 
 	@Test
 	void identityAnswersHoldAcrossTheFixtureMatrix() throws Exception {
-		Path object = Files.writeString(temporaryDirectory.resolve("object.bin"), "named-bytes", StandardCharsets.UTF_8);
+		Path object = Files
+				.writeString(temporaryDirectory.resolve("object.bin"), "named-bytes", StandardCharsets.UTF_8);
 		long size = Files.size(object);
 		String hash = HashUtils.getHash(object);
-		Path copied = Files.writeString(temporaryDirectory.resolve("copied.bin"), "named-bytes", StandardCharsets.UTF_8);
-		Path edited = Files.writeString(temporaryDirectory.resolve("edited.bin"), "tampered-x!", StandardCharsets.UTF_8);
+		Path copied = Files
+				.writeString(temporaryDirectory.resolve("copied.bin"), "named-bytes", StandardCharsets.UTF_8);
+		Path edited = Files
+				.writeString(temporaryDirectory.resolve("edited.bin"), "tampered-x!", StandardCharsets.UTF_8);
 		try (FileCache cache = new FileCache(temporaryDirectory.resolve("file-cache"))) {
 			assertTrue(FileIntegrity.matchesNamed(object, size, hash, cache));
 			assertTrue(FileIntegrity.matches(object, size, hash, cache));
@@ -117,11 +124,14 @@ class FileIntegrityTest {
 			assertTrue(FileIntegrity.matchesObject(alias, object, size, hash, cache));
 		}
 		Path gone = Files.writeString(temporaryDirectory.resolve("gone-object"), "named-bytes", StandardCharsets.UTF_8);
-		Path copy = Files.writeString(temporaryDirectory.resolve("gone-projection"), "named-bytes", StandardCharsets.UTF_8);
+		Path copy = Files
+				.writeString(temporaryDirectory.resolve("gone-projection"), "named-bytes", StandardCharsets.UTF_8);
 		try (FileCache cache = new FileCache(temporaryDirectory.resolve("gone-cache"))) {
 			assertTrue(FileIntegrity.matchesNamed(copy, size, hash, cache));
 			Files.delete(gone);
-			assertTrue(FileIntegrity.matchesObject(copy, gone, size, hash, cache), "a published copy still matches when the canonical object is gone");
+			assertTrue(
+					FileIntegrity.matchesObject(copy, gone, size, hash, cache),
+					"a published copy still matches when the canonical object is gone");
 		}
 	}
 }

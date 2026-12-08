@@ -24,7 +24,12 @@ public final class RowListWidget extends UniformList<RowListWidget.RowEntry> imp
 	private final IntConsumer rowPicked;
 
 	/** One row: pre-wrapped, pre-styled lines plus an optional hover tooltip, checkbox state, right-aligned badge, and 2px left accent color. */
-	public record Row(List<MutableComponent> lines, Component tooltip, CheckboxWidget.State state, Component badge, int accentColor) {
+	public record Row(
+			List<MutableComponent> lines,
+			Component tooltip,
+			CheckboxWidget.State state,
+			Component badge,
+			int accentColor) {
 		public Row {
 			lines = List.copyOf(Objects.requireNonNull(lines, "row lines"));
 		}
@@ -46,7 +51,8 @@ public final class RowListWidget extends UniformList<RowListWidget.RowEntry> imp
 		}
 	}
 
-	public RowListWidget(Minecraft client, int width, int screenHeight, int contentWidth, int left, int top, int bottom, int rowHeight, List<Row> rows, IntConsumer rowPicked) {
+	public RowListWidget(Minecraft client, int width, int screenHeight, int contentWidth, int left, int top, int bottom,
+			int rowHeight, List<Row> rows, IntConsumer rowPicked) {
 		super(client, width, screenHeight, left, top, bottom, contentWidth, rowHeight);
 		this.rowPicked = Objects.requireNonNull(rowPicked, "row pick");
 		for (Row row : Objects.requireNonNull(rows, "rows")) this.addEntry(new RowEntry(row));
@@ -74,25 +80,41 @@ public final class RowListWidget extends UniformList<RowListWidget.RowEntry> imp
 		}
 
 		@Override
-		protected void versionedRender(VersionedMatrices matrices, int x, int y, int width, int mouseX, int mouseY, boolean hovered, float tickDelta) {
+		protected void versionedRender(
+				VersionedMatrices matrices,
+				int x,
+				int y,
+				int width,
+				int mouseX,
+				int mouseY,
+				boolean hovered,
+				float tickDelta) {
 			boolean checkboxRow = row.state() != null;
 			if (row.accentColor() != 0) matrices.fill(x + 1, y + 2, x + 3, y + rowHeight() - 2, row.accentColor());
 			int badgeWidth = row.badge() == null ? 0 : minecraft.font.width(row.badge()) + 10;
-			int leftPad = checkboxRow ? CheckboxWidget.BOX_SIZE + CheckboxWidget.TEXT_SPACING + 4 : TEXT_MARGIN + (row.accentColor() != 0 ? 4 : 2);
+			int leftPad = checkboxRow ? CheckboxWidget.BOX_SIZE + CheckboxWidget.TEXT_SPACING + 4
+					: TEXT_MARGIN + (row.accentColor() != 0 ? 4 : 2);
 			int lineWidth = Math.max(1, width - leftPad - TEXT_MARGIN - badgeWidth);
 			int lines = row.lines().size();
 			int textY = y + Math.max(0, (rowHeight() - lines * LINE_STEP) / 2) + 1;
-			if (checkboxRow) CheckboxWidget.drawBox(matrices, x + 4, y + Math.max(0, (rowHeight() - CheckboxWidget.BOX_SIZE) / 2), row.state());
+			if (checkboxRow)
+				CheckboxWidget.drawBox(
+						matrices, x + 4, y + Math.max(0, (rowHeight() - CheckboxWidget.BOX_SIZE) / 2), row.state());
 			for (MutableComponent line : row.lines()) {
 				MutableComponent drawn = line;
-				if (minecraft.font.width(line) > lineWidth) drawn = VersionedText.literal(VersionedScreen.truncateToWidth(minecraft.font, line.getString(), lineWidth)).withStyle(line.getStyle());
-				VersionedScreen.drawTextWithShadow(matrices, minecraft.font, drawn, x + leftPad, textY, TextColors.WHITE);
+				if (minecraft.font.width(line) > lineWidth)
+					drawn = VersionedText
+							.literal(VersionedScreen.truncateToWidth(minecraft.font, line.getString(), lineWidth))
+							.withStyle(line.getStyle());
+				VersionedScreen
+						.drawTextWithShadow(matrices, minecraft.font, drawn, x + leftPad, textY, TextColors.WHITE);
 				textY += LINE_STEP;
 			}
 			if (row.badge() != null) {
 				int badgeX = x + width - TEXT_MARGIN - minecraft.font.width(row.badge());
 				int badgeY = y + Math.max(0, (rowHeight() - minecraft.font.lineHeight) / 2);
-				VersionedScreen.drawTextWithShadow(matrices, minecraft.font, row.badge().copy(), badgeX, badgeY, TextColors.GRAY);
+				VersionedScreen.drawTextWithShadow(
+						matrices, minecraft.font, row.badge().copy(), badgeX, badgeY, TextColors.GRAY);
 			}
 			if (hovered && row.tooltip() != null) VersionedScreen.showComponentTooltip(row.tooltip(), mouseX, mouseY);
 		}
@@ -112,7 +134,9 @@ public final class RowListWidget extends UniformList<RowListWidget.RowEntry> imp
 	@Override
 	public RowView rowView(int index) {
 		Row row = this.children().get(index).row();
-		return new RowView(row.text(), true, row.state() == null ? null : row.state() == CheckboxWidget.State.CHECKED, row.state() == CheckboxWidget.State.PARTIAL);
+		return new RowView(
+				row.text(), true, row.state() == null ? null : row.state() == CheckboxWidget.State.CHECKED,
+				row.state() == CheckboxWidget.State.PARTIAL);
 	}
 
 	@Override

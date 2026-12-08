@@ -37,18 +37,33 @@ class ChangeTextTest {
 
 	@Test
 	void foldsLogicalPathWithoutDroppingPhysicalOccurrencesOrReferences() {
-		ChangeSet changes = ChangeSet.of(List.of(change("config/shared.json", ChangeSet.Kind.REMOVED, "PROJECTION", null, OLD_HASH, List.of("https://old.example")),
-				change("config/shared.json", ChangeSet.Kind.ADDED, "GAME_DIR", NEW_HASH, null, List.of("https://new.example"))));
+		ChangeSet changes = ChangeSet.of(
+				List.of(
+						change(
+								"config/shared.json", ChangeSet.Kind.REMOVED, "PROJECTION", null, OLD_HASH,
+								List.of("https://old.example")),
+						change(
+								"config/shared.json", ChangeSet.Kind.ADDED, "GAME_DIR", NEW_HASH, null,
+								List.of("https://new.example"))));
 		assertEquals(ChangeSet.Kind.MODIFIED, changes.changes().get(0).kind());
-		assertEquals(List.of("GAME_DIR", "PROJECTION"), occurrences(changes).stream().map(ChangeSet.Occurrence::location).toList());
-		assertEquals(List.of("https://new.example", "https://old.example"), occurrences(changes).stream().flatMap(occurrence -> occurrence.references().stream()).toList());
+		assertEquals(
+				List.of("GAME_DIR", "PROJECTION"),
+				occurrences(changes).stream().map(ChangeSet.Occurrence::location).toList());
+		assertEquals(
+				List.of("https://new.example", "https://old.example"),
+				occurrences(changes).stream().flatMap(occurrence -> occurrence.references().stream()).toList());
 		assertEquals(new ChangeSet.Summary(0, 1, 0, 0, 0, 0, 0), changes.summary());
 	}
 
 	@Test
 	void addsReferencesWithoutMutatingTheOriginalSet() {
-		ChangeSet original = ChangeSet.of(List.of(change("mods/example.jar", ChangeSet.Kind.MODIFIED, "GAME_DIR", OLD_HASH, NEW_HASH, List.of())));
-		ChangeSet enriched = original.withReferences((location, path) -> List.of("https://example.invalid", "https://example.invalid"));
+		ChangeSet original = ChangeSet.of(
+				List.of(
+						change(
+								"mods/example.jar", ChangeSet.Kind.MODIFIED, "GAME_DIR", OLD_HASH, NEW_HASH,
+								List.of())));
+		ChangeSet enriched = original
+				.withReferences((location, path) -> List.of("https://example.invalid", "https://example.invalid"));
 		assertEquals(List.of(), occurrences(original).get(0).references());
 		assertEquals(List.of("https://example.invalid"), occurrences(enriched).get(0).references());
 		assertThrows(UnsupportedOperationException.class, () -> enriched.changes().add(null));
@@ -56,31 +71,42 @@ class ChangeTextTest {
 
 	@Test
 	void occurrenceValidatesHashesSizesAndContentKind() {
-		ChangeSet.Occurrence absent = new ChangeSet.Occurrence("GAME_DIR", "mods/example.jar", 12, null, OLD_HASH, NEW_HASH, null, List.of(), List.of());
+		ChangeSet.Occurrence absent = new ChangeSet.Occurrence(
+				"GAME_DIR", "mods/example.jar", 12, null, OLD_HASH, NEW_HASH, null, List.of(), List.of());
 		assertNull(absent.beforeSize());
 		assertEquals("mod", absent.contentKind());
-		ChangeSet.Occurrence known = new ChangeSet.Occurrence("GAME_DIR", "mods/example.jar", 12, 12L, null, OLD_HASH, NEW_HASH, List.of(), List.of());
+		ChangeSet.Occurrence known = new ChangeSet.Occurrence(
+				"GAME_DIR", "mods/example.jar", 12, 12L, null, OLD_HASH, NEW_HASH, List.of(), List.of());
 		assertEquals(12L, known.beforeSize());
-		assertEquals(List.of("https://example.invalid"), known.withReferences(List.of("https://example.invalid")).references());
-		assertThrows(IllegalArgumentException.class, () -> new ChangeSet.Occurrence("GAME_DIR", "mods/example.jar", 12, -1L, null, OLD_HASH, NEW_HASH, List.of(), List.of()));
-		assertThrows(IllegalArgumentException.class, () -> new ChangeSet.Occurrence("GAME_DIR", "mods/example.jar", 12, null, "not-a-hash", NEW_HASH, null, List.of(), List.of()));
+		assertEquals(
+				List.of("https://example.invalid"),
+				known.withReferences(List.of("https://example.invalid")).references());
+		assertThrows(
+				IllegalArgumentException.class, () -> new ChangeSet.Occurrence(
+						"GAME_DIR", "mods/example.jar", 12, -1L, null, OLD_HASH, NEW_HASH, List.of(), List.of()));
+		assertThrows(
+				IllegalArgumentException.class, () -> new ChangeSet.Occurrence(
+						"GAME_DIR", "mods/example.jar", 12, null, "not-a-hash", NEW_HASH, null, List.of(), List.of()));
 	}
 
 	@Test
 	void treeKeepsOnlyMatchingAncestorsAndAggregatesKinds() {
-		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection.project(changes(), ChangeBrowserProjection.Mode.TREE,
+		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection.project(
+				changes(), ChangeBrowserProjection.Mode.TREE,
 				new ChangeBrowserProjection.Filter("SUB", Set.of("CONFIG"), Set.of("main"), null));
 		assertEquals(List.of("config", "config/sub", "config/sub/changed.json"), paths(projection));
 		ChangeBrowserProjection.FolderRow folder = (ChangeBrowserProjection.FolderRow) projection.rows().get(1);
 		assertEquals(1, folder.aggregate().fileCount());
 		assertEquals(8, folder.aggregate().byteCount());
-		assertEquals(new ChangeBrowserProjection.KindAggregate(1, 8), folder.aggregate().forKind(ChangeSet.Kind.MODIFIED));
+		assertEquals(
+				new ChangeBrowserProjection.KindAggregate(1, 8), folder.aggregate().forKind(ChangeSet.Kind.MODIFIED));
 		assertEquals(1, projection.total().fileCount());
 	}
 
 	@Test
 	void listUsesTheSameFilterAndDoesNotExposeTreeAncestors() {
-		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection.project(changes(), ChangeBrowserProjection.Mode.LIST,
+		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection.project(
+				changes(), ChangeBrowserProjection.Mode.LIST,
 				new ChangeBrowserProjection.Filter("", Set.of(), Set.of("optional"), null));
 		ChangeBrowserProjection.FileRow row = projection.files().get(0);
 		assertEquals("mods/removed.jar", row.path());
@@ -92,12 +118,19 @@ class ChangeTextTest {
 
 	@Test
 	void catalogueChangesUseTheSameProjectionAsDiffChanges() {
-		ChangeSet catalogue = ChangeSet.catalogue(manifest(Map.of("mods/example.jar", new GroupManifest.GroupFile(5, false, NEW_HASH, null))));
-		ChangeBrowserProjection.FileRow row = ChangeBrowserProjection.project(catalogue, ChangeBrowserProjection.Mode.LIST).files().get(0);
+		ChangeSet catalogue = ChangeSet
+				.catalogue(manifest(Map.of("mods/example.jar", new GroupManifest.GroupFile(5, false, NEW_HASH, null))));
+		ChangeBrowserProjection.FileRow row = ChangeBrowserProjection
+				.project(catalogue, ChangeBrowserProjection.Mode.LIST)
+				.files()
+				.get(0);
 		assertEquals(ChangeSet.Kind.PRESERVED, row.kind());
 		assertEquals(Set.of("mod"), row.contentKinds());
-		assertEquals(new ChangeBrowserProjection.KindAggregate(1, 5),
-				ChangeBrowserProjection.project(catalogue, ChangeBrowserProjection.Mode.TREE).total().forKind(ChangeSet.Kind.PRESERVED));
+		assertEquals(
+				new ChangeBrowserProjection.KindAggregate(1, 5),
+				ChangeBrowserProjection.project(catalogue, ChangeBrowserProjection.Mode.TREE)
+						.total()
+						.forKind(ChangeSet.Kind.PRESERVED));
 	}
 
 	@Test
@@ -108,42 +141,67 @@ class ChangeTextTest {
 
 	@Test
 	void projectionsAndFiltersAreImmutable() {
-		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection.project(changes(), ChangeBrowserProjection.Mode.TREE);
+		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection
+				.project(changes(), ChangeBrowserProjection.Mode.TREE);
 		assertThrows(UnsupportedOperationException.class, () -> projection.rows().clear());
 		assertThrows(UnsupportedOperationException.class, () -> projection.total().byKind().clear());
 	}
 
 	@Test
 	void treeCollapseKeepsTheFolderAndFullTotals() {
-		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection.project(changes(), ChangeBrowserProjection.Mode.TREE);
+		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection
+				.project(changes(), ChangeBrowserProjection.Mode.TREE);
 		ChangeBrowserProjection.Projection collapsed = projection.collapse(Set.of("config"));
-		assertEquals(List.of("config", "mods", "mods/removed.jar", "resourcepacks", "resourcepacks/kept.zip"), paths(collapsed));
+		assertEquals(
+				List.of("config", "mods", "mods/removed.jar", "resourcepacks", "resourcepacks/kept.zip"),
+				paths(collapsed));
 		assertEquals(projection.total(), collapsed.total());
 	}
 
 	@Test
 	void metadataEffectsRemainVisibleWithoutFileChanges() {
-		ChangeSet changes = ChangeSet.empty().withEffects(List.of(new ChangeSet.Effect("pack.modified", "modpackName")));
-		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection.project(changes, ChangeBrowserProjection.Mode.TREE);
-		assertEquals(List.of(new ChangeSet.Effect("pack.modified", "modpackName")), projection.effects().stream().map(ChangeBrowserProjection.EffectRow::effect).toList());
+		ChangeSet changes = ChangeSet.empty()
+				.withEffects(List.of(new ChangeSet.Effect("pack.modified", "modpackName")));
+		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection
+				.project(changes, ChangeBrowserProjection.Mode.TREE);
+		assertEquals(
+				List.of(new ChangeSet.Effect("pack.modified", "modpackName")),
+				projection.effects().stream().map(ChangeBrowserProjection.EffectRow::effect).toList());
 		assertEquals(1, projection.rows().size());
 	}
 
 	@Test
 	void sourceFilterSeparatesPublishedOccurrencesFromUnreferencedJars() {
-		ChangeSet changes = ChangeSet.of(List.of(change("mods/published.jar", ChangeSet.Kind.PRESERVED, "mod", List.of("https://modrinth.com/mod/example")),
-				change("mods/custom.jar", ChangeSet.Kind.PRESERVED, "mod", List.of()), change("config/kept.cfg", ChangeSet.Kind.PRESERVED, "config", List.of())));
-		assertEquals(List.of("mods/published.jar"),
-				paths(ChangeBrowserProjection.project(changes, ChangeBrowserProjection.Mode.LIST, new ChangeBrowserProjection.Filter("", Set.of(), Set.of(), Boolean.TRUE))));
-		assertEquals(List.of("mods/custom.jar"),
-				paths(ChangeBrowserProjection.project(changes, ChangeBrowserProjection.Mode.LIST, new ChangeBrowserProjection.Filter("", Set.of(), Set.of(), Boolean.FALSE))));
+		ChangeSet changes = ChangeSet.of(
+				List.of(
+						change(
+								"mods/published.jar", ChangeSet.Kind.PRESERVED, "mod",
+								List.of("https://modrinth.com/mod/example")),
+						change("mods/custom.jar", ChangeSet.Kind.PRESERVED, "mod", List.of()),
+						change("config/kept.cfg", ChangeSet.Kind.PRESERVED, "config", List.of())));
+		assertEquals(
+				List.of("mods/published.jar"),
+				paths(
+						ChangeBrowserProjection.project(
+								changes, ChangeBrowserProjection.Mode.LIST,
+								new ChangeBrowserProjection.Filter("", Set.of(), Set.of(), Boolean.TRUE))));
+		assertEquals(
+				List.of("mods/custom.jar"),
+				paths(
+						ChangeBrowserProjection.project(
+								changes, ChangeBrowserProjection.Mode.LIST,
+								new ChangeBrowserProjection.Filter("", Set.of(), Set.of(), Boolean.FALSE))));
 	}
 
 	@Test
 	void groupedModePutsOneSectionBeforeEachKindInReadingOrder() {
-		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection.project(changes(), ChangeBrowserProjection.Mode.GROUPED);
-		assertEquals(List.of("section/added", "config/added.json", "section/modified", "config/sub/changed.json", "section/removed", "mods/removed.jar", "section/preserved",
-				"resourcepacks/kept.zip"), paths(projection));
+		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection
+				.project(changes(), ChangeBrowserProjection.Mode.GROUPED);
+		assertEquals(
+				List.of(
+						"section/added", "config/added.json", "section/modified", "config/sub/changed.json",
+						"section/removed", "mods/removed.jar", "section/preserved", "resourcepacks/kept.zip"),
+				paths(projection));
 		ChangeBrowserProjection.SectionRow added = (ChangeBrowserProjection.SectionRow) projection.rows().get(0);
 		assertEquals(ChangeSet.Kind.ADDED, added.kind());
 		assertEquals(1, added.count());
@@ -151,18 +209,31 @@ class ChangeTextTest {
 
 	@Test
 	void groupedModeStaysFlatWhenEveryFileSharesOneKindOrIsLabelled() {
-		ChangeSet catalogue = ChangeSet.catalogue(manifest(Map.of("mods/example.jar", new GroupManifest.GroupFile(5, false, NEW_HASH, null))));
-		assertEquals(List.of("mods/example.jar"), paths(ChangeBrowserProjection.project(catalogue, ChangeBrowserProjection.Mode.GROUPED)));
+		ChangeSet catalogue = ChangeSet
+				.catalogue(manifest(Map.of("mods/example.jar", new GroupManifest.GroupFile(5, false, NEW_HASH, null))));
+		assertEquals(
+				List.of("mods/example.jar"),
+				paths(ChangeBrowserProjection.project(catalogue, ChangeBrowserProjection.Mode.GROUPED)));
 		ChangeSet added = ChangeSet.of(List.of(change("config/added.json", ChangeSet.Kind.ADDED, "main", 4, "config")));
-		assertEquals(List.of("section/added", "config/added.json"), paths(ChangeBrowserProjection.project(added, ChangeBrowserProjection.Mode.GROUPED)));
+		assertEquals(
+				List.of("section/added", "config/added.json"),
+				paths(ChangeBrowserProjection.project(added, ChangeBrowserProjection.Mode.GROUPED)));
 	}
 
 	@Test
 	void ignoresDeletedCurseForgePlaceholderPages() throws Exception {
 		try (PlatformCache cache = new PlatformCache(temporaryDirectory)) {
-			cache.putModrinth(NEW_HASH, new ModrinthAPI("example", "https://cdn.modrinth.com/data/example/file.jar", "1", "example.jar", 1, NEW_HASH), MODRINTH_PAGE);
-			cache.putCurseForge(NEW_HASH, new CurseForgeAPI("https://edge.forgecdn.net/file.jar", "1", "example.jar", "1", NEW_HASH, 1318792,
-					"https://www.curseforge.com/minecraft/mc-mods/project-1318792"));
+			cache.putModrinth(
+					NEW_HASH,
+					new ModrinthAPI(
+							"example", "https://cdn.modrinth.com/data/example/file.jar", "1", "example.jar", 1,
+							NEW_HASH),
+					MODRINTH_PAGE);
+			cache.putCurseForge(
+					NEW_HASH,
+					new CurseForgeAPI(
+							"https://edge.forgecdn.net/file.jar", "1", "example.jar", "1", NEW_HASH, 1318792,
+							"https://www.curseforge.com/minecraft/mc-mods/project-1318792"));
 			ChangeSet referenced = PlatformReferences.withCachedReferences(catalogue(), cache);
 			assertEquals(List.of(MODRINTH_PAGE), occurrences(referenced).get(0).references());
 			assertNull(cache.getAll(List.of(NEW_HASH)).get(NEW_HASH).curseforge().projectPageUrl());
@@ -172,61 +243,140 @@ class ChangeTextTest {
 	@Test
 	void attachesCachedPagesWhenACatalogueOccurrenceHasOnlyAnAfterHash() throws Exception {
 		try (PlatformCache cache = new PlatformCache(temporaryDirectory)) {
-			cache.putModrinth(NEW_HASH, new ModrinthAPI("example", "https://cdn.modrinth.com/data/example/file.jar", "1", "example.jar", 1, NEW_HASH), MODRINTH_PAGE);
-			cache.putCurseForge(NEW_HASH, new CurseForgeAPI("https://edge.forgecdn.net/file.jar", "1", "example.jar", "1", NEW_HASH, 12, CURSEFORGE_PAGE));
-			assertEquals(List.of(MODRINTH_PAGE, CURSEFORGE_PAGE), occurrences(PlatformReferences.withCachedReferences(catalogue(), cache)).get(0).references());
+			cache.putModrinth(
+					NEW_HASH,
+					new ModrinthAPI(
+							"example", "https://cdn.modrinth.com/data/example/file.jar", "1", "example.jar", 1,
+							NEW_HASH),
+					MODRINTH_PAGE);
+			cache.putCurseForge(
+					NEW_HASH,
+					new CurseForgeAPI(
+							"https://edge.forgecdn.net/file.jar", "1", "example.jar", "1", NEW_HASH, 12,
+							CURSEFORGE_PAGE));
+			assertEquals(
+					List.of(MODRINTH_PAGE, CURSEFORGE_PAGE),
+					occurrences(PlatformReferences.withCachedReferences(catalogue(), cache)).get(0).references());
 		}
 	}
 
 	@Test
 	void diffOccurrencesLookUpTheirAfterHashButRemovalsKeepTheirBeforeHash() throws Exception {
 		try (PlatformCache cache = new PlatformCache(temporaryDirectory)) {
-			cache.putModrinth(NEW_HASH, new ModrinthAPI("example", "https://cdn.modrinth.com/data/example/file.jar", "1", "example.jar", 1, NEW_HASH), MODRINTH_PAGE);
-			ChangeSet edited = PlatformReferences.withCachedReferences(ChangeSet.of(List.of(change("mods/example.jar", ChangeSet.Kind.MODIFIED, "diff", OLD_HASH, NEW_HASH, List.of()))), cache);
-			assertEquals(List.of(MODRINTH_PAGE), occurrences(edited).get(0).references(), "an edited file resolves through its new bytes");
-			ChangeSet removed = PlatformReferences.withCachedReferences(ChangeSet.of(List.of(change("mods/example.jar", ChangeSet.Kind.REMOVED, "diff", NEW_HASH, null, List.of()))), cache);
-			assertEquals(List.of(MODRINTH_PAGE), occurrences(removed).get(0).references(), "a removed file still answers through its old bytes");
+			cache.putModrinth(
+					NEW_HASH,
+					new ModrinthAPI(
+							"example", "https://cdn.modrinth.com/data/example/file.jar", "1", "example.jar", 1,
+							NEW_HASH),
+					MODRINTH_PAGE);
+			ChangeSet edited = PlatformReferences.withCachedReferences(
+					ChangeSet.of(
+							List.of(
+									change(
+											"mods/example.jar", ChangeSet.Kind.MODIFIED, "diff", OLD_HASH, NEW_HASH,
+											List.of()))),
+					cache);
+			assertEquals(
+					List.of(MODRINTH_PAGE), occurrences(edited).get(0).references(),
+					"an edited file resolves through its new bytes");
+			ChangeSet removed = PlatformReferences.withCachedReferences(
+					ChangeSet.of(
+							List.of(
+									change(
+											"mods/example.jar", ChangeSet.Kind.REMOVED, "diff", NEW_HASH, null,
+											List.of()))),
+					cache);
+			assertEquals(
+					List.of(MODRINTH_PAGE), occurrences(removed).get(0).references(),
+					"a removed file still answers through its old bytes");
 		}
 	}
 
 	@Test
 	void editedAfterHashWithoutAHitDoesNotInheritBeforeHashPages() throws Exception {
 		try (PlatformCache cache = new PlatformCache(temporaryDirectory)) {
-			cache.putModrinth(NEW_HASH, new ModrinthAPI("example", "https://cdn.modrinth.com/data/example/file.jar", "1", "example.jar", 1, NEW_HASH), MODRINTH_PAGE);
+			cache.putModrinth(
+					NEW_HASH,
+					new ModrinthAPI(
+							"example", "https://cdn.modrinth.com/data/example/file.jar", "1", "example.jar", 1,
+							NEW_HASH),
+					MODRINTH_PAGE);
 			ChangeSet referenced = PlatformReferences.withCachedReferences(
-					ChangeSet.of(List.of(change("mods/example.jar", ChangeSet.Kind.MODIFIED, "diff", NEW_HASH, OLD_HASH, List.of()))), cache);
+					ChangeSet.of(
+							List.of(
+									change(
+											"mods/example.jar", ChangeSet.Kind.MODIFIED, "diff", NEW_HASH, OLD_HASH,
+											List.of()))),
+					cache);
 			assertEquals(List.of(), occurrences(referenced).get(0).references());
 		}
 	}
 
 	private static ChangeSet changes() {
-		return ChangeSet.of(List.of(change("config/sub/changed.json", ChangeSet.Kind.MODIFIED, "main", 8, "config"), change("config/added.json", ChangeSet.Kind.ADDED, "main", 4, "config"),
-				change("mods/removed.jar", ChangeSet.Kind.REMOVED, "optional", 3, "mod"), change("resourcepacks/kept.zip", ChangeSet.Kind.PRESERVED, "main", 9, "resourcepack")));
+		return ChangeSet.of(
+				List.of(
+						change("config/sub/changed.json", ChangeSet.Kind.MODIFIED, "main", 8, "config"),
+						change("config/added.json", ChangeSet.Kind.ADDED, "main", 4, "config"),
+						change("mods/removed.jar", ChangeSet.Kind.REMOVED, "optional", 3, "mod"),
+						change("resourcepacks/kept.zip", ChangeSet.Kind.PRESERVED, "main", 9, "resourcepack")));
 	}
 
 	private static ChangeSet catalogue() {
-		return ChangeSet.catalogue(manifest(Map.of("mods/example.jar", new GroupManifest.GroupFile(1, false, NEW_HASH, null))));
+		return ChangeSet
+				.catalogue(manifest(Map.of("mods/example.jar", new GroupManifest.GroupFile(1, false, NEW_HASH, null))));
 	}
 
 	private static GroupManifest manifest(Map<String, GroupManifest.GroupFile> files) {
-		GroupManifest.Group group = new GroupManifest.Group("Main", "", "", GroupSelectionMode.REQUIRED, new TreeSet<>(), Set.of(), new TreeMap<>(files));
-		return new GroupManifest("pack", "Pack", "1", "fabric", "1", "1.21", Map.of(), new TreeMap<>(Map.of("main", group)));
+		GroupManifest.Group group = new GroupManifest.Group(
+				"Main", "", "", GroupSelectionMode.REQUIRED, new TreeSet<>(), Set.of(), new TreeMap<>(files));
+		return new GroupManifest(
+				"pack", "Pack", "1", "fabric", "1", "1.21", Map.of(), new TreeMap<>(Map.of("main", group)));
 	}
 
-	private static ChangeSet.Change change(String path, ChangeSet.Kind kind, String location, String beforeHash, String afterHash, List<String> references) {
-		return new ChangeSet.Change(path, kind, List.of(new ChangeSet.Occurrence(location, path, 4, null, beforeHash, afterHash, null, List.of(), references)));
+	private static ChangeSet.Change change(
+			String path,
+			ChangeSet.Kind kind,
+			String location,
+			String beforeHash,
+			String afterHash,
+			List<String> references) {
+		return new ChangeSet.Change(
+				path, kind,
+				List.of(
+						new ChangeSet.Occurrence(
+								location, path, 4, null, beforeHash, afterHash, null, List.of(), references)));
 	}
 
-	private static ChangeSet.Change change(String path, ChangeSet.Kind kind, String group, long size, String contentKind) {
-		return new ChangeSet.Change(path, kind, List.of(new ChangeSet.Occurrence("catalogue", path, size, null, null, NEW_HASH, contentKind, List.of(group), List.of())));
+	private static ChangeSet.Change change(
+			String path,
+			ChangeSet.Kind kind,
+			String group,
+			long size,
+			String contentKind) {
+		return new ChangeSet.Change(
+				path, kind,
+				List.of(
+						new ChangeSet.Occurrence(
+								"catalogue", path, size, null, null, NEW_HASH, contentKind, List.of(group),
+								List.of())));
 	}
 
-	private static ChangeSet.Change change(String path, ChangeSet.Kind kind, String contentKind, List<String> references) {
-		return new ChangeSet.Change(path, kind, List.of(new ChangeSet.Occurrence("catalogue", path, 8, null, null, NEW_HASH, contentKind, List.of("main"), references)));
+	private static ChangeSet.Change change(
+			String path,
+			ChangeSet.Kind kind,
+			String contentKind,
+			List<String> references) {
+		return new ChangeSet.Change(
+				path, kind,
+				List.of(
+						new ChangeSet.Occurrence(
+								"catalogue", path, 8, null, null, NEW_HASH, contentKind, List.of("main"), references)));
 	}
 
 	private static ChangeBrowserProjection.FileRow row(String path, ChangeSet.Kind kind) {
-		ChangeSet.Change change = new ChangeSet.Change(path, kind, List.of(new ChangeSet.Occurrence("projection", path, 3, null, null, null, null, List.of(), List.of())));
+		ChangeSet.Change change = new ChangeSet.Change(
+				path, kind,
+				List.of(new ChangeSet.Occurrence("projection", path, 3, null, null, null, null, List.of(), List.of())));
 		return new ChangeBrowserProjection.FileRow(change.logicalPath(), 0, change.kind(), change.occurrences());
 	}
 

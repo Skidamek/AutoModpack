@@ -26,7 +26,13 @@ class ProjectionLoadSelectionTest {
 		return ModpackLoadSelection.select(List.of(jars), Set.of(), Set.of(), List.of(), List.of()).paths();
 	}
 
-	private record SelectCase(String name, List<ModpackLoadSelection.Jar> jars, Set<String> livePaths, Set<String> liveHashes, List<Set<String>> pinnedIds, List<String> pinnedPaths,
+	private record SelectCase(
+			String name,
+			List<ModpackLoadSelection.Jar> jars,
+			Set<String> livePaths,
+			Set<String> liveHashes,
+			List<Set<String>> pinnedIds,
+			List<String> pinnedPaths,
 			List<Path> expected) {}
 
 	static Stream<SelectCase> selectCases() {
@@ -34,48 +40,80 @@ class ProjectionLoadSelectionTest {
 		Path sodium = root.resolve("sodium.jar");
 		Path controlify = root.resolve("controlify.jar");
 		return Stream.of(
-				new SelectCase("skips a projection jar already present by hash", List.of(jar(sodium, "mods/sodium.jar", LIVE_HASH, "sodium")), Set.of(), Set.of(LIVE_HASH), List.of(), List.of(),
-						List.of()),
-				new SelectCase("skips a pinned overlapping projection jar and keeps others",
-						List.of(jar(controlify, "mods/controlify.jar", PACK_HASH, "controlify"), jar(sodium, "mods/sodium.jar", PACK_HASH, "sodium")), Set.of(), Set.of(),
-						List.of(Set.of("controlify")), List.of("controlify"), List.of(sodium.toAbsolutePath().normalize())),
-				new SelectCase("a listed pin without a live jar still loads the pack copy", List.of(jar(controlify, "mods/controlify.jar", PACK_HASH, "controlify")), Set.of(), Set.of(),
-						List.of(Set.of("sodium")), List.of("controlify"), List.of(controlify.toAbsolutePath().normalize())),
-				new SelectCase("skips editable active mods without a live copy", List.of(new ModpackLoadSelection.Jar(sodium, "mods/sodium.jar", PACK_HASH, true, Set.of("sodium"))),
+				new SelectCase(
+						"skips a projection jar already present by hash",
+						List.of(jar(sodium, "mods/sodium.jar", LIVE_HASH, "sodium")), Set.of(), Set.of(LIVE_HASH),
+						List.of(), List.of(), List.of()),
+				new SelectCase(
+						"skips a pinned overlapping projection jar and keeps others",
+						List.of(
+								jar(controlify, "mods/controlify.jar", PACK_HASH, "controlify"),
+								jar(sodium, "mods/sodium.jar", PACK_HASH, "sodium")),
+						Set.of(), Set.of(), List.of(Set.of("controlify")), List.of("controlify"),
+						List.of(sodium.toAbsolutePath().normalize())),
+				new SelectCase(
+						"a listed pin without a live jar still loads the pack copy",
+						List.of(jar(controlify, "mods/controlify.jar", PACK_HASH, "controlify")), Set.of(), Set.of(),
+						List.of(Set.of("sodium")), List.of("controlify"),
+						List.of(controlify.toAbsolutePath().normalize())),
+				new SelectCase(
+						"skips editable active mods without a live copy",
+						List.of(
+								new ModpackLoadSelection.Jar(
+										sodium, "mods/sodium.jar", PACK_HASH, true, Set.of("sodium"))),
 						Set.of(), Set.of(), List.of(), List.of(), List.of()),
-				new SelectCase("skips projection jars with a live jar at the same path", List.of(jar(sodium, "mods/sodium.jar", PACK_HASH, "sodium")), Set.of("mods/sodium.jar"),
+				new SelectCase(
+						"skips projection jars with a live jar at the same path",
+						List.of(jar(sodium, "mods/sodium.jar", PACK_HASH, "sodium")), Set.of("mods/sodium.jar"),
 						Set.of(LIVE_HASH), List.of(), List.of(), List.of()));
 	}
 
 	@ParameterizedTest(name = "{0}")
 	@MethodSource("selectCases")
 	void projectionSelection(SelectCase c) {
-		assertEquals(c.expected(), ModpackLoadSelection.select(c.jars(), c.livePaths(), c.liveHashes(), c.pinnedIds(), c.pinnedPaths()).paths(), c.name());
+		assertEquals(
+				c.expected(),
+				ModpackLoadSelection.select(c.jars(), c.livePaths(), c.liveHashes(), c.pinnedIds(), c.pinnedPaths())
+						.paths(),
+				c.name());
 	}
 
 	@Test
 	void namesTheOneFactThatLeftEachProjectionJarOut() {
 		Path root = Path.of("build", "active", "mods");
 		ModpackLoadSelection.Selection selection = ModpackLoadSelection.select(
-				List.of(new ModpackLoadSelection.Jar(root.resolve("editable.jar"), "mods/editable.jar", PACK_HASH, true, Set.of("editable")),
-						jar(root.resolve("same-path.jar"), "mods/same-path.jar", PACK_HASH, "same-path"), jar(root.resolve("same-bytes.jar"), "mods/same-bytes.jar", LIVE_HASH, "same-bytes"),
+				List.of(
+						new ModpackLoadSelection.Jar(
+								root.resolve("editable.jar"), "mods/editable.jar", PACK_HASH, true, Set.of("editable")),
+						jar(root.resolve("same-path.jar"), "mods/same-path.jar", PACK_HASH, "same-path"),
+						jar(root.resolve("same-bytes.jar"), "mods/same-bytes.jar", LIVE_HASH, "same-bytes"),
 						jar(root.resolve("pinned.jar"), "mods/pinned.jar", PACK_HASH, "pinned")),
 				Set.of("mods/same-path.jar"), Set.of(LIVE_HASH), List.of(Set.of("pinned")), List.of("pinned"));
 
 		assertEquals(List.of(), selection.paths());
-		assertEquals(List.of(ModpackLoadSelection.Reason.LIVE_PATH, ModpackLoadSelection.Reason.LIVE_HASH, ModpackLoadSelection.Reason.PINNED),
-				selection.excluded().stream().filter(excluded -> excluded.reason() != ModpackLoadSelection.Reason.EDITABLE).map(ModpackLoadSelection.Excluded::reason).toList());
+		assertEquals(
+				List.of(
+						ModpackLoadSelection.Reason.LIVE_PATH, ModpackLoadSelection.Reason.LIVE_HASH,
+						ModpackLoadSelection.Reason.PINNED),
+				selection.excluded()
+						.stream()
+						.filter(excluded -> excluded.reason() != ModpackLoadSelection.Reason.EDITABLE)
+						.map(ModpackLoadSelection.Excluded::reason)
+						.toList());
 		assertEquals(1, selection.excludedBy(ModpackLoadSelection.Reason.EDITABLE));
 	}
 
 	@Test
 	void normalizesIdsAndDropsReservedAutomodpack() {
-		assertEquals(List.of("controlify", "ias"), PinnedMods.normalize(List.of(" Controlify ", "IAS", "automodpack", "controlify")));
+		assertEquals(
+				List.of("controlify", "ias"),
+				PinnedMods.normalize(List.of(" Controlify ", "IAS", "automodpack", "controlify")));
 	}
 
 	@Test
 	void protectsProjectionIdsThatOverlapAPresentPinnedLiveJar() {
-		Set<String> protectedIds = PinnedMods.protectedIds(List.of("controlify"), List.of(Set.of("controlify-pro", "controlify"), Set.of("sodium")));
+		Set<String> protectedIds = PinnedMods
+				.protectedIds(List.of("controlify"), List.of(Set.of("controlify-pro", "controlify"), Set.of("sodium")));
 		assertTrue(PinnedMods.protects(protectedIds, Set.of("controlify")));
 		assertTrue(PinnedMods.protects(protectedIds, Set.of("controlify-pro")));
 		assertFalse(PinnedMods.protects(protectedIds, Set.of("sodium")));

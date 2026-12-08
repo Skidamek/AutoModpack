@@ -32,7 +32,8 @@ public class FabricLanguageAdapter implements LanguageAdapter {
 	private static void mountImpl(LoaderManager loaderManager) {
 		boolean client = FabricLoader.getInstance().getEnvironmentType() == EnvType.CLIENT;
 		try {
-			Path implJar = ImplStore.select(FabricLanguageAdapter.class, "fabric", loaderManager.getModVersion("minecraft"), client);
+			Path implJar = ImplStore
+					.select(FabricLanguageAdapter.class, "fabric", loaderManager.getModVersion("minecraft"), client);
 			ImplMount.mount(implJar);
 		} catch (Exception e) {
 			throw new RuntimeException("Failed to stage or mount the AutoModpack impl jar", e);

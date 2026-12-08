@@ -26,7 +26,9 @@ public abstract class ServerNetworkIoMixin {
 			channel.pipeline().addFirst(AutoModpack.ID + "-magic-gate", new AmmhGateHandler(hostServer, true));
 		}
 		if (Common.server != null && ServerHolepunchBridge.isRegistered()) {
-			NettyLoginClaimHandler.install(channel.pipeline(), Common.server.getKeyPair(), ServerHolepunchBridge.markerConstant(), Common.server.usesAuthentication());
+			NettyLoginClaimHandler.install(
+					channel.pipeline(), Common.server.getKeyPair(), ServerHolepunchBridge.markerConstant(),
+					Common.server.usesAuthentication());
 		}
 	}
 }

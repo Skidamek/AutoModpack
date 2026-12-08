@@ -39,7 +39,8 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 class Rc7MigrationTest {
 	@Test
 	void migratesThePolicyOfALegacyHeadDocument() {
-		GenerationJsons.HeadDocumentFields head = ConfigTools.parse(RC7_HEAD_DOCUMENT, GenerationJsons.HeadDocumentFields.class, LegacyPolicyMigration::headDocument);
+		GenerationJsons.HeadDocumentFields head = ConfigTools.parse(
+				RC7_HEAD_DOCUMENT, GenerationJsons.HeadDocumentFields.class, LegacyPolicyMigration::headDocument);
 
 		GroupManifest policy = GroupManifestValidator.validate(head.policy);
 
@@ -50,7 +51,8 @@ class Rc7MigrationTest {
 
 	@Test
 	void aCurrentHeadDocumentPassesThroughUnchanged() {
-		GenerationJsons.HeadDocumentFields head = ConfigTools.parse(CURRENT_HEAD_DOCUMENT, GenerationJsons.HeadDocumentFields.class, LegacyPolicyMigration::headDocument);
+		GenerationJsons.HeadDocumentFields head = ConfigTools.parse(
+				CURRENT_HEAD_DOCUMENT, GenerationJsons.HeadDocumentFields.class, LegacyPolicyMigration::headDocument);
 
 		assertEquals("core", head.policy.groups.get("main").category);
 		assertEquals(GroupSelectionMode.REQUIRED, head.policy.groups.get("main").selection);
@@ -58,7 +60,9 @@ class Rc7MigrationTest {
 
 	@Test
 	void migratesALegacyPolicyDocument() {
-		ModpackJsons.CompleteModpackContentFields policy = ConfigTools.parse(RC7_POLICY_DOCUMENT, ModpackJsons.CompleteModpackContentFields.class, LegacyPolicyMigration::policyDocument);
+		ModpackJsons.CompleteModpackContentFields policy = ConfigTools.parse(
+				RC7_POLICY_DOCUMENT, ModpackJsons.CompleteModpackContentFields.class,
+				LegacyPolicyMigration::policyDocument);
 
 		GroupManifest manifest = GroupManifestValidator.validate(policy);
 
@@ -73,9 +77,12 @@ class Rc7MigrationTest {
 
 		LegacyPolicyMigration.migrateProjection(projection);
 
-		GenerationJsons.HeadDocumentFields head = ConfigTools.read(projection, GenerationJsons.HeadDocumentFields.class).orElseThrow();
+		GenerationJsons.HeadDocumentFields head = ConfigTools.read(projection, GenerationJsons.HeadDocumentFields.class)
+				.orElseThrow();
 		assertEquals("core", head.policy.groups.get("main").category);
-		assertFalse(Files.readString(projection, StandardCharsets.UTF_8).contains("displayName"), Files.readString(projection, StandardCharsets.UTF_8));
+		assertFalse(
+				Files.readString(projection, StandardCharsets.UTF_8).contains("displayName"),
+				Files.readString(projection, StandardCharsets.UTF_8));
 	}
 
 	@Test
@@ -95,7 +102,9 @@ class Rc7MigrationTest {
 
 		LegacyGroupSelectionMigration.migrateActiveState(state, lookup(null));
 
-		ClientStorageJsons.ClientGenerationStateFields migrated = ConfigTools.read(state, ClientStorageJsons.ClientGenerationStateFields.class).orElseThrow();
+		ClientStorageJsons.ClientGenerationStateFields migrated = ConfigTools
+				.read(state, ClientStorageJsons.ClientGenerationStateFields.class)
+				.orElseThrow();
 		assertEquals(List.of("optional", "picked"), migrated.selection.enabled);
 		assertEquals(List.of(), migrated.selection.disabled);
 		assertEquals("linux", migrated.selection.platform);
@@ -103,7 +112,8 @@ class Rc7MigrationTest {
 	}
 
 	@Test
-	void resolvesAnOldPointerWithoutAnEmbeddedManifestFromItsGeneration(@TempDir Path temporaryDirectory) throws Exception {
+	void resolvesAnOldPointerWithoutAnEmbeddedManifestFromItsGeneration(@TempDir Path temporaryDirectory)
+			throws Exception {
 		Path state = temporaryDirectory.resolve("active-state.json");
 		String oldState = """
 				{
@@ -119,7 +129,9 @@ class Rc7MigrationTest {
 
 		LegacyGroupSelectionMigration.migrateActiveState(state, lookup(policyManifest()));
 
-		ClientStorageJsons.ClientGenerationStateFields migrated = ConfigTools.read(state, ClientStorageJsons.ClientGenerationStateFields.class).orElseThrow();
+		ClientStorageJsons.ClientGenerationStateFields migrated = ConfigTools
+				.read(state, ClientStorageJsons.ClientGenerationStateFields.class)
+				.orElseThrow();
 		assertEquals(List.of("extras"), migrated.selection.enabled);
 		assertEquals("linux", migrated.selection.platform);
 	}
@@ -132,8 +144,9 @@ class Rc7MigrationTest {
 		Path legacyDir = Files.createDirectories(overlays.resolve(pack).resolve("config"));
 		byte[] edited = "player edit".getBytes(StandardCharsets.UTF_8);
 		Path legacyFile = Files.write(legacyDir.resolve("edited.txt"), edited);
-		Path legacyTombstones = Files.writeString(overlays.resolve(pack + ".json"), "{\"modpackId\":\"abc1234\",\"deletedPaths\":[\"config/removed.txt\"]}",
-				StandardCharsets.UTF_8);
+		Path legacyTombstones = Files.writeString(
+				overlays.resolve(pack + ".json"),
+				"{\"modpackId\":\"abc1234\",\"deletedPaths\":[\"config/removed.txt\"]}", StandardCharsets.UTF_8);
 
 		ClientStorage storage = TestDataRoot.open(game, temporaryDirectory.resolve("data"));
 
@@ -161,29 +174,34 @@ class Rc7MigrationTest {
 				""";
 		Files.writeString(state, oldState, StandardCharsets.UTF_8);
 
-		assertThrows(IOException.class, () -> LegacyGroupSelectionMigration.migrateActiveState(state, new LegacyGroupSelectionMigration.PolicyLookup() {
-			@Override
-			public GroupManifest generation(String modpackId, String contentToken) throws IOException {
-				throw new IOException("No generation catalogue is available");
-			}
+		assertThrows(
+				IOException.class, () -> LegacyGroupSelectionMigration
+						.migrateActiveState(state, new LegacyGroupSelectionMigration.PolicyLookup() {
+							@Override
+							public GroupManifest generation(String modpackId, String contentToken) throws IOException {
+								throw new IOException("No generation catalogue is available");
+							}
 
-			@Override
-			public GroupManifest latest(String modpackId) {
-				throw new AssertionError();
-			}
-		}));
+							@Override
+							public GroupManifest latest(String modpackId) {
+								throw new AssertionError();
+							}
+						}));
 
 		assertEquals(oldState, Files.readString(state, StandardCharsets.UTF_8));
 	}
 
 	@Test
 	void expandsTheCategoryPickOfALegacyTreeAndKeepsItsGroupPicks() {
-		JsonObject document = JsonParser.parseString("{\"activeModpackId\":\"abc1234\",\"contentToken\":\"b2f90cbc7787346c7ab724cc916237c306bf5cb5\",\"detached\":false,"
-				+ "\"requestedGroups\":[\"picked\"],\"requestedCategories\":[\"Visuals\"],\"excludedGroups\":[\"off\"],\"tombstones\":[],\"files\":[]}").getAsJsonObject();
+		JsonObject document = JsonParser.parseString(
+				"{\"activeModpackId\":\"abc1234\",\"contentToken\":\"b2f90cbc7787346c7ab724cc916237c306bf5cb5\",\"detached\":false,"
+						+ "\"requestedGroups\":[\"picked\"],\"requestedCategories\":[\"Visuals\"],\"excludedGroups\":[\"off\"],\"tombstones\":[],\"files\":[]}")
+				.getAsJsonObject();
 
 		LegacyGroupSelectionMigration.instanceTree(document, lookup(policyManifest()));
 
-		SelectionJsons.SelectionFields selection = ConfigTools.parse(document, ClientStorageJsons.InstanceTreeFields.class).selection;
+		SelectionJsons.SelectionFields selection = ConfigTools
+				.parse(document, ClientStorageJsons.InstanceTreeFields.class).selection;
 		assertEquals(List.of("extras", "picked"), selection.enabled);
 		assertEquals(List.of("off"), selection.disabled);
 		assertFalse(document.has("requestedCategories"), document.toString());
@@ -191,8 +209,10 @@ class Rc7MigrationTest {
 
 	@Test
 	void aLegacyTreeWithoutAPackRecordsNoSelectionAtAll() {
-		JsonObject document = JsonParser.parseString("{\"activeModpackId\":\"\",\"contentToken\":\"\",\"detached\":false,\"requestedGroups\":[],\"requestedCategories\":[],"
-				+ "\"excludedGroups\":[],\"tombstones\":[],\"files\":[]}").getAsJsonObject();
+		JsonObject document = JsonParser.parseString(
+				"{\"activeModpackId\":\"\",\"contentToken\":\"\",\"detached\":false,\"requestedGroups\":[],\"requestedCategories\":[],"
+						+ "\"excludedGroups\":[],\"tombstones\":[],\"files\":[]}")
+				.getAsJsonObject();
 
 		LegacyGroupSelectionMigration.instanceTree(document, lookup(null));
 
@@ -215,7 +235,10 @@ class Rc7MigrationTest {
 	}
 
 	private static GroupManifest policyManifest() {
-		return GroupManifestValidator.validate(ConfigTools.parse(RC7_POLICY_DOCUMENT, ModpackJsons.CompleteModpackContentFields.class, LegacyPolicyMigration::policyDocument));
+		return GroupManifestValidator.validate(
+				ConfigTools.parse(
+						RC7_POLICY_DOCUMENT, ModpackJsons.CompleteModpackContentFields.class,
+						LegacyPolicyMigration::policyDocument));
 	}
 
 	/** The same policy in both shapes; the group carries no files, so both name the same (empty) content token. */

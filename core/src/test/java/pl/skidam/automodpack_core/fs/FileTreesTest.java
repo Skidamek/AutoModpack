@@ -32,7 +32,9 @@ class FileTreesTest {
 		Path outside = Files.createDirectories(temporaryDirectory.resolve("outside"));
 		Files.writeString(outside.resolve("object"), "outside");
 		Files.createSymbolicLink(root.resolve("config"), outside);
-		IOException linked = assertThrows(IOException.class, () -> FileTrees.Confinement.under(root).resolve("config/object", "Transaction target"));
+		IOException linked = assertThrows(
+				IOException.class,
+				() -> FileTrees.Confinement.under(root).resolve("config/object", "Transaction target"));
 		assertEquals("Transaction target contains a symbolic link: " + root.resolve("config"), linked.getMessage());
 		Path leafRoot = Files.createDirectories(temporaryDirectory.resolve("managed-leaf"));
 		Path config = Files.createDirectories(leafRoot.resolve("config"));
@@ -41,18 +43,24 @@ class FileTreesTest {
 		assertEquals(config.resolve("first.toml"), pass.resolve("config/first.toml", "Transaction target"));
 		Path elsewhere = Files.writeString(temporaryDirectory.resolve("elsewhere.toml"), "elsewhere");
 		Files.createSymbolicLink(config.resolve("second.toml"), elsewhere);
-		IOException leaf = assertThrows(IOException.class, () -> pass.resolve("config/second.toml", "Transaction target"));
-		assertEquals("Transaction target contains a symbolic link: " + config.resolve("second.toml"), leaf.getMessage());
+		IOException leaf = assertThrows(
+				IOException.class, () -> pass.resolve("config/second.toml", "Transaction target"));
+		assertEquals(
+				"Transaction target contains a symbolic link: " + config.resolve("second.toml"), leaf.getMessage());
 		Path freshRoot = Files.createDirectories(temporaryDirectory.resolve("fresh-managed"));
 		Path freshConfig = Files.createDirectories(freshRoot.resolve("config"));
 		Files.writeString(freshConfig.resolve("first.toml"), "first");
-		assertEquals(freshConfig.resolve("first.toml"), FileTrees.Confinement.under(freshRoot).resolve("config/first.toml", "Transaction target"));
+		assertEquals(
+				freshConfig.resolve("first.toml"),
+				FileTrees.Confinement.under(freshRoot).resolve("config/first.toml", "Transaction target"));
 		Path moved = temporaryDirectory.resolve("moved-config");
 		Files.move(freshConfig, moved);
 		Path freshOutside = Files.createDirectories(temporaryDirectory.resolve("fresh-outside"));
 		Files.writeString(freshOutside.resolve("first.toml"), "outside");
 		Files.createSymbolicLink(freshConfig, freshOutside);
-		IOException fresh = assertThrows(IOException.class, () -> FileTrees.Confinement.under(freshRoot).resolve("config/second.toml", "Transaction target"));
+		IOException fresh = assertThrows(
+				IOException.class,
+				() -> FileTrees.Confinement.under(freshRoot).resolve("config/second.toml", "Transaction target"));
 		assertEquals("Transaction target contains a symbolic link: " + freshConfig, fresh.getMessage());
 	}
 
@@ -70,16 +78,21 @@ class FileTreesTest {
 		Path outside = Files.createDirectories(temporaryDirectory.resolve("outside"));
 		Files.createSymbolicLink(config, outside);
 		execution.invalidate(removed);
-		IOException refused = assertThrows(IOException.class, () -> execution.resolve("config/next.toml", "Operation target"));
+		IOException refused = assertThrows(
+				IOException.class, () -> execution.resolve("config/next.toml", "Operation target"));
 		assertEquals("Operation target contains a symbolic link: " + config, refused.getMessage());
-		assertEquals(mods.resolve("kept.jar"), execution.resolve("mods/kept.jar", "Operation target"), "invalidating one subtree must not throw a sibling's proof away");
+		assertEquals(
+				mods.resolve("kept.jar"), execution.resolve("mods/kept.jar", "Operation target"),
+				"invalidating one subtree must not throw a sibling's proof away");
 	}
 
 	@Test
 	void relativePathCannotEscapeAndReadOnlyManagedFilesStillDelete() throws IOException {
 		Path root = Files.createDirectories(temporaryDirectory.resolve("managed"));
-		IOException refused = assertThrows(IOException.class, () -> FileTrees.Confinement.under(root).resolve("../outside", "Transaction target"));
-		assertEquals("Transaction target escapes its root: " + root.resolve("../outside").normalize(), refused.getMessage());
+		IOException refused = assertThrows(
+				IOException.class, () -> FileTrees.Confinement.under(root).resolve("../outside", "Transaction target"));
+		assertEquals(
+				"Transaction target escapes its root: " + root.resolve("../outside").normalize(), refused.getMessage());
 		Path deleteRoot = Files.createDirectories(temporaryDirectory.resolve("delete-managed"));
 		Path file = Files.writeString(deleteRoot.resolve("object"), "immutable");
 		DosFileAttributeView dos = Files.getFileAttributeView(file, DosFileAttributeView.class);
@@ -106,13 +119,17 @@ class FileTreesTest {
 		} catch (IOException | UnsupportedOperationException e) {
 			assumeTrue(false, "symbolic links are not available here: " + e.getMessage());
 		}
-		FileTrees.Confinement trusted = FileTrees.Confinement.under(root, FileTrees.RootTrust.PLAYER_CONFIGURED, Set.of());
+		FileTrees.Confinement trusted = FileTrees.Confinement
+				.under(root, FileTrees.RootTrust.PLAYER_CONFIGURED, Set.of());
 		assertEquals(root.resolve("mods/alpha.jar"), trusted.resolve("mods/alpha.jar", "Transaction target"));
-		assertThrows(IOException.class, () -> FileTrees.Confinement.under(root).resolve("mods/alpha.jar", "Transaction target"));
+		assertThrows(
+				IOException.class,
+				() -> FileTrees.Confinement.under(root).resolve("mods/alpha.jar", "Transaction target"));
 		Path outside = Files.createDirectories(temporaryDirectory.resolve("outside"));
 		Files.writeString(outside.resolve("secret.txt"), "outside");
 		Files.createSymbolicLink(real.resolve("escape"), outside);
-		IOException refused = assertThrows(IOException.class, () -> trusted.resolve("escape/secret.txt", "Transaction target"));
+		IOException refused = assertThrows(
+				IOException.class, () -> trusted.resolve("escape/secret.txt", "Transaction target"));
 		assertEquals("Transaction target contains a symbolic link: " + root.resolve("escape"), refused.getMessage());
 		Path game = Files.createDirectories(temporaryDirectory.resolve("game"));
 		Path relocatedMods = Files.createDirectories(temporaryDirectory.resolve("relocated-mods"));
@@ -121,48 +138,67 @@ class FileTreesTest {
 		} catch (IOException | UnsupportedOperationException e) {
 			assumeTrue(false, "symbolic links are not available here: " + e.getMessage());
 		}
-		FileTrees.Confinement relocated = FileTrees.Confinement.under(game, FileTrees.RootTrust.PLAYER_CONFIGURED, Set.of(game.resolve("mods")));
+		FileTrees.Confinement relocated = FileTrees.Confinement
+				.under(game, FileTrees.RootTrust.PLAYER_CONFIGURED, Set.of(game.resolve("mods")));
 		assertEquals(game.resolve("mods/alpha.jar"), relocated.resolve("mods/alpha.jar", "Pack path"));
-		assertThrows(IOException.class, () -> FileTrees.Confinement.under(game, FileTrees.RootTrust.PLAYER_CONFIGURED, Set.of()).resolve("mods/alpha.jar", "Pack path"));
+		assertThrows(
+				IOException.class,
+				() -> FileTrees.Confinement.under(game, FileTrees.RootTrust.PLAYER_CONFIGURED, Set.of())
+						.resolve("mods/alpha.jar", "Pack path"));
 		Path gameOutside = Files.createDirectories(temporaryDirectory.resolve("game-outside"));
 		Files.writeString(gameOutside.resolve("nested.jar"), "outside");
 		Files.createSymbolicLink(relocatedMods.resolve("nested"), gameOutside);
-		IOException inner = assertThrows(IOException.class, () -> relocated.resolve("mods/nested/nested.jar", "Pack path"));
+		IOException inner = assertThrows(
+				IOException.class, () -> relocated.resolve("mods/nested/nested.jar", "Pack path"));
 		assertEquals("Pack path contains a symbolic link: " + game.resolve("mods/nested"), inner.getMessage());
 	}
 
 	@Test
 	void junctionPlayerRootIsTrustedButInnerJunctionIsRefused() throws Exception {
-		assumeTrue(PlatformUtils.operatingSystem() == PlatformUtils.OperatingSystem.WINDOWS, "junctions are a Windows reparse-point feature");
+		assumeTrue(
+				PlatformUtils.operatingSystem() == PlatformUtils.OperatingSystem.WINDOWS,
+				"junctions are a Windows reparse-point feature");
 		Path real = Files.createDirectories(temporaryDirectory.resolve("real-game"));
 		Path root = temporaryDirectory.resolve("linked-game");
 		assertEquals(0, TestDataRoot.mklinkJunction(root, real), "mklink /J should succeed without elevation");
 		FileTrees.requirePlayerDirectory(root, "Game directory");
-		FileTrees.Confinement trusted = FileTrees.Confinement.under(root, FileTrees.RootTrust.PLAYER_CONFIGURED, Set.of());
+		FileTrees.Confinement trusted = FileTrees.Confinement
+				.under(root, FileTrees.RootTrust.PLAYER_CONFIGURED, Set.of());
 		assertEquals(root.resolve("mods/alpha.jar"), trusted.resolve("mods/alpha.jar", "Transaction target"));
-		assertThrows(IOException.class, () -> FileTrees.Confinement.under(root).resolve("mods/alpha.jar", "Transaction target"));
+		assertThrows(
+				IOException.class,
+				() -> FileTrees.Confinement.under(root).resolve("mods/alpha.jar", "Transaction target"));
 		Path outside = Files.createDirectories(temporaryDirectory.resolve("outside"));
 		Files.writeString(outside.resolve("secret.txt"), "outside");
 		Path escape = real.resolve("escape");
 		assertEquals(0, TestDataRoot.mklinkJunction(escape, outside), "mklink /J should succeed without elevation");
-		IOException refused = assertThrows(IOException.class, () -> trusted.resolve("escape/secret.txt", "Transaction target"));
+		IOException refused = assertThrows(
+				IOException.class, () -> trusted.resolve("escape/secret.txt", "Transaction target"));
 		assertEquals("Transaction target contains a symbolic link: " + root.resolve("escape"), refused.getMessage());
 	}
 
 	@Test
 	void junctionInsideManagedRootIsRefusedAndDeletingItKeepsTheTarget() throws Exception {
-		assumeTrue(PlatformUtils.operatingSystem() == PlatformUtils.OperatingSystem.WINDOWS, "junctions are a Windows reparse-point feature");
+		assumeTrue(
+				PlatformUtils.operatingSystem() == PlatformUtils.OperatingSystem.WINDOWS,
+				"junctions are a Windows reparse-point feature");
 		Path root = Files.createDirectories(temporaryDirectory.resolve("managed"));
 		Path outside = Files.createDirectories(temporaryDirectory.resolve("outside"));
 		Path kept = Files.writeString(outside.resolve("kept.txt"), "must survive");
 		Path junction = root.resolve("linked");
 		assertEquals(0, TestDataRoot.mklinkJunction(junction, outside), "mklink /J should succeed without elevation");
-		assertFalse(Files.isSymbolicLink(junction), "the defect this guards: Java does not call a junction a symbolic link");
+		assertFalse(
+				Files.isSymbolicLink(junction),
+				"the defect this guards: Java does not call a junction a symbolic link");
 		assertTrue(Files.isDirectory(junction, LinkOption.NOFOLLOW_LINKS));
-		IOException refused = assertThrows(IOException.class, () -> FileTrees.Confinement.under(root).resolve("linked/secret.txt", "Transaction target"));
+		IOException refused = assertThrows(
+				IOException.class,
+				() -> FileTrees.Confinement.under(root).resolve("linked/secret.txt", "Transaction target"));
 		assertEquals("Transaction target contains a symbolic link: " + junction, refused.getMessage());
 		FileTrees.delete(root);
 		assertFalse(Files.exists(root));
-		assertTrue(Files.exists(kept), "deleting the managed tree must remove the junction entry, not its target's contents");
+		assertTrue(
+				Files.exists(kept),
+				"deleting the managed tree must remove the junction entry, not its target's contents");
 	}
 }

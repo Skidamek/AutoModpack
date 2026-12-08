@@ -52,8 +52,10 @@ final class ClientScenario {
 		String modpackId = target.manifest().modpackId();
 		storage.selections().put(modpackId, target.selection().intent());
 		UpdateTransaction transaction;
-		try (FileCache cache = new FileCache(storage.fileCacheFile()); ModFileCache mods = new ModFileCache(storage.modCacheFile())) {
-			transaction = TestApplyPath.updateTransaction(storage, target, ExistingMods.NONE, loader, "fabric", cache, mods);
+		try (FileCache cache = new FileCache(storage.fileCacheFile());
+				ModFileCache mods = new ModFileCache(storage.modCacheFile())) {
+			transaction = TestApplyPath
+					.updateTransaction(storage, target, ExistingMods.NONE, loader, "fabric", cache, mods);
 		}
 		commit(new UpdateCommit.Fresh(() -> new UpdateCommit.Built(transaction, target), null));
 		targets.put(modpackId, target);
@@ -77,9 +79,12 @@ final class ClientScenario {
 			String modpackId = prepared.installed().modpackId;
 			if (remove) storage.selections().remove(modpackId);
 			transaction = remove
-					? UpdateTransaction.createRemoval(prepared.plan(), ClientPlatform.current(), prepared.expectedPriorIntent(), storage.overlayDigest(modpackId), prepared.plannedAgainst())
-					: UpdateTransaction.createDeactivation(prepared.plan(), ClientPlatform.current(), prepared.expectedPriorIntent(), storage.overlayDigest(modpackId),
-							prepared.plannedAgainst());
+					? UpdateTransaction.createRemoval(
+							prepared.plan(), ClientPlatform.current(), prepared.expectedPriorIntent(),
+							storage.overlayDigest(modpackId), prepared.plannedAgainst())
+					: UpdateTransaction.createDeactivation(
+							prepared.plan(), ClientPlatform.current(), prepared.expectedPriorIntent(),
+							storage.overlayDigest(modpackId), prepared.plannedAgainst());
 		}
 		commit(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null));
 	}
@@ -125,7 +130,8 @@ final class ClientScenario {
 	}
 
 	boolean owned(String path, String content) throws Exception {
-		return new ClientGenerationStore(storage).packOwnedFiles().owns(path, HashUtils.sha1(content.getBytes(StandardCharsets.UTF_8)));
+		return new ClientGenerationStore(storage).packOwnedFiles()
+				.owns(path, HashUtils.sha1(content.getBytes(StandardCharsets.UTF_8)));
 	}
 
 	SelectedModpackTarget pack(String modpackId, Map<String, String> files) throws Exception {
@@ -144,12 +150,16 @@ final class ClientScenario {
 		return next(parent, files, Set.of());
 	}
 
-	SelectedModpackTarget next(SelectedModpackTarget parent, Map<String, String> files, String... editable) throws Exception {
+	SelectedModpackTarget next(SelectedModpackTarget parent, Map<String, String> files, String... editable)
+			throws Exception {
 		return next(parent, files, Set.of(editable));
 	}
 
-	SelectedModpackTarget next(SelectedModpackTarget parent, Map<String, String> files, Set<String> editable) throws Exception {
-		return TestPacks.generation(storage, parent.manifest().modpackId(), files, editable, parent, parent.document().createdAt().plusSeconds(1));
+	SelectedModpackTarget next(SelectedModpackTarget parent, Map<String, String> files, Set<String> editable)
+			throws Exception {
+		return TestPacks.generation(
+				storage, parent.manifest().modpackId(), files, editable, parent,
+				parent.document().createdAt().plusSeconds(1));
 	}
 
 	SelectedModpackTarget target(String modpackId) {

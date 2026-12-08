@@ -71,7 +71,8 @@ public record GroupManifest(
 		Set<String> conflicts = new TreeSet<>();
 		if (!groups.containsKey(groupId)) return conflicts;
 		conflicts.addAll(groups.get(groupId).conflicts());
-		for (var entry : groups.entrySet()) if (entry.getValue().conflicts().contains(groupId)) conflicts.add(entry.getKey());
+		for (var entry : groups.entrySet())
+			if (entry.getValue().conflicts().contains(groupId)) conflicts.add(entry.getKey());
 		conflicts.remove(groupId);
 		return conflicts;
 	}
@@ -120,10 +121,13 @@ public record GroupManifest(
 			serialized.selection = group.selection();
 			serialized.requires = new LinkedHashSet<>(group.requires());
 			serialized.conflicts = new LinkedHashSet<>(group.conflicts());
-			serialized.compatiblePlatforms = group.compatiblePlatforms().stream().map(ClientPlatform::id)
+			serialized.compatiblePlatforms = group.compatiblePlatforms()
+					.stream()
+					.map(ClientPlatform::id)
 					.collect(LinkedHashSet::new, LinkedHashSet::add, LinkedHashSet::addAll);
 			Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> files = new LinkedHashMap<>();
-			for (var fileEntry : group.files().entrySet()) files.put(fileEntry.getKey(), publishedFile(fileEntry.getKey(), fileEntry.getValue()));
+			for (var fileEntry : group.files().entrySet())
+				files.put(fileEntry.getKey(), publishedFile(fileEntry.getKey(), fileEntry.getValue()));
 			serialized.files = files;
 			serializedGroups.put(entry.getKey(), serialized);
 		}
@@ -133,7 +137,8 @@ public record GroupManifest(
 	}
 
 	public static ModpackJsons.CompleteModpackContentFields.GroupFileFields publishedFile(String path, GroupFile file) {
-		return new ModpackJsons.CompleteModpackContentFields.GroupFileFields(String.valueOf(file.size()), file.editable(), file.sha1(), file.murmur());
+		return new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+				String.valueOf(file.size()), file.editable(), file.sha1(), file.murmur());
 	}
 
 	private static <T> Map<String, T> immutableMap(Map<String, T> input) {
@@ -163,7 +168,8 @@ public record GroupManifest(
 		}
 
 		public boolean hasSameMetadata(Category other) {
-			return other != null && Objects.equals(name, other.name) && Objects.equals(description, other.description) && pick == other.pick;
+			return other != null && Objects.equals(name, other.name) && Objects.equals(description, other.description)
+					&& pick == other.pick;
 		}
 	}
 
@@ -187,8 +193,8 @@ public record GroupManifest(
 			conflicts = immutableSet(conflicts);
 		}
 
-		public Group(String name, String description, String category, GroupSelectionMode selection, Set<String> requires,
-				Set<ClientPlatform> compatiblePlatforms, Map<String, GroupFile> files) {
+		public Group(String name, String description, String category, GroupSelectionMode selection,
+				Set<String> requires, Set<ClientPlatform> compatiblePlatforms, Map<String, GroupFile> files) {
 			this(name, description, category, selection, requires, compatiblePlatforms, files, Set.of());
 		}
 
@@ -208,14 +214,16 @@ public record GroupManifest(
 		public boolean hasSameMetadata(Group other) {
 			return other != null && Objects.equals(name, other.name) && Objects.equals(description, other.description)
 					&& Objects.equals(category, other.category) && selection == other.selection
-					&& Objects.equals(requires, other.requires) && Objects.equals(compatiblePlatforms, other.compatiblePlatforms)
+					&& Objects.equals(requires, other.requires)
+					&& Objects.equals(compatiblePlatforms, other.compatiblePlatforms)
 					&& Objects.equals(conflicts, other.conflicts);
 		}
 	}
 
 	public record GroupFile(long size, boolean editable, String sha1, String murmur) {
 		public boolean sameEffectiveState(GroupFile other) {
-			return other != null && size == other.size && editable == other.editable && sha1.equalsIgnoreCase(other.sha1);
+			return other != null && size == other.size && editable == other.editable
+					&& sha1.equalsIgnoreCase(other.sha1);
 		}
 	}
 }

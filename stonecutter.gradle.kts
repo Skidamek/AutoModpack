@@ -127,7 +127,7 @@ afterEvaluate {
 		java {
 			target("src/main/java/**/*.java", "core/src/**/*.java", "loader/**/src/**/*.java")
 			targetExclude("versions/**", stonecutterJava)
-			eclipse().configFile("config/format/eclipse-java.xml")
+			eclipse().configProperties(ECLIPSE_JAVA_STYLE)
 			removeUnusedImports()
 			importOrder("java", "javax", "org", "com", "", "pl.skidam")
 			trimTrailingWhitespace()

@@ -25,8 +25,10 @@ public final class ChangeBrowserProjection {
 			.comparing((Map.Entry<String, TreeNode> entry) -> entry.getValue().isDirectory() ? 0 : 1)
 			.thenComparing(Map.Entry::getKey);
 	/** Browser sections in reading order: attention first, then additions, changes, removals, and kept files. */
-	private static final List<ChangeSet.Kind> GROUP_ORDER = List.of(ChangeSet.Kind.UNSAFE, ChangeSet.Kind.ADDED, ChangeSet.Kind.MODIFIED, ChangeSet.Kind.METADATA_ONLY,
-			ChangeSet.Kind.REMOVED, ChangeSet.Kind.PRESERVED_CHANGED, ChangeSet.Kind.PRESERVED_UNAVAILABLE, ChangeSet.Kind.PRESERVED_OUTSIDE, ChangeSet.Kind.PRESERVED);
+	private static final List<ChangeSet.Kind> GROUP_ORDER = List.of(
+			ChangeSet.Kind.UNSAFE, ChangeSet.Kind.ADDED, ChangeSet.Kind.MODIFIED, ChangeSet.Kind.METADATA_ONLY,
+			ChangeSet.Kind.REMOVED, ChangeSet.Kind.PRESERVED_CHANGED, ChangeSet.Kind.PRESERVED_UNAVAILABLE,
+			ChangeSet.Kind.PRESERVED_OUTSIDE, ChangeSet.Kind.PRESERVED);
 
 	private ChangeBrowserProjection() {}
 
@@ -52,7 +54,9 @@ public final class ChangeBrowserProjection {
 			for (ChangeSet.Kind kind : GROUP_ORDER) {
 				List<FileRow> members = grouped.get(kind);
 				if (members == null) continue;
-				if (!singleGroup) rows.add(new SectionRow("section/" + kind.name().toLowerCase(Locale.ROOT), 0, kind, members.size()));
+				if (!singleGroup)
+					rows.add(
+							new SectionRow("section/" + kind.name().toLowerCase(Locale.ROOT), 0, kind, members.size()));
 				for (FileRow file : members) rows.add(file.withDepth(0));
 			}
 			return new Projection(mode, rows, total);
@@ -68,8 +72,12 @@ public final class ChangeBrowserProjection {
 		if (!filter.contentKinds().isEmpty() || !filter.featureIds().isEmpty()) return List.of();
 		List<EffectRow> visible = new ArrayList<>();
 		for (ChangeSet.Effect effect : changes.effects()) {
-			if (!effect.category().startsWith("pack.") && !effect.category().startsWith("category.") && !effect.category().startsWith("group.")) continue;
-			if (!filter.search().isBlank() && !Filter.contains(filter.search(), effect.category()) && !Filter.contains(filter.search(), effect.value())) continue;
+			if (!effect.category().startsWith("pack.") && !effect.category().startsWith("category.")
+					&& !effect.category().startsWith("group."))
+				continue;
+			if (!filter.search().isBlank() && !Filter.contains(filter.search(), effect.category())
+					&& !Filter.contains(filter.search(), effect.value()))
+				continue;
 			visible.add(new EffectRow("metadata/" + visible.size(), 0, effect));
 		}
 		return List.copyOf(visible);
@@ -114,9 +122,7 @@ public final class ChangeBrowserProjection {
 	}
 
 	public enum Mode {
-		TREE,
-		LIST,
-		GROUPED
+		TREE, LIST, GROUPED
 	}
 
 	/** A query shared by tree and list projections. Empty sets mean no restriction; {@code source} is {@code null} for no restriction, TRUE for occurrences with references, FALSE for unreferenced jars. */
@@ -132,7 +138,10 @@ public final class ChangeBrowserProjection {
 		}
 
 		private List<ChangeSet.Occurrence> visibleOccurrences(ChangeSet.Change change) {
-			List<ChangeSet.Occurrence> filtered = change.occurrences().stream().filter(this::matchesOccurrence).toList();
+			List<ChangeSet.Occurrence> filtered = change.occurrences()
+					.stream()
+					.filter(this::matchesOccurrence)
+					.toList();
 			if (filtered.isEmpty() || search.isBlank() || contains(search, change.logicalPath())) return filtered;
 			return filtered.stream().filter(this::matchesSearch).toList();
 		}
@@ -140,11 +149,13 @@ public final class ChangeBrowserProjection {
 		private boolean matchesOccurrence(ChangeSet.Occurrence occurrence) {
 			return (contentKinds.isEmpty() || contentKinds.contains(occurrence.contentKind()))
 					&& (featureIds.isEmpty() || occurrence.featureIds().stream().anyMatch(featureIds::contains))
-					&& (source == null || (source ? !occurrence.references().isEmpty() : occurrence.references().isEmpty() && JarUtils.hasJarExtension(occurrence.logicalPath())));
+					&& (source == null || (source ? !occurrence.references().isEmpty()
+							: occurrence.references().isEmpty() && JarUtils.hasJarExtension(occurrence.logicalPath())));
 		}
 
 		private boolean matchesSearch(ChangeSet.Occurrence occurrence) {
-			return contains(search, occurrence.location()) || contains(search, occurrence.contentKind()) || occurrence.featureIds().stream().anyMatch(value -> contains(search, value));
+			return contains(search, occurrence.location()) || contains(search, occurrence.contentKind())
+					|| occurrence.featureIds().stream().anyMatch(value -> contains(search, value));
 		}
 
 		private static boolean contains(String query, String value) {
@@ -153,7 +164,10 @@ public final class ChangeBrowserProjection {
 
 		private static Set<String> normalized(Collection<String> values, boolean lowerCase) {
 			TreeSet<String> normalized = new TreeSet<>();
-			if (values != null) for (String value : values) if (value != null && !value.isBlank()) normalized.add(lowerCase ? value.trim().toLowerCase(Locale.ROOT) : value.trim());
+			if (values != null)
+				for (String value : values)
+					if (value != null && !value.isBlank())
+						normalized.add(lowerCase ? value.trim().toLowerCase(Locale.ROOT) : value.trim());
 			return Collections.unmodifiableSet(normalized);
 		}
 	}
@@ -177,9 +191,19 @@ public final class ChangeBrowserProjection {
 		public Projection collapse(Collection<String> collapsedFolders) {
 			if (mode != Mode.TREE || collapsedFolders == null || collapsedFolders.isEmpty()) return this;
 			Set<String> normalized = new TreeSet<>();
-			for (String folder : collapsedFolders) if (folder != null && !folder.isBlank()) normalized.add(LogicalPath.requireCanonical(folder.trim()));
+			for (String folder : collapsedFolders)
+				if (folder != null && !folder.isBlank()) normalized.add(LogicalPath.requireCanonical(folder.trim()));
 			if (normalized.isEmpty()) return this;
-			return new Projection(mode, rows.stream().filter(row -> normalized.stream().noneMatch(folder -> !row.path().equals(folder) && row.path().startsWith(folder + "/"))).toList(), total);
+			return new Projection(
+					mode,
+					rows.stream()
+							.filter(
+									row -> normalized.stream()
+											.noneMatch(
+													folder -> !row.path().equals(folder)
+															&& row.path().startsWith(folder + "/")))
+							.toList(),
+					total);
 		}
 	}
 
@@ -191,7 +215,8 @@ public final class ChangeBrowserProjection {
 		Aggregate aggregate();
 	}
 
-	public record FileRow(String path, int depth, ChangeSet.Kind kind, List<ChangeSet.Occurrence> occurrences) implements Row {
+	public record FileRow(String path, int depth, ChangeSet.Kind kind, List<ChangeSet.Occurrence> occurrences)
+			implements Row {
 		public FileRow {
 			path = LogicalPath.requireCanonical(path);
 			kind = Objects.requireNonNull(kind, "file row change kind");
@@ -219,7 +244,9 @@ public final class ChangeBrowserProjection {
 		public Long beforeSize() {
 			Long beforeSize = null;
 			for (ChangeSet.Occurrence occurrence : occurrences)
-				if (occurrence.beforeSize() != null) beforeSize = beforeSize == null ? occurrence.beforeSize() : Math.max(beforeSize, occurrence.beforeSize());
+				if (occurrence.beforeSize() != null)
+					beforeSize = beforeSize == null ? occurrence.beforeSize()
+							: Math.max(beforeSize, occurrence.beforeSize());
 			return beforeSize;
 		}
 
@@ -277,7 +304,9 @@ public final class ChangeBrowserProjection {
 			EnumMap<ChangeSet.Kind, KindAggregate> normalized = new EnumMap<>(ChangeSet.Kind.class);
 			if (byKind != null)
 				for (Map.Entry<ChangeSet.Kind, KindAggregate> entry : byKind.entrySet())
-					if (entry.getValue() != null && entry.getValue().fileCount() > 0) normalized.put(Objects.requireNonNull(entry.getKey(), "aggregate change kind"), entry.getValue());
+					if (entry.getValue() != null && entry.getValue().fileCount() > 0)
+						normalized
+								.put(Objects.requireNonNull(entry.getKey(), "aggregate change kind"), entry.getValue());
 			byKind = Collections.unmodifiableMap(normalized);
 		}
 
@@ -296,8 +325,10 @@ public final class ChangeBrowserProjection {
 		private Aggregate merge(Aggregate other) {
 			EnumMap<ChangeSet.Kind, KindAggregate> merged = new EnumMap<>(ChangeSet.Kind.class);
 			merged.putAll(byKind);
-			for (Map.Entry<ChangeSet.Kind, KindAggregate> entry : other.byKind.entrySet()) merged.merge(entry.getKey(), entry.getValue(), KindAggregate::merge);
-			return new Aggregate(Math.addExact(fileCount, other.fileCount), Math.addExact(byteCount, other.byteCount), merged);
+			for (Map.Entry<ChangeSet.Kind, KindAggregate> entry : other.byKind.entrySet())
+				merged.merge(entry.getKey(), entry.getValue(), KindAggregate::merge);
+			return new Aggregate(
+					Math.addExact(fileCount, other.fileCount), Math.addExact(byteCount, other.byteCount), merged);
 		}
 	}
 
@@ -308,7 +339,8 @@ public final class ChangeBrowserProjection {
 		}
 
 		private static KindAggregate merge(KindAggregate first, KindAggregate second) {
-			return new KindAggregate(Math.addExact(first.fileCount, second.fileCount), Math.addExact(first.byteCount, second.byteCount));
+			return new KindAggregate(
+					Math.addExact(first.fileCount, second.fileCount), Math.addExact(first.byteCount, second.byteCount));
 		}
 	}
 
@@ -333,7 +365,8 @@ public final class ChangeBrowserProjection {
 			for (int index = 0; index < parts.length; index++) {
 				if (index > 0) pathBuilder.append('/');
 				pathBuilder.append(parts[index]);
-				current = current.children.computeIfAbsent(parts[index], ignored -> new TreeNode(pathBuilder.toString()));
+				current = current.children
+						.computeIfAbsent(parts[index], ignored -> new TreeNode(pathBuilder.toString()));
 			}
 			current.file = value;
 		}

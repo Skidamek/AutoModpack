@@ -18,7 +18,12 @@ class JoinVersionPolicyTest {
 
 	@ParameterizedTest(name = "{0} required={1} syncedHere={2} versionDiffers={3} -> {4}")
 	@MethodSource("joinVersionRows")
-	void decideFollowsTheJoinVersionTable(Contract contract, boolean required, boolean syncedHere, boolean versionDiffers, Action expected) {
+	void decideFollowsTheJoinVersionTable(
+			Contract contract,
+			boolean required,
+			boolean syncedHere,
+			boolean versionDiffers,
+			Action expected) {
 		assertEquals(expected, JoinVersionPolicy.decide(contract, required, syncedHere, versionDiffers));
 	}
 

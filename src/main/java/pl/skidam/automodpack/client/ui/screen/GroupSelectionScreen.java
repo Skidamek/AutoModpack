@@ -75,8 +75,16 @@ public class GroupSelectionScreen extends VersionedScreen {
 		void accept(SelectionIntent intent, Runnable release);
 	}
 
-	private record SessionData(String submitLabelKey, boolean allowSubmitUnchanged, String unchangedTooltipKey, SelectionIntent initialSelection, String origin,
-			BooleanSupplier cancelled, Supplier<SourceAvailability> availability, Submit onSubmit, Runnable onCancel) implements Session {
+	private record SessionData(
+			String submitLabelKey,
+			boolean allowSubmitUnchanged,
+			String unchangedTooltipKey,
+			SelectionIntent initialSelection,
+			String origin,
+			BooleanSupplier cancelled,
+			Supplier<SourceAvailability> availability,
+			Submit onSubmit,
+			Runnable onCancel) implements Session {
 		SessionData {
 			origin = origin == null ? "" : origin;
 			onCancel = onCancel == null ? () -> {} : onCancel;
@@ -109,7 +117,10 @@ public class GroupSelectionScreen extends VersionedScreen {
 				selectionAction.accept(intent);
 			} catch (RuntimeException e) {
 				release.run();
-				ScreenManager.failure(FailureRequest.of(e, "automodpack.error.update", FailureCategory.UPDATE, FailureDestination.CURRENT_SCREEN, null));
+				ScreenManager.failure(
+						FailureRequest.of(
+								e, "automodpack.error.update", FailureCategory.UPDATE,
+								FailureDestination.CURRENT_SCREEN, null));
 			}
 		};
 	}
@@ -136,25 +147,47 @@ public class GroupSelectionScreen extends VersionedScreen {
 	private double scrollAmount;
 	private DropdownWidget platformDropdown;
 
-	public static GroupSelectionScreen forReview(Screen parent, SelectedModpackTarget target, String origin, ReviewConsent actions, Consumer<SelectionIntent> selectionAction) {
+	public static GroupSelectionScreen forReview(
+			Screen parent,
+			SelectedModpackTarget target,
+			String origin,
+			ReviewConsent actions,
+			Consumer<SelectionIntent> selectionAction) {
 		Objects.requireNonNull(target, "target");
 		Objects.requireNonNull(selectionAction, "selectionAction");
-		Session session = new SessionData("automodpack.selection.preview", true, null, target.selection().intent(), origin == null ? "" : origin,
-				() -> actions != null && actions.reviewClosed().getAsBoolean(), () -> actions == null ? null : actions.sourceAvailability().get(), previewSubmit(selectionAction), null);
+		Session session = new SessionData(
+				"automodpack.selection.preview", true, null, target.selection().intent(), origin == null ? "" : origin,
+				() -> actions != null && actions.reviewClosed().getAsBoolean(),
+				() -> actions == null ? null : actions.sourceAvailability().get(), previewSubmit(selectionAction),
+				null);
 		return new GroupSelectionScreen(parent, target.manifest(), session);
 	}
 
-	public static GroupSelectionScreen repair(Screen parent, GroupManifest manifest, SelectionIntent savedSelection, Consumer<SelectionIntent> selectionAction, Runnable cancelAction) {
+	public static GroupSelectionScreen repair(
+			Screen parent,
+			GroupManifest manifest,
+			SelectionIntent savedSelection,
+			Consumer<SelectionIntent> selectionAction,
+			Runnable cancelAction) {
 		Objects.requireNonNull(selectionAction, "selectionAction");
-		Session session = new SessionData("automodpack.selection.preview", true, null, savedSelection, "", () -> false, () -> null, previewSubmit(selectionAction), cancelAction);
+		Session session = new SessionData(
+				"automodpack.selection.preview", true, null, savedSelection, "", () -> false, () -> null,
+				previewSubmit(selectionAction), cancelAction);
 		return new GroupSelectionScreen(parent, manifest, session);
 	}
 
-	static GroupSelectionScreen forInstalled(Screen parent, InstalledModpackController controller, PackDocument record, SelectionIntent savedSelection, String origin) {
+	static GroupSelectionScreen forInstalled(
+			Screen parent,
+			InstalledModpackController controller,
+			PackDocument record,
+			SelectionIntent savedSelection,
+			String origin) {
 		Objects.requireNonNull(controller, "controller");
 		Objects.requireNonNull(record, "record");
 		GroupManifest manifest = record.manifest();
-		Session session = new SessionData("automodpack.selection.save", false, "automodpack.selection.noChanges", savedSelection, origin, () -> false, () -> null,
+		Session session = new SessionData(
+				"automodpack.selection.save", false, "automodpack.selection.noChanges", savedSelection, origin,
+				() -> false, () -> null,
 				(intent, release) -> controller.switchSelection(record, intent, manifest.modpackName(), release), null);
 		return new GroupSelectionScreen(parent, manifest, session);
 	}
@@ -175,7 +208,8 @@ public class GroupSelectionScreen extends VersionedScreen {
 		try {
 			useSelection(SelectedModpackTarget.resolve(manifest, draft, effectivePlatform()));
 		} catch (SelectionResolutionException e) {
-			useSelection(Objects.requireNonNull(e.selection(), "Invalid selection did not include a partial resolution"));
+			useSelection(
+					Objects.requireNonNull(e.selection(), "Invalid selection did not include a partial resolution"));
 			this.resolutionError = VersionedText.str("automodpack.selection.savedInvalid");
 		}
 	}
@@ -186,7 +220,8 @@ public class GroupSelectionScreen extends VersionedScreen {
 		super.init();
 
 		int actionY = this.height - 28;
-		ActionRow footer = actionRow(ActionAreaLayout.RowKind.FOOTER,
+		ActionRow footer = actionRow(
+				ActionAreaLayout.RowKind.FOOTER,
 				secondaryAction(VersionedText.text("automodpack.back"), press -> back()),
 				optionalAction(VersionedText.text("automodpack.selection.reset"), press -> resetToDefaults()),
 				primaryAction(VersionedText.text(session.submitLabelKey()), press -> save()));
@@ -195,39 +230,48 @@ public class GroupSelectionScreen extends VersionedScreen {
 		this.saveButton = actionButtons.get(2);
 		this.saveButton.active = canSave();
 		String unchangedTooltip = session.unchangedTooltipKey();
-		if (unchangedTooltip != null && !submitting && resolutionError.isEmpty() && !this.saveButton.active) setTooltip(this.saveButton, VersionedText.text(unchangedTooltip));
+		if (unchangedTooltip != null && !submitting && resolutionError.isEmpty() && !this.saveButton.active)
+			setTooltip(this.saveButton, VersionedText.text(unchangedTooltip));
 
 		int listTop = 78;
 		int listBottom = actionAreaTop(ActionAreaLayout.FOOTER_RAIL, actionY, footer) - LIST_FOOTER_GAP;
 		this.groupList = this.addRenderableWidget(
-				new GroupSelectionList(this.minecraft, this.width, this.height, panelWidth(PANEL_WIDTH), listTop, listBottom, listItems(), this::onListToggle, this::onListInspect));
+				new GroupSelectionList(
+						this.minecraft, this.width, this.height, panelWidth(PANEL_WIDTH), listTop, listBottom,
+						listItems(), this::onListToggle, this::onListInspect));
 		if (this.scrollAmount > 0) this.groupList.restoreScrollAmount(this.scrollAmount);
 
 		this.platformDropdown = null;
 		if (manifest.hasDeclaredPlatforms()) {
 			String platformLabel = platformLabel();
 			int platformButtonWidth = Math.max(90, Math.min(160, this.font.width(platformLabel) + 26));
-			this.platformDropdown = dropdownWidget(panelLeft(PANEL_WIDTH) + panelWidth(PANEL_WIDTH) - platformButtonWidth, 24, platformButtonWidth, 20, VersionedText.literal(platformLabel));
+			this.platformDropdown = dropdownWidget(
+					panelLeft(PANEL_WIDTH) + panelWidth(PANEL_WIDTH) - platformButtonWidth, 24, platformButtonWidth, 20,
+					VersionedText.literal(platformLabel));
 			setTooltip(this.platformDropdown, VersionedText.text("automodpack.selection.platformTooltip"));
 			List<ClientPlatform> choices = platformChoices();
 			int selected = choices.indexOf(effectivePlatform());
 			if (selected < 0 && detectedPlatform != null) selected = choices.indexOf(detectedPlatform);
-			this.platformDropdown.setOptions(platformOptions(choices), Math.max(0, selected), listBottom, index -> pickPlatform(choices.get(index)));
+			this.platformDropdown.setOptions(
+					platformOptions(choices), Math.max(0, selected), listBottom,
+					index -> pickPlatform(choices.get(index)));
 		}
 	}
 
 	private List<ClientPlatform> platformChoices() {
 		List<ClientPlatform> choices = new ArrayList<>(ClientPlatform.builtIns());
-		for (ClientPlatform platform : manifest.declaredPlatforms()) if (!choices.contains(platform)) choices.add(platform);
+		for (ClientPlatform platform : manifest.declaredPlatforms())
+			if (!choices.contains(platform)) choices.add(platform);
 		return choices;
 	}
 
 	private List<Component> platformOptions(List<ClientPlatform> choices) {
 		List<Component> options = new ArrayList<>(choices.size());
 		for (ClientPlatform platform : choices)
-			options.add(platform.equals(detectedPlatform)
-					? VersionedText.text("automodpack.selection.platformDetected", platformDisplay(platform))
-					: VersionedText.literal(platformDisplay(platform)));
+			options.add(
+					platform.equals(detectedPlatform)
+							? VersionedText.text("automodpack.selection.platformDetected", platformDisplay(platform))
+							: VersionedText.literal(platformDisplay(platform)));
 		return options;
 	}
 
@@ -238,7 +282,8 @@ public class GroupSelectionScreen extends VersionedScreen {
 			String catId = catEntry.getKey();
 			GroupManifest.Category cat = catEntry.getValue();
 			List<String> members = new ArrayList<>();
-			for (String groupId : manifest.groupsOf(catId)) if (groups.get(groupId).selection().choosable()) members.add(groupId);
+			for (String groupId : manifest.groupsOf(catId))
+				if (groups.get(groupId).selection().choosable()) members.add(groupId);
 			if (members.isEmpty()) continue;
 
 			items.add(categoryHeaderItem(catId, cat));
@@ -248,21 +293,32 @@ public class GroupSelectionScreen extends VersionedScreen {
 		}
 
 		List<String> uncategorized = new ArrayList<>();
-		for (String groupId : manifest.groupsOf("")) if (groups.get(groupId).selection().choosable()) uncategorized.add(groupId);
+		for (String groupId : manifest.groupsOf(""))
+			if (groups.get(groupId).selection().choosable()) uncategorized.add(groupId);
 		if (!uncategorized.isEmpty()) {
 			if (!manifest.categories().isEmpty()) {
-				items.add(GroupSelectionList.Item.header("", VersionedText.text("automodpack.selection.otherCategory").withStyle(ChatFormatting.BOLD), VersionedText.literal(""), ""));
+				items.add(
+						GroupSelectionList.Item.header(
+								"", VersionedText.text("automodpack.selection.otherCategory")
+										.withStyle(ChatFormatting.BOLD),
+								VersionedText.literal(""), ""));
 			}
 			for (String groupId : uncategorized) items.add(groupItem(groupId, false));
 		}
 
 		List<String> included = new ArrayList<>();
 		for (var entry : groups.entrySet()) {
-			if (entry.getValue().selection().choosable() || !resolution.selectedGroups().contains(entry.getKey())) continue;
+			if (entry.getValue().selection().choosable() || !resolution.selectedGroups().contains(entry.getKey()))
+				continue;
 			included.add(entry.getKey());
 		}
 		if (!included.isEmpty()) {
-			items.add(GroupSelectionList.Item.header("", VersionedText.text("automodpack.selection.includedAutomatically").withStyle(ChatFormatting.BOLD, ChatFormatting.WHITE), VersionedText.literal(""), ""));
+			items.add(
+					GroupSelectionList.Item.header(
+							"",
+							VersionedText.text("automodpack.selection.includedAutomatically")
+									.withStyle(ChatFormatting.BOLD, ChatFormatting.WHITE),
+							VersionedText.literal(""), ""));
 			for (String groupId : included) items.add(includedGroupItem(groupId));
 		}
 		return List.copyOf(items);
@@ -272,7 +328,10 @@ public class GroupSelectionScreen extends VersionedScreen {
 		GroupManifest.Group group = groups.get(groupId);
 		GroupSelection.Explanation explanation = resolution.explanation(groupId);
 		Component title = VersionedText.literal(manifest.displayName(groupId));
-		Component badge = VersionedText.literal(UiFormat.plural(group.files().size(), "automodpack.selection.metrics", UiFormat.formatSize(groupBytes(group))).getString());
+		Component badge = VersionedText.literal(
+				UiFormat.plural(
+						group.files().size(), "automodpack.selection.metrics", UiFormat.formatSize(groupBytes(group)))
+						.getString());
 		Component subtitle = explanation != null && !explanation.relatedGroups().isEmpty()
 				? VersionedText.text("automodpack.selection.dependencyNamed", names(explanation.relatedGroups()))
 				: VersionedText.text("automodpack.selection.required");
@@ -283,21 +342,27 @@ public class GroupSelectionScreen extends VersionedScreen {
 	private GroupSelectionList.Item categoryHeaderItem(String catId, GroupManifest.Category cat) {
 		String actionLabel = "";
 		if (!cat.pick().isExclusive()) {
-			List<String> toggleable = SelectedModpackTarget.bulkToggleTargets(manifest, resolution, catId, effectivePlatform());
+			List<String> toggleable = SelectedModpackTarget
+					.bulkToggleTargets(manifest, resolution, catId, effectivePlatform());
 			if (toggleable.size() >= 2) {
 				boolean allSelected = toggleable.stream().allMatch(resolution.selectedGroups()::contains);
-				actionLabel = VersionedText.str(allSelected ? "automodpack.selection.clearCategory" : "automodpack.selection.selectAll");
+				actionLabel = VersionedText
+						.str(allSelected ? "automodpack.selection.clearCategory" : "automodpack.selection.selectAll");
 			}
 		}
-		MutableComponent title = VersionedText.literal(manifest.categoryDisplayName(catId)).withStyle(ChatFormatting.BOLD, ChatFormatting.WHITE);
+		MutableComponent title = VersionedText.literal(manifest.categoryDisplayName(catId))
+				.withStyle(ChatFormatting.BOLD, ChatFormatting.WHITE);
 		String subtitleText = headerSubtitle(cat);
-		return GroupSelectionList.Item.header(catId, title, subtitleText.isBlank() ? VersionedText.literal("") : VersionedText.literal(subtitleText), actionLabel);
+		return GroupSelectionList.Item.header(
+				catId, title, subtitleText.isBlank() ? VersionedText.literal("") : VersionedText.literal(subtitleText),
+				actionLabel);
 	}
 
 	private static String headerSubtitle(GroupManifest.Category cat) {
-		String pickHint = cat.pick() == CategoryPickMode.EXACTLY_ONE
-				? VersionedText.str("automodpack.selection.pickOne")
-				: cat.pick() == CategoryPickMode.AT_MOST_ONE ? VersionedText.str("automodpack.selection.pickAtMostOne") : "";
+		String pickHint = cat.pick() == CategoryPickMode.EXACTLY_ONE ? VersionedText
+				.str("automodpack.selection.pickOne")
+				: cat.pick() == CategoryPickMode.AT_MOST_ONE ? VersionedText.str("automodpack.selection.pickAtMostOne")
+				: "";
 		if (cat.description().isBlank()) return pickHint;
 		if (pickHint.isBlank()) return cat.description();
 		return pickHint + " · " + cat.description();
@@ -305,10 +370,14 @@ public class GroupSelectionScreen extends VersionedScreen {
 
 	private GroupSelectionList.Item noneRadioItem(String catId, List<String> members) {
 		boolean noneSelected = members.stream().noneMatch(resolution.selectedGroups()::contains);
-		boolean locked = members.stream().anyMatch(id -> resolution.selectedGroups().contains(id) && resolution.requiredGroups().contains(id));
-		return GroupSelectionList.Item.radio("", catId,
-				VersionedText.text("automodpack.selection.noneOption").withStyle(noneSelected ? ChatFormatting.WHITE : ChatFormatting.GRAY), VersionedText.text("automodpack.selection.noneSubtitle"),
-				VersionedText.literal(""), null, noneSelected, !locked, noneSelected ? ACCENT_SELECTED : 0);
+		boolean locked = members.stream()
+				.anyMatch(id -> resolution.selectedGroups().contains(id) && resolution.requiredGroups().contains(id));
+		return GroupSelectionList.Item.radio(
+				"", catId,
+				VersionedText.text("automodpack.selection.noneOption")
+						.withStyle(noneSelected ? ChatFormatting.WHITE : ChatFormatting.GRAY),
+				VersionedText.text("automodpack.selection.noneSubtitle"), VersionedText.literal(""), null, noneSelected,
+				!locked, noneSelected ? ACCENT_SELECTED : 0);
 	}
 
 	private GroupSelectionList.Item groupItem(String groupId, boolean radio) {
@@ -318,21 +387,31 @@ public class GroupSelectionScreen extends VersionedScreen {
 		GroupSelection.Explanation explanation = resolution.explanation(groupId);
 		RowStyle style = rowStyle(groupId, selected, explanation);
 		MutableComponent title = VersionedText.literal(manifest.displayName(groupId)).withStyle(style.color());
-		MutableComponent badge = VersionedText.literal(UiFormat.plural(group.files().size(), "automodpack.selection.metrics", UiFormat.formatSize(groupBytes(group))).getString())
+		MutableComponent badge = VersionedText
+				.literal(
+						UiFormat.plural(
+								group.files().size(), "automodpack.selection.metrics",
+								UiFormat.formatSize(groupBytes(group))).getString())
 				.withStyle(ChatFormatting.GRAY);
 		Component subtitle = cardSubtitle(groupId, group, explanation);
 		Component tooltip = cardTooltip(groupId, group, explanation, subtitle);
 		return radio
-				? GroupSelectionList.Item.radio(groupId, group.category(), title, subtitle, badge, tooltip, selected, canToggle, style.accent())
-				: GroupSelectionList.Item.checkable(groupId, group.category(), title, subtitle, badge, tooltip, selected, canToggle, style.accent());
+				? GroupSelectionList.Item.radio(
+						groupId, group.category(), title, subtitle, badge, tooltip, selected, canToggle, style.accent())
+				: GroupSelectionList.Item.checkable(
+						groupId, group.category(), title, subtitle, badge, tooltip, selected, canToggle,
+						style.accent());
 	}
 
 	private Component cardSubtitle(String groupId, GroupManifest.Group group, GroupSelection.Explanation explanation) {
-		if (explanation != null && explanation.status() == GroupSelection.Status.CONFLICT && !explanation.relatedGroups().isEmpty()) {
-			return VersionedText.text("automodpack.selection.conflictsWith", names(explanation.relatedGroups())).withStyle(ChatFormatting.RED);
+		if (explanation != null && explanation.status() == GroupSelection.Status.CONFLICT
+				&& !explanation.relatedGroups().isEmpty()) {
+			return VersionedText.text("automodpack.selection.conflictsWith", names(explanation.relatedGroups()))
+					.withStyle(ChatFormatting.RED);
 		}
 		if (explanation != null && explanation.status() == GroupSelection.Status.UNAVAILABLE) {
-			return VersionedText.text("automodpack.selection.unavailableOn", platformDisplay(effectivePlatform())).withStyle(ChatFormatting.RED);
+			return VersionedText.text("automodpack.selection.unavailableOn", platformDisplay(effectivePlatform()))
+					.withStyle(ChatFormatting.RED);
 		}
 		if (explanation != null && explanation.status() == GroupSelection.Status.BLOCKED) {
 			String text = explanation.relatedGroups().isEmpty()
@@ -343,20 +422,28 @@ public class GroupSelectionScreen extends VersionedScreen {
 		if (resolution.requiredGroups().contains(groupId)) {
 			return VersionedText.text("automodpack.selection.includedWithCore").withStyle(ChatFormatting.AQUA);
 		}
-		if (resolution.dependencyGroups().contains(groupId) && explanation != null && !explanation.relatedGroups().isEmpty()) {
-			return VersionedText.text("automodpack.selection.dependencyNamed", names(explanation.relatedGroups())).withStyle(ChatFormatting.AQUA);
+		if (resolution.dependencyGroups().contains(groupId) && explanation != null
+				&& !explanation.relatedGroups().isEmpty()) {
+			return VersionedText.text("automodpack.selection.dependencyNamed", names(explanation.relatedGroups()))
+					.withStyle(ChatFormatting.AQUA);
 		}
 		if (!group.description().isBlank()) return VersionedText.literal(group.description());
 		return VersionedText.literal("");
 	}
 
-	private Component cardTooltip(String groupId, GroupManifest.Group group, GroupSelection.Explanation explanation, Component subtitle) {
+	private Component cardTooltip(
+			String groupId,
+			GroupManifest.Group group,
+			GroupSelection.Explanation explanation,
+			Component subtitle) {
 		List<String> lines = new ArrayList<>();
 		if (!group.description().isBlank()) lines.add(group.description());
-		if (!group.requires().isEmpty()) lines.add(VersionedText.str("automodpack.selection.requires", names(group.requires())));
+		if (!group.requires().isEmpty())
+			lines.add(VersionedText.str("automodpack.selection.requires", names(group.requires())));
 		Set<String> conflicts = manifest.conflictsOf(groupId);
 		if (!conflicts.isEmpty()) lines.add(VersionedText.str("automodpack.selection.conflictsWith", names(conflicts)));
-		if (explanation != null && !explanation.relatedGroups().isEmpty() && explanation.reasons().contains(GroupSelection.Reason.DEPENDENCY)) {
+		if (explanation != null && !explanation.relatedGroups().isEmpty()
+				&& explanation.reasons().contains(GroupSelection.Reason.DEPENDENCY)) {
 			lines.add(VersionedText.str("automodpack.selection.dependencyNamed", names(explanation.relatedGroups())));
 		}
 		if (!group.compatiblePlatforms().isEmpty()) {
@@ -364,15 +451,17 @@ public class GroupSelectionScreen extends VersionedScreen {
 			lines.add(VersionedText.str("automodpack.selection.onlyFor", String.join(", ", platforms)));
 		}
 		if (explanation != null && explanation.status() == GroupSelection.Status.BLOCKED) {
-			lines.add(explanation.relatedGroups().isEmpty()
-					? VersionedText.str("automodpack.selection.status.dependencyUnavailable")
-					: VersionedText.str("automodpack.selection.blockedBy", names(explanation.relatedGroups())));
+			lines.add(
+					explanation.relatedGroups().isEmpty()
+							? VersionedText.str("automodpack.selection.status.dependencyUnavailable")
+							: VersionedText.str("automodpack.selection.blockedBy", names(explanation.relatedGroups())));
 		} else if (!group.supports(effectivePlatform())) {
 			lines.add(VersionedText.str("automodpack.selection.unavailableOn", platformDisplay(effectivePlatform())));
 		}
 		if (lines.isEmpty()) return null;
 		String subtitleText = subtitle == null ? "" : subtitle.getString();
-		if (lines.size() == 1 && lines.get(0).equals(subtitleText) && this.font.width(subtitleText) <= GroupSelectionList.cardTextWidth(panelWidth(PANEL_WIDTH))) {
+		if (lines.size() == 1 && lines.get(0).equals(subtitleText)
+				&& this.font.width(subtitleText) <= GroupSelectionList.cardTextWidth(panelWidth(PANEL_WIDTH))) {
 			return null;
 		}
 		return VersionedText.literal(String.join("\n", lines)).withStyle(ChatFormatting.GRAY);
@@ -383,19 +472,25 @@ public class GroupSelectionScreen extends VersionedScreen {
 	private RowStyle rowStyle(String groupId, boolean selected, GroupSelection.Explanation explanation) {
 		if (isUnavailableOrConflicting(explanation)) return new RowStyle(ChatFormatting.RED, ACCENT_ERROR);
 		if (!selected) return new RowStyle(ChatFormatting.WHITE, 0);
-		return draft.enabled().contains(groupId) ? new RowStyle(ChatFormatting.GREEN, ACCENT_SELECTED) : new RowStyle(ChatFormatting.AQUA, ACCENT_DEFAULT);
+		return draft.enabled().contains(groupId) ? new RowStyle(ChatFormatting.GREEN, ACCENT_SELECTED)
+				: new RowStyle(ChatFormatting.AQUA, ACCENT_DEFAULT);
 	}
 
 	private static boolean isUnavailableOrConflicting(GroupSelection.Explanation explanation) {
-		return explanation != null && (explanation.status() == GroupSelection.Status.UNAVAILABLE || explanation.status() == GroupSelection.Status.BLOCKED
-				|| explanation.status() == GroupSelection.Status.CONFLICT || explanation.reasons().contains(GroupSelection.Reason.EXPLICIT_ENABLE_UNAVAILABLE));
+		return explanation != null && (explanation.status() == GroupSelection.Status.UNAVAILABLE
+				|| explanation.status() == GroupSelection.Status.BLOCKED
+				|| explanation.status() == GroupSelection.Status.CONFLICT
+				|| explanation.reasons().contains(GroupSelection.Reason.EXPLICIT_ENABLE_UNAVAILABLE));
 	}
 
 	private void onListToggle(GroupSelectionList.Item item) {
 		if (item.kind() == GroupSelectionList.Kind.HEADER) {
-			List<String> toggleable = SelectedModpackTarget.bulkToggleTargets(manifest, resolution, item.categoryId(), effectivePlatform());
+			List<String> toggleable = SelectedModpackTarget
+					.bulkToggleTargets(manifest, resolution, item.categoryId(), effectivePlatform());
 			boolean allSelected = toggleable.stream().allMatch(resolution.selectedGroups()::contains);
-			applyUpdate(SelectedModpackTarget.setCategoryAll(manifest, draft, item.categoryId(), !allSelected, effectivePlatform()));
+			applyUpdate(
+					SelectedModpackTarget
+							.setCategoryAll(manifest, draft, item.categoryId(), !allSelected, effectivePlatform()));
 			return;
 		}
 		if (item.kind() == GroupSelectionList.Kind.RADIO_GROUP) {
@@ -405,7 +500,9 @@ public class GroupSelectionScreen extends VersionedScreen {
 				return;
 			}
 			String chosen = item.id().isEmpty() ? null : item.id();
-			applyUpdate(SelectedModpackTarget.pickInCategory(manifest, draft, item.categoryId(), chosen, effectivePlatform()));
+			applyUpdate(
+					SelectedModpackTarget
+							.pickInCategory(manifest, draft, item.categoryId(), chosen, effectivePlatform()));
 			return;
 		}
 		applyUpdate(SelectedModpackTarget.toggleGroup(manifest, draft, item.id(), effectivePlatform()));
@@ -413,7 +510,8 @@ public class GroupSelectionScreen extends VersionedScreen {
 
 	/** An ask for a group that is not selected here: its platform or a blocked dependency keeps it from installing, so the click can only forget it. */
 	private boolean carriesUninstalledAsk(String groupId) {
-		return !groupId.isEmpty() && draft.enabled().contains(groupId) && !resolution.selectedGroups().contains(groupId);
+		return !groupId.isEmpty() && draft.enabled().contains(groupId)
+				&& !resolution.selectedGroups().contains(groupId);
 	}
 
 	private void applyUpdate(SelectedModpackTarget.SelectionUpdate update) {
@@ -425,8 +523,10 @@ public class GroupSelectionScreen extends VersionedScreen {
 		this.draft = update.intent();
 		useSelection(update.resolution());
 		this.resolutionError = "";
-		String noticeKey = update.turnedOffByConflict() ? "automodpack.selection.conflictTurnedOff" : "automodpack.selection.cascadeTurnedOff";
-		this.notice = update.turnedOff().isEmpty() ? "" : UiFormat.plural(update.turnedOff().size(), noticeKey, names(update.turnedOff())).getString();
+		String noticeKey = update.turnedOffByConflict() ? "automodpack.selection.conflictTurnedOff"
+				: "automodpack.selection.cascadeTurnedOff";
+		this.notice = update.turnedOff().isEmpty() ? ""
+				: UiFormat.plural(update.turnedOff().size(), noticeKey, names(update.turnedOff())).getString();
 		rebuild();
 	}
 
@@ -451,8 +551,11 @@ public class GroupSelectionScreen extends VersionedScreen {
 
 	private void inspect(String groupId) {
 		if (!groups.containsKey(groupId)) return;
-		ScreenImpl.setScreen(new ChangeBrowserScreen(this, VersionedText.literal(manifest.displayName(groupId)),
-				VersionedText.text("automodpack.browser.groupDescription"), ChangeSet.catalogue(manifest), PackWorkspace.groupNames(manifest), null, List.of(), 0, groupId));
+		ScreenImpl.setScreen(
+				new ChangeBrowserScreen(
+						this, VersionedText.literal(manifest.displayName(groupId)),
+						VersionedText.text("automodpack.browser.groupDescription"), ChangeSet.catalogue(manifest),
+						PackWorkspace.groupNames(manifest), null, List.of(), 0, groupId));
 	}
 
 	@Override
@@ -465,9 +568,12 @@ public class GroupSelectionScreen extends VersionedScreen {
 		if (group == null || !group.selection().choosable()) return false;
 		if (resolution.requiredGroups().contains(groupId)) return false;
 		GroupManifest.Category cat = manifest.categoryOf(groupId);
-		if (cat != null && cat.pick() == CategoryPickMode.EXACTLY_ONE && resolution.selectedGroups().contains(groupId)) return false;
+		if (cat != null && cat.pick() == CategoryPickMode.EXACTLY_ONE && resolution.selectedGroups().contains(groupId))
+			return false;
 		GroupSelection.Explanation explanation = resolution.explanation(groupId);
-		if (explanation != null && explanation.status() == GroupSelection.Status.BLOCKED && !resolution.selectedGroups().contains(groupId) && !draft.enabled().contains(groupId)) return false;
+		if (explanation != null && explanation.status() == GroupSelection.Status.BLOCKED
+				&& !resolution.selectedGroups().contains(groupId) && !draft.enabled().contains(groupId))
+			return false;
 		return group.supports(effectivePlatform()) || draft.enabled().contains(groupId);
 	}
 
@@ -528,7 +634,8 @@ public class GroupSelectionScreen extends VersionedScreen {
 
 	private boolean canSave() {
 		boolean platformChanged = !Objects.equals(ClientPlatform.effective(initialSelection), effectivePlatform());
-		return !submitting && resolutionError.isEmpty() && (session.allowSubmitUnchanged() || !initialSelection.equals(draft) || platformChanged);
+		return !submitting && resolutionError.isEmpty()
+				&& (session.allowSubmitUnchanged() || !initialSelection.equals(draft) || platformChanged);
 	}
 
 	private static long groupBytes(GroupManifest.Group group) {
@@ -539,7 +646,10 @@ public class GroupSelectionScreen extends VersionedScreen {
 
 	private String names(Iterable<String> ids) {
 		List<String> list = new ArrayList<>();
-		for (String id : ids) list.add(groups.containsKey(id) ? manifest.displayName(id) : VersionedText.str("automodpack.browser.unknownGroup"));
+		for (String id : ids)
+			list.add(
+					groups.containsKey(id) ? manifest.displayName(id)
+							: VersionedText.str("automodpack.browser.unknownGroup"));
 		return list.isEmpty() ? VersionedText.str("automodpack.ui.none") : String.join(", ", list);
 	}
 
@@ -561,7 +671,8 @@ public class GroupSelectionScreen extends VersionedScreen {
 			}
 		}
 		String counts = optionalTotal > 0
-				? VersionedText.str("automodpack.selection.countsWithOptional", coreCount, optionalSelected, optionalTotal)
+				? VersionedText
+						.str("automodpack.selection.countsWithOptional", coreCount, optionalSelected, optionalTotal)
 				: VersionedText.str("automodpack.selection.countsCoreOnly", coreCount);
 		String size = UiFormat.formatSize(summary == null ? 0 : summary.byteCount());
 		if (!manifest.hasDeclaredPlatforms()) return VersionedText.str("automodpack.selection.summary", counts, size);
@@ -581,26 +692,39 @@ public class GroupSelectionScreen extends VersionedScreen {
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		MutableComponent header = modpackName.isBlank() ? VersionedText.text("automodpack.selection.title") : VersionedText.literal(modpackName);
-		drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, header.getString(), this.width - 20)).withStyle(ChatFormatting.BOLD), this.width / 2, 11,
-				TextColors.WHITE);
+		MutableComponent header = modpackName.isBlank() ? VersionedText.text("automodpack.selection.title")
+				: VersionedText.literal(modpackName);
+		drawCenteredTextWithShadow(
+				matrices, this.font,
+				VersionedText.literal(truncateToWidth(this.font, header.getString(), this.width - 20))
+						.withStyle(ChatFormatting.BOLD),
+				this.width / 2, 11, TextColors.WHITE);
 		MutableComponent description = VersionedText.text("automodpack.selection.description");
 		int railLeft = panelLeft(PANEL_WIDTH);
 		int railWidth = panelWidth(PANEL_WIDTH);
 		int railY = 22;
 		if (!origin.isBlank()) {
-			drawTextWithShadow(matrices, this.font, VersionedText.text("automodpack.packDetails.server", origin).withStyle(ChatFormatting.GRAY), railLeft, railY, TextColors.WHITE);
+			drawTextWithShadow(
+					matrices, this.font,
+					VersionedText.text("automodpack.packDetails.server", origin).withStyle(ChatFormatting.GRAY),
+					railLeft, railY, TextColors.WHITE);
 			railY += 11;
 		}
 		int dropdownReserve = platformDropdown != null ? platformDropdown.getWidth() + 8 : 0;
 		List<String> descriptionLines = wrappedDescription(railWidth - dropdownReserve, description.getString());
 		int maxDescriptionLines = Math.max(1, (44 - railY) / 11);
-		if (descriptionLines.size() > maxDescriptionLines) descriptionLines = descriptionLines.subList(0, maxDescriptionLines);
+		if (descriptionLines.size() > maxDescriptionLines)
+			descriptionLines = descriptionLines.subList(0, maxDescriptionLines);
 		for (int index = 0; index < descriptionLines.size(); index++)
-			drawTextWithShadow(matrices, this.font, VersionedText.literal(descriptionLines.get(index)).withStyle(ChatFormatting.GRAY), railLeft, railY + index * 11, TextColors.WHITE);
+			drawTextWithShadow(
+					matrices, this.font,
+					VersionedText.literal(descriptionLines.get(index)).withStyle(ChatFormatting.GRAY), railLeft,
+					railY + index * 11, TextColors.WHITE);
 
-		drawTextWithShadow(matrices, this.font,
-				VersionedText.literal(summaryText()).withStyle(override() == null ? ChatFormatting.GRAY : ChatFormatting.YELLOW),
+		drawTextWithShadow(
+				matrices, this.font,
+				VersionedText.literal(summaryText())
+						.withStyle(override() == null ? ChatFormatting.GRAY : ChatFormatting.YELLOW),
 				railLeft, 44, TextColors.WHITE);
 
 		if (!resolutionError.isEmpty()) {
@@ -610,10 +734,9 @@ public class GroupSelectionScreen extends VersionedScreen {
 		} else {
 			SourceAvailability availability = session.sourceAvailability();
 			if (availability != null && availability.totalFiles() > 0) {
-				String sourceStatus = VersionedText.str(availability.cancelled()
-						? "automodpack.selection.sourcesCancelled"
-						: !availability.complete()
-								? "automodpack.selection.sourcesResolving"
+				String sourceStatus = VersionedText.str(
+						availability.cancelled() ? "automodpack.selection.sourcesCancelled"
+								: !availability.complete() ? "automodpack.selection.sourcesResolving"
 								: "automodpack.selection.sourcesResolved",
 						availability.resolvedFiles(), availability.totalFiles());
 				drawWrappedStatus(matrices, VersionedText.literal(sourceStatus).withStyle(ChatFormatting.GRAY));
@@ -625,7 +748,9 @@ public class GroupSelectionScreen extends VersionedScreen {
 		List<String> lines = wrapToWidth(this.font, text.getString(), panelWidth(PANEL_WIDTH), 2);
 		int firstY = lines.size() > 1 ? 55 : 60;
 		for (String line : lines) {
-			drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(line).withStyle(text.getStyle()), this.width / 2, firstY, TextColors.WHITE);
+			drawCenteredTextWithShadow(
+					matrices, this.font, VersionedText.literal(line).withStyle(text.getStyle()), this.width / 2, firstY,
+					TextColors.WHITE);
 			firstY += 11;
 		}
 	}

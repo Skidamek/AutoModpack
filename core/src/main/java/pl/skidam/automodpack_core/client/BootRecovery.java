@@ -56,7 +56,9 @@ public final class BootRecovery {
 
 	public BootDecision recover() throws IOException {
 		long startTime = System.currentTimeMillis();
-		ClientConfigJsons.ClientConfigFieldsV3 config = TomlConfigs.readOrCreate(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class, ClientConfigJsons.ClientConfigFieldsV3::new);
+		ClientConfigJsons.ClientConfigFieldsV3 config = TomlConfigs.readOrCreate(
+				storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class,
+				ClientConfigJsons.ClientConfigFieldsV3::new);
 		if (config == null) throw new RuntimeException("Failed to load config!");
 		storage.clientConfig().adopt(config);
 		LOGGER.info("Loaded config! took {}ms", System.currentTimeMillis() - startTime);
@@ -76,7 +78,8 @@ public final class BootRecovery {
 	 * cannot load this boot. Retire the pointer as evidence and continue without the modpack; joining the server again
 	 * reinstalls it, and the planner repairs the stale instance files as drifted live state.
 	 */
-	static void forgetUnresolvableModpack(ClientStorage storage, MissingGenerationContentException e) throws IOException {
+	static void forgetUnresolvableModpack(ClientStorage storage, MissingGenerationContentException e)
+			throws IOException {
 		DurableFiles.setAside(storage.stateFile(), "Client active state", e);
 		LOGGER.warn(
 				"The installed modpack's records are missing from the shared data root: it was deleted, moved, or the drive is not mounted. Starting without the modpack; join the server again to reinstall it. The old pointer was saved aside next to the state file as evidence.",
@@ -92,7 +95,9 @@ public final class BootRecovery {
 		try {
 			ProjectionAvailability.finishPendingSwap(storage.gameDirectory());
 		} catch (IOException | RuntimeException e) {
-			PreloadErrors.error(LOGGER, "The projection swap could not be finished; this boot runs without the modpack projection", e);
+			PreloadErrors.error(
+					LOGGER, "The projection swap could not be finished; this boot runs without the modpack projection",
+					e);
 		}
 	}
 
@@ -117,12 +122,16 @@ public final class BootRecovery {
 		}
 		UpdateTransaction transaction = pending.transaction();
 
-		LOGGER.info("Recovering pending update transaction {} (purpose {}, phase {})", transaction.transactionId, transaction.purpose, pending.phase());
+		LOGGER.info(
+				"Recovering pending update transaction {} (purpose {}, phase {})", transaction.transactionId,
+				transaction.purpose, pending.phase());
 
 		UpdateCommit commits = new UpdateCommit(storage);
 		Settled settled;
 		try {
-			settled = settlePending(commits.run(new UpdateCommit.Recover(failure -> rebuildPending(failure.transaction()))), transaction, commits);
+			settled = settlePending(
+					commits.run(new UpdateCommit.Recover(failure -> rebuildPending(failure.transaction()))),
+					transaction, commits);
 		} catch (UpdateDeferredException e) {
 			// The deferred restart owns this transaction now: ReLauncher exits the process in every preload path, so
 			// reaching this arm means that contract broke. Rethrow rather than let the quarantine below undo a
@@ -133,7 +142,10 @@ public final class BootRecovery {
 			if (failed != null && failed.started()) {
 				// Only a finished apply untangles a started one: it stays owed, every boot rolls it forward again without a
 				// restart, and the next sync plans on top of it, which also retires a journal no replay can ever finish.
-				PreloadErrors.error(LOGGER, "The pending update {} failed part-way and stays owed; booting what is installed until a replay or the next sync finishes it", failed.transaction().transactionId, e);
+				PreloadErrors.error(
+						LOGGER,
+						"The pending update {} failed part-way and stays owed; booting what is installed until a replay or the next sync finishes it",
+						failed.transaction().transactionId, e);
 				nameUnscannedChanges(commits);
 				return;
 			}
@@ -154,7 +166,8 @@ public final class BootRecovery {
 			return switch (pending.purpose) {
 				case MODPACK_UPDATE -> rebuildUpdate(pending);
 				case MODPACK_REMOVAL, MODPACK_DEACTIVATION -> rebuildRemoval(pending);
-				case TIMELINE_RESTORE -> UpdateCommit.Built.of(StateHistory.buildRestoreTransaction(storage, pending.restoreSeq));
+				case TIMELINE_RESTORE ->
+					UpdateCommit.Built.of(StateHistory.buildRestoreTransaction(storage, pending.restoreSeq));
 				case REPAIR -> UpdateCommit.Built.of(pending);
 			};
 		} catch (UpdateReplanRequiredException e) {
@@ -167,42 +180,59 @@ public final class BootRecovery {
 	private UpdateCommit.Built rebuildUpdate(UpdateTransaction pending) throws Exception {
 		SelectedModpackTarget target = targetFor(pending);
 		ApplyPlan plans = new ApplyPlan(storage, modpackLoader, Environment.current().loader(), null);
-		ApplyPlan.PreparedPlan rebuilt = plans.observe(target, ExistingMods.NONE, false, false, PrismMeta::isVersionResolvable);
-		if (!pending.plan().sameOutcome(rebuilt.plan())) throw new UpdateReplanRequiredException(null, "Mutable inputs changed the pending update outcome; a new review is required");
+		ApplyPlan.PreparedPlan rebuilt = plans
+				.observe(target, ExistingMods.NONE, false, false, PrismMeta::isVersionResolvable);
+		if (!pending.plan().sameOutcome(rebuilt.plan()))
+			throw new UpdateReplanRequiredException(
+					null, "Mutable inputs changed the pending update outcome; a new review is required");
 		plans.preparePlanObjects(rebuilt.plan(), target.flatTarget());
 		// The rebuilt transaction must keep the pending one's state-history story, or a resumed rollback lands mislabeled.
-		UpdateTransaction transaction = UpdateTransaction.create(rebuilt.plan(), target, rebuilt.overlayDigest(), rebuilt.plannedAgainst());
+		UpdateTransaction transaction = UpdateTransaction
+				.create(rebuilt.plan(), target, rebuilt.overlayDigest(), rebuilt.plannedAgainst());
 		transaction.stateKind = pending.stateKind;
 		return new UpdateCommit.Built(transaction, target);
 	}
 
 	private UpdateCommit.Built rebuildRemoval(UpdateTransaction pending) throws Exception {
-		ApplyPlan.Removal preparation = new ApplyPlan(storage, modpackLoader, Environment.current().loader(), null).prepareRemoval();
-		if (!pending.plan().sameOutcome(preparation.plan())) throw new UpdateReplanRequiredException(null, "Mutable inputs changed the pending removal outcome; a new review is required");
+		ApplyPlan.Removal preparation = new ApplyPlan(storage, modpackLoader, Environment.current().loader(), null)
+				.prepareRemoval();
+		if (!pending.plan().sameOutcome(preparation.plan()))
+			throw new UpdateReplanRequiredException(
+					null, "Mutable inputs changed the pending removal outcome; a new review is required");
 		boolean remove = pending.purpose == UpdateTransaction.Purpose.MODPACK_REMOVAL;
-		return UpdateCommit.Built.of(ApplyPlan.transactionOf(preparation, remove, storage.overlayDigest(preparation.installed().modpackId)));
+		return UpdateCommit.Built.of(
+				ApplyPlan.transactionOf(preparation, remove, storage.overlayDigest(preparation.installed().modpackId)));
 	}
 
 	private SelectedModpackTarget targetFor(UpdateTransaction pending) throws IOException {
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
 		PackDocument pendingDocument = generations.document(pending);
-		PackDocument newest = ModpackId.isValid(pending.plan().modpackId()) ? generations.newestDocument(pending.plan().modpackId()) : null;
-		PackDocument record = pendingDocument == null
-				? newest
-				: newest == null ? pendingDocument : Comparator.comparing(PackDocument::createdAt).thenComparing(PackDocument::contentToken).compare(pendingDocument, newest) >= 0 ? pendingDocument : newest;
+		PackDocument newest = ModpackId.isValid(pending.plan().modpackId())
+				? generations.newestDocument(pending.plan().modpackId())
+				: null;
+		PackDocument record = pendingDocument == null ? newest
+				: newest == null ? pendingDocument
+				: Comparator.comparing(PackDocument::createdAt)
+						.thenComparing(PackDocument::contentToken)
+						.compare(pendingDocument, newest) >= 0 ? pendingDocument
+				: newest;
 		SelectionIntent desired = storage.selections().get(record.manifest().modpackId()).orElse(null);
 		SelectionIntent applied = generations.appliedSelection(record.manifest().modpackId()).orElse(null);
-		ClientPlatform effective = desired != null && desired.platform() != null ? desired.platform() : pending.platform();
-		if (record.manifest().modpackId().equals(pending.plan().modpackId()) && Objects.equals(desired, pending.targetIntent()) && Objects.equals(effective, pending.platform()))
+		ClientPlatform effective = desired != null && desired.platform() != null ? desired.platform()
+				: pending.platform();
+		if (record.manifest().modpackId().equals(pending.plan().modpackId())
+				&& Objects.equals(desired, pending.targetIntent()) && Objects.equals(effective, pending.platform()))
 			return SelectedModpackTarget.resolve(record, pending.targetIntent(), applied, pending.platform());
 		return SelectedModpackTarget.resolve(record, desired, applied, effective);
 	}
 
 	/** Retries a blocked replay until it settles; null when the boot goes on as installed. */
-	private Settled settlePending(UpdateCommit.Outcome outcome, UpdateTransaction original, UpdateCommit commits) throws IOException {
+	private Settled settlePending(UpdateCommit.Outcome outcome, UpdateTransaction original, UpdateCommit commits)
+			throws IOException {
 		if (outcome.settled()) return new Settled(outcome, original);
 		UpdateTransaction deferred = outcome instanceof UpdateCommit.Blocked blocked ? blocked.transaction() : original;
-		UpdateRecovery.RecoveryAttempt attempt = UpdateRecovery.blockedRecovery(storage, deferred, outcome, () -> commits.run(new UpdateCommit.Recover(null)));
+		UpdateRecovery.RecoveryAttempt attempt = UpdateRecovery
+				.blockedRecovery(storage, deferred, outcome, () -> commits.run(new UpdateCommit.Recover(null)));
 		if (attempt.bootAsIs()) {
 			bootAsIs = true;
 			nameUnscannedChanges(commits);
@@ -210,7 +240,8 @@ public final class BootRecovery {
 		}
 		if (!attempt.outcome().settled() && attempt.outcome() instanceof UpdateCommit.Blocked blocked) {
 			new ReLauncher(UpdateType.UPDATE, null, PreloadText.deferred(blocked.held())).restart(true);
-			throw new UpdateDeferredException(attempt.deferred().transactionId, blocked.blockedPath(), blocked.message());
+			throw new UpdateDeferredException(
+					attempt.deferred().transactionId, blocked.blockedPath(), blocked.message());
 		}
 		return new Settled(attempt.outcome(), attempt.deferred());
 	}
@@ -220,8 +251,12 @@ public final class BootRecovery {
 		UpdateTransaction deferred = settled.transaction();
 		UpdateRecovery.clearDeferredGuard(storage);
 		if (deferred.purpose == UpdateTransaction.Purpose.MODPACK_UPDATE) {
-			storage.clientConfig().adopt(TomlConfigs.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
-					.orElseThrow(() -> new ConfigTools.ConfigException("Recovered client config is missing")));
+			storage.clientConfig()
+					.adopt(
+							TomlConfigs.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
+									.orElseThrow(
+											() -> new ConfigTools.ConfigException(
+													"Recovered client config is missing")));
 		}
 		LOGGER.info("Recovered update transaction {}", deferred.transactionId);
 		// The journal is retired, so this relaunch into what the loader should have scanned cannot repeat.
@@ -237,6 +272,8 @@ public final class BootRecovery {
 	 */
 	private static void nameUnscannedChanges(UpdateCommit commits) {
 		if (!commits.scannedChanges().isEmpty())
-			LOGGER.warn("This session runs on what the loader scanned before the replay changed it; the next launch loads: {}", String.join(", ", commits.scannedChanges()));
+			LOGGER.warn(
+					"This session runs on what the loader scanned before the replay changed it; the next launch loads: {}",
+					String.join(", ", commits.scannedChanges()));
 	}
 }

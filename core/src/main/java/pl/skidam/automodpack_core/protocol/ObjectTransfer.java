@@ -61,7 +61,8 @@ final class ObjectTransfer {
 	private final boolean openEnded;
 	private final int submittedEpoch;
 
-	ObjectTransfer(byte[] sha1Hex, Path directory, long fileSize, IntConsumer progress, LanePool lanes, IntSupplier epoch, DownloadClient client) throws IOException {
+	ObjectTransfer(byte[] sha1Hex, Path directory, long fileSize, IntConsumer progress, LanePool lanes,
+			IntSupplier epoch, DownloadClient client) throws IOException {
 		this.sha1Hex = sha1Hex;
 		this.directory = directory;
 		this.fileSize = fileSize;
@@ -108,7 +109,8 @@ final class ObjectTransfer {
 				pendingItems++;
 				take = new Take(range[0], range[1], Math.floorMod(client.nextLane.getAndIncrement(), LANES), 1, 0);
 			}
-			LOGGER.debug("[download] lane {} takes bytes {}..{} of {}", take.lane(), take.start(), take.end(), objectName());
+			LOGGER.debug(
+					"[download] lane {} takes bytes {}..{} of {}", take.lane(), take.start(), take.end(), objectName());
 			submitTake(take, new AtomicLong());
 		}
 	}
@@ -121,8 +123,10 @@ final class ObjectTransfer {
 		long objectBytes = take.end() >= 0 ? take.end() - take.start() + 1 : fileSize - take.start();
 		long budgetNanos = takeBudgetNanos(objectBytes);
 		RateFuse trickleFuse = new RateFuse(TAKE_RATE_FLOOR_BYTES_PER_SECOND, budgetNanos, 1, System::nanoTime, () -> {
-			LOGGER.warn("Take of {} on {} drained {} under the {} B/s floor across its {} s budget; fusing the lane and letting the retry ladder recover it",
-					objectName(), client.endpointHost, ByteFormat.formatSize(objectBytes), TAKE_RATE_FLOOR_BYTES_PER_SECOND, budgetNanos / 1_000_000_000L);
+			LOGGER.warn(
+					"Take of {} on {} drained {} under the {} B/s floor across its {} s budget; fusing the lane and letting the retry ladder recover it",
+					objectName(), client.endpointHost, ByteFormat.formatSize(objectBytes),
+					TAKE_RATE_FLOOR_BYTES_PER_SECOND, budgetNanos / 1_000_000_000L);
 			Connection fusedLane = lane.get();
 			if (fusedLane != null) DownloadClient.NET_EXECUTOR.execute(() -> closeQuietly(fusedLane));
 		});
@@ -138,8 +142,11 @@ final class ObjectTransfer {
 			// Every tile lands at its absolute offset in the object's one data file, so nothing has to be stitched later.
 			result = lanes.withSlot(take.lane(), debit, connection -> {
 				lane.set(connection);
-				return connection.sendDownloadFile(sha1Hex,
-						ObjectTake.rangedSlice(PartialResume.dataFile(directory), chunkCallback, take.start(), take.end(), fileSize, take.start()));
+				return connection.sendDownloadFile(
+						sha1Hex,
+						ObjectTake.rangedSlice(
+								PartialResume.dataFile(directory), chunkCallback, take.start(), take.end(), fileSize,
+								take.start()));
 			}, submittedEpoch);
 		} catch (Throwable submitFailure) {
 			onTakeSettled(take, takeBytes, submitFailure);
@@ -153,10 +160,14 @@ final class ObjectTransfer {
 		// An open-ended take replays from zero, a range-ignored host cannot be resumed at all, and a stale range is about to
 		// be dropped: only a bounded take of a live partial leaves bytes worth resuming behind.
 		if (take.end() < 0 || takeError instanceof RangeIgnoredException) return;
-		if (takeError instanceof HttpStatusException status && status.verdict() == HttpStatusException.Verdict.STALE_RANGE) return;
+		if (takeError instanceof HttpStatusException status
+				&& status.verdict() == HttpStatusException.Verdict.STALE_RANGE)
+			return;
 		try {
 			long sliceStart = PartialResume.sliceStart(take.start());
-			PartialResume.noteProgress(directory, sliceStart, fileSize, take.start() - sliceStart + Math.max(0, takeBytes.get() - take.progressBase()));
+			PartialResume.noteProgress(
+					directory, sliceStart, fileSize,
+					take.start() - sliceStart + Math.max(0, takeBytes.get() - take.progressBase()));
 		} catch (IOException ignored) {
 			// A frontier we could not record only costs one tile of re-download; the take's own verdict stands.
 		}
@@ -164,20 +175,25 @@ final class ObjectTransfer {
 
 	/** The provider's Retry-After, else a jittered 1-2 s default so a stampede does not retry in lockstep. */
 	static long retryDelayMillis(Throwable takeError) {
-		if (!(takeError instanceof HttpStatusException status) || status.verdict() != HttpStatusException.Verdict.THROTTLED) return 0;
+		if (!(takeError instanceof HttpStatusException status)
+				|| status.verdict() != HttpStatusException.Verdict.THROTTLED)
+			return 0;
 		if (status.retryAfterMillis() > 0) return status.retryAfterMillis();
 		return 1000 + ThreadLocalRandom.current().nextLong(1000);
 	}
 
 	static boolean permanent(Throwable takeError) {
 		if (takeError instanceof HttpStatusException status) return status.verdict().finalForSource();
-		return takeError instanceof LocalStorageException || takeError instanceof RangeIgnoredException || takeError instanceof CertificateRejectedException || takeError instanceof ObjectSizeMismatchException;
+		return takeError instanceof LocalStorageException || takeError instanceof RangeIgnoredException
+				|| takeError instanceof CertificateRejectedException
+				|| takeError instanceof ObjectSizeMismatchException;
 	}
 
 	/** A 4 MiB slice gets ~1024 s at the 4 KiB/s floor, never below the 90 s stall window. */
 	static long takeBudgetNanos(long sliceBytes) {
 		if (sliceBytes > Long.MAX_VALUE / 1_000_000_000L) return Long.MAX_VALUE; // the honest budget for a >8.6 GiB slice saturates instead of overflowing negative
-		return Math.max(TRANSFER_WRITE_STALL_TIMEOUT.toNanos(), sliceBytes * 1_000_000_000L / TAKE_RATE_FLOOR_BYTES_PER_SECOND);
+		return Math.max(
+				TRANSFER_WRITE_STALL_TIMEOUT.toNanos(), sliceBytes * 1_000_000_000L / TAKE_RATE_FLOOR_BYTES_PER_SECOND);
 	}
 
 	/** Halves the bound on a wire failure, never below one take per lane. */
@@ -200,7 +216,8 @@ final class ObjectTransfer {
 		}
 		if (takeError instanceof RangeIgnoredException) client.markRangeIgnoredHost();
 		// Pack-hygiene verdicts and the player's no are final; a lost lane or timeout is worth another attempt.
-		boolean retried = takeError != null && !permanent(takeError) && take.attempt() < MAX_TAKE_ATTEMPTS && submittedEpoch == epoch.getAsInt();
+		boolean retried = takeError != null && !permanent(takeError) && take.attempt() < MAX_TAKE_ATTEMPTS
+				&& submittedEpoch == epoch.getAsInt();
 		if (retried) {
 			client.takeRetries.incrementAndGet();
 			synchronized (lock) {
@@ -230,12 +247,17 @@ final class ObjectTransfer {
 					long present = PartialResume.present(directory, sliceStart, fileSize);
 					Take next = present >= expected
 							? new Take(take.end() + 1, take.end(), take.lane(), take.attempt() + 1, takeBytes.get())
-							: new Take(sliceStart + present, sliceStart + expected - 1, keepLane ? take.lane() : Math.floorMod(client.nextLane.getAndIncrement(), LANES), take.attempt() + 1, takeBytes.get());
+							: new Take(
+									sliceStart + present, sliceStart + expected - 1,
+									keepLane ? take.lane() : Math.floorMod(client.nextLane.getAndIncrement(), LANES),
+									take.attempt() + 1, takeBytes.get());
 					if (next.start() > next.end()) onTakeSettled(take, takeBytes, null);
 					else submitTake(next, takeBytes);
 				} catch (IOException e) {
 					// Preparing the retry failed; another immediate retry would recurse on the same broken state forever.
-					onTakeSettled(take, takeBytes, new LocalStorageException("Failed to prepare the retry for " + objectName(), e));
+					onTakeSettled(
+							take, takeBytes,
+							new LocalStorageException("Failed to prepare the retry for " + objectName(), e));
 				}
 			};
 			if (delayMillis > 0) RETRY_SCHEDULER.schedule(retry, delayMillis, TimeUnit.MILLISECONDS);
@@ -275,13 +297,17 @@ final class ObjectTransfer {
 			long counted = Math.min(bytes, Math.max(0, takeBytes.get() - take.progressBase()));
 			if (counted > 0) reportProgress(counted);
 		};
-		lanes.withSlot(0, WIRE_CHUNK_BYTES, connection -> connection.sendDownloadFile(sha1Hex, ObjectTake.openEnded(writer, chunkCallback, 0, fileSize)), submittedEpoch).whenComplete((path, takeError) -> {
-			try {
-				writer.close();
-			} catch (IOException ignored) {
-			}
-			onTakeSettled(take, takeBytes, takeError);
-		});
+		lanes.withSlot(
+				0, WIRE_CHUNK_BYTES,
+				connection -> connection
+						.sendDownloadFile(sha1Hex, ObjectTake.openEnded(writer, chunkCallback, 0, fileSize)),
+				submittedEpoch).whenComplete((path, takeError) -> {
+					try {
+						writer.close();
+					} catch (IOException ignored) {
+					}
+					onTakeSettled(take, takeBytes, takeError);
+				});
 	}
 
 	/** Reports a progress delta, but never more than the object still owes: a retry may replay bytes already counted. */
@@ -301,7 +327,8 @@ final class ObjectTransfer {
 	private void finish(Throwable failure) {
 		if (failure == null) {
 			try {
-				if (!PartialResume.complete(directory, fileSize)) failure = new IOException("Incomplete slices for " + objectName());
+				if (!PartialResume.complete(directory, fileSize))
+					failure = new IOException("Incomplete slices for " + objectName());
 			} catch (IOException e) {
 				failure = e;
 			}

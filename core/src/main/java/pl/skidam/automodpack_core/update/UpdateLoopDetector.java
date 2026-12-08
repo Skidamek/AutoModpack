@@ -30,15 +30,19 @@ public final class UpdateLoopDetector {
 	private final int maxAllowedRestarts;
 	private final Duration window;
 	public static UpdateLoopDetector forRestart(ClientStorage storage) {
-		return new UpdateLoopDetector(storage.stateFiles(), Slot.RESTART, System::currentTimeMillis, MAX_ALLOWED_RESTARTS, RESTART_WINDOW);
+		return new UpdateLoopDetector(
+				storage.stateFiles(), Slot.RESTART, System::currentTimeMillis, MAX_ALLOWED_RESTARTS, RESTART_WINDOW);
 	}
 
 	public static UpdateLoopDetector forStuckTransaction(ClientStorage storage, int maxAllowedRestarts) {
-		return new UpdateLoopDetector(storage.stateFiles(), Slot.STUCK_TRANSACTION, System::currentTimeMillis, maxAllowedRestarts, null);
+		return new UpdateLoopDetector(
+				storage.stateFiles(), Slot.STUCK_TRANSACTION, System::currentTimeMillis, maxAllowedRestarts, null);
 	}
 
-	UpdateLoopDetector(ClientStateFiles stateFiles, Slot slot, LongSupplier currentTimeMillis, int maxAllowedRestarts, Duration window) {
-		if (maxAllowedRestarts < 1) throw new IllegalArgumentException("maxAllowedRestarts must allow at least one restart");
+	UpdateLoopDetector(ClientStateFiles stateFiles, Slot slot, LongSupplier currentTimeMillis, int maxAllowedRestarts,
+			Duration window) {
+		if (maxAllowedRestarts < 1)
+			throw new IllegalArgumentException("maxAllowedRestarts must allow at least one restart");
 		this.stateFiles = Objects.requireNonNull(stateFiles, "state files");
 		this.slot = Objects.requireNonNull(slot, "slot");
 		this.currentTimeMillis = Objects.requireNonNull(currentTimeMillis, "clock");
@@ -52,13 +56,17 @@ public final class UpdateLoopDetector {
 	 * recorded throws instead of allowing a restart the next boot could not remember.
 	 */
 	public Outcome evaluateAndRecord(String fingerprint) throws IOException {
-		if (fingerprint == null || fingerprint.isBlank()) return new Outcome(Decision.RESTART, 1, maxAllowedRestarts, 0);
+		if (fingerprint == null || fingerprint.isBlank())
+			return new Outcome(Decision.RESTART, 1, maxAllowedRestarts, 0);
 		long now = currentTimeMillis.getAsLong();
 		ClientStorageJsons.LoopGuardFields state = load();
-		boolean matches = state != null && state.fingerprint.equals(fingerprint) && isWithinWindow(state.lastAllowedRestartMillis, now);
+		boolean matches = state != null && state.fingerprint.equals(fingerprint)
+				&& isWithinWindow(state.lastAllowedRestartMillis, now);
 		if (matches && state.allowedRestarts >= maxAllowedRestarts) {
 			write(guard(fingerprint, state.allowedRestarts + 1, state.lastAllowedRestartMillis));
-			return new Outcome(Decision.SUPPRESS, maxAllowedRestarts, maxAllowedRestarts, state.allowedRestarts + 1 - maxAllowedRestarts);
+			return new Outcome(
+					Decision.SUPPRESS, maxAllowedRestarts, maxAllowedRestarts,
+					state.allowedRestarts + 1 - maxAllowedRestarts);
 		}
 		int allowedRestarts = matches ? state.allowedRestarts + 1 : 1;
 		write(guard(fingerprint, allowedRestarts, now));
@@ -68,7 +76,8 @@ public final class UpdateLoopDetector {
 	public void clear() {
 		try {
 			ClientStorageJsons.ClientRuntimeFields current = stateFiles.readRuntimeLenient();
-			ClientStorageJsons.LoopGuardFields present = slot == Slot.RESTART ? current.restartLoop : current.stuckTransactionLoop;
+			ClientStorageJsons.LoopGuardFields present = slot == Slot.RESTART ? current.restartLoop
+					: current.stuckTransactionLoop;
 			if (present == null) return;
 			stateFiles.updateRuntime(runtime -> {
 				if (slot == Slot.RESTART) runtime.restartLoop = null;
@@ -87,9 +96,10 @@ public final class UpdateLoopDetector {
 
 	private ClientStorageJsons.LoopGuardFields load() {
 		ClientStorageJsons.ClientRuntimeFields runtime = stateFiles.readRuntimeLenient();
-		ClientStorageJsons.LoopGuardFields fields = slot == Slot.RESTART ? runtime.restartLoop : runtime.stuckTransactionLoop;
-		if (fields == null || fields.schemaVersion != STATE_VERSION || fields.fingerprint == null || fields.fingerprint.isBlank() || fields.allowedRestarts <= 0
-				|| fields.lastAllowedRestartMillis < 0)
+		ClientStorageJsons.LoopGuardFields fields = slot == Slot.RESTART ? runtime.restartLoop
+				: runtime.stuckTransactionLoop;
+		if (fields == null || fields.schemaVersion != STATE_VERSION || fields.fingerprint == null
+				|| fields.fingerprint.isBlank() || fields.allowedRestarts <= 0 || fields.lastAllowedRestartMillis < 0)
 			return null;
 		return fields;
 	}
@@ -101,7 +111,10 @@ public final class UpdateLoopDetector {
 		});
 	}
 
-	private static ClientStorageJsons.LoopGuardFields guard(String fingerprint, int allowedRestarts, long lastAllowedRestartMillis) {
+	private static ClientStorageJsons.LoopGuardFields guard(
+			String fingerprint,
+			int allowedRestarts,
+			long lastAllowedRestartMillis) {
 		ClientStorageJsons.LoopGuardFields state = new ClientStorageJsons.LoopGuardFields();
 		state.schemaVersion = STATE_VERSION;
 		state.fingerprint = fingerprint;

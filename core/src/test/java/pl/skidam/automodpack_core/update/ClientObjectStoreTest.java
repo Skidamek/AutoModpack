@@ -47,7 +47,8 @@ class ClientObjectStoreTest {
 		ClientStorage storage = storage();
 		String referenced = store(storage, "referenced");
 		String orphan = store(storage, "orphan");
-		storage.writeOverlayFile(FIRST_PACK, "config/options.txt", referenced, "referenced".getBytes(StandardCharsets.UTF_8).length);
+		storage.writeOverlayFile(
+				FIRST_PACK, "config/options.txt", referenced, "referenced".getBytes(StandardCharsets.UTF_8).length);
 		Files.writeString(storage.fileCacheFile(), "metadata", StandardCharsets.UTF_8);
 		ClientObjectStore.StorageReport report = ClientObjectStore.measure(storage);
 		assertEquals(2, report.objectCount());
@@ -55,7 +56,9 @@ class ClientObjectStoreTest {
 		assertEquals(1, report.validReferencedObjectCount());
 		assertEquals(0, report.missingReferencedObjectCount());
 		assertEquals(0, report.invalidReferencedObjectCount());
-		assertEquals(Files.size(storage.objectFile(referenced)) + Files.size(storage.objectFile(orphan)), report.objectBytes());
+		assertEquals(
+				Files.size(storage.objectFile(referenced)) + Files.size(storage.objectFile(orphan)),
+				report.objectBytes());
 		assertTrue(Files.exists(storage.objectFile(orphan)));
 	}
 
@@ -64,10 +67,13 @@ class ClientObjectStoreTest {
 		ClientStorage storage = storage();
 		String track = store(storage, "waiting-track");
 		String orphan = store(storage, "orphan");
-		GenerationJsons.HeadDocumentFields head = TestPacks.head(TestPacks.manifest("waiting music pin", "config/example.txt", "body"));
+		GenerationJsons.HeadDocumentFields head = TestPacks
+				.head(TestPacks.manifest("waiting music pin", "config/example.txt", "body"));
 		head.waitingMusicSha1 = track;
 		Files.createDirectories(storage.modsDirectory());
-		Path fetched = Files.writeString(storage.modsDirectory().resolve("fetched-head.json"), ConfigTools.GSON.toJson(head), StandardCharsets.UTF_8);
+		Path fetched = Files.writeString(
+				storage.modsDirectory().resolve("fetched-head.json"), ConfigTools.GSON.toJson(head),
+				StandardCharsets.UTF_8);
 		new PackMirror(storage).replaceHeadFrom(fetched);
 		ClientObjectStore.PruneResult result = ClientObjectStore.pruneUnreachableObjects(storage);
 		assertTrue(Files.exists(storage.objectFile(track)));
@@ -135,7 +141,9 @@ class ClientObjectStoreTest {
 		assertTrue(Files.exists(first.objectFile(orphan)));
 		assertThrows(IOException.class, () -> ClientObjectStore.pruneUnreachableObjects(first));
 		try (var receipts = Files.list(receipt.getParent())) {
-			assertTrue(receipts.anyMatch(path -> path.getFileName().toString().startsWith(receipt.getFileName() + ".corrupt-")));
+			assertTrue(
+					receipts.anyMatch(
+							path -> path.getFileName().toString().startsWith(receipt.getFileName() + ".corrupt-")));
 		}
 		SharedObjectOwnership.publish(second.dataLocation(), "client", Set.of(referenced));
 		ClientObjectStore.PruneResult result = ClientObjectStore.pruneUnreachableObjects(first);
@@ -154,7 +162,8 @@ class ClientObjectStoreTest {
 		Files.writeString(object, "corrupt-object", StandardCharsets.UTF_8);
 		ClientObjectStore.Acquisition acquisition;
 		try (var cache = new FileCache(storage.fileCacheFile())) {
-			acquisition = ClientObjectStore.acquireVerified(object, hash, expected.length, List.of(), cache, ClientObjectStore.CorruptObjectPolicy.KEEP);
+			acquisition = ClientObjectStore.acquireVerified(
+					object, hash, expected.length, List.of(), cache, ClientObjectStore.CorruptObjectPolicy.KEEP);
 		}
 		assertEquals(ClientObjectStore.Acquisition.Outcome.MISSING_SOURCE, acquisition.outcome());
 		assertTrue(Files.exists(object));
@@ -169,7 +178,9 @@ class ClientObjectStoreTest {
 		String historicalHash = store(storage, historicalBytes);
 		String orphanHash = store(storage, "orphan");
 		PackDocument historical = TestPacks.document(manifest(FIRST_PACK, historicalHash, historicalBytes.length));
-		PackDocument active = TestPacks.document(manifest(FIRST_PACK, activeHash, activeBytes.length), historical.ownershipLedger(), TestPacks.CREATED.plusSeconds(1));
+		PackDocument active = TestPacks.document(
+				manifest(FIRST_PACK, activeHash, activeBytes.length), historical.ownershipLedger(),
+				TestPacks.CREATED.plusSeconds(1));
 		TestPacks.stageGeneration(storage, historical);
 		TestPacks.stageGeneration(storage, active);
 		storage.writeActiveState(new ActivePointer(active, null));
@@ -192,7 +203,11 @@ class ClientObjectStoreTest {
 		assertFalse(Files.exists(storage.objectFile(orphan)));
 		assertTrue(Files.notExists(storage.historyJournalFile(FIRST_PACK)));
 		try (var leftovers = Files.list(storage.historyJournalFile(FIRST_PACK).getParent())) {
-			assertTrue(leftovers.anyMatch(path -> path.getFileName().toString().startsWith(storage.historyJournalFile(FIRST_PACK).getFileName() + ".corrupt-")));
+			assertTrue(
+					leftovers.anyMatch(
+							path -> path.getFileName()
+									.toString()
+									.startsWith(storage.historyJournalFile(FIRST_PACK).getFileName() + ".corrupt-")));
 		}
 	}
 
@@ -202,7 +217,9 @@ class ClientObjectStoreTest {
 		byte[] bytes = "contested-object".getBytes(StandardCharsets.UTF_8);
 		String contested = store(storage, bytes);
 		String orphan = store(storage, "orphan");
-		writeMirror(storage, new JournalEntry.Change("mods/one.jar", null, 0, contested, bytes.length + 5), new JournalEntry.Change("mods/two.jar", null, 0, contested, bytes.length));
+		writeMirror(
+				storage, new JournalEntry.Change("mods/one.jar", null, 0, contested, bytes.length + 5),
+				new JournalEntry.Change("mods/two.jar", null, 0, contested, bytes.length));
 		ClientObjectStore.PruneResult result = ClientObjectStore.pruneUnreachableObjects(storage);
 		assertEquals(1, result.deletedObjectCount());
 		assertTrue(Files.exists(storage.objectFile(contested)));
@@ -214,7 +231,9 @@ class ClientObjectStoreTest {
 		ClientStorage storage = storage();
 		byte[] bytes = "contested-object".getBytes(StandardCharsets.UTF_8);
 		String contested = store(storage, bytes);
-		writeMirror(storage, new JournalEntry.Change("mods/one.jar", null, 0, contested, bytes.length + 5), new JournalEntry.Change("mods/two.jar", null, 0, contested, bytes.length));
+		writeMirror(
+				storage, new JournalEntry.Change("mods/one.jar", null, 0, contested, bytes.length + 5),
+				new JournalEntry.Change("mods/two.jar", null, 0, contested, bytes.length));
 		ClientObjectStore.StorageReport report = ClientObjectStore.measure(storage);
 		assertEquals(1, report.referencedObjectCount());
 		assertEquals(1, report.validReferencedObjectCount());
@@ -241,7 +260,9 @@ class ClientObjectStoreTest {
 	void damagedEvidenceBytesDoNotAbortCollectionAndStillPinTheirHashes() throws Exception {
 		ClientStorage storage = storage();
 		String hash = store(storage, "only-in-damaged-evidence");
-		Path evidence = storage.stateHistoryJournalFile().getParent().resolve("journal.jsonl" + DurableFiles.CORRUPT_ASIDE_MARKER + "invalid-utf8");
+		Path evidence = storage.stateHistoryJournalFile()
+				.getParent()
+				.resolve("journal.jsonl" + DurableFiles.CORRUPT_ASIDE_MARKER + "invalid-utf8");
 		Files.createDirectories(evidence.getParent());
 		byte[] bytes = new byte[2 + hash.length()];
 		bytes[0] = (byte) 0xC3;
@@ -258,9 +279,15 @@ class ClientObjectStoreTest {
 		ClientStorage storage = storage();
 		String hash = store(storage, "timeline-object");
 		ClientStateJournal journal = ClientStateJournal.open(storage);
-		journal.append(InstanceTree.of(InstanceTree.LiveIdentity.empty(), List.of(new InstanceTree.TrackedFile(UpdatePlan.Root.PROJECTION, "", "mods/one.jar", hash, 4))),
+		journal.append(
+				InstanceTree.of(
+						InstanceTree.LiveIdentity.empty(),
+						List.of(new InstanceTree.TrackedFile(UpdatePlan.Root.PROJECTION, "", "mods/one.jar", hash, 4))),
 				ClientStateJournal.Kind.UPDATE, FIRST_PACK, "txn-1");
-		journal.append(InstanceTree.of(InstanceTree.LiveIdentity.empty(), List.of(new InstanceTree.TrackedFile(UpdatePlan.Root.PROJECTION, "", "mods/one.jar", hash, 5))),
+		journal.append(
+				InstanceTree.of(
+						InstanceTree.LiveIdentity.empty(),
+						List.of(new InstanceTree.TrackedFile(UpdatePlan.Root.PROJECTION, "", "mods/one.jar", hash, 5))),
 				ClientStateJournal.Kind.UPDATE, FIRST_PACK, "txn-2");
 		assertThrows(IOException.class, () -> ClientObjectStore.measure(storage));
 	}
@@ -292,7 +319,9 @@ class ClientObjectStoreTest {
 
 	@Test
 	void normalizesObjectHashesAndRejectsInvalidPins() throws Exception {
-		assertEquals("0123456789abcdef0123456789abcdef01234567", ClientObjectStore.normalizeHash("0123456789ABCDEF0123456789ABCDEF01234567"));
+		assertEquals(
+				"0123456789abcdef0123456789abcdef01234567",
+				ClientObjectStore.normalizeHash("0123456789ABCDEF0123456789ABCDEF01234567"));
 		assertThrows(IllegalArgumentException.class, () -> ClientObjectStore.normalizeHash("not-a-sha1"));
 		ClientStorage storage = storage();
 		assertThrows(IOException.class, () -> ClientObjectStore.acquireLease(storage, Set.of("not-a-sha1")));
@@ -307,34 +336,51 @@ class ClientObjectStoreTest {
 		Path live = storage.gamePath("config/player-edit.toml");
 		Files.createDirectories(live.getParent());
 		Files.write(live, bytes);
-		StateHistory.snapshotIfDirty(storage, Set.of(new InstanceTree.Key(UpdatePlan.Root.GAME_DIR, "", "config/player-edit.toml")), ClientStateJournal.Kind.LIVE, "", "dirty");
+		StateHistory.snapshotIfDirty(
+				storage, Set.of(new InstanceTree.Key(UpdatePlan.Root.GAME_DIR, "", "config/player-edit.toml")),
+				ClientStateJournal.Kind.LIVE, "", "dirty");
 		assertTrue(Files.exists(storage.objectFile(hash)));
-		assertTrue(leasedHashes(storage).contains(hash), "the new timeline blob must be leased before the append names it");
-		assertEquals(0, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(), "an active lease keeps the blob through a same-instance collection");
+		assertTrue(
+				leasedHashes(storage).contains(hash),
+				"the new timeline blob must be leased before the append names it");
+		assertEquals(
+				0, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(),
+				"an active lease keeps the blob through a same-instance collection");
 		ClientObjectStore.publishOwnership(storage);
-		assertTrue(publishedReceiptHashes(storage).contains(hash), "the receipt that names the appended timeline takes the lease over");
+		assertTrue(
+				publishedReceiptHashes(storage).contains(hash),
+				"the receipt that names the appended timeline takes the lease over");
 		assertEquals(Set.of(), leasedHashes(storage), "a receipt releases the planning lease it superseded");
 	}
 
 	@Test
 	void aCorruptOwnerRefusesCollectionAndDeletesNothing() throws Exception {
-		assertCorruptOwnerRefusesCollection("state", storage -> Files.writeString(storage.stateFile(), "{not state", StandardCharsets.UTF_8));
+		assertCorruptOwnerRefusesCollection(
+				"state", storage -> Files.writeString(storage.stateFile(), "{not state", StandardCharsets.UTF_8));
 		assertCorruptOwnerRefusesCollection("timeline", storage -> {
 			Files.createDirectories(storage.stateHistoryJournalFile().getParent());
 			Files.writeString(storage.stateHistoryJournalFile(), "{not timeline\n", StandardCharsets.UTF_8);
 		});
-		assertCorruptOwnerRefusesCollection("transaction", storage -> Files.writeString(storage.transactionFile(), "{not transaction\n", StandardCharsets.UTF_8));
+		assertCorruptOwnerRefusesCollection(
+				"transaction",
+				storage -> Files.writeString(storage.transactionFile(), "{not transaction\n", StandardCharsets.UTF_8));
 		assertCorruptOwnerRefusesCollection("waiting-head", storage -> {
 			Files.createDirectories(storage.historyPackDirectory(FIRST_PACK));
 			Files.writeString(storage.historyHeadFile(FIRST_PACK), "{not head", StandardCharsets.UTF_8);
 		});
 		assertCorruptOwnerRefusesCollection("evidence", storage -> {
-			Path evidence = storage.stateHistoryJournalFile().getParent().resolve("journal.jsonl" + DurableFiles.CORRUPT_ASIDE_MARKER + "not-a-file");
+			Path evidence = storage.stateHistoryJournalFile()
+					.getParent()
+					.resolve("journal.jsonl" + DurableFiles.CORRUPT_ASIDE_MARKER + "not-a-file");
 			Files.createDirectories(evidence.getParent());
 			Files.createSymbolicLink(evidence, temporaryDirectory.resolve("nowhere"));
 		});
-		assertCorruptOwnerRefusesCollection("overlay", storage -> Files.writeString(storage.stateFile(),
-				"{\"schemaVersion\":1,\"overlayFiles\":{\"abc1234\":{\"config/linked.txt\":{\"sha1\":\"not-a-sha1\",\"size\":1}}}}", StandardCharsets.UTF_8));
+		assertCorruptOwnerRefusesCollection(
+				"overlay",
+				storage -> Files.writeString(
+						storage.stateFile(),
+						"{\"schemaVersion\":1,\"overlayFiles\":{\"abc1234\":{\"config/linked.txt\":{\"sha1\":\"not-a-sha1\",\"size\":1}}}}",
+						StandardCharsets.UTF_8));
 	}
 
 	@Test
@@ -343,7 +389,9 @@ class ClientObjectStoreTest {
 		String planned = store(storage, "planned-object");
 		ClientObjectStore.leaseForPlan(storage, Set.of(planned));
 
-		assertEquals(0, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(), "a planning lease is a collection pin");
+		assertEquals(
+				0, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(),
+				"a planning lease is a collection pin");
 		assertTrue(Files.exists(storage.objectFile(planned)));
 
 		ClientObjectStore.publishOwnership(storage);
@@ -352,7 +400,9 @@ class ClientObjectStoreTest {
 			leases = entries.filter(path -> path.getFileName().toString().endsWith(".lease")).count();
 		}
 		assertEquals(0, leases, "the receipt closes the planning lease it superseded");
-		assertEquals(1, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(), "once released, an unreferenced planned object is collectable");
+		assertEquals(
+				1, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount(),
+				"once released, an unreferenced planned object is collectable");
 	}
 
 	@Test
@@ -363,13 +413,21 @@ class ClientObjectStoreTest {
 		storage.writeOverlayFile(FIRST_PACK, "config/options.txt", hash, bytes.length);
 		writeMirror(storage, new JournalEntry.Change("mods/archived.jar", null, 0, hash, bytes.length + 3));
 		// A timeline snapshot keeps the mirror as an archived, restorable pack without making it an installed one.
-		ClientStateJournal.open(storage).append(InstanceTree.of(new InstanceTree.LiveIdentity(FIRST_PACK, "1".repeat(40), false, null, List.of()),
-				List.of(new InstanceTree.TrackedFile(UpdatePlan.Root.PROJECTION, "", "mods/archived.jar", hash, bytes.length))), ClientStateJournal.Kind.UPDATE, FIRST_PACK,
-				"txn-archive");
+		ClientStateJournal.open(storage)
+				.append(
+						InstanceTree.of(
+								new InstanceTree.LiveIdentity(FIRST_PACK, "1".repeat(40), false, null, List.of()),
+								List.of(
+										new InstanceTree.TrackedFile(
+												UpdatePlan.Root.PROJECTION, "", "mods/archived.jar", hash,
+												bytes.length))),
+						ClientStateJournal.Kind.UPDATE, FIRST_PACK, "txn-archive");
 
 		PackLifecycle.CompactionResult result = new PackLifecycle(storage).compact();
 
-		assertEquals(0, result.collection().deletedObjectCount(), "a contradictory server mirror size must not fail compaction");
+		assertEquals(
+				0, result.collection().deletedObjectCount(),
+				"a contradictory server mirror size must not fail compaction");
 		assertTrue(Files.exists(storage.objectFile(hash)), "the locally verified receipt still pins the object");
 		ClientObjectStore.StorageReport report = ClientObjectStore.measure(storage);
 		assertEquals(0, report.invalidReferencedObjectCount());
@@ -382,27 +440,45 @@ class ClientObjectStoreTest {
 		for (int generation = 0; generation < 200; generation++) {
 			byte[] content = ("generation-" + generation).getBytes(StandardCharsets.UTF_8);
 			String hash = store(storage, content);
-			TestPacks.stageGeneration(storage, TestPacks.document(TestPacks.manifest("generation " + generation, "config/gen-" + generation + ".txt", new String(content, StandardCharsets.UTF_8))));
+			TestPacks.stageGeneration(
+					storage,
+					TestPacks.document(
+							TestPacks.manifest(
+									"generation " + generation, "config/gen-" + generation + ".txt",
+									new String(content, StandardCharsets.UTF_8))));
 			assertTrue(Files.exists(storage.objectFile(hash)));
 		}
 		List<InstanceTree.TrackedFile> files = new ArrayList<>();
 		for (int index = 0; index < 50; index++) {
 			byte[] bytes = ("pack-file-" + index).getBytes(StandardCharsets.UTF_8);
-			files.add(new InstanceTree.TrackedFile(UpdatePlan.Root.PROJECTION, "", "mods/file-" + index + ".jar", store(storage, bytes), bytes.length));
+			files.add(
+					new InstanceTree.TrackedFile(
+							UpdatePlan.Root.PROJECTION, "", "mods/file-" + index + ".jar", store(storage, bytes),
+							bytes.length));
 		}
 		ClientStateJournal journal = ClientStateJournal.open(storage);
-		journal.append(InstanceTree.of(InstanceTree.LiveIdentity.empty(), files), ClientStateJournal.Kind.UPDATE, FIRST_PACK, "txn-base");
+		journal.append(
+				InstanceTree.of(InstanceTree.LiveIdentity.empty(), files), ClientStateJournal.Kind.UPDATE, FIRST_PACK,
+				"txn-base");
 		for (int snapshot = 0; snapshot < 200; snapshot++) {
 			byte[] changed = ("changed-" + snapshot).getBytes(StandardCharsets.UTF_8);
 			int slot = snapshot % 50;
-			files.set(slot, new InstanceTree.TrackedFile(UpdatePlan.Root.PROJECTION, "", "mods/file-" + slot + ".jar", store(storage, changed), changed.length));
-			journal.append(InstanceTree.of(InstanceTree.LiveIdentity.empty(), files), ClientStateJournal.Kind.UPDATE, FIRST_PACK, "txn-" + snapshot);
+			files.set(
+					slot,
+					new InstanceTree.TrackedFile(
+							UpdatePlan.Root.PROJECTION, "", "mods/file-" + slot + ".jar", store(storage, changed),
+							changed.length));
+			journal.append(
+					InstanceTree.of(InstanceTree.LiveIdentity.empty(), files), ClientStateJournal.Kind.UPDATE,
+					FIRST_PACK, "txn-" + snapshot);
 		}
 		long start = System.nanoTime();
 		ClientObjectStore.publishOwnership(storage);
 		long sweepMillis = (System.nanoTime() - start) / 1_000_000;
 		ClientObjectStore.PruneResult pruned = ClientObjectStore.pruneUnreachableObjects(storage);
-		assertTrue(sweepMillis < 5_000, "The reference sweep took " + sweepMillis + "ms for a 200-entry journal and 201-snapshot timeline");
+		assertTrue(
+				sweepMillis < 5_000,
+				"The reference sweep took " + sweepMillis + "ms for a 200-entry journal and 201-snapshot timeline");
 		assertEquals(0, pruned.deletedObjectCount());
 	}
 
@@ -411,26 +487,36 @@ class ClientObjectStoreTest {
 	}
 
 	private static Set<String> publishedReceiptHashes(ClientStorage storage) throws Exception {
-		Path receipt = storage.dataLocation().layout().objectOwnersDirectory().resolve(storage.dataLocation().ownerId() + ".client.json");
-		return Set.copyOf(ConfigTools.read(receipt, StorageJsons.ObjectOwnershipFields.class).orElseThrow().objectHashes);
+		Path receipt = storage.dataLocation()
+				.layout()
+				.objectOwnersDirectory()
+				.resolve(storage.dataLocation().ownerId() + ".client.json");
+		return Set
+				.copyOf(ConfigTools.read(receipt, StorageJsons.ObjectOwnershipFields.class).orElseThrow().objectHashes);
 	}
 
 	private static Set<String> leasedHashes(ClientStorage storage) throws Exception {
 		Path owners = storage.dataLocation().layout().objectOwnersDirectory();
 		Set<String> hashes = new TreeSet<>();
 		try (var entries = Files.list(owners)) {
-			for (Path lease : entries.filter(path -> path.getFileName().toString().endsWith(".lease")).toList()) hashes.addAll(Files.readAllLines(lease, StandardCharsets.UTF_8));
+			for (Path lease : entries.filter(path -> path.getFileName().toString().endsWith(".lease")).toList())
+				hashes.addAll(Files.readAllLines(lease, StandardCharsets.UTF_8));
 		}
 		return hashes;
 	}
 
 	private void assertCorruptOwnerRefusesCollection(String name, CorruptOwner corrupt) throws Exception {
-		ClientStorage storage = ClientStoreFixtures.storage(temporaryDirectory.resolve("corrupt-" + name), "game", temporaryDirectory.resolve("corrupt-data-" + name));
+		ClientStorage storage = ClientStoreFixtures.storage(
+				temporaryDirectory.resolve("corrupt-" + name), "game",
+				temporaryDirectory.resolve("corrupt-data-" + name));
 		String referenced = store(storage, name + "-referenced-object");
 		String orphan = store(storage, name + "-orphan-object");
 		corrupt.corrupt(storage);
-		assertThrows(IOException.class, () -> ClientObjectStore.pruneUnreachableObjects(storage), "Collection must refuse when the " + name + " owner is unreadable");
-		assertTrue(Files.exists(storage.objectFile(referenced)), name + " owner bytes must survive a refused collection");
+		assertThrows(
+				IOException.class, () -> ClientObjectStore.pruneUnreachableObjects(storage),
+				"Collection must refuse when the " + name + " owner is unreadable");
+		assertTrue(
+				Files.exists(storage.objectFile(referenced)), name + " owner bytes must survive a refused collection");
 		assertTrue(Files.exists(storage.objectFile(orphan)), name + " orphan must survive a refused collection");
 	}
 
@@ -445,7 +531,8 @@ class ClientObjectStoreTest {
 
 	private static GroupManifest manifest(String modpackId, String hash, long size) {
 		GroupManifest.GroupFile file = new GroupManifest.GroupFile(size, false, hash, null);
-		GroupManifest.Group group = new GroupManifest.Group("", "", "", GroupSelectionMode.REQUIRED, new TreeSet<>(), Set.of(),
+		GroupManifest.Group group = new GroupManifest.Group(
+				"", "", "", GroupSelectionMode.REQUIRED, new TreeSet<>(), Set.of(),
 				new TreeMap<>(Map.of("mods/test.jar", file)));
 		return new GroupManifest(modpackId, "", "", "", "", "", Map.of(), new TreeMap<>(Map.of("main", group)));
 	}
@@ -453,8 +540,11 @@ class ClientObjectStoreTest {
 	private static void writeMirror(ClientStorage storage, JournalEntry.Change... changes) throws Exception {
 		Path fetched = Files.createTempFile(storage.gameDirectory(), "fetched-journal-", ".jsonl");
 		Journal journal = Journal.open(fetched);
-		journal.append(new JournalEntry(1, HashUtils.sha1("test-token".getBytes(StandardCharsets.UTF_8)), HashUtils.sha1("test-policy".getBytes(StandardCharsets.UTF_8)), TestPacks.CREATED, "Crafted",
-				JournalEntry.NO_RESTORE, List.of(changes)));
+		journal.append(
+				new JournalEntry(
+						1, HashUtils.sha1("test-token".getBytes(StandardCharsets.UTF_8)),
+						HashUtils.sha1("test-policy".getBytes(StandardCharsets.UTF_8)), TestPacks.CREATED, "Crafted",
+						JournalEntry.NO_RESTORE, List.of(changes)));
 		new PackMirror(storage).replaceJournalFrom(FIRST_PACK, fetched);
 	}
 }

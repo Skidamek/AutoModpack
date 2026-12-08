@@ -146,7 +146,8 @@ public final class AppendLog {
 	}
 
 	/** Reads a file that must be complete, such as a fetched artifact: a torn tail counts as unusable. Never writes. */
-	public static <V> List<V> parseComplete(Path file, String description, Function<String, V> parser) throws IOException {
+	public static <V> List<V> parseComplete(Path file, String description, Function<String, V> parser)
+			throws IOException {
 		Objects.requireNonNull(file, "file");
 		Objects.requireNonNull(description, "description");
 		Objects.requireNonNull(parser, "parser");
@@ -167,7 +168,9 @@ public final class AppendLog {
 			case NONE -> {
 			}
 			case TORN -> {
-				LOGGER.warn("{} {} ends in a torn line after {} intact entries; dropping the last bytes and keeping the intact prefix", description, file, values.size());
+				LOGGER.warn(
+						"{} {} ends in a torn line after {} intact entries; dropping the last bytes and keeping the intact prefix",
+						description, file, values.size());
 				truncate(file, scan.failedAt());
 			}
 			case UNTERMINATED_ENTRY -> appendNewline();
@@ -177,10 +180,13 @@ public final class AppendLog {
 					values.clear();
 					return;
 				}
-				Path copy = file.resolveSibling(file.getFileName() + DurableFiles.CORRUPT_ASIDE_MARKER + UUID.randomUUID());
+				Path copy = file
+						.resolveSibling(file.getFileName() + DurableFiles.CORRUPT_ASIDE_MARKER + UUID.randomUUID());
 				DurableFiles.copy(file, copy);
 				truncate(file, scan.failedAt());
-				LOGGER.error("{} {} has corrupt content at byte {}; kept the {} entries before it and copied the whole file to {}", description, file, scan.failedAt(), values.size(), copy);
+				LOGGER.error(
+						"{} {} has corrupt content at byte {}; kept the {} entries before it and copied the whole file to {}",
+						description, file, scan.failedAt(), values.size(), copy);
 			}
 			case SCHEMA_AHEAD -> {
 				if (fate == Fate.UNIQUE) throw newerSchema();
@@ -212,7 +218,9 @@ public final class AppendLog {
 	}
 
 	private IOException newerSchema() {
-		return new IOException(description + " was written by a newer AutoModpack; it is left untouched and nothing is written to it: " + file);
+		return new IOException(
+				description + " was written by a newer AutoModpack; it is left untouched and nothing is written to it: "
+						+ file);
 	}
 
 	private <V> Scan scan(Function<String, V> parser, LineConsumer<V> sink, boolean completeOnly) throws IOException {
@@ -287,15 +295,19 @@ public final class AppendLog {
 
 	private Scan torn(boolean completeOnly, long intactEnd, long tailStart) throws UnusableContentException {
 		if (completeOnly)
-			throw new UnusableContentException(tailStart, "Torn " + description + " line at byte " + tailStart + " in " + file, null);
+			throw new UnusableContentException(
+					tailStart, "Torn " + description + " line at byte " + tailStart + " in " + file, null);
 		return new Scan(intactEnd, tailStart, Kind.TORN, null, false);
 	}
 
 	/** One strict decoder: a line that is not valid UTF-8 is undecodable, never silently replaced. */
 	private static String decode(byte[] bytes) {
 		try {
-			return StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
-					.decode(ByteBuffer.wrap(bytes)).toString();
+			return StandardCharsets.UTF_8.newDecoder()
+					.onMalformedInput(CodingErrorAction.REPORT)
+					.onUnmappableCharacter(CodingErrorAction.REPORT)
+					.decode(ByteBuffer.wrap(bytes))
+					.toString();
 		} catch (CharacterCodingException invalidText) {
 			return null;
 		}
@@ -316,7 +328,8 @@ public final class AppendLog {
 		} catch (NoSuchFileException missing) {
 			return;
 		}
-		if (!attributes.isRegularFile()) throw new UnusableContentException(0, description + " is not a regular file: " + file, null);
+		if (!attributes.isRegularFile())
+			throw new UnusableContentException(0, description + " is not a regular file: " + file, null);
 		long tailStart = finalLineStart(file);
 		long size = attributes.size();
 		if (size <= tailStart) return;
@@ -381,7 +394,8 @@ public final class AppendLog {
 					if (count < 0) break;
 					read += count;
 				}
-				for (int index = read - 1; index >= 0; index--) if (buffer.get(index) == '\n') return position + index + 1;
+				for (int index = read - 1; index >= 0; index--)
+					if (buffer.get(index) == '\n') return position + index + 1;
 			}
 			return 0;
 		}
@@ -390,7 +404,8 @@ public final class AppendLog {
 	private static byte[] readRange(Path file, long start, long end) throws IOException {
 		long length = end - start;
 		// The tail of a log is bounded by one line, but a corrupt offset must fail loudly instead of allocating a huge array.
-		if (length < 0 || length > Integer.MAX_VALUE) throw new IOException("Unreasonable byte range " + start + ".." + end + " in " + file);
+		if (length < 0 || length > Integer.MAX_VALUE)
+			throw new IOException("Unreasonable byte range " + start + ".." + end + " in " + file);
 		try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
 			ByteBuffer buffer = ByteBuffer.allocate((int) length);
 			long position = start;
@@ -423,7 +438,8 @@ public final class AppendLog {
 		ByteBuffer buffer = ByteBuffer.wrap((line + "\n").getBytes(StandardCharsets.UTF_8));
 		// One open serves the whole append; a separate Files.writeString plus force() opened the file twice and could
 		// interleave with another writer between the write and the force.
-		try (FileChannel channel = FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
+		try (FileChannel channel = FileChannel
+				.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
 			while (buffer.hasRemaining()) channel.write(buffer);
 			channel.force(false);
 		}

@@ -11,7 +11,8 @@ public final class TestDataRoot {
 
 	public static ClientStorage open(Path gameDirectory, Path dataDirectory) throws Exception {
 		Files.createDirectories(dataDirectory);
-		String previous = System.setProperty(StoragePaths.DATA_ROOT_PROPERTY, dataDirectory.toAbsolutePath().normalize().toString());
+		String previous = System
+				.setProperty(StoragePaths.DATA_ROOT_PROPERTY, dataDirectory.toAbsolutePath().normalize().toString());
 		try {
 			return ClientStorage.open(gameDirectory);
 		} finally {
@@ -29,7 +30,9 @@ public final class TestDataRoot {
 
 	/** Creates an NTFS junction; callers keep their Windows-only assumption guard. Returns the {@code mklink} exit code. */
 	public static int mklinkJunction(Path link, Path target) throws Exception {
-		Process process = new ProcessBuilder("cmd", "/c", "mklink", "/J", link.toString(), target.toString()).redirectErrorStream(true).start();
+		Process process = new ProcessBuilder("cmd", "/c", "mklink", "/J", link.toString(), target.toString())
+				.redirectErrorStream(true)
+				.start();
 		process.getInputStream().readAllBytes();
 		return process.waitFor();
 	}

@@ -28,7 +28,9 @@ class SharedObjectOwnershipTest {
 
 		SharedObjectOwnership.publish(first, "client", Set.of(shared));
 
-		assertTrue(snapshotSeenBy(second).contains(shared), "a collection decision that cannot see another instance's reference deletes bytes that instance still needs");
+		assertTrue(
+				snapshotSeenBy(second).contains(shared),
+				"a collection decision that cannot see another instance's reference deletes bytes that instance still needs");
 	}
 
 	@Test
@@ -42,7 +44,9 @@ class SharedObjectOwnershipTest {
 			return null;
 		});
 
-		assertTrue(seen.contains(fresh), "the owner's receipt is written before the decision reads the snapshot, or it would collect the bytes it just claimed");
+		assertTrue(
+				seen.contains(fresh),
+				"the owner's receipt is written before the decision reads the snapshot, or it would collect the bytes it just claimed");
 	}
 
 	@Test
@@ -57,7 +61,9 @@ class SharedObjectOwnershipTest {
 
 		Set<String> snapshot = snapshotSeenBy(other);
 		assertTrue(snapshot.contains(kept));
-		assertFalse(snapshot.contains(dropped), "a receipt is a complete statement of what the owner holds, not a growing log");
+		assertFalse(
+				snapshot.contains(dropped),
+				"a receipt is a complete statement of what the owner holds, not a growing log");
 	}
 
 	private static Set<String> snapshotSeenBy(Location location) throws Exception {
@@ -72,7 +78,8 @@ class SharedObjectOwnershipTest {
 	private static Location location(Path temp, String instance) {
 		Path root = temp.resolve("data");
 		Path instancePath = temp.resolve(instance);
-		return new Location(root, HashUtils.sha1(instancePath.toString().getBytes(StandardCharsets.UTF_8)), instancePath);
+		return new Location(
+				root, HashUtils.sha1(instancePath.toString().getBytes(StandardCharsets.UTF_8)), instancePath);
 	}
 
 	private static String hash(String value) {

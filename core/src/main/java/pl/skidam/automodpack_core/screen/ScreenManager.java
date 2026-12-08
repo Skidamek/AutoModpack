@@ -61,7 +61,9 @@ public final class ScreenManager {
 		if (CertificateTrustCancelledException.is(request.cause())) return;
 		if (Throwables.findCause(request.cause(), InterruptedException.class) != null) return;
 		String previousScreen = getScreenKind().orElse("none");
-		LOGGER.error("AutoModpack client failure [{}] ({}) on {}", request.category().key(), request.messageKey(), previousScreen, request.cause());
+		LOGGER.error(
+				"AutoModpack client failure [{}] ({}) on {}", request.category().key(), request.messageKey(),
+				previousScreen, request.cause());
 		instance.show(Prompts.failure(request)).thenAccept(answer -> {
 			if (Prompts.RETRY.equals(answer) && request.retryAction() != null) request.retryAction().run();
 		});
@@ -96,14 +98,23 @@ public final class ScreenManager {
 		});
 	}
 
-	public static void originChange(String modpackName, String approvedOrigins, String newOrigin, Runnable allowed, Runnable refused) {
+	public static void originChange(
+			String modpackName,
+			String approvedOrigins,
+			String newOrigin,
+			Runnable allowed,
+			Runnable refused) {
 		instance.show(Prompts.originChange(modpackName, approvedOrigins, newOrigin)).thenAccept(answer -> {
 			if (Prompts.ALLOW.equals(answer)) allowed.run();
 			else refused.run();
 		});
 	}
 
-	public static void detachedJoin(String modpackName, boolean headMatchesActive, Runnable continueJoin, Runnable syncNow) {
+	public static void detachedJoin(
+			String modpackName,
+			boolean headMatchesActive,
+			Runnable continueJoin,
+			Runnable syncNow) {
 		instance.show(Prompts.detachedJoin(modpackName, headMatchesActive)).thenAccept(answer -> {
 			if (Prompts.SYNC_NOW.equals(answer)) syncNow.run();
 			else continueJoin.run();
@@ -120,7 +131,13 @@ public final class ScreenManager {
 		});
 	}
 
-	public static void versionOffer(String serverAmVersion, String ourAmVersion, boolean canUpdate, Runnable update, Runnable joinWithout, Runnable cancel) {
+	public static void versionOffer(
+			String serverAmVersion,
+			String ourAmVersion,
+			boolean canUpdate,
+			Runnable update,
+			Runnable joinWithout,
+			Runnable cancel) {
 		instance.show(Prompts.versionOffer(serverAmVersion, ourAmVersion, canUpdate)).thenAccept(answer -> {
 			switch (answer) {
 				case Prompts.JOIN_WITHOUT -> joinWithout.run();

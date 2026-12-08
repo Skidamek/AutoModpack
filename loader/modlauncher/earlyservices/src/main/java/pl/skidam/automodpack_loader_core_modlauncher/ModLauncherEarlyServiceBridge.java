@@ -113,7 +113,8 @@ public final class ModLauncherEarlyServiceBridge {
 	// replayed services so a legacy/removed SPI cannot make a jar look unhostable.
 	public static ServiceJarIndex.Facts<?> facts(Path jar, EarlyServiceProfile profile) {
 		ServiceJarIndex.ExtraFacts<Boolean> extraFacts = profile.extraFacts();
-		if (extraFacts == null) return ServiceJarIndex.facts(jar, profile.handledServices(), profile.activelyRunServices());
+		if (extraFacts == null)
+			return ServiceJarIndex.facts(jar, profile.handledServices(), profile.activelyRunServices());
 		return ServiceJarIndex.facts(jar, profile.handledServices(), profile.activelyRunServices(), extraFacts);
 	}
 
@@ -128,7 +129,8 @@ public final class ModLauncherEarlyServiceBridge {
 	 */
 	public static boolean eligibleForInPlace(Path jar, EarlyServiceProfile profile) {
 		ServiceJarIndex.Facts<?> facts = facts(jar, profile);
-		return !facts.serviceImpls().isEmpty() && profile.handleableServices().containsAll(facts.services()) && profile.nativelyServiceClaimed().test(facts);
+		return !facts.serviceImpls().isEmpty() && profile.handleableServices().containsAll(facts.services())
+				&& profile.nativelyServiceClaimed().test(facts);
 	}
 
 	public static void forEachRegistered(BiConsumer<Path, ClassLoader> consumer) {
@@ -162,13 +164,21 @@ public final class ModLauncherEarlyServiceBridge {
 		// Preload owns what this launch loads; host early services only for jars on that list, so a
 		// projection that was skipped (no active state, pinned conflicts, standard-mods duplicates)
 		// is never half-bootstrapped.
-		List<Path> earlyServiceJars = LoaderServices.loadPlan().mods().stream().filter(jar -> eligibleForInPlace(jar, profile)).toList();
+		List<Path> earlyServiceJars = LoaderServices.loadPlan()
+				.mods()
+				.stream()
+				.filter(jar -> eligibleForInPlace(jar, profile))
+				.toList();
 		if (earlyServiceJars.isEmpty()) return;
 
-		LOGGER.info("[AutoModpack] Bootstrapping {} early-service mod(s) from the active projection in place", earlyServiceJars.size());
+		LOGGER.info(
+				"[AutoModpack] Bootstrapping {} early-service mod(s) from the active projection in place",
+				earlyServiceJars.size());
 
 		ModuleLayer serviceLayer = ModLauncherEarlyServiceBridge.class.getModule().getLayer();
-		if (serviceLayer == null) throw new IllegalStateException("[AutoModpack] Not running on a module layer, cannot bootstrap early services in place");
+		if (serviceLayer == null)
+			throw new IllegalStateException(
+					"[AutoModpack] Not running on a module layer, cannot bootstrap early services in place");
 
 		List<Path> registered = buildChildLayers(earlyServiceJars, serviceLayer, profile.childLoaderName());
 		replayHosted.accept(registered);
@@ -201,8 +211,10 @@ public final class ModLauncherEarlyServiceBridge {
 		}
 		// A jar that cannot resolve on any layer would load silently absent from the game otherwise.
 		if (!unresolvable.isEmpty())
-			throw new IllegalStateException("[AutoModpack] Could not build a service layer for early-service jar(s) " + unresolvable
-					+ "; fix or remove them from the modpack", cause);
+			throw new IllegalStateException(
+					"[AutoModpack] Could not build a service layer for early-service jar(s) " + unresolvable
+							+ "; fix or remove them from the modpack",
+					cause);
 		return List.copyOf(registered);
 	}
 
@@ -217,20 +229,25 @@ public final class ModLauncherEarlyServiceBridge {
 				moduleNames.add(secureJar.name());
 			}
 
-			Configuration configuration = serviceLayer.configuration().resolveAndBind(JarModuleFinder.of(secureJars), ModuleFinder.of(), moduleNames);
+			Configuration configuration = serviceLayer.configuration()
+					.resolveAndBind(JarModuleFinder.of(secureJars), ModuleFinder.of(), moduleNames);
 
 			List<ModuleLayer> parentLayers = flattenParents(serviceLayer);
 
 			ModuleClassLoader classLoader = new ModuleClassLoader(loaderName, configuration, parentLayers);
 			classLoader.setFallbackClassLoader(ModLauncherEarlyServiceBridge.class.getClassLoader());
-			ModuleLayer childLayer = ModuleLayer.defineModules(configuration, List.of(serviceLayer), name -> classLoader).layer();
+			ModuleLayer childLayer = ModuleLayer
+					.defineModules(configuration, List.of(serviceLayer), name -> classLoader)
+					.layer();
 
 			for (int i = 0; i < jars.size(); i++) {
 				register(jars.get(i), classLoader, childLayer, moduleNames.get(i));
 			}
 			return null;
 		} catch (Throwable t) {
-			LOGGER.error("[AutoModpack] Could not build a service layer for early-service jar(s) {}", jars.stream().map(Path::getFileName).toList(), t);
+			LOGGER.error(
+					"[AutoModpack] Could not build a service layer for early-service jar(s) {}",
+					jars.stream().map(Path::getFileName).toList(), t);
 			return t;
 		}
 	}
@@ -268,12 +285,18 @@ public final class ModLauncherEarlyServiceBridge {
 		forEachRegistered((jar, classLoader) -> {
 			for (String impl : serviceImpls(jar, profile.transformationService(), profile)) {
 				try {
-					ITransformationService service = (ITransformationService) Class.forName(impl, true, classLoader).getDeclaredConstructor().newInstance();
+					ITransformationService service = (ITransformationService) Class.forName(impl, true, classLoader)
+							.getDeclaredConstructor()
+							.newInstance();
 					addTransformationService(jar, service);
-					LOGGER.debug("[AutoModpack] Instantiated in-place transformation service {} ({})", impl, jar.getFileName());
+					LOGGER.debug(
+							"[AutoModpack] Instantiated in-place transformation service {} ({})", impl,
+							jar.getFileName());
 				} catch (Throwable t) {
-					throw new IllegalStateException("[AutoModpack] Failed to instantiate in-place transformation service " + impl + " from " + jar.getFileName()
-							+ "; refusing to continue with the mod silently missing", t);
+					throw new IllegalStateException(
+							"[AutoModpack] Failed to instantiate in-place transformation service " + impl + " from "
+									+ jar.getFileName() + "; refusing to continue with the mod silently missing",
+							t);
 				}
 			}
 		});
@@ -304,10 +327,14 @@ public final class ModLauncherEarlyServiceBridge {
 				try {
 					action.run(service);
 				} catch (Throwable t) {
-					LOGGER.error("[AutoModpack] In-place transformation service {} ({}) failed in {}", service.name(), jar.getFileName(), verb);
+					LOGGER.error(
+							"[AutoModpack] In-place transformation service {} ({}) failed in {}", service.name(),
+							jar.getFileName(), verb);
 					throw t;
 				}
-				LOGGER.debug("[AutoModpack] Ran in-place transformation-service {} for {} ({})", verb, service.getClass().getName(), jar.getFileName());
+				LOGGER.debug(
+						"[AutoModpack] Ran in-place transformation-service {} for {} ({})", verb,
+						service.getClass().getName(), jar.getFileName());
 			}
 		}
 	}
@@ -345,8 +372,9 @@ public final class ModLauncherEarlyServiceBridge {
 	 * option result, which is never null where an in-place service expects one.
 	 */
 	public static void arguments(BiFunction<String, String, OptionSpecBuilder> argumentBuilder) {
-		forEachTransformationService("arguments",
-				service -> service.arguments((option, description) -> argumentBuilder.apply(service.name() + "." + option, description)));
+		forEachTransformationService(
+				"arguments", service -> service.arguments(
+						(option, description) -> argumentBuilder.apply(service.name() + "." + option, description)));
 	}
 
 	public static void argumentValues(ITransformationService.OptionResult option) {
@@ -359,7 +387,9 @@ public final class ModLauncherEarlyServiceBridge {
 			List<R> produced = query.run(service);
 			if (produced == null || produced.isEmpty()) return;
 			results.addAll(produced);
-			LOGGER.debug("[AutoModpack] Forwarded {} {} result(s) from in-place transformation service {}", produced.size(), verb, service.getClass().getName());
+			LOGGER.debug(
+					"[AutoModpack] Forwarded {} {} result(s) from in-place transformation service {}", produced.size(),
+					verb, service.getClass().getName());
 		});
 		return results;
 	}
@@ -375,23 +405,33 @@ public final class ModLauncherEarlyServiceBridge {
 	 * it through {@code invoker}. A jar without a registered classloader, an instantiation failure and
 	 * any invoker failure all crash naming the jar: a silently absent mod is never acceptable.
 	 */
-	public static void runLocators(Path jar, String serviceFile, String kind, EarlyServiceProfile profile, LocatorInvoker invoker) {
+	public static void runLocators(
+			Path jar,
+			String serviceFile,
+			String kind,
+			EarlyServiceProfile profile,
+			LocatorInvoker invoker) {
 		ClassLoader classLoader = classLoaderFor(jar);
 		if (classLoader == null)
-			throw new IllegalStateException("[AutoModpack] No early-service class loader registered for " + jar + "; cannot run its " + kind);
+			throw new IllegalStateException(
+					"[AutoModpack] No early-service class loader registered for " + jar + "; cannot run its " + kind);
 		for (String impl : serviceImpls(jar, serviceFile, profile)) {
 			Object locator;
 			try {
 				locator = Class.forName(impl, true, classLoader).getDeclaredConstructor().newInstance();
 			} catch (Throwable t) {
-				throw new IllegalStateException("[AutoModpack] Failed to load " + kind + " " + impl + " from " + jar.getFileName()
-						+ "; refusing to continue with the mod silently missing", t);
+				throw new IllegalStateException(
+						"[AutoModpack] Failed to load " + kind + " " + impl + " from " + jar.getFileName()
+								+ "; refusing to continue with the mod silently missing",
+						t);
 			}
 			try {
 				invoker.invoke(locator, impl, jar);
 			} catch (Throwable t) {
-				throw new IllegalStateException("[AutoModpack] " + kind + " " + impl + " from " + jar.getFileName()
-						+ " failed; refusing to continue with the mod silently missing", t);
+				throw new IllegalStateException(
+						"[AutoModpack] " + kind + " " + impl + " from " + jar.getFileName()
+								+ " failed; refusing to continue with the mod silently missing",
+						t);
 			}
 		}
 	}
@@ -486,15 +526,21 @@ public final class ModLauncherEarlyServiceBridge {
 				// that GAME exists, so an outer class referencing net.minecraft.* resolves - but a
 				// class in a package WE routed to some child never bounces back into GAME (see
 				// NonReentrantGameFallback).
-				((ModuleClassLoader) childLoader).setFallbackClassLoader(new NonReentrantGameFallback(gameClassLoader, childLoader, BRIDGED_PACKAGES));
-				LOGGER.debug("[AutoModpack] Bridged {} outer package(s) of {} to its early-service layer for in-place class/resource sharing{}", bridged,
-						jar.getFileName(), skipped > 0 ? " (" + skipped + " shared package(s) left to the GAME layer)" : "");
-				logBridgeDiagnostics(jar, entry.getValue().moduleName(), childLoader, module, bridged, skipped, nativeRouted, unservable);
+				((ModuleClassLoader) childLoader).setFallbackClassLoader(
+						new NonReentrantGameFallback(gameClassLoader, childLoader, BRIDGED_PACKAGES));
+				LOGGER.debug(
+						"[AutoModpack] Bridged {} outer package(s) of {} to its early-service layer for in-place class/resource sharing{}",
+						bridged, jar.getFileName(),
+						skipped > 0 ? " (" + skipped + " shared package(s) left to the GAME layer)" : "");
+				logBridgeDiagnostics(
+						jar, entry.getValue().moduleName(), childLoader, module, bridged, skipped, nativeRouted,
+						unservable);
 				// Classloader routing makes the outer classes loadable; JPMS still checks module
 				// readability at access time, so wire the read edges a real ancestor layer would give.
 				linkModuleReads(gameLayer, entry.getValue().layer(), jar);
 			} catch (Throwable t) {
-				throw new IllegalStateException("[AutoModpack] Failed to bridge " + jar.getFileName() + " to the GAME layer", t);
+				throw new IllegalStateException(
+						"[AutoModpack] Failed to bridge " + jar.getFileName() + " to the GAME layer", t);
 			}
 		}
 	}
@@ -504,15 +550,22 @@ public final class ModLauncherEarlyServiceBridge {
 	 * {@code Configuration}, so a "ghost" (in the descriptor, absent from the live map) should be impossible per
 	 * securejarhandler's constructor. Ghosts are never routed; this logs any live divergence.
 	 */
-	private static void logBridgeDiagnostics(Path jar, String moduleName, ClassLoader childLoader, Module module, int bridged, int skipped, int nativeRouted,
+	private static void logBridgeDiagnostics(
+			Path jar,
+			String moduleName,
+			ClassLoader childLoader,
+			Module module,
+			int bridged,
+			int skipped,
+			int nativeRouted,
 			int unservable) {
 		try {
 			Set<String> ghosts = new HashSet<>(module.getPackages());
 			ghosts.removeAll(ModuleClassLoaderAccess.packageLookup(childLoader).keySet());
 			LOGGER.debug(
 					"[AutoModpack] Bridge diag: jar={} module={} childLoader=0x{} routed={} skippedGameOwned={} skippedNativeRoute={} skippedUnservable={} ghost={}",
-					jar.getFileName(), moduleName, Integer.toHexString(System.identityHashCode(childLoader)), bridged, skipped, nativeRouted, unservable,
-					ghosts.size());
+					jar.getFileName(), moduleName, Integer.toHexString(System.identityHashCode(childLoader)), bridged,
+					skipped, nativeRouted, unservable, ghosts.size());
 			if (!ghosts.isEmpty()) {
 				// Packages present in the module descriptor but absent from the child loader's
 				// construction-time packageLookup - a securejarhandler lazy-metadata scan-timing quirk
@@ -522,7 +575,8 @@ public final class ModLauncherEarlyServiceBridge {
 				// only, so it does not spam production every boot.
 				LOGGER.debug(
 						"[AutoModpack] Bridge diag: {} ghost package(s) of {} left unrouted (in descriptor, absent from live packageLookup; served natively). First 10: {}",
-						ghosts.size(), jar.getFileName(), ghosts.stream().sorted().limit(10).collect(Collectors.toList()));
+						ghosts.size(), jar.getFileName(),
+						ghosts.stream().sorted().limit(10).collect(Collectors.toList()));
 			}
 		} catch (Throwable t) {
 			LOGGER.warn("[AutoModpack] Bridge diag failed for {}", jar.getFileName(), t);
@@ -546,8 +600,9 @@ public final class ModLauncherEarlyServiceBridge {
 				ModuleClassLoaderAccess.addReads(child, game); // outer class -> minecraft/neoforge
 			}
 		}
-		LOGGER.debug("[AutoModpack] Linked JPMS module reads for {}: {} child module(s) <-> {} game module(s)", jar.getFileName(), childModules.size(),
-				gameModules.size());
+		LOGGER.debug(
+				"[AutoModpack] Linked JPMS module reads for {}: {} child module(s) <-> {} game module(s)",
+				jar.getFileName(), childModules.size(), gameModules.size());
 	}
 
 	/**
@@ -566,14 +621,19 @@ public final class ModLauncherEarlyServiceBridge {
 			manager = resolved;
 		} catch (Throwable t) {
 			if (!hosted) return null;
-			throw new IllegalStateException("[AutoModpack] Could not resolve ModLauncher's module layer manager; in-place early-service jars cannot be wired to the GAME layer", t);
+			throw new IllegalStateException(
+					"[AutoModpack] Could not resolve ModLauncher's module layer manager; in-place early-service jars cannot be wired to the GAME layer",
+					t);
 		}
 		if (manager == null) {
 			if (!hosted) return null;
-			throw new IllegalStateException("[AutoModpack] ModLauncher has no module layer manager; in-place early-service jars cannot be wired to the GAME layer");
+			throw new IllegalStateException(
+					"[AutoModpack] ModLauncher has no module layer manager; in-place early-service jars cannot be wired to the GAME layer");
 		}
 		ModuleLayer layer = manager.getLayer(IModuleLayerManager.Layer.GAME).orElse(null);
-		if (layer == null && hosted) throw new IllegalStateException("[AutoModpack] ModLauncher's GAME layer is missing; in-place early-service jars cannot be wired to it");
+		if (layer == null && hosted)
+			throw new IllegalStateException(
+					"[AutoModpack] ModLauncher's GAME layer is missing; in-place early-service jars cannot be wired to it");
 		return layer;
 	}
 

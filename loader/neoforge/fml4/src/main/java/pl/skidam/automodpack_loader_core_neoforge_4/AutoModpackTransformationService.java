@@ -38,6 +38,9 @@ public class AutoModpackTransformationService extends GenerationTransformationSe
 
 	@Override
 	public List<? extends ITransformer<?>> transformers() {
-		return active() ? ModLauncherEarlyServiceBridge.collectFromTransformationServices("transformers", service -> new ArrayList<>(service.transformers())) : List.of();
+		return active()
+				? ModLauncherEarlyServiceBridge.collectFromTransformationServices(
+						"transformers", service -> new ArrayList<>(service.transformers()))
+				: List.of();
 	}
 }

@@ -44,19 +44,38 @@ abstract class WorkspaceScreen extends VersionedScreen {
 	}
 
 	/** Draws the centered title and optional subtitle at this screen's own vertical rhythm. */
-	protected final void header(VersionedMatrices matrices, Component title, int titleY, Component subtitle, int subtitleY) {
-		drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, title.getString(), contentWidth)).withStyle(ChatFormatting.BOLD), this.width / 2, titleY,
-				TextColors.WHITE);
+	protected final void header(
+			VersionedMatrices matrices,
+			Component title,
+			int titleY,
+			Component subtitle,
+			int subtitleY) {
+		drawCenteredTextWithShadow(
+				matrices, this.font, VersionedText.literal(truncateToWidth(this.font, title.getString(), contentWidth))
+						.withStyle(ChatFormatting.BOLD),
+				this.width / 2, titleY, TextColors.WHITE);
 		if (subtitle != null)
-			drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, subtitle.getString(), contentWidth)).withStyle(ChatFormatting.GRAY),
+			drawCenteredTextWithShadow(
+					matrices, this.font,
+					VersionedText.literal(truncateToWidth(this.font, subtitle.getString(), contentWidth))
+							.withStyle(ChatFormatting.GRAY),
 					this.width / 2, subtitleY, TextColors.WHITE);
 	}
 
 	/** Lays the pick list in [top, bottom], keeping the previous scroll and the same picked row across a rebuild. */
-	protected final RowListWidget buildList(int rowHeight, int top, int bottom, List<RowListWidget.Row> rows, IntConsumer picked, int selectedIndex) {
+	protected final RowListWidget buildList(
+			int rowHeight,
+			int top,
+			int bottom,
+			List<RowListWidget.Row> rows,
+			IntConsumer picked,
+			int selectedIndex) {
 		double scroll = list == null ? 0 : list.preservedScrollAmount();
 		boolean first = list == null;
-		list = this.addRenderableWidget(new RowListWidget(this.minecraft, this.width, this.height, contentWidth, 0, top, bottom, rowHeight, rows, picked));
+		list = this.addRenderableWidget(
+				new RowListWidget(
+						this.minecraft, this.width, this.height, contentWidth, 0, top, bottom, rowHeight, rows,
+						picked));
 		list.restoreScrollAmount(scroll);
 		if (selectedIndex >= 0 && selectedIndex < list.children().size()) {
 			list.setSelected(list.children().get(selectedIndex));
@@ -77,7 +96,9 @@ abstract class WorkspaceScreen extends VersionedScreen {
 
 	/** The Back button every list screen pins in its rail. */
 	protected final ActionRow backRow() {
-		return actionRow(ActionAreaLayout.RowKind.FOOTER, secondaryAction(VersionedText.text("automodpack.back"), press -> back()));
+		return actionRow(
+				ActionAreaLayout.RowKind.FOOTER,
+				secondaryAction(VersionedText.text("automodpack.back"), press -> back()));
 	}
 
 	/** Runs the close callback at most once, then returns to the parent screen. */

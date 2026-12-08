@@ -128,7 +128,8 @@ class DownloadManagerFixtures {
 			exchange.close();
 		});
 		server.createContext("/redirect", exchange -> {
-			exchange.getResponseHeaders().set("Location", "/good/" + exchange.getRequestURI().getPath().substring("/redirect/".length()));
+			exchange.getResponseHeaders()
+					.set("Location", "/good/" + exchange.getRequestURI().getPath().substring("/redirect/".length()));
 			exchange.sendResponseHeaders(302, -1);
 			exchange.close();
 		});
@@ -197,7 +198,10 @@ class DownloadManagerFixtures {
 		byte[] body = CONTENTS.get("resume.bin");
 		String range = exchange.getRequestHeaders().getFirst("Range");
 		String scenario = exchange.getRequestURI().getPath().substring("/resume-lab/".length());
-		RESUME_REQUESTS.add(new ServedRequest(scenario, range, exchange.getRequestHeaders().getFirst("User-Agent"), exchange.getRequestHeaders().getFirst("Accept-Encoding")));
+		RESUME_REQUESTS.add(
+				new ServedRequest(
+						scenario, range, exchange.getRequestHeaders().getFirst("User-Agent"),
+						exchange.getRequestHeaders().getFirst("Accept-Encoding")));
 		if (range == null) {
 			int prefix = "resumable".equals(scenario) ? body.length * 8 / 10 : body.length * 4 / 10;
 			exchange.sendResponseHeaders(200, body.length);
@@ -210,7 +214,8 @@ class DownloadManagerFixtures {
 		long start = Long.parseLong(range.replace("bytes=", "").replace("-", ""));
 		switch (scenario) {
 			case "resumable" -> {
-				exchange.getResponseHeaders().set("Content-Range", "bytes " + start + "-" + (body.length - 1) + "/" + body.length);
+				exchange.getResponseHeaders()
+						.set("Content-Range", "bytes " + start + "-" + (body.length - 1) + "/" + body.length);
 				exchange.sendResponseHeaders(206, body.length - start);
 				exchange.getResponseBody().write(body, (int) start, body.length - (int) start);
 			}
@@ -241,11 +246,15 @@ class DownloadManagerFixtures {
 	}
 
 	static List<String> platformServedFiles() {
-		return List.of("empty.bin", "one-byte.txt", "chunk-under.bin", "chunk-exact.bin", "chunk-over.bin", "multi-chunk.bin", "validates-ünïcode.jar");
+		return List.of(
+				"empty.bin", "one-byte.txt", "chunk-under.bin", "chunk-exact.bin", "chunk-over.bin", "multi-chunk.bin",
+				"validates-ünïcode.jar");
 	}
 
 	static QueuedDownload task(String name, long size, List<String> domains) {
-		List<DownloadSource> sources = domains.stream().map(domain -> new DownloadSource("https://" + domain + "/file", DownloadSource.Provider.MODRINTH)).toList();
+		List<DownloadSource> sources = domains.stream()
+				.map(domain -> new DownloadSource("https://" + domain + "/file", DownloadSource.Provider.MODRINTH))
+				.toList();
 		return new QueuedDownload("a".repeat(40), name, sources, null, null, size, 0, () -> {}, ignored -> {});
 	}
 
@@ -302,11 +311,16 @@ class DownloadManagerFixtures {
 		}
 	}
 
-	static void assertPublished(DataRootResolver.Layout layout, String sha1, byte[] data, FileCache cache) throws Exception {
+	static void assertPublished(DataRootResolver.Layout layout, String sha1, byte[] data, FileCache cache)
+			throws Exception {
 		Path object = layout.objectFile(sha1);
 		assertArrayEquals(data, Files.readAllBytes(object));
-		assertTrue(cache.matchesImmutable(object, data.length, sha1), "the store object carries a cache record for its advertised hash");
-		assertEquals(List.of(), stagingLeftovers(layout), "promotion leaves neither the slice directory nor a private temporary behind");
+		assertTrue(
+				cache.matchesImmutable(object, data.length, sha1),
+				"the store object carries a cache record for its advertised hash");
+		assertEquals(
+				List.of(), stagingLeftovers(layout),
+				"promotion leaves neither the slice directory nor a private temporary behind");
 	}
 
 	// --- shared plumbing ---
@@ -329,13 +343,19 @@ class DownloadManagerFixtures {
 		}
 
 		@Override
-		public CompletableFuture<Path> downloadTile(byte[] sha1Hex, Path sliceDirectory, long fileSize, long tileStart, IntConsumer progress) {
+		public CompletableFuture<Path> downloadTile(
+				byte[] sha1Hex,
+				Path sliceDirectory,
+				long fileSize,
+				long tileStart,
+				IntConsumer progress) {
 			if (served == null) return CompletableFuture.failedFuture(new IOException("no host wire in this test"));
 			long length = PartialResume.sliceLength(tileStart, fileSize);
 			requested.set(length);
 			try {
 				Files.createDirectories(sliceDirectory);
-				try (FileChannel channel = LocalFileWriter.channelAt(PartialResume.dataFile(sliceDirectory), tileStart)) {
+				try (FileChannel channel = LocalFileWriter
+						.channelAt(PartialResume.dataFile(sliceDirectory), tileStart)) {
 					ByteBuffer buffer = ByteBuffer.wrap(served, 0, (int) length);
 					while (buffer.hasRemaining()) channel.write(buffer);
 				}
@@ -359,10 +379,15 @@ class DownloadManagerFixtures {
 		}
 
 		@Override
-		public CompletableFuture<Path> downloadObject(byte[] key, Path destination, long fileSize, IntConsumer progress) {
+		public CompletableFuture<Path> downloadObject(
+				byte[] key,
+				Path destination,
+				long fileSize,
+				IntConsumer progress) {
 			String fetched = new String(key, StandardCharsets.UTF_8);
 			fetches.add(fetched);
-			if (servedBytes == null) return CompletableFuture.failedFuture(new IOException("no host wire in this test"));
+			if (servedBytes == null)
+				return CompletableFuture.failedFuture(new IOException("no host wire in this test"));
 			try {
 				Files.createDirectories(destination);
 				long offset = PartialResume.nextByte(destination, fileSize);
@@ -379,17 +404,29 @@ class DownloadManagerFixtures {
 		}
 
 		@Override
-		public CompletableFuture<Path> downloadSmallObject(byte[] key, Path destination, long maxBytes, OutputStream tap) {
+		public CompletableFuture<Path> downloadSmallObject(
+				byte[] key,
+				Path destination,
+				long maxBytes,
+				OutputStream tap) {
 			return CompletableFuture.failedFuture(new IOException("small objects are not part of this test"));
 		}
 
 		@Override
-		public CompletableFuture<DocumentFetch> downloadDocument(byte[] key, Path destination, PackTransport.DocumentConditional conditional, IntConsumer progress) {
+		public CompletableFuture<DocumentFetch> downloadDocument(
+				byte[] key,
+				Path destination,
+				PackTransport.DocumentConditional conditional,
+				IntConsumer progress) {
 			return CompletableFuture.failedFuture(new IOException("documents are not part of this test"));
 		}
 
 		@Override
-		public CompletableFuture<DocumentFetch> downloadDocument(byte[] key, Path destination, PackTransport.DocumentConditional conditional, OutputStream tap) {
+		public CompletableFuture<DocumentFetch> downloadDocument(
+				byte[] key,
+				Path destination,
+				PackTransport.DocumentConditional conditional,
+				OutputStream tap) {
 			return CompletableFuture.failedFuture(new IOException("documents are not part of this test"));
 		}
 
@@ -411,7 +448,11 @@ class DownloadManagerFixtures {
 		final AtomicInteger tiles = new AtomicInteger();
 
 		@Override
-		public CompletableFuture<Path> downloadObject(byte[] key, Path destination, long fileSize, IntConsumer progress) {
+		public CompletableFuture<Path> downloadObject(
+				byte[] key,
+				Path destination,
+				long fileSize,
+				IntConsumer progress) {
 			fetches.add(new String(key, StandardCharsets.UTF_8));
 			try {
 				Files.createDirectories(destination);
@@ -429,7 +470,12 @@ class DownloadManagerFixtures {
 		}
 
 		@Override
-		public CompletableFuture<Path> downloadTile(byte[] sha1Hex, Path sliceDirectory, long fileSize, long tileStart, IntConsumer progress) {
+		public CompletableFuture<Path> downloadTile(
+				byte[] sha1Hex,
+				Path sliceDirectory,
+				long fileSize,
+				long tileStart,
+				IntConsumer progress) {
 			fetches.add(new String(sha1Hex, StandardCharsets.UTF_8));
 			tiles.incrementAndGet();
 			long length = PartialResume.sliceLength(tileStart, fileSize);
@@ -438,7 +484,8 @@ class DownloadManagerFixtures {
 				long total = Math.min(fileSize, CRAWLING.length);
 				if (tileStart >= total) return CompletableFuture.completedFuture(sliceDirectory);
 				long present = Math.min(length, total - tileStart);
-				try (FileChannel channel = LocalFileWriter.channelAt(PartialResume.dataFile(sliceDirectory), tileStart)) {
+				try (FileChannel channel = LocalFileWriter
+						.channelAt(PartialResume.dataFile(sliceDirectory), tileStart)) {
 					ByteBuffer buffer = ByteBuffer.wrap(CRAWLING, (int) tileStart, (int) present);
 					while (buffer.hasRemaining()) channel.write(buffer);
 				}
@@ -451,17 +498,29 @@ class DownloadManagerFixtures {
 		}
 
 		@Override
-		public CompletableFuture<Path> downloadSmallObject(byte[] sha1Hex, Path destination, long maxBytes, OutputStream tap) {
+		public CompletableFuture<Path> downloadSmallObject(
+				byte[] sha1Hex,
+				Path destination,
+				long maxBytes,
+				OutputStream tap) {
 			return downloadObject(sha1Hex, destination, maxBytes, ignored -> {});
 		}
 
 		@Override
-		public CompletableFuture<DocumentFetch> downloadDocument(byte[] key, Path destination, DocumentConditional conditional, IntConsumer chunkCallback) {
+		public CompletableFuture<DocumentFetch> downloadDocument(
+				byte[] key,
+				Path destination,
+				DocumentConditional conditional,
+				IntConsumer chunkCallback) {
 			throw new UnsupportedOperationException();
 		}
 
 		@Override
-		public CompletableFuture<DocumentFetch> downloadDocument(byte[] key, Path destination, DocumentConditional conditional, OutputStream tap) {
+		public CompletableFuture<DocumentFetch> downloadDocument(
+				byte[] key,
+				Path destination,
+				DocumentConditional conditional,
+				OutputStream tap) {
 			throw new UnsupportedOperationException();
 		}
 

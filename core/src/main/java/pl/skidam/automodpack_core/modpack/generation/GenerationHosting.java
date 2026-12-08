@@ -45,11 +45,23 @@ public final class GenerationHosting {
 	 * and one key per content file. The waiting track is an object like any other, and the head is the single source
 	 * of its hash; a track a collect has already removed stops being hosted, exactly as an absent advertisement would.
 	 */
-	public static GenerationHosting of(Path headDocument, Path journal, String policySha1, ContentTree tree, String waitingMusicSha1, Function<String, Path> objectFile) {
+	public static GenerationHosting of(
+			Path headDocument,
+			Path journal,
+			String policySha1,
+			ContentTree tree,
+			String waitingMusicSha1,
+			Function<String, Path> objectFile) {
 		return of(headDocument, journal, policySha1, tree, waitingMusicSha1, objectFile, null);
 	}
 
-	public static GenerationHosting of(Path headDocument, Path journal, String policySha1, ContentTree tree, String waitingMusicSha1, Function<String, Path> objectFile,
+	public static GenerationHosting of(
+			Path headDocument,
+			Path journal,
+			String policySha1,
+			ContentTree tree,
+			String waitingMusicSha1,
+			Function<String, Path> objectFile,
 			HostedCatalogue catalogue) {
 		TreeMap<String, Path> paths = new TreeMap<>();
 		paths.put(HEAD_DOCUMENT_KEY, headDocument);

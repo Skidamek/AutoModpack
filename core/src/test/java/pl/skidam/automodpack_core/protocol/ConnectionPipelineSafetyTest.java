@@ -31,7 +31,8 @@ class ConnectionPipelineSafetyTest {
 			while (ZstdDecoderPool.idle() > 0) held.add(WireCodec.ZSTD.unwrap(new ByteArrayInputStream(new byte[0])));
 			try (TlsPeer peer = new TlsPeer()) {
 				peer.compressDocuments = true;
-				byte[] document = "a zstd document the connection must decode".repeat(1000).getBytes(StandardCharsets.UTF_8);
+				byte[] document = "a zstd document the connection must decode".repeat(1000)
+						.getBytes(StandardCharsets.UTF_8);
 				String key = HashUtils.sha1(document);
 				peer.store().put(key, document);
 				try (DownloadClient client = peer.client("test-secret")) {
@@ -47,11 +48,14 @@ class ConnectionPipelineSafetyTest {
 
 	@Test
 	void aZeroLengthGzipBodyTerminatesImmediately(@TempDir Path directory) throws Exception {
-		try (TlsPeer peer = new TlsPeer(request -> new TlsPeer.Response("200 OK", new byte[0], false, false, 0, "Content-Encoding: gzip"))) {
+		try (TlsPeer peer = new TlsPeer(
+				request -> new TlsPeer.Response("200 OK", new byte[0], false, false, 0, "Content-Encoding: gzip"))) {
 			String sha1 = HashUtils.sha1("zero-length-gzip".getBytes(StandardCharsets.UTF_8));
 			try (Connection connection = peer.rawConnection("test-secret", () -> {})) {
 				Path destination = directory.resolve("empty");
-				CompletableFuture<Path> future = connection.sendDownloadFile(sha1.getBytes(StandardCharsets.UTF_8), Connection.ObjectTake.wholeObject(destination, null, -1L));
+				CompletableFuture<Path> future = connection.sendDownloadFile(
+						sha1.getBytes(StandardCharsets.UTF_8),
+						Connection.ObjectTake.wholeObject(destination, null, -1L));
 				assertEquals(destination, future.get(5, TimeUnit.SECONDS), "a zero-length body must not spin forever");
 				assertEquals(0, Files.size(destination));
 			}
@@ -68,16 +72,24 @@ class ConnectionPipelineSafetyTest {
 			peer.lieAboutResumeStart = true;
 			peer.expectPipeline(2);
 			try (Connection connection = peer.rawConnection("test-secret", () -> {})) {
-				CompletableFuture<Path> stale = connection.sendDownloadFile(sha1.getBytes(StandardCharsets.UTF_8),
+				CompletableFuture<Path> stale = connection.sendDownloadFile(
+						sha1.getBytes(StandardCharsets.UTF_8),
 						Connection.ObjectTake.rangedSlice(directory.resolve("stale"), null, 0, 99, object.length));
-				CompletableFuture<Path> sibling = connection.sendDownloadFile(sha1.getBytes(StandardCharsets.UTF_8),
+				CompletableFuture<Path> sibling = connection.sendDownloadFile(
+						sha1.getBytes(StandardCharsets.UTF_8),
 						Connection.ObjectTake.wholeObject(directory.resolve("sibling"), null, -1L));
-				ExecutionException staleFailure = assertThrows(ExecutionException.class, () -> stale.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+				ExecutionException staleFailure = assertThrows(
+						ExecutionException.class, () -> stale.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
 				assertInstanceOf(HttpStatusException.class, staleFailure.getCause());
-				assertEquals(HttpStatusException.Verdict.STALE_RANGE, ((HttpStatusException) staleFailure.getCause()).verdict());
-				ExecutionException siblingFailure = assertThrows(ExecutionException.class, () -> sibling.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+				assertEquals(
+						HttpStatusException.Verdict.STALE_RANGE,
+						((HttpStatusException) staleFailure.getCause()).verdict());
+				ExecutionException siblingFailure = assertThrows(
+						ExecutionException.class, () -> sibling.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
 				assertInstanceOf(IOException.class, siblingFailure.getCause());
-				assertFalse(siblingFailure.getCause() instanceof HttpStatusException, "a sibling must never inherit the head's verdict: " + siblingFailure.getCause());
+				assertFalse(
+						siblingFailure.getCause() instanceof HttpStatusException,
+						"a sibling must never inherit the head's verdict: " + siblingFailure.getCause());
 			}
 		}
 	}
@@ -85,7 +97,9 @@ class ConnectionPipelineSafetyTest {
 	@Test
 	void aNegativeNanoTimeOriginDoesNotArmAnUnstartedCooldown() {
 		long negativeNow = Long.MIN_VALUE + 1;
-		assertEquals(0L, LanePool.cooldownRemainingNanos(false, 0L, negativeNow), "an unarmed cooldown must not look active when nanoTime is negative");
+		assertEquals(
+				0L, LanePool.cooldownRemainingNanos(false, 0L, negativeNow),
+				"an unarmed cooldown must not look active when nanoTime is negative");
 		assertEquals(0, LanePool.cooldownShift(0), "a zero failure streak must never shift by a negative amount");
 		assertEquals(0, LanePool.cooldownShift(1));
 		assertEquals(2, LanePool.cooldownShift(3));

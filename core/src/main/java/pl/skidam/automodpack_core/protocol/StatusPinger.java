@@ -34,7 +34,9 @@ public final class StatusPinger {
 	public static OptionalInt fetchProtocolVersion(InetSocketAddress origin, int clientProtocol) {
 		if (origin == null || origin.getPort() < 1 || origin.getPort() > 65535) return OptionalInt.empty();
 		try {
-			HolepunchRoute route = HolepunchClient.resolve(origin.getHostString(), origin.getPort()).toCompletableFuture().get(TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+			HolepunchRoute route = HolepunchClient.resolve(origin.getHostString(), origin.getPort())
+					.toCompletableFuture()
+					.get(TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
 			try (Socket socket = new Socket()) {
 				socket.connect(route.transportAddress(), TIMEOUT_MILLIS);
 				socket.setSoTimeout(TIMEOUT_MILLIS);
@@ -74,7 +76,8 @@ public final class StatusPinger {
 		}
 	}
 
-	private static void writeHandshake(DataOutputStream out, int protocolVersion, String host, int port) throws IOException {
+	private static void writeHandshake(DataOutputStream out, int protocolVersion, String host, int port)
+			throws IOException {
 		ByteArrayOutputStream payload = new ByteArrayOutputStream(72);
 		writeVarInt(payload, 0);
 		writeVarInt(payload, protocolVersion);

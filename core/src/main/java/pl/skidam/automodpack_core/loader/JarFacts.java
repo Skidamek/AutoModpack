@@ -39,17 +39,21 @@ public record JarFacts(
 		environment = environment == null ? ModEnvironment.UNIVERSAL : environment;
 		clientPresence = clientPresence == null ? ClientPresence.OPTIONAL : clientPresence;
 		services = services == null || services.isEmpty() ? Set.of() : Set.copyOf(services);
-		compatibleLoaders = compatibleLoaders == null || compatibleLoaders.isEmpty() ? Set.of() : Set.copyOf(compatibleLoaders);
+		compatibleLoaders = compatibleLoaders == null || compatibleLoaders.isEmpty() ? Set.of()
+				: Set.copyOf(compatibleLoaders);
 	}
 
 	/** A declared jar without the outer jar's incoming facts; used for nested trees and synthetic values. */
-	public JarFacts(Set<String> ids, String hash, String version, Path path, Set<String> deps, Set<JarFacts> nestedMods) {
+	public JarFacts(Set<String> ids, String hash, String version, Path path, Set<String> deps,
+			Set<JarFacts> nestedMods) {
 		this(true, ids, hash, version, path, deps, nestedMods, null, null, null, Set.of(), Set.of());
 	}
 
 	/** A jar with no readable metadata: a mod when its services, artifact type or nested jar say so, never described. */
 	static JarFacts absent(boolean mod, Set<String> services, Set<String> compatibleLoaders) {
-		return new JarFacts(mod, Set.of(), null, null, null, Set.of(), Set.of(), null, ModEnvironment.UNKNOWN, ClientPresence.OPTIONAL, services, compatibleLoaders);
+		return new JarFacts(
+				mod, Set.of(), null, null, null, Set.of(), Set.of(), null, ModEnvironment.UNKNOWN,
+				ClientPresence.OPTIONAL, services, compatibleLoaders);
 	}
 
 	static JarFacts absent() {
@@ -109,6 +113,8 @@ public record JarFacts(
 
 	/** The same jar with the incoming facts only the outer mount can answer: the services it ships and its loaders. */
 	JarFacts withIncomingFacts(Set<String> services, Set<String> compatibleLoaders) {
-		return new JarFacts(mod, ids, hash, version, path, deps, nestedMods, id, environment, clientPresence, services, compatibleLoaders);
+		return new JarFacts(
+				mod, ids, hash, version, path, deps, nestedMods, id, environment, clientPresence, services,
+				compatibleLoaders);
 	}
 }

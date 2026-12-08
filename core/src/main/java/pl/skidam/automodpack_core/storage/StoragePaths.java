@@ -39,7 +39,8 @@ public final class StoragePaths {
 	public static final Path LEGACY_CLIENT_RELAY_FILE = CLIENT_DIR.resolve("relayed-packs.json");
 	public static final Path LEGACY_CLIENT_PENDING_INSTALL_FILE = CLIENT_DIR.resolve("pending-install.json");
 	public static final Path LEGACY_CLIENT_RESTART_LOOP_STATE_FILE = CLIENT_DIR.resolve("restart-state.json");
-	public static final Path LEGACY_CLIENT_STUCK_TRANSACTION_STATE_FILE = CLIENT_DIR.resolve("stuck-transaction-state.json");
+	public static final Path LEGACY_CLIENT_STUCK_TRANSACTION_STATE_FILE = CLIENT_DIR
+			.resolve("stuck-transaction-state.json");
 	public static final Path LEGACY_CLIENT_GENERATED_COPIES_FILE = CLIENT_DIR.resolve("generated-copies.json");
 	public static final Path LEGACY_CLIENT_GENERATED_COPIES_DIR = CLIENT_DIR.resolve("generated-copies");
 	public static final Path LEGACY_CLIENT_INCOMING_DIR = CLIENT_DIR.resolve("incoming");

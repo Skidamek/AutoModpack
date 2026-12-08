@@ -62,7 +62,8 @@ public class Secrets {
 	public static Secret generateSecret() {
 		byte[] bytes = new byte[BYTE_LENGTH];
 		RANDOM.nextBytes(bytes);
-		return new Secret(Base64.getUrlEncoder().withoutPadding().encodeToString(bytes), System.currentTimeMillis() / 1000);
+		return new Secret(
+				Base64.getUrlEncoder().withoutPadding().encodeToString(bytes), System.currentTimeMillis() / 1000);
 	}
 
 	public static String normalizeProvisioningSecret(String secret) {
@@ -73,7 +74,8 @@ public class Secrets {
 		} catch (IllegalArgumentException e) {
 			throw new IllegalArgumentException("Bootstrap secret is not valid Base64URL", e);
 		}
-		if (bytes.length != BYTE_LENGTH || isZeroed(bytes)) throw new IllegalArgumentException("Bootstrap secret must be " + BYTE_LENGTH + " non-zero bytes");
+		if (bytes.length != BYTE_LENGTH || isZeroed(bytes))
+			throw new IllegalArgumentException("Bootstrap secret must be " + BYTE_LENGTH + " non-zero bytes");
 		return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
 	}
 
@@ -114,10 +116,13 @@ public class Secrets {
 			return false;
 		}
 		if (checkPlayer && !LoaderServices.gameCall().isPlayerAuthorized(address, issued.playerId(), issued.name())) {
-			LOGGER.warn("Rejecting a secret from {}: {} is no longer authorized - make sure they are whitelisted", address, issued.name());
+			LOGGER.warn(
+					"Rejecting a secret from {}: {} is no longer authorized - make sure they are whitelisted", address,
+					issued.name());
 			return false;
 		}
-		if (issued.timestamp() + ServerConfigStore.current().secretLifetime * 3600 <= System.currentTimeMillis() / 1000) {
+		if (issued.timestamp() + ServerConfigStore.current().secretLifetime * 3600 <= System.currentTimeMillis()
+				/ 1000) {
 			LOGGER.warn("Rejecting an expired secret from {}", address);
 			return false;
 		}

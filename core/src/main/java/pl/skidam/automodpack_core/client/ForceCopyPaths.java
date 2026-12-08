@@ -24,8 +24,12 @@ final class ForceCopyPaths {
 
 	private ForceCopyPaths() {}
 
-	static Set<String> ofActiveMods(Iterable<ModpackJsons.ModpackContentFields.ModpackContentItem> items, Set<String> services, Function<ModpackJsons.ModpackContentFields.ModpackContentItem, Path> resolve,
-			ModFileCache mods, FileCache cache) {
+	static Set<String> ofActiveMods(
+			Iterable<ModpackJsons.ModpackContentFields.ModpackContentItem> items,
+			Set<String> services,
+			Function<ModpackJsons.ModpackContentFields.ModpackContentItem, Path> resolve,
+			ModFileCache mods,
+			FileCache cache) {
 		if (services == null || services.isEmpty()) return Set.of();
 		Set<String> paths = new TreeSet<>();
 		for (ModpackJsons.ModpackContentFields.ModpackContentItem item : items) {

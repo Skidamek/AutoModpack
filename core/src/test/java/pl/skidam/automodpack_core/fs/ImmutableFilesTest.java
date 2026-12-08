@@ -52,8 +52,12 @@ class ImmutableFilesTest {
 		}
 		try {
 			assertEquals("verified content", Files.readString(file));
-			assertEquals(expectedProtection, ImmutableFiles.isProtected(file), "the existing enforcement or degraded policy is unchanged");
-			assertEquals(1, forceEvents(recording, file), "a content force is never skipped or followed by a redundant protection force");
+			assertEquals(
+					expectedProtection, ImmutableFiles.isProtected(file),
+					"the existing enforcement or degraded policy is unchanged");
+			assertEquals(
+					1, forceEvents(recording, file),
+					"a content force is never skipped or followed by a redundant protection force");
 		} finally {
 			ImmutableFiles.unprotect(file);
 			ImmutableFiles.unprotect(control);
@@ -94,10 +98,14 @@ class ImmutableFilesTest {
 
 	@Test
 	void everyIoErrorFromTheForceInvocationIsTerminalAndAPreCallInterruptNeverInvokesIt() throws Exception {
-		for (var cause : List.of(new IOException("Input/output error"), new AccessDeniedException("sharing"), new ClosedByInterruptException())) {
+		for (var cause : List.of(
+				new IOException("Input/output error"), new AccessDeniedException("sharing"),
+				new ClosedByInterruptException())) {
 			AtomicInteger calls = new AtomicInteger();
 			try (var channel = new ForceChannel(cause, calls)) {
-				var failure = assertThrows(ImmutableFiles.ForceFailedException.class, () -> ImmutableFiles.force(channel, Path.of("held.obj")));
+				var failure = assertThrows(
+						ImmutableFiles.ForceFailedException.class,
+						() -> ImmutableFiles.force(channel, Path.of("held.obj")));
 				assertSame(cause, failure.getCause());
 				assertEquals(1, calls.get());
 				assertTrue(channel.metadata);
@@ -124,8 +132,14 @@ class ImmutableFilesTest {
 
 	private static long forceEvents(Path recording, Path file) throws IOException {
 		Path expected = file.toAbsolutePath().normalize();
-		return RecordingFile.readAllEvents(recording).stream().filter(event -> event.getEventType().getName().equals("jdk.FileForce")).map(event -> event.getString("path"))
-				.filter(Objects::nonNull).map(path -> Path.of(path).toAbsolutePath().normalize()).filter(expected::equals).count();
+		return RecordingFile.readAllEvents(recording)
+				.stream()
+				.filter(event -> event.getEventType().getName().equals("jdk.FileForce"))
+				.map(event -> event.getString("path"))
+				.filter(Objects::nonNull)
+				.map(path -> Path.of(path).toAbsolutePath().normalize())
+				.filter(expected::equals)
+				.count();
 	}
 
 	private static final class ForceChannel extends FileChannel {

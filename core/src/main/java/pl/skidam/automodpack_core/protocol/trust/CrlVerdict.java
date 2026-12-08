@@ -43,7 +43,9 @@ final class CrlVerdict {
 	private static X509Certificate issuer(X509Certificate leaf, X509Certificate[] presented) {
 		if (presented == null) return null;
 		for (X509Certificate candidate : presented) {
-			if (candidate == null || candidate.equals(leaf) || !candidate.getSubjectX500Principal().equals(leaf.getIssuerX500Principal())) continue;
+			if (candidate == null || candidate.equals(leaf)
+					|| !candidate.getSubjectX500Principal().equals(leaf.getIssuerX500Principal()))
+				continue;
 			try {
 				leaf.verify(candidate.getPublicKey());
 				return candidate;
@@ -58,10 +60,14 @@ final class CrlVerdict {
 		try {
 			CertPathValidator validator = CertPathValidator.getInstance("PKIX");
 			PKIXRevocationChecker revocation = (PKIXRevocationChecker) validator.getRevocationChecker();
-			revocation.setOptions(EnumSet.of(PKIXRevocationChecker.Option.ONLY_END_ENTITY, PKIXRevocationChecker.Option.PREFER_CRLS, PKIXRevocationChecker.Option.NO_FALLBACK));
+			revocation.setOptions(
+					EnumSet.of(
+							PKIXRevocationChecker.Option.ONLY_END_ENTITY, PKIXRevocationChecker.Option.PREFER_CRLS,
+							PKIXRevocationChecker.Option.NO_FALLBACK));
 			PKIXParameters parameters = new PKIXParameters(Set.of(new TrustAnchor(issuer, null)));
 			parameters.addCertPathChecker(revocation);
-			parameters.addCertStore(CertStore.getInstance("Collection", new CollectionCertStoreParameters(List.of(crl))));
+			parameters
+					.addCertStore(CertStore.getInstance("Collection", new CollectionCertStoreParameters(List.of(crl))));
 			validator.validate(CertificateFactory.getInstance("X.509").generateCertPath(List.of(leaf)), parameters);
 			return GOOD;
 		} catch (CertPathValidatorException e) {

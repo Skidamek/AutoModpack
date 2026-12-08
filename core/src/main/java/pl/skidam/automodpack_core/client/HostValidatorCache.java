@@ -32,7 +32,8 @@ public final class HostValidatorCache {
 	private final Map<String, String> entries;
 	private final Durable.Rebuildable<Map<String, String>> document;
 
-	private HostValidatorCache(Path file, Durable.Rebuildable<Map<String, String>> document, Map<String, String> entries) {
+	private HostValidatorCache(Path file, Durable.Rebuildable<Map<String, String>> document,
+			Map<String, String> entries) {
 		this.file = file;
 		this.document = document;
 		this.entries = entries;
@@ -55,14 +56,18 @@ public final class HostValidatorCache {
 		try {
 			document.read().ifPresent(entries::putAll);
 		} catch (IOException e) {
-			LOGGER.warn("Cannot read the host validator cache {}; conditionals fall back to sha1-only", file.getFileName(), e);
+			LOGGER.warn(
+					"Cannot read the host validator cache {}; conditionals fall back to sha1-only", file.getFileName(),
+					e);
 		}
 		return new HostValidatorCache(file, document, entries);
 	}
 
 	@SuppressWarnings("unchecked")
 	private static Durable.Rebuildable<Map<String, String>> document(Path file) {
-		return Durable.rebuildable(file, (Class<Map<String, String>>) (Class<?>) Map.class, "Host validator cache", HostValidatorCache::normalized);
+		return Durable.rebuildable(
+				file, (Class<Map<String, String>>) (Class<?>) Map.class, "Host validator cache",
+				HostValidatorCache::normalized);
 	}
 
 	private static Map<String, String> normalized(Map<String, String> entries) {
@@ -73,7 +78,8 @@ public final class HostValidatorCache {
 			Object value = entry.getValue();
 			// Raw Map parsing turns JSON numbers and objects into Double and LinkedTreeMap: reject before any String cast so
 			// the corrupt document is set aside instead of failing a reader with a ClassCastException.
-			if (!(key instanceof String) || !(value instanceof String)) throw new IllegalArgumentException("Host validator cache entry is not a string pair");
+			if (!(key instanceof String) || !(value instanceof String))
+				throw new IllegalArgumentException("Host validator cache entry is not a string pair");
 			normalized.put((String) key, (String) value);
 		}
 		return normalized;

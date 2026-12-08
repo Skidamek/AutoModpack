@@ -52,7 +52,9 @@ public final class EarlyServiceLayer {
 	 * own classloader after the bootstrap append.
 	 */
 	public static void runCandidateLocators(List<Path> jars, ILaunchContext context, IDiscoveryPipeline pipeline) {
-		EarlyServiceReplay.runCandidateLocators(jars, jar -> serviceImpls(jar, Fml4EarlyServiceGeneration.CANDIDATE_LOCATOR_SERVICE), EarlyServiceLayer::classLoaderFor, context, pipeline);
+		EarlyServiceReplay.runCandidateLocators(
+				jars, jar -> serviceImpls(jar, Fml4EarlyServiceGeneration.CANDIDATE_LOCATOR_SERVICE),
+				EarlyServiceLayer::classLoaderFor, context, pipeline);
 	}
 
 	/**
@@ -60,7 +62,9 @@ public final class EarlyServiceLayer {
 	 * (inner) mod jar. fml10/11 does not call this; FML enumerates those locators itself.
 	 */
 	public static void runDependencyLocators(List<Path> jars, List<IModFile> loadedMods, IDiscoveryPipeline pipeline) {
-		EarlyServiceReplay.runDependencyLocators(jars, jar -> serviceImpls(jar, Fml4EarlyServiceGeneration.DEPENDENCY_LOCATOR_SERVICE), EarlyServiceLayer::classLoaderFor, loadedMods, pipeline);
+		EarlyServiceReplay.runDependencyLocators(
+				jars, jar -> serviceImpls(jar, Fml4EarlyServiceGeneration.DEPENDENCY_LOCATOR_SERVICE),
+				EarlyServiceLayer::classLoaderFor, loadedMods, pipeline);
 	}
 
 	/**
@@ -77,8 +81,10 @@ public final class EarlyServiceLayer {
 			try {
 				readers.add(Class.forName(impl, true, cl).getDeclaredConstructor().newInstance());
 			} catch (Throwable t) {
-				throw new IllegalStateException("[AutoModpack] Failed to instantiate IModFileReader " + impl + " from " + jar.getFileName()
-						+ "; refusing to continue with the mod silently missing", t);
+				throw new IllegalStateException(
+						"[AutoModpack] Failed to instantiate IModFileReader " + impl + " from " + jar.getFileName()
+								+ "; refusing to continue with the mod silently missing",
+						t);
 			}
 		}
 		EarlyServiceReplay.forwardModFileReaders(readers, jar.getFileName().toString(), pipeline);
@@ -92,7 +98,8 @@ public final class EarlyServiceLayer {
 	 * non-standalone one has its outer classes bridged there instead.
 	 */
 	public static boolean isStandaloneModFile(Path jar) {
-		return Boolean.TRUE.equals(ModLauncherEarlyServiceBridge.facts(jar, Fml4EarlyServiceGeneration.PROFILE).extra());
+		return Boolean.TRUE
+				.equals(ModLauncherEarlyServiceBridge.facts(jar, Fml4EarlyServiceGeneration.PROFILE).extra());
 	}
 
 	/**
@@ -124,11 +131,14 @@ public final class EarlyServiceLayer {
 					for (ITransformer<?> transformer : coremod.getTransformers()) {
 						transformers.add(transformer);
 					}
-					LOGGER.debug("[AutoModpack] Forwarding {} transformer(s) from in-place coremod {} ({})", transformers.size() - before, impl,
-							jar.getFileName());
+					LOGGER.debug(
+							"[AutoModpack] Forwarding {} transformer(s) from in-place coremod {} ({})",
+							transformers.size() - before, impl, jar.getFileName());
 				} catch (Throwable t) {
-					throw new IllegalStateException("[AutoModpack] Failed to run in-place coremod " + impl + " from " + jar.getFileName()
-							+ "; refusing to continue with the mod silently missing", t);
+					throw new IllegalStateException(
+							"[AutoModpack] Failed to run in-place coremod " + impl + " from " + jar.getFileName()
+									+ "; refusing to continue with the mod silently missing",
+							t);
 				}
 			}
 			// A transformation service's transformers are forwarded separately, by
@@ -149,7 +159,9 @@ public final class EarlyServiceLayer {
 	 * ModLauncherEarlyServiceBridge#bridgeEarlyServicesToGameLayer}, not a copy.
 	 */
 	public static boolean isCoremodJar(Path jar) {
-		return !ModLauncherEarlyServiceBridge.serviceImpls(jar, Fml4EarlyServiceGeneration.COREMOD_SERVICE, Fml4EarlyServiceGeneration.PROFILE).isEmpty();
+		return !ModLauncherEarlyServiceBridge
+				.serviceImpls(jar, Fml4EarlyServiceGeneration.COREMOD_SERVICE, Fml4EarlyServiceGeneration.PROFILE)
+				.isEmpty();
 	}
 
 	public static boolean isEarlyServiceJar(Path jar) {
@@ -174,19 +186,27 @@ public final class EarlyServiceLayer {
 	 * the launch. Only the fml4 generation ever executes into this class, so only it ever links it.
 	 */
 	static void bootstrap(String[] arguments) {
-		ModLauncherEarlyServiceBridge.bootstrap(Fml4EarlyServiceGeneration.PROFILE, registered -> fireGraphicsBootstrappers(registered, arguments));
+		ModLauncherEarlyServiceBridge.bootstrap(
+				Fml4EarlyServiceGeneration.PROFILE, registered -> fireGraphicsBootstrappers(registered, arguments));
 	}
 
 	private static void fireGraphicsBootstrappers(List<Path> registered, String[] arguments) {
 		for (Path jar : registered) {
 			for (String impl : serviceImpls(jar, Fml4EarlyServiceGeneration.GRAPHICS_BOOTSTRAPPER_SERVICE)) {
 				try {
-					GraphicsBootstrapper bootstrapper = (GraphicsBootstrapper) Class.forName(impl, true, classLoaderFor(jar)).getDeclaredConstructor().newInstance();
-					LOGGER.debug("[AutoModpack] Invoking in-place GraphicsBootstrapper {} ({}) from {}", impl, bootstrapper.name(), jar.getFileName());
+					GraphicsBootstrapper bootstrapper = (GraphicsBootstrapper) Class
+							.forName(impl, true, classLoaderFor(jar))
+							.getDeclaredConstructor()
+							.newInstance();
+					LOGGER.debug(
+							"[AutoModpack] Invoking in-place GraphicsBootstrapper {} ({}) from {}", impl,
+							bootstrapper.name(), jar.getFileName());
 					bootstrapper.bootstrap(arguments);
 				} catch (Throwable t) {
 					throw new IllegalStateException(
-							"[AutoModpack] In-place GraphicsBootstrapper " + impl + " from " + jar.getFileName() + " failed; refusing to continue", t);
+							"[AutoModpack] In-place GraphicsBootstrapper " + impl + " from " + jar.getFileName()
+									+ " failed; refusing to continue",
+							t);
 				}
 			}
 		}

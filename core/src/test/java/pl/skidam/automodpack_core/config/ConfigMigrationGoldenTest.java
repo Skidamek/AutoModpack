@@ -43,7 +43,9 @@ class ConfigMigrationGoldenTest {
 		assertEquals(Set.of("options.txt", "config/**"), config.modpack.editable);
 		assertEquals(ServerSideModExclusion.PLATFORMS, config.modpack.autoExcludeServerSideMods);
 		assertEquals(GroupSelectionMode.REQUIRED, config.modpack.groups.get("main").selection);
-		assertEquals(Set.of("mods/*.jar", "kubejs/**", "!kubejs/server_scripts/**"), config.modpack.groups.get("main").fromServer);
+		assertEquals(
+				Set.of("mods/*.jar", "kubejs/**", "!kubejs/server_scripts/**"),
+				config.modpack.groups.get("main").fromServer);
 		assertEquals(ModpackConnectionMode.HTTP, config.connectionMode);
 		assertEquals("0.0.0.0", config.bindAddress);
 		assertEquals(25565, config.bindPort);
@@ -72,9 +74,11 @@ class ConfigMigrationGoldenTest {
 		Path json = dir.resolve("automodpack-client.json");
 		Files.writeString(json, V4_CLIENT_JSON, StandardCharsets.UTF_8);
 
-		ClientConfigFieldsV3 config = TomlConfigs.read(dir.resolve("client.toml"), ClientConfigFieldsV3.class).orElseThrow();
+		ClientConfigFieldsV3 config = TomlConfigs.read(dir.resolve("client.toml"), ClientConfigFieldsV3.class)
+				.orElseThrow();
 
-		assertArrayEquals(V4_CLIENT_TOML.getBytes(StandardCharsets.UTF_8), Files.readAllBytes(dir.resolve("client.toml")));
+		assertArrayEquals(
+				V4_CLIENT_TOML.getBytes(StandardCharsets.UTF_8), Files.readAllBytes(dir.resolve("client.toml")));
 		assertFalse(config.updateSelectedModpackOnLaunch);
 		assertTrue(config.selfUpdater);
 		assertFalse(config.syncAutoModpackVersion);
@@ -96,7 +100,8 @@ class ConfigMigrationGoldenTest {
 		assertArrayEquals(V5_SERVER_TOML.getBytes(StandardCharsets.UTF_8), Files.readAllBytes(server()));
 		assertEquals("RC Pack", config.modpack.name);
 		assertEquals(ServerSideModExclusion.DISABLED, config.modpack.autoExcludeServerSideMods);
-		assertTrue(config.modpack.categories.isEmpty(), "the lone legacy General category flattens into top-level groups");
+		assertTrue(
+				config.modpack.categories.isEmpty(), "the lone legacy General category flattens into top-level groups");
 		assertEquals(GroupSelectionMode.REQUIRED, config.modpack.groups.get("main").selection);
 		assertEquals(Set.of("mods/*.jar", "kubejs/**"), config.modpack.groups.get("main").fromServer);
 		assertEquals(GroupSelectionMode.RECOMMENDED, config.modpack.groups.get("extras").selection);
@@ -130,9 +135,11 @@ class ConfigMigrationGoldenTest {
 		Path conf = dir.resolve("client.conf");
 		Files.writeString(conf, V5_CLIENT_CONF, StandardCharsets.UTF_8);
 
-		ClientConfigFieldsV3 config = TomlConfigs.read(dir.resolve("client.toml"), ClientConfigFieldsV3.class).orElseThrow();
+		ClientConfigFieldsV3 config = TomlConfigs.read(dir.resolve("client.toml"), ClientConfigFieldsV3.class)
+				.orElseThrow();
 
-		assertArrayEquals(V5_CLIENT_TOML.getBytes(StandardCharsets.UTF_8), Files.readAllBytes(dir.resolve("client.toml")));
+		assertArrayEquals(
+				V5_CLIENT_TOML.getBytes(StandardCharsets.UTF_8), Files.readAllBytes(dir.resolve("client.toml")));
 		assertFalse(config.updateSelectedModpackOnLaunch);
 		assertTrue(config.selfUpdater);
 		assertFalse(config.syncAutoModpackVersion);

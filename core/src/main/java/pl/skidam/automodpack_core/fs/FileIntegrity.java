@@ -44,7 +44,12 @@ public final class FileIntegrity {
 		}
 	}
 
-	static boolean matches(Path file, long expectedSize, String expectedSha1, FileCache cache, FileCache.StatSnapshot snapshot) {
+	static boolean matches(
+			Path file,
+			long expectedSize,
+			String expectedSha1,
+			FileCache cache,
+			FileCache.StatSnapshot snapshot) {
 		if (!snapshot.isTrackedRegularFile() || snapshot.size() != expectedSize) return false;
 		String hash = identityHash(file, cache, snapshot);
 		return hash != null && expectedSha1.equalsIgnoreCase(hash);
@@ -77,8 +82,14 @@ public final class FileIntegrity {
 	}
 
 	/** Snapshot-carrying variant of {@link #observedHash(Path, long, String, FileCache)} so callers avoid re-statting. */
-	public static String observedHash(Path file, long expectedSize, String expectedSha1, FileCache cache, FileCache.StatSnapshot snapshot) {
-		if (matchesNamed(file, expectedSize, expectedSha1, cache, snapshot)) return HashUtils.normalizeSha1(expectedSha1);
+	public static String observedHash(
+			Path file,
+			long expectedSize,
+			String expectedSha1,
+			FileCache cache,
+			FileCache.StatSnapshot snapshot) {
+		if (matchesNamed(file, expectedSize, expectedSha1, cache, snapshot))
+			return HashUtils.normalizeSha1(expectedSha1);
 		return identityHash(file, cache, snapshot);
 	}
 
@@ -107,7 +118,8 @@ public final class FileIntegrity {
 	}
 
 	/** Worktree identity for apply: a sharing violation on a regular file is IO. A directory or other non-file at the path is a mismatch. */
-	public static boolean observe(Path file, long expectedSize, String expectedSha1, FileCache cache) throws IOException {
+	public static boolean observe(Path file, long expectedSize, String expectedSha1, FileCache cache)
+			throws IOException {
 		FileCache.StatSnapshot snapshot = regularFileSnapshot(file);
 		if (snapshot == null) return false;
 		try (var ignored = Files.newByteChannel(file, Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS))) {
@@ -116,7 +128,8 @@ public final class FileIntegrity {
 	}
 
 	/** Named-object identity for apply: a sharing violation on a regular file is IO. A directory or other non-file at the path is a mismatch. */
-	public static boolean observeNamed(Path file, long expectedSize, String expectedSha1, FileCache cache) throws IOException {
+	public static boolean observeNamed(Path file, long expectedSize, String expectedSha1, FileCache cache)
+			throws IOException {
 		if (!HashUtils.isSha1(expectedSha1)) return false;
 		FileCache.StatSnapshot snapshot = regularFileSnapshot(file);
 		if (snapshot == null) return false;
@@ -139,7 +152,12 @@ public final class FileIntegrity {
 		}
 	}
 
-	static boolean matchesNamed(Path file, long expectedSize, String expectedSha1, FileCache cache, FileCache.StatSnapshot snapshot) {
+	static boolean matchesNamed(
+			Path file,
+			long expectedSize,
+			String expectedSha1,
+			FileCache cache,
+			FileCache.StatSnapshot snapshot) {
 		if (!HashUtils.isSha1(expectedSha1)) return false;
 		if (!snapshot.isTrackedRegularFile() || snapshot.size() != expectedSize) return false;
 		if (cache == null) return true;
@@ -152,10 +170,16 @@ public final class FileIntegrity {
 	 * named tripwire, which rehashes only when that tripwire is disturbed; worktree identity would rehash
 	 * on the ctime our own {@code link()} and {@code chmod()} bump at every publication.
 	 */
-	public static boolean matchesObject(Path file, Path canonicalObject, long expectedSize, String expectedSha1, FileCache cache) {
+	public static boolean matchesObject(
+			Path file,
+			Path canonicalObject,
+			long expectedSize,
+			String expectedSha1,
+			FileCache cache) {
 		if (!HashUtils.isSha1(expectedSha1)) return false;
 		try {
-			return matchesObject(file, FileCache.statSnapshot(file), canonicalObject, expectedSize, expectedSha1, cache);
+			return matchesObject(
+					file, FileCache.statSnapshot(file), canonicalObject, expectedSize, expectedSha1, cache);
 		} catch (IOException e) {
 			return false;
 		}
@@ -165,13 +189,22 @@ public final class FileIntegrity {
 	 * Snapshot-carrying variant of {@link #matchesObject(Path, Path, long, String, FileCache)} so bulk directory
 	 * walkers answer from the in-memory immutable cache first without opening either {@code file} or {@code canonicalObject}.
 	 */
-	public static boolean matchesObject(Path file, FileCache.StatSnapshot fileSnapshot, Path canonicalObject, long expectedSize, String expectedSha1, FileCache cache) {
+	public static boolean matchesObject(
+			Path file,
+			FileCache.StatSnapshot fileSnapshot,
+			Path canonicalObject,
+			long expectedSize,
+			String expectedSha1,
+			FileCache cache) {
 		if (!HashUtils.isSha1(expectedSha1)) return false;
-		if (fileSnapshot == null || !fileSnapshot.isTrackedRegularFile() || fileSnapshot.size() != expectedSize) return false;
-		if (cache != null && cache.matchesImmutableCachedOnly(file, expectedSize, expectedSha1, fileSnapshot)) return true;
+		if (fileSnapshot == null || !fileSnapshot.isTrackedRegularFile() || fileSnapshot.size() != expectedSize)
+			return false;
+		if (cache != null && cache.matchesImmutableCachedOnly(file, expectedSize, expectedSha1, fileSnapshot))
+			return true;
 		try {
 			FileCache.StatSnapshot canonical = FileCache.statSnapshot(canonicalObject);
-			if (matchesNamed(canonicalObject, expectedSize, expectedSha1, cache, canonical) && sameInode(file, canonicalObject, fileSnapshot, canonical)) {
+			if (matchesNamed(canonicalObject, expectedSize, expectedSha1, cache, canonical)
+					&& sameInode(file, canonicalObject, fileSnapshot, canonical)) {
 				if (cache != null) cache.seedImmutable(file, fileSnapshot, expectedSha1);
 				return true;
 			}
@@ -190,9 +223,14 @@ public final class FileIntegrity {
 		}
 	}
 
-	private static boolean sameInode(Path left, Path right, FileCache.StatSnapshot leftSnapshot, FileCache.StatSnapshot rightSnapshot) throws IOException {
+	private static boolean sameInode(
+			Path left,
+			Path right,
+			FileCache.StatSnapshot leftSnapshot,
+			FileCache.StatSnapshot rightSnapshot) throws IOException {
 		if (!leftSnapshot.isTrackedRegularFile() || !rightSnapshot.isTrackedRegularFile()) return false;
-		if (leftSnapshot.fileKey() != null && rightSnapshot.fileKey() != null) return leftSnapshot.fileKey().equals(rightSnapshot.fileKey());
+		if (leftSnapshot.fileKey() != null && rightSnapshot.fileKey() != null)
+			return leftSnapshot.fileKey().equals(rightSnapshot.fileKey());
 		return Files.isSameFile(left, right);
 	}
 }

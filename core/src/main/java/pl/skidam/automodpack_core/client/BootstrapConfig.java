@@ -15,10 +15,12 @@ public final class BootstrapConfig {
 
 	public static Validated validate(ConnectionJsons.KnownHostsBootstrapFields fields) {
 		if (fields == null) throw new IllegalArgumentException("Bootstrap configuration is missing");
-		if (fields.origin == null || fields.origin.isBlank()) throw new IllegalArgumentException("Bootstrap origin is required");
+		if (fields.origin == null || fields.origin.isBlank())
+			throw new IllegalArgumentException("Bootstrap origin is required");
 
 		InetSocketAddress origin = AddressHelpers.parseOrigin(fields.origin);
-		String fingerprint = fields.fingerprint == null || fields.fingerprint.isBlank() ? null : NetUtils.normalizeFingerprint(fields.fingerprint);
+		String fingerprint = fields.fingerprint == null || fields.fingerprint.isBlank() ? null
+				: NetUtils.normalizeFingerprint(fields.fingerprint);
 		boolean hasEndpoint = fields.endpoint != null && !fields.endpoint.isBlank();
 		boolean hasModpackId = fields.modpackId != null && !fields.modpackId.isBlank();
 		String secret = Secrets.normalizeProvisioningSecret(fields.secret);
@@ -26,49 +28,85 @@ public final class BootstrapConfig {
 
 		if (!hasEndpoint) {
 			if (hasModpackId) throw new IllegalArgumentException("Bootstrap modpackId requires an endpoint");
-			if (fields.connectionMode != null) throw new IllegalArgumentException("Bootstrap connectionMode requires an endpoint");
+			if (fields.connectionMode != null)
+				throw new IllegalArgumentException("Bootstrap connectionMode requires an endpoint");
 			if (secret != null) throw new IllegalArgumentException("Bootstrap secret requires an endpoint");
 			return new Validated(origin, fingerprint, null, null, null, null, serverName);
 		}
 
-		if (!hasModpackId || !ModpackId.isValid(fields.modpackId)) throw new IllegalArgumentException("Bootstrap endpoint requires a valid modpackId");
-		if (fields.connectionMode == null) throw new IllegalArgumentException("Bootstrap endpoint requires connectionMode");
+		if (!hasModpackId || !ModpackId.isValid(fields.modpackId))
+			throw new IllegalArgumentException("Bootstrap endpoint requires a valid modpackId");
+		if (fields.connectionMode == null)
+			throw new IllegalArgumentException("Bootstrap endpoint requires connectionMode");
 		InetSocketAddress endpoint = AddressHelpers.parseEndpoint(fields.endpoint);
-		return new Validated(origin, fingerprint, fields.modpackId, endpoint, fields.connectionMode, secret, serverName);
+		return new Validated(
+				origin, fingerprint, fields.modpackId, endpoint, fields.connectionMode, secret, serverName);
 	}
 
 	/** The endpoint a bootstrap install advertises: the explicit one, or what the config and connection mode say this host serves. */
-	public static InetSocketAddress resolveEndpoint(InetSocketAddress origin, ServerConfigJsons.ServerConfigFieldsV3 config, String explicitEndpoint, ModpackConnectionMode mode) {
-		if (explicitEndpoint != null && !explicitEndpoint.isBlank()) return AddressHelpers.parseEndpoint(explicitEndpoint);
+	public static InetSocketAddress resolveEndpoint(
+			InetSocketAddress origin,
+			ServerConfigJsons.ServerConfigFieldsV3 config,
+			String explicitEndpoint,
+			ModpackConnectionMode mode) {
+		if (explicitEndpoint != null && !explicitEndpoint.isBlank())
+			return AddressHelpers.parseEndpoint(explicitEndpoint);
 
-		String host = config.advertisedEndpointHost != null && !config.advertisedEndpointHost.isBlank() ? config.advertisedEndpointHost.trim() : origin.getHostString();
+		String host = config.advertisedEndpointHost != null && !config.advertisedEndpointHost.isBlank()
+				? config.advertisedEndpointHost.trim()
+				: origin.getHostString();
 		int port;
 		if (config.advertisedEndpointPort > 0) port = config.advertisedEndpointPort;
 		else if (mode == ModpackConnectionMode.HOLEPUNCH) port = origin.getPort();
 		else if (mode == ModpackConnectionMode.MAGIC) port = config.bindPort > 0 ? config.bindPort : origin.getPort();
 		else if (config.bindPort > 0) port = config.bindPort;
-		else throw new IllegalArgumentException("HTTP bootstrap install requires an explicit endpoint or configured bindPort / advertisedEndpointPort");
+		else
+			throw new IllegalArgumentException(
+					"HTTP bootstrap install requires an explicit endpoint or configured bindPort / advertisedEndpointPort");
 		return AddressHelpers.parseEndpoint(AddressHelpers.formatAddress(AddressHelpers.format(host, port)));
 	}
 
-	public static ConnectionJsons.KnownHostsBootstrapFields pin(InetSocketAddress origin, String fingerprint, String serverName) {
+	public static ConnectionJsons.KnownHostsBootstrapFields pin(
+			InetSocketAddress origin,
+			String fingerprint,
+			String serverName) {
 		Validated validated = validate(fields(origin, fingerprint, null, null, null, null, serverName));
 		return fields(validated.origin(), validated.fingerprint(), null, null, null, null, validated.serverName());
 	}
 
-	public static ConnectionJsons.KnownHostsBootstrapFields install(InetSocketAddress origin, String fingerprint, String modpackId, InetSocketAddress endpoint,
-			ModpackConnectionMode connectionMode, String secret) {
+	public static ConnectionJsons.KnownHostsBootstrapFields install(
+			InetSocketAddress origin,
+			String fingerprint,
+			String modpackId,
+			InetSocketAddress endpoint,
+			ModpackConnectionMode connectionMode,
+			String secret) {
 		return install(origin, fingerprint, modpackId, endpoint, connectionMode, secret, null);
 	}
 
-	public static ConnectionJsons.KnownHostsBootstrapFields install(InetSocketAddress origin, String fingerprint, String modpackId, InetSocketAddress endpoint,
-			ModpackConnectionMode connectionMode, String secret, String serverName) {
-		Validated validated = validate(fields(origin, fingerprint, modpackId, endpoint, connectionMode, secret, serverName));
-		return fields(validated.origin(), validated.fingerprint(), validated.modpackId(), validated.endpoint(), validated.connectionMode(), validated.secret(), validated.serverName());
+	public static ConnectionJsons.KnownHostsBootstrapFields install(
+			InetSocketAddress origin,
+			String fingerprint,
+			String modpackId,
+			InetSocketAddress endpoint,
+			ModpackConnectionMode connectionMode,
+			String secret,
+			String serverName) {
+		Validated validated = validate(
+				fields(origin, fingerprint, modpackId, endpoint, connectionMode, secret, serverName));
+		return fields(
+				validated.origin(), validated.fingerprint(), validated.modpackId(), validated.endpoint(),
+				validated.connectionMode(), validated.secret(), validated.serverName());
 	}
 
-	private static ConnectionJsons.KnownHostsBootstrapFields fields(InetSocketAddress origin, String fingerprint, String modpackId, InetSocketAddress endpoint,
-			ModpackConnectionMode connectionMode, String secret, String serverName) {
+	private static ConnectionJsons.KnownHostsBootstrapFields fields(
+			InetSocketAddress origin,
+			String fingerprint,
+			String modpackId,
+			InetSocketAddress endpoint,
+			ModpackConnectionMode connectionMode,
+			String secret,
+			String serverName) {
 		ConnectionJsons.KnownHostsBootstrapFields fields = new ConnectionJsons.KnownHostsBootstrapFields();
 		fields.origin = AddressHelpers.formatAddress(origin);
 		fields.fingerprint = fingerprint;
@@ -84,7 +122,13 @@ public final class BootstrapConfig {
 		return serverName == null || serverName.isBlank() ? null : serverName.trim();
 	}
 
-	public record Validated(InetSocketAddress origin, String fingerprint, String modpackId, InetSocketAddress endpoint, ModpackConnectionMode connectionMode, String secret,
+	public record Validated(
+			InetSocketAddress origin,
+			String fingerprint,
+			String modpackId,
+			InetSocketAddress endpoint,
+			ModpackConnectionMode connectionMode,
+			String secret,
 			String serverName) {
 		public boolean installsModpack() {
 			return endpoint != null;

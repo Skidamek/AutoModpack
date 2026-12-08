@@ -55,30 +55,55 @@ abstract class CommitCrashFixtures {
 
 	static UpdatePlan projectionPlan(SelectedModpackTarget target, String path, byte[] content) throws Exception {
 		String hash = HashUtils.sha1(content);
-		return UpdateTestFixtures.plan(target, List.of(PlanRows.operation(Root.PROJECTION, path, OperationType.INSTALL_OBJECT, hash, content.length, null)),
+		return UpdateTestFixtures.plan(
+				target,
+				List.of(
+						PlanRows.operation(
+								Root.PROJECTION, path, OperationType.INSTALL_OBJECT, hash, content.length, null)),
 				List.of(PlanRows.projected(Root.PROJECTION, path, true, hash, content.length)));
 	}
 
-	static UpdatePlan gamePlan(SelectedModpackTarget target, String path, byte[] content, String expectedExisting) throws Exception {
+	static UpdatePlan gamePlan(SelectedModpackTarget target, String path, byte[] content, String expectedExisting)
+			throws Exception {
 		String hash = HashUtils.sha1(content);
-		return UpdateTestFixtures.plan(target, List.of(PlanRows.operation(Root.PROJECTION, path, OperationType.INSTALL_OBJECT, hash, content.length, null),
-				PlanRows.operation(Root.GAME_DIR, path, OperationType.INSTALL_OBJECT, hash, content.length, expectedExisting)),
-				List.of(PlanRows.projected(Root.PROJECTION, path, true, hash, content.length), PlanRows.projected(Root.GAME_DIR, path, true, hash, content.length)));
+		return UpdateTestFixtures.plan(
+				target,
+				List.of(
+						PlanRows.operation(
+								Root.PROJECTION, path, OperationType.INSTALL_OBJECT, hash, content.length, null),
+						PlanRows.operation(
+								Root.GAME_DIR, path, OperationType.INSTALL_OBJECT, hash, content.length,
+								expectedExisting)),
+				List.of(
+						PlanRows.projected(Root.PROJECTION, path, true, hash, content.length),
+						PlanRows.projected(Root.GAME_DIR, path, true, hash, content.length)));
 	}
 
 	static UpdateTransaction persistedTransaction(ClientStorage storage) throws IOException {
 		return new UpdateJournal(storage).read().transaction();
 	}
 
-	static UpdateCommit.Outcome commit(ClientStorage storage, UpdatePlan plan, SelectedModpackTarget target) throws IOException {
+	static UpdateCommit.Outcome commit(ClientStorage storage, UpdatePlan plan, SelectedModpackTarget target)
+			throws IOException {
 		return commit(storage, plan, target, null);
 	}
 
-	static UpdateCommit.Outcome commit(ClientStorage storage, UpdatePlan plan, SelectedModpackTarget target, String supersedes) throws IOException {
-		return commits(storage).run(new UpdateCommit.Fresh(() -> new UpdateCommit.Built(UpdateTestFixtures.createTransaction(storage, plan, target), target), supersedes, null));
+	static UpdateCommit.Outcome commit(
+			ClientStorage storage,
+			UpdatePlan plan,
+			SelectedModpackTarget target,
+			String supersedes) throws IOException {
+		return commits(storage).run(
+				new UpdateCommit.Fresh(
+						() -> new UpdateCommit.Built(
+								UpdateTestFixtures.createTransaction(storage, plan, target), target),
+						supersedes, null));
 	}
 
-	static UpdateCommit.Outcome commit(ClientStorage storage, UpdateTransaction transaction, SelectedModpackTarget target) throws IOException {
+	static UpdateCommit.Outcome commit(
+			ClientStorage storage,
+			UpdateTransaction transaction,
+			SelectedModpackTarget target) throws IOException {
 		return commits(storage).run(new UpdateCommit.Fresh(() -> new UpdateCommit.Built(transaction, target), null));
 	}
 
@@ -103,7 +128,14 @@ abstract class CommitCrashFixtures {
 		return hash;
 	}
 
-	static SelectedModpackTarget twoFileTarget(ClientStorage storage, String pathA, String pathB, String hashA, long sizeA, String hashB, long sizeB) throws IOException {
+	static SelectedModpackTarget twoFileTarget(
+			ClientStorage storage,
+			String pathA,
+			String pathB,
+			String hashA,
+			long sizeA,
+			String hashB,
+			long sizeB) throws IOException {
 		ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
 		fields.modpackId = PACK;
 		fields.modpackName = "Test";
@@ -113,7 +145,8 @@ abstract class CommitCrashFixtures {
 		fields.groups = Map.of("main", group);
 		PackDocument document = TestPacks.document(GroupManifestValidator.validate(fields));
 		TestPacks.stageGeneration(storage, document);
-		return SelectedModpackTarget.prepare(document, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
+		return SelectedModpackTarget
+				.prepare(document, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.LINUX);
 	}
 
 	static ModpackJsons.CompleteModpackContentFields.GroupFileFields file(String path, String hash, long size) {
@@ -125,10 +158,19 @@ abstract class CommitCrashFixtures {
 		return file;
 	}
 
-	static SelectedModpackTarget nextTarget(ClientStorage storage, SelectedModpackTarget parent, String path, String hash, long size, Instant createdAt) throws IOException {
-		GroupManifest manifest = GroupManifestValidator.validate(UpdateTestFixtures.fields(path, "mod", false, hash, size));
-		PackDocument document = PackDocument.create(manifest, TestPacks.policySha1(manifest), createdAt, parent.document().ownershipLedger());
+	static SelectedModpackTarget nextTarget(
+			ClientStorage storage,
+			SelectedModpackTarget parent,
+			String path,
+			String hash,
+			long size,
+			Instant createdAt) throws IOException {
+		GroupManifest manifest = GroupManifestValidator
+				.validate(UpdateTestFixtures.fields(path, "mod", false, hash, size));
+		PackDocument document = PackDocument
+				.create(manifest, TestPacks.policySha1(manifest), createdAt, parent.document().ownershipLedger());
 		TestPacks.stageGeneration(storage, document);
-		return SelectedModpackTarget.prepare(document, parent.selection().intent(), parent.selection().intent(), ClientPlatform.LINUX);
+		return SelectedModpackTarget
+				.prepare(document, parent.selection().intent(), parent.selection().intent(), ClientPlatform.LINUX);
 	}
 }

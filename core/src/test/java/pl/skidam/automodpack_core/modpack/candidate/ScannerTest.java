@@ -73,7 +73,8 @@ class ScannerTest {
 		Files.writeString(resourcepacks.resolve("pack.zip"), "resource pack", StandardCharsets.UTF_8);
 		Files.writeString(shaderpacks.resolve("shader.zip"), "shader pack", StandardCharsets.UTF_8);
 		var files = scan(server, groups, Map.of("main", group())).manifest().groups().get("main").files();
-		for (String path : List.of("resourcepacks/mod-shaped.jar", "resourcepacks/pack.zip", "shaderpacks/shader.zip")) assertNotNull(files.get(path).murmur(), path);
+		for (String path : List.of("resourcepacks/mod-shaped.jar", "resourcepacks/pack.zip", "shaderpacks/shader.zip"))
+			assertNotNull(files.get(path).murmur(), path);
 	}
 
 	@ParameterizedTest(name = "{0}")
@@ -84,7 +85,11 @@ class ScannerTest {
 		writeJar(mods.resolve("kind.jar"), kind);
 		ServerConfigJsons.GroupDeclaration main = group();
 		main.autoExcludeServerSideMods = ServerSideModExclusion.DISABLED;
-		var file = scan(server, tempDir.resolve("groups"), Map.of("main", main)).manifest().groups().get("main").files().get("mods/kind.jar");
+		var file = scan(server, tempDir.resolve("groups"), Map.of("main", main)).manifest()
+				.groups()
+				.get("main")
+				.files()
+				.get("mods/kind.jar");
 		assertNotNull(file);
 		assertNotNull(file.murmur(), kind.name());
 	}
@@ -98,7 +103,8 @@ class ScannerTest {
 		Files.writeString(server.resolve("config/example.txt"), "synced", StandardCharsets.UTF_8);
 		Files.writeString(groups.resolve("main/config/example.txt"), "explicit", StandardCharsets.UTF_8);
 		var candidate = scan(server, groups, Map.of("main", group("/config/**")));
-		assertEquals("config/example.txt", candidate.manifest().groups().get("main").files().keySet().iterator().next());
+		assertEquals(
+				"config/example.txt", candidate.manifest().groups().get("main").files().keySet().iterator().next());
 		assertEquals(8, candidate.manifest().groups().get("main").files().get("config/example.txt").size());
 		assertEquals("", candidate.manifest().groups().get("main").category());
 		Path sharedServer = Files.createDirectories(tempDir.resolve("shared-server"));
@@ -127,7 +133,8 @@ class ScannerTest {
 		second.put("main", group("/config/**"));
 		second.put("visuals", group("/config/**"));
 		assertEquals(List.of("visuals", "main"), List.copyOf(scan(server, groups, first).manifest().groups().keySet()));
-		assertEquals(List.of("main", "visuals"), List.copyOf(scan(server, groups, second).manifest().groups().keySet()));
+		assertEquals(
+				List.of("main", "visuals"), List.copyOf(scan(server, groups, second).manifest().groups().keySet()));
 		Path emptyGroups = Files.createDirectories(tempDir.resolve("empty-groups"));
 		var empty = scan(server, emptyGroups, Map.of("main", group()));
 		assertEquals(1, empty.manifest().groups().size());
@@ -141,7 +148,8 @@ class ScannerTest {
 		Path groups = Files.createDirectories(tempDir.resolve("groups"));
 		Files.createDirectories(tempDir.resolve("outside"));
 		Files.writeString(tempDir.resolve("outside/example.txt"), "outside", StandardCharsets.UTF_8);
-		CandidateBuildException failure = assertThrows(CandidateBuildException.class, () -> scan(server, groups, Map.of("main", group("../outside/**"))));
+		CandidateBuildException failure = assertThrows(
+				CandidateBuildException.class, () -> scan(server, groups, Map.of("main", group("../outside/**"))));
 		assertTrue(failure.getMessage().contains("escapes server root"));
 	}
 
@@ -177,7 +185,9 @@ class ScannerTest {
 		var candidate = scan(server, groups, Map.of("main", group()));
 		assertEquals(1, candidate.exclusions().size());
 		assertEquals(ExcludedCandidate.Reason.RESERVED_WINDOWS_NAME, candidate.exclusions().get(0).reason());
-		assertEquals(Set.of("config/old.bak"), candidate.manifest().groups().get("main").files().keySet(), "only the reserved stem is dropped without rules");
+		assertEquals(
+				Set.of("config/old.bak"), candidate.manifest().groups().get("main").files().keySet(),
+				"only the reserved stem is dropped without rules");
 	}
 
 	@Test
@@ -185,7 +195,9 @@ class ScannerTest {
 		Path server = Files.createDirectories(tempDir.resolve("server"));
 		Path groups = tempDir.resolve("groups");
 		Files.createDirectories(groups.resolve("main/config/CON"));
-		Files.writeString(groups.resolve("main/config/CON/nested.txt"), "under a reserved directory name", StandardCharsets.UTF_8);
+		Files.writeString(
+				groups.resolve("main/config/CON/nested.txt"), "under a reserved directory name",
+				StandardCharsets.UTF_8);
 		Files.writeString(groups.resolve("main/config/aux.tar.gz"), "reserved file stem", StandardCharsets.UTF_8);
 		Files.writeString(groups.resolve("main/config/kept.txt"), "kept", StandardCharsets.UTF_8);
 		var candidate = scan(server, groups, Map.of("main", group("/config/**")));
@@ -208,23 +220,39 @@ class ScannerTest {
 		Files.writeString(server.resolve("config/own.txt"), "the host's own", StandardCharsets.UTF_8);
 		Files.writeString(server.resolve("config/managed.txt"), "edited by the player", StandardCharsets.UTF_8);
 		Files.writeString(groups.resolve("main/config/explicit.txt"), "from an installed pack", StandardCharsets.UTF_8);
-		PackOwnedFiles owned = PackOwnedFiles.builder().historic("config/leftover.txt", HashUtils.sha1("from an installed pack".getBytes(StandardCharsets.UTF_8)))
-				.historic("config/edited.txt", HashUtils.sha1("as the pack shipped it".getBytes(StandardCharsets.UTF_8)))
-				.historic("config/explicit.txt", HashUtils.sha1("from an installed pack".getBytes(StandardCharsets.UTF_8))).managed("config/managed.txt").build();
+		PackOwnedFiles owned = PackOwnedFiles.builder()
+				.historic(
+						"config/leftover.txt",
+						HashUtils.sha1("from an installed pack".getBytes(StandardCharsets.UTF_8)))
+				.historic(
+						"config/edited.txt", HashUtils.sha1("as the pack shipped it".getBytes(StandardCharsets.UTF_8)))
+				.historic(
+						"config/explicit.txt",
+						HashUtils.sha1("from an installed pack".getBytes(StandardCharsets.UTF_8)))
+				.managed("config/managed.txt")
+				.build();
 		var modpack = new ServerConfigJsons.ModpackFields();
 		modpack.exclude = Set.of();
 		modpack.editable = Set.of();
 		modpack.groups = Map.of("main", group("/config/**"));
-		var request = new ModpackCandidateScanner.Request("abc1234", "Test", "1", "fabric", "1", "1", server, groups, modpack, true, tempDir.resolve("staging"), Runnable::run, null, null,
-				null, true, owned);
+		var request = new ModpackCandidateScanner.Request(
+				"abc1234", "Test", "1", "fabric", "1", "1", server, groups, modpack, true, tempDir.resolve("staging"),
+				Runnable::run, null, null, null, true, owned);
 		var candidate = new ModpackCandidateScanner(null).scan(request);
 		var files = candidate.manifest().groups().get("main").files();
 		assertFalse(files.containsKey("config/leftover.txt"));
-		assertTrue(files.containsKey("config/edited.txt"), "other bytes at a path a pack only once held are the host's");
-		assertFalse(files.containsKey("config/managed.txt"), "a path an installed pack manages stays out whatever its bytes");
+		assertTrue(
+				files.containsKey("config/edited.txt"), "other bytes at a path a pack only once held are the host's");
+		assertFalse(
+				files.containsKey("config/managed.txt"),
+				"a path an installed pack manages stays out whatever its bytes");
 		assertTrue(files.containsKey("config/own.txt"));
-		assertTrue(files.containsKey("config/explicit.txt"), "a file the host placed in a group folder is the host's choice");
-		assertEquals(List.of(ExcludedCandidate.Reason.INSTALLED_PACK_FILE, ExcludedCandidate.Reason.INSTALLED_PACK_FILE), candidate.exclusions().stream().map(ExcludedCandidate::reason).toList());
+		assertTrue(
+				files.containsKey("config/explicit.txt"),
+				"a file the host placed in a group folder is the host's choice");
+		assertEquals(
+				List.of(ExcludedCandidate.Reason.INSTALLED_PACK_FILE, ExcludedCandidate.Reason.INSTALLED_PACK_FILE),
+				candidate.exclusions().stream().map(ExcludedCandidate::reason).toList());
 		try (var staged = Files.list(tempDir.resolve("staging"))) {
 			assertEquals(candidate.objects().size(), staged.count());
 		}
@@ -267,7 +295,9 @@ class ScannerTest {
 		ServerConfigJsons.GroupDeclaration main = group("config/**", "!config/dup.txt");
 		var candidate = scan(server, groups, Map.of("main", main));
 		assertTrue(candidate.manifest().groups().get("main").files().containsKey("config/dup.txt"));
-		assertEquals(0, candidate.exclusions().size(), "the synced copy is skipped but the group directory still provides the path");
+		assertEquals(
+				0, candidate.exclusions().size(),
+				"the synced copy is skipped but the group directory still provides the path");
 		Files.createDirectories(groups.resolve("main/config/fancymenu"));
 		Files.writeString(groups.resolve("main/config/options.txt"), "options", StandardCharsets.UTF_8);
 		Files.writeString(groups.resolve("main/config/fancymenu/theme.txt"), "theme", StandardCharsets.UTF_8);
@@ -308,7 +338,8 @@ class ScannerTest {
 		assertFalse(freshFiles.containsKey("config/old.bak"));
 		assertFalse(freshFiles.containsKey("config/.gitkeep"));
 		assertEquals(2, fresh.exclusions().size());
-		for (ExcludedCandidate exclusion : fresh.exclusions()) assertEquals(ExcludedCandidate.Reason.EXCLUDED_BY_RULE, exclusion.reason());
+		for (ExcludedCandidate exclusion : fresh.exclusions())
+			assertEquals(ExcludedCandidate.Reason.EXCLUDED_BY_RULE, exclusion.reason());
 	}
 
 	@Test
@@ -344,7 +375,14 @@ class ScannerTest {
 		assertFalse(extrasFiles.get("config/extra-client.txt").editable(), "group ! negation locks pack-editable file");
 	}
 
-	record Exclusion(String name, ServerSideModExclusion mode, JarKind kind, String environment, boolean preview, boolean present, String message) {}
+	record Exclusion(
+			String name,
+			ServerSideModExclusion mode,
+			JarKind kind,
+			String environment,
+			boolean preview,
+			boolean present,
+			String message) {}
 
 	@ParameterizedTest(name = "{0}")
 	@MethodSource("exclusions")
@@ -356,7 +394,8 @@ class ScannerTest {
 		writeJar(jar, exclusion.kind());
 		ServerConfigJsons.GroupDeclaration main = group();
 		main.autoExcludeServerSideMods = exclusion.mode();
-		PlatformSideVerdicts verdicts = exclusion.environment() == null ? null : cacheAnsweringModrinth(jar, exclusion.environment());
+		PlatformSideVerdicts verdicts = exclusion.environment() == null ? null
+				: cacheAnsweringModrinth(jar, exclusion.environment());
 		var candidate = scan(server, groups, Map.of("main", main), !exclusion.preview(), verdicts);
 		boolean present = candidate.manifest().groups().get("main").files().containsKey("example.jar");
 		assertEquals(exclusion.present(), present, exclusion.name());
@@ -368,20 +407,52 @@ class ScannerTest {
 	}
 
 	static Stream<Arguments> exclusions() {
-		return Stream.of(Arguments.of(new Exclusion("fabric server environment", ServerSideModExclusion.METADATA, JarKind.FABRIC_SERVER, null, false, false, "detected as a server-side mod")),
-				Arguments.of(new Exclusion("forge ignore server version", ServerSideModExclusion.METADATA, JarKind.FORGE_IGNORE, null, true, false, "detected as a server-side mod")),
-				Arguments.of(new Exclusion("forge match version never trusts the platform", ServerSideModExclusion.PLATFORMS, JarKind.FORGE_MATCH, "dedicated_server_only", true, true, null)),
-				Arguments.of(new Exclusion("nested jars withhold the display test", ServerSideModExclusion.METADATA, JarKind.FORGE_NESTED_IGNORE, null, true, true, null)),
-				Arguments.of(new Exclusion("universal jar dedicated server only", ServerSideModExclusion.PLATFORMS, JarKind.FABRIC, "dedicated_server_only", false, false,
-						"modrinth environment dedicated_server_only")),
-				Arguments.of(new Exclusion("server only environment stays", ServerSideModExclusion.PLATFORMS, JarKind.FABRIC, "server_only", true, true, null)),
-				Arguments.of(new Exclusion("preview reports without dropping", ServerSideModExclusion.PLATFORMS, JarKind.FABRIC, "dedicated_server_only", true, true,
-						"modrinth environment dedicated_server_only")),
-				Arguments.of(new Exclusion("disabled keeps the metadata drop", ServerSideModExclusion.DISABLED, JarKind.FABRIC_SERVER, null, true, true, null)),
-				Arguments.of(new Exclusion("metadata keeps the platform verdict", null, JarKind.FABRIC, "dedicated_server_only", true, true, null)),
-				Arguments.of(new Exclusion("neoforge metadata keeps a server-declared side", ServerSideModExclusion.METADATA, JarKind.NEOFORGE_SERVER, null, true, true, null)),
-				Arguments.of(new Exclusion("neoforge platform drops a server-declared side", ServerSideModExclusion.PLATFORMS, JarKind.NEOFORGE_SERVER, "dedicated_server_only", false, false,
-						"modrinth environment dedicated_server_only")));
+		return Stream.of(
+				Arguments.of(
+						new Exclusion(
+								"fabric server environment", ServerSideModExclusion.METADATA, JarKind.FABRIC_SERVER,
+								null, false, false, "detected as a server-side mod")),
+				Arguments.of(
+						new Exclusion(
+								"forge ignore server version", ServerSideModExclusion.METADATA, JarKind.FORGE_IGNORE,
+								null, true, false, "detected as a server-side mod")),
+				Arguments.of(
+						new Exclusion(
+								"forge match version never trusts the platform", ServerSideModExclusion.PLATFORMS,
+								JarKind.FORGE_MATCH, "dedicated_server_only", true, true, null)),
+				Arguments.of(
+						new Exclusion(
+								"nested jars withhold the display test", ServerSideModExclusion.METADATA,
+								JarKind.FORGE_NESTED_IGNORE, null, true, true, null)),
+				Arguments.of(
+						new Exclusion(
+								"universal jar dedicated server only", ServerSideModExclusion.PLATFORMS, JarKind.FABRIC,
+								"dedicated_server_only", false, false, "modrinth environment dedicated_server_only")),
+				Arguments.of(
+						new Exclusion(
+								"server only environment stays", ServerSideModExclusion.PLATFORMS, JarKind.FABRIC,
+								"server_only", true, true, null)),
+				Arguments.of(
+						new Exclusion(
+								"preview reports without dropping", ServerSideModExclusion.PLATFORMS, JarKind.FABRIC,
+								"dedicated_server_only", true, true, "modrinth environment dedicated_server_only")),
+				Arguments.of(
+						new Exclusion(
+								"disabled keeps the metadata drop", ServerSideModExclusion.DISABLED,
+								JarKind.FABRIC_SERVER, null, true, true, null)),
+				Arguments.of(
+						new Exclusion(
+								"metadata keeps the platform verdict", null, JarKind.FABRIC, "dedicated_server_only",
+								true, true, null)),
+				Arguments.of(
+						new Exclusion(
+								"neoforge metadata keeps a server-declared side", ServerSideModExclusion.METADATA,
+								JarKind.NEOFORGE_SERVER, null, true, true, null)),
+				Arguments.of(
+						new Exclusion(
+								"neoforge platform drops a server-declared side", ServerSideModExclusion.PLATFORMS,
+								JarKind.NEOFORGE_SERVER, "dedicated_server_only", false, false,
+								"modrinth environment dedicated_server_only")));
 	}
 
 	@Test
@@ -397,7 +468,9 @@ class ScannerTest {
 		main.autoExcludeServerSideMods = ServerSideModExclusion.PLATFORMS;
 		ServerConfigJsons.GroupDeclaration push = group();
 		push.autoExcludeServerSideMods = ServerSideModExclusion.METADATA;
-		var candidate = scan(server, groups, Map.of("main", main, "push", push), true, cacheAnsweringModrinth(universal, "dedicated_server_only"));
+		var candidate = scan(
+				server, groups, Map.of("main", main, "push", push), true,
+				cacheAnsweringModrinth(universal, "dedicated_server_only"));
 		assertFalse(candidate.manifest().groups().get("main").files().containsKey("universal.jar"));
 		assertTrue(candidate.manifest().groups().get("push").files().containsKey("universal.jar"));
 	}
@@ -406,15 +479,18 @@ class ScannerTest {
 	void sourceMutationAndTruncatedSnapshotsFailWithoutLeakingStagedFiles() throws Exception {
 		Path sourcePath = Files.writeString(tempDir.resolve("source.txt"), "initial", StandardCharsets.UTF_8);
 		Path staging = tempDir.resolve("staging");
-		CandidateSource source = new CandidateSource("main", "config/source.txt", CandidateSource.SourceKind.GROUP_DIRECTORY, sourcePath, null);
+		CandidateSource source = new CandidateSource(
+				"main", "config/source.txt", CandidateSource.SourceKind.GROUP_DIRECTORY, sourcePath, null);
 		AtomicInteger copies = new AtomicInteger();
 		StableSourceSnapshotter mutating = new StableSourceSnapshotter((sourceFile, staged) -> {
 			copies.incrementAndGet();
 			Files.copy(sourceFile, staged, StandardCopyOption.REPLACE_EXISTING);
-			Files.writeString(sourceFile, Files.readString(sourceFile, StandardCharsets.UTF_8) + "x", StandardCharsets.UTF_8);
+			Files.writeString(
+					sourceFile, Files.readString(sourceFile, StandardCharsets.UTF_8) + "x", StandardCharsets.UTF_8);
 			return HashUtils.getHash(staged);
 		});
-		CandidateBuildException failure = assertThrows(CandidateBuildException.class, () -> mutating.snapshot(source, false, staging, null, null, null, true));
+		CandidateBuildException failure = assertThrows(
+				CandidateBuildException.class, () -> mutating.snapshot(source, false, staging, null, null, null, true));
 		assertTrue(failure.getMessage().contains("changed while being snapshotted"));
 		assertEquals(1, copies.get());
 		assertStagingEmpty(staging);
@@ -425,7 +501,9 @@ class ScannerTest {
 			Files.write(staged, Arrays.copyOf(bytes, bytes.length - 1));
 			return HashUtils.getHash(staged);
 		});
-		CandidateBuildException truncated = assertThrows(CandidateBuildException.class, () -> truncating.snapshot(source, false, staging, null, null, null, true));
+		CandidateBuildException truncated = assertThrows(
+				CandidateBuildException.class,
+				() -> truncating.snapshot(source, false, staging, null, null, null, true));
 		assertTrue(truncated.getMessage().contains("snapshot"));
 		assertEquals(original, Files.readString(sourcePath, StandardCharsets.UTF_8));
 		assertStagingEmpty(staging);
@@ -436,15 +514,18 @@ class ScannerTest {
 		Path pack = tempDir.resolve("resourcepacks/pack.zip");
 		Files.createDirectories(pack.getParent());
 		Files.write(pack, new byte[4096]);
-		CandidateSource source = new CandidateSource("main", "resourcepacks/pack.zip", CandidateSource.SourceKind.GROUP_DIRECTORY, pack, null);
+		CandidateSource source = new CandidateSource(
+				"main", "resourcepacks/pack.zip", CandidateSource.SourceKind.GROUP_DIRECTORY, pack, null);
 		AtomicInteger copies = new AtomicInteger();
 		StableSourceSnapshotter snapshotter = new StableSourceSnapshotter((sourceFile, staged) -> {
 			copies.incrementAndGet();
 			return HashUtils.copyAndSha1(sourceFile, staged);
 		});
 		try (FileCache cache = new FileCache(tempDir.resolve("file-cache"))) {
-			StableSourceSnapshotter.Snapshot first = snapshotter.snapshot(source, false, tempDir.resolve("staging"), cache, null, tempDir.resolve("objects"), false);
-			StableSourceSnapshotter.Snapshot second = snapshotter.snapshot(source, false, tempDir.resolve("staging"), cache, null, tempDir.resolve("objects"), false);
+			StableSourceSnapshotter.Snapshot first = snapshotter.snapshot(
+					source, false, tempDir.resolve("staging"), cache, null, tempDir.resolve("objects"), false);
+			StableSourceSnapshotter.Snapshot second = snapshotter.snapshot(
+					source, false, tempDir.resolve("staging"), cache, null, tempDir.resolve("objects"), false);
 			assertNotNull(first.file().sha1());
 			assertNotNull(first.file().murmur());
 			assertNull(first.object());
@@ -455,12 +536,14 @@ class ScannerTest {
 		Path staging = tempDir.resolve("cas-staging");
 		Path objects = tempDir.resolve("objects");
 		try (FileCache cache = new FileCache(tempDir.resolve("cas-cache"))) {
-			StableSourceSnapshotter.Snapshot first = snapshotter.snapshot(source, false, staging, cache, null, objects, true);
+			StableSourceSnapshotter.Snapshot first = snapshotter
+					.snapshot(source, false, staging, cache, null, objects, true);
 			assertNotNull(first.object());
 			Path object = DataRootResolver.objectFile(objects, first.file().sha1());
 			Files.createDirectories(object.getParent());
 			Files.move(first.object().stagedPath(), object);
-			StableSourceSnapshotter.Snapshot second = snapshotter.snapshot(source, false, staging, cache, null, objects, true);
+			StableSourceSnapshotter.Snapshot second = snapshotter
+					.snapshot(source, false, staging, cache, null, objects, true);
 			assertNull(second.object());
 			assertEquals(first.file().sha1(), second.file().sha1());
 			assertEquals(1, copies.get());
@@ -477,8 +560,11 @@ class ScannerTest {
 			Assumptions.assumeTrue(false, "Symbolic links are unavailable: " + e);
 		}
 		Path staging = tempDir.resolve("symlink-staging");
-		CandidateSource source = new CandidateSource("main", "config/source.txt", CandidateSource.SourceKind.GROUP_DIRECTORY, sourcePath, null);
-		assertThrows(CandidateBuildException.class, () -> new StableSourceSnapshotter().snapshot(source, false, staging, null, null, null, true));
+		CandidateSource source = new CandidateSource(
+				"main", "config/source.txt", CandidateSource.SourceKind.GROUP_DIRECTORY, sourcePath, null);
+		assertThrows(
+				CandidateBuildException.class,
+				() -> new StableSourceSnapshotter().snapshot(source, false, staging, null, null, null, true));
 		assertFalse(Files.exists(staging, LinkOption.NOFOLLOW_LINKS));
 	}
 
@@ -491,7 +577,8 @@ class ScannerTest {
 
 	@Test
 	void pathRulesMatchPositiveRulesUnlessANegatedRuleVetoesThem() {
-		PathRuleSet rules = new PathRuleSet(List.of("config/**", "assets/**", "!config/secret.txt", "!config/fancymenu/**"));
+		PathRuleSet rules = new PathRuleSet(
+				List.of("config/**", "assets/**", "!config/secret.txt", "!config/fancymenu/**"));
 		assertTrue(rules.matches("config/emoji.json"));
 		assertTrue(rules.evaluate("config/emoji.json").matched());
 		assertEquals("config/**", rules.evaluate("config/emoji.json").decisiveRule());
@@ -505,7 +592,9 @@ class ScannerTest {
 	@Test
 	void pathRulesUseGitignoreGlobSpellingAndSafeScanRoots() {
 		assertTrue(new PathRuleSet(List.of("mods\\*.jar", "!mods\\client\\**")).evaluate("mods/sodium.jar").matched());
-		assertFalse(new PathRuleSet(List.of("mods\\*.jar", "!mods\\client\\**")).evaluate("mods/client/iris.jar").matched());
+		assertFalse(
+				new PathRuleSet(List.of("mods\\*.jar", "!mods\\client\\**")).evaluate("mods/client/iris.jar")
+						.matched());
 		assertEquals(Set.of("mods"), new PathRuleSet(List.of("mods\\*.jar", "!mods\\client\\**")).safeScanRoots());
 		PathRuleSet caseSensitive = new PathRuleSet(List.of("Mods/*.jar"));
 		assertTrue(caseSensitive.matches("Mods/foo.jar"));
@@ -521,7 +610,8 @@ class ScannerTest {
 		assertTrue(hidden.matches(".env"));
 		assertTrue(hidden.matches("foo/.env"));
 		PathRuleSet junk = new PathRuleSet(List.of("**/*.{tmp,disabled,bak}"));
-		for (String path : List.of("a.tmp", "dir/a.tmp", "a.disabled", "dir/a.bak")) assertTrue(junk.matches(path), path);
+		for (String path : List.of("a.tmp", "dir/a.tmp", "a.disabled", "dir/a.bak"))
+			assertTrue(junk.matches(path), path);
 		PathRuleSet hiddenDirs = new PathRuleSet(List.of("**/.*/**"));
 		assertTrue(hiddenDirs.matches(".git/config"));
 		assertTrue(hiddenDirs.matches("foo/.git/config"));
@@ -541,7 +631,9 @@ class ScannerTest {
 		assertEquals("fbc5bb0f30aefdc5f124b2243c1f155b4e394cbc", ContentTree.tokenOf(unique));
 		GroupManifest shared = exclusive("same-bytes", "same-bytes");
 		assertEquals(1, ContentTree.fromManifest(shared).size());
-		assertEquals(ContentTree.tokenOf(TestPacks.manifest("only", "config/example.txt", "same-bytes")), ContentTree.tokenOf(shared));
+		assertEquals(
+				ContentTree.tokenOf(TestPacks.manifest("only", "config/example.txt", "same-bytes")),
+				ContentTree.tokenOf(shared));
 	}
 
 	@Test
@@ -560,20 +652,20 @@ class ScannerTest {
 		assertEquals("config/example.txt", change.path());
 	}
 	enum JarKind {
-		FABRIC,
-		FABRIC_SERVER,
-		FORGE_IGNORE,
-		FORGE_MATCH,
-		FORGE_NESTED_IGNORE,
-		NEOFORGE_SERVER,
-		PLAIN,
-		GAMELIBRARY
+		FABRIC, FABRIC_SERVER, FORGE_IGNORE, FORGE_MATCH, FORGE_NESTED_IGNORE, NEOFORGE_SERVER, PLAIN, GAMELIBRARY
 	}
-	private ModpackCandidate scan(Path server, Path groups, Map<String, ServerConfigJsons.GroupDeclaration> declarations) throws Exception {
+	private ModpackCandidate scan(
+			Path server,
+			Path groups,
+			Map<String, ServerConfigJsons.GroupDeclaration> declarations) throws Exception {
 		return scan(server, groups, declarations, true, null);
 	}
 
-	private ModpackCandidate scan(Path server, Path groups, Map<String, ServerConfigJsons.GroupDeclaration> declarations, boolean applyPlatformExclusions,
+	private ModpackCandidate scan(
+			Path server,
+			Path groups,
+			Map<String, ServerConfigJsons.GroupDeclaration> declarations,
+			boolean applyPlatformExclusions,
 			PlatformSideVerdicts sideVerdicts) throws Exception {
 		var modpack = new ServerConfigJsons.ModpackFields();
 		modpack.exclude = Set.of();
@@ -582,17 +674,27 @@ class ScannerTest {
 		return scan(server, groups, modpack, applyPlatformExclusions, sideVerdicts);
 	}
 
-	private ModpackCandidate scan(Path server, Path groups, ServerConfigJsons.ModpackFields modpack, boolean applyPlatformExclusions, PlatformSideVerdicts sideVerdicts) throws Exception {
+	private ModpackCandidate scan(
+			Path server,
+			Path groups,
+			ServerConfigJsons.ModpackFields modpack,
+			boolean applyPlatformExclusions,
+			PlatformSideVerdicts sideVerdicts) throws Exception {
 		Executor direct = Runnable::run;
-		var request = new ModpackCandidateScanner.Request("abc1234", "Test", "1", "fabric", "1", "1", server, groups, modpack, applyPlatformExclusions, tempDir.resolve("staging"), direct,
-				null, null, null, true, PackOwnedFiles.NONE);
+		var request = new ModpackCandidateScanner.Request(
+				"abc1234", "Test", "1", "fabric", "1", "1", server, groups, modpack, applyPlatformExclusions,
+				tempDir.resolve("staging"), direct, null, null, null, true, PackOwnedFiles.NONE);
 		return new ModpackCandidateScanner(sideVerdicts).scan(request);
 	}
 
 	private PlatformSideVerdicts cacheAnsweringModrinth(Path jar, String environment) throws IOException {
 		Path cacheDirectory = tempDir.resolve("platform-cache");
 		PlatformCache cache = Identity.of(cacheDirectory).platforms;
-		cache.putModrinth(HashUtils.getHash(jar), new ModrinthAPI("mod", "https://cdn.example/a.jar", "1.0.0", "a.jar", 1L, HashUtils.getHash(jar), environment), null);
+		cache.putModrinth(
+				HashUtils.getHash(jar),
+				new ModrinthAPI(
+						"mod", "https://cdn.example/a.jar", "1.0.0", "a.jar", 1L, HashUtils.getHash(jar), environment),
+				null);
 		return new PlatformSideVerdicts(cache);
 	}
 
@@ -630,7 +732,9 @@ class ScannerTest {
 		ByteArrayOutputStream nested = new ByteArrayOutputStream();
 		try (JarOutputStream inner = new JarOutputStream(nested)) {
 			inner.putNextEntry(new JarEntry("META-INF/neoforge.mods.toml"));
-			inner.write("modLoader = \"javafml\"\n[[mods]]\nmodId = \"mezz_config\"\nversion = \"0.6.9\"\n".getBytes(StandardCharsets.UTF_8));
+			inner.write(
+					"modLoader = \"javafml\"\n[[mods]]\nmodId = \"mezz_config\"\nversion = \"0.6.9\"\n"
+							.getBytes(StandardCharsets.UTF_8));
 			inner.closeEntry();
 		}
 		try (JarOutputStream jar = new JarOutputStream(Files.newOutputStream(path), manifest)) {
@@ -645,9 +749,9 @@ class ScannerTest {
 	}
 
 	private static void writeModJar(Path path, String environment) throws IOException {
-		String json = environment == null
-				? "{\"schemaVersion\":1,\"id\":\"testmod\",\"version\":\"1.0.0\"}"
-				: "{\"schemaVersion\":1,\"id\":\"testmod\",\"version\":\"1.0.0\",\"environment\":\"" + environment + "\"}";
+		String json = environment == null ? "{\"schemaVersion\":1,\"id\":\"testmod\",\"version\":\"1.0.0\"}"
+				: "{\"schemaVersion\":1,\"id\":\"testmod\",\"version\":\"1.0.0\",\"environment\":\"" + environment
+						+ "\"}";
 		try (JarOutputStream jar = new JarOutputStream(Files.newOutputStream(path))) {
 			jar.putNextEntry(new JarEntry("fabric.mod.json"));
 			jar.write(json.getBytes(StandardCharsets.UTF_8));
@@ -695,7 +799,9 @@ class ScannerTest {
 		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 		group.category = "variant";
 		group.selection = GroupSelectionMode.OPTIONAL;
-		group.files = Map.of("config/example.txt", new ModpackJsons.CompleteModpackContentFields.GroupFileFields(String.valueOf(content.length()), false, sha1(content), null));
+		group.files = Map.of(
+				"config/example.txt", new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+						String.valueOf(content.length()), false, sha1(content), null));
 		return group;
 	}
 

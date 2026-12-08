@@ -23,7 +23,8 @@ import io.netty.handler.timeout.IdleStateHandler;
  */
 public class AmmhGateHandler extends ByteToMessageDecoder {
 	private static final Logger LOGGER = LogManager.getLogger(AmmhGateHandler.class);
-	private static final byte[] MAGIC_AMMH_ARRAY = {(byte) (MAGIC_AMMH >>> 24), (byte) (MAGIC_AMMH >>> 16), (byte) (MAGIC_AMMH >>> 8), (byte) MAGIC_AMMH};
+	private static final byte[] MAGIC_AMMH_ARRAY = {(byte) (MAGIC_AMMH >>> 24), (byte) (MAGIC_AMMH >>> 16),
+			(byte) (MAGIC_AMMH >>> 8), (byte) MAGIC_AMMH};
 
 	private final NettyServer server;
 	private final boolean sharedMinecraftSocket;
@@ -83,10 +84,9 @@ public class AmmhGateHandler extends ByteToMessageDecoder {
 	private void swapToContract(ChannelHandlerContext ctx) {
 		ChannelPipeline pipeline = ctx.pipeline();
 		if (sharedMinecraftSocket) {
-			pipeline.toMap().forEach((name, handler) -> {
-				if (handler != this) pipeline.remove(handler);
-			});
-			pipeline.addLast(IdleStateHandler.class.getSimpleName(), new IdleStateHandler(0, 0, HTTP_IDLE_REAP_SECONDS));
+			pipeline.toMap().forEach((name, handler) -> { if (handler != this) pipeline.remove(handler); });
+			pipeline.addLast(
+					IdleStateHandler.class.getSimpleName(), new IdleStateHandler(0, 0, HTTP_IDLE_REAP_SECONDS));
 			pipeline.addLast("traffic-shaper", server.trafficHandler());
 		}
 		server.installContractHandlers(pipeline, false);

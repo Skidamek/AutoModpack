@@ -41,19 +41,23 @@ public final class RecoveredFiles {
 		String stem = dot <= 0 ? fileName : fileName.substring(0, dot);
 		String ext = dot <= 0 ? "" : fileName.substring(dot);
 		Path destination = parent.resolve(stem + "-" + id.substring(0, CLAIM_NAME) + ext).normalize();
-		if (!destination.startsWith(root) || !parent.equals(destination.getParent())) throw new IllegalArgumentException("Recovered copy escaped its original folder: " + canonical);
+		if (!destination.startsWith(root) || !parent.equals(destination.getParent()))
+			throw new IllegalArgumentException("Recovered copy escaped its original folder: " + canonical);
 		return destination;
 	}
 
 	public static Path destination(ClientStorage storage, String originalPath, String claimId) throws IOException {
 		Path destination = path(storage, originalPath, claimId);
-		FileTrees.requireNoSymbolicLinkDescendants(storage.gameDirectory(), destination, "recovered copy", FileTrees.RootTrust.PLAYER_CONFIGURED, storage.playerRedirects());
+		FileTrees.requireNoSymbolicLinkDescendants(
+				storage.gameDirectory(), destination, "recovered copy", FileTrees.RootTrust.PLAYER_CONFIGURED,
+				storage.playerRedirects());
 		OsPaths.requirePublishableFile(destination);
 		return destination;
 	}
 
 	/** Keeps one deleted file under {@code recovered/} for the player, whether or not the store also holds its bytes. */
-	public static Path keepFile(ClientStorage storage, Path source, String logicalPath, String sha1, long size) throws IOException {
+	public static Path keepFile(ClientStorage storage, Path source, String logicalPath, String sha1, long size)
+			throws IOException {
 		Path kept = destination(storage, logicalPath, sha1);
 		if (FileIntegrity.matchesSize(kept, size)) return kept;
 		copy(source, kept);
@@ -63,7 +67,8 @@ public final class RecoveredFiles {
 
 	private static void copy(Path source, Path destination) throws IOException {
 		Files.createDirectories(destination.getParent());
-		Path temporary = destination.resolveSibling("." + destination.getFileName() + "." + UUID.randomUUID() + DurableFiles.TEMPORARY_SUFFIX);
+		Path temporary = destination.resolveSibling(
+				"." + destination.getFileName() + "." + UUID.randomUUID() + DurableFiles.TEMPORARY_SUFFIX);
 		try {
 			Files.copy(source, temporary, StandardCopyOption.REPLACE_EXISTING);
 			FileTrees.forceFile(temporary);

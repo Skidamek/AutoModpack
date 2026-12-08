@@ -1,9 +1,7 @@
 package pl.skidam.automodpack_core.modpack;
 
 public enum CategoryPickMode {
-	ANY,
-	AT_MOST_ONE,
-	EXACTLY_ONE;
+	ANY, AT_MOST_ONE, EXACTLY_ONE;
 
 	public boolean isExclusive() {
 		return this != ANY;

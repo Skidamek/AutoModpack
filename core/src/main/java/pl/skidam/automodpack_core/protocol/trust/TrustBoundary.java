@@ -53,7 +53,8 @@ public final class TrustBoundary {
 
 	/** True when the certificate is on the floor or the feed. A certificate that cannot be keyed fails closed, once. */
 	public static boolean blocks(X509Certificate certificate) {
-		if (!started) throw new IllegalStateException("The trust boundary decided before its OneCRL snapshot was loaded");
+		if (!started)
+			throw new IllegalStateException("The trust boundary decided before its OneCRL snapshot was loaded");
 		try {
 			String spki = spkiHex(certificate);
 			if (baseSpki.contains(spki) || feedSpki.contains(spki)) return true;
@@ -61,7 +62,9 @@ public final class TrustBoundary {
 			return baseIssuer.contains(key) || feedIssuer.contains(key);
 		} catch (RuntimeException unkeyable) {
 			if (KEYING_FAILED.compareAndSet(false, true)) {
-				LOGGER.log(System.Logger.Level.WARNING, "Could not key a certificate for OneCRL and refused it; logged once per process", unkeyable);
+				LOGGER.log(
+						System.Logger.Level.WARNING,
+						"Could not key a certificate for OneCRL and refused it; logged once per process", unkeyable);
 			}
 			return true;
 		}

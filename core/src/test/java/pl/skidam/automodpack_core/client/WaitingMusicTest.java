@@ -48,7 +48,8 @@ class WaitingMusicTest {
 	}
 
 	private ClientStorage storage() throws Exception {
-		return TestDataRoot.open(tempDir.resolve("game-" + UUID.randomUUID()), tempDir.resolve("data-" + UUID.randomUUID()));
+		return TestDataRoot
+				.open(tempDir.resolve("game-" + UUID.randomUUID()), tempDir.resolve("data-" + UUID.randomUUID()));
 	}
 
 	private Path object(ClientStorage storage, String sha1) {
@@ -77,8 +78,12 @@ class WaitingMusicTest {
 		transport.awaitDone();
 		awaitObject(storage, TRACK_SHA1, true);
 		assertEquals(object(storage, TRACK_SHA1), session.loopFile(), "a finished stream loops the stored object");
-		assertEquals(WaitingMusic.Kind.LOOP, session.kind(() -> false), "once the object is stored the same session must loop it, not reopen the consumed stream");
-		assertEquals(StoragePaths.WAITING_MUSIC_MAX_BYTES, transport.lastLimit, "the fetch carries the waiting-track guardrail");
+		assertEquals(
+				WaitingMusic.Kind.LOOP, session.kind(() -> false),
+				"once the object is stored the same session must loop it, not reopen the consumed stream");
+		assertEquals(
+				StoragePaths.WAITING_MUSIC_MAX_BYTES, transport.lastLimit,
+				"the fetch carries the waiting-track guardrail");
 		WaitingMusic.endRun();
 
 		FakeTransport quiet = new FakeTransport(TRACK);
@@ -222,11 +227,16 @@ class WaitingMusicTest {
 		/** A fetch submitted by begin() is enqueued on the wire executor ahead of the handshake task, so its attempt is counted when this returns. */
 		void awaitIdle() throws Exception {
 			CompletableFuture<Void> handshake = new CompletableFuture<>();
-			CompletableFuture.runAsync(() -> handshake.complete(null), DownloadClient.NET_EXECUTOR).get(20, TimeUnit.SECONDS);
+			CompletableFuture.runAsync(() -> handshake.complete(null), DownloadClient.NET_EXECUTOR)
+					.get(20, TimeUnit.SECONDS);
 		}
 
 		@Override
-		public CompletableFuture<Path> downloadSmallObject(byte[] key, Path destination, long maxBytes, OutputStream tap) {
+		public CompletableFuture<Path> downloadSmallObject(
+				byte[] key,
+				Path destination,
+				long maxBytes,
+				OutputStream tap) {
 			lastLimit = maxBytes;
 
 			fetches.incrementAndGet();
@@ -251,17 +261,29 @@ class WaitingMusicTest {
 		}
 
 		@Override
-		public CompletableFuture<Path> downloadObject(byte[] key, Path destination, long fileSize, IntConsumer progress) {
+		public CompletableFuture<Path> downloadObject(
+				byte[] key,
+				Path destination,
+				long fileSize,
+				IntConsumer progress) {
 			return CompletableFuture.failedFuture(new IOException("whole objects are not part of this test"));
 		}
 
 		@Override
-		public CompletableFuture<DocumentFetch> downloadDocument(byte[] key, Path destination, PackTransport.DocumentConditional conditional, IntConsumer progress) {
+		public CompletableFuture<DocumentFetch> downloadDocument(
+				byte[] key,
+				Path destination,
+				PackTransport.DocumentConditional conditional,
+				IntConsumer progress) {
 			return CompletableFuture.failedFuture(new IOException("unused"));
 		}
 
 		@Override
-		public CompletableFuture<DocumentFetch> downloadDocument(byte[] key, Path destination, PackTransport.DocumentConditional conditional, OutputStream tap) {
+		public CompletableFuture<DocumentFetch> downloadDocument(
+				byte[] key,
+				Path destination,
+				PackTransport.DocumentConditional conditional,
+				OutputStream tap) {
 			return CompletableFuture.failedFuture(new IOException("unused"));
 		}
 

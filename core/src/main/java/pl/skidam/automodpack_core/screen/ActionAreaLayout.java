@@ -17,14 +17,11 @@ public final class ActionAreaLayout {
 	private ActionAreaLayout() {}
 
 	public enum RowKind {
-		AUXILIARY,
-		FOOTER
+		AUXILIARY, FOOTER
 	}
 
 	public enum Role {
-		SECONDARY,
-		OPTIONAL,
-		PRIMARY
+		SECONDARY, OPTIONAL, PRIMARY
 	}
 
 	public record Action(String id, Role role) {
@@ -63,7 +60,9 @@ public final class ActionAreaLayout {
 		for (Row row : rows) {
 			if (row.actions().isEmpty()) continue;
 			if (!placements.isEmpty()) cursor += safeGap;
-			placements.addAll(row.actions().size() == 1 ? layoutLone(left, cursor, safeWidth, row) : layoutRow(left, cursor, safeWidth, row));
+			placements.addAll(
+					row.actions().size() == 1 ? layoutLone(left, cursor, safeWidth, row)
+							: layoutRow(left, cursor, safeWidth, row));
 			cursor += BUTTON_HEIGHT;
 		}
 		return new Layout(placements, top, cursor);
@@ -75,7 +74,10 @@ public final class ActionAreaLayout {
 		int shift = bottom - unanchored.bottom();
 		List<Placement> placements = new ArrayList<>(unanchored.placements().size());
 		for (Placement placement : unanchored.placements()) {
-			placements.add(new Placement(placement.id(), placement.x(), placement.y() + shift, placement.width(), placement.height(), placement.rowKind(), placement.role()));
+			placements.add(
+					new Placement(
+							placement.id(), placement.x(), placement.y() + shift, placement.width(), placement.height(),
+							placement.rowKind(), placement.role()));
 		}
 		return new Layout(placements, unanchored.top() + shift, bottom);
 	}
@@ -104,6 +106,9 @@ public final class ActionAreaLayout {
 	private static List<Placement> layoutLone(int left, int top, int width, Row row) {
 		Action action = row.actions().get(0);
 		int buttonWidth = Math.min(LONE_BUTTON, width);
-		return List.of(new Placement(action.id(), left + (width - buttonWidth) / 2, top, buttonWidth, BUTTON_HEIGHT, row.kind(), action.role()));
+		return List.of(
+				new Placement(
+						action.id(), left + (width - buttonWidth) / 2, top, buttonWidth, BUTTON_HEIGHT, row.kind(),
+						action.role()));
 	}
 }

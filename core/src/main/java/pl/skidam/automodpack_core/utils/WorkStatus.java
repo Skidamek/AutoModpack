@@ -8,12 +8,7 @@ import java.util.Objects;
  */
 public final class WorkStatus {
 	public enum Phase {
-		READING,
-		CHECKING,
-		DOWNLOADING,
-		PREPARING,
-		APPLYING,
-		FINISHING
+		READING, CHECKING, DOWNLOADING, PREPARING, APPLYING, FINISHING
 	}
 
 	private static volatile Phase phase = Phase.READING;

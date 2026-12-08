@@ -63,7 +63,8 @@ class UpdateEngineBenchTest {
 	private static final String MC_VERSION = "1.20.1";
 	private static final String DRIFT_PATH = "config/bench-config-000.toml";
 	private static final SelectionIntent MAIN = SelectionIntent.ofEnabled(Set.of("main"));
-	private static final List<String> WORKLOADS = List.of("first-install", "noop-rejoin", "drift-writeback", "update-20");
+	private static final List<String> WORKLOADS = List
+			.of("first-install", "noop-rejoin", "drift-writeback", "update-20");
 
 	@TempDir
 	Path temporaryDirectory;
@@ -87,17 +88,21 @@ class UpdateEngineBenchTest {
 		int runs = Integer.getInteger("automodpack.bench.runs", 3);
 		if (runs < 1) throw new IllegalArgumentException("automodpack.bench.runs must be at least 1");
 		double scale = Double.parseDouble(System.getProperty("automodpack.bench.scale", "1"));
-		if (!(scale > 0) || !Double.isFinite(scale)) throw new IllegalArgumentException("automodpack.bench.scale must be positive");
+		if (!(scale > 0) || !Double.isFinite(scale))
+			throw new IllegalArgumentException("automodpack.bench.scale must be positive");
 
 		String configuredDirectory = System.getProperty("automodpack.bench.dir");
-		Path root = configuredDirectory == null || configuredDirectory.isBlank() ? temporaryDirectory.resolve("bench") : Path.of(configuredDirectory).toAbsolutePath().normalize();
+		Path root = configuredDirectory == null || configuredDirectory.isBlank() ? temporaryDirectory.resolve("bench")
+				: Path.of(configuredDirectory).toAbsolutePath().normalize();
 		Files.createDirectories(root);
 		String configuredOutput = System.getProperty("automodpack.bench.out");
-		Path output = configuredOutput == null || configuredOutput.isBlank() ? null : Path.of(configuredOutput).toAbsolutePath().normalize();
+		Path output = configuredOutput == null || configuredOutput.isBlank() ? null
+				: Path.of(configuredOutput).toAbsolutePath().normalize();
 
 		Set<String> selected = selectedWorkloads();
 		int last = 0;
-		for (int index = 0; index < WORKLOADS.size(); index++) if (selected.contains(WORKLOADS.get(index))) last = index;
+		for (int index = 0; index < WORKLOADS.size(); index++)
+			if (selected.contains(WORKLOADS.get(index))) last = index;
 		Map<String, List<Double>> measured = new LinkedHashMap<>();
 		for (String workload : WORKLOADS) if (selected.contains(workload)) measured.put(workload, new ArrayList<>());
 		for (int iteration = 0; iteration <= runs; iteration++) {
@@ -106,16 +111,20 @@ class UpdateEngineBenchTest {
 			Files.createDirectories(iterationRoot);
 			Map<String, Long> nanos = runChain(iterationRoot, scale, last);
 			FileTrees.delete(iterationRoot);
-			if (iteration > 0) for (Map.Entry<String, List<Double>> entry : measured.entrySet()) entry.getValue().add(nanos.get(entry.getKey()) / 1_000_000.0);
+			if (iteration > 0)
+				for (Map.Entry<String, List<Double>> entry : measured.entrySet())
+					entry.getValue().add(nanos.get(entry.getKey()) / 1_000_000.0);
 		}
-		for (Map.Entry<String, List<Double>> entry : measured.entrySet()) report(entry.getKey(), runs, entry.getValue(), output);
+		for (Map.Entry<String, List<Double>> entry : measured.entrySet())
+			report(entry.getKey(), runs, entry.getValue(), output);
 	}
 
 	private static Set<String> selectedWorkloads() {
 		String configured = System.getProperty("automodpack.bench.workloads");
 		if (configured == null || configured.isBlank()) return Set.copyOf(WORKLOADS);
 		Set<String> selected = Set.of(configured.split(","));
-		for (String workload : selected) if (!WORKLOADS.contains(workload)) throw new IllegalArgumentException("Unknown workload: " + workload);
+		for (String workload : selected)
+			if (!WORKLOADS.contains(workload)) throw new IllegalArgumentException("Unknown workload: " + workload);
 		return selected;
 	}
 
@@ -145,10 +154,14 @@ class UpdateEngineBenchTest {
 		return nanos;
 	}
 
-	private static long planAndApply(ClientStorage storage, SelectedModpackTarget target, ForceProfile.Check forceProfile) throws Exception {
+	private static long planAndApply(
+			ClientStorage storage,
+			SelectedModpackTarget target,
+			ForceProfile.Check forceProfile) throws Exception {
 		long start = System.nanoTime();
 		UpdateTransaction transaction = BenchPlanDriver.plan(storage, target);
-		UpdateCommit.Outcome outcome = new UpdateCommit(storage, forceProfile).run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null));
+		UpdateCommit.Outcome outcome = new UpdateCommit(storage, forceProfile)
+				.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(transaction), null));
 		long nanos = System.nanoTime() - start;
 		assertInstanceOf(UpdateCommit.Applied.class, outcome, String.valueOf(outcome));
 		return nanos;
@@ -169,7 +182,9 @@ class UpdateEngineBenchTest {
 		double max = sorted.get(sorted.size() - 1);
 		List<String> formatted = new ArrayList<>();
 		for (double millis : measured) formatted.add(String.format(Locale.ROOT, "%.2f", millis));
-		String line = String.format(Locale.ROOT, "BENCH %s runs=%d median_ms=%.2f max_ms=%.2f all=%s", workload, runs, median, max, String.join(",", formatted));
+		String line = String.format(
+				Locale.ROOT, "BENCH %s runs=%d median_ms=%.2f max_ms=%.2f all=%s", workload, runs, median, max,
+				String.join(",", formatted));
 		System.out.println(line);
 		if (output != null) {
 			Map<String, Object> record = new LinkedHashMap<>();
@@ -178,7 +193,9 @@ class UpdateEngineBenchTest {
 			record.put("median_ms", median);
 			record.put("max_ms", max);
 			record.put("all", measured);
-			Files.writeString(output, ConfigTools.COMPACT.toJson(record) + "\n", StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+			Files.writeString(
+					output, ConfigTools.COMPACT.toJson(record) + "\n", StandardCharsets.UTF_8,
+					StandardOpenOption.CREATE, StandardOpenOption.APPEND);
 		}
 	}
 
@@ -195,13 +212,18 @@ class UpdateEngineBenchTest {
 	}
 
 	private static void writeMmcPack(ClientStorage storage) throws IOException {
-		Files.writeString(mmcPack(storage), "{\"formatVersion\":1,\"components\":[{\"uid\":\"net.minecraft\",\"version\":\"" + MC_VERSION
-				+ "\"},{\"uid\":\"net.fabricmc.fabric-loader\",\"version\":\"" + LOADER_VERSION + "\",\"cachedVersion\":\"" + LOADER_VERSION + "\"}]}", StandardCharsets.UTF_8);
+		Files.writeString(
+				mmcPack(storage),
+				"{\"formatVersion\":1,\"components\":[{\"uid\":\"net.minecraft\",\"version\":\"" + MC_VERSION
+						+ "\"},{\"uid\":\"net.fabricmc.fabric-loader\",\"version\":\"" + LOADER_VERSION
+						+ "\",\"cachedVersion\":\"" + LOADER_VERSION + "\"}]}",
+				StandardCharsets.UTF_8);
 	}
 
 	private record Meta(int size, String sha1) {
 		ModpackJsons.CompleteModpackContentFields.GroupFileFields field() {
-			return new ModpackJsons.CompleteModpackContentFields.GroupFileFields(String.valueOf(size), false, sha1, "0");
+			return new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+					String.valueOf(size), false, sha1, "0");
 		}
 	}
 
@@ -223,7 +245,8 @@ class UpdateEngineBenchTest {
 				int size = (int) Math.max(1, Math.round(MOD_MIN_BYTES * spread * scale));
 				fixture.mods.put(modPath(index), fixture.store(randomBytes(modSeed(index, 0), size)));
 			}
-			for (int index = 0; index < CONFIG_COUNT; index++) fixture.configs.put(configPath(index), fixture.store(configBytes(index, 0)));
+			for (int index = 0; index < CONFIG_COUNT; index++)
+				fixture.configs.put(configPath(index), fixture.store(configBytes(index, 0)));
 			return fixture;
 		}
 
@@ -233,14 +256,18 @@ class UpdateEngineBenchTest {
 				int size = mods.get(modPath(index)).size();
 				mods.put(modPath(index), store(randomBytes(modSeed(index, generation), size)));
 			}
-			for (int index = 0; index < UPDATED_CONFIGS; index++) configs.put(configPath(index), store(configBytes(index, generation)));
+			for (int index = 0; index < UPDATED_CONFIGS; index++)
+				configs.put(configPath(index), store(configBytes(index, generation)));
 			return target(storage, parent, Set.of(modPath(MOD_COUNT - 2), modPath(MOD_COUNT - 1)));
 		}
 
-		SelectedModpackTarget target(ClientStorage storage, SelectedModpackTarget parent, Set<String> removed) throws IOException {
+		SelectedModpackTarget target(ClientStorage storage, SelectedModpackTarget parent, Set<String> removed)
+				throws IOException {
 			Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> files = new LinkedHashMap<>();
-			for (Map.Entry<String, Meta> entry : mods.entrySet()) if (!removed.contains(entry.getKey())) files.put(entry.getKey(), entry.getValue().field());
-			for (Map.Entry<String, Meta> entry : configs.entrySet()) files.put(entry.getKey(), entry.getValue().field());
+			for (Map.Entry<String, Meta> entry : mods.entrySet())
+				if (!removed.contains(entry.getKey())) files.put(entry.getKey(), entry.getValue().field());
+			for (Map.Entry<String, Meta> entry : configs.entrySet())
+				files.put(entry.getKey(), entry.getValue().field());
 			ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
 			fields.modpackId = PACK;
 			fields.modpackName = "Bench";
@@ -252,9 +279,12 @@ class UpdateEngineBenchTest {
 			group.files = files;
 			fields.groups = Map.of("main", group);
 			GroupManifest manifest = GroupManifestValidator.validate(fields);
-			PackDocument document = parent == null ? TestPacks.document(manifest) : TestPacks.document(manifest, parent.document().ownershipLedger(), TestPacks.CREATED.plusSeconds(generation));
+			PackDocument document = parent == null ? TestPacks.document(manifest)
+					: TestPacks.document(
+							manifest, parent.document().ownershipLedger(), TestPacks.CREATED.plusSeconds(generation));
 			TestPacks.stageGeneration(storage, document);
-			return SelectedModpackTarget.prepare(document, parent == null ? null : MAIN, MAIN, ClientPlatform.current());
+			return SelectedModpackTarget
+					.prepare(document, parent == null ? null : MAIN, MAIN, ClientPlatform.current());
 		}
 
 		Meta meta(String path) {
@@ -280,6 +310,7 @@ class UpdateEngineBenchTest {
 	}
 
 	private static byte[] configBytes(int index, int generation) {
-		return String.format(Locale.ROOT, "bench config %03d generation %d\n", index, generation).getBytes(StandardCharsets.UTF_8);
+		return String.format(Locale.ROOT, "bench config %03d generation %d\n", index, generation)
+				.getBytes(StandardCharsets.UTF_8);
 	}
 }

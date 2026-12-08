@@ -25,12 +25,18 @@ class StoredObjectResolutionTest extends HttpContractFixtures {
 		server = hosted(store, first);
 		String firstHash = hash(first);
 		Path projection = tempDir.resolve("host-generations").resolve("current-projection.json");
-		assertEquals(DataRootResolver.objectFile(store.objectRoot(), firstHash), server.getPath(firstHash.toUpperCase(Locale.ROOT)).orElseThrow());
+		assertEquals(
+				DataRootResolver.objectFile(store.objectRoot(), firstHash),
+				server.getPath(firstHash.toUpperCase(Locale.ROOT)).orElseThrow());
 		assertEquals(projection, server.getPath(GenerationHosting.HEAD_DOCUMENT_KEY).orElseThrow());
-		assertEquals(tempDir.resolve("host-generations").resolve("journal.jsonl"), server.getPath(GenerationHosting.JOURNAL_KEY).orElseThrow());
+		assertEquals(
+				tempDir.resolve("host-generations").resolve("journal.jsonl"),
+				server.getPath(GenerationHosting.JOURNAL_KEY).orElseThrow());
 		GenerationStore.Publication second = publish(store, "second");
 		server.replacePaths(second.hostingPaths());
-		assertEquals(DataRootResolver.objectFile(store.objectRoot(), hash(second)), server.getPath(hash(second)).orElseThrow());
+		assertEquals(
+				DataRootResolver.objectFile(store.objectRoot(), hash(second)),
+				server.getPath(hash(second)).orElseThrow());
 		assertTrue(server.getPath(firstHash).isEmpty());
 		assertTrue(Files.exists(projection));
 	}

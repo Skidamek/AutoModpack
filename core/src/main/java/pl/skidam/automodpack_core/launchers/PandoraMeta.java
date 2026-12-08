@@ -37,13 +37,15 @@ final class PandoraMeta implements LauncherAdapter {
 		String mcVersion = stringOrNull(json, "minecraft_version");
 		String loader = currentLoader(json);
 		String loaderVersion = stringOrNull(json, "preferred_loader_version");
-		if ("forge".equals(loader) && mcVersion != null && loaderVersion != null && loaderVersion.startsWith(mcVersion + "-"))
+		if ("forge".equals(loader) && mcVersion != null && loaderVersion != null
+				&& loaderVersion.startsWith(mcVersion + "-"))
 			loaderVersion = loaderVersion.substring(mcVersion.length() + 1);
 		return LauncherVersionSwapper.Versions.of(loader, loaderVersion, mcVersion);
 	}
 
 	@Override
-	public EnumSet<Axis> requiredAxes(String targetLoader, String targetLoaderVersion, String targetMcVersion) throws IOException {
+	public EnumSet<Axis> requiredAxes(String targetLoader, String targetLoaderVersion, String targetMcVersion)
+			throws IOException {
 		JsonObject json = LauncherVersionSwapper.readJsonStrict(infoJsonPath);
 		if (json == null) throw new IOException("Unreadable Pandora launcher metadata at: " + infoJsonPath);
 		EnumSet<Axis> axes = EnumSet.noneOf(Axis.class);
@@ -52,14 +54,17 @@ final class PandoraMeta implements LauncherAdapter {
 		String currentLoader = currentLoader(json);
 		if (currentLoader == null || !currentLoader.equals(targetLoader)) {
 			axes.add(Axis.LOADER_TYPE);
-		} else if (!pandoraLoaderVersion(targetLoader, targetLoaderVersion, targetMcVersion).equals(stringOrNull(json, "preferred_loader_version"))) {
-			axes.add(Axis.LOADER_VERSION);
-		}
+		} else
+			if (!pandoraLoaderVersion(targetLoader, targetLoaderVersion, targetMcVersion)
+					.equals(stringOrNull(json, "preferred_loader_version"))) {
+						axes.add(Axis.LOADER_VERSION);
+					}
 		return axes;
 	}
 
 	@Override
-	public boolean apply(EnumSet<Axis> axes, String targetLoader, String targetLoaderVersion, String targetMcVersion) throws IOException {
+	public boolean apply(EnumSet<Axis> axes, String targetLoader, String targetLoaderVersion, String targetMcVersion)
+			throws IOException {
 		JsonObject json = LauncherVersionSwapper.readJsonStrict(infoJsonPath);
 		if (json == null) throw new IOException("Unreadable Pandora launcher metadata at: " + infoJsonPath);
 		boolean changed = false;
@@ -68,7 +73,8 @@ final class PandoraMeta implements LauncherAdapter {
 			changed = true;
 		}
 		if (axes.contains(Axis.LOADER_TYPE) || axes.contains(Axis.LOADER_VERSION)) {
-			if (!LauncherVersionSwapper.SWITCHABLE_LOADERS.contains(targetLoader)) throw new IOException("Unsupported modloader for Pandora metadata: " + targetLoader);
+			if (!LauncherVersionSwapper.SWITCHABLE_LOADERS.contains(targetLoader))
+				throw new IOException("Unsupported modloader for Pandora metadata: " + targetLoader);
 			if (!targetLoader.equals(stringOrNull(json, "loader"))) {
 				json.addProperty("loader", targetLoader);
 				changed = true;
@@ -81,7 +87,9 @@ final class PandoraMeta implements LauncherAdapter {
 		}
 		if (changed) {
 			Durable.rebuildable(infoJsonPath, JsonObject.class, "Pandora launcher metadata").writeUnlocked(json);
-			LOGGER.info("Pandora: switched launcher metadata to {} {} {}", targetLoader, targetLoaderVersion, targetMcVersion);
+			LOGGER.info(
+					"Pandora: switched launcher metadata to {} {} {}", targetLoader, targetLoaderVersion,
+					targetMcVersion);
 		}
 		JsonObject persisted = LauncherVersionSwapper.readJsonStrict(infoJsonPath);
 		for (Axis axis : axes) {
@@ -91,13 +99,19 @@ final class PandoraMeta implements LauncherAdapter {
 		return changed;
 	}
 
-	private boolean satisfied(JsonObject json, Axis axis, String targetLoader, String targetLoaderVersion, String targetMcVersion) {
+	private boolean satisfied(
+			JsonObject json,
+			Axis axis,
+			String targetLoader,
+			String targetLoaderVersion,
+			String targetMcVersion) {
 		if (json == null) return false;
 		return switch (axis) {
 			case GAME_VERSION -> targetMcVersion.equals(stringOrNull(json, "minecraft_version"));
 			case LOADER_TYPE -> targetLoader.equals(currentLoader(json));
 			case LOADER_VERSION -> targetLoader.equals(currentLoader(json))
-					&& pandoraLoaderVersion(targetLoader, targetLoaderVersion, targetMcVersion).equals(stringOrNull(json, "preferred_loader_version"));
+					&& pandoraLoaderVersion(targetLoader, targetLoaderVersion, targetMcVersion)
+							.equals(stringOrNull(json, "preferred_loader_version"));
 		};
 	}
 

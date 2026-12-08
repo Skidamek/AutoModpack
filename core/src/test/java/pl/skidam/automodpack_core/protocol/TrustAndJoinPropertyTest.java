@@ -93,8 +93,11 @@ class TrustAndJoinPropertyTest {
 	@Test
 	void hostnamesNeverMatchIpSansAndIpLiteralsMatchTheirEquivalentForms() throws Exception {
 		KeyPair keys = signingKeys();
-		X509Certificate ipv4Leaf = certificate(keys, List.of(ip("127.0.0.1"), ip("203.0.113.9"), ip("1.2.3.4"), ip("10.0.0.255")));
-		X509Certificate ipv6Leaf = certificate(keys, List.of(ip("::1"), ip("2001:db8::1"), ip("2001:0db8:0000:0000:0000:0000:0000:0001"), ip("fe80::1234")));
+		X509Certificate ipv4Leaf = certificate(
+				keys, List.of(ip("127.0.0.1"), ip("203.0.113.9"), ip("1.2.3.4"), ip("10.0.0.255")));
+		X509Certificate ipv6Leaf = certificate(
+				keys,
+				List.of(ip("::1"), ip("2001:db8::1"), ip("2001:0db8:0000:0000:0000:0000:0000:0001"), ip("fe80::1234")));
 		List<X509Certificate> ipLeaves = List.of(ipv4Leaf, ipv6Leaf);
 
 		try {
@@ -109,16 +112,24 @@ class TrustAndJoinPropertyTest {
 
 			long started = System.nanoTime();
 			for (String hostname : hostnames) {
-				for (X509Certificate leaf : ipLeaves) assertFalse(CandidateTrustValidation.leafCoversOrigin(leaf, hostname), hostname + " matched an IP SAN");
+				for (X509Certificate leaf : ipLeaves)
+					assertFalse(
+							CandidateTrustValidation.leafCoversOrigin(leaf, hostname), hostname + " matched an IP SAN");
 			}
 			long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
 			// Receipt: the same loop measured 7 ms on the reference run. A single DNS lookup costs more than this whole budget.
-			assertTrue(elapsedMillis < 50, HOSTNAME_SCHEDULES + " hostname schedules took " + elapsedMillis + " ms, so matching left the process");
+			assertTrue(
+					elapsedMillis < 50, HOSTNAME_SCHEDULES + " hostname schedules took " + elapsedMillis
+							+ " ms, so matching left the process");
 
 			for (String hostname : List.of(hostnames.get(0), randomHostname(random))) {
 				X509Certificate dnsLeaf = certificate(keys, List.of(dns(hostname)));
-				assertTrue(CandidateTrustValidation.leafCoversOrigin(dnsLeaf, hostname), "a dNSName SAN must still cover its own name");
-				assertTrue(CandidateTrustValidation.leafCoversOrigin(dnsLeaf, hostname.toUpperCase(Locale.ROOT)), "dNSName matching folds case");
+				assertTrue(
+						CandidateTrustValidation.leafCoversOrigin(dnsLeaf, hostname),
+						"a dNSName SAN must still cover its own name");
+				assertTrue(
+						CandidateTrustValidation.leafCoversOrigin(dnsLeaf, hostname.toUpperCase(Locale.ROOT)),
+						"dNSName matching folds case");
 			}
 
 			List<String> ipv4Origins = new ArrayList<>();
@@ -131,7 +142,9 @@ class TrustAndJoinPropertyTest {
 			List<X509Certificate> ipv4Leaves = certificates(keys, ipv4Names);
 			for (int schedule = 0; schedule < IPV4_SCHEDULES; schedule++) {
 				String literal = ipv4Origins.get(schedule);
-				assertTrue(CandidateTrustValidation.leafCoversOrigin(ipv4Leaves.get(schedule / SAN_BATCH), literal), literal + " must cover its own SAN");
+				assertTrue(
+						CandidateTrustValidation.leafCoversOrigin(ipv4Leaves.get(schedule / SAN_BATCH), literal),
+						literal + " must cover its own SAN");
 			}
 
 			List<String> expanded = new ArrayList<>();
@@ -156,20 +169,37 @@ class TrustAndJoinPropertyTest {
 				String shortForm = compressed.get(schedule);
 				String upperShortForm = shortForm.toUpperCase(Locale.ROOT);
 				String longForm = expanded.get(schedule);
-				assertTrue(CandidateTrustValidation.leafCoversOrigin(expandedLeaf, shortForm), shortForm + " must match an expanded SAN");
-				assertTrue(CandidateTrustValidation.leafCoversOrigin(expandedLeaf, upperShortForm), shortForm + " must match in uppercase");
-				assertTrue(CandidateTrustValidation.leafCoversOrigin(expandedLeaf, "[" + upperShortForm + "]"), shortForm + " must match inside brackets");
-				assertTrue(CandidateTrustValidation.leafCoversOrigin(compressedLeaf, longForm), longForm + " must match a compressed SAN");
-				assertTrue(CandidateTrustValidation.leafCoversOrigin(compressedLeaf, longForm.toUpperCase(Locale.ROOT)), longForm + " must match in uppercase");
+				assertTrue(
+						CandidateTrustValidation.leafCoversOrigin(expandedLeaf, shortForm),
+						shortForm + " must match an expanded SAN");
+				assertTrue(
+						CandidateTrustValidation.leafCoversOrigin(expandedLeaf, upperShortForm),
+						shortForm + " must match in uppercase");
+				assertTrue(
+						CandidateTrustValidation.leafCoversOrigin(expandedLeaf, "[" + upperShortForm + "]"),
+						shortForm + " must match inside brackets");
+				assertTrue(
+						CandidateTrustValidation.leafCoversOrigin(compressedLeaf, longForm),
+						longForm + " must match a compressed SAN");
+				assertTrue(
+						CandidateTrustValidation.leafCoversOrigin(compressedLeaf, longForm.toUpperCase(Locale.ROOT)),
+						longForm + " must match in uppercase");
 			}
 
 			List<String> malformed = malformedLiterals(random);
 			assertEquals(MALFORMED_SCHEDULES, malformed.size());
 			for (String literal : malformed) {
-				for (X509Certificate leaf : ipLeaves) assertFalse(CandidateTrustValidation.leafCoversOrigin(leaf, literal), literal + " must not parse as an address");
+				for (X509Certificate leaf : ipLeaves)
+					assertFalse(
+							CandidateTrustValidation.leafCoversOrigin(leaf, literal),
+							literal + " must not parse as an address");
 			}
-			assertFalse(CandidateTrustValidation.leafCoversOrigin(ipv4Leaf, "::1"), "an IPv4 SAN never covers an IPv6 origin");
-			assertFalse(CandidateTrustValidation.leafCoversOrigin(ipv6Leaf, "127.0.0.1"), "an IPv6 SAN never covers an IPv4 origin");
+			assertFalse(
+					CandidateTrustValidation.leafCoversOrigin(ipv4Leaf, "::1"),
+					"an IPv4 SAN never covers an IPv6 origin");
+			assertFalse(
+					CandidateTrustValidation.leafCoversOrigin(ipv6Leaf, "127.0.0.1"),
+					"an IPv6 SAN never covers an IPv4 origin");
 		} catch (RuntimeException | AssertionError failure) {
 			throw new AssertionError("trust fuzz failed with seed " + HOSTNAME_SEED, failure);
 		}
@@ -187,10 +217,13 @@ class TrustAndJoinPropertyTest {
 
 	private static X509Certificate certificate(KeyPair keys, List<GeneralName> names) throws Exception {
 		X500Name subject = new X500Name("CN=trust-property-" + SERIALS.incrementAndGet());
-		JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(subject, BigInteger.valueOf(SERIALS.get()), Date.from(Instant.now().minusSeconds(60)),
+		JcaX509v3CertificateBuilder builder = new JcaX509v3CertificateBuilder(
+				subject, BigInteger.valueOf(SERIALS.get()), Date.from(Instant.now().minusSeconds(60)),
 				Date.from(Instant.now().plusSeconds(3600)), subject, keys.getPublic());
-		builder.addExtension(Extension.subjectAlternativeName, false, new GeneralNames(names.toArray(GeneralName[]::new)));
-		return new JcaX509CertificateConverter().getCertificate(builder.build(new JcaContentSignerBuilder("SHA256withECDSA").build(keys.getPrivate())));
+		builder.addExtension(
+				Extension.subjectAlternativeName, false, new GeneralNames(names.toArray(GeneralName[]::new)));
+		return new JcaX509CertificateConverter()
+				.getCertificate(builder.build(new JcaContentSignerBuilder("SHA256withECDSA").build(keys.getPrivate())));
 	}
 
 	/** EC keys keep the property fast; these leaves are never chain-validated, only their SANs are read. */
@@ -212,7 +245,8 @@ class TrustAndJoinPropertyTest {
 	private static final char[] HEX_LETTERS = "abcdef".toCharArray();
 
 	private static String randomHostname(Random random) {
-		return hexLabel(random, HEX_DIGITS, 1 + random.nextInt(8)) + "." + hexLabel(random, HEX_LETTERS, 2 + random.nextInt(3));
+		return hexLabel(random, HEX_DIGITS, 1 + random.nextInt(8)) + "."
+				+ hexLabel(random, HEX_LETTERS, 2 + random.nextInt(3));
 	}
 
 	private static String hexLabel(Random random, char[] alphabet, int length) {
@@ -276,16 +310,23 @@ class TrustAndJoinPropertyTest {
 
 	/** Fixed shapes plus generated ones; none of these can parse into any SAN of the four-entry leaves above. */
 	private static List<String> malformedLiterals(Random random) {
-		List<String> malformed = new ArrayList<>(List.of("999.1.1.1", "256.0.0.1", "1.2.3", "1.2.3.4.5", "1..2.3", "1.2.3.", ".1.2.3", "-1.2.3.4", "1.2.3.4/24",
-				"0x1.2.3.4", "::1::2", "1:::2", ":::", ":", "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9", "1:2:3:4:5:6:7:8::", "abcd", "g::1", "[::1", "::1]", "[]",
-				"1:2:3:4:5:6:7:8:"));
+		List<String> malformed = new ArrayList<>(
+				List.of(
+						"999.1.1.1", "256.0.0.1", "1.2.3", "1.2.3.4.5", "1..2.3", "1.2.3.", ".1.2.3", "-1.2.3.4",
+						"1.2.3.4/24", "0x1.2.3.4", "::1::2", "1:::2", ":::", ":", "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9",
+						"1:2:3:4:5:6:7:8::", "abcd", "g::1", "[::1", "::1]", "[]", "1:2:3:4:5:6:7:8:"));
 		while (malformed.size() < MALFORMED_SCHEDULES) {
 			switch (random.nextInt(4)) {
 				case 0 -> malformed.add(random.nextInt(256) + "." + random.nextInt(256) + "." + random.nextInt(256));
-				case 1 -> malformed.add(random.nextInt(256) + "." + random.nextInt(256) + "." + random.nextInt(256) + "." + random.nextInt(256) + "."
-						+ random.nextInt(256));
-				case 2 -> malformed.add(Integer.toHexString(0x10000 + random.nextInt(0xF0000)) + "::" + Integer.toHexString(random.nextInt(0x10000)));
-				default -> malformed.add((random.nextInt(256) + 256) + "." + random.nextInt(256) + "." + random.nextInt(256) + "." + random.nextInt(256));
+				case 1 -> malformed.add(
+						random.nextInt(256) + "." + random.nextInt(256) + "." + random.nextInt(256) + "."
+								+ random.nextInt(256) + "." + random.nextInt(256));
+				case 2 -> malformed.add(
+						Integer.toHexString(0x10000 + random.nextInt(0xF0000)) + "::"
+								+ Integer.toHexString(random.nextInt(0x10000)));
+				default -> malformed.add(
+						(random.nextInt(256) + 256) + "." + random.nextInt(256) + "." + random.nextInt(256) + "."
+								+ random.nextInt(256));
 			}
 		}
 		return malformed;
@@ -322,12 +363,15 @@ class TrustAndJoinPropertyTest {
 
 				Set<String> stale = new TreeSet<>(intent.enabled());
 				stale.removeAll(manifest.groups().keySet());
-				assertEquals(stale, first.staleGroups(), "stale asks are exactly the enabled ids the catalogue does not name");
+				assertEquals(
+						stale, first.staleGroups(),
+						"stale asks are exactly the enabled ids the catalogue does not name");
 
 				// An EXACTLY_ONE category with no RECOMMENDED member picks the first declared member, so order may decide that one pick.
 				if (usesDeclarationFallback(first, manifest.groups().keySet())) continue;
 
-				ResolvedSelection shuffled = GroupSelectionResolver.resolve(shuffle(manifest, random), intent, platform);
+				ResolvedSelection shuffled = GroupSelectionResolver
+						.resolve(shuffle(manifest, random), intent, platform);
 				assertSameSelection(first, shuffled, manifest.groups().keySet());
 				compared++;
 			} catch (RuntimeException | AssertionError failure) {
@@ -357,7 +401,8 @@ class TrustAndJoinPropertyTest {
 		for (int index = 0; index < random.nextInt(3); index++) {
 			String id = "c" + index;
 			categoryIds.add(id);
-			categories.put(id, new GroupManifest.Category("Category " + index, "", PICKS[random.nextInt(PICKS.length)]));
+			categories
+					.put(id, new GroupManifest.Category("Category " + index, "", PICKS[random.nextInt(PICKS.length)]));
 		}
 
 		Set<String> exclusiveRecommended = new LinkedHashSet<>();
@@ -372,14 +417,17 @@ class TrustAndJoinPropertyTest {
 				continue;
 			}
 			if (modes[index] == GroupSelectionMode.REQUIRED) continue;
-			if (modes[index] == GroupSelectionMode.RECOMMENDED && pick == CategoryPickMode.EXACTLY_ONE && !exclusiveRecommended.add(categoryId)) continue;
+			if (modes[index] == GroupSelectionMode.RECOMMENDED && pick == CategoryPickMode.EXACTLY_ONE
+					&& !exclusiveRecommended.add(categoryId))
+				continue;
 			assigned[index] = categoryId;
 		}
 
 		List<Set<String>> conflicts = new ArrayList<>();
 		for (int index = 0; index < size; index++) conflicts.add(new TreeSet<>());
 		for (int later = 1; later < size; later++) {
-			for (int earlier = 0; earlier < later; earlier++) if (random.nextInt(16) == 0) conflicts.get(later).add(ids[earlier]);
+			for (int earlier = 0; earlier < later; earlier++)
+				if (random.nextInt(16) == 0) conflicts.get(later).add(ids[earlier]);
 		}
 
 		Map<String, GroupManifest.Group> groups = new LinkedHashMap<>();
@@ -392,14 +440,17 @@ class TrustAndJoinPropertyTest {
 				ClientPlatform restricted = platform(random);
 				if (restricted != null) platforms = Set.of(restricted);
 			}
-			groups.put(ids[index],
-					new GroupManifest.Group("Group " + index, "", assigned[index], modes[index], requires, platforms, new TreeMap<>(), conflicts.get(index)));
+			groups.put(
+					ids[index],
+					new GroupManifest.Group(
+							"Group " + index, "", assigned[index], modes[index], requires, platforms, new TreeMap<>(),
+							conflicts.get(index)));
 		}
 		return new GroupManifest("prop123", "", "", "", "", "", categories, groups);
 	}
 
-	private static final ClientPlatform[] PLATFORM_POOL = {null, ClientPlatform.LINUX, ClientPlatform.WINDOWS, ClientPlatform.MACOS,
-			ClientPlatform.parse("android")};
+	private static final ClientPlatform[] PLATFORM_POOL = {null, ClientPlatform.LINUX, ClientPlatform.WINDOWS,
+			ClientPlatform.MACOS, ClientPlatform.parse("android")};
 
 	private static ClientPlatform platform(Random random) {
 		return PLATFORM_POOL[random.nextInt(PLATFORM_POOL.length)];
@@ -426,30 +477,45 @@ class TrustAndJoinPropertyTest {
 		List<Map.Entry<String, GroupManifest.Group>> groups = new ArrayList<>(manifest.groups().entrySet());
 		Collections.shuffle(groups, random);
 		Map<String, GroupManifest.Category> shuffledCategories = new LinkedHashMap<>();
-		for (Map.Entry<String, GroupManifest.Category> entry : categories) shuffledCategories.put(entry.getKey(), entry.getValue());
+		for (Map.Entry<String, GroupManifest.Category> entry : categories)
+			shuffledCategories.put(entry.getKey(), entry.getValue());
 		Map<String, GroupManifest.Group> shuffledGroups = new LinkedHashMap<>();
-		for (Map.Entry<String, GroupManifest.Group> entry : groups) shuffledGroups.put(entry.getKey(), entry.getValue());
-		return new GroupManifest(manifest.modpackId(), manifest.modpackName(), manifest.automodpackVersion(), manifest.loader(), manifest.loaderVersion(),
-				manifest.mcVersion(), shuffledCategories, shuffledGroups);
+		for (Map.Entry<String, GroupManifest.Group> entry : groups)
+			shuffledGroups.put(entry.getKey(), entry.getValue());
+		return new GroupManifest(
+				manifest.modpackId(), manifest.modpackName(), manifest.automodpackVersion(), manifest.loader(),
+				manifest.loaderVersion(), manifest.mcVersion(), shuffledCategories, shuffledGroups);
 	}
 
 	private static boolean usesDeclarationFallback(ResolvedSelection selection, Set<String> groupIds) {
 		for (String groupId : groupIds) {
 			GroupSelection.Explanation explanation = selection.explanation(groupId);
-			if (explanation != null && explanation.reasons().contains(GroupSelection.Reason.CATEGORY_DEFAULT)) return true;
+			if (explanation != null && explanation.reasons().contains(GroupSelection.Reason.CATEGORY_DEFAULT))
+				return true;
 		}
 		return false;
 	}
 
-	private static void assertIdempotentFailure(GroupManifest manifest, ClientPlatform platform, SelectionResolutionException first) {
-		ResolvedSelection partial = assertInstanceOf(ResolvedSelection.class, first.selection(), "a rejection still renders its partial resolution");
-		SelectionResolutionException repeated = assertThrows(SelectionResolutionException.class,
+	private static void assertIdempotentFailure(
+			GroupManifest manifest,
+			ClientPlatform platform,
+			SelectionResolutionException first) {
+		ResolvedSelection partial = assertInstanceOf(
+				ResolvedSelection.class, first.selection(), "a rejection still renders its partial resolution");
+		SelectionResolutionException repeated = assertThrows(
+				SelectionResolutionException.class,
 				() -> GroupSelectionResolver.resolve(manifest, partial.intent(), platform));
-		assertEquals(new TreeSet<>(first.errors()), new TreeSet<>(repeated.errors()), "the same input must reject with the same reasons");
-		assertSameSelection(partial, assertInstanceOf(ResolvedSelection.class, repeated.selection()), manifest.groups().keySet());
+		assertEquals(
+				new TreeSet<>(first.errors()), new TreeSet<>(repeated.errors()),
+				"the same input must reject with the same reasons");
+		assertSameSelection(
+				partial, assertInstanceOf(ResolvedSelection.class, repeated.selection()), manifest.groups().keySet());
 	}
 
-	private static void assertSameSelection(ResolvedSelection expected, ResolvedSelection actual, Set<String> groupIds) {
+	private static void assertSameSelection(
+			ResolvedSelection expected,
+			ResolvedSelection actual,
+			Set<String> groupIds) {
 		assertEquals(expected.intent(), actual.intent());
 		assertEquals(expected.selectedGroups(), actual.selectedGroups());
 		assertEquals(expected.staleGroups(), actual.staleGroups());
@@ -457,7 +523,8 @@ class TrustAndJoinPropertyTest {
 		assertEquals(expected.dependencyGroups(), actual.dependencyGroups());
 		assertEquals(expected.unavailableGroups(), actual.unavailableGroups());
 		assertEquals(expected.requestedUnavailableGroups(), actual.requestedUnavailableGroups());
-		for (String groupId : groupIds) assertEquals(expected.explanation(groupId), actual.explanation(groupId), groupId);
+		for (String groupId : groupIds)
+			assertEquals(expected.explanation(groupId), actual.explanation(groupId), groupId);
 	}
 
 	// ---- Property 3: every answer to the optional-pack offer settles ----
@@ -481,10 +548,12 @@ class TrustAndJoinPropertyTest {
 	void joinReconcileAnswersEveryOfferScheduleWithinOneSecond() throws Exception {
 		Environment previousEnvironment = TestEnvironment.swap("fabric", "1.20.1", "test", "0.16.0");
 		try {
-			if (LoaderServices.modpackLoaderOrNull() == null) LoaderServices.installModpackLoader(TestEnvironment.noopLoader());
+			if (LoaderServices.modpackLoaderOrNull() == null)
+				LoaderServices.installModpackLoader(TestEnvironment.noopLoader());
 			ModpackLoaderService loader = LoaderServices.modpackLoaderOrNull();
 			assertNotNull(loader, "a join needs a loader even when it loads nothing");
-			ClientStorage storage = TestDataRoot.openWithMods(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
+			ClientStorage storage = TestDataRoot
+					.openWithMods(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
 			int closedPort;
 			try (ServerSocket closed = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
 				closedPort = closed.getLocalPort();
@@ -495,7 +564,10 @@ class TrustAndJoinPropertyTest {
 					try {
 						runOfferSchedule(storage, loader, closedPort, schedule, round);
 					} catch (RuntimeException | AssertionError failure) {
-						throw new AssertionError("join offer schedule " + schedule + " round " + round + " failed with seed " + JOIN_SEED, failure);
+						throw new AssertionError(
+								"join offer schedule " + schedule + " round " + round + " failed with seed "
+										+ JOIN_SEED,
+								failure);
 					}
 					runs++;
 				}
@@ -506,13 +578,16 @@ class TrustAndJoinPropertyTest {
 		}
 	}
 
-	private static void runOfferSchedule(ClientStorage storage, ModpackLoaderService loader, int closedPort, OfferSchedule schedule, int round) throws Exception {
+	private static void runOfferSchedule(
+			ClientStorage storage,
+			ModpackLoaderService loader,
+			int closedPort,
+			OfferSchedule schedule,
+			int round) throws Exception {
 		RecordingPrompts prompts = new RecordingPrompts(schedule.hasScreen);
 		JoinSession session = new JoinSession(storage, loader, prompts);
 		RuntimeException versionSyncFailure = new RuntimeException("version sync exploded in round " + round);
-		Supplier<Boolean> throwingSync = () -> {
-			throw versionSyncFailure;
-		};
+		Supplier<Boolean> throwingSync = () -> { throw versionSyncFailure; };
 		Supplier<Boolean> versionSync = switch (schedule) {
 			case ACCEPT_AND_SYNCED -> () -> true;
 			case ACCEPT_AND_FETCH -> () -> false;
@@ -521,7 +596,8 @@ class TrustAndJoinPropertyTest {
 		};
 
 		long started = System.nanoTime();
-		CompletableFuture<JoinOutcome> answered = session.reconcile(connection(closedPort), secret(), false, versionSync);
+		CompletableFuture<JoinOutcome> answered = session
+				.reconcile(connection(closedPort), secret(), false, versionSync);
 
 		if (schedule.hasScreen) {
 			assertEquals(1, prompts.offers, "the optional pack asks exactly one offer");
@@ -539,14 +615,19 @@ class TrustAndJoinPropertyTest {
 		try {
 			outcome = answered.get(1, TimeUnit.SECONDS);
 		} catch (ExecutionException failure) {
-			assertTrue(schedule == OfferSchedule.ACCEPT_AND_SYNC_THROWS, "only the throwing version sync may answer exceptionally");
+			assertTrue(
+					schedule == OfferSchedule.ACCEPT_AND_SYNC_THROWS,
+					"only the throwing version sync may answer exceptionally");
 			assertSame(versionSyncFailure, failure.getCause(), "the version sync failure must surface unwrapped");
 			outcome = null;
 		} catch (TimeoutException hang) {
-			throw new AssertionError("join offer schedule " + schedule + " round " + round + " hung past one second", hang);
+			throw new AssertionError(
+					"join offer schedule " + schedule + " round " + round + " hung past one second", hang);
 		}
 		long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
-		assertTrue(elapsedMillis < 1_000, "join offer schedule " + schedule + " round " + round + " took " + elapsedMillis + " ms");
+		assertTrue(
+				elapsedMillis < 1_000,
+				"join offer schedule " + schedule + " round " + round + " took " + elapsedMillis + " ms");
 
 		JoinOutcome expected = switch (schedule) {
 			case ACCEPT_AND_SYNCED -> JoinOutcome.UPDATE_REQUIRED;
@@ -568,7 +649,8 @@ class TrustAndJoinPropertyTest {
 			assertEquals(1, prompts.multiplayers);
 			assertEquals(1, prompts.disconnects);
 		} else {
-			boolean disconnectedForWork = schedule == OfferSchedule.ACCEPT_AND_FETCH || schedule == OfferSchedule.NO_SCREEN;
+			boolean disconnectedForWork = schedule == OfferSchedule.ACCEPT_AND_FETCH
+					|| schedule == OfferSchedule.NO_SCREEN;
 			assertEquals(disconnectedForWork ? 1 : 0, prompts.disconnects, "disconnects for schedule " + schedule);
 			assertEquals(0, prompts.multiplayers, "no other schedule returns to multiplayer");
 		}
@@ -576,11 +658,14 @@ class TrustAndJoinPropertyTest {
 		if (prompts.offerSync != null) prompts.offerSync.run();
 		if (prompts.offerJoinWithout != null) prompts.offerJoinWithout.run();
 		if (prompts.offerCancel != null) prompts.offerCancel.run();
-		if (outcome != null) assertEquals(outcome, answered.get(1, TimeUnit.SECONDS), "a late answer never replaces the settled outcome");
+		if (outcome != null)
+			assertEquals(
+					outcome, answered.get(1, TimeUnit.SECONDS), "a late answer never replaces the settled outcome");
 	}
 
 	private static ConnectionJsons.ConnectionInfo connection(int closedPort) {
-		return new ConnectionJsons.ConnectionInfo(InetSocketAddress.createUnresolved("origin.example", 25565),
+		return new ConnectionJsons.ConnectionInfo(
+				InetSocketAddress.createUnresolved("origin.example", 25565),
 				new InetSocketAddress(InetAddress.getLoopbackAddress(), closedPort), ModpackConnectionMode.MAGIC, null);
 	}
 
@@ -617,7 +702,10 @@ class TrustAndJoinPropertyTest {
 		}
 
 		@Override
-		public void repairSelection(GenerationJsons.HeadDocumentFields fields, SelectionIntent savedSelection, Consumer<SelectionIntent> selectionAction,
+		public void repairSelection(
+				GenerationJsons.HeadDocumentFields fields,
+				SelectionIntent savedSelection,
+				Consumer<SelectionIntent> selectionAction,
 				Runnable cancelAction) {
 			fail("a no-pack offer never opens the repair screen");
 		}

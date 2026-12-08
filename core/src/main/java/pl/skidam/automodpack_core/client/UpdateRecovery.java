@@ -65,41 +65,62 @@ public final class UpdateRecovery {
 	 * would mix generations the way only a finished apply can untangle. The returned outcome and transaction are the
 	 * ones the caller finishes with.
 	 */
-	public static RecoveryAttempt blockedRecovery(ClientStorage storage, UpdateTransaction deferred, UpdateCommit.Outcome outcome, RecoveryRetry recover) throws IOException {
+	public static RecoveryAttempt blockedRecovery(
+			ClientStorage storage,
+			UpdateTransaction deferred,
+			UpdateCommit.Outcome outcome,
+			RecoveryRetry recover) throws IOException {
 		if (DetachedUpdateHelper.awaitRunningHelper()) {
-			LOGGER.info("The detached update helper finished; retrying recovery of transaction {}", deferred.transactionId);
+			LOGGER.info(
+					"The detached update helper finished; retrying recovery of transaction {}", deferred.transactionId);
 			outcome = recover.recover();
 			deferred = outcome instanceof UpdateCommit.Blocked blocked ? blocked.transaction() : deferred;
 			if (outcome.settled()) return new RecoveryAttempt(outcome, deferred, false);
 		}
-		if (outcome.status() == UpdateTransaction.Status.REPLAN_REQUIRED && outcome instanceof UpdateCommit.Blocked blocked) {
+		if (outcome.status() == UpdateTransaction.Status.REPLAN_REQUIRED
+				&& outcome instanceof UpdateCommit.Blocked blocked) {
 			// Only a journal that never wrote anything replans, and no restart can re-approve it - only the next sync's
 			// fresh review can - so it retires at once instead of being deferred-restart counted.
 			UpdateJournal journal = new UpdateJournal(storage);
 			UpdateJournal.Cursor pending = journal.observe();
 			if (pending != null && pending.started())
-				throw new IllegalStateException("Transaction " + deferred.transactionId + " replanned after it already wrote (" + pending.phase() + " in " + journal.file()
-						+ "); a started journal is only ever rolled forward, so retiring it would lose the half-applied update");
+				throw new IllegalStateException(
+						"Transaction " + deferred.transactionId + " replanned after it already wrote ("
+								+ pending.phase() + " in " + journal.file()
+								+ "); a started journal is only ever rolled forward, so retiring it would lose the half-applied update");
 			Path stuckJournal = PublicationSweep.retireJournal(storage);
 			clearDeferredGuard(storage);
-			PreloadErrors.error(LOGGER, "The pending update {} needs a fresh review a restart cannot give ({}); retired the transaction to {}", deferred.transactionId, blocked.message(),
+			PreloadErrors.error(
+					LOGGER,
+					"The pending update {} needs a fresh review a restart cannot give ({}); retired the transaction to {}",
+					deferred.transactionId, blocked.message(),
 					stuckJournal == null ? "its already-retired journal" : stuckJournal.toAbsolutePath().normalize());
 			return new RecoveryAttempt(outcome, deferred, true);
 		}
-		String blockedOn = outcome instanceof UpdateCommit.Blocked blocked ? blocked.blockedPath() + ": " + blocked.message() : String.valueOf(outcome.status());
+		String blockedOn = outcome instanceof UpdateCommit.Blocked blocked
+				? blocked.blockedPath() + ": " + blocked.message()
+				: String.valueOf(outcome.status());
 		UpdateLoopDetector.Outcome loop = deferredGuard(storage).evaluateAndRecord(deferred.transactionId);
 		if (loop.decision() == UpdateLoopDetector.Decision.SUPPRESS) {
-			PreloadErrors.error(LOGGER, "The modpack update {} stayed blocked after {} deferred restarts and {} launches as installed; booting as installed and retrying it on every launch; blocked on {}",
+			PreloadErrors.error(
+					LOGGER,
+					"The modpack update {} stayed blocked after {} deferred restarts and {} launches as installed; booting as installed and retrying it on every launch; blocked on {}",
 					deferred.transactionId, loop.restarts(), loop.suppressed(), blockedOn);
 			if (loop.suppressed() >= BOOTS_AS_INSTALLED_BEFORE_NOTICE)
-				SessionNotices.post("AutoModpack update not finished", "The modpack update has not finished for " + loop.suppressed()
-						+ " launches, so the game runs the installed files. Close any program holding modpack files, or send AutoModpack's logs to the modpack author.");
-			LOGGER.error("If the update keeps failing, send {} together with {} and the latest log", storage.transactionFile().toAbsolutePath().normalize(),
+				SessionNotices.post(
+						"AutoModpack update not finished",
+						"The modpack update has not finished for " + loop.suppressed()
+								+ " launches, so the game runs the installed files. Close any program holding modpack files, or send AutoModpack's logs to the modpack author.");
+			LOGGER.error(
+					"If the update keeps failing, send {} together with {} and the latest log",
+					storage.transactionFile().toAbsolutePath().normalize(),
 					GameDirectory.current().resolve(HELPER_LOG_FILE).toAbsolutePath().normalize());
 			return new RecoveryAttempt(outcome, deferred, true);
 		}
-		PreloadErrors.error(LOGGER, "The modpack update {} is waiting for the detached update helper to finish (deferred restart {} of {}); blocked on {}", deferred.transactionId,
-				loop.restarts(), loop.maxRestarts(), blockedOn);
+		PreloadErrors.error(
+				LOGGER,
+				"The modpack update {} is waiting for the detached update helper to finish (deferred restart {} of {}); blocked on {}",
+				deferred.transactionId, loop.restarts(), loop.maxRestarts(), blockedOn);
 		handoffToHelper();
 		return new RecoveryAttempt(outcome, deferred, false);
 	}
@@ -119,7 +140,9 @@ public final class UpdateRecovery {
 
 	/** The single deferral report: what the helper will finish after this process exits, and the first blocked path. */
 	public static void handoffToHelper(UpdateDeferredException deferred) {
-		PreloadErrors.error(LOGGER, "The modpack update {} is waiting for the detached update helper to finish; blocked on {}: {}", deferred.getTransactionId(), deferred.getBlockedPath(), deferred.getMessage());
+		PreloadErrors.error(
+				LOGGER, "The modpack update {} is waiting for the detached update helper to finish; blocked on {}: {}",
+				deferred.getTransactionId(), deferred.getBlockedPath(), deferred.getMessage());
 		handoffToHelper();
 	}
 }

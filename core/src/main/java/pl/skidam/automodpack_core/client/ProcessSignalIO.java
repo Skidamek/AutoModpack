@@ -31,7 +31,9 @@ public final class ProcessSignalIO {
 		String fileName = name + "_pid" + getCurrentProcessId() + ".tmp";
 		Path filePath = BASE_DIR.resolve(fileName);
 		try {
-			Files.writeString(filePath, data, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE);
+			Files.writeString(
+					filePath, data, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
+					StandardOpenOption.WRITE);
 		} catch (IOException e) {
 			LOGGER.error("Error while saving data to {}", fileName, e);
 		}

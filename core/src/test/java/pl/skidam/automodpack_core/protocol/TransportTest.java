@@ -101,7 +101,9 @@ class TransportTest {
 			socket.handler().onRead(ByteBuffer.wrap(new byte[HolepunchSocket.MAX_QUEUED_READ_BYTES]));
 			assertEquals(1, connection.pauses.get());
 			assertEquals(0, connection.resumes.get());
-			assertEquals(HolepunchSocket.MAX_QUEUED_READ_BYTES, socket.getInputStream().readNBytes(HolepunchSocket.MAX_QUEUED_READ_BYTES).length);
+			assertEquals(
+					HolepunchSocket.MAX_QUEUED_READ_BYTES,
+					socket.getInputStream().readNBytes(HolepunchSocket.MAX_QUEUED_READ_BYTES).length);
 			assertEquals(1, connection.resumes.get());
 		}
 	}
@@ -114,10 +116,14 @@ class TransportTest {
 		byte[] second = tlsRecord(16000);
 		byte[] third = tlsRecord(16000);
 		byte[] fourth = tlsRecord(500);
-		byte[] wire = concat(camouflage(serverSide.outbound(), first), camouflage(serverSide.outbound(), second), camouflage(serverSide.outbound(), third), camouflage(serverSide.outbound(), fourth));
+		byte[] wire = concat(
+				camouflage(serverSide.outbound(), first), camouflage(serverSide.outbound(), second),
+				camouflage(serverSide.outbound(), third), camouflage(serverSide.outbound(), fourth));
 		byte[] expected = concat(first, second, third, fourth);
 		assertEquals(expected.length, wire.length, "header-masked stream must add zero framing bytes");
-		assertFalse(Arrays.equals(Arrays.copyOfRange(wire, 0, 5), Arrays.copyOfRange(wire, first.length, first.length + 5)), "identical TLS headers must mask differently across consecutive records");
+		assertFalse(
+				Arrays.equals(Arrays.copyOfRange(wire, 0, 5), Arrays.copyOfRange(wire, first.length, first.length + 5)),
+				"identical TLS headers must mask differently across consecutive records");
 		try (HolepunchSocket socket = socket(new StubConnection())) {
 			socket.enableTlsTrafficCamouflage(true);
 			int headerCut = 2;
@@ -178,7 +184,10 @@ class TransportTest {
 		FakeConnection connection = new FakeConnection();
 		TlsRecordCamouflage.Pair serverCamouflage = TlsRecordCamouflage.create(connection.transportSecret(), false);
 		EmbeddedChannel channel = new EmbeddedChannel();
-		channel.pipeline().addLast("holepunch-camouflage", new ServerHolepunchBridge.CamouflageHandler(connection, serverCamouflage));
+		channel.pipeline()
+				.addLast(
+						"holepunch-camouflage",
+						new ServerHolepunchBridge.CamouflageHandler(connection, serverCamouflage));
 		byte[] record = tlsRecord(64);
 		TlsRecordCamouflage.Pair client = TlsRecordCamouflage.create(connection.transportSecret(), true);
 		channel.writeOutbound(Unpooled.wrappedBuffer(record));
@@ -253,7 +262,10 @@ class TransportTest {
 		for (AclEntry entry : view.getAcl()) {
 			if (entry.type() == AclEntryType.ALLOW) assertEquals(owner, entry.principal(), entry::toString);
 		}
-		assertTrue(view.getAcl().stream().anyMatch(entry -> entry.type() == AclEntryType.ALLOW && owner.equals(entry.principal())));
+		assertTrue(
+				view.getAcl()
+						.stream()
+						.anyMatch(entry -> entry.type() == AclEntryType.ALLOW && owner.equals(entry.principal())));
 	}
 
 	@Test
@@ -269,7 +281,9 @@ class TransportTest {
 		assertSame(providerBefore, Security.getProvider("BC"));
 		Path certificatePath = directory.resolve("certificate.pem");
 		NetUtils.saveCertificate(certificate, certificatePath);
-		assertEquals(NetUtils.getFingerprint(certificate), NetUtils.getFingerprint(NetUtils.loadCertificate(certificatePath)));
+		assertEquals(
+				NetUtils.getFingerprint(certificate),
+				NetUtils.getFingerprint(NetUtils.loadCertificate(certificatePath)));
 	}
 
 	@Test
@@ -315,7 +329,8 @@ class TransportTest {
 	}
 
 	@Test
-	void ensureSelfSignedTlsPairRefusesUnreadableKeysAndCertificatesWithoutKeys(@TempDir Path directory) throws Exception {
+	void ensureSelfSignedTlsPairRefusesUnreadableKeysAndCertificatesWithoutKeys(@TempDir Path directory)
+			throws Exception {
 		Path certFile = directory.resolve("certificate.crt");
 		Path keyFile = directory.resolve("private-key.pem");
 		Files.writeString(keyFile, "not a key");
@@ -326,7 +341,8 @@ class TransportTest {
 		NetUtils.ensureSelfSignedTlsPair(certFile, keyFile);
 		String fingerprint = NetUtils.getFingerprint(NetUtils.loadCertificate(certFile));
 		Files.delete(keyFile);
-		IllegalStateException failure = assertThrows(IllegalStateException.class, () -> NetUtils.ensureSelfSignedTlsPair(certFile, keyFile));
+		IllegalStateException failure = assertThrows(
+				IllegalStateException.class, () -> NetUtils.ensureSelfSignedTlsPair(certFile, keyFile));
 		assertTrue(failure.getMessage().contains("without a private key"));
 		assertFalse(Files.exists(keyFile));
 		assertEquals(fingerprint, NetUtils.getFingerprint(NetUtils.loadCertificate(certFile)));
@@ -334,8 +350,12 @@ class TransportTest {
 
 	@Test
 	void oidWritesTheDottedFormTheStandardsName() {
-		assertArrayEquals(new byte[]{0x06, 0x09, 0x2A, (byte) 0x86, 0x48, (byte) 0x86, (byte) 0xF7, 0x0D, 0x01, 0x01, 0x0B}, Der.oid("1.2.840.113549.1.1.11"), "id-sha256WithRSAEncryption");
-		assertArrayEquals(new byte[]{0x06, 0x08, 0x2A, (byte) 0x86, 0x48, (byte) 0xCE, 0x3D, 0x04, 0x03, 0x02}, Der.oid("1.2.840.10045.4.3.2"), "ecdsa-with-SHA256");
+		assertArrayEquals(
+				new byte[]{0x06, 0x09, 0x2A, (byte) 0x86, 0x48, (byte) 0x86, (byte) 0xF7, 0x0D, 0x01, 0x01, 0x0B},
+				Der.oid("1.2.840.113549.1.1.11"), "id-sha256WithRSAEncryption");
+		assertArrayEquals(
+				new byte[]{0x06, 0x08, 0x2A, (byte) 0x86, 0x48, (byte) 0xCE, 0x3D, 0x04, 0x03, 0x02},
+				Der.oid("1.2.840.10045.4.3.2"), "ecdsa-with-SHA256");
 		assertArrayEquals(new byte[]{0x06, 0x03, (byte) 0x82, 0x18, 0x03}, Der.oid("2.200.3"));
 		assertThrows(IllegalArgumentException.class, () -> Der.oid("1.40.1"));
 	}
@@ -368,7 +388,8 @@ class TransportTest {
 				}
 			});
 			responder.start();
-			InetSocketAddress target = unresolved ? AddressHelpers.format("127.0.0.1", server.getLocalPort()) : new InetSocketAddress("127.0.0.1", server.getLocalPort());
+			InetSocketAddress target = unresolved ? AddressHelpers.format("127.0.0.1", server.getLocalPort())
+					: new InetSocketAddress("127.0.0.1", server.getLocalPort());
 			OptionalInt result = StatusPinger.fetchProtocolVersion(target, 767);
 			responder.join(3000);
 			if (protocol > 0) assertEquals(OptionalInt.of(protocol), result);
@@ -378,8 +399,9 @@ class TransportTest {
 
 	@Test
 	void directRouteKeepsIdentityAndResolvesTheTransportAddress() throws Exception {
-		ConnectionJsons.ConnectionInfo connection = new ConnectionJsons.ConnectionInfo(AddressHelpers.parseOrigin("play.example.com:25565"),
-				AddressHelpers.parseEndpoint("127.0.0.1:25567"), ModpackConnectionMode.MAGIC, null);
+		ConnectionJsons.ConnectionInfo connection = new ConnectionJsons.ConnectionInfo(
+				AddressHelpers.parseOrigin("play.example.com:25565"), AddressHelpers.parseEndpoint("127.0.0.1:25567"),
+				ModpackConnectionMode.MAGIC, null);
 		HolepunchRoute route = LaneConnector.resolveRouteAsync(connection).get(5, TimeUnit.SECONDS);
 		assertEquals("127.0.0.1", route.handshakeHost());
 		assertEquals(25567, route.handshakePort());
@@ -388,7 +410,8 @@ class TransportTest {
 
 	@Test
 	void holepunchRouteKeepsIdentityAndTransportSeparate() throws Exception {
-		HolepunchRoute route = HolepunchRoute.at("play.example.com", 25565, new InetSocketAddress(InetAddress.getByName("203.0.113.8"), 25565));
+		HolepunchRoute route = HolepunchRoute
+				.at("play.example.com", 25565, new InetSocketAddress(InetAddress.getByName("203.0.113.8"), 25565));
 		assertEquals("play.example.com", route.handshakeHost());
 		assertEquals(25565, route.handshakePort());
 		assertEquals("203.0.113.8", route.transportAddress().getAddress().getHostAddress());

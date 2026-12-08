@@ -114,21 +114,27 @@ public class DownloadManager implements DownloadView {
 	private final long speedSampleWindowNanos;
 
 	/** Test seam: without an instance location the batch pins nothing, which production construction never allows. */
-	DownloadManager(long bytesToDownload, DataRootResolver.Layout dataLayout, Path stagingDirectory, FetchManager metadataFetcher, FileCache fileCache) {
-		this(bytesToDownload, dataLayout, stagingDirectory, metadataFetcher, fileCache, Sampler.SPEED_SAMPLE_WINDOW_NANOS, null);
+	DownloadManager(long bytesToDownload, DataRootResolver.Layout dataLayout, Path stagingDirectory,
+			FetchManager metadataFetcher, FileCache fileCache) {
+		this(bytesToDownload, dataLayout, stagingDirectory, metadataFetcher, fileCache,
+				Sampler.SPEED_SAMPLE_WINDOW_NANOS, null);
 	}
 
 	/** Download runs that publish into the shared CAS pass their instance location so held objects get an additive lease. */
-	public DownloadManager(long bytesToDownload, DataRootResolver.Location dataLocation, Path stagingDirectory, FetchManager metadataFetcher, FileCache fileCache) {
-		this(bytesToDownload, dataLocation.layout(), stagingDirectory, metadataFetcher, fileCache, Sampler.SPEED_SAMPLE_WINDOW_NANOS, dataLocation);
+	public DownloadManager(long bytesToDownload, DataRootResolver.Location dataLocation, Path stagingDirectory,
+			FetchManager metadataFetcher, FileCache fileCache) {
+		this(bytesToDownload, dataLocation.layout(), stagingDirectory, metadataFetcher, fileCache,
+				Sampler.SPEED_SAMPLE_WINDOW_NANOS, dataLocation);
 	}
 
 	/** A shorter speed-sample window lets a test observe the real routing decision without waiting the production ten seconds. */
-	DownloadManager(long bytesToDownload, DataRootResolver.Layout dataLayout, Path stagingDirectory, FetchManager metadataFetcher, FileCache fileCache, long speedSampleWindowNanos) {
+	DownloadManager(long bytesToDownload, DataRootResolver.Layout dataLayout, Path stagingDirectory,
+			FetchManager metadataFetcher, FileCache fileCache, long speedSampleWindowNanos) {
 		this(bytesToDownload, dataLayout, stagingDirectory, metadataFetcher, fileCache, speedSampleWindowNanos, null);
 	}
 
-	private DownloadManager(long bytesToDownload, DataRootResolver.Layout dataLayout, Path stagingDirectory, FetchManager metadataFetcher, FileCache fileCache, long speedSampleWindowNanos,
+	private DownloadManager(long bytesToDownload, DataRootResolver.Layout dataLayout, Path stagingDirectory,
+			FetchManager metadataFetcher, FileCache fileCache, long speedSampleWindowNanos,
 			DataRootResolver.Location owner) {
 		speedometer.setExpectedBytes(bytesToDownload);
 		this.dataLayout = Objects.requireNonNull(dataLayout, "dataLayout");
@@ -138,7 +144,8 @@ public class DownloadManager implements DownloadView {
 		this.speedSampleWindowNanos = speedSampleWindowNanos;
 		this.downloadExecutor = Executors.newCachedThreadPool(Threads.factory("AutoModpackDownload-%d", false));
 		this.hostExecutor = Executors.newFixedThreadPool(HOST_WORKERS, Threads.daemon("AutoModpackHostWorker-%d"));
-		this.batch = owner == null ? ObjectBatch.asynchronous(this.dataLayout, this.stagingDirectory) : ObjectBatch.asynchronous(this.dataLayout, this.stagingDirectory, owner);
+		this.batch = owner == null ? ObjectBatch.asynchronous(this.dataLayout, this.stagingDirectory)
+				: ObjectBatch.asynchronous(this.dataLayout, this.stagingDirectory, owner);
 	}
 
 	public void attachTransport(PackTransport transport) {
@@ -146,17 +153,34 @@ public class DownloadManager implements DownloadView {
 		this.hostTiles = transport instanceof HostTiles tiles ? tiles : null;
 	}
 
-	public synchronized void download(String name, String sha1, String murmur, String fileType, List<DownloadSource> sources, long fileSize, Runnable successCallback,
+	public synchronized void download(
+			String name,
+			String sha1,
+			String murmur,
+			String fileType,
+			List<DownloadSource> sources,
+			long fileSize,
+			Runnable successCallback,
 			Consumer<FailureCategory> failureCallback) {
 		if (!enqueueOnly(name, sha1, murmur, fileType, sources, fileSize, successCallback, failureCallback)) return;
 		downloadNext();
 	}
 
 	/** Queues one CAS object without pumping yet; call {@link #startQueued()} once the batch is enqueued so largest-first order sees every file. */
-	public synchronized boolean enqueueOnly(String name, String sha1, String murmur, String fileType, List<DownloadSource> sources, long fileSize, Runnable successCallback,
+	public synchronized boolean enqueueOnly(
+			String name,
+			String sha1,
+			String murmur,
+			String fileType,
+			List<DownloadSource> sources,
+			long fileSize,
+			Runnable successCallback,
 			Consumer<FailureCategory> failureCallback) {
 		if (queue.queued.contains(sha1)) return false;
-		queue.enqueue(new QueuedDownload(sha1, name, sources, murmur, fileType, fileSize, totalFilesAdded++, successCallback, failureCallback));
+		queue.enqueue(
+				new QueuedDownload(
+						sha1, name, sources, murmur, fileType, fileSize, totalFilesAdded++, successCallback,
+						failureCallback));
 		return true;
 	}
 
@@ -204,7 +228,8 @@ public class DownloadManager implements DownloadView {
 		for (QueuedDownload candidate : candidates) {
 			long tile;
 			try {
-				tile = HostProbe.takeableTile(PartialResume.directory(stagingDirectory, candidate.sha1), candidate.fileSize);
+				tile = HostProbe
+						.takeableTile(PartialResume.directory(stagingDirectory, candidate.sha1), candidate.fileSize);
 			} catch (IOException e) {
 				continue;
 			}
@@ -222,21 +247,26 @@ public class DownloadManager implements DownloadView {
 		final QueuedDownload probed = task;
 		final long measuredTile = tileStart;
 		LOGGER.debug("[download] measuring the host wire from tile {} of {}", measuredTile, probed.name);
-		hostProbe.probe(hostTiles, PartialResume.directory(stagingDirectory, probed.sha1), probed, measuredTile, outcome -> {
-			synchronized (DownloadManager.this) {
-				probing = false;
-				if (outcome == HostProbe.Outcome.UNREACHABLE) hostUnprobeable = true;
-			}
-			if (outcome == HostProbe.Outcome.MEASURED) LOGGER.info("[download] The host wire measured tile {} at {}", measuredTile, route.measuredSpeed(HOST_DOMAIN));
-			downloadNext();
-		});
+		hostProbe.probe(
+				hostTiles, PartialResume.directory(stagingDirectory, probed.sha1), probed, measuredTile, outcome -> {
+					synchronized (DownloadManager.this) {
+						probing = false;
+						if (outcome == HostProbe.Outcome.UNREACHABLE) hostUnprobeable = true;
+					}
+					if (outcome == HostProbe.Outcome.MEASURED)
+						LOGGER.info(
+								"[download] The host wire measured tile {} at {}", measuredTile,
+								route.measuredSpeed(HOST_DOMAIN));
+					downloadNext();
+				});
 	}
 
 	/** Every in-flight platform attempt whose domain the host now outruns, collected under the monitor and cancelled outside it. */
 	private List<HttpFileDownloader.AttemptControl> rescueReroutes() {
 		List<HttpFileDownloader.AttemptControl> reroutes = null;
 		for (QueuedDownload task : queue.platformInFlightTasks()) {
-			if (task.route != Route.PLATFORM || task.attemptControl == null || !route.engaged(task.activeDomain)) continue;
+			if (task.route != Route.PLATFORM || task.attemptControl == null || !route.engaged(task.activeDomain))
+				continue;
 			if (reroutes == null) reroutes = new ArrayList<>();
 			reroutes.add(task.attemptControl);
 		}
@@ -247,11 +277,14 @@ public class DownloadManager implements DownloadView {
 	private boolean dispatchOne() {
 		int platformTasks = queue.platformInFlight.size();
 		boolean platformFull = platformTasks >= PLATFORM_WORKERS;
-		QueuedDownload task = platformFull ? queue.pollHostDispatchable(transport != null) : queue.pollDispatchable(candidate -> dispatchable(candidate, platformTasks));
+		QueuedDownload task = platformFull ? queue.pollHostDispatchable(transport != null)
+				: queue.pollDispatchable(candidate -> dispatchable(candidate, platformTasks));
 		if (task == null) return false;
 		List<String> candidates = platformFull ? List.of(HOST_DOMAIN) : candidateDomains(task);
 		// The backlog is built only when more than one domain is on offer, so a host-only wave never pays for it.
-		String domain = route.chooseDomain(new RoutePolicy.QueuedFile(task.fileSize, candidates), candidates.size() > 1 ? queue.inFlightBacklog() : Map.of());
+		String domain = route.chooseDomain(
+				new RoutePolicy.QueuedFile(task.fileSize, candidates),
+				candidates.size() > 1 ? queue.inFlightBacklog() : Map.of());
 		LOGGER.debug("Queueing download for: {} {} {}", task.name, task.fileSize, domain);
 		task.route = domain.equals(HOST_DOMAIN) ? Route.HOST : Route.PLATFORM;
 		task.activeDomain = domain;
@@ -301,9 +334,12 @@ public class DownloadManager implements DownloadView {
 	/** Platform sources with attempt budget left, plus the host wire ahead of them while the rescue engages. */
 	private List<String> candidateDomains(QueuedDownload task) {
 		if (task.sources.isEmpty()) return List.of(HOST_DOMAIN);
-		List<String> domains = task.domains.stream().filter(domain -> task.domainFailures.getOrDefault(domain, 0) < MAX_DOWNLOAD_ATTEMPTS).toList();
+		List<String> domains = task.domains.stream()
+				.filter(domain -> task.domainFailures.getOrDefault(domain, 0) < MAX_DOWNLOAD_ATTEMPTS)
+				.toList();
 		if (domains.isEmpty()) return transport != null ? List.of(HOST_DOMAIN) : task.domains;
-		if (transport == null || task.domainFailures.getOrDefault(HOST_DOMAIN, 0) >= MAX_DOWNLOAD_ATTEMPTS) return domains;
+		if (transport == null || task.domainFailures.getOrDefault(HOST_DOMAIN, 0) >= MAX_DOWNLOAD_ATTEMPTS)
+			return domains;
 		return route.offer(domains);
 	}
 
@@ -311,7 +347,9 @@ public class DownloadManager implements DownloadView {
 		String sha1 = task.sha1;
 		Path storeFile = dataLayout.objectFile(sha1);
 		try {
-			if (ClientObjectStore.acquireVerified(storeFile, sha1, task.fileSize, List.of(), fileCache, ClientObjectStore.CorruptObjectPolicy.KEEP).present()) {
+			if (ClientObjectStore.acquireVerified(
+					storeFile, sha1, task.fileSize, List.of(), fileCache, ClientObjectStore.CorruptObjectPolicy.KEEP)
+					.present()) {
 				// The run's total is remaining wire bytes, so a CAS hit only fills the amount this task still owed.
 				speedometer.addSilentBytes(PartialResume.remainingBytes(stagingDirectory, sha1, task.fileSize));
 				finishTask(task, storeFile, AttemptOutcome.COMPLETED);
@@ -334,7 +372,9 @@ public class DownloadManager implements DownloadView {
 			}
 			long already = PartialResume.presentBytes(partial, task.fileSize);
 			if (already > 0) task.remainingBytes.addAndGet(-already);
-			Sampler sampler = new Sampler(route, task, speedometer::addBytes, transport != null ? NetUtils.TAKE_RATE_FLOOR_BYTES_PER_SECOND : 0, this::downloadNext,
+			Sampler sampler = new Sampler(
+					route, task, speedometer::addBytes,
+					transport != null ? NetUtils.TAKE_RATE_FLOOR_BYTES_PER_SECOND : 0, this::downloadNext,
 					speedSampleWindowNanos);
 			transfer(task, storeFile, partial, sampler);
 		} catch (InterruptedException e) {
@@ -351,14 +391,16 @@ public class DownloadManager implements DownloadView {
 		}
 	}
 
-	private void transfer(QueuedDownload task, Path storeFile, Path partial, Sampler sampler) throws IOException, InterruptedException {
+	private void transfer(QueuedDownload task, Path storeFile, Path partial, Sampler sampler)
+			throws IOException, InterruptedException {
 		DownloadSource source = task.route == Route.HOST ? null : task.activeSource;
 		// A task parked in the metadata refetch held no cancel handle while the estimates moved on, so its route is
 		// decided again here from the state the rescue reads, not from the verdict dispatch saw.
 		if (source != null && route.hostFarFaster(task.activeDomain)) source = null;
 		if (source != null) {
 			AttemptOutcome outcome = runPlatform(task, source, partial, sampler);
-			if (outcome == AttemptOutcome.COMPLETED) outcome = batch.promote(task, partial) ? AttemptOutcome.COMPLETED : AttemptOutcome.FAILED;
+			if (outcome == AttemptOutcome.COMPLETED)
+				outcome = batch.promote(task, partial) ? AttemptOutcome.COMPLETED : AttemptOutcome.FAILED;
 			finishTask(task, storeFile, outcome);
 			return;
 		}
@@ -377,7 +419,8 @@ public class DownloadManager implements DownloadView {
 	}
 
 	/** One blocking platform pull behind the stored partial; the host transport is not involved. */
-	private AttemptOutcome runPlatform(QueuedDownload task, DownloadSource source, Path partial, Sampler sampler) throws IOException, InterruptedException {
+	private AttemptOutcome runPlatform(QueuedDownload task, DownloadSource source, Path partial, Sampler sampler)
+			throws IOException, InterruptedException {
 		HttpFileDownloader.AttemptControl control = new HttpFileDownloader.AttemptControl();
 		liveAttempts.add(control);
 		// The rescue reads the handle under the monitor, so publishing and clearing it take the same monitor.
@@ -392,7 +435,9 @@ public class DownloadManager implements DownloadView {
 				PartialResume.Tiles tiles = PartialResume.scan(partial, task.fileSize);
 				long offset = tiles.nextByte();
 				if (offset >= task.fileSize) return AttemptOutcome.COMPLETED;
-				httpDownloader.download(source, partial, task.fileSize, offset, tiles.stopBefore(offset), sampler.progressHook(), sampler.rateFuseFloor, control);
+				httpDownloader.download(
+						source, partial, task.fileSize, offset, tiles.stopBefore(offset), sampler.progressHook(),
+						sampler.rateFuseFloor, control);
 			}
 		} catch (HttpFileDownloader.ReroutedAttemptException rerouted) {
 			// A slow domain is not a broken one: this cancel was the rescue's own verdict, charged to nobody.
@@ -408,12 +453,15 @@ public class DownloadManager implements DownloadView {
 				ObjectBatch.deletePartial(task);
 			} else if (verdict == HttpStatusException.Verdict.MISSING) {
 				markDeadLink(task);
-			} else if (verdict == HttpStatusException.Verdict.UNAUTHORIZED && source.provider() == DownloadSource.Provider.CURSEFORGE) {
-				LOGGER.warn("CurseForge rejected the download API key with HTTP 401; trying the next source");
-				task.domainFailures.merge(task.activeDomain, MAX_DOWNLOAD_ATTEMPTS, Integer::sum);
-			} else {
-				LOGGER.debug("Remote source failed for CAS object {}", task.sha1, e);
-			}
+			} else
+				if (verdict == HttpStatusException.Verdict.UNAUTHORIZED
+						&& source.provider() == DownloadSource.Provider.CURSEFORGE) {
+							LOGGER.warn(
+									"CurseForge rejected the download API key with HTTP 401; trying the next source");
+							task.domainFailures.merge(task.activeDomain, MAX_DOWNLOAD_ATTEMPTS, Integer::sum);
+						} else {
+							LOGGER.debug("Remote source failed for CAS object {}", task.sha1, e);
+						}
 			return AttemptOutcome.FAILED;
 		} finally {
 			liveAttempts.remove(control);
@@ -428,7 +476,9 @@ public class DownloadManager implements DownloadView {
 	private void markDeadLink(QueuedDownload task) {
 		if (!metadataFetcher.markDeadPlatformLink(task.sha1, task.murmur, task.fileType)) return;
 		task.needsMetadataRefetch = true;
-		LOGGER.warn("Dead platform link for CAS object {}; its metadata will be refetched before the next attempt", task.sha1);
+		LOGGER.warn(
+				"Dead platform link for CAS object {}; its metadata will be refetched before the next attempt",
+				task.sha1);
 	}
 
 	/** Swaps in the refetched metadata of a dead link; such a task holds no cancel handle yet, so the rescue re-routes it by re-reading its state. */
@@ -446,14 +496,17 @@ public class DownloadManager implements DownloadView {
 
 	/** The host path: the transport owns the whole transfer - resume, tiling, flow control - and its future finalizes the task. */
 	private void downloadFromHost(QueuedDownload task, Path partial, Sampler sampler) {
-		transport.downloadObject(task.sha1.getBytes(StandardCharsets.UTF_8), partial, task.fileSize, sampler.progressHook()).whenComplete((path, error) -> {
-			sampler.flush();
-			try {
-				hostExecutor.execute(() -> finishHostFile(task, partial, error));
-			} catch (RejectedExecutionException rejected) {
-				finishHostFile(task, partial, error); // shutdown: end the task inline rather than zombie it
-			}
-		});
+		transport
+				.downloadObject(
+						task.sha1.getBytes(StandardCharsets.UTF_8), partial, task.fileSize, sampler.progressHook())
+				.whenComplete((path, error) -> {
+					sampler.flush();
+					try {
+						hostExecutor.execute(() -> finishHostFile(task, partial, error));
+					} catch (RejectedExecutionException rejected) {
+						finishHostFile(task, partial, error); // shutdown: end the task inline rather than zombie it
+					}
+				});
 	}
 
 	private void finishHostFile(QueuedDownload task, Path partial, Throwable error) {
@@ -466,7 +519,8 @@ public class DownloadManager implements DownloadView {
 				return;
 			}
 			task.lastFailureCategory = categoryFor(failure);
-			if (HttpStatusException.verdictOf(failure) == HttpStatusException.Verdict.STALE_RANGE || failure instanceof LocalStorageException) {
+			if (HttpStatusException.verdictOf(failure) == HttpStatusException.Verdict.STALE_RANGE
+					|| failure instanceof LocalStorageException) {
 				ObjectBatch.deletePartial(task);
 			} else if (task.lastFailureCategory == FailureCategory.REMOTE_SOURCE) {
 				LOGGER.debug("Remote source failed for CAS object {}", sha1, failure);
@@ -502,7 +556,8 @@ public class DownloadManager implements DownloadView {
 				retry(task, outcome);
 			}
 		} finally {
-			if (queue.inFlight.isEmpty() && queue.queued.isEmpty() && transport != null) LOGGER.info("[download] {} transfer summary: {}", task.name, transport.windowSummary());
+			if (queue.inFlight.isEmpty() && queue.queued.isEmpty() && transport != null)
+				LOGGER.info("[download] {} transfer summary: {}", task.name, transport.windowSummary());
 			if (outcome != AttemptOutcome.CANCELLED && !cancelled && !downloadExecutor.isShutdown()) downloadNext();
 		}
 	}
@@ -513,7 +568,8 @@ public class DownloadManager implements DownloadView {
 			semaphore.release();
 			return;
 		}
-		boolean finalVerdict = task.lastFailureCategory == FailureCategory.LOCAL_STORAGE || task.lastFailureCategory == FailureCategory.TRUST_REJECTED;
+		boolean finalVerdict = task.lastFailureCategory == FailureCategory.LOCAL_STORAGE
+				|| task.lastFailureCategory == FailureCategory.TRUST_REJECTED;
 		// A dead link can burn the last routable domain, so refetch before condemning the task; the refetch is one per object.
 		if (!finalVerdict) refreshDeadLinkSources(metadataFetcher, task.sha1, task);
 		if (!finalVerdict && retryable(task)) {
@@ -607,7 +663,8 @@ public class DownloadManager implements DownloadView {
 		if (transport != null) transport.abortTransfers();
 		int total;
 		synchronized (this) {
-			LOGGER.info("Cancelling the download run: {} queued, {} in-flight", queue.queued.size(), queue.inFlight.size());
+			LOGGER.info(
+					"Cancelling the download run: {} queued, {} in-flight", queue.queued.size(), queue.inFlight.size());
 			queue.clearQueued();
 			total = totalFilesAdded;
 		}
@@ -659,7 +716,9 @@ public class DownloadManager implements DownloadView {
 
 	/** Whether any platform source still has attempt budget. */
 	static boolean platformRouteAvailable(QueuedDownload task) {
-		for (String domain : task.domains) if (!HOST_DOMAIN.equals(domain) && task.domainFailures.getOrDefault(domain, 0) < MAX_DOWNLOAD_ATTEMPTS) return true;
+		for (String domain : task.domains)
+			if (!HOST_DOMAIN.equals(domain) && task.domainFailures.getOrDefault(domain, 0) < MAX_DOWNLOAD_ATTEMPTS)
+				return true;
 		return false;
 	}
 
@@ -672,7 +731,9 @@ public class DownloadManager implements DownloadView {
 		private final Set<String> queued = new HashSet<>();
 		private final Map<String, QueuedDownload> inFlight = new ConcurrentHashMap<>();
 		private final Map<String, QueuedDownload> platformInFlight = new ConcurrentHashMap<>();
-		private static final Comparator<QueuedDownload> LARGEST_FIRST = Comparator.comparingLong((QueuedDownload task) -> task.fileSize).reversed()
+		private static final Comparator<QueuedDownload> LARGEST_FIRST = Comparator
+				.comparingLong((QueuedDownload task) -> task.fileSize)
+				.reversed()
 				.thenComparingInt(task -> task.seq);
 		private final PriorityQueue<QueuedDownload> order = new PriorityQueue<>(LARGEST_FIRST);
 		private int hostQueued;
@@ -727,7 +788,8 @@ public class DownloadManager implements DownloadView {
 		/** Bytes still owed by every in-flight task, per domain; the scheduler's backlog input. */
 		Map<String, Long> inFlightBacklog() {
 			Map<String, Long> backlog = new HashMap<>();
-			for (QueuedDownload task : inFlight.values()) backlog.merge(bookedDomain(task), Math.max(0, task.remainingBytes.get()), Long::sum);
+			for (QueuedDownload task : inFlight.values())
+				backlog.merge(bookedDomain(task), Math.max(0, task.remainingBytes.get()), Long::sum);
 			return backlog;
 		}
 
@@ -756,7 +818,8 @@ public class DownloadManager implements DownloadView {
 		private final AtomicLong windowStartNanos = new AtomicLong();
 		private final AtomicLong windowBytes = new AtomicLong();
 
-		Sampler(RoutePolicy route, QueuedDownload task, IntConsumer progress, long rateFuseFloor, Runnable sampleReported, long sampleWindowNanos) {
+		Sampler(RoutePolicy route, QueuedDownload task, IntConsumer progress, long rateFuseFloor,
+				Runnable sampleReported, long sampleWindowNanos) {
 			this.route = route;
 			this.task = task;
 			this.progress = progress;
@@ -811,10 +874,7 @@ public class DownloadManager implements DownloadView {
 	static final class HostProbe {
 		/** What one probe established. */
 		enum Outcome {
-			MEASURED,
-			TOO_LITTLE,
-			OBJECT_FINISHED,
-			UNREACHABLE
+			MEASURED, TOO_LITTLE, OBJECT_FINISHED, UNREACHABLE
 		}
 
 		private final RoutePolicy route;
@@ -828,7 +888,8 @@ public class DownloadManager implements DownloadView {
 			if (fileSize <= NetUtils.WIRE_CHUNK_BYTES) return -1;
 			PartialResume.Tiles tiles = PartialResume.scan(sliceDirectory, fileSize);
 			long frontier = tiles.nextByte();
-			for (long start = (fileSize - 1) / NetUtils.WIRE_CHUNK_BYTES * (long) NetUtils.WIRE_CHUNK_BYTES; start >= frontier; start -= NetUtils.WIRE_CHUNK_BYTES) {
+			for (long start = (fileSize - 1) / NetUtils.WIRE_CHUNK_BYTES
+					* (long) NetUtils.WIRE_CHUNK_BYTES; start >= frontier; start -= NetUtils.WIRE_CHUNK_BYTES) {
 				if (tiles.whole(start)) continue;
 				return start;
 			}
@@ -836,22 +897,30 @@ public class DownloadManager implements DownloadView {
 		}
 
 		/** Takes one far tile and reports its rate as the host's speed. */
-		void probe(HostTiles tiles, Path sliceDirectory, QueuedDownload task, long tileStart, Consumer<Outcome> settled) {
+		void probe(
+				HostTiles tiles,
+				Path sliceDirectory,
+				QueuedDownload task,
+				long tileStart,
+				Consumer<Outcome> settled) {
 			AtomicLong bytes = new AtomicLong();
 			AtomicLong firstByteNanos = new AtomicLong();
-			tiles.downloadTile(task.sha1.getBytes(StandardCharsets.UTF_8), sliceDirectory, task.fileSize, tileStart, chunk -> {
-				// Anchored at the first byte like every other sample: reaching the bytes is the transport's cost, not their rate.
-				firstByteNanos.compareAndSet(0, System.nanoTime());
-				bytes.addAndGet(chunk);
-			}).whenComplete((result, error) -> {
-				long received = bytes.get();
-				long elapsed = System.nanoTime() - firstByteNanos.get();
-				if (error != null || received <= 0 || elapsed <= 0) {
-					settled.accept(Files.isDirectory(sliceDirectory) ? Outcome.UNREACHABLE : Outcome.OBJECT_FINISHED);
-					return;
-				}
-				settled.accept(route.report(HOST_DOMAIN, received, elapsed) ? Outcome.MEASURED : Outcome.TOO_LITTLE);
-			});
+			tiles.downloadTile(
+					task.sha1.getBytes(StandardCharsets.UTF_8), sliceDirectory, task.fileSize, tileStart, chunk -> {
+						// Anchored at the first byte like every other sample: reaching the bytes is the transport's cost, not their rate.
+						firstByteNanos.compareAndSet(0, System.nanoTime());
+						bytes.addAndGet(chunk);
+					}).whenComplete((result, error) -> {
+						long received = bytes.get();
+						long elapsed = System.nanoTime() - firstByteNanos.get();
+						if (error != null || received <= 0 || elapsed <= 0) {
+							settled.accept(
+									Files.isDirectory(sliceDirectory) ? Outcome.UNREACHABLE : Outcome.OBJECT_FINISHED);
+							return;
+						}
+						settled.accept(
+								route.report(HOST_DOMAIN, received, elapsed) ? Outcome.MEASURED : Outcome.TOO_LITTLE);
+					});
 		}
 	}
 }

@@ -31,17 +31,20 @@ class BootstrapConfigTest {
 	@Test
 	void installRequiresAndPreservesConnectionMode() {
 		String secret = Secrets.generateSecret().secret();
-		ConnectionJsons.KnownHostsBootstrapFields fields = ConfigTools.parse("""
-				{
-				  "origin": "Play.Example.com",
-				  "fingerprint": "01:23:45:67:89:ab:cd:ef:01:23:45:67:89:ab:cd:ef:01:23:45:67:89:ab:cd:ef:01:23:45:67:89:ab:cd:ef",
-				  "modpackId": "abc1234",
-				  "endpoint": "Downloads.Example.com:25564",
-				  "connectionMode": "HOLEPUNCH",
-				  "secret": "%s",
-				  "serverName": "Cool Pack"
-				}
-				""".formatted(secret), ConnectionJsons.KnownHostsBootstrapFields.class);
+		ConnectionJsons.KnownHostsBootstrapFields fields = ConfigTools.parse(
+				"""
+						{
+						  "origin": "Play.Example.com",
+						  "fingerprint": "01:23:45:67:89:ab:cd:ef:01:23:45:67:89:ab:cd:ef:01:23:45:67:89:ab:cd:ef:01:23:45:67:89:ab:cd:ef",
+						  "modpackId": "abc1234",
+						  "endpoint": "Downloads.Example.com:25564",
+						  "connectionMode": "HOLEPUNCH",
+						  "secret": "%s",
+						  "serverName": "Cool Pack"
+						}
+						"""
+						.formatted(secret),
+				ConnectionJsons.KnownHostsBootstrapFields.class);
 		BootstrapConfig.Validated validated = BootstrapConfig.validate(fields);
 		assertEquals("play.example.com:25565", AddressHelpers.formatAddress(validated.origin()));
 		assertEquals("downloads.example.com:25564", AddressHelpers.formatAddress(validated.endpoint()));
@@ -54,9 +57,11 @@ class BootstrapConfigTest {
 
 	@Test
 	void httpBootstrapValidatesAndInstallsWithoutSecretWhileOriginAloneDoesNotInstall() {
-		ConnectionJsons.KnownHostsBootstrapFields fields = ConfigTools.parse("""
-				{"origin": "Play.Example.com", "modpackId": "abc1234", "endpoint": "Downloads.Example.com:25564", "connectionMode": "HTTP"}
-				""", ConnectionJsons.KnownHostsBootstrapFields.class);
+		ConnectionJsons.KnownHostsBootstrapFields fields = ConfigTools.parse(
+				"""
+						{"origin": "Play.Example.com", "modpackId": "abc1234", "endpoint": "Downloads.Example.com:25564", "connectionMode": "HTTP"}
+						""",
+				ConnectionJsons.KnownHostsBootstrapFields.class);
 		BootstrapConfig.Validated validated = BootstrapConfig.validate(fields);
 		assertEquals("play.example.com:25565", AddressHelpers.formatAddress(validated.origin()));
 		assertEquals("downloads.example.com:25564", AddressHelpers.formatAddress(validated.endpoint()));
@@ -64,7 +69,9 @@ class BootstrapConfigTest {
 		assertTrue(validated.installsModpack());
 		assertFalse(validated.hasSecret());
 		assertNull(validated.fingerprint());
-		ConnectionJsons.KnownHostsBootstrapFields installed = BootstrapConfig.install(validated.origin(), null, validated.modpackId(), validated.endpoint(), ModpackConnectionMode.HTTP, null);
+		ConnectionJsons.KnownHostsBootstrapFields installed = BootstrapConfig.install(
+				validated.origin(), null, validated.modpackId(), validated.endpoint(), ModpackConnectionMode.HTTP,
+				null);
 		assertEquals(ModpackConnectionMode.HTTP, installed.connectionMode);
 		assertNull(installed.secret);
 		assertNull(installed.serverName);
@@ -106,8 +113,14 @@ class BootstrapConfigTest {
 
 	@ParameterizedTest(name = "{0}")
 	@MethodSource("endpointCases")
-	void resolveEndpointFollowsTheModeAndAdvertisedOverride(String expected, String origin, ServerConfigFieldsV3 config, ModpackConnectionMode mode) {
-		assertEquals(expected, AddressHelpers.formatAddress(BootstrapConfig.resolveEndpoint(AddressHelpers.parseOrigin(origin), config, null, mode)));
+	void resolveEndpointFollowsTheModeAndAdvertisedOverride(
+			String expected,
+			String origin,
+			ServerConfigFieldsV3 config,
+			ModpackConnectionMode mode) {
+		assertEquals(
+				expected, AddressHelpers.formatAddress(
+						BootstrapConfig.resolveEndpoint(AddressHelpers.parseOrigin(origin), config, null, mode)));
 	}
 
 	static Stream<Arguments> endpointCases() {
@@ -119,31 +132,55 @@ class BootstrapConfigTest {
 		advertised.advertisedEndpointHost = " Downloads.Example.com ";
 		advertised.advertisedEndpointPort = 25564;
 		advertised.bindPort = 25568;
-		return Stream.of(Arguments.of("play.example.com:25566", "play.example.com:25566", new ServerConfigFieldsV3(), ModpackConnectionMode.HOLEPUNCH),
+		return Stream.of(
+				Arguments.of(
+						"play.example.com:25566", "play.example.com:25566", new ServerConfigFieldsV3(),
+						ModpackConnectionMode.HOLEPUNCH),
 				Arguments.of("play.example.com:25567", "play.example.com:25566", bound, ModpackConnectionMode.MAGIC),
-				Arguments.of("play.example.com:25566", "play.example.com:25566", new ServerConfigFieldsV3(), ModpackConnectionMode.MAGIC),
+				Arguments.of(
+						"play.example.com:25566", "play.example.com:25566", new ServerConfigFieldsV3(),
+						ModpackConnectionMode.MAGIC),
 				Arguments.of("play.example.com:25568", "play.example.com:25566", httpBound, ModpackConnectionMode.HTTP),
-				Arguments.of("downloads.example.com:25564", "play.example.com:25566", advertised, ModpackConnectionMode.HTTP),
-				Arguments.of("downloads.example.com:25564", "play.example.com:25566", advertised, ModpackConnectionMode.HOLEPUNCH));
+				Arguments.of(
+						"downloads.example.com:25564", "play.example.com:25566", advertised,
+						ModpackConnectionMode.HTTP),
+				Arguments.of(
+						"downloads.example.com:25564", "play.example.com:25566", advertised,
+						ModpackConnectionMode.HOLEPUNCH));
 	}
 
 	@Test
 	void resolveEndpointKeepsAnIpv6OriginBracketed() {
-		assertEquals("[::1]:25566",
-				AddressHelpers.formatAddress(BootstrapConfig.resolveEndpoint(AddressHelpers.parseOrigin("[::1]:25566"), new ServerConfigFieldsV3(), null, ModpackConnectionMode.HOLEPUNCH)));
+		assertEquals(
+				"[::1]:25566",
+				AddressHelpers.formatAddress(
+						BootstrapConfig.resolveEndpoint(
+								AddressHelpers.parseOrigin("[::1]:25566"), new ServerConfigFieldsV3(), null,
+								ModpackConnectionMode.HOLEPUNCH)));
 
 		ServerConfigFieldsV3 advertised = new ServerConfigFieldsV3();
 		advertised.advertisedEndpointHost = "2001:DB8::1";
 		advertised.advertisedEndpointPort = 25564;
-		assertEquals("[2001:db8::1]:25564",
-				AddressHelpers.formatAddress(BootstrapConfig.resolveEndpoint(AddressHelpers.parseOrigin("[::1]:25566"), advertised, null, ModpackConnectionMode.HOLEPUNCH)));
+		assertEquals(
+				"[2001:db8::1]:25564",
+				AddressHelpers.formatAddress(
+						BootstrapConfig.resolveEndpoint(
+								AddressHelpers.parseOrigin("[::1]:25566"), advertised, null,
+								ModpackConnectionMode.HOLEPUNCH)));
 	}
 
 	@Test
 	void resolveEndpointRequiresBindPortForHttpAndPrefersAnExplicitEndpoint() {
-		assertThrows(IllegalArgumentException.class,
-				() -> BootstrapConfig.resolveEndpoint(AddressHelpers.parseOrigin("play.example.com"), new ServerConfigFieldsV3(), null, ModpackConnectionMode.HTTP));
-		assertEquals("downloads.example.com:25564", AddressHelpers.formatAddress(BootstrapConfig.resolveEndpoint(AddressHelpers.parseOrigin("play.example.com"), new ServerConfigFieldsV3(),
-				"Downloads.Example.com:25564", ModpackConnectionMode.HTTP)));
+		assertThrows(
+				IllegalArgumentException.class,
+				() -> BootstrapConfig.resolveEndpoint(
+						AddressHelpers.parseOrigin("play.example.com"), new ServerConfigFieldsV3(), null,
+						ModpackConnectionMode.HTTP));
+		assertEquals(
+				"downloads.example.com:25564",
+				AddressHelpers.formatAddress(
+						BootstrapConfig.resolveEndpoint(
+								AddressHelpers.parseOrigin("play.example.com"), new ServerConfigFieldsV3(),
+								"Downloads.Example.com:25564", ModpackConnectionMode.HTTP)));
 	}
 }

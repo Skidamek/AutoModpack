@@ -195,12 +195,13 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 					return null;
 				});
 			} catch (IOException e) {
-				attemptedRemoves.forEach(removed -> {
-					if (!store.dirtyPuts.containsKey(removed)) store.dirtyRemoves.add(removed);
-				});
+				attemptedRemoves.forEach(
+						removed -> { if (!store.dirtyPuts.containsKey(removed)) store.dirtyRemoves.add(removed); });
 				attemptedPuts.forEach(store.dirtyPuts::putIfAbsent);
 				store.dirty = true;
-				LOGGER.warn("Could not persist the {} cache {}; this session's entries are rebuilt next launch", description, cacheFile, e);
+				LOGGER.warn(
+						"Could not persist the {} cache {}; this session's entries are rebuilt next launch",
+						description, cacheFile, e);
 			}
 		}
 	}
@@ -233,10 +234,16 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 	private void trimToCap(Map<String, T> map) {
 		int excess = map.size() - MAX_ENTRIES;
 		if (excess <= 0) return;
-		store.usedDays.entrySet().stream().sorted(Map.Entry.comparingByValue()).limit(excess).map(Map.Entry::getKey).toList().forEach(key -> {
-			map.remove(key);
-			store.usedDays.remove(key);
-		});
+		store.usedDays.entrySet()
+				.stream()
+				.sorted(Map.Entry.comparingByValue())
+				.limit(excess)
+				.map(Map.Entry::getKey)
+				.toList()
+				.forEach(key -> {
+					map.remove(key);
+					store.usedDays.remove(key);
+				});
 		LOGGER.info("Trimmed the {} least recently used entries from the {} cache", excess, description);
 	}
 
@@ -248,7 +255,11 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 		try (DataOutputStream out = new DataOutputStream(new CheckedOutputStream(buffer, crc))) {
 			out.writeInt(MAGIC);
 			out.writeInt(formatVersion());
-			List<Map.Entry<String, T>> entries = records.entrySet().stream().filter(entry -> entry.getValue() != null && belongsTo(entry.getValue(), entry.getKey()) && isCurrent(entry.getValue()))
+			List<Map.Entry<String, T>> entries = records.entrySet()
+					.stream()
+					.filter(
+							entry -> entry.getValue() != null && belongsTo(entry.getValue(), entry.getKey())
+									&& isCurrent(entry.getValue()))
 					.toList();
 			out.writeInt(entries.size());
 			for (Map.Entry<String, T> entry : entries) {
@@ -289,8 +300,11 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 			int version = in.readInt();
 			store.newerFormatOnDisk = version > formatVersion();
 			if (version != formatVersion()) {
-				LOGGER.debug("Ignoring {} cache {} in format {} (this build reads {}){}", description, file.getFileName(), version, formatVersion(),
-						store.newerFormatOnDisk ? "; a newer build owns it, so this one keeps its cache in memory" : "");
+				LOGGER.debug(
+						"Ignoring {} cache {} in format {} (this build reads {}){}", description, file.getFileName(),
+						version, formatVersion(),
+						store.newerFormatOnDisk ? "; a newer build owns it, so this one keeps its cache in memory"
+								: "");
 				return null;
 			}
 			int count = in.readInt();
@@ -332,7 +346,8 @@ public abstract class BinaryRecordCache<T> implements AutoCloseable {
 
 	private static FileStamp currentStamp(Path file) {
 		try {
-			BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+			BasicFileAttributes attrs = Files
+					.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
 			if (!attrs.isRegularFile() || attrs.isSymbolicLink()) return FileStamp.ABSENT;
 			return new FileStamp(true, attrs.size(), attrs.lastModifiedTime().to(TimeUnit.NANOSECONDS));
 		} catch (IOException e) {

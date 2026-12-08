@@ -97,7 +97,8 @@ public class JarUtils {
 	public static Path getJarPath(Class<?> clazz) {
 		try {
 			CodeSource codeSource = clazz.getProtectionDomain().getCodeSource();
-			if (codeSource == null || codeSource.getLocation() == null) throw new IllegalStateException("CodeSource is null for " + clazz.getSimpleName());
+			if (codeSource == null || codeSource.getLocation() == null)
+				throw new IllegalStateException("CodeSource is null for " + clazz.getSimpleName());
 
 			Path path = Path.of(codeSource.getLocation().toURI());
 			return resolvePhysicalPath(path);

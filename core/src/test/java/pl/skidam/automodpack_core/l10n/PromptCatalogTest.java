@@ -54,8 +54,12 @@ class PromptCatalogTest {
 
 	static List<String> localeCodes() throws IOException {
 		try (Stream<Path> files = Files.list(langDirectory())) {
-			return files.map(path -> path.getFileName().toString()).filter(name -> name.endsWith(".json")).map(name -> name.substring(0, name.length() - ".json".length()))
-					.filter(code -> !ENGLISH.equals(code)).sorted().toList();
+			return files.map(path -> path.getFileName().toString())
+					.filter(name -> name.endsWith(".json"))
+					.map(name -> name.substring(0, name.length() - ".json".length()))
+					.filter(code -> !ENGLISH.equals(code))
+					.sorted()
+					.toList();
 		}
 	}
 
@@ -70,7 +74,10 @@ class PromptCatalogTest {
 		missing.removeAll(actual);
 		Set<String> extra = new TreeSet<>(actual);
 		extra.removeAll(expected);
-		assertTrue(missing.isEmpty() && extra.isEmpty(), () -> locale + ".json does not match the en_us.json regular keys. Missing: " + missing + ". Extra: " + extra);
+		assertTrue(
+				missing.isEmpty() && extra.isEmpty(),
+				() -> locale + ".json does not match the en_us.json regular keys. Missing: " + missing + ". Extra: "
+						+ extra);
 	}
 
 	@ParameterizedTest(name = "{0}")
@@ -86,9 +93,12 @@ class PromptCatalogTest {
 			if (reference == null) continue;
 			int expected = formatArgumentCount(reference);
 			int actual = formatArgumentCount(entry.getValue());
-			if (expected != actual) mismatches.add(key + " has " + actual + ", en_us " + referenceKey + " has " + expected);
+			if (expected != actual)
+				mismatches.add(key + " has " + actual + ", en_us " + referenceKey + " has " + expected);
 		}
-		assertTrue(mismatches.isEmpty(), () -> locale + ".json changes the number of format arguments: " + String.join("; ", mismatches));
+		assertTrue(
+				mismatches.isEmpty(),
+				() -> locale + ".json changes the number of format arguments: " + String.join("; ", mismatches));
 	}
 
 	@ParameterizedTest(name = "{0}")
@@ -111,17 +121,21 @@ class PromptCatalogTest {
 			for (int index = 0; index < keys.size(); index++) {
 				if (base.equals(pluralBaseOf(keys.get(index), bases))) positions.add(index);
 			}
-			if (!positions.isEmpty() && positions.get(positions.size() - 1) - positions.get(0) + 1 != positions.size()) interleaved.add(base);
+			if (!positions.isEmpty() && positions.get(positions.size() - 1) - positions.get(0) + 1 != positions.size())
+				interleaved.add(base);
 		}
-		assertTrue(missing.isEmpty() && interleaved.isEmpty(),
-				() -> locale + ".json plural keys violate CONTRIBUTING.md. Missing: " + missing + ". Families not kept together: " + interleaved);
+		assertTrue(
+				missing.isEmpty() && interleaved.isEmpty(),
+				() -> locale + ".json plural keys violate CONTRIBUTING.md. Missing: " + missing
+						+ ". Families not kept together: " + interleaved);
 	}
 
 	@Test
 	void everyPromptKeyExistsInEnglish() throws IOException {
 		Map<String, String> english = catalog(ENGLISH);
 		Set<String> missing = new TreeSet<>();
-		for (Prompt prompt : samplePrompts()) for (Prompt.Text text : prompt.texts()) if (!english.containsKey(text.key())) missing.add(text.key());
+		for (Prompt prompt : samplePrompts())
+			for (Prompt.Text text : prompt.texts()) if (!english.containsKey(text.key())) missing.add(text.key());
 		assertTrue(missing.isEmpty(), () -> "Prompt keys missing from en_us.json: " + missing);
 	}
 
@@ -138,24 +152,33 @@ class PromptCatalogTest {
 				if (expected != actual) mismatches.add(text.key() + " has " + actual + ", en_us has " + expected);
 			}
 		}
-		assertTrue(mismatches.isEmpty(), () -> "Prompt format arguments do not match en_us.json: " + String.join("; ", mismatches));
+		assertTrue(
+				mismatches.isEmpty(),
+				() -> "Prompt format arguments do not match en_us.json: " + String.join("; ", mismatches));
 	}
 
 	@Test
 	void everyPromptClosesOnAnAnswer() {
 		for (Prompt prompt : samplePrompts()) {
 			Set<String> answers = new TreeSet<>();
-			for (Prompt.ActionRow row : prompt.rows()) for (Prompt.Action action : row.actions()) answers.add(action.answer());
-			assertTrue(answers.contains(prompt.closeAnswer()), () -> prompt.kind() + " has no action for its close answer " + prompt.closeAnswer());
+			for (Prompt.ActionRow row : prompt.rows())
+				for (Prompt.Action action : row.actions()) answers.add(action.answer());
+			assertTrue(
+					answers.contains(prompt.closeAnswer()),
+					() -> prompt.kind() + " has no action for its close answer " + prompt.closeAnswer());
 		}
 	}
 
 	@Test
 	void aCloseAnswerThatIsNotAnActionIsRejected() {
 		Prompt valid = Prompts.offer();
-		assertThrows(IllegalArgumentException.class, () -> new Prompt(valid.kind(), valid.title(), valid.titleTone(), valid.headers(), valid.body(), valid.stack(),
-				valid.fieldHint(), valid.rows(), valid.field(), valid.holdsLogin(), valid.enabledAfterSeconds(), "notAnAnswer", valid.copyText(), valid.fullWidth(),
-				valid.parentAnswers(), valid.returnTarget()));
+		assertThrows(
+				IllegalArgumentException.class,
+				() -> new Prompt(
+						valid.kind(), valid.title(), valid.titleTone(), valid.headers(), valid.body(), valid.stack(),
+						valid.fieldHint(), valid.rows(), valid.field(), valid.holdsLogin(), valid.enabledAfterSeconds(),
+						"notAnAnswer", valid.copyText(), valid.fullWidth(), valid.parentAnswers(),
+						valid.returnTarget()));
 	}
 
 	/** Every standard prompt with sample arguments, including every restart branch and title variant. */
@@ -168,13 +191,25 @@ class PromptCatalogTest {
 		prompts.add(Prompts.originChange("pack", "old.example:25565", "new.example:25565"));
 		prompts.add(Prompts.detachedJoin("pack", true));
 		prompts.add(Prompts.detachedJoin("pack", false));
-		prompts.add(Prompts.failure(FailureRequest.of(new IOException("boom"), "automodpack.error.update", FailureCategory.UPDATE, FailureDestination.CURRENT_SCREEN, null)));
-		prompts.add(Prompts.error(FailureRequest.of(new IOException("boom"), "automodpack.error.storage", FailureCategory.STORAGE, FailureDestination.MULTIPLAYER, () -> {})));
+		prompts.add(
+				Prompts.failure(
+						FailureRequest.of(
+								new IOException("boom"), "automodpack.error.update", FailureCategory.UPDATE,
+								FailureDestination.CURRENT_SCREEN, null)));
+		prompts.add(
+				Prompts.error(
+						FailureRequest.of(
+								new IOException("boom"), "automodpack.error.storage", FailureCategory.STORAGE,
+								FailureDestination.MULTIPLAYER, () -> {})));
 		prompts.add(Prompts.pinMismatch("origin.example:25565", "AA:BB", "CC:DD"));
 		prompts.add(Prompts.fingerprintVerification("AA:BB:CC:DD", "origin.example:25565"));
 		prompts.add(Prompts.skipVerification());
-		prompts.add(Prompts.crossVersion("automodpack.crossVersion.title", List.of("first paragraph", "second paragraph"), true));
-		prompts.add(Prompts.crossVersion("automodpack.crossVersion.contractMismatchTitle", List.of("contract paragraph"), false));
+		prompts.add(
+				Prompts.crossVersion(
+						"automodpack.crossVersion.title", List.of("first paragraph", "second paragraph"), true));
+		prompts.add(
+				Prompts.crossVersion(
+						"automodpack.crossVersion.contractMismatchTitle", List.of("contract paragraph"), false));
 		for (UpdateType type : UpdateType.values()) prompts.add(Prompts.restart(type, changelogs));
 		return prompts;
 	}
@@ -184,8 +219,13 @@ class PromptCatalogTest {
 		return new Changelogs() {
 			@Override
 			public ChangeSet changeSet() {
-				return ChangeSet.of(List.of(change("mods/added.jar", ChangeSet.Kind.ADDED), change("mods/changed.jar", ChangeSet.Kind.MODIFIED), change("mods/removed.jar", ChangeSet.Kind.REMOVED),
-						change("config/kept.toml", ChangeSet.Kind.PRESERVED), change("mods/unsafe.jar", ChangeSet.Kind.UNSAFE)));
+				return ChangeSet.of(
+						List.of(
+								change("mods/added.jar", ChangeSet.Kind.ADDED),
+								change("mods/changed.jar", ChangeSet.Kind.MODIFIED),
+								change("mods/removed.jar", ChangeSet.Kind.REMOVED),
+								change("config/kept.toml", ChangeSet.Kind.PRESERVED),
+								change("mods/unsafe.jar", ChangeSet.Kind.UNSAFE)));
 			}
 
 			@Override
@@ -206,23 +246,29 @@ class PromptCatalogTest {
 	}
 
 	private static ChangeSet.Change change(String path, ChangeSet.Kind kind) {
-		return new ChangeSet.Change(path, kind, List.of(new ChangeSet.Occurrence("sample", path, 1L, null, null, null, null, List.of(), List.of())));
+		return new ChangeSet.Change(
+				path, kind,
+				List.of(new ChangeSet.Occurrence("sample", path, 1L, null, null, null, null, List.of(), List.of())));
 	}
 
 	private static Path langDirectory() {
 		Path root = Path.of("").toAbsolutePath();
 		while (root != null && !Files.isRegularFile(root.resolve("settings.gradle.kts"))) root = root.getParent();
-		if (root == null) throw new IllegalStateException("Could not locate the repository root (settings.gradle.kts) from " + Path.of("").toAbsolutePath());
+		if (root == null)
+			throw new IllegalStateException(
+					"Could not locate the repository root (settings.gradle.kts) from " + Path.of("").toAbsolutePath());
 		Path directory = root.resolve(LANG_DIRECTORY);
 		if (!Files.isDirectory(directory)) throw new IllegalStateException("Missing prompt catalogs at " + directory);
 		return directory;
 	}
 
 	private static Map<String, String> catalog(String locale) throws IOException {
-		try (Reader reader = Files.newBufferedReader(langDirectory().resolve(locale + ".json"), StandardCharsets.UTF_8)) {
+		try (Reader reader = Files
+				.newBufferedReader(langDirectory().resolve(locale + ".json"), StandardCharsets.UTF_8)) {
 			JsonObject json = JsonParser.parseReader(reader).getAsJsonObject();
 			Map<String, String> entries = new LinkedHashMap<>();
-			for (Map.Entry<String, JsonElement> entry : json.entrySet()) entries.put(entry.getKey(), entry.getValue().getAsString());
+			for (Map.Entry<String, JsonElement> entry : json.entrySet())
+				entries.put(entry.getKey(), entry.getValue().getAsString());
 			return entries;
 		}
 	}

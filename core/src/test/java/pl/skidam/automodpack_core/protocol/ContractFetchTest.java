@@ -76,7 +76,8 @@ class ContractFetchTest {
 			try (DownloadClient client = peer.client(peer.bearerSecret)) {
 				TlsPeer.downloadDocument(client, "head", directory.resolve("head"));
 			}
-			assertEquals("Bearer a-bearer-secret", peer.firstAuthorization.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+			assertEquals(
+					"Bearer a-bearer-secret", peer.firstAuthorization.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
 		}
 	}
 
@@ -87,8 +88,10 @@ class ContractFetchTest {
 			peer.bearerSecret = "a-bearer-secret";
 			peer.store.put("head", "head-document".getBytes(StandardCharsets.UTF_8));
 			try (DownloadClient client = peer.client(null)) {
-				var future = client.downloadDocument("head".getBytes(StandardCharsets.UTF_8), directory.resolve("head"), null, (IntConsumer) null);
-				var thrown = assertThrows(ExecutionException.class, () -> future.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+				var future = client.downloadDocument(
+						"head".getBytes(StandardCharsets.UTF_8), directory.resolve("head"), null, (IntConsumer) null);
+				var thrown = assertThrows(
+						ExecutionException.class, () -> future.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
 				Throwable cause = TlsPeer.rootCause(thrown);
 				assertInstanceOf(HttpStatusException.class, cause);
 				assertEquals(HttpStatusException.Verdict.UNAUTHORIZED, ((HttpStatusException) cause).verdict());
@@ -105,8 +108,11 @@ class ContractFetchTest {
 			ByteArrayOutputStream unconditionalTap = new ByteArrayOutputStream();
 			ByteArrayOutputStream conditionalTap = new ByteArrayOutputStream();
 			try (DownloadClient client = peer.client(null)) {
-				client.downloadDocument("head".getBytes(StandardCharsets.UTF_8), null, null, unconditionalTap).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
-				client.downloadDocument("head".getBytes(StandardCharsets.UTF_8), directory.resolve("head"), new PackTransport.DocumentConditional("0".repeat(40), null), conditionalTap)
+				client.downloadDocument("head".getBytes(StandardCharsets.UTF_8), null, null, unconditionalTap)
+						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+				client.downloadDocument(
+						"head".getBytes(StandardCharsets.UTF_8), directory.resolve("head"),
+						new PackTransport.DocumentConditional("0".repeat(40), null), conditionalTap)
 						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
 			}
 			assertArrayEquals(payload, unconditionalTap.toByteArray());
@@ -123,13 +129,17 @@ class ContractFetchTest {
 			peer.store.put("head", head);
 			peer.store.put("journal", journal);
 			try (DownloadClient client = peer.client("test-secret")) {
-				var unchangedHead = client.downloadDocument("head".getBytes(StandardCharsets.UTF_8), directory.resolve("head"), new PackTransport.DocumentConditional(HashUtils.sha1(head), null), (IntConsumer) null)
+				var unchangedHead = client
+						.downloadDocument(
+								"head".getBytes(StandardCharsets.UTF_8), directory.resolve("head"),
+								new PackTransport.DocumentConditional(HashUtils.sha1(head), null), (IntConsumer) null)
 						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
 				assertNull(unchangedHead.path());
 				assertTrue(unchangedHead.unchanged());
 
-				var unchangedJournal = client
-						.downloadDocument("journal".getBytes(StandardCharsets.UTF_8), directory.resolve("journal"), new PackTransport.DocumentConditional(HashUtils.sha1(journal), null), (IntConsumer) null)
+				var unchangedJournal = client.downloadDocument(
+						"journal".getBytes(StandardCharsets.UTF_8), directory.resolve("journal"),
+						new PackTransport.DocumentConditional(HashUtils.sha1(journal), null), (IntConsumer) null)
 						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
 				assertNull(unchangedJournal.path());
 				assertTrue(unchangedJournal.unchanged());
@@ -147,12 +157,16 @@ class ContractFetchTest {
 			peer.store.put("head", oldHead);
 			try (DownloadClient client = peer.client("test-secret")) {
 				Path destination = directory.resolve("head");
-				var first = client.downloadDocument("head".getBytes(StandardCharsets.UTF_8), destination, new PackTransport.DocumentConditional(HashUtils.sha1(oldHead), null), (IntConsumer) null)
+				var first = client.downloadDocument(
+						"head".getBytes(StandardCharsets.UTF_8), destination,
+						new PackTransport.DocumentConditional(HashUtils.sha1(oldHead), null), (IntConsumer) null)
 						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
 				assertTrue(first.unchanged());
 
 				peer.store.put("head", newHead);
-				var second = client.downloadDocument("head".getBytes(StandardCharsets.UTF_8), destination, new PackTransport.DocumentConditional(HashUtils.sha1(oldHead), null), (IntConsumer) null)
+				var second = client.downloadDocument(
+						"head".getBytes(StandardCharsets.UTF_8), destination,
+						new PackTransport.DocumentConditional(HashUtils.sha1(oldHead), null), (IntConsumer) null)
 						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
 				assertFalse(second.unchanged());
 				assertEquals(destination, second.path());
@@ -163,7 +177,8 @@ class ContractFetchTest {
 
 	@ParameterizedTest(name = "zstd={0}")
 	@ValueSource(booleans = {false, true})
-	void aHostIgnoringTheConditionIsReadThroughTheBodyHash(boolean compressed, @TempDir Path directory) throws Exception {
+	void aHostIgnoringTheConditionIsReadThroughTheBodyHash(boolean compressed, @TempDir Path directory)
+			throws Exception {
 		try (TlsPeer peer = new TlsPeer()) {
 			peer.cooperate = false;
 			peer.compressDocuments = compressed;
@@ -171,7 +186,10 @@ class ContractFetchTest {
 			peer.store.put("head", head);
 			try (DownloadClient client = peer.client("test-secret")) {
 				Path destination = directory.resolve("head");
-				var fetch = client.downloadDocument("head".getBytes(StandardCharsets.UTF_8), destination, new PackTransport.DocumentConditional(HashUtils.sha1(head), null), (IntConsumer) null)
+				var fetch = client
+						.downloadDocument(
+								"head".getBytes(StandardCharsets.UTF_8), destination,
+								new PackTransport.DocumentConditional(HashUtils.sha1(head), null), (IntConsumer) null)
 						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
 				assertEquals(destination, fetch.path());
 				assertTrue(fetch.unchanged(), "the decoded body hash still reads as unchanged");
@@ -180,23 +198,34 @@ class ContractFetchTest {
 		}
 	}
 
-	private record EncodingCase(String name, boolean zstd, boolean gzip, boolean chunked, boolean delayFinal, boolean secondDocument) {}
+	private record EncodingCase(
+			String name,
+			boolean zstd,
+			boolean gzip,
+			boolean chunked,
+			boolean delayFinal,
+			boolean secondDocument) {}
 
 	static Stream<EncodingCase> encodings() {
-		return Stream.of(new EncodingCase("zstd", true, false, false, false, false), new EncodingCase("chunked zstd", true, false, true, false, true),
-				new EncodingCase("gzip with a late terminator", false, true, true, true, true), new EncodingCase("identity host", false, false, false, false, false));
+		return Stream.of(
+				new EncodingCase("zstd", true, false, false, false, false),
+				new EncodingCase("chunked zstd", true, false, true, false, true),
+				new EncodingCase("gzip with a late terminator", false, true, true, true, true),
+				new EncodingCase("identity host", false, false, false, false, false));
 	}
 
 	@ParameterizedTest(name = "{0}")
 	@MethodSource("encodings")
-	void encodedDocumentsDecodeAndKeepTheConnectionAligned(EncodingCase encoding, @TempDir Path directory) throws Exception {
+	void encodedDocumentsDecodeAndKeepTheConnectionAligned(EncodingCase encoding, @TempDir Path directory)
+			throws Exception {
 		try (TlsPeer peer = new TlsPeer()) {
 			peer.compressDocuments = encoding.zstd();
 			peer.gzipDocuments = encoding.gzip();
 			peer.chunkedDocuments = encoding.chunked();
 			peer.delayFinalChunk = encoding.delayFinal();
 			byte[] head = "a-repetitive-head-document-streamed-in-chunks\n".repeat(8).getBytes(StandardCharsets.UTF_8);
-			byte[] journal = "a-repetitive-journal-document-streamed-in-chunks\n".repeat(8).getBytes(StandardCharsets.UTF_8);
+			byte[] journal = "a-repetitive-journal-document-streamed-in-chunks\n".repeat(8)
+					.getBytes(StandardCharsets.UTF_8);
 			peer.store.put("head", head);
 			peer.store.put("journal", journal);
 			try (DownloadClient client = peer.client("test-secret")) {
@@ -228,7 +257,8 @@ class ContractFetchTest {
 			peer.store.put(sha1, object);
 			try (DownloadClient client = peer.client("test-secret")) {
 				Path destination = directory.resolve("object");
-				client.downloadObject(sha1.getBytes(StandardCharsets.UTF_8), destination, object.length, null).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+				client.downloadObject(sha1.getBytes(StandardCharsets.UTF_8), destination, object.length, null)
+						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
 				assertArrayEquals(object, TlsPeer.assembledBytes(destination, object.length));
 				assertFalse(peer.lastResponseZstd.get(), "objects stay identity so Range and resume stay trivial");
 			}
@@ -246,15 +276,18 @@ class ContractFetchTest {
 			Files.createDirectories(partial);
 			Files.write(PartialResume.dataFile(partial), Arrays.copyOf(object, 100_000));
 			try (DownloadClient client = peer.client("test-secret")) {
-				client.downloadObject(sha1.getBytes(StandardCharsets.UTF_8), partial, object.length, null).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+				client.downloadObject(sha1.getBytes(StandardCharsets.UTF_8), partial, object.length, null)
+						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
 			}
 			Path assembled = directory.resolve("assembled.bin");
 			PartialResume.assembleHashing(partial, assembled, object.length);
 			assertArrayEquals(object, Files.readAllBytes(assembled));
 			assertTrue(FileIntegrity.matches(assembled, object.length, sha1));
 			Path storeFile = directory.resolve("object.bin");
-			VerifiedFileTransfer.publish(VerifiedFileTransfer.Request.of(assembled, storeFile, object.length, sha1, VerifiedFileTransfer.How.MOVE,
-					VerifiedFileTransfer.Collision.ALWAYS_REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE));
+			VerifiedFileTransfer.publish(
+					VerifiedFileTransfer.Request.of(
+							assembled, storeFile, object.length, sha1, VerifiedFileTransfer.How.MOVE,
+							VerifiedFileTransfer.Collision.ALWAYS_REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE));
 			assertTrue(Files.exists(storeFile));
 		}
 	}
@@ -264,13 +297,15 @@ class ContractFetchTest {
 		try (TlsPeer peer = new TlsPeer()) {
 			// No Content-Length and no declared range: the guardrail must judge the body byte count itself.
 			peer.chunkedObjects = true;
-			byte[] object = "an-object-body-longer-than-the-guardrail-allows\n".repeat(8).getBytes(StandardCharsets.UTF_8);
+			byte[] object = "an-object-body-longer-than-the-guardrail-allows\n".repeat(8)
+					.getBytes(StandardCharsets.UTF_8);
 			byte[] head = "a-tiny-head-document\n".getBytes(StandardCharsets.UTF_8);
 			String sha1 = HashUtils.sha1(object);
 			peer.store.put(sha1, object);
 			peer.store.put("head", head);
 			try (DownloadClient client = peer.client("test-secret")) {
-				var future = client.downloadSmallObject(sha1.getBytes(StandardCharsets.UTF_8), directory.resolve("oversize"), 64L, null);
+				var future = client.downloadSmallObject(
+						sha1.getBytes(StandardCharsets.UTF_8), directory.resolve("oversize"), 64L, null);
 				assertThrows(ExecutionException.class, () -> future.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
 				assertTrue(TlsPeer.rootCause(future).getMessage().contains("byte limit"));
 				assertFalse(peer.sawAcceptEncoding.get(), "the small-object fetch asks for identity, no negotiation");
@@ -299,7 +334,9 @@ class ContractFetchTest {
 				assertInstanceOf(HttpStatusException.class, cause);
 				assertEquals(HttpStatusException.Verdict.STALE_RANGE, ((HttpStatusException) cause).verdict());
 			}
-			assertEquals(32, Files.size(PartialResume.dataFile(destination)), "a read-only scan and a failed range keep the valid resume prefix");
+			assertEquals(
+					32, Files.size(PartialResume.dataFile(destination)),
+					"a read-only scan and a failed range keep the valid resume prefix");
 		}
 	}
 
@@ -333,7 +370,10 @@ class ContractFetchTest {
 			peer.redirects.put("/journal", "/objects/" + sha1);
 			try (DownloadClient client = peer.client("test-secret")) {
 				Path destination = directory.resolve("journal");
-				var fetch = client.downloadDocument("journal".getBytes(StandardCharsets.UTF_8), destination, null, (IntConsumer) null).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+				var fetch = client
+						.downloadDocument(
+								"journal".getBytes(StandardCharsets.UTF_8), destination, null, (IntConsumer) null)
+						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
 				assertEquals(destination, fetch.path());
 				assertFalse(fetch.unchanged());
 				assertArrayEquals(object, Files.readAllBytes(destination));
@@ -347,7 +387,8 @@ class ContractFetchTest {
 		String sha1 = HashUtils.sha1(object);
 		String tokenized = "/cdn/" + sha1 + "/a%20b.jar?X-Amz-Signature=abc%2Fdef&Expires=1700000000";
 		try (TlsPeer peer = new TlsPeer(request -> {
-			if (request.path().equals("/objects/" + sha1)) return TlsPeer.Response.status("302 Found", "Location: " + tokenized);
+			if (request.path().equals("/objects/" + sha1))
+				return TlsPeer.Response.status("302 Found", "Location: " + tokenized);
 			if (request.path().equals(tokenized)) return TlsPeer.Response.ok(object);
 			return TlsPeer.Response.status("404 Not Found");
 		})) {
@@ -355,7 +396,8 @@ class ContractFetchTest {
 				Path destination = directory.resolve("object");
 				var future = client.downloadSmallObject(sha1.getBytes(StandardCharsets.UTF_8), destination, -1L, null);
 				assertEquals(destination, future.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
-				assertEquals(List.of("/objects/" + sha1, tokenized), peer.requests,
+				assertEquals(
+						List.of("/objects/" + sha1, tokenized), peer.requests,
 						"the redirect target keeps its raw path, its percent-escape, and its signature query");
 				assertArrayEquals(object, Files.readAllBytes(destination));
 			}
@@ -367,18 +409,26 @@ class ContractFetchTest {
 		try (TlsPeer peer = new TlsPeer()) {
 			peer.redirects.put("/head", "https://cdn.example.com/head");
 			try (DownloadClient client = peer.client("test-secret")) {
-				var future = client.downloadDocument("head".getBytes(StandardCharsets.UTF_8), directory.resolve("head"), null, (IntConsumer) null);
-				var thrown = assertThrows(ExecutionException.class, () -> future.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
-				assertTrue(TlsPeer.rootCause(thrown).getMessage().contains("Cross-host redirect"), String.valueOf(TlsPeer.rootCause(thrown)));
+				var future = client.downloadDocument(
+						"head".getBytes(StandardCharsets.UTF_8), directory.resolve("head"), null, (IntConsumer) null);
+				var thrown = assertThrows(
+						ExecutionException.class, () -> future.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+				assertTrue(
+						TlsPeer.rootCause(thrown).getMessage().contains("Cross-host redirect"),
+						String.valueOf(TlsPeer.rootCause(thrown)));
 			}
 			assertEquals(1, peer.requests.size(), "the cross-host target was never fetched");
 
 			peer.requests.clear();
 			peer.redirects.put("/head", "/head%0d%0aX-Injected:%201");
 			try (DownloadClient client = peer.client("test-secret")) {
-				var future = client.downloadDocument("head".getBytes(StandardCharsets.UTF_8), directory.resolve("head"), null, (IntConsumer) null);
-				var thrown = assertThrows(ExecutionException.class, () -> future.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
-				assertTrue(TlsPeer.rootCause(thrown).getMessage().contains("CR, LF, or space"), String.valueOf(TlsPeer.rootCause(thrown)));
+				var future = client.downloadDocument(
+						"head".getBytes(StandardCharsets.UTF_8), directory.resolve("head"), null, (IntConsumer) null);
+				var thrown = assertThrows(
+						ExecutionException.class, () -> future.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+				assertTrue(
+						TlsPeer.rootCause(thrown).getMessage().contains("CR, LF, or space"),
+						String.valueOf(TlsPeer.rootCause(thrown)));
 			}
 		}
 	}
@@ -388,7 +438,8 @@ class ContractFetchTest {
 		try (TlsPeer peer = new TlsPeer()) {
 			peer.redirects.put("/head", "/head");
 			try (DownloadClient client = peer.client("test-secret")) {
-				var future = client.downloadDocument("head".getBytes(StandardCharsets.UTF_8), directory.resolve("head"), null, (IntConsumer) null);
+				var future = client.downloadDocument(
+						"head".getBytes(StandardCharsets.UTF_8), directory.resolve("head"), null, (IntConsumer) null);
 				assertThrows(ExecutionException.class, () -> future.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
 			}
 			// Three re-issues follow the initial request; the fourth redirect answer fails the fetch.
@@ -412,17 +463,23 @@ class ContractFetchTest {
 			peer.store.put("journal", journal);
 			peer.extraTransferEncoding = encoding.token();
 			try (DownloadClient client = peer.client("test-secret")) {
-				var future = client.downloadDocument("head".getBytes(StandardCharsets.UTF_8), directory.resolve("head"), null, (IntConsumer) null);
+				var future = client.downloadDocument(
+						"head".getBytes(StandardCharsets.UTF_8), directory.resolve("head"), null, (IntConsumer) null);
 				if (encoding.rejected()) {
-					var thrown = assertThrows(ExecutionException.class, () -> future.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
-					assertTrue(TlsPeer.rootCause(thrown).getMessage().contains("Transfer-Encoding"), String.valueOf(TlsPeer.rootCause(thrown)));
+					var thrown = assertThrows(
+							ExecutionException.class, () -> future.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
+					assertTrue(
+							TlsPeer.rootCause(thrown).getMessage().contains("Transfer-Encoding"),
+							String.valueOf(TlsPeer.rootCause(thrown)));
 					return;
 				}
 				future.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
 				assertArrayEquals(head, Files.readAllBytes(directory.resolve("head")));
 				TlsPeer.downloadDocument(client, "journal", directory.resolve("journal"));
 				assertArrayEquals(journal, Files.readAllBytes(directory.resolve("journal")));
-				assertEquals(1, peer.connections.get(), "the identity token framed by Content-Length and both responses rode one connection");
+				assertEquals(
+						1, peer.connections.get(),
+						"the identity token framed by Content-Length and both responses rode one connection");
 			}
 		}
 	}
@@ -436,10 +493,16 @@ class ContractFetchTest {
 			String sha1 = HashUtils.sha1(head);
 			try (DownloadClient client = peer.client("test-secret")) {
 				Path destination = directory.resolve("head");
-				var first = client.downloadDocument("head".getBytes(StandardCharsets.UTF_8), destination, null, (IntConsumer) null).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+				var first = client
+						.downloadDocument(
+								"head".getBytes(StandardCharsets.UTF_8), destination, null, (IntConsumer) null)
+						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
 				assertEquals(destination, first.path());
 				assertEquals(TlsPeer.foreignEtag(head), first.etag());
-				var second = client.downloadDocument("head".getBytes(StandardCharsets.UTF_8), destination, new PackTransport.DocumentConditional(sha1, first.etag()), (IntConsumer) null)
+				var second = client
+						.downloadDocument(
+								"head".getBytes(StandardCharsets.UTF_8), destination,
+								new PackTransport.DocumentConditional(sha1, first.etag()), (IntConsumer) null)
 						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
 				assertNull(second.path());
 				assertTrue(second.unchanged());
@@ -455,12 +518,26 @@ class ContractFetchTest {
 			List<String> hashes = TlsPeer.storeObjects(peer, 2);
 			peer.throttleNextObjectRequests(1, 1);
 			try (DownloadClient client = peer.client("test-secret")) {
-				var first = client.downloadObject(hashes.get(0).getBytes(StandardCharsets.UTF_8), directory.resolve("throttled"), peer.store().get(hashes.get(0)).length, null);
-				var neighbor = client.downloadObject(hashes.get(1).getBytes(StandardCharsets.UTF_8), directory.resolve("neighbor"), peer.store().get(hashes.get(1)).length, null);
-				assertArrayEquals(peer.store().get(hashes.get(0)), TlsPeer.assembledBytes(first.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS), peer.store().get(hashes.get(0)).length));
-				assertArrayEquals(peer.store().get(hashes.get(1)), TlsPeer.assembledBytes(neighbor.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS), peer.store().get(hashes.get(1)).length));
+				var first = client.downloadObject(
+						hashes.get(0).getBytes(StandardCharsets.UTF_8), directory.resolve("throttled"),
+						peer.store().get(hashes.get(0)).length, null);
+				var neighbor = client.downloadObject(
+						hashes.get(1).getBytes(StandardCharsets.UTF_8), directory.resolve("neighbor"),
+						peer.store().get(hashes.get(1)).length, null);
+				assertArrayEquals(
+						peer.store().get(hashes.get(0)),
+						TlsPeer.assembledBytes(
+								first.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS),
+								peer.store().get(hashes.get(0)).length));
+				assertArrayEquals(
+						peer.store().get(hashes.get(1)),
+						TlsPeer.assembledBytes(
+								neighbor.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS),
+								peer.store().get(hashes.get(1)).length));
 			}
-			assertEquals(1, peer.connections.get(), "the throttled take must wait and retry on the same lane, not open a fresh one");
+			assertEquals(
+					1, peer.connections.get(),
+					"the throttled take must wait and retry on the same lane, not open a fresh one");
 		}
 	}
 
@@ -473,16 +550,26 @@ class ContractFetchTest {
 		server.store.put("head", headBytes);
 		server.store.put("journal", journalBytes(head.contentToken, manifest));
 		ClientStorage storage = storage();
-		var first = ManifestFetcher.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID).get(20, TimeUnit.SECONDS);
+		var first = ManifestFetcher
+				.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID)
+				.get(20, TimeUnit.SECONDS);
 		assertTrue(first.successful(), () -> "first fetch failed: " + first.failure());
-		assertTrue(Files.exists(storage.historyHeadFile(MODPACK_ID)), "The fetched head document must land in the installed mirror");
-		assertEquals(new String(headBytes, StandardCharsets.UTF_8), Files.readString(storage.historyHeadFile(MODPACK_ID), StandardCharsets.UTF_8));
+		assertTrue(
+				Files.exists(storage.historyHeadFile(MODPACK_ID)),
+				"The fetched head document must land in the installed mirror");
+		assertEquals(
+				new String(headBytes, StandardCharsets.UTF_8),
+				Files.readString(storage.historyHeadFile(MODPACK_ID), StandardCharsets.UTF_8));
 		storage.writeActiveState(new ActivePointer(PackDocument.fromFields(head), null));
-		var second = ManifestFetcher.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID).get(20, TimeUnit.SECONDS);
+		var second = ManifestFetcher
+				.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID)
+				.get(20, TimeUnit.SECONDS);
 		assertTrue(second.successful(), () -> "second fetch failed: " + second.failure());
 		assertEquals(head.contentToken, second.content().contentToken);
 		assertEquals(head.policySha1, second.content().policySha1);
-		assertEquals(new String(headBytes, StandardCharsets.UTF_8), Files.readString(storage.historyHeadFile(MODPACK_ID), StandardCharsets.UTF_8));
+		assertEquals(
+				new String(headBytes, StandardCharsets.UTF_8),
+				Files.readString(storage.historyHeadFile(MODPACK_ID), StandardCharsets.UTF_8));
 	}
 
 	@Test
@@ -506,7 +593,9 @@ class ContractFetchTest {
 			assertEquals(head.contentToken, second.fields().contentToken);
 			assertNotNull(second.transport());
 		}
-		assertEquals(afterFirst + 2, server.requests.size(), "a stored route recheck makes one conditional head request and one pipelined journal fetch");
+		assertEquals(
+				afterFirst + 2, server.requests.size(),
+				"a stored route recheck makes one conditional head request and one pipelined journal fetch");
 	}
 
 	@Test
@@ -518,15 +607,21 @@ class ContractFetchTest {
 		server.store.put("head", headBytes);
 		server.store.put("journal", journalBytes(head.contentToken, manifest, "First"));
 		ClientStorage storage = storage();
-		var first = ManifestFetcher.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID).get(20, TimeUnit.SECONDS);
+		var first = ManifestFetcher
+				.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID)
+				.get(20, TimeUnit.SECONDS);
 		assertTrue(first.successful(), () -> "first fetch failed: " + first.failure());
 		storage.writeActiveState(new ActivePointer(PackDocument.fromFields(head), null));
 		assertEquals("First", Journal.openComplete(storage.historyJournalFile(MODPACK_ID)).head().notes());
 		server.store.put("journal", journalBytes(head.contentToken, manifest, "Captioned later"));
-		var second = ManifestFetcher.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID).get(20, TimeUnit.SECONDS);
+		var second = ManifestFetcher
+				.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID)
+				.get(20, TimeUnit.SECONDS);
 		assertTrue(second.successful(), () -> "second fetch failed: " + second.failure());
 		assertEquals(head.contentToken, second.content().contentToken);
-		assertEquals(new String(headBytes, StandardCharsets.UTF_8), Files.readString(storage.historyHeadFile(MODPACK_ID), StandardCharsets.UTF_8));
+		assertEquals(
+				new String(headBytes, StandardCharsets.UTF_8),
+				Files.readString(storage.historyHeadFile(MODPACK_ID), StandardCharsets.UTF_8));
 		assertEquals("Captioned later", Journal.openComplete(storage.historyJournalFile(MODPACK_ID)).head().notes());
 	}
 
@@ -539,19 +634,27 @@ class ContractFetchTest {
 		server.store.put("head", headBytes);
 		server.store.put("journal", journalBytes(head.contentToken, manifest));
 		ClientStorage storage = storage();
-		var first = ManifestFetcher.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID).get(20, TimeUnit.SECONDS);
+		var first = ManifestFetcher
+				.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID)
+				.get(20, TimeUnit.SECONDS);
 		assertTrue(first.successful(), () -> "first fetch failed: " + first.failure());
-		assertTrue(Files.exists(storage.historyHeadFile(MODPACK_ID)), "the first fetch must install the vouching head mirror");
+		assertTrue(
+				Files.exists(storage.historyHeadFile(MODPACK_ID)),
+				"the first fetch must install the vouching head mirror");
 		storage.writeActiveState(new ActivePointer(PackDocument.fromFields(head), null));
 		// The re-check vouches and pipelines the journal behind the head; the host close-frames every document, so the
 		// head's body ends at EOF and spends the lane - the pipelined journal response never parses. One fresh-lane
 		// retry must recover the re-check instead of failing the whole manifest fetch forever.
 		server.cooperate = false;
 		server.closeFramedDocuments = true;
-		var second = ManifestFetcher.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID).get(20, TimeUnit.SECONDS);
+		var second = ManifestFetcher
+				.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID)
+				.get(20, TimeUnit.SECONDS);
 		assertTrue(second.successful(), () -> "vouched re-check failed: " + second.failure());
 		assertEquals(head.contentToken, second.content().contentToken);
-		assertEquals(new String(headBytes, StandardCharsets.UTF_8), Files.readString(storage.historyHeadFile(MODPACK_ID), StandardCharsets.UTF_8));
+		assertEquals(
+				new String(headBytes, StandardCharsets.UTF_8),
+				Files.readString(storage.historyHeadFile(MODPACK_ID), StandardCharsets.UTF_8));
 	}
 
 	@Test
@@ -564,16 +667,27 @@ class ContractFetchTest {
 		server.store.put("head", headBytes);
 		server.store.put("journal", journalBytes(head.contentToken, manifest));
 		ClientStorage storage = storage();
-		var first = ManifestFetcher.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID).get(20, TimeUnit.SECONDS);
+		var first = ManifestFetcher
+				.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID)
+				.get(20, TimeUnit.SECONDS);
 		assertTrue(first.successful(), () -> "first fetch failed: " + first.failure());
 		storage.writeActiveState(new ActivePointer(PackDocument.fromFields(head), null));
 		int afterFirst = server.requests.size();
-		var second = ManifestFetcher.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID).get(20, TimeUnit.SECONDS);
+		var second = ManifestFetcher
+				.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID)
+				.get(20, TimeUnit.SECONDS);
 		assertTrue(second.successful(), () -> "second fetch failed: " + second.failure());
-		assertEquals(new String(headBytes, StandardCharsets.UTF_8), Files.readString(storage.historyHeadFile(MODPACK_ID)));
-		assertEquals(afterFirst + 2, server.requests.size(), "requests=" + server.requests + " ifnm=" + server.ifNoneMatchLog);
-		assertTrue(server.ifNoneMatchLog.stream().anyMatch(value -> value.contains(TlsPeer.foreignEtag(headBytes))), "the replayed foreign etag must ride the dual validator");
-		assertTrue(server.ifNoneMatchLog.stream().allMatch(value -> value.startsWith("\"") && value.contains("\", \"")), "every conditional request carries the sha1 first and the host etag behind it");
+		assertEquals(
+				new String(headBytes, StandardCharsets.UTF_8), Files.readString(storage.historyHeadFile(MODPACK_ID)));
+		assertEquals(
+				afterFirst + 2, server.requests.size(),
+				"requests=" + server.requests + " ifnm=" + server.ifNoneMatchLog);
+		assertTrue(
+				server.ifNoneMatchLog.stream().anyMatch(value -> value.contains(TlsPeer.foreignEtag(headBytes))),
+				"the replayed foreign etag must ride the dual validator");
+		assertTrue(
+				server.ifNoneMatchLog.stream().allMatch(value -> value.startsWith("\"") && value.contains("\", \"")),
+				"every conditional request carries the sha1 first and the host etag behind it");
 
 		GroupManifest updated = TestPacks.manifest("foreign etag test", "config/example.txt", "changed-content");
 		GenerationJsons.HeadDocumentFields newHead = TestPacks.head(updated);
@@ -582,18 +696,28 @@ class ContractFetchTest {
 		server.store.put("head", newHeadBytes);
 		server.store.put("journal", newJournalBytes);
 		int afterSecond = server.requests.size();
-		var third = ManifestFetcher.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID).get(20, TimeUnit.SECONDS);
+		var third = ManifestFetcher
+				.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID)
+				.get(20, TimeUnit.SECONDS);
 		assertTrue(third.successful(), () -> "third fetch failed: " + third.failure());
-		assertEquals(new String(newHeadBytes, StandardCharsets.UTF_8), Files.readString(storage.historyHeadFile(MODPACK_ID)));
+		assertEquals(
+				new String(newHeadBytes, StandardCharsets.UTF_8),
+				Files.readString(storage.historyHeadFile(MODPACK_ID)));
 		assertEquals(afterSecond + 2, server.requests.size(), "a changed generation must be served, not 304'd");
 		storage.writeActiveState(new ActivePointer(PackDocument.fromFields(newHead), null));
 		int afterThird = server.requests.size();
-		var fourth = ManifestFetcher.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID).get(20, TimeUnit.SECONDS);
+		var fourth = ManifestFetcher
+				.requestServerModpackContentAsync(storage, connectionInfo(), secret(), false, MODPACK_ID)
+				.get(20, TimeUnit.SECONDS);
 		assertTrue(fourth.successful(), () -> "fourth fetch failed: " + fourth.failure());
 		assertEquals(afterThird + 2, server.requests.size());
 		var lastTwo = server.ifNoneMatchLog.subList(server.ifNoneMatchLog.size() - 2, server.ifNoneMatchLog.size());
-		assertTrue(lastTwo.get(0).contains(TlsPeer.foreignEtag(newHeadBytes)), "head validator must be the new generation's etag");
-		assertTrue(lastTwo.get(1).contains(TlsPeer.foreignEtag(newJournalBytes)), "journal validator must be the new generation's etag");
+		assertTrue(
+				lastTwo.get(0).contains(TlsPeer.foreignEtag(newHeadBytes)),
+				"head validator must be the new generation's etag");
+		assertTrue(
+				lastTwo.get(1).contains(TlsPeer.foreignEtag(newJournalBytes)),
+				"journal validator must be the new generation's etag");
 	}
 
 	private byte[] journalBytes(String headToken, GroupManifest manifest) throws IOException {
@@ -603,15 +727,20 @@ class ContractFetchTest {
 	private byte[] journalBytes(String headToken, GroupManifest manifest, String notes) throws IOException {
 		Path file = Files.createTempFile(temporaryDirectory, "journal-", ".jsonl");
 		Journal journal = Journal.open(file);
-		journal.append(new JournalEntry(1, headToken, HashUtils.sha1(ConfigTools.GSON.toJson(manifest.toFields()).getBytes(StandardCharsets.UTF_8)), TestPacks.CREATED, notes,
-				JournalEntry.NO_RESTORE, List.of(JournalEntry.Change.added("config/example.txt", headToken, 1))));
+		journal.append(
+				new JournalEntry(
+						1, headToken,
+						HashUtils.sha1(ConfigTools.GSON.toJson(manifest.toFields()).getBytes(StandardCharsets.UTF_8)),
+						TestPacks.CREATED, notes, JournalEntry.NO_RESTORE,
+						List.of(JournalEntry.Change.added("config/example.txt", headToken, 1))));
 		byte[] bytes = Files.readAllBytes(file);
 		Files.delete(file);
 		return bytes;
 	}
 
 	private ClientStorage storage() throws Exception {
-		ClientStorage storage = TestDataRoot.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
+		ClientStorage storage = TestDataRoot
+				.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
 		Files.createDirectories(storage.modsDirectory());
 		return storage;
 	}

@@ -16,14 +16,18 @@ class HttpHeadTest {
 
 	@Test
 	void anHttp10StatusLineParsesAndIsExposedAsHttp10() throws Exception {
-		HttpHead head = HttpHead.read(new ByteArrayInputStream("HTTP/1.0 200 OK\r\nContent-Length: 0\r\n\r\n".getBytes(StandardCharsets.UTF_8)));
+		HttpHead head = HttpHead.read(
+				new ByteArrayInputStream(
+						"HTTP/1.0 200 OK\r\nContent-Length: 0\r\n\r\n".getBytes(StandardCharsets.UTF_8)));
 		assertEquals(200, head.status());
 		assertTrue(head.http10());
 	}
 
 	@Test
 	void anHttp11StatusLineIsNotExposedAsHttp10() throws Exception {
-		HttpHead head = HttpHead.read(new ByteArrayInputStream("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".getBytes(StandardCharsets.UTF_8)));
+		HttpHead head = HttpHead.read(
+				new ByteArrayInputStream(
+						"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".getBytes(StandardCharsets.UTF_8)));
 		assertEquals(200, head.status());
 		assertFalse(head.http10());
 	}
@@ -39,18 +43,26 @@ class HttpHeadTest {
 
 	@Test
 	void aProtocolUpgradeFailsLoudly() {
-		assertThrows(IOException.class, () -> HttpHead.read(new ByteArrayInputStream("HTTP/1.1 101 Switching Protocols\r\n\r\n".getBytes(StandardCharsets.UTF_8))));
+		assertThrows(
+				IOException.class,
+				() -> HttpHead.read(
+						new ByteArrayInputStream(
+								"HTTP/1.1 101 Switching Protocols\r\n\r\n".getBytes(StandardCharsets.UTF_8))));
 	}
 
 	@Test
 	void aForeignStatusLineFailsLoudly() {
-		assertThrows(IOException.class, () -> HttpHead.read(new ByteArrayInputStream("HTTP/2 200 OK\r\n\r\n".getBytes(StandardCharsets.UTF_8))));
+		assertThrows(
+				IOException.class, () -> HttpHead
+						.read(new ByteArrayInputStream("HTTP/2 200 OK\r\n\r\n".getBytes(StandardCharsets.UTF_8))));
 	}
 
 	@Test
 	void loopedInterimHeadsExhaustTheLineBudget() {
 		StringBuilder wire = new StringBuilder();
 		for (int i = 0; i < 500; i++) wire.append("HTTP/1.1 103 Early Hints\r\n\r\n");
-		assertThrows(IOException.class, () -> HttpHead.read(new ByteArrayInputStream(wire.toString().getBytes(StandardCharsets.UTF_8))));
+		assertThrows(
+				IOException.class,
+				() -> HttpHead.read(new ByteArrayInputStream(wire.toString().getBytes(StandardCharsets.UTF_8))));
 	}
 }

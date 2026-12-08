@@ -33,7 +33,8 @@ import org.apache.logging.log4j.Logger;
 public final class ImmutableFiles {
 	private static final Logger LOGGER = LogManager.getLogger(ImmutableFiles.class);
 
-	private static final Set<PosixFilePermission> WRITE_PERMISSIONS = EnumSet.of(PosixFilePermission.OWNER_WRITE, PosixFilePermission.GROUP_WRITE, PosixFilePermission.OTHERS_WRITE);
+	private static final Set<PosixFilePermission> WRITE_PERMISSIONS = EnumSet
+			.of(PosixFilePermission.OWNER_WRITE, PosixFilePermission.GROUP_WRITE, PosixFilePermission.OTHERS_WRITE);
 	private static final ConcurrentHashMap<FileStore, Boolean> READ_ONLY_ENFORCEMENT = new ConcurrentHashMap<>();
 
 	private ImmutableFiles() {}
@@ -90,11 +91,13 @@ public final class ImmutableFiles {
 
 	/** One-stat sealed check for a regular file; false whenever a slower path must decide or report the failure. */
 	private static boolean isSealedByAttributes(Path normalized) {
-		PosixFileAttributeView posix = Files.getFileAttributeView(normalized, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+		PosixFileAttributeView posix = Files
+				.getFileAttributeView(normalized, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
 		if (posix == null) return false;
 		try {
 			PosixFileAttributes attributes = posix.readAttributes();
-			return attributes.isRegularFile() && !attributes.isSymbolicLink() && disjoint(attributes.permissions(), WRITE_PERMISSIONS);
+			return attributes.isRegularFile() && !attributes.isSymbolicLink()
+					&& disjoint(attributes.permissions(), WRITE_PERMISSIONS);
 		} catch (UnsupportedOperationException | IllegalArgumentException e) {
 			return false;
 		} catch (IOException e) {
@@ -129,7 +132,8 @@ public final class ImmutableFiles {
 
 	private static Path requireRegular(Path file) throws IOException {
 		Path normalized = file.toAbsolutePath().normalize();
-		if (!Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(normalized)) throw new IOException("Immutable path is not a regular file: " + normalized);
+		if (!Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(normalized))
+			throw new IOException("Immutable path is not a regular file: " + normalized);
 		return normalized;
 	}
 
@@ -175,7 +179,9 @@ public final class ImmutableFiles {
 			READ_ONLY_ENFORCEMENT.put(store, true);
 			return true;
 		} catch (UnenforceableReadOnlyException e) {
-			LOGGER.warn("The filesystem holding {} does not enforce read-only files; immutable files on it stay writable", file, e);
+			LOGGER.warn(
+					"The filesystem holding {} does not enforce read-only files; immutable files on it stay writable",
+					file, e);
 			READ_ONLY_ENFORCEMENT.put(store, false);
 			return false;
 		} catch (IOException | RuntimeException e) {
@@ -201,7 +207,8 @@ public final class ImmutableFiles {
 	 * channel may skip its own force. Paths that set the policy without such a channel return false.
 	 */
 	private static boolean enforceReadOnly(Path normalized) throws IOException {
-		PosixFileAttributeView posix = Files.getFileAttributeView(normalized, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+		PosixFileAttributeView posix = Files
+				.getFileAttributeView(normalized, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
 		if (posix != null) {
 			if (disjoint(posix.readAttributes().permissions(), WRITE_PERMISSIONS)) return false;
 			try (ForceChannel channel = new ForceChannel(normalized)) {
@@ -209,26 +216,36 @@ public final class ImmutableFiles {
 				permissions.addAll(posix.readAttributes().permissions());
 				permissions.removeAll(WRITE_PERMISSIONS);
 				posix.setPermissions(permissions);
-				if (!disjoint(posix.readAttributes().permissions(), WRITE_PERMISSIONS)) throw new UnenforceableReadOnlyException("Filesystem did not make immutable file read-only: " + normalized);
+				if (!disjoint(posix.readAttributes().permissions(), WRITE_PERMISSIONS))
+					throw new UnenforceableReadOnlyException(
+							"Filesystem did not make immutable file read-only: " + normalized);
 				channel.force();
 			}
 			return true;
 		}
-		DosFileAttributeView dos = Files.getFileAttributeView(normalized, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+		DosFileAttributeView dos = Files
+				.getFileAttributeView(normalized, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
 		if (dos != null) {
 			if (dos.readAttributes().isReadOnly()) return false;
 			try (ForceChannel channel = new ForceChannel(normalized)) {
 				dos.setReadOnly(true);
-				if (!dos.readAttributes().isReadOnly()) throw new UnenforceableReadOnlyException("Filesystem did not make immutable file read-only: " + normalized);
+				if (!dos.readAttributes().isReadOnly())
+					throw new UnenforceableReadOnlyException(
+							"Filesystem did not make immutable file read-only: " + normalized);
 				channel.force();
 			}
 			return true;
 		}
 		try {
-			if (!normalized.toFile().setReadOnly()) throw new UnenforceableReadOnlyException("Filesystem has no enforceable read-only policy for immutable file: " + normalized);
-			if (!blocksWrites(normalized)) throw new UnenforceableReadOnlyException("Filesystem did not enforce its read-only policy for immutable file: " + normalized);
+			if (!normalized.toFile().setReadOnly())
+				throw new UnenforceableReadOnlyException(
+						"Filesystem has no enforceable read-only policy for immutable file: " + normalized);
+			if (!blocksWrites(normalized))
+				throw new UnenforceableReadOnlyException(
+						"Filesystem did not enforce its read-only policy for immutable file: " + normalized);
 		} catch (UnsupportedOperationException | IllegalArgumentException e) {
-			throw new UnenforceableReadOnlyException("Filesystem has no enforceable read-only policy for immutable file: " + normalized, e);
+			throw new UnenforceableReadOnlyException(
+					"Filesystem has no enforceable read-only policy for immutable file: " + normalized, e);
 		}
 		return false;
 	}
@@ -237,17 +254,20 @@ public final class ImmutableFiles {
 	public static void unprotect(Path file) throws IOException {
 		Path normalized = file.toAbsolutePath().normalize();
 		if (!Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(normalized)) return;
-		PosixFileAttributeView posix = Files.getFileAttributeView(normalized, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+		PosixFileAttributeView posix = Files
+				.getFileAttributeView(normalized, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
 		if (posix != null) {
 			if (!disjoint(posix.readAttributes().permissions(), WRITE_PERMISSIONS)) return;
 			grantOwnerWrite(posix);
 			return;
 		}
-		DosFileAttributeView dos = Files.getFileAttributeView(normalized, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+		DosFileAttributeView dos = Files
+				.getFileAttributeView(normalized, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
 		if (dos != null && dos.readAttributes().isReadOnly()) dos.setReadOnly(false);
 		// Clear legacy DENY ACL entries left behind by rc.1-rc.7 only if writes are still blocked.
 		if (blocksWrites(normalized)) {
-			AclFileAttributeView acl = Files.getFileAttributeView(normalized, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+			AclFileAttributeView acl = Files
+					.getFileAttributeView(normalized, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
 			if (acl != null) {
 				List<AclEntry> entries = new ArrayList<>(acl.getAcl());
 				if (entries.removeIf(entry -> entry.type() == AclEntryType.DENY)) acl.setAcl(entries);
@@ -257,9 +277,11 @@ public final class ImmutableFiles {
 
 	public static boolean isProtected(Path file) throws IOException {
 		Path normalized = file.toAbsolutePath().normalize();
-		PosixFileAttributeView posix = Files.getFileAttributeView(normalized, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+		PosixFileAttributeView posix = Files
+				.getFileAttributeView(normalized, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
 		if (posix != null) return disjoint(posix.readAttributes().permissions(), WRITE_PERMISSIONS);
-		DosFileAttributeView dos = Files.getFileAttributeView(normalized, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+		DosFileAttributeView dos = Files
+				.getFileAttributeView(normalized, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
 		if (dos != null) return dos.readAttributes().isReadOnly();
 		return blocksWrites(normalized);
 	}
@@ -278,17 +300,20 @@ public final class ImmutableFiles {
 	/** Makes a newly copied private temporary writable before it is forced and published. */
 	static void allowOwnerWrite(Path file) throws IOException {
 		Path normalized = file.toAbsolutePath().normalize();
-		PosixFileAttributeView posix = Files.getFileAttributeView(normalized, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+		PosixFileAttributeView posix = Files
+				.getFileAttributeView(normalized, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
 		if (posix != null) {
 			grantOwnerWrite(posix);
 			return;
 		}
-		DosFileAttributeView dos = Files.getFileAttributeView(normalized, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+		DosFileAttributeView dos = Files
+				.getFileAttributeView(normalized, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
 		if (dos != null) {
 			if (dos.readAttributes().isReadOnly()) dos.setReadOnly(false);
 			return;
 		}
-		if (!normalized.toFile().setWritable(true, true)) throw new IOException("Cannot make publication temporary writable: " + normalized);
+		if (!normalized.toFile().setWritable(true, true))
+			throw new IOException("Cannot make publication temporary writable: " + normalized);
 	}
 
 	private static void grantOwnerWrite(PosixFileAttributeView posix) throws IOException {

@@ -37,7 +37,9 @@ class ManifestFetcherOfflineTest {
 
 		ManifestFetcher.Failure reset = ManifestFetcher.classify(new SocketException("Connection reset"));
 		assertTrue(reset.serverUnreachable());
-		assertTrue(reset.retryableLaneLoss(), "a reset lane is re-issued even though the endpoint counts as unreachable when the retries are spent");
+		assertTrue(
+				reset.retryableLaneLoss(),
+				"a reset lane is re-issued even though the endpoint counts as unreachable when the retries are spent");
 
 		ManifestFetcher.Failure readTimeout = ManifestFetcher.classify(new SocketTimeoutException("Read timed out"));
 		assertTrue(readTimeout.serverUnreachable());
@@ -48,7 +50,10 @@ class ManifestFetcherOfflineTest {
 		assertFalse(waitTimeout.retryableLaneLoss());
 
 		assertTrue(ManifestFetcher.classify(new UnknownHostException("offline.invalid")).serverUnreachable());
-		assertTrue(ManifestFetcher.classify(new CompletionException(new IOException("wrapped", new ConnectException("refused")))).serverUnreachable());
+		assertTrue(
+				ManifestFetcher
+						.classify(new CompletionException(new IOException("wrapped", new ConnectException("refused"))))
+						.serverUnreachable());
 		assertTrue(ManifestFetcher.classify(new IOException("lane lost")).retryableLaneLoss());
 
 		assertFalse(ManifestFetcher.classify(HttpStatusException.of(401, false, -1)).retryableLaneLoss());
@@ -74,7 +79,8 @@ class ManifestFetcherOfflineTest {
 		waiter.start();
 		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
 		while (waiter.getState() != Thread.State.WAITING && System.nanoTime() < deadline) Thread.sleep(5);
-		assertEquals(Thread.State.WAITING, waiter.getState(), "the wait must be parked on the future before the interrupt");
+		assertEquals(
+				Thread.State.WAITING, waiter.getState(), "the wait must be parked on the future before the interrupt");
 		waiter.interrupt();
 		waiter.join(5000);
 		assertInstanceOf(InterruptedException.class, failure.get());
@@ -89,18 +95,21 @@ class ManifestFetcherOfflineTest {
 		}
 		ClientStorage storage = ClientStorage.open(tempDir);
 		InetSocketAddress address = new InetSocketAddress("127.0.0.1", unusedPort);
-		ConnectionJsons.ConnectionInfo info = new ConnectionJsons.ConnectionInfo(address, address, ModpackConnectionMode.MAGIC, null);
+		ConnectionJsons.ConnectionInfo info = new ConnectionJsons.ConnectionInfo(
+				address, address, ModpackConnectionMode.MAGIC, null);
 		String modpackId = ModpackId.generate();
 		ConnectionStore.saveConnection(storage, modpackId, info);
 
-		ManifestFetcher.ManifestFetchResult result = ManifestFetcher.requestServerModpackContent(storage, info, null, false, modpackId);
+		ManifestFetcher.ManifestFetchResult result = ManifestFetcher
+				.requestServerModpackContent(storage, info, null, false, modpackId);
 		assertFalse(result.successful());
 		assertEquals(ManifestFetcher.ManifestFetchState.CONNECTION_FAILED, result.state());
 
 		assertThrows(ModpackSync.ServerUnreachableException.class, () -> openTransport(storage, modpackId));
 
 		ModpackSync sync = new ModpackSync(storage, TestEnvironment.noopLoader());
-		ModpackSync.FetchFailure failure = assertThrows(ModpackSync.FetchFailure.class, () -> sync.fetchStored(modpackId, false));
+		ModpackSync.FetchFailure failure = assertThrows(
+				ModpackSync.FetchFailure.class, () -> sync.fetchStored(modpackId, false));
 		assertEquals(ManifestFetcher.ManifestFetchState.CONNECTION_FAILED, failure.state());
 		assertTrue(failure.serverUnreachable());
 	}

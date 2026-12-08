@@ -29,13 +29,16 @@ class SelfUpdateSwapTest {
 	@Test
 	void commitInstallsTheTargetJarAndRetiresTheCurrentOne() throws Exception {
 		ClientStorage storage = storage();
-		Path current = Files.writeString(storage.modsDirectory().resolve("automodpack-old.jar"), "old", StandardCharsets.UTF_8);
+		Path current = Files
+				.writeString(storage.modsDirectory().resolve("automodpack-old.jar"), "old", StandardCharsets.UTF_8);
 		Path target = storage.modsDirectory().resolve("automodpack-new.jar");
 		byte[] replacement = "replacement".getBytes(StandardCharsets.UTF_8);
 		String replacementHash = store(storage, replacement);
 		String currentHash = HashUtils.getHash(current);
 
-		SelfUpdateSwap.commit(storage.gameDirectory(), storage.dataLocation(), relative(storage, current), relative(storage, target), replacementHash, replacement.length, currentHash);
+		SelfUpdateSwap.commit(
+				storage.gameDirectory(), storage.dataLocation(), relative(storage, current), relative(storage, target),
+				replacementHash, replacement.length, currentHash);
 
 		assertFalse(Files.exists(current));
 		assertTrue(FileIntegrity.matches(target, replacement.length, replacementHash));
@@ -45,12 +48,15 @@ class SelfUpdateSwapTest {
 	@Test
 	void recoveryAppliesASwapInterruptedAfterStaging() throws Exception {
 		ClientStorage storage = storage();
-		Path current = Files.writeString(storage.modsDirectory().resolve("automodpack-old.jar"), "old", StandardCharsets.UTF_8);
+		Path current = Files
+				.writeString(storage.modsDirectory().resolve("automodpack-old.jar"), "old", StandardCharsets.UTF_8);
 		Path target = storage.modsDirectory().resolve("automodpack-new.jar");
 		byte[] replacement = "replacement".getBytes(StandardCharsets.UTF_8);
 		String replacementHash = store(storage, replacement);
 		String currentHash = HashUtils.getHash(current);
-		writeRecord(storage, relative(storage, current), relative(storage, target), replacementHash, replacement.length, currentHash);
+		writeRecord(
+				storage, relative(storage, current), relative(storage, target), replacementHash, replacement.length,
+				currentHash);
 
 		SelfUpdateSwap.recover(storage.gameDirectory(), storage.dataLocation());
 
@@ -65,26 +71,36 @@ class SelfUpdateSwapTest {
 	@Test
 	void rejectsTargetsOutsideTheModsDirectory() throws Exception {
 		ClientStorage storage = storage();
-		Path current = Files.writeString(storage.modsDirectory().resolve("automodpack-old.jar"), "old", StandardCharsets.UTF_8);
+		Path current = Files
+				.writeString(storage.modsDirectory().resolve("automodpack-old.jar"), "old", StandardCharsets.UTF_8);
 		byte[] replacement = "replacement".getBytes(StandardCharsets.UTF_8);
 		String replacementHash = store(storage, replacement);
 
-		assertThrows(IOException.class, () -> SelfUpdateSwap.commit(storage.gameDirectory(), storage.dataLocation(), relative(storage, current), "../outside.jar", replacementHash,
-				replacement.length, HashUtils.getHash(current)));
-		assertThrows(IOException.class, () -> SelfUpdateSwap.commit(storage.gameDirectory(), storage.dataLocation(), relative(storage, current), "config/automodpack-new.jar", replacementHash,
-				replacement.length, HashUtils.getHash(current)));
+		assertThrows(
+				IOException.class,
+				() -> SelfUpdateSwap.commit(
+						storage.gameDirectory(), storage.dataLocation(), relative(storage, current), "../outside.jar",
+						replacementHash, replacement.length, HashUtils.getHash(current)));
+		assertThrows(
+				IOException.class,
+				() -> SelfUpdateSwap.commit(
+						storage.gameDirectory(), storage.dataLocation(), relative(storage, current),
+						"config/automodpack-new.jar", replacementHash, replacement.length, HashUtils.getHash(current)));
 		assertFalse(Files.exists(recordFile(storage)));
 	}
 
 	@Test
 	void aSwapWhoseTargetBytesAreGoneIsSetAsideInsteadOfLoopingTheBoot() throws Exception {
 		ClientStorage storage = storage();
-		Path current = Files.writeString(storage.modsDirectory().resolve("automodpack-old.jar"), "old", StandardCharsets.UTF_8);
+		Path current = Files
+				.writeString(storage.modsDirectory().resolve("automodpack-old.jar"), "old", StandardCharsets.UTF_8);
 		Path target = storage.modsDirectory().resolve("automodpack-new.jar");
 		byte[] replacement = "replacement".getBytes(StandardCharsets.UTF_8);
 		String replacementHash = store(storage, replacement);
 		String currentHash = HashUtils.getHash(current);
-		writeRecord(storage, relative(storage, current), relative(storage, target), replacementHash, replacement.length, currentHash);
+		writeRecord(
+				storage, relative(storage, current), relative(storage, target), replacementHash, replacement.length,
+				currentHash);
 		Files.delete(storage.objectFile(replacementHash));
 
 		// The record survives a crash-loop scenario in the wild; recovery must skip it, not kill every boot.
@@ -94,29 +110,44 @@ class SelfUpdateSwapTest {
 		assertFalse(Files.exists(target));
 		assertTrue(Files.notExists(recordFile(storage)));
 		try (var leftovers = Files.list(recordFile(storage).getParent())) {
-			assertTrue(leftovers.anyMatch(path -> path.getFileName().toString().startsWith(recordFile(storage).getFileName() + ".corrupt-")));
+			assertTrue(
+					leftovers.anyMatch(
+							path -> path.getFileName()
+									.toString()
+									.startsWith(recordFile(storage).getFileName() + ".corrupt-")));
 		}
 	}
 
 	@Test
 	void aSecondRecoverySkipsWhileAnotherProcessHoldsTheLock() throws Exception {
 		ClientStorage storage = storage();
-		Path current = Files.writeString(storage.modsDirectory().resolve("automodpack-old.jar"), "old", StandardCharsets.UTF_8);
+		Path current = Files
+				.writeString(storage.modsDirectory().resolve("automodpack-old.jar"), "old", StandardCharsets.UTF_8);
 		Path target = storage.modsDirectory().resolve("automodpack-new.jar");
 		byte[] replacement = "replacement".getBytes(StandardCharsets.UTF_8);
 		String replacementHash = store(storage, replacement);
-		writeRecord(storage, relative(storage, current), relative(storage, target), replacementHash, replacement.length, HashUtils.getHash(current));
-		Path lockFile = storage.gameDirectory().resolve(StoragePaths.SELF_UPDATE_LOCK_FILE).toAbsolutePath().normalize();
+		writeRecord(
+				storage, relative(storage, current), relative(storage, target), replacementHash, replacement.length,
+				HashUtils.getHash(current));
+		Path lockFile = storage.gameDirectory()
+				.resolve(StoragePaths.SELF_UPDATE_LOCK_FILE)
+				.toAbsolutePath()
+				.normalize();
 		Files.createDirectories(lockFile.getParent());
 
-		try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE); FileLock held = channel.lock()) {
-			assertEquals(SelfUpdateSwap.Recovery.BUSY, SelfUpdateSwap.recover(storage.gameDirectory(), storage.dataLocation()));
+		try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+				FileLock held = channel.lock()) {
+			assertEquals(
+					SelfUpdateSwap.Recovery.BUSY,
+					SelfUpdateSwap.recover(storage.gameDirectory(), storage.dataLocation()));
 			assertTrue(Files.exists(recordFile(storage)));
 			assertTrue(Files.exists(current));
 			assertFalse(Files.exists(target));
 		}
 
-		assertEquals(SelfUpdateSwap.Recovery.COMPLETE, SelfUpdateSwap.recover(storage.gameDirectory(), storage.dataLocation()));
+		assertEquals(
+				SelfUpdateSwap.Recovery.COMPLETE,
+				SelfUpdateSwap.recover(storage.gameDirectory(), storage.dataLocation()));
 		assertFalse(Files.exists(current));
 		assertTrue(FileIntegrity.matches(target, replacement.length, replacementHash));
 		assertFalse(Files.exists(recordFile(storage)));
@@ -125,15 +156,21 @@ class SelfUpdateSwapTest {
 	@Test
 	void aHeldSupersededJarIsDeferredWithTheRecordKept() throws Exception {
 		ClientStorage storage = storage();
-		Path current = Files.writeString(storage.modsDirectory().resolve("automodpack-old.jar"), "old", StandardCharsets.UTF_8);
+		Path current = Files
+				.writeString(storage.modsDirectory().resolve("automodpack-old.jar"), "old", StandardCharsets.UTF_8);
 		Path target = storage.modsDirectory().resolve("automodpack-new.jar");
 		byte[] replacement = "replacement".getBytes(StandardCharsets.UTF_8);
 		String replacementHash = store(storage, replacement);
-		writeRecord(storage, relative(storage, current), relative(storage, target), replacementHash, replacement.length, HashUtils.getHash(current));
+		writeRecord(
+				storage, relative(storage, current), relative(storage, target), replacementHash, replacement.length,
+				HashUtils.getHash(current));
 
-		SelfUpdateSwap.Recovery recovery = SelfUpdateSwap.recover(storage.gameDirectory(), storage.dataLocation(), (gameDirectory, swap) -> {
-			throw new FileSystemException(current.toString(), null, "The process cannot access the file because it is being used by another process");
-		});
+		SelfUpdateSwap.Recovery recovery = SelfUpdateSwap
+				.recover(storage.gameDirectory(), storage.dataLocation(), (gameDirectory, swap) -> {
+					throw new FileSystemException(
+							current.toString(), null,
+							"The process cannot access the file because it is being used by another process");
+				});
 
 		assertEquals(SelfUpdateSwap.Recovery.RETIRE_LOCKED, recovery);
 		assertTrue(Files.exists(recordFile(storage)));
@@ -144,16 +181,21 @@ class SelfUpdateSwapTest {
 	@Test
 	void anyOtherRetireFailureStillFailsTheRecovery() throws Exception {
 		ClientStorage storage = storage();
-		Path current = Files.writeString(storage.modsDirectory().resolve("automodpack-old.jar"), "old", StandardCharsets.UTF_8);
+		Path current = Files
+				.writeString(storage.modsDirectory().resolve("automodpack-old.jar"), "old", StandardCharsets.UTF_8);
 		Path target = storage.modsDirectory().resolve("automodpack-new.jar");
 		byte[] replacement = "replacement".getBytes(StandardCharsets.UTF_8);
 		String replacementHash = store(storage, replacement);
-		writeRecord(storage, relative(storage, current), relative(storage, target), replacementHash, replacement.length, HashUtils.getHash(current));
+		writeRecord(
+				storage, relative(storage, current), relative(storage, target), replacementHash, replacement.length,
+				HashUtils.getHash(current));
 		IOException failure = new IOException("the storage device reported an I/O error");
 
-		IOException thrown = assertThrows(IOException.class, () -> SelfUpdateSwap.recover(storage.gameDirectory(), storage.dataLocation(), (gameDirectory, swap) -> {
-			throw failure;
-		}));
+		IOException thrown = assertThrows(
+				IOException.class,
+				() -> SelfUpdateSwap.recover(storage.gameDirectory(), storage.dataLocation(), (gameDirectory, swap) -> {
+					throw failure;
+				}));
 
 		assertSame(failure, thrown);
 		assertTrue(Files.exists(recordFile(storage)));
@@ -171,12 +213,15 @@ class SelfUpdateSwapTest {
 
 		assertTrue(Files.notExists(record));
 		try (var leftovers = Files.list(record.getParent())) {
-			assertTrue(leftovers.anyMatch(path -> path.getFileName().toString().startsWith(record.getFileName() + ".corrupt-")));
+			assertTrue(
+					leftovers.anyMatch(
+							path -> path.getFileName().toString().startsWith(record.getFileName() + ".corrupt-")));
 		}
 	}
 
 	private ClientStorage storage() throws Exception {
-		ClientStorage storage = TestDataRoot.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
+		ClientStorage storage = TestDataRoot
+				.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
 		Files.createDirectories(storage.modsDirectory());
 		return storage;
 	}
@@ -189,14 +234,21 @@ class SelfUpdateSwapTest {
 		return LogicalPath.normalize(storage.gameDirectory().relativize(path).toString());
 	}
 
-	private static void writeRecord(ClientStorage storage, String currentPath, String targetPath, String targetSha1, long targetSize, String currentSha1) throws Exception {
+	private static void writeRecord(
+			ClientStorage storage,
+			String currentPath,
+			String targetPath,
+			String targetSha1,
+			long targetSize,
+			String currentSha1) throws Exception {
 		StorageJsons.SelfUpdateFields record = new StorageJsons.SelfUpdateFields();
 		record.currentPath = currentPath;
 		record.targetPath = targetPath;
 		record.targetSha1 = targetSha1;
 		record.targetSize = targetSize;
 		record.currentSha1 = currentSha1;
-		Durable.unique(recordFile(storage), StorageJsons.SelfUpdateFields.class, "Pending self-update record").write(record);
+		Durable.unique(recordFile(storage), StorageJsons.SelfUpdateFields.class, "Pending self-update record")
+				.write(record);
 	}
 
 	private static String store(ClientStorage storage, byte[] bytes) throws Exception {

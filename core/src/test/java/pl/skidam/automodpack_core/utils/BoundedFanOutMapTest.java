@@ -37,7 +37,9 @@ class BoundedFanOutMapTest {
 		assertTrue(threads.size() <= 3, threads.toString());
 		assertTrue(threads.stream().allMatch(name -> name.startsWith("FanOutTest-")), threads.toString());
 		String caller = Thread.currentThread().getName();
-		assertEquals(List.of(caller, caller, caller), BoundedFanOut.map("FanOutTest", 1, List.of(1, 2, 3), value -> Thread.currentThread().getName()));
+		assertEquals(
+				List.of(caller, caller, caller),
+				BoundedFanOut.map("FanOutTest", 1, List.of(1, 2, 3), value -> Thread.currentThread().getName()));
 	}
 
 	@Test
@@ -47,17 +49,18 @@ class BoundedFanOutMapTest {
 		CountDownLatch earlyStarted = new CountDownLatch(1);
 		CountDownLatch lateThrown = new CountDownLatch(1);
 		AtomicInteger finished = new AtomicInteger();
-		IOException thrown = assertThrows(IOException.class, () -> BoundedFanOut.map("FanOutTest", 2, List.of(0, 1), value -> {
-			if (value == 1) {
-				assertTrue(earlyStarted.await(10, TimeUnit.SECONDS));
-				lateThrown.countDown();
-				throw late;
-			}
-			earlyStarted.countDown();
-			assertTrue(lateThrown.await(10, TimeUnit.SECONDS));
-			finished.incrementAndGet();
-			throw early;
-		}));
+		IOException thrown = assertThrows(
+				IOException.class, () -> BoundedFanOut.map("FanOutTest", 2, List.of(0, 1), value -> {
+					if (value == 1) {
+						assertTrue(earlyStarted.await(10, TimeUnit.SECONDS));
+						lateThrown.countDown();
+						throw late;
+					}
+					earlyStarted.countDown();
+					assertTrue(lateThrown.await(10, TimeUnit.SECONDS));
+					finished.incrementAndGet();
+					throw early;
+				}));
 		assertSame(early, thrown);
 		assertEquals(1, finished.get(), "the started task ran to its end before the failure surfaced");
 	}
@@ -65,10 +68,12 @@ class BoundedFanOutMapTest {
 	@Test
 	void tasksNotYetStartedAreSkippedAndInterruptDrainsStartedTasks() throws Exception {
 		AtomicInteger started = new AtomicInteger();
-		assertThrows(IllegalStateException.class, () -> BoundedFanOut.map("FanOutTest", 2, IntStream.range(0, 1_000).boxed().toList(), value -> {
-			started.incrementAndGet();
-			throw new IllegalStateException("broken");
-		}));
+		assertThrows(
+				IllegalStateException.class,
+				() -> BoundedFanOut.map("FanOutTest", 2, IntStream.range(0, 1_000).boxed().toList(), value -> {
+					started.incrementAndGet();
+					throw new IllegalStateException("broken");
+				}));
 		assertTrue(started.get() < 1_000, "started " + started.get());
 		CountDownLatch entered = new CountDownLatch(2);
 		CountDownLatch release = new CountDownLatch(1);
@@ -99,7 +104,9 @@ class BoundedFanOutMapTest {
 		caller.start();
 		assertTrue(entered.await(10, TimeUnit.SECONDS), "both workers entered their tasks");
 		caller.interrupt();
-		assertFalse(callerDone.await(1, TimeUnit.SECONDS), "the caller returned while its started tasks were still running");
+		assertFalse(
+				callerDone.await(1, TimeUnit.SECONDS),
+				"the caller returned while its started tasks were still running");
 		release.countDown();
 		assertTrue(callerDone.await(10, TimeUnit.SECONDS), "the caller returned only after the started tasks finished");
 		caller.join(TimeUnit.SECONDS.toMillis(10));

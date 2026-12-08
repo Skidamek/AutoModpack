@@ -19,9 +19,12 @@ import pl.skidam.automodpack_core.json.ConfigTools;
  */
 final class LegacyConfParser {
 	private static final int MAX_DEPTH = 255;
-	private static final Pattern NUMBER_LITERAL = Pattern.compile("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?");
-	private static final boolean[] START_EXCLUDED = asciiSet('\t', '\n', '\r', ' ', '{', '}', '[', ']', ',', '"', '#', '$', '+', '=', '\\', '@', '^', '&', '`', ':');
-	private static final boolean[] VALUE_EXCLUDED = asciiSet('\t', '\n', '\r', ' ', '{', '}', '[', ']', ',', '"', '#', '$', '\\', '@', '^', '&', '`');
+	private static final Pattern NUMBER_LITERAL = Pattern
+			.compile("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?");
+	private static final boolean[] START_EXCLUDED = asciiSet(
+			'\t', '\n', '\r', ' ', '{', '}', '[', ']', ',', '"', '#', '$', '+', '=', '\\', '@', '^', '&', '`', ':');
+	private static final boolean[] VALUE_EXCLUDED = asciiSet(
+			'\t', '\n', '\r', ' ', '{', '}', '[', ']', ',', '"', '#', '$', '\\', '@', '^', '&', '`');
 
 	private final String s;
 	private final int len;
@@ -87,7 +90,10 @@ final class LegacyConfParser {
 				afterComma = true;
 				continue;
 			}
-			if (!first && !afterComma && !sawNewline) throw error(fileName, array ? "expected newline or ',' between array elements" : "expected newline or ',' between entries");
+			if (!first && !afterComma && !sawNewline)
+				throw error(
+						fileName, array ? "expected newline or ',' between array elements"
+								: "expected newline or ',' between entries");
 			if (array) {
 				arr.add(parseValue(fileName));
 			} else {
@@ -241,7 +247,8 @@ final class LegacyConfParser {
 				col++;
 			}
 		}
-		return new ConfigTools.ConfigParseException("Invalid legacy configuration " + fileName + " at line " + line + ":" + col + ": " + message);
+		return new ConfigTools.ConfigParseException(
+				"Invalid legacy configuration " + fileName + " at line " + line + ":" + col + ": " + message);
 	}
 
 	private static boolean forbiddenOutsideStrings(int cp) {

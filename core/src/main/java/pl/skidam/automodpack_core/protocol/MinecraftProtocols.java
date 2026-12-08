@@ -42,7 +42,9 @@ public final class MinecraftProtocols {
 			protocol = protocols.get(version);
 		}
 		if (protocol == null) {
-			throw new IllegalArgumentException("Unsupported Minecraft version: " + minecraftVersion + "; shipped: " + String.join(", ", protocols.keySet()));
+			throw new IllegalArgumentException(
+					"Unsupported Minecraft version: " + minecraftVersion + "; shipped: "
+							+ String.join(", ", protocols.keySet()));
 		}
 		return protocol;
 	}
@@ -52,9 +54,13 @@ public final class MinecraftProtocols {
 		Path outerJar = JarUtils.getJarPath(MinecraftProtocols.class);
 		try (ZipFile zip = new ZipFile(outerJar.toFile())) {
 			ZipEntry entry = zip.getEntry(ENTRY);
-			if (entry == null) throw new IllegalStateException("Outer jar " + outerJar + " carries no protocol table at " + ENTRY);
+			if (entry == null)
+				throw new IllegalStateException("Outer jar " + outerJar + " carries no protocol table at " + ENTRY);
 			Map<String, Integer> protocols = new TreeMap<>();
-			for (var field : JsonParser.parseString(new String(zip.getInputStream(entry).readAllBytes(), StandardCharsets.UTF_8)).getAsJsonObject().entrySet()) {
+			for (var field : JsonParser
+					.parseString(new String(zip.getInputStream(entry).readAllBytes(), StandardCharsets.UTF_8))
+					.getAsJsonObject()
+					.entrySet()) {
 				String version = field.getKey();
 				protocols.put(version.startsWith("~") ? version.substring(1) : version, field.getValue().getAsInt());
 			}

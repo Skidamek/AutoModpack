@@ -95,13 +95,16 @@ public final class ProjectionAvailability {
 	/** Whether the live projection directory is present and shaped like a tree a loader can scan. */
 	public static Refusal stateStanding(Path gameDirectory) {
 		Path active = gameDirectory.resolve(CLIENT_ACTIVE_DIR).normalize();
-		if (!Files.isDirectory(active, LinkOption.NOFOLLOW_LINKS)) return new Refusal("the client active projection is missing", null);
+		if (!Files.isDirectory(active, LinkOption.NOFOLLOW_LINKS))
+			return new Refusal("the client active projection is missing", null);
 		return new Refusal(null, null);
 	}
 
 	public static Refusal loadRefusal(ClientStorage storage) throws IOException {
 		Refusal standing = stateStanding(storage.gameDirectory());
-		return standing.none() ? new Refusal(storage.readActiveState() == null ? "the active state is missing" : null, null) : standing;
+		return standing.none()
+				? new Refusal(storage.readActiveState() == null ? "the active state is missing" : null, null)
+				: standing;
 	}
 
 	/** What the scan-time gate withheld from a load through the loader API, or none. */
@@ -109,9 +112,13 @@ public final class ProjectionAvailability {
 		Scan current = of(gameDirectory).scan;
 		if (current == null) return new Refusal(null, null);
 		if (current.failure() != null)
-			return new Refusal("the scan-time projection gate could not finish the client projection swap, so directory-scanning loaders did not receive the projection", current.failure());
+			return new Refusal(
+					"the scan-time projection gate could not finish the client projection swap, so directory-scanning loaders did not receive the projection",
+					current.failure());
 		if (!current.exposed() && loadableNow(gameDirectory))
-			return new Refusal("directory-scanning loaders were refused the projection at scan time and this boot did not relaunch into it", null);
+			return new Refusal(
+					"directory-scanning loaders were refused the projection at scan time and this boot did not relaunch into it",
+					null);
 		return new Refusal(null, null);
 	}
 
@@ -129,7 +136,8 @@ public final class ProjectionAvailability {
 		if (scan == null) return false;
 		String now = currentIdentity(storage);
 		if (scan.exposed()) return now != null && !scan.identity().equals(now);
-		return now != null && Files.isDirectory(storage.activePath(ModpackPathPolicy.MODS_ROOT), LinkOption.NOFOLLOW_LINKS);
+		return now != null
+				&& Files.isDirectory(storage.activePath(ModpackPathPolicy.MODS_ROOT), LinkOption.NOFOLLOW_LINKS);
 	}
 
 	private static String currentIdentity(ClientStorage storage) {
@@ -144,15 +152,19 @@ public final class ProjectionAvailability {
 
 	private static boolean loadableNow(Path gameDirectory) {
 		try {
-			ClientStorageJsons.ClientGenerationStateFields state = ClientStateFiles.readActiveForBootGate(gameDirectory);
-			return state != null && Files.isDirectory(gameDirectory.resolve(CLIENT_ACTIVE_DIR).resolve(ModpackPathPolicy.MODS_ROOT), LinkOption.NOFOLLOW_LINKS);
+			ClientStorageJsons.ClientGenerationStateFields state = ClientStateFiles
+					.readActiveForBootGate(gameDirectory);
+			return state != null && Files.isDirectory(
+					gameDirectory.resolve(CLIENT_ACTIVE_DIR).resolve(ModpackPathPolicy.MODS_ROOT),
+					LinkOption.NOFOLLOW_LINKS);
 		} catch (IOException e) {
 			return false;
 		}
 	}
 
 	private static String identity(ClientStorageJsons.ClientGenerationStateFields state) {
-		return state.modpackId + "|" + state.contentToken + "|" + UpdateTransaction.digest(state.selection == null ? null : state.selection.toIntent());
+		return state.modpackId + "|" + state.contentToken + "|"
+				+ UpdateTransaction.digest(state.selection == null ? null : state.selection.toIntent());
 	}
 
 	private Path expose() {
@@ -163,16 +175,20 @@ public final class ProjectionAvailability {
 		} catch (IOException e) {
 			// The stage is complete but the live tree could not be released, or the marker could not be cleaned: refusing
 			// is safer than letting a loader open jars from a tree the next boot will replace.
-			LOGGER.error("The client projection swap could not be finished; not exposing the projection to directory-scanning loaders", e);
+			LOGGER.error(
+					"The client projection swap could not be finished; not exposing the projection to directory-scanning loaders",
+					e);
 			scan = new Scan(null, false, e);
 			return null;
 		}
 		if (StagedProjection.hasPending(gameDirectory)) {
-			LOGGER.warn("A staged client projection swap is still pending; not exposing the old projection to directory-scanning loaders");
+			LOGGER.warn(
+					"A staged client projection swap is still pending; not exposing the old projection to directory-scanning loaders");
 			scan = new Scan(null, false, null);
 			return null;
 		}
-		if (!Files.isDirectory(activeDirectory, LinkOption.NOFOLLOW_LINKS) || !Files.isDirectory(activeModsDirectory, LinkOption.NOFOLLOW_LINKS)) {
+		if (!Files.isDirectory(activeDirectory, LinkOption.NOFOLLOW_LINKS)
+				|| !Files.isDirectory(activeModsDirectory, LinkOption.NOFOLLOW_LINKS)) {
 			scan = new Scan(null, false, null);
 			return null;
 		}
@@ -182,7 +198,9 @@ public final class ProjectionAvailability {
 		} catch (IOException e) {
 			// The state is durable, so this is a locked or unreadable file, not corrupt content. The gate cannot decide,
 			// and returning null quietly would let preload load a projection the directory-scanning loaders never received.
-			LOGGER.error("Failed to read the client active state; not exposing the projection to directory-scanning loaders", e);
+			LOGGER.error(
+					"Failed to read the client active state; not exposing the projection to directory-scanning loaders",
+					e);
 			scan = new Scan(null, false, e);
 			return null;
 		}

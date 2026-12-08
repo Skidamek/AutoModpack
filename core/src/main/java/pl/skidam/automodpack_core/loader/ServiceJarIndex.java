@@ -70,16 +70,25 @@ public final class ServiceJarIndex {
 	}
 
 	@SuppressWarnings("unchecked")
-	public static <T> Facts<T> facts(Path jar, Set<String> knownServices, List<String> replayedServices, ExtraFacts<T> extraFacts) {
+	public static <T> Facts<T> facts(
+			Path jar,
+			Set<String> knownServices,
+			List<String> replayedServices,
+			ExtraFacts<T> extraFacts) {
 		// One generation runs per JVM, so every caller passes the same sets and the shared cache stays coherent.
-		return (Facts<T>) FACTS.computeIfAbsent(canonical(jar), path -> inspect(path, knownServices, replayedServices, extraFacts));
+		return (Facts<T>) FACTS
+				.computeIfAbsent(canonical(jar), path -> inspect(path, knownServices, replayedServices, extraFacts));
 	}
 
 	public static Path canonical(Path jar) {
 		return jar.toAbsolutePath().normalize();
 	}
 
-	private static <T> Facts<T> inspect(Path jar, Set<String> knownServices, List<String> replayedServices, ExtraFacts<T> extraFacts) {
+	private static <T> Facts<T> inspect(
+			Path jar,
+			Set<String> knownServices,
+			List<String> replayedServices,
+			ExtraFacts<T> extraFacts) {
 		Set<String> services = Set.of();
 		Map<String, List<String>> impls = new HashMap<>();
 		T extra = null;
@@ -104,7 +113,8 @@ public final class ServiceJarIndex {
 		ZipEntry entry = zip.getEntry(FileInspection.entryName(serviceFile));
 		if (entry == null) return List.of();
 		List<String> implementations = new ArrayList<>();
-		try (BufferedReader reader = new BufferedReader(new InputStreamReader(zip.getInputStream(entry), StandardCharsets.UTF_8))) {
+		try (BufferedReader reader = new BufferedReader(
+				new InputStreamReader(zip.getInputStream(entry), StandardCharsets.UTF_8))) {
 			String line;
 			while ((line = reader.readLine()) != null) {
 				int comment = line.indexOf('#');

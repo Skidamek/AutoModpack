@@ -58,18 +58,30 @@ final class ApplyPlan {
 	}
 
 	/** The built plan plus the observed state and ownership proofs the commit needs; {@code installed}/{@code logicalConfig} are the review's inputs. */
-	record PreparedPlan(UpdatePlan plan, Map<FileKey, FileState> originalFiles, Map<String, FileState> unownedLocalMods, String overlayDigest, PlannedAgainst plannedAgainst,
-			ModpackJsons.ModpackContentFields installed, ClientConfigJsons.ClientConfigFieldsV3 logicalConfig) {
+	record PreparedPlan(
+			UpdatePlan plan,
+			Map<FileKey, FileState> originalFiles,
+			Map<String, FileState> unownedLocalMods,
+			String overlayDigest,
+			PlannedAgainst plannedAgainst,
+			ModpackJsons.ModpackContentFields installed,
+			ClientConfigJsons.ClientConfigFieldsV3 logicalConfig) {
 		PreparedPlan {
 			originalFiles = Map.copyOf(originalFiles);
 			unownedLocalMods = Map.copyOf(unownedLocalMods);
-			if (!HashUtils.isCanonicalSha1(overlayDigest)) throw new IllegalArgumentException("Prepared overlay digest is invalid");
+			if (!HashUtils.isCanonicalSha1(overlayDigest))
+				throw new IllegalArgumentException("Prepared overlay digest is invalid");
 			plannedAgainst = Objects.requireNonNull(plannedAgainst, "plannedAgainst");
 		}
 	}
 
-	record Removal(UpdatePlan plan, ModpackJsons.ModpackContentFields installed, SelectionIntent expectedPriorIntent, ClientConfigJsons.ClientConfigFieldsV3 plannedConfig,
-			PlannedAgainst plannedAgainst, GroupSelection selection) {
+	record Removal(
+			UpdatePlan plan,
+			ModpackJsons.ModpackContentFields installed,
+			SelectionIntent expectedPriorIntent,
+			ClientConfigJsons.ClientConfigFieldsV3 plannedConfig,
+			PlannedAgainst plannedAgainst,
+			GroupSelection selection) {
 		Removal {
 			Objects.requireNonNull(plan, "plan");
 			Objects.requireNonNull(installed, "installed");
@@ -90,10 +102,15 @@ final class ApplyPlan {
 		this.acquisition = acquisition;
 	}
 
-	PreparedPlan observe(SelectedModpackTarget target, ExistingMods localMods, boolean acquire, boolean playerFacing, BiPredicate<String, String> launcherVersionKnown)
-			throws Exception {
+	PreparedPlan observe(
+			SelectedModpackTarget target,
+			ExistingMods localMods,
+			boolean acquire,
+			boolean playerFacing,
+			BiPredicate<String, String> launcherVersionKnown) throws Exception {
 		FileCache cache = storage.identity().files;
-		ClientGenerationDiff.Result observed = ClientGenerationInventory.plan(storage, target, storage.clientConfig().current());
+		ClientGenerationDiff.Result observed = ClientGenerationInventory
+				.plan(storage, target, storage.clientConfig().current());
 		if (acquire) {
 			Objects.requireNonNull(acquisition, "acquisition").acquire(observed.objects(), cache, playerFacing);
 			// A review presented to the player must not have its unverified verdict flipped by a late platform lookup; the preload path never waits on platform APIs.
@@ -105,27 +122,48 @@ final class ApplyPlan {
 		return planFrom(target, localMods, observed, launcherVersionKnown);
 	}
 
-	PreparedPlan planFrom(SelectedModpackTarget target, ExistingMods localMods, ClientGenerationDiff.Result observed, BiPredicate<String, String> launcherVersionKnown) throws IOException {
+	PreparedPlan planFrom(
+			SelectedModpackTarget target,
+			ExistingMods localMods,
+			ClientGenerationDiff.Result observed,
+			BiPredicate<String, String> launcherVersionKnown) throws IOException {
 		UpdatePlan plan = UpdatePlanner.plan(observed.plannerInput(observed.plannedConfig(), localMods));
 		requireFileSlots(plan);
-		plan = withSwitchConsequences(plan, LauncherVersionSwapper.Versions.advertisedBy(target.flatTarget()), observed.pending(), observed.installed(), observed.logicalConfig().syncVersions,
-				launcherVersionKnown);
-		return new PreparedPlan(plan, observed.files(),
-				UnownedLocalMods.of(storage, observed.installed(), observed.files(), plan, observed.mods().standardMods(), storage.clientConfig().current()), observed.overlay().digest(),
-				new PlannedAgainst(observed.expectedConfig(), observed.installed() == null ? null : observed.installed().ownershipLedger, observed.pending().transactionId()), observed.installed(),
-				observed.logicalConfig());
+		plan = withSwitchConsequences(
+				plan, LauncherVersionSwapper.Versions.advertisedBy(target.flatTarget()), observed.pending(),
+				observed.installed(), observed.logicalConfig().syncVersions, launcherVersionKnown);
+		return new PreparedPlan(
+				plan, observed.files(),
+				UnownedLocalMods.of(
+						storage, observed.installed(), observed.files(), plan, observed.mods().standardMods(),
+						storage.clientConfig().current()),
+				observed.overlay().digest(),
+				new PlannedAgainst(
+						observed.expectedConfig(),
+						observed.installed() == null ? null : observed.installed().ownershipLedger,
+						observed.pending().transactionId()),
+				observed.installed(), observed.logicalConfig());
 	}
 
 	Removal prepareRemoval() throws Exception {
-		ClientGenerationDiff.Result observed = ClientGenerationInventory.removal(storage, storage.clientConfig().current());
-		if (observed.active() == null || observed.installed() == null) throw new IOException("Active modpack generation state is missing");
+		ClientGenerationDiff.Result observed = ClientGenerationInventory
+				.removal(storage, storage.clientConfig().current());
+		if (observed.active() == null || observed.installed() == null)
+			throw new IOException("Active modpack generation state is missing");
 		ClientGenerationDiff.Result reconciled = ClientGenerationDiff.reconcile(storage, observed);
 		UpdatePlan plan = UpdatePlanner.planRemoval(reconciled.removalInput(reconciled.plannedConfig()));
 		requireFileSlots(plan);
-		plan = withSwitchConsequences(plan, null, reconciled.pending(), reconciled.installed(), reconciled.logicalConfig().syncVersions, PrismMeta::isVersionResolvable);
-		SelectionIntent prior = new ClientGenerationStore(storage).appliedSelection(reconciled.installed().modpackId).orElse(null);
-		return new Removal(plan, reconciled.installed(), prior, reconciled.plannedConfig(),
-				new PlannedAgainst(reconciled.expectedConfig(), reconciled.installed().ownershipLedger, reconciled.pending().transactionId()), removalSelection(reconciled.installed(), prior));
+		plan = withSwitchConsequences(
+				plan, null, reconciled.pending(), reconciled.installed(), reconciled.logicalConfig().syncVersions,
+				PrismMeta::isVersionResolvable);
+		SelectionIntent prior = new ClientGenerationStore(storage).appliedSelection(reconciled.installed().modpackId)
+				.orElse(null);
+		return new Removal(
+				plan, reconciled.installed(), prior, reconciled.plannedConfig(),
+				new PlannedAgainst(
+						reconciled.expectedConfig(), reconciled.installed().ownershipLedger,
+						reconciled.pending().transactionId()),
+				removalSelection(reconciled.installed(), prior));
 	}
 
 	/**
@@ -134,15 +172,24 @@ final class ApplyPlan {
 	 * leaves blank is the one an owed switch still lands, and a switch that ends up the owed one is carried on as it was
 	 * planned, so a removal, a deactivation, or a pack advertising no versions needs no launcher or network check.
 	 */
-	UpdatePlan withSwitchConsequences(UpdatePlan plan, LauncherVersionSwapper.Versions advertised, PendingUpdateView pending, ModpackJsons.ModpackContentFields installed, boolean syncVersions,
+	UpdatePlan withSwitchConsequences(
+			UpdatePlan plan,
+			LauncherVersionSwapper.Versions advertised,
+			PendingUpdateView pending,
+			ModpackJsons.ModpackContentFields installed,
+			boolean syncVersions,
 			BiPredicate<String, String> launcherVersionKnown) throws IOException {
 		LauncherVersionSwapper.Switch owed = pending.owedLauncherSwitch(installed);
-		LauncherVersionSwapper.Versions target = LauncherVersionSwapper.Versions.merge(advertised, owed == null ? null : owed.versions());
+		LauncherVersionSwapper.Versions target = LauncherVersionSwapper.Versions
+				.merge(advertised, owed == null ? null : owed.versions());
 		if (target == null) return plan;
 		if (owed != null && target.equals(owed.versions())) return plan.withLauncherSwitch(owed);
-		BiPredicate<String, String> versionKnown = (uid, version) -> owed != null && owed.vouchesFor(uid, version) || launcherVersionKnown.test(uid, version);
-		LauncherVersionSwapper.SwitchPlan switchPlan = LauncherVersionSwapper.planSwitch(target.loader(), target.loaderVersion(), target.mcVersion(), syncVersions, loaderType, Environment.current().mcVersion(),
-				LauncherVersionSwapper.detect(storage.gameDirectory()), versionKnown);
+		BiPredicate<String, String> versionKnown = (uid, version) -> owed != null && owed.vouchesFor(uid, version)
+				|| launcherVersionKnown.test(uid, version);
+		LauncherVersionSwapper.SwitchPlan switchPlan = LauncherVersionSwapper.planSwitch(
+				target.loader(), target.loaderVersion(), target.mcVersion(), syncVersions, loaderType,
+				Environment.current().mcVersion(), LauncherVersionSwapper.detect(storage.gameDirectory()),
+				versionKnown);
 		if (switchPlan.refused()) throw new IOException(switchPlan.refusedReason());
 		if (!switchPlan.required()) return plan;
 		if (switchPlan.manual()) return plan.withRestartReason(UpdatePlan.RestartReason.MANUAL_VERSION_SWITCH);
@@ -154,12 +201,14 @@ final class ApplyPlan {
 	 * commit will require: anything else refuses the plan before a single byte moves.
 	 */
 	void requireFileSlots(UpdatePlan plan) throws IOException {
-		FileTrees.Confinement confinement = FileTrees.Confinement.under(storage.gameDirectory(), FileTrees.RootTrust.PLAYER_CONFIGURED, storage.playerRedirects());
+		FileTrees.Confinement confinement = FileTrees.Confinement
+				.under(storage.gameDirectory(), FileTrees.RootTrust.PLAYER_CONFIGURED, storage.playerRedirects());
 		for (UpdatePlan.FileEdit file : plan.files()) {
 			if (file.root() != UpdatePlan.Root.GAME_DIR) continue;
 			Path path = confinement.resolve(file.relativePath(), "Pack path");
 			if (Files.exists(path, LinkOption.NOFOLLOW_LINKS) && !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
-				throw new IOException("Pack path is taken by a directory or another non-file, move it away to sync: " + path);
+				throw new IOException(
+						"Pack path is taken by a directory or another non-file, move it away to sync: " + path);
 		}
 	}
 
@@ -171,29 +220,42 @@ final class ApplyPlan {
 		for (UpdatePlan.FileEdit operation : plan.files()) {
 			if (!operation.hasWork() || operation.landed() || operation.after() == null) continue;
 			Path storeFile = storage.objectFile(operation.expectedHash());
-			if (FileIntegrity.matchesNamed(storeFile, operation.expectedSize(), operation.expectedHash(), cache)) continue;
-			if (operation.root() == UpdatePlan.Root.OVERLAY) throw new IOException("Required editable overlay object is unavailable: " + operation.expectedHash());
+			if (FileIntegrity.matchesNamed(storeFile, operation.expectedSize(), operation.expectedHash(), cache))
+				continue;
+			if (operation.root() == UpdatePlan.Root.OVERLAY)
+				throw new IOException("Required editable overlay object is unavailable: " + operation.expectedHash());
 			if (itemsByHash == null)
 				itemsByHash = targetManifest.list.stream()
-						.collect(Collectors.toMap(item -> item.sha1.toLowerCase(Locale.ROOT), item -> item, (first, second) -> first));
+						.collect(
+								Collectors.toMap(
+										item -> item.sha1.toLowerCase(Locale.ROOT), item -> item,
+										(first, second) -> first));
 			var item = itemsByHash.get(operation.expectedHash().toLowerCase(Locale.ROOT));
 			if (item == null) throw new IOException("Planned CAS object is unavailable: " + operation.expectedHash());
-			List<Path> candidates = new ArrayList<>(List.of(storage.activePath(item.file), storage.gamePath(item.file)));
+			List<Path> candidates = new ArrayList<>(
+					List.of(storage.activePath(item.file), storage.gamePath(item.file)));
 			UpdateTransaction transaction = pending.pending();
 			if (transaction != null && transaction.plan().files() != null) {
 				String relative = LogicalPath.normalize(item.file);
 				for (UpdatePlan.FileEdit projected : transaction.plan().files())
-					if (projected != null && projected.root() == UpdatePlan.Root.PROJECTION && projected.after() != null && HashUtils.isSha1(projected.expectedHash())
+					if (projected != null && projected.root() == UpdatePlan.Root.PROJECTION && projected.after() != null
+							&& HashUtils.isSha1(projected.expectedHash())
 							&& relative.equals(LogicalPath.normalize(projected.relativePath())))
 						candidates.add(storage.objectFile(projected.expectedHash()));
 			}
-			if (ClientObjectStore.acquireVerified(storeFile, operation.expectedHash(), operation.expectedSize(), candidates, cache, ClientObjectStore.CorruptObjectPolicy.KEEP).missing())
-				throw new IOException("Required object is absent from CAS and verified live locations: " + operation.expectedHash());
+			if (ClientObjectStore
+					.acquireVerified(
+							storeFile, operation.expectedHash(), operation.expectedSize(), candidates, cache,
+							ClientObjectStore.CorruptObjectPolicy.KEEP)
+					.missing())
+				throw new IOException(
+						"Required object is absent from CAS and verified live locations: " + operation.expectedHash());
 		}
 	}
 
 	UpdateCommit.Built transaction(PreparedPlan update, SelectedModpackTarget target, String stateKind) {
-		UpdateTransaction transaction = UpdateTransaction.create(update.plan(), target, update.overlayDigest(), update.plannedAgainst());
+		UpdateTransaction transaction = UpdateTransaction
+				.create(update.plan(), target, update.overlayDigest(), update.plannedAgainst());
 		transaction.stateKind = stateKind == null ? "" : stateKind;
 		return new UpdateCommit.Built(transaction, target);
 	}
@@ -204,8 +266,12 @@ final class ApplyPlan {
 		ModFileCache modCache = storage.identity().mods;
 		for (UpdatePlan.FileEdit op : update.operations()) {
 			if (op.root() != UpdatePlan.Root.GAME_DIR || !ModpackPathPolicy.isModPath(op.relativePath())) continue;
-			if (op.operation() == UpdatePlan.OperationType.INSTALL_OBJECT && hasEarlyService(storage.objectFile(op.expectedHash()), op.expectedHash(), cache, modCache)) return true;
-			if (op.expectedExistingHash() != null && hasEarlyService(storage.gamePath(op.relativePath()), op.expectedExistingHash(), cache, modCache)) return true;
+			if (op.operation() == UpdatePlan.OperationType.INSTALL_OBJECT
+					&& hasEarlyService(storage.objectFile(op.expectedHash()), op.expectedHash(), cache, modCache))
+				return true;
+			if (op.expectedExistingHash() != null
+					&& hasEarlyService(storage.gamePath(op.relativePath()), op.expectedExistingHash(), cache, modCache))
+				return true;
 		}
 		return false;
 	}
@@ -221,7 +287,9 @@ final class ApplyPlan {
 		}
 	}
 
-	private static GroupSelection removalSelection(ModpackJsons.ModpackContentFields installed, SelectionIntent intent) {
+	private static GroupSelection removalSelection(
+			ModpackJsons.ModpackContentFields installed,
+			SelectionIntent intent) {
 		if (intent == null) return null;
 		Set<String> selected = installed.selectedGroups == null ? Set.of() : installed.selectedGroups;
 		Set<String> stale = new TreeSet<>(intent.enabled());
@@ -230,7 +298,12 @@ final class ApplyPlan {
 	}
 
 	static UpdateTransaction transactionOf(Removal preparation, boolean removal, String overlayDigest) {
-		if (removal) return UpdateTransaction.createRemoval(preparation.plan(), ClientPlatform.current(), preparation.expectedPriorIntent(), overlayDigest, preparation.plannedAgainst());
-		return UpdateTransaction.createDeactivation(preparation.plan(), ClientPlatform.current(), preparation.expectedPriorIntent(), overlayDigest, preparation.plannedAgainst());
+		if (removal)
+			return UpdateTransaction.createRemoval(
+					preparation.plan(), ClientPlatform.current(), preparation.expectedPriorIntent(), overlayDigest,
+					preparation.plannedAgainst());
+		return UpdateTransaction.createDeactivation(
+				preparation.plan(), ClientPlatform.current(), preparation.expectedPriorIntent(), overlayDigest,
+				preparation.plannedAgainst());
 	}
 }

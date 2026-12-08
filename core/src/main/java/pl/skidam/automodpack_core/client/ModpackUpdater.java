@@ -16,24 +16,43 @@ import pl.skidam.automodpack_core.update.ClientStorage;
  */
 public class ModpackUpdater extends PackSession {
 
-	public ModpackUpdater(ClientStorage storage, ModpackLoaderService modpackLoader, SelectedModpackTarget target, Source source) {
-		super(storage, modpackLoader, target, source.connection(), source.transport(), source.storedModpackId(), source.storedMayAskUser());
+	public ModpackUpdater(ClientStorage storage, ModpackLoaderService modpackLoader, SelectedModpackTarget target,
+			Source source) {
+		super(storage, modpackLoader, target, source.connection(), source.transport(), source.storedModpackId(),
+				source.storedMayAskUser());
 	}
 
-	public static void switchInstalled(ClientStorage storage, PackDocument record, SelectionIntent expectedSelection, SelectionIntent targetSelection, String modpackName, Runnable released,
+	public static void switchInstalled(
+			ClientStorage storage,
+			PackDocument record,
+			SelectionIntent expectedSelection,
+			SelectionIntent targetSelection,
+			String modpackName,
+			Runnable released,
 			ModpackLoaderService modpackLoader) {
-		background(() -> SelectedModpackTarget.prepare(record, expectedSelection, targetSelection, ClientPlatform.effective(targetSelection)), storage, modpackLoader,
-				new Source(null, null, record.manifest().modpackId(), true), updater -> updater.select(updater.apply::planSwitch, modpackName, released, false), released);
+		background(
+				() -> SelectedModpackTarget
+						.prepare(record, expectedSelection, targetSelection, ClientPlatform.effective(targetSelection)),
+				storage, modpackLoader, new Source(null, null, record.manifest().modpackId(), true),
+				updater -> updater.select(updater.apply::planSwitch, modpackName, released, false), released);
 	}
 
-	public static void rollbackInstalled(ClientStorage storage, String modpackId, JournalEntry entry, String modpackName, Runnable released, ModpackLoaderService modpackLoader) {
+	public static void rollbackInstalled(
+			ClientStorage storage,
+			String modpackId,
+			JournalEntry entry,
+			String modpackName,
+			Runnable released,
+			ModpackLoaderService modpackLoader) {
 		background(() -> {
 			ClientGenerationStore generations = new ClientGenerationStore(storage);
 			SelectionIntent desired = storage.selections().get(modpackId).orElse(null);
 			SelectionIntent targetSelection = desired == null ? SelectionIntent.DEFAULTS : desired;
-			return SelectedModpackTarget.prepare(generations.document(modpackId, entry), generations.appliedSelection(modpackId).orElse(null), targetSelection,
-					ClientPlatform.effective(targetSelection));
-		}, storage, modpackLoader, Source.offline(), updater -> updater.select(updater.apply::planRollback, modpackName, released, true), released);
+			return SelectedModpackTarget.prepare(
+					generations.document(modpackId, entry), generations.appliedSelection(modpackId).orElse(null),
+					targetSelection, ClientPlatform.effective(targetSelection));
+		}, storage, modpackLoader, Source.offline(),
+				updater -> updater.select(updater.apply::planRollback, modpackName, released, true), released);
 	}
 
 	private interface TargetSource {
@@ -45,7 +64,13 @@ public class ModpackUpdater extends PackSession {
 		void run(ModpackUpdater updater) throws Exception;
 	}
 
-	private static void background(TargetSource target, ClientStorage storage, ModpackLoaderService modpackLoader, Source source, Flow flow, Runnable released) {
+	private static void background(
+			TargetSource target,
+			ClientStorage storage,
+			ModpackLoaderService modpackLoader,
+			Source source,
+			Flow flow,
+			Runnable released) {
 		executor().execute(() -> {
 			ModpackUpdater updater = null;
 			try {

@@ -37,20 +37,28 @@ class FetchManagerRefetchTest {
 		try (PlatformCache cache = new PlatformCache(directory)) {
 			FetchManager manager = new FetchManager(List.of(), cache, counting);
 			manager.markDeadPlatformLink(SHA1, MURMUR, "mods");
-			assertEquals(List.of(), manager.awaitMetadataRefetch(SHA1), "a manager with no entries has nothing to refetch");
+			assertEquals(
+					List.of(), manager.awaitMetadataRefetch(SHA1), "a manager with no entries has nothing to refetch");
 			assertEquals(0, lookups.get(), "an untracked sha1 must not be sent to either platform");
 		}
 	}
 
 	@Test
 	void aPlatformAnswerInAnotherHashCaseStillReachesItsEntry(@TempDir Path directory) throws Exception {
-		ModrinthAPI answer = new ModrinthAPI("aaaa1111", "http://cdn.example/a.jar", "1.2.3", "a.jar", 123, SHA1.toUpperCase(Locale.ROOT));
-		FetchManager.Lookups lookups = new FetchManager.Lookups(sha1s -> List.of(answer), ids -> Map.of("aaaa1111", "a-mod"), hashes -> List.of());
+		ModrinthAPI answer = new ModrinthAPI(
+				"aaaa1111", "http://cdn.example/a.jar", "1.2.3", "a.jar", 123, SHA1.toUpperCase(Locale.ROOT));
+		FetchManager.Lookups lookups = new FetchManager.Lookups(
+				sha1s -> List.of(answer), ids -> Map.of("aaaa1111", "a-mod"), hashes -> List.of());
 		try (PlatformCache cache = new PlatformCache(directory)) {
-			FetchManager manager = new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache, lookups);
+			FetchManager manager = new FetchManager(
+					List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache, lookups);
 			manager.fetchAsync().join();
-			assertTrue(manager.hasListing(SHA1), "the platform answer must reach the entry it was requested for despite the hash case");
-			assertEquals(List.of(new DownloadSource("http://cdn.example/a.jar", DownloadSource.Provider.MODRINTH)), manager.sourcesFor(SHA1));
+			assertTrue(
+					manager.hasListing(SHA1),
+					"the platform answer must reach the entry it was requested for despite the hash case");
+			assertEquals(
+					List.of(new DownloadSource("http://cdn.example/a.jar", DownloadSource.Provider.MODRINTH)),
+					manager.sourcesFor(SHA1));
 		}
 	}
 
@@ -66,7 +74,8 @@ class FetchManagerRefetchTest {
 			return List.of();
 		});
 		try (PlatformCache cache = new PlatformCache(directory)) {
-			FetchManager manager = new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache, lookups);
+			FetchManager manager = new FetchManager(
+					List.of(new FetchManager.FetchData("mods/a.jar", SHA1, MURMUR, "mod")), cache, lookups);
 			manager.markDeadPlatformLink(SHA1, MURMUR, "mods");
 			manager.awaitMetadataRefetch(SHA1);
 			assertTrue(overlapped.get(), "the Modrinth and CurseForge refetches must run in parallel");
@@ -90,15 +99,20 @@ class FetchManagerRefetchTest {
 			return List.of();
 		}, ids -> ids.contains("proj-a") ? Map.of("proj-a", "a-mod") : Map.of(), hashes -> List.of());
 		try (PlatformCache cache = new PlatformCache(directory)) {
-			FetchManager manager = new FetchManager(List.of(new FetchManager.FetchData("mods/a.jar", shaA, "", "mod"), new FetchManager.FetchData("mods/b.jar", shaB, "", "mod")), cache,
-					lookupsByHash);
+			FetchManager manager = new FetchManager(
+					List.of(
+							new FetchManager.FetchData("mods/a.jar", shaA, "", "mod"),
+							new FetchManager.FetchData("mods/b.jar", shaB, "", "mod")),
+					cache, lookupsByHash);
 
 			manager.markDeadPlatformLink(shaA, "", "mods");
-			CompletableFuture<List<DownloadSource>> firstBatch = CompletableFuture.supplyAsync(() -> manager.awaitMetadataRefetch(shaA));
+			CompletableFuture<List<DownloadSource>> firstBatch = CompletableFuture
+					.supplyAsync(() -> manager.awaitMetadataRefetch(shaA));
 			assertTrue(firstLookupEntered.await(5, TimeUnit.SECONDS), "the first batch must reach its platform lookup");
 
 			manager.markDeadPlatformLink(shaB, "", "mods");
-			CompletableFuture<List<DownloadSource>> secondBatch = CompletableFuture.supplyAsync(() -> manager.awaitMetadataRefetch(shaB));
+			CompletableFuture<List<DownloadSource>> secondBatch = CompletableFuture
+					.supplyAsync(() -> manager.awaitMetadataRefetch(shaB));
 			secondBatch.get(5, TimeUnit.SECONDS);
 
 			// This waiter arrives after the second batch replaced the first in a single-batch tracker, but the first
@@ -109,12 +123,17 @@ class FetchManagerRefetchTest {
 				return manager.awaitMetadataRefetch(shaA);
 			});
 			assertTrue(lateWaiterStarted.await(5, TimeUnit.SECONDS), "the late first-batch waiter must start");
-			assertThrows(TimeoutException.class, () -> lateFirstWaiter.get(200, TimeUnit.MILLISECONDS), "the late waiter must still wait for its own batch");
+			assertThrows(
+					TimeoutException.class, () -> lateFirstWaiter.get(200, TimeUnit.MILLISECONDS),
+					"the late waiter must still wait for its own batch");
 			releaseFirstLookup.countDown();
 
-			List<DownloadSource> expected = List.of(new DownloadSource("http://cdn.example/a.jar", DownloadSource.Provider.MODRINTH));
+			List<DownloadSource> expected = List
+					.of(new DownloadSource("http://cdn.example/a.jar", DownloadSource.Provider.MODRINTH));
 			assertEquals(expected, firstBatch.get(5, TimeUnit.SECONDS));
-			assertEquals(expected, lateFirstWaiter.get(5, TimeUnit.SECONDS), "the late waiter must receive the first batch's sources");
+			assertEquals(
+					expected, lateFirstWaiter.get(5, TimeUnit.SECONDS),
+					"the late waiter must receive the first batch's sources");
 		} finally {
 			releaseFirstLookup.countDown();
 		}

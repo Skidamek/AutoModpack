@@ -64,22 +64,33 @@ public final class ProjectionOwnership {
 		String modpackId = identity.activeModpackId();
 		if (modpackId.isEmpty()) return clearActivePointer(current);
 		if (!generations.hasLocalState(modpackId)) {
-			LOGGER.info("Timeline restore names {} but this client no longer claims it; clearing the active pointer", modpackId);
+			LOGGER.info(
+					"Timeline restore names {} but this client no longer claims it; clearing the active pointer",
+					modpackId);
 			return clearActivePointer(current);
 		}
 		PackDocument document = snapshotDocument(modpackId, identity.contentToken());
 		if (document == null) {
-			LOGGER.warn("Timeline restore cannot rebuild the {} generation {}; clearing the active pointer so it cannot describe another tree", modpackId, identity.contentToken());
+			LOGGER.warn(
+					"Timeline restore cannot rebuild the {} generation {}; clearing the active pointer so it cannot describe another tree",
+					modpackId, identity.contentToken());
 			return clearActivePointer(current);
 		}
 		SelectionIntent applied = appliedSelection(identity, modpackId);
-		if (current != null && modpackId.equals(current.modpackId) && document.contentToken().equals(current.contentToken) && current.detached
-				&& current.selection != null && current.selection.toIntent().equals(applied))
+		if (current != null && modpackId.equals(current.modpackId)
+				&& document.contentToken().equals(current.contentToken) && current.detached && current.selection != null
+				&& current.selection.toIntent().equals(applied))
 			return false;
 		unprotectProjection();
-		InstanceTree.TrackedFile bundle = target.file(UpdatePlan.Root.GAME_DIR, "", ModpackPathPolicy.generatedBundlePath());
-		storage.writeActiveState(new ActivePointer(document, applied, bundle == null ? null : new UpdatePlan.NestedCopy(ModpackPathPolicy.generatedBundlePath(), bundle.sha1(), bundle.size()),
-				ActivePointer.Detachment.DETACHED));
+		InstanceTree.TrackedFile bundle = target
+				.file(UpdatePlan.Root.GAME_DIR, "", ModpackPathPolicy.generatedBundlePath());
+		storage.writeActiveState(
+				new ActivePointer(
+						document, applied,
+						bundle == null ? null
+								: new UpdatePlan.NestedCopy(
+										ModpackPathPolicy.generatedBundlePath(), bundle.sha1(), bundle.size()),
+						ActivePointer.Detachment.DETACHED));
 		return true;
 	}
 
@@ -95,7 +106,9 @@ public final class ProjectionOwnership {
 			if (!contentToken.isEmpty()) {
 				for (JournalEntry entry : mirror.journalEntries(modpackId))
 					if (entry.contentToken().equals(contentToken)) return generations.document(modpackId, entry);
-				LOGGER.info("Timeline snapshot generation {} of {} is no longer in the mirror; pointing at the newest generation", contentToken, modpackId);
+				LOGGER.info(
+						"Timeline snapshot generation {} of {} is no longer in the mirror; pointing at the newest generation",
+						contentToken, modpackId);
 			}
 			return generations.newestDocument(modpackId);
 		} catch (FileSystemException e) {
@@ -124,7 +137,10 @@ public final class ProjectionOwnership {
 		boolean wasDetached = storage.isDetached(modpackId);
 		unprotectProjection();
 		storage.setDetached(modpackId, true);
-		if (!wasDetached) LOGGER.info("Modpack {} is detached: every file stays as it is and server updates stop until you resume syncing", modpackId);
+		if (!wasDetached)
+			LOGGER.info(
+					"Modpack {} is detached: every file stays as it is and server updates stop until you resume syncing",
+					modpackId);
 	}
 
 	/**
@@ -139,7 +155,8 @@ public final class ProjectionOwnership {
 		Path activeDirectory = storage.activeDirectory();
 		if (!Files.isDirectory(activeDirectory, LinkOption.NOFOLLOW_LINKS)) return;
 		if (FileTrees.isRedirectingLink(activeDirectory)) {
-			LOGGER.warn("Leaving the active projection as it is: the managed root is a symbolic link: {}", activeDirectory);
+			LOGGER.warn(
+					"Leaving the active projection as it is: the managed root is a symbolic link: {}", activeDirectory);
 			return;
 		}
 		if (active.detached) unprotectProjection();
@@ -163,7 +180,8 @@ public final class ProjectionOwnership {
 			public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) {
 				// A junction is a directory to Java but opens its target; skipping it keeps every external file out
 				// of the detach, which only ever speaks for files this projection actually owns.
-				if (!directory.equals(active) && FileTrees.isRedirectingLink(directory)) return FileVisitResult.SKIP_SUBTREE;
+				if (!directory.equals(active) && FileTrees.isRedirectingLink(directory))
+					return FileVisitResult.SKIP_SUBTREE;
 				return FileVisitResult.CONTINUE;
 			}
 
@@ -198,7 +216,8 @@ public final class ProjectionOwnership {
 				// A sealed file cannot be rewritten in place, so the immutable tripwire answers it from one stat; an
 				// unsealed copy is the player's until this pass re-links it, so it needs the one that also proves a
 				// same-tick rewrite before its bytes are allowed to become an object's.
-				String hash = ImmutableFiles.isProtected(file) ? cache.getOrComputeHashImmutable(file) : cache.getOrComputeHashEditable(file);
+				String hash = ImmutableFiles.isProtected(file) ? cache.getOrComputeHashImmutable(file)
+						: cache.getOrComputeHashEditable(file);
 				Path object = HashUtils.isSha1(hash) ? storage.objectFile(HashUtils.normalizeSha1(hash)) : null;
 				if (object == null || !Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS)) continue;
 				if (FileIntegrity.sameInode(file, object)) {
@@ -217,9 +236,13 @@ public final class ProjectionOwnership {
 				LOGGER.warn("Cannot re-seal {}: it stays the file it is until the next sync", file, e);
 			}
 		}
-		if (relinked > 0) LOGGER.info("Re-linked {} projection files to the shared store after the pack was attached again", relinked);
+		if (relinked > 0)
+			LOGGER.info(
+					"Re-linked {} projection files to the shared store after the pack was attached again", relinked);
 		if (keptCopies > 0)
-			LOGGER.warn("{} projection files stay verified copies: the store and the projection cannot share a hard link ({})", keptCopies, firstLinkFailure);
+			LOGGER.warn(
+					"{} projection files stay verified copies: the store and the projection cannot share a hard link ({})",
+					keptCopies, firstLinkFailure);
 	}
 
 	/** The regular files of the active projection, with every unreadable entry named rather than skipped silently. */
@@ -228,7 +251,8 @@ public final class ProjectionOwnership {
 		Files.walkFileTree(active, new SimpleFileVisitor<>() {
 			@Override
 			public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) {
-				if (!directory.equals(active) && FileTrees.isRedirectingLink(directory)) return FileVisitResult.SKIP_SUBTREE;
+				if (!directory.equals(active) && FileTrees.isRedirectingLink(directory))
+					return FileVisitResult.SKIP_SUBTREE;
 				return FileVisitResult.CONTINUE;
 			}
 
@@ -254,7 +278,8 @@ public final class ProjectionOwnership {
 			Files.deleteIfExists(temporary);
 			Files.createLink(temporary, object);
 		} catch (IOException | UnsupportedOperationException unsupported) {
-			return unsupported instanceof IOException failure ? failure : new IOException("This filesystem cannot create hard links", unsupported);
+			return unsupported instanceof IOException failure ? failure
+					: new IOException("This filesystem cannot create hard links", unsupported);
 		}
 		try {
 			DurableFiles.replace(temporary, file);
@@ -277,7 +302,12 @@ public final class ProjectionOwnership {
 		hash = HashUtils.normalizeSha1(hash);
 		Path object = storage.objectFile(hash);
 		if (!Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS) || !FileIntegrity.sameInode(file, object)) return;
-		VerifiedFileTransfer.publish(VerifiedFileTransfer.Request.of(object, file, Files.size(file), hash, VerifiedFileTransfer.How.COPY,
-				VerifiedFileTransfer.Collision.ALWAYS_REPLACE, VerifiedFileTransfer.Protection.MUTABLE).cache(cache).objectPath(storage::objectFile));
+		VerifiedFileTransfer.publish(
+				VerifiedFileTransfer.Request
+						.of(
+								object, file, Files.size(file), hash, VerifiedFileTransfer.How.COPY,
+								VerifiedFileTransfer.Collision.ALWAYS_REPLACE, VerifiedFileTransfer.Protection.MUTABLE)
+						.cache(cache)
+						.objectPath(storage::objectFile));
 	}
 }

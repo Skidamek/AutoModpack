@@ -35,13 +35,21 @@ public final class BoundedFanOut {
 	 * {@link InterruptedIOException} with its interrupt flag restored. A worker that keeps writing past that bound fails
 	 * the wait instead of hanging the caller forever.
 	 */
-	public static <I, O, E extends Exception> List<O> map(String threadName, int workers, List<I> inputs, Task<I, O, E> task) throws E, InterruptedIOException {
+	public static <I, O, E extends Exception> List<O> map(
+			String threadName,
+			int workers,
+			List<I> inputs,
+			Task<I, O, E> task) throws E, InterruptedIOException {
 		return map(threadName, workers, inputs, task, DEFAULT_DRAIN_TIMEOUT_NANOS);
 	}
 
 	/** Same contract with an explicit drain bound, so a test can exercise the timeout without mutating process-wide state. */
-	static <I, O, E extends Exception> List<O> map(String threadName, int workers, List<I> inputs, Task<I, O, E> task, long drainTimeoutNanos)
-			throws E, InterruptedIOException {
+	static <I, O, E extends Exception> List<O> map(
+			String threadName,
+			int workers,
+			List<I> inputs,
+			Task<I, O, E> task,
+			long drainTimeoutNanos) throws E, InterruptedIOException {
 		int threads = Math.min(workers, inputs.size());
 		List<O> results = new ArrayList<>(inputs.size());
 		if (threads < 2) {
@@ -87,7 +95,8 @@ public final class BoundedFanOut {
 			} finally {
 				Thread.currentThread().interrupt();
 			}
-			InterruptedIOException interrupted = new InterruptedIOException("Interrupted while waiting for " + threadName);
+			InterruptedIOException interrupted = new InterruptedIOException(
+					"Interrupted while waiting for " + threadName);
 			interrupted.initCause(e);
 			throw interrupted;
 		} finally {
@@ -95,7 +104,11 @@ public final class BoundedFanOut {
 		}
 	}
 
-	private static void awaitTermination(ExecutorService pool, String threadName, InterruptedException interrupt, long timeoutNanos) throws InterruptedIOException {
+	private static void awaitTermination(
+			ExecutorService pool,
+			String threadName,
+			InterruptedException interrupt,
+			long timeoutNanos) throws InterruptedIOException {
 		long deadline = System.nanoTime() + timeoutNanos;
 		while (true) {
 			try {
@@ -106,8 +119,12 @@ public final class BoundedFanOut {
 			}
 			if (System.nanoTime() >= deadline) {
 				long timeoutMillis = TimeUnit.NANOSECONDS.toMillis(timeoutNanos);
-				LOGGER.error("The {} pool still has running workers {} ms after its caller was interrupted; a blocked write is not being hidden", threadName, timeoutMillis);
-				InterruptedIOException timedOut = new InterruptedIOException("Interrupted while waiting for " + threadName + " and its workers did not finish within " + timeoutMillis + " ms");
+				LOGGER.error(
+						"The {} pool still has running workers {} ms after its caller was interrupted; a blocked write is not being hidden",
+						threadName, timeoutMillis);
+				InterruptedIOException timedOut = new InterruptedIOException(
+						"Interrupted while waiting for " + threadName + " and its workers did not finish within "
+								+ timeoutMillis + " ms");
 				timedOut.initCause(interrupt);
 				throw timedOut;
 			}

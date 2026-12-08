@@ -31,17 +31,21 @@ public class SelectionJsons {
 
 		public static SelectionFields from(SelectionIntent intent) {
 			if (intent == null) return null;
-			return new SelectionFields(new ArrayList<>(intent.enabled()), new ArrayList<>(intent.disabled()),
+			return new SelectionFields(
+					new ArrayList<>(intent.enabled()), new ArrayList<>(intent.disabled()),
 					intent.platform() == null ? null : intent.platform().id());
 		}
 
 		public SelectionIntent toIntent() {
 			ClientPlatform parsed = platform == null || platform.isBlank() ? null : ClientPlatform.parse(platform);
-			return new SelectionIntent(enabled == null ? List.of() : enabled, disabled == null ? List.of() : disabled, parsed);
+			return new SelectionIntent(
+					enabled == null ? List.of() : enabled, disabled == null ? List.of() : disabled, parsed);
 		}
 
 		public SelectionFields copy() {
-			return new SelectionFields(enabled == null ? null : new ArrayList<>(enabled), disabled == null ? null : new ArrayList<>(disabled), platform);
+			return new SelectionFields(
+					enabled == null ? null : new ArrayList<>(enabled),
+					disabled == null ? null : new ArrayList<>(disabled), platform);
 		}
 	}
 }

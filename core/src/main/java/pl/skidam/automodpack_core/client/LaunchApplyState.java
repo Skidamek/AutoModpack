@@ -29,7 +29,9 @@ public final class LaunchApplyState {
 		try {
 			return ConnectionStore.read(storage, modpackId).allowUnverifiedLaunchWrites == Boolean.TRUE;
 		} catch (IOException e) {
-			LOGGER.warn("The launch-consent record of {} is unreadable; unverified jars stay refused for launch applies", modpackId, e);
+			LOGGER.warn(
+					"The launch-consent record of {} is unreadable; unverified jars stay refused for launch applies",
+					modpackId, e);
 			return false;
 		}
 	}
@@ -38,7 +40,9 @@ public final class LaunchApplyState {
 	public static void setAllowsUnverifiedLaunchWrites(ClientStorage storage, String modpackId, boolean allowed) {
 		try {
 			ModpackId.requireValid(modpackId);
-			ConnectionStore.update(storage, modpackId, fields -> fields.allowUnverifiedLaunchWrites = allowed ? Boolean.TRUE : Boolean.FALSE);
+			ConnectionStore.update(
+					storage, modpackId,
+					fields -> fields.allowUnverifiedLaunchWrites = allowed ? Boolean.TRUE : Boolean.FALSE);
 		} catch (IOException | RuntimeException e) {
 			LOGGER.warn("The launch-consent record of {} could not be saved", modpackId, e);
 		}
@@ -96,7 +100,12 @@ public final class LaunchApplyState {
 			for (Path path : stream.sorted().toList()) {
 				if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue;
 				var attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-				sb.append(path.getFileName()).append('\0').append(attrs.size()).append('\0').append(attrs.lastModifiedTime().toMillis()).append('\n');
+				sb.append(path.getFileName())
+						.append('\0')
+						.append(attrs.size())
+						.append('\0')
+						.append(attrs.lastModifiedTime().toMillis())
+						.append('\n');
 			}
 		}
 		return HashUtils.sha1(sb.toString());

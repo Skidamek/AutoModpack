@@ -30,7 +30,8 @@ public class ImplMount {
 
 	/** {@code ModCandidateImpl.createPlain} is package-private, so this reaches it reflectively. */
 	private static ModCandidateImpl createPlain(Path implJar) throws Exception {
-		Method createPlain = ModCandidateImpl.class.getDeclaredMethod("createPlain", List.class, LoaderModMetadata.class, boolean.class, Collection.class);
+		Method createPlain = ModCandidateImpl.class
+				.getDeclaredMethod("createPlain", List.class, LoaderModMetadata.class, boolean.class, Collection.class);
 		createPlain.setAccessible(true);
 		return (ModCandidateImpl) createPlain.invoke(null, List.of(implJar), parseMetadata(implJar), false, List.of());
 	}
@@ -40,8 +41,10 @@ public class ImplMount {
 			ZipEntry entry = zip.getEntry("fabric.mod.json");
 			if (entry == null) throw new IllegalStateException(implJar + " carries no fabric.mod.json");
 			try (InputStream input = zip.getInputStream(entry)) {
-				return ModMetadataParser.parseMetadata(input, implJar.toString(), List.of(), new VersionOverrides(),
-						new DependencyOverrides(FabricLoaderImpl.INSTANCE.getConfigDir()), FabricLoaderImpl.INSTANCE.isDevelopmentEnvironment());
+				return ModMetadataParser.parseMetadata(
+						input, implJar.toString(), List.of(), new VersionOverrides(),
+						new DependencyOverrides(FabricLoaderImpl.INSTANCE.getConfigDir()),
+						FabricLoaderImpl.INSTANCE.isDevelopmentEnvironment());
 			}
 		}
 	}

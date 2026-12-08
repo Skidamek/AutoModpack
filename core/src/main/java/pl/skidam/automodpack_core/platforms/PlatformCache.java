@@ -32,7 +32,8 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 			String normalizedHash = sha1.toLowerCase(Locale.ROOT);
 			synchronized (lock(normalizedHash)) {
 				Record record = sanitize(readRecord(normalizedHash));
-				if (record != null && (record.modrinth() != null || record.curseforge() != null)) records.put(normalizedHash, record);
+				if (record != null && (record.modrinth() != null || record.curseforge() != null))
+					records.put(normalizedHash, record);
 			}
 		}
 		return records;
@@ -43,7 +44,9 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 		String normalizedHash = sha1.toLowerCase(Locale.ROOT);
 		synchronized (lock(normalizedHash)) {
 			Record record = readOrCreateRecord(normalizedHash);
-			String page = mainPageUrl != null ? mainPageUrl : record.modrinth == null ? null : record.modrinth.mainPageUrl;
+			String page = mainPageUrl != null ? mainPageUrl
+					: record.modrinth == null ? null
+					: record.modrinth.mainPageUrl;
 			record.modrinth = new ModrinthEntry(info, page);
 			record.modrinthChecked = true;
 			writeRecord(normalizedHash, record);
@@ -99,7 +102,9 @@ public class PlatformCache extends BinaryRecordCache<PlatformCache.Record> {
 
 	/** An unlisted CurseForge project has no usable public page: only the page goes, the rest of the entry stays. */
 	private Record sanitize(Record record) {
-		if (record != null && record.curseforge != null && CurseForgeAPI.isPlaceholderProjectPage(record.curseforge.projectPageUrl)) record.curseforge.projectPageUrl = null;
+		if (record != null && record.curseforge != null
+				&& CurseForgeAPI.isPlaceholderProjectPage(record.curseforge.projectPageUrl))
+			record.curseforge.projectPageUrl = null;
 		return record;
 	}
 

@@ -29,7 +29,9 @@ public final class LoaderServices {
 	/** The loader's runtime modpack loader; reading it before the platform installs it is a bug. */
 	public static ModpackLoaderService modpackLoader() {
 		ModpackLoaderService loader = modpackLoader;
-		if (loader == null) throw new IllegalStateException("The modpack loader is not installed yet: the platform side must install it during prelaunch");
+		if (loader == null)
+			throw new IllegalStateException(
+					"The modpack loader is not installed yet: the platform side must install it during prelaunch");
 		return loader;
 	}
 
@@ -45,7 +47,8 @@ public final class LoaderServices {
 
 	/** Publishes this launch's plan. The projection loads once per launch, so a second publish is a bug and crashes. */
 	public static synchronized void publishLoadPlan(LoadPlan plan) {
-		if (loadPlan != null) throw new IllegalStateException("The modpack load plan was already published for this launch");
+		if (loadPlan != null)
+			throw new IllegalStateException("The modpack load plan was already published for this launch");
 		loadPlan = Objects.requireNonNull(plan, "plan");
 	}
 

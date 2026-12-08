@@ -76,7 +76,8 @@ public final class NestedConflicts {
 			this.mod = mod;
 			this.parent = parent;
 			this.chain = parent == null ? List.of() : levels(mod.path());
-			this.entryName = chain.isEmpty() ? logicalPath : logicalPath + "/" + LogicalPath.normalize(String.join("/", chain));
+			this.entryName = chain.isEmpty() ? logicalPath
+					: logicalPath + "/" + LogicalPath.normalize(String.join("/", chain));
 		}
 
 		/** Splits a nested mod's virtual chain into one raw zip entry path per nesting level: every level ends at a jar. */
@@ -110,9 +111,16 @@ public final class NestedConflicts {
 	 * dependency - it would satisfy the scan, get retired, and resurrect the crash one launch later - so
 	 * {@code previouslyCopiedPaths} are skipped when the provision set is collected.
 	 */
-	public static List<Candidate> detect(List<PackRoot> packRoots, List<StandardRoot> standardRoots, Set<String> packRootIds, Set<String> previouslyCopiedPaths, Set<String> forceCopyPaths) {
+	public static List<Candidate> detect(
+			List<PackRoot> packRoots,
+			List<StandardRoot> standardRoots,
+			Set<String> packRootIds,
+			Set<String> previouslyCopiedPaths,
+			Set<String> forceCopyPaths) {
 		// The managed bundle is never scanned as a standard root: its stale nests would phantom-collide a fresh selection against the bundle itself one generation past their last dependent.
-		standardRoots = standardRoots.stream().filter(root -> !ModpackPathPolicy.isGeneratedBundlePath(root.logicalPath())).toList();
+		standardRoots = standardRoots.stream()
+				.filter(root -> !ModpackPathPolicy.isGeneratedBundlePath(root.logicalPath()))
+				.toList();
 		List<Node> roots = new ArrayList<>();
 		for (PackRoot packRoot : packRoots) {
 			if (packRoot.tree().path() == null) continue;
@@ -124,13 +132,17 @@ public final class NestedConflicts {
 		for (String id : packRootIds) coveredIds.add(id.toLowerCase(Locale.ROOT));
 		Set<String> forceCopy = new HashSet<>();
 		for (String path : forceCopyPaths) forceCopy.add(path.toLowerCase(Locale.ROOT));
-		Emission emission = new Emission(roots, nested, coveredIds, providedByStandards(standardRoots, previouslyCopiedPaths), providedByForceCopy(roots, forceCopy));
+		Emission emission = new Emission(
+				roots, nested, coveredIds, providedByStandards(standardRoots, previouslyCopiedPaths),
+				providedByForceCopy(roots, forceCopy));
 		Map<String, Node> winnerById = new HashMap<>();
 		for (Node node : nested) {
 			JarFacts mod = node.mod;
 			if (mod.ids().stream().anyMatch(id -> coveredIds.contains(id.toLowerCase(Locale.ROOT)))) continue;
 			for (String id : mod.ids())
-				winnerById.merge(id.toLowerCase(Locale.ROOT), node, (current, challenger) -> winsJar(challenger, current) ? challenger : current);
+				winnerById.merge(
+						id.toLowerCase(Locale.ROOT), node,
+						(current, challenger) -> winsJar(challenger, current) ? challenger : current);
 		}
 		List<Node> winners = new ArrayList<>(new LinkedHashSet<>(winnerById.values()));
 		winners.sort(Comparator.comparing(node -> node.entryName));
@@ -139,9 +151,11 @@ public final class NestedConflicts {
 			SemanticVersion parsedWinner = SemanticVersion.parseOrNull(winnerMod.version());
 			List<Collider> colliders = new ArrayList<>();
 			for (StandardRoot root : standardRoots)
-				if (root.mod().hash() != null && nestsBeatenVersion(root.mod(), winnerMod, parsedWinner)) colliders.add(new Collider(root.logicalPath(), root.mod().hash()));
+				if (root.mod().hash() != null && nestsBeatenVersion(root.mod(), winnerMod, parsedWinner))
+					colliders.add(new Collider(root.logicalPath(), root.mod().hash()));
 			if (colliders.isEmpty()) continue;
-			if (winnerMod.ids().stream().anyMatch(id -> emission.claimed.contains(id.toLowerCase(Locale.ROOT)))) continue;
+			if (winnerMod.ids().stream().anyMatch(id -> emission.claimed.contains(id.toLowerCase(Locale.ROOT))))
+				continue;
 			emission.emit(winner, colliders);
 			emission.dragDependencies(winner, colliders);
 		}
@@ -154,9 +168,13 @@ public final class NestedConflicts {
 		Node node = new Node(mod, parent, logicalPath);
 		for (String id : mod.ids())
 			if (GeneratedBundle.MOD_ID.equalsIgnoreCase(id))
-				throw new IllegalArgumentException((parent == null ? "Pack root " : "Nested jar ") + node.entryName + " claims the reserved generated-bundle id " + GeneratedBundle.MOD_ID);
+				throw new IllegalArgumentException(
+						(parent == null ? "Pack root " : "Nested jar ") + node.entryName
+								+ " claims the reserved generated-bundle id " + GeneratedBundle.MOD_ID);
 		List<JarFacts> nested = new ArrayList<>(mod.nestedMods());
-		nested.sort(Comparator.comparing(child -> child.path() == null ? "" : LogicalPath.normalize(child.path().toString())));
+		nested.sort(
+				Comparator.comparing(
+						child -> child.path() == null ? "" : LogicalPath.normalize(child.path().toString())));
 		for (JarFacts child : nested) {
 			if (child.path() == null) continue;
 			node.children.add(buildNode(child, node, logicalPath));
@@ -185,7 +203,8 @@ public final class NestedConflicts {
 		private final Set<Node> emitted = new HashSet<>();
 		private final List<Candidate> candidates = new ArrayList<>();
 
-		Emission(List<Node> packRootNodes, List<Node> nested, Set<String> coveredIds, Set<String> providedByStandards, Set<String> providedByForceCopy) {
+		Emission(List<Node> packRootNodes, List<Node> nested, Set<String> coveredIds, Set<String> providedByStandards,
+				Set<String> providedByForceCopy) {
 			pool.addAll(packRootNodes);
 			pool.addAll(nested);
 			this.coveredIds = coveredIds;
@@ -243,7 +262,8 @@ public final class NestedConflicts {
 			Node root = node;
 			while (root.parent != null) root = root.parent;
 			Path rootJar = root.mod.path();
-			return node.chain.isEmpty() ? GeneratedBundle.source(rootJar) : () -> JarUtils.openNestedJar(rootJar, node.chain);
+			return node.chain.isEmpty() ? GeneratedBundle.source(rootJar)
+					: () -> JarUtils.openNestedJar(rootJar, node.chain);
 		}
 
 		/**
@@ -257,7 +277,9 @@ public final class NestedConflicts {
 				if (emitted.contains(node)) continue;
 				// A jar sharing an id an emission already took never serves again; a nested jar sharing any covered pack id never serves either.
 				if (mod.ids().stream().anyMatch(id -> emittedIds.contains(id.toLowerCase(Locale.ROOT)))) continue;
-				if (node.parent != null && mod.ids().stream().anyMatch(id -> claimed.contains(id.toLowerCase(Locale.ROOT)))) continue;
+				if (node.parent != null
+						&& mod.ids().stream().anyMatch(id -> claimed.contains(id.toLowerCase(Locale.ROOT))))
+					continue;
 				if (!provides(mod, dependencyId)) continue;
 				if (provider == null || beatsProvider(node, provider)) provider = node;
 			}
@@ -276,16 +298,15 @@ public final class NestedConflicts {
 		 */
 		private void emitDependencyDrivenCopies(List<StandardRoot> standardRoots) {
 			Map<String, List<StandardRoot>> dependents = new TreeMap<>();
-			for (StandardRoot root : standardRoots)
-				for (String dependency : root.mod().deps()) {
-					String id = dependency.toLowerCase(Locale.ROOT);
-					if (providedByStandards.contains(id) || providedByForceCopy.contains(id)) continue;
-					if (emittedIds.contains(id)) {
-						claimDependent(id, root);
-						continue;
-					}
-					dependents.computeIfAbsent(id, key -> new ArrayList<>()).add(root);
+			for (StandardRoot root : standardRoots) for (String dependency : root.mod().deps()) {
+				String id = dependency.toLowerCase(Locale.ROOT);
+				if (providedByStandards.contains(id) || providedByForceCopy.contains(id)) continue;
+				if (emittedIds.contains(id)) {
+					claimDependent(id, root);
+					continue;
 				}
+				dependents.computeIfAbsent(id, key -> new ArrayList<>()).add(root);
+			}
 			for (var entry : dependents.entrySet()) {
 				Node provider = provider(entry.getKey());
 				if (provider == null) continue;
@@ -303,8 +324,10 @@ public final class NestedConflicts {
 				if (candidate.mod().ids().stream().noneMatch(candidateId -> candidateId.equalsIgnoreCase(id))) continue;
 				List<Collider> colliders = new ArrayList<>(candidate.colliders());
 				Collider collider = new Collider(root.logicalPath(), root.mod().hash());
-				if (colliders.stream().noneMatch(existing -> existing.logicalPath().equals(collider.logicalPath()))) colliders.add(collider);
-				candidates.set(index, new Candidate(candidate.mod(), candidate.entryName(), candidate.source(), colliders));
+				if (colliders.stream().noneMatch(existing -> existing.logicalPath().equals(collider.logicalPath())))
+					colliders.add(collider);
+				candidates.set(
+						index, new Candidate(candidate.mod(), candidate.entryName(), candidate.source(), colliders));
 				return;
 			}
 		}
@@ -314,7 +337,9 @@ public final class NestedConflicts {
 	 * The ids the standard mods directory will provide once the plan lands: every scanned root's own and nested ids. Previously generated copies are not provision - counting them would retire the copies the scan exists
 	 * to keep.
 	 */
-	private static Set<String> providedByStandards(List<StandardRoot> standardRoots, Set<String> previouslyCopiedPaths) {
+	private static Set<String> providedByStandards(
+			List<StandardRoot> standardRoots,
+			Set<String> previouslyCopiedPaths) {
 		Set<String> provided = new HashSet<>();
 		for (StandardRoot root : standardRoots) {
 			if (previouslyCopiedPaths.contains(root.logicalPath())) continue;
@@ -352,7 +377,8 @@ public final class NestedConflicts {
 	private static List<Collider> dependentColliders(List<StandardRoot> dependents) {
 		List<Collider> colliders = new ArrayList<>();
 		for (StandardRoot dependent : dependents)
-			if (dependent.mod().hash() != null) colliders.add(new Collider(dependent.logicalPath(), dependent.mod().hash()));
+			if (dependent.mod().hash() != null)
+				colliders.add(new Collider(dependent.logicalPath(), dependent.mod().hash()));
 		return colliders;
 	}
 
@@ -386,6 +412,7 @@ public final class NestedConflicts {
 
 	/** Winner order between two jars competing for one id: higher version wins, a lexicographically smaller entry name breaks ties. */
 	private static boolean winsJar(Node challenger, Node current) {
-		return SemanticVersion.wins(challenger.mod.version(), challenger.entryName, current.mod.version(), current.entryName);
+		return SemanticVersion
+				.wins(challenger.mod.version(), challenger.entryName, current.mod.version(), current.entryName);
 	}
 }

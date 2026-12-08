@@ -56,8 +56,10 @@ final class InstalledModpackController {
 	private static final Logger LOGGER = LogManager.getLogger(InstalledModpackController.class);
 
 	private volatile ClientStorage storage;
-	private final PackWorkspace workspace = new PackWorkspace(this::storage, VersionedServers::entryName, VersionedScreen::backgroundTask,
-			cause -> Minecraft.getInstance().execute(() -> failure(cause, "automodpack.error.storage", FailureCategory.STORAGE)));
+	private final PackWorkspace workspace = new PackWorkspace(
+			this::storage, VersionedServers::entryName, VersionedScreen::backgroundTask,
+			cause -> Minecraft.getInstance()
+					.execute(() -> failure(cause, "automodpack.error.storage", FailureCategory.STORAGE)));
 
 	InstalledModpackController() {}
 
@@ -121,7 +123,8 @@ final class InstalledModpackController {
 				// The prior is read before the desire lands: legacy pointers fall back to this store for their applied selection.
 				SelectionIntent applied = workspace.appliedSelection(record.manifest().modpackId());
 				workspace.saveSelection(record.manifest().modpackId(), target);
-				ModpackUpdater.switchInstalled(storage(), record, applied, target, modpackName, released, LoaderServices.modpackLoader());
+				ModpackUpdater.switchInstalled(
+						storage(), record, applied, target, modpackName, released, LoaderServices.modpackLoader());
 			} catch (Throwable e) {
 				releaseOnClient(released);
 				failure(e, "automodpack.error.update", FailureCategory.UPDATE);
@@ -147,12 +150,15 @@ final class InstalledModpackController {
 						try {
 							ModpackApply.attach(storage(), pack.modpackId());
 						} catch (IOException attachError) {
-							LOGGER.warn("Modpack {} is attached, but its projection files keep their private copies until the next sync re-links them", pack.modpackId(), attachError);
+							LOGGER.warn(
+									"Modpack {} is attached, but its projection files keep their private copies until the next sync re-links them",
+									pack.modpackId(), attachError);
 						}
 						releaseOnClient(() -> completed.accept(true));
 						return;
 					}
-					updater = new ModpackUpdater(storage(), LoaderServices.modpackLoader(), target,
+					updater = new ModpackUpdater(
+							storage(), LoaderServices.modpackLoader(), target,
 							ModpackUpdater.Source.live(fetched.connection(), fetched.takeTransport()));
 				}
 				// An explicitly requested sync ends attached whatever it had to do; for an attached pack both clears are no-ops.
@@ -175,12 +181,15 @@ final class InstalledModpackController {
 						ModpackApply.attach(storage(), pack.modpackId());
 						attachedLocally = true;
 					} catch (IOException attachError) {
-						LOGGER.warn("Could not re-attach modpack {} while the server is unreachable", pack.modpackId(), attachError);
+						LOGGER.warn(
+								"Could not re-attach modpack {} while the server is unreachable", pack.modpackId(),
+								attachError);
 					}
 				}
 				boolean result = attachedLocally;
 				releaseOnClient(() -> {
-					VersionedToasts.add(VersionedText.text("automodpack.error.connection"), VersionedText.literal(pack.name()));
+					VersionedToasts.add(
+							VersionedText.text("automodpack.error.connection"), VersionedText.literal(pack.name()));
 					completed.accept(result);
 				});
 			} catch (Exception e) {
@@ -193,7 +202,9 @@ final class InstalledModpackController {
 
 	/** Declares local sovereignty for the active pack: a pure local statement that stops every sync until the player explicitly syncs again. */
 	void stopSyncing(InstalledPacks.Pack pack, Runnable completed) {
-		storageWork("automodpack.error.storage", FailureCategory.STORAGE, completed, () -> workspace.stopSyncing(pack.modpackId()));
+		storageWork(
+				"automodpack.error.storage", FailureCategory.STORAGE, completed,
+				() -> workspace.stopSyncing(pack.modpackId()));
 	}
 
 	void repair(Screen parent, InstalledPacks.Pack pack, Consumer<Boolean> completed) {
@@ -204,16 +215,22 @@ final class InstalledModpackController {
 		storageFlow("automodpack.error.repair", FailureCategory.STORAGE, () -> completed.accept(false), () -> {
 			ClientOfflineRepair repair = new ClientOfflineRepair(storage(), LoaderServices.modpackLoader());
 			OfflineRepair.Prepared prepared = repair.inspect();
-			releaseOnClient(() -> ScreenImpl.setScreen(new OfflineRepairScreen(parent, pack.name(), repair, prepared,
-					pack.connectionAvailable() ? () -> update(pack, completed) : null, () -> completed.accept(false))));
+			releaseOnClient(
+					() -> ScreenImpl.setScreen(
+							new OfflineRepairScreen(
+									parent, pack.name(), repair, prepared,
+									pack.connectionAvailable() ? () -> update(pack, completed) : null,
+									() -> completed.accept(false))));
 		});
 	}
 
 	void activate(InstalledPacks.Pack pack, Runnable released) {
 		storageFlow("automodpack.error.corruptState", FailureCategory.CORRUPT_STATE, released, () -> {
 			SelectionIntent desired = workspace.selection(pack.modpackId());
-			ModpackUpdater.switchInstalled(storage(), pack.record(), workspace.appliedSelection(pack.modpackId()), desired == null ? SelectionIntent.DEFAULTS : desired, pack.name(),
-					released, LoaderServices.modpackLoader());
+			ModpackUpdater.switchInstalled(
+					storage(), pack.record(), workspace.appliedSelection(pack.modpackId()),
+					desired == null ? SelectionIntent.DEFAULTS : desired, pack.name(), released,
+					LoaderServices.modpackLoader());
 		});
 	}
 
@@ -244,14 +261,21 @@ final class InstalledModpackController {
 			try {
 				PackWorkspace.HistoryView view = workspace.history(modpackId);
 				Consumer<JournalEntry> restore = view.activePack()
-						? entry -> ModpackUpdater.rollbackInstalled(storage(), modpackId, entry, modpackName, closed, LoaderServices.modpackLoader())
+						? entry -> ModpackUpdater.rollbackInstalled(
+								storage(), modpackId, entry, modpackName, closed, LoaderServices.modpackLoader())
 						: null;
-				HistoryViewRequest request = new HistoryViewRequest(view.journal(), view.currentSeq(), modpackName, closed, view.restorableSeqs(), restore);
+				HistoryViewRequest request = new HistoryViewRequest(
+						view.journal(), view.currentSeq(), modpackName, closed, view.restorableSeqs(), restore);
 				if (parent == null) ScreenManager.history(request);
-				else Minecraft.getInstance().execute(() -> ScreenImpl.setScreen(new ContentHistoryScreen(parent, request)));
+				else
+					Minecraft.getInstance()
+							.execute(() -> ScreenImpl.setScreen(new ContentHistoryScreen(parent, request)));
 			} catch (Exception e) {
 				Minecraft.getInstance().execute(closed);
-				ScreenManager.failure(FailureRequest.of(e, "automodpack.error.storage", FailureCategory.STORAGE, FailureDestination.CURRENT_SCREEN, null));
+				ScreenManager.failure(
+						FailureRequest.of(
+								e, "automodpack.error.storage", FailureCategory.STORAGE,
+								FailureDestination.CURRENT_SCREEN, null));
 			}
 		});
 	}
@@ -282,7 +306,8 @@ final class InstalledModpackController {
 		try {
 			PackDocument record = workspace.newestRecord(pack.modpackId());
 			if (record == null) throw new IOException("Stale pack has no installed generation: " + pack.modpackId());
-			UpdatePreview preview = PackWorkspace.removalPreview(pack.modpackId(), record, ChangeSet.catalogue(record.manifest(), ChangeSet.Kind.REMOVED));
+			UpdatePreview preview = PackWorkspace.removalPreview(
+					pack.modpackId(), record, ChangeSet.catalogue(record.manifest(), ChangeSet.Kind.REMOVED));
 			String origin = workspace.originFor(pack.modpackId());
 			releaseOnClient(() -> showStaleRemoval(stale, index, pack, preview, origin, completed));
 		} catch (Exception e) {
@@ -293,18 +318,25 @@ final class InstalledModpackController {
 		}
 	}
 
-	private void showStaleRemoval(List<InstalledPacks.Stale> stale, int index, InstalledPacks.Stale pack, UpdatePreview preview, String origin, Runnable completed) {
-		boolean shown = ScreenManager.preview(PreviewPayload.storageRemoval(preview, pack.name(), origin, null,
-				(Runnable) () -> VersionedScreen.backgroundTask(() -> {
-					try {
-						workspace.forget(pack.modpackId());
-						// Still on the background task: read the next pack here instead of blocking the render thread.
-						previewStaleRemoval(stale, index + 1, completed);
-					} catch (Exception e) {
-						releaseOnClient(completed);
-						failure(e, "automodpack.error.storage", FailureCategory.STORAGE);
-					}
-				}), completed));
+	private void showStaleRemoval(
+			List<InstalledPacks.Stale> stale,
+			int index,
+			InstalledPacks.Stale pack,
+			UpdatePreview preview,
+			String origin,
+			Runnable completed) {
+		boolean shown = ScreenManager.preview(
+				PreviewPayload.storageRemoval(
+						preview, pack.name(), origin, null, (Runnable) () -> VersionedScreen.backgroundTask(() -> {
+							try {
+								workspace.forget(pack.modpackId());
+								// Still on the background task: read the next pack here instead of blocking the render thread.
+								previewStaleRemoval(stale, index + 1, completed);
+							} catch (Exception e) {
+								releaseOnClient(completed);
+								failure(e, "automodpack.error.storage", FailureCategory.STORAGE);
+							}
+						}), completed));
 		if (!shown) completed.run();
 	}
 
@@ -312,11 +344,13 @@ final class InstalledModpackController {
 		VersionedScreen.backgroundTask(() -> {
 			try {
 				PackWorkspace.RestoredState restored = workspace.restoreState(snapshot.seq());
-				LOGGER.info("Restored instance timeline snapshot {} ({} changed paths; restart demand {})", snapshot.seq(), restored.result().changes().changes().size(),
-						restored.result().restartDemand());
+				LOGGER.info(
+						"Restored instance timeline snapshot {} ({} changed paths; restart demand {})", snapshot.seq(),
+						restored.result().changes().changes().size(), restored.result().restartDemand());
 				releaseOnClient(() -> {
 					released.run();
-					if (restored.result().restartDemand() != RestartDemand.NONE) ScreenManager.restart(UpdateType.UPDATE, restored.changelogs());
+					if (restored.result().restartDemand() != RestartDemand.NONE)
+						ScreenManager.restart(UpdateType.UPDATE, restored.changelogs());
 				});
 			} catch (UpdateDeferredException e) {
 				UpdateRecovery.handoffToHelper(e);
@@ -332,7 +366,8 @@ final class InstalledModpackController {
 	}
 
 	void forgetOlderThan(long seq, Runnable released) {
-		storageWork("automodpack.error.storage", FailureCategory.STORAGE, released, () -> workspace.forgetOlderThan(seq));
+		storageWork(
+				"automodpack.error.storage", FailureCategory.STORAGE, released, () -> workspace.forgetOlderThan(seq));
 	}
 
 	void deactivate(InstalledPacks.Pack pack, Runnable released, Runnable completed) {
@@ -346,11 +381,14 @@ final class InstalledModpackController {
 		}
 		VersionedScreen.backgroundTask(() -> {
 			try {
-				UpdatePreview preview = PackWorkspace.removalPreview(pack.modpackId(), pack.record(), ChangeSet.empty());
+				UpdatePreview preview = PackWorkspace
+						.removalPreview(pack.modpackId(), pack.record(), ChangeSet.empty());
 				String origin = workspace.originFor(pack.modpackId());
 				releaseOnClient(() -> {
 					boolean shown = ScreenManager.preview(
-							PreviewPayload.storageRemoval(preview, pack.name(), origin, null, (Runnable) () -> forget(pack, released, removed), released));
+							PreviewPayload.storageRemoval(
+									preview, pack.name(), origin, null,
+									(Runnable) () -> forget(pack, released, removed), released));
 					if (!shown) released.run();
 				});
 			} catch (Exception e) {
@@ -361,8 +399,11 @@ final class InstalledModpackController {
 	}
 
 	private void removeActive(InstalledPacks.Pack pack, boolean deactivation, Runnable released, Runnable removed) {
-		storageFlow("automodpack.error.storage", FailureCategory.STORAGE, released, () -> new ModpackUpdater(storage(), LoaderServices.modpackLoader(), null,
-				ModpackUpdater.Source.offline()).removeOrDeactivate(deactivation, pack.name(), released, removed));
+		storageFlow(
+				"automodpack.error.storage", FailureCategory.STORAGE, released,
+				() -> new ModpackUpdater(
+						storage(), LoaderServices.modpackLoader(), null, ModpackUpdater.Source.offline())
+						.removeOrDeactivate(deactivation, pack.name(), released, removed));
 	}
 
 	private void forget(InstalledPacks.Pack pack, Runnable released, Runnable removed) {
@@ -384,8 +425,12 @@ final class InstalledModpackController {
 	}
 
 	void openFiles(Screen parent, InstalledPacks.Pack pack) {
-		ScreenImpl.setScreen(new ChangeBrowserScreen(parent, VersionedText.text("automodpack.files.title", pack.name()),
-				VersionedText.text("automodpack.files.description"), ChangeSet.catalogue(pack.record().manifest()), PackWorkspace.groupNames(pack.record().manifest()), null, List.of(), 0, ""));
+		ScreenImpl.setScreen(
+				new ChangeBrowserScreen(
+						parent, VersionedText.text("automodpack.files.title", pack.name()),
+						VersionedText.text("automodpack.files.description"),
+						ChangeSet.catalogue(pack.record().manifest()),
+						PackWorkspace.groupNames(pack.record().manifest()), null, List.of(), 0, ""));
 	}
 
 	WaitingMusicPlayer waitingMusicPlayer() {

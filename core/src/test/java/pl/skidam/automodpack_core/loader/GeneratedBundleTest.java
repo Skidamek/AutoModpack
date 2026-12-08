@@ -34,18 +34,28 @@ class GeneratedBundleTest {
 		Path first = temporaryDirectory.resolve("first.jar");
 		Path second = temporaryDirectory.resolve("second.jar");
 		try (OutputStream out = Files.newOutputStream(first)) {
-			GeneratedBundle.generate(List.of(new GeneratedBundle.Item("b.jar", source(2)), new GeneratedBundle.Item("a.jar", source(1))), out);
+			GeneratedBundle.generate(
+					List.of(new GeneratedBundle.Item("b.jar", source(2)), new GeneratedBundle.Item("a.jar", source(1))),
+					out);
 		}
 		try (OutputStream out = Files.newOutputStream(second)) {
-			GeneratedBundle.generate(List.of(new GeneratedBundle.Item("a.jar", source(1)), new GeneratedBundle.Item("b.jar", source(2))), out);
+			GeneratedBundle.generate(
+					List.of(new GeneratedBundle.Item("a.jar", source(1)), new GeneratedBundle.Item("b.jar", source(2))),
+					out);
 		}
 		assertArrayEquals(Files.readAllBytes(first), Files.readAllBytes(second));
 	}
 
 	@Test
 	void collidingEntryNamesThrow() {
-		assertThrows(IllegalArgumentException.class, () -> GeneratedBundle.generate(List.of(new GeneratedBundle.Item("same.jar", source(1)),
-				new GeneratedBundle.Item("same.jar", source(2))), OutputStream.nullOutputStream()));
+		assertThrows(
+				IllegalArgumentException.class,
+				() -> GeneratedBundle
+						.generate(
+								List.of(
+										new GeneratedBundle.Item("same.jar", source(1)),
+										new GeneratedBundle.Item("same.jar", source(2))),
+								OutputStream.nullOutputStream()));
 	}
 
 	@Test
@@ -61,7 +71,8 @@ class GeneratedBundleTest {
 			assertArrayEquals(new byte[]{1, 2, 3}, zip.readAllBytes());
 			ZipEntry manifest = zip.getNextEntry();
 			assertEquals("fabric.mod.json", manifest.getName());
-			JsonObject json = ConfigTools.COMPACT.fromJson(new String(zip.readAllBytes(), StandardCharsets.UTF_8), JsonObject.class);
+			JsonObject json = ConfigTools.COMPACT
+					.fromJson(new String(zip.readAllBytes(), StandardCharsets.UTF_8), JsonObject.class);
 			assertEquals(1, json.get("schemaVersion").getAsInt());
 			assertEquals("automodpack_generated", json.get("id").getAsString());
 			assertEquals("1.0.0", json.get("version").getAsString());
@@ -83,8 +94,11 @@ class GeneratedBundleTest {
 		try (ZipInputStream zip = new ZipInputStream(Files.newInputStream(bundle))) {
 			assertNotNull(zip.getNextEntry());
 			assertEquals("fabric.mod.json", zip.getNextEntry().getName());
-			JsonObject json = ConfigTools.COMPACT.fromJson(new String(zip.readAllBytes(), StandardCharsets.UTF_8), JsonObject.class);
-			assertEquals("META-INF/jars/we\"ird\\jar.jar", json.getAsJsonArray("jars").get(0).getAsJsonObject().get("file").getAsString());
+			JsonObject json = ConfigTools.COMPACT
+					.fromJson(new String(zip.readAllBytes(), StandardCharsets.UTF_8), JsonObject.class);
+			assertEquals(
+					"META-INF/jars/we\"ird\\jar.jar",
+					json.getAsJsonArray("jars").get(0).getAsJsonObject().get("file").getAsString());
 		}
 	}
 

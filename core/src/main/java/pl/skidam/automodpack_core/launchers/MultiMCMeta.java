@@ -41,17 +41,21 @@ final class MultiMCMeta implements LauncherAdapter {
 		String mcVersion = componentVersion(json, LauncherVersionSwapper.MC_UID);
 		String uid = loaderUid(json);
 		String loader = null;
-		if (uid != null) for (var entry : LauncherVersionSwapper.LOADER_UIDS.entrySet()) if (entry.getValue().equals(uid)) loader = entry.getKey();
+		if (uid != null)
+			for (var entry : LauncherVersionSwapper.LOADER_UIDS.entrySet())
+				if (entry.getValue().equals(uid)) loader = entry.getKey();
 		String loaderVersion = uid == null ? null : componentVersion(json, uid);
 		return LauncherVersionSwapper.Versions.of(loader, loaderVersion, mcVersion);
 	}
 
 	@Override
-	public EnumSet<Axis> requiredAxes(String targetLoader, String targetLoaderVersion, String targetMcVersion) throws IOException {
+	public EnumSet<Axis> requiredAxes(String targetLoader, String targetLoaderVersion, String targetMcVersion)
+			throws IOException {
 		JsonObject json = LauncherVersionSwapper.readJsonStrict(mmcPackPath);
 		if (!isSupported(json)) throw new IOException("Unsupported MultiMC/Prism launcher metadata at: " + mmcPackPath);
 		String targetUid = componentUid(targetLoader);
-		if (targetUid == null) throw new IOException("Unsupported modloader for MultiMC/Prism metadata: " + targetLoader);
+		if (targetUid == null)
+			throw new IOException("Unsupported modloader for MultiMC/Prism metadata: " + targetLoader);
 		EnumSet<Axis> axes = EnumSet.noneOf(Axis.class);
 		String mcVersion = componentVersion(json, LauncherVersionSwapper.MC_UID);
 		if (mcVersion != null && !mcVersion.equals(targetMcVersion)) axes.add(Axis.GAME_VERSION);
@@ -65,20 +69,26 @@ final class MultiMCMeta implements LauncherAdapter {
 	}
 
 	@Override
-	public boolean apply(EnumSet<Axis> axes, String targetLoader, String targetLoaderVersion, String targetMcVersion) throws IOException {
+	public boolean apply(EnumSet<Axis> axes, String targetLoader, String targetLoaderVersion, String targetMcVersion)
+			throws IOException {
 		JsonObject json = LauncherVersionSwapper.readJsonStrict(mmcPackPath);
 		if (!isSupported(json)) throw new IOException("Unsupported MultiMC/Prism launcher metadata at: " + mmcPackPath);
 		String targetUid = componentUid(targetLoader);
-		if (targetUid == null) throw new IOException("Unsupported modloader for MultiMC/Prism metadata: " + targetLoader);
+		if (targetUid == null)
+			throw new IOException("Unsupported modloader for MultiMC/Prism metadata: " + targetLoader);
 		boolean changed = false;
-		if (axes.contains(Axis.GAME_VERSION)) changed |= setComponentVersion(json, LauncherVersionSwapper.MC_UID, targetMcVersion);
+		if (axes.contains(Axis.GAME_VERSION))
+			changed |= setComponentVersion(json, LauncherVersionSwapper.MC_UID, targetMcVersion);
 		if (axes.contains(Axis.LOADER_TYPE)) changed |= replaceLoaderComponent(json, targetUid, targetLoaderVersion);
 		if (axes.contains(Axis.LOADER_VERSION)) changed |= setComponentVersion(json, targetUid, targetLoaderVersion);
-		if (axes.contains(Axis.GAME_VERSION) || axes.contains(Axis.LOADER_TYPE)) changed |= removeDependencyOnlyComponents(json);
+		if (axes.contains(Axis.GAME_VERSION) || axes.contains(Axis.LOADER_TYPE))
+			changed |= removeDependencyOnlyComponents(json);
 		if (changed) {
 			waitForLauncherWriteWindow(mmcPackPath);
 			Durable.rebuildable(mmcPackPath, JsonObject.class, "MultiMC/Prism launcher metadata").writeUnlocked(json);
-			LOGGER.info("MultiMC/Prism: switched launcher metadata to {} {} {}", targetLoader, targetLoaderVersion, targetMcVersion);
+			LOGGER.info(
+					"MultiMC/Prism: switched launcher metadata to {} {} {}", targetLoader, targetLoaderVersion,
+					targetMcVersion);
 		}
 		JsonObject persisted = LauncherVersionSwapper.readJsonStrict(mmcPackPath);
 		for (Axis axis : axes) {
@@ -88,12 +98,18 @@ final class MultiMCMeta implements LauncherAdapter {
 		return changed;
 	}
 
-	private boolean satisfied(JsonObject json, Axis axis, String targetUid, String targetLoaderVersion, String targetMcVersion) {
+	private boolean satisfied(
+			JsonObject json,
+			Axis axis,
+			String targetUid,
+			String targetLoaderVersion,
+			String targetMcVersion) {
 		if (!isSupported(json)) return false;
 		return switch (axis) {
 			case GAME_VERSION -> targetMcVersion.equals(componentVersion(json, LauncherVersionSwapper.MC_UID));
 			case LOADER_TYPE -> targetUid.equals(loaderUid(json));
-			case LOADER_VERSION -> targetUid.equals(loaderUid(json)) && !needsVersionUpdate(json, targetUid, targetLoaderVersion);
+			case LOADER_VERSION ->
+				targetUid.equals(loaderUid(json)) && !needsVersionUpdate(json, targetUid, targetLoaderVersion);
 		};
 	}
 
@@ -125,7 +141,8 @@ final class MultiMCMeta implements LauncherAdapter {
 		boolean changed = false;
 		for (JsonElement element : json.getAsJsonArray("components")) {
 			JsonObject component = element.getAsJsonObject();
-			if (!component.has("uid") || !uid.equals(component.get("uid").getAsString()) || !component.has("version")) continue;
+			if (!component.has("uid") || !uid.equals(component.get("uid").getAsString()) || !component.has("version"))
+				continue;
 			if (!version.equals(component.get("version").getAsString())) {
 				component.addProperty("version", version);
 				changed = true;
@@ -140,7 +157,8 @@ final class MultiMCMeta implements LauncherAdapter {
 
 	/** Swaps whatever loader component the instance runs for the target one; a vanilla instance simply gains the loader component. */
 	private static boolean replaceLoaderComponent(JsonObject json, String targetUid, String targetLoaderVersion) {
-		if (targetUid.equals(loaderUid(json)) && !needsVersionUpdate(json, targetUid, targetLoaderVersion)) return false;
+		if (targetUid.equals(loaderUid(json)) && !needsVersionUpdate(json, targetUid, targetLoaderVersion))
+			return false;
 		JsonArray components = json.getAsJsonArray("components");
 		boolean haveTarget = false;
 		for (int i = components.size() - 1; i >= 0; i--) {
@@ -172,7 +190,8 @@ final class MultiMCMeta implements LauncherAdapter {
 		for (int i = components.size() - 1; i >= 0; i--) {
 			JsonObject component = components.get(i).getAsJsonObject();
 			JsonElement dependencyOnly = component.get("dependencyOnly");
-			if (dependencyOnly != null && dependencyOnly.isJsonPrimitive() && dependencyOnly.getAsJsonPrimitive().isBoolean() && dependencyOnly.getAsBoolean()) {
+			if (dependencyOnly != null && dependencyOnly.isJsonPrimitive()
+					&& dependencyOnly.getAsJsonPrimitive().isBoolean() && dependencyOnly.getAsBoolean()) {
 				components.remove(i);
 				changed = true;
 			}
@@ -183,15 +202,20 @@ final class MultiMCMeta implements LauncherAdapter {
 	private static boolean needsVersionUpdate(JsonObject json, String targetUid, String newVersion) {
 		for (JsonElement element : json.getAsJsonArray("components")) {
 			JsonObject component = element.getAsJsonObject();
-			if (!component.has("uid") || !targetUid.equals(component.get("uid").getAsString()) || !component.has("version")) continue;
+			if (!component.has("uid") || !targetUid.equals(component.get("uid").getAsString())
+					|| !component.has("version"))
+				continue;
 			if (!newVersion.equals(component.get("version").getAsString())) return true;
-			if (component.has("cachedVersion") && !newVersion.equals(component.get("cachedVersion").getAsString())) return true;
+			if (component.has("cachedVersion") && !newVersion.equals(component.get("cachedVersion").getAsString()))
+				return true;
 		}
 		return false;
 	}
 
 	private static boolean isSupported(JsonObject json) {
-		if (json == null || !json.has("formatVersion") || !json.has("components") || !json.get("components").isJsonArray()) return false;
+		if (json == null || !json.has("formatVersion") || !json.has("components")
+				|| !json.get("components").isJsonArray())
+			return false;
 		try {
 			return json.get("formatVersion").getAsInt() == 1;
 		} catch (RuntimeException e) {

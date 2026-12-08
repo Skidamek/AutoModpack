@@ -33,11 +33,13 @@ final class ForgeEarlyServiceGeneration {
 
 	// Services requiring active work: candidate/dependency locators are replayed, and a
 	// transformation service's lifecycle is forwarded (see AutoModpackTransformationService).
-	static final List<String> ACTIVELY_RUN_SERVICES = List.of(CANDIDATE_LOCATOR_SERVICE, DEPENDENCY_LOCATOR_SERVICE, TRANSFORMATION_SERVICE);
+	static final List<String> ACTIVELY_RUN_SERVICES = List
+			.of(CANDIDATE_LOCATOR_SERVICE, DEPENDENCY_LOCATOR_SERVICE, TRANSFORMATION_SERVICE);
 
 	// Every service hostable from the active projection without copying: the actively-run ones above,
 	// plus language providers (passive - picked up from the GAME layer).
-	static final Set<String> HANDLEABLE_SERVICES = Stream.concat(ACTIVELY_RUN_SERVICES.stream(), Stream.of(LANGUAGE_LOADER_SERVICE))
+	static final Set<String> HANDLEABLE_SERVICES = Stream
+			.concat(ACTIVELY_RUN_SERVICES.stream(), Stream.of(LANGUAGE_LOADER_SERVICE))
 			.collect(Collectors.toUnmodifiableSet());
 
 	private static final Logger LOGGER = LogManager.getLogger(ForgeEarlyServiceGeneration.class);
@@ -70,15 +72,17 @@ final class ForgeEarlyServiceGeneration {
 		} catch (Throwable t) {
 			// Optional probe: the SERVICES field exists on 1.19.2+ only, so its absence on an older
 			// loader is expected and the built-in list is a correct fallback, not a degraded boot.
-			LOGGER.warn("[AutoModpack] Could not read the loader's early-service list (not present before 1.19.2); using the built-in fallback ({}: {})", t.getClass().getName(),
-					t.getMessage());
+			LOGGER.warn(
+					"[AutoModpack] Could not read the loader's early-service list (not present before 1.19.2); using the built-in fallback ({}: {})",
+					t.getClass().getName(), t.getMessage());
 			excluded.add(CANDIDATE_LOCATOR_SERVICE);
 			excluded.add(TRANSFORMATION_SERVICE);
 		}
 		return Set.copyOf(excluded);
 	}
 
-	static final EarlyServiceProfile PROFILE = new EarlyServiceProfile(TRANSFORMATION_SERVICE, handledServices(), ACTIVELY_RUN_SERVICES, HANDLEABLE_SERVICES,
+	static final EarlyServiceProfile PROFILE = new EarlyServiceProfile(
+			TRANSFORMATION_SERVICE, handledServices(), ACTIVELY_RUN_SERVICES, HANDLEABLE_SERVICES,
 			"AutoModpack Early Services", null, ForgeEarlyServiceGeneration::nativelyServiceClaimed, jar -> false);
 
 	private static boolean nativelyServiceClaimed(ServiceJarIndex.Facts<?> facts) {

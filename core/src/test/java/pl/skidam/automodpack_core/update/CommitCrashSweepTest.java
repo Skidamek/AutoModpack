@@ -65,8 +65,14 @@ class CommitCrashSweepTest extends CommitCrashFixtures {
 		int sequentialWrites = countWrites(temporaryDirectory.resolve("count-sequential"), false);
 		int parallelWrites = countWrites(temporaryDirectory.resolve("count-parallel"), true);
 		return Stream.concat(
-				IntStream.range(0, sequentialWrites).mapToObj(write -> dynamicTest("sequential write " + write, () -> assertCrashAtWrite(write, false))),
-				IntStream.range(0, parallelWrites).mapToObj(write -> dynamicTest("parallel write " + write, () -> assertCrashAtWrite(write, true))));
+				IntStream.range(0, sequentialWrites)
+						.mapToObj(
+								write -> dynamicTest(
+										"sequential write " + write, () -> assertCrashAtWrite(write, false))),
+				IntStream.range(0, parallelWrites)
+						.mapToObj(
+								write -> dynamicTest(
+										"parallel write " + write, () -> assertCrashAtWrite(write, true))));
 	}
 
 	private void assertCrashAtStep(UpdateCommit.Step step, boolean parallel) throws Exception {
@@ -101,7 +107,9 @@ class CommitCrashSweepTest extends CommitCrashFixtures {
 				return parallel;
 			}
 		}, forceProfile(parallel));
-		assertThrows(Crash.class, () -> crashes.run(new UpdateCommit.Fresh(() -> sweepBuilt(fixture), null)), "write " + crashAt + " of " + seen.get());
+		assertThrows(
+				Crash.class, () -> crashes.run(new UpdateCommit.Fresh(() -> sweepBuilt(fixture), null)),
+				"write " + crashAt + " of " + seen.get());
 		// Every generated index is below the counted write total, so it must have been reached. The parallel
 		// probe may be called concurrently, so the counter can legitimately pass the index before the throw.
 		assertTrue(seen.get() > crashAt, "the sweep never reached write " + crashAt);
@@ -115,19 +123,25 @@ class CommitCrashSweepTest extends CommitCrashFixtures {
 
 	private static void assertOldOrRefused(SweepFixture fixture) throws Exception {
 		Map<String, String> active = ProjectionTestFixtures.tree(fixture.storage);
-		assertTrue(active.equals(sweepTree(fixture.oldGeneration)) || active.equals(sweepTree(fixture.newGeneration)),
+		assertTrue(
+				active.equals(sweepTree(fixture.oldGeneration)) || active.equals(sweepTree(fixture.newGeneration)),
 				"a crash left a tree that is neither the old nor the new generation: " + active.keySet());
 	}
 
 	private static void assertReplayConverges(SweepFixture fixture, boolean parallel) throws Exception {
-		UpdateCommit.Outcome recovered = UpdateTestFixtures.commits(fixture.storage, forceProfile(parallel)).run(new UpdateCommit.Recover(null));
+		UpdateCommit.Outcome recovered = UpdateTestFixtures.commits(fixture.storage, forceProfile(parallel))
+				.run(new UpdateCommit.Recover(null));
 		assertInstanceOf(UpdateCommit.Applied.class, recovered, String.valueOf(recovered));
 		assertNull(ProjectionAvailability.stateStanding(fixture.storage.gameDirectory()).reason());
 		assertEquals(sweepTree(fixture.newGeneration), ProjectionTestFixtures.tree(fixture.storage));
 		for (String path : List.of("config/one.toml", "config/two.toml"))
-			assertEquals(new String(fixture.newGeneration.files.get(path), StandardCharsets.UTF_8), Files.readString(fixture.storage.gamePath(path)));
+			assertEquals(
+					new String(fixture.newGeneration.files.get(path), StandardCharsets.UTF_8),
+					Files.readString(fixture.storage.gamePath(path)));
 		assertFalse(Files.exists(fixture.storage.transactionFile()));
-		assertInstanceOf(UpdateCommit.Idle.class, UpdateTestFixtures.commits(fixture.storage, forceProfile(parallel)).run(new UpdateCommit.Recover(null)));
+		assertInstanceOf(
+				UpdateCommit.Idle.class, UpdateTestFixtures.commits(fixture.storage, forceProfile(parallel))
+						.run(new UpdateCommit.Recover(null)));
 	}
 
 	private int countWrites(Path directory, boolean parallel) throws Exception {
@@ -144,32 +158,42 @@ class CommitCrashSweepTest extends CommitCrashFixtures {
 				return parallel;
 			}
 		}, forceProfile(parallel));
-		assertInstanceOf(UpdateCommit.Applied.class, counting.run(new UpdateCommit.Fresh(() -> sweepBuilt(fixture), null)));
+		assertInstanceOf(
+				UpdateCommit.Applied.class, counting.run(new UpdateCommit.Fresh(() -> sweepBuilt(fixture), null)));
 		assertEquals(sweepTree(fixture.newGeneration), ProjectionTestFixtures.tree(fixture.storage));
 		return seen.get();
 	}
 
-	private static final List<String> SWEEP_MODS = List.of("mods/alpha.jar", "mods/beta.jar", "mods/gamma.jar", "mods/delta.jar", "mods/epsilon.jar");
+	private static final List<String> SWEEP_MODS = List
+			.of("mods/alpha.jar", "mods/beta.jar", "mods/gamma.jar", "mods/delta.jar", "mods/epsilon.jar");
 	private static final List<String> SWEEP_CONFIGS = List.of("config/one.toml", "config/two.toml");
 
 	private record SweepGeneration(SelectedModpackTarget target, Map<String, byte[]> files) {}
 
-	private record SweepFixture(ClientStorage storage, SweepGeneration oldGeneration, UpdatePlan plan, SweepGeneration newGeneration) {}
+	private record SweepFixture(
+			ClientStorage storage,
+			SweepGeneration oldGeneration,
+			UpdatePlan plan,
+			SweepGeneration newGeneration) {}
 
 	private SweepFixture sweepFixture(Path directory, boolean parallel) throws Exception {
 		ClientStorage storage = UpdateTestFixtures.storage(directory);
 		SweepGeneration oldGeneration = sweepGeneration(storage, null, 0);
 		UpdatePlan oldPlan = sweepPlan(storage, oldGeneration, null);
-		assertInstanceOf(UpdateCommit.Applied.class, UpdateTestFixtures.commits(storage, forceProfile(parallel)).run(new UpdateCommit.Fresh(() -> sweepBuilt(storage, oldPlan, oldGeneration.target), null)));
+		assertInstanceOf(
+				UpdateCommit.Applied.class, UpdateTestFixtures.commits(storage, forceProfile(parallel))
+						.run(new UpdateCommit.Fresh(() -> sweepBuilt(storage, oldPlan, oldGeneration.target), null)));
 		SweepGeneration newGeneration = sweepGeneration(storage, oldGeneration, 1);
-		return new SweepFixture(storage, oldGeneration, sweepPlan(storage, newGeneration, oldGeneration), newGeneration);
+		return new SweepFixture(
+				storage, oldGeneration, sweepPlan(storage, newGeneration, oldGeneration), newGeneration);
 	}
 
 	private static UpdateCommit.Built sweepBuilt(SweepFixture fixture) throws IOException {
 		return sweepBuilt(fixture.storage, fixture.plan, fixture.newGeneration.target);
 	}
 
-	private static UpdateCommit.Built sweepBuilt(ClientStorage storage, UpdatePlan plan, SelectedModpackTarget target) throws IOException {
+	private static UpdateCommit.Built sweepBuilt(ClientStorage storage, UpdatePlan plan, SelectedModpackTarget target)
+			throws IOException {
 		return new UpdateCommit.Built(UpdateTestFixtures.createTransaction(storage, plan, target), target);
 	}
 
@@ -179,7 +203,8 @@ class CommitCrashSweepTest extends CommitCrashFixtures {
 		return tree;
 	}
 
-	private static SweepGeneration sweepGeneration(ClientStorage storage, SweepGeneration parent, int version) throws Exception {
+	private static SweepGeneration sweepGeneration(ClientStorage storage, SweepGeneration parent, int version)
+			throws Exception {
 		Map<String, byte[]> files = new LinkedHashMap<>();
 		for (String path : SWEEP_MODS) files.put(path, bytes(path + " v" + version));
 		for (String path : SWEEP_CONFIGS) files.put(path, bytes(path + " v" + version));
@@ -191,20 +216,27 @@ class CommitCrashSweepTest extends CommitCrashFixtures {
 		Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> groupFiles = new LinkedHashMap<>();
 		for (var entry : files.entrySet()) {
 			String hash = UpdateTestFixtures.store(storage, entry.getValue());
-			groupFiles.put(entry.getKey(), new ModpackJsons.CompleteModpackContentFields.GroupFileFields(String.valueOf(entry.getValue().length), false, hash, "0"));
+			groupFiles.put(
+					entry.getKey(), new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+							String.valueOf(entry.getValue().length), false, hash, "0"));
 		}
 		group.files = groupFiles;
 		fields.groups = Map.of("main", group);
 		GroupManifest manifest = GroupManifestValidator.validate(fields);
 		SelectionIntent intent = SelectionIntent.ofEnabled(Set.of("main"));
-		PackDocument document = parent == null
-				? TestPacks.document(manifest)
-				: PackDocument.create(manifest, TestPacks.policySha1(manifest), Instant.parse("2026-01-01T00:00:00Z").plusSeconds(version), parent.target.document().ownershipLedger());
+		PackDocument document = parent == null ? TestPacks.document(manifest)
+				: PackDocument.create(
+						manifest, TestPacks.policySha1(manifest),
+						Instant.parse("2026-01-01T00:00:00Z").plusSeconds(version),
+						parent.target.document().ownershipLedger());
 		TestPacks.stageGeneration(storage, document);
-		return new SweepGeneration(SelectedModpackTarget.prepare(document, parent == null ? null : intent, intent, ClientPlatform.LINUX), files);
+		return new SweepGeneration(
+				SelectedModpackTarget.prepare(document, parent == null ? null : intent, intent, ClientPlatform.LINUX),
+				files);
 	}
 
-	private static UpdatePlan sweepPlan(ClientStorage storage, SweepGeneration generation, SweepGeneration previous) throws Exception {
+	private static UpdatePlan sweepPlan(ClientStorage storage, SweepGeneration generation, SweepGeneration previous)
+			throws Exception {
 		List<FileEdit> operations = new ArrayList<>();
 		List<FileEdit> finalState = new ArrayList<>();
 		for (var entry : generation.files.entrySet()) {
@@ -213,16 +245,22 @@ class CommitCrashSweepTest extends CommitCrashFixtures {
 			String hash = HashUtils.sha1(content);
 			long size = content.length;
 			finalState.add(PlanRows.projected(Root.PROJECTION, path, true, hash, size));
-			if (previous == null || !Arrays.equals(previous.files.get(path), content)) operations.add(PlanRows.operation(Root.PROJECTION, path, OperationType.INSTALL_OBJECT, hash, size, null));
+			if (previous == null || !Arrays.equals(previous.files.get(path), content))
+				operations
+						.add(PlanRows.operation(Root.PROJECTION, path, OperationType.INSTALL_OBJECT, hash, size, null));
 			if (!SWEEP_CONFIGS.contains(path)) continue;
 			finalState.add(PlanRows.projected(Root.GAME_DIR, path, true, hash, size));
 			Path live = storage.gamePath(path);
 			byte[] observed = Files.exists(live) ? Files.readAllBytes(live) : null;
 			if (observed != null && Arrays.equals(observed, content)) continue;
-			operations.add(PlanRows.operation(Root.GAME_DIR, path, OperationType.INSTALL_OBJECT, hash, size, observed == null ? null : HashUtils.sha1(observed)));
+			operations.add(
+					PlanRows.operation(
+							Root.GAME_DIR, path, OperationType.INSTALL_OBJECT, hash, size,
+							observed == null ? null : HashUtils.sha1(observed)));
 		}
 		operations.sort(FileEdit.ORDER);
-		finalState.sort(Comparator.comparing((FileEdit row) -> row.root().ordinal()).thenComparing(FileEdit::relativePath));
+		finalState.sort(
+				Comparator.comparing((FileEdit row) -> row.root().ordinal()).thenComparing(FileEdit::relativePath));
 		return UpdateTestFixtures.plan(generation.target, operations, finalState);
 	}
 }

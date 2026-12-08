@@ -53,7 +53,9 @@ class StagedAndPlanSafetyTest {
 			// Root and Windows ignore the mode; only a filesystem that actually refuses the delete proves the order.
 			Assumptions.assumeFalse(Files.isWritable(locked));
 			try (FileCache cache = new FileCache(storage.fileCacheFile())) {
-				assertThrows(IOException.class, () -> new StagedProjection(storage, cache, null).stage(List.of(), StagedProjection.Hooks.NONE));
+				assertThrows(
+						IOException.class,
+						() -> new StagedProjection(storage, cache, null).stage(List.of(), StagedProjection.Hooks.NONE));
 			}
 			assertFalse(Files.exists(marker), "the marker is gone even though deleting active.next/ failed");
 		} finally {
@@ -77,7 +79,8 @@ class StagedAndPlanSafetyTest {
 		row.size = 7;
 		fields.files.add(row);
 		Files.writeString(marker, ConfigTools.COMPACT.toJson(fields), StandardCharsets.UTF_8);
-		assertNull(StagedProjection.readManifest(marker), "a digest that does not bind the rows is not a complete stage");
+		assertNull(
+				StagedProjection.readManifest(marker), "a digest that does not bind the rows is not a complete stage");
 
 		fields.treeDigest = StagedProjection.digest(rows);
 		Files.writeString(marker, ConfigTools.COMPACT.toJson(fields), StandardCharsets.UTF_8);
@@ -90,26 +93,47 @@ class StagedAndPlanSafetyTest {
 	void aDeferredPlanMarksLandedConsentAndProjectionRowsDoneAndKeepsTheirProof() {
 		Content before = new Content("a".repeat(40), 4);
 		Content after = new Content("b".repeat(40), 5);
-		FileEdit consent = new FileEdit(Root.GAME_DIR, "config/options.txt", before, after, Boolean.TRUE, UpdatePlan.PreservationProof.PLAYER_CONSENT, null, null);
-		FileEdit projection = new FileEdit(Root.PROJECTION, "mods/pack.jar", null, new Content("c".repeat(40), 6), Boolean.TRUE, null, null, null);
-		FileEdit owed = new FileEdit(Root.GAME_DIR, "mods/held.jar", null, new Content("d".repeat(40), 7), Boolean.TRUE, null, null, null);
-		UpdatePlan plan = UpdatePlan.forTimelineRestore("abc1234", List.of(consent, projection, owed), Set.of(), ChangeSet.empty());
+		FileEdit consent = new FileEdit(
+				Root.GAME_DIR, "config/options.txt", before, after, Boolean.TRUE,
+				UpdatePlan.PreservationProof.PLAYER_CONSENT, null, null);
+		FileEdit projection = new FileEdit(
+				Root.PROJECTION, "mods/pack.jar", null, new Content("c".repeat(40), 6), Boolean.TRUE, null, null, null);
+		FileEdit owed = new FileEdit(
+				Root.GAME_DIR, "mods/held.jar", null, new Content("d".repeat(40), 7), Boolean.TRUE, null, null, null);
+		UpdatePlan plan = UpdatePlan
+				.forTimelineRestore("abc1234", List.of(consent, projection, owed), Set.of(), ChangeSet.empty());
 
 		UpdatePlan remaining = plan.withOperations(List.of(owed));
 
-		assertEquals(List.of(owed.key()), remaining.operations().stream().map(FileEdit::key).toList(), "only the held row stays owed");
-		FileEdit keptConsent = remaining.files().stream().filter(file -> file.key().equals(consent.key())).findFirst().orElseThrow();
+		assertEquals(
+				List.of(owed.key()), remaining.operations().stream().map(FileEdit::key).toList(),
+				"only the held row stays owed");
+		FileEdit keptConsent = remaining.files()
+				.stream()
+				.filter(file -> file.key().equals(consent.key()))
+				.findFirst()
+				.orElseThrow();
 		assertTrue(keptConsent.landed(), "a landed consent row must not be replayed over the player's edit");
-		assertEquals(UpdatePlan.PreservationProof.PLAYER_CONSENT, keptConsent.preservation(), "the consent proof survives so a replay still clears its tombstone");
-		assertTrue(remaining.files().stream().filter(file -> file.key().equals(projection.key())).findFirst().orElseThrow().landed(),
+		assertEquals(
+				UpdatePlan.PreservationProof.PLAYER_CONSENT, keptConsent.preservation(),
+				"the consent proof survives so a replay still clears its tombstone");
+		assertTrue(
+				remaining.files()
+						.stream()
+						.filter(file -> file.key().equals(projection.key()))
+						.findFirst()
+						.orElseThrow()
+						.landed(),
 				"a landed projection row must not be restaged by a replay");
 	}
 
 	@Test
 	void overlayRowsFromDifferentPacksHaveDistinctKeysAndSurviveWithOperations() {
 		Content after = new Content("1".repeat(40), 3);
-		FileEdit packA = new FileEdit(Root.OVERLAY, "packA", "config/a.toml", null, after, Boolean.TRUE, null, null, null);
-		FileEdit packB = new FileEdit(Root.OVERLAY, "packB", "config/a.toml", null, after, Boolean.TRUE, null, null, null);
+		FileEdit packA = new FileEdit(
+				Root.OVERLAY, "packA", "config/a.toml", null, after, Boolean.TRUE, null, null, null);
+		FileEdit packB = new FileEdit(
+				Root.OVERLAY, "packB", "config/a.toml", null, after, Boolean.TRUE, null, null, null);
 		assertNotEquals(packA.key(), packB.key());
 
 		UpdatePlan plan = UpdatePlan.forTimelineRestore("abc1234", List.of(packA, packB), Set.of(), ChangeSet.empty());
@@ -146,8 +170,10 @@ class StagedAndPlanSafetyTest {
 		Content after = new Content("3".repeat(40), 2);
 		FileEdit row = new FileEdit(Root.GAME_DIR, "config/a.toml", null, after, Boolean.TRUE, null, null, null);
 		FileEdit same = new FileEdit(Root.GAME_DIR, "config/a.toml", null, after, Boolean.TRUE, null, null, null);
-		FileEdit otherPack = new FileEdit(Root.OVERLAY, "packA", "config/a.toml", null, after, Boolean.TRUE, null, null, null);
-		FileEdit otherAfter = new FileEdit(Root.GAME_DIR, "config/a.toml", null, new Content("4".repeat(40), 2), Boolean.TRUE, null, null, null);
+		FileEdit otherPack = new FileEdit(
+				Root.OVERLAY, "packA", "config/a.toml", null, after, Boolean.TRUE, null, null, null);
+		FileEdit otherAfter = new FileEdit(
+				Root.GAME_DIR, "config/a.toml", null, new Content("4".repeat(40), 2), Boolean.TRUE, null, null, null);
 
 		assertEquals(row, same);
 		assertEquals(row.hashCode(), same.hashCode());

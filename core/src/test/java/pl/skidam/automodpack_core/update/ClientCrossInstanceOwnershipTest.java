@@ -29,9 +29,14 @@ class ClientCrossInstanceOwnershipTest {
 
 	@Test
 	void aSlowOpenPublishCannotOverwriteANewerCommitReceipt() throws Exception {
-		ClientStorage storage = TestDataRoot.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
+		ClientStorage storage = TestDataRoot
+				.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
 		String openHash = store(storage, "open-scan");
-		InstanceTree openTree = InstanceTree.of(InstanceTree.LiveIdentity.empty(), List.of(new InstanceTree.TrackedFile(UpdatePlan.Root.PROJECTION, "", "mods/open.jar", openHash, "open-scan".length())));
+		InstanceTree openTree = InstanceTree.of(
+				InstanceTree.LiveIdentity.empty(),
+				List.of(
+						new InstanceTree.TrackedFile(
+								UpdatePlan.Root.PROJECTION, "", "mods/open.jar", openHash, "open-scan".length())));
 		ClientStateJournal.open(storage).append(openTree, ClientStateJournal.Kind.LIVE, "", "open");
 		ClientObjectStore.publishOwnership(storage);
 		String commitHash = store(storage, "commit");
@@ -43,7 +48,8 @@ class ClientCrossInstanceOwnershipTest {
 			if (!firstPublish.compareAndSet(true, false)) return;
 			collected.countDown();
 			try {
-				if (!release.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("The open publish was never released");
+				if (!release.await(10, TimeUnit.SECONDS))
+					throw new IllegalStateException("The open publish was never released");
 			} catch (InterruptedException e) {
 				Thread.currentThread().interrupt();
 				throw new IllegalStateException(e);
@@ -82,7 +88,11 @@ class ClientCrossInstanceOwnershipTest {
 	private static void commit(ClientStorage storage, String hash, AtomicReference<Throwable> failure) {
 		try {
 			ClientStorageMutation.run(storage, () -> {
-				InstanceTree tree = InstanceTree.of(InstanceTree.LiveIdentity.empty(), List.of(new InstanceTree.TrackedFile(UpdatePlan.Root.PROJECTION, "", "mods/commit.jar", hash, "commit".length())));
+				InstanceTree tree = InstanceTree.of(
+						InstanceTree.LiveIdentity.empty(),
+						List.of(
+								new InstanceTree.TrackedFile(
+										UpdatePlan.Root.PROJECTION, "", "mods/commit.jar", hash, "commit".length())));
 				ClientStateJournal.open(storage).append(tree, ClientStateJournal.Kind.UPDATE, "", "commit");
 				ClientObjectStore.publishOwnership(storage);
 				return null;
@@ -93,7 +103,11 @@ class ClientCrossInstanceOwnershipTest {
 	}
 
 	private static Set<String> receipt(ClientStorage storage) throws Exception {
-		Path receipt = storage.dataLocation().layout().objectOwnersDirectory().resolve(storage.dataLocation().ownerId() + ".client.json");
-		return Set.copyOf(ConfigTools.read(receipt, StorageJsons.ObjectOwnershipFields.class).orElseThrow().objectHashes);
+		Path receipt = storage.dataLocation()
+				.layout()
+				.objectOwnersDirectory()
+				.resolve(storage.dataLocation().ownerId() + ".client.json");
+		return Set
+				.copyOf(ConfigTools.read(receipt, StorageJsons.ObjectOwnershipFields.class).orElseThrow().objectHashes);
 	}
 }

@@ -40,7 +40,8 @@ public final class ClientConfigStore {
 	 */
 	public void adoptFromDisk() {
 		ClientConfigFieldsV3 previous = current;
-		current = TomlConfigs.read(file, ClientConfigFieldsV3.class).orElse(previous != null ? previous : new ClientConfigFieldsV3());
+		current = TomlConfigs.read(file, ClientConfigFieldsV3.class)
+				.orElse(previous != null ? previous : new ClientConfigFieldsV3());
 	}
 
 	/** A preference change: derive from the document, write it, land it, one critical section. */

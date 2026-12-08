@@ -30,7 +30,8 @@ final class ProjectionTestFixtures {
 		return rows;
 	}
 
-	static StagedProjection.StageResult stage(ClientStorage storage, FileCache cache, Map<String, String> files) throws Exception {
+	static StagedProjection.StageResult stage(ClientStorage storage, FileCache cache, Map<String, String> files)
+			throws Exception {
 		return new StagedProjection(storage, cache, null).stage(rows(storage, files), StagedProjection.Hooks.NONE);
 	}
 

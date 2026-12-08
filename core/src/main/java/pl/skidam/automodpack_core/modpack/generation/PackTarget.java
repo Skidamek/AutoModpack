@@ -15,7 +15,9 @@ public record PackTarget(String modpackId, String contentToken, String policySha
 
 	public static PackTarget from(PackDocument document) {
 		if (document == null) throw new IllegalArgumentException("Pack document is missing");
-		return new PackTarget(document.manifest().modpackId(), document.contentToken(), document.policySha1(), document.ownershipLedger().digest());
+		return new PackTarget(
+				document.manifest().modpackId(), document.contentToken(), document.policySha1(),
+				document.ownershipLedger().digest());
 	}
 
 	public static PackTarget fromFlat(ModpackJsons.ModpackContentFields fields) {

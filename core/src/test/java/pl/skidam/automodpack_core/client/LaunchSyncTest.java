@@ -94,7 +94,8 @@ class LaunchSyncTest {
 	@BeforeEach
 	void installEnvironment() {
 		previousEnvironment = TestEnvironment.swap("fabric", "1.20.1", "test", "0.16.0");
-		if (LoaderServices.modpackLoaderOrNull() == null) LoaderServices.installModpackLoader(TestEnvironment.noopLoader());
+		if (LoaderServices.modpackLoaderOrNull() == null)
+			LoaderServices.installModpackLoader(TestEnvironment.noopLoader());
 		screens = new RecordingScreens();
 		ScreenManager.install(screens);
 	}
@@ -167,38 +168,76 @@ class LaunchSyncTest {
 
 	static Stream<Arguments> launchInputs() {
 		return Stream.of(
-				Arguments.of("first install waits for the welcome review", false, false, false, Target.SAME, Mutation.NONE, ApplyPolicy.LaunchAction.WAIT_FOR_REVIEW, null, false),
-				Arguments.of("trusted bootstrap applies a first install", false, true, false, Target.SAME, Mutation.NONE, ApplyPolicy.LaunchAction.APPLY, UpdateType.FULL, true),
-				Arguments.of("an unchanged installed pack reuses its projection", true, false, false, Target.SAME, Mutation.NONE, ApplyPolicy.LaunchAction.REUSE_ACTIVE, null, false),
-				Arguments.of("changed standard mods force a plan and then reuse", true, false, false, Target.SAME, Mutation.STANDARD_MODS_CHANGED, ApplyPolicy.LaunchAction.REUSE_ACTIVE, null, true),
-				Arguments.of("pending projection work forces a plan and then reuses", true, false, false, Target.SAME, Mutation.PENDING_PROJECTION, ApplyPolicy.LaunchAction.REUSE_ACTIVE, null, true),
-				Arguments.of("a detached pack forces a plan and then reuses", true, false, false, Target.SAME, Mutation.DETACHED, ApplyPolicy.LaunchAction.REUSE_ACTIVE, null, true),
-				Arguments.of("an installed advance applies as an update", true, false, false, Target.NEW_CONTENT, Mutation.NONE, ApplyPolicy.LaunchAction.APPLY, UpdateType.UPDATE, true),
-				Arguments.of("an offline installed advance applies as an update", true, false, false, Target.NEW_CONTENT, Mutation.OFFLINE, ApplyPolicy.LaunchAction.APPLY, UpdateType.UPDATE, true),
-				Arguments.of("a manual version switch is skipped at launch", true, false, false, Target.MANUAL_VERSION, Mutation.NONE, ApplyPolicy.LaunchAction.SKIP_MANUAL_VERSION, null, true),
-				Arguments.of("unverified jars without launch consent are skipped", true, false, false, Target.UNVERIFIED_JAR, Mutation.NONE, ApplyPolicy.LaunchAction.SKIP_UNVERIFIED_JARS, null, true),
-				Arguments.of("unverified jars with launch consent apply", true, false, true, Target.UNVERIFIED_JAR, Mutation.NONE, ApplyPolicy.LaunchAction.APPLY, UpdateType.UPDATE, true),
-				Arguments.of("trusted bootstrap writes unverified jars on a first install", false, true, false, Target.UNVERIFIED_JAR, Mutation.NONE, ApplyPolicy.LaunchAction.APPLY, UpdateType.FULL, true));
+				Arguments.of(
+						"first install waits for the welcome review", false, false, false, Target.SAME, Mutation.NONE,
+						ApplyPolicy.LaunchAction.WAIT_FOR_REVIEW, null, false),
+				Arguments.of(
+						"trusted bootstrap applies a first install", false, true, false, Target.SAME, Mutation.NONE,
+						ApplyPolicy.LaunchAction.APPLY, UpdateType.FULL, true),
+				Arguments.of(
+						"an unchanged installed pack reuses its projection", true, false, false, Target.SAME,
+						Mutation.NONE, ApplyPolicy.LaunchAction.REUSE_ACTIVE, null, false),
+				Arguments.of(
+						"changed standard mods force a plan and then reuse", true, false, false, Target.SAME,
+						Mutation.STANDARD_MODS_CHANGED, ApplyPolicy.LaunchAction.REUSE_ACTIVE, null, true),
+				Arguments.of(
+						"pending projection work forces a plan and then reuses", true, false, false, Target.SAME,
+						Mutation.PENDING_PROJECTION, ApplyPolicy.LaunchAction.REUSE_ACTIVE, null, true),
+				Arguments.of(
+						"a detached pack forces a plan and then reuses", true, false, false, Target.SAME,
+						Mutation.DETACHED, ApplyPolicy.LaunchAction.REUSE_ACTIVE, null, true),
+				Arguments.of(
+						"an installed advance applies as an update", true, false, false, Target.NEW_CONTENT,
+						Mutation.NONE, ApplyPolicy.LaunchAction.APPLY, UpdateType.UPDATE, true),
+				Arguments.of(
+						"an offline installed advance applies as an update", true, false, false, Target.NEW_CONTENT,
+						Mutation.OFFLINE, ApplyPolicy.LaunchAction.APPLY, UpdateType.UPDATE, true),
+				Arguments.of(
+						"a manual version switch is skipped at launch", true, false, false, Target.MANUAL_VERSION,
+						Mutation.NONE, ApplyPolicy.LaunchAction.SKIP_MANUAL_VERSION, null, true),
+				Arguments.of(
+						"unverified jars without launch consent are skipped", true, false, false, Target.UNVERIFIED_JAR,
+						Mutation.NONE, ApplyPolicy.LaunchAction.SKIP_UNVERIFIED_JARS, null, true),
+				Arguments.of(
+						"unverified jars with launch consent apply", true, false, true, Target.UNVERIFIED_JAR,
+						Mutation.NONE, ApplyPolicy.LaunchAction.APPLY, UpdateType.UPDATE, true),
+				Arguments.of(
+						"trusted bootstrap writes unverified jars on a first install", false, true, false,
+						Target.UNVERIFIED_JAR, Mutation.NONE, ApplyPolicy.LaunchAction.APPLY, UpdateType.FULL, true));
 	}
 
 	@ParameterizedTest(name = "{0}")
 	@MethodSource("launchInputs")
-	void launchDecision(String name, boolean installed, boolean trusted, boolean launchConsent, Target targetKind, Mutation mutation, ApplyPolicy.LaunchAction expectedAction,
-			UpdateType expectedType, boolean expectedPlanned) throws Exception {
+	void launchDecision(
+			String name,
+			boolean installed,
+			boolean trusted,
+			boolean launchConsent,
+			Target targetKind,
+			Mutation mutation,
+			ApplyPolicy.LaunchAction expectedAction,
+			UpdateType expectedType,
+			boolean expectedPlanned) throws Exception {
 		World world = world();
-		SelectedModpackTarget installedTarget = installed ? install(world, target(world, null, files(CONFIG, "base"), "1.20.1")) : null;
+		SelectedModpackTarget installedTarget = installed
+				? install(world, target(world, null, files(CONFIG, "base"), "1.20.1"))
+				: null;
 		SelectedModpackTarget target = target(world, installedTarget, targetKind);
-		if (launchConsent) LaunchApplyState.setAllowsUnverifiedLaunchWrites(world.storage(), target.manifest().modpackId(), true);
+		if (launchConsent)
+			LaunchApplyState.setAllowsUnverifiedLaunchWrites(world.storage(), target.manifest().modpackId(), true);
 		boolean offline = mutation == Mutation.OFFLINE;
 		mutation.apply(world, installedTarget);
 
 		try (ModpackUpdater updater = open(world, target, offline)) {
 			ModpackSync sync = new ModpackSync(world.storage(), world.loader());
-			PackSession.LaunchDecision decision = updater.decideLaunch(trusted, offline, () -> sync.verdict(target, offline ? null : connection()).needsWork());
+			PackSession.LaunchDecision decision = updater.decideLaunch(
+					trusted, offline, () -> sync.verdict(target, offline ? null : connection()).needsWork());
 			assertEquals(expectedAction, decision.action(), name);
 			assertEquals(expectedPlanned, decision.prepared() != null, "whether a plan was built");
 			if (expectedType != null) {
-				ModpackApply.Applied applied = new ModpackApply.Applied(new Changelogs(), decision.prepared().installKind(), decision.prepared().plan().restartReasons(), false);
+				ModpackApply.Applied applied = new ModpackApply.Applied(
+						new Changelogs(), decision.prepared().installKind(),
+						decision.prepared().plan().restartReasons(), false);
 				assertEquals(expectedType, updater.launchRestartPlan(applied).type(), "restart type");
 			}
 		}
@@ -210,8 +249,11 @@ class LaunchSyncTest {
 		Path runtimeFile = world.storage().runtimeFile();
 		Files.deleteIfExists(runtimeFile);
 		Files.createDirectory(runtimeFile);
-		try (ModpackUpdater updater = new ModpackUpdater(world.storage(), world.loader(), null, ModpackUpdater.Source.offline())) {
-			ModpackApply.Applied applied = new ModpackApply.Applied(new Changelogs(), InstallKind.INSTALLED, Set.of(UpdatePlan.RestartReason.CHANGED_GAME_VERSION), false);
+		try (ModpackUpdater updater = new ModpackUpdater(
+				world.storage(), world.loader(), null, ModpackUpdater.Source.offline())) {
+			ModpackApply.Applied applied = new ModpackApply.Applied(
+					new Changelogs(), InstallKind.INSTALLED, Set.of(UpdatePlan.RestartReason.CHANGED_GAME_VERSION),
+					false);
 			ApplyPolicy.RestartPlan restart = updater.launchRestartPlan(applied);
 			assertEquals(RestartDemand.REQUIRED, restart.demand());
 			assertEquals(ApplyPolicy.RestartGuard.FAILED, restart.guard());
@@ -221,7 +263,8 @@ class LaunchSyncTest {
 	@Test
 	void noResolvedTargetSkipsTheLaunchApply() throws Exception {
 		World world = world();
-		try (ModpackUpdater updater = new ModpackUpdater(world.storage(), world.loader(), null, ModpackUpdater.Source.offline())) {
+		try (ModpackUpdater updater = new ModpackUpdater(
+				world.storage(), world.loader(), null, ModpackUpdater.Source.offline())) {
 			PackSession.LaunchDecision decision = updater.decideLaunch(false, true, () -> false);
 			assertEquals(ApplyPolicy.LaunchAction.SKIP_NO_TARGET, decision.action());
 			assertNull(decision.prepared());
@@ -233,9 +276,12 @@ class LaunchSyncTest {
 		World world = world();
 		SelectedModpackTarget target = target(world, null, files(CONFIG, "base"), "1.20.1");
 		try (ModpackApply apply = ModpackApply.open(target, world.storage(), null, null, null, false, world.loader())) {
-			ModpackApply.Prepared prepared = apply.planUpdate(InstallKind.FIRST_INSTALL, ExistingMods.NONE, false, false);
+			ModpackApply.Prepared prepared = apply
+					.planUpdate(InstallKind.FIRST_INSTALL, ExistingMods.NONE, false, false);
 			ModpackApply.Prepared approved = apply.consent(prepared, new ModpackApply.Consent(false, true));
-			assertFalse(LaunchApplyState.allowsUnverifiedLaunchWrites(world.storage(), PACK), "the dialog answer is not consent before the commit");
+			assertFalse(
+					LaunchApplyState.allowsUnverifiedLaunchWrites(world.storage(), PACK),
+					"the dialog answer is not consent before the commit");
 
 			apply.apply(approved);
 
@@ -245,7 +291,9 @@ class LaunchSyncTest {
 
 	@Test
 	void launchRestartTypeNamesASelectionChangeAsSelect() {
-		assertEquals(UpdateType.SELECT, ApplyPolicy.launchRestartType(InstallKind.INSTALLED, Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK)));
+		assertEquals(
+				UpdateType.SELECT, ApplyPolicy
+						.launchRestartType(InstallKind.INSTALLED, Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK)));
 		assertEquals(UpdateType.UPDATE, ApplyPolicy.launchRestartType(InstallKind.INSTALLED, Set.of()));
 	}
 
@@ -291,12 +339,19 @@ class LaunchSyncTest {
 
 	@ParameterizedTest(name = "{0}")
 	@MethodSource("verdicts")
-	void verdict(String name, boolean installed, State state, boolean needsWork, boolean firstInstall, boolean projectionMissing) throws Exception {
+	void verdict(
+			String name,
+			boolean installed,
+			State state,
+			boolean needsWork,
+			boolean firstInstall,
+			boolean projectionMissing) throws Exception {
 		World world = world();
 		SelectedModpackTarget target = target(world, null, files(CONFIG, "base"), "1.20.1");
 		if (installed) world.client().apply(target);
 		state.apply(world, target);
-		if (state == State.NEW_GENERATION) target = target(world, target, files(CONFIG, "base", ADDED, "added"), "1.20.1");
+		if (state == State.NEW_GENERATION)
+			target = target(world, target, files(CONFIG, "base", ADDED, "added"), "1.20.1");
 
 		ModpackSync.Verdict verdict = new ModpackSync(world.storage(), world.loader()).verdict(target, connection());
 
@@ -311,10 +366,12 @@ class LaunchSyncTest {
 		SelectedModpackTarget target = target(world, null, files(CONFIG, "base"), "1.20.1");
 		install(world, target);
 		ModpackSync sync = new ModpackSync(world.storage(), world.loader());
-		try (ModpackUpdater updater = new ModpackUpdater(world.storage(), world.loader(), target, ModpackUpdater.Source.offline())) {
+		try (ModpackUpdater updater = new ModpackUpdater(
+				world.storage(), world.loader(), target, ModpackUpdater.Source.offline())) {
 			updater.decideLaunch(false, true, () -> sync.verdict(target, connection()).needsWork());
 			FileCache.resetComputedHashCount();
-			PackSession.LaunchDecision decision = updater.decideLaunch(false, true, () -> sync.verdict(target, connection()).needsWork());
+			PackSession.LaunchDecision decision = updater
+					.decideLaunch(false, true, () -> sync.verdict(target, connection()).needsWork());
 			assertEquals(ApplyPolicy.LaunchAction.REUSE_ACTIVE, decision.action());
 			assertEquals(0, FileCache.computedHashCount(), "a warm no-op launch reads no unchanged file bytes");
 		}
@@ -336,7 +393,9 @@ class LaunchSyncTest {
 		ModpackSync.Verdict verdict = new ModpackSync(world.storage(), world.loader()).verdict(target, connection());
 
 		assertTrue(verdict.needsWork());
-		assertTrue(verdict.silentCorrection(), "a projection the committed generation no longer matches is written back silently");
+		assertTrue(
+				verdict.silentCorrection(),
+				"a projection the committed generation no longer matches is written back silently");
 	}
 
 	@Test
@@ -350,7 +409,8 @@ class LaunchSyncTest {
 		ModpackSync sync = new ModpackSync(world.storage(), world.loader());
 		assertTrue(sync.verdict(target, connection()).silentCorrection());
 
-		try (ModpackUpdater updater = new ModpackUpdater(world.storage(), world.loader(), target, ModpackUpdater.Source.offline())) {
+		try (ModpackUpdater updater = new ModpackUpdater(
+				world.storage(), world.loader(), target, ModpackUpdater.Source.offline())) {
 			updater.processSilentUpdate();
 		}
 
@@ -375,7 +435,8 @@ class LaunchSyncTest {
 		World world = world();
 		SelectedModpackTarget target = target(world, null, files("config/editable.toml", "editable"), "1.20.1", true);
 		world.client().apply(target);
-		Files.writeString(world.storage().gamePath("config/editable.toml"), "changed by the player", StandardCharsets.UTF_8);
+		Files.writeString(
+				world.storage().gamePath("config/editable.toml"), "changed by the player", StandardCharsets.UTF_8);
 
 		ModpackSync.Verdict verdict = new ModpackSync(world.storage(), world.loader()).verdict(target, connection());
 
@@ -386,14 +447,15 @@ class LaunchSyncTest {
 
 	@Test
 	void removalCommitsFromThePreviewAndRunsReleasedAndRemoved() throws Exception {
-		ClientStorage storage = TestDataRoot.openWithMods(temporaryDirectory.resolve("flow-game"), temporaryDirectory.resolve("flow-data"));
+		ClientStorage storage = TestDataRoot
+				.openWithMods(temporaryDirectory.resolve("flow-game"), temporaryDirectory.resolve("flow-data"));
 		installTarget(storage, "v1");
 		assertNotNull(storage.readActiveState());
 		boolean[] released = new boolean[1];
 		boolean[] removed = new boolean[1];
 
-		new ModpackUpdater(storage, TestEnvironment.noopLoader(), null, ModpackUpdater.Source.offline()).removeOrDeactivate(false, "Flow", () -> released[0] = true,
-				() -> removed[0] = true);
+		new ModpackUpdater(storage, TestEnvironment.noopLoader(), null, ModpackUpdater.Source.offline())
+				.removeOrDeactivate(false, "Flow", () -> released[0] = true, () -> removed[0] = true);
 
 		await(() -> screens.preview != null || screens.failure != null);
 		assertNull(screens.failure, String.valueOf(screens.failure));
@@ -411,14 +473,17 @@ class LaunchSyncTest {
 
 	@Test
 	void anUngatedSwitchAppliesInlineAndOffersTheRestart() throws Exception {
-		ClientStorage storage = TestDataRoot.openWithMods(temporaryDirectory.resolve("switch-game"), temporaryDirectory.resolve("switch-data"));
+		ClientStorage storage = TestDataRoot
+				.openWithMods(temporaryDirectory.resolve("switch-game"), temporaryDirectory.resolve("switch-data"));
 		SelectedModpackTarget installed = installTarget(storage, "v1");
 		SelectedModpackTarget next = target(storage, installed.document(), "v2", 1);
 		SelectionIntent applied = new ClientGenerationStore(storage).appliedSelection(PACK).orElse(null);
 		storage.selections().put(PACK, next.selection().intent());
 		boolean[] released = new boolean[1];
 
-		ModpackUpdater.switchInstalled(storage, next.document(), applied, next.selection().intent(), "Flow", () -> released[0] = true, TestEnvironment.noopLoader());
+		ModpackUpdater.switchInstalled(
+				storage, next.document(), applied, next.selection().intent(), "Flow", () -> released[0] = true,
+				TestEnvironment.noopLoader());
 
 		await(() -> screens.restart || screens.failure != null);
 		await(() -> screens.last == RecordingScreens.Kind.RESTORE || screens.failure != null);
@@ -431,14 +496,16 @@ class LaunchSyncTest {
 
 	private static SelectedModpackTarget installTarget(ClientStorage storage, String content) throws Exception {
 		SelectedModpackTarget target = target(storage, null, content, 0);
-		try (ModpackApply apply = ModpackApply.open(target, storage, null, null, null, false, TestEnvironment.noopLoader())) {
+		try (ModpackApply apply = ModpackApply
+				.open(target, storage, null, null, null, false, TestEnvironment.noopLoader())) {
 			ModpackApply.Prepared prepared = apply.planUpdate(null, ExistingMods.NONE, false, false);
 			apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE));
 		}
 		return target;
 	}
 
-	private static SelectedModpackTarget target(ClientStorage storage, PackDocument parent, String content, int version) throws Exception {
+	private static SelectedModpackTarget target(ClientStorage storage, PackDocument parent, String content, int version)
+			throws Exception {
 		byte[] bytes = (CONFIG + " " + content).getBytes(StandardCharsets.UTF_8);
 		ClientObjectStore.storeObject(storage, HashUtils.sha1(bytes), bytes);
 		ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
@@ -449,12 +516,17 @@ class LaunchSyncTest {
 		fields.mcVersion = "1.20.1";
 		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 		group.selection = GroupSelectionMode.REQUIRED;
-		group.files = Map.of(CONFIG, new ModpackJsons.CompleteModpackContentFields.GroupFileFields(String.valueOf(bytes.length), false, HashUtils.sha1(bytes), "0"));
+		group.files = Map.of(
+				CONFIG, new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+						String.valueOf(bytes.length), false, HashUtils.sha1(bytes), "0"));
 		fields.groups = Map.of("main", group);
 		GroupManifest manifest = GroupManifestValidator.validate(fields);
-		PackDocument document = parent == null ? TestPacks.document(manifest) : TestPacks.document(manifest, parent.ownershipLedger(), TestPacks.CREATED.plusSeconds(version));
+		PackDocument document = parent == null ? TestPacks.document(manifest)
+				: TestPacks.document(manifest, parent.ownershipLedger(), TestPacks.CREATED.plusSeconds(version));
 		TestPacks.stageGeneration(storage, document);
-		return SelectedModpackTarget.prepare(document, parent == null ? null : SelectionIntent.DEFAULTS, SelectionIntent.DEFAULTS, ClientPlatform.LINUX);
+		return SelectedModpackTarget.prepare(
+				document, parent == null ? null : SelectionIntent.DEFAULTS, SelectionIntent.DEFAULTS,
+				ClientPlatform.LINUX);
 	}
 
 	// --- the review state machine and launch-consent staging ---
@@ -531,15 +603,20 @@ class LaunchSyncTest {
 
 	@Test
 	void cancellingAnApprovedReviewBeforeTheCommitStartsRestoresTheScreenAndClosesTheTransport() throws Exception {
-		ClientStorage storage = TestDataRoot.openWithMods(temporaryDirectory.resolve("approved-cancel-game"), temporaryDirectory.resolve("approved-cancel-data"));
-		SelectedModpackTarget target = TestPacks.generation(storage, PACK, Map.of(CONFIG, "base"), Set.of(), null, TestPacks.CREATED);
+		ClientStorage storage = TestDataRoot.openWithMods(
+				temporaryDirectory.resolve("approved-cancel-game"), temporaryDirectory.resolve("approved-cancel-data"));
+		SelectedModpackTarget target = TestPacks
+				.generation(storage, PACK, Map.of(CONFIG, "base"), Set.of(), null, TestPacks.CREATED);
 		PlanningGateLoader loader = new PlanningGateLoader();
 		NoopTransport transport = new NoopTransport();
-		ModpackUpdater updater = new ModpackUpdater(storage, loader, target, ModpackUpdater.Source.live(connection(), transport));
+		ModpackUpdater updater = new ModpackUpdater(
+				storage, loader, target, ModpackUpdater.Source.live(connection(), transport));
 
 		updater.beginFirstInstallReview();
 		updater.startConfirmedUpdate();
-		assertTrue(loader.planning.await(30, TimeUnit.SECONDS), "the approved review blocks inside planning before start()");
+		assertTrue(
+				loader.planning.await(30, TimeUnit.SECONDS),
+				"the approved review blocks inside planning before start()");
 
 		updater.cancelFromPlayer();
 		loader.release.countDown();
@@ -609,7 +686,9 @@ class LaunchSyncTest {
 		assertTrue(harness.updater().existingMods().keepExisting());
 		assertTrue(harness.updater().existingMods().archived().isEmpty());
 		assertEquals(Boolean.TRUE, harness.updater().stagedLaunchConsent());
-		assertFalse(LaunchApplyState.allowsUnverifiedLaunchWrites(harness.storage(), harness.modpackId()), "a cancelled review never writes its staged consent");
+		assertFalse(
+				LaunchApplyState.allowsUnverifiedLaunchWrites(harness.storage(), harness.modpackId()),
+				"a cancelled review never writes its staged consent");
 	}
 
 	@Test
@@ -618,7 +697,9 @@ class LaunchSyncTest {
 		String modpackId = harness.modpackId();
 
 		harness.actions().setLaunchWritesUnverified().accept(true);
-		assertFalse(LaunchApplyState.allowsUnverifiedLaunchWrites(harness.storage(), modpackId), "an unconfirmed tick is not consent");
+		assertFalse(
+				LaunchApplyState.allowsUnverifiedLaunchWrites(harness.storage(), modpackId),
+				"an unconfirmed tick is not consent");
 		assertEquals(Boolean.TRUE, harness.updater().stagedLaunchConsent());
 
 		harness.updater().resetForNewPreview();
@@ -644,7 +725,9 @@ class LaunchSyncTest {
 	}
 
 	private static PreviewPayload payload(boolean writesUnverifiedJar, boolean launchWritesUnverified) {
-		return new PreviewPayload(null, "", "", writesUnverifiedJar ? 1 : 0, null, List.of(), null, launchWritesUnverified, Set.of(), null, () -> {}, () -> {});
+		return new PreviewPayload(
+				null, "", "", writesUnverifiedJar ? 1 : 0, null, List.of(), null, launchWritesUnverified, Set.of(),
+				null, () -> {}, () -> {});
 	}
 
 	private record Harness(ModpackUpdater updater, ReviewConsent actions, ClientStorage storage, String modpackId) {}
@@ -654,15 +737,21 @@ class LaunchSyncTest {
 	}
 
 	private Harness harness(boolean leftoverMod, boolean liveConnection) throws Exception {
-		ClientStorage storage = TestDataRoot.openWithMods(temporaryDirectory.resolve("review-game" + worlds), temporaryDirectory.resolve("review-data" + worlds));
+		ClientStorage storage = TestDataRoot.openWithMods(
+				temporaryDirectory.resolve("review-game" + worlds), temporaryDirectory.resolve("review-data" + worlds));
 		worlds++;
 		if (leftoverMod) Files.writeString(storage.modsDirectory().resolve("leftover.jar"), "not a real mod jar");
 		GroupManifest manifest = TestPacks.manifest("test pack", "config/a.txt", "hello");
-		SelectedModpackTarget target = SelectedModpackTarget.prepareDefault(TestPacks.head(manifest), ClientPlatform.LINUX);
+		SelectedModpackTarget target = SelectedModpackTarget
+				.prepareDefault(TestPacks.head(manifest), ClientPlatform.LINUX);
 		ConnectionJsons.ConnectionInfo connection = liveConnection
-				? new ConnectionJsons.ConnectionInfo(InetSocketAddress.createUnresolved("127.0.0.1", 25565), InetSocketAddress.createUnresolved("127.0.0.1", 25565), ModpackConnectionMode.HTTP, null)
+				? new ConnectionJsons.ConnectionInfo(
+						InetSocketAddress.createUnresolved("127.0.0.1", 25565),
+						InetSocketAddress.createUnresolved("127.0.0.1", 25565), ModpackConnectionMode.HTTP, null)
 				: null;
-		ModpackUpdater updater = new ModpackUpdater(storage, TestEnvironment.noopLoader(), target, connection == null ? ModpackUpdater.Source.offline() : ModpackUpdater.Source.live(connection, null));
+		ModpackUpdater updater = new ModpackUpdater(
+				storage, TestEnvironment.noopLoader(), target,
+				connection == null ? ModpackUpdater.Source.offline() : ModpackUpdater.Source.live(connection, null));
 		return new Harness(updater, updater.reviewConsent(), storage, target.manifest().modpackId());
 	}
 
@@ -708,7 +797,9 @@ class LaunchSyncTest {
 	}
 
 	private ClientStorage reviewStorage(String name) throws Exception {
-		return TestDataRoot.open(Files.createDirectory(temporaryDirectory.resolve("game-" + name)), Files.createDirectory(temporaryDirectory.resolve("data-" + name)));
+		return TestDataRoot.open(
+				Files.createDirectory(temporaryDirectory.resolve("game-" + name)),
+				Files.createDirectory(temporaryDirectory.resolve("data-" + name)));
 	}
 
 	// --- shared plumbing ---
@@ -726,13 +817,24 @@ class LaunchSyncTest {
 		return target(world, installed, files, mcVersion);
 	}
 
-	private static SelectedModpackTarget target(World world, SelectedModpackTarget installed, Map<String, String> files, String mcVersion) throws Exception {
+	private static SelectedModpackTarget target(
+			World world,
+			SelectedModpackTarget installed,
+			Map<String, String> files,
+			String mcVersion) throws Exception {
 		return target(world, installed, files, mcVersion, false);
 	}
 
-	private static SelectedModpackTarget target(World world, SelectedModpackTarget installed, Map<String, String> files, String mcVersion, boolean editable) throws Exception {
+	private static SelectedModpackTarget target(
+			World world,
+			SelectedModpackTarget installed,
+			Map<String, String> files,
+			String mcVersion,
+			boolean editable) throws Exception {
 		Set<String> editablePaths = editable ? files.keySet() : Set.of();
-		return TestPacks.generation(world.storage(), PACK, "fabric", "0.16.0", mcVersion, files, editablePaths, installed, TestPacks.CREATED.plusSeconds(1));
+		return TestPacks.generation(
+				world.storage(), PACK, "fabric", "0.16.0", mcVersion, files, editablePaths, installed,
+				TestPacks.CREATED.plusSeconds(1));
 	}
 
 	private static Map<String, String> files(String... pairs) {
@@ -742,12 +844,16 @@ class LaunchSyncTest {
 	}
 
 	private static ModpackUpdater open(World world, SelectedModpackTarget target, boolean offline) {
-		if (offline) return new ModpackUpdater(world.storage(), world.loader(), target, ModpackUpdater.Source.offline());
-		return new ModpackUpdater(world.storage(), world.loader(), target, ModpackUpdater.Source.live(connection(), new NoopTransport()));
+		if (offline)
+			return new ModpackUpdater(world.storage(), world.loader(), target, ModpackUpdater.Source.offline());
+		return new ModpackUpdater(
+				world.storage(), world.loader(), target, ModpackUpdater.Source.live(connection(), new NoopTransport()));
 	}
 
 	private static ConnectionJsons.ConnectionInfo connection() {
-		return new ConnectionJsons.ConnectionInfo(InetSocketAddress.createUnresolved("127.0.0.1", 25565), InetSocketAddress.createUnresolved("127.0.0.1", 25565), ModpackConnectionMode.HTTP, null);
+		return new ConnectionJsons.ConnectionInfo(
+				InetSocketAddress.createUnresolved("127.0.0.1", 25565),
+				InetSocketAddress.createUnresolved("127.0.0.1", 25565), ModpackConnectionMode.HTTP, null);
 	}
 
 	private static void await(BooleanSupplier condition) throws InterruptedException {
@@ -845,22 +951,38 @@ class LaunchSyncTest {
 		private volatile boolean closed;
 
 		@Override
-		public CompletableFuture<Path> downloadObject(byte[] sha1Hex, Path destination, long fileSize, IntConsumer progress) {
+		public CompletableFuture<Path> downloadObject(
+				byte[] sha1Hex,
+				Path destination,
+				long fileSize,
+				IntConsumer progress) {
 			return CompletableFuture.failedFuture(new IOException("No wire in the launch decision test"));
 		}
 
 		@Override
-		public CompletableFuture<Path> downloadSmallObject(byte[] sha1Hex, Path destination, long maxBytes, OutputStream tap) {
+		public CompletableFuture<Path> downloadSmallObject(
+				byte[] sha1Hex,
+				Path destination,
+				long maxBytes,
+				OutputStream tap) {
 			return CompletableFuture.failedFuture(new IOException("No wire in the launch decision test"));
 		}
 
 		@Override
-		public CompletableFuture<DocumentFetch> downloadDocument(byte[] key, Path destination, PackTransport.DocumentConditional conditional, IntConsumer progress) {
+		public CompletableFuture<DocumentFetch> downloadDocument(
+				byte[] key,
+				Path destination,
+				PackTransport.DocumentConditional conditional,
+				IntConsumer progress) {
 			return CompletableFuture.failedFuture(new IOException("No wire in the launch decision test"));
 		}
 
 		@Override
-		public CompletableFuture<DocumentFetch> downloadDocument(byte[] key, Path destination, PackTransport.DocumentConditional conditional, OutputStream tap) {
+		public CompletableFuture<DocumentFetch> downloadDocument(
+				byte[] key,
+				Path destination,
+				PackTransport.DocumentConditional conditional,
+				OutputStream tap) {
 			return CompletableFuture.failedFuture(new IOException("No wire in the launch decision test"));
 		}
 

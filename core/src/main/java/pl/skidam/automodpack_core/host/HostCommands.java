@@ -47,7 +47,8 @@ public final class HostCommands {
 	private final HostPinServices pins;
 	private final Executor async;
 
-	public HostCommands(Path gameDirectory, ReplySink sink, Runnable roleSync, Function<String, String> quoting, HostPinServices pins, Executor async) {
+	public HostCommands(Path gameDirectory, ReplySink sink, Runnable roleSync, Function<String, String> quoting,
+			HostPinServices pins, Executor async) {
 		this.gameDirectory = gameDirectory;
 		this.presenter = new HostPresenter(sink, quoting);
 		this.roleSync = roleSync;
@@ -55,13 +56,18 @@ public final class HostCommands {
 		this.async = async;
 	}
 
-	public HostCommands(ReplySink sink, Runnable roleSync, Function<String, String> quoting, HostPinServices pins, Executor async) {
+	public HostCommands(ReplySink sink, Runnable roleSync, Function<String, String> quoting, HostPinServices pins,
+			Executor async) {
 		this(GameDirectory.current(), sink, roleSync, quoting, pins, async);
 	}
 
 	public record Generated(String modpackId, String name, String contentToken) {}
 
-	public record Overview(HostSource nextSource, Optional<Generated> generated, List<JournalEntry> history, String fingerprint) {
+	public record Overview(
+			HostSource nextSource,
+			Optional<Generated> generated,
+			List<JournalEntry> history,
+			String fingerprint) {
 		public String pinSuffix() {
 			return fingerprint == null ? null : "#amp1=" + fingerprint;
 		}
@@ -130,17 +136,21 @@ public final class HostCommands {
 
 		String address = AddressHelpers.formatAddress(origin);
 		if (ServerConfigStore.current().disableInternalTLS) {
-			presenter.joinAddress(address,
+			presenter.joinAddress(
+					address,
 					"disable-internal-tls is enabled, so the built-in host has no AutoModpack certificate fingerprint to pin. When a reverse proxy or tunnel terminates TLS, clients verify against that front-end's certificate.");
 			return SUCCESS;
 		}
 		if (Hosting.server().endpointOwner() == NettyServer.EndpointOwner.EXTERNAL) {
-			presenter.joinAddress(address, "The advertised endpoint is served externally, so clients verify against that front-end's TLS certificate instead of this host's.");
+			presenter.joinAddress(
+					address,
+					"The advertised endpoint is served externally, so clients verify against that front-end's TLS certificate instead of this host's.");
 			return SUCCESS;
 		}
 		String fingerprint = Hosting.server().getCertificateFingerprint();
 		if (fingerprint == null) {
-			presenter.error("The certificate fingerprint is unavailable. Start the host with /automodpack host start first.");
+			presenter.error(
+					"The certificate fingerprint is unavailable. Start the host with /automodpack host start first.");
 			return SUCCESS;
 		}
 		presenter.invite(pins.pinnedAddress(address, fingerprint), address);
@@ -182,11 +192,19 @@ public final class HostCommands {
 		async("Bootstrap export", () -> {
 			try {
 				ModpackConnectionMode resolvedMode = mode == null ? ServerConfigStore.current().connectionMode : mode;
-				InetSocketAddress resolvedEndpoint = BootstrapConfig.resolveEndpoint(origin, ServerConfigStore.current(), endpoint, resolvedMode);
-				PackDocument current = Hosting.role().currentDocument().orElseThrow(() -> new IllegalArgumentException("No published modpack is available; generate the modpack first"));
+				InetSocketAddress resolvedEndpoint = BootstrapConfig
+						.resolveEndpoint(origin, ServerConfigStore.current(), endpoint, resolvedMode);
+				PackDocument current = Hosting.role()
+						.currentDocument()
+						.orElseThrow(
+								() -> new IllegalArgumentException(
+										"No published modpack is available; generate the modpack first"));
 				String modpackId = ModpackId.requireValid(current.manifest().modpackId());
-				writeBootstrap(BootstrapConfig.install(origin, requireBootstrapFingerprint(), modpackId, resolvedEndpoint, resolvedMode,
-						pins.provisioningSecret(gameDirectory), serverName), true);
+				writeBootstrap(
+						BootstrapConfig.install(
+								origin, requireBootstrapFingerprint(), modpackId, resolvedEndpoint, resolvedMode,
+								pins.provisioningSecret(gameDirectory), serverName),
+						true);
 			} catch (IllegalArgumentException e) {
 				presenter.error(e.getMessage());
 			} catch (IOException e) {
@@ -199,7 +217,8 @@ public final class HostCommands {
 	private void writeBootstrap(ConnectionJsons.KnownHostsBootstrapFields fields, boolean install) {
 		Path bootstrapPath = gameDirectory.resolve(StoragePaths.BOOTSTRAP_EXPORT_FILE).normalize();
 		try {
-			Durable.rebuildable(bootstrapPath, ConnectionJsons.KnownHostsBootstrapFields.class, "Bootstrap export").writeUnlocked(fields);
+			Durable.rebuildable(bootstrapPath, ConnectionJsons.KnownHostsBootstrapFields.class, "Bootstrap export")
+					.writeUnlocked(fields);
 		} catch (IOException e) {
 			LOGGER.error("Failed to export bootstrap file", e);
 			presenter.error("Failed to write bootstrap file: " + e.getMessage());
@@ -209,7 +228,8 @@ public final class HostCommands {
 	}
 
 	private String requireBootstrapFingerprint() {
-		if (ServerConfigStore.current().disableInternalTLS) throw new IllegalArgumentException("Bootstrap export requires AutoModpack TLS to be enabled");
+		if (ServerConfigStore.current().disableInternalTLS)
+			throw new IllegalArgumentException("Bootstrap export requires AutoModpack TLS to be enabled");
 		String fingerprint = Hosting.server().getCertificateFingerprint();
 		if (fingerprint != null) return fingerprint;
 		// An externally served endpoint terminates TLS in front of this process, so the certificate clients actually see
@@ -217,7 +237,8 @@ public final class HostCommands {
 		if (Hosting.server().endpointOwner() == NettyServer.EndpointOwner.EXTERNAL)
 			throw new IllegalArgumentException(
 					"The advertised endpoint is served externally, so its certificate belongs to whatever terminates TLS in front of it; export that proxy's fingerprint instead of this host's");
-		throw new IllegalArgumentException("Certificate fingerprint is unavailable; start the AutoModpack host with TLS enabled first");
+		throw new IllegalArgumentException(
+				"Certificate fingerprint is unavailable; start the AutoModpack host with TLS enabled first");
 	}
 
 	public int hostAbout() {
@@ -252,7 +273,10 @@ public final class HostCommands {
 			roleSync.run();
 			if (refusedHostStart()) return;
 			presenter.line("Restarting modpack hosting...", ReplySink.Tone.YELLOW, true);
-			if (!Hosting.server().stop()) { presenter.line("Couldn't restart server!", ReplySink.Tone.RED, true); return; }
+			if (!Hosting.server().stop()) {
+				presenter.line("Couldn't restart server!", ReplySink.Tone.RED, true);
+				return;
+			}
 			Hosting.server().start();
 			reportHostStart("restarted");
 		});
@@ -270,7 +294,8 @@ public final class HostCommands {
 
 	private void reportHostStart(String action) {
 		var config = ServerConfigStore.current();
-		presenter.hostStartOutcome(action, Hosting.server().isRunning(), config.modpackHost, config.connectionMode, config.bindPort);
+		presenter.hostStartOutcome(
+				action, Hosting.server().isRunning(), config.modpackHost, config.connectionMode, config.bindPort);
 	}
 
 	public int activity() {
@@ -288,9 +313,15 @@ public final class HostCommands {
 	/** Inline, unlike the other commands: a command issued right after it (generate) must see the new config. */
 	public int reload() {
 		var reloaded = ConfigUtils.reloadServerConfig(gameDirectory.resolve(StoragePaths.SERVER_CONFIG_FILE));
-		if (reloaded.isEmpty()) { presenter.line("Error while reloading config file!", ReplySink.Tone.RED, true); return FAILURE; }
+		if (reloaded.isEmpty()) {
+			presenter.line("Error while reloading config file!", ReplySink.Tone.RED, true);
+			return FAILURE;
+		}
 		presenter.line("AutoModpack server config reloaded!", ReplySink.Tone.GREEN, true);
-		if (reloaded.get().connectionSettingsChanged()) presenter.line("Connection settings changed. Run /automodpack host restart to apply them.", ReplySink.Tone.YELLOW, false);
+		if (reloaded.get().connectionSettingsChanged())
+			presenter.line(
+					"Connection settings changed. Run /automodpack host restart to apply them.", ReplySink.Tone.YELLOW,
+					false);
 		return SUCCESS;
 	}
 
@@ -312,14 +343,18 @@ public final class HostCommands {
 			presenter.generationStarting(preview);
 			long start = System.currentTimeMillis();
 			if (preview) presenter.preview(start, Hosting.executor().preview(notes));
-			else presenter.publication(start, guarded ? Hosting.executor().publishIfContent(expectedToken, notes) : Hosting.executor().publish(notes));
+			else
+				presenter.publication(
+						start, guarded ? Hosting.executor().publishIfContent(expectedToken, notes)
+								: Hosting.executor().publish(notes));
 		});
 		return SUCCESS;
 	}
 
 	/** Generation commands act on this world's own generation, which a session hosting something else must not touch. */
 	private boolean refusedGeneration() {
-		Optional<String> refusal = Hosting.roleOrNull() == null ? Optional.of("The modpack host is not running") : Hosting.role().generationRefusal();
+		Optional<String> refusal = Hosting.roleOrNull() == null ? Optional.of("The modpack host is not running")
+				: Hosting.role().generationRefusal();
 		refusal.ifPresent(reason -> presenter.failure(reason, false));
 		return refusal.isPresent();
 	}
@@ -330,7 +365,9 @@ public final class HostCommands {
 		if (targetSeq < 1) return FAILURE;
 		async("Modpack revert preview", () -> {
 			if (!resolveAndReportRevertTarget(targetSeq)) return;
-			presenter.line("Confirmation required: /automodpack generate revert " + targetSeq + " confirm", ReplySink.Tone.YELLOW, false);
+			presenter.line(
+					"Confirmation required: /automodpack generate revert " + targetSeq + " confirm",
+					ReplySink.Tone.YELLOW, false);
 		});
 		return SUCCESS;
 	}
@@ -380,8 +417,11 @@ public final class HostCommands {
 			presenter.line("Exporting the HTTP contract tree...", ReplySink.Tone.YELLOW, true);
 			try {
 				HttpExporter.Result result = Hosting.executor().exportHttp(Path.of(directory), includeAll);
-				if (result instanceof HttpExporter.Result.Exported exported) presenter.line(exported.receipt(directory), ReplySink.Tone.GREEN, true);
-				else if (result instanceof HttpExporter.Result.Refused refused) presenter.failure(refused.refusal().detail(), true);
+				if (result instanceof HttpExporter.Result.Exported exported)
+					presenter.line(exported.receipt(directory), ReplySink.Tone.GREEN, true);
+				else
+					if (result instanceof HttpExporter.Result.Refused refused)
+						presenter.failure(refused.refusal().detail(), true);
 			} catch (IOException e) {
 				presenter.failure("could not export the HTTP contract tree: " + e.getMessage(), true);
 			}
@@ -416,8 +456,10 @@ public final class HostCommands {
 		async("Group overview", () -> {
 			try {
 				Optional<PackDocument> published = Hosting.role().currentDocument();
-				presenter.groupOverview(GroupInspector.overview(ServerConfigStore.current().modpack, published.map(PackDocument::manifest).orElse(null),
-						gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR)));
+				presenter.groupOverview(
+						GroupInspector.overview(
+								ServerConfigStore.current().modpack, published.map(PackDocument::manifest).orElse(null),
+								gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR)));
 			} catch (IOException e) {
 				presenter.line("Failed to read the published modpack: " + e.getMessage(), ReplySink.Tone.RED, true);
 			}
@@ -429,7 +471,9 @@ public final class HostCommands {
 		async("Group detail", () -> {
 			try {
 				Optional<PackDocument> published = Hosting.role().currentDocument();
-				Optional<List<String>> lines = GroupInspector.detail(ServerConfigStore.current().modpack, groupId, published.map(PackDocument::manifest).orElse(null),
+				Optional<List<String>> lines = GroupInspector.detail(
+						ServerConfigStore.current().modpack, groupId,
+						published.map(PackDocument::manifest).orElse(null),
 						gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR));
 				if (lines.isEmpty()) presenter.groupUnknown(groupId);
 				else presenter.groupOverview(lines.get());
@@ -443,9 +487,12 @@ public final class HostCommands {
 	public int groupsImport(String folder) {
 		async("Import groups", () -> {
 			try {
-				GroupInspector.ImportResult result = GroupInspector.importFolders(gameDirectory.resolve(StoragePaths.SERVER_CONFIG_FILE),
-						gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR), ServerConfigStore.current().modpack, folder);
-				if (!result.imported().isEmpty()) ConfigUtils.reloadServerConfig(gameDirectory.resolve(StoragePaths.SERVER_CONFIG_FILE));
+				GroupInspector.ImportResult result = GroupInspector.importFolders(
+						gameDirectory.resolve(StoragePaths.SERVER_CONFIG_FILE),
+						gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR), ServerConfigStore.current().modpack,
+						folder);
+				if (!result.imported().isEmpty())
+					ConfigUtils.reloadServerConfig(gameDirectory.resolve(StoragePaths.SERVER_CONFIG_FILE));
 				presenter.groupImport(result);
 			} catch (Exception e) {
 				presenter.line("Failed to import group folders: " + e.getMessage(), ReplySink.Tone.RED, true);

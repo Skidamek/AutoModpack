@@ -33,15 +33,22 @@ final class ApplyPolicy {
 	/** Whether the plan needs a player review: a missing projection, a changed generation identity, or any plan impact. */
 	static boolean needsReview(ModpackApply.Prepared plan) {
 		if (plan.installKind() == InstallKind.FIRST_INSTALL) return true;
-		boolean impact = plan.plan().hasWork() || !plan.plan().conflicts().isEmpty() || !plan.plan().restartReasons().isEmpty()
-				|| !Objects.equals(plan.plan().plannedClientConfig(), plan.update() == null ? null : plan.update().logicalConfig());
+		boolean impact = plan.plan().hasWork() || !plan.plan().conflicts().isEmpty()
+				|| !plan.plan().restartReasons().isEmpty()
+				|| !Objects.equals(
+						plan.plan().plannedClientConfig(),
+						plan.update() == null ? null : plan.update().logicalConfig());
 		ModpackJsons.ModpackContentFields installed = plan.installed();
 		if (installed != null && !impact) return false;
 		return installed == null || !PackTarget.fromFlat(installed).equals(plan.plan().packTarget()) || impact;
 	}
 
 	/** A switch previews only for a jar it would write without the launch consent, or for a local mod it would leave behind. */
-	static boolean switchNeedsPreview(boolean updatePresent, int unverifiedJarCount, boolean launchWritesUnverified, boolean unownedLocalMods) {
+	static boolean switchNeedsPreview(
+			boolean updatePresent,
+			int unverifiedJarCount,
+			boolean launchWritesUnverified,
+			boolean unownedLocalMods) {
 		return updatePresent && (unownedLocalMods || unverifiedJarCount > 0 && !launchWritesUnverified);
 	}
 
@@ -51,26 +58,43 @@ final class ApplyPolicy {
 	 * projection, and everything else applies. A first install whose plan needs review waits for the welcome screen
 	 * through the caller, never here.
 	 */
-	static LaunchAction launchDecision(InstallKind installKind, boolean manualVersionSwitch, boolean writesUnverifiedJar, boolean trustedBootstrap, boolean launchWritesUnverified,
+	static LaunchAction launchDecision(
+			InstallKind installKind,
+			boolean manualVersionSwitch,
+			boolean writesUnverifiedJar,
+			boolean trustedBootstrap,
+			boolean launchWritesUnverified,
 			boolean needsReview) {
 		if (manualVersionSwitch) return LaunchAction.SKIP_MANUAL_VERSION;
-		if (writesUnverifiedJar && !trustedBootstrap && !launchWritesUnverified) return LaunchAction.SKIP_UNVERIFIED_JARS;
+		if (writesUnverifiedJar && !trustedBootstrap && !launchWritesUnverified)
+			return LaunchAction.SKIP_UNVERIFIED_JARS;
 		return installKind == InstallKind.INSTALLED && !needsReview ? LaunchAction.REUSE_ACTIVE : LaunchAction.APPLY;
 	}
 
 	/** The preload restart demand; standard mods mutations are absorbed only when preload can hot-load them. */
-	static RestartPlan launchRestartPlan(InstallKind installKind, Set<UpdatePlan.RestartReason> reasons, boolean absorbStandardModsMutations) {
-		return new RestartPlan(RestartPolicy.atPreload(reasons, absorbStandardModsMutations), launchRestartType(installKind, reasons), RestartGuard.ALLOW);
+	static RestartPlan launchRestartPlan(
+			InstallKind installKind,
+			Set<UpdatePlan.RestartReason> reasons,
+			boolean absorbStandardModsMutations) {
+		return new RestartPlan(
+				RestartPolicy.atPreload(reasons, absorbStandardModsMutations), launchRestartType(installKind, reasons),
+				RestartGuard.ALLOW);
 	}
 
 	/** The in-game restart demand and type; a silent correction may downgrade it afterwards. */
-	static RestartPlan inGameRestartPlan(InstallKind installKind, Set<UpdatePlan.RestartReason> reasons, Set<String> changedPaths) {
-		return new RestartPlan(RestartPolicy.inGame(reasons, changedPaths), inGameRestartType(installKind, reasons), RestartGuard.ALLOW);
+	static RestartPlan inGameRestartPlan(
+			InstallKind installKind,
+			Set<UpdatePlan.RestartReason> reasons,
+			Set<String> changedPaths) {
+		return new RestartPlan(
+				RestartPolicy.inGame(reasons, changedPaths), inGameRestartType(installKind, reasons),
+				RestartGuard.ALLOW);
 	}
 
 	/** A silent correction keeps only a required restart; an offered or absent one disappears with the join write-back. */
 	static RestartPlan silentCorrectionRestart(RestartPlan inGame) {
-		return inGame.demand() == RestartDemand.REQUIRED ? inGame : new RestartPlan(RestartDemand.NONE, inGame.type(), RestartGuard.ALLOW);
+		return inGame.demand() == RestartDemand.REQUIRED ? inGame
+				: new RestartPlan(RestartDemand.NONE, inGame.type(), RestartGuard.ALLOW);
 	}
 
 	/**
@@ -78,7 +102,9 @@ final class ApplyPolicy {
 	 * {@code SELECTED_MODPACK}; only a later changed selection counts as a select.
 	 */
 	static UpdateType launchRestartType(InstallKind installKind, Set<UpdatePlan.RestartReason> reasons) {
-		return installKind == InstallKind.FIRST_INSTALL ? UpdateType.FULL : reasons.contains(UpdatePlan.RestartReason.SELECTED_MODPACK) ? UpdateType.SELECT : UpdateType.UPDATE;
+		return installKind == InstallKind.FIRST_INSTALL ? UpdateType.FULL
+				: reasons.contains(UpdatePlan.RestartReason.SELECTED_MODPACK) ? UpdateType.SELECT
+				: UpdateType.UPDATE;
 	}
 
 	/**
@@ -86,11 +112,18 @@ final class ApplyPolicy {
 	 * is the opposite priority of {@link #launchRestartType}, and both orderings are load-bearing.
 	 */
 	static UpdateType inGameRestartType(InstallKind installKind, Set<UpdatePlan.RestartReason> reasons) {
-		return reasons.contains(UpdatePlan.RestartReason.SELECTED_MODPACK) ? UpdateType.SELECT : installKind == InstallKind.FIRST_INSTALL ? UpdateType.FULL : UpdateType.UPDATE;
+		return reasons.contains(UpdatePlan.RestartReason.SELECTED_MODPACK) ? UpdateType.SELECT
+				: installKind == InstallKind.FIRST_INSTALL ? UpdateType.FULL
+				: UpdateType.UPDATE;
 	}
 
 	/** Only a drifted projection of an unchanged generation corrects silently; any new content or config needs a screen. */
-	static boolean silentCorrection(boolean needsWork, boolean projectionChanged, boolean contentChanged, boolean configChanged, boolean pending) {
+	static boolean silentCorrection(
+			boolean needsWork,
+			boolean projectionChanged,
+			boolean contentChanged,
+			boolean configChanged,
+			boolean pending) {
 		return needsWork && projectionChanged && !contentChanged && !configChanged && !pending;
 	}
 }

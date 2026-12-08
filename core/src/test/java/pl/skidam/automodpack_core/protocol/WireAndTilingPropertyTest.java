@@ -97,7 +97,9 @@ class WireAndTilingPropertyTest {
 						while (batchEnd < schedules.size()) {
 							List<StepSpec> candidate = schedules.get(batchEnd);
 							long candidateDebit = scheduleDebit(candidate);
-							if (batchEnd > batchStart && (batchDebit + candidateDebit > NetUtils.PIPELINE_WINDOW_BYTES || batchSteps + candidate.size() > 64)) break;
+							if (batchEnd > batchStart && (batchDebit + candidateDebit > NetUtils.PIPELINE_WINDOW_BYTES
+									|| batchSteps + candidate.size() > 64))
+								break;
 							batchDebit += candidateDebit;
 							batchSteps += candidate.size();
 							batchEnd++;
@@ -120,7 +122,9 @@ class WireAndTilingPropertyTest {
 						List<AtomicInteger> settlements = new ArrayList<>(steps.size());
 						try {
 							for (Step step : steps) {
-								futures.add(connection.sendDownloadFile(step.key().getBytes(StandardCharsets.UTF_8), take(step)));
+								futures.add(
+										connection.sendDownloadFile(
+												step.key().getBytes(StandardCharsets.UTF_8), take(step)));
 								settlements.add(new AtomicInteger());
 							}
 							peer.awaitRequests(expectedReads);
@@ -135,23 +139,32 @@ class WireAndTilingPropertyTest {
 							assertEquals(1, settlements.get(index).get(), label + " must settle exactly once");
 							if (staleIndex >= 0 && index > staleIndex) {
 								assertNotNull(failure, label + " is behind a stale range and must fail");
-								assertFalse(failure instanceof HttpStatusException, label + " must not inherit the stale range verdict: " + failure);
+								assertFalse(
+										failure instanceof HttpStatusException,
+										label + " must not inherit the stale range verdict: " + failure);
 								continue;
 							}
 							if (index == staleIndex) {
-								assertInstanceOf(HttpStatusException.class, failure, label + " must carry its own stale range verdict");
-								assertEquals(HttpStatusException.Verdict.STALE_RANGE, ((HttpStatusException) failure).verdict());
+								assertInstanceOf(
+										HttpStatusException.class, failure,
+										label + " must carry its own stale range verdict");
+								assertEquals(
+										HttpStatusException.Verdict.STALE_RANGE,
+										((HttpStatusException) failure).verdict());
 								continue;
 							}
 							assertStepOutcome(step, failure, WIRE_SEED + step.schedule());
 						}
 						boolean zstdDelivered = false;
 						for (int index = 0; index < steps.size(); index++) {
-							if (steps.get(index).kind() == ResponseKind.ZSTD && (staleIndex < 0 || index < staleIndex)) zstdDelivered = true;
+							if (steps.get(index).kind() == ResponseKind.ZSTD && (staleIndex < 0 || index < staleIndex))
+								zstdDelivered = true;
 						}
 						if (zstdDelivered) {
 							sawZstd = true;
-							assertTrue(ZstdDecoderPool.idle() >= 1, "schedule " + steps.get(0).schedule() + ": a zstd response must return its decoder to the idle pool");
+							assertTrue(
+									ZstdDecoderPool.idle() >= 1, "schedule " + steps.get(0).schedule()
+											+ ": a zstd response must return its decoder to the idle pool");
 						}
 						if (staleIndex >= 0) {
 							// A stale range spends the lane; the next batch proves alignment starts from a fresh one.
@@ -163,7 +176,8 @@ class WireAndTilingPropertyTest {
 				} finally {
 					connection.close();
 				}
-				for (ResponseKind kind : ResponseKind.values()) assertTrue(kindCounts[kind.ordinal()] > 0, "the schedule must exercise " + kind);
+				for (ResponseKind kind : ResponseKind.values())
+					assertTrue(kindCounts[kind.ordinal()] > 0, "the schedule must exercise " + kind);
 				assertTrue(sawZstd, "the schedule must deliver at least one zstd response");
 			}
 		} finally {
@@ -204,7 +218,8 @@ class WireAndTilingPropertyTest {
 					}
 					case 2 -> {
 						Path marker = PartialResume.progressFile(directory, start);
-						Files.writeString(marker, Long.toString(random.nextLong(tileLength + 1)), StandardCharsets.UTF_8);
+						Files.writeString(
+								marker, Long.toString(random.nextLong(tileLength + 1)), StandardCharsets.UTF_8);
 						markers.add(marker);
 					}
 					case 3 -> {
@@ -232,8 +247,12 @@ class WireAndTilingPropertyTest {
 				long tileLength = Math.min(TILE_BYTES, fileSize - start);
 				long present = tilesView.present(start);
 				assertTrue(present >= 0, label + ": tile " + tile + " present is negative");
-				assertTrue(present <= tileLength, label + ": tile " + tile + " present " + present + " exceeds its " + tileLength + " bytes");
-				assertEquals(present == tileLength, tilesView.whole(start), label + ": tile " + tile + " whole disagrees with present");
+				assertTrue(
+						present <= tileLength,
+						label + ": tile " + tile + " present " + present + " exceeds its " + tileLength + " bytes");
+				assertEquals(
+						present == tileLength, tilesView.whole(start),
+						label + ": tile " + tile + " whole disagrees with present");
 				if (present < tileLength) missingTiles++;
 				presentSum += present;
 			}
@@ -250,19 +269,32 @@ class WireAndTilingPropertyTest {
 			}
 			assertEquals(presentSum, tilesView.presentBytes(), label + ": present bytes differ from the per-tile sum");
 			assertTrue(tilesView.presentBytes() <= fileSize, label + ": present bytes exceed the object");
-			assertEquals(fileSize, presentSum + remainingSum, label + ": present and remaining bytes must partition the object");
-			assertTrue(tilesView.nextByte() >= 0 && tilesView.nextByte() <= fileSize, label + ": next byte leaves the object");
-			assertEquals(tilesView.nextByte() == fileSize, tilesView.complete(), label + ": complete disagrees with the next byte");
+			assertEquals(
+					fileSize, presentSum + remainingSum,
+					label + ": present and remaining bytes must partition the object");
+			assertTrue(
+					tilesView.nextByte() >= 0 && tilesView.nextByte() <= fileSize,
+					label + ": next byte leaves the object");
+			assertEquals(
+					tilesView.nextByte() == fileSize, tilesView.complete(),
+					label + ": complete disagrees with the next byte");
 
 			PartialResume.Tiles again = PartialResume.scan(directory, fileSize);
 			assertEquals(tilesView.nextByte(), again.nextByte(), label + ": a second scan moves the resume point");
 			for (long tile = 0; tile < tileCount; tile++)
-				assertEquals(tilesView.present(tile * TILE_BYTES), again.present(tile * TILE_BYTES), label + ": a second scan changes tile " + tile);
+				assertEquals(
+						tilesView.present(tile * TILE_BYTES), again.present(tile * TILE_BYTES),
+						label + ": a second scan changes tile " + tile);
 
 			// Strictly read-only: nothing is deleted, truncated, or trimmed by a scan.
-			if (dataLength >= 0) assertEquals(dataLength, Files.size(PartialResume.dataFile(directory)), label + ": a scan must not touch the data file");
-			for (Path marker : markers) assertTrue(Files.exists(marker), label + ": a scan must not remove a marker: " + marker);
-			for (Path kept : ignored) assertTrue(Files.exists(kept), label + ": a name that is not a tile must be left alone: " + kept);
+			if (dataLength >= 0)
+				assertEquals(
+						dataLength, Files.size(PartialResume.dataFile(directory)),
+						label + ": a scan must not touch the data file");
+			for (Path marker : markers)
+				assertTrue(Files.exists(marker), label + ": a scan must not remove a marker: " + marker);
+			for (Path kept : ignored)
+				assertTrue(Files.exists(kept), label + ": a name that is not a tile must be left alone: " + kept);
 		}
 	}
 
@@ -288,26 +320,39 @@ class WireAndTilingPropertyTest {
 				}
 				written = stop;
 				PartialResume.Tiles scanned = PartialResume.scan(directory, fileSize);
-				assertTrue(scanned.presentBytes() <= fileSize, label + ": fault " + fault + " counted more bytes than the object holds");
-				if (written < fileSize) assertEquals(written, scanned.nextByte(), label + ": fault " + fault + " did not resume exactly where the write stopped");
-				else assertTrue(scanned.complete(), label + ": a fault that wrote the whole object must read as complete");
+				assertTrue(
+						scanned.presentBytes() <= fileSize,
+						label + ": fault " + fault + " counted more bytes than the object holds");
+				if (written < fileSize)
+					assertEquals(
+							written, scanned.nextByte(),
+							label + ": fault " + fault + " did not resume exactly where the write stopped");
+				else
+					assertTrue(
+							scanned.complete(), label + ": a fault that wrote the whole object must read as complete");
 			}
 			if (written < fileSize) {
 				long resumeAt = PartialResume.scan(directory, fileSize).nextByte();
 				long tileStart = resumeAt / TILE_BYTES * TILE_BYTES;
 				Files.createFile(PartialResume.doneFile(directory, tileStart));
 				PartialResume.Tiles healed = PartialResume.scan(directory, fileSize);
-				assertEquals(resumeAt, healed.nextByte(), label + ": a commit marker with no bytes behind it must never advance the resume point");
+				assertEquals(
+						resumeAt, healed.nextByte(),
+						label + ": a commit marker with no bytes behind it must never advance the resume point");
 				if (healed.nextByte() < fileSize) {
 					try (OutputStream out = PartialResume.writer(directory, fileSize, healed.nextByte())) {
-						out.write(object, Math.toIntExact(healed.nextByte()), Math.toIntExact(fileSize - healed.nextByte()));
+						out.write(
+								object, Math.toIntExact(healed.nextByte()),
+								Math.toIntExact(fileSize - healed.nextByte()));
 					}
 				}
 			}
 			PartialResume.Tiles complete = PartialResume.scan(directory, fileSize);
 			assertTrue(complete.complete(), label + ": a resumed object must read as complete");
 			Path assembled = root.resolve("assembled-" + schedule);
-			assertEquals(sha1, PartialResume.assembleHashing(directory, assembled, fileSize), label + ": assembly must hash the exact object");
+			assertEquals(
+					sha1, PartialResume.assembleHashing(directory, assembled, fileSize),
+					label + ": assembly must hash the exact object");
 			assertEquals(fileSize, Files.size(assembled), label + ": the assembled object must have the object's size");
 		}
 	}
@@ -321,13 +366,20 @@ class WireAndTilingPropertyTest {
 			long offset = random.nextLong(1L << 31);
 			long until = origin + offset;
 			String label = "origin " + origin + " offset " + offset;
-			assertEquals(offset, LanePool.cooldownRemainingNanos(true, until, origin), label + ": an armed cooldown must measure its own offset");
-			assertEquals(0L, LanePool.cooldownRemainingNanos(false, until, origin), label + ": an unarmed cooldown must report none");
+			assertEquals(
+					offset, LanePool.cooldownRemainingNanos(true, until, origin),
+					label + ": an armed cooldown must measure its own offset");
+			assertEquals(
+					0L, LanePool.cooldownRemainingNanos(false, until, origin),
+					label + ": an unarmed cooldown must report none");
 			int streak = random.nextInt(1000);
-			assertEquals(Math.min(Math.max(0, streak - 1), 30), LanePool.cooldownShift(streak), label + ": the shift must stay capped and non-negative");
+			assertEquals(
+					Math.min(Math.max(0, streak - 1), 30), LanePool.cooldownShift(streak),
+					label + ": the shift must stay capped and non-negative");
 		}
 		assertEquals(500L, LanePool.cooldownRemainingNanos(true, Long.MIN_VALUE + 500, Long.MIN_VALUE));
-		assertEquals(1000L, LanePool.cooldownRemainingNanos(true, Long.MAX_VALUE - 500 + 1000, Long.MAX_VALUE - 500),
+		assertEquals(
+				1000L, LanePool.cooldownRemainingNanos(true, Long.MAX_VALUE - 500 + 1000, Long.MAX_VALUE - 500),
 				"a cooldown crossing Long.MAX_VALUE still measures its offset");
 		assertEquals(0, LanePool.cooldownShift(0));
 		assertEquals(0, LanePool.cooldownShift(1));
@@ -404,8 +456,10 @@ class WireAndTilingPropertyTest {
 	}
 
 	private static Connection.ObjectTake take(Step step) {
-		if (wholeTake(step.kind(), step.index())) return Connection.ObjectTake.wholeObject(step.destination(), null, -1L);
-		return Connection.ObjectTake.rangedSlice(step.destination(), null, 0L, step.body().length - 1L, step.body().length);
+		if (wholeTake(step.kind(), step.index()))
+			return Connection.ObjectTake.wholeObject(step.destination(), null, -1L);
+		return Connection.ObjectTake
+				.rangedSlice(step.destination(), null, 0L, step.body().length - 1L, step.body().length);
 	}
 
 	/** Half of the identity responses go out as a whole-object take, the rest as a bounded ranged take charging only their slice. */
@@ -424,12 +478,14 @@ class WireAndTilingPropertyTest {
 	}
 
 	private static int firstStale(List<Step> steps) {
-		for (int index = 0; index < steps.size(); index++) if (steps.get(index).kind() == ResponseKind.STALE) return index;
+		for (int index = 0; index < steps.size(); index++)
+			if (steps.get(index).kind() == ResponseKind.STALE) return index;
 		return -1;
 	}
 
 	private static int firstStaleSpec(List<StepSpec> steps) {
-		for (int index = 0; index < steps.size(); index++) if (steps.get(index).kind() == ResponseKind.STALE) return index;
+		for (int index = 0; index < steps.size(); index++)
+			if (steps.get(index).kind() == ResponseKind.STALE) return index;
 		return -1;
 	}
 
@@ -448,7 +504,8 @@ class WireAndTilingPropertyTest {
 		return deck;
 	}
 
-	private static Throwable awaitSettlement(CompletableFuture<Path> future, AtomicInteger settlements) throws Exception {
+	private static Throwable awaitSettlement(CompletableFuture<Path> future, AtomicInteger settlements)
+			throws Exception {
 		CompletableFuture<Void> observed = future.handle((value, failure) -> {
 			settlements.incrementAndGet();
 			return null;
@@ -474,16 +531,20 @@ class WireAndTilingPropertyTest {
 				assertInstanceOf(HttpStatusException.class, failure, label + " must fail with its status");
 				assertEquals(503, ((HttpStatusException) failure).status(), label);
 				assertEquals(HttpStatusException.Verdict.THROTTLED, ((HttpStatusException) failure).verdict(), label);
-				assertEquals(1000L, ((HttpStatusException) failure).retryAfterMillis(), label + " must carry the Retry-After delay");
+				assertEquals(
+						1000L, ((HttpStatusException) failure).retryAfterMillis(),
+						label + " must carry the Retry-After delay");
 			}
 			default -> {
 				assertNull(failure, label + " must settle at its destination: " + failure);
-				assertArrayEquals(step.body(), Files.readAllBytes(step.destination()), label + " must write the decoded body");
+				assertArrayEquals(
+						step.body(), Files.readAllBytes(step.destination()), label + " must write the decoded body");
 			}
 		}
 	}
 
-	private static TlsPeer.Response answer(TlsPeer.Request request, Map<String, PlannedResponse> plans) throws Exception {
+	private static TlsPeer.Response answer(TlsPeer.Request request, Map<String, PlannedResponse> plans)
+			throws Exception {
 		String path = request.path();
 		String key = path.startsWith("/objects/") ? path.substring("/objects/".length()) : path;
 		PlannedResponse plan = plans.get(key);
@@ -494,7 +555,8 @@ class WireAndTilingPropertyTest {
 			case EMPTY_GZIP -> new TlsPeer.Response("200 OK", new byte[0], false, false, 0L, "Content-Encoding: gzip");
 			case MISSING -> TlsPeer.Response.status("404 Not Found");
 			case THROTTLED -> TlsPeer.Response.status("503 Service Unavailable", "Retry-After: 1");
-			case STALE -> new TlsPeer.Response("206 Partial Content", plan.body(), false, false, 0L, contentRange(5, plan.body().length));
+			case STALE -> new TlsPeer.Response(
+					"206 Partial Content", plan.body(), false, false, 0L, contentRange(5, plan.body().length));
 			case ZSTD -> codedResponse(WireCodec.ZSTD, plan.body());
 			case GZIP -> codedResponse(WireCodec.GZIP, plan.body());
 		};
@@ -505,7 +567,8 @@ class WireAndTilingPropertyTest {
 		try (OutputStream out = codec.wrap(buffer)) {
 			out.write(body);
 		}
-		return new TlsPeer.Response("206 Partial Content", buffer.toByteArray(), false, false, 0L, contentRange(0, body.length),
+		return new TlsPeer.Response(
+				"206 Partial Content", buffer.toByteArray(), false, false, 0L, contentRange(0, body.length),
 				"Content-Encoding: " + codec.wireName());
 	}
 
@@ -538,13 +601,7 @@ class WireAndTilingPropertyTest {
 	}
 
 	private enum ResponseKind {
-		OK,
-		ZSTD,
-		GZIP,
-		EMPTY_GZIP,
-		MISSING,
-		THROTTLED,
-		STALE
+		OK, ZSTD, GZIP, EMPTY_GZIP, MISSING, THROTTLED, STALE
 	}
 
 	/** Holds the first answer of one batch until every request of that batch reached the peer. */

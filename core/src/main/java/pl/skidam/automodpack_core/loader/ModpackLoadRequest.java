@@ -32,7 +32,8 @@ public record ModpackLoadRequest(Path activeModsDirectory, List<Path> modpackMod
 		Map<Path, JarFacts> normalizedFacts = new HashMap<>();
 		if (facts != null) {
 			for (Map.Entry<Path, JarFacts> entry : facts.entrySet()) {
-				if (entry.getKey() != null && entry.getValue() != null) normalizedFacts.put(loadedSpelling(entry.getKey(), "inspected mod"), entry.getValue());
+				if (entry.getKey() != null && entry.getValue() != null)
+					normalizedFacts.put(loadedSpelling(entry.getKey(), "inspected mod"), entry.getValue());
 			}
 		}
 		facts = Map.copyOf(normalizedFacts);

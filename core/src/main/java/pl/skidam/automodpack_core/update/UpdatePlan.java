@@ -47,10 +47,12 @@ public final class UpdatePlan {
 
 	public UpdatePlan() {}
 
-	public UpdatePlan(String modpackId, PackTarget packTarget, List<FileEdit> files, ClientConfigJsons.ClientConfigFieldsV3 plannedClientConfig,
-			Set<RestartReason> restartReasons, List<Conflict> conflicts, ChangeSet consequences) {
+	public UpdatePlan(String modpackId, PackTarget packTarget, List<FileEdit> files,
+			ClientConfigJsons.ClientConfigFieldsV3 plannedClientConfig, Set<RestartReason> restartReasons,
+			List<Conflict> conflicts, ChangeSet consequences) {
 		this.packTarget = Objects.requireNonNull(packTarget, "packTarget");
-		if (modpackId != null && !modpackId.equals(packTarget.modpackId())) throw new IllegalArgumentException("Plan and pack target modpack IDs disagree");
+		if (modpackId != null && !modpackId.equals(packTarget.modpackId()))
+			throw new IllegalArgumentException("Plan and pack target modpack IDs disagree");
 		this.modpackId = packTarget.modpackId();
 		this.contentToken = packTarget.contentToken();
 		this.policySha1 = packTarget.policySha1();
@@ -58,7 +60,8 @@ public final class UpdatePlan {
 		initCommon(files, plannedClientConfig, restartReasons, conflicts, consequences);
 	}
 
-	private UpdatePlan(String modpackId, List<FileEdit> files, Set<RestartReason> restartReasons, ChangeSet consequences) {
+	private UpdatePlan(String modpackId, List<FileEdit> files, Set<RestartReason> restartReasons,
+			ChangeSet consequences) {
 		this.modpackId = modpackId == null || modpackId.isBlank() ? "" : ModpackId.requireValid(modpackId);
 		this.contentToken = "";
 		this.policySha1 = "";
@@ -66,12 +69,20 @@ public final class UpdatePlan {
 		initCommon(files, null, restartReasons, List.of(), consequences);
 	}
 
-	public static UpdatePlan forTimelineRestore(String activeModpackId, List<FileEdit> files, Set<RestartReason> restartReasons, ChangeSet consequences) {
+	public static UpdatePlan forTimelineRestore(
+			String activeModpackId,
+			List<FileEdit> files,
+			Set<RestartReason> restartReasons,
+			ChangeSet consequences) {
 		return new UpdatePlan(activeModpackId, files, restartReasons, consequences);
 	}
 
-	private void initCommon(List<FileEdit> files, ClientConfigJsons.ClientConfigFieldsV3 plannedClientConfig, Set<RestartReason> restartReasons,
-			List<Conflict> conflicts, ChangeSet consequences) {
+	private void initCommon(
+			List<FileEdit> files,
+			ClientConfigJsons.ClientConfigFieldsV3 plannedClientConfig,
+			Set<RestartReason> restartReasons,
+			List<Conflict> conflicts,
+			ChangeSet consequences) {
 		if (files == null || conflicts == null) throw new IllegalArgumentException("Update plan fields are incomplete");
 		List<FileEdit> validated = new ArrayList<>(files.size());
 		for (FileEdit file : files) validated.add(Objects.requireNonNull(file, "file edit").validated());
@@ -84,7 +95,9 @@ public final class UpdatePlan {
 
 	public UpdatePlan validated() {
 		if (hasPackTarget())
-			return new UpdatePlan(modpackId, new PackTarget(modpackId, contentToken, policySha1, ledgerDigest), files, plannedClientConfig, restartReasons, conflicts, consequences);
+			return new UpdatePlan(
+					modpackId, new PackTarget(modpackId, contentToken, policySha1, ledgerDigest), files,
+					plannedClientConfig, restartReasons, conflicts, consequences);
 		return new UpdatePlan(modpackId, files, restartReasons, consequences);
 	}
 
@@ -109,7 +122,10 @@ public final class UpdatePlan {
 
 	/** The work still owed: non-projection rows whose before and after differ. */
 	public List<FileEdit> operations() {
-		return files.stream().filter(file -> file.root() != Root.PROJECTION && file.hasWork() && !file.landed()).sorted(FileEdit.ORDER).toList();
+		return files.stream()
+				.filter(file -> file.root() != Root.PROJECTION && file.hasWork() && !file.landed())
+				.sorted(FileEdit.ORDER)
+				.toList();
 	}
 
 	public ClientConfigJsons.ClientConfigFieldsV3 plannedClientConfig() {
@@ -128,10 +144,15 @@ public final class UpdatePlan {
 		// a replay must never write its own before-state back over a player's edit or restage a finished projection.
 		for (FileEdit file : files) kept.add(owed.contains(file.key()) ? file : file.done());
 		if (!hasPackTarget()) return new UpdatePlan(modpackId, kept, restartReasons, consequences);
-		Set<String> owedGamePaths = remaining.stream().filter(file -> file.root() == Root.GAME_DIR).map(file -> LogicalPath.normalize(file.relativePath()))
+		Set<String> owedGamePaths = remaining.stream()
+				.filter(file -> file.root() == Root.GAME_DIR)
+				.map(file -> LogicalPath.normalize(file.relativePath()))
 				.collect(Collectors.toSet());
-		List<Conflict> owedConflicts = conflicts.stream().filter(conflict -> owedGamePaths.contains(conflict.sourcePath())).toList();
-		return new UpdatePlan(modpackId, packTarget(), kept, plannedClientConfig, restartReasons, owedConflicts, consequences);
+		List<Conflict> owedConflicts = conflicts.stream()
+				.filter(conflict -> owedGamePaths.contains(conflict.sourcePath()))
+				.toList();
+		return new UpdatePlan(
+				modpackId, packTarget(), kept, plannedClientConfig, restartReasons, owedConflicts, consequences);
 	}
 
 	public Set<RestartReason> restartReasons() {
@@ -143,8 +164,11 @@ public final class UpdatePlan {
 	}
 
 	public List<NestedCopy> generatedCopies() {
-		return files.stream().filter(file -> file.generatedCopy() && file.after() != null)
-				.map(file -> new NestedCopy(file.relativePath(), file.after().sha1(), file.after().size())).sorted(Comparator.comparing(NestedCopy::relativePath)).toList();
+		return files.stream()
+				.filter(file -> file.generatedCopy() && file.after() != null)
+				.map(file -> new NestedCopy(file.relativePath(), file.after().sha1(), file.after().size()))
+				.sorted(Comparator.comparing(NestedCopy::relativePath))
+				.toList();
 	}
 
 	public ChangeSet consequences() {
@@ -154,14 +178,21 @@ public final class UpdatePlan {
 	/** Whether a rebuilt plan still means the same approved outcome: target generation, destination files, generated copies, and planned config. */
 	public boolean sameOutcome(UpdatePlan candidate) {
 		Objects.requireNonNull(candidate, "candidate plan");
-		return modpackId().equals(candidate.modpackId()) && Objects.equals(packTarget(), candidate.packTarget()) && destination().equals(candidate.destination())
-				&& generatedCopies().equals(candidate.generatedCopies()) && Objects.equals(plannedClientConfig(), candidate.plannedClientConfig());
+		return modpackId().equals(candidate.modpackId()) && Objects.equals(packTarget(), candidate.packTarget())
+				&& destination().equals(candidate.destination())
+				&& generatedCopies().equals(candidate.generatedCopies())
+				&& Objects.equals(plannedClientConfig(), candidate.plannedClientConfig());
 	}
 
 	/** The approved destinations that remain, never leftover absent rows from already-applied deletes. */
 	private List<FileEdit> destination() {
-		return files.stream().filter(file -> file.after() != null)
-				.sorted(Comparator.comparingInt((FileEdit file) -> file.root().ordinal()).thenComparing(FileEdit::overlayPackId).thenComparing(FileEdit::relativePath)).toList();
+		return files.stream()
+				.filter(file -> file.after() != null)
+				.sorted(
+						Comparator.comparingInt((FileEdit file) -> file.root().ordinal())
+								.thenComparing(FileEdit::overlayPackId)
+								.thenComparing(FileEdit::relativePath))
+				.toList();
 	}
 
 	public UpdatePlan withRestartReason(RestartReason reason) {
@@ -178,9 +209,11 @@ public final class UpdatePlan {
 
 	public UpdatePlan withLauncherSwitch(LauncherVersionSwapper.Switch launcherSwitch) {
 		UpdatePlan plan = withRestartReasons(launcherSwitch.axes().stream().map(RestartReason::of).toList());
-		ChangeSet updated = plan.consequences.withEffects(List.of(new ChangeSet.Effect(LAUNCHER_SWITCH, launcherSwitch.versions().encode())));
+		ChangeSet updated = plan.consequences
+				.withEffects(List.of(new ChangeSet.Effect(LAUNCHER_SWITCH, launcherSwitch.versions().encode())));
 		if (!hasPackTarget()) return new UpdatePlan(modpackId, files, plan.restartReasons, updated);
-		return new UpdatePlan(modpackId, packTarget(), files, plannedClientConfig, plan.restartReasons, conflicts, updated);
+		return new UpdatePlan(
+				modpackId, packTarget(), files, plannedClientConfig, plan.restartReasons, conflicts, updated);
 	}
 
 	public LauncherVersionSwapper.Switch launcherSwitch(ModpackJsons.ModpackContentFields target) {
@@ -189,8 +222,11 @@ public final class UpdatePlan {
 		if (axes.isEmpty()) return null;
 		LauncherVersionSwapper.Versions recorded = null;
 		for (ChangeSet.Effect effect : consequences == null ? List.<ChangeSet.Effect>of() : consequences.effects())
-			if (LAUNCHER_SWITCH.equals(effect.category())) recorded = LauncherVersionSwapper.Versions.decode(effect.value());
-		LauncherVersionSwapper.Versions versions = recorded != null ? recorded : target == null ? null : LauncherVersionSwapper.Versions.advertisedBy(target);
+			if (LAUNCHER_SWITCH.equals(effect.category()))
+				recorded = LauncherVersionSwapper.Versions.decode(effect.value());
+		LauncherVersionSwapper.Versions versions = recorded != null ? recorded
+				: target == null ? null
+				: LauncherVersionSwapper.Versions.advertisedBy(target);
 		return versions == null ? null : new LauncherVersionSwapper.Switch(axes, versions);
 	}
 
@@ -200,14 +236,11 @@ public final class UpdatePlan {
 	}
 
 	public enum Root {
-		PROJECTION,
-		OVERLAY,
-		GAME_DIR
+		PROJECTION, OVERLAY, GAME_DIR
 	}
 
 	public enum OperationType {
-		INSTALL_OBJECT,
-		DELETE
+		INSTALL_OBJECT, DELETE
 	}
 
 	/**
@@ -261,9 +294,7 @@ public final class UpdatePlan {
 	}
 
 	public enum PreservationProof {
-		ACTIVE_LEDGER,
-		SERVER_LEDGER,
-		PLAYER_CONSENT
+		ACTIVE_LEDGER, SERVER_LEDGER, PLAYER_CONSENT
 	}
 
 	/** A persisted content identity; {@code null} where a side of a {@link FileEdit} is absent. */
@@ -354,7 +385,9 @@ public final class UpdatePlan {
 	/** One row per physical file: what must be there before, what must be there after, and why the bytes survive. */
 	public static final class FileEdit {
 		public static final Comparator<FileEdit> ORDER = Comparator.comparing((FileEdit file) -> file.after() == null)
-				.thenComparingInt(file -> file.root().ordinal()).thenComparing(FileEdit::overlayPackId).thenComparing(FileEdit::relativePath);
+				.thenComparingInt(file -> file.root().ordinal())
+				.thenComparing(FileEdit::overlayPackId)
+				.thenComparing(FileEdit::relativePath);
 		private Root root;
 		private String overlayPackId;
 		private String relativePath;
@@ -371,13 +404,13 @@ public final class UpdatePlan {
 			this(root, "", relativePath, before, after, null, null, null, null);
 		}
 
-		public FileEdit(Root root, String relativePath, Content before, Content after, Boolean beforeKnown, PreservationProof preservation,
-				Boolean generatedCopy, Boolean landed) {
+		public FileEdit(Root root, String relativePath, Content before, Content after, Boolean beforeKnown,
+				PreservationProof preservation, Boolean generatedCopy, Boolean landed) {
 			this(root, "", relativePath, before, after, beforeKnown, preservation, generatedCopy, landed);
 		}
 
-		public FileEdit(Root root, String overlayPackId, String relativePath, Content before, Content after, Boolean beforeKnown,
-				PreservationProof preservation, Boolean generatedCopy, Boolean landed) {
+		public FileEdit(Root root, String overlayPackId, String relativePath, Content before, Content after,
+				Boolean beforeKnown, PreservationProof preservation, Boolean generatedCopy, Boolean landed) {
 			this.root = root;
 			this.overlayPackId = overlayPackId == null || overlayPackId.isEmpty() ? null : overlayPackId;
 			this.relativePath = relativePath;
@@ -390,7 +423,8 @@ public final class UpdatePlan {
 		}
 
 		public FileEdit validated() {
-			return new FileEdit(root, overlayPackId, relativePath, before, after, beforeKnown, preservation, generatedCopy, landed);
+			return new FileEdit(
+					root, overlayPackId, relativePath, before, after, beforeKnown, preservation, generatedCopy, landed);
 		}
 
 		public Root root() {
@@ -461,18 +495,22 @@ public final class UpdatePlan {
 		 */
 		public FileEdit done() {
 			if (!hasWork() || landed()) return this;
-			return new FileEdit(root, overlayPackId, relativePath, before, after, beforeKnown, preservation, generatedCopy, Boolean.TRUE);
+			return new FileEdit(
+					root, overlayPackId, relativePath, before, after, beforeKnown, preservation, generatedCopy,
+					Boolean.TRUE);
 		}
 
 		public FileEdit generated() {
-			return new FileEdit(root, overlayPackId, relativePath, before, after, beforeKnown, preservation, Boolean.TRUE, landed);
+			return new FileEdit(
+					root, overlayPackId, relativePath, before, after, beforeKnown, preservation, Boolean.TRUE, landed);
 		}
 
 		@Override
 		public boolean equals(Object object) {
 			if (this == object) return true;
 			if (!(object instanceof FileEdit other)) return false;
-			return root == other.root && Objects.equals(overlayPackId(), other.overlayPackId()) && Objects.equals(relativePath, other.relativePath) && Objects.equals(after, other.after);
+			return root == other.root && Objects.equals(overlayPackId(), other.overlayPackId())
+					&& Objects.equals(relativePath, other.relativePath) && Objects.equals(after, other.after);
 		}
 
 		@Override
@@ -482,7 +520,8 @@ public final class UpdatePlan {
 	}
 
 	public record FileKey(Root root, String overlayPackId, String relativePath) {
-		public static final Comparator<FileKey> ORDER = Comparator.comparing((FileKey key) -> key.root().ordinal()).thenComparing(FileKey::overlayPackId)
+		public static final Comparator<FileKey> ORDER = Comparator.comparing((FileKey key) -> key.root().ordinal())
+				.thenComparing(FileKey::overlayPackId)
 				.thenComparing(FileKey::relativePath);
 
 		public FileKey {
@@ -496,7 +535,13 @@ public final class UpdatePlan {
 
 	public record FileState(String sha1, long size, boolean regularFile) {}
 
-	public record ModInfo(String relativePath, String sha1, long size, String version, Set<String> ids, Set<String> dependencies) {
+	public record ModInfo(
+			String relativePath,
+			String sha1,
+			long size,
+			String version,
+			Set<String> ids,
+			Set<String> dependencies) {
 		public ModInfo {
 			ids = normalizedSet(ids);
 			dependencies = normalizedSet(dependencies);
@@ -515,7 +560,9 @@ public final class UpdatePlan {
 
 	private static Set<String> normalizedSet(Set<String> values) {
 		LinkedHashSet<String> normalized = new LinkedHashSet<>();
-		if (values != null) for (String value : values) if (value != null && !value.isBlank()) normalized.add(value.toLowerCase(Locale.ROOT));
+		if (values != null)
+			for (String value : values)
+				if (value != null && !value.isBlank()) normalized.add(value.toLowerCase(Locale.ROOT));
 		return Collections.unmodifiableSet(normalized);
 	}
 }

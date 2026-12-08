@@ -19,8 +19,11 @@ class GuiTest {
 
 	@Test
 	void worstCaseErrorsStayInsideAScrollableAreaAboveTheButton() {
-		String message = "The modpack update is ready.\n\nErrors:\n- " + LONG_ERROR + "\n- " + LONG_ERROR + "\n- " + LONG_ERROR + "\n- " + LONG_ERROR + "\n- " + LONG_ERROR + "\n...";
-		JPanel content = Gui.layout(new RestartWindowText("title", "Restart the game to play.", "OK", message), new Dimension(1280, 720), () -> {});
+		String message = "The modpack update is ready.\n\nErrors:\n- " + LONG_ERROR + "\n- " + LONG_ERROR + "\n- "
+				+ LONG_ERROR + "\n- " + LONG_ERROR + "\n- " + LONG_ERROR + "\n...";
+		JPanel content = Gui.layout(
+				new RestartWindowText("title", "Restart the game to play.", "OK", message), new Dimension(1280, 720),
+				() -> {});
 
 		JScrollPane text = null;
 		JButton button = null;
@@ -32,17 +35,21 @@ class GuiTest {
 		assertNotNull(button);
 		assertEquals(680, content.getPreferredSize().height);
 		assertEquals(button.getY() - 12, text.getY() + text.getHeight());
-		assertTrue(text.getViewport().getView().getPreferredSize().height > text.getHeight(), "the clipped text must be reachable by scrolling");
+		assertTrue(
+				text.getViewport().getView().getPreferredSize().height > text.getHeight(),
+				"the clipped text must be reachable by scrolling");
 	}
 
 	@Test
 	void anUnbrokenTokenWrapsInsteadOfWideningTheText() {
 		String message = "x".repeat(400) + EMOJI;
-		JPanel content = Gui.layout(new RestartWindowText("title", "heading", "OK", message), new Dimension(1920, 1080), () -> {});
+		JPanel content = Gui
+				.layout(new RestartWindowText("title", "heading", "OK", message), new Dimension(1920, 1080), () -> {});
 		for (Component component : content.getComponents()) {
 			if (component instanceof JScrollPane scrollPane) {
 				Component view = scrollPane.getViewport().getView();
-				assertTrue(view.getPreferredSize().width <= scrollPane.getWidth(), "the text must wrap within the window");
+				assertTrue(
+						view.getPreferredSize().width <= scrollPane.getWidth(), "the text must wrap within the window");
 				assertTrue(view.getPreferredSize().height > 5 * 18, "a 400-character token spans several lines");
 			}
 		}

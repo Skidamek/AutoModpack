@@ -44,7 +44,8 @@ class HostResolutionTest extends HttpContractFixtures {
 		server.replacePaths(hosting(headFile, head.policy, head.contentToken));
 		EmbeddedChannel channel = new EmbeddedChannel(new HttpContractHandler(server, Runnable::run, true));
 		channels.add(channel);
-		channel.writeInbound(Unpooled.copiedBuffer("GET /advertise HTTP/1.1\r\nHost: localhost\r\n\r\n", StandardCharsets.UTF_8));
+		channel.writeInbound(
+				Unpooled.copiedBuffer("GET /advertise HTTP/1.1\r\nHost: localhost\r\n\r\n", StandardCharsets.UTF_8));
 		String response = drain(channel);
 		assertTrue(response.startsWith("HTTP/1.1 200 OK\r\n"), response);
 		var parsed = WireJsons.AdvertiseFields.fromJson(bodyOf(response));
@@ -53,7 +54,8 @@ class HostResolutionTest extends HttpContractFixtures {
 		assertEquals("testpk1", parsed.pack.id);
 		assertEquals("Test Pack", parsed.pack.name);
 		assertEquals("1.21.1", parsed.target.mc);
-		channel.writeInbound(Unpooled.copiedBuffer("GET /head HTTP/1.1\r\nHost: localhost\r\n\r\n", StandardCharsets.UTF_8));
+		channel.writeInbound(
+				Unpooled.copiedBuffer("GET /head HTTP/1.1\r\nHost: localhost\r\n\r\n", StandardCharsets.UTF_8));
 		assertTrue(drain(channel).startsWith("HTTP/1.1 404 Not Found\r\n"));
 	}
 
@@ -71,10 +73,14 @@ class HostResolutionTest extends HttpContractFixtures {
 		GenerationJsons.HeadDocumentFields head = head("gen-2", "abc1234", "Variant Pack");
 		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields core = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 		core.selection = GroupSelectionMode.REQUIRED;
-		core.files = Map.of("mods/core.jar", new ModpackJsons.CompleteModpackContentFields.GroupFileFields("100", false, "a".repeat(40), null));
+		core.files = Map.of(
+				"mods/core.jar",
+				new ModpackJsons.CompleteModpackContentFields.GroupFileFields("100", false, "a".repeat(40), null));
 		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields opt = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 		opt.selection = GroupSelectionMode.OPTIONAL;
-		opt.files = Map.of("mods/optional.jar", new ModpackJsons.CompleteModpackContentFields.GroupFileFields("900", false, "b".repeat(40), null));
+		opt.files = Map.of(
+				"mods/optional.jar",
+				new ModpackJsons.CompleteModpackContentFields.GroupFileFields("900", false, "b".repeat(40), null));
 		Map<String, ModpackJsons.CompleteModpackContentFields.ModpackGroupFields> groups = new LinkedHashMap<>();
 		groups.put("core", core);
 		groups.put("optional", opt);
@@ -99,38 +105,56 @@ class HostResolutionTest extends HttpContractFixtures {
 	void resolveAdvertisedConnectionHandlesDefaultsAndValidation() {
 		InetSocketAddress origin = InetSocketAddress.createUnresolved("play.example.com", 25565);
 		assertNull(AdvertiseFetcher.resolveAdvertisedConnection(origin, origin, null, null));
-		ConnectionJsons.ConnectionInfo fallback = AdvertiseFetcher.resolveAdvertisedConnection(origin, origin, "fp", new WireJsons.RouteFields(ModpackConnectionMode.HOLEPUNCH, null, null));
+		ConnectionJsons.ConnectionInfo fallback = AdvertiseFetcher.resolveAdvertisedConnection(
+				origin, origin, "fp", new WireJsons.RouteFields(ModpackConnectionMode.HOLEPUNCH, null, null));
 		assertEquals("play.example.com", fallback.endpoint.getHostString());
 		assertEquals(25565, fallback.endpoint.getPort());
 		assertEquals("fp", fallback.expectedFingerprint);
-		ConnectionJsons.ConnectionInfo explicit = AdvertiseFetcher.resolveAdvertisedConnection(origin, origin, null, new WireJsons.RouteFields(ModpackConnectionMode.HTTP, "cdn.example.com", 8443));
+		ConnectionJsons.ConnectionInfo explicit = AdvertiseFetcher.resolveAdvertisedConnection(
+				origin, origin, null, new WireJsons.RouteFields(ModpackConnectionMode.HTTP, "cdn.example.com", 8443));
 		assertEquals("cdn.example.com", explicit.endpoint.getHostString());
 		assertEquals(8443, explicit.endpoint.getPort());
-		assertThrows(IllegalArgumentException.class,
-				() -> AdvertiseFetcher.resolveAdvertisedConnection(origin, origin, null, new WireJsons.RouteFields(ModpackConnectionMode.HTTP, "cdn.example.com", 70000)));
-		assertTrue(AdvertiseFetcher.isEssentialRelayHost(InetSocketAddress.createUnresolved("1234.essential-sps", 25565)));
-		assertTrue(AdvertiseFetcher.isEssentialRelayHost(InetSocketAddress.createUnresolved("ABCD.ESSENTIAL-SPS", 25565)));
-		assertFalse(AdvertiseFetcher.isEssentialRelayHost(InetSocketAddress.createUnresolved("play.example.com", 25565)));
+		assertThrows(
+				IllegalArgumentException.class,
+				() -> AdvertiseFetcher.resolveAdvertisedConnection(
+						origin, origin, null,
+						new WireJsons.RouteFields(ModpackConnectionMode.HTTP, "cdn.example.com", 70000)));
+		assertTrue(
+				AdvertiseFetcher.isEssentialRelayHost(InetSocketAddress.createUnresolved("1234.essential-sps", 25565)));
+		assertTrue(
+				AdvertiseFetcher.isEssentialRelayHost(InetSocketAddress.createUnresolved("ABCD.ESSENTIAL-SPS", 25565)));
+		assertFalse(
+				AdvertiseFetcher.isEssentialRelayHost(InetSocketAddress.createUnresolved("play.example.com", 25565)));
 	}
 
 	@Test
 	void theEndpointOwnerFollowsTheModeAndPortRatherThanTheConfigDefaults() {
 		NettyServer resolver = new NettyServer();
 		ServerConfigStore.install(new ServerConfigJsons.ServerConfigFieldsV3());
-		assertEquals(NettyServer.EndpointOwner.BUILT_IN, resolver.endpointOwner(), "HOLEPUNCH carries the route over the Minecraft connection itself");
+		assertEquals(
+				NettyServer.EndpointOwner.BUILT_IN, resolver.endpointOwner(),
+				"HOLEPUNCH carries the route over the Minecraft connection itself");
 		ServerConfigStore.install(new ServerConfigJsons.ServerConfigFieldsV3());
 		ServerConfigStore.current().connectionMode = ModpackConnectionMode.MAGIC;
 		ServerConfigStore.current().bindPort = -1;
-		assertEquals(NettyServer.EndpointOwner.BUILT_IN, resolver.endpointOwner(), "MAGIC on the Minecraft port is still this process's listener");
+		assertEquals(
+				NettyServer.EndpointOwner.BUILT_IN, resolver.endpointOwner(),
+				"MAGIC on the Minecraft port is still this process's listener");
 		ServerConfigStore.install(new ServerConfigJsons.ServerConfigFieldsV3());
 		ServerConfigStore.current().connectionMode = ModpackConnectionMode.HTTP;
-		assertEquals(NettyServer.EndpointOwner.EXTERNAL, resolver.endpointOwner(), "bindPort defaults to -1, so HTTP with no port configured is the external shape");
+		assertEquals(
+				NettyServer.EndpointOwner.EXTERNAL, resolver.endpointOwner(),
+				"bindPort defaults to -1, so HTTP with no port configured is the external shape");
 		ServerConfigStore.install(new ServerConfigJsons.ServerConfigFieldsV3());
 		ServerConfigStore.current().connectionMode = ModpackConnectionMode.HTTP;
 		ServerConfigStore.current().bindPort = 40001;
-		assertEquals(NettyServer.EndpointOwner.BUILT_IN, resolver.endpointOwner(), "a port of its own makes this process the listener");
+		assertEquals(
+				NettyServer.EndpointOwner.BUILT_IN, resolver.endpointOwner(),
+				"a port of its own makes this process the listener");
 		ServerConfigStore.install(new ServerConfigJsons.ServerConfigFieldsV3());
 		ServerConfigStore.current().modpackHost = false;
-		assertEquals(NettyServer.EndpointOwner.EXTERNAL, resolver.endpointOwner(), "an operator who turned hosting off only advertises");
+		assertEquals(
+				NettyServer.EndpointOwner.EXTERNAL, resolver.endpointOwner(),
+				"an operator who turned hosting off only advertises");
 	}
 }

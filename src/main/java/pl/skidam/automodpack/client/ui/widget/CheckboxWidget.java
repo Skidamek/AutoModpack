@@ -36,16 +36,19 @@ public class CheckboxWidget extends VersionedControl {
 	private Component label;
 	private List<MutableComponent> labelLines;
 
-	public CheckboxWidget(Font font, int x, int y, int maxWidth, Component message, boolean selected, Consumer<Boolean> onValueChange) {
+	public CheckboxWidget(Font font, int x, int y, int maxWidth, Component message, boolean selected,
+			Consumer<Boolean> onValueChange) {
 		this(font, x, y, maxWidth, message, selected ? State.CHECKED : State.UNCHECKED, onValueChange, 0);
 	}
 
-	public CheckboxWidget(Font font, int x, int y, int maxWidth, Component message, State state, Consumer<Boolean> onValueChange) {
+	public CheckboxWidget(Font font, int x, int y, int maxWidth, Component message, State state,
+			Consumer<Boolean> onValueChange) {
 		this(font, x, y, maxWidth, message, state, onValueChange, 0);
 	}
 
 	/** {@code rightReserve} is width kept clear right of the label for subclass dressing (a counter, for one). */
-	protected CheckboxWidget(Font font, int x, int y, int maxWidth, Component message, State state, Consumer<Boolean> onValueChange, int rightReserve) {
+	protected CheckboxWidget(Font font, int x, int y, int maxWidth, Component message, State state,
+			Consumer<Boolean> onValueChange, int rightReserve) {
 		super(x, y, 1, 1, message);
 		this.font = font;
 		this.onValueChange = onValueChange;
@@ -85,7 +88,8 @@ public class CheckboxWidget extends VersionedControl {
 	private List<MutableComponent> wrapLabel(Component message, int textWidth) {
 		List<MutableComponent> lines = VersionedScreen.wrapParagraph(font, message.getString(), textWidth);
 		return (lines.size() > MAX_ROWS ? List.copyOf(lines.subList(0, MAX_ROWS)) : lines).stream()
-				.<MutableComponent>map(line -> line.withStyle(message.getStyle())).toList();
+				.<MutableComponent>map(line -> line.withStyle(message.getStyle()))
+				.toList();
 	}
 
 	@Override
@@ -106,12 +110,15 @@ public class CheckboxWidget extends VersionedControl {
 		drawBox(matrices, left, top, state);
 		int textX = left + BOX_SIZE + TEXT_SPACING;
 		int textY = top + BOX_SIZE / 2 - labelLines.size() * font.lineHeight / 2;
-		for (int line = 0; line < labelLines.size(); line++) VersionedScreen.drawTextWithShadow(matrices, font, labelLines.get(line), textX, textY + line * font.lineHeight, TextColors.WHITE);
+		for (int line = 0; line < labelLines.size(); line++)
+			VersionedScreen.drawTextWithShadow(
+					matrices, font, labelLines.get(line), textX, textY + line * font.lineHeight, TextColors.WHITE);
 	}
 
 	/** Draws the box in one of its three states from the shared sprite strip. */
 	protected static void drawBox(VersionedMatrices matrices, int x, int y, State state) {
-		VersionedScreen.drawTexture(TEXTURE, matrices, x, y, state.ordinal() * BOX_SIZE, 0, BOX_SIZE, BOX_SIZE, BOX_SIZE * 3, BOX_SIZE);
+		VersionedScreen.drawTexture(
+				TEXTURE, matrices, x, y, state.ordinal() * BOX_SIZE, 0, BOX_SIZE, BOX_SIZE, BOX_SIZE * 3, BOX_SIZE);
 	}
 
 	/** Version-proof geometry access for screens that lay the checkbox out manually. */

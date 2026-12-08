@@ -14,10 +14,18 @@ public interface PackTransport extends AutoCloseable {
 	CompletableFuture<Path> downloadSmallObject(byte[] sha1Hex, Path destination, long maxBytes, OutputStream tap);
 
 	/** Document fetch under a conditional; the 200 body hash against the vouched sha1 is the ground truth. */
-	CompletableFuture<DocumentFetch> downloadDocument(byte[] key, Path destination, DocumentConditional conditional, IntConsumer progress);
+	CompletableFuture<DocumentFetch> downloadDocument(
+			byte[] key,
+			Path destination,
+			DocumentConditional conditional,
+			IntConsumer progress);
 
 	/** The same fetch with a tap receiving every served body byte; transports without byte access drop it. */
-	CompletableFuture<DocumentFetch> downloadDocument(byte[] key, Path destination, DocumentConditional conditional, OutputStream tap);
+	CompletableFuture<DocumentFetch> downloadDocument(
+			byte[] key,
+			Path destination,
+			DocumentConditional conditional,
+			OutputStream tap);
 
 	/**
 	 * The validators one conditional fetch sends: the vouched sha1 and the host's own raw ETag behind it, so a foreign host can answer 304; the ETag is never sent alone, because a 304 must mean the vouched mirror is

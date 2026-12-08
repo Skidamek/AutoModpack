@@ -9,8 +9,7 @@ import pl.skidam.automodpack_core.AutoModpack;
 
 /** The fixed login channels AutoModpack speaks; the names and query ids are part of the shipped wire protocol. */
 public enum LoginChannel {
-	HANDSHAKE(-100),
-	CONNECT(-102);
+	HANDSHAKE(-100), CONNECT(-102);
 
 	private final int queryId;
 

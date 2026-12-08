@@ -35,14 +35,18 @@ public final class FileLocks {
 		return withLockInternal(lockPath, option, operation);
 	}
 
-	private static <T> T withLockInternal(Path lockPath, OpenOption option, LockedOperation<T> operation) throws IOException {
-		ReentrantLock jvmLock = JVM_LOCKS.computeIfAbsent(lockPath.toAbsolutePath().normalize(), ignored -> new ReentrantLock());
+	private static <T> T withLockInternal(Path lockPath, OpenOption option, LockedOperation<T> operation)
+			throws IOException {
+		ReentrantLock jvmLock = JVM_LOCKS
+				.computeIfAbsent(lockPath.toAbsolutePath().normalize(), ignored -> new ReentrantLock());
 		jvmLock.lock();
 		try {
 			// A nested call already owns this file's lock for the whole JVM; a second channel.lock() would overlap it.
 			if (jvmLock.getHoldCount() > 1) return operation.run();
 			Files.createDirectories(lockPath.getParent());
-			OpenOption[] openOptions = option == null ? new OpenOption[]{StandardOpenOption.CREATE, StandardOpenOption.WRITE} : new OpenOption[]{StandardOpenOption.CREATE, StandardOpenOption.WRITE, option};
+			OpenOption[] openOptions = option == null
+					? new OpenOption[]{StandardOpenOption.CREATE, StandardOpenOption.WRITE}
+					: new OpenOption[]{StandardOpenOption.CREATE, StandardOpenOption.WRITE, option};
 			try (FileChannel channel = FileChannel.open(lockPath, openOptions); FileLock ignored = channel.lock()) {
 				return operation.run();
 			}

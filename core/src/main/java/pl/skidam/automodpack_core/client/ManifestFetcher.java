@@ -60,13 +60,21 @@ public final class ManifestFetcher {
 		SUCCESS, OPERATION_FAILED, CONNECTION_FAILED
 	}
 
-	public record ManifestFetchResult(ManifestFetchState state, GenerationJsons.HeadDocumentFields content, PackTransport transport, Throwable failure) {
+	public record ManifestFetchResult(
+			ManifestFetchState state,
+			GenerationJsons.HeadDocumentFields content,
+			PackTransport transport,
+			Throwable failure) {
 		public boolean successful() {
 			return state == ManifestFetchState.SUCCESS;
 		}
 	}
 
-	public static ManifestFetchResult requestServerModpackContent(ClientStorage storage, ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret, boolean allowAskingUser,
+	public static ManifestFetchResult requestServerModpackContent(
+			ClientStorage storage,
+			ConnectionJsons.ConnectionInfo connectionInfo,
+			Secrets.Secret secret,
+			boolean allowAskingUser,
 			String selectedModpackId) {
 		TransportAbandonment abandonment = new TransportAbandonment();
 		try {
@@ -75,8 +83,10 @@ public final class ManifestFetcher {
 			// is honest because of the abandonment: any chain completion that lands after it closes the transport, so
 			// neither a wedged lookup nor a late success leaks one. A prompt owns the time, so only a non-interactive
 			// wait has a budget.
-			return await(requestServerModpackContentAsync(storage, connectionInfo, secret, allowAskingUser, selectedModpackId, abandonment), abandonment::abandon,
-					allowAskingUser ? null : NetUtils.NETWORK_TIMEOUT.multipliedBy(6));
+			return await(
+					requestServerModpackContentAsync(
+							storage, connectionInfo, secret, allowAskingUser, selectedModpackId, abandonment),
+					abandonment::abandon, allowAskingUser ? null : NetUtils.NETWORK_TIMEOUT.multipliedBy(6));
 		} catch (Exception e) {
 			return new ManifestFetchResult(ManifestFetchState.CONNECTION_FAILED, null, null, Throwables.unwrap(e));
 		}
@@ -103,30 +113,53 @@ public final class ManifestFetcher {
 
 	// ---- Async versions (non-blocking, used by login packet flow) ----
 
-	public static CompletableFuture<ManifestFetchResult> requestServerModpackContentAsync(ClientStorage storage, ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret,
-			boolean allowAskingUser, String selectedModpackId) {
-		return requestServerModpackContentAsync(storage, connectionInfo, secret, allowAskingUser, selectedModpackId, new TransportAbandonment());
+	public static CompletableFuture<ManifestFetchResult> requestServerModpackContentAsync(
+			ClientStorage storage,
+			ConnectionJsons.ConnectionInfo connectionInfo,
+			Secrets.Secret secret,
+			boolean allowAskingUser,
+			String selectedModpackId) {
+		return requestServerModpackContentAsync(
+				storage, connectionInfo, secret, allowAskingUser, selectedModpackId, new TransportAbandonment());
 	}
 
-	private static CompletableFuture<ManifestFetchResult> requestServerModpackContentAsync(ClientStorage storage, ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret,
-			boolean allowAskingUser, String selectedModpackId, TransportAbandonment abandonment) {
+	private static CompletableFuture<ManifestFetchResult> requestServerModpackContentAsync(
+			ClientStorage storage,
+			ConnectionJsons.ConnectionInfo connectionInfo,
+			Secrets.Secret secret,
+			boolean allowAskingUser,
+			String selectedModpackId,
+			TransportAbandonment abandonment) {
 		ManifestFetchState connectionFailedState = ManifestFetchState.CONNECTION_FAILED;
 		if (!connectionInfo.isComplete()) {
-			return CompletableFuture.completedFuture(new ManifestFetchResult(connectionFailedState, null, null, new IllegalArgumentException("Connection origin or endpoint is missing")));
+			return CompletableFuture.completedFuture(
+					new ManifestFetchResult(
+							connectionFailedState, null, null,
+							new IllegalArgumentException("Connection origin or endpoint is missing")));
 		}
 
-		CompletableFuture<ManifestFetchResult> fetch = DownloadClient.createAsync(connectionInfo, secret == null ? null : secret.secret(), manualValidationCallbackAsync(connectionInfo, allowAskingUser))
+		CompletableFuture<ManifestFetchResult> fetch = DownloadClient
+				.createAsync(
+						connectionInfo, secret == null ? null : secret.secret(),
+						manualValidationCallbackAsync(connectionInfo, allowAskingUser))
 				.thenCompose(transport -> {
 					abandonment.opened.set(transport);
-					return fetchModpackContentAsync(storage, connectionInfo, transport, ModpackId.isValid(selectedModpackId) ? selectedModpackId : null).handle((fetched, error) -> {
-						if (error != null || fetched == null) {
-							transport.close();
-							Throwable cause = error == null ? new IOException("Server returned no usable modpack content") : Throwables.unwrap(error);
-							ManifestFetchState state = classify(cause).serverUnreachable() ? ManifestFetchState.CONNECTION_FAILED : ManifestFetchState.OPERATION_FAILED;
-							return new ManifestFetchResult(state, null, null, cause);
-						}
-						return new ManifestFetchResult(ManifestFetchState.SUCCESS, fetched, transport, null);
-					});
+					return fetchModpackContentAsync(
+							storage, connectionInfo, transport,
+							ModpackId.isValid(selectedModpackId) ? selectedModpackId : null)
+							.handle((fetched, error) -> {
+								if (error != null || fetched == null) {
+									transport.close();
+									Throwable cause = error == null
+											? new IOException("Server returned no usable modpack content")
+											: Throwables.unwrap(error);
+									ManifestFetchState state = classify(cause).serverUnreachable()
+											? ManifestFetchState.CONNECTION_FAILED
+											: ManifestFetchState.OPERATION_FAILED;
+									return new ManifestFetchResult(state, null, null, cause);
+								}
+								return new ManifestFetchResult(ManifestFetchState.SUCCESS, fetched, transport, null);
+							});
 				})
 				.exceptionally(error -> {
 					Throwable cause = Throwables.unwrap(error);
@@ -169,7 +202,11 @@ public final class ManifestFetcher {
 	 * short-circuit covers the transfer only: every caller still verifies the local projection against the content, so
 	 * a corrupted or removed file is repaired even when the server head never moved.
 	 */
-	private static CompletableFuture<GenerationJsons.HeadDocumentFields> fetchModpackContentAsync(ClientStorage storage, ConnectionJsons.ConnectionInfo connectionInfo, PackTransport transport, String selectedModpackId) {
+	private static CompletableFuture<GenerationJsons.HeadDocumentFields> fetchModpackContentAsync(
+			ClientStorage storage,
+			ConnectionJsons.ConnectionInfo connectionInfo,
+			PackTransport transport,
+			String selectedModpackId) {
 		final HostValidatorCache validators = HostValidatorCache.load(storage);
 		final InetSocketAddress endpoint = connectionInfo.endpoint;
 		final String headExpected;
@@ -180,7 +217,8 @@ public final class ManifestFetcher {
 			try {
 				head = new PackMirror(storage).installedHeadSha1(selectedModpackId);
 				Path journalMirror = storage.historyJournalFile(selectedModpackId);
-				journal = Files.exists(journalMirror, LinkOption.NOFOLLOW_LINKS) ? HashUtils.getHash(journalMirror) : null;
+				journal = Files.exists(journalMirror, LinkOption.NOFOLLOW_LINKS) ? HashUtils.getHash(journalMirror)
+						: null;
 			} catch (IOException | RuntimeException e) {
 				// A mirror that cannot be read costs only the optimization: the fetch proceeds unconditionally.
 				LOGGER.warn("Cannot use cached modpack data for {}; fetching from the server", selectedModpackId, e);
@@ -193,11 +231,9 @@ public final class ManifestFetcher {
 		}
 		// The host's own cached etag rides behind the vouched sha1 (never alone - a 304 must always stand for "the
 		// vouched mirror is current"), so foreign hosts whose ETags are not our sha1 can answer 304 too.
-		DocumentConditional headConditional = headExpected == null
-				? null
+		DocumentConditional headConditional = headExpected == null ? null
 				: new DocumentConditional(headExpected, validators.get(endpoint, GenerationHosting.HEAD_DOCUMENT_KEY));
-		DocumentConditional journalConditional = journalExpected == null
-				? null
+		DocumentConditional journalConditional = journalExpected == null ? null
 				: new DocumentConditional(journalExpected, validators.get(endpoint, GenerationHosting.JOURNAL_KEY));
 
 		// When the mirror vouches, the journal request is decided before either request is sent, so it pipelines behind
@@ -206,17 +242,25 @@ public final class ManifestFetcher {
 		// the gate whose answer decides everything else, and on a close-framed host its body ends the lane only after
 		// both requests are in flight.
 		CompletableFuture<DocumentFetch> headFetched = fetchHead(transport, storage, headConditional);
-		CompletableFuture<DocumentFetch> journalFetched = headExpected == null ? null : fetchPipelinedJournal(transport, storage, journalConditional);
+		CompletableFuture<DocumentFetch> journalFetched = headExpected == null ? null
+				: fetchPipelinedJournal(transport, storage, journalConditional);
 		return headFetched
-				.thenComposeAsync(fetch -> applyFetchedHead(storage, connectionInfo, transport, selectedModpackId, headExpected, journalExpected, journalFetched, fetch, validators), DownloadClient.NET_EXECUTOR)
+				.thenComposeAsync(
+						fetch -> applyFetchedHead(
+								storage, connectionInfo, transport, selectedModpackId, headExpected, journalExpected,
+								journalFetched, fetch, validators),
+						DownloadClient.NET_EXECUTOR)
 				.exceptionallyCompose(error -> {
 					if (!classify(error).retryableLaneLoss()) return CompletableFuture.failedFuture(error);
-					LOGGER.debug("The head fetch lost its lane; fetching head and journal sequentially on a fresh one", error);
-					return fetchHead(transport, storage, headConditional)
-							.thenComposeAsync(
-									fetch -> applyFetchedHead(storage, connectionInfo, transport, selectedModpackId, headExpected, journalExpected, fetchJournal(transport, storage, journalConditional), fetch,
-											validators),
-									DownloadClient.NET_EXECUTOR);
+					LOGGER.debug(
+							"The head fetch lost its lane; fetching head and journal sequentially on a fresh one",
+							error);
+					return fetchHead(transport, storage, headConditional).thenComposeAsync(
+							fetch -> applyFetchedHead(
+									storage, connectionInfo, transport, selectedModpackId, headExpected,
+									journalExpected, fetchJournal(transport, storage, journalConditional), fetch,
+									validators),
+							DownloadClient.NET_EXECUTOR);
 				})
 				.whenComplete((ignored, error) -> {
 					try {
@@ -227,8 +271,13 @@ public final class ManifestFetcher {
 				});
 	}
 
-	private static CompletableFuture<DocumentFetch> fetchHead(PackTransport transport, ClientStorage storage, DocumentConditional headConditional) {
-		return transport.downloadDocument(GenerationHosting.HEAD_DOCUMENT_KEY.getBytes(StandardCharsets.UTF_8), storage.modpackContentTempFile(), headConditional, (IntConsumer) null);
+	private static CompletableFuture<DocumentFetch> fetchHead(
+			PackTransport transport,
+			ClientStorage storage,
+			DocumentConditional headConditional) {
+		return transport.downloadDocument(
+				GenerationHosting.HEAD_DOCUMENT_KEY.getBytes(StandardCharsets.UTF_8), storage.modpackContentTempFile(),
+				headConditional, (IntConsumer) null);
 	}
 
 	/** The two independent wire verdicts a failure carries: whether the host was reachable, and whether the failed lane can be re-issued. */
@@ -243,25 +292,34 @@ public final class ManifestFetcher {
 		Throwable cause = Throwables.unwrap(error);
 		boolean unreachable = false;
 		for (Throwable current = cause; current != null; current = current.getCause()) {
-			if (current instanceof ConnectException || current instanceof UnknownHostException || current instanceof NoRouteToHostException
-					|| current instanceof SocketTimeoutException || current instanceof TimeoutException || current instanceof SocketException) {
+			if (current instanceof ConnectException || current instanceof UnknownHostException
+					|| current instanceof NoRouteToHostException || current instanceof SocketTimeoutException
+					|| current instanceof TimeoutException || current instanceof SocketException) {
 				unreachable = true;
 				break;
 			}
 		}
-		boolean laneLoss = cause instanceof IOException && !(cause instanceof ConnectException) && !(cause instanceof UnknownHostException)
-				&& !(cause instanceof NoRouteToHostException) && HttpStatusException.verdictOf(cause) != HttpStatusException.Verdict.UNAUTHORIZED
+		boolean laneLoss = cause instanceof IOException && !(cause instanceof ConnectException)
+				&& !(cause instanceof UnknownHostException) && !(cause instanceof NoRouteToHostException)
+				&& HttpStatusException.verdictOf(cause) != HttpStatusException.Verdict.UNAUTHORIZED
 				&& HttpStatusException.verdictOf(cause) != HttpStatusException.Verdict.MISSING;
 		return new Failure(unreachable, laneLoss);
 	}
 
 	/** One full journal fetch into a temp of its own; the winner's caller deletes it after its last consumer has run. */
-	private static CompletableFuture<DocumentFetch> fetchJournal(PackTransport transport, ClientStorage storage, DocumentConditional journalConditional) {
+	private static CompletableFuture<DocumentFetch> fetchJournal(
+			PackTransport transport,
+			ClientStorage storage,
+			DocumentConditional journalConditional) {
 		Path temp = newJournalTemp(storage);
-		return transport.downloadDocument(GenerationHosting.JOURNAL_KEY.getBytes(StandardCharsets.UTF_8), temp, journalConditional, (IntConsumer) null).whenComplete((fetch, error) -> {
-			// A success is consumed and deleted by its caller; a failure has no consumer, so it cleans up after itself.
-			if (error != null) deleteJournalTemp(temp);
-		});
+		return transport
+				.downloadDocument(
+						GenerationHosting.JOURNAL_KEY.getBytes(StandardCharsets.UTF_8), temp, journalConditional,
+						(IntConsumer) null)
+				.whenComplete((fetch, error) -> {
+					// A success is consumed and deleted by its caller; a failure has no consumer, so it cleans up after itself.
+					if (error != null) deleteJournalTemp(temp);
+				});
 	}
 
 	/** A fresh journal temp per attempt: a retried pipelined fetch never shares bytes with the attempt it replaced. */
@@ -275,7 +333,10 @@ public final class ManifestFetcher {
 	 * so the pipelined journal response never parses behind it. One re-issue on a fresh lane recovers it; a status
 	 * verdict (a rejected secret, a missing document) is the server's answer and never retries.
 	 */
-	private static CompletableFuture<DocumentFetch> fetchPipelinedJournal(PackTransport transport, ClientStorage storage, DocumentConditional journalConditional) {
+	private static CompletableFuture<DocumentFetch> fetchPipelinedJournal(
+			PackTransport transport,
+			ClientStorage storage,
+			DocumentConditional journalConditional) {
 		return fetchJournal(transport, storage, journalConditional).exceptionallyCompose(error -> {
 			Throwable cause = Throwables.unwrap(error);
 			if (!classify(error).retryableLaneLoss()) return CompletableFuture.failedFuture(error);
@@ -294,15 +355,24 @@ public final class ManifestFetcher {
 	}
 
 	/** Applies one head fetch answer: parses the served or mirrored document, writes a fresh fetch through to the mirror, then syncs the journal vouch. */
-	private static CompletableFuture<GenerationJsons.HeadDocumentFields> applyFetchedHead(ClientStorage storage, ConnectionJsons.ConnectionInfo connectionInfo, PackTransport transport, String selectedModpackId,
-			String headExpected, String journalExpected,
-			CompletableFuture<DocumentFetch> journalFetched, DocumentFetch fetch, HostValidatorCache validators) {
+	private static CompletableFuture<GenerationJsons.HeadDocumentFields> applyFetchedHead(
+			ClientStorage storage,
+			ConnectionJsons.ConnectionInfo connectionInfo,
+			PackTransport transport,
+			String selectedModpackId,
+			String headExpected,
+			String journalExpected,
+			CompletableFuture<DocumentFetch> journalFetched,
+			DocumentFetch fetch,
+			HostValidatorCache validators) {
 		InetSocketAddress endpoint = connectionInfo.endpoint;
 		GenerationJsons.HeadDocumentFields content;
 		if (fetch.unchanged()) {
 			// The validator is the only thing that can make UNCHANGED a truthful answer; anything else is a broken or
 			// hostile server, and no mirror may be trusted on its word.
-			if (headExpected == null) return CompletableFuture.failedFuture(new IOException("Server answered UNCHANGED to an unconditional head request"));
+			if (headExpected == null)
+				return CompletableFuture
+						.failedFuture(new IOException("Server answered UNCHANGED to an unconditional head request"));
 			// A conditional match: the server sent nothing, or it ignored the validator and the body hashed to the
 			// expectation - either way the mirror holds exactly those bytes, so the content reads from there. A body
 			// that did arrive verified the mirror byte-for-byte, so its etag is cacheable.
@@ -325,17 +395,23 @@ public final class ManifestFetcher {
 		}
 		if (content == null) {
 			// The pipelined journal fetch, if any, lands with nobody to consume it: sweep its temp once it settles.
-			if (journalFetched != null) journalFetched.whenComplete((journal, error) -> deleteJournalTemp(journal == null ? null : journal.path()));
+			if (journalFetched != null)
+				journalFetched
+						.whenComplete((journal, error) -> deleteJournalTemp(journal == null ? null : journal.path()));
 			return CompletableFuture.completedFuture(null);
 		}
-		CompletableFuture<Boolean> journalSync = syncJournalMirror(storage, connectionInfo, transport, content, journalExpected, journalFetched, validators);
+		CompletableFuture<Boolean> journalSync = syncJournalMirror(
+				storage, connectionInfo, transport, content, journalExpected, journalFetched, validators);
 		if (!fetch.unchanged()) return journalSync.thenApply(journalRefetched -> content);
 		// The validator matched, so the head mirror - and the journal that vouched for it - already hold what the
 		// server serves: a journal fetch that keeps failing even after its fresh-lane re-issue must not discard a
 		// good head. The callers still verify the local projection against the content, which is what repairs a
 		// corrupted or removed mirror.
 		return journalSync.handle((journalRefetched, journalError) -> {
-			if (journalError != null) LOGGER.warn("The journal fetch for modpack {} kept failing; keeping the current head mirror without its journal sync", selectedModpackId, Throwables.unwrap(journalError));
+			if (journalError != null)
+				LOGGER.warn(
+						"The journal fetch for modpack {} kept failing; keeping the current head mirror without its journal sync",
+						selectedModpackId, Throwables.unwrap(journalError));
 			return content;
 		});
 	}
@@ -348,9 +424,14 @@ public final class ManifestFetcher {
 	 * validator - and swapped in whole. A journal fetch already pipelined beside the head request is the same request
 	 * this method would have issued. Returns whether the journal was actually refetched.
 	 */
-	private static CompletableFuture<Boolean> syncJournalMirror(ClientStorage storage, ConnectionJsons.ConnectionInfo connectionInfo, PackTransport transport, GenerationJsons.HeadDocumentFields content,
+	private static CompletableFuture<Boolean> syncJournalMirror(
+			ClientStorage storage,
+			ConnectionJsons.ConnectionInfo connectionInfo,
+			PackTransport transport,
+			GenerationJsons.HeadDocumentFields content,
 			String journalExpected,
-			CompletableFuture<DocumentFetch> journalFetched, HostValidatorCache validators) {
+			CompletableFuture<DocumentFetch> journalFetched,
+			HostValidatorCache validators) {
 		if (content == null) return CompletableFuture.completedFuture(false);
 		String modpackId;
 		PackMirror mirror = new PackMirror(storage);
@@ -359,17 +440,23 @@ public final class ManifestFetcher {
 			byte[] policyBytes = ConfigTools.GSON.toJson(content.policy).getBytes(StandardCharsets.UTF_8);
 			ClientObjectStore.storeObject(storage, content.policySha1, policyBytes);
 		} catch (RuntimeException | IOException e) {
-			if (journalFetched != null) journalFetched.whenComplete((journal, error) -> deleteJournalTemp(journal == null ? null : journal.path()));
+			if (journalFetched != null)
+				journalFetched
+						.whenComplete((journal, error) -> deleteJournalTemp(journal == null ? null : journal.path()));
 			return CompletableFuture.failedFuture(e);
 		}
 		if (journalFetched == null) {
-			journalFetched = fetchJournal(transport, storage, journalExpected == null
-					? null
-					: new DocumentConditional(journalExpected, validators.get(connectionInfo.endpoint, GenerationHosting.JOURNAL_KEY)));
+			journalFetched = fetchJournal(
+					transport, storage,
+					journalExpected == null ? null
+							: new DocumentConditional(
+									journalExpected,
+									validators.get(connectionInfo.endpoint, GenerationHosting.JOURNAL_KEY)));
 		}
 		return journalFetched.thenComposeAsync(fetch -> {
 			try {
-				if (fetch.unchanged() && journalExpected == null) throw new IOException("Server answered UNCHANGED to an unconditional journal request");
+				if (fetch.unchanged() && journalExpected == null)
+					throw new IOException("Server answered UNCHANGED to an unconditional journal request");
 				// A conditional match means the served journal equals the mirror's own bytes: nothing to replace.
 				if (!fetch.unchanged()) {
 					LOGGER.info("Fetched modpack history from the server for {}", modpackId);
@@ -387,7 +474,9 @@ public final class ManifestFetcher {
 		}, DownloadClient.NET_EXECUTOR);
 	}
 
-	static Function<X509Certificate, CompletableFuture<Boolean>> manualValidationCallbackAsync(ConnectionJsons.ConnectionInfo connectionInfo, boolean allowAskingUser) {
+	static Function<X509Certificate, CompletableFuture<Boolean>> manualValidationCallbackAsync(
+			ConnectionJsons.ConnectionInfo connectionInfo,
+			boolean allowAskingUser) {
 		String originHost = connectionInfo.origin.getHostString();
 		return certificate -> {
 			String fingerprint;
@@ -396,20 +485,26 @@ public final class ManifestFetcher {
 			} catch (CertificateEncodingException e) {
 				return CompletableFuture.completedFuture(false);
 			}
-			if (CertificateTrustStore.matches(connectionInfo.origin, fingerprint)) return CompletableFuture.completedFuture(true);
+			if (CertificateTrustStore.matches(connectionInfo.origin, fingerprint))
+				return CompletableFuture.completedFuture(true);
 
-			LOGGER.warn("First contact with AutoModpack endpoint {}:{} for Minecraft server {}: its certificate {} must be trusted by the player or a published fingerprint",
-					connectionInfo.endpoint.getHostString(), connectionInfo.endpoint.getPort(), originHost, fingerprint);
+			LOGGER.warn(
+					"First contact with AutoModpack endpoint {}:{} for Minecraft server {}: its certificate {} must be trusted by the player or a published fingerprint",
+					connectionInfo.endpoint.getHostString(), connectionInfo.endpoint.getPort(), originHost,
+					fingerprint);
 			if (allowAskingUser) return askUserAboutCertificateAsync(connectionInfo, fingerprint);
 
 			return CompletableFuture.completedFuture(false);
 		};
 	}
 
-	private static CompletableFuture<Boolean> askUserAboutCertificateAsync(ConnectionJsons.ConnectionInfo connectionInfo, String fingerprint) {
+	private static CompletableFuture<Boolean> askUserAboutCertificateAsync(
+			ConnectionJsons.ConnectionInfo connectionInfo,
+			String fingerprint) {
 		String originHost = connectionInfo.origin.getHostString();
-		LOGGER.info("Asking user to verify certificate for Minecraft server {} from AutoModpack endpoint {}:{}", originHost, connectionInfo.endpoint.getHostString(),
-				connectionInfo.endpoint.getPort());
+		LOGGER.info(
+				"Asking user to verify certificate for Minecraft server {} from AutoModpack endpoint {}:{}", originHost,
+				connectionInfo.endpoint.getHostString(), connectionInfo.endpoint.getPort());
 
 		if (!ScreenManager.hasScreen()) {
 			LOGGER.warn("No screen available, cannot ask user");
@@ -426,7 +521,8 @@ public final class ManifestFetcher {
 			LOGGER.info("Certificate trust cancelled by the player for {}", originHost);
 			result.completeExceptionally(new CertificateTrustCancelledException());
 		};
-		ScreenManager.validation(fingerprint, AddressHelpers.formatAddress(connectionInfo.origin), trustAction, cancelAction);
+		ScreenManager.validation(
+				fingerprint, AddressHelpers.formatAddress(connectionInfo.origin), trustAction, cancelAction);
 		return result;
 	}
 }

@@ -28,10 +28,14 @@ public class FetchManager {
 	private static final Logger LOGGER = LogManager.getLogger(FetchManager.class);
 
 	/** The third-party lookups, injectable so tests can serve the platform APIs locally; production calls the real APIs. Null from any lookup means the platform could not be asked. */
-	public record Lookups(Function<List<String>, List<ModrinthAPI>> modrinthBySha1s, Function<Collection<String>, Map<String, String>> slugsByProjectIds,
+	public record Lookups(
+			Function<List<String>, List<ModrinthAPI>> modrinthBySha1s,
+			Function<Collection<String>, Map<String, String>> slugsByProjectIds,
 			Function<Map<String, String>, List<CurseForgeAPI>> curseForgeByMurmurs) {
 		static Lookups production() {
-			return new Lookups(ModrinthAPI::getModsInfosFromListOfSHA1, ModrinthAPI::getProjectSlugs, CurseForgeAPI::getModInfosFromFingerPrints);
+			return new Lookups(
+					ModrinthAPI::getModsInfosFromListOfSHA1, ModrinthAPI::getProjectSlugs,
+					CurseForgeAPI::getModInfosFromFingerPrints);
 		}
 	}
 
@@ -110,7 +114,8 @@ public class FetchManager {
 	public FetchManager(List<FetchData> fetchDatas, PlatformCache platformCache, Lookups lookups) {
 		this.platformCache = platformCache;
 		this.lookups = lookups;
-		for (FetchData fetchData : fetchDatas) entries.put(fetchData.sha1.toLowerCase(Locale.ROOT), new Entry(fetchData));
+		for (FetchData fetchData : fetchDatas)
+			entries.put(fetchData.sha1.toLowerCase(Locale.ROOT), new Entry(fetchData));
 	}
 
 	public void cancel() {
@@ -127,11 +132,14 @@ public class FetchManager {
 			Map<String, String> cfHashes = new HashMap<>();
 			List<String> moHashes = new ArrayList<>();
 			for (Entry entry : entries.values()) {
-				if (entry.data.murmur != null && !entry.data.murmur.isBlank()) cfHashes.put(entry.data.sha1, entry.data.murmur);
+				if (entry.data.murmur != null && !entry.data.murmur.isBlank())
+					cfHashes.put(entry.data.sha1, entry.data.murmur);
 				moHashes.add(entry.data.sha1);
 			}
-			CompletableFuture<Void> cfFuture = CompletableFuture.runAsync(() -> fetchByMurmur(cfHashes), DownloadClient.NET_EXECUTOR);
-			CompletableFuture<Void> moFuture = CompletableFuture.runAsync(() -> fetchBySha1(moHashes), DownloadClient.NET_EXECUTOR);
+			CompletableFuture<Void> cfFuture = CompletableFuture
+					.runAsync(() -> fetchByMurmur(cfHashes), DownloadClient.NET_EXECUTOR);
+			CompletableFuture<Void> moFuture = CompletableFuture
+					.runAsync(() -> fetchBySha1(moHashes), DownloadClient.NET_EXECUTOR);
 			completableFuture = CompletableFuture.allOf(cfFuture, moFuture).whenComplete((ignored, failure) -> {
 				if (failure == null && !cancelled) randomizeFinalOrder();
 			});
@@ -233,7 +241,8 @@ public class FetchManager {
 			unreachableProviders.add(DownloadSource.Provider.MODRINTH);
 			return;
 		}
-		Map<String, String> slugs = lookups.slugsByProjectIds().apply(results.stream().map(ModrinthAPI::modrinthID).collect(Collectors.toSet()));
+		Map<String, String> slugs = lookups.slugsByProjectIds()
+				.apply(results.stream().map(ModrinthAPI::modrinthID).collect(Collectors.toSet()));
 		if (slugs == null) {
 			// A slug lookup that could not run is not an answer that the files are absent: flag the platform instead of
 			// letting every Modrinth file look unverified.
@@ -298,7 +307,8 @@ public class FetchManager {
 						Entry entry = entryFor(dead);
 						if (entry != null) entry.clearSources();
 					}
-					CompletableFuture<Void> batchRefetch = CompletableFuture.runAsync(() -> refetchPlatformMetadata(batch), DownloadClient.NET_EXECUTOR);
+					CompletableFuture<Void> batchRefetch = CompletableFuture
+							.runAsync(() -> refetchPlatformMetadata(batch), DownloadClient.NET_EXECUTOR);
 					// Every sha1 keeps its own in-flight future: a later batch for other dead links can neither replace
 					// this one in the waiters' view nor make them read the sources this batch just cleared.
 					batch.keySet().forEach(dead -> inFlightBySha1.put(dead, batchRefetch));
@@ -317,10 +327,12 @@ public class FetchManager {
 	/** Both platforms are asked in parallel through the first-lookup path; one API's failure stays one API's missing sources. */
 	private void refetchPlatformMetadata(Map<String, DeadLink> batch) {
 		Map<String, String> murmurs = new HashMap<>();
-		for (Map.Entry<String, DeadLink> entry : batch.entrySet()) if (entry.getValue().murmur() != null && !entry.getValue().murmur().isBlank()) murmurs.put(entry.getKey(), entry.getValue().murmur());
-		CompletableFuture<Void> modrinth = CompletableFuture.runAsync(() -> fetchBySha1(new ArrayList<>(batch.keySet())), DownloadClient.NET_EXECUTOR);
-		CompletableFuture<Void> curseForge = murmurs.isEmpty()
-				? CompletableFuture.completedFuture(null)
+		for (Map.Entry<String, DeadLink> entry : batch.entrySet())
+			if (entry.getValue().murmur() != null && !entry.getValue().murmur().isBlank())
+				murmurs.put(entry.getKey(), entry.getValue().murmur());
+		CompletableFuture<Void> modrinth = CompletableFuture
+				.runAsync(() -> fetchBySha1(new ArrayList<>(batch.keySet())), DownloadClient.NET_EXECUTOR);
+		CompletableFuture<Void> curseForge = murmurs.isEmpty() ? CompletableFuture.completedFuture(null)
 				: CompletableFuture.runAsync(() -> fetchByMurmur(murmurs), DownloadClient.NET_EXECUTOR);
 		joinRefetchLeg(CompletableFuture.allOf(modrinth, curseForge));
 	}
@@ -330,7 +342,9 @@ public class FetchManager {
 		try {
 			future.join();
 		} catch (CompletionException | CancellationException e) {
-			Throwable cause = e instanceof CompletionException completion && completion.getCause() != null ? completion.getCause() : e;
+			Throwable cause = e instanceof CompletionException completion && completion.getCause() != null
+					? completion.getCause()
+					: e;
 			if (cause instanceof InterruptedException) Thread.currentThread().interrupt();
 			LOGGER.warn("Third-party metadata refetch leg failed", cause);
 		}

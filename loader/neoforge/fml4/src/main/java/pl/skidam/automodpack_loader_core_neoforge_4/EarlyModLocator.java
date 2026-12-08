@@ -63,7 +63,8 @@ public class EarlyModLocator implements IModFileCandidateLocator {
 		}
 		List<Path> connectorModLocations = new ArrayList<>();
 		for (Path path : candidatePaths) {
-			Optional<IModFile> modFile = pipeline.addPath(path, ModFileDiscoveryAttributes.DEFAULT, IncompatibleFileReporting.WARN_ALWAYS);
+			Optional<IModFile> modFile = pipeline
+					.addPath(path, ModFileDiscoveryAttributes.DEFAULT, IncompatibleFileReporting.WARN_ALWAYS);
 			if (modFile.isEmpty() || isConnectorPlaceholder(modFile.get())) connectorModLocations.add(path);
 		}
 		// Unclaimed Fabric jars plus Connector placeholders (FML-readable toml that Connector remaps). A custom reader that translated a Fabric jar into a real FML mod (Roxy) is not a placeholder and is not offered.
@@ -73,7 +74,8 @@ public class EarlyModLocator implements IModFileCandidateLocator {
 	}
 
 	private static boolean isConnectorPlaceholder(IModFile modFile) {
-		return modFile.getModFileInfo() != null && ConnectorFallback.isPlaceholder(modFile.getModFileInfo().getFileProperties());
+		return modFile.getModFileInfo() != null
+				&& ConnectorFallback.isPlaceholder(modFile.getModFileInfo().getFileProperties());
 	}
 
 	@Override

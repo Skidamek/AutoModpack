@@ -62,11 +62,20 @@ public final class DetachedUpdateHelper {
 		Path helperLog = GameDirectory.current().resolve(HELPER_LOG_FILE).toAbsolutePath().normalize();
 		// The helper has no loader service. Pin this process's already-resolved root as a JVM property before the main class; configuredRoot prefers it over env and role defaults.
 		String environment = Environment.sideOrNull() == null ? "" : Environment.sideOrNull().name();
-		DataRootResolver.Location dataLocation = DataRootResolver.resolve(GameDirectory.current(), Environment.installed() != null && Environment.current().isServer());
-		String parentStart = ProcessHandle.current().info().startInstant().map(instant -> Long.toString(instant.toEpochMilli())).orElse("-");
-		DetachedProcesses.start(UpdateHelperMain.class, List.of("-D" + DATA_ROOT_PROPERTY + "=" + dataLocation.root()),
-				List.of(Long.toString(ProcessHandle.current().pid()), environment, parentStart), GameDirectory.current(), helperLog, helperClasspath(runtimeJar));
-		LOGGER.info("Launched detached update helper for the latest pending transaction from {} (environment {}); its output goes to {}", runtimeJar, environment.isBlank() ? "unknown" : environment, helperLog);
+		DataRootResolver.Location dataLocation = DataRootResolver
+				.resolve(GameDirectory.current(), Environment.installed() != null && Environment.current().isServer());
+		String parentStart = ProcessHandle.current()
+				.info()
+				.startInstant()
+				.map(instant -> Long.toString(instant.toEpochMilli()))
+				.orElse("-");
+		DetachedProcesses.start(
+				UpdateHelperMain.class, List.of("-D" + DATA_ROOT_PROPERTY + "=" + dataLocation.root()),
+				List.of(Long.toString(ProcessHandle.current().pid()), environment, parentStart),
+				GameDirectory.current(), helperLog, helperClasspath(runtimeJar));
+		LOGGER.info(
+				"Launched detached update helper for the latest pending transaction from {} (environment {}); its output goes to {}",
+				runtimeJar, environment.isBlank() ? "unknown" : environment, helperLog);
 	}
 
 	/** True when a helper process already holds presence, including while it waits for the game to exit. */
@@ -77,7 +86,8 @@ public final class DetachedUpdateHelper {
 	private static boolean presenceHeld(Path gameDirectory) throws IOException {
 		Path presenceFile = gameDirectory.resolve(HELPER_PRESENCE_FILE).toAbsolutePath().normalize();
 		if (!Files.isRegularFile(presenceFile, LinkOption.NOFOLLOW_LINKS)) return false;
-		try (FileChannel channel = FileChannel.open(presenceFile, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+		try (FileChannel channel = FileChannel
+				.open(presenceFile, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
 			FileLock probe;
 			try {
 				probe = channel.tryLock();
@@ -126,7 +136,9 @@ public final class DetachedUpdateHelper {
 					throw new IOException("Interrupted while waiting for the detached update helper lease", e);
 				}
 			}
-			LOGGER.error("The detached update helper still holds the lease after {} minutes; continuing without it, its own log is at {}", HELPER_LEASE_WAIT.toMinutes(),
+			LOGGER.error(
+					"The detached update helper still holds the lease after {} minutes; continuing without it, its own log is at {}",
+					HELPER_LEASE_WAIT.toMinutes(),
 					GameDirectory.current().resolve(HELPER_LOG_FILE).toAbsolutePath().normalize());
 			return false;
 		}
@@ -144,7 +156,9 @@ public final class DetachedUpdateHelper {
 			// A helper still waiting or applying has not written its footer yet; a later boot mirrors the finished run.
 			if (presenceHeld(gameDirectory)) return;
 		} catch (IOException probeFailure) {
-			LOGGER.warn("Could not check whether a detached update helper is still running; skipping its log mirror", probeFailure);
+			LOGGER.warn(
+					"Could not check whether a detached update helper is still running; skipping its log mirror",
+					probeFailure);
 			return;
 		}
 		String text;
@@ -170,12 +184,17 @@ public final class DetachedUpdateHelper {
 	private static void reportFailedRun(Path helperLog, List<String> lines, int last, String footer) {
 		String summary;
 		if (footer.contains(UpdateHelperMain.RESULT_FAILED)) {
-			summary = footer.substring(footer.indexOf(UpdateHelperMain.RESULT_FAILED) + UpdateHelperMain.RESULT_FAILED.length()).strip();
+			summary = footer
+					.substring(footer.indexOf(UpdateHelperMain.RESULT_FAILED) + UpdateHelperMain.RESULT_FAILED.length())
+					.strip();
 			if (summary.isEmpty()) summary = "no failure summary was recorded";
 		} else {
 			summary = "the run stopped before it wrote a result footer";
 		}
-		StringBuilder message = new StringBuilder("The detached update helper did not finish successfully: ").append(summary).append(". Full log: ").append(helperLog);
+		StringBuilder message = new StringBuilder("The detached update helper did not finish successfully: ")
+				.append(summary)
+				.append(". Full log: ")
+				.append(helperLog);
 		List<String> relevant = relevantErrorLines(lines, last);
 		if (!relevant.isEmpty()) {
 			message.append(System.lineSeparator()).append("Relevant lines:");
@@ -198,7 +217,8 @@ public final class DetachedUpdateHelper {
 			String line = lines.get(index).strip();
 			if (line.isEmpty()) continue;
 			String lowered = line.toLowerCase(Locale.ROOT);
-			if (lowered.contains("fail") || lowered.contains("exception") || lowered.contains("error")) relevant.add(line);
+			if (lowered.contains("fail") || lowered.contains("exception") || lowered.contains("error"))
+				relevant.add(line);
 		}
 		return relevant;
 	}
@@ -213,7 +233,9 @@ public final class DetachedUpdateHelper {
 	private static void appendMirrorMarker(Path helperLog, String text) {
 		String separator = text.isEmpty() || text.endsWith("\n") || text.endsWith("\r") ? "" : System.lineSeparator();
 		try {
-			Files.writeString(helperLog, separator + MIRROR_MARKER + System.lineSeparator(), StandardCharsets.UTF_8, StandardOpenOption.APPEND);
+			Files.writeString(
+					helperLog, separator + MIRROR_MARKER + System.lineSeparator(), StandardCharsets.UTF_8,
+					StandardOpenOption.APPEND);
 		} catch (IOException failure) {
 			LOGGER.warn("Could not mark the detached update helper log as mirrored at {}", helperLog, failure);
 		}

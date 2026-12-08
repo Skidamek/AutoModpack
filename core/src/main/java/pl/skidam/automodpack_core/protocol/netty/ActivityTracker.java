@@ -38,14 +38,38 @@ public final class ActivityTracker {
 	}
 
 	/** One finished request; displayName resolves the sha1 route key against the current generation. */
-	public record Entry(long startMillis, long endMillis, long bytes, int status, String routeKey, String displayName, String actor, String address) {}
+	public record Entry(
+			long startMillis,
+			long endMillis,
+			long bytes,
+			int status,
+			String routeKey,
+			String displayName,
+			String actor,
+			String address) {}
 
 	public record PlayerStats(String name, long requests, long bytes, long lastMillis) {}
 
-	public record Snapshot(long startedMillis, long totalRequests, long totalBytes, long unchangedChecks, long unauthorized, long lastUnauthorizedMillis, long writeThroughput, List<PlayerStats> players,
-			List<Entry> inFlight, List<Entry> recent) {}
+	public record Snapshot(
+			long startedMillis,
+			long totalRequests,
+			long totalBytes,
+			long unchangedChecks,
+			long unauthorized,
+			long lastUnauthorizedMillis,
+			long writeThroughput,
+			List<PlayerStats> players,
+			List<Entry> inFlight,
+			List<Entry> recent) {}
 
-	private record Completed(long startMillis, long endMillis, long bytes, int status, String routeKey, String actor, String address) {}
+	private record Completed(
+			long startMillis,
+			long endMillis,
+			long bytes,
+			int status,
+			String routeKey,
+			String actor,
+			String address) {}
 
 	private final long startedMillis = System.currentTimeMillis();
 	private final Object lock = new Object();
@@ -94,12 +118,16 @@ public final class ActivityTracker {
 					unauthorized++;
 					lastUnauthorizedMillis = endMillis;
 				}
-				ring.addLast(new Completed(span.startMillis, endMillis, bytes, status, span.routeKey, span.actor, span.address));
+				ring.addLast(
+						new Completed(
+								span.startMillis, endMillis, bytes, status, span.routeKey, span.actor, span.address));
 				while (ring.size() > RING_CAPACITY) ring.removeFirst();
 			}
 			if (span.actor != null) {
-				players.merge(span.actor, new PlayerStats(span.actor, 1, bytes, endMillis),
-						(previous, ignored) -> new PlayerStats(previous.name, previous.requests + 1, previous.bytes + bytes, endMillis));
+				players.merge(
+						span.actor, new PlayerStats(span.actor, 1, bytes, endMillis),
+						(previous, ignored) -> new PlayerStats(
+								previous.name, previous.requests + 1, previous.bytes + bytes, endMillis));
 				while (players.size() > PLAYERS_CAP) players.remove(players.keySet().iterator().next());
 			}
 		}
@@ -117,16 +145,27 @@ public final class ActivityTracker {
 		synchronized (lock) {
 			List<Entry> inFlightEntries = new ArrayList<>();
 			for (Span span : inFlight) {
-				inFlightEntries.add(new Entry(span.startMillis, 0, span.bytes, STATUS_DROPPED, span.routeKey, displayName(span.routeKey, names), span.actor, span.address));
+				inFlightEntries.add(
+						new Entry(
+								span.startMillis, 0, span.bytes, STATUS_DROPPED, span.routeKey,
+								displayName(span.routeKey, names), span.actor, span.address));
 			}
 			List<Entry> recent = new ArrayList<>(ring.size());
 			for (Completed completed : ring) {
-				recent.add(new Entry(completed.startMillis(), completed.endMillis(), completed.bytes(), completed.status(), completed.routeKey(),
-						displayName(completed.routeKey(), names), completed.actor(), completed.address()));
+				recent.add(
+						new Entry(
+								completed.startMillis(), completed.endMillis(), completed.bytes(), completed.status(),
+								completed.routeKey(), displayName(completed.routeKey(), names), completed.actor(),
+								completed.address()));
 			}
 			Collections.reverse(recent);
-			List<PlayerStats> playerStats = players.values().stream().sorted(Comparator.comparingLong(PlayerStats::bytes).reversed()).toList();
-			return new Snapshot(startedMillis, totalRequests, totalBytes, unchangedChecks, unauthorized, lastUnauthorizedMillis, writeThroughput, playerStats, inFlightEntries, recent);
+			List<PlayerStats> playerStats = players.values()
+					.stream()
+					.sorted(Comparator.comparingLong(PlayerStats::bytes).reversed())
+					.toList();
+			return new Snapshot(
+					startedMillis, totalRequests, totalBytes, unchangedChecks, unauthorized, lastUnauthorizedMillis,
+					writeThroughput, playerStats, inFlightEntries, recent);
 		}
 	}
 

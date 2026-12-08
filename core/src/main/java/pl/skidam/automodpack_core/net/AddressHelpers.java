@@ -72,12 +72,14 @@ public class AddressHelpers {
 			}
 		}
 
-		if (requireExplicitPort && port == null) throw new IllegalArgumentException("Endpoint must include an explicit port");
+		if (requireExplicitPort && port == null)
+			throw new IllegalArgumentException("Endpoint must include an explicit port");
 		return InetSocketAddress.createUnresolved(normalizeHost(host), port == null ? MINECRAFT_DEFAULT_PORT : port);
 	}
 
 	private static int parsePort(String port) {
-		if (port.isEmpty() || !port.chars().allMatch(Character::isDigit)) throw new IllegalArgumentException("Port must be numeric");
+		if (port.isEmpty() || !port.chars().allMatch(Character::isDigit))
+			throw new IllegalArgumentException("Port must be numeric");
 		try {
 			int parsed = Integer.parseInt(port);
 			if (parsed < 1 || parsed > 65535) throw new IllegalArgumentException("Port must be in 1..65535");
@@ -132,7 +134,8 @@ public class AddressHelpers {
 	 */
 	public static String endpointHost(InetSocketAddress connected, InetSocketAddress origin) {
 		if (connected.getAddress() == null || origin == null) return connected.getHostString();
-		if (isIpLiteral(origin.getHostString()) || connected.getAddress().isLoopbackAddress()) return connected.getAddress().getHostAddress();
+		if (isIpLiteral(origin.getHostString()) || connected.getAddress().isLoopbackAddress())
+			return connected.getAddress().getHostAddress();
 		return connected.getHostString();
 	}
 
@@ -192,7 +195,8 @@ public class AddressHelpers {
 
 	private static String formatIpv6(byte[] bytes) {
 		int[] groups = new int[8];
-		for (int i = 0; i < groups.length; i++) groups[i] = (Byte.toUnsignedInt(bytes[i * 2]) << 8) | Byte.toUnsignedInt(bytes[i * 2 + 1]);
+		for (int i = 0; i < groups.length; i++)
+			groups[i] = (Byte.toUnsignedInt(bytes[i * 2]) << 8) | Byte.toUnsignedInt(bytes[i * 2 + 1]);
 
 		int bestStart = -1;
 		int bestLength = 0;

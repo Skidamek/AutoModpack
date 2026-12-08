@@ -55,8 +55,10 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 
 	@Test
 	void refreshedPlatformMetadataReplacesAnImmutableSourceSnapshot() {
-		List<DownloadSource> original = List.of(new DownloadSource("https://dead.example/old.jar", DownloadSource.Provider.MODRINTH));
-		DownloadSource refreshed = new DownloadSource("https://cdn.example/new.jar", DownloadSource.Provider.CURSEFORGE);
+		List<DownloadSource> original = List
+				.of(new DownloadSource("https://dead.example/old.jar", DownloadSource.Provider.MODRINTH));
+		DownloadSource refreshed = new DownloadSource(
+				"https://cdn.example/new.jar", DownloadSource.Provider.CURSEFORGE);
 		FetchManager metadataFetcher = new FetchManager(List.of(), null) {
 			@Override
 			public boolean markDeadPlatformLink(String sha1, String murmur, String fileType) {
@@ -68,7 +70,8 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 				return List.of(refreshed);
 			}
 		};
-		QueuedDownload task = new QueuedDownload("a".repeat(40), "mod.jar", original, null, "mods", 1, 0, () -> {}, category -> {});
+		QueuedDownload task = new QueuedDownload(
+				"a".repeat(40), "mod.jar", original, null, "mods", 1, 0, () -> {}, category -> {});
 		task.needsMetadataRefetch = true;
 
 		assertDoesNotThrow(() -> DownloadManager.refreshDeadLinkSources(metadataFetcher, "a".repeat(40), task));
@@ -78,7 +81,8 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 
 	@Test
 	void gzippedPlatformBodiesDecodeToTheSameBytes() throws Exception {
-		Path stored = downloadViaPlatform("gzipped.bin", "chunk-over.bin", "/gzipped/chunk-over.bin", new FakeTransport(null));
+		Path stored = downloadViaPlatform(
+				"gzipped.bin", "chunk-over.bin", "/gzipped/chunk-over.bin", new FakeTransport(null));
 		assertArrayEquals(CONTENTS.get("chunk-over.bin"), Files.readAllBytes(stored));
 	}
 
@@ -88,7 +92,9 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		FakeTransport transport = new FakeTransport(expected);
 		Path stored = downloadViaPlatform("fallback.bin", "multi-chunk.bin", "/missing/fallback.bin", transport);
 		assertArrayEquals(expected, Files.readAllBytes(stored));
-		assertEquals(1, transport.fetches.size(), "the burned budget falls through to exactly one host transfer, whose tiling is the transport's business");
+		assertEquals(
+				1, transport.fetches.size(),
+				"the burned budget falls through to exactly one host transfer, whose tiling is the transport's business");
 	}
 
 	@Test
@@ -97,7 +103,8 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache-" + layouts));
 		FileCache fileCache = new FileCache(layout.fileCacheFile());
 		byte[] content = CONTENTS.get("one-byte.txt");
-		DownloadManager manager = new DownloadManager(content.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
+		DownloadManager manager = new DownloadManager(
+				content.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
 		manager.attachTransport(new FakeTransport(null));
 		String sha1 = HashUtils.getHash(writeExpected("host-only.bin", content));
 		manager.download("host-only.bin", sha1, null, "mods", List.of(), content.length, () -> {}, category -> {});
@@ -115,9 +122,13 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache-" + layouts));
 		FileCache fileCache = new FileCache(layout.fileCacheFile());
 		byte[] content = CONTENTS.get("one-byte.txt");
-		DownloadManager manager = new DownloadManager(content.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
+		DownloadManager manager = new DownloadManager(
+				content.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
 		String sha1 = HashUtils.getHash(writeExpected("no-transport.bin", content));
-		List<DownloadSource> sources = List.of(new DownloadSource("http://127.0.0.1:" + server.getAddress().getPort() + "/missing/no-transport.bin", DownloadSource.Provider.MODRINTH));
+		List<DownloadSource> sources = List.of(
+				new DownloadSource(
+						"http://127.0.0.1:" + server.getAddress().getPort() + "/missing/no-transport.bin",
+						DownloadSource.Provider.MODRINTH));
 		manager.download("no-transport.bin", sha1, null, "mods", sources, content.length, () -> {}, category -> {});
 
 		assertTimeoutPreemptively(Duration.ofSeconds(10), manager::joinAll);
@@ -133,8 +144,10 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache-" + layouts));
 		FileCache fileCache = new FileCache(layout.fileCacheFile());
 		byte[] content = CONTENTS.get("one-byte.txt");
-		List<DownloadSource> refreshed = List.of(new DownloadSource("http://127.0.0.1:" + server.getAddress().getPort() + "/good/one-byte.txt",
-				DownloadSource.Provider.MODRINTH));
+		List<DownloadSource> refreshed = List.of(
+				new DownloadSource(
+						"http://127.0.0.1:" + server.getAddress().getPort() + "/good/one-byte.txt",
+						DownloadSource.Provider.MODRINTH));
 		AtomicBoolean refetched = new AtomicBoolean();
 		FetchManager metadataFetcher = new FetchManager(List.of(), cache) {
 			@Override
@@ -148,10 +161,13 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 				return refreshed;
 			}
 		};
-		DownloadManager manager = new DownloadManager(content.length, layout, layout.stagingDirectory(), metadataFetcher, fileCache);
+		DownloadManager manager = new DownloadManager(
+				content.length, layout, layout.stagingDirectory(), metadataFetcher, fileCache);
 		List<DownloadManager.FailureCategory> failures = new CopyOnWriteArrayList<>();
-		List<DownloadSource> sources = List.of(new DownloadSource("http://127.0.0.1:" + server.getAddress().getPort() + "/dead-on-second",
-				DownloadSource.Provider.MODRINTH));
+		List<DownloadSource> sources = List.of(
+				new DownloadSource(
+						"http://127.0.0.1:" + server.getAddress().getPort() + "/dead-on-second",
+						DownloadSource.Provider.MODRINTH));
 		String sha1 = HashUtils.getHash(writeExpected("last-retry.bin", content));
 		manager.download("last-retry.bin", sha1, null, "mods", sources, content.length, () -> {}, failures::add);
 
@@ -170,9 +186,13 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache-" + layouts));
 		FileCache fileCache = new FileCache(layout.fileCacheFile());
 		byte[] content = CONTENTS.get("one-byte.txt");
-		DownloadManager manager = new DownloadManager(content.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
+		DownloadManager manager = new DownloadManager(
+				content.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
 		manager.attachTransport(new FakeTransport(null));
-		List<DownloadSource> sources = List.of(new DownloadSource("http://127.0.0.1:" + server.getAddress().getPort() + "/good/one-byte.txt", DownloadSource.Provider.MODRINTH));
+		List<DownloadSource> sources = List.of(
+				new DownloadSource(
+						"http://127.0.0.1:" + server.getAddress().getPort() + "/good/one-byte.txt",
+						DownloadSource.Provider.MODRINTH));
 		String sha1 = HashUtils.getHash(writeExpected("flush-fails.bin", content));
 		manager.download("flush-fails.bin", sha1, null, "mods", sources, content.length, () -> {}, category -> {});
 
@@ -205,29 +225,40 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		byte[] smallContent = CONTENTS.get("one-byte.txt");
 		byte[] largeContent = CONTENTS.get("multi-chunk.bin");
 		byte[] heldContent = CONTENTS.get("held.bin");
-		List<String> holderNames = List.of("chunk-under.bin", "chunk-exact.bin", "chunk-over.bin", "held.bin", "resume.bin");
+		List<String> holderNames = List
+				.of("chunk-under.bin", "chunk-exact.bin", "chunk-over.bin", "held.bin", "resume.bin");
 		long totalBytes = holderNames.size() * (long) heldContent.length + smallContent.length + largeContent.length;
-		DownloadManager manager = new DownloadManager(totalBytes, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
+		DownloadManager manager = new DownloadManager(
+				totalBytes, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
 		manager.attachTransport(new FakeTransport(null));
 		for (String holder : holderNames) HELD_LATCHES.put(holder, new CountDownLatch(1));
 		HELD_LATCHES.put("one-byte.txt", new CountDownLatch(1));
 		HELD_LATCHES.put("multi-chunk.bin", new CountDownLatch(1));
-		for (String holder : holderNames) enqueuePlatformDownload(manager, holder, CONTENTS.get(holder), "/held/" + holder);
+		for (String holder : holderNames)
+			enqueuePlatformDownload(manager, holder, CONTENTS.get(holder), "/held/" + holder);
 		awaitCount(HELD_REQUESTS, DownloadManager.PLATFORM_WORKERS);
-		assertEquals(DownloadManager.PLATFORM_WORKERS, HELD_REQUESTS.size(), "the held downloads must occupy every worker slot before the pair enqueues: " + HELD_REQUESTS);
+		assertEquals(
+				DownloadManager.PLATFORM_WORKERS, HELD_REQUESTS.size(),
+				"the held downloads must occupy every worker slot before the pair enqueues: " + HELD_REQUESTS);
 		enqueuePlatformDownload(manager, "order-small.bin", smallContent, "/held/one-byte.txt");
 		enqueuePlatformDownload(manager, "order-large.bin", largeContent, "/held/multi-chunk.bin");
 		HELD_LATCHES.get(holderNames.get(0)).countDown();
 		awaitHeld("multi-chunk.bin");
-		assertFalse(HELD_REQUESTS.contains("one-byte.txt"), "the small queued file must stay parked; the released slot went to the larger one: " + HELD_REQUESTS);
+		assertFalse(
+				HELD_REQUESTS.contains("one-byte.txt"),
+				"the small queued file must stay parked; the released slot went to the larger one: " + HELD_REQUESTS);
 		HELD_LATCHES.values().forEach(CountDownLatch::countDown);
 		awaitCount(HELD_REQUESTS, HELD_LATCHES.size());
 		manager.joinAll();
 		manager.finish();
 		cache.close();
 		fileCache.close();
-		assertArrayEquals(smallContent, Files.readAllBytes(layout.objectFile(HashUtils.getHash(writeExpected("order-small.bin", smallContent)))));
-		assertArrayEquals(largeContent, Files.readAllBytes(layout.objectFile(HashUtils.getHash(writeExpected("order-large.bin", largeContent)))));
+		assertArrayEquals(
+				smallContent, Files.readAllBytes(
+						layout.objectFile(HashUtils.getHash(writeExpected("order-small.bin", smallContent)))));
+		assertArrayEquals(
+				largeContent, Files.readAllBytes(
+						layout.objectFile(HashUtils.getHash(writeExpected("order-large.bin", largeContent)))));
 	}
 
 	@Test
@@ -237,21 +268,30 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		FileCache fileCache = new FileCache(layout.fileCacheFile());
 		byte[] headContent = CONTENTS.get("blocked-head.bin");
 		byte[] hostContent = CONTENTS.get("one-byte.txt");
-		List<String> holderNames = List.of("chunk-under.bin", "chunk-exact.bin", "chunk-over.bin", "held.bin", "resume.bin");
-		long totalBytes = holderNames.size() * (long) CONTENTS.get("held.bin").length + headContent.length + hostContent.length;
-		DownloadManager manager = new DownloadManager(totalBytes, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
+		List<String> holderNames = List
+				.of("chunk-under.bin", "chunk-exact.bin", "chunk-over.bin", "held.bin", "resume.bin");
+		long totalBytes = holderNames.size() * (long) CONTENTS.get("held.bin").length + headContent.length
+				+ hostContent.length;
+		DownloadManager manager = new DownloadManager(
+				totalBytes, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
 		FakeTransport transport = new FakeTransport(hostContent);
 		manager.attachTransport(transport);
 		for (String holder : holderNames) HELD_LATCHES.put(holder, new CountDownLatch(1));
 		HELD_LATCHES.put("blocked-head.bin", new CountDownLatch(1));
-		for (String holder : holderNames) enqueuePlatformDownload(manager, holder, CONTENTS.get(holder), "/held/" + holder);
+		for (String holder : holderNames)
+			enqueuePlatformDownload(manager, holder, CONTENTS.get(holder), "/held/" + holder);
 		awaitCount(HELD_REQUESTS, DownloadManager.PLATFORM_WORKERS);
-		assertEquals(DownloadManager.PLATFORM_WORKERS, HELD_REQUESTS.size(), "every worker slot must be parked before the pair enqueues: " + HELD_REQUESTS);
+		assertEquals(
+				DownloadManager.PLATFORM_WORKERS, HELD_REQUESTS.size(),
+				"every worker slot must be parked before the pair enqueues: " + HELD_REQUESTS);
 		enqueuePlatformDownload(manager, "blocked-head.bin", headContent, "/held/blocked-head.bin");
 		String hostSha1 = HashUtils.getHash(writeExpected("host-served.bin", hostContent));
-		manager.download("host-served.bin", hostSha1, null, "mods", List.of(), hostContent.length, () -> {}, category -> {});
+		manager.download(
+				"host-served.bin", hostSha1, null, "mods", List.of(), hostContent.length, () -> {}, category -> {});
 		awaitHostFetch(transport, hostSha1);
-		assertFalse(HELD_REQUESTS.contains("blocked-head.bin"), "the platform head must still be parked; the host file cannot have freed a worker: " + HELD_REQUESTS);
+		assertFalse(
+				HELD_REQUESTS.contains("blocked-head.bin"),
+				"the platform head must still be parked; the host file cannot have freed a worker: " + HELD_REQUESTS);
 		HELD_LATCHES.values().forEach(CountDownLatch::countDown);
 		manager.joinAll();
 		manager.finish();
@@ -263,12 +303,18 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 	private static void awaitHostFetch(FakeTransport transport, String sha1) throws InterruptedException {
 		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
 		while (transport.fetches.isEmpty() && System.nanoTime() < deadline) Thread.sleep(10);
-		assertEquals(List.of(sha1), transport.fetches, "the host-servable file must dispatch while the platform-blocked head waits");
+		assertEquals(
+				List.of(sha1), transport.fetches,
+				"the host-servable file must dispatch while the platform-blocked head waits");
 	}
 
-	private void enqueuePlatformDownload(DownloadManager manager, String name, byte[] content, String heldPath) throws IOException {
+	private void enqueuePlatformDownload(DownloadManager manager, String name, byte[] content, String heldPath)
+			throws IOException {
 		String sha1 = HashUtils.getHash(writeExpected(name, content));
-		List<DownloadSource> sources = List.of(new DownloadSource("http://127.0.0.1:" + server.getAddress().getPort() + heldPath, DownloadSource.Provider.MODRINTH));
+		List<DownloadSource> sources = List.of(
+				new DownloadSource(
+						"http://127.0.0.1:" + server.getAddress().getPort() + heldPath,
+						DownloadSource.Provider.MODRINTH));
 		manager.download(name, sha1, null, "mods", sources, content.length, () -> {}, category -> {});
 	}
 
@@ -283,14 +329,19 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		while (list.size() < count && System.nanoTime() < deadline) Thread.sleep(10);
 	}
 
-	private Path downloadViaPlatform(String name, String contentKey, String serverPath, FakeTransport transport) throws Exception {
+	private Path downloadViaPlatform(String name, String contentKey, String serverPath, FakeTransport transport)
+			throws Exception {
 		DataRootResolver.Layout layout = layout();
 		byte[] content = CONTENTS.get(contentKey);
 		PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache-" + layouts));
 		FileCache fileCache = new FileCache(layout.fileCacheFile());
-		DownloadManager manager = new DownloadManager(content.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
+		DownloadManager manager = new DownloadManager(
+				content.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
 		manager.attachTransport(transport);
-		List<DownloadSource> sources = List.of(new DownloadSource("http://127.0.0.1:" + server.getAddress().getPort() + serverPath, DownloadSource.Provider.MODRINTH));
+		List<DownloadSource> sources = List.of(
+				new DownloadSource(
+						"http://127.0.0.1:" + server.getAddress().getPort() + serverPath,
+						DownloadSource.Provider.MODRINTH));
 		String sha1 = HashUtils.getHash(writeExpected(name, content));
 		manager.download(name, sha1, null, "mods", sources, content.length, () -> {}, category -> {});
 		manager.joinAll();
@@ -305,7 +356,8 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		DataRootResolver.Layout layout = layout();
 		PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache-" + layouts));
 		FileCache fileCache = new FileCache(layout.fileCacheFile());
-		DownloadManager manager = new DownloadManager(0, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
+		DownloadManager manager = new DownloadManager(
+				0, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
 		manager.attachTransport(new FakeTransport(null));
 		String sha1 = HashUtils.getHash(writeExpected("zero.bin", new byte[0]));
 		manager.download("zero.bin", sha1, null, "config", List.of(), 0, () -> {}, category -> {});
@@ -319,27 +371,33 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 	@Test
 	void anInterruptedPlatformDownloadResumesBehindItsPartial() throws Exception {
 		byte[] expected = CONTENTS.get("resume.bin");
-		Path stored = downloadViaPlatform("resumed.bin", "resume.bin", "/resume-lab/resumable", new FakeTransport(null));
+		Path stored = downloadViaPlatform(
+				"resumed.bin", "resume.bin", "/resume-lab/resumable", new FakeTransport(null));
 		assertArrayEquals(expected, Files.readAllBytes(stored));
 		assertEquals(2, RESUME_REQUESTS.size());
 		assertNull(RESUME_REQUESTS.get(0).range(), "the first attempt has no partial, so no Range header");
 		assertResumesBehindThePartial(RESUME_REQUESTS.get(1).range(), expected.length * 8 / 10);
 		assertNotNull(RESUME_REQUESTS.get(0).acceptEncoding(), "a whole-object request still offers compression");
-		assertNull(RESUME_REQUESTS.get(1).acceptEncoding(), "a ranged request must not offer compression: the range would cut the encoded body");
-		for (ServedRequest served : RESUME_REQUESTS) assertEquals(NetUtils.userAgent(), served.userAgent(), "downloads carry the User-Agent too");
+		assertNull(
+				RESUME_REQUESTS.get(1).acceptEncoding(),
+				"a ranged request must not offer compression: the range would cut the encoded body");
+		for (ServedRequest served : RESUME_REQUESTS)
+			assertEquals(NetUtils.userAgent(), served.userAgent(), "downloads carry the User-Agent too");
 	}
 
 	@Test
 	void aRedirectingSourceIsFollowedAndTheFileLandsExact() throws Exception {
 		byte[] expected = CONTENTS.get("resume.bin");
-		Path stored = downloadViaPlatform("redirected.bin", "resume.bin", "/redirect/resume.bin", new FakeTransport(null));
+		Path stored = downloadViaPlatform(
+				"redirected.bin", "resume.bin", "/redirect/resume.bin", new FakeTransport(null));
 		assertArrayEquals(expected, Files.readAllBytes(stored));
 	}
 
 	@Test
 	void aRangeIgnoringServerStillYieldsExactBytesFromZero() throws Exception {
 		byte[] expected = CONTENTS.get("resume.bin");
-		Path stored = downloadViaPlatform("range-ignored.bin", "resume.bin", "/resume-lab/range-ignored", new FakeTransport(null));
+		Path stored = downloadViaPlatform(
+				"range-ignored.bin", "resume.bin", "/resume-lab/range-ignored", new FakeTransport(null));
 		assertArrayEquals(expected, Files.readAllBytes(stored));
 		assertEquals(2, RESUME_REQUESTS.size());
 		assertResumesBehindThePartial(RESUME_REQUESTS.get(1).range(), expected.length * 4 / 10);
@@ -357,26 +415,39 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 	}
 
 	private static void assertResumesBehindThePartial(String range, long prefixBytes) {
-		assertTrue(range != null && range.matches("bytes=\\d+-"), "the retry sends a Range header behind its stored partial: " + range);
+		assertTrue(
+				range != null && range.matches("bytes=\\d+-"),
+				"the retry sends a Range header behind its stored partial: " + range);
 		long offset = Long.parseLong(range.substring("bytes=".length(), range.length() - 1));
-		assertTrue(offset > 0 && offset <= prefixBytes, "the resume offset (" + range + ") stays inside the sent prefix of " + prefixBytes + " bytes");
+		assertTrue(
+				offset > 0 && offset <= prefixBytes,
+				"the resume offset (" + range + ") stays inside the sent prefix of " + prefixBytes + " bytes");
 	}
 
 	@Test
 	void aBodyRunningPastTheObjectFailsAtItsEnd() throws Exception {
-		DownloadSource source = new DownloadSource("http://127.0.0.1:" + server.getAddress().getPort() + "/endless", DownloadSource.Provider.MODRINTH);
+		DownloadSource source = new DownloadSource(
+				"http://127.0.0.1:" + server.getAddress().getPort() + "/endless", DownloadSource.Provider.MODRINTH);
 		byte[] full = "the-advertised-object-bytes".getBytes(StandardCharsets.UTF_8);
-		IOException thrown = assertTimeoutPreemptively(Duration.ofSeconds(10),
-				() -> assertThrows(IOException.class, () -> new HttpFileDownloader().download(source, temporaryDirectory.resolve("object-past"), full.length, 0, full.length, null, 0, null)));
+		IOException thrown = assertTimeoutPreemptively(
+				Duration.ofSeconds(10),
+				() -> assertThrows(
+						IOException.class,
+						() -> new HttpFileDownloader().download(
+								source, temporaryDirectory.resolve("object-past"), full.length, 0, full.length, null, 0,
+								null)));
 		assertTrue(thrown.getMessage().contains("ran past"), thrown.getMessage());
 	}
 
 	@Test
 	void aShorterThanAdvertisedBodyFailsAsARemoteError() throws Exception {
 		Path destination = temporaryDirectory.resolve("object-short");
-		DownloadSource source = new DownloadSource("http://127.0.0.1:" + server.getAddress().getPort() + "/short", DownloadSource.Provider.MODRINTH);
+		DownloadSource source = new DownloadSource(
+				"http://127.0.0.1:" + server.getAddress().getPort() + "/short", DownloadSource.Provider.MODRINTH);
 		byte[] full = "the-advertised-object-bytes".getBytes(StandardCharsets.UTF_8);
-		IOException thrown = assertThrows(IOException.class, () -> new HttpFileDownloader().download(source, destination, full.length, 0, full.length, null, 0, null));
+		IOException thrown = assertThrows(
+				IOException.class, () -> new HttpFileDownloader()
+						.download(source, destination, full.length, 0, full.length, null, 0, null));
 		assertTrue(thrown.getMessage().contains("ended at"), thrown.getMessage());
 		assertFalse(PartialResume.complete(destination, full.length), "the short body must not look complete");
 	}
@@ -386,11 +457,17 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		DataRootResolver.Layout layout = layout();
 		PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache-" + layouts));
 		FileCache fileCache = new FileCache(layout.fileCacheFile());
-		DownloadManager manager = new DownloadManager(CRAWLING.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
+		DownloadManager manager = new DownloadManager(
+				CRAWLING.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
 		try {
 			String path = "/slow/65536/cancel-run";
-			List<DownloadSource> sources = List.of(new DownloadSource("http://127.0.0.1:" + server.getAddress().getPort() + path, DownloadSource.Provider.MODRINTH));
-			manager.download("cancel-run.jar", HashUtils.sha1(CRAWLING), null, "mods", sources, CRAWLING.length, () -> {}, category -> {});
+			List<DownloadSource> sources = List.of(
+					new DownloadSource(
+							"http://127.0.0.1:" + server.getAddress().getPort() + path,
+							DownloadSource.Provider.MODRINTH));
+			manager.download(
+					"cancel-run.jar", HashUtils.sha1(CRAWLING), null, "mods", sources, CRAWLING.length, () -> {},
+					category -> {});
 			awaitPlatformServed(path);
 
 			manager.cancelAllAndShutdown();
@@ -398,7 +475,9 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 			// The body trickles at 64 KiB/s over 8 MiB, so only closing it can settle the attempt this fast.
 			long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(NetUtils.NETWORK_TIMEOUT_MILLIS / 3L);
 			while (manager.failed() == 0 && System.nanoTime() < deadline) Thread.sleep(10);
-			assertTrue(manager.failed() >= 1, "cancel must close the in-flight platform body, not leave it running to its request timeout");
+			assertTrue(
+					manager.failed() >= 1,
+					"cancel must close the in-flight platform body, not leave it running to its request timeout");
 		} finally {
 			manager.finish();
 			cache.close();
@@ -409,7 +488,9 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 	private static void awaitPlatformServed(String path) throws InterruptedException {
 		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
 		while (!PLATFORM_SERVED.contains(path) && System.nanoTime() < deadline) Thread.sleep(10);
-		assertTrue(PLATFORM_SERVED.contains(path), "the platform request must be in flight before the cancel, served were " + PLATFORM_SERVED);
+		assertTrue(
+				PLATFORM_SERVED.contains(path),
+				"the platform request must be in flight before the cancel, served were " + PLATFORM_SERVED);
 	}
 
 	@Test
@@ -418,15 +499,27 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache-" + layouts));
 		FileCache fileCache = new FileCache(layout.fileCacheFile());
 		try {
-			DownloadManager manager = new DownloadManager(CRAWLING.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache, FAST_SPEED_SAMPLE_WINDOW_NANOS);
+			DownloadManager manager = new DownloadManager(
+					CRAWLING.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache,
+					FAST_SPEED_SAMPLE_WINDOW_NANOS);
 			HostTransport host = new HostTransport();
 			manager.attachTransport(host);
-			List<DownloadSource> sources = List.of(new DownloadSource("http://127.0.0.1:" + server.getAddress().getPort() + "/slow/65536/mod-a", DownloadSource.Provider.MODRINTH));
-			manager.download("mod-0.jar", HashUtils.sha1(CRAWLING), null, "mods", sources, CRAWLING.length, () -> {}, category -> {});
+			List<DownloadSource> sources = List.of(
+					new DownloadSource(
+							"http://127.0.0.1:" + server.getAddress().getPort() + "/slow/65536/mod-a",
+							DownloadSource.Provider.MODRINTH));
+			manager.download(
+					"mod-0.jar", HashUtils.sha1(CRAWLING), null, "mods", sources, CRAWLING.length, () -> {},
+					category -> {});
 			awaitRun(manager, "crawl", host);
-			assertFalse(host.fetches.isEmpty(), "a platform crawling at 64 KiB/s must hand the run to the host wire, which only the probe can reach: " + host.fetches);
+			assertFalse(
+					host.fetches.isEmpty(),
+					"a platform crawling at 64 KiB/s must hand the run to the host wire, which only the probe can reach: "
+							+ host.fetches);
 			assertTrue(Files.exists(layout.objectFile(HashUtils.sha1(CRAWLING))), "the run still finished");
-			assertTrue(host.tiles.get() > 0, "the host's first fact came from a tile of a file the platform was already sending, not from a second source for it");
+			assertTrue(
+					host.tiles.get() > 0,
+					"the host's first fact came from a tile of a file the platform was already sending, not from a second source for it");
 		} finally {
 			cache.close();
 			fileCache.close();
@@ -439,14 +532,23 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		PlatformCache cache = new PlatformCache(temporaryDirectory.resolve("platform-cache-" + layouts));
 		FileCache fileCache = new FileCache(layout.fileCacheFile());
 		try {
-			DownloadManager manager = new DownloadManager(CRAWLING.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
+			DownloadManager manager = new DownloadManager(
+					CRAWLING.length, layout, layout.stagingDirectory(), new FetchManager(List.of(), cache), fileCache);
 			HostTransport host = new HostTransport();
 			manager.attachTransport(host);
-			List<DownloadSource> sources = List.of(new DownloadSource("http://127.0.0.1:" + server.getAddress().getPort() + "/slow/67108864/mod-b", DownloadSource.Provider.MODRINTH));
-			manager.download("mod.jar", HashUtils.sha1(CRAWLING), null, "mods", sources, CRAWLING.length, () -> {}, category -> {});
+			List<DownloadSource> sources = List.of(
+					new DownloadSource(
+							"http://127.0.0.1:" + server.getAddress().getPort() + "/slow/67108864/mod-b",
+							DownloadSource.Provider.MODRINTH));
+			manager.download(
+					"mod.jar", HashUtils.sha1(CRAWLING), null, "mods", sources, CRAWLING.length, () -> {},
+					category -> {});
 			awaitRun(manager, "healthy", host);
 			assertTrue(Files.exists(layout.objectFile(HashUtils.sha1(CRAWLING))), "the platform served the file");
-			assertTrue(host.fetches.isEmpty(), "a platform above the bar owes the author the whole file, so the host must not be probed at all: " + host.fetches);
+			assertTrue(
+					host.fetches.isEmpty(),
+					"a platform above the bar owes the author the whole file, so the host must not be probed at all: "
+							+ host.fetches);
 		} finally {
 			cache.close();
 			fileCache.close();
@@ -464,7 +566,9 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		try {
 			settled.get(30, TimeUnit.SECONDS);
 		} catch (TimeoutException timeout) {
-			fail("the run never settled (" + what + "); host fetches=" + host.fetches + " platform served=" + PLATFORM_SERVED.size());
+			fail(
+					"the run never settled (" + what + "); host fetches=" + host.fetches + " platform served="
+							+ PLATFORM_SERVED.size());
 		}
 		manager.finish();
 	}

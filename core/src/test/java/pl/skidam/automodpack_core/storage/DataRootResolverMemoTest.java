@@ -35,9 +35,13 @@ class DataRootResolverMemoTest {
 			FileTime sentinel = FileTime.from(Instant.ofEpochSecond(1_700_000_000L));
 			Files.setLastModifiedTime(data, sentinel);
 			for (int round = 0; round < 25; round++) assertEquals(first, DataRootResolver.resolve(game, false));
-			assertEquals(sentinel, Files.getLastModifiedTime(data), "a memoized answer must not write-probe the data root again");
+			assertEquals(
+					sentinel, Files.getLastModifiedTime(data),
+					"a memoized answer must not write-probe the data root again");
 			try (var entries = Files.list(data)) {
-				assertTrue(entries.noneMatch(entry -> entry.getFileName().toString().contains(PROBE_FILE_MARKER)), "no probe file may survive a resolve");
+				assertTrue(
+						entries.noneMatch(entry -> entry.getFileName().toString().contains(PROBE_FILE_MARKER)),
+						"no probe file may survive a resolve");
 			}
 			return null;
 		});
@@ -53,7 +57,9 @@ class DataRootResolverMemoTest {
 		assertEquals(firstData.toAbsolutePath().normalize(), first.root());
 		assertEquals(secondData.toAbsolutePath().normalize(), second.root());
 		assertEquals(first.ownerId(), second.ownerId(), "the same installation keeps its identity across data roots");
-		assertEquals(first, withDataRoot(firstData, () -> DataRootResolver.resolve(game, false)), "returning to a previous root must answer for that root, not the last one");
+		assertEquals(
+				first, withDataRoot(firstData, () -> DataRootResolver.resolve(game, false)),
+				"returning to a previous root must answer for that root, not the last one");
 	}
 
 	@Test
@@ -74,13 +80,16 @@ class DataRootResolverMemoTest {
 			DataRootResolver.Location afterGameDeletion = DataRootResolver.resolve(game, false);
 			assertEquals(data.toAbsolutePath().normalize(), afterGameDeletion.root());
 			assertTrue(Files.isDirectory(afterGameDeletion.ownerPath()), "the game directory must be re-created");
-			assertTrue(Files.isDirectory(game.resolve(StoragePaths.AUTOMODPACK_DIR)), "the local automodpack directory must be re-created");
+			assertTrue(
+					Files.isDirectory(game.resolve(StoragePaths.AUTOMODPACK_DIR)),
+					"the local automodpack directory must be re-created");
 			return null;
 		});
 	}
 
 	private static <T> T withDataRoot(Path dataRoot, Callable<T> body) throws Exception {
-		String previous = System.setProperty(StoragePaths.DATA_ROOT_PROPERTY, dataRoot.toAbsolutePath().normalize().toString());
+		String previous = System
+				.setProperty(StoragePaths.DATA_ROOT_PROPERTY, dataRoot.toAbsolutePath().normalize().toString());
 		try {
 			return body.call();
 		} finally {

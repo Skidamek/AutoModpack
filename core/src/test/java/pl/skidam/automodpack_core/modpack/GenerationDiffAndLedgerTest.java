@@ -23,22 +23,55 @@ class GenerationDiffAndLedgerTest extends ServerGenerationFixtures {
 
 	@Test
 	void diffReportsAllFileClassesMetadataAndCanonicalOrder() {
-		GroupManifest parent = manifestWithFiles("parent", Map.of("z-removed", file("1", HASH_A, null), "b-modified", file("1", HASH_A, null), "a-metadata", file("1", HASH_A, "old")),
+		GroupManifest parent = manifestWithFiles(
+				"parent",
+				Map.of(
+						"z-removed", file("1", HASH_A, null), "b-modified", file("1", HASH_A, null), "a-metadata",
+						file("1", HASH_A, "old")),
 				"old description", "", HASH_A);
-		GroupManifest child = manifestWithFiles("child", Map.of("a-added", file("1", HASH_B, null), "b-modified", file("1", HASH_B, null), "a-metadata", file("1", HASH_A, "new")),
+		GroupManifest child = manifestWithFiles(
+				"child",
+				Map.of(
+						"a-added", file("1", HASH_B, null), "b-modified", file("1", HASH_B, null), "a-metadata",
+						file("1", HASH_A, "new")),
 				"new description", "", HASH_B);
 		GenerationDiff diff = GenerationDiff.between(parent, child);
-		assertEquals(List.of("a-added", "a-metadata", "b-modified", "z-removed"), diff.files().stream().map(GenerationDiff.FileChange::logicalPath).toList());
-		assertEquals(List.of(GenerationDiff.FileClassification.ADDED, GenerationDiff.FileClassification.METADATA_ONLY, GenerationDiff.FileClassification.MODIFIED,
-				GenerationDiff.FileClassification.REMOVED), diff.files().stream().map(GenerationDiff.FileChange::classification).toList());
+		assertEquals(
+				List.of("a-added", "a-metadata", "b-modified", "z-removed"),
+				diff.files().stream().map(GenerationDiff.FileChange::logicalPath).toList());
+		assertEquals(
+				List.of(
+						GenerationDiff.FileClassification.ADDED, GenerationDiff.FileClassification.METADATA_ONLY,
+						GenerationDiff.FileClassification.MODIFIED, GenerationDiff.FileClassification.REMOVED),
+				diff.files().stream().map(GenerationDiff.FileChange::classification).toList());
 		assertEquals(List.of("main"), diff.groupMetadata().modified());
 		assertEquals(new GenerationDiff.Summary(1, 1, 1, 1, 2), diff.summary());
 		assertEquals(List.of("modpackName"), diff.packMetadata().modified());
-		assertEquals(List.of("Changed pack metadata 'modpackName'", "Changed group 'main'", "Added file 'main/a-added'", "Changed metadata for file 'main/a-metadata'", "Changed file 'main/b-modified'",
-				"Removed file 'main/z-removed'"), diff.humanReadableChanges());
+		assertEquals(
+				List.of(
+						"Changed pack metadata 'modpackName'", "Changed group 'main'", "Added file 'main/a-added'",
+						"Changed metadata for file 'main/a-metadata'", "Changed file 'main/b-modified'",
+						"Removed file 'main/z-removed'"),
+				diff.humanReadableChanges());
 		assertEquals(4, diff.changeSet().changes().size());
-		assertEquals(List.of("catalogue"), diff.changeSet().changes().get(0).occurrences().stream().map(occurrence -> occurrence.location()).toList());
-		assertEquals(List.of("main"), diff.changeSet().changes().get(0).occurrences().stream().flatMap(occurrence -> occurrence.featureIds().stream()).toList());
+		assertEquals(
+				List.of("catalogue"),
+				diff.changeSet()
+						.changes()
+						.get(0)
+						.occurrences()
+						.stream()
+						.map(occurrence -> occurrence.location())
+						.toList());
+		assertEquals(
+				List.of("main"),
+				diff.changeSet()
+						.changes()
+						.get(0)
+						.occurrences()
+						.stream()
+						.flatMap(occurrence -> occurrence.featureIds().stream())
+						.toList());
 		assertEquals(2, diff.changeSet().effects().size());
 	}
 
@@ -52,17 +85,31 @@ class GenerationDiffAndLedgerTest extends ServerGenerationFixtures {
 		assertEquals(List.of("main"), diff.groupMetadata().modified());
 		assertNotEquals(new GenerationDiff.Summary(0, 0, 0, 0, 0), diff.summary());
 		GroupManifest same = manifestWithFiles("same", Map.of("moved.txt", file("1", HASH_A, null)), "", "", "");
-		GroupManifest moved = manifestWithGroups("same", Map.of("main", Map.of(), "optional", Map.of("moved.txt", file("1", HASH_A, null))));
+		GroupManifest moved = manifestWithGroups(
+				"same", Map.of("main", Map.of(), "optional", Map.of("moved.txt", file("1", HASH_A, null))));
 		GenerationDiff move = GenerationDiff.between(same, moved);
 		assertEquals(2, move.files().size());
-		assertTrue(move.files().stream().allMatch(change -> change.classification() == GenerationDiff.FileClassification.ADDED || change.classification() == GenerationDiff.FileClassification.REMOVED));
+		assertTrue(
+				move.files()
+						.stream()
+						.allMatch(
+								change -> change.classification() == GenerationDiff.FileClassification.ADDED
+										|| change.classification() == GenerationDiff.FileClassification.REMOVED));
 		assertEquals(new GenerationDiff.Summary(0, 0, 0, 0, 0), GenerationDiff.between(same, same).summary());
 	}
 
 	@Test
 	void diffSummaryCountsOneEffectivePathWhenGroupsRepeatIt() {
-		GroupManifest parent = manifestWithGroups("same", Map.of("main", Map.of("shared.txt", file("1", HASH_A, null)), "optional", Map.of("shared.txt", file("1", HASH_A, null))));
-		GroupManifest child = manifestWithGroups("same", Map.of("main", Map.of("shared.txt", file("1", HASH_B, null)), "optional", Map.of("shared.txt", file("1", HASH_B, null))));
+		GroupManifest parent = manifestWithGroups(
+				"same",
+				Map.of(
+						"main", Map.of("shared.txt", file("1", HASH_A, null)), "optional",
+						Map.of("shared.txt", file("1", HASH_A, null))));
+		GroupManifest child = manifestWithGroups(
+				"same",
+				Map.of(
+						"main", Map.of("shared.txt", file("1", HASH_B, null)), "optional",
+						Map.of("shared.txt", file("1", HASH_B, null))));
 		GenerationDiff diff = GenerationDiff.between(parent, child);
 		assertEquals(2, diff.files().size());
 		assertEquals(new GenerationDiff.Summary(0, 1, 0, 0, 0), diff.summary());
@@ -79,7 +126,9 @@ class GenerationDiffAndLedgerTest extends ServerGenerationFixtures {
 		reversed.clear();
 		assertEquals(2, ledger.entries().size());
 		assertThrows(UnsupportedOperationException.class, () -> ledger.entries().clear());
-		assertThrows(UnsupportedOperationException.class, () -> ledger.entries().firstEntry().setValue(ledgerEntry("mods/a.jar", "c")));
+		assertThrows(
+				UnsupportedOperationException.class,
+				() -> ledger.entries().firstEntry().setValue(ledgerEntry("mods/a.jar", "c")));
 	}
 
 	@Test
@@ -91,7 +140,8 @@ class GenerationDiffAndLedgerTest extends ServerGenerationFixtures {
 		assertEquals(2, ledger.entries().size());
 		assertEquals(digest, ledger.digest());
 		assertThrows(IllegalArgumentException.class, () -> new OwnershipLedger("abc1234", ledgerSource(), null));
-		assertThrows(IllegalArgumentException.class, () -> new OwnershipLedger("abc1234", ledgerSource(), "0".repeat(40)));
+		assertThrows(
+				IllegalArgumentException.class, () -> new OwnershipLedger("abc1234", ledgerSource(), "0".repeat(40)));
 		GenerationJsons.OwnershipLedgerFields fields = ledger.toFields();
 		assertEquals(ledger, OwnershipLedger.fromFields(fields));
 		fields.digest = null;
@@ -106,7 +156,9 @@ class GenerationDiffAndLedgerTest extends ServerGenerationFixtures {
 		wrongKey.put("mods/wrong.jar", ledgerEntry("mods/a.jar", "a"));
 		assertThrows(IllegalArgumentException.class, () -> new OwnershipLedger("abc1234", wrongKey));
 		assertThrows(IllegalArgumentException.class, () -> new OwnershipLedger("bad!", ledgerSource()));
-		assertEquals(OwnershipLedger.empty("abc1234"), new OwnershipLedger("abc1234", (Map<String, OwnershipLedger.Entry>) null));
+		assertEquals(
+				OwnershipLedger.empty("abc1234"),
+				new OwnershipLedger("abc1234", (Map<String, OwnershipLedger.Entry>) null));
 		assertThrows(IllegalArgumentException.class, () -> new OwnershipLedger("abc1234", null, null));
 		OwnershipLedger ledger = new OwnershipLedger("abc1234", ledgerSource());
 		GenerationJsons.OwnershipLedgerFields fields = ledger.toFields();

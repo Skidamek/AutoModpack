@@ -26,7 +26,8 @@ public final class UnverifiedJarList extends UniformList<UnverifiedJarList.Entry
 		}
 	}
 
-	public UnverifiedJarList(Minecraft client, int width, int height, int contentWidth, int top, int bottom, List<UnverifiedFile> files) {
+	public UnverifiedJarList(Minecraft client, int width, int height, int contentWidth, int top, int bottom,
+			List<UnverifiedFile> files) {
 		super(client, width, height, 0, top, bottom, contentWidth, ROW_HEIGHT);
 		for (UnverifiedFile file : Objects.requireNonNull(files, "files")) this.addEntry(new Entry(file));
 	}
@@ -59,13 +60,26 @@ public final class UnverifiedJarList extends UniformList<UnverifiedJarList.Entry
 		}
 
 		@Override
-		protected void versionedRender(VersionedMatrices matrices, int x, int y, int width, int mouseX, int mouseY, boolean hovered, float tickDelta) {
+		protected void versionedRender(
+				VersionedMatrices matrices,
+				int x,
+				int y,
+				int width,
+				int mouseX,
+				int mouseY,
+				boolean hovered,
+				float tickDelta) {
 			String sizeText = file.size() > 0 ? UiFormat.formatSize(file.size()) : "";
 			int sizeWidth = sizeText.isEmpty() ? 0 : minecraft.font.width(sizeText);
-			String label = VersionedScreen.truncateToWidth(minecraft.font, file.path(), Math.max(1, width - sizeWidth - 12));
+			String label = VersionedScreen
+					.truncateToWidth(minecraft.font, file.path(), Math.max(1, width - sizeWidth - 12));
 			int textY = y + Math.max(0, (ROW_HEIGHT - minecraft.font.lineHeight) / 2);
-			VersionedScreen.drawTextWithShadow(matrices, minecraft.font, VersionedText.literal(label), x + 4, textY, TextColors.WHITE);
-			if (!sizeText.isEmpty()) VersionedScreen.drawTextWithShadow(matrices, minecraft.font, VersionedText.literal(sizeText), x + width - sizeWidth - 4, textY, TextColors.GRAY);
+			VersionedScreen.drawTextWithShadow(
+					matrices, minecraft.font, VersionedText.literal(label), x + 4, textY, TextColors.WHITE);
+			if (!sizeText.isEmpty())
+				VersionedScreen.drawTextWithShadow(
+						matrices, minecraft.font, VersionedText.literal(sizeText), x + width - sizeWidth - 4, textY,
+						TextColors.GRAY);
 		}
 
 		@Override

@@ -30,11 +30,19 @@ class ModpackUpdateCheckTest {
 		byte[] bytes = "pack-owned-cache".getBytes(StandardCharsets.UTF_8);
 		String hash = HashUtils.sha1(bytes);
 		ClientObjectStore.storeObject(storage, hash, bytes);
-		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "config/durw/cache.db", "config", false, hash, bytes.length);
-		UpdatePlan plan = UpdateTestFixtures.plan(target, new ClientConfigJsons.ClientConfigFieldsV3(), List.of(
-				PlanRows.operation(Root.PROJECTION, "config/durw/cache.db", OperationType.INSTALL_OBJECT, hash, bytes.length, null),
-				PlanRows.operation(Root.GAME_DIR, "config/durw/cache.db", OperationType.INSTALL_OBJECT, hash, bytes.length, null)),
-				List.of(PlanRows.projected(Root.PROJECTION, "config/durw/cache.db", true, hash, bytes.length),
+		SelectedModpackTarget target = UpdateTestFixtures
+				.target(storage, "config/durw/cache.db", "config", false, hash, bytes.length);
+		UpdatePlan plan = UpdateTestFixtures.plan(
+				target, new ClientConfigJsons.ClientConfigFieldsV3(),
+				List.of(
+						PlanRows.operation(
+								Root.PROJECTION, "config/durw/cache.db", OperationType.INSTALL_OBJECT, hash,
+								bytes.length, null),
+						PlanRows.operation(
+								Root.GAME_DIR, "config/durw/cache.db", OperationType.INSTALL_OBJECT, hash, bytes.length,
+								null)),
+				List.of(
+						PlanRows.projected(Root.PROJECTION, "config/durw/cache.db", true, hash, bytes.length),
 						PlanRows.projected(Root.GAME_DIR, "config/durw/cache.db", true, hash, bytes.length)));
 		assertTrue(UpdateTestFixtures.commit(storage, plan, target) instanceof UpdateCommit.Applied);
 
@@ -52,7 +60,8 @@ class ModpackUpdateCheckTest {
 
 	private static boolean requiresUpdate(ClientStorage storage, SelectedModpackTarget target) throws Exception {
 		try (var cache = new FileCache(storage.fileCacheFile())) {
-			ClientGenerationDiff.Result observed = ClientGenerationVerdict.read(storage, target, new ClientConfigJsons.ClientConfigFieldsV3());
+			ClientGenerationDiff.Result observed = ClientGenerationVerdict
+					.read(storage, target, new ClientConfigJsons.ClientConfigFieldsV3());
 			return observed.verdict() == ClientGenerationDiff.Verdict.UPDATE;
 		}
 	}

@@ -38,7 +38,8 @@ public final class FetchCache {
 	private static final Logger LOGGER = LogManager.getLogger(FetchCache.class);
 
 	public static final Duration MAX_AGE = Duration.ofHours(6);
-	private static final ExecutorService FETCHES = Executors.newCachedThreadPool(Threads.daemon("AutoModpackFetchCache-%d"));
+	private static final ExecutorService FETCHES = Executors
+			.newCachedThreadPool(Threads.daemon("AutoModpackFetchCache-%d"));
 	private static volatile FetchCache shared = new FetchCache(null);
 
 	private final Path directory;
@@ -130,7 +131,9 @@ public final class FetchCache {
 			store(file, fetched.body());
 			return fetched;
 		}
-		LOGGER.warn("Could not refresh {}: {}; {}", urls.get(0), String.join(", ", failures), file != null && Files.isRegularFile(file) ? "keeping the cached copy" : "no cached copy");
+		LOGGER.warn(
+				"Could not refresh {}: {}; {}", urls.get(0), String.join(", ", failures),
+				file != null && Files.isRegularFile(file) ? "keeping the cached copy" : "no cached copy");
 		return null;
 	}
 
@@ -138,7 +141,8 @@ public final class FetchCache {
 	private <T> String attempt(String url, Function<byte[], T> parse, CompletableFuture<Fetched> winner) {
 		try {
 			// Revocation data repairs itself: the blocklist must never be able to block the fetch that updates it.
-			HttpClientPool.Response response = HttpClientPool.requestForRevocationData(url, Map.of(), null, exchangeDeadline);
+			HttpClientPool.Response response = HttpClientPool
+					.requestForRevocationData(url, Map.of(), null, exchangeDeadline);
 			if (response.statusCode() < 200 || response.statusCode() >= 300) return "HTTP " + response.statusCode();
 			T parsed = parseQuietly(response.body(), parse);
 			if (parsed == null) return "an unusable body";
@@ -161,7 +165,10 @@ public final class FetchCache {
 	private Path file(String url) {
 		if (directory == null) return null;
 		try {
-			return directory.resolve(HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(url.getBytes(StandardCharsets.UTF_8))));
+			return directory.resolve(
+					HexFormat.of()
+							.formatHex(
+									MessageDigest.getInstance("SHA-256").digest(url.getBytes(StandardCharsets.UTF_8))));
 		} catch (NoSuchAlgorithmException e) {
 			throw new IllegalStateException("SHA-256 is unavailable", e);
 		}

@@ -55,7 +55,11 @@ public final class ModpackLoadSelection {
 	 * player-deleted one stays deleted. Any other projection jar whose path holds a live jar is shadowed by it.
 	 * The remaining jars are deduplicated against the live mods by hash and by pinned mod ids.
 	 */
-	public static Selection select(List<Jar> projectionJars, Set<String> liveModPaths, Set<String> liveHashes, Collection<? extends Collection<String>> liveJarIds,
+	public static Selection select(
+			List<Jar> projectionJars,
+			Set<String> liveModPaths,
+			Set<String> liveHashes,
+			Collection<? extends Collection<String>> liveJarIds,
 			Collection<String> pinnedModIds) {
 		Set<String> livePaths = logicalPaths(liveModPaths);
 		Set<String> hashes = normalizeHashes(liveHashes);

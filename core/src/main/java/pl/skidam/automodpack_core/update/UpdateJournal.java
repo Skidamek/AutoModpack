@@ -76,8 +76,10 @@ public final class UpdateJournal {
 			}
 			if (pending == null) return;
 			for (UpdatePlan.FileEdit file : pending.transaction().plan().files()) {
-				if (file.after() != null) retained.optional(file.after().sha1(), file.after().size(), "in-flight transaction destination");
-				if (file.before() != null && file.beforeKnown()) retained.optional(file.before().sha1(), file.before().size(), "in-flight transaction source");
+				if (file.after() != null)
+					retained.optional(file.after().sha1(), file.after().size(), "in-flight transaction destination");
+				if (file.before() != null && file.beforeKnown())
+					retained.optional(file.before().sha1(), file.before().size(), "in-flight transaction source");
 			}
 		};
 	}
@@ -95,7 +97,8 @@ public final class UpdateJournal {
 	}
 
 	private static void requireSealed(UpdateTransaction transaction) {
-		if (transaction.plan != null && !HashUtils.isSha1(transaction.planDigest)) throw new IllegalStateException("Update transaction " + transaction.transactionId + " is not sealed");
+		if (transaction.plan != null && !HashUtils.isSha1(transaction.planDigest))
+			throw new IllegalStateException("Update transaction " + transaction.transactionId + " is not sealed");
 	}
 
 	/**
@@ -139,18 +142,24 @@ public final class UpdateJournal {
 		for (int index = 1; index < lines.size(); index++) {
 			PhaseRecord record = (PhaseRecord) lines.get(index);
 			if (!Objects.equals(record.transactionId, transaction.transactionId))
-				throw new AppendLog.UnusableContentException(index + 1, "Phase record " + (index + 1) + " names transaction " + record.transactionId + " but the document is " + transaction.transactionId, null);
+				throw new AppendLog.UnusableContentException(
+						index + 1, "Phase record " + (index + 1) + " names transaction " + record.transactionId
+								+ " but the document is " + transaction.transactionId,
+						null);
 			phase = phaseOf(record, index + 1);
 		}
 		return new Cursor(transaction, phase);
 	}
 
 	/** A phase this build does not know is unusable content, never a record to skip: skipping it would read the phase from an earlier record. */
-	private static UpdateTransaction.Phase phaseOf(PhaseRecord record, int lineNumber) throws AppendLog.UnusableContentException {
+	private static UpdateTransaction.Phase phaseOf(PhaseRecord record, int lineNumber)
+			throws AppendLog.UnusableContentException {
 		try {
 			return UpdateTransaction.Phase.valueOf(record.phase);
 		} catch (IllegalArgumentException | NullPointerException unknown) {
-			throw new AppendLog.UnusableContentException(lineNumber, "Phase record " + lineNumber + " names an unknown phase '" + record.phase + "'", unknown);
+			throw new AppendLog.UnusableContentException(
+					lineNumber, "Phase record " + lineNumber + " names an unknown phase '" + record.phase + "'",
+					unknown);
 		}
 	}
 
@@ -174,8 +183,11 @@ public final class UpdateJournal {
 	 */
 	private static PhaseRecord phaseRecord(String line) {
 		PhaseRecord record = ConfigTools.COMPACT.fromJson(line, PhaseRecord.class);
-		if (record == null || record.schemaVersion != PHASE_RECORD_SCHEMA_VERSION) throw new IllegalArgumentException("An update transaction phase record names no known record schema: " + line);
-		if (record.transactionId == null || record.transactionId.isBlank()) throw new IllegalArgumentException("An update transaction phase record names no transaction: " + line);
+		if (record == null || record.schemaVersion != PHASE_RECORD_SCHEMA_VERSION)
+			throw new IllegalArgumentException(
+					"An update transaction phase record names no known record schema: " + line);
+		if (record.transactionId == null || record.transactionId.isBlank())
+			throw new IllegalArgumentException("An update transaction phase record names no transaction: " + line);
 		return record;
 	}
 	/** One append-only phase record. A class tree, not a record: the game's Gson cannot deserialize records. */

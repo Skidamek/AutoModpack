@@ -30,8 +30,12 @@ class GenerationPatchNotesTest extends ServerGenerationFixtures {
 		assertTrue(Files.exists(file));
 		Files.write(file, new byte[]{(byte) 0xc3, (byte) 0x28});
 		assertThrows(IOException.class, () -> GenerationPatchNotes.resolve(null, file));
-		assertThrows(IllegalArgumentException.class, () -> new JournalEntry(1, "a".repeat(40), "b".repeat(40), Instant.now(), String.valueOf((char) 0xD800), JournalEntry.NO_RESTORE,
-				List.of(JournalEntry.Change.added("config/example.txt", "c".repeat(40), 1))));
+		assertThrows(
+				IllegalArgumentException.class,
+				() -> new JournalEntry(
+						1, "a".repeat(40), "b".repeat(40), Instant.now(), String.valueOf((char) 0xD800),
+						JournalEntry.NO_RESTORE,
+						List.of(JournalEntry.Change.added("config/example.txt", "c".repeat(40), 1))));
 	}
 
 	@Test

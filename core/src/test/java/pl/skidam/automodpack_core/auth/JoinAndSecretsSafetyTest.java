@@ -49,7 +49,8 @@ class JoinAndSecretsSafetyTest {
 		previousEnvironment = TestEnvironment.swap("fabric", "1.20.1", "test", "0.16.0");
 		previousConfig = ServerConfigStore.installed();
 		ServerConfigStore.install(new ServerConfigJsons.ServerConfigFieldsV3());
-		if (LoaderServices.modpackLoaderOrNull() == null) LoaderServices.installModpackLoader(TestEnvironment.noopLoader());
+		if (LoaderServices.modpackLoaderOrNull() == null)
+			LoaderServices.installModpackLoader(TestEnvironment.noopLoader());
 	}
 
 	@AfterEach
@@ -74,7 +75,10 @@ class JoinAndSecretsSafetyTest {
 			}
 
 			@Override
-			public void repairSelection(GenerationJsons.HeadDocumentFields fields, SelectionIntent savedSelection, Consumer<SelectionIntent> selectionAction,
+			public void repairSelection(
+					GenerationJsons.HeadDocumentFields fields,
+					SelectionIntent savedSelection,
+					Consumer<SelectionIntent> selectionAction,
 					Runnable cancelAction) {}
 
 			@Override
@@ -84,16 +88,18 @@ class JoinAndSecretsSafetyTest {
 			public void disconnect() {}
 		};
 		JoinSession session = new JoinSession(storage, LoaderServices.modpackLoaderOrNull(), prompts);
-		CompletableFuture<JoinOutcome> result = session.reconcile(connection(), new Secrets.Secret("join-test-secret", 1_700_000_000L), false, () -> {
-			throw new IllegalStateException("version sync exploded");
-		});
+		CompletableFuture<JoinOutcome> result = session
+				.reconcile(connection(), new Secrets.Secret("join-test-secret", 1_700_000_000L), false, () -> {
+					throw new IllegalStateException("version sync exploded");
+				});
 
 		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(AWAIT_SECONDS);
 		while (offerSync.get() == null && System.nanoTime() < deadline) Thread.sleep(10);
 		assertNotNull(offerSync.get(), "the offer prompt was never shown");
 		offerSync.get().run();
 
-		ExecutionException error = assertThrows(ExecutionException.class, () -> result.get(AWAIT_SECONDS, TimeUnit.SECONDS));
+		ExecutionException error = assertThrows(
+				ExecutionException.class, () -> result.get(AWAIT_SECONDS, TimeUnit.SECONDS));
 		assertEquals("version sync exploded", error.getCause().getMessage());
 	}
 
@@ -121,7 +127,8 @@ class JoinAndSecretsSafetyTest {
 	}
 
 	private static ConnectionJsons.ConnectionInfo connection() {
-		return new ConnectionJsons.ConnectionInfo(InetSocketAddress.createUnresolved("origin.example", 25565), new InetSocketAddress(InetAddress.getLoopbackAddress(), 25566),
-				ModpackConnectionMode.MAGIC, null);
+		return new ConnectionJsons.ConnectionInfo(
+				InetSocketAddress.createUnresolved("origin.example", 25565),
+				new InetSocketAddress(InetAddress.getLoopbackAddress(), 25566), ModpackConnectionMode.MAGIC, null);
 	}
 }

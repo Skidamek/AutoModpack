@@ -86,7 +86,8 @@ public final class WindowsLockProbe {
 	 * Asks of each entry of {@code directory} whether a DELETE open is refused by an existing share mode, recursing
 	 * one level into those subdirectories, and records those leaves relative to {@code root}.
 	 */
-	private static void probeChildren(Path root, Path directory, int depth, int[] remainingOperations, List<Path> held) throws IOException {
+	private static void probeChildren(Path root, Path directory, int depth, int[] remainingOperations, List<Path> held)
+			throws IOException {
 		List<Path> children;
 		try (var entries = Files.list(directory)) {
 			children = entries.toList();
@@ -95,8 +96,10 @@ public final class WindowsLockProbe {
 			if (remainingOperations[0] <= 0 || held.size() >= MAX_HELD_PATHS) return;
 			remainingOperations[0]--;
 			if (heldAgainstRename(child)) {
-				if (depth < 1 && Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) probeChildren(root, child, depth + 1, remainingOperations, held);
-				else held.add(child);
+				if (depth < 1 && Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS))
+					probeChildren(root, child, depth + 1, remainingOperations, held);
+				else
+					held.add(child);
 			}
 		}
 	}

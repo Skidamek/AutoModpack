@@ -31,7 +31,10 @@ public class Server {
 		Hosting.installServer(server);
 
 		try {
-			ServerConfigStore.install(TomlConfigs.readOrCreate(SERVER_CONFIG_FILE, ServerConfigJsons.ServerConfigFieldsV3.class, ServerConfigJsons::standalone));
+			ServerConfigStore.install(
+					TomlConfigs.readOrCreate(
+							SERVER_CONFIG_FILE, ServerConfigJsons.ServerConfigFieldsV3.class,
+							ServerConfigJsons::standalone));
 		} catch (ConfigTools.ConfigException e) {
 			LOGGER.error("Failed to load standalone host configuration: {}", e.getMessage());
 			System.exit(1);

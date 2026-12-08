@@ -18,7 +18,8 @@ import java.util.function.Consumer;
 public final class LoadingTransition {
 	static final long MINIMUM_VISIBLE_MILLIS = 400;
 
-	private static final ScheduledExecutorService TIMER = Executors.newSingleThreadScheduledExecutor(new LoadingThreadFactory());
+	private static final ScheduledExecutorService TIMER = Executors
+			.newSingleThreadScheduledExecutor(new LoadingThreadFactory());
 
 	private final Consumer<Runnable> clientExecutor;
 	private ScheduledFuture<?> scheduled;
@@ -58,7 +59,10 @@ public final class LoadingTransition {
 				delayNanos = Math.max(0, TimeUnit.MILLISECONDS.toNanos(MINIMUM_VISIBLE_MILLIS) - elapsedNanos);
 				visibleAtNanos = 0;
 				displayImmediately = delayNanos == 0;
-				if (!displayImmediately) scheduled = TIMER.schedule(() -> clientExecutor.accept(() -> finish(token, displayNext)), delayNanos, TimeUnit.NANOSECONDS);
+				if (!displayImmediately)
+					scheduled = TIMER.schedule(
+							() -> clientExecutor.accept(() -> finish(token, displayNext)), delayNanos,
+							TimeUnit.NANOSECONDS);
 			}
 		}
 		if (displayImmediately) clientExecutor.accept(displayNext);

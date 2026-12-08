@@ -69,11 +69,14 @@ class StateJournalTest {
 	@Test
 	void snapshotsRoundTripAndShareIdenticalTrees() throws Exception {
 		ClientStorage storage = storage();
-		InstanceTree tree = InstanceTree.of(LiveIdentity.empty(), List.of(new TrackedFile(Root.GAME_DIR, "", "mods/a.jar", hash("a"), 1)));
+		InstanceTree tree = InstanceTree
+				.of(LiveIdentity.empty(), List.of(new TrackedFile(Root.GAME_DIR, "", "mods/a.jar", hash("a"), 1)));
 		ClientStateJournal journal = ClientStateJournal.open(storage);
 		journal.append(tree, Kind.LIVE, "", "txn-1");
 		journal.append(tree, Kind.INSTALL, "abc1234", "txn-2");
-		assertThrows(Exception.class, () -> journal.append(new Snapshot(2, Kind.UPDATE, "abc1234", "txn-3", Instant.parse("2026-09-18T00:00:00Z"), tree)));
+		assertThrows(
+				Exception.class, () -> journal.append(
+						new Snapshot(2, Kind.UPDATE, "abc1234", "txn-3", Instant.parse("2026-09-18T00:00:00Z"), tree)));
 		List<Snapshot> entries = ClientStateJournal.open(storage).entries();
 		assertEquals(2, entries.size());
 		assertEquals(Kind.LIVE, entries.get(0).kind());
@@ -84,11 +87,14 @@ class StateJournalTest {
 	@Test
 	void aLineProvenOnceStillFailsWhenItsRowsChange() throws Exception {
 		ClientStorage storage = storage();
-		InstanceTree tree = InstanceTree.of(LiveIdentity.empty(), List.of(new TrackedFile(Root.GAME_DIR, "", "mods/a.jar", hash("a"), 1)));
+		InstanceTree tree = InstanceTree
+				.of(LiveIdentity.empty(), List.of(new TrackedFile(Root.GAME_DIR, "", "mods/a.jar", hash("a"), 1)));
 		ClientStateJournal.open(storage).append(tree, Kind.LIVE, "", "txn-1");
 		assertEquals(1, ClientStateJournal.open(storage).entries().size());
 		Path journal = storage.stateHistoryJournalFile();
-		Files.writeString(journal, Files.readString(journal, StandardCharsets.UTF_8).replace(hash("a"), hash("b")), StandardCharsets.UTF_8);
+		Files.writeString(
+				journal, Files.readString(journal, StandardCharsets.UTF_8).replace(hash("a"), hash("b")),
+				StandardCharsets.UTF_8);
 		ClientStorageMutation.keep(storage, ClientStateJournal.class, null);
 		assertTrue(ClientStateJournal.open(storage).entries().isEmpty());
 	}
@@ -101,14 +107,17 @@ class StateJournalTest {
 		Files.write(storage.gamePath("mods/player.jar"), bytes);
 		String hash = HashUtils.sha1(bytes);
 		ClientObjectStore.storeObject(storage, hash, bytes);
-		StateHistory.snapshotIfDirty(storage, Set.of(new Key(Root.GAME_DIR, "", "mods/player.jar")), Kind.LIVE, "", "before");
+		StateHistory.snapshotIfDirty(
+				storage, Set.of(new Key(Root.GAME_DIR, "", "mods/player.jar")), Kind.LIVE, "", "before");
 		assertEquals(1, ClientStateJournal.open(storage).entries().size());
-		StateHistory.snapshotIfDirty(storage, Set.of(new Key(Root.GAME_DIR, "", "mods/player.jar")), Kind.LIVE, "", "before");
+		StateHistory.snapshotIfDirty(
+				storage, Set.of(new Key(Root.GAME_DIR, "", "mods/player.jar")), Kind.LIVE, "", "before");
 		assertEquals(1, ClientStateJournal.open(storage).entries().size());
 		byte[] changed = "changed".getBytes(StandardCharsets.UTF_8);
 		Files.write(storage.gamePath("mods/player.jar"), changed);
 		ClientObjectStore.storeObject(storage, HashUtils.sha1(changed), changed);
-		StateHistory.snapshotIfDirty(storage, Set.of(new Key(Root.GAME_DIR, "", "mods/player.jar")), Kind.UPDATE, "abc1234", "after");
+		StateHistory.snapshotIfDirty(
+				storage, Set.of(new Key(Root.GAME_DIR, "", "mods/player.jar")), Kind.UPDATE, "abc1234", "after");
 		assertEquals(2, ClientStateJournal.open(storage).entries().size());
 		StateHistory.forgetOlderThan(storage, ClientStateJournal.open(storage).entries().get(1).seq());
 		assertEquals(1, ClientStateJournal.open(storage).entries().size());
@@ -150,7 +159,9 @@ class StateJournalTest {
 		byte[] bytes = "player-mod".getBytes(StandardCharsets.UTF_8);
 		String hash = HashUtils.sha1(bytes);
 		ClientObjectStore.storeObject(storage, hash, bytes);
-		InstanceTree tree = InstanceTree.of(LiveIdentity.empty(), List.of(new TrackedFile(Root.GAME_DIR, "", "oldmods/player.jar", hash, bytes.length)));
+		InstanceTree tree = InstanceTree.of(
+				LiveIdentity.empty(),
+				List.of(new TrackedFile(Root.GAME_DIR, "", "oldmods/player.jar", hash, bytes.length)));
 		ClientStateJournal.open(storage).append(tree, Kind.UPDATE, "abc1234", "txn-1");
 		assertThrows(Exception.class, () -> StateHistory.restoreFile(storage, 1, Root.PROJECTION, "mods/player.jar"));
 		PackDocument document = TestPacks.document(TestPacks.manifest("pack", "config/pack.txt", "pack-file"));
@@ -174,13 +185,19 @@ class StateJournalTest {
 		Path runningJar = storage.gamePath("mods/automodpack-9.9.9.jar");
 		Files.createDirectories(runningJar.getParent());
 		Files.write(runningJar, bytes);
-		Environment previousEnvironment = TestEnvironment.swap(EnvironmentType.CLIENT, ModPlatform.FABRIC, "fabric", "test", "test", "test", runningJar);
+		Environment previousEnvironment = TestEnvironment
+				.swap(EnvironmentType.CLIENT, ModPlatform.FABRIC, "fabric", "test", "test", "test", runningJar);
 		try {
 			Set<Key> extra = Set.of(new Key(Root.GAME_DIR, "", "mods/automodpack-9.9.9.jar"));
 			StateHistory.snapshotIfDirty(storage, extra, Kind.LIVE, "", "txn-1");
 			assertEquals(List.of(), ClientStateJournal.open(storage).head().tree().files());
-			assertEquals(StateHistory.FileGate.PROTECTED, StateHistory.fileRestoreGates(storage, List.of("mods/automodpack-9.9.9.jar")).get("mods/automodpack-9.9.9.jar"));
-			assertThrows(Exception.class, () -> StateHistory.restoreFile(storage, 1, Root.GAME_DIR, "mods/automodpack-9.9.9.jar"));
+			assertEquals(
+					StateHistory.FileGate.PROTECTED,
+					StateHistory.fileRestoreGates(storage, List.of("mods/automodpack-9.9.9.jar"))
+							.get("mods/automodpack-9.9.9.jar"));
+			assertThrows(
+					Exception.class,
+					() -> StateHistory.restoreFile(storage, 1, Root.GAME_DIR, "mods/automodpack-9.9.9.jar"));
 			assertEquals("automodpack-jar", Files.readString(runningJar, StandardCharsets.UTF_8));
 		} finally {
 			TestEnvironment.restore(previousEnvironment);
@@ -193,7 +210,8 @@ class StateJournalTest {
 		byte[] bytes = "restored".getBytes(StandardCharsets.UTF_8);
 		String hash = HashUtils.sha1(bytes);
 		ClientObjectStore.storeObject(storage, hash, bytes);
-		InstanceTree tree = InstanceTree.of(new LiveIdentity("abc1234", hash("token"), false, null, List.of()),
+		InstanceTree tree = InstanceTree.of(
+				new LiveIdentity("abc1234", hash("token"), false, null, List.of()),
 				List.of(new TrackedFile(Root.GAME_DIR, "", "config/pack.txt", hash, bytes.length)));
 		ClientStateJournal.open(storage).append(tree, Kind.INSTALL, "abc1234", "txn-1");
 		Path live = storage.gamePath("config/pack.txt");
@@ -216,7 +234,8 @@ class StateJournalTest {
 		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
 		storage.writeActiveState(new ActivePointer(document, selection));
 		storage.selections().put(document.manifest().modpackId(), selection);
-		InstanceTree installed = InstanceTree.of(new LiveIdentity(document.manifest().modpackId(), document.contentToken(), false, selection, List.of()),
+		InstanceTree installed = InstanceTree.of(
+				new LiveIdentity(document.manifest().modpackId(), document.contentToken(), false, selection, List.of()),
 				List.of(new TrackedFile(Root.PROJECTION, "", "config/pack.txt", hash, bytes.length)));
 		ClientStateJournal journal = ClientStateJournal.open(storage);
 		journal.append(installed, Kind.INSTALL, document.manifest().modpackId(), "install");
@@ -258,12 +277,15 @@ class StateJournalTest {
 		String hash = HashUtils.sha1(bytes);
 		ClientObjectStore.storeObject(storage, hash, bytes);
 		GroupManifest.GroupFile mod = new GroupManifest.GroupFile(bytes.length, false, hash, null);
-		GroupManifest.Group group = new GroupManifest.Group("", "test pack", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of("mods/test.jar", mod));
-		GroupManifest manifest = new GroupManifest("abc1234", "test pack", "", "", "", "", Map.of(), Map.of("main", group));
+		GroupManifest.Group group = new GroupManifest.Group(
+				"", "test pack", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of("mods/test.jar", mod));
+		GroupManifest manifest = new GroupManifest(
+				"abc1234", "test pack", "", "", "", "", Map.of(), Map.of("main", group));
 		PackDocument document = PackDocument.create(manifest, TestPacks.policySha1(manifest), TestPacks.CREATED, null);
 		TestPacks.stageGeneration(storage, document);
 		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
-		InstanceTree target = InstanceTree.of(new LiveIdentity("abc1234", document.contentToken(), false, selection, List.of()),
+		InstanceTree target = InstanceTree.of(
+				new LiveIdentity("abc1234", document.contentToken(), false, selection, List.of()),
 				List.of(new TrackedFile(Root.PROJECTION, "", "mods/test.jar", hash, bytes.length)));
 		ClientStateJournal.open(storage).append(target, Kind.INSTALL, "abc1234", "install");
 		StateHistory.CheckoutResult result = StateHistory.checkout(storage, 1);
@@ -282,8 +304,10 @@ class StateJournalTest {
 		String currentHash = HashUtils.sha1(currentBytes);
 		ClientObjectStore.storeObject(storage, currentHash, currentBytes);
 		GroupManifest.GroupFile mod = new GroupManifest.GroupFile(currentBytes.length, false, currentHash, null);
-		GroupManifest.Group group = new GroupManifest.Group("", "test pack", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of("mods/test.jar", mod));
-		GroupManifest manifest = new GroupManifest("abc1234", "test pack", "", "", "", "", Map.of(), Map.of("main", group));
+		GroupManifest.Group group = new GroupManifest.Group(
+				"", "test pack", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of("mods/test.jar", mod));
+		GroupManifest manifest = new GroupManifest(
+				"abc1234", "test pack", "", "", "", "", Map.of(), Map.of("main", group));
 		PackDocument document = PackDocument.create(manifest, TestPacks.policySha1(manifest), TestPacks.CREATED, null);
 		TestPacks.stageGeneration(storage, document);
 		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
@@ -295,7 +319,8 @@ class StateJournalTest {
 		InstanceTree empty = InstanceTree.of(LiveIdentity.empty(), List.of());
 		ClientStateJournal journal = ClientStateJournal.open(storage);
 		journal.append(empty, Kind.REMOVAL, "abc1234", "before-pack");
-		InstanceTree installed = InstanceTree.of(new LiveIdentity("abc1234", document.contentToken(), false, selection, List.of()),
+		InstanceTree installed = InstanceTree.of(
+				new LiveIdentity("abc1234", document.contentToken(), false, selection, List.of()),
 				List.of(new TrackedFile(Root.PROJECTION, "", "mods/test.jar", currentHash, currentBytes.length)));
 		journal.append(installed, Kind.INSTALL, "abc1234", "install");
 		StateHistory.CheckoutResult result = StateHistory.checkout(storage, 1);
@@ -317,13 +342,16 @@ class StateJournalTest {
 		String hash = HashUtils.sha1(bytes);
 		ClientObjectStore.storeObject(storage, hash, bytes);
 		GroupManifest.GroupFile mod = new GroupManifest.GroupFile(bytes.length, false, hash, null);
-		GroupManifest.Group group = new GroupManifest.Group("", "test pack", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of("mods/test.jar", mod));
-		GroupManifest manifest = new GroupManifest("abc1234", "test pack", "", "", "", "", Map.of(), Map.of("main", group));
+		GroupManifest.Group group = new GroupManifest.Group(
+				"", "test pack", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of("mods/test.jar", mod));
+		GroupManifest manifest = new GroupManifest(
+				"abc1234", "test pack", "", "", "", "", Map.of(), Map.of("main", group));
 		PackDocument document = PackDocument.create(manifest, TestPacks.policySha1(manifest), TestPacks.CREATED, null);
 		TestPacks.stageGeneration(storage, document);
 		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
 		storage.writeActiveState(new ActivePointer(document, selection));
-		InstanceTree installed = InstanceTree.of(new LiveIdentity("abc1234", document.contentToken(), false, selection, List.of()),
+		InstanceTree installed = InstanceTree.of(
+				new LiveIdentity("abc1234", document.contentToken(), false, selection, List.of()),
 				List.of(new TrackedFile(Root.PROJECTION, "", "mods/test.jar", hash, bytes.length)));
 		ClientStateJournal.open(storage).append(installed, Kind.INSTALL, "abc1234", "install");
 		Path policy = storage.objectFile(document.policySha1());
@@ -354,17 +382,22 @@ class StateJournalTest {
 		ClientObjectStore.storeObject(storage, hash, bytes);
 		Path object = storage.objectFile(hash);
 		GroupManifest.GroupFile mod = new GroupManifest.GroupFile(bytes.length, false, hash, null);
-		GroupManifest.Group group = new GroupManifest.Group("", "test pack", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of("mods/test.jar", mod));
-		GroupManifest manifest = new GroupManifest("abc1234", "test pack", "", "", "", "", Map.of(), Map.of("main", group));
+		GroupManifest.Group group = new GroupManifest.Group(
+				"", "test pack", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of("mods/test.jar", mod));
+		GroupManifest manifest = new GroupManifest(
+				"abc1234", "test pack", "", "", "", "", Map.of(), Map.of("main", group));
 		PackDocument document = PackDocument.create(manifest, TestPacks.policySha1(manifest), TestPacks.CREATED, null);
 		TestPacks.stageGeneration(storage, document);
 		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
 		storage.writeActiveState(new ActivePointer(document, selection));
 		Path projected = storage.activePath("mods/test.jar");
 		Files.createDirectories(projected.getParent());
-		VerifiedFileTransfer.publish(VerifiedFileTransfer.Request.of(object, projected, bytes.length, hash, VerifiedFileTransfer.How.LINK, VerifiedFileTransfer.Collision.REPLACE,
-				VerifiedFileTransfer.Protection.IMMUTABLE));
-		InstanceTree installed = InstanceTree.of(new LiveIdentity("abc1234", document.contentToken(), false, selection, List.of()),
+		VerifiedFileTransfer.publish(
+				VerifiedFileTransfer.Request.of(
+						object, projected, bytes.length, hash, VerifiedFileTransfer.How.LINK,
+						VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE));
+		InstanceTree installed = InstanceTree.of(
+				new LiveIdentity("abc1234", document.contentToken(), false, selection, List.of()),
 				List.of(new TrackedFile(Root.PROJECTION, "", "mods/test.jar", hash, bytes.length)));
 		ClientStateJournal.open(storage).append(installed, Kind.INSTALL, "abc1234", "install");
 		assertTrue(ImmutableFiles.isProtected(object));
@@ -388,8 +421,10 @@ class StateJournalTest {
 		PackDocument aDocument = TestPacks.document(TestPacks.manifest("pack a", "mods/a.jar", "a"));
 		TestPacks.stageGeneration(storage, aDocument);
 		GroupManifest.GroupFile bMod = new GroupManifest.GroupFile(bBytes.length, false, bHash, null);
-		GroupManifest.Group bGroup = new GroupManifest.Group("", "pack b", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of("mods/b.jar", bMod));
-		GroupManifest bManifest = new GroupManifest("def5678", "pack b", "", "", "", "", Map.of(), Map.of("main", bGroup));
+		GroupManifest.Group bGroup = new GroupManifest.Group(
+				"", "pack b", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of("mods/b.jar", bMod));
+		GroupManifest bManifest = new GroupManifest(
+				"def5678", "pack b", "", "", "", "", Map.of(), Map.of("main", bGroup));
 		PackDocument bDocument = TestPacks.document(bManifest);
 		TestPacks.stageGeneration(storage, bDocument);
 		SelectionIntent aSelection = SelectionIntent.ofEnabled(Set.of("main"));
@@ -397,9 +432,11 @@ class StateJournalTest {
 		storage.selections().put("abc1234", aSelection);
 		storage.selections().put("def5678", bSelection);
 		storage.writeActiveState(new ActivePointer(bDocument, bSelection));
-		InstanceTree aTree = InstanceTree.of(new LiveIdentity("abc1234", aDocument.contentToken(), false, aSelection, List.of()),
+		InstanceTree aTree = InstanceTree.of(
+				new LiveIdentity("abc1234", aDocument.contentToken(), false, aSelection, List.of()),
 				List.of(new TrackedFile(Root.PROJECTION, "", "mods/a.jar", aHash, aBytes.length)));
-		InstanceTree bTree = InstanceTree.of(new LiveIdentity("def5678", bDocument.contentToken(), false, bSelection, List.of()),
+		InstanceTree bTree = InstanceTree.of(
+				new LiveIdentity("def5678", bDocument.contentToken(), false, bSelection, List.of()),
 				List.of(new TrackedFile(Root.PROJECTION, "", "mods/b.jar", bHash, bBytes.length)));
 		ClientStateJournal journal = ClientStateJournal.open(storage);
 		journal.append(bTree, Kind.INSTALL, "def5678", "install-b");
@@ -426,8 +463,11 @@ class StateJournalTest {
 		ClientObjectStore.storeObject(storage, twoHash, two);
 		PackDocument v1 = TestPacks.document(TestPacks.manifest("generation one", "mods/test.jar", "one"));
 		GroupManifest.GroupFile v2Mod = new GroupManifest.GroupFile(two.length, false, twoHash, null);
-		GroupManifest.Group v2Group = new GroupManifest.Group("", "generation two", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(), Map.of("mods/test.jar", v2Mod));
-		GroupManifest v2Manifest = new GroupManifest("abc1234", "generation two", "", "", "", "", Map.of(), Map.of("main", v2Group));
+		GroupManifest.Group v2Group = new GroupManifest.Group(
+				"", "generation two", "", GroupSelectionMode.OPTIONAL, Set.of(), Set.of(),
+				Map.of("mods/test.jar", v2Mod));
+		GroupManifest v2Manifest = new GroupManifest(
+				"abc1234", "generation two", "", "", "", "", Map.of(), Map.of("main", v2Group));
 		PackDocument v2 = TestPacks.document(v2Manifest);
 		TestPacks.stageGeneration(storage, v1);
 		TestPacks.stageGeneration(storage, v2);
@@ -437,9 +477,11 @@ class StateJournalTest {
 		Path projected = storage.activePath("mods/test.jar");
 		Files.createDirectories(projected.getParent());
 		Files.write(projected, two);
-		InstanceTree v1Tree = InstanceTree.of(new LiveIdentity("abc1234", v1.contentToken(), false, selection, List.of()),
+		InstanceTree v1Tree = InstanceTree.of(
+				new LiveIdentity("abc1234", v1.contentToken(), false, selection, List.of()),
 				List.of(new TrackedFile(Root.PROJECTION, "", "mods/test.jar", oneHash, one.length)));
-		InstanceTree v2Tree = InstanceTree.of(new LiveIdentity("abc1234", v2.contentToken(), false, selection, List.of()),
+		InstanceTree v2Tree = InstanceTree.of(
+				new LiveIdentity("abc1234", v2.contentToken(), false, selection, List.of()),
 				List.of(new TrackedFile(Root.PROJECTION, "", "mods/test.jar", twoHash, two.length)));
 		ClientStateJournal journal = ClientStateJournal.open(storage);
 		journal.append(v1Tree, Kind.INSTALL, "abc1234", "install");
@@ -470,9 +512,12 @@ class StateJournalTest {
 	void checkoutRestoresTombstonesAndLauncherVersionsWithoutTouchingTheOldProjection() throws Exception {
 		ClientStorage storage = storage();
 		Path mmcPack = storage.gameDirectory().getParent().resolve("mmc-pack.json");
-		Files.writeString(mmcPack, """
-				{"formatVersion":1,"components":[{"uid":"net.minecraft","version":"1.21.1"},{"uid":"net.neoforged","version":"21.1.10"}]}
-				""", StandardCharsets.UTF_8);
+		Files.writeString(
+				mmcPack,
+				"""
+						{"formatVersion":1,"components":[{"uid":"net.minecraft","version":"1.21.1"},{"uid":"net.neoforged","version":"21.1.10"}]}
+						""",
+				StandardCharsets.UTF_8);
 		byte[] bytes = "mod".getBytes(StandardCharsets.UTF_8);
 		String hash = HashUtils.sha1(bytes);
 		ClientObjectStore.storeObject(storage, hash, bytes);
@@ -485,28 +530,40 @@ class StateJournalTest {
 		StateHistory.snapshotIfDirty(storage, Set.of(), Kind.LIVE, "", "pre-install");
 		storage.writeActiveState(new ActivePointer(doc, selection));
 		storage.writeOverlayState(manifest.modpackId(), Set.of("config/other.txt"));
-		Files.writeString(mmcPack, """
-				{"formatVersion":1,"components":[{"uid":"net.minecraft","version":"1.21.4"},{"uid":"net.neoforged","version":"21.4.2"}]}
-				""", StandardCharsets.UTF_8);
+		Files.writeString(
+				mmcPack,
+				"""
+						{"formatVersion":1,"components":[{"uid":"net.minecraft","version":"1.21.4"},{"uid":"net.neoforged","version":"21.4.2"}]}
+						""",
+				StandardCharsets.UTF_8);
 		Path projected = storage.activePath("mods/test.jar");
 		Files.createDirectories(projected.getParent());
 		Files.write(projected, bytes);
-		StateHistory.snapshotIfDirty(storage, Set.of(new Key(Root.PROJECTION, "", "mods/test.jar")), Kind.INSTALL, manifest.modpackId(), "install");
+		StateHistory.snapshotIfDirty(
+				storage, Set.of(new Key(Root.PROJECTION, "", "mods/test.jar")), Kind.INSTALL, manifest.modpackId(),
+				"install");
 		// The old live tree is never written: a restore stages its replacement beside it, so a held old file cannot block it.
 		UpdateCommit stagingCommit = new UpdateCommit(storage, new UpdateCommit.Probe() {
 			@Override
 			public void beforeWrite(Path target) throws IOException {
-				if (target.equals(projected)) throw new FileSystemException(target.toString(), null, "The process cannot access the file because it is being used by another process");
+				if (target.equals(projected))
+					throw new FileSystemException(
+							target.toString(), null,
+							"The process cannot access the file because it is being used by another process");
 			}
 		});
-		UpdateCommit.Outcome applied = stagingCommit.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(StateHistory.buildRestoreTransaction(storage, 1)), null));
+		UpdateCommit.Outcome applied = stagingCommit.run(
+				new UpdateCommit.Fresh(
+						() -> UpdateCommit.Built.of(StateHistory.buildRestoreTransaction(storage, 1)), null));
 		assertTrue(applied instanceof UpdateCommit.Applied);
 		assertFalse(Files.exists(storage.transactionFile()));
 		assertNull(storage.readActiveState());
 		assertEquals("", storage.activeModpackId());
 		assertFalse(Files.exists(projected));
 		assertEquals(List.of("config/deleted.txt"), storage.readOverlayState(manifest.modpackId()).deletedPaths);
-		assertEquals(new LauncherVersionSwapper.Versions("neoforge", "21.1.10", "1.21.1"), LauncherVersionSwapper.currentVersions(storage.gameDirectory()));
+		assertEquals(
+				new LauncherVersionSwapper.Versions("neoforge", "21.1.10", "1.21.1"),
+				LauncherVersionSwapper.currentVersions(storage.gameDirectory()));
 	}
 
 	@Test
@@ -515,10 +572,15 @@ class StateJournalTest {
 		byte[] bytes = "restored".getBytes(StandardCharsets.UTF_8);
 		String hash = HashUtils.sha1(bytes);
 		ClientObjectStore.storeObject(storage, hash, bytes);
-		InstanceTree tree = InstanceTree.of(LiveIdentity.empty(), List.of(new TrackedFile(Root.GAME_DIR, "", "config/pack.txt", hash, bytes.length)));
+		InstanceTree tree = InstanceTree.of(
+				LiveIdentity.empty(),
+				List.of(new TrackedFile(Root.GAME_DIR, "", "config/pack.txt", hash, bytes.length)));
 		ClientStateJournal.open(storage).append(tree, Kind.LIVE, "", "txn-1");
-		SelectedModpackTarget target = UpdateTestFixtures.target(storage, "mods/pending.jar", "mod", false, hash, bytes.length);
-		new UpdateJournal(storage).write(UpdateTestFixtures.createTransaction(storage, UpdateTestFixtures.plan(target, List.of(), List.of()), target));
+		SelectedModpackTarget target = UpdateTestFixtures
+				.target(storage, "mods/pending.jar", "mod", false, hash, bytes.length);
+		new UpdateJournal(storage).write(
+				UpdateTestFixtures
+						.createTransaction(storage, UpdateTestFixtures.plan(target, List.of(), List.of()), target));
 		byte[] journalBefore = Files.readAllBytes(storage.transactionFile());
 		assertEquals(StateHistory.Restorability.UPDATE_PENDING, StateHistory.views(storage).get(0).restorability());
 		IOException error = assertThrows(IOException.class, () -> StateHistory.checkout(storage, 1));
@@ -532,7 +594,11 @@ class StateJournalTest {
 	void timelinePinsReachTheReferenceSweep() throws Exception {
 		ClientStorage storage = storage();
 		String installed = store(storage, "installed-bytes");
-		InstanceTree tree = InstanceTree.of(LiveIdentity.empty(), List.of(new TrackedFile(Root.PROJECTION, "", "mods/installed.jar", installed, "installed-bytes".length())));
+		InstanceTree tree = InstanceTree.of(
+				LiveIdentity.empty(),
+				List.of(
+						new TrackedFile(
+								Root.PROJECTION, "", "mods/installed.jar", installed, "installed-bytes".length())));
 		ClientStateJournal.open(storage).append(tree, Kind.INSTALL, "abc1234", "txn-1");
 		assertEquals(0, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount());
 		assertTrue(Files.exists(storage.objectFile(installed)));
@@ -542,9 +608,12 @@ class StateJournalTest {
 	void migratesAnRc7TreeAgainstTheHashOfTheSelectionItStored() throws Exception {
 		ClientStorage storage = storage();
 		String file = hash("player-jar");
-		String storedName = writeRc7Tree(storage, "{\"activeModpackId\":\"abc1234\",\"contentToken\":\"" + hash("generation") + "\",\"detached\":false,\"requestedGroups\":[\"extras\"],"
-				+ "\"requestedCategories\":[],\"excludedGroups\":[\"old\"],\"tombstones\":[],\"files\":[{\"root\":\"GAME_DIR\",\"overlayPackId\":\"\",\"path\":\"mods/player.jar\",\"sha1\":\""
-				+ file + "\",\"size\":1}]}");
+		String storedName = writeRc7Tree(
+				storage,
+				"{\"activeModpackId\":\"abc1234\",\"contentToken\":\"" + hash("generation")
+						+ "\",\"detached\":false,\"requestedGroups\":[\"extras\"],"
+						+ "\"requestedCategories\":[],\"excludedGroups\":[\"old\"],\"tombstones\":[],\"files\":[{\"root\":\"GAME_DIR\",\"overlayPackId\":\"\",\"path\":\"mods/player.jar\",\"sha1\":\""
+						+ file + "\",\"size\":1}]}");
 		writeRc7Journal(storage, rc7Line(1, storedName));
 		ClientStateJournal.migrateRc7(storage);
 		InstanceTree tree = ClientStateJournal.open(storage).head().tree();
@@ -567,11 +636,14 @@ class StateJournalTest {
 		assertEquals("mods/kept.jar", entries.get(0).tree().files().get(0).path());
 		List<Path> evidence;
 		try (var listing = Files.list(storage.stateHistoryJournalFile().getParent())) {
-			evidence = listing.filter(path -> path.getFileName().toString().startsWith("rc7-timeline.corrupt-")).toList();
+			evidence = listing.filter(path -> path.getFileName().toString().startsWith("rc7-timeline.corrupt-"))
+					.toList();
 		}
 		assertEquals(1, evidence.size());
 		assertTrue(Files.isRegularFile(evidence.get(0).resolve(storage.stateHistoryJournalFile().getFileName())));
-		assertTrue(Files.isRegularFile(evidence.get(0).resolve(storage.stateHistoryTreesDirectory().getFileName()).resolve(kept)));
+		assertTrue(
+				Files.isRegularFile(
+						evidence.get(0).resolve(storage.stateHistoryTreesDirectory().getFileName()).resolve(kept)));
 		assertFalse(Files.exists(storage.stateHistoryTreesDirectory()));
 	}
 
@@ -590,8 +662,9 @@ class StateJournalTest {
 	@Test
 	void anRc7SelectionOfTheWrongShapeBecomesUnusableTreeEvidence() throws Exception {
 		ClientStorage storage = storage();
-		String storedName = writeRc7Tree(storage, "{\"activeModpackId\":\"abc1234\",\"contentToken\":\"" + hash("generation")
-				+ "\",\"detached\":false,\"requestedGroups\":\"not-an-array\",\"tombstones\":[],\"files\":[]}");
+		String storedName = writeRc7Tree(
+				storage, "{\"activeModpackId\":\"abc1234\",\"contentToken\":\"" + hash("generation")
+						+ "\",\"detached\":false,\"requestedGroups\":\"not-an-array\",\"tombstones\":[],\"files\":[]}");
 		writeRc7Journal(storage, rc7Line(1, storedName));
 		assertThrows(InstanceTree.UnusableTreeException.class, () -> InstanceTree.readRc7(storage, storedName));
 		ClientStateJournal.migrateRc7(storage);
@@ -600,28 +673,44 @@ class StateJournalTest {
 		assertTrue(ClientStateJournal.open(storage).entries().isEmpty());
 		List<Path> evidence;
 		try (var listing = Files.list(storage.stateHistoryJournalFile().getParent())) {
-			evidence = listing.filter(path -> path.getFileName().toString().startsWith("rc7-timeline.corrupt-")).toList();
+			evidence = listing.filter(path -> path.getFileName().toString().startsWith("rc7-timeline.corrupt-"))
+					.toList();
 		}
 		assertEquals(1, evidence.size());
 		assertTrue(Files.isRegularFile(evidence.get(0).resolve(storage.stateHistoryJournalFile().getFileName())));
-		assertTrue(Files.isRegularFile(evidence.get(0).resolve(storage.stateHistoryTreesDirectory().getFileName()).resolve(storedName)));
+		assertTrue(
+				Files.isRegularFile(
+						evidence.get(0)
+								.resolve(storage.stateHistoryTreesDirectory().getFileName())
+								.resolve(storedName)));
 	}
 
 	@Test
 	void theStreamedTreeHashIsTheHashOfTheStoredJson() throws Exception {
 		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main", "extras"));
-		List<InstanceTree.Tombstone> tombstones = List.of(new InstanceTree.Tombstone("abc1234", List.of("config/<gone>&'=.txt")));
-		LiveIdentity full = new LiveIdentity("abc1234", hash("token"), true, selection, tombstones, LauncherVersionSwapper.Versions.of("neoforge", "21.1.10", "1.21.1"));
-		List<TrackedFile> files = List.of(new TrackedFile(Root.PROJECTION, "", "mods/plain.jar", hash("plain"), 0),
-				new TrackedFile(Root.OVERLAY, "abc1234", "config/\u00e9 \"quoted\" <html>&'=.toml", hash("odd"), Long.MAX_VALUE));
-		for (InstanceTree tree : List.of(InstanceTree.of(LiveIdentity.empty(), List.of()), InstanceTree.of(LiveIdentity.empty(), files), InstanceTree.of(full, files)))
-			assertEquals(HashUtils.sha1(ConfigTools.COMPACT.toJson(tree.toFields()).getBytes(StandardCharsets.UTF_8)), tree.sha1());
+		List<InstanceTree.Tombstone> tombstones = List
+				.of(new InstanceTree.Tombstone("abc1234", List.of("config/<gone>&'=.txt")));
+		LiveIdentity full = new LiveIdentity(
+				"abc1234", hash("token"), true, selection, tombstones,
+				LauncherVersionSwapper.Versions.of("neoforge", "21.1.10", "1.21.1"));
+		List<TrackedFile> files = List.of(
+				new TrackedFile(Root.PROJECTION, "", "mods/plain.jar", hash("plain"), 0),
+				new TrackedFile(
+						Root.OVERLAY, "abc1234", "config/\u00e9 \"quoted\" <html>&'=.toml", hash("odd"),
+						Long.MAX_VALUE));
+		for (InstanceTree tree : List.of(
+				InstanceTree.of(LiveIdentity.empty(), List.of()), InstanceTree.of(LiveIdentity.empty(), files),
+				InstanceTree.of(full, files)))
+			assertEquals(
+					HashUtils.sha1(ConfigTools.COMPACT.toJson(tree.toFields()).getBytes(StandardCharsets.UTF_8)),
+					tree.sha1());
 	}
 
 	@Test
 	void oneLockedOperationSharesOneTimelineRead() throws Exception {
 		ClientStorage storage = storage();
-		InstanceTree tree = InstanceTree.of(LiveIdentity.empty(), List.of(new TrackedFile(Root.GAME_DIR, "", "options.txt", hash("options"), 9)));
+		InstanceTree tree = InstanceTree.of(
+				LiveIdentity.empty(), List.of(new TrackedFile(Root.GAME_DIR, "", "options.txt", hash("options"), 9)));
 		ClientStateJournal held = ClientStorageMutation.run(storage, () -> {
 			ClientStateJournal first = ClientStateJournal.open(storage);
 			first.append(tree, Kind.LIVE, "", "txn-1");
@@ -643,22 +732,31 @@ class StateJournalTest {
 		TrackedFile edited = new TrackedFile(Root.GAME_DIR, "", "options.txt", hash("options-2"), 10);
 		TrackedFile added = new TrackedFile(Root.PROJECTION, "", "mods/new.jar", hash("new"), 3);
 		InstanceTree second = InstanceTree.of(LiveIdentity.empty(), List.of(kept, edited, added));
-		InstanceTree third = InstanceTree.of(new LiveIdentity("abc1234", hash("generation"), true, null, List.of()), List.of(kept, edited, added));
+		InstanceTree third = InstanceTree.of(
+				new LiveIdentity("abc1234", hash("generation"), true, null, List.of()), List.of(kept, edited, added));
 		ClientStateJournal journal = ClientStateJournal.open(storage);
-		for (InstanceTree tree : List.of(first, second, third)) journal.append(tree, Kind.UPDATE, "abc1234", "txn-" + tree.sha1());
+		for (InstanceTree tree : List.of(first, second, third))
+			journal.append(tree, Kind.UPDATE, "abc1234", "txn-" + tree.sha1());
 		List<Snapshot> entries = ClientStateJournal.open(storage).entries();
-		assertEquals(List.of(first.files(), second.files(), third.files()), entries.stream().map(entry -> entry.tree().files()).toList());
-		assertEquals(List.of(first.sha1(), second.sha1(), third.sha1()), entries.stream().map(entry -> entry.tree().sha1()).toList());
+		assertEquals(
+				List.of(first.files(), second.files(), third.files()),
+				entries.stream().map(entry -> entry.tree().files()).toList());
+		assertEquals(
+				List.of(first.sha1(), second.sha1(), third.sha1()),
+				entries.stream().map(entry -> entry.tree().sha1()).toList());
 		List<ClientStorageJsons.SnapshotFields> lines = lines(storage);
 		assertFalse(lines.get(0).delta);
 		assertEquals(3, lines.get(0).tree.files.size());
 		assertTrue(lines.get(1).delta);
-		assertEquals(Set.of("options.txt", "mods/new.jar"), Set.copyOf(lines.get(1).tree.files.stream().map(row -> row.path).toList()));
+		assertEquals(
+				Set.of("options.txt", "mods/new.jar"),
+				Set.copyOf(lines.get(1).tree.files.stream().map(row -> row.path).toList()));
 		assertEquals(List.of("config/old.toml"), lines.get(1).removed.stream().map(row -> row.path).toList());
 		assertTrue(lines.get(2).tree.files.isEmpty());
 		journal.replaceAll(entries.subList(1, 3));
 		List<Snapshot> remaining = ClientStateJournal.open(storage).entries();
-		assertEquals(List.of(second.sha1(), third.sha1()), remaining.stream().map(entry -> entry.tree().sha1()).toList());
+		assertEquals(
+				List.of(second.sha1(), third.sha1()), remaining.stream().map(entry -> entry.tree().sha1()).toList());
 		assertFalse(lines(storage).get(0).delta);
 	}
 
@@ -668,9 +766,16 @@ class StateJournalTest {
 		TrackedFile file = new TrackedFile(Root.GAME_DIR, "", "options.txt", hash("options-1"), 9);
 		ClientStateJournal journal = ClientStateJournal.open(storage);
 		journal.append(InstanceTree.of(LiveIdentity.empty(), List.of(file)), Kind.LIVE, "", "txn-1");
-		journal.append(InstanceTree.of(LiveIdentity.empty(), List.of(new TrackedFile(Root.GAME_DIR, "", "options.txt", hash("options-2"), 9))), Kind.LIVE, "", "txn-2");
+		journal.append(
+				InstanceTree.of(
+						LiveIdentity.empty(),
+						List.of(new TrackedFile(Root.GAME_DIR, "", "options.txt", hash("options-2"), 9))),
+				Kind.LIVE, "", "txn-2");
 		Path journalFile = storage.stateHistoryJournalFile();
-		Files.writeString(journalFile, Files.readString(journalFile, StandardCharsets.UTF_8).replace(hash("options-2"), hash("options-3")), StandardCharsets.UTF_8);
+		Files.writeString(
+				journalFile,
+				Files.readString(journalFile, StandardCharsets.UTF_8).replace(hash("options-2"), hash("options-3")),
+				StandardCharsets.UTF_8);
 		byte[] original = Files.readAllBytes(journalFile);
 		List<Snapshot> entries = ClientStateJournal.open(storage).entries();
 		assertEquals(1, entries.size());
@@ -681,7 +786,9 @@ class StateJournalTest {
 		assertArrayEquals(Arrays.copyOf(original, firstNewline + 1), Files.readAllBytes(journalFile));
 		List<Path> evidence;
 		try (var listing = Files.list(journalFile.getParent())) {
-			evidence = listing.filter(path -> path.getFileName().toString().startsWith(journalFile.getFileName() + ".corrupt-")).toList();
+			evidence = listing
+					.filter(path -> path.getFileName().toString().startsWith(journalFile.getFileName() + ".corrupt-"))
+					.toList();
 		}
 		assertEquals(1, evidence.size());
 		assertArrayEquals(original, Files.readAllBytes(evidence.get(0)));
@@ -691,9 +798,12 @@ class StateJournalTest {
 	void aNewerTimelineSchemaFailsInPlaceAndRefusesWrites() throws Exception {
 		ClientStorage storage = storage();
 		TrackedFile file = new TrackedFile(Root.GAME_DIR, "", "options.txt", hash("options-1"), 9);
-		ClientStateJournal.open(storage).append(InstanceTree.of(LiveIdentity.empty(), List.of(file)), Kind.LIVE, "", "txn-1");
+		ClientStateJournal.open(storage)
+				.append(InstanceTree.of(LiveIdentity.empty(), List.of(file)), Kind.LIVE, "", "txn-1");
 		Path journalFile = storage.stateHistoryJournalFile();
-		Files.writeString(journalFile, Files.readString(journalFile, StandardCharsets.UTF_8) + "{\"schemaVersion\":4,\"seq\":2,\"parentSeq\":1}\n",
+		Files.writeString(
+				journalFile, Files.readString(journalFile, StandardCharsets.UTF_8)
+						+ "{\"schemaVersion\":4,\"seq\":2,\"parentSeq\":1}\n",
 				StandardCharsets.UTF_8);
 		byte[] original = Files.readAllBytes(journalFile);
 		ClientStorageMutation.keep(storage, ClientStateJournal.class, null);
@@ -710,13 +820,18 @@ class StateJournalTest {
 		Path game = Files.createDirectories(temporaryDirectory.resolve("boot-game"));
 		Path data = temporaryDirectory.resolve("boot-data");
 		ClientStorage storage = TestDataRoot.open(game, data);
-		InstanceTree first = InstanceTree.of(LiveIdentity.empty(), List.of(new TrackedFile(Root.GAME_DIR, "", "options.txt", hash("options-1"), 9)));
-		InstanceTree second = InstanceTree.of(LiveIdentity.empty(), List.of(new TrackedFile(Root.GAME_DIR, "", "options.txt", hash("options-2"), 9)));
+		InstanceTree first = InstanceTree.of(
+				LiveIdentity.empty(), List.of(new TrackedFile(Root.GAME_DIR, "", "options.txt", hash("options-1"), 9)));
+		InstanceTree second = InstanceTree.of(
+				LiveIdentity.empty(), List.of(new TrackedFile(Root.GAME_DIR, "", "options.txt", hash("options-2"), 9)));
 		ClientStateJournal journal = ClientStateJournal.open(storage);
 		journal.append(first, Kind.LIVE, "", "txn-1");
 		journal.append(second, Kind.LIVE, "", "txn-2");
 		Path journalFile = storage.stateHistoryJournalFile();
-		Files.writeString(journalFile, Files.readString(journalFile, StandardCharsets.UTF_8).replace("\"parentSeq\":1", "\"parentSeq\":9"), StandardCharsets.UTF_8);
+		Files.writeString(
+				journalFile,
+				Files.readString(journalFile, StandardCharsets.UTF_8).replace("\"parentSeq\":1", "\"parentSeq\":9"),
+				StandardCharsets.UTF_8);
 		byte[] original = Files.readAllBytes(journalFile);
 		ClientStorage.forget(game);
 		ClientStorage reopened = TestDataRoot.open(game, data);
@@ -725,7 +840,9 @@ class StateJournalTest {
 		assertEquals(1, entries.get(0).seq());
 		List<Path> evidence;
 		try (var listing = Files.list(journalFile.getParent())) {
-			evidence = listing.filter(path -> path.getFileName().toString().startsWith(journalFile.getFileName() + ".corrupt-")).toList();
+			evidence = listing
+					.filter(path -> path.getFileName().toString().startsWith(journalFile.getFileName() + ".corrupt-"))
+					.toList();
 		}
 		assertEquals(1, evidence.size());
 		assertArrayEquals(original, Files.readAllBytes(evidence.get(0)));
@@ -737,13 +854,19 @@ class StateJournalTest {
 		ClientStateJournal journal = ClientStateJournal.open(storage);
 		String orphanHash = store(storage, "orphan-object");
 		String keptHash = store(storage, "kept-object");
-		InstanceTree keptTree = InstanceTree.of(LiveIdentity.empty(), List.of(new TrackedFile(Root.GAME_DIR, "", "config/kept.txt", keptHash, "kept-object".length())));
+		InstanceTree keptTree = InstanceTree.of(
+				LiveIdentity.empty(),
+				List.of(new TrackedFile(Root.GAME_DIR, "", "config/kept.txt", keptHash, "kept-object".length())));
 		int total = StateHistory.AUTO_PRUNE_KEEP_SNAPSHOTS + 3;
 		for (int i = 0; i < total; i++) {
 			String oldHash = store(storage, "snap-" + i);
-			InstanceTree tree = i == total - 1
-					? keptTree
-					: InstanceTree.of(LiveIdentity.empty(), List.of(new TrackedFile(Root.GAME_DIR, "", "config/s" + i + ".txt", oldHash, ("snap-" + i).length())));
+			InstanceTree tree = i == total - 1 ? keptTree
+					: InstanceTree.of(
+							LiveIdentity.empty(),
+							List.of(
+									new TrackedFile(
+											Root.GAME_DIR, "", "config/s" + i + ".txt", oldHash,
+											("snap-" + i).length())));
 			journal.append(tree, Kind.UPDATE, "abc1234", "tx-" + i);
 		}
 		StateHistory.AutoPruneResult recent = StateHistory.autoPrune(storage, Instant.now());
@@ -751,7 +874,8 @@ class StateJournalTest {
 		assertEquals(total, ClientStateJournal.open(storage).entries().size());
 		assertFalse(Files.exists(storage.objectFile(orphanHash)));
 		assertTrue(Files.exists(storage.objectFile(keptHash)));
-		StateHistory.AutoPruneResult aged = StateHistory.autoPrune(storage, Instant.now().plus(StateHistory.AUTO_PRUNE_MAX_AGE).plusSeconds(3600));
+		StateHistory.AutoPruneResult aged = StateHistory
+				.autoPrune(storage, Instant.now().plus(StateHistory.AUTO_PRUNE_MAX_AGE).plusSeconds(3600));
 		assertEquals(3, aged.prunedSnapshots());
 		assertEquals(StateHistory.AUTO_PRUNE_KEEP_SNAPSHOTS, ClientStateJournal.open(storage).entries().size());
 		assertTrue(Files.exists(storage.objectFile(keptHash)));
@@ -761,7 +885,8 @@ class StateJournalTest {
 
 	@Test
 	void migratesALongTimelineIdenticallyInABoundedHeap() throws Exception {
-		ClientStorage fixtureStorage = TestDataRoot.open(temporaryDirectory.resolve("fixture-game"), temporaryDirectory.resolve("fixture-data"));
+		ClientStorage fixtureStorage = TestDataRoot
+				.open(temporaryDirectory.resolve("fixture-game"), temporaryDirectory.resolve("fixture-data"));
 		writeRc7Timeline(fixtureStorage);
 		Path reference = writesTheOldFullRewrite(fixtureStorage, temporaryDirectory.resolve("reference"));
 		Path staging = temporaryDirectory.resolve("staging");
@@ -772,8 +897,11 @@ class StateJournalTest {
 		Files.move(fixtureStorage.stateHistoryTreesDirectory(), stagedTrees);
 		Path childGame = temporaryDirectory.resolve("child-game");
 		Path childData = temporaryDirectory.resolve("child-data");
-		Process process = new ProcessBuilder(javaCommand(), "-Xmx96m", "-cp", testClasspath(), Rc7MigrationSmallHeap.class.getName(), childGame.toString(), childData.toString(),
-				stagedJournal.toString(), stagedTrees.toString()).redirectErrorStream(true).start();
+		Process process = new ProcessBuilder(
+				javaCommand(), "-Xmx96m", "-cp", testClasspath(), Rc7MigrationSmallHeap.class.getName(),
+				childGame.toString(), childData.toString(), stagedJournal.toString(), stagedTrees.toString())
+				.redirectErrorStream(true)
+				.start();
 		String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
 		assertEquals(0, process.waitFor(), () -> "The streaming migration did not finish in a 96 MB heap:\n" + output);
 		Path migrated = childGame.resolve(StoragePaths.CLIENT_STATE_HISTORY_DIR).resolve("journal.jsonl");
@@ -782,7 +910,8 @@ class StateJournalTest {
 
 	@Test
 	void aFailureBeforeTheReplaceLeavesTheRc7TimelineUntouched() throws Exception {
-		ClientStorage storage = TestDataRoot.open(temporaryDirectory.resolve("failure-game"), temporaryDirectory.resolve("failure-data"));
+		ClientStorage storage = TestDataRoot
+				.open(temporaryDirectory.resolve("failure-game"), temporaryDirectory.resolve("failure-data"));
 		String first = writeRc7Tree(storage, rc7Tree("mods/first.jar", 0));
 		String unreadable = HashUtils.sha1("unreadable-tree".getBytes(StandardCharsets.UTF_8));
 		Files.createDirectories(storage.stateHistoryTreeFile(unreadable));
@@ -793,7 +922,8 @@ class StateJournalTest {
 		assertTrue(Files.isRegularFile(storage.stateHistoryTreeFile(first)));
 		assertTrue(Files.isDirectory(storage.stateHistoryTreeFile(unreadable)));
 		try (var listing = Files.list(storage.stateHistoryJournalFile().getParent())) {
-			assertFalse(listing.anyMatch(path -> path.getFileName().toString().endsWith(DurableFiles.TEMPORARY_SUFFIX)));
+			assertFalse(
+					listing.anyMatch(path -> path.getFileName().toString().endsWith(DurableFiles.TEMPORARY_SUFFIX)));
 		}
 	}
 
@@ -821,17 +951,23 @@ class StateJournalTest {
 	}
 
 	private static Path writesTheOldFullRewrite(ClientStorage storage, Path referenceRoot) throws Exception {
-		List<ClientStorageJsons.SnapshotFields> lines = new AppendLog(storage.stateHistoryJournalFile(), "test", AppendLog.Fate.REBUILDABLE).observe(line -> {
-			ClientStorageJsons.SnapshotFields fields = ConfigTools.COMPACT.fromJson(line, ClientStorageJsons.SnapshotFields.class);
-			if (fields == null) throw new IllegalArgumentException("Snapshot is missing");
-			return fields;
-		});
+		List<ClientStorageJsons.SnapshotFields> lines = new AppendLog(
+				storage.stateHistoryJournalFile(), "test", AppendLog.Fate.REBUILDABLE).observe(line -> {
+					ClientStorageJsons.SnapshotFields fields = ConfigTools.COMPACT
+							.fromJson(line, ClientStorageJsons.SnapshotFields.class);
+					if (fields == null) throw new IllegalArgumentException("Snapshot is missing");
+					return fields;
+				});
 		List<Snapshot> migrated = new ArrayList<>(lines.size());
 		for (ClientStorageJsons.SnapshotFields fields : lines) {
 			InstanceTree tree = InstanceTree.readRc7(storage, fields.treeSha1);
-			migrated.add(new Snapshot(fields.seq, Kind.valueOf(fields.kind), fields.modpackId, fields.transactionId, Instant.parse(fields.createdAt), tree));
+			migrated.add(
+					new Snapshot(
+							fields.seq, Kind.valueOf(fields.kind), fields.modpackId, fields.transactionId,
+							Instant.parse(fields.createdAt), tree));
 		}
-		ClientStorage referenceStorage = TestDataRoot.open(referenceRoot.resolve("game"), referenceRoot.resolve("data"));
+		ClientStorage referenceStorage = TestDataRoot
+				.open(referenceRoot.resolve("game"), referenceRoot.resolve("data"));
 		ClientStateJournal.open(referenceStorage).replaceAll(migrated);
 		return referenceStorage.stateHistoryJournalFile();
 	}
@@ -851,25 +987,35 @@ class StateJournalTest {
 
 	@Test
 	void autoPruneKeepsEveryObjectNamedByFailedRc7Evidence() throws Exception {
-		ClientStorage storage = TestDataRoot.open(temporaryDirectory.resolve("evidence-game"), temporaryDirectory.resolve("evidence-data"));
+		ClientStorage storage = TestDataRoot
+				.open(temporaryDirectory.resolve("evidence-game"), temporaryDirectory.resolve("evidence-data"));
 		String liveHash = store(storage, "live");
 		String usableEvidenceHash = store(storage, "only-in-usable-evidence-tree");
 		String unparseableEvidenceHash = store(storage, "only-in-unparseable-evidence-tree");
 		String liveTree = writeRc7Tree(storage, rc7Tree("mods/live.jar", liveHash, "live".length()));
 		String evidenceTreeName = hash("evidence-tree-name");
-		Files.writeString(storage.stateHistoryTreeFile(evidenceTreeName), ConfigTools.GSON.toJson(JsonParser.parseString(rc7Tree("mods/evidence.jar", usableEvidenceHash, 5))),
+		Files.writeString(
+				storage.stateHistoryTreeFile(evidenceTreeName),
+				ConfigTools.GSON.toJson(JsonParser.parseString(rc7Tree("mods/evidence.jar", usableEvidenceHash, 5))),
 				StandardCharsets.UTF_8);
 		String unparseableTreeName = hash("unparseable-tree-name");
-		Files.writeString(storage.stateHistoryTreeFile(unparseableTreeName), "{\"files\":[{\"sha1\":\"" + unparseableEvidenceHash + "\"}", StandardCharsets.UTF_8);
+		Files.writeString(
+				storage.stateHistoryTreeFile(unparseableTreeName),
+				"{\"files\":[{\"sha1\":\"" + unparseableEvidenceHash + "\"}", StandardCharsets.UTF_8);
 		writeRc7Journal(storage, rc7Line(1, liveTree) + rc7Line(2, evidenceTreeName) + rc7Line(3, unparseableTreeName));
 		ClientStateJournal.migrateRc7(storage);
 		List<Path> evidence;
 		try (Stream<Path> listing = Files.list(storage.stateHistoryJournalFile().getParent())) {
-			evidence = listing.filter(path -> path.getFileName().toString().startsWith("rc7-timeline.corrupt-")).toList();
+			evidence = listing.filter(path -> path.getFileName().toString().startsWith("rc7-timeline.corrupt-"))
+					.toList();
 		}
 		assertEquals(1, evidence.size());
 		assertTrue(Files.isRegularFile(evidence.get(0).resolve(storage.stateHistoryJournalFile().getFileName())));
-		assertTrue(Files.isRegularFile(evidence.get(0).resolve(storage.stateHistoryTreesDirectory().getFileName()).resolve(evidenceTreeName)));
+		assertTrue(
+				Files.isRegularFile(
+						evidence.get(0)
+								.resolve(storage.stateHistoryTreesDirectory().getFileName())
+								.resolve(evidenceTreeName)));
 		StateHistory.autoPrune(storage);
 		assertTrue(Files.exists(storage.objectFile(liveHash)));
 		assertTrue(Files.exists(storage.objectFile(usableEvidenceHash)));
@@ -880,10 +1026,12 @@ class StateJournalTest {
 
 	@Test
 	void autoPruneKeepsEveryObjectNamedByACorruptLiveJournalFile() throws Exception {
-		ClientStorage storage = TestDataRoot.open(temporaryDirectory.resolve("corrupt-game"), temporaryDirectory.resolve("corrupt-data"));
+		ClientStorage storage = TestDataRoot
+				.open(temporaryDirectory.resolve("corrupt-game"), temporaryDirectory.resolve("corrupt-data"));
 		String evidenceHash = store(storage, "only-in-corrupt-live-journal");
 		Files.createDirectories(storage.stateHistoryJournalFile().getParent());
-		String corrupt = "{\"schemaVersion\":3,\"seq\":1,\"parentSeq\":0,\"treeSha1\":\"" + hash("tree") + "\",\"kind\":\"LIVE\",\"transactionId\":\"txn\","
+		String corrupt = "{\"schemaVersion\":3,\"seq\":1,\"parentSeq\":0,\"treeSha1\":\"" + hash("tree")
+				+ "\",\"kind\":\"LIVE\",\"transactionId\":\"txn\","
 				+ "\"createdAt\":\"2026-09-18T00:00:00Z\",\"tree\":{\"files\":[{\"root\":\"GAME_DIR\",\"overlayPackId\":\"\",\"path\":\"mods/evidence.jar\",\"sha1\":\""
 				+ evidenceHash + "\",\"size\":1}]}}\n{}\n";
 		Files.writeString(storage.stateHistoryJournalFile(), corrupt, StandardCharsets.UTF_8);
@@ -891,7 +1039,11 @@ class StateJournalTest {
 		assertEquals(0, ClientObjectStore.pruneUnreachableObjects(storage).deletedObjectCount());
 		assertTrue(Files.exists(storage.objectFile(evidenceHash)));
 		try (Stream<Path> listing = Files.list(storage.stateHistoryJournalFile().getParent())) {
-			assertTrue(listing.anyMatch(path -> path.getFileName().toString().startsWith(storage.stateHistoryJournalFile().getFileName() + ".corrupt-")));
+			assertTrue(
+					listing.anyMatch(
+							path -> path.getFileName()
+									.toString()
+									.startsWith(storage.stateHistoryJournalFile().getFileName() + ".corrupt-")));
 		}
 	}
 
@@ -913,18 +1065,19 @@ class StateJournalTest {
 	}
 
 	private static String rc7Tree(String path) {
-		return "{\"activeModpackId\":\"\",\"contentToken\":\"\",\"detached\":false,\"tombstones\":[],\"files\":[{\"root\":\"GAME_DIR\",\"overlayPackId\":\"\",\"path\":\"" + path
-				+ "\",\"sha1\":\"" + hash(path) + "\",\"size\":1}]}";
+		return "{\"activeModpackId\":\"\",\"contentToken\":\"\",\"detached\":false,\"tombstones\":[],\"files\":[{\"root\":\"GAME_DIR\",\"overlayPackId\":\"\",\"path\":\""
+				+ path + "\",\"sha1\":\"" + hash(path) + "\",\"size\":1}]}";
 	}
 
 	private static String rc7Tree(String path, int version) {
-		return "{\"activeModpackId\":\"\",\"contentToken\":\"\",\"detached\":false,\"tombstones\":[],\"files\":[{\"root\":\"GAME_DIR\",\"overlayPackId\":\"\",\"path\":\"" + path
-				+ "\",\"sha1\":\"" + HashUtils.sha1((path + "#" + version).getBytes(StandardCharsets.UTF_8)) + "\",\"size\":1}]}";
+		return "{\"activeModpackId\":\"\",\"contentToken\":\"\",\"detached\":false,\"tombstones\":[],\"files\":[{\"root\":\"GAME_DIR\",\"overlayPackId\":\"\",\"path\":\""
+				+ path + "\",\"sha1\":\"" + HashUtils.sha1((path + "#" + version).getBytes(StandardCharsets.UTF_8))
+				+ "\",\"size\":1}]}";
 	}
 
 	private static String rc7Tree(String path, String hash, long size) {
-		return "{\"activeModpackId\":\"\",\"contentToken\":\"\",\"detached\":false,\"tombstones\":[],\"files\":[{\"root\":\"GAME_DIR\",\"overlayPackId\":\"\",\"path\":\"" + path
-				+ "\",\"sha1\":\"" + hash + "\",\"size\":" + size + "}]}";
+		return "{\"activeModpackId\":\"\",\"contentToken\":\"\",\"detached\":false,\"tombstones\":[],\"files\":[{\"root\":\"GAME_DIR\",\"overlayPackId\":\"\",\"path\":\""
+				+ path + "\",\"sha1\":\"" + hash + "\",\"size\":" + size + "}]}";
 	}
 
 	private static String writeRc7Tree(ClientStorage storage, String compact) throws IOException {
@@ -936,7 +1089,8 @@ class StateJournalTest {
 	}
 
 	private static String rc7Line(long seq, String treeSha1) {
-		return "{\"seq\":" + seq + ",\"parentSeq\":" + (seq - 1) + ",\"treeSha1\":\"" + treeSha1 + "\",\"kind\":\"UPDATE\",\"modpackId\":\"\",\"transactionId\":\"txn-" + seq
+		return "{\"seq\":" + seq + ",\"parentSeq\":" + (seq - 1) + ",\"treeSha1\":\"" + treeSha1
+				+ "\",\"kind\":\"UPDATE\",\"modpackId\":\"\",\"transactionId\":\"txn-" + seq
 				+ "\",\"createdAt\":\"2026-09-18T00:00:00Z\"}\n";
 	}
 
@@ -946,7 +1100,10 @@ class StateJournalTest {
 	}
 
 	private static List<ClientStorageJsons.SnapshotFields> lines(ClientStorage storage) throws IOException {
-		return Files.readAllLines(storage.stateHistoryJournalFile(), StandardCharsets.UTF_8).stream().map(line -> ConfigTools.COMPACT.fromJson(line, ClientStorageJsons.SnapshotFields.class)).toList();
+		return Files.readAllLines(storage.stateHistoryJournalFile(), StandardCharsets.UTF_8)
+				.stream()
+				.map(line -> ConfigTools.COMPACT.fromJson(line, ClientStorageJsons.SnapshotFields.class))
+				.toList();
 	}
 
 	private static String javaCommand() {

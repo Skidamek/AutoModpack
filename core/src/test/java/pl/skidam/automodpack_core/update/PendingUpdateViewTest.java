@@ -51,11 +51,18 @@ class PendingUpdateViewTest {
 		String modHash = UpdateTestFixtures.store(storage, mod);
 		String configHash = UpdateTestFixtures.store(storage, config);
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, MOD, "mod", false, modHash, mod.length);
-		UpdatePlan plan = UpdateTestFixtures.plan(target.manifest().modpackId(), target.packTarget(), List.of(
-				PlanRows.operation(Root.PROJECTION, MOD, OperationType.INSTALL_OBJECT, modHash, mod.length, null),
-				PlanRows.operation(Root.GAME_DIR, CONFIG, OperationType.INSTALL_OBJECT, configHash, config.length, null)),
-				List.of(PlanRows.projected(Root.PROJECTION, MOD, true, modHash, mod.length), PlanRows.projected(Root.GAME_DIR, CONFIG, true, configHash, config.length)),
-				new ClientConfigJsons.ClientConfigFieldsV3(), Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK), List.of(), List.of(PlanRows.baseline(Root.GAME_DIR, CONFIG, configHash, config.length, false)),
+		UpdatePlan plan = UpdateTestFixtures.plan(
+				target.manifest().modpackId(), target.packTarget(),
+				List.of(
+						PlanRows.operation(
+								Root.PROJECTION, MOD, OperationType.INSTALL_OBJECT, modHash, mod.length, null),
+						PlanRows.operation(
+								Root.GAME_DIR, CONFIG, OperationType.INSTALL_OBJECT, configHash, config.length, null)),
+				List.of(
+						PlanRows.projected(Root.PROJECTION, MOD, true, modHash, mod.length),
+						PlanRows.projected(Root.GAME_DIR, CONFIG, true, configHash, config.length)),
+				new ClientConfigJsons.ClientConfigFieldsV3(), Set.of(UpdatePlan.RestartReason.SELECTED_MODPACK),
+				List.of(), List.of(PlanRows.baseline(Root.GAME_DIR, CONFIG, configHash, config.length, false)),
 				List.of(), List.of(), ChangeSet.empty());
 		UpdateTransaction transaction = UpdateTestFixtures.createTransaction(storage, plan, target);
 		UpdateJournal journal = new UpdateJournal(storage);
@@ -75,7 +82,8 @@ class PendingUpdateViewTest {
 		assertEquals(target.packTarget().contentToken(), preparing.installed(target.flatTarget()).contentToken);
 		assertEquals(new UpdatePlan.FileState(modHash, mod.length, true), preparing.stagedProjectionFiles().get(MOD));
 		assertTrue(preparing.gamePaths().contains(CONFIG));
-		assertTrue(preparing.matchesPendingGameState(CONFIG, new UpdatePlan.FileState(configHash, config.length, true)));
+		assertTrue(
+				preparing.matchesPendingGameState(CONFIG, new UpdatePlan.FileState(configHash, config.length, true)));
 
 		journal.advance(transaction, UpdateTransaction.Phase.LIVE_APPLIED);
 		PendingUpdateView published = PendingUpdateView.observe(storage);
@@ -90,8 +98,9 @@ class PendingUpdateViewTest {
 		String hash = UpdateTestFixtures.store(storage, mod);
 		SelectedModpackTarget target = UpdateTestFixtures.target(storage, MOD, "mod", false, hash, mod.length);
 		ClientConfigJsons.ClientConfigFieldsV3 current = new ClientConfigJsons.ClientConfigFieldsV3();
-		UpdatePlan plan = UpdateTestFixtures.plan(target, current, List.of(
-				PlanRows.operation(Root.PROJECTION, MOD, OperationType.INSTALL_OBJECT, hash, mod.length, null)),
+		UpdatePlan plan = UpdateTestFixtures.plan(
+				target, current,
+				List.of(PlanRows.operation(Root.PROJECTION, MOD, OperationType.INSTALL_OBJECT, hash, mod.length, null)),
 				List.of(PlanRows.projected(Root.PROJECTION, MOD, true, hash, mod.length)));
 		UpdateTransaction transaction = UpdateTestFixtures.createTransaction(storage, plan, target);
 		transaction.plan().plannedClientConfig().syncVersions = false;
@@ -100,7 +109,8 @@ class PendingUpdateViewTest {
 		TomlConfigs.save(storage.clientConfigFile(), current, ClientConfigJsons.ClientConfigFieldsV3.class);
 		new UpdateJournal(storage).write(transaction);
 
-		ClientConfigJsons.ClientConfigFieldsV3 logical = PendingUpdateView.observe(storage).logicalConfig(current, current);
+		ClientConfigJsons.ClientConfigFieldsV3 logical = PendingUpdateView.observe(storage)
+				.logicalConfig(current, current);
 
 		assertFalse(logical.syncVersions, "the planned value wins while its precondition still matches");
 		assertFalse(logical.playMusic, "the player's later edit wins over the stale plan");

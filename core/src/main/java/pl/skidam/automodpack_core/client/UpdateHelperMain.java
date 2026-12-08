@@ -28,7 +28,8 @@ import pl.skidam.automodpack_core.update.UpdateCommit;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
 
 public final class UpdateHelperMain {
-	private static final DateTimeFormatter TIMESTAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").withLocale(Locale.ROOT);
+	private static final DateTimeFormatter TIMESTAMP = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+			.withLocale(Locale.ROOT);
 
 	/** Machine-readable footer on the last line of a run, mirrored into the game log on the next boot. */
 	static final String RESULT_OK = "RESULT: OK";
@@ -69,12 +70,14 @@ public final class UpdateHelperMain {
 	/** One-line failure summary for the footer; the stack trace already carries the detail. */
 	private static String summary(Throwable failure) {
 		String message = failure.getMessage();
-		String detail = message == null || message.isBlank() ? failure.getClass().getSimpleName() : failure.getClass().getSimpleName() + ": " + message;
+		String detail = message == null || message.isBlank() ? failure.getClass().getSimpleName()
+				: failure.getClass().getSimpleName() + ": " + message;
 		return detail.replace('\r', ' ').replace('\n', ' ').strip();
 	}
 
 	private static boolean runOnce(String[] arguments, long start) throws IOException, InterruptedException {
-		if (arguments.length < 1 || arguments.length > 3) throw new IOException("Expected parent PID, optional environment, and optional parent start epoch milli");
+		if (arguments.length < 1 || arguments.length > 3)
+			throw new IOException("Expected parent PID, optional environment, and optional parent start epoch milli");
 		long parentPid = Long.parseLong(arguments[0]);
 		if (parentPid <= 0 || parentPid == ProcessHandle.current().pid()) throw new IOException("Invalid parent PID");
 		EnvironmentType environment = environment(arguments);
@@ -82,13 +85,15 @@ public final class UpdateHelperMain {
 
 		Trust.start();
 		Path gameDirectory = GameDirectory.current();
-		DataRootResolver.Location dataLocation = DataRootResolver.resolve(gameDirectory, environment == EnvironmentType.SERVER);
+		DataRootResolver.Location dataLocation = DataRootResolver
+				.resolve(gameDirectory, environment == EnvironmentType.SERVER);
 		logStart(parentPid, environment, gameDirectory, dataLocation);
 		Path helperDirectory = gameDirectory.resolve(HELPER_PRESENCE_FILE).toAbsolutePath().normalize().getParent();
 		Files.createDirectories(helperDirectory);
 		Path presenceFile = gameDirectory.resolve(HELPER_PRESENCE_FILE).toAbsolutePath().normalize();
 		Path leaseFile = gameDirectory.resolve(HELPER_LEASE_FILE).toAbsolutePath().normalize();
-		try (FileChannel presenceChannel = FileChannel.open(presenceFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+		try (FileChannel presenceChannel = FileChannel
+				.open(presenceFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
 			FileLock presence = tryLock(presenceChannel);
 			if (presence == null) {
 				log("Another update helper is already running; exiting");
@@ -96,7 +101,8 @@ public final class UpdateHelperMain {
 			}
 			try (presence) {
 				waitForGameExit(parentPid, parentStartEpochMilli);
-				try (FileChannel leaseChannel = FileChannel.open(leaseFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
+				try (FileChannel leaseChannel = FileChannel.open(
+						leaseFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
 					FileLock lease = tryLock(leaseChannel);
 					if (lease == null) {
 						log("Another update helper already holds the work lease; exiting");
@@ -105,7 +111,11 @@ public final class UpdateHelperMain {
 					try (lease) {
 						try {
 							boolean failed = recoverPending(gameDirectory, dataLocation);
-							endRun(start, failed ? RESULT_FAILED + " the pending update is still not recovered; the next launch retries it" : RESULT_OK);
+							endRun(
+									start,
+									failed ? RESULT_FAILED
+											+ " the pending update is still not recovered; the next launch retries it"
+											: RESULT_OK);
 							return failed;
 						} catch (Exception failure) {
 							log("Fatal helper failure: " + failure);
@@ -124,7 +134,8 @@ public final class UpdateHelperMain {
 		}
 	}
 
-	private static boolean recoverPending(Path gameDirectory, DataRootResolver.Location dataLocation) throws IOException, InterruptedException {
+	private static boolean recoverPending(Path gameDirectory, DataRootResolver.Location dataLocation)
+			throws IOException, InterruptedException {
 		UpdateCommit commits = new UpdateCommit(ClientStorage.open(gameDirectory));
 		long backoff = UpdateRecovery.INITIAL_BACKOFF_MILLIS;
 		for (int attempt = 1;; attempt++) {
@@ -136,12 +147,17 @@ public final class UpdateHelperMain {
 				return false;
 			}
 			if (!done && outcome instanceof UpdateCommit.Blocked blocked) {
-				log("Update recovery attempt " + attempt + " failed: status " + outcome.status() + ", operation " + blocked.operation() + ", blocked path " + blocked.blockedPath() + ", message "
-						+ blocked.message());
+				log(
+						"Update recovery attempt " + attempt + " failed: status " + outcome.status() + ", operation "
+								+ blocked.operation() + ", blocked path " + blocked.blockedPath() + ", message "
+								+ blocked.message());
 			} else if (done) {
-				log("Update transaction recovered on attempt " + attempt + ", but the self-update swap is still pending");
+				log(
+						"Update transaction recovered on attempt " + attempt
+								+ ", but the self-update swap is still pending");
 			}
-			if (outcome.status() == UpdateTransaction.Status.REPLAN_REQUIRED || attempt >= UpdateRecovery.MAX_ATTEMPTS) {
+			if (outcome.status() == UpdateTransaction.Status.REPLAN_REQUIRED
+					|| attempt >= UpdateRecovery.MAX_ATTEMPTS) {
 				log("Update helper gave up; the transaction stays pending and the next game launch will retry it");
 				return true;
 			}
@@ -176,7 +192,10 @@ public final class UpdateHelperMain {
 	/** True when {@code parent} is not the process that spawned this helper. Empty startInstant cannot disprove identity, so that handle is still treated as the parent. */
 	static boolean parentGone(ProcessHandle parent, Long parentStartEpochMilli) {
 		if (parentStartEpochMilli == null) return false;
-		return parent.info().startInstant().map(instant -> instant.toEpochMilli() != parentStartEpochMilli).orElse(false);
+		return parent.info()
+				.startInstant()
+				.map(instant -> instant.toEpochMilli() != parentStartEpochMilli)
+				.orElse(false);
 	}
 
 	private static Long parentStartEpochMilli(String[] arguments) throws IOException {
@@ -211,7 +230,11 @@ public final class UpdateHelperMain {
 	}
 
 	/** One receipt line so the helper log identifies its run: version, parent, role, and the roots it recovers through. */
-	private static void logStart(long parentPid, EnvironmentType environment, Path gameDirectory, DataRootResolver.Location dataLocation) {
+	private static void logStart(
+			long parentPid,
+			EnvironmentType environment,
+			Path gameDirectory,
+			DataRootResolver.Location dataLocation) {
 		String version = "unknown";
 		Path helperJar = null;
 		try {
@@ -220,17 +243,21 @@ public final class UpdateHelperMain {
 			if (found != null && !found.isBlank()) version = found;
 		} catch (RuntimeException ignored) {
 		}
-		log("Update helper " + version + " starting; parent game process " + parentPid + ", environment " + (environment == null ? "unknown" : environment.name()) + ", game directory " + gameDirectory
-				+ ", data root "
-				+ dataLocation.root()
-				+ (helperJar == null ? "" : ", running from " + helperJar));
+		log(
+				"Update helper " + version + " starting; parent game process " + parentPid + ", environment "
+						+ (environment == null ? "unknown" : environment.name()) + ", game directory " + gameDirectory
+						+ ", data root " + dataLocation.root()
+						+ (helperJar == null ? "" : ", running from " + helperJar));
 	}
 
 	private static boolean recoverSelfUpdate(Path gameDirectory, DataRootResolver.Location dataLocation) {
 		try {
 			SelfUpdateSwap.Recovery recovery = SelfUpdateSwap.recover(gameDirectory, dataLocation);
 			if (recovery == SelfUpdateSwap.Recovery.COMPLETE) return true;
-			log("Self-update recovery is still pending: " + (recovery == SelfUpdateSwap.Recovery.RETIRE_LOCKED ? "the superseded jar is still held open" : "another process holds the recovery lock"));
+			log(
+					"Self-update recovery is still pending: " + (recovery == SelfUpdateSwap.Recovery.RETIRE_LOCKED
+							? "the superseded jar is still held open"
+							: "another process holds the recovery lock"));
 			return false;
 		} catch (IOException failure) {
 			log("Self-update recovery failed: " + failure);

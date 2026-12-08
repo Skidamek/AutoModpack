@@ -18,9 +18,15 @@ public final class ChangelogScreen extends ChangeBrowserScreen {
 
 	public ChangelogScreen(Screen parent, Changelogs changelogs) {
 		super(parent, VersionedText.text("automodpack.changelog.title"),
-				VersionedText.text("automodpack.changelog.latestNote", latestNote(changelogs)), changelogs.changeSet(), Map.of(),
-				new BrowserAction(VersionedText.text("automodpack.management.history"),
-						screen -> ScreenImpl.setScreen(new ContentHistoryScreen(screen, new HistoryViewRequest(changelogs.journal(), newestSeq(changelogs.journal()), "", () -> {}))),
+				VersionedText.text("automodpack.changelog.latestNote", latestNote(changelogs)), changelogs.changeSet(),
+				Map.of(),
+				new BrowserAction(
+						VersionedText.text("automodpack.management.history"),
+						screen -> ScreenImpl.setScreen(
+								new ContentHistoryScreen(
+										screen,
+										new HistoryViewRequest(
+												changelogs.journal(), newestSeq(changelogs.journal()), "", () -> {}))),
 						!changelogs.journal().isEmpty()));
 	}
 

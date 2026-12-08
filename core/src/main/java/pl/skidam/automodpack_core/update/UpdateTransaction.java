@@ -57,13 +57,17 @@ public final class UpdateTransaction {
 	public UpdateTransaction() {}
 
 	static UpdateTransaction validated(UpdateTransaction transaction) {
-		if (transaction.schemaVersion != CURRENT_SCHEMA_VERSION || transaction.plan == null || transaction.purpose == null)
+		if (transaction.schemaVersion != CURRENT_SCHEMA_VERSION || transaction.plan == null
+				|| transaction.purpose == null)
 			throw new IllegalArgumentException("Persisted update transaction fields are incomplete");
 		transaction.plan = transaction.plan.validated();
-		if (!HashUtils.isSha1(transaction.planDigest)) throw new IllegalArgumentException("Persisted update transaction carries no plan digest");
-		if (!transaction.planDigest.equalsIgnoreCase(planDigest(transaction.plan))) throw new IllegalArgumentException("Persisted update transaction plan digest does not match its plan");
+		if (!HashUtils.isSha1(transaction.planDigest))
+			throw new IllegalArgumentException("Persisted update transaction carries no plan digest");
+		if (!transaction.planDigest.equalsIgnoreCase(planDigest(transaction.plan)))
+			throw new IllegalArgumentException("Persisted update transaction plan digest does not match its plan");
 		if (transaction.purpose == Purpose.TIMELINE_RESTORE) {
-			if (!HashUtils.isSha1(transaction.restoreTreeSha1) || transaction.restoreSeq == null || transaction.restoreSeq < 1)
+			if (!HashUtils.isSha1(transaction.restoreTreeSha1) || transaction.restoreSeq == null
+					|| transaction.restoreSeq < 1)
 				throw new IllegalArgumentException("Timeline restore transaction is incomplete");
 		} else if (!transaction.plan.hasPackTarget()) {
 			throw new IllegalArgumentException("Pack transaction is missing its pack target");
@@ -71,31 +75,59 @@ public final class UpdateTransaction {
 		return transaction;
 	}
 
-	public static UpdateTransaction create(UpdatePlan plan, SelectedModpackTarget target, String overlayDigest, PlannedAgainst plannedAgainst) {
+	public static UpdateTransaction create(
+			UpdatePlan plan,
+			SelectedModpackTarget target,
+			String overlayDigest,
+			PlannedAgainst plannedAgainst) {
 		Objects.requireNonNull(plan, "plan");
 		Objects.requireNonNull(target, "target");
-		if (!plan.modpackId().equals(target.manifest().modpackId())) throw new IllegalArgumentException("Plan and selected target modpack IDs disagree");
-		if (!plan.packTarget().equals(target.packTarget())) throw new IllegalArgumentException("Plan and selected target generation identities disagree");
-		return build(Purpose.MODPACK_UPDATE, plan, target.packTarget(), target.document().ownershipLedger(), target.expectedPriorIntent(),
-				target.selection().intent().withPlatform(target.platform()), overlayDigest, plannedAgainst);
+		if (!plan.modpackId().equals(target.manifest().modpackId()))
+			throw new IllegalArgumentException("Plan and selected target modpack IDs disagree");
+		if (!plan.packTarget().equals(target.packTarget()))
+			throw new IllegalArgumentException("Plan and selected target generation identities disagree");
+		return build(
+				Purpose.MODPACK_UPDATE, plan, target.packTarget(), target.document().ownershipLedger(),
+				target.expectedPriorIntent(), target.selection().intent().withPlatform(target.platform()),
+				overlayDigest, plannedAgainst);
 	}
 
-	public static UpdateTransaction createRemoval(UpdatePlan plan, ClientPlatform platform, SelectionIntent expectedPriorIntent, String overlayDigest, PlannedAgainst plannedAgainst) {
-		return createRemovalLike(Purpose.MODPACK_REMOVAL, plan, platform, expectedPriorIntent, overlayDigest, plannedAgainst);
+	public static UpdateTransaction createRemoval(
+			UpdatePlan plan,
+			ClientPlatform platform,
+			SelectionIntent expectedPriorIntent,
+			String overlayDigest,
+			PlannedAgainst plannedAgainst) {
+		return createRemovalLike(
+				Purpose.MODPACK_REMOVAL, plan, platform, expectedPriorIntent, overlayDigest, plannedAgainst);
 	}
 
-	public static UpdateTransaction createDeactivation(UpdatePlan plan, ClientPlatform platform, SelectionIntent expectedPriorIntent, String overlayDigest, PlannedAgainst plannedAgainst) {
-		return createRemovalLike(Purpose.MODPACK_DEACTIVATION, plan, platform, expectedPriorIntent, overlayDigest, plannedAgainst);
+	public static UpdateTransaction createDeactivation(
+			UpdatePlan plan,
+			ClientPlatform platform,
+			SelectionIntent expectedPriorIntent,
+			String overlayDigest,
+			PlannedAgainst plannedAgainst) {
+		return createRemovalLike(
+				Purpose.MODPACK_DEACTIVATION, plan, platform, expectedPriorIntent, overlayDigest, plannedAgainst);
 	}
 
 	/** A repair keeps the active generation and its pinned selection; only the files the player picked change. */
-	public static UpdateTransaction createRepair(UpdatePlan plan, SelectedModpackTarget target, String overlayDigest, PlannedAgainst plannedAgainst) {
+	public static UpdateTransaction createRepair(
+			UpdatePlan plan,
+			SelectedModpackTarget target,
+			String overlayDigest,
+			PlannedAgainst plannedAgainst) {
 		Objects.requireNonNull(plan, "plan");
 		Objects.requireNonNull(target, "target");
-		if (!plan.modpackId().equals(target.manifest().modpackId())) throw new IllegalArgumentException("Plan and selected target modpack IDs disagree");
-		if (!plan.packTarget().equals(target.packTarget())) throw new IllegalArgumentException("Plan and selected target generation identities disagree");
+		if (!plan.modpackId().equals(target.manifest().modpackId()))
+			throw new IllegalArgumentException("Plan and selected target modpack IDs disagree");
+		if (!plan.packTarget().equals(target.packTarget()))
+			throw new IllegalArgumentException("Plan and selected target generation identities disagree");
 		SelectionIntent pinned = target.selection().intent().withPlatform(target.platform());
-		return build(Purpose.REPAIR, plan, target.packTarget(), target.document().ownershipLedger(), pinned, pinned, overlayDigest, plannedAgainst);
+		return build(
+				Purpose.REPAIR, plan, target.packTarget(), target.document().ownershipLedger(), pinned, pinned,
+				overlayDigest, plannedAgainst);
 	}
 
 	public static UpdateTransaction createTimelineRestore(UpdatePlan plan, long seq, String treeSha1) {
@@ -110,15 +142,30 @@ public final class UpdateTransaction {
 		return transaction;
 	}
 
-	private static UpdateTransaction createRemovalLike(Purpose purpose, UpdatePlan plan, ClientPlatform platform, SelectionIntent expectedPriorIntent,
-			String overlayDigest, PlannedAgainst plannedAgainst) {
+	private static UpdateTransaction createRemovalLike(
+			Purpose purpose,
+			UpdatePlan plan,
+			ClientPlatform platform,
+			SelectionIntent expectedPriorIntent,
+			String overlayDigest,
+			PlannedAgainst plannedAgainst) {
 		Objects.requireNonNull(plan, "plan");
-		OwnershipLedger ledger = OwnershipLedger.fromFields(Objects.requireNonNull(plannedAgainst.installedLedger(), "plannedAgainst.installedLedger"));
-		return build(purpose, plan, plan.packTarget(), ledger, expectedPriorIntent, new SelectionIntent(Set.of(), Set.of(), platform), overlayDigest, plannedAgainst);
+		OwnershipLedger ledger = OwnershipLedger
+				.fromFields(Objects.requireNonNull(plannedAgainst.installedLedger(), "plannedAgainst.installedLedger"));
+		return build(
+				purpose, plan, plan.packTarget(), ledger, expectedPriorIntent,
+				new SelectionIntent(Set.of(), Set.of(), platform), overlayDigest, plannedAgainst);
 	}
 
-	private static UpdateTransaction build(Purpose purpose, UpdatePlan plan, PackTarget target, OwnershipLedger ledger, SelectionIntent prior, SelectionIntent targetIntent,
-			String overlayDigest, PlannedAgainst plannedAgainst) {
+	private static UpdateTransaction build(
+			Purpose purpose,
+			UpdatePlan plan,
+			PackTarget target,
+			OwnershipLedger ledger,
+			SelectionIntent prior,
+			SelectionIntent targetIntent,
+			String overlayDigest,
+			PlannedAgainst plannedAgainst) {
 		UpdateTransaction transaction = base(purpose);
 		fillGeneration(transaction, target, ledger);
 		transaction.expectedPriorSelection = SelectionJsons.SelectionFields.from(prior);
@@ -135,7 +182,8 @@ public final class UpdateTransaction {
 	public static String planDigest(UpdatePlan plan) {
 		Objects.requireNonNull(plan, "plan");
 		MessageDigest digest = HashUtils.newSha1Digest();
-		Writer sink = new OutputStreamWriter(new DigestOutputStream(OutputStream.nullOutputStream(), digest), StandardCharsets.UTF_8);
+		Writer sink = new OutputStreamWriter(
+				new DigestOutputStream(OutputStream.nullOutputStream(), digest), StandardCharsets.UTF_8);
 		try (JsonWriter writer = new JsonWriter(sink)) {
 			// JsonElement.toString() settings, so the bytes stay identical to the historical reserialization.
 			writer.setLenient(true);
@@ -197,7 +245,8 @@ public final class UpdateTransaction {
 	}
 
 	public ClientPlatform platform() {
-		return targetSelection == null || targetSelection.platform == null ? null : ClientPlatform.parse(targetSelection.platform);
+		return targetSelection == null || targetSelection.platform == null ? null
+				: ClientPlatform.parse(targetSelection.platform);
 	}
 
 	public SelectionIntent expectedPriorIntent() {
@@ -218,8 +267,10 @@ public final class UpdateTransaction {
 		if (intent == null) return "";
 		MessageDigest digest = HashUtils.newSha1Digest();
 		digest.update("automodpack-selection-v3\n".getBytes(StandardCharsets.UTF_8));
-		for (String value : intent.enabled().stream().sorted().toList()) digest.update(("enabled=" + value + "\n").getBytes(StandardCharsets.UTF_8));
-		for (String value : intent.disabled().stream().sorted().toList()) digest.update(("disabled=" + value + "\n").getBytes(StandardCharsets.UTF_8));
+		for (String value : intent.enabled().stream().sorted().toList())
+			digest.update(("enabled=" + value + "\n").getBytes(StandardCharsets.UTF_8));
+		for (String value : intent.disabled().stream().sorted().toList())
+			digest.update(("disabled=" + value + "\n").getBytes(StandardCharsets.UTF_8));
 		return HexFormat.of().formatHex(digest.digest());
 	}
 
@@ -232,17 +283,10 @@ public final class UpdateTransaction {
 	}
 
 	public enum Purpose {
-		MODPACK_UPDATE,
-		MODPACK_DEACTIVATION,
-		MODPACK_REMOVAL,
-		TIMELINE_RESTORE,
-		REPAIR
+		MODPACK_UPDATE, MODPACK_DEACTIVATION, MODPACK_REMOVAL, TIMELINE_RESTORE, REPAIR
 	}
 
 	public enum Status {
-		SUCCESS,
-		DEFERRED_LOCKED,
-		REPLAN_REQUIRED,
-		FAILED
+		SUCCESS, DEFERRED_LOCKED, REPLAN_REQUIRED, FAILED
 	}
 }

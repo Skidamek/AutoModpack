@@ -24,7 +24,8 @@ public final class ServerObjectStore {
 	public ServerObjectStore(Path objectsDirectory, Path stagingDirectory) {
 		this.objectsDirectory = Objects.requireNonNull(objectsDirectory).toAbsolutePath().normalize();
 		this.stagingDirectory = Objects.requireNonNull(stagingDirectory).toAbsolutePath().normalize();
-		if (this.objectsDirectory.startsWith(this.stagingDirectory) || this.stagingDirectory.startsWith(this.objectsDirectory))
+		if (this.objectsDirectory.startsWith(this.stagingDirectory)
+				|| this.stagingDirectory.startsWith(this.objectsDirectory))
 			throw new IllegalArgumentException("Managed object and staging directories must be separate");
 	}
 
@@ -43,7 +44,8 @@ public final class ServerObjectStore {
 		}
 	}
 
-	public NavigableMap<String, Path> promoteAll(NavigableMap<String, StagedObject> objects, FileCache cache) throws IOException {
+	public NavigableMap<String, Path> promoteAll(NavigableMap<String, StagedObject> objects, FileCache cache)
+			throws IOException {
 		FileTrees.createManagedDirectory(objectsDirectory, "immutable object directory");
 		FileTrees.createManagedDirectory(stagingDirectory, "staging directory");
 		TreeMap<String, Path> promoted = new TreeMap<>();
@@ -58,22 +60,31 @@ public final class ServerObjectStore {
 		return Collections.unmodifiableNavigableMap(promoted);
 	}
 
-	private void promote(StagedObject object, Path destination, FileCache cache, Set<Path> touchedDirectories) throws IOException {
+	private void promote(StagedObject object, Path destination, FileCache cache, Set<Path> touchedDirectories)
+			throws IOException {
 		if (Files.exists(destination, LinkOption.NOFOLLOW_LINKS)) {
 			ImmutableFiles.protect(destination);
-			if (cache == null ? FileIntegrity.matchesSize(destination, object.size()) : FileIntegrity.matchesNamed(destination, object.size(), object.sha1(), cache)) {
+			if (cache == null ? FileIntegrity.matchesSize(destination, object.size())
+					: FileIntegrity.matchesNamed(destination, object.size(), object.sha1(), cache)) {
 				object.delete();
 				if (cache != null) cache.overwriteCache(destination, object.sha1());
 				return;
 			}
-			LOGGER.warn("Immutable object {} no longer matches its Git-stat tripwire; replacing from a fresh source snapshot", destination);
+			LOGGER.warn(
+					"Immutable object {} no longer matches its Git-stat tripwire; replacing from a fresh source snapshot",
+					destination);
 			ImmutableFiles.deleteIfExists(destination);
 		}
 		requireSize(object.stagedPath(), object);
-		VerifiedFileTransfer.publish(VerifiedFileTransfer.Request
-				.of(object.stagedPath(), destination, object.size(), object.sha1(), VerifiedFileTransfer.How.LINK, VerifiedFileTransfer.Collision.KEEP_EXISTING,
-						VerifiedFileTransfer.Protection.IMMUTABLE)
-				.cache(cache).callerSha1(object.sha1()).deferred());
+		VerifiedFileTransfer.publish(
+				VerifiedFileTransfer.Request
+						.of(
+								object.stagedPath(), destination, object.size(), object.sha1(),
+								VerifiedFileTransfer.How.LINK, VerifiedFileTransfer.Collision.KEEP_EXISTING,
+								VerifiedFileTransfer.Protection.IMMUTABLE)
+						.cache(cache)
+						.callerSha1(object.sha1())
+						.deferred());
 		touchedDirectories.add(destination.getParent());
 		object.delete();
 		ImmutableFiles.protect(destination);

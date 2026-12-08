@@ -28,7 +28,11 @@ class StorageLeftoversTest {
 		Files.createFile(automodpack.resolve("client.toml"));
 		Files.createFile(automodpack.resolve("self-update.json.corrupt-1d2e3f"));
 
-		assertEquals(List.of(".private", "automodpack-client.json", "automodpack-client.json.backup", "automodpack-content.json.temp", "automodpack-dummy-files.json", "automodpack-server.json.backup-2", "modpacks"),
+		assertEquals(
+				List.of(
+						".private", "automodpack-client.json", "automodpack-client.json.backup",
+						"automodpack-content.json.temp", "automodpack-dummy-files.json",
+						"automodpack-server.json.backup-2", "modpacks"),
 				StorageLeftovers.leftovers(automodpack, null));
 	}
 
@@ -56,7 +60,8 @@ class StorageLeftoversTest {
 		Files.createFile(automodpack.resolve("automodpack-client.json"));
 
 		assertEquals(List.of("automodpack-client.json"), StorageLeftovers.leftovers(automodpack, automodpack));
-		assertEquals(List.of("automodpack-client.json", "file-cache.bin", "known-hosts.json", "objects", "packs"),
+		assertEquals(
+				List.of("automodpack-client.json", "file-cache.bin", "known-hosts.json", "objects", "packs"),
 				StorageLeftovers.leftovers(automodpack, temporaryDirectory.resolve("other-data-root")));
 	}
 }

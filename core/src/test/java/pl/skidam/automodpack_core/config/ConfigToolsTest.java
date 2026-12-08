@@ -40,15 +40,20 @@ class ConfigToolsTest {
 		Path missing = dir.resolve("missing.json");
 		assertTrue(ConfigTools.read(missing, ClientConfigJsons.ClientConfigFieldsV3.class).isEmpty());
 		assertFalse(Files.exists(missing));
-		Path existing = Files.writeString(dir.resolve("selected.json"), "{\n  \"modpackId\": \"pack\"\n}\n", StandardCharsets.UTF_8);
-		assertEquals("pack", ConfigTools.read(existing, ClientConfigJsons.PendingInstallFields.class).orElseThrow().modpackId);
+		Path existing = Files
+				.writeString(dir.resolve("selected.json"), "{\n  \"modpackId\": \"pack\"\n}\n", StandardCharsets.UTF_8);
+		assertEquals(
+				"pack",
+				ConfigTools.read(existing, ClientConfigJsons.PendingInstallFields.class).orElseThrow().modpackId);
 		assertEquals("{\n  \"modpackId\": \"pack\"\n}\n", Files.readString(existing, StandardCharsets.UTF_8));
 	}
 
 	@Test
 	void invalidJsonIsNotTreatedAsMissingConfiguration() throws Exception {
 		Path config = Files.writeString(dir.resolve("invalid.json"), "{ invalid", StandardCharsets.UTF_8);
-		assertThrows(ConfigTools.ConfigException.class, () -> ConfigTools.read(config, ClientConfigJsons.PendingInstallFields.class));
+		assertThrows(
+				ConfigTools.ConfigException.class,
+				() -> ConfigTools.read(config, ClientConfigJsons.PendingInstallFields.class));
 		assertEquals("{ invalid", Files.readString(config, StandardCharsets.UTF_8));
 	}
 
@@ -58,7 +63,9 @@ class ConfigToolsTest {
 		ClientConfigJsons.PendingInstallFields value = new ClientConfigJsons.PendingInstallFields();
 		value.modpackId = "replacement";
 		Durable.unique(config, ClientConfigJsons.PendingInstallFields.class, "Client config").write(value);
-		assertEquals("replacement", ConfigTools.read(config, ClientConfigJsons.PendingInstallFields.class).orElseThrow().modpackId);
+		assertEquals(
+				"replacement",
+				ConfigTools.read(config, ClientConfigJsons.PendingInstallFields.class).orElseThrow().modpackId);
 		try (var files = Files.list(dir)) {
 			assertFalse(files.anyMatch(path -> path.getFileName().toString().endsWith(".tmp")));
 		}
@@ -78,7 +85,8 @@ class ConfigToolsTest {
 				  }
 				}
 				""";
-		ClientConfigJsons.ClientConfigFieldsV3 config = ConfigTools.parse(configJson, ClientConfigJsons.ClientConfigFieldsV3.class);
+		ClientConfigJsons.ClientConfigFieldsV3 config = ConfigTools
+				.parse(configJson, ClientConfigJsons.ClientConfigFieldsV3.class);
 		assertTrue(config.playMusic);
 		Path path = dir.resolve("client.json");
 		Durable.unique(path, ClientConfigJsons.ClientConfigFieldsV3.class, "Client config").write(config);
@@ -101,18 +109,29 @@ class ConfigToolsTest {
 
 	@Test
 	void connectionSchemaRejectsEndpointWithoutPort() {
-		assertThrows(ConfigTools.ConfigException.class,
-				() -> ConfigTools.parse("{\"origin\":\"play.example.com\",\"endpoint\":\"downloads.example.com\"}", ConnectionJsons.ConnectionInfo.class));
+		assertThrows(
+				ConfigTools.ConfigException.class,
+				() -> ConfigTools.parse(
+						"{\"origin\":\"play.example.com\",\"endpoint\":\"downloads.example.com\"}",
+						ConnectionJsons.ConnectionInfo.class));
 	}
 
 	@Test
 	void durableEnumsAreExactWhileHumanMigrationForgivesCase() {
-		assertThrows(ConfigTools.ConfigException.class, () -> ConfigTools.parse("{\"connectionMode\": \"holepunch\"}", ServerConfigFieldsV3.class));
-		assertThrows(ConfigTools.ConfigException.class, () -> ConfigTools.parse("{\"selection\": \"Recommended\"}", ServerConfigJsons.GroupDeclaration.class));
-		assertEquals(ModpackConnectionMode.HOLEPUNCH, ConfigTools.enumConstant(ModpackConnectionMode.class, "holepunch"));
-		assertEquals(ModpackConnectionMode.HOLEPUNCH, ConfigTools.enumConstant(ModpackConnectionMode.class, "Holepunch"));
+		assertThrows(
+				ConfigTools.ConfigException.class,
+				() -> ConfigTools.parse("{\"connectionMode\": \"holepunch\"}", ServerConfigFieldsV3.class));
+		assertThrows(
+				ConfigTools.ConfigException.class,
+				() -> ConfigTools.parse("{\"selection\": \"Recommended\"}", ServerConfigJsons.GroupDeclaration.class));
+		assertEquals(
+				ModpackConnectionMode.HOLEPUNCH, ConfigTools.enumConstant(ModpackConnectionMode.class, "holepunch"));
+		assertEquals(
+				ModpackConnectionMode.HOLEPUNCH, ConfigTools.enumConstant(ModpackConnectionMode.class, "Holepunch"));
 		assertEquals(GroupSelectionMode.RECOMMENDED, ConfigTools.enumConstant(GroupSelectionMode.class, "Recommended"));
-		assertThrows(ConfigTools.ConfigException.class, () -> ConfigTools.enumConstant(ModpackConnectionMode.class, "holepunchs"));
+		assertThrows(
+				ConfigTools.ConfigException.class,
+				() -> ConfigTools.enumConstant(ModpackConnectionMode.class, "holepunchs"));
 	}
 
 	@Test
@@ -130,13 +149,21 @@ class ConfigToolsTest {
 
 	@Test
 	void validSerializedConfigurationsHaveNoUnknownKeys() {
-		assertTrue(ConfigTools.unknownKeys(ConfigTools.GSON.toJson(new ServerConfigFieldsV3()), ServerConfigFieldsV3.class).isEmpty());
-		assertTrue(ConfigTools.unknownKeys(ConfigTools.GSON.toJson(new ClientConfigJsons.ClientConfigFieldsV3()), ClientConfigJsons.ClientConfigFieldsV3.class).isEmpty());
+		assertTrue(
+				ConfigTools.unknownKeys(ConfigTools.GSON.toJson(new ServerConfigFieldsV3()), ServerConfigFieldsV3.class)
+						.isEmpty());
+		assertTrue(
+				ConfigTools
+						.unknownKeys(
+								ConfigTools.GSON.toJson(new ClientConfigJsons.ClientConfigFieldsV3()),
+								ClientConfigJsons.ClientConfigFieldsV3.class)
+						.isEmpty());
 	}
 
 	@Test
 	void wrongTypedValueFailsLoudlyWithoutTouchingTheFile() throws Exception {
-		Path config = Files.writeString(dir.resolve("server-config.json"), "{\"bindPort\": \"x\"}", StandardCharsets.UTF_8);
+		Path config = Files
+				.writeString(dir.resolve("server-config.json"), "{\"bindPort\": \"x\"}", StandardCharsets.UTF_8);
 		assertThrows(ConfigTools.ConfigException.class, () -> ConfigTools.read(config, ServerConfigFieldsV3.class));
 		assertEquals("{\"bindPort\": \"x\"}", Files.readString(config, StandardCharsets.UTF_8));
 	}
@@ -148,16 +175,23 @@ class ConfigToolsTest {
 	}
 
 	static Stream<Arguments> nonIntegralJson() {
-		return Stream.of(Arguments.of("{\"value\": 1.5}", IntHolder.class), Arguments.of("{\"value\": 2147483648}", IntHolder.class),
-				Arguments.of("{\"value\": 99999999999}", IntHolder.class), Arguments.of("{\"value\": NaN}", IntHolder.class), Arguments.of("{\"value\": 1.5}", LongHolder.class),
+		return Stream.of(
+				Arguments.of("{\"value\": 1.5}", IntHolder.class),
+				Arguments.of("{\"value\": 2147483648}", IntHolder.class),
+				Arguments.of("{\"value\": 99999999999}", IntHolder.class),
+				Arguments.of("{\"value\": NaN}", IntHolder.class), Arguments.of("{\"value\": 1.5}", LongHolder.class),
 				Arguments.of("{\"value\": true}", IntHolder.class));
 	}
 
 	@Test
 	void compactGsonRejectsLiteralsTheStreamReaderRejects() {
-		assertThrows(JsonSyntaxException.class, () -> ConfigTools.COMPACT.fromJson("{\"value\": 1.5}", IntHolder.class));
-		assertThrows(JsonSyntaxException.class, () -> ConfigTools.COMPACT.fromJson("{\"value\": 2147483648}", IntHolder.class));
-		assertThrows(JsonSyntaxException.class, () -> ConfigTools.COMPACT.fromJson("{\"value\": true}", IntHolder.class));
+		assertThrows(
+				JsonSyntaxException.class, () -> ConfigTools.COMPACT.fromJson("{\"value\": 1.5}", IntHolder.class));
+		assertThrows(
+				JsonSyntaxException.class,
+				() -> ConfigTools.COMPACT.fromJson("{\"value\": 2147483648}", IntHolder.class));
+		assertThrows(
+				JsonSyntaxException.class, () -> ConfigTools.COMPACT.fromJson("{\"value\": true}", IntHolder.class));
 		assertEquals(3, ConfigTools.COMPACT.fromJson("{\"value\": 3}", IntHolder.class).value);
 	}
 
@@ -172,17 +206,23 @@ class ConfigToolsTest {
 
 	@Test
 	void unknownEnumNamesFailLoudlyAndValidOnesParse() {
-		ConfigTools.ConfigException failure = assertThrows(ConfigTools.ConfigException.class,
+		ConfigTools.ConfigException failure = assertThrows(
+				ConfigTools.ConfigException.class,
 				() -> ConfigTools.parse("{\"reasons\":[\"GONE_REASON\",\"REPLACED_BY_UPSTREAM\"]}", EnumHolder.class));
-		assertTrue(String.valueOf(failure.getCause().getMessage()).contains("Unknown RestartReason value 'GONE_REASON'"), failure.getMessage());
-		assertEquals(List.of(UpdatePlan.RestartReason.SELECTED_MODPACK, UpdatePlan.RestartReason.CHANGED_GROUP_SELECTION),
-				ConfigTools.parse("{\"reasons\":[\"SELECTED_MODPACK\",\"CHANGED_GROUP_SELECTION\"]}", EnumHolder.class).reasons);
+		assertTrue(
+				String.valueOf(failure.getCause().getMessage()).contains("Unknown RestartReason value 'GONE_REASON'"),
+				failure.getMessage());
+		assertEquals(
+				List.of(UpdatePlan.RestartReason.SELECTED_MODPACK, UpdatePlan.RestartReason.CHANGED_GROUP_SELECTION),
+				ConfigTools.parse(
+						"{\"reasons\":[\"SELECTED_MODPACK\",\"CHANGED_GROUP_SELECTION\"]}", EnumHolder.class).reasons);
 	}
 
 	@Test
 	void deserializesTypedTrustEntriesInKnownHostsState() {
 		String fingerprint = "ab".repeat(32);
-		ConnectionJsons.KnownHostsFields trust = ConfigTools.GSON.fromJson("{\"hosts\":{\"play.example.com\":\"" + fingerprint + "\"}}", ConnectionJsons.KnownHostsFields.class);
+		ConnectionJsons.KnownHostsFields trust = ConfigTools.GSON.fromJson(
+				"{\"hosts\":{\"play.example.com\":\"" + fingerprint + "\"}}", ConnectionJsons.KnownHostsFields.class);
 		assertEquals(fingerprint, trust.hosts.get("play.example.com").fingerprint);
 		assertEquals("TOFU", trust.hosts.get("play.example.com").reason);
 		assertTrue(ConfigTools.GSON.toJson(trust).contains("\"reason\": \"TOFU\""));

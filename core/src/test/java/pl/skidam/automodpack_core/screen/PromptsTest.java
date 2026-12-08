@@ -25,8 +25,15 @@ class PromptsTest {
 	@Test
 	void aChangedUpdateKeepsBothTheChangelogAndTheKeptFilesTimeline() {
 		Changelogs changelogs = new Changelogs();
-		changelogs.replaceWith(ChangeSet.of(List.of(new ChangeSet.Change("mods/changed.jar", ChangeSet.Kind.MODIFIED, List.of(occurrence("mods/changed.jar"))),
-				kept("config/kept.toml"))));
+		changelogs
+				.replaceWith(
+						ChangeSet
+								.of(
+										List.of(
+												new ChangeSet.Change(
+														"mods/changed.jar", ChangeSet.Kind.MODIFIED,
+														List.of(occurrence("mods/changed.jar"))),
+												kept("config/kept.toml"))));
 
 		Prompt restart = Prompts.restart(UpdateType.UPDATE, changelogs);
 
@@ -35,7 +42,10 @@ class PromptsTest {
 	}
 
 	private static boolean hasAnswer(Prompt prompt, String answer) {
-		return prompt.rows().stream().flatMap(row -> row.actions().stream()).anyMatch(action -> answer.equals(action.answer()));
+		return prompt.rows()
+				.stream()
+				.flatMap(row -> row.actions().stream())
+				.anyMatch(action -> answer.equals(action.answer()));
 	}
 
 	private static ChangeSet.Change kept(String path) {

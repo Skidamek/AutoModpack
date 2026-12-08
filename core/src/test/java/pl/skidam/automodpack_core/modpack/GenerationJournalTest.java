@@ -43,7 +43,8 @@ class GenerationJournalTest extends ServerGenerationFixtures {
 		Path newline = tempDir.resolve("newline.jsonl");
 		Journal tornNewline = Journal.open(newline);
 		tornNewline.append(entry(1, "one"));
-		Files.writeString(newline, Files.readString(newline, StandardCharsets.UTF_8).stripTrailing(), StandardCharsets.UTF_8);
+		Files.writeString(
+				newline, Files.readString(newline, StandardCharsets.UTF_8).stripTrailing(), StandardCharsets.UTF_8);
 		Journal repaired = Journal.open(newline);
 		assertEquals(1, repaired.length());
 		repaired.append(entry(2, "two"));
@@ -98,7 +99,8 @@ class GenerationJournalTest extends ServerGenerationFixtures {
 	@Test
 	void anRc7JournalLineReadsAsSchemaOne() throws Exception {
 		Path file = tempDir.resolve("rc7-journal.jsonl");
-		try (InputStream fixture = GenerationJournalTest.class.getResourceAsStream("/pl/skidam/automodpack_core/modpack/generation/rc.7-journal.jsonl")) {
+		try (InputStream fixture = GenerationJournalTest.class
+				.getResourceAsStream("/pl/skidam/automodpack_core/modpack/generation/rc.7-journal.jsonl")) {
 			assertNotNull(fixture, "rc.7 journal fixture");
 			Files.copy(fixture, file);
 		}
@@ -111,7 +113,9 @@ class GenerationJournalTest extends ServerGenerationFixtures {
 	void aNewerJournalSchemaFailsInPlace() throws Exception {
 		Path file = tempDir.resolve("newer-schema.jsonl");
 		Journal.open(file).append(entry(1, "one"));
-		Files.writeString(file, Files.readString(file, StandardCharsets.UTF_8) + "{\"schemaVersion\":2}\n", StandardCharsets.UTF_8);
+		Files.writeString(
+				file, Files.readString(file, StandardCharsets.UTF_8) + "{\"schemaVersion\":2}\n",
+				StandardCharsets.UTF_8);
 		byte[] original = Files.readAllBytes(file);
 		IOException failure = assertThrows(IOException.class, () -> Journal.open(file));
 		assertTrue(failure.getMessage().contains("newer AutoModpack"));
@@ -137,24 +141,31 @@ class GenerationJournalTest extends ServerGenerationFixtures {
 		assertEquals(2, reopened.length());
 		assertEquals(firstLine, Files.readString(file, StandardCharsets.UTF_8).split("\n", 2)[0]);
 		assertEquals("Captioned", journal.replaceHeadNotes("Captioned").notes());
-		Files.writeString(file, Files.readString(file, StandardCharsets.UTF_8) + "{\"seq\":3,\"con", StandardCharsets.UTF_8);
+		Files.writeString(
+				file, Files.readString(file, StandardCharsets.UTF_8) + "{\"seq\":3,\"con", StandardCharsets.UTF_8);
 		assertThrows(IOException.class, () -> Journal.openComplete(file));
 	}
 
 	@Test
 	void removalsCarryTheirFreedSizeAndOldJournalLinesStillParse() {
 		String sha1 = HashUtils.sha1("gone".getBytes(StandardCharsets.UTF_8));
-		JournalEntry.Change parsed = JournalEntry.Change.fromFields(JournalEntry.Change.removed("mods/custom.jar", sha1, 54321).toFields());
+		JournalEntry.Change parsed = JournalEntry.Change
+				.fromFields(JournalEntry.Change.removed("mods/custom.jar", sha1, 54321).toFields());
 		assertEquals(JournalEntry.Change.Kind.REMOVED, parsed.kind());
 		assertEquals(sha1, parsed.fromSha1());
 		assertEquals(54321, parsed.fromSize());
 		assertEquals(0, parsed.toSize());
-		assertEquals(0, JournalEntry.Change.fromFields(JournalEntry.Change.added("mods/new.jar", sha1, 7).toFields()).fromSize());
-		assertThrows(IllegalArgumentException.class, () -> new JournalEntry.Change("mods/custom.jar", null, 5, sha1, 0));
+		assertEquals(
+				0, JournalEntry.Change.fromFields(JournalEntry.Change.added("mods/new.jar", sha1, 7).toFields())
+						.fromSize());
+		assertThrows(
+				IllegalArgumentException.class, () -> new JournalEntry.Change("mods/custom.jar", null, 5, sha1, 0));
 		String line = "{\"path\":\"mods/custom.jar\",\"fromSha1\":\"" + sha1 + "\",\"toSha1\":\"\",\"toSize\":0}";
-		JournalEntry.Change legacy = JournalEntry.Change.fromFields(ConfigTools.COMPACT.fromJson(line, GenerationJsons.JournalChangeFields.class));
+		JournalEntry.Change legacy = JournalEntry.Change
+				.fromFields(ConfigTools.COMPACT.fromJson(line, GenerationJsons.JournalChangeFields.class));
 		assertEquals(JournalEntry.Change.Kind.REMOVED, legacy.kind());
 		assertEquals(0, legacy.fromSize());
-		assertThrows(IllegalArgumentException.class, () -> new JournalEntry.Change("mods/custom.jar", sha1, -1, null, 0));
+		assertThrows(
+				IllegalArgumentException.class, () -> new JournalEntry.Change("mods/custom.jar", sha1, -1, null, 0));
 	}
 }

@@ -149,7 +149,8 @@ public final class PartialResume {
 		}
 
 		public long stopBefore(long offset) {
-			for (long start = sliceStart(offset) + NetUtils.WIRE_CHUNK_BYTES; start < fileSize; start += NetUtils.WIRE_CHUNK_BYTES) {
+			for (long start = sliceStart(offset)
+					+ NetUtils.WIRE_CHUNK_BYTES; start < fileSize; start += NetUtils.WIRE_CHUNK_BYTES) {
 				if (whole(start)) return start;
 			}
 			return fileSize;
@@ -218,14 +219,19 @@ public final class PartialResume {
 			return new Tiles(fileSize, new long[count]);
 		}
 		if (legacy[0]) {
-			LOGGER.warn("Staging directory {} still holds per-tile slice or temp artifacts; setting it aside and fetching the object again", directory.getFileName());
-			DurableFiles.setAside(directory, "Legacy object staging", new IOException("per-tile slice artifacts are no longer read"));
+			LOGGER.warn(
+					"Staging directory {} still holds per-tile slice or temp artifacts; setting it aside and fetching the object again",
+					directory.getFileName());
+			DurableFiles.setAside(
+					directory, "Legacy object staging", new IOException("per-tile slice artifacts are no longer read"));
 			return new Tiles(fileSize, new long[count]);
 		}
 		long data = dataLength[0];
 		if (data > fileSize) {
 			// Nothing a writer emits lands past the object; the excess is stale and assembly trims it before hashing.
-			LOGGER.warn("Stored data file of {} is {} bytes, past its {} byte object; the excess is trimmed at assembly", directory.getFileName(), data, fileSize);
+			LOGGER.warn(
+					"Stored data file of {} is {} bytes, past its {} byte object; the excess is trimmed at assembly",
+					directory.getFileName(), data, fileSize);
 			data = fileSize;
 		}
 		for (int tile = 0; tile < count; tile++) {
@@ -234,9 +240,13 @@ public final class PartialResume {
 			long available = data < 0 ? 0 : Math.max(0, data - start);
 			if (committed[tile]) {
 				if (data >= start + expected) present[tile] = expected;
-				else LOGGER.warn("Tile marker {} has no bytes behind it in the data file; the tile is fetched again", doneFile(directory, start).getFileName());
+				else
+					LOGGER.warn(
+							"Tile marker {} has no bytes behind it in the data file; the tile is fetched again",
+							doneFile(directory, start).getFileName());
 			}
-			if (present[tile] < expected && frontier[tile] > 0) present[tile] = Math.max(present[tile], Math.min(frontier[tile], Math.min(available, expected - 1)));
+			if (present[tile] < expected && frontier[tile] > 0)
+				present[tile] = Math.max(present[tile], Math.min(frontier[tile], Math.min(available, expected - 1)));
 			// Below one tile the data file is tile 0's own slice file, and its length is exactly how many bytes it holds.
 			if (tile == 0 && data >= 0 && data <= expected) present[0] = Math.max(present[0], data);
 		}
@@ -263,7 +273,8 @@ public final class PartialResume {
 		if (name.isEmpty() || name.length() > 18) return -1;
 		for (int i = 0; i < name.length(); i++) if (name.charAt(i) < '0' || name.charAt(i) > '9') return -1;
 		long start = Long.parseLong(name);
-		if (!Long.toString(start).equals(name) || start % NetUtils.WIRE_CHUNK_BYTES != 0 || start >= fileSize) return -1;
+		if (!Long.toString(start).equals(name) || start % NetUtils.WIRE_CHUNK_BYTES != 0 || start >= fileSize)
+			return -1;
 		return start;
 	}
 
@@ -333,7 +344,9 @@ public final class PartialResume {
 		if (!Files.isRegularFile(data)) throw new IOException("No data file for " + directory.getFileName());
 		long stored = Files.size(data);
 		if (stored > fileSize) {
-			LOGGER.warn("Stored data file of {} is {} bytes, past its {} byte object; trimming it before assembly", directory.getFileName(), stored, fileSize);
+			LOGGER.warn(
+					"Stored data file of {} is {} bytes, past its {} byte object; trimming it before assembly",
+					directory.getFileName(), stored, fileSize);
 			LocalFileWriter.trim(data, fileSize);
 		} else if (stored < fileSize) {
 			throw new IOException("Assembled object size does not match " + fileSize);

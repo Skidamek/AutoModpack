@@ -72,7 +72,8 @@ class JoinSessionTest {
 	@BeforeEach
 	void setUp() throws Exception {
 		previousEnvironment = TestEnvironment.swap("fabric", "1.20.1", "test", "0.16.0");
-		if (LoaderServices.modpackLoaderOrNull() == null) LoaderServices.installModpackLoader(TestEnvironment.noopLoader());
+		if (LoaderServices.modpackLoaderOrNull() == null)
+			LoaderServices.installModpackLoader(TestEnvironment.noopLoader());
 		client = ClientScenario.open(temporaryDirectory.resolve("world"));
 		storage = client.storage;
 		fetcher = new ScriptedFetch();
@@ -189,7 +190,8 @@ class JoinSessionTest {
 
 		prompts.reset();
 		fetcher.fail(new CertificateTrustCancelledException());
-		JoinOutcome dismissed = session.reconcile(connection, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
+		JoinOutcome dismissed = session.reconcile(connection, secret(), true, null)
+				.get(AWAIT_SECONDS, TimeUnit.SECONDS);
 
 		assertEquals(JoinOutcome.CLIENT_DECLINED, dismissed);
 		assertEquals(0, prompts.failures, "a dismissed certificate is not a second failure screen");
@@ -286,7 +288,8 @@ class JoinSessionTest {
 		prompts.reset();
 		int updatersBefore = updaters.created.size();
 		fetcher.fail(new CertificatePinMismatchException("origin.example:25565", "expected", "presented"));
-		JoinOutcome trustFailure = session.reconcile(connection, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
+		JoinOutcome trustFailure = session.reconcile(connection, secret(), true, null)
+				.get(AWAIT_SECONDS, TimeUnit.SECONDS);
 
 		assertEquals(JoinOutcome.CLIENT_REJECTED, trustFailure);
 		assertEquals(updatersBefore, updaters.created.size(), "a trust failure never reaches the updater");
@@ -352,7 +355,9 @@ class JoinSessionTest {
 		assertEquals(1, prompts.disconnects);
 		prompts.originAllowed.run();
 
-		assertTrue(prompts.multiplayerLatch.await(AWAIT_SECONDS, TimeUnit.SECONDS), "an already-disconnected success returns to multiplayer");
+		assertTrue(
+				prompts.multiplayerLatch.await(AWAIT_SECONDS, TimeUnit.SECONDS),
+				"an already-disconnected success returns to multiplayer");
 		assertEquals(1, prompts.multiplayers);
 		assertEquals(0, prompts.failures);
 		assertEquals(1, successTransport.closes);
@@ -366,17 +371,21 @@ class JoinSessionTest {
 		ScriptedFetch failingFetcher = new ScriptedFetch();
 		RecordingUpdaters failingUpdaters = new RecordingUpdaters();
 		RecordingPrompts failingPrompts = new RecordingPrompts();
-		JoinSession failingSession = new JoinSession(failingClient.storage, failingClient.loader, failingPrompts, failingFetcher, failingUpdaters);
+		JoinSession failingSession = new JoinSession(
+				failingClient.storage, failingClient.loader, failingPrompts, failingFetcher, failingUpdaters);
 		CountingTransport failureTransport = new CountingTransport();
 		failingFetcher.reply(fetched(failingTarget, failingOrigin, new Secrets.Secret("", 1L), failureTransport));
 
-		JoinOutcome failure = failingSession.reconcile(failingOrigin, secret(), true, null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
+		JoinOutcome failure = failingSession.reconcile(failingOrigin, secret(), true, null)
+				.get(AWAIT_SECONDS, TimeUnit.SECONDS);
 		assertEquals(JoinOutcome.UPDATE_REQUIRED, failure);
 		assertEquals(1, failingPrompts.disconnects);
 
 		failingPrompts.originAllowed.run();
 
-		assertTrue(failingPrompts.failureLatch.await(AWAIT_SECONDS, TimeUnit.SECONDS), "an already-disconnected failure shows its failure screen");
+		assertTrue(
+				failingPrompts.failureLatch.await(AWAIT_SECONDS, TimeUnit.SECONDS),
+				"an already-disconnected failure shows its failure screen");
 		assertEquals(FailureDestination.MULTIPLAYER, failingPrompts.lastFailure.returnDestination());
 		assertEquals(1, failingPrompts.disconnects, "already disconnected means no second disconnect");
 		assertEquals(0, failingPrompts.multiplayers);
@@ -419,7 +428,11 @@ class JoinSessionTest {
 		fail("condition did not become true in time");
 	}
 
-	private ModpackSync.Fetched fetched(SelectedModpackTarget target, ConnectionJsons.ConnectionInfo connection, Secrets.Secret secret, PackTransport transport) {
+	private ModpackSync.Fetched fetched(
+			SelectedModpackTarget target,
+			ConnectionJsons.ConnectionInfo connection,
+			Secrets.Secret secret,
+			PackTransport transport) {
 		PackDocument document = target.document();
 		GenerationJsons.HeadDocumentFields fields = new GenerationJsons.HeadDocumentFields();
 		fields.contentToken = document.contentToken();
@@ -439,7 +452,9 @@ class JoinSessionTest {
 	}
 
 	private static ConnectionJsons.ConnectionInfo connection(String originHost, String endpointHost) {
-		return new ConnectionJsons.ConnectionInfo(origin(originHost), new InetSocketAddress(InetAddress.getLoopbackAddress(), 25566), ModpackConnectionMode.MAGIC, null);
+		return new ConnectionJsons.ConnectionInfo(
+				origin(originHost), new InetSocketAddress(InetAddress.getLoopbackAddress(), 25566),
+				ModpackConnectionMode.MAGIC, null);
 	}
 
 	/** Answers each fetch test-side, so the ladder runs against a real document without a socket. */
@@ -456,7 +471,10 @@ class JoinSessionTest {
 		}
 
 		@Override
-		public CompletableFuture<ModpackSync.Fetched> fetch(ConnectionJsons.ConnectionInfo connectionInfo, Secrets.Secret secret, String validatorId) {
+		public CompletableFuture<ModpackSync.Fetched> fetch(
+				ConnectionJsons.ConnectionInfo connectionInfo,
+				Secrets.Secret secret,
+				String validatorId) {
 			calls++;
 			Supplier<CompletableFuture<ModpackSync.Fetched>> reply = replies.poll();
 			if (reply == null) throw new AssertionError("Unexpected fetch " + connectionInfo.origin);
@@ -471,7 +489,10 @@ class JoinSessionTest {
 		boolean throwOnCreate;
 
 		@Override
-		public JoinSession.JoinUpdater create(SelectedModpackTarget target, ConnectionJsons.ConnectionInfo connection, PackTransport transport) {
+		public JoinSession.JoinUpdater create(
+				SelectedModpackTarget target,
+				ConnectionJsons.ConnectionInfo connection,
+				PackTransport transport) {
 			if (throwOnCreate) throw new IllegalStateException("updater construction failed");
 			RecordingUpdater updater = new RecordingUpdater(transport, silentResult);
 			created.add(updater);
@@ -592,7 +613,12 @@ class JoinSessionTest {
 		}
 
 		@Override
-		public void originChange(String modpackName, String approvedOrigins, String newOrigin, Runnable allowed, Runnable refused) {
+		public void originChange(
+				String modpackName,
+				String approvedOrigins,
+				String newOrigin,
+				Runnable allowed,
+				Runnable refused) {
 			originChanges++;
 			this.newOrigin = newOrigin;
 			originAllowed = allowed;
@@ -600,14 +626,21 @@ class JoinSessionTest {
 		}
 
 		@Override
-		public void detachedJoin(String modpackName, boolean headMatchesActive, Runnable continueJoin, Runnable syncNow) {
+		public void detachedJoin(
+				String modpackName,
+				boolean headMatchesActive,
+				Runnable continueJoin,
+				Runnable syncNow) {
 			detachedJoins++;
 			detachedContinue = continueJoin;
 			detachedSync = syncNow;
 		}
 
 		@Override
-		public void repairSelection(GenerationJsons.HeadDocumentFields fields, SelectionIntent savedSelection, Consumer<SelectionIntent> selectionAction,
+		public void repairSelection(
+				GenerationJsons.HeadDocumentFields fields,
+				SelectionIntent savedSelection,
+				Consumer<SelectionIntent> selectionAction,
 				Runnable cancelAction) {
 			repairs++;
 		}
@@ -642,22 +675,38 @@ class JoinSessionTest {
 		int closes;
 
 		@Override
-		public CompletableFuture<Path> downloadObject(byte[] key, Path destination, long fileSize, IntConsumer progress) {
+		public CompletableFuture<Path> downloadObject(
+				byte[] key,
+				Path destination,
+				long fileSize,
+				IntConsumer progress) {
 			return CompletableFuture.failedFuture(new IOException("no wire in the join policy test"));
 		}
 
 		@Override
-		public CompletableFuture<Path> downloadSmallObject(byte[] key, Path destination, long maxBytes, OutputStream tap) {
+		public CompletableFuture<Path> downloadSmallObject(
+				byte[] key,
+				Path destination,
+				long maxBytes,
+				OutputStream tap) {
 			return CompletableFuture.failedFuture(new IOException("no wire in the join policy test"));
 		}
 
 		@Override
-		public CompletableFuture<DocumentFetch> downloadDocument(byte[] key, Path destination, PackTransport.DocumentConditional conditional, IntConsumer progress) {
+		public CompletableFuture<DocumentFetch> downloadDocument(
+				byte[] key,
+				Path destination,
+				PackTransport.DocumentConditional conditional,
+				IntConsumer progress) {
 			return CompletableFuture.failedFuture(new IOException("no wire in the join policy test"));
 		}
 
 		@Override
-		public CompletableFuture<DocumentFetch> downloadDocument(byte[] key, Path destination, PackTransport.DocumentConditional conditional, OutputStream tap) {
+		public CompletableFuture<DocumentFetch> downloadDocument(
+				byte[] key,
+				Path destination,
+				PackTransport.DocumentConditional conditional,
+				OutputStream tap) {
 			return CompletableFuture.failedFuture(new IOException("no wire in the join policy test"));
 		}
 

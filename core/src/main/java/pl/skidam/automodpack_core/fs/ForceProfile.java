@@ -96,7 +96,10 @@ public final class ForceProfile {
 	public static boolean isNotRotationalStore(Path directory) {
 		long nanos = forceNanos(directory);
 		if (nanos <= NOT_ROTATIONAL_FORCE_NANOS) return true;
-		if (nanos != UNMEASURED) LOGGER.info("Force probe took {} ms; this store is treated as rotational", TimeUnit.NANOSECONDS.toMillis(nanos));
+		if (nanos != UNMEASURED)
+			LOGGER.info(
+					"Force probe took {} ms; this store is treated as rotational",
+					TimeUnit.NANOSECONDS.toMillis(nanos));
 		return false;
 	}
 }

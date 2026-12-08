@@ -27,7 +27,9 @@ class PathFoldTest {
 		assertEquals(PathFold.key("config/\u0131.txt"), PathFold.key("config/i.txt"));
 		assertEquals(PathFold.key("config/stra\u00dfe.txt"), PathFold.key("config/strasse.txt"));
 		assertEquals(PathFold.key("config/\ufb01le.txt"), PathFold.key("config/file.txt"));
-		assertEquals(PathFold.key("config/\u039F\u0394\u039F\u03A3/a.toml"), PathFold.key("config/\u03BF\u03B4\u03BF\u03C3/a.toml"));
+		assertEquals(
+				PathFold.key("config/\u039F\u0394\u039F\u03A3/a.toml"),
+				PathFold.key("config/\u03BF\u03B4\u03BF\u03C3/a.toml"));
 		assertEquals(PathFold.key("config/stra\u00DFe.toml"), PathFold.key("config/STRA\u1E9EE.toml"));
 	}
 
@@ -42,6 +44,8 @@ class PathFoldTest {
 		assumeFalse(Files.exists(temporaryDirectory.resolve("dup")), "needs a case-sensitive filesystem");
 		Files.createLink(temporaryDirectory.resolve("dup"), temporaryDirectory.resolve("Dup"));
 		assertTrue(Files.isSameFile(temporaryDirectory.resolve("Dup"), temporaryDirectory.resolve("dup")));
-		assertFalse(PathFold.sameFile(temporaryDirectory, "Dup", "dup"), "two entries of one object are two names, as a pack's equal-byte projection rows are");
+		assertFalse(
+				PathFold.sameFile(temporaryDirectory, "Dup", "dup"),
+				"two entries of one object are two names, as a pack's equal-byte projection rows are");
 	}
 }

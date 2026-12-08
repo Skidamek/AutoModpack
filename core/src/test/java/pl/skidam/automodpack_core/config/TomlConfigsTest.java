@@ -36,18 +36,27 @@ class TomlConfigsTest {
 
 	@Test
 	void freshGenerationIsCanonicalTomlWithTablesCommentsAndLiteralGlobs() throws IOException {
-		ServerConfigFieldsV3 config = TomlConfigs.readOrCreate(server(), ServerConfigFieldsV3.class, ServerConfigFieldsV3::new);
+		ServerConfigFieldsV3 config = TomlConfigs
+				.readOrCreate(server(), ServerConfigFieldsV3.class, ServerConfigFieldsV3::new);
 		String text = Files.readString(server(), StandardCharsets.UTF_8);
 		assertTrue(text.startsWith("# "), text);
-		for (String table : List.of("[network]", "[secrets]", "[nag]", "[export-http]", "[modpack]", "[groups.main]")) assertTrue(text.contains(table), text);
+		for (String table : List.of("[network]", "[secrets]", "[nag]", "[export-http]", "[modpack]", "[groups.main]"))
+			assertTrue(text.contains(table), text);
 		assertFalse(text.contains("[groups]\n"), "the section comment must not force an empty header:\n" + text);
-		assertTrue(text.contains("# Each group maps 1:1 to host-modpack/<id>/. selection: REQUIRED, RECOMMENDED, OPTIONAL, AUTOMATIC.\n[groups.main]"), text);
+		assertTrue(
+				text.contains(
+						"# Each group maps 1:1 to host-modpack/<id>/. selection: REQUIRED, RECOMMENDED, OPTIONAL, AUTOMATIC.\n[groups.main]"),
+				text);
 		assertFalse(text.contains("[modpack.groups"), text);
 		assertFalse(text.contains("[categories"), text);
 		assertTrue(text.contains("from-server = [\"mods/*.jar\", \"kubejs/**\", \"emotes/*\"]"), text);
-		assertFalse(text.contains("name = \"Core\""), "the main group must not ship a name the admin never wrote:\n" + text);
+		assertFalse(
+				text.contains("name = \"Core\""),
+				"the main group must not ship a name the admin never wrote:\n" + text);
 		assertTrue(text.contains("selection = \"REQUIRED\""), text);
-		assertTrue(text.indexOf("[modpack]") < text.indexOf("[groups.main]") && text.indexOf("[groups.main]") < text.indexOf("[network]"),
+		assertTrue(
+				text.indexOf("[modpack]") < text.indexOf("[groups.main]")
+						&& text.indexOf("[groups.main]") < text.indexOf("[network]"),
 				"sections must run [modpack], [groups.*], then [network]:\n" + text);
 		assertTrue(text.contains("auto-exclude-server-side-mods = \"METADATA\""), text);
 		assertFalse(text.contains("default-selected"), text);
@@ -91,7 +100,9 @@ class TomlConfigsTest {
 	@Test
 	void saveEnsuresMissingDeclaredFieldsButDoesNotRestoreDeletedComments() throws IOException {
 		Path minimal = dir.resolve("minimal.toml");
-		Files.write(minimal, "modpack-host = false\r\n\r\n[network]\r\nbind-port = 25565\r\n".getBytes(StandardCharsets.UTF_8));
+		Files.write(
+				minimal,
+				"modpack-host = false\r\n\r\n[network]\r\nbind-port = 25565\r\n".getBytes(StandardCharsets.UTF_8));
 		ServerConfigFieldsV3 config = TomlConfigs.read(minimal, ServerConfigFieldsV3.class).orElseThrow();
 		assertTrue(config.advertiseVersionsToSync);
 		TomlConfigs.save(minimal, config, ServerConfigFieldsV3.class);
@@ -100,10 +111,13 @@ class TomlConfigsTest {
 		assertTrue(text.contains("# tell clients the pack Minecraft and loader versions"), text);
 		assertTrue(text.contains("modpack-host = false"), "existing value disturbed:\n" + text);
 		TomlConfigs.readOrCreate(server(), ServerConfigFieldsV3.class, ServerConfigFieldsV3::new);
-		String withoutComments = Files.readString(server(), StandardCharsets.UTF_8).replaceAll("(?m)^[ \\t]*# require a login-issued download secret\\R", "")
+		String withoutComments = Files.readString(server(), StandardCharsets.UTF_8)
+				.replaceAll("(?m)^[ \\t]*# require a login-issued download secret\\R", "")
 				.replaceAll("(?m)^[ \\t]*# host-modpack/<id>/ is included in full.*\\R", "");
 		Files.writeString(server(), withoutComments, StandardCharsets.UTF_8);
-		TomlConfigs.save(server(), TomlConfigs.read(server(), ServerConfigFieldsV3.class).orElseThrow(), ServerConfigFieldsV3.class);
+		TomlConfigs.save(
+				server(), TomlConfigs.read(server(), ServerConfigFieldsV3.class).orElseThrow(),
+				ServerConfigFieldsV3.class);
 		String after = Files.readString(server(), StandardCharsets.UTF_8);
 		assertFalse(after.contains("require a login-issued download secret"), after);
 		assertFalse(after.contains("host-modpack/<id>/ is included in full"), after);
@@ -113,7 +127,8 @@ class TomlConfigsTest {
 
 	@Test
 	void creatingDeclaresMainWhileAReadOfAGroupLessDocumentInventsNone() throws IOException {
-		ServerConfigFieldsV3 created = TomlConfigs.readOrCreate(server(), ServerConfigFieldsV3.class, ServerConfigFieldsV3::new);
+		ServerConfigFieldsV3 created = TomlConfigs
+				.readOrCreate(server(), ServerConfigFieldsV3.class, ServerConfigFieldsV3::new);
 		assertEquals(Set.of("main"), created.modpack.groups.keySet());
 		assertTrue(Files.readString(server(), StandardCharsets.UTF_8).contains("[groups.main]"));
 		Path other = dir.resolve("group-less.toml");
@@ -124,15 +139,19 @@ class TomlConfigsTest {
 		assertEquals(Set.copyOf(ServerConfigJsons.FACTORY_EXCLUDE), Set.copyOf(config.modpack.exclude));
 		assertEquals(Set.copyOf(ServerConfigJsons.FACTORY_EDITABLE), Set.copyOf(config.modpack.editable));
 		TomlConfigs.save(other, config, ServerConfigFieldsV3.class);
-		assertFalse(Files.readString(other, StandardCharsets.UTF_8).contains("[groups.main]"), "a save must not add a group nobody declared");
+		assertFalse(
+				Files.readString(other, StandardCharsets.UTF_8).contains("[groups.main]"),
+				"a save must not add a group nobody declared");
 	}
 
 	@Test
 	void corruptFileFailsLoudlyWithPositionOnReadAndSave() throws IOException {
 		Files.writeString(server(), "modpack-host = true  bind-port = 1\n", StandardCharsets.UTF_8);
-		ConfigTools.ConfigParseException readError = assertThrows(ConfigTools.ConfigParseException.class, () -> TomlConfigs.read(server(), ServerConfigFieldsV3.class));
+		ConfigTools.ConfigParseException readError = assertThrows(
+				ConfigTools.ConfigParseException.class, () -> TomlConfigs.read(server(), ServerConfigFieldsV3.class));
 		assertTrue(readError.getMessage().contains("line 1:"), readError.getMessage());
-		ConfigTools.ConfigParseException saveError = assertThrows(ConfigTools.ConfigParseException.class,
+		ConfigTools.ConfigParseException saveError = assertThrows(
+				ConfigTools.ConfigParseException.class,
 				() -> TomlConfigs.save(server(), new ServerConfigFieldsV3(), ServerConfigFieldsV3.class));
 		assertTrue(saveError.getMessage().contains("corrupt"), saveError.getMessage());
 	}
@@ -143,14 +162,18 @@ class TomlConfigsTest {
 		ServerConfigFieldsV3 config = TomlConfigs.read(server(), ServerConfigFieldsV3.class).orElseThrow();
 		TomlConfigs.save(server(), config, ServerConfigFieldsV3.class);
 		assertTrue(Files.readString(server(), StandardCharsets.UTF_8).contains("some-future-option = true"));
-		Files.writeString(server(), "[groups.main]\nfrom-server = ['mods/*.jar', 'kubejs/**']\n", StandardCharsets.UTF_8);
+		Files.writeString(
+				server(), "[groups.main]\nfrom-server = ['mods/*.jar', 'kubejs/**']\n", StandardCharsets.UTF_8);
 		config = TomlConfigs.read(server(), ServerConfigFieldsV3.class).orElseThrow();
 		config.modpack.groups.get("main").fromServer = Set.of("mods/*.jar");
 		TomlConfigs.save(server(), config, ServerConfigFieldsV3.class);
 		String text = Files.readString(server(), StandardCharsets.UTF_8);
 		assertTrue(text.contains("mods/*.jar"), "kept rule lost:\n" + text);
 		assertFalse(text.contains("kubejs/**"), "removed rule resurrected:\n" + text);
-		assertEquals(Set.of("mods/*.jar"), TomlConfigs.read(server(), ServerConfigFieldsV3.class).orElseThrow().modpack.groups.get("main").fromServer);
+		assertEquals(
+				Set.of("mods/*.jar"),
+				TomlConfigs.read(server(), ServerConfigFieldsV3.class).orElseThrow().modpack.groups
+						.get("main").fromServer);
 	}
 
 	@Test
@@ -177,10 +200,13 @@ class TomlConfigsTest {
 		assertEquals(mixed, Files.readString(server(), StandardCharsets.UTF_8));
 		TomlConfigs.save(server(), config, ServerConfigFieldsV3.class);
 		String text = Files.readString(server(), StandardCharsets.UTF_8);
-		for (String canonical : List.of("connection-mode = \"HOLEPUNCH\"", "pick = \"AT_MOST_ONE\"", "selection = \"RECOMMENDED\"", "auto-exclude-server-side-mods = \"PLATFORMS\"",
-				"auto-exclude-server-side-mods = \"METADATA\""))
+		for (String canonical : List.of(
+				"connection-mode = \"HOLEPUNCH\"", "pick = \"AT_MOST_ONE\"", "selection = \"RECOMMENDED\"",
+				"auto-exclude-server-side-mods = \"PLATFORMS\"", "auto-exclude-server-side-mods = \"METADATA\""))
 			assertTrue(text.contains(canonical), text);
-		for (String lower : List.of("\"holepunch\"", "\"at_most_one\"", "\"recommended\"", "\"platforms\"", "\"metadata\"")) assertFalse(text.contains(lower), text);
+		for (String lower : List
+				.of("\"holepunch\"", "\"at_most_one\"", "\"recommended\"", "\"platforms\"", "\"metadata\""))
+			assertFalse(text.contains(lower), text);
 	}
 
 	@Test
@@ -194,9 +220,13 @@ class TomlConfigsTest {
 				""", StandardCharsets.UTF_8);
 		ServerConfigFieldsV3 config = TomlConfigs.read(server(), ServerConfigFieldsV3.class).orElseThrow();
 		assertEquals(List.of("logs/*.log", "!logs/keep.log"), List.copyOf(config.modpack.exclude));
-		assertEquals(List.of("mods/*.jar", "!kubejs/server_scripts/**"), List.copyOf(config.modpack.groups.get("main").fromServer),
+		assertEquals(
+				List.of("mods/*.jar", "!kubejs/server_scripts/**"),
+				List.copyOf(config.modpack.groups.get("main").fromServer),
 				"own-group rules are redundant and are dropped by read");
-		assertEquals(List.of("secret.bin", "automodpack/host-modpack/other/**"), List.copyOf(config.modpack.groups.get("main").exclude));
+		assertEquals(
+				List.of("secret.bin", "automodpack/host-modpack/other/**"),
+				List.copyOf(config.modpack.groups.get("main").exclude));
 		assertEquals(ModpackConnectionMode.HOLEPUNCH, config.connectionMode);
 		assertEquals(ServerSideModExclusion.METADATA, config.modpack.autoExcludeServerSideMods);
 	}
@@ -204,7 +234,8 @@ class TomlConfigsTest {
 	@Test
 	void unknownHumanEnumFailsLoudly() throws IOException {
 		Files.writeString(server(), "[network]\nconnection-mode = \"holepunchs\"\n", StandardCharsets.UTF_8);
-		ConfigTools.ConfigParseException error = assertThrows(ConfigTools.ConfigParseException.class, () -> TomlConfigs.read(server(), ServerConfigFieldsV3.class));
+		ConfigTools.ConfigParseException error = assertThrows(
+				ConfigTools.ConfigParseException.class, () -> TomlConfigs.read(server(), ServerConfigFieldsV3.class));
 		assertTrue(error.getMessage().contains("holepunchs"), error.getMessage());
 	}
 
@@ -226,8 +257,12 @@ class TomlConfigsTest {
 		assertTrue(text.contains("[categories.shaders]"), text);
 		assertTrue(text.contains("[groups.bsl]"), text);
 		assertTrue(text.contains("conflicts = [\"zoom\"]"), text);
-		assertFalse(text.contains("[groups.bsl]\nname = \"BSL Shaders\"\ndescription"), "blank description should stay omitted sparsely:\n" + text);
-		assertFalse(text.contains("[groups.main]\nselection = \"REQUIRED\"\nconflicts"), "an empty conflict list must stay omitted:\n" + text);
+		assertFalse(
+				text.contains("[groups.bsl]\nname = \"BSL Shaders\"\ndescription"),
+				"blank description should stay omitted sparsely:\n" + text);
+		assertFalse(
+				text.contains("[groups.main]\nselection = \"REQUIRED\"\nconflicts"),
+				"an empty conflict list must stay omitted:\n" + text);
 		ServerConfigFieldsV3 reread = TomlConfigs.read(server(), ServerConfigFieldsV3.class).orElseThrow();
 		assertEquals("Shaders", reread.modpack.categories.get("shaders").name);
 		assertEquals(CategoryPickMode.AT_MOST_ONE, reread.modpack.categories.get("shaders").pick);
@@ -252,7 +287,9 @@ class TomlConfigsTest {
 		assertTrue(afterImport.contains("selection = \"REQUIRED\" # keep inline"), afterImport);
 		assertTrue(afterImport.contains("[groups.extras]"), afterImport);
 		ServerConfigFieldsV3 reread = TomlConfigs.read(server(), ServerConfigFieldsV3.class).orElseThrow();
-		assertEquals(GroupSelectionMode.REQUIRED, reread.modpack.groups.get("main").selection, "existing main must not be overwritten");
+		assertEquals(
+				GroupSelectionMode.REQUIRED, reread.modpack.groups.get("main").selection,
+				"existing main must not be overwritten");
 		assertEquals(GroupSelectionMode.OPTIONAL, reread.modpack.groups.get("extras").selection);
 		String initial = """
 				# keep banner
@@ -282,7 +319,9 @@ class TomlConfigsTest {
 		config.modpack.groups.put("iris", iris);
 		TomlConfigs.save(server(), config, ServerConfigFieldsV3.class);
 		String after = Files.readString(server(), StandardCharsets.UTF_8);
-		for (String kept : List.of("# keep banner", "name = \"Shaders\" # keep category note", "selection = \"REQUIRED\" # keep group note", "[categories.lighting]", "[groups.iris]"))
+		for (String kept : List.of(
+				"# keep banner", "name = \"Shaders\" # keep category note",
+				"selection = \"REQUIRED\" # keep group note", "[categories.lighting]", "[groups.iris]"))
 			assertTrue(after.contains(kept), after);
 		assertFalse(after.contains("[categories.obsolete]"), after);
 		assertFalse(after.contains("[groups.legacy]"), after);

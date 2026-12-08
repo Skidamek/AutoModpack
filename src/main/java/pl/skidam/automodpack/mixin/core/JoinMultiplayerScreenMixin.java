@@ -44,8 +44,10 @@ public abstract class JoinMultiplayerScreenMixin extends Screen {
 		boolean useRight = rightWidth >= leftWidth;
 		int buttonX = useRight ? width - buttonWidth - 4 : 4;
 		int buttonY = 8;
-		Button groupsButton = VersionedScreen.buttonWidget(buttonX, buttonY, buttonWidth, 20,
-				VersionedText.text(buttonWidth < 100 ? "automodpack.packManager.shortButton" : "automodpack.packManager.button"),
+		Button groupsButton = VersionedScreen.buttonWidget(
+				buttonX, buttonY, buttonWidth, 20,
+				VersionedText.text(
+						buttonWidth < 100 ? "automodpack.packManager.shortButton" : "automodpack.packManager.button"),
 				press -> ScreenImpl.setScreen(new InstalledModpacksScreen(this)));
 		addRenderableWidget(groupsButton);
 	}

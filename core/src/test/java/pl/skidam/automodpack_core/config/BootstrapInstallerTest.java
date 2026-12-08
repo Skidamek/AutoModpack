@@ -40,17 +40,28 @@ class BootstrapInstallerTest {
 		Path data = Files.createDirectory(dir.resolve("data"));
 		ClientStorage storage = TestDataRoot.open(game, data);
 		String secret = Secrets.generateSecret().secret();
-		ConnectionJsons.KnownHostsBootstrapFields fields = BootstrapConfig.install(AddressHelpers.parseOrigin("play.example.com"), FINGERPRINT, "abc1234",
-				AddressHelpers.parseEndpoint("downloads.example.com:25564"), ModpackConnectionMode.HTTP, secret, "Pack Server");
-		Durable.rebuildable(storage.bootstrapFile(), ConnectionJsons.KnownHostsBootstrapFields.class, "Bootstrap export").write(fields);
+		ConnectionJsons.KnownHostsBootstrapFields fields = BootstrapConfig.install(
+				AddressHelpers.parseOrigin("play.example.com"), FINGERPRINT, "abc1234",
+				AddressHelpers.parseEndpoint("downloads.example.com:25564"), ModpackConnectionMode.HTTP, secret,
+				"Pack Server");
+		Durable.rebuildable(
+				storage.bootstrapFile(), ConnectionJsons.KnownHostsBootstrapFields.class, "Bootstrap export")
+				.write(fields);
 		storage.writePendingInstall("oldpack1");
-		BootstrapInstaller.Receipt receipt = BootstrapInstaller.importIfPresent(storage, new ClientConfigJsons.ClientConfigFieldsV3()).orElseThrow();
+		BootstrapInstaller.Receipt receipt = BootstrapInstaller
+				.importIfPresent(storage, new ClientConfigJsons.ClientConfigFieldsV3())
+				.orElseThrow();
 		assertFalse(Files.exists(storage.bootstrapFile()));
 		assertEquals("abc1234", storage.pendingInstallId());
 		assertTrue(receipt.bootstrap().hasSecret());
 		assertEquals("SEED", OriginTrustStore.get(storage, AddressHelpers.parseOrigin("play.example.com")).reason);
-		assertEquals("downloads.example.com:25564", AddressHelpers.formatAddress(ConnectionStore.getConnection(storage, "abc1234").endpoint));
-		assertEquals(secret, ConnectionStore.getClientSecret(storage, "abc1234", AddressHelpers.parseOrigin("play.example.com")).secret());
+		assertEquals(
+				"downloads.example.com:25564",
+				AddressHelpers.formatAddress(ConnectionStore.getConnection(storage, "abc1234").endpoint));
+		assertEquals(
+				secret,
+				ConnectionStore.getClientSecret(storage, "abc1234", AddressHelpers.parseOrigin("play.example.com"))
+						.secret());
 		List<ServerListFile.Entry> servers = ServerListFile.read(game.resolve("servers.dat"));
 		assertEquals(1, servers.size());
 		assertEquals("Pack Server", servers.get(0).name());
@@ -64,7 +75,9 @@ class BootstrapInstallerTest {
 		ClientStorage storage = TestDataRoot.open(game, data);
 		ConnectionJsons.KnownHostsBootstrapFields evil = new ConnectionJsons.KnownHostsBootstrapFields();
 		evil.origin = "evil.example.com";
-		Durable.rebuildable(game.resolve("automodpack-bootstrap.json"), ConnectionJsons.KnownHostsBootstrapFields.class, "Bootstrap export").write(evil);
+		Durable.rebuildable(
+				game.resolve("automodpack-bootstrap.json"), ConnectionJsons.KnownHostsBootstrapFields.class,
+				"Bootstrap export").write(evil);
 		assertTrue(BootstrapInstaller.importIfPresent(storage, new ClientConfigJsons.ClientConfigFieldsV3()).isEmpty());
 		assertTrue(Files.exists(game.resolve("automodpack-bootstrap.json")));
 		assertNull(OriginTrustStore.get(storage, AddressHelpers.parseOrigin("evil.example.com")));
@@ -72,13 +85,20 @@ class BootstrapInstallerTest {
 		ClientStorage originStorage = TestDataRoot.open(originGame, Files.createDirectory(dir.resolve("origin-data")));
 		ConnectionJsons.KnownHostsBootstrapFields origin = new ConnectionJsons.KnownHostsBootstrapFields();
 		origin.origin = "play.example.com";
-		Durable.rebuildable(originStorage.bootstrapFile(), ConnectionJsons.KnownHostsBootstrapFields.class, "Bootstrap export").write(origin);
-		BootstrapInstaller.Receipt receipt = BootstrapInstaller.importIfPresent(originStorage, new ClientConfigJsons.ClientConfigFieldsV3()).orElseThrow();
+		Durable.rebuildable(
+				originStorage.bootstrapFile(), ConnectionJsons.KnownHostsBootstrapFields.class, "Bootstrap export")
+				.write(origin);
+		BootstrapInstaller.Receipt receipt = BootstrapInstaller
+				.importIfPresent(originStorage, new ClientConfigJsons.ClientConfigFieldsV3())
+				.orElseThrow();
 		assertFalse(receipt.bootstrap().hasFingerprint());
 		assertNull(OriginTrustStore.get(originStorage, AddressHelpers.parseOrigin("play.example.com")));
 		assertFalse(Files.exists(originGame.resolve("servers.dat")));
 		Path missingGame = Files.createDirectory(dir.resolve("missing-game"));
-		ClientStorage missingStorage = TestDataRoot.open(missingGame, Files.createDirectory(dir.resolve("missing-data")));
-		assertTrue(BootstrapInstaller.importIfPresent(missingStorage, new ClientConfigJsons.ClientConfigFieldsV3()).isEmpty());
+		ClientStorage missingStorage = TestDataRoot
+				.open(missingGame, Files.createDirectory(dir.resolve("missing-data")));
+		assertTrue(
+				BootstrapInstaller.importIfPresent(missingStorage, new ClientConfigJsons.ClientConfigFieldsV3())
+						.isEmpty());
 	}
 }

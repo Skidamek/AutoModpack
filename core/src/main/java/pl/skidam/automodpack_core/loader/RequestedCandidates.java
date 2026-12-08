@@ -44,14 +44,19 @@ public final class RequestedCandidates {
 	 * the instance does not already claim its ids. The instance's own mods are walked first and claim nothing, since
 	 * they are the claim: their nested jars carry ids the instance provides by definition.
 	 */
-	public static <T> List<T> keep(Collection<T> candidates, Accessor<T> accessor, ModpackLoadRequest request, Set<String> claimedIds) {
+	public static <T> List<T> keep(
+			Collection<T> candidates,
+			Accessor<T> accessor,
+			ModpackLoadRequest request,
+			Set<String> claimedIds) {
 		Set<T> discovered = Collections.newSetFromMap(new IdentityHashMap<>());
 		discovered.addAll(candidates);
 		Set<T> kept = Collections.newSetFromMap(new IdentityHashMap<>());
 		Set<T> visited = Collections.newSetFromMap(new IdentityHashMap<>());
 		Deque<T> queue = new ArrayDeque<>();
 
-		for (T candidate : candidates) if (accessor.isRoot(candidate) && !inProjection(candidate, accessor, request)) queue.add(candidate);
+		for (T candidate : candidates)
+			if (accessor.isRoot(candidate) && !inProjection(candidate, accessor, request)) queue.add(candidate);
 		walk(queue, accessor, discovered, kept, visited, null);
 
 		for (T candidate : candidates) {
@@ -71,7 +76,13 @@ public final class RequestedCandidates {
 	 * ids are the claims themselves; a projection walk skips a child the instance already claims together with the
 	 * whole nest under it. A candidate reached twice, or a parent cycle inside one nest, is walked once.
 	 */
-	private static <T> void walk(Deque<T> queue, Accessor<T> accessor, Set<T> discovered, Set<T> kept, Set<T> visited, Set<String> claimedIds) {
+	private static <T> void walk(
+			Deque<T> queue,
+			Accessor<T> accessor,
+			Set<T> discovered,
+			Set<T> kept,
+			Set<T> visited,
+			Set<String> claimedIds) {
 		while (!queue.isEmpty()) {
 			T candidate = queue.poll();
 			if (!visited.add(candidate)) continue;

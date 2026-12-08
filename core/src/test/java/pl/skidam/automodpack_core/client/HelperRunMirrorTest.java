@@ -29,10 +29,13 @@ class HelperRunMirrorTest {
 	void aFailedRunMirrorsAtErrorOnce() throws Exception {
 		Path game = temporaryDirectory.resolve("game");
 		Path helperLog = helperLog(game);
-		write(helperLog, "[2026-01-01 00:00:00] [AutoModpack update helper] Update helper 5.0.0 starting; parent game process 42",
+		write(
+				helperLog,
+				"[2026-01-01 00:00:00] [AutoModpack update helper] Update helper 5.0.0 starting; parent game process 42",
 				"[2026-01-01 00:00:01] [AutoModpack update helper] Update recovery attempt 1 failed: status BLOCKED",
 				"[2026-01-01 00:00:02] [AutoModpack update helper] Update helper gave up; the transaction stays pending",
-				"[2026-01-01 00:00:02] [AutoModpack update helper] Update helper run ended after 1.0s", "RESULT: FAILED the pending update is still not recovered");
+				"[2026-01-01 00:00:02] [AutoModpack update helper] Update helper run ended after 1.0s",
+				"RESULT: FAILED the pending update is still not recovered");
 
 		try (Capture capture = Capture.attach()) {
 			DetachedUpdateHelper.mirrorRecentRuns(game);
@@ -52,7 +55,9 @@ class HelperRunMirrorTest {
 	void aRunKilledBeforeItsFooterMirrorsAtErrorOnce() throws Exception {
 		Path game = temporaryDirectory.resolve("game");
 		Path helperLog = helperLog(game);
-		write(helperLog, "[2026-01-01 00:00:00] [AutoModpack update helper] Update helper 5.0.0 starting; parent game process 42",
+		write(
+				helperLog,
+				"[2026-01-01 00:00:00] [AutoModpack update helper] Update helper 5.0.0 starting; parent game process 42",
 				"[2026-01-01 00:00:01] [AutoModpack update helper] Update recovery attempt 1 failed: status BLOCKED");
 
 		try (Capture capture = Capture.attach()) {
@@ -72,7 +77,9 @@ class HelperRunMirrorTest {
 	void aSuccessfulRunLogsNoErrorAndIsMarkedMirrored() throws Exception {
 		Path game = temporaryDirectory.resolve("game");
 		Path helperLog = helperLog(game);
-		write(helperLog, "[2026-01-01 00:00:00] [AutoModpack update helper] Update helper 5.0.0 starting; parent game process 42",
+		write(
+				helperLog,
+				"[2026-01-01 00:00:00] [AutoModpack update helper] Update helper 5.0.0 starting; parent game process 42",
 				"[2026-01-01 00:00:01] [AutoModpack update helper] Update helper run ended after 1.0s", "RESULT: OK");
 
 		try (Capture capture = Capture.attach()) {
@@ -92,7 +99,8 @@ class HelperRunMirrorTest {
 	}
 
 	private static void write(Path file, String... lines) throws Exception {
-		Files.writeString(file, String.join(System.lineSeparator(), lines) + System.lineSeparator(), StandardCharsets.UTF_8);
+		Files.writeString(
+				file, String.join(System.lineSeparator(), lines) + System.lineSeparator(), StandardCharsets.UTF_8);
 	}
 
 	private static int markerCount(Path helperLog) throws Exception {

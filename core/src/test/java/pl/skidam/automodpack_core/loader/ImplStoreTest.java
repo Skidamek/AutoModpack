@@ -47,7 +47,9 @@ class ImplStoreTest {
 
 		Path fabricJar = ImplStore.select(outer.jar(), "fabric", "26.2", cacheDir);
 		assertArrayEquals(outer.expected().get("26.2-fabric"), Files.readAllBytes(fabricJar));
-		assertEquals(List.of(fabricJar.getFileName().toString()), listJars(cacheDir), "unrelated impl must not be extracted");
+		assertEquals(
+				List.of(fabricJar.getFileName().toString()), listJars(cacheDir),
+				"unrelated impl must not be extracted");
 
 		var mtimeBefore = Files.getLastModifiedTime(fabricJar);
 		assertEqualsPath(fabricJar, ImplStore.select(outer.jar(), "fabric", "26.2", cacheDir));
@@ -66,9 +68,13 @@ class ImplStoreTest {
 		Path implJar = ImplStore.select(outer.jar(), "fabric", "26.2", cacheDir);
 
 		assertArrayEquals(outer.expected().get("26.2-fabric"), Files.readAllBytes(implJar));
-		assertFalse(Files.exists(cacheDir.resolve("stamp.json.lock")), "the stamp read must not create a lock inside the cache");
+		assertFalse(
+				Files.exists(cacheDir.resolve("stamp.json.lock")),
+				"the stamp read must not create a lock inside the cache");
 		try (var files = Files.list(cacheDir)) {
-			assertFalse(files.anyMatch(path -> path.getFileName().toString().endsWith(".lock")), "a lock inside the cache tree blocks the Windows rename");
+			assertFalse(
+					files.anyMatch(path -> path.getFileName().toString().endsWith(".lock")),
+					"a lock inside the cache tree blocks the Windows rename");
 		}
 	}
 
@@ -111,7 +117,9 @@ class ImplStoreTest {
 
 		assertEqualsPath(first, second);
 		assertArrayEquals(outer.expected().get("26.2-fabric"), Files.readAllBytes(second));
-		assertTrue(Files.getLastModifiedTime(second).equals(mtimeBefore), "the published jar is complete and must not be rebuilt");
+		assertTrue(
+				Files.getLastModifiedTime(second).equals(mtimeBefore),
+				"the published jar is complete and must not be rebuilt");
 		assertTrue(Files.exists(cacheDir.resolve("stamp.json")), "the lost stamp must be republished");
 	}
 
@@ -159,15 +167,18 @@ class ImplStoreTest {
 		byte[] fabricOnly = repeatBytes((byte) 0x22, 2048);
 		byte[] neoforgeOnly = repeatBytes((byte) 0x33, 3072);
 		Map<String, Map<String, byte[]>> targets = new TreeMap<>();
-		targets.put("26.2-fabric", new TreeMap<>(Map.of(
-				"META-INF/MANIFEST.MF", manifest,
-				"fabric/Empty.txt", new byte[0],
-				"fabric/FabricOnly.class", fabricOnly,
-				"shared/Common.class", common)));
-		targets.put("26.3-neoforge", new TreeMap<>(Map.of(
-				"META-INF/MANIFEST.MF", manifest,
-				"neoforge/NeoOnly.class", neoforgeOnly,
-				"shared/Common.class", common)));
+		targets.put(
+				"26.2-fabric",
+				new TreeMap<>(
+						Map.of(
+								"META-INF/MANIFEST.MF", manifest, "fabric/Empty.txt", new byte[0],
+								"fabric/FabricOnly.class", fabricOnly, "shared/Common.class", common)));
+		targets.put(
+				"26.3-neoforge",
+				new TreeMap<>(
+						Map.of(
+								"META-INF/MANIFEST.MF", manifest, "neoforge/NeoOnly.class", neoforgeOnly,
+								"shared/Common.class", common)));
 		return targets;
 	}
 
@@ -184,14 +195,18 @@ class ImplStoreTest {
 	private static List<String> listJars(Path cacheDir) throws IOException {
 		if (!Files.isDirectory(cacheDir)) return List.of();
 		try (var files = Files.list(cacheDir)) {
-			return files.map(path -> path.getFileName().toString()).filter(name -> name.endsWith(".jar")).sorted().toList();
+			return files.map(path -> path.getFileName().toString())
+					.filter(name -> name.endsWith(".jar"))
+					.sorted()
+					.toList();
 		}
 	}
 
 	/** Rewrites one entry of a test outer jar, keeping every other entry byte-identical. */
 	private static void replaceEntry(Path jar, String name, byte[] content) throws IOException {
 		Path rewritten = jar.resolveSibling(jar.getFileName() + ".rewritten");
-		try (ZipFile source = new ZipFile(jar.toFile()); ZipOutputStream target = new ZipOutputStream(Files.newOutputStream(rewritten))) {
+		try (ZipFile source = new ZipFile(jar.toFile());
+				ZipOutputStream target = new ZipOutputStream(Files.newOutputStream(rewritten))) {
 			for (ZipEntry entry : Collections.list(source.entries())) {
 				if (entry.isDirectory()) continue;
 				target.putNextEntry(new ZipEntry(entry.getName()));
@@ -204,9 +219,15 @@ class ImplStoreTest {
 
 	private record Outer(Path jar, Map<String, byte[]> expected, byte[] solid) {}
 
-	private static Outer writeOuterJar(Path jar, Map<String, Map<String, byte[]>> targets, boolean corruptBlob) throws IOException {
+	private static Outer writeOuterJar(Path jar, Map<String, Map<String, byte[]>> targets, boolean corruptBlob)
+			throws IOException {
 		List<String> ids = targets.keySet().stream().sorted().toList();
-		List<String> paths = targets.values().stream().flatMap(entries -> entries.keySet().stream()).distinct().sorted().toList();
+		List<String> paths = targets.values()
+				.stream()
+				.flatMap(entries -> entries.keySet().stream())
+				.distinct()
+				.sorted()
+				.toList();
 		Map<String, Integer> pathIndexes = new HashMap<>();
 		for (int index = 0; index < paths.size(); index++) pathIndexes.put(paths.get(index), index);
 
@@ -258,7 +279,12 @@ class ImplStoreTest {
 		return new Outer(jar, expected, solid);
 	}
 
-	private static String manifestJson(byte[] solid, List<byte[]> blobs, List<String> paths, List<String> ids, Map<String, List<int[]>> refsById,
+	private static String manifestJson(
+			byte[] solid,
+			List<byte[]> blobs,
+			List<String> paths,
+			List<String> ids,
+			Map<String, List<int[]>> refsById,
 			Map<String, byte[]> expected) {
 		StringBuilder json = new StringBuilder();
 		json.append("{\"format\":2,\"digest\":\"").append(sha1(solid)).append("\",\"blobs\":[");
@@ -276,7 +302,14 @@ class ImplStoreTest {
 			String id = ids.get(idIndex);
 			if (idIndex > 0) json.append(',');
 			byte[] jar = expected.get(id);
-			json.append("{\"id\":\"").append(id).append("\",\"covers\":[\"~").append(id, 0, id.indexOf('-')).append("\"],\"sha1\":\"").append(sha1(jar)).append("\",\"length\":").append(jar.length)
+			json.append("{\"id\":\"")
+					.append(id)
+					.append("\",\"covers\":[\"~")
+					.append(id, 0, id.indexOf('-'))
+					.append("\"],\"sha1\":\"")
+					.append(sha1(jar))
+					.append("\",\"length\":")
+					.append(jar.length)
 					.append(",\"entries\":[");
 			List<int[]> refs = refsById.get(id);
 			for (int refIndex = 0; refIndex < refs.size(); refIndex++) {
@@ -295,8 +328,15 @@ class ImplStoreTest {
 			if (index > 0) json.append(',');
 			String id = ids.get(index);
 			byte[] jar = expected.get(id);
-			json.append("{\"id\":\"").append(id).append("\",\"covers\":[\"~").append(id, 0, id.indexOf('-')).append("\"],\"sha1\":\"").append(sha1(jar)).append("\",\"length\":")
-					.append(jar.length).append('}');
+			json.append("{\"id\":\"")
+					.append(id)
+					.append("\",\"covers\":[\"~")
+					.append(id, 0, id.indexOf('-'))
+					.append("\"],\"sha1\":\"")
+					.append(sha1(jar))
+					.append("\",\"length\":")
+					.append(jar.length)
+					.append('}');
 		}
 		return json.append("]}").toString();
 	}

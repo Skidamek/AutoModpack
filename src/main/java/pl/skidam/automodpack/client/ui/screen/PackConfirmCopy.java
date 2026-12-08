@@ -23,7 +23,8 @@ final class PackConfirmCopy {
 		if (unreachable == null || unreachable.isEmpty()) return "";
 		boolean modrinth = unreachable.contains(DownloadSource.Provider.MODRINTH);
 		boolean curseforge = unreachable.contains(DownloadSource.Provider.CURSEFORGE);
-		if (modrinth && curseforge) return VersionedText.str("automodpack.confirm.unreachablePlatforms", "Modrinth and CurseForge");
+		if (modrinth && curseforge)
+			return VersionedText.str("automodpack.confirm.unreachablePlatforms", "Modrinth and CurseForge");
 		if (modrinth) return VersionedText.str("automodpack.confirm.unreachablePlatforms", "Modrinth");
 		if (curseforge) return VersionedText.str("automodpack.confirm.unreachablePlatforms", "CurseForge");
 		return "";
@@ -53,24 +54,33 @@ final class PackConfirmCopy {
 		GroupManifest manifest = target.manifest();
 		long choosable = manifest.groups().values().stream().filter(g -> g.selection().choosable()).count();
 		if (choosable == 0) return "";
-		long selectedOptional = target.selection().selectedGroups().stream()
-				.filter(id -> manifest.groups().containsKey(id) && manifest.groups().get(id).selection().choosable()).count();
+		long selectedOptional = target.selection()
+				.selectedGroups()
+				.stream()
+				.filter(id -> manifest.groups().containsKey(id) && manifest.groups().get(id).selection().choosable())
+				.count();
 		return VersionedText.str("automodpack.firstConnect.groupsSummary", selectedOptional, choosable);
 	}
 
 	static String requestedUnavailableGroups(SelectedModpackTarget target) {
 		if (target.selection().requestedUnavailableGroups().isEmpty()) return "";
-		return VersionedText.str("automodpack.firstConnect.requestedUnavailable", groupNames(target.manifest(), target.selection().requestedUnavailableGroups()));
+		return VersionedText.str(
+				"automodpack.firstConnect.requestedUnavailable",
+				groupNames(target.manifest(), target.selection().requestedUnavailableGroups()));
 	}
 
 	static String staleRequestedGroups(SelectedModpackTarget target) {
 		if (target.selection().staleGroups().isEmpty()) return "";
-		return VersionedText.str("automodpack.firstConnect.unavailableOldChoices", groupNames(target.manifest(), target.selection().staleGroups()));
+		return VersionedText.str(
+				"automodpack.firstConnect.unavailableOldChoices",
+				groupNames(target.manifest(), target.selection().staleGroups()));
 	}
 
 	static String existingMods(boolean keep, int count) {
 		if (count <= 0) return "";
-		return VersionedText.str(keep ? "automodpack.firstConnect.existingModsKeep" : "automodpack.firstConnect.existingModsArchive", count);
+		return VersionedText.str(
+				keep ? "automodpack.firstConnect.existingModsKeep" : "automodpack.firstConnect.existingModsArchive",
+				count);
 	}
 
 	private static final int MAX_INLINE_GROUPS = 3;

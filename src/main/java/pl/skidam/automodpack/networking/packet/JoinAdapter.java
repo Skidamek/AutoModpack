@@ -30,9 +30,15 @@ public final class JoinAdapter {
 
 	private JoinAdapter() {}
 
-	static CompletableFuture<LoginUpdateResponse> reconcile(ClientHandshakePacketListenerImpl handler, ConnectionJsons.ConnectionInfo connectionInfo,
-			Secrets.Secret secret, ClientStorage storage, boolean requireModpack, Supplier<Boolean> versionSync) {
-		return new JoinSession(storage, LoaderServices.modpackLoader(), new McPrompts(handler)).reconcile(connectionInfo, secret, requireModpack, versionSync)
+	static CompletableFuture<LoginUpdateResponse> reconcile(
+			ClientHandshakePacketListenerImpl handler,
+			ConnectionJsons.ConnectionInfo connectionInfo,
+			Secrets.Secret secret,
+			ClientStorage storage,
+			boolean requireModpack,
+			Supplier<Boolean> versionSync) {
+		return new JoinSession(storage, LoaderServices.modpackLoader(), new McPrompts(handler))
+				.reconcile(connectionInfo, secret, requireModpack, versionSync)
 				.thenApply(LoginUpdateResponse::fromOutcome);
 	}
 
@@ -43,7 +49,8 @@ public final class JoinAdapter {
 		ModpackUpdater.executor().execute(() -> {
 			try {
 				ClientStorage storage = ClientStorage.open(GameDirectory.current());
-				new JoinSession(storage, LoaderServices.modpackLoader(), new McPrompts(handler)).selfCheck(attempt.origin(), attempt.expectedFingerprint())
+				new JoinSession(storage, LoaderServices.modpackLoader(), new McPrompts(handler))
+						.selfCheck(attempt.origin(), attempt.expectedFingerprint())
 						.whenComplete((outcome, error) -> {
 							if (error != null) LOGGER.warn("AutoModpack self-check failed", error);
 							else LOGGER.info("AutoModpack self-check finished: {}", outcome);
@@ -56,7 +63,11 @@ public final class JoinAdapter {
 
 	private record McPrompts(ClientHandshakePacketListenerImpl handler) implements JoinPrompts {
 		@Override
-		public void repairSelection(GenerationJsons.HeadDocumentFields fields, SelectionIntent savedSelection, Consumer<SelectionIntent> selectionAction, Runnable cancelAction) {
+		public void repairSelection(
+				GenerationJsons.HeadDocumentFields fields,
+				SelectionIntent savedSelection,
+				Consumer<SelectionIntent> selectionAction,
+				Runnable cancelAction) {
 			ScreenImpl.repairSelection(fields, savedSelection, selectionAction, cancelAction);
 		}
 

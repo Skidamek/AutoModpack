@@ -26,7 +26,8 @@ public final class RateFuse {
 	private final AtomicInteger subFloorWindows = new AtomicInteger();
 	private final AtomicBoolean tripped = new AtomicBoolean();
 
-	public RateFuse(long floorBytesPerSecond, long windowNanos, int corroboratingWindows, LongSupplier nanoClock, Runnable trip) {
+	public RateFuse(long floorBytesPerSecond, long windowNanos, int corroboratingWindows, LongSupplier nanoClock,
+			Runnable trip) {
 		this.floorBytesPerSecond = floorBytesPerSecond;
 		this.windowNanos = windowNanos;
 		this.corroboratingWindows = corroboratingWindows;

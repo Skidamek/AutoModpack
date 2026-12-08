@@ -21,7 +21,8 @@ class PluralCategoryTest {
 		assertCategory("pl", 1, PluralCategory.ONE);
 		assertCategory("pl", 2, PluralCategory.FEW);
 		assertCategory("pl", 4, PluralCategory.FEW);
-		for (int count : List.of(5, 11, 12, 13, 14, 21, 112, 23423412, 23423413, 23423414)) assertCategory("pl", count, PluralCategory.MANY);
+		for (int count : List.of(5, 11, 12, 13, 14, 21, 112, 23423412, 23423413, 23423414))
+			assertCategory("pl", count, PluralCategory.MANY);
 		assertCategory("pl", 22, PluralCategory.FEW);
 		assertCategory("pl", 23423422, PluralCategory.FEW);
 		assertCategory("szl", 3, PluralCategory.FEW);

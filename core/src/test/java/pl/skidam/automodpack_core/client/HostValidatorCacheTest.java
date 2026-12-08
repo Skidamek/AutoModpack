@@ -29,7 +29,9 @@ class HostValidatorCacheTest {
 
 		HostValidatorCache cache = HostValidatorCache.load(storage);
 
-		assertNull(cache.get(new InetSocketAddress("127.0.0.1", 25565), "modpack"), "a non-string value must not reach a reader");
+		assertNull(
+				cache.get(new InetSocketAddress("127.0.0.1", 25565), "modpack"),
+				"a non-string value must not reach a reader");
 		assertFalse(Files.exists(file), "the corrupt cache is moved aside");
 		assertTrue(hasAside(file), "the corrupt cache stays as evidence next to its live path");
 	}
@@ -37,7 +39,10 @@ class HostValidatorCacheTest {
 	private static boolean hasAside(Path file) throws Exception {
 		Path directory = file.getParent();
 		try (var files = Files.list(directory)) {
-			return files.anyMatch(candidate -> candidate.getFileName().toString().startsWith(file.getFileName() + DurableFiles.CORRUPT_ASIDE_MARKER));
+			return files.anyMatch(
+					candidate -> candidate.getFileName()
+							.toString()
+							.startsWith(file.getFileName() + DurableFiles.CORRUPT_ASIDE_MARKER));
 		}
 	}
 }

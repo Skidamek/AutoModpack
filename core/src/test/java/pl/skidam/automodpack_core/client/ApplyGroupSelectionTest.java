@@ -51,9 +51,17 @@ class ApplyGroupSelectionTest {
 		ApplyScenariosFixtures.restoreEnvironment(previousEnvironment);
 	}
 
-	private record GroupSpec(boolean required, Set<String> platforms, Map<String, String> files, Set<String> editable) {}
+	private record GroupSpec(
+			boolean required,
+			Set<String> platforms,
+			Map<String, String> files,
+			Set<String> editable) {}
 
-	private static GroupSpec group(boolean required, Set<String> platforms, Map<String, String> files, String... editable) {
+	private static GroupSpec group(
+			boolean required,
+			Set<String> platforms,
+			Map<String, String> files,
+			String... editable) {
 		return new GroupSpec(required, platforms, files, Set.of(editable));
 	}
 
@@ -61,12 +69,20 @@ class ApplyGroupSelectionTest {
 	void deselectingTheGroupGivesThePlayersFileBack() throws Exception {
 		ClientScenario client = ClientScenario.open(temporaryDirectory);
 		client.write(F, "player");
-		SelectedModpackTarget both = grouped(client.storage, null, Map.of("main", group(true, Set.of(), files(G, "g")), "extra", group(false, Set.of(), files(F, "a"))), 0,
+		SelectedModpackTarget both = grouped(
+				client.storage, null,
+				Map.of("main", group(true, Set.of(), files(G, "g")), "extra", group(false, Set.of(), files(F, "a"))), 0,
 				Set.of("main", "extra"));
 		client.apply(both);
 		assertEquals("a", client.read(F));
 
-		client.apply(grouped(client.storage, both, Map.of("main", group(true, Set.of(), files(G, "g")), "extra", group(false, Set.of(), files(F, "a"))), 1, Set.of("main")));
+		client.apply(
+				grouped(
+						client.storage, both,
+						Map.of(
+								"main", group(true, Set.of(), files(G, "g")), "extra",
+								group(false, Set.of(), files(F, "a"))),
+						1, Set.of("main")));
 
 		assertEquals("player", client.read(F));
 	}
@@ -77,26 +93,46 @@ class ApplyGroupSelectionTest {
 		String lower = "config/respell.toml";
 		String upper = "config/Respell.toml";
 		client.write(lower, "player");
-		SelectedModpackTarget both = grouped(client.storage, null,
-				Map.of("main", group(true, Set.of(), files(G, "g")), "extra", group(false, Set.of(), files(lower, "a"))), 0, Set.of("main", "extra"));
+		SelectedModpackTarget both = grouped(
+				client.storage, null,
+				Map.of(
+						"main", group(true, Set.of(), files(G, "g")), "extra",
+						group(false, Set.of(), files(lower, "a"))),
+				0, Set.of("main", "extra"));
 		client.apply(both);
 		assertEquals("a", client.read(lower));
 
-		client.apply(grouped(client.storage, both, Map.of("main", group(true, Set.of(), files(G, "g")), "extra", group(false, Set.of(), files(upper, "a"))), 1, Set.of("main")));
+		client.apply(
+				grouped(
+						client.storage, both,
+						Map.of(
+								"main", group(true, Set.of(), files(G, "g")), "extra",
+								group(false, Set.of(), files(upper, "a"))),
+						1, Set.of("main")));
 
-		assertEquals("player", client.read(lower), "leaving the group must give the original back whatever the server now calls the path");
+		assertEquals(
+				"player", client.read(lower),
+				"leaving the group must give the original back whatever the server now calls the path");
 	}
 
 	@Test
 	void deselectingTheGroupGivesThePlayersFileBackOverEdits() throws Exception {
 		ClientScenario client = ClientScenario.open(temporaryDirectory);
 		client.write(E, "player");
-		SelectedModpackTarget both = grouped(client.storage, null,
-				Map.of("main", group(true, Set.of(), files(G, "g")), "extra", group(false, Set.of(), files(E, "a"), E)), 0, Set.of("main", "extra"));
+		SelectedModpackTarget both = grouped(
+				client.storage, null,
+				Map.of("main", group(true, Set.of(), files(G, "g")), "extra", group(false, Set.of(), files(E, "a"), E)),
+				0, Set.of("main", "extra"));
 		client.apply(both);
 		client.write(E, "edited");
 
-		client.apply(grouped(client.storage, both, Map.of("main", group(true, Set.of(), files(G, "g")), "extra", group(false, Set.of(), files(E, "a"), E)), 1, Set.of("main")));
+		client.apply(
+				grouped(
+						client.storage, both,
+						Map.of(
+								"main", group(true, Set.of(), files(G, "g")), "extra",
+								group(false, Set.of(), files(E, "a"), E)),
+						1, Set.of("main")));
 
 		assertEquals("player", client.read(E));
 	}
@@ -105,11 +141,18 @@ class ApplyGroupSelectionTest {
 	void aPathTheServerMovesIntoAnUnpickedGroupIsDeletedAndStaysGoneOnRemoval() throws Exception {
 		ClientScenario client = ClientScenario.open(temporaryDirectory);
 		client.write(F, "player");
-		SelectedModpackTarget first = grouped(client.storage, null, Map.of("main", group(true, Set.of(), files(G, "g", F, "a"))), 0, Set.of("main"));
+		SelectedModpackTarget first = grouped(
+				client.storage, null, Map.of("main", group(true, Set.of(), files(G, "g", F, "a"))), 0, Set.of("main"));
 		client.apply(first);
 		assertEquals("a", client.read(F));
 
-		client.apply(grouped(client.storage, first, Map.of("main", group(true, Set.of(), files(G, "g")), "extra", group(false, Set.of(), files(F, "a"))), 1, Set.of("main")));
+		client.apply(
+				grouped(
+						client.storage, first,
+						Map.of(
+								"main", group(true, Set.of(), files(G, "g")), "extra",
+								group(false, Set.of(), files(F, "a"))),
+						1, Set.of("main")));
 		assertNull(client.read(F));
 
 		client.remove();
@@ -120,7 +163,8 @@ class ApplyGroupSelectionTest {
 	void reselectingAGroupAndDeselectingAgainGivesBackTheLatestOriginal() throws Exception {
 		ClientScenario client = ClientScenario.open(temporaryDirectory);
 		client.write(F, "player");
-		Map<String, GroupSpec> groups = Map.of("main", group(true, Set.of(), files(G, "g")), "extra", group(false, Set.of(), files(F, "a")));
+		Map<String, GroupSpec> groups = Map
+				.of("main", group(true, Set.of(), files(G, "g")), "extra", group(false, Set.of(), files(F, "a")));
 		SelectedModpackTarget both = grouped(client.storage, null, groups, 0, Set.of("main", "extra"));
 		client.apply(both);
 		SelectedModpackTarget main = grouped(client.storage, both, groups, 1, Set.of("main"));
@@ -138,27 +182,40 @@ class ApplyGroupSelectionTest {
 	@Test
 	void reselectingAGroupReviewsTheNewSelectionsUnverifiedJars() throws Exception {
 		ClientScenario client = ClientScenario.open(temporaryDirectory);
-		Map<String, GroupSpec> groups = Map.of("main", group(true, Set.of(), files(G, "g")), "extra", group(false, Set.of(), files("mods/extra.jar", "jar")));
+		Map<String, GroupSpec> groups = Map.of(
+				"main", group(true, Set.of(), files(G, "g")), "extra",
+				group(false, Set.of(), files("mods/extra.jar", "jar")));
 		SelectedModpackTarget mainOnly = grouped(client.storage, null, groups, 0, Set.of("main"));
-		try (ModpackApply apply = ModpackApply.open(mainOnly, client.storage, null, null, null, false, TestEnvironment.noopLoader())) {
+		try (ModpackApply apply = ModpackApply
+				.open(mainOnly, client.storage, null, null, null, false, TestEnvironment.noopLoader())) {
 			assertEquals(List.of(), apply.unverifiedSelectedJarPaths());
 			apply.reselectTarget(SelectionIntent.ofEnabled(Set.of("main", "extra")));
 			assertEquals(List.of("mods/extra.jar"), apply.unverifiedSelectedJarPaths());
 		}
 	}
 
-	private static SelectedModpackTarget grouped(ClientStorage storage, SelectedModpackTarget parent, Map<String, GroupSpec> groups, int version, Set<String> requested) throws Exception {
+	private static SelectedModpackTarget grouped(
+			ClientStorage storage,
+			SelectedModpackTarget parent,
+			Map<String, GroupSpec> groups,
+			int version,
+			Set<String> requested) throws Exception {
 		Map<String, ModpackJsons.CompleteModpackContentFields.ModpackGroupFields> groupFields = new LinkedHashMap<>();
 		for (var groupEntry : groups.entrySet()) {
 			Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> groupFiles = new LinkedHashMap<>();
 			for (var entry : groupEntry.getValue().files().entrySet()) {
 				byte[] content = entry.getValue().getBytes(StandardCharsets.UTF_8);
 				ClientObjectStore.storeObject(storage, HashUtils.sha1(content), content);
-				groupFiles.put(entry.getKey(), new ModpackJsons.CompleteModpackContentFields.GroupFileFields(String.valueOf(content.length),
-						groupEntry.getValue().editable().contains(entry.getKey()), HashUtils.sha1(content), "0"));
+				groupFiles.put(
+						entry.getKey(),
+						new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+								String.valueOf(content.length),
+								groupEntry.getValue().editable().contains(entry.getKey()), HashUtils.sha1(content),
+								"0"));
 			}
 			ModpackJsons.CompleteModpackContentFields.ModpackGroupFields fields = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
-			fields.selection = groupEntry.getValue().required() ? GroupSelectionMode.REQUIRED : GroupSelectionMode.OPTIONAL;
+			fields.selection = groupEntry.getValue().required() ? GroupSelectionMode.REQUIRED
+					: GroupSelectionMode.OPTIONAL;
 			fields.compatiblePlatforms = groupEntry.getValue().platforms();
 			fields.files = groupFiles;
 			groupFields.put(groupEntry.getKey(), fields);
@@ -171,9 +228,12 @@ class ApplyGroupSelectionTest {
 		fields.mcVersion = "";
 		fields.groups = groupFields;
 		GroupManifest manifest = GroupManifestValidator.validate(fields);
-		PackDocument document = parent == null ? TestPacks.document(manifest) : TestPacks.document(manifest, parent.document().ownershipLedger(), TestPacks.CREATED.plusSeconds(version));
+		PackDocument document = parent == null ? TestPacks.document(manifest)
+				: TestPacks.document(
+						manifest, parent.document().ownershipLedger(), TestPacks.CREATED.plusSeconds(version));
 		TestPacks.stageGeneration(storage, document);
 		SelectionIntent intent = SelectionIntent.ofEnabled(requested);
-		return SelectedModpackTarget.prepare(document, parent == null ? null : parent.selection().intent(), intent, ClientPlatform.current());
+		return SelectedModpackTarget.prepare(
+				document, parent == null ? null : parent.selection().intent(), intent, ClientPlatform.current());
 	}
 }

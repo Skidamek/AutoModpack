@@ -37,8 +37,13 @@ class FingerprintExtractTest {
 		assertEquals(FINGERPRINT, NetUtils.extractFingerprint("SHA-256: " + colons));
 		assertEquals(FINGERPRINT, NetUtils.extractFingerprint("SHA256 Fingerprint=" + colons));
 		assertEquals(FINGERPRINT, NetUtils.extractFingerprint("fingerprint = " + FINGERPRINT));
-		assertEquals(FINGERPRINT, NetUtils.extractFingerprint("Admin - Today at 18:04\nhey, the server fingerprint is `" + FINGERPRINT + "` paste it when asked :)"));
-		assertEquals(FINGERPRINT, NetUtils.extractFingerprint("my fingerprint is " + grouped(FINGERPRINT, 2, " ") + " ok"));
+		assertEquals(
+				FINGERPRINT,
+				NetUtils.extractFingerprint(
+						"Admin - Today at 18:04\nhey, the server fingerprint is `" + FINGERPRINT
+								+ "` paste it when asked :)"));
+		assertEquals(
+				FINGERPRINT, NetUtils.extractFingerprint("my fingerprint is " + grouped(FINGERPRINT, 2, " ") + " ok"));
 		assertEquals(FINGERPRINT, NetUtils.extractFingerprint("**Fingerprint:** ```\n" + FINGERPRINT + "\n```"));
 		// The same fingerprint said twice is still one answer.
 		assertEquals(FINGERPRINT, NetUtils.extractFingerprint(FINGERPRINT + " (again: " + colons + ")"));
@@ -68,7 +73,10 @@ class FingerprintExtractTest {
 
 	@Test
 	void matchingUsesTheExtractedFingerprint() {
-		assertTrue(NetUtils.matchesFingerprint("Server fingerprint (SHA-256): " + grouped(FINGERPRINT.toUpperCase(Locale.ROOT), 2, ":"), FINGERPRINT));
+		assertTrue(
+				NetUtils.matchesFingerprint(
+						"Server fingerprint (SHA-256): " + grouped(FINGERPRINT.toUpperCase(Locale.ROOT), 2, ":"),
+						FINGERPRINT));
 		assertFalse(NetUtils.matchesFingerprint("Server fingerprint (SHA-256): " + OTHER, FINGERPRINT));
 		assertFalse(NetUtils.matchesFingerprint(FINGERPRINT.substring(0, 63), FINGERPRINT));
 		assertFalse(NetUtils.matchesFingerprint("old: " + OTHER + " new: " + FINGERPRINT, FINGERPRINT));

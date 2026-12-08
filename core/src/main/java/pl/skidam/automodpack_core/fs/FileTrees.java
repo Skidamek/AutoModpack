@@ -93,7 +93,8 @@ public final class FileTrees {
 
 	/** Creates a managed directory and rejects symbolic-link aliases. */
 	public static void createManagedDirectory(Path directory, String description) throws IOException {
-		if (isRedirectingLink(directory)) throw new IOException("Managed " + description + " cannot be a symbolic link: " + directory);
+		if (isRedirectingLink(directory))
+			throw new IOException("Managed " + description + " cannot be a symbolic link: " + directory);
 		OsPaths.requirePublishableDirectory(directory);
 		Files.createDirectories(directory);
 		if (isRedirectingLink(directory) || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS))
@@ -103,7 +104,8 @@ public final class FileTrees {
 	/** Requires a non-symbolic-link directory. */
 	public static void requireDirectory(Path directory, String description) throws IOException {
 		requireNoSymbolicLink(directory, description);
-		if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) throw new IOException(description + " is not a directory: " + directory);
+		if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS))
+			throw new IOException(description + " is not a directory: " + directory);
 	}
 
 	/** True when nothing below {@code directory} is a regular file, so an empty tree and a tree of empty folders both count. */
@@ -149,7 +151,12 @@ public final class FileTrees {
 	 * target to stay confined and free of redirects. Named player-owned directories may redirect; everything below them
 	 * stays strict. This is the canonical rooted resolve for every managed root; do not re-implement it locally.
 	 */
-	public static Path resolveConfined(Path root, String relativePath, String description, RootTrust trust, Collection<Path> trustedRedirects) throws IOException {
+	public static Path resolveConfined(
+			Path root,
+			String relativePath,
+			String description,
+			RootTrust trust,
+			Collection<Path> trustedRedirects) throws IOException {
 		return Confinement.under(root, trust, trustedRedirects).resolve(relativePath, description);
 	}
 
@@ -167,7 +174,12 @@ public final class FileTrees {
 	 * file. Named player-owned directories may redirect; everything below them stays strict. This is the canonical
 	 * confinement check for every managed root; do not re-implement it locally.
 	 */
-	public static void requireNoSymbolicLinkDescendants(Path root, Path target, String description, RootTrust trust, Collection<Path> trustedRedirects) throws IOException {
+	public static void requireNoSymbolicLinkDescendants(
+			Path root,
+			Path target,
+			String description,
+			RootTrust trust,
+			Collection<Path> trustedRedirects) throws IOException {
 		Confinement.under(root, trust, trustedRedirects).require(target, description);
 	}
 
@@ -177,8 +189,7 @@ public final class FileTrees {
 	 * junction or symbolic link.
 	 */
 	public enum RootTrust {
-		MANAGED,
-		PLAYER_CONFIGURED
+		MANAGED, PLAYER_CONFIGURED
 	}
 
 	/**
@@ -200,7 +211,8 @@ public final class FileTrees {
 			Set<Path> redirects = new HashSet<>();
 			for (Path redirect : Objects.requireNonNull(trustedRedirects, "trustedRedirects")) {
 				Path normalized = Objects.requireNonNull(redirect, "trusted redirect").toAbsolutePath().normalize();
-				if (!normalized.startsWith(this.root)) throw new IllegalArgumentException("Trusted redirect escapes its root: " + normalized);
+				if (!normalized.startsWith(this.root))
+					throw new IllegalArgumentException("Trusted redirect escapes its root: " + normalized);
 				redirects.add(normalized);
 			}
 			this.trustedRedirects = Set.copyOf(redirects);
@@ -243,7 +255,8 @@ public final class FileTrees {
 				provenDirectories = null;
 				return;
 			}
-			if (provenDirectories != null) provenDirectories.removeIf(proven -> proven.startsWith(directory) || directory.startsWith(proven));
+			if (provenDirectories != null)
+				provenDirectories.removeIf(proven -> proven.startsWith(directory) || directory.startsWith(proven));
 		}
 
 		private boolean mayRedirect(Path path) {
@@ -254,12 +267,14 @@ public final class FileTrees {
 		private void requireProven(Path resolved, Path reported, String description) throws IOException {
 			if (!resolved.startsWith(root)) throw new IOException(description + " escapes its root: " + reported);
 			if (!rootProven) {
-				if (!mayRedirect(root) && isRedirectingLink(root)) throw new IOException(description + " root is a symbolic link: " + root);
+				if (!mayRedirect(root) && isRedirectingLink(root))
+					throw new IOException(description + " root is a symbolic link: " + root);
 				rootProven = true;
 			}
 			if (resolved.equals(root)) return;
 			proveDirectory(resolved.getParent(), description);
-			if (isRedirectingLink(resolved) && !mayRedirect(resolved)) throw new IOException(description + " contains a symbolic link: " + resolved);
+			if (isRedirectingLink(resolved) && !mayRedirect(resolved))
+				throw new IOException(description + " contains a symbolic link: " + resolved);
 		}
 
 		/**
@@ -275,7 +290,8 @@ public final class FileTrees {
 			}
 			for (int index = chain.size() - 1; index >= 0; index--) {
 				Path current = chain.get(index);
-				if (isRedirectingLink(current) && !mayRedirect(current)) throw new IOException(description + " contains a symbolic link: " + current);
+				if (isRedirectingLink(current) && !mayRedirect(current))
+					throw new IOException(description + " contains a symbolic link: " + current);
 				if (provenDirectories == null) provenDirectories = new HashSet<>();
 				provenDirectories.add(current);
 			}
@@ -283,7 +299,11 @@ public final class FileTrees {
 	}
 
 	/** Reports whether every component from {@code root} to {@code target} stays real, where named player-owned files may redirect. */
-	public static boolean hasNoSymbolicLinkDescendants(Path root, Path target, RootTrust trust, Collection<Path> trustedRedirects) {
+	public static boolean hasNoSymbolicLinkDescendants(
+			Path root,
+			Path target,
+			RootTrust trust,
+			Collection<Path> trustedRedirects) {
 		try {
 			requireNoSymbolicLinkDescendants(root, target, "Path", trust, trustedRedirects);
 			return true;
@@ -335,8 +355,10 @@ public final class FileTrees {
 	public static void pruneEmptyAncestors(Path removedPath, Path retainedRoot) throws IOException {
 		Path root = retainedRoot.toAbsolutePath().normalize();
 		Path removed = removedPath.toAbsolutePath().normalize();
-		if (!removed.startsWith(root) || removed.equals(root)) throw new IOException("Removed path must be beneath the retained root");
-		for (Path directory = removed.getParent(); directory != null && !directory.equals(root); directory = directory.getParent()) {
+		if (!removed.startsWith(root) || removed.equals(root))
+			throw new IOException("Removed path must be beneath the retained root");
+		for (Path directory = removed.getParent(); directory != null
+				&& !directory.equals(root); directory = directory.getParent()) {
 			if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) continue;
 			if (isRedirectingLink(directory) || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS))
 				throw new IOException("Empty-directory cleanup found a non-directory ancestor: " + directory);

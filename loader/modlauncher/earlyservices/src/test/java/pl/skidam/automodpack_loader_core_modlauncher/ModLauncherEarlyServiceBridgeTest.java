@@ -60,13 +60,16 @@ class ModLauncherEarlyServiceBridgeTest {
 		ModLauncherEarlyServiceBridge.addTransformationService(Path.of("mixin-booster.jar"), booster);
 
 		ModLauncherEarlyServiceBridge.onLoad(null, Set.of(FORWARDER, "fml"));
-		assertTrue(booster.otherServices.containsAll(Set.of(FORWARDER, "fml", "connector_loader", "mixin-booster")), booster.otherServices::toString);
+		assertTrue(
+				booster.otherServices.containsAll(Set.of(FORWARDER, "fml", "connector_loader", "mixin-booster")),
+				booster.otherServices::toString);
 		assertTrue(booster.stoodDown, "booster defers to the in-place Connector it can now see");
 		assertFalse(connector.stoodDown);
 
 		OptionParser parser = new OptionParser();
 		parser.allowsUnrecognizedOptions();
-		ModLauncherEarlyServiceBridge.arguments((option, description) -> parser.accepts(FORWARDER + "." + option, description));
+		ModLauncherEarlyServiceBridge
+				.arguments((option, description) -> parser.accepts(FORWARDER + "." + option, description));
 		OptionSet given = parser.parse("--" + FORWARDER + ".connector_loader.config", "connector.mixins.json");
 		ModLauncherEarlyServiceBridge.argumentValues(new ITransformationService.OptionResult() {
 			@Override
@@ -76,7 +79,9 @@ class ModLauncherEarlyServiceBridgeTest {
 
 			@Override
 			public <V> List<V> values(OptionSpec<V> option) {
-				assertTrue(option.options().stream().allMatch(name -> name.startsWith(FORWARDER + ".")), "ModLauncher refuses options outside the forwarder's prefix");
+				assertTrue(
+						option.options().stream().allMatch(name -> name.startsWith(FORWARDER + ".")),
+						"ModLauncher refuses options outside the forwarder's prefix");
 				return given.valuesOf(option);
 			}
 		});
@@ -90,12 +95,14 @@ class ModLauncherEarlyServiceBridgeTest {
 	 */
 	@Test
 	void anIncompatibleEnvironmentFromOnLoadFailsTheLaunchNamingTheService() {
-		Service incompatible = new Service("incompatible", null, new IncompatibleEnvironmentException("not this loader"));
+		Service incompatible = new Service(
+				"incompatible", null, new IncompatibleEnvironmentException("not this loader"));
 		Service healthy = new Service("healthy", null);
 		ModLauncherEarlyServiceBridge.addTransformationService(Path.of("incompatible.jar"), incompatible);
 		ModLauncherEarlyServiceBridge.addTransformationService(Path.of("healthy.jar"), healthy);
 
-		IllegalStateException failure = assertThrows(IllegalStateException.class, () -> ModLauncherEarlyServiceBridge.onLoad(null, Set.of(FORWARDER)));
+		IllegalStateException failure = assertThrows(
+				IllegalStateException.class, () -> ModLauncherEarlyServiceBridge.onLoad(null, Set.of(FORWARDER)));
 		assertEquals("Invalid Services found incompatible", failure.getMessage());
 		assertEquals(List.of("onLoad"), incompatible.calls);
 		assertEquals(List.of("onLoad"), healthy.calls);
@@ -105,9 +112,14 @@ class ModLauncherEarlyServiceBridgeTest {
 	@Test
 	void anyOtherFailureFromAStageFailsTheLaunchUnchanged() {
 		IllegalStateException broken = new IllegalStateException("broken bootstrap");
-		ModLauncherEarlyServiceBridge.addTransformationService(Path.of("broken.jar"), new Service("broken", null, broken));
+		ModLauncherEarlyServiceBridge
+				.addTransformationService(Path.of("broken.jar"), new Service("broken", null, broken));
 
-		assertSame(broken, assertThrows(IllegalStateException.class, () -> ModLauncherEarlyServiceBridge.onLoad(null, Set.of(FORWARDER))));
+		assertSame(
+				broken,
+				assertThrows(
+						IllegalStateException.class,
+						() -> ModLauncherEarlyServiceBridge.onLoad(null, Set.of(FORWARDER))));
 	}
 
 	@Test
@@ -117,7 +129,8 @@ class ModLauncherEarlyServiceBridgeTest {
 		}, null, "test");
 
 		List<String> ran = new ArrayList<>();
-		ModLauncherEarlyServiceBridge.runLocators(jar, CANDIDATE, "candidate locator", profile(Set.of(CANDIDATE), Set.of(CANDIDATE)),
+		ModLauncherEarlyServiceBridge.runLocators(
+				jar, CANDIDATE, "candidate locator", profile(Set.of(CANDIDATE), Set.of(CANDIDATE)),
 				(locator, impl, source) -> ran.add(impl));
 
 		assertEquals(List.of(LocatorOne.class.getName(), LocatorTwo.class.getName()), ran);
@@ -129,8 +142,10 @@ class ModLauncherEarlyServiceBridgeTest {
 		ModLauncherEarlyServiceBridge.register(jar, new ClassLoader(getClass().getClassLoader()) {
 		}, null, "test");
 
-		IllegalStateException failure = assertThrows(IllegalStateException.class,
-				() -> ModLauncherEarlyServiceBridge.runLocators(jar, CANDIDATE, "candidate locator", profile(Set.of(CANDIDATE), Set.of(CANDIDATE)),
+		IllegalStateException failure = assertThrows(
+				IllegalStateException.class,
+				() -> ModLauncherEarlyServiceBridge.runLocators(
+						jar, CANDIDATE, "candidate locator", profile(Set.of(CANDIDATE), Set.of(CANDIDATE)),
 						(locator, impl, source) -> {}));
 
 		assertTrue(failure.getMessage().contains(jar.getFileName().toString()), failure.getMessage());
@@ -141,16 +156,19 @@ class ModLauncherEarlyServiceBridgeTest {
 	void runLocatorsRefusesAJarWithoutARegisteredClassLoader() throws IOException {
 		Path jar = jar(Map.of(CANDIDATE, LocatorOne.class.getName() + "\n"));
 
-		IllegalStateException failure = assertThrows(IllegalStateException.class,
-				() -> ModLauncherEarlyServiceBridge.runLocators(jar, CANDIDATE, "candidate locator", profile(Set.of(CANDIDATE), Set.of(CANDIDATE)),
+		IllegalStateException failure = assertThrows(
+				IllegalStateException.class,
+				() -> ModLauncherEarlyServiceBridge.runLocators(
+						jar, CANDIDATE, "candidate locator", profile(Set.of(CANDIDATE), Set.of(CANDIDATE)),
 						(locator, impl, source) -> {}));
 
 		assertTrue(failure.getMessage().contains(jar.toString()), failure.getMessage());
 	}
 
 	private static EarlyServiceProfile profile(Set<String> handled, Set<String> handleable) {
-		return new EarlyServiceProfile("META-INF/services/test.Transformation", handled, List.of(CANDIDATE), handleable, "Test Early Services", null, facts -> true,
-				jar -> false);
+		return new EarlyServiceProfile(
+				"META-INF/services/test.Transformation", handled, List.of(CANDIDATE), handleable, "Test Early Services",
+				null, facts -> true, jar -> false);
 	}
 
 	private Path jar(Map<String, String> serviceFiles) throws IOException {

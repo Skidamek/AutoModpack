@@ -73,15 +73,25 @@ public final class DropdownWidget extends VersionedControl {
 		if (options.isEmpty()) return;
 		List<RowListWidget.Row> rows = new ArrayList<>(options.size());
 		for (int index = 0; index < options.size(); index++)
-			rows.add(new RowListWidget.Row(List.of(VersionedText.literal(VersionedScreen.truncateToWidth(font, options.get(index).getString(), Math.max(1, getWidth() - 12)))
-					.withStyle(index == selected ? ChatFormatting.YELLOW : ChatFormatting.WHITE))));
+			rows.add(
+					new RowListWidget.Row(
+							List.of(
+									VersionedText
+											.literal(
+													VersionedScreen.truncateToWidth(
+															font, options.get(index).getString(),
+															Math.max(1, getWidth() - 12)))
+											.withStyle(
+													index == selected ? ChatFormatting.YELLOW
+															: ChatFormatting.WHITE))));
 		int top = VersionedScreen.widgetY(this) + getHeight() + MENU_GAP;
 		// The caller's limit is the taste - which rail to stop above; the screen edge is the hard bound the widget
 		// enforces itself, keeping the panel sprite's soft margin on-screen. One row is the floor either way.
 		int bottom = Math.min(bottomLimit, minecraft.getWindow().getGuiScaledHeight() - SPRITE_MARGIN);
 		int visibleRows = Math.max(1, Math.min(options.size(), (bottom - top) / MENU_ROW_HEIGHT));
-		menu = new RowListWidget(minecraft, getWidth(), minecraft.getWindow().getGuiScaledHeight(), getWidth(), VersionedScreen.widgetX(this), top, top + visibleRows * MENU_ROW_HEIGHT,
-				MENU_ROW_HEIGHT, rows,
+		menu = new RowListWidget(
+				minecraft, getWidth(), minecraft.getWindow().getGuiScaledHeight(), getWidth(),
+				VersionedScreen.widgetX(this), top, top + visibleRows * MENU_ROW_HEIGHT, MENU_ROW_HEIGHT, rows,
 				index -> {
 					closeMenu();
 					onPick.accept(index);
@@ -123,7 +133,9 @@ public final class DropdownWidget extends VersionedControl {
 
 	/** The same vanilla 26.1 tooltip panel the tooltips use, drawn around the menu rows. */
 	private void drawPanel(VersionedMatrices matrices) {
-		VersionedPanels.drawTooltipPanel(matrices, VersionedScreen.widgetX(this) - SPRITE_MARGIN, panelTop - SPRITE_MARGIN, getWidth() + 2 * SPRITE_MARGIN, (panelBottom - panelTop) + 2 * SPRITE_MARGIN);
+		VersionedPanels.drawTooltipPanel(
+				matrices, VersionedScreen.widgetX(this) - SPRITE_MARGIN, panelTop - SPRITE_MARGIN,
+				getWidth() + 2 * SPRITE_MARGIN, (panelBottom - panelTop) + 2 * SPRITE_MARGIN);
 	}
 
 	@Override

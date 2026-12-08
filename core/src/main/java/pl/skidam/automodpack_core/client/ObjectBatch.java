@@ -109,7 +109,10 @@ final class ObjectBatch {
 		return new ObjectBatch(layout, stagingDirectory, (step, path) -> {}, true, null);
 	}
 
-	static ObjectBatch asynchronous(DataRootResolver.Layout layout, Path stagingDirectory, DataRootResolver.Location owner) {
+	static ObjectBatch asynchronous(
+			DataRootResolver.Layout layout,
+			Path stagingDirectory,
+			DataRootResolver.Location owner) {
 		return new ObjectBatch(layout, stagingDirectory, (step, path) -> {}, true, owner);
 	}
 
@@ -125,7 +128,8 @@ final class ObjectBatch {
 		this(layout, stagingDirectory, probe, asynchronous, null);
 	}
 
-	ObjectBatch(DataRootResolver.Layout layout, Path stagingDirectory, Probe probe, boolean asynchronous, DataRootResolver.Location owner) {
+	ObjectBatch(DataRootResolver.Layout layout, Path stagingDirectory, Probe probe, boolean asynchronous,
+			DataRootResolver.Location owner) {
 		this.dataLayout = Objects.requireNonNull(layout, "layout");
 		this.stagingDirectory = Objects.requireNonNull(stagingDirectory, "stagingDirectory");
 		this.probe = Objects.requireNonNull(probe, "probe");
@@ -168,7 +172,8 @@ final class ObjectBatch {
 		synchronized (overlapProbe) {
 			if (overlapForces == null) {
 				overlapForces = ForceProfile.isNotRotationalStore(dataLayout.stagingDirectory());
-				if (!overlapForces) LOGGER.info("This store is not proven solid-state; held objects are forced at join");
+				if (!overlapForces)
+					LOGGER.info("This store is not proven solid-state; held objects are forced at join");
 			}
 			return overlapForces;
 		}
@@ -251,7 +256,8 @@ final class ObjectBatch {
 			for (Path heldFile : PartialResume.heldFiles(directory)) {
 				if (holds(heldFile)) continue;
 				try {
-					VerifiedFileTransfer.requireHashed(heldFile, task.fileSize, task.sha1, HashUtils.hashFile(heldFile));
+					VerifiedFileTransfer
+							.requireHashed(heldFile, task.fileSize, task.sha1, HashUtils.hashFile(heldFile));
 					hold(new Held(task.sha1, task.fileSize, heldFile, task));
 					return true;
 				} catch (VerifiedFileTransfer.VerificationMismatchException torn) {
@@ -402,7 +408,8 @@ final class ObjectBatch {
 		if (failure == null) return false;
 		if (failure instanceof ImmutableFiles.ForceFailedException) return true;
 		// A close barrier error can be suppressed behind a preceding protection failure.
-		for (Throwable suppressed : failure.getSuppressed()) if (suppressed instanceof ImmutableFiles.ForceFailedException) return true;
+		for (Throwable suppressed : failure.getSuppressed())
+			if (suppressed instanceof ImmutableFiles.ForceFailedException) return true;
 		return false;
 	}
 
@@ -433,10 +440,11 @@ final class ObjectBatch {
 			try {
 				probe.reached(Step.BEFORE_PUBLISH, object.file);
 				Path parent = VerifiedFileTransfer
-						.publish(VerifiedFileTransfer.Request
-								.of(object.file, dataLayout.objectFile(object.sha1), object.size, object.sha1, VerifiedFileTransfer.How.MOVE,
-										VerifiedFileTransfer.Collision.ALWAYS_REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE)
-								.deferred().sealedSource())
+						.publish(
+								VerifiedFileTransfer.Request.of(
+										object.file, dataLayout.objectFile(object.sha1), object.size, object.sha1,
+										VerifiedFileTransfer.How.MOVE, VerifiedFileTransfer.Collision.ALWAYS_REPLACE,
+										VerifiedFileTransfer.Protection.IMMUTABLE).deferred().sealedSource())
 						.directory();
 				probe.reached(Step.PUBLISHED, dataLayout.objectFile(object.sha1));
 				byDirectory.computeIfAbsent(parent, ignored -> new ArrayList<>()).add(object);
@@ -465,7 +473,9 @@ final class ObjectBatch {
 						cache.overwriteCache(dataLayout.objectFile(object.sha1), object.sha1);
 						probe.reached(Step.RECORDED, dataLayout.objectFile(object.sha1));
 					} catch (IOException e) {
-						LOGGER.warn("Could not record cached hash for published CAS object {}; it will be rehashed on next read", object.sha1, e);
+						LOGGER.warn(
+								"Could not record cached hash for published CAS object {}; it will be rehashed on next read",
+								object.sha1, e);
 					}
 				}
 			}
@@ -528,7 +538,9 @@ final class ObjectBatch {
 		}
 		if (!Files.exists(object.file, LinkOption.NOFOLLOW_LINKS)) {
 			// The staged bytes were removed under the run: no storage condition failed and the next acquisition can fetch them again.
-			LOGGER.warn("The staged copy of {} was removed before it could be published; it is downloaded again", object.task.name);
+			LOGGER.warn(
+					"The staged copy of {} was removed before it could be published; it is downloaded again",
+					object.task.name);
 			object.task.lastFailureCategory = DownloadManager.FailureCategory.UNKNOWN;
 		} else {
 			LOGGER.warn("Failed to persist verified CAS object {}", object.task.name, cause);

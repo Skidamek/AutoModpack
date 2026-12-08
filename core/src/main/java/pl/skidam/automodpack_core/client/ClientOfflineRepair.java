@@ -35,7 +35,9 @@ public final class ClientOfflineRepair {
 	ClientOfflineRepair(ClientStorage storage, ModpackLoaderService loader, Path protectedModPath) {
 		this.storage = Objects.requireNonNull(storage, "client storage");
 		this.loader = Objects.requireNonNull(loader, "modpack loader");
-		this.protectedModPath = Objects.requireNonNull(protectedModPath, "loaded AutoModpack path").toAbsolutePath().normalize();
+		this.protectedModPath = Objects.requireNonNull(protectedModPath, "loaded AutoModpack path")
+				.toAbsolutePath()
+				.normalize();
 		this.repair = new OfflineRepair(storage);
 	}
 
@@ -47,19 +49,24 @@ public final class ClientOfflineRepair {
 		return repair.apply(prepared);
 	}
 
-	public OfflineRepair.Receipt apply(OfflineRepair.Prepared prepared, Set<String> editableResetPaths, Set<String> unownedModPaths) throws IOException {
+	public OfflineRepair.Receipt apply(
+			OfflineRepair.Prepared prepared,
+			Set<String> editableResetPaths,
+			Set<String> unownedModPaths) throws IOException {
 		return repair.apply(prepared, editableResetPaths, unownedModPaths);
 	}
 
 	private OfflineRepair.Request request() throws IOException {
 		SelectedModpackTarget target = new ClientGenerationStore(storage).readActiveTarget()
 				.orElseThrow(() -> new IOException("Repair is available only for the active installed modpack"));
-		Set<String> pins = PinnedMods.index(TomlConfigs.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
-				.orElseGet(ClientConfigJsons.ClientConfigFieldsV3::new).pinnedModIds);
+		Set<String> pins = PinnedMods.index(
+				TomlConfigs.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
+						.orElseGet(ClientConfigJsons.ClientConfigFieldsV3::new).pinnedModIds);
 		FileCache cache = storage.identity().files;
 		ModFileCache mods = storage.identity().mods;
-		Set<String> forceCopyPaths = ForceCopyPaths.ofActiveMods(target.flatTarget().list, loader.forceCopyServices(), item -> verifiedSource(item.file, item.size, item.sha1, cache),
-				mods, cache);
+		Set<String> forceCopyPaths = ForceCopyPaths.ofActiveMods(
+				target.flatTarget().list, loader.forceCopyServices(),
+				item -> verifiedSource(item.file, item.size, item.sha1, cache), mods, cache);
 		Set<String> pinnedModPaths = new TreeSet<>();
 		if (!pins.isEmpty())
 			for (NestedConflicts.StandardRoot root : ClientGenerationInventory.standardRoots(storage))

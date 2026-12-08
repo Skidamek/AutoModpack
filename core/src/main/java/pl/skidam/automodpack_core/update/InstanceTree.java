@@ -46,15 +46,20 @@ import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** One instance tree: live identity plus every tracked file. {@link ClientStateJournal} records them; file bytes stay in shared CAS. */
 public final class InstanceTree {
-	static final Comparator<TrackedFile> FILE_ORDER = Comparator.comparing((TrackedFile file) -> file.root().ordinal()).thenComparing(TrackedFile::overlayPackId).thenComparing(TrackedFile::path);
+	static final Comparator<TrackedFile> FILE_ORDER = Comparator.comparing((TrackedFile file) -> file.root().ordinal())
+			.thenComparing(TrackedFile::overlayPackId)
+			.thenComparing(TrackedFile::path);
 	private static final Comparator<Tombstone> TOMBSTONE_ORDER = Comparator.comparing(Tombstone::modpackId);
 
 	public record TrackedFile(Root root, String overlayPackId, String path, String sha1, long size) {
 		public TrackedFile {
 			Objects.requireNonNull(root, "root");
-			overlayPackId = overlayPackId == null || overlayPackId.isBlank() ? "" : ModpackId.requireValid(overlayPackId);
-			if (root == Root.OVERLAY && overlayPackId.isEmpty()) throw new IllegalArgumentException("Overlay files need a pack id: " + path);
-			if (root != Root.OVERLAY && !overlayPackId.isEmpty()) throw new IllegalArgumentException("Only overlay files carry a pack id: " + path);
+			overlayPackId = overlayPackId == null || overlayPackId.isBlank() ? ""
+					: ModpackId.requireValid(overlayPackId);
+			if (root == Root.OVERLAY && overlayPackId.isEmpty())
+				throw new IllegalArgumentException("Overlay files need a pack id: " + path);
+			if (root != Root.OVERLAY && !overlayPackId.isEmpty())
+				throw new IllegalArgumentException("Only overlay files carry a pack id: " + path);
 			path = LogicalPath.requireCanonical(path);
 			if (!isCanonicalSha1(sha1)) throw new IllegalArgumentException("Invalid tree file hash for " + path);
 			if (size < 0) throw new IllegalArgumentException("Negative tree file size for " + path);
@@ -67,13 +72,18 @@ public final class InstanceTree {
 
 	/** Where a tracked file lives: the root, the pack owning an overlay row, and the root-relative path. */
 	public record Key(Root root, String overlayPackId, String path) {
-		public static final Comparator<Key> ORDER = Comparator.comparing((Key key) -> key.root().ordinal()).thenComparing(Key::overlayPackId).thenComparing(Key::path);
+		public static final Comparator<Key> ORDER = Comparator.comparing((Key key) -> key.root().ordinal())
+				.thenComparing(Key::overlayPackId)
+				.thenComparing(Key::path);
 
 		public Key {
 			Objects.requireNonNull(root, "root");
-			overlayPackId = overlayPackId == null || overlayPackId.isBlank() ? "" : ModpackId.requireValid(overlayPackId);
-			if (root == Root.OVERLAY && overlayPackId.isEmpty()) throw new IllegalArgumentException("Overlay locations need a pack id: " + path);
-			if (root != Root.OVERLAY && !overlayPackId.isEmpty()) throw new IllegalArgumentException("Only overlay locations carry a pack id: " + path);
+			overlayPackId = overlayPackId == null || overlayPackId.isBlank() ? ""
+					: ModpackId.requireValid(overlayPackId);
+			if (root == Root.OVERLAY && overlayPackId.isEmpty())
+				throw new IllegalArgumentException("Overlay locations need a pack id: " + path);
+			if (root != Root.OVERLAY && !overlayPackId.isEmpty())
+				throw new IllegalArgumentException("Only overlay locations carry a pack id: " + path);
 			path = LogicalPath.requireCanonical(path);
 		}
 	}
@@ -85,15 +95,24 @@ public final class InstanceTree {
 		}
 	}
 
-	public record LiveIdentity(String activeModpackId, String contentToken, boolean detached, SelectionIntent selection, List<Tombstone> tombstones, LauncherVersionSwapper.Versions launcherVersions) {
+	public record LiveIdentity(
+			String activeModpackId,
+			String contentToken,
+			boolean detached,
+			SelectionIntent selection,
+			List<Tombstone> tombstones,
+			LauncherVersionSwapper.Versions launcherVersions) {
 		public LiveIdentity {
-			activeModpackId = activeModpackId == null || activeModpackId.isBlank() ? "" : ModpackId.requireValid(activeModpackId);
+			activeModpackId = activeModpackId == null || activeModpackId.isBlank() ? ""
+					: ModpackId.requireValid(activeModpackId);
 			contentToken = contentToken == null || contentToken.isBlank() ? "" : HashUtils.normalizeSha1(contentToken);
-			if (!activeModpackId.isEmpty() && contentToken.isEmpty()) throw new IllegalArgumentException("Active pack is missing its content token");
+			if (!activeModpackId.isEmpty() && contentToken.isEmpty())
+				throw new IllegalArgumentException("Active pack is missing its content token");
 			tombstones = tombstones == null ? List.of() : tombstones.stream().sorted(TOMBSTONE_ORDER).toList();
 		}
 
-		public LiveIdentity(String activeModpackId, String contentToken, boolean detached, SelectionIntent selection, List<Tombstone> tombstones) {
+		public LiveIdentity(String activeModpackId, String contentToken, boolean detached, SelectionIntent selection,
+				List<Tombstone> tombstones) {
 			this(activeModpackId, contentToken, detached, selection, tombstones, null);
 		}
 
@@ -124,7 +143,10 @@ public final class InstanceTree {
 	/** The hash of exactly {@code COMPACT.toJson(toFields())}, streamed so a large tree never builds its JSON as one string. */
 	private String canonicalSha1() {
 		MessageDigest digest = HashUtils.newSha1Digest();
-		try (Writer out = new BufferedWriter(new OutputStreamWriter(new DigestOutputStream(OutputStream.nullOutputStream(), digest), StandardCharsets.UTF_8), 1 << 16)) {
+		try (Writer out = new BufferedWriter(
+				new OutputStreamWriter(
+						new DigestOutputStream(OutputStream.nullOutputStream(), digest), StandardCharsets.UTF_8),
+				1 << 16)) {
 			ConfigTools.COMPACT.toJson(toFields(), out);
 		} catch (IOException e) {
 			throw new UncheckedIOException("Hashing into memory cannot fail", e);
@@ -148,14 +170,18 @@ public final class InstanceTree {
 
 	public TrackedFile file(Root root, String overlayPackId, String path) {
 		String pack = overlayPackId == null ? "" : overlayPackId;
-		return files.stream().filter(file -> file.root() == root && file.overlayPackId().equals(pack) && file.path().equals(path)).findFirst().orElse(null);
+		return files.stream()
+				.filter(file -> file.root() == root && file.overlayPackId().equals(pack) && file.path().equals(path))
+				.findFirst()
+				.orElse(null);
 	}
 
 	public static InstanceTree of(LiveIdentity identity, List<TrackedFile> files) {
 		List<TrackedFile> sorted = new ArrayList<>(files);
 		sorted.sort(FILE_ORDER);
 		for (int index = 1; index < sorted.size(); index++)
-			if (FILE_ORDER.compare(sorted.get(index - 1), sorted.get(index)) == 0) throw new IllegalArgumentException("The instance tree repeats a path");
+			if (FILE_ORDER.compare(sorted.get(index - 1), sorted.get(index)) == 0)
+				throw new IllegalArgumentException("The instance tree repeats a path");
 		LiveIdentity canonical = Objects.requireNonNull(identity, "identity");
 		return new InstanceTree(null, canonical, List.copyOf(sorted));
 	}
@@ -173,14 +199,21 @@ public final class InstanceTree {
 	 * corruption, never a silently different history; {@code proven} skips only that hash, for a line this process
 	 * already proved on the same parent. Every failure is {@link IllegalArgumentException}.
 	 */
-	static InstanceTree recorded(ClientStorageJsons.InstanceTreeFields fields, List<TrackedFile> base, List<ClientStorageJsons.FileKeyFields> removed, String recordedSha1, boolean proven) {
-		if (fields.files == null || fields.tombstones == null || removed == null) throw new IllegalArgumentException("Snapshot tree is incomplete");
+	static InstanceTree recorded(
+			ClientStorageJsons.InstanceTreeFields fields,
+			List<TrackedFile> base,
+			List<ClientStorageJsons.FileKeyFields> removed,
+			String recordedSha1,
+			boolean proven) {
+		if (fields.files == null || fields.tombstones == null || removed == null)
+			throw new IllegalArgumentException("Snapshot tree is incomplete");
 		Map<Key, TrackedFile> files = new HashMap<>();
 		for (TrackedFile file : base) files.put(file.key(), file);
 		for (ClientStorageJsons.FileKeyFields gone : removed) {
 			if (gone == null) throw new IllegalArgumentException("Snapshot removes a missing row");
 			Key key = new Key(root(gone.root), gone.overlayPackId, present(gone.path));
-			if (files.remove(key) == null) throw new IllegalArgumentException("Snapshot removes a row its parent does not track: " + key.path());
+			if (files.remove(key) == null)
+				throw new IllegalArgumentException("Snapshot removes a row its parent does not track: " + key.path());
 		}
 		Set<Key> written = new HashSet<>();
 		for (ClientStorageJsons.InstanceTreeFields.FileFields row : fields.files) {
@@ -193,7 +226,8 @@ public final class InstanceTree {
 			tree.sha1 = recordedSha1;
 			return tree;
 		}
-		if (!tree.sha1().equals(recordedSha1)) throw new IllegalArgumentException("Snapshot tree does not match its recorded hash " + recordedSha1);
+		if (!tree.sha1().equals(recordedSha1))
+			throw new IllegalArgumentException("Snapshot tree does not match its recorded hash " + recordedSha1);
 		return tree;
 	}
 
@@ -217,12 +251,15 @@ public final class InstanceTree {
 			if (!HashUtils.sha1(ConfigTools.COMPACT.toJson(document).getBytes(StandardCharsets.UTF_8)).equals(name))
 				throw new IllegalArgumentException("Instance tree does not match its file name");
 			LegacyGroupSelectionMigration.instanceTree(document, storage.rc7Policies());
-			ClientStorageJsons.InstanceTreeFields fields = ConfigTools.parse(document, ClientStorageJsons.InstanceTreeFields.class);
-			if (fields.files == null || fields.tombstones == null) throw new IllegalArgumentException("Instance tree is incomplete");
+			ClientStorageJsons.InstanceTreeFields fields = ConfigTools
+					.parse(document, ClientStorageJsons.InstanceTreeFields.class);
+			if (fields.files == null || fields.tombstones == null)
+				throw new IllegalArgumentException("Instance tree is incomplete");
 			List<TrackedFile> files = new ArrayList<>();
 			for (ClientStorageJsons.InstanceTreeFields.FileFields row : fields.files) files.add(tracked(row));
 			return of(identity(fields), files);
-		} catch (JsonParseException | IllegalArgumentException | IllegalStateException | ConfigTools.ConfigException unusable) {
+		} catch (JsonParseException | IllegalArgumentException | IllegalStateException
+				| ConfigTools.ConfigException unusable) {
 			throw new UnusableTreeException("Instance tree is unusable: " + name, unusable);
 		}
 	}
@@ -231,10 +268,13 @@ public final class InstanceTree {
 		List<Tombstone> tombstones = new ArrayList<>();
 		for (ClientStorageJsons.InstanceTreeFields.TombstoneFields row : fields.tombstones) {
 			if (row == null) throw new IllegalArgumentException("Instance tree holds a missing tombstone");
-			tombstones.add(new Tombstone(present(row.modpackId), row.deletedPaths == null ? List.of() : row.deletedPaths));
+			tombstones.add(
+					new Tombstone(present(row.modpackId), row.deletedPaths == null ? List.of() : row.deletedPaths));
 		}
 		SelectionIntent selection = fields.selection == null ? null : fields.selection.toIntent();
-		return new LiveIdentity(fields.activeModpackId, fields.contentToken, fields.detached, selection, tombstones, LauncherVersionSwapper.Versions.decode(fields.launcherVersions));
+		return new LiveIdentity(
+				fields.activeModpackId, fields.contentToken, fields.detached, selection, tombstones,
+				LauncherVersionSwapper.Versions.decode(fields.launcherVersions));
 	}
 
 	private static TrackedFile tracked(ClientStorageJsons.InstanceTreeFields.FileFields row) {
@@ -270,18 +310,22 @@ public final class InstanceTree {
 		Map<Key, UpdatePlan.FileEdit> publishedLiveInstalls = new HashMap<>();
 		if (published != null) {
 			for (UpdatePlan.FileEdit file : published.files()) {
-				if (file.root() == Root.PROJECTION) publishedProjection.put(LogicalPath.normalize(file.relativePath()), file);
-				else if (file.hasWork() && file.after() != null) {
-					String overlayPackId = file.root() == Root.OVERLAY ? published.modpackId() : "";
-					publishedLiveInstalls.put(new Key(file.root(), overlayPackId, LogicalPath.normalize(file.relativePath())), file);
-				}
+				if (file.root() == Root.PROJECTION)
+					publishedProjection.put(LogicalPath.normalize(file.relativePath()), file);
+				else
+					if (file.hasWork() && file.after() != null) {
+						String overlayPackId = file.root() == Root.OVERLAY ? published.modpackId() : "";
+						publishedLiveInstalls.put(
+								new Key(file.root(), overlayPackId, LogicalPath.normalize(file.relativePath())), file);
+					}
 			}
 		}
 		// Bulk-walk active/ once when observing live projection rows so Windows avoids per-file CreateFileW opens.
 		// When a committed swap is waiting in active.next/ for the next boot, read its manifest instead of the stale active/.
 		Map<String, FileCache.StatSnapshot> activeSnapshots = null;
 		Map<String, StagedProjection.Row> deferredProjection = null;
-		boolean needsLiveProjection = published == null && paths.stream().anyMatch(key -> key.root() == Root.PROJECTION);
+		boolean needsLiveProjection = published == null
+				&& paths.stream().anyMatch(key -> key.root() == Root.PROJECTION);
 		if (needsLiveProjection) {
 			StagedProjection.Manifest deferred = StagedProjection.pendingComplete(storage);
 			if (deferred != null) {
@@ -292,7 +336,9 @@ public final class InstanceTree {
 				Path activeDir = storage.activeDirectory();
 				if (Files.isDirectory(activeDir, LinkOption.NOFOLLOW_LINKS)) {
 					Map<String, FileCache.StatSnapshot> targetSnapshots = activeSnapshots;
-					FileCache.walkRegularFiles(activeDir, (path, snapshot) -> targetSnapshots.put(LogicalPath.normalize(activeDir.relativize(path).toString()), snapshot));
+					FileCache.walkRegularFiles(
+							activeDir, (path, snapshot) -> targetSnapshots
+									.put(LogicalPath.normalize(activeDir.relativize(path).toString()), snapshot));
 				}
 			}
 		}
@@ -300,19 +346,26 @@ public final class InstanceTree {
 		List<TrackedFile> files = new ArrayList<>();
 		for (Key key : paths) {
 			if (key.root() == Root.OVERLAY) {
-				ClientStorageJsons.ClientFileRefFields ref = storage.readOverlayFiles(key.overlayPackId()).get(key.path());
-				if (ref != null) files.add(new TrackedFile(Root.OVERLAY, key.overlayPackId(), key.path(), ref.sha1, ref.size));
+				ClientStorageJsons.ClientFileRefFields ref = storage.readOverlayFiles(key.overlayPackId())
+						.get(key.path());
+				if (ref != null)
+					files.add(new TrackedFile(Root.OVERLAY, key.overlayPackId(), key.path(), ref.sha1, ref.size));
 				continue;
 			}
 			if (key.root() == Root.PROJECTION) {
 				UpdatePlan.FileEdit projected = publishedProjection.get(key.path());
 				if (projected != null) {
-					if (projected.after() != null) files.add(new TrackedFile(Root.PROJECTION, "", key.path(), projected.expectedHash(), projected.expectedSize()));
+					if (projected.after() != null)
+						files.add(
+								new TrackedFile(
+										Root.PROJECTION, "", key.path(), projected.expectedHash(),
+										projected.expectedSize()));
 					continue;
 				}
 				if (deferredProjection != null) {
 					StagedProjection.Row row = deferredProjection.get(key.path());
-					if (row != null) files.add(new TrackedFile(Root.PROJECTION, "", key.path(), row.sha1(), row.size()));
+					if (row != null)
+						files.add(new TrackedFile(Root.PROJECTION, "", key.path(), row.sha1(), row.size()));
 					continue;
 				}
 				if (activeSnapshots != null) {
@@ -322,7 +375,9 @@ public final class InstanceTree {
 					if (isRunningModJar(disk)) continue;
 					String hash = cachedProjectionHash(storage, cache, disk, snapshot, objectKeys);
 					if (hash == null) hash = projectionHash(storage, cache, disk);
-					files.add(new TrackedFile(Root.PROJECTION, "", key.path(), HashUtils.normalizeSha1(hash), snapshot.size()));
+					files.add(
+							new TrackedFile(
+									Root.PROJECTION, "", key.path(), HashUtils.normalizeSha1(hash), snapshot.size()));
 					continue;
 				}
 			}
@@ -331,11 +386,16 @@ public final class InstanceTree {
 			long size = Files.size(disk);
 			UpdatePlan.FileEdit installed = publishedLiveInstalls.get(key);
 			if (installed != null && size == installed.expectedSize()) {
-				files.add(new TrackedFile(key.root(), key.overlayPackId(), key.path(), HashUtils.normalizeSha1(installed.expectedHash()), size));
+				files.add(
+						new TrackedFile(
+								key.root(), key.overlayPackId(), key.path(),
+								HashUtils.normalizeSha1(installed.expectedHash()), size));
 				continue;
 			}
-			String hash = key.root() == Root.PROJECTION ? projectionHash(storage, cache, disk) : cache.getOrComputeHashEditable(disk);
-			files.add(new TrackedFile(key.root(), key.overlayPackId(), key.path(), HashUtils.normalizeSha1(hash), size));
+			String hash = key.root() == Root.PROJECTION ? projectionHash(storage, cache, disk)
+					: cache.getOrComputeHashEditable(disk);
+			files.add(
+					new TrackedFile(key.root(), key.overlayPackId(), key.path(), HashUtils.normalizeSha1(hash), size));
 		}
 		return of(identity, files);
 	}
@@ -344,7 +404,12 @@ public final class InstanceTree {
 	 * Fast path for bulk-walked {@code active/} files: hard-linked CAS objects carry the object's pre-link ctime in
 	 * {@link FileCache}, so checking the immutable record + inode match first avoids ctime misses on every hardlink.
 	 */
-	private static String cachedProjectionHash(ClientStorage storage, FileCache cache, Path disk, FileCache.StatSnapshot snapshot, Map<String, Object> objectKeys) {
+	private static String cachedProjectionHash(
+			ClientStorage storage,
+			FileCache cache,
+			Path disk,
+			FileCache.StatSnapshot snapshot,
+			Map<String, Object> objectKeys) {
 		String immutable = cache.getImmutableHashCachedOnly(disk, snapshot);
 		if (HashUtils.isSha1(immutable)) {
 			String normalized = HashUtils.normalizeSha1(immutable);
@@ -366,7 +431,8 @@ public final class InstanceTree {
 
 	private static String projectionHash(ClientStorage storage, FileCache cache, Path disk) throws IOException {
 		String hash = cache.getOrComputeHashImmutable(disk);
-		if (HashUtils.isSha1(hash) && FileIntegrity.sameInode(disk, storage.objectFile(HashUtils.normalizeSha1(hash)))) return hash;
+		if (HashUtils.isSha1(hash) && FileIntegrity.sameInode(disk, storage.objectFile(HashUtils.normalizeSha1(hash))))
+			return hash;
 		return cache.getOrComputeHashEditable(disk);
 	}
 
@@ -384,10 +450,12 @@ public final class InstanceTree {
 			List<String> deleted = storage.readOverlayState(modpackId).deletedPaths;
 			if (!deleted.isEmpty()) tombstones.add(new Tombstone(modpackId, deleted));
 		}
-		LauncherVersionSwapper.Versions launcherVersions = LauncherVersionSwapper.currentVersions(storage.gameDirectory());
+		LauncherVersionSwapper.Versions launcherVersions = LauncherVersionSwapper
+				.currentVersions(storage.gameDirectory());
 		if (active == null) return new LiveIdentity("", "", false, null, tombstones, launcherVersions);
 		SelectionIntent selection = new ClientGenerationStore(storage).appliedSelection(active.modpackId).orElse(null);
-		return new LiveIdentity(active.modpackId, active.contentToken, active.detached, selection, tombstones, launcherVersions);
+		return new LiveIdentity(
+				active.modpackId, active.contentToken, active.detached, selection, tombstones, launcherVersions);
 	}
 
 	boolean sameAs(InstanceTree other) {
@@ -400,9 +468,9 @@ public final class InstanceTree {
 		LiveIdentity right = other.identity;
 		return left.activeModpackId().equals(right.activeModpackId())
 				&& left.contentToken().equals(right.contentToken())
-				&& Objects.equals(left.selection(), right.selection())
-				&& left.tombstones().equals(right.tombstones())
-				&& (right.launcherVersions() == null || Objects.equals(left.launcherVersions(), right.launcherVersions()));
+				&& Objects.equals(left.selection(), right.selection()) && left.tombstones().equals(right.tombstones())
+				&& (right.launcherVersions() == null
+						|| Objects.equals(left.launcherVersions(), right.launcherVersions()));
 	}
 
 	boolean sameFiles(InstanceTree other) {

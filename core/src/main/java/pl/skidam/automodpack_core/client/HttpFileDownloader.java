@@ -33,7 +33,8 @@ public class HttpFileDownloader {
 
 	private static final Logger LOGGER = LogManager.getLogger();
 
-	private static final ThreadLocal<byte[]> READ_BUFFERS = ThreadLocal.withInitial(() -> new byte[NetUtils.READ_BUFFER_BYTES]);
+	private static final ThreadLocal<byte[]> READ_BUFFERS = ThreadLocal
+			.withInitial(() -> new byte[NetUtils.READ_BUFFER_BYTES]);
 
 	// The body-stall tripwire, the same receipt as the wire's TRANSFER_WRITE_STALL_TIMEOUT: a CDN body that delivers
 	// zero bytes for 90 s is gone. A live link resets the window with every read - at the receipted drain floor
@@ -48,8 +49,8 @@ public class HttpFileDownloader {
 	private static final int CORROBORATING_WINDOWS = 2;
 
 	/** The one daemon checker for every in-flight platform body; it lives as long as the JVM, like NET_EXECUTOR. */
-	private static final ScheduledExecutorService BODY_STALL_WATCHDOG = Executors.newSingleThreadScheduledExecutor(
-			Threads.daemon("AutoModpackBodyStallFuse"));
+	private static final ScheduledExecutorService BODY_STALL_WATCHDOG = Executors
+			.newSingleThreadScheduledExecutor(Threads.daemon("AutoModpackBodyStallFuse"));
 
 	/**
 	 * Downloads a file from a URL to a target path using HTTP/2 if available, with the client-side fuses armed.
@@ -64,8 +65,15 @@ public class HttpFileDownloader {
 	 * @throws ReroutedAttemptException
 	 *             If somebody cancelled the attempt: the rescue's own verdict, not a failure of the source.
 	 */
-	public void download(DownloadSource source, Path target, long fileSize, long offset, long stopAt, IntConsumer progressAction, long rateFuseFloorBytesPerSecond, AttemptControl control)
-			throws IOException, InterruptedException {
+	public void download(
+			DownloadSource source,
+			Path target,
+			long fileSize,
+			long offset,
+			long stopAt,
+			IntConsumer progressAction,
+			long rateFuseFloorBytesPerSecond,
+			AttemptControl control) throws IOException, InterruptedException {
 		URI uri;
 		try {
 			uri = URI.create(source.url());
@@ -80,13 +88,16 @@ public class HttpFileDownloader {
 
 		if (authenticate && response.statusCode() >= 300 && response.statusCode() < 400) {
 			try (InputStream ignored = response.body()) {
-				String location = response.headers().firstValue("Location").orElseThrow(() -> new IOException("HTTP redirect missing Location header"));
+				String location = response.headers()
+						.firstValue("Location")
+						.orElseThrow(() -> new IOException("HTTP redirect missing Location header"));
 				try {
 					uri = uri.resolve(location);
 				} catch (IllegalArgumentException e) {
 					throw new IOException("Invalid HTTP redirect URI", e);
 				}
-				if (!"https".equalsIgnoreCase(uri.getScheme())) throw new IOException("Refusing CurseForge HTTPS downgrade redirect");
+				if (!"https".equalsIgnoreCase(uri.getScheme()))
+					throw new IOException("Refusing CurseForge HTTPS downgrade redirect");
 			}
 			response = send(source, uri, false, offset, stopAt, fileSize, target);
 		}
@@ -95,32 +106,43 @@ public class HttpFileDownloader {
 		try (InputStream rawIn = response.body()) {
 			long writeOffset = offset;
 			if (statusCode == 206) {
-				writeOffset = PartialResume.requireResumeStart(statusCode, response.headers().firstValue("Content-Range").orElse(null), offset);
+				writeOffset = PartialResume.requireResumeStart(
+						statusCode, response.headers().firstValue("Content-Range").orElse(null), offset);
 			} else if (statusCode != 200) {
 				throw HttpStatusException.of(statusCode, offset > 0 || stopAt < fileSize, -1);
 			} else if (offset > 0) {
-				LOGGER.debug("Server ignored the Range header for {}; pulling the whole object from zero", target.getFileName());
+				LOGGER.debug(
+						"Server ignored the Range header for {}; pulling the whole object from zero",
+						target.getFileName());
 				PartialResume.delete(target);
 				writeOffset = 0;
 			}
 			WireCodec codec = WireCodec.responseCoding(response.headers().firstValue("Content-Encoding").orElse(null));
 
 			AtomicLong lastProgressNanos = new AtomicLong(System.nanoTime());
-			RateFuse trickleFuse = new RateFuse(rateFuseFloorBytesPerSecond, TimeUnit.SECONDS.toNanos(STALL_FUSE_TICK_SECONDS), CORROBORATING_WINDOWS, System::nanoTime, () -> {
-				LOGGER.warn("The platform download body of {} stayed under the {} B/s trickle floor across two windows; closing it for the retry ladder", target.getFileName(), rateFuseFloorBytesPerSecond);
-				NetUtils.closeQuietly(rawIn);
-			});
-			ScheduledFuture<?> stallFuse = armBodyStallFuse(rawIn, lastProgressNanos, trickleFuse, target.getFileName());
+			RateFuse trickleFuse = new RateFuse(
+					rateFuseFloorBytesPerSecond, TimeUnit.SECONDS.toNanos(STALL_FUSE_TICK_SECONDS),
+					CORROBORATING_WINDOWS, System::nanoTime, () -> {
+						LOGGER.warn(
+								"The platform download body of {} stayed under the {} B/s trickle floor across two windows; closing it for the retry ladder",
+								target.getFileName(), rateFuseFloorBytesPerSecond);
+						NetUtils.closeQuietly(rawIn);
+					});
+			ScheduledFuture<?> stallFuse = armBodyStallFuse(
+					rawIn, lastProgressNanos, trickleFuse, target.getFileName());
 			if (control != null) control.attach(rawIn);
 			long written = writeOffset;
 			WireByteCounter counted = new WireByteCounter(rawIn, trickleFuse::onBytes);
-			try (InputStream in = codec == null ? counted : codec.unwrap(counted); OutputStream out = PartialResume.writer(target, fileSize, writeOffset)) {
+			try (InputStream in = codec == null ? counted : codec.unwrap(counted);
+					OutputStream out = PartialResume.writer(target, fileSize, writeOffset)) {
 				byte[] buffer = READ_BUFFERS.get();
 				int bytesRead;
 				while ((bytesRead = in.read(buffer)) != -1) {
 					if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
 					// The bound is the object, not this request's range end: a server ignoring the Range header sends it whole.
-					if (written + bytesRead > fileSize) throw new IOException("Platform body ran past the " + fileSize + "-byte object " + target.getFileName());
+					if (written + bytesRead > fileSize)
+						throw new IOException(
+								"Platform body ran past the " + fileSize + "-byte object " + target.getFileName());
 					out.write(buffer, 0, bytesRead);
 					written += bytesRead;
 					lastProgressNanos.set(System.nanoTime());
@@ -135,37 +157,60 @@ public class HttpFileDownloader {
 			}
 			if (control != null && control.cancelled()) throw new ReroutedAttemptException(source.url());
 			long expectedEnd = Math.min(stopAt, fileSize);
-			if (written < expectedEnd) throw new IOException("Platform body ended at " + written + " of " + expectedEnd + " bytes for " + target.getFileName());
+			if (written < expectedEnd)
+				throw new IOException(
+						"Platform body ended at " + written + " of " + expectedEnd + " bytes for "
+								+ target.getFileName());
 		}
 	}
 
 	/** The per-download body fuse: zero bytes for BODY_STALL_TIMEOUT closes the body under its blocked reader; the trickle fuse closes it the same way. */
-	private static ScheduledFuture<?> armBodyStallFuse(InputStream body, AtomicLong lastProgressNanos, RateFuse trickleFuse, Object fileName) {
+	private static ScheduledFuture<?> armBodyStallFuse(
+			InputStream body,
+			AtomicLong lastProgressNanos,
+			RateFuse trickleFuse,
+			Object fileName) {
 		return BODY_STALL_WATCHDOG.scheduleWithFixedDelay(() -> {
 			if (System.nanoTime() - lastProgressNanos.get() < BODY_STALL_TIMEOUT.toNanos()) {
 				trickleFuse.tick();
 				return;
 			}
-			LOGGER.warn("The platform download body of {} delivered no bytes for {} s; closing it for the retry ladder", fileName, BODY_STALL_TIMEOUT.toSeconds());
+			LOGGER.warn(
+					"The platform download body of {} delivered no bytes for {} s; closing it for the retry ladder",
+					fileName, BODY_STALL_TIMEOUT.toSeconds());
 			NetUtils.closeQuietly(body);
 		}, STALL_FUSE_TICK_SECONDS, STALL_FUSE_TICK_SECONDS, TimeUnit.SECONDS);
 	}
 
-	private HttpResponse<InputStream> send(DownloadSource source, URI uri, boolean authenticate, long offset, long stopAt, long fileSize, Path target) throws IOException, InterruptedException {
+	private HttpResponse<InputStream> send(
+			DownloadSource source,
+			URI uri,
+			boolean authenticate,
+			long offset,
+			long stopAt,
+			long fileSize,
+			Path target) throws IOException, InterruptedException {
 		boolean ranged = offset > 0 || stopAt < fileSize;
-		HttpRequest.Builder request = HttpRequest.newBuilder().uri(uri).header("User-Agent", NetUtils.userAgent()).timeout(NetUtils.NETWORK_TIMEOUT).GET();
+		HttpRequest.Builder request = HttpRequest.newBuilder()
+				.uri(uri)
+				.header("User-Agent", NetUtils.userAgent())
+				.timeout(NetUtils.NETWORK_TIMEOUT)
+				.GET();
 		if (!ranged) request.header("Accept-Encoding", WireCodec.offeredEncodings());
 		if (authenticate) request.header("x-api-key", summonKey());
 		if (ranged) request.header("Range", "bytes=" + offset + "-" + (stopAt < fileSize ? stopAt - 1 : ""));
 
 		HttpResponse<InputStream> response = HttpClientPool.stream(request.build(), !authenticate);
-		LOGGER.debug("HTTPS Download {}: Provider={} Host={} Protocol={} Status={}", target.getFileName(), source.provider(), uri.getHost(), response.version(), response.statusCode());
+		LOGGER.debug(
+				"HTTPS Download {}: Provider={} Host={} Protocol={} Status={}", target.getFileName(), source.provider(),
+				uri.getHost(), response.version(), response.statusCode());
 		return response;
 	}
 
 	private static boolean isAuthenticatedCurseForgeTarget(DownloadSource source, URI uri) {
-		return source.provider() == DownloadSource.Provider.CURSEFORGE && "https".equalsIgnoreCase(uri.getScheme()) && CDN_HOST.equalsIgnoreCase(uri.getHost())
-				&& uri.getUserInfo() == null && (uri.getPort() == -1 || uri.getPort() == 443);
+		return source.provider() == DownloadSource.Provider.CURSEFORGE && "https".equalsIgnoreCase(uri.getScheme())
+				&& CDN_HOST.equalsIgnoreCase(uri.getHost()) && uri.getUserInfo() == null
+				&& (uri.getPort() == -1 || uri.getPort() == 443);
 	}
 
 	/** Hands the fuse the body's pre-decode byte count, so it judges the wire and not the decompressor's output. */

@@ -29,7 +29,8 @@ public final class OneCrl {
 	private static final Logger LOGGER = LogManager.getLogger(OneCrl.class);
 
 	private static final int FETCH_PAGE_LIMIT = 10_000;
-	static final String SOURCE_URL = "https://firefox.settings.services.mozilla.com/v1/buckets/security-state/collections/onecrl/records?_limit=" + FETCH_PAGE_LIMIT;
+	static final String SOURCE_URL = "https://firefox.settings.services.mozilla.com/v1/buckets/security-state/collections/onecrl/records?_limit="
+			+ FETCH_PAGE_LIMIT;
 	private static final String SNAPSHOT_RESOURCE = "/onecrl.json.zst";
 	private static final AtomicBoolean WARNED = new AtomicBoolean();
 	private static final AtomicLong GENERATION = new AtomicLong();
@@ -56,7 +57,9 @@ public final class OneCrl {
 
 	/** The enabled records of a Mozilla feed; null for a feed that is empty or fills the page limit, which may be truncated. */
 	static Blocklist parseMozilla(byte[] body) {
-		JsonArray data = JsonParser.parseString(new String(body, StandardCharsets.UTF_8)).getAsJsonObject().getAsJsonArray("data");
+		JsonArray data = JsonParser.parseString(new String(body, StandardCharsets.UTF_8))
+				.getAsJsonObject()
+				.getAsJsonArray("data");
 		if (data == null || data.size() >= FETCH_PAGE_LIMIT) return null;
 		Set<String> issuerSerial = new HashSet<>();
 		Set<String> spkiHex = new HashSet<>();
@@ -64,7 +67,11 @@ public final class OneCrl {
 			if (!element.isJsonObject()) continue;
 			JsonObject record = element.getAsJsonObject();
 			if (record.has("enabled") && !record.get("enabled").getAsBoolean()) continue;
-			if (record.has("issuerName") && record.has("serialNumber")) issuerSerial.add(Trust.key(b64(record.get("issuerName").getAsString()), b64(record.get("serialNumber").getAsString())));
+			if (record.has("issuerName") && record.has("serialNumber"))
+				issuerSerial.add(
+						Trust.key(
+								b64(record.get("issuerName").getAsString()),
+								b64(record.get("serialNumber").getAsString())));
 			if (record.has("pubKeyHash")) spkiHex.add(hex(b64(record.get("pubKeyHash").getAsString())));
 		}
 		if (issuerSerial.isEmpty() && spkiHex.isEmpty()) return null;
@@ -82,7 +89,10 @@ public final class OneCrl {
 		try {
 			return parseMozilla(stored);
 		} catch (RuntimeException unusable) {
-			if (WARNED.compareAndSet(false, true)) LOGGER.warn("The cached OneCRL feed is unreadable; the bundled snapshot applies until the feed refreshes", unusable);
+			if (WARNED.compareAndSet(false, true))
+				LOGGER.warn(
+						"The cached OneCRL feed is unreadable; the bundled snapshot applies until the feed refreshes",
+						unusable);
 			return null;
 		}
 	}
@@ -91,7 +101,8 @@ public final class OneCrl {
 	static Blocklist loadBundledSnapshot() {
 		try (InputStream raw = OneCrl.class.getResourceAsStream(SNAPSHOT_RESOURCE)) {
 			if (raw == null) throw new IllegalStateException("Missing OneCRL snapshot " + SNAPSHOT_RESOURCE);
-			try (InputStream in = WireCodec.ZSTD.unwrap(raw); InputStreamReader reader = new InputStreamReader(in, StandardCharsets.UTF_8)) {
+			try (InputStream in = WireCodec.ZSTD.unwrap(raw);
+					InputStreamReader reader = new InputStreamReader(in, StandardCharsets.UTF_8)) {
 				return parseCompact(JsonParser.parseReader(reader).getAsJsonObject());
 			}
 		} catch (IOException e) {

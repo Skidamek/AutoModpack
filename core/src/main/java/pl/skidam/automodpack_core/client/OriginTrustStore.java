@@ -16,18 +16,24 @@ import pl.skidam.automodpack_core.update.ClientStorage;
 public final class OriginTrustStore {
 	private OriginTrustStore() {}
 
-	public static ConnectionJsons.CertificateTrustEntry get(ClientStorage storage, InetSocketAddress origin) throws IOException {
+	public static ConnectionJsons.CertificateTrustEntry get(ClientStorage storage, InetSocketAddress origin)
+			throws IOException {
 		if (origin == null) return null;
 		Durable.Unique<ConnectionJsons.KnownHostsFields> document = document(storage);
-		return FileLocks.withLock(document.lockPath(), () -> readUnlocked(document).hosts.get(AddressHelpers.formatAddress(origin)));
+		return FileLocks.withLock(
+				document.lockPath(), () -> readUnlocked(document).hosts.get(AddressHelpers.formatAddress(origin)));
 	}
 
-	public static void save(ClientStorage storage, InetSocketAddress origin, ConnectionJsons.CertificateTrustEntry trust) throws IOException {
+	public static void save(
+			ClientStorage storage,
+			InetSocketAddress origin,
+			ConnectionJsons.CertificateTrustEntry trust) throws IOException {
 		if (origin == null || trust == null) throw new IllegalArgumentException("Origin and trust entry are required");
 		String key = AddressHelpers.formatAddress(origin);
 		mutate(storage, fields -> {
 			ConnectionJsons.CertificateTrustEntry existing = fields.hosts.put(key, trust);
-			return existing == null || !Objects.equals(existing.fingerprint, trust.fingerprint) || !Objects.equals(existing.reason, trust.reason);
+			return existing == null || !Objects.equals(existing.fingerprint, trust.fingerprint)
+					|| !Objects.equals(existing.reason, trust.reason);
 		});
 	}
 
@@ -36,7 +42,8 @@ public final class OriginTrustStore {
 		mutate(storage, fields -> fields.hosts.remove(AddressHelpers.formatAddress(origin)) != null);
 	}
 
-	private static void mutate(ClientStorage storage, Function<ConnectionJsons.KnownHostsFields, Boolean> change) throws IOException {
+	private static void mutate(ClientStorage storage, Function<ConnectionJsons.KnownHostsFields, Boolean> change)
+			throws IOException {
 		Durable.Unique<ConnectionJsons.KnownHostsFields> document = document(storage);
 		FileLocks.withLock(document.lockPath(), () -> {
 			ConnectionJsons.KnownHostsFields fields = readUnlocked(document);
@@ -46,13 +53,15 @@ public final class OriginTrustStore {
 		});
 	}
 
-	private static ConnectionJsons.KnownHostsFields readUnlocked(Durable.Unique<ConnectionJsons.KnownHostsFields> document) throws IOException {
+	private static ConnectionJsons.KnownHostsFields readUnlocked(
+			Durable.Unique<ConnectionJsons.KnownHostsFields> document) throws IOException {
 		return document.readUnlocked().orElseGet(ConnectionJsons.KnownHostsFields::new);
 	}
 
 	private static Durable.Unique<ConnectionJsons.KnownHostsFields> document(ClientStorage storage) {
-		return Durable.unique(storage.knownHostsFile(), ConnectionJsons.KnownHostsFields.class, "Known-hosts file", OriginTrustStore::normalized,
-				Durable.Options.defaults().withLockPath(storage.knownHostsLockFile()));
+		return Durable.unique(
+				storage.knownHostsFile(), ConnectionJsons.KnownHostsFields.class, "Known-hosts file",
+				OriginTrustStore::normalized, Durable.Options.defaults().withLockPath(storage.knownHostsLockFile()));
 	}
 
 	private static ConnectionJsons.KnownHostsFields normalized(ConnectionJsons.KnownHostsFields fields) {

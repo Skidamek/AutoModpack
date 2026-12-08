@@ -52,7 +52,10 @@ public class NetUtils {
 
 	private static byte[] computeHolepunchMarkerConstant() {
 		try {
-			return Arrays.copyOf(MessageDigest.getInstance("SHA-256").digest("automodpack:holepunch-marker".getBytes(StandardCharsets.UTF_8)), 10);
+			return Arrays.copyOf(
+					MessageDigest.getInstance("SHA-256")
+							.digest("automodpack:holepunch-marker".getBytes(StandardCharsets.UTF_8)),
+					10);
 		} catch (NoSuchAlgorithmException exception) {
 			throw new IllegalStateException("SHA-256 is missing from the JRE", exception);
 		}
@@ -60,7 +63,8 @@ public class NetUtils {
 
 	private static final String USER_AGENT_PREFIX = "github/skidamek/automodpack/";
 	public static final String TLS_PROTOCOL = "TLSv1.3";
-	public static final List<String> TLS_CIPHERS = List.of("TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256");
+	public static final List<String> TLS_CIPHERS = List
+			.of("TLS_AES_128_GCM_SHA256", "TLS_AES_256_GCM_SHA384", "TLS_CHACHA20_POLY1305_SHA256");
 
 	/** Resolved on demand: a detached helper makes requests before any environment exists. */
 	public static String userAgent() {
@@ -142,7 +146,8 @@ public class NetUtils {
 
 	public static String normalizeFingerprint(String fingerprint) {
 		String normalized = fingerprint == null ? "" : fingerprint.replace(":", "").trim().toLowerCase(Locale.ROOT);
-		if (!normalized.matches("[0-9a-f]{64}")) throw new IllegalArgumentException("Certificate fingerprint must be 64 hexadecimal characters");
+		if (!normalized.matches("[0-9a-f]{64}"))
+			throw new IllegalArgumentException("Certificate fingerprint must be 64 hexadecimal characters");
 		return normalized;
 	}
 
@@ -180,7 +185,9 @@ public class NetUtils {
 			for (int first = 0; first < words.size(); first++) {
 				if (words.get(first) == null) continue;
 				int last = first;
-				while (last + 1 < words.size() && words.get(last + 1) != null && joinedBy(raw, ends.get(last), separator)) last++;
+				while (last + 1 < words.size() && words.get(last + 1) != null
+						&& joinedBy(raw, ends.get(last), separator))
+					last++;
 				String candidate = uniformRun(words.subList(first, last + 1));
 				if (candidate != null) found.add(candidate);
 				first = last;
@@ -212,8 +219,11 @@ public class NetUtils {
 	}
 
 	public static String shortenFingerprint(String fingerprint, int visibleCharactersPerSide) {
-		if (fingerprint == null || visibleCharactersPerSide < 1 || fingerprint.length() <= visibleCharactersPerSide * 2 + 3) return fingerprint;
-		return fingerprint.substring(0, visibleCharactersPerSide) + "..." + fingerprint.substring(fingerprint.length() - visibleCharactersPerSide);
+		if (fingerprint == null || visibleCharactersPerSide < 1
+				|| fingerprint.length() <= visibleCharactersPerSide * 2 + 3)
+			return fingerprint;
+		return fingerprint.substring(0, visibleCharactersPerSide) + "..."
+				+ fingerprint.substring(fingerprint.length() - visibleCharactersPerSide);
 	}
 
 	public static KeyPair generateKeyPair() throws Exception {
@@ -241,7 +251,8 @@ public class NetUtils {
 		};
 
 		byte[] validity = Der.sequence(Der.time(start), Der.time(end));
-		byte[] tbs = Der.sequence(X509_V3, Der.integer(serial), algorithmId, name, validity, name, keyPair.getPublic().getEncoded());
+		byte[] tbs = Der.sequence(
+				X509_V3, Der.integer(serial), algorithmId, name, validity, name, keyPair.getPublic().getEncoded());
 
 		Signature signature = Signature.getInstance(algorithm);
 		signature.initSign(keyPair.getPrivate());
@@ -257,7 +268,8 @@ public class NetUtils {
 	}
 
 	public static void saveCertificate(X509Certificate cert, Path path) throws Exception {
-		String certPem = "-----BEGIN CERTIFICATE-----\n" + formatBase64(cert.getEncoded()) + "-----END CERTIFICATE-----\n";
+		String certPem = "-----BEGIN CERTIFICATE-----\n" + formatBase64(cert.getEncoded())
+				+ "-----END CERTIFICATE-----\n";
 		DurableFiles.writeAtomic(path, certPem.getBytes(StandardCharsets.UTF_8));
 	}
 
@@ -271,7 +283,8 @@ public class NetUtils {
 
 	public static void savePrivateKey(PrivateKey key, Path path) throws Exception {
 		PKCS8EncodedKeySpec keySpec = new PKCS8EncodedKeySpec(key.getEncoded());
-		String keyPem = "-----BEGIN PRIVATE KEY-----\n" + formatBase64(keySpec.getEncoded()) + "-----END PRIVATE KEY-----\n";
+		String keyPem = "-----BEGIN PRIVATE KEY-----\n" + formatBase64(keySpec.getEncoded())
+				+ "-----END PRIVATE KEY-----\n";
 		DurableFiles.writeAtomicPrivate(path, keyPem.getBytes(StandardCharsets.UTF_8));
 	}
 
@@ -288,7 +301,9 @@ public class NetUtils {
 	public static PrivateKey loadPrivateKey(Path path) throws Exception {
 		if (!Files.exists(path)) return null;
 		String pem = Files.readString(path, StandardCharsets.UTF_8);
-		String base64 = pem.replace("-----BEGIN PRIVATE KEY-----", "").replace("-----END PRIVATE KEY-----", "").replaceAll("\s", "");
+		String base64 = pem.replace("-----BEGIN PRIVATE KEY-----", "")
+				.replace("-----END PRIVATE KEY-----", "")
+				.replaceAll("\s", "");
 		byte[] der = Base64.getMimeDecoder().decode(base64);
 		for (String algorithm : List.of("RSA", "EC", "Ed25519", "DSA")) {
 			try {
@@ -307,15 +322,20 @@ public class NetUtils {
 		boolean certExists = Files.exists(certFile);
 		boolean keyExists = Files.exists(privateKeyFile);
 		if (certExists && !keyExists)
-			throw new IllegalStateException("The TLS certificate exists without a private key (" + certFile + ", " + privateKeyFile + "); make the pair whole or remove both files manually");
+			throw new IllegalStateException(
+					"The TLS certificate exists without a private key (" + certFile + ", " + privateKeyFile
+							+ "); make the pair whole or remove both files manually");
 		if (certExists) {
 			try {
 				X509Certificate cert = loadCertificate(certFile);
 				PrivateKey key = loadPrivateKey(privateKeyFile);
-				if (cert == null || key == null) throw new GeneralSecurityException("the certificate or the private key is unreadable");
+				if (cert == null || key == null)
+					throw new GeneralSecurityException("the certificate or the private key is unreadable");
 				validateKeyMatchesCertificate(key, cert);
 			} catch (Exception e) {
-				throw new IllegalStateException("The TLS pair is corrupt (" + certFile + ", " + privateKeyFile + "); fix or remove both files manually - regenerating it would invalidate every client's certificate pin",
+				throw new IllegalStateException(
+						"The TLS pair is corrupt (" + certFile + ", " + privateKeyFile
+								+ "); fix or remove both files manually - regenerating it would invalidate every client's certificate pin",
 						e);
 			}
 			return;
@@ -324,15 +344,20 @@ public class NetUtils {
 		try {
 			keyPair = keyExists ? existingKeyPair(privateKeyFile) : generateKeyPair();
 		} catch (Exception e) {
-			throw new IllegalStateException("The TLS private key " + privateKeyFile + " has no certificate and cannot be given a self-signed one; put its certificate at " + certFile, e);
+			throw new IllegalStateException(
+					"The TLS private key " + privateKeyFile
+							+ " has no certificate and cannot be given a self-signed one; put its certificate at "
+							+ certFile,
+					e);
 		}
 		try {
 			if (!keyExists) savePrivateKey(keyPair.getPrivate(), privateKeyFile);
 			X509Certificate certificate = selfSign(keyPair);
 			saveCertificate(certificate, certFile);
 			if (keyExists)
-				LOGGER.warn("Built a new self-signed TLS certificate {} for the existing key {}; its fingerprint {} is new, so clients that trusted this server will be asked to trust it again", certFile, privateKeyFile,
-						getFingerprint(certificate));
+				LOGGER.warn(
+						"Built a new self-signed TLS certificate {} for the existing key {}; its fingerprint {} is new, so clients that trusted this server will be asked to trust it again",
+						certFile, privateKeyFile, getFingerprint(certificate));
 		} catch (IOException e) {
 			throw e;
 		} catch (Exception e) {
@@ -345,7 +370,8 @@ public class NetUtils {
 		PrivateKey key = loadPrivateKey(privateKeyFile);
 		PublicKey publicKey;
 		if (key instanceof RSAPrivateCrtKey rsa) {
-			publicKey = KeyFactory.getInstance("RSA").generatePublic(new RSAPublicKeySpec(rsa.getModulus(), rsa.getPublicExponent()));
+			publicKey = KeyFactory.getInstance("RSA")
+					.generatePublic(new RSAPublicKeySpec(rsa.getModulus(), rsa.getPublicExponent()));
 		} else if (key instanceof ECPrivateKey ec && ec.getParams().getCurve().getField() instanceof ECFieldFp field) {
 			ECParameterSpec params = ec.getParams();
 			BigInteger scalar = ec.getS().mod(params.getOrder());
@@ -354,7 +380,8 @@ public class NetUtils {
 			if (q == null) throw new GeneralSecurityException("EC public point is at infinity");
 			publicKey = KeyFactory.getInstance("EC").generatePublic(new ECPublicKeySpec(q, params));
 		} else {
-			throw new GeneralSecurityException("only an RSA or prime-curve EC private key can sign the self-signed certificate");
+			throw new GeneralSecurityException(
+					"only an RSA or prime-curve EC private key can sign the self-signed certificate");
 		}
 		return new KeyPair(publicKey, key);
 	}
@@ -398,7 +425,8 @@ public class NetUtils {
 	}
 
 	/** Proves the key pairs with the certificate by signing a fresh random challenge and verifying it with the certificate's public key. */
-	public static void validateKeyMatchesCertificate(PrivateKey privateKey, X509Certificate certificate) throws GeneralSecurityException {
+	public static void validateKeyMatchesCertificate(PrivateKey privateKey, X509Certificate certificate)
+			throws GeneralSecurityException {
 		String algorithm = signatureAlgorithm(privateKey);
 		byte[] challenge = new byte[64];
 		new SecureRandom().nextBytes(challenge);
@@ -408,7 +436,9 @@ public class NetUtils {
 		Signature verification = Signature.getInstance(algorithm);
 		verification.initVerify(certificate.getPublicKey());
 		verification.update(challenge);
-		if (!verification.verify(signature.sign())) throw new GeneralSecurityException("The private key does not match the certificate " + certificate.getSubjectX500Principal());
+		if (!verification.verify(signature.sign()))
+			throw new GeneralSecurityException(
+					"The private key does not match the certificate " + certificate.getSubjectX500Principal());
 	}
 
 	private static String signatureAlgorithm(PrivateKey privateKey) throws GeneralSecurityException {
@@ -417,7 +447,8 @@ public class NetUtils {
 			case "EC", "ECDSA" -> "SHA256withECDSA";
 			case "Ed25519" -> "Ed25519";
 			case "DSA" -> "SHA256withDSA";
-			default -> throw new GeneralSecurityException("Unsupported private key algorithm: " + privateKey.getAlgorithm());
+			default ->
+				throw new GeneralSecurityException("Unsupported private key algorithm: " + privateKey.getAlgorithm());
 		};
 	}
 

@@ -57,7 +57,9 @@ public final class CrossVersionProbe {
 
 		if (AdvertiseFetcher.isEssentialRelayHost(attempt.origin())) {
 			LOGGER.warn("Cannot probe or sync through Essential's closed relay ({})", attempt.origin().getHostString());
-			failure(new IOException("Essential world hosting relay does not expose a reachable AutoModpack endpoint"), "automodpack.error.essentialRelay", FailureCategory.CONNECTION);
+			failure(
+					new IOException("Essential world hosting relay does not expose a reachable AutoModpack endpoint"),
+					"automodpack.error.essentialRelay", FailureCategory.CONNECTION);
 			return;
 		}
 
@@ -66,19 +68,25 @@ public final class CrossVersionProbe {
 		ModpackUpdater.executor().execute(() -> checkAndProbe(attempt, originKey, screenText, disconnectScreen));
 	}
 
-	private static void checkAndProbe(ModPackets.ConnectionAttempt attempt, String originKey, String screenText, Screen originalDisconnectScreen) {
+	private static void checkAndProbe(
+			ModPackets.ConnectionAttempt attempt,
+			String originKey,
+			String screenText,
+			Screen originalDisconnectScreen) {
 		int clientProtocol = SharedConstants.getProtocolVersion();
 		OptionalInt serverProtocol = StatusPinger.fetchProtocolVersion(attempt.origin(), clientProtocol);
 
 		boolean protocolMismatch = serverProtocol.isPresent() && serverProtocol.getAsInt() != clientProtocol;
 		boolean decodeFailure = serverProtocol.isEmpty() && looksLikeDecodeFailure(screenText);
-		boolean swallowedAutoModpackKick = serverProtocol.isPresent() && serverProtocol.getAsInt() == clientProtocol && screenText.contains("automodpack");
+		boolean swallowedAutoModpackKick = serverProtocol.isPresent() && serverProtocol.getAsInt() == clientProtocol
+				&& screenText.contains("automodpack");
 
 		if (!protocolMismatch && !decodeFailure && !swallowedAutoModpackKick) {
 			return;
 		}
 
-		LOGGER.info("Join to {} failed (protocolMismatch={}, decodeFailure={}, swallowedKick={}); probing for AutoModpack advertisement",
+		LOGGER.info(
+				"Join to {} failed (protocolMismatch={}, decodeFailure={}, swallowedKick={}); probing for AutoModpack advertisement",
 				originKey, protocolMismatch, decodeFailure, swallowedAutoModpackKick);
 
 		ScreenManager.clientThread(() -> {
@@ -89,14 +97,15 @@ public final class CrossVersionProbe {
 	}
 
 	private static boolean looksLikeDecodeFailure(String lowerText) {
-		return lowerText.contains("decoderexception")
-				|| lowerText.contains("failed to decode")
-				|| lowerText.contains("jsonsyntaxexception")
-				|| lowerText.contains("cannot decode")
+		return lowerText.contains("decoderexception") || lowerText.contains("failed to decode")
+				|| lowerText.contains("jsonsyntaxexception") || lowerText.contains("cannot decode")
 				|| lowerText.contains("malformed");
 	}
 
-	private static void runProbe(ModPackets.ConnectionAttempt attempt, String originKey, Screen originalDisconnectScreen) {
+	private static void runProbe(
+			ModPackets.ConnectionAttempt attempt,
+			String originKey,
+			Screen originalDisconnectScreen) {
 		AdvertiseFetcher.fetchAsync(attempt.origin(), attempt.expectedFingerprint()).whenComplete((ad, error) -> {
 			if (error != null || ad == null) {
 				Throwable cause = Throwables.unwrap(error);
@@ -108,7 +117,9 @@ public final class CrossVersionProbe {
 					failure(cause, "automodpack.pin.mismatch", FailureCategory.SECURITY);
 					return;
 				}
-				LOGGER.debug("Advertisement probe for {} returned no AutoModpack host: {}", originKey, cause == null ? "null" : cause.getMessage());
+				LOGGER.debug(
+						"Advertisement probe for {} returned no AutoModpack host: {}", originKey,
+						cause == null ? "null" : cause.getMessage());
 				ScreenManager.clientThread(() -> ScreenImpl.setScreen(originalDisconnectScreen));
 				return;
 			}
@@ -116,11 +127,18 @@ public final class CrossVersionProbe {
 		});
 	}
 
-	private static void presentOffer(ModPackets.ConnectionAttempt attempt, WireJsons.AdvertiseFields ad, Screen originalDisconnectScreen) {
+	private static void presentOffer(
+			ModPackets.ConnectionAttempt attempt,
+			WireJsons.AdvertiseFields ad,
+			Screen originalDisconnectScreen) {
 		if (ad.v != WireJsons.WIRE_CONTRACT_VERSION) {
-			String targetVersion = ad.amVersion == null || ad.amVersion.isBlank() ? "the server's version" : ad.amVersion;
-			List<String> paragraphs = List.of(VersionedText.str("automodpack.crossVersion.contractMismatch", ad.v, targetVersion));
-			ScreenManager.show(Prompts.crossVersion("automodpack.crossVersion.contractMismatchTitle", paragraphs, false)).thenAccept(answer -> ScreenImpl.setScreen(originalDisconnectScreen));
+			String targetVersion = ad.amVersion == null || ad.amVersion.isBlank() ? "the server's version"
+					: ad.amVersion;
+			List<String> paragraphs = List
+					.of(VersionedText.str("automodpack.crossVersion.contractMismatch", ad.v, targetVersion));
+			ScreenManager
+					.show(Prompts.crossVersion("automodpack.crossVersion.contractMismatchTitle", paragraphs, false))
+					.thenAccept(answer -> ScreenImpl.setScreen(originalDisconnectScreen));
 			return;
 		}
 
@@ -132,7 +150,8 @@ public final class CrossVersionProbe {
 
 		ClientConfigJsons.ClientConfigFieldsV3 clientConfig = ClientStorage.current().clientConfig().current();
 		boolean syncVersions = clientConfig == null || clientConfig.syncVersions;
-		LauncherVersionSwapper.SwitchPlan plan = LauncherVersionSwapper.planSwitch(serverLoader, serverLoaderVersion, serverMc, syncVersions, currentLoader, currentMc,
+		LauncherVersionSwapper.SwitchPlan plan = LauncherVersionSwapper.planSwitch(
+				serverLoader, serverLoaderVersion, serverMc, syncVersions, currentLoader, currentMc,
 				LauncherVersionSwapper.detect(GameDirectory.current()), PrismMeta::isVersionResolvable);
 
 		// Same-version host whose login queries were swallowed by a proxy: sync directly via advertised route if reachable.
@@ -143,7 +162,10 @@ public final class CrossVersionProbe {
 
 		List<String> paragraphs = new ArrayList<>();
 		if (ad.pack != null && ad.pack.name != null && !ad.pack.name.isBlank()) {
-			paragraphs.add(VersionedText.str("automodpack.crossVersion.pack", ad.pack.name, ad.pack.files, ByteFormat.formatSize(ad.pack.bytes)));
+			paragraphs.add(
+					VersionedText.str(
+							"automodpack.crossVersion.pack", ad.pack.name, ad.pack.files,
+							ByteFormat.formatSize(ad.pack.bytes)));
 		} else {
 			paragraphs.add(VersionedText.str("automodpack.crossVersion.noPack"));
 		}
@@ -167,54 +189,69 @@ public final class CrossVersionProbe {
 		} else if (plan.manual()) {
 			paragraphs.add(VersionedText.str("automodpack.crossVersion.manual", targetDesc));
 		} else if (plan.required()) {
-			LauncherVersionSwapper.Versions versions = new LauncherVersionSwapper.Versions(serverLoader, serverLoaderVersion, serverMc);
+			LauncherVersionSwapper.Versions versions = new LauncherVersionSwapper.Versions(
+					serverLoader, serverLoaderVersion, serverMc);
 			LauncherVersionSwapper.Switch launcherSwitch = new LauncherVersionSwapper.Switch(plan.axes(), versions);
 			onSwitch = () -> applySwitch(attempt, ad, launcherSwitch);
 		}
 
 		Runnable switchAction = onSwitch;
-		ScreenManager.show(Prompts.crossVersion("automodpack.crossVersion.title", paragraphs, switchAction != null)).thenAccept(answer -> {
-			if (Prompts.SWITCH.equals(answer) && switchAction != null) switchAction.run();
-			else ScreenImpl.setScreen(originalDisconnectScreen);
-		});
+		ScreenManager.show(Prompts.crossVersion("automodpack.crossVersion.title", paragraphs, switchAction != null))
+				.thenAccept(answer -> {
+					if (Prompts.SWITCH.equals(answer) && switchAction != null) switchAction.run();
+					else ScreenImpl.setScreen(originalDisconnectScreen);
+				});
 	}
 
 	private static void trySameVersionInstall(ModPackets.ConnectionAttempt attempt, WireJsons.AdvertiseFields ad) {
 		try {
-			ConnectionJsons.ConnectionInfo connectionInfo = AdvertiseFetcher.resolveAdvertisedConnection(attempt.origin(), attempt.origin(), attempt.expectedFingerprint(), ad.route);
+			ConnectionJsons.ConnectionInfo connectionInfo = AdvertiseFetcher.resolveAdvertisedConnection(
+					attempt.origin(), attempt.origin(), attempt.expectedFingerprint(), ad.route);
 			if (connectionInfo == null || !connectionInfo.isComplete()) {
-				failure(new IOException("Server did not advertise a reachable endpoint"), "automodpack.error.connection", FailureCategory.CONNECTION);
+				failure(
+						new IOException("Server did not advertise a reachable endpoint"),
+						"automodpack.error.connection", FailureCategory.CONNECTION);
 				return;
 			}
 			ClientStorage storage = ClientStorage.open(GameDirectory.current());
-			Secrets.Secret storedSecret = ModpackId.isValid(ad.pack.id) ? ConnectionStore.getClientSecret(storage, ad.pack.id, attempt.origin()) : null;
-			JoinAdapter.reconcile(null, connectionInfo, storedSecret, storage, ad.require, null).whenComplete((response, error) -> {
-				if (error != null) {
-					Throwable cause = Throwables.unwrap(error);
-					HttpStatusException refused = Throwables.findCause(cause, HttpStatusException.class);
-					if (refused != null && refused.verdict() == HttpStatusException.Verdict.UNAUTHORIZED) {
-						failure(cause, "automodpack.error.proxySwallowedQueries", FailureCategory.CONNECTION);
-					} else {
-						failure(cause, "automodpack.error.connection", FailureCategory.CONNECTION);
-					}
-				} else if (response == LoginUpdateResponse.CONTINUE) {
-					ScreenManager.clientThread(() -> failure(new IOException("The pack is current but the server's AutoModpack login query never arrived"),
-							"automodpack.error.proxySwallowedQueries", FailureCategory.CONNECTION));
-				}
-			});
+			Secrets.Secret storedSecret = ModpackId.isValid(ad.pack.id)
+					? ConnectionStore.getClientSecret(storage, ad.pack.id, attempt.origin())
+					: null;
+			JoinAdapter.reconcile(null, connectionInfo, storedSecret, storage, ad.require, null)
+					.whenComplete((response, error) -> {
+						if (error != null) {
+							Throwable cause = Throwables.unwrap(error);
+							HttpStatusException refused = Throwables.findCause(cause, HttpStatusException.class);
+							if (refused != null && refused.verdict() == HttpStatusException.Verdict.UNAUTHORIZED) {
+								failure(cause, "automodpack.error.proxySwallowedQueries", FailureCategory.CONNECTION);
+							} else {
+								failure(cause, "automodpack.error.connection", FailureCategory.CONNECTION);
+							}
+						} else if (response == LoginUpdateResponse.CONTINUE) {
+							ScreenManager.clientThread(
+									() -> failure(
+											new IOException(
+													"The pack is current but the server's AutoModpack login query never arrived"),
+											"automodpack.error.proxySwallowedQueries", FailureCategory.CONNECTION));
+						}
+					});
 		} catch (Exception e) {
 			failure(e, "automodpack.error.connection", FailureCategory.CONNECTION);
 		}
 	}
 
-	private static void applySwitch(ModPackets.ConnectionAttempt attempt, WireJsons.AdvertiseFields ad, LauncherVersionSwapper.Switch launcherSwitch) {
+	private static void applySwitch(
+			ModPackets.ConnectionAttempt attempt,
+			WireJsons.AdvertiseFields ad,
+			LauncherVersionSwapper.Switch launcherSwitch) {
 		ScreenManager.waiting();
 		ModpackUpdater.executor().execute(() -> {
 			try {
 				LauncherVersionSwapper.apply(launcherSwitch, GameDirectory.current());
 				ClientStorage storage = ClientStorage.open(GameDirectory.current());
 				if (ad.pack != null && ModpackId.isValid(ad.pack.id) && ad.route != null) {
-					ConnectionJsons.ConnectionInfo resolved = AdvertiseFetcher.resolveAdvertisedConnection(attempt.origin(), attempt.origin(), attempt.expectedFingerprint(), ad.route);
+					ConnectionJsons.ConnectionInfo resolved = AdvertiseFetcher.resolveAdvertisedConnection(
+							attempt.origin(), attempt.origin(), attempt.expectedFingerprint(), ad.route);
 					if (resolved != null && resolved.isComplete()) {
 						ConnectionStore.saveConnection(storage, ad.pack.id, resolved);
 						storage.writePendingInstall(ad.pack.id);

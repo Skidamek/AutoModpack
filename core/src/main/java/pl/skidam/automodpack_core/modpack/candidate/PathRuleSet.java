@@ -69,7 +69,8 @@ public final class PathRuleSet {
 	}
 
 	private static boolean containsGlob(String component) {
-		return component.indexOf('*') >= 0 || component.indexOf('?') >= 0 || component.indexOf('[') >= 0 || component.indexOf('{') >= 0;
+		return component.indexOf('*') >= 0 || component.indexOf('?') >= 0 || component.indexOf('[') >= 0
+				|| component.indexOf('{') >= 0;
 	}
 
 	private static List<Pattern> compile(String pattern) {

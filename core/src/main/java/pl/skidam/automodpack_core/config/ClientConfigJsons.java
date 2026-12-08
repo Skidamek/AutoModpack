@@ -70,10 +70,12 @@ public class ClientConfigJsons {
 			if (updateSelectedModpackOnLaunch == expected.updateSelectedModpackOnLaunch)
 				rebased.updateSelectedModpackOnLaunch = planned.updateSelectedModpackOnLaunch;
 			if (selfUpdater == expected.selfUpdater) rebased.selfUpdater = planned.selfUpdater;
-			if (syncAutoModpackVersion == expected.syncAutoModpackVersion) rebased.syncAutoModpackVersion = planned.syncAutoModpackVersion;
+			if (syncAutoModpackVersion == expected.syncAutoModpackVersion)
+				rebased.syncAutoModpackVersion = planned.syncAutoModpackVersion;
 			if (syncVersions == expected.syncVersions) rebased.syncVersions = planned.syncVersions;
 			if (playMusic == expected.playMusic) rebased.playMusic = planned.playMusic;
-			if (showModpackSettingsButton == expected.showModpackSettingsButton) rebased.showModpackSettingsButton = planned.showModpackSettingsButton;
+			if (showModpackSettingsButton == expected.showModpackSettingsButton)
+				rebased.showModpackSettingsButton = planned.showModpackSettingsButton;
 			if (autoPruneStorage == expected.autoPruneStorage) rebased.autoPruneStorage = planned.autoPruneStorage;
 			if (autoPruneDays == expected.autoPruneDays) rebased.autoPruneDays = planned.autoPruneDays;
 			if (Objects.equals(PinnedMods.normalize(pinnedModIds), PinnedMods.normalize(expected.pinnedModIds)))
@@ -85,17 +87,19 @@ public class ClientConfigJsons {
 		public boolean equals(Object object) {
 			if (this == object) return true;
 			if (!(object instanceof ClientConfigFieldsV3 other)) return false;
-			return updateSelectedModpackOnLaunch == other.updateSelectedModpackOnLaunch && selfUpdater == other.selfUpdater
-					&& syncAutoModpackVersion == other.syncAutoModpackVersion && syncVersions == other.syncVersions && playMusic == other.playMusic
-					&& showModpackSettingsButton == other.showModpackSettingsButton && autoPruneStorage == other.autoPruneStorage
-					&& autoPruneDays == other.autoPruneDays
+			return updateSelectedModpackOnLaunch == other.updateSelectedModpackOnLaunch
+					&& selfUpdater == other.selfUpdater && syncAutoModpackVersion == other.syncAutoModpackVersion
+					&& syncVersions == other.syncVersions && playMusic == other.playMusic
+					&& showModpackSettingsButton == other.showModpackSettingsButton
+					&& autoPruneStorage == other.autoPruneStorage && autoPruneDays == other.autoPruneDays
 					&& Objects.equals(PinnedMods.normalize(pinnedModIds), PinnedMods.normalize(other.pinnedModIds));
 		}
 
 		@Override
 		public int hashCode() {
-			return Objects.hash(updateSelectedModpackOnLaunch, selfUpdater, syncAutoModpackVersion, syncVersions, playMusic, showModpackSettingsButton, autoPruneStorage, autoPruneDays,
-					PinnedMods.normalize(pinnedModIds));
+			return Objects.hash(
+					updateSelectedModpackOnLaunch, selfUpdater, syncAutoModpackVersion, syncVersions, playMusic,
+					showModpackSettingsButton, autoPruneStorage, autoPruneDays, PinnedMods.normalize(pinnedModIds));
 		}
 	}
 

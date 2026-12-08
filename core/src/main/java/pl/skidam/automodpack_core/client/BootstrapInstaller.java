@@ -26,26 +26,35 @@ public final class BootstrapInstaller {
 
 	private BootstrapInstaller() {}
 
-	public static Optional<Receipt> importIfPresent(ClientStorage storage, ClientConfigJsons.ClientConfigFieldsV3 clientConfig) {
+	public static Optional<Receipt> importIfPresent(
+			ClientStorage storage,
+			ClientConfigJsons.ClientConfigFieldsV3 clientConfig) {
 		Path instanceRootBootstrap = storage.gameDirectory().resolve(BOOTSTRAP_FILE.getFileName());
 		if (Files.isRegularFile(instanceRootBootstrap) && !instanceRootBootstrap.equals(storage.bootstrapFile()))
-			LOGGER.warn("Ignoring instance-root {}; packs can write that path. Place the file at {}", BOOTSTRAP_FILE.getFileName(), BOOTSTRAP_FILE);
+			LOGGER.warn(
+					"Ignoring instance-root {}; packs can write that path. Place the file at {}",
+					BOOTSTRAP_FILE.getFileName(), BOOTSTRAP_FILE);
 		if (!Files.isRegularFile(storage.bootstrapFile())) return Optional.empty();
 
 		String json;
 		try {
 			json = Files.readString(storage.bootstrapFile(), StandardCharsets.UTF_8);
 		} catch (IOException e) {
-			throw new ConfigTools.ConfigException("Failed to read bootstrap file " + storage.bootstrapFile().toAbsolutePath().normalize(), e);
+			throw new ConfigTools.ConfigException(
+					"Failed to read bootstrap file " + storage.bootstrapFile().toAbsolutePath().normalize(), e);
 		}
 		List<String> unknown = ConfigTools.unknownKeys(json, ConnectionJsons.KnownHostsBootstrapFields.class);
-		if (!unknown.isEmpty()) LOGGER.warn("{}: unknown keys ignored: {}", storage.bootstrapFile().getFileName(), String.join(", ", unknown));
-		ConnectionJsons.KnownHostsBootstrapFields fields = ConfigTools.parse(json, ConnectionJsons.KnownHostsBootstrapFields.class);
+		if (!unknown.isEmpty())
+			LOGGER.warn(
+					"{}: unknown keys ignored: {}", storage.bootstrapFile().getFileName(), String.join(", ", unknown));
+		ConnectionJsons.KnownHostsBootstrapFields fields = ConfigTools
+				.parse(json, ConnectionJsons.KnownHostsBootstrapFields.class);
 		final BootstrapConfig.Validated bootstrap;
 		try {
 			bootstrap = BootstrapConfig.validate(fields);
 		} catch (IllegalArgumentException e) {
-			throw new ConfigTools.ConfigException("Invalid bootstrap file " + storage.bootstrapFile().toAbsolutePath().normalize(), e);
+			throw new ConfigTools.ConfigException(
+					"Invalid bootstrap file " + storage.bootstrapFile().toAbsolutePath().normalize(), e);
 		}
 
 		String originKey = AddressHelpers.formatAddress(bootstrap.origin());
@@ -54,39 +63,57 @@ public final class BootstrapInstaller {
 		ConnectionJsons.CertificateTrustEntry previousTrust;
 		try {
 			previousTrust = OriginTrustStore.get(storage, bootstrap.origin());
-			if (bootstrap.hasFingerprint()) OriginTrustStore.save(storage, bootstrap.origin(), new ConnectionJsons.CertificateTrustEntry(bootstrap.fingerprint(), ConnectionJsons.Reason.SEED.name()));
+			if (bootstrap.hasFingerprint())
+				OriginTrustStore.save(
+						storage, bootstrap.origin(), new ConnectionJsons.CertificateTrustEntry(
+								bootstrap.fingerprint(), ConnectionJsons.Reason.SEED.name()));
 			if (bootstrap.installsModpack()) {
 				previousConnection = ConnectionStore.getConnection(storage, bootstrap.modpackId());
-				ConnectionJsons.ConnectionInfo seeded = new ConnectionJsons.ConnectionInfo(bootstrap.origin(), bootstrap.endpoint(), bootstrap.connectionMode(), null);
+				ConnectionJsons.ConnectionInfo seeded = new ConnectionJsons.ConnectionInfo(
+						bootstrap.origin(), bootstrap.endpoint(), bootstrap.connectionMode(), null);
 				ConnectionStore.saveConnection(storage, bootstrap.modpackId(), seeded);
 				storage.writePendingInstall(bootstrap.modpackId());
 			}
 			if (bootstrap.hasSecret()) {
-				if (!bootstrap.installsModpack()) throw new ConfigTools.ConfigException("Bootstrap secret requires an installable modpack");
-				ConnectionStore.saveClientSecret(storage, bootstrap.modpackId(), bootstrap.origin(), new Secrets.Secret(bootstrap.secret(), 0L));
+				if (!bootstrap.installsModpack())
+					throw new ConfigTools.ConfigException("Bootstrap secret requires an installable modpack");
+				ConnectionStore.saveClientSecret(
+						storage, bootstrap.modpackId(), bootstrap.origin(), new Secrets.Secret(bootstrap.secret(), 0L));
 			}
-			if (bootstrap.hasServerName()) ServerListFile.upsert(storage.gameDirectory().resolve("servers.dat"), bootstrap.serverName(), originKey);
+			if (bootstrap.hasServerName())
+				ServerListFile
+						.upsert(storage.gameDirectory().resolve("servers.dat"), bootstrap.serverName(), originKey);
 		} catch (IOException e) {
 			throw new ConfigTools.ConfigException("Failed to import bootstrap connection state", e);
 		}
 
 		if (bootstrap.hasFingerprint()) {
-			if (previousTrust == null) LOGGER.info("Imported seeded certificate pin for origin {} ({})", originKey, NetUtils.shortenFingerprint(bootstrap.fingerprint()));
+			if (previousTrust == null)
+				LOGGER.info(
+						"Imported seeded certificate pin for origin {} ({})", originKey,
+						NetUtils.shortenFingerprint(bootstrap.fingerprint()));
 			else
-				LOGGER.info("Replaced seeded certificate pin for origin {}: {} -> {}", originKey, NetUtils.shortenFingerprint(previousTrust.fingerprint),
+				LOGGER.info(
+						"Replaced seeded certificate pin for origin {}: {} -> {}", originKey,
+						NetUtils.shortenFingerprint(previousTrust.fingerprint),
 						NetUtils.shortenFingerprint(bootstrap.fingerprint()));
 		}
 		if (bootstrap.installsModpack()) {
-			String oldOrigin = previousConnection == null || previousConnection.origin == null ? "none" : AddressHelpers.formatAddress(previousConnection.origin);
-			String oldEndpoint = previousConnection == null || previousConnection.endpoint == null ? "none" : AddressHelpers.formatAddress(previousConnection.endpoint);
-			LOGGER.info("Seed selection {} -> {}; connection origin {} -> {}; endpoint {} -> {}", previousModpackId, bootstrap.modpackId(), oldOrigin, originKey,
-					oldEndpoint, AddressHelpers.formatAddress(bootstrap.endpoint()));
+			String oldOrigin = previousConnection == null || previousConnection.origin == null ? "none"
+					: AddressHelpers.formatAddress(previousConnection.origin);
+			String oldEndpoint = previousConnection == null || previousConnection.endpoint == null ? "none"
+					: AddressHelpers.formatAddress(previousConnection.endpoint);
+			LOGGER.info(
+					"Seed selection {} -> {}; connection origin {} -> {}; endpoint {} -> {}", previousModpackId,
+					bootstrap.modpackId(), oldOrigin, originKey, oldEndpoint,
+					AddressHelpers.formatAddress(bootstrap.endpoint()));
 		}
 
 		try {
 			Files.delete(storage.bootstrapFile());
 		} catch (IOException e) {
-			throw new ConfigTools.ConfigException("Bootstrap state was saved but the bootstrap file could not be deleted", e);
+			throw new ConfigTools.ConfigException(
+					"Bootstrap state was saved but the bootstrap file could not be deleted", e);
 		}
 
 		return Optional.of(new Receipt(bootstrap, clientConfig));

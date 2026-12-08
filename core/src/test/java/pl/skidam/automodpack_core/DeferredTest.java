@@ -34,9 +34,7 @@ class DeferredTest {
 	@Test
 	void anExceptionPropagatesInsteadOfKillingTheRestSilently() {
 		Deferred deferred = new Deferred();
-		deferred.run(() -> {
-			throw new IllegalStateException("boom");
-		});
+		deferred.run(() -> { throw new IllegalStateException("boom"); });
 		try {
 			deferred.drain();
 		} catch (IllegalStateException expected) {

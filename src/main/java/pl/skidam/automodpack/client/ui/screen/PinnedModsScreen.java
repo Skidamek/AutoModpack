@@ -47,27 +47,37 @@ public final class PinnedModsScreen extends WorkspaceScreen {
 	@Override
 	protected void init() {
 		super.init();
-		if (loading && !taskBusy()) task(() -> Map.entry(controller.workspace().liveMods(), controller.workspace().preferences().pinnedModIds()), loaded -> {
-			liveMods = loaded.getKey();
-			pins = loaded.getValue();
-			loading = false;
-			rebuild();
-		});
+		if (loading && !taskBusy())
+			task(
+					() -> Map.entry(
+							controller.workspace().liveMods(), controller.workspace().preferences().pinnedModIds()),
+					loaded -> {
+						liveMods = loaded.getKey();
+						pins = loaded.getValue();
+						loading = false;
+						rebuild();
+					});
 		int width = contentWidth();
 		int x = panelLeft(PANEL_WIDTH);
 		int fieldY = 64;
 		int addWidth = Math.max(64, this.font.width(VersionedText.str("automodpack.pinnedMods.add")) + 16);
-		this.idField = fieldWidget(x, fieldY, width - addWidth - ActionAreaLayout.SEAM, VersionedText.text("automodpack.pinnedMods.field"), null, 128);
+		this.idField = fieldWidget(
+				x, fieldY, width - addWidth - ActionAreaLayout.SEAM, VersionedText.text("automodpack.pinnedMods.field"),
+				null, 128);
 		this.idField.setValue(typedId);
 		this.idField.setResponder(value -> typedId = value);
-		Button add = this.addRenderableWidget(buttonWidget(x + width - addWidth, fieldY, addWidth, 20, VersionedText.text("automodpack.pinnedMods.add"), press -> addTypedId()));
+		Button add = this.addRenderableWidget(
+				buttonWidget(
+						x + width - addWidth, fieldY, addWidth, 20, VersionedText.text("automodpack.pinnedMods.add"),
+						press -> addTypedId()));
 		// Adding before the load lands would build from the empty local copy; the workspace merge keeps disk pins, but the
 		// control stays quiet until the list it acts on is real.
 		add.active = !loading;
 
 		List<Row> rows = rows();
 		Row selected = selected(rows);
-		List<PlatformReferences.Page> platformPages = selected == null ? List.of() : platformPagesByRowKey.getOrDefault(key(selected), List.of());
+		List<PlatformReferences.Page> platformPages = selected == null ? List.of()
+				: platformPagesByRowKey.getOrDefault(key(selected), List.of());
 		List<ActionRow> actions = new ArrayList<>();
 		if (!platformPages.isEmpty()) actions.add(platformRow(platformPages));
 		actions.add(backRow());
@@ -75,11 +85,18 @@ public final class PinnedModsScreen extends WorkspaceScreen {
 		int rowWidth = Math.max(1, width - 8);
 		List<RowListWidget.Row> listRows = new ArrayList<>(rows.size());
 		for (Row row : rows) {
-			listRows.add(new RowListWidget.Row(List.of(rowLabel(row, rowWidth)), VersionedText.text(row.present ? "automodpack.pinnedMods.liveTooltip" : "automodpack.pinnedMods.missingTooltip"),
-					row.pinned ? CheckboxWidget.State.CHECKED : CheckboxWidget.State.UNCHECKED));
+			listRows.add(
+					new RowListWidget.Row(
+							List.of(rowLabel(row, rowWidth)),
+							VersionedText.text(
+									row.present ? "automodpack.pinnedMods.liveTooltip"
+											: "automodpack.pinnedMods.missingTooltip"),
+							row.pinned ? CheckboxWidget.State.CHECKED : CheckboxWidget.State.UNCHECKED));
 		}
 		// The list fills the space between the input row and the pinned actions; only a real overflow scrolls.
-		buildList(ROW_HEIGHT, LIST_TOP, railTop(rail) - 8, listRows, index -> toggle(rows.get(index)), selected == null ? -1 : rows.indexOf(selected));
+		buildList(
+				ROW_HEIGHT, LIST_TOP, railTop(rail) - 8, listRows, index -> toggle(rows.get(index)),
+				selected == null ? -1 : rows.indexOf(selected));
 		rail(rail);
 	}
 
@@ -98,8 +115,10 @@ public final class PinnedModsScreen extends WorkspaceScreen {
 	}
 
 	private MutableComponent rowLabel(Row row, int width) {
-		String raw = row.present ? VersionedText.str("automodpack.pinnedMods.live", row.id, row.fileName) : VersionedText.str("automodpack.pinnedMods.missing", row.id);
-		return VersionedText.literal(truncateToWidth(this.font, raw, Math.max(1, width - 8 - RowListWidget.CHECKBOX_RESERVE)))
+		String raw = row.present ? VersionedText.str("automodpack.pinnedMods.live", row.id, row.fileName)
+				: VersionedText.str("automodpack.pinnedMods.missing", row.id);
+		return VersionedText
+				.literal(truncateToWidth(this.font, raw, Math.max(1, width - 8 - RowListWidget.CHECKBOX_RESERVE)))
 				.withStyle(key(row).equals(selectedKey) ? ChatFormatting.GREEN : ChatFormatting.WHITE);
 	}
 
@@ -135,7 +154,11 @@ public final class PinnedModsScreen extends WorkspaceScreen {
 
 	private ActionRow platformRow(List<PlatformReferences.Page> pages) {
 		List<ActionDefinition> definitions = new ArrayList<>();
-		for (PlatformReferences.Page page : pages) definitions.add(optionalAction(VersionedText.text("automodpack.browser." + page.platform()), button -> UriOpener.openUri(page.url())));
+		for (PlatformReferences.Page page : pages)
+			definitions.add(
+					optionalAction(
+							VersionedText.text("automodpack.browser." + page.platform()),
+							button -> UriOpener.openUri(page.url())));
 		return actionRow(ActionAreaLayout.RowKind.AUXILIARY, definitions.toArray(ActionDefinition[]::new));
 	}
 
@@ -159,14 +182,20 @@ public final class PinnedModsScreen extends WorkspaceScreen {
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
 		header(matrices, VersionedText.text("automodpack.pinnedMods.title"), 12, null, 0);
-		List<String> warning = wrapToWidth(this.font, VersionedText.str("automodpack.pinnedMods.warning"), contentWidth(), 3);
+		List<String> warning = wrapToWidth(
+				this.font, VersionedText.str("automodpack.pinnedMods.warning"), contentWidth(), 3);
 		int y = 26;
 		for (String line : warning) {
-			drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(line).withStyle(ChatFormatting.YELLOW), this.width / 2, y, TextColors.WHITE);
+			drawCenteredTextWithShadow(
+					matrices, this.font, VersionedText.literal(line).withStyle(ChatFormatting.YELLOW), this.width / 2,
+					y, TextColors.WHITE);
 			y += 11;
 		}
 		if (!loading && rows().isEmpty())
-			drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.pinnedMods.empty").withStyle(ChatFormatting.GRAY), this.width / 2, 94, TextColors.WHITE);
+			drawCenteredTextWithShadow(
+					matrices, this.font,
+					VersionedText.text("automodpack.pinnedMods.empty").withStyle(ChatFormatting.GRAY), this.width / 2,
+					94, TextColors.WHITE);
 	}
 
 	@Override

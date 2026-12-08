@@ -35,7 +35,8 @@ public class MixinPlugin implements IMixinConfigPlugin {
 
 	private static boolean autotest() {
 		try {
-			Class.forName("pl.skidam.automodpack.client.autotest.AutoTestBridge", false, MixinPlugin.class.getClassLoader());
+			Class.forName(
+					"pl.skidam.automodpack.client.autotest.AutoTestBridge", false, MixinPlugin.class.getClassLoader());
 			return true;
 		} catch (ClassNotFoundException absent) {
 			return false;

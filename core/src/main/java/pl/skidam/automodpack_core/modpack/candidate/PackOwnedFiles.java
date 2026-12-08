@@ -47,7 +47,9 @@ public final class PackOwnedFiles {
 		/** Bytes a pack once held at a path: owned only while the file still holds exactly them. */
 		public Builder historic(String logicalPath, String sha1) {
 			Objects.requireNonNull(logicalPath, "logical path");
-			if (HashUtils.isSha1(sha1)) historicHashesByPath.computeIfAbsent(logicalPath, ignored -> new TreeSet<>()).add(HashUtils.normalizeSha1(sha1));
+			if (HashUtils.isSha1(sha1))
+				historicHashesByPath.computeIfAbsent(logicalPath, ignored -> new TreeSet<>())
+						.add(HashUtils.normalizeSha1(sha1));
 			return this;
 		}
 

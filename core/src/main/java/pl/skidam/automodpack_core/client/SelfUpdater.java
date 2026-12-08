@@ -59,7 +59,9 @@ public class SelfUpdater {
 	}
 
 	/** When explicitOptIn is true, the player is choosing the update from a prompt, so sync-automodpack-version = false does not suppress the lookup. */
-	public static Optional<ModrinthAPI> findUpdate(ModpackJsons.ModpackContentFields serverModpackContent, boolean explicitOptIn) {
+	public static Optional<ModrinthAPI> findUpdate(
+			ModpackJsons.ModpackContentFields serverModpackContent,
+			boolean explicitOptIn) {
 		if (Environment.current().development()) return Optional.empty();
 
 		if (Environment.current().isServer() && !ServerConfigStore.current().selfUpdater) {
@@ -70,7 +72,9 @@ public class SelfUpdater {
 		boolean gettingServerVersion = serverModpackContent != null && serverModpackContent.automodpackVersion != null
 				&& !serverModpackContent.automodpackVersion.isBlank();
 
-		ClientConfigJsons.ClientConfigFieldsV3 clientConfig = Environment.current().isClient() ? ClientStorage.current().clientConfig().current() : null;
+		ClientConfigJsons.ClientConfigFieldsV3 clientConfig = Environment.current().isClient()
+				? ClientStorage.current().clientConfig().current()
+				: null;
 		if (!gettingServerVersion && clientConfig != null && !clientConfig.selfUpdater) {
 			LOGGER.info("AutoModpack self-updater is disabled in client config.");
 			return Optional.empty();
@@ -80,7 +84,8 @@ public class SelfUpdater {
 		try {
 			currentVersion = SemanticVersion.parse(Environment.current().modVersion());
 		} catch (IllegalArgumentException e) {
-			LOGGER.error("Current installed AutoModpack version is corrupt/invalid: " + Environment.current().modVersion());
+			LOGGER.error(
+					"Current installed AutoModpack version is corrupt/invalid: " + Environment.current().modVersion());
 			return Optional.empty();
 		}
 
@@ -88,21 +93,26 @@ public class SelfUpdater {
 
 		if (gettingServerVersion) {
 			if (serverModpackContent.automodpackVersion.equals(Environment.current().modVersion())) {
-				LOGGER.debug("AutoModpack is up-to-date with server version: {}", serverModpackContent.automodpackVersion);
+				LOGGER.debug(
+						"AutoModpack is up-to-date with server version: {}", serverModpackContent.automodpackVersion);
 				return Optional.empty();
 			}
 
 			if (!explicitOptIn && clientConfig != null && !clientConfig.syncAutoModpackVersion) {
-				LOGGER.warn("Version syncing disabled. Cannot sync to server version: {}", serverModpackContent.automodpackVersion);
+				LOGGER.warn(
+						"Version syncing disabled. Cannot sync to server version: {}",
+						serverModpackContent.automodpackVersion);
 				return Optional.empty();
 			}
 
 			LOGGER.info("Updating AutoModpack to {}", serverModpackContent.automodpackVersion);
 			String mcVersion = lookupMcVersion(serverModpackContent.mcVersion);
-			ModrinthAPI lookup = ModrinthAPI.getModSpecificVersion(AUTOMODPACK_ID, serverModpackContent.automodpackVersion, mcVersion);
+			ModrinthAPI lookup = ModrinthAPI
+					.getModSpecificVersion(AUTOMODPACK_ID, serverModpackContent.automodpackVersion, mcVersion);
 			if (lookup == null) {
-				LOGGER.warn("Modrinth has no AutoModpack {} build for Minecraft {}, so the client stays on {}", serverModpackContent.automodpackVersion,
-						mcVersion, Environment.current().modVersion());
+				LOGGER.warn(
+						"Modrinth has no AutoModpack {} build for Minecraft {}, so the client stays on {}",
+						serverModpackContent.automodpackVersion, mcVersion, Environment.current().modVersion());
 				return Optional.empty();
 			}
 			modrinthAPIList.add(lookup);
@@ -143,7 +153,9 @@ public class SelfUpdater {
 				if (comparison == 0) {
 					LOGGER.debug("No updates found. You are on the latest version: {}", rawRemoteVersion);
 				} else {
-					LOGGER.debug("Development check: Installed version {} is newer/different than release {}.", Environment.current().modVersion(), rawRemoteVersion);
+					LOGGER.debug(
+							"Development check: Installed version {} is newer/different than release {}.",
+							Environment.current().modVersion(), rawRemoteVersion);
 				}
 				// Since Modrinth lists are usually sorted latest-first, if the first is older, no newer exists.
 				return Optional.empty();
@@ -152,7 +164,9 @@ public class SelfUpdater {
 			// Stable -> Beta Protection
 			// If checking for updates (not syncing), do not update FROM Stable TO Beta.
 			if (!gettingServerVersion && currentVersion.isStable() && !remoteVersion.isStable()) {
-				LOGGER.debug("Skipping update: You are on Stable ({}) and latest is Pre-release ({}).", Environment.current().modVersion(), rawRemoteVersion);
+				LOGGER.debug(
+						"Skipping update: You are on Stable ({}) and latest is Pre-release ({}).",
+						Environment.current().modVersion(), rawRemoteVersion);
 				continue; // Skip this beta, keep looking for a newer Stable version in the list
 			}
 
@@ -183,7 +197,8 @@ public class SelfUpdater {
 	 */
 	public static boolean validUpdate(SemanticVersion remoteVersion, SemanticVersion currentVersion) {
 		if (remoteVersion.compareTo(MINIMUM_SAFE_VERSION) < 0 && remoteVersion.compareTo(currentVersion) <= 0) {
-			LOGGER.error("Downgrading AutoModpack to version {} is strongly discouraged/disabled due to security concerns (Target is older than 5.0.0 Stable and not newer than the installed {}).",
+			LOGGER.error(
+					"Downgrading AutoModpack to version {} is strongly discouraged/disabled due to security concerns (Target is older than 5.0.0 Stable and not newer than the installed {}).",
 					remoteVersion, currentVersion);
 			return false;
 		}
@@ -207,7 +222,8 @@ public class SelfUpdater {
 	 * the running loader: ModrinthAPI reads it from the loader manager.
 	 */
 	static String lookupMcVersion(String advertisedMcVersion) {
-		return advertisedMcVersion == null || advertisedMcVersion.isBlank() ? Environment.current().mcVersion() : advertisedMcVersion;
+		return advertisedMcVersion == null || advertisedMcVersion.isBlank() ? Environment.current().mcVersion()
+				: advertisedMcVersion;
 	}
 
 	public static void installModVersion(ModrinthAPI automodpack) {
@@ -217,20 +233,24 @@ public class SelfUpdater {
 			SharedObjectOwnership.publish(dataLocation, SELF_UPDATE_OWNER, Set.of(automodpack.SHA1Hash()));
 			Path modsDirectory = gameDirectory.resolve(ModpackPathPolicy.MODS_ROOT).toAbsolutePath().normalize();
 			Path currentJar = Environment.current().thisModJar().toAbsolutePath().normalize();
-			if (!currentJar.getParent().equals(modsDirectory)) throw new IllegalStateException("Loaded AutoModpack JAR is not a direct child of the mods directory");
+			if (!currentJar.getParent().equals(modsDirectory))
+				throw new IllegalStateException("Loaded AutoModpack JAR is not a direct child of the mods directory");
 			Path targetJar = plannedTarget(modsDirectory, currentJar, automodpack.fileName(), automodpack.SHA1Hash());
 
 			Identity identity = Identity.of(dataLocation.root());
-			DownloadManager downloadManager = new DownloadManager(automodpack.fileSize(), dataLocation, dataLocation.stagingDirectory(), new FetchManager(List.of(), identity.platforms),
-					identity.files);
+			DownloadManager downloadManager = new DownloadManager(
+					automodpack.fileSize(), dataLocation, dataLocation.stagingDirectory(),
+					new FetchManager(List.of(), identity.platforms), identity.files);
 			try {
 				// No transport owns a self-update download: end any session a previous in-process pack download
 				// left behind, or the audio layer replays the previous server's track over this screen.
 				WaitingMusic.endRun();
 				ScreenManager.download(downloadManager, "AutoModpack " + automodpack.fileVersion());
-				downloadManager.download(targetJar.getFileName().toString(), automodpack.SHA1Hash(), null, ModpackContentType.MOD,
-						List.of(new DownloadSource(automodpack.downloadUrl(), DownloadSource.Provider.MODRINTH)), automodpack.fileSize(),
-						() -> LOGGER.debug("Downloaded update for AutoModpack."), category -> LOGGER.error("Failed to download update for AutoModpack."));
+				downloadManager.download(
+						targetJar.getFileName().toString(), automodpack.SHA1Hash(), null, ModpackContentType.MOD,
+						List.of(new DownloadSource(automodpack.downloadUrl(), DownloadSource.Provider.MODRINTH)),
+						automodpack.fileSize(), () -> LOGGER.debug("Downloaded update for AutoModpack."),
+						category -> LOGGER.error("Failed to download update for AutoModpack."));
 				downloadManager.joinAll();
 			} finally {
 				downloadManager.finish();
@@ -240,12 +260,15 @@ public class SelfUpdater {
 			if (!FileIntegrity.matches(storeObject, automodpack.fileSize(), automodpack.SHA1Hash()))
 				throw new IllegalStateException("Downloaded official AutoModpack JAR failed verification");
 			String currentHash = FileIntegrity.identityHash(currentJar, null);
-			if (currentHash == null || !Files.isRegularFile(currentJar)) throw new IllegalStateException("Loaded AutoModpack JAR cannot be verified");
+			if (currentHash == null || !Files.isRegularFile(currentJar))
+				throw new IllegalStateException("Loaded AutoModpack JAR cannot be verified");
 
 			String currentPath = LogicalPath.normalize(gameDirectory.relativize(currentJar).toString());
 			String targetPath = LogicalPath.normalize(gameDirectory.relativize(targetJar).toString());
 			try {
-				SelfUpdateSwap.commit(gameDirectory, dataLocation, currentPath, targetPath, automodpack.SHA1Hash(), automodpack.fileSize(), currentHash);
+				SelfUpdateSwap.commit(
+						gameDirectory, dataLocation, currentPath, targetPath, automodpack.SHA1Hash(),
+						automodpack.fileSize(), currentHash);
 			} catch (IOException e) {
 				// The running jar stays locked on Windows until this process exits; the helper finishes the swap then.
 				LOGGER.debug("Self-update swap deferred to the helper; the running jar is still in use", e);

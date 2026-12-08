@@ -59,7 +59,8 @@ class PinnedModRepairTest {
 
 	@Test
 	void pinnedJarsSurviveRepairWhileUnpinnedStaleJarsAreArchived() throws Exception {
-		ClientStorage storage = TestDataRoot.openWithMods(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
+		ClientStorage storage = TestDataRoot
+				.openWithMods(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
 		byte[] kept = "kept".getBytes(StandardCharsets.UTF_8);
 		byte[] pinnedDeleted = jar("sodium");
 		byte[] staleDeleted = jar("oldlib");
@@ -68,9 +69,11 @@ class PinnedModRepairTest {
 		earlier.put("mods/sodium.jar", pinnedDeleted);
 		earlier.put("mods/oldlib.jar", staleDeleted);
 		OwnershipLedger parent = TestPacks.document(manifest(earlier)).ownershipLedger();
-		PackDocument document = TestPacks.document(manifest(Map.of("config/kept.toml", kept)), parent, TestPacks.CREATED);
+		PackDocument document = TestPacks
+				.document(manifest(Map.of("config/kept.toml", kept)), parent, TestPacks.CREATED);
 		TestPacks.stageGeneration(storage, document);
-		SelectedModpackTarget target = SelectedModpackTarget.prepare(document, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.current());
+		SelectedModpackTarget target = SelectedModpackTarget
+				.prepare(document, null, SelectionIntent.ofEnabled(Set.of("main")), ClientPlatform.current());
 		storage.selections().put(document.manifest().modpackId(), target.selection().intent());
 		storage.writeActiveState(new ActivePointer(document, null));
 		write(storage.activePath("config/kept.toml"), kept);
@@ -79,9 +82,11 @@ class PinnedModRepairTest {
 		Path pinnedUnowned = write(storage.gamePath("mods/journeymap.jar"), jar("journeymap"));
 		Path stale = write(storage.gamePath("mods/oldlib.jar"), staleDeleted);
 		Path unpinned = write(storage.gamePath("mods/other.jar"), jar("other"));
-		ClientConfigJsons.ClientConfigFieldsV3 config = new ClientConfigJsons.ClientConfigFieldsV3().withPinnedModIds(List.of("sodium", "journeymap"));
+		ClientConfigJsons.ClientConfigFieldsV3 config = new ClientConfigJsons.ClientConfigFieldsV3()
+				.withPinnedModIds(List.of("sodium", "journeymap"));
 		TomlConfigs.save(storage.clientConfigFile(), config, ClientConfigJsons.ClientConfigFieldsV3.class);
-		ClientOfflineRepair repair = new ClientOfflineRepair(storage, request -> {}, temporaryDirectory.resolve("automodpack.jar"));
+		ClientOfflineRepair repair = new ClientOfflineRepair(
+				storage, request -> {}, temporaryDirectory.resolve("automodpack.jar"));
 
 		OfflineRepair.Prepared before = repair.inspect();
 		OfflineRepair.Receipt receipt = repair.apply(before, Set.of(), Set.copyOf(before.unownedModPaths()));
@@ -99,7 +104,9 @@ class PinnedModRepairTest {
 		Path file = Files.createTempFile("mod-", ".jar");
 		try (OutputStream output = Files.newOutputStream(file); JarOutputStream jar = new JarOutputStream(output)) {
 			jar.putNextEntry(new JarEntry("fabric.mod.json"));
-			jar.write(("{\"schemaVersion\":1,\"id\":\"" + modId + "\",\"version\":\"1.0.0\"}").getBytes(StandardCharsets.UTF_8));
+			jar.write(
+					("{\"schemaVersion\":1,\"id\":\"" + modId + "\",\"version\":\"1.0.0\"}")
+							.getBytes(StandardCharsets.UTF_8));
 			jar.closeEntry();
 		}
 		byte[] bytes = Files.readAllBytes(file);
@@ -114,7 +121,10 @@ class PinnedModRepairTest {
 		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 		group.selection = GroupSelectionMode.REQUIRED;
 		Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> files = new LinkedHashMap<>();
-		contents.forEach((path, bytes) -> files.put(path, new ModpackJsons.CompleteModpackContentFields.GroupFileFields(String.valueOf(bytes.length), false, HashUtils.sha1(bytes), "0")));
+		contents.forEach(
+				(path, bytes) -> files.put(
+						path, new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+								String.valueOf(bytes.length), false, HashUtils.sha1(bytes), "0")));
 		group.files = files;
 		fields.groups = Map.of("main", group);
 		return GroupManifestValidator.validate(fields);

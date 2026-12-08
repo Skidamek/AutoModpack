@@ -24,9 +24,9 @@ public final class ScreenshotSettler {
 		Frame previous = this.previous;
 		this.previous = frame;
 		// A replaced target screen can never settle; two consecutive frames of another screen prove it is gone.
-		if (previous != null && frame.screen() != targetScreen && previous.screen() != targetScreen) return Observation.TARGET_GONE;
-		return frame.screen() == targetScreen && previous != null && previous.screen() == targetScreen && !frame.overlayVisible() && !previous.overlayVisible()
-				? Observation.SETTLED
-				: Observation.WAIT;
+		if (previous != null && frame.screen() != targetScreen && previous.screen() != targetScreen)
+			return Observation.TARGET_GONE;
+		return frame.screen() == targetScreen && previous != null && previous.screen() == targetScreen
+				&& !frame.overlayVisible() && !previous.overlayVisible() ? Observation.SETTLED : Observation.WAIT;
 	}
 }

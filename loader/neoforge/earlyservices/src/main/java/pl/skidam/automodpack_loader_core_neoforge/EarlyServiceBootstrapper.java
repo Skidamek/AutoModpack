@@ -58,8 +58,10 @@ public class EarlyServiceBootstrapper implements GraphicsBootstrapper {
 	@Override
 	public void bootstrap(String[] arguments) {
 		// Before FML 12.0.10 this graphics pass is the earliest hook. FML enumerated GraphicsBootstrappers before we append, so the hosted ones are replayed here.
-		run(jars -> EarlyModLocator.invokeHosted(jars, EarlyModLocator.host(jars), EarlyServiceLayer.GRAPHICS_BOOTSTRAPPER_SERVICE, GraphicsBootstrapper.class,
-				hosted -> replayGraphics(hosted, arguments)));
+		run(
+				jars -> EarlyModLocator.invokeHosted(
+						jars, EarlyModLocator.host(jars), EarlyServiceLayer.GRAPHICS_BOOTSTRAPPER_SERVICE,
+						GraphicsBootstrapper.class, hosted -> replayGraphics(hosted, arguments)));
 	}
 
 	/** Preloads once per launch, then hands the client's eligible projection jars to {@code hostJars}. */
@@ -75,7 +77,9 @@ public class EarlyServiceBootstrapper implements GraphicsBootstrapper {
 		if (EarlyLaunchEnvironment.MC_VERSION == null) {
 			EarlyLaunchEnvironment.MC_VERSION = classpathMinecraftVersion();
 			// The version.json that supplied it is whichever jar's came first on the classpath, and a wrong id resolves to a different target silently.
-			LOGGER.warn("[AutoModpack] No --fml.mcVersion given; taking the Minecraft version from the classpath as {}", EarlyLaunchEnvironment.MC_VERSION);
+			LOGGER.warn(
+					"[AutoModpack] No --fml.mcVersion given; taking the Minecraft version from the classpath as {}",
+					EarlyLaunchEnvironment.MC_VERSION);
 		}
 
 		TargetId.id("neoforge", EarlyLaunchEnvironment.MC_VERSION);
@@ -89,9 +93,15 @@ public class EarlyServiceBootstrapper implements GraphicsBootstrapper {
 
 		try {
 			if (!Environment.current().isClient()) return;
-			List<Path> earlyServiceJars = LoaderServices.loadPlan().mods().stream().filter(EarlyServiceLayer::eligibleForInPlace).toList();
+			List<Path> earlyServiceJars = LoaderServices.loadPlan()
+					.mods()
+					.stream()
+					.filter(EarlyServiceLayer::eligibleForInPlace)
+					.toList();
 			if (earlyServiceJars.isEmpty()) return;
-			LOGGER.info("[AutoModpack] Bootstrapping {} early-service mod(s) from the active projection in place", earlyServiceJars.size());
+			LOGGER.info(
+					"[AutoModpack] Bootstrapping {} early-service mod(s) from the active projection in place",
+					earlyServiceJars.size());
 			hostJars.accept(earlyServiceJars);
 		} catch (Throwable t) {
 			LOGGER.error("[AutoModpack] Early-service bootstrap failed", t);
@@ -108,7 +118,9 @@ public class EarlyServiceBootstrapper implements GraphicsBootstrapper {
 	/** By name: naming ProgramArgs.class here would fail class init before FML 12.0.10, which lacks it. */
 	private static boolean declaresProgramArgsOverload() {
 		for (Method method : GraphicsBootstrapper.class.getMethods()) {
-			if (method.getName().equals("bootstrap") && method.getParameterCount() == 1 && method.getParameterTypes()[0].getName().equals("net.neoforged.fml.loading.ProgramArgs")) return true;
+			if (method.getName().equals("bootstrap") && method.getParameterCount() == 1
+					&& method.getParameterTypes()[0].getName().equals("net.neoforged.fml.loading.ProgramArgs"))
+				return true;
 		}
 		return false;
 	}
@@ -118,7 +130,8 @@ public class EarlyServiceBootstrapper implements GraphicsBootstrapper {
 		if (classLoader == null) classLoader = EarlyServiceBootstrapper.class.getClassLoader();
 		try (InputStream in = classLoader.getResourceAsStream("version.json")) {
 			if (in == null) return null;
-			JsonObject json = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8)).getAsJsonObject();
+			JsonObject json = JsonParser.parseReader(new InputStreamReader(in, StandardCharsets.UTF_8))
+					.getAsJsonObject();
 			return json.getAsJsonPrimitive("id").getAsString();
 		} catch (IOException | RuntimeException e) {
 			return null;

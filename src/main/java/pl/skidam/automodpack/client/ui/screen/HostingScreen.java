@@ -62,18 +62,24 @@ public final class HostingScreen extends VersionedScreen {
 		MutableComponent preview = VersionedText.text("automodpack.hosting.preview");
 		List<ActionDefinition> rowDefs = new ArrayList<>();
 		if (!activeModpackId.isEmpty()) {
-			MutableComponent share = VersionedText.text(relayed ? "automodpack.management.shareOn" : "automodpack.management.shareOff");
+			MutableComponent share = VersionedText
+					.text(relayed ? "automodpack.management.shareOn" : "automodpack.management.shareOff");
 			String modpackId = activeModpackId;
 			boolean allow = !relayed;
 			rowDefs.add(busy ? disabledAction(share) : optionalAction(share, press -> toggleRelay(modpackId, allow)));
 		}
 		rowDefs.add(generates ? primaryAction(generate, press -> run(false)) : disabledAction(generate));
 		rowDefs.add(generates ? optionalAction(preview, press -> run(true)) : disabledAction(preview));
-		rowDefs.add(overview != null && overview.pinSuffix() != null
-				? optionalAction(VersionedText.text("automodpack.hosting.copyPin"), press -> Minecraft.getInstance().keyboardHandler.setClipboard(overview.pinSuffix()))
-				: disabledAction(VersionedText.text("automodpack.hosting.copyPin")));
+		rowDefs.add(
+				overview != null && overview.pinSuffix() != null
+						? optionalAction(
+								VersionedText.text("automodpack.hosting.copyPin"),
+								press -> Minecraft.getInstance().keyboardHandler.setClipboard(overview.pinSuffix()))
+						: disabledAction(VersionedText.text("automodpack.hosting.copyPin")));
 		ActionRow actions = actionRow(ActionAreaLayout.RowKind.AUXILIARY, rowDefs.toArray(ActionDefinition[]::new));
-		ActionRow footer = actionRow(ActionAreaLayout.RowKind.FOOTER, secondaryAction(VersionedText.text("automodpack.back"), press -> ScreenImpl.setScreen(parent)));
+		ActionRow footer = actionRow(
+				ActionAreaLayout.RowKind.FOOTER,
+				secondaryAction(VersionedText.text("automodpack.back"), press -> ScreenImpl.setScreen(parent)));
 		int actionsTop = actionAreaTop(ActionAreaLayout.FOOTER_RAIL, this.height - 28, actions, footer);
 		addScrollBody(panelWidth(PANEL_WIDTH), 32, actionsTop - 8, lines(), false);
 		addActionArea(ActionAreaLayout.FOOTER_RAIL, this.height - 28, actions, footer);
@@ -93,24 +99,37 @@ public final class HostingScreen extends VersionedScreen {
 	}
 
 	private List<MutableComponent> lines() {
-		List<MutableComponent> lines = new ArrayList<>(wrapParagraph(this.font, VersionedText.str("automodpack.hosting.description"), panelWidth(PANEL_WIDTH), ChatFormatting.GRAY));
+		List<MutableComponent> lines = new ArrayList<>(
+				wrapParagraph(
+						this.font, VersionedText.str("automodpack.hosting.description"), panelWidth(PANEL_WIDTH),
+						ChatFormatting.GRAY));
 		lines.add(blankLine());
 		if (overview == null) {
 			lines.add(VersionedText.text("automodpack.hosting.loading").withStyle(ChatFormatting.GRAY));
 			return lines;
 		}
-		lines.addAll(wrapParagraph(this.font, nextLine(overview.nextSource()).getString(), panelWidth(PANEL_WIDTH), ChatFormatting.YELLOW));
+		lines.addAll(
+				wrapParagraph(
+						this.font, nextLine(overview.nextSource()).getString(), panelWidth(PANEL_WIDTH),
+						ChatFormatting.YELLOW));
 		lines.add(blankLine());
 		if (overview.generated().isPresent()) {
 			HostCommands.Generated generated = overview.generated().get();
 			String name = generated.name().isBlank() ? generated.modpackId() : generated.name();
-			lines.add(VersionedText.text("automodpack.hosting.generated", name, generated.modpackId()).withStyle(ChatFormatting.WHITE));
-			lines.add(VersionedText.text("automodpack.hosting.content", shortToken(generated.contentToken())).withStyle(ChatFormatting.GRAY));
+			lines.add(
+					VersionedText.text("automodpack.hosting.generated", name, generated.modpackId())
+							.withStyle(ChatFormatting.WHITE));
+			lines.add(
+					VersionedText.text("automodpack.hosting.content", shortToken(generated.contentToken()))
+							.withStyle(ChatFormatting.GRAY));
 			lines.add(VersionedText.text("automodpack.hosting.historyTitle").withStyle(ChatFormatting.WHITE));
 			List<JournalEntry> history = overview.history();
 			for (int index = history.size() - 1; index >= 0; index--) {
 				JournalEntry entry = history.get(index);
-				lines.add(VersionedText.text("automodpack.hosting.historyEntry", entry.seq(), entry.createdAt().toString()).withStyle(ChatFormatting.GRAY));
+				lines.add(
+						VersionedText
+								.text("automodpack.hosting.historyEntry", entry.seq(), entry.createdAt().toString())
+								.withStyle(ChatFormatting.GRAY));
 			}
 		} else {
 			lines.add(VersionedText.text("automodpack.hosting.notGenerated").withStyle(ChatFormatting.GRAY));
@@ -119,17 +138,25 @@ public final class HostingScreen extends VersionedScreen {
 		if (overview.fingerprint() == null) {
 			lines.add(VersionedText.text("automodpack.hosting.noFingerprint").withStyle(ChatFormatting.GRAY));
 		} else {
-			lines.add(VersionedText.text("automodpack.hosting.fingerprint", overview.fingerprint()).withStyle(ChatFormatting.WHITE));
-			for (MutableComponent line : wrapParagraph(this.font, VersionedText.str("automodpack.hosting.pinHint", overview.pinSuffix()), panelWidth(PANEL_WIDTH), ChatFormatting.GRAY))
+			lines.add(
+					VersionedText.text("automodpack.hosting.fingerprint", overview.fingerprint())
+							.withStyle(ChatFormatting.WHITE));
+			for (MutableComponent line : wrapParagraph(
+					this.font, VersionedText.str("automodpack.hosting.pinHint", overview.pinSuffix()),
+					panelWidth(PANEL_WIDTH), ChatFormatting.GRAY))
 				lines.add(line);
 		}
-		for (MutableComponent line : wrapParagraph(this.font, VersionedText.str("automodpack.hosting.live"), panelWidth(PANEL_WIDTH), ChatFormatting.GRAY)) lines.add(line);
+		for (MutableComponent line : wrapParagraph(
+				this.font, VersionedText.str("automodpack.hosting.live"), panelWidth(PANEL_WIDTH), ChatFormatting.GRAY))
+			lines.add(line);
 		return lines;
 	}
 
 	private static MutableComponent nextLine(HostSource source) {
-		if (source instanceof HostSource.Relay relay) return VersionedText.text("automodpack.hosting.nextRelay", relay.modpackId());
-		if (source instanceof HostSource.None none) return VersionedText.text("automodpack.hosting.nextNone", none.absence().detail());
+		if (source instanceof HostSource.Relay relay)
+			return VersionedText.text("automodpack.hosting.nextRelay", relay.modpackId());
+		if (source instanceof HostSource.None none)
+			return VersionedText.text("automodpack.hosting.nextNone", none.absence().detail());
 		return VersionedText.text("automodpack.hosting.nextGenerated");
 	}
 
@@ -179,7 +206,9 @@ public final class HostingScreen extends VersionedScreen {
 			case PREVIEW -> VersionedText.str("automodpack.hosting.previewReady", outcome.files(), token);
 			case NOTHING, REFUSED -> VersionedText.str("automodpack.hosting.failed", outcome.detail());
 		};
-		return outcome.kind() == HostCommands.OutcomeKind.PREVIEW && !outcome.detail().isBlank() ? line + " " + outcome.detail() : line;
+		return outcome.kind() == HostCommands.OutcomeKind.PREVIEW && !outcome.detail().isBlank()
+				? line + " " + outcome.detail()
+				: line;
 	}
 
 	private static String shortToken(String token) {
@@ -190,16 +219,24 @@ public final class HostingScreen extends VersionedScreen {
 		loading = false;
 		busy = false;
 		endBusy();
-		ScreenManager.failure(FailureRequest.of(exception, "automodpack.error.storage", FailureCategory.STORAGE, FailureDestination.CURRENT_SCREEN, null));
+		ScreenManager.failure(
+				FailureRequest.of(
+						exception, "automodpack.error.storage", FailureCategory.STORAGE,
+						FailureDestination.CURRENT_SCREEN, null));
 	}
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		drawCenteredTextWithShadow(matrices, this.font, VersionedText.text("automodpack.hosting.title").withStyle(ChatFormatting.BOLD), this.width / 2, 16, TextColors.WHITE);
+		drawCenteredTextWithShadow(
+				matrices, this.font, VersionedText.text("automodpack.hosting.title").withStyle(ChatFormatting.BOLD),
+				this.width / 2, 16, TextColors.WHITE);
 		if (isBusyVisible()) drawBusyStatus(matrices, this.height - 64);
 		else
 			if (outcomeLine != null)
-				drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, outcomeLine, panelWidth(PANEL_WIDTH))).withStyle(ChatFormatting.GREEN),
+				drawCenteredTextWithShadow(
+						matrices, this.font,
+						VersionedText.literal(truncateToWidth(this.font, outcomeLine, panelWidth(PANEL_WIDTH)))
+								.withStyle(ChatFormatting.GREEN),
 						this.width / 2, this.height - 64, TextColors.WHITE);
 	}
 

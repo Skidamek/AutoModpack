@@ -96,7 +96,13 @@ final class TlsPeer implements AutoCloseable {
 		}
 	}
 
-	record Response(String status, byte[] body, boolean chunked, boolean closeFramed, long delayMillis, String... headers) {
+	record Response(
+			String status,
+			byte[] body,
+			boolean chunked,
+			boolean closeFramed,
+			long delayMillis,
+			String... headers) {
 		static Response ok(byte[] body, String... headers) {
 			return new Response("200 OK", body, false, false, 0, headers);
 		}
@@ -219,12 +225,16 @@ final class TlsPeer implements AutoCloseable {
 	}
 
 	private ConnectionJsons.ConnectionInfo connectionInfo(String expectedFingerprint) {
-		return new ConnectionJsons.ConnectionInfo(InetSocketAddress.createUnresolved("127.0.0.1", 25565),
-				new InetSocketAddress(InetAddress.getLoopbackAddress(), port()), ModpackConnectionMode.MAGIC, expectedFingerprint);
+		return new ConnectionJsons.ConnectionInfo(
+				InetSocketAddress.createUnresolved("127.0.0.1", 25565),
+				new InetSocketAddress(InetAddress.getLoopbackAddress(), port()), ModpackConnectionMode.MAGIC,
+				expectedFingerprint);
 	}
 
 	DownloadClient client(String secret) throws Exception {
-		return DownloadClient.createAsync(pinnedConnectionInfo(), secret, ignored -> CompletableFuture.completedFuture(false)).get(AWAIT_SECONDS, TimeUnit.SECONDS);
+		return DownloadClient
+				.createAsync(pinnedConnectionInfo(), secret, ignored -> CompletableFuture.completedFuture(false))
+				.get(AWAIT_SECONDS, TimeUnit.SECONDS);
 	}
 
 	/** Arms the header-chain probe a trust test uses: the first accepted lane reads one byte with the transfer timeout. */
@@ -283,7 +293,8 @@ final class TlsPeer implements AutoCloseable {
 	private static void awaitCount(AtomicInteger counter, int count, String what) throws InterruptedException {
 		long deadline = System.currentTimeMillis() + AWAIT_SECONDS * 1000L;
 		while (counter.get() < count && System.currentTimeMillis() < deadline) Thread.sleep(10);
-		if (counter.get() < count) throw new AssertionError("expected " + count + " " + what + ", saw " + counter.get());
+		if (counter.get() < count)
+			throw new AssertionError("expected " + count + " " + what + ", saw " + counter.get());
 	}
 
 	/** Makes every connection past the first one a wedge: accepted and handshaken, never read. */
@@ -317,7 +328,8 @@ final class TlsPeer implements AutoCloseable {
 		in.readNBytes(hostnameLength);
 		out.writeInt(NetUtils.MAGIC_AMOK);
 		out.flush();
-		SSLSocket tls = (SSLSocket) context.getSocketFactory().createSocket(plain, plain.getInetAddress().getHostAddress(), plain.getPort(), true);
+		SSLSocket tls = (SSLSocket) context.getSocketFactory()
+				.createSocket(plain, plain.getInetAddress().getHostAddress(), plain.getPort(), true);
 		tls.setUseClientMode(false);
 		tls.setEnabledProtocols(new String[]{"TLSv1.3"});
 		tls.startHandshake();
@@ -434,7 +446,12 @@ final class TlsPeer implements AutoCloseable {
 		}
 	}
 
-	private void answer(SSLSocket socket, BufferedOutputStream out, Request request, CountDownLatch pipeline, AtomicBoolean answering) {
+	private void answer(
+			SSLSocket socket,
+			BufferedOutputStream out,
+			Request request,
+			CountDownLatch pipeline,
+			AtomicBoolean answering) {
 		try {
 			if (answering.compareAndSet(false, true) && pipeline != null) {
 				pipeline.await(10, TimeUnit.SECONDS);
@@ -460,7 +477,9 @@ final class TlsPeer implements AutoCloseable {
 
 	private static void write(BufferedOutputStream out, Response response) throws IOException {
 		if (response.closeFramed()) {
-			out.write(("HTTP/1.1 " + response.status() + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+			out.write(
+					("HTTP/1.1 " + response.status() + "\r\nConnection: close\r\n\r\n")
+							.getBytes(StandardCharsets.UTF_8));
 			out.write(response.body());
 			out.flush();
 			return;
@@ -479,7 +498,8 @@ final class TlsPeer implements AutoCloseable {
 		String key = routeKey(request.path());
 		byte[] content = key == null ? null : store.get(key);
 		if (content == null) return Response.status("404 Not Found");
-		if (request.object() && throttleRemaining.getAndDecrement() > 0) return Response.status("503 Service Unavailable", "Retry-After: " + throttleRetryAfterSeconds.get());
+		if (request.object() && throttleRemaining.getAndDecrement() > 0)
+			return Response.status("503 Service Unavailable", "Retry-After: " + throttleRetryAfterSeconds.get());
 		// The barebones static host class without a Content-Length on documents: the body ends only with the
 		// connection, conditionals included.
 		if (closeFramedDocuments && !request.object()) return Response.closeFramed(content);
@@ -487,10 +507,14 @@ final class TlsPeer implements AutoCloseable {
 			// The S3 class of host: ETag is an MD5 token, and only a matching token in the validator list earns a
 			// 304 - our sha1 is invisible to it, exactly like a real bucket.
 			String etag = foreignEtag(content);
-			if (request.ifNoneMatch != null && Arrays.stream(request.ifNoneMatch.split(",")).map(String::trim).anyMatch(etag::equals)) return Response.status("304 Not Modified", "ETag: " + etag);
+			if (request.ifNoneMatch != null
+					&& Arrays.stream(request.ifNoneMatch.split(",")).map(String::trim).anyMatch(etag::equals))
+				return Response.status("304 Not Modified", "ETag: " + etag);
 			return Response.ok(content, "ETag: " + etag);
 		}
-		if (!request.object() && request.ifNoneMatch != null && cooperate && HashUtils.sha1(content).equals(request.ifNoneMatch.replace("\"", ""))) return Response.status("304 Not Modified");
+		if (!request.object() && request.ifNoneMatch != null && cooperate
+				&& HashUtils.sha1(content).equals(request.ifNoneMatch.replace("\"", "")))
+			return Response.status("304 Not Modified");
 		// The barebones static host class: every object request is answered 200 with the full body, no
 		// Content-Range, Range ignored. With chunkedObjects it also answers chunked: the CDN shape.
 		if (request.object() && ignoreRanges) {
@@ -499,31 +523,46 @@ final class TlsPeer implements AutoCloseable {
 		}
 		if (request.object() && closeFramedObjects) return Response.closeFramed(content);
 		long[] range = parseRange(request.range, content.length);
-		if (range != null && range[0] >= content.length) return Response.status("416 Range Not Satisfiable", "Content-Range: bytes */" + content.length);
+		if (range != null && range[0] >= content.length)
+			return Response.status("416 Range Not Satisfiable", "Content-Range: bytes */" + content.length);
 		if (range != null) {
 			ranges.add(range);
 			byte[] slice = Arrays.copyOfRange(content, (int) range[0], (int) range[1] + 1);
-			String contentRange = "Content-Range: bytes " + (lieAboutResumeStart ? range[0] + 5 : range[0]) + "-" + range[1] + "/" + content.length;
+			String contentRange = "Content-Range: bytes " + (lieAboutResumeStart ? range[0] + 5 : range[0]) + "-"
+					+ range[1] + "/" + content.length;
 			if (overlongPartials) {
 				// A hostile host: the partial carries far more than the slice it claims, declared or chunked.
 				byte[] overlong = Arrays.copyOf(slice, slice.length + 64 * 1024);
-				return chunkedObjects ? Response.ok(overlong, contentRange).asChunked().withStatus("206 Partial Content") : Response.ok(overlong, contentRange).withStatus("206 Partial Content");
+				return chunkedObjects
+						? Response.ok(overlong, contentRange).asChunked().withStatus("206 Partial Content")
+						: Response.ok(overlong, contentRange).withStatus("206 Partial Content");
 			}
 			return Response.ok(slice, contentRange).withStatus("206 Partial Content");
 		}
 		lastResponseZstd.set(false);
-		if (compressDocuments && !request.object() && request.acceptEncoding != null && request.acceptEncoding.toLowerCase(Locale.ROOT).contains("zstd")) {
+		if (compressDocuments && !request.object() && request.acceptEncoding != null
+				&& request.acceptEncoding.toLowerCase(Locale.ROOT).contains("zstd")) {
 			lastResponseZstd.set(true);
 			byte[] compressed = zstdCompress(content);
-			return chunkedDocuments ? Response.ok(compressed, "Content-Encoding: zstd").asChunked() : Response.ok(compressed, "Content-Encoding: zstd");
+			return chunkedDocuments ? Response.ok(compressed, "Content-Encoding: zstd").asChunked()
+					: Response.ok(compressed, "Content-Encoding: zstd");
 		}
-		if (gzipDocuments && !request.object() && request.acceptEncoding != null) return Response.ok(gzipCompress(content), "Content-Encoding: gzip").asChunked().delayed(delayFinalChunk ? 1500 : 0);
+		if (gzipDocuments && !request.object() && request.acceptEncoding != null)
+			return Response.ok(gzipCompress(content), "Content-Encoding: gzip")
+					.asChunked()
+					.delayed(delayFinalChunk ? 1500 : 0);
 		if (chunkedObjects && request.object()) return Response.ok(content).asChunked();
-		return extraTransferEncoding == null ? Response.ok(content) : Response.ok(content, "Transfer-Encoding: " + extraTransferEncoding);
+		return extraTransferEncoding == null ? Response.ok(content)
+				: Response.ok(content, "Transfer-Encoding: " + extraTransferEncoding);
 	}
 
 	/** The same body in chunked framing, cut into odd-sized frames so the de-framer sees several; the terminator may be held back past the body's end. */
-	private static void respondChunked(BufferedOutputStream out, String status, byte[] body, long finalChunkDelayMillis, String... headers) throws IOException {
+	private static void respondChunked(
+			BufferedOutputStream out,
+			String status,
+			byte[] body,
+			long finalChunkDelayMillis,
+			String... headers) throws IOException {
 		StringBuilder head = new StringBuilder(128);
 		head.append("HTTP/1.1 ").append(status).append("\r\n");
 		head.append("Transfer-Encoding: chunked\r\n");
@@ -661,9 +700,11 @@ final class TlsPeer implements AutoCloseable {
 
 	private static X509Certificate selfSigned(KeyPair keyPair) throws Exception {
 		X500Name subject = new X500Name("CN=AutoModpack TlsPeer");
-		var builder = new JcaX509v3CertificateBuilder(subject, new BigInteger(64, new SecureRandom()), Date.from(Instant.now().minusSeconds(60)), Date.from(Instant.now().plusSeconds(3600)), subject,
-				keyPair.getPublic());
-		return new JcaX509CertificateConverter().getCertificate(builder.build(new JcaContentSignerBuilder("SHA256WithRSA").build(keyPair.getPrivate())));
+		var builder = new JcaX509v3CertificateBuilder(
+				subject, new BigInteger(64, new SecureRandom()), Date.from(Instant.now().minusSeconds(60)),
+				Date.from(Instant.now().plusSeconds(3600)), subject, keyPair.getPublic());
+		return new JcaX509CertificateConverter().getCertificate(
+				builder.build(new JcaContentSignerBuilder("SHA256WithRSA").build(keyPair.getPrivate())));
 	}
 
 	/** A raw client connection to this peer, so the ranged wire method is driven directly. */
@@ -745,7 +786,8 @@ final class TlsPeer implements AutoCloseable {
 	}
 
 	static void downloadDocument(DownloadClient client, String key, Path destination) throws Exception {
-		client.downloadDocument(key.getBytes(StandardCharsets.UTF_8), destination, null, (IntConsumer) null).get(AWAIT_SECONDS, TimeUnit.SECONDS);
+		client.downloadDocument(key.getBytes(StandardCharsets.UTF_8), destination, null, (IntConsumer) null)
+				.get(AWAIT_SECONDS, TimeUnit.SECONDS);
 	}
 
 	private static void closeQuietly(SSLSocket socket) {

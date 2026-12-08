@@ -54,9 +54,11 @@ final class AutoTestTransport {
 				writeFile(dir.resolve("bridge-state.json"), state.toString());
 				READY_STATE_PUBLISHED.set(true);
 				READY_STATE_WRITE_FAILED.set(false);
-				AutoTestBridge.LOGGER.info("AutoModpack autotest: client ready on 127.0.0.1:{}, wrote bridge-state.json", port);
+				AutoTestBridge.LOGGER
+						.info("AutoModpack autotest: client ready on 127.0.0.1:{}, wrote bridge-state.json", port);
 			} catch (IOException e) {
-				if (READY_STATE_WRITE_FAILED.compareAndSet(false, true)) AutoTestBridge.LOGGER.error("Cannot write client-ready state", e);
+				if (READY_STATE_WRITE_FAILED.compareAndSet(false, true))
+					AutoTestBridge.LOGGER.error("Cannot write client-ready state", e);
 			}
 		}
 	}
@@ -85,8 +87,10 @@ final class AutoTestTransport {
 
 	static void serveClient(Socket socket, String token) {
 		try (socket;
-				BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
-				BufferedWriter out = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8))) {
+				BufferedReader in = new BufferedReader(
+						new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+				BufferedWriter out = new BufferedWriter(
+						new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8))) {
 			socket.setTcpNoDelay(true);
 			String line;
 			while ((line = in.readLine()) != null) {
@@ -183,7 +187,9 @@ final class AutoTestTransport {
 			T result = f.get(MAIN_THREAD_TIMEOUT_SECONDS, TimeUnit.SECONDS);
 			return result instanceof String string ? string : String.valueOf(result);
 		} catch (TimeoutException e) {
-			return err("main_thread_timeout", "Minecraft main thread did not respond within " + MAIN_THREAD_TIMEOUT_SECONDS + "s");
+			return err(
+					"main_thread_timeout",
+					"Minecraft main thread did not respond within " + MAIN_THREAD_TIMEOUT_SECONDS + "s");
 		}
 	}
 

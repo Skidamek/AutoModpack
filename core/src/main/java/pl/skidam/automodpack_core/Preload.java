@@ -76,7 +76,9 @@ public class Preload {
 	/** Both roles run their real jars from mods/, so the instance-level swap recovers before any role machinery wakes up. */
 	private void recoverPendingSelfUpdate() {
 		Path gameDirectory = GameDirectory.current();
-		recoverPendingSelfUpdate(gameDirectory, DataRootResolver.resolve(gameDirectory), SelfUpdateSwap::recover, UpdateRecovery::handoffToHelper);
+		recoverPendingSelfUpdate(
+				gameDirectory, DataRootResolver.resolve(gameDirectory), SelfUpdateSwap::recover,
+				UpdateRecovery::handoffToHelper);
 	}
 
 	@FunctionalInterface
@@ -84,7 +86,11 @@ public class Preload {
 		SelfUpdateSwap.Recovery recover(Path gameDirectory, DataRootResolver.Location dataLocation) throws IOException;
 	}
 
-	static void recoverPendingSelfUpdate(Path gameDirectory, DataRootResolver.Location dataLocation, SelfUpdateRecovery recovery, Runnable handoffToHelper) {
+	static void recoverPendingSelfUpdate(
+			Path gameDirectory,
+			DataRootResolver.Location dataLocation,
+			SelfUpdateRecovery recovery,
+			Runnable handoffToHelper) {
 		SelfUpdateSwap.Recovery result;
 		try {
 			result = recovery.recover(gameDirectory, dataLocation);
@@ -92,10 +98,12 @@ public class Preload {
 			throw new IllegalStateException("Cannot recover the pending AutoModpack self-update", e);
 		}
 		if (result == SelfUpdateSwap.Recovery.RETIRE_LOCKED) {
-			LOGGER.error("The pending AutoModpack self-update cannot retire its superseded jar because it is held open; keeping the record so the detached helper finishes the delete after this game exits");
+			LOGGER.error(
+					"The pending AutoModpack self-update cannot retire its superseded jar because it is held open; keeping the record so the detached helper finishes the delete after this game exits");
 			handoffToHelper.run();
 		} else if (result == SelfUpdateSwap.Recovery.BUSY) {
-			LOGGER.debug("Another process is already recovering the pending AutoModpack self-update; leaving it to the next boot");
+			LOGGER.debug(
+					"Another process is already recovering the pending AutoModpack self-update; leaving it to the next boot");
 		}
 	}
 
@@ -111,7 +119,11 @@ public class Preload {
 		Environment.beginPrelaunch();
 		LoaderServices.installModpackLoader(modpackLoader);
 		Path thisModJar = JarUtils.getJarPath(this.getClass());
-		Environment.install(loaderManager.getEnvironmentType(), loaderManager.getPlatformType(), loaderManager.getPlatformType().toString().toLowerCase(Locale.ROOT), loaderManager.getModVersion("minecraft"),
-				loaderManager.getLoaderVersion(), JarFacts.getModVersion(thisModJar), loaderManager.isDevelopmentEnvironment(), thisModJar, loaderManager.runsBeforeModsDiscovery());
+		Environment.install(
+				loaderManager.getEnvironmentType(), loaderManager.getPlatformType(),
+				loaderManager.getPlatformType().toString().toLowerCase(Locale.ROOT),
+				loaderManager.getModVersion("minecraft"), loaderManager.getLoaderVersion(),
+				JarFacts.getModVersion(thisModJar), loaderManager.isDevelopmentEnvironment(), thisModJar,
+				loaderManager.runsBeforeModsDiscovery());
 	}
 }

@@ -107,16 +107,22 @@ public class MessageScreen extends VersionedScreen {
 		int stackHeight = 0;
 		if (prompt.field() != null) {
 			// The countdown and the fingerprint feedback each draw one line in the hint slot, so the slot never shrinks below it.
-			int hintHeight = Math.max(hintLines.size(), prompt.enabledAfterSeconds() > 0 || fingerprintField() ? 1 : 0) * LINE_HEIGHT;
-			stackHeight = stackLines.size() * LINE_HEIGHT + ActionAreaLayout.SEAM + ActionAreaLayout.BUTTON_HEIGHT + ActionAreaLayout.SEAM + hintHeight;
+			int hintHeight = Math.max(hintLines.size(), prompt.enabledAfterSeconds() > 0 || fingerprintField() ? 1 : 0)
+					* LINE_HEIGHT;
+			stackHeight = stackLines.size() * LINE_HEIGHT + ActionAreaLayout.SEAM + ActionAreaLayout.BUTTON_HEIGHT
+					+ ActionAreaLayout.SEAM + hintHeight;
 		}
 		List<Row> builtRows = rows();
 		ActionRow[] actionRows = new ActionRow[builtRows.size()];
-		for (int index = 0; index < builtRows.size(); index++) actionRows[index] = actionRow(builtRows.get(index).kind(), definitions(builtRows.get(index)));
-		DialogLayout layout = layoutDialogWithActions(28, headerLines * LINE_HEIGHT, bodyLines.size() * LINE_HEIGHT, stackHeight, actionRows);
+		for (int index = 0; index < builtRows.size(); index++)
+			actionRows[index] = actionRow(builtRows.get(index).kind(), definitions(builtRows.get(index)));
+		DialogLayout layout = layoutDialogWithActions(
+				28, headerLines * LINE_HEIGHT, bodyLines.size() * LINE_HEIGHT, stackHeight, actionRows);
 		this.titleTop = layout.titleTop();
 		addActionArea(ActionAreaLayout.FOOTER_RAIL, this.height - 28, actionRows);
-		if (countdown != null && countdown.running()) for (ActionDefinition definition : gated) if (definition.widget() != null) definition.widget().active = false;
+		if (countdown != null && countdown.running())
+			for (ActionDefinition definition : gated)
+				if (definition.widget() != null) definition.widget().active = false;
 		if (prompt.field() != null) {
 			addCenteredScrollBody(BODY, layout.column().bodyTop(), layout.column().bodyBottom(), bodyLines);
 			stackTop = layout.column().stackTop();
@@ -124,10 +130,15 @@ public class MessageScreen extends VersionedScreen {
 			Component pasteLabel = VersionedText.text("automodpack.validation.fingerprint.paste");
 			int pasteWidth = fingerprintField() ? this.font.width(pasteLabel) + 16 : 0;
 			int fieldRail = Math.max(1, panelWidth(BODY) - (pasteWidth > 0 ? pasteWidth + ActionAreaLayout.SEAM : 0));
-			field = fieldWidget(panelLeft(BODY), fieldY, fieldRail, VersionedText.literal(resolve(prompt.field().label())), VersionedText.literal(resolve(prompt.field().helpHint())),
+			field = fieldWidget(
+					panelLeft(BODY), fieldY, fieldRail, VersionedText.literal(resolve(prompt.field().label())),
+					VersionedText.literal(resolve(prompt.field().helpHint())),
 					fingerprintField() ? FINGERPRINT_FIELD_MAX_LENGTH : FIELD_MAX_LENGTH);
 			if (pasteWidth > 0)
-				addRenderableWidget(buttonWidget(panelLeft(BODY) + panelWidth(BODY) - pasteWidth, fieldY, pasteWidth, ActionAreaLayout.BUTTON_HEIGHT, pasteLabel, button -> pasteFingerprint()));
+				addRenderableWidget(
+						buttonWidget(
+								panelLeft(BODY) + panelWidth(BODY) - pasteWidth, fieldY, pasteWidth,
+								ActionAreaLayout.BUTTON_HEIGHT, pasteLabel, button -> pasteFingerprint()));
 			// The responder keeps fieldValue live typed text, so a resize (init runs again) restores it instead of "".
 			field.setResponder(value -> {
 				fieldValue = value;
@@ -136,7 +147,9 @@ public class MessageScreen extends VersionedScreen {
 			field.setValue(fieldValue);
 			setInitialFocus(field);
 		} else if (prompt.fullWidth()) {
-			addScrollBody(Math.max(1, this.width - 30), layout.column().bodyTop(), layout.column().bodyBottom(), bodyLines, true);
+			addScrollBody(
+					Math.max(1, this.width - 30), layout.column().bodyTop(), layout.column().bodyBottom(), bodyLines,
+					true);
 		} else {
 			addCenteredScrollBody(BODY, layout.column().bodyTop(), layout.column().bodyBottom(), bodyLines);
 		}
@@ -169,7 +182,11 @@ public class MessageScreen extends VersionedScreen {
 			}
 			List<Button> buttons = new ArrayList<>();
 			for (Prompt.Action action : row.actions()) buttons.add(button(action));
-			rows.add(new Row(row.kind() == RowKind.FOOTER ? ActionAreaLayout.RowKind.FOOTER : ActionAreaLayout.RowKind.AUXILIARY, buttons));
+			rows.add(
+					new Row(
+							row.kind() == RowKind.FOOTER ? ActionAreaLayout.RowKind.FOOTER
+									: ActionAreaLayout.RowKind.AUXILIARY,
+							buttons));
 		}
 		if (!extrasAdded) rows.addAll(extraAuxiliaryRows());
 		return rows;
@@ -214,7 +231,8 @@ public class MessageScreen extends VersionedScreen {
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		drawCenteredTextWithShadow(matrices, this.font, titleComponent, this.width / 2, titleTop, titleColor(prompt.titleTone()));
+		drawCenteredTextWithShadow(
+				matrices, this.font, titleComponent, this.width / 2, titleTop, titleColor(prompt.titleTone()));
 		int y = titleTop;
 		for (Component header : headerComponents) {
 			y += LINE_HEIGHT;
@@ -223,14 +241,22 @@ public class MessageScreen extends VersionedScreen {
 		if (prompt.field() == null) return;
 		drawCenteredLines(matrices, stackLines, stackTop);
 		int hintY = fieldY + ActionAreaLayout.BUTTON_HEIGHT + ActionAreaLayout.SEAM;
-		if (countdown != null && countdown.running()) drawCountdown(matrices, VersionedText.text("automodpack.validation.skip.countdown", countdown.secondsRemaining()), hintY);
-		else if (fingerprintFeedback != null) drawCenteredTextWithShadow(matrices, this.font, fingerprintFeedback, this.width / 2, hintY, TextColors.WHITE);
-		else drawCenteredLines(matrices, hintLines, hintY);
+		if (countdown != null && countdown.running())
+			drawCountdown(
+					matrices, VersionedText.text("automodpack.validation.skip.countdown", countdown.secondsRemaining()),
+					hintY);
+		else
+			if (fingerprintFeedback != null)
+				drawCenteredTextWithShadow(
+						matrices, this.font, fingerprintFeedback, this.width / 2, hintY, TextColors.WHITE);
+			else
+				drawCenteredLines(matrices, hintLines, hintY);
 	}
 
 	@Override
 	public boolean onKeyPress(int keyCode, int scanCode, int modifiers) {
-		if (field != null && field.isFocused() && isEnterKey(keyCode) && primaryDefinition != null && primaryDefinition.widget() != null && primaryDefinition.widget().active && primaryPress != null) {
+		if (field != null && field.isFocused() && isEnterKey(keyCode) && primaryDefinition != null
+				&& primaryDefinition.widget() != null && primaryDefinition.widget().active && primaryPress != null) {
 			primaryPress.run();
 			return true;
 		}
@@ -260,14 +286,17 @@ public class MessageScreen extends VersionedScreen {
 		String expected = resolve(prompt.field().expected());
 		boolean matches = switch (prompt.field().match()) {
 			case FINGERPRINT -> NetUtils.matchesFingerprint(fieldValue, expected);
-			case PHRASE -> L10n.matchesPhrase(fieldValue, expected) || L10n.matchesPhrase(fieldValue, ENGLISH_SKIP_PHRASE);
+			case PHRASE ->
+				L10n.matchesPhrase(fieldValue, expected) || L10n.matchesPhrase(fieldValue, ENGLISH_SKIP_PHRASE);
 		};
 		if (matches) {
 			fieldValue = "";
 			if (field != null) field.setValue("");
 			return true;
 		}
-		VersionedToasts.add(VersionedText.text(prompt.field().failure().key(), resolvedArgs(prompt.field().failure())), VersionedText.text("automodpack.retry"));
+		VersionedToasts.add(
+				VersionedText.text(prompt.field().failure().key(), resolvedArgs(prompt.field().failure())),
+				VersionedText.text("automodpack.retry"));
 		return false;
 	}
 
@@ -291,15 +320,19 @@ public class MessageScreen extends VersionedScreen {
 	private Component fingerprintFeedback(String value) {
 		if (!fingerprintField() || NetUtils.extractFingerprint(value) == null) return null;
 		boolean matches = NetUtils.matchesFingerprint(value, resolve(prompt.field().expected()));
-		String text = VersionedText.str(matches ? "automodpack.validation.fingerprint.matches" : "automodpack.validation.fingerprint.mismatch");
-		return VersionedText.literal(truncateToWidth(this.font, text, panelWidth(BODY))).withStyle(matches ? ChatFormatting.GREEN : ChatFormatting.RED);
+		String text = VersionedText.str(
+				matches ? "automodpack.validation.fingerprint.matches" : "automodpack.validation.fingerprint.mismatch");
+		return VersionedText.literal(truncateToWidth(this.font, text, panelWidth(BODY)))
+				.withStyle(matches ? ChatFormatting.GREEN : ChatFormatting.RED);
 	}
 
 	private List<Component> headers() {
 		List<Component> headers = new ArrayList<>();
-		if (copied && prompt.kind() == Prompt.Kind.FAILURE) headers.add(styled(Text.of("automodpack.error.copied"), Tone.SUCCESS, false));
+		if (copied && prompt.kind() == Prompt.Kind.FAILURE)
+			headers.add(styled(Text.of("automodpack.error.copied"), Tone.SUCCESS, false));
 		for (Header header : prompt.headers()) headers.add(styled(header.line(), header.tone(), header.bold()));
-		if (copied && prompt.kind() != Prompt.Kind.FAILURE) headers.add(styled(Text.of("automodpack.error.copied"), Tone.SUCCESS, false));
+		if (copied && prompt.kind() != Prompt.Kind.FAILURE)
+			headers.add(styled(Text.of("automodpack.error.copied"), Tone.SUCCESS, false));
 		return headers;
 	}
 
@@ -314,7 +347,8 @@ public class MessageScreen extends VersionedScreen {
 
 	private List<MutableComponent> wrapped(Line line, Tone tone, int wrapWidth) {
 		ChatFormatting formatting = formatting(tone);
-		return formatting == null ? wrapParagraph(this.font, resolve(line), wrapWidth) : wrapParagraph(this.font, resolve(line), wrapWidth, formatting);
+		return formatting == null ? wrapParagraph(this.font, resolve(line), wrapWidth)
+				: wrapParagraph(this.font, resolve(line), wrapWidth, formatting);
 	}
 
 	private static Component styled(Line line, boolean bold) {
@@ -420,9 +454,14 @@ public class MessageScreen extends VersionedScreen {
 		@Override
 		protected List<Row> extraAuxiliaryRows() {
 			if (stalePacks.isEmpty()) return List.of();
-			return List.of(new Row(ActionAreaLayout.RowKind.AUXILIARY,
-					List.of(new Button(VersionedText.text("automodpack.restart.removeStale"), () -> controller.offerStalePackRemoval(this::reloadAfterStaleRemoval),
-							ActionAreaLayout.Role.OPTIONAL))));
+			return List.of(
+					new Row(
+							ActionAreaLayout.RowKind.AUXILIARY,
+							List.of(
+									new Button(
+											VersionedText.text("automodpack.restart.removeStale"),
+											() -> controller.offerStalePackRemoval(this::reloadAfterStaleRemoval),
+											ActionAreaLayout.Role.OPTIONAL))));
 		}
 
 		/** The removal flow forgets packs one by one; rescan on return so the row reflects what is actually left. */
