@@ -27,6 +27,10 @@
     "name": "Compatibility",
     "icon": null
   },
+  "upgrading-from-v4.mdx": {
+    "name": "Upgrading from v4",
+    "icon": null
+  },
   "faq.mdx": {
     "name": "FAQ",
     "icon": null
