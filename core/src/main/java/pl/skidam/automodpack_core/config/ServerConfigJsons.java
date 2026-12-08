@@ -1,6 +1,5 @@
 package pl.skidam.automodpack_core.config;
 
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -36,7 +35,6 @@ public class ServerConfigJsons {
 		public String exportHttpDirectory = "";
 		public boolean exportHttpIncludeAll = false;
 		public boolean selfUpdater = false;
-		public Set<String> acceptedLoaders = new HashSet<>();
 		public boolean advertiseVersionsToSync = true;
 	}
 

@@ -1,7 +1,7 @@
 package pl.skidam.automodpack.networking.packet;
 
 import java.nio.charset.StandardCharsets;
-import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -32,7 +32,6 @@ import pl.skidam.automodpack_core.auth.SecretsStore;
 import pl.skidam.automodpack_core.config.ConfigUtils;
 import pl.skidam.automodpack_core.config.ServerConfigStore;
 import pl.skidam.automodpack_core.env.Environment;
-import pl.skidam.automodpack_core.env.ModPlatform;
 import pl.skidam.automodpack_core.host.Hosting;
 import pl.skidam.automodpack_core.modpack.PackAbsence;
 import pl.skidam.automodpack_core.net.ModpackConnectionMode;
@@ -103,7 +102,6 @@ public class ConnectS2CPacket {
 			ServerLoginNetworkAddon addon,
 			GameProfile profile,
 			String playerName) {
-		warnUnknownAcceptedLoaders();
 		boolean generating = Hosting.executor().isGenerating();
 		boolean nothingToServeHere = nothingToServeHere();
 
@@ -128,9 +126,9 @@ public class ConnectS2CPacket {
 		}
 
 		WireJsons.ConnectDataFields connectData = new WireJsons.ConnectDataFields(
-				Environment.current().modVersion(), Environment.current().mcVersion(),
-				ConfigUtils.advertisedLoaders(ServerConfigStore.current()), ServerConfigStore.current().requireModpack,
-				generating, route, secret);
+				Environment.current().modVersion(), Environment.current().mcVersion(), Environment.current().loader(),
+				Environment.current().loaderVersion(), ConfigUtils.acceptedLoaders(ServerConfigStore.current()),
+				ServerConfigStore.current().requireModpack, generating, route, secret);
 
 		FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
 		buf.writeUtf(connectData.toJson(), Short.MAX_VALUE);
@@ -167,9 +165,11 @@ public class ConnectS2CPacket {
 			if (!understood) {
 				// Could be a vanilla client or a <v5.0.0-rc.8 AutoModpack client; send legacy HANDSHAKE so older clients trigger SelfUpdater.
 				FriendlyByteBuf legacyBuf = new FriendlyByteBuf(Unpooled.buffer());
+				// The legacy packet has no "any loader" form, so a loader-agnostic pack still names this server's loader.
+				Set<String> accepted = ConfigUtils.acceptedLoaders(ServerConfigStore.current());
 				HandshakePacket legacy = new HandshakePacket(
-						ConfigUtils.advertisedLoaders(ServerConfigStore.current()), Environment.current().modVersion(),
-						Environment.current().mcVersion());
+						accepted == null ? Set.of(Environment.current().loader()) : accepted,
+						Environment.current().modVersion(), Environment.current().mcVersion());
 				legacyBuf.writeUtf(legacy.toJson(), Short.MAX_VALUE);
 				addon.sendQuery(LoginChannel.HANDSHAKE, legacyBuf);
 				return;
@@ -321,21 +321,6 @@ public class ConnectS2CPacket {
 	private static boolean nothingToServeHere() {
 		PackAbsence absence = Hosting.role().absence();
 		return absence != null && Hosting.server().endpointOwner() == NettyServer.EndpointOwner.BUILT_IN;
-	}
-
-	private static void warnUnknownAcceptedLoaders() {
-		if (ServerConfigStore.current().acceptedLoaders == null) return;
-		for (String loader : ServerConfigStore.current().acceptedLoaders) {
-			if (loader == null || loader.isBlank() || knownLoader(loader)) continue;
-			LOGGER.warn("Unknown accepted-loader '{}'; it will never match", loader);
-		}
-	}
-
-	private static boolean knownLoader(String loader) {
-		for (ModPlatform type : ModPlatform.values()) {
-			if (type.name().toLowerCase(Locale.ROOT).equals(loader.toLowerCase(Locale.ROOT))) return true;
-		}
-		return Environment.current().loader() != null && Environment.current().loader().equalsIgnoreCase(loader);
 	}
 
 	private static void markModded(ServerLoginPacketListenerImpl handler, boolean hasAutoModpack) {

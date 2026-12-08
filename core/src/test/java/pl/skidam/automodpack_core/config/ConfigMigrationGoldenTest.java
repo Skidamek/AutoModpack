@@ -63,7 +63,6 @@ class ConfigMigrationGoldenTest {
 		assertEquals("export", config.exportHttpDirectory);
 		assertTrue(config.exportHttpIncludeAll);
 		assertTrue(config.selfUpdater);
-		assertEquals(Set.of("fabric"), config.acceptedLoaders);
 		assertFalse(config.advertiseVersionsToSync);
 		assertTrue(Files.isRegularFile(dir.resolve("automodpack-server.json.backup")));
 		assertFalse(Files.exists(json));
@@ -124,7 +123,6 @@ class ConfigMigrationGoldenTest {
 		assertEquals("export", config.exportHttpDirectory);
 		assertTrue(config.exportHttpIncludeAll);
 		assertTrue(config.selfUpdater);
-		assertEquals(Set.of("fabric", "neoforge"), config.acceptedLoaders);
 		assertFalse(config.advertiseVersionsToSync);
 		assertTrue(Files.isRegularFile(dir.resolve("server.conf.backup")));
 		assertFalse(Files.exists(conf));
@@ -305,8 +303,6 @@ class ConfigMigrationGoldenTest {
 			generate-modpack-on-start = false
 			require-modpack = true
 			self-updater = true
-			# extra loaders allowed to join; this server's loader is always accepted
-			accepted-loaders = ["fabric"]
 			# tell clients the pack Minecraft and loader versions
 			advertise-versions-to-sync = false
 
@@ -375,8 +371,6 @@ class ConfigMigrationGoldenTest {
 			generate-modpack-on-start = false
 			require-modpack = true
 			self-updater = true
-			# extra loaders allowed to join; this server's loader is always accepted
-			accepted-loaders = ["fabric", "neoforge"]
 			# tell clients the pack Minecraft and loader versions
 			advertise-versions-to-sync = false
 
@@ -450,8 +444,6 @@ class ConfigMigrationGoldenTest {
 			generate-modpack-on-start = true
 			require-modpack = true
 			self-updater = false
-			# extra loaders allowed to join; this server's loader is always accepted
-			accepted-loaders = []
 			# tell clients the pack Minecraft and loader versions
 			advertise-versions-to-sync = true
 

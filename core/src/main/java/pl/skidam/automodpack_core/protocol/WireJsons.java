@@ -118,6 +118,10 @@ public final class WireJsons {
 		public int v = WIRE_CONTRACT_VERSION;
 		public String amVersion;
 		public String mcVersion;
+		/** The host's loader and loader version, so a same-Minecraft mismatch can name the exact target to switch to. */
+		public String loader;
+		public String loaderVersion;
+		/** Null accepts any loader; a set accepts only its members. */
 		public Set<String> accepts;
 		/** Frozen across contracts, see {@link ConnectHeader}. */
 		public boolean require;
@@ -129,9 +133,16 @@ public final class WireJsons {
 
 		public ConnectDataFields(String amVersion, String mcVersion, Set<String> accepts, boolean require,
 				boolean generating, RouteFields route, Secrets.Secret secret) {
+			this(amVersion, mcVersion, null, null, accepts, require, generating, route, secret);
+		}
+
+		public ConnectDataFields(String amVersion, String mcVersion, String loader, String loaderVersion,
+				Set<String> accepts, boolean require, boolean generating, RouteFields route, Secrets.Secret secret) {
 			this.v = WIRE_CONTRACT_VERSION;
 			this.amVersion = amVersion;
 			this.mcVersion = mcVersion;
+			this.loader = loader;
+			this.loaderVersion = loaderVersion;
 			this.accepts = accepts;
 			this.require = require;
 			this.generating = generating;
@@ -155,6 +166,8 @@ public final class WireJsons {
 		public PackAbsence.Kind absence;
 		public TargetFields target;
 		public boolean require;
+		/** True when downloading needs a login-issued secret. */
+		public boolean authRequired;
 		public RouteFields route;
 		public String generation;
 

@@ -4,8 +4,6 @@ import static pl.skidam.automodpack_core.storage.StoragePaths.SERVER_CONFIG_FILE
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -48,22 +46,12 @@ public class ConfigUtils {
 	}
 
 	public static ServerConfigJsons.ServerConfigFieldsV3 loadOrCreateServerConfig() {
-		ServerConfigJsons.ServerConfigFieldsV3 config = TomlConfigs.readOrCreate(
+		return TomlConfigs.readOrCreate(
 				SERVER_CONFIG_FILE, ServerConfigJsons.ServerConfigFieldsV3.class,
 				ServerConfigJsons.ServerConfigFieldsV3::new);
-		// Seeded on first load only. Handshake still accepts this server's loader if the file later omits it.
-		if (config.acceptedLoaders == null || config.acceptedLoaders.isEmpty()) {
-			config.acceptedLoaders = new HashSet<>(Set.of(Environment.current().loader()));
-			saveServerConfig(config);
-		}
-		return config;
 	}
 
 	/** Saves by reconciliation: the admin's comments and layout survive; only real value changes splice. */
-	private static void saveServerConfig(ServerConfigJsons.ServerConfigFieldsV3 config) {
-		saveServerConfig(SERVER_CONFIG_FILE, config);
-	}
-
 	private static void saveServerConfig(Path serverConfigFile, ServerConfigJsons.ServerConfigFieldsV3 config) {
 		try {
 			TomlConfigs.save(serverConfigFile, config, ServerConfigJsons.ServerConfigFieldsV3.class);
@@ -72,17 +60,13 @@ public class ConfigUtils {
 		}
 	}
 
-	/** Loaders advertised in the login handshake: the file's extra names plus this server's loader. */
-	public static Set<String> advertisedLoaders(ServerConfigJsons.ServerConfigFieldsV3 config) {
-		LinkedHashSet<String> accepted = new LinkedHashSet<>();
-		if (config != null && config.acceptedLoaders != null) {
-			for (String loader : config.acceptedLoaders) {
-				if (loader == null || loader.isBlank()) continue;
-				accepted.add(loader);
-			}
-		}
+	/**
+	 * Loaders the login handshake accepts: this server's loader while version sync is advertised, or null (any loader)
+	 * when it is not.
+	 */
+	public static Set<String> acceptedLoaders(ServerConfigJsons.ServerConfigFieldsV3 config) {
+		if (config != null && !config.advertiseVersionsToSync) return null;
 		String loader = Environment.current().loader();
-		if (loader != null && !loader.isBlank()) accepted.add(loader);
-		return accepted;
+		return loader == null || loader.isBlank() ? null : Set.of(loader);
 	}
 }

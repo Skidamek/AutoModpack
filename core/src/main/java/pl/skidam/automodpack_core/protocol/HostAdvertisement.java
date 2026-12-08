@@ -27,6 +27,7 @@ public final class HostAdvertisement {
 		ad.v = WireJsons.WIRE_CONTRACT_VERSION;
 		ad.amVersion = env == null ? null : env.modVersion();
 		ad.require = config != null && config.requireModpack;
+		ad.authRequired = config != null && config.validateSecrets;
 
 		GenerationHosting.HostedCatalogue catalogue = hosting == null ? null : hosting.catalogue();
 		if (catalogue == null) {
@@ -60,7 +61,7 @@ public final class HostAdvertisement {
 				? new WireJsons.TargetFields(
 						nullIfBlank(manifest.mcVersion()), nullIfBlank(manifest.loader()),
 						nullIfBlank(manifest.loaderVersion()))
-				: null;
+				: currentServerTarget();
 		return ad;
 	}
 

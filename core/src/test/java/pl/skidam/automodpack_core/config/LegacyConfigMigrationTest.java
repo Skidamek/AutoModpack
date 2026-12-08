@@ -118,7 +118,6 @@ class LegacyConfigMigrationTest {
 		assertEquals("play.example.org", config.advertisedEndpointHost);
 		assertEquals(ModpackConnectionMode.HTTP, config.connectionMode);
 		assertFalse(config.validateSecrets);
-		assertEquals(Set.of("fabric", "neoforge"), config.acceptedLoaders);
 		assertEquals(GroupSelectionMode.REQUIRED, config.modpack.groups.get("main").selection);
 		assertNull(config.modpack.groups.get("main").autoExcludeServerSideMods);
 		assertEquals(ServerSideModExclusion.DISABLED, config.modpack.autoExcludeServerSideMods);
@@ -128,6 +127,9 @@ class LegacyConfigMigrationTest {
 		assertTrue(config.modpack.categories.isEmpty(), "lone legacy General category flattens into top-level groups");
 		assertTrue(Files.isRegularFile(dir.resolve("server.conf.backup")));
 		assertFalse(Files.exists(conf));
+		assertFalse(
+				Files.readString(toml, StandardCharsets.UTF_8).contains("accepted-loaders"),
+				"the removed config key must not survive migration");
 		ServerConfigFieldsV3 reread = TomlConfigs.read(toml, ServerConfigFieldsV3.class).orElseThrow();
 		assertEquals("RC Pack", reread.modpack.name);
 		assertEquals(25570, reread.bindPort);

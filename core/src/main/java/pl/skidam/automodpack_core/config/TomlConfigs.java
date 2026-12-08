@@ -104,10 +104,6 @@ public final class TomlConfigs {
 			boolField(
 					SERVER_DEFAULTS, null, "self-updater", camel("selfUpdater"), null, (c, v) -> c.selfUpdater = v,
 					c -> c.selfUpdater),
-			setField(
-					SERVER_DEFAULTS, null, "accepted-loaders", camel("acceptedLoaders"),
-					"extra loaders allowed to join; this server's loader is always accepted",
-					(c, v) -> c.acceptedLoaders = v, c -> c.acceptedLoaders, null),
 			boolField(
 					SERVER_DEFAULTS, null, "advertise-versions-to-sync", camel("advertiseVersionsToSync"),
 					"tell clients the pack Minecraft and loader versions", (c, v) -> c.advertiseVersionsToSync = v,
