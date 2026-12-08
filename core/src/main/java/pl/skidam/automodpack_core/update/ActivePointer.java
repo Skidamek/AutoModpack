@@ -32,8 +32,9 @@ public record ActivePointer(
 			PackDocument document,
 			SelectionIntent applied,
 			List<UpdatePlan.NestedCopy> generatedCopies) {
-		if (generatedCopies.size() > 1)
+		if (generatedCopies.size() > 1) {
 			throw new IllegalArgumentException("A generation holds at most one generated bundle");
+		}
 		return new ActivePointer(
 				document, Objects.requireNonNull(applied, "applied selection"),
 				generatedCopies.isEmpty() ? null : generatedCopies.get(0), Detachment.KEEP);

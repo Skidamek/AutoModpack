@@ -114,8 +114,9 @@ public final class ConfigTools {
 	private static <T> T deserialize(JsonElement tree, Class<T> type, Gson gson) {
 		try {
 			T value = gson.fromJson(tree, type);
-			if (value == null)
+			if (value == null) {
 				throw new ConfigParseException("Configuration JSON produced null for " + type.getSimpleName());
+			}
 			return value;
 		} catch (JsonParseException | ClassCastException e) {
 			throw new ConfigParseException("Invalid JSON for " + type.getSimpleName(), e);
@@ -140,8 +141,9 @@ public final class ConfigTools {
 		Set<String> names = new HashSet<>();
 		for (Field field : type.getDeclaredFields()) {
 			if (Modifier.isStatic(field.getModifiers()) || Modifier.isTransient(field.getModifiers())
-					|| field.isSynthetic())
+					|| field.isSynthetic()) {
 				continue;
+			}
 			SerializedName name = field.getAnnotation(SerializedName.class);
 			if (name == null) names.add(field.getName());
 			else {
@@ -196,8 +198,9 @@ public final class ConfigTools {
 		@Override
 		public Number deserialize(JsonElement json, Type type, JsonDeserializationContext context) {
 			if (json.isJsonNull()) return null;
-			if (!json.isJsonPrimitive() || json.getAsJsonPrimitive().isBoolean())
+			if (!json.isJsonPrimitive() || json.getAsJsonPrimitive().isBoolean()) {
 				throw new IllegalStateException("Expected " + expected + " but was " + token(json));
+			}
 			try {
 				return reader.apply(json.getAsString());
 			} catch (NumberFormatException e) {
@@ -223,8 +226,9 @@ public final class ConfigTools {
 				if (constant.name().equalsIgnoreCase(name)) return constant;
 				SerializedName serializedName = serializedAnnotation(type, constant.name());
 				if (serializedName != null && (serializedName.value().equalsIgnoreCase(name)
-						|| containsIgnoreCase(serializedName.alternate(), name)))
+						|| containsIgnoreCase(serializedName.alternate(), name))) {
 					return constant;
+				}
 			}
 			throw new ConfigParseException("Unknown " + type.getSimpleName() + " value '" + name + "'");
 		}
@@ -241,9 +245,10 @@ public final class ConfigTools {
 		@SuppressWarnings({"unchecked", "rawtypes"})
 		public Enum<?> deserialize(JsonElement json, Type type, JsonDeserializationContext context)
 				throws JsonParseException {
-			if (!json.isJsonPrimitive())
+			if (!json.isJsonPrimitive()) {
 				throw new JsonParseException(
 						"Enum " + ((Class<?>) type).getSimpleName() + " value must be a string name");
+			}
 			String name = json.getAsString();
 			try {
 				return Enum.valueOf((Class<? extends Enum>) type, name);
@@ -258,8 +263,9 @@ public final class ConfigTools {
 	public static boolean strictBoolean(JsonObject json, String key, String context) {
 		JsonElement element = json.get(key);
 		if (element == null) return false;
-		if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isBoolean())
+		if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isBoolean()) {
 			throw new ConfigParseException(context + " must have a boolean '" + key + "', got " + element);
+		}
 		return element.getAsBoolean();
 	}
 
@@ -272,7 +278,9 @@ public final class ConfigTools {
 	}
 
 	private static boolean containsIgnoreCase(String[] values, String name) {
-		for (String value : values) if (value.equalsIgnoreCase(name)) return true;
+		for (String value : values) {
+			if (value.equalsIgnoreCase(name)) return true;
+		}
 		return false;
 	}
 

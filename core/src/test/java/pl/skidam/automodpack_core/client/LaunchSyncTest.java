@@ -94,8 +94,9 @@ class LaunchSyncTest {
 	@BeforeEach
 	void installEnvironment() {
 		previousEnvironment = TestEnvironment.swap("fabric", "1.20.1", "test", "0.16.0");
-		if (LoaderServices.modpackLoaderOrNull() == null)
+		if (LoaderServices.modpackLoaderOrNull() == null) {
 			LoaderServices.installModpackLoader(TestEnvironment.noopLoader());
+		}
 		screens = new RecordingScreens();
 		ScreenManager.install(screens);
 	}
@@ -223,8 +224,9 @@ class LaunchSyncTest {
 				? install(world, target(world, null, files(CONFIG, "base"), "1.20.1"))
 				: null;
 		SelectedModpackTarget target = target(world, installedTarget, targetKind);
-		if (launchConsent)
+		if (launchConsent) {
 			LaunchApplyState.setAllowsUnverifiedLaunchWrites(world.storage(), target.manifest().modpackId(), true);
+		}
 		boolean offline = mutation == Mutation.OFFLINE;
 		mutation.apply(world, installedTarget);
 
@@ -350,8 +352,9 @@ class LaunchSyncTest {
 		SelectedModpackTarget target = target(world, null, files(CONFIG, "base"), "1.20.1");
 		if (installed) world.client().apply(target);
 		state.apply(world, target);
-		if (state == State.NEW_GENERATION)
+		if (state == State.NEW_GENERATION) {
 			target = target(world, target, files(CONFIG, "base", ADDED, "added"), "1.20.1");
+		}
 
 		ModpackSync.Verdict verdict = new ModpackSync(world.storage(), world.loader()).verdict(target, connection());
 
@@ -844,8 +847,9 @@ class LaunchSyncTest {
 	}
 
 	private static ModpackUpdater open(World world, SelectedModpackTarget target, boolean offline) {
-		if (offline)
+		if (offline) {
 			return new ModpackUpdater(world.storage(), world.loader(), target, ModpackUpdater.Source.offline());
+		}
 		return new ModpackUpdater(
 				world.storage(), world.loader(), target, ModpackUpdater.Source.live(connection(), new NoopTransport()));
 	}

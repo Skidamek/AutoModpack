@@ -74,8 +74,9 @@ public class Secrets {
 		} catch (IllegalArgumentException e) {
 			throw new IllegalArgumentException("Bootstrap secret is not valid Base64URL", e);
 		}
-		if (bytes.length != BYTE_LENGTH || isZeroed(bytes))
+		if (bytes.length != BYTE_LENGTH || isZeroed(bytes)) {
 			throw new IllegalArgumentException("Bootstrap secret must be " + BYTE_LENGTH + " non-zero bytes");
+		}
 		return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
 	}
 

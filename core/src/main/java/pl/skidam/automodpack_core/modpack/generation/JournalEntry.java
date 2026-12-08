@@ -74,14 +74,17 @@ public record JournalEntry(
 
 	public static JournalEntry fromFields(GenerationJsons.JournalEntryFields fields) {
 		if (fields == null) throw new IllegalArgumentException("Journal entry is missing");
-		if (fields.schemaVersion > 1)
+		if (fields.schemaVersion > 1) {
 			throw new AppendLog.SchemaAheadException(
 					"Server generation journal entry schema " + fields.schemaVersion + " is newer than 1");
+		}
 		if (fields.seq < 1) throw new IllegalArgumentException("Journal sequence must be positive");
-		if (!isCanonicalSha1(fields.contentToken))
+		if (!isCanonicalSha1(fields.contentToken)) {
 			throw new IllegalArgumentException("Invalid content token in journal entry " + fields.seq);
-		if (!isCanonicalSha1(fields.policySha1))
+		}
+		if (!isCanonicalSha1(fields.policySha1)) {
 			throw new IllegalArgumentException("Invalid policy document hash in journal entry " + fields.seq);
+		}
 		Instant createdAt;
 		try {
 			createdAt = Instant.parse(fields.createdAt);
@@ -91,8 +94,9 @@ public record JournalEntry(
 		List<Change> changes = new ArrayList<>();
 		for (GenerationJsons.JournalChangeFields change : fields.changes == null
 				? List.<GenerationJsons.JournalChangeFields>of()
-				: fields.changes)
+				: fields.changes) {
 			changes.add(Change.fromFields(change));
+		}
 		long restore = fields.restoreOf == null ? NO_RESTORE : fields.restoreOf;
 		return new JournalEntry(
 				fields.seq, fields.contentToken, fields.policySha1, createdAt, fields.notes == null ? "" : fields.notes,
@@ -107,14 +111,18 @@ public record JournalEntry(
 		public Change {
 			Objects.requireNonNull(path, "path");
 			if (fromSize < 0 || toSize < 0) throw new IllegalArgumentException("Negative change size for " + path);
-			if (fromSha1 != null && !isCanonicalSha1(fromSha1))
+			if (fromSha1 != null && !isCanonicalSha1(fromSha1)) {
 				throw new IllegalArgumentException("Invalid change source for " + path);
-			if (fromSha1 == null && fromSize != 0)
+			}
+			if (fromSha1 == null && fromSize != 0) {
 				throw new IllegalArgumentException("An added path cannot carry a previous size: " + path);
-			if (toSha1 == null && toSize != 0)
+			}
+			if (toSha1 == null && toSize != 0) {
 				throw new IllegalArgumentException("A removed path cannot carry a size: " + path);
-			if (toSha1 != null && !isCanonicalSha1(toSha1))
+			}
+			if (toSha1 != null && !isCanonicalSha1(toSha1)) {
 				throw new IllegalArgumentException("Invalid change target for " + path);
+			}
 		}
 
 		/** Absent source hash means the path is new, absent target hash means it is gone, both present means its content changed. */
@@ -143,8 +151,9 @@ public record JournalEntry(
 		}
 
 		public static Change fromFields(GenerationJsons.JournalChangeFields fields) {
-			if (fields == null || fields.path == null || fields.path.isBlank())
+			if (fields == null || fields.path == null || fields.path.isBlank()) {
 				throw new IllegalArgumentException("Journal change is missing its path");
+			}
 			String from = fields.fromSha1 == null || fields.fromSha1.isBlank() ? null : fields.fromSha1;
 			String to = fields.toSha1 == null || fields.toSha1.isBlank() ? null : fields.toSha1;
 			return new Change(

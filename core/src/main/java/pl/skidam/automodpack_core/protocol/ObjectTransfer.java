@@ -161,8 +161,9 @@ final class ObjectTransfer {
 		// be dropped: only a bounded take of a live partial leaves bytes worth resuming behind.
 		if (take.end() < 0 || takeError instanceof RangeIgnoredException) return;
 		if (takeError instanceof HttpStatusException status
-				&& status.verdict() == HttpStatusException.Verdict.STALE_RANGE)
+				&& status.verdict() == HttpStatusException.Verdict.STALE_RANGE) {
 			return;
+		}
 		try {
 			long sliceStart = PartialResume.sliceStart(take.start());
 			PartialResume.noteProgress(
@@ -176,8 +177,9 @@ final class ObjectTransfer {
 	/** The provider's Retry-After, else a jittered 1-2 s default so a stampede does not retry in lockstep. */
 	static long retryDelayMillis(Throwable takeError) {
 		if (!(takeError instanceof HttpStatusException status)
-				|| status.verdict() != HttpStatusException.Verdict.THROTTLED)
+				|| status.verdict() != HttpStatusException.Verdict.THROTTLED) {
 			return 0;
+		}
 		if (status.retryAfterMillis() > 0) return status.retryAfterMillis();
 		return 1000 + ThreadLocalRandom.current().nextLong(1000);
 	}
@@ -327,8 +329,9 @@ final class ObjectTransfer {
 	private void finish(Throwable failure) {
 		if (failure == null) {
 			try {
-				if (!PartialResume.complete(directory, fileSize))
+				if (!PartialResume.complete(directory, fileSize)) {
 					failure = new IOException("Incomplete slices for " + objectName());
+				}
 			} catch (IOException e) {
 				failure = e;
 			}

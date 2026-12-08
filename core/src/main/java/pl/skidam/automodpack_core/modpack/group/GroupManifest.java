@@ -52,7 +52,9 @@ public record GroupManifest(
 	public List<String> groupsOf(String categoryId) {
 		String wanted = categoryId == null ? "" : categoryId;
 		List<String> members = new ArrayList<>();
-		for (var entry : groups.entrySet()) if (wanted.equals(entry.getValue().category())) members.add(entry.getKey());
+		for (var entry : groups.entrySet()) {
+			if (wanted.equals(entry.getValue().category())) members.add(entry.getKey());
+		}
 		return List.copyOf(members);
 	}
 
@@ -71,8 +73,9 @@ public record GroupManifest(
 		Set<String> conflicts = new TreeSet<>();
 		if (!groups.containsKey(groupId)) return conflicts;
 		conflicts.addAll(groups.get(groupId).conflicts());
-		for (var entry : groups.entrySet())
+		for (var entry : groups.entrySet()) {
 			if (entry.getValue().conflicts().contains(groupId)) conflicts.add(entry.getKey());
+		}
 		conflicts.remove(groupId);
 		return conflicts;
 	}
@@ -86,7 +89,9 @@ public record GroupManifest(
 		while (!queue.isEmpty()) {
 			Group group = groups.get(queue.removeFirst());
 			if (group == null) continue;
-			for (String dependency : group.requires()) if (closure.add(dependency)) queue.addLast(dependency);
+			for (String dependency : group.requires()) {
+				if (closure.add(dependency)) queue.addLast(dependency);
+			}
 		}
 		return closure;
 	}
@@ -126,8 +131,9 @@ public record GroupManifest(
 					.map(ClientPlatform::id)
 					.collect(LinkedHashSet::new, LinkedHashSet::add, LinkedHashSet::addAll);
 			Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> files = new LinkedHashMap<>();
-			for (var fileEntry : group.files().entrySet())
+			for (var fileEntry : group.files().entrySet()) {
 				files.put(fileEntry.getKey(), publishedFile(fileEntry.getKey(), fileEntry.getValue()));
+			}
 			serialized.files = files;
 			serializedGroups.put(entry.getKey(), serialized);
 		}

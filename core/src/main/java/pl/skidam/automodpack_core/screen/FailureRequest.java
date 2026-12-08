@@ -26,8 +26,9 @@ public record FailureRequest(
 
 	public FailureRequest {
 		Objects.requireNonNull(cause, "cause");
-		if (Objects.requireNonNull(messageKey, "messageKey").isBlank())
+		if (Objects.requireNonNull(messageKey, "messageKey").isBlank()) {
 			throw new IllegalArgumentException("Failure message key is blank");
+		}
 		Objects.requireNonNull(messageArguments, "messageArguments");
 		Objects.requireNonNull(category, "category");
 		Objects.requireNonNull(returnDestination, "returnDestination");
@@ -50,7 +51,9 @@ public record FailureRequest(
 
 	public FailureRequest withDiagnosticDetails(String... details) {
 		List<String> merged = new ArrayList<>(Arrays.asList(details.clone()));
-		for (String line : diagnosticDetails) if (!merged.contains(line)) merged.add(line);
+		for (String line : diagnosticDetails) {
+			if (!merged.contains(line)) merged.add(line);
+		}
 		return new FailureRequest(
 				cause, messageKey, messageArguments, category, returnDestination, retryAction, merged);
 	}

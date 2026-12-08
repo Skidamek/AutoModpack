@@ -31,8 +31,9 @@ final class PlatformBatches {
 		if (items == null || items.isEmpty()) return List.of();
 
 		List<List<E>> partitions = new ArrayList<>();
-		for (int start = 0; start < items.size(); start += MAX_HASHES_PER_REQUEST)
+		for (int start = 0; start < items.size(); start += MAX_HASHES_PER_REQUEST) {
 			partitions.add(List.copyOf(items.subList(start, Math.min(items.size(), start + MAX_HASHES_PER_REQUEST))));
+		}
 		if (partitions.size() == 1) {
 			List<T> answered = askOne(platform, partitions.get(0), round);
 			return answered == null ? notAsked(platform, 1, 1, items.size()) : answered;
@@ -44,7 +45,7 @@ final class PlatformBatches {
 				.map(
 						partition -> CompletableFuture
 								.supplyAsync(() -> askOne(platform, partition, round), DownloadClient.NET_EXECUTOR))
-				.toList())
+				.toList()) {
 			try {
 				List<T> answered = asked.join();
 				if (answered == null) failed++;
@@ -52,6 +53,7 @@ final class PlatformBatches {
 			} catch (CompletionException | CancellationException e) {
 				failed++;
 			}
+		}
 		if (failed == 0) return hits;
 		return notAsked(platform, failed, partitions.size(), items.size());
 	}

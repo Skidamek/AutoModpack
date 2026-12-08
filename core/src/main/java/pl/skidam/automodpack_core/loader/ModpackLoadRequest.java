@@ -25,15 +25,17 @@ public record ModpackLoadRequest(Path activeModsDirectory, List<Path> modpackMod
 		activeModsDirectory = normalizedRoot;
 		modpackMods = Objects.requireNonNull(modpackMods, "modpack mods").stream().map(path -> {
 			Path normalized = loadedSpelling(path, "modpack mod");
-			if (normalized.equals(normalizedRoot) || !normalized.startsWith(normalizedRoot))
+			if (normalized.equals(normalizedRoot) || !normalized.startsWith(normalizedRoot)) {
 				throw new IllegalArgumentException("Modpack mod is outside the active mods directory: " + path);
+			}
 			return normalized;
 		}).distinct().sorted().toList();
 		Map<Path, JarFacts> normalizedFacts = new HashMap<>();
 		if (facts != null) {
 			for (Map.Entry<Path, JarFacts> entry : facts.entrySet()) {
-				if (entry.getKey() != null && entry.getValue() != null)
+				if (entry.getKey() != null && entry.getValue() != null) {
 					normalizedFacts.put(loadedSpelling(entry.getKey(), "inspected mod"), entry.getValue());
+				}
 			}
 		}
 		facts = Map.copyOf(normalizedFacts);

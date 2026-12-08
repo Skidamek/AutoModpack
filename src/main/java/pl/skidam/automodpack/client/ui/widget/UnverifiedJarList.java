@@ -76,10 +76,11 @@ public final class UnverifiedJarList extends UniformList<UnverifiedJarList.Entry
 			int textY = y + Math.max(0, (ROW_HEIGHT - minecraft.font.lineHeight) / 2);
 			VersionedScreen.drawTextWithShadow(
 					matrices, minecraft.font, VersionedText.literal(label), x + 4, textY, TextColors.WHITE);
-			if (!sizeText.isEmpty())
+			if (!sizeText.isEmpty()) {
 				VersionedScreen.drawTextWithShadow(
 						matrices, minecraft.font, VersionedText.literal(sizeText), x + width - sizeWidth - 4, textY,
 						TextColors.GRAY);
+			}
 		}
 
 		@Override

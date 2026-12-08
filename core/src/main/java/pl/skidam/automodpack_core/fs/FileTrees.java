@@ -31,8 +31,9 @@ public final class FileTrees {
 	public static void moveRecoverableDirectory(Path sourceDirectory, Path targetDirectory) throws IOException {
 		Path sourceParent = sourceDirectory.toAbsolutePath().normalize().getParent();
 		Path targetParent = targetDirectory.toAbsolutePath().normalize().getParent();
-		if (sourceParent == null || targetParent == null)
+		if (sourceParent == null || targetParent == null) {
 			throw new IOException("Directory move requires concrete parent directories");
+		}
 		try {
 			Files.move(sourceDirectory, targetDirectory, StandardCopyOption.ATOMIC_MOVE);
 		} catch (AtomicMoveNotSupportedException | UnsupportedOperationException atomicMoveFailure) {
@@ -93,19 +94,22 @@ public final class FileTrees {
 
 	/** Creates a managed directory and rejects symbolic-link aliases. */
 	public static void createManagedDirectory(Path directory, String description) throws IOException {
-		if (isRedirectingLink(directory))
+		if (isRedirectingLink(directory)) {
 			throw new IOException("Managed " + description + " cannot be a symbolic link: " + directory);
+		}
 		OsPaths.requirePublishableDirectory(directory);
 		Files.createDirectories(directory);
-		if (isRedirectingLink(directory) || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS))
+		if (isRedirectingLink(directory) || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
 			throw new IOException("Managed " + description + " is not a directory: " + directory);
+		}
 	}
 
 	/** Requires a non-symbolic-link directory. */
 	public static void requireDirectory(Path directory, String description) throws IOException {
 		requireNoSymbolicLink(directory, description);
-		if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS))
+		if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
 			throw new IOException(description + " is not a directory: " + directory);
+		}
 	}
 
 	/** True when nothing below {@code directory} is a regular file, so an empty tree and a tree of empty folders both count. */
@@ -211,8 +215,9 @@ public final class FileTrees {
 			Set<Path> redirects = new HashSet<>();
 			for (Path redirect : Objects.requireNonNull(trustedRedirects, "trustedRedirects")) {
 				Path normalized = Objects.requireNonNull(redirect, "trusted redirect").toAbsolutePath().normalize();
-				if (!normalized.startsWith(this.root))
+				if (!normalized.startsWith(this.root)) {
 					throw new IllegalArgumentException("Trusted redirect escapes its root: " + normalized);
+				}
 				redirects.add(normalized);
 			}
 			this.trustedRedirects = Set.copyOf(redirects);
@@ -255,8 +260,9 @@ public final class FileTrees {
 				provenDirectories = null;
 				return;
 			}
-			if (provenDirectories != null)
+			if (provenDirectories != null) {
 				provenDirectories.removeIf(proven -> proven.startsWith(directory) || directory.startsWith(proven));
+			}
 		}
 
 		private boolean mayRedirect(Path path) {
@@ -267,14 +273,16 @@ public final class FileTrees {
 		private void requireProven(Path resolved, Path reported, String description) throws IOException {
 			if (!resolved.startsWith(root)) throw new IOException(description + " escapes its root: " + reported);
 			if (!rootProven) {
-				if (!mayRedirect(root) && isRedirectingLink(root))
+				if (!mayRedirect(root) && isRedirectingLink(root)) {
 					throw new IOException(description + " root is a symbolic link: " + root);
+				}
 				rootProven = true;
 			}
 			if (resolved.equals(root)) return;
 			proveDirectory(resolved.getParent(), description);
-			if (isRedirectingLink(resolved) && !mayRedirect(resolved))
+			if (isRedirectingLink(resolved) && !mayRedirect(resolved)) {
 				throw new IOException(description + " contains a symbolic link: " + resolved);
+			}
 		}
 
 		/**
@@ -290,8 +298,9 @@ public final class FileTrees {
 			}
 			for (int index = chain.size() - 1; index >= 0; index--) {
 				Path current = chain.get(index);
-				if (isRedirectingLink(current) && !mayRedirect(current))
+				if (isRedirectingLink(current) && !mayRedirect(current)) {
 					throw new IOException(description + " contains a symbolic link: " + current);
+				}
 				if (provenDirectories == null) provenDirectories = new HashSet<>();
 				provenDirectories.add(current);
 			}
@@ -355,13 +364,15 @@ public final class FileTrees {
 	public static void pruneEmptyAncestors(Path removedPath, Path retainedRoot) throws IOException {
 		Path root = retainedRoot.toAbsolutePath().normalize();
 		Path removed = removedPath.toAbsolutePath().normalize();
-		if (!removed.startsWith(root) || removed.equals(root))
+		if (!removed.startsWith(root) || removed.equals(root)) {
 			throw new IOException("Removed path must be beneath the retained root");
+		}
 		for (Path directory = removed.getParent(); directory != null
 				&& !directory.equals(root); directory = directory.getParent()) {
 			if (!Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) continue;
-			if (isRedirectingLink(directory) || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS))
+			if (isRedirectingLink(directory) || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
 				throw new IOException("Empty-directory cleanup found a non-directory ancestor: " + directory);
+			}
 			try {
 				Files.delete(directory);
 			} catch (FileSystemException e) {

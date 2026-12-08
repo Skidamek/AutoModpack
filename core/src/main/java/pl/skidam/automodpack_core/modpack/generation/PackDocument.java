@@ -24,10 +24,12 @@ public record PackDocument(
 		createdAt = Objects.requireNonNull(createdAt, "createdAt");
 		Objects.requireNonNull(ownershipLedger, "ownership ledger");
 		waitingMusicSha1 = waitingMusicSha1 == null ? "" : waitingMusicSha1.trim().toLowerCase(Locale.ROOT);
-		if (!ContentTree.fromManifest(manifest).token().equals(contentToken))
+		if (!ContentTree.fromManifest(manifest).token().equals(contentToken)) {
 			throw new IllegalArgumentException("Content token does not match the policy document's files");
-		if (!manifest.modpackId().equals(ownershipLedger.modpackId()))
+		}
+		if (!manifest.modpackId().equals(ownershipLedger.modpackId())) {
 			throw new IllegalArgumentException("Ledger modpack ID does not match the policy document");
+		}
 	}
 
 	public static PackDocument create(

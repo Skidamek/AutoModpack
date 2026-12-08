@@ -101,9 +101,10 @@ public final class ClientStorage {
 
 	public static synchronized ClientStorage open(Path gameDirectory) {
 		// The detached helper and unit tests run without a loader environment (null dist); there the check stays silent.
-		if (Environment.sideKnown() && !Environment.current().isClient())
+		if (Environment.sideKnown() && !Environment.current().isClient()) {
 			throw new IllegalStateException(
 					"Client storage belongs to the client role, but this process does not run as a client");
+		}
 		DataRootResolver.Location dataLocation = DataRootResolver
 				.resolve(requireDirectoryPath(gameDirectory, "game directory"));
 		Path canonicalGameDirectory = dataLocation.ownerPath();
@@ -437,8 +438,9 @@ public final class ClientStorage {
 		for (var entry : writes.entrySet()) {
 			String path = requireLogicalPath(entry.getKey());
 			ClientStorageJsons.ClientFileRefFields ref = entry.getValue();
-			if (ref == null || !HashUtils.isSha1(ref.sha1) || ref.size < 0)
+			if (ref == null || !HashUtils.isSha1(ref.sha1) || ref.size < 0) {
 				throw new IllegalArgumentException("Overlay file reference is invalid: " + path);
+			}
 			ClientStorageJsons.ClientFileRefFields copy = new ClientStorageJsons.ClientFileRefFields();
 			copy.sha1 = HashUtils.normalizeSha1(ref.sha1);
 			copy.size = ref.size;
@@ -527,8 +529,9 @@ public final class ClientStorage {
 	public void clearOverlay(String modpackId) throws IOException {
 		String normalizedModpackId = ModpackId.requireValid(modpackId);
 		if (!stateFiles.read().overlayFiles.containsKey(normalizedModpackId)
-				&& !stateFiles.read().overlayTombstones.containsKey(normalizedModpackId))
+				&& !stateFiles.read().overlayTombstones.containsKey(normalizedModpackId)) {
 			return;
+		}
 		stateFiles.update(fields -> {
 			fields.overlayFiles.remove(normalizedModpackId);
 			fields.overlayTombstones.remove(normalizedModpackId);
@@ -580,8 +583,9 @@ public final class ClientStorage {
 			public GroupManifest latest(String modpackId) throws IOException {
 				ClientStorageJsons.ClientGenerationStateFields active = readActiveState();
 				if (!Files.exists(historyJournalFile(modpackId), LinkOption.NOFOLLOW_LINKS) && active != null
-						&& modpackId.equals(active.modpackId) && active.manifest != null)
+						&& modpackId.equals(active.modpackId) && active.manifest != null) {
 					return GroupManifestValidator.validate(active.manifest);
+				}
 				return generations.newestDocument(modpackId, null).manifest();
 			}
 		};
@@ -631,9 +635,11 @@ public final class ClientStorage {
 	}
 
 	private static void validateWithin(Path parent, Path... children) {
-		for (Path child : children)
-			if (!child.startsWith(parent))
+		for (Path child : children) {
+			if (!child.startsWith(parent)) {
 				throw new IllegalArgumentException("Client storage path escaped " + parent + ": " + child);
+			}
+		}
 	}
 
 	static Path requireDirectoryPath(Path path, String description) {

@@ -61,10 +61,11 @@ public final class DurableFiles {
 	/** The caller must have forced the temporary to stable storage; this publishes it and forces the directory entry. */
 	static void replaceWithoutAtomicRename(Path temporary, Path target, AtomicMoveNotSupportedException cause)
 			throws IOException {
-		if (NON_ATOMIC_RENAME_WARNED.compareAndSet(false, true))
+		if (NON_ATOMIC_RENAME_WARNED.compareAndSet(false, true)) {
 			LOGGER.warn(
 					"The filesystem hosting {} lacks atomic rename; falling back to plain moves for durable replacement, where a power cut can lose the newest file but never corrupts the previous one",
 					target.toAbsolutePath().normalize(), cause);
+		}
 		Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
 		Path parent = target.toAbsolutePath().normalize().getParent();
 		if (parent != null) FileTrees.forceDirectory(parent);

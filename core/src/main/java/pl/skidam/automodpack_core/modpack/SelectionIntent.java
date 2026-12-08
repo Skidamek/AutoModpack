@@ -66,7 +66,9 @@ public record SelectionIntent(NavigableSet<String> enabled, NavigableSet<String>
 
 	private static NavigableSet<String> toGroupIdSet(Collection<String> values) {
 		TreeSet<String> sorted = new TreeSet<>();
-		if (values != null) for (String value : values) sorted.add(requireIdentifier(value));
+		if (values != null) {
+			for (String value : values) sorted.add(requireIdentifier(value));
+		}
 		return Collections.unmodifiableNavigableSet(sorted);
 	}
 }

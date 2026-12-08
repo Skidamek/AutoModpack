@@ -32,8 +32,9 @@ public record GroupSelectionSummary(long byteCount) {
 			for (var entry : group.files().entrySet()) files.putIfAbsent(entry.getKey(), entry.getValue());
 		}
 		Map<String, Long> bytesByContent = new LinkedHashMap<>();
-		for (GroupManifest.GroupFile file : files.values())
+		for (GroupManifest.GroupFile file : files.values()) {
 			bytesByContent.putIfAbsent(HashUtils.normalizeSha1(file.sha1()), file.size());
+		}
 		long bytes = 0;
 		for (long size : bytesByContent.values()) bytes = Math.addExact(bytes, size);
 		return new GroupSelectionSummary(bytes);

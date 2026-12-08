@@ -72,7 +72,7 @@ public final class DropdownWidget extends VersionedControl {
 		}
 		if (options.isEmpty()) return;
 		List<RowListWidget.Row> rows = new ArrayList<>(options.size());
-		for (int index = 0; index < options.size(); index++)
+		for (int index = 0; index < options.size(); index++) {
 			rows.add(
 					new RowListWidget.Row(
 							List.of(
@@ -84,6 +84,7 @@ public final class DropdownWidget extends VersionedControl {
 											.withStyle(
 													index == selected ? ChatFormatting.YELLOW
 															: ChatFormatting.WHITE))));
+		}
 		int top = VersionedScreen.widgetY(this) + getHeight() + MENU_GAP;
 		// The caller's limit is the taste - which rail to stop above; the screen edge is the hard bound the widget
 		// enforces itself, keeping the panel sprite's soft margin on-screen. One row is the floor either way.

@@ -465,7 +465,9 @@ class TransactionTest {
 	private static int recordCount(Path journal) throws Exception {
 		String[] lines = Files.readString(journal, StandardCharsets.UTF_8).split("\n", -1);
 		int count = 0;
-		for (int index = 1; index < lines.length - 1; index++) if (!lines[index].isBlank()) count++;
+		for (int index = 1; index < lines.length - 1; index++) {
+			if (!lines[index].isBlank()) count++;
+		}
 		return count;
 	}
 
@@ -772,8 +774,9 @@ class TransactionTest {
 	void canonicalPathsAreReturnedUnchanged() throws IOException {
 		for (String path : List.of(
 				"mods/a.jar", "config/x.toml", ".hidden", "dir.with.dots/file-1_2.jar", "Mods/UPPER.JAR", "a",
-				"a/b/c/d.txt"))
+				"a/b/c/d.txt")) {
 			assertEquals(path, UpdateTransactionValidator.normalizeOperationPath(path));
+		}
 	}
 
 	@Test
@@ -784,14 +787,16 @@ class TransactionTest {
 
 	@Test
 	void nonCanonicalPathsAreRefused() {
-		for (String path : List.of("mods//a.jar", "mods/./a.jar", "mods/../a.jar", "mods/", "."))
+		for (String path : List.of("mods//a.jar", "mods/./a.jar", "mods/../a.jar", "mods/", ".")) {
 			assertRefused("Path is not normalized: " + path, path);
+		}
 	}
 
 	@Test
 	void absoluteAndDrivePathsAreRefusedAsRelative() {
-		for (String path : List.of("/mods/a.jar", "\\mods\\a.jar", "C:/mods/a.jar", "c:\\mods\\a.jar"))
+		for (String path : List.of("/mods/a.jar", "\\mods\\a.jar", "C:/mods/a.jar", "c:\\mods\\a.jar")) {
 			assertRefused("Operation path must be relative", path);
+		}
 	}
 
 	@Test

@@ -67,8 +67,9 @@ final class StorageConditions {
 	static String condition(Throwable failure, long requiredBytes) {
 		for (Throwable current = failure; current != null; current = current.getCause()) {
 			if (current instanceof ConditionException classified) return classified.condition();
-			if (current instanceof UnsupportedOperationException)
+			if (current instanceof UnsupportedOperationException) {
 				return "the filesystem does not support a required operation";
+			}
 			if (current instanceof ReadOnlyFileSystemException) return "the filesystem is read-only";
 			if (!(current instanceof FileSystemException fileSystem)) continue;
 			String store = storeCondition(fileSystem.getFile(), Math.max(0, requiredBytes));
@@ -77,7 +78,9 @@ final class StorageConditions {
 			String reason = fileSystem.getReason();
 			if (reason == null) continue;
 			String lower = reason.toLowerCase(Locale.ROOT).strip();
-			for (String[] hint : HINTS) if (lower.contains(hint[0])) return hint[1];
+			for (String[] hint : HINTS) {
+				if (lower.contains(hint[0])) return hint[1];
+			}
 		}
 		return null;
 	}
@@ -103,8 +106,9 @@ final class StorageConditions {
 		if (condition(exception, requiredBytes) != null) return false;
 		for (Throwable current = exception; current != null; current = current.getCause()) {
 			if (current instanceof AccessDeniedException) return windows;
-			if (current instanceof FileSystemException fileSystemException && !definiteNonLock(fileSystemException))
+			if (current instanceof FileSystemException fileSystemException && !definiteNonLock(fileSystemException)) {
 				return true;
+			}
 		}
 		return false;
 	}
@@ -125,9 +129,10 @@ final class StorageConditions {
 			Store store = stores.query(path);
 			if (store.readOnly()) return "the filesystem is read-only";
 			long usable = store.usableSpace();
-			if (usable < requiredBytes + MARGIN_BYTES)
+			if (usable < requiredBytes + MARGIN_BYTES) {
 				return "the disk is full (" + usable / 1024 + " KiB free, " + (requiredBytes + MARGIN_BYTES) / 1024
 						+ " KiB needed)";
+			}
 			return null;
 		} catch (IOException | RuntimeException e) {
 			return null;

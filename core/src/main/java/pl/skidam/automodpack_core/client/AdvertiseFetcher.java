@@ -37,8 +37,9 @@ public final class AdvertiseFetcher {
 		String effectiveHost = route.host == null || route.host.isBlank() ? AddressHelpers.endpointHost(base, origin)
 				: route.host;
 		int effectivePort = route.port == null ? base.getPort() : route.port;
-		if (effectivePort < 1 || effectivePort > 65535)
+		if (effectivePort < 1 || effectivePort > 65535) {
 			throw new IllegalArgumentException("Invalid modpack endpoint port: " + effectivePort);
+		}
 		InetSocketAddress endpoint = AddressHelpers.format(effectiveHost, effectivePort);
 		return new ConnectionJsons.ConnectionInfo(origin, endpoint, route.mode, expectedFingerprint);
 	}
@@ -46,11 +47,13 @@ public final class AdvertiseFetcher {
 	public static CompletableFuture<WireJsons.AdvertiseFields> fetchAsync(
 			InetSocketAddress origin,
 			String expectedFingerprint) {
-		if (origin == null)
+		if (origin == null) {
 			return CompletableFuture.failedFuture(new IllegalArgumentException("Origin address is missing"));
-		if (isEssentialRelayHost(origin))
+		}
+		if (isEssentialRelayHost(origin)) {
 			return CompletableFuture.failedFuture(
 					new IOException("Essential world hosting relay does not expose a reachable AutoModpack endpoint"));
+		}
 
 		ConnectionJsons.ConnectionInfo probeInfo = new ConnectionJsons.ConnectionInfo(
 				origin, origin, ModpackConnectionMode.HOLEPUNCH, expectedFingerprint);

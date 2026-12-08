@@ -198,8 +198,9 @@ public class ConnectC2SPacket {
 			boolean explicitOptIn) {
 		if (!JoinVersionPolicy.versionDiffers(
 				serverAMVersion, serverMCVersion, Environment.current().modVersion(),
-				Environment.current().mcVersion()))
+				Environment.current().mcVersion())) {
 			return Optional.empty();
+		}
 		ModpackJsons.ModpackContentFields advertised = new ModpackJsons.ModpackContentFields();
 		advertised.automodpackVersion = serverAMVersion;
 		advertised.mcVersion = serverMCVersion;
@@ -281,8 +282,9 @@ public class ConnectC2SPacket {
 		String serverVersion = null;
 		try {
 			HandshakePacket legacy = HandshakePacket.fromJson(buf.readUtf(Short.MAX_VALUE));
-			if (legacy != null && legacy.amVersion != null && !legacy.amVersion.isBlank())
+			if (legacy != null && legacy.amVersion != null && !legacy.amVersion.isBlank()) {
 				serverVersion = legacy.amVersion;
+			}
 		} catch (Exception e) {
 			LOGGER.debug("Unreadable legacy AutoModpack handshake", e);
 		}

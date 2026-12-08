@@ -138,8 +138,9 @@ final class LaneConnector {
 					plainOut.write(hostBytes);
 					plainOut.flush();
 					int handshakeResponse = plainIn.readInt();
-					if (handshakeResponse != MAGIC_AMOK)
+					if (handshakeResponse != MAGIC_AMOK) {
 						throw new IOException("Invalid response from server: " + handshakeResponse);
+					}
 				}
 				// TLS identity follows the endpoint, so tunnels present their own certificate; the origin stays the trust root.
 				tlsSocket = CandidateTrustValidation

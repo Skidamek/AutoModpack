@@ -48,8 +48,9 @@ class ClientCrossInstanceOwnershipTest {
 			if (!firstPublish.compareAndSet(true, false)) return;
 			collected.countDown();
 			try {
-				if (!release.await(10, TimeUnit.SECONDS))
+				if (!release.await(10, TimeUnit.SECONDS)) {
 					throw new IllegalStateException("The open publish was never released");
+				}
 			} catch (InterruptedException e) {
 				Thread.currentThread().interrupt();
 				throw new IllegalStateException(e);

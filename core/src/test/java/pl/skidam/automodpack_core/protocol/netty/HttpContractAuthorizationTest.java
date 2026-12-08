@@ -360,16 +360,18 @@ class HttpContractAuthorizationTest extends HttpContractFixtures {
 
 	private static int headerEnd(byte[] wire) {
 		for (int index = 0; index + 4 <= wire.length; index++) {
-			if (wire[index] == '\r' && wire[index + 1] == '\n' && wire[index + 2] == '\r' && wire[index + 3] == '\n')
+			if (wire[index] == '\r' && wire[index + 1] == '\n' && wire[index + 2] == '\r' && wire[index + 3] == '\n') {
 				return index + 4;
+			}
 		}
 		throw new AssertionError("No response head terminator");
 	}
 
 	private static int contentLength(String head) {
 		for (String line : head.split("\r\n")) {
-			if (line.regionMatches(true, 0, "Content-Length: ", 0, "Content-Length: ".length()))
+			if (line.regionMatches(true, 0, "Content-Length: ", 0, "Content-Length: ".length())) {
 				return Integer.parseInt(line.substring("Content-Length: ".length()));
+			}
 		}
 		throw new AssertionError("No Content-Length in " + head);
 	}

@@ -51,11 +51,12 @@ class ArchitectureTest {
 	void coreMainHasNoNewCrossDomainEdges() throws IOException {
 		Set<String> added = new TreeSet<>(currentEdges());
 		added.removeAll(lines(PACKAGE_EDGES));
-		if (!added.isEmpty())
+		if (!added.isEmpty()) {
 			fail(
 					"New cross-domain import edge(s) in core main: " + String.join(", ", added)
 							+ "\nIf deliberate, add them to core/src/test/resources" + PACKAGE_EDGES + ": "
 							+ String.join("\n", added));
+		}
 	}
 
 	@Test
@@ -91,9 +92,11 @@ class ArchitectureTest {
 		Set<String> onStack = new HashSet<>();
 		List<Set<String>> components = new ArrayList<>();
 		int[] counter = {0};
-		for (String node : graph.keySet())
-			if (!index.containsKey(node))
+		for (String node : graph.keySet()) {
+			if (!index.containsKey(node)) {
 				stronglyConnected(node, graph, index, low, stack, onStack, components, counter);
+			}
+		}
 		return components;
 	}
 
@@ -133,12 +136,13 @@ class ArchitectureTest {
 	void coreMainReadsProcessSeamsOnlyWhereAllowed() throws IOException {
 		Set<String> added = new TreeSet<>(currentSeamReads());
 		added.removeAll(lines(SEAM_READS));
-		if (!added.isEmpty())
+		if (!added.isEmpty()) {
 			fail(
 					"New read of a process seam inside core main: " + String.join(", ", added)
 							+ "\nTake the collaborator as a parameter, or add the line to core/src/test/resources"
 							+ SEAM_READS + " when this is a composition root or a platform boundary: "
 							+ String.join("\n", added));
+		}
 	}
 
 	private static Map<String, Pattern> seams() {
@@ -155,8 +159,9 @@ class ArchitectureTest {
 		for (Path file : CoreSources.javaFiles()) {
 			String text = Files.readString(file, StandardCharsets.UTF_8);
 			String path = main.relativize(file).toString().replace('\\', '/');
-			for (Map.Entry<String, Pattern> seam : SEAMS.entrySet())
+			for (Map.Entry<String, Pattern> seam : SEAMS.entrySet()) {
 				if (seam.getValue().matcher(text).find()) reads.add(seam.getKey() + " " + path);
+			}
 		}
 		return reads;
 	}

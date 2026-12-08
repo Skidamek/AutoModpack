@@ -79,8 +79,9 @@ public final class ProjectionOwnership {
 		SelectionIntent applied = appliedSelection(identity, modpackId);
 		if (current != null && modpackId.equals(current.modpackId)
 				&& document.contentToken().equals(current.contentToken) && current.detached && current.selection != null
-				&& current.selection.toIntent().equals(applied))
+				&& current.selection.toIntent().equals(applied)) {
 			return false;
+		}
 		unprotectProjection();
 		InstanceTree.TrackedFile bundle = target
 				.file(UpdatePlan.Root.GAME_DIR, "", ModpackPathPolicy.generatedBundlePath());
@@ -104,8 +105,9 @@ public final class ProjectionOwnership {
 	private PackDocument snapshotDocument(String modpackId, String contentToken) throws FileSystemException {
 		try {
 			if (!contentToken.isEmpty()) {
-				for (JournalEntry entry : mirror.journalEntries(modpackId))
+				for (JournalEntry entry : mirror.journalEntries(modpackId)) {
 					if (entry.contentToken().equals(contentToken)) return generations.document(modpackId, entry);
+				}
 				LOGGER.info(
 						"Timeline snapshot generation {} of {} is no longer in the mirror; pointing at the newest generation",
 						contentToken, modpackId);
@@ -137,10 +139,11 @@ public final class ProjectionOwnership {
 		boolean wasDetached = storage.isDetached(modpackId);
 		unprotectProjection();
 		storage.setDetached(modpackId, true);
-		if (!wasDetached)
+		if (!wasDetached) {
 			LOGGER.info(
 					"Modpack {} is detached: every file stays as it is and server updates stop until you resume syncing",
 					modpackId);
+		}
 	}
 
 	/**
@@ -180,8 +183,9 @@ public final class ProjectionOwnership {
 			public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) {
 				// A junction is a directory to Java but opens its target; skipping it keeps every external file out
 				// of the detach, which only ever speaks for files this projection actually owns.
-				if (!directory.equals(active) && FileTrees.isRedirectingLink(directory))
+				if (!directory.equals(active) && FileTrees.isRedirectingLink(directory)) {
 					return FileVisitResult.SKIP_SUBTREE;
+				}
 				return FileVisitResult.CONTINUE;
 			}
 
@@ -236,13 +240,15 @@ public final class ProjectionOwnership {
 				LOGGER.warn("Cannot re-seal {}: it stays the file it is until the next sync", file, e);
 			}
 		}
-		if (relinked > 0)
+		if (relinked > 0) {
 			LOGGER.info(
 					"Re-linked {} projection files to the shared store after the pack was attached again", relinked);
-		if (keptCopies > 0)
+		}
+		if (keptCopies > 0) {
 			LOGGER.warn(
 					"{} projection files stay verified copies: the store and the projection cannot share a hard link ({})",
 					keptCopies, firstLinkFailure);
+		}
 	}
 
 	/** The regular files of the active projection, with every unreadable entry named rather than skipped silently. */
@@ -251,8 +257,9 @@ public final class ProjectionOwnership {
 		Files.walkFileTree(active, new SimpleFileVisitor<>() {
 			@Override
 			public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) {
-				if (!directory.equals(active) && FileTrees.isRedirectingLink(directory))
+				if (!directory.equals(active) && FileTrees.isRedirectingLink(directory)) {
 					return FileVisitResult.SKIP_SUBTREE;
+				}
 				return FileVisitResult.CONTINUE;
 			}
 

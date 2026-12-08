@@ -38,8 +38,9 @@ final class UpdateTransactionValidator {
 		pathPass.clear();
 		try {
 			if (transaction == null) throw new IOException("Transaction is missing");
-			if (transaction.schemaVersion != UpdateTransaction.CURRENT_SCHEMA_VERSION)
+			if (transaction.schemaVersion != UpdateTransaction.CURRENT_SCHEMA_VERSION) {
 				throw new IOException("Unsupported transaction schema");
+			}
 			try {
 				UUID.fromString(transaction.transactionId);
 			} catch (RuntimeException e) {
@@ -49,13 +50,15 @@ final class UpdateTransactionValidator {
 			if (transaction.plan() == null) throw new IOException("Transaction plan is missing");
 			if (transaction.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE) {
 				if (!HashUtils.isSha1(transaction.restoreTreeSha1) || transaction.restoreSeq == null
-						|| transaction.restoreSeq < 1)
+						|| transaction.restoreSeq < 1) {
 					throw new IOException("Timeline restore transaction is incomplete");
+				}
 				ClientStateJournal.open(storage).tree(HashUtils.normalizeSha1(transaction.restoreTreeSha1));
 			} else {
 				ModpackId.requireValid(transaction.plan().modpackId());
-				if (transaction.plan().plannedClientConfig() == null)
+				if (transaction.plan().plannedClientConfig() == null) {
 					throw new IOException("Planned client config is missing");
+				}
 				if (drift.overlay()) throw new IOException("Client editable overlay changed after planning");
 				if (transaction.purpose == UpdateTransaction.Purpose.REPAIR) requireSamePinnedIdentity(transaction);
 			}
@@ -77,8 +80,9 @@ final class UpdateTransactionValidator {
 	MutableInputDrift mutableInputDrift(UpdateTransaction transaction, UpdateJournal.Cursor cursor, FileCache fileCache)
 			throws IOException {
 		if (transaction.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE
-				|| transaction.purpose == UpdateTransaction.Purpose.REPAIR)
+				|| transaction.purpose == UpdateTransaction.Purpose.REPAIR) {
 			return new MutableInputDrift(false, false, false);
+		}
 		return new MutableInputDrift(
 				configurationChanged(transaction), selectionChanged(transaction), overlayChanged(transaction, cursor));
 	}
@@ -88,12 +92,14 @@ final class UpdateTransactionValidator {
 	 * player had; a changed pointer or selection is a stale repair, never a repair that switches the pack.
 	 */
 	private void requireSamePinnedIdentity(UpdateTransaction transaction) throws IOException {
-		if (transaction.plan().packTarget() == null)
+		if (transaction.plan().packTarget() == null) {
 			throw new IOException("Repair transaction is missing its pinned generation");
+		}
 		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
 		if (active == null || !transaction.plan().modpackId().equals(active.modpackId)
-				|| !transaction.plan().packTarget().contentToken().equals(active.contentToken))
+				|| !transaction.plan().packTarget().contentToken().equals(active.contentToken)) {
 			throw new IOException("Repair target is no longer the active installed generation");
+		}
 		SelectedModpackTarget activeTarget;
 		try {
 			activeTarget = new ClientGenerationStore(storage).readActiveTarget(transaction.platform()).orElse(null);
@@ -101,10 +107,12 @@ final class UpdateTransactionValidator {
 			throw new IOException("Active client target is unavailable", e);
 		}
 		if (activeTarget == null) throw new IOException("Active client target is unavailable");
-		if (!activeTarget.packTarget().equals(transaction.plan().packTarget()))
+		if (!activeTarget.packTarget().equals(transaction.plan().packTarget())) {
 			throw new IOException("Repair generation changed after planning");
-		if (!activeTarget.selection().intent().equals(transaction.targetIntent()))
+		}
+		if (!activeTarget.selection().intent().equals(transaction.targetIntent())) {
 			throw new IOException("Repair selection changed after planning");
+		}
 	}
 
 	/**
@@ -159,8 +167,9 @@ final class UpdateTransactionValidator {
 	private void validateOperations(UpdateTransaction transaction, FileCache fileCache, ValidatedSources sources)
 			throws IOException {
 		for (FileEdit operation : transaction.plan().files()) {
-			if (operation == null || operation.root() == null || operation.relativePath() == null)
+			if (operation == null || operation.root() == null || operation.relativePath() == null) {
 				throw new IOException("Incomplete transaction operation");
+			}
 			if (!operation.hasWork() || operation.landed()) continue;
 			if (operation.after() == null) validateDelete(operation);
 			else validateInstall(operation, fileCache, sources);
@@ -169,31 +178,37 @@ final class UpdateTransactionValidator {
 
 	private void validateInstall(FileEdit operation, FileCache fileCache, ValidatedSources sources) throws IOException {
 		validateHash(operation.expectedHash(), "install SHA-1");
-		if (operation.expectedExistingHash() != null)
+		if (operation.expectedExistingHash() != null) {
 			validateHash(operation.expectedExistingHash(), "install expected SHA-1");
+		}
 		if (operation.expectedSize() < 0) throw new IOException("Invalid install size");
 		Path source = storage.objectFile(operation.expectedHash()).normalize();
 		boolean valid = sources != null ? sources.matches(source, operation.expectedSize(), operation.expectedHash())
 				: FileIntegrity.matchesNamed(source, operation.expectedSize(), operation.expectedHash(), fileCache);
-		if (!source.startsWith(storage.objectsDirectory()) || !valid)
+		if (!source.startsWith(storage.objectsDirectory()) || !valid) {
 			throw new IOException("Required CAS object is missing or corrupt: " + operation.expectedHash());
+		}
 	}
 
 	/** Every physical delete names its bytes, so a replay can tell already deleted from never there; destination-wins completes one that finds nothing. */
 	private static void requireDeleteBaselines(UpdateTransaction transaction) throws IOException {
-		for (FileEdit operation : transaction.plan().files())
+		for (FileEdit operation : transaction.plan().files()) {
 			if (operation.hasWork() && !operation.landed() && operation.after() == null
 					&& operation.root() != Root.PROJECTION
-					&& (!operation.beforeKnown() || operation.expectedExistingHash() == null))
+					&& (!operation.beforeKnown() || operation.expectedExistingHash() == null)) {
 				throw new IOException(
 						"Delete operation has no baseline: " + operation.root() + " " + operation.relativePath());
+			}
+		}
 	}
 
 	private static void validateDelete(FileEdit operation) throws IOException {
-		if (operation.expectedHash() != null || operation.expectedSize() != -1)
+		if (operation.expectedHash() != null || operation.expectedSize() != -1) {
 			throw new IOException("Invalid delete operation metadata");
-		if (operation.expectedExistingHash() != null)
+		}
+		if (operation.expectedExistingHash() != null) {
 			validateHash(operation.expectedExistingHash(), "deletion expected SHA-1");
+		}
 	}
 
 	private static String overlayPackId(Root root, String explicitPackId, String planModpackId) {
@@ -209,18 +224,20 @@ final class UpdateTransactionValidator {
 			String relative = normalizeOperationPath(entry.relativePath());
 			String overlayPack = overlayPackId(entry.root(), entry.overlayPackId(), modpackId);
 			Path physicalTarget = validateRootAndPath(entry.root(), relative, overlayPack);
-			if (!physicalTargets.add(physicalTarget))
+			if (!physicalTargets.add(physicalTarget)) {
 				throw new IOException("Projected entries alias the same physical target");
+			}
 			InstanceTree.Key key = new InstanceTree.Key(entry.root(), overlayPack, relative);
-			if (previous != null && InstanceTree.Key.ORDER.compare(previous, key) >= 0)
+			if (previous != null && InstanceTree.Key.ORDER.compare(previous, key) >= 0) {
 				throw new IOException("Projected final state is not uniquely ordered");
+			}
 			previous = key;
 			if (entry.after() != null) {
 				validateHash(entry.expectedHash(), "projected SHA-1");
 				if (entry.expectedSize() < 0) throw new IOException("Invalid projected file size");
-			} else
-				if (entry.expectedHash() != null || entry.expectedSize() != -1)
-					throw new IOException("Projected absence has file metadata");
+			} else if (entry.expectedHash() != null || entry.expectedSize() != -1) {
+				throw new IOException("Projected absence has file metadata");
+			}
 		}
 	}
 
@@ -235,22 +252,26 @@ final class UpdateTransactionValidator {
 				rootDirectory, directory -> FileTrees.Confinement.under(
 						directory, rootTrust(root), root == Root.GAME_DIR ? storage.playerRedirects() : Set.of()));
 		Path resolved = confinement.resolve(relativePath, "Transaction target");
-		if (root == Root.GAME_DIR && resolved.startsWith(storage.automodpackDirectory()))
+		if (root == Root.GAME_DIR && resolved.startsWith(storage.automodpackDirectory())) {
 			throw new IOException("GAME_DIR operation uses a narrower root");
-		if (!resolved.startsWith(storage.gameDirectory()))
+		}
+		if (!resolved.startsWith(storage.gameDirectory())) {
 			throw new IOException("Transaction target escaped the game directory");
+		}
 		return resolved;
 	}
 
 	static String normalizeOperationPath(String relativePath) throws IOException {
 		if (relativePath == null || relativePath.startsWith("/") || relativePath.startsWith("\\")
-				|| startsWithWindowsDrive(relativePath))
+				|| startsWithWindowsDrive(relativePath)) {
 			throw new IOException("Operation path must be relative");
+		}
 		if (isCanonicalOperationPath(relativePath)) return relativePath;
 		try {
 			String normalized = LogicalPath.normalize(relativePath);
-			if (!normalized.equals(relativePath.replace('\\', '/')))
+			if (!normalized.equals(relativePath.replace('\\', '/'))) {
 				throw new IOException("Path is not normalized: " + relativePath);
+			}
 			return normalized;
 		} catch (IllegalArgumentException e) {
 			throw new IOException("Unsafe operation path", e);

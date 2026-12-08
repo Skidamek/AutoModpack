@@ -67,12 +67,13 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 				new Action(
 						pack.active() ? "automodpack.management.update" : "automodpack.management.activate",
 						this::primaryAction));
-		if (pack.record().manifest().hasChoosableGroups())
+		if (pack.record().manifest().hasChoosableGroups()) {
 			actions.add(new Action("automodpack.management.groups", this::openGroups));
+		}
 		actions.add(new Action("automodpack.management.packFiles", this::openFiles));
 		actions.add(new Action("automodpack.management.history", this::openHistory));
 		if (pack.active()) actions.add(new Action("automodpack.management.repair", this::repair));
-		if (pack.active())
+		if (pack.active()) {
 			actions.add(
 					pack.detached()
 							? new Action(
@@ -81,6 +82,7 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 							: new Action(
 									"automodpack.management.stopSyncing", this::stopSyncing,
 									VersionedText.text("automodpack.management.stopSyncingTooltip")));
+		}
 		actions.add(
 				launchWrites
 						? new Action(
@@ -89,11 +91,12 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 						: new Action(
 								"automodpack.management.trustPack", this::toggleTrust,
 								PackConfirmCopy.launchWritesTooltip()));
-		if (pack.active())
+		if (pack.active()) {
 			actions.add(
 					new Action(
 							"automodpack.management.deactivate", this::deactivate,
 							VersionedText.text("automodpack.management.deactivateTooltip")));
+		}
 		actions.add(
 				new Action(
 						"automodpack.management.remove", this::remove,
@@ -114,8 +117,9 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 			rows.add(actionRow(ActionAreaLayout.RowKind.AUXILIARY, rowActions.toArray(ActionDefinition[]::new)));
 		}
 		int gridTop = HEADER_CARD_TOP + HEADER_CARD_HEIGHT + 16;
-		for (AbstractWidget button : addActionAreaAt(PANEL_WIDTH, gridTop, rows.toArray(ActionRow[]::new)))
+		for (AbstractWidget button : addActionAreaAt(PANEL_WIDTH, gridTop, rows.toArray(ActionRow[]::new))) {
 			actionButtons.add(button);
+		}
 
 		AbstractWidget back = addActionArea(
 				ActionAreaLayout.FOOTER_RAIL, this.height - 28,

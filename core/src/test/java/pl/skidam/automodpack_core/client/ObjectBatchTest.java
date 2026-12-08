@@ -132,10 +132,12 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 		byte[] lost = bytes(8_000, 8);
 		stage(batch, won);
 		QueuedDownload lostTask = stage(batch, lost);
-		for (byte[] data : List.of(won, lost))
-			for (Path held : PartialResume.heldFiles(
-					PartialResume.directory(layout.stagingDirectory(), HashUtils.sha1(data))))
+		for (byte[] data : List.of(won, lost)) {
+			for (Path held : PartialResume
+					.heldFiles(PartialResume.directory(layout.stagingDirectory(), HashUtils.sha1(data)))) {
 				Files.delete(held);
+			}
+		}
 		Path wonObject = layout.objectFile(HashUtils.sha1(won));
 		Files.createDirectories(wonObject.getParent());
 		Files.write(wonObject, won);
@@ -176,8 +178,9 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 		}
 
 		assertEquals(objects.size(), attempts.size(), "every held object reaches the join force");
-		for (Map.Entry<Path, Integer> attempt : attempts.entrySet())
+		for (Map.Entry<Path, Integer> attempt : attempts.entrySet()) {
 			assertEquals(1, attempt.getValue(), "an interrupted fan-out forced " + attempt.getKey() + " again");
+		}
 	}
 
 	@Test
@@ -249,12 +252,14 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 			Set<Path> directories = new HashSet<>();
 			ObjectBatch batch = new ObjectBatch(layout, (step, path) -> {
 				if (step == ObjectBatch.Step.FORCED) forced.add(path);
-				if (step == ObjectBatch.Step.BEFORE_PUBLISH)
+				if (step == ObjectBatch.Step.BEFORE_PUBLISH) {
 					assertTrue(forced.contains(path), "no namespace publication before its content barrier");
+				}
 				if (step == ObjectBatch.Step.DIRECTORY_FORCED) directories.add(path);
-				if (step == ObjectBatch.Step.BEFORE_RECORD)
+				if (step == ObjectBatch.Step.BEFORE_RECORD) {
 					assertTrue(
 							directories.contains(path.getParent()), "no trusted record before the namespace barrier");
+				}
 				if (position[0]++ == stop) throw new Crash();
 			});
 			for (byte[] bytes : contents) stage(batch, bytes);
@@ -277,8 +282,9 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 					stage(restarted, bytes);
 				}
 				assertTrue(restarted.flush().isEmpty());
-				for (byte[] bytes : contents)
+				for (byte[] bytes : contents) {
 					assertArrayEquals(bytes, Files.readAllBytes(layout.objectFile(HashUtils.sha1(bytes))));
+				}
 			}
 		}
 	}
@@ -332,10 +338,11 @@ class ObjectBatchTest extends DownloadManagerFixtures {
 			assertEquals(List.of(), batch.flush(), "the held object reached the store");
 			assertPublished(layout, sha1, data, cache);
 		}
-		if (tileKey != null)
+		if (tileKey != null) {
 			assertEquals(
 					tileKey, Files.readAttributes(layout.objectFile(sha1), "basic:fileKey").get("fileKey"),
 					"the store object is the downloaded tile itself, not a second copy of its bytes");
+		}
 		if (c.movedTile()) assertNull(task.partialFile);
 	}
 

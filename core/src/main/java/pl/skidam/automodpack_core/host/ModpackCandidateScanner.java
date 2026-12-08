@@ -53,9 +53,10 @@ public final class ModpackCandidateScanner {
 	 * every other caller.
 	 */
 	public static void validateDeclarations(ServerConfigJsons.ModpackFields modpack) throws CandidateBuildException {
-		if (modpack == null || modpack.groups == null || modpack.groups.isEmpty())
+		if (modpack == null || modpack.groups == null || modpack.groups.isEmpty()) {
 			throw new CandidateBuildException(
 					"server.toml declares no [groups.*] tables, so the pack would ship nothing; declare at least [groups.main] or run '/automodpack groups import <folder>'");
+		}
 		if (modpack.categories != null) {
 			for (var categoryEntry : modpack.categories.entrySet()) {
 				try {
@@ -63,8 +64,9 @@ public final class ModpackCandidateScanner {
 				} catch (IllegalArgumentException e) {
 					throw new CandidateBuildException("Invalid category ID: " + categoryEntry.getKey(), e);
 				}
-				if (categoryEntry.getValue() == null)
+				if (categoryEntry.getValue() == null) {
 					throw new CandidateBuildException("Category '" + categoryEntry.getKey() + "' has no declaration");
+				}
 			}
 		}
 		for (var entry : modpack.groups.entrySet()) {
@@ -73,8 +75,9 @@ public final class ModpackCandidateScanner {
 			} catch (IllegalArgumentException e) {
 				throw new CandidateBuildException("Invalid group ID: " + entry.getKey(), e);
 			}
-			if (entry.getValue() == null)
+			if (entry.getValue() == null) {
 				throw new CandidateBuildException("Group '" + entry.getKey() + "' has no declaration");
+			}
 		}
 	}
 
@@ -87,8 +90,9 @@ public final class ModpackCandidateScanner {
 				: modpack.categories;
 		Map<String, GroupRules> rulesByGroup = new LinkedHashMap<>();
 		ServerSideModExclusion packExclusion = ServerSideModExclusion.orDefault(modpack.autoExcludeServerSideMods);
-		for (var entry : modpack.groups.entrySet())
+		for (var entry : modpack.groups.entrySet()) {
 			rulesByGroup.put(entry.getKey(), compileRules(entry.getKey(), modpack, entry.getValue()));
+		}
 
 		List<ExcludedCandidate> ruleExclusions = new ArrayList<>();
 		Map<String, SourcePair> sources = new TreeMap<>();
@@ -96,8 +100,9 @@ public final class ModpackCandidateScanner {
 			String groupId = entry.getKey();
 			GroupRules groupRules = rulesByGroup.get(groupId);
 			Path groupDirectory = request.groupRoot().resolve(groupId).normalize();
-			if (!groupDirectory.startsWith(request.groupRoot().toAbsolutePath().normalize()))
+			if (!groupDirectory.startsWith(request.groupRoot().toAbsolutePath().normalize())) {
 				throw new CandidateBuildException("Group directory escapes host-modpack: " + groupId);
+			}
 			for (var file : walk(
 					groupDirectory, logicalDirectory -> recordGroupTreeExclusion(
 							groupRules, groupId, groupDirectory, logicalDirectory, ruleExclusions))
@@ -133,8 +138,9 @@ public final class ModpackCandidateScanner {
 			for (String scanRoot : minimalRoots) {
 				Path root = (scanRoot.isEmpty() ? request.serverRoot() : request.serverRoot().resolve(scanRoot))
 						.normalize();
-				if (!root.startsWith(request.serverRoot()))
+				if (!root.startsWith(request.serverRoot())) {
 					throw new CandidateBuildException("Synchronized scan root escapes server root: " + scanRoot);
+				}
 				List<GroupRules> rootGroups = groupsByScanRoot.get(scanRoot).stream().map(rulesByGroup::get).toList();
 				Path serverRoot = request.serverRoot();
 				for (var file : walk(
@@ -161,10 +167,11 @@ public final class ModpackCandidateScanner {
 								included.decisiveRule());
 						SourcePair pair = sources
 								.computeIfAbsent(sourceKey(groupId, file.getKey()), ignored -> new SourcePair());
-						if (pair.synced != null && !pair.synced.sourcePath().equals(source.sourcePath()))
+						if (pair.synced != null && !pair.synced.sourcePath().equals(source.sourcePath())) {
 							throw new CandidateBuildException(
 									"Multiple synchronized sources resolve to group '" + groupId + "' path '"
 											+ file.getKey() + "'");
+						}
 						pair.synced = source;
 					}
 				}
@@ -173,15 +180,17 @@ public final class ModpackCandidateScanner {
 
 		List<CompletableFuture<PathResult>> futures = new ArrayList<>();
 		try {
-			for (SourcePair pair : sources.values()) futures.add(CompletableFuture.supplyAsync(() -> {
-				try {
-					return process(
-							pair, rulesByGroup.get(pair.groupId()),
-							exclusionMode(modpack.groups.get(pair.groupId()), packExclusion), request);
-				} catch (CandidateBuildException e) {
-					throw new CompletionException(e);
-				}
-			}, request.executor()));
+			for (SourcePair pair : sources.values()) {
+				futures.add(CompletableFuture.supplyAsync(() -> {
+					try {
+						return process(
+								pair, rulesByGroup.get(pair.groupId()),
+								exclusionMode(modpack.groups.get(pair.groupId()), packExclusion), request);
+					} catch (CandidateBuildException e) {
+						throw new CompletionException(e);
+					}
+				}, request.executor()));
+			}
 		} catch (RejectedExecutionException e) {
 			CandidateBuildException submissionFailure = new CandidateBuildException(
 					"Failed to submit candidate task", e);
@@ -247,8 +256,9 @@ public final class ModpackCandidateScanner {
 			Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> allPackFiles = new TreeMap<>();
 			for (var groupFiles : filesByGroup.values()) allPackFiles.putAll(groupFiles);
 			auditEditableRules(modpack.editable, allPackFiles, null);
-			for (var entry : modpack.groups.entrySet())
+			for (var entry : modpack.groups.entrySet()) {
 				auditEditableRules(entry.getValue().editable, filesByGroup.get(entry.getKey()), entry.getKey());
+			}
 			GroupManifest manifest = GroupManifestValidator.validateForPublish(fields);
 			return new ModpackCandidate(manifest, new TreeMap<>(objects), exclusions);
 		} catch (Exception e) {
@@ -340,25 +350,28 @@ public final class ModpackCandidateScanner {
 			List<ExcludedCandidate> exclusions = new ArrayList<>(result.exclusions);
 			exclusions.add(new ExcludedCandidate(result.selected, ExcludedCandidate.Reason.SERVER_SIDE_MOD, reason));
 			if (applied) {
-				if (result.object != null) try {
-					result.object.delete();
-				} catch (IOException e) {
-					LOGGER.error(
-							"Could not delete the staged object of the platform-excluded {}",
-							result.selected.logicalPath(), e);
+				if (result.object != null) {
+					try {
+						result.object.delete();
+					} catch (IOException e) {
+						LOGGER.error(
+								"Could not delete the staged object of the platform-excluded {}",
+								result.selected.logicalPath(), e);
+					}
 				}
 				results.set(
 						i,
 						new PathResult(
 								null, null, null, exclusions, result.sourceForOrdering, result.environment,
 								result.clientMayBeAbsent, null, result.exclusionMode, false));
-			} else
+			} else {
 				results.set(
 						i,
 						new PathResult(
 								result.selected, result.file, result.object, exclusions, result.sourceForOrdering,
 								result.environment, result.clientMayBeAbsent, result.normalizedSha1,
 								result.exclusionMode, result.mod()));
+			}
 		}
 	}
 
@@ -404,16 +417,19 @@ public final class ModpackCandidateScanner {
 			PathRuleSet matcher = new PathRuleSet(List.of(rule));
 			boolean matched = false;
 			long matchedMods = 0;
-			for (String path : files.keySet()) if (matcher.matches(path)) {
-				matched = true;
-				if (ModpackPathPolicy.isActiveMod(path)) matchedMods++;
+			for (String path : files.keySet()) {
+				if (matcher.matches(path)) {
+					matched = true;
+					if (ModpackPathPolicy.isActiveMod(path)) matchedMods++;
+				}
 			}
-			if (!matched) LOGGER.warn("{}editable rule '{}'{} matched no pack files", prefix, rule, suffix);
-			else
-				if (matchedMods > 0)
-					LOGGER.warn(
-							"{}editable rule '{}'{} matches {} active mod(s), which will load from the standard mods folder instead of the modpack projection. Not recommended: such mods need a restart to update and fall outside in-place mod management. Use this only for mods that break when loaded in place.",
-							prefix, rule, suffix, matchedMods);
+			if (!matched) {
+				LOGGER.warn("{}editable rule '{}'{} matched no pack files", prefix, rule, suffix);
+			} else if (matchedMods > 0) {
+				LOGGER.warn(
+						"{}editable rule '{}'{} matches {} active mod(s), which will load from the standard mods folder instead of the modpack projection. Not recommended: such mods need a restart to update and fall outside in-place mod management. Use this only for mods that break when loaded in place.",
+						prefix, rule, suffix, matchedMods);
+			}
 		}
 	}
 
@@ -486,8 +502,9 @@ public final class ModpackCandidateScanner {
 						.anyMatch(
 								groupRoot -> groupRoot.isEmpty() || scanRoot.isEmpty() || scanRoot.equals(groupRoot)
 										|| scanRoot.startsWith(groupRoot + "/")
-										|| groupRoot.startsWith(scanRoot + "/")))
+										|| groupRoot.startsWith(scanRoot + "/"))) {
 					groups.add(entry.getKey());
+				}
 			}
 			result.put(scanRoot, List.copyOf(groups));
 		}
@@ -515,7 +532,9 @@ public final class ModpackCandidateScanner {
 			Path serverRoot,
 			List<ExcludedCandidate> exclusions) {
 		if (logicalDirectory.equals(SERVER_DATA_DIRECTORY)) return true;
-		for (GroupRules rules : groups) if (rules.couldIncludeBelow(logicalDirectory)) return false;
+		for (GroupRules rules : groups) {
+			if (rules.couldIncludeBelow(logicalDirectory)) return false;
+		}
 		for (GroupRules rules : groups) {
 			String rule = rules.syncedExcludedTreeRule(logicalDirectory);
 			if (rule == null) continue;
@@ -557,8 +576,9 @@ public final class ModpackCandidateScanner {
 		if (root == null || !Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return files;
 		Path normalizedRoot = root.toAbsolutePath().normalize();
 		Path normalizedLogicalRoot = logicalRoot.toAbsolutePath().normalize();
-		if (!normalizedRoot.startsWith(normalizedLogicalRoot))
+		if (!normalizedRoot.startsWith(normalizedLogicalRoot)) {
 			throw new CandidateBuildException("Source root escapes logical root: " + normalizedRoot);
+		}
 		try {
 			Files.walkFileTree(
 					normalizedRoot, EnumSet.noneOf(FileVisitOption.class), Integer.MAX_VALUE,
@@ -570,8 +590,9 @@ public final class ModpackCandidateScanner {
 							// A junction is reported as an ordinary directory while opening it still follows the target, so the walk
 							// must never descend into one. A symbolic link to a directory arrives here as a file on some providers
 							// and as a directory on others, so both callbacks check.
-							if (attributes.isSymbolicLink() || FileTrees.isRedirectingLink(directory))
+							if (attributes.isSymbolicLink() || FileTrees.isRedirectingLink(directory)) {
 								return FileVisitResult.SKIP_SUBTREE;
+							}
 							String logicalDirectory = LogicalPath
 									.normalize(normalizedLogicalRoot.relativize(normalizedDirectory).toString());
 							return pruner.prunes(logicalDirectory) ? FileVisitResult.SKIP_SUBTREE
@@ -632,8 +653,9 @@ public final class ModpackCandidateScanner {
 		/** The rule reporting a whole synced tree as excluded, or null when the group would have reported nothing there. */
 		private String syncedExcludedTreeRule(String logicalDirectory) {
 			if (!fromServerPaths.couldMatchBelow(logicalDirectory)
-					|| fromServerPaths.vetoesEveryPathBelow(logicalDirectory))
+					|| fromServerPaths.vetoesEveryPathBelow(logicalDirectory)) {
 				return null;
+			}
 			return excludedTreeRule(logicalDirectory);
 		}
 
@@ -655,9 +677,11 @@ public final class ModpackCandidateScanner {
 		private static RulePaths of(Collection<String> rules) {
 			Set<String> positive = new TreeSet<>();
 			Set<String> negative = new TreeSet<>();
-			if (rules != null) for (String raw : rules) {
-				boolean negated = raw.startsWith("!");
-				(negated ? negative : positive).add(canonical(negated ? raw.substring(1) : raw));
+			if (rules != null) {
+				for (String raw : rules) {
+					boolean negated = raw.startsWith("!");
+					(negated ? negative : positive).add(canonical(negated ? raw.substring(1) : raw));
+				}
 			}
 			return new RulePaths(List.copyOf(positive), List.copyOf(negative));
 		}
@@ -683,7 +707,9 @@ public final class ModpackCandidateScanner {
 		/** The first positive rule that matches every path beneath the directory, or null when none does. */
 		private String coveringRule(String logicalDirectory) {
 			String[] directory = components(logicalDirectory);
-			for (String pattern : positive) if (globCoversEveryPathBelow(pattern, directory)) return pattern;
+			for (String pattern : positive) {
+				if (globCoversEveryPathBelow(pattern, directory)) return pattern;
+			}
 			return null;
 		}
 
@@ -711,8 +737,9 @@ public final class ModpackCandidateScanner {
 		while (literal < segments.length && !segments[literal].isEmpty() && !hasGlob(segments[literal])) literal++;
 		if (literal > 0) {
 			int shared = 0;
-			while (shared < literal && shared < directory.length && segments[shared].equals(directory[shared]))
+			while (shared < literal && shared < directory.length && segments[shared].equals(directory[shared])) {
 				shared++;
+			}
 			if (shared < literal && shared < directory.length) return false;
 			// A rule that lives deeper than the directory can match inside it; one that merely starts here is decided below.
 			if (shared < literal) return true;

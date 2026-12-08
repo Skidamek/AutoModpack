@@ -49,8 +49,9 @@ public final class JoinVersionPolicy {
 			String ourAmVersion,
 			String ourMcVersion) {
 		if (serverAmVersion == null || serverAmVersion.isBlank() || serverMcVersion == null
-				|| serverMcVersion.isBlank())
+				|| serverMcVersion.isBlank()) {
 			return false;
+		}
 		if (!serverMcVersion.equals(ourMcVersion)) return false;
 		return !serverAmVersion.equals(ourAmVersion);
 	}

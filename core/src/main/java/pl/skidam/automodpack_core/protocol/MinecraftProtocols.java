@@ -54,8 +54,9 @@ public final class MinecraftProtocols {
 		Path outerJar = JarUtils.getJarPath(MinecraftProtocols.class);
 		try (ZipFile zip = new ZipFile(outerJar.toFile())) {
 			ZipEntry entry = zip.getEntry(ENTRY);
-			if (entry == null)
+			if (entry == null) {
 				throw new IllegalStateException("Outer jar " + outerJar + " carries no protocol table at " + ENTRY);
+			}
 			Map<String, Integer> protocols = new TreeMap<>();
 			for (var field : JsonParser
 					.parseString(new String(zip.getInputStream(entry).readAllBytes(), StandardCharsets.UTF_8))

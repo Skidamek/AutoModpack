@@ -141,13 +141,17 @@ final class RevokingTrustManager extends X509ExtendedTrustManager {
 		while (!pending.isEmpty()) {
 			X509Certificate certificate = pending.pop();
 			if (TrustBoundary.blocks(certificate)) continue;
-			for (TrustAnchor anchor : anchors)
+			for (TrustAnchor anchor : anchors) {
 				if (anchor.getTrustedCert().equals(certificate) || issued(anchor.getTrustedCert(), certificate)
-						&& !TrustBoundary.blocks(anchor.getTrustedCert()))
+						&& !TrustBoundary.blocks(anchor.getTrustedCert())) {
 					return true;
-			for (X509Certificate issuer : presented) if (!seen.contains(issuer) && issued(issuer, certificate)) {
-				seen.add(issuer);
-				pending.push(issuer);
+				}
+			}
+			for (X509Certificate issuer : presented) {
+				if (!seen.contains(issuer) && issued(issuer, certificate)) {
+					seen.add(issuer);
+					pending.push(issuer);
+				}
 			}
 		}
 		return false;
@@ -165,7 +169,9 @@ final class RevokingTrustManager extends X509ExtendedTrustManager {
 
 	/** Whether a PKIX path runs from the leaf through {@code certificates} to one of {@code trusted}; revocation stays off, the JDK and OneCRL own it. */
 	private static boolean builds(X509Certificate leaf, List<X509Certificate> certificates, Set<TrustAnchor> trusted) {
-		for (TrustAnchor anchor : trusted) if (anchor.getTrustedCert().equals(leaf)) return true;
+		for (TrustAnchor anchor : trusted) {
+			if (anchor.getTrustedCert().equals(leaf)) return true;
+		}
 		try {
 			X509CertSelector target = new X509CertSelector();
 			target.setCertificate(leaf);

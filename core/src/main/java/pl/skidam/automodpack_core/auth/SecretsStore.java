@@ -148,8 +148,9 @@ public class SecretsStore {
 		public synchronized void save(String playerId, Secrets.Secret secret, String playerName)
 				throws IllegalArgumentException {
 			if (playerId == null || playerId.isBlank() || secret == null || secret.secret().isBlank()
-					|| playerName == null || playerName.isBlank())
+					|| playerName == null || playerName.isBlank()) {
 				throw new IllegalArgumentException("Player id, secret and player name cannot be null or blank");
+			}
 			String key = hash(secret.secret());
 			IssuedSecret issued = new IssuedSecret(playerId, secret.timestamp(), playerName);
 			try {
@@ -267,13 +268,15 @@ public class SecretsStore {
 			if (fields == null) fields = new SecretsFields();
 			if (fields.secrets == null) fields.secrets = new ConcurrentHashMap<>();
 			for (var entry : fields.secrets.entrySet()) {
-				if (!KEY_SHAPE.matcher(entry.getKey()).matches())
+				if (!KEY_SHAPE.matcher(entry.getKey()).matches()) {
 					throw new ConfigTools.ConfigParseException(
 							DESCRIPTION + " key is not a lowercase SHA-256 hex digest: " + entry.getKey());
+				}
 				IssuedSecret issued = entry.getValue();
-				if (issued == null || issued.playerId() == null || issued.playerId().isBlank())
+				if (issued == null || issued.playerId() == null || issued.playerId().isBlank()) {
 					throw new ConfigTools.ConfigParseException(
 							DESCRIPTION + " entry " + entry.getKey() + " has no player id");
+				}
 				try {
 					UUID.fromString(issued.playerId());
 				} catch (IllegalArgumentException e) {
@@ -282,12 +285,14 @@ public class SecretsStore {
 									+ issued.playerId(),
 							e);
 				}
-				if (issued.name() == null || issued.name().isBlank())
+				if (issued.name() == null || issued.name().isBlank()) {
 					throw new ConfigTools.ConfigParseException(
 							DESCRIPTION + " entry " + entry.getKey() + " has no player name");
-				if (issued.timestamp() == null || issued.timestamp() <= 0)
+				}
+				if (issued.timestamp() == null || issued.timestamp() <= 0) {
 					throw new ConfigTools.ConfigParseException(
 							DESCRIPTION + " entry " + entry.getKey() + " has no issue timestamp");
+				}
 			}
 			return fields;
 		}

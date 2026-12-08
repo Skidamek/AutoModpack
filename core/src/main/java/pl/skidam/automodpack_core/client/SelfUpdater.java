@@ -233,8 +233,9 @@ public class SelfUpdater {
 			SharedObjectOwnership.publish(dataLocation, SELF_UPDATE_OWNER, Set.of(automodpack.SHA1Hash()));
 			Path modsDirectory = gameDirectory.resolve(ModpackPathPolicy.MODS_ROOT).toAbsolutePath().normalize();
 			Path currentJar = Environment.current().thisModJar().toAbsolutePath().normalize();
-			if (!currentJar.getParent().equals(modsDirectory))
+			if (!currentJar.getParent().equals(modsDirectory)) {
 				throw new IllegalStateException("Loaded AutoModpack JAR is not a direct child of the mods directory");
+			}
 			Path targetJar = plannedTarget(modsDirectory, currentJar, automodpack.fileName(), automodpack.SHA1Hash());
 
 			Identity identity = Identity.of(dataLocation.root());
@@ -257,11 +258,13 @@ public class SelfUpdater {
 			}
 
 			Path storeObject = dataLocation.layout().objectFile(automodpack.SHA1Hash());
-			if (!FileIntegrity.matches(storeObject, automodpack.fileSize(), automodpack.SHA1Hash()))
+			if (!FileIntegrity.matches(storeObject, automodpack.fileSize(), automodpack.SHA1Hash())) {
 				throw new IllegalStateException("Downloaded official AutoModpack JAR failed verification");
+			}
 			String currentHash = FileIntegrity.identityHash(currentJar, null);
-			if (currentHash == null || !Files.isRegularFile(currentJar))
+			if (currentHash == null || !Files.isRegularFile(currentJar)) {
 				throw new IllegalStateException("Loaded AutoModpack JAR cannot be verified");
+			}
 
 			String currentPath = LogicalPath.normalize(gameDirectory.relativize(currentJar).toString());
 			String targetPath = LogicalPath.normalize(gameDirectory.relativize(targetJar).toString());

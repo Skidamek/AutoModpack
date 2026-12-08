@@ -51,8 +51,9 @@ public final class UpdatePlan {
 			ClientConfigJsons.ClientConfigFieldsV3 plannedClientConfig, Set<RestartReason> restartReasons,
 			List<Conflict> conflicts, ChangeSet consequences) {
 		this.packTarget = Objects.requireNonNull(packTarget, "packTarget");
-		if (modpackId != null && !modpackId.equals(packTarget.modpackId()))
+		if (modpackId != null && !modpackId.equals(packTarget.modpackId())) {
 			throw new IllegalArgumentException("Plan and pack target modpack IDs disagree");
+		}
 		this.modpackId = packTarget.modpackId();
 		this.contentToken = packTarget.contentToken();
 		this.policySha1 = packTarget.policySha1();
@@ -94,10 +95,11 @@ public final class UpdatePlan {
 	}
 
 	public UpdatePlan validated() {
-		if (hasPackTarget())
+		if (hasPackTarget()) {
 			return new UpdatePlan(
 					modpackId, new PackTarget(modpackId, contentToken, policySha1, ledgerDigest), files,
 					plannedClientConfig, restartReasons, conflicts, consequences);
+		}
 		return new UpdatePlan(modpackId, files, restartReasons, consequences);
 	}
 
@@ -218,12 +220,16 @@ public final class UpdatePlan {
 
 	public LauncherVersionSwapper.Switch launcherSwitch(ModpackJsons.ModpackContentFields target) {
 		EnumSet<LauncherVersionSwapper.Axis> axes = EnumSet.noneOf(LauncherVersionSwapper.Axis.class);
-		for (RestartReason reason : restartReasons) if (reason.axis != null) axes.add(reason.axis);
+		for (RestartReason reason : restartReasons) {
+			if (reason.axis != null) axes.add(reason.axis);
+		}
 		if (axes.isEmpty()) return null;
 		LauncherVersionSwapper.Versions recorded = null;
-		for (ChangeSet.Effect effect : consequences == null ? List.<ChangeSet.Effect>of() : consequences.effects())
-			if (LAUNCHER_SWITCH.equals(effect.category()))
+		for (ChangeSet.Effect effect : consequences == null ? List.<ChangeSet.Effect>of() : consequences.effects()) {
+			if (LAUNCHER_SWITCH.equals(effect.category())) {
 				recorded = LauncherVersionSwapper.Versions.decode(effect.value());
+			}
+		}
 		LauncherVersionSwapper.Versions versions = recorded != null ? recorded
 				: target == null ? null
 				: LauncherVersionSwapper.Versions.advertisedBy(target);
@@ -278,7 +284,9 @@ public final class UpdatePlan {
 		}
 
 		static RestartReason of(LauncherVersionSwapper.Axis axis) {
-			for (RestartReason reason : values()) if (reason.axis == axis) return reason;
+			for (RestartReason reason : values()) {
+				if (reason.axis == axis) return reason;
+			}
 			throw new IllegalArgumentException("No restart reason switches " + axis);
 		}
 
@@ -359,9 +367,13 @@ public final class UpdatePlan {
 			ModpackId.requireValid(modpackId);
 			if (!HashUtils.isCanonicalSha1(conflictId)) throw new IllegalArgumentException("Invalid conflict ID");
 			LinkedHashSet<String> normalizedIds = new LinkedHashSet<>();
-			if (modIds != null) for (String modId : modIds) {
-				if (modId == null || modId.isBlank()) throw new IllegalArgumentException("Conflict mod ID is missing");
-				normalizedIds.add(modId.toLowerCase(Locale.ROOT));
+			if (modIds != null) {
+				for (String modId : modIds) {
+					if (modId == null || modId.isBlank()) {
+						throw new IllegalArgumentException("Conflict mod ID is missing");
+					}
+					normalizedIds.add(modId.toLowerCase(Locale.ROOT));
+				}
 			}
 			if (normalizedIds.isEmpty()) throw new IllegalArgumentException("Conflict has no mod IDs");
 			modIds = Collections.unmodifiableSet(new TreeSet<>(normalizedIds));
@@ -560,9 +572,11 @@ public final class UpdatePlan {
 
 	private static Set<String> normalizedSet(Set<String> values) {
 		LinkedHashSet<String> normalized = new LinkedHashSet<>();
-		if (values != null)
-			for (String value : values)
+		if (values != null) {
+			for (String value : values) {
 				if (value != null && !value.isBlank()) normalized.add(value.toLowerCase(Locale.ROOT));
+			}
+		}
 		return Collections.unmodifiableSet(normalized);
 	}
 }

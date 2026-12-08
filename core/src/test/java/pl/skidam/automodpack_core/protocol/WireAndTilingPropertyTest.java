@@ -98,8 +98,9 @@ class WireAndTilingPropertyTest {
 							List<StepSpec> candidate = schedules.get(batchEnd);
 							long candidateDebit = scheduleDebit(candidate);
 							if (batchEnd > batchStart && (batchDebit + candidateDebit > NetUtils.PIPELINE_WINDOW_BYTES
-									|| batchSteps + candidate.size() > 64))
+									|| batchSteps + candidate.size() > 64)) {
 								break;
+							}
 							batchDebit += candidateDebit;
 							batchSteps += candidate.size();
 							batchEnd++;
@@ -157,8 +158,10 @@ class WireAndTilingPropertyTest {
 						}
 						boolean zstdDelivered = false;
 						for (int index = 0; index < steps.size(); index++) {
-							if (steps.get(index).kind() == ResponseKind.ZSTD && (staleIndex < 0 || index < staleIndex))
+							if (steps.get(index).kind() == ResponseKind.ZSTD
+									&& (staleIndex < 0 || index < staleIndex)) {
 								zstdDelivered = true;
+							}
 						}
 						if (zstdDelivered) {
 							sawZstd = true;
@@ -176,8 +179,9 @@ class WireAndTilingPropertyTest {
 				} finally {
 					connection.close();
 				}
-				for (ResponseKind kind : ResponseKind.values())
+				for (ResponseKind kind : ResponseKind.values()) {
 					assertTrue(kindCounts[kind.ordinal()] > 0, "the schedule must exercise " + kind);
+				}
 				assertTrue(sawZstd, "the schedule must deliver at least one zstd response");
 			}
 		} finally {
@@ -281,20 +285,24 @@ class WireAndTilingPropertyTest {
 
 			PartialResume.Tiles again = PartialResume.scan(directory, fileSize);
 			assertEquals(tilesView.nextByte(), again.nextByte(), label + ": a second scan moves the resume point");
-			for (long tile = 0; tile < tileCount; tile++)
+			for (long tile = 0; tile < tileCount; tile++) {
 				assertEquals(
 						tilesView.present(tile * TILE_BYTES), again.present(tile * TILE_BYTES),
 						label + ": a second scan changes tile " + tile);
+			}
 
 			// Strictly read-only: nothing is deleted, truncated, or trimmed by a scan.
-			if (dataLength >= 0)
+			if (dataLength >= 0) {
 				assertEquals(
 						dataLength, Files.size(PartialResume.dataFile(directory)),
 						label + ": a scan must not touch the data file");
-			for (Path marker : markers)
+			}
+			for (Path marker : markers) {
 				assertTrue(Files.exists(marker), label + ": a scan must not remove a marker: " + marker);
-			for (Path kept : ignored)
+			}
+			for (Path kept : ignored) {
 				assertTrue(Files.exists(kept), label + ": a name that is not a tile must be left alone: " + kept);
+			}
 		}
 	}
 
@@ -323,13 +331,14 @@ class WireAndTilingPropertyTest {
 				assertTrue(
 						scanned.presentBytes() <= fileSize,
 						label + ": fault " + fault + " counted more bytes than the object holds");
-				if (written < fileSize)
+				if (written < fileSize) {
 					assertEquals(
 							written, scanned.nextByte(),
 							label + ": fault " + fault + " did not resume exactly where the write stopped");
-				else
+				} else {
 					assertTrue(
 							scanned.complete(), label + ": a fault that wrote the whole object must read as complete");
+				}
 			}
 			if (written < fileSize) {
 				long resumeAt = PartialResume.scan(directory, fileSize).nextByte();
@@ -398,9 +407,13 @@ class WireAndTilingPropertyTest {
 			long[] windowBytes = new long[windows];
 			for (int window = 0; window < windows; window++) {
 				int pick = random.nextInt(6);
-				if (pick == 0) windowBytes[window] = 0;
-				else if (pick <= 3) windowBytes[window] = random.nextLong(floor);
-				else windowBytes[window] = floor + random.nextLong(floor * 2 + 1);
+				if (pick == 0) {
+					windowBytes[window] = 0;
+				} else if (pick <= 3) {
+					windowBytes[window] = random.nextLong(floor);
+				} else {
+					windowBytes[window] = floor + random.nextLong(floor * 2 + 1);
+				}
 			}
 			int expectedTrip = referenceTrip(windowNanos, floor, corroborating, windowBytes);
 			for (long origin : origins) {
@@ -456,8 +469,9 @@ class WireAndTilingPropertyTest {
 	}
 
 	private static Connection.ObjectTake take(Step step) {
-		if (wholeTake(step.kind(), step.index()))
+		if (wholeTake(step.kind(), step.index())) {
 			return Connection.ObjectTake.wholeObject(step.destination(), null, -1L);
+		}
 		return Connection.ObjectTake
 				.rangedSlice(step.destination(), null, 0L, step.body().length - 1L, step.body().length);
 	}
@@ -478,14 +492,16 @@ class WireAndTilingPropertyTest {
 	}
 
 	private static int firstStale(List<Step> steps) {
-		for (int index = 0; index < steps.size(); index++)
+		for (int index = 0; index < steps.size(); index++) {
 			if (steps.get(index).kind() == ResponseKind.STALE) return index;
+		}
 		return -1;
 	}
 
 	private static int firstStaleSpec(List<StepSpec> steps) {
-		for (int index = 0; index < steps.size(); index++)
+		for (int index = 0; index < steps.size(); index++) {
 			if (steps.get(index).kind() == ResponseKind.STALE) return index;
+		}
 		return -1;
 	}
 

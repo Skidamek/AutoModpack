@@ -83,16 +83,18 @@ public final class GeneratedBundle {
 		TreeMap<String, Source> entries = new TreeMap<>();
 		List<String> entryNames = new ArrayList<>();
 		for (Item item : items) {
-			if (entries.putIfAbsent(NESTED_PREFIX + item.entryName(), item.source()) != null)
+			if (entries.putIfAbsent(NESTED_PREFIX + item.entryName(), item.source()) != null) {
 				throw new IllegalArgumentException("Generated bundle has colliding entry names: " + item.entryName());
+			}
 			entryNames.add(item.entryName());
 		}
 		Collections.sort(entryNames);
 		byte[] manifest = manifest(entryNames);
 		entries.put(MANIFEST_ENTRY, () -> new ByteArrayInputStream(manifest));
 		try (ZipOutputStream zip = new ZipOutputStream(out)) {
-			for (var entry : entries.entrySet())
+			for (var entry : entries.entrySet()) {
 				write(zip, entry.getKey(), entry.getValue(), measure(entry.getValue()));
+			}
 		}
 	}
 

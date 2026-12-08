@@ -209,8 +209,9 @@ public final class AppendLog {
 	}
 
 	private UnusableContentException unusable(Scan scan) {
-		if (scan.kind() == Kind.SCHEMA_AHEAD && scan.cause() != null && scan.cause().getMessage() != null)
+		if (scan.kind() == Kind.SCHEMA_AHEAD && scan.cause() != null && scan.cause().getMessage() != null) {
 			return new UnusableContentException(scan.failedAt(), scan.cause().getMessage(), scan.cause());
+		}
 		String reason = scan.kind() == Kind.TORN
 				? "Torn " + description + " line at byte " + scan.failedAt() + " in " + file
 				: "Corrupt " + description + " at byte " + scan.failedAt() + " in " + file;
@@ -294,9 +295,10 @@ public final class AppendLog {
 	}
 
 	private Scan torn(boolean completeOnly, long intactEnd, long tailStart) throws UnusableContentException {
-		if (completeOnly)
+		if (completeOnly) {
 			throw new UnusableContentException(
 					tailStart, "Torn " + description + " line at byte " + tailStart + " in " + file, null);
+		}
 		return new Scan(intactEnd, tailStart, Kind.TORN, null, false);
 	}
 
@@ -328,8 +330,9 @@ public final class AppendLog {
 		} catch (NoSuchFileException missing) {
 			return;
 		}
-		if (!attributes.isRegularFile())
+		if (!attributes.isRegularFile()) {
 			throw new UnusableContentException(0, description + " is not a regular file: " + file, null);
+		}
 		long tailStart = finalLineStart(file);
 		long size = attributes.size();
 		if (size <= tailStart) return;
@@ -394,8 +397,9 @@ public final class AppendLog {
 					if (count < 0) break;
 					read += count;
 				}
-				for (int index = read - 1; index >= 0; index--)
+				for (int index = read - 1; index >= 0; index--) {
 					if (buffer.get(index) == '\n') return position + index + 1;
+				}
 			}
 			return 0;
 		}
@@ -404,8 +408,9 @@ public final class AppendLog {
 	private static byte[] readRange(Path file, long start, long end) throws IOException {
 		long length = end - start;
 		// The tail of a log is bounded by one line, but a corrupt offset must fail loudly instead of allocating a huge array.
-		if (length < 0 || length > Integer.MAX_VALUE)
+		if (length < 0 || length > Integer.MAX_VALUE) {
 			throw new IOException("Unreasonable byte range " + start + ".." + end + " in " + file);
+		}
 		try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
 			ByteBuffer buffer = ByteBuffer.allocate((int) length);
 			long position = start;

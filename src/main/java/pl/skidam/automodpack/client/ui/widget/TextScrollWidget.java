@@ -80,9 +80,10 @@ public final class TextScrollWidget extends UniformList<TextScrollWidget.Entry> 
 			}
 			int maxWidth = Math.max(1, width - 4);
 			MutableComponent drawn = line;
-			if (minecraft.font.width(line) > maxWidth)
+			if (minecraft.font.width(line) > maxWidth) {
 				drawn = VersionedText
 						.literal(VersionedScreen.truncateToWidth(minecraft.font, line.getString(), maxWidth));
+			}
 			VersionedScreen.drawTextWithShadow(matrices, minecraft.font, drawn, x + 2, y, TextColors.WHITE);
 		}
 	}

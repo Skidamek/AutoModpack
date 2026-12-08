@@ -96,8 +96,9 @@ public class HttpFileDownloader {
 				} catch (IllegalArgumentException e) {
 					throw new IOException("Invalid HTTP redirect URI", e);
 				}
-				if (!"https".equalsIgnoreCase(uri.getScheme()))
+				if (!"https".equalsIgnoreCase(uri.getScheme())) {
 					throw new IOException("Refusing CurseForge HTTPS downgrade redirect");
+				}
 			}
 			response = send(source, uri, false, offset, stopAt, fileSize, target);
 		}
@@ -140,9 +141,10 @@ public class HttpFileDownloader {
 				while ((bytesRead = in.read(buffer)) != -1) {
 					if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
 					// The bound is the object, not this request's range end: a server ignoring the Range header sends it whole.
-					if (written + bytesRead > fileSize)
+					if (written + bytesRead > fileSize) {
 						throw new IOException(
 								"Platform body ran past the " + fileSize + "-byte object " + target.getFileName());
+					}
 					out.write(buffer, 0, bytesRead);
 					written += bytesRead;
 					lastProgressNanos.set(System.nanoTime());
@@ -157,10 +159,11 @@ public class HttpFileDownloader {
 			}
 			if (control != null && control.cancelled()) throw new ReroutedAttemptException(source.url());
 			long expectedEnd = Math.min(stopAt, fileSize);
-			if (written < expectedEnd)
+			if (written < expectedEnd) {
 				throw new IOException(
 						"Platform body ended at " + written + " of " + expectedEnd + " bytes for "
 								+ target.getFileName());
+			}
 		}
 	}
 

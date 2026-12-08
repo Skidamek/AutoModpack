@@ -387,8 +387,9 @@ class ContractFetchTest {
 		String sha1 = HashUtils.sha1(object);
 		String tokenized = "/cdn/" + sha1 + "/a%20b.jar?X-Amz-Signature=abc%2Fdef&Expires=1700000000";
 		try (TlsPeer peer = new TlsPeer(request -> {
-			if (request.path().equals("/objects/" + sha1))
+			if (request.path().equals("/objects/" + sha1)) {
 				return TlsPeer.Response.status("302 Found", "Location: " + tokenized);
+			}
 			if (request.path().equals(tokenized)) return TlsPeer.Response.ok(object);
 			return TlsPeer.Response.status("404 Not Found");
 		})) {

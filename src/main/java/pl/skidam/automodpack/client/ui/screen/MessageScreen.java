@@ -114,15 +114,18 @@ public class MessageScreen extends VersionedScreen {
 		}
 		List<Row> builtRows = rows();
 		ActionRow[] actionRows = new ActionRow[builtRows.size()];
-		for (int index = 0; index < builtRows.size(); index++)
+		for (int index = 0; index < builtRows.size(); index++) {
 			actionRows[index] = actionRow(builtRows.get(index).kind(), definitions(builtRows.get(index)));
+		}
 		DialogLayout layout = layoutDialogWithActions(
 				28, headerLines * LINE_HEIGHT, bodyLines.size() * LINE_HEIGHT, stackHeight, actionRows);
 		this.titleTop = layout.titleTop();
 		addActionArea(ActionAreaLayout.FOOTER_RAIL, this.height - 28, actionRows);
-		if (countdown != null && countdown.running())
-			for (ActionDefinition definition : gated)
+		if (countdown != null && countdown.running()) {
+			for (ActionDefinition definition : gated) {
 				if (definition.widget() != null) definition.widget().active = false;
+			}
+		}
 		if (prompt.field() != null) {
 			addCenteredScrollBody(BODY, layout.column().bodyTop(), layout.column().bodyBottom(), bodyLines);
 			stackTop = layout.column().stackTop();
@@ -134,11 +137,12 @@ public class MessageScreen extends VersionedScreen {
 					panelLeft(BODY), fieldY, fieldRail, VersionedText.literal(resolve(prompt.field().label())),
 					VersionedText.literal(resolve(prompt.field().helpHint())),
 					fingerprintField() ? FINGERPRINT_FIELD_MAX_LENGTH : FIELD_MAX_LENGTH);
-			if (pasteWidth > 0)
+			if (pasteWidth > 0) {
 				addRenderableWidget(
 						buttonWidget(
 								panelLeft(BODY) + panelWidth(BODY) - pasteWidth, fieldY, pasteWidth,
 								ActionAreaLayout.BUTTON_HEIGHT, pasteLabel, button -> pasteFingerprint()));
+			}
 			// The responder keeps fieldValue live typed text, so a resize (init runs again) restores it instead of "".
 			field.setResponder(value -> {
 				fieldValue = value;
@@ -225,7 +229,9 @@ public class MessageScreen extends VersionedScreen {
 		if (countdown == null || !countdown.running()) return;
 		countdown.tick();
 		if (countdown.running()) return;
-		for (ActionDefinition definition : gated) if (definition.widget() != null) definition.widget().active = true;
+		for (ActionDefinition definition : gated) {
+			if (definition.widget() != null) definition.widget().active = true;
+		}
 		gated.clear();
 	}
 
@@ -241,16 +247,16 @@ public class MessageScreen extends VersionedScreen {
 		if (prompt.field() == null) return;
 		drawCenteredLines(matrices, stackLines, stackTop);
 		int hintY = fieldY + ActionAreaLayout.BUTTON_HEIGHT + ActionAreaLayout.SEAM;
-		if (countdown != null && countdown.running())
+		if (countdown != null && countdown.running()) {
 			drawCountdown(
 					matrices, VersionedText.text("automodpack.validation.skip.countdown", countdown.secondsRemaining()),
 					hintY);
-		else
-			if (fingerprintFeedback != null)
-				drawCenteredTextWithShadow(
-						matrices, this.font, fingerprintFeedback, this.width / 2, hintY, TextColors.WHITE);
-			else
-				drawCenteredLines(matrices, hintLines, hintY);
+		} else if (fingerprintFeedback != null) {
+			drawCenteredTextWithShadow(
+					matrices, this.font, fingerprintFeedback, this.width / 2, hintY, TextColors.WHITE);
+		} else {
+			drawCenteredLines(matrices, hintLines, hintY);
+		}
 	}
 
 	@Override
@@ -328,11 +334,13 @@ public class MessageScreen extends VersionedScreen {
 
 	private List<Component> headers() {
 		List<Component> headers = new ArrayList<>();
-		if (copied && prompt.kind() == Prompt.Kind.FAILURE)
+		if (copied && prompt.kind() == Prompt.Kind.FAILURE) {
 			headers.add(styled(Text.of("automodpack.error.copied"), Tone.SUCCESS, false));
+		}
 		for (Header header : prompt.headers()) headers.add(styled(header.line(), header.tone(), header.bold()));
-		if (copied && prompt.kind() != Prompt.Kind.FAILURE)
+		if (copied && prompt.kind() != Prompt.Kind.FAILURE) {
 			headers.add(styled(Text.of("automodpack.error.copied"), Tone.SUCCESS, false));
+		}
 		return headers;
 	}
 

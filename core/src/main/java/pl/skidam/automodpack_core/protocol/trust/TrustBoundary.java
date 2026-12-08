@@ -53,8 +53,9 @@ public final class TrustBoundary {
 
 	/** True when the certificate is on the floor or the feed. A certificate that cannot be keyed fails closed, once. */
 	public static boolean blocks(X509Certificate certificate) {
-		if (!started)
+		if (!started) {
 			throw new IllegalStateException("The trust boundary decided before its OneCRL snapshot was loaded");
+		}
 		try {
 			String spki = spkiHex(certificate);
 			if (baseSpki.contains(spki) || feedSpki.contains(spki)) return true;

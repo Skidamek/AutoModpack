@@ -141,7 +141,9 @@ public final class PackWorkspace {
 		if (added.isEmpty()) return;
 		writes.execute(() -> storage().clientConfig().commit(current -> {
 			List<String> merged = new ArrayList<>(PinnedMods.normalize(current.pinnedModIds));
-			for (String id : added) if (!merged.contains(id)) merged.add(id);
+			for (String id : added) {
+				if (!merged.contains(id)) merged.add(id);
+			}
 			return current.withPinnedModIds(merged);
 		}));
 	}
@@ -218,7 +220,9 @@ public final class PackWorkspace {
 	}
 
 	public InstalledPacks.Pack installedPack(String modpackId) {
-		for (InstalledPacks.Pack pack : installed()) if (pack.modpackId().equals(modpackId)) return pack;
+		for (InstalledPacks.Pack pack : installed()) {
+			if (pack.modpackId().equals(modpackId)) return pack;
+		}
 		return null;
 	}
 
@@ -334,8 +338,9 @@ public final class PackWorkspace {
 	 */
 	public HistoryView history(String modpackId) throws IOException {
 		Objects.requireNonNull(modpackId, "modpack id");
-		if (!Files.exists(storage().historyJournalFile(modpackId), LinkOption.NOFOLLOW_LINKS))
+		if (!Files.exists(storage().historyJournalFile(modpackId), LinkOption.NOFOLLOW_LINKS)) {
 			throw new IOException("Installed modpack journal is missing: " + modpackId);
+		}
 		PackMirror mirror = new PackMirror(storage());
 		List<JournalEntry> journal = mirror.journalEntries(modpackId);
 		ClientStorageJsons.ClientGenerationStateFields active = storage().readActiveState();
@@ -347,10 +352,11 @@ public final class PackWorkspace {
 					.map(PackLifecycle.CompactionReceipt::boundarySeq)
 					.orElse(0L);
 			for (JournalEntry entry : journal) {
-				if (entry.contentToken().equals(active.contentToken)) currentSeq = entry.seq();
-				else
-					if (entry.seq() >= boundarySeq && mirror.locallyRestorable(modpackId, entry))
-						restorableSeqs.add(entry.seq());
+				if (entry.contentToken().equals(active.contentToken)) {
+					currentSeq = entry.seq();
+				} else if (entry.seq() >= boundarySeq && mirror.locallyRestorable(modpackId, entry)) {
+					restorableSeqs.add(entry.seq());
+				}
 			}
 		}
 		return new HistoryView(journal, currentSeq, Set.copyOf(restorableSeqs), activePack);
@@ -433,11 +439,12 @@ public final class PackWorkspace {
 			List<ChangeSet.Change> changes = new ArrayList<>();
 			ContentTree.fromManifest(manifest).files().forEach((path, files) -> {
 				List<ChangeSet.Occurrence> occurrences = new ArrayList<>();
-				for (ContentRef file : files)
+				for (ContentRef file : files) {
 					occurrences.add(
 							new ChangeSet.Occurrence(
 									"generation", path, file.size(), null, null, file.sha1(), null, List.of(),
 									List.of()));
+				}
 				changes.add(new ChangeSet.Change(path, ChangeSet.Kind.PRESERVED, occurrences));
 			});
 			return ChangeSet.of(changes);
@@ -500,8 +507,9 @@ public final class PackWorkspace {
 	private static String modLabel(JarFacts inspection) {
 		if (inspection == null || !inspection.hasMetadata()) return null;
 		String name = inspection.id();
-		if (name == null || name.isBlank())
+		if (name == null || name.isBlank()) {
 			name = inspection.ids().stream().filter(id -> id != null && !id.isBlank()).findFirst().orElse(null);
+		}
 		String version = inspection.version();
 		if (name == null || name.isBlank()) return version == null || version.isBlank() ? null : version;
 		return version == null || version.isBlank() ? name : name + " " + version;

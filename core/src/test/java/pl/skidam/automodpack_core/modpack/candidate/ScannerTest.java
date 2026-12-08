@@ -73,8 +73,10 @@ class ScannerTest {
 		Files.writeString(resourcepacks.resolve("pack.zip"), "resource pack", StandardCharsets.UTF_8);
 		Files.writeString(shaderpacks.resolve("shader.zip"), "shader pack", StandardCharsets.UTF_8);
 		var files = scan(server, groups, Map.of("main", group())).manifest().groups().get("main").files();
-		for (String path : List.of("resourcepacks/mod-shaped.jar", "resourcepacks/pack.zip", "shaderpacks/shader.zip"))
+		for (String path : List
+				.of("resourcepacks/mod-shaped.jar", "resourcepacks/pack.zip", "shaderpacks/shader.zip")) {
 			assertNotNull(files.get(path).murmur(), path);
+		}
 	}
 
 	@ParameterizedTest(name = "{0}")
@@ -338,8 +340,9 @@ class ScannerTest {
 		assertFalse(freshFiles.containsKey("config/old.bak"));
 		assertFalse(freshFiles.containsKey("config/.gitkeep"));
 		assertEquals(2, fresh.exclusions().size());
-		for (ExcludedCandidate exclusion : fresh.exclusions())
+		for (ExcludedCandidate exclusion : fresh.exclusions()) {
 			assertEquals(ExcludedCandidate.Reason.EXCLUDED_BY_RULE, exclusion.reason());
+		}
 	}
 
 	@Test
@@ -610,8 +613,9 @@ class ScannerTest {
 		assertTrue(hidden.matches(".env"));
 		assertTrue(hidden.matches("foo/.env"));
 		PathRuleSet junk = new PathRuleSet(List.of("**/*.{tmp,disabled,bak}"));
-		for (String path : List.of("a.tmp", "dir/a.tmp", "a.disabled", "dir/a.bak"))
+		for (String path : List.of("a.tmp", "dir/a.tmp", "a.disabled", "dir/a.bak")) {
 			assertTrue(junk.matches(path), path);
+		}
 		PathRuleSet hiddenDirs = new PathRuleSet(List.of("**/.*/**"));
 		assertTrue(hiddenDirs.matches(".git/config"));
 		assertTrue(hiddenDirs.matches("foo/.git/config"));

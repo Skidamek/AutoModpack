@@ -188,22 +188,21 @@ class Connection implements AutoCloseable {
 		boolean startReader = false;
 		String rejection = null;
 		synchronized (gate) {
-			if (unhealthy) rejection = "Server connection is closed";
-			else
-				if (unsettledBytes + request.debit > PIPELINE_WINDOW_BYTES)
-					rejection = "Connection pipeline window exceeded its " + PIPELINE_WINDOW_BYTES + " byte budget";
-				else
-					if (pending.size() >= PIPELINE_MAX_REQUESTS)
-						rejection = "Connection pipeline exceeded its " + PIPELINE_MAX_REQUESTS + " request bound";
-					else {
-						pending.addLast(request);
-						writeQueue.addLast(request);
-						unsettledBytes += request.debit;
-						startWriter = !writerRunning;
-						if (startWriter) writerRunning = true;
-						startReader = !readerRunning;
-						if (startReader) readerRunning = true;
-					}
+			if (unhealthy) {
+				rejection = "Server connection is closed";
+			} else if (unsettledBytes + request.debit > PIPELINE_WINDOW_BYTES) {
+				rejection = "Connection pipeline window exceeded its " + PIPELINE_WINDOW_BYTES + " byte budget";
+			} else if (pending.size() >= PIPELINE_MAX_REQUESTS) {
+				rejection = "Connection pipeline exceeded its " + PIPELINE_MAX_REQUESTS + " request bound";
+			} else {
+				pending.addLast(request);
+				writeQueue.addLast(request);
+				unsettledBytes += request.debit;
+				startWriter = !writerRunning;
+				if (startWriter) writerRunning = true;
+				startReader = !readerRunning;
+				if (startReader) readerRunning = true;
+			}
 		}
 		if (rejection != null) return reject(request, rejection);
 		// Both loops start outside the gate: a rejected execute fails every pending request, and completing a future
@@ -212,8 +211,10 @@ class Connection implements AutoCloseable {
 			RuntimeException rejected = launchWriter();
 			if (rejected != null) {
 				// A head nobody writes is never answered, so the reader must not be handed this pipeline either.
-				if (startReader) synchronized (gate) {
-					readerRunning = false;
+				if (startReader) {
+					synchronized (gate) {
+						readerRunning = false;
+					}
 				}
 				failPending(rejected);
 				return request.future;
@@ -336,8 +337,9 @@ class Connection implements AutoCloseable {
 				unhealthy = true;
 				throw new IOException("Redirect ended the connection for " + request.originPath);
 			}
-			if (request.redirects >= MAX_REDIRECTS)
+			if (request.redirects >= MAX_REDIRECTS) {
 				throw new IOException("More than " + MAX_REDIRECTS + " redirects for " + request.originPath);
+			}
 			request.redirects++;
 			reissue(request, redirectTarget(request.path, head));
 			return false;
@@ -468,8 +470,9 @@ class Connection implements AutoCloseable {
 		long sliceBytes = take.endInclusive() >= 0 ? take.endInclusive() - take.offset() + 1 : -1;
 		if (head.status() == 206) {
 			// A 206 must resume exactly at the requested offset; a chunked encoded body has no length by design.
-			if (head.contentLength() == null && !head.chunked())
+			if (head.contentLength() == null && !head.chunked()) {
 				throw new IOException("HTTP 206 without Content-Length");
+			}
 			PartialResume.requireResumeStart(head.status(), head.contentRange(), take.offset());
 		} else if (sliceBytes >= 0) {
 			// A 200 ignoring Range: equal length is acceptable, shorter is broken, longer is the range-ignored
@@ -479,10 +482,11 @@ class Connection implements AutoCloseable {
 				unhealthy = true;
 				throw new RangeIgnoredException(request.originPath);
 			}
-			if (head.contentLength() < sliceBytes)
+			if (head.contentLength() < sliceBytes) {
 				throw new IOException(
 						"Declared Content-Length " + head.contentLength() + " is shorter than the " + sliceBytes
 								+ " byte slice for " + request.originPath);
+			}
 			if (head.contentLength() > sliceBytes) {
 				discardBody(head);
 				request.future.completeExceptionally(new RangeIgnoredException(request.originPath));
@@ -497,15 +501,17 @@ class Connection implements AutoCloseable {
 										head.contentLength(), take.expectedSize(), request.originPath));
 						return;
 					}
-		if (head.status() == 200 && take.offset() > 0 && head.contentRange() != null)
+		if (head.status() == 200 && take.offset() > 0 && head.contentRange() != null) {
 			PartialResume.requireResumeStart(head.status(), head.contentRange(), take.offset());
+		}
 		long bound = -1;
 		if (take.limitBytes() < 0) {
-			if (take.endInclusive() >= 0) bound = take.endInclusive() - take.offset() + 1;
-			else
-				if (take.expectedSize() >= 0)
-					bound = head.status() == 206 || head.contentRange() != null ? take.expectedSize() - take.offset()
-							: take.expectedSize();
+			if (take.endInclusive() >= 0) {
+				bound = take.endInclusive() - take.offset() + 1;
+			} else if (take.expectedSize() >= 0) {
+				bound = head.status() == 206 || head.contentRange() != null ? take.expectedSize() - take.offset()
+						: take.expectedSize();
+			}
 		}
 		boolean identity = head.contentEncoding() == null || head.contentEncoding().isBlank();
 		if (bound >= 0 && identity && head.contentLength() != null && head.contentLength() > bound) {
@@ -516,12 +522,13 @@ class Connection implements AutoCloseable {
 		}
 		if (consumeBody(
 				head, request.destination, take.writeAt(), request.chunks, null, take.tap(), false, take.limitBytes(),
-				bound))
+				bound)) {
 			request.future.completeExceptionally(
 					new IOException(
 							"Object exceeds the " + take.limitBytes() + " byte limit for " + request.originPath));
-		else
+		} else {
 			request.future.complete(request.destination);
+		}
 	}
 
 	private static long retryAfterMillis(ResponseHead head) {
@@ -541,8 +548,9 @@ class Connection implements AutoCloseable {
 			ResponseHead head) throws IOException {
 		String sha1Hex = conditional == null ? null : conditional.sha1Hex();
 		if (head.status() == 304) {
-			if (conditional == null || conditional.ifNoneMatchValue() == null)
+			if (conditional == null || conditional.ifNoneMatchValue() == null) {
 				throw new IOException("HTTP 304 without a sent If-None-Match");
+			}
 			request.future.complete(new DocumentFetch(null, true, null));
 			return;
 		}
@@ -566,18 +574,21 @@ class Connection implements AutoCloseable {
 
 	/** The re-issued GET path: the Location resolved against the current request path, authority dropped - the connection is pinned to one TLS peer. */
 	private static String redirectTarget(String requestPath, ResponseHead head) throws IOException {
-		if (head.location() == null || head.location().isBlank())
+		if (head.location() == null || head.location().isBlank()) {
 			throw new IOException("Redirect without a Location header");
+		}
 		URI resolved = URI.create("https://" + PINNED_AUTHORITY + requestPath).resolve(URI.create(head.location()));
-		if (resolved.getHost() != null && !PINNED_AUTHORITY.equals(resolved.getHost()))
+		if (resolved.getHost() != null && !PINNED_AUTHORITY.equals(resolved.getHost())) {
 			throw new IOException(
 					"Cross-host redirect to " + resolved.getHost() + " is unsupported on a pinned connection: "
 							+ head.location());
+		}
 		// The raw path and query ride through untouched: a presigned CDN URL carries its signature and expiry there, and
 		// getPath would decode %20 into a space (and then this request would be refused as malformed).
 		String path = resolved.getRawPath();
-		if (path == null || path.isEmpty())
+		if (path == null || path.isEmpty()) {
 			throw new IOException("Redirect Location without a path: " + head.location());
+		}
 		String query = resolved.getRawQuery();
 		String target = query == null ? path : path + "?" + query;
 		// A resolved URI never carries a raw CR, LF, or space, and a percent-encoded CR or LF is refused too so a
@@ -689,8 +700,11 @@ class Connection implements AutoCloseable {
 				source = decoded;
 			}
 			LimitedBody limited = limitBytes >= 0 ? new LimitedBody(source, limitBytes, false) : null;
-			if (limited != null) source = limited;
-			else if (failPastBytes >= 0) source = new LimitedBody(source, failPastBytes, true);
+			if (limited != null) {
+				source = limited;
+			} else if (failPastBytes >= 0) {
+				source = new LimitedBody(source, failPastBytes, true);
+			}
 			if (closeFramed) unhealthy = true;
 			transfer(source, destination, writeOffset, chunkCallback, hash, head.contentLength(), tap, truncate);
 			if (framed instanceof ChunkedBody chunked) chunked.drainToFrameEnd();
@@ -725,8 +739,9 @@ class Connection implements AutoCloseable {
 		byte[] buffer = READ_BUFFERS.get();
 		int bufferLength = READ_BUFFER_BYTES;
 		// A declared length only sizes the read; zero (or a compressed length) must never shrink it to a zero-length read.
-		if (compressedLength != null && compressedLength > 0 && compressedLength < bufferLength)
+		if (compressedLength != null && compressedLength > 0 && compressedLength < bufferLength) {
 			bufferLength = compressedLength.intValue();
+		}
 		try (OutputStream fos = destination == null ? null
 				: truncate && writeOffset == 0 ? LocalFileWriter.open(destination)
 				: LocalFileWriter.openAt(destination, writeOffset)) {
@@ -806,8 +821,9 @@ class Connection implements AutoCloseable {
 		void drainToEnd() throws IOException {
 			byte[] buffer = READ_BUFFERS.get();
 			while (remaining > 0) {
-				if (read(buffer, 0, buffer.length) < 0)
+				if (read(buffer, 0, buffer.length) < 0) {
 					throw new IOException("Response body ended before the promised Content-Length");
+				}
 			}
 		}
 
@@ -884,16 +900,18 @@ class Connection implements AutoCloseable {
 		}
 
 		private void expectCrlf() throws IOException {
-			if (in.read() != '\r' || in.read() != '\n')
+			if (in.read() != '\r' || in.read() != '\n') {
 				throw new IOException("Chunked body is missing a chunk terminator");
+			}
 		}
 
 		/** The size line's CRLF is already consumed, so the first trailer line (empty when there are none) reads next. */
 		private void consumeTrailers() throws IOException {
 			int lines = 0;
 			while (!HttpHead.readLine(in).isEmpty()) {
-				if (++lines > MAX_HEADER_LINES)
+				if (++lines > MAX_HEADER_LINES) {
 					throw new IOException("Chunked trailer block exceeded " + MAX_HEADER_LINES + " lines");
+				}
 			}
 		}
 	}

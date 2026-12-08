@@ -213,8 +213,9 @@ class TrustTest {
 		for (WireCodec codec : WireCodec.values()) {
 			ByteArrayOutputStream sink = new ByteArrayOutputStream();
 			try (var out = codec.wrap(sink)) {
-				for (int offset = 0; offset < payload.length; offset += 65536)
+				for (int offset = 0; offset < payload.length; offset += 65536) {
 					out.write(payload, offset, Math.min(65536, payload.length - offset));
+				}
 			}
 			try (var in = codec.unwrap(new ByteArrayInputStream(sink.toByteArray()))) {
 				assertArrayEquals(payload, in.readAllBytes(), codec.wireName() + " round trip");
@@ -413,8 +414,9 @@ class TrustTest {
 				intermediateName, BigInteger.TEN, new X500Name("CN=leaf.example"), NetUtils.generateKeyPair(),
 				intermediateKeys, false);
 		assertTrue(Trust.blocks(crossCertificate));
-		for (X509Certificate clean : List.of(cleanRoot, blockedRoot, cleanIntermediate, leaf))
+		for (X509Certificate clean : List.of(cleanRoot, blockedRoot, cleanIntermediate, leaf)) {
 			assertFalse(Trust.blocks(clean));
+		}
 		KeyStore both = trusting(cleanRoot);
 		both.setCertificateEntry("blocked-root", blockedRoot);
 		assertDoesNotThrow(
@@ -469,8 +471,9 @@ class TrustTest {
 		X509Certificate blockedAnchor = certificate(
 				blocked.issuer(), blocked.serial(), padName, padKeys, NetUtils.generateKeyPair(), true);
 		List<X509Certificate> padded = new ArrayList<>(deepChain(padName, padKeys).certificates());
-		for (int pad = 0; pad < 12; pad++)
+		for (int pad = 0; pad < 12; pad++) {
 			padded.add(certificate(padName, BigInteger.valueOf(100 + pad), padName, padKeys, padKeys, true));
+		}
 		assertTrue(Trust.blocks(blockedAnchor));
 		CertificateException thrown = assertTimeoutPreemptively(
 				Duration.ofSeconds(20),
@@ -577,8 +580,9 @@ class TrustTest {
 			if (answer == null || answer.body() == null) {
 				exchange.sendResponseHeaders(404, -1);
 			} else {
-				if (answer.encoding() != null)
+				if (answer.encoding() != null) {
 					exchange.getResponseHeaders().set("Content-Encoding", answer.encoding().wireName());
+				}
 				exchange.sendResponseHeaders(200, answer.body().length);
 				try (OutputStream out = exchange.getResponseBody()) {
 					out.write(answer.body());
@@ -903,9 +907,10 @@ class TrustTest {
 
 	private static void age(Path directory) throws IOException {
 		try (var files = Files.list(directory)) {
-			for (Path file : files.toList())
+			for (Path file : files.toList()) {
 				Files.setLastModifiedTime(
 						file, FileTime.from(Instant.now().minus(FetchCache.MAX_AGE).minusSeconds(60)));
+			}
 		}
 	}
 
@@ -1023,8 +1028,9 @@ class TrustTest {
 		X509v2CRLBuilder builder = new X509v2CRLBuilder(CA_NAME, Date.from(thisUpdate));
 		builder.setNextUpdate(Date.from(nextUpdate));
 		if (number != null) builder.addExtension(Extension.cRLNumber, false, new CRLNumber(number));
-		for (BigInteger serial : revoked)
+		for (BigInteger serial : revoked) {
 			builder.addCRLEntry(serial, Date.from(Instant.now().minusSeconds(600)), CRLReason.keyCompromise);
+		}
 		if (shard != null) {
 			DistributionPointName scope = new DistributionPointName(
 					new GeneralNames(new GeneralName(GeneralName.uniformResourceIdentifier, shard)));

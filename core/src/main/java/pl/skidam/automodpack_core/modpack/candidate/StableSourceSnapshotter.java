@@ -53,8 +53,9 @@ public final class StableSourceSnapshotter {
 
 			String sha1 = fileCache != null ? fileCache.getOrComputeHash(source.sourcePath())
 					: HashUtils.hashFile(source.sourcePath());
-			if (!beforeFingerprint.equals(FileCache.fingerprint(source.sourcePath())))
+			if (!beforeFingerprint.equals(FileCache.fingerprint(source.sourcePath()))) {
 				throw new CandidateBuildException("Source changed while being snapshotted: " + source.sourcePath());
+			}
 
 			JarFacts inspection = modFileCache == null ? JarFacts.inspect(source.sourcePath(), fileCache)
 					: modFileCache.inspect(source.sourcePath(), fileCache);
@@ -62,31 +63,37 @@ public final class StableSourceSnapshotter {
 			ModEnvironment environment = inspection.environment();
 			boolean clientMayBeAbsent = inspection.clientMayBeAbsent();
 			exclusion = expectedContentExclusion(autoExcludeServerMods, inspection);
-			if (exclusion != null)
+			if (exclusion != null) {
 				return new Snapshot(null, exclusion, null, environment, clientMayBeAbsent, inspection.mod());
+			}
 			boolean lookup = ModpackContentType.needsPlatformLookup(source.logicalPath());
 			// A changed file is read once cold per need: the identity hash first, then the staging copy; the murmur
 			// rides the staged bytes - page-warm and proven equal by the copy's own SHA-1 - instead of re-reading the source.
-			if (!materializeMissing)
+			if (!materializeMissing) {
 				return new Snapshot(
 						groupFile(source, before, sha1, lookup ? sourceMurmur(source, fileCache) : null, fileCache),
 						null, null, environment, clientMayBeAbsent, inspection.mod());
-			if (trustedObject(objectStoreDirectory, sha1, before.size(), fileCache))
+			}
+			if (trustedObject(objectStoreDirectory, sha1, before.size(), fileCache)) {
 				return new Snapshot(
 						groupFile(source, before, sha1, lookup ? sourceMurmur(source, fileCache) : null, fileCache),
 						null, null, environment, clientMayBeAbsent, inspection.mod());
+			}
 
 			FileTrees.createManagedDirectory(stagingDirectory, "staging directory");
 			staged = Files.createTempFile(stagingDirectory, "snapshot-", stagingSuffix(source.sourcePath()));
 			String copiedSha1 = copyOperation.copy(source.sourcePath(), staged);
 			FileTrees.forceFile(staged);
-			if (!beforeFingerprint.equals(FileCache.fingerprint(source.sourcePath())))
+			if (!beforeFingerprint.equals(FileCache.fingerprint(source.sourcePath()))) {
 				throw new CandidateBuildException("Source changed while being snapshotted: " + source.sourcePath());
+			}
 			long size = Files.size(staged);
-			if (size != before.size())
+			if (size != before.size()) {
 				throw new IOException("Staged snapshot size does not match stable source size: " + source.sourcePath());
-			if (copiedSha1 == null || !sha1.equalsIgnoreCase(copiedSha1))
+			}
+			if (copiedSha1 == null || !sha1.equalsIgnoreCase(copiedSha1)) {
 				throw new IOException("Staged snapshot SHA-1 does not match source identity: " + source.sourcePath());
+			}
 			String murmur = null;
 			if (lookup) {
 				murmur = HashUtils.getCurseforgeMurmurHash(staged);
@@ -112,8 +119,9 @@ public final class StableSourceSnapshotter {
 			String sha1,
 			String murmur,
 			FileCache fileCache) throws IOException {
-		if (murmur == null && ModpackContentType.needsPlatformLookup(source.logicalPath()) && fileCache != null)
+		if (murmur == null && ModpackContentType.needsPlatformLookup(source.logicalPath()) && fileCache != null) {
 			murmur = sourceMurmur(source, fileCache);
+		}
 		return new GroupManifest.GroupFile(before.size(), false, sha1, murmur);
 	}
 
@@ -131,9 +139,10 @@ public final class StableSourceSnapshotter {
 			return false;
 		}
 		if (!FileIntegrity.matchesNamed(object, size, sha1, cache)) {
-			if (Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS))
+			if (Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS)) {
 				LOGGER.warn(
 						"Immutable object {} no longer matches its Git-stat tripwire; restaging from source", object);
+			}
 			return false;
 		}
 		return true;
@@ -143,14 +152,17 @@ public final class StableSourceSnapshotter {
 		String logicalPath = source.logicalPath();
 		// Correctness tier, always enforced and not expressible as admin rules: Windows clients cannot create these names,
 		// and the AutoModpack namespace belongs to the mod's own update flow.
-		if (logicalPath.equals("automodpack") || logicalPath.startsWith("automodpack/"))
+		if (logicalPath.equals("automodpack") || logicalPath.startsWith("automodpack/")) {
 			return new Exclusion(
 					ExcludedCandidate.Reason.INTERNAL_FILE, "AutoModpack internal content is never published");
-		for (Path component : Path.of(logicalPath))
-			if (OsPaths.isReservedWindowsDeviceName(component.toString()))
+		}
+		for (Path component : Path.of(logicalPath)) {
+			if (OsPaths.isReservedWindowsDeviceName(component.toString())) {
 				return new Exclusion(
 						ExcludedCandidate.Reason.RESERVED_WINDOWS_NAME,
 						"'" + component + "' cannot be created on Windows clients");
+			}
+		}
 		return null;
 	}
 

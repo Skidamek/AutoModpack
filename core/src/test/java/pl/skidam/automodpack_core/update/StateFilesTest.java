@@ -96,8 +96,9 @@ class StateFilesTest {
 			}));
 			futures.add(pool.submit(() -> {
 				start.await();
-				for (int i = 0; i < writes; i++)
+				for (int i = 0; i < writes; i++) {
 					storage.selections().put(String.format("selec%02d", i), SelectionIntent.ofEnabled(Set.of("group")));
+				}
 				return null;
 			}));
 			start.countDown();
@@ -182,8 +183,9 @@ class StateFilesTest {
 				game.resolve(StoragePaths.LEGACY_CLIENT_SELECTION_FILE),
 				game.resolve(StoragePaths.LEGACY_CLIENT_RELAY_FILE),
 				game.resolve(StoragePaths.LEGACY_CLIENT_PENDING_INSTALL_FILE), overlays.resolve("abc1234.json"),
-				compaction))
+				compaction)) {
 			assertFalse(Files.exists(legacy));
+		}
 	}
 
 	@Test
@@ -665,8 +667,9 @@ class StateFilesTest {
 
 		@Override
 		public void append(LogEvent event) {
-			if (event.getLevel().intLevel() <= Level.WARN.intLevel())
+			if (event.getLevel().intLevel() <= Level.WARN.intLevel()) {
 				messages.add(event.getMessage().getFormattedMessage());
+			}
 		}
 
 		List<String> messages() {

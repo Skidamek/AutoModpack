@@ -95,7 +95,9 @@ public final class ModpackLoadSelection {
 	private static Set<String> normalizeHashes(Set<String> hashes) {
 		if (hashes == null || hashes.isEmpty()) return Set.of();
 		HashSet<String> normalized = new HashSet<>();
-		for (String hash : hashes) if (HashUtils.isSha1(hash)) normalized.add(HashUtils.normalizeSha1(hash));
+		for (String hash : hashes) {
+			if (HashUtils.isSha1(hash)) normalized.add(HashUtils.normalizeSha1(hash));
+		}
 		return normalized;
 	}
 }

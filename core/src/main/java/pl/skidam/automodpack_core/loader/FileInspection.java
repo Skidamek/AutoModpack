@@ -125,9 +125,10 @@ final class FileInspection {
 			Set<String> services = getServices(zip, LoaderServicePaths.ALL_SERVICES);
 			boolean loaderArtifact = isLoaderArtifact(zip);
 			JarFacts described = meta == null ? null : completeMod(zip, meta, hash, file);
-			if (described != null)
+			if (described != null) {
 				return described.withIncomingFacts(
 						services, compatibleLoaders(zip, !services.isEmpty(), loaderArtifact, hasJarJarMod(zip)));
+			}
 
 			List<JarFacts> nested = scanJarJarMods(zip);
 			JarFacts single = singleCompleteJarJarMod(nested, hash, file);
@@ -176,7 +177,9 @@ final class FileInspection {
 
 	/** The existence probe that stops at the first nested mod, never parsing the whole nested tree when the root describes itself. */
 	private static boolean hasJarJarMod(ZipFile zip) {
-		for (ZipEntry nested : jarJarEntries(zip)) if (readNested(zip, nested) != null) return true;
+		for (ZipEntry nested : jarJarEntries(zip)) {
+			if (readNested(zip, nested) != null) return true;
+		}
 		return false;
 	}
 
@@ -389,8 +392,9 @@ final class FileInspection {
 				provides.addAll(stringArray(mod.getArray("provides").orElse(null)));
 				// Legacy Forge reads displayTest per mod entry and refuses unknown values; NeoForge dropped the key
 				// entirely, so only mods.toml promises anything by it. A multi-mod jar keeps its strictest entry.
-				if (!neoforgeSemantics)
+				if (!neoforgeSemantics) {
 					displayTest = strictest(displayTest, displayTestOf(mod.getString("displayTest").orElse(null)));
+				}
 			}
 
 			// [[dependencies.<modId>]] is keyed by the mod's own id. side on a minecraft/forge/neoforge row is which
@@ -436,7 +440,9 @@ final class FileInspection {
 	private static Set<String> stringArray(TomlValue.Array array) {
 		Set<String> values = new HashSet<>();
 		if (array == null) return values;
-		for (TomlValue element : array.elements()) if (element instanceof TomlValue.Str s) values.add(s.value());
+		for (TomlValue element : array.elements()) {
+			if (element instanceof TomlValue.Str s) values.add(s.value());
+		}
 		return values;
 	}
 
@@ -448,7 +454,9 @@ final class FileInspection {
 		TomlValue.Array array = parent.getArray(key).orElse(null);
 		if (array == null) return List.of();
 		List<TomlValue.Table> out = new ArrayList<>();
-		for (TomlValue elem : array.elements()) if (elem instanceof TomlValue.Table t) out.add(t);
+		for (TomlValue elem : array.elements()) {
+			if (elem instanceof TomlValue.Table t) out.add(t);
+		}
 		return out;
 	}
 
@@ -486,8 +494,9 @@ final class FileInspection {
 	private static Set<String> jsonArrayIds(JsonElement element) {
 		Set<String> ids = new HashSet<>();
 		if (element == null || !element.isJsonArray()) return ids;
-		for (JsonElement entry : element.getAsJsonArray())
+		for (JsonElement entry : element.getAsJsonArray()) {
 			ids.add(entry.isJsonObject() ? entry.getAsJsonObject().get("id").getAsString() : entry.getAsString());
+		}
 		return ids;
 	}
 
@@ -497,8 +506,9 @@ final class FileInspection {
 		if (jars == null || !jars.isJsonArray()) return declaredJars;
 		for (JsonElement element : jars.getAsJsonArray()) {
 			JsonElement file = element.isJsonObject() ? element.getAsJsonObject().get("file") : null;
-			if (file != null && file.isJsonPrimitive() && !file.getAsString().isBlank())
+			if (file != null && file.isJsonPrimitive() && !file.getAsString().isBlank()) {
 				declaredJars.add(file.getAsString());
+			}
 		}
 		return declaredJars;
 	}
@@ -518,8 +528,9 @@ final class FileInspection {
 		}
 		if (preferredEntry != null && zip.getEntry(preferredEntry) != null) return preferredEntry;
 		for (LoaderMetadata location : METADATA_LOCATIONS) {
-			if (!location.path().equals(preferredEntry) && zip.getEntry(location.path()) != null)
+			if (!location.path().equals(preferredEntry) && zip.getEntry(location.path()) != null) {
 				return location.path();
+			}
 		}
 		return null;
 	}

@@ -54,12 +54,13 @@ abstract class WorkspaceScreen extends VersionedScreen {
 				matrices, this.font, VersionedText.literal(truncateToWidth(this.font, title.getString(), contentWidth))
 						.withStyle(ChatFormatting.BOLD),
 				this.width / 2, titleY, TextColors.WHITE);
-		if (subtitle != null)
+		if (subtitle != null) {
 			drawCenteredTextWithShadow(
 					matrices, this.font,
 					VersionedText.literal(truncateToWidth(this.font, subtitle.getString(), contentWidth))
 							.withStyle(ChatFormatting.GRAY),
 					this.width / 2, subtitleY, TextColors.WHITE);
+		}
 	}
 
 	/** Lays the pick list in [top, bottom], keeping the previous scroll and the same picked row across a rebuild. */

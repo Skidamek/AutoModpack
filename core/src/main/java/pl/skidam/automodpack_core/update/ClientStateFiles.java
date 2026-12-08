@@ -142,15 +142,17 @@ public final class ClientStateFiles {
 	}
 
 	static ClientStorageJsons.ClientStateFields validatedState(ClientStorageJsons.ClientStateFields state) {
-		if (state == null || state.schemaVersion != 1)
+		if (state == null || state.schemaVersion != 1) {
 			throw new IllegalArgumentException("Client state schema version is not supported");
+		}
 		if (state.active != null) validatedActive(state.active);
 		if (state.selections == null) state.selections = new LinkedHashMap<>();
 		for (var entry : state.selections.entrySet()) {
 			ModpackId.requireValid(entry.getKey());
 			SelectionJsons.SelectionFields value = entry.getValue();
-			if (value == null || value.enabled == null || value.disabled == null)
+			if (value == null || value.enabled == null || value.disabled == null) {
 				throw new IllegalArgumentException("Selection entry for " + entry.getKey() + " is incomplete");
+			}
 			value.toIntent();
 		}
 		if (state.relayedPacks == null) state.relayedPacks = new TreeSet<>();
@@ -159,8 +161,9 @@ public final class ClientStateFiles {
 		if (state.overlayFiles == null) state.overlayFiles = new LinkedHashMap<>();
 		for (var pack : state.overlayFiles.entrySet()) {
 			ModpackId.requireValid(pack.getKey());
-			if (pack.getValue() == null)
+			if (pack.getValue() == null) {
 				throw new IllegalArgumentException("Overlay files for " + pack.getKey() + " are null");
+			}
 			for (var entry : pack.getValue().entrySet()) {
 				LogicalPath.requireCanonical(entry.getKey());
 				validateFileRef(entry.getValue(), "Overlay file " + entry.getKey());
@@ -169,22 +172,25 @@ public final class ClientStateFiles {
 		if (state.overlayTombstones == null) state.overlayTombstones = new LinkedHashMap<>();
 		for (var entry : state.overlayTombstones.entrySet()) {
 			ModpackId.requireValid(entry.getKey());
-			if (entry.getValue() == null)
+			if (entry.getValue() == null) {
 				throw new IllegalArgumentException("Overlay tombstones for " + entry.getKey() + " are null");
+			}
 			for (String path : entry.getValue()) LogicalPath.requireCanonical(path);
 		}
 		if (state.compactionReceipts == null) state.compactionReceipts = new LinkedHashMap<>();
 		for (var entry : state.compactionReceipts.entrySet()) {
 			ModpackId.requireValid(entry.getKey());
-			if (entry.getValue() == null)
+			if (entry.getValue() == null) {
 				throw new IllegalArgumentException("Compaction receipt for " + entry.getKey() + " is null");
+			}
 		}
 		return state;
 	}
 
 	private static void validateFileRef(ClientStorageJsons.ClientFileRefFields ref, String description) {
-		if (ref == null || !HashUtils.isSha1(ref.sha1) || ref.size < 0)
+		if (ref == null || !HashUtils.isSha1(ref.sha1) || ref.size < 0) {
 			throw new IllegalArgumentException(description + " reference is invalid");
+		}
 	}
 
 	static void normalize(ClientStorageJsons.ClientStateFields state) {
@@ -243,25 +249,30 @@ public final class ClientStateFiles {
 		copy.schemaVersion = source.schemaVersion;
 		copy.active = copyActive(source.active);
 		copy.selections = new LinkedHashMap<>();
-		if (source.selections != null)
+		if (source.selections != null) {
 			for (var entry : source.selections.entrySet()) copy.selections.put(entry.getKey(), entry.getValue().copy());
+		}
 		copy.relayedPacks = source.relayedPacks == null ? new TreeSet<>() : new TreeSet<>(source.relayedPacks);
 		copy.pendingInstall = source.pendingInstall == null ? "" : source.pendingInstall;
 		copy.overlayFiles = new LinkedHashMap<>();
-		if (source.overlayFiles != null) for (var pack : source.overlayFiles.entrySet()) {
-			Map<String, ClientStorageJsons.ClientFileRefFields> files = new LinkedHashMap<>();
-			for (var entry : pack.getValue().entrySet()) {
-				ClientStorageJsons.ClientFileRefFields ref = new ClientStorageJsons.ClientFileRefFields();
-				ref.sha1 = entry.getValue().sha1;
-				ref.size = entry.getValue().size;
-				files.put(entry.getKey(), ref);
+		if (source.overlayFiles != null) {
+			for (var pack : source.overlayFiles.entrySet()) {
+				Map<String, ClientStorageJsons.ClientFileRefFields> files = new LinkedHashMap<>();
+				for (var entry : pack.getValue().entrySet()) {
+					ClientStorageJsons.ClientFileRefFields ref = new ClientStorageJsons.ClientFileRefFields();
+					ref.sha1 = entry.getValue().sha1;
+					ref.size = entry.getValue().size;
+					files.put(entry.getKey(), ref);
+				}
+				copy.overlayFiles.put(pack.getKey(), files);
 			}
-			copy.overlayFiles.put(pack.getKey(), files);
 		}
 		copy.overlayTombstones = new LinkedHashMap<>();
-		if (source.overlayTombstones != null)
-			for (var entry : source.overlayTombstones.entrySet())
+		if (source.overlayTombstones != null) {
+			for (var entry : source.overlayTombstones.entrySet()) {
 				copy.overlayTombstones.put(entry.getKey(), List.copyOf(entry.getValue()));
+			}
+		}
 		copy.compactionReceipts = new LinkedHashMap<>();
 		if (source.compactionReceipts != null) copy.compactionReceipts.putAll(source.compactionReceipts);
 		return copy;
@@ -298,25 +309,30 @@ public final class ClientStateFiles {
 	static ClientStorageJsons.ClientGenerationStateFields validatedActive(
 			ClientStorageJsons.ClientGenerationStateFields state) {
 		if (!ModpackId.isValid(state.modpackId) || !HashUtils.isSha1(state.contentToken)
-				|| !"ACTIVE".equals(state.status))
+				|| !"ACTIVE".equals(state.status)) {
 			throw new IllegalArgumentException("Client active state identity is invalid");
+		}
 		OwnershipLedger.fromFields(state.ownershipLedger);
-		if (!state.modpackId.equals(state.ownershipLedger.modpackId))
+		if (!state.modpackId.equals(state.ownershipLedger.modpackId)) {
 			throw new IllegalArgumentException("Client active state and its ledger belong to different modpacks");
+		}
 		if (state.bundleSha1 == null) state.bundleSha1 = "";
 		if (state.bundleSha1.isEmpty()) {
-			if (state.bundleSize != -1)
+			if (state.bundleSize != -1) {
 				throw new IllegalArgumentException("A generation without a generated bundle has no bundle size");
+			}
 		} else {
-			if (!HashUtils.isSha1(state.bundleSha1) || state.bundleSize < 0)
+			if (!HashUtils.isSha1(state.bundleSha1) || state.bundleSize < 0) {
 				throw new IllegalArgumentException("Client active state bundle is invalid");
+			}
 			state.bundleSha1 = HashUtils.normalizeSha1(state.bundleSha1);
 		}
 		// A carried manifest has to be the generation this pointer names, or the pointer would describe something it does not run.
 		if (state.manifest != null && !ContentTree.fromManifest(GroupManifestValidator.validate(state.manifest))
 				.token()
-				.equals(state.contentToken))
+				.equals(state.contentToken)) {
 			throw new IllegalArgumentException("Client active state carries a manifest that is not its own generation");
+		}
 		// An absent timestamp reads through the mirror; an unreadable one is corruption of the pointer, never silent absence.
 		if (state.createdAt != null && !state.createdAt.isBlank()) Instant.parse(state.createdAt);
 		return state;
@@ -413,23 +429,27 @@ public final class ClientStateFiles {
 		copy.digest = ledger.digest;
 		List<GenerationJsons.OwnershipLedgerFields.EntryFields> entries = new ArrayList<>(
 				ledger.entries == null ? 0 : ledger.entries.size());
-		if (ledger.entries != null) for (GenerationJsons.OwnershipLedgerFields.EntryFields entry : ledger.entries) {
-			if (entry == null) continue;
-			GenerationJsons.OwnershipLedgerFields.EntryFields entryCopy = new GenerationJsons.OwnershipLedgerFields.EntryFields();
-			entryCopy.logicalPath = entry.logicalPath;
-			entryCopy.currentStatus = entry.currentStatus;
-			List<GenerationJsons.OwnershipLedgerFields.ContentFields> hashes = new ArrayList<>(
-					entry.historicalHashes == null ? 0 : entry.historicalHashes.size());
-			if (entry.historicalHashes != null)
-				for (GenerationJsons.OwnershipLedgerFields.ContentFields content : entry.historicalHashes)
-					hashes.add(
-							content == null ? null
-									: new GenerationJsons.OwnershipLedgerFields.ContentFields(
-											content.sha1, content.size));
-			entryCopy.historicalHashes = hashes;
-			entryCopy.historicalGroupIds = entry.historicalGroupIds == null ? new LinkedHashSet<>()
-					: new LinkedHashSet<>(entry.historicalGroupIds);
-			entries.add(entryCopy);
+		if (ledger.entries != null) {
+			for (GenerationJsons.OwnershipLedgerFields.EntryFields entry : ledger.entries) {
+				if (entry == null) continue;
+				GenerationJsons.OwnershipLedgerFields.EntryFields entryCopy = new GenerationJsons.OwnershipLedgerFields.EntryFields();
+				entryCopy.logicalPath = entry.logicalPath;
+				entryCopy.currentStatus = entry.currentStatus;
+				List<GenerationJsons.OwnershipLedgerFields.ContentFields> hashes = new ArrayList<>(
+						entry.historicalHashes == null ? 0 : entry.historicalHashes.size());
+				if (entry.historicalHashes != null) {
+					for (GenerationJsons.OwnershipLedgerFields.ContentFields content : entry.historicalHashes) {
+						hashes.add(
+								content == null ? null
+										: new GenerationJsons.OwnershipLedgerFields.ContentFields(
+												content.sha1, content.size));
+					}
+				}
+				entryCopy.historicalHashes = hashes;
+				entryCopy.historicalGroupIds = entry.historicalGroupIds == null ? new LinkedHashSet<>()
+						: new LinkedHashSet<>(entry.historicalGroupIds);
+				entries.add(entryCopy);
+			}
 		}
 		copy.entries = entries;
 		return copy;
@@ -446,40 +466,47 @@ public final class ClientStateFiles {
 		copy.loaderVersion = manifest.loaderVersion;
 		copy.mcVersion = manifest.mcVersion;
 		Map<String, ModpackJsons.CompleteModpackContentFields.CategoryFields> categories = new LinkedHashMap<>();
-		if (manifest.categories != null) for (var entry : manifest.categories.entrySet()) {
-			ModpackJsons.CompleteModpackContentFields.CategoryFields category = entry.getValue();
-			if (category == null) continue;
-			ModpackJsons.CompleteModpackContentFields.CategoryFields categoryCopy = new ModpackJsons.CompleteModpackContentFields.CategoryFields();
-			categoryCopy.name = category.name;
-			categoryCopy.description = category.description;
-			categoryCopy.pick = category.pick;
-			categories.put(entry.getKey(), categoryCopy);
+		if (manifest.categories != null) {
+			for (var entry : manifest.categories.entrySet()) {
+				ModpackJsons.CompleteModpackContentFields.CategoryFields category = entry.getValue();
+				if (category == null) continue;
+				ModpackJsons.CompleteModpackContentFields.CategoryFields categoryCopy = new ModpackJsons.CompleteModpackContentFields.CategoryFields();
+				categoryCopy.name = category.name;
+				categoryCopy.description = category.description;
+				categoryCopy.pick = category.pick;
+				categories.put(entry.getKey(), categoryCopy);
+			}
 		}
 		copy.categories = categories;
 		Map<String, ModpackJsons.CompleteModpackContentFields.ModpackGroupFields> groups = new LinkedHashMap<>();
-		if (manifest.groups != null) for (var entry : manifest.groups.entrySet()) {
-			ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = entry.getValue();
-			if (group == null) continue;
-			ModpackJsons.CompleteModpackContentFields.ModpackGroupFields groupCopy = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
-			groupCopy.name = group.name;
-			groupCopy.description = group.description;
-			groupCopy.category = group.category;
-			groupCopy.selection = group.selection;
-			groupCopy.requires = group.requires == null ? new LinkedHashSet<>() : new LinkedHashSet<>(group.requires);
-			groupCopy.conflicts = group.conflicts == null ? new LinkedHashSet<>()
-					: new LinkedHashSet<>(group.conflicts);
-			groupCopy.compatiblePlatforms = group.compatiblePlatforms == null ? new LinkedHashSet<>()
-					: new LinkedHashSet<>(group.compatiblePlatforms);
-			Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> files = new LinkedHashMap<>();
-			if (group.files != null) for (var file : group.files.entrySet()) {
-				ModpackJsons.CompleteModpackContentFields.GroupFileFields value = file.getValue();
-				if (value == null) continue;
-				files.put(
-						file.getKey(), new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
-								value.size, value.editable, value.sha1, value.murmur));
+		if (manifest.groups != null) {
+			for (var entry : manifest.groups.entrySet()) {
+				ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = entry.getValue();
+				if (group == null) continue;
+				ModpackJsons.CompleteModpackContentFields.ModpackGroupFields groupCopy = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
+				groupCopy.name = group.name;
+				groupCopy.description = group.description;
+				groupCopy.category = group.category;
+				groupCopy.selection = group.selection;
+				groupCopy.requires = group.requires == null ? new LinkedHashSet<>()
+						: new LinkedHashSet<>(group.requires);
+				groupCopy.conflicts = group.conflicts == null ? new LinkedHashSet<>()
+						: new LinkedHashSet<>(group.conflicts);
+				groupCopy.compatiblePlatforms = group.compatiblePlatforms == null ? new LinkedHashSet<>()
+						: new LinkedHashSet<>(group.compatiblePlatforms);
+				Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> files = new LinkedHashMap<>();
+				if (group.files != null) {
+					for (var file : group.files.entrySet()) {
+						ModpackJsons.CompleteModpackContentFields.GroupFileFields value = file.getValue();
+						if (value == null) continue;
+						files.put(
+								file.getKey(), new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
+										value.size, value.editable, value.sha1, value.murmur));
+					}
+				}
+				groupCopy.files = files;
+				groups.put(entry.getKey(), groupCopy);
 			}
-			groupCopy.files = files;
-			groups.put(entry.getKey(), groupCopy);
 		}
 		copy.groups = groups;
 		return copy;
@@ -526,8 +553,9 @@ public final class ClientStateFiles {
 	private ClientStorageJsons.ClientRuntimeFields parseRuntime(String text) throws JsonParseException {
 		ClientStorageJsons.ClientRuntimeFields fields = ConfigTools.COMPACT
 				.fromJson(text, ClientStorageJsons.ClientRuntimeFields.class);
-		if (fields == null || fields.schemaVersion != 1)
+		if (fields == null || fields.schemaVersion != 1) {
 			throw new JsonParseException("Client runtime state is invalid: " + runtimeFile);
+		}
 		return fields;
 	}
 

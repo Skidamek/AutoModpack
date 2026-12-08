@@ -321,10 +321,11 @@ class FileInspectionTest {
 				Path jar = directory.resolve(fixture.getKey() + ".jar");
 				Files.write(jar, jar(fixture.getValue()));
 				JarFacts inspection = inspection(jar);
-				for (String loader : List.of("fabric", "forge", "neoforge"))
+				for (String loader : List.of("fabric", "forge", "neoforge")) {
 					assertEquals(
 							JarFacts.inspect(jar).isCompatibleWith(loader), inspection.isCompatibleWith(loader),
 							fixture.getKey() + " on " + loader);
+				}
 			}
 			assertTrue(
 					JarFacts.inspect(directory.resolve("fabric-with-jarjar.jar")).isCompatibleWith("forge"),

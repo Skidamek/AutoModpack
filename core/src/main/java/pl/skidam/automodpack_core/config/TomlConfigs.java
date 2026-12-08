@@ -387,10 +387,11 @@ public final class TomlConfigs {
 
 	private static void warnUnknownKeys(TableReader root, Path path) {
 		List<ConfigPath> unknown = root.unknownKeys();
-		if (!unknown.isEmpty())
+		if (!unknown.isEmpty()) {
 			LOGGER.warn(
 					"{}: unknown keys ignored: {}", path.getFileName(),
 					String.join(", ", unknown.stream().map(ConfigPath::toString).toList()));
+		}
 	}
 
 	private static <C> Row<C> boolField(
@@ -476,8 +477,9 @@ public final class TomlConfigs {
 				(c, r) -> setter.accept(c, r.enumVal(key, type, getter.apply(c))),
 				(c, existing) -> TomlValue.str(Objects.requireNonNullElse(getter.apply(c), defaultValue).name()),
 				(c, element) -> {
-					if (element.isJsonPrimitive())
+					if (element.isJsonPrimitive()) {
 						setter.accept(c, ConfigTools.enumConstant(type, element.getAsString()));
+					}
 				}, c -> { if (getter.apply(c) == null) setter.accept(c, defaultValue); });
 	}
 
@@ -527,7 +529,9 @@ public final class TomlConfigs {
 
 	private static <C> void normalize(C config, Kind<C> kind) {
 		kind.prepare().accept(config);
-		for (Row<C> row : kind.rows()) if (row.normalize() != null) row.normalize().accept(config);
+		for (Row<C> row : kind.rows()) {
+			if (row.normalize() != null) row.normalize().accept(config);
+		}
 	}
 
 	static void normalizeServer(ServerConfigFieldsV3 config) {
@@ -536,18 +540,20 @@ public final class TomlConfigs {
 
 	private static void normalizeCategories(ServerConfigFieldsV3 config) {
 		for (var entry : config.modpack.categories.entrySet()) {
-			if (entry.getValue() == null)
+			if (entry.getValue() == null) {
 				throw new ConfigTools.ConfigParseException(
 						"Category '" + entry.getKey() + "' is null; declare it or remove the entry");
+			}
 		}
 	}
 
 	private static void normalizeGroups(ServerConfigFieldsV3 config) {
 		for (var entry : config.modpack.groups.entrySet()) {
 			GroupDeclaration group = entry.getValue();
-			if (group == null)
+			if (group == null) {
 				throw new ConfigTools.ConfigParseException(
 						"Group '" + entry.getKey() + "' is null; declare it or remove the entry");
+			}
 			Pattern ownGroupPrefix = Pattern
 					.compile("^/?automodpack/host-modpack/" + Pattern.quote(entry.getKey()) + "(?:/|$)");
 			group.fromServer = normalizeRuleSet(group.fromServer, "from-server", entry.getKey(), ownGroupPrefix, true);
@@ -578,20 +584,21 @@ public final class TomlConfigs {
 			while (body.startsWith("/")) body = body.substring(1);
 			if (body.startsWith("automodpack/host-modpack/")) {
 				if (ownGroupPrefix != null && ownGroupPrefix.matcher(body).find()) {
-					if (dropOwnGroupPaths)
+					if (dropOwnGroupPaths) {
 						LOGGER.info(
 								"Removed redundant {} entry '{}': the group directory under '/automodpack/host-modpack/' is included in full.",
 								configKey, rule);
-					else {
+					} else {
 						String remainder = ownGroupPrefix.matcher(body).replaceFirst("");
 						while (remainder.startsWith("/")) remainder = remainder.substring(1);
 						while (remainder.contains("**/**")) remainder = remainder.replace("**/**", "**");
-						if (remainder.isBlank() || remainder.equals("**") || remainder.equals("**/*"))
+						if (remainder.isBlank() || remainder.equals("**") || remainder.equals("**/*")) {
 							LOGGER.warn(
 									"Ignored {} entry '{}': a whole-directory host-modpack rule would also match every synced path.",
 									configKey, rule);
-						else
+						} else {
 							normalized.add((negated ? "!" : "") + remainder);
+						}
 					}
 				} else {
 					// Another group's directory cannot be spelled in this group's relative space; stripping it would
@@ -651,7 +658,9 @@ public final class TomlConfigs {
 	}
 
 	private static JsonElement first(JsonObject json, List<String> names) {
-		for (String name : names) if (json.has(name)) return json.get(name);
+		for (String name : names) {
+			if (json.has(name)) return json.get(name);
+		}
 		return null;
 	}
 
@@ -697,11 +706,13 @@ public final class TomlConfigs {
 			TomlValue value = row.write().apply(config, existingTree);
 			if (value == null) continue;
 			if (row.section() == null) root.put(row.key(), value);
-			else sections.computeIfAbsent(row.section(), section -> {
-				TomlValue.Table table = TomlValue.table();
-				root.put(section, table);
-				return table;
-			}).put(row.key(), value);
+			else {
+				sections.computeIfAbsent(row.section(), section -> {
+					TomlValue.Table table = TomlValue.table();
+					root.put(section, table);
+					return table;
+				}).put(row.key(), value);
+			}
 		}
 		return root;
 	}
@@ -725,10 +736,12 @@ public final class TomlConfigs {
 		TomlValue.Table t = TomlValue.table();
 		CategoryPickMode pick = cat.pick != null ? cat.pick : CategoryPickMode.ANY;
 		if (hasKey(existing, "name") || !nonNull(cat.name).isEmpty()) t.put("name", TomlValue.str(nonNull(cat.name)));
-		if (hasKey(existing, "description") || !nonNull(cat.description).isEmpty())
+		if (hasKey(existing, "description") || !nonNull(cat.description).isEmpty()) {
 			t.put("description", TomlValue.str(nonNull(cat.description)));
-		if (hasKey(existing, "pick") || pick != CategoryPickMode.ANY || t.members().isEmpty())
+		}
+		if (hasKey(existing, "pick") || pick != CategoryPickMode.ANY || t.members().isEmpty()) {
 			t.put("pick", TomlValue.str(pick.name()));
+		}
 		return t;
 	}
 
@@ -736,21 +749,26 @@ public final class TomlConfigs {
 		TomlValue.Table t = TomlValue.table();
 		GroupSelectionMode selection = g.selection != null ? g.selection : GroupSelectionMode.OPTIONAL;
 		if (hasKey(existing, "name") || !nonNull(g.name).isEmpty()) t.put("name", TomlValue.str(nonNull(g.name)));
-		if (hasKey(existing, "description") || !nonNull(g.description).isEmpty())
+		if (hasKey(existing, "description") || !nonNull(g.description).isEmpty()) {
 			t.put("description", TomlValue.str(nonNull(g.description)));
-		if (hasKey(existing, "category") || !nonNull(g.category).isEmpty())
+		}
+		if (hasKey(existing, "category") || !nonNull(g.category).isEmpty()) {
 			t.put("category", TomlValue.str(nonNull(g.category)));
-		if (g.autoExcludeServerSideMods != null)
+		}
+		if (g.autoExcludeServerSideMods != null) {
 			t.put("auto-exclude-server-side-mods", TomlValue.str(g.autoExcludeServerSideMods.name()));
+		}
 		if (hasKey(existing, "requires") || !isEmpty(g.requires)) t.put("requires", stringArray(g.requires));
 		if (hasKey(existing, "conflicts") || !isEmpty(g.conflicts)) t.put("conflicts", stringArray(g.conflicts));
-		if (hasKey(existing, "compatible-platforms") || !isEmpty(g.compatiblePlatforms))
+		if (hasKey(existing, "compatible-platforms") || !isEmpty(g.compatiblePlatforms)) {
 			t.put("compatible-platforms", stringArray(g.compatiblePlatforms));
+		}
 		if (hasKey(existing, "from-server") || !isEmpty(g.fromServer)) t.put("from-server", stringArray(g.fromServer));
 		if (hasKey(existing, "exclude") || !isEmpty(g.exclude)) t.put("exclude", stringArray(g.exclude));
 		if (hasKey(existing, "editable") || !isEmpty(g.editable)) t.put("editable", stringArray(g.editable));
-		if (hasKey(existing, "selection") || selection != GroupSelectionMode.OPTIONAL || t.members().isEmpty())
+		if (hasKey(existing, "selection") || selection != GroupSelectionMode.OPTIONAL || t.members().isEmpty()) {
 			t.put("selection", TomlValue.str(selection.name()));
+		}
 		return t;
 	}
 
@@ -812,10 +830,11 @@ public final class TomlConfigs {
 	private static Path legacyConfSource(Path canonical) {
 		String name = canonical.getFileName().toString();
 		Path candidate = null;
-		if (name.equals("server.toml")) candidate = canonical.resolveSibling(V5_RC_SERVER_CONFIG_FILE.getFileName());
-		else
-			if (name.equals("client.toml"))
-				candidate = canonical.resolveSibling(V5_RC_CLIENT_CONFIG_FILE.getFileName());
+		if (name.equals("server.toml")) {
+			candidate = canonical.resolveSibling(V5_RC_SERVER_CONFIG_FILE.getFileName());
+		} else if (name.equals("client.toml")) {
+			candidate = canonical.resolveSibling(V5_RC_CLIENT_CONFIG_FILE.getFileName());
+		}
 		return candidate != null && Files.isRegularFile(candidate) ? candidate : null;
 	}
 

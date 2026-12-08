@@ -97,15 +97,17 @@ public final class RowListWidget extends UniformList<RowListWidget.RowEntry> imp
 			int lineWidth = Math.max(1, width - leftPad - TEXT_MARGIN - badgeWidth);
 			int lines = row.lines().size();
 			int textY = y + Math.max(0, (rowHeight() - lines * LINE_STEP) / 2) + 1;
-			if (checkboxRow)
+			if (checkboxRow) {
 				CheckboxWidget.drawBox(
 						matrices, x + 4, y + Math.max(0, (rowHeight() - CheckboxWidget.BOX_SIZE) / 2), row.state());
+			}
 			for (MutableComponent line : row.lines()) {
 				MutableComponent drawn = line;
-				if (minecraft.font.width(line) > lineWidth)
+				if (minecraft.font.width(line) > lineWidth) {
 					drawn = VersionedText
 							.literal(VersionedScreen.truncateToWidth(minecraft.font, line.getString(), lineWidth))
 							.withStyle(line.getStyle());
+				}
 				VersionedScreen
 						.drawTextWithShadow(matrices, minecraft.font, drawn, x + leftPad, textY, TextColors.WHITE);
 				textY += LINE_STEP;

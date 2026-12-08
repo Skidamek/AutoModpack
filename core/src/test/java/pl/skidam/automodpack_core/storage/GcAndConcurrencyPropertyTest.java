@@ -268,10 +268,11 @@ class GcAndConcurrencyPropertyTest {
 		try {
 			// Two payloads start present; the schedule's own stores add the rest, keeping the durable write count bounded.
 			List<Map.Entry<String, byte[]>> initial = new ArrayList<>(payloads.entrySet());
-			for (int index = 0; index < 2; index++)
+			for (int index = 0; index < 2; index++) {
 				ClientObjectStore.storeObject(
 						instances[random.nextInt(instances.length)], initial.get(index).getKey(),
 						initial.get(index).getValue());
+			}
 
 			int heals = 0;
 			for (int step = 0; step < GC_OPERATIONS; step++) {
@@ -394,10 +395,11 @@ class GcAndConcurrencyPropertyTest {
 					() -> "seed " + seed + " step " + step + ": an open lease file vanished");
 			pinned.addAll(pin.hashes());
 		}
-		for (String hash : pinned)
+		for (String hash : pinned) {
 			assertTrue(
 					Files.isRegularFile(alpha.objectFile(hash), LinkOption.NOFOLLOW_LINKS), () -> "seed " + seed
 							+ " step " + step + ": collection unlinked still-pinned object " + hash + " of " + pinned);
+		}
 	}
 
 	private static Set<String> receiptHashes(ClientStorage storage) throws IOException {
@@ -415,9 +417,11 @@ class GcAndConcurrencyPropertyTest {
 			ClientStorage storage,
 			Map<String, byte[]> payloads) {
 		List<Map.Entry<String, byte[]>> present = new ArrayList<>();
-		for (Map.Entry<String, byte[]> payload : payloads.entrySet())
-			if (Files.isRegularFile(storage.objectFile(payload.getKey()), LinkOption.NOFOLLOW_LINKS))
+		for (Map.Entry<String, byte[]> payload : payloads.entrySet()) {
+			if (Files.isRegularFile(storage.objectFile(payload.getKey()), LinkOption.NOFOLLOW_LINKS)) {
 				present.add(payload);
+			}
+		}
 		return present.isEmpty() ? new ArrayList<>(payloads.entrySet()) : present;
 	}
 

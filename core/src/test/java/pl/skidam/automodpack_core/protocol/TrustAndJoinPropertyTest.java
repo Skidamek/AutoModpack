@@ -112,9 +112,10 @@ class TrustAndJoinPropertyTest {
 
 			long started = System.nanoTime();
 			for (String hostname : hostnames) {
-				for (X509Certificate leaf : ipLeaves)
+				for (X509Certificate leaf : ipLeaves) {
 					assertFalse(
 							CandidateTrustValidation.leafCoversOrigin(leaf, hostname), hostname + " matched an IP SAN");
+				}
 			}
 			long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
 			// Receipt: the same loop measured 7 ms on the reference run. A single DNS lookup costs more than this whole budget.
@@ -189,10 +190,11 @@ class TrustAndJoinPropertyTest {
 			List<String> malformed = malformedLiterals(random);
 			assertEquals(MALFORMED_SCHEDULES, malformed.size());
 			for (String literal : malformed) {
-				for (X509Certificate leaf : ipLeaves)
+				for (X509Certificate leaf : ipLeaves) {
 					assertFalse(
 							CandidateTrustValidation.leafCoversOrigin(leaf, literal),
 							literal + " must not parse as an address");
+				}
 			}
 			assertFalse(
 					CandidateTrustValidation.leafCoversOrigin(ipv4Leaf, "::1"),
@@ -418,16 +420,18 @@ class TrustAndJoinPropertyTest {
 			}
 			if (modes[index] == GroupSelectionMode.REQUIRED) continue;
 			if (modes[index] == GroupSelectionMode.RECOMMENDED && pick == CategoryPickMode.EXACTLY_ONE
-					&& !exclusiveRecommended.add(categoryId))
+					&& !exclusiveRecommended.add(categoryId)) {
 				continue;
+			}
 			assigned[index] = categoryId;
 		}
 
 		List<Set<String>> conflicts = new ArrayList<>();
 		for (int index = 0; index < size; index++) conflicts.add(new TreeSet<>());
 		for (int later = 1; later < size; later++) {
-			for (int earlier = 0; earlier < later; earlier++)
+			for (int earlier = 0; earlier < later; earlier++) {
 				if (random.nextInt(16) == 0) conflicts.get(later).add(ids[earlier]);
+			}
 		}
 
 		Map<String, GroupManifest.Group> groups = new LinkedHashMap<>();
@@ -477,11 +481,13 @@ class TrustAndJoinPropertyTest {
 		List<Map.Entry<String, GroupManifest.Group>> groups = new ArrayList<>(manifest.groups().entrySet());
 		Collections.shuffle(groups, random);
 		Map<String, GroupManifest.Category> shuffledCategories = new LinkedHashMap<>();
-		for (Map.Entry<String, GroupManifest.Category> entry : categories)
+		for (Map.Entry<String, GroupManifest.Category> entry : categories) {
 			shuffledCategories.put(entry.getKey(), entry.getValue());
+		}
 		Map<String, GroupManifest.Group> shuffledGroups = new LinkedHashMap<>();
-		for (Map.Entry<String, GroupManifest.Group> entry : groups)
+		for (Map.Entry<String, GroupManifest.Group> entry : groups) {
 			shuffledGroups.put(entry.getKey(), entry.getValue());
+		}
 		return new GroupManifest(
 				manifest.modpackId(), manifest.modpackName(), manifest.automodpackVersion(), manifest.loader(),
 				manifest.loaderVersion(), manifest.mcVersion(), shuffledCategories, shuffledGroups);
@@ -490,8 +496,9 @@ class TrustAndJoinPropertyTest {
 	private static boolean usesDeclarationFallback(ResolvedSelection selection, Set<String> groupIds) {
 		for (String groupId : groupIds) {
 			GroupSelection.Explanation explanation = selection.explanation(groupId);
-			if (explanation != null && explanation.reasons().contains(GroupSelection.Reason.CATEGORY_DEFAULT))
+			if (explanation != null && explanation.reasons().contains(GroupSelection.Reason.CATEGORY_DEFAULT)) {
 				return true;
+			}
 		}
 		return false;
 	}
@@ -523,8 +530,9 @@ class TrustAndJoinPropertyTest {
 		assertEquals(expected.dependencyGroups(), actual.dependencyGroups());
 		assertEquals(expected.unavailableGroups(), actual.unavailableGroups());
 		assertEquals(expected.requestedUnavailableGroups(), actual.requestedUnavailableGroups());
-		for (String groupId : groupIds)
+		for (String groupId : groupIds) {
 			assertEquals(expected.explanation(groupId), actual.explanation(groupId), groupId);
+		}
 	}
 
 	// ---- Property 3: every answer to the optional-pack offer settles ----
@@ -548,8 +556,9 @@ class TrustAndJoinPropertyTest {
 	void joinReconcileAnswersEveryOfferScheduleWithinOneSecond() throws Exception {
 		Environment previousEnvironment = TestEnvironment.swap("fabric", "1.20.1", "test", "0.16.0");
 		try {
-			if (LoaderServices.modpackLoaderOrNull() == null)
+			if (LoaderServices.modpackLoaderOrNull() == null) {
 				LoaderServices.installModpackLoader(TestEnvironment.noopLoader());
+			}
 			ModpackLoaderService loader = LoaderServices.modpackLoaderOrNull();
 			assertNotNull(loader, "a join needs a loader even when it loads nothing");
 			ClientStorage storage = TestDataRoot
@@ -658,9 +667,10 @@ class TrustAndJoinPropertyTest {
 		if (prompts.offerSync != null) prompts.offerSync.run();
 		if (prompts.offerJoinWithout != null) prompts.offerJoinWithout.run();
 		if (prompts.offerCancel != null) prompts.offerCancel.run();
-		if (outcome != null)
+		if (outcome != null) {
 			assertEquals(
 					outcome, answered.get(1, TimeUnit.SECONDS), "a late answer never replaces the settled outcome");
+		}
 	}
 
 	private static ConnectionJsons.ConnectionInfo connection(int closedPort) {

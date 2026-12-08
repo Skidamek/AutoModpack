@@ -93,8 +93,9 @@ class PromptCatalogTest {
 			if (reference == null) continue;
 			int expected = formatArgumentCount(reference);
 			int actual = formatArgumentCount(entry.getValue());
-			if (expected != actual)
+			if (expected != actual) {
 				mismatches.add(key + " has " + actual + ", en_us " + referenceKey + " has " + expected);
+			}
 		}
 		assertTrue(
 				mismatches.isEmpty(),
@@ -121,8 +122,10 @@ class PromptCatalogTest {
 			for (int index = 0; index < keys.size(); index++) {
 				if (base.equals(pluralBaseOf(keys.get(index), bases))) positions.add(index);
 			}
-			if (!positions.isEmpty() && positions.get(positions.size() - 1) - positions.get(0) + 1 != positions.size())
+			if (!positions.isEmpty()
+					&& positions.get(positions.size() - 1) - positions.get(0) + 1 != positions.size()) {
 				interleaved.add(base);
+			}
 		}
 		assertTrue(
 				missing.isEmpty() && interleaved.isEmpty(),
@@ -134,8 +137,11 @@ class PromptCatalogTest {
 	void everyPromptKeyExistsInEnglish() throws IOException {
 		Map<String, String> english = catalog(ENGLISH);
 		Set<String> missing = new TreeSet<>();
-		for (Prompt prompt : samplePrompts())
-			for (Prompt.Text text : prompt.texts()) if (!english.containsKey(text.key())) missing.add(text.key());
+		for (Prompt prompt : samplePrompts()) {
+			for (Prompt.Text text : prompt.texts()) {
+				if (!english.containsKey(text.key())) missing.add(text.key());
+			}
+		}
 		assertTrue(missing.isEmpty(), () -> "Prompt keys missing from en_us.json: " + missing);
 	}
 
@@ -161,8 +167,9 @@ class PromptCatalogTest {
 	void everyPromptClosesOnAnAnswer() {
 		for (Prompt prompt : samplePrompts()) {
 			Set<String> answers = new TreeSet<>();
-			for (Prompt.ActionRow row : prompt.rows())
+			for (Prompt.ActionRow row : prompt.rows()) {
 				for (Prompt.Action action : row.actions()) answers.add(action.answer());
+			}
 			assertTrue(
 					answers.contains(prompt.closeAnswer()),
 					() -> prompt.kind() + " has no action for its close answer " + prompt.closeAnswer());
@@ -254,9 +261,10 @@ class PromptCatalogTest {
 	private static Path langDirectory() {
 		Path root = Path.of("").toAbsolutePath();
 		while (root != null && !Files.isRegularFile(root.resolve("settings.gradle.kts"))) root = root.getParent();
-		if (root == null)
+		if (root == null) {
 			throw new IllegalStateException(
 					"Could not locate the repository root (settings.gradle.kts) from " + Path.of("").toAbsolutePath());
+		}
 		Path directory = root.resolve(LANG_DIRECTORY);
 		if (!Files.isDirectory(directory)) throw new IllegalStateException("Missing prompt catalogs at " + directory);
 		return directory;
@@ -267,8 +275,9 @@ class PromptCatalogTest {
 				.newBufferedReader(langDirectory().resolve(locale + ".json"), StandardCharsets.UTF_8)) {
 			JsonObject json = JsonParser.parseReader(reader).getAsJsonObject();
 			Map<String, String> entries = new LinkedHashMap<>();
-			for (Map.Entry<String, JsonElement> entry : json.entrySet())
+			for (Map.Entry<String, JsonElement> entry : json.entrySet()) {
 				entries.put(entry.getKey(), entry.getValue().getAsString());
+			}
 			return entries;
 		}
 	}

@@ -48,26 +48,31 @@ public final class HumanConfigMigration {
 	private static void applyTopLevelExclusion(ServerConfigJsons.ServerConfigFieldsV3 config, JsonObject json) {
 		JsonElement element = first(json, "auto-exclude-server-side-mods", "autoExcludeServerSideMods");
 		if (element == null) return;
-		if (!element.isJsonPrimitive())
+		if (!element.isJsonPrimitive()) {
 			throw new ConfigTools.ConfigParseException(
 					"auto-exclude-server-side-mods must be a boolean or mode name, got " + element);
+		}
 		JsonPrimitive primitive = element.getAsJsonPrimitive();
-		if (primitive.isBoolean())
+		if (primitive.isBoolean()) {
 			config.modpack.autoExcludeServerSideMods = primitive.getAsBoolean() ? ServerSideModExclusion.METADATA
 					: ServerSideModExclusion.DISABLED;
-		else
+		} else {
 			config.modpack.autoExcludeServerSideMods = ConfigTools
 					.enumConstant(ServerSideModExclusion.class, primitive.getAsString());
+		}
 	}
 
 	public static ClientConfigJsons.ClientConfigFieldsV3 mapClient(JsonObject json) {
 		ClientConfigJsons.ClientConfigFieldsV3 config = new ClientConfigJsons.ClientConfigFieldsV3();
 		TomlConfigs.copyLegacyClient(json, config);
-		if (json.has("syncLoaderVersion")) config.syncVersions = bool(json, "syncLoaderVersion", config.syncVersions);
-		else
-			if (json.has("sync-loader-version"))
-				config.syncVersions = bool(json, "sync-loader-version", config.syncVersions);
-		for (String key : DROPPED_CLIENT) if (json.has(key)) LOGGER.info("Dropping obsolete client config key {}", key);
+		if (json.has("syncLoaderVersion")) {
+			config.syncVersions = bool(json, "syncLoaderVersion", config.syncVersions);
+		} else if (json.has("sync-loader-version")) {
+			config.syncVersions = bool(json, "sync-loader-version", config.syncVersions);
+		}
+		for (String key : DROPPED_CLIENT) {
+			if (json.has(key)) LOGGER.info("Dropping obsolete client config key {}", key);
+		}
 		return config;
 	}
 
@@ -114,8 +119,9 @@ public final class HumanConfigMigration {
 			JsonObject json,
 			ServerConfigJsons.ServerConfigFieldsV3 config) {
 		if (json.has("syncLoaderVersion") && !json.has("advertiseVersionsToSync")
-				&& !json.has("advertise-versions-to-sync"))
+				&& !json.has("advertise-versions-to-sync")) {
 			config.advertiseVersionsToSync = bool(json, "syncLoaderVersion", config.advertiseVersionsToSync);
+		}
 		if (json.has("modpackName") && (config.modpack.name == null || config.modpack.name.isEmpty())) {
 			String leftover = string(json.get("modpackName"));
 			if (leftover != null) config.modpack.name = leftover;
@@ -151,8 +157,9 @@ public final class HumanConfigMigration {
 			} else {
 				Map<String, ServerConfigJsons.GroupDeclaration> groups = new LinkedHashMap<>();
 				for (var group : object.entrySet()) {
-					if (group.getValue().isJsonObject())
+					if (group.getValue().isJsonObject()) {
 						groups.put(group.getKey(), mapGroup(group.getValue().getAsJsonObject(), group.getKey()));
+					}
 				}
 				if (!groups.isEmpty()) legacyCategories.put(entry.getKey(), groups);
 			}
@@ -178,10 +185,11 @@ public final class HumanConfigMigration {
 			for (var grpEntry : groups.entrySet()) {
 				ServerConfigJsons.GroupDeclaration g = grpEntry.getValue();
 				if (!categoryId.isEmpty() && g.selection != GroupSelectionMode.REQUIRED) g.category = categoryId;
-				if (fields.groups.containsKey(grpEntry.getKey()))
+				if (fields.groups.containsKey(grpEntry.getKey())) {
 					LOGGER.warn(
 							"Duplicate group ID '{}' in legacy category '{}'; the later definition wins",
 							grpEntry.getKey(), rawCategory);
+				}
 				fields.groups.put(grpEntry.getKey(), g);
 			}
 		}
@@ -210,15 +218,16 @@ public final class HumanConfigMigration {
 		if (displayName != null) group.name = displayName;
 		String description = string(json.get("description"));
 		if (description != null) group.description = description;
-		if (json.has("selection"))
+		if (json.has("selection")) {
 			group.selection = enumValue(json.get("selection"), GroupSelectionMode.class, "Group selection");
-		else
-			if (json.has("required") || json.has("defaultSelected") || json.has("default-selected"))
-				group.selection = LegacyPolicyMigration.fromLegacyPair(json, "Group '" + groupId + "'");
+		} else if (json.has("required") || json.has("defaultSelected") || json.has("default-selected")) {
+			group.selection = LegacyPolicyMigration.fromLegacyPair(json, "Group '" + groupId + "'");
+		}
 		JsonElement exclusion = first(json, "auto-exclude-server-side-mods", "autoExcludeServerSideMods");
-		if (exclusion != null)
+		if (exclusion != null) {
 			group.autoExcludeServerSideMods = enumValue(
 					exclusion, ServerSideModExclusion.class, "auto-exclude-server-side-mods");
+		}
 		List<String> conflicts = stringList(first(json, "breaksWith", "breaks-with"));
 		if (conflicts != null) group.conflicts = new LinkedHashSet<>(conflicts);
 		List<String> requires = stringList(json.get("requires"));
@@ -236,8 +245,9 @@ public final class HumanConfigMigration {
 
 	/** The value must be a string naming a mode - Gson would otherwise hand a null or an object to a raw runtime exception instead of the parse failure. */
 	private static <E extends Enum<E>> E enumValue(JsonElement element, Class<E> type, String what) {
-		if (!element.isJsonPrimitive())
+		if (!element.isJsonPrimitive()) {
 			throw new ConfigTools.ConfigParseException(what + " must be a string value, got " + element);
+		}
 		return ConfigTools.enumConstant(type, element.getAsString());
 	}
 
@@ -276,7 +286,9 @@ public final class HumanConfigMigration {
 	}
 
 	private static JsonElement first(JsonObject json, String... names) {
-		for (String name : names) if (json.has(name)) return json.get(name);
+		for (String name : names) {
+			if (json.has(name)) return json.get(name);
+		}
 		return null;
 	}
 
@@ -294,6 +306,8 @@ public final class HumanConfigMigration {
 	}
 
 	private static void logDropped(JsonObject json, List<String> keys) {
-		for (String key : keys) if (json.has(key)) LOGGER.info("Dropping obsolete server config key {}", key);
+		for (String key : keys) {
+			if (json.has(key)) LOGGER.info("Dropping obsolete server config key {}", key);
+		}
 	}
 }

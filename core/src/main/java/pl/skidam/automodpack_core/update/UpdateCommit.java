@@ -90,8 +90,9 @@ public final class UpdateCommit {
 	public record Built(UpdateTransaction transaction, SelectedModpackTarget unpublishedTarget) {
 		public Built {
 			Objects.requireNonNull(transaction, "transaction");
-			if (unpublishedTarget != null && transaction.purpose != UpdateTransaction.Purpose.MODPACK_UPDATE)
+			if (unpublishedTarget != null && transaction.purpose != UpdateTransaction.Purpose.MODPACK_UPDATE) {
 				throw new IllegalArgumentException("Only a modpack update transaction carries an unpublished target");
+			}
 		}
 
 		public static Built of(UpdateTransaction transaction) {
@@ -170,11 +171,13 @@ public final class UpdateCommit {
 		/** The applied outcome, or the exception a caller without an outcome switch reports. A fresh commit is never idle. */
 		default Applied requireApplied() throws IOException {
 			if (this instanceof Applied applied) return applied;
-			if (this instanceof ReplanRequired replan)
+			if (this instanceof ReplanRequired replan) {
 				throw new UpdateReplanRequiredException(replan.blockedPath(), replan.message());
-			if (this instanceof Deferred deferred)
+			}
+			if (this instanceof Deferred deferred) {
 				throw new UpdateDeferredException(
 						deferred.transaction().transactionId, deferred.blockedPath(), deferred.message());
+			}
 			throw new IllegalStateException("A fresh commit cannot be idle");
 		}
 	}
@@ -251,8 +254,9 @@ public final class UpdateCommit {
 	public Outcome run(Fresh fresh) throws IOException {
 		Outcome outcome = apply(fresh.source().build(), fresh.supersedes());
 		if (!(outcome instanceof ReplanRequired replan) || fresh.rebuild() == null
-				|| PENDING_TRANSACTION.equals(replan.operation()))
+				|| PENDING_TRANSACTION.equals(replan.operation())) {
 			return outcome;
+		}
 		LOGGER.warn("The update apply needs a replan: {}; rebuilding the plan from mutable inputs", replan.message());
 		// The first attempt's reason is the receipt for why a replan is happening at all; never let the retry swallow it.
 		return rebuildOrRefuse(fresh.rebuild(), new Cause(replan.transaction(), replan.blockedPath(), replan.message()))
@@ -267,8 +271,9 @@ public final class UpdateCommit {
 
 	private Outcome recoverPending(UpdateJournal.Cursor pending, Replan rebuild) throws IOException {
 		if (pending.started() || rebuild == null
-				|| !validator.mutableInputDrift(pending.transaction(), pending, fileCache).any())
+				|| !validator.mutableInputDrift(pending.transaction(), pending, fileCache).any()) {
 			return executeRecovered(pending);
+		}
 		LOGGER.warn("The pending update's inputs moved after planning; rebuilding the plan from mutable inputs");
 		Rebuilt first = rebuildOrRefuse(
 				rebuild, new Cause(pending.transaction(), null, "Pending update input changed after planning"));
@@ -299,9 +304,10 @@ public final class UpdateCommit {
 			UpdateJournal.Cursor fresh = new UpdateJournal.Cursor(transaction, UpdateTransaction.Phase.PLANNED);
 			MutableInputDrift drift = validator.mutableInputDrift(transaction, fresh, fileCache);
 			validator.validate(transaction, drift, fileCache, validatedSources);
-			if (drift.selection())
+			if (drift.selection()) {
 				throw new IOException(
 						"Group selection changed after planning for modpack " + transaction.plan().modpackId());
+			}
 			journal.write(transaction);
 			// Receipt before the first mutation: other processes sharing the store see this instance only through
 			// its ownership receipt, so the journaled plan's objects must be pinned by name before apply runs.
@@ -317,8 +323,9 @@ public final class UpdateCommit {
 			if (current == null) return new Idle();
 			UpdateTransaction transaction = current.transaction();
 			MutableInputDrift drift = validator.mutableInputDrift(transaction, current, fileCache);
-			if (!current.started() && drift.any())
+			if (!current.started() && drift.any()) {
 				return new ReplanRequired(transaction, null, null, "Pending update input changed after planning");
+			}
 			validator.validate(transaction, drift, fileCache, validatedSources);
 			return executeTransaction(new PhaseTrack(journal, current), null, drift);
 		});
@@ -334,10 +341,11 @@ public final class UpdateCommit {
 			finalizeCommittedTail(pending.transaction());
 			pending = null;
 		}
-		if (pending != null && !pending.transaction().transactionId.equals(supersedes))
+		if (pending != null && !pending.transaction().transactionId.equals(supersedes)) {
 			return new ReplanRequired(
 					transaction, PENDING_TRANSACTION, null, "Update transaction " + pending.transaction().transactionId
 							+ " is still pending; finish it or restart the game before starting another");
+		}
 		PublicationSweep.sweepUnpinnedDirectories(storage);
 		return null;
 	}
@@ -370,11 +378,13 @@ public final class UpdateCommit {
 		} catch (IOException e) {
 			FileEdit currentOperation = current.get();
 			Path blockedPath = resolveBlockedPath(currentOperation, transaction);
-			if (e instanceof UpdateReplanRequiredException replan && blockedPath == null)
+			if (e instanceof UpdateReplanRequiredException replan && blockedPath == null) {
 				blockedPath = replan.changedPath();
+			}
 			if (blockedPath == null && e instanceof FileSystemException fileSystem && fileSystem.getFile() != null
-					&& !fileSystem.getFile().isBlank())
+					&& !fileSystem.getFile().isBlank()) {
 				blockedPath = Path.of(fileSystem.getFile());
+			}
 			String operationName = currentOperation == null ? null : currentOperation.operation().name();
 			if (e instanceof UpdateReplanRequiredException) {
 				recordResult(
@@ -384,13 +394,14 @@ public final class UpdateCommit {
 			}
 			long required = currentOperation == null || currentOperation.operation() == OperationType.DELETE ? 0
 					: Math.max(0, currentOperation.expectedSize());
-			if (StorageConditions.isLockFailure(e, required))
+			if (StorageConditions.isLockFailure(e, required)) {
 				return defer(
 						transaction, track,
 						List.of(
 								new Lock(
 										currentOperation, blockedPath != null ? blockedPath : storage.activeDirectory(),
 										e)));
+			}
 			IOException classified = StorageConditions.classified(e, required);
 			if (classified != e) {
 				// No wait fixes it, so it is a failure with the reason the player can act on, never a deferral that restarts.
@@ -483,13 +494,15 @@ public final class UpdateCommit {
 	private ClientStateJournal.Kind snapshotKind(UpdateTransaction transaction) throws IOException {
 		ClientStateJournal.Kind declared = ClientStateJournal.Kind.parseDeclared(transaction.stateKind);
 		if (declared != null) return declared;
-		if (transaction.purpose != UpdateTransaction.Purpose.MODPACK_UPDATE) return switch (transaction.purpose) {
-			case MODPACK_DEACTIVATION -> ClientStateJournal.Kind.DEACTIVATION;
-			case MODPACK_REMOVAL -> ClientStateJournal.Kind.REMOVAL;
-			case TIMELINE_RESTORE -> ClientStateJournal.Kind.RESTORE;
-			case REPAIR -> ClientStateJournal.Kind.REPAIR;
-			case MODPACK_UPDATE -> throw new IllegalStateException();
-		};
+		if (transaction.purpose != UpdateTransaction.Purpose.MODPACK_UPDATE) {
+			return switch (transaction.purpose) {
+				case MODPACK_DEACTIVATION -> ClientStateJournal.Kind.DEACTIVATION;
+				case MODPACK_REMOVAL -> ClientStateJournal.Kind.REMOVAL;
+				case TIMELINE_RESTORE -> ClientStateJournal.Kind.RESTORE;
+				case REPAIR -> ClientStateJournal.Kind.REPAIR;
+				case MODPACK_UPDATE -> throw new IllegalStateException();
+			};
+		}
 		String modpackId = transaction.plan().modpackId();
 		boolean seen = ClientStateJournal.open(storage)
 				.entries()
@@ -508,8 +521,9 @@ public final class UpdateCommit {
 			SelectedModpackTarget resolved,
 			MutableInputDrift drift) throws IOException {
 		if (!track.cursor.started()) {
-			if (drift.configuration())
+			if (drift.configuration()) {
 				throw new UpdateReplanRequiredException(null, "Client configuration changed after planning the update");
+			}
 			requireLauncherWritable(transaction, resolved);
 			capturePinnedBytes(transaction);
 		}
@@ -635,26 +649,29 @@ public final class UpdateCommit {
 					: resolve(operation, transaction);
 			InFlight state = operation.root() == Root.OVERLAY ? overlayInFlight(operation, transaction)
 					: inFlight(live, operation);
-			if (state == InFlight.DRIFT)
+			if (state == InFlight.DRIFT) {
 				throw new UpdateReplanRequiredException(
 						live,
 						(operation.root() == Root.OVERLAY ? "Client overlay" : "Game-directory")
 								+ (operation.expectedExistingHash() == null ? " target appeared after planning: "
 										: " target changed after planning: ")
 								+ live);
+			}
 			states.put(operation, state);
 			if (state == InFlight.DESTINATION || operation.expectedExistingHash() == null
-					|| operation.root() == Root.OVERLAY)
+					|| operation.root() == Root.OVERLAY) {
 				continue;
+			}
 			// An overlay ref already names a CAS object; there is no second copy to pin.
 			Path object = storage.objectFile(operation.expectedExistingHash().toLowerCase(Locale.ROOT));
 			long size = Files.size(live);
-			if (!FileIntegrity.matchesNamed(object, size, operation.expectedExistingHash(), fileCache))
+			if (!FileIntegrity.matchesNamed(object, size, operation.expectedExistingHash(), fileCache)) {
 				VerifiedFileTransfer.publish(
 						VerifiedFileTransfer.Request.of(
 								live, object, size, operation.expectedExistingHash(), VerifiedFileTransfer.How.COPY,
 								VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE)
 								.cache(fileCache));
+			}
 		}
 		preChecked = states;
 	}
@@ -702,8 +719,9 @@ public final class UpdateCommit {
 					if (!batchTargets.add(target)) break;
 					InFlight prior = preChecked == null ? null : preChecked.get(op);
 					if (prior != InFlight.DESTINATION
-							&& (prior != null || inFlight(target, op) != InFlight.DESTINATION))
+							&& (prior != null || inFlight(target, op) != InFlight.DESTINATION)) {
 						batch.add(new LiveInstallTask(op, target));
+					}
 					index++;
 				}
 				int done = index - batch.size();
@@ -738,8 +756,9 @@ public final class UpdateCommit {
 				try {
 					InFlight prior = preChecked == null ? null : preChecked.get(operation);
 					if (prior == InFlight.DESTINATION
-							|| (prior == null && inFlight(target, operation) == InFlight.DESTINATION))
+							|| (prior == null && inFlight(target, operation) == InFlight.DESTINATION)) {
 						continue;
+					}
 					if (operation.operation() == OperationType.DELETE) {
 						probe.beforeWrite(target);
 						Files.delete(target);
@@ -749,8 +768,9 @@ public final class UpdateCommit {
 						proofs.removed(operation.root(), overlayPackId(operation, transaction), target);
 						probe.afterRemoval(target);
 						String path = UpdateTransactionValidator.normalizeOperationPath(operation.relativePath());
-						if (operation.root() == Root.GAME_DIR && ModpackPathPolicy.isModPath(path))
+						if (operation.root() == Root.GAME_DIR && ModpackPathPolicy.isModPath(path)) {
 							scannedChanges.add("deleted " + path);
+						}
 					} else {
 						IOException failure = mergeInstall(
 								installLive(operation, target), locks, touchedDirectories, installedCache);
@@ -766,8 +786,9 @@ public final class UpdateCommit {
 			applyOverlayBatch(transaction, overlayWrites, overlayRemoves, overlayOperations, locks, current);
 		} finally {
 			flushFileCache(installedCache);
-			for (Path directory : touchedDirectories)
+			for (Path directory : touchedDirectories) {
 				if (Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) FileTrees.forceDirectory(directory);
+			}
 		}
 		return locks;
 	}
@@ -788,8 +809,9 @@ public final class UpdateCommit {
 			removes.computeIfAbsent(pack, ignored -> new TreeSet<>()).add(path);
 		} else {
 			Path object = storage.objectFile(operation.expectedHash());
-			if (!FileIntegrity.matchesNamed(object, operation.expectedSize(), operation.expectedHash(), fileCache))
+			if (!FileIntegrity.matchesNamed(object, operation.expectedSize(), operation.expectedHash(), fileCache)) {
 				throw new IOException("Required CAS object is missing or corrupt: " + operation.expectedHash());
+			}
 			ClientStorageJsons.ClientFileRefFields ref = new ClientStorageJsons.ClientFileRefFields();
 			ref.sha1 = operation.expectedHash();
 			ref.size = operation.expectedSize();
@@ -811,18 +833,21 @@ public final class UpdateCommit {
 		try {
 			Set<String> packs = new TreeSet<>(writes.keySet());
 			packs.addAll(removes.keySet());
-			for (String pack : packs)
+			for (String pack : packs) {
 				storage.applyOverlayChanges(
 						pack, writes.getOrDefault(pack, Map.of()), removes.getOrDefault(pack, Set.of()));
+			}
 		} catch (IOException e) {
 			IOException classified = StorageConditions.classified(e, 0);
 			if (!StorageConditions.isLockFailure(classified, 0)) throw classified;
-			for (FileEdit operation : operations)
+			for (FileEdit operation : operations) {
 				locks.add(new Lock(operation, overlayPath(operation, transaction), classified));
+			}
 			return;
 		}
-		for (FileEdit operation : operations)
+		for (FileEdit operation : operations) {
 			if (operation.operation() == OperationType.DELETE) probe.afterRemoval(overlayPath(operation, transaction));
+		}
 	}
 
 	/** Repair relinks only the projection paths the findings named, instead of converging onto a whole generation. */
@@ -842,8 +867,10 @@ public final class UpdateCommit {
 			try {
 				if (inFlight(target, operation) == InFlight.DESTINATION) continue;
 				Path object = storage.objectFile(operation.expectedHash());
-				if (!FileIntegrity.matchesNamed(object, operation.expectedSize(), operation.expectedHash(), fileCache))
+				if (!FileIntegrity
+						.matchesNamed(object, operation.expectedSize(), operation.expectedHash(), fileCache)) {
 					throw new IOException("Required CAS object is missing or corrupt: " + operation.expectedHash());
+				}
 				probe.beforeWrite(target);
 				boolean written = VerifiedFileTransfer
 						.publish(
@@ -889,8 +916,9 @@ public final class UpdateCommit {
 	private void applyLauncherSwitch(UpdateTransaction transaction, SelectedModpackTarget resolved) throws IOException {
 		LauncherVersionSwapper.Switch launcherSwitch = transaction.plan()
 				.launcherSwitch(resolved == null ? null : resolved.flatTarget());
-		if (launcherSwitch != null && LauncherVersionSwapper.apply(launcherSwitch, storage.gameDirectory()))
+		if (launcherSwitch != null && LauncherVersionSwapper.apply(launcherSwitch, storage.gameDirectory())) {
 			scannedChanges.add("wrote launcher metadata");
+		}
 	}
 
 	/** Finishes the state writes the commit's FINALIZED phase authorizes: client config rebase, launcher switch, active pointer. */
@@ -898,16 +926,18 @@ public final class UpdateCommit {
 			UpdateTransaction transaction,
 			boolean preserveNewerSelection,
 			SelectedModpackTarget resolved) throws IOException {
-		if (transaction.plan().plannedClientConfig() != null && !preserveNewerSelection) try {
-			ClientConfigJsons.ClientConfigFieldsV3 stored = TomlConfigs
-					.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
-					.orElseGet(ClientConfigJsons.ClientConfigFieldsV3::new);
-			TomlConfigs.save(
-					storage.clientConfigFile(),
-					stored.rebase(transaction.expectedClientConfig, transaction.plan().plannedClientConfig()),
-					ClientConfigJsons.ClientConfigFieldsV3.class);
-		} catch (IOException e) {
-			throw new ConfigTools.ConfigException("Failed to save client configuration", e);
+		if (transaction.plan().plannedClientConfig() != null && !preserveNewerSelection) {
+			try {
+				ClientConfigJsons.ClientConfigFieldsV3 stored = TomlConfigs
+						.read(storage.clientConfigFile(), ClientConfigJsons.ClientConfigFieldsV3.class)
+						.orElseGet(ClientConfigJsons.ClientConfigFieldsV3::new);
+				TomlConfigs.save(
+						storage.clientConfigFile(),
+						stored.rebase(transaction.expectedClientConfig, transaction.plan().plannedClientConfig()),
+						ClientConfigJsons.ClientConfigFieldsV3.class);
+			} catch (IOException e) {
+				throw new ConfigTools.ConfigException("Failed to save client configuration", e);
+			}
 		}
 		applyLauncherSwitch(transaction, resolved);
 		if (transaction.purpose == UpdateTransaction.Purpose.MODPACK_UPDATE) {
@@ -950,9 +980,10 @@ public final class UpdateCommit {
 			return new LiveInstallOutcome(operation, target, written, scannedChange, null, null);
 		} catch (IOException e) {
 			long required = Math.max(0, operation.expectedSize());
-			if (!StorageConditions.isLockFailure(e, required))
+			if (!StorageConditions.isLockFailure(e, required)) {
 				return new LiveInstallOutcome(
 						operation, target, false, null, null, StorageConditions.classified(e, required));
+			}
 			return new LiveInstallOutcome(operation, target, false, null, new Lock(operation, target, e), null);
 		}
 	}
@@ -967,8 +998,9 @@ public final class UpdateCommit {
 			locks.add(outcome.lock());
 			return null;
 		}
-		if (outcome.touched() && outcome.target().getParent() != null)
+		if (outcome.touched() && outcome.target().getParent() != null) {
 			touchedDirectories.add(outcome.target().getParent());
+		}
 		installedCache.put(outcome.target(), outcome.operation().expectedHash());
 		if (outcome.scannedChange() != null) scannedChanges.add(outcome.scannedChange());
 		return null;
@@ -989,8 +1021,9 @@ public final class UpdateCommit {
 				Math.min(MAX_LIVE_INSTALL_WORKERS, Runtime.getRuntime().availableProcessors()), batch, task -> {
 					if (abort.get()) return null;
 					LiveInstallOutcome outcome = installLive(task.operation(), task.target());
-					if (outcome.lock() == null && outcome.failure() == null)
+					if (outcome.lock() == null && outcome.failure() == null) {
 						WorkStatus.progress(done.incrementAndGet(), total);
+					}
 					if (outcome.failure() != null) abort.set(true);
 					return outcome;
 				});
@@ -1020,10 +1053,11 @@ public final class UpdateCommit {
 					failures++;
 				}
 			}
-			if (failures > 0)
+			if (failures > 0) {
 				LOGGER.warn(
 						"Could not record {} installed file hashes in the file cache; they will be rehashed", failures,
 						batchFailure);
+			}
 		}
 	}
 
@@ -1068,19 +1102,22 @@ public final class UpdateCommit {
 
 	private void recordProjectionScannedChange(boolean changed) {
 		if (changed && ProjectionAvailability.scanned(storage.gameDirectory())
-				&& !scannedChanges.contains(PROJECTION_SCANNED_CHANGE))
+				&& !scannedChanges.contains(PROJECTION_SCANNED_CHANGE)) {
 			scannedChanges.add(PROJECTION_SCANNED_CHANGE);
+		}
 	}
 
 	/** The projection root's whole final state: every planned destination, sorted into one canonical tree. */
 	private static List<StagedProjection.Row> projectionRows(UpdatePlan plan) throws IOException {
 		List<StagedProjection.Row> rows = new ArrayList<>();
-		for (FileEdit file : plan.files())
-			if (file.root() == Root.PROJECTION && file.after() != null)
+		for (FileEdit file : plan.files()) {
+			if (file.root() == Root.PROJECTION && file.after() != null) {
 				rows.add(
 						new StagedProjection.Row(
 								UpdateTransactionValidator.normalizeOperationPath(file.relativePath()),
 								file.after().sha1(), file.after().size()));
+			}
+		}
 		return rows;
 	}
 
@@ -1090,8 +1127,9 @@ public final class UpdateCommit {
 			InstanceTree target = ClientStateJournal.open(storage)
 					.tree(HashUtils.normalizeSha1(transaction.restoreTreeSha1));
 			Map<String, Set<String>> wanted = new TreeMap<>();
-			for (InstanceTree.Tombstone tombstone : target.identity().tombstones())
+			for (InstanceTree.Tombstone tombstone : target.identity().tombstones()) {
 				wanted.put(tombstone.modpackId(), new TreeSet<>(tombstone.deletedPaths()));
+			}
 			Set<String> packs = new TreeSet<>(new ClientGenerationStore(storage).installedPackIds());
 			packs.addAll(wanted.keySet());
 			for (String packId : packs) storage.writeOverlayState(packId, wanted.getOrDefault(packId, Set.of()));
@@ -1102,8 +1140,9 @@ public final class UpdateCommit {
 			TreeSet<String> cleared = new TreeSet<>();
 			for (FileEdit file : transaction.plan().files()) {
 				if (file.root() != Root.GAME_DIR || file.after() == null
-						|| file.preservation() != UpdatePlan.PreservationProof.PLAYER_CONSENT)
+						|| file.preservation() != UpdatePlan.PreservationProof.PLAYER_CONSENT) {
 					continue;
+				}
 				cleared.add(UpdateTransactionValidator.normalizeOperationPath(file.relativePath()));
 			}
 			if (cleared.isEmpty()) return;
@@ -1127,10 +1166,13 @@ public final class UpdateCommit {
 	private InFlight overlayInFlight(FileEdit operation, UpdateTransaction transaction) throws IOException {
 		var ref = storage.readOverlayFiles(overlayPackId(operation, transaction))
 				.get(UpdateTransactionValidator.normalizeOperationPath(operation.relativePath()));
-		if (operation.operation() == OperationType.DELETE)
+		if (operation.operation() == OperationType.DELETE) {
 			return ref == null ? InFlight.DESTINATION : InFlight.BASELINE;
-		if (ref != null && operation.expectedHash().equalsIgnoreCase(ref.sha1) && operation.expectedSize() == ref.size)
+		}
+		if (ref != null && operation.expectedHash().equalsIgnoreCase(ref.sha1)
+				&& operation.expectedSize() == ref.size) {
 			return InFlight.DESTINATION;
+		}
 		if (operation.expectedExistingHash() == null) return ref == null ? InFlight.BASELINE : InFlight.DRIFT;
 		return ref != null && operation.expectedExistingHash().equalsIgnoreCase(ref.sha1) ? InFlight.BASELINE
 				: InFlight.DRIFT;

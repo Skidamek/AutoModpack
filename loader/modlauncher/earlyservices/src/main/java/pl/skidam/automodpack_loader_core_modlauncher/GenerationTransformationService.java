@@ -35,9 +35,10 @@ public abstract class GenerationTransformationService implements ITransformation
 
 	@Override
 	public void initialize(IEnvironment environment) {
-		if (active())
+		if (active()) {
 			ModLauncherEarlyServiceBridge
 					.forEachTransformationService("initialize", service -> service.initialize(environment));
+		}
 	}
 
 	@Override

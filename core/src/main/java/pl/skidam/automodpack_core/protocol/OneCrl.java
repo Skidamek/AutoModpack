@@ -67,11 +67,12 @@ public final class OneCrl {
 			if (!element.isJsonObject()) continue;
 			JsonObject record = element.getAsJsonObject();
 			if (record.has("enabled") && !record.get("enabled").getAsBoolean()) continue;
-			if (record.has("issuerName") && record.has("serialNumber"))
+			if (record.has("issuerName") && record.has("serialNumber")) {
 				issuerSerial.add(
 						Trust.key(
 								b64(record.get("issuerName").getAsString()),
 								b64(record.get("serialNumber").getAsString())));
+			}
 			if (record.has("pubKeyHash")) spkiHex.add(hex(b64(record.get("pubKeyHash").getAsString())));
 		}
 		if (issuerSerial.isEmpty() && spkiHex.isEmpty()) return null;
@@ -89,10 +90,11 @@ public final class OneCrl {
 		try {
 			return parseMozilla(stored);
 		} catch (RuntimeException unusable) {
-			if (WARNED.compareAndSet(false, true))
+			if (WARNED.compareAndSet(false, true)) {
 				LOGGER.warn(
 						"The cached OneCRL feed is unreadable; the bundled snapshot applies until the feed refreshes",
 						unusable);
+			}
 			return null;
 		}
 	}

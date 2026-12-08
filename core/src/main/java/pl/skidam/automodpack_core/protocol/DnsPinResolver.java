@@ -90,8 +90,9 @@ public final class DnsPinResolver {
 
 		public CompletableFuture<LookupResult> resolvePinAsync(String minecraftHost) {
 			Optional<String> normalizedHost = AddressHelpers.normalizeDnsHost(minecraftHost);
-			if (normalizedHost.isEmpty())
+			if (normalizedHost.isEmpty()) {
 				return CompletableFuture.completedFuture(new NoPolicy(NoPolicyReason.IP_LITERAL));
+			}
 
 			String host = normalizedHost.get();
 			LookupResult cached = getCached(host);
@@ -190,8 +191,9 @@ public final class DnsPinResolver {
 			LOGGER.error("DNS resolvers disagree on the AutoModpack fingerprint for {}", host);
 			return new Attempt(new Misconfigured("resolvers disagree on the fingerprint"), 0);
 		}
-		if (pins.size() == 1 && allAuthoritative)
+		if (pins.size() == 1 && allAuthoritative) {
 			return new Attempt(new Authoritative(pins.get(0)), minimumTtl(results));
+		}
 		if (allAbsent) return new Attempt(new NoPolicy(NoPolicyReason.ABSENT), minimumTtl(results));
 		return new Attempt(new NoPolicy(NoPolicyReason.UNAVAILABLE), 0);
 	}
@@ -243,8 +245,9 @@ public final class DnsPinResolver {
 				.putShort((short) 1);
 		for (String label : name.split("\\.")) {
 			byte[] bytes = label.getBytes(StandardCharsets.US_ASCII);
-			if (label.isEmpty() || bytes.length > MAX_LABEL_LENGTH)
+			if (label.isEmpty() || bytes.length > MAX_LABEL_LENGTH) {
 				throw new IllegalArgumentException("invalid dns label: " + label);
+			}
 			query.put((byte) bytes.length).put(bytes);
 		}
 		query.put((byte) 0).putShort((short) TYPE_TXT).putShort((short) CLASS_IN).put((byte) 0);
@@ -264,8 +267,9 @@ public final class DnsPinResolver {
 			reader.readUnsignedShort(); // additional count, resolvers echo the OPT record there
 
 			if ((flags & FLAGS_RESPONSE) == 0 || (flags & FLAGS_TRUNCATED) != 0
-					|| (flags >>> OPCODE_SHIFT & 0xF) != OPCODE_QUERY)
+					|| (flags >>> OPCODE_SHIFT & 0xF) != OPCODE_QUERY) {
 				return unavailable();
+			}
 			if ((flags & FLAGS_AUTHENTICATED_DATA) == 0) return unavailable();
 
 			for (int i = 0; i < questionCount; i++) {
@@ -290,8 +294,9 @@ public final class DnsPinResolver {
 			if (rcode != 0) return unavailable();
 
 			Attempt result = parseTxtRecordsWithTtl(txtRecords);
-			if (result.result() instanceof NoPolicy noPolicy && noPolicy.reason() == NoPolicyReason.ABSENT)
+			if (result.result() instanceof NoPolicy noPolicy && noPolicy.reason() == NoPolicyReason.ABSENT) {
 				return new Attempt(noPolicy, negativeTtl);
+			}
 			return result;
 		} catch (Exception e) {
 			LOGGER.debug("Failed to parse DNS fingerprint response", e);
@@ -358,8 +363,9 @@ public final class DnsPinResolver {
 			String key = part.substring(0, separator).trim().toLowerCase(Locale.ROOT);
 			String value = part.substring(separator + 1).trim();
 			if (!key.equals("v") && !key.equals("fp")) throw new IllegalArgumentException("unknown amp1 field: " + key);
-			if (fields.putIfAbsent(key, value) != null)
+			if (fields.putIfAbsent(key, value) != null) {
 				throw new IllegalArgumentException("duplicate amp1 field: " + key);
+			}
 		}
 
 		if (!RECORD_VERSION.equals(fields.get("v"))) throw new IllegalArgumentException("unsupported amp1 version");
@@ -396,16 +402,18 @@ public final class DnsPinResolver {
 		}
 
 		private long read(int count) {
-			if (count < 1 || offset + count > message.length)
+			if (count < 1 || offset + count > message.length) {
 				throw new IllegalArgumentException("dns message truncated");
+			}
 			long value = 0;
 			for (int i = 0; i < count; i++) value = value << 8 | (message[offset++] & 0xFF);
 			return value;
 		}
 
 		void skip(int count) {
-			if (count < 0 || offset + count > message.length)
+			if (count < 0 || offset + count > message.length) {
 				throw new IllegalArgumentException("dns message truncated");
+			}
 			offset += count;
 		}
 
@@ -420,8 +428,9 @@ public final class DnsPinResolver {
 				if ((length & 0xC0) == 0xC0) {
 					if (walk >= message.length) throw new IllegalArgumentException("dns message truncated");
 					int pointer = (length & 0x3F) << 8 | (message[walk++] & 0xFF);
-					if (pointer >= walk - 2)
+					if (pointer >= walk - 2) {
 						throw new IllegalArgumentException("dns name pointer does not point backwards");
+					}
 					if (resume < 0) resume = walk;
 					if (--jumpsLeft == 0) throw new IllegalArgumentException("too many dns name pointers");
 					walk = pointer;

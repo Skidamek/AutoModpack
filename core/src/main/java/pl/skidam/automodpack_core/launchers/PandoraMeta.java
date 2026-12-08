@@ -38,8 +38,9 @@ final class PandoraMeta implements LauncherAdapter {
 		String loader = currentLoader(json);
 		String loaderVersion = stringOrNull(json, "preferred_loader_version");
 		if ("forge".equals(loader) && mcVersion != null && loaderVersion != null
-				&& loaderVersion.startsWith(mcVersion + "-"))
+				&& loaderVersion.startsWith(mcVersion + "-")) {
 			loaderVersion = loaderVersion.substring(mcVersion.length() + 1);
+		}
 		return LauncherVersionSwapper.Versions.of(loader, loaderVersion, mcVersion);
 	}
 
@@ -73,8 +74,9 @@ final class PandoraMeta implements LauncherAdapter {
 			changed = true;
 		}
 		if (axes.contains(Axis.LOADER_TYPE) || axes.contains(Axis.LOADER_VERSION)) {
-			if (!LauncherVersionSwapper.SWITCHABLE_LOADERS.contains(targetLoader))
+			if (!LauncherVersionSwapper.SWITCHABLE_LOADERS.contains(targetLoader)) {
 				throw new IOException("Unsupported modloader for Pandora metadata: " + targetLoader);
+			}
 			if (!targetLoader.equals(stringOrNull(json, "loader"))) {
 				json.addProperty("loader", targetLoader);
 				changed = true;
@@ -93,8 +95,9 @@ final class PandoraMeta implements LauncherAdapter {
 		}
 		JsonObject persisted = LauncherVersionSwapper.readJsonStrict(infoJsonPath);
 		for (Axis axis : axes) {
-			if (!satisfied(persisted, axis, targetLoader, targetLoaderVersion, targetMcVersion))
+			if (!satisfied(persisted, axis, targetLoader, targetLoaderVersion, targetMcVersion)) {
 				throw new IOException("Pandora launcher metadata did not converge for " + axis);
+			}
 		}
 		return changed;
 	}

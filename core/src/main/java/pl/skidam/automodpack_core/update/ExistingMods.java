@@ -41,8 +41,9 @@ public record ExistingMods(boolean keepExisting, Set<String> archived) {
 		TreeSet<String> normalized = new TreeSet<>();
 		for (String path : archived) normalized.add(LogicalPath.normalize(path));
 		archived = Collections.unmodifiableSortedSet(normalized);
-		if (keepExisting && !archived.isEmpty())
+		if (keepExisting && !archived.isEmpty()) {
 			throw new IllegalArgumentException("Existing mods are either kept or archived, never both");
+		}
 	}
 
 	/** Direct regular files currently visible in the loader's standard mods directory, excluding this jar and pinned mods. */
@@ -60,8 +61,9 @@ public record ExistingMods(boolean keepExisting, Set<String> archived) {
 		ModFileCache modCache = storage.identity().mods;
 		try (Stream<Path> stream = Files.list(modsDirectory)) {
 			for (Path path : stream.toList()) {
-				if (FileTrees.isRedirectingLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+				if (FileTrees.isRedirectingLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
 					continue;
+				}
 				Path normalized = path.toAbsolutePath().normalize();
 				if (loadedMod != null && normalized.equals(loadedMod)) continue;
 				if (!listedPins.isEmpty()) {

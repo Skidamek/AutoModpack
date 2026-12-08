@@ -228,15 +228,17 @@ public final class HostCommands {
 	}
 
 	private String requireBootstrapFingerprint() {
-		if (ServerConfigStore.current().disableInternalTLS)
+		if (ServerConfigStore.current().disableInternalTLS) {
 			throw new IllegalArgumentException("Bootstrap export requires AutoModpack TLS to be enabled");
+		}
 		String fingerprint = Hosting.server().getCertificateFingerprint();
 		if (fingerprint != null) return fingerprint;
 		// An externally served endpoint terminates TLS in front of this process, so the certificate clients actually see
 		// belongs to that proxy - pinning this host's own pair would be a receipt for the wrong document.
-		if (Hosting.server().endpointOwner() == NettyServer.EndpointOwner.EXTERNAL)
+		if (Hosting.server().endpointOwner() == NettyServer.EndpointOwner.EXTERNAL) {
 			throw new IllegalArgumentException(
 					"The advertised endpoint is served externally, so its certificate belongs to whatever terminates TLS in front of it; export that proxy's fingerprint instead of this host's");
+		}
 		throw new IllegalArgumentException(
 				"Certificate fingerprint is unavailable; start the AutoModpack host with TLS enabled first");
 	}
@@ -318,10 +320,11 @@ public final class HostCommands {
 			return FAILURE;
 		}
 		presenter.line("AutoModpack server config reloaded!", ReplySink.Tone.GREEN, true);
-		if (reloaded.get().connectionSettingsChanged())
+		if (reloaded.get().connectionSettingsChanged()) {
 			presenter.line(
 					"Connection settings changed. Run /automodpack host restart to apply them.", ReplySink.Tone.YELLOW,
 					false);
+		}
 		return SUCCESS;
 	}
 
@@ -343,10 +346,11 @@ public final class HostCommands {
 			presenter.generationStarting(preview);
 			long start = System.currentTimeMillis();
 			if (preview) presenter.preview(start, Hosting.executor().preview(notes));
-			else
+			else {
 				presenter.publication(
 						start, guarded ? Hosting.executor().publishIfContent(expectedToken, notes)
 								: Hosting.executor().publish(notes));
+			}
 		});
 		return SUCCESS;
 	}
@@ -381,8 +385,11 @@ public final class HostCommands {
 			long start = System.currentTimeMillis();
 			presenter.revertStarting(targetSeq);
 			ModpackExecutor.RevertResult result = Hosting.executor().revert(targetSeq, notes);
-			if (result instanceof ModpackExecutor.Reverted reverted) presenter.reverted(start, reverted);
-			else if (result instanceof ModpackExecutor.Rejected rejected) presenter.failure(rejected.detail(), true);
+			if (result instanceof ModpackExecutor.Reverted reverted) {
+				presenter.reverted(start, reverted);
+			} else if (result instanceof ModpackExecutor.Rejected rejected) {
+				presenter.failure(rejected.detail(), true);
+			}
 		});
 		return SUCCESS;
 	}
@@ -417,11 +424,11 @@ public final class HostCommands {
 			presenter.line("Exporting the HTTP contract tree...", ReplySink.Tone.YELLOW, true);
 			try {
 				HttpExporter.Result result = Hosting.executor().exportHttp(Path.of(directory), includeAll);
-				if (result instanceof HttpExporter.Result.Exported exported)
+				if (result instanceof HttpExporter.Result.Exported exported) {
 					presenter.line(exported.receipt(directory), ReplySink.Tone.GREEN, true);
-				else
-					if (result instanceof HttpExporter.Result.Refused refused)
-						presenter.failure(refused.refusal().detail(), true);
+				} else if (result instanceof HttpExporter.Result.Refused refused) {
+					presenter.failure(refused.refusal().detail(), true);
+				}
 			} catch (IOException e) {
 				presenter.failure("could not export the HTTP contract tree: " + e.getMessage(), true);
 			}
@@ -435,8 +442,11 @@ public final class HostCommands {
 			presenter.line("Replacing patch notes...", ReplySink.Tone.YELLOW, true);
 			long start = System.currentTimeMillis();
 			ModpackExecutor.ReplaceNotesResult result = Hosting.executor().replaceNotes(notes);
-			if (result instanceof ModpackExecutor.NotesReplaced replaced) presenter.notesReplaced(start, replaced);
-			else if (result instanceof ModpackExecutor.Rejected rejected) presenter.failure(rejected.detail(), true);
+			if (result instanceof ModpackExecutor.NotesReplaced replaced) {
+				presenter.notesReplaced(start, replaced);
+			} else if (result instanceof ModpackExecutor.Rejected rejected) {
+				presenter.failure(rejected.detail(), true);
+			}
 		});
 		return SUCCESS;
 	}
@@ -491,8 +501,9 @@ public final class HostCommands {
 						gameDirectory.resolve(StoragePaths.SERVER_CONFIG_FILE),
 						gameDirectory.resolve(StoragePaths.HOST_MODPACK_DIR), ServerConfigStore.current().modpack,
 						folder);
-				if (!result.imported().isEmpty())
+				if (!result.imported().isEmpty()) {
 					ConfigUtils.reloadServerConfig(gameDirectory.resolve(StoragePaths.SERVER_CONFIG_FILE));
+				}
 				presenter.groupImport(result);
 			} catch (Exception e) {
 				presenter.line("Failed to import group folders: " + e.getMessage(), ReplySink.Tone.RED, true);

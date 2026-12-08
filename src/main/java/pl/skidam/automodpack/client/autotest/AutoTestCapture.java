@@ -260,8 +260,11 @@ final class AutoTestCapture {
 		StringBuilder safe = new StringBuilder();
 		for (int index = 0; index < source.length(); index++) {
 			char character = source.charAt(index);
-			if (Character.isLetterOrDigit(character) || character == '-' || character == '_') safe.append(character);
-			else if (safe.length() > 0 && safe.charAt(safe.length() - 1) != '-') safe.append('-');
+			if (Character.isLetterOrDigit(character) || character == '-' || character == '_') {
+				safe.append(character);
+			} else if (safe.length() > 0 && safe.charAt(safe.length() - 1) != '-') {
+				safe.append('-');
+			}
 		}
 		return safe.length() == 0 ? "screen" : safe.toString();
 	}

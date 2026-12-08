@@ -73,8 +73,9 @@ class HttpExporterTest extends ServerGenerationFixtures {
 						Files.exists(server.resolve("relative-export").resolve(GenerationHosting.HEAD_DOCUMENT_KEY)));
 				long newestObject = 0;
 				try (var stream = Files.list(exportRoot.resolve("objects"))) {
-					for (Path object : stream.toList())
+					for (Path object : stream.toList()) {
 						newestObject = Math.max(newestObject, Files.getLastModifiedTime(object).toMillis());
+					}
 				}
 				long journal = Files.getLastModifiedTime(exportRoot.resolve(GenerationHosting.JOURNAL_KEY)).toMillis();
 				long head = Files.getLastModifiedTime(exportRoot.resolve(GenerationHosting.HEAD_DOCUMENT_KEY))
@@ -111,9 +112,11 @@ class HttpExporterTest extends ServerGenerationFixtures {
 							new GenerationStore(generationRoot, tempDir.resolve("objects")),
 							new ModpackCandidateScanner()::scan, creation, hosting -> {}, () -> fixture, queries -> {
 								Map<String, Long> hits = new HashMap<>();
-								for (PlatformSourceLookup.Query query : queries)
-									if (platformServed.containsKey(query.sha1()))
+								for (PlatformSourceLookup.Query query : queries) {
+									if (platformServed.containsKey(query.sha1())) {
 										hits.put(query.sha1(), platformServed.get(query.sha1()));
+									}
+								}
 								return hits;
 							}));
 			try {
@@ -122,10 +125,12 @@ class HttpExporterTest extends ServerGenerationFixtures {
 				for (Map.Entry<String, Path> entry : new GenerationStore(generationRoot, tempDir.resolve("objects"))
 						.hosting()
 						.asMap()
-						.entrySet())
+						.entrySet()) {
 					if (!entry.getKey().equals(GenerationHosting.HEAD_DOCUMENT_KEY)
-							&& !entry.getKey().equals(GenerationHosting.JOURNAL_KEY))
+							&& !entry.getKey().equals(GenerationHosting.JOURNAL_KEY)) {
 						objects.put(HashUtils.normalizeSha1(entry.getKey()), entry.getValue());
+					}
+				}
 				assertEquals(3, objects.size());
 				String platformSha = HashUtils.sha1("platform-served".getBytes(StandardCharsets.UTF_8));
 				String hostOnlySha = HashUtils.sha1("host-only".getBytes(StandardCharsets.UTF_8));

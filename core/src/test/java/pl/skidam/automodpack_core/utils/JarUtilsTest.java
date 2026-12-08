@@ -64,8 +64,9 @@ class JarUtilsTest {
 		int occurrences = 0;
 		for (int index = 0; index <= zip.length - signature.length; index++) {
 			boolean match = true;
-			for (int offset = 0; offset < signature.length; offset++)
+			for (int offset = 0; offset < signature.length; offset++) {
 				if (zip[index + offset] != signature[offset]) match = false;
+			}
 			if (!match) continue;
 			occurrences++;
 			if (occurrences == 2) {

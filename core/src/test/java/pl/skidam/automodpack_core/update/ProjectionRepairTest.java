@@ -59,12 +59,14 @@ class ProjectionRepairTest {
 		String file = temporaryDirectory.resolve("a.jar").toString();
 		for (String reason : List.of(
 				"No space left on device", "Disk quota exceeded", "Read-only file system", "Operation not supported",
-				"Function not implemented", "Input/output error"))
+				"Function not implemented", "Input/output error")) {
 			assertFalse(StorageConditions.isLockFailure(new FileSystemException(file, null, reason), false), reason);
+		}
 		for (String reason : List.of(
 				"There is not enough space on the disk", "The media is write protected",
-				"The request is not supported"))
+				"The request is not supported")) {
 			assertFalse(StorageConditions.isLockFailure(new FileSystemException(file, null, reason), true), reason);
+		}
 		assertEquals(
 				"the disk is full", StorageConditions
 						.condition(new IOException(new FileSystemException(file, null, "No space left on device")), 0));

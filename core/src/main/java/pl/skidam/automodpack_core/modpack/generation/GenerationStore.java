@@ -209,8 +209,9 @@ public final class GenerationStore {
 		if (fields == null) return null;
 		JournalEntry head = journal.head();
 		if (fields.journalHead != head.seq() || !fields.contentToken.equals(head.contentToken())
-				|| !fields.policySha1.equals(head.policySha1()))
+				|| !fields.policySha1.equals(head.policySha1())) {
 			return null;
+		}
 		GroupManifest manifest;
 		try {
 			manifest = GroupManifestValidator.validate(fields.policy);
@@ -254,11 +255,12 @@ public final class GenerationStore {
 		TreeSet<String> pinned = reachable(current);
 		pinned.add(policySha1);
 		pinned.addAll(tree.objectHashes());
-		if (waitingMusicSource != null && Files.isRegularFile(waitingMusicSource))
+		if (waitingMusicSource != null && Files.isRegularFile(waitingMusicSource)) {
 			pinned.add(
 					HashUtils.normalizeSha1(
 							fileCache == null ? HashUtils.getHash(waitingMusicSource)
 									: fileCache.getOrComputeHash(waitingMusicSource)));
+		}
 		// The receipt must name the policy object before its bytes land: a collection racing this publish only deletes
 		// against published pins, so a pinned-then-written object is never a victim of its own publish.
 		publishReceipt(pinned);
@@ -312,8 +314,9 @@ public final class GenerationStore {
 	public RevertPreview revertPreview(long targetSeq) throws IOException {
 		return locked(() -> {
 			Current current = head().orElseThrow(() -> new IllegalArgumentException("No journal entry " + targetSeq));
-			if (current.seq() == targetSeq)
+			if (current.seq() == targetSeq) {
 				throw new IllegalArgumentException("Generation " + targetSeq + " is already the current generation");
+			}
 			return preview(current, targetSeq);
 		});
 	}
@@ -327,8 +330,9 @@ public final class GenerationStore {
 	private Publication publishRestoreLocked(long targetSeq, String notes) throws IOException {
 		Current current = head()
 				.orElseThrow(() -> new IOException("Nothing to restore before the root generation is published"));
-		if (targetSeq == current.seq())
+		if (targetSeq == current.seq()) {
 			throw new IllegalArgumentException("Generation " + targetSeq + " is already the current generation");
+		}
 		RevertPreview preview = preview(current, targetSeq);
 		JournalEntry target = preview.target();
 		requireStoredObjects(preview.tree());
@@ -444,11 +448,14 @@ public final class GenerationStore {
 	/** Every policy document in the journal plus the objects the head serves: what collection keeps and what the receipt pins. */
 	private TreeSet<String> reachable(Current head) throws IOException {
 		TreeSet<String> reachable = new TreeSet<>();
-		if (journal != null) for (JournalEntry entry : journal.entries()) reachable.add(entry.policySha1());
+		if (journal != null) {
+			for (JournalEntry entry : journal.entries()) reachable.add(entry.policySha1());
+		}
 		if (head != null) {
 			reachable.addAll(head.tree().objectHashes());
-			if (HashUtils.isSha1(head.waitingMusicSha1()))
+			if (HashUtils.isSha1(head.waitingMusicSha1())) {
 				reachable.add(HashUtils.normalizeSha1(head.waitingMusicSha1()));
+			}
 		}
 		return reachable;
 	}
@@ -461,8 +468,9 @@ public final class GenerationStore {
 	private void publishReceipt(Set<String> pinned) throws IOException {
 		SharedObjectOwnership.publish(dataLocation, OWNERSHIP_COMPONENT, pinned);
 		String legacyOwner = legacyOwnerId(objectsDirectory);
-		if (!legacyOwner.equals(dataLocation.ownerId()) && dataLocation.root().startsWith(dataLocation.ownerPath()))
+		if (!legacyOwner.equals(dataLocation.ownerId()) && dataLocation.root().startsWith(dataLocation.ownerPath())) {
 			SharedObjectOwnership.retire(dataLocation, legacyOwner, OWNERSHIP_COMPONENT);
+		}
 	}
 
 	private static String legacyOwnerId(Path objectsDirectory) {
@@ -514,10 +522,11 @@ public final class GenerationStore {
 	private void requireStoredObjects(ContentTree tree) throws IOException {
 		for (String sha1 : tree.objectHashes()) {
 			Path object = DataRootResolver.objectFile(objectsDirectory, sha1);
-			if (!Files.isRegularFile(object))
+			if (!Files.isRegularFile(object)) {
 				throw new IOException(
 						"Generation object " + sha1
 								+ " is no longer stored; a collect removed it, so this generation cannot be restored");
+			}
 		}
 	}
 
@@ -526,25 +535,28 @@ public final class GenerationStore {
 	 */
 	private GroupManifest verifiedPolicy(JournalEntry entry) throws IOException {
 		GroupManifest manifest = loadPolicy(entry.policySha1());
-		if (!ContentTree.fromManifest(manifest).token().equals(entry.contentToken()))
+		if (!ContentTree.fromManifest(manifest).token().equals(entry.contentToken())) {
 			throw new Journal.UnusableContentException(
 					"Policy document of generation " + entry.seq()
 							+ " does not agree with the journal's content token: " + entry.policySha1());
+		}
 		return manifest;
 	}
 
 	private GroupManifest loadPolicy(String policySha1) throws IOException {
 		Path object = DataRootResolver.objectFile(objectsDirectory, policySha1);
-		if (!Files.isRegularFile(object))
+		if (!Files.isRegularFile(object)) {
 			throw new Journal.UnusableContentException(
 					"Policy document is missing from the object store: " + policySha1);
+		}
 		try {
 			// The content address is the only verification: unlike every tree object, a policy document is read back
 			// nowhere else, so bytes that no longer hash to their name would otherwise replay into hosting truth.
 			byte[] bytes = Files.readAllBytes(object);
-			if (!HashUtils.sha1(bytes).equalsIgnoreCase(policySha1))
+			if (!HashUtils.sha1(bytes).equalsIgnoreCase(policySha1)) {
 				throw new Journal.UnusableContentException(
 						"Policy document content does not match its address: " + policySha1);
+			}
 			return GroupManifestValidator.validate(
 					ConfigTools.parse(
 							new String(bytes, StandardCharsets.UTF_8), ModpackJsons.CompleteModpackContentFields.class,
@@ -591,16 +603,18 @@ public final class GenerationStore {
 
 	/** The projection is the served head, so its declared completeness is also its write contract. */
 	private static GenerationJsons.HeadDocumentFields complete(GenerationJsons.HeadDocumentFields document) {
-		if (document.policy == null || document.ownershipLedger == null)
+		if (document.policy == null || document.ownershipLedger == null) {
 			throw new IllegalArgumentException("Projection document is missing its policy or ownership ledger");
+		}
 		return document;
 	}
 
 	/** The convention track's object when it is already stored, without promoting anything: what a read may advertise. */
 	private String storedWaitingMusicObject() throws IOException {
 		if (waitingMusicSource == null || !Files.isRegularFile(waitingMusicSource)
-				|| Files.size(waitingMusicSource) > WAITING_MUSIC_MAX_BYTES)
+				|| Files.size(waitingMusicSource) > WAITING_MUSIC_MAX_BYTES) {
 			return "";
+		}
 		String sha1 = HashUtils.normalizeSha1(HashUtils.getHash(waitingMusicSource));
 		return FileIntegrity.matchesSize(
 				DataRootResolver.objectFile(objectsDirectory, sha1), Files.size(waitingMusicSource)) ? sha1 : "";
@@ -621,8 +635,9 @@ public final class GenerationStore {
 		long size = Files.size(waitingMusicSource);
 		Path object = DataRootResolver.objectFile(objectsDirectory, sha1);
 		if (fileCache == null ? !FileIntegrity.matchesSize(object, size)
-				: !FileIntegrity.matchesNamed(object, size, sha1, fileCache))
+				: !FileIntegrity.matchesNamed(object, size, sha1, fileCache)) {
 			objectStore.promoteCopy(waitingMusicSource, sha1);
+		}
 		return sha1;
 	}
 

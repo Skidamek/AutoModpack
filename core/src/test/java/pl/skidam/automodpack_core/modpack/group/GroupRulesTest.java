@@ -212,8 +212,9 @@ class GroupRulesTest {
 		rejection.mutate().accept(fields);
 		GroupValidationException failure = assertThrows(
 				GroupValidationException.class, () -> GroupManifestValidator.validate(fields), rejection.name());
-		if (rejection.message() != null)
+		if (rejection.message() != null) {
 			assertTrue(failure.getMessage().contains(rejection.message()), failure.getMessage());
+		}
 	}
 
 	static Stream<String> badIdentifiers() {
@@ -1089,8 +1090,9 @@ class GroupRulesTest {
 		while (normalized.startsWith("/")) normalized = normalized.substring(1);
 		if (normalized.matches("^[A-Za-z]:.*")) throw new IllegalArgumentException("Unsafe logical path: " + path);
 		Path value = Path.of(normalized).normalize();
-		if (value.isAbsolute() || normalized.isBlank() || value.startsWith(".."))
+		if (value.isAbsolute() || normalized.isBlank() || value.startsWith("..")) {
 			throw new IllegalArgumentException("Unsafe logical path: " + path);
+		}
 		return value.toString().replace('\\', '/');
 	}
 
@@ -1254,9 +1256,10 @@ class GroupRulesTest {
 
 	private static Map<String, ModpackJsons.CompleteModpackContentFields.ModpackGroupFields> groups(Object... values) {
 		Map<String, ModpackJsons.CompleteModpackContentFields.ModpackGroupFields> groups = new LinkedHashMap<>();
-		for (int i = 0; i < values.length; i += 2)
+		for (int i = 0; i < values.length; i += 2) {
 			groups.put(
 					(String) values[i], (ModpackJsons.CompleteModpackContentFields.ModpackGroupFields) values[i + 1]);
+		}
 		return groups;
 	}
 
@@ -1264,9 +1267,10 @@ class GroupRulesTest {
 
 	private static Map<String, ModpackJsons.CompleteModpackContentFields.CategoryFields> categories(Object... values) {
 		Map<String, ModpackJsons.CompleteModpackContentFields.CategoryFields> categories = new LinkedHashMap<>();
-		for (int i = 0; i < values.length; i += 2)
+		for (int i = 0; i < values.length; i += 2) {
 			categories
 					.put((String) values[i], (ModpackJsons.CompleteModpackContentFields.CategoryFields) values[i + 1]);
+		}
 		return categories;
 	}
 

@@ -41,8 +41,9 @@ public final class RecoveredFiles {
 		String stem = dot <= 0 ? fileName : fileName.substring(0, dot);
 		String ext = dot <= 0 ? "" : fileName.substring(dot);
 		Path destination = parent.resolve(stem + "-" + id.substring(0, CLAIM_NAME) + ext).normalize();
-		if (!destination.startsWith(root) || !parent.equals(destination.getParent()))
+		if (!destination.startsWith(root) || !parent.equals(destination.getParent())) {
 			throw new IllegalArgumentException("Recovered copy escaped its original folder: " + canonical);
+		}
 		return destination;
 	}
 

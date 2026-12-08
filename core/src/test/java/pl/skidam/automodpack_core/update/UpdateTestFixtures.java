@@ -146,13 +146,14 @@ final class UpdateTestFixtures {
 		for (UpdatePlan.FileEdit preservation : preservations) {
 			UpdatePlan.FileEdit existing = rows.get(preservation.key());
 			if (existing == null) rows.put(preservation.key(), preservation);
-			else
+			else {
 				rows.put(
 						preservation.key(),
 						new UpdatePlan.FileEdit(
 								existing.root(), existing.overlayPackId(), existing.relativePath(), existing.before(),
 								existing.after(), existing.beforeKnown(), preservation.preservation(),
 								existing.generatedCopy(), null));
+			}
 		}
 		for (UpdatePlan.NestedCopy copy : generatedCopies) {
 			UpdatePlan.FileKey key = new UpdatePlan.FileKey(UpdatePlan.Root.GAME_DIR, copy.relativePath());

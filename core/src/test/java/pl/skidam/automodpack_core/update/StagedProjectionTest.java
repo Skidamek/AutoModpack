@@ -121,10 +121,11 @@ class StagedProjectionTest {
 				StagedProjection.resealSharedObjectsOnDelete = previousPolicy;
 			}
 			assertFalse(Files.exists(previous));
-			for (StagedProjection.Row row : rows)
+			for (StagedProjection.Row row : rows) {
 				assertTrue(
 						ImmutableFiles.isProtected(storage.objectFile(row.sha1())),
 						"the boot gate resealed " + row.path());
+			}
 		}
 	}
 
@@ -379,10 +380,11 @@ class StagedProjectionTest {
 				}
 			}).flipped());
 			ClientObjectStore.pruneUnreachableObjects(storage);
-			for (StagedProjection.Row row : staged)
+			for (StagedProjection.Row row : staged) {
 				assertTrue(
 						FileIntegrity.matchesNamed(storage.objectFile(row.sha1()), row.size(), row.sha1(), cache),
 						row.path());
+			}
 			assertEquals(NEW, ProjectionTestFixtures.files(storage.activeNextDirectory()));
 		}
 	}

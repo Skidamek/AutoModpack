@@ -101,8 +101,9 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 			if (folderToggle != null) folderToggle.accept(folder.path());
 			return;
 		}
-		if (selectionChanged != null)
+		if (selectionChanged != null) {
 			selectionChanged.accept(entry.row instanceof ChangeBrowserProjection.FileRow file ? file : null);
+		}
 	}
 
 	public final class Entry extends Row<Entry> {
@@ -120,10 +121,12 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 
 		@Override
 		public @NotNull Component getNarration() {
-			if (row instanceof ChangeBrowserProjection.SectionRow section)
+			if (row instanceof ChangeBrowserProjection.SectionRow section) {
 				return VersionedText.literal(kindName(section.kind()) + ", " + sectionCount(section.count()));
-			if (row instanceof ChangeBrowserProjection.EffectRow effect)
+			}
+			if (row instanceof ChangeBrowserProjection.EffectRow effect) {
 				return VersionedText.literal(effectName(effect.effect()) + ", " + detail());
+			}
 			return VersionedText.literal(label() + ", " + detail());
 		}
 
@@ -194,14 +197,18 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 			for (ChangeSet.Occurrence occurrence : file.occurrences()) {
 				for (String reference : occurrence.references()) {
 					String platform = platform(reference);
-					if (platform.equals("modrinth")) modrinth = true;
-					else if (platform.equals("curseforge")) curseforge = true;
+					if (platform.equals("modrinth")) {
+						modrinth = true;
+					} else if (platform.equals("curseforge")) {
+						curseforge = true;
+					}
 				}
 			}
 			if (modrinth) badges.add(new Badge("MR", BADGE_MODRINTH_COLOR));
 			if (curseforge) badges.add(new Badge("CF", BADGE_CURSEFORGE_COLOR));
-			if (referencesResolved && badges.isEmpty() && JarUtils.hasJarExtension(file.path()))
+			if (referencesResolved && badges.isEmpty() && JarUtils.hasJarExtension(file.path())) {
 				badges.add(new Badge(VersionedText.str("automodpack.browser.custom"), BADGE_CUSTOM_COLOR));
+			}
 			return badges;
 		}
 
@@ -254,12 +261,14 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 			Long beforeSize = file.kind() != ChangeSet.Kind.MODIFIED && file.kind() != ChangeSet.Kind.METADATA_ONLY
 					? null
 					: file.beforeSize();
-			if (beforeSize != null && beforeSize.longValue() != file.size())
+			if (beforeSize != null && beforeSize.longValue() != file.size()) {
 				parts.add(VersionedText.str("automodpack.browser.wasSize", UiFormat.formatSize(beforeSize)));
+			}
 			if (broughtBack.contains(file.path())) parts.add(VersionedText.str("automodpack.browser.broughtBack"));
-			if (!file.contentKinds().isEmpty())
+			if (!file.contentKinds().isEmpty()) {
 				parts.add(
 						String.join(", ", file.contentKinds().stream().map(ChangeBrowserWidget::contentName).toList()));
+			}
 			List<String> visibleGroups = visibleGroups(file);
 			if (!visibleGroups.isEmpty()) parts.add(String.join(", ", visibleGroups));
 			return String.join(" | ", parts);
@@ -286,11 +295,13 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 
 		/** The text tooling sees: path first for file rows, so a scenario can select a row by path. */
 		private String browserText() {
-			if (row instanceof ChangeBrowserProjection.SectionRow section)
+			if (row instanceof ChangeBrowserProjection.SectionRow section) {
 				return kindName(section.kind()) + " " + sectionCount(section.count());
+			}
 			if (row instanceof ChangeBrowserProjection.FileRow) return row.path() + " | " + label() + " | " + detail();
-			if (row instanceof ChangeBrowserProjection.EffectRow effect)
+			if (row instanceof ChangeBrowserProjection.EffectRow effect) {
 				return effectName(effect.effect()) + " | " + detail();
+			}
 			return row.path() + " | " + detail();
 		}
 
@@ -356,8 +367,9 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 			String lower = host.toLowerCase(Locale.ROOT);
 			if (lower.equals("modrinth.com") || lower.endsWith(".modrinth.com")) return "modrinth";
 			if (lower.equals("curseforge.com") || lower.endsWith(".curseforge.com") || lower.equals("curseforge.net")
-					|| lower.endsWith(".curseforge.net"))
+					|| lower.endsWith(".curseforge.net")) {
 				return "curseforge";
+			}
 			return "";
 		} catch (URISyntaxException | IllegalArgumentException ignored) {
 			return "";
@@ -368,14 +380,17 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 	private static String projectIdentity(ChangeBrowserProjection.FileRow file) {
 		String modrinth = null;
 		String curseforge = null;
-		for (ChangeSet.Occurrence occurrence : file.occurrences()) for (String reference : occurrence.references()) {
-			String platform = platform(reference);
-			if (platform.equals("modrinth") && modrinth == null) modrinth = slug(reference);
-			if (platform.equals("curseforge") && curseforge == null) curseforge = slug(reference);
+		for (ChangeSet.Occurrence occurrence : file.occurrences()) {
+			for (String reference : occurrence.references()) {
+				String platform = platform(reference);
+				if (platform.equals("modrinth") && modrinth == null) modrinth = slug(reference);
+				if (platform.equals("curseforge") && curseforge == null) curseforge = slug(reference);
+			}
 		}
 		if (modrinth == null && curseforge == null) return "";
-		if (modrinth != null && modrinth.equals(curseforge))
+		if (modrinth != null && modrinth.equals(curseforge)) {
 			return modrinth + " (" + platformName("modrinth") + ", " + platformName("curseforge") + ")";
+		}
 		List<String> entries = new ArrayList<>();
 		if (modrinth != null) entries.add(modrinth + " (" + platformName("modrinth") + ")");
 		if (curseforge != null) entries.add(curseforge + " (" + platformName("curseforge") + ")");
@@ -391,7 +406,11 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 		try {
 			String path = new URI(url).getPath();
 			String slug = null;
-			if (path != null) for (String segment : path.split("/")) if (!segment.isBlank()) slug = segment;
+			if (path != null) {
+				for (String segment : path.split("/")) {
+					if (!segment.isBlank()) slug = segment;
+				}
+			}
 			return slug;
 		} catch (URISyntaxException | IllegalArgumentException ignored) {
 			return null;

@@ -114,8 +114,9 @@ public class FetchManager {
 	public FetchManager(List<FetchData> fetchDatas, PlatformCache platformCache, Lookups lookups) {
 		this.platformCache = platformCache;
 		this.lookups = lookups;
-		for (FetchData fetchData : fetchDatas)
+		for (FetchData fetchData : fetchDatas) {
 			entries.put(fetchData.sha1.toLowerCase(Locale.ROOT), new Entry(fetchData));
+		}
 	}
 
 	public void cancel() {
@@ -132,8 +133,9 @@ public class FetchManager {
 			Map<String, String> cfHashes = new HashMap<>();
 			List<String> moHashes = new ArrayList<>();
 			for (Entry entry : entries.values()) {
-				if (entry.data.murmur != null && !entry.data.murmur.isBlank())
+				if (entry.data.murmur != null && !entry.data.murmur.isBlank()) {
 					cfHashes.put(entry.data.sha1, entry.data.murmur);
+				}
 				moHashes.add(entry.data.sha1);
 			}
 			CompletableFuture<Void> cfFuture = CompletableFuture
@@ -183,7 +185,9 @@ public class FetchManager {
 
 	public int resolvedFiles() {
 		int resolved = 0;
-		for (Entry entry : entries.values()) if (!entry.listingSnapshot().isEmpty()) resolved++;
+		for (Entry entry : entries.values()) {
+			if (!entry.listingSnapshot().isEmpty()) resolved++;
+		}
 		return resolved;
 	}
 
@@ -327,9 +331,11 @@ public class FetchManager {
 	/** Both platforms are asked in parallel through the first-lookup path; one API's failure stays one API's missing sources. */
 	private void refetchPlatformMetadata(Map<String, DeadLink> batch) {
 		Map<String, String> murmurs = new HashMap<>();
-		for (Map.Entry<String, DeadLink> entry : batch.entrySet())
-			if (entry.getValue().murmur() != null && !entry.getValue().murmur().isBlank())
+		for (Map.Entry<String, DeadLink> entry : batch.entrySet()) {
+			if (entry.getValue().murmur() != null && !entry.getValue().murmur().isBlank()) {
 				murmurs.put(entry.getKey(), entry.getValue().murmur());
+			}
+		}
 		CompletableFuture<Void> modrinth = CompletableFuture
 				.runAsync(() -> fetchBySha1(new ArrayList<>(batch.keySet())), DownloadClient.NET_EXECUTOR);
 		CompletableFuture<Void> curseForge = murmurs.isEmpty() ? CompletableFuture.completedFuture(null)

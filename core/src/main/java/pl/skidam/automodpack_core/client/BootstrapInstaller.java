@@ -30,10 +30,11 @@ public final class BootstrapInstaller {
 			ClientStorage storage,
 			ClientConfigJsons.ClientConfigFieldsV3 clientConfig) {
 		Path instanceRootBootstrap = storage.gameDirectory().resolve(BOOTSTRAP_FILE.getFileName());
-		if (Files.isRegularFile(instanceRootBootstrap) && !instanceRootBootstrap.equals(storage.bootstrapFile()))
+		if (Files.isRegularFile(instanceRootBootstrap) && !instanceRootBootstrap.equals(storage.bootstrapFile())) {
 			LOGGER.warn(
 					"Ignoring instance-root {}; packs can write that path. Place the file at {}",
 					BOOTSTRAP_FILE.getFileName(), BOOTSTRAP_FILE);
+		}
 		if (!Files.isRegularFile(storage.bootstrapFile())) return Optional.empty();
 
 		String json;
@@ -44,9 +45,10 @@ public final class BootstrapInstaller {
 					"Failed to read bootstrap file " + storage.bootstrapFile().toAbsolutePath().normalize(), e);
 		}
 		List<String> unknown = ConfigTools.unknownKeys(json, ConnectionJsons.KnownHostsBootstrapFields.class);
-		if (!unknown.isEmpty())
+		if (!unknown.isEmpty()) {
 			LOGGER.warn(
 					"{}: unknown keys ignored: {}", storage.bootstrapFile().getFileName(), String.join(", ", unknown));
+		}
 		ConnectionJsons.KnownHostsBootstrapFields fields = ConfigTools
 				.parse(json, ConnectionJsons.KnownHostsBootstrapFields.class);
 		final BootstrapConfig.Validated bootstrap;
@@ -63,10 +65,11 @@ public final class BootstrapInstaller {
 		ConnectionJsons.CertificateTrustEntry previousTrust;
 		try {
 			previousTrust = OriginTrustStore.get(storage, bootstrap.origin());
-			if (bootstrap.hasFingerprint())
+			if (bootstrap.hasFingerprint()) {
 				OriginTrustStore.save(
 						storage, bootstrap.origin(), new ConnectionJsons.CertificateTrustEntry(
 								bootstrap.fingerprint(), ConnectionJsons.Reason.SEED.name()));
+			}
 			if (bootstrap.installsModpack()) {
 				previousConnection = ConnectionStore.getConnection(storage, bootstrap.modpackId());
 				ConnectionJsons.ConnectionInfo seeded = new ConnectionJsons.ConnectionInfo(
@@ -75,28 +78,31 @@ public final class BootstrapInstaller {
 				storage.writePendingInstall(bootstrap.modpackId());
 			}
 			if (bootstrap.hasSecret()) {
-				if (!bootstrap.installsModpack())
+				if (!bootstrap.installsModpack()) {
 					throw new ConfigTools.ConfigException("Bootstrap secret requires an installable modpack");
+				}
 				ConnectionStore.saveClientSecret(
 						storage, bootstrap.modpackId(), bootstrap.origin(), new Secrets.Secret(bootstrap.secret(), 0L));
 			}
-			if (bootstrap.hasServerName())
+			if (bootstrap.hasServerName()) {
 				ServerListFile
 						.upsert(storage.gameDirectory().resolve("servers.dat"), bootstrap.serverName(), originKey);
+			}
 		} catch (IOException e) {
 			throw new ConfigTools.ConfigException("Failed to import bootstrap connection state", e);
 		}
 
 		if (bootstrap.hasFingerprint()) {
-			if (previousTrust == null)
+			if (previousTrust == null) {
 				LOGGER.info(
 						"Imported seeded certificate pin for origin {} ({})", originKey,
 						NetUtils.shortenFingerprint(bootstrap.fingerprint()));
-			else
+			} else {
 				LOGGER.info(
 						"Replaced seeded certificate pin for origin {}: {} -> {}", originKey,
 						NetUtils.shortenFingerprint(previousTrust.fingerprint),
 						NetUtils.shortenFingerprint(bootstrap.fingerprint()));
+			}
 		}
 		if (bootstrap.installsModpack()) {
 			String oldOrigin = previousConnection == null || previousConnection.origin == null ? "none"

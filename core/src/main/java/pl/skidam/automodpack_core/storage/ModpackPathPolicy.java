@@ -59,7 +59,9 @@ public final class ModpackPathPolicy {
 	/** Whether any of the jar's ids names AutoModpack itself. */
 	public static boolean isSelfMod(Collection<String> ids) {
 		if (ids == null || ids.isEmpty()) return false;
-		for (String id : ids) if (isSelfModId(id)) return true;
+		for (String id : ids) {
+			if (isSelfModId(id)) return true;
+		}
 		return false;
 	}
 

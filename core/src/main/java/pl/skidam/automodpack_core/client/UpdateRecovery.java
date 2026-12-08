@@ -83,11 +83,12 @@ public final class UpdateRecovery {
 			// fresh review can - so it retires at once instead of being deferred-restart counted.
 			UpdateJournal journal = new UpdateJournal(storage);
 			UpdateJournal.Cursor pending = journal.observe();
-			if (pending != null && pending.started())
+			if (pending != null && pending.started()) {
 				throw new IllegalStateException(
 						"Transaction " + deferred.transactionId + " replanned after it already wrote ("
 								+ pending.phase() + " in " + journal.file()
 								+ "); a started journal is only ever rolled forward, so retiring it would lose the half-applied update");
+			}
 			Path stuckJournal = PublicationSweep.retireJournal(storage);
 			clearDeferredGuard(storage);
 			PreloadErrors.error(
@@ -106,11 +107,12 @@ public final class UpdateRecovery {
 					LOGGER,
 					"The modpack update {} stayed blocked after {} deferred restarts and {} launches as installed; booting as installed and retrying it on every launch; blocked on {}",
 					deferred.transactionId, loop.restarts(), loop.suppressed(), blockedOn);
-			if (loop.suppressed() >= BOOTS_AS_INSTALLED_BEFORE_NOTICE)
+			if (loop.suppressed() >= BOOTS_AS_INSTALLED_BEFORE_NOTICE) {
 				SessionNotices.post(
 						"AutoModpack update not finished",
 						"The modpack update has not finished for " + loop.suppressed()
 								+ " launches, so the game runs the installed files. Close any program holding modpack files, or send AutoModpack's logs to the modpack author.");
+			}
 			LOGGER.error(
 					"If the update keeps failing, send {} together with {} and the latest log",
 					storage.transactionFile().toAbsolutePath().normalize(),

@@ -54,10 +54,11 @@ public final class PlanRows {
 			long size,
 			String expectedExistingHash) {
 		Content before = expectedExistingHash == null ? null : new Content(expectedExistingHash, -1);
-		if (type == OperationType.DELETE)
+		if (type == OperationType.DELETE) {
 			return new FileEdit(
 					root, overlayPackId, relativePath, before, null,
 					expectedExistingHash == null ? Boolean.FALSE : null, null, null, null);
+		}
 		return new FileEdit(
 				root, overlayPackId, relativePath, before, new Content(hash, size),
 				expectedExistingHash == null ? Boolean.TRUE : null, null, null, null);

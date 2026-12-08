@@ -54,9 +54,10 @@ public final class ChangeBrowserProjection {
 			for (ChangeSet.Kind kind : GROUP_ORDER) {
 				List<FileRow> members = grouped.get(kind);
 				if (members == null) continue;
-				if (!singleGroup)
+				if (!singleGroup) {
 					rows.add(
 							new SectionRow("section/" + kind.name().toLowerCase(Locale.ROOT), 0, kind, members.size()));
+				}
 				for (FileRow file : members) rows.add(file.withDepth(0));
 			}
 			return new Projection(mode, rows, total);
@@ -73,11 +74,13 @@ public final class ChangeBrowserProjection {
 		List<EffectRow> visible = new ArrayList<>();
 		for (ChangeSet.Effect effect : changes.effects()) {
 			if (!effect.category().startsWith("pack.") && !effect.category().startsWith("category.")
-					&& !effect.category().startsWith("group."))
+					&& !effect.category().startsWith("group.")) {
 				continue;
+			}
 			if (!filter.search().isBlank() && !Filter.contains(filter.search(), effect.category())
-					&& !Filter.contains(filter.search(), effect.value()))
+					&& !Filter.contains(filter.search(), effect.value())) {
 				continue;
+			}
 			visible.add(new EffectRow("metadata/" + visible.size(), 0, effect));
 		}
 		return List.copyOf(visible);
@@ -164,10 +167,13 @@ public final class ChangeBrowserProjection {
 
 		private static Set<String> normalized(Collection<String> values, boolean lowerCase) {
 			TreeSet<String> normalized = new TreeSet<>();
-			if (values != null)
-				for (String value : values)
-					if (value != null && !value.isBlank())
+			if (values != null) {
+				for (String value : values) {
+					if (value != null && !value.isBlank()) {
 						normalized.add(lowerCase ? value.trim().toLowerCase(Locale.ROOT) : value.trim());
+					}
+				}
+			}
 			return Collections.unmodifiableSet(normalized);
 		}
 	}
@@ -191,8 +197,9 @@ public final class ChangeBrowserProjection {
 		public Projection collapse(Collection<String> collapsedFolders) {
 			if (mode != Mode.TREE || collapsedFolders == null || collapsedFolders.isEmpty()) return this;
 			Set<String> normalized = new TreeSet<>();
-			for (String folder : collapsedFolders)
+			for (String folder : collapsedFolders) {
 				if (folder != null && !folder.isBlank()) normalized.add(LogicalPath.requireCanonical(folder.trim()));
+			}
 			if (normalized.isEmpty()) return this;
 			return new Projection(
 					mode,
@@ -243,10 +250,12 @@ public final class ChangeBrowserProjection {
 		/** The largest recorded size of the state this row replaces, or {@code null} when no occurrence knows its before-state. */
 		public Long beforeSize() {
 			Long beforeSize = null;
-			for (ChangeSet.Occurrence occurrence : occurrences)
-				if (occurrence.beforeSize() != null)
+			for (ChangeSet.Occurrence occurrence : occurrences) {
+				if (occurrence.beforeSize() != null) {
 					beforeSize = beforeSize == null ? occurrence.beforeSize()
 							: Math.max(beforeSize, occurrence.beforeSize());
+				}
+			}
 			return beforeSize;
 		}
 
@@ -302,11 +311,14 @@ public final class ChangeBrowserProjection {
 	public record Aggregate(long fileCount, long byteCount, Map<ChangeSet.Kind, KindAggregate> byKind) {
 		public Aggregate {
 			EnumMap<ChangeSet.Kind, KindAggregate> normalized = new EnumMap<>(ChangeSet.Kind.class);
-			if (byKind != null)
-				for (Map.Entry<ChangeSet.Kind, KindAggregate> entry : byKind.entrySet())
-					if (entry.getValue() != null && entry.getValue().fileCount() > 0)
+			if (byKind != null) {
+				for (Map.Entry<ChangeSet.Kind, KindAggregate> entry : byKind.entrySet()) {
+					if (entry.getValue() != null && entry.getValue().fileCount() > 0) {
 						normalized
 								.put(Objects.requireNonNull(entry.getKey(), "aggregate change kind"), entry.getValue());
+					}
+				}
+			}
 			byKind = Collections.unmodifiableMap(normalized);
 		}
 
@@ -325,8 +337,9 @@ public final class ChangeBrowserProjection {
 		private Aggregate merge(Aggregate other) {
 			EnumMap<ChangeSet.Kind, KindAggregate> merged = new EnumMap<>(ChangeSet.Kind.class);
 			merged.putAll(byKind);
-			for (Map.Entry<ChangeSet.Kind, KindAggregate> entry : other.byKind.entrySet())
+			for (Map.Entry<ChangeSet.Kind, KindAggregate> entry : other.byKind.entrySet()) {
 				merged.merge(entry.getKey(), entry.getValue(), KindAggregate::merge);
+			}
 			return new Aggregate(
 					Math.addExact(fileCount, other.fileCount), Math.addExact(byteCount, other.byteCount), merged);
 		}

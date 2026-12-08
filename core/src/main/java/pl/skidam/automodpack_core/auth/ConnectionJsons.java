@@ -66,8 +66,9 @@ public class ConnectionJsons {
 			public JsonElement serialize(ConnectionInfo source, Type type, JsonSerializationContext context) {
 				JsonObject object = new JsonObject();
 				if (source.origin != null) object.addProperty("origin", AddressHelpers.formatAddress(source.origin));
-				if (source.endpoint != null)
+				if (source.endpoint != null) {
 					object.addProperty("endpoint", AddressHelpers.formatAddress(source.endpoint));
+				}
 				object.add("connectionMode", context.serialize(source.connectionMode));
 				if (!source.approvedOrigins().isEmpty()) {
 					JsonArray approved = new JsonArray();
@@ -91,9 +92,11 @@ public class ConnectionJsons {
 							: context.deserialize(modeElement, ModpackConnectionMode.class);
 					ConnectionInfo connection = new ConnectionInfo(origin, endpoint, connectionMode, null);
 					JsonElement approved = object.get("approvedOrigins");
-					if (approved != null && approved.isJsonArray())
-						for (JsonElement element : approved.getAsJsonArray())
+					if (approved != null && approved.isJsonArray()) {
+						for (JsonElement element : approved.getAsJsonArray()) {
 							if (element.isJsonPrimitive()) connection.approveOrigin(element.getAsString());
+						}
+					}
 					return connection;
 				} catch (IllegalArgumentException e) {
 					throw new JsonParseException("Invalid ConnectionInfo", e);

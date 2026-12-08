@@ -424,8 +424,9 @@ class VerifiedFileTransferTest {
 		long size = Files.size(source);
 		Path target = temporaryDirectory.resolve("targets/file.bin");
 		Files.createDirectories(target.getParent());
-		if (protection == VerifiedFileTransfer.Protection.IMMUTABLE)
+		if (protection == VerifiedFileTransfer.Protection.IMMUTABLE) {
 			assumeTrue(readOnlyPolicyWorks(), "filesystem cannot enforce read-only files");
+		}
 		switch (state) {
 			case ABSENT -> {
 			}
@@ -454,13 +455,15 @@ class VerifiedFileTransferTest {
 			assertEquals(target.toAbsolutePath().normalize().getParent(), publication.directory());
 			assertTrue(Files.exists(target));
 			assertTrue(FileIntegrity.matches(target, size, hash), "the target holds the advertised bytes");
-			if (how == VerifiedFileTransfer.How.MOVE)
+			if (how == VerifiedFileTransfer.How.MOVE) {
 				assertEquals(
 						!expectedChanged, Files.exists(source), "a move consumes its source only when it publishes");
-			else
+			} else {
 				assertTrue(Files.exists(source), "a copy or link leaves its source in place");
-			if (how == VerifiedFileTransfer.How.LINK && expectedChanged)
+			}
+			if (how == VerifiedFileTransfer.How.LINK && expectedChanged) {
 				assertTrue(Files.isSameFile(source, target), "a link publishes the verified object inode");
+			}
 			if (protection == VerifiedFileTransfer.Protection.IMMUTABLE) assertTrue(ImmutableFiles.isProtected(target));
 			else assertFalse(ImmutableFiles.isProtected(target));
 		}
@@ -468,11 +471,15 @@ class VerifiedFileTransferTest {
 
 	static Stream<Arguments> publicationMatrix() {
 		List<Arguments> cells = new ArrayList<>();
-		for (VerifiedFileTransfer.How how : VerifiedFileTransfer.How.values())
-			for (VerifiedFileTransfer.Collision collision : VerifiedFileTransfer.Collision.values())
-				for (VerifiedFileTransfer.Protection protection : VerifiedFileTransfer.Protection.values())
-					for (TargetState state : TargetState.values())
+		for (VerifiedFileTransfer.How how : VerifiedFileTransfer.How.values()) {
+			for (VerifiedFileTransfer.Collision collision : VerifiedFileTransfer.Collision.values()) {
+				for (VerifiedFileTransfer.Protection protection : VerifiedFileTransfer.Protection.values()) {
+					for (TargetState state : TargetState.values()) {
 						cells.add(Arguments.of(how, collision, protection, state));
+					}
+				}
+			}
+		}
 		return cells.stream();
 	}
 

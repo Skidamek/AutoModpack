@@ -58,17 +58,21 @@ public final class UpdateTransaction {
 
 	static UpdateTransaction validated(UpdateTransaction transaction) {
 		if (transaction.schemaVersion != CURRENT_SCHEMA_VERSION || transaction.plan == null
-				|| transaction.purpose == null)
+				|| transaction.purpose == null) {
 			throw new IllegalArgumentException("Persisted update transaction fields are incomplete");
+		}
 		transaction.plan = transaction.plan.validated();
-		if (!HashUtils.isSha1(transaction.planDigest))
+		if (!HashUtils.isSha1(transaction.planDigest)) {
 			throw new IllegalArgumentException("Persisted update transaction carries no plan digest");
-		if (!transaction.planDigest.equalsIgnoreCase(planDigest(transaction.plan)))
+		}
+		if (!transaction.planDigest.equalsIgnoreCase(planDigest(transaction.plan))) {
 			throw new IllegalArgumentException("Persisted update transaction plan digest does not match its plan");
+		}
 		if (transaction.purpose == Purpose.TIMELINE_RESTORE) {
 			if (!HashUtils.isSha1(transaction.restoreTreeSha1) || transaction.restoreSeq == null
-					|| transaction.restoreSeq < 1)
+					|| transaction.restoreSeq < 1) {
 				throw new IllegalArgumentException("Timeline restore transaction is incomplete");
+			}
 		} else if (!transaction.plan.hasPackTarget()) {
 			throw new IllegalArgumentException("Pack transaction is missing its pack target");
 		}
@@ -82,10 +86,12 @@ public final class UpdateTransaction {
 			PlannedAgainst plannedAgainst) {
 		Objects.requireNonNull(plan, "plan");
 		Objects.requireNonNull(target, "target");
-		if (!plan.modpackId().equals(target.manifest().modpackId()))
+		if (!plan.modpackId().equals(target.manifest().modpackId())) {
 			throw new IllegalArgumentException("Plan and selected target modpack IDs disagree");
-		if (!plan.packTarget().equals(target.packTarget()))
+		}
+		if (!plan.packTarget().equals(target.packTarget())) {
 			throw new IllegalArgumentException("Plan and selected target generation identities disagree");
+		}
 		return build(
 				Purpose.MODPACK_UPDATE, plan, target.packTarget(), target.document().ownershipLedger(),
 				target.expectedPriorIntent(), target.selection().intent().withPlatform(target.platform()),
@@ -120,10 +126,12 @@ public final class UpdateTransaction {
 			PlannedAgainst plannedAgainst) {
 		Objects.requireNonNull(plan, "plan");
 		Objects.requireNonNull(target, "target");
-		if (!plan.modpackId().equals(target.manifest().modpackId()))
+		if (!plan.modpackId().equals(target.manifest().modpackId())) {
 			throw new IllegalArgumentException("Plan and selected target modpack IDs disagree");
-		if (!plan.packTarget().equals(target.packTarget()))
+		}
+		if (!plan.packTarget().equals(target.packTarget())) {
 			throw new IllegalArgumentException("Plan and selected target generation identities disagree");
+		}
 		SelectionIntent pinned = target.selection().intent().withPlatform(target.platform());
 		return build(
 				Purpose.REPAIR, plan, target.packTarget(), target.document().ownershipLedger(), pinned, pinned,
@@ -204,9 +212,13 @@ public final class UpdateTransaction {
 		}
 		if (element.isJsonPrimitive()) {
 			JsonPrimitive primitive = element.getAsJsonPrimitive();
-			if (primitive.isNumber()) out.value(primitive.getAsNumber());
-			else if (primitive.isBoolean()) out.value(primitive.getAsBoolean());
-			else out.value(primitive.getAsString());
+			if (primitive.isNumber()) {
+				out.value(primitive.getAsNumber());
+			} else if (primitive.isBoolean()) {
+				out.value(primitive.getAsBoolean());
+			} else {
+				out.value(primitive.getAsString());
+			}
 			return;
 		}
 		if (element.isJsonArray()) {
@@ -227,8 +239,9 @@ public final class UpdateTransaction {
 
 	/** The pending work must be able to rebuild its target generation offline, so every transaction carries its target's exact ledger. */
 	private static void fillGeneration(UpdateTransaction transaction, PackTarget target, OwnershipLedger ledger) {
-		if (!target.modpackId().equals(ledger.modpackId()) || !target.ledgerDigest().equals(ledger.digest()))
+		if (!target.modpackId().equals(ledger.modpackId()) || !target.ledgerDigest().equals(ledger.digest())) {
 			throw new IllegalArgumentException("Transaction generation identity does not match the target ledger");
+		}
 		transaction.ownershipLedger = ledger.toFields();
 	}
 
@@ -267,10 +280,12 @@ public final class UpdateTransaction {
 		if (intent == null) return "";
 		MessageDigest digest = HashUtils.newSha1Digest();
 		digest.update("automodpack-selection-v3\n".getBytes(StandardCharsets.UTF_8));
-		for (String value : intent.enabled().stream().sorted().toList())
+		for (String value : intent.enabled().stream().sorted().toList()) {
 			digest.update(("enabled=" + value + "\n").getBytes(StandardCharsets.UTF_8));
-		for (String value : intent.disabled().stream().sorted().toList())
+		}
+		for (String value : intent.disabled().stream().sorted().toList()) {
 			digest.update(("disabled=" + value + "\n").getBytes(StandardCharsets.UTF_8));
+		}
 		return HexFormat.of().formatHex(digest.digest());
 	}
 

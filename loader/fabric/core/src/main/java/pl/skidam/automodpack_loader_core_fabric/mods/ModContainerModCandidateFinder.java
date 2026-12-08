@@ -20,8 +20,9 @@ public class ModContainerModCandidateFinder extends ClasspathModCandidateFinder 
 		containers.forEach((ModContainer container) -> {
 			// Nested are added in ModResolver#resolve
 			if (container.getOrigin().getKind().equals(ModOrigin.Kind.PATH)
-					&& hasExistingSource(container.getOrigin().getPaths()))
+					&& hasExistingSource(container.getOrigin().getPaths())) {
 				out.accept(container.getOrigin().getPaths(), false);
+			}
 		});
 	}
 

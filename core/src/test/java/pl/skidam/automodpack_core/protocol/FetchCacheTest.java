@@ -60,8 +60,10 @@ class FetchCacheTest {
 			String text = answer.get();
 			byte[] body = text == null ? new byte[0] : text.getBytes(StandardCharsets.UTF_8);
 			exchange.sendResponseHeaders(text == null ? 404 : 200, body.length == 0 ? -1 : body.length);
-			if (body.length > 0) try (OutputStream out = exchange.getResponseBody()) {
-				out.write(body);
+			if (body.length > 0) {
+				try (OutputStream out = exchange.getResponseBody()) {
+					out.write(body);
+				}
 			}
 			exchange.close();
 		});
@@ -190,17 +192,19 @@ class FetchCacheTest {
 		assertNull(cache.get(trickle, TEXT, Duration.ofMillis(200)).get(10, TimeUnit.SECONDS));
 		trickling.set(false);
 		String answer = null;
-		while (answer == null && System.nanoTime() - start < Duration.ofSeconds(5).toNanos())
+		while (answer == null && System.nanoTime() - start < Duration.ofSeconds(5).toNanos()) {
 			answer = cache.get(trickle, TEXT, Duration.ofSeconds(1)).get(10, TimeUnit.SECONDS);
+		}
 		assertEquals("ok:whole", answer);
 		assertEquals(2, trickled.get(), "the dripping body is a verdict, not a retry");
 	}
 
 	private static void age(Path directory) throws IOException {
 		try (var files = Files.list(directory)) {
-			for (Path file : files.toList())
+			for (Path file : files.toList()) {
 				Files.setLastModifiedTime(
 						file, FileTime.from(Instant.now().minus(FetchCache.MAX_AGE).minusSeconds(60)));
+			}
 		}
 	}
 }

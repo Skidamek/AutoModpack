@@ -189,8 +189,9 @@ public class ModpackLoader implements ModpackLoaderService {
 				RuntimeModRemapper.remap(Collections.singleton(candidate), cacheDir.resolve("tmp"), processedModsDir);
 			}
 
-			if (!candidate.hasPath() && !candidate.isBuiltin())
+			if (!candidate.hasPath() && !candidate.isBuiltin()) {
 				candidate.setPaths(Collections.singletonList(candidate.copyToDir(processedModsDir, false)));
+			}
 		} catch (Exception e) {
 			FabricGuiEntry.displayCriticalError(e, true);
 		}

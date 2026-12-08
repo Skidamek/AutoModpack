@@ -83,8 +83,9 @@ class AuthTest {
 		for (String invalid : List.of(
 				"fp=" + FP_A, "v=amp2;fp=" + FP_A, "v=amp1", "v=amp1;fp=" + "a".repeat(63),
 				"v=amp1;fp=" + FP_A + ";host=downloads.example.com", "v=amp1;v=amp1;fp=" + FP_A,
-				"v=amp1;fp=" + FP_A + ";fp=" + FP_B))
+				"v=amp1;fp=" + FP_A + ";fp=" + FP_B)) {
 			assertThrows(IllegalArgumentException.class, () -> DnsPinResolver.parsePin(invalid), invalid);
+		}
 	}
 
 	@Test
@@ -168,8 +169,9 @@ class AuthTest {
 				record(cyclicOwner, 16, 600, new byte[]{4, 'a', 'b', 'c', 'd'}),
 				record(nameBytes("play.example.com"), 16, 600, new byte[]{20, 'a', 'b'}),
 				record(nameBytes("play.example.com"), 6, 120, new byte[]{9, 'n', 's', 2, 'n', 's', 0, 1, 2, 3}));
-		for (int i = 0; i < malformed.size(); i++)
+		for (int i = 0; i < malformed.size(); i++) {
 			assertUnavailable(DnsPinResolver.parseDnsResponse(malformed.get(i)), "expected rejection at index " + i);
+		}
 	}
 
 	@Test
@@ -509,8 +511,9 @@ class AuthTest {
 		for (String malformed : List.of(
 				"#amp1=" + fingerprint, "play.example.com#amp1=abc",
 				"play.example.com#amp1=" + fingerprint + "#amp1=" + fingerprint,
-				"play.example.com#amp1=" + fingerprint + "&other=value"))
+				"play.example.com#amp1=" + fingerprint + "&other=value")) {
 			assertTrue(ServerAddressPin.parse(malformed).isMalformed(), malformed);
+		}
 		assertEquals(
 				"play.example.com#other=value",
 				ServerAddressPin.parse("play.example.com#amp1=abc#other=value").address());

@@ -79,8 +79,10 @@ public class JarUtils {
 		ZipInputStream zip = new ZipInputStream(parent);
 		ZipEntry entry;
 		while ((entry = zip.getNextEntry()) != null) {
-			if (name.equals(entry.getName())) return new FilterInputStream(zip) {
-			};
+			if (name.equals(entry.getName())) {
+				return new FilterInputStream(zip) {
+				};
+			}
 		}
 		zip.close();
 		throw new IOException("Nested jar entry " + name + " is missing from its parent jar");
@@ -97,8 +99,9 @@ public class JarUtils {
 	public static Path getJarPath(Class<?> clazz) {
 		try {
 			CodeSource codeSource = clazz.getProtectionDomain().getCodeSource();
-			if (codeSource == null || codeSource.getLocation() == null)
+			if (codeSource == null || codeSource.getLocation() == null) {
 				throw new IllegalStateException("CodeSource is null for " + clazz.getSimpleName());
+			}
 
 			Path path = Path.of(codeSource.getLocation().toURI());
 			return resolvePhysicalPath(path);

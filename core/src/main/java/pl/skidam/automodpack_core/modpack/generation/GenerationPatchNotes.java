@@ -47,8 +47,9 @@ public final class GenerationPatchNotes {
 			if (source != Source.FILE) return "";
 			try {
 				RawFile current = readStable(sourcePath);
-				if (!rawDigest.equals(current.digest()))
+				if (!rawDigest.equals(current.digest())) {
 					return "Patch notes file changed during publication and was preserved";
+				}
 				clear(sourcePath);
 				return "";
 			} catch (NoSuchFileException e) {
@@ -69,8 +70,9 @@ public final class GenerationPatchNotes {
 		Path normalized = notesFile.toAbsolutePath().normalize();
 		if (Files.isSymbolicLink(normalized)) throw new IOException("Patch notes must be a regular non-symlink file");
 		if (Files.exists(normalized, LinkOption.NOFOLLOW_LINKS)) {
-			if (!Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS))
+			if (!Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS)) {
 				throw new IOException("Patch notes must be a regular non-symlink file");
+			}
 			return;
 		}
 		Path parent = normalized.getParent();
@@ -78,16 +80,18 @@ public final class GenerationPatchNotes {
 		try {
 			Files.createFile(normalized);
 		} catch (FileAlreadyExistsException e) {
-			if (Files.isSymbolicLink(normalized) || !Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS))
+			if (Files.isSymbolicLink(normalized) || !Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS)) {
 				throw new IOException("Patch notes must be a regular non-symlink file");
+			}
 		}
 	}
 
 	public static Resolution resolve(String inlineNotes, Path notesFile) throws IOException {
 		Objects.requireNonNull(notesFile, "notesFile");
 		Path normalized = notesFile.toAbsolutePath().normalize();
-		if (inlineNotes != null)
+		if (inlineNotes != null) {
 			return new Resolution(inlineNotes.replace("\r\n", "\n").replace('\r', '\n'), Source.INLINE, "", null);
+		}
 		if (Files.isSymbolicLink(normalized)) throw new IOException("Patch notes must be a regular non-symlink file");
 		if (!Files.exists(normalized, LinkOption.NOFOLLOW_LINKS)) return new Resolution("", Source.EMPTY, "", null);
 		RawFile raw = readStable(normalized);
@@ -105,15 +109,17 @@ public final class GenerationPatchNotes {
 
 	private static RawFile readStable(Path path) throws IOException {
 		FileCache.StatSnapshot before = FileCache.statSnapshot(path);
-		if (before.symbolicLink() || !before.regularFile())
+		if (before.symbolicLink() || !before.regularFile()) {
 			throw new IOException("Patch notes must be a regular non-symlink file");
+		}
 		byte[] bytes;
 		try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
 				InputStream input = Channels.newInputStream(channel)) {
 			bytes = input.readAllBytes();
 		}
-		if (!before.fingerprint().equals(FileCache.fingerprint(path)) || bytes.length != before.size())
+		if (!before.fingerprint().equals(FileCache.fingerprint(path)) || bytes.length != before.size()) {
 			throw new IOException("Patch notes file changed while being read");
+		}
 		return new RawFile(bytes, HashUtils.sha1(bytes));
 	}
 

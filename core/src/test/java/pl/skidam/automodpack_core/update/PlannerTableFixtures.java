@@ -303,11 +303,13 @@ final class PlannerTableFixtures {
 
 	static Map<FileKey, FileState> projectedFiles(UpdatePlan plan) {
 		Map<FileKey, FileState> files = new LinkedHashMap<>();
-		for (FileEdit file : plan.files())
-			if (file.after() != null)
+		for (FileEdit file : plan.files()) {
+			if (file.after() != null) {
 				files.put(
 						new FileKey(file.root(), file.relativePath()),
 						new FileState(file.expectedHash(), file.expectedSize(), true));
+			}
+		}
 		return files;
 	}
 

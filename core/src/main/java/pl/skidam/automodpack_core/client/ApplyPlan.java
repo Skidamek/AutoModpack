@@ -69,8 +69,9 @@ final class ApplyPlan {
 		PreparedPlan {
 			originalFiles = Map.copyOf(originalFiles);
 			unownedLocalMods = Map.copyOf(unownedLocalMods);
-			if (!HashUtils.isCanonicalSha1(overlayDigest))
+			if (!HashUtils.isCanonicalSha1(overlayDigest)) {
 				throw new IllegalArgumentException("Prepared overlay digest is invalid");
+			}
 			plannedAgainst = Objects.requireNonNull(plannedAgainst, "plannedAgainst");
 		}
 	}
@@ -148,8 +149,9 @@ final class ApplyPlan {
 	Removal prepareRemoval() throws Exception {
 		ClientGenerationDiff.Result observed = ClientGenerationInventory
 				.removal(storage, storage.clientConfig().current());
-		if (observed.active() == null || observed.installed() == null)
+		if (observed.active() == null || observed.installed() == null) {
 			throw new IOException("Active modpack generation state is missing");
+		}
 		ClientGenerationDiff.Result reconciled = ClientGenerationDiff.reconcile(storage, observed);
 		UpdatePlan plan = UpdatePlanner.planRemoval(reconciled.removalInput(reconciled.plannedConfig()));
 		requireFileSlots(plan);
@@ -206,9 +208,11 @@ final class ApplyPlan {
 		for (UpdatePlan.FileEdit file : plan.files()) {
 			if (file.root() != UpdatePlan.Root.GAME_DIR) continue;
 			Path path = confinement.resolve(file.relativePath(), "Pack path");
-			if (Files.exists(path, LinkOption.NOFOLLOW_LINKS) && !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+			if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)
+					&& !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
 				throw new IOException(
 						"Pack path is taken by a directory or another non-file, move it away to sync: " + path);
+			}
 		}
 	}
 
@@ -220,16 +224,19 @@ final class ApplyPlan {
 		for (UpdatePlan.FileEdit operation : plan.files()) {
 			if (!operation.hasWork() || operation.landed() || operation.after() == null) continue;
 			Path storeFile = storage.objectFile(operation.expectedHash());
-			if (FileIntegrity.matchesNamed(storeFile, operation.expectedSize(), operation.expectedHash(), cache))
+			if (FileIntegrity.matchesNamed(storeFile, operation.expectedSize(), operation.expectedHash(), cache)) {
 				continue;
-			if (operation.root() == UpdatePlan.Root.OVERLAY)
+			}
+			if (operation.root() == UpdatePlan.Root.OVERLAY) {
 				throw new IOException("Required editable overlay object is unavailable: " + operation.expectedHash());
-			if (itemsByHash == null)
+			}
+			if (itemsByHash == null) {
 				itemsByHash = targetManifest.list.stream()
 						.collect(
 								Collectors.toMap(
 										item -> item.sha1.toLowerCase(Locale.ROOT), item -> item,
 										(first, second) -> first));
+			}
 			var item = itemsByHash.get(operation.expectedHash().toLowerCase(Locale.ROOT));
 			if (item == null) throw new IOException("Planned CAS object is unavailable: " + operation.expectedHash());
 			List<Path> candidates = new ArrayList<>(
@@ -237,19 +244,22 @@ final class ApplyPlan {
 			UpdateTransaction transaction = pending.pending();
 			if (transaction != null && transaction.plan().files() != null) {
 				String relative = LogicalPath.normalize(item.file);
-				for (UpdatePlan.FileEdit projected : transaction.plan().files())
+				for (UpdatePlan.FileEdit projected : transaction.plan().files()) {
 					if (projected != null && projected.root() == UpdatePlan.Root.PROJECTION && projected.after() != null
 							&& HashUtils.isSha1(projected.expectedHash())
-							&& relative.equals(LogicalPath.normalize(projected.relativePath())))
+							&& relative.equals(LogicalPath.normalize(projected.relativePath()))) {
 						candidates.add(storage.objectFile(projected.expectedHash()));
+					}
+				}
 			}
 			if (ClientObjectStore
 					.acquireVerified(
 							storeFile, operation.expectedHash(), operation.expectedSize(), candidates, cache,
 							ClientObjectStore.CorruptObjectPolicy.KEEP)
-					.missing())
+					.missing()) {
 				throw new IOException(
 						"Required object is absent from CAS and verified live locations: " + operation.expectedHash());
+			}
 		}
 	}
 
@@ -267,11 +277,13 @@ final class ApplyPlan {
 		for (UpdatePlan.FileEdit op : update.operations()) {
 			if (op.root() != UpdatePlan.Root.GAME_DIR || !ModpackPathPolicy.isModPath(op.relativePath())) continue;
 			if (op.operation() == UpdatePlan.OperationType.INSTALL_OBJECT
-					&& hasEarlyService(storage.objectFile(op.expectedHash()), op.expectedHash(), cache, modCache))
+					&& hasEarlyService(storage.objectFile(op.expectedHash()), op.expectedHash(), cache, modCache)) {
 				return true;
-			if (op.expectedExistingHash() != null
-					&& hasEarlyService(storage.gamePath(op.relativePath()), op.expectedExistingHash(), cache, modCache))
+			}
+			if (op.expectedExistingHash() != null && hasEarlyService(
+					storage.gamePath(op.relativePath()), op.expectedExistingHash(), cache, modCache)) {
 				return true;
+			}
 		}
 		return false;
 	}
@@ -298,10 +310,11 @@ final class ApplyPlan {
 	}
 
 	static UpdateTransaction transactionOf(Removal preparation, boolean removal, String overlayDigest) {
-		if (removal)
+		if (removal) {
 			return UpdateTransaction.createRemoval(
 					preparation.plan(), ClientPlatform.current(), preparation.expectedPriorIntent(), overlayDigest,
 					preparation.plannedAgainst());
+		}
 		return UpdateTransaction.createDeactivation(
 				preparation.plan(), ClientPlatform.current(), preparation.expectedPriorIntent(), overlayDigest,
 				preparation.plannedAgainst());

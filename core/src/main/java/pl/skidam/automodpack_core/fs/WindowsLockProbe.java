@@ -96,10 +96,11 @@ public final class WindowsLockProbe {
 			if (remainingOperations[0] <= 0 || held.size() >= MAX_HELD_PATHS) return;
 			remainingOperations[0]--;
 			if (heldAgainstRename(child)) {
-				if (depth < 1 && Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS))
+				if (depth < 1 && Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) {
 					probeChildren(root, child, depth + 1, remainingOperations, held);
-				else
+				} else {
 					held.add(child);
+				}
 			}
 		}
 	}

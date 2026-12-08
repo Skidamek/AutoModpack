@@ -98,14 +98,16 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 		if (entry.notes().isBlank()) {
 			lines.add(VersionedText.text("automodpack.history.noPatchNotes").withStyle(ChatFormatting.GRAY));
 		} else {
-			for (String line : wrapToWidth(this.font, entry.notes(), width, ROW_NOTES_LINES))
+			for (String line : wrapToWidth(this.font, entry.notes(), width, ROW_NOTES_LINES)) {
 				lines.add(VersionedText.literal(line).withStyle(ChatFormatting.WHITE));
+			}
 		}
 		JournalEntry.Summary summary = entry.summary();
 		String diff = ChangeSummary.diffLine(summary.added(), summary.changed(), summary.removed(), 0, 0);
 		lines.add(VersionedText.literal(truncateToWidth(this.font, diff, width)).withStyle(ChatFormatting.GRAY));
-		if (restore != null && !restorableSeqs.contains(entry.seq()) && !isCurrent(entry))
+		if (restore != null && !restorableSeqs.contains(entry.seq()) && !isCurrent(entry)) {
 			return new RowListWidget.Row(lines, VersionedText.text("automodpack.history.notRestorableTooltip"));
+		}
 		return new RowListWidget.Row(lines);
 	}
 
@@ -118,8 +120,10 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 		Component heading = VersionedText
 				.text("automodpack.history.detailsTitle", UiFormat.formatInstant(entry.createdAt()));
 		List<MutableComponent> notes = new ArrayList<>();
-		for (String line : wrapToWidth(this.font, entry.notes(), contentWidth() - TEXT_MARGIN * 2, DETAIL_NOTES_LINES))
+		for (String line : wrapToWidth(
+				this.font, entry.notes(), contentWidth() - TEXT_MARGIN * 2, DETAIL_NOTES_LINES)) {
 			notes.add(VersionedText.literal(line).withStyle(ChatFormatting.WHITE));
+		}
 		ChangeBrowserScreen.BrowserAction restoreAction = restorableSeqs.contains(entry.seq()) && restore != null
 				? new ChangeBrowserScreen.BrowserAction(VersionedText.text("automodpack.history.restore"), screen -> {
 					if (restoreInFlight) return;
@@ -178,9 +182,10 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 		String title = VersionedText.str(
 				modpackName.isBlank() ? "automodpack.history.title" : "automodpack.history.titleNamed", modpackName);
 		header(matrices, VersionedText.literal(title), 10, VersionedText.text("automodpack.history.description"), 25);
-		if (entries.isEmpty())
+		if (entries.isEmpty()) {
 			drawCenteredTextWithShadow(
 					matrices, this.font, VersionedText.text("automodpack.history.empty").withStyle(ChatFormatting.GRAY),
 					this.width / 2, LIST_TOP + 24, TextColors.WHITE);
+		}
 	}
 }

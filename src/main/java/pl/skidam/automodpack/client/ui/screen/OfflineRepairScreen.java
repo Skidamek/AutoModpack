@@ -70,19 +70,21 @@ public final class OfflineRepairScreen extends VersionedScreen {
 		boolean canUpdate = needsUpdate && updateAction != null;
 		List<ActionRow> actions = new ArrayList<>();
 		boolean showKeepAll = !candidates.isEmpty() && !selectedEditablePaths.isEmpty();
-		if (showKeepAll)
+		if (showKeepAll) {
 			actions.add(
 					actionRow(
 							ActionAreaLayout.RowKind.AUXILIARY,
 							optionalAction(
 									VersionedText.text("automodpack.repair.keepAllEditable"),
 									press -> keepAllEditable())));
+		}
 		List<ActionDefinition> primaryActions = new ArrayList<>();
 		primaryActions.add(primaryAction(VersionedText.text("automodpack.repair.apply"), press -> apply()));
-		if (canUpdate)
+		if (canUpdate) {
 			primaryActions.add(
 					optionalAction(
 							VersionedText.text("automodpack.repair.updateAndFinish"), press -> updateAndFinish()));
+		}
 		actions.add(actionRow(ActionAreaLayout.RowKind.AUXILIARY, primaryActions.toArray(ActionDefinition[]::new)));
 		actions.add(
 				actionRow(
@@ -300,12 +302,13 @@ public final class OfflineRepairScreen extends VersionedScreen {
 					keepUnownedMods ? "automodpack.repair.unownedKept" : "automodpack.repair.unownedArchived",
 					prepared.unownedModPaths().size());
 			List<String> unownedLines = wrapToWidth(this.font, unownedState, this.width - 28, 2);
-			for (int index = 0; index < unownedLines.size(); index++)
+			for (int index = 0; index < unownedLines.size(); index++) {
 				drawCenteredTextWithShadow(
 						matrices, this.font,
 						VersionedText.literal(unownedLines.get(index))
 								.withStyle(keepUnownedMods ? ChatFormatting.YELLOW : ChatFormatting.GRAY),
 						this.width / 2, 54 + index * 11, TextColors.WHITE);
+			}
 		} else {
 			String choices = VersionedText.str(
 					"automodpack.repair.choices", selectedEditablePaths.size(),
@@ -315,8 +318,9 @@ public final class OfflineRepairScreen extends VersionedScreen {
 							.withStyle(ChatFormatting.AQUA),
 					this.width / 2, 54, TextColors.WHITE);
 		}
-		if (isBusyVisible()) drawBusyStatus(matrices, statusBandTop());
-		else if (receipt != null) {
+		if (isBusyVisible()) {
+			drawBusyStatus(matrices, statusBandTop());
+		} else if (receipt != null) {
 			String result = VersionedText.text(
 					"automodpack.repair.receipt", receipt.repairedCasObjects(), receipt.repairedMaterializedFiles(),
 					receipt.resetEditableFiles(), receipt.archivedUnownedMods()).getString();
@@ -330,10 +334,11 @@ public final class OfflineRepairScreen extends VersionedScreen {
 					updateAction == null ? "automodpack.repair.updateNeededOffline"
 							: "automodpack.repair.updateNeeded");
 			List<String> lines = wrapToWidth(this.font, updateMessage, this.width - 28, 2);
-			for (int index = 0; index < lines.size(); index++)
+			for (int index = 0; index < lines.size(); index++) {
 				drawCenteredTextWithShadow(
 						matrices, this.font, VersionedText.literal(lines.get(index)).withStyle(ChatFormatting.YELLOW),
 						this.width / 2, statusBandTop() + index * 12, TextColors.WHITE);
+			}
 		}
 	}
 

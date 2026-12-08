@@ -54,8 +54,9 @@ public final class ServerListFile {
 
 	private static Nbt.Compound readRoot(Path file) throws IOException {
 		if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return emptyRoot();
-		if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+		if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
 			throw new IOException("servers.dat is not a regular file: " + file);
+		}
 		try (DataInputStream in = new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))) {
 			return Nbt.readNamedCompound(in);
 		}
@@ -84,8 +85,9 @@ public final class ServerListFile {
 			return created;
 		}
 		if (!(value instanceof Nbt.TagList list)
-				|| (list.elementType != Nbt.COMPOUND && !(list.elementType == Nbt.END && list.values.isEmpty())))
+				|| (list.elementType != Nbt.COMPOUND && !(list.elementType == Nbt.END && list.values.isEmpty()))) {
 			throw new IOException("servers.dat does not contain a compound list named servers");
+		}
 		if (list.elementType == Nbt.END) {
 			Nbt.TagList created = new Nbt.TagList(Nbt.COMPOUND, new ArrayList<>());
 			root.put("servers", created);

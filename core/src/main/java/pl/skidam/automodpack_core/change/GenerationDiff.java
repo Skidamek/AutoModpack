@@ -38,11 +38,17 @@ public record GenerationDiff(
 			GroupManifest.GroupFile oldFile = before.get(key);
 			GroupManifest.GroupFile newFile = after.get(key);
 			FileClassification classification;
-			if (oldFile == null) classification = FileClassification.ADDED;
-			else if (newFile == null) classification = FileClassification.REMOVED;
-			else if (!sameBytes(oldFile, newFile)) classification = FileClassification.MODIFIED;
-			else if (!oldFile.equals(newFile)) classification = FileClassification.METADATA_ONLY;
-			else continue;
+			if (oldFile == null) {
+				classification = FileClassification.ADDED;
+			} else if (newFile == null) {
+				classification = FileClassification.REMOVED;
+			} else if (!sameBytes(oldFile, newFile)) {
+				classification = FileClassification.MODIFIED;
+			} else if (!oldFile.equals(newFile)) {
+				classification = FileClassification.METADATA_ONLY;
+			} else {
+				continue;
+			}
 			changes.add(new FileChange(key.groupId(), key.logicalPath(), classification, oldFile, newFile));
 		}
 		return new GenerationDiff(
@@ -84,9 +90,10 @@ public record GenerationDiff(
 		appendMetadataChanges(changes, "pack metadata", packMetadata);
 		appendMetadataChanges(changes, "category", categoryMetadata);
 		appendMetadataChanges(changes, "group", groupMetadata);
-		for (FileChange change : files)
+		for (FileChange change : files) {
 			changes.add(
 					change.classification().action() + " file '" + change.groupId() + "/" + change.logicalPath() + "'");
+		}
 		return changes.isEmpty() ? List.of("No catalogue changes.") : List.copyOf(changes);
 	}
 
@@ -150,8 +157,9 @@ public record GenerationDiff(
 			groupId = Objects.requireNonNull(groupId);
 			logicalPath = Objects.requireNonNull(logicalPath);
 			classification = Objects.requireNonNull(classification);
-			if (!classification.validEndpoints(before, after))
+			if (!classification.validEndpoints(before, after)) {
 				throw new IllegalArgumentException(classification.endpointError());
+			}
 		}
 	}
 
@@ -175,8 +183,9 @@ public record GenerationDiff(
 		List<String> modified = new ArrayList<>();
 		if (!Objects.equals(parent.modpackId(), child.modpackId())) modified.add("modpackId");
 		if (!Objects.equals(parent.modpackName(), child.modpackName())) modified.add("modpackName");
-		if (!Objects.equals(parent.automodpackVersion(), child.automodpackVersion()))
+		if (!Objects.equals(parent.automodpackVersion(), child.automodpackVersion())) {
 			modified.add("automodpackVersion");
+		}
 		if (!Objects.equals(parent.loader(), child.loader())) modified.add("loader");
 		if (!Objects.equals(parent.loaderVersion(), child.loaderVersion())) modified.add("loaderVersion");
 		if (!Objects.equals(parent.mcVersion(), child.mcVersion())) modified.add("mcVersion");
@@ -204,9 +213,13 @@ public record GenerationDiff(
 		TreeSet<String> keys = new TreeSet<>(before.keySet());
 		keys.addAll(after.keySet());
 		for (String key : keys) {
-			if (!before.containsKey(key)) added.add(key);
-			else if (!after.containsKey(key)) removed.add(key);
-			else if (!equal.test(before.get(key), after.get(key))) modified.add(key);
+			if (!before.containsKey(key)) {
+				added.add(key);
+			} else if (!after.containsKey(key)) {
+				removed.add(key);
+			} else if (!equal.test(before.get(key), after.get(key))) {
+				modified.add(key);
+			}
 		}
 		return new MetadataSummary(added, modified, removed);
 	}
@@ -217,10 +230,13 @@ public record GenerationDiff(
 
 	private static Map<FileKey, GroupManifest.GroupFile> files(GroupManifest manifest) {
 		TreeMap<FileKey, GroupManifest.GroupFile> result = new TreeMap<>();
-		if (manifest != null)
-			for (var group : manifest.groups().entrySet())
-				for (var file : group.getValue().files().entrySet())
+		if (manifest != null) {
+			for (var group : manifest.groups().entrySet()) {
+				for (var file : group.getValue().files().entrySet()) {
 					result.put(new FileKey(group.getKey(), file.getKey()), file.getValue());
+				}
+			}
+		}
 		return result;
 	}
 

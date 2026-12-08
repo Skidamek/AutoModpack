@@ -56,8 +56,9 @@ public final class GroupManifestValidator {
 				}
 				String name = validateCategoryDisplayName(catId, category.name, seenCategoryLabels, errors);
 				String description = value(category.description);
-				if (CONTROL_CHARACTER.matcher(description).find())
+				if (CONTROL_CHARACTER.matcher(description).find()) {
 					errors.add("Category '" + catId + "' description contains control characters");
+				}
 				if (category.pick == null) {
 					errors.add("Category '" + catId + "' is missing its pick mode");
 					continue;
@@ -86,11 +87,13 @@ public final class GroupManifestValidator {
 					continue;
 				}
 				String name = value(group.name);
-				if (CONTROL_CHARACTER.matcher(name).find())
+				if (CONTROL_CHARACTER.matcher(name).find()) {
 					errors.add("Group '" + id + "' name contains control characters");
+				}
 				String description = value(group.description);
-				if (CONTROL_CHARACTER.matcher(description).find())
+				if (CONTROL_CHARACTER.matcher(description).find()) {
 					errors.add("Group '" + id + "' description contains control characters");
+				}
 
 				String category = value(group.category);
 				if (!category.isEmpty()) {
@@ -98,10 +101,11 @@ public final class GroupManifestValidator {
 						errors.add("Group '" + id + "' references unknown category '" + category + "'");
 					} else {
 						populatedCategories.add(category);
-						if (categories.get(category).pick().isExclusive() && !group.selection.choosable())
+						if (categories.get(category).pick().isExclusive() && !group.selection.choosable()) {
 							errors.add(
 									"Group '" + id + "' cannot use selection " + group.selection
 											+ " in exclusive category '" + category + "'");
+						}
 					}
 				}
 
@@ -126,13 +130,17 @@ public final class GroupManifestValidator {
 				fields.modpackId, value(fields.modpackName), value(fields.automodpackVersion), value(fields.loader),
 				value(fields.loaderVersion), value(fields.mcVersion), categories, groups);
 		PairMemo pairs = new PairMemo(manifest);
-		if (publishing)
-			for (var group : manifest.groups().entrySet())
-				for (String path : group.getValue().files().keySet())
-					if (ModpackPathPolicy.isPlayerRuntimePath(path))
+		if (publishing) {
+			for (var group : manifest.groups().entrySet()) {
+				for (String path : group.getValue().files().keySet()) {
+					if (ModpackPathPolicy.isPlayerRuntimePath(path)) {
 						errors.add(
 								"Group '" + group.getKey() + "' file '" + path
 										+ "' is in a folder the game keeps for the player");
+					}
+				}
+			}
+		}
 		validatePlatformPaths(manifest, publishing, errors, pairs);
 		validateDefaultAndIndividualSelections(manifest, errors);
 		validateOverlaps(manifest, errors, pairs);
@@ -164,10 +172,12 @@ public final class GroupManifestValidator {
 			} catch (RuntimeException e) {
 				errors.add("Group '" + groupId + "' file '" + path + "' has invalid size");
 			}
-			if (!ModpackPathPolicy.isValidCanonicalPublishedPath(path))
+			if (!ModpackPathPolicy.isValidCanonicalPublishedPath(path)) {
 				errors.add("Group '" + groupId + "' file '" + path + "' has an invalid path");
-			if (!HashUtils.isSha1(file.sha1))
+			}
+			if (!HashUtils.isSha1(file.sha1)) {
 				errors.add("Group '" + groupId + "' file '" + path + "' has invalid SHA-1");
+			}
 			files.put(
 					path, new GroupManifest.GroupFile(
 							size, file.editable, value(file.sha1).toLowerCase(Locale.ROOT), file.murmur));
@@ -205,13 +215,14 @@ public final class GroupManifestValidator {
 					if (ClientPlatform.WINDOWS.equals(platform)) validateWindowsPath(groupId, path, errors);
 					aliases.computeIfAbsent(platformPathKey(path, platform, publishing), ignored -> new ArrayList<>())
 							.add(new PathOwner(groupId, path));
-					if (ModpackPathPolicy.isActiveCanonicalMod(path))
+					if (ModpackPathPolicy.isActiveCanonicalMod(path)) {
 						modBasenameAliases
 								.computeIfAbsent(
 										platformPathKey(
 												path.substring(path.lastIndexOf('/') + 1), platform, publishing),
 										ignored -> new ArrayList<>())
 								.add(new PathOwner(groupId, path));
+					}
 				}
 			}
 			validateAliasOwners(platform, aliases, false, errors, pairs);
@@ -230,19 +241,23 @@ public final class GroupManifestValidator {
 			Map<String, List<PathOwner>> aliases,
 			List<String> errors,
 			PairMemo pairs) {
-		for (var entry : aliases.entrySet())
-			for (PathOwner descendant : entry.getValue()) for (String ancestorKey : ancestorKeys(entry.getKey())) {
-				List<PathOwner> ancestors = aliases.get(ancestorKey);
-				if (ancestors == null) continue;
-				for (PathOwner ancestor : ancestors) reportAncestor(platform, pairs, ancestor, descendant, errors);
+		for (var entry : aliases.entrySet()) {
+			for (PathOwner descendant : entry.getValue()) {
+				for (String ancestorKey : ancestorKeys(entry.getKey())) {
+					List<PathOwner> ancestors = aliases.get(ancestorKey);
+					if (ancestors == null) continue;
+					for (PathOwner ancestor : ancestors) reportAncestor(platform, pairs, ancestor, descendant, errors);
+				}
 			}
+		}
 	}
 
 	/** The strict prefixes of {@code key} that end at a '/' boundary, shortest first: exactly the keys an ancestor-of relation can name. */
 	private static List<String> ancestorKeys(String key) {
 		List<String> ancestors = new ArrayList<>();
-		for (int cut = key.indexOf('/'); cut >= 0; cut = key.indexOf('/', cut + 1))
+		for (int cut = key.indexOf('/'); cut >= 0; cut = key.indexOf('/', cut + 1)) {
 			ancestors.add(key.substring(0, cut));
+		}
 		return ancestors;
 	}
 
@@ -253,8 +268,9 @@ public final class GroupManifestValidator {
 			PathOwner descendant,
 			List<String> errors) {
 		if (!ancestor.groupId().equals(descendant.groupId())
-				&& !pairs.coSelectable(ancestor.groupId(), descendant.groupId()))
+				&& !pairs.coSelectable(ancestor.groupId(), descendant.groupId())) {
 			return;
+		}
 		String ownerDescription = ancestor.groupId().equals(descendant.groupId()) ? "group '" + ancestor.groupId() + "'"
 				: "co-selectable groups '" + ancestor.groupId() + "' and '" + descendant.groupId() + "'";
 		errors.add(
@@ -272,14 +288,17 @@ public final class GroupManifestValidator {
 		String suffix = modBasenames ? " share a basename in the live mods directory"
 				: " differ only in letter case or Unicode form, so case-insensitive filesystems would make them one file";
 		for (List<PathOwner> owners : aliases.values()) {
-			for (int i = 0; i < owners.size(); i++) for (int j = i + 1; j < owners.size(); j++) {
-				PathOwner first = owners.get(i);
-				PathOwner second = owners.get(j);
-				if (first.path().equals(second.path())) continue;
-				if (first.groupId().equals(second.groupId()) || pairs.coSelectable(first.groupId(), second.groupId())) {
-					errors.add(
-							platform.id() + ": " + prefix + " '" + first.path() + "' (group '" + first.groupId()
-									+ "') and '" + second.path() + "' (group '" + second.groupId() + "')" + suffix);
+			for (int i = 0; i < owners.size(); i++) {
+				for (int j = i + 1; j < owners.size(); j++) {
+					PathOwner first = owners.get(i);
+					PathOwner second = owners.get(j);
+					if (first.path().equals(second.path())) continue;
+					if (first.groupId().equals(second.groupId())
+							|| pairs.coSelectable(first.groupId(), second.groupId())) {
+						errors.add(
+								platform.id() + ": " + prefix + " '" + first.path() + "' (group '" + first.groupId()
+										+ "') and '" + second.path() + "' (group '" + second.groupId() + "')" + suffix);
+					}
 				}
 			}
 		}
@@ -295,10 +314,12 @@ public final class GroupManifestValidator {
 		for (String component : path.split("/")) {
 			String trimmed = component.stripTrailing();
 			if (trimmed.isEmpty() || !trimmed.equals(component) || component.endsWith(".")
-					|| ILLEGAL_WINDOWS_COMPONENT.matcher(component).matches())
+					|| ILLEGAL_WINDOWS_COMPONENT.matcher(component).matches()) {
 				errors.add("windows: group '" + groupId + "' has illegal path component in '" + path + "'");
-			if (OsPaths.isReservedWindowsDeviceName(trimmed))
+			}
+			if (OsPaths.isReservedWindowsDeviceName(trimmed)) {
 				errors.add("windows: group '" + groupId + "' uses reserved device name in '" + path + "'");
+			}
 		}
 	}
 
@@ -311,14 +332,17 @@ public final class GroupManifestValidator {
 			String id = entry.getKey();
 			GroupManifest.Group group = entry.getValue();
 			if (group.requires().contains(id)) errors.add("Group '" + id + "' cannot require itself");
-			for (String dependency : group.requires())
-				if (!groups.containsKey(dependency))
+			for (String dependency : group.requires()) {
+				if (!groups.containsKey(dependency)) {
 					errors.add("Group '" + id + "' requires missing group '" + dependency + "'");
+				}
+			}
 			for (String conflict : group.conflicts()) {
-				if (conflict.equals(id)) errors.add("Group '" + id + "' cannot conflict with itself");
-				else
-					if (!groups.containsKey(conflict))
-						errors.add("Group '" + id + "' conflicts with missing group '" + conflict + "'");
+				if (conflict.equals(id)) {
+					errors.add("Group '" + id + "' cannot conflict with itself");
+				} else if (!groups.containsKey(conflict)) {
+					errors.add("Group '" + id + "' conflicts with missing group '" + conflict + "'");
+				}
 			}
 			detectCycle(id, groups, visited, active, errors);
 		}
@@ -337,8 +361,9 @@ public final class GroupManifestValidator {
 		if (!visited.add(id)) return;
 		active.add(id);
 		GroupManifest.Group group = groups.get(id);
-		if (group != null)
+		if (group != null) {
 			for (String dependency : group.requires()) detectCycle(dependency, groups, visited, active, errors);
+		}
 		active.remove(id);
 	}
 
@@ -357,8 +382,10 @@ public final class GroupManifestValidator {
 				ResolvedSelection resolution = update.resolution();
 				boolean selectable = update.ok() && resolution != null
 						&& resolution.selectedGroups().contains(entry.getKey());
-				if (!selectable && (resolution == null || !isOptionalUnavailable(manifest, entry.getKey(), resolution)))
+				if (!selectable
+						&& (resolution == null || !isOptionalUnavailable(manifest, entry.getKey(), resolution))) {
 					errors.add(platform.id() + ": Group '" + entry.getKey() + "' cannot be selected on this platform");
+				}
 			}
 		}
 		if (!errors.isEmpty()) throw new GroupValidationException(errors.stream().distinct().sorted().toList());
@@ -375,28 +402,33 @@ public final class GroupManifestValidator {
 	private static void validateOverlaps(GroupManifest manifest, List<String> errors, PairMemo pairs) {
 		Map<String, Long> sizesByHash = new LinkedHashMap<>();
 		Map<String, List<Map.Entry<String, GroupManifest.GroupFile>>> byPath = new LinkedHashMap<>();
-		for (var groupEntry : manifest.groups().entrySet())
+		for (var groupEntry : manifest.groups().entrySet()) {
 			for (var fileEntry : groupEntry.getValue().files().entrySet()) {
 				GroupManifest.GroupFile file = fileEntry.getValue();
 				Long previous = sizesByHash.putIfAbsent(file.sha1(), file.size());
-				if (previous != null && previous.longValue() != file.size())
+				if (previous != null && previous.longValue() != file.size()) {
 					errors.add(
 							"SHA-1 '" + file.sha1() + "' has inconsistent advertised sizes: " + previous + " and "
 									+ file.size());
+				}
 				byPath.computeIfAbsent(fileEntry.getKey(), ignored -> new ArrayList<>())
 						.add(Map.entry(groupEntry.getKey(), file));
 			}
+		}
 
 		for (var pathEntry : byPath.entrySet()) {
 			List<Map.Entry<String, GroupManifest.GroupFile>> owners = pathEntry.getValue();
-			for (int i = 0; i < owners.size(); i++) for (int j = i + 1; j < owners.size(); j++) {
-				var first = owners.get(i);
-				var second = owners.get(j);
-				if (first.getValue().sameEffectiveState(second.getValue())) continue;
-				if (pairs.coSelectable(first.getKey(), second.getKey()))
-					errors.add(
-							"Path '" + pathEntry.getKey() + "' differs between co-selectable groups '" + first.getKey()
-									+ "' and '" + second.getKey() + "'");
+			for (int i = 0; i < owners.size(); i++) {
+				for (int j = i + 1; j < owners.size(); j++) {
+					var first = owners.get(i);
+					var second = owners.get(j);
+					if (first.getValue().sameEffectiveState(second.getValue())) continue;
+					if (pairs.coSelectable(first.getKey(), second.getKey())) {
+						errors.add(
+								"Path '" + pathEntry.getKey() + "' differs between co-selectable groups '"
+										+ first.getKey() + "' and '" + second.getKey() + "'");
+					}
+				}
 			}
 		}
 	}
@@ -439,8 +471,9 @@ public final class GroupManifestValidator {
 							ResolvedSelection selection = GroupSelectionResolver
 									.resolve(manifest, activation, platform);
 							if (selection.selectedGroups().contains(first)
-									&& selection.selectedGroups().contains(second))
+									&& selection.selectedGroups().contains(second)) {
 								return true;
+							}
 						} catch (SelectionResolutionException ignored) {
 						}
 					}
@@ -532,19 +565,23 @@ public final class GroupManifestValidator {
 			Map<String, String> seenLabels,
 			List<String> errors) {
 		String name = value(rawName);
-		if (CONTROL_CHARACTER.matcher(name).find())
+		if (CONTROL_CHARACTER.matcher(name).find()) {
 			errors.add("Category '" + catId + "' name contains control characters");
+		}
 		if (!name.isEmpty()) {
-			if (!name.equals(name.strip()))
+			if (!name.equals(name.strip())) {
 				errors.add("Category '" + catId + "' name has leading or trailing whitespace");
+			}
 			if (name.strip().isEmpty()) errors.add("Category '" + catId + "' name is blank");
-			if (name.length() > CATEGORY_NAME_MAX)
+			if (name.length() > CATEGORY_NAME_MAX) {
 				errors.add("Category '" + catId + "' name is longer than " + CATEGORY_NAME_MAX + " characters");
+			}
 		}
 		String effectiveLabel = name.isEmpty() ? catId : name;
 		String first = seenLabels.putIfAbsent(effectiveLabel.toLowerCase(Locale.ROOT), catId);
-		if (first != null)
+		if (first != null) {
 			errors.add("Category '" + catId + "' label '" + effectiveLabel + "' duplicates category '" + first + "'");
+		}
 		return name;
 	}
 

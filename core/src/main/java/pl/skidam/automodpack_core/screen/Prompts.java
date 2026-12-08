@@ -84,8 +84,9 @@ public final class Prompts {
 		List<Action> footer = new ArrayList<>();
 		footer.add(Action.answer(Text.of("automodpack.back"), Role.SECONDARY, CANCEL));
 		footer.add(Action.answer(Text.of("automodpack.offer.joinWithout"), Role.OPTIONAL, JOIN_WITHOUT));
-		if (canUpdate)
+		if (canUpdate) {
 			footer.add(Action.answer(Text.of("automodpack.versionOffer.updateButton"), Role.PRIMARY, UPDATE));
+		}
 		return base(Kind.OFFER, Text.of("automodpack.versionOffer.title"), Tone.NORMAL).body(body)
 				.rows(List.of(ActionRow.footer(footer.toArray(Action[]::new))))
 				.holdsLogin(true)
@@ -363,21 +364,24 @@ public final class Prompts {
 									Tone.MUTED));
 				}
 			}
-			if (preserved > 0)
+			if (preserved > 0) {
 				body.add(Paragraph.block(Text.of("automodpack.restart.preservedFiles", preserved), Tone.MUTED));
+			}
 			String notes = changelogs.latestPatchNotes();
 			if (!notes.isBlank()) {
 				body.add(Paragraph.block(Text.of("automodpack.patchNotes.latest"), Tone.WARNING));
 				body.add(Paragraph.line(new Prompt.Literal(notes), Tone.NORMAL));
 			}
 			boolean hasChangelogs = added > 0 || modified > 0 || removed > 0 || !notes.isBlank();
-			if (hasChangelogs)
+			if (hasChangelogs) {
 				auxiliary.add(Action.answer(Text.of("automodpack.changelog.view"), Role.OPTIONAL, CHANGELOG));
-			if (preserved > 0)
+			}
+			if (preserved > 0) {
 				auxiliary.add(
 						Action.answer(
 								Text.of("automodpack.management.preservedFilesCount", preserved), Role.OPTIONAL,
 								TIMELINE));
+			}
 		}
 		List<ActionRow> rows = new ArrayList<>();
 		if (!auxiliary.isEmpty()) rows.add(ActionRow.auxiliary(auxiliary.toArray(Action[]::new)));

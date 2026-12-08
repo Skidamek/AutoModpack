@@ -65,8 +65,9 @@ class ActionAreaLayoutTest {
 
 	private static ActionAreaLayout.Row row(ActionAreaLayout.RowKind kind, int count) {
 		List<ActionAreaLayout.Action> actions = new ArrayList<>(count);
-		for (int i = 0; i < count; i++)
+		for (int i = 0; i < count; i++) {
 			actions.add(new ActionAreaLayout.Action("a" + i, ActionAreaLayout.Role.SECONDARY));
+		}
 		return new ActionAreaLayout.Row(kind, actions);
 	}
 }

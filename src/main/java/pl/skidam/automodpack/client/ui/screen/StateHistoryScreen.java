@@ -133,8 +133,9 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		StateHistory.SnapshotView selected = selectedView();
 		for (int index = 0; index < rows.size(); index++) {
 			listRows.add(entryRow(rows.get(index)));
-			if (selected != null && rows.get(index).view().snapshot().seq() == selected.snapshot().seq())
+			if (selected != null && rows.get(index).view().snapshot().seq() == selected.snapshot().seq()) {
 				selectedIndex = index;
+			}
 		}
 		buildList(ROW_HEIGHT, TIMELINE_TOP, detailsTop - 6, listRows, this::select, selectedIndex);
 		this.timelineButtons = rail(rail);
@@ -264,10 +265,11 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 				case NONE -> VersionedText.text("automodpack.stateHistory.event.LIVE", pack);
 			};
 		}
-		if (row.returnedTo() != null && returnsToEarlierState(entry.kind()))
+		if (row.returnedTo() != null && returnsToEarlierState(entry.kind())) {
 			return VersionedText.text(
 					"automodpack.stateHistory.event.backTo", pack,
 					UiFormat.formatInstant(row.returnedTo().snapshot().createdAt()));
+		}
 		return VersionedText.text("automodpack.stateHistory.event." + entry.kind().name(), pack);
 	}
 
@@ -301,8 +303,9 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 						String breakdown = breakdown(diffs);
 						if (!breakdown.isEmpty()) summary += " (" + breakdown + ")";
 					}
-		if (row.copies() > 1)
+		if (row.copies() > 1) {
 			summary += " · " + UiFormat.plural(row.copies(), "automodpack.stateHistory.copies").getString();
+		}
 		return date + " · " + summary;
 	}
 
@@ -313,10 +316,11 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 			case CURRENT -> {
 				MutableComponent badge = VersionedText.text("automodpack.stateHistory.badgeCurrent")
 						.withStyle(ChatFormatting.GREEN);
-				if (view.syncOff())
+				if (view.syncOff()) {
 					badge.append(
 							VersionedText.literal(" · " + VersionedText.str("automodpack.stateHistory.badgeSyncOff"))
 									.withStyle(ChatFormatting.YELLOW));
+				}
 				yield new RestorabilityPresentation(
 						badge, ListChrome.ACCENT_ACTIVE, VersionedText.text("automodpack.stateHistory.restoreCurrent"));
 			}
@@ -508,8 +512,11 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 					VersionedText.text("automodpack.stateHistory.filesDescription"), data.referenced(), Map.of(), null,
 					List.of(), 0, "").withAllFiles(data.allFiles()).withBroughtBack(broughtBack);
 			ChangeBrowserScreen.BrowserFileAction save = saveFileAction(browser, seq, filesByPath);
-			if (!gameDirFiles.isEmpty()) browser.withFileActions(restoreFileAction(seq, data.gates()), save);
-			else if (!view.tree().files().isEmpty()) browser.withFileActions(null, save);
+			if (!gameDirFiles.isEmpty()) {
+				browser.withFileActions(restoreFileAction(seq, data.gates()), save);
+			} else if (!view.tree().files().isEmpty()) {
+				browser.withFileActions(null, save);
+			}
 			ScreenImpl.setScreen(browser);
 		}, this::fail);
 	}
@@ -596,7 +603,9 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 
 	private StateHistory.SnapshotView selectedView() {
 		if (selectedSeq == null || views == null) return null;
-		for (StateHistory.SnapshotView view : views) if (view.snapshot().seq() == selectedSeq) return view;
+		for (StateHistory.SnapshotView view : views) {
+			if (view.snapshot().seq() == selectedSeq) return view;
+		}
 		return null;
 	}
 
@@ -647,11 +656,12 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 				matrices, this.font,
 				VersionedText.literal(truncateToWidth(this.font, barText, maxBarText)).withStyle(barColor), left + 8,
 				STORAGE_BAR_TOP + (STORAGE_BAR_HEIGHT - this.font.lineHeight) / 2, TextColors.WHITE);
-		if (!loading && views != null && views.isEmpty())
+		if (!loading && views != null && views.isEmpty()) {
 			drawCenteredTextWithShadow(
 					matrices, this.font,
 					VersionedText.text("automodpack.stateHistory.empty").withStyle(ChatFormatting.GRAY), this.width / 2,
 					TIMELINE_TOP + 24, TextColors.WHITE);
+		}
 		drawDetailsBand(matrices, left, width);
 		if (resultKey != null) {
 			MutableComponent line = VersionedText.text(resultKey).withStyle(ChatFormatting.GREEN);

@@ -90,8 +90,9 @@ public final class Journal {
 	public synchronized JournalEntry append(JournalEntry entry) throws IOException {
 		Objects.requireNonNull(entry, "entry");
 		long expected = entries.isEmpty() ? 1 : entries.get(entries.size() - 1).seq() + 1;
-		if (entry.seq() != expected)
+		if (entry.seq() != expected) {
 			throw new IOException("Journal entry " + entry.seq() + " does not follow " + (expected - 1));
+		}
 		// The publication order is journal first, projection second: the appended entry must reach stable storage
 		// before the projection that names it is forced, or a power cut rolls the published head back one generation.
 		// AppendLog repairs a torn tail under its append lock first, so a new entry never fuses onto a crashed one.
@@ -135,10 +136,11 @@ public final class Journal {
 		}
 		ContentTree tree = builder.build();
 		String token = tree.token();
-		if (!token.equals(target.contentToken()))
+		if (!token.equals(target.contentToken())) {
 			throw new UnusableContentException(
 					"Journal replay at " + seq + " produced token " + token + " but the entry recorded "
 							+ target.contentToken());
+		}
 		return tree;
 	}
 }

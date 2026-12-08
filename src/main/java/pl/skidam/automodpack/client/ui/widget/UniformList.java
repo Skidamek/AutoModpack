@@ -393,9 +393,13 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 		private void drawEntryChrome(VersionedMatrices matrices, int x, int y, int width, boolean hovered) {
 			if (!owner.rowChrome() || !owner.interactiveRows()) return;
 			int height = owner.rowHeight();
-			if (owner.cardRows()) ListChrome.drawRow(matrices, x, y + 1, width, height - 2, isSelected(), hovered, true);
-			else if (isSelected()) ListChrome.drawSelection(matrices, x, y, width, height, owner.isFocused());
-			else if (hovered) ListChrome.drawHover(matrices, x, y, width, height);
+			if (owner.cardRows()) {
+				ListChrome.drawRow(matrices, x, y + 1, width, height - 2, isSelected(), hovered, true);
+			} else if (isSelected()) {
+				ListChrome.drawSelection(matrices, x, y, width, height, owner.isFocused());
+			} else if (hovered) {
+				ListChrome.drawHover(matrices, x, y, width, height);
+			}
 		}
 
 		/** Draws the row's content inside its raw rectangle [x, y, x + width, y + rowHeight]; absolute gui pixels. */

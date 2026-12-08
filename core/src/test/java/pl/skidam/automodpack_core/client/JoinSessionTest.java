@@ -72,8 +72,9 @@ class JoinSessionTest {
 	@BeforeEach
 	void setUp() throws Exception {
 		previousEnvironment = TestEnvironment.swap("fabric", "1.20.1", "test", "0.16.0");
-		if (LoaderServices.modpackLoaderOrNull() == null)
+		if (LoaderServices.modpackLoaderOrNull() == null) {
 			LoaderServices.installModpackLoader(TestEnvironment.noopLoader());
+		}
 		client = ClientScenario.open(temporaryDirectory.resolve("world"));
 		storage = client.storage;
 		fetcher = new ScriptedFetch();

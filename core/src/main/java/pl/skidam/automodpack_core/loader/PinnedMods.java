@@ -44,7 +44,9 @@ public final class PinnedMods {
 		if (pinned == null || pinned.isEmpty() || jarIds == null || jarIds.isEmpty()) return false;
 		Set<String> pins = ids(pinned);
 		if (pins.isEmpty()) return false;
-		for (String id : ids(jarIds)) if (pins.contains(id)) return true;
+		for (String id : ids(jarIds)) {
+			if (pins.contains(id)) return true;
+		}
 		return false;
 	}
 

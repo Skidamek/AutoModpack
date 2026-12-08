@@ -104,28 +104,38 @@ final class Nbt {
 	}
 
 	private static void writePayload(DataOutput out, Object value) throws IOException {
-		if (value instanceof Byte v) out.writeByte(v);
-		else if (value instanceof Short v) out.writeShort(v);
-		else if (value instanceof Integer v) out.writeInt(v);
-		else if (value instanceof Long v) out.writeLong(v);
-		else if (value instanceof Float v) out.writeFloat(v);
-		else if (value instanceof Double v) out.writeDouble(v);
-		else if (value instanceof byte[] v) {
+		if (value instanceof Byte v) {
+			out.writeByte(v);
+		} else if (value instanceof Short v) {
+			out.writeShort(v);
+		} else if (value instanceof Integer v) {
+			out.writeInt(v);
+		} else if (value instanceof Long v) {
+			out.writeLong(v);
+		} else if (value instanceof Float v) {
+			out.writeFloat(v);
+		} else if (value instanceof Double v) {
+			out.writeDouble(v);
+		} else if (value instanceof byte[] v) {
 			out.writeInt(v.length);
 			out.write(v);
-		} else if (value instanceof String v) out.writeUTF(v);
-		else if (value instanceof TagList v) {
+		} else if (value instanceof String v) {
+			out.writeUTF(v);
+		} else if (value instanceof TagList v) {
 			out.writeByte(v.elementType);
 			out.writeInt(v.values.size());
 			for (Object element : v.values) writePayload(out, element);
-		} else if (value instanceof Compound v) writeCompound(out, v);
-		else if (value instanceof int[] v) {
+		} else if (value instanceof Compound v) {
+			writeCompound(out, v);
+		} else if (value instanceof int[] v) {
 			out.writeInt(v.length);
 			for (int element : v) out.writeInt(element);
 		} else if (value instanceof long[] v) {
 			out.writeInt(v.length);
 			for (long element : v) out.writeLong(element);
-		} else throw new IOException("Unsupported NBT value " + value.getClass().getName());
+		} else {
+			throw new IOException("Unsupported NBT value " + value.getClass().getName());
+		}
 	}
 
 	private static byte typeOf(Object value) throws IOException {

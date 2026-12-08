@@ -267,9 +267,10 @@ final class InstalledModpackController {
 				HistoryViewRequest request = new HistoryViewRequest(
 						view.journal(), view.currentSeq(), modpackName, closed, view.restorableSeqs(), restore);
 				if (parent == null) ScreenManager.history(request);
-				else
+				else {
 					Minecraft.getInstance()
 							.execute(() -> ScreenImpl.setScreen(new ContentHistoryScreen(parent, request)));
+				}
 			} catch (Exception e) {
 				Minecraft.getInstance().execute(closed);
 				ScreenManager.failure(
@@ -349,8 +350,9 @@ final class InstalledModpackController {
 						restored.result().changes().changes().size(), restored.result().restartDemand());
 				releaseOnClient(() -> {
 					released.run();
-					if (restored.result().restartDemand() != RestartDemand.NONE)
+					if (restored.result().restartDemand() != RestartDemand.NONE) {
 						ScreenManager.restart(UpdateType.UPDATE, restored.changelogs());
+					}
 				});
 			} catch (UpdateDeferredException e) {
 				UpdateRecovery.handoffToHelper(e);

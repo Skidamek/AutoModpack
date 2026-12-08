@@ -203,8 +203,9 @@ final class LanePool {
 		if (lane < lanes.size() && lanes.get(lane).hasRoom(debit)) return lanes.get(lane);
 		if (lane >= lanes.size() && lanes.size() + openingConnections < LANES && trustRejection == null
 				&& cooldownRemainingNanos(cooldownArmed, laneOpenCooldownUntilNanos, System.nanoTime()) <= 0
-				&& allLanesCarryOneTile())
+				&& allLanesCarryOneTile()) {
 			return null;
+		}
 		for (int i = 0; i < lanes.size(); i++) {
 			Connection connection = lanes.get(i);
 			if (connection.hasRoom(debit)) return connection;

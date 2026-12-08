@@ -73,10 +73,11 @@ public final class WaitingMusicPlayer {
 			}
 			this.listen = listen;
 			refreshFailed = listen instanceof WaitingMusicListen.NotYetStored;
-			if (listen instanceof WaitingMusicListen.Refreshed refreshed)
+			if (listen instanceof WaitingMusicListen.Refreshed refreshed) {
 				WaitingMusic.start(refreshed.transport(), opened, refreshed.sha1());
-			else
+			} else {
 				WaitingMusic.bundled(opened, ((WaitingMusicListen.NotYetStored) listen).sha1());
+			}
 			AudioManager.playMusic();
 		} catch (Throwable failure) {
 			LOGGER.warn("Could not start waiting music; the screen keeps its state", failure);

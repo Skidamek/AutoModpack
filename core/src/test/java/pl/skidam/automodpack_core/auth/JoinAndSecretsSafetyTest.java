@@ -49,8 +49,9 @@ class JoinAndSecretsSafetyTest {
 		previousEnvironment = TestEnvironment.swap("fabric", "1.20.1", "test", "0.16.0");
 		previousConfig = ServerConfigStore.installed();
 		ServerConfigStore.install(new ServerConfigJsons.ServerConfigFieldsV3());
-		if (LoaderServices.modpackLoaderOrNull() == null)
+		if (LoaderServices.modpackLoaderOrNull() == null) {
 			LoaderServices.installModpackLoader(TestEnvironment.noopLoader());
+		}
 	}
 
 	@AfterEach

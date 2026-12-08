@@ -378,11 +378,12 @@ class DownloadClientTest {
 					.createAsync(peer.pinnedConnectionInfo(), null, ignored -> CompletableFuture.completedFuture(false))
 					.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
 				List<CompletableFuture<Path>> downloads = new ArrayList<>();
-				for (int i = 0; i < pool.requests(); i++)
+				for (int i = 0; i < pool.requests(); i++) {
 					downloads.add(
 							client.downloadSmallObject(
 									"hash".getBytes(StandardCharsets.UTF_8), directory.resolve("download-" + i), -1L,
 									null));
+				}
 				peer.awaitRequests(pool.admitted());
 				assertEquals(
 						pool.lanes(), peer.connections.get(),
@@ -421,11 +422,12 @@ class DownloadClientTest {
 						.createAsync(
 								peer.pinnedConnectionInfo(), null, ignored -> CompletableFuture.completedFuture(false))
 						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS)) {
-					for (int i = 0; i < documents; i++)
+					for (int i = 0; i < documents; i++) {
 						downloads.add(
 								client.downloadDocument(
 										keys.get(i).getBytes(StandardCharsets.UTF_8),
 										directory.resolve("document-" + i), null, (IntConsumer) null));
+					}
 					peer.awaitAccepted(DownloadClient.LANES);
 					peer.awaitRequests(requestsPerLane);
 					assertEquals(
@@ -433,16 +435,18 @@ class DownloadClientTest {
 							"one lane opens per sixteen unsettled documents, up to the pool cap");
 					peer.openResponses();
 					long deadline = System.currentTimeMillis() + 60_000;
-					while (settled(downloads) < requestsPerLane && System.currentTimeMillis() < deadline)
+					while (settled(downloads) < requestsPerLane && System.currentTimeMillis() < deadline) {
 						Thread.sleep(20);
+					}
 					assertEquals(
 							requestsPerLane, settled(downloads),
 							"exactly the served lane's window completes while the wedges hold");
 					peer.killWedges();
 					long drained = System.currentTimeMillis() + 30_000;
 					while (downloads.stream().anyMatch(future -> !future.isDone())
-							&& System.currentTimeMillis() < drained)
+							&& System.currentTimeMillis() < drained) {
 						Thread.sleep(20);
+					}
 					for (int i = 0; i < documents; i++) {
 						if (downloads.get(i).isCompletedExceptionally()) {
 							final int index = i;
@@ -455,8 +459,9 @@ class DownloadClientTest {
 					}
 					CompletableFuture.allOf(downloads.toArray(CompletableFuture[]::new)).get(120, TimeUnit.SECONDS);
 				}
-				for (int i = 0; i < documents; i++)
+				for (int i = 0; i < documents; i++) {
 					assertArrayEquals(bodies.get(i), Files.readAllBytes(directory.resolve("document-" + i)));
+				}
 			}
 		});
 	}
@@ -526,15 +531,17 @@ class DownloadClientTest {
 				int takesPerLane = (int) (NetUtils.PIPELINE_WINDOW_BYTES / NetUtils.WIRE_CHUNK_BYTES);
 				peer.expectPipeline(takesPerLane + 1);
 				List<CompletableFuture<Path>> downloads = new ArrayList<>();
-				for (int i = 0; i < takesPerLane + 1; i++)
+				for (int i = 0; i < takesPerLane + 1; i++) {
 					downloads.add(
 							client.downloadSmallObject(
 									sha1.getBytes(StandardCharsets.UTF_8), directory.resolve("download-" + i), -1L,
 									null));
+				}
 				CompletableFuture.allOf(downloads.toArray(CompletableFuture[]::new))
 						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
-				for (CompletableFuture<Path> download : downloads)
+				for (CompletableFuture<Path> download : downloads) {
 					assertArrayEquals(object, Files.readAllBytes(download.getNow(null)));
+				}
 				assertEquals(2, peer.connections.get(), "the request past one lane's window opened the second lane");
 			}
 			assertEquals(
@@ -678,10 +685,11 @@ class DownloadClientTest {
 			Instant notAfter) throws Exception {
 		var builder = new JcaX509v3CertificateBuilder(
 				issuer, BigInteger.ONE, Date.from(notBefore), Date.from(notAfter), subject, subjectKeyPair.getPublic());
-		if (dnsName != null)
+		if (dnsName != null) {
 			builder.addExtension(
 					Extension.subjectAlternativeName, false,
 					new GeneralNames(new GeneralName(GeneralName.dNSName, dnsName)));
+		}
 		var signer = new JcaContentSignerBuilder("SHA256WithRSA").build(signingKeyPair.getPrivate());
 		return new JcaX509CertificateConverter().getCertificate(builder.build(signer));
 	}

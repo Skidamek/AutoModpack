@@ -43,19 +43,26 @@ public record Prompt(
 		stack = List.copyOf(Objects.requireNonNull(stack, "stack"));
 		fieldHint = List.copyOf(Objects.requireNonNull(fieldHint, "field hint"));
 		rows = List.copyOf(Objects.requireNonNull(rows, "rows"));
-		if (Objects.requireNonNull(closeAnswer, "close answer").isBlank())
+		if (Objects.requireNonNull(closeAnswer, "close answer").isBlank()) {
 			throw new IllegalArgumentException("Prompt close answer is blank");
+		}
 		if (enabledAfterSeconds < 0) throw new IllegalArgumentException("Prompt countdown is negative");
 		parentAnswers = Set.copyOf(Objects.requireNonNull(parentAnswers, "parent answers"));
 		Objects.requireNonNull(returnTarget, "return target");
 		Set<String> answerIds = new HashSet<>();
-		for (ActionRow row : rows)
-			for (Action action : row.actions()) if (action.effect() == Effect.ANSWER) answerIds.add(action.answer());
-		if (!answerIds.contains(closeAnswer))
+		for (ActionRow row : rows) {
+			for (Action action : row.actions()) {
+				if (action.effect() == Effect.ANSWER) answerIds.add(action.answer());
+			}
+		}
+		if (!answerIds.contains(closeAnswer)) {
 			throw new IllegalArgumentException("Prompt close answer " + closeAnswer + " is not an answer action");
-		for (String parentAnswer : parentAnswers)
-			if (!answerIds.contains(parentAnswer))
+		}
+		for (String parentAnswer : parentAnswers) {
+			if (!answerIds.contains(parentAnswer)) {
 				throw new IllegalArgumentException("Prompt parent answer " + parentAnswer + " is not an answer action");
+			}
+		}
 	}
 
 	/** What the adapter is showing; a rich screen may specialise on this without reading the prompt text. */
@@ -94,8 +101,9 @@ public record Prompt(
 	/** A language key with its format arguments; an argument may itself be a {@link Line} that resolves first. */
 	public record Text(String key, List<Object> args) implements Line {
 		public Text {
-			if (Objects.requireNonNull(key, "key").isBlank())
+			if (Objects.requireNonNull(key, "key").isBlank()) {
 				throw new IllegalArgumentException("Prompt text key is blank");
+			}
 			args = List.copyOf(Objects.requireNonNull(args, "args"));
 		}
 
@@ -205,7 +213,9 @@ public record Prompt(
 		for (Paragraph paragraph : body) collect(paragraph.line(), texts);
 		for (Paragraph paragraph : stack) collect(paragraph.line(), texts);
 		for (Paragraph paragraph : fieldHint) collect(paragraph.line(), texts);
-		for (ActionRow row : rows) for (Action action : row.actions()) collect(action.label(), texts);
+		for (ActionRow row : rows) {
+			for (Action action : row.actions()) collect(action.label(), texts);
+		}
 		if (field != null) {
 			collect(field.label(), texts);
 			collect(field.helpHint(), texts);
@@ -218,9 +228,13 @@ public record Prompt(
 	private static void collect(Line line, List<Text> texts) {
 		if (line instanceof Text text) {
 			texts.add(text);
-			for (Object arg : text.args()) if (arg instanceof Line nested) collect(nested, texts);
+			for (Object arg : text.args()) {
+				if (arg instanceof Line nested) collect(nested, texts);
+			}
 			return;
 		}
-		if (line instanceof Segments segments) for (Line part : segments.parts()) collect(part, texts);
+		if (line instanceof Segments segments) {
+			for (Line part : segments.parts()) collect(part, texts);
+		}
 	}
 }

@@ -370,9 +370,10 @@ public final class ManifestFetcher {
 		if (fetch.unchanged()) {
 			// The validator is the only thing that can make UNCHANGED a truthful answer; anything else is a broken or
 			// hostile server, and no mirror may be trusted on its word.
-			if (headExpected == null)
+			if (headExpected == null) {
 				return CompletableFuture
 						.failedFuture(new IOException("Server answered UNCHANGED to an unconditional head request"));
+			}
 			// A conditional match: the server sent nothing, or it ignored the validator and the body hashed to the
 			// expectation - either way the mirror holds exactly those bytes, so the content reads from there. A body
 			// that did arrive verified the mirror byte-for-byte, so its etag is cacheable.
@@ -395,9 +396,10 @@ public final class ManifestFetcher {
 		}
 		if (content == null) {
 			// The pipelined journal fetch, if any, lands with nobody to consume it: sweep its temp once it settles.
-			if (journalFetched != null)
+			if (journalFetched != null) {
 				journalFetched
 						.whenComplete((journal, error) -> deleteJournalTemp(journal == null ? null : journal.path()));
+			}
 			return CompletableFuture.completedFuture(null);
 		}
 		CompletableFuture<Boolean> journalSync = syncJournalMirror(
@@ -408,10 +410,11 @@ public final class ManifestFetcher {
 		// good head. The callers still verify the local projection against the content, which is what repairs a
 		// corrupted or removed mirror.
 		return journalSync.handle((journalRefetched, journalError) -> {
-			if (journalError != null)
+			if (journalError != null) {
 				LOGGER.warn(
 						"The journal fetch for modpack {} kept failing; keeping the current head mirror without its journal sync",
 						selectedModpackId, Throwables.unwrap(journalError));
+			}
 			return content;
 		});
 	}
@@ -440,9 +443,10 @@ public final class ManifestFetcher {
 			byte[] policyBytes = ConfigTools.GSON.toJson(content.policy).getBytes(StandardCharsets.UTF_8);
 			ClientObjectStore.storeObject(storage, content.policySha1, policyBytes);
 		} catch (RuntimeException | IOException e) {
-			if (journalFetched != null)
+			if (journalFetched != null) {
 				journalFetched
 						.whenComplete((journal, error) -> deleteJournalTemp(journal == null ? null : journal.path()));
+			}
 			return CompletableFuture.failedFuture(e);
 		}
 		if (journalFetched == null) {
@@ -455,8 +459,9 @@ public final class ManifestFetcher {
 		}
 		return journalFetched.thenComposeAsync(fetch -> {
 			try {
-				if (fetch.unchanged() && journalExpected == null)
+				if (fetch.unchanged() && journalExpected == null) {
 					throw new IOException("Server answered UNCHANGED to an unconditional journal request");
+				}
 				// A conditional match means the served journal equals the mirror's own bytes: nothing to replace.
 				if (!fetch.unchanged()) {
 					LOGGER.info("Fetched modpack history from the server for {}", modpackId);
@@ -485,8 +490,9 @@ public final class ManifestFetcher {
 			} catch (CertificateEncodingException e) {
 				return CompletableFuture.completedFuture(false);
 			}
-			if (CertificateTrustStore.matches(connectionInfo.origin, fingerprint))
+			if (CertificateTrustStore.matches(connectionInfo.origin, fingerprint)) {
 				return CompletableFuture.completedFuture(true);
+			}
 
 			LOGGER.warn(
 					"First contact with AutoModpack endpoint {}:{} for Minecraft server {}: its certificate {} must be trusted by the player or a published fingerprint",

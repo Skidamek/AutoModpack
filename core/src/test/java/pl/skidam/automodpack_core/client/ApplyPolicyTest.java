@@ -354,8 +354,9 @@ class ApplyPolicyTest {
 		SelectedModpackTarget target = target(
 				world, installed, targetFiles(row.target()),
 				row.target() == TargetKind.MANUAL_VERSION ? "1.20.2" : "1.20.1");
-		if (row.launchConsent())
+		if (row.launchConsent()) {
 			LaunchApplyState.setAllowsUnverifiedLaunchWrites(world.storage(), target.manifest().modpackId(), true);
+		}
 		boolean offline = row.mutation() == Mutation.OFFLINE;
 		row.mutation().apply(world);
 		ModpackSync sync = new ModpackSync(world.storage(), world.loader());
@@ -675,8 +676,9 @@ class ApplyPolicyTest {
 	// --- shared plumbing ---
 
 	private static ModpackUpdater open(World world, SelectedModpackTarget target, boolean offline) {
-		if (offline)
+		if (offline) {
 			return new ModpackUpdater(world.storage(), world.loader(), target, ModpackUpdater.Source.offline());
+		}
 		return new ModpackUpdater(
 				world.storage(), world.loader(), target, ModpackUpdater.Source.live(connection(), new NoopTransport()));
 	}

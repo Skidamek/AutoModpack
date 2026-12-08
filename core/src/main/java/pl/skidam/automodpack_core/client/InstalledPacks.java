@@ -58,7 +58,9 @@ public final class InstalledPacks {
 	/** Every pack the client can see, with the first read failure that hid any of them. */
 	public record Catalogue(List<Pack> packs, Throwable failure) {
 		public Pack byId(String modpackId) {
-			for (Pack pack : packs) if (pack.modpackId().equals(modpackId)) return pack;
+			for (Pack pack : packs) {
+				if (pack.modpackId().equals(modpackId)) return pack;
+			}
 			return null;
 		}
 	}
@@ -127,8 +129,9 @@ public final class InstalledPacks {
 		String activeId = activeId(storage.readActiveState());
 		if (activeId.isBlank()) return List.of();
 		List<Stale> stale = new ArrayList<>();
-		for (String modpackId : ConnectionStore.staleSameOriginPackIds(storage, activeId))
+		for (String modpackId : ConnectionStore.staleSameOriginPackIds(storage, activeId)) {
 			stale.add(new Stale(modpackId, nameOf(storage, modpackId, serverNames)));
+		}
 		return List.copyOf(stale);
 	}
 
@@ -169,11 +172,12 @@ public final class InstalledPacks {
 			ServerNames serverNames) {
 		int fileCount = 0;
 		long byteCount = 0;
-		for (GroupManifest.Group group : record.manifest().groups().values())
+		for (GroupManifest.Group group : record.manifest().groups().values()) {
 			for (GroupManifest.GroupFile file : group.files().values()) {
 				fileCount++;
 				byteCount += file.size();
 			}
+		}
 		String origin = connection == null ? null : displayOrigin(AddressHelpers.formatAddress(connection.origin));
 		return new Pack(
 				record, displayName(record, origin, serverNames), active, detached, origin, fileCount, byteCount);

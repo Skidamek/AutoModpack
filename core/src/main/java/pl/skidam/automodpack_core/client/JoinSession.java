@@ -149,8 +149,9 @@ public final class JoinSession {
 			JoinPrompts activePrompts,
 			Supplier<Boolean> versionSync) {
 		Attempt attempt = new Attempt(new ModpackSync(storage, loader), activePrompts, selfCheck);
-		if (!selfCheck && !requireModpack && !JoinVersionPolicy.syncedFromOrigin(storage, connectionInfo.origin))
+		if (!selfCheck && !requireModpack && !JoinVersionPolicy.syncedFromOrigin(storage, connectionInfo.origin)) {
 			return offerModpack(attempt, connectionInfo, secret, versionSync);
+		}
 		return fetchAndReconcile(attempt, connectionInfo, secret, Resumed.LIVE);
 	}
 
@@ -230,9 +231,10 @@ public final class JoinSession {
 					return CompletableFuture.completedFuture(JoinOutcome.UPDATE_REQUIRED);
 				}
 				fetched.close();
-				if (attempt.selfCheck)
+				if (attempt.selfCheck) {
 					return CompletableFuture
 							.completedFuture(selfCheckStop("the fetched head does not resolve against local state", e));
+				}
 				presentFailure(attempt, e, "automodpack.error.corruptState", FailureCategory.CORRUPT_STATE);
 				attempt.prompts.disconnect();
 				return CompletableFuture.completedFuture(JoinOutcome.UPDATE_REQUIRED);
@@ -262,9 +264,10 @@ public final class JoinSession {
 			SelectionIntent savedSelection) {
 		if (savedSelection == null) {
 			fetched.close();
-			if (attempt.selfCheck)
+			if (attempt.selfCheck) {
 				return CompletableFuture
 						.completedFuture(selfCheckStop("the modpack selects nothing for this client", null));
+			}
 			presentFailure(
 					attempt, new IllegalStateException("The server's modpack selects no files for this client"),
 					"automodpack.error.emptyModpack", FailureCategory.HOST);
@@ -339,8 +342,9 @@ public final class JoinSession {
 			Throwable failure,
 			ManifestFetcher.ManifestFetchState state,
 			ConnectionJsons.ConnectionInfo connectionInfo) {
-		if (Throwables.findCause(failure, CertificateTrustCancelledException.class) != null)
+		if (Throwables.findCause(failure, CertificateTrustCancelledException.class) != null) {
 			return JoinOutcome.CLIENT_DECLINED;
+		}
 		CertificatePinMismatchException mismatch = Throwables.findCause(failure, CertificatePinMismatchException.class);
 		if (mismatch != null) {
 			FailureRequest request = FailureRequest.of(
@@ -403,8 +407,9 @@ public final class JoinSession {
 					storage, serverModpackContent.modpackId, fetched.connection().origin, fetched.secret());
 		} catch (Exception e) {
 			fetched.close();
-			if (attempt.selfCheck)
+			if (attempt.selfCheck) {
 				return CompletableFuture.completedFuture(selfCheckStop("the connection state cannot be saved", e));
+			}
 			presentFailure(attempt, e, "automodpack.error.storage", FailureCategory.STORAGE);
 			if (!resumed.alreadyDisconnected) attempt.prompts.disconnect();
 			return CompletableFuture.completedFuture(JoinOutcome.UPDATE_REQUIRED);
@@ -425,9 +430,10 @@ public final class JoinSession {
 					syncDuringLogin(attempt, fetched, selectedTarget, resumed.alreadyDisconnected, verdict));
 		} catch (Exception e) {
 			fetched.close();
-			if (attempt.selfCheck)
+			if (attempt.selfCheck) {
 				return CompletableFuture
 						.completedFuture(selfCheckStop("the modpack cannot be checked before login", e));
+			}
 			presentFailure(attempt, e, "automodpack.error.update", FailureCategory.UPDATE);
 			if (!resumed.alreadyDisconnected) attempt.prompts.disconnect();
 			return CompletableFuture.completedFuture(JoinOutcome.UPDATE_REQUIRED);
@@ -591,8 +597,9 @@ public final class JoinSession {
 							.execute(
 									() -> continueReconcile(attempt, fetched, selectedTarget, Resumed.AFTER_ORIGIN)
 											.whenComplete((outcome, error) -> {
-												if (error != null)
+												if (error != null) {
 													LOGGER.warn("The approved origin continuation failed", error);
+												}
 											}));
 				}, () -> {
 					if (!claimed.compareAndSet(false, true)) return;

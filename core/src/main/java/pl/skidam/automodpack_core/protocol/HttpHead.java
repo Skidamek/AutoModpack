@@ -14,7 +14,9 @@ record HttpHead(int status, boolean http10, List<Header> headers) {
 	/** The last value of the given lower-cased header name, or null when absent. */
 	String headerValue(String lowerName) {
 		String value = null;
-		for (Header header : headers) if (header.name().equals(lowerName)) value = header.value();
+		for (Header header : headers) {
+			if (header.name().equals(lowerName)) value = header.value();
+		}
 		return value;
 	}
 
@@ -23,8 +25,9 @@ record HttpHead(int status, boolean http10, List<Header> headers) {
 		while (true) {
 			String statusLine = readLine(in);
 			if (--budget < 0) throw new IOException("Response head exceeded " + MAX_LINES + " lines");
-			if (!statusLine.startsWith("HTTP/1.1 ") && !statusLine.startsWith("HTTP/1.0 "))
+			if (!statusLine.startsWith("HTTP/1.1 ") && !statusLine.startsWith("HTTP/1.0 ")) {
 				throw new IOException("Not an HTTP/1.1 response: " + statusLine);
+			}
 			boolean http10 = statusLine.startsWith("HTTP/1.0 ");
 			int status;
 			try {
@@ -44,11 +47,12 @@ record HttpHead(int status, boolean http10, List<Header> headers) {
 			for (String line; !(line = readLine(in)).isEmpty();) {
 				if (--budget < 0) throw new IOException("Response head exceeded " + MAX_LINES + " lines");
 				int colon = line.indexOf(':');
-				if (colon > 0)
+				if (colon > 0) {
 					headers.add(
 							new Header(
 									line.substring(0, colon).trim().toLowerCase(Locale.ROOT),
 									line.substring(colon + 1).trim()));
+				}
 			}
 			return new HttpHead(status, http10, headers);
 		}
@@ -63,8 +67,9 @@ record HttpHead(int status, boolean http10, List<Header> headers) {
 			if (read < 0) throw new IOException("Connection ended inside a response header");
 			if (previous == '\r' && read == '\n') return line.substring(0, line.length() - 1);
 			line.append((char) read);
-			if (line.length() > MAX_LINE_BYTES)
+			if (line.length() > MAX_LINE_BYTES) {
 				throw new IOException("Response header line exceeded " + MAX_LINE_BYTES + " bytes");
+			}
 			previous = read;
 		}
 	}

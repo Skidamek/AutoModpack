@@ -36,18 +36,20 @@ public final class LegacyPolicyMigration {
 		JsonObject migratedCategories = new JsonObject();
 		Set<String> usedCategoryIds = new LinkedHashSet<>();
 		for (var categoryEntry : categories.getAsJsonObject().entrySet()) {
-			if (!categoryEntry.getValue().isJsonObject())
+			if (!categoryEntry.getValue().isJsonObject()) {
 				throw new ConfigTools.ConfigParseException(
 						"A rc.7 manifest category must map group IDs to declarations: " + categoryEntry.getKey());
+			}
 			JsonObject categoryGroups = categoryEntry.getValue().getAsJsonObject();
 			if (categoryGroups.size() == 0) continue;
 			String rawName = categoryEntry.getKey();
 			String categoryId = rawName.isBlank() ? "" : CategoryIds.slugify(rawName, usedCategoryIds);
 			if (!categoryId.isEmpty()) migratedCategories.add(categoryId, category(rawName));
 			for (var groupEntry : categoryGroups.entrySet()) {
-				if (groups.has(groupEntry.getKey()))
+				if (groups.has(groupEntry.getKey())) {
 					throw new ConfigTools.ConfigParseException(
 							"A rc.7 manifest declares group '" + groupEntry.getKey() + "' more than once");
+				}
 				groups.add(groupEntry.getKey(), group(groupEntry.getKey(), groupEntry.getValue(), categoryId));
 			}
 		}
@@ -84,12 +86,14 @@ public final class LegacyPolicyMigration {
 	}
 
 	private static JsonObject group(String id, JsonElement declaration, String categoryId) {
-		if (!declaration.isJsonObject())
+		if (!declaration.isJsonObject()) {
 			throw new ConfigTools.ConfigParseException("A rc.7 manifest group must be an object: " + id);
+		}
 		JsonObject legacy = declaration.getAsJsonObject();
-		if (!legacy.has("required") || !legacy.has("defaultSelected"))
+		if (!legacy.has("required") || !legacy.has("defaultSelected")) {
 			throw new ConfigTools.ConfigParseException(
 					"A rc.7 manifest group without its selection flags cannot be read: " + id);
+		}
 		JsonObject group = new JsonObject();
 		copy(legacy, "displayName", group, "name");
 		copy(legacy, "description", group, "description");
@@ -121,10 +125,11 @@ public final class LegacyPolicyMigration {
 		GroupSelectionMode mode = required ? GroupSelectionMode.REQUIRED
 				: defaultSelected ? GroupSelectionMode.RECOMMENDED
 				: GroupSelectionMode.OPTIONAL;
-		if (required && !defaultSelected)
+		if (required && !defaultSelected) {
 			LOGGER.info(
 					"{} wrote required with default-selected false, which the selection modes cannot express; it became {}",
 					context, mode);
+		}
 		return mode;
 	}
 }

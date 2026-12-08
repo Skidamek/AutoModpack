@@ -23,7 +23,9 @@ public enum JoinOutcome {
 	}
 
 	public static JoinOutcome fromCode(byte code) {
-		for (JoinOutcome outcome : values()) if (outcome.code == code) return outcome;
+		for (JoinOutcome outcome : values()) {
+			if (outcome.code == code) return outcome;
+		}
 		return HOST_ERROR;
 	}
 }

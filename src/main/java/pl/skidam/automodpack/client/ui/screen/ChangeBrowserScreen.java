@@ -184,18 +184,20 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 	private ActionRow[] buildActionRows() {
 		List<ActionDefinition> footer = new ArrayList<>();
 		footer.add(secondaryAction(VersionedText.text("automodpack.back"), button -> back()));
-		if (auxiliaryAction != null)
+		if (auxiliaryAction != null) {
 			footer.add(
 					auxiliaryAction.active()
 							? optionalAction(auxiliaryAction.label(), button -> auxiliaryAction.action().accept(this))
 							: disabledAction(auxiliaryAction.label()));
-		if (allChanges != null)
+		}
+		if (allChanges != null) {
 			footer.add(
 					optionalAction(
 							VersionedText.text(
 									showingAll ? "automodpack.browser.showChanges"
 											: "automodpack.browser.showAllFiles"),
 							button -> toggleAllFiles()));
+		}
 		footer.add(
 				optionalAction(
 						VersionedText.text(
@@ -312,8 +314,9 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 		definitions.add(optionalAction(VersionedText.text("automodpack.browser.copyHash"), press -> copyHash()));
 		configure.add(button -> {
 			button.active = hash != null;
-			if (hash != null)
+			if (hash != null) {
 				setTooltip(button, VersionedText.text("automodpack.browser.copyHashTooltip").append("\n" + hash));
+			}
 		});
 		List<AbstractWidget> buttons = addActionAreaAt(
 				PANEL_WIDTH, topY,
@@ -325,10 +328,11 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 	private void fileActionState(AbstractWidget button, BrowserFileAction action) {
 		ChangeBrowserProjection.FileRow selected = selectedFile();
 		button.active = selected != null && !fileActionBusy && action.enabled().test(selected.path());
-		if (selected == null) setTooltip(button, VersionedText.text("automodpack.browser.selectHint"));
-		else
-			if (!action.enabled().test(selected.path()) && action.disabledReason() != null)
-				setTooltip(button, action.disabledReason().apply(selected.path()));
+		if (selected == null) {
+			setTooltip(button, VersionedText.text("automodpack.browser.selectHint"));
+		} else if (!action.enabled().test(selected.path()) && action.disabledReason() != null) {
+			setTooltip(button, action.disabledReason().apply(selected.path()));
+		}
 	}
 
 	private void runFileAction(BrowserFileAction action) {
@@ -377,14 +381,16 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 						currentProjection.total().fileCount(), "automodpack.browser.summary",
 						UiFormat.formatSize(currentProjection.total().byteCount()))
 				.getString();
-		if (!currentProjection.effects().isEmpty())
+		if (!currentProjection.effects().isEmpty()) {
 			summary += " | " + UiFormat.plural(currentProjection.effects().size(), "automodpack.browser.effectsSummary")
 					.getString();
+		}
 		long custom = currentProjection.files().stream().filter(ChangeBrowserScreen::isUnreferencedJar).count();
 		if (custom > 0) summary += " · " + UiFormat.plural(custom, "automodpack.browser.customSummary").getString();
-		if (downloadBytes > 0)
+		if (downloadBytes > 0) {
 			summary += " · "
 					+ VersionedText.str("automodpack.browser.downloadCost", UiFormat.formatSize(downloadBytes));
+		}
 		this.summaryText = summary;
 	}
 
@@ -487,10 +493,12 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 	}
 
 	private static String writtenHash(ChangeSet.Change change) {
-		for (ChangeSet.Occurrence occurrence : change.occurrences())
+		for (ChangeSet.Occurrence occurrence : change.occurrences()) {
 			if (occurrence.afterHash() != null) return occurrence.afterHash();
-		for (ChangeSet.Occurrence occurrence : change.occurrences())
+		}
+		for (ChangeSet.Occurrence occurrence : change.occurrences()) {
 			if (occurrence.beforeHash() != null) return occurrence.beforeHash();
+		}
 		return null;
 	}
 
@@ -547,17 +555,18 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 				VersionedText.literal(truncateToWidth(this.font, summary, contentWidth))
 						.withStyle(feedback != null ? ChatFormatting.GREEN : ChatFormatting.GRAY),
 				this.width / 2, this.summaryY, TextColors.WHITE);
-		if (currentProjection == null || currentProjection.rows().isEmpty())
+		if (currentProjection == null || currentProjection.rows().isEmpty()) {
 			drawCenteredTextWithShadow(
 					matrices, this.font, VersionedText.text("automodpack.browser.empty").withStyle(ChatFormatting.GRAY),
 					this.width / 2, browserTop + 24, TextColors.WHITE);
+		}
 		ChangeBrowserProjection.FileRow selected = selectedFile();
-		if (selected == null)
+		if (selected == null) {
 			drawCenteredTextWithShadow(
 					matrices, this.font,
 					VersionedText.text("automodpack.browser.selectHint").withStyle(ChatFormatting.GRAY), this.width / 2,
 					this.paneTop, TextColors.WHITE);
-		else {
+		} else {
 			drawCenteredTextWithShadow(
 					matrices, this.font,
 					VersionedText.literal(truncateToWidth(this.font, selected.path(), contentWidth))

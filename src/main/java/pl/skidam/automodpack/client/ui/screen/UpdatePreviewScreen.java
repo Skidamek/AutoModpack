@@ -149,8 +149,9 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 	private boolean canCustomize() {
 		// Customize re-enters the review flow, so it only exists when a live review stands behind this preview; a switch
 		// or removal preview has an idle confirmation and reselecting there would dead-end on the missing connection.
-		if (mode != UpdatePreview.Mode.UPDATE || actions == null || !actions.reviewActive().getAsBoolean())
+		if (mode != UpdatePreview.Mode.UPDATE || actions == null || !actions.reviewActive().getAsBoolean()) {
 			return false;
+		}
 		try {
 			return PackConfirmCopy.canCustomize(target.manifest());
 		} catch (RuntimeException ignored) {
@@ -172,13 +173,13 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 			lines.add(blankLine());
 		}
 		UpdatePreview.GroupConsequences groups = preview.groupConsequences();
-		if (!groups.staleGroups().isEmpty())
+		if (!groups.staleGroups().isEmpty()) {
 			lines.add(VersionedText.text("automodpack.update.staleSelection").withStyle(ChatFormatting.RED));
-		else
-			if (target == null || target.manifest().hasChoosableGroups())
-				lines.add(
-						UiFormat.plural(groups.resolvedGroups().size(), "automodpack.update.groupsSelected")
-								.withStyle(ChatFormatting.GREEN));
+		} else if (target == null || target.manifest().hasChoosableGroups()) {
+			lines.add(
+					UiFormat.plural(groups.resolvedGroups().size(), "automodpack.update.groupsSelected")
+							.withStyle(ChatFormatting.GREEN));
+		}
 		if (!groups.newGroups().isEmpty()) {
 			String names = groups.newGroups()
 					.stream()
@@ -190,16 +191,18 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 									.getString(),
 							wrapWidth, ChatFormatting.AQUA));
 		}
-		if (!preview.conflicts().isEmpty())
+		if (!preview.conflicts().isEmpty()) {
 			lines.add(
 					UiFormat.plural(preview.conflicts().size(), "automodpack.browser.conflicts")
 							.withStyle(ChatFormatting.RED));
-		if (unverifiedPlanJarCount > 0)
+		}
+		if (unverifiedPlanJarCount > 0) {
 			lines.addAll(
 					wrapParagraph(
 							this.font,
 							UiFormat.plural(unverifiedPlanJarCount, "automodpack.update.unverifiedTrusted").getString(),
 							wrapWidth, ChatFormatting.YELLOW));
+		}
 		ChangeSet.Summary summary = changes.summary();
 		lines.addAll(
 				ChangeSummary.diffLines(
@@ -219,10 +222,11 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 							.withStyle(ChatFormatting.GRAY));
 		}
 		long otherEffects = changes.effects().stream().filter(effect -> !"restart".equals(effect.category())).count();
-		if (otherEffects > 0)
+		if (otherEffects > 0) {
 			lines.add(
 					VersionedText.text("automodpack.summary.otherEffects", otherEffects)
 							.withStyle(ChatFormatting.YELLOW));
+		}
 		lines.add(blankLine());
 		lines.add(switch (preview.restartDemand()) {
 			case REQUIRED -> VersionedText.text("automodpack.summary.restartRequired").withStyle(ChatFormatting.YELLOW);
@@ -264,8 +268,9 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 		ChangeBrowserScreen browser = new ChangeBrowserScreen(
 				this, VersionedText.text("automodpack.browser.previewTitle"), VersionedText.text(reviewKey(mode)),
 				changes, preview.featureNames(), null, List.of(), preview.uncachedAcquisitionBytes(), "");
-		if (mode == UpdatePreview.Mode.UPDATE || mode == UpdatePreview.Mode.ROLLBACK)
+		if (mode == UpdatePreview.Mode.UPDATE || mode == UpdatePreview.Mode.ROLLBACK) {
 			browser.withAllFiles(preview.finalContents());
+		}
 		ScreenImpl.setScreen(browser);
 	}
 
@@ -285,11 +290,12 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 		drawCenteredTextWithShadow(
 				matrices, this.font, VersionedText.text(reviewKey(mode)).withStyle(ChatFormatting.GRAY), this.width / 2,
 				titleTop + LINE_HEIGHT, TextColors.WHITE);
-		if (!origin.isBlank())
+		if (!origin.isBlank()) {
 			drawCenteredTextWithShadow(
 					matrices, this.font,
 					VersionedText.text("automodpack.packDetails.server", origin).withStyle(ChatFormatting.GRAY),
 					this.width / 2, titleTop + 2 * LINE_HEIGHT, TextColors.WHITE);
+		}
 	}
 
 	private record ModeText(String title, String namedTitle, String review, String action) {}

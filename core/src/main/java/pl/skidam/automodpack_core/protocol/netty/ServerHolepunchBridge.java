@@ -44,8 +44,9 @@ public final class ServerHolepunchBridge {
 	/** Registers the takeover application; when {@code advertiseOnly} is true, the game-port channel serves only GET /advertise. */
 	public static synchronized boolean register(NettyServer server, boolean advertiseOnly) {
 		if (!ServerConfigStore.current().modpackHost || registration != null) return false;
-		if (!advertiseOnly && ServerConfigStore.current().connectionMode != ModpackConnectionMode.HOLEPUNCH)
+		if (!advertiseOnly && ServerConfigStore.current().connectionMode != ModpackConnectionMode.HOLEPUNCH) {
 			return false;
+		}
 		// One 512 KiB stream write plus a record's framing expansion fits inside this 4 MiB tripwire.
 		registration = NettyChannelRegistry.register(
 				WIRE_CHUNK_BYTES + (long) TlsRecordCamouflage.MAX_RECORD_LENGTH,

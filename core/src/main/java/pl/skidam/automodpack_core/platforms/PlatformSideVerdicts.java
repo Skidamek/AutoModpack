@@ -48,7 +48,9 @@ public final class PlatformSideVerdicts {
 
 	private static void askModrinth(PlatformCache cache, Set<String> modJars) {
 		List<String> missing = new ArrayList<>();
-		for (String sha1 : modJars) if (!cache.isModrinthChecked(sha1)) missing.add(sha1);
+		for (String sha1 : modJars) {
+			if (!cache.isModrinthChecked(sha1)) missing.add(sha1);
+		}
 		if (missing.isEmpty()) return;
 		List<ModrinthAPI> hits = ModrinthAPI.getModsInfosFromListOfSHA1(missing);
 		if (hits == null) {

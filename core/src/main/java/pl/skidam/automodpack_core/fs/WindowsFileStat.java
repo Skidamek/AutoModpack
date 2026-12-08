@@ -85,8 +85,9 @@ final class WindowsFileStat {
 			return null;
 		}
 		if (pair == null || pair.length != 2 || !(pair[0] instanceof String[] names)
-				|| !(pair[1] instanceof long[] stats))
+				|| !(pair[1] instanceof long[] stats)) {
 			return null;
+		}
 		if (stats.length < names.length * 7) return null;
 		List<DirectoryEntry> entries = new ArrayList<>(names.length);
 		for (int i = 0; i < names.length; i++) {

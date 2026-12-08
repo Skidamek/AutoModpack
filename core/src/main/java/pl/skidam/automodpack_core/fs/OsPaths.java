@@ -129,10 +129,11 @@ public final class OsPaths {
 			int componentLength = os == PlatformUtils.OperatingSystem.WINDOWS ? component.length()
 					: component.getBytes(StandardCharsets.UTF_8).length;
 			int extra = index == count - 1 ? tempFilenameOverhead : 0;
-			if (componentLength + extra > MAX_COMPONENT)
+			if (componentLength + extra > MAX_COMPONENT) {
 				throw new IOException(
 						"Path component exceeds the " + MAX_COMPONENT + " character limit (component is "
 								+ componentLength + ", publication temp adds " + extra + "): " + absolute);
+			}
 		}
 	}
 

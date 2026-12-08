@@ -27,8 +27,9 @@ public record SelectedModpackTarget(
 		document = Objects.requireNonNull(document);
 		selection = Objects.requireNonNull(selection);
 		flatTarget = Objects.requireNonNull(flatTarget);
-		if (!PackTarget.from(document).equals(PackTarget.fromFlat(flatTarget)))
+		if (!PackTarget.from(document).equals(PackTarget.fromFlat(flatTarget))) {
 			throw new IllegalArgumentException("Selected flat target identity does not match the pack document");
+		}
 	}
 
 	public GroupManifest manifest() {
@@ -60,9 +61,10 @@ public record SelectedModpackTarget(
 			ClientSelectionStore store,
 			ClientPlatform platform) {
 		SelectionIntent existing = store.get(document.manifest().modpackId()).orElse(null);
-		if (existing == null)
+		if (existing == null) {
 			return prepareResolved(
 					document, null, GroupSelectionResolver.resolveDefault(document.manifest(), platform), platform);
+		}
 		return prepare(document, existing, existing, platform);
 	}
 

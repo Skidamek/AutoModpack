@@ -67,19 +67,23 @@ public class ClientConfigJsons {
 			Objects.requireNonNull(expected, "expected config");
 			Objects.requireNonNull(planned, "planned config");
 			ClientConfigFieldsV3 rebased = new ClientConfigFieldsV3(this);
-			if (updateSelectedModpackOnLaunch == expected.updateSelectedModpackOnLaunch)
+			if (updateSelectedModpackOnLaunch == expected.updateSelectedModpackOnLaunch) {
 				rebased.updateSelectedModpackOnLaunch = planned.updateSelectedModpackOnLaunch;
+			}
 			if (selfUpdater == expected.selfUpdater) rebased.selfUpdater = planned.selfUpdater;
-			if (syncAutoModpackVersion == expected.syncAutoModpackVersion)
+			if (syncAutoModpackVersion == expected.syncAutoModpackVersion) {
 				rebased.syncAutoModpackVersion = planned.syncAutoModpackVersion;
+			}
 			if (syncVersions == expected.syncVersions) rebased.syncVersions = planned.syncVersions;
 			if (playMusic == expected.playMusic) rebased.playMusic = planned.playMusic;
-			if (showModpackSettingsButton == expected.showModpackSettingsButton)
+			if (showModpackSettingsButton == expected.showModpackSettingsButton) {
 				rebased.showModpackSettingsButton = planned.showModpackSettingsButton;
+			}
 			if (autoPruneStorage == expected.autoPruneStorage) rebased.autoPruneStorage = planned.autoPruneStorage;
 			if (autoPruneDays == expected.autoPruneDays) rebased.autoPruneDays = planned.autoPruneDays;
-			if (Objects.equals(PinnedMods.normalize(pinnedModIds), PinnedMods.normalize(expected.pinnedModIds)))
+			if (Objects.equals(PinnedMods.normalize(pinnedModIds), PinnedMods.normalize(expected.pinnedModIds))) {
 				rebased.pinnedModIds = new ArrayList<>(PinnedMods.normalize(planned.pinnedModIds));
+			}
 			return rebased;
 		}
 

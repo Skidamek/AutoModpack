@@ -21,19 +21,23 @@ public record ClientOverlaySnapshot(Map<String, UpdatePlan.FileState> files, Str
 
 	public static ClientOverlaySnapshot capture(ClientStorage storage, String modpackId) throws IOException {
 		Map<String, UpdatePlan.FileState> files = new TreeMap<>();
-		for (var entry : storage.readOverlayFiles(modpackId).entrySet())
+		for (var entry : storage.readOverlayFiles(modpackId).entrySet()) {
 			files.put(entry.getKey(), new UpdatePlan.FileState(entry.getValue().sha1, entry.getValue().size, true));
-		for (String deletedPath : storage.readOverlayState(modpackId).deletedPaths)
+		}
+		for (String deletedPath : storage.readOverlayState(modpackId).deletedPaths) {
 			files.put(LogicalPath.normalize(deletedPath), new UpdatePlan.FileState(null, -1, false));
+		}
 		return of(files);
 	}
 
 	/** The root of every overlay ref's bytes; unreadable state refuses collection instead of dropping overlay bytes. */
 	static GcRoot root(ClientStorage storage) {
 		return retained -> {
-			for (var pack : storage.stateFiles().read().overlayFiles.entrySet())
-				for (ClientStorageJsons.ClientFileRefFields ref : pack.getValue().values())
+			for (var pack : storage.stateFiles().read().overlayFiles.entrySet()) {
+				for (ClientStorageJsons.ClientFileRefFields ref : pack.getValue().values()) {
 					retained.optional(ref.sha1, ref.size, "client overlay");
+				}
+			}
 		};
 	}
 
@@ -44,9 +48,11 @@ public record ClientOverlaySnapshot(Map<String, UpdatePlan.FileState> files, Str
 
 	private static String digest(Map<String, UpdatePlan.FileState> files) {
 		MessageDigest digest = HashUtils.newSha1Digest();
-		for (Map.Entry<String, UpdatePlan.FileState> entry : files.entrySet())
-			if (entry.getValue() != null && !entry.getValue().regularFile())
+		for (Map.Entry<String, UpdatePlan.FileState> entry : files.entrySet()) {
+			if (entry.getValue() != null && !entry.getValue().regularFile()) {
 				digest.update(("D\0" + LogicalPath.normalize(entry.getKey()) + "\n").getBytes(StandardCharsets.UTF_8));
+			}
+		}
 		for (Map.Entry<String, UpdatePlan.FileState> entry : files.entrySet()) {
 			UpdatePlan.FileState state = entry.getValue();
 			if (state == null || !state.regularFile()) continue;

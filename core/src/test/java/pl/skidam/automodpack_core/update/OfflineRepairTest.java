@@ -237,8 +237,9 @@ class OfflineRepairTest {
 		OfflineRepair repair = new OfflineRepair(storage, new UpdateCommit.Probe() {
 			@Override
 			public void beforeWrite(Path target) {
-				if (target.equals(extra.toAbsolutePath().normalize()))
+				if (target.equals(extra.toAbsolutePath().normalize())) {
 					throw new IllegalStateException("simulated power loss");
+				}
 			}
 		});
 
@@ -531,8 +532,11 @@ class OfflineRepairTest {
 		try {
 			Files.write(path, payload);
 		} finally {
-			if (posix != null) posix.setPermissions(original);
-			else if (readOnly) dos.setReadOnly(true);
+			if (posix != null) {
+				posix.setPermissions(original);
+			} else if (readOnly) {
+				dos.setReadOnly(true);
+			}
 		}
 	}
 
@@ -562,10 +566,11 @@ class OfflineRepairTest {
 		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 		group.selection = GroupSelectionMode.REQUIRED;
 		Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> files = new LinkedHashMap<>();
-		for (FileSpec spec : specs)
+		for (FileSpec spec : specs) {
 			files.put(
 					spec.path(), new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
 							String.valueOf(spec.size()), spec.editable(), spec.hash(), "0"));
+		}
 		group.files = files;
 		fields.groups = Map.of("main", group);
 		return GroupManifestValidator.validate(fields);

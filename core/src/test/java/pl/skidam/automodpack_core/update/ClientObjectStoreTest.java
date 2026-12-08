@@ -499,8 +499,9 @@ class ClientObjectStoreTest {
 		Path owners = storage.dataLocation().layout().objectOwnersDirectory();
 		Set<String> hashes = new TreeSet<>();
 		try (var entries = Files.list(owners)) {
-			for (Path lease : entries.filter(path -> path.getFileName().toString().endsWith(".lease")).toList())
+			for (Path lease : entries.filter(path -> path.getFileName().toString().endsWith(".lease")).toList()) {
 				hashes.addAll(Files.readAllLines(lease, StandardCharsets.UTF_8));
+			}
 		}
 		return hashes;
 	}

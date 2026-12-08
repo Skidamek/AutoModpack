@@ -172,8 +172,9 @@ final class ObjectBatch {
 		synchronized (overlapProbe) {
 			if (overlapForces == null) {
 				overlapForces = ForceProfile.isNotRotationalStore(dataLayout.stagingDirectory());
-				if (!overlapForces)
+				if (!overlapForces) {
 					LOGGER.info("This store is not proven solid-state; held objects are forced at join");
+				}
 			}
 			return overlapForces;
 		}
@@ -236,9 +237,11 @@ final class ObjectBatch {
 			deletePartial(task);
 			return false;
 		} finally {
-			if (!heldHere) try {
-				ImmutableFiles.deleteIfExists(assembled);
-			} catch (IOException ignored) {
+			if (!heldHere) {
+				try {
+					ImmutableFiles.deleteIfExists(assembled);
+				} catch (IOException ignored) {
+				}
 			}
 		}
 		task.lastFailureCategory = DownloadManager.FailureCategory.UNKNOWN;
@@ -329,11 +332,13 @@ final class ObjectBatch {
 	 */
 	private void forceAtJoin(Held held) {
 		if (held.forced || terminal(held.failure)) return;
-		if (held.failure != null) try {
-			ImmutableFiles.unprotect(held.file);
-		} catch (IOException failure) {
-			held.failure = failure;
-			return;
+		if (held.failure != null) {
+			try {
+				ImmutableFiles.unprotect(held.file);
+			} catch (IOException failure) {
+				held.failure = failure;
+				return;
+			}
 		}
 		held.failure = null;
 		try {
@@ -408,8 +413,9 @@ final class ObjectBatch {
 		if (failure == null) return false;
 		if (failure instanceof ImmutableFiles.ForceFailedException) return true;
 		// A close barrier error can be suppressed behind a preceding protection failure.
-		for (Throwable suppressed : failure.getSuppressed())
+		for (Throwable suppressed : failure.getSuppressed()) {
 			if (suppressed instanceof ImmutableFiles.ForceFailedException) return true;
+		}
 		return false;
 	}
 

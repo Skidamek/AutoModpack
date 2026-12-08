@@ -19,9 +19,11 @@ public record ContentTree(NavigableMap<String, NavigableSet<ContentRef>> files) 
 	private static final NavigableSet<ContentRef> NO_FILES = Collections.unmodifiableNavigableSet(new TreeSet<>());
 	public ContentTree {
 		TreeMap<String, NavigableSet<ContentRef>> copy = new TreeMap<>();
-		if (files != null) for (var entry : files.entrySet()) {
-			if (entry.getValue() == null || entry.getValue().isEmpty()) continue;
-			copy.put(entry.getKey(), Collections.unmodifiableNavigableSet(new TreeSet<>(entry.getValue())));
+		if (files != null) {
+			for (var entry : files.entrySet()) {
+				if (entry.getValue() == null || entry.getValue().isEmpty()) continue;
+				copy.put(entry.getKey(), Collections.unmodifiableNavigableSet(new TreeSet<>(entry.getValue())));
+			}
 		}
 		files = Collections.unmodifiableNavigableMap(copy);
 	}
@@ -39,14 +41,16 @@ public record ContentTree(NavigableMap<String, NavigableSet<ContentRef>> files) 
 	}
 
 	public void forEach(BiConsumer<String, ContentRef> consumer) {
-		for (var entry : files.entrySet())
+		for (var entry : files.entrySet()) {
 			for (ContentRef file : entry.getValue()) consumer.accept(entry.getKey(), file);
+		}
 	}
 
 	public Set<String> objectHashes() {
 		TreeSet<String> hashes = new TreeSet<>();
-		for (NavigableSet<ContentRef> variants : files.values())
+		for (NavigableSet<ContentRef> variants : files.values()) {
 			for (ContentRef file : variants) hashes.add(file.sha1());
+		}
 		return hashes;
 	}
 
@@ -75,12 +79,16 @@ public record ContentTree(NavigableMap<String, NavigableSet<ContentRef>> files) 
 						new JournalEntry.Change(path, oldFile.sha1(), oldFile.size(), newFile.sha1(), newFile.size()));
 				continue;
 			}
-			for (ContentRef oldFile : before)
-				if (!next.contains(oldFile))
+			for (ContentRef oldFile : before) {
+				if (!next.contains(oldFile)) {
 					changes.add(JournalEntry.Change.removed(path, oldFile.sha1(), oldFile.size()));
-			for (ContentRef newFile : next)
-				if (!before.contains(newFile))
+				}
+			}
+			for (ContentRef newFile : next) {
+				if (!before.contains(newFile)) {
 					changes.add(JournalEntry.Change.added(path, newFile.sha1(), newFile.size()));
+				}
+			}
 		}
 		return changes;
 	}
@@ -89,8 +97,9 @@ public record ContentTree(NavigableMap<String, NavigableSet<ContentRef>> files) 
 		Objects.requireNonNull(manifest, "manifest");
 		Builder builder = builder();
 		for (var group : manifest.groups().entrySet()) {
-			for (var file : group.getValue().files().entrySet())
+			for (var file : group.getValue().files().entrySet()) {
 				builder.add(file.getKey(), new ContentRef(file.getValue().sha1(), file.getValue().size()));
+			}
 		}
 		return builder.build();
 	}
@@ -137,8 +146,9 @@ public record ContentTree(NavigableMap<String, NavigableSet<ContentRef>> files) 
 		private Builder remove(String path, String sha1, long size) {
 			TreeSet<ContentRef> variants = files.get(path);
 			ContentRef file = new ContentRef(sha1, size);
-			if (variants == null || !variants.remove(file))
+			if (variants == null || !variants.remove(file)) {
 				throw new IllegalArgumentException("Journal change removes missing content for path '" + path + "'");
+			}
 			if (variants.isEmpty()) files.remove(path);
 			return this;
 		}

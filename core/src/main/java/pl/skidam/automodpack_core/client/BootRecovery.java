@@ -182,9 +182,10 @@ public final class BootRecovery {
 		ApplyPlan plans = new ApplyPlan(storage, modpackLoader, Environment.current().loader(), null);
 		ApplyPlan.PreparedPlan rebuilt = plans
 				.observe(target, ExistingMods.NONE, false, false, PrismMeta::isVersionResolvable);
-		if (!pending.plan().sameOutcome(rebuilt.plan()))
+		if (!pending.plan().sameOutcome(rebuilt.plan())) {
 			throw new UpdateReplanRequiredException(
 					null, "Mutable inputs changed the pending update outcome; a new review is required");
+		}
 		plans.preparePlanObjects(rebuilt.plan(), target.flatTarget());
 		// The rebuilt transaction must keep the pending one's state-history story, or a resumed rollback lands mislabeled.
 		UpdateTransaction transaction = UpdateTransaction
@@ -196,9 +197,10 @@ public final class BootRecovery {
 	private UpdateCommit.Built rebuildRemoval(UpdateTransaction pending) throws Exception {
 		ApplyPlan.Removal preparation = new ApplyPlan(storage, modpackLoader, Environment.current().loader(), null)
 				.prepareRemoval();
-		if (!pending.plan().sameOutcome(preparation.plan()))
+		if (!pending.plan().sameOutcome(preparation.plan())) {
 			throw new UpdateReplanRequiredException(
 					null, "Mutable inputs changed the pending removal outcome; a new review is required");
+		}
 		boolean remove = pending.purpose == UpdateTransaction.Purpose.MODPACK_REMOVAL;
 		return UpdateCommit.Built.of(
 				ApplyPlan.transactionOf(preparation, remove, storage.overlayDigest(preparation.installed().modpackId)));
@@ -221,8 +223,9 @@ public final class BootRecovery {
 		ClientPlatform effective = desired != null && desired.platform() != null ? desired.platform()
 				: pending.platform();
 		if (record.manifest().modpackId().equals(pending.plan().modpackId())
-				&& Objects.equals(desired, pending.targetIntent()) && Objects.equals(effective, pending.platform()))
+				&& Objects.equals(desired, pending.targetIntent()) && Objects.equals(effective, pending.platform())) {
 			return SelectedModpackTarget.resolve(record, pending.targetIntent(), applied, pending.platform());
+		}
 		return SelectedModpackTarget.resolve(record, desired, applied, effective);
 	}
 
@@ -271,9 +274,10 @@ public final class BootRecovery {
 	 * that never finishes cannot loop the game: this session runs without those changes, and the log says which.
 	 */
 	private static void nameUnscannedChanges(UpdateCommit commits) {
-		if (!commits.scannedChanges().isEmpty())
+		if (!commits.scannedChanges().isEmpty()) {
 			LOGGER.warn(
 					"This session runs on what the loader scanned before the replay changed it; the next launch loads: {}",
 					String.join(", ", commits.scannedChanges()));
+		}
 	}
 }

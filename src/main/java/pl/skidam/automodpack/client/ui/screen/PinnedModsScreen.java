@@ -47,7 +47,7 @@ public final class PinnedModsScreen extends WorkspaceScreen {
 	@Override
 	protected void init() {
 		super.init();
-		if (loading && !taskBusy())
+		if (loading && !taskBusy()) {
 			task(
 					() -> Map.entry(
 							controller.workspace().liveMods(), controller.workspace().preferences().pinnedModIds()),
@@ -57,6 +57,7 @@ public final class PinnedModsScreen extends WorkspaceScreen {
 						loading = false;
 						rebuild();
 					});
+		}
 		int width = contentWidth();
 		int x = panelLeft(PANEL_WIDTH);
 		int fieldY = 64;
@@ -110,7 +111,9 @@ public final class PinnedModsScreen extends WorkspaceScreen {
 			rows.add(new Row(mod.modId(), mod.fileName(), true, pinned, mod.ids(), mod.path()));
 			if (pinned) covered.addAll(mod.ids());
 		}
-		for (String pin : pins) if (!covered.contains(pin)) rows.add(new Row(pin, "", false, true, Set.of(pin), null));
+		for (String pin : pins) {
+			if (!covered.contains(pin)) rows.add(new Row(pin, "", false, true, Set.of(pin), null));
+		}
 		return rows;
 	}
 
@@ -127,8 +130,11 @@ public final class PinnedModsScreen extends WorkspaceScreen {
 		selectedKey = key(row);
 		resolvePlatformPages(row);
 		List<String> updated = currentPins();
-		if (row.pinned) updated.removeIf(pin -> PinnedMods.matches(Set.of(pin), row.ids));
-		else if (!updated.contains(row.id)) updated.add(row.id);
+		if (row.pinned) {
+			updated.removeIf(pin -> PinnedMods.matches(Set.of(pin), row.ids));
+		} else if (!updated.contains(row.id)) {
+			updated.add(row.id);
+		}
 		pins = List.copyOf(updated);
 		controller.workspace().setPinnedModIds(updated);
 		rebuild();
@@ -154,11 +160,12 @@ public final class PinnedModsScreen extends WorkspaceScreen {
 
 	private ActionRow platformRow(List<PlatformReferences.Page> pages) {
 		List<ActionDefinition> definitions = new ArrayList<>();
-		for (PlatformReferences.Page page : pages)
+		for (PlatformReferences.Page page : pages) {
 			definitions.add(
 					optionalAction(
 							VersionedText.text("automodpack.browser." + page.platform()),
 							button -> UriOpener.openUri(page.url())));
+		}
 		return actionRow(ActionAreaLayout.RowKind.AUXILIARY, definitions.toArray(ActionDefinition[]::new));
 	}
 
@@ -169,7 +176,9 @@ public final class PinnedModsScreen extends WorkspaceScreen {
 		// The workspace merges the addition into the saved list on its write lane, so it also survives a stale local copy.
 		controller.workspace().addPinnedModIds(added);
 		List<String> updated = currentPins();
-		for (String id : added) if (!updated.contains(id)) updated.add(id);
+		for (String id : added) {
+			if (!updated.contains(id)) updated.add(id);
+		}
 		pins = List.copyOf(updated);
 		typedId = "";
 		rebuild();
@@ -191,11 +200,12 @@ public final class PinnedModsScreen extends WorkspaceScreen {
 					y, TextColors.WHITE);
 			y += 11;
 		}
-		if (!loading && rows().isEmpty())
+		if (!loading && rows().isEmpty()) {
 			drawCenteredTextWithShadow(
 					matrices, this.font,
 					VersionedText.text("automodpack.pinnedMods.empty").withStyle(ChatFormatting.GRAY), this.width / 2,
 					94, TextColors.WHITE);
+		}
 	}
 
 	@Override

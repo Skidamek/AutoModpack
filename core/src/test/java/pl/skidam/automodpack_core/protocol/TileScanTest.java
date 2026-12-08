@@ -80,11 +80,13 @@ class TileScanTest {
 				long expectedPresent = present[index];
 				if (committed && observedData >= start + expected) expectedPresent = expected;
 				// A marker without bytes behind it, or a frontier past the data file, claims nothing.
-				if (expectedPresent < expected && frontier > 0)
+				if (expectedPresent < expected && frontier > 0) {
 					expectedPresent = Math.max(expectedPresent, Math.min(frontier, Math.min(available, expected - 1)));
+				}
 				// Below one tile the data file is tile 0's own slice file, so its length is exactly how many bytes it holds.
-				if (index == 0 && observedData >= 0 && observedData <= expected)
+				if (index == 0 && observedData >= 0 && observedData <= expected) {
 					expectedPresent = Math.max(expectedPresent, observedData);
+				}
 				present[index] = expectedPresent;
 			}
 			setLength(directory.resolve("0007"), 12);
@@ -135,14 +137,17 @@ class TileScanTest {
 				assertEquals(expectedStop, tiles.stopBefore(start), "stop before tile " + index + " in seed " + seed);
 			}
 			// A scan is read-only: it never deletes, truncates, or trims a single byte of the directory.
-			if (dataLength >= 0)
+			if (dataLength >= 0) {
 				assertEquals(
 						dataLength, Files.size(PartialResume.dataFile(directory)),
 						"scan must not touch the data file in seed " + seed);
-			for (Path marker : markers)
+			}
+			for (Path marker : markers) {
 				assertTrue(Files.exists(marker), "scan must not remove a marker in seed " + seed + ": " + marker);
-			for (Path path : ignored)
+			}
+			for (Path path : ignored) {
 				assertTrue(Files.exists(path), "scan must not touch a name that is not a tile: " + path);
+			}
 		}
 	}
 

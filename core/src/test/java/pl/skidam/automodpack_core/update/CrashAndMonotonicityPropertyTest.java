@@ -163,8 +163,9 @@ class CrashAndMonotonicityPropertyTest {
 						@Override
 						public void staged(Path nextDirectory) {
 							if (mode == Mode.STAGED || mode == Mode.HALF_SWAP
-									|| mode == Mode.PARTIAL_PREVIOUS_WITH_STAGE || mode == Mode.TAMPERED_MARKER)
+									|| mode == Mode.PARTIAL_PREVIOUS_WITH_STAGE || mode == Mode.TAMPERED_MARKER) {
 								throw new Crash();
+							}
 						}
 
 						@Override
@@ -214,8 +215,9 @@ class CrashAndMonotonicityPropertyTest {
 			return current;
 		}
 
-		if (mode == Mode.HALF_SWAP)
+		if (mode == Mode.HALF_SWAP) {
 			Files.move(storage.activeDirectory(), storage.activePrevDirectory(), StandardCopyOption.ATOMIC_MOVE);
+		}
 
 		assertTrue(StagedProjection.recover(game), context + ": the complete stage is promoted");
 		assertFalse(StagedProjection.hasPending(game), context + ": recovery leaves no pending tree");
@@ -244,8 +246,9 @@ class CrashAndMonotonicityPropertyTest {
 
 	private static Map<String, String> sha1s(Map<String, String> files) {
 		Map<String, String> hashes = new TreeMap<>();
-		for (Map.Entry<String, String> entry : files.entrySet())
+		for (Map.Entry<String, String> entry : files.entrySet()) {
 			hashes.put(entry.getKey(), HashUtils.sha1(entry.getValue()));
+		}
 		return hashes;
 	}
 
@@ -498,16 +501,21 @@ class CrashAndMonotonicityPropertyTest {
 	private static <T> void assertEqualityLaws(T first, T second, T third, String context) {
 		assertEquals(first, first, context + ": reflexivity");
 		assertEquals(first.equals(second), second.equals(first), context + ": symmetry");
-		if (first.equals(second))
+		if (first.equals(second)) {
 			assertEquals(first.hashCode(), second.hashCode(), context + ": equal values share a hash");
-		if (second.equals(third))
+		}
+		if (second.equals(third)) {
 			assertEquals(second.hashCode(), third.hashCode(), context + ": equal values share a hash");
-		if (first.equals(third))
+		}
+		if (first.equals(third)) {
 			assertEquals(first.hashCode(), third.hashCode(), context + ": equal values share a hash");
-		if (first.equals(second) && second.equals(third))
+		}
+		if (first.equals(second) && second.equals(third)) {
 			assertTrue(first.equals(third), context + ": transitivity forward");
-		if (first.equals(third) && third.equals(second))
+		}
+		if (first.equals(third) && third.equals(second)) {
 			assertTrue(first.equals(second), context + ": transitivity backward");
+		}
 	}
 
 	private static Content randomContent(SplittableRandom random) {

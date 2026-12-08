@@ -22,8 +22,9 @@ public class LoaderManager implements LoaderManagerService {
 	@Override
 	public String getLoaderVersion() {
 		// versionInfo() is still null when Preload runs from onLoad() (see AutoModpackTransformationService).
-		if (Environment.isPrelaunching() && EarlyLaunchEnvironment.LOADER_VERSION != null)
+		if (Environment.isPrelaunching() && EarlyLaunchEnvironment.LOADER_VERSION != null) {
 			return EarlyLaunchEnvironment.LOADER_VERSION;
+		}
 		VersionInfo versionInfo = FMLLoader.versionInfo();
 		if (versionInfo != null) return versionInfo.forgeVersion();
 		throw new IllegalStateException("Forge version is not available yet");

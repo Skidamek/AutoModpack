@@ -88,8 +88,9 @@ class UpdateEngineBenchTest {
 		int runs = Integer.getInteger("automodpack.bench.runs", 3);
 		if (runs < 1) throw new IllegalArgumentException("automodpack.bench.runs must be at least 1");
 		double scale = Double.parseDouble(System.getProperty("automodpack.bench.scale", "1"));
-		if (!(scale > 0) || !Double.isFinite(scale))
+		if (!(scale > 0) || !Double.isFinite(scale)) {
 			throw new IllegalArgumentException("automodpack.bench.scale must be positive");
+		}
 
 		String configuredDirectory = System.getProperty("automodpack.bench.dir");
 		Path root = configuredDirectory == null || configuredDirectory.isBlank() ? temporaryDirectory.resolve("bench")
@@ -101,30 +102,37 @@ class UpdateEngineBenchTest {
 
 		Set<String> selected = selectedWorkloads();
 		int last = 0;
-		for (int index = 0; index < WORKLOADS.size(); index++)
+		for (int index = 0; index < WORKLOADS.size(); index++) {
 			if (selected.contains(WORKLOADS.get(index))) last = index;
+		}
 		Map<String, List<Double>> measured = new LinkedHashMap<>();
-		for (String workload : WORKLOADS) if (selected.contains(workload)) measured.put(workload, new ArrayList<>());
+		for (String workload : WORKLOADS) {
+			if (selected.contains(workload)) measured.put(workload, new ArrayList<>());
+		}
 		for (int iteration = 0; iteration <= runs; iteration++) {
 			Path iterationRoot = root.resolve("chain-" + iteration);
 			FileTrees.delete(iterationRoot);
 			Files.createDirectories(iterationRoot);
 			Map<String, Long> nanos = runChain(iterationRoot, scale, last);
 			FileTrees.delete(iterationRoot);
-			if (iteration > 0)
-				for (Map.Entry<String, List<Double>> entry : measured.entrySet())
+			if (iteration > 0) {
+				for (Map.Entry<String, List<Double>> entry : measured.entrySet()) {
 					entry.getValue().add(nanos.get(entry.getKey()) / 1_000_000.0);
+				}
+			}
 		}
-		for (Map.Entry<String, List<Double>> entry : measured.entrySet())
+		for (Map.Entry<String, List<Double>> entry : measured.entrySet()) {
 			report(entry.getKey(), runs, entry.getValue(), output);
+		}
 	}
 
 	private static Set<String> selectedWorkloads() {
 		String configured = System.getProperty("automodpack.bench.workloads");
 		if (configured == null || configured.isBlank()) return Set.copyOf(WORKLOADS);
 		Set<String> selected = Set.of(configured.split(","));
-		for (String workload : selected)
+		for (String workload : selected) {
 			if (!WORKLOADS.contains(workload)) throw new IllegalArgumentException("Unknown workload: " + workload);
+		}
 		return selected;
 	}
 
@@ -245,8 +253,9 @@ class UpdateEngineBenchTest {
 				int size = (int) Math.max(1, Math.round(MOD_MIN_BYTES * spread * scale));
 				fixture.mods.put(modPath(index), fixture.store(randomBytes(modSeed(index, 0), size)));
 			}
-			for (int index = 0; index < CONFIG_COUNT; index++)
+			for (int index = 0; index < CONFIG_COUNT; index++) {
 				fixture.configs.put(configPath(index), fixture.store(configBytes(index, 0)));
+			}
 			return fixture;
 		}
 
@@ -256,18 +265,21 @@ class UpdateEngineBenchTest {
 				int size = mods.get(modPath(index)).size();
 				mods.put(modPath(index), store(randomBytes(modSeed(index, generation), size)));
 			}
-			for (int index = 0; index < UPDATED_CONFIGS; index++)
+			for (int index = 0; index < UPDATED_CONFIGS; index++) {
 				configs.put(configPath(index), store(configBytes(index, generation)));
+			}
 			return target(storage, parent, Set.of(modPath(MOD_COUNT - 2), modPath(MOD_COUNT - 1)));
 		}
 
 		SelectedModpackTarget target(ClientStorage storage, SelectedModpackTarget parent, Set<String> removed)
 				throws IOException {
 			Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> files = new LinkedHashMap<>();
-			for (Map.Entry<String, Meta> entry : mods.entrySet())
+			for (Map.Entry<String, Meta> entry : mods.entrySet()) {
 				if (!removed.contains(entry.getKey())) files.put(entry.getKey(), entry.getValue().field());
-			for (Map.Entry<String, Meta> entry : configs.entrySet())
+			}
+			for (Map.Entry<String, Meta> entry : configs.entrySet()) {
 				files.put(entry.getKey(), entry.getValue().field());
+			}
 			ModpackJsons.CompleteModpackContentFields fields = new ModpackJsons.CompleteModpackContentFields();
 			fields.modpackId = PACK;
 			fields.modpackName = "Bench";

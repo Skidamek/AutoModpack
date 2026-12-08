@@ -78,8 +78,9 @@ public final class HostValidatorCache {
 			Object value = entry.getValue();
 			// Raw Map parsing turns JSON numbers and objects into Double and LinkedTreeMap: reject before any String cast so
 			// the corrupt document is set aside instead of failing a reader with a ClassCastException.
-			if (!(key instanceof String) || !(value instanceof String))
+			if (!(key instanceof String) || !(value instanceof String)) {
 				throw new IllegalArgumentException("Host validator cache entry is not a string pair");
+			}
 			normalized.put((String) key, (String) value);
 		}
 		return normalized;

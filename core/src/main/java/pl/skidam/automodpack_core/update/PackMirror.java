@@ -62,8 +62,9 @@ public final class PackMirror {
 	public GenerationJsons.HeadDocumentFields headDocument(String modpackId) throws IOException {
 		Path file = storage.historyHeadFile(modpackId);
 		if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return null;
-		if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+		if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
 			throw new IOException("Client head mirror is not a regular file: " + file);
+		}
 		try {
 			return ModpackContentTools.readHeadDocument(file);
 		} catch (ConfigTools.ConfigParseException e) {
@@ -85,8 +86,9 @@ public final class PackMirror {
 		ClientStorageMutation.run(storage, () -> {
 			// Re-read under the lock so the swap publishes exactly the bytes that were verified.
 			GenerationJsons.HeadDocumentFields verified = ModpackContentTools.readHeadDocument(fetchedFile);
-			if (verified == null || !modpackId.equals(verified.policy.modpackId))
+			if (verified == null || !modpackId.equals(verified.policy.modpackId)) {
 				throw new IOException("Fetched head document changed while it was swapped into the mirror");
+			}
 			Path mirror = storage.historyHeadFile(modpackId);
 			Files.createDirectories(mirror.getParent());
 			DurableFiles.replace(fetchedFile, mirror);
@@ -98,8 +100,9 @@ public final class PackMirror {
 	GenerationJsons.HeadDocumentFields headDocumentForCollection(String modpackId) throws IOException {
 		Path file = storage.historyHeadFile(modpackId);
 		if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return null;
-		if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+		if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
 			throw new IOException("Client head mirror is not a regular file: " + file);
+		}
 		try {
 			return ModpackContentTools.readHeadDocument(file);
 		} catch (RuntimeException e) {
@@ -111,8 +114,9 @@ public final class PackMirror {
 	public List<JournalEntry> journalEntries(String modpackId) throws IOException {
 		Path file = storage.historyJournalFile(modpackId);
 		if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return List.of();
-		if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+		if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
 			throw new IOException("Client journal mirror is not a regular file: " + file);
+		}
 		// One native stat on Windows instead of a Java attribute call, and the same fields the memo compares.
 		FileCache.StatSnapshot snapshot = FileCache.statSnapshot(file);
 		FileCache.FileFingerprint fingerprint = snapshot.fingerprint();
@@ -121,8 +125,9 @@ public final class PackMirror {
 			memo = VERIFIED_MIRRORS.get(file);
 		}
 		if (memo != null && memo.modifiedNanos() == fingerprint.lastModifiedNanos() && memo.size() == fingerprint.size()
-				&& Objects.equals(memo.fileKey(), fingerprint.fileKey()))
+				&& Objects.equals(memo.fileKey(), fingerprint.fileKey())) {
 			return memo.entries();
+		}
 		try {
 			List<JournalEntry> entries = Journal.openComplete(file).entries();
 			synchronized (VERIFIED_MIRRORS) {
@@ -148,15 +153,18 @@ public final class PackMirror {
 	public void replaceJournalFrom(String modpackId, Path fetchedFile) throws IOException {
 		ModpackId.requireValid(modpackId);
 		FileCache.StatSnapshot beforeParse = FileCache.statSnapshot(fetchedFile);
-		if (!beforeParse.isTrackedRegularFile())
+		if (!beforeParse.isTrackedRegularFile()) {
 			throw new IOException("Fetched journal is not a regular file: " + fetchedFile);
+		}
 		List<JournalEntry> entries = Journal.openComplete(fetchedFile).entries();
 		FileCache.StatSnapshot afterParse = FileCache.statSnapshot(fetchedFile);
-		if (!sameContentStat(beforeParse, afterParse))
+		if (!sameContentStat(beforeParse, afterParse)) {
 			throw new IOException("Fetched journal changed while it was parsed");
+		}
 		ClientStorageMutation.run(storage, () -> {
-			if (!sameContentStat(afterParse, FileCache.statSnapshot(fetchedFile)))
+			if (!sameContentStat(afterParse, FileCache.statSnapshot(fetchedFile))) {
 				throw new IOException("Fetched journal changed while it was swapped into the mirror");
+			}
 			Path mirror = storage.historyJournalFile(modpackId);
 			Files.createDirectories(mirror.getParent());
 			DurableFiles.replace(fetchedFile, mirror);
@@ -186,8 +194,9 @@ public final class PackMirror {
 			List<String> ids = new ArrayList<>();
 			for (Path path : paths.sorted().toList()) {
 				FileTrees.requireNoSymbolicLink(path, "client journal mirrors");
-				if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS))
+				if (!Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
 					throw new IOException("Client journal mirrors contain an unsupported entry: " + path);
+				}
 				ids.add(ModpackId.requireValid(path.getFileName().toString()));
 			}
 			return List.copyOf(ids);
@@ -214,12 +223,14 @@ public final class PackMirror {
 		FileCache cache = storage.identity().files;
 		for (var pathEntry : ContentTree.fromManifest(manifest).files().entrySet()) {
 			for (ContentRef file : pathEntry.getValue()) {
-				if (FileIntegrity.matchesNamed(storage.objectFile(file.sha1()), file.size(), file.sha1(), cache))
+				if (FileIntegrity.matchesNamed(storage.objectFile(file.sha1()), file.size(), file.sha1(), cache)) {
 					continue;
+				}
 				if (FileIntegrity.matchesObject(
 						storage.gamePath(pathEntry.getKey()), storage.objectFile(file.sha1()), file.size(), file.sha1(),
-						cache))
+						cache)) {
 					continue;
+				}
 				return false;
 			}
 		}
@@ -228,10 +239,12 @@ public final class PackMirror {
 
 	private void requirePolicyObject(String hash) throws IOException {
 		Path object = storage.objectFile(hash);
-		if (!Files.exists(object, LinkOption.NOFOLLOW_LINKS))
+		if (!Files.exists(object, LinkOption.NOFOLLOW_LINKS)) {
 			throw new MissingGenerationContentException("Client policy document is missing: " + hash);
-		if (Files.isSymbolicLink(object) || !Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS))
+		}
+		if (Files.isSymbolicLink(object) || !Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS)) {
 			throw new IOException("Client policy document is not a regular file: " + object);
+		}
 	}
 
 	/** One policy document from the client CAS; policy objects are never collected, so witnessed generations stay foldable. */
@@ -245,8 +258,9 @@ public final class PackMirror {
 					.orElseThrow(() -> new IOException("Client policy document is empty: " + object));
 			return GroupManifestValidator.validate(fields);
 		} catch (RuntimeException e) {
-			if (e instanceof ConfigTools.ConfigException && e.getCause() instanceof IOException unreadable)
+			if (e instanceof ConfigTools.ConfigException && e.getCause() instanceof IOException unreadable) {
 				throw unreadable;
+			}
 			throw new IOException("Client policy document is invalid: " + object, e);
 		}
 	}
@@ -290,8 +304,10 @@ public final class PackMirror {
 			if (!entry.contentToken().equals(normalizedToken)) continue;
 			newest = entry;
 			if (Files.exists(
-					storage.objectFile(ClientObjectStore.normalizeHash(entry.policySha1())), LinkOption.NOFOLLOW_LINKS))
+					storage.objectFile(ClientObjectStore.normalizeHash(entry.policySha1())),
+					LinkOption.NOFOLLOW_LINKS)) {
 				newestWitnessed = entry;
+			}
 		}
 		if (newestWitnessed != null) return Optional.of(newestWitnessed);
 		return Optional.ofNullable(newest);
@@ -320,29 +336,32 @@ public final class PackMirror {
 				manifest = policyDocument(entry.policySha1());
 			} catch (MissingGenerationContentException unavailable) {
 				if (entry.seq() == target.seq()) {
-					if (ledger == null)
+					if (ledger == null) {
 						throw new MissingGenerationContentException(
 								"No stored policy document reconstructs generation " + target.contentToken() + " of "
 										+ modpackId + "; its " + (unwitnessed + 1)
 										+ " journal entries are history this client never fetched, and one sync stores the newest");
+					}
 					throw unavailable;
 				}
 				unwitnessed++;
 				continue;
 			}
-			if (!modpackId.equals(manifest.modpackId()))
+			if (!modpackId.equals(manifest.modpackId())) {
 				throw new IOException("Cached policy document belongs to another modpack: " + entry.policySha1());
+			}
 			ledger = OwnershipLedger
 					.materialize(ledger == null ? OwnershipLedger.empty(manifest.modpackId()) : ledger, manifest);
 			if (entry.seq() == target.seq()) return ledger;
 		}
 		// Nothing folded at all means no entry's policy document is on this machine, which is an unsynced pack rather
 		// than a damaged mirror. Saying "the mirror never reaches the entry" points the reader at the wrong file.
-		if (ledger == null)
+		if (ledger == null) {
 			throw new MissingGenerationContentException(
 					"No stored policy document reconstructs generation " + target.contentToken() + " of " + modpackId
 							+ "; its " + unwitnessed
 							+ " journal entries are history this client never fetched, and one sync stores the newest");
+		}
 		throw new IOException("The journal mirror holds no entry " + target.seq() + " for " + modpackId);
 	}
 }

@@ -86,8 +86,9 @@ public final class StorageLeftovers {
 			for (Path entry : entries) {
 				String name = entry.getFileName().toString();
 				if (OWNED_ENTRIES.contains(name) || colocatedDataRoot && DATA_ROOT_ENTRIES.contains(name)
-						|| name.contains(DurableFiles.CORRUPT_ASIDE_MARKER))
+						|| name.contains(DurableFiles.CORRUPT_ASIDE_MARKER)) {
 					continue;
+				}
 				names.add(name);
 			}
 		}

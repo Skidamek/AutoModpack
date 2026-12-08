@@ -59,10 +59,11 @@ public final class LoadingTransition {
 				delayNanos = Math.max(0, TimeUnit.MILLISECONDS.toNanos(MINIMUM_VISIBLE_MILLIS) - elapsedNanos);
 				visibleAtNanos = 0;
 				displayImmediately = delayNanos == 0;
-				if (!displayImmediately)
+				if (!displayImmediately) {
 					scheduled = TIMER.schedule(
 							() -> clientExecutor.accept(() -> finish(token, displayNext)), delayNanos,
 							TimeUnit.NANOSECONDS);
+				}
 			}
 		}
 		if (displayImmediately) clientExecutor.accept(displayNext);

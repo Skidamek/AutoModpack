@@ -546,10 +546,11 @@ class StateJournalTest {
 		UpdateCommit stagingCommit = new UpdateCommit(storage, new UpdateCommit.Probe() {
 			@Override
 			public void beforeWrite(Path target) throws IOException {
-				if (target.equals(projected))
+				if (target.equals(projected)) {
 					throw new FileSystemException(
 							target.toString(), null,
 							"The process cannot access the file because it is being used by another process");
+				}
 			}
 		});
 		UpdateCommit.Outcome applied = stagingCommit.run(
@@ -700,10 +701,11 @@ class StateJournalTest {
 						Long.MAX_VALUE));
 		for (InstanceTree tree : List.of(
 				InstanceTree.of(LiveIdentity.empty(), List.of()), InstanceTree.of(LiveIdentity.empty(), files),
-				InstanceTree.of(full, files)))
+				InstanceTree.of(full, files))) {
 			assertEquals(
 					HashUtils.sha1(ConfigTools.COMPACT.toJson(tree.toFields()).getBytes(StandardCharsets.UTF_8)),
 					tree.sha1());
+		}
 	}
 
 	@Test
@@ -735,8 +737,9 @@ class StateJournalTest {
 		InstanceTree third = InstanceTree.of(
 				new LiveIdentity("abc1234", hash("generation"), true, null, List.of()), List.of(kept, edited, added));
 		ClientStateJournal journal = ClientStateJournal.open(storage);
-		for (InstanceTree tree : List.of(first, second, third))
+		for (InstanceTree tree : List.of(first, second, third)) {
 			journal.append(tree, Kind.UPDATE, "abc1234", "txn-" + tree.sha1());
+		}
 		List<Snapshot> entries = ClientStateJournal.open(storage).entries();
 		assertEquals(
 				List.of(first.files(), second.files(), third.files()),

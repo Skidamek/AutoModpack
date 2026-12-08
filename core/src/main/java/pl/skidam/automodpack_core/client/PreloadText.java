@@ -45,8 +45,9 @@ final class PreloadText {
 		if (errors.isEmpty()) return text;
 		StringBuilder message = new StringBuilder(text.message()).append("\n\n")
 				.append(L10n.get(language(), "automodpack.preload.errors"));
-		for (String error : errors.subList(0, Math.min(errors.size(), SHOWN_ERRORS)))
+		for (String error : errors.subList(0, Math.min(errors.size(), SHOWN_ERRORS))) {
 			message.append("\n- ").append(truncate(error));
+		}
 		if (errors.size() > SHOWN_ERRORS) message.append("\n...");
 		return new RestartWindowText(text.title(), text.heading(), text.confirm(), message.toString());
 	}

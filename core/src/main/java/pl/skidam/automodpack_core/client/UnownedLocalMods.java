@@ -42,9 +42,11 @@ final class UnownedLocalMods {
 		Map<String, UpdatePlan.ModInfo> modsByPath = new HashMap<>();
 		for (UpdatePlan.ModInfo mod : standardMods) modsByPath.put(mod.relativePath(), mod);
 		Map<UpdatePlan.FileKey, UpdatePlan.FileEdit> finalState = new HashMap<>();
-		for (UpdatePlan.FileEdit projected : plan.files())
-			if (projected != null)
+		for (UpdatePlan.FileEdit projected : plan.files()) {
+			if (projected != null) {
 				finalState.put(new UpdatePlan.FileKey(projected.root(), projected.relativePath()), projected);
+			}
+		}
 		Environment environment = Environment.installed();
 		Path thisModJar = environment == null ? null : environment.thisModJar();
 		Path runningJar = thisModJar == null ? null : thisModJar.toAbsolutePath().normalize();
@@ -54,13 +56,15 @@ final class UnownedLocalMods {
 			if (key.root() != UpdatePlan.Root.GAME_DIR) continue;
 			String relative = key.relativePath();
 			if (!isDirectModChild(relative)) continue;
-			if (runningJar != null && storage.gamePath(relative).toAbsolutePath().normalize().equals(runningJar))
+			if (runningJar != null && storage.gamePath(relative).toAbsolutePath().normalize().equals(runningJar)) {
 				continue;
+			}
 			UpdatePlan.FileState observed = entry.getValue();
 			UpdatePlan.FileEdit projected = finalState.get(key);
 			if (projected == null || projected.after() == null || projected.expectedSize() != observed.size()
-					|| !projected.expectedHash().equalsIgnoreCase(observed.sha1()))
+					|| !projected.expectedHash().equalsIgnoreCase(observed.sha1())) {
 				continue;
+			}
 			UpdatePlan.ModInfo mod = modsByPath.get(relative);
 			if (mod != null && PinnedMods.matches(pinned, mod.ids())) continue;
 			if (ownedBy(ledger, relative, observed)) continue;

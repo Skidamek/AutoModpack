@@ -113,8 +113,9 @@ public final class ModLauncherEarlyServiceBridge {
 	// replayed services so a legacy/removed SPI cannot make a jar look unhostable.
 	public static ServiceJarIndex.Facts<?> facts(Path jar, EarlyServiceProfile profile) {
 		ServiceJarIndex.ExtraFacts<Boolean> extraFacts = profile.extraFacts();
-		if (extraFacts == null)
+		if (extraFacts == null) {
 			return ServiceJarIndex.facts(jar, profile.handledServices(), profile.activelyRunServices());
+		}
 		return ServiceJarIndex.facts(jar, profile.handledServices(), profile.activelyRunServices(), extraFacts);
 	}
 
@@ -176,9 +177,10 @@ public final class ModLauncherEarlyServiceBridge {
 				earlyServiceJars.size());
 
 		ModuleLayer serviceLayer = ModLauncherEarlyServiceBridge.class.getModule().getLayer();
-		if (serviceLayer == null)
+		if (serviceLayer == null) {
 			throw new IllegalStateException(
 					"[AutoModpack] Not running on a module layer, cannot bootstrap early services in place");
+		}
 
 		List<Path> registered = buildChildLayers(earlyServiceJars, serviceLayer, profile.childLoaderName());
 		replayHosted.accept(registered);
@@ -210,11 +212,12 @@ public final class ModLauncherEarlyServiceBridge {
 			}
 		}
 		// A jar that cannot resolve on any layer would load silently absent from the game otherwise.
-		if (!unresolvable.isEmpty())
+		if (!unresolvable.isEmpty()) {
 			throw new IllegalStateException(
 					"[AutoModpack] Could not build a service layer for early-service jar(s) " + unresolvable
 							+ "; fix or remove them from the modpack",
 					cause);
+		}
 		return List.copyOf(registered);
 	}
 
@@ -412,9 +415,10 @@ public final class ModLauncherEarlyServiceBridge {
 			EarlyServiceProfile profile,
 			LocatorInvoker invoker) {
 		ClassLoader classLoader = classLoaderFor(jar);
-		if (classLoader == null)
+		if (classLoader == null) {
 			throw new IllegalStateException(
 					"[AutoModpack] No early-service class loader registered for " + jar + "; cannot run its " + kind);
+		}
 		for (String impl : serviceImpls(jar, serviceFile, profile)) {
 			Object locator;
 			try {
@@ -631,9 +635,10 @@ public final class ModLauncherEarlyServiceBridge {
 					"[AutoModpack] ModLauncher has no module layer manager; in-place early-service jars cannot be wired to the GAME layer");
 		}
 		ModuleLayer layer = manager.getLayer(IModuleLayerManager.Layer.GAME).orElse(null);
-		if (layer == null && hosted)
+		if (layer == null && hosted) {
 			throw new IllegalStateException(
 					"[AutoModpack] ModLauncher's GAME layer is missing; in-place early-service jars cannot be wired to it");
+		}
 		return layer;
 	}
 

@@ -384,10 +384,11 @@ class ClientGenerationDiffTest {
 		ModpackJsons.CompleteModpackContentFields.ModpackGroupFields group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 		group.selection = GroupSelectionMode.REQUIRED;
 		Map<String, ModpackJsons.CompleteModpackContentFields.GroupFileFields> files = new LinkedHashMap<>();
-		for (var item : flat.list)
+		for (var item : flat.list) {
 			files.put(
 					item.file, new ModpackJsons.CompleteModpackContentFields.GroupFileFields(
 							String.valueOf(item.size), item.editable, item.sha1, "0"));
+		}
 		group.files = files;
 		fields.groups = Map.of("main", group);
 		var manifest = GroupManifestValidator.validate(fields);

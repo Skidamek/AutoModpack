@@ -148,8 +148,9 @@ public class Commands {
 	}
 
 	private static String commandArgument(String value) {
-		for (int i = 0; i < value.length(); i++)
+		for (int i = 0; i < value.length(); i++) {
 			if (!StringReader.isAllowedInUnquotedString(value.charAt(i))) return '"' + value.replace("\\", "\\\\").replace("\"", "\\\"") + '"';
+		}
 		return value;
 	}
 }

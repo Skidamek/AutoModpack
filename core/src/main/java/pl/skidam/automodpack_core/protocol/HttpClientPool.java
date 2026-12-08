@@ -127,8 +127,9 @@ public final class HttpClientPool {
 		try {
 			response = exchange(url, headers, body, client, exchangeDeadline);
 		} catch (IOException transportFailure) {
-			if (Thread.currentThread().isInterrupted() || transportFailure instanceof BodyRefusedException)
+			if (Thread.currentThread().isInterrupted() || transportFailure instanceof BodyRefusedException) {
 				throw transportFailure;
+			}
 			LOGGER.warn("HTTP request to {} failed: {}, retrying once", url, transportFailure.toString());
 			return decode(exchange(url, headers, body, client, exchangeDeadline));
 		}
@@ -141,8 +142,9 @@ public final class HttpClientPool {
 	/** At most {@link #MAX_BODY_BYTES} from the stream; a longer body is a verdict, never retried. */
 	private static byte[] readCapped(InputStream in, URI uri) throws IOException {
 		byte[] bytes = in.readNBytes(MAX_BODY_BYTES + 1);
-		if (bytes.length > MAX_BODY_BYTES)
+		if (bytes.length > MAX_BODY_BYTES) {
 			throw new BodyRefusedException("HTTP body from " + uri + " exceeded " + MAX_BODY_BYTES + " bytes");
+		}
 		return bytes;
 	}
 

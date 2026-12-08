@@ -262,8 +262,9 @@ class AppendLogTest {
 		start.countDown();
 		while (writer.isAlive()) {
 			List<Integer> observed = log.observe(PARSER);
-			for (int index = 0; index < observed.size(); index++)
+			for (int index = 0; index < observed.size(); index++) {
 				assertEquals(index, observed.get(index), "the observation is a prefix of the log");
+			}
 		}
 		writer.join(TimeUnit.SECONDS.toMillis(30));
 		assertFalse(writer.isAlive(), "the writer completes");

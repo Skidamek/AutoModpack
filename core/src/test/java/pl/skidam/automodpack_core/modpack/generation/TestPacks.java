@@ -76,7 +76,9 @@ public final class TestPacks {
 				ConfigTools.GSON.toJson(document.manifest().toFields()).getBytes(StandardCharsets.UTF_8));
 		Path mirror = storage.historyJournalFile(document.manifest().modpackId());
 		Journal journal = Journal.open(mirror);
-		for (JournalEntry entry : journal.entries()) if (entry.contentToken().equals(document.contentToken())) return;
+		for (JournalEntry entry : journal.entries()) {
+			if (entry.contentToken().equals(document.contentToken())) return;
+		}
 		ContentTree previous = journal.isEmpty() ? ContentTree.empty() : journal.treeAt(journal.head().seq());
 		ContentTree next = ContentTree.fromManifest(document.manifest());
 		journal.append(

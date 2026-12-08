@@ -258,10 +258,11 @@ class ObjectTransferTest {
 								.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS));
 				assertInstanceOf(RangeIgnoredException.class, TlsPeer.rootCause(thrown));
 				assertTrue(client.rangeIgnoredHost(), "the capability flag is set for the whole client");
-				if (range.unconsumed())
+				if (range.unconsumed()) {
 					assertTrue(
 							PartialResume.remaining(destination, object.length).stream().anyMatch(item -> item[0] == 0),
 							"the body was never consumed into a finished slice");
+				}
 				assertEquals(
 						destination,
 						client.downloadObject(sha1.getBytes(StandardCharsets.UTF_8), destination, object.length, null)
@@ -366,12 +367,13 @@ class ObjectTransferTest {
 								.getMessage()
 								.contains(chunked ? "ran past the 10 byte" : "runs past the 10 byte"),
 						String.valueOf(TlsPeer.rootCause(thrown)));
-				if (!chunked)
+				if (!chunked) {
 					assertFalse(Files.exists(destination), "a declared overrun is refused before a byte lands");
-				else
+				} else {
 					assertTrue(
 							!Files.exists(destination) || Files.size(destination) <= 10,
 							"a streamed overrun stops at the slice");
+				}
 			}
 		}
 	}
@@ -583,9 +585,10 @@ class ObjectTransferTest {
 				}
 				CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new))
 						.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
-				for (int i = 0; i < WINDOW_TAKES; i++)
+				for (int i = 0; i < WINDOW_TAKES; i++) {
 					assertArrayEquals(
 							peer.store().get(hashes.get(i)), Files.readAllBytes(directory.resolve("object-" + i)));
+				}
 				assertEquals(1, peer.connections.get(), "the whole pipeline rides one lane");
 				assertTrue(peer.pipelineArrived(), "all requests reached the socket before the first response left");
 				assertEquals(
@@ -630,11 +633,12 @@ class ObjectTransferTest {
 			peer.expectPipeline(WINDOW_TAKES);
 			try (DownloadClient client = peer.client("test-secret")) {
 				List<CompletableFuture<Path>> futures = new ArrayList<>();
-				for (int i = 0; i < WINDOW_TAKES; i++)
+				for (int i = 0; i < WINDOW_TAKES; i++) {
 					futures.add(
 							client.downloadSmallObject(
 									hashes.get(i).getBytes(StandardCharsets.UTF_8), directory.resolve("object-" + i),
 									-1L, null));
+				}
 				for (int i = 0; i < WINDOW_TAKES / 2; i++) futures.get(i).get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
 				ExecutionException failed = assertThrows(
 						ExecutionException.class,
@@ -658,11 +662,12 @@ class ObjectTransferTest {
 			peer.setResponseDelayMillis(30_000);
 			try (DownloadClient client = peer.client("test-secret")) {
 				List<CompletableFuture<Path>> futures = new ArrayList<>();
-				for (int i = 0; i < 4; i++)
+				for (int i = 0; i < 4; i++) {
 					futures.add(
 							client.downloadSmallObject(
 									hashes.get(i).getBytes(StandardCharsets.UTF_8), directory.resolve("object-" + i),
 									-1L, null));
+				}
 				peer.awaitRequests(4);
 				client.abortTransfers();
 				for (CompletableFuture<Path> future : futures) {
@@ -720,13 +725,15 @@ class ObjectTransferTest {
 			int count = window.reason().equals("request") ? NetUtils.PIPELINE_MAX_REQUESTS : WINDOW_TAKES;
 			try (Connection connection = peer.rawConnection("test-secret", () -> {})) {
 				List<CompletableFuture<Path>> pending = new ArrayList<>();
-				for (int i = 0; i < count; i++)
+				for (int i = 0; i < count; i++) {
 					pending.add(
 							submit(
 									connection, sha1, directory.resolve(window.name() + "-" + i), window,
 									object.length));
-				for (CompletableFuture<Path> future : pending)
+				}
+				for (CompletableFuture<Path> future : pending) {
 					assertFalse(future.isDone(), "every take inside the bound must stay unsettled");
+				}
 				var thrown = assertThrows(
 						ExecutionException.class,
 						() -> submit(
@@ -745,10 +752,11 @@ class ObjectTransferTest {
 			Path destination,
 			WindowCase window,
 			long size) {
-		if (window.openEnded())
+		if (window.openEnded()) {
 			return connection.sendDownloadFile(
 					sha1.getBytes(StandardCharsets.UTF_8),
 					Connection.ObjectTake.rangedSlice(destination, null, 0, -1, -1));
+		}
 		long end = window.objectSize() > 0 ? window.objectSize() - 1 : NetUtils.WIRE_CHUNK_BYTES - 1;
 		return connection.sendDownloadFile(
 				sha1.getBytes(StandardCharsets.UTF_8),
@@ -773,9 +781,10 @@ class ObjectTransferTest {
 				inlineDispatchAdmitted.set(!future.isCompletedExceptionally());
 			})) {
 				lane.set(connection);
-				for (int i = 0; i < 16; i++)
+				for (int i = 0; i < 16; i++) {
 					takeWholeChunk(connection, sha1, directory.resolve("take-" + i))
 							.get(TlsPeer.AWAIT_SECONDS, TimeUnit.SECONDS);
+				}
 				assertTrue(callbackFired.get(), "the first settle must free a slot");
 				assertTrue(
 						inlineDispatchAdmitted.get(), "the settle's debit release must precede the slot-free callback");
@@ -801,9 +810,10 @@ class ObjectTransferTest {
 		Random random = new Random(seed);
 		byte[] data = new byte[size];
 		String words = "automodpack zstd decoder pool reuse window ";
-		for (int i = 0; i < size; i++)
+		for (int i = 0; i < size; i++) {
 			data[i] = random.nextInt(8) == 0 ? (byte) random.nextInt(256)
 					: (byte) words.charAt((i * 7 + seed) % words.length());
+		}
 		return data;
 	}
 

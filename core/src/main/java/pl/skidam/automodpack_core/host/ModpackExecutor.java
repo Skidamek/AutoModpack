@@ -183,14 +183,16 @@ public class ModpackExecutor {
 	}
 
 	public PublishResult publishIfContent(String expectedContentToken, String inlineNotes) {
-		if (!HashUtils.isCanonicalSha1(expectedContentToken))
+		if (!HashUtils.isCanonicalSha1(expectedContentToken)) {
 			return new Rejected(new Refusal("Guard token must be a canonical 40-character lowercase SHA-1", null));
+		}
 		return publishInternal(expectedContentToken, inlineNotes);
 	}
 
 	public RevertResult revert(long targetSeq, String inlineNotes) {
-		if (targetSeq < 1)
+		if (targetSeq < 1) {
 			return new Rejected(new Refusal("Rollback target must be a positive journal sequence", null));
+		}
 		ServerConfigJsons.ServerConfigFieldsV3 serverConfig = config.get();
 		try (OperationLocks.Lease operation = locks.acquire(OperationLocks.Operation.PUBLICATION)) {
 			return bindHosting(revertLocked(targetSeq, inlineNotes), serverConfig);
@@ -243,11 +245,12 @@ public class ModpackExecutor {
 
 	private ReplaceNotesResult replaceNotesLocked(String inlineNotes) throws Exception {
 		GenerationStore.Current current = generationStore.loadCurrent().orElse(null);
-		if (current == null)
+		if (current == null) {
 			return new Rejected(
 					new Refusal(
 							"No modpack has been published yet. Run /automodpack generate, or leave generate-modpack-on-start enabled to publish one at startup.",
 							null));
+		}
 		GenerationPatchNotes.Resolution notes = GenerationPatchNotes.resolve(inlineNotes, patchNotesFile);
 		if (notes.text().isBlank()) return new Rejected(new Refusal("Patch notes are empty", null));
 		JournalEntry entry = generationStore.replaceHeadNotes(notes.text());
@@ -302,9 +305,10 @@ public class ModpackExecutor {
 		CandidateState committedState = null;
 		try {
 			GenerationStore.Current current = generationStore.loadCurrent().orElse(null);
-			if (expectedContentToken != null && current == null)
+			if (expectedContentToken != null && current == null) {
 				return new Rejected(
 						new Refusal("A state guard is unavailable before the root generation is published", null));
+			}
 			FileCache fileCache = Identity.of(dataLayout.root()).files;
 			try (ModpackCandidate candidate = buildCandidate(serverConfig, current, true, fileCache)) {
 				warnUnusableSelectedGroups(candidate.manifest());
@@ -314,16 +318,18 @@ public class ModpackExecutor {
 						.between(current == null ? null : current.manifest(), candidate.manifest());
 				String token = ContentTree.tokenOf(candidate.manifest());
 				CandidateState candidateState = candidateState(current, candidate, token, diff, Optional.empty());
-				if (expectedContentToken != null && !expectedContentToken.equals(token))
+				if (expectedContentToken != null && !expectedContentToken.equals(token)) {
 					return new Rejected(
 							new Refusal("Fresh candidate content does not match the requested guard", null));
+				}
 
 				GenerationPatchNotes.Resolution notes = GenerationPatchNotes.resolve(inlineNotes, patchNotesFile);
 				publication = generationStore.publish(candidate, notes.text(), fileCache);
-				if (current != null && publication.entry().seq() == current.seq())
+				if (current != null && publication.entry().seq() == current.seq()) {
 					return new NoChanges(
 							candidateState.withoutPatchNotesSource(), currentDocument(publication), List.of(),
 							publication.hostingPaths());
+				}
 
 				candidateState = candidateState.withPatchNotesSource(notes.source());
 				committedState = candidateState;
@@ -435,11 +441,12 @@ public class ModpackExecutor {
 						groupId, groupId, groupId, groupId);
 			}
 		}
-		for (ExcludedCandidate exclusion : candidate.exclusions())
+		for (ExcludedCandidate exclusion : candidate.exclusions()) {
 			LOGGER.info(
 					"Excluded from the modpack: {}/{} - {} ({})", exclusion.source().groupId(),
 					exclusion.source().logicalPath(), exclusion.reason().name().toLowerCase(Locale.ROOT),
 					exclusion.message());
+		}
 		checkpointIdentity();
 		return candidate;
 	}
@@ -451,7 +458,7 @@ public class ModpackExecutor {
 	 */
 	private static PackAbsence refuse(ModpackCandidate candidate) {
 		GroupManifest manifest = candidate.manifest();
-		if (manifest.groups().values().stream().allMatch(group -> group.files().isEmpty()))
+		if (manifest.groups().values().stream().allMatch(group -> group.files().isEmpty())) {
 			return candidate.exclusions().isEmpty() ? new PackAbsence(
 					Kind.NOTHING_FOUND,
 					"Nothing to sync: the scan found no publishable file for any of the " + manifest.groups().size()
@@ -460,6 +467,7 @@ public class ModpackExecutor {
 					: new PackAbsence(
 							Kind.ALL_EXCLUDED, "Nothing to sync: all " + candidate.exclusions().size()
 									+ " files the scan found were excluded from the modpack. Check the exclude rules; the AutoModpack jar and server-side-only mods are never published.");
+		}
 		return absenceOf(manifest);
 	}
 
@@ -470,19 +478,21 @@ public class ModpackExecutor {
 	 * satisfies nobody.
 	 */
 	public static PackAbsence absenceOf(GroupManifest manifest) {
-		if (manifest.groups().values().stream().allMatch(group -> group.files().isEmpty()))
+		if (manifest.groups().values().stream().allMatch(group -> group.files().isEmpty())) {
 			return new PackAbsence(
 					Kind.NOTHING_FOUND,
 					"Nothing to sync: the published generation holds no files for any of the "
 							+ manifest.groups().size() + " configured groups ("
 							+ String.join(", ", manifest.groups().keySet()) + ").");
+		}
 		Set<String> defaultActive = defaultSelectedGroups(manifest);
 		boolean anyDefaultHasFiles = defaultActive.stream()
 				.anyMatch(id -> !manifest.groups().get(id).files().isEmpty());
-		if (!anyDefaultHasFiles)
+		if (!anyDefaultHasFiles) {
 			return new PackAbsence(
 					Kind.NOTHING_SELECTED, "Nothing to sync: the modpack holds " + fileCount(manifest)
 							+ " files, but no group selected by default carries any of them. Mark a group that carries files REQUIRED or RECOMMENDED.");
+		}
 		return null;
 	}
 
@@ -571,12 +581,12 @@ public class ModpackExecutor {
 		if (directory.isEmpty()) return;
 		try {
 			HttpExporter.Result result = httpExporter.export(Path.of(directory), false, serverConfig, hosting);
-			if (result instanceof HttpExporter.Result.Exported exported) LOGGER.info(exported.receipt(directory));
-			else
-				if (result instanceof HttpExporter.Result.Refused refused)
-					LOGGER.warn(
-							"Refused to export the HTTP contract tree to {}: {}", directory,
-							refused.refusal().detail());
+			if (result instanceof HttpExporter.Result.Exported exported) {
+				LOGGER.info(exported.receipt(directory));
+			} else if (result instanceof HttpExporter.Result.Refused refused) {
+				LOGGER.warn(
+						"Refused to export the HTTP contract tree to {}: {}", directory, refused.refusal().detail());
+			}
 		} catch (Exception e) {
 			LOGGER.error("Failed to export the HTTP contract tree to {}", directory, e);
 		}
@@ -603,10 +613,12 @@ public class ModpackExecutor {
 		Map<String, Path> groupDirectories = new TreeMap<>();
 		for (String groupId : serverConfig.modpack.groups.keySet()) {
 			Path groupDirectory = groupRoot.resolve(groupId).normalize();
-			if (!groupDirectory.startsWith(groupRoot))
+			if (!groupDirectory.startsWith(groupRoot)) {
 				throw new CandidateBuildException("Group directory escapes host-modpack: " + groupId);
-			if (groupDirectory.startsWith(generationRoot) || generationRoot.startsWith(groupDirectory))
+			}
+			if (groupDirectory.startsWith(generationRoot) || generationRoot.startsWith(groupDirectory)) {
 				throw new CandidateBuildException("Group directory overlaps managed generation store: " + groupId);
+			}
 			groupDirectories.put(groupId, groupDirectory);
 		}
 		Files.createDirectories(groupRoot);
@@ -616,8 +628,9 @@ public class ModpackExecutor {
 		if (main == null) return;
 		for (String root : List.of(
 				ModpackPathPolicy.MODS_ROOT, ModpackPathPolicy.CONFIG_ROOT, ModpackPathPolicy.SHADERPACKS_ROOT,
-				ModpackPathPolicy.RESOURCEPACKS_ROOT))
+				ModpackPathPolicy.RESOURCEPACKS_ROOT)) {
 			Files.createDirectories(main.resolve(root));
+		}
 	}
 
 	private void warnUndeclaredGroupFolders(ServerConfigJsons.ServerConfigFieldsV3 serverConfig) {
@@ -668,8 +681,9 @@ public class ModpackExecutor {
 			CandidateSummary summary,
 			Optional<GenerationPatchNotes.Source> patchNotesSource) {
 		public CandidateState {
-			if (!HashUtils.isCanonicalSha1(contentToken))
+			if (!HashUtils.isCanonicalSha1(contentToken)) {
 				throw new IllegalArgumentException("Invalid candidate content token");
+			}
 		}
 
 		CandidateState withPatchNotesSource(GenerationPatchNotes.Source source) {
@@ -716,8 +730,9 @@ public class ModpackExecutor {
 	/** A ready preview carrying the absence that would refuse its publication; an unpublishable candidate previews truthfully. */
 	public record PreviewReady(CandidateState state, Optional<PackAbsence> absence) implements PreviewResult {
 		public PreviewReady {
-			if (state.patchNotesSource().isEmpty())
+			if (state.patchNotesSource().isEmpty()) {
 				throw new IllegalArgumentException("Preview result requires a resolved patch-note source");
+			}
 		}
 	}
 
@@ -758,10 +773,12 @@ public class ModpackExecutor {
 			Throwable hostingSwapFailure) implements PublishResult, CommittedOutcome {
 		public Published {
 			warnings = warnings == null ? List.of() : List.copyOf(warnings);
-			if (!current.contentToken().equals(state.contentToken()))
+			if (!current.contentToken().equals(state.contentToken())) {
 				throw new IllegalArgumentException("Published generation content does not match the candidate");
-			if (state.patchNotesSource().isEmpty())
+			}
+			if (state.patchNotesSource().isEmpty()) {
 				throw new IllegalArgumentException("Published generation requires a resolved patch-note source");
+			}
 		}
 
 		public Published(CandidateState state, PackDocument current, List<String> warnings, GenerationHosting hosting) {
@@ -782,10 +799,12 @@ public class ModpackExecutor {
 			Throwable hostingSwapFailure) implements PublishResult, CommittedOutcome {
 		public NoChanges {
 			warnings = warnings == null ? List.of() : List.copyOf(warnings);
-			if (!current.contentToken().equals(state.contentToken()))
+			if (!current.contentToken().equals(state.contentToken())) {
 				throw new IllegalArgumentException("Current generation content does not match the unchanged candidate");
-			if (state.patchNotesSource().isPresent())
+			}
+			if (state.patchNotesSource().isPresent()) {
 				throw new IllegalArgumentException("No-change result cannot resolve patch notes");
+			}
 		}
 
 		public NoChanges(CandidateState state, PackDocument current, List<String> warnings, GenerationHosting hosting) {

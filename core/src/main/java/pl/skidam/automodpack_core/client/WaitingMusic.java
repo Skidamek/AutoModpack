@@ -141,8 +141,9 @@ public final class WaitingMusic {
 						if (!fetchAlive) {
 							if (chunks.isEmpty()) {
 								Throwable cause = fetchError;
-								if (cause != null)
+								if (cause != null) {
 									throw new IOException("The custom waiting music stream failed", cause);
+								}
 								return -1;
 							}
 							chunk = chunks.poll();
@@ -225,12 +226,14 @@ public final class WaitingMusic {
 								advertisedSha1.getBytes(StandardCharsets.UTF_8), temp,
 								StoragePaths.WAITING_MUSIC_MAX_BYTES, tap)
 						.join();
-				if (Files.size(temp) > StoragePaths.WAITING_MUSIC_MAX_BYTES)
+				if (Files.size(temp) > StoragePaths.WAITING_MUSIC_MAX_BYTES) {
 					throw new IOException(
 							"The served waiting music exceeds the " + StoragePaths.WAITING_MUSIC_MAX_BYTES
 									+ " byte guardrail");
-				if (!advertisedSha1.equals(HashUtils.getHash(temp)))
+				}
+				if (!advertisedSha1.equals(HashUtils.getHash(temp))) {
 					throw new IOException("The served waiting music does not match the advertised hash");
+				}
 				publish(object, temp);
 			} catch (Exception e) {
 				fetchAlive = false;

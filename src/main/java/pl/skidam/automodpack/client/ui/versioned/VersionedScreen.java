@@ -203,7 +203,9 @@ public class VersionedScreen extends Screen {
 
 	/** True while any dropdown menu is open; screens gate the UI underneath on it. */
 	protected final boolean menuOpen() {
-		for (DropdownWidget dropdown : dropdowns) if (dropdown.isMenuOpen()) return true;
+		for (DropdownWidget dropdown : dropdowns) {
+			if (dropdown.isMenuOpen()) return true;
+		}
 		return false;
 	}
 
@@ -217,7 +219,9 @@ public class VersionedScreen extends Screen {
 	/** The open menu panels, for the frame overlay and the test bridge. */
 	public final List<RowListWidget> openMenus() {
 		List<RowListWidget> menus = new ArrayList<>();
-		for (DropdownWidget dropdown : dropdowns) if (dropdown.isMenuOpen()) menus.add(dropdown.menu());
+		for (DropdownWidget dropdown : dropdowns) {
+			if (dropdown.isMenuOpen()) menus.add(dropdown.menu());
+		}
 		return menus;
 	}
 
@@ -237,7 +241,11 @@ public class VersionedScreen extends Screen {
 		/*?} else {*/
 		/*int primaryButton = 0;
 		*//*?}*/
-		if (event.button() == primaryButton) for (DropdownWidget dropdown : dropdowns) if (dropdown.consumeMenuClick(event.x(), event.y(), event.button())) return true;
+		if (event.button() == primaryButton) {
+			for (DropdownWidget dropdown : dropdowns) {
+				if (dropdown.consumeMenuClick(event.x(), event.y(), event.button())) return true;
+			}
+		}
 		return super.mouseClicked(event, bl);
 	}
 	/*?} else {*/
@@ -257,7 +265,9 @@ public class VersionedScreen extends Screen {
 	*//*?} else {*/
 	@Override
 	public boolean mouseScrolled(double mouseX, double mouseY, double xDelta, double yDelta) {
-		for (DropdownWidget dropdown : dropdowns) if (dropdown.consumeMenuScroll(mouseX, mouseY, yDelta)) return true;
+		for (DropdownWidget dropdown : dropdowns) {
+			if (dropdown.consumeMenuScroll(mouseX, mouseY, yDelta)) return true;
+		}
 		return super.mouseScrolled(mouseX, mouseY, xDelta, yDelta);
 	}
 	/*?}*/

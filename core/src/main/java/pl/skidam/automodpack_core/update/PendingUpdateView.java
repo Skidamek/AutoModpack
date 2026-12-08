@@ -102,10 +102,12 @@ public final class PendingUpdateView {
 		if (started() && pending != null && pending.plan().files() != null) {
 			Map<String, UpdatePlan.FileState> files = new LinkedHashMap<>();
 			for (UpdatePlan.FileEdit projected : pending.plan().files()) {
-				if (projected == null || projected.root() != UpdatePlan.Root.PROJECTION || projected.after() == null)
+				if (projected == null || projected.root() != UpdatePlan.Root.PROJECTION || projected.after() == null) {
 					continue;
-				if (!HashUtils.isSha1(projected.expectedHash()) || projected.expectedSize() < 0)
+				}
+				if (!HashUtils.isSha1(projected.expectedHash()) || projected.expectedSize() < 0) {
 					throw new IOException("Pending projection file metadata is invalid");
+				}
 				files.put(
 						LogicalPath.normalize(projected.relativePath()),
 						new UpdatePlan.FileState(projected.expectedHash(), projected.expectedSize(), true));
@@ -115,8 +117,9 @@ public final class PendingUpdateView {
 		StagedProjection.Manifest deferred = StagedProjection.pendingComplete(storage);
 		if (deferred == null) return Map.of();
 		Map<String, UpdatePlan.FileState> files = new LinkedHashMap<>();
-		for (StagedProjection.Row row : deferred.files())
+		for (StagedProjection.Row row : deferred.files()) {
 			files.put(row.path(), new UpdatePlan.FileState(row.sha1(), row.size(), true));
+		}
 		return Collections.unmodifiableMap(files);
 	}
 
@@ -139,9 +142,11 @@ public final class PendingUpdateView {
 		if (pending == null) return Set.of();
 		try {
 			TreeSet<String> paths = new TreeSet<>();
-			for (UpdatePlan.FileEdit projected : pending.plan().files())
-				if (projected != null && projected.root() == UpdatePlan.Root.GAME_DIR)
+			for (UpdatePlan.FileEdit projected : pending.plan().files()) {
+				if (projected != null && projected.root() == UpdatePlan.Root.GAME_DIR) {
 					paths.add(LogicalPath.normalize(projected.relativePath()));
+				}
+			}
 			return Collections.unmodifiableSet(paths);
 		} catch (RuntimeException e) {
 			throw new IOException("Pending managed live paths are invalid", e);
@@ -172,10 +177,12 @@ public final class PendingUpdateView {
 		Objects.requireNonNull(current, "current config");
 		Objects.requireNonNull(persisted, "persisted config");
 		UpdateTransaction pending = pending();
-		if (pending == null || pending.plan().plannedClientConfig() == null)
+		if (pending == null || pending.plan().plannedClientConfig() == null) {
 			return new ClientConfigJsons.ClientConfigFieldsV3(current);
-		if (pending.expectedClientConfig == null)
+		}
+		if (pending.expectedClientConfig == null) {
 			throw new IOException("Pending client configuration precondition is missing");
+		}
 		return persisted.rebase(pending.expectedClientConfig, pending.plan().plannedClientConfig());
 	}
 
@@ -206,10 +213,12 @@ public final class PendingUpdateView {
 
 	private ModpackJsons.ModpackContentFields resolveStagedTarget(UpdateTransaction pending) throws IOException {
 		if (pending == null || pending.purpose == null || pending.plan().files() == null
-				|| pending.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE)
+				|| pending.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE) {
 			return null;
-		if (pending.plan().packTarget().contentToken() == null)
+		}
+		if (pending.plan().packTarget().contentToken() == null) {
 			throw new IOException("Pending projection target generation is missing");
+		}
 		try {
 			PackDocument document = new ClientGenerationStore(storage).document(pending);
 			SelectionIntent intent = pending.purpose == UpdateTransaction.Purpose.MODPACK_UPDATE

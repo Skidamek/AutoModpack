@@ -146,16 +146,18 @@ abstract class HttpContractFixtures {
 
 	static String headOf(byte[] response) {
 		for (int i = 0; i < response.length - 3; i++) {
-			if (response[i] == '\r' && response[i + 1] == '\n' && response[i + 2] == '\r' && response[i + 3] == '\n')
+			if (response[i] == '\r' && response[i + 1] == '\n' && response[i + 2] == '\r' && response[i + 3] == '\n') {
 				return new String(response, 0, i + 4, StandardCharsets.UTF_8);
+			}
 		}
 		return new String(response, StandardCharsets.UTF_8);
 	}
 
 	static byte[] bodyOf(byte[] response) {
 		for (int i = 0; i < response.length - 3; i++) {
-			if (response[i] == '\r' && response[i + 1] == '\n' && response[i + 2] == '\r' && response[i + 3] == '\n')
+			if (response[i] == '\r' && response[i + 1] == '\n' && response[i + 2] == '\r' && response[i + 3] == '\n') {
 				return Arrays.copyOfRange(response, i + 4, response.length);
+			}
 		}
 		return new byte[0];
 	}

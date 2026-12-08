@@ -83,7 +83,9 @@ public class ProxyProtocolHandler extends ByteToMessageDecoder {
 		int start = in.readerIndex();
 		int readable = in.readableBytes();
 		int compared = Math.min(readable, signature.length);
-		for (int i = 0; i < compared; i++) if (in.getByte(start + i) != signature[i]) return 0;
+		for (int i = 0; i < compared; i++) {
+			if (in.getByte(start + i) != signature[i]) return 0;
+		}
 		return readable >= signature.length ? 2 : 1;
 	}
 

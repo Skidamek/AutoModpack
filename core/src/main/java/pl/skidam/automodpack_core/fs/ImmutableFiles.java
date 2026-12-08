@@ -132,8 +132,9 @@ public final class ImmutableFiles {
 
 	private static Path requireRegular(Path file) throws IOException {
 		Path normalized = file.toAbsolutePath().normalize();
-		if (!Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(normalized))
+		if (!Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(normalized)) {
 			throw new IOException("Immutable path is not a regular file: " + normalized);
+		}
 		return normalized;
 	}
 
@@ -216,9 +217,10 @@ public final class ImmutableFiles {
 				permissions.addAll(posix.readAttributes().permissions());
 				permissions.removeAll(WRITE_PERMISSIONS);
 				posix.setPermissions(permissions);
-				if (!disjoint(posix.readAttributes().permissions(), WRITE_PERMISSIONS))
+				if (!disjoint(posix.readAttributes().permissions(), WRITE_PERMISSIONS)) {
 					throw new UnenforceableReadOnlyException(
 							"Filesystem did not make immutable file read-only: " + normalized);
+				}
 				channel.force();
 			}
 			return true;
@@ -229,20 +231,23 @@ public final class ImmutableFiles {
 			if (dos.readAttributes().isReadOnly()) return false;
 			try (ForceChannel channel = new ForceChannel(normalized)) {
 				dos.setReadOnly(true);
-				if (!dos.readAttributes().isReadOnly())
+				if (!dos.readAttributes().isReadOnly()) {
 					throw new UnenforceableReadOnlyException(
 							"Filesystem did not make immutable file read-only: " + normalized);
+				}
 				channel.force();
 			}
 			return true;
 		}
 		try {
-			if (!normalized.toFile().setReadOnly())
+			if (!normalized.toFile().setReadOnly()) {
 				throw new UnenforceableReadOnlyException(
 						"Filesystem has no enforceable read-only policy for immutable file: " + normalized);
-			if (!blocksWrites(normalized))
+			}
+			if (!blocksWrites(normalized)) {
 				throw new UnenforceableReadOnlyException(
 						"Filesystem did not enforce its read-only policy for immutable file: " + normalized);
+			}
 		} catch (UnsupportedOperationException | IllegalArgumentException e) {
 			throw new UnenforceableReadOnlyException(
 					"Filesystem has no enforceable read-only policy for immutable file: " + normalized, e);
@@ -312,8 +317,9 @@ public final class ImmutableFiles {
 			if (dos.readAttributes().isReadOnly()) dos.setReadOnly(false);
 			return;
 		}
-		if (!normalized.toFile().setWritable(true, true))
+		if (!normalized.toFile().setWritable(true, true)) {
 			throw new IOException("Cannot make publication temporary writable: " + normalized);
+		}
 	}
 
 	private static void grantOwnerWrite(PosixFileAttributeView posix) throws IOException {
@@ -324,7 +330,9 @@ public final class ImmutableFiles {
 	}
 
 	private static boolean disjoint(Set<PosixFilePermission> left, Set<PosixFilePermission> right) {
-		for (PosixFilePermission permission : right) if (left.contains(permission)) return false;
+		for (PosixFilePermission permission : right) {
+			if (left.contains(permission)) return false;
+		}
 		return true;
 	}
 

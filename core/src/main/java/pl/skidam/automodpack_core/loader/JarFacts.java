@@ -98,7 +98,9 @@ public record JarFacts(
 	/** Whether this jar ships any of the named services. The wanted set is the caller's question, not a catalog this value stores. */
 	public boolean providesAny(Set<String> wanted) {
 		if (wanted == null || wanted.isEmpty() || services.isEmpty()) return false;
-		for (String service : services) if (wanted.contains(service)) return true;
+		for (String service : services) {
+			if (wanted.contains(service)) return true;
+		}
 		return false;
 	}
 

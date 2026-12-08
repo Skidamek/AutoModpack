@@ -94,13 +94,16 @@ public final class ClientGenerationDiff {
 			corrupt = canonical(corrupt);
 			missing = canonical(missing);
 			Map<String, List<Path>> normalizedSources = new LinkedHashMap<>();
-			if (sources != null)
-				for (var entry : sources.entrySet())
+			if (sources != null) {
+				for (var entry : sources.entrySet()) {
 					normalizedSources.put(normalize(entry.getKey()), List.copyOf(entry.getValue()));
+				}
+			}
 			sources = Collections.unmodifiableMap(normalizedSources);
 			Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> normalizedItems = new LinkedHashMap<>();
-			if (items != null)
+			if (items != null) {
 				for (var entry : items.entrySet()) normalizedItems.put(normalize(entry.getKey()), entry.getValue());
+			}
 			items = Collections.unmodifiableMap(normalizedItems);
 			fetchItems = List.copyOf(fetchItems == null ? List.of() : fetchItems);
 		}
@@ -108,7 +111,9 @@ public final class ClientGenerationDiff {
 		private static Set<String> canonical(Collection<String> values) {
 			if (values == null) return Set.of();
 			TreeSet<String> normalized = new TreeSet<>();
-			for (String value : values) if (value != null) normalized.add(normalize(value));
+			for (String value : values) {
+				if (value != null) normalized.add(normalize(value));
+			}
 			return Collections.unmodifiableSet(normalized);
 		}
 
@@ -155,8 +160,11 @@ public final class ClientGenerationDiff {
 		public Baseline {
 			priorGameDir = Map.copyOf(priorGameDir == null ? Map.of() : priorGameDir);
 			Set<String> hashes = new TreeSet<>();
-			if (availableObjectHashes != null)
-				for (String hash : availableObjectHashes) if (hash != null) hashes.add(normalize(hash));
+			if (availableObjectHashes != null) {
+				for (String hash : availableObjectHashes) {
+					if (hash != null) hashes.add(normalize(hash));
+				}
+			}
 			availableObjectHashes = Collections.unmodifiableSet(hashes);
 		}
 	}
@@ -297,12 +305,13 @@ public final class ClientGenerationDiff {
 			// A planned object is unpinned until the journal names it: hold a planning lease across the write so a
 			// concurrent shared-root collection cannot delete it in the window before commit.
 			ClientObjectStore.leaseForPlan(storage, Set.of(state.sha1()));
-			if (!FileIntegrity.matchesNamed(object, state.size(), state.sha1(), cache))
+			if (!FileIntegrity.matchesNamed(object, state.size(), state.sha1(), cache)) {
 				VerifiedFileTransfer.publish(
 						VerifiedFileTransfer.Request.of(
 								livePath, object, state.size(), state.sha1(), VerifiedFileTransfer.How.COPY,
 								VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE)
 								.cache(cache));
+			}
 			if (overlayFiles != null) overlayFiles.put(relative, state);
 			deletedPaths.remove(relative);
 			mutated = true;
@@ -316,27 +325,31 @@ public final class ClientGenerationDiff {
 		if (mutated && overlayFiles != null) storage.replaceOverlayFiles(installed.modpackId, overlayFiles);
 		ClientOverlaySnapshot patchedOverlay = observed.installedOverlay();
 		if (mutated && overlayFiles != null) {
-			for (String removed : initialDeletedPaths)
+			for (String removed : initialDeletedPaths) {
 				if (!deletedPaths.contains(removed) && !overlayFiles.containsKey(removed)) overlayFiles.remove(removed);
+			}
 			for (String deleted : deletedPaths) overlayFiles.put(deleted, new FileState(null, -1, false));
 			patchedOverlay = ClientOverlaySnapshot.of(overlayFiles);
 		}
-		if (repairs > 0)
+		if (repairs > 0) {
 			StateHistory.snapshotIfDirty(
 					storage, reconcileExtraKeys(installed), ClientStateJournal.Kind.SYNC_BACK, installed.modpackId,
 					"put-back-" + repairs);
+		}
 		boolean sameOverlay = observed.target() == null || observed.target().modpackId.equals(installed.modpackId);
 		ClientOverlaySnapshot plannedOverlay = sameOverlay ? patchedOverlay : observed.overlay();
 		if (sameOverlay && patchedOverlay != null) {
 			files.keySet().removeIf(key -> key.root() == Root.OVERLAY);
-			for (var entry : patchedOverlay.files().entrySet())
+			for (var entry : patchedOverlay.files().entrySet()) {
 				files.put(new FileKey(Root.OVERLAY, entry.getKey()), entry.getValue());
+			}
 		}
 		UpdatePlanner.SelectionContext selection = observed.selection();
-		if (selection != null && patchedOverlay != null)
+		if (selection != null && patchedOverlay != null) {
 			selection = new UpdatePlanner.SelectionContext(
 					selection.previousModpackId(), selection.previousManifest(), patchedOverlay.files(),
 					selection.priorGameDir(), selection.availableBaselineObjects(), selection.deselectedPaths());
+		}
 		Map<FileKey, FileKey> sameFiles = sameFiles(
 				storage, files, observed.target() == null ? installed.modpackId : observed.target().modpackId);
 		return new Result(
@@ -358,13 +371,15 @@ public final class ClientGenerationDiff {
 		Set<String> verified = new TreeSet<>();
 		for (String hash : unresolved) {
 			var item = observed.objects().items().get(normalize(hash));
-			if (item != null && FileIntegrity.matchesNamed(storage.objectFile(hash), item.size, hash, cache))
+			if (item != null && FileIntegrity.matchesNamed(storage.objectFile(hash), item.size, hash, cache)) {
 				verified.add(hash);
+			}
 		}
-		if (verified.size() != unresolved.size())
+		if (verified.size() != unresolved.size()) {
 			throw new IOException(
 					"Verified selected-target objects are still missing after acquisition: "
 							+ (unresolved.size() - verified.size()));
+		}
 		ObjectCensus objects = observed.objects().verified(verified);
 		ActiveModInspection activeMods = inspectActiveMods(storage, observed.targetItems(), objects, loader);
 		List<UpdatePlanner.NestedCandidate> nestedCandidates = inspectNestedCopies(
@@ -398,8 +413,9 @@ public final class ClientGenerationDiff {
 		Map<String, FileState> files = new LinkedHashMap<>();
 		Path activeDirectory = storage.activeDirectory();
 		if (!Files.isDirectory(activeDirectory, LinkOption.NOFOLLOW_LINKS)
-				|| FileTrees.isRedirectingLink(activeDirectory))
+				|| FileTrees.isRedirectingLink(activeDirectory)) {
 			return files;
+		}
 		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> published = publishedItems(installed);
 		FileCache.walkRegularFiles(activeDirectory, (path, snapshot) -> {
 			String relative = LogicalPath.normalize(activeDirectory.relativize(path).toString());
@@ -407,12 +423,12 @@ public final class ClientGenerationDiff {
 			// Finder, Explorer and NFS litter is no drift: a staged swap drops it, and it never makes an update.
 			if (item == null && isJunk(relative)) return;
 			long size = snapshot.size();
-			if (item != null && item.sha1 != null && item.size == size
-					&& FileIntegrity
-							.matchesObject(path, snapshot, storage.objectFile(item.sha1), item.size, item.sha1, cache))
+			if (item != null && item.sha1 != null && item.size == size && FileIntegrity
+					.matchesObject(path, snapshot, storage.objectFile(item.sha1), item.size, item.sha1, cache)) {
 				files.put(relative, new FileState(HashUtils.normalizeSha1(item.sha1), size, true));
-			else
+			} else {
 				files.put(relative, new FileState(cache.getOrComputeHash(path, snapshot), size, true));
+			}
 		});
 		return files;
 	}
@@ -456,9 +472,11 @@ public final class ClientGenerationDiff {
 			PendingUpdateView pending) throws IOException {
 		Set<String> paths = new HashSet<>(targetItems.keySet());
 		paths.addAll(installedItems.keySet());
-		if (installed != null && installed.ownershipLedger != null && installed.ownershipLedger.entries != null)
-			for (var entry : installed.ownershipLedger.entries)
+		if (installed != null && installed.ownershipLedger != null && installed.ownershipLedger.entries != null) {
+			for (var entry : installed.ownershipLedger.entries) {
 				if (entry != null) paths.add(LogicalPath.normalize(entry.logicalPath));
+			}
+		}
 		paths.addAll(pending.gamePaths());
 		return paths;
 	}
@@ -517,8 +535,9 @@ public final class ClientGenerationDiff {
 		String relative = LogicalPath.normalize(item.file);
 		var targetItem = targetItems.get(relative);
 		if (targetItem == null || !targetItem.sha1.equalsIgnoreCase(item.sha1)
-				|| ModpackPathPolicy.isActiveCanonicalMod(relative))
+				|| ModpackPathPolicy.isActiveCanonicalMod(relative)) {
 			return false;
+		}
 		if (live == null || !live.regularFile() || !HashUtils.isSha1(live.sha1())) return false;
 		long size = live.size();
 		if (size == item.size && item.sha1.equalsIgnoreCase(live.sha1())) return false;
@@ -534,13 +553,14 @@ public final class ClientGenerationDiff {
 		// Each planned object is leased across its write; a shared-root collection cannot remove bytes the plan has not
 		// journaled yet.
 		ClientObjectStore.leaseForPlan(storage, Set.of(live.sha1()));
-		if (!FileIntegrity.matchesNamed(driftObject, size, live.sha1(), cache))
+		if (!FileIntegrity.matchesNamed(driftObject, size, live.sha1(), cache)) {
 			VerifiedFileTransfer.publish(
 					VerifiedFileTransfer.Request
 							.of(
 									livePath, driftObject, size, live.sha1(), VerifiedFileTransfer.How.COPY,
 									VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE)
 							.cache(cache));
+		}
 		ClientObjectStore.leaseForPlan(storage, Set.of(item.sha1));
 		VerifiedFileTransfer.publish(
 				VerifiedFileTransfer.Request
@@ -557,8 +577,9 @@ public final class ClientGenerationDiff {
 		for (var item : activeTarget.list) {
 			if (item == null || item.file == null) continue;
 			String rel = LogicalPath.normalize(item.file);
-			if (item.editable || !ModpackPathPolicy.isActiveCanonicalMod(rel))
+			if (item.editable || !ModpackPathPolicy.isActiveCanonicalMod(rel)) {
 				extra.add(new InstanceTree.Key(Root.GAME_DIR, "", rel));
+			}
 		}
 		return extra;
 	}
@@ -579,20 +600,23 @@ public final class ClientGenerationDiff {
 			Map<FileKey, FileState> files,
 			String modpackId) throws IOException {
 		Map<FileKey, List<FileKey>> candidates = new HashMap<>();
-		for (FileKey key : files.keySet().stream().sorted(FileKey.ORDER).toList())
+		for (FileKey key : files.keySet().stream().sorted(FileKey.ORDER).toList()) {
 			candidates
 					.computeIfAbsent(
 							new FileKey(key.root(), PathFold.key(key.relativePath())), ignored -> new ArrayList<>())
 					.add(key);
+		}
 		Map<FileKey, FileKey> sameFiles = new HashMap<>();
-		for (List<FileKey> spellings : candidates.values()) for (int index = 1; index < spellings.size(); index++) {
-			FileKey spelling = spellings.get(index);
-			for (FileKey first : spellings.subList(0, index)) {
-				if (sameFiles.containsKey(first)) continue;
-				if (PathFold.sameFile(
-						storage.root(first.root(), modpackId), first.relativePath(), spelling.relativePath())) {
-					sameFiles.put(spelling, first);
-					break;
+		for (List<FileKey> spellings : candidates.values()) {
+			for (int index = 1; index < spellings.size(); index++) {
+				FileKey spelling = spellings.get(index);
+				for (FileKey first : spellings.subList(0, index)) {
+					if (sameFiles.containsKey(first)) continue;
+					if (PathFold.sameFile(
+							storage.root(first.root(), modpackId), first.relativePath(), spelling.relativePath())) {
+						sameFiles.put(spelling, first);
+						break;
+					}
 				}
 			}
 		}
@@ -647,8 +671,9 @@ public final class ClientGenerationDiff {
 							return null;
 						}
 					});
-			for (int i = 0; i < missed.size(); i++)
+			for (int i = 0; i < missed.size(); i++) {
 				if (inspected.get(i) != null) inspectedMisses.put(missed.get(i).relative(), inspected.get(i));
+			}
 		}
 		Set<String> forceCopyPaths = new TreeSet<>();
 		List<UpdatePlan.ModInfo> mods = new ArrayList<>();
@@ -662,8 +687,9 @@ public final class ClientGenerationDiff {
 					new UpdatePlan.ModInfo(
 							entry.relative(), entry.item().sha1, entry.item().size, inspection.version(),
 							inspection.ids(), inspection.deps()));
-			if (collectPackRoots && !ModpackPathPolicy.isSelfMod(inspection.ids()))
+			if (collectPackRoots && !ModpackPathPolicy.isSelfMod(inspection.ids())) {
 				packRoots.add(new NestedConflicts.PackRoot(entry.relative(), inspection));
+			}
 		}
 		return new ActiveModInspection(Set.copyOf(forceCopyPaths), mods, packRoots);
 	}
@@ -679,8 +705,9 @@ public final class ClientGenerationDiff {
 		FileCache cache = storage.identity().files;
 		if (!loader.discoversNestedConflicts()) return List.of();
 		Set<String> packRootIds = new HashSet<>();
-		for (UpdatePlan.ModInfo mod : targetMods)
+		for (UpdatePlan.ModInfo mod : targetMods) {
 			if (!ModpackPathPolicy.isSelfMod(mod.ids())) packRootIds.addAll(mod.ids());
+		}
 		List<GeneratedBundle.Item> items = new ArrayList<>();
 		Set<NestedConflicts.Collider> colliders = new LinkedHashSet<>();
 		Set<String> previouslyCopiedPaths = previousCopies.stream()
@@ -705,12 +732,13 @@ public final class ClientGenerationDiff {
 			size = Files.size(staging);
 			Path storeFile = storage.objectFile(hash);
 			ClientObjectStore.leaseForPlan(storage, Set.of(hash));
-			if (!FileIntegrity.matchesNamed(storeFile, size, hash, cache))
+			if (!FileIntegrity.matchesNamed(storeFile, size, hash, cache)) {
 				VerifiedFileTransfer.publish(
 						VerifiedFileTransfer.Request.of(
 								staging, storeFile, size, hash, VerifiedFileTransfer.How.COPY,
 								VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE)
 								.cache(cache));
+			}
 		} finally {
 			Files.deleteIfExists(staging);
 		}
@@ -736,9 +764,11 @@ public final class ClientGenerationDiff {
 		if (!Files.isRegularFile(liveBundle, LinkOption.NOFOLLOW_LINKS)) return false;
 		String observed = cache.getOrComputeHash(liveBundle);
 		if (observed.equalsIgnoreCase(bundleHash)) return true;
-		for (UpdatePlan.NestedCopy previous : previousCopies)
-			if (previous.relativePath().equalsIgnoreCase(relativePath) && previous.sha1().equalsIgnoreCase(observed))
+		for (UpdatePlan.NestedCopy previous : previousCopies) {
+			if (previous.relativePath().equalsIgnoreCase(relativePath) && previous.sha1().equalsIgnoreCase(observed)) {
 				return true;
+			}
+		}
 		return false;
 	}
 
@@ -781,28 +811,34 @@ public final class ClientGenerationDiff {
 					census(storage, targetItems, installedItems, Baseline.EMPTY, drift, pending), ModCensus.EMPTY, null,
 					null, null, null, Baseline.EMPTY, false);
 		}
-		if (mode == Mode.VERDICT)
+		if (mode == Mode.VERDICT) {
 			return verdict(
 					storage, cache, target, installed, active, expectedConfig, logicalConfig, plannedConfig, pending,
 					targetItems, installedItems, files);
+		}
 
-		for (var entry : readProjection(storage, active, installed, pending).entrySet())
+		for (var entry : readProjection(storage, active, installed, pending).entrySet()) {
 			files.put(new FileKey(Root.PROJECTION, entry.getKey()), entry.getValue());
+		}
 		Map<String, FileState> advertised = advertisedLiveFiles(targetItems, installedItems);
 		ClientOverlaySnapshot overlay = null;
 		ClientOverlaySnapshot installedOverlay;
 		ClientOverlaySnapshot previousOverlay = null;
 		String targetOverlayPack = target == null ? null : target.modpackId;
-		if (targetOverlayPack != null && !targetOverlayPack.isBlank())
+		if (targetOverlayPack != null && !targetOverlayPack.isBlank()) {
 			overlay = storage.overlaySnapshot(targetOverlayPack);
+		}
 		String installedOverlayPack = installed == null ? targetOverlayPack : installed.modpackId;
 		installedOverlay = overlay;
 		if (installedOverlayPack != null && !installedOverlayPack.isBlank()
-				&& !installedOverlayPack.equals(targetOverlayPack))
+				&& !installedOverlayPack.equals(targetOverlayPack)) {
 			installedOverlay = storage.overlaySnapshot(installedOverlayPack);
-		if (overlay != null)
-			for (var entry : overlay.files().entrySet())
+		}
+		if (overlay != null) {
+			for (var entry : overlay.files().entrySet()) {
 				files.put(new FileKey(Root.OVERLAY, entry.getKey()), entry.getValue());
+			}
+		}
 
 		List<Path> modChildren = List.of();
 		// A relocated mods/ directory is a supported setup, so the root itself may resolve through a symbolic link or
@@ -811,8 +847,9 @@ public final class ClientGenerationDiff {
 			try (Stream<Path> stream = Files.list(storage.modsDirectory())) {
 				modChildren = stream.toList();
 			}
-			for (Path path : modChildren)
+			for (Path path : modChildren) {
 				putFileState(storage, files, Root.GAME_DIR, storage.gameDirectory(), path, cache, advertised);
+			}
 		}
 		Set<String> listedMods = new HashSet<>();
 		for (Path path : modChildren) listedMods.add(PathFold.key("mods/" + path.getFileName()));
@@ -835,8 +872,9 @@ public final class ClientGenerationDiff {
 		UpdatePlanner.SelectionContext selection = null;
 		Set<String> deselected = Set.of();
 		if (target != null && installed != null) {
-			if (!installed.modpackId.equals(target.modpackId))
+			if (!installed.modpackId.equals(target.modpackId)) {
 				previousOverlay = storage.overlaySnapshot(installed.modpackId);
+			}
 			deselected = deselectedPaths(installed, selectedTarget);
 			boolean switches = !installed.modpackId.equals(target.modpackId);
 			if (switches || !deselected.isEmpty()) {
@@ -853,8 +891,9 @@ public final class ClientGenerationDiff {
 				: previousCopies(storage, installed, pending);
 		if (!baseline.priorGameDir().isEmpty()) {
 			Set<String> available = new TreeSet<>();
-			for (InstanceTree.TrackedFile file : baseline.priorGameDir().values())
+			for (InstanceTree.TrackedFile file : baseline.priorGameDir().values()) {
 				if (objects.present().contains(normalize(file.sha1()))) available.add(normalize(file.sha1()));
+			}
 			baseline = new Baseline(baseline.priorGameDir(), available);
 		}
 		if (target != null && installed != null) {
@@ -889,13 +928,15 @@ public final class ClientGenerationDiff {
 				&& (target.contentToken.isBlank() || target.contentToken.equals(active.contentToken));
 		Map<String, FileState> projection = projectionUsable ? readProjection(storage, active, installed, pending)
 				: Map.of();
-		for (var entry : projection.entrySet())
+		for (var entry : projection.entrySet()) {
 			files.put(new FileKey(Root.PROJECTION, entry.getKey()), entry.getValue());
+		}
 		Map<String, FileState> advertised = advertisedLiveFiles(targetItems, installedItems);
-		for (String gamePath : gamePaths(Map.of(), installedItems, installed, pending))
+		for (String gamePath : gamePaths(Map.of(), installedItems, installed, pending)) {
 			putFileState(
 					storage, files, Root.GAME_DIR, storage.gameDirectory(), storage.gamePath(gamePath), cache,
 					advertised);
+		}
 		Verdict verdict = projectionPresent ? evaluate(active, target, files, projection) : Verdict.UPDATE;
 		boolean projectionChanged = verdict == Verdict.UPDATE && tokenMatches(installed, target);
 		return new Result(
@@ -935,8 +976,9 @@ public final class ClientGenerationDiff {
 		FileCache cache = storage.identity().files;
 		for (String logicalPath : OwnershipLedger.fromFields(manifest.ownershipLedger).entries().keySet()) {
 			Optional<FileKey> cleanup = UpdatePlanner.managedCleanupKey(logicalPath);
-			if (cleanup.isEmpty() || cleanup.get().root() != Root.GAME_DIR || files.containsKey(cleanup.get()))
+			if (cleanup.isEmpty() || cleanup.get().root() != Root.GAME_DIR || files.containsKey(cleanup.get())) {
 				continue;
+			}
 			putFileState(
 					storage, files, Root.GAME_DIR, storage.gameDirectory(),
 					storage.gamePath(cleanup.get().relativePath()), cache, advertised);
@@ -962,8 +1004,9 @@ public final class ClientGenerationDiff {
 			if (mod == null) continue;
 			String relativePath = LogicalPath
 					.normalize(storage.gameDirectory().relativize(path.toAbsolutePath().normalize()).toString());
-			if (ModpackPathPolicy.isGeneratedBundlePath(relativePath) || ModpackPathPolicy.isSelfMod(mod.ids()))
+			if (ModpackPathPolicy.isGeneratedBundlePath(relativePath) || ModpackPathPolicy.isSelfMod(mod.ids())) {
 				continue;
+			}
 			roots.add(new NestedConflicts.StandardRoot(relativePath, mod));
 		}
 		return roots;
@@ -1030,12 +1073,14 @@ public final class ClientGenerationDiff {
 				continue;
 			}
 			// A baseline object that is not in CAS is already reported by the empty availability set; it is never fetched.
-			if (baselineHashes.contains(hash) && !targetHashes.contains(hash) && !committedHashes.contains(hash))
+			if (baselineHashes.contains(hash) && !targetHashes.contains(hash) && !committedHashes.contains(hash)) {
 				continue;
+			}
 			if (Files.isRegularFile(object, LinkOption.NOFOLLOW_LINKS)) corrupt.add(hash);
 			List<Path> verified = new ArrayList<>();
-			for (Path candidate : candidatePaths(storage, item, pending))
+			for (Path candidate : candidatePaths(storage, item, pending)) {
 				if (FileIntegrity.matchesObject(candidate, object, size, hash, cache)) verified.add(candidate);
+			}
 			if (!verified.isEmpty()) sources.put(hash, List.copyOf(verified));
 			else missing.add(hash);
 		}
@@ -1063,8 +1108,9 @@ public final class ClientGenerationDiff {
 		if (transaction != null && transaction.plan().files() != null) {
 			for (UpdatePlan.FileEdit projected : transaction.plan().files()) {
 				if (projected == null || projected.root() != Root.PROJECTION || projected.after() == null
-						|| !HashUtils.isSha1(projected.expectedHash()))
+						|| !HashUtils.isSha1(projected.expectedHash())) {
 					continue;
+				}
 				if (!relative.equals(LogicalPath.normalize(projected.relativePath()))) continue;
 				candidates.add(storage.objectFile(projected.expectedHash()));
 			}
@@ -1088,23 +1134,26 @@ public final class ClientGenerationDiff {
 
 	private static List<UpdatePlan.ModInfo> standardMods(List<NestedConflicts.StandardRoot> roots) throws IOException {
 		List<UpdatePlan.ModInfo> mods = new ArrayList<>();
-		for (NestedConflicts.StandardRoot root : roots)
+		for (NestedConflicts.StandardRoot root : roots) {
 			mods.add(
 					new UpdatePlan.ModInfo(
 							root.logicalPath(), root.mod().hash(), Files.size(root.mod().path()), root.mod().version(),
 							root.mod().ids(), root.mod().deps()));
+		}
 		return mods;
 	}
 
 	private static Set<String> deselectedPaths(
 			ModpackJsons.ModpackContentFields installed,
 			SelectedModpackTarget target) {
-		if (installed.selectedGroups == null || !installed.modpackId.equals(target.manifest().modpackId()))
+		if (installed.selectedGroups == null || !installed.modpackId.equals(target.manifest().modpackId())) {
 			return Set.of();
+		}
 		Set<String> paths = new HashSet<>();
 		target.manifest().groups().forEach((groupId, group) -> {
-			if (installed.selectedGroups.contains(groupId) && !target.selection().selectedGroups().contains(groupId))
+			if (installed.selectedGroups.contains(groupId) && !target.selection().selectedGroups().contains(groupId)) {
 				group.files().keySet().forEach(path -> paths.add(LogicalPath.normalize(path)));
+			}
 		});
 		return paths;
 	}
@@ -1128,7 +1177,9 @@ public final class ClientGenerationDiff {
 		Set<String> targetPaths = target.list.stream()
 				.map(item -> LogicalPath.normalize(item.file))
 				.collect(Collectors.toSet());
-		for (String relative : projection.keySet()) if (!targetPaths.contains(relative)) return Verdict.UPDATE;
+		for (String relative : projection.keySet()) {
+			if (!targetPaths.contains(relative)) return Verdict.UPDATE;
+		}
 		return Verdict.CURRENT;
 	}
 

@@ -48,8 +48,9 @@ class HttpContractTest extends HttpContractFixtures {
 		assertTrue(response.startsWith("HTTP/1.1 200 OK\r\n"), response);
 		assertTrue(response.contains("ETag: \"" + fixture.objectHash() + "\"\r\n"), response);
 		assertEquals(fixture.objectContent(), bodyOf(response));
-		for (String bad : List.of("/objects/zzzz", "/unknown", "/head/", "/head?v=2", "/waiting-music.ogg"))
+		for (String bad : List.of("/objects/zzzz", "/unknown", "/head/", "/head?v=2", "/waiting-music.ogg")) {
 			assertEquals("HTTP/1.1 404 Not Found", statusOf(exchange(channel, request(bad))), bad);
+		}
 		assertTrue(channel.isOpen());
 	}
 

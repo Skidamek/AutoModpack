@@ -64,8 +64,9 @@ public final class RuntimeJar {
 		} catch (RuntimeException e) {
 			throw new IOException("Cannot locate runtime dependency " + type.getName(), e);
 		}
-		if (!Files.isRegularFile(path) && !Files.isDirectory(path))
+		if (!Files.isRegularFile(path) && !Files.isDirectory(path)) {
 			throw new IOException("Runtime dependency is unavailable: " + path);
+		}
 		return path;
 	}
 
@@ -79,13 +80,14 @@ public final class RuntimeJar {
 		Path absoluteDirectory = directory.toAbsolutePath().normalize();
 		Files.createDirectories(absoluteDirectory);
 		Path runtimeJar = absoluteDirectory.resolve(PREFIX + hash + ".jar");
-		if (!FileIntegrity.matches(runtimeJar, size, hash, cache))
+		if (!FileIntegrity.matches(runtimeJar, size, hash, cache)) {
 			VerifiedFileTransfer.publish(
 					VerifiedFileTransfer.Request
 							.of(
 									sourceJar, runtimeJar, size, hash, VerifiedFileTransfer.How.COPY,
 									VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.MUTABLE)
 							.cache(cache));
+		}
 		return runtimeJar;
 	}
 

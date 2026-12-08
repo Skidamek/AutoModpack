@@ -230,27 +230,30 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 					for (ModpackCandidate candidate : batch) {
 						GenerationStore.Publication publication = store.publish(candidate, "", null);
 						String receipt = receipt(objects);
-						for (String sha1 : ContentTree.fromManifest(publication.manifest()).objectHashes())
+						for (String sha1 : ContentTree.fromManifest(publication.manifest()).objectHashes()) {
 							assertTrue(receipt.contains(sha1), "the receipt pins the head a publish just promoted");
+						}
 					}
 				} finally {
 					done.set(true);
 				}
 				return null;
 			});
-			for (int reader = 0; reader < 2; reader++) readers.submit(() -> {
-				while (!done.get()) {
-					try {
-						store.history(5);
-						store.hosting();
-						store.measureStorage();
-						new GenerationStore(state, objects).loadCurrent();
-					} catch (Throwable failure) {
-						failures.add(failure);
+			for (int reader = 0; reader < 2; reader++) {
+				readers.submit(() -> {
+					while (!done.get()) {
+						try {
+							store.history(5);
+							store.hosting();
+							store.measureStorage();
+							new GenerationStore(state, objects).loadCurrent();
+						} catch (Throwable failure) {
+							failures.add(failure);
+						}
 					}
-				}
-				return null;
-			});
+					return null;
+				});
+			}
 			writer.get(120, TimeUnit.SECONDS);
 		} finally {
 			done.set(true);
@@ -479,8 +482,9 @@ class GenerationStoreTest extends ServerGenerationFixtures {
 		}
 		for (Path served : new GenerationStore(instanceB, objects, location(shared, "instB"), null).hosting()
 				.asMap()
-				.values())
+				.values()) {
 			assertTrue(Files.isRegularFile(served), "B's served file survives A's collect: " + served);
+		}
 		Path hostState = tempDir.resolve("hostInst/automodpack/server");
 		GenerationStore host = new GenerationStore(hostState, objects, location(shared, "hostInst"), null);
 		GenerationStore.Publication publication = host

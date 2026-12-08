@@ -179,8 +179,9 @@ class L10nTest {
 			for (Map.Entry<String, String> entry : locale.getValue().entrySet()) {
 				String key = entry.getKey();
 				if (!key.startsWith("automodpack.selection.conflictTurnedOff.")
-						&& !key.startsWith("automodpack.selection.cascadeTurnedOff."))
+						&& !key.startsWith("automodpack.selection.cascadeTurnedOff.")) {
 					continue;
+				}
 				String value = entry.getValue();
 				assertTrue(
 						value.contains("%2$s"),
@@ -235,8 +236,9 @@ class L10nTest {
 
 	private static Path repoRoot() {
 		Path root = Path.of("").toAbsolutePath();
-		while (root != null && !Files.isRegularFile(root.resolve(LANG_DIRECTORY).resolve("en_us.json")))
+		while (root != null && !Files.isRegularFile(root.resolve(LANG_DIRECTORY).resolve("en_us.json"))) {
 			root = root.getParent();
+		}
 		return root;
 	}
 
@@ -296,7 +298,9 @@ class L10nTest {
 						.filter(file -> file.getFileName().toString().endsWith(".java") && underSources(file))
 						.toList()) {
 					Matcher matcher = KEY_IN_SOURCE.matcher(Files.readString(path, StandardCharsets.UTF_8));
-					while (matcher.find()) if (!keys.contains(matcher.group(1))) keys.add(matcher.group(1));
+					while (matcher.find()) {
+						if (!keys.contains(matcher.group(1))) keys.add(matcher.group(1));
+					}
 				}
 			}
 		}

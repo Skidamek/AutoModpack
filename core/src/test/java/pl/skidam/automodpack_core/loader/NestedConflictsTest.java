@@ -411,8 +411,9 @@ class NestedConflictsTest {
 		for (int index = 0; index < candidates.size(); index++) {
 			Expectation expectation = c.expected().get(index);
 			assertEquals(expectation.entry(), candidates.get(index).entryName(), c.name());
-			if (expectation.colliders() != null)
+			if (expectation.colliders() != null) {
 				assertEquals(expectation.colliders(), candidates.get(index).colliders(), c.name());
+			}
 		}
 	}
 

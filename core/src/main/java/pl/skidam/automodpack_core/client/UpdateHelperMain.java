@@ -76,8 +76,9 @@ public final class UpdateHelperMain {
 	}
 
 	private static boolean runOnce(String[] arguments, long start) throws IOException, InterruptedException {
-		if (arguments.length < 1 || arguments.length > 3)
+		if (arguments.length < 1 || arguments.length > 3) {
 			throw new IOException("Expected parent PID, optional environment, and optional parent start epoch milli");
+		}
 		long parentPid = Long.parseLong(arguments[0]);
 		if (parentPid <= 0 || parentPid == ProcessHandle.current().pid()) throw new IOException("Invalid parent PID");
 		EnvironmentType environment = environment(arguments);

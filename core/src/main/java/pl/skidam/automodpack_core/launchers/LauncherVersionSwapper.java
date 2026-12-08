@@ -153,10 +153,11 @@ public class LauncherVersionSwapper {
 			if (axes.isEmpty()) return new SwitchPlan(EnumSet.noneOf(Axis.class), false, null);
 			return new SwitchPlan(axes, true, null);
 		}
-		if (serverLoader == null || !SWITCHABLE_LOADERS.contains(serverLoader.toLowerCase(Locale.ROOT)))
+		if (serverLoader == null || !SWITCHABLE_LOADERS.contains(serverLoader.toLowerCase(Locale.ROOT))) {
 			return new SwitchPlan(
 					EnumSet.noneOf(Axis.class), false,
 					"This pack uses the unsupported modloader '" + serverLoader + "'");
+		}
 		EnumSet<Axis> axes;
 		try {
 			axes = adapter.requiredAxes(serverLoader, serverLoaderVersion, serverMcVersion);
@@ -165,10 +166,11 @@ public class LauncherVersionSwapper {
 		}
 		if (axes.isEmpty()) return new SwitchPlan(EnumSet.noneOf(Axis.class), false, null);
 		if (!syncVersions) {
-			if (axes.contains(Axis.GAME_VERSION))
+			if (axes.contains(Axis.GAME_VERSION)) {
 				return new SwitchPlan(
 						axes, false,
 						"Version syncing is disabled in the AutoModpack settings, and this pack needs the game version switched to run");
+			}
 			return new SwitchPlan(EnumSet.noneOf(Axis.class), false, null);
 		}
 		if (serverLoaderVersion == null || serverLoaderVersion.isBlank()) {
@@ -183,10 +185,11 @@ public class LauncherVersionSwapper {
 			String uid = axis == Axis.GAME_VERSION ? MC_UID : loaderUid;
 			String version = axis == Axis.GAME_VERSION ? serverMcVersion : serverLoaderVersion;
 			if (versionKnown.test(uid, version)) continue;
-			if (axis == Axis.GAME_VERSION)
+			if (axis == Axis.GAME_VERSION) {
 				return new SwitchPlan(
 						axes, false, "meta.prismlauncher.org does not know " + uid + " " + version
 								+ ", so this switch refuses rather than write a Minecraft version that may not exist");
+			}
 			LOGGER.warn("Skipping launcher {} switch; meta.prismlauncher.org does not know {} {}", axis, uid, version);
 			iterator.remove();
 		}

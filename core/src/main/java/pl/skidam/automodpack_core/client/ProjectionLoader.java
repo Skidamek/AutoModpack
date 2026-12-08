@@ -119,15 +119,17 @@ final class ProjectionLoader {
 
 		Set<String> editableActiveModPaths = new HashSet<>();
 		ModpackJsons.ModpackContentFields target = storedTarget.get();
-		if (target != null && target.list != null) for (var item : target.list) {
-			if (!item.editable) continue;
-			final String relative;
-			try {
-				relative = LogicalPath.normalize(item.file);
-			} catch (IllegalArgumentException invalid) {
-				continue;
+		if (target != null && target.list != null) {
+			for (var item : target.list) {
+				if (!item.editable) continue;
+				final String relative;
+				try {
+					relative = LogicalPath.normalize(item.file);
+				} catch (IllegalArgumentException invalid) {
+					continue;
+				}
+				if (ModpackPathPolicy.isActiveCanonicalMod(relative)) editableActiveModPaths.add(relative);
 			}
-			if (ModpackPathPolicy.isActiveCanonicalMod(relative)) editableActiveModPaths.add(relative);
 		}
 		ClientConfigJsons.ClientConfigFieldsV3 currentConfig = storage.clientConfig().current();
 		List<String> pinnedModIds = currentConfig == null || currentConfig.pinnedModIds == null ? List.of()
@@ -143,8 +145,9 @@ final class ProjectionLoader {
 					if (relative == null) return;
 					// Only probe disk for nested relative paths not covered by the top-level mods/ listing above.
 					if (relative.indexOf('/', ModpackPathPolicy.MODS_ROOT.length() + 1) >= 0
-							&& Files.isRegularFile(storage.gamePath(relative), LinkOption.NOFOLLOW_LINKS))
+							&& Files.isRegularFile(storage.gamePath(relative), LinkOption.NOFOLLOW_LINKS)) {
 						liveModPaths.add(relative);
+					}
 					Path jar = storage.activePath(relative);
 					String hash = cache.getImmutableHashCachedOnly(jar, snapshot);
 					if (hash == null) hash = cache.getOrComputeHashEditable(jar, snapshot);
@@ -173,8 +176,9 @@ final class ProjectionLoader {
 		ModpackLoadSelection.Selection selection = ModpackLoadSelection
 				.select(projectionJars, liveModPaths, liveHashes, liveJarIds, pinnedModIds);
 		long editableMods = selection.excludedBy(ModpackLoadSelection.Reason.EDITABLE);
-		if (editableMods > 0)
+		if (editableMods > 0) {
 			LOGGER.info("{} editable mod(s) of this modpack load from the standard mods folder", editableMods);
+		}
 		for (ModpackLoadSelection.Excluded excluded : selection.excluded()) {
 			if (excluded.reason() != ModpackLoadSelection.Reason.PINNED) continue;
 			LOGGER.warn(

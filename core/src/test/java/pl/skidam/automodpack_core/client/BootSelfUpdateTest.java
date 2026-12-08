@@ -123,8 +123,9 @@ class BootSelfUpdateTest {
 	void aPendingUpdateWhoseReviewedGroupsChangedRevertsInsteadOfCrashingTheBoot() throws Exception {
 		ModpackLoaderService previousLoader = LoaderServices.modpackLoaderOrNull();
 		Environment previousEnvironment = TestEnvironment.swap("fabric", "test", "test", "test");
-		if (LoaderServices.modpackLoaderOrNull() == null)
+		if (LoaderServices.modpackLoaderOrNull() == null) {
 			LoaderServices.installModpackLoader(TestEnvironment.noopLoader());
+		}
 		try {
 			ClientStorage storage = TestDataRoot
 					.open(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
@@ -213,8 +214,9 @@ class BootSelfUpdateTest {
 		UpdateCommit.Deferred held = new UpdateCommit.Deferred(
 				owed, "INSTALL_OBJECT", storage.gamePath("config/held.toml"), "held", null);
 
-		for (int launch = 0; launch < 2; launch++)
+		for (int launch = 0; launch < 2; launch++) {
 			assertTrue(UpdateRecovery.blockedRecovery(storage, owed, held, () -> held).bootAsIs());
+		}
 
 		assertTrue(Files.isRegularFile(storage.transactionFile()));
 		assertSame(

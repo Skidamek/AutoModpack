@@ -78,9 +78,11 @@ public final class UpdatePreview {
 
 	/** The journal entries published after the installed state: after the installed token, or the whole journal when it is gone. */
 	public static List<JournalEntry> journalTail(List<JournalEntry> journal, String installedToken) {
-		for (int index = journal.size() - 1; index >= 0; index--)
-			if (journal.get(index).contentToken().equals(installedToken))
+		for (int index = journal.size() - 1; index >= 0; index--) {
+			if (journal.get(index).contentToken().equals(installedToken)) {
 				return journal.subList(index + 1, journal.size());
+			}
+		}
 		return journal;
 	}
 
@@ -233,10 +235,12 @@ public final class UpdatePreview {
 	/** In-game restart demand for this preview. Preload never shows this screen. */
 	public RestartDemand restartDemand() {
 		List<String> paths = new ArrayList<>();
-		for (ChangeSet.Change change : changeSet.changes())
+		for (ChangeSet.Change change : changeSet.changes()) {
 			if (change.kind() == ChangeSet.Kind.ADDED || change.kind() == ChangeSet.Kind.MODIFIED
-					|| change.kind() == ChangeSet.Kind.REMOVED)
+					|| change.kind() == ChangeSet.Kind.REMOVED) {
 				paths.add(change.logicalPath());
+			}
+		}
 		return RestartPolicy.inGame(decision.restartReasons(), paths);
 	}
 

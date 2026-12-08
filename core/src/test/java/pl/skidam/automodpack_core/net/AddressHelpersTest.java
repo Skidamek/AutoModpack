@@ -39,8 +39,9 @@ class AddressHelpersTest {
 		assertTrue(defaultPort.isUnresolved());
 		assertTrue(explicitPort.isUnresolved());
 		for (String invalid : List
-				.of("downloads.example.com", "downloads.example.com:0", "downloads.example.com:65536", "2001:db8::1"))
+				.of("downloads.example.com", "downloads.example.com:0", "downloads.example.com:65536", "2001:db8::1")) {
 			assertThrows(IllegalArgumentException.class, () -> AddressHelpers.parseEndpoint(invalid), invalid);
+		}
 		assertEquals(
 				"downloads.example.com:24444",
 				AddressHelpers.formatAddress(AddressHelpers.parseEndpoint("Downloads.Example.com:24444")));

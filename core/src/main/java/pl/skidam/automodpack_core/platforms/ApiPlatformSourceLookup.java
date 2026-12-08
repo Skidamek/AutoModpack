@@ -41,14 +41,17 @@ public class ApiPlatformSourceLookup implements PlatformSourceLookup {
 		}, DownloadClient.NET_EXECUTOR);
 		Map<String, Long> served = new HashMap<>();
 		List<ModrinthAPI> modrinthInfos = modrinthFuture.join();
-		if (modrinthInfos != null)
+		if (modrinthInfos != null) {
 			for (ModrinthAPI info : modrinthInfos) putServed(served, wanted, info.SHA1Hash(), info.fileSize());
+		}
 		List<CurseForgeAPI> curseForgeInfos = curseForgeFuture.join();
-		if (curseForgeInfos != null) for (CurseForgeAPI info : curseForgeInfos) {
-			try {
-				putServed(served, wanted, info.sha1Hash(), Long.parseLong(info.fileSize()));
-			} catch (NumberFormatException e) {
-				LOGGER.debug("CurseForge reported an unparsable file size for {}", info.sha1Hash());
+		if (curseForgeInfos != null) {
+			for (CurseForgeAPI info : curseForgeInfos) {
+				try {
+					putServed(served, wanted, info.sha1Hash(), Long.parseLong(info.fileSize()));
+				} catch (NumberFormatException e) {
+					LOGGER.debug("CurseForge reported an unparsable file size for {}", info.sha1Hash());
+				}
 			}
 		}
 		return served;

@@ -129,11 +129,13 @@ public final class SelfUpdateSwap {
 			StorageJsons.SelfUpdateFields swap) throws IOException {
 		Path target = LogicalPath.resolve(gameDirectory, swap.targetPath);
 		if (FileIntegrity.matches(target, swap.targetSize, swap.targetSha1)) return;
-		if (Files.exists(target, LinkOption.NOFOLLOW_LINKS))
+		if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
 			throw new IOException("Self-update target changed after planning: " + target);
+		}
 		Path source = dataLocation.layout().objectFile(swap.targetSha1);
-		if (!FileIntegrity.matches(source, swap.targetSize, swap.targetSha1))
+		if (!FileIntegrity.matches(source, swap.targetSize, swap.targetSha1)) {
 			throw new IOException("Self-update CAS object is missing or corrupt: " + source);
+		}
 		Files.createDirectories(target.getParent());
 		VerifiedFileTransfer.publish(
 				VerifiedFileTransfer.Request.of(
@@ -146,8 +148,9 @@ public final class SelfUpdateSwap {
 		Path current = LogicalPath.resolve(gameDirectory, swap.currentPath);
 		if (!Files.exists(current, LinkOption.NOFOLLOW_LINKS)) return;
 		String liveHash = FileIntegrity.identityHash(current, null);
-		if (liveHash == null || !liveHash.equalsIgnoreCase(swap.currentSha1))
+		if (liveHash == null || !liveHash.equalsIgnoreCase(swap.currentSha1)) {
 			throw new IOException("Superseded AutoModpack jar changed after planning: " + current);
+		}
 		Files.delete(current);
 		FileTrees.pruneEmptyAncestors(current, gameDirectory);
 	}
@@ -180,8 +183,9 @@ public final class SelfUpdateSwap {
 		Path relative = Path.of(normalized);
 		if (relative.getNameCount() != 2
 				|| !relative.getName(0).toString().equalsIgnoreCase(ModpackPathPolicy.MODS_ROOT)
-				|| !JarUtils.hasJarExtension(relative))
+				|| !JarUtils.hasJarExtension(relative)) {
 			throw new IOException("Self-update " + role + " must be a direct jar child of the mods directory: " + path);
+		}
 		return normalized;
 	}
 }

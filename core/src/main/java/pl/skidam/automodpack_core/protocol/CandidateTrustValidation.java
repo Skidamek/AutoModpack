@@ -136,8 +136,9 @@ public final class CandidateTrustValidation {
 			}
 		}
 		CertificateException deferredFailure = candidate.trustManager().getDeferredFailure(candidate.socket());
-		for (Throwable current = deferredFailure; current != null; current = current.getCause())
+		for (Throwable current = deferredFailure; current != null; current = current.getCause()) {
 			if (current instanceof CertificateRevokedException) return reject(candidate, revokedByCa());
+		}
 		// No deferral failure means the CAs vouched; the SAN must cover the typed origin, and a CA revocation is final.
 		if (deferredFailure == null && leafCoversOrigin(certificate, candidate.originHost())) {
 			return LeafRevocation.check(certificate, peerChain(candidate), candidate.sessionTrust()::revoke)
@@ -176,8 +177,9 @@ public final class CandidateTrustValidation {
 			if (result instanceof DnsPinResolver.Authoritative authoritative) {
 				try {
 					String fingerprint = getFingerprint(certificate);
-					if (!authoritative.fingerprint().equals(fingerprint))
+					if (!authoritative.fingerprint().equals(fingerprint)) {
 						return reject(candidate, candidate.sessionTrust().mismatch(certificate));
+					}
 					candidate.sessionTrust().accept(certificate);
 					LOGGER.info(
 							"Trusting the certificate from {} because it matches the published DNSSEC fingerprint for {}",
@@ -211,8 +213,9 @@ public final class CandidateTrustValidation {
 			if (entry == null || entry.size() < 2 || !(entry.get(0) instanceof Integer nameType)) continue;
 			Object value = entry.get(1);
 			if (nameType == 2 && value instanceof String name && nameCoversOrigin(name, originHost)) return true;
-			if (nameType == 7 && value instanceof String address && addressCoversOrigin(address, originHost))
+			if (nameType == 7 && value instanceof String address && addressCoversOrigin(address, originHost)) {
 				return true;
+			}
 		}
 		return false;
 	}
@@ -271,8 +274,9 @@ public final class CandidateTrustValidation {
 			if (ipv4 == null) return null;
 			String beforeIpv4 = literal.substring(0, lastColon + 1);
 			boolean followsCompression = beforeIpv4.length() >= 2 && beforeIpv4.charAt(beforeIpv4.length() - 2) == ':';
-			if (!beforeIpv4.isEmpty() && beforeIpv4.endsWith(":") && !followsCompression)
+			if (!beforeIpv4.isEmpty() && beforeIpv4.endsWith(":") && !followsCompression) {
 				beforeIpv4 = beforeIpv4.substring(0, beforeIpv4.length() - 1);
+			}
 			hexText = beforeIpv4;
 		}
 		if (hexText.isEmpty()) return null;
@@ -324,7 +328,9 @@ public final class CandidateTrustValidation {
 
 	private static boolean isHexGroup(String group) {
 		if (group.isEmpty() || group.length() > 4) return false;
-		for (int index = 0; index < group.length(); index++) if (!isHexDigit(group.charAt(index))) return false;
+		for (int index = 0; index < group.length(); index++) {
+			if (!isHexDigit(group.charAt(index))) return false;
+		}
 		return true;
 	}
 
@@ -359,8 +365,9 @@ public final class CandidateTrustValidation {
 			if (error != null) {
 				closeQuietly(candidate.socket());
 				Throwable cause = Throwables.unwrap(error);
-				if (cause instanceof CertificateTrustCancelledException cancelled)
+				if (cause instanceof CertificateTrustCancelledException cancelled) {
 					throw new CompletionException(cancelled);
+				}
 				throw new CompletionException(new IOException("Certificate trust decision failed", cause));
 			}
 			if (!trusted) {

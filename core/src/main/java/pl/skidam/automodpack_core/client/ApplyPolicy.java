@@ -66,8 +66,9 @@ final class ApplyPolicy {
 			boolean launchWritesUnverified,
 			boolean needsReview) {
 		if (manualVersionSwitch) return LaunchAction.SKIP_MANUAL_VERSION;
-		if (writesUnverifiedJar && !trustedBootstrap && !launchWritesUnverified)
+		if (writesUnverifiedJar && !trustedBootstrap && !launchWritesUnverified) {
 			return LaunchAction.SKIP_UNVERIFIED_JARS;
+		}
 		return installKind == InstallKind.INSTALLED && !needsReview ? LaunchAction.REUSE_ACTIVE : LaunchAction.APPLY;
 	}
 

@@ -102,8 +102,9 @@ public final class ImplStore {
 	 */
 	public static Path select(Class<?> outerClass, String loader) throws IOException {
 		Boolean client = EarlyLaunchEnvironment.IS_CLIENT;
-		if (client == null)
+		if (client == null) {
 			throw new IllegalStateException("AutoModpack cannot tell client from server before mounting the impl jar");
+		}
 		return select(outerClass, loader, EarlyLaunchEnvironment.MC_VERSION, client);
 	}
 
@@ -139,8 +140,9 @@ public final class ImplStore {
 			throws IOException {
 		if (!digest.equalsIgnoreCase(stamp.digest) || !entry.id().equals(stamp.entryId)
 				|| !entry.sha1().equalsIgnoreCase(stamp.sha1) || stamp.length != entry.length()
-				|| stamp.lastModifiedNanos == Long.MIN_VALUE)
+				|| stamp.lastModifiedNanos == Long.MIN_VALUE) {
 			return false;
+		}
 		Path jar = jarPath(cacheDir, digest, entry.id());
 		if (!Files.exists(jar, LinkOption.NOFOLLOW_LINKS)) return false;
 		BasicFileAttributes attrs = Files.readAttributes(jar, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
@@ -156,8 +158,9 @@ public final class ImplStore {
 	/** The cache stamp document: regenerable, so unusable bytes are set aside and cost one restage. */
 	private static Durable.Rebuildable<StampFields> stamp(Path directory) {
 		return Durable.rebuildable(directory.resolve(STAMP_FILE), StampFields.class, "Impl cache stamp", fields -> {
-			if (fields.digest == null || fields.digest.isBlank())
+			if (fields.digest == null || fields.digest.isBlank()) {
 				throw new IllegalArgumentException("Impl cache stamp carries no digest");
+			}
 			return fields;
 		});
 	}
@@ -185,23 +188,26 @@ public final class ImplStore {
 	 * jar where they disagree is corrupt and crashes instead of letting the hit path and the restage path answer differently.
 	 */
 	private static void requireSameIndex(ImplManifest header, ImplManifest manifest) {
-		if (!header.digest().equalsIgnoreCase(manifest.digest()))
+		if (!header.digest().equalsIgnoreCase(manifest.digest())) {
 			throw new IllegalStateException(
 					"Impl header digest " + header.digest() + " disagrees with impl/manifest.json digest "
 							+ manifest.digest() + " - the outer jar is corrupt");
-		if (header.entries().size() != manifest.entries().size())
+		}
+		if (header.entries().size() != manifest.entries().size()) {
 			throw new IllegalStateException(
 					"Impl header carries " + header.entries().size() + " impls but impl/manifest.json carries "
 							+ manifest.entries().size() + " - the outer jar is corrupt");
+		}
 		Map<String, ImplManifest.Entry> fullById = new HashMap<>(manifest.entries().size() * 2);
 		for (ImplManifest.Entry entry : manifest.entries()) fullById.put(entry.id(), entry);
 		for (ImplManifest.Entry head : header.entries()) {
 			ImplManifest.Entry full = fullById.get(head.id());
 			if (full == null || !full.covers().equals(head.covers()) || !full.sha1().equalsIgnoreCase(head.sha1())
-					|| full.length() != head.length())
+					|| full.length() != head.length()) {
 				throw new IllegalStateException(
 						"Impl header entry " + head.id()
 								+ " disagrees with impl/manifest.json - the outer jar is corrupt");
+			}
 		}
 	}
 
@@ -221,17 +227,19 @@ public final class ImplStore {
 			Path cacheDir,
 			Path target) throws IOException {
 		ZipEntry solidEntry = zip.getEntry(SOLID_ENTRY);
-		if (solidEntry == null)
+		if (solidEntry == null) {
 			throw new IllegalStateException("Outer jar " + outerJar + " carries no solid impl blob at " + SOLID_ENTRY);
+		}
 		Path temporary = target
 				.resolveSibling("." + target.getFileName() + "." + UUID.randomUUID() + DurableFiles.TEMPORARY_SUFFIX);
 		try {
 			try (InputStream zstd = new ZstdInputStream(zip.getInputStream(solidEntry))) {
 				String sha1 = reconstructJar(zstd, manifest, entry, temporary);
-				if (!sha1.equalsIgnoreCase(entry.sha1()))
+				if (!sha1.equalsIgnoreCase(entry.sha1())) {
 					throw new IllegalStateException(
 							"Impl " + entry.id() + " in " + outerJar.getFileName()
 									+ " does not match its manifest SHA-1 - the outer jar is corrupt");
+				}
 			}
 			FileTrees.forceFile(temporary);
 			DurableFiles.replace(temporary, target);
@@ -263,8 +271,9 @@ public final class ImplStore {
 			for (Path path : (Iterable<Path>) files::iterator) {
 				String name = path.getFileName().toString();
 				if (name.equals(activeName)
-						|| (!name.endsWith(".jar") && !name.endsWith(DurableFiles.TEMPORARY_SUFFIX)))
+						|| (!name.endsWith(".jar") && !name.endsWith(DurableFiles.TEMPORARY_SUFFIX))) {
 					continue;
+				}
 				try {
 					Files.deleteIfExists(path);
 				} catch (IOException locked) {
@@ -316,9 +325,10 @@ public final class ImplStore {
 				skipFully(solid, length, skipBuffer, "blob " + index + " of impl " + entry.id());
 			}
 		}
-		if (solid.read() != -1)
+		if (solid.read() != -1) {
 			throw new IllegalStateException(
 					"Solid impl blob carries trailing bytes after " + blobLengths.length + " blobs");
+		}
 
 		MessageDigest digest = HashUtils.newSha1Digest();
 		try (OutputStream out = new DigestOutputStream(
@@ -326,10 +336,11 @@ public final class ImplStore {
 			writeStoredJar(out, paths, refs, payloads, entry.id());
 		}
 		long length = Files.size(stagedJar);
-		if (length != entry.length())
+		if (length != entry.length()) {
 			throw new IllegalStateException(
 					"Impl " + entry.id() + " reconstructed to " + length + " bytes but the manifest says "
 							+ entry.length());
+		}
 		return HexFormat.of().formatHex(digest.digest());
 	}
 
@@ -339,17 +350,19 @@ public final class ImplStore {
 			List<ImplManifest.EntryRef> refs,
 			byte[][] payloads,
 			String implId) throws IOException {
-		if (refs.size() > 0xFFFF)
+		if (refs.size() > 0xFFFF) {
 			throw new IllegalStateException(
 					"Impl " + implId + " carries " + refs.size() + " entries, too many for a non-ZIP64 jar");
+		}
 		List<StoredRecord> records = new ArrayList<>(refs.size());
 		long offset = 0L;
 		for (ImplManifest.EntryRef ref : refs) {
 			String path = paths.get(ref.pathIndex());
 			byte[] payload = payloads[ref.blobIndex()];
-			if (payload == null)
+			if (payload == null) {
 				throw new IllegalStateException(
 						"Impl " + implId + " references blob " + ref.blobIndex() + " it did not buffer");
+			}
 			byte[] name = path.getBytes(StandardCharsets.UTF_8);
 			int flags = name.length != path.length() ? 0x0800 : 0;
 			long crc = crc32(payload);

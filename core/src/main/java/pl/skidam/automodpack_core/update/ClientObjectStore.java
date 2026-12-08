@@ -80,8 +80,9 @@ public final class ClientObjectStore {
 			List<Path> candidates,
 			FileCache cache,
 			CorruptObjectPolicy corruptObjectPolicy) throws IOException {
-		if (FileIntegrity.matchesNamed(storeObject, size, sha1, cache))
+		if (FileIntegrity.matchesNamed(storeObject, size, sha1, cache)) {
 			return new Acquisition(Acquisition.Outcome.PRESENT, null);
+		}
 		IOException evictionFailure = null;
 		if (corruptObjectPolicy != CorruptObjectPolicy.KEEP && Files.exists(storeObject)) {
 			LOGGER.warn("Evicting corrupt store object {}", sha1);
@@ -112,8 +113,9 @@ public final class ClientObjectStore {
 	 */
 	public static void storeObject(ClientStorage storage, String sha1, byte[] bytes) throws IOException {
 		String hash = HashUtils.normalizeSha1(sha1);
-		if (!HashUtils.sha1(bytes).equals(hash))
+		if (!HashUtils.sha1(bytes).equals(hash)) {
 			throw new IOException("Object bytes do not match their content hash: " + hash);
+		}
 		Path object = storage.objectFile(hash);
 		FileCache cache = storage.identity().files;
 		// The bytes were hash-proven above, so the named tripwire proves the object on disk is those same bytes; a size-only
@@ -148,11 +150,13 @@ public final class ClientObjectStore {
 		public StorageReport {
 			if (List.of(
 					objectCount, objectBytes, referencedObjectCount, missingReferencedObjectCount,
-					invalidReferencedObjectCount).stream().anyMatch(value -> value < 0))
+					invalidReferencedObjectCount).stream().anyMatch(value -> value < 0)) {
 				throw new IllegalArgumentException("Client storage report values cannot be negative");
+			}
 			if (missingReferencedObjectCount > referencedObjectCount
-					|| invalidReferencedObjectCount > referencedObjectCount - missingReferencedObjectCount)
+					|| invalidReferencedObjectCount > referencedObjectCount - missingReferencedObjectCount) {
 				throw new IllegalArgumentException("Client storage reference counts are inconsistent");
+			}
 		}
 
 		public long validReferencedObjectCount() {
@@ -273,10 +277,11 @@ public final class ClientObjectStore {
 					// Collection is based on reachability. Missing or corrupt pinned objects are already reported by the receipt;
 					// refusing to sweep unrelated objects cannot restore them, and their hashes remain protected from deletion.
 					ReferenceValidity validity = referencedValidity(storage, references);
-					if (validity.missingCount() > 0 || validity.invalidCount() > 0)
+					if (validity.missingCount() > 0 || validity.invalidCount() > 0) {
 						LOGGER.warn(
 								"Client storage collection completed with {} missing and {} corrupt referenced objects; those hashes remain pinned",
 								validity.missingCount(), validity.invalidCount());
+					}
 					return sweep(storage, globallyReferenced);
 				});
 	}
@@ -333,10 +338,11 @@ public final class ClientObjectStore {
 				}
 			}
 		}
-		if (!distrusted.isEmpty())
+		if (!distrusted.isEmpty()) {
 			LOGGER.warn(
 					"The journal mirror names {} objects with contradictory sizes; their sizes stay unvouched and are measured from the bytes",
 					distrusted.size());
+		}
 		return claims;
 	}
 
@@ -351,11 +357,14 @@ public final class ClientObjectStore {
 		String normalized = HashUtils.normalizeSha1(hash);
 		if (distrusted.contains(normalized) || !presence.holds(normalized)) return;
 		Long known = claims.get(normalized);
-		if (known == null) claims.put(normalized, size);
-		else if (known >= 0 && size >= 0 && known.longValue() != size) {
+		if (known == null) {
+			claims.put(normalized, size);
+		} else if (known >= 0 && size >= 0 && known.longValue() != size) {
 			claims.put(normalized, -1L);
 			distrusted.add(normalized);
-		} else if (known < 0 && size >= 0) claims.put(normalized, size);
+		} else if (known < 0 && size >= 0) {
+			claims.put(normalized, size);
+		}
 	}
 
 	static boolean holdsObject(ClientStorage storage, String hash) {
@@ -394,8 +403,9 @@ public final class ClientObjectStore {
 	/** One walk of the Git-style object store, answering from the same listing the deleter uses. */
 	private static Set<String> listObjects(Path objectsDirectory) throws IOException {
 		Set<String> held = new HashSet<>();
-		for (Path file : ObjectStoreMaintenance.objectFiles(objectsDirectory))
+		for (Path file : ObjectStoreMaintenance.objectFiles(objectsDirectory)) {
 			held.add(DataRootResolver.objectHash(objectsDirectory, file));
+		}
 		return held;
 	}
 
@@ -405,15 +415,18 @@ public final class ClientObjectStore {
 		int disagreements = 0;
 		for (Map.Entry<String, Long> claim : claims.entrySet()) {
 			Long knownSize = local.get(claim.getKey());
-			if (knownSize == null) owned.optional(claim.getKey(), claim.getValue(), "journal history");
-			else
-				if (knownSize >= 0 && claim.getValue() >= 0 && knownSize.longValue() != claim.getValue().longValue())
+			if (knownSize == null) {
+				owned.optional(claim.getKey(), claim.getValue(), "journal history");
+			} else
+				if (knownSize >= 0 && claim.getValue() >= 0 && knownSize.longValue() != claim.getValue().longValue()) {
 					disagreements++;
+				}
 		}
-		if (disagreements > 0)
+		if (disagreements > 0) {
 			LOGGER.warn(
 					"Local state and the journal mirror disagree about the size of {} objects; keeping the locally verified receipts",
 					disagreements);
+		}
 	}
 
 	/** Adds every durable client pin outside the mirror's history by walking the one fixed list of owners. */
@@ -448,8 +461,9 @@ public final class ClientObjectStore {
 				continue;
 			}
 			long size = expectedSize >= 0 ? expectedSize : Files.size(object);
-			if (!FileIntegrity.matchesNamed(object, size, hash, cache))
+			if (!FileIntegrity.matchesNamed(object, size, hash, cache)) {
 				invalidCount = ObjectStoreMaintenance.addExact(invalidCount, 1, "invalid referenced object count");
+			}
 		}
 		return new ReferenceValidity(missingCount, invalidCount);
 	}

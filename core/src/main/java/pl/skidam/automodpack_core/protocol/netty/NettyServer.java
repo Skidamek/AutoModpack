@@ -85,12 +85,13 @@ public class NettyServer {
 	private static long bandwidthLimit() {
 		ServerConfigJsons.ServerConfigFieldsV3 config = ServerConfigStore.current();
 		long limit = config.bandwidthLimit * 1024L * 1024L / 8L;
-		if (limit < 0)
+		if (limit < 0) {
 			LOGGER.warn(
 					"Invalid configured bandwidth limit ({} Mbps). Setting effective limit to 0 (unlimited).",
 					config.bandwidthLimit);
-		else
-			if (limit > 0) LOGGER.info("Setting bandwidth limit to {} Mbps.", config.bandwidthLimit);
+		} else if (limit > 0) {
+			LOGGER.info("Setting bandwidth limit to {} Mbps.", config.bandwidthLimit);
+		}
 		return Math.max(0, limit);
 	}
 
@@ -196,9 +197,10 @@ public class NettyServer {
 		Map<String, String> names = new HashMap<>();
 		getPath(GenerationHosting.HEAD_DOCUMENT_KEY).ifPresent(head -> {
 			GenerationJsons.HeadDocumentFields document = ModpackContentTools.readHeadDocument(head);
-			if (document != null && document.policy.groups != null)
+			if (document != null && document.policy.groups != null) {
 				document.policy.groups
 						.forEach((group, fields) -> fields.files.forEach((path, file) -> names.put(file.sha1, path)));
+			}
 		});
 		long throughput = trafficHandler == null ? -1 : trafficHandler.trafficCounter().lastWriteThroughput();
 		if (throughput >= 0) activityTracker.writeThroughput(throughput);
@@ -242,9 +244,10 @@ public class NettyServer {
 		SecretsStore.start();
 
 		ModpackConnectionMode connectionMode = config.connectionMode;
-		if (config.disableInternalTLS)
+		if (config.disableInternalTLS) {
 			LOGGER.info(
 					"Internal TLS termination is disabled; the listener serves plaintext and expects TLS to be terminated in front of it");
+		}
 
 		try {
 			startReaders();
@@ -266,8 +269,9 @@ public class NettyServer {
 				if (sslCtx != null) ServerHolepunchBridge.register(this, true);
 			}
 			logAdvertisedEndpoint(connectionMode);
-			if (certificateFingerprint != null)
+			if (certificateFingerprint != null) {
 				LOGGER.info("AutoModpack host certificate fingerprint: {}", certificateFingerprint);
+			}
 			return started;
 		} catch (Exception e) {
 			LOGGER.error("Failed to start modpack hosting", e);
@@ -302,8 +306,9 @@ public class NettyServer {
 					@Override
 					protected void initChannel(SocketChannel ch) {
 						// A PROXY header claims a source address that feeds secret validation, so only an opted-in listener consumes it.
-						if (ServerConfigStore.current().acceptProxyProtocol)
+						if (ServerConfigStore.current().acceptProxyProtocol) {
 							ch.pipeline().addLast("proxy-protocol", new ProxyProtocolHandler());
+						}
 						// Silent connections are reaped far past the keep-alive window; a streamed body completes writes inside it.
 						ch.pipeline()
 								.addLast(
@@ -396,10 +401,11 @@ public class NettyServer {
 		if (permissions.stream()
 				.anyMatch(
 						permission -> permission.name().startsWith("GROUP_")
-								|| permission.name().startsWith("OTHERS_")))
+								|| permission.name().startsWith("OTHERS_"))) {
 			LOGGER.warn(
 					"{} is readable by group or others; chmod 600 so only the server user can read the private key",
 					privateKeyFile);
+		}
 	}
 
 	public boolean isSharedMagicEnabled() {

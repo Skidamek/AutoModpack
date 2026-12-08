@@ -25,8 +25,9 @@ public final class ServerObjectStore {
 		this.objectsDirectory = Objects.requireNonNull(objectsDirectory).toAbsolutePath().normalize();
 		this.stagingDirectory = Objects.requireNonNull(stagingDirectory).toAbsolutePath().normalize();
 		if (this.objectsDirectory.startsWith(this.stagingDirectory)
-				|| this.stagingDirectory.startsWith(this.objectsDirectory))
+				|| this.stagingDirectory.startsWith(this.objectsDirectory)) {
 			throw new IllegalArgumentException("Managed object and staging directories must be separate");
+		}
 	}
 
 	/** Copies one source file through the full publish discipline; never links the target to a source inode callers may still edit. */
@@ -101,18 +102,22 @@ public final class ServerObjectStore {
 
 	private void validateStaged(StagedObject object) throws IOException {
 		Path staged = object.stagedPath();
-		if (!staged.startsWith(stagingDirectory) || staged.equals(stagingDirectory))
+		if (!staged.startsWith(stagingDirectory) || staged.equals(stagingDirectory)) {
 			throw new IOException("Staged object is outside the managed staging directory: " + staged);
-		if (Files.isSymbolicLink(staged) || !Files.isRegularFile(staged, LinkOption.NOFOLLOW_LINKS))
+		}
+		if (Files.isSymbolicLink(staged) || !Files.isRegularFile(staged, LinkOption.NOFOLLOW_LINKS)) {
 			throw new IOException("Staged object is not a regular non-symlink file: " + staged);
+		}
 		Path stagingReal = stagingDirectory.toRealPath();
 		Path stagedReal = staged.toRealPath();
-		if (!stagedReal.startsWith(stagingReal) || stagedReal.equals(stagingReal))
+		if (!stagedReal.startsWith(stagingReal) || stagedReal.equals(stagingReal)) {
 			throw new IOException("Staged object resolves outside the managed staging directory: " + staged);
+		}
 	}
 
 	private static void requireSize(Path path, StagedObject object) throws IOException {
-		if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.size(path) != object.size())
+		if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || Files.size(path) != object.size()) {
 			throw new IOException("Staged object failed size verification: " + path);
+		}
 	}
 }

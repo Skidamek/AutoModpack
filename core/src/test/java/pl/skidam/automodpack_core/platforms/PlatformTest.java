@@ -180,16 +180,20 @@ class PlatformTest {
 
 	@Test
 	void downloadableVersionsAndProjectsAreListedArchivedOrUnlisted() {
-		for (String status : List.of("listed", "archived", "unlisted"))
+		for (String status : List.of("listed", "archived", "unlisted")) {
 			assertTrue(ModrinthAPI.isDownloadableVersion(status(status)), status);
-		for (String status : List.of("draft", "scheduled", "unknown"))
+		}
+		for (String status : List.of("draft", "scheduled", "unknown")) {
 			assertFalse(ModrinthAPI.isDownloadableVersion(status(status)), status);
+		}
 		assertFalse(ModrinthAPI.isDownloadableVersion(new JsonObject()));
 		assertFalse(ModrinthAPI.isDownloadableVersion(null));
-		for (String status : List.of("approved", "archived", "unlisted"))
+		for (String status : List.of("approved", "archived", "unlisted")) {
 			assertTrue(ModrinthAPI.isDownloadableProject(status(status)), status);
-		for (String status : List.of("draft", "private", "rejected", "withheld"))
+		}
+		for (String status : List.of("draft", "private", "rejected", "withheld")) {
 			assertFalse(ModrinthAPI.isDownloadableProject(status(status)), status);
+		}
 		assertFalse(ModrinthAPI.isDownloadableProject(new JsonObject()));
 		assertFalse(ModrinthAPI.isDownloadableProject(null));
 	}
@@ -412,8 +416,10 @@ class PlatformTest {
 				} else {
 					String body = status == 200 ? bodyFor(path) : "";
 					exchange.sendResponseHeaders(status, body.isEmpty() ? -1 : body.length());
-					if (!body.isEmpty()) try (OutputStream out = exchange.getResponseBody()) {
-						out.write(body.getBytes(StandardCharsets.UTF_8));
+					if (!body.isEmpty()) {
+						try (OutputStream out = exchange.getResponseBody()) {
+							out.write(body.getBytes(StandardCharsets.UTF_8));
+						}
 					}
 				}
 				exchange.close();

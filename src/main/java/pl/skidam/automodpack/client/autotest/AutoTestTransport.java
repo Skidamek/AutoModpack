@@ -57,8 +57,9 @@ final class AutoTestTransport {
 				AutoTestBridge.LOGGER
 						.info("AutoModpack autotest: client ready on 127.0.0.1:{}, wrote bridge-state.json", port);
 			} catch (IOException e) {
-				if (READY_STATE_WRITE_FAILED.compareAndSet(false, true))
+				if (READY_STATE_WRITE_FAILED.compareAndSet(false, true)) {
 					AutoTestBridge.LOGGER.error("Cannot write client-ready state", e);
+				}
 			}
 		}
 	}

@@ -168,8 +168,9 @@ class LauncherTest {
 		meta.apply(EnumSet.of(Axis.GAME_VERSION, Axis.LOADER_VERSION), "neoforge", "26.1.2.130", "26.1.2");
 		JsonObject persisted = JsonParser.parseString(Files.readString(mmcPack)).getAsJsonObject();
 		List<String> uids = new ArrayList<>();
-		for (var element : persisted.getAsJsonArray("components"))
+		for (var element : persisted.getAsJsonArray("components")) {
 			uids.add(element.getAsJsonObject().get("uid").getAsString());
+		}
 		assertFalse(uids.contains("org.lwjgl3"));
 		assertFalse(uids.contains("net.fabricmc.intermediary"));
 		assertTrue(uids.contains("com.example.manual"));
@@ -193,8 +194,9 @@ class LauncherTest {
 		new MultiMCMeta(mmcPack).apply(EnumSet.of(Axis.LOADER_TYPE), "fabric", "0.17.0", "1.20.1");
 		JsonObject persisted = JsonParser.parseString(Files.readString(mmcPack)).getAsJsonObject();
 		long fabricCount = 0;
-		for (var element : persisted.getAsJsonArray("components"))
+		for (var element : persisted.getAsJsonArray("components")) {
 			if ("net.fabricmc.fabric-loader".equals(element.getAsJsonObject().get("uid").getAsString())) fabricCount++;
+		}
 		assertEquals(1, fabricCount);
 		assertEquals(EnumSet.noneOf(Axis.class), new MultiMCMeta(mmcPack).requiredAxes("fabric", "0.17.0", "1.20.1"));
 	}

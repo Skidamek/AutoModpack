@@ -45,9 +45,10 @@ public final class HttpExporter {
 			boolean includeAll,
 			ServerConfigJsons.ServerConfigFieldsV3 config,
 			GenerationHosting hosting) throws IOException {
-		if (config != null && config.validateSecrets)
+		if (config != null && config.validateSecrets) {
 			return new Result.Refused(
 					new Refusal("The pack validates download secrets, which a public mirror cannot enforce", null));
+		}
 		boolean exportEverything = includeAll || (config != null && config.exportHttpIncludeAll);
 		return exportCopied(
 				resolveTarget(targetDirectory), exportEverything, hosting,
@@ -72,9 +73,10 @@ public final class HttpExporter {
 		}
 		if (exportEverything || objects.isEmpty()) return Map.of();
 		List<PlatformSourceLookup.Query> queries = new ArrayList<>();
-		for (Map.Entry<String, Path> object : objects.entrySet())
+		for (Map.Entry<String, Path> object : objects.entrySet()) {
 			queries.add(
 					new PlatformSourceLookup.Query(object.getKey(), Files.size(object.getValue()), object.getValue()));
+		}
 		try {
 			Map<String, Long> resolved = platformSourceLookup.platformSizes(queries);
 			return resolved != null ? resolved : Map.of();
@@ -157,8 +159,9 @@ public final class HttpExporter {
 
 		record Exported(int exportedCount, int omittedCount, int unresolvableCount) implements Result {
 			public Exported {
-				if (exportedCount < 0 || omittedCount < 0 || unresolvableCount < 0)
+				if (exportedCount < 0 || omittedCount < 0 || unresolvableCount < 0) {
 					throw new IllegalArgumentException("Negative export count");
+				}
 			}
 
 			public String receipt(String directory) {

@@ -110,9 +110,10 @@ public class CheckboxWidget extends VersionedControl {
 		drawBox(matrices, left, top, state);
 		int textX = left + BOX_SIZE + TEXT_SPACING;
 		int textY = top + BOX_SIZE / 2 - labelLines.size() * font.lineHeight / 2;
-		for (int line = 0; line < labelLines.size(); line++)
+		for (int line = 0; line < labelLines.size(); line++) {
 			VersionedScreen.drawTextWithShadow(
 					matrices, font, labelLines.get(line), textX, textY + line * font.lineHeight, TextColors.WHITE);
+		}
 	}
 
 	/** Draws the box in one of its three states from the shared sprite strip. */

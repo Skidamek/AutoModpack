@@ -18,15 +18,17 @@ public final class PathRuleSet {
 	public PathRuleSet(Collection<String> rules) {
 		List<CompiledRule> positive = new ArrayList<>();
 		List<CompiledRule> negated = new ArrayList<>();
-		if (rules != null) for (String raw : new TreeSet<>(rules)) {
-			if (raw == null || raw.isBlank()) throw new IllegalArgumentException("Path rule is null or blank");
-			boolean negation = raw.startsWith("!");
-			String pattern = negation ? raw.substring(1) : raw;
-			pattern = pattern.replace('\\', '/');
-			while (pattern.startsWith("/")) pattern = pattern.substring(1);
-			while (pattern.contains("**/**")) pattern = pattern.replace("**/**", "**");
-			if (pattern.isBlank()) throw new IllegalArgumentException("Path rule is empty: " + raw);
-			(negation ? negated : positive).add(new CompiledRule(raw, compile(pattern)));
+		if (rules != null) {
+			for (String raw : new TreeSet<>(rules)) {
+				if (raw == null || raw.isBlank()) throw new IllegalArgumentException("Path rule is null or blank");
+				boolean negation = raw.startsWith("!");
+				String pattern = negation ? raw.substring(1) : raw;
+				pattern = pattern.replace('\\', '/');
+				while (pattern.startsWith("/")) pattern = pattern.substring(1);
+				while (pattern.contains("**/**")) pattern = pattern.replace("**/**", "**");
+				if (pattern.isBlank()) throw new IllegalArgumentException("Path rule is empty: " + raw);
+				(negation ? negated : positive).add(new CompiledRule(raw, compile(pattern)));
+			}
 		}
 		this.positive = List.copyOf(positive);
 		this.negated = List.copyOf(negated);
@@ -99,8 +101,9 @@ public final class PathRuleSet {
 					regex.append(".*");
 					i++;
 				} else regex.append("[^/]*");
-			} else if (c == '?') regex.append("[^/]");
-			else if (c == '[') {
+			} else if (c == '?') {
+				regex.append("[^/]");
+			} else if (c == '[') {
 				int close = glob.indexOf(']', i + 1);
 				if (close < 0) regex.append("\\[");
 				else {
@@ -136,7 +139,9 @@ public final class PathRuleSet {
 	}
 
 	private static CompiledRule firstMatch(List<CompiledRule> rules, String path) {
-		for (CompiledRule rule : rules) if (rule.matches(path)) return rule;
+		for (CompiledRule rule : rules) {
+			if (rule.matches(path)) return rule;
+		}
 		return null;
 	}
 

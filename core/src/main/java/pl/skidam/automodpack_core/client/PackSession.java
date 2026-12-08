@@ -203,8 +203,9 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 				return UpdateOutcome.REVIEW_OPENED;
 			}
 			if (storage.readActiveState() == null
-					|| !Files.isDirectory(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS))
+					|| !Files.isDirectory(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS)) {
 				return reactivate();
+			}
 			return startUpdate();
 		} catch (Exception e) {
 			return failed(e);
@@ -315,8 +316,9 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			long start = System.currentTimeMillis();
 			Outcome outcome = commitApproved(prepared, UpdateType.UPDATE, this::abortedByPlayer);
 			if (outcome.result() == Result.NO_RESTART) completeWithoutRestart(outcome.applied());
-			if (outcome.result() == Result.DEFERRED || outcome.result() == Result.FAILED)
+			if (outcome.result() == Result.DEFERRED || outcome.result() == Result.FAILED) {
 				return UpdateOutcome.INCOMPLETE;
+			}
 			LOGGER.info("Update completed! Took: {}ms", System.currentTimeMillis() - start);
 			return UpdateOutcome.APPLIED;
 		} finally {
@@ -344,9 +346,10 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		try {
 			ModpackApply.Prepared prepared = apply.planUpdate(InstallKind.INSTALLED, ExistingMods.NONE, false, false);
 			Outcome outcome = runCommit(() -> {
-				if (!allowsUnverified(prepared, ModpackApply.Consent.APPROVE, Confirmation.ACCEPT))
+				if (!allowsUnverified(prepared, ModpackApply.Consent.APPROVE, Confirmation.ACCEPT)) {
 					throw new IllegalStateException(
 							"Refusing to write an unverified jar without an explicit acknowledgement");
+				}
 				return apply.apply(apply.consent(prepared, ModpackApply.Consent.APPROVE));
 			}, true, UpdateType.UPDATE, e -> false);
 			if (outcome.result() != Result.NO_RESTART) return false;
@@ -527,14 +530,16 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 
 	private void rememberLaunchConsent() {
 		SelectedModpackTarget target = apply.targetOrNull();
-		if (target != null)
+		if (target != null) {
 			LaunchApplyState.setAllowsUnverifiedLaunchWrites(storage, target.manifest().modpackId(), true);
+		}
 	}
 
 	private void recordLaunchApplyReceipt(Changelogs changelogs) {
 		SelectedModpackTarget target = apply.targetOrNull();
-		if (target != null && !changelogs.changedOrRemovedPaths().isEmpty())
+		if (target != null && !changelogs.changedOrRemovedPaths().isEmpty()) {
 			LaunchApplyState.recordUnseenApply(storage, target.manifest().modpackId());
+		}
 	}
 
 	/**
@@ -608,8 +613,9 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 		}
 		if (confirm(
 				prepared, modpackName, () -> inGame(released, () -> applySwitch(review, prepared, true, released)),
-				() -> closeAndRelease(released)))
+				() -> closeAndRelease(released))) {
 			return true;
+		}
 		closeAndRelease(released);
 		return false;
 	}
@@ -687,8 +693,9 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			ModpackApply.Applied applied = call.call();
 			ApplyPolicy.RestartPlan restart = restartPlan(applied, silentCorrection);
 			if (restart.demand() == RestartDemand.NONE) return new Outcome(Result.NO_RESTART, applied);
-			if (!applied.changelogs().changedOrRemovedPaths().isEmpty())
+			if (!applied.changelogs().changedOrRemovedPaths().isEmpty()) {
 				SessionUpdateState.markAppliedContentNotLoaded();
+			}
 			LOGGER.info(
 					"Update applied with in-game restart demand {}; asking the player to restart", restart.demand());
 			LOGGER.info("Restart required because: {}", applied.restartReasons());
@@ -721,9 +728,10 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 			Runnable continueAction,
 			Runnable cancelAction) throws IOException {
 		UpdatePreview preview = apply.preview(plan);
-		if (plan.update() == null)
+		if (plan.update() == null) {
 			return PreviewPayload
 					.storageRemoval(preview, modpackName, apply.joinOrigin(), actions, continueAction, cancelAction);
+		}
 		boolean updateOrRollback = preview.mode() == UpdatePreview.Mode.UPDATE
 				|| preview.mode() == UpdatePreview.Mode.ROLLBACK;
 		int unverifiedPlanJarCount = updateOrRollback ? apply.planUnverifiedJarCount(preview.plan()) : 0;

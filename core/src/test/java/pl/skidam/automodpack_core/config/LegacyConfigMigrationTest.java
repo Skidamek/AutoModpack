@@ -269,8 +269,9 @@ class LegacyConfigMigrationTest {
 	@Test
 	void invalidLegacySelectionShapesFailLoudly() {
 		for (String members : List.of(
-				"\"selection\": \"recommnded\"", "\"selection\": null", "\"selection\": {}", "\"required\": \"yes\""))
+				"\"selection\": \"recommnded\"", "\"selection\": null", "\"selection\": {}", "\"required\": \"yes\"")) {
 			assertThrows(ConfigTools.ConfigParseException.class, () -> selectionOf(mappedGroup(members)), members);
+		}
 	}
 
 	@Test

@@ -51,12 +51,13 @@ public class ReLauncher {
 			ScreenManager.restart(updateType, changelogs);
 		} else if (Environment.isPrelaunching()) {
 			ProcessSignalIO.post("normal_stop"); // let crash assistant know
-			if (isHeadless) LOGGER.info("Please restart the game to apply updates!");
-			else
-				if (!GraphicsEnvironment.isHeadless())
-					new Gui().open(
-							PreloadText.withErrors(
-									text != null ? text : PreloadText.restart(updateType), PreloadErrors.recorded()));
+			if (isHeadless) {
+				LOGGER.info("Please restart the game to apply updates!");
+			} else if (!GraphicsEnvironment.isHeadless()) {
+				new Gui().open(
+						PreloadText.withErrors(
+								text != null ? text : PreloadText.restart(updateType), PreloadErrors.recorded()));
+			}
 			System.exit(0);
 		}
 	}

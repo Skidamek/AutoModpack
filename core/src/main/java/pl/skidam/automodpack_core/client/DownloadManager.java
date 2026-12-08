@@ -253,10 +253,11 @@ public class DownloadManager implements DownloadView {
 						probing = false;
 						if (outcome == HostProbe.Outcome.UNREACHABLE) hostUnprobeable = true;
 					}
-					if (outcome == HostProbe.Outcome.MEASURED)
+					if (outcome == HostProbe.Outcome.MEASURED) {
 						LOGGER.info(
 								"[download] The host wire measured tile {} at {}", measuredTile,
 								route.measuredSpeed(HOST_DOMAIN));
+					}
 					downloadNext();
 				});
 	}
@@ -265,8 +266,9 @@ public class DownloadManager implements DownloadView {
 	private List<HttpFileDownloader.AttemptControl> rescueReroutes() {
 		List<HttpFileDownloader.AttemptControl> reroutes = null;
 		for (QueuedDownload task : queue.platformInFlightTasks()) {
-			if (task.route != Route.PLATFORM || task.attemptControl == null || !route.engaged(task.activeDomain))
+			if (task.route != Route.PLATFORM || task.attemptControl == null || !route.engaged(task.activeDomain)) {
 				continue;
+			}
 			if (reroutes == null) reroutes = new ArrayList<>();
 			reroutes.add(task.attemptControl);
 		}
@@ -338,8 +340,9 @@ public class DownloadManager implements DownloadView {
 				.filter(domain -> task.domainFailures.getOrDefault(domain, 0) < MAX_DOWNLOAD_ATTEMPTS)
 				.toList();
 		if (domains.isEmpty()) return transport != null ? List.of(HOST_DOMAIN) : task.domains;
-		if (transport == null || task.domainFailures.getOrDefault(HOST_DOMAIN, 0) >= MAX_DOWNLOAD_ATTEMPTS)
+		if (transport == null || task.domainFailures.getOrDefault(HOST_DOMAIN, 0) >= MAX_DOWNLOAD_ATTEMPTS) {
 			return domains;
+		}
 		return route.offer(domains);
 	}
 
@@ -399,8 +402,9 @@ public class DownloadManager implements DownloadView {
 		if (source != null && route.hostFarFaster(task.activeDomain)) source = null;
 		if (source != null) {
 			AttemptOutcome outcome = runPlatform(task, source, partial, sampler);
-			if (outcome == AttemptOutcome.COMPLETED)
+			if (outcome == AttemptOutcome.COMPLETED) {
 				outcome = batch.promote(task, partial) ? AttemptOutcome.COMPLETED : AttemptOutcome.FAILED;
+			}
 			finishTask(task, storeFile, outcome);
 			return;
 		}
@@ -556,8 +560,9 @@ public class DownloadManager implements DownloadView {
 				retry(task, outcome);
 			}
 		} finally {
-			if (queue.inFlight.isEmpty() && queue.queued.isEmpty() && transport != null)
+			if (queue.inFlight.isEmpty() && queue.queued.isEmpty() && transport != null) {
 				LOGGER.info("[download] {} transfer summary: {}", task.name, transport.windowSummary());
+			}
 			if (outcome != AttemptOutcome.CANCELLED && !cancelled && !downloadExecutor.isShutdown()) downloadNext();
 		}
 	}
@@ -716,9 +721,11 @@ public class DownloadManager implements DownloadView {
 
 	/** Whether any platform source still has attempt budget. */
 	static boolean platformRouteAvailable(QueuedDownload task) {
-		for (String domain : task.domains)
-			if (!HOST_DOMAIN.equals(domain) && task.domainFailures.getOrDefault(domain, 0) < MAX_DOWNLOAD_ATTEMPTS)
+		for (String domain : task.domains) {
+			if (!HOST_DOMAIN.equals(domain) && task.domainFailures.getOrDefault(domain, 0) < MAX_DOWNLOAD_ATTEMPTS) {
 				return true;
+			}
+		}
 		return false;
 	}
 
@@ -788,8 +795,9 @@ public class DownloadManager implements DownloadView {
 		/** Bytes still owed by every in-flight task, per domain; the scheduler's backlog input. */
 		Map<String, Long> inFlightBacklog() {
 			Map<String, Long> backlog = new HashMap<>();
-			for (QueuedDownload task : inFlight.values())
+			for (QueuedDownload task : inFlight.values()) {
 				backlog.merge(bookedDomain(task), Math.max(0, task.remainingBytes.get()), Long::sum);
+			}
 			return backlog;
 		}
 

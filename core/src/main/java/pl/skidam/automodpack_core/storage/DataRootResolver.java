@@ -191,8 +191,9 @@ public final class DataRootResolver {
 		String hash = HashUtils.normalizeSha1(sha1);
 		Path root = Objects.requireNonNull(objectsDirectory, "objects directory").toAbsolutePath().normalize();
 		Path file = root.resolve(hash.substring(0, 2)).resolve(hash.substring(2)).normalize();
-		if (!file.startsWith(root) || !root.equals(file.getParent().getParent()))
+		if (!file.startsWith(root) || !root.equals(file.getParent().getParent())) {
 			throw new IllegalArgumentException("Object path escaped the object store: " + sha1);
+		}
 		return file;
 	}
 
@@ -218,18 +219,21 @@ public final class DataRootResolver {
 	private static Path canonicalGameRoot(Path requestedRoot) throws IOException {
 		Files.createDirectories(requestedRoot);
 		Path realRoot = requestedRoot.toRealPath();
-		if (!Files.isDirectory(realRoot, LinkOption.NOFOLLOW_LINKS))
+		if (!Files.isDirectory(realRoot, LinkOption.NOFOLLOW_LINKS)) {
 			throw new IOException("Game directory is not a directory: " + requestedRoot);
+		}
 		return realRoot;
 	}
 
 	private static void createLocalDataDirectory(Path gameRoot, Path directory) throws IOException {
 		Files.createDirectories(directory);
-		if (Files.isSymbolicLink(directory) || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS))
+		if (Files.isSymbolicLink(directory) || !Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
 			throw new IOException("AutoModpack data directory is not a regular directory: " + directory);
+		}
 		Path realDirectory = directory.toRealPath();
-		if (!gameRoot.equals(realDirectory.getParent()))
+		if (!gameRoot.equals(realDirectory.getParent())) {
 			throw new IOException("AutoModpack data directory resolves outside the game directory: " + directory);
+		}
 	}
 
 	/** Returns the root selected for this run, already proven writable, so callers probe no directory twice. */
@@ -254,15 +258,16 @@ public final class DataRootResolver {
 			return sharedRoot;
 		}
 		Path clientRoot = gameRoot.resolve(StoragePaths.CLIENT_DATA_DIR).normalize();
-		if (sharedFailure != null)
+		if (sharedFailure != null) {
 			LOGGER.warn(
 					"Shared AutoModpack data root {} is unusable ({}); falling back to instance-local {}", sharedRoot,
 					sharedFailure, clientRoot);
-		else
+		} else {
 			logRootOnce(
 					"Shared AutoModpack data root " + sharedRoot
 							+ " is on another volume than the instance; using the instance-local data root {} so installs can hard-link",
 					clientRoot);
+		}
 		requireWritableRoot(clientRoot);
 		return clientRoot;
 	}
@@ -295,8 +300,9 @@ public final class DataRootResolver {
 	/** Returns null when the root is usable, otherwise a one-line reason it is not. */
 	private static String probe(Path root) {
 		Path normalized = root.toAbsolutePath().normalize();
-		if (Files.exists(normalized, LinkOption.NOFOLLOW_LINKS) && Files.isSymbolicLink(normalized))
+		if (Files.exists(normalized, LinkOption.NOFOLLOW_LINKS) && Files.isSymbolicLink(normalized)) {
 			return "symbolic link";
+		}
 		try {
 			Files.createDirectories(normalized);
 			if (!Files.isDirectory(normalized, LinkOption.NOFOLLOW_LINKS)) return "not a directory";

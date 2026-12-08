@@ -55,8 +55,9 @@ public final class RequestedCandidates {
 		Set<T> visited = Collections.newSetFromMap(new IdentityHashMap<>());
 		Deque<T> queue = new ArrayDeque<>();
 
-		for (T candidate : candidates)
+		for (T candidate : candidates) {
 			if (accessor.isRoot(candidate) && !inProjection(candidate, accessor, request)) queue.add(candidate);
+		}
 		walk(queue, accessor, discovered, kept, visited, null);
 
 		for (T candidate : candidates) {
@@ -100,13 +101,17 @@ public final class RequestedCandidates {
 	private static <T> boolean inProjection(T candidate, Accessor<T> accessor, ModpackLoadRequest request) {
 		List<Path> paths = accessor.paths(candidate);
 		if (paths == null) return false;
-		for (Path path : paths) if (request.isProjectionJar(path)) return true;
+		for (Path path : paths) {
+			if (request.isProjectionJar(path)) return true;
+		}
 		return false;
 	}
 
 	private static boolean intersects(Set<String> ids, Set<String> claimedIds) {
 		if (ids == null || claimedIds == null || claimedIds.isEmpty()) return false;
-		for (String id : ids) if (claimedIds.contains(id)) return true;
+		for (String id : ids) {
+			if (claimedIds.contains(id)) return true;
+		}
 		return false;
 	}
 }

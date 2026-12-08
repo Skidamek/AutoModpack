@@ -40,8 +40,9 @@ public record SemanticVersion(long major, long minor, long patch, List<Part> tai
 
 	/** Parses the standard space (X.Y.Z with an optional -label); anything else is rejected. */
 	public static SemanticVersion parse(String versionString) {
-		if (versionString == null || versionString.isBlank())
+		if (versionString == null || versionString.isBlank()) {
 			throw new IllegalArgumentException("Version cannot be empty");
+		}
 		Matcher matcher = VERSION_PATTERN.matcher(versionString.trim());
 		if (!matcher.matches()) throw new IllegalArgumentException("Invalid version format: " + versionString);
 		return parseOrNull(versionString);
@@ -55,8 +56,9 @@ public record SemanticVersion(long major, long minor, long patch, List<Part> tai
 		if (versionString == null || versionString.isBlank()) return null;
 		String version = versionString.trim();
 		if (version.length() > 1 && (version.charAt(0) == 'v' || version.charAt(0) == 'V')
-				&& isAsciiDigit(version.charAt(1)))
+				&& isAsciiDigit(version.charAt(1))) {
 			version = version.substring(1);
+		}
 		int metadata = version.indexOf('+');
 		if (metadata >= 0) version = version.substring(0, metadata);
 		List<Part> parts = runs(version);

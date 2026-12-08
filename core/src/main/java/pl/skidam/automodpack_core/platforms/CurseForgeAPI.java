@@ -47,8 +47,9 @@ public record CurseForgeAPI(
 		public void refuseForeign(String requestUrl) throws IOException {
 			URL url = new URL(requestUrl);
 			if (!scheme.equalsIgnoreCase(url.getProtocol()) || !host.equalsIgnoreCase(url.getHost())
-					|| url.getUserInfo() != null || (url.getPort() != -1 && url.getPort() != port))
+					|| url.getUserInfo() != null || (url.getPort() != -1 && url.getPort() != port)) {
 				throw new IOException("Refusing to send the CurseForge API key to an untrusted endpoint");
+			}
 		}
 	}
 
@@ -126,8 +127,9 @@ public record CurseForgeAPI(
 
 	public static String publicProjectPageUrl(String websiteUrl, String slug) {
 		if (websiteUrl != null && !websiteUrl.isBlank() && !isPlaceholderProjectPage(websiteUrl)) return websiteUrl;
-		if (slug != null && !slug.isBlank() && !isPlaceholderSlug(slug))
+		if (slug != null && !slug.isBlank() && !isPlaceholderSlug(slug)) {
 			return "https://www.curseforge.com/minecraft/mc-mods/" + slug;
+		}
 		return null;
 	}
 
@@ -198,8 +200,9 @@ public record CurseForgeAPI(
 			String websiteUrl = null;
 			if (project.has("links") && project.get("links").isJsonObject()) {
 				JsonElement website = project.getAsJsonObject("links").get("websiteUrl");
-				if (website != null && !website.isJsonNull() && !website.getAsString().isBlank())
+				if (website != null && !website.isJsonNull() && !website.getAsString().isBlank()) {
 					websiteUrl = website.getAsString();
+				}
 			}
 			String slug = project.has("slug") && !project.get("slug").isJsonNull() ? project.get("slug").getAsString()
 					: null;

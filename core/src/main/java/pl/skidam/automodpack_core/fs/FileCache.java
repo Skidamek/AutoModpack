@@ -195,8 +195,9 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 	public String hash(Path file) throws IOException {
 		Path absPath = file.toAbsolutePath().normalize();
 		StatSnapshot snapshot = statSnapshot(absPath);
-		if (!snapshot.isTrackedRegularFile())
+		if (!snapshot.isTrackedRegularFile()) {
 			throw new IOException("Cannot hash a non-regular file without following links: " + absPath);
+		}
 		String pathKey = absPath.toString();
 		synchronized (lock(pathKey)) {
 			ComputedHash computed = computeStableHash(absPath, snapshot.fingerprint());
@@ -208,14 +209,16 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 	public String getOrComputeHashImmutable(Path file) throws IOException {
 		Path absPath = file.toAbsolutePath().normalize();
 		StatSnapshot snapshot = statSnapshot(absPath);
-		if (!snapshot.isTrackedRegularFile())
+		if (!snapshot.isTrackedRegularFile()) {
 			throw new IOException("Cannot hash a non-regular file without following links: " + absPath);
+		}
 		return requireStable(absPath, resolve(absPath, snapshot, Policy.IMMUTABLE));
 	}
 
 	private static String requireStable(Path file, String hash) throws IOException {
-		if (hash == null)
+		if (hash == null) {
 			throw new IOException("Cannot obtain a stable hash for file: " + file.toAbsolutePath().normalize());
+		}
 		return hash;
 	}
 
@@ -289,10 +292,11 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		CachedFile record = record(
 				pathKey, computed.hash(), stableFingerprint, racyReference, sameHash ? previous.murmur() : null);
 		if (sameHash && policy.matches(previous, stableFingerprint)
-				&& (!policy.racy(previous, stableFingerprint) || policy.racy(record, stableFingerprint)))
+				&& (!policy.racy(previous, stableFingerprint) || policy.racy(record, stableFingerprint))) {
 			putHotOnly(pathKey, record);
-		else
+		} else {
 			writeRecord(pathKey, record);
+		}
 		return computed.hash();
 	}
 
@@ -302,8 +306,9 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		String pathKey = absPath.toString();
 		synchronized (lock(pathKey)) {
 			CachedFile cached = readRecord(pathKey);
-			if (cached == null || !statsMatch(cached, statSnapshot(absPath).fingerprint()))
+			if (cached == null || !statsMatch(cached, statSnapshot(absPath).fingerprint())) {
 				throw new IOException("Cannot attach a computed murmur without a stable hash record: " + absPath);
+			}
 			if (cached.murmur() != null) return;
 			writeRecord(pathKey, withMurmur(cached, murmur));
 		}
@@ -317,8 +322,9 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		synchronized (lock(pathKey)) {
 			FileFingerprint fingerprint = snapshot.fingerprint();
 			CachedFile cached = readRecord(pathKey);
-			if (!statsMatch(cached, fingerprint))
+			if (!statsMatch(cached, fingerprint)) {
 				throw new IOException("Cannot obtain a stable hash record for murmur: " + absPath);
+			}
 			if (cached.murmur() != null) return cached.murmur();
 			String murmur = HashUtils.getCurseforgeMurmurHash(absPath);
 			if (murmur == null) throw new IOException("CurseForge murmur calculation returned null: " + absPath);
@@ -569,8 +575,9 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		if (lastModifiedTime == null || creationTime == null || changeTime == null
 				|| !(attributes.get("size") instanceof Long size)
 				|| !(attributes.get("isRegularFile") instanceof Boolean regularFile)
-				|| !(attributes.get("isSymbolicLink") instanceof Boolean symbolicLink))
+				|| !(attributes.get("isSymbolicLink") instanceof Boolean symbolicLink)) {
 			return null;
+		}
 		Object key = attributes.get("fileKey");
 		return new StatSnapshot(
 				lastModifiedTime, creationTime, toNanos(changeTime), size, key == null ? null : key.toString(),

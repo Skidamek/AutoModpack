@@ -165,9 +165,10 @@ public final class ProvisioningSecretStore {
 
 	private static String readFile(Path file) {
 		if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return null;
-		if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+		if (Files.isSymbolicLink(file) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
 			throw new ConfigTools.ConfigException(
 					"Provisioning secret is not a regular file: " + file.toAbsolutePath().normalize());
+		}
 		try {
 			String value = Files.readString(file, StandardCharsets.UTF_8).trim();
 			if (value.isEmpty()) return null;

@@ -183,8 +183,9 @@ public final class SharedObjectOwnership {
 		Path target = owners.resolve(location.ownerId() + "." + canonicalComponent + ".json");
 		byte[] serialized = ConfigTools.COMPACT.toJson(fields).getBytes(StandardCharsets.UTF_8);
 		if (Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) && Files.size(target) == serialized.length
-				&& Arrays.equals(Files.readAllBytes(target), serialized))
+				&& Arrays.equals(Files.readAllBytes(target), serialized)) {
 			return;
+		}
 		DurableFiles.writeAtomic(target, serialized);
 	}
 
@@ -192,8 +193,9 @@ public final class SharedObjectOwnership {
 	private static Set<String> readAllOwners(DataRootResolver.Layout layout) throws IOException {
 		Path owners = layout.objectOwnersDirectory();
 		if (!Files.exists(owners, LinkOption.NOFOLLOW_LINKS)) return Set.of();
-		if (FileTrees.isRedirectingLink(owners) || !Files.isDirectory(owners, LinkOption.NOFOLLOW_LINKS))
+		if (FileTrees.isRedirectingLink(owners) || !Files.isDirectory(owners, LinkOption.NOFOLLOW_LINKS)) {
 			throw new IOException("Shared object ownership root is not a directory: " + owners);
+		}
 		TreeSet<String> result = new TreeSet<>();
 		try (Stream<Path> paths = Files.list(owners)) {
 			List<Path> entries = paths.toList();
@@ -202,9 +204,10 @@ public final class SharedObjectOwnership {
 			for (Path path : entries) {
 				String name = path.getFileName().toString();
 				int corruptMarker = name.indexOf(DurableFiles.CORRUPT_ASIDE_MARKER);
-				if (corruptMarker >= 0 && !names.contains(name.substring(0, corruptMarker)))
+				if (corruptMarker >= 0 && !names.contains(name.substring(0, corruptMarker))) {
 					throw new IOException(
 							"Cannot collect shared objects until the ownership receipt is refreshed: " + path);
+				}
 			}
 			for (Path path : entries) {
 				if (path.getFileName().toString().endsWith(DurableFiles.TEMPORARY_SUFFIX)) {
@@ -235,10 +238,12 @@ public final class SharedObjectOwnership {
 	private static void readLease(Path path, Set<String> result) throws IOException {
 		String name = path.getFileName().toString();
 		Matcher lease = LEASE_NAME.matcher(name);
-		if (!lease.matches())
+		if (!lease.matches()) {
 			throw new IOException("Shared object ownership root contains an unsupported entry: " + path);
-		if (Files.isSymbolicLink(path))
+		}
+		if (Files.isSymbolicLink(path)) {
 			throw new IOException("Shared object ownership lease is not a regular file: " + path);
+		}
 		if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
 			if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return;
 			throw new IOException("Shared object ownership lease is not a regular file: " + path);
@@ -258,8 +263,9 @@ public final class SharedObjectOwnership {
 		for (String line : lines) {
 			String hash = line.strip();
 			if (hash.isEmpty()) continue;
-			if (!HashUtils.isCanonicalSha1(hash))
+			if (!HashUtils.isCanonicalSha1(hash)) {
 				throw new IOException("Shared object ownership lease is not canonical: " + path);
+			}
 			result.add(hash);
 		}
 	}
@@ -289,28 +295,33 @@ public final class SharedObjectOwnership {
 
 	private static Set<String> readOwner(Path path) throws IOException {
 		if (Files.isSymbolicLink(path) || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
-				|| !path.getFileName().toString().endsWith(".json"))
+				|| !path.getFileName().toString().endsWith(".json")) {
 			throw new IOException("Shared object ownership root contains an unsupported entry: " + path);
+		}
 		StorageJsons.ObjectOwnershipFields fields = ConfigTools.read(path, StorageJsons.ObjectOwnershipFields.class)
 				.orElseThrow(() -> new IOException("Shared object ownership receipt is empty: " + path));
 		String ownerId = requireOwnerId(fields.ownerId);
-		if (fields.ownerPath == null || fields.ownerPath.isBlank())
+		if (fields.ownerPath == null || fields.ownerPath.isBlank()) {
 			throw new IOException("Shared object ownership receipt has no owner path: " + path);
+		}
 		String receiptId = path.getFileName()
 				.toString()
 				.substring(0, path.getFileName().toString().length() - ".json".length());
 		String expectedReceiptId = ownerId + "." + requireComponent(fields.component);
-		if (!expectedReceiptId.equals(receiptId) || fields.objectHashes == null)
+		if (!expectedReceiptId.equals(receiptId) || fields.objectHashes == null) {
 			throw new IOException("Shared object ownership identity is invalid: " + path);
+		}
 		Set<String> hashes = canonical(Set.copyOf(fields.objectHashes));
-		if (!List.copyOf(hashes).equals(fields.objectHashes))
+		if (!List.copyOf(hashes).equals(fields.objectHashes)) {
 			throw new IOException("Shared object ownership receipt is not canonical: " + path);
+		}
 		return hashes;
 	}
 
 	private static String requireOwnerId(String ownerId) throws IOException {
-		if (!HashUtils.isCanonicalSha1(ownerId))
+		if (!HashUtils.isCanonicalSha1(ownerId)) {
 			throw new IOException("Invalid shared object ownership owner ID: " + ownerId);
+		}
 		return ownerId;
 	}
 
@@ -325,8 +336,9 @@ public final class SharedObjectOwnership {
 
 	private static String requireComponent(String component) throws IOException {
 		if (component == null || component.isBlank()
-				|| !component.chars().allMatch(value -> value >= 'a' && value <= 'z'))
+				|| !component.chars().allMatch(value -> value >= 'a' && value <= 'z')) {
 			throw new IOException("Invalid shared object ownership component: " + component);
+		}
 		return component;
 	}
 

@@ -71,9 +71,11 @@ public class ConfigUtils {
 	/** Loaders advertised in the login handshake: the file's extra names plus this server's loader. */
 	public static Set<String> advertisedLoaders(ServerConfigJsons.ServerConfigFieldsV3 config) {
 		LinkedHashSet<String> accepted = new LinkedHashSet<>();
-		if (config != null && config.acceptedLoaders != null) for (String loader : config.acceptedLoaders) {
-			if (loader == null || loader.isBlank()) continue;
-			accepted.add(loader);
+		if (config != null && config.acceptedLoaders != null) {
+			for (String loader : config.acceptedLoaders) {
+				if (loader == null || loader.isBlank()) continue;
+				accepted.add(loader);
+			}
 		}
 		String loader = Environment.current().loader();
 		if (loader != null && !loader.isBlank()) accepted.add(loader);

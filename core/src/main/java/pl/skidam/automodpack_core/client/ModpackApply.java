@@ -320,8 +320,9 @@ public final class ModpackApply implements AutoCloseable {
 		if (switchAlreadyApplied(target)) return Optional.empty();
 		ClientGenerationDiff.Result observed = ClientGenerationInventory
 				.objects(storage, target, storage.clientConfig().current());
-		if (!observed.objects().fetchItems().isEmpty())
+		if (!observed.objects().fetchItems().isEmpty()) {
 			throw new IOException("This version's files are no longer kept on this computer, so it cannot be restored");
+		}
 		startSourceFetch();
 		return Optional.of(
 				track(
@@ -582,8 +583,9 @@ public final class ModpackApply implements AutoCloseable {
 			ClientObjectStore.Acquisition acquisition = ClientObjectStore.acquireVerified(
 					storage.objectFile(hash), hash, item.size, objects.sources().getOrDefault(hash, List.of()), cache,
 					ClientObjectStore.CorruptObjectPolicy.EVICT_AND_REPORT);
-			if (acquisition.outcome() == ClientObjectStore.Acquisition.Outcome.EVICTION_FAILED)
+			if (acquisition.outcome() == ClientObjectStore.Acquisition.Outcome.EVICTION_FAILED) {
 				LOGGER.error("Failed to evict corrupt store object {}", hash, acquisition.evictionFailure());
+			}
 			if (acquisition.missing()) missing.add(item);
 		}
 		if (missing.isEmpty()) {
@@ -598,8 +600,9 @@ public final class ModpackApply implements AutoCloseable {
 		if (playerFacing) WaitingMusic.start(transport, storage, waitingMusicSha1);
 		FetchManager fetchManager = sourceFetch(missing);
 		try {
-			if (!downloadModpack(missing, transport, start, totalBytes, fetchManager, playerFacing, cache))
+			if (!downloadModpack(missing, transport, start, totalBytes, fetchManager, playerFacing, cache)) {
 				throw new IOException("One or more selected modpack objects could not be acquired");
+			}
 		} catch (Exception | Error e) {
 			if (downloadManager != null) {
 				if (downloadManager.isCancelled()) cancelled.compareAndSet(false, true);
@@ -635,12 +638,13 @@ public final class ModpackApply implements AutoCloseable {
 
 		LOGGER.info("In queue left {} files to download ({})", files.size(), ByteFormat.formatSize(totalBytes));
 		if (fetchManager.totalFiles() > 0) {
-			if (fetchManager.isComplete())
+			if (fetchManager.isComplete()) {
 				LOGGER.info(
 						"Third-party sources ready ({} of {} files matched)", fetchManager.resolvedFiles(),
 						fetchManager.totalFiles());
-			else
+			} else {
 				LOGGER.info("Downloading from the AutoModpack host without waiting for CurseForge/Modrinth lookup");
+			}
 		}
 
 		DownloadManager manager = new DownloadManager(
@@ -654,8 +658,9 @@ public final class ModpackApply implements AutoCloseable {
 		}
 		try {
 			WorkStatus.phase(WorkStatus.Phase.DOWNLOADING);
-			if (playerFacing && !cancelled.get())
+			if (playerFacing && !cancelled.get()) {
 				ScreenManager.download(manager, modpackName(), this::cancelFromPlayer);
+			}
 			manager.attachTransport(transport);
 			for (var serverItem : files) {
 				List<DownloadSource> sources = fetchManager.sourcesFor(serverItem.sha1);
@@ -710,9 +715,11 @@ public final class ModpackApply implements AutoCloseable {
 		if (manager == null || target == null || path == null || path.isBlank()) return List.of();
 		var items = target.completeTarget().list;
 		if (items == null) return List.of();
-		for (var item : items)
-			if (path.equals(item.file))
+		for (var item : items) {
+			if (path.equals(item.file)) {
 				return item.sha1 == null || item.sha1.isBlank() ? List.of() : manager.mainPageUrlsFor(item.sha1);
+			}
+		}
 		return List.of();
 	}
 
@@ -753,8 +760,9 @@ public final class ModpackApply implements AutoCloseable {
 		SelectedModpackTarget target = selectedTarget;
 		FetchManager manager = sourceFetchManager;
 		if (target == null || target.flatTarget().list == null
-				|| manager != null && (!manager.isComplete() || manager.isCancelled()))
+				|| manager != null && (!manager.isComplete() || manager.isCancelled())) {
 			return List.of();
+		}
 		Set<String> hashes = new LinkedHashSet<>();
 		for (var item : target.flatTarget().list) {
 			if (!JarUtils.hasJarExtension(item.file) || item.sha1 == null || item.sha1.isBlank()) continue;
@@ -774,11 +782,13 @@ public final class ModpackApply implements AutoCloseable {
 		SelectedModpackTarget target = selectedTarget;
 		FetchManager manager = sourceFetchManager;
 		if (target == null || target.flatTarget().list == null
-				|| manager != null && (!manager.isComplete() || manager.isCancelled()))
+				|| manager != null && (!manager.isComplete() || manager.isCancelled())) {
 			return new SourceCounts(0, 0, 0);
+		}
 		Set<String> hashes = new LinkedHashSet<>();
-		for (var item : target.flatTarget().list)
+		for (var item : target.flatTarget().list) {
 			if (JarUtils.hasJarExtension(item.file) && item.sha1 != null && !item.sha1.isBlank()) hashes.add(item.sha1);
+		}
 		Map<String, PlatformCache.Record> records = hashes.isEmpty() ? Map.of() : platformCache.getAll(hashes);
 		int modrinth = 0, curseforge = 0, serverOnly = 0;
 		for (var item : target.flatTarget().list) {
@@ -813,12 +823,15 @@ public final class ModpackApply implements AutoCloseable {
 			if (operation.after() == null || !operation.hasWork() || operation.landed()) continue;
 			if (!JarUtils.hasJarExtension(operation.relativePath())) continue;
 			jarEdits.add(operation);
-			if (operation.expectedHash() != null && !operation.expectedHash().isBlank())
+			if (operation.expectedHash() != null && !operation.expectedHash().isBlank()) {
 				hashes.add(operation.expectedHash());
+			}
 		}
 		Map<String, PlatformCache.Record> records = hashes.isEmpty() ? Map.of() : platformCache.getAll(hashes);
 		int count = 0;
-		for (UpdatePlan.FileEdit operation : jarEdits) if (!firstPartyHit(operation.expectedHash(), records)) count++;
+		for (UpdatePlan.FileEdit operation : jarEdits) {
+			if (!firstPartyHit(operation.expectedHash(), records)) count++;
+		}
 		return count;
 	}
 
@@ -836,8 +849,9 @@ public final class ModpackApply implements AutoCloseable {
 		List<FetchManager.FetchData> fetchData = fetchData(items);
 		FetchManager current = sourceFetchManager;
 		if (current != null && !current.isCancelled()
-				&& fetchData.stream().allMatch(item -> current.tracks(item.sha1())))
+				&& fetchData.stream().allMatch(item -> current.tracks(item.sha1()))) {
 			return current;
+		}
 		if (current != null) current.cancel();
 		return beginSourceFetch(fetchData);
 	}
@@ -946,8 +960,9 @@ public final class ModpackApply implements AutoCloseable {
 	}
 
 	void requireLiveConnection() throws IOException {
-		if (connectionInfo == null || !connectionInfo.isComplete())
+		if (connectionInfo == null || !connectionInfo.isComplete()) {
 			throw new IOException("Modpack connection is unavailable");
+		}
 		requireTransferTransport();
 	}
 

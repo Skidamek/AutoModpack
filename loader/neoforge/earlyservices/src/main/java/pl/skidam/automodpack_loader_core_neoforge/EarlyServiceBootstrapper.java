@@ -119,8 +119,9 @@ public class EarlyServiceBootstrapper implements GraphicsBootstrapper {
 	private static boolean declaresProgramArgsOverload() {
 		for (Method method : GraphicsBootstrapper.class.getMethods()) {
 			if (method.getName().equals("bootstrap") && method.getParameterCount() == 1
-					&& method.getParameterTypes()[0].getName().equals("net.neoforged.fml.loading.ProgramArgs"))
+					&& method.getParameterTypes()[0].getName().equals("net.neoforged.fml.loading.ProgramArgs")) {
 				return true;
+			}
 		}
 		return false;
 	}

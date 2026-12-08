@@ -224,9 +224,10 @@ public final class PackConfirmScreen extends VersionedScreen {
 
 	private void refreshUnverifiedFiles() {
 		unverifiedFiles.clear();
-		for (String path : unverifiedJarPaths())
+		for (String path : unverifiedJarPaths()) {
 			unverifiedFiles
 					.add(new UnverifiedJarList.UnverifiedFile(path, PackConfirmCopy.selectedJarSize(target(), path)));
+		}
 	}
 
 	private void updatePrimaryButton() {
@@ -352,31 +353,35 @@ public final class PackConfirmScreen extends VersionedScreen {
 	private void appendExistingModsLine(List<MutableComponent> lines, int wrapWidth) {
 		if (!firstInstall) return;
 		String existing = PackConfirmCopy.existingMods(keepExistingMods, welcome.firstInstallLocalModPaths().size());
-		if (!existing.isEmpty())
+		if (!existing.isEmpty()) {
 			lines.addAll(
 					wrapParagraph(
 							this.font, existing, wrapWidth,
 							keepExistingMods ? ChatFormatting.YELLOW : ChatFormatting.GRAY));
+		}
 	}
 
 	private void appendVerificationLines(List<MutableComponent> lines, int wrapWidth) {
 		SourceCounts counts = sourceCounts();
 		if (counts == null) return;
-		if (counts.modrinth() > 0)
+		if (counts.modrinth() > 0) {
 			lines.addAll(
 					wrapParagraph(
 							this.font, VersionedText.str("automodpack.confirm.matchedModrinth", counts.modrinth()),
 							wrapWidth, ChatFormatting.GREEN));
-		if (counts.curseforge() > 0)
+		}
+		if (counts.curseforge() > 0) {
 			lines.addAll(
 					wrapParagraph(
 							this.font, VersionedText.str("automodpack.confirm.matchedCurseforge", counts.curseforge()),
 							wrapWidth, ChatFormatting.GREEN));
-		if (counts.serverOnly() > 0)
+		}
+		if (counts.serverOnly() > 0) {
 			lines.addAll(
 					wrapParagraph(
 							this.font, VersionedText.str("automodpack.confirm.matchedServerOnly", counts.serverOnly()),
 							wrapWidth, ChatFormatting.YELLOW));
+		}
 	}
 
 	private void confirm() {
@@ -399,8 +404,9 @@ public final class PackConfirmScreen extends VersionedScreen {
 		if (finished) return;
 		Consumer<SelectionIntent> action = intent -> {
 			try {
-				if (!unverified && !actions.reviewActive().getAsBoolean())
+				if (!unverified && !actions.reviewActive().getAsBoolean()) {
 					throw new IllegalStateException("Modpack confirmation is no longer active");
+				}
 				if (firstInstall) actions.setFirstInstallLocalModCleanup().accept(!keepExistingMods);
 				actions.reselectAndPreview().accept(intent);
 			} catch (RuntimeException e) {

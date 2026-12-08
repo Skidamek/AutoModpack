@@ -182,12 +182,14 @@ class RoutePolicyTest extends DownloadManagerFixtures {
 	void rescuePolicy(RescueCase c) {
 		RoutePolicy policy = policy();
 		measure(policy, RoutePolicy.HOST_DOMAIN, c.hostMiB() * MiB);
-		for (int index = 0; index < c.domains().size(); index++)
+		for (int index = 0; index < c.domains().size(); index++) {
 			measure(policy, c.domains().get(index), c.speeds().get(index) * MiB);
+		}
 		assertEquals(c.offered(), policy.offer(c.domains()), c.name());
-		for (var expectation : c.farFaster().entrySet())
+		for (var expectation : c.farFaster().entrySet()) {
 			assertEquals(
 					expectation.getValue(), policy.hostFarFaster(expectation.getKey()),
 					c.name() + " " + expectation.getKey());
+		}
 	}
 }

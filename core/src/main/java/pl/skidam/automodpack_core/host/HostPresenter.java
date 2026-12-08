@@ -68,23 +68,27 @@ final class HostPresenter {
 		if (refusal.isPresent()) return HostCommands.Outcome.refused(refusal.get());
 		if (preview) {
 			ModpackExecutor.PreviewResult result = executor.preview();
-			if (result instanceof ModpackExecutor.PreviewReady ready)
+			if (result instanceof ModpackExecutor.PreviewReady ready) {
 				return new HostCommands.Outcome(
 						HostCommands.OutcomeKind.PREVIEW, ready.state().contentToken(), ready.state().summary().files(),
 						ready.absence().map(PackAbsence::detail).orElse(""));
+			}
 			return HostCommands.Outcome.refused(((ModpackExecutor.Rejected) result).detail());
 		}
 		ModpackExecutor.PublishResult result = executor.publish();
-		if (result instanceof ModpackExecutor.Published published)
+		if (result instanceof ModpackExecutor.Published published) {
 			return new HostCommands.Outcome(
 					HostCommands.OutcomeKind.PUBLISHED, published.state().contentToken(),
 					published.state().summary().files(), "");
-		if (result instanceof ModpackExecutor.NoChanges noChanges)
+		}
+		if (result instanceof ModpackExecutor.NoChanges noChanges) {
 			return new HostCommands.Outcome(
 					HostCommands.OutcomeKind.NO_CHANGES, noChanges.state().contentToken(),
 					noChanges.state().summary().files(), "");
-		if (result instanceof ModpackExecutor.PublishResult.NothingToPublish nothing)
+		}
+		if (result instanceof ModpackExecutor.PublishResult.NothingToPublish nothing) {
 			return new HostCommands.Outcome(HostCommands.OutcomeKind.NOTHING, null, 0, nothing.absence().detail());
+		}
 		return HostCommands.Outcome.refused(((ModpackExecutor.Rejected) result).detail());
 	}
 
@@ -170,19 +174,21 @@ final class HostPresenter {
 				"/automodpack generate history/storage [collect confirm]/export-http [--all] <dir>",
 				"/automodpack host start/stop/restart/activity/fingerprint/bootstrap",
 				"/automodpack invite <minecraft-address>", "/automodpack config reload",
-				"/automodpack groups [group-id]"))
+				"/automodpack groups [group-id]")) {
 			line(usage, ReplySink.Tone.YELLOW, false);
+		}
 	}
 
 	void fingerprint(String fingerprint) {
-		if (fingerprint != null)
+		if (fingerprint != null) {
 			copyable(
 					"Certificate fingerprint", ReplySink.Tone.WHITE, fingerprint, fingerprint, ReplySink.Tone.YELLOW,
 					false);
-		else
+		} else {
 			line(
 					"Certificate fingerprint is not available. Make sure the server is running with TLS enabled.",
 					ReplySink.Tone.RED, false);
+		}
 	}
 
 	void fingerprintDnsUsage() {
@@ -222,13 +228,15 @@ final class HostPresenter {
 		copyable(
 				"Copy it to clients as", ReplySink.Tone.WHITE, "automodpack/automodpack-bootstrap.json",
 				"automodpack/automodpack-bootstrap.json", ReplySink.Tone.YELLOW, false);
-		if (serverName != null && !serverName.isBlank())
+		if (serverName != null && !serverName.isBlank()) {
 			line("Clients will also get '" + serverName + "' added to their server list", ReplySink.Tone.GRAY, false);
+		}
 		line(
 				"The exported file is not imported on this instance. Clients must already have AutoModpack installed.",
 				ReplySink.Tone.GRAY, false);
-		if (install)
+		if (install) {
 			line("The file includes a provisioning secret. Treat it as a credential.", ReplySink.Tone.YELLOW, false);
+		}
 	}
 
 	// ------------------------------------------------------------------ host control
@@ -248,12 +256,13 @@ final class HostPresenter {
 			ModpackConnectionMode mode,
 			int bindPort) {
 		if (running) {
-			if (mode == ModpackConnectionMode.HTTP)
+			if (mode == ModpackConnectionMode.HTTP) {
 				detail(
 						"Modpack hosting " + action + "!", ReplySink.Tone.GREEN,
 						"HTTP contract over HTTPS on port " + bindPort, ReplySink.Tone.WHITE, true);
-			else
+			} else {
 				line("Modpack hosting " + action + "!", ReplySink.Tone.GREEN, true);
+			}
 		} else if (!modpackHost) {
 			line("Built-in modpack hosting is disabled by modpackHost.", ReplySink.Tone.YELLOW, false);
 		} else if (mode == ModpackConnectionMode.HTTP && bindPort == -1) {
@@ -267,9 +276,13 @@ final class HostPresenter {
 
 	/** The verdict of a stop that already happened; the caller sends the "stopping" line while it still knows the host was up. */
 	void hostStopResult(boolean wasRunning, boolean stopped) {
-		if (!stopped) line("Couldn't stop server!", ReplySink.Tone.RED, true);
-		else if (wasRunning) line("Modpack hosting stopped!", ReplySink.Tone.RED, true);
-		else line("Modpack hosting is not running!", ReplySink.Tone.RED, false);
+		if (!stopped) {
+			line("Couldn't stop server!", ReplySink.Tone.RED, true);
+		} else if (wasRunning) {
+			line("Modpack hosting stopped!", ReplySink.Tone.RED, true);
+		} else {
+			line("Modpack hosting is not running!", ReplySink.Tone.RED, false);
+		}
 	}
 
 	void activity(ActivityTracker.Snapshot snapshot) {
@@ -280,16 +293,18 @@ final class HostPresenter {
 		String summary = "Activity since " + ACTIVITY_CLOCK.format(Instant.ofEpochMilli(snapshot.startedMillis()))
 				+ ": " + snapshot.totalRequests() + " requests · " + ByteFormat.formatSize(snapshot.totalBytes())
 				+ " from " + snapshot.players().size() + " players";
-		if (snapshot.writeThroughput() > 0)
+		if (snapshot.writeThroughput() > 0) {
 			summary += " · " + ByteFormat.formatSpeed(snapshot.writeThroughput()) + " out";
+		}
 		summary += " · 401s: " + snapshot.unauthorized() + (snapshot.lastUnauthorizedMillis() == 0 ? ""
 				: " (last " + ACTIVITY_CLOCK.format(Instant.ofEpochMilli(snapshot.lastUnauthorizedMillis())) + ")");
 		summary += " · unchanged checks: " + snapshot.unchangedChecks();
 		List<String> playerLines = new ArrayList<>();
-		for (ActivityTracker.PlayerStats player : snapshot.players())
+		for (ActivityTracker.PlayerStats player : snapshot.players()) {
 			playerLines.add(
 					player.name() + ": " + player.requests() + " requests · " + ByteFormat.formatSize(player.bytes())
 							+ " · last " + ACTIVITY_PRECISE_CLOCK.format(Instant.ofEpochMilli(player.lastMillis())));
+		}
 
 		List<ReplySink.Segment> segments = new ArrayList<>();
 		segments.add(
@@ -356,10 +371,11 @@ final class HostPresenter {
 							absence -> line(
 									"PUBLISHING THIS WOULD BE REFUSED: " + absence.detail(), ReplySink.Tone.YELLOW,
 									false));
-			if (ready.state().parent().isEmpty())
+			if (ready.state().parent().isEmpty()) {
 				line(
 						"Guarded publication is unavailable until an unguarded root publication exists",
 						ReplySink.Tone.YELLOW, false);
+			}
 		} else if (result instanceof ModpackExecutor.Rejected rejected) {
 			line("PREVIEW FAILED: " + rejected.detail(), ReplySink.Tone.RED, false);
 		}
@@ -411,8 +427,9 @@ final class HostPresenter {
 		copyable(
 				"Target content", ReplySink.Tone.WHITE, target.contentToken(), target.contentToken(),
 				ReplySink.Tone.YELLOW, false);
-		if (!target.notes().isBlank())
+		if (!target.notes().isBlank()) {
 			line("Target patch notes: " + firstLine(target.notes()), ReplySink.Tone.GRAY, false);
+		}
 		JournalEntry.Summary changes = preview.summary();
 		line(
 				"Changes from current: +" + changes.added() + " added, " + changes.changed() + " changed, "
@@ -435,8 +452,9 @@ final class HostPresenter {
 					"Changes", ReplySink.Tone.WHITE,
 					"+" + summary.added() + " ~" + summary.changed() + " -" + summary.removed(), ReplySink.Tone.YELLOW,
 					false);
-			if (entry.restoreOf() >= 0)
+			if (entry.restoreOf() >= 0) {
 				detail("Restores", ReplySink.Tone.WHITE, "#" + entry.restoreOf(), ReplySink.Tone.YELLOW, false);
+			}
 			if (!entry.notes().isBlank()) line("Patch notes: " + firstLine(entry.notes()), ReplySink.Tone.GRAY, false);
 		}
 	}
@@ -474,18 +492,20 @@ final class HostPresenter {
 						diff.removedFiles()));
 		int exclusions = state.summary().exclusions();
 		if (exclusions > 0) diffLine.append(String.format(Locale.ROOT, " (%d excluded)", exclusions));
-		if (diff.metadataChanges() > 0)
+		if (diff.metadataChanges() > 0) {
 			diffLine.append(String.format(Locale.ROOT, " (%d metadata)", diff.metadataChanges()));
+		}
 		line(diffLine.toString(), ReplySink.Tone.WHITE, broadcast);
 		if (!detail) return;
 		for (String change : state.diff().humanReadableChanges()) line("Change: " + change, ReplySink.Tone.GRAY, false);
-		for (var exclusion : state.summary().excluded())
+		for (var exclusion : state.summary().excluded()) {
 			line(
 					String.format(
 							Locale.ROOT, "Excluded: %s/%s - %s (%s)", exclusion.source().groupId(),
 							exclusion.source().logicalPath(), exclusion.reason().name().toLowerCase(Locale.ROOT),
 							exclusion.message()),
 					ReplySink.Tone.GRAY, false);
+		}
 		state.patchNotesSource()
 				.ifPresent(
 						source -> line(
@@ -509,11 +529,13 @@ final class HostPresenter {
 					false);
 			line("Run /automodpack generate to publish the updated group list.", ReplySink.Tone.GRAY, false);
 		}
-		if (!result.skipped().isEmpty())
+		if (!result.skipped().isEmpty()) {
 			line("Skipped: " + String.join(", ", result.skipped()), ReplySink.Tone.YELLOW, false);
+		}
 		for (String warning : result.warnings()) line(warning, ReplySink.Tone.RED, false);
-		if (result.imported().isEmpty() && result.skipped().isEmpty() && result.warnings().isEmpty())
+		if (result.imported().isEmpty() && result.skipped().isEmpty() && result.warnings().isEmpty()) {
 			line("No undeclared non-empty group folders found under host-modpack/.", ReplySink.Tone.YELLOW, false);
+		}
 	}
 
 	void storage(GenerationStore.StorageReport report) {

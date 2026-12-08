@@ -40,8 +40,9 @@ public final class HostRole {
 
 	public static HostRole open(EnvironmentType environment, Path gameDirectory, ModpackExecutor executor)
 			throws IOException {
-		if (environment != EnvironmentType.CLIENT)
+		if (environment != EnvironmentType.CLIENT) {
 			return new HostRole(select(environment, null, false), executor, null, false);
+		}
 		ClientStorage storage = ClientStorage.open(gameDirectory);
 		var activeState = storage.readActiveState();
 		String active = activeState != null && activeState.modpackId != null && !activeState.modpackId.isBlank()
@@ -143,21 +144,24 @@ public final class HostRole {
 
 	public Optional<PackDocument> currentDocument() throws IOException {
 		if (source instanceof HostSource.Generated) return executor.currentDocument();
-		if (source instanceof HostSource.Relay relay)
+		if (source instanceof HostSource.Relay relay) {
 			return Optional.of(new ClientGenerationStore(clientStorage).activeDocument(relay.modpackId()));
+		}
 		return Optional.empty();
 	}
 
 	/** Why this session may not generate or rewrite a pack, or empty when it may. */
 	public Optional<String> generationRefusal() {
-		if (source instanceof HostSource.Relay relay)
+		if (source instanceof HostSource.Relay relay) {
 			return Optional.of(
 					"This world shares installed modpack " + relay.modpackId()
 							+ "; generating here would replace it. Turn off its LAN sharing or deactivate it first.");
+		}
 		if (source instanceof HostSource.None none) {
-			if (none.absence().kind() == PackAbsence.Kind.NOT_SHARED)
+			if (none.absence().kind() == PackAbsence.Kind.NOT_SHARED) {
 				return Optional.of(
 						"This instance runs an installed modpack, so a generated pack would mix its files in. Deactivate it first.");
+			}
 			return Optional.of(none.absence().detail());
 		}
 		return Optional.empty();

@@ -40,8 +40,9 @@ class TomlConfigsTest {
 				.readOrCreate(server(), ServerConfigFieldsV3.class, ServerConfigFieldsV3::new);
 		String text = Files.readString(server(), StandardCharsets.UTF_8);
 		assertTrue(text.startsWith("# "), text);
-		for (String table : List.of("[network]", "[secrets]", "[nag]", "[export-http]", "[modpack]", "[groups.main]"))
+		for (String table : List.of("[network]", "[secrets]", "[nag]", "[export-http]", "[modpack]", "[groups.main]")) {
 			assertTrue(text.contains(table), text);
+		}
 		assertFalse(text.contains("[groups]\n"), "the section comment must not force an empty header:\n" + text);
 		assertTrue(
 				text.contains(
@@ -202,11 +203,13 @@ class TomlConfigsTest {
 		String text = Files.readString(server(), StandardCharsets.UTF_8);
 		for (String canonical : List.of(
 				"connection-mode = \"HOLEPUNCH\"", "pick = \"AT_MOST_ONE\"", "selection = \"RECOMMENDED\"",
-				"auto-exclude-server-side-mods = \"PLATFORMS\"", "auto-exclude-server-side-mods = \"METADATA\""))
+				"auto-exclude-server-side-mods = \"PLATFORMS\"", "auto-exclude-server-side-mods = \"METADATA\"")) {
 			assertTrue(text.contains(canonical), text);
+		}
 		for (String lower : List
-				.of("\"holepunch\"", "\"at_most_one\"", "\"recommended\"", "\"platforms\"", "\"metadata\""))
+				.of("\"holepunch\"", "\"at_most_one\"", "\"recommended\"", "\"platforms\"", "\"metadata\"")) {
 			assertFalse(text.contains(lower), text);
+		}
 	}
 
 	@Test
@@ -321,8 +324,9 @@ class TomlConfigsTest {
 		String after = Files.readString(server(), StandardCharsets.UTF_8);
 		for (String kept : List.of(
 				"# keep banner", "name = \"Shaders\" # keep category note",
-				"selection = \"REQUIRED\" # keep group note", "[categories.lighting]", "[groups.iris]"))
+				"selection = \"REQUIRED\" # keep group note", "[categories.lighting]", "[groups.iris]")) {
 			assertTrue(after.contains(kept), after);
+		}
 		assertFalse(after.contains("[categories.obsolete]"), after);
 		assertFalse(after.contains("[groups.legacy]"), after);
 		reread = TomlConfigs.read(server(), ServerConfigFieldsV3.class).orElseThrow();

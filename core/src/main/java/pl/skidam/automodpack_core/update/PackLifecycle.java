@@ -44,8 +44,9 @@ public final class PackLifecycle {
 		UpdateCommit
 				.requireNoTransactionPending(storage, "Cannot forget a modpack while an update transaction is active");
 		ClientStorageJsons.ClientGenerationStateFields activeState = storage.readActiveState();
-		if (activeState != null && normalizedModpackId.equals(activeState.modpackId))
+		if (activeState != null && normalizedModpackId.equals(activeState.modpackId)) {
 			throw new IOException("Cannot forget the active modpack");
+		}
 		// Every removed section lives in the one state document: one locked write drops them together instead of four.
 		storage.stateFiles().update(state -> {
 			state.relayedPacks.remove(normalizedModpackId);
@@ -54,8 +55,9 @@ public final class PackLifecycle {
 			state.overlayTombstones.remove(normalizedModpackId);
 			state.selections.remove(normalizedModpackId);
 		});
-		if (!StateHistory.referencedModpackIdsLocked(storage).contains(normalizedModpackId))
+		if (!StateHistory.referencedModpackIdsLocked(storage).contains(normalizedModpackId)) {
 			FileTrees.delete(storage.historyPackDirectory(normalizedModpackId));
+		}
 		FileTrees.delete(storage.connectionFile(normalizedModpackId).getParent());
 		ClientObjectStore.pruneUnreachableObjects(storage);
 	}
@@ -82,8 +84,9 @@ public final class PackLifecycle {
 		public CompactionReceipt {
 			modpackId = ModpackId.requireValid(modpackId);
 			compactedAt = Objects.requireNonNull(compactedAt, "compactedAt");
-			if (boundarySeq < 1 || reclaimedObjectCount < 0 || reclaimedObjectBytes < 0)
+			if (boundarySeq < 1 || reclaimedObjectCount < 0 || reclaimedObjectBytes < 0) {
 				throw new IllegalArgumentException("Client compaction receipt values are invalid");
+			}
 		}
 	}
 
@@ -118,9 +121,11 @@ public final class PackLifecycle {
 		ClientStorageJsons.ClientGenerationStateFields activeState = storage.readActiveState();
 		for (String modpackId : generations.installedPackIds()) {
 			List<JournalEntry> entries = mirror.journalEntries(modpackId);
-			for (JournalEntry entry : entries)
-				if (ClientObjectStore.holdsObject(storage, entry.policySha1()))
+			for (JournalEntry entry : entries) {
+				if (ClientObjectStore.holdsObject(storage, entry.policySha1())) {
 					kept.optional(entry.policySha1(), -1, "kept policy document");
+				}
+			}
 			if (!entries.isEmpty()) {
 				JournalEntry newest = entries.get(entries.size() - 1);
 				retainGenerationContent(mirror.policyDocument(newest.policySha1()), kept);
@@ -141,8 +146,9 @@ public final class PackLifecycle {
 		ClientObjectStore.mergeHistoryClaims(kept, archiveClaims);
 		ClientObjectStore.PruneResult collection = ClientObjectStore.collectUnreachableObjects(storage, kept);
 		List<CompactionReceipt> receipts = new ArrayList<>();
-		for (KeptPack pack : keptPacks)
+		for (KeptPack pack : keptPacks) {
 			receipts.add(writeCompactionReceipt(pack.modpackId(), pack.boundarySeq(), collection));
+		}
 		return new CompactionResult(collection, receipts);
 	}
 
@@ -173,8 +179,9 @@ public final class PackLifecycle {
 		ClientStorageJsons.ClientCompactionReceiptFields fields = storage.stateFiles().read().compactionReceipts
 				.get(normalizedModpackId);
 		if (fields == null) return Optional.empty();
-		if (!normalizedModpackId.equals(fields.modpackId))
+		if (!normalizedModpackId.equals(fields.modpackId)) {
 			throw new IOException("Client compaction receipt identity is invalid for " + normalizedModpackId);
+		}
 		try {
 			return Optional.of(
 					new CompactionReceipt(

@@ -146,8 +146,9 @@ public class NetUtils {
 
 	public static String normalizeFingerprint(String fingerprint) {
 		String normalized = fingerprint == null ? "" : fingerprint.replace(":", "").trim().toLowerCase(Locale.ROOT);
-		if (!normalized.matches("[0-9a-f]{64}"))
+		if (!normalized.matches("[0-9a-f]{64}")) {
 			throw new IllegalArgumentException("Certificate fingerprint must be 64 hexadecimal characters");
+		}
 		return normalized;
 	}
 
@@ -186,8 +187,9 @@ public class NetUtils {
 				if (words.get(first) == null) continue;
 				int last = first;
 				while (last + 1 < words.size() && words.get(last + 1) != null
-						&& joinedBy(raw, ends.get(last), separator))
+						&& joinedBy(raw, ends.get(last), separator)) {
 					last++;
+				}
 				String candidate = uniformRun(words.subList(first, last + 1));
 				if (candidate != null) found.add(candidate);
 				first = last;
@@ -209,7 +211,9 @@ public class NetUtils {
 	private static String uniformRun(List<String> run) {
 		int groupLength = run.get(0).length();
 		if (groupLength * run.size() != 64) return null;
-		for (String word : run) if (word.length() != groupLength) return null;
+		for (String word : run) {
+			if (word.length() != groupLength) return null;
+		}
 		return String.join("", run);
 	}
 
@@ -220,8 +224,9 @@ public class NetUtils {
 
 	public static String shortenFingerprint(String fingerprint, int visibleCharactersPerSide) {
 		if (fingerprint == null || visibleCharactersPerSide < 1
-				|| fingerprint.length() <= visibleCharactersPerSide * 2 + 3)
+				|| fingerprint.length() <= visibleCharactersPerSide * 2 + 3) {
 			return fingerprint;
+		}
 		return fingerprint.substring(0, visibleCharactersPerSide) + "..."
 				+ fingerprint.substring(fingerprint.length() - visibleCharactersPerSide);
 	}
@@ -321,16 +326,18 @@ public class NetUtils {
 	public static void ensureSelfSignedTlsPair(Path certFile, Path privateKeyFile) throws IOException {
 		boolean certExists = Files.exists(certFile);
 		boolean keyExists = Files.exists(privateKeyFile);
-		if (certExists && !keyExists)
+		if (certExists && !keyExists) {
 			throw new IllegalStateException(
 					"The TLS certificate exists without a private key (" + certFile + ", " + privateKeyFile
 							+ "); make the pair whole or remove both files manually");
+		}
 		if (certExists) {
 			try {
 				X509Certificate cert = loadCertificate(certFile);
 				PrivateKey key = loadPrivateKey(privateKeyFile);
-				if (cert == null || key == null)
+				if (cert == null || key == null) {
 					throw new GeneralSecurityException("the certificate or the private key is unreadable");
+				}
 				validateKeyMatchesCertificate(key, cert);
 			} catch (Exception e) {
 				throw new IllegalStateException(
@@ -354,10 +361,11 @@ public class NetUtils {
 			if (!keyExists) savePrivateKey(keyPair.getPrivate(), privateKeyFile);
 			X509Certificate certificate = selfSign(keyPair);
 			saveCertificate(certificate, certFile);
-			if (keyExists)
+			if (keyExists) {
 				LOGGER.warn(
 						"Built a new self-signed TLS certificate {} for the existing key {}; its fingerprint {} is new, so clients that trusted this server will be asked to trust it again",
 						certFile, privateKeyFile, getFingerprint(certificate));
+			}
 		} catch (IOException e) {
 			throw e;
 		} catch (Exception e) {
@@ -436,9 +444,10 @@ public class NetUtils {
 		Signature verification = Signature.getInstance(algorithm);
 		verification.initVerify(certificate.getPublicKey());
 		verification.update(challenge);
-		if (!verification.verify(signature.sign()))
+		if (!verification.verify(signature.sign())) {
 			throw new GeneralSecurityException(
 					"The private key does not match the certificate " + certificate.getSubjectX500Principal());
+		}
 	}
 
 	private static String signatureAlgorithm(PrivateKey privateKey) throws GeneralSecurityException {

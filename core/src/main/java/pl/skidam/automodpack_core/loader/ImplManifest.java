@@ -66,8 +66,9 @@ public final class ImplManifest {
 		int format = integer(root.get("format"), "format");
 		if (format != FORMAT) throw new IllegalStateException("Impl manifest format " + format + " is not " + FORMAT);
 		String digest = string(root, "digest");
-		if (!SHA1_HEX.matcher(digest).matches())
+		if (!SHA1_HEX.matcher(digest).matches()) {
 			throw new IllegalStateException("Impl manifest digest " + digest + " is not a SHA-1 hash");
+		}
 		int[] blobs = blobLengths(root);
 		List<String> paths = pathTable(root);
 		JsonArray impls = array(root, "impls");
@@ -75,15 +76,18 @@ public final class ImplManifest {
 		boolean[] usedBlobs = new boolean[blobs.length];
 		Set<String> seenIds = new HashSet<>(impls.size() * 2);
 		List<Entry> entries = new ArrayList<>(impls.size());
-		for (JsonElement element : impls)
+		for (JsonElement element : impls) {
 			entries.add(entry(element, paths.size(), blobs.length, seenIds, usedPaths, usedBlobs));
+		}
 		for (int index = 0; index < usedPaths.length; index++) {
-			if (!usedPaths[index])
+			if (!usedPaths[index]) {
 				throw new IllegalStateException("Impl manifest path " + index + " is referenced by no impl");
+			}
 		}
 		for (int index = 0; index < usedBlobs.length; index++) {
-			if (!usedBlobs[index])
+			if (!usedBlobs[index]) {
 				throw new IllegalStateException("Impl manifest blob " + index + " is referenced by no impl");
+			}
 		}
 		return new ImplManifest(format, digest, blobs, paths, List.copyOf(entries));
 	}
@@ -98,8 +102,9 @@ public final class ImplManifest {
 		int format = integer(root.get("format"), "format");
 		if (format != FORMAT) throw new IllegalStateException("Impl header format " + format + " is not " + FORMAT);
 		String digest = string(root, "digest");
-		if (!SHA1_HEX.matcher(digest).matches())
+		if (!SHA1_HEX.matcher(digest).matches()) {
 			throw new IllegalStateException("Impl header digest " + digest + " is not a SHA-1 hash");
+		}
 		JsonArray impls = array(root, "impls");
 		Set<String> seenIds = new HashSet<>(impls.size() * 2);
 		List<Entry> entries = new ArrayList<>(impls.size());
@@ -144,15 +149,17 @@ public final class ImplManifest {
 				.filter(entry -> entry.id().endsWith("-" + loader))
 				.filter(entry -> entry.covers().stream().anyMatch(cover -> coverMatches(cover, version)))
 				.toList();
-		if (matches.isEmpty())
+		if (matches.isEmpty()) {
 			throw new IllegalStateException(
 					"This AutoModpack jar carries no impl for Minecraft " + mcVersion + " on " + loader + "; covered: "
 							+ coverage());
-		if (matches.size() > 1)
+		}
+		if (matches.size() > 1) {
 			throw new IllegalStateException(
 					"Minecraft " + mcVersion + " on " + loader + " is covered by "
 							+ matches.stream().map(Entry::id).sorted().collect(Collectors.joining(" and "))
 							+ " - ambiguous impl selection; covered: " + coverage());
+		}
 		return matches.get(0);
 	}
 
@@ -194,8 +201,9 @@ public final class ImplManifest {
 	private static int[] blobLengths(JsonObject root) {
 		JsonArray array = array(root, "blobs");
 		int[] blobs = new int[array.size()];
-		for (int index = 0; index < array.size(); index++)
+		for (int index = 0; index < array.size(); index++) {
 			blobs[index] = integer(array.get(index), "blobs[" + index + "]");
+		}
 		return blobs;
 	}
 
@@ -205,8 +213,9 @@ public final class ImplManifest {
 		Set<String> seen = new HashSet<>(array.size() * 2);
 		int index = 0;
 		for (JsonElement element : array) {
-			if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString())
+			if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString()) {
 				throw new IllegalStateException("Impl manifest path " + index + " is not a string");
+			}
 			String path = element.getAsString();
 			if (path.isEmpty()) throw new IllegalStateException("Impl manifest path " + index + " is empty");
 			if (!seen.add(path)) throw new IllegalStateException("Impl manifest path " + index + " duplicates " + path);
@@ -251,25 +260,30 @@ public final class ImplManifest {
 		int previousPathIndex = -1;
 		for (int position = 0; position < array.size(); position++) {
 			JsonElement element = array.get(position);
-			if (!element.isJsonArray())
+			if (!element.isJsonArray()) {
 				throw new IllegalStateException(
 						"Impl manifest entry " + position + " of " + id + " is not a [pathIndex, blobIndex] pair");
+			}
 			JsonArray pair = element.getAsJsonArray();
-			if (pair.size() != 2)
+			if (pair.size() != 2) {
 				throw new IllegalStateException(
 						"Impl manifest entry " + position + " of " + id + " is not a [pathIndex, blobIndex] pair");
+			}
 			int pathIndex = integer(pair.get(0), "impl " + id + " entry " + position + " path index");
 			int blobIndex = integer(pair.get(1), "impl " + id + " entry " + position + " blob index");
-			if (pathIndex >= pathCount)
+			if (pathIndex >= pathCount) {
 				throw new IllegalStateException(
 						"Impl manifest entry " + position + " of " + id + " path index " + pathIndex
 								+ " is outside the " + pathCount + "-path table");
-			if (blobIndex >= blobCount)
+			}
+			if (blobIndex >= blobCount) {
 				throw new IllegalStateException(
 						"Impl manifest entry " + position + " of " + id + " blob index " + blobIndex
 								+ " is outside the " + blobCount + "-blob table");
-			if (pathIndex <= previousPathIndex)
+			}
+			if (pathIndex <= previousPathIndex) {
 				throw new IllegalStateException("Impl manifest entries of " + id + " are not sorted by path");
+			}
 			previousPathIndex = pathIndex;
 			usedPaths[pathIndex] = true;
 			usedBlobs[blobIndex] = true;
@@ -281,24 +295,27 @@ public final class ImplManifest {
 	private static List<String> coveredBy(JsonObject impl) {
 		List<String> covers = strings(impl, "covers");
 		for (String cover : covers) {
-			if (!COVER.matcher(cover).matches())
+			if (!COVER.matcher(cover).matches()) {
 				throw new IllegalStateException(
 						"Impl manifest cover " + cover + " is neither an exact version nor a ~ dotted-prefix");
+			}
 		}
 		return covers;
 	}
 
 	private static String string(JsonObject object, String field) {
 		JsonElement element = object.get(field);
-		if (element == null || !element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString())
+		if (element == null || !element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString()) {
 			throw new IllegalStateException("Impl manifest carries no usable " + field + " in " + object);
+		}
 		return element.getAsString();
 	}
 
 	private static String sha1(JsonObject impl) {
 		String sha1 = string(impl, "sha1");
-		if (!SHA1_HEX.matcher(sha1).matches())
+		if (!SHA1_HEX.matcher(sha1).matches()) {
 			throw new IllegalStateException("Impl manifest slice digest " + sha1 + " is not a SHA-1 hex digest");
+		}
 		return sha1;
 	}
 
@@ -306,8 +323,9 @@ public final class ImplManifest {
 		JsonArray array = array(object, field);
 		List<String> values = new ArrayList<>(array.size());
 		for (JsonElement element : array) {
-			if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString())
+			if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString()) {
 				throw new IllegalStateException("Impl manifest " + field + " carries a non-string entry in " + object);
+			}
 			values.add(element.getAsString());
 		}
 		return values;
@@ -315,12 +333,14 @@ public final class ImplManifest {
 
 	private static long nonNegativeLong(JsonObject object, String field) {
 		JsonElement element = object.get(field);
-		if (element == null || !element.isJsonPrimitive() || !element.getAsJsonPrimitive().isNumber())
+		if (element == null || !element.isJsonPrimitive() || !element.getAsJsonPrimitive().isNumber()) {
 			throw new IllegalStateException("Impl manifest carries no usable " + field + " in " + object);
+		}
 		try {
 			long value = Long.parseLong(element.getAsString());
-			if (value < 0)
+			if (value < 0) {
 				throw new IllegalStateException("Impl manifest carries a negative " + field + " in " + object);
+			}
 			return value;
 		} catch (NumberFormatException e) {
 			throw new IllegalStateException("Impl manifest " + field + " is not an integer in " + object, e);
@@ -328,12 +348,14 @@ public final class ImplManifest {
 	}
 
 	private static int integer(JsonElement element, String what) {
-		if (element == null || !element.isJsonPrimitive() || !element.getAsJsonPrimitive().isNumber())
+		if (element == null || !element.isJsonPrimitive() || !element.getAsJsonPrimitive().isNumber()) {
 			throw new IllegalStateException("Impl manifest " + what + " is not a number");
+		}
 		try {
 			long value = Long.parseLong(element.getAsString());
-			if (value < 0 || value > Integer.MAX_VALUE)
+			if (value < 0 || value > Integer.MAX_VALUE) {
 				throw new IllegalStateException("Impl manifest " + what + " is outside 0.." + Integer.MAX_VALUE);
+			}
 			return (int) value;
 		} catch (NumberFormatException e) {
 			throw new IllegalStateException("Impl manifest " + what + " is not an integer", e);
@@ -342,14 +364,16 @@ public final class ImplManifest {
 
 	private static JsonArray array(JsonObject object, String field) {
 		JsonElement element = object.get(field);
-		if (element == null || !element.isJsonArray())
+		if (element == null || !element.isJsonArray()) {
 			throw new IllegalStateException("Impl manifest carries no " + field + " array in " + object);
+		}
 		return element.getAsJsonArray();
 	}
 
 	private static JsonObject object(JsonElement element, String what) {
-		if (!element.isJsonObject())
+		if (!element.isJsonObject()) {
 			throw new IllegalStateException("Impl manifest " + what + " is not an object: " + element);
+		}
 		return element.getAsJsonObject();
 	}
 

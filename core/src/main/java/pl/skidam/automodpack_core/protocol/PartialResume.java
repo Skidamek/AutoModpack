@@ -240,13 +240,15 @@ public final class PartialResume {
 			long available = data < 0 ? 0 : Math.max(0, data - start);
 			if (committed[tile]) {
 				if (data >= start + expected) present[tile] = expected;
-				else
+				else {
 					LOGGER.warn(
 							"Tile marker {} has no bytes behind it in the data file; the tile is fetched again",
 							doneFile(directory, start).getFileName());
+				}
 			}
-			if (present[tile] < expected && frontier[tile] > 0)
+			if (present[tile] < expected && frontier[tile] > 0) {
 				present[tile] = Math.max(present[tile], Math.min(frontier[tile], Math.min(available, expected - 1)));
+			}
 			// Below one tile the data file is tile 0's own slice file, and its length is exactly how many bytes it holds.
 			if (tile == 0 && data >= 0 && data <= expected) present[0] = Math.max(present[0], data);
 		}
@@ -271,10 +273,13 @@ public final class PartialResume {
 	/** The tile start a slice name stands for, or -1 for any other name (a held object, a stray file). */
 	private static long tileStartOf(String name, long fileSize) {
 		if (name.isEmpty() || name.length() > 18) return -1;
-		for (int i = 0; i < name.length(); i++) if (name.charAt(i) < '0' || name.charAt(i) > '9') return -1;
+		for (int i = 0; i < name.length(); i++) {
+			if (name.charAt(i) < '0' || name.charAt(i) > '9') return -1;
+		}
 		long start = Long.parseLong(name);
-		if (!Long.toString(start).equals(name) || start % NetUtils.WIRE_CHUNK_BYTES != 0 || start >= fileSize)
+		if (!Long.toString(start).equals(name) || start % NetUtils.WIRE_CHUNK_BYTES != 0 || start >= fileSize) {
 			return -1;
+		}
 		return start;
 	}
 
@@ -380,7 +385,9 @@ public final class PartialResume {
 		List<Path> held = new ArrayList<>();
 		if (!Files.isDirectory(directory)) return held;
 		try (DirectoryStream<Path> files = Files.newDirectoryStream(directory, HELD_PREFIX + "*" + HELD_SUFFIX)) {
-			for (Path file : files) if (Files.isRegularFile(file)) held.add(file);
+			for (Path file : files) {
+				if (Files.isRegularFile(file)) held.add(file);
+			}
 		}
 		return held;
 	}

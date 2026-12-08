@@ -68,9 +68,11 @@ public final class ClientOfflineRepair {
 				target.flatTarget().list, loader.forceCopyServices(),
 				item -> verifiedSource(item.file, item.size, item.sha1, cache), mods, cache);
 		Set<String> pinnedModPaths = new TreeSet<>();
-		if (!pins.isEmpty())
-			for (NestedConflicts.StandardRoot root : ClientGenerationInventory.standardRoots(storage))
+		if (!pins.isEmpty()) {
+			for (NestedConflicts.StandardRoot root : ClientGenerationInventory.standardRoots(storage)) {
 				if (PinnedMods.matches(pins, root.mod().ids())) pinnedModPaths.add(root.logicalPath());
+			}
+		}
 		return new OfflineRepair.Request(target, forceCopyPaths, protectedModPath, pinnedModPaths);
 	}
 

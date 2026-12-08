@@ -305,8 +305,9 @@ class ClientGenerationStoreTest {
 		assertPendingUpdateManagesItsFiles(new UpdateCommit.Probe() {
 			@Override
 			public void beforeWrite(Path target) throws IOException {
-				if (target.toString().contains("active"))
+				if (target.toString().contains("active")) {
 					throw new FileSystemException(target.toString(), null, "held by another process");
+				}
 			}
 		});
 	}

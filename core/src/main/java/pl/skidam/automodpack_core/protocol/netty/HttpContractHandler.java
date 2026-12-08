@@ -193,8 +193,9 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 			String text = message.toLowerCase(Locale.ROOT);
 			if (text.contains("connection reset") || text.contains("broken pipe") || text.contains("closed")
 					|| text.contains("forcibly closed") || text.contains("connection timed out")
-					|| text.contains("close_notify"))
+					|| text.contains("close_notify")) {
 				return true;
+			}
 		}
 		return false;
 	}
@@ -237,8 +238,9 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 			// The cap binds the block whether or not a terminator arrived: junk followed by a terminator must find no
 			// richer welcome than an unterminated trickle.
 			if (headerEnd < 0 || headerEnd > MAX_HEADER_BLOCK_BYTES) {
-				if (headerEnd > MAX_HEADER_BLOCK_BYTES || cumulation.readableBytes() > MAX_HEADER_BLOCK_BYTES)
+				if (headerEnd > MAX_HEADER_BLOCK_BYTES || cumulation.readableBytes() > MAX_HEADER_BLOCK_BYTES) {
 					rejectUnparseable(ctx, MAX_HEADER_BLOCK_BYTES);
+				}
 				return;
 			}
 			if (!handleRequest(ctx, headerEnd)) return;
@@ -267,13 +269,15 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		String[] lines = request.split("\r\n", -1);
 		String[] requestLine = lines[0].split(" ");
 		// A malformed request line never earns a response: the block is not HTTP, so the connection just closes.
-		if (requestLine.length != 3 || (!requestLine[2].equals("HTTP/1.1") && !requestLine[2].equals("HTTP/1.0")))
+		if (requestLine.length != 3 || (!requestLine[2].equals("HTTP/1.1") && !requestLine[2].equals("HTTP/1.0"))) {
 			return rejectGarbage(ctx, span);
+		}
 		RequestHead head = parseHead(lines, requestLine);
 		if (head == null) return finishBodyless(ctx, span, STATUS_400, 0, null, null, false);
 
-		if (!head.method().equals("GET") && !head.method().equals("HEAD"))
+		if (!head.method().equals("GET") && !head.method().equals("HEAD")) {
 			return finishBodyless(ctx, span, STATUS_405, 0, null, null, head.keepAlive());
+		}
 
 		// The contract paths carry no encoding, so a percent-encoded target cannot name a route.
 		if (head.target().indexOf('%') >= 0) return finishBodyless(ctx, span, STATUS_400, 0, null, null, false);
@@ -284,8 +288,9 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		if (ContractRoutes.ADVERTISE_KEY.equals(key)) {
 			byte[] payload = server.advertisePayload();
 			if (payload == null) return finishBodyless(ctx, span, STATUS_404, 0, null, null, head.keepAlive());
-			if (head.method().equals("HEAD"))
+			if (head.method().equals("HEAD")) {
 				return finishHead(ctx, span, STATUS_200, (long) payload.length, null, null, null, head.keepAlive());
+			}
 			tracker.complete(span, 200, payload.length);
 			ByteBuf headBuf = responseHead(
 					STATUS_200, (long) payload.length, null, null, null, false, !head.keepAlive());
@@ -311,8 +316,9 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 
 	/** The two request paths after routing: the reserved documents from the generation snapshot, objects streamed from disk. */
 	private boolean serveRequest(ChannelHandlerContext ctx, RequestHead head, String key, ActivityTracker.Span span) {
-		if (GenerationHosting.HEAD_DOCUMENT_KEY.equals(key) || GenerationHosting.JOURNAL_KEY.equals(key))
+		if (GenerationHosting.HEAD_DOCUMENT_KEY.equals(key) || GenerationHosting.JOURNAL_KEY.equals(key)) {
 			return serveDocument(ctx, head, key, span);
+		}
 
 		// Hosting validated every key at publication; the streamed open re-checks the size on the reader pool.
 		Optional<GenerationHosting.HostedObject> hosted = key == null ? Optional.<GenerationHosting.HostedObject>empty()
@@ -346,10 +352,11 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		// 1.16x (gzip 1.13x), worth ~14% of served bytes, while compression CPU (~500 MB/s) far outruns any drain.
 		WireCodec codec = head.http11() && head.acceptEncoding() != null ? WireCodec.negotiate(head.acceptEncoding())
 				: null;
-		if (head.method().equals("HEAD"))
+		if (head.method().equals("HEAD")) {
 			return finishHead(
 					ctx, span, status, codec == null ? length : null, etag, contentRange,
 					codec == null ? null : codec.wireName(), head.keepAlive());
+		}
 
 		inFlightSpan = span;
 		activeStream = new StreamedBody(
@@ -388,10 +395,11 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		WireCodec codec = byteRange == null && head.http11() && head.acceptEncoding() != null
 				? WireCodec.negotiate(head.acceptEncoding())
 				: null;
-		if (head.method().equals("HEAD"))
+		if (head.method().equals("HEAD")) {
 			return finishHead(
 					ctx, span, status, codec == null ? length : null, etag, contentRange,
 					codec == null ? null : codec.wireName(), head.keepAlive());
+		}
 
 		ByteBuf body;
 		if (codec == null) {
@@ -452,19 +460,26 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 			name = name.toLowerCase(Locale.ROOT);
 			String value = line.substring(colon + 1).trim();
 			if (name.equals("content-length") || name.equals("transfer-encoding")) return null; // the contract carries no request body
-			if (name.equals("if-none-match")) ifNoneMatch = value;
-			else if (name.equals("range")) range = value;
-			else if (name.equals("authorization")) authorization = value;
-			else if (name.equals("accept-encoding")) acceptEncoding = value;
-			else if (name.equals("host")) {
+			if (name.equals("if-none-match")) {
+				ifNoneMatch = value;
+			} else if (name.equals("range")) {
+				range = value;
+			} else if (name.equals("authorization")) {
+				authorization = value;
+			} else if (name.equals("accept-encoding")) {
+				acceptEncoding = value;
+			} else if (name.equals("host")) {
 				// RFC 9112 3.2: a server must reject a request carrying more than one Host header.
 				if (hostSeen) return null;
 				hostSeen = true;
 			} else if (name.equals("connection")) {
 				for (String token : value.toLowerCase(Locale.ROOT).split(",")) {
 					String option = token.trim();
-					if (option.equals("close")) keepAlive = false;
-					else if (option.equals("keep-alive")) keepAlive = true;
+					if (option.equals("close")) {
+						keepAlive = false;
+					} else if (option.equals("keep-alive")) {
+						keepAlive = true;
+					}
 				}
 			}
 		}
@@ -532,8 +547,9 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 			String candidate = part.trim();
 			if (candidate.equals("*")) return true;
 			if (candidate.startsWith("W/")) candidate = candidate.substring(2).trim();
-			if (candidate.length() >= 2 && candidate.startsWith("\"") && candidate.endsWith("\""))
+			if (candidate.length() >= 2 && candidate.startsWith("\"") && candidate.endsWith("\"")) {
 				candidate = candidate.substring(1, candidate.length() - 1);
+			}
 			if (candidate.equals(opaque)) return true;
 		}
 		return false;
@@ -607,10 +623,11 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 				submit(() -> fail(swapped, statusNumber(STATUS_404)));
 				return;
 			} catch (Throwable openFailure) {
-				if (!(openFailure instanceof NoSuchFileException))
+				if (!(openFailure instanceof NoSuchFileException)) {
 					LOGGER.warn(
 							"Cannot open a hosted file for streaming; answering 503 so the client retries",
 							openFailure);
+				}
 				String openFailureStatus = openFailure instanceof NoSuchFileException ? STATUS_404 : STATUS_503;
 				submit(() -> {
 					if (done) return;
@@ -660,10 +677,11 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 			FileChannel channel = FileChannel.open(path, StandardOpenOption.READ);
 			try {
 				// The swap is reported once by the loop's fail path, which records the 404 and completes the span.
-				if (channel.size() != expectedTotal)
+				if (channel.size() != expectedTotal) {
 					throw new GenerationSwapped(
 							"The file changed size between the stat and the open: expected " + expectedTotal
 									+ " bytes");
+				}
 				channel.position(offset);
 				return channel;
 			} catch (IOException e) {
@@ -800,8 +818,9 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 
 		private void checkFuse() {
 			// Signed subtraction keeps an arm across the nanoTime wrap and still reads as elapsed time.
-			if (!done && System.nanoTime() - stallDeadlineNanos >= 0)
+			if (!done && System.nanoTime() - stallDeadlineNanos >= 0) {
 				fail(new IOException("Write stalled: the peer stopped draining the connection"));
+			}
 		}
 
 		private void fail(Throwable failure) {
@@ -810,12 +829,13 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 
 		private void fail(Throwable failure, int completedStatus) {
 			if (done) return;
-			if (benignDisconnect(failure))
+			if (benignDisconnect(failure)) {
 				LOGGER.debug(
 						"The streamed response to {} ended mid-body ({} bytes sent): {}", span.routeKey, sent,
 						failure.toString());
-			else
+			} else {
 				LOGGER.error("The streamed response to {} died mid-body ({} bytes sent)", span.routeKey, sent, failure);
+			}
 			complete(failure, completedStatus);
 		}
 
@@ -883,11 +903,12 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		head.append("Content-Type: ").append(CONTENT_TYPE).append("\r\n");
 		if (etag != null) head.append("ETag: \"").append(etag).append("\"\r\n");
 		if (contentRange != null) head.append("Content-Range: ").append(contentRange).append("\r\n");
-		if (contentEncoding != null)
+		if (contentEncoding != null) {
 			head.append("Content-Encoding: ")
 					.append(contentEncoding)
 					.append("\r\n")
 					.append("Vary: Accept-Encoding\r\n");
+		}
 		if (chunked) head.append("Transfer-Encoding: chunked\r\n");
 		head.append("\r\n");
 		return Unpooled.wrappedBuffer(head.toString().getBytes(StandardCharsets.UTF_8));
@@ -1099,8 +1120,9 @@ public class HttpContractHandler extends ChannelInboundHandlerAdapter {
 		for (int index = buffer.readerIndex(); index <= last; index++) {
 			if (buffer.getByte(index) != '\r') continue;
 			if (buffer.getByte(index + 1) == '\n' && buffer.getByte(index + 2) == '\r'
-					&& buffer.getByte(index + 3) == '\n')
+					&& buffer.getByte(index + 3) == '\n') {
 				return index - buffer.readerIndex();
+			}
 		}
 		return -1;
 	}

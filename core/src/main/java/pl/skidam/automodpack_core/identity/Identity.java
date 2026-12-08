@@ -27,9 +27,10 @@ public final class Identity {
 		files = new FileCache(root.resolve("file-cache.bin"));
 		mods = new ModFileCache(root.resolve("mod-cache.bin"));
 		platforms = new PlatformCache(root.resolve("platform-cache.bin"));
-		if (SHUTDOWN_HOOK.compareAndSet(false, true))
+		if (SHUTDOWN_HOOK.compareAndSet(false, true)) {
 			Runtime.getRuntime()
 					.addShutdownHook(new Thread(Identity::checkpointAll, "automodpack-identity-checkpoint"));
+		}
 	}
 
 	public static Identity of(Path dataRoot) {

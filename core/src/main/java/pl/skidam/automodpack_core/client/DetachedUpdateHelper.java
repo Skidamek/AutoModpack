@@ -217,8 +217,9 @@ public final class DetachedUpdateHelper {
 			String line = lines.get(index).strip();
 			if (line.isEmpty()) continue;
 			String lowered = line.toLowerCase(Locale.ROOT);
-			if (lowered.contains("fail") || lowered.contains("exception") || lowered.contains("error"))
+			if (lowered.contains("fail") || lowered.contains("exception") || lowered.contains("error")) {
 				relevant.add(line);
+			}
 		}
 		return relevant;
 	}

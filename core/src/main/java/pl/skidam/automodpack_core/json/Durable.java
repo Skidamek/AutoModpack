@@ -131,11 +131,12 @@ public final class Durable {
 			try {
 				return readDocument();
 			} catch (Unusable unusable) {
-				if (fate == Fate.UNIQUE)
+				if (fate == Fate.UNIQUE) {
 					throw new IOException(
 							description + " is unusable at " + file
 									+ "; it fails in place until a human moves, fixes, or deletes it",
 							unusable);
+				}
 				DurableFiles.setAside(file, description, unusable);
 				return Optional.empty();
 			}

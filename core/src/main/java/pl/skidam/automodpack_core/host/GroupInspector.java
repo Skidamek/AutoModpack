@@ -74,8 +74,9 @@ public final class GroupInspector {
 			anyMissingOrEmpty |= appendGroups(
 					lines, "    ", byCategory.getOrDefault(catId, List.of()), publishedGroups, groupRoot);
 		}
-		if (anyMissingOrEmpty)
+		if (anyMissingOrEmpty) {
 			lines.add("Hint: remove [groups.<id>] from server.toml and run /automodpack generate to delete a group.");
+		}
 		return lines;
 	}
 
@@ -117,18 +118,20 @@ public final class GroupInspector {
 			addRules(lines, "From server", declaration.fromServer);
 			addRules(lines, "Exclude", declaration.exclude);
 			addRules(lines, "Editable", declaration.editable);
-			if (isFolderMissing(groupRoot, groupId))
+			if (isFolderMissing(groupRoot, groupId)) {
 				lines.add(
 						"Warning: host-modpack/" + groupId + "/ does not exist (remove [groups." + groupId
 								+ "] from server.toml to delete this group)");
+			}
 		}
 		if (publishedGroup == null) lines.add("Published: (not published yet)");
 		else {
 			filesSection(lines, publishedGroup);
-			if (publishedGroup.files().isEmpty() && declaration != null)
+			if (publishedGroup.files().isEmpty() && declaration != null) {
 				lines.add(
 						"Warning: group has no published files (add files or remove [groups." + groupId
 								+ "] from server.toml to delete it)");
+			}
 		}
 		return Optional.of(lines);
 	}
@@ -217,16 +220,21 @@ public final class GroupInspector {
 		StringBuilder line = new StringBuilder(groupId);
 		if (declaration.name != null && !declaration.name.isBlank()) line.append(" - ").append(declaration.name);
 		line.append(" [").append(selectionLabel(declaration.selection)).append("]");
-		if (declaration.compatiblePlatforms != null && !declaration.compatiblePlatforms.isEmpty())
+		if (declaration.compatiblePlatforms != null && !declaration.compatiblePlatforms.isEmpty()) {
 			line.append(" [").append(joined(declaration.compatiblePlatforms)).append("]");
+		}
 		if (published == null) line.append(" (not published yet)");
-		else
+		else {
 			line.append(" ")
 					.append(published.files().size())
 					.append(" files, ")
 					.append(ByteFormat.formatSize(totalSize(published)));
-		if (missingFolder) line.append(" [missing folder]");
-		else if (published != null && published.files().isEmpty()) line.append(" [empty]");
+		}
+		if (missingFolder) {
+			line.append(" [missing folder]");
+		} else if (published != null && published.files().isEmpty()) {
+			line.append(" [empty]");
+		}
 		return line.toString();
 	}
 
@@ -239,13 +247,15 @@ public final class GroupInspector {
 			countAndBytes[0]++;
 			countAndBytes[1] += file.getValue().size();
 		}
-		for (var type : byType.entrySet())
+		for (var type : byType.entrySet()) {
 			lines.add(
 					"  " + type.getKey() + ": " + type.getValue()[0] + " files, "
 							+ ByteFormat.formatSize(type.getValue()[1]));
+		}
 		lines.add("All files:");
-		for (var file : new TreeMap<>(group.files()).entrySet())
+		for (var file : new TreeMap<>(group.files()).entrySet()) {
 			lines.add("  " + file.getKey() + " - " + ByteFormat.formatSize(file.getValue().size()));
+		}
 	}
 
 	private static Map<String, GroupManifest.Group> publishedGroups(GroupManifest published) {

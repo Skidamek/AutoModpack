@@ -425,9 +425,11 @@ class ThermoStressBenchTest {
 			}
 		} catch (Exception ignored) {
 		} finally {
-			if (socket != null) try {
-				socket.close();
-			} catch (IOException ignored) {
+			if (socket != null) {
+				try {
+					socket.close();
+				} catch (IOException ignored) {
+				}
 			}
 		}
 	}
@@ -478,9 +480,11 @@ class ThermoStressBenchTest {
 					readers, sampler.maxUsedHeapMiB());
 		} finally {
 			sampler.stop();
-			for (Socket socket : sockets) try {
-				socket.close();
-			} catch (IOException ignored) {
+			for (Socket socket : sockets) {
+				try {
+					socket.close();
+				} catch (IOException ignored) {
+				}
 			}
 		}
 		// the server must still answer promptly after the probe
@@ -630,9 +634,11 @@ class ThermoStressBenchTest {
 		public void close() throws IOException {
 			closed.set(true);
 			listener.close();
-			for (Socket socket : open) try {
-				socket.close();
-			} catch (IOException ignored) {
+			for (Socket socket : open) {
+				try {
+					socket.close();
+				} catch (IOException ignored) {
+				}
 			}
 			pool.shutdownNow();
 		}

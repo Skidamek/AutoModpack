@@ -148,10 +148,12 @@ class CacheInternalsTest {
 
 	@Test
 	void benignReparseTagsAreCompressionOrPlaceholderMetadata() {
-		for (long tag : List.of(0x80000013L, 0x80000017L, 0x9000001AL, 0x9000101AL, 0x9000F01AL))
+		for (long tag : List.of(0x80000013L, 0x80000017L, 0x9000001AL, 0x9000101AL, 0x9000F01AL)) {
 			assertTrue(WindowsFileStat.isBenignReparseTag(tag), Long.toHexString(tag));
-		for (long tag : List.of(0xA000000CL, 0xA0000003L, 0x80000000L))
+		}
+		for (long tag : List.of(0xA000000CL, 0xA0000003L, 0x80000000L)) {
 			assertFalse(WindowsFileStat.isBenignReparseTag(tag), Long.toHexString(tag));
+		}
 	}
 
 	@Test

@@ -90,10 +90,11 @@ final class LegacyConfParser {
 				afterComma = true;
 				continue;
 			}
-			if (!first && !afterComma && !sawNewline)
+			if (!first && !afterComma && !sawNewline) {
 				throw error(
 						fileName, array ? "expected newline or ',' between array elements"
 								: "expected newline or ',' between entries");
+			}
 			if (array) {
 				arr.add(parseValue(fileName));
 			} else {

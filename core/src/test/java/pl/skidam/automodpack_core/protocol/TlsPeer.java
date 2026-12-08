@@ -293,8 +293,9 @@ final class TlsPeer implements AutoCloseable {
 	private static void awaitCount(AtomicInteger counter, int count, String what) throws InterruptedException {
 		long deadline = System.currentTimeMillis() + AWAIT_SECONDS * 1000L;
 		while (counter.get() < count && System.currentTimeMillis() < deadline) Thread.sleep(10);
-		if (counter.get() < count)
+		if (counter.get() < count) {
 			throw new AssertionError("expected " + count + " " + what + ", saw " + counter.get());
+		}
 	}
 
 	/** Makes every connection past the first one a wedge: accepted and handshaken, never read. */
@@ -498,8 +499,9 @@ final class TlsPeer implements AutoCloseable {
 		String key = routeKey(request.path());
 		byte[] content = key == null ? null : store.get(key);
 		if (content == null) return Response.status("404 Not Found");
-		if (request.object() && throttleRemaining.getAndDecrement() > 0)
+		if (request.object() && throttleRemaining.getAndDecrement() > 0) {
 			return Response.status("503 Service Unavailable", "Retry-After: " + throttleRetryAfterSeconds.get());
+		}
 		// The barebones static host class without a Content-Length on documents: the body ends only with the
 		// connection, conditionals included.
 		if (closeFramedDocuments && !request.object()) return Response.closeFramed(content);
@@ -508,13 +510,15 @@ final class TlsPeer implements AutoCloseable {
 			// 304 - our sha1 is invisible to it, exactly like a real bucket.
 			String etag = foreignEtag(content);
 			if (request.ifNoneMatch != null
-					&& Arrays.stream(request.ifNoneMatch.split(",")).map(String::trim).anyMatch(etag::equals))
+					&& Arrays.stream(request.ifNoneMatch.split(",")).map(String::trim).anyMatch(etag::equals)) {
 				return Response.status("304 Not Modified", "ETag: " + etag);
+			}
 			return Response.ok(content, "ETag: " + etag);
 		}
 		if (!request.object() && request.ifNoneMatch != null && cooperate
-				&& HashUtils.sha1(content).equals(request.ifNoneMatch.replace("\"", "")))
+				&& HashUtils.sha1(content).equals(request.ifNoneMatch.replace("\"", ""))) {
 			return Response.status("304 Not Modified");
+		}
 		// The barebones static host class: every object request is answered 200 with the full body, no
 		// Content-Range, Range ignored. With chunkedObjects it also answers chunked: the CDN shape.
 		if (request.object() && ignoreRanges) {
@@ -523,8 +527,9 @@ final class TlsPeer implements AutoCloseable {
 		}
 		if (request.object() && closeFramedObjects) return Response.closeFramed(content);
 		long[] range = parseRange(request.range, content.length);
-		if (range != null && range[0] >= content.length)
+		if (range != null && range[0] >= content.length) {
 			return Response.status("416 Range Not Satisfiable", "Content-Range: bytes */" + content.length);
+		}
 		if (range != null) {
 			ranges.add(range);
 			byte[] slice = Arrays.copyOfRange(content, (int) range[0], (int) range[1] + 1);
@@ -547,10 +552,11 @@ final class TlsPeer implements AutoCloseable {
 			return chunkedDocuments ? Response.ok(compressed, "Content-Encoding: zstd").asChunked()
 					: Response.ok(compressed, "Content-Encoding: zstd");
 		}
-		if (gzipDocuments && !request.object() && request.acceptEncoding != null)
+		if (gzipDocuments && !request.object() && request.acceptEncoding != null) {
 			return Response.ok(gzipCompress(content), "Content-Encoding: gzip")
 					.asChunked()
 					.delayed(delayFinalChunk ? 1500 : 0);
+		}
 		if (chunkedObjects && request.object()) return Response.ok(content).asChunked();
 		return extraTransferEncoding == null ? Response.ok(content)
 				: Response.ok(content, "Transfer-Encoding: " + extraTransferEncoding);
@@ -665,10 +671,15 @@ final class TlsPeer implements AutoCloseable {
 			if (colon <= 0) continue;
 			String name = lines[i].substring(0, colon).trim().toLowerCase(Locale.ROOT);
 			String value = lines[i].substring(colon + 1).trim();
-			if (name.equals("authorization")) authorization = value;
-			else if (name.equals("if-none-match")) ifNoneMatch = value;
-			else if (name.equals("range")) range = value;
-			else if (name.equals("accept-encoding")) acceptEncoding = value;
+			if (name.equals("authorization")) {
+				authorization = value;
+			} else if (name.equals("if-none-match")) {
+				ifNoneMatch = value;
+			} else if (name.equals("range")) {
+				range = value;
+			} else if (name.equals("accept-encoding")) {
+				acceptEncoding = value;
+			}
 		}
 		return new Request(requestLine[1], authorization, ifNoneMatch, range, acceptEncoding);
 	}

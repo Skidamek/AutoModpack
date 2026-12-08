@@ -44,8 +44,9 @@ final class CrlVerdict {
 		if (presented == null) return null;
 		for (X509Certificate candidate : presented) {
 			if (candidate == null || candidate.equals(leaf)
-					|| !candidate.getSubjectX500Principal().equals(leaf.getIssuerX500Principal()))
+					|| !candidate.getSubjectX500Principal().equals(leaf.getIssuerX500Principal())) {
 				continue;
+			}
 			try {
 				leaf.verify(candidate.getPublicKey());
 				return candidate;

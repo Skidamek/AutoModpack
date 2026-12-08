@@ -32,13 +32,15 @@ public final class SelectedTreeComposer {
 		Map<String, GroupManifest.GroupFile> files = new TreeMap<>();
 		for (String groupId : groupIds) {
 			GroupManifest.Group group = manifest.groups().get(groupId);
-			if (group == null)
+			if (group == null) {
 				throw new IllegalArgumentException("Selected group is absent from the catalogue: " + groupId);
+			}
 			for (var entry : group.files().entrySet()) {
 				if (!resolvePaths) break;
 				GroupManifest.GroupFile previous = files.putIfAbsent(entry.getKey(), entry.getValue());
-				if (previous != null && !previous.sameEffectiveState(entry.getValue()))
+				if (previous != null && !previous.sameEffectiveState(entry.getValue())) {
 					throw new IllegalArgumentException("Selected groups produce conflicting path: " + entry.getKey());
+				}
 			}
 		}
 		Set<ModpackJsons.ModpackContentFields.ModpackContentItem> selectedFiles = resolvePaths ? resolvedItems(files)
@@ -53,9 +55,10 @@ public final class SelectedTreeComposer {
 		target.mcVersion = manifest.mcVersion();
 		target.selectedGroups = new LinkedHashSet<>(groupIds);
 		if (packTarget != null) {
-			if (!manifest.modpackId().equals(packTarget.modpackId()))
+			if (!manifest.modpackId().equals(packTarget.modpackId())) {
 				throw new IllegalArgumentException(
 						"Selected target generation identity does not match catalogue modpack ID");
+			}
 			target.contentToken = packTarget.contentToken();
 			target.policySha1 = packTarget.policySha1();
 			target.ownershipLedger.digest = packTarget.ledgerDigest();
@@ -74,9 +77,11 @@ public final class SelectedTreeComposer {
 			GroupManifest manifest,
 			Collection<String> groupIds) {
 		Set<ModpackJsons.ModpackContentFields.ModpackContentItem> items = new LinkedHashSet<>();
-		for (String groupId : groupIds)
-			for (var entry : manifest.groups().get(groupId).files().entrySet())
+		for (String groupId : groupIds) {
+			for (var entry : manifest.groups().get(groupId).files().entrySet()) {
 				items.add(item(entry.getKey(), entry.getValue()));
+			}
+		}
 		return items;
 	}
 

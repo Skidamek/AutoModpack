@@ -26,7 +26,8 @@ class HttpContractRequestHeadTest extends HttpContractFixtures {
 		assertTrue(closed.http11() && !closed.keepAlive(), "the close token turns keep-alive off");
 		for (String rejected : List.of(
 				"GET /head HTTP/1.1\r\nHost: h\r\n continued\r\n", "GET /head HTTP/1.1\r\nHost : h\r\n",
-				"GET /head HTTP/1.1\r\nHost: a\r\nHost: b\r\n", "GET /head HTTP/1.1\r\n"))
+				"GET /head HTTP/1.1\r\nHost: a\r\nHost: b\r\n", "GET /head HTTP/1.1\r\n")) {
 			assertNull(parse(rejected), rejected);
+		}
 	}
 }

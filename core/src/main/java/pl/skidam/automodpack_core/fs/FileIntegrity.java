@@ -88,8 +88,9 @@ public final class FileIntegrity {
 			String expectedSha1,
 			FileCache cache,
 			FileCache.StatSnapshot snapshot) {
-		if (matchesNamed(file, expectedSize, expectedSha1, cache, snapshot))
+		if (matchesNamed(file, expectedSize, expectedSha1, cache, snapshot)) {
 			return HashUtils.normalizeSha1(expectedSha1);
+		}
 		return identityHash(file, cache, snapshot);
 	}
 
@@ -197,10 +198,12 @@ public final class FileIntegrity {
 			String expectedSha1,
 			FileCache cache) {
 		if (!HashUtils.isSha1(expectedSha1)) return false;
-		if (fileSnapshot == null || !fileSnapshot.isTrackedRegularFile() || fileSnapshot.size() != expectedSize)
+		if (fileSnapshot == null || !fileSnapshot.isTrackedRegularFile() || fileSnapshot.size() != expectedSize) {
 			return false;
-		if (cache != null && cache.matchesImmutableCachedOnly(file, expectedSize, expectedSha1, fileSnapshot))
+		}
+		if (cache != null && cache.matchesImmutableCachedOnly(file, expectedSize, expectedSha1, fileSnapshot)) {
 			return true;
+		}
 		try {
 			FileCache.StatSnapshot canonical = FileCache.statSnapshot(canonicalObject);
 			if (matchesNamed(canonicalObject, expectedSize, expectedSha1, cache, canonical)
@@ -229,8 +232,9 @@ public final class FileIntegrity {
 			FileCache.StatSnapshot leftSnapshot,
 			FileCache.StatSnapshot rightSnapshot) throws IOException {
 		if (!leftSnapshot.isTrackedRegularFile() || !rightSnapshot.isTrackedRegularFile()) return false;
-		if (leftSnapshot.fileKey() != null && rightSnapshot.fileKey() != null)
+		if (leftSnapshot.fileKey() != null && rightSnapshot.fileKey() != null) {
 			return leftSnapshot.fileKey().equals(rightSnapshot.fileKey());
+		}
 		return Files.isSameFile(left, right);
 	}
 }

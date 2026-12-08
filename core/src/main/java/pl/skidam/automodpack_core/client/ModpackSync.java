@@ -165,8 +165,9 @@ public final class ModpackSync {
 	/** Loads the stored connection and seeds its fingerprint-checked connection and secret; null when no complete connection is stored. */
 	public static Seeded seed(ClientStorage storage, String modpackId) throws IOException {
 		ConnectionJsons.ConnectionInfo stored = ConnectionStore.getConnection(storage, modpackId);
-		if (stored == null || stored.connectionMode == null || stored.origin == null || stored.endpoint == null)
+		if (stored == null || stored.connectionMode == null || stored.origin == null || stored.endpoint == null) {
 			return null;
+		}
 		ConnectionJsons.ConnectionInfo connection = new ConnectionJsons.ConnectionInfo(
 				stored.origin, stored.endpoint, stored.connectionMode,
 				CertificateTrustStore.getFingerprint(stored.origin));
@@ -194,8 +195,9 @@ public final class ModpackSync {
 			Throwable cause = Throwables.unwrap(e);
 			String message = cause.getMessage() == null ? "Could not open the modpack transfer session"
 					: cause.getMessage();
-			if (ManifestFetcher.classify(cause).serverUnreachable())
+			if (ManifestFetcher.classify(cause).serverUnreachable()) {
 				throw new ServerUnreachableException(message, cause);
+			}
 			if (cause instanceof RuntimeException runtime) throw runtime;
 			throw cause instanceof Exception exception ? exception : new IOException(message, cause);
 		}
@@ -204,8 +206,9 @@ public final class ModpackSync {
 
 	public Fetched fetchStored(String modpackId, boolean mayAskUser) throws Exception {
 		Seeded seeded = seed(storage, modpackId);
-		if (seeded == null || !seeded.connection().isComplete())
+		if (seeded == null || !seeded.connection().isComplete()) {
 			throw new IOException("Saved modpack connection is unavailable");
+		}
 		return fetch(seeded, modpackId, mayAskUser);
 	}
 
@@ -237,8 +240,9 @@ public final class ModpackSync {
 		if (fetched.activeTarget != null) return fetched.activeTarget;
 		PackDocument document = fetched.document();
 		String modpackId = ModpackId.requireValid(document.manifest().modpackId());
-		if (fetched.expectedModpackId != null && !fetched.expectedModpackId.equals(modpackId))
+		if (fetched.expectedModpackId != null && !fetched.expectedModpackId.equals(modpackId)) {
 			throw new IOException("Connected modpack identity does not match the installed pack");
+		}
 		SelectionIntent desired = repairedDesire != null ? repairedDesire
 				: storage.selections().get(modpackId).orElse(null);
 		SelectionIntent applied = new ClientGenerationStore(storage).appliedSelection(modpackId).orElse(null);
@@ -398,8 +402,9 @@ public final class ModpackSync {
 		boolean firstInstall = !new ClientGenerationStore(storage).hasLocalState(modpackId);
 		boolean activeProjectionMissing = storage.readActiveState() == null
 				|| !Files.isDirectory(storage.activeDirectory(), LinkOption.NOFOLLOW_LINKS);
-		if (firstInstall || activeProjectionMissing)
+		if (firstInstall || activeProjectionMissing) {
 			return new Verdict(true, firstInstall, activeProjectionMissing, false);
+		}
 		ClientGenerationDiff.Result observed = ClientGenerationVerdict
 				.read(storage, target, storage.clientConfig().current());
 		observed = ClientGenerationDiff.reconcile(storage, observed);

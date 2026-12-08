@@ -247,8 +247,9 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 				float tickDelta) {
 			layoutRow(x, y, width);
 			if (item.kind() == Kind.HEADER) renderHeader(matrices, x, y, width);
-			for (AbstractWidget widget : children)
+			for (AbstractWidget widget : children) {
 				VersionedControl.renderChild(widget, matrices, mouseX, mouseY, tickDelta);
+			}
 		}
 
 		private void renderHeader(VersionedMatrices matrices, int x, int y, int width) {
@@ -257,19 +258,21 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 			boolean hasSubtitle = !item.subtitle().getString().isBlank();
 			int titleY = hasSubtitle ? y + 6 : y + ROW_HEIGHT - minecraft.font.lineHeight - 7;
 			drawStyled(matrices, minecraft.font, item.title(), x + 2, titleY, maxTextWidth, TextColors.WHITE);
-			if (hasSubtitle)
+			if (hasSubtitle) {
 				drawStyled(
 						matrices, minecraft.font, item.subtitle(), x + 2, y + 18, maxTextWidth, TextColors.LIGHT_GRAY);
+			}
 			matrices.fill(x, y + ROW_HEIGHT - 2, x + width, y + ROW_HEIGHT - 1, HEADER_DIVIDER);
 		}
 
 		/** Places the row and its controls at the given origin; also used at reveal time so a just-scrolled row is clickable before the next render. */
 		private void layoutRow(int x, int y, int width) {
 			setBounds(x, y, width, ROW_HEIGHT);
-			if (actionButton != null)
+			if (actionButton != null) {
 				VersionedScreen.positionWidget(
 						actionButton, x + width - actionButton.getWidth(),
 						y + (ROW_HEIGHT - actionButton.getHeight()) / 2);
+			}
 			if (primaryControl != null) VersionedScreen.positionWidget(primaryControl, x + CHILD_INDENT, y);
 			if (filesButton != null) VersionedScreen.positionWidget(filesButton, x + width - filesButton.getWidth(), y);
 		}
@@ -396,14 +399,16 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 			boolean hasSubtitle = !subtitleText.isBlank();
 			int titleY = hasSubtitle ? top + 6 : top + (height - font.lineHeight + 1) / 2;
 			drawStyled(matrices, font, item.title(), textLeft, titleY, titleMaxWidth, titleColor);
-			if (badgeWidth > 0)
+			if (badgeWidth > 0) {
 				VersionedScreen.drawTextWithShadow(
 						matrices, font, styledCopy(item.badge(), badgeText), textRight - badgeWidth, titleY,
 						badgeColor);
-			if (hasSubtitle)
+			}
+			if (hasSubtitle) {
 				drawStyled(
 						matrices, font, item.subtitle(), textLeft, top + 18, Math.max(1, textRight - textLeft),
 						subtitleColor);
+			}
 		}
 
 		private static void drawRadioCircle(

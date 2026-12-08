@@ -37,8 +37,9 @@ class ModpackCandidateScannerPruningTest {
 		Files.writeString(
 				Files.createDirectories(server.resolve("config")).resolve("keep.toml"), "keep", StandardCharsets.UTF_8);
 		Path region = Files.createDirectories(server.resolve("world/region"));
-		for (int index = 0; index < 5_000; index++)
+		for (int index = 0; index < 5_000; index++) {
 			Files.writeString(region.resolve("r." + index + ".mca"), "chunk", StandardCharsets.UTF_8);
+		}
 		Files.writeString(
 				Files.createDirectories(server.resolve("logs")).resolve("latest.log"), "log", StandardCharsets.UTF_8);
 		Files.writeString(
@@ -87,8 +88,9 @@ class ModpackCandidateScannerPruningTest {
 						.map(exclusion -> exclusion.source().logicalPath())
 						.collect(Collectors.toSet()),
 				"the re-included directory is still walked, while its deeper excluded subtree is pruned and reported once");
-		for (ExcludedCandidate exclusion : candidate.exclusions())
+		for (ExcludedCandidate exclusion : candidate.exclusions()) {
 			assertEquals(ExcludedCandidate.Reason.EXCLUDED_BY_RULE, exclusion.reason());
+		}
 
 		Path groups = Files.createDirectories(tempDir.resolve("negated-groups"));
 		Path groupConfig = Files.createDirectories(groups.resolve("main/config"));
@@ -109,8 +111,9 @@ class ModpackCandidateScannerPruningTest {
 		Path server = Files.createDirectories(tempDir.resolve("server"));
 		Path groups = Files.createDirectories(tempDir.resolve("groups"));
 		Path secrets = Files.createDirectories(groups.resolve("main/config/secrets"));
-		for (int index = 0; index < 100; index++)
+		for (int index = 0; index < 100; index++) {
 			Files.writeString(secrets.resolve("s." + index + ".toml"), "secret", StandardCharsets.UTF_8);
+		}
 		Files.writeString(
 				Files.createDirectories(groups.resolve("main/config")).resolve("keep.toml"), "keep",
 				StandardCharsets.UTF_8);

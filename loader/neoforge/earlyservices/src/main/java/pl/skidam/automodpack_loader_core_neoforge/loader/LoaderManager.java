@@ -22,8 +22,9 @@ public class LoaderManager implements LoaderManagerService {
 	public String getLoaderVersion() {
 		// getVersionInfo() is only reachable through the loader instance once it is current; preload uses the
 		// value captured in EarlyServiceBootstrapper.
-		if (Environment.isPrelaunching() && EarlyLaunchEnvironment.LOADER_VERSION != null)
+		if (Environment.isPrelaunching() && EarlyLaunchEnvironment.LOADER_VERSION != null) {
 			return EarlyLaunchEnvironment.LOADER_VERSION;
+		}
 		return FMLLoader.getCurrent().getVersionInfo().neoForgeVersion();
 	}
 

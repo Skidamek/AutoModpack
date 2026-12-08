@@ -20,8 +20,9 @@ public class LoaderManager implements LoaderManagerService {
 
 	@Override
 	public String getLoaderVersion() {
-		if (Environment.isPrelaunching() && EarlyLaunchEnvironment.LOADER_VERSION != null)
+		if (Environment.isPrelaunching() && EarlyLaunchEnvironment.LOADER_VERSION != null) {
 			return EarlyLaunchEnvironment.LOADER_VERSION;
+		}
 		return FMLLoader.versionInfo().neoForgeVersion();
 	}
 

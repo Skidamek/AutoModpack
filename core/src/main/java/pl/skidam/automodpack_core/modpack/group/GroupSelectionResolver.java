@@ -46,8 +46,9 @@ public final class GroupSelectionResolver {
 		resolution.expandDependencies();
 		resolution.rejectConflicts();
 		ResolvedSelection resolved = resolution.build();
-		if (!resolution.errors.isEmpty())
+		if (!resolution.errors.isEmpty()) {
 			throw new SelectionResolutionException(resolution.errors.stream().distinct().toList(), resolved);
+		}
 		return resolved;
 	}
 
@@ -177,7 +178,9 @@ public final class GroupSelectionResolver {
 				if (explicit.size() > 1) {
 					for (String id : explicit) {
 						reasons.get(id).add(GroupSelection.Reason.EXCLUSIVE_CONFLICT);
-						for (String other : explicit) if (!other.equals(id)) related.get(id).add(other);
+						for (String other : explicit) {
+							if (!other.equals(id)) related.get(id).add(other);
+						}
 					}
 					errors.add(
 							"Multiple groups selected in exclusive category '" + catId + "': "
@@ -188,8 +191,9 @@ public final class GroupSelectionResolver {
 					reasons.get(winner).add(GroupSelection.Reason.EXPLICIT_ENABLE);
 					for (String id : compatible) {
 						if (!id.equals(winner) && groups.get(id).selection() == GroupSelectionMode.RECOMMENDED
-								&& intent.disabled().contains(id))
+								&& intent.disabled().contains(id)) {
 							reasons.get(id).add(GroupSelection.Reason.EXPLICIT_DISABLE);
+						}
 					}
 				} else {
 					List<String> recommended = new ArrayList<>();
@@ -202,7 +206,9 @@ public final class GroupSelectionResolver {
 					if (recommended.size() > 1) {
 						for (String id : recommended) {
 							reasons.get(id).add(GroupSelection.Reason.EXCLUSIVE_CONFLICT);
-							for (String other : recommended) if (!other.equals(id)) related.get(id).add(other);
+							for (String other : recommended) {
+								if (!other.equals(id)) related.get(id).add(other);
+							}
 						}
 						errors.add(
 								"Exclusive category '" + catId + "' has multiple RECOMMENDED defaults: "
@@ -283,7 +289,9 @@ public final class GroupSelectionResolver {
 			for (var catEntry : exclusiveMembers.entrySet()) {
 				String catId = catEntry.getKey();
 				List<String> chosenInCat = new ArrayList<>();
-				for (String id : catEntry.getValue()) if (selected.contains(id)) chosenInCat.add(id);
+				for (String id : catEntry.getValue()) {
+					if (selected.contains(id)) chosenInCat.add(id);
+				}
 				if (chosenInCat.size() > 1) {
 					categoryConflicts.put(catId, chosenInCat);
 					errors.add(
@@ -293,15 +301,17 @@ public final class GroupSelectionResolver {
 			}
 
 			Set<String> pairwiseConflicts = new TreeSet<>();
-			for (String first : selected) for (String second : manifest.conflictsOf(first)) {
-				if (first.compareTo(second) >= 0 || !selected.contains(second)) continue;
-				pairwiseConflicts.add(first);
-				pairwiseConflicts.add(second);
-				reasons.get(first).add(GroupSelection.Reason.PAIRWISE_CONFLICT);
-				reasons.get(second).add(GroupSelection.Reason.PAIRWISE_CONFLICT);
-				related.get(first).add(second);
-				related.get(second).add(first);
-				errors.add("Groups '" + first + "' and '" + second + "' conflict with each other");
+			for (String first : selected) {
+				for (String second : manifest.conflictsOf(first)) {
+					if (first.compareTo(second) >= 0 || !selected.contains(second)) continue;
+					pairwiseConflicts.add(first);
+					pairwiseConflicts.add(second);
+					reasons.get(first).add(GroupSelection.Reason.PAIRWISE_CONFLICT);
+					reasons.get(second).add(GroupSelection.Reason.PAIRWISE_CONFLICT);
+					related.get(first).add(second);
+					related.get(second).add(first);
+					errors.add("Groups '" + first + "' and '" + second + "' conflict with each other");
+				}
 			}
 			conflicts = new Conflicts(categoryConflicts, pairwiseConflicts);
 		}
@@ -322,7 +332,9 @@ public final class GroupSelectionResolver {
 				} else if (catConflicts.size() > 1 && catConflicts.contains(id)) {
 					status = GroupSelection.Status.CONFLICT;
 					reasons.get(id).add(GroupSelection.Reason.EXCLUSIVE_CONFLICT);
-					for (String other : catConflicts) if (!other.equals(id)) related.get(id).add(other);
+					for (String other : catConflicts) {
+						if (!other.equals(id)) related.get(id).add(other);
+					}
 				} else if (unavailable.contains(id)) {
 					status = GroupSelection.Status.UNAVAILABLE;
 				} else if (blockedBy.containsKey(id)) {
@@ -337,8 +349,9 @@ public final class GroupSelectionResolver {
 					status = GroupSelection.Status.CONFLICT;
 				} else {
 					status = GroupSelection.Status.AVAILABLE;
-					if (group.selection() == GroupSelectionMode.AUTOMATIC)
+					if (group.selection() == GroupSelectionMode.AUTOMATIC) {
 						reasons.get(id).add(GroupSelection.Reason.AUTOMATIC_UNUSED);
+					}
 				}
 				groupResolutions.put(id, new GroupResolution(id, status, reasons.get(id), related.get(id)));
 			}
@@ -371,8 +384,9 @@ public final class GroupSelectionResolver {
 			ResolvedSelection previous) {
 		GroupManifest.Group group = manifest.groups().get(groupId);
 		GroupManifest.Category category = manifest.categoryOf(groupId);
-		if (category != null && category.pick().isExclusive())
+		if (category != null && category.pick().isExclusive()) {
 			return pickInCategory(manifest, current, group.category(), groupId, platform);
+		}
 		if (!group.supports(platform)) return failure(current, previous, "Not available on this platform");
 		Set<String> blockers = incompatibleTransitiveDeps(manifest, groupId, platform);
 		if (!blockers.isEmpty()) return failure(current, previous, blockedOn(groupId, blockers, platform));
@@ -421,8 +435,9 @@ public final class GroupSelectionResolver {
 
 		if (previous.requiredGroups().contains(groupId)) return failure(current, previous, "Required by core modpack");
 		if (category != null && category.pick().isExclusive()) {
-			if (category.pick() == CategoryPickMode.EXACTLY_ONE)
+			if (category.pick() == CategoryPickMode.EXACTLY_ONE) {
 				return failure(current, previous, "This category requires keeping one option selected");
+			}
 			return pickInCategory(manifest, current, group.category(), null, platform);
 		}
 
@@ -432,9 +447,10 @@ public final class GroupSelectionResolver {
 		for (String off : cascade) {
 			GroupManifest.Group offGroup = manifest.groups().get(off);
 			if (offGroup == null || !offGroup.selection().choosable()) continue;
-			if (previous.requiredGroups().contains(off))
+			if (previous.requiredGroups().contains(off)) {
 				return failure(
 						current, previous, "Cannot turn off because '" + manifest.displayName(off) + "' is required");
+			}
 			GroupManifest.Category offCat = manifest.categoryOf(off);
 			if (offCat != null && offCat.pick() == CategoryPickMode.EXACTLY_ONE) {
 				return failure(
@@ -460,20 +476,25 @@ public final class GroupSelectionResolver {
 		Objects.requireNonNull(current, "current");
 		String chosenId = (chosenGroupId == null || chosenGroupId.isEmpty()) ? null : chosenGroupId;
 		GroupManifest.Category category = manifest.categories().get(categoryId);
-		if (category == null || !category.pick().isExclusive())
+		if (category == null || !category.pick().isExclusive()) {
 			return failure(current, null, "Not an exclusive category: " + categoryId);
-		if (chosenId == null && category.pick() == CategoryPickMode.EXACTLY_ONE)
+		}
+		if (chosenId == null && category.pick() == CategoryPickMode.EXACTLY_ONE) {
 			return failure(current, safeResolve(manifest, current, platform), "Category requires one option");
+		}
 		if (chosenId != null) {
 			GroupManifest.Group chosen = manifest.groups().get(chosenId);
-			if (chosen == null || !categoryId.equals(chosen.category()))
+			if (chosen == null || !categoryId.equals(chosen.category())) {
 				return failure(current, null, "Group does not belong to category: " + categoryId);
-			if (!chosen.supports(platform))
+			}
+			if (!chosen.supports(platform)) {
 				return failure(current, safeResolve(manifest, current, platform), "Not available on this platform");
+			}
 			Set<String> blockers = incompatibleTransitiveDeps(manifest, chosenId, platform);
-			if (!blockers.isEmpty())
+			if (!blockers.isEmpty()) {
 				return failure(
 						current, safeResolve(manifest, current, platform), blockedOn(chosenId, blockers, platform));
+			}
 		}
 
 		ResolvedSelection previous = safeResolve(manifest, current, platform);
@@ -506,8 +527,9 @@ public final class GroupSelectionResolver {
 			for (String sibling : members) {
 				GroupManifest.Group siblingGroup = manifest.groups().get(sibling);
 				if (siblingGroup != null && siblingGroup.supports(platform)
-						&& siblingGroup.selection() == GroupSelectionMode.RECOMMENDED)
+						&& siblingGroup.selection() == GroupSelectionMode.RECOMMENDED) {
 					disabled.add(sibling);
+				}
 			}
 		} else {
 			enableGroupTree(manifest, chosenId, enabled, disabled, platform);
@@ -557,8 +579,9 @@ public final class GroupSelectionResolver {
 		Objects.requireNonNull(manifest, "manifest");
 		Objects.requireNonNull(current, "current");
 		GroupManifest.Category category = manifest.categories().get(categoryId);
-		if (category == null || category.pick().isExclusive())
+		if (category == null || category.pick().isExclusive()) {
 			return failure(current, null, "Bulk toggle is only valid on ANY categories");
+		}
 
 		ResolvedSelection previous = safeResolve(manifest, current, platform);
 		if (previous == null) return failure(current, null, "Current selection is invalid");
@@ -585,21 +608,23 @@ public final class GroupSelectionResolver {
 			Set<String> toClear = new LinkedHashSet<>();
 			for (String id : members) {
 				GroupManifest.Group g = manifest.groups().get(id);
-				if (previous.selectedGroups().contains(id))
+				if (previous.selectedGroups().contains(id)) {
 					toClear.addAll(selectedDependentsClosure(manifest, previous.selectedGroups(), id));
-				else {
+				} else {
 					enabled.remove(id);
 					if (g.selection() == GroupSelectionMode.RECOMMENDED) disabled.add(id);
 				}
 			}
 			for (String off : toClear) {
 				GroupManifest.Group offGroup = manifest.groups().get(off);
-				if (offGroup == null || !offGroup.selection().choosable() || previous.requiredGroups().contains(off))
+				if (offGroup == null || !offGroup.selection().choosable() || previous.requiredGroups().contains(off)) {
 					continue;
+				}
 				GroupManifest.Category offCat = manifest.categoryOf(off);
-				if (offCat != null && offCat.pick() == CategoryPickMode.EXACTLY_ONE)
+				if (offCat != null && offCat.pick() == CategoryPickMode.EXACTLY_ONE) {
 					return failure(
 							current, previous, "Cannot clear because '" + manifest.displayName(off) + "' is mandatory");
+				}
 				enabled.remove(off);
 				if (offGroup.selection() == GroupSelectionMode.RECOMMENDED) disabled.add(off);
 			}
@@ -690,8 +715,9 @@ public final class GroupSelectionResolver {
 			GroupManifest.Group g = manifest.groups().get(id);
 			if (g == null) continue;
 			GroupManifest.Category cat = manifest.categoryOf(id);
-			if ((cat == null || !cat.pick().isExclusive()) && g.selection() == GroupSelectionMode.RECOMMENDED)
+			if ((cat == null || !cat.pick().isExclusive()) && g.selection() == GroupSelectionMode.RECOMMENDED) {
 				it.remove();
+			}
 		}
 	}
 
@@ -728,27 +754,32 @@ public final class GroupSelectionResolver {
 			Set<String> enabled,
 			Set<String> disabled,
 			Set<String> cleared) {
-		for (String activated : activating) for (String conflicting : manifest.conflictsOf(activated)) {
-			if (!previous.selectedGroups().contains(conflicting)) continue;
-			GroupManifest.Group other = manifest.groups().get(conflicting);
-			if (other == null) continue;
-			if (previous.requiredGroups().contains(conflicting))
-				return "Cannot select '" + manifest.displayName(activated) + "' because '"
-						+ manifest.displayName(conflicting) + "' is required and conflicts with it";
-			for (String off : selectedDependentsClosure(manifest, previous.selectedGroups(), conflicting)) {
-				GroupManifest.Group offGroup = manifest.groups().get(off);
-				if (offGroup == null) continue;
-				if (previous.requiredGroups().contains(off))
+		for (String activated : activating) {
+			for (String conflicting : manifest.conflictsOf(activated)) {
+				if (!previous.selectedGroups().contains(conflicting)) continue;
+				GroupManifest.Group other = manifest.groups().get(conflicting);
+				if (other == null) continue;
+				if (previous.requiredGroups().contains(conflicting)) {
 					return "Cannot select '" + manifest.displayName(activated) + "' because '"
-							+ manifest.displayName(off) + "' is required and depends on '"
-							+ manifest.displayName(conflicting) + "'";
-				if (!offGroup.selection().choosable()) continue;
-				enabled.remove(off);
-				GroupManifest.Category offCat = manifest.categoryOf(off);
-				if (offGroup.selection() == GroupSelectionMode.RECOMMENDED
-						|| (offCat != null && offCat.pick() == CategoryPickMode.EXACTLY_ONE))
-					disabled.add(off);
-				cleared.add(off);
+							+ manifest.displayName(conflicting) + "' is required and conflicts with it";
+				}
+				for (String off : selectedDependentsClosure(manifest, previous.selectedGroups(), conflicting)) {
+					GroupManifest.Group offGroup = manifest.groups().get(off);
+					if (offGroup == null) continue;
+					if (previous.requiredGroups().contains(off)) {
+						return "Cannot select '" + manifest.displayName(activated) + "' because '"
+								+ manifest.displayName(off) + "' is required and depends on '"
+								+ manifest.displayName(conflicting) + "'";
+					}
+					if (!offGroup.selection().choosable()) continue;
+					enabled.remove(off);
+					GroupManifest.Category offCat = manifest.categoryOf(off);
+					if (offGroup.selection() == GroupSelectionMode.RECOMMENDED
+							|| (offCat != null && offCat.pick() == CategoryPickMode.EXACTLY_ONE)) {
+						disabled.add(off);
+					}
+					cleared.add(off);
+				}
 			}
 		}
 		return "";

@@ -90,11 +90,15 @@ public record ModrinthAPI(
 
 	public static ModrinthAPI getModSpecificVersion(String modrinthID, String modVersion, String mcVersion) {
 		if (modrinthID == null || modVersion == null || mcVersion == null || modrinthID.isBlank()
-				|| modVersion.isBlank() || mcVersion.isBlank())
+				|| modVersion.isBlank() || mcVersion.isBlank()) {
 			return null;
+		}
 		List<ModrinthAPI> versions = versions(modrinthID, mcVersion);
-		if (versions != null)
-			for (ModrinthAPI candidate : versions) if (modVersion.equals(candidate.fileVersion())) return candidate;
+		if (versions != null) {
+			for (ModrinthAPI candidate : versions) {
+				if (modVersion.equals(candidate.fileVersion())) return candidate;
+			}
+		}
 		return null;
 	}
 
@@ -207,8 +211,9 @@ public record ModrinthAPI(
 			for (JsonElement element : projects) {
 				JsonObject project = element.getAsJsonObject();
 				if (!isDownloadableProject(project) || !project.has("id") || !project.has("slug")
-						|| project.get("slug").isJsonNull())
+						|| project.get("slug").isJsonNull()) {
 					continue;
+				}
 				String slug = project.get("slug").getAsString();
 				if (slug.isBlank()) continue;
 				slugs.put(project.get("id").getAsString(), slug);

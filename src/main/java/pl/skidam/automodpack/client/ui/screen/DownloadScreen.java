@@ -144,11 +144,12 @@ public class DownloadScreen extends VersionedScreen {
 					this.width / 2, currentY, TextColors.WHITE);
 			currentY += 10;
 		}
-		if (names.size() > shown)
+		if (names.size() > shown) {
 			drawCenteredTextWithShadow(
 					matrices, this.font, VersionedText.text("automodpack.download.moreFiles", names.size() - shown)
 							.withStyle(ChatFormatting.GRAY),
 					this.width / 2, currentY, TextColors.WHITE);
+		}
 	}
 
 	@Override
@@ -179,9 +180,10 @@ public class DownloadScreen extends VersionedScreen {
 						this.width / 2, this.height / 2 - 20, TextColors.WHITE);
 				Component eta = "-1".equals(cachedETA) ? null
 						: VersionedText.text("automodpack.download.eta", cachedETA);
-				if (eta != null)
+				if (eta != null) {
 					drawCenteredTextWithShadow(
 							matrices, this.font, eta, this.width / 2, this.height / 2 - 4, TextColors.WHITE);
+				}
 			}
 
 			float scaleBar = 1.35F;
@@ -202,18 +204,20 @@ public class DownloadScreen extends VersionedScreen {
 					PROGRESS_BAR_HEIGHT);
 			matrices.popPose();
 
-			if (!complete)
+			if (!complete) {
 				drawCenteredTextWithShadow(
 						matrices, this.font,
 						"-1".equals(cachedSpeed) ? VersionedText.text("automodpack.download.calculating")
 								: VersionedText.literal(cachedSpeed),
 						this.width / 2, this.height / 2 + 24, TextColors.WHITE);
+			}
 			Component failed = download.failed() > 0
 					? VersionedText.text("automodpack.download.failedCount", download.failed())
 					: null;
-			if (failed != null)
+			if (failed != null) {
 				drawCenteredTextWithShadow(
 						matrices, this.font, failed, this.width / 2, this.height / 2 + 36, TextColors.GRAY);
+			}
 			cancelButton.active = true;
 			cancelButton.visible = !complete;
 		} else {
@@ -230,11 +234,12 @@ public class DownloadScreen extends VersionedScreen {
 		updateVisiblePhase();
 		int center = this.width / 2;
 		int titleY = this.height / 2 - 34;
-		if (!header.isBlank())
+		if (!header.isBlank()) {
 			drawCenteredTextWithShadow(
 					matrices, this.font, VersionedText.literal(truncateToWidth(this.font, header, panelWidth(310)))
 							.withStyle(ChatFormatting.BOLD),
 					center, titleY - 14, TextColors.WHITE);
+		}
 		drawCenteredTextWithShadow(
 				matrices, this.font, VersionedText.text("automodpack.progress.title").withStyle(ChatFormatting.BOLD),
 				center, titleY, TextColors.WHITE);

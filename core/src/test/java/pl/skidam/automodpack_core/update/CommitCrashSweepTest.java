@@ -134,10 +134,11 @@ class CommitCrashSweepTest extends CommitCrashFixtures {
 		assertInstanceOf(UpdateCommit.Applied.class, recovered, String.valueOf(recovered));
 		assertNull(ProjectionAvailability.stateStanding(fixture.storage.gameDirectory()).reason());
 		assertEquals(sweepTree(fixture.newGeneration), ProjectionTestFixtures.tree(fixture.storage));
-		for (String path : List.of("config/one.toml", "config/two.toml"))
+		for (String path : List.of("config/one.toml", "config/two.toml")) {
 			assertEquals(
 					new String(fixture.newGeneration.files.get(path), StandardCharsets.UTF_8),
 					Files.readString(fixture.storage.gamePath(path)));
+		}
 		assertFalse(Files.exists(fixture.storage.transactionFile()));
 		assertInstanceOf(
 				UpdateCommit.Idle.class, UpdateTestFixtures.commits(fixture.storage, forceProfile(parallel))
@@ -245,9 +246,10 @@ class CommitCrashSweepTest extends CommitCrashFixtures {
 			String hash = HashUtils.sha1(content);
 			long size = content.length;
 			finalState.add(PlanRows.projected(Root.PROJECTION, path, true, hash, size));
-			if (previous == null || !Arrays.equals(previous.files.get(path), content))
+			if (previous == null || !Arrays.equals(previous.files.get(path), content)) {
 				operations
 						.add(PlanRows.operation(Root.PROJECTION, path, OperationType.INSTALL_OBJECT, hash, size, null));
+			}
 			if (!SWEEP_CONFIGS.contains(path)) continue;
 			finalState.add(PlanRows.projected(Root.GAME_DIR, path, true, hash, size));
 			Path live = storage.gamePath(path);

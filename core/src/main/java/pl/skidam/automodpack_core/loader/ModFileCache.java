@@ -106,8 +106,9 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 		for (ModRecord nested : record.nestedMods) {
 			try {
 				if (nested.entryPath == null || !LogicalPath.requireCanonical(nested.entryPath).equals(nested.entryPath)
-						|| !nestedPathsCurrent(nested))
+						|| !nestedPathsCurrent(nested)) {
 					return false;
+				}
 			} catch (IllegalArgumentException e) {
 				return false;
 			}
@@ -244,13 +245,16 @@ public class ModFileCache extends BinaryRecordCache<ModFileCache.ModRecord> {
 	}
 
 	private static ModEnvironment environmentOf(String name) {
-		for (ModEnvironment environment : ModEnvironment.values())
+		for (ModEnvironment environment : ModEnvironment.values()) {
 			if (environment.name().equals(name)) return environment;
+		}
 		return null;
 	}
 
 	private static ClientPresence clientPresenceOf(String name) {
-		for (ClientPresence presence : ClientPresence.values()) if (presence.name().equals(name)) return presence;
+		for (ClientPresence presence : ClientPresence.values()) {
+			if (presence.name().equals(name)) return presence;
+		}
 		return null;
 	}
 }

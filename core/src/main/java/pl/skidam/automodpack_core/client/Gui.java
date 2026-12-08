@@ -182,10 +182,12 @@ public class Gui {
 	}
 
 	private static String argument(String[] args, String prefix) throws IOException {
-		for (String arg : args)
-			if (arg.startsWith(prefix))
+		for (String arg : args) {
+			if (arg.startsWith(prefix)) {
 				return new String(
 						Base64.getUrlDecoder().decode(arg.substring(prefix.length())), StandardCharsets.UTF_8);
+			}
+		}
 		throw new IOException("The restart window was spawned without " + prefix);
 	}
 

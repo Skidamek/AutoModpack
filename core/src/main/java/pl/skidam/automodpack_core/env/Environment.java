@@ -74,9 +74,10 @@ public record Environment(
 
 	public static Environment current() {
 		Environment environment = current;
-		if (environment == null)
+		if (environment == null) {
 			throw new IllegalStateException(
 					"The AutoModpack environment is not installed yet: Preload must run before anything reads the process environment");
+		}
 		return environment;
 	}
 

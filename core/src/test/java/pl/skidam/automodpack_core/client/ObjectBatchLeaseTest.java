@@ -63,10 +63,11 @@ class ObjectBatchLeaseTest {
 
 			ClientStateJournal journal = ClientStateJournal.open(storage);
 			int entries = StateHistory.AUTO_PRUNE_KEEP_SNAPSHOTS + 2;
-			for (int index = 0; index < entries; index++)
+			for (int index = 0; index < entries; index++) {
 				journal.append(
 						InstanceTree.of(new InstanceTree.LiveIdentity("", "", false, null, List.of()), List.of()),
 						ClientStateJournal.Kind.LIVE, "", "lease-" + index);
+			}
 			StateHistory.AutoPruneResult pruned = StateHistory
 					.autoPrune(storage, Instant.now().plus(StateHistory.AUTO_PRUNE_MAX_AGE).plusSeconds(3600));
 			assertEquals(2, pruned.prunedSnapshots());

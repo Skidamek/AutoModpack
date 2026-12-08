@@ -30,18 +30,24 @@ public final class ChangeSummary {
 	/** One line per non-zero diff kind in canonical order and color; a single gray line when nothing changed. */
 	public static List<MutableComponent> diffLines(int added, int modified, int removed, int preserved, int unsafe) {
 		List<MutableComponent> lines = new ArrayList<>();
-		if (added > 0)
+		if (added > 0) {
 			lines.add(VersionedText.literal("+" + added + " " + kind("added")).withStyle(ChatFormatting.GREEN));
-		if (modified > 0)
+		}
+		if (modified > 0) {
 			lines.add(VersionedText.literal("~" + modified + " " + kind("modified")).withStyle(ChatFormatting.YELLOW));
-		if (removed > 0)
+		}
+		if (removed > 0) {
 			lines.add(VersionedText.literal("-" + removed + " " + kind("removed")).withStyle(ChatFormatting.RED));
-		if (preserved > 0)
+		}
+		if (preserved > 0) {
 			lines.add(VersionedText.text("automodpack.summary.kind.kept", preserved).withStyle(ChatFormatting.GRAY));
-		if (unsafe > 0)
+		}
+		if (unsafe > 0) {
 			lines.add(VersionedText.literal("!" + unsafe + " " + kind("unsafe")).withStyle(ChatFormatting.RED));
-		if (lines.isEmpty())
+		}
+		if (lines.isEmpty()) {
 			lines.add(VersionedText.text("automodpack.summary.noChanges").withStyle(ChatFormatting.GRAY));
+		}
 		return lines;
 	}
 

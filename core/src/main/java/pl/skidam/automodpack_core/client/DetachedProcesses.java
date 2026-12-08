@@ -123,8 +123,9 @@ public final class DetachedProcesses {
 		List<String> entries = new ArrayList<>();
 		for (Path entry : classpath) {
 			Path absolute = entry.toAbsolutePath().normalize();
-			if (!Files.isRegularFile(absolute) && !Files.isDirectory(absolute))
+			if (!Files.isRegularFile(absolute) && !Files.isDirectory(absolute)) {
 				throw new IOException("Detached process classpath entry is unavailable: " + absolute);
+			}
 			entries.add(absolute.toString());
 		}
 		return String.join(File.pathSeparator, entries);

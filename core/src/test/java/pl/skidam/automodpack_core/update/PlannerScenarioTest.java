@@ -264,7 +264,7 @@ class PlannerScenarioTest {
 		UpdatePlan otherPack = UpdatePlanner.plan(stackedInput(previous, target, files, foreign));
 		files.put(new FileKey(Root.GAME_DIR, duplicate), state(T, 4));
 		UpdatePlan playerReplacedIt = UpdatePlanner.plan(stackedInput(previous, target, files, owed));
-		for (UpdatePlan plan : List.of(update, removal))
+		for (UpdatePlan plan : List.of(update, removal)) {
 			assertTrue(
 					plan.operations()
 							.stream()
@@ -272,6 +272,7 @@ class PlannerScenarioTest {
 									op -> op.root() == Root.GAME_DIR && op.relativePath().equals(duplicate)
 											&& op.operation() == OperationType.DELETE
 											&& X.equals(op.expectedExistingHash())));
+		}
 		assertTrue(
 				otherPack.operations().stream().noneMatch(op -> op.relativePath().equals(foreignOverlay)),
 				"an overlay path means nothing to another pack");

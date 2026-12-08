@@ -234,8 +234,9 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		for (String holder : holderNames) HELD_LATCHES.put(holder, new CountDownLatch(1));
 		HELD_LATCHES.put("one-byte.txt", new CountDownLatch(1));
 		HELD_LATCHES.put("multi-chunk.bin", new CountDownLatch(1));
-		for (String holder : holderNames)
+		for (String holder : holderNames) {
 			enqueuePlatformDownload(manager, holder, CONTENTS.get(holder), "/held/" + holder);
+		}
 		awaitCount(HELD_REQUESTS, DownloadManager.PLATFORM_WORKERS);
 		assertEquals(
 				DownloadManager.PLATFORM_WORKERS, HELD_REQUESTS.size(),
@@ -278,8 +279,9 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		manager.attachTransport(transport);
 		for (String holder : holderNames) HELD_LATCHES.put(holder, new CountDownLatch(1));
 		HELD_LATCHES.put("blocked-head.bin", new CountDownLatch(1));
-		for (String holder : holderNames)
+		for (String holder : holderNames) {
 			enqueuePlatformDownload(manager, holder, CONTENTS.get(holder), "/held/" + holder);
+		}
 		awaitCount(HELD_REQUESTS, DownloadManager.PLATFORM_WORKERS);
 		assertEquals(
 				DownloadManager.PLATFORM_WORKERS, HELD_REQUESTS.size(),
@@ -381,8 +383,9 @@ class DownloadManagerPlatformTest extends DownloadManagerFixtures {
 		assertNull(
 				RESUME_REQUESTS.get(1).acceptEncoding(),
 				"a ranged request must not offer compression: the range would cut the encoded body");
-		for (ServedRequest served : RESUME_REQUESTS)
+		for (ServedRequest served : RESUME_REQUESTS) {
 			assertEquals(NetUtils.userAgent(), served.userAgent(), "downloads carry the User-Agent too");
+		}
 	}
 
 	@Test

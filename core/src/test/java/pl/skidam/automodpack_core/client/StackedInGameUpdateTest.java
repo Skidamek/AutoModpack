@@ -133,8 +133,9 @@ class StackedInGameUpdateTest {
 
 		instance.restart();
 
-		for (String path : List.of(MANAGED, KEPT, DROPPED))
+		for (String path : List.of(MANAGED, KEPT, DROPPED)) {
 			assertFalse(Files.exists(instance.storage().gamePath(path)), path);
+		}
 		assertNull(instance.storage().readActiveState());
 		assertEquals("0.16." + (3 + actions), instance.launcherVersion(FABRIC));
 	}
@@ -167,8 +168,9 @@ class StackedInGameUpdateTest {
 			assertEquals(
 					held ? UpdateCommit.Deferred.class : UpdateCommit.Applied.class, outcome.getClass(),
 					String.valueOf(outcome));
-			if (held)
+			if (held) {
 				assertEquals(INSTALLED_LOADER, instance.launcherVersion(FABRIC), "the switch waits for the held files");
+			}
 		}
 		if (held) assertTrue(instance.restart().scannedFilesChanged(), "a switch landing at boot relaunches the game");
 		return instance.launcherVersion(FABRIC);
@@ -294,8 +296,9 @@ class StackedInGameUpdateTest {
 				.run(new UpdateCommit.Fresh(() -> UpdateCommit.Built.of(switching), null));
 
 		assertInstanceOf(UpdateCommit.ReplanRequired.class, outcome, String.valueOf(outcome));
-		for (String path : List.of(MANAGED, KEPT, DROPPED))
+		for (String path : List.of(MANAGED, KEPT, DROPPED)) {
 			assertArrayEquals(bytes(path, 0), Files.readAllBytes(instance.storage().gamePath(path)), path);
+		}
 		assertEquals(
 				instance.installed().packTarget().contentToken(), instance.storage().readActiveState().contentToken);
 	}

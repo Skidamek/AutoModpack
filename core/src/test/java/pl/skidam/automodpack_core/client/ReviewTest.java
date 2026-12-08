@@ -360,8 +360,9 @@ class ReviewTest {
 
 		@Override
 		public void append(LogEvent event) {
-			if (event.getLevel().intLevel() <= Level.INFO.intLevel())
+			if (event.getLevel().intLevel() <= Level.INFO.intLevel()) {
 				messages.add(event.getMessage().getFormattedMessage());
+			}
 		}
 
 		List<String> messages() {

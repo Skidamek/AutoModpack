@@ -94,15 +94,17 @@ public final class ClientSelectionStore {
 	/** The document's completeness contract: unusable content is set aside as evidence and reads as no selection. */
 	private static SelectionJsons.ClientSelectionStoreFields validated(
 			SelectionJsons.ClientSelectionStoreFields fields) {
-		if (fields.schemaVersion != 2)
+		if (fields.schemaVersion != 2) {
 			throw new IllegalArgumentException(
 					"Client group selection file version " + fields.schemaVersion + " is not supported");
+		}
 		if (fields.selections == null) fields.selections = new LinkedHashMap<>();
 		for (var entry : fields.selections.entrySet()) {
 			ModpackId.requireValid(entry.getKey());
 			SelectionJsons.SelectionFields value = entry.getValue();
-			if (value == null || value.enabled == null || value.disabled == null)
+			if (value == null || value.enabled == null || value.disabled == null) {
 				throw new IllegalArgumentException("Selection entry for " + entry.getKey() + " is incomplete");
+			}
 			value.toIntent();
 		}
 		return fields;

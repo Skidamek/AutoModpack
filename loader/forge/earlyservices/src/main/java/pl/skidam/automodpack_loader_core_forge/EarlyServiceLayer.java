@@ -161,10 +161,11 @@ public final class EarlyServiceLayer {
 			for (String impl : ModLauncherEarlyServiceBridge.serviceImpls(
 					jar, ForgeEarlyServiceGeneration.CANDIDATE_LOCATOR_SERVICE, ForgeEarlyServiceGeneration.PROFILE)) {
 				Object locator = CANDIDATE_INSTANCES.get(new LocatorKey(jar, impl));
-				if (locator == null)
+				if (locator == null) {
 					throw new IllegalStateException(
 							"[AutoModpack] Candidate locator " + impl + " from " + jar.getFileName()
 									+ " did not run in the candidate pass; refusing to skip the dependency hook FML would have run");
+				}
 				Method scanMods;
 				try {
 					scanMods = locator.getClass().getMethod("scanMods", Iterable.class);
@@ -191,10 +192,11 @@ public final class EarlyServiceLayer {
 
 	private static void runInitArguments(Object locator, String impl, Path jar) {
 		Map<String, ?> arguments = launchArguments;
-		if (arguments == null)
+		if (arguments == null) {
 			throw new IllegalStateException(
 					"[AutoModpack] FML never supplied launch arguments before replaying " + impl + " from "
 							+ jar.getFileName() + "; refusing to run it with incomplete state");
+		}
 		try {
 			locator.getClass().getMethod("initArguments", Map.class).invoke(locator, arguments);
 		} catch (Throwable t) {
@@ -264,8 +266,9 @@ public final class EarlyServiceLayer {
 				"dependencyLocatorList", AutoModpackDependencyLocator.class, "dependency locator",
 				"[AutoModpack] Could not order FML's dependency locators; refusing to launch with the embedded impl or hosted locators in an unproven position");
 
-		if (hostedDependencyPass && locators.stream().noneMatch(HostedDependencyLocator.class::isInstance))
+		if (hostedDependencyPass && locators.stream().noneMatch(HostedDependencyLocator.class::isInstance)) {
 			locators.add(new HostedDependencyLocator());
+		}
 		LOGGER.debug(
 				"[AutoModpack] Dependency locators ordered: embedded impl first{} ({} locator(s))",
 				hostedDependencyPass ? ", hosted pass last" : "", locators.size());
@@ -301,8 +304,9 @@ public final class EarlyServiceLayer {
 			List<T> locators = (List<T>) field.get(discoverer);
 			int index = 0;
 			while (index < locators.size() && !type.isInstance(locators.get(index))) index++;
-			if (index >= locators.size())
+			if (index >= locators.size()) {
 				throw new IllegalStateException("AutoModpack's own " + description + " is missing from FML's list");
+			}
 			if (index > 0) {
 				Collections.swap(locators, 0, index);
 				LOGGER.debug(

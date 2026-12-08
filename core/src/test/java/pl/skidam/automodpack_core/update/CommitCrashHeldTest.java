@@ -81,8 +81,9 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		UpdateCommit full = new UpdateCommit(fixture.storage, new UpdateCommit.Probe() {
 			@Override
 			public void beforeWrite(Path target) throws IOException {
-				if (target.equals(fixture.storage.gamePath(CONFIG)))
+				if (target.equals(fixture.storage.gamePath(CONFIG))) {
 					throw new FileSystemException(target.toString(), null, "Brak miejsca na urządzeniu");
+				}
 			}
 		});
 		StorageConditions.Stores real = StorageConditions.stores;
@@ -105,8 +106,9 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		UpdateCommit full = new UpdateCommit(fixture.storage, new UpdateCommit.Probe() {
 			@Override
 			public void beforeWrite(Path target) throws IOException {
-				if (target.equals(fixture.storage.gamePath(CONFIG)))
+				if (target.equals(fixture.storage.gamePath(CONFIG))) {
 					throw new FileSystemException(target.toString(), null, "No space left on device");
+				}
 			}
 		});
 		UpdateExecutionException failure = assertThrows(
@@ -301,11 +303,12 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 		Set<String> released = new TreeSet<>();
 		for (String release : List.of(
 				"rc.4-deferred-publication.json", "rc.4-tombstone-delete-failed.json", "rc.5-deferred-publication.json",
-				"rc.5-tombstone-delete-failed.json"))
+				"rc.5-tombstone-delete-failed.json")) {
 			try (var fixture = CommitCrashHeldTest.class.getResourceAsStream("journals/" + release)) {
 				released.addAll(
 						keys(JsonParser.parseString(new String(fixture.readAllBytes(), StandardCharsets.UTF_8)), ""));
 			}
+		}
 		released.addAll(
 				Set.of(
 						"planDigest", "resultOperation", "resultPath", "expectedClientConfig.auto-prune-storage",
@@ -456,9 +459,10 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 			String hash = HashUtils.sha1(entry.getValue());
 			long size = entry.getValue().length;
 			finalState.add(PlanRows.projected(Root.PROJECTION, path, true, hash, size));
-			if (previous == null || !Arrays.equals(previous.files.get(path), entry.getValue()))
+			if (previous == null || !Arrays.equals(previous.files.get(path), entry.getValue())) {
 				operations
 						.add(PlanRows.operation(Root.PROJECTION, path, OperationType.INSTALL_OBJECT, hash, size, null));
+			}
 			if (path.startsWith("mods/")) continue;
 			finalState.add(PlanRows.projected(Root.GAME_DIR, path, true, hash, size));
 			Path live = storage.gamePath(path);

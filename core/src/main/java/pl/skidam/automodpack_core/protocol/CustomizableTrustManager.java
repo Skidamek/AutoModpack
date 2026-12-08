@@ -55,15 +55,19 @@ public class CustomizableTrustManager extends X509ExtendedTrustManager {
 		void accept(X509Certificate certificate) throws CertificateException {
 			String fingerprint = getFingerprint(certificate);
 			String expected = configuredFingerprint;
-			if (expected != null && !expected.equals(fingerprint))
+			if (expected != null && !expected.equals(fingerprint)) {
 				throw new CertificatePinMismatchException(origin, expected, fingerprint);
+			}
 
 			String previous = acceptedFingerprint.get();
-			if (previous != null && !previous.equals(fingerprint))
+			if (previous != null && !previous.equals(fingerprint)) {
 				throw new CertificatePinMismatchException(origin, previous, fingerprint);
+			}
 			// Two lanes can pass the guard together; a CAS loser must not walk away accepted while the pin holds the other certificate.
-			if (!acceptedFingerprint.compareAndSet(null, fingerprint) && !fingerprint.equals(acceptedFingerprint.get()))
+			if (!acceptedFingerprint.compareAndSet(null, fingerprint)
+					&& !fingerprint.equals(acceptedFingerprint.get())) {
 				throw new CertificatePinMismatchException(origin, acceptedFingerprint.get(), fingerprint);
+			}
 		}
 
 		/** True when this exact leaf is the one the session already accepted, by record, CA chain, or the player - the only certificate a resumed handshake may present. */

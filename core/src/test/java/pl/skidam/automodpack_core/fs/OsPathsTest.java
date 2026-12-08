@@ -84,17 +84,20 @@ class OsPathsTest {
 		assertEquals(120, longPrefix.length());
 		List<Path> suffixes = automodpackOwnedInstanceSuffixes();
 		assertTrue(suffixes.size() > 20, "The declared layout is what is measured, not the list someone remembered");
-		for (String prefix : List.of(issuePrefix, longPrefix)) for (Path suffix : suffixes) {
-			String nativePath = prefix + "\\" + suffix.toString().replace('/', '\\');
-			int published = nativePath.length() + OsPaths.CONFIG_TEMP_OVERHEAD;
-			assertTrue(published <= OsPaths.WINDOWS_USABLE_PATH, nativePath + " publishes at " + published);
+		for (String prefix : List.of(issuePrefix, longPrefix)) {
+			for (Path suffix : suffixes) {
+				String nativePath = prefix + "\\" + suffix.toString().replace('/', '\\');
+				int published = nativePath.length() + OsPaths.CONFIG_TEMP_OVERHEAD;
+				assertTrue(published <= OsPaths.WINDOWS_USABLE_PATH, nativePath + " publishes at " + published);
+			}
 		}
 	}
 
 	private static List<Path> automodpackOwnedInstanceSuffixes() throws ReflectiveOperationException {
 		List<Path> suffixes = new ArrayList<>();
-		for (Field field : StoragePaths.class.getFields())
+		for (Field field : StoragePaths.class.getFields()) {
 			if (field.getType() == Path.class) suffixes.add((Path) field.get(null));
+		}
 		String pack = "abcdefg";
 		suffixes.add(StoragePaths.CLIENT_HISTORY_DIR.resolve(pack).resolve("journal.jsonl"));
 		suffixes.add(StoragePaths.CLIENT_HISTORY_DIR.resolve(pack).resolve("head.json"));

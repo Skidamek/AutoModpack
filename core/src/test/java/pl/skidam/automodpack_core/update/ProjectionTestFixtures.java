@@ -40,8 +40,9 @@ final class ProjectionTestFixtures {
 		Map<String, String> files = new TreeMap<>();
 		if (!Files.exists(root)) return files;
 		try (Stream<Path> walk = Files.walk(root)) {
-			for (Path path : walk.filter(path -> Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)).toList())
+			for (Path path : walk.filter(path -> Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)).toList()) {
 				files.put(root.relativize(path).toString().replace('\\', '/'), Files.readString(path));
+			}
 		}
 		return files;
 	}

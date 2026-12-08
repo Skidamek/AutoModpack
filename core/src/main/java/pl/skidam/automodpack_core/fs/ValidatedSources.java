@@ -53,12 +53,14 @@ public final class ValidatedSources {
 				: FileCache.statSnapshot(normalized);
 		Source known = validated.get(key);
 		if (known != null && known.size() == expectedSize && known.path().equals(normalized)
-				&& known.fingerprint().equals(snapshot.fingerprint()) && snapshot.isTrackedRegularFile())
+				&& known.fingerprint().equals(snapshot.fingerprint()) && snapshot.isTrackedRegularFile()) {
 			return known;
+		}
 		boolean matches = cache == null ? FileIntegrity.matches(normalized, expectedSize, expectedSha1, null, snapshot)
 				: FileIntegrity.matchesNamed(normalized, expectedSize, expectedSha1, cache, snapshot);
-		if (!snapshot.isTrackedRegularFile() || snapshot.size() != expectedSize || !matches)
+		if (!snapshot.isTrackedRegularFile() || snapshot.size() != expectedSize || !matches) {
 			throw new IOException("Source file failed size/SHA-1 verification: " + normalized);
+		}
 		// The first proof also applies the read-only policy, so reuse needs no second protection pass: the fingerprint
 		// proven here carries ctime, and any chmod after it invalidates the record before a link can trust it. The one
 		// stat above already answers whether the policy is present; only an unsealed source pays the separate pass.

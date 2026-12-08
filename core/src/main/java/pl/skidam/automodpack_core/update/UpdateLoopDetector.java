@@ -41,8 +41,9 @@ public final class UpdateLoopDetector {
 
 	UpdateLoopDetector(ClientStateFiles stateFiles, Slot slot, LongSupplier currentTimeMillis, int maxAllowedRestarts,
 			Duration window) {
-		if (maxAllowedRestarts < 1)
+		if (maxAllowedRestarts < 1) {
 			throw new IllegalArgumentException("maxAllowedRestarts must allow at least one restart");
+		}
 		this.stateFiles = Objects.requireNonNull(stateFiles, "state files");
 		this.slot = Objects.requireNonNull(slot, "slot");
 		this.currentTimeMillis = Objects.requireNonNull(currentTimeMillis, "clock");
@@ -56,8 +57,9 @@ public final class UpdateLoopDetector {
 	 * recorded throws instead of allowing a restart the next boot could not remember.
 	 */
 	public Outcome evaluateAndRecord(String fingerprint) throws IOException {
-		if (fingerprint == null || fingerprint.isBlank())
+		if (fingerprint == null || fingerprint.isBlank()) {
 			return new Outcome(Decision.RESTART, 1, maxAllowedRestarts, 0);
+		}
 		long now = currentTimeMillis.getAsLong();
 		ClientStorageJsons.LoopGuardFields state = load();
 		boolean matches = state != null && state.fingerprint.equals(fingerprint)
@@ -99,8 +101,9 @@ public final class UpdateLoopDetector {
 		ClientStorageJsons.LoopGuardFields fields = slot == Slot.RESTART ? runtime.restartLoop
 				: runtime.stuckTransactionLoop;
 		if (fields == null || fields.schemaVersion != STATE_VERSION || fields.fingerprint == null
-				|| fields.fingerprint.isBlank() || fields.allowedRestarts <= 0 || fields.lastAllowedRestartMillis < 0)
+				|| fields.fingerprint.isBlank() || fields.allowedRestarts <= 0 || fields.lastAllowedRestartMillis < 0) {
 			return null;
+		}
 		return fields;
 	}
 

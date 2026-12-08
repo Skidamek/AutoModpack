@@ -143,8 +143,9 @@ final class LeafRevocation {
 	/** Unwraps the DER OCTET STRING that {@link X509Certificate#getExtensionValue(String)} wraps every extension value in. */
 	private static Der.Element extensionValue(byte[] value) throws IOException {
 		Der.Element outer = Der.readSingle(value);
-		if (outer.tag() != Der.TAG_OCTET_STRING)
+		if (outer.tag() != Der.TAG_OCTET_STRING) {
 			throw new IOException("Expected DER OCTET STRING for an extension value");
+		}
 		return Der.readSingle(outer.content());
 	}
 

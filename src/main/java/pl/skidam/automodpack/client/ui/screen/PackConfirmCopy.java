@@ -23,8 +23,9 @@ final class PackConfirmCopy {
 		if (unreachable == null || unreachable.isEmpty()) return "";
 		boolean modrinth = unreachable.contains(DownloadSource.Provider.MODRINTH);
 		boolean curseforge = unreachable.contains(DownloadSource.Provider.CURSEFORGE);
-		if (modrinth && curseforge)
+		if (modrinth && curseforge) {
 			return VersionedText.str("automodpack.confirm.unreachablePlatforms", "Modrinth and CurseForge");
+		}
 		if (modrinth) return VersionedText.str("automodpack.confirm.unreachablePlatforms", "Modrinth");
 		if (curseforge) return VersionedText.str("automodpack.confirm.unreachablePlatforms", "CurseForge");
 		return "";
@@ -46,7 +47,9 @@ final class PackConfirmCopy {
 	/** The selected target's size for one file path, or 0 when the path is not part of the target. */
 	static long selectedJarSize(SelectedModpackTarget target, String path) {
 		if (target.flatTarget().list == null) return 0;
-		for (var item : target.flatTarget().list) if (path.equals(item.file)) return Math.max(0, item.size);
+		for (var item : target.flatTarget().list) {
+			if (path.equals(item.file)) return Math.max(0, item.size);
+		}
 		return 0;
 	}
 

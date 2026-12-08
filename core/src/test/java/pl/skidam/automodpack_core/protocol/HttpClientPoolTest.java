@@ -75,8 +75,10 @@ class HttpClientPoolTest {
 			if (encoding != null) exchange.getResponseHeaders().set("Content-Encoding", encoding.wireName());
 			byte[] body = BODIES.getOrDefault(path, new byte[0]);
 			exchange.sendResponseHeaders(scripted.status(), body.length == 0 ? -1 : body.length);
-			if (body.length > 0) try (OutputStream out = exchange.getResponseBody()) {
-				out.write(body);
+			if (body.length > 0) {
+				try (OutputStream out = exchange.getResponseBody()) {
+					out.write(body);
+				}
 			}
 			exchange.close();
 		});

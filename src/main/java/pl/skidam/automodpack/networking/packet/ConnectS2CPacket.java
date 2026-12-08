@@ -180,8 +180,9 @@ public class ConnectS2CPacket {
 			if (buf.readableBytes() == 0) {
 				markModded(handler, false);
 				LOGGER.warn("{} never answered the modpack verification query.", playerName);
-				if (modpackRequired())
+				if (modpackRequired()) {
 					disconnect(handler, VersionedText.literal("[AutoModpack] Install/Update modpack to join"));
+				}
 				return;
 			}
 
@@ -191,21 +192,23 @@ public class ConnectS2CPacket {
 				case UPDATE_REQUIRED -> {
 					String fingerprint = Hosting.server().getCertificateFingerprint();
 					if (fingerprint == null) LOGGER.warn("{} has not installed modpack", playerName);
-					else
+					else {
 						LOGGER.warn(
 								"{} has not installed modpack. Certificate fingerprint: {}", playerName, fingerprint);
+					}
 					disconnect(handler, VersionedText.literal("[AutoModpack] Install/Update modpack to join"));
 				}
 				case CLIENT_REJECTED -> {
 					String fingerprint = Hosting.server().getCertificateFingerprint();
-					if (fingerprint == null)
+					if (fingerprint == null) {
 						LOGGER.warn(
 								"{} refused this server's certificate: it does not match the fingerprint pinned on their client.",
 								playerName);
-					else
+					} else {
 						LOGGER.warn(
 								"{} refused this server's certificate: it does not match the fingerprint pinned on their client. Current server certificate fingerprint: {}.",
 								playerName, fingerprint);
+					}
 					disconnect(
 							handler, VersionedText.literal(
 									"[AutoModpack] Your client stopped this connection: the server's certificate does not match the certificate saved for this server."));
@@ -222,10 +225,11 @@ public class ConnectS2CPacket {
 				}
 				case CONTRACT_MISMATCH -> {
 					if (modpackRequired()) disconnect(handler, versionMismatchReason());
-					else
+					else {
 						LOGGER.info(
 								"{} runs an AutoModpack version that cannot sync with this server; joining without the modpack",
 								playerName);
+					}
 				}
 				case LOADER_MISMATCH -> disconnect(
 						handler,
@@ -241,9 +245,10 @@ public class ConnectS2CPacket {
 									"[AutoModpack] Host server error. Please contact server administrator to check the server logs!"));
 					LOGGER.error(
 							"AutoModpack connection failed. Check the advertised endpoint and server configuration.");
-					if (ServerConfigStore.current().disableInternalTLS)
+					if (ServerConfigStore.current().disableInternalTLS) {
 						LOGGER.warn(
 								"Internal TLS termination is disabled; clients still use TLS and a compatible terminator must forward decrypted traffic to AutoModpack.");
+					}
 					LOGGER.warn(
 							"Verify advertisedEndpointHost and advertisedEndpointPort, including any proxy or external routing configuration.");
 					String fingerprint = Hosting.server().getCertificateFingerprint();
@@ -269,17 +274,19 @@ public class ConnectS2CPacket {
 					SecretsStore.removeHostSecret(GameHelpers.getPlayerUUID(profile).toString());
 				}
 				LOGGER.warn("{} has not installed AutoModpack.", playerName);
-				if (modpackRequired())
+				if (modpackRequired()) {
 					disconnect(handler, VersionedText.literal(ServerConfigStore.current().nagMessage));
+				}
 				return;
 			}
 
 			markModded(handler, true);
 			if (modpackRequired()) disconnect(handler, versionMismatchReason());
-			else
+			else {
 				LOGGER.info(
 						"{} runs an older AutoModpack that cannot sync with this server; joining without the modpack",
 						playerName);
+			}
 		} catch (Exception e) {
 			LOGGER.error("Error while handling legacy AutoModpack handshake", e);
 			disconnect(
@@ -325,8 +332,9 @@ public class ConnectS2CPacket {
 	}
 
 	private static boolean knownLoader(String loader) {
-		for (ModPlatform type : ModPlatform.values())
+		for (ModPlatform type : ModPlatform.values()) {
 			if (type.name().toLowerCase(Locale.ROOT).equals(loader.toLowerCase(Locale.ROOT))) return true;
+		}
 		return Environment.current().loader() != null && Environment.current().loader().equalsIgnoreCase(loader);
 	}
 

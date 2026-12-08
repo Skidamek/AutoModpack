@@ -95,8 +95,10 @@ class DownloadManagerFixtures {
 			if (body == null) exchange.sendResponseHeaders(404, -1);
 			else {
 				exchange.sendResponseHeaders(200, body.length == 0 ? -1 : body.length);
-				if (body.length > 0) try (OutputStream out = exchange.getResponseBody()) {
-					out.write(body);
+				if (body.length > 0) {
+					try (OutputStream out = exchange.getResponseBody()) {
+						out.write(body);
+					}
 				}
 			}
 			exchange.close();
@@ -115,15 +117,19 @@ class DownloadManagerFixtures {
 			String name = exchange.getRequestURI().getPath().substring("/held/".length());
 			HELD_REQUESTS.add(name);
 			CountDownLatch latch = HELD_LATCHES.get(name);
-			if (latch != null) try {
-				latch.await();
-			} catch (InterruptedException interrupted) {
-				Thread.currentThread().interrupt();
+			if (latch != null) {
+				try {
+					latch.await();
+				} catch (InterruptedException interrupted) {
+					Thread.currentThread().interrupt();
+				}
 			}
 			byte[] body = CONTENTS.get(name);
 			exchange.sendResponseHeaders(200, body.length == 0 ? -1 : body.length);
-			if (body.length > 0) try (OutputStream out = exchange.getResponseBody()) {
-				out.write(body);
+			if (body.length > 0) {
+				try (OutputStream out = exchange.getResponseBody()) {
+					out.write(body);
+				}
 			}
 			exchange.close();
 		});
@@ -327,8 +333,9 @@ class DownloadManagerFixtures {
 
 	static long countTiles(Path directory, long fileSize) throws IOException {
 		long tiles = 0;
-		for (long start = 0; start < fileSize; start += NetUtils.WIRE_CHUNK_BYTES)
+		for (long start = 0; start < fileSize; start += NetUtils.WIRE_CHUNK_BYTES) {
 			if (Files.isRegularFile(PartialResume.doneFile(directory, start))) tiles++;
+		}
 		return tiles;
 	}
 
@@ -386,8 +393,9 @@ class DownloadManagerFixtures {
 				IntConsumer progress) {
 			String fetched = new String(key, StandardCharsets.UTF_8);
 			fetches.add(fetched);
-			if (servedBytes == null)
+			if (servedBytes == null) {
 				return CompletableFuture.failedFuture(new IOException("no host wire in this test"));
+			}
 			try {
 				Files.createDirectories(destination);
 				long offset = PartialResume.nextByte(destination, fileSize);

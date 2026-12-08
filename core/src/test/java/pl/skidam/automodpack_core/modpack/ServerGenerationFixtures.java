@@ -227,8 +227,9 @@ class ServerGenerationFixtures {
 		fields.modpackId = "abc1234";
 		fields.modpackName = id;
 		Map<String, ModpackJsons.CompleteModpackContentFields.ModpackGroupFields> declarations = new LinkedHashMap<>();
-		if (!category.isEmpty())
+		if (!category.isEmpty()) {
 			fields.categories = Map.of(category, new ModpackJsons.CompleteModpackContentFields.CategoryFields());
+		}
 		for (var entry : groups.entrySet()) {
 			var group = new ModpackJsons.CompleteModpackContentFields.ModpackGroupFields();
 			group.selection = GroupSelectionMode.OPTIONAL;

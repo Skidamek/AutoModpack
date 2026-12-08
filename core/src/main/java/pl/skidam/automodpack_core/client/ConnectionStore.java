@@ -59,8 +59,9 @@ public final class ConnectionStore {
 			String modpackId,
 			ConnectionJsons.ConnectionInfo connection) throws IOException {
 		ModpackId.requireValid(modpackId);
-		if (connection == null || !connection.isComplete())
+		if (connection == null || !connection.isComplete()) {
 			throw new IllegalArgumentException("Connection origin or endpoint is missing");
+		}
 		update(storage, modpackId, fields -> {
 			if (fields.connection != null) fields.connection.approvedOrigins().forEach(connection::approveOrigin);
 			connection.approveOrigin(AddressHelpers.formatAddress(connection.origin));
@@ -131,8 +132,9 @@ public final class ConnectionStore {
 		try {
 			ConnectionJsons.ConnectionInfo connection = getConnection(storage, modpackId);
 			if (connection != null && connection.origin != null
-					&& AddressHelpers.formatAddress(connection.origin).equals(joiningOrigin))
+					&& AddressHelpers.formatAddress(connection.origin).equals(joiningOrigin)) {
 				return new OriginConnection(modpackId, connection);
+			}
 		} catch (IOException | RuntimeException e) {
 			LOGGER.warn(
 					"Cannot read the connection record of modpack {}; it does not count as synced here", modpackId, e);

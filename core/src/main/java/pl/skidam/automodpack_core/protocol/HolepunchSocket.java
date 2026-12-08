@@ -83,8 +83,9 @@ public class HolepunchSocket extends Socket {
 				boolean localClose = closed;
 				closed = true;
 				in.feedEnd();
-				if (!localClose)
+				if (!localClose) {
 					LOGGER.debug("Holepunch transport closed: [{}] {}", failure.kind(), failure.getMessage());
+				}
 			}
 		};
 	}

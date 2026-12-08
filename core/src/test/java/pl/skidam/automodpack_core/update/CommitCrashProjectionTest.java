@@ -189,8 +189,9 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 						Root.GAME_DIR, "mods/local.jar", sourceHash, 12, UpdatePlan.PreservationProof.PLAYER_CONSENT),
 				PlanRows.baseline(Root.PROJECTION, "config/example.json", targetHash, 9, false),
 				new UpdatePlan.Conflict("pack123", sourceHash, Set.of("example"), "mods/local.jar", "mods/server.jar"));
-		for (Object value : values.subList(0, values.size() - 1))
+		for (Object value : values.subList(0, values.size() - 1)) {
 			assertEquals(value, ConfigTools.parse(ConfigTools.GSON.toJson(value), value.getClass()));
+		}
 		UpdatePlan.Conflict conflict = (UpdatePlan.Conflict) values.get(values.size() - 1);
 		UpdatePlan.Conflict parsed = ConfigTools.parse(ConfigTools.GSON.toJson(conflict), UpdatePlan.Conflict.class);
 		assertEquals(ConfigTools.GSON.toJson(conflict), ConfigTools.GSON.toJson(parsed));

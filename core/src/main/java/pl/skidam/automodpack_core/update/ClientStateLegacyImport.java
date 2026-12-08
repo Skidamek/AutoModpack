@@ -83,8 +83,9 @@ final class ClientStateLegacyImport {
 				if (editable && Boolean.TRUE.equals(fields.get("absent"))) continue;
 				if (!(fields.get("logicalPath") instanceof String logicalPath)
 						|| !(fields.get(hashKey) instanceof String hash)
-						|| !(fields.get(sizeKey) instanceof Number size))
+						|| !(fields.get(sizeKey) instanceof Number size)) {
 					continue;
+				}
 				long bytes = size.longValue();
 				Path live = storage.gamePath(logicalPath);
 				Path object = storage.objectFile(hash);
@@ -140,9 +141,10 @@ final class ClientStateLegacyImport {
 		}
 		SelectionJsons.ClientSelectionStoreFields selections = Durable.rebuildable(
 				legacySelections, SelectionJsons.ClientSelectionStoreFields.class, "Client group selection", fields -> {
-					if (fields.schemaVersion != 2)
+					if (fields.schemaVersion != 2) {
 						throw new IllegalArgumentException(
 								"Unsupported legacy selection schema " + fields.schemaVersion);
+					}
 					return fields;
 				}).readUnlocked().orElse(null);
 		if (selections != null && selections.selections != null) {
@@ -244,15 +246,17 @@ final class ClientStateLegacyImport {
 			@Override
 			public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes)
 					throws IOException {
-				if (!directory.equals(root) && FileTrees.isRedirectingLink(directory))
+				if (!directory.equals(root) && FileTrees.isRedirectingLink(directory)) {
 					throw new IOException("Client overlay contains a symbolic link: " + directory);
+				}
 				return FileVisitResult.CONTINUE;
 			}
 
 			@Override
 			public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
-				if (FileTrees.isRedirectingLink(file) || !attributes.isRegularFile())
+				if (FileTrees.isRedirectingLink(file) || !attributes.isRegularFile()) {
 					throw new IOException("Client overlay contains an unsupported entry: " + file);
+				}
 				ordered.add(file);
 				return FileVisitResult.CONTINUE;
 			}
@@ -263,11 +267,12 @@ final class ClientStateLegacyImport {
 			long size = Files.size(file);
 			String hash = HashUtils.normalizeSha1(HashUtils.hashFile(file));
 			Path object = storage.objectFile(hash);
-			if (!FileIntegrity.matchesSize(object, size))
+			if (!FileIntegrity.matchesSize(object, size)) {
 				VerifiedFileTransfer.publish(
 						VerifiedFileTransfer.Request.of(
 								file, object, size, hash, VerifiedFileTransfer.How.COPY,
 								VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE));
+			}
 			ClientStorageJsons.ClientFileRefFields ref = new ClientStorageJsons.ClientFileRefFields();
 			ref.sha1 = hash;
 			ref.size = size;
@@ -308,8 +313,9 @@ final class ClientStateLegacyImport {
 	private static ClientStorageJsons.LoopGuardFields readLegacyLoop(Path file, String description) throws IOException {
 		ClientStorageJsons.LoopGuardFields parsed = Durable
 				.rebuildable(file, ClientStorageJsons.LoopGuardFields.class, description, fields -> {
-					if (fields.schemaVersion != 1)
+					if (fields.schemaVersion != 1) {
 						throw new IllegalArgumentException("Unsupported loop guard schema " + fields.schemaVersion);
+					}
 					return fields;
 				})
 				.readUnlocked()
@@ -332,7 +338,9 @@ final class ClientStateLegacyImport {
 		if (!Files.isDirectory(overlaysDir, LinkOption.NOFOLLOW_LINKS)) return List.of();
 		List<Path> directories = new ArrayList<>();
 		try (DirectoryStream<Path> entries = Files.newDirectoryStream(overlaysDir)) {
-			for (Path entry : entries) if (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) directories.add(entry);
+			for (Path entry : entries) {
+				if (Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) directories.add(entry);
+			}
 		}
 		directories.sort(Path::compareTo);
 		return List.copyOf(directories);

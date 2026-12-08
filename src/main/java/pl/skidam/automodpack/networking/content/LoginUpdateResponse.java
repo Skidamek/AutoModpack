@@ -25,7 +25,9 @@ public enum LoginUpdateResponse {
 	}
 
 	public static LoginUpdateResponse fromOutcome(JoinOutcome outcome) {
-		for (LoginUpdateResponse response : values()) if (response.outcome == outcome) return response;
+		for (LoginUpdateResponse response : values()) {
+			if (response.outcome == outcome) return response;
+		}
 		return HOST_ERROR;
 	}
 

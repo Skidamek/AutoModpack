@@ -143,20 +143,25 @@ public final class HostingScreen extends VersionedScreen {
 							.withStyle(ChatFormatting.WHITE));
 			for (MutableComponent line : wrapParagraph(
 					this.font, VersionedText.str("automodpack.hosting.pinHint", overview.pinSuffix()),
-					panelWidth(PANEL_WIDTH), ChatFormatting.GRAY))
+					panelWidth(PANEL_WIDTH), ChatFormatting.GRAY)) {
 				lines.add(line);
+			}
 		}
 		for (MutableComponent line : wrapParagraph(
-				this.font, VersionedText.str("automodpack.hosting.live"), panelWidth(PANEL_WIDTH), ChatFormatting.GRAY))
+				this.font, VersionedText.str("automodpack.hosting.live"), panelWidth(PANEL_WIDTH),
+				ChatFormatting.GRAY)) {
 			lines.add(line);
+		}
 		return lines;
 	}
 
 	private static MutableComponent nextLine(HostSource source) {
-		if (source instanceof HostSource.Relay relay)
+		if (source instanceof HostSource.Relay relay) {
 			return VersionedText.text("automodpack.hosting.nextRelay", relay.modpackId());
-		if (source instanceof HostSource.None none)
+		}
+		if (source instanceof HostSource.None none) {
 			return VersionedText.text("automodpack.hosting.nextNone", none.absence().detail());
+		}
 		return VersionedText.text("automodpack.hosting.nextGenerated");
 	}
 
@@ -230,14 +235,15 @@ public final class HostingScreen extends VersionedScreen {
 		drawCenteredTextWithShadow(
 				matrices, this.font, VersionedText.text("automodpack.hosting.title").withStyle(ChatFormatting.BOLD),
 				this.width / 2, 16, TextColors.WHITE);
-		if (isBusyVisible()) drawBusyStatus(matrices, this.height - 64);
-		else
-			if (outcomeLine != null)
-				drawCenteredTextWithShadow(
-						matrices, this.font,
-						VersionedText.literal(truncateToWidth(this.font, outcomeLine, panelWidth(PANEL_WIDTH)))
-								.withStyle(ChatFormatting.GREEN),
-						this.width / 2, this.height - 64, TextColors.WHITE);
+		if (isBusyVisible()) {
+			drawBusyStatus(matrices, this.height - 64);
+		} else if (outcomeLine != null) {
+			drawCenteredTextWithShadow(
+					matrices, this.font,
+					VersionedText.literal(truncateToWidth(this.font, outcomeLine, panelWidth(PANEL_WIDTH)))
+							.withStyle(ChatFormatting.GREEN),
+					this.width / 2, this.height - 64, TextColors.WHITE);
+		}
 	}
 
 	@Override

@@ -79,9 +79,10 @@ public class DownloadClient implements PackTransport, HostTiles {
 			ConnectionJsons.ConnectionInfo connectionInfo,
 			String secret,
 			Function<X509Certificate, CompletableFuture<Boolean>> trustCallback) {
-		if (connectionInfo == null || !connectionInfo.isComplete())
+		if (connectionInfo == null || !connectionInfo.isComplete()) {
 			return CompletableFuture
 					.failedFuture(new IllegalArgumentException("Connection origin or endpoint is missing"));
+		}
 
 		return LaneConnector.resolveRouteAsync(connectionInfo).thenCompose(route -> {
 			DownloadClient client = new DownloadClient(connectionInfo, secret, trustCallback, route);
@@ -100,8 +101,9 @@ public class DownloadClient implements PackTransport, HostTiles {
 			long fileSize,
 			IntConsumer progress) {
 		try {
-			if (fileSize == 0 || PartialResume.complete(destination, fileSize))
+			if (fileSize == 0 || PartialResume.complete(destination, fileSize)) {
 				return CompletableFuture.completedFuture(destination);
+			}
 			return new ObjectTransfer(sha1Hex, destination, fileSize, progress, lanes, lanes::epoch, this).start();
 		} catch (IOException e) {
 			return CompletableFuture.failedFuture(e);
@@ -129,9 +131,10 @@ public class DownloadClient implements PackTransport, HostTiles {
 			IntConsumer progress) {
 		long length = PartialResume.sliceLength(tileStart, fileSize);
 		if (length <= 0) return CompletableFuture.completedFuture(sliceDirectory);
-		if (!Files.isDirectory(sliceDirectory))
+		if (!Files.isDirectory(sliceDirectory)) {
 			return CompletableFuture
 					.failedFuture(new IOException("The object finished before the host tile could be taken"));
+		}
 		// The probe writes the same object bytes at the tile's absolute offset as every other lane, so taking a tile a
 		// transfer is filling races only on identical bytes, and the commit marker decides who claims it.
 		Path data = PartialResume.dataFile(sliceDirectory);
@@ -198,10 +201,11 @@ public class DownloadClient implements PackTransport, HostTiles {
 
 	/** One loud line per client, naming the host every lane of it terminates on. */
 	void markRangeIgnoredHost() {
-		if (rangeIgnoredHost.compareAndSet(false, true))
+		if (rangeIgnoredHost.compareAndSet(false, true)) {
 			LOGGER.warn(
 					"Host {} ignores HTTP Range requests; every object on this client now downloads in one open-ended take",
 					endpointHost);
+		}
 	}
 
 	@Override
