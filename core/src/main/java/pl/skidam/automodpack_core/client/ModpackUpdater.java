@@ -37,6 +37,28 @@ public class ModpackUpdater extends PackSession {
 				updater -> updater.select(updater.apply::planSwitch, modpackName, released, false), released);
 	}
 
+	/**
+	 * Switches to one already installed generation entirely from local content and leaves the pack detached. The target
+	 * was resolved offline by {@link WorldModpackGuard}; the rollback plan verifies the CAS without a server and commits
+	 * with {@code detached = true}.
+	 */
+	public static void switchInstalledDetached(
+			ClientStorage storage,
+			PackDocument targetDocument,
+			SelectionIntent targetSelection,
+			String modpackName,
+			Runnable released,
+			ModpackLoaderService modpackLoader) {
+		background(() -> {
+			ClientGenerationStore generations = new ClientGenerationStore(storage);
+			SelectionIntent expectedPrior = generations.appliedSelection(targetDocument.manifest().modpackId())
+					.orElse(null);
+			return SelectedModpackTarget
+					.prepare(targetDocument, expectedPrior, targetSelection, ClientPlatform.effective(targetSelection));
+		}, storage, modpackLoader, Source.offline(),
+				updater -> updater.select(updater.apply::planRollback, modpackName, released, true), released);
+	}
+
 	public static void rollbackInstalled(
 			ClientStorage storage,
 			String modpackId,

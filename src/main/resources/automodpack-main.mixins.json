@@ -32,6 +32,8 @@
     "core.JoinMultiplayerScreenMixin",
     "core.ShareToLanScreenMixin",
     "core.TitleScreenMixin",
+    "core.IntegratedServerMixin",
+    "core.WorldOpenMixin",
     "dev.MinecraftMixin",
     "dev.ResourceLoadStateTrackerMixin",
     "dev.GameRendererMixin"

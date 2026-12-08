@@ -207,7 +207,7 @@ public class ScreenImpl implements ScreenService {
 		return ATTENTION.successorCommitted();
 	}
 
-	private static Screen getScreen() {
+	public static Screen getScreen() {
 		/*? if >=26.2 {*/
 		return Minecraft.getInstance().gui.screen();
 		/*?} else {*/

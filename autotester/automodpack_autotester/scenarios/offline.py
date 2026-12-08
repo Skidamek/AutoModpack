@@ -1,6 +1,7 @@
 """Fast client-only offline scenarios (zero server boot)."""
 from __future__ import annotations
 
+import json
 import time
 
 from ..bridge import BridgeError, Selector, select_elements
@@ -123,6 +124,116 @@ def hosting_ui(case: TestCase) -> None:
         )
         bridge.screenshot("hosting_generated")
         bridge.assert_layout_clean()
+
+    with case.step("quit cleanly"):
+        client.stop(force=False)
+
+
+@scenario("world-guard-ui", description="Open a mismatched singleplayer world, verify WorldModpackWarningScreen layout, backup, and continue", groups=("offline", "ui"))
+def world_guard_ui(case: TestCase) -> None:
+    client = case.client("default")
+    with case.step("boot client"):
+        client.start(fast_timers=case.fast_timers, render=True)
+        bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+        bridge.wait_screen("TitleScreen")
+
+    with case.step("create a singleplayer world and return to title"):
+        bridge.click(Selector(role="button", text="Singleplayer"))
+        bridge.wait_until(lambda g: select_elements(g, Selector(role="button", text="Create New World")) or None, desc="world selection")
+        if select_elements(bridge.gui(), Selector(role="button", text="Play Selected World")):
+            bridge.click(Selector(role="button", text="Create New World"))
+            bridge.wait_until(lambda g: not select_elements(bridge.gui(), Selector(role="button", text="Play Selected World")), desc="world creation")
+        try:
+            bridge.click(Selector(role="button", text="Create New World", enabled=True), timeout=30.0)
+        except (BridgeError, OSError):
+            pass
+        deadline = time.monotonic() + 240.0
+        while True:
+            try:
+                st = bridge.state()
+                if st.get("inWorld") and st.get("screenName") is None:
+                    break
+            except (BridgeError, OSError):
+                if time.monotonic() > deadline:
+                    raise
+            if time.monotonic() > deadline:
+                raise TimeoutError("the singleplayer world did not finish loading")
+            time.sleep(0.5)
+
+        bridge.pause()
+        _click_first(bridge, ("Save and Quit to Title",))
+        bridge.wait_screen("TitleScreen", timeout=60.0)
+
+    with case.step("stamp world with a different modpack and reopen"):
+        saves_dir = client.game_dir / "saves"
+        world_dirs = [p for p in saves_dir.iterdir() if p.is_dir()]
+        assert world_dirs, f"expected a created world under {saves_dir}"
+        world_dir = world_dirs[0]
+        stamp_path = world_dir / "automodpack-world.json"
+        stamp_path.write_text(
+            json.dumps({
+                "schemaVersion": 1,
+                "modpackId": "alpha01",
+                "modpackName": "Alpha Pack",
+                "contentToken": "0" * 40,
+                "packSeq": 1,
+                "enabledGroups": [],
+                "updatedAt": "2026-12-08T00:00:00Z",
+            }),
+            encoding="utf-8",
+        )
+
+        bridge.click(Selector(role="button", text="Singleplayer"))
+        bridge.wait_until(lambda g: select_elements(g, Selector(role="button", text="Play Selected World")) or None, desc="world list")
+
+        def _select_first_world(g: dict):
+            if select_elements(g, Selector(role="button", text="Play Selected World", enabled=True)):
+                return True
+            width = int(g.get("width") or 854)
+            bridge.call("click", x=width // 2, y=72, button=0, screenRevision=g["screenRevision"])
+            return None
+
+        bridge.wait_until(_select_first_world, desc="Play Selected World enabled")
+        bridge.click(Selector(role="button", text="Play Selected World", enabled=True))
+        bridge.wait_screen("WorldModpackWarningScreen", timeout=30.0)
+
+    with case.step("inspect warning screen layout, checkbox toggle, and backup + continue"):
+        gui = bridge.gui()
+        assert select_elements(gui, Selector(role="button", text="Back", enabled=True)), "Back button must be enabled"
+        assert select_elements(gui, Selector(role="button", text="Back Up & Continue", enabled=True)), "Back Up & Continue must be default"
+        assert select_elements(gui, Selector(role="button", text="Switch to Alpha Pack", enabled=False)), "Switch button must be disabled when not cached"
+        bridge.screenshot("world_guard_warning")
+        bridge.assert_layout_clean()
+
+        bridge.click(Selector(text="Back up world before loading"))
+        bridge.wait_until(lambda g: select_elements(g, Selector(role="button", text="Continue Anyway", enabled=True)) or None, desc="Continue Anyway after uncheck")
+        bridge.screenshot("world_guard_unchecked")
+        bridge.assert_layout_clean()
+
+        bridge.click(Selector(text="Back up world before loading"))
+        bridge.wait_until(lambda g: select_elements(g, Selector(role="button", text="Back Up & Continue", enabled=True)) or None, desc="Back Up & Continue after recheck")
+
+        try:
+            bridge.click(Selector(role="button", text="Back Up & Continue", enabled=True), timeout=30.0)
+        except (BridgeError, OSError):
+            pass
+        deadline = time.monotonic() + 240.0
+        while True:
+            try:
+                st = bridge.state()
+                if st.get("inWorld") and st.get("screenName") is None:
+                    break
+            except (BridgeError, OSError):
+                if time.monotonic() > deadline:
+                    raise
+            if time.monotonic() > deadline:
+                raise TimeoutError("world did not load after Back Up & Continue")
+            time.sleep(0.5)
+
+        backups_dir = client.game_dir / "backups"
+        zips = list(backups_dir.glob("*.zip")) if backups_dir.is_dir() else []
+        assert zips, f"expected a backup zip under {backups_dir}"
+        assert not stamp_path.exists(), f"expected {stamp_path} to be removed after continuing into vanilla"
 
     with case.step("quit cleanly"):
         client.stop(force=False)
