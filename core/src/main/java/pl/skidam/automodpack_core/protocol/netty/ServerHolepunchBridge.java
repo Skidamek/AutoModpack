@@ -5,6 +5,9 @@ import static pl.skidam.automodpack_core.protocol.NetUtils.*;
 import java.io.IOException;
 import java.net.SocketAddress;
 import java.nio.ByteBuffer;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.NoSuchAlgorithmException;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -39,6 +42,28 @@ public final class ServerHolepunchBridge {
 	/** AutoModpack's 80-bit mcholepunch routing constant, isolating its login claims from other deployments. */
 	public static byte[] markerConstant() {
 		return NetUtils.holepunchMarkerConstant();
+	}
+
+	/**
+	 * The RSA key claimed logins negotiate with on servers that have none of their own: Minecraft 26.4 replaced the
+	 * RSA login, while the holepunch wire keeps it. 1024 bits mirrors the last vanilla server key.
+	 */
+	public static KeyPair loginKeyPair() {
+		return LoginKey.PAIR;
+	}
+
+	private static final class LoginKey {
+		private static final KeyPair PAIR = generate();
+
+		private static KeyPair generate() {
+			try {
+				KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+				generator.initialize(1024);
+				return generator.generateKeyPair();
+			} catch (NoSuchAlgorithmException e) {
+				throw new IllegalStateException("RSA is unavailable for holepunch logins", e);
+			}
+		}
 	}
 
 	/** Registers the takeover application; when {@code advertiseOnly} is true, the game-port channel serves only GET /advertise. */

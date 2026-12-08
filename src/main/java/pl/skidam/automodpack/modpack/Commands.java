@@ -4,12 +4,14 @@ import java.util.function.Predicate;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.StringReader;
-import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.commands.arguments.StringArgument;
 import com.mojang.brigadier.context.CommandContext;
-/*? if >= 1.21.11 {*/
-import net.minecraft.server.permissions.Permission;
+/*? if >= 26.4 {*/
+import net.minecraft.commands.CommandPermissionLevels;
+/*?} elif >= 1.21.11 {*/
+/*import net.minecraft.server.permissions.Permission;
 import net.minecraft.server.permissions.PermissionLevel;
-/*?}*/
+*//*?}*/
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.util.Util;
 
@@ -17,31 +19,36 @@ import pl.skidam.automodpack.init.Common;
 import pl.skidam.automodpack_core.host.HostCommands;
 
 import static net.minecraft.commands.Commands.argument;
+/*? if >= 26.4 {*/
+import static net.minecraft.commands.Commands.hasPermission;
+/*?}*/
 import static net.minecraft.commands.Commands.literal;
 
 /** The Brigadier tree, the quoted-argument rule, and forwarding to {@link HostCommands}. */
 public class Commands {
 	private static final Predicate<CommandSourceStack> OPERATOR =
-	/*? if >= 1.21.11 {*/
-	source -> source.permissions().hasPermission(new Permission.HasCommandLevel(PermissionLevel.byId(3)));
-	/*?} else {*/
+	/*? if >= 26.4 {*/
+	hasPermission(CommandPermissionLevels.LEVEL_ADMINS);
+	/*?} elif >= 1.21.11 {*/
+	/*source -> source.permissions().hasPermission(new Permission.HasCommandLevel(PermissionLevel.byId(3)));
+	*//*?} else {*/
 	/*source -> source.hasPermission(3);
 	*//*?}*/
 
 	public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
 		var generateIfContentNode = literal("if-content")
-				.then(argument("content-token", StringArgumentType.word())
+				.then(argument("content-token", StringArgument.word())
 						.executes(context -> host(context).generateIfContent(arg(context, "content-token"), null))
 						.then(literal("notes")
-								.then(argument("notes", StringArgumentType.greedyString())
+								.then(argument("notes", StringArgument.greedyString())
 										.executes(context -> host(context).generateIfContent(arg(context, "content-token"), arg(context, "notes"))))));
 		var generateRevertNode = literal("revert")
-				.then(argument("seq", StringArgumentType.word())
+				.then(argument("seq", StringArgument.word())
 						.executes(context -> host(context).previewRevert(arg(context, "seq")))
 						.then(literal("confirm")
 								.executes(context -> host(context).revert(arg(context, "seq"), null))
 								.then(literal("notes")
-										.then(argument("notes", StringArgumentType.greedyString())
+										.then(argument("notes", StringArgument.greedyString())
 												.executes(context -> host(context).revert(arg(context, "seq"), arg(context, "notes")))))));
 		var generateStorageNode = literal("storage")
 				.executes(context -> host(context).storage())
@@ -51,26 +58,26 @@ public class Commands {
 				.requires(OPERATOR)
 				.executes(context -> host(context).generate(null))
 				.then(literal("notes")
-						.then(argument("notes", StringArgumentType.greedyString())
+						.then(argument("notes", StringArgument.greedyString())
 								.executes(context -> host(context).generate(arg(context, "notes")))))
 				.then(literal("preview")
 						.executes(context -> host(context).preview(null))
 						.then(literal("notes")
-								.then(argument("notes", StringArgumentType.greedyString())
+								.then(argument("notes", StringArgument.greedyString())
 										.executes(context -> host(context).preview(arg(context, "notes"))))))
 				.then(generateIfContentNode)
 				.then(generateRevertNode)
 				.then(literal("history").executes(context -> host(context).history()))
 				.then(literal("replace-notes")
 						.executes(context -> host(context).replaceNotes(null))
-						.then(argument("notes", StringArgumentType.greedyString())
+						.then(argument("notes", StringArgument.greedyString())
 								.executes(context -> host(context).replaceNotes(arg(context, "notes")))))
 				.then(generateStorageNode)
 				.then(literal("export-http")
-						.then(argument("directory", StringArgumentType.greedyString())
+						.then(argument("directory", StringArgument.greedyString())
 								.executes(context -> host(context).exportHttp(arg(context, "directory"), false)))
 						.then(literal("--all")
-								.then(argument("directory", StringArgumentType.greedyString())
+								.then(argument("directory", StringArgument.greedyString())
 										.executes(context -> host(context).exportHttp(arg(context, "directory"), true)))));
 		var automodpackNode = dispatcher.register(
 				literal("automodpack")
@@ -79,7 +86,7 @@ public class Commands {
 						.then(literal("invite")
 								.requires(OPERATOR)
 								.executes(context -> host(context).inviteUsage())
-								.then(argument("minecraft-address", StringArgumentType.greedyString())
+								.then(argument("minecraft-address", StringArgument.greedyString())
 										.executes(context -> host(context).invite(arg(context, "minecraft-address")))))
 						.then(literal("host")
 								.requires(OPERATOR)
@@ -93,28 +100,28 @@ public class Commands {
 										.executes(context -> host(context).fingerprint())
 										.then(literal("dns")
 												.executes(context -> host(context).fingerprintDnsUsage())
-												.then(argument("minecraft-hostname", StringArgumentType.word())
+												.then(argument("minecraft-hostname", StringArgument.word())
 														.executes(context -> host(context).fingerprintDns(arg(context, "minecraft-hostname"))))))
 								.then(literal("bootstrap")
 										.then(literal("pin")
-												.then(argument("origin", StringArgumentType.string())
+												.then(argument("origin", StringArgument.string())
 														.executes(context -> host(context).bootstrapPin(arg(context, "origin"), null))
 														.then(literal("name")
-																.then(argument("server-name", StringArgumentType.greedyString())
+																.then(argument("server-name", StringArgument.greedyString())
 																		.executes(context -> host(context).bootstrapPin(arg(context, "origin"), arg(context, "server-name")))))))
 										.then(literal("install")
-												.then(argument("origin", StringArgumentType.string())
+												.then(argument("origin", StringArgument.string())
 														.executes(context -> host(context).bootstrapInstall(arg(context, "origin"), null))
 														.then(literal("name")
-																.then(argument("server-name", StringArgumentType.greedyString())
+																.then(argument("server-name", StringArgument.greedyString())
 																		.executes(context -> host(context).bootstrapInstall(arg(context, "origin"), arg(context, "server-name")))))
 														.then(literal("endpoint")
-																.then(argument("endpoint", StringArgumentType.string())
-																		.then(argument("connection-mode", StringArgumentType.word())
+																.then(argument("endpoint", StringArgument.string())
+																		.then(argument("connection-mode", StringArgument.word())
 																				.executes(context -> host(context).bootstrapInstall(arg(context, "origin"), arg(context, "endpoint"),
 																						arg(context, "connection-mode"), null))
 																				.then(literal("name")
-																						.then(argument("server-name", StringArgumentType.greedyString())
+																						.then(argument("server-name", StringArgument.greedyString())
 																								.executes(context -> host(context).bootstrapInstall(arg(context, "origin"),
 																										arg(context, "endpoint"), arg(context, "connection-mode"), arg(context, "server-name"))))))))))))
 						.then(literal("config")
@@ -127,9 +134,9 @@ public class Commands {
 								.executes(context -> host(context).groups())
 								.then(literal("import")
 										.executes(context -> host(context).groupsImport(null))
-										.then(argument("folder", StringArgumentType.word())
+										.then(argument("folder", StringArgument.word())
 												.executes(context -> host(context).groupsImport(arg(context, "folder")))))
-								.then(argument("group-id", StringArgumentType.word())
+								.then(argument("group-id", StringArgument.word())
 										.executes(context -> host(context).groupDetail(arg(context, "group-id"))))));
 
 		dispatcher.register(
@@ -144,7 +151,7 @@ public class Commands {
 	}
 
 	private static String arg(CommandContext<CommandSourceStack> context, String name) {
-		return StringArgumentType.getString(context, name);
+		return StringArgument.getString(context, name);
 	}
 
 	private static String commandArgument(String value) {

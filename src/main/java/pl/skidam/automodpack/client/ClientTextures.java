@@ -6,7 +6,12 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.texture.DynamicTexture;
+/*? if >=26.4 {*/
+import net.minecraft.client.renderer.texture.ExternalTextureProvider;
+import net.minecraft.client.renderer.texture.TextureResources;
+/*?} else {*/
+/*import net.minecraft.client.renderer.texture.DynamicTexture;
+*//*?}*/
 import net.minecraft.client.renderer.texture.TextureManager;
 import net.minecraft.resources.Identifier;
 import pl.skidam.automodpack.init.Common;
@@ -45,18 +50,18 @@ public final class ClientTextures {
 	private static void register(TextureManager textureManager, String sprite) {
 		Identifier id = Common.id("textures/gui/sprites/" + sprite + ".png");
 		try (InputStream stream = Assets.stream("/assets/automodpack/textures/gui/sprites/" + sprite + ".png")) {
-			NativeImage image = NativeImage.read(stream);
-			textureManager.register(id, dynamicTexture(sprite, image));
+			/*? if >=26.4 {*/
+			// 26.4 dropped DynamicTexture; the upload copies the pixels to the GPU, so the image is ours to close.
+			try (NativeImage image = NativeImage.read(stream)) {
+				textureManager.registerProvider(id, new ExternalTextureProvider(TextureResources.from2dImage(() -> "AutoModpack " + sprite, image)));
+			}
+			/*?} elif >=1.21.5 {*/
+			/*textureManager.register(id, new DynamicTexture(() -> "AutoModpack " + sprite, NativeImage.read(stream)));
+			*//*?} else {*/
+			/*textureManager.register(id, new DynamicTexture(NativeImage.read(stream)));
+			*//*?}*/
 		} catch (Exception e) {
 			LOGGER.error("Failed to load bundled sprite {}", id, e);
 		}
-	}
-
-	private static DynamicTexture dynamicTexture(String sprite, NativeImage image) {
-		/*? if <1.21.5 {*/
-		/*return new DynamicTexture(image);
-		*//*?} else {*/
-		return new DynamicTexture(() -> "AutoModpack " + sprite, image);
-		/*?}*/
 	}
 }

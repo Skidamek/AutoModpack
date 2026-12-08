@@ -30,8 +30,8 @@ import net.minecraft.resources.Identifier;
 /*? if <1.19.4 {*/
 /*import net.minecraft.client.gui.components.Widget;
 *//*?} elif <26.1 {*/
-import net.minecraft.client.gui.components.Renderable;
-/*?}*/
+/*import net.minecraft.client.gui.components.Renderable;
+*//*?}*/
 
 import pl.skidam.automodpack.client.ui.widget.DropdownWidget;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
@@ -43,7 +43,7 @@ import net.minecraft.client.input.MouseButtonEvent;
 /*?}*/
 
 /*? if >=1.21.6 {*/
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.gui.GuiPipeline;
 /*?} else if >=1.21.2 {*/
 /*import net.minecraft.client.renderer.RenderType;
 import java.util.function.Function;
@@ -110,8 +110,8 @@ public class VersionedScreen extends Screen {
 	/*? if <1.19.4 {*/
 	/*private final List<Widget> renderOrder = new ArrayList<>();
 	*//*?} elif <26.1 {*/
-	private final List<Renderable> renderOrder = new ArrayList<>();
-	/*?}*/
+	/*private final List<Renderable> renderOrder = new ArrayList<>();
+	*//*?}*/
 
 	/*? if <1.19.4 {*/
 	/*@Override
@@ -165,12 +165,20 @@ public class VersionedScreen extends Screen {
 		VersionedMatrices matrices = new VersionedMatrices();
 		super.renderBackground(matrix);
 		this.renderWidgets(matrix, mouseX, mouseY, delta);
-	*//*?} elif >=26.1 {*/
+	*//*?} elif >=26.4 {*/
 	@Override
+	public void extractRenderState(GuiGraphicsExtractor matrix) {
+		VersionedMatrices matrices = new VersionedMatrices(matrix);
+		int mouseX = matrix.mouseX();
+		int mouseY = matrix.mouseY();
+		float delta = matrix.partialTicks();
+		super.extractRenderState(matrix);
+	/*?} elif >=26.1 {*/
+	/*@Override
 	public void extractRenderState(GuiGraphicsExtractor matrix, int mouseX, int mouseY, float delta) {
 		VersionedMatrices matrices = new VersionedMatrices(matrix);
 		super.extractRenderState(matrix, mouseX, mouseY, delta);
-	/*?} elif <1.20.2 {*/
+	*//*?} elif <1.20.2 {*/
 	/*@Override
 	public void render(GuiGraphics matrix, int mouseX, int mouseY, float delta) {
 		VersionedMatrices matrices = new VersionedMatrices(matrix);
@@ -279,8 +287,8 @@ public class VersionedScreen extends Screen {
 		/*? if >=1.19.2 {*/
 		this.rebuildWidgets();
 		/*?} else {*/
-		/*
-		this.init(this.minecraft, this.width, this.height);
+
+		/*this.init(this.minecraft, this.width, this.height);
 		*//*?}*/
 	}
 
@@ -650,7 +658,7 @@ public class VersionedScreen extends Screen {
 	public static void drawTexture(Identifier textureID, VersionedMatrices matrices, int x, int y, int u, int v, int width, int height, int textureWidth, int textureHeight) {
 		ClientTextures.ensureRegistered();
 		/*? if >=1.21.6 {*/
-		matrices.getContext().blit(RenderPipelines.GUI_TEXTURED, textureID, x, y, u, v, width, height, textureWidth, textureHeight);
+		matrices.getContext().blit(GuiPipeline.TEXTURED, textureID, x, y, u, v, width, height, textureWidth, textureHeight);
 		/*?} elif >=1.21.2 {*/
 		/*Function<Identifier, RenderType> RenderTypes = RenderType::guiTextured;
 		matrices.getContext().blit(RenderTypes, textureID, x, y, u, v, width, height, textureWidth, textureHeight);
@@ -695,8 +703,7 @@ public class VersionedScreen extends Screen {
 
 	// Subclasses override this instead of keyPressed, whose signature differs across versions
 	public boolean onKeyPress(int keyCode, int scanCode, int modifiers) {
-		KeyEvent event = new KeyEvent(keyCode, scanCode, modifiers);
-		return super.keyPressed(event);
+		return super.keyPressed(VersionedControl.keyEvent(keyCode, scanCode, modifiers));
 	}
 	/*?} else {*/
 	/*@Override

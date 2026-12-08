@@ -1,5 +1,6 @@
 package pl.skidam.automodpack.client.ui.versioned;
 
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
@@ -11,6 +12,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.client.gui.components.Renderable;
 /*?}*/
 /*? if >= 1.21.9 {*/
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.MouseButtonInfo;
 /*?}*/
@@ -23,7 +25,7 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 *//*?}*/
 
 /**
- * The one control base from 1.18.2 to 26.3. It owns every vanilla widget hook whose name, signature or accessor
+ * The one control base from 1.18.2 to 26.4. It owns every vanilla widget hook whose name, signature or accessor
  * moved between versions, so a control only answers three questions: how it draws, what a press does, and what a
  * screen reader hears. No control outside this file spells a version branch for those hooks.
  */
@@ -92,12 +94,17 @@ public abstract class VersionedControl extends Button {
 	}
 	/*?}*/
 
-	/*? if >=26.1 {*/
+	/*? if >=26.4 {*/
 	@Override
+	protected void extractContents(GuiGraphicsExtractor graphics) {
+		renderControl(new VersionedMatrices(graphics), graphics.mouseX(), graphics.mouseY(), graphics.partialTicks());
+	}
+	/*?} elif >=26.1 {*/
+	/*@Override
 	protected void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
 		renderControl(new VersionedMatrices(graphics), mouseX, mouseY, delta);
 	}
-	/*?} elif >=1.21.11 {*/
+	*//*?} elif >=1.21.11 {*/
 	/*@Override
 	public void renderContents(GuiGraphics graphics, int mouseX, int mouseY, float delta) {
 		renderControl(new VersionedMatrices(graphics), mouseX, mouseY, delta);
@@ -145,9 +152,41 @@ public abstract class VersionedControl extends Button {
 	/*public static void renderChild(Renderable child, VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
 		child.render(matrices.getContext(), mouseX, mouseY, delta);
 	}
+	*//*?} elif <26.4 {*/
+	/*public static void renderChild(Renderable child, VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
+		child.extractRenderState(matrices.getContext(), mouseX, mouseY, delta);
+	}
 	*//*?} else {*/
 	public static void renderChild(Renderable child, VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		child.extractRenderState(matrices.getContext(), mouseX, mouseY, delta);
+		child.extractRenderState(matrices.getContext());
+	}
+	/*?}*/
+
+	/** Whether a widget is shown; 26.4 hid the field behind an accessor. */
+	public static boolean isVisible(AbstractWidget widget) {
+		/*? if >=26.4 {*/
+		return widget.isVisible();
+		/*?} else {*/
+		/*return widget.visible;
+		*//*?}*/
+	}
+
+	public static void setVisible(AbstractWidget widget, boolean visible) {
+		/*? if >=26.4 {*/
+		widget.setVisible(visible);
+		/*?} else {*/
+		/*widget.visible = visible;
+		*//*?}*/
+	}
+
+	/*? if >= 1.21.9 {*/
+	/** Builds a synthetic first-press key event; 26.4 added the repeat flag. */
+	public static KeyEvent keyEvent(int keyCode, int scanCode, int modifiers) {
+		/*? if >=26.4 {*/
+		return new KeyEvent(keyCode, scanCode, modifiers, false);
+		/*?} else {*/
+		/*return new KeyEvent(keyCode, scanCode, modifiers);
+		*//*?}*/
 	}
 	/*?}*/
 

@@ -20,6 +20,7 @@ import net.minecraft.client.multiplayer.ServerData;
 import net.minecraft.client.multiplayer.resolver.ServerAddress;
 import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.client.ui.screen.MessageScreen;
+import pl.skidam.automodpack.client.ui.versioned.VersionedControl;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.widget.CheckboxWidget;
 import pl.skidam.automodpack.client.ui.widget.GroupSelectionList;
@@ -27,9 +28,6 @@ import pl.skidam.automodpack.client.ui.widget.RowListWidget;
 import pl.skidam.automodpack.client.ui.widget.RowViewport;
 import pl.skidam.automodpack_core.screen.Prompt;
 import pl.skidam.automodpack_core.text.L10n;
-/*? if >= 1.21.9 {*/
-import net.minecraft.client.input.KeyEvent;
-/*?}*/
 /*? if >= 1.21.10 {*/
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.MouseButtonInfo;
@@ -151,7 +149,7 @@ final class AutoTestUiDriver {
 		int scanCode = AutoTestTransport.optInt(req, "scanCode", 0);
 		int modifiers = AutoTestTransport.optInt(req, "modifiers", 0);
 		/*? if >= 1.21.9 {*/
-		s.keyPressed(new KeyEvent(keyCode, scanCode, modifiers));
+		s.keyPressed(VersionedControl.keyEvent(keyCode, scanCode, modifiers));
 		/*?} else {*/
 		/*s.keyPressed(keyCode, scanCode, modifiers);
 		*//*?}*/
@@ -421,7 +419,7 @@ final class AutoTestUiDriver {
 		}
 
 		boolean visible() {
-			return rows != null || widget.visible;
+			return rows != null || VersionedControl.isVisible(widget);
 		}
 
 		/** Selected state of a real checkbox or checkbox-like row, or null when there is none. */

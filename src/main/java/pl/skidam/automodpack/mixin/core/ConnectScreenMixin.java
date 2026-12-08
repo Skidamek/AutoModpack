@@ -71,10 +71,10 @@ public abstract class ConnectScreenMixin {
 	/*? if >= 1.20.5 {*/
 		original.call(parent, client, address, info, quickPlay, transferState);
 	/*?} else if >1.19.3 {*/
-		/*original.call(parent, client, address, info, quickPlay);*/
-	/*?} else {*/
-		/*original.call(parent, client, address, info);*/
-	/*?}*/
+		/*original.call(parent, client, address, info, quickPlay);
+	*//*?} else {*/
+		/*original.call(parent, client, address, info);
+	*//*?}*/
 	}
 
 	@WrapMethod(method = "tick")

@@ -21,6 +21,9 @@ import net.minecraft.client.gui.navigation.FocusNavigationEvent;
 /*? if >= 1.21.9 {*/
 import net.minecraft.client.input.MouseButtonEvent;
 /*?}*/
+/*? if >=26.4 {*/
+import net.minecraft.client.gui.narration.NarrationTrigger;
+/*?}*/
 /*? if >=26.1 {*/
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 /*?} elif >=1.20 {*/
@@ -296,14 +299,21 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 	public abstract static class Row<E extends Row<E>> extends ContainerObjectSelectionList.Entry<E> {
 		/** Bound by addEntry; javac cannot resolve the row/list type cycle through an enclosing instance. */
 		UniformList<?> owner;
-		/*? if >=26.1 {*/
+		/*? if >=26.4 {*/
 		@Override
+		public void extractContent(GuiGraphicsExtractor guiGraphics, boolean hovered) {
+			VersionedMatrices matrices = new VersionedMatrices(guiGraphics);
+			this.drawEntryChrome(matrices, this.getX(), this.getY(), this.getWidth(), hovered);
+			this.versionedRender(matrices, this.getX(), this.getY(), this.getWidth(), guiGraphics.mouseX(), guiGraphics.mouseY(), hovered, guiGraphics.partialTicks());
+		}
+		/*?} elif >=26.1 {*/
+		/*@Override
 		public void extractContent(GuiGraphicsExtractor guiGraphics, int mouseX, int mouseY, boolean hovered, float tickDelta) {
 			VersionedMatrices matrices = new VersionedMatrices(guiGraphics);
 			this.drawEntryChrome(matrices, this.getX(), this.getY(), this.getWidth(), hovered);
 			this.versionedRender(matrices, this.getX(), this.getY(), this.getWidth(), mouseX, mouseY, hovered, tickDelta);
 		}
-		/*?} elif >= 1.21.9 {*/
+		*//*?} elif >= 1.21.9 {*/
 		/*@Override
 		public void renderContent(GuiGraphics guiGraphics, int mouseX, int mouseY, boolean hovered, float tickDelta) {
 			VersionedMatrices matrices = new VersionedMatrices(guiGraphics);
@@ -366,10 +376,17 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 		}
 
 		private final NarratableEntry rowNarratable = new NarratableEntry() {
+			/*? if >=26.4 {*/
 			@Override
+			public NarratableEntry.NarrationPriority narrationPriority(NarrationTrigger narrationTrigger) {
+				return NarratableEntry.NarrationPriority.NONE;
+			}
+			/*?} else {*/
+			/*@Override
 			public NarratableEntry.NarrationPriority narrationPriority() {
 				return NarratableEntry.NarrationPriority.NONE;
 			}
+			*//*?}*/
 
 			@Override
 			public void updateNarration(NarrationElementOutput output) {

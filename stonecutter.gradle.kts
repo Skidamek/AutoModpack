@@ -23,7 +23,7 @@ wiki {
 	}
 }
 
-stonecutter active "26.3-fabric" // [SC] DO NOT EDIT
+stonecutter active "26.4-fabric" // [SC] DO NOT EDIT
 
 fun structuredString(vararg path: String): String =
 	stonecutter.properties
@@ -95,6 +95,15 @@ stonecutter.parameters {
 		// KeyEvent renamed its record component in 26.3 (GLFW scancode -> SDL keycode)
 		string(current.parsed >= "26.3") {
 			replace(".scancode()", ".keycode()")
+		}
+
+		// 26.4 moved gui pipelines from RenderPipelines into GuiPipeline
+		string(current.parsed >= "26.4") {
+			replace("import net.minecraft.client.renderer.RenderPipelines;", "import net.minecraft.client.gui.GuiPipeline;")
+			replace("RenderPipelines.GUI_TEXTURED", "GuiPipeline.TEXTURED")
+			// 26.4 command trees reject raw Brigadier argument types; vanilla's wrappers keep the same factory names
+			replace("import com.mojang.brigadier.arguments.StringArgumentType;", "import net.minecraft.commands.arguments.StringArgument;")
+			replace("StringArgumentType.", "StringArgument.")
 		}
 	}
 }

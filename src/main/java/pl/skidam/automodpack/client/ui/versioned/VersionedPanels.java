@@ -5,7 +5,7 @@ package pl.skidam.automodpack.client.ui.versioned;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiComponent;
 *//*?} elif >=1.21.6 {*/
-import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.gui.GuiPipeline;
 /*?} else {*/
 /*import net.minecraft.client.renderer.RenderType;
 *//*?}*/
@@ -96,7 +96,7 @@ public final class VersionedPanels {
 	}
 	*//*?} else {*/
 	private static void blitPatch(Identifier texture, VersionedMatrices matrices, int x, int y, int destWidth, int destHeight, int u, int v, int srcWidth, int srcHeight, int textureWidth, int textureHeight) {
-		matrices.getContext().blit(RenderPipelines.GUI_TEXTURED, texture, x, y, (float) u, (float) v, destWidth, destHeight, srcWidth, srcHeight, textureWidth, textureHeight);
+		matrices.getContext().blit(GuiPipeline.TEXTURED, texture, x, y, (float) u, (float) v, destWidth, destHeight, srcWidth, srcHeight, textureWidth, textureHeight);
 	}
 	/*?}*/
 }

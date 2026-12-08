@@ -14,6 +14,7 @@ import net.minecraft.resources.Identifier;
 
 import pl.skidam.automodpack.client.audio.AudioManager;
 import pl.skidam.automodpack.client.ui.TextColors;
+import pl.skidam.automodpack.client.ui.versioned.VersionedControl;
 import pl.skidam.automodpack.client.ui.versioned.VersionedIconButton;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
@@ -219,11 +220,11 @@ public class DownloadScreen extends VersionedScreen {
 						matrices, this.font, failed, this.width / 2, this.height / 2 + 36, TextColors.GRAY);
 			}
 			cancelButton.active = true;
-			cancelButton.visible = !complete;
+			VersionedControl.setVisible(cancelButton, !complete);
 		} else {
 			drawWorkStatus(matrices);
 			cancelButton.active = download == null || !download.isCancelled();
-			cancelButton.visible = cancellablePhase();
+			VersionedControl.setVisible(cancelButton, cancellablePhase());
 		}
 
 		checkAndStartMusic();
@@ -330,12 +331,12 @@ public class DownloadScreen extends VersionedScreen {
 
 	@Override
 	public boolean shouldCloseOnEsc() {
-		return cancelButton != null && cancelButton.active && cancelButton.visible;
+		return cancelButton != null && cancelButton.active && VersionedControl.isVisible(cancelButton);
 	}
 
 	@Override
 	public void onClose() {
-		if (cancelButton != null && cancelButton.active && cancelButton.visible) {
+		if (cancelButton != null && cancelButton.active && VersionedControl.isVisible(cancelButton)) {
 			cancelButton.active = false;
 			cancelDownload();
 			AudioManager.stopMusic();

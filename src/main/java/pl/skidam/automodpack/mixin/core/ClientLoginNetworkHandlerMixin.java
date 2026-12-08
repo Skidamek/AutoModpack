@@ -21,7 +21,11 @@ import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ClientHandshakePacketListenerImpl;
 import net.minecraft.network.protocol.login.ClientboundCustomQueryPacket;
-import net.minecraft.network.protocol.login.ClientboundLoginCompressionPacket;
+/*? if >=26.4 {*/
+import net.minecraft.network.protocol.login.ClientboundSetupCompressionPacket;
+/*?} else {*/
+/*import net.minecraft.network.protocol.login.ClientboundLoginCompressionPacket;
+*//*?}*/
 /*? if >=1.21.4 {*/
 import net.minecraft.network.protocol.login.ClientboundLoginFinishedPacket;
 /*?} else {*/
@@ -56,11 +60,19 @@ public class ClientLoginNetworkHandlerMixin implements IntentionalDisconnectCont
 		if (this.autoModpack$addon == null || !this.autoModpack$addon.handlePacket(packet)) original.call(packet);
 	}
 
+	/*? if >=26.4 {*/
 	@WrapMethod(method = "handleCompression")
+	private void autoModpack$selfCheckOnCompression(ClientboundSetupCompressionPacket packet, Operation<Void> original) {
+		autoModpack$selfCheck();
+		original.call(packet);
+	}
+	/*?} else {*/
+	/*@WrapMethod(method = "handleCompression")
 	private void autoModpack$selfCheckOnCompression(ClientboundLoginCompressionPacket packet, Operation<Void> original) {
 		autoModpack$selfCheck();
 		original.call(packet);
 	}
+	*//*?}*/
 
 	/*? if >=1.21.4 {*/
 	@WrapMethod(method = "handleLoginFinished")

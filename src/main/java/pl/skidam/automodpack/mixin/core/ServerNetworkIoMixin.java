@@ -1,5 +1,7 @@
 package pl.skidam.automodpack.mixin.core;
 
+import java.security.KeyPair;
+
 import org.spongepowered.asm.mixin.Mixin;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
@@ -26,9 +28,12 @@ public abstract class ServerNetworkIoMixin {
 			channel.pipeline().addFirst(AutoModpack.ID + "-magic-gate", new AmmhGateHandler(hostServer, true));
 		}
 		if (Common.server != null && ServerHolepunchBridge.isRegistered()) {
-			NettyLoginClaimHandler.install(
-					channel.pipeline(), Common.server.getKeyPair(), ServerHolepunchBridge.markerConstant(),
-					Common.server.usesAuthentication());
+			/*? if >=26.4 {*/
+			KeyPair loginKey = ServerHolepunchBridge.loginKeyPair();
+			/*?} else {*/
+			/*KeyPair loginKey = Common.server.getKeyPair();
+			*//*?}*/
+			NettyLoginClaimHandler.install(channel.pipeline(), loginKey, ServerHolepunchBridge.markerConstant(), Common.server.usesAuthentication());
 		}
 	}
 }
