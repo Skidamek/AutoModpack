@@ -20,7 +20,7 @@ Before you open a pull request, run these commands:
 Gradle is the formatting authority:
 
 - `./gradlew formatApply` formats Java, Gradle Kotlin, and text files.
-- `./gradlew formatCheck` checks formatting without modifying files.
+- `./gradlew formatCheck` checks formatting and the Checkstyle rules without modifying files. Checkstyle catches what the formatter cannot fix: star imports, multi-line bodies without braces, empty catch blocks without a comment, case conversion without a locale, and nested ternaries.
 
 The style uses tabs at four columns, a 120-column limit for Java, and a 160-column limit for Kotlin. Stonecutter templates get tab and whitespace normalization only so version directives stay intact. Generated files under `versions/` are never formatted.
 

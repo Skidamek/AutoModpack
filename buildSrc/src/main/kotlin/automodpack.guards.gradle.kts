@@ -1,5 +1,29 @@
 // Repo-wide source guards. formatCheck runs checkGuards; formatApply runs fixFullyQualifiedNames before spotlessApply.
 
+plugins {
+	checkstyle
+}
+
+checkstyle {
+	toolVersion = providers.gradleProperty("versionCheckstyle").get()
+}
+
+tasks.register<Checkstyle>("checkJavaStyle") {
+	group = "verification"
+	description = "Runs the Checkstyle rules from JavaStyle.kt over every Java source."
+	config = resources.text.fromString(CHECKSTYLE_RULES)
+	checkstyleClasspath = configurations["checkstyle"]
+	classpath = files()
+	source("src/main/java", "core/src", "loader")
+	include("**/*.java")
+	exclude("**/build/**")
+	maxWarnings = 0
+	reports {
+		xml.required = false
+		html.required = false
+	}
+}
+
 // Fully qualified names (e.g. `pl.skidam.automodpack_core.config.ConfigTools` or `java.util.ArrayList` used inline) bypass the import order and rot silently when packages move, so they are banned: use a proper import instead. Spotless has no built-in "FQN to import" step, so formatApply rewrites the roots that are identical on every Minecraft target (own code plus stdlib) and formatCheck fails on anything left. Loader and Minecraft packages (net.*, com.mojang, ...) and stonecutter template files (`/*?` markers) are intentionally out of scope for the rewrite: an unconditional import can break another target, so those need a human and a stonecutter-guarded import. The masking lexer and rewrite rules live in FqnImports.kt so they stay unit-testable.
 tasks.register("fixFullyQualifiedNames") {
 	group = "formatting"
@@ -144,5 +168,5 @@ tasks.register("checkNoFullyQualifiedNames") {
 tasks.register("checkGuards") {
 	group = "verification"
 	description = "Runs every repo-wide source guard."
-	dependsOn("checkNoFullyQualifiedNames", "checkNoBareGson", "checkNoDirectClientStoreInUi", "checkNoEmDashes", "checkJUnitOnlyInCore")
+	dependsOn("checkNoFullyQualifiedNames", "checkNoBareGson", "checkNoDirectClientStoreInUi", "checkNoEmDashes", "checkJUnitOnlyInCore", "checkJavaStyle")
 }

@@ -60,3 +60,34 @@ val ECLIPSE_JAVA_STYLE: String =
 		.lines()
 		.filter { it.isNotBlank() }
 		.joinToString("\n") { "org.eclipse.jdt.core.formatter.$it" }
+
+// Checkstyle rules for what the formatter cannot enforce. Each rule caught real code before it landed here; add one only
+// after a measured leak.
+val CHECKSTYLE_RULES: String =
+	"""
+	<?xml version="1.0"?>
+	<!DOCTYPE module PUBLIC "-//Checkstyle//DTD Checkstyle Configuration 1.3//EN" "https://checkstyle.org/dtds/configuration_1_3.dtd">
+	<module name="Checker">
+		<property name="charset" value="UTF-8"/>
+		<module name="TreeWalker">
+			<module name="AvoidStarImport">
+				<property name="allowStaticMemberImports" value="true"/>
+			</module>
+			<!-- A body without braces must sit on the same line as its if, else, for, or while. -->
+			<module name="NeedBraces">
+				<property name="allowSingleLineStatement" value="true"/>
+				<property name="tokens" value="LITERAL_IF,LITERAL_ELSE,LITERAL_FOR,LITERAL_WHILE,LITERAL_DO"/>
+			</module>
+			<!-- An empty catch needs a comment that says why swallowing is safe. -->
+			<module name="EmptyCatchBlock"/>
+			<module name="MatchXpath">
+				<property name="query" value="//METHOD_CALL[./DOT/IDENT[@text='toLowerCase' or @text='toUpperCase']]/ELIST[count(./*) = 0]"/>
+				<message key="matchxpath.match" value="toLowerCase and toUpperCase must name a locale: use Locale.ROOT"/>
+			</module>
+			<module name="MatchXpath">
+				<property name="query" value="//QUESTION[.//QUESTION]"/>
+				<message key="matchxpath.match" value="Nested ternary: use if/else, a switch, or a small helper"/>
+			</module>
+		</module>
+	</module>
+	""".trimIndent()
