@@ -3,12 +3,9 @@ package pl.skidam.automodpack_core.update;
 import java.io.IOException;
 import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.FileSystemException;
-import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.SimpleFileVisitor;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -97,6 +94,22 @@ final class ActiveProjection {
 		}
 	}
 
+	/** One hard-link attempt; a store on another volume or a filesystem without links answers false. */
+	@FunctionalInterface
+	interface Linker {
+		boolean link(Path link, Path source) throws IOException;
+	}
+
+	private static final Linker HARD_LINK = (link, source) -> {
+		try {
+			Files.createLink(link, source);
+			return true;
+		} catch (UnsupportedOperationException | FileSystemException refused) {
+			if (refused instanceof IOException io && StorageConditions.isLockFailure(io)) throw io;
+			return false;
+		}
+	};
+
 	/**
 	 * Test seam: whether deleting a projection file restores the seal on the CAS inode it shares. Only NTFS shares the
 	 * DOS read-only flag through a name, so a unit test forces this on POSIX to prove the per-file reseal.
@@ -133,43 +146,33 @@ final class ActiveProjection {
 		Set<Path> expectedDirectories = targetDirectories(active, expected.values());
 		boolean[] matched = {true};
 		int[] count = {0};
-		Files.walkFileTree(active, new SimpleFileVisitor<>() {
+		FileCache.walkTree(active, new FileCache.TreeVisitor() {
 			@Override
-			public FileVisitResult preVisitDirectory(Path directory, BasicFileAttributes attributes) {
-				if (directory.equals(active)) return FileVisitResult.CONTINUE;
-				if (FileTrees.isRedirectingLink(directory) || !expectedDirectories.contains(directory)) {
-					matched[0] = false;
-					return FileVisitResult.TERMINATE;
-				}
-				return FileVisitResult.CONTINUE;
+			public void directory(Path directory) {
+				if (!matched[0]) return;
+				if (!expectedDirectories.contains(directory)) matched[0] = false;
 			}
 
 			@Override
-			public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
-				if (!matched[0]) return FileVisitResult.TERMINATE;
-				if (!attributes.isRegularFile() || attributes.isSymbolicLink()) {
+			public void regularFile(Path file, FileCache.StatSnapshot snapshot) {
+				if (!matched[0]) return;
+				if (snapshot == null || !snapshot.isTrackedRegularFile() || snapshot.isRedirectingLink()) {
 					matched[0] = false;
-					return FileVisitResult.TERMINATE;
-				}
-				FileCache.StatSnapshot snapshot = FileCache.statSnapshot(file);
-				if (!snapshot.isTrackedRegularFile() || snapshot.isRedirectingLink()) {
-					matched[0] = false;
-					return FileVisitResult.TERMINATE;
+					return;
 				}
 				String relative = LogicalPath.normalize(active.relativize(file).toString());
 				Row row = expected.get(relative);
 				if (row == null || snapshot.size() != row.size() || !FileIntegrity
 						.matchesObject(file, snapshot, storage.objectFile(row.sha1()), row.size(), row.sha1(), cache)) {
 					matched[0] = false;
-					return FileVisitResult.TERMINATE;
+					return;
 				}
 				count[0]++;
-				return FileVisitResult.CONTINUE;
 			}
 
 			@Override
-			public FileVisitResult visitFileFailed(Path file, IOException failure) throws IOException {
-				throw failure;
+			public void other(Path path, FileCache.StatSnapshot snapshot) {
+				matched[0] = false;
 			}
 		});
 		return matched[0] && count[0] == expected.size();
@@ -180,8 +183,13 @@ final class ActiveProjection {
 	 * reported and the remaining paths still run; an install at or beneath a held path is reported without attempting it.
 	 */
 	Result converge(List<Row> target, Hooks hooks) throws IOException {
+		return converge(target, hooks, HARD_LINK);
+	}
+
+	Result converge(List<Row> target, Hooks hooks, Linker linker) throws IOException {
 		Objects.requireNonNull(target, "target");
 		Objects.requireNonNull(hooks, "hooks");
+		Objects.requireNonNull(linker, "linker");
 		Path active = storage.activeDirectory();
 		Map<String, Row> expected = rowsByPath(target);
 		List<Row> rows = List.copyOf(expected.values());
@@ -289,7 +297,8 @@ final class ActiveProjection {
 					runnable.add(install);
 				}
 			}
-			changed |= installAll(runnable, hooks, objectFingerprints, held, heldPaths, touchedDirectories, client);
+			changed |= installAll(
+					runnable, hooks, linker, objectFingerprints, held, heldPaths, touchedDirectories, client);
 		}
 		for (Path directory : touchedDirectories) {
 			if (Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) FileTrees.forceDirectory(directory);
@@ -452,6 +461,7 @@ final class ActiveProjection {
 	private boolean installAll(
 			List<Install> installs,
 			Hooks hooks,
+			Linker linker,
 			Map<String, FileCache.FileFingerprint> objectFingerprints,
 			List<Held> held,
 			Map<Path, IOException> heldPaths,
@@ -462,10 +472,10 @@ final class ActiveProjection {
 		if (parallelInstalls(installs.size(), hooks)) {
 			outcomes = BoundedFanOut.map(
 					"AutoModpackProjection", Math.min(INSTALL_WORKERS, Runtime.getRuntime().availableProcessors()),
-					installs, install -> installOne(install, hooks, objectFingerprints));
+					installs, install -> installOne(install, hooks, linker, objectFingerprints));
 		} else {
 			outcomes = new ArrayList<>(installs.size());
-			for (Install install : installs) outcomes.add(installOne(install, hooks, objectFingerprints));
+			for (Install install : installs) outcomes.add(installOne(install, hooks, linker, objectFingerprints));
 		}
 		Map<Path, String> hashes = new LinkedHashMap<>(outcomes.size());
 		Map<Path, FileCache.FileFingerprint> fingerprints = new HashMap<>();
@@ -491,6 +501,7 @@ final class ActiveProjection {
 	private InstallOutcome installOne(
 			Install install,
 			Hooks hooks,
+			Linker linker,
 			Map<String, FileCache.FileFingerprint> objectFingerprints) throws IOException {
 		Row row = install.row();
 		Path destination = install.destination();
@@ -498,12 +509,10 @@ final class ActiveProjection {
 			hooks.beforeWrite(destination);
 			Path object = storage.objectFile(row.sha1());
 			FileCache.FileFingerprint fingerprint;
-			try {
-				Files.createLink(destination, object);
+			if (linker.link(destination, object)) {
 				ImmutableFiles.protect(destination);
 				fingerprint = objectFingerprints.get(row.sha1());
-			} catch (UnsupportedOperationException | FileSystemException refused) {
-				if (refused instanceof IOException io && StorageConditions.isLockFailure(io, row.size())) throw io;
+			} else {
 				VerifiedFileTransfer.Publication publication = VerifiedFileTransfer.publish(
 						VerifiedFileTransfer.Request
 								.of(

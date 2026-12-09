@@ -7,14 +7,19 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+
+import jdk.jfr.Recording;
+import jdk.jfr.consumer.RecordingFile;
 
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.ImmutableFiles;
@@ -378,6 +383,93 @@ class ActiveProjectionTest {
 			assertTrue(result.converged());
 			assertTrue(result.changed());
 			assertEquals(Map.of("config/desktop.ini", "v2"), ProjectionTestFixtures.tree(storage));
+		}
+	}
+
+	@Test
+	void windowsOneModUpdateTouchesOnlyChangedFileWithZeroRehashAndZeroResealForce() throws Exception {
+		ClientStorage storage = storage("windows-one-mod-seam");
+		Map<String, String> before = Map
+				.of("mods/keep-a.jar", "keep-a", "mods/keep-b.jar", "keep-b", "mods/change.jar", "v1");
+		Map<String, String> after = Map
+				.of("mods/keep-a.jar", "keep-a", "mods/keep-b.jar", "keep-b", "mods/change.jar", "v2");
+		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
+			ProjectionTestFixtures.converge(storage, cache, before);
+			Map<String, String> beforeInodes = inodes(storage, List.of("mods/keep-a.jar", "mods/keep-b.jar"));
+			String oldChangedHash = HashUtils.sha1("v1".getBytes(StandardCharsets.UTF_8));
+			Path oldChangedObject = storage.objectFile(oldChangedHash);
+			List<ActiveProjection.Row> afterRows = ProjectionTestFixtures.rows(storage, after);
+			// Simulate NTFS clearing DOS read-only on the shared CAS inode during delete of the removed link.
+			ImmutableFiles.unprotect(oldChangedObject);
+			boolean previousPolicy = ActiveProjection.resealSharedObjectsOnDelete;
+			ActiveProjection.resealSharedObjectsOnDelete = true;
+			Path recording = temporaryDirectory.resolve("active-reseal.jfr");
+			try (Recording events = new Recording()) {
+				events.enable("jdk.FileForce").withThreshold(Duration.ZERO);
+				FileCache.resetComputedHashCount();
+				events.start();
+				ActiveProjection.Result result = new ActiveProjection(storage, cache, null)
+						.converge(afterRows, ActiveProjection.Hooks.NONE);
+				events.stop();
+				events.dump(recording);
+				assertTrue(result.converged());
+				assertTrue(result.changed());
+				assertEquals(
+						0, FileCache.computedHashCount(),
+						"a warm one-mod update must not rehash unchanged or deleted files");
+			} finally {
+				ActiveProjection.resealSharedObjectsOnDelete = previousPolicy;
+			}
+			assertEquals(
+					beforeInodes, inodes(storage, List.of("mods/keep-a.jar", "mods/keep-b.jar")),
+					"unchanged files keep their exact inodes");
+			assertTrue(
+					ImmutableFiles.isProtected(oldChangedObject),
+					"only the deleted file's shared CAS object is resealed");
+			long resealForces = RecordingFile.readAllEvents(recording)
+					.stream()
+					.filter(event -> event.getEventType().getName().equals("jdk.FileForce"))
+					.map(event -> event.getString("path"))
+					.filter(Objects::nonNull)
+					.map(path -> Path.of(path).toAbsolutePath().normalize())
+					.filter(oldChangedObject.toAbsolutePath().normalize()::equals)
+					.count();
+			assertEquals(0, resealForces, "resealing a shared CAS object must not force content to disk");
+		}
+	}
+
+	@Test
+	void copyFallbackLeavesUnchangedFilesUntouched() throws Exception {
+		ClientStorage storage = storage("copy-fallback-delta");
+		Map<String, String> before = Map
+				.of("mods/keep-a.jar", "keep-a", "mods/keep-b.jar", "keep-b", "mods/change.jar", "v1");
+		Map<String, String> after = Map
+				.of("mods/keep-a.jar", "keep-a", "mods/keep-b.jar", "keep-b", "mods/change.jar", "v2");
+		ActiveProjection.Linker noLinks = (link, source) -> false;
+		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
+			assertTrue(
+					new ActiveProjection(storage, cache, null)
+							.converge(
+									ProjectionTestFixtures.rows(storage, before), ActiveProjection.Hooks.NONE, noLinks)
+							.converged());
+			Map<String, String> beforeInodes = inodes(storage, List.of("mods/keep-a.jar", "mods/keep-b.jar"));
+			List<Path> written = new ArrayList<>();
+			ActiveProjection.Result result = new ActiveProjection(storage, cache, null)
+					.converge(ProjectionTestFixtures.rows(storage, after), new ActiveProjection.Hooks() {
+						@Override
+						public void beforeWrite(Path target) {
+							written.add(target);
+						}
+					}, noLinks);
+			assertTrue(result.converged());
+			assertTrue(result.changed());
+			assertEquals(after, ProjectionTestFixtures.tree(storage));
+			assertEquals(
+					beforeInodes, inodes(storage, List.of("mods/keep-a.jar", "mods/keep-b.jar")),
+					"copy fallback must not recopy unchanged files");
+			assertEquals(
+					List.of(storage.activePath("mods/change.jar"), storage.activePath("mods/change.jar")), written,
+					"only the single changed path is removed and copied");
 		}
 	}
 
