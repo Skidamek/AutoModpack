@@ -46,7 +46,7 @@
   "automodpack.validation.identity.paste": "Hole den vollständigen Fingerabdruck beim Serverbetreiber. Füge ihn in das Feld ein. Wenn der Fingerabdruck stimmt, sitzt kein anderer Computer zwischen dieser Verbindung.",
   "automodpack.validation.identity.notPack": "Dieser Bildschirm prüft nicht das Modpack. Ein passender Fingerabdruck heißt nicht, dass das Modpack sicher ist.",
   "automodpack.validation.identity.methodHint": "Das ist eine Methode, mit der AutoModpack ein Zertifikat prüft. Drücke den Knopf ?, um mehr zu erfahren.",
-  "automodpack.patchNotes.latest": "Aktuelle Patchnotizen vom Server",
+  "automodpack.patchNotes.latest": "Aktuelle Patchnotizen vom Server:",
   "automodpack.patchNotes.none": "Keine Patchnotizen veröffentlicht.",
   "automodpack.summary.noRestart": "Kein Neustart nötig",
   "automodpack.summary.restartRequired": "Wirkt erst nach einem Neustart",

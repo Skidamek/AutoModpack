@@ -50,7 +50,7 @@
   "automodpack.validation.identity.paste": "Zdōb pełny ôdcisk cyfrowy ôd operatora serwera i wkludź go w pole. Jak ôdcisk pasuje, żaden inny kōmputer niy siedzi postrzodku tygo połōnczyniŏ.",
   "automodpack.validation.identity.notPack": "Tyn ekran niy sprowdzŏ modpaku. Pasujący ôdcisk cyfrowy niy znaczy, iże modpak je bezpieczny.",
   "automodpack.validation.identity.methodHint": "To je jedna z metod, kerych AutoModpack używŏ do sprowdzyniŏ certyfikatu. Naciś knefel ?, coby sie dowiedzieć wiyncyj.",
-  "automodpack.patchNotes.latest": "Nojnowsze notatki ô zmianach ôd serwera",
+  "automodpack.patchNotes.latest": "Nojnowsze notatki ô zmianach ôd serwera:",
   "automodpack.patchNotes.none": "Niy ma wydanych notatek ô zmianach.",
   "automodpack.summary.noRestart": "Resztart niy je potrzebny",
   "automodpack.summary.restartRequired": "Zadziałŏ po resztarcie",

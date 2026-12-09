@@ -46,7 +46,7 @@
   "automodpack.validation.identity.paste": "Pegue a digital completa com o operador do servidor e cole no campo. Se a digital bater, nenhum outro computador está no meio desta conexão.",
   "automodpack.validation.identity.notPack": "Esta tela não examina o modpack. Uma digital que bate não significa que o modpack é seguro.",
   "automodpack.validation.identity.methodHint": "Este é um dos métodos que o AutoModpack usa para verificar um certificado. Aperte o botão ? para saber mais.",
-  "automodpack.patchNotes.latest": "Notas da versão mais recentes do servidor",
+  "automodpack.patchNotes.latest": "Notas da versão mais recentes do servidor:",
   "automodpack.patchNotes.none": "Nenhuma nota da versão publicada.",
   "automodpack.summary.noRestart": "Não precisa reiniciar",
   "automodpack.summary.restartRequired": "Só vale depois de reiniciar",

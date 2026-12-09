@@ -388,7 +388,7 @@ public final class Prompts {
 			String notes = changelogs.latestPatchNotes();
 			if (!notes.isBlank()) {
 				body.add(Paragraph.block(Text.of("automodpack.patchNotes.latest"), Tone.WARNING));
-				body.add(Paragraph.line(new Prompt.Literal(notes), Tone.NORMAL));
+				body.add(Paragraph.line(new Prompt.Markdown(notes), Tone.NORMAL));
 			}
 			hasChangelogs = added > 0 || modified > 0 || removed > 0 || !notes.isBlank();
 			if (preserved > 0) {

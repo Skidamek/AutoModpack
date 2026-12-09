@@ -50,7 +50,7 @@
   "automodpack.validation.identity.paste": "Возьмите полный отпечаток у оператора сервера и вставьте его в поле. Если отпечаток совпадает, никакого другого компьютера нет посередине этого соединения.",
   "automodpack.validation.identity.notPack": "Этот экран не проверяет модпак. Совпавший отпечаток не значит, что модпак безопасен.",
   "automodpack.validation.identity.methodHint": "Это один из способов, которым AutoModpack проверяет сертификат. Нажмите кнопку «?», чтобы узнать больше.",
-  "automodpack.patchNotes.latest": "Последнее описание обновления с сервера",
+  "automodpack.patchNotes.latest": "Последнее описание обновления с сервера:",
   "automodpack.patchNotes.none": "Описание обновления не опубликовано.",
   "automodpack.summary.noRestart": "Перезапуск не нужен",
   "automodpack.summary.restartRequired": "Вступит в силу после перезапуска",

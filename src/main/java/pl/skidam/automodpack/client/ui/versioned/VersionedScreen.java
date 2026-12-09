@@ -422,6 +422,8 @@ public class VersionedScreen extends Screen {
 	/** Vanilla header title line, and the footer button line 28px above the bottom edge. */
 	private static final int DIALOG_TOP = 12;
 	private static final int DIALOG_BOTTOM = 8;
+	/** The space between our own body lines and the server notes box under them. */
+	private static final int NOTES_GAP = 6;
 
 	protected final int dialogWidth() {
 		return Math.max(1, Math.min(DIALOG_WIDTH, this.width - 40));
@@ -483,6 +485,31 @@ public class VersionedScreen extends Screen {
 	}
 
 	/** The dialog body: centered lines in the dialog column, scrolling only when the window is shorter than the text. */
+	/**
+	 * Lays out and adds a dialog body whose last part is server-written notes in their own centered scroll box. Our
+	 * lines take the height they need first, so the notes can never push them out of view; the notes get the rest,
+	 * but never less than 40% of the body room, so long notes still read without scrolling past our lines.
+	 */
+	protected final Dialog addDialogWithNotes(int titleHeight, int width, List<? extends Component> body,
+			List<? extends Component> notes, int stackHeight, ActionRow... rows) {
+		int bodyHeight = body.size() * LINE_HEIGHT;
+		if (notes.isEmpty()) {
+			Dialog dialog = layoutDialog(titleHeight, bodyHeight, stackHeight, rows);
+			addScrollBodyAt(width, dialog.bodyTop(), dialog.bodyBottom(), body, true);
+			return dialog;
+		}
+		int notesHeight = notes.size() * LINE_HEIGHT;
+		Dialog dialog = layoutDialog(titleHeight, bodyHeight + NOTES_GAP + notesHeight, stackHeight, rows);
+		int room = Math.max(0, dialog.bodyBottom() - dialog.bodyTop() - NOTES_GAP);
+		int notesRoom = Math.max(LINE_HEIGHT, Math.min(notesHeight, Math.max(room - bodyHeight, room * 2 / 5)));
+		// Our box ends at its last line, so the notes start exactly one gap under it and take the rest.
+		int bodyWindow = Math.min(bodyHeight, Math.max(0, room - notesRoom) / LINE_HEIGHT * LINE_HEIGHT);
+		int notesTop = dialog.bodyTop() + bodyWindow + NOTES_GAP;
+		addScrollBodyAt(width, dialog.bodyTop(), dialog.bodyTop() + bodyWindow, body, true);
+		addScrollBodyAt(width, notesTop, Math.min(dialog.bodyBottom(), notesTop + notesHeight), notes, true);
+		return dialog;
+	}
+
 	protected final TextScrollWidget addDialogBody(Dialog dialog, List<? extends Component> lines) {
 		return addScrollBodyAt(dialogWidth(), dialog.bodyTop(), dialog.bodyBottom(), lines, true);
 	}
@@ -647,10 +674,6 @@ public class VersionedScreen extends Screen {
 	/** A page body: left-aligned lines across the page width, scrolling only when they overflow the window. */
 	protected final TextScrollWidget addPageBody(int topY, int bottomY, List<? extends Component> lines) {
 		return addScrollBodyAt(pageWidth(), topY, bottomY, lines, false);
-	}
-
-	protected final TextScrollWidget addScrollBody(int contentWidth, int topY, int bottomY, List<? extends Component> lines, boolean center) {
-		return addScrollBodyAt(panelWidth(contentWidth), topY, bottomY, lines, center);
 	}
 
 	private TextScrollWidget addScrollBodyAt(int width, int topY, int bottomY, List<? extends Component> lines, boolean center) {

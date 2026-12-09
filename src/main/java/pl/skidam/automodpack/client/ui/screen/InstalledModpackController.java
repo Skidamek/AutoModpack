@@ -432,7 +432,7 @@ final class InstalledModpackController {
 						parent, VersionedText.text("automodpack.files.title", pack.name()),
 						VersionedText.text("automodpack.files.description"),
 						ChangeSet.catalogue(pack.record().manifest()),
-						PackWorkspace.groupNames(pack.record().manifest()), null, List.of(), 0, ""));
+						PackWorkspace.groupNames(pack.record().manifest()), null, "", 0, ""));
 	}
 
 	WaitingMusicPlayer waitingMusicPlayer() {

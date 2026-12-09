@@ -5,6 +5,11 @@ import pl.skidam.automodpack_core.env.Environment;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.Style;
+import net.minecraft.resources.Identifier;
+/*? if >=1.21.9 {*/
+import net.minecraft.network.chat.FontDescription;
+/*?}*/
 /*? if <= 1.19.1 {*/
 /*import net.minecraft.network.chat.TextComponent;
 import net.minecraft.network.chat.TranslatableComponent;
@@ -32,6 +37,18 @@ public class VersionedText {
 		return Component.literal(string);
 	}
 	/*?}*/
+
+	/** The style drawn in vanilla's Unifont-based uniform font, which every supported version ships. */
+	@SuppressWarnings("removal")
+	public static Style withUniformFont(Style style) {
+		/*? if >=1.21.9 {*/
+		return style.withFont(new FontDescription.Resource(Identifier.tryBuild("minecraft", "uniform")));
+		/*?} else if >=1.19.2 {*/
+		/*return style.withFont(Identifier.tryBuild("minecraft", "uniform"));
+		*//*?} else {*/
+		/*return style.withFont(new Identifier("minecraft", "uniform"));
+		*//*?}*/
+	}
 
 	/** Our own lang keys ({@code automodpack.*}) resolve through {@link L10n} from our jar, never through the game's
 	 * language manager: without FAPI's resource loader nothing merges mod lang files into it, and a server-pushed

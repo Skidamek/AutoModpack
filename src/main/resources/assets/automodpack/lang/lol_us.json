@@ -46,7 +46,7 @@
   "automodpack.validation.identity.paste": "get da full fingerprint frum da servr hooman. paste it in da field. if da fingerprint matchez, no othr computr sitz in da middl of dis connection.",
   "automodpack.validation.identity.notPack": "dis screen dont look at da modpak. matchin fingerprint dont mean da modpak is safe 2 use.",
   "automodpack.validation.identity.methodHint": "dis is 1 way AutoModpack checkz a certificate. push da ? buttn 2 lern mor.",
-  "automodpack.patchNotes.latest": "newest patch notez frum da servr",
+  "automodpack.patchNotes.latest": "newest patch notez frum da servr:",
   "automodpack.patchNotes.none": "no patch notez. sad cat iz sad.",
   "automodpack.summary.noRestart": "no restart needed. lucky.",
   "automodpack.summary.restartRequired": "need restart 2 werk",

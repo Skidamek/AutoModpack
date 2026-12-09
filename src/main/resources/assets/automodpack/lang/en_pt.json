@@ -46,7 +46,7 @@
   "automodpack.validation.identity.paste": "Get the full fingerprint from the server's cap'n. Paste it in the field. If the fingerprint matches, no other ship sits in the middle of this connection.",
   "automodpack.validation.identity.notPack": "This screen don't examine the modpack. A matchin' fingerprint don't mean the modpack is safe to use.",
   "automodpack.validation.identity.methodHint": "This be one method AutoModpack uses to check a certificate. Press the ? button to learn more.",
-  "automodpack.patchNotes.latest": "Latest captain's notes from th' server",
+  "automodpack.patchNotes.latest": "Latest captain's notes from th' server:",
   "automodpack.patchNotes.none": "No captain's notes posted.",
   "automodpack.summary.noRestart": "No restart needed, matey",
   "automodpack.summary.restartRequired": "Needs a restart to take hold",

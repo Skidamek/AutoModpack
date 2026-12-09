@@ -51,6 +51,11 @@ public final class RowListWidget extends UniformList<RowListWidget.RowEntry> imp
 		}
 	}
 
+	/** The text width of a plain row (no checkbox, accent or badge), so callers can wrap lines that are never cut. */
+	public static int plainTextWidth(int rowWidth) {
+		return rowWidth - TEXT_MARGIN * 2 - 2;
+	}
+
 	public RowListWidget(Minecraft client, int width, int screenHeight, int contentWidth, int left, int top, int bottom,
 			int rowHeight, List<Row> rows, IntConsumer rowPicked) {
 		super(client, width, screenHeight, left, top, bottom, contentWidth, rowHeight);

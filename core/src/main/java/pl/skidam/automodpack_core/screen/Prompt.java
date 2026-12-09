@@ -95,8 +95,8 @@ public record Prompt(
 		FINGERPRINT, PHRASE
 	}
 
-	/** A line is plain translated text, a literal, or several lines joined without spacing. */
-	public sealed interface Line permits Text, Literal, Segments {}
+	/** A line is plain translated text, a literal, Markdown, or several lines joined without spacing. */
+	public sealed interface Line permits Text, Literal, Markdown, Segments {}
 
 	/** A language key with its format arguments; an argument may itself be a {@link Line} that resolves first. */
 	public record Text(String key, List<Object> args) implements Line {
@@ -115,6 +115,13 @@ public record Prompt(
 	public record Literal(String value) implements Line {
 		public Literal {
 			Objects.requireNonNull(value, "value");
+		}
+	}
+
+	/** Server-written Markdown, such as patch notes; the renderer styles it and wraps it into its own lines. */
+	public record Markdown(String source) implements Line {
+		public Markdown {
+			Objects.requireNonNull(source, "source");
 		}
 	}
 

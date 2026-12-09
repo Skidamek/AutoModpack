@@ -438,7 +438,7 @@ public final class PackConfirmScreen extends VersionedScreen {
 					new ChangeBrowserScreen(
 							this, VersionedText.text("automodpack.browser.previewTitle"),
 							VersionedText.text("automodpack.firstConnect.description"), welcome.catalogue(),
-							PackWorkspace.groupNames(target().manifest()), null, List.of(),
+							PackWorkspace.groupNames(target().manifest()), null, "",
 							PackConfirmCopy.selectedBytes(target()), ""));
 			return;
 		}
@@ -446,7 +446,7 @@ public final class PackConfirmScreen extends VersionedScreen {
 				new ChangeBrowserScreen(
 						this, VersionedText.text("automodpack.browser.previewTitle"),
 						VersionedText.text(UpdatePreviewScreen.reviewKey(laterPreview.mode())),
-						laterPreview.changeSet(), laterPreview.featureNames(), null, List.of(),
+						laterPreview.changeSet(), laterPreview.featureNames(), null, "",
 						laterPreview.uncachedAcquisitionBytes(), ""));
 	}
 

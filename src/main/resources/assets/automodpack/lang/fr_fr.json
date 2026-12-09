@@ -46,7 +46,7 @@
   "automodpack.validation.identity.paste": "Demandez l'empreinte complète à l'opérateur du serveur. Collez-la dans le champ. Si l'empreinte correspond, aucun autre ordinateur ne s'intercale dans cette connexion.",
   "automodpack.validation.identity.notPack": "Cet écran n'examine pas le modpack. Une empreinte qui correspond ne veut pas dire que le modpack est sûr.",
   "automodpack.validation.identity.methodHint": "C'est une des méthodes qu'AutoModpack utilise pour vérifier un certificat. Appuyez sur le bouton ? pour en savoir plus.",
-  "automodpack.patchNotes.latest": "Dernières notes de mise à jour du serveur",
+  "automodpack.patchNotes.latest": "Dernières notes de mise à jour du serveur :",
   "automodpack.patchNotes.none": "Aucune note de mise à jour publiée.",
   "automodpack.summary.noRestart": "Aucun redémarrage nécessaire",
   "automodpack.summary.restartRequired": "Prend effet après un redémarrage",

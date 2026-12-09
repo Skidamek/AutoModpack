@@ -10,6 +10,7 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.screen.Changelogs;
 import pl.skidam.automodpack_core.screen.HistoryViewRequest;
+import pl.skidam.automodpack_core.text.Markdown;
 
 /** Shows the applied file changes through the same browser as previews and installed catalogues. */
 public final class ChangelogScreen extends ChangeBrowserScreen {
@@ -48,8 +49,7 @@ public final class ChangelogScreen extends ChangeBrowserScreen {
 	}
 
 	private static String latestNote(Changelogs changelogs) {
-		String notes = changelogs.latestPatchNotes();
-		if (notes.isBlank()) return VersionedText.str("automodpack.patchNotes.none");
-		return notes.split("\\R", -1)[0];
+		String notes = Markdown.firstLine(changelogs.latestPatchNotes());
+		return notes.isEmpty() ? VersionedText.str("automodpack.patchNotes.none") : notes;
 	}
 }

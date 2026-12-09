@@ -14,6 +14,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ScreenImpl;
+import pl.skidam.automodpack.client.ui.MarkdownText;
 import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
@@ -105,7 +106,17 @@ public class MessageScreen extends VersionedScreen {
 		headerComponents = headers();
 		int headerLines = 1 + prompt.headers().size() + (copied ? 1 : 0);
 		int wrapWidth = prompt.fullWidth() ? Math.max(1, this.width - 30) : dialogWidth();
-		List<MutableComponent> bodyLines = paragraphLines(prompt.body(), wrapWidth);
+		// Server-written Markdown leaves the body for its own scroll box, so our lines always stay in view.
+		List<Paragraph> ownBody = new ArrayList<>();
+		List<MutableComponent> notesLines = new ArrayList<>();
+		for (Paragraph paragraph : prompt.body()) {
+			if (paragraph.line() instanceof Prompt.Markdown markdown) {
+				notesLines.addAll(MarkdownText.lines(this.font, markdown.source(), wrapWidth, false));
+			} else {
+				ownBody.add(paragraph);
+			}
+		}
+		List<MutableComponent> bodyLines = paragraphLines(ownBody, wrapWidth);
 		stackLines = paragraphLines(prompt.stack(), wrapWidth);
 		hintLines = paragraphLines(prompt.fieldHint(), wrapWidth);
 		int stackHeight = 0;
@@ -120,14 +131,10 @@ public class MessageScreen extends VersionedScreen {
 		for (int index = 0; index < builtRows.size(); index++) {
 			actionRows[index] = actionRow(builtRows.get(index).kind(), definitions(builtRows.get(index)));
 		}
-		Dialog dialog = layoutDialog(
-				headerLines * LINE_HEIGHT, bodyLines.size() * LINE_HEIGHT, stackHeight, actionRows);
+		int bodyWidth = prompt.fullWidth() ? panelWidth(Math.max(1, this.width - 30)) : dialogWidth();
+		Dialog dialog = addDialogWithNotes(
+				headerLines * LINE_HEIGHT, bodyWidth, bodyLines, notesLines, stackHeight, actionRows);
 		this.titleTop = dialog.titleTop();
-		if (prompt.fullWidth()) {
-			addScrollBody(Math.max(1, this.width - 30), dialog.bodyTop(), dialog.bodyBottom(), bodyLines, true);
-		} else {
-			addDialogBody(dialog, bodyLines);
-		}
 		addActionAreaAt(dialog.actionsTop(), actionRows);
 		if (countdown != null && countdown.running()) showCountdown();
 		if (prompt.field() != null) {
@@ -398,6 +405,7 @@ public class MessageScreen extends VersionedScreen {
 	private static String resolve(Line line) {
 		if (line instanceof Text text) return VersionedText.str(text.key(), resolvedArgs(text));
 		if (line instanceof Literal literal) return literal.value();
+		if (line instanceof Prompt.Markdown markdown) return markdown.source();
 		if (line instanceof Segments segments) {
 			StringBuilder value = new StringBuilder();
 			for (Line part : segments.parts()) value.append(resolve(part));

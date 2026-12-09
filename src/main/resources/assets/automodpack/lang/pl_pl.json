@@ -50,7 +50,7 @@
   "automodpack.validation.identity.paste": "Zdobądź pełny odcisk cyfrowy od operatora serwera i wklej go w pole. Jeśli odcisk pasuje, żaden inny komputer nie siedzi pośrodku tego połączenia.",
   "automodpack.validation.identity.notPack": "Ten ekran nie sprawdza modpacka. Pasujący odcisk cyfrowy nie znaczy, że modpack jest bezpieczny.",
   "automodpack.validation.identity.methodHint": "To jedna z metod, których AutoModpack używa do sprawdzenia certyfikatu. Naciśnij przycisk ?, żeby dowiedzieć się więcej.",
-  "automodpack.patchNotes.latest": "Najnowsze informacje o aktualizacji z serwera",
+  "automodpack.patchNotes.latest": "Najnowsze informacje o aktualizacji z serwera:",
   "automodpack.patchNotes.none": "Nie opublikowano informacji o aktualizacji.",
   "automodpack.summary.noRestart": "Restart nie jest potrzebny",
   "automodpack.summary.restartRequired": "Zadziała po restarcie",

@@ -14,6 +14,7 @@ import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.client.ui.ChangeSummary;
+import pl.skidam.automodpack.client.ui.MarkdownText;
 import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.UiFormat;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
@@ -29,10 +30,8 @@ import pl.skidam.automodpack_core.screen.HistoryViewRequest;
  */
 public final class ContentHistoryScreen extends WorkspaceScreen {
 	private static final int ROW_HEIGHT = 56;
-	private static final int TEXT_MARGIN = 6;
 	// Rows carry the notes' first lines; the entry detail carries every line.
 	private static final int ROW_NOTES_LINES = 3;
-	private static final int DETAIL_NOTES_LINES = 12;
 
 	private final InstalledModpackController controller = new InstalledModpackController();
 	private final List<JournalEntry> entries;
@@ -56,7 +55,7 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 	@Override
 	protected void init() {
 		super.init();
-		int width = pageWidth() - TEXT_MARGIN * 2;
+		int width = RowListWidget.plainTextWidth(pageWidth());
 		int currentIndex = -1;
 		List<RowListWidget.Row> rows = new ArrayList<>(entries.size());
 		for (int index = 0; index < entries.size(); index++) {
@@ -99,9 +98,7 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 		if (entry.notes().isBlank()) {
 			lines.add(VersionedText.text("automodpack.history.noPatchNotes").withStyle(ChatFormatting.GRAY));
 		} else {
-			for (String line : wrapToWidth(this.font, entry.notes(), width, ROW_NOTES_LINES)) {
-				lines.add(VersionedText.literal(line).withStyle(ChatFormatting.WHITE));
-			}
+			lines.addAll(MarkdownText.lines(this.font, entry.notes(), width, ROW_NOTES_LINES, true));
 		}
 		JournalEntry.Summary summary = entry.summary();
 		String diff = ChangeSummary.diffLine(summary.added(), summary.changed(), summary.removed(), 0, 0);
@@ -120,10 +117,6 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 		JournalEntry entry = entries.get(index);
 		Component heading = VersionedText
 				.text("automodpack.history.detailsTitle", UiFormat.formatInstant(entry.createdAt()));
-		List<MutableComponent> notes = new ArrayList<>();
-		for (String line : wrapToWidth(this.font, entry.notes(), pageWidth() - TEXT_MARGIN * 2, DETAIL_NOTES_LINES)) {
-			notes.add(VersionedText.literal(line).withStyle(ChatFormatting.WHITE));
-		}
 		ChangeBrowserScreen.BrowserAction restoreAction = restorableSeqs.contains(entry.seq()) && restore != null
 				? new ChangeBrowserScreen.BrowserAction(VersionedText.text("automodpack.history.restore"), screen -> {
 					if (restoreInFlight) return;
@@ -132,7 +125,7 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 				}, true)
 				: null;
 		openBrowserScreen(
-				heading, VersionedText.text("automodpack.history.detailsDescription"), notes, changeSet(entry),
+				heading, VersionedText.text("automodpack.history.detailsDescription"), entry.notes(), changeSet(entry),
 				restoreAction, entry);
 	}
 
@@ -159,7 +152,7 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 	private void openBrowserScreen(
 			Component heading,
 			Component description,
-			List<MutableComponent> notes,
+			String notes,
 			ChangeSet changes,
 			ChangeBrowserScreen.BrowserAction restoreAction,
 			JournalEntry entry) {

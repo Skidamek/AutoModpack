@@ -192,10 +192,13 @@ class BridgeClient:
     def key(self, key_code: int, scan_code: int = 0, modifiers: int = 0) -> None:
         self.call("key", keyCode=key_code, scanCode=scan_code, modifiers=modifiers)
 
-    def scroll(self, dy: float, dx: float = 0.0, element_id: int | None = None) -> None:
+    def scroll(self, dy: float, dx: float = 0.0, element_id: int | None = None, x: float | None = None, y: float | None = None) -> None:
+        """Scrolls over an element, a point in GUI coordinates, or the screen center."""
         params: dict[str, Any] = {"dx": dx, "dy": dy}
         if element_id is not None:
             params["id"] = element_id
+        if x is not None and y is not None:
+            params["x"], params["y"] = x, y
         self.call("scroll", **params)
 
     def click(self, sel: Selector, *, button: int = 0, timeout: float = 15.0) -> dict[str, Any]:

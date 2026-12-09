@@ -517,7 +517,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 			ChangeBrowserScreen browser = new ChangeBrowserScreen(
 					this, VersionedText.literal(heading),
 					VersionedText.text("automodpack.stateHistory.filesDescription"), data.referenced(), Map.of(), null,
-					List.of(), 0, "").withAllFiles(data.allFiles()).withBroughtBack(broughtBack);
+					"", 0, "").withAllFiles(data.allFiles()).withBroughtBack(broughtBack);
 			ChangeBrowserScreen.BrowserFileAction save = saveFileAction(browser, seq, filesByPath);
 			if (!gameDirFiles.isEmpty()) {
 				browser.withFileActions(restoreFileAction(seq, data.gates()), save);

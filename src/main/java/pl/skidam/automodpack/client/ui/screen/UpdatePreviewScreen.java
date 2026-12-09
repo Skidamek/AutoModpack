@@ -15,6 +15,7 @@ import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.client.ui.ChangeSummary;
+import pl.skidam.automodpack.client.ui.MarkdownText;
 import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.UiFormat;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
@@ -107,7 +108,8 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 		}
 		int stackHeight = checkboxStackHeight(stack);
 		int headerLines = origin.isBlank() ? 2 : 3;
-		Dialog dialog = layoutDialog(headerLines * LINE_HEIGHT, body.size() * LINE_HEIGHT, stackHeight, rowArray);
+		List<MutableComponent> notes = MarkdownText.lines(this.font, preview.latestPatchNotes(), bodyWidth, false);
+		Dialog dialog = addDialogWithNotes(headerLines * LINE_HEIGHT, bodyWidth, body, notes, stackHeight, rowArray);
 		this.titleTop = dialog.titleTop();
 		historyWidth = 0;
 		if (Changelogs.hasNotes(preview.journal())) {
@@ -118,7 +120,6 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 							this.font, bodyLeft + bodyWidth - historyWidth, titleTop - 4, historyWidth, 16, historyText,
 							button -> openHistory()));
 		}
-		this.addDialogBody(dialog, body);
 		addCheckboxStack(stack, dialog.stackTop());
 		List<AbstractWidget> buttons = this.addActionAreaAt(dialog.actionsTop(), rowArray);
 		setTooltip(buttons.get(buttons.size() - 2), ChangeSummary.diffLegend());
@@ -167,12 +168,6 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 		}
 		if (mode == UpdatePreview.Mode.ROLLBACK) {
 			lines.add(VersionedText.text("automodpack.update.rollbackDetaches").withStyle(ChatFormatting.YELLOW));
-			lines.add(blankLine());
-		}
-		String patchNotes = preview.latestPatchNotes();
-		if (!patchNotes.isBlank()) {
-			lines.add(VersionedText.text("automodpack.patchNotes.latest").withStyle(ChatFormatting.GRAY));
-			lines.addAll(wrapParagraph(this.font, patchNotes, wrapWidth));
 			lines.add(blankLine());
 		}
 		UpdatePreview.GroupConsequences groups = preview.groupConsequences();
@@ -225,16 +220,21 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 							.withStyle(ChatFormatting.GRAY));
 		}
 		// A pending manual switch already says what to do; restarting alone would not load the pack.
-		if (VersionSwitchNotice.of(preview.restartReasons()) == VersionSwitchNotice.MANUAL
-				&& !versionSwitch.isEmpty()) {
-			return lines;
+		if (VersionSwitchNotice.of(preview.restartReasons()) != VersionSwitchNotice.MANUAL || versionSwitch.isEmpty()) {
+			lines.add(blankLine());
+			lines.add(switch (preview.restartDemand()) {
+				case REQUIRED ->
+					VersionedText.text("automodpack.summary.restartRequired").withStyle(ChatFormatting.YELLOW);
+				case OFFERED ->
+					VersionedText.text("automodpack.summary.restartOffered").withStyle(ChatFormatting.YELLOW);
+				case NONE -> VersionedText.text("automodpack.summary.noRestart").withStyle(ChatFormatting.GREEN);
+			});
 		}
-		lines.add(blankLine());
-		lines.add(switch (preview.restartDemand()) {
-			case REQUIRED -> VersionedText.text("automodpack.summary.restartRequired").withStyle(ChatFormatting.YELLOW);
-			case OFFERED -> VersionedText.text("automodpack.summary.restartOffered").withStyle(ChatFormatting.YELLOW);
-			case NONE -> VersionedText.text("automodpack.summary.noRestart").withStyle(ChatFormatting.GREEN);
-		});
+		// The notes themselves go in their own scroll box under this label (see init).
+		if (!preview.latestPatchNotes().isBlank()) {
+			lines.add(blankLine());
+			lines.add(VersionedText.text("automodpack.patchNotes.latest").withStyle(ChatFormatting.GRAY));
+		}
 		return lines;
 	}
 
@@ -269,7 +269,7 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 	private void openFiles() {
 		ChangeBrowserScreen browser = new ChangeBrowserScreen(
 				this, VersionedText.text("automodpack.browser.previewTitle"), VersionedText.text(reviewKey(mode)),
-				changes, preview.featureNames(), null, List.of(), preview.uncachedAcquisitionBytes(), "");
+				changes, preview.featureNames(), null, "", preview.uncachedAcquisitionBytes(), "");
 		if (mode == UpdatePreview.Mode.UPDATE || mode == UpdatePreview.Mode.ROLLBACK) {
 			browser.withAllFiles(preview.finalContents());
 		}

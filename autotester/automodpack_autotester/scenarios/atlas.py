@@ -31,11 +31,39 @@ GROUPS = {
 GROUP_IDS = ("main", "complementary", "bsl", "minimap", "zoom", "audio")
 
 
+def _shoot_scrolled(bridge: BridgeClient, screen: str, over: str) -> None:
+    """Scrolls the box holding the visible line `over` to its end and shoots once at the default size."""
+    line = select_elements(bridge.gui(), Selector(text=over))
+    assert line, f"{screen}: no visible line {over!r} to scroll over"
+    bridge.scroll(-1000.0, element_id=line[0]["id"])
+    time.sleep(0.25)
+    bridge.screenshot(f"{screen}-scrolled__{atlas.DEFAULT_SIZE[0]}x{atlas.DEFAULT_SIZE[1]}")
+
+
 def _shoot(bridge: BridgeClient, screen: str, *, clean: bool = True) -> None:
     if clean:
         bridge.assert_layout_clean()
     time.sleep(0.25)
     atlas.capture(bridge, screen)
+
+
+# Markdown patch notes, long enough (about 80 lines) to wrap and to scroll every surface that shows them.
+PATCH_NOTES = """# Skyward SMP 1.4
+## Added
+- **Sky Tweaks** group with *brighter* sunsets, see [the wiki](https://example.com/skyward/sky_tweaks)
+- Faster chunk loading in `config/atlas.txt` for players on slow connections who join during peak hours
+  - nested detail under the item
+1. ~~Old lighting fix~~ removed
+
+> Restart once after updating.
+
+```
+[client]
+  render_distance = 12
+```
+
+## Updated
+""" + "\n".join(f"- `pack-mod-{i:02d}` to its latest release for this Minecraft version" for i in range(1, 61)) + "\n"
 
 
 def _unverified_jar(path: Path, marker: str) -> None:
@@ -241,10 +269,12 @@ def atlas_manage(case: TestCase) -> None:
             case.configure_server(connection_mode="HOLEPUNCH", overrides=overrides)
             _stage_group_file(case.server.server_dir, "sky", "sky-content\n")
             assert case.server.rcon("automodpack config reload").returncode == 0
+            (case.server.server_dir / "automodpack" / "host-modpack" / "patch-notes.md").write_text(PATCH_NOTES, encoding="utf-8")
             _publish(case)
             bridge.click(Selector(role="button", key="automodpack.management.update", enabled=True), timeout=15.0)
             _after_fingerprint(bridge, fp, ("UpdatePreviewScreen",))
             _shoot(bridge, "update-preview")
+            _shoot_scrolled(bridge, "update-preview", "Skyward SMP 1.4")
             bridge.click(Selector(role="button", key="automodpack.browser.reviewFiles", enabled=True), timeout=15.0)
             bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
             _shoot(bridge, "update-preview-files")
@@ -259,6 +289,7 @@ def atlas_manage(case: TestCase) -> None:
             )
             if bridge.state().get("screenName") == "Restart":
                 _shoot(bridge, "prompt-restart-update-with-changes")
+                _shoot_scrolled(bridge, "prompt-restart-update-with-changes", "Skyward SMP 1.4")
                 if select_elements(bridge.gui(), Selector(role="button", key="automodpack.changelog.view", enabled=True)):
                     bridge.click(Selector(role="button", key="automodpack.changelog.view", enabled=True), timeout=15.0)
                     bridge.wait_screen("ChangelogScreen", timeout=30.0)
@@ -288,6 +319,11 @@ def atlas_manage(case: TestCase) -> None:
             bridge.wait_screen("ContentHistoryScreen", timeout=30.0)
             bridge.wait_until(lambda g: len(select_elements(g, Selector(role="other", text="Updated"))) >= 2, timeout=20.0, desc="two pack generations listed")
             _shoot(bridge, "pack-history-two-generations")
+            bridge.click(Selector(role="other", text="Updated", index=0), timeout=15.0)
+            bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
+            _shoot(bridge, "pack-history-entry-notes")
+            _shoot_scrolled(bridge, "pack-history-entry-notes", "Skyward SMP 1.4")
+            _back_to(bridge, "ContentHistoryScreen")
             bridge.click(Selector(role="other", text="Updated", index=1), timeout=15.0)
             bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
             _shoot(bridge, "pack-history-entry")
@@ -313,6 +349,7 @@ def atlas_manage(case: TestCase) -> None:
 
         with case.step("publish an unverified jar and capture the gated update confirm, then the trusted update preview"):
             _unverified_jar(case.server.server_dir / "automodpack" / "host-modpack" / "main" / "mods" / "custom-pack-mod-01.jar", "update")
+            (case.server.server_dir / "automodpack" / "host-modpack" / "patch-notes.md").write_text(PATCH_NOTES, encoding="utf-8")
             _publish(case)
             bridge.click(Selector(role="button", key="automodpack.management.update", enabled=True), timeout=15.0)
             _after_fingerprint(bridge, fp, ("PackConfirmScreen", "UpdatePreviewScreen"))

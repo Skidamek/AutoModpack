@@ -46,7 +46,7 @@
   "automodpack.validation.identity.paste": "向伺服器管理員索取完整指紋並貼到欄位。如果指紋吻合，就沒有別台電腦夾在這條連線中間。",
   "automodpack.validation.identity.notPack": "這個畫面不檢查模組包。指紋吻合不代表模組包安全。",
   "automodpack.validation.identity.methodHint": "這是 AutoModpack 驗證憑證的方法之一。按 ? 按鈕了解更多。",
-  "automodpack.patchNotes.latest": "伺服器最新更新說明",
+  "automodpack.patchNotes.latest": "伺服器最新更新說明：",
   "automodpack.patchNotes.none": "沒有發布更新說明。",
   "automodpack.summary.noRestart": "無需重新啟動",
   "automodpack.summary.restartRequired": "重新啟動後生效",

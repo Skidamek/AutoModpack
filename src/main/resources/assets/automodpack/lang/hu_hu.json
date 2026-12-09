@@ -46,7 +46,7 @@
   "automodpack.validation.identity.paste": "Kérd el a teljes ujjlenyomatot a szerver üzemeltetőjétől, és illeszd be a mezőbe. Ha az ujjlenyomat egyezik, nem áll másik számítógép a kapcsolat közepén.",
   "automodpack.validation.identity.notPack": "Ez a képernyő nem vizsgálja a modpacket. Az egyező ujjlenyomat nem jelenti azt, hogy a modpack biztonságos.",
   "automodpack.validation.identity.methodHint": "Ez az egyik módszer, amellyel az AutoModpack ellenőriz egy tanúsítványt. Nyomd meg a ? gombot a részletekhez.",
-  "automodpack.patchNotes.latest": "A szerver legújabb frissítési jegyzetei",
+  "automodpack.patchNotes.latest": "A szerver legújabb frissítési jegyzetei:",
   "automodpack.patchNotes.none": "Nincs kiadott frissítési jegyzet.",
   "automodpack.summary.noRestart": "Nem kell újraindítani",
   "automodpack.summary.restartRequired": "Újraindítás után lép életbe",

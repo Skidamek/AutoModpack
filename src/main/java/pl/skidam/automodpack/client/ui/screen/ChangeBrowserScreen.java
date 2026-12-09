@@ -25,6 +25,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 
+import pl.skidam.automodpack.client.ui.MarkdownText;
 import pl.skidam.automodpack.client.ui.TextColors;
 import pl.skidam.automodpack.client.ui.UiFormat;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
@@ -42,7 +43,6 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 	private static final String FACTS_SEPARATOR = " · ";
 	private static final Logger LOGGER = LogManager.getLogger(ChangeBrowserScreen.class);
 
-	private static final int LINE_STEP = 10;
 	/** Below this page width the search field takes its own row above the three filters. */
 	private static final int ONE_ROW_CONTROLS = 400;
 	/** A list shorter than one row hands vanilla an empty scissor, which crashes the frame. */
@@ -50,7 +50,7 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 	private final InstalledModpackController controller = new InstalledModpackController();
 	private final Component heading;
 	private final Component description;
-	private final List<MutableComponent> preamble;
+	private final String notes;
 	private final long downloadBytes;
 	private ChangeSet changes;
 	private ChangeSet allChanges;
@@ -88,17 +88,17 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 
 	public ChangeBrowserScreen(Screen parent, Component heading, Component description, ChangeSet changes,
 			Map<String, String> groupNames, BrowserAction auxiliaryAction) {
-		this(parent, heading, description, changes, groupNames, auxiliaryAction, List.of(), 0, "");
+		this(parent, heading, description, changes, groupNames, auxiliaryAction, "", 0, "");
 	}
 
-	/** The preamble is a pre-wrapped text block (for example an entry's full patch notes) drawn between the description and the browser. */
+	/** {@code notes} is Markdown (for example an entry's patch notes) shown between the description and the browser. */
 	public ChangeBrowserScreen(Screen parent, Component heading, Component description, ChangeSet changes,
-			Map<String, String> groupNames, BrowserAction auxiliaryAction, List<? extends MutableComponent> preamble,
-			long downloadBytes, String initialGroup) {
+			Map<String, String> groupNames, BrowserAction auxiliaryAction, String notes, long downloadBytes,
+			String initialGroup) {
 		super(parent, null, heading);
 		this.heading = Objects.requireNonNull(heading, "browser heading");
 		this.description = Objects.requireNonNull(description, "browser description");
-		this.preamble = preamble == null ? List.of() : List.copyOf(preamble);
+		this.notes = notes == null ? "" : notes;
 		this.changes = Objects.requireNonNull(changes, "browser changes");
 		this.groupNames = Map.copyOf(groupNames == null ? Map.of() : groupNames);
 		this.auxiliaryAction = auxiliaryAction;
@@ -143,13 +143,20 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 		resolveCachedReferences();
 		int panelLeft = pageLeft();
 		int panelWidth = pageWidth();
-		int preambleHeight = preamble.isEmpty() ? 0 : preamble.size() * LINE_STEP + 6;
+		List<BrowserFileAction> fileActions = new ArrayList<>();
+		if (restoreFile != null) fileActions.add(restoreFile);
+		if (saveFile != null) fileActions.add(saveFile);
+		ActionRow[] rail = buildActionRows(fileActions);
+		// The pane reserves the path and facts lines so selection never moves the layout.
+		int paneTop = railTop(rail) - (2 * this.font.lineHeight + 2) - 4;
 		// Search and the three filters share one row split like a four-button rail; a narrow page stacks them.
 		boolean oneRow = panelWidth >= ONE_ROW_CONTROLS;
 		int seam = ActionAreaLayout.SEAM;
+		int controlsHeight = oneRow ? ActionAreaLayout.BUTTON_HEIGHT : 2 * ActionAreaLayout.BUTTON_HEIGHT + seam;
 		int controlWidth = oneRow ? (panelWidth - 3 * seam) / 4 : (panelWidth - 2 * seam) / 3;
 		int searchWidth = oneRow ? panelWidth - 3 * (controlWidth + seam) : panelWidth;
-		int searchY = PAGE_TOP + preambleHeight;
+		int notesHeight = addNotes(paneTop - 4 - 8 - controlsHeight - PAGE_TOP);
+		int searchY = PAGE_TOP + notesHeight;
 		int controlsY = oneRow ? searchY : searchY + ActionAreaLayout.BUTTON_HEIGHT + seam;
 		int controlsLeft = oneRow ? panelLeft + searchWidth + seam : panelLeft;
 		this.browserTop = controlsY + ActionAreaLayout.BUTTON_HEIGHT + 8;
@@ -164,18 +171,12 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 			searchField.setSuggestion(value.isEmpty() ? searchHint : "");
 			rebuildBrowser();
 		});
-		List<BrowserFileAction> fileActions = new ArrayList<>();
-		if (restoreFile != null) fileActions.add(restoreFile);
-		if (saveFile != null) fileActions.add(saveFile);
-		ActionRow[] rail = buildActionRows(fileActions);
 		List<AbstractWidget> footer = this.rail(rail);
 		// The file actions close the footer row, so each button pairs with its action from the end.
 		fileButtons.clear();
 		for (int index = 0; index < fileActions.size(); index++) {
 			fileButtons.put(footer.get(footer.size() - fileActions.size() + index), fileActions.get(index));
 		}
-		// The pane reserves the path and facts lines so selection never moves the layout.
-		int paneTop = railTop(rail) - (2 * this.font.lineHeight + 2) - 4;
 		this.paneTop = paneTop;
 		this.browserBottom = Math.max(browserTop + MIN_BROWSER_HEIGHT, paneTop - 4);
 		this.contentDropdown = dropdownWidget(controlsLeft, controlsY, controlWidth, 20, VersionedText.literal(""));
@@ -186,6 +187,19 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 		refreshDropdowns();
 		rebuildBrowser();
 		refreshPane();
+	}
+
+	/**
+	 * Adds the notes above the browser and returns the height they take with their gap. They get at most 40% of
+	 * {@code shared}, the height the notes and the file list split, and scroll past that so the list stays usable.
+	 */
+	private int addNotes(int shared) {
+		if (notes.isBlank()) return 0;
+		List<MutableComponent> lines = MarkdownText.lines(this.font, notes, pageWidth() - 4, true);
+		int height = Math
+				.min(lines.size() * LINE_HEIGHT, Math.max(LINE_HEIGHT, shared * 2 / 5 / LINE_HEIGHT * LINE_HEIGHT));
+		addPageBody(PAGE_TOP, PAGE_TOP + height, lines);
+		return height + 6;
 	}
 
 	private ActionRow[] buildActionRows(List<BrowserFileAction> fileActions) {
@@ -499,11 +513,6 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
 		int contentWidth = pageWidth();
 		drawPageHeader(matrices, heading, description, 0, mouseX, mouseY);
-		int preambleY = PAGE_TOP;
-		for (MutableComponent line : preamble) {
-			drawCenteredTextWithShadow(matrices, this.font, line, this.width / 2, preambleY, TextColors.WHITE);
-			preambleY += LINE_STEP;
-		}
 		if (currentProjection == null || currentProjection.rows().isEmpty()) {
 			drawCenteredTextWithShadow(
 					matrices, this.font, VersionedText.text("automodpack.browser.empty").withStyle(ChatFormatting.GRAY),

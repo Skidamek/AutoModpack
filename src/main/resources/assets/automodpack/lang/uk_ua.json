@@ -50,7 +50,7 @@
   "automodpack.validation.identity.paste": "Візьміть повний відбиток у оператора сервера і вставте його в поле. Якщо відбиток збігається, жоден інший комп'ютер не стоїть посередині цього з'єднання.",
   "automodpack.validation.identity.notPack": "Цей екран не перевіряє модпак. Збіг відбитка не означає, що модпак безпечний.",
   "automodpack.validation.identity.methodHint": "Це один із способів, якими AutoModpack перевіряє сертифікат. Натисніть кнопку «?», щоб дізнатися більше.",
-  "automodpack.patchNotes.latest": "Останній опис оновлення з сервера",
+  "automodpack.patchNotes.latest": "Останній опис оновлення з сервера:",
   "automodpack.patchNotes.none": "Опис оновлення не опубліковано.",
   "automodpack.summary.noRestart": "Перезапуск не потрібен",
   "automodpack.summary.restartRequired": "Набуде чинності після перезапуску",

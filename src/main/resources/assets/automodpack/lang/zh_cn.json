@@ -46,7 +46,7 @@
   "automodpack.validation.identity.paste": "向服务器管理员索取完整指纹并粘贴到输入框。如果指纹吻合，就没有别的电脑夹在这条连接中间。",
   "automodpack.validation.identity.notPack": "这个界面不检查整合包。指纹吻合不代表整合包安全。",
   "automodpack.validation.identity.methodHint": "这是 AutoModpack 验证证书的方法之一。按 ? 按钮了解更多。",
-  "automodpack.patchNotes.latest": "服务器最新更新说明",
+  "automodpack.patchNotes.latest": "服务器最新更新说明：",
   "automodpack.patchNotes.none": "没有发布更新说明。",
   "automodpack.summary.noRestart": "无需重启",
   "automodpack.summary.restartRequired": "重启后生效",

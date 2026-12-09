@@ -46,7 +46,7 @@
   "automodpack.validation.identity.paste": "Obtenha a impressão digital completa junto do operador do servidor e cole-a no campo. Se a impressão coincidir, nenhum outro computador está no meio desta ligação.",
   "automodpack.validation.identity.notPack": "Este ecrã não examina o modpack. Uma impressão digital que coincide não significa que o modpack é seguro.",
   "automodpack.validation.identity.methodHint": "Este é um dos métodos que o AutoModpack usa para verificar um certificado. Prima o botão ? para saber mais.",
-  "automodpack.patchNotes.latest": "Notas da versão mais recentes do servidor",
+  "automodpack.patchNotes.latest": "Notas da versão mais recentes do servidor:",
   "automodpack.patchNotes.none": "Não foram publicadas notas da versão.",
   "automodpack.summary.noRestart": "Não é preciso reiniciar",
   "automodpack.summary.restartRequired": "Só tem efeito depois de reiniciar",
