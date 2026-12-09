@@ -63,8 +63,8 @@ public final class HostRole {
 		if (activePackShared) return new HostSource.Relay(activeModpackId);
 		return new HostSource.None(
 				new PackAbsence(
-						PackAbsence.Kind.NOT_SHARED, "This instance runs modpack " + activeModpackId
-								+ ", which is not shared; turn on LAN sharing on its page to host it to joining players"));
+						PackAbsence.Kind.NOT_SHARED,
+						"Modpack " + activeModpackId + " is not shared. Turn on LAN sharing to host it."));
 	}
 
 	/** What an executor on this instance must leave out of its scans: nothing on a server, every installed pack's files on a client. */

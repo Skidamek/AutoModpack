@@ -668,7 +668,7 @@ class GroupRulesTest {
 		for (String locked : List.of("y-bridge", "b-mid", "leaf")) {
 			GroupSelectionResolver.SelectionUpdate refused = GroupSelectionResolver
 					.toggleGroup(manifest, intent, locked, ClientPlatform.LINUX);
-			assertTrue(refused.error().contains("Required by core modpack"), locked + ": " + refused.error());
+			assertTrue(refused.error().contains("Always included"), locked + ": " + refused.error());
 		}
 	}
 

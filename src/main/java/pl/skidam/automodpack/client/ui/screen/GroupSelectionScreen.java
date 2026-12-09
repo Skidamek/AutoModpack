@@ -430,7 +430,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 			return VersionedText.literal(text).withStyle(ChatFormatting.RED);
 		}
 		if (resolution.requiredGroups().contains(groupId)) {
-			return VersionedText.text("automodpack.selection.includedWithCore").withStyle(ChatFormatting.AQUA);
+			return VersionedText.text("automodpack.selection.alwaysIncluded").withStyle(ChatFormatting.AQUA);
 		}
 		if (resolution.dependencyGroups().contains(groupId) && explanation != null
 				&& !explanation.relatedGroups().isEmpty()) {
@@ -669,7 +669,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 	}
 
 	private String summaryText() {
-		int coreCount = 0;
+		int requiredCount = 0;
 		int optionalSelected = 0;
 		int optionalTotal = 0;
 		ClientPlatform platform = effectivePlatform();
@@ -682,13 +682,13 @@ public class GroupSelectionScreen extends VersionedScreen {
 					if (selected) optionalSelected++;
 				}
 			} else if (selected) {
-				coreCount++;
+				requiredCount++;
 			}
 		}
 		String counts = optionalTotal > 0
 				? VersionedText
-						.str("automodpack.selection.countsWithOptional", coreCount, optionalSelected, optionalTotal)
-				: VersionedText.str("automodpack.selection.countsCoreOnly", coreCount);
+						.str("automodpack.selection.countsWithOptional", requiredCount, optionalSelected, optionalTotal)
+				: VersionedText.str("automodpack.selection.countsRequiredOnly", requiredCount);
 		String size = UiFormat.formatSize(summary == null ? 0 : summary.byteCount());
 		if (!manifest.hasDeclaredPlatforms()) return VersionedText.str("automodpack.selection.summary", counts, size);
 		return VersionedText.str("automodpack.selection.summaryPlatform", platformDisplay(platform), counts, size);

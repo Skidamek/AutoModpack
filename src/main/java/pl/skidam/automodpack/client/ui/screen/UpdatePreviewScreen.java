@@ -224,11 +224,10 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 									"automodpack.browser.changedSummary", UiFormat.formatSize(changedContentBytes)))
 							.withStyle(ChatFormatting.GRAY));
 		}
-		long otherEffects = changes.effects().stream().filter(effect -> !"restart".equals(effect.category())).count();
-		if (otherEffects > 0) {
-			lines.add(
-					VersionedText.text("automodpack.summary.otherEffects", otherEffects)
-							.withStyle(ChatFormatting.YELLOW));
+		// A pending manual switch already says what to do; restarting alone would not load the pack.
+		if (VersionSwitchNotice.of(preview.restartReasons()) == VersionSwitchNotice.MANUAL
+				&& !versionSwitch.isEmpty()) {
+			return lines;
 		}
 		lines.add(blankLine());
 		lines.add(switch (preview.restartDemand()) {

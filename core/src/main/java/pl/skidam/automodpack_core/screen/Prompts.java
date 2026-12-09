@@ -303,7 +303,7 @@ public final class Prompts {
 		return crossVersion(titleKey, paragraphs, canSwitch, false);
 	}
 
-	/** A host built for other versions: switch the launcher and relaunch, or install the pack now and switch by hand. */
+	/** A host built for other versions: switch the launcher instance for the next start, or install the pack now and switch by hand. */
 	public static Prompt crossVersion(
 			String titleKey,
 			List<String> paragraphs,

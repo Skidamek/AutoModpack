@@ -447,7 +447,7 @@ public final class GroupSelectionResolver {
 			return activateGroup(manifest, current, groupId, platform, previous);
 		}
 
-		if (previous.requiredGroups().contains(groupId)) return failure(current, previous, "Required by core modpack");
+		if (previous.requiredGroups().contains(groupId)) return failure(current, previous, "Always included");
 		if (category != null && category.pick().isExclusive()) {
 			if (category.pick() == CategoryPickMode.EXACTLY_ONE) {
 				return failure(current, previous, "This category requires keeping one option selected");

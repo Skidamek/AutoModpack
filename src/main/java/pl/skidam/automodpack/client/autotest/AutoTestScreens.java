@@ -172,7 +172,7 @@ final class AutoTestScreens {
 						"resourcepacks/FreshAnimations.zip", ChangeSet.Kind.ADDED, 9_806_441L, "extras",
 						"https://modrinth.com/resourcepack/fresh-animations"));
 		Map<String, String> groups = Map
-				.of("main", "Core", "complementary", "Complementary Reimagined", "extras", "Extras");
+				.of("main", "main", "complementary", "Complementary Reimagined", "extras", "Extras");
 		ChangeBrowserScreen browser = new ChangeBrowserScreen(
 				ScreenImpl.currentScreen(), VersionedText.literal("Skyward SMP files at #12"),
 				VersionedText.text("automodpack.stateHistory.filesDescription"), ChangeSet.of(changes), groups, null);

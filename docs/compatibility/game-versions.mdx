@@ -14,7 +14,7 @@ A server and its clients must run the same Minecraft version, as always. The Aut
 
 When you join an AutoModpack server while running a different Minecraft version, the client detects the protocol mismatch, checks the server's game-port `/advertise` endpoint (when the server uses built-in TLS), verifies the server certificate, and shows the target Minecraft and loader versions.
 
-- On [supported launchers](launchers), **Switch & Relaunch** switches the instance version for you, and the pack installs on the next launch.
+- On [supported launchers](launchers), **Switch version** switches the instance version for you. Close the game and start it again from your launcher, and the pack installs on that launch.
 - On other launchers, or with `sync-versions: false` in the [client config](../configuration/client-config), **Install anyway** installs the pack now. Set the instance to the shown versions in your launcher before the next start. The button is missing when the server requires a login secret and you have not joined it before. Then switch the instance by hand first and join again.
 
 The same choice appears when the server runs your Minecraft version but requires its modpack and uses a different modloader. Here **Install anyway** works even when the server requires a login secret, because you already logged in.

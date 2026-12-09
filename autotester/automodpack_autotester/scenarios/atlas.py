@@ -20,7 +20,7 @@ GROUPS = {
         "extras": {"name": "Extras", "description": "Optional client-side enhancements", "pick": "ANY"},
     },
     "groups": {
-        "main": {"name": "Core", "selection": "REQUIRED", "from-server": []},
+        "main": {"selection": "REQUIRED", "from-server": []},
         "complementary": {"name": "Complementary Reimagined", "description": "Balanced lighting", "category": "shaders", "selection": "RECOMMENDED"},
         "bsl": {"name": "BSL Shaders", "description": "Warm stylized shaders", "category": "shaders", "selection": "OPTIONAL"},
         "minimap": {"name": "Xaero's Minimap", "description": "HUD map and waypoints", "category": "extras", "selection": "RECOMMENDED"},

@@ -10,6 +10,7 @@ import net.minecraft.network.chat.MutableComponent;
 
 import pl.skidam.automodpack.client.ScreenImpl;
 import pl.skidam.automodpack.client.ui.TextColors;
+import pl.skidam.automodpack.client.ui.UiFormat;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
@@ -18,6 +19,7 @@ import pl.skidam.automodpack_core.client.PackWorkspace;
 import pl.skidam.automodpack_core.host.HostCommands;
 import pl.skidam.automodpack_core.host.HostSource;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
+import pl.skidam.automodpack_core.protocol.NetUtils;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
@@ -28,6 +30,8 @@ import pl.skidam.automodpack_core.storage.GameDirectory;
 /** What this instance hosts to players joining its worlds; never an installed pack, so it lives on its own card. */
 public final class HostingScreen extends VersionedScreen {
 	private static final int SHORT_TOKEN = 12;
+	/** Matches the certificate verification screen, so a host can read both ends aloud to a player comparing them. */
+	private static final int SHORT_FINGERPRINT = 16;
 
 	private final Screen parent;
 	private final InstalledModpackController controller = new InstalledModpackController();
@@ -38,6 +42,7 @@ public final class HostingScreen extends VersionedScreen {
 	private String outcomeLine;
 	private boolean busy = true;
 	private boolean loading;
+	private int titleTop;
 	private int statusY;
 
 	private record HostingState(HostCommands.Overview overview, String modpackId, boolean relayed) {}
@@ -80,11 +85,12 @@ public final class HostingScreen extends VersionedScreen {
 		ActionRow footer = actionRow(
 				ActionAreaLayout.RowKind.FOOTER,
 				secondaryAction(VersionedText.text("automodpack.back"), press -> ScreenImpl.setScreen(parent)));
-		int actionsTop = actionAreaTop(this.height - 28, actions, footer);
-		// One status line (busy or the last outcome) sits between the body and the buttons.
-		statusY = actionsTop - 8 - LINE_HEIGHT;
-		addPageBody(PAGE_TOP, statusY - 4, lines());
-		addActionArea(this.height - 28, actions, footer);
+		// The stack slot holds one status line (busy or the last outcome), reserved so the buttons never jump.
+		Dialog dialog = layoutDialog(2 * LINE_HEIGHT, lines().size() * LINE_HEIGHT, LINE_HEIGHT, actions, footer);
+		titleTop = dialog.titleTop();
+		statusY = dialog.stackTop();
+		addDialogBody(dialog, lines());
+		addActionAreaAt(dialog.actionsTop(), actions, footer);
 	}
 
 	private void toggleRelay(String modpackId, boolean allow) {
@@ -108,25 +114,16 @@ public final class HostingScreen extends VersionedScreen {
 		}
 		lines.addAll(
 				wrapParagraph(
-						this.font, nextLine(overview.nextSource()).getString(), pageWidth(), ChatFormatting.YELLOW));
+						this.font, nextLine(overview.nextSource()).getString(), dialogWidth(), ChatFormatting.YELLOW));
 		lines.add(blankLine());
 		if (overview.generated().isPresent()) {
 			HostCommands.Generated generated = overview.generated().get();
 			String name = generated.name().isBlank() ? generated.modpackId() : generated.name();
-			lines.add(
-					VersionedText.text("automodpack.hosting.generated", name, generated.modpackId())
-							.withStyle(ChatFormatting.WHITE));
-			lines.add(
-					VersionedText.text("automodpack.hosting.content", shortToken(generated.contentToken()))
-							.withStyle(ChatFormatting.GRAY));
-			lines.add(VersionedText.text("automodpack.hosting.historyTitle").withStyle(ChatFormatting.WHITE));
+			lines.add(VersionedText.text("automodpack.hosting.generated", name).withStyle(ChatFormatting.WHITE));
 			List<JournalEntry> history = overview.history();
-			for (int index = history.size() - 1; index >= 0; index--) {
-				JournalEntry entry = history.get(index);
-				lines.add(
-						VersionedText
-								.text("automodpack.hosting.historyEntry", entry.seq(), entry.createdAt().toString())
-								.withStyle(ChatFormatting.GRAY));
+			if (!history.isEmpty()) {
+				String last = UiFormat.formatInstant(history.get(history.size() - 1).createdAt());
+				lines.add(VersionedText.text("automodpack.hosting.lastGenerated", last).withStyle(ChatFormatting.GRAY));
 			}
 		} else {
 			lines.add(VersionedText.text("automodpack.hosting.notGenerated").withStyle(ChatFormatting.GRAY));
@@ -135,18 +132,13 @@ public final class HostingScreen extends VersionedScreen {
 		if (overview.fingerprint() == null) {
 			lines.add(VersionedText.text("automodpack.hosting.noFingerprint").withStyle(ChatFormatting.GRAY));
 		} else {
+			String fingerprint = NetUtils.shortenFingerprint(overview.fingerprint(), SHORT_FINGERPRINT);
 			lines.add(
-					VersionedText.text("automodpack.hosting.fingerprint", overview.fingerprint())
-							.withStyle(ChatFormatting.WHITE));
-			for (MutableComponent line : wrapParagraph(
-					this.font, VersionedText.str("automodpack.hosting.pinHint", overview.pinSuffix()), pageWidth(),
-					ChatFormatting.GRAY)) {
-				lines.add(line);
-			}
-		}
-		for (MutableComponent line : wrapParagraph(
-				this.font, VersionedText.str("automodpack.hosting.live"), pageWidth(), ChatFormatting.GRAY)) {
-			lines.add(line);
+					VersionedText.text("automodpack.hosting.fingerprint", fingerprint).withStyle(ChatFormatting.WHITE));
+			lines.addAll(
+					wrapParagraph(
+							this.font, VersionedText.str("automodpack.hosting.pinHint"), dialogWidth(),
+							ChatFormatting.GRAY));
 		}
 		return lines;
 	}
@@ -228,12 +220,20 @@ public final class HostingScreen extends VersionedScreen {
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		drawPageHeader(matrices, this.title, VersionedText.text("automodpack.hosting.description"), 0, mouseX, mouseY);
+		drawCenteredTextWithShadow(
+				matrices, this.font, this.title.copy().withStyle(ChatFormatting.BOLD), this.width / 2, titleTop,
+				TextColors.WHITE);
+		drawCenteredTextWithShadow(
+				matrices, this.font,
+				VersionedText.literal(
+						truncateToWidth(this.font, VersionedText.str("automodpack.hosting.description"), dialogWidth()))
+						.withStyle(ChatFormatting.GRAY),
+				this.width / 2, titleTop + LINE_HEIGHT, TextColors.WHITE);
 		if (isBusyVisible()) {
 			drawBusyStatus(matrices, statusY);
 		} else if (outcomeLine != null) {
 			drawCenteredTextWithShadow(
-					matrices, this.font, VersionedText.literal(truncateToWidth(this.font, outcomeLine, pageWidth()))
+					matrices, this.font, VersionedText.literal(truncateToWidth(this.font, outcomeLine, dialogWidth()))
 							.withStyle(ChatFormatting.GREEN),
 					this.width / 2, statusY, TextColors.WHITE);
 		}
