@@ -5,6 +5,7 @@ import os
 import secrets
 import shutil
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -115,11 +116,26 @@ class LocalServer:
         return self._proc.tailer.tail(tail) if self._proc is not None else (self.log_path.read_text(encoding="utf-8", errors="replace") if self.log_path.is_file() else "")
 
 
+_DISPLAY_LOCK = threading.Lock()
+_DISPLAYS_TAKEN: set[int] = set()
+
+
+def _free_display() -> int:
+    """A display number no X server holds and no parallel case was handed; `xvfb-run -a` races when cases start together."""
+    with _DISPLAY_LOCK:
+        for number in range(99, 1000):
+            if number in _DISPLAYS_TAKEN or Path(f"/tmp/.X{number}-lock").exists() or Path(f"/tmp/.X11-unix/X{number}").exists():
+                continue
+            _DISPLAYS_TAKEN.add(number)
+            return number
+    raise RuntimeError("no free X display number in 99..999")
+
+
 def linux_render_wrapper(width: int = 1280, height: int = 720) -> list[str] | None:
     """Return a virtual display command prefix on Linux (`xvfb-run` first, then `gamescope` headless)."""
     xvfb = shutil.which("xvfb-run")
     if xvfb:
-        return [xvfb, "-a", "-s", f"-screen 0 {width}x{height}x24"]
+        return [xvfb, "-n", str(_free_display()), "-s", f"-screen 0 {width}x{height}x24"]
     gamescope = shutil.which("gamescope")
     if gamescope:
         return [gamescope, "--backend", "headless", "-W", str(width), "-H", str(height), "--"]
@@ -207,7 +223,8 @@ class LocalClient:
             f"{width}x{height}",
         ]
         if render and not sys.platform.startswith("win"):
-            wrapper = linux_render_wrapper(width, height)
+            # The virtual screen is larger than the window so the bridge can resize it (UI atlas shapes).
+            wrapper = linux_render_wrapper(max(width, 2560), max(height, 1440))
             if not wrapper:
                 raise RuntimeError("render=True requires xvfb-run or gamescope on Linux")
             argv = [*wrapper, *argv]

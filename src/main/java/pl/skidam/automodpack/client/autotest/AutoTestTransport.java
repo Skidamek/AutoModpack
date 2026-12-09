@@ -171,6 +171,9 @@ final class AutoTestTransport {
 			case "pause" -> onMain(AutoTestUiDriver::pause);
 			case "disconnect" -> onMain(AutoTestUiDriver::disconnect);
 			case "quit" -> onMain(AutoTestUiDriver::quit);
+			case "show" -> onMain(() -> AutoTestScreens.show(req));
+			case "fixtures" -> AutoTestScreens.list();
+			case "window" -> onMain(() -> AutoTestScreens.window(req));
 			default -> err("unknown operation: " + optString(req, "op"));
 		};
 	}

@@ -1,0 +1,238 @@
+package pl.skidam.automodpack.client.autotest;
+
+import java.io.IOException;
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+
+import net.minecraft.client.Minecraft;
+
+import pl.skidam.automodpack.client.ScreenImpl;
+import pl.skidam.automodpack.client.ui.screen.DownloadScreen;
+import pl.skidam.automodpack.client.ui.screen.WorldModpackWarningScreen;
+import pl.skidam.automodpack.client.ui.versioned.VersionedText;
+import pl.skidam.automodpack_core.screen.DownloadView;
+import pl.skidam.automodpack_core.screen.FailureCategory;
+import pl.skidam.automodpack_core.screen.FailureDestination;
+import pl.skidam.automodpack_core.screen.FailureRequest;
+import pl.skidam.automodpack_core.screen.Prompts;
+import pl.skidam.automodpack_core.screen.ScreenManager;
+import pl.skidam.automodpack_core.screen.UpdateType;
+
+/**
+ * Opens screens whose whole input is plain data, so the UI atlas can capture them without staging the network or
+ * storage state that normally leads there. Prompts go through {@link ScreenManager#show} like the real callers; screens
+ * fed by live engine state are reached through real flows instead.
+ */
+final class AutoTestScreens {
+	private static final String FINGERPRINT = "3f9a1c7be2d84f6a9b0c5e7d1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d";
+	private static final String OTHER_FINGERPRINT = "a17c3e9f00b2d4e6f8a0c2e4f6a8b0d2e4f6a8c0e2a4c6e8f0a2b4c6d8e0f2a4";
+	private static final Map<String, Runnable> FIXTURES = fixtures();
+
+	private AutoTestScreens() {}
+
+	static String show(JsonObject req) {
+		String name = AutoTestTransport.optString(req, "name");
+		Runnable fixture = FIXTURES.get(name);
+		if (fixture == null) return AutoTestTransport.err("unknown screen fixture: " + name);
+		fixture.run();
+		return AutoTestTransport.ok();
+	}
+
+	static String list() {
+		JsonArray names = new JsonArray();
+		FIXTURES.keySet().forEach(names::add);
+		JsonObject o = new JsonObject();
+		o.addProperty("ok", true);
+		o.add("fixtures", names);
+		return o.toString();
+	}
+
+	/**
+	 * Resizes the game window in pixels; the GUI-scaled size follows from the scale in options.txt. Minecraft 26.x
+	 * drives its SDL window through {@code Window.setWindowed}; older versions resize the GLFW window, whose
+	 * framebuffer-size callback re-lays out the GUI. Both are reached reflectively: the methods only exist unobfuscated
+	 * on 26.x, and not every loader's compile classpath carries LWJGL.
+	 */
+	static String window(JsonObject req) throws ReflectiveOperationException {
+		int width = AutoTestTransport.optInt(req, "width", 0);
+		int height = AutoTestTransport.optInt(req, "height", 0);
+		if (width <= 0 || height <= 0) return AutoTestTransport.err("window needs a positive width and height");
+		Object window = Minecraft.getInstance().getWindow();
+		try {
+			window.getClass().getMethod("setWindowed", int.class, int.class).invoke(window, width, height);
+			// SDL (26.3+) reports the new window size and the new pixel size as two events, and a frame can render
+			// between them: the old layout in the new window, where a scrolling label past the right edge gets a
+			// zero-width scissor and crashes. Apply both now, in order; the late events repeat the same size. Xvfb
+			// draws at pixel density 1, so the pixel size is the window size. The GLFW builds (26.1, 26.2) keep other
+			// callback signatures and never hit the gap in the atlas.
+			applyResizeNow(window, width, height);
+			return AutoTestTransport.ok();
+		} catch (NoSuchMethodException sdlAbsent) {
+			Class<?> glfw = Class.forName("org.lwjgl.glfw.GLFW", true, Minecraft.class.getClassLoader());
+			long handle = (long) glfw.getMethod("glfwGetCurrentContext").invoke(null);
+			if (handle == 0L) return AutoTestTransport.err("no current GLFW context on the client thread");
+			glfw.getMethod("glfwSetWindowSize", long.class, int.class, int.class).invoke(null, handle, width, height);
+			return AutoTestTransport.ok();
+		}
+	}
+
+	private static void applyResizeNow(Object window, int width, int height) throws ReflectiveOperationException {
+		Method onResize;
+		Method onFramebufferResize;
+		try {
+			onResize = window.getClass().getDeclaredMethod("onResize", int.class, int.class);
+			onFramebufferResize = window.getClass().getDeclaredMethod("onFramebufferResize", int.class, int.class);
+		} catch (NoSuchMethodException glfwCallbacks) {
+			return;
+		}
+		onResize.setAccessible(true);
+		onResize.invoke(window, width, height);
+		onFramebufferResize.setAccessible(true);
+		onFramebufferResize.invoke(window, width, height);
+	}
+
+	private static Map<String, Runnable> fixtures() {
+		Map<String, Runnable> f = new LinkedHashMap<>();
+		f.put("prompt.offer", () -> ScreenManager.show(Prompts.offer()));
+		f.put("prompt.versionOffer.update", () -> ScreenManager.show(Prompts.versionOffer("5.0.0", "4.0.2", true)));
+		f.put(
+				"prompt.versionOffer.cannotUpdate",
+				() -> ScreenManager.show(Prompts.versionOffer("5.0.0", "4.0.2", false)));
+		f.put(
+				"prompt.originChange", () -> ScreenManager.show(
+						Prompts.originChange("Skyward SMP", "play.skyward.net:25565", "mc.skyward-backup.org:25565")));
+		f.put("prompt.detachedJoin.same", () -> ScreenManager.show(Prompts.detachedJoin("Skyward SMP", true)));
+		f.put("prompt.detachedJoin.risk", () -> ScreenManager.show(Prompts.detachedJoin("Skyward SMP", false)));
+		f.put("prompt.error.noRetry", () -> ScreenManager.show(Prompts.failure(failure(null))));
+		f.put("prompt.error.retry", () -> ScreenManager.show(Prompts.failure(failure(() -> {}))));
+		f.put(
+				"prompt.pinMismatch", () -> ScreenManager
+						.show(Prompts.pinMismatch("play.skyward.net:25565", FINGERPRINT, OTHER_FINGERPRINT)));
+		f.put(
+				"prompt.fingerprint",
+				() -> ScreenManager.show(Prompts.fingerprintVerification(FINGERPRINT, "play.skyward.net:25565")));
+		f.put("prompt.skipVerification", () -> ScreenManager.show(Prompts.skipVerification()));
+		f.put("prompt.crossVersion.switch", () -> crossVersion(false, true, false));
+		f.put("prompt.crossVersion.installAnyway", () -> crossVersion(false, false, true));
+		f.put("prompt.crossVersion.manual", () -> crossVersion(false, false, false));
+		f.put("prompt.crossVersion.loaderSwitch", () -> crossVersion(true, true, false));
+		f.put("prompt.crossVersion.loaderInstallAnyway", () -> crossVersion(true, false, true));
+		f.put(
+				"prompt.crossVersion.contract",
+				() -> ScreenManager.show(
+						Prompts.crossVersion(
+								"automodpack.crossVersion.contractMismatchTitle",
+								List.of(VersionedText.str("automodpack.crossVersion.contractMismatch")), false)));
+		for (UpdateType type : UpdateType.values()) {
+			f.put("prompt.restart." + type.name().toLowerCase(Locale.ROOT), () -> ScreenManager.restart(type, null));
+		}
+		f.put(
+				"download.progress",
+				() -> ScreenImpl.setScreen(new DownloadScreen(new FakeDownload(), "Skyward SMP", () -> {})));
+		f.put("download.waiting", ScreenManager::waiting);
+		for (WorldModpackWarningScreen.Reason reason : WorldModpackWarningScreen.Reason.values()) {
+			for (boolean switchAvailable : new boolean[]{false, true}) {
+				f.put(
+						"worldGuard." + reason.name().toLowerCase(Locale.ROOT) + (switchAvailable ? ".switch" : ""),
+						() -> worldGuard(reason, switchAvailable));
+			}
+		}
+		return f;
+	}
+
+	private static FailureRequest failure(Runnable retry) {
+		IOException cause = new IOException("Connection reset by peer");
+		return FailureRequest.of(
+				cause, "automodpack.error.update", FailureCategory.CONNECTION, FailureDestination.CURRENT_SCREEN,
+				retry);
+	}
+
+	private static void crossVersion(boolean loader, boolean canSwitch, boolean installAnyway) {
+		String target = loader ? "Minecraft 26.3 / neoforge 26.3.0.76" : "Minecraft 1.21.1 / fabric 0.16.10";
+		String current = "Minecraft 26.3 / fabric 0.18.4";
+		List<String> paragraphs = new ArrayList<>();
+		if (loader) {
+			paragraphs.add(VersionedText.str("automodpack.crossVersion.loaderMismatch"));
+		} else {
+			paragraphs.add(VersionedText.str("automodpack.crossVersion.pack", "Skyward SMP", "214", "1.2 GiB"));
+		}
+		paragraphs.add(VersionedText.str("automodpack.crossVersion.versions", target, current));
+		if (canSwitch) {
+			paragraphs.add(VersionedText.str("automodpack.crossVersion.instanceWarning"));
+		} else if (installAnyway) {
+			paragraphs.add(VersionedText.str("automodpack.crossVersion.manualInstall", target));
+		} else {
+			paragraphs.add(VersionedText.str("automodpack.crossVersion.manual", target));
+		}
+		String title = loader ? "automodpack.crossVersion.loaderTitle" : "automodpack.crossVersion.title";
+		ScreenManager.show(Prompts.crossVersion(title, paragraphs, canSwitch, installAnyway));
+	}
+
+	private static void worldGuard(WorldModpackWarningScreen.Reason reason, boolean switchAvailable) {
+		String current = reason == WorldModpackWarningScreen.Reason.NO_ACTIVE_PACK ? "" : "Skyward SMP";
+		String expected = reason == WorldModpackWarningScreen.Reason.DIFFERENT_PACK ? "Alpha Pack" : "Skyward SMP";
+		WorldModpackWarningScreen.Model model = new WorldModpackWarningScreen.Model(
+				"New World", expected, "2026-12-08 19:53", current, reason, switchAvailable);
+		ScreenImpl.setScreen(
+				new WorldModpackWarningScreen(
+						ScreenImpl.currentScreen(), model, () -> {}, () -> {}, () -> {}, () -> {}));
+	}
+
+	/** A download frozen mid-transfer: two files in flight, one failure, about a third done. */
+	private static final class FakeDownload implements DownloadView {
+		@Override
+		public boolean isRunning() {
+			return true;
+		}
+
+		@Override
+		public boolean isCancelled() {
+			return false;
+		}
+
+		@Override
+		public String getStage() {
+			return "81/214";
+		}
+
+		@Override
+		public double getPrecisePercentage() {
+			return 37.4;
+		}
+
+		@Override
+		public long getDownloadSpeed() {
+			return 4_718_592L;
+		}
+
+		@Override
+		public long getETA() {
+			return 42L;
+		}
+
+		@Override
+		public long acquired() {
+			return 81L;
+		}
+
+		@Override
+		public long failed() {
+			return 1L;
+		}
+
+		@Override
+		public List<String> downloadingNames() {
+			return List.of("sodium-fabric-0.6.13+mc26.3.jar", "complementary-reimagined-r5.5.1.zip");
+		}
+
+		@Override
+		public void cancelAllAndShutdown() {}
+	}
+}

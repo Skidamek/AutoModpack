@@ -205,7 +205,11 @@ def test_render_wrapper_priority_and_hmc_xvfb_flag(tmp_path: Path, monkeypatch):
     import shutil
 
     monkeypatch.setattr(shutil, "which", lambda cmd: f"/usr/bin/{cmd}" if cmd in ("xvfb-run", "gamescope") else None)
-    assert linux_render_wrapper(1280, 720) == ["/usr/bin/xvfb-run", "-a", "-s", "-screen 0 1280x720x24"]
+    first = linux_render_wrapper(1280, 720)
+    second = linux_render_wrapper(1280, 720)
+    assert first[:2] == ["/usr/bin/xvfb-run", "-n"] and first[3:] == ["-s", "-screen 0 1280x720x24"]
+    # Parallel cases must never share a display: the first to exit would take the other's X server down.
+    assert first[2] != second[2]
     monkeypatch.setattr(shutil, "which", lambda cmd: "/usr/bin/gamescope" if cmd == "gamescope" else None)
     assert linux_render_wrapper(1280, 720) == ["/usr/bin/gamescope", "--backend", "headless", "-W", "1280", "-H", "720", "--"]
     monkeypatch.setattr(shutil, "which", lambda _cmd: None)

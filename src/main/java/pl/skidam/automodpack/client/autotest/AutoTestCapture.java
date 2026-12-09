@@ -91,6 +91,8 @@ final class AutoTestCapture {
 			Boolean checked = e.checked();
 			if (checked != null) o.addProperty("checked", checked);
 			if (e.partial()) o.addProperty("partial", true);
+			// The atlas flags a label wider than its button: vanilla scrolls it, so players never read it whole.
+			if (e.widget() != null) o.addProperty("textWidth", Minecraft.getInstance().font.width(e.widget().getMessage()));
 			o.addProperty("type", e.type());
 			o.addProperty("class", e.className());
 			a.add(o);

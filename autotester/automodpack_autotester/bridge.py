@@ -77,6 +77,8 @@ class BridgeClient:
         self._sock: socket.socket | None = None
         self._rfile = None
         self._next_id = 1
+        # Set when the bridge was found through a local game directory; the UI atlas writes its reports there.
+        self.game_dir: Path | None = None
 
     @classmethod
     def from_state_file(cls, game_dir: Path, token: str, host: str = "127.0.0.1", timeout: float = 20.0) -> "BridgeClient | None":
@@ -89,7 +91,9 @@ class BridgeClient:
             return None
         if data.get("status") != "ready" or not data.get("port"):
             return None
-        return cls(host=host, port=int(data["port"]), token=token, timeout=timeout)
+        client = cls(host=host, port=int(data["port"]), token=token, timeout=timeout)
+        client.game_dir = game_dir
+        return client
 
     def close(self) -> None:
         with self._lock:
@@ -174,6 +178,17 @@ class BridgeClient:
     def pause(self) -> None:
         self.call("pause")
 
+    def show(self, fixture: str) -> None:
+        """Opens an autotest screen fixture (pure-data screens such as prompts); see AutoTestScreens."""
+        self.call("show", name=fixture)
+
+    def fixtures(self) -> list[str]:
+        return list(self.call("fixtures").get("fixtures") or ())
+
+    def window(self, width: int, height: int) -> None:
+        """Resizes the game window in pixels."""
+        self.call("window", width=width, height=height)
+
     def key(self, key_code: int, scan_code: int = 0, modifiers: int = 0) -> None:
         self.call("key", keyCode=key_code, scanCode=scan_code, modifiers=modifiers)
 
@@ -246,17 +261,26 @@ class BridgeClient:
     def assert_layout_clean(self) -> None:
         """Verify visible buttons/textfields stay within screen bounds and do not overlap."""
         g = self.gui()
-        sw, sh = int(g.get("screenWidth") or 0), int(g.get("screenHeight") or 0)
-        if sw <= 0 or sh <= 0:
-            return
-        widgets = [e for e in (list(g.get("buttons") or ()) + list(g.get("textFields") or ())) if e.get("visible", True)]
-        for w in widgets:
-            x, y, ww, hh = int(w["x"]), int(w["y"]), int(w["width"]), int(w["height"])
-            if x < -2 or y < -2 or x + ww > sw + 2 or y + hh > sh + 2:
-                raise AssertionError(f"Widget {w.get('text')!r} out of bounds ({x},{y},{ww}x{hh}) on {sw}x{sh} screen {g.get('screenName')}")
-        for i, a in enumerate(widgets):
-            for b in widgets[i + 1 :]:
-                ax1, ay1, ax2, ay2 = int(a["x"]), int(a["y"]), int(a["x"]) + int(a["width"]), int(a["y"]) + int(a["height"])
-                bx1, by1, bx2, by2 = int(b["x"]), int(b["y"]), int(b["x"]) + int(b["width"]), int(b["y"]) + int(b["height"])
-                if ax1 < bx2 and ax2 > bx1 and ay1 < by2 and ay2 > by1:
-                    raise AssertionError(f"Overlapping widgets on {g.get('screenName')}: {a.get('text')!r} and {b.get('text')!r}")
+        problems = layout_problems(g)
+        if problems:
+            raise AssertionError(f"{problems[0]} on screen {g.get('screenName')}")
+
+
+def layout_problems(g: dict[str, Any]) -> list[str]:
+    """Visible buttons and text fields that leave the screen or overlap each other."""
+    sw, sh = int(g.get("screenWidth") or 0), int(g.get("screenHeight") or 0)
+    if sw <= 0 or sh <= 0:
+        return []
+    widgets = [e for e in (list(g.get("buttons") or ()) + list(g.get("textFields") or ())) if e.get("visible", True)]
+    problems: list[str] = []
+    for w in widgets:
+        x, y, ww, hh = int(w["x"]), int(w["y"]), int(w["width"]), int(w["height"])
+        if x < -2 or y < -2 or x + ww > sw + 2 or y + hh > sh + 2:
+            problems.append(f"Widget {w.get('text')!r} out of bounds ({x},{y},{ww}x{hh}) on {sw}x{sh}")
+    for i, a in enumerate(widgets):
+        for b in widgets[i + 1 :]:
+            ax1, ay1, ax2, ay2 = int(a["x"]), int(a["y"]), int(a["x"]) + int(a["width"]), int(a["y"]) + int(a["height"])
+            bx1, by1, bx2, by2 = int(b["x"]), int(b["y"]), int(b["x"]) + int(b["width"]), int(b["y"]) + int(b["height"])
+            if ax1 < bx2 and ax2 > bx1 and ay1 < by2 and ay2 > by1:
+                problems.append(f"Overlapping widgets {a.get('text')!r} and {b.get('text')!r}")
+    return problems

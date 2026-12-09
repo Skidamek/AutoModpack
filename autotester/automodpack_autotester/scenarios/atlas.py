@@ -1,0 +1,422 @@
+"""UI atlas: walk every AutoModpack screen and variant, capturing each at every atlas size (see ../atlas.py)."""
+from __future__ import annotations
+
+import json
+import time
+import zipfile
+from pathlib import Path
+
+from .. import atlas
+from ..bridge import BridgeClient, Selector, select_elements
+from ..harness import TestCase
+from . import scenario, wait_for_tls_fingerprint
+from .groups import _rewrite_installed_mc_version, _row_texts, _stage_group_file
+from .offline import _click_first
+
+GROUPS = {
+    "modpack": {"name": "Skyward SMP", "auto-exclude-server-side-mods": "METADATA"},
+    "categories": {
+        "shaders": {"name": "Shaders", "description": "Pick one shader pack or leave disabled", "pick": "AT_MOST_ONE"},
+        "extras": {"name": "Extras", "description": "Optional client-side enhancements", "pick": "ANY"},
+    },
+    "groups": {
+        "main": {"name": "Core", "selection": "REQUIRED", "from-server": []},
+        "complementary": {"name": "Complementary Reimagined", "description": "Balanced lighting", "category": "shaders", "selection": "RECOMMENDED"},
+        "bsl": {"name": "BSL Shaders", "description": "Warm stylized shaders", "category": "shaders", "selection": "OPTIONAL"},
+        "minimap": {"name": "Xaero's Minimap", "description": "HUD map and waypoints", "category": "extras", "selection": "RECOMMENDED"},
+        "zoom": {"name": "Zoomify", "description": "Smooth spyglass zoom", "category": "extras", "selection": "RECOMMENDED"},
+        "audio": {"name": "Ambient Sounds", "description": "Biome soundscape overhaul", "category": "extras", "selection": "OPTIONAL"},
+    },
+}
+GROUP_IDS = ("main", "complementary", "bsl", "minimap", "zoom", "audio")
+
+
+def _shoot(bridge: BridgeClient, screen: str, *, clean: bool = True) -> None:
+    if clean:
+        bridge.assert_layout_clean()
+    time.sleep(0.25)
+    atlas.capture(bridge, screen)
+
+
+def _unverified_jar(path: Path, marker: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("META-INF/MANIFEST.MF", f"Manifest-Version: 1.0\nX-Atlas: {marker}\n")
+
+
+def _stage_pack(case: TestCase) -> None:
+    case.configure_server(connection_mode="HOLEPUNCH", overrides=json.loads(json.dumps(GROUPS)))
+    for gid in GROUP_IDS:
+        _stage_group_file(case.server.server_dir, gid, f"{gid}-content\n")
+
+
+def _publish(case: TestCase) -> None:
+    assert case.server.rcon("automodpack generate").returncode == 0
+    case.server.wait_for_log(r"\[Rcon: (PUBLISHED|NO_CHANGES|FAILED)", timeout=120.0)
+
+
+def _boot_with_server(case: TestCase, client_name: str = "default", *, fast_timers: bool = True):
+    client = case.client(client_name)
+    case.server.start()
+    client.start(fast_timers=fast_timers, render=True)
+    case.server.wait_ready(timeout=float(case.settings["timeouts"]["serverStartSeconds"]))
+    fp = wait_for_tls_fingerprint(case, timeout=60.0)
+    bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+    return client, bridge, fp
+
+
+def _join(case: TestCase, bridge: BridgeClient, fp: str) -> None:
+    bridge.connect(f"{case.server.host}:{case.server.game_port}#amp1={fp}")
+
+
+def _after_fingerprint(bridge: BridgeClient, fp: str, wanted: tuple[str, ...], *, timeout: float = 60.0) -> str:
+    """Waits for one of `wanted`, answering a fingerprint check on the way."""
+    names = (*wanted, "FingerprintVerificationScreen")
+    bridge.wait_until(lambda s: s.get("screenName") in names, timeout=timeout, use_gui=False, desc=f"one of {wanted}")
+    if bridge.state().get("screenName") == "FingerprintVerificationScreen":
+        bridge.type_text(Selector(role="textfield"), fp, timeout=10.0)
+        bridge.click(Selector(role="button", key="automodpack.validation.verify", enabled=True), timeout=15.0)
+        bridge.wait_until(lambda s: s.get("screenName") in wanted, timeout=timeout, use_gui=False, desc=f"one of {wanted}")
+    return str(bridge.state().get("screenName"))
+
+
+def _install(case: TestCase, bridge: BridgeClient, fp: str) -> None:
+    _join(case, bridge, fp)
+    bridge.wait_screen("PackConfirmScreen", timeout=60.0)
+    bridge.click(Selector(role="button", key="automodpack.firstConnect.download", enabled=True), timeout=30.0)
+    bridge.wait_until(
+        lambda s: s.get("screenName") in ("JoinMultiplayerScreen", "TitleScreen", "DisconnectedScreen", "Restart") or s.get("inWorld"),
+        timeout=120.0,
+        use_gui=False,
+        desc="install completes",
+    )
+
+
+def _to_installed_modpacks(bridge: BridgeClient) -> None:
+    if bridge.state().get("screenName") == "Restart":
+        bridge.click(Selector(role="button", key="automodpack.restart.cancel", enabled=True), timeout=15.0)
+        bridge.wait_until(lambda s: s.get("screenName") != "Restart", timeout=30.0, use_gui=False, desc="restart prompt dismissed")
+    if bridge.state().get("inWorld"):
+        bridge.disconnect()
+        bridge.wait_until(lambda s: not s.get("inWorld"), timeout=20.0, use_gui=False, desc="left the world")
+    for _ in range(4):
+        name = bridge.state().get("screenName")
+        if name == "InstalledModpacksScreen":
+            return
+        if name == "JoinMultiplayerScreen":
+            bridge.click(Selector(role="button", key="automodpack.packManager.button", enabled=True), timeout=15.0)
+            bridge.wait_screen("InstalledModpacksScreen", timeout=30.0)
+            return
+        if name == "TitleScreen":
+            bridge.click(Selector(role="button", key="menu.multiplayer", enabled=True), timeout=15.0)
+            bridge.wait_screen("JoinMultiplayerScreen", timeout=30.0)
+            continue
+        bridge.key(256)
+        time.sleep(0.5)
+    raise AssertionError(f"could not reach InstalledModpacksScreen from {bridge.state().get('screenName')!r}")
+
+
+def _open_settings(bridge: BridgeClient) -> None:
+    _to_installed_modpacks(bridge)
+    bridge.wait_until(lambda g: any("Skyward SMP" in t for t in _row_texts(g)), timeout=20.0, desc="installed pack listed")
+    bridge.click(Selector(role="other", text="Skyward SMP"), timeout=15.0)
+    bridge.wait_screen("ModpackSettingsScreen", timeout=30.0)
+
+
+def _back_to(bridge: BridgeClient, screen: str) -> None:
+    bridge.click(Selector(role="button", key="automodpack.back", enabled=True), timeout=15.0)
+    bridge.wait_screen(screen, timeout=30.0)
+
+
+@scenario("atlas-fixtures", description="Atlas: every pure-data screen fixture (prompts, download, world guard) at every size", groups=("atlas",))
+def atlas_fixtures(case: TestCase) -> None:
+    client = case.client("default")
+    try:
+        with case.step("boot client"):
+            # Real timers, so the skip-verification countdown reads as players see it.
+            client.start(fast_timers=False, render=True)
+            bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+            bridge.wait_screen("TitleScreen")
+            _shoot(bridge, "title", clean=False)
+        for fixture in bridge.fixtures():
+            with case.step(f"capture {fixture}"):
+                before = bridge.state().get("screenRevision")
+                bridge.show(fixture)
+                bridge.wait_until(lambda s: s.get("screenRevision") != before, timeout=10.0, use_gui=False, desc=f"{fixture} opened")
+                _shoot(bridge, fixture.replace(".", "-"))
+    finally:
+        atlas.collect(client.game_dir, case.target.id)
+        client.stop(force=True)
+
+
+@scenario("atlas-install", description="Atlas: first-install confirm (verified and unverified), review customize, and the install flow", groups=("atlas",))
+def atlas_install(case: TestCase) -> None:
+    clients = []
+    try:
+        with case.step("stage pack without jars"):
+            _stage_pack(case)
+        with case.step("connect and capture the verified first-install confirm and its customize page"):
+            client, bridge, fp = _boot_with_server(case)
+            clients.append(client)
+            _join(case, bridge, fp)
+            bridge.wait_screen("PackConfirmScreen", timeout=60.0)
+            _shoot(bridge, "pack-confirm-first-install")
+            bridge.click(Selector(role="button", key="automodpack.confirm.customize", enabled=True), timeout=15.0)
+            bridge.wait_screen("GroupSelectionScreen", timeout=30.0)
+            _shoot(bridge, "group-selection-review")
+            bridge.key(256)
+            bridge.wait_screen("PackConfirmScreen", timeout=30.0)
+            bridge.click(Selector(role="button", key="automodpack.firstConnect.cancel", enabled=True), timeout=15.0)
+            bridge.wait_until(lambda s: s.get("screenName") != "PackConfirmScreen", timeout=30.0, use_gui=False, desc="declined")
+            client.stop(force=False)
+
+        with case.step("stage unverified jars and local mods, capture the unverified first-install confirm"):
+            mods = case.server.server_dir / "automodpack" / "host-modpack" / "main" / "mods"
+            for idx in range(1, 9):
+                _unverified_jar(mods / f"custom-pack-mod-{idx:02d}.jar", f"pack-{idx}")
+            _publish(case)
+            fresh = case.client("unverified")
+            clients.append(fresh)
+            for idx in range(1, 3):
+                _unverified_jar(fresh.game_dir / "mods" / f"player-local-mod-{idx}.jar", f"local-{idx}")
+            fresh.start(fast_timers=False, render=True)
+            bridge = fresh.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+            _join(case, bridge, fp)
+            bridge.wait_screen("PackConfirmScreen", timeout=60.0)
+            _shoot(bridge, "pack-confirm-first-install-unverified")
+    finally:
+        for client in clients:
+            atlas.collect(client.game_dir, case.target.id)
+
+
+@scenario("atlas-manage", description="Atlas: management pages, timeline, files, repair, and every update/rollback/deactivate/remove preview", groups=("atlas",))
+def atlas_manage(case: TestCase) -> None:
+    client = None
+    try:
+        with case.step("install the pack"):
+            _stage_pack(case)
+            client, bridge, fp = _boot_with_server(case)
+            _install(case, bridge, fp)
+
+        with case.step("capture the management pages"):
+            _to_installed_modpacks(bridge)
+            bridge.wait_until(lambda g: any("Skyward SMP" in t for t in _row_texts(g)), timeout=20.0, desc="installed pack listed")
+            _shoot(bridge, "installed-modpacks")
+            bridge.click(Selector(role="button", key="automodpack.pinnedMods.button", enabled=True), timeout=15.0)
+            bridge.wait_screen("PinnedModsScreen", timeout=30.0)
+            time.sleep(1.0)
+            _shoot(bridge, "pinned-mods")
+            _back_to(bridge, "InstalledModpacksScreen")
+            bridge.click(Selector(role="other", text="Skyward SMP"), timeout=15.0)
+            bridge.wait_screen("ModpackSettingsScreen", timeout=30.0)
+            _shoot(bridge, "modpack-settings-active")
+            bridge.click(Selector(role="button", key="automodpack.management.groups", enabled=True), timeout=15.0)
+            bridge.wait_screen("GroupSelectionScreen", timeout=30.0)
+            _shoot(bridge, "group-selection-settings")
+            _back_to(bridge, "ModpackSettingsScreen")
+            bridge.click(Selector(role="button", key="automodpack.management.history", enabled=True), timeout=15.0)
+            bridge.wait_screen("ContentHistoryScreen", timeout=30.0)
+            _shoot(bridge, "pack-history")
+            bridge.key(256)
+            bridge.wait_screen("ModpackSettingsScreen", timeout=30.0)
+            bridge.click(Selector(role="button", key="automodpack.management.packFiles", enabled=True), timeout=15.0)
+            bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
+            _shoot(bridge, "pack-files")
+            bridge.key(256)
+            bridge.wait_screen("ModpackSettingsScreen", timeout=30.0)
+            bridge.click(Selector(role="button", key="automodpack.management.repair", enabled=True), timeout=15.0)
+            bridge.wait_screen("OfflineRepairScreen", timeout=60.0)
+            bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.repair.apply")) or None, timeout=60.0, desc="repair inspected")
+            _shoot(bridge, "offline-repair")
+            bridge.key(256)
+            bridge.wait_screen("ModpackSettingsScreen", timeout=30.0)
+
+        with case.step("publish v2 with a new group and capture the update preview, its files, and the restart prompt"):
+            _stage_group_file(case.server.server_dir, "main", "main-content-v2\n")
+            overrides = json.loads(json.dumps(GROUPS))
+            overrides["groups"]["sky"] = {"name": "Sky Tweaks", "description": "Brighter sunsets", "category": "extras", "selection": "OPTIONAL"}
+            case.configure_server(connection_mode="HOLEPUNCH", overrides=overrides)
+            _stage_group_file(case.server.server_dir, "sky", "sky-content\n")
+            assert case.server.rcon("automodpack config reload").returncode == 0
+            _publish(case)
+            bridge.click(Selector(role="button", key="automodpack.management.update", enabled=True), timeout=15.0)
+            _after_fingerprint(bridge, fp, ("UpdatePreviewScreen",))
+            _shoot(bridge, "update-preview")
+            bridge.click(Selector(role="button", key="automodpack.browser.reviewFiles", enabled=True), timeout=15.0)
+            bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
+            _shoot(bridge, "update-preview-files")
+            bridge.key(256)
+            bridge.wait_screen("UpdatePreviewScreen", timeout=30.0)
+            bridge.click(Selector(role="button", key="automodpack.update.apply", enabled=True), timeout=15.0)
+            bridge.wait_until(
+                lambda s: s.get("screenName") in ("Restart", "InstalledModpacksScreen", "ModpackSettingsScreen") or s.get("inWorld"),
+                timeout=120.0,
+                use_gui=False,
+                desc="v2 applies",
+            )
+            if bridge.state().get("screenName") == "Restart":
+                _shoot(bridge, "prompt-restart-update-with-changes")
+                if select_elements(bridge.gui(), Selector(role="button", key="automodpack.changelog.view", enabled=True)):
+                    bridge.click(Selector(role="button", key="automodpack.changelog.view", enabled=True), timeout=15.0)
+                    bridge.wait_screen("ChangelogScreen", timeout=30.0)
+                    _shoot(bridge, "changelog")
+                    bridge.key(256)
+                    bridge.wait_screen("Restart", timeout=30.0)
+
+        with case.step("capture the timeline, a selected snapshot, its files, and the rollback preview"):
+            _to_installed_modpacks(bridge)
+            bridge.click(Selector(role="button", key="automodpack.management.timelineAndStorage", enabled=True), timeout=15.0)
+            bridge.wait_screen("StateHistoryScreen", timeout=30.0)
+            bridge.wait_until(lambda g: sum(1 for t in _row_texts(g) if "Skyward SMP" in t) >= 2, timeout=20.0, desc="timeline has the update")
+            _shoot(bridge, "timeline")
+            bridge.click(Selector(role="other", text="Skyward SMP installed"), timeout=15.0)
+            _shoot(bridge, "timeline-selected")
+            bridge.click(Selector(role="button", key="automodpack.stateHistory.files", enabled=True), timeout=15.0)
+            bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
+            bridge.click(Selector(role="other", text="config/minimap.txt"), timeout=15.0)
+            _shoot(bridge, "timeline-files")
+            bridge.click(Selector(role="button", key="automodpack.browser.showFolders", enabled=True), timeout=15.0)
+            _shoot(bridge, "timeline-files-folders")
+            bridge.click(Selector(role="button", key="automodpack.browser.showFlatList", enabled=True), timeout=15.0)
+            bridge.click(Selector(role="button", key="automodpack.browser.showAllFiles", enabled=True), timeout=15.0)
+            _shoot(bridge, "timeline-files-all")
+            _back_to(bridge, "StateHistoryScreen")
+
+        with case.step("capture the rollback preview from pack history"):
+            _open_settings(bridge)
+            bridge.click(Selector(role="button", key="automodpack.management.history", enabled=True), timeout=15.0)
+            bridge.wait_screen("ContentHistoryScreen", timeout=30.0)
+            bridge.wait_until(lambda g: len(select_elements(g, Selector(role="other", text="Updated"))) >= 2, timeout=20.0, desc="two pack generations listed")
+            _shoot(bridge, "pack-history-two-generations")
+            bridge.click(Selector(role="other", text="Updated", index=1), timeout=15.0)
+            bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
+            _shoot(bridge, "pack-history-entry")
+            restore = Selector(role="button", key="automodpack.history.restore", enabled=True)
+            if select_elements(bridge.gui(), restore):
+                bridge.click(restore, timeout=15.0)
+                bridge.wait_screen("UpdatePreviewScreen", timeout=60.0)
+                _shoot(bridge, "rollback-preview")
+                bridge.click(Selector(role="button", key="automodpack.back", enabled=True), timeout=15.0)
+                bridge.wait_until(lambda s: s.get("screenName") != "UpdatePreviewScreen", timeout=30.0, use_gui=False, desc="rollback declined")
+            else:
+                print("atlas-manage: the older generation is not kept locally, so there is no rollback preview to capture", flush=True)
+
+        with case.step("capture the deactivate and remove previews"):
+            _open_settings(bridge)
+            bridge.click(Selector(role="button", key="automodpack.management.deactivate", enabled=True), timeout=15.0)
+            bridge.wait_screen("UpdatePreviewScreen", timeout=60.0)
+            _shoot(bridge, "deactivation-preview")
+            _back_to(bridge, "ModpackSettingsScreen")
+            bridge.click(Selector(role="button", key="automodpack.management.remove", enabled=True), timeout=15.0)
+            bridge.wait_screen("UpdatePreviewScreen", timeout=60.0)
+            _shoot(bridge, "removal-preview")
+            _back_to(bridge, "ModpackSettingsScreen")
+
+        with case.step("publish an unverified jar and capture the gated update confirm, then the trusted update preview"):
+            _unverified_jar(case.server.server_dir / "automodpack" / "host-modpack" / "main" / "mods" / "custom-pack-mod-01.jar", "update")
+            _publish(case)
+            bridge.click(Selector(role="button", key="automodpack.management.update", enabled=True), timeout=15.0)
+            _after_fingerprint(bridge, fp, ("PackConfirmScreen", "UpdatePreviewScreen"))
+            _shoot(bridge, "pack-confirm-update-unverified")
+            _back_to(bridge, "ModpackSettingsScreen")
+            bridge.click(Selector(role="button", key="automodpack.management.trustPack", enabled=True), timeout=15.0)
+            bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.management.untrustPack")) or None, timeout=15.0, desc="pack trusted")
+            _shoot(bridge, "modpack-settings-trusted")
+            bridge.click(Selector(role="button", key="automodpack.management.update", enabled=True), timeout=15.0)
+            _after_fingerprint(bridge, fp, ("UpdatePreviewScreen", "PackConfirmScreen"))
+            _shoot(bridge, "update-preview-trusted-unverified")
+            _back_to(bridge, "ModpackSettingsScreen")
+    finally:
+        if client is not None:
+            atlas.collect(client.game_dir, case.target.id)
+
+
+@scenario("atlas-version-switch", description="Atlas: preload version-mismatch toast and the manual and automatic version-switch previews", groups=("atlas",))
+def atlas_version_switch(case: TestCase) -> None:
+    client = None
+    try:
+        with case.step("install the pack"):
+            _stage_pack(case)
+            client, bridge, fp = _boot_with_server(case)
+            _install(case, bridge, fp)
+            client.stop(force=False)
+            case.server.stop(force=False)
+
+        with case.step("capture the preload mismatch toast and the inactive pack page"):
+            _rewrite_installed_mc_version(client.game_dir, "1.20.1", deactivate=False)
+            client.start(fast_timers=case.fast_timers, render=True)
+            bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+            bridge.wait_screen("TitleScreen")
+            time.sleep(0.35)
+            # The toast slides out after a few seconds, so one size is all it gets.
+            atlas.resize(bridge, *atlas.DEFAULT_SIZE)
+            bridge.screenshot("title-version-mismatch-toast__640x360")
+            client.stop(force=False)
+
+        with case.step("activate without launcher metadata: manual switch preview"):
+            _rewrite_installed_mc_version(client.game_dir, "1.20.1", deactivate=True)
+            client.start(fast_timers=case.fast_timers, render=True)
+            bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+            _open_settings(bridge)
+            _shoot(bridge, "modpack-settings-inactive")
+            bridge.click(Selector(role="button", key="automodpack.management.activate", enabled=True), timeout=15.0)
+            bridge.wait_screen("UpdatePreviewScreen", timeout=30.0)
+            _shoot(bridge, "activate-manual-version-switch")
+            _back_to(bridge, "ModpackSettingsScreen")
+
+        with case.step("activate with Prism metadata: automatic switch preview"):
+            (client.game_dir.parent / "mmc-pack.json").write_text(
+                json.dumps({"formatVersion": 1, "components": [{"uid": "net.minecraft", "version": case.target.minecraft}, {"uid": "net.fabricmc.fabric-loader", "version": "0.16.10"}]}),
+                encoding="utf-8",
+            )
+            bridge.click(Selector(role="button", key="automodpack.management.activate", enabled=True), timeout=15.0)
+            bridge.wait_screen("UpdatePreviewScreen", timeout=30.0)
+            _shoot(bridge, "activate-auto-version-switch")
+    finally:
+        if client is not None:
+            atlas.collect(client.game_dir, case.target.id)
+
+
+@scenario("atlas-world", description="Atlas: LAN screen with the Hosting button and the hosting screen in a singleplayer world", groups=("atlas",))
+def atlas_world(case: TestCase) -> None:
+    client = case.client("default")
+    client.write_game_file("automodpack/host-modpack/main/config/atlas.txt", b"published by the atlas\n")
+    try:
+        with case.step("boot client and create a world"):
+            client.start(fast_timers=case.fast_timers, render=True)
+            bridge = client.wait_ready(timeout=float(case.settings["timeouts"]["clientStartSeconds"]))
+            bridge.wait_screen("TitleScreen")
+            bridge.click(Selector(role="button", text="Singleplayer"))
+            bridge.wait_until(lambda g: select_elements(g, Selector(role="button", text="Create New World")) or None, desc="world selection")
+            if select_elements(bridge.gui(), Selector(role="button", text="Play Selected World")):
+                bridge.click(Selector(role="button", text="Create New World"))
+                bridge.wait_until(lambda g: not select_elements(g, Selector(role="button", text="Play Selected World")), desc="world creation")
+            try:
+                bridge.click(Selector(role="button", text="Create New World", enabled=True), timeout=30.0)
+            except Exception:
+                pass
+            deadline = time.monotonic() + 240.0
+            while True:
+                try:
+                    st = bridge.state()
+                    if st.get("inWorld") and st.get("screenName") is None:
+                        break
+                except Exception:
+                    if time.monotonic() > deadline:
+                        raise
+                if time.monotonic() > deadline:
+                    raise TimeoutError("the singleplayer world did not finish loading")
+                time.sleep(0.5)
+
+        with case.step("capture the LAN and hosting screens"):
+            bridge.pause()
+            _click_first(bridge, ("Open to LAN", "Multiplayer Options", "World Options"))
+            bridge.wait_until(lambda g: select_elements(g, Selector(role="button", text="Hosting")) or None, desc="Hosting button")
+            _shoot(bridge, "lan-screen", clean=False)
+            bridge.click(Selector(role="button", text="Hosting"))
+            bridge.wait_screen("HostingScreen")
+            bridge.wait_until(lambda g: select_elements(g, Selector(role="button", text="Generate", enabled=True)) or None, timeout=60.0, desc="hosting overview loaded")
+            _shoot(bridge, "hosting")
+    finally:
+        atlas.collect(client.game_dir, case.target.id)
+        client.stop(force=True)
