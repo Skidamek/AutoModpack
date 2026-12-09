@@ -14,14 +14,11 @@ import java.util.stream.Stream;
 
 import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.fs.FileCache;
-import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.modpack.GenerationJsons;
 import pl.skidam.automodpack_core.modpack.ModpackId;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
-import pl.skidam.automodpack_core.modpack.generation.ContentRef;
-import pl.skidam.automodpack_core.modpack.generation.ContentTree;
 import pl.skidam.automodpack_core.modpack.generation.Journal;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.ModpackContentTools;
@@ -205,36 +202,6 @@ public final class PackMirror {
 
 	GroupManifest manifestForGeneration(String modpackId, String contentToken) throws IOException {
 		return policyDocument(mirrorEntry(modpackId, contentToken).policySha1());
-	}
-
-	/**
-	 * Whether one mirror generation can be restored without the server: its policy document sits in the client CAS and every
-	 * object of its folded tree is in the CAS or still materialized at its live path. The server hosts only head objects, so
-	 * for a non-head generation the client's own bytes are the only source; the plan-time acquisition stays the final judge.
-	 */
-	public boolean locallyRestorable(String modpackId, JournalEntry entry) throws IOException {
-		ModpackId.requireValid(modpackId);
-		GroupManifest manifest;
-		try {
-			manifest = policyDocument(entry.policySha1());
-		} catch (IOException unavailable) {
-			return false;
-		}
-		FileCache cache = storage.identity().files;
-		for (var pathEntry : ContentTree.fromManifest(manifest).files().entrySet()) {
-			for (ContentRef file : pathEntry.getValue()) {
-				if (FileIntegrity.matchesNamed(storage.objectFile(file.sha1()), file.size(), file.sha1(), cache)) {
-					continue;
-				}
-				if (FileIntegrity.matchesObject(
-						storage.gamePath(pathEntry.getKey()), storage.objectFile(file.sha1()), file.size(), file.sha1(),
-						cache)) {
-					continue;
-				}
-				return false;
-			}
-		}
-		return true;
 	}
 
 	private void requirePolicyObject(String hash) throws IOException {

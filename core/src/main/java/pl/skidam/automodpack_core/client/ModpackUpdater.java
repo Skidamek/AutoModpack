@@ -66,15 +66,10 @@ public class ModpackUpdater extends PackSession {
 			String modpackName,
 			Runnable released,
 			ModpackLoaderService modpackLoader) {
-		background(() -> {
-			ClientGenerationStore generations = new ClientGenerationStore(storage);
-			SelectionIntent desired = storage.selections().get(modpackId).orElse(null);
-			SelectionIntent targetSelection = desired == null ? SelectionIntent.DEFAULTS : desired;
-			return SelectedModpackTarget.prepare(
-					generations.document(modpackId, entry), generations.appliedSelection(modpackId).orElse(null),
-					targetSelection, ClientPlatform.effective(targetSelection));
-		}, storage, modpackLoader, Source.offline(),
-				updater -> updater.select(updater.apply::planRollback, modpackName, released, true), released);
+		background(
+				() -> new ClientGenerationStore(storage).rollbackTarget(modpackId, entry), storage, modpackLoader,
+				Source.offline(), updater -> updater.select(updater.apply::planRollback, modpackName, released, true),
+				released);
 	}
 
 	private interface TargetSource {

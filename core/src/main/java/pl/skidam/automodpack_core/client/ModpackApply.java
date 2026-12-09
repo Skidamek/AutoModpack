@@ -320,9 +320,7 @@ public final class ModpackApply implements AutoCloseable {
 	Optional<Prepared> planRollback() throws Exception {
 		SelectedModpackTarget target = requireTarget();
 		if (switchAlreadyApplied(target)) return Optional.empty();
-		ClientGenerationDiff.Result observed = ClientGenerationInventory
-				.objects(storage, target, storage.clientConfig().current());
-		if (!observed.objects().fetchItems().isEmpty()) {
+		if (!ClientGenerationInventory.kept(storage, target)) {
 			throw new IOException("This version's files are no longer kept on this computer, so it cannot be restored");
 		}
 		startSourceFetch();

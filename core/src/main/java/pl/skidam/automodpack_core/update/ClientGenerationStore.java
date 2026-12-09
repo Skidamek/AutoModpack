@@ -26,6 +26,7 @@ import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.group.ClientSelectionStore;
 import pl.skidam.automodpack_core.modpack.group.GroupManifest;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
+import pl.skidam.automodpack_core.modpack.group.SelectionResolutionException;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.storage.ObjectStoreMaintenance.ExpectedSizes;
@@ -346,6 +347,33 @@ public final class ClientGenerationStore {
 	/** One mirror generation's document: the entry's policy from the CAS, and the exact active-state ledger when that generation is active, else the mirror replay. */
 	public PackDocument document(String modpackId, JournalEntry entry) throws IOException {
 		return document(modpackId, entry, storage.readActiveState());
+	}
+
+	/**
+	 * What restoring one older generation applies: that generation under the selection the player keeps for the pack,
+	 * so groups the player never picked are neither restored nor needed on this computer.
+	 */
+	public SelectedModpackTarget rollbackTarget(String modpackId, JournalEntry entry) throws IOException {
+		SelectionIntent desired = storage.selections().get(modpackId).orElse(null);
+		SelectionIntent selection = desired == null ? SelectionIntent.DEFAULTS : desired;
+		return SelectedModpackTarget.prepare(
+				document(modpackId, entry), appliedSelection(modpackId).orElse(null), selection,
+				ClientPlatform.effective(selection));
+	}
+
+	/**
+	 * Whether restoring one older generation would find every file it needs on this computer; the pack history offer
+	 * asks this and the rollback plan refuses exactly when it is false. A policy this client never fetched, or a kept
+	 * selection that cannot resolve against that generation, cannot be restored either.
+	 */
+	public boolean rollbackKept(String modpackId, JournalEntry entry) throws IOException {
+		SelectedModpackTarget target;
+		try {
+			target = rollbackTarget(modpackId, entry);
+		} catch (MissingGenerationContentException | SelectionResolutionException notRestorable) {
+			return false;
+		}
+		return ClientGenerationInventory.kept(storage, target);
 	}
 
 	public PackDocument document(

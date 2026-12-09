@@ -333,8 +333,8 @@ public final class PackWorkspace {
 
 	/**
 	 * Builds the history projection from the pack's journal mirror, the client's replica of the server journal. The
-	 * locally active generation is the current one, and only its older locally restorable generations at or after the
-	 * last compaction boundary offer a restore - the cleanup retired everything older on this computer.
+	 * locally active generation is the current one, and only its older generations at or after the last compaction
+	 * boundary whose rollback target is kept on this computer offer a restore - the cleanup retired everything older.
 	 */
 	public HistoryView history(String modpackId) throws IOException {
 		Objects.requireNonNull(modpackId, "modpack id");
@@ -348,13 +348,14 @@ public final class PackWorkspace {
 		long currentSeq = -1;
 		Set<Long> restorableSeqs = new TreeSet<>();
 		if (activePack) {
+			ClientGenerationStore generations = new ClientGenerationStore(storage());
 			long boundarySeq = new PackLifecycle(storage()).compactionReceipt(modpackId)
 					.map(PackLifecycle.CompactionReceipt::boundarySeq)
 					.orElse(0L);
 			for (JournalEntry entry : journal) {
 				if (entry.contentToken().equals(active.contentToken)) {
 					currentSeq = entry.seq();
-				} else if (entry.seq() >= boundarySeq && mirror.locallyRestorable(modpackId, entry)) {
+				} else if (entry.seq() >= boundarySeq && generations.rollbackKept(modpackId, entry)) {
 					restorableSeqs.add(entry.seq());
 				}
 			}

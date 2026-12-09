@@ -462,16 +462,17 @@ class ClientGenerationStoreTest {
 		TestPacks.stageGeneration(storage, second);
 		storage.writeActiveState(new ActivePointer(second, null));
 		PackMirror mirror = new PackMirror(storage);
+		ClientGenerationStore generations = new ClientGenerationStore(storage);
 		List<JournalEntry> entries = mirror.journalEntries(FIRST_PACK);
-		assertTrue(mirror.locallyRestorable(FIRST_PACK, entries.get(0)));
-		assertTrue(mirror.locallyRestorable(FIRST_PACK, entries.get(1)));
+		assertTrue(generations.rollbackKept(FIRST_PACK, entries.get(0)));
+		assertTrue(generations.rollbackKept(FIRST_PACK, entries.get(1)));
 		Files.delete(storage.objectFile(firstHash));
-		assertFalse(mirror.locallyRestorable(FIRST_PACK, entries.get(0)));
+		assertFalse(generations.rollbackKept(FIRST_PACK, entries.get(0)));
 		Files.createDirectories(storage.gamePath("mods/test.jar").getParent());
 		Files.writeString(storage.gamePath("mods/test.jar"), "first-object", StandardCharsets.UTF_8);
-		assertTrue(mirror.locallyRestorable(FIRST_PACK, entries.get(0)));
+		assertTrue(generations.rollbackKept(FIRST_PACK, entries.get(0)));
 		assertTrue(ImmutableFiles.deleteIfExists(storage.objectFile(first.policySha1())));
-		assertFalse(mirror.locallyRestorable(FIRST_PACK, entries.get(0)));
+		assertFalse(generations.rollbackKept(FIRST_PACK, entries.get(0)));
 	}
 
 	@Test
@@ -757,9 +758,10 @@ class ClientGenerationStoreTest {
 				"overlay-object".getBytes(StandardCharsets.UTF_8).length);
 		PackLifecycle lifecycle = new PackLifecycle(storage);
 		PackMirror mirror = new PackMirror(storage);
+		ClientGenerationStore generations = new ClientGenerationStore(storage);
 		List<JournalEntry> entries = mirror.journalEntries(FIRST_PACK);
 		byte[] mirrorBefore = Files.readAllBytes(storage.historyJournalFile(FIRST_PACK));
-		for (JournalEntry entry : entries) assertTrue(mirror.locallyRestorable(FIRST_PACK, entry));
+		for (JournalEntry entry : entries) assertTrue(generations.rollbackKept(FIRST_PACK, entry));
 		PackLifecycle.CompactionResult result = lifecycle.compact();
 		assertTrue(Files.exists(storage.objectFile(firstHash)));
 		assertTrue(Files.exists(storage.objectFile(thirdHash)));
@@ -778,9 +780,9 @@ class ClientGenerationStoreTest {
 		assertArrayEquals(mirrorBefore, Files.readAllBytes(storage.historyJournalFile(FIRST_PACK)));
 		assertEquals(first.contentToken(), storage.readActiveState().contentToken);
 		assertEquals(overlayHash, storage.readOverlayFiles(FIRST_PACK).get("config/options.txt").sha1);
-		assertTrue(mirror.locallyRestorable(FIRST_PACK, entries.get(0)));
-		assertFalse(mirror.locallyRestorable(FIRST_PACK, entries.get(1)));
-		assertTrue(mirror.locallyRestorable(FIRST_PACK, entries.get(2)));
+		assertTrue(generations.rollbackKept(FIRST_PACK, entries.get(0)));
+		assertFalse(generations.rollbackKept(FIRST_PACK, entries.get(1)));
+		assertTrue(generations.rollbackKept(FIRST_PACK, entries.get(2)));
 		PackLifecycle.CompactionReceipt receipt = lifecycle.compactionReceipt(FIRST_PACK).orElseThrow();
 		assertEquals(FIRST_PACK, receipt.modpackId());
 		assertEquals(entries.get(2).seq(), receipt.boundarySeq());

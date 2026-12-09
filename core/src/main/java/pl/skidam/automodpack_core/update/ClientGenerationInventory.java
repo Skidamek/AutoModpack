@@ -37,6 +37,14 @@ public final class ClientGenerationInventory {
 				ClientGenerationDiff.Mode.OBJECTS);
 	}
 
+	/**
+	 * Whether every object the target selects is in the CAS or verifiable on disk, so applying it needs no download.
+	 * The pack history restore offer and the rollback plan both ask this, so they cannot disagree.
+	 */
+	public static boolean kept(ClientStorage storage, SelectedModpackTarget target) throws IOException {
+		return objects(storage, target, storage.clientConfig().current()).objects().fetchItems().isEmpty();
+	}
+
 	public static List<NestedConflicts.StandardRoot> standardRoots(ClientStorage storage) throws IOException {
 		return ClientGenerationDiff.standardRoots(storage);
 	}

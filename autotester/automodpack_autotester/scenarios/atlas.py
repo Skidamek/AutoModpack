@@ -291,15 +291,14 @@ def atlas_manage(case: TestCase) -> None:
             bridge.click(Selector(role="other", text="Updated", index=1), timeout=15.0)
             bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
             _shoot(bridge, "pack-history-entry")
+            # v1's selected files are kept (the timeline says so), so pack history must offer the restore.
             restore = Selector(role="button", key="automodpack.history.restore", enabled=True)
-            if select_elements(bridge.gui(), restore):
-                bridge.click(restore, timeout=15.0)
-                bridge.wait_screen("UpdatePreviewScreen", timeout=60.0)
-                _shoot(bridge, "rollback-preview")
-                bridge.click(Selector(role="button", key="automodpack.back", enabled=True), timeout=15.0)
-                bridge.wait_until(lambda s: s.get("screenName") != "UpdatePreviewScreen", timeout=30.0, use_gui=False, desc="rollback declined")
-            else:
-                print("atlas-manage: the older generation is not kept locally, so there is no rollback preview to capture", flush=True)
+            assert select_elements(bridge.gui(), restore), "pack history must offer restoring the kept v1 generation"
+            bridge.click(restore, timeout=15.0)
+            bridge.wait_screen("UpdatePreviewScreen", timeout=60.0)
+            _shoot(bridge, "rollback-preview")
+            bridge.click(Selector(role="button", key="automodpack.back", enabled=True), timeout=15.0)
+            bridge.wait_until(lambda s: s.get("screenName") != "UpdatePreviewScreen", timeout=30.0, use_gui=False, desc="rollback declined")
 
         with case.step("capture the deactivate and remove previews"):
             _open_settings(bridge)
