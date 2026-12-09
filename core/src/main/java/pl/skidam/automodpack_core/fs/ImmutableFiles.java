@@ -13,6 +13,7 @@ import java.nio.file.attribute.AclEntry;
 import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.DosFileAttributeView;
+import java.nio.file.attribute.DosFileAttributes;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFileAttributes;
 import java.nio.file.attribute.PosixFilePermission;
@@ -81,34 +82,44 @@ public final class ImmutableFiles {
 
 	public static void protect(Path file) throws IOException {
 		Path normalized = file.toAbsolutePath().normalize();
-		// The common case is an object this process already sealed. One POSIX stat answers regular/symlink/read-only
-		// together; the slow path below re-validates and applies the policy only when it cannot answer.
+		// The common case is an object this process already sealed. One POSIX or DOS stat answers
+		// regular/symlink/read-only together; the slow path below re-validates and applies the policy only when needed.
 		if (isSealedByAttributes(normalized)) return;
 		requireRegular(normalized);
 		if (!enforcementWorks(normalized)) return; // the probe already logged this filesystem's verdict once
-		enforceReadOnly(normalized);
+		applyReadOnly(normalized);
 	}
 
 	/** One-stat sealed check for a regular file; false whenever a slower path must decide or report the failure. */
 	private static boolean isSealedByAttributes(Path normalized) {
 		PosixFileAttributeView posix = Files
 				.getFileAttributeView(normalized, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
-		if (posix == null) return false;
-		try {
-			PosixFileAttributes attributes = posix.readAttributes();
-			return attributes.isRegularFile() && !attributes.isSymbolicLink()
-					&& disjoint(attributes.permissions(), WRITE_PERMISSIONS);
-		} catch (UnsupportedOperationException | IllegalArgumentException e) {
-			return false;
-		} catch (IOException e) {
-			return false; // let the slow path surface the real error (missing file, sharing violation)
+		if (posix != null) {
+			try {
+				PosixFileAttributes attributes = posix.readAttributes();
+				return attributes.isRegularFile() && !attributes.isSymbolicLink()
+						&& disjoint(attributes.permissions(), WRITE_PERMISSIONS);
+			} catch (UnsupportedOperationException | IllegalArgumentException | IOException e) {
+				return false; // let the slow path surface the real error (missing file, sharing violation)
+			}
 		}
+		DosFileAttributeView dos = Files
+				.getFileAttributeView(normalized, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+		if (dos != null) {
+			try {
+				DosFileAttributes attributes = dos.readAttributes();
+				return attributes.isRegularFile() && !attributes.isSymbolicLink() && attributes.isReadOnly();
+			} catch (UnsupportedOperationException | IllegalArgumentException | IOException e) {
+				return false;
+			}
+		}
+		return false;
 	}
 
 	/**
-	 * Forces private, verified bytes and their read-only policy before publication. When enforcement changes the
-	 * policy, its own force already persists the data too; otherwise the writable channel opened before enforcement
-	 * supplies that barrier. No file is published, nor any hash record seeded, until this method returns.
+	 * Forces private, verified bytes and their read-only policy before publication in one barrier: a single writable
+	 * channel stays open while the read-only policy is applied, then forces data and metadata together. No file is
+	 * published, nor any hash record seeded, until this method returns.
 	 *
 	 * <p>
 	 * A file sealed by an earlier run is reopened and resealed here: the caller still owns it until publication, so
@@ -126,7 +137,8 @@ public final class ImmutableFiles {
 
 	private static void protectAndForceNormalized(Path normalized, boolean enforcementWorks) throws IOException {
 		try (ForceChannel channel = new ForceChannel(normalized)) {
-			if (!enforcementWorks || !enforceReadOnly(normalized)) channel.force();
+			if (enforcementWorks) applyReadOnly(normalized);
+			channel.force();
 		}
 	}
 
@@ -146,8 +158,13 @@ public final class ImmutableFiles {
 		try {
 			return FileChannel.open(normalized, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
 		} catch (AccessDeniedException denied) {
-			unprotect(normalized);
-			return FileChannel.open(normalized, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+			clearReadOnlyAttribute(normalized);
+			try {
+				return FileChannel.open(normalized, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+			} catch (AccessDeniedException stillDenied) {
+				if (!clearDenyAcls(normalized)) throw stillDenied;
+				return FileChannel.open(normalized, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+			}
 		}
 	}
 
@@ -176,7 +193,7 @@ public final class ImmutableFiles {
 			return true;
 		}
 		try {
-			enforceReadOnly(probe);
+			applyReadOnly(probe);
 			READ_ONLY_ENFORCEMENT.put(store, true);
 			return true;
 		} catch (UnenforceableReadOnlyException e) {
@@ -204,40 +221,35 @@ public final class ImmutableFiles {
 	}
 
 	/**
-	 * Applies the read-only policy. Returns whether this call already forced the file, so a caller holding a writable
-	 * channel may skip its own force. Paths that set the policy without such a channel return false.
+	 * Applies the read-only attribute without opening a write handle or forcing content. Callers that also need a
+	 * durability barrier use {@link #protectAndForce(Path)}, which holds one writable channel across this call.
 	 */
-	private static boolean enforceReadOnly(Path normalized) throws IOException {
+	private static void applyReadOnly(Path normalized) throws IOException {
 		PosixFileAttributeView posix = Files
 				.getFileAttributeView(normalized, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
 		if (posix != null) {
-			if (disjoint(posix.readAttributes().permissions(), WRITE_PERMISSIONS)) return false;
-			try (ForceChannel channel = new ForceChannel(normalized)) {
-				Set<PosixFilePermission> permissions = EnumSet.noneOf(PosixFilePermission.class);
-				permissions.addAll(posix.readAttributes().permissions());
-				permissions.removeAll(WRITE_PERMISSIONS);
-				posix.setPermissions(permissions);
-				if (!disjoint(posix.readAttributes().permissions(), WRITE_PERMISSIONS)) {
-					throw new UnenforceableReadOnlyException(
-							"Filesystem did not make immutable file read-only: " + normalized);
-				}
-				channel.force();
+			Set<PosixFilePermission> current = posix.readAttributes().permissions();
+			if (disjoint(current, WRITE_PERMISSIONS)) return;
+			Set<PosixFilePermission> permissions = EnumSet.noneOf(PosixFilePermission.class);
+			permissions.addAll(current);
+			permissions.removeAll(WRITE_PERMISSIONS);
+			posix.setPermissions(permissions);
+			if (!disjoint(posix.readAttributes().permissions(), WRITE_PERMISSIONS)) {
+				throw new UnenforceableReadOnlyException(
+						"Filesystem did not make immutable file read-only: " + normalized);
 			}
-			return true;
+			return;
 		}
 		DosFileAttributeView dos = Files
 				.getFileAttributeView(normalized, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
 		if (dos != null) {
-			if (dos.readAttributes().isReadOnly()) return false;
-			try (ForceChannel channel = new ForceChannel(normalized)) {
-				dos.setReadOnly(true);
-				if (!dos.readAttributes().isReadOnly()) {
-					throw new UnenforceableReadOnlyException(
-							"Filesystem did not make immutable file read-only: " + normalized);
-				}
-				channel.force();
+			if (dos.readAttributes().isReadOnly()) return;
+			dos.setReadOnly(true);
+			if (!dos.readAttributes().isReadOnly()) {
+				throw new UnenforceableReadOnlyException(
+						"Filesystem did not make immutable file read-only: " + normalized);
 			}
-			return true;
+			return;
 		}
 		try {
 			if (!normalized.toFile().setReadOnly()) {
@@ -252,32 +264,46 @@ public final class ImmutableFiles {
 			throw new UnenforceableReadOnlyException(
 					"Filesystem has no enforceable read-only policy for immutable file: " + normalized, e);
 		}
-		return false;
 	}
 
 	/** Clears the read-only policy so a sovereign owner can edit or delete the file. */
 	public static void unprotect(Path file) throws IOException {
 		Path normalized = file.toAbsolutePath().normalize();
-		if (!Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(normalized)) return;
+		if (!clearReadOnlyAttribute(normalized)) return;
+		// Clear legacy DENY ACL entries left behind by rc.1-rc.7 only if writes are still blocked.
+		if (blocksWrites(normalized)) clearDenyAcls(normalized);
+	}
+
+	/**
+	 * Clears the POSIX write-bit denial or Windows DOS read-only attribute without opening a write handle. Returns
+	 * whether the caller may still need to inspect Windows DENY ACLs (false for non-regular files and POSIX views).
+	 */
+	private static boolean clearReadOnlyAttribute(Path normalized) throws IOException {
+		if (!Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(normalized)) {
+			return false;
+		}
 		PosixFileAttributeView posix = Files
 				.getFileAttributeView(normalized, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
 		if (posix != null) {
-			if (!disjoint(posix.readAttributes().permissions(), WRITE_PERMISSIONS)) return;
+			if (!disjoint(posix.readAttributes().permissions(), WRITE_PERMISSIONS)) return false;
 			grantOwnerWrite(posix);
-			return;
+			return false;
 		}
 		DosFileAttributeView dos = Files
 				.getFileAttributeView(normalized, DosFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
 		if (dos != null && dos.readAttributes().isReadOnly()) dos.setReadOnly(false);
-		// Clear legacy DENY ACL entries left behind by rc.1-rc.7 only if writes are still blocked.
-		if (blocksWrites(normalized)) {
-			AclFileAttributeView acl = Files
-					.getFileAttributeView(normalized, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
-			if (acl != null) {
-				List<AclEntry> entries = new ArrayList<>(acl.getAcl());
-				if (entries.removeIf(entry -> entry.type() == AclEntryType.DENY)) acl.setAcl(entries);
-			}
-		}
+		return true;
+	}
+
+	/** Strips legacy rc.1-rc.7 DENY ACL entries when present; returns whether any entry was removed. */
+	private static boolean clearDenyAcls(Path normalized) throws IOException {
+		AclFileAttributeView acl = Files
+				.getFileAttributeView(normalized, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+		if (acl == null) return false;
+		List<AclEntry> entries = new ArrayList<>(acl.getAcl());
+		if (!entries.removeIf(entry -> entry.type() == AclEntryType.DENY)) return false;
+		acl.setAcl(entries);
+		return true;
 	}
 
 	public static boolean isProtected(Path file) throws IOException {
@@ -291,14 +317,24 @@ public final class ImmutableFiles {
 		return blocksWrites(normalized);
 	}
 
-	/** Deletes an immutable name, dropping the read-only policy only when the filesystem refuses the delete. */
+	/**
+	 * Deletes an immutable name, dropping the read-only attribute only when the filesystem refuses the delete, and
+	 * touching legacy DENY ACLs only if clearing the attribute still leaves the delete denied. Avoids opening a write
+	 * handle on every deleted file (which triggers Windows AV real-time scans).
+	 */
 	public static boolean deleteIfExists(Path file) throws IOException {
 		try {
 			return Files.deleteIfExists(file);
 		} catch (AccessDeniedException denied) {
 			if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return false;
-			unprotect(file);
-			return Files.deleteIfExists(file);
+			Path normalized = file.toAbsolutePath().normalize();
+			boolean mayHaveLegacyAcl = clearReadOnlyAttribute(normalized);
+			try {
+				return Files.deleteIfExists(file);
+			} catch (AccessDeniedException stillDenied) {
+				if (!mayHaveLegacyAcl || !clearDenyAcls(normalized)) throw stillDenied;
+				return Files.deleteIfExists(file);
+			}
 		}
 	}
 

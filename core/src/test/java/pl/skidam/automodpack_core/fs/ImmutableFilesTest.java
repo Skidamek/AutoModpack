@@ -79,6 +79,37 @@ class ImmutableFilesTest {
 	}
 
 	@Test
+	void protectSealsWithoutForcingContent() throws Exception {
+		Path file = Files.writeString(temporaryDirectory.resolve("already-durable.bin"), "durable bytes");
+		Path control = Files.writeString(temporaryDirectory.resolve("protect-control.bin"), "control");
+		ImmutableFiles.protect(control);
+		boolean expectedProtection = ImmutableFiles.isProtected(control);
+		Path recording = temporaryDirectory.resolve("protect-no-force.jfr");
+		try (Recording events = new Recording()) {
+			events.enable("jdk.FileForce").withThreshold(Duration.ZERO);
+			events.start();
+			ImmutableFiles.protect(file);
+			ImmutableFiles.protect(file);
+			events.stop();
+			events.dump(recording);
+		} finally {
+			ImmutableFiles.unprotect(file);
+			ImmutableFiles.unprotect(control);
+		}
+		assertEquals(
+				0, forceEvents(recording, file),
+				"sealing or resealing an already-durable file must not open a write handle to force it");
+		if (expectedProtection) {
+			ImmutableFiles.protect(file);
+			try {
+				assertTrue(ImmutableFiles.isProtected(file));
+			} finally {
+				ImmutableFiles.unprotect(file);
+			}
+		}
+	}
+
+	@Test
 	void forceAndProtectRejectsDirectoriesAndMissingFilesAndLeavesNoProbes() throws Exception {
 		assertThrows(IOException.class, () -> ImmutableFiles.protectAndForce(temporaryDirectory));
 		assertThrows(IOException.class, () -> ImmutableFiles.protectAndForce(temporaryDirectory.resolve("missing")));
