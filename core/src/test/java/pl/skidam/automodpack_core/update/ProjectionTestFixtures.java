@@ -13,7 +13,7 @@ import java.util.stream.Stream;
 
 import pl.skidam.automodpack_core.fs.FileCache;
 
-/** The projection suites' harness: one tree as CAS rows, one staged swap, and directory snapshots. */
+/** The projection suites' harness: one tree as CAS rows, one in-place convergence, and directory snapshots. */
 final class ProjectionTestFixtures {
 	private ProjectionTestFixtures() {}
 
@@ -21,18 +21,18 @@ final class ProjectionTestFixtures {
 		return UpdateTestFixtures.storage(temporaryDirectory);
 	}
 
-	static List<StagedProjection.Row> rows(ClientStorage storage, Map<String, String> files) throws Exception {
-		List<StagedProjection.Row> rows = new ArrayList<>();
+	static List<ActiveProjection.Row> rows(ClientStorage storage, Map<String, String> files) throws Exception {
+		List<ActiveProjection.Row> rows = new ArrayList<>();
 		for (var entry : new TreeMap<>(files).entrySet()) {
 			byte[] bytes = entry.getValue().getBytes(StandardCharsets.UTF_8);
-			rows.add(new StagedProjection.Row(entry.getKey(), UpdateTestFixtures.store(storage, bytes), bytes.length));
+			rows.add(new ActiveProjection.Row(entry.getKey(), UpdateTestFixtures.store(storage, bytes), bytes.length));
 		}
 		return rows;
 	}
 
-	static StagedProjection.StageResult stage(ClientStorage storage, FileCache cache, Map<String, String> files)
+	static ActiveProjection.Result converge(ClientStorage storage, FileCache cache, Map<String, String> files)
 			throws Exception {
-		return new StagedProjection(storage, cache, null).stage(rows(storage, files), StagedProjection.Hooks.NONE);
+		return new ActiveProjection(storage, cache, null).converge(rows(storage, files), ActiveProjection.Hooks.NONE);
 	}
 
 	/** Every regular file under {@code root} by its slash-joined relative path. */

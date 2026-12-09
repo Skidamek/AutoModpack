@@ -16,12 +16,6 @@ public final class StoragePaths {
 	public static final Path CLIENT_DIR = AUTOMODPACK_DIR.resolve("client");
 	public static final Path CLIENT_OVERLAYS_DIR = CLIENT_DIR.resolve("overlays");
 	public static final Path CLIENT_ACTIVE_DIR = CLIENT_DIR.resolve("active");
-	/** The complete tree staged for the next swap; renamed over {@link #CLIENT_ACTIVE_DIR} once the game releases it. */
-	public static final Path CLIENT_ACTIVE_NEXT_DIR = CLIENT_DIR.resolve("active.next");
-	/** The previous tree kept only until the second rename of one swap succeeds; then deleted. */
-	public static final Path CLIENT_ACTIVE_PREV_DIR = CLIENT_DIR.resolve("active.prev");
-	/** The completion marker beside {@code active.next/}: a staged tree counts only while this document parses. */
-	public static final Path CLIENT_ACTIVE_NEXT_MARKER_FILE = CLIENT_DIR.resolve("active.next.json");
 	public static final Path CLIENT_HISTORY_DIR = CLIENT_DIR.resolve("history");
 	public static final Path CLIENT_STATE_HISTORY_DIR = CLIENT_DIR.resolve("state-history");
 	public static final Path RECOVERED_DIR = AUTOMODPACK_DIR.resolve("recovered");

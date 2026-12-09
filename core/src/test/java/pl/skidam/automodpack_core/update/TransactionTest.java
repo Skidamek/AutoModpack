@@ -120,7 +120,7 @@ class TransactionTest {
 		UpdateTransaction.Phase expected = switch (step) {
 			case JOURNALED -> UpdateTransaction.Phase.PLANNED;
 			case LIVE_APPLIED -> UpdateTransaction.Phase.PREPARING;
-			case PROJECTION_STAGED, FINALIZED -> UpdateTransaction.Phase.LIVE_APPLIED;
+			case PROJECTION_CONVERGED, FINALIZED -> UpdateTransaction.Phase.LIVE_APPLIED;
 			case COMMITTED -> UpdateTransaction.Phase.COMMITTED;
 		};
 		Path journal = installed.storage().transactionFile();
@@ -129,7 +129,7 @@ class TransactionTest {
 		assertEquals(switch (step) {
 			case JOURNALED -> 0;
 			case LIVE_APPLIED -> 1;
-			case PROJECTION_STAGED, FINALIZED -> 2;
+			case PROJECTION_CONVERGED, FINALIZED -> 2;
 			case COMMITTED -> 3;
 		}, recordCount(journal));
 		assertInstanceOf(
@@ -220,7 +220,7 @@ class TransactionTest {
 
 	@Test
 	void aTerminatedGarbageLineSetsTheJournalAside() throws Exception {
-		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.PROJECTION_STAGED);
+		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.PROJECTION_CONVERGED);
 		fixture.appendRaw("\n{\"schemaVersion\":1\n");
 		assertNull(fixture.cursor());
 		assertSetAside(fixture.journal());
@@ -228,7 +228,7 @@ class TransactionTest {
 
 	@Test
 	void anUnknownPhaseNameSetsTheJournalAsideInsteadOfReadingAnEarlierPhase() throws Exception {
-		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.PROJECTION_STAGED);
+		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.PROJECTION_CONVERGED);
 		fixture.appendRaw(
 				"\n{\"schemaVersion\":1,\"transactionId\":\"" + fixture.transactionId() + "\",\"phase\":\"EXPLODED\"}");
 		assertNull(fixture.cursor());
@@ -237,7 +237,7 @@ class TransactionTest {
 
 	@Test
 	void aRecordOfAnotherTransactionSetsTheJournalAside() throws Exception {
-		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.PROJECTION_STAGED);
+		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.PROJECTION_CONVERGED);
 		fixture.appendRaw(
 				"\n{\"schemaVersion\":1,\"transactionId\":\"00000000-0000-0000-0000-000000000000\",\"phase\":\"COMMITTED\"}\n");
 		assertNull(fixture.cursor());
@@ -246,7 +246,7 @@ class TransactionTest {
 
 	@Test
 	void aRecordWithAnUnknownRecordSchemaSetsTheJournalAside() throws Exception {
-		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.PROJECTION_STAGED);
+		Fixture fixture = Fixture.crashedAt(install(), UpdateCommit.Step.PROJECTION_CONVERGED);
 		fixture.appendRaw(
 				"\n{\"schemaVersion\":9,\"transactionId\":\"" + fixture.transactionId()
 						+ "\",\"phase\":\"COMMITTED\"}\n");

@@ -61,7 +61,7 @@ class CommitCrashSweepTest extends CommitCrashFixtures {
 	}
 
 	@TestFactory
-	Stream<DynamicTest> aCrashBeforeEveryWriteLandsOldOrNewNeverMixed() throws Exception {
+	Stream<DynamicTest> aCrashBeforeEveryWriteIsRefusedUntilTheReplayConverges() throws Exception {
 		int sequentialWrites = countWrites(temporaryDirectory.resolve("count-sequential"), false);
 		int parallelWrites = countWrites(temporaryDirectory.resolve("count-parallel"), true);
 		return Stream.concat(
@@ -89,7 +89,7 @@ class CommitCrashSweepTest extends CommitCrashFixtures {
 			}
 		}, forceProfile(parallel));
 		assertThrows(Crash.class, () -> crashes.run(new UpdateCommit.Fresh(() -> sweepBuilt(fixture), null)));
-		assertOldOrRefused(fixture);
+		assertPendingOrNew(fixture);
 		assertReplayConverges(fixture, parallel);
 	}
 
@@ -113,7 +113,7 @@ class CommitCrashSweepTest extends CommitCrashFixtures {
 		// Every generated index is below the counted write total, so it must have been reached. The parallel
 		// probe may be called concurrently, so the counter can legitimately pass the index before the throw.
 		assertTrue(seen.get() > crashAt, "the sweep never reached write " + crashAt);
-		assertOldOrRefused(fixture);
+		assertPendingOrNew(fixture);
 		assertReplayConverges(fixture, parallel);
 	}
 
@@ -121,11 +121,28 @@ class CommitCrashSweepTest extends CommitCrashFixtures {
 		return directory -> parallel;
 	}
 
-	private static void assertOldOrRefused(SweepFixture fixture) throws Exception {
+	/**
+	 * An in-place convergence may stop part-way, so the tree after a crash is old, new, or a mixture. A mixture is
+	 * allowed only while the durable journal still exists to refuse every loader until the replay finishes it, and
+	 * every file that is present must still be one of the two generations' bytes for that path.
+	 */
+	private static void assertPendingOrNew(SweepFixture fixture) throws Exception {
 		Map<String, String> active = ProjectionTestFixtures.tree(fixture.storage);
+		Map<String, String> oldTree = sweepTree(fixture.oldGeneration);
+		Map<String, String> newTree = sweepTree(fixture.newGeneration);
+		for (Map.Entry<String, String> entry : active.entrySet()) {
+			assertTrue(
+					entry.getValue().equals(oldTree.get(entry.getKey()))
+							|| entry.getValue().equals(newTree.get(entry.getKey())),
+					"a crashed projection holds bytes from neither generation at " + entry.getKey());
+		}
+		if (active.equals(oldTree) || active.equals(newTree)) return;
 		assertTrue(
-				active.equals(sweepTree(fixture.oldGeneration)) || active.equals(sweepTree(fixture.newGeneration)),
-				"a crash left a tree that is neither the old nor the new generation: " + active.keySet());
+				UpdateCommit.transactionPending(fixture.storage),
+				"a partial projection must keep its durable transaction: " + active.keySet());
+		assertEquals(
+				"an update transaction is still pending",
+				ProjectionAvailability.stateStanding(fixture.storage.gameDirectory()).reason());
 	}
 
 	private static void assertReplayConverges(SweepFixture fixture, boolean parallel) throws Exception {

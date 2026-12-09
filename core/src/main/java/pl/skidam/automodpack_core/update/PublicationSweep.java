@@ -9,7 +9,7 @@ import pl.skidam.automodpack_core.fs.FileTrees;
 
 /**
  * The working state no journal owns any more. Every apply rolls forward, so the only tree worth keeping is the one the
- * game can load right now; a complete stage a locked live tree deferred is finished here, and an incomplete one goes.
+ * game can load right now; the working directories an older version left behind are settled here.
  */
 public final class PublicationSweep {
 	private PublicationSweep() {}
@@ -17,8 +17,6 @@ public final class PublicationSweep {
 	public static void sweepUnpinnedDirectories(ClientStorage storage) throws IOException {
 		ClientStorageMutation.run(storage, () -> {
 			settleLegacyDirectories(storage);
-			if (UpdateCommit.transactionPending(storage)) return null;
-			StagedProjection.recover(storage.gameDirectory());
 			return null;
 		});
 	}
@@ -42,13 +40,7 @@ public final class PublicationSweep {
 	public static Path retireJournal(ClientStorage storage) throws IOException {
 		return ClientStorageMutation.run(storage, () -> {
 			UpdateJournal journal = new UpdateJournal(storage);
-			UpdateJournal.Cursor pending = journal.read();
 			Path stuckJournal = journal.quarantine();
-			// Only a started journal could have staged active.next/; an unstarted one leaves any earlier committed stage intact.
-			if (pending != null && pending.started()) {
-				Files.deleteIfExists(storage.activeNextMarkerFile());
-				FileTrees.delete(storage.activeNextDirectory());
-			}
 			if (stuckJournal == null) return null;
 			sweepUnpinnedDirectories(storage);
 			return stuckJournal;

@@ -399,8 +399,7 @@ public final class OfflineRepair {
 		// The state reader validates editable overlay identity and canonical paths.
 		ClientStorageJsons.ClientOverlayFields overlayState = storage.readOverlayState(modpackId);
 		Map<String, ClientStorageJsons.ClientFileRefFields> overlays = storage.readOverlayFiles(modpackId);
-		Path projectionRoot = StagedProjection.pendingComplete(storage) != null ? storage.activeNextDirectory()
-				: storage.activeDirectory();
+		Path projectionRoot = storage.activeDirectory();
 		for (var item : request.activeTarget().flatTarget().list.stream()
 				.sorted(Comparator.comparing(value -> LogicalPath.normalize(value.file)))
 				.toList()) {

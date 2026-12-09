@@ -1,7 +1,6 @@
 package pl.skidam.automodpack_core.update;
 
 import static pl.skidam.automodpack_core.storage.StoragePaths.CLIENT_ACTIVE_DIR;
-import static pl.skidam.automodpack_core.storage.StoragePaths.CLIENT_MUTATION_LOCK_FILE;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -20,9 +19,9 @@ import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 
 /**
  * One process's answer about the live client projection: whether a loader may take {@code active/mods} now, and whether
- * a boot that already scanned it must relaunch because a swap finished after the scan. There is no durable marker any
- * more: a staged swap only ever renames a complete tree into {@code active/}, so the directory's presence is the answer,
- * and the only recovery left is finishing a swap a locked live tree deferred.
+ * a boot that already scanned it must relaunch because recovery changed it after the scan. {@code active/} is the only
+ * projection directory, and a pending {@code update-transaction.json} is the one durable gate: while it exists a
+ * convergence may still be half done, so no loader may scan the tree.
  */
 public final class ProjectionAvailability {
 	private static final Logger LOGGER = LogManager.getLogger(ProjectionAvailability.class);
@@ -56,10 +55,9 @@ public final class ProjectionAvailability {
 	}
 
 	/**
-	 * The directory-scanning loader gate: {@code active/mods} when the loaders may take it, null when they may not. It
-	 * finishes any swap a locked live tree deferred before answering, so a loader never opens a jar from a stale tree
-	 * the pre-loader could have replaced, then exposes the live mods directory only when the active state exists and
-	 * its fatal version axes match the running game.
+	 * The directory-scanning loader gate: {@code active/mods} when the loaders may take it, null when they may not. A
+	 * pending update transaction may have half converged the tree, so it is refused until boot recovery retires the
+	 * journal; then the active state exists and its fatal version axes must match the running game.
 	 */
 	public static Path loadableModsDirectory(Path gameDirectory) {
 		Environment installed = Environment.installed();
@@ -108,23 +106,11 @@ public final class ProjectionAvailability {
 		}
 	}
 
-	/** Whether a staged tree or its predecessor is still on disk and a boot should not treat the projection as settled. */
-	public static boolean hasPendingSwap(Path gameDirectory) {
-		return StagedProjection.hasPending(gameDirectory);
-	}
-
-	/** Finishes or cleans any staged swap under the mutation lock, so preload and the loader gates see one live tree. */
-	public static void finishPendingSwap(Path gameDirectory) throws IOException {
-		Path client = gameDirectory.resolve(CLIENT_ACTIVE_DIR).getParent();
-		if (client == null || !Files.isDirectory(client, LinkOption.NOFOLLOW_LINKS)) return;
-		ClientStorageMutation.run(gameDirectory.resolve(CLIENT_MUTATION_LOCK_FILE), () -> {
-			StagedProjection.recover(gameDirectory);
-			return null;
-		});
-	}
-
-	/** Whether the live projection directory is present and shaped like a tree a loader can scan. */
+	/** Whether the live projection directory is present, settled, and shaped like a tree a loader can scan. */
 	public static Refusal stateStanding(Path gameDirectory) {
+		if (UpdateCommit.transactionPending(gameDirectory)) {
+			return new Refusal("an update transaction is still pending", null);
+		}
 		Path active = gameDirectory.resolve(CLIENT_ACTIVE_DIR).normalize();
 		if (!Files.isDirectory(active, LinkOption.NOFOLLOW_LINKS)) {
 			return new Refusal("the client active projection is missing", null);
@@ -146,7 +132,7 @@ public final class ProjectionAvailability {
 		if (current == null) return new Refusal(null, null);
 		if (current.failure() != null) {
 			return new Refusal(
-					"the scan-time projection gate could not finish the client projection swap, so directory-scanning loaders did not receive the projection",
+					"the scan-time projection gate could not read the client projection, so directory-scanning loaders did not receive it",
 					current.failure());
 		}
 		if (!current.exposed() && loadableNow(gameDirectory)) {
@@ -160,8 +146,7 @@ public final class ProjectionAvailability {
 	/**
 	 * Directory-scanning loaders already took {@code active/mods} this boot. If recovery then adopted another generation,
 	 * this process cannot load those mods: they are only discovered at preload. Restart into the adopted generation. The
-	 * comparison is in memory only, which is enough because a staged swap leaves no half tree a later boot could keep
-	 * alternating between. A version-gated projection is never loaded, so it never needs a relaunch either.
+	 * comparison is in memory only, and a pending transaction never relaunches: the next boot finishes it first.
 	 */
 	public static boolean mustRelaunch(ClientStorage storage) {
 		ProjectionAvailability availability = of(storage.gameDirectory());
@@ -170,7 +155,7 @@ public final class ProjectionAvailability {
 	}
 
 	static boolean mustRelaunch(ClientStorage storage, Scan scan) {
-		if (scan == null) return false;
+		if (scan == null || UpdateCommit.transactionPending(storage)) return false;
 		String now = currentIdentity(storage);
 		if (scan.exposed()) return now != null && !scan.identity().equals(now);
 		return now != null
@@ -189,6 +174,7 @@ public final class ProjectionAvailability {
 
 	private static boolean loadableNow(Path gameDirectory) {
 		if (of(gameDirectory).versionGated) return false;
+		if (UpdateCommit.transactionPending(gameDirectory)) return false;
 		try {
 			ClientStorageJsons.ClientGenerationStateFields state = ClientStateFiles
 					.readActiveForBootGate(gameDirectory);
@@ -214,20 +200,9 @@ public final class ProjectionAvailability {
 		Path activeDirectory = gameDirectory.resolve(CLIENT_ACTIVE_DIR).normalize();
 		Path activeModsDirectory = activeDirectory.resolve(ModpackPathPolicy.MODS_ROOT);
 		versionGated = false;
-		try {
-			finishPendingSwap(gameDirectory);
-		} catch (IOException e) {
-			// The stage is complete but the live tree could not be released, or the marker could not be cleaned: refusing
-			// is safer than letting a loader open jars from a tree the next boot will replace.
-			LOGGER.error(
-					"The client projection swap could not be finished; not exposing the projection to directory-scanning loaders",
-					e);
-			scan = new Scan(null, false, e);
-			return null;
-		}
-		if (StagedProjection.hasPending(gameDirectory)) {
+		if (UpdateCommit.transactionPending(gameDirectory)) {
 			LOGGER.warn(
-					"A staged client projection swap is still pending; not exposing the old projection to directory-scanning loaders");
+					"An update transaction is still pending; not exposing the half-converged projection to directory-scanning loaders");
 			scan = new Scan(null, false, null);
 			return null;
 		}

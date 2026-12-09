@@ -35,11 +35,11 @@ class ProjectionRepairTest {
 				.target(storage, "mods/committed.jar", "mod", false, hash, bytes.length);
 		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
 			assertTrue(
-					new StagedProjection(storage, cache, null)
-							.stage(
+					new ActiveProjection(storage, cache, null)
+							.converge(
 									ProjectionTestFixtures.rows(storage, Map.of("mods/committed.jar", "committed")),
-									StagedProjection.Hooks.NONE)
-							.flipped());
+									ActiveProjection.Hooks.NONE)
+							.converged());
 		}
 		storage.writeActiveState(new ActivePointer(target.document(), target.selection().intent()));
 		Path file = storage.activePath("mods/committed.jar");

@@ -4,8 +4,6 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -14,7 +12,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -60,66 +57,66 @@ class CrashAndMonotonicityPropertyTest {
 	private static final String[] TREE_PATHS = {"mods/alpha.jar", "mods/beta.jar", "config/alpha.toml",
 			"config/beta.toml", "resourcepacks/pack/assets/x.json", "options.txt"};
 
-	// ---- Property 1: staged projection crash atomicity ----
+	// ---- Property 1: in-place convergence is idempotent from every crash point ----
 
 	@Test
-	void stagedProjectionCrashSchedulesAlwaysRecoverToOneCompleteTree() throws Exception {
+	void activeProjectionCrashSchedulesAlwaysConvergeToOneExactTree() throws Exception {
 		SplittableRandom master = new SplittableRandom(CRASH_MASTER_SEED);
 		for (int schedule = 0; schedule < CRASH_SCHEDULES; schedule++) {
 			long seed = master.nextLong();
-			runCrashSchedule(schedule, seed);
+			runConvergenceSchedule(schedule, seed);
 		}
 	}
 
-	private void runCrashSchedule(int schedule, long seed) throws Exception {
+	private void runConvergenceSchedule(int schedule, long seed) throws Exception {
 		SplittableRandom random = new SplittableRandom(seed);
 		ClientStorage storage = ProjectionTestFixtures.storage(temporaryDirectory.resolve("crash-" + schedule));
-		Path game = storage.gameDirectory();
 		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
 			Tree current = randomTree(random);
 			String context = context(seed, schedule, -1, "initial");
 			assertTrue(
-					ProjectionTestFixtures.stage(storage, cache, current.files()).flipped(),
-					context + ": the initial tree stages");
+					ProjectionTestFixtures.converge(storage, cache, current.files()).converged(),
+					context + ": the initial tree converges");
 			assertTree(storage, current, context);
+			assertTrue(
+					ActiveProjection
+							.matchesActive(storage, ProjectionTestFixtures.rows(storage, current.files()), cache),
+					context + ": a converged tree matches its target");
 			int steps = 2 + (random.nextInt(4) == 0 ? 1 : 0);
 			for (int step = 0; step < steps; step++) {
 				Tree next = randomTree(random);
-				current = runCrashStep(storage, cache, game, current, next, random, context(seed, schedule, step, ""));
+				String stepContext = context(seed, schedule, step, "");
+				current = runConvergenceStep(storage, cache, current, next, random, stepContext);
 			}
 		}
 	}
 
-	/** One random transition: stage {@code next} through a seeded crash point, recover, and demand one whole tree. */
-	private Tree runCrashStep(
+	/** One seeded transition through a crash point or junk, always ending on the target. */
+	private Tree runConvergenceStep(
 			ClientStorage storage,
 			FileCache cache,
-			Path game,
 			Tree current,
 			Tree next,
 			SplittableRandom random,
 			String context) throws Exception {
 		Mode mode = Mode.values()[random.nextInt(Mode.values().length)];
 		context = context + " mode=" + mode;
-		if (mode == Mode.NONE) {
-			assertTrue(
-					ProjectionTestFixtures.stage(storage, cache, next.files()).flipped(),
-					context + ": an unobstructed stage swaps in");
-			assertFalse(StagedProjection.recover(game), context + ": recovery has nothing to do after a clean swap");
-			assertFalse(StagedProjection.hasPending(game), context + ": a clean swap leaves no pending tree");
-			assertTree(storage, next, context + " after recovery");
-			return next;
+		if (mode == Mode.JUNK) {
+			Path active = storage.activeDirectory();
+			Files.writeString(active.resolve("._junk"), "junk", StandardCharsets.UTF_8);
+			Path stale = active.resolve("stale/deep");
+			Files.createDirectories(stale);
+			Files.writeString(stale.resolve("old.jar"), "old", StandardCharsets.UTF_8);
 		}
-
 		if (mode == Mode.WRITE) {
-			int rows = ProjectionTestFixtures.rows(storage, next.files()).size();
-			int crashAt = random.nextInt(rows);
-			context = context + " crashAt=" + crashAt;
+			int mutations = mutations(current, next);
+			if (mutations == 0) return next;
+			int crashAt = random.nextInt(mutations);
 			AtomicInteger seen = new AtomicInteger();
 			boolean crashed = false;
 			try {
-				new StagedProjection(storage, cache, null)
-						.stage(ProjectionTestFixtures.rows(storage, next.files()), new StagedProjection.Hooks() {
+				new ActiveProjection(storage, cache, null)
+						.converge(ProjectionTestFixtures.rows(storage, next.files()), new ActiveProjection.Hooks() {
 							@Override
 							public void beforeWrite(Path target) {
 								if (seen.getAndIncrement() == crashAt) throw new Crash();
@@ -128,101 +125,36 @@ class CrashAndMonotonicityPropertyTest {
 			} catch (Crash expected) {
 				crashed = true;
 			}
-			assertTrue(crashed, context + ": the crash probe must stop staging");
-			assertFalse(
-					Files.exists(storage.activeNextMarkerFile(), LinkOption.NOFOLLOW_LINKS),
-					context + ": an unfinished stage has no completion marker");
-			assertTree(storage, current, context + " before recovery");
-			assertFalse(StagedProjection.recover(game), context + ": an unfinished stage moves nothing");
-			assertFalse(StagedProjection.hasPending(game), context + ": the unfinished stage is discarded");
-			assertTree(storage, current, context + " after recovery");
-			return current;
+			assertTrue(crashed, context + ": the crash probe stops convergence at write " + crashAt);
 		}
-
-		if (mode == Mode.STALE_PREVIOUS || mode == Mode.PARTIAL_NEXT) {
-			if (mode == Mode.STALE_PREVIOUS) {
-				Path stale = storage.activePrevDirectory().resolve("mods/deep/stale.jar");
-				Files.createDirectories(stale.getParent());
-				Files.writeString(stale, "stale", StandardCharsets.UTF_8);
-			} else {
-				Path partial = storage.activeNextDirectory().resolve("mods/partial.jar");
-				Files.createDirectories(partial.getParent());
-				Files.writeString(partial, "partial", StandardCharsets.UTF_8);
-			}
-			StagedProjection.recover(game);
-			assertFalse(StagedProjection.hasPending(game), context + ": recovery never leaves a pending tree");
-			assertTree(storage, current, context + " after recovery");
-			return current;
-		}
-
-		// Every remaining mode leaves a complete stage beside the live tree before recovery runs.
-		boolean crashed = false;
-		try {
-			new StagedProjection(storage, cache, null)
-					.stage(ProjectionTestFixtures.rows(storage, next.files()), new StagedProjection.Hooks() {
-						@Override
-						public void staged(Path nextDirectory) {
-							if (mode == Mode.STAGED || mode == Mode.HALF_SWAP
-									|| mode == Mode.PARTIAL_PREVIOUS_WITH_STAGE || mode == Mode.TAMPERED_MARKER) {
-								throw new Crash();
-							}
-						}
-
-						@Override
-						public void beforeFlip(Path activeDirectory) {
-							if (mode == Mode.BEFORE_FLIP) throw new Crash();
-						}
-					});
-		} catch (Crash expected) {
-			crashed = true;
-		}
-		assertTrue(crashed, context + ": the crash probe must stop the swap");
-		assertEquals(
-				next.files(), ProjectionTestFixtures.files(storage.activeNextDirectory()),
-				context + ": the stage is complete without touching active/");
-		assertTree(storage, current, context + " before recovery");
-		assertNotNull(
-				StagedProjection.readManifest(storage.activeNextMarkerFile()),
-				context + ": the complete stage has its manifest");
-
-		if (mode == Mode.PARTIAL_PREVIOUS_WITH_STAGE) {
-			Path stale = storage.activePrevDirectory().resolve("mods/deep/stale.jar");
-			Files.createDirectories(stale.getParent());
-			Files.writeString(stale, "stale", StandardCharsets.UTF_8);
-			assertTrue(
-					StagedProjection.recover(game),
-					context + ": a complete stage is promoted over a half-deleted predecessor");
-			assertFalse(StagedProjection.hasPending(game), context + ": the half-deleted predecessor is gone");
-			assertTree(storage, next, context + " after recovery");
-			return next;
-		}
-
-		if (mode == Mode.TAMPERED_MARKER) {
-			StagedProjection.ManifestFields fields = ConfigTools.COMPACT.fromJson(
-					Files.readString(storage.activeNextMarkerFile(), StandardCharsets.UTF_8),
-					StagedProjection.ManifestFields.class);
-			String tampered = randomSha1(random);
-			while (tampered.equals(fields.treeDigest)) tampered = randomSha1(random);
-			fields.treeDigest = tampered;
-			Files.writeString(
-					storage.activeNextMarkerFile(), ConfigTools.COMPACT.toJson(fields), StandardCharsets.UTF_8);
-			assertNull(
-					StagedProjection.readManifest(storage.activeNextMarkerFile()),
-					context + ": a tampered tree digest is rejected");
-			assertFalse(StagedProjection.recover(game), context + ": an untrustworthy stage moves nothing");
-			assertFalse(StagedProjection.hasPending(game), context + ": the tampered stage is discarded");
-			assertTree(storage, current, context + " after recovery");
-			return current;
-		}
-
-		if (mode == Mode.HALF_SWAP) {
-			Files.move(storage.activeDirectory(), storage.activePrevDirectory(), StandardCopyOption.ATOMIC_MOVE);
-		}
-
-		assertTrue(StagedProjection.recover(game), context + ": the complete stage is promoted");
-		assertFalse(StagedProjection.hasPending(game), context + ": recovery leaves no pending tree");
-		assertTree(storage, next, context + " after recovery");
+		ActiveProjection.Result result = ProjectionTestFixtures.converge(storage, cache, next.files());
+		assertTrue(result.converged(), context + ": convergence finishes");
+		assertTree(storage, next, context + " after convergence");
+		assertTrue(
+				ActiveProjection.matchesActive(storage, ProjectionTestFixtures.rows(storage, next.files()), cache),
+				context + ": the converged tree matches its target");
+		AtomicInteger repeatWrites = new AtomicInteger();
+		ActiveProjection.Result repeat = new ActiveProjection(storage, cache, null)
+				.converge(ProjectionTestFixtures.rows(storage, next.files()), new ActiveProjection.Hooks() {
+					@Override
+					public void beforeWrite(Path target) {
+						repeatWrites.incrementAndGet();
+					}
+				});
+		assertFalse(repeat.changed(), context + ": a repeat convergence changes nothing");
+		assertEquals(0, repeatWrites.get(), context + ": a repeat convergence writes nothing");
 		return next;
+	}
+
+	private static int mutations(Tree current, Tree next) {
+		int changes = 0;
+		for (Map.Entry<String, String> entry : next.files().entrySet()) {
+			if (!entry.getValue().equals(current.files().get(entry.getKey()))) changes++;
+		}
+		for (String path : current.files().keySet()) {
+			if (!next.files().containsKey(path)) changes++;
+		}
+		return changes;
 	}
 
 	private static Tree randomTree(SplittableRandom random) {
@@ -258,15 +190,7 @@ class CrashAndMonotonicityPropertyTest {
 	}
 
 	private enum Mode {
-		NONE,
-		WRITE,
-		STAGED,
-		BEFORE_FLIP,
-		HALF_SWAP,
-		STALE_PREVIOUS,
-		PARTIAL_NEXT,
-		PARTIAL_PREVIOUS_WITH_STAGE,
-		TAMPERED_MARKER
+		NONE, WRITE, JUNK
 	}
 
 	private record Tree(Map<String, String> files) {}

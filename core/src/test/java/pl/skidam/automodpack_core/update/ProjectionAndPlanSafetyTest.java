@@ -3,89 +3,27 @@ package pl.skidam.automodpack_core.update;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.change.ChangeSet;
-import pl.skidam.automodpack_core.fs.FileCache;
-import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.update.UpdatePlan.Content;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileKey;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
 
-/** The invariants behind a trustworthy staged flip and a plan row's identity. */
-class StagedAndPlanSafetyTest {
+/** The invariants behind a clean legacy cleanup and a plan row's identity. */
+class ProjectionAndPlanSafetyTest {
 	@TempDir
 	Path temporaryDirectory;
-
-	// ---- StagedProjection ----
-
-	@Test
-	void stagingDropsTheMarkerBeforeTouchingTheStagedTree() throws Exception {
-		ClientStorage storage = ProjectionTestFixtures.storage(temporaryDirectory.resolve("marker-first"));
-		Path marker = storage.activeNextMarkerFile();
-		Path next = storage.activeNextDirectory();
-		Path locked = next.resolve("locked");
-		Files.createDirectories(locked);
-		Files.writeString(locked.resolve("held.txt"), "held", StandardCharsets.UTF_8);
-		Files.writeString(marker, "stale marker", StandardCharsets.UTF_8);
-
-		Assumptions.assumeTrue(Files.getFileStore(locked).supportsFileAttributeView("posix"));
-		Files.setPosixFilePermissions(locked, PosixFilePermissions.fromString("r-xr-xr-x"));
-		try {
-			// Root and Windows ignore the mode; only a filesystem that actually refuses the delete proves the order.
-			Assumptions.assumeFalse(Files.isWritable(locked));
-			try (FileCache cache = new FileCache(storage.fileCacheFile())) {
-				assertThrows(
-						IOException.class,
-						() -> new StagedProjection(storage, cache, null).stage(List.of(), StagedProjection.Hooks.NONE));
-			}
-			assertFalse(Files.exists(marker), "the marker is gone even though deleting active.next/ failed");
-		} finally {
-			Files.setPosixFilePermissions(locked, PosixFilePermissions.fromString("rwxr-xr-x"));
-		}
-	}
-
-	@Test
-	void aManifestWithATamperedTreeDigestIsRejected() throws Exception {
-		ClientStorage storage = ProjectionTestFixtures.storage(temporaryDirectory.resolve("tampered-digest"));
-		Path marker = storage.activeNextMarkerFile();
-		Files.createDirectories(marker.getParent());
-		String rowSha1 = "a".repeat(40);
-		List<StagedProjection.Row> rows = List.of(new StagedProjection.Row("config/a.toml", rowSha1, 7));
-
-		StagedProjection.ManifestFields fields = new StagedProjection.ManifestFields();
-		fields.treeDigest = "b".repeat(40);
-		StagedProjection.ManifestFields.RowFields row = new StagedProjection.ManifestFields.RowFields();
-		row.path = "config/a.toml";
-		row.sha1 = rowSha1;
-		row.size = 7;
-		fields.files.add(row);
-		Files.writeString(marker, ConfigTools.COMPACT.toJson(fields), StandardCharsets.UTF_8);
-		assertNull(
-				StagedProjection.readManifest(marker), "a digest that does not bind the rows is not a complete stage");
-
-		fields.treeDigest = StagedProjection.digest(rows);
-		Files.writeString(marker, ConfigTools.COMPACT.toJson(fields), StandardCharsets.UTF_8);
-		assertNotNull(StagedProjection.readManifest(marker), "the same rows with their real digest are accepted");
-	}
 
 	// ---- UpdatePlan row identity ----
 
@@ -124,7 +62,7 @@ class StagedAndPlanSafetyTest {
 						.findFirst()
 						.orElseThrow()
 						.landed(),
-				"a landed projection row must not be restaged by a replay");
+				"a landed projection row must not be converged again by a replay");
 	}
 
 	@Test

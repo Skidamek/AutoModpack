@@ -332,25 +332,17 @@ public final class InstanceTree {
 			}
 		}
 		// Bulk-walk active/ once when observing live projection rows so Windows avoids per-file CreateFileW opens.
-		// When a committed swap is waiting in active.next/ for the next boot, read its manifest instead of the stale active/.
 		Map<String, FileCache.StatSnapshot> activeSnapshots = null;
-		Map<String, StagedProjection.Row> deferredProjection = null;
 		boolean needsLiveProjection = published == null
 				&& paths.stream().anyMatch(key -> key.root() == Root.PROJECTION);
 		if (needsLiveProjection) {
-			StagedProjection.Manifest deferred = StagedProjection.pendingComplete(storage);
-			if (deferred != null) {
-				deferredProjection = new HashMap<>();
-				for (StagedProjection.Row row : deferred.files()) deferredProjection.put(row.path(), row);
-			} else {
-				activeSnapshots = new HashMap<>();
-				Path activeDir = storage.activeDirectory();
-				if (Files.isDirectory(activeDir, LinkOption.NOFOLLOW_LINKS)) {
-					Map<String, FileCache.StatSnapshot> targetSnapshots = activeSnapshots;
-					FileCache.walkRegularFiles(
-							activeDir, (path, snapshot) -> targetSnapshots
-									.put(LogicalPath.normalize(activeDir.relativize(path).toString()), snapshot));
-				}
+			activeSnapshots = new HashMap<>();
+			Path activeDir = storage.activeDirectory();
+			if (Files.isDirectory(activeDir, LinkOption.NOFOLLOW_LINKS)) {
+				Map<String, FileCache.StatSnapshot> targetSnapshots = activeSnapshots;
+				FileCache.walkRegularFiles(
+						activeDir, (path, snapshot) -> targetSnapshots
+								.put(LogicalPath.normalize(activeDir.relativize(path).toString()), snapshot));
 			}
 		}
 		Map<String, Object> objectKeys = new HashMap<>();
@@ -372,13 +364,6 @@ public final class InstanceTree {
 								new TrackedFile(
 										Root.PROJECTION, "", key.path(), projected.expectedHash(),
 										projected.expectedSize()));
-					}
-					continue;
-				}
-				if (deferredProjection != null) {
-					StagedProjection.Row row = deferredProjection.get(key.path());
-					if (row != null) {
-						files.add(new TrackedFile(Root.PROJECTION, "", key.path(), row.sha1(), row.size()));
 					}
 					continue;
 				}

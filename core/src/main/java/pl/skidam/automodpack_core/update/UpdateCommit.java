@@ -1,5 +1,7 @@
 package pl.skidam.automodpack_core.update;
 
+import static pl.skidam.automodpack_core.storage.StoragePaths.CLIENT_TRANSACTION_FILE;
+
 import java.io.IOException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
@@ -56,7 +58,7 @@ import pl.skidam.automodpack_core.utils.WorkStatus;
  * holds, and the state-history snapshot taken at the start of the run keeps those bytes.
  *
  * <p>
- * This class also owns the physical writes, deletes, links and projection staging the journal authorizes. Each live
+ * This class also owns the physical writes, deletes, links and projection convergence the journal authorizes. Each live
  * operation is baseline, destination, or drift: still the planned before-state, already this apply's after-state, or
  * neither. A sharing violation while observing or writing the live path is a lock, not drift. {@link UpdatePlan#files()}
  * names CAS retention and history; it is not an apply-time gate.
@@ -182,7 +184,7 @@ public final class UpdateCommit {
 		}
 	}
 	enum Step {
-		JOURNALED, LIVE_APPLIED, PROJECTION_STAGED, FINALIZED, COMMITTED
+		JOURNALED, LIVE_APPLIED, PROJECTION_CONVERGED, FINALIZED, COMMITTED
 	}
 	/** Test seam: a crash between durable steps, and a held file in front of every live write. */
 	interface Probe {
@@ -197,9 +199,6 @@ public final class UpdateCommit {
 		default void beforeWrite(Path target) throws IOException {}
 
 		default void afterRemoval(Path target) throws IOException {}
-
-		/** A test seam before the live directory is renamed; a sharing violation here leaves the staged tree for the next boot. */
-		default void beforeFlip(Path activeDirectory) throws IOException {}
 
 		/** Whether these hooks are safe in the projection install pool; a hook that records an order keeps the sequential path. */
 		default boolean parallelSafe() {
@@ -223,7 +222,11 @@ public final class UpdateCommit {
 
 	/** Whether an update transaction journal exists; the one existence check every non-commit guard asks. */
 	public static boolean transactionPending(ClientStorage storage) {
-		return Files.exists(storage.transactionFile(), LinkOption.NOFOLLOW_LINKS);
+		return transactionPending(storage.gameDirectory());
+	}
+
+	public static boolean transactionPending(Path gameDirectory) {
+		return Files.exists(gameDirectory.resolve(CLIENT_TRANSACTION_FILE), LinkOption.NOFOLLOW_LINKS);
 	}
 
 	/** Refuses an operation that must not run beside a pending update transaction. */
@@ -570,12 +573,13 @@ public final class UpdateCommit {
 		}
 		recordOwedOperations(transaction, owed);
 		if (!published) track.advance(UpdateTransaction.Phase.LIVE_APPLIED);
-		// LIVE_APPLIED is durable only after every live operation landed and before the projection is staged, so a
-		// replay never writes a landed file again (an editable one is the player's).
+		// LIVE_APPLIED is durable only after every live operation landed and before the projection converges, so a
+		// replay never writes a landed file again (an editable one is the player's) and only finishes held projection paths.
 		// A journal of an older version proved its publication only by these directories; LIVE_APPLIED is durable now.
 		PublicationSweep.settleLegacyDirectories(storage);
 		WorkStatus.phase(WorkStatus.Phase.FINISHING);
-		stageProjection(transaction);
+		List<Lock> held = convergeProjection(transaction);
+		if (!held.isEmpty()) return held;
 		finalizeModpackState(transaction, preserveNewerSelection, resolved);
 		probe.reached(Step.FINALIZED);
 		return List.of();
@@ -859,9 +863,8 @@ public final class UpdateCommit {
 	private List<Lock> applyRepairProjection(UpdateTransaction transaction, AtomicReference<FileEdit> current)
 			throws IOException {
 		List<Lock> locks = new ArrayList<>();
-		// The same projection root the offline analysis inspected: a pending staged flip is the tree being repaired.
-		Path projectionRoot = StagedProjection.pendingComplete(storage) != null ? storage.activeNextDirectory()
-				: storage.activeDirectory();
+		// The same projection root the offline analysis inspected: active/ is the only projection directory.
+		Path projectionRoot = storage.activeDirectory();
 		for (FileEdit operation : transaction.plan().files()) {
 			if (operation.root() != Root.PROJECTION || !operation.hasWork() || operation.landed()) continue;
 			current.set(operation);
@@ -1067,42 +1070,37 @@ public final class UpdateCommit {
 	}
 
 	/**
-	 * Builds the plan's whole final projection in {@code active.next/} from CAS and swaps it in, so a stacked plan or a
-	 * replay from any crash point ends in the same tree and the live directory is never half-written. A live tree a
-	 * process still holds leaves the complete stage for the next boot's gate.
+	 * Converges the plan's whole final projection into {@code active/} in place, so a stacked plan or a replay from any
+	 * crash point ends in the same tree and only the rows that differ are touched. Returns the paths another process
+	 * still holds, so the journal stays at LIVE_APPLIED and its replay finishes only those paths.
 	 */
-	private void stageProjection(UpdateTransaction transaction) throws IOException {
-		List<StagedProjection.Row> target = projectionRows(transaction.plan());
-		boolean changed = transaction.plan()
+	private List<Lock> convergeProjection(UpdateTransaction transaction) throws IOException {
+		List<ActiveProjection.Row> target = projectionRows(transaction.plan());
+		boolean projectionWork = transaction.plan()
 				.files()
 				.stream()
-				.anyMatch(file -> file.root() == Root.PROJECTION && file.hasWork());
-		if (!changed && StagedProjection.matchesActive(storage, target, fileCache)) return;
-		StagedProjection.StageResult result = new StagedProjection(storage, fileCache, validatedSources)
-				.stage(target, new StagedProjection.Hooks() {
+				.anyMatch(file -> file.root() == Root.PROJECTION && file.hasWork() && !file.landed());
+		if (!projectionWork && ActiveProjection.matchesActive(storage, target, fileCache)) {
+			probe.reached(Step.PROJECTION_CONVERGED);
+			return List.of();
+		}
+		ActiveProjection.Result result = new ActiveProjection(storage, fileCache, validatedSources)
+				.converge(target, new ActiveProjection.Hooks() {
 					@Override
 					public void beforeWrite(Path target) throws IOException {
 						probe.beforeWrite(target);
 					}
 
 					@Override
-					public void staged(Path nextDirectory) throws IOException {
-						probe.reached(Step.PROJECTION_STAGED);
-					}
-
-					@Override
-					public void beforeFlip(Path activeDirectory) throws IOException {
-						probe.beforeFlip(activeDirectory);
+					public boolean parallelSafe() {
+						return probe.parallelSafe();
 					}
 				});
-		if (!result.flipped()) {
-			// The complete stage still holds this apply's tree: a boot that recovers it changes the loader-visible
-			// projection even though the live swap is deferred.
-			recordProjectionScannedChange(changed);
-			return;
-		}
-		if (target.isEmpty()) StagedProjection.deleteEmptyActive(storage);
-		recordProjectionScannedChange(changed);
+		probe.reached(Step.PROJECTION_CONVERGED);
+		recordProjectionScannedChange(result.changed());
+		List<Lock> locks = new ArrayList<>(result.held().size());
+		for (ActiveProjection.Held held : result.held()) locks.add(new Lock(null, held.path(), held.cause()));
+		return locks;
 	}
 
 	private void recordProjectionScannedChange(boolean changed) {
@@ -1113,12 +1111,12 @@ public final class UpdateCommit {
 	}
 
 	/** The projection root's whole final state: every planned destination, sorted into one canonical tree. */
-	private static List<StagedProjection.Row> projectionRows(UpdatePlan plan) throws IOException {
-		List<StagedProjection.Row> rows = new ArrayList<>();
+	private static List<ActiveProjection.Row> projectionRows(UpdatePlan plan) throws IOException {
+		List<ActiveProjection.Row> rows = new ArrayList<>();
 		for (FileEdit file : plan.files()) {
 			if (file.root() == Root.PROJECTION && file.after() != null) {
 				rows.add(
-						new StagedProjection.Row(
+						new ActiveProjection.Row(
 								UpdateTransactionValidator.normalizeOperationPath(file.relativePath()),
 								file.after().sha1(), file.after().size()));
 			}

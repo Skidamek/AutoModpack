@@ -3,7 +3,6 @@ package pl.skidam.automodpack_core.update;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.nio.charset.StandardCharsets;
-import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -13,7 +12,6 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.modpack.generation.TestPacks;
@@ -57,38 +55,44 @@ class ProjectionAvailabilityTest {
 	}
 
 	@Test
-	void scanTimeFinishesAPendingSwapBeforeHandingOverTheModsDirectory() throws Exception {
+	void aCleanBootExposesTheProjectionWithoutCreatingTheMutationLock() throws Exception {
 		ClientStorage storage = gateStorage();
-		byte[] oldBytes = "old".getBytes(StandardCharsets.UTF_8);
-		String oldHash = UpdateTestFixtures.store(storage, oldBytes);
-		SelectedModpackTarget target = UpdateTestFixtures
-				.target(storage, "mods/old.jar", "mod", false, oldHash, oldBytes.length);
-		storage.writeActiveState(new ActivePointer(target.document(), target.selection().intent()));
-		try (FileCache cache = new FileCache(storage.fileCacheFile())) {
-			assertTrue(
-					new StagedProjection(storage, cache, null)
-							.stage(
-									ProjectionTestFixtures.rows(storage, Map.of("mods/old.jar", "old")),
-									StagedProjection.Hooks.NONE)
-							.flipped());
-			assertFalse(
-					new StagedProjection(storage, cache, null).stage(
-							ProjectionTestFixtures.rows(storage, Map.of("mods/new.jar", "new bytes")),
-							new StagedProjection.Hooks() {
-								@Override
-								public void beforeFlip(Path activeDirectory) throws FileSystemException {
-									throw new FileSystemException(
-											activeDirectory.toString(), null,
-											"The process cannot access the file because it is being used by another process");
-								}
-							}).flipped());
-		}
-		assertTrue(StagedProjection.hasPending(storage.gameDirectory()));
-		Path mods = ProjectionAvailability.loadableModsDirectory(storage.gameDirectory());
-		assertNotNull(mods);
-		assertTrue(Files.isRegularFile(storage.activePath("mods/new.jar")));
-		assertFalse(Files.exists(storage.activePath("mods/old.jar")));
-		assertFalse(StagedProjection.hasPending(storage.gameDirectory()));
+		Path mods = storage.activePath("mods");
+		Files.createDirectories(mods);
+		Files.writeString(mods.resolve("clean.jar"), "jar", StandardCharsets.UTF_8);
+		storage.writeActiveState(
+				new ActivePointer(
+						TestPacks.document(TestPacks.manifest("pack", "config/pack.txt", "pack-file")), null));
+		Files.deleteIfExists(storage.mutationLockFile());
+
+		assertNotNull(ProjectionAvailability.loadableModsDirectory(storage.gameDirectory()));
+		assertFalse(
+				Files.exists(storage.mutationLockFile()),
+				"a clean boot with no pending transaction must not open or create mutation.lock");
+	}
+
+	@Test
+	void scanTimeRefusesTheActiveProjectionWhileATransactionIsPending() throws Exception {
+		ClientStorage storage = gateStorage();
+		Path mods = storage.activePath("mods");
+		Files.createDirectories(mods);
+		Files.writeString(mods.resolve("old.jar"), "jar", StandardCharsets.UTF_8);
+		storage.writeActiveState(
+				new ActivePointer(
+						TestPacks.document(TestPacks.manifest("pack", "config/pack.txt", "pack-file")), null));
+		Files.writeString(storage.transactionFile(), "{}", StandardCharsets.UTF_8);
+
+		assertNull(ProjectionAvailability.loadableModsDirectory(storage.gameDirectory()));
+		assertEquals(
+				"an update transaction is still pending",
+				ProjectionAvailability.stateStanding(storage.gameDirectory()).reason());
+		assertEquals("an update transaction is still pending", ProjectionAvailability.loadRefusal(storage).reason());
+		assertFalse(ProjectionAvailability.mustRelaunch(storage), "a pending transaction never relaunches on its own");
+
+		Files.delete(storage.transactionFile());
+		ProjectionAvailability.forget(storage.gameDirectory());
+		assertNotNull(ProjectionAvailability.loadableModsDirectory(storage.gameDirectory()));
+		assertNull(ProjectionAvailability.loadRefusal(storage).reason());
 	}
 
 	@Test

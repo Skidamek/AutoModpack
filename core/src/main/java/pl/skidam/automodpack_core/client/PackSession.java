@@ -522,7 +522,6 @@ class PackSession implements AutoCloseable, JoinSession.JoinUpdater {
 
 	private boolean hasPendingProjectionWork() {
 		return UpdateCommit.transactionPending(storage)
-				|| ProjectionAvailability.hasPendingSwap(storage.gameDirectory())
 				|| !ProjectionAvailability.stateStanding(storage.gameDirectory()).none();
 	}
 

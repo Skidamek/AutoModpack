@@ -96,29 +96,21 @@ public final class PendingUpdateView {
 		return stagedTarget;
 	}
 
-	/** The projection rows a started transaction or a deferred completed swap already published, or empty when {@code active/} is current. */
+	/** The projection rows a started transaction already published, or empty when {@code active/} is current. */
 	public Map<String, UpdatePlan.FileState> stagedProjectionFiles() throws IOException {
 		UpdateTransaction pending = pending();
-		if (started() && pending != null && pending.plan().files() != null) {
-			Map<String, UpdatePlan.FileState> files = new LinkedHashMap<>();
-			for (UpdatePlan.FileEdit projected : pending.plan().files()) {
-				if (projected == null || projected.root() != UpdatePlan.Root.PROJECTION || projected.after() == null) {
-					continue;
-				}
-				if (!HashUtils.isSha1(projected.expectedHash()) || projected.expectedSize() < 0) {
-					throw new IOException("Pending projection file metadata is invalid");
-				}
-				files.put(
-						LogicalPath.normalize(projected.relativePath()),
-						new UpdatePlan.FileState(projected.expectedHash(), projected.expectedSize(), true));
-			}
-			return Collections.unmodifiableMap(files);
-		}
-		StagedProjection.Manifest deferred = StagedProjection.pendingComplete(storage);
-		if (deferred == null) return Map.of();
+		if (!started() || pending == null || pending.plan().files() == null) return Map.of();
 		Map<String, UpdatePlan.FileState> files = new LinkedHashMap<>();
-		for (StagedProjection.Row row : deferred.files()) {
-			files.put(row.path(), new UpdatePlan.FileState(row.sha1(), row.size(), true));
+		for (UpdatePlan.FileEdit projected : pending.plan().files()) {
+			if (projected == null || projected.root() != UpdatePlan.Root.PROJECTION || projected.after() == null) {
+				continue;
+			}
+			if (!HashUtils.isSha1(projected.expectedHash()) || projected.expectedSize() < 0) {
+				throw new IOException("Pending projection file metadata is invalid");
+			}
+			files.put(
+					LogicalPath.normalize(projected.relativePath()),
+					new UpdatePlan.FileState(projected.expectedHash(), projected.expectedSize(), true));
 		}
 		return Collections.unmodifiableMap(files);
 	}

@@ -279,7 +279,6 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 			assertTrue(applied.scannedChanges().contains(UpdateCommit.PROJECTION_SCANNED_CHANGE));
 			assertFalse(Files.exists(storage.activePath("mods/gone.jar")));
 			assertTrue(FileIntegrity.matches(storage.activePath("mods/keep.jar"), keepBytes.length, keepHash));
-			assertFalse(StagedProjection.hasPending(storage.gameDirectory()));
 		} finally {
 			ProjectionAvailability.forget(storage.gameDirectory());
 		}
@@ -325,8 +324,10 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 						PlanRows.projected(Root.PROJECTION, CONFIG, true, cfgHash, cfgBytes.length)));
 		UpdateCommit.Outcome outcome = new UpdateCommit(storage, new UpdateCommit.Probe() {
 			@Override
-			public void beforeFlip(Path activeDirectory) {
-				fail("live-only drift must not stage or flip active/");
+			public void beforeWrite(Path target) {
+				if (target.startsWith(storage.activeDirectory())) {
+					fail("live-only drift must not write the active projection");
+				}
 			}
 		}).run(
 				new UpdateCommit.Fresh(
@@ -336,7 +337,6 @@ class CommitCrashProjectionTest extends CommitCrashFixtures {
 		assertInstanceOf(UpdateCommit.Applied.class, outcome);
 		assertTrue(FileIntegrity.matches(storage.gamePath(CONFIG), cfgBytes.length, cfgHash));
 		assertTrue(FileIntegrity.matches(storage.activePath("mods/keep.jar"), modBytes.length, modHash));
-		assertFalse(StagedProjection.hasPending(storage.gameDirectory()));
 	}
 
 	private static ModpackJsons.CompleteModpackContentFields reorganizedFields(String hash, long size) {

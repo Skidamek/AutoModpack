@@ -45,7 +45,7 @@ Do not edit those manually!
 
 | Path | Role |
 | --- | --- |
-| `active/` | The one live projection the game loads from; a complete replacement is staged in `active.next/` and swapped in with two renames |
+| `active/` | The one live projection the game loads from; updates converge it in place, touching only the files that changed |
 | `history/<modpack-id>/` | The journal and head mirror for one pack, so pack history works offline |
 | `state-history/journal.jsonl` | Self-contained instance timeline journal |
 | `state.json` | Durable instance state: the active pack pointer with its generated bundle, group selections, relay consents, overlay file refs and tombstones, and pending install |
@@ -70,8 +70,10 @@ The store contains Git-style objects under `objects/`, single-file binary metada
 
 ## The projection
 
-The selected generation is materialized into the fixed path `~/automodpack/client/active/`. A new generation is built completely in `~/automodpack/client/active.next/`, hard-linked from the content store where the filesystem allows it, so most packs cost little extra disk space. Only then are `active/` and `active.next/` swapped with two same-volume renames (`active.prev/` is the short-lived middle state). The live directory is never written in place while the game may hold its jars, and a crash at any point leaves either the old tree or the new one, never a mixture; the next boot finishes or discards a staged swap before any loader opens a jar. All editable files keep their live copy in the game directory; once the player changes one, its bytes are stored once in the content store and `state.json` keeps a ref to them, so the edit survives generation switches without a second overlay tree.
+The selected generation is materialized into the fixed path `~/automodpack/client/active/`. An update converges that folder in place: files the new generation no longer contains are removed first, folders it no longer needs are pruned, and the remaining files are hard-linked from the content store where the filesystem allows it, so most packs cost little extra disk space. Only files that actually changed are touched; a one-mod update rewrites one file instead of rebuilding the whole tree. All editable files keep their live copy in the game directory; once the player changes one, its bytes are stored once in the content store and `state.json` keeps a ref to them, so the edit survives generation switches without a second overlay tree.
 
-The game directory receives live copies for files the loader or game must read there, and for every editable file, players included: the standard `mods` folder gets the AutoModpack loader, loader-required copies, files pinned through `pinned-mod-ids`, and editable mod jars. Non-editable mods load straight from the projection, so a pack jar only meets the player's `mods` folder when the pack says the player may touch it. The projection path never changes with generation identity, so switching or restoring a generation rewires one tree instead of juggling one physical tree per pack.
+The game directory receives live copies for files the loader or game must read there, and for every editable file, players included: the standard `mods` folder gets the AutoModpack loader, loader-required copies, files pinned through `pinned-mod-ids`, and editable mod jars. Non-editable mods load straight from the projection, so a pack jar only meets the player's `mods` folder when the pack says the player may touch it.
+
+Writing in place means a crash can stop an update partway through. The update record stays on disk until every file has landed, and the next launch finishes the remaining files before any loader scans `active/`; while that record exists, directory-scanning loaders are refused the projection instead of seeing a mixture of old and new jars. A file another program holds open is skipped, the rest of the update still lands, and the next launch finishes the held path. The projection path never changes with generation identity, so switching or restoring a generation rewires one tree instead of juggling one physical tree per pack.
 
 A bad update is also recoverable before the loader sees it: the fix lands in the projection, rather than crashing the game from the standard `mods` folder.

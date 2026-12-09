@@ -385,7 +385,7 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 		void visit(Path file, StatSnapshot snapshot) throws IOException;
 	}
 
-	private interface TreeVisitor {
+	public interface TreeVisitor {
 		default void directory(Path directory) throws IOException {}
 
 		void regularFile(Path file, StatSnapshot snapshot) throws IOException;
@@ -402,7 +402,7 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 	}
 
 	/** Walks {@code root} delivering subdirectories, tracked regular files (with full {@link StatSnapshot}), and non-regular entries. */
-	private static void walkTree(Path root, TreeVisitor visitor) throws IOException {
+	public static void walkTree(Path root, TreeVisitor visitor) throws IOException {
 		if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) return;
 		ArrayDeque<Path> directories = new ArrayDeque<>();
 		directories.push(root);

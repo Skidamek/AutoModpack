@@ -34,9 +34,9 @@ import pl.skidam.automodpack_core.update.UpdateReplanRequiredException;
 import pl.skidam.automodpack_core.update.UpdateTransaction;
 
 /**
- * The client boot ordering: load the config, recover the offline repair, recover the pending update transaction,
- * settle any staged projection swap, and import a bootstrap install - in that order, once, before any update work
- * runs. Preload is its thin loader adapter; the deferred-transaction policy itself lives in {@link UpdateRecovery}.
+ * The client boot ordering: load the config, recover the offline repair, recover the pending update transaction, and
+ * import a bootstrap install, in that order, once, before any update work runs. Preload is its thin loader adapter; the
+ * deferred-transaction policy itself lives in {@link UpdateRecovery}.
  */
 public final class BootRecovery {
 	private static final Logger LOGGER = LogManager.getLogger(BootRecovery.class);
@@ -64,7 +64,6 @@ public final class BootRecovery {
 		LOGGER.info("Loaded config! took {}ms", System.currentTimeMillis() - startTime);
 
 		recoverPendingTransaction();
-		settleProjection();
 		relaunchIfScannedProjectionMoved();
 		BootstrapInstaller.importIfPresent(storage, storage.clientConfig().current()).ifPresent(receipt -> {
 			storage.clientConfig().adopt(receipt.clientConfig());
@@ -87,25 +86,10 @@ public final class BootRecovery {
 	}
 
 	/**
-	 * Whatever recovery achieved, this boot never runs on a half swap. A complete stage a locked live tree deferred is
-	 * renamed in now, before any loader opens a jar; an incomplete stage is discarded, and a swap that still cannot
-	 * finish leaves one complete live tree for a later boot instead of a mixture.
-	 */
-	private void settleProjection() {
-		try {
-			ProjectionAvailability.finishPendingSwap(storage.gameDirectory());
-		} catch (IOException | RuntimeException e) {
-			PreloadErrors.error(
-					LOGGER, "The projection swap could not be finished; this boot runs without the modpack projection",
-					e);
-		}
-	}
-
-	/**
-	 * A directory-scanning loader takes {@code active/mods} before preload. When recovery then settles a different
-	 * tree, those mods cannot load in this process: loaders only discover jars at preload. Relaunch into the settled
-	 * tree. The guard is the tree already relaunched into, so the same tree does not loop; a later different tree
-	 * relaunches again ({@link ProjectionAvailability#mustRelaunch}).
+	 * A directory-scanning loader takes {@code active/mods} before preload. When recovery then changed that tree, those
+	 * mods cannot load in this process: loaders only discover jars at preload. Relaunch into the settled tree. The guard
+	 * is the tree already relaunched into, so the same tree does not loop; a later different tree relaunches again
+	 * ({@link ProjectionAvailability#mustRelaunch}). A pending transaction never relaunches: the next boot finishes it.
 	 */
 	private void relaunchIfScannedProjectionMoved() {
 		if (ProjectionAvailability.mustRelaunch(storage)) new ReLauncher(UpdateType.UPDATE).restart(true);

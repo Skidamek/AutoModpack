@@ -542,7 +542,7 @@ class StateJournalTest {
 		StateHistory.snapshotIfDirty(
 				storage, Set.of(new Key(Root.PROJECTION, "", "mods/test.jar")), Kind.INSTALL, manifest.modpackId(),
 				"install");
-		// The old live tree is never written: a restore stages its replacement beside it, so a held old file cannot block it.
+		// A held projection file defers the restore; the next recovery finishes only that path and the rest of the plan.
 		UpdateCommit stagingCommit = new UpdateCommit(storage, new UpdateCommit.Probe() {
 			@Override
 			public void beforeWrite(Path target) throws IOException {
@@ -553,9 +553,16 @@ class StateJournalTest {
 				}
 			}
 		});
-		UpdateCommit.Outcome applied = stagingCommit.run(
+		UpdateCommit.Outcome deferred = stagingCommit.run(
 				new UpdateCommit.Fresh(
 						() -> UpdateCommit.Built.of(StateHistory.buildRestoreTransaction(storage, 1)), null));
+		assertInstanceOf(UpdateCommit.Deferred.class, deferred);
+		assertEquals(UpdateTransaction.Phase.LIVE_APPLIED, new UpdateJournal(storage).read().phase());
+		assertTrue(
+				Files.exists(projected), "a held old projection file stays owned by the pending transaction: "
+						+ ProjectionTestFixtures.tree(storage));
+
+		UpdateCommit.Outcome applied = UpdateTestFixtures.commits(storage).run(new UpdateCommit.Recover(null));
 		assertTrue(applied instanceof UpdateCommit.Applied);
 		assertFalse(Files.exists(storage.transactionFile()));
 		assertNull(storage.readActiveState());

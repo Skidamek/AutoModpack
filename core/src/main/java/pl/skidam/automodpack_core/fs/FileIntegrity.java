@@ -153,7 +153,8 @@ public final class FileIntegrity {
 		}
 	}
 
-	static boolean matchesNamed(
+	/** Snapshot-carrying variant of {@link #matchesNamed(Path, long, String, FileCache)} so callers avoid re-statting. */
+	public static boolean matchesNamed(
 			Path file,
 			long expectedSize,
 			String expectedSha1,
@@ -221,6 +222,16 @@ public final class FileIntegrity {
 	public static boolean sameInode(Path left, Path right) {
 		try {
 			return sameInode(left, right, FileCache.statSnapshot(left), FileCache.statSnapshot(right));
+		} catch (IOException e) {
+			return false;
+		}
+	}
+
+	/** Snapshot-carrying variant of {@link #sameInode(Path, Path)} so bulk directory walkers avoid re-statting {@code left}. */
+	public static boolean sameInode(Path left, FileCache.StatSnapshot leftSnapshot, Path right) {
+		if (leftSnapshot == null || !leftSnapshot.isTrackedRegularFile()) return false;
+		try {
+			return sameInode(left, right, leftSnapshot, FileCache.statSnapshot(right));
 		} catch (IOException e) {
 			return false;
 		}

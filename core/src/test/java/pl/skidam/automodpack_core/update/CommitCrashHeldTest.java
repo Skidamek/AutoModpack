@@ -24,7 +24,6 @@ import org.junit.jupiter.params.provider.ValueSource;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 
-import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
@@ -43,8 +42,6 @@ import pl.skidam.automodpack_core.utils.HashUtils;
  * Held projections, full disks, and stacked in-game actions that still owe work at the next boot.
  */
 class CommitCrashHeldTest extends CommitCrashFixtures {
-	private static final class Crash extends Error {}
-
 	// ---- held projections, full disks, stacked actions ----
 
 	@Test
@@ -121,48 +118,37 @@ class CommitCrashHeldTest extends CommitCrashFixtures {
 	}
 
 	@Test
-	void aLockedLiveTreeLeavesTheStagedProjectionForTheNextBoot() throws Exception {
+	void aHeldProjectionFileLeavesTheTransactionOwedUntilTheNextRecovery() throws Exception {
 		Generation fixture = twoGenerations();
+		Path held = fixture.storage.activePath(CONFIG);
 		UpdateCommit inGame = new UpdateCommit(fixture.storage, new UpdateCommit.Probe() {
 			@Override
-			public void beforeFlip(Path activeDirectory) throws FileSystemException {
-				throw new FileSystemException(
-						activeDirectory.toString(), null,
-						"The process cannot access the file because it is being used by another process");
+			public void beforeWrite(Path target) throws FileSystemException {
+				if (target.equals(held)) {
+					throw new FileSystemException(
+							target.toString(), null,
+							"The process cannot access the file because it is being used by another process");
+				}
 			}
 		});
 		assertInstanceOf(
-				UpdateCommit.Applied.class,
+				UpdateCommit.Deferred.class,
 				inGame.run(new UpdateCommit.Fresh(() -> built(fixture.storage, fixture.plan, fixture.target), null)));
-		assertTrue(FileIntegrity.matches(fixture.storage.activePath("mods/old.jar"), OLD_JAR.length, fixture.oldHash));
-		assertFalse(Files.exists(fixture.storage.activePath(CONFIG)));
-		assertTrue(StagedProjection.hasPending(fixture.storage.gameDirectory()));
-		assertEquals(fixture.target.packTarget().contentToken(), fixture.storage.readActiveState().contentToken);
+		UpdateJournal.Cursor owed = new UpdateJournal(fixture.storage).read();
+		assertEquals(UpdateTransaction.Phase.LIVE_APPLIED, owed.phase());
+		assertEquals(UpdateTransaction.Status.DEFERRED_LOCKED, owed.transaction().resultStatus);
+		assertFalse(
+				Files.exists(fixture.storage.activePath("mods/old.jar")),
+				"the held install does not block the removal that ran before it");
+		assertFalse(Files.exists(held));
+		assertEquals(fixture.oldTarget.packTarget().contentToken(), fixture.storage.readActiveState().contentToken);
 
-		ProjectionAvailability.finishPendingSwap(fixture.storage.gameDirectory());
-		assertArrayEquals(LF, Files.readAllBytes(fixture.storage.activePath(CONFIG)));
+		assertInstanceOf(UpdateCommit.Applied.class, commits(fixture.storage).run(new UpdateCommit.Recover(cause -> {
+			throw new AssertionError("a started journal never replans: " + cause.message());
+		})));
+		assertArrayEquals(LF, Files.readAllBytes(held));
 		assertFalse(Files.exists(fixture.storage.activePath("mods/old.jar")));
-		assertFalse(StagedProjection.hasPending(fixture.storage.gameDirectory()));
-		ProjectionAvailability.forget(fixture.storage.gameDirectory());
-	}
-
-	@Test
-	void retiringAStartedJournalDiscardsItsStagedTree() throws Exception {
-		Generation fixture = twoGenerations();
-		UpdateCommit crashing = new UpdateCommit(fixture.storage, new UpdateCommit.Probe() {
-			@Override
-			public void reached(UpdateCommit.Step step) {
-				if (step == UpdateCommit.Step.PROJECTION_STAGED) throw new Crash();
-			}
-		});
-		assertThrows(
-				Crash.class, () -> crashing
-						.run(new UpdateCommit.Fresh(() -> built(fixture.storage, fixture.plan, fixture.target), null)));
-		assertTrue(StagedProjection.hasPending(fixture.storage.gameDirectory()));
-		assertNotNull(PublicationSweep.retireJournal(fixture.storage));
-		assertFalse(StagedProjection.hasPending(fixture.storage.gameDirectory()));
-		assertTrue(FileIntegrity.matches(fixture.storage.activePath("mods/old.jar"), OLD_JAR.length, fixture.oldHash));
-		assertFalse(Files.exists(fixture.storage.activePath(CONFIG)));
+		assertEquals(fixture.target.packTarget().contentToken(), fixture.storage.readActiveState().contentToken);
 	}
 
 	@ParameterizedTest

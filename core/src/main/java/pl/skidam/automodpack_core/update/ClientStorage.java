@@ -133,9 +133,6 @@ public final class ClientStorage {
 					storage.gameDirectory, e.getMessage(), e);
 		}
 		OPEN_STORAGE.put(canonicalGameDirectory, new WeakReference<>(storage));
-		// The boot gate may need to finish a deferred projection swap before this instance opens; register the shared
-		// store now so a deletion restores the seal on the CAS inodes its files were hard-linked to.
-		StagedProjection.registerStore(storage.gameDirectory(), storage.objectsDirectory(), storage.identity().files);
 		StorageLeftovers.warnAbout(storage.automodpackDirectory(), storage.dataLocation().root());
 		return storage;
 	}
@@ -183,21 +180,6 @@ public final class ClientStorage {
 
 	public Path activeDirectory() {
 		return activeDirectory;
-	}
-
-	/** The tree a commit stages, beside the live one so both renames stay on one volume. */
-	public Path activeNextDirectory() {
-		return gameDirectory.resolve(CLIENT_ACTIVE_NEXT_DIR).normalize();
-	}
-
-	/** The previous tree a swap keeps until its second rename lands. */
-	public Path activePrevDirectory() {
-		return gameDirectory.resolve(CLIENT_ACTIVE_PREV_DIR).normalize();
-	}
-
-	/** The completion marker that makes a staged {@code active.next/} trustworthy. */
-	public Path activeNextMarkerFile() {
-		return gameDirectory.resolve(CLIENT_ACTIVE_NEXT_MARKER_FILE).normalize();
 	}
 
 	public Path activePath(String logicalPath) {
@@ -266,7 +248,7 @@ public final class ClientStorage {
 		return gameDirectory.resolve(CLIENT_TRANSACTION_FILE).normalize();
 	}
 
-	/** The rebuildable runtime guards and generated-copy index; the projection has no marker any more. */
+	/** The rebuildable runtime guards and generated-copy index. */
 	public Path runtimeFile() {
 		return gameDirectory.resolve(CLIENT_RUNTIME_FILE).normalize();
 	}
@@ -624,10 +606,9 @@ public final class ClientStorage {
 				automodpackDirectory(), clientDirectory, clientConfigFile(), bootstrapFile(),
 				gameDirectory.resolve(RECOVERED_DIR));
 		validateWithin(
-				clientDirectory, activeDirectory, activeNextDirectory(), activePrevDirectory(), activeNextMarkerFile(),
-				legacyIncomingDirectory(), legacyBackupDirectory(), historyDirectory(),
-				gameDirectory.resolve(CLIENT_STATE_HISTORY_DIR).normalize(), stateFile(), runtimeFile(),
-				transactionFile(), mutationLockFile());
+				clientDirectory, activeDirectory, legacyIncomingDirectory(), legacyBackupDirectory(),
+				historyDirectory(), gameDirectory.resolve(CLIENT_STATE_HISTORY_DIR).normalize(), stateFile(),
+				runtimeFile(), transactionFile(), mutationLockFile());
 		validateWithin(
 				dataLocation.root(), objectsDirectory, fileCacheFile, modCacheFile, platformCacheFile, packsDirectory(),
 				stagingDirectory(), modpackContentTempFile(), journalTempFile(), knownHostsFile(),
