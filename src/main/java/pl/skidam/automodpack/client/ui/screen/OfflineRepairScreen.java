@@ -80,17 +80,14 @@ public final class OfflineRepairScreen extends VersionedScreen {
 									press -> keepAllEditable())));
 		}
 		List<ActionDefinition> primaryActions = new ArrayList<>();
+		primaryActions.add(secondaryAction(VersionedText.text("automodpack.back"), press -> back()));
 		primaryActions.add(primaryAction(VersionedText.text("automodpack.repair.apply"), press -> apply()));
 		if (canUpdate) {
 			primaryActions.add(
 					optionalAction(
 							VersionedText.text("automodpack.repair.updateAndFinish"), press -> updateAndFinish()));
 		}
-		actions.add(actionRow(ActionAreaLayout.RowKind.AUXILIARY, primaryActions.toArray(ActionDefinition[]::new)));
-		actions.add(
-				actionRow(
-						ActionAreaLayout.RowKind.FOOTER,
-						secondaryAction(VersionedText.text("automodpack.back"), press -> back())));
+		actions.add(actionRow(ActionAreaLayout.RowKind.FOOTER, primaryActions.toArray(ActionDefinition[]::new)));
 		ActionRow[] actionRows = actions.toArray(ActionRow[]::new);
 		List<RowListWidget.Row> listRows = new ArrayList<>(candidates.size());
 		for (OfflineRepair.EditableResetCandidate candidate : candidates) {
@@ -115,6 +112,7 @@ public final class OfflineRepairScreen extends VersionedScreen {
 		List<AbstractWidget> actionButtons = addActionArea(actionsBottom, actionRows);
 		int actionIndex = 0;
 		if (showKeepAll) actionButtons.get(actionIndex++).active = !busy;
+		actionIndex++; // Back leads the footer row and stays live.
 		actionButtons.get(actionIndex++).active = !busy && hasRepairWork();
 		if (canUpdate) actionButtons.get(actionIndex).active = !busy;
 		RowListWidget list = null;

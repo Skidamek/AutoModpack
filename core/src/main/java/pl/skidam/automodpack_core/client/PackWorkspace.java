@@ -412,19 +412,6 @@ public final class PackWorkspace {
 		return List.copyOf(mods);
 	}
 
-	public List<PlatformReferences.Page> cachedPlatformPages(Path file) {
-		try {
-			ClientStorage client = storage();
-			try (FileCache hashes = new FileCache(client.fileCacheFile());
-					PlatformCache cache = new PlatformCache(client.platformCacheFile())) {
-				String sha1 = hashes.getHashOrNull(file);
-				return sha1 == null ? List.of() : PlatformReferences.cachedPages(cache, sha1);
-			}
-		} catch (IOException | RuntimeException e) {
-			return List.of();
-		}
-	}
-
 	public Map<String, String> fileLabels(Map<String, String> writtenHashes) throws IOException {
 		ClientStorage client = storage();
 		try (PlatformCache platform = new PlatformCache(client.platformCacheFile());

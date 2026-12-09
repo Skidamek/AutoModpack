@@ -414,12 +414,6 @@ def ui_gallery(case: TestCase) -> None:
         if render:
             time.sleep(0.25)
             bridge.screenshot("timeline_files")
-        bridge.click(Selector(role="button", key="automodpack.browser.showFolders", enabled=True), timeout=15.0)
-        bridge.assert_layout_clean()
-        if render:
-            time.sleep(0.25)
-            bridge.screenshot("timeline_files_folders")
-        bridge.click(Selector(role="button", key="automodpack.browser.showFlatList", enabled=True), timeout=15.0)
         bridge.click(Selector(role="button", key="automodpack.browser.showAllFiles", enabled=True), timeout=15.0)
         bridge.wait_until(lambda s: s.get("screenName") == "ChangeBrowserScreen", timeout=10.0, use_gui=False, desc="all-file view")
         if render:

@@ -8,7 +8,7 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedControl;
 import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedScreen;
 
-/** A compact control in the same neutral glass as {@link ListChrome} rows. */
+/** A compact control in the same neutral glass and the same idle and hover looks as {@link ListChrome} rows. */
 public abstract class ListControlButton extends VersionedControl {
 	protected ListControlButton(int x, int y, int width, int height, Component message, OnPress onPress) {
 		super(x, y, width, height, message);
@@ -64,7 +64,7 @@ public abstract class ListControlButton extends VersionedControl {
 		int width = getWidth();
 		int height = getHeight();
 		boolean highlighted = isControlHighlighted(mouseX, mouseY);
-		ListChrome.drawControl(matrices, left, top, width, height, highlighted, this.active);
+		ListChrome.drawSurface(matrices, left, top, width, height, ListChrome.Look.of(this.active, highlighted, false));
 		drawContent(matrices, left, top, width, height, highlighted);
 	}
 }

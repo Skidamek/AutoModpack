@@ -194,33 +194,6 @@ class ChangeTextTest {
 	}
 
 	@Test
-	void groupedModePutsOneSectionBeforeEachKindInReadingOrder() {
-		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection
-				.project(changes(), ChangeBrowserProjection.Mode.GROUPED);
-		assertEquals(
-				List.of(
-						"section/added", "config/added.json", "section/modified", "config/sub/changed.json",
-						"section/removed", "mods/removed.jar", "section/preserved", "resourcepacks/kept.zip"),
-				paths(projection));
-		ChangeBrowserProjection.SectionRow added = (ChangeBrowserProjection.SectionRow) projection.rows().get(0);
-		assertEquals(ChangeSet.Kind.ADDED, added.kind());
-		assertEquals(1, added.count());
-	}
-
-	@Test
-	void groupedModeStaysFlatWhenEveryFileSharesOneKindOrIsLabelled() {
-		ChangeSet catalogue = ChangeSet
-				.catalogue(manifest(Map.of("mods/example.jar", new GroupManifest.GroupFile(5, false, NEW_HASH, null))));
-		assertEquals(
-				List.of("mods/example.jar"),
-				paths(ChangeBrowserProjection.project(catalogue, ChangeBrowserProjection.Mode.GROUPED)));
-		ChangeSet added = ChangeSet.of(List.of(change("config/added.json", ChangeSet.Kind.ADDED, "main", 4, "config")));
-		assertEquals(
-				List.of("section/added", "config/added.json"),
-				paths(ChangeBrowserProjection.project(added, ChangeBrowserProjection.Mode.GROUPED)));
-	}
-
-	@Test
 	void ignoresDeletedCurseForgePlaceholderPages() throws Exception {
 		try (PlatformCache cache = new PlatformCache(temporaryDirectory)) {
 			cache.putModrinth(

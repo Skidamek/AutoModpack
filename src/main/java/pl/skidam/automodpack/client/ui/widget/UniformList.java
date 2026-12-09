@@ -193,12 +193,7 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 		return true;
 	}
 
-	/** Card-styled lists draw a bordered box around every row; dense tree/file lists override this to false. */
-	protected boolean cardRows() {
-		return rowHeight >= 20;
-	}
-
-	/** Row chrome (selection and hover) draws behind the row; lists whose controls paint their own card return false. */
+	/** Every interactive row draws as a card behind its content; lists whose controls paint their own card return false. */
 	protected boolean rowChrome() {
 		return true;
 	}
@@ -406,17 +401,12 @@ public abstract class UniformList<T extends ContainerObjectSelectionList.Entry<T
 			return owner.getSelected() == this;
 		}
 
-		/** Draws the shared row chrome under the row's own content; read-only lists stay completely quiet on hover. */
+		/** Draws the shared row card under the row's own content; read-only lists stay completely quiet on hover. */
 		private void drawEntryChrome(VersionedMatrices matrices, int x, int y, int width, boolean hovered) {
 			if (!owner.rowChrome() || !owner.interactiveRows()) return;
-			int height = owner.rowHeight();
-			if (owner.cardRows()) {
-				ListChrome.drawRow(matrices, x, y + 1, width, height - 2, isSelected(), hovered, true);
-			} else if (isSelected()) {
-				ListChrome.drawSelection(matrices, x, y, width, height, owner.isFocused());
-			} else if (hovered) {
-				ListChrome.drawHover(matrices, x, y, width, height);
-			}
+			ListChrome.drawRow(
+					matrices, x, y + ListChrome.CARD_MARGIN, width, ListChrome.cardHeight(owner.rowHeight()),
+					ListChrome.Look.of(true, hovered, isSelected()));
 		}
 
 		/** Draws the row's content inside its raw rectangle [x, y, x + width, y + rowHeight]; absolute gui pixels. */

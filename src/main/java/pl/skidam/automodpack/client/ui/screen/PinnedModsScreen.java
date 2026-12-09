@@ -1,8 +1,6 @@
 package pl.skidam.automodpack.client.ui.screen;
 
-import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -19,10 +17,8 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.CheckboxWidget;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
-import pl.skidam.automodpack_core.change.PlatformReferences;
 import pl.skidam.automodpack_core.client.PackWorkspace;
 import pl.skidam.automodpack_core.loader.PinnedMods;
-import pl.skidam.automodpack_core.net.UriOpener;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 
 /** Instance-wide list of live mods/ ids that stay loaded instead of the pack copy. */
@@ -33,7 +29,6 @@ public final class PinnedModsScreen extends WorkspaceScreen {
 	private List<PackWorkspace.LiveMod> liveMods = List.of();
 	private List<String> pins = List.of();
 	private boolean loading = true;
-	private final Map<String, List<PlatformReferences.Page>> platformPagesByRowKey = new HashMap<>();
 	private EditBox idField;
 	private String typedId = "";
 	private String selectedKey;
@@ -80,12 +75,7 @@ public final class PinnedModsScreen extends WorkspaceScreen {
 
 		List<Row> rows = rows();
 		Row selected = selected(rows);
-		List<PlatformReferences.Page> platformPages = selected == null ? List.of()
-				: platformPagesByRowKey.getOrDefault(key(selected), List.of());
-		List<ActionRow> actions = new ArrayList<>();
-		if (!platformPages.isEmpty()) actions.add(platformRow(platformPages));
-		actions.add(backRow());
-		ActionRow[] rail = actions.toArray(ActionRow[]::new);
+		ActionRow[] rail = {backRow()};
 		int rowWidth = Math.max(1, width - 8);
 		List<RowListWidget.Row> listRows = new ArrayList<>(rows.size());
 		for (Row row : rows) {
@@ -111,11 +101,11 @@ public final class PinnedModsScreen extends WorkspaceScreen {
 		Set<String> covered = new LinkedHashSet<>();
 		for (PackWorkspace.LiveMod mod : liveMods) {
 			boolean pinned = PinnedMods.matches(listed, mod.ids());
-			rows.add(new Row(mod.modId(), mod.fileName(), true, pinned, mod.ids(), mod.path()));
+			rows.add(new Row(mod.modId(), mod.fileName(), true, pinned, mod.ids()));
 			if (pinned) covered.addAll(mod.ids());
 		}
 		for (String pin : pins) {
-			if (!covered.contains(pin)) rows.add(new Row(pin, "", false, true, Set.of(pin), null));
+			if (!covered.contains(pin)) rows.add(new Row(pin, "", false, true, Set.of(pin)));
 		}
 		return rows;
 	}
@@ -131,7 +121,6 @@ public final class PinnedModsScreen extends WorkspaceScreen {
 	private void toggle(Row row) {
 		if (loading) return;
 		selectedKey = key(row);
-		resolvePlatformPages(row);
 		List<String> updated = currentPins();
 		if (row.pinned) {
 			updated.removeIf(pin -> PinnedMods.matches(Set.of(pin), row.ids));
@@ -150,26 +139,6 @@ public final class PinnedModsScreen extends WorkspaceScreen {
 
 	private static String key(Row row) {
 		return row.present ? row.fileName : row.id;
-	}
-
-	/** Cache-only Modrinth/CurseForge page lookup for the selected live mod file; no buttons when nothing was cached. */
-	private void resolvePlatformPages(Row row) {
-		if (row.path == null || platformPagesByRowKey.containsKey(key(row))) return;
-		task(() -> controller.workspace().cachedPlatformPages(row.path), pages -> {
-			platformPagesByRowKey.put(key(row), pages);
-			rebuild();
-		});
-	}
-
-	private ActionRow platformRow(List<PlatformReferences.Page> pages) {
-		List<ActionDefinition> definitions = new ArrayList<>();
-		for (PlatformReferences.Page page : pages) {
-			definitions.add(
-					optionalAction(
-							VersionedText.text("automodpack.browser." + page.platform()),
-							button -> UriOpener.openUri(page.url())));
-		}
-		return actionRow(ActionAreaLayout.RowKind.AUXILIARY, definitions.toArray(ActionDefinition[]::new));
 	}
 
 	private void addTypedId() {
@@ -218,5 +187,5 @@ public final class PinnedModsScreen extends WorkspaceScreen {
 		return super.onKeyPress(keyCode, scanCode, modifiers);
 	}
 
-	private record Row(String id, String fileName, boolean present, boolean pinned, Set<String> ids, Path path) {}
+	private record Row(String id, String fileName, boolean present, boolean pinned, Set<String> ids) {}
 }

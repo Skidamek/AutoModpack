@@ -67,7 +67,9 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 	private List<StateHistory.SnapshotView> views;
 	private List<TimelineRow> rows = List.of();
 	private Long selectedSeq;
-	private List<AbstractWidget> timelineButtons;
+	private AbstractWidget restoreButton;
+	private AbstractWidget filesButton;
+	private AbstractWidget forgetButton;
 	private boolean loading = true;
 	private boolean autoPrune;
 	private int autoPruneDays;
@@ -125,7 +127,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 						isArmed(Step.FORGET) ? "automodpack.stateHistory.forgetArmed"
 								: "automodpack.stateHistory.forgetOlder"),
 				press -> forgetOlder());
-		ActionRow[] rail = {actionRow(ActionAreaLayout.RowKind.AUXILIARY, restore, filesAction, forget), backRow()};
+		ActionRow[] rail = {actionRow(ActionAreaLayout.RowKind.FOOTER, backAction(), restore, filesAction, forget)};
 		this.detailsTop = railTop(rail) - DETAILS_HEIGHT - 4;
 		List<RowListWidget.Row> listRows = new ArrayList<>(rows.size());
 		int selectedIndex = -1;
@@ -137,7 +139,10 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 			}
 		}
 		buildList(ROW_HEIGHT, TIMELINE_TOP, detailsTop - 6, listRows, this::select, selectedIndex);
-		this.timelineButtons = rail(rail);
+		List<AbstractWidget> footer = rail(rail);
+		this.restoreButton = footer.get(1);
+		this.filesButton = footer.get(2);
+		this.forgetButton = footer.get(3);
 		updateTimelineButtons();
 	}
 
@@ -213,14 +218,13 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 
 	/** Selection changes update the actions in place: a rebuild would drop the list's scroll. */
 	private void updateTimelineButtons() {
-		if (timelineButtons == null) return;
+		if (restoreButton == null) return;
 		StateHistory.SnapshotView selected = selectedView();
 		StateHistory.Restorability restorability = selected == null ? null : selected.restorability();
 		boolean timelineLocked = restorability == StateHistory.Restorability.UPDATE_PENDING;
-		timelineButtons.get(0).active = selected != null && restorability == StateHistory.Restorability.READY
-				&& !isBusy();
-		timelineButtons.get(1).active = selected != null && !isBusy() && !timelineLocked;
-		timelineButtons.get(2).active = selected != null && !isBusy() && !timelineLocked
+		restoreButton.active = selected != null && restorability == StateHistory.Restorability.READY && !isBusy();
+		filesButton.active = selected != null && !isBusy() && !timelineLocked;
+		forgetButton.active = selected != null && !isBusy() && !timelineLocked
 				&& newestSeq() != selected.snapshot().seq();
 		MutableComponent restoreTooltip;
 		if (selected == null) {
@@ -230,7 +234,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 		} else {
 			restoreTooltip = restorabilityPresentation(selected).restoreTooltip();
 		}
-		setTooltip(timelineButtons.get(0), restoreTooltip);
+		setTooltip(restoreButton, restoreTooltip);
 	}
 
 	private RowListWidget.Row entryRow(TimelineRow row) {

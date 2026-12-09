@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -30,14 +31,15 @@ import pl.skidam.automodpack.client.ui.versioned.VersionedMatrices;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
 import pl.skidam.automodpack.client.ui.widget.ChangeBrowserWidget;
 import pl.skidam.automodpack.client.ui.widget.DropdownWidget;
+import pl.skidam.automodpack.client.ui.widget.TextLink;
 import pl.skidam.automodpack_core.change.ChangeBrowserProjection;
 import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.fs.JarUtils;
-import pl.skidam.automodpack_core.net.UriOpener;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 
 /** Shared vanilla-style file browser used for catalogues, generation diffs, previews, and the instance timeline. */
 public class ChangeBrowserScreen extends WorkspaceScreen {
+	private static final String FACTS_SEPARATOR = " · ";
 	private static final Logger LOGGER = LogManager.getLogger(ChangeBrowserScreen.class);
 
 	private static final int LINE_STEP = 10;
@@ -68,21 +70,21 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 	private EditBox searchField;
 	private int browserTop;
 	private int browserBottom;
-	private int summaryY;
 	private int paneTop;
-	private int paneActionsY;
 	private ChangeBrowserProjection.Projection currentProjection;
 	private String summaryText;
-	private final List<AbstractWidget> paneButtons = new ArrayList<>();
+	private final Map<AbstractWidget, BrowserFileAction> fileButtons = new LinkedHashMap<>();
 	private Set<String> broughtBack = Set.of();
 	private Map<String, String> fileLabels = Map.of();
 	private BrowserFileAction restoreFile;
 	private BrowserFileAction saveFile;
 	private boolean showingAll;
-	private boolean folderView;
 	private boolean fileActionBusy;
 	private final Set<String> collapsedFolders = new TreeSet<>();
 	private Component feedback;
+	private TextLink hashLink;
+	private String factsLine = "";
+	private int factsLeft;
 
 	public ChangeBrowserScreen(Screen parent, Component heading, Component description, ChangeSet changes,
 			Map<String, String> groupNames, BrowserAction auxiliaryAction) {
@@ -123,7 +125,7 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 		return this;
 	}
 
-	/** Called by a file action when its work finishes; the message replaces the summary line until the next action. */
+	/** Called by a file action when its work finishes; the message replaces the facts line until the selection changes. */
 	public void fileActionFinished(Component message) {
 		fileActionBusy = false;
 		feedback = message;
@@ -162,18 +164,20 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 			searchField.setSuggestion(value.isEmpty() ? searchHint : "");
 			rebuildBrowser();
 		});
-		ActionRow[] rail = buildActionRows();
-		this.rail(rail);
-		int footerTop = railTop(rail);
-		int summaryY = footerTop - this.font.lineHeight - 5;
-		// The pane reserves path, facts, and action rail so selection never moves the layout.
-		int paneActionsHeight = actionAreaHeight(
-				rowsOf(3, ActionAreaLayout.RowKind.AUXILIARY, paneDefinitions(new ArrayList<>())));
-		int paneTop = summaryY - 3 - (2 * this.font.lineHeight + 2 + paneActionsHeight);
-		this.summaryY = summaryY;
+		List<BrowserFileAction> fileActions = new ArrayList<>();
+		if (restoreFile != null) fileActions.add(restoreFile);
+		if (saveFile != null) fileActions.add(saveFile);
+		ActionRow[] rail = buildActionRows(fileActions);
+		List<AbstractWidget> footer = this.rail(rail);
+		// The file actions close the footer row, so each button pairs with its action from the end.
+		fileButtons.clear();
+		for (int index = 0; index < fileActions.size(); index++) {
+			fileButtons.put(footer.get(footer.size() - fileActions.size() + index), fileActions.get(index));
+		}
+		// The pane reserves the path and facts lines so selection never moves the layout.
+		int paneTop = railTop(rail) - (2 * this.font.lineHeight + 2) - 4;
 		this.paneTop = paneTop;
 		this.browserBottom = Math.max(browserTop + MIN_BROWSER_HEIGHT, paneTop - 4);
-		this.paneActionsY = paneTop + 2 * this.font.lineHeight + 2;
 		this.contentDropdown = dropdownWidget(controlsLeft, controlsY, controlWidth, 20, VersionedText.literal(""));
 		this.groupDropdown = dropdownWidget(
 				controlsLeft + seam + controlWidth, controlsY, controlWidth, 20, VersionedText.literal(""));
@@ -181,12 +185,12 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 				controlsLeft + (seam + controlWidth) * 2, controlsY, controlWidth, 20, VersionedText.literal(""));
 		refreshDropdowns();
 		rebuildBrowser();
-		addPaneActions(this.paneActionsY);
+		refreshPane();
 	}
 
-	private ActionRow[] buildActionRows() {
+	private ActionRow[] buildActionRows(List<BrowserFileAction> fileActions) {
 		List<ActionDefinition> footer = new ArrayList<>();
-		footer.add(secondaryAction(VersionedText.text("automodpack.back"), button -> back()));
+		footer.add(backAction());
 		if (auxiliaryAction != null) {
 			footer.add(
 					auxiliaryAction.active()
@@ -201,22 +205,14 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 											: "automodpack.browser.showAllFiles"),
 							button -> toggleAllFiles()));
 		}
-		footer.add(
-				optionalAction(
-						VersionedText.text(
-								folderView ? "automodpack.browser.showFlatList" : "automodpack.browser.showFolders"),
-						button -> toggleFolderView()));
+		for (BrowserFileAction action : fileActions) {
+			footer.add(optionalAction(action.label(), press -> runFileAction(action)));
+		}
 		return new ActionRow[]{actionRow(ActionAreaLayout.RowKind.FOOTER, footer.toArray(ActionDefinition[]::new))};
 	}
 
 	private void toggleAllFiles() {
 		showingAll = !showingAll;
-		selectedPath = "";
-		rebuild();
-	}
-
-	private void toggleFolderView() {
-		folderView = !folderView;
 		selectedPath = "";
 		rebuild();
 	}
@@ -289,46 +285,12 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 				index -> pick.accept(ids.get(index)));
 	}
 
-	/** The selection's fixed details rail: file actions first, then the storefront pages and Copy hash. */
-	private void addPaneActions(int topY) {
-		for (AbstractWidget button : paneButtons) this.removeWidget(button);
-		paneButtons.clear();
-		List<Consumer<AbstractWidget>> configure = new ArrayList<>();
-		List<ActionDefinition> definitions = paneDefinitions(configure);
-		List<AbstractWidget> buttons = addActionAreaAt(
-				topY, rowsOf(3, ActionAreaLayout.RowKind.AUXILIARY, definitions));
-		for (int index = 0; index < buttons.size(); index++) configure.get(index).accept(buttons.get(index));
-		paneButtons.addAll(buttons);
-	}
-
-	private List<ActionDefinition> paneDefinitions(List<Consumer<AbstractWidget>> configure) {
-		ChangeBrowserProjection.FileRow selected = selectedFile();
-		String hash = selected == null ? null : selected.writtenHash();
-		String modrinth = platformUrl("modrinth");
-		String curseforge = platformUrl("curseforge");
-		List<ActionDefinition> definitions = new ArrayList<>();
-		if (restoreFile != null) {
-			definitions.add(optionalAction(restoreFile.label(), press -> runFileAction(restoreFile)));
-			configure.add(button -> fileActionState(button, restoreFile));
-		}
-		if (saveFile != null) {
-			definitions.add(optionalAction(saveFile.label(), press -> runFileAction(saveFile)));
-			configure.add(button -> fileActionState(button, saveFile));
-		}
-		definitions
-				.add(optionalAction(VersionedText.text("automodpack.browser.modrinth"), press -> openPage(modrinth)));
-		configure.add(button -> button.active = modrinth != null);
-		definitions.add(
-				optionalAction(VersionedText.text("automodpack.browser.curseforge"), press -> openPage(curseforge)));
-		configure.add(button -> button.active = curseforge != null);
-		definitions.add(optionalAction(VersionedText.text("automodpack.browser.copyHash"), press -> copyHash()));
-		configure.add(button -> {
-			button.active = hash != null;
-			if (hash != null) {
-				setTooltip(button, VersionedText.text("automodpack.browser.copyHashTooltip").append("\n" + hash));
-			}
-		});
-		return definitions;
+	/** Re-reads the selection into the footer's file actions and the facts line's copyable hash. */
+	private void refreshPane() {
+		fileButtons.forEach(this::fileActionState);
+		if (hashLink != null) this.removeWidget(hashLink);
+		hashLink = null;
+		addHashLink();
 	}
 
 	private void fileActionState(AbstractWidget button, BrowserFileAction action) {
@@ -361,10 +323,9 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 		ChangeBrowserProjection.Filter filter = new ChangeBrowserProjection.Filter(
 				search, selectedContent.isBlank() ? Set.of() : Set.of(selectedContent),
 				selectedGroup.isBlank() ? Set.of() : Set.of(selectedGroup), selectedSource);
-		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection.project(
-				displayedChanges(),
-				folderView ? ChangeBrowserProjection.Mode.TREE : ChangeBrowserProjection.Mode.GROUPED, filter);
-		this.currentProjection = folderView ? projection.collapse(collapsedFolders) : projection;
+		ChangeBrowserProjection.Projection projection = ChangeBrowserProjection
+				.project(displayedChanges(), ChangeBrowserProjection.Mode.TREE, filter);
+		this.currentProjection = projection.collapse(collapsedFolders);
 		recomputeSummary();
 		if (menuOpen()) return;
 		if (this.browser != null) this.removeWidget(this.browser);
@@ -402,6 +363,7 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 
 	private void onFileSelected(ChangeBrowserProjection.FileRow file) {
 		selectedPath = file == null ? "" : file.path();
+		feedback = null;
 		rebuild();
 	}
 
@@ -473,7 +435,7 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 					// Both vanilla setters clamp, so a stale scroll from the smaller old list is safe.
 					this.browser.restoreScrollAmount(scrollAmount);
 					if (this.currentProjection != null && !menuOpen()) this.browser.selectPath(selectedPath);
-					addPaneActions(this.paneActionsY);
+					refreshPane();
 				}, error -> {
 					LOGGER.warn("Failed to resolve change references; showing the browser without them", error);
 					referencesResolved = true;
@@ -514,27 +476,23 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 				&& file.occurrences().stream().allMatch(occurrence -> occurrence.references().isEmpty());
 	}
 
-	/** The selected file's first cached page URL for the platform, or null when it has none. */
-	private String platformUrl(String platform) {
-		if (selectedPath == null || selectedPath.isBlank()) return null;
-		return displayedChanges().changes()
-				.stream()
-				.filter(change -> change.logicalPath().equals(selectedPath))
-				.flatMap(change -> change.occurrences().stream())
-				.flatMap(occurrence -> occurrence.references().stream())
-				.filter(reference -> ChangeBrowserWidget.platform(reference).equals(platform))
-				.findFirst()
-				.orElse(null);
-	}
-
-	private void openPage(String url) {
-		if (url != null) UriOpener.openUri(url);
-	}
-
-	private void copyHash() {
+	/** The facts line's trailing "sha1 ..." as a text link: it copies the full hash and reports in the facts line. */
+	private void addHashLink() {
 		ChangeBrowserProjection.FileRow selected = selectedFile();
 		String hash = selected == null ? null : selected.writtenHash();
-		if (hash != null) Minecraft.getInstance().keyboardHandler.setClipboard(hash);
+		if (hash == null || feedback != null) return;
+		TextLink link = new TextLink(this.font, "sha1 " + hash.substring(0, Math.min(12, hash.length())), press -> {
+			Minecraft.getInstance().keyboardHandler.setClipboard(hash);
+			feedback = VersionedText.text("automodpack.browser.hashCopied");
+			rebuild();
+		});
+		setTooltip(link, VersionedText.text("automodpack.browser.copyHashTooltip").append("\n" + hash));
+		this.factsLine = truncateToWidth(
+				this.font, this.browser.facts() + FACTS_SEPARATOR, Math.max(1, pageWidth() - link.getWidth()));
+		int factsWidth = this.font.width(factsLine);
+		this.factsLeft = this.width / 2 - (factsWidth + link.getWidth()) / 2;
+		positionWidget(link, factsLeft + factsWidth, this.paneTop + this.font.lineHeight - 1);
+		this.hashLink = this.addRenderableWidget(link);
 	}
 
 	@Override
@@ -546,17 +504,6 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 			drawCenteredTextWithShadow(matrices, this.font, line, this.width / 2, preambleY, TextColors.WHITE);
 			preambleY += LINE_STEP;
 		}
-		String summary;
-		if (feedback != null) {
-			summary = feedback.getString();
-		} else {
-			summary = summaryText == null ? "" : summaryText;
-		}
-		drawCenteredTextWithShadow(
-				matrices, this.font,
-				VersionedText.literal(truncateToWidth(this.font, summary, contentWidth))
-						.withStyle(feedback != null ? ChatFormatting.GREEN : ChatFormatting.GRAY),
-				this.width / 2, this.summaryY, TextColors.WHITE);
 		if (currentProjection == null || currentProjection.rows().isEmpty()) {
 			drawCenteredTextWithShadow(
 					matrices, this.font, VersionedText.text("automodpack.browser.empty").withStyle(ChatFormatting.GRAY),
@@ -564,24 +511,37 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 		}
 		ChangeBrowserProjection.FileRow selected = selectedFile();
 		if (selected == null) {
+			String hint = VersionedText.str("automodpack.browser.selectHint");
+			String line = summaryText == null || summaryText.isEmpty() ? hint : summaryText + " · " + hint;
 			drawCenteredTextWithShadow(
-					matrices, this.font,
-					VersionedText.text("automodpack.browser.selectHint").withStyle(ChatFormatting.GRAY), this.width / 2,
-					this.paneTop, TextColors.WHITE);
+					matrices, this.font, VersionedText.literal(truncateToWidth(this.font, line, contentWidth))
+							.withStyle(ChatFormatting.GRAY),
+					this.width / 2, this.paneTop, TextColors.WHITE);
 		} else {
 			drawCenteredTextWithShadow(
 					matrices, this.font,
 					VersionedText.literal(truncateToWidth(this.font, selected.path(), contentWidth))
 							.withStyle(ChatFormatting.WHITE),
 					this.width / 2, this.paneTop, TextColors.WHITE);
-			String facts = this.browser.facts();
-			String hash = selected.writtenHash();
-			if (hash != null) facts += " · sha1 " + hash.substring(0, Math.min(12, hash.length()));
-			drawCenteredTextWithShadow(
-					matrices, this.font,
-					VersionedText.literal(truncateToWidth(this.font, facts, contentWidth))
-							.withStyle(ChatFormatting.GRAY),
-					this.width / 2, this.paneTop + this.font.lineHeight, TextColors.WHITE);
+			int factsY = this.paneTop + this.font.lineHeight;
+			if (feedback != null) {
+				drawCenteredTextWithShadow(
+						matrices, this.font,
+						VersionedText.literal(truncateToWidth(this.font, feedback.getString(), contentWidth))
+								.withStyle(ChatFormatting.GREEN),
+						this.width / 2, factsY, TextColors.WHITE);
+			} else if (hashLink == null) {
+				drawCenteredTextWithShadow(
+						matrices, this.font,
+						VersionedText.literal(truncateToWidth(this.font, this.browser.facts(), contentWidth))
+								.withStyle(ChatFormatting.GRAY),
+						this.width / 2, factsY, TextColors.WHITE);
+			} else {
+				// The hash link draws itself right after the facts.
+				drawTextWithShadow(
+						matrices, this.font, VersionedText.literal(factsLine).withStyle(ChatFormatting.GRAY), factsLeft,
+						factsY, TextColors.WHITE);
+			}
 		}
 	}
 

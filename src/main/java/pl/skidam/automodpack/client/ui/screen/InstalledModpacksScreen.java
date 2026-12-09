@@ -44,8 +44,8 @@ public final class InstalledModpacksScreen extends WorkspaceScreen {
 							controller.workspace().discoveryFailure(), "automodpack.error.storage",
 							FailureCategory.STORAGE, FailureDestination.CURRENT_SCREEN, null));
 		}
-		ActionRow management = actionRow(
-				ActionAreaLayout.RowKind.AUXILIARY,
+		ActionRow footer = actionRow(
+				ActionAreaLayout.RowKind.FOOTER, backAction(),
 				optionalAction(
 						VersionedText.text("automodpack.management.timelineAndStorage"),
 						press -> controller.openStateHistory(this, this::reloadEntries)),
@@ -53,7 +53,7 @@ public final class InstalledModpacksScreen extends WorkspaceScreen {
 						VersionedText.text("automodpack.pinnedMods.button"),
 						press -> ScreenImpl.setScreen(new PinnedModsScreen(this))));
 		List<RowListWidget.Row> rows = rows();
-		ActionRow[] rail = {management, backRow()};
+		ActionRow[] rail = {footer};
 		buildList(ROW_HEIGHT, PAGE_TOP, railTop(rail) - 8, rows, index -> open(entries.get(index)), activeIndex);
 		rail(rail);
 	}

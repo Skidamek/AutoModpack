@@ -65,11 +65,14 @@ abstract class WorkspaceScreen extends VersionedScreen {
 		return addActionArea(this.height - RAIL_BOTTOM, rows);
 	}
 
-	/** The Back button every list screen pins in its rail. */
+	/** The Back button that leads every page's footer row. */
+	protected final ActionDefinition backAction() {
+		return secondaryAction(VersionedText.text("automodpack.back"), press -> back());
+	}
+
+	/** A footer row holding only Back, for pages with no other actions. */
 	protected final ActionRow backRow() {
-		return actionRow(
-				ActionAreaLayout.RowKind.FOOTER,
-				secondaryAction(VersionedText.text("automodpack.back"), press -> back()));
+		return actionRow(ActionAreaLayout.RowKind.FOOTER, backAction());
 	}
 
 	/** Runs the close callback at most once, then returns to the parent screen. */

@@ -14,9 +14,11 @@ import com.google.gson.JsonObject;
 import net.minecraft.client.Minecraft;
 
 import pl.skidam.automodpack.client.ScreenImpl;
+import pl.skidam.automodpack.client.ui.screen.ChangeBrowserScreen;
 import pl.skidam.automodpack.client.ui.screen.DownloadScreen;
 import pl.skidam.automodpack.client.ui.screen.WorldModpackWarningScreen;
 import pl.skidam.automodpack.client.ui.versioned.VersionedText;
+import pl.skidam.automodpack_core.change.ChangeSet;
 import pl.skidam.automodpack_core.screen.DownloadView;
 import pl.skidam.automodpack_core.screen.FailureCategory;
 import pl.skidam.automodpack_core.screen.FailureDestination;
@@ -24,6 +26,7 @@ import pl.skidam.automodpack_core.screen.FailureRequest;
 import pl.skidam.automodpack_core.screen.Prompts;
 import pl.skidam.automodpack_core.screen.ScreenManager;
 import pl.skidam.automodpack_core.screen.UpdateType;
+import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
  * Opens screens whose whole input is plain data, so the UI atlas can capture them without staging the network or
@@ -137,6 +140,7 @@ final class AutoTestScreens {
 				"download.progress",
 				() -> ScreenImpl.setScreen(new DownloadScreen(new FakeDownload(), "Skyward SMP", () -> {})));
 		f.put("download.waiting", ScreenManager::waiting);
+		f.put("browser.links", AutoTestScreens::browserLinks);
 		for (WorldModpackWarningScreen.Reason reason : WorldModpackWarningScreen.Reason.values()) {
 			for (boolean switchAvailable : new boolean[]{false, true}) {
 				f.put(
@@ -145,6 +149,56 @@ final class AutoTestScreens {
 			}
 		}
 		return f;
+	}
+
+	/** A timeline file browser over a small pack: files on Modrinth, CurseForge, both, neither, and a plain config. */
+	private static void browserLinks() {
+		List<ChangeSet.Change> changes = List.of(
+				change(
+						"mods/sodium-fabric-0.6.13.jar", ChangeSet.Kind.MODIFIED, 1_284_311L, "main",
+						"https://modrinth.com/mod/sodium", "https://www.curseforge.com/minecraft/mc-mods/sodium"),
+				change(
+						"mods/iris-1.8.8.jar", ChangeSet.Kind.ADDED, 2_811_004L, "complementary",
+						"https://modrinth.com/mod/iris"),
+				change(
+						"mods/jei-19.21.0.247.jar", ChangeSet.Kind.ADDED, 1_502_377L, "extras",
+						"https://www.curseforge.com/minecraft/mc-mods/jei"),
+				change("mods/skyward-tweaks-1.0.jar", ChangeSet.Kind.ADDED, 48_211L, "main"),
+				change(
+						"mods/lithium-0.14.3.jar", ChangeSet.Kind.REMOVED, 702_118L, "main",
+						"https://modrinth.com/mod/lithium", "https://www.curseforge.com/minecraft/mc-mods/lithium"),
+				change("config/sodium-options.json", ChangeSet.Kind.MODIFIED, 1_204L, "main"),
+				change(
+						"resourcepacks/FreshAnimations.zip", ChangeSet.Kind.ADDED, 9_806_441L, "extras",
+						"https://modrinth.com/resourcepack/fresh-animations"));
+		Map<String, String> groups = Map
+				.of("main", "Core", "complementary", "Complementary Reimagined", "extras", "Extras");
+		ChangeBrowserScreen browser = new ChangeBrowserScreen(
+				ScreenImpl.currentScreen(), VersionedText.literal("Skyward SMP files at #12"),
+				VersionedText.text("automodpack.stateHistory.filesDescription"), ChangeSet.of(changes), groups, null);
+		ChangeBrowserScreen.BrowserFileAction restore = new ChangeBrowserScreen.BrowserFileAction(
+				VersionedText.text("automodpack.browser.restoreFile"), path -> true, null, path -> {});
+		ChangeBrowserScreen.BrowserFileAction save = new ChangeBrowserScreen.BrowserFileAction(
+				VersionedText.text("automodpack.browser.saveCopy"), path -> true, null, path -> {});
+		ScreenImpl.setScreen(browser.withFileActions(restore, save));
+	}
+
+	private static ChangeSet.Change change(
+			String path,
+			ChangeSet.Kind kind,
+			long size,
+			String group,
+			String... references) {
+		String hash = HashUtils.sha1(path);
+		String before = kind == ChangeSet.Kind.ADDED ? null : hash;
+		String after = kind == ChangeSet.Kind.REMOVED ? null : hash;
+		Long beforeSize = kind == ChangeSet.Kind.MODIFIED ? size + 182_000L : null;
+		return new ChangeSet.Change(
+				path, kind,
+				List.of(
+						new ChangeSet.Occurrence(
+								"catalogue", path, size, beforeSize, before, after, null, List.of(group),
+								List.of(references))));
 	}
 
 	private static FailureRequest failure(Runnable retry) {

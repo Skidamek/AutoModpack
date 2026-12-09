@@ -144,6 +144,9 @@ def atlas_fixtures(case: TestCase) -> None:
                 bridge.show(fixture)
                 bridge.wait_until(lambda s: s.get("screenRevision") != before, timeout=10.0, use_gui=False, desc=f"{fixture} opened")
                 _shoot(bridge, fixture.replace(".", "-"))
+                if fixture.startswith("browser."):
+                    bridge.click(Selector(role="other", text="mods/sodium"), timeout=15.0)
+                    _shoot(bridge, fixture.replace(".", "-") + "-selected")
     finally:
         atlas.collect(client.game_dir, case.target.id)
         client.stop(force=True)
@@ -275,9 +278,6 @@ def atlas_manage(case: TestCase) -> None:
             bridge.wait_screen("ChangeBrowserScreen", timeout=30.0)
             bridge.click(Selector(role="other", text="config/minimap.txt"), timeout=15.0)
             _shoot(bridge, "timeline-files")
-            bridge.click(Selector(role="button", key="automodpack.browser.showFolders", enabled=True), timeout=15.0)
-            _shoot(bridge, "timeline-files-folders")
-            bridge.click(Selector(role="button", key="automodpack.browser.showFlatList", enabled=True), timeout=15.0)
             bridge.click(Selector(role="button", key="automodpack.browser.showAllFiles", enabled=True), timeout=15.0)
             _shoot(bridge, "timeline-files-all")
             _back_to(bridge, "StateHistoryScreen")

@@ -65,13 +65,31 @@ public abstract class VersionedControl extends Button {
 
 	/** True while the pointer is inside the control's box, measured against the position the frame will draw at. */
 	protected final boolean isControlHovered(int mouseX, int mouseY) {
-		return mouseX >= controlX() && mouseX < controlX() + getWidth() && mouseY >= controlY() && mouseY < controlY() + getHeight();
+		return mouseX >= controlX() && mouseX < controlX() + getWidth() && mouseY >= controlY() && mouseY < controlY() + getHeight() && ownsPoint(mouseX, mouseY);
 	}
 
 	/** The hover or focus highlight every neutral-glass control shares; an inactive control never lights up. */
 	protected final boolean isControlHighlighted(int mouseX, int mouseY) {
 		return this.active && (isControlHovered(mouseX, mouseY) || isFocused());
 	}
+
+	/** Whether a point inside the box belongs to this control; a card that hosts a nested control gives that area up, so hover, clicks and tooltips go to the nested one. */
+	protected boolean ownsPoint(double mouseX, double mouseY) {
+		return true;
+	}
+
+	@Override
+	public boolean isMouseOver(double mouseX, double mouseY) {
+		return super.isMouseOver(mouseX, mouseY) && ownsPoint(mouseX, mouseY);
+	}
+
+	/** Up to 1.21.1 a click hit-tests through {@code clicked}; later versions go through {@link #isMouseOver}. */
+	/*? if <1.21.4 {*/
+	/*@Override
+	protected boolean clicked(double mouseX, double mouseY) {
+		return super.clicked(mouseX, mouseY) && ownsPoint(mouseX, mouseY);
+	}
+	*//*?}*/
 
 	/** The name a screen reader hears; the default is vanilla's button narration, usage hint included. */
 	protected void narrate(NarrationElementOutput output) {

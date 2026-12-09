@@ -27,14 +27,16 @@ import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 public final class GroupSelectionList extends UniformList<GroupSelectionList.Entry> implements RowViewport {
 	private static final int ROW_HEIGHT = 34;
 	private static final int CARD_HEIGHT = 32;
-	private static final int CHILD_INDENT = 8;
 	private static final int RADIO_SIZE = 13;
 	private static final int ACTION_BUTTON_HEIGHT = 16;
 	private static final int ICON_SIZE = 16;
 	/** Text column shared by every card, past the checkbox, radio and padlock. */
 	private static final int CARD_TEXT_INSET = 26;
 	private static final int PADLOCK_HEIGHT = 10;
-	private static final int FILES_BUTTON_WIDTH = CARD_HEIGHT;
+	/** The folder button nests inside the card's right end, square at the card's inset height. */
+	private static final int FILES_BUTTON_SIZE = ListChrome.insetSize(CARD_HEIGHT);
+	/** The card's right end the folder button takes, so every card's text column ends at the same x. */
+	private static final int FILES_RESERVE = ListChrome.INSET + FILES_BUTTON_SIZE;
 	private static final int HEADER_DIVIDER = 0x30FFFFFF;
 	private static final int RADIO_BORDER = 0xFF909090;
 	private static final int RADIO_BORDER_ACTIVE = 0xFFFFFFFF;
@@ -49,8 +51,8 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 	}
 
 	public static int cardTextWidth(int rowWidth) {
-		int cardWidth = Math.max(1, rowWidth - CHILD_INDENT - FILES_BUTTON_WIDTH - ActionAreaLayout.SEAM);
-		return Math.max(1, cardWidth - 32);
+		int cardWidth = Math.max(1, rowWidth);
+		return Math.max(1, cardWidth - CARD_TEXT_INSET - FILES_RESERVE - 6);
 	}
 
 	public GroupSelectionList(Minecraft client, int width, int height, int contentWidth, int top, int bottom,
@@ -196,8 +198,7 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 				return;
 			}
 
-			int filesWidth = FILES_BUTTON_WIDTH;
-			int cardWidth = Math.max(1, rowWidth - CHILD_INDENT - filesWidth - ActionAreaLayout.SEAM);
+			int cardWidth = Math.max(1, rowWidth);
 			GroupCardButton card = new GroupCardButton(
 					minecraft.font, 0, 0, cardWidth, CARD_HEIGHT, item, () -> onToggle.accept(item));
 			card.active = item.canToggle();
@@ -206,8 +207,9 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 			this.actionButton = null;
 			if (item.kind() != Kind.RADIO_GROUP || !item.id().isEmpty()) {
 				Button files = new GroupFilesButton(
-						0, 0, filesWidth, CARD_HEIGHT, filesLabel(), button -> onInspect.accept(item));
+						0, 0, FILES_BUTTON_SIZE, FILES_BUTTON_SIZE, filesLabel(), button -> onInspect.accept(item));
 				VersionedScreen.setTooltip(files, filesLabel());
+				card.nested = files;
 				this.filesButton = files;
 				this.children = List.of(card, files);
 			} else {
@@ -273,8 +275,11 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 						actionButton, x + width - actionButton.getWidth(),
 						y + (ROW_HEIGHT - actionButton.getHeight()) / 2);
 			}
-			if (primaryControl != null) VersionedScreen.positionWidget(primaryControl, x + CHILD_INDENT, y);
-			if (filesButton != null) VersionedScreen.positionWidget(filesButton, x + width - filesButton.getWidth(), y);
+			if (primaryControl != null) VersionedScreen.positionWidget(primaryControl, x, y);
+			if (filesButton != null) {
+				VersionedScreen.positionWidget(
+						filesButton, x + width - ListChrome.INSET - FILES_BUTTON_SIZE, y + ListChrome.INSET);
+			}
 		}
 	}
 
@@ -310,7 +315,7 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 		}
 	}
 
-	/** The row's folder control, on a full-height plate matching the card. */
+	/** The card's folder control, nested in the card's right end like every in-row control. */
 	private static final class GroupFilesButton extends ListControlButton {
 		private GroupFilesButton(int x, int y, int width, int height, Component message, OnPress onPress) {
 			super(x, y, width, height, message, onPress);
@@ -333,6 +338,8 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 	private static final class GroupCardButton extends VersionedControl implements RowPrimaryControl {
 		private final Font font;
 		private final Item item;
+		/** The folder button nested in this card; its area belongs to it, not to the card. */
+		private AbstractWidget nested;
 
 		private GroupCardButton(Font font, int x, int y, int width, int height, Item item, Runnable onPressAction) {
 			super(x, y, Math.max(1, width), Math.max(1, height), item.title());
@@ -347,12 +354,17 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 		}
 
 		@Override
+		protected boolean ownsPoint(double mouseX, double mouseY) {
+			return nested == null || !nested.isMouseOver(mouseX, mouseY);
+		}
+
+		@Override
 		protected void renderControl(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
 			int left = controlX();
 			int top = controlY();
 			int width = getWidth();
 			int height = getHeight();
-			boolean hovered = mouseX >= left && mouseX < left + width && mouseY >= top && mouseY < top + height;
+			boolean hovered = isControlHovered(mouseX, mouseY);
 
 			if (item.kind() == Kind.INCLUDED_GROUP) {
 				renderReadOnlyCard(matrices, left, top, width, height);
@@ -360,8 +372,8 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 			}
 
 			ListChrome.drawRow(
-					matrices, left, top, width, height, item.selected(), this.active && (hovered || isFocused()),
-					this.active);
+					matrices, left, top, width, height,
+					ListChrome.Look.of(this.active, hovered || isFocused(), item.selected()));
 			if (item.accentColor() != 0) matrices.fill(left, top, left + 2, top + height, item.accentColor());
 
 			if (item.kind() == Kind.RADIO_GROUP) {
@@ -398,7 +410,7 @@ public final class GroupSelectionList extends UniformList<GroupSelectionList.Ent
 				int badgeColor,
 				int subtitleColor) {
 			int textLeft = left + CARD_TEXT_INSET;
-			int textRight = left + width - 6;
+			int textRight = left + width - FILES_RESERVE - 6;
 			String badgeText = item.badge().getString();
 			int badgeWidth = badgeText.isBlank() ? 0 : font.width(badgeText);
 			int titleMaxWidth = Math.max(1, textRight - textLeft - (badgeWidth > 0 ? badgeWidth + 6 : 0));

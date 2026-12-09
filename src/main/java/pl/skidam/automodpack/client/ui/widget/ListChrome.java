@@ -9,22 +9,17 @@ public final class ListChrome {
 	/** vanilla header/footer_separator.png: a two-tone bevel - white at 51/255 on the outer row, black at 191/255 against the list. */
 	public static final int SEPARATOR_EDGE = 0x33FFFFFF;
 	public static final int SEPARATOR_INNER = 0xBF000000;
-	/** vanilla selection: gray outline, white when the list holds keyboard focus, solid black inner. */
-	public static final int SELECTION_OUTLINE = 0xFF808080;
-	public static final int SELECTION_OUTLINE_FOCUSED = 0xFFFFFFFF;
-	public static final int SELECTION_INNER = 0xFF000000;
-	/** The hovered-row wash reads as "you can click this" without ever lightening the backdrop. */
-	public static final int HOVER = 0x33000000;
-	/** Neutral translucent row chrome. */
+	/** Neutral translucent row chrome, one fill and border per {@link Look}. */
 	public static final int ROW_FILL = 0x24000000;
-	public static final int ROW_FILL_SELECTED = 0x42000000;
-	public static final int ROW_FILL_HOVER = 0x52000000;
+	public static final int ROW_FILL_HOVER = 0x46000000;
+	public static final int ROW_FILL_SELECTED = 0x5A000000;
 	public static final int ROW_FILL_DISABLED = 0x16000000;
 	public static final int ROW_FILL_READONLY = 0x18000000;
-	public static final int ROW_BORDER = 0x33FFFFFF;
+	public static final int ROW_BORDER = 0x40FFFFFF;
 	public static final int ROW_BORDER_HOVER = 0x99FFFFFF;
-	public static final int ROW_BORDER_SELECTED = 0xCCFFFFFF;
+	public static final int ROW_BORDER_SELECTED = 0xEEFFFFFF;
 	public static final int ROW_BORDER_DISABLED = 0x1EFFFFFF;
+	public static final int PANEL_BORDER = 0x33FFFFFF;
 	public static final int TEXT_MUTED = 0xFF9E9E9E;
 	public static final int TEXT_READONLY_TITLE = 0xFFC8C8C8;
 	public static final int TEXT_READONLY_SUBTITLE = 0xFF8E8E8E;
@@ -69,35 +64,68 @@ public final class ListChrome {
 		matrices.fill(x0, y1 + 1, x1, y1 + 2, SEPARATOR_EDGE);
 	}
 
-	public static void drawSelection(VersionedMatrices matrices, int x, int y, int width, int height, boolean focused) {
-		matrices.fill(x, y, x + width, y + height, focused ? SELECTION_OUTLINE_FOCUSED : SELECTION_OUTLINE);
-		matrices.fill(x + 1, y + 1, x + width - 1, y + height - 1, SELECTION_INNER);
+	/**
+	 * The three looks every row card and in-row control shares, plus the dimmed one for an inactive control: resting,
+	 * under the pointer or keyboard focus, and selected. Vanilla fires a press on mouse down, so a held control has
+	 * no frame of its own to show.
+	 */
+	public enum Look {
+		DISABLED(ROW_FILL_DISABLED, ROW_BORDER_DISABLED), IDLE(ROW_FILL, ROW_BORDER),
+		HOVER(ROW_FILL_HOVER, ROW_BORDER_HOVER), SELECTED(ROW_FILL_SELECTED, ROW_BORDER_SELECTED);
+
+		private final int fill;
+		private final int border;
+
+		Look(int fill, int border) {
+			this.fill = fill;
+			this.border = border;
+		}
+
+		/** Selected wins over hover, so a picked row keeps its look under the pointer. */
+		public static Look of(boolean active, boolean highlighted, boolean selected) {
+			if (!active) return DISABLED;
+			if (selected) return SELECTED;
+			return highlighted ? HOVER : IDLE;
+		}
 	}
 
-	public static void drawHover(VersionedMatrices matrices, int x, int y, int width, int height) {
-		matrices.fill(x, y, x + width, y + height, HOVER);
+	/** A row card's margin inside its row slot, so neighboring cards keep a 2px gap. */
+	public static final int CARD_MARGIN = 1;
+	/** The gap between a card's edge and a control nested inside it. */
+	public static final int INSET = 3;
+
+	/** The card a row slot of {@code rowHeight} draws. */
+	public static int cardHeight(int rowHeight) {
+		return rowHeight - 2 * CARD_MARGIN;
 	}
 
-	/** One row; brighter when selected or hovered, dimmer when inactive. */
-	public static void drawRow(VersionedMatrices matrices, int x, int y, int width, int height, boolean selected, boolean highlighted, boolean active) {
-		int fill = rowFill(selected, highlighted, active);
-		int border = rowBorder(selected, highlighted, active);
-		matrices.fill(x, y, x + width, y + height, fill);
-		drawOutline(matrices, x, y, width, height, border);
+	/** The height of a control nested in a card of {@code cardHeight}, centered with {@link #INSET} on each side. */
+	public static int insetSize(int cardHeight) {
+		return cardHeight - 2 * INSET;
+	}
+
+	/** One control: translucent fill in a hairline frame, both set by the look. */
+	public static void drawSurface(VersionedMatrices matrices, int x, int y, int width, int height, Look look) {
+		matrices.fill(x, y, x + width, y + height, look.fill);
+		drawOutline(matrices, x, y, width, height, look.border);
+	}
+
+	/**
+	 * A list row card: a resting row is only a wash, so a long list stays quiet; the frame appears on hover and turns
+	 * bright on the selected row. Controls keep their resting frame through {@link #drawSurface} so they read as buttons.
+	 */
+	public static void drawRow(VersionedMatrices matrices, int x, int y, int width, int height, Look look) {
+		if (look == Look.IDLE) {
+			matrices.fill(x, y, x + width, y + height, look.fill);
+			return;
+		}
+		drawSurface(matrices, x, y, width, height, look);
 	}
 
 	/** A read-only row: recessed wash in a hairline frame. */
 	public static void drawReadOnlyRow(VersionedMatrices matrices, int x, int y, int width, int height) {
 		matrices.fill(x, y, x + width, y + height, ROW_FILL_READONLY);
 		drawOutline(matrices, x, y, width, height, ROW_BORDER_DISABLED);
-	}
-
-	/** A control beside a row, in the same neutral glass. */
-	public static void drawControl(VersionedMatrices matrices, int x, int y, int width, int height, boolean highlighted, boolean active) {
-		int fill = controlFill(highlighted, active);
-		int border = controlBorder(highlighted, active);
-		matrices.fill(x, y, x + width, y + height, fill);
-		drawOutline(matrices, x, y, width, height, border);
 	}
 
 	/** The shared status accents: live, detached, waiting, and failed. */
@@ -110,7 +138,7 @@ public final class ListChrome {
 	public static void drawPanel(VersionedMatrices matrices, int x0, int y0, int x1, int y1, int accentColor) {
 		if (x1 <= x0 || y1 <= y0) return;
 		matrices.fill(x0, y0, x1, y1, 0x5A000000);
-		drawOutline(matrices, x0, y0, x1 - x0, y1 - y0, ROW_BORDER);
+		drawOutline(matrices, x0, y0, x1 - x0, y1 - y0, PANEL_BORDER);
 		if (accentColor != 0) matrices.fill(x0 + 1, y0 + 1, x0 + 3, y1 - 1, accentColor);
 	}
 
@@ -121,30 +149,6 @@ public final class ListChrome {
 		matrices.fill(x + 6, y + 1, x + 7, y + 4, color);
 		matrices.fill(x, y + 4, x + 8, y + 10, color);
 		matrices.fill(x + 3, y + 6, x + 5, y + 8, keyholeColor);
-	}
-
-	private static int rowFill(boolean selected, boolean highlighted, boolean active) {
-		if (!active) return ROW_FILL_DISABLED;
-		if (highlighted) return ROW_FILL_HOVER;
-		if (selected) return ROW_FILL_SELECTED;
-		return ROW_FILL;
-	}
-
-	private static int rowBorder(boolean selected, boolean highlighted, boolean active) {
-		if (!active) return ROW_BORDER_DISABLED;
-		if (selected) return ROW_BORDER_SELECTED;
-		if (highlighted) return ROW_BORDER_HOVER;
-		return ROW_BORDER;
-	}
-
-	private static int controlFill(boolean highlighted, boolean active) {
-		if (!active) return ROW_FILL_DISABLED;
-		return highlighted ? ROW_FILL_HOVER : ROW_FILL;
-	}
-
-	private static int controlBorder(boolean highlighted, boolean active) {
-		if (!active) return ROW_BORDER_DISABLED;
-		return highlighted ? ROW_BORDER_HOVER : ROW_BORDER;
 	}
 
 	private static void drawOutline(VersionedMatrices matrices, int x, int y, int width, int height, int border) {

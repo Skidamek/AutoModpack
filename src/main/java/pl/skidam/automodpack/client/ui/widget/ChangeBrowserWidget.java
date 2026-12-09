@@ -14,6 +14,7 @@ import org.jetbrains.annotations.NotNull;
 
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.network.chat.Component;
 
 import pl.skidam.automodpack.client.ui.TextColors;
@@ -28,11 +29,6 @@ import pl.skidam.automodpack_core.fs.JarUtils;
 /** A native selection list for the shared grouped change projection. */
 public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.Entry> implements RowViewport {
 	private static final int ROW_HEIGHT = 30;
-	private static final int BADGE_SPACING = 4;
-	private static final int BADGE_MARGIN = 6;
-	private static final int BADGE_MODRINTH_COLOR = 0xFF00AF5C;
-	private static final int BADGE_CURSEFORGE_COLOR = 0xFFF16436;
-	private static final int BADGE_CUSTOM_COLOR = 0xFFAAAAAA;
 	private final boolean referencesResolved;
 	private final Consumer<ChangeBrowserProjection.FileRow> selectionChanged;
 	private final Consumer<String> folderToggle;
@@ -54,11 +50,6 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 		this.collapsedFolders = Set.copyOf(collapsedFolders == null ? Set.of() : collapsedFolders);
 		Map<String, String> names = Map.copyOf(groupNames == null ? Map.of() : groupNames);
 		for (ChangeBrowserProjection.Row row : projection.rows()) this.addEntry(new Entry(row, names));
-	}
-
-	@Override
-	protected boolean cardRows() {
-		return false;
 	}
 
 	public ChangeBrowserProjection.FileRow selectedFile() {
@@ -95,7 +86,6 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 	}
 
 	private void activate(Entry entry) {
-		if (entry.row instanceof ChangeBrowserProjection.SectionRow) return;
 		this.setSelected(entry);
 		if (entry.row instanceof ChangeBrowserProjection.FolderRow folder) {
 			if (folderToggle != null) folderToggle.accept(folder.path());
@@ -109,21 +99,23 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 	public final class Entry extends Row<Entry> {
 		private final ChangeBrowserProjection.Row row;
 		private final Map<String, String> groupNames;
-		private final List<Badge> badges;
+		private final PlatformLinks links;
 		private final boolean collapsed;
 
 		private Entry(ChangeBrowserProjection.Row row, Map<String, String> groupNames) {
 			this.row = Objects.requireNonNull(row, "browser row");
 			this.groupNames = groupNames;
-			this.badges = badges(row);
+			this.links = links(row);
 			this.collapsed = collapsedFolders.contains(row.path());
 		}
 
 		@Override
+		public List<? extends GuiEventListener> children() {
+			return links.children();
+		}
+
+		@Override
 		public @NotNull Component getNarration() {
-			if (row instanceof ChangeBrowserProjection.SectionRow section) {
-				return VersionedText.literal(kindName(section.kind()) + ", " + sectionCount(section.count()));
-			}
 			if (row instanceof ChangeBrowserProjection.EffectRow effect) {
 				return VersionedText.literal(effectName(effect.effect()) + ", " + detail());
 			}
@@ -140,22 +132,8 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 				int mouseY,
 				boolean hovered,
 				float tickDelta) {
-			if (row instanceof ChangeBrowserProjection.SectionRow section) {
-				VersionedScreen.drawTextWithShadow(
-						matrices, minecraft.font,
-						VersionedText.literal(kindName(section.kind()))
-								.withStyle(kindColor(section.kind()), ChatFormatting.BOLD),
-						x + 6, y + 4, TextColors.WHITE);
-				VersionedScreen.drawTextWithShadow(
-						matrices, minecraft.font,
-						VersionedText.literal(sectionCount(section.count())).withStyle(ChatFormatting.GRAY), x + 6,
-						y + 17, TextColors.WHITE);
-				return;
-			}
 			int indent = Math.min(72, row.depth() * 12);
-			int badgeWidth = 0;
-			for (Badge badge : badges) badgeWidth += minecraft.font.width(badge.text()) + BADGE_SPACING;
-			badgeWidth = Math.max(0, badgeWidth - BADGE_SPACING);
+			int reserved = links.reserve();
 			String marker = marker();
 			String label = label();
 			ChatFormatting color = ChatFormatting.WHITE;
@@ -168,51 +146,41 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 					matrices, minecraft.font,
 					VersionedText.literal(
 							VersionedScreen.truncateToWidth(
-									minecraft.font, marker + label, Math.max(1, width - indent - 12 - badgeWidth)))
+									minecraft.font, marker + label, Math.max(1, width - indent - 12 - reserved)))
 							.withStyle(color),
 					x + indent + 6, y + 4, TextColors.WHITE);
-			int badgeRight = x + width - BADGE_MARGIN;
-			for (int index = badges.size() - 1; index >= 0; index--) {
-				Badge badge = badges.get(index);
-				badgeRight -= minecraft.font.width(badge.text());
-				VersionedScreen.drawTextWithShadow(
-						matrices, minecraft.font, VersionedText.literal(badge.text()), badgeRight, y + 4,
-						badge.color());
-				badgeRight -= BADGE_SPACING;
-			}
+			links.render(matrices, x + width, y + ListChrome.CARD_MARGIN, mouseX, mouseY, tickDelta);
 			VersionedScreen.drawTextWithShadow(
 					matrices, minecraft.font,
-					VersionedText.literal(
-							VersionedScreen.truncateToWidth(minecraft.font, detail(), Math.max(1, width - indent - 22)))
+					VersionedText
+							.literal(
+									VersionedScreen.truncateToWidth(
+											minecraft.font, detail(), Math.max(1, width - indent - 22 - reserved)))
 							.withStyle(ChatFormatting.GRAY),
 					x + indent + 16, y + 17, TextColors.WHITE);
-			if (hovered) tooltip(matrices, mouseX, mouseY);
+			if (hovered && links.isMouseOver(mouseX, mouseY)) {
+				links.showTooltip(mouseX, mouseY);
+			} else if (hovered) {
+				tooltip(matrices, mouseX, mouseY);
+			}
 		}
 
-		private record Badge(String text, int color) {}
-
-		/** Right-aligned first-line tags: the storefronts publishing this file's written state, or the custom mark for plain jars. */
-		private List<Badge> badges(ChangeBrowserProjection.Row row) {
-			if (!(row instanceof ChangeBrowserProjection.FileRow file)) return List.of();
-			List<Badge> badges = new ArrayList<>();
-			boolean modrinth = false;
-			boolean curseforge = false;
-			for (ChangeSet.Occurrence occurrence : file.occurrences()) {
-				for (String reference : occurrence.references()) {
-					String platform = platform(reference);
-					if (platform.equals("modrinth")) {
-						modrinth = true;
-					} else if (platform.equals("curseforge")) {
-						curseforge = true;
+		/** The row's storefront links from the file's first Modrinth and first CurseForge reference; a mod jar with neither gets the not-found badge once references are resolved. */
+		private PlatformLinks links(ChangeBrowserProjection.Row row) {
+			String modrinth = null;
+			String curseforge = null;
+			if (row instanceof ChangeBrowserProjection.FileRow file) {
+				for (ChangeSet.Occurrence occurrence : file.occurrences()) {
+					for (String reference : occurrence.references()) {
+						String platform = platform(reference);
+						if (platform.equals("modrinth") && modrinth == null) modrinth = reference;
+						if (platform.equals("curseforge") && curseforge == null) curseforge = reference;
 					}
 				}
 			}
-			if (modrinth) badges.add(new Badge("MR", BADGE_MODRINTH_COLOR));
-			if (curseforge) badges.add(new Badge("CF", BADGE_CURSEFORGE_COLOR));
-			if (referencesResolved && badges.isEmpty() && JarUtils.hasJarExtension(file.path())) {
-				badges.add(new Badge(VersionedText.str("automodpack.browser.custom"), BADGE_CUSTOM_COLOR));
-			}
-			return badges;
+			boolean mod = row instanceof ChangeBrowserProjection.FileRow && JarUtils.hasJarExtension(row.path());
+			return new PlatformLinks(
+					minecraft.font, ListChrome.cardHeight(ROW_HEIGHT), modrinth, curseforge, referencesResolved && mod);
 		}
 
 		private void tooltip(VersionedMatrices matrices, int mouseX, int mouseY) {
@@ -298,9 +266,6 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 
 		/** The text tooling sees: path first for file rows, so a scenario can select a row by path. */
 		private String browserText() {
-			if (row instanceof ChangeBrowserProjection.SectionRow section) {
-				return kindName(section.kind()) + " " + sectionCount(section.count());
-			}
 			if (row instanceof ChangeBrowserProjection.FileRow) return row.path() + " | " + label() + " | " + detail();
 			if (row instanceof ChangeBrowserProjection.EffectRow effect) {
 				return effectName(effect.effect()) + " | " + detail();
@@ -335,10 +300,6 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 			return VersionedText.str("automodpack.browser.packEffect", effect.value());
 		}
 
-		private String sectionCount(int count) {
-			return UiFormat.plural(count, "automodpack.browser.sectionCount").getString();
-		}
-
 		@Override
 		protected boolean onRowClicked(boolean primaryButton) {
 			if (!primaryButton) return false;
@@ -362,7 +323,7 @@ public final class ChangeBrowserWidget extends UniformList<ChangeBrowserWidget.E
 		return ChangeSet.Kind.METADATA_ONLY;
 	}
 
-	/** Storefront a reference URL belongs to, or "" for every other host; badges only cover the vetted platforms. */
+	/** Storefront a reference URL belongs to, or "" for every other host; links only cover the vetted platforms. */
 	public static String platform(String url) {
 		try {
 			String host = new URI(url).getHost();
