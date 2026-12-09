@@ -11,7 +11,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Stream;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -148,16 +147,20 @@ final class ProjectionLoader {
 		List<Set<String>> liveJarIds = new ArrayList<>();
 		Set<String> liveModPaths = new HashSet<>();
 		Path normalizedGameDir = storage.gameDirectory().toAbsolutePath().normalize();
-		try (Stream<Path> standardModsStream = Files.list(storage.modsDirectory())) {
-			for (Path path : standardModsStream.filter(JarUtils::isRegularJar).toList()) {
+		try {
+			FileCache.listRegularFiles(storage.modsDirectory(), (path, snapshot) -> {
+				if (!JarUtils.hasJarExtension(path)) return;
 				String relative = LogicalPath
 						.normalize(normalizedGameDir.relativize(path.toAbsolutePath().normalize()).toString());
 				liveModPaths.add(relative);
-				String hash = cache.getHashOrNull(path);
+				String hash = cache.getHashOrNull(path, snapshot);
 				if (hash != null) liveHashes.add(hash);
-				JarFacts inspected = modCache.getModOrNull(path, cache);
+				JarFacts inspected = hash != null ? modCache.getCachedFactsOrNull(hash, path) : null;
+				if (inspected == null) {
+					inspected = hash != null ? modCache.inspect(path, hash, cache) : modCache.getModOrNull(path, cache);
+				}
 				if (inspected != null) liveJarIds.add(inspected.ids());
-			}
+			});
 		} catch (IOException e) {
 			LOGGER.error("Failed to list standard mods directory", e);
 		}

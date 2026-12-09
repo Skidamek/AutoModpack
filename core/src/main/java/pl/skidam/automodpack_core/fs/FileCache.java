@@ -22,6 +22,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Stream;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -399,6 +400,34 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 	 */
 	public static void walkRegularFiles(Path root, FileVisitor visitor) throws IOException {
 		walkTree(root, visitor::visit);
+	}
+
+	/**
+	 * Lists tracked regular files directly under {@code directory} (non-recursive). On Windows NTFS this uses one bulk
+	 * {@code FileIdBothDirectoryInfo} call instead of opening each file individually.
+	 */
+	public static void listRegularFiles(Path directory, FileVisitor visitor) throws IOException {
+		if (!Files.isDirectory(directory)) return;
+		List<WindowsFileStat.DirectoryEntry> nativeEntries = WindowsFileStat.listDirectory(directory);
+		if (nativeEntries != null) {
+			for (WindowsFileStat.DirectoryEntry entry : nativeEntries) {
+				if (!entry.directory() && entry.snapshot() != null && entry.snapshot().isTrackedRegularFile()) {
+					visitor.visit(entry.path(), entry.snapshot());
+				}
+			}
+			return;
+		}
+		try (Stream<Path> entries = Files.list(directory)) {
+			for (Path path : entries.toList()) {
+				StatSnapshot snapshot;
+				try {
+					snapshot = statSnapshot(path);
+				} catch (IOException ignored) {
+					continue;
+				}
+				if (snapshot.isTrackedRegularFile()) visitor.visit(path, snapshot);
+			}
+		}
 	}
 
 	/** Walks {@code root} delivering subdirectories, tracked regular files (with full {@link StatSnapshot}), and non-regular entries. */
