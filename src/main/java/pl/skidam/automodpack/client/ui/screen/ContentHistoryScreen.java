@@ -28,13 +28,11 @@ import pl.skidam.automodpack_core.screen.HistoryViewRequest;
  * history and patch notes are one screen; opening an entry reveals its recorded content diff.
  */
 public final class ContentHistoryScreen extends WorkspaceScreen {
-	private static final int PANEL_WIDTH = 600;
 	private static final int ROW_HEIGHT = 56;
 	private static final int TEXT_MARGIN = 6;
 	// Rows carry the notes' first lines; the entry detail carries every line.
 	private static final int ROW_NOTES_LINES = 3;
 	private static final int DETAIL_NOTES_LINES = 12;
-	private static final int LIST_TOP = 44;
 
 	private final InstalledModpackController controller = new InstalledModpackController();
 	private final List<JournalEntry> entries;
@@ -45,7 +43,7 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 	private boolean restoreInFlight;
 
 	public ContentHistoryScreen(Screen parent, HistoryViewRequest request) {
-		super(parent, request.closed(), VersionedText.text("automodpack.history.title"), PANEL_WIDTH);
+		super(parent, request.closed(), VersionedText.text("automodpack.history.title"));
 		List<JournalEntry> newestFirst = new ArrayList<>(request.journal());
 		Collections.reverse(newestFirst);
 		this.entries = List.copyOf(newestFirst);
@@ -58,7 +56,7 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 	@Override
 	protected void init() {
 		super.init();
-		int width = contentWidth() - TEXT_MARGIN * 2;
+		int width = pageWidth() - TEXT_MARGIN * 2;
 		int currentIndex = -1;
 		List<RowListWidget.Row> rows = new ArrayList<>(entries.size());
 		for (int index = 0; index < entries.size(); index++) {
@@ -67,7 +65,7 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 		}
 		ActionRow[] rail = {backRow()};
 		// The list fills the space between the header and the pinned actions; only a real overflow scrolls.
-		buildList(ROW_HEIGHT, LIST_TOP, railTop(rail) - 6, rows, this::openEntry, currentIndex);
+		buildList(ROW_HEIGHT, PAGE_TOP, railTop(rail) - 6, rows, this::openEntry, currentIndex);
 		rail(rail);
 	}
 
@@ -93,7 +91,7 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 			String badge = " · " + VersionedText.str("automodpack.history.notRestorable");
 			header = VersionedText.literal(truncateToWidth(this.font, updated, width - this.font.width(badge)))
 					.withStyle(ChatFormatting.GRAY);
-			header.append(VersionedText.literal(badge).withStyle(ChatFormatting.DARK_GRAY));
+			header.append(VersionedText.literal(badge).withStyle(ChatFormatting.GRAY));
 		} else {
 			header = VersionedText.literal(truncateToWidth(this.font, updated, width)).withStyle(ChatFormatting.GRAY);
 		}
@@ -123,8 +121,7 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 		Component heading = VersionedText
 				.text("automodpack.history.detailsTitle", UiFormat.formatInstant(entry.createdAt()));
 		List<MutableComponent> notes = new ArrayList<>();
-		for (String line : wrapToWidth(
-				this.font, entry.notes(), contentWidth() - TEXT_MARGIN * 2, DETAIL_NOTES_LINES)) {
+		for (String line : wrapToWidth(this.font, entry.notes(), pageWidth() - TEXT_MARGIN * 2, DETAIL_NOTES_LINES)) {
 			notes.add(VersionedText.literal(line).withStyle(ChatFormatting.WHITE));
 		}
 		ChangeBrowserScreen.BrowserAction restoreAction = restorableSeqs.contains(entry.seq()) && restore != null
@@ -184,11 +181,13 @@ public final class ContentHistoryScreen extends WorkspaceScreen {
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
 		String title = VersionedText.str(
 				modpackName.isBlank() ? "automodpack.history.title" : "automodpack.history.titleNamed", modpackName);
-		header(matrices, VersionedText.literal(title), 10, VersionedText.text("automodpack.history.description"), 25);
+		drawPageHeader(
+				matrices, VersionedText.literal(title), VersionedText.text("automodpack.history.description"), 0,
+				mouseX, mouseY);
 		if (entries.isEmpty()) {
 			drawCenteredTextWithShadow(
 					matrices, this.font, VersionedText.text("automodpack.history.empty").withStyle(ChatFormatting.GRAY),
-					this.width / 2, LIST_TOP + 24, TextColors.WHITE);
+					this.width / 2, PAGE_TOP + 24, TextColors.WHITE);
 		}
 	}
 }

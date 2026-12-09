@@ -40,9 +40,11 @@ import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 public class ChangeBrowserScreen extends WorkspaceScreen {
 	private static final Logger LOGGER = LogManager.getLogger(ChangeBrowserScreen.class);
 
-	private static final int PANEL_WIDTH = 600;
-	private static final int GAP = 6;
 	private static final int LINE_STEP = 10;
+	/** Below this page width the search field takes its own row above the three filters. */
+	private static final int ONE_ROW_CONTROLS = 400;
+	/** A list shorter than one row hands vanilla an empty scissor, which crashes the frame. */
+	private static final int MIN_BROWSER_HEIGHT = 20;
 	private final InstalledModpackController controller = new InstalledModpackController();
 	private final Component heading;
 	private final Component description;
@@ -91,7 +93,7 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 	public ChangeBrowserScreen(Screen parent, Component heading, Component description, ChangeSet changes,
 			Map<String, String> groupNames, BrowserAction auxiliaryAction, List<? extends MutableComponent> preamble,
 			long downloadBytes, String initialGroup) {
-		super(parent, null, heading, PANEL_WIDTH);
+		super(parent, null, heading);
 		this.heading = Objects.requireNonNull(heading, "browser heading");
 		this.description = Objects.requireNonNull(description, "browser description");
 		this.preamble = preamble == null ? List.of() : List.copyOf(preamble);
@@ -137,19 +139,18 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 	protected void init() {
 		super.init();
 		resolveCachedReferences();
-		int panelLeft = panelLeft(PANEL_WIDTH);
-		int panelWidth = panelWidth(PANEL_WIDTH);
+		int panelLeft = pageLeft();
+		int panelWidth = pageWidth();
 		int preambleHeight = preamble.isEmpty() ? 0 : preamble.size() * LINE_STEP + 6;
-		boolean narrow = panelWidth < 500;
-		int searchWidth = narrow ? panelWidth : 280;
-		int searchY = 35 + preambleHeight;
-		int controlsY = (narrow ? 59 : 35) + preambleHeight;
-		int controlsLeft = narrow ? panelLeft : panelLeft + searchWidth + GAP;
-		int controlCount = 3;
-		int controlWidth = Math.max(
-				1,
-				(panelWidth - (narrow ? GAP * controlCount : searchWidth + GAP * (controlCount + 1))) / controlCount);
-		this.browserTop = (narrow ? 83 : 59) + preambleHeight;
+		// Search and the three filters share one row split like a four-button rail; a narrow page stacks them.
+		boolean oneRow = panelWidth >= ONE_ROW_CONTROLS;
+		int seam = ActionAreaLayout.SEAM;
+		int controlWidth = oneRow ? (panelWidth - 3 * seam) / 4 : (panelWidth - 2 * seam) / 3;
+		int searchWidth = oneRow ? panelWidth - 3 * (controlWidth + seam) : panelWidth;
+		int searchY = PAGE_TOP + preambleHeight;
+		int controlsY = oneRow ? searchY : searchY + ActionAreaLayout.BUTTON_HEIGHT + seam;
+		int controlsLeft = oneRow ? panelLeft + searchWidth + seam : panelLeft;
+		this.browserTop = controlsY + ActionAreaLayout.BUTTON_HEIGHT + 8;
 		this.searchField = fieldWidget(
 				panelLeft, searchY, searchWidth, VersionedText.text("automodpack.browser.search"), null,
 				Integer.MAX_VALUE);
@@ -166,16 +167,18 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 		int footerTop = railTop(rail);
 		int summaryY = footerTop - this.font.lineHeight - 5;
 		// The pane reserves path, facts, and action rail so selection never moves the layout.
-		int paneTop = summaryY - 3 - (2 * this.font.lineHeight + 2 + ActionAreaLayout.BUTTON_HEIGHT);
+		int paneActionsHeight = actionAreaHeight(
+				rowsOf(3, ActionAreaLayout.RowKind.AUXILIARY, paneDefinitions(new ArrayList<>())));
+		int paneTop = summaryY - 3 - (2 * this.font.lineHeight + 2 + paneActionsHeight);
 		this.summaryY = summaryY;
 		this.paneTop = paneTop;
-		this.browserBottom = paneTop - 4;
+		this.browserBottom = Math.max(browserTop + MIN_BROWSER_HEIGHT, paneTop - 4);
 		this.paneActionsY = paneTop + 2 * this.font.lineHeight + 2;
 		this.contentDropdown = dropdownWidget(controlsLeft, controlsY, controlWidth, 20, VersionedText.literal(""));
 		this.groupDropdown = dropdownWidget(
-				controlsLeft + GAP + controlWidth, controlsY, controlWidth, 20, VersionedText.literal(""));
+				controlsLeft + seam + controlWidth, controlsY, controlWidth, 20, VersionedText.literal(""));
 		this.sourceDropdown = dropdownWidget(
-				controlsLeft + (GAP + controlWidth) * 2, controlsY, controlWidth, 20, VersionedText.literal(""));
+				controlsLeft + (seam + controlWidth) * 2, controlsY, controlWidth, 20, VersionedText.literal(""));
 		refreshDropdowns();
 		rebuildBrowser();
 		addPaneActions(this.paneActionsY);
@@ -290,12 +293,20 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 	private void addPaneActions(int topY) {
 		for (AbstractWidget button : paneButtons) this.removeWidget(button);
 		paneButtons.clear();
+		List<Consumer<AbstractWidget>> configure = new ArrayList<>();
+		List<ActionDefinition> definitions = paneDefinitions(configure);
+		List<AbstractWidget> buttons = addActionAreaAt(
+				topY, rowsOf(3, ActionAreaLayout.RowKind.AUXILIARY, definitions));
+		for (int index = 0; index < buttons.size(); index++) configure.get(index).accept(buttons.get(index));
+		paneButtons.addAll(buttons);
+	}
+
+	private List<ActionDefinition> paneDefinitions(List<Consumer<AbstractWidget>> configure) {
 		ChangeBrowserProjection.FileRow selected = selectedFile();
 		String hash = selected == null ? null : selected.writtenHash();
 		String modrinth = platformUrl("modrinth");
 		String curseforge = platformUrl("curseforge");
 		List<ActionDefinition> definitions = new ArrayList<>();
-		List<Consumer<AbstractWidget>> configure = new ArrayList<>();
 		if (restoreFile != null) {
 			definitions.add(optionalAction(restoreFile.label(), press -> runFileAction(restoreFile)));
 			configure.add(button -> fileActionState(button, restoreFile));
@@ -317,11 +328,7 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 				setTooltip(button, VersionedText.text("automodpack.browser.copyHashTooltip").append("\n" + hash));
 			}
 		});
-		List<AbstractWidget> buttons = addActionAreaAt(
-				PANEL_WIDTH, topY,
-				actionRow(ActionAreaLayout.RowKind.AUXILIARY, definitions.toArray(ActionDefinition[]::new)));
-		for (int index = 0; index < buttons.size(); index++) configure.get(index).accept(buttons.get(index));
-		paneButtons.addAll(buttons);
+		return definitions;
 	}
 
 	private void fileActionState(AbstractWidget button, BrowserFileAction action) {
@@ -532,18 +539,9 @@ public class ChangeBrowserScreen extends WorkspaceScreen {
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		int contentWidth = contentWidth();
-		drawCenteredTextWithShadow(
-				matrices, this.font,
-				VersionedText.literal(truncateToWidth(this.font, heading.getString(), contentWidth))
-						.withStyle(ChatFormatting.BOLD),
-				this.width / 2, 8, TextColors.WHITE);
-		drawCenteredTextWithShadow(
-				matrices, this.font,
-				VersionedText.literal(truncateToWidth(this.font, description.getString(), contentWidth))
-						.withStyle(ChatFormatting.GRAY),
-				this.width / 2, 21, TextColors.WHITE);
-		int preambleY = 34;
+		int contentWidth = pageWidth();
+		drawPageHeader(matrices, heading, description, 0, mouseX, mouseY);
+		int preambleY = PAGE_TOP;
 		for (MutableComponent line : preamble) {
 			drawCenteredTextWithShadow(matrices, this.font, line, this.width / 2, preambleY, TextColors.WHITE);
 			preambleY += LINE_STEP;

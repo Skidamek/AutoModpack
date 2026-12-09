@@ -16,7 +16,8 @@ public final class VersionedIconButton extends VersionedControl {
 
 	public VersionedIconButton(int x, int y, int size, int spriteWidth, OnPress onPress, String sprite,
 			Component message) {
-		super(x, y, size, size, message);
+		// Below 1.21.11 the vanilla button pass also draws the label, so the label stays empty and the name rides on the narration.
+		super(x, y, size, size, VersionedText.literal(""));
 		this.sprite = sprite;
 		this.narration = message;
 		this.spriteWidth = spriteWidth;

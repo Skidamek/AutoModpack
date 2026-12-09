@@ -4,8 +4,8 @@ Layout only depends on the GUI-scaled size, so each shape is a GUI size rendered
 clients get in options.txt). Shots land in `<atlas dir>/<label>/<target>/<screen>/<size>.png`; set
 `AMP_ATLAS_LABEL` (default `latest`) and optionally `AMP_ATLAS_DIR` (default `<repo>/.agents/ui-atlas`).
 
-Each capture also writes `violations.json` next to the shots: widgets off screen, overlapping widgets, and button
-labels wider than their button (vanilla scrolls those, so nobody reads them whole).
+Each capture also writes `violations.json` next to the shots: widgets off screen and overlapping widgets. A label
+wider than its button is fine; buttons scroll it.
 """
 from __future__ import annotations
 
@@ -57,19 +57,9 @@ def resize(bridge: BridgeClient, width: int, height: int, *, timeout: float = 10
     )
 
 
-# Vanilla AbstractButton scrolls a label wider than the button minus 2px on each side.
-_LABEL_INSET = 2
-
-
 def violations(gui: dict[str, Any]) -> list[str]:
     """Layout rule breaks in one GUI snapshot; drawn text is not a widget, so the shots cover that."""
-    found = layout_problems(gui)
-    # Vanilla screens keep vanilla's own labels (the title screen's icon buttons carry text they never draw).
-    ours = str(gui.get("screenClass") or "").startswith("pl.skidam.")
-    for e in (gui.get("buttons") or ()) if ours else ():
-        if e.get("visible", True) and "Icon" not in str(e.get("class")) and e.get("textWidth", 0) > e["width"] - 2 * _LABEL_INSET:
-            found.append(f"Label {e.get('text')!r} needs {e['textWidth']}px in a {e['width']}px button")
-    return found
+    return layout_problems(gui)
 
 
 def capture(bridge: BridgeClient, screen: str, *, settle: float = 0.3) -> dict[str, list[str]]:

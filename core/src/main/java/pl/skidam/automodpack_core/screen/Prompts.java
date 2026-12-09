@@ -332,6 +332,7 @@ public final class Prompts {
 		body.add(Paragraph.block(Text.of("automodpack.restart.description"), Tone.NORMAL));
 		body.add(Paragraph.line(Text.of("automodpack.restart.secDescription"), Tone.NORMAL));
 		List<Action> auxiliary = new ArrayList<>();
+		boolean hasChangelogs = false;
 		if (changelogs != null) {
 			ChangeSet.Summary summary = changelogs.changeSet().summary();
 			int added = summary.addedFiles();
@@ -389,10 +390,7 @@ public final class Prompts {
 				body.add(Paragraph.block(Text.of("automodpack.patchNotes.latest"), Tone.WARNING));
 				body.add(Paragraph.line(new Prompt.Literal(notes), Tone.NORMAL));
 			}
-			boolean hasChangelogs = added > 0 || modified > 0 || removed > 0 || !notes.isBlank();
-			if (hasChangelogs) {
-				auxiliary.add(Action.answer(Text.of("automodpack.changelog.view"), Role.OPTIONAL, CHANGELOG));
-			}
+			hasChangelogs = added > 0 || modified > 0 || removed > 0 || !notes.isBlank();
 			if (preserved > 0) {
 				auxiliary.add(
 						Action.answer(
@@ -402,10 +400,12 @@ public final class Prompts {
 		}
 		List<ActionRow> rows = new ArrayList<>();
 		if (!auxiliary.isEmpty()) rows.add(ActionRow.auxiliary(auxiliary.toArray(Action[]::new)));
-		rows.add(
-				ActionRow.footer(
-						Action.answer(Text.of("automodpack.restart.cancel"), Role.SECONDARY, CANCEL),
-						Action.answer(Text.of("automodpack.restart.confirm"), Role.PRIMARY, CONFIRM).withBold()));
+		// The changelog sits between the pair, so the screen keeps one row instead of a lone button above it.
+		List<Action> footer = new ArrayList<>();
+		footer.add(Action.answer(Text.of("automodpack.restart.cancel"), Role.SECONDARY, CANCEL));
+		if (hasChangelogs) footer.add(Action.answer(Text.of("automodpack.changelog.view"), Role.OPTIONAL, CHANGELOG));
+		footer.add(Action.answer(Text.of("automodpack.restart.confirm"), Role.PRIMARY, CONFIRM).withBold());
+		rows.add(ActionRow.footer(footer.toArray(Action[]::new)));
 		return base(Kind.RESTART, Text.of("automodpack.restart." + updateType), Tone.NORMAL).body(body)
 				.rows(rows)
 				.closeAnswer(CANCEL)

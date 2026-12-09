@@ -1,6 +1,7 @@
 package pl.skidam.automodpack.mixin.core;
 
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
@@ -35,16 +36,38 @@ public abstract class ShareToLanScreenMixin extends Screen {
 		super(title);
 	}
 
+	@Unique
+	private Button automodpack$hostingButton;
+
 	@WrapMethod(method = "init")
 	private void automodpack$addHostingButton(Operation<Void> original) {
 		original.call();
 		Component label = VersionedText.text("automodpack.hosting.button");
-		// The button is the only way into hosting, so it never hides: it widens into the space beside the title when there
-		// is room and otherwise keeps just its label's width.
+		automodpack$hostingButton = VersionedScreen.buttonWidget(0, 8, 20, 20, label, press -> ScreenImpl.setScreen(new HostingScreen(this)));
+		automodpack$placeHostingButton();
+		addRenderableWidget(automodpack$hostingButton);
+	}
+
+	/*? if >=26.2 {*/
+	// These option screens resize by repositioning their layout instead of running init again.
+	@WrapMethod(method = "repositionElements")
+	private void automodpack$repositionHostingButton(Operation<Void> original) {
+		original.call();
+		automodpack$placeHostingButton();
+	}
+	/*?}*/
+
+	/**
+	 * The button is the only way into hosting, so it never hides: it widens into the space beside the title when there
+	 * is room and otherwise keeps just its label's width, always 4px from the right edge.
+	 */
+	@Unique
+	private void automodpack$placeHostingButton() {
+		if (automodpack$hostingButton == null) return;
 		int titleRight = (width + this.font.width(this.title)) / 2;
 		int besideTitle = width - titleRight - 8;
-		int buttonWidth = Math.max(this.font.width(label) + 16, Math.min(114, besideTitle));
-		Button hostingButton = VersionedScreen.buttonWidget(width - buttonWidth - 4, 8, buttonWidth, 20, label, press -> ScreenImpl.setScreen(new HostingScreen(this)));
-		addRenderableWidget(hostingButton);
+		int buttonWidth = Math.max(this.font.width(automodpack$hostingButton.getMessage()) + 16, Math.min(114, besideTitle));
+		automodpack$hostingButton.setWidth(buttonWidth);
+		VersionedScreen.positionWidget(automodpack$hostingButton, width - buttonWidth - 4, 8);
 	}
 }

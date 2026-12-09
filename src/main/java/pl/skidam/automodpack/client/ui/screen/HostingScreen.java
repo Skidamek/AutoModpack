@@ -27,7 +27,6 @@ import pl.skidam.automodpack_core.storage.GameDirectory;
 
 /** What this instance hosts to players joining its worlds; never an installed pack, so it lives on its own card. */
 public final class HostingScreen extends VersionedScreen {
-	private static final int PANEL_WIDTH = ActionAreaLayout.FOOTER_RAIL;
 	private static final int SHORT_TOKEN = 12;
 
 	private final Screen parent;
@@ -39,6 +38,7 @@ public final class HostingScreen extends VersionedScreen {
 	private String outcomeLine;
 	private boolean busy = true;
 	private boolean loading;
+	private int statusY;
 
 	private record HostingState(HostCommands.Overview overview, String modpackId, boolean relayed) {}
 
@@ -80,9 +80,11 @@ public final class HostingScreen extends VersionedScreen {
 		ActionRow footer = actionRow(
 				ActionAreaLayout.RowKind.FOOTER,
 				secondaryAction(VersionedText.text("automodpack.back"), press -> ScreenImpl.setScreen(parent)));
-		int actionsTop = actionAreaTop(ActionAreaLayout.FOOTER_RAIL, this.height - 28, actions, footer);
-		addScrollBody(panelWidth(PANEL_WIDTH), 32, actionsTop - 8, lines(), false);
-		addActionArea(ActionAreaLayout.FOOTER_RAIL, this.height - 28, actions, footer);
+		int actionsTop = actionAreaTop(this.height - 28, actions, footer);
+		// One status line (busy or the last outcome) sits between the body and the buttons.
+		statusY = actionsTop - 8 - LINE_HEIGHT;
+		addPageBody(PAGE_TOP, statusY - 4, lines());
+		addActionArea(this.height - 28, actions, footer);
 	}
 
 	private void toggleRelay(String modpackId, boolean allow) {
@@ -99,19 +101,14 @@ public final class HostingScreen extends VersionedScreen {
 	}
 
 	private List<MutableComponent> lines() {
-		List<MutableComponent> lines = new ArrayList<>(
-				wrapParagraph(
-						this.font, VersionedText.str("automodpack.hosting.description"), panelWidth(PANEL_WIDTH),
-						ChatFormatting.GRAY));
-		lines.add(blankLine());
+		List<MutableComponent> lines = new ArrayList<>();
 		if (overview == null) {
 			lines.add(VersionedText.text("automodpack.hosting.loading").withStyle(ChatFormatting.GRAY));
 			return lines;
 		}
 		lines.addAll(
 				wrapParagraph(
-						this.font, nextLine(overview.nextSource()).getString(), panelWidth(PANEL_WIDTH),
-						ChatFormatting.YELLOW));
+						this.font, nextLine(overview.nextSource()).getString(), pageWidth(), ChatFormatting.YELLOW));
 		lines.add(blankLine());
 		if (overview.generated().isPresent()) {
 			HostCommands.Generated generated = overview.generated().get();
@@ -142,14 +139,13 @@ public final class HostingScreen extends VersionedScreen {
 					VersionedText.text("automodpack.hosting.fingerprint", overview.fingerprint())
 							.withStyle(ChatFormatting.WHITE));
 			for (MutableComponent line : wrapParagraph(
-					this.font, VersionedText.str("automodpack.hosting.pinHint", overview.pinSuffix()),
-					panelWidth(PANEL_WIDTH), ChatFormatting.GRAY)) {
+					this.font, VersionedText.str("automodpack.hosting.pinHint", overview.pinSuffix()), pageWidth(),
+					ChatFormatting.GRAY)) {
 				lines.add(line);
 			}
 		}
 		for (MutableComponent line : wrapParagraph(
-				this.font, VersionedText.str("automodpack.hosting.live"), panelWidth(PANEL_WIDTH),
-				ChatFormatting.GRAY)) {
+				this.font, VersionedText.str("automodpack.hosting.live"), pageWidth(), ChatFormatting.GRAY)) {
 			lines.add(line);
 		}
 		return lines;
@@ -232,17 +228,14 @@ public final class HostingScreen extends VersionedScreen {
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		drawCenteredTextWithShadow(
-				matrices, this.font, VersionedText.text("automodpack.hosting.title").withStyle(ChatFormatting.BOLD),
-				this.width / 2, 16, TextColors.WHITE);
+		drawPageHeader(matrices, this.title, VersionedText.text("automodpack.hosting.description"), 0, mouseX, mouseY);
 		if (isBusyVisible()) {
-			drawBusyStatus(matrices, this.height - 64);
+			drawBusyStatus(matrices, statusY);
 		} else if (outcomeLine != null) {
 			drawCenteredTextWithShadow(
-					matrices, this.font,
-					VersionedText.literal(truncateToWidth(this.font, outcomeLine, panelWidth(PANEL_WIDTH)))
+					matrices, this.font, VersionedText.literal(truncateToWidth(this.font, outcomeLine, pageWidth()))
 							.withStyle(ChatFormatting.GREEN),
-					this.width / 2, this.height - 64, TextColors.WHITE);
+					this.width / 2, statusY, TextColors.WHITE);
 		}
 	}
 

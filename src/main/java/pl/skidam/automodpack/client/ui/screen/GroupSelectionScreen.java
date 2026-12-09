@@ -44,7 +44,10 @@ import pl.skidam.automodpack_core.screen.SourceAvailability;
 
 /** Group picker: cards under category headers, with radio buttons for exclusive categories. Selection math is in {@link SelectedModpackTarget}, submission in {@link Session}. */
 public class GroupSelectionScreen extends VersionedScreen {
-	private static final int PANEL_WIDTH = 500;
+	/** The summary and the status stack as two text lines beside the 20px platform dropdown. */
+	private static final int SUMMARY_Y = PAGE_TOP;
+	private static final int STATUS_Y = PAGE_TOP + LINE_HEIGHT + 2;
+	private static final int LIST_TOP = PAGE_TOP + ActionAreaLayout.BUTTON_HEIGHT + 6;
 	private static final int LIST_FOOTER_GAP = 12;
 	private static final int ACCENT_SELECTED = 0xFF55FF55;
 	private static final int ACCENT_DEFAULT = 0xFF55FFFF;
@@ -225,7 +228,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 				secondaryAction(VersionedText.text("automodpack.back"), press -> back()),
 				optionalAction(VersionedText.text("automodpack.selection.reset"), press -> resetToDefaults()),
 				primaryAction(VersionedText.text(session.submitLabelKey()), press -> save()));
-		List<AbstractWidget> actionButtons = this.addActionArea(ActionAreaLayout.FOOTER_RAIL, actionY, footer);
+		List<AbstractWidget> actionButtons = this.addActionArea(actionY, footer);
 		actionButtons.get(1).active = !submitting && !draft.isDefaults();
 		this.saveButton = actionButtons.get(2);
 		this.saveButton.active = canSave();
@@ -234,12 +237,11 @@ public class GroupSelectionScreen extends VersionedScreen {
 			setTooltip(this.saveButton, VersionedText.text(unchangedTooltip));
 		}
 
-		int listTop = 78;
-		int listBottom = actionAreaTop(ActionAreaLayout.FOOTER_RAIL, actionY, footer) - LIST_FOOTER_GAP;
+		int listBottom = actionAreaTop(actionY, footer) - LIST_FOOTER_GAP;
 		this.groupList = this.addRenderableWidget(
 				new GroupSelectionList(
-						this.minecraft, this.width, this.height, panelWidth(PANEL_WIDTH), listTop, listBottom,
-						listItems(), this::onListToggle, this::onListInspect));
+						this.minecraft, this.width, this.height, pageWidth(), LIST_TOP, listBottom, listItems(),
+						this::onListToggle, this::onListInspect));
 		if (this.scrollAmount > 0) this.groupList.restoreScrollAmount(this.scrollAmount);
 
 		this.platformDropdown = null;
@@ -247,7 +249,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 			String platformLabel = platformLabel();
 			int platformButtonWidth = Math.max(90, Math.min(160, this.font.width(platformLabel) + 26));
 			this.platformDropdown = dropdownWidget(
-					panelLeft(PANEL_WIDTH) + panelWidth(PANEL_WIDTH) - platformButtonWidth, 24, platformButtonWidth, 20,
+					pageLeft() + pageWidth() - platformButtonWidth, PAGE_TOP, platformButtonWidth, 20,
 					VersionedText.literal(platformLabel));
 			setTooltip(this.platformDropdown, VersionedText.text("automodpack.selection.platformTooltip"));
 			List<ClientPlatform> choices = platformChoices();
@@ -470,7 +472,7 @@ public class GroupSelectionScreen extends VersionedScreen {
 		if (lines.isEmpty()) return null;
 		String subtitleText = subtitle == null ? "" : subtitle.getString();
 		if (lines.size() == 1 && lines.get(0).equals(subtitleText)
-				&& this.font.width(subtitleText) <= GroupSelectionList.cardTextWidth(panelWidth(PANEL_WIDTH))) {
+				&& this.font.width(subtitleText) <= GroupSelectionList.cardTextWidth(pageWidth())) {
 			return null;
 		}
 		return VersionedText.literal(String.join("\n", lines)).withStyle(ChatFormatting.GRAY);
@@ -692,60 +694,28 @@ public class GroupSelectionScreen extends VersionedScreen {
 		return VersionedText.str("automodpack.selection.summaryPlatform", platformDisplay(platform), counts, size);
 	}
 
-	private List<String> wrappedDescription = List.of();
-	private int wrappedDescriptionWidth = -1;
-
-	private List<String> wrappedDescription(int width, String description) {
-		if (width != wrappedDescriptionWidth) {
-			wrappedDescription = wrapToWidth(this.font, description, width);
-			wrappedDescriptionWidth = width;
-		}
-		return wrappedDescription;
-	}
-
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
 		MutableComponent header = modpackName.isBlank() ? VersionedText.text("automodpack.selection.title")
 				: VersionedText.literal(modpackName);
-		drawCenteredTextWithShadow(
-				matrices, this.font,
-				VersionedText.literal(truncateToWidth(this.font, header.getString(), this.width - 20))
-						.withStyle(ChatFormatting.BOLD),
-				this.width / 2, 11, TextColors.WHITE);
-		MutableComponent description = VersionedText.text("automodpack.selection.description");
-		int railLeft = panelLeft(PANEL_WIDTH);
-		int railWidth = panelWidth(PANEL_WIDTH);
-		int railY = 22;
+		String description = VersionedText.str("automodpack.selection.description");
 		if (!origin.isBlank()) {
-			drawTextWithShadow(
-					matrices, this.font,
-					VersionedText.text("automodpack.packDetails.server", origin).withStyle(ChatFormatting.GRAY),
-					railLeft, railY, TextColors.WHITE);
-			railY += 11;
+			description = VersionedText.str("automodpack.packDetails.server", origin) + " · " + description;
 		}
-		int dropdownReserve = platformDropdown != null ? platformDropdown.getWidth() + 8 : 0;
-		List<String> descriptionLines = wrappedDescription(railWidth - dropdownReserve, description.getString());
-		int maxDescriptionLines = Math.max(1, (44 - railY) / 11);
-		if (descriptionLines.size() > maxDescriptionLines) {
-			descriptionLines = descriptionLines.subList(0, maxDescriptionLines);
-		}
-		for (int index = 0; index < descriptionLines.size(); index++) {
-			drawTextWithShadow(
-					matrices, this.font,
-					VersionedText.literal(descriptionLines.get(index)).withStyle(ChatFormatting.GRAY), railLeft,
-					railY + index * 11, TextColors.WHITE);
-		}
-
-		drawTextWithShadow(
-				matrices, this.font,
+		drawPageHeader(matrices, header, VersionedText.literal(description), 0, mouseX, mouseY);
+		drawStatusLine(
+				matrices,
 				VersionedText.literal(summaryText())
 						.withStyle(override() == null ? ChatFormatting.GRAY : ChatFormatting.YELLOW),
-				railLeft, 44, TextColors.WHITE);
+				SUMMARY_Y, mouseX, mouseY);
 
 		if (!resolutionError.isEmpty()) {
-			drawWrappedStatus(matrices, VersionedText.literal(resolutionError).withStyle(ChatFormatting.RED));
+			drawStatusLine(
+					matrices, VersionedText.literal(resolutionError).withStyle(ChatFormatting.RED), STATUS_Y, mouseX,
+					mouseY);
 		} else if (!notice.isEmpty()) {
-			drawWrappedStatus(matrices, VersionedText.literal(notice).withStyle(ChatFormatting.YELLOW));
+			drawStatusLine(
+					matrices, VersionedText.literal(notice).withStyle(ChatFormatting.YELLOW), STATUS_Y, mouseX, mouseY);
 		} else {
 			SourceAvailability availability = session.sourceAvailability();
 			if (availability != null && availability.totalFiles() > 0) {
@@ -759,19 +729,25 @@ public class GroupSelectionScreen extends VersionedScreen {
 				}
 				String sourceStatus = VersionedText
 						.str(sourceKey, availability.resolvedFiles(), availability.totalFiles());
-				drawWrappedStatus(matrices, VersionedText.literal(sourceStatus).withStyle(ChatFormatting.GRAY));
+				drawStatusLine(
+						matrices, VersionedText.literal(sourceStatus).withStyle(ChatFormatting.GRAY), STATUS_Y, mouseX,
+						mouseY);
 			}
 		}
 	}
 
-	private void drawWrappedStatus(VersionedMatrices matrices, MutableComponent text) {
-		List<String> lines = wrapToWidth(this.font, text.getString(), panelWidth(PANEL_WIDTH), 2);
-		int firstY = lines.size() > 1 ? 55 : 60;
-		for (String line : lines) {
-			drawCenteredTextWithShadow(
-					matrices, this.font, VersionedText.literal(line).withStyle(text.getStyle()), this.width / 2, firstY,
-					TextColors.WHITE);
-			firstY += 11;
+	/** One left-aligned line beside the platform dropdown; a cut line shows in full on hover. */
+	private void drawStatusLine(VersionedMatrices matrices, MutableComponent text, int y, int mouseX, int mouseY) {
+		int width = pageWidth() - (platformDropdown != null ? platformDropdown.getWidth() + ActionAreaLayout.GAP : 0);
+		String full = text.getString();
+		String shown = truncateToWidth(this.font, full, width);
+		drawTextWithShadow(
+				matrices, this.font, VersionedText.literal(shown).withStyle(text.getStyle()), pageLeft(), y,
+				TextColors.WHITE);
+		if (!shown.equals(full) && mouseY >= y && mouseY < y + LINE_HEIGHT && mouseX >= pageLeft()
+				&& mouseX < pageLeft() + this.font.width(shown)) {
+			showComponentTooltip(
+					VersionedText.literal(String.join("\n", wrapToWidth(this.font, full, 240))), mouseX, mouseY);
 		}
 	}
 

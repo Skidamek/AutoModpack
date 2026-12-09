@@ -27,9 +27,7 @@ import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 
 /** Instance-wide list of live mods/ ids that stay loaded instead of the pack copy. */
 public final class PinnedModsScreen extends WorkspaceScreen {
-	private static final int PANEL_WIDTH = 500;
 	private static final int ROW_HEIGHT = 22;
-	private static final int LIST_TOP = 90;
 
 	private final InstalledModpackController controller = new InstalledModpackController();
 	private List<PackWorkspace.LiveMod> liveMods = List.of();
@@ -39,9 +37,11 @@ public final class PinnedModsScreen extends WorkspaceScreen {
 	private EditBox idField;
 	private String typedId = "";
 	private String selectedKey;
+	private List<String> warning = List.of();
+	private int listTop;
 
 	public PinnedModsScreen(Screen parent) {
-		super(parent, null, VersionedText.text("automodpack.pinnedMods.title"), PANEL_WIDTH);
+		super(parent, null, VersionedText.text("automodpack.pinnedMods.title"));
 	}
 
 	@Override
@@ -58,9 +58,12 @@ public final class PinnedModsScreen extends WorkspaceScreen {
 						rebuild();
 					});
 		}
-		int width = contentWidth();
-		int x = panelLeft(PANEL_WIDTH);
-		int fieldY = 64;
+		int width = pageWidth();
+		int x = pageLeft();
+		// The warning is the body's first paragraph; the id field and the list follow it.
+		warning = wrapToWidth(this.font, VersionedText.str("automodpack.pinnedMods.warning"), width);
+		int fieldY = PAGE_TOP + warning.size() * LINE_HEIGHT + ActionAreaLayout.GAP;
+		listTop = fieldY + ActionAreaLayout.BUTTON_HEIGHT + ActionAreaLayout.GAP;
 		int addWidth = Math.max(64, this.font.width(VersionedText.str("automodpack.pinnedMods.add")) + 16);
 		this.idField = fieldWidget(
 				x, fieldY, width - addWidth - ActionAreaLayout.SEAM, VersionedText.text("automodpack.pinnedMods.field"),
@@ -96,7 +99,7 @@ public final class PinnedModsScreen extends WorkspaceScreen {
 		}
 		// The list fills the space between the input row and the pinned actions; only a real overflow scrolls.
 		buildList(
-				ROW_HEIGHT, LIST_TOP, railTop(rail) - 8, listRows, index -> toggle(rows.get(index)),
+				ROW_HEIGHT, listTop, railTop(rail) - 8, listRows, index -> toggle(rows.get(index)),
 				selected == null ? -1 : rows.indexOf(selected));
 		rail(rail);
 	}
@@ -190,21 +193,19 @@ public final class PinnedModsScreen extends WorkspaceScreen {
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		header(matrices, VersionedText.text("automodpack.pinnedMods.title"), 12, null, 0);
-		List<String> warning = wrapToWidth(
-				this.font, VersionedText.str("automodpack.pinnedMods.warning"), contentWidth(), 3);
-		int y = 26;
+		drawPageHeader(matrices, this.title, null, 0, mouseX, mouseY);
+		int y = PAGE_TOP;
 		for (String line : warning) {
 			drawCenteredTextWithShadow(
 					matrices, this.font, VersionedText.literal(line).withStyle(ChatFormatting.YELLOW), this.width / 2,
 					y, TextColors.WHITE);
-			y += 11;
+			y += LINE_HEIGHT;
 		}
 		if (!loading && rows().isEmpty()) {
 			drawCenteredTextWithShadow(
 					matrices, this.font,
 					VersionedText.text("automodpack.pinnedMods.empty").withStyle(ChatFormatting.GRAY), this.width / 2,
-					94, TextColors.WHITE);
+					listTop + 4, TextColors.WHITE);
 		}
 	}
 

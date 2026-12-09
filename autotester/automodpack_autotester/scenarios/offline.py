@@ -200,8 +200,8 @@ def world_guard_ui(case: TestCase) -> None:
     with case.step("inspect warning screen layout, checkbox toggle, and backup + continue"):
         gui = bridge.gui()
         assert select_elements(gui, Selector(role="button", text="Back", enabled=True)), "Back button must be enabled"
-        assert select_elements(gui, Selector(role="button", text="Back Up & Continue", enabled=True)), "Back Up & Continue must be default"
-        assert select_elements(gui, Selector(role="button", text="Switch to Alpha Pack", enabled=False)), "Switch button must be disabled when not cached"
+        assert select_elements(gui, Selector(role="button", key="automodpack.worldGuard.action.backupAndContinue", enabled=True)), "Back Up & Continue must be default"
+        assert select_elements(gui, Selector(role="button", key="automodpack.worldGuard.action.switchPack", enabled=False)), "Switch button must be disabled when not cached"
         bridge.screenshot("world_guard_warning")
         bridge.assert_layout_clean()
 
@@ -211,10 +211,10 @@ def world_guard_ui(case: TestCase) -> None:
         bridge.assert_layout_clean()
 
         bridge.click(Selector(text="Back up world before loading"))
-        bridge.wait_until(lambda g: select_elements(g, Selector(role="button", text="Back Up & Continue", enabled=True)) or None, desc="Back Up & Continue after recheck")
+        bridge.wait_until(lambda g: select_elements(g, Selector(role="button", key="automodpack.worldGuard.action.backupAndContinue", enabled=True)) or None, desc="Back Up & Continue after recheck")
 
         try:
-            bridge.click(Selector(role="button", text="Back Up & Continue", enabled=True), timeout=30.0)
+            bridge.click(Selector(role="button", key="automodpack.worldGuard.action.backupAndContinue", enabled=True), timeout=30.0)
         except (BridgeError, OSError):
             pass
         deadline = time.monotonic() + 240.0

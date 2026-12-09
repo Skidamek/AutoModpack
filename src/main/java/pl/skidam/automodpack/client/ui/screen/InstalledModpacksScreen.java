@@ -22,9 +22,7 @@ import pl.skidam.automodpack_core.screen.ScreenManager;
 
 /** Lists locally installed packs; lifecycle actions live behind the details screen. */
 public final class InstalledModpacksScreen extends WorkspaceScreen {
-	private static final int PANEL_WIDTH = 440;
 	private static final int ROW_HEIGHT = 38;
-	private static final int LIST_TOP = 50;
 	private final InstalledModpackController controller = new InstalledModpackController();
 	private List<InstalledPacks.Pack> entries = List.of();
 	private boolean discoveryFailureShown;
@@ -32,7 +30,7 @@ public final class InstalledModpacksScreen extends WorkspaceScreen {
 	private int activeIndex = -1;
 
 	public InstalledModpacksScreen(Screen parent) {
-		super(parent, null, VersionedText.text("automodpack.packManager.title"), PANEL_WIDTH);
+		super(parent, null, VersionedText.text("automodpack.packManager.title"));
 	}
 
 	@Override
@@ -56,7 +54,7 @@ public final class InstalledModpacksScreen extends WorkspaceScreen {
 						press -> ScreenImpl.setScreen(new PinnedModsScreen(this))));
 		List<RowListWidget.Row> rows = rows();
 		ActionRow[] rail = {management, backRow()};
-		buildList(ROW_HEIGHT, LIST_TOP, railTop(rail) - 8, rows, index -> open(entries.get(index)), activeIndex);
+		buildList(ROW_HEIGHT, PAGE_TOP, railTop(rail) - 8, rows, index -> open(entries.get(index)), activeIndex);
 		rail(rail);
 	}
 
@@ -140,6 +138,6 @@ public final class InstalledModpacksScreen extends WorkspaceScreen {
 		} else {
 			description = "automodpack.packManager.description";
 		}
-		header(matrices, VersionedText.text("automodpack.packManager.title"), 14, VersionedText.text(description), 28);
+		drawPageHeader(matrices, this.title, VersionedText.text(description), 0, mouseX, mouseY);
 	}
 }

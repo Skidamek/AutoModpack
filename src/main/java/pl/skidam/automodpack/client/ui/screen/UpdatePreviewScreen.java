@@ -39,7 +39,6 @@ import pl.skidam.automodpack_core.update.UpdatePreview;
 
 /** A concise confirmation screen. Detailed file changes open in the shared browser. */
 public final class UpdatePreviewScreen extends VersionedScreen {
-	private static final int PANEL_WIDTH = 440;
 	private final Screen parent;
 	private final UpdatePreview preview;
 	private final String modpackName;
@@ -50,10 +49,12 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 	private final Runnable continueAction;
 	private final Runnable cancelAction;
 	private final ChangeSet changes;
-	private final boolean launchWrites;
+	private boolean launchWrites;
+	private final boolean trustedOnOpen;
 	private final int unverifiedPlanJarCount;
 	private boolean finished;
 	private int titleTop;
+	private int historyWidth;
 	private CheckboxWidget launchWritesCheckbox;
 	private CheckboxWidget localModsCheckbox;
 
@@ -70,62 +71,57 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 		this.cancelAction = Objects.requireNonNull(payload.cancelAction(), "cancelAction");
 		this.changes = preview.changeSet();
 		this.launchWrites = payload.launchWritesUnverified();
+		this.trustedOnOpen = launchWrites;
 		this.unverifiedPlanJarCount = payload.unverifiedPlanJarCount();
 	}
 
 	@Override
 	protected void init() {
 		super.init();
-		if (Changelogs.hasNotes(preview.journal())) {
-			Component historyText = VersionedText.text("automodpack.management.history");
-			int w = Math.max(54, this.font.width(historyText) + 14);
-			this.addRenderableWidget(
-					ListControlButton.label(
-							this.font, panelLeft(PANEL_WIDTH) + panelWidth(PANEL_WIDTH) - w, 12, w, 16, historyText,
-							button -> openHistory()));
-		}
-		List<ActionRow> rows = buildRows();
-		ActionRow[] rowArray = rows.toArray(ActionRow[]::new);
+		ActionRow[] rowArray = buildRows().toArray(ActionRow[]::new);
 		List<MutableComponent> body = buildBodyLines();
-		int bodyLeft = panelLeft(PANEL_WIDTH);
-		int bodyWidth = panelWidth(PANEL_WIDTH);
+		int bodyLeft = dialogLeft();
+		int bodyWidth = dialogWidth();
+		List<CheckboxWidget> stack = new ArrayList<>();
 		localModsCheckbox = null;
 		if (showsLocalModsCheckbox()) {
 			localModsCheckbox = new CheckboxWidget(
-					this.font, bodyLeft, 0, bodyWidth, PackConfirmCopy.leftoverLabel(preview.unownedLocalMods().size()),
+					this.font, checkboxLeft(), 0, checkboxWidth(),
+					PackConfirmCopy.leftoverLabel(preview.unownedLocalMods().size()),
 					!actions.localModArchive().getAsBoolean(), value -> actions.setLocalModCleanup().accept(!value));
 			String joined = String
 					.join("\n", wrapToWidth(this.font, String.join(", ", preview.unownedLocalMods()), 240, 8));
 			VersionedScreen
 					.setTooltip(localModsCheckbox, VersionedText.text("automodpack.confirm.leftoverTooltip", joined));
-			this.addRenderableWidget(localModsCheckbox);
+			stack.add(localModsCheckbox);
 		}
 		launchWritesCheckbox = null;
 		if (showsLaunchWritesCheckbox()) {
 			launchWritesCheckbox = new CheckboxWidget(
-					this.font, bodyLeft, 0, bodyWidth, PackConfirmCopy.launchWritesLabel(), launchWrites,
-					value -> actions.setLaunchWritesUnverified().accept(value));
-			this.addRenderableWidget(launchWritesCheckbox);
+					this.font, checkboxLeft(), 0, checkboxWidth(), PackConfirmCopy.launchWritesLabel(), launchWrites,
+					value -> {
+						launchWrites = value;
+						actions.setLaunchWritesUnverified().accept(value);
+					});
+			stack.add(launchWritesCheckbox);
 		}
-		int stack = 0;
-		if (launchWritesCheckbox != null) stack += ActionAreaLayout.SEAM + launchWritesCheckbox.boxHeight();
-		if (localModsCheckbox != null) stack += ActionAreaLayout.SEAM + localModsCheckbox.boxHeight();
+		int stackHeight = checkboxStackHeight(stack);
 		int headerLines = origin.isBlank() ? 2 : 3;
-		DialogLayout layout = layoutDialogWithActions(
-				28, headerLines * LINE_HEIGHT, body.size() * LINE_HEIGHT, stack, rowArray);
-		this.titleTop = layout.titleTop();
-		List<AbstractWidget> buttons = this.addActionArea(ActionAreaLayout.FOOTER_RAIL, this.height - 28, rowArray);
+		Dialog dialog = layoutDialog(headerLines * LINE_HEIGHT, body.size() * LINE_HEIGHT, stackHeight, rowArray);
+		this.titleTop = dialog.titleTop();
+		historyWidth = 0;
+		if (Changelogs.hasNotes(preview.journal())) {
+			Component historyText = VersionedText.text("automodpack.management.history");
+			historyWidth = Math.max(54, this.font.width(historyText) + 14);
+			this.addRenderableWidget(
+					ListControlButton.label(
+							this.font, bodyLeft + bodyWidth - historyWidth, titleTop - 4, historyWidth, 16, historyText,
+							button -> openHistory()));
+		}
+		this.addDialogBody(dialog, body);
+		addCheckboxStack(stack, dialog.stackTop());
+		List<AbstractWidget> buttons = this.addActionAreaAt(dialog.actionsTop(), rowArray);
 		setTooltip(buttons.get(buttons.size() - 2), ChangeSummary.diffLegend());
-		int nextTop = layout.actionsTop();
-		if (launchWritesCheckbox != null) {
-			nextTop -= ActionAreaLayout.SEAM + launchWritesCheckbox.boxHeight();
-			launchWritesCheckbox.centerIn(bodyLeft, bodyWidth, nextTop);
-		}
-		if (localModsCheckbox != null) {
-			nextTop -= ActionAreaLayout.SEAM + localModsCheckbox.boxHeight();
-			localModsCheckbox.centerIn(bodyLeft, bodyWidth, nextTop);
-		}
-		this.addCenteredScrollBody(PANEL_WIDTH, layout.column().bodyTop(), layout.column().bodyBottom(), body);
 	}
 
 	private List<ActionRow> buildRows() {
@@ -137,9 +133,10 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 		return List.of(actionRow(ActionAreaLayout.RowKind.FOOTER, footer.toArray(ActionDefinition[]::new)));
 	}
 
+	/** Only an untrusted pack asks; a trusted one says so in the body, and Untrust lives on the modpack settings screen. */
 	private boolean showsLaunchWritesCheckbox() {
 		return (mode == UpdatePreview.Mode.UPDATE || mode == UpdatePreview.Mode.ROLLBACK) && actions != null
-				&& target != null && (unverifiedPlanJarCount > 0 || launchWrites);
+				&& target != null && unverifiedPlanJarCount > 0 && !trustedOnOpen;
 	}
 
 	/** A pack change that would leave the player's own mod files in place asks about them once, here. */
@@ -161,7 +158,7 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 	}
 
 	private List<MutableComponent> buildBodyLines() {
-		int wrapWidth = Math.max(1, panelWidth(PANEL_WIDTH) - 20);
+		int wrapWidth = dialogWidth();
 		List<MutableComponent> lines = new ArrayList<>();
 		String versionSwitch = PackConfirmCopy.versionSwitch(VersionSwitchNotice.of(preview.restartReasons()), target);
 		if (!versionSwitch.isEmpty()) {
@@ -195,7 +192,7 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 					wrapParagraph(
 							this.font, UiFormat.plural(groups.newGroups().size(), "automodpack.update.newGroups", names)
 									.getString(),
-							wrapWidth, ChatFormatting.AQUA));
+							wrapWidth, ChatFormatting.WHITE));
 		}
 		if (!preview.conflicts().isEmpty()) {
 			lines.add(
@@ -290,18 +287,30 @@ public final class UpdatePreviewScreen extends VersionedScreen {
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
 		String title = VersionedText.str(modpackName.isBlank() ? titleKey(mode) : namedTitleKey(mode), modpackName);
 		drawCenteredTextWithShadow(
-				matrices, this.font, VersionedText.literal(truncateToWidth(this.font, title, panelWidth(PANEL_WIDTH)))
-						.withStyle(ChatFormatting.BOLD),
+				matrices, this.font,
+				VersionedText.literal(truncateToWidth(this.font, title, titleWidth())).withStyle(ChatFormatting.BOLD),
 				this.width / 2, titleTop, TextColors.WHITE);
 		drawCenteredTextWithShadow(
-				matrices, this.font, VersionedText.text(reviewKey(mode)).withStyle(ChatFormatting.GRAY), this.width / 2,
-				titleTop + LINE_HEIGHT, TextColors.WHITE);
+				matrices, this.font,
+				VersionedText.literal(truncateToWidth(this.font, VersionedText.str(reviewKey(mode)), dialogWidth()))
+						.withStyle(ChatFormatting.GRAY),
+				this.width / 2, titleTop + LINE_HEIGHT, TextColors.WHITE);
 		if (!origin.isBlank()) {
 			drawCenteredTextWithShadow(
 					matrices, this.font,
-					VersionedText.text("automodpack.packDetails.server", origin).withStyle(ChatFormatting.GRAY),
+					VersionedText
+							.literal(
+									truncateToWidth(
+											this.font, VersionedText.str("automodpack.packDetails.server", origin),
+											dialogWidth()))
+							.withStyle(ChatFormatting.GRAY),
 					this.width / 2, titleTop + 2 * LINE_HEIGHT, TextColors.WHITE);
 		}
+	}
+
+	/** The title stays centered, so a History button on its row takes its width from both sides. */
+	private int titleWidth() {
+		return Math.max(1, dialogWidth() - (historyWidth > 0 ? 2 * (historyWidth + ActionAreaLayout.SEAM) : 0));
 	}
 
 	private record ModeText(String title, String namedTitle, String review, String action) {}

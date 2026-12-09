@@ -1,6 +1,7 @@
 package pl.skidam.automodpack_core.screen;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -8,66 +9,78 @@ import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
-/** Footer and lone-button placement in the action area rail. */
-
+/** Button rows on the shared 308px rail, checked over every screen width a player can reach. */
 class ActionAreaLayoutTest {
+	private static final ActionAreaLayout.RowKind FOOTER = ActionAreaLayout.RowKind.FOOTER;
 
 	@Test
-	void footerDistributionFillsTheRailAndLeavesTheRemainderOnTheLastButton() {
-		ActionAreaLayout.Layout three = ActionAreaLayout
-				.fromTop(10, 0, 600, ActionAreaLayout.GAP, List.of(row(ActionAreaLayout.RowKind.FOOTER, 3)));
-		assertEquals(610, three.placements().get(2).x() + three.placements().get(2).width());
-		ActionAreaLayout.Layout narrow = ActionAreaLayout
-				.fromTop(10, 0, 310, ActionAreaLayout.GAP, List.of(row(ActionAreaLayout.RowKind.FOOTER, 3)));
-		assertEquals(100, narrow.placements().get(0).width());
-		assertEquals(100, narrow.placements().get(1).width());
-		assertEquals(102, narrow.placements().get(2).width());
-		assertTrue(narrow.placements().get(0).width() >= ActionAreaLayout.MIN_BUTTON_WIDTH);
-		assertEquals(320, narrow.placements().get(2).x() + narrow.placements().get(2).width());
-		ActionAreaLayout.Layout two = ActionAreaLayout
-				.fromTop(10, 0, 310, ActionAreaLayout.GAP, List.of(row(ActionAreaLayout.RowKind.FOOTER, 2)));
-		assertEquals(153, two.placements().get(0).width());
-		assertEquals(153, two.placements().get(1).width());
-		assertEquals(320, two.placements().get(1).x() + two.placements().get(1).width());
+	void fullRailGivesTheVanillaWidthTable() {
+		assertEquals(List.of(200), widths(layout(600, row(1))));
+		assertEquals(List.of(152, 152), widths(layout(600, row(2))));
+		assertEquals(List.of(100, 100, 100), widths(layout(600, row(3))));
+		assertEquals(List.of(74, 74, 74, 74), widths(layout(600, row(4))));
 	}
 
 	@Test
-	void loneButtonsAreCenteredOrFillANarrowRailAndRowsStackByButtonHeight() {
-		ActionAreaLayout.Layout lone = ActionAreaLayout
-				.fromTop(10, 0, 310, ActionAreaLayout.GAP, List.of(row(ActionAreaLayout.RowKind.FOOTER, 1)));
-		assertEquals(ActionAreaLayout.LONE_BUTTON, lone.placements().get(0).width());
-		assertEquals(65, lone.placements().get(0).x());
-		ActionAreaLayout.Layout narrow = ActionAreaLayout
-				.fromTop(10, 0, 180, ActionAreaLayout.GAP, List.of(row(ActionAreaLayout.RowKind.FOOTER, 1)));
-		assertEquals(180, narrow.placements().get(0).width());
-		assertEquals(10, narrow.placements().get(0).x());
-		ActionAreaLayout.Layout rows = ActionAreaLayout.fromTop(
-				10, 0, 310, ActionAreaLayout.GAP,
-				List.of(row(ActionAreaLayout.RowKind.AUXILIARY, 1), row(ActionAreaLayout.RowKind.FOOTER, 2)));
-		ActionAreaLayout.Placement auxiliary = rows.placements().get(0);
-		ActionAreaLayout.Placement footer = rows.placements().get(2);
-		assertEquals(ActionAreaLayout.LONE_BUTTON, auxiliary.width());
-		assertEquals(65, auxiliary.x());
-		assertEquals(320, footer.x() + footer.width());
-		assertEquals(
-				auxiliary.y() + ActionAreaLayout.BUTTON_HEIGHT + ActionAreaLayout.GAP, rows.placements().get(1).y());
+	void everyRowStaysInsideTheRailAndSharesItsEdges() {
+		for (int width = 40; width <= 1000; width++) {
+			int rail = Math.min(ActionAreaLayout.RAIL, width);
+			int railLeft = (width - rail) / 2;
+			for (int count = 2; count <= ActionAreaLayout.MAX_PER_ROW; count++) {
+				List<ActionAreaLayout.Placement> row = layout(width, row(count)).placements();
+				assertEquals(railLeft, row.get(0).x(), "left edge at width " + width);
+				ActionAreaLayout.Placement last = row.get(count - 1);
+				assertEquals(railLeft + rail, last.x() + last.width(), "right edge at width " + width);
+				for (int i = 1; i < count; i++) {
+					ActionAreaLayout.Placement previous = row.get(i - 1);
+					assertEquals(previous.x() + previous.width() + ActionAreaLayout.SEAM, row.get(i).x());
+				}
+			}
+			ActionAreaLayout.Placement lone = layout(width, row(1)).placements().get(0);
+			assertTrue(lone.x() >= railLeft && lone.x() + lone.width() <= railLeft + rail);
+			assertEquals((width - lone.width()) / 2, lone.x(), "lone button centered at width " + width);
+		}
+	}
+
+	@Test
+	void stackedRowsAdvanceByButtonHeightAndGap() {
+		ActionAreaLayout.Layout layout = ActionAreaLayout
+				.fromTop(0, 10, 600, ActionAreaLayout.GAP, List.of(row(1), row(3)));
+		assertEquals(10, layout.top());
+		assertEquals(10 + 20 + 8, layout.placements().get(1).y());
+		assertEquals(10 + 20 + 8 + 20, layout.bottom());
+		ActionAreaLayout.Layout anchored = ActionAreaLayout
+				.fromBottom(0, 300, 600, ActionAreaLayout.GAP, List.of(row(1), row(3)));
+		assertEquals(300, anchored.bottom());
+		assertEquals(300 - 20, anchored.placements().get(3).y());
+	}
+
+	@Test
+	void aRowNeverHoldsMoreThanFourButtons() {
+		assertThrows(IllegalArgumentException.class, () -> row(5));
 	}
 
 	@Test
 	void emptyRowIsSkippedAndKeepsTopAndBottom() {
-		ActionAreaLayout.Layout layout = ActionAreaLayout.fromTop(
-				10, 5, 310, ActionAreaLayout.GAP,
-				List.of(new ActionAreaLayout.Row(ActionAreaLayout.RowKind.FOOTER, List.of())));
+		ActionAreaLayout.Layout layout = ActionAreaLayout.fromTop(10, 5, 310, ActionAreaLayout.GAP, List.of(row(0)));
 		assertEquals(List.of(), layout.placements());
 		assertEquals(5, layout.top());
 		assertEquals(5, layout.bottom());
 	}
 
-	private static ActionAreaLayout.Row row(ActionAreaLayout.RowKind kind, int count) {
+	private static ActionAreaLayout.Layout layout(int width, ActionAreaLayout.Row row) {
+		return ActionAreaLayout.fromTop(0, 0, width, ActionAreaLayout.GAP, List.of(row));
+	}
+
+	private static List<Integer> widths(ActionAreaLayout.Layout layout) {
+		return layout.placements().stream().map(ActionAreaLayout.Placement::width).toList();
+	}
+
+	private static ActionAreaLayout.Row row(int count) {
 		List<ActionAreaLayout.Action> actions = new ArrayList<>(count);
 		for (int i = 0; i < count; i++) {
 			actions.add(new ActionAreaLayout.Action("a" + i, ActionAreaLayout.Role.SECONDARY));
 		}
-		return new ActionAreaLayout.Row(kind, actions);
+		return new ActionAreaLayout.Row(FOOTER, actions);
 	}
 }

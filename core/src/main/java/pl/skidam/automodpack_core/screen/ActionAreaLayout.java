@@ -4,15 +4,20 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-/** Pure geometry for the action areas shared by the custom screens. */
+/**
+ * Pure geometry for the action areas shared by the custom screens. Every row sits on one 308px rail, the
+ * vanilla multiplayer footer: 1 button is 200 wide and centered, 2/3/4 buttons split the rail through a 4px
+ * seam into 152/100/74, so button edges line up across rows and screens. Each screen picks its rows, so a screen
+ * keeps one layout whatever its labels say; a label wider than its button scrolls like vanilla.
+ */
 public final class ActionAreaLayout {
-	public static final int FOOTER_RAIL = 310;
+	public static final int RAIL = 308;
 	public static final int LONE_BUTTON = 200;
 	public static final int BUTTON_HEIGHT = 20;
-	/** The vanilla seam between paired buttons inside one rail (pause menu 98+98 in 200px). */
+	/** The vanilla seam between buttons in one row (multiplayer footer 3x100 and 4x74 in 308). */
 	public static final int SEAM = 4;
 	public static final int GAP = 8;
-	public static final int MIN_BUTTON_WIDTH = 88;
+	public static final int MAX_PER_ROW = 4;
 
 	private ActionAreaLayout() {}
 
@@ -36,6 +41,10 @@ public final class ActionAreaLayout {
 		public Row {
 			Objects.requireNonNull(kind, "row kind");
 			actions = List.copyOf(actions);
+			if (actions.size() > MAX_PER_ROW) {
+				throw new IllegalArgumentException(
+						"a row holds at most " + MAX_PER_ROW + " buttons, got " + actions.size());
+			}
 		}
 	}
 
@@ -47,22 +56,23 @@ public final class ActionAreaLayout {
 		}
 	}
 
-	/**
-	 * Lays rows out from top to bottom. A row with several buttons fills the rail with an even split through
-	 * a 4px seam; leftover pixels go to the last button so the row's right edge equals left + width. A lone
-	 * row - any kind - keeps the canonical lone-button width, centered in the rail, wherever it sits.
-	 */
+	/** The width each of {@code count} buttons gets on a rail of {@code width}: 200, 152, 100, 74 on the full rail. */
+	public static int buttonWidth(int count, int width) {
+		if (count == 1) return Math.min(LONE_BUTTON, width);
+		return (width - SEAM * (count - 1)) / count;
+	}
+
+	/** Lays rows out from top to bottom on a rail centered in {@code [left, left + width)}. */
 	public static Layout fromTop(int left, int top, int width, int rowGap, List<Row> rows) {
-		int safeWidth = Math.max(1, width);
+		int rail = Math.max(1, Math.min(RAIL, width));
+		int railLeft = left + (Math.max(1, width) - rail) / 2;
 		int safeGap = Math.max(0, rowGap);
 		List<Placement> placements = new ArrayList<>();
 		int cursor = top;
 		for (Row row : rows) {
 			if (row.actions().isEmpty()) continue;
 			if (!placements.isEmpty()) cursor += safeGap;
-			placements.addAll(
-					row.actions().size() == 1 ? layoutLone(left, cursor, safeWidth, row)
-							: layoutRow(left, cursor, safeWidth, row));
+			placements.addAll(layoutRow(railLeft, cursor, rail, row));
 			cursor += BUTTON_HEIGHT;
 		}
 		return new Layout(placements, top, cursor);
@@ -82,33 +92,27 @@ public final class ActionAreaLayout {
 		return new Layout(placements, unanchored.top() + shift, bottom);
 	}
 
-	/**
-	 * Splits one rail among the row's buttons with a 4px seam between neighbors. Widths stay equal
-	 * except the last button absorbs the remainder so the right edge of the rail is exact.
-	 */
-	private static List<Placement> layoutRow(int left, int top, int width, Row row) {
+	/** Splits the rail evenly; on a rail narrower than 308 the last button absorbs the rounding remainder. */
+	private static List<Placement> layoutRow(int left, int top, int rail, Row row) {
 		List<Action> actions = row.actions();
 		int count = actions.size();
-		int totalSeams = SEAM * (count - 1);
-		int base = (width - totalSeams) / count;
-		int extra = (width - totalSeams) % count;
+		int base = buttonWidth(count, rail);
+		if (count == 1) {
+			Action action = actions.get(0);
+			return List.of(
+					new Placement(
+							action.id(), left + (rail - base) / 2, top, base, BUTTON_HEIGHT, row.kind(),
+							action.role()));
+		}
+		int extra = rail - SEAM * (count - 1) - base * count;
 		List<Placement> placements = new ArrayList<>(count);
 		int x = left;
 		for (int i = 0; i < count; i++) {
 			Action action = actions.get(i);
-			int buttonWidth = i == count - 1 ? base + extra : base;
-			placements.add(new Placement(action.id(), x, top, buttonWidth, BUTTON_HEIGHT, row.kind(), action.role()));
-			x += buttonWidth + SEAM;
+			int width = i == count - 1 ? base + extra : base;
+			placements.add(new Placement(action.id(), x, top, width, BUTTON_HEIGHT, row.kind(), action.role()));
+			x += width + SEAM;
 		}
 		return placements;
-	}
-
-	private static List<Placement> layoutLone(int left, int top, int width, Row row) {
-		Action action = row.actions().get(0);
-		int buttonWidth = Math.min(LONE_BUTTON, width);
-		return List.of(
-				new Placement(
-						action.id(), left + (width - buttonWidth) / 2, top, buttonWidth, BUTTON_HEIGHT, row.kind(),
-						action.role()));
 	}
 }

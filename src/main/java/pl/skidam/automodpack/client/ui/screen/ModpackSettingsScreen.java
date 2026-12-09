@@ -26,9 +26,11 @@ import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 
 /** A single, calm entry point for all actions on one installed modpack. */
 public final class ModpackSettingsScreen extends VersionedScreen {
-	private static final int PANEL_WIDTH = ActionAreaLayout.FOOTER_RAIL;
+	private static final int PANEL_WIDTH = ActionAreaLayout.RAIL;
 	private static final int HEADER_CARD_TOP = 16;
 	private static final int HEADER_CARD_HEIGHT = 44;
+	/** Three columns on every window, so the grid never reshuffles when the window or the pack state changes. */
+	private static final int GRID_COLUMNS = 3;
 
 	private final Screen parent;
 	private final InstalledModpackController controller;
@@ -102,10 +104,9 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 						"automodpack.management.remove", this::remove,
 						VersionedText.text("automodpack.management.removeTooltip")));
 
-		int columns = actionColumns(actions.size());
 		List<ActionRow> rows = new ArrayList<>();
-		for (int index = 0; index < actions.size(); index += columns) {
-			int end = Math.min(actions.size(), index + columns);
+		for (int index = 0; index < actions.size(); index += GRID_COLUMNS) {
+			int end = Math.min(actions.size(), index + GRID_COLUMNS);
 			List<ActionDefinition> rowActions = new ArrayList<>(end - index);
 			for (int rowIndex = index; rowIndex < end; rowIndex++) {
 				Action action = actions.get(rowIndex);
@@ -117,19 +118,19 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 			rows.add(actionRow(ActionAreaLayout.RowKind.AUXILIARY, rowActions.toArray(ActionDefinition[]::new)));
 		}
 		int gridTop = HEADER_CARD_TOP + HEADER_CARD_HEIGHT + 16;
-		for (AbstractWidget button : addActionAreaAt(PANEL_WIDTH, gridTop, rows.toArray(ActionRow[]::new))) {
+		for (AbstractWidget button : addActionAreaAt(gridTop, rows.toArray(ActionRow[]::new))) {
 			actionButtons.add(button);
 		}
 
 		AbstractWidget back = addActionArea(
-				ActionAreaLayout.FOOTER_RAIL, this.height - 28,
+				this.height - 28,
 				actionRow(
 						ActionAreaLayout.RowKind.FOOTER,
 						secondaryAction(
 								VersionedText.text("automodpack.back"), button -> ScreenImpl.setScreen(parent))))
 				.get(0);
-		int iconX = panelLeft(ActionAreaLayout.FOOTER_RAIL) + panelWidth(ActionAreaLayout.FOOTER_RAIL)
-				- ActionAreaLayout.BUTTON_HEIGHT;
+		// The waiting-music preview is one square icon button 4px right of Back, the vanilla icon-button idiom.
+		int iconX = VersionedScreen.widgetX(back) + back.getWidth() + ActionAreaLayout.SEAM;
 		int iconY = VersionedScreen.widgetY(back);
 		musicButton = addRenderableWidget(
 				VersionedScreen.iconButtonWidget(
@@ -278,17 +279,6 @@ public final class ModpackSettingsScreen extends VersionedScreen {
 						VersionedText.text(
 								upToDate && !pending ? "automodpack.management.upToDate"
 										: "automodpack.management.update"));
-	}
-
-	private int actionColumns(int actionCount) {
-		int gridTop = HEADER_CARD_TOP + HEADER_CARD_HEIGHT + 16;
-		int bottomLimit = this.height - 28 - ActionAreaLayout.BUTTON_HEIGHT - ActionAreaLayout.GAP;
-		for (int columns = 2; columns <= 3; columns++) {
-			int rows = (actionCount + columns - 1) / columns;
-			int bottom = gridTop + rows * ActionAreaLayout.BUTTON_HEIGHT + (rows - 1) * ActionAreaLayout.GAP;
-			if (bottom <= bottomLimit - ActionAreaLayout.GAP) return columns;
-		}
-		return 3;
 	}
 
 	private void buildHeaderLines() {

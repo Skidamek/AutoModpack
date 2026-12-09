@@ -45,10 +45,9 @@ import pl.skidam.automodpack_core.update.UpdatePlan.Root;
  * open the shared file browser. Restore checkouts the whole tree. Forget drops older snapshots.
  */
 public final class StateHistoryScreen extends WorkspaceScreen {
-	private static final int PANEL_WIDTH = 500;
-	private static final int STORAGE_BAR_TOP = 38;
+	private static final int STORAGE_BAR_TOP = PAGE_TOP;
 	private static final int STORAGE_BAR_HEIGHT = 28;
-	private static final int TIMELINE_TOP = 72;
+	private static final int TIMELINE_TOP = STORAGE_BAR_TOP + STORAGE_BAR_HEIGHT + 6;
 	private static final int ROW_HEIGHT = 38;
 	private static final int DETAILS_HEIGHT = 36;
 
@@ -81,7 +80,7 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 	private Future<?> load;
 
 	public StateHistoryScreen(Screen parent, InstalledModpackController controller, Runnable closedCallback) {
-		super(parent, closedCallback, VersionedText.text("automodpack.stateHistory.title"), PANEL_WIDTH);
+		super(parent, closedCallback, VersionedText.text("automodpack.stateHistory.title"));
 		this.controller = controller;
 	}
 
@@ -93,8 +92,8 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 	}
 
 	private void initTimeline() {
-		int panelLeft = panelLeft(PANEL_WIDTH);
-		int width = contentWidth();
+		int panelLeft = pageLeft();
+		int width = pageWidth();
 
 		// Compact storage controls on the right side of the storage header card.
 		int controlY = STORAGE_BAR_TOP + (STORAGE_BAR_HEIGHT - 16) / 2;
@@ -630,13 +629,15 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 
 	@Override
 	public void versionedRender(VersionedMatrices matrices, int mouseX, int mouseY, float delta) {
-		int left = panelLeft(PANEL_WIDTH);
-		int width = contentWidth();
-		header(
-				matrices, VersionedText.text("automodpack.management.timelineAndStorage"), 10,
+		int left = pageLeft();
+		int width = pageWidth();
+		MutableComponent result = resultKey == null ? null
+				: VersionedText.text(resultKey).withStyle(ChatFormatting.GREEN);
+		drawPageHeader(
+				matrices, VersionedText.text("automodpack.management.timelineAndStorage"),
 				VersionedText.text(
 						loading ? "automodpack.stateHistory.loading" : "automodpack.stateHistory.shortDescription"),
-				23);
+				result == null ? 0 : this.font.width(result) + ActionAreaLayout.SEAM, mouseX, mouseY);
 
 		ListChrome.drawPanel(matrices, left, STORAGE_BAR_TOP, left + width, STORAGE_BAR_TOP + STORAGE_BAR_HEIGHT, 0);
 		String barText;
@@ -667,9 +668,10 @@ public final class StateHistoryScreen extends WorkspaceScreen {
 					TIMELINE_TOP + 24, TextColors.WHITE);
 		}
 		drawDetailsBand(matrices, left, width);
-		if (resultKey != null) {
-			MutableComponent line = VersionedText.text(resultKey).withStyle(ChatFormatting.GREEN);
-			drawTextWithShadow(matrices, this.font, line, left + width - this.font.width(line), 12, TextColors.WHITE);
+		if (result != null) {
+			drawTextWithShadow(
+					matrices, this.font, result, left + width - this.font.width(result), PAGE_TITLE_Y,
+					TextColors.WHITE);
 		}
 	}
 

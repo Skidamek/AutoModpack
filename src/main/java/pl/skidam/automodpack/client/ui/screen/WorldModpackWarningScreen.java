@@ -22,8 +22,6 @@ import pl.skidam.automodpack_core.screen.ActionAreaLayout;
  * The screen is dumb: the caller hands it a {@link Model} and the four outcomes, and it never reads pack storage.
  */
 public final class WorldModpackWarningScreen extends VersionedScreen {
-	private static final int BODY = 420;
-
 	/** Why the world and the active modpack disagree; picks the body paragraph and the primary action label. */
 	public enum Reason {
 		DIFFERENT_PACK, NO_ACTIVE_PACK, OLDER_GENERATION, MISSING_GROUPS
@@ -82,24 +80,22 @@ public final class WorldModpackWarningScreen extends VersionedScreen {
 	@Override
 	protected void init() {
 		super.init();
-		int panelLeft = panelLeft(BODY);
-		int panelWidth = panelWidth(BODY);
-		int wrapWidth = Math.max(1, panelWidth - 8);
+		int bodyWidth = dialogWidth();
 
 		titleComponent = VersionedText.text("automodpack.worldGuard.title").withStyle(ChatFormatting.BOLD);
-		headerComponents = headers(panelWidth);
+		headerComponents = headers(bodyWidth);
 		List<MutableComponent> bodyLines = new ArrayList<>(
-				wrapParagraph(this.font, reasonText(), wrapWidth, ChatFormatting.WHITE));
+				wrapParagraph(this.font, reasonText(), bodyWidth, ChatFormatting.WHITE));
 		bodyLines.add(blankLine());
 		bodyLines.addAll(
 				wrapParagraph(
-						this.font, VersionedText.str("automodpack.worldGuard.body.disclaimer"), wrapWidth,
+						this.font, VersionedText.str("automodpack.worldGuard.body.disclaimer"), bodyWidth,
 						ChatFormatting.GRAY));
-		statusLines = statusLines(wrapWidth);
+		statusLines = statusLines(bodyWidth);
 
 		backupCheckbox = new CheckboxWidget(
-				this.font, panelLeft, 0, panelWidth, VersionedText.text("automodpack.worldGuard.backupCheckbox"),
-				backupChecked, value -> {
+				this.font, checkboxLeft(), 0, checkboxWidth(),
+				VersionedText.text("automodpack.worldGuard.backupCheckbox"), backupChecked, value -> {
 					backupChecked = value;
 					if (middleButton != null) middleButton.setMessage(middleLabel());
 				});
@@ -112,26 +108,16 @@ public final class WorldModpackWarningScreen extends VersionedScreen {
 		ActionDefinition switchAction = primaryAction(switchLabel(), button -> switchPack());
 		ActionRow footer = actionRow(ActionAreaLayout.RowKind.FOOTER, backAction, middleAction, switchAction);
 
-		int footerTop = actionAreaTop(BODY, this.height - 28, footer);
-		addActionArea(BODY, this.height - 28, footer);
-		int checkboxY = footerTop - 6 - backupCheckbox.boxHeight();
-		int buttonsLeft = widgetX(backAction.widget());
-		backupCheckbox.moveTo(buttonsLeft, checkboxY);
-
+		// The stack under the body: the backup status, when there is one, then the backup checkbox.
 		int statusHeight = statusLines.isEmpty() ? 0 : statusLines.size() * LINE_HEIGHT + ActionAreaLayout.SEAM;
-		DialogLayout layout = layoutDialogWithActions(
-				28, (1 + headerComponents.size()) * LINE_HEIGHT, bodyLines.size() * LINE_HEIGHT, statusHeight,
-				new ActionRow[0]);
-		// Keep the centered title/body above the pinned checkbox, never overlapping the bottom controls.
-		int bodyBottom = Math.min(layout.column().bodyBottom(), checkboxY - 6 - statusHeight);
-		int bodyTop = Math.min(
-				layout.column().bodyTop(),
-				Math.max(
-						28 + (1 + headerComponents.size()) * LINE_HEIGHT + 8,
-						bodyBottom - bodyLines.size() * LINE_HEIGHT));
-		titleTop = Math.min(layout.titleTop(), Math.max(28, bodyTop - (1 + headerComponents.size()) * LINE_HEIGHT - 8));
-		addCenteredScrollBody(BODY, bodyTop, bodyBottom, bodyLines);
-		statusTop = checkboxY - 6 - (statusLines.isEmpty() ? 0 : statusLines.size() * LINE_HEIGHT);
+		Dialog dialog = layoutDialog(
+				(1 + headerComponents.size()) * LINE_HEIGHT, bodyLines.size() * LINE_HEIGHT,
+				statusHeight + backupCheckbox.boxHeight(), footer);
+		titleTop = dialog.titleTop();
+		addDialogBody(dialog, bodyLines);
+		statusTop = dialog.stackTop();
+		backupCheckbox.moveTo(checkboxLeft(), dialog.stackTop() + statusHeight);
+		addActionAreaAt(dialog.actionsTop(), footer);
 
 		middleButton = middleAction.widget();
 		switchButton = switchAction.widget();
@@ -141,21 +127,21 @@ public final class WorldModpackWarningScreen extends VersionedScreen {
 		setFocused(backAction.widget());
 	}
 
-	private List<Component> headers(int panelWidth) {
+	private List<Component> headers(int width) {
 		String expected = model.expectedPackName() == null ? "" : model.expectedPackName();
 		if (!blank(model.lastOpenedAt())) expected = expected + " (" + model.lastOpenedAt() + ")";
 		String current = blank(model.currentPackName()) ? VersionedText.str("automodpack.worldGuard.header.noPack")
 				: model.currentPackName();
 		List<Component> headers = new ArrayList<>(3);
-		headers.add(header("automodpack.worldGuard.header.world", model.worldName(), panelWidth));
-		headers.add(header("automodpack.worldGuard.header.expected", expected, panelWidth));
-		headers.add(header("automodpack.worldGuard.header.current", current, panelWidth));
+		headers.add(header("automodpack.worldGuard.header.world", model.worldName(), width));
+		headers.add(header("automodpack.worldGuard.header.expected", expected, width));
+		headers.add(header("automodpack.worldGuard.header.current", current, width));
 		return headers;
 	}
 
-	private Component header(String key, String value, int panelWidth) {
+	private Component header(String key, String value, int width) {
 		String line = VersionedText.str(key, value == null ? "" : value);
-		return VersionedText.literal(truncateToWidth(this.font, line, panelWidth));
+		return VersionedText.literal(truncateToWidth(this.font, line, width));
 	}
 
 	private String reasonText() {
@@ -190,8 +176,7 @@ public final class WorldModpackWarningScreen extends VersionedScreen {
 
 	private Component switchLabel() {
 		return switch (model.reason()) {
-			case DIFFERENT_PACK, NO_ACTIVE_PACK ->
-				VersionedText.text("automodpack.worldGuard.action.switchPack", model.expectedPackName());
+			case DIFFERENT_PACK, NO_ACTIVE_PACK -> VersionedText.text("automodpack.worldGuard.action.switchPack");
 			case OLDER_GENERATION -> VersionedText.text("automodpack.worldGuard.action.switchVersion");
 			case MISSING_GROUPS -> VersionedText.text("automodpack.worldGuard.action.enableGroups");
 		};

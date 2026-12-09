@@ -35,6 +35,7 @@ import net.minecraft.resources.Identifier;
 
 import pl.skidam.automodpack.client.ui.widget.DropdownWidget;
 import pl.skidam.automodpack.client.ui.widget.RowListWidget;
+import pl.skidam.automodpack.client.ui.widget.CheckboxWidget;
 import pl.skidam.automodpack.client.ui.widget.TextScrollWidget;
 
 /*? if >= 1.21.9 {*/
@@ -353,37 +354,141 @@ public class VersionedScreen extends Screen {
 		return new ActionRow(kind, List.of(actions));
 	}
 
-	protected final List<AbstractWidget> addActionArea(int footerWidth, int bottomY, ActionRow... rows) {
-		return addActionArea(footerWidth, bottomY, false, rows);
+	/** Fills rows of {@code perRow} buttons in order; the last row takes the rest. */
+	protected final ActionRow[] rowsOf(int perRow, ActionAreaLayout.RowKind kind, List<ActionDefinition> actions) {
+		int count = (actions.size() + perRow - 1) / perRow;
+		ActionRow[] rows = new ActionRow[count];
+		for (int index = 0; index < count; index++) {
+			rows[index] = new ActionRow(kind, List.copyOf(actions.subList(index * perRow, Math.min(actions.size(), (index + 1) * perRow))));
+		}
+		return rows;
 	}
 
-	protected final List<AbstractWidget> addActionAreaAt(int footerWidth, int topY, ActionRow... rows) {
-		return addActionArea(footerWidth, topY, true, rows);
+	/** The height the rows take once laid out. */
+	protected final int actionAreaHeight(ActionRow... rows) {
+		return this.height - actionAreaTop(this.height - ActionAreaLayout.BUTTON_HEIGHT, rows);
 	}
 
-	protected final int actionAreaTop(int footerWidth, int bottomY, ActionRow... rows) {
-		return buildActionArea(footerWidth, bottomY, false, rows).layout().top();
+	protected final List<AbstractWidget> addActionArea(int bottomY, ActionRow... rows) {
+		return addActionArea(bottomY, false, rows);
 	}
 
-	/** One laid-out dialog: where the title line(s) sit, the body window, and where the action rows go. */
-	protected record DialogLayout(DialogColumn column, int actionsTop, int titleTop) {}
+	protected final List<AbstractWidget> addActionAreaAt(int topY, ActionRow... rows) {
+		return addActionArea(topY, true, rows);
+	}
+
+	protected final int actionAreaTop(int bottomY, ActionRow... rows) {
+		return buildActionArea(bottomY, false, rows).layout().top();
+	}
+
+	/** Page lists and cards span min(screen - 20, 440), so a row never leaves the screen. */
+	public static final int PAGE_WIDTH = 440;
+	/** The page header band: the title line, one muted subtitle line, then content from PAGE_TOP down. */
+	public static final int PAGE_TITLE_Y = 10;
+	public static final int PAGE_SUBTITLE_Y = 22;
+	public static final int PAGE_TOP = 36;
+	/** Small controls in the header band sit at its right edge, 16px tall around the title line. */
+	public static final int PAGE_AUX_Y = 6;
+
+	protected final int pageWidth() {
+		return Math.max(1, Math.min(PAGE_WIDTH, this.width - 20));
+	}
+
+	protected final int pageLeft() {
+		return (this.width - pageWidth()) / 2;
+	}
 
 	/**
-	 * The dialog layout rule of the mod: the action rows pin to the bottom rail and the dialog - title, body
-	 * and optional pinned stack - centers as one block between the top reserve and those rows, the way vanilla
-	 * centers a confirm dialog around its message. The title travels with the block; only a body that cannot
-	 * fit scrolls, while the title pins above it and the stack pins above the rows.
+	 * The page header: a bold title and at most one gray subtitle line, both centered on the page. Text that does not
+	 * fit is cut, and hovering the cut subtitle shows it whole; {@code reserve} keeps the title clear of header controls.
 	 */
-	protected final DialogLayout layoutDialogWithActions(int topReserve, int titleHeight, int bodyHeight, int stackHeight, ActionRow... rows) {
-		int actionsTop = actionAreaTop(ActionAreaLayout.FOOTER_RAIL, this.height - 28, rows);
-		int header = titleHeight + (titleHeight > 0 ? LINE_HEIGHT : 0);
-		DialogColumn column = layoutDialogColumn(topReserve + header, actionsTop, bodyHeight, stackHeight);
-		int titleTop = column.scrolls() ? topReserve : column.bodyTop() - header;
-		return new DialogLayout(column, actionsTop, titleTop);
+	protected final void drawPageHeader(VersionedMatrices matrices, Component title, Component subtitle, int reserve, int mouseX, int mouseY) {
+		int titleWidth = Math.max(1, pageWidth() - 2 * reserve);
+		drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(truncateToWidth(this.font, title.getString(), titleWidth)).withStyle(ChatFormatting.BOLD), this.width / 2, PAGE_TITLE_Y, TextColors.WHITE);
+		if (subtitle == null) return;
+		String full = subtitle.getString();
+		String shown = truncateToWidth(this.font, full, pageWidth());
+		drawCenteredTextWithShadow(matrices, this.font, VersionedText.literal(shown).withStyle(ChatFormatting.GRAY), this.width / 2, PAGE_SUBTITLE_Y, TextColors.WHITE);
+		int shownWidth = this.font.width(shown);
+		if (!shown.equals(full) && mouseY >= PAGE_SUBTITLE_Y && mouseY < PAGE_SUBTITLE_Y + LINE_HEIGHT && Math.abs(mouseX - this.width / 2) <= shownWidth / 2) {
+			showComponentTooltip(VersionedText.literal(String.join("\n", wrapToWidth(this.font, full, 240))), mouseX, mouseY);
+		}
 	}
 
-	private List<AbstractWidget> addActionArea(int footerWidth, int anchorY, boolean fromTop, ActionRow... rows) {
-		ActionArea area = buildActionArea(footerWidth, anchorY, fromTop, rows);
+	/** Dialog paragraphs wrap in min(screen - 40, 360): vanilla confirm text width, with room for a scrollbar. */
+	public static final int DIALOG_WIDTH = 360;
+	/** Vanilla ConfirmScreen pads its buttons 16px under the message. */
+	private static final int DIALOG_BUTTON_GAP = 16;
+	/** Vanilla header title line, and the footer button line 28px above the bottom edge. */
+	private static final int DIALOG_TOP = 12;
+	private static final int DIALOG_BOTTOM = 8;
+
+	protected final int dialogWidth() {
+		return Math.max(1, Math.min(DIALOG_WIDTH, this.width - 40));
+	}
+
+	protected final int dialogLeft() {
+		return (this.width - dialogWidth()) / 2;
+	}
+
+	/** Where a laid-out dialog draws its title, the body window, the stack under it and the action rows. */
+	protected record Dialog(int titleTop, int bodyTop, int bodyBottom, int stackTop, int actionsTop) {}
+
+	/**
+	 * The dialog rule, after vanilla ConfirmScreen: title, body, an optional stack (checkboxes, a field) and the
+	 * action rows form one block centered on the screen, 16px under the body. The stack belongs to the buttons, one
+	 * row gap above them. A block too tall for the screen pins the title to the header line and the buttons to the
+	 * footer line, and only the body scrolls.
+	 */
+	protected final Dialog layoutDialog(int titleHeight, int bodyHeight, int stackHeight, ActionRow... rows) {
+		int header = titleHeight > 0 ? titleHeight + LINE_HEIGHT : 0;
+		int stackGap = stackHeight > 0 ? ActionAreaLayout.GAP : 0;
+		int actions = stackHeight + stackGap + actionAreaHeight(rows);
+		int block = header + bodyHeight + DIALOG_BUTTON_GAP + actions;
+		int top = (this.height - block) / 2;
+		if (top >= DIALOG_TOP) {
+			int bodyBottom = top + header + bodyHeight;
+			int stackTop = bodyBottom + DIALOG_BUTTON_GAP;
+			return new Dialog(top, top + header, bodyBottom, stackTop, stackTop + stackHeight + stackGap);
+		}
+		int stackTop = this.height - DIALOG_BOTTOM - actions;
+		int bodyBottom = Math.max(DIALOG_TOP + header + LINE_HEIGHT, stackTop - DIALOG_BUTTON_GAP);
+		return new Dialog(DIALOG_TOP, DIALOG_TOP + header, bodyBottom, stackTop, stackTop + stackHeight + stackGap);
+	}
+
+	/** The height a stack of checkboxes takes, 4px apart. */
+	protected static int checkboxStackHeight(List<CheckboxWidget> boxes) {
+		int height = 0;
+		for (CheckboxWidget box : boxes) height += (height > 0 ? ActionAreaLayout.SEAM : 0) + box.boxHeight();
+		return height;
+	}
+
+	/** Checkboxes sit on the button rail, so their boxes line up with the left edge of the buttons under them. */
+	protected final int checkboxLeft() {
+		return panelLeft(ActionAreaLayout.RAIL);
+	}
+
+	protected final int checkboxWidth() {
+		return panelWidth(ActionAreaLayout.RAIL);
+	}
+
+	/** Adds the checkboxes under each other on the rail's left edge. */
+	protected final void addCheckboxStack(List<CheckboxWidget> boxes, int top) {
+		int y = top;
+		for (CheckboxWidget box : boxes) {
+			box.moveTo(checkboxLeft(), y);
+			this.addRenderableWidget(box);
+			y += box.boxHeight() + ActionAreaLayout.SEAM;
+		}
+	}
+
+	/** The dialog body: centered lines in the dialog column, scrolling only when the window is shorter than the text. */
+	protected final TextScrollWidget addDialogBody(Dialog dialog, List<? extends Component> lines) {
+		return addScrollBodyAt(dialogWidth(), dialog.bodyTop(), dialog.bodyBottom(), lines, true);
+	}
+
+	private List<AbstractWidget> addActionArea(int anchorY, boolean fromTop, ActionRow... rows) {
+		ActionArea area = buildActionArea(anchorY, fromTop, rows);
 		List<AbstractWidget> widgets = new ArrayList<>(area.layout().placements().size());
 		for (ActionAreaLayout.Placement placement : area.layout().placements()) {
 			ActionDefinition definition = area.definitions().get(placement.id());
@@ -396,7 +501,7 @@ public class VersionedScreen extends Screen {
 		return widgets;
 	}
 
-	private ActionArea buildActionArea(int footerWidth, int anchorY, boolean fromTop, ActionRow... rows) {
+	private ActionArea buildActionArea(int anchorY, boolean fromTop, ActionRow... rows) {
 		List<ActionAreaLayout.Row> geometryRows = new ArrayList<>();
 		Map<String, ActionDefinition> definitions = new HashMap<>();
 		for (int rowIndex = 0; rowIndex < rows.length; rowIndex++) {
@@ -411,8 +516,8 @@ public class VersionedScreen extends Screen {
 			geometryRows.add(new ActionAreaLayout.Row(row.kind(), geometryActions));
 		}
 
-		int left = panelLeft(footerWidth);
-		int width = panelWidth(footerWidth);
+		int left = panelLeft(ActionAreaLayout.RAIL);
+		int width = panelWidth(ActionAreaLayout.RAIL);
 		ActionAreaLayout.Layout layout = fromTop
 				? ActionAreaLayout.fromTop(left, anchorY, width, ActionAreaLayout.GAP, geometryRows)
 				: ActionAreaLayout.fromBottom(left, anchorY + ActionAreaLayout.BUTTON_HEIGHT, width, ActionAreaLayout.GAP, geometryRows);
@@ -510,7 +615,7 @@ public class VersionedScreen extends Screen {
 
 	/*? if <1.19.3 {*/
 	/*public static Button buttonWidget(int x, int y, int width, int height, Component message, Button.OnPress onPress) {
-		return new Button(x, y, width, height, message, onPress);
+		return new ScrollingButton(x, y, width, height, message, onPress);
 	}
 	*//*?} else {*/
 	public static Button buttonWidget(int x, int y, int width, int height, Component message, Button.OnPress onPress) {
@@ -539,16 +644,21 @@ public class VersionedScreen extends Screen {
 		return field;
 	}
 
-	protected final TextScrollWidget addCenteredScrollBody(int contentWidth, int topY, int bottomY, List<? extends Component> lines) {
-		return addScrollBody(contentWidth, topY, bottomY, lines, true);
+	/** A page body: left-aligned lines across the page width, scrolling only when they overflow the window. */
+	protected final TextScrollWidget addPageBody(int topY, int bottomY, List<? extends Component> lines) {
+		return addScrollBodyAt(pageWidth(), topY, bottomY, lines, false);
 	}
 
 	protected final TextScrollWidget addScrollBody(int contentWidth, int topY, int bottomY, List<? extends Component> lines, boolean center) {
+		return addScrollBodyAt(panelWidth(contentWidth), topY, bottomY, lines, center);
+	}
+
+	private TextScrollWidget addScrollBodyAt(int width, int topY, int bottomY, List<? extends Component> lines, boolean center) {
 		// The window shrinks to a whole number of rows: a bottom between the line-grid points would cut the last
 		// visible row mid-glyph, which reads as overlapping lines once the body overflows and starts scrolling.
 		int window = Math.max(0, bottomY - topY);
 		bottomY = topY + window / LINE_HEIGHT * LINE_HEIGHT;
-		TextScrollWidget body = new TextScrollWidget(this.minecraft, this.width, this.height, panelWidth(contentWidth), topY, bottomY, lines, center);
+		TextScrollWidget body = new TextScrollWidget(this.minecraft, this.width, this.height, width, topY, bottomY, lines, center);
 		this.addRenderableWidget(body);
 		return body;
 	}
@@ -569,30 +679,9 @@ public class VersionedScreen extends Screen {
 		return y;
 	}
 
-	/** The shared read-countdown line: centered gray, the same look on every gate. */
-	protected final void drawCountdown(VersionedMatrices matrices, MutableComponent countdown, int y) {
-		drawCenteredTextWithShadow(matrices, this.font, countdown.withStyle(ChatFormatting.GRAY), this.width / 2, y, TextColors.WHITE);
-	}
-
-	/** One dialog column: the scrollable body window and where the pinned stack under it starts. */
-	protected record DialogColumn(int bodyTop, int bodyBottom, boolean scrolls, int stackTop) {}
-
-	/**
-	 * Lays a dialog out as one column - body, then an optional pinned stack - above the footer. A column
-	 * that fits centers in the space between the top reserve and the footer; only a real overflow clips
-	 * the body into the remaining window while the stack pins above the footer.
-	 */
-	protected final DialogColumn layoutDialogColumn(int topReserve, int footerTop, int contentHeight, int stackHeight) {
-		int bottomLimit = footerTop - 4;
-		int available = Math.max(0, bottomLimit - topReserve);
-		int blockHeight = stackHeight > 0 ? contentHeight + ActionAreaLayout.SEAM + stackHeight : contentHeight;
-		if (blockHeight <= available) {
-			int blockTop = topReserve + (available - blockHeight) / 2;
-			return new DialogColumn(blockTop, blockTop + contentHeight, false, blockTop + contentHeight + ActionAreaLayout.SEAM);
-		}
-		int stackTop = Math.max(topReserve, bottomLimit - stackHeight);
-		int bodyBottom = Math.max(topReserve + LINE_HEIGHT, stackTop - (stackHeight > 0 ? ActionAreaLayout.GAP : 0));
-		return new DialogColumn(topReserve, bodyBottom, true, stackTop);
+	/** A gated button's label while the read countdown runs: the label plus the seconds left, on every gate. */
+	protected static Component countdownLabel(Component label, int seconds) {
+		return label.copy().append(" (" + seconds + "s)");
 	}
 
 	public static List<MutableComponent> wrapParagraph(Font font, String text, int maxWidth, ChatFormatting... styles) {

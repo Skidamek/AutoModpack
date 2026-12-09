@@ -45,20 +45,24 @@ import pl.skidam.automodpack_core.text.L10n;
  * The prompt itself is a core {@link Prompt}; this screen only maps its tones, roles and effects to Minecraft.
  */
 public class MessageScreen extends VersionedScreen {
-	private static final int BODY = 420;
 	private static final String ENGLISH_SKIP_PHRASE = "I accept the risk";
 	private static final int FIELD_MAX_LENGTH = 128;
 	// A colon-separated fingerprint is 95 characters; Ctrl+V of a whole chat line around it must not cut it off.
 	private static final int FINGERPRINT_FIELD_MAX_LENGTH = 512;
+	/** Vanilla's bordered EditBox draws its text 4px inside each edge. */
+	private static final int FIELD_TEXT_INSET = 4;
 
 	private record Button(Component label, Runnable onPress, ActionAreaLayout.Role role) {}
 
 	private record Row(ActionAreaLayout.RowKind kind, List<Button> buttons) {}
 
+	/** A button locked by the read countdown, with the label it gets back once unlocked. */
+	private record Gate(ActionDefinition definition, Component label) {}
+
 	private final Prompt prompt;
 	private final Consumer<String> onAnswer;
 	private final Countdown countdown;
-	private final List<ActionDefinition> gated = new ArrayList<>();
+	private final List<Gate> gated = new ArrayList<>();
 	private final AtomicBoolean answered = new AtomicBoolean();
 	private boolean copied;
 	private Component titleComponent;
@@ -100,15 +104,14 @@ public class MessageScreen extends VersionedScreen {
 		titleComponent = VersionedText.literal(resolve(prompt.title())).withStyle(ChatFormatting.BOLD);
 		headerComponents = headers();
 		int headerLines = 1 + prompt.headers().size() + (copied ? 1 : 0);
-		int wrapWidth = prompt.fullWidth() ? Math.max(1, this.width - 30) : Math.max(1, panelWidth(BODY) - 8);
+		int wrapWidth = prompt.fullWidth() ? Math.max(1, this.width - 30) : dialogWidth();
 		List<MutableComponent> bodyLines = paragraphLines(prompt.body(), wrapWidth);
 		stackLines = paragraphLines(prompt.stack(), wrapWidth);
 		hintLines = paragraphLines(prompt.fieldHint(), wrapWidth);
 		int stackHeight = 0;
 		if (prompt.field() != null) {
-			// The countdown and the fingerprint feedback each draw one line in the hint slot, so the slot never shrinks below it.
-			int hintHeight = Math.max(hintLines.size(), prompt.enabledAfterSeconds() > 0 || fingerprintField() ? 1 : 0)
-					* LINE_HEIGHT;
+			// The fingerprint feedback draws one line in the hint slot, so the slot never shrinks below it.
+			int hintHeight = Math.max(hintLines.size(), fingerprintField() ? 1 : 0) * LINE_HEIGHT;
 			stackHeight = stackLines.size() * LINE_HEIGHT + ActionAreaLayout.SEAM + ActionAreaLayout.BUTTON_HEIGHT
 					+ ActionAreaLayout.SEAM + hintHeight;
 		}
@@ -117,45 +120,38 @@ public class MessageScreen extends VersionedScreen {
 		for (int index = 0; index < builtRows.size(); index++) {
 			actionRows[index] = actionRow(builtRows.get(index).kind(), definitions(builtRows.get(index)));
 		}
-		DialogLayout layout = layoutDialogWithActions(
-				28, headerLines * LINE_HEIGHT, bodyLines.size() * LINE_HEIGHT, stackHeight, actionRows);
-		this.titleTop = layout.titleTop();
-		addActionArea(ActionAreaLayout.FOOTER_RAIL, this.height - 28, actionRows);
-		if (countdown != null && countdown.running()) {
-			for (ActionDefinition definition : gated) {
-				if (definition.widget() != null) definition.widget().active = false;
-			}
+		Dialog dialog = layoutDialog(
+				headerLines * LINE_HEIGHT, bodyLines.size() * LINE_HEIGHT, stackHeight, actionRows);
+		this.titleTop = dialog.titleTop();
+		if (prompt.fullWidth()) {
+			addScrollBody(Math.max(1, this.width - 30), dialog.bodyTop(), dialog.bodyBottom(), bodyLines, true);
+		} else {
+			addDialogBody(dialog, bodyLines);
 		}
+		addActionAreaAt(dialog.actionsTop(), actionRows);
+		if (countdown != null && countdown.running()) showCountdown();
 		if (prompt.field() != null) {
-			addCenteredScrollBody(BODY, layout.column().bodyTop(), layout.column().bodyBottom(), bodyLines);
-			stackTop = layout.column().stackTop();
+			stackTop = dialog.stackTop();
 			fieldY = stackTop + stackLines.size() * LINE_HEIGHT + ActionAreaLayout.SEAM;
-			Component pasteLabel = VersionedText.text("automodpack.validation.fingerprint.paste");
-			int pasteWidth = fingerprintField() ? this.font.width(pasteLabel) + 16 : 0;
-			int fieldRail = Math.max(1, panelWidth(BODY) - (pasteWidth > 0 ? pasteWidth + ActionAreaLayout.SEAM : 0));
+			int fieldRail = inputRowWidth();
 			field = fieldWidget(
-					panelLeft(BODY), fieldY, fieldRail, VersionedText.literal(resolve(prompt.field().label())),
+					(this.width - fieldRail) / 2, fieldY, fieldRail,
+					VersionedText.literal(resolve(prompt.field().label())),
 					VersionedText.literal(resolve(prompt.field().helpHint())),
 					fingerprintField() ? FINGERPRINT_FIELD_MAX_LENGTH : FIELD_MAX_LENGTH);
-			if (pasteWidth > 0) {
-				addRenderableWidget(
-						buttonWidget(
-								panelLeft(BODY) + panelWidth(BODY) - pasteWidth, fieldY, pasteWidth,
-								ActionAreaLayout.BUTTON_HEIGHT, pasteLabel, button -> pasteFingerprint()));
-			}
 			// The responder keeps fieldValue live typed text, so a resize (init runs again) restores it instead of "".
 			field.setResponder(value -> {
+				String fingerprint = fingerprintField() ? NetUtils.extractFingerprint(value) : null;
+				if (fingerprint != null && !fingerprint.equals(value)) {
+					// A pasted chat line or invite address keeps only its fingerprint; setValue re-enters with it.
+					field.setValue(fingerprint);
+					return;
+				}
 				fieldValue = value;
 				fingerprintFeedback = fingerprintFeedback(value);
 			});
 			field.setValue(fieldValue);
 			setInitialFocus(field);
-		} else if (prompt.fullWidth()) {
-			addScrollBody(
-					Math.max(1, this.width - 30), layout.column().bodyTop(), layout.column().bodyBottom(), bodyLines,
-					true);
-		} else {
-			addCenteredScrollBody(BODY, layout.column().bodyTop(), layout.column().bodyBottom(), bodyLines);
 		}
 	}
 
@@ -169,7 +165,7 @@ public class MessageScreen extends VersionedScreen {
 			};
 			if (button.role() == ActionAreaLayout.Role.PRIMARY) {
 				primaryDefinition = definition;
-				if (prompt.enabledAfterSeconds() > 0) gated.add(definition);
+				if (prompt.enabledAfterSeconds() > 0) gated.add(new Gate(definition, button.label()));
 			}
 			definitions.add(definition);
 		}
@@ -228,11 +224,24 @@ public class MessageScreen extends VersionedScreen {
 		super.tick();
 		if (countdown == null || !countdown.running()) return;
 		countdown.tick();
-		if (countdown.running()) return;
-		for (ActionDefinition definition : gated) {
-			if (definition.widget() != null) definition.widget().active = true;
+		if (countdown.running()) {
+			showCountdown();
+			return;
+		}
+		for (Gate gate : gated) {
+			if (gate.definition().widget() == null) continue;
+			gate.definition().widget().active = true;
+			gate.definition().widget().setMessage(gate.label());
 		}
 		gated.clear();
+	}
+
+	private void showCountdown() {
+		for (Gate gate : gated) {
+			if (gate.definition().widget() == null) continue;
+			gate.definition().widget().active = false;
+			gate.definition().widget().setMessage(countdownLabel(gate.label(), countdown.secondsRemaining()));
+		}
 	}
 
 	@Override
@@ -247,11 +256,7 @@ public class MessageScreen extends VersionedScreen {
 		if (prompt.field() == null) return;
 		drawCenteredLines(matrices, stackLines, stackTop);
 		int hintY = fieldY + ActionAreaLayout.BUTTON_HEIGHT + ActionAreaLayout.SEAM;
-		if (countdown != null && countdown.running()) {
-			drawCountdown(
-					matrices, VersionedText.text("automodpack.validation.skip.countdown", countdown.secondsRemaining()),
-					hintY);
-		} else if (fingerprintFeedback != null) {
+		if (fingerprintFeedback != null) {
 			drawCenteredTextWithShadow(
 					matrices, this.font, fingerprintFeedback, this.width / 2, hintY, TextColors.WHITE);
 		} else {
@@ -306,23 +311,17 @@ public class MessageScreen extends VersionedScreen {
 		return false;
 	}
 
-	private boolean fingerprintField() {
-		return prompt.field() != null && prompt.field().match() == Prompt.Match.FINGERPRINT;
+	/**
+	 * Every dialog input row (box plus ? button) is wide enough to show a whole 64-character SHA-256 fingerprint, so a
+	 * pasted one is readable end to end and every prompt's box has the same size.
+	 */
+	private int inputRowWidth() {
+		int fingerprint = this.font.width("0".repeat(64)) + 2 * FIELD_TEXT_INSET;
+		return Math.max(1, Math.min(this.width - 20, fingerprint + ActionAreaLayout.SEAM + HELP_BUTTON_SIZE));
 	}
 
-	/** Pulls the one fingerprint out of whatever the player copied; text without one lands as-is so they can see what was pasted. */
-	private void pasteFingerprint() {
-		if (field == null) return;
-		String clipboard = Minecraft.getInstance().keyboardHandler.getClipboard();
-		String fingerprint = NetUtils.extractFingerprint(clipboard);
-		String value;
-		if (fingerprint != null) {
-			value = fingerprint;
-		} else {
-			value = clipboard == null ? "" : clipboard.strip();
-		}
-		field.setValue(value);
-		setInitialFocus(field);
+	private boolean fingerprintField() {
+		return prompt.field() != null && prompt.field().match() == Prompt.Match.FINGERPRINT;
 	}
 
 	/**
@@ -334,7 +333,7 @@ public class MessageScreen extends VersionedScreen {
 		boolean matches = NetUtils.matchesFingerprint(value, resolve(prompt.field().expected()));
 		String text = VersionedText.str(
 				matches ? "automodpack.validation.fingerprint.matches" : "automodpack.validation.fingerprint.mismatch");
-		return VersionedText.literal(truncateToWidth(this.font, text, panelWidth(BODY)))
+		return VersionedText.literal(truncateToWidth(this.font, text, dialogWidth()))
 				.withStyle(matches ? ChatFormatting.GREEN : ChatFormatting.RED);
 	}
 
