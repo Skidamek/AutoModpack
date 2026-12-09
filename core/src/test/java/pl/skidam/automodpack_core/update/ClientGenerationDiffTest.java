@@ -282,8 +282,9 @@ class ClientGenerationDiffTest {
 			ClientGenerationDiff.Result observed = ClientGenerationVerdict
 					.read(fixture.storage(), fixture.target(), new ClientConfigJsons.ClientConfigFieldsV3());
 			assertEquals(
-					ClientGenerationDiff.ModCensus.EMPTY, observed.mods(), "the login verdict builds no mod census");
-			assertEquals(0, FileCache.computedHashCount(), "the login verdict inspects no mod jar");
+					ClientGenerationDiff.ModCensus.EMPTY, observed.mods(),
+					"the quick sync verdict builds no mod census");
+			assertEquals(0, FileCache.computedHashCount(), "the quick sync verdict inspects no mod jar");
 		}
 	}
 

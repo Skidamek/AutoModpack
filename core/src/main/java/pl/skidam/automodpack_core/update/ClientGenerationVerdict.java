@@ -7,7 +7,7 @@ import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.update.ClientGenerationDiff.Result;
 
-/** The login verdict over the committed client generation: it builds no object census and inspects no mod jar. */
+/** The quick sync verdict over the committed client generation: it builds no object census and inspects no mod jar. */
 public final class ClientGenerationVerdict {
 	private ClientGenerationVerdict() {}
 

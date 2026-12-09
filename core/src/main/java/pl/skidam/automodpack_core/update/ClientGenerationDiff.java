@@ -60,7 +60,7 @@ import pl.skidam.automodpack_core.utils.HashUtils;
  * One observation of the committed client generation against a target manifest: the projection and game-directory
  * path inventory, the object census, the mod census, drift, and the pending journal's staged state. {@link #reconcile}
  * is the one editable-state mutation, and {@link #afterAcquisition} fills the target-jar half once acquisition made its
- * bytes available. {@link ClientGenerationVerdict} gives the cheap login answer, {@link ClientGenerationInventory} the
+ * bytes available. {@link ClientGenerationVerdict} gives the quick sync verdict, {@link ClientGenerationInventory} the
  * full planning observation.
  */
 public final class ClientGenerationDiff {
@@ -255,7 +255,7 @@ public final class ClientGenerationDiff {
 				: Map.of();
 		boolean[] snapshotted = {false};
 		int repairs = 0;
-		// The cheap login verdict observes no overlay and captures nothing; every plan captures before it reads rows.
+		// The quick sync verdict observes no overlay and captures nothing; every plan captures before it reads rows.
 		boolean capture = observed.installedOverlay() != null;
 		if (capture) OverlayCapture.settleLegacyBases(storage);
 		SessionWrites session = capture ? storage.sessionWrites() : SessionWrites.NONE;
@@ -833,7 +833,7 @@ public final class ClientGenerationDiff {
 		return false;
 	}
 
-	/** The one observation entry point: a cheap login verdict, the full planning inventory, the removal inventory, or the object report. */
+	/** The one observation entry point: the quick sync verdict, the full planning inventory, the removal inventory, or the object report. */
 	enum Mode {
 		VERDICT, PLAN, REMOVAL, OBJECTS
 	}
