@@ -8,8 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.LinkedHashMap;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -176,7 +175,7 @@ class StateFilesTest {
 		assertEquals(Set.of("lowspec"), storage.selections().get("abc1234").orElseThrow().disabled());
 		assertEquals(new TreeSet<>(Set.of("abc1234", "def5678")), state.relayedPacks);
 		assertEquals("def5678", storage.pendingInstallId());
-		assertEquals(List.of("config/a.txt", "config/b.txt"), storage.readOverlayState("abc1234").deletedPaths);
+		assertEquals(List.of("config/a.txt", "config/b.txt"), List.copyOf(OverlayRows.removals(storage, "abc1234")));
 		assertEquals(4, state.compactionReceipts.get("abc1234").boundarySeq);
 		for (Path legacy : List.of(
 				game.resolve(StoragePaths.LEGACY_CLIENT_ACTIVE_STATE_FILE),
@@ -355,7 +354,7 @@ class StateFilesTest {
 						+ "\",\"size\":7}]}",
 				StandardCharsets.UTF_8);
 		ClientStorage storage = TestDataRoot.open(game, temporaryDirectory.resolve("data"));
-		assertTrue(storage.readOverlayFiles("abc1234").isEmpty());
+		assertTrue(storage.readOverlayRows("abc1234").isEmpty());
 		assertFalse(Files.exists(record));
 	}
 
@@ -375,13 +374,13 @@ class StateFilesTest {
 	// ---- overlay snapshots ----
 
 	@Test
-	void identicalOverlayTombstonesDoNotReplaceStateFile() throws Exception {
+	void identicalOverlayRowsDoNotReplaceStateFile() throws Exception {
 		ClientStorage storage = storage();
-		storage.writeOverlayState("abcdefg", Set.of("config/deleted.txt"));
+		OverlayRows.removeLegacy(storage, "abcdefg", "config/deleted.txt");
 		Path stateFile = storage.stateFile();
 		BasicFileAttributes before = Files.readAttributes(stateFile, BasicFileAttributes.class);
 		byte[] contents = Files.readAllBytes(stateFile);
-		storage.writeOverlayState("abcdefg", Set.of("config/deleted.txt"));
+		OverlayRows.removeLegacy(storage, "abcdefg", "config/deleted.txt");
 		BasicFileAttributes after = Files.readAttributes(stateFile, BasicFileAttributes.class);
 		if (before.fileKey() != null && after.fileKey() != null) assertEquals(before.fileKey(), after.fileKey());
 		assertArrayEquals(contents, Files.readAllBytes(stateFile));
@@ -391,14 +390,14 @@ class StateFilesTest {
 	void snapshotReadsCASRefsWithoutTouchingTheFileCache() throws Exception {
 		ClientStorage storage = storage();
 		String hash = ClientStoreFixtures.store(storage, "overlay");
-		storage.writeOverlayFile(
-				"abcdefg", "config/example.txt", hash, "overlay".getBytes(StandardCharsets.UTF_8).length);
-		storage.writeOverlayState("abcdefg", Set.of("config/deleted.txt"));
+		OverlayRows.putLegacy(
+				storage, "abcdefg", "config/example.txt", hash, "overlay".getBytes(StandardCharsets.UTF_8).length);
+		OverlayRows.removeLegacy(storage, "abcdefg", "config/deleted.txt");
 		ClientOverlaySnapshot first = storage.overlaySnapshot("abcdefg");
 		ClientOverlaySnapshot second = storage.overlaySnapshot("abcdefg");
 		assertEquals(first, second);
 		assertEquals(first.digest(), storage.overlayDigest("abcdefg"));
-		assertEquals(hash, first.files().get("config/example.txt").sha1());
+		assertEquals(hash, first.row("config/example.txt", "", -1).state().sha1());
 		assertFalse(Files.exists(storage.fileCacheFile()));
 	}
 
@@ -406,27 +405,32 @@ class StateFilesTest {
 	void digestIsOrderIndependent() throws Exception {
 		ClientStorage storage = storage();
 		String hash = ClientStoreFixtures.store(storage, "physical");
-		storage.writeOverlayFile(
-				"abcdefg", "config/physical.txt", hash, "physical".getBytes(StandardCharsets.UTF_8).length);
-		storage.writeOverlayState("abcdefg", Set.of("config/other.txt"));
+		OverlayRows.putLegacy(
+				storage, "abcdefg", "config/physical.txt", hash, "physical".getBytes(StandardCharsets.UTF_8).length);
+		OverlayRows.remove(storage, "abcdefg", "config/other.txt", hash, 8);
 		ClientOverlaySnapshot snapshot = storage.overlaySnapshot("abcdefg");
-		LinkedHashMap<String, UpdatePlan.FileState> unsorted = new LinkedHashMap<>();
-		snapshot.files()
-				.entrySet()
-				.stream()
-				.sorted(Map.Entry.comparingByKey(Comparator.reverseOrder()))
-				.forEach(entry -> unsorted.put(entry.getKey(), entry.getValue()));
-		assertEquals(snapshot.digest(), ClientOverlaySnapshot.of(unsorted).digest());
+		List<ClientOverlaySnapshot.Row> reversed = new ArrayList<>(snapshot.list());
+		Collections.reverse(reversed);
+		assertEquals(snapshot.digest(), ClientOverlaySnapshot.of(reversed).digest());
 	}
 
 	@Test
-	void aTombstoneWinsOverARef() throws Exception {
+	void aRowAnswersOnlyTheVersionItWasMadeAgainstAndALegacyRowAnswersAny() throws Exception {
 		ClientStorage storage = storage();
-		String hash = ClientStoreFixtures.store(storage, "still here");
-		storage.writeOverlayFile(
-				"abcdefg", "config/tombstoned.txt", hash, "still here".getBytes(StandardCharsets.UTF_8).length);
-		storage.writeOverlayState("abcdefg", Set.of("config/tombstoned.txt"));
-		assertFalse(storage.overlaySnapshot("abcdefg").files().get("config/tombstoned.txt").regularFile());
+		String edit = ClientStoreFixtures.store(storage, "edit");
+		String base = "a".repeat(40);
+		String other = "b".repeat(40);
+		OverlayRows.put(storage, "abcdefg", "config/exact.txt", base, 4, edit, 4);
+		ClientOverlaySnapshot exact = storage.overlaySnapshot("abcdefg");
+		assertEquals(edit, exact.intent("config/exact.txt", base, 4).sha1());
+		assertNull(exact.intent("config/exact.txt", other, 4), "a changed server version is not answered");
+		assertNull(exact.intent("config/exact.txt", base, 5), "the size is part of the version");
+		assertEquals(edit, exact.intent("CONFIG/Exact.txt", base, 4).sha1(), "paths match case-folded");
+
+		OverlayRows.removeLegacy(storage, "abcdefg", "config/exact.txt");
+		ClientOverlaySnapshot both = storage.overlaySnapshot("abcdefg");
+		assertEquals(edit, both.intent("config/exact.txt", base, 4).sha1(), "the exact row wins over a legacy one");
+		assertFalse(both.intent("config/exact.txt", other, 4).regularFile(), "a legacy row answers any version");
 	}
 
 	// ---- relay consent ----

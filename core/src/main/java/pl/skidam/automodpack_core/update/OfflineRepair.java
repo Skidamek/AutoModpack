@@ -270,9 +270,8 @@ public final class OfflineRepair {
 							Root.GAME_DIR, candidate.logicalPath(), before(candidate),
 							content(candidate.defaultHash(), candidate.defaultSize()), Boolean.TRUE,
 							UpdatePlan.PreservationProof.PLAYER_CONSENT, null, null));
+			// The overlay row of this version goes with the next reconcile, which sees the pack version live again.
 			resets++;
-			UpdatePlan.FileEdit overlayRemoval = overlayRemoval(current, candidate.logicalPath());
-			if (overlayRemoval != null) rows.add(overlayRemoval);
 		}
 		long archived = 0;
 		TreeSet<String> unowned = new TreeSet<>(unownedModPaths);
@@ -334,15 +333,6 @@ public final class OfflineRepair {
 		return repaired;
 	}
 
-	private UpdatePlan.FileEdit overlayRemoval(Analysis current, String logicalPath) throws IOException {
-		ClientStorageJsons.ClientFileRefFields ref = storage.readOverlayFiles(current.prepared().modpackId())
-				.get(logicalPath);
-		if (ref == null) return null;
-		return new UpdatePlan.FileEdit(
-				Root.OVERLAY, logicalPath, new UpdatePlan.Content(ref.sha1, ref.size), null, Boolean.TRUE, null, null,
-				null);
-	}
-
 	private static Root rootOf(Place place) {
 		return place == Place.PROJECTION ? Root.PROJECTION : Root.GAME_DIR;
 	}
@@ -396,9 +386,7 @@ public final class OfflineRepair {
 		String modpackId = request.activeTarget().manifest().modpackId();
 		String contentToken = request.activeTarget().packTarget().contentToken();
 
-		// The state reader validates editable overlay identity and canonical paths.
-		ClientStorageJsons.ClientOverlayFields overlayState = storage.readOverlayState(modpackId);
-		Map<String, ClientStorageJsons.ClientFileRefFields> overlays = storage.readOverlayFiles(modpackId);
+		ClientOverlaySnapshot overlay = storage.overlaySnapshot(modpackId);
 		Path projectionRoot = storage.activeDirectory();
 		for (var item : request.activeTarget().flatTarget().list.stream()
 				.sorted(Comparator.comparing(value -> LogicalPath.normalize(value.file)))
@@ -426,14 +414,14 @@ public final class OfflineRepair {
 									logicalPath, content.sha1(), content.size(), live == null ? null : live.hash(),
 									live == null ? -1 : live.size(), live == null));
 				}
-				ClientStorageJsons.ClientFileRefFields overlay = overlays.get(logicalPath);
-				if (overlay != null) {
+				UpdatePlan.FileState kept = overlay.intent(logicalPath, item.sha1, item.size);
+				if (kept != null && kept.regularFile()) {
 					addExpected(
 							expected,
 							new Expected(
 									Place.CAS, logicalPath, storage.objectsDirectory(),
-									storage.objectFile(overlay.sha1).normalize(),
-									new ContentRef(overlay.sha1, overlay.size)));
+									storage.objectFile(kept.sha1()).normalize(),
+									new ContentRef(kept.sha1(), kept.size())));
 				}
 			} else
 				if (!ModpackPathPolicy.isActiveCanonicalMod(logicalPath)
@@ -469,7 +457,8 @@ public final class OfflineRepair {
 		// Editable mod files keep a live copy in the game directory; until the player removes one, that copy belongs to the pack, not to the unowned-mod archive.
 		for (var item : request.activeTarget().flatTarget().list) {
 			String editablePath = LogicalPath.normalize(item.file);
-			if (item.editable && !overlayState.deletedPaths.contains(editablePath)
+			UpdatePlan.FileState kept = item.editable ? overlay.intent(editablePath, item.sha1, item.size) : null;
+			if (item.editable && (kept == null || kept.regularFile())
 					&& ModpackPathPolicy.isActiveCanonicalMod(editablePath)) {
 				ownedLiveMods.add(editablePath);
 			}

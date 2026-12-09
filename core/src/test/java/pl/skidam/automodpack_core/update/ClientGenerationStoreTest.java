@@ -572,15 +572,15 @@ class ClientGenerationStoreTest {
 		storage.selections().put(FIRST_PACK, SelectionIntent.ofEnabled(Set.of("main")));
 		storage.writeActiveState(new ActivePointer(second, null));
 		String overlayHash = store(storage, "edit");
-		storage.writeOverlayFile(
-				FIRST_PACK, "config/options.txt", overlayHash, "edit".getBytes(StandardCharsets.UTF_8).length);
+		OverlayRows.putLegacy(
+				storage, FIRST_PACK, "config/options.txt", overlayHash, "edit".getBytes(StandardCharsets.UTF_8).length);
 		Files.createDirectories(storage.connectionFile(FIRST_PACK).getParent());
 		Files.writeString(
 				storage.connectionFile(FIRST_PACK).getParent().resolve("connection.json"), "{}",
 				StandardCharsets.UTF_8);
 		lifecycle.forgetModpack(FIRST_PACK);
 		assertEquals(List.of(SECOND_PACK), generations.installedPackIds());
-		assertTrue(storage.readOverlayFiles(FIRST_PACK).isEmpty());
+		assertTrue(storage.readOverlayRows(FIRST_PACK).isEmpty());
 		assertFalse(Files.exists(storage.connectionFile(FIRST_PACK).getParent()));
 		assertTrue(storage.selections().get(FIRST_PACK).isEmpty());
 		assertFalse(Files.exists(storage.objectFile(firstHash)));
@@ -753,8 +753,8 @@ class ClientGenerationStoreTest {
 		TestPacks.stageGeneration(storage, third);
 		storage.writeActiveState(new ActivePointer(first, null));
 		String overlayHash = store(storage, "overlay-object");
-		storage.writeOverlayFile(
-				FIRST_PACK, "config/options.txt", overlayHash,
+		OverlayRows.putLegacy(
+				storage, FIRST_PACK, "config/options.txt", overlayHash,
 				"overlay-object".getBytes(StandardCharsets.UTF_8).length);
 		PackLifecycle lifecycle = new PackLifecycle(storage);
 		PackMirror mirror = new PackMirror(storage);
@@ -779,7 +779,7 @@ class ClientGenerationStoreTest {
 				result.collection().deletedObjectBytes());
 		assertArrayEquals(mirrorBefore, Files.readAllBytes(storage.historyJournalFile(FIRST_PACK)));
 		assertEquals(first.contentToken(), storage.readActiveState().contentToken);
-		assertEquals(overlayHash, storage.readOverlayFiles(FIRST_PACK).get("config/options.txt").sha1);
+		assertEquals(overlayHash, OverlayRows.edits(storage, FIRST_PACK).get("config/options.txt").sha1());
 		assertTrue(generations.rollbackKept(FIRST_PACK, entries.get(0)));
 		assertFalse(generations.rollbackKept(FIRST_PACK, entries.get(1)));
 		assertTrue(generations.rollbackKept(FIRST_PACK, entries.get(2)));

@@ -9,7 +9,9 @@ import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -18,8 +20,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.TreeMap;
-import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -30,10 +30,12 @@ import org.apache.logging.log4j.Logger;
 
 import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.config.TomlConfigs;
+import pl.skidam.automodpack_core.env.Environment;
 import pl.skidam.automodpack_core.fs.FileCache;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
 import pl.skidam.automodpack_core.fs.ForceProfile;
+import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.fs.ValidatedSources;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.fs.WindowsLockProbe;
@@ -41,6 +43,7 @@ import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.launchers.LauncherVersionSwapper;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
+import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.OperationType;
@@ -545,6 +548,7 @@ public final class UpdateCommit {
 			WorkStatus.phase(WorkStatus.Phase.APPLYING);
 			owed = applyOperations(transaction, current);
 			current.set(null);
+			if (Environment.gameStarted()) recordSessionWrites(transaction, resolved, owed);
 		}
 		if (!published) {
 			probe.reached(Step.LIVE_APPLIED);
@@ -553,7 +557,6 @@ public final class UpdateCommit {
 				return owed;
 			}
 		}
-		applyOverlayTombstones(transaction, resolved);
 		if (transaction.purpose == UpdateTransaction.Purpose.REPAIR) {
 			if (!published) {
 				track.advance(UpdateTransaction.Phase.LIVE_APPLIED);
@@ -583,6 +586,54 @@ public final class UpdateCommit {
 		finalizeModpackState(transaction, preserveNewerSelection, resolved);
 		probe.reached(Step.FINALIZED);
 		return List.of();
+	}
+
+	/**
+	 * Remembers the editable game-directory files this in-game commit wrote: the running game still holds what it loaded
+	 * at launch and may write it back over them before it exits. The base is the editable version the active generation
+	 * shipped there, the one the game launched with unless an earlier commit this session moved it.
+	 */
+	private void recordSessionWrites(UpdateTransaction transaction, SelectedModpackTarget resolved, List<Lock> owed)
+			throws IOException {
+		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> launched = new HashMap<>();
+		String launchedPack = "";
+		ModpackJsons.ModpackContentFields active = new ClientGenerationStore(storage).readActiveTarget()
+				.map(SelectedModpackTarget::flatTarget)
+				.orElse(null);
+		if (active != null && active.list != null) {
+			launchedPack = active.modpackId;
+			for (var item : active.list) {
+				if (item != null && item.editable && item.file != null && item.sha1 != null) {
+					launched.put(PathFold.key(LogicalPath.normalize(item.file)), item);
+				}
+			}
+		}
+		Set<String> target = new HashSet<>();
+		ModpackJsons.ModpackContentFields flat = resolved == null ? null : resolved.flatTarget();
+		if (flat != null && flat.list != null) {
+			for (var item : flat.list) {
+				if (item != null && item.editable && item.file != null) {
+					target.add(PathFold.key(LogicalPath.normalize(item.file)));
+				}
+			}
+		}
+		Set<FileEdit> held = Collections.newSetFromMap(new IdentityHashMap<>());
+		for (Lock lock : owed) {
+			if (lock.operation() != null) held.add(lock.operation());
+		}
+		List<SessionWrites.Entry> writes = new ArrayList<>();
+		for (FileEdit operation : transaction.plan().operations()) {
+			if (operation.root() != Root.GAME_DIR || held.contains(operation)) continue;
+			String path = UpdateTransactionValidator.normalizeOperationPath(operation.relativePath());
+			var base = launched.get(PathFold.key(path));
+			if (base == null && !target.contains(PathFold.key(path))) continue;
+			UpdatePlan.FileState written = operation.operation() == OperationType.DELETE ? ClientOverlaySnapshot.REMOVED
+					: new UpdatePlan.FileState(operation.expectedHash(), operation.expectedSize(), true);
+			writes.add(
+					base == null ? new SessionWrites.Entry(path, "", "", -1, written)
+							: new SessionWrites.Entry(path, launchedPack, base.sha1, base.size, written));
+		}
+		if (!writes.isEmpty()) storage.recordSessionWrites(writes);
 	}
 
 	/** Keeps exactly the owed rows as work in the durable plan, so a replay resumes what a held path left behind. */
@@ -654,24 +705,20 @@ public final class UpdateCommit {
 	private void capturePinnedBytes(UpdateTransaction transaction) throws IOException {
 		Map<FileEdit, InFlight> states = new IdentityHashMap<>();
 		for (FileEdit operation : transaction.plan().operations()) {
-			Path live = operation.root() == Root.OVERLAY ? overlayPath(operation, transaction)
-					: resolve(operation, transaction);
-			InFlight state = operation.root() == Root.OVERLAY ? overlayInFlight(operation, transaction)
-					: inFlight(live, operation);
+			if (operation.root() == Root.OVERLAY) {
+				states.put(operation, InFlight.DESTINATION);
+				continue;
+			}
+			Path live = resolve(operation, transaction);
+			InFlight state = inFlight(live, operation);
 			if (state == InFlight.DRIFT) {
 				throw new UpdateReplanRequiredException(
 						live,
-						(operation.root() == Root.OVERLAY ? "Client overlay" : "Game-directory")
-								+ (operation.expectedExistingHash() == null ? " target appeared after planning: "
-										: " target changed after planning: ")
-								+ live);
+						(operation.expectedExistingHash() == null ? "Game-directory target appeared after planning: "
+								: "Game-directory target changed after planning: ") + live);
 			}
 			states.put(operation, state);
-			if (state == InFlight.DESTINATION || operation.expectedExistingHash() == null
-					|| operation.root() == Root.OVERLAY) {
-				continue;
-			}
-			// An overlay ref already names a CAS object; there is no second copy to pin.
+			if (state == InFlight.DESTINATION || operation.expectedExistingHash() == null) continue;
 			Path object = storage.objectFile(operation.expectedExistingHash().toLowerCase(Locale.ROOT));
 			long size = Files.size(live);
 			if (!FileIntegrity.matchesNamed(object, size, operation.expectedExistingHash(), fileCache)) {
@@ -711,10 +758,6 @@ public final class UpdateCommit {
 		List<Lock> locks = new ArrayList<>();
 		Set<Path> touchedDirectories = new LinkedHashSet<>();
 		Map<Path, String> installedCache = new LinkedHashMap<>();
-		// One state.json mutation for the whole overlay batch: ref rows are tiny, and a per-file write paid one fsync each.
-		Map<String, Map<String, ClientStorageJsons.ClientFileRefFields>> overlayWrites = new TreeMap<>();
-		Map<String, Set<String>> overlayRemoves = new TreeMap<>();
-		List<FileEdit> overlayOperations = new ArrayList<>();
 		List<FileEdit> operations = transaction.plan().operations();
 		try {
 			int index = 0;
@@ -752,15 +795,8 @@ public final class UpdateCommit {
 				FileEdit operation = operations.get(index);
 				WorkStatus.progress(index + 1, operations.size());
 				current.set(operation);
-				if (operation.root() == Root.OVERLAY) {
-					try {
-						collectOverlayOperation(
-								operation, transaction, overlayWrites, overlayRemoves, overlayOperations);
-					} catch (IOException e) {
-						throw StorageConditions.classified(e, 0);
-					}
-					continue;
-				}
+				// Overlay rows are the player's and no plan writes them; a journal from an older version still names some.
+				if (operation.root() == Root.OVERLAY) continue;
 				Path target = resolve(operation, transaction);
 				try {
 					InFlight prior = preChecked == null ? null : preChecked.get(operation);
@@ -792,7 +828,6 @@ public final class UpdateCommit {
 					locks.add(new Lock(operation, target, e));
 				}
 			}
-			applyOverlayBatch(transaction, overlayWrites, overlayRemoves, overlayOperations, locks, current);
 		} finally {
 			flushFileCache(installedCache);
 			for (Path directory : touchedDirectories) {
@@ -800,63 +835,6 @@ public final class UpdateCommit {
 			}
 		}
 		return locks;
-	}
-
-	/** Records one overlay row's whole intended change; the batch write happens once after every live operation landed. */
-	private void collectOverlayOperation(
-			FileEdit operation,
-			UpdateTransaction transaction,
-			Map<String, Map<String, ClientStorageJsons.ClientFileRefFields>> writes,
-			Map<String, Set<String>> removes,
-			List<FileEdit> collected) throws IOException {
-		String pack = overlayPackId(operation, transaction);
-		String path = UpdateTransactionValidator.normalizeOperationPath(operation.relativePath());
-		Path virtual = overlayPath(operation, transaction);
-		if (overlayInFlight(operation, transaction) == InFlight.DESTINATION) return;
-		probe.beforeWrite(virtual);
-		if (operation.operation() == OperationType.DELETE) {
-			removes.computeIfAbsent(pack, ignored -> new TreeSet<>()).add(path);
-		} else {
-			Path object = storage.objectFile(operation.expectedHash());
-			if (!FileIntegrity.matchesNamed(object, operation.expectedSize(), operation.expectedHash(), fileCache)) {
-				throw new IOException("Required CAS object is missing or corrupt: " + operation.expectedHash());
-			}
-			ClientStorageJsons.ClientFileRefFields ref = new ClientStorageJsons.ClientFileRefFields();
-			ref.sha1 = operation.expectedHash();
-			ref.size = operation.expectedSize();
-			writes.computeIfAbsent(pack, ignored -> new TreeMap<>()).put(path, ref);
-		}
-		collected.add(operation);
-	}
-
-	/** Applies the overlay refs of the whole plan in one state write per pack; a held state file leaves every row owed. */
-	private void applyOverlayBatch(
-			UpdateTransaction transaction,
-			Map<String, Map<String, ClientStorageJsons.ClientFileRefFields>> writes,
-			Map<String, Set<String>> removes,
-			List<FileEdit> operations,
-			List<Lock> locks,
-			AtomicReference<FileEdit> current) throws IOException {
-		if (operations.isEmpty()) return;
-		current.set(operations.get(0));
-		try {
-			Set<String> packs = new TreeSet<>(writes.keySet());
-			packs.addAll(removes.keySet());
-			for (String pack : packs) {
-				storage.applyOverlayChanges(
-						pack, writes.getOrDefault(pack, Map.of()), removes.getOrDefault(pack, Set.of()));
-			}
-		} catch (IOException e) {
-			IOException classified = StorageConditions.classified(e, 0);
-			if (!StorageConditions.isLockFailure(classified, 0)) throw classified;
-			for (FileEdit operation : operations) {
-				locks.add(new Lock(operation, overlayPath(operation, transaction), classified));
-			}
-			return;
-		}
-		for (FileEdit operation : operations) {
-			if (operation.operation() == OperationType.DELETE) probe.afterRemoval(overlayPath(operation, transaction));
-		}
 	}
 
 	/** Repair relinks only the projection paths the findings named, instead of converging onto a whole generation. */
@@ -1124,65 +1102,9 @@ public final class UpdateCommit {
 		return rows;
 	}
 
-	private void applyOverlayTombstones(UpdateTransaction transaction, SelectedModpackTarget resolved)
-			throws IOException {
-		if (transaction.purpose == UpdateTransaction.Purpose.TIMELINE_RESTORE) {
-			InstanceTree target = ClientStateJournal.open(storage)
-					.tree(HashUtils.normalizeSha1(transaction.restoreTreeSha1));
-			Map<String, Set<String>> wanted = new TreeMap<>();
-			for (InstanceTree.Tombstone tombstone : target.identity().tombstones()) {
-				wanted.put(tombstone.modpackId(), new TreeSet<>(tombstone.deletedPaths()));
-			}
-			Set<String> packs = new TreeSet<>(new ClientGenerationStore(storage).installedPackIds());
-			packs.addAll(wanted.keySet());
-			for (String packId : packs) storage.writeOverlayState(packId, wanted.getOrDefault(packId, Set.of()));
-			return;
-		}
-		if (transaction.purpose == UpdateTransaction.Purpose.REPAIR) {
-			String modpackId = transaction.plan().modpackId();
-			TreeSet<String> cleared = new TreeSet<>();
-			for (FileEdit file : transaction.plan().files()) {
-				if (file.root() != Root.GAME_DIR || file.after() == null
-						|| file.preservation() != UpdatePlan.PreservationProof.PLAYER_CONSENT) {
-					continue;
-				}
-				cleared.add(UpdateTransactionValidator.normalizeOperationPath(file.relativePath()));
-			}
-			if (cleared.isEmpty()) return;
-			TreeSet<String> tombstones = new TreeSet<>(storage.readOverlayState(modpackId).deletedPaths);
-			tombstones.removeAll(cleared);
-			storage.writeOverlayState(modpackId, tombstones);
-			return;
-		}
-		if (transaction.purpose != UpdateTransaction.Purpose.MODPACK_UPDATE) return;
-		String modpackId = transaction.plan().modpackId();
-		ModpackJsons.ModpackContentFields target = resolved.flatTarget();
-		storage.writeOverlayState(
-				modpackId, UpdatePlanner.retainedTombstones(storage.readOverlayState(modpackId).deletedPaths, target));
-	}
-
 	static String overlayPackId(FileEdit operation, UpdateTransaction transaction) {
 		if (operation.root() != Root.OVERLAY) return transaction.plan().modpackId();
 		return !operation.overlayPackId().isEmpty() ? operation.overlayPackId() : transaction.plan().modpackId();
-	}
-
-	private InFlight overlayInFlight(FileEdit operation, UpdateTransaction transaction) throws IOException {
-		var ref = storage.readOverlayFiles(overlayPackId(operation, transaction))
-				.get(UpdateTransactionValidator.normalizeOperationPath(operation.relativePath()));
-		if (operation.operation() == OperationType.DELETE) {
-			return ref == null ? InFlight.DESTINATION : InFlight.BASELINE;
-		}
-		if (ref != null && operation.expectedHash().equalsIgnoreCase(ref.sha1)
-				&& operation.expectedSize() == ref.size) {
-			return InFlight.DESTINATION;
-		}
-		if (operation.expectedExistingHash() == null) return ref == null ? InFlight.BASELINE : InFlight.DRIFT;
-		return ref != null && operation.expectedExistingHash().equalsIgnoreCase(ref.sha1) ? InFlight.BASELINE
-				: InFlight.DRIFT;
-	}
-
-	private Path overlayPath(FileEdit operation, UpdateTransaction transaction) {
-		return storage.rootedPath(Root.OVERLAY, overlayPackId(operation, transaction), operation.relativePath());
 	}
 
 	private Path resolve(FileEdit operation, UpdateTransaction transaction) throws IOException {

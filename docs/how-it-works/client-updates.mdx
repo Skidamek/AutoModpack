@@ -20,7 +20,7 @@ An update, switch, or removal made in-game applies right away, as far as it can,
 
 You can make more than one change in the same session. Each one starts from where the previous one left off, so the next launch always ends up on the latest one, however many came before it. A Minecraft or loader version switch is written to the launcher together with the files of its update, so the launcher never starts versions the installed mods were not made for. A later change keeps a switch that is still pending, so after a pack that names no versions, a removal, or a deactivation you end on the same versions whether or not files were held. Installing 5.0.0-rc.5 by hand while a change is still pending can drop that change, leaving some of its files written; the next sync with the server plans the pack again from there. An update that has started writing never rolls back; it only moves forward. If it fails for another reason, such as a full disk, it stays pending as well: the game loads what is installed, every launch tries again, and the next update from the server builds on it. If the files stay held through two restarts, AutoModpack stops asking and loads what is installed, then tries again on every launch. From the third such launch, a message in game tells you the update is still unfinished.
 
-A file that changes after AutoModpack wrote it, for example a config that a mod rewrites when the game closes, is treated like any other change. An editable file keeps that change as your edit, and a pack-owned file is brought back in sync at the next launch or join, quietly and without an update review. The instance timeline records how many files were put back. A pending file still gets the pack's version, whatever wrote it in the meantime.
+The game keeps running on the configs it loaded at launch, and many mods save their config again when the game closes. If that overwrites an editable file the in-game update just wrote, the next launch puts the update's version back before the game starts. What the game saved is kept as an edit of the version it launched with, so a rollback to that version brings it back. A pack-owned file that changed is brought back in sync at the next launch or join, quietly and without an update review, and the instance timeline records how many files were put back. A pending file still gets the pack's version, whatever wrote it in the meantime.
 
 ## Where files come from
 
@@ -30,23 +30,23 @@ Everything else downloads from the modpack host over its TLS connection.
 
 ## Editable files
 
-`editable` marks pack files players may change, such as `options.txt` and `config/**` by default. Every editable file keeps its copy in the game directory, no matter the type: an editable mod jar materializes in the standard `mods` folder and loads from there. The client records the player's copy in an overlay that shadows the pack version, so ordinary edits survive every update.
+`editable` marks pack files players may change: `options.txt` and everything under `config/` by default. Every editable file has its own copy in the game directory, whatever its type, so an editable mod jar loads from the standard `mods` folder.
 
-Removing an editable file is a statement, not an accident: the file stays away through updates and through edits to other files. When the server replaces that file's content, the removal is spent and the new version comes back.
+The client saves each change, an edit or a deletion, against the exact server version of the file it was made on. Before every update, switch, or removal, it looks at the editable files of the installed pack and records what the player did with each. A file that matches the server version again has nothing saved.
 
-The comparison that matters is between the server's new generation and the generation currently installed. When the server changes an editable file:
+When a pack is installed, each editable file gets the player's saved change if the pack ships the same server version that change was made on, and the server's version otherwise. Edits therefore survive every update that leaves the file alone. When the server changes the file, its new version lands and the edit stays saved. The edit comes back whenever that server version does: a rollback to an older generation, a server that reverts the file, a switch to another pack and back, or a group turned off and on again. A deleted editable file follows the same rule and stays deleted until the server changes it.
 
-1. The instance timeline records the player's copy before AutoModpack writes.
-2. The new server version is applied, exactly once.
-3. Edits made after that go into the overlay again until the server changes the file once more.
+Each pack keeps its own edits, even when two packs ship the same file. When an update drops an editable file, its copy leaves the game directory, but the edit stays saved for the day that version ships again.
 
-An operator who wants a file's edits to never be replaced simply never changes that file on the server. Every editable file follows the same rule; there is no second list.
+Removing or deactivating a pack keeps its edits, so installing it again brings them back. A removed pack's edits are forgotten together with its history, once the instance timeline holds no snapshot of the pack. Resetting a file to the pack version in repair drops its edit.
 
-A file that is *not* editable but no longer matches the pack is treated the same way: the player's bytes are recorded on the instance timeline, then the pack version is written. The instance timeline labels these files *Brought back in sync with the pack*, so silent sync-backs of files that rewrite themselves, like configs with a timestamp header, are visible in the file list with their older bytes one restore away.
+To keep players' edits to a file, don't change that file on the server.
+
+A file that is *not* editable but no longer matches the pack is put back: the player's bytes are recorded on the instance timeline, then the pack version is written. The timeline labels these files *Brought back in sync with the pack*, so files that rewrite themselves, like configs with a timestamp header, show up in the file list with their older bytes one restore away.
 
 ## Deletions are measured
 
-When a file leaves the pack, clients remove their copy only when the generation's [ownership ledger](generations#what-clients-keep) proves the file is AutoModpack's: the path is a managed location, and the local hash and size match a historical entry. Anything the player created or changed survives, and so does everything under `saves/`, `screenshots/`, `logs/`, and `automodpack/`. Before a deletion, the file's bytes are kept in the client's own store.
+When a file leaves the pack, clients remove their copy only when the generation's [ownership ledger](generations#what-clients-keep) proves the file is AutoModpack's: the path is a managed location, and the local hash and size match a historical entry. Anything else the player created or changed stays, and so does everything under `saves/`, `screenshots/`, `logs/`, and `automodpack/`. Editable files are the exception: when the pack drops one, the copy goes and the edit stays saved, as described [above](#editable-files). Before a deletion, the file's bytes are kept in the client's own store.
 
 ## AutoModpack's own updates
 

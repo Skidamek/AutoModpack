@@ -216,7 +216,7 @@ final class ApplyPlan {
 		}
 	}
 
-	/** The switch/timeline prebuild: every planned destination's object must already be in CAS, its overlay, or a verified live source. */
+	/** The switch/timeline prebuild: every planned destination's object must already be in CAS or a verified live source. */
 	void preparePlanObjects(UpdatePlan plan, ModpackJsons.ModpackContentFields targetManifest) throws IOException {
 		FileCache cache = storage.identity().files;
 		PendingUpdateView pending = PendingUpdateView.observe(storage);
@@ -226,9 +226,6 @@ final class ApplyPlan {
 			Path storeFile = storage.objectFile(operation.expectedHash());
 			if (FileIntegrity.matchesNamed(storeFile, operation.expectedSize(), operation.expectedHash(), cache)) {
 				continue;
-			}
-			if (operation.root() == UpdatePlan.Root.OVERLAY) {
-				throw new IOException("Required editable overlay object is unavailable: " + operation.expectedHash());
 			}
 			if (itemsByHash == null) {
 				itemsByHash = targetManifest.list.stream()

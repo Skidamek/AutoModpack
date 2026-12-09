@@ -47,8 +47,9 @@ class ClientObjectStoreTest {
 		ClientStorage storage = storage();
 		String referenced = store(storage, "referenced");
 		String orphan = store(storage, "orphan");
-		storage.writeOverlayFile(
-				FIRST_PACK, "config/options.txt", referenced, "referenced".getBytes(StandardCharsets.UTF_8).length);
+		OverlayRows.putLegacy(
+				storage, FIRST_PACK, "config/options.txt", referenced,
+				"referenced".getBytes(StandardCharsets.UTF_8).length);
 		Files.writeString(storage.fileCacheFile(), "metadata", StandardCharsets.UTF_8);
 		ClientObjectStore.StorageReport report = ClientObjectStore.measure(storage);
 		assertEquals(2, report.objectCount());
@@ -379,7 +380,7 @@ class ClientObjectStoreTest {
 				"overlay",
 				storage -> Files.writeString(
 						storage.stateFile(),
-						"{\"schemaVersion\":1,\"overlayFiles\":{\"abc1234\":{\"config/linked.txt\":{\"sha1\":\"not-a-sha1\",\"size\":1}}}}",
+						"{\"schemaVersion\":1,\"overlays\":{\"abc1234\":[{\"path\":\"config/linked.txt\",\"sha1\":\"not-a-sha1\",\"size\":1}]}}",
 						StandardCharsets.UTF_8));
 	}
 
@@ -410,7 +411,7 @@ class ClientObjectStoreTest {
 		ClientStorage storage = storage();
 		byte[] bytes = "overlay-owned-object".getBytes(StandardCharsets.UTF_8);
 		String hash = store(storage, bytes);
-		storage.writeOverlayFile(FIRST_PACK, "config/options.txt", hash, bytes.length);
+		OverlayRows.putLegacy(storage, FIRST_PACK, "config/options.txt", hash, bytes.length);
 		writeMirror(storage, new JournalEntry.Change("mods/archived.jar", null, 0, hash, bytes.length + 3));
 		// A timeline snapshot keeps the mirror as an archived, restorable pack without making it an installed one.
 		ClientStateJournal.open(storage)

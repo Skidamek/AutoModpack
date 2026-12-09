@@ -1,0 +1,138 @@
+package pl.skidam.automodpack_core.client;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static pl.skidam.automodpack_core.client.ApplyScenariosFixtures.E;
+import static pl.skidam.automodpack_core.client.ApplyScenariosFixtures.G;
+import static pl.skidam.automodpack_core.client.ApplyScenariosFixtures.files;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
+import pl.skidam.automodpack_core.update.ClientGenerationDiff;
+import pl.skidam.automodpack_core.update.OverlayRows;
+import pl.skidam.automodpack_core.update.SessionWrites;
+import pl.skidam.automodpack_core.utils.HashUtils;
+
+/**
+ * An update applied while the game runs writes the new editable files, but the running game still holds what it loaded
+ * at launch and may save that back over them before it exits. What it writes is an edit of the launched version, never
+ * of the new one: the next boot keeps it against the launched version and puts the server's new file back.
+ */
+class InGameEditableWritesTest {
+	private static final String PACK = "packaa1";
+	private static Environment previousEnvironment;
+	private final Environment.Phase previousPhase = Environment.phase();
+
+	@TempDir
+	Path temporaryDirectory;
+
+	@BeforeAll
+	static void installEnvironment() {
+		previousEnvironment = ApplyScenariosFixtures.installEnvironment();
+	}
+
+	@AfterAll
+	static void restoreEnvironment() {
+		ApplyScenariosFixtures.restoreEnvironment(previousEnvironment);
+	}
+
+	@AfterEach
+	void restorePhase() {
+		Environment.restorePhase(previousPhase);
+	}
+
+	@Test
+	void theGameSavingItsLaunchedCopyIsKeptAsAnEditOfThatVersionAndTheBootPutsTheUpdateBack() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		SelectedModpackTarget launched = client.apply(client.pack(PACK, files(E, "a1", G, "g"), E));
+		Environment.markGameStarted();
+		client.apply(client.next(launched, files(E, "a2", G, "g"), E));
+		assertEquals("a2", client.read(E));
+		SessionWrites.Entry written = client.storage.sessionWrites().get(E);
+		assertEquals(sha1("a1"), written.baseSha1(), "the base is the version the running game launched with");
+		assertEquals(sha1("a2"), written.written().sha1());
+
+		client.write(E, "a1 saved on exit");
+		Environment.restorePhase(previousPhase);
+		ClientGenerationDiff.settleSessionWrites(client.storage);
+
+		assertEquals("a2", client.read(E), "the boot runs on the server's new file");
+		assertEquals(sha1("a1 saved on exit"), OverlayRows.row(client.storage, PACK, E, sha1("a1"), 2).state().sha1());
+		assertNull(OverlayRows.row(client.storage, PACK, E, sha1("a2"), 2), "nothing was edited over the new version");
+		assertTrue(client.storage.sessionWrites().isEmpty());
+
+		client.apply(launched);
+		assertEquals("a1 saved on exit", client.read(E), "rolling back gives the launched version's edit back");
+	}
+
+	@Test
+	void anUntouchedWriteSettlesToNothing() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		SelectedModpackTarget launched = client.apply(client.pack(PACK, files(E, "a1"), E));
+		Environment.markGameStarted();
+		client.apply(client.next(launched, files(E, "a2"), E));
+		Environment.restorePhase(previousPhase);
+
+		ClientGenerationDiff.settleSessionWrites(client.storage);
+
+		assertEquals("a2", client.read(E));
+		assertTrue(client.storage.readOverlayRows(PACK).isEmpty());
+		assertTrue(client.storage.sessionWrites().isEmpty());
+	}
+
+	@Test
+	void aSecondInGameUpdateKeepsTheGamesSaveAgainstTheLaunchedVersion() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		SelectedModpackTarget launched = client.apply(client.pack(PACK, files(E, "a1"), E));
+		Environment.markGameStarted();
+		SelectedModpackTarget second = client.apply(client.next(launched, files(E, "a2"), E));
+		client.write(E, "a1 saved mid-session");
+		client.apply(client.next(second, files(E, "a3"), E));
+
+		assertEquals("a3", client.read(E), "the save was not an edit of a2, so the server's a3 lands");
+		assertEquals(
+				sha1("a1 saved mid-session"), OverlayRows.row(client.storage, PACK, E, sha1("a1"), 2).state().sha1());
+		assertNull(OverlayRows.row(client.storage, PACK, E, sha1("a2"), 2));
+		SessionWrites.Entry written = client.storage.sessionWrites().get(E);
+		assertEquals(sha1("a1"), written.baseSha1(), "stacked writes keep the version the game launched with");
+		assertEquals(sha1("a3"), written.written().sha1());
+	}
+
+	@Test
+	void aRemovalWrittenInGameIsRemovedAgainAtBoot() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		SelectedModpackTarget launched = client.apply(client.pack(PACK, files(E, "a1", G, "g"), E));
+		Environment.markGameStarted();
+		client.apply(client.next(launched, files(G, "g")));
+		assertNull(client.read(E));
+
+		client.write(E, "a1 saved on exit");
+		Environment.restorePhase(previousPhase);
+		ClientGenerationDiff.settleSessionWrites(client.storage);
+
+		assertNull(client.read(E), "the update dropped the file, and the boot keeps it dropped");
+		assertEquals(sha1("a1 saved on exit"), OverlayRows.row(client.storage, PACK, E, sha1("a1"), 2).state().sha1());
+	}
+
+	@Test
+	void anUpdateAppliedBeforeLaunchRecordsNothing() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		SelectedModpackTarget launched = client.apply(client.pack(PACK, files(E, "a1"), E));
+		client.apply(client.next(launched, files(E, "a2"), E));
+		assertTrue(client.storage.sessionWrites().isEmpty());
+	}
+
+	private static String sha1(String content) {
+		return HashUtils.sha1(content.getBytes(StandardCharsets.UTF_8));
+	}
+}

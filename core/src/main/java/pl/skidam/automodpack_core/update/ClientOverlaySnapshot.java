@@ -3,64 +3,134 @@ package pl.skidam.automodpack_core.update;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.Collection;
+import java.util.Comparator;
 import java.util.HexFormat;
-import java.util.Locale;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 
+import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
-/** A validated, per-operation view of one editable overlay and its tombstones, every file a CAS reference in {@code state.json}. */
-public record ClientOverlaySnapshot(Map<String, UpdatePlan.FileState> files, String digest) {
+/**
+ * A validated view of one pack's editable overlay: per path and per exact pack version (the base), what the player keeps
+ * instead of that version. A row answers only while the pack ships its base at its path, so a server change sets an
+ * edit aside instead of spending it, and the edit answers again whenever that version comes back. Paths match by
+ * {@link PathFold#key}, so an edit follows the pack respelling a name.
+ */
+public record ClientOverlaySnapshot(Map<Key, Row> rows, String digest) {
+	public static final UpdatePlan.FileState REMOVED = new UpdatePlan.FileState(null, -1, false);
+	public static final ClientOverlaySnapshot EMPTY = of(List.of());
+
+	/** Where a row answers: the folded path and the exact base it was made against; a legacy row has no base. */
+	public record Key(String foldedPath, String baseSha1, long baseSize) {
+		static final Comparator<Key> ORDER = Comparator.comparing(Key::foldedPath)
+				.thenComparing(Key::baseSha1)
+				.thenComparingLong(Key::baseSize);
+
+		public static Key of(String path, String baseSha1, long baseSize) {
+			return new Key(PathFold.key(LogicalPath.normalize(path)), base(baseSha1), baseSha1 == null ? -1 : baseSize);
+		}
+
+		boolean legacy() {
+			return baseSha1.isEmpty();
+		}
+	}
+
+	/**
+	 * One answer: {@code state} is the player's bytes, or an absent state for a removal. {@code path} keeps the
+	 * spelling the row was captured under.
+	 */
+	public record Row(String path, String baseSha1, long baseSize, UpdatePlan.FileState state) {
+		public Row {
+			path = LogicalPath.requireCanonical(path);
+			baseSha1 = base(baseSha1);
+			if (baseSha1.isEmpty() ? baseSize != -1 : baseSize < 0) {
+				throw new IllegalArgumentException("Overlay row base is invalid: " + path);
+			}
+			Objects.requireNonNull(state, "state");
+			if (state.regularFile()) {
+				if (!HashUtils.isSha1(state.sha1()) || state.size() < 0) {
+					throw new IllegalArgumentException("Overlay row content is invalid: " + path);
+				}
+				state = new UpdatePlan.FileState(HashUtils.normalizeSha1(state.sha1()), state.size(), true);
+			} else {
+				state = REMOVED;
+			}
+		}
+
+		public Key key() {
+			return Key.of(path, baseSha1, baseSize);
+		}
+
+		public boolean removal() {
+			return !state.regularFile();
+		}
+	}
 
 	public ClientOverlaySnapshot {
-		files = Map.copyOf(files);
+		rows = Map.copyOf(rows);
 		if (!HashUtils.isCanonicalSha1(digest)) throw new IllegalArgumentException("Overlay digest is invalid");
 	}
 
-	public static ClientOverlaySnapshot capture(ClientStorage storage, String modpackId) throws IOException {
-		Map<String, UpdatePlan.FileState> files = new TreeMap<>();
-		for (var entry : storage.readOverlayFiles(modpackId).entrySet()) {
-			files.put(entry.getKey(), new UpdatePlan.FileState(entry.getValue().sha1, entry.getValue().size, true));
-		}
-		for (String deletedPath : storage.readOverlayState(modpackId).deletedPaths) {
-			files.put(LogicalPath.normalize(deletedPath), new UpdatePlan.FileState(null, -1, false));
-		}
-		return of(files);
+	public static ClientOverlaySnapshot of(Collection<Row> rows) {
+		Map<Key, Row> keyed = new TreeMap<>(Key.ORDER);
+		for (Row row : rows) keyed.put(row.key(), row);
+		return new ClientOverlaySnapshot(keyed, digest(keyed));
 	}
 
-	/** The root of every overlay ref's bytes; unreadable state refuses collection instead of dropping overlay bytes. */
+	public static ClientOverlaySnapshot capture(ClientStorage storage, String modpackId) throws IOException {
+		return of(storage.readOverlayRows(modpackId));
+	}
+
+	/**
+	 * What the player keeps instead of the pack's {@code baseSha1}/{@code baseSize} at {@code path}: their bytes, an
+	 * absent state for a removal, or null when the pack version applies. A legacy row answers for any base.
+	 */
+	public UpdatePlan.FileState intent(String path, String baseSha1, long baseSize) {
+		Row exact = rows.get(Key.of(path, baseSha1, baseSize));
+		if (exact != null) return exact.state();
+		Row legacy = rows.get(Key.of(path, "", -1));
+		return legacy == null ? null : legacy.state();
+	}
+
+	/** The row answering for one path and base, a legacy one included. */
+	public Row row(String path, String baseSha1, long baseSize) {
+		Row exact = rows.get(Key.of(path, baseSha1, baseSize));
+		return exact != null ? exact : rows.get(Key.of(path, "", -1));
+	}
+
+	/** Every row in key order. */
+	public List<Row> list() {
+		return rows.values().stream().sorted(Comparator.comparing(Row::key, Key.ORDER)).toList();
+	}
+
+	/** The root of every overlay row's bytes; unreadable state refuses collection instead of dropping overlay bytes. */
 	static GcRoot root(ClientStorage storage) {
 		return retained -> {
-			for (var pack : storage.stateFiles().read().overlayFiles.entrySet()) {
-				for (ClientStorageJsons.ClientFileRefFields ref : pack.getValue().values()) {
-					retained.optional(ref.sha1, ref.size, "client overlay");
+			for (List<ClientStorageJsons.OverlayRowFields> pack : storage.stateFiles().read().overlays.values()) {
+				for (ClientStorageJsons.OverlayRowFields row : pack) {
+					if (!row.deleted) retained.optional(row.sha1, row.size, "client overlay");
 				}
 			}
 		};
 	}
 
-	public static ClientOverlaySnapshot of(Map<String, UpdatePlan.FileState> files) {
-		Map<String, UpdatePlan.FileState> ordered = new TreeMap<>(files);
-		return new ClientOverlaySnapshot(ordered, digest(ordered));
-	}
-
-	private static String digest(Map<String, UpdatePlan.FileState> files) {
+	private static String digest(Map<Key, Row> rows) {
 		MessageDigest digest = HashUtils.newSha1Digest();
-		for (Map.Entry<String, UpdatePlan.FileState> entry : files.entrySet()) {
-			if (entry.getValue() != null && !entry.getValue().regularFile()) {
-				digest.update(("D\0" + LogicalPath.normalize(entry.getKey()) + "\n").getBytes(StandardCharsets.UTF_8));
-			}
-		}
-		for (Map.Entry<String, UpdatePlan.FileState> entry : files.entrySet()) {
-			UpdatePlan.FileState state = entry.getValue();
-			if (state == null || !state.regularFile()) continue;
-			String relative = LogicalPath.normalize(entry.getKey());
-			digest.update(
-					(relative + "\0" + state.size() + "\0" + state.sha1().toLowerCase(Locale.ROOT) + "\n")
-							.getBytes(StandardCharsets.UTF_8));
+		for (Row row : rows.values()) {
+			UpdatePlan.FileState state = row.state();
+			String line = row.path() + "\0" + row.baseSha1() + "\0" + row.baseSize() + "\0"
+					+ (state.regularFile() ? state.sha1() + "\0" + state.size() : "D") + "\n";
+			digest.update(line.getBytes(StandardCharsets.UTF_8));
 		}
 		return HexFormat.of().formatHex(digest.digest());
+	}
+
+	private static String base(String sha1) {
+		return sha1 == null || sha1.isEmpty() ? "" : HashUtils.normalizeSha1(sha1);
 	}
 }

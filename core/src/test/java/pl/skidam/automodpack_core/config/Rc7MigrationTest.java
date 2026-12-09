@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -34,6 +35,7 @@ import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientOverlaySnapshot;
 import pl.skidam.automodpack_core.update.ClientStorage;
 import pl.skidam.automodpack_core.update.ClientStorageJsons;
+import pl.skidam.automodpack_core.update.OverlayRows;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 class Rc7MigrationTest {
@@ -151,10 +153,12 @@ class Rc7MigrationTest {
 		ClientStorage storage = TestDataRoot.open(game, temporaryDirectory.resolve("data"));
 
 		String hash = HashUtils.sha1(edited);
-		assertEquals(hash, storage.readOverlayFiles(pack).get("config/edited.txt").sha1);
-		assertEquals(edited.length, storage.readOverlayFiles(pack).get("config/edited.txt").size);
+		// rc.7 never recorded which version an edit was made against, so its rows answer for any version.
+		assertEquals(hash, OverlayRows.row(storage, pack, "config/edited.txt", "", -1).state().sha1());
+		assertEquals(edited.length, OverlayRows.row(storage, pack, "config/edited.txt", "", -1).state().size());
 		assertArrayEquals(edited, Files.readAllBytes(storage.objectFile(hash)));
-		assertEquals(List.of("config/removed.txt"), storage.readOverlayState(pack).deletedPaths);
+		assertTrue(OverlayRows.row(storage, pack, "config/removed.txt", "", -1).removal());
+		assertEquals(Set.of("config/removed.txt"), OverlayRows.removals(storage, pack));
 		assertFalse(Files.exists(legacyFile));
 		assertFalse(Files.exists(legacyTombstones));
 		assertFalse(Files.exists(overlays.resolve(pack)));

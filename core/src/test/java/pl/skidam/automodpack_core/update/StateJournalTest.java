@@ -526,10 +526,10 @@ class StateJournalTest {
 		TestPacks.stageGeneration(storage, doc);
 		SelectionIntent selection = SelectionIntent.ofEnabled(Set.of("main"));
 		storage.selections().put(manifest.modpackId(), selection);
-		storage.writeOverlayState(manifest.modpackId(), Set.of("config/deleted.txt"));
+		OverlayRows.removeLegacy(storage, manifest.modpackId(), "config/deleted.txt");
 		StateHistory.snapshotIfDirty(storage, Set.of(), Kind.LIVE, "", "pre-install");
 		storage.writeActiveState(new ActivePointer(doc, selection));
-		storage.writeOverlayState(manifest.modpackId(), Set.of("config/other.txt"));
+		OverlayRows.removeLegacy(storage, manifest.modpackId(), "config/other.txt");
 		Files.writeString(
 				mmcPack,
 				"""
@@ -568,7 +568,9 @@ class StateJournalTest {
 		assertNull(storage.readActiveState());
 		assertEquals("", storage.activeModpackId());
 		assertFalse(Files.exists(projected));
-		assertEquals(List.of("config/deleted.txt"), storage.readOverlayState(manifest.modpackId()).deletedPaths);
+		// The timeline restores files, never the player's edit rows: both removals still answer their versions.
+		assertEquals(
+				Set.of("config/deleted.txt", "config/other.txt"), OverlayRows.removals(storage, manifest.modpackId()));
 		assertEquals(
 				new LauncherVersionSwapper.Versions("neoforge", "21.1.10", "1.21.1"),
 				LauncherVersionSwapper.currentVersions(storage.gameDirectory()));

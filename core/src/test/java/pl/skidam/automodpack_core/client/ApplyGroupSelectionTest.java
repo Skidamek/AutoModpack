@@ -1,6 +1,7 @@
 package pl.skidam.automodpack_core.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static pl.skidam.automodpack_core.client.ApplyScenariosFixtures.E;
 import static pl.skidam.automodpack_core.client.ApplyScenariosFixtures.F;
@@ -135,6 +136,23 @@ class ApplyGroupSelectionTest {
 						1, Set.of("main")));
 
 		assertEquals("player", client.read(E));
+	}
+
+	@Test
+	void reselectingAGroupBringsBackTheEditOfItsEditableFile() throws Exception {
+		ClientScenario client = ClientScenario.open(temporaryDirectory);
+		Map<String, GroupSpec> groups = Map
+				.of("main", group(true, Set.of(), files(G, "g")), "extra", group(false, Set.of(), files(E, "a"), E));
+		SelectedModpackTarget both = grouped(client.storage, null, groups, 0, Set.of("main", "extra"));
+		client.apply(both);
+		client.write(E, "edited");
+		SelectedModpackTarget main = grouped(client.storage, both, groups, 1, Set.of("main"));
+		client.apply(main);
+		assertFalse(client.exists(E));
+
+		client.apply(grouped(client.storage, main, groups, 2, Set.of("main", "extra")));
+
+		assertEquals("edited", client.read(E), "leaving a group and coming back is not a one-way door for edits");
 	}
 
 	@Test

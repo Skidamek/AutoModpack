@@ -394,7 +394,7 @@ class OfflineRepairTest {
 		write(storage.gamePath("config/shared.txt"), edited);
 		String editedHash = HashUtils.sha1(edited);
 		ClientObjectStore.storeObject(storage, editedHash, edited);
-		storage.writeOverlayFile(modpackId, "config/shared.txt", editedHash, edited.length);
+		OverlayRows.putLegacy(storage, modpackId, "config/shared.txt", editedHash, edited.length);
 		byte[] corrupt = "AutoModpack autotester deliberate corruption\n".getBytes(StandardCharsets.UTF_8);
 		corruptInPlace(storage.objectFile(alphaHash), corrupt);
 		corruptInPlace(storage.gamePath("config/beta.json"), corrupt);

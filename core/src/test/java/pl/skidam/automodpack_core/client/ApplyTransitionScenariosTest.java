@@ -7,6 +7,7 @@ import static pl.skidam.automodpack_core.client.ApplyScenariosFixtures.G;
 import static pl.skidam.automodpack_core.client.ApplyScenariosFixtures.files;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -42,7 +43,7 @@ class ApplyTransitionScenariosTest {
 	}
 
 	private enum Kind {
-		PACK, NEXT, SWITCH, WRITE, DELETE, REMOVE, DEACTIVATE
+		PACK, NEXT, NEXT_OF, SWITCH, BACK_TO, WRITE, DELETE, REMOVE, DEACTIVATE
 	}
 
 	private record Step(
@@ -61,6 +62,16 @@ class ApplyTransitionScenariosTest {
 
 	private static Step next(Map<String, String> files, String... editable) {
 		return new Step(Kind.NEXT, null, files, Set.of(editable), null, null);
+	}
+
+	/** The next generation of pack {@code id}, applied from wherever the client is now. */
+	private static Step nextOf(String id, Map<String, String> files, String... editable) {
+		return new Step(Kind.NEXT_OF, id, files, Set.of(editable), null, null);
+	}
+
+	/** Applies again the generation the {@code nth} (0-based) pack or update step installed: a rollback or roll-forward. */
+	private static Step backTo(int nth) {
+		return new Step(Kind.BACK_TO, String.valueOf(nth), Map.of(), Set.of(), null, null);
 	}
 
 	private static Step switchTo(String id) {
@@ -288,7 +299,70 @@ class ApplyTransitionScenariosTest {
 						files()),
 				row(
 						"a file only the pack had is gone on deactivation",
-						List.of(pack("packaa1", files(F, "a")), deactivate()), files()));
+						List.of(pack("packaa1", files(F, "a")), deactivate()), files()),
+
+				// ---- an edit answers exactly the server version it was made against ----
+				row(
+						"an edit of a pack switched away from gives way when that pack changes the file",
+						List.of(
+								pack("packaa1", files(E, "a1"), E), write(E, "edited"), pack("packbb1", files(G, "g")),
+								nextOf("packaa1", files(E, "a2"), E)),
+						files(E, "a2")),
+				row(
+						"a removal in a pack switched away from gives way when that pack changes the file",
+						List.of(
+								pack("packaa1", files(E, "a1", G, "g"), E), delete(E), pack("packbb1", files(G, "g")),
+								nextOf("packaa1", files(E, "a2", G, "g"), E)),
+						files(E, "a2", G, "g")),
+				row(
+						"an edit of a path the pack dropped does not come back over the version it ships again",
+						List.of(
+								pack("packaa1", files(E, "a1", G, "g"), E), write(E, "edited"),
+								pack("packbb1", files(G, "gb")), nextOf("packaa1", files(G, "g")),
+								nextOf("packaa1", files(E, "a3", G, "g"), E)),
+						files(E, "a3", G, "g")),
+				row(
+						"an edit comes back when the pack ships the version it was made against again",
+						List.of(
+								pack("packaa1", files(E, "a1"), E), write(E, "edited"), next(files(E, "a2"), E),
+								next(files(E, "a1"), E)),
+						files(E, "edited")),
+				row(
+						"an edit of a path the pack dropped comes back when it ships that version again",
+						List.of(
+								pack("packaa1", files(E, "a1", G, "g"), E), write(E, "edited"), next(files(G, "g")),
+								next(files(E, "a1", G, "g"), E)),
+						files(E, "edited", G, "g")),
+				row(
+						"a rollback brings back the edit of the older version",
+						List.of(
+								pack("packaa1", files(E, "a1"), E), write(E, "edit-on-1"), next(files(E, "a2"), E),
+								write(E, "edit-on-2"), backTo(0)),
+						files(E, "edit-on-1")),
+				row(
+						"rolling forward again brings back the edit of the newer version",
+						List.of(
+								pack("packaa1", files(E, "a1"), E), write(E, "edit-on-1"), next(files(E, "a2"), E),
+								write(E, "edit-on-2"), backTo(0), backTo(1)),
+						files(E, "edit-on-2")),
+				row(
+						"a pack's edit never answers another pack shipping the same bytes",
+						List.of(
+								pack("packaa1", files(E, "same"), E), write(E, "edited"),
+								pack("packbb1", files(E, "same"), E)),
+						files(E, "same")),
+				row(
+						"a removed pack's edit comes back when it is installed again",
+						List.of(
+								pack("packaa1", files(E, "a", G, "g"), E), write(E, "edited"), remove(),
+								pack("packaa1", files(E, "a", G, "g"), E)),
+						files(E, "edited", G, "g")),
+				row(
+						"a deactivated pack's edit comes back on reactivation over what the player wrote meanwhile",
+						List.of(
+								pack("packaa1", files(E, "a", G, "g"), E), write(E, "edited"), deactivate(),
+								write(E, "player"), switchTo("packaa1")),
+						files(E, "edited", G, "g")));
 	}
 
 	@ParameterizedTest(name = "{0}")
@@ -296,11 +370,22 @@ class ApplyTransitionScenariosTest {
 	void transition(Row row) throws Exception {
 		ClientScenario client = ClientScenario.open(temporaryDirectory);
 		SelectedModpackTarget last = null;
+		List<SelectedModpackTarget> generations = new ArrayList<>();
 		for (Step step : row.steps()) {
 			switch (step.kind()) {
-				case PACK ->
+				case PACK -> {
 					last = client.apply(client.pack(step.id(), step.files(), step.editable().toArray(String[]::new)));
-				case NEXT -> last = client.apply(client.next(last, step.files(), step.editable()));
+					generations.add(last);
+				}
+				case NEXT -> {
+					last = client.apply(client.next(last, step.files(), step.editable()));
+					generations.add(last);
+				}
+				case NEXT_OF -> {
+					last = client.apply(client.next(client.target(step.id()), step.files(), step.editable()));
+					generations.add(last);
+				}
+				case BACK_TO -> last = client.apply(generations.get(Integer.parseInt(step.id())));
 				case SWITCH -> last = client.apply(client.target(step.id()));
 				case WRITE -> client.write(step.path(), step.content());
 				case DELETE -> client.delete(step.path());

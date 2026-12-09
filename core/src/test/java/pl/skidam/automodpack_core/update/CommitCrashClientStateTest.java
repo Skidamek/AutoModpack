@@ -379,7 +379,7 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 	}
 
 	@Test
-	void installsEditableOverlayAsMutableCopyAndCopiesItToTheLiveGamePath() throws Exception {
+	void installsAKeptEditAsAMutableLiveCopyAndLeavesItsRowAlone() throws Exception {
 		ClientStorage storage = storage();
 		byte[] baseBytes = bytes("server-base");
 		String baseHash = store(storage, baseBytes);
@@ -392,22 +392,22 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 						Root.PROJECTION, "config/settings.json", OperationType.INSTALL_OBJECT, baseHash,
 						baseBytes.length, null),
 				PlanRows.operation(
-						Root.OVERLAY, "config/settings.json", OperationType.INSTALL_OBJECT, editedHash,
-						editedBytes.length, null),
-				PlanRows.operation(
 						Root.GAME_DIR, "config/settings.json", OperationType.INSTALL_OBJECT, editedHash,
 						editedBytes.length, null));
 		List<FileEdit> finalState = List.of(
 				PlanRows.projected(Root.PROJECTION, "config/settings.json", true, baseHash, baseBytes.length),
-				PlanRows.projected(Root.OVERLAY, "config/settings.json", true, editedHash, editedBytes.length),
 				PlanRows.projected(Root.GAME_DIR, "config/settings.json", true, editedHash, editedBytes.length));
+		OverlayRows.put(
+				storage, target.manifest().modpackId(), "config/settings.json", baseHash, baseBytes.length, editedHash,
+				editedBytes.length);
 
 		assertInstanceOf(
 				UpdateCommit.Applied.class,
 				commit(storage, UpdateTestFixtures.plan(target, clientConfig(), operations, finalState), target));
 		Path live = storage.gameDirectory().resolve("config/settings.json");
 		assertEquals(
-				editedHash, storage.readOverlayFiles(target.manifest().modpackId()).get("config/settings.json").sha1);
+				editedHash,
+				OverlayRows.edits(storage, target.manifest().modpackId()).get("config/settings.json").sha1());
 		assertFalse(Files.isSameFile(storage.objectFile(editedHash), live));
 		assertArrayEquals(editedBytes, Files.readAllBytes(live));
 		assertTrue(FileIntegrity.matches(storage.activePath("config/settings.json"), baseBytes.length, baseHash));
@@ -446,8 +446,8 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 				new UpdatePlan.FileKey(Root.GAME_DIR, restoredPath),
 				new UpdatePlan.FileState(serverHash, serverBytes.length, true));
 		UpdatePlanner.SelectionContext selection = new UpdatePlanner.SelectionContext(
-				installed.manifest().modpackId(), installed.flatTarget(), Map.of(), baseline, Set.of(baselineHash),
-				Set.of());
+				installed.manifest().modpackId(), installed.flatTarget(), ClientOverlaySnapshot.EMPTY, baseline,
+				Set.of(baselineHash), Set.of());
 		UpdatePlan switchPlan = UpdatePlanner.plan(
 				new UpdatePlanner.Input(
 						installed.flatTarget(), target.flatTarget(), files, Set.of(), List.of(), List.of(), List.of(),
@@ -543,7 +543,7 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		UpdatePlan removal = UpdatePlanner.planRemoval(
 				new UpdatePlanner.RemovalInput(removed.flatTarget(), Map.of(), files, Set.of(), clientConfig()));
 		storage.selections().put(removedId, expected);
-		storage.writeOverlayFile(removedId, "config/removed-state.txt", removedHash, removedBytes.length);
+		OverlayRows.putLegacy(storage, removedId, "config/removed-state.txt", removedHash, removedBytes.length);
 		UpdateTransaction transaction = UpdateTransaction.createRemoval(
 				removal, ClientPlatform.LINUX, expected, storage.overlayDigest(removedId),
 				new PlannedAgainst(clientConfig(), removed.flatTarget().ownershipLedger));
@@ -564,7 +564,7 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		}
 		assertEquals(UpdateTransaction.Phase.COMMITTED, new UpdateJournal(storage).read().phase());
 		assertFalse(
-				storage.readOverlayFiles(removedId).isEmpty(), "the removed pack's state is still there for the tail");
+				storage.readOverlayRows(removedId).isEmpty(), "the removed pack's state is still there for the tail");
 		assertEquals(expected, storage.selections().get(removedId).orElseThrow());
 		assertTrue(Files.exists(connection));
 
@@ -581,8 +581,9 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 				UpdateCommit.Applied.class,
 				commit(storage, projectionPlan(next, "mods/after-committed-removal.jar", nextBytes), next));
 
-		assertTrue(
-				storage.readOverlayFiles(removedId).isEmpty(), "the committed removal forgot the pack's overlay state");
+		// The timeline can still restore the removed pack, so the player's edits stay with its history.
+		assertTrue(Files.isDirectory(storage.historyPackDirectory(removedId)));
+		assertFalse(storage.readOverlayRows(removedId).isEmpty(), "the pack's edits live as long as its history");
 		assertTrue(storage.selections().get(removedId).isEmpty(), "the committed removal forgot the pack's selection");
 		assertFalse(Files.exists(connection.getParent()), "the committed removal forgot the pack's connection state");
 	}
@@ -605,8 +606,8 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		Path userFile = Files
 				.writeString(storage.gameDirectory().resolve("config/user.txt"), "user-owned", StandardCharsets.UTF_8);
 		String overlayHash = store(storage, bytes("player-edit"));
-		storage.writeOverlayFile(
-				target.manifest().modpackId(), "config/options.txt", overlayHash, bytes("player-edit").length);
+		OverlayRows.putLegacy(
+				storage, target.manifest().modpackId(), "config/options.txt", overlayHash, bytes("player-edit").length);
 		SelectionIntent expected = target.selection().intent();
 		Map<UpdatePlan.FileKey, UpdatePlan.FileState> files = Map.of(
 				new UpdatePlan.FileKey(Root.PROJECTION, managedPath),
@@ -634,7 +635,8 @@ class CommitCrashClientStateTest extends CommitCrashFixtures {
 		assertTrue(Files.exists(storage.historyJournalFile(target.manifest().modpackId())));
 		assertEquals(expected, storage.selections().get(target.manifest().modpackId()).orElseThrow());
 		assertEquals(
-				overlayHash, storage.readOverlayFiles(target.manifest().modpackId()).get("config/options.txt").sha1);
+				overlayHash,
+				OverlayRows.edits(storage, target.manifest().modpackId()).get("config/options.txt").sha1());
 	}
 
 	@Test

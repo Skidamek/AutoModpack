@@ -43,7 +43,7 @@ If a server-only jar still ships, add it to `exclude`.
 
 ## Editable files and deletions
 
-Player edits to editable files survive updates until the server changes the file. Keep `editable` for configs and options, because using it on a mod jar forces a restart on updates.
+Player edits to editable files survive updates until the server changes the file, and come back if the server ships that version again. Keep `editable` for configs and options, because using it on a mod jar forces a restart on updates.
 
 To delete a file from clients, remove it from the server or add it to `exclude`. Clients remove their copy on the next update. See [client updates](how-it-works/client-updates#deletions-are-measured).
 

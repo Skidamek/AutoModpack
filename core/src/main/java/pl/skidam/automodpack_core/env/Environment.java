@@ -67,6 +67,20 @@ public record Environment(
 		phase = Phase.GAME;
 	}
 
+	/** True once the loader entrypoints took over: the game has loaded its mods and configs and may write them back. */
+	public static boolean gameStarted() {
+		return phase == Phase.GAME;
+	}
+
+	public static Phase phase() {
+		return phase;
+	}
+
+	/** Test-only sibling of {@link #markGameStarted}: restores the phase a test captured before it changed it. */
+	public static void restorePhase(Phase previous) {
+		phase = previous;
+	}
+
 	/** True from the start of prelaunch until the loader entrypoints take over, including before the facts are installed. */
 	public static boolean isPrelaunching() {
 		return phase == Phase.PRELAUNCH;

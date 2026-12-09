@@ -18,10 +18,23 @@ public class ClientStorageJsons {
 		public Map<String, SelectionJsons.SelectionFields> selections = new LinkedHashMap<>();
 		public Set<String> relayedPacks = new TreeSet<>();
 		public String pendingInstall = "";
-		/** Per-pack overlay refs: the player-edited bytes of an editable path, stored once in CAS instead of a mirror tree. */
-		public Map<String, Map<String, ClientFileRefFields>> overlayFiles = new LinkedHashMap<>();
-		public Map<String, List<String>> overlayTombstones = new LinkedHashMap<>();
+		/** Per-pack editable overlay: what the player keeps instead of one exact pack version of a path. */
+		public Map<String, List<OverlayRowFields>> overlays = new LinkedHashMap<>();
 		public Map<String, ClientCompactionReceiptFields> compactionReceipts = new LinkedHashMap<>();
+	}
+
+	/**
+	 * The player's answer for one editable path while the pack ships one exact version ({@code baseSha1}/{@code baseSize})
+	 * there: their own bytes, stored once in CAS, or a removal. An empty base is an rc.7 row whose version was never
+	 * recorded; it answers for whatever the pack ships until the next capture records the real one.
+	 */
+	public static class OverlayRowFields {
+		public String path = "";
+		public String baseSha1 = "";
+		public long baseSize = -1;
+		public boolean deleted = false;
+		public String sha1 = "";
+		public long size = -1;
 	}
 
 	/** One content-addressed file reference: the CAS hash and the size a reader verifies it with. */
@@ -36,6 +49,18 @@ public class ClientStorageJsons {
 		public LoopGuardFields restartLoop = null;
 		public LoopGuardFields stuckTransactionLoop = null;
 		public String standardModsFingerprint = "";
+		/** The files an in-game commit wrote while the game kept running; the next boot settles them. */
+		public List<SessionWriteFields> sessionWrites = null;
+	}
+
+	public static class SessionWriteFields {
+		public String path = "";
+		public String modpackId = "";
+		public String baseSha1 = "";
+		public long baseSize = -1;
+		public boolean deleted = false;
+		public String sha1 = "";
+		public long size = -1;
 	}
 
 	public static class LoopGuardFields {

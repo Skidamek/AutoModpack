@@ -36,14 +36,13 @@ import pl.skidam.automodpack_core.modpack.generation.ContentTree;
 import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
-import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.StoragePaths;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /**
  * Owns the two durable client documents and the one lock both are written under:
  * {@code automodpack/client/state.json} holds all unique client state (active pack pointer with its generated bundle,
- * group selections, relay consents, pending install, overlay refs and tombstones, and compaction receipts), and
+ * group selections, relay consents, pending install, editable overlay rows, and compaction receipts), and
  * {@code automodpack/client/runtime.json} holds rebuildable runtime state (loop guards and the standard-mods
  * fingerprint). Every runtime section is rebuilt or advisory, so a missing or unusable document reads as empty and a
  * guard write may replace it.
@@ -158,24 +157,11 @@ public final class ClientStateFiles {
 		if (state.relayedPacks == null) state.relayedPacks = new TreeSet<>();
 		for (String id : state.relayedPacks) ModpackId.requireValid(id);
 		if (state.pendingInstall == null) state.pendingInstall = "";
-		if (state.overlayFiles == null) state.overlayFiles = new LinkedHashMap<>();
-		for (var pack : state.overlayFiles.entrySet()) {
+		if (state.overlays == null) state.overlays = new LinkedHashMap<>();
+		for (var pack : state.overlays.entrySet()) {
 			ModpackId.requireValid(pack.getKey());
-			if (pack.getValue() == null) {
-				throw new IllegalArgumentException("Overlay files for " + pack.getKey() + " are null");
-			}
-			for (var entry : pack.getValue().entrySet()) {
-				LogicalPath.requireCanonical(entry.getKey());
-				validateFileRef(entry.getValue(), "Overlay file " + entry.getKey());
-			}
-		}
-		if (state.overlayTombstones == null) state.overlayTombstones = new LinkedHashMap<>();
-		for (var entry : state.overlayTombstones.entrySet()) {
-			ModpackId.requireValid(entry.getKey());
-			if (entry.getValue() == null) {
-				throw new IllegalArgumentException("Overlay tombstones for " + entry.getKey() + " are null");
-			}
-			for (String path : entry.getValue()) LogicalPath.requireCanonical(path);
+			if (pack.getValue() == null) throw new IllegalArgumentException("Overlay of " + pack.getKey() + " is null");
+			for (ClientStorageJsons.OverlayRowFields row : pack.getValue()) row(row);
 		}
 		if (state.compactionReceipts == null) state.compactionReceipts = new LinkedHashMap<>();
 		for (var entry : state.compactionReceipts.entrySet()) {
@@ -187,10 +173,35 @@ public final class ClientStateFiles {
 		return state;
 	}
 
-	private static void validateFileRef(ClientStorageJsons.ClientFileRefFields ref, String description) {
-		if (ref == null || !HashUtils.isSha1(ref.sha1) || ref.size < 0) {
-			throw new IllegalArgumentException(description + " reference is invalid");
-		}
+	/** The one parse of a stored overlay row; unusable content fails this boot in place so an edit never silently vanishes. */
+	static ClientOverlaySnapshot.Row row(ClientStorageJsons.OverlayRowFields row) {
+		if (row == null) throw new IllegalArgumentException("Overlay row is null");
+		UpdatePlan.FileState state = row.deleted ? ClientOverlaySnapshot.REMOVED
+				: new UpdatePlan.FileState(row.sha1, row.size, true);
+		return new ClientOverlaySnapshot.Row(
+				row.path, row.baseSha1 == null || row.baseSha1.isEmpty() ? "" : row.baseSha1, row.baseSize, state);
+	}
+
+	static ClientStorageJsons.OverlayRowFields fields(ClientOverlaySnapshot.Row row) {
+		ClientStorageJsons.OverlayRowFields fields = new ClientStorageJsons.OverlayRowFields();
+		fields.path = row.path();
+		fields.baseSha1 = row.baseSha1();
+		fields.baseSize = row.baseSize();
+		fields.deleted = row.removal();
+		fields.sha1 = row.removal() ? "" : row.state().sha1();
+		fields.size = row.removal() ? -1 : row.state().size();
+		return fields;
+	}
+
+	private static ClientStorageJsons.OverlayRowFields copy(ClientStorageJsons.OverlayRowFields source) {
+		ClientStorageJsons.OverlayRowFields copy = new ClientStorageJsons.OverlayRowFields();
+		copy.path = source.path;
+		copy.baseSha1 = source.baseSha1;
+		copy.baseSize = source.baseSize;
+		copy.deleted = source.deleted;
+		copy.sha1 = source.sha1;
+		copy.size = source.size;
+		return copy;
 	}
 
 	static void normalize(ClientStorageJsons.ClientStateFields state) {
@@ -199,34 +210,22 @@ public final class ClientStateFiles {
 				: new LinkedHashMap<>(new TreeMap<>(state.selections));
 		state.relayedPacks = state.relayedPacks == null ? new TreeSet<>() : new TreeSet<>(state.relayedPacks);
 		state.pendingInstall = state.pendingInstall == null ? "" : state.pendingInstall;
-		if (state.overlayFiles == null) {
-			state.overlayFiles = new LinkedHashMap<>();
-		} else {
-			Map<String, Map<String, ClientStorageJsons.ClientFileRefFields>> sorted = new LinkedHashMap<>();
-			for (var pack : new TreeMap<>(state.overlayFiles).entrySet()) {
-				if (pack.getValue() == null || pack.getValue().isEmpty()) continue;
-				Map<String, ClientStorageJsons.ClientFileRefFields> files = new TreeMap<>();
-				for (var entry : pack.getValue().entrySet()) {
-					ClientStorageJsons.ClientFileRefFields ref = entry.getValue();
-					if (ref == null || !HashUtils.isSha1(ref.sha1)) continue;
-					files.put(LogicalPath.requireCanonical(entry.getKey()), ref);
+		Map<String, List<ClientStorageJsons.OverlayRowFields>> overlays = new LinkedHashMap<>();
+		if (state.overlays != null) {
+			for (var pack : new TreeMap<>(state.overlays).entrySet()) {
+				if (pack.getValue() == null) continue;
+				Map<ClientOverlaySnapshot.Key, ClientOverlaySnapshot.Row> rows = new TreeMap<>(
+						ClientOverlaySnapshot.Key.ORDER);
+				for (ClientStorageJsons.OverlayRowFields row : pack.getValue()) {
+					ClientOverlaySnapshot.Row parsed = row(row);
+					rows.put(parsed.key(), parsed);
 				}
-				if (!files.isEmpty()) sorted.put(pack.getKey(), files);
+				if (!rows.isEmpty()) {
+					overlays.put(pack.getKey(), rows.values().stream().map(ClientStateFiles::fields).toList());
+				}
 			}
-			state.overlayFiles = sorted;
 		}
-		if (state.overlayTombstones == null) {
-			state.overlayTombstones = new LinkedHashMap<>();
-		} else {
-			Map<String, List<String>> sorted = new LinkedHashMap<>();
-			for (var entry : new TreeMap<>(state.overlayTombstones).entrySet()) {
-				if (entry.getValue() == null || entry.getValue().isEmpty()) continue;
-				sorted.put(
-						entry.getKey(),
-						entry.getValue().stream().map(LogicalPath::requireCanonical).distinct().sorted().toList());
-			}
-			state.overlayTombstones = sorted;
-		}
+		state.overlays = overlays;
 		state.compactionReceipts = state.compactionReceipts == null ? new LinkedHashMap<>()
 				: new LinkedHashMap<>(new TreeMap<>(state.compactionReceipts));
 	}
@@ -235,8 +234,7 @@ public final class ClientStateFiles {
 		return state.active == null && (state.selections == null || state.selections.isEmpty())
 				&& (state.relayedPacks == null || state.relayedPacks.isEmpty())
 				&& (state.pendingInstall == null || state.pendingInstall.isBlank())
-				&& (state.overlayFiles == null || state.overlayFiles.isEmpty())
-				&& (state.overlayTombstones == null || state.overlayTombstones.isEmpty())
+				&& (state.overlays == null || state.overlays.isEmpty())
 				&& (state.compactionReceipts == null || state.compactionReceipts.isEmpty());
 	}
 
@@ -254,23 +252,10 @@ public final class ClientStateFiles {
 		}
 		copy.relayedPacks = source.relayedPacks == null ? new TreeSet<>() : new TreeSet<>(source.relayedPacks);
 		copy.pendingInstall = source.pendingInstall == null ? "" : source.pendingInstall;
-		copy.overlayFiles = new LinkedHashMap<>();
-		if (source.overlayFiles != null) {
-			for (var pack : source.overlayFiles.entrySet()) {
-				Map<String, ClientStorageJsons.ClientFileRefFields> files = new LinkedHashMap<>();
-				for (var entry : pack.getValue().entrySet()) {
-					ClientStorageJsons.ClientFileRefFields ref = new ClientStorageJsons.ClientFileRefFields();
-					ref.sha1 = entry.getValue().sha1;
-					ref.size = entry.getValue().size;
-					files.put(entry.getKey(), ref);
-				}
-				copy.overlayFiles.put(pack.getKey(), files);
-			}
-		}
-		copy.overlayTombstones = new LinkedHashMap<>();
-		if (source.overlayTombstones != null) {
-			for (var entry : source.overlayTombstones.entrySet()) {
-				copy.overlayTombstones.put(entry.getKey(), List.copyOf(entry.getValue()));
+		copy.overlays = new LinkedHashMap<>();
+		if (source.overlays != null) {
+			for (var pack : source.overlays.entrySet()) {
+				copy.overlays.put(pack.getKey(), pack.getValue().stream().map(ClientStateFiles::copy).toList());
 			}
 		}
 		copy.compactionReceipts = new LinkedHashMap<>();
@@ -572,6 +557,43 @@ public final class ClientStateFiles {
 
 	private static boolean isEmpty(ClientStorageJsons.ClientRuntimeFields fields) {
 		return fields.restartLoop == null && fields.stuckTransactionLoop == null
-				&& (fields.standardModsFingerprint == null || fields.standardModsFingerprint.isEmpty());
+				&& (fields.standardModsFingerprint == null || fields.standardModsFingerprint.isEmpty())
+				&& (fields.sessionWrites == null || fields.sessionWrites.isEmpty());
+	}
+
+	/** The in-game writes the next boot settles; an unusable record reads as none, as a lost one would. */
+	SessionWrites readSessionWrites() {
+		List<ClientStorageJsons.SessionWriteFields> rows = readRuntimeLenient().sessionWrites;
+		if (rows == null || rows.isEmpty()) return SessionWrites.NONE;
+		List<SessionWrites.Entry> entries = new ArrayList<>(rows.size());
+		try {
+			for (ClientStorageJsons.SessionWriteFields row : rows) {
+				entries.add(
+						new SessionWrites.Entry(
+								row.path, row.modpackId, row.baseSha1, row.baseSize,
+								row.deleted ? ClientOverlaySnapshot.REMOVED
+										: new UpdatePlan.FileState(row.sha1, row.size, true)));
+			}
+		} catch (RuntimeException unusable) {
+			LOGGER.warn("Ignoring an unusable record of files written in game in {}", runtimeFile, unusable);
+			return SessionWrites.NONE;
+		}
+		return SessionWrites.of(entries);
+	}
+
+	void writeSessionWrites(SessionWrites writes) throws IOException {
+		List<ClientStorageJsons.SessionWriteFields> rows = new ArrayList<>(writes.entries().size());
+		for (SessionWrites.Entry entry : new TreeMap<>(writes.entries()).values()) {
+			ClientStorageJsons.SessionWriteFields row = new ClientStorageJsons.SessionWriteFields();
+			row.path = entry.path();
+			row.modpackId = entry.pack();
+			row.baseSha1 = entry.baseSha1();
+			row.baseSize = entry.baseSize();
+			row.deleted = !entry.written().regularFile();
+			row.sha1 = row.deleted ? "" : entry.written().sha1();
+			row.size = row.deleted ? -1 : entry.written().size();
+			rows.add(row);
+		}
+		updateRuntime(runtime -> runtime.sessionWrites = rows.isEmpty() ? null : rows);
 	}
 }

@@ -191,6 +191,25 @@ final class PlannerTableFixtures {
 		return new FileState(hash, size, true);
 	}
 
+	/**
+	 * The player's answers keyed by the version {@code against} ships at each path, as reconcile records them; a path it
+	 * does not ship gets a legacy row. An absent state is a removal.
+	 */
+	static ClientOverlaySnapshot overlay(ModpackJsons.ModpackContentFields against, Map<String, FileState> answers) {
+		List<ClientOverlaySnapshot.Row> rows = new ArrayList<>();
+		for (var answer : answers.entrySet()) {
+			var item = against == null || against.list == null ? null
+					: against.list.stream()
+							.filter(candidate -> LogicalPath.normalize(candidate.file).equals(answer.getKey()))
+							.findFirst()
+							.orElse(null);
+			rows.add(
+					item == null ? new ClientOverlaySnapshot.Row(answer.getKey(), "", -1, answer.getValue())
+							: new ClientOverlaySnapshot.Row(answer.getKey(), item.sha1, item.size, answer.getValue()));
+		}
+		return ClientOverlaySnapshot.of(rows);
+	}
+
 	static Map<FileKey, FileState> files(Map<FileKey, FileState> values) {
 		return new LinkedHashMap<>(values);
 	}

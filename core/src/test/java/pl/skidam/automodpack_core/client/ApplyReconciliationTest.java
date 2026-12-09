@@ -3,6 +3,7 @@ package pl.skidam.automodpack_core.client;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static pl.skidam.automodpack_core.client.ApplyScenariosFixtures.write;
 
@@ -10,7 +11,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -36,6 +36,7 @@ import pl.skidam.automodpack_core.update.ClientGenerationDiff;
 import pl.skidam.automodpack_core.update.ClientGenerationInventory;
 import pl.skidam.automodpack_core.update.ClientObjectStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
+import pl.skidam.automodpack_core.update.OverlayRows;
 import pl.skidam.automodpack_core.utils.HashUtils;
 
 /** Reconciliation after an apply: edits and removals are the player's, pack drift is reset. */
@@ -57,19 +58,27 @@ class ApplyReconciliationTest {
 
 	private static final String PACK_ID = "abc1234";
 	private static final String EDITABLE_PATH = "config/settings.json";
+	private static final byte[] DEFAULT = "server-default".getBytes(StandardCharsets.UTF_8);
+	private static final String DEFAULT_SHA1 = HashUtils.sha1(DEFAULT);
+	private static final long DEFAULT_SIZE = DEFAULT.length;
+	private static final byte[] REPLACED = "server-replaced".getBytes(StandardCharsets.UTF_8);
+	private static final String REPLACED_SHA1 = HashUtils.sha1(REPLACED);
+	private static final long REPLACED_SIZE = REPLACED.length;
 
 	@Test
-	void removedEditableFileStaysDeletedUntilThePackReplacesIt() throws Exception {
+	void aRemovedEditableFileStaysRemovedForTheVersionItWasRemovedFrom() throws Exception {
 		ClientStorage storage = TestDataRoot
 				.openWithMods(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
 		SelectedModpackTarget packTarget = install(storage, true);
 		reconcile(storage, packTarget);
-		assertEquals(List.of(EDITABLE_PATH), storage.readOverlayState(PACK_ID).deletedPaths);
+		assertTrue(OverlayRows.row(storage, PACK_ID, EDITABLE_PATH, DEFAULT_SHA1, DEFAULT_SIZE).removal());
 
 		reconcile(storage, packTarget);
-		assertEquals(List.of(EDITABLE_PATH), storage.readOverlayState(PACK_ID).deletedPaths);
+		assertEquals(Set.of(EDITABLE_PATH), OverlayRows.removals(storage, PACK_ID));
+		// Reconcile records what the player did to the installed version; a new server version is never answered by it.
 		reconcile(storage, replaced(storage));
-		assertTrue(storage.readOverlayState(PACK_ID).deletedPaths.isEmpty());
+		assertTrue(OverlayRows.row(storage, PACK_ID, EDITABLE_PATH, DEFAULT_SHA1, DEFAULT_SIZE).removal());
+		assertNull(storage.overlaySnapshot(PACK_ID).intent(EDITABLE_PATH, REPLACED_SHA1, REPLACED_SIZE));
 		assertFalse(Files.exists(storage.gamePath(EDITABLE_PATH)));
 	}
 
@@ -82,21 +91,27 @@ class ApplyReconciliationTest {
 		write(storage.gamePath(EDITABLE_PATH), edited);
 		reconcile(storage, packTarget);
 
-		assertTrue(storage.readOverlayState(PACK_ID).deletedPaths.isEmpty());
-		String overlayHash = storage.readOverlayFiles(PACK_ID).get(EDITABLE_PATH).sha1;
+		assertTrue(OverlayRows.removals(storage, PACK_ID).isEmpty());
+		String overlayHash = OverlayRows.row(storage, PACK_ID, EDITABLE_PATH, DEFAULT_SHA1, DEFAULT_SIZE)
+				.state()
+				.sha1();
 		assertEquals(HashUtils.sha1(edited), overlayHash);
 		assertArrayEquals(edited, Files.readAllBytes(storage.objectFile(overlayHash)));
 		assertArrayEquals(edited, Files.readAllBytes(storage.gamePath(EDITABLE_PATH)));
 	}
 
 	@Test
-	void reconciliationDropsTombstonesThePackNoLongerShipsAsEditable() throws Exception {
+	void reconciliationSettlesALegacyRowOnTheInstalledVersionAndKeepsTheRest() throws Exception {
 		ClientStorage storage = TestDataRoot
 				.openWithMods(temporaryDirectory.resolve("game"), temporaryDirectory.resolve("data"));
 		SelectedModpackTarget packTarget = install(storage, true);
-		storage.writeOverlayState(PACK_ID, Set.of(EDITABLE_PATH, "config/removed-long-ago.toml"));
+		OverlayRows.removeLegacy(storage, PACK_ID, EDITABLE_PATH);
+		OverlayRows.removeLegacy(storage, PACK_ID, "config/removed-long-ago.toml");
 		reconcile(storage, packTarget);
-		assertEquals(List.of(EDITABLE_PATH), storage.readOverlayState(PACK_ID).deletedPaths);
+		assertNull(OverlayRows.row(storage, PACK_ID, EDITABLE_PATH, "", -1));
+		assertTrue(OverlayRows.row(storage, PACK_ID, EDITABLE_PATH, DEFAULT_SHA1, DEFAULT_SIZE).removal());
+		// A path the pack stopped shipping keeps its row: the version it answers may come back.
+		assertTrue(OverlayRows.row(storage, PACK_ID, "config/removed-long-ago.toml", "", -1).removal());
 	}
 
 	@Test
@@ -119,7 +134,9 @@ class ApplyReconciliationTest {
 		write(editable.gamePath(EDITABLE_PATH), rewrite);
 		reconcile(editable, editableTarget);
 		assertArrayEquals(rewrite, Files.readAllBytes(editable.gamePath(EDITABLE_PATH)));
-		String overlayHash = editable.readOverlayFiles(PACK_ID).get(EDITABLE_PATH).sha1;
+		String overlayHash = OverlayRows.row(editable, PACK_ID, EDITABLE_PATH, DEFAULT_SHA1, DEFAULT_SIZE)
+				.state()
+				.sha1();
 		assertEquals(HashUtils.sha1(rewrite), overlayHash);
 		assertArrayEquals(rewrite, Files.readAllBytes(editable.objectFile(overlayHash)));
 	}

@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.security.DigestOutputStream;
 import java.util.ArrayList;
@@ -48,6 +49,7 @@ import pl.skidam.automodpack_core.modpack.generation.OwnershipLedger;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
 import pl.skidam.automodpack_core.storage.LogicalPath;
 import pl.skidam.automodpack_core.storage.ModpackPathPolicy;
+import pl.skidam.automodpack_core.update.UpdatePlan.FileEdit;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileKey;
 import pl.skidam.automodpack_core.update.UpdatePlan.FileState;
 import pl.skidam.automodpack_core.update.UpdatePlan.Root;
@@ -220,17 +222,25 @@ public final class ClientGenerationDiff {
 			return new UpdatePlanner.Input(
 					installed, target, files, mods.forceCopyServices(), mods.targetMods(), mods.standardMods(),
 					previousCopies, mods.nestedCandidates(), selection, planned, existingMods, pending.owed(),
-					sameFiles, targetItems, installedItems);
+					sameFiles, targetItems, installedItems, overlay);
 		}
 
 		/** Assembles the removal planner input; the baseline was observed before reconcile, as removal requires. */
 		public UpdatePlanner.RemovalInput removalInput(ClientConfigJsons.ClientConfigFieldsV3 planned) {
 			return new UpdatePlanner.RemovalInput(
 					installed, baseline.priorGameDir(), files, baseline.availableObjectHashes(), planned,
-					pending.owed(), sameFiles);
+					pending.owed(), sameFiles, installedOverlay);
 		}
 	}
 
+	/**
+	 * The one editable-state mutation: records what the player did to every editable path of the installed generation, as
+	 * an overlay row against the exact version installed there. Live bytes equal to that version forget its row, a missing
+	 * file records a removal, and anything else records the player's bytes. It never looks at the target, so it answers
+	 * the same before and after the player's consent. A path an in-game commit wrote this session is the exception: a
+	 * change over the written bytes came from the game still running on what it launched with, so it is an edit of that
+	 * launched version. Pack-owned files that drifted are put back (the sync-back).
+	 */
 	public static Result reconcile(ClientStorage storage, Result observed) throws IOException {
 		Objects.requireNonNull(storage, "storage");
 		Objects.requireNonNull(observed, "observed");
@@ -243,13 +253,14 @@ public final class ClientGenerationDiff {
 		Map<String, ModpackJsons.ModpackContentFields.ModpackContentItem> targetItems = samePackTarget
 				? observed.targetItems()
 				: Map.of();
-		Set<String> initialDeletedPaths = Set.copyOf(storage.readOverlayState(installed.modpackId).deletedPaths);
-		Set<String> deletedPaths = new TreeSet<>(UpdatePlanner.retainedTombstones(initialDeletedPaths, installed));
 		boolean[] snapshotted = {false};
-		boolean mutated = false;
 		int repairs = 0;
-		Map<String, FileState> overlayFiles = observed.installedOverlay() == null ? null
-				: new LinkedHashMap<>(observed.installedOverlay().files());
+		// The cheap login verdict observes no overlay and captures nothing; every plan captures before it reads rows.
+		boolean capture = observed.installedOverlay() != null;
+		if (capture) OverlayCapture.settleLegacyBases(storage);
+		SessionWrites session = capture ? storage.sessionWrites() : SessionWrites.NONE;
+		OverlayCapture captures = new OverlayCapture(storage);
+		Set<String> captured = new HashSet<>();
 
 		for (var item : installed.list) {
 			if (item == null || item.file == null || item.sha1 == null) continue;
@@ -261,103 +272,153 @@ public final class ClientGenerationDiff {
 						storage, cache, observed.pending(), installed, targetItems, item, live, snapshotted)) {
 					files.put(liveKey, new FileState(item.sha1, item.size, true));
 					repairs++;
-					mutated = true;
 				}
 				continue;
 			}
-			Path livePath = storage.gamePath(relative);
-			var targetItem = samePackTarget ? targetItems.get(relative) : null;
-			if (live == null || !live.regularFile()) {
-				if (observed.pending().matchesPendingGameState(relative, new FileState(null, -1, false))) continue;
-				if (targetItem != null && !targetItem.sha1.equalsIgnoreCase(item.sha1)) {
-					if (overlayFiles != null && overlayFiles.remove(relative) != null) {
-						snapshotBeforeReconcile(storage, installed, snapshotted);
-						mutated = true;
-					}
-					deletedPaths.remove(relative);
-					continue;
-				}
-				// A file that is already absent and already tombstoned is the state this pass would write; only a real
-				// change marks the overlay dirty and costs a snapshot and a state rewrite.
-				FileState missing = new FileState(null, -1, false);
-				boolean changed = deletedPaths.add(relative);
-				if (overlayFiles != null) changed |= !missing.equals(overlayFiles.put(relative, missing));
-				if (changed) {
-					snapshotBeforeReconcile(storage, installed, snapshotted);
-					mutated = true;
-				}
-				continue;
-			}
-			FileState state = new FileState(live.sha1(), live.size(), true);
+			if (!capture) continue;
+			captured.add(relative);
+			FileState state = live == null || !live.regularFile() ? ClientOverlaySnapshot.REMOVED
+					: new FileState(live.sha1(), live.size(), true);
 			if (observed.pending().matchesPendingGameState(relative, state)) continue;
-			if (item.sha1.equalsIgnoreCase(state.sha1()) && item.size == state.size()
-					|| targetItem != null && !targetItem.sha1.equalsIgnoreCase(item.sha1)) {
-				if (overlayFiles != null && overlayFiles.remove(relative) != null) {
-					snapshotBeforeReconcile(storage, installed, snapshotted);
-					mutated = true;
+			SessionWrites.Entry written = session.get(relative);
+			if (written != null && !written.holds(state)) {
+				if (written.hasBase()) {
+					captures.record(written.pack(), relative, written.baseSha1(), written.baseSize(), state, false);
 				}
-				deletedPaths.remove(relative);
 				continue;
 			}
-			if (!HashUtils.isSha1(state.sha1()) || state.size() < 0) continue;
-			snapshotBeforeReconcile(storage, installed, snapshotted);
-			Path object = storage.objectFile(state.sha1());
-			// A planned object is unpinned until the journal names it: hold a planning lease across the write so a
-			// concurrent shared-root collection cannot delete it in the window before commit.
-			ClientObjectStore.leaseForPlan(storage, Set.of(state.sha1()));
-			if (!FileIntegrity.matchesNamed(object, state.size(), state.sha1(), cache)) {
-				VerifiedFileTransfer.publish(
-						VerifiedFileTransfer.Request.of(
-								livePath, object, state.size(), state.sha1(), VerifiedFileTransfer.How.COPY,
-								VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.IMMUTABLE)
-								.cache(cache));
-			}
-			if (overlayFiles != null) overlayFiles.put(relative, state);
-			deletedPaths.remove(relative);
-			mutated = true;
+			captures.record(installed.modpackId, relative, item.sha1, item.size, state, true);
 		}
+		// A session write the installed generation no longer ships as editable still came from the launched game.
+		for (SessionWrites.Entry written : session.entries().values()) {
+			if (!written.hasBase() || captured.contains(written.path())) continue;
+			FileState live = files.get(new FileKey(Root.GAME_DIR, written.path()));
+			FileState state = live == null || !live.regularFile() ? ClientOverlaySnapshot.REMOVED : live;
+			if (!written.holds(state)) {
+				captures.record(written.pack(), written.path(), written.baseSha1(), written.baseSize(), state, false);
+			}
+		}
+		captures.persist();
 
-		if (!deletedPaths.equals(initialDeletedPaths)) {
-			snapshotBeforeReconcile(storage, installed, snapshotted);
-			storage.writeOverlayState(installed.modpackId, deletedPaths);
-			mutated = true;
-		}
-		if (mutated && overlayFiles != null) storage.replaceOverlayFiles(installed.modpackId, overlayFiles);
-		ClientOverlaySnapshot patchedOverlay = observed.installedOverlay();
-		if (mutated && overlayFiles != null) {
-			for (String removed : initialDeletedPaths) {
-				if (!deletedPaths.contains(removed) && !overlayFiles.containsKey(removed)) overlayFiles.remove(removed);
-			}
-			for (String deleted : deletedPaths) overlayFiles.put(deleted, new FileState(null, -1, false));
-			patchedOverlay = ClientOverlaySnapshot.of(overlayFiles);
-		}
 		if (repairs > 0) {
 			StateHistory.snapshotIfDirty(
 					storage, reconcileExtraKeys(installed), ClientStateJournal.Kind.SYNC_BACK, installed.modpackId,
 					"put-back-" + repairs);
 		}
-		boolean sameOverlay = observed.target() == null || observed.target().modpackId.equals(installed.modpackId);
-		ClientOverlaySnapshot plannedOverlay = sameOverlay ? patchedOverlay : observed.overlay();
-		if (sameOverlay && patchedOverlay != null) {
-			files.keySet().removeIf(key -> key.root() == Root.OVERLAY);
-			for (var entry : patchedOverlay.files().entrySet()) {
-				files.put(new FileKey(Root.OVERLAY, entry.getKey()), entry.getValue());
-			}
+		if (!capture) {
+			return new Result(
+					observed.verdict(), observed.target(), observed.installed(), observed.active(),
+					observed.expectedConfig(), observed.logicalConfig(), observed.plannedConfig(), observed.pending(),
+					files, observed.sameFiles(), observed.targetItems(), observed.installedItems(), observed.drift(),
+					observed.objects(), observed.mods(), observed.overlay(), observed.installedOverlay(),
+					observed.previousCopies(), observed.selection(), observed.baseline(), observed.projectionChanged());
 		}
+		ClientOverlaySnapshot installedOverlay = storage.overlaySnapshot(installed.modpackId);
+		ClientOverlaySnapshot targetOverlay = observed.target() == null || samePackTarget ? installedOverlay
+				: storage.overlaySnapshot(observed.target().modpackId);
 		UpdatePlanner.SelectionContext selection = observed.selection();
-		if (selection != null && patchedOverlay != null) {
-			selection = new UpdatePlanner.SelectionContext(
-					selection.previousModpackId(), selection.previousManifest(), patchedOverlay.files(),
-					selection.priorGameDir(), selection.availableBaselineObjects(), selection.deselectedPaths());
-		}
+		if (selection != null) selection = selection.withInstalledOverlay(installedOverlay);
 		Map<FileKey, FileKey> sameFiles = sameFiles(
 				storage, files, observed.target() == null ? installed.modpackId : observed.target().modpackId);
 		return new Result(
 				observed.verdict(), observed.target(), observed.installed(), observed.active(),
 				observed.expectedConfig(), observed.logicalConfig(), observed.plannedConfig(), observed.pending(),
 				files, sameFiles, observed.targetItems(), observed.installedItems(), observed.drift(),
-				observed.objects(), observed.mods(), plannedOverlay, patchedOverlay, observed.previousCopies(),
+				observed.objects(), observed.mods(), targetOverlay, installedOverlay, observed.previousCopies(),
 				selection, observed.baseline(), observed.projectionChanged());
+	}
+
+	/**
+	 * The boot's first step after a session whose in-game commits wrote editable files: the game that kept running may
+	 * have written its launched copy back over them. Its bytes are kept as an edit of the version it launched with, the
+	 * written bytes go back in place so this boot runs on the new version, and the record is cleared. A path the pending
+	 * transaction still owes is left to its replay.
+	 */
+	public static void settleSessionWrites(ClientStorage storage) throws IOException {
+		Objects.requireNonNull(storage, "storage");
+		if (storage.sessionWrites().isEmpty()) return;
+		ClientStorageMutation.run(storage, () -> {
+			SessionWrites session = storage.sessionWrites();
+			if (session.isEmpty()) return null;
+			Set<String> owed = new HashSet<>();
+			UpdateJournal.Cursor pending = new UpdateJournal(storage).read();
+			if (pending != null) {
+				for (FileEdit operation : pending.transaction().plan().operations()) {
+					if (operation.root() == Root.GAME_DIR) {
+						owed.add(PathFold.key(LogicalPath.normalize(operation.relativePath())));
+					}
+				}
+			}
+			FileCache cache = storage.identity().files;
+			OverlayCapture captures = new OverlayCapture(storage);
+			Map<SessionWrites.Entry, FileState> diverged = new LinkedHashMap<>();
+			for (SessionWrites.Entry written : session.entries().values()) {
+				if (owed.contains(PathFold.key(written.path()))) continue;
+				FileState live = observeLive(storage.gamePath(written.path()), cache);
+				if (written.holds(live)) continue;
+				FileState state = live == null ? ClientOverlaySnapshot.REMOVED : live;
+				if (written.hasBase()) {
+					captures.record(
+							written.pack(), written.path(), written.baseSha1(), written.baseSize(), state, false);
+				}
+				diverged.put(written, state);
+			}
+			captures.persist();
+			if (!diverged.isEmpty()) {
+				Set<InstanceTree.Key> keys = new TreeSet<>(InstanceTree.Key.ORDER);
+				for (SessionWrites.Entry written : diverged.keySet()) {
+					keys.add(new InstanceTree.Key(Root.GAME_DIR, "", written.path()));
+				}
+				String modpackId = activeModpackId(storage);
+				StateHistory.snapshotIfDirty(
+						storage, keys, ClientStateJournal.Kind.LIVE, modpackId, "before-session-settle");
+				for (SessionWrites.Entry written : diverged.keySet()) restoreWritten(storage, cache, written);
+				StateHistory.snapshotIfDirty(
+						storage, keys, ClientStateJournal.Kind.SYNC_BACK, modpackId,
+						"session-settle-" + diverged.size());
+			}
+			storage.clearSessionWrites();
+			return null;
+		});
+	}
+
+	private static FileState observeLive(Path live, FileCache cache) throws IOException {
+		FileCache.StatSnapshot snapshot;
+		try {
+			snapshot = FileCache.statSnapshot(live);
+		} catch (NoSuchFileException missing) {
+			return null;
+		}
+		if (!snapshot.isTrackedRegularFile()) return null;
+		return new FileState(cache.getOrComputeHashEditable(live, snapshot), snapshot.size(), true);
+	}
+
+	private static void restoreWritten(ClientStorage storage, FileCache cache, SessionWrites.Entry written)
+			throws IOException {
+		Path live = storage.gamePath(written.path());
+		if (!written.written().regularFile()) {
+			if (Files.deleteIfExists(live)) {
+				LOGGER.info("Removed {} again: the running game wrote it back", written.path());
+			}
+			return;
+		}
+		Path object = storage.objectFile(written.written().sha1());
+		if (!FileIntegrity.matchesNamed(object, written.written().size(), written.written().sha1(), cache)) {
+			LOGGER.warn(
+					"The updated version of {} is unavailable locally; keeping what the game wrote", written.path());
+			return;
+		}
+		ClientObjectStore.leaseForPlan(storage, Set.of(written.written().sha1()));
+		VerifiedFileTransfer.publish(
+				VerifiedFileTransfer.Request.of(
+						object, live, written.written().size(), written.written().sha1(), VerifiedFileTransfer.How.COPY,
+						VerifiedFileTransfer.Collision.REPLACE, VerifiedFileTransfer.Protection.MUTABLE).cache(cache));
+		LOGGER.info("Put the updated {} back: the running game wrote its launched copy over it", written.path());
+	}
+
+	private static String activeModpackId(ClientStorage storage) throws IOException {
+		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
+		return active == null ? null : active.modpackId;
 	}
 
 	public static Result afterAcquisition(ClientStorage storage, Result observed, ModpackLoaderService loader)
@@ -823,7 +884,6 @@ public final class ClientGenerationDiff {
 		Map<String, FileState> advertised = advertisedLiveFiles(targetItems, installedItems);
 		ClientOverlaySnapshot overlay = null;
 		ClientOverlaySnapshot installedOverlay;
-		ClientOverlaySnapshot previousOverlay = null;
 		String targetOverlayPack = target == null ? null : target.modpackId;
 		if (targetOverlayPack != null && !targetOverlayPack.isBlank()) {
 			overlay = storage.overlaySnapshot(targetOverlayPack);
@@ -833,11 +893,6 @@ public final class ClientGenerationDiff {
 		if (installedOverlayPack != null && !installedOverlayPack.isBlank()
 				&& !installedOverlayPack.equals(targetOverlayPack)) {
 			installedOverlay = storage.overlaySnapshot(installedOverlayPack);
-		}
-		if (overlay != null) {
-			for (var entry : overlay.files().entrySet()) {
-				files.put(new FileKey(Root.OVERLAY, entry.getKey()), entry.getValue());
-			}
 		}
 
 		List<Path> modChildren = List.of();
@@ -872,9 +927,6 @@ public final class ClientGenerationDiff {
 		UpdatePlanner.SelectionContext selection = null;
 		Set<String> deselected = Set.of();
 		if (target != null && installed != null) {
-			if (!installed.modpackId.equals(target.modpackId)) {
-				previousOverlay = storage.overlaySnapshot(installed.modpackId);
-			}
 			deselected = deselectedPaths(installed, selectedTarget);
 			boolean switches = !installed.modpackId.equals(target.modpackId);
 			if (switches || !deselected.isEmpty()) {
@@ -897,16 +949,8 @@ public final class ClientGenerationDiff {
 			baseline = new Baseline(baseline.priorGameDir(), available);
 		}
 		if (target != null && installed != null) {
-			Map<String, FileState> previousEditableOverlays;
-			if (previousOverlay != null) {
-				previousEditableOverlays = previousOverlay.files();
-			} else if (overlay != null) {
-				previousEditableOverlays = overlay.files();
-			} else {
-				previousEditableOverlays = Map.of();
-			}
 			selection = new UpdatePlanner.SelectionContext(
-					installed.modpackId, installed, previousEditableOverlays, baseline.priorGameDir(),
+					installed.modpackId, installed, installedOverlay, baseline.priorGameDir(),
 					baseline.availableObjectHashes(), deselected);
 		}
 		return new Result(

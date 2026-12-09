@@ -142,7 +142,7 @@ public final class StateHistory {
 				long treeBytes = 0;
 				long missingObjects = 0;
 				Set<String> counted = new HashSet<>();
-				for (TrackedFile file : tree.files()) {
+				for (TrackedFile file : tree.instanceFiles()) {
 					if (counted.add(file.sha1())) treeBytes += file.size();
 					if (!objectKept.computeIfAbsent(
 							file.sha1(),
@@ -211,7 +211,7 @@ public final class StateHistory {
 	private static Map<Key, TrackedFile> filesByKey(InstanceTree tree) {
 		Map<Key, TrackedFile> files = new HashMap<>();
 		if (tree != null) {
-			for (TrackedFile file : tree.files()) files.put(file.key(), file);
+			for (TrackedFile file : tree.instanceFiles()) files.put(file.key(), file);
 		}
 		return files;
 	}
@@ -245,7 +245,7 @@ public final class StateHistory {
 		}
 		List<ChangeSet.Change> changes = new ArrayList<>();
 		if (wholeTree != null) {
-			for (TrackedFile file : wholeTree.files()) {
+			for (TrackedFile file : wholeTree.instanceFiles()) {
 				FileDiff diff = byKey.get(file.key());
 				changes.add(
 						changeOf(
@@ -396,7 +396,7 @@ public final class StateHistory {
 			Map<Key, TrackedFile> liveMap = filesByKey(live);
 			Set<Key> targetKeys = new HashSet<>();
 			List<FileEdit> files = new ArrayList<>();
-			for (TrackedFile file : target.files()) {
+			for (TrackedFile file : target.instanceFiles()) {
 				if (InstanceTree.isRunningModJar(storage.rootedPath(file.root(), file.overlayPackId(), file.path()))) {
 					continue;
 				}
@@ -408,7 +408,7 @@ public final class StateHistory {
 								file.root(), file.overlayPackId(), file.path(), before,
 								new Content(file.sha1(), file.size()), Boolean.TRUE, null, null, null));
 			}
-			for (TrackedFile file : live.files()) {
+			for (TrackedFile file : live.instanceFiles()) {
 				if (file.root() == Root.PROJECTION || targetKeys.contains(file.key())) continue;
 				if (InstanceTree.isRunningModJar(storage.rootedPath(file.root(), file.overlayPackId(), file.path()))) {
 					continue;
@@ -688,7 +688,7 @@ public final class StateHistory {
 	}
 
 	private static boolean blobsPresent(ClientStorage storage, InstanceTree tree, FileCache cache) {
-		for (TrackedFile file : tree.files()) {
+		for (TrackedFile file : tree.instanceFiles()) {
 			if (!FileIntegrity.matchesNamed(storage.objectFile(file.sha1()), file.size(), file.sha1(), cache)) {
 				return false;
 			}
@@ -702,9 +702,9 @@ public final class StateHistory {
 			projected.put(plannedKey(plan, file.root(), file.overlayPackId(), file.relativePath()), file);
 		}
 		Map<Key, TrackedFile> liveFiles = new HashMap<>();
-		for (TrackedFile file : live.files()) liveFiles.put(file.key(), file);
+		for (TrackedFile file : live.instanceFiles()) liveFiles.put(file.key(), file);
 		Map<Key, TrackedFile> headFiles = new HashMap<>();
-		for (TrackedFile file : head.files()) headFiles.put(file.key(), file);
+		for (TrackedFile file : head.instanceFiles()) headFiles.put(file.key(), file);
 		if (!liveFiles.keySet().equals(headFiles.keySet())) return false;
 		for (Key key : liveFiles.keySet()) {
 			TrackedFile now = liveFiles.get(key);

@@ -179,9 +179,9 @@ class ClientGenerationDiffTest {
 			assertEquals(ClientGenerationDiff.Verdict.CURRENT, observed.verdict());
 			assertFalse(observed.drift().contains(new FileKey(Root.GAME_DIR, EDITABLE)));
 			observed = ClientGenerationDiff.reconcile(fixture.storage(), observed);
-			String overlayHash = fixture.storage()
-					.readOverlayFiles(fixture.target().manifest().modpackId())
-					.get(EDITABLE).sha1;
+			String overlayHash = OverlayRows.edits(fixture.storage(), fixture.target().manifest().modpackId())
+					.get(EDITABLE)
+					.sha1();
 			assertEquals(
 					"player edit", Files.readString(fixture.storage().objectFile(overlayHash), StandardCharsets.UTF_8));
 		}

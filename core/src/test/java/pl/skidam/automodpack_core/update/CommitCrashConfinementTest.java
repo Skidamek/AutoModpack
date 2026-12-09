@@ -102,7 +102,7 @@ class CommitCrashConfinementTest extends CommitCrashFixtures {
 	}
 
 	@Test
-	void theCommitKeepsOnlyTombstonesTheTargetShipsAsEditable() throws Exception {
+	void theCommitKeepsRowsOfPathsTheTargetStoppedShipping() throws Exception {
 		ClientStorage storage = storage();
 		byte[] keptBytes = bytes("kept\n");
 		String kept = store(storage, keptBytes);
@@ -115,21 +115,23 @@ class CommitCrashConfinementTest extends CommitCrashFixtures {
 								Root.PROJECTION, "config/kept.txt", OperationType.INSTALL_OBJECT, kept,
 								keptBytes.length, null)),
 				finalState(kept, PlanRows.projected(Root.OVERLAY, "config/kept.txt", false, null, -1)));
-		storage.writeOverlayState(PACK, Set.of("config/stale.toml", "config/kept.txt"));
+		OverlayRows.removeLegacy(storage, PACK, "config/stale.toml");
+		OverlayRows.removeLegacy(storage, PACK, "config/kept.txt");
 		new UpdateJournal(storage).write(UpdateTestFixtures.createTransaction(storage, plan, target));
 		assertInstanceOf(UpdateCommit.Applied.class, commits(storage).run(new UpdateCommit.Recover(null)));
-		assertEquals(List.of("config/kept.txt"), storage.readOverlayState(PACK).deletedPaths);
+		// Rows are the player's and no commit writes them: a version the pack dropped may come back.
+		assertEquals(Set.of("config/kept.txt", "config/stale.toml"), OverlayRows.removals(storage, PACK));
 		assertFalse(Files.exists(storage.gamePath("config/kept.txt")));
 	}
 
 	@Test
-	void aPublishedReplayDoesNotCompareTombstonesThePlanItselfRewrites() throws Exception {
+	void aPublishedReplayLeavesOverlayRowsAlone() throws Exception {
 		ClientStorage storage = storage();
 		byte[] keptBytes = bytes("kept\n");
 		String kept = store(storage, keptBytes);
 		SelectedModpackTarget target = UpdateTestFixtures
 				.target(storage, "config/kept.txt", "config", false, kept, keptBytes.length);
-		storage.writeOverlayState(PACK, Set.of("config/example-client.toml"));
+		OverlayRows.removeLegacy(storage, PACK, "config/example-client.toml");
 		UpdatePlan plan = UpdateTestFixtures.plan(
 				target,
 				sorted(
@@ -143,7 +145,7 @@ class CommitCrashConfinementTest extends CommitCrashFixtures {
 		assertInstanceOf(UpdateCommit.Applied.class, commits(storage).run(new UpdateCommit.Recover(cause -> {
 			throw new AssertionError("a published replay must not rebuild: " + cause.message());
 		})));
-		assertTrue(storage.readOverlayState(PACK).deletedPaths.isEmpty());
+		assertEquals(Set.of("config/example-client.toml"), OverlayRows.removals(storage, PACK));
 	}
 
 	@Test
@@ -165,9 +167,9 @@ class CommitCrashConfinementTest extends CommitCrashFixtures {
 		new UpdateJournal(storage).write(transaction);
 		byte[] edit = bytes("player edit\n");
 		String editHash = store(storage, edit);
-		storage.writeOverlayFile(PACK, "config/kept.txt", editHash, edit.length);
+		OverlayRows.putLegacy(storage, PACK, "config/kept.txt", editHash, edit.length);
 		assertInstanceOf(UpdateCommit.ReplanRequired.class, commits(storage).run(new UpdateCommit.Recover(null)));
-		assertEquals(editHash, storage.readOverlayFiles(PACK).get("config/kept.txt").sha1);
+		assertEquals(editHash, OverlayRows.edits(storage, PACK).get("config/kept.txt").sha1());
 	}
 
 	@Test

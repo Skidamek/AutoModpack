@@ -47,17 +47,16 @@ public final class PackLifecycle {
 		if (activeState != null && normalizedModpackId.equals(activeState.modpackId)) {
 			throw new IOException("Cannot forget the active modpack");
 		}
-		// Every removed section lives in the one state document: one locked write drops them together instead of four.
+		// The player's edits live as long as the pack's history: a timeline that can still restore the pack keeps them.
+		boolean historyKept = StateHistory.referencedModpackIdsLocked(storage).contains(normalizedModpackId);
+		// Every removed section lives in the one state document: one locked write drops them together.
 		storage.stateFiles().update(state -> {
 			state.relayedPacks.remove(normalizedModpackId);
 			state.compactionReceipts.remove(normalizedModpackId);
-			state.overlayFiles.remove(normalizedModpackId);
-			state.overlayTombstones.remove(normalizedModpackId);
+			if (!historyKept) state.overlays.remove(normalizedModpackId);
 			state.selections.remove(normalizedModpackId);
 		});
-		if (!StateHistory.referencedModpackIdsLocked(storage).contains(normalizedModpackId)) {
-			FileTrees.delete(storage.historyPackDirectory(normalizedModpackId));
-		}
+		if (!historyKept) FileTrees.delete(storage.historyPackDirectory(normalizedModpackId));
 		FileTrees.delete(storage.connectionFile(normalizedModpackId).getParent());
 		ClientObjectStore.pruneUnreachableObjects(storage);
 	}
@@ -68,8 +67,12 @@ public final class PackLifecycle {
 		for (String modpackId : candidates) {
 			if (!Files.exists(storage.historyPackDirectory(modpackId), LinkOption.NOFOLLOW_LINKS)) continue;
 			if (generations.hasLocalState(modpackId)) continue;
-			if (timelinePacks.contains(modpackId)) archived.add(modpackId);
-			else FileTrees.delete(storage.historyPackDirectory(modpackId));
+			if (timelinePacks.contains(modpackId)) {
+				archived.add(modpackId);
+			} else {
+				storage.clearOverlay(modpackId);
+				FileTrees.delete(storage.historyPackDirectory(modpackId));
+			}
 		}
 		return Set.copyOf(archived);
 	}

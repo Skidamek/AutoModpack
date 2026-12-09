@@ -348,14 +348,9 @@ public final class InstanceTree {
 		Map<String, Object> objectKeys = new HashMap<>();
 		List<TrackedFile> files = new ArrayList<>();
 		for (Key key : paths) {
-			if (key.root() == Root.OVERLAY) {
-				ClientStorageJsons.ClientFileRefFields ref = storage.readOverlayFiles(key.overlayPackId())
-						.get(key.path());
-				if (ref != null) {
-					files.add(new TrackedFile(Root.OVERLAY, key.overlayPackId(), key.path(), ref.sha1, ref.size));
-				}
-				continue;
-			}
+			// Overlay rows are the player's intent store, not instance state: the live files they shaped are tracked, and
+			// rows only ever change through reconcile, so the timeline neither records nor restores them.
+			if (key.root() == Root.OVERLAY) continue;
 			if (key.root() == Root.PROJECTION) {
 				UpdatePlan.FileEdit projected = publishedProjection.get(key.path());
 				if (projected != null) {
@@ -446,43 +441,46 @@ public final class InstanceTree {
 
 	static LiveIdentity observeIdentity(ClientStorage storage) throws IOException {
 		ClientStorageJsons.ClientGenerationStateFields active = storage.readActiveState();
-		List<Tombstone> tombstones = new ArrayList<>();
-		for (String modpackId : new ClientGenerationStore(storage).installedPackIds()) {
-			List<String> deleted = storage.readOverlayState(modpackId).deletedPaths;
-			if (!deleted.isEmpty()) tombstones.add(new Tombstone(modpackId, deleted));
-		}
 		LauncherVersionSwapper.Versions launcherVersions = LauncherVersionSwapper
 				.currentVersions(storage.gameDirectory());
-		if (active == null) return new LiveIdentity("", "", false, null, tombstones, launcherVersions);
+		// Overlay tombstones are the player's intent, kept in state.json; only trees from older versions carry them.
+		if (active == null) return new LiveIdentity("", "", false, null, List.of(), launcherVersions);
 		SelectionIntent selection = new ClientGenerationStore(storage).appliedSelection(active.modpackId).orElse(null);
 		return new LiveIdentity(
-				active.modpackId, active.contentToken, active.detached, selection, tombstones, launcherVersions);
+				active.modpackId, active.contentToken, active.detached, selection, List.of(), launcherVersions);
 	}
 
 	boolean sameAs(InstanceTree other) {
 		return sha1().equals(other.sha1());
 	}
 
+	/** Equal instance state; overlay rows and tombstones an older tree recorded are intent, not state, and never compared. */
 	boolean sameRestorableState(InstanceTree other) {
 		if (!sameFiles(other)) return false;
 		LiveIdentity left = identity;
 		LiveIdentity right = other.identity;
 		return left.activeModpackId().equals(right.activeModpackId())
 				&& left.contentToken().equals(right.contentToken())
-				&& Objects.equals(left.selection(), right.selection()) && left.tombstones().equals(right.tombstones())
-				&& (right.launcherVersions() == null
+				&& Objects.equals(left.selection(), right.selection()) && (right.launcherVersions() == null
 						|| Objects.equals(left.launcherVersions(), right.launcherVersions()));
 	}
 
 	boolean sameFiles(InstanceTree other) {
-		if (files.size() != other.files.size()) return false;
+		List<TrackedFile> mine = instanceFiles();
+		List<TrackedFile> theirs = other.instanceFiles();
+		if (mine.size() != theirs.size()) return false;
 		Map<Key, TrackedFile> right = new HashMap<>();
-		for (TrackedFile file : other.files) right.put(file.key(), file);
-		for (TrackedFile left : files) {
+		for (TrackedFile file : theirs) right.put(file.key(), file);
+		for (TrackedFile left : mine) {
 			TrackedFile match = right.get(left.key());
 			if (match == null || !left.sha1().equals(match.sha1()) || left.size() != match.size()) return false;
 		}
 		return true;
+	}
+
+	/** The files that make up the instance: every row but the overlay rows an older tree recorded. */
+	public List<TrackedFile> instanceFiles() {
+		return files.stream().filter(file -> file.root() != Root.OVERLAY).toList();
 	}
 
 	/** The canonical form {@link #sha1()} hashes; a timeline line stores exactly this for a whole tree. */

@@ -7,15 +7,15 @@ import java.lang.ref.WeakReference;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.TreeSet;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -388,136 +388,68 @@ public final class ClientStorage {
 		return connectionFile(modpackId).resolveSibling("connection.json.lock");
 	}
 
-	/** The pack's overlay refs, each pointing into CAS; empty when none was persisted. */
-	public Map<String, ClientStorageJsons.ClientFileRefFields> readOverlayFiles(String modpackId) throws IOException {
-		return Map.copyOf(stateFiles.read().overlayFiles.getOrDefault(ModpackId.requireValid(modpackId), Map.of()));
-	}
-
-	/** Records one overlay ref and clears the matching tombstone, in one state.json write. */
-	public void writeOverlayFile(String modpackId, String logicalPath, String sha1, long size) throws IOException {
-		ClientStorageJsons.ClientFileRefFields ref = new ClientStorageJsons.ClientFileRefFields();
-		ref.sha1 = sha1;
-		ref.size = size;
-		applyOverlayChanges(modpackId, Map.of(logicalPath, ref), Set.of());
-	}
-
-	/** Forgets one overlay ref and its tombstone; a no-op when neither exists. */
-	public void removeOverlayFile(String modpackId, String logicalPath) throws IOException {
-		applyOverlayChanges(modpackId, Map.of(), Set.of(logicalPath));
+	/** The pack's overlay rows, each answer pointing into CAS; empty when none was persisted. */
+	public List<ClientOverlaySnapshot.Row> readOverlayRows(String modpackId) throws IOException {
+		List<ClientStorageJsons.OverlayRowFields> fields = stateFiles.read().overlays
+				.getOrDefault(ModpackId.requireValid(modpackId), List.of());
+		List<ClientOverlaySnapshot.Row> rows = new ArrayList<>(fields.size());
+		for (ClientStorageJsons.OverlayRowFields row : fields) rows.add(ClientStateFiles.row(row));
+		return rows;
 	}
 
 	/**
-	 * Applies a whole batch of overlay rows in one state.json mutation: every ref of the batch is recorded and every
-	 * tombstone cleared together, so a commit that changes many editable paths pays one durable write instead of one per
-	 * file.
+	 * Records and forgets overlay rows of one pack in one state.json mutation: a row replaces the one with its key, and a
+	 * removed key forgets its row. A pass that captures many editable paths pays one durable write.
 	 */
-	public void applyOverlayChanges(
+	public void applyOverlayRows(
 			String modpackId,
-			Map<String, ClientStorageJsons.ClientFileRefFields> writes,
-			Set<String> removals) throws IOException {
+			Collection<ClientOverlaySnapshot.Row> puts,
+			Collection<ClientOverlaySnapshot.Key> removals) throws IOException {
 		String pack = ModpackId.requireValid(modpackId);
-		Map<String, ClientStorageJsons.ClientFileRefFields> refs = new LinkedHashMap<>();
-		for (var entry : writes.entrySet()) {
-			String path = requireLogicalPath(entry.getKey());
-			ClientStorageJsons.ClientFileRefFields ref = entry.getValue();
-			if (ref == null || !HashUtils.isSha1(ref.sha1) || ref.size < 0) {
-				throw new IllegalArgumentException("Overlay file reference is invalid: " + path);
-			}
-			ClientStorageJsons.ClientFileRefFields copy = new ClientStorageJsons.ClientFileRefFields();
-			copy.sha1 = HashUtils.normalizeSha1(ref.sha1);
-			copy.size = ref.size;
-			refs.put(path, copy);
-		}
-		TreeSet<String> canonicalRemovals = new TreeSet<>();
-		for (String path : removals) canonicalRemovals.add(requireLogicalPath(path));
-		if (refs.isEmpty() && canonicalRemovals.isEmpty()) return;
-		stateFiles.update(fields -> {
-			if (!canonicalRemovals.isEmpty()) {
-				Map<String, ClientStorageJsons.ClientFileRefFields> files = fields.overlayFiles.get(pack);
-				if (files != null) {
-					files.keySet().removeAll(canonicalRemovals);
-					if (files.isEmpty()) fields.overlayFiles.remove(pack);
-				}
-				for (String path : canonicalRemovals) removeTombstone(fields, pack, path);
-			}
-			if (!refs.isEmpty()) {
-				fields.overlayFiles.computeIfAbsent(pack, ignored -> new LinkedHashMap<>()).putAll(refs);
-				for (String path : refs.keySet()) removeTombstone(fields, pack, path);
-			}
+		if (puts.isEmpty() && removals.isEmpty()) return;
+		ClientStorageMutation.run(this, () -> {
+			Map<ClientOverlaySnapshot.Key, ClientOverlaySnapshot.Row> rows = new TreeMap<>(
+					ClientOverlaySnapshot.Key.ORDER);
+			for (ClientOverlaySnapshot.Row row : readOverlayRows(pack)) rows.put(row.key(), row);
+			Map<ClientOverlaySnapshot.Key, ClientOverlaySnapshot.Row> before = new HashMap<>(rows);
+			for (ClientOverlaySnapshot.Key key : removals) rows.remove(key);
+			for (ClientOverlaySnapshot.Row row : puts) rows.put(row.key(), row);
+			// An unchanged answer set pays no durable write: reconcile runs before every plan.
+			if (rows.equals(before)) return null;
+			List<ClientStorageJsons.OverlayRowFields> written = new ArrayList<>(rows.size());
+			for (ClientOverlaySnapshot.Row row : rows.values()) written.add(ClientStateFiles.fields(row));
+			stateFiles.update(fields -> {
+				if (written.isEmpty()) fields.overlays.remove(pack);
+				else fields.overlays.put(pack, written);
+			});
+			return null;
 		});
 	}
 
-	/** Replaces a pack's whole ref set with the regular files of {@code files}, in one state.json write. */
-	public void replaceOverlayFiles(String modpackId, Map<String, UpdatePlan.FileState> files) throws IOException {
-		String pack = ModpackId.requireValid(modpackId);
-		Map<String, ClientStorageJsons.ClientFileRefFields> refs = new LinkedHashMap<>();
-		for (var entry : new TreeMap<>(files).entrySet()) {
-			UpdatePlan.FileState state = entry.getValue();
-			if (state == null || !state.regularFile()) continue;
-			ClientStorageJsons.ClientFileRefFields ref = new ClientStorageJsons.ClientFileRefFields();
-			ref.sha1 = HashUtils.normalizeSha1(state.sha1());
-			ref.size = state.size();
-			refs.put(requireLogicalPath(entry.getKey()), ref);
-		}
-		if (sameRefs(readOverlayFiles(pack), refs)) return;
-		stateFiles.update(fields -> {
-			if (refs.isEmpty()) fields.overlayFiles.remove(pack);
-			else fields.overlayFiles.put(pack, refs);
+	/** The files an in-game commit wrote that the next boot settles; none outside such a session. */
+	public SessionWrites sessionWrites() {
+		return stateFiles.readSessionWrites();
+	}
+
+	/** Adds one in-game commit's writes, keeping the launched base of every path this session already wrote. */
+	public void recordSessionWrites(Collection<SessionWrites.Entry> writes) throws IOException {
+		if (writes.isEmpty()) return;
+		ClientStorageMutation.run(this, () -> {
+			stateFiles.writeSessionWrites(stateFiles.readSessionWrites().plus(writes));
+			return null;
 		});
 	}
 
-	private static boolean sameRefs(
-			Map<String, ClientStorageJsons.ClientFileRefFields> left,
-			Map<String, ClientStorageJsons.ClientFileRefFields> right) {
-		if (!left.keySet().equals(right.keySet())) return false;
-		for (var entry : left.entrySet()) {
-			ClientStorageJsons.ClientFileRefFields a = entry.getValue();
-			ClientStorageJsons.ClientFileRefFields b = right.get(entry.getKey());
-			if (b == null || !a.sha1.equals(b.sha1) || a.size != b.size) return false;
-		}
-		return true;
+	public void clearSessionWrites() throws IOException {
+		if (stateFiles.readSessionWrites().isEmpty()) return;
+		stateFiles.writeSessionWrites(SessionWrites.NONE);
 	}
 
-	private static void removeTombstone(ClientStorageJsons.ClientStateFields fields, String pack, String path) {
-		List<String> deleted = fields.overlayTombstones.get(pack);
-		if (deleted == null || !deleted.contains(path)) return;
-		List<String> remaining = deleted.stream().filter(value -> !value.equals(path)).toList();
-		if (remaining.isEmpty()) fields.overlayTombstones.remove(pack);
-		else fields.overlayTombstones.put(pack, remaining);
-	}
-
-	/** The pack's overlay tombstones, or an empty overlay state when none was persisted. Unusable content fails this boot in place so deleted overlay files cannot silently return. */
-	public ClientStorageJsons.ClientOverlayFields readOverlayState(String modpackId) throws IOException {
-		String normalizedModpackId = ModpackId.requireValid(modpackId);
-		List<String> deleted = stateFiles.read().overlayTombstones.getOrDefault(normalizedModpackId, List.of());
-		ClientStorageJsons.ClientOverlayFields fields = new ClientStorageJsons.ClientOverlayFields();
-		fields.modpackId = normalizedModpackId;
-		fields.deletedPaths = List.copyOf(deleted);
-		return fields;
-	}
-
-	public void writeOverlayState(String modpackId, Set<String> deletedPaths) throws IOException {
-		String normalizedModpackId = ModpackId.requireValid(modpackId);
-		TreeSet<String> canonical = new TreeSet<>();
-		for (String path : deletedPaths) canonical.add(requireLogicalPath(path));
-		ClientStorageJsons.ClientOverlayFields current = readOverlayState(normalizedModpackId);
-		if (current.deletedPaths.equals(List.copyOf(canonical))) return;
-		stateFiles.update(fields -> {
-			if (canonical.isEmpty()) fields.overlayTombstones.remove(normalizedModpackId);
-			else fields.overlayTombstones.put(normalizedModpackId, List.copyOf(canonical));
-		});
-	}
-
+	/** Forgets every overlay row of one pack: the player's edits leave with the pack's history. */
 	public void clearOverlay(String modpackId) throws IOException {
 		String normalizedModpackId = ModpackId.requireValid(modpackId);
-		if (!stateFiles.read().overlayFiles.containsKey(normalizedModpackId)
-				&& !stateFiles.read().overlayTombstones.containsKey(normalizedModpackId)) {
-			return;
-		}
-		stateFiles.update(fields -> {
-			fields.overlayFiles.remove(normalizedModpackId);
-			fields.overlayTombstones.remove(normalizedModpackId);
-		});
+		if (!stateFiles.read().overlays.containsKey(normalizedModpackId)) return;
+		stateFiles.update(fields -> fields.overlays.remove(normalizedModpackId));
 	}
 
 	public String overlayDigest(String modpackId) throws IOException {

@@ -21,6 +21,7 @@ import pl.skidam.automodpack_core.config.ClientConfigJsons;
 import pl.skidam.automodpack_core.fs.DurableFiles;
 import pl.skidam.automodpack_core.fs.FileIntegrity;
 import pl.skidam.automodpack_core.fs.FileTrees;
+import pl.skidam.automodpack_core.fs.PathFold;
 import pl.skidam.automodpack_core.fs.VerifiedFileTransfer;
 import pl.skidam.automodpack_core.json.ConfigTools;
 import pl.skidam.automodpack_core.json.Durable;
@@ -182,10 +183,12 @@ final class ClientStateLegacyImport {
 						.unique(overlayJson, ClientStorageJsons.ClientOverlayFields.class, "Client overlay state")
 						.readUnlocked()
 						.orElse(null);
-				if (overlay != null && overlay.deletedPaths != null && !overlay.deletedPaths.isEmpty()
-						&& !state.overlayTombstones.containsKey(packId)) {
-					state.overlayTombstones.put(packId, overlay.deletedPaths);
-					changed = true;
+				if (overlay != null && overlay.deletedPaths != null && !overlay.deletedPaths.isEmpty()) {
+					for (String path : overlay.deletedPaths) {
+						changed |= putLegacyRow(
+								state, packId, new ClientOverlaySnapshot.Row(
+										LogicalPath.normalize(path), "", -1, ClientOverlaySnapshot.REMOVED));
+					}
 				}
 			}
 		}
@@ -208,9 +211,13 @@ final class ClientStateLegacyImport {
 			if (!ModpackId.isValid(packId)) continue;
 			Map<String, ClientStorageJsons.ClientFileRefFields> refs = ingestOverlayTree(storage, overlayTree);
 			importedOverlayTrees.add(overlayTree);
-			if (refs.isEmpty()) continue;
-			state.overlayFiles.computeIfAbsent(packId, ignored -> new TreeMap<>()).putAll(refs);
-			changed = true;
+			for (var ref : refs.entrySet()) {
+				changed |= putLegacyRow(
+						state, packId,
+						new ClientOverlaySnapshot.Row(
+								ref.getKey(), "", -1,
+								new UpdatePlan.FileState(ref.getValue().sha1, ref.getValue().size, true)));
+			}
 		}
 
 		if (changed) {
@@ -232,6 +239,25 @@ final class ClientStateLegacyImport {
 			}
 		}
 		for (Path compaction : compactionFiles) Files.deleteIfExists(compaction);
+	}
+
+	/**
+	 * rc.7 recorded no version an edit was made against, so its rows land as legacy rows; an existing row for the path
+	 * is newer and wins, which keeps a repeated interrupted import from overwriting a capture made since.
+	 */
+	private static boolean putLegacyRow(
+			ClientStorageJsons.ClientStateFields state,
+			String packId,
+			ClientOverlaySnapshot.Row row) {
+		List<ClientStorageJsons.OverlayRowFields> rows = state.overlays
+				.computeIfAbsent(packId, ignored -> new ArrayList<>());
+		for (ClientStorageJsons.OverlayRowFields existing : rows) {
+			if (PathFold.key(existing.path).equals(row.key().foldedPath())) return false;
+		}
+		rows = new ArrayList<>(rows);
+		rows.add(ClientStateFiles.fields(row));
+		state.overlays.put(packId, rows);
+		return true;
 	}
 
 	/**
