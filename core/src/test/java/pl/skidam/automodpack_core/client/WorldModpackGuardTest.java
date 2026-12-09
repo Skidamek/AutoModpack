@@ -11,8 +11,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
@@ -70,7 +68,6 @@ class WorldModpackGuardTest {
 		assertEquals("Alpha", stamp.modpackName());
 		assertEquals(document.contentToken(), stamp.contentToken());
 		assertEquals(1, stamp.packSeq());
-		assertEquals(List.of("main"), stamp.enabledGroups());
 		assertFalse(stamp.updatedAt().isBlank());
 		assertFalse(WorldModpackGuard.evaluate(world, storage).warn());
 	}
@@ -209,62 +206,19 @@ class WorldModpackGuardTest {
 	}
 
 	@Test
-	void disabledOptionalGroupWarnsAndTheSwitchReenablesIt() throws Exception {
+	void togglingOptionalGroupsIsAllowed() throws Exception {
 		ClientStorage storage = storage();
 		PackDocument document = pack(storage, PACK_A, "Alpha", TestPacks.CREATED, mainAndOptionalGroup(), null);
-		SelectionIntent applied = SelectionIntent.ofEnabled(Set.of("main"));
-		storage.writeActiveState(new ActivePointer(document, applied));
+		storage.writeActiveState(new ActivePointer(document, SelectionIntent.ofEnabled(Set.of("main", "extra"))));
 
-		Path world = world("optional-disabled");
-		writeStamp(world, PACK_A, "Alpha", document.contentToken(), 1, List.of("main", "extra"));
-
-		WorldModpackGuard.Decision decision = WorldModpackGuard.evaluate(world, storage);
-		assertTrue(decision.warn());
-		assertEquals(WorldModpackGuard.MismatchKind.MISSING_OPTIONAL_GROUPS, decision.mismatch().kind());
-		assertEquals(List.of("extra"), decision.mismatch().missingGroups());
-		WorldModpackGuard.SwitchTarget target = decision.mismatch().switchTarget();
-		assertNotNull(target);
-		assertEquals(document.contentToken(), target.document().contentToken());
-		assertTrue(target.selection().enabled().containsAll(Set.of("main", "extra")));
-	}
-
-	@Test
-	void disabledRecommendedDefaultGroupWarnsAndSwitchReenablesIt() throws Exception {
-		ClientStorage storage = storage();
-		Map<String, GroupFixture> groups = Map.of(
-				"main", new GroupFixture(GroupSelectionMode.REQUIRED, Map.of("mods/main.jar", "main-content")), "rec",
-				new GroupFixture(GroupSelectionMode.RECOMMENDED, Map.of("mods/rec.jar", "rec-content")));
-		PackDocument document = pack(storage, PACK_A, "Alpha", TestPacks.CREATED, groups, null);
-		storage.writeActiveState(new ActivePointer(document, SelectionIntent.DEFAULTS));
-
-		Path world = world("recommended-disabled");
+		Path world = world("optional-toggled");
 		WorldModpackGuard.recordWorldOpened(world, storage);
-		assertEquals(List.of("main", "rec"), WorldModpackGuard.readStamp(world).orElseThrow().enabledGroups());
+		storage.writeActiveState(new ActivePointer(document, new SelectionIntent(Set.of(), Set.of("extra"))));
+		assertFalse(WorldModpackGuard.evaluate(world, storage).warn());
 
-		SelectionIntent disabledRec = new SelectionIntent(Set.of(), Set.of("rec"));
-		storage.writeActiveState(new ActivePointer(document, disabledRec));
-
-		WorldModpackGuard.Decision decision = WorldModpackGuard.evaluate(world, storage);
-		assertTrue(decision.warn());
-		assertEquals(WorldModpackGuard.MismatchKind.MISSING_OPTIONAL_GROUPS, decision.mismatch().kind());
-		assertEquals(List.of("rec"), decision.mismatch().missingGroups());
-		WorldModpackGuard.SwitchTarget target = decision.mismatch().switchTarget();
-		assertNotNull(target);
-		assertFalse(target.selection().disabled().contains("rec"));
-	}
-
-	@Test
-	void newlyAddedOptionalGroupIsAllowed() throws Exception {
-		ClientStorage storage = storage();
-		PackDocument document = pack(storage, PACK_A, "Alpha", TestPacks.CREATED, mainAndOptionalGroup(), null);
-		SelectionIntent applied = SelectionIntent.ofEnabled(Set.of("main", "extra"));
-		storage.writeActiveState(new ActivePointer(document, applied));
-
-		Path world = world("optional-added");
-		writeStamp(world, PACK_A, "Alpha", document.contentToken(), 1, List.of("main"));
-
-		WorldModpackGuard.Decision decision = WorldModpackGuard.evaluate(world, storage);
-		assertFalse(decision.warn());
+		WorldModpackGuard.recordWorldOpened(world, storage);
+		storage.writeActiveState(new ActivePointer(document, SelectionIntent.ofEnabled(Set.of("main", "extra"))));
+		assertFalse(WorldModpackGuard.evaluate(world, storage).warn());
 	}
 
 	@Test
@@ -282,7 +236,7 @@ class WorldModpackGuardTest {
 	void invalidModpackIdInStampIsIgnoredAndTheWorldIsAllowed() throws Exception {
 		ClientStorage storage = storage();
 		Path world = world("invalid-id");
-		writeStamp(world, "not-a-valid-id", "Broken", "0".repeat(40), 1, List.of());
+		writeStamp(world, "not-a-valid-id", "Broken", "0".repeat(40), 1);
 
 		assertTrue(WorldModpackGuard.readStamp(world).isEmpty());
 		WorldModpackGuard.Decision decision = WorldModpackGuard.evaluate(world, storage);
@@ -299,7 +253,7 @@ class WorldModpackGuardTest {
 		storage.writeActiveState(new ActivePointer(packB, selection));
 
 		Path world = world("prefer-latest");
-		writeStamp(world, PACK_A, "Alpha", first.contentToken(), 1, List.of("main"));
+		writeStamp(world, PACK_A, "Alpha", first.contentToken(), 1);
 
 		WorldModpackGuard.Decision decision = WorldModpackGuard.evaluate(world, storage);
 		assertEquals(WorldModpackGuard.MismatchKind.DIFFERENT_MODPACK, decision.mismatch().kind());
@@ -317,7 +271,7 @@ class WorldModpackGuardTest {
 		storage.writeActiveState(new ActivePointer(packB, selection));
 
 		Path world = world("fallback");
-		writeStamp(world, PACK_A, "Alpha", first.contentToken(), 5, List.of("main"));
+		writeStamp(world, PACK_A, "Alpha", first.contentToken(), 5);
 
 		WorldModpackGuard.Decision decision = WorldModpackGuard.evaluate(world, storage);
 		assertEquals(WorldModpackGuard.MismatchKind.DIFFERENT_MODPACK, decision.mismatch().kind());
@@ -334,7 +288,7 @@ class WorldModpackGuardTest {
 		storage.writeActiveState(new ActivePointer(packB, selection));
 
 		Path world = world("missing-cas");
-		writeStamp(world, PACK_A, "Alpha", document.contentToken(), 1, List.of("main"));
+		writeStamp(world, PACK_A, "Alpha", document.contentToken(), 1);
 
 		String contentHash = HashUtils.sha1("alpha".getBytes(StandardCharsets.UTF_8));
 		assertTrue(ImmutableFiles.deleteIfExists(storage.objectFile(contentHash)));
@@ -388,20 +342,14 @@ class WorldModpackGuardTest {
 		return document;
 	}
 
-	private static void writeStamp(
-			Path world,
-			String modpackId,
-			String modpackName,
-			String contentToken,
-			long packSeq,
-			List<String> enabledGroups) throws IOException {
+	private static void writeStamp(Path world, String modpackId, String modpackName, String contentToken, long packSeq)
+			throws IOException {
 		WorldModpackGuard.WorldStampFields fields = new WorldModpackGuard.WorldStampFields();
 		fields.schemaVersion = 1;
 		fields.modpackId = modpackId;
 		fields.modpackName = modpackName;
 		fields.contentToken = contentToken;
 		fields.packSeq = packSeq;
-		fields.enabledGroups = new ArrayList<>(enabledGroups);
 		fields.updatedAt = Instant.now().toString();
 		DurableFiles
 				.writeAtomic(world.resolve(STAMP), ConfigTools.GSON.toJson(fields).getBytes(StandardCharsets.UTF_8));

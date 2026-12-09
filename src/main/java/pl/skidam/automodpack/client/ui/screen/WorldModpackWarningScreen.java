@@ -18,13 +18,13 @@ import pl.skidam.automodpack.client.ui.widget.CheckboxWidget;
 import pl.skidam.automodpack_core.screen.ActionAreaLayout;
 
 /**
- * Warns before a singleplayer world opens under a different modpack, an older pack generation or with groups now off.
+ * Warns before a singleplayer world opens under a different modpack or an older pack generation.
  * The screen is dumb: the caller hands it a {@link Model} and the four outcomes, and it never reads pack storage.
  */
 public final class WorldModpackWarningScreen extends VersionedScreen {
 	/** Why the world and the active modpack disagree; picks the body paragraph and the primary action label. */
 	public enum Reason {
-		DIFFERENT_PACK, NO_ACTIVE_PACK, OLDER_GENERATION, MISSING_GROUPS
+		DIFFERENT_PACK, NO_ACTIVE_PACK, OLDER_GENERATION
 	}
 
 	/** Everything the screen shows; {@code switchAvailable} says whether the expected pack can be applied offline. */
@@ -151,7 +151,6 @@ public final class WorldModpackWarningScreen extends VersionedScreen {
 				VersionedText.str("automodpack.worldGuard.body.differentPack", expected, model.currentPackName());
 			case NO_ACTIVE_PACK -> VersionedText.str("automodpack.worldGuard.body.noActivePack", expected);
 			case OLDER_GENERATION -> VersionedText.str("automodpack.worldGuard.body.olderGeneration", expected);
-			case MISSING_GROUPS -> VersionedText.str("automodpack.worldGuard.body.missingGroups", expected);
 		};
 	}
 
@@ -178,7 +177,6 @@ public final class WorldModpackWarningScreen extends VersionedScreen {
 		return switch (model.reason()) {
 			case DIFFERENT_PACK, NO_ACTIVE_PACK -> VersionedText.text("automodpack.worldGuard.action.switchPack");
 			case OLDER_GENERATION -> VersionedText.text("automodpack.worldGuard.action.switchVersion");
-			case MISSING_GROUPS -> VersionedText.text("automodpack.worldGuard.action.enableGroups");
 		};
 	}
 

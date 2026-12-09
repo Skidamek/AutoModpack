@@ -134,7 +134,6 @@ public final class WorldLoadGuard {
 			case NO_ACTIVE_MODPACK -> WorldModpackWarningScreen.Reason.NO_ACTIVE_PACK;
 			case DIFFERENT_MODPACK -> WorldModpackWarningScreen.Reason.DIFFERENT_PACK;
 			case OLDER_GENERATION -> WorldModpackWarningScreen.Reason.OLDER_GENERATION;
-			case MISSING_OPTIONAL_GROUPS -> WorldModpackWarningScreen.Reason.MISSING_GROUPS;
 		};
 	}
 

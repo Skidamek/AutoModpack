@@ -10,8 +10,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
-import java.util.TreeSet;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -24,10 +22,6 @@ import pl.skidam.automodpack_core.modpack.SelectionIntent;
 import pl.skidam.automodpack_core.modpack.generation.JournalEntry;
 import pl.skidam.automodpack_core.modpack.generation.PackDocument;
 import pl.skidam.automodpack_core.modpack.generation.SelectedModpackTarget;
-import pl.skidam.automodpack_core.modpack.group.GroupManifest;
-import pl.skidam.automodpack_core.modpack.group.GroupManifestValidator;
-import pl.skidam.automodpack_core.modpack.group.GroupSelectionResolver;
-import pl.skidam.automodpack_core.modpack.group.ResolvedSelection;
 import pl.skidam.automodpack_core.update.ClientGenerationInventory;
 import pl.skidam.automodpack_core.update.ClientGenerationStore;
 import pl.skidam.automodpack_core.update.ClientStorage;
@@ -37,7 +31,8 @@ import pl.skidam.automodpack_core.update.PackMirror;
 /**
  * The per-world modpack stamp: records which modpack generation a singleplayer world was opened with, and decides on
  * the next open whether the current client state can continue that world, needs a different pack, or needs an offline
- * switch back to the locally cached generation.
+ * switch back to the locally cached generation. Optional groups are not tracked: content that touches the world has
+ * to be on the server too, so in practice groups hold client-side mods and turning one off leaves the world intact.
  *
  * <p>
  * A missing or unreadable stamp is only a rebuildable hint. Reading it never throws and never blocks the world from
@@ -53,7 +48,7 @@ public final class WorldModpackGuard {
 	private WorldModpackGuard() {}
 
 	public enum MismatchKind {
-		NO_ACTIVE_MODPACK, DIFFERENT_MODPACK, OLDER_GENERATION, MISSING_OPTIONAL_GROUPS
+		NO_ACTIVE_MODPACK, DIFFERENT_MODPACK, OLDER_GENERATION
 	}
 
 	/**
@@ -66,7 +61,6 @@ public final class WorldModpackGuard {
 		String modpackName = "";
 		String contentToken = "";
 		long packSeq = -1;
-		List<String> enabledGroups = new ArrayList<>();
 		String updatedAt = "";
 	}
 
@@ -77,20 +71,18 @@ public final class WorldModpackGuard {
 			String modpackName,
 			String contentToken,
 			long packSeq,
-			List<String> enabledGroups,
 			String updatedAt) {
 		public WorldStamp {
 			modpackId = modpackId == null ? "" : modpackId;
 			modpackName = modpackName == null ? "" : modpackName;
 			contentToken = contentToken == null ? "" : contentToken;
-			enabledGroups = List.copyOf(enabledGroups == null ? List.of() : enabledGroups);
 			updatedAt = updatedAt == null ? "" : updatedAt;
 		}
 
 		static WorldStamp fromFields(WorldStampFields fields) {
 			return new WorldStamp(
 					fields.schemaVersion, fields.modpackId, fields.modpackName, fields.contentToken, fields.packSeq,
-					fields.enabledGroups, fields.updatedAt);
+					fields.updatedAt);
 		}
 	}
 
@@ -112,7 +104,6 @@ public final class WorldModpackGuard {
 			String currentModpackName,
 			String currentContentToken,
 			long currentPackSeq,
-			List<String> missingGroups,
 			SwitchTarget switchTarget) {
 		public Mismatch {
 			Objects.requireNonNull(kind, "kind");
@@ -120,7 +111,6 @@ public final class WorldModpackGuard {
 			currentModpackId = currentModpackId == null ? "" : currentModpackId;
 			currentModpackName = currentModpackName == null ? "" : currentModpackName;
 			currentContentToken = currentContentToken == null ? "" : currentContentToken;
-			missingGroups = List.copyOf(missingGroups == null ? List.of() : missingGroups);
 		}
 
 		public String worldModpackId() {
@@ -192,7 +182,6 @@ public final class WorldModpackGuard {
 				Files.deleteIfExists(stampFile);
 				return;
 			}
-			ClientGenerationStore generations = new ClientGenerationStore(storage);
 			PackMirror mirror = new PackMirror(storage);
 			WorldStampFields fields = new WorldStampFields();
 			fields.schemaVersion = SCHEMA_VERSION;
@@ -200,7 +189,6 @@ public final class WorldModpackGuard {
 			fields.modpackName = resolveModpackName(active);
 			fields.contentToken = active.contentToken;
 			fields.packSeq = findPackSeq(mirror, active.modpackId, active.contentToken);
-			fields.enabledGroups = new ArrayList<>(resolveEnabledGroups(generations, active));
 			fields.updatedAt = Instant.now().toString();
 			DurableFiles.writeAtomic(stampFile, ConfigTools.GSON.toJson(fields).getBytes(StandardCharsets.UTF_8));
 		} catch (IOException | RuntimeException e) {
@@ -234,54 +222,30 @@ public final class WorldModpackGuard {
 		if (active == null) {
 			return Decision.warn(
 					new Mismatch(
-							MismatchKind.NO_ACTIVE_MODPACK, world, "", "", "", -1, List.of(),
-							resolveSwitchTarget(storage, world, null)));
+							MismatchKind.NO_ACTIVE_MODPACK, world, "", "", "", -1,
+							resolveSwitchTarget(storage, world)));
 		}
 
 		if (!world.modpackId().equals(active.modpackId)) {
 			return Decision.warn(
 					new Mismatch(
 							MismatchKind.DIFFERENT_MODPACK, world, active.modpackId, resolveModpackName(active),
-							active.contentToken, -1, List.of(), resolveSwitchTarget(storage, world, null)));
+							active.contentToken, -1, resolveSwitchTarget(storage, world)));
 		}
 
-		ClientGenerationStore generations = new ClientGenerationStore(storage);
-		PackMirror mirror = new PackMirror(storage);
-		long currentSeq = findPackSeq(mirror, active.modpackId, active.contentToken);
-
-		if (!world.contentToken().equals(active.contentToken)) {
-			boolean forward = world.packSeq() >= 0 && currentSeq >= 0 && currentSeq > world.packSeq();
-			if (!forward) {
-				return Decision.warn(
-						new Mismatch(
-								MismatchKind.OLDER_GENERATION, world, active.modpackId, resolveModpackName(active),
-								active.contentToken, currentSeq, List.of(), resolveSwitchTarget(storage, world, null)));
-			}
-		}
-
-		List<String> missingGroups = missingOptionalGroups(generations, active, world);
-		if (!missingGroups.isEmpty()) {
-			PackDocument activeDocument = activeDocument(generations);
-			return Decision.warn(
-					new Mismatch(
-							MismatchKind.MISSING_OPTIONAL_GROUPS, world, active.modpackId, resolveModpackName(active),
-							active.contentToken, currentSeq, missingGroups, resolveSwitchTarget(
-									storage, world, activeDocument == null ? List.of() : List.of(activeDocument))));
-		}
-		return Decision.ALLOW;
+		if (world.contentToken().equals(active.contentToken)) return Decision.ALLOW;
+		long currentSeq = findPackSeq(new PackMirror(storage), active.modpackId, active.contentToken);
+		boolean forward = world.packSeq() >= 0 && currentSeq >= 0 && currentSeq > world.packSeq();
+		if (forward) return Decision.ALLOW;
+		return Decision.warn(
+				new Mismatch(
+						MismatchKind.OLDER_GENERATION, world, active.modpackId, resolveModpackName(active),
+						active.contentToken, currentSeq, resolveSwitchTarget(storage, world)));
 	}
 
-	private static SwitchTarget resolveSwitchTarget(
-			ClientStorage storage,
-			WorldStamp world,
-			List<PackDocument> explicitCandidates) {
+	private static SwitchTarget resolveSwitchTarget(ClientStorage storage, WorldStamp world) {
 		ClientGenerationStore generations = new ClientGenerationStore(storage);
-		List<PackDocument> candidates = explicitCandidates;
-		if (candidates == null) {
-			candidates = preferredCandidates(storage, generations, world);
-		}
-		for (PackDocument candidate : candidates) {
-			if (candidate == null) continue;
+		for (PackDocument candidate : preferredCandidates(storage, generations, world)) {
 			SwitchTarget target = tryTarget(storage, generations, world, candidate);
 			if (target != null) return target;
 		}
@@ -345,8 +309,7 @@ public final class WorldModpackGuard {
 			WorldStamp world,
 			PackDocument document) {
 		try {
-			SelectionIntent base = baseSelection(storage, generations, world.modpackId());
-			SelectionIntent selection = reenable(base, world.enabledGroups(), document.manifest());
+			SelectionIntent selection = baseSelection(storage, generations, world.modpackId());
 			SelectionIntent expectedPrior = generations.appliedSelection(world.modpackId()).orElse(null);
 			SelectedModpackTarget target = SelectedModpackTarget
 					.prepare(document, expectedPrior, selection, ClientPlatform.effective(selection));
@@ -375,60 +338,6 @@ public final class WorldModpackGuard {
 		return generations.appliedSelection(modpackId).orElse(SelectionIntent.DEFAULTS);
 	}
 
-	private static SelectionIntent reenable(SelectionIntent base, List<String> worldEnabled, GroupManifest manifest) {
-		SelectionIntent current = base;
-		ClientPlatform platform = ClientPlatform.effective(base);
-		for (String groupId : worldEnabled) {
-			if (!manifest.groups().containsKey(groupId)) continue;
-			GroupSelectionResolver.SelectionUpdate update = GroupSelectionResolver
-					.activateGroup(manifest, current, groupId, platform);
-			if (update.ok()) {
-				current = update.intent();
-			} else {
-				TreeSet<String> enabled = new TreeSet<>(current.enabled());
-				enabled.add(groupId);
-				TreeSet<String> disabled = new TreeSet<>(current.disabled());
-				disabled.remove(groupId);
-				current = new SelectionIntent(enabled, disabled, current.platform());
-			}
-		}
-		return current;
-	}
-
-	private static List<String> missingOptionalGroups(
-			ClientGenerationStore generations,
-			ClientStorageJsons.ClientGenerationStateFields active,
-			WorldStamp world) {
-		if (world.enabledGroups().isEmpty()) return List.of();
-		Set<String> currentEnabled = new TreeSet<>(resolveEnabledGroups(generations, active));
-		GroupManifest manifest = currentManifest(active);
-		List<String> missing = new ArrayList<>();
-		for (String groupId : world.enabledGroups()) {
-			if (currentEnabled.contains(groupId)) continue;
-			if (manifest == null || manifest.groups().containsKey(groupId)) missing.add(groupId);
-		}
-		return List.copyOf(missing);
-	}
-
-	private static GroupManifest currentManifest(ClientStorageJsons.ClientGenerationStateFields active) {
-		if (active.manifest == null) return null;
-		try {
-			return GroupManifestValidator.validate(active.manifest);
-		} catch (RuntimeException e) {
-			LOGGER.warn("The active {} manifest cannot be validated: {}", active.modpackId, e.toString());
-			return null;
-		}
-	}
-
-	private static PackDocument activeDocument(ClientGenerationStore generations) {
-		try {
-			return generations.activeDocument().orElse(null);
-		} catch (IOException | RuntimeException e) {
-			LOGGER.warn("The active pack document cannot be read for an offline switch: {}", e.toString());
-			return null;
-		}
-	}
-
 	private static String resolveModpackName(ClientStorageJsons.ClientGenerationStateFields active) {
 		if (active.manifest != null && active.manifest.modpackName != null && !active.manifest.modpackName.isBlank()) {
 			return active.manifest.modpackName;
@@ -447,25 +356,6 @@ public final class WorldModpackGuard {
 		} catch (IOException | RuntimeException e) {
 			LOGGER.warn("Could not read the journal mirror of {} for its world stamp: {}", modpackId, e.toString());
 			return -1;
-		}
-	}
-
-	private static List<String> resolveEnabledGroups(
-			ClientGenerationStore generations,
-			ClientStorageJsons.ClientGenerationStateFields active) {
-		try {
-			SelectionIntent selection = generations.appliedSelection(active.modpackId)
-					.orElseGet(() -> active.selection == null ? SelectionIntent.DEFAULTS : active.selection.toIntent());
-			GroupManifest manifest = currentManifest(active);
-			if (manifest == null) return List.copyOf(new TreeSet<>(selection.enabled()));
-			ResolvedSelection resolved = GroupSelectionResolver
-					.resolve(manifest, selection, ClientPlatform.effective(selection));
-			return List.copyOf(resolved.selectedGroups());
-		} catch (IOException | RuntimeException e) {
-			LOGGER.warn(
-					"Could not read the applied selection of {} for its world stamp: {}", active.modpackId,
-					e.toString());
-			return List.of();
 		}
 	}
 
