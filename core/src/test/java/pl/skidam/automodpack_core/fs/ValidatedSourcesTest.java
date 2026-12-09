@@ -12,12 +12,10 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.FileTime;
 
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.utils.HashUtils;
-import pl.skidam.automodpack_core.utils.PlatformUtils;
 
 /** One transaction's source records: reuse only while the source's own fingerprint still agrees, never a global trust. */
 class ValidatedSourcesTest {
@@ -30,11 +28,12 @@ class ValidatedSourcesTest {
 
 	@Test
 	void theSealedVerdictComesFromTheSameStatAsTheFingerprint() throws Exception {
-		Assumptions.assumeTrue(PlatformUtils.operatingSystem() != PlatformUtils.OperatingSystem.WINDOWS);
 		Path source = temporaryDirectory.resolve("object");
 		Files.write(source, bytes("sealed bytes"));
 		FileCache.SealedSnapshot sealed = FileCache.statSnapshotAndSealed(source);
-		assertTrue(sealed != null, "a unix filesystem answers the fingerprint and the policy from one fused read");
+		assertTrue(
+				sealed != null,
+				"the fused unix read or the Windows native stat answers the fingerprint and the policy at once");
 		assertFalse(sealed.sealed(), "a freshly written file is writable");
 		ImmutableFiles.protect(source);
 		assertTrue(FileCache.statSnapshotAndSealed(source).sealed(), "the protected file reads back as sealed");

@@ -339,7 +339,10 @@ class ActiveProjectionTest {
 			ProjectionTestFixtures.converge(storage, cache, lower);
 			assertTrue(ProjectionTestFixtures.converge(storage, cache, upper).changed());
 			assertEquals(upper, ProjectionTestFixtures.tree(storage));
-			assertFalse(Files.exists(storage.activeDirectory().resolve("mods")));
+			// Files.exists("mods") answers for "Mods" on NTFS and APFS; only the listing shows the stored case.
+			try (var names = Files.list(storage.activeDirectory())) {
+				assertEquals(List.of("Mods"), names.map(path -> path.getFileName().toString()).toList());
+			}
 		}
 	}
 

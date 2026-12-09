@@ -585,10 +585,13 @@ public class FileCache extends BinaryRecordCache<FileCache.CachedFile> {
 
 	/**
 	 * One stat answering both the cache fingerprint and the per-inode read-only policy, for a caller that would otherwise
-	 * pay a second stat. Unix filesystems answer the fused view including permissions; everywhere else this returns null.
+	 * pay a second stat. Unix filesystems answer the fused view including permissions and Windows the native stat with
+	 * its DOS read-only attribute; everywhere else this returns null.
 	 */
 	public static SealedSnapshot statSnapshotAndSealed(Path path) {
-		if (PlatformUtils.operatingSystem() == PlatformUtils.OperatingSystem.WINDOWS) return null;
+		if (PlatformUtils.operatingSystem() == PlatformUtils.OperatingSystem.WINDOWS) {
+			return WindowsFileStat.sealedSnapshot(path);
+		}
 		try {
 			Map<String, Object> attributes = Files
 					.readAttributes(path, FUSED_ATTRIBUTES_WITH_PERMISSIONS, LinkOption.NOFOLLOW_LINKS);

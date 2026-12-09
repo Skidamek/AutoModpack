@@ -143,14 +143,14 @@ final class ActiveProjection {
 		if (target.isEmpty()) return !Files.exists(active, LinkOption.NOFOLLOW_LINKS);
 		if (!Files.isDirectory(active, LinkOption.NOFOLLOW_LINKS) || FileTrees.isRedirectingLink(active)) return false;
 		Map<String, Row> expected = rowsByPath(target);
-		Set<Path> expectedDirectories = targetDirectories(active, expected.values());
+		Set<String> expectedDirectories = targetDirectories(active, expected.values());
 		boolean[] matched = {true};
 		int[] count = {0};
 		FileCache.walkTree(active, new FileCache.TreeVisitor() {
 			@Override
 			public void directory(Path directory) {
 				if (!matched[0]) return;
-				if (!expectedDirectories.contains(directory)) matched[0] = false;
+				if (!expectedDirectories.contains(relativePath(active, directory))) matched[0] = false;
 			}
 
 			@Override
@@ -386,9 +386,9 @@ final class ActiveProjection {
 			List<Held> held,
 			Map<Path, IOException> heldPaths,
 			Set<Path> touchedDirectories) throws IOException {
-		Set<Path> required = targetDirectories(active, target);
+		Set<String> required = targetDirectories(active, target);
 		List<Path> prunable = directories.stream()
-				.filter(directory -> !required.contains(directory))
+				.filter(directory -> !required.contains(relativePath(active, directory)))
 				.sorted(Comparator.comparingInt(Path::getNameCount).reversed().thenComparing(Path::toString))
 				.toList();
 		boolean changed = false;
@@ -417,13 +417,17 @@ final class ActiveProjection {
 		return false;
 	}
 
-	private static Set<Path> targetDirectories(Path active, Iterable<Row> rows) {
-		Set<Path> required = new HashSet<>();
+	/**
+	 * Logical relative names, compared exactly: Windows {@link Path} equality ignores case, which would keep an old
+	 * {@code mods/} alive as the target's {@code Mods/} and land a case-only rename inside the stale name.
+	 */
+	private static Set<String> targetDirectories(Path active, Iterable<Row> rows) {
+		Set<String> required = new HashSet<>();
 		for (Row row : rows) {
 			Path destination = active.resolve(row.path()).normalize();
 			for (Path parent = destination.getParent(); parent != null && !parent.equals(active)
 					&& parent.startsWith(active); parent = parent.getParent()) {
-				required.add(parent);
+				required.add(relativePath(active, parent));
 			}
 		}
 		return required;

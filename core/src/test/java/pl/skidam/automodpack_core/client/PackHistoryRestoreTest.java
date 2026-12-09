@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import pl.skidam.automodpack_core.env.Environment;
+import pl.skidam.automodpack_core.fs.ImmutableFiles;
 import pl.skidam.automodpack_core.modpack.ClientPlatform;
 import pl.skidam.automodpack_core.modpack.GroupSelectionMode;
 import pl.skidam.automodpack_core.modpack.ModpackJsons;
@@ -126,7 +127,7 @@ class PackHistoryRestoreTest {
 				stream.filter(Files::isRegularFile).forEach(objects::add);
 			}
 			for (Path object : objects) {
-				if (random.nextInt(4) == 0) Files.delete(object);
+				if (random.nextInt(4) == 0) ImmutableFiles.deleteIfExists(object);
 			}
 			if (random.nextBoolean()) {
 				for (var group : groups.values()) {

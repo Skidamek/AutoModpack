@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit;
 /** Optional full Windows NTFS stat - timestamps, size, attributes, volume serial, file index, and reparse tag - from one native call. Any load or read failure returns null. */
 final class WindowsFileStat {
 	// raw[6] carries the Windows file attributes; raw[7] the reparse tag, zero without a reparse point.
+	private static final int FILE_ATTRIBUTE_READONLY = 0x1;
 	private static final int FILE_ATTRIBUTE_DEVICE = 0x40;
 	private static final int FILE_ATTRIBUTE_DIRECTORY = 0x10;
 	private static final int FILE_ATTRIBUTE_REPARSE_POINT = 0x400;
@@ -41,7 +42,22 @@ final class WindowsFileStat {
 	 */
 	static FileCache.StatSnapshot statSnapshot(Path path) {
 		long[] raw = stat(path);
+		return raw == null ? null : snapshot(raw);
+	}
+
+	/**
+	 * The snapshot plus the DOS read-only attribute from the same native stat. The attribute is the seal itself, so the
+	 * verdict never leans on ChangeTime, which NTFS stamps from a coarse clock tick.
+	 */
+	static FileCache.SealedSnapshot sealedSnapshot(Path path) {
+		long[] raw = stat(path);
 		if (raw == null) return null;
+		FileCache.StatSnapshot snapshot = snapshot(raw);
+		return snapshot == null ? null
+				: new FileCache.SealedSnapshot(snapshot, (raw[6] & FILE_ATTRIBUTE_READONLY) != 0);
+	}
+
+	private static FileCache.StatSnapshot snapshot(long[] raw) {
 		long changeTimeNanos = fileTimeToNanos(raw[0]);
 		FileTime lastModified = fileTime(raw[1]);
 		FileTime creation = fileTime(raw[2]);
