@@ -167,11 +167,11 @@ public final class DnsPinResolver {
 
 	public static Attempt combineResolverResults(String host, List<Attempt> results) {
 		// The record is the operator's explicit statement, so the combination fails closed: a malformed record or a
-		// fingerprint disagreement is a contradiction. A pin needs every resolver's DNSSEC-validated agreement, since
-		// one validated answer beside an absent or unavailable peer is no chorus.
+		// fingerprint disagreement is a contradiction. Unreachable resolvers are left out, since one resolver can leave a
+		// whole country (Quad9 refuses France since 2026-11-24), but every resolver that answers must agree.
 		List<String> pins = new ArrayList<>(2);
-		boolean allAuthoritative = true;
-		boolean allAbsent = true;
+		List<Attempt> answers = new ArrayList<>(results.size());
+		boolean anyAbsent = false;
 		for (Attempt attempt : results) {
 			LookupResult result = attempt.result();
 			if (result instanceof Misconfigured misconfigured) {
@@ -180,14 +180,15 @@ public final class DnsPinResolver {
 			}
 			if (result instanceof Authoritative authoritative) {
 				if (!pins.contains(authoritative.fingerprint())) pins.add(authoritative.fingerprint());
-				allAbsent = false;
+				answers.add(attempt);
 			} else if (result instanceof NoPolicy noPolicy) {
-				allAuthoritative = false;
-				if (noPolicy.reason() != NoPolicyReason.ABSENT) allAbsent = false;
+				if (noPolicy.reason() == NoPolicyReason.ABSENT) {
+					anyAbsent = true;
+					answers.add(attempt);
+				}
 			} else {
 				// No lookup result is a policy statement here: a future variant fails closed instead of reading as absent.
-				allAuthoritative = false;
-				allAbsent = false;
+				return unavailable();
 			}
 		}
 
@@ -195,16 +196,15 @@ public final class DnsPinResolver {
 			LOGGER.error("DNS resolvers disagree on the AutoModpack fingerprint for {}", host);
 			return new Attempt(new Misconfigured("resolvers disagree on the fingerprint"), 0);
 		}
-		if (pins.size() == 1 && allAuthoritative) {
-			return new Attempt(new Authoritative(pins.get(0)), minimumTtl(results));
-		}
-		if (allAbsent) return new Attempt(new NoPolicy(NoPolicyReason.ABSENT), minimumTtl(results));
-		return new Attempt(new NoPolicy(NoPolicyReason.UNAVAILABLE), 0);
+		// A validated pin beside a validated absence is a record mid-propagation: neither side gets to decide.
+		if (pins.size() == 1 && !anyAbsent) return new Attempt(new Authoritative(pins.get(0)), minimumTtl(answers));
+		if (pins.isEmpty() && anyAbsent) return new Attempt(new NoPolicy(NoPolicyReason.ABSENT), minimumTtl(answers));
+		return unavailable();
 	}
 
-	private static long minimumTtl(List<Attempt> results) {
+	private static long minimumTtl(List<Attempt> answers) {
 		long minimum = Long.MAX_VALUE;
-		for (Attempt attempt : results) {
+		for (Attempt attempt : answers) {
 			if (attempt.ttlSeconds() <= 0) return 0;
 			minimum = Math.min(minimum, attempt.ttlSeconds());
 		}

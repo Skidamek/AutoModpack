@@ -175,7 +175,7 @@ class AuthTest {
 	}
 
 	@Test
-	void combineResolverResultsFailsClosedOnDisagreementAndKeepsTheMinimumTtl() {
+	void combineResolverResultsSkipsUnreachableResolversButFailsClosedOnDisagreement() {
 		assertEquals(
 				"unknown amp1 field: host",
 				assertInstanceOf(
@@ -203,14 +203,16 @@ class AuthTest {
 						DnsPinResolver.combineResolverResults("play.example.com", List.of(pin(FP_A, 300), absent(120)))
 								.result())
 						.reason());
-		assertEquals(
-				DnsPinResolver.NoPolicyReason.UNAVAILABLE,
-				assertInstanceOf(
-						DnsPinResolver.NoPolicy.class,
-						DnsPinResolver
-								.combineResolverResults("play.example.com", List.of(pin(FP_A, 300), unavailable()))
-								.result())
-						.reason());
+		var survivor = DnsPinResolver
+				.combineResolverResults("play.example.com", List.of(unavailable(), pin(FP_A, 300)));
+		assertEquals(FP_A, assertInstanceOf(DnsPinResolver.Authoritative.class, survivor.result()).fingerprint());
+		assertEquals(300, survivor.ttlSeconds());
+		assertInstanceOf(
+				DnsPinResolver.Misconfigured.class,
+				DnsPinResolver
+						.combineResolverResults(
+								"play.example.com", List.of(pin(FP_A, 300), unavailable(), pin(FP_B, 300)))
+						.result());
 		var absent = DnsPinResolver.combineResolverResults("play.example.com", List.of(absent(120), absent(60)));
 		assertEquals(
 				DnsPinResolver.NoPolicyReason.ABSENT,
@@ -222,13 +224,17 @@ class AuthTest {
 						.combineResolverResults(
 								"play.example.com", List.of(pin(FP_A, 300), misconfigured("unsupported amp1 version")))
 						.result());
+		var absentSurvivor = DnsPinResolver
+				.combineResolverResults("play.example.com", List.of(unavailable(), absent(120)));
+		assertEquals(
+				DnsPinResolver.NoPolicyReason.ABSENT,
+				assertInstanceOf(DnsPinResolver.NoPolicy.class, absentSurvivor.result()).reason());
+		assertEquals(120, absentSurvivor.ttlSeconds());
+		var silence = DnsPinResolver.combineResolverResults("play.example.com", List.of(unavailable(), unavailable()));
 		assertEquals(
 				DnsPinResolver.NoPolicyReason.UNAVAILABLE,
-				assertInstanceOf(
-						DnsPinResolver.NoPolicy.class,
-						DnsPinResolver.combineResolverResults("play.example.com", List.of(unavailable(), absent(120)))
-								.result())
-						.reason());
+				assertInstanceOf(DnsPinResolver.NoPolicy.class, silence.result()).reason());
+		assertEquals(0, silence.ttlSeconds());
 	}
 
 	@Test
